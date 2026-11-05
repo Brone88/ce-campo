@@ -1,0 +1,264 @@
+/**
+ * Schemi zod delle RICHIESTE HTTP (server e web). Le risposte sono in api-responses.ts.
+ * Nessuna dipendenza da Node o dal DOM.
+ */
+import { z } from "zod";
+import { ENVIRONMENTS, FIELD_STATUSES, SERVICE_STATES } from "./domain";
+
+const email = z.string().trim().toLowerCase().email().max(254);
+const uuid = z.string().uuid();
+const iso = z.string().datetime({ offset: true });
+const footballType = z.union([z.literal(5), z.literal(7), z.literal(9), z.literal(11)]);
+const code6 = z.string().regex(/^\d{6}$/);
+const latLng = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) });
+
+/* ───────────── Auth ───────────── */
+
+export const RegisterRequestSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  email,
+  password: z.string().min(8).max(200),
+  /** Accetta termini e informativa privacy: obbligatorio. */
+  terms: z.literal(true),
+});
+export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
+
+export const LoginRequestSchema = z.object({ email, password: z.string().min(1).max(200) });
+export type LoginRequest = z.infer<typeof LoginRequestSchema>;
+
+export const EmailOtpRequestSchema = z.object({ email: email.optional() });
+export type EmailOtpRequest = z.infer<typeof EmailOtpRequestSchema>;
+export const EmailOtpVerifySchema = z.object({ code: code6, email: email.optional() });
+export type EmailOtpVerify = z.infer<typeof EmailOtpVerifySchema>;
+
+export const PhoneOtpRequestSchema = z.object({ phone: z.string().trim().min(6).max(24) });
+export type PhoneOtpRequest = z.infer<typeof PhoneOtpRequestSchema>;
+export const PhoneOtpVerifySchema = z.object({ phone: z.string().trim().min(6).max(24), code: z.string().regex(/^\d{4,8}$/) });
+export type PhoneOtpVerify = z.infer<typeof PhoneOtpVerifySchema>;
+
+export const PasswordForgotSchema = z.object({ email });
+export const PasswordResetSchema = z.object({ token: z.string().min(20).max(200), password: z.string().min(8).max(200) });
+export type PasswordForgot = z.infer<typeof PasswordForgotSchema>;
+export type PasswordReset = z.infer<typeof PasswordResetSchema>;
+
+/** Risposta di navigator.credentials.create()/get() serializzata (JSON WebAuthn). */
+const webauthnResponse = z.record(z.unknown());
+export const PasskeyRegisterVerifySchema = z.object({ challengeId: uuid, response: webauthnResponse, label: z.string().trim().max(80).optional() });
+export const PasskeyLoginOptionsSchema = z.object({}).passthrough();
+export const PasskeyLoginVerifySchema = z.object({ challengeId: uuid, response: webauthnResponse });
+export type PasskeyRegisterVerify = z.infer<typeof PasskeyRegisterVerifySchema>;
+export type PasskeyLoginVerify = z.infer<typeof PasskeyLoginVerifySchema>;
+
+/* ───────────── Giocatore ───────────── */
+
+export const PrefsSchema = z.object({
+  orderedFieldIds: z.array(uuid).max(500),
+  excludedFieldIds: z.array(uuid).max(500),
+  automaticBookingDefault: z.boolean(),
+  footballType: footballType.nullable(),
+  radiusKm: z.number().int().min(0).max(48),
+  environment: z.enum(ENVIRONMENTS).nullable(),
+  maxPriceCents: z.number().int().nonnegative().nullable(),
+  /** Assente = la posizione attuale resta com'e (si cambia da /me/home); null la rimuove. */
+  home: latLng.extend({ label: z.string().max(200).nullable() }).nullable().optional(),
+});
+export type Prefs = z.infer<typeof PrefsSchema>;
+
+/** Posizione del giocatore (indirizzo scelto tra i candidati del geocoder); `null` la rimuove. */
+export const HomeSchema = z.object({ home: latLng.extend({ label: z.string().trim().min(1).max(200) }).nullable() });
+export type HomeInput = z.infer<typeof HomeSchema>;
+
+export const SearchOverridesSchema = z.object({
+  mode: z.enum(["auto", "manual"]).optional(),
+  orderedFieldIds: z.array(uuid).max(500).optional(),
+  excludedFieldIds: z.array(uuid).max(500).optional(),
+});
+
+export const SearchRequestSchema = z.object({
+  startAt: iso,
+  footballType: footballType.nullable().optional(),
+  environment: z.enum(ENVIRONMENTS).nullable().optional(),
+  maxPriceCents: z.number().int().nonnegative().nullable().optional(),
+  radiusKm: z.number().min(0).max(48).optional(),
+  location: latLng.nullable().optional(),
+  /** Solo con FEATURE_SEARCH_RECAP=true (D3); altrimenti ignorati dal dominio. */
+  overrides: SearchOverridesSchema.optional(),
+  /** «Salva come predefinito» (UC03). */
+  saveAsDefault: z.boolean().optional(),
+});
+export type SearchRequest = z.infer<typeof SearchRequestSchema>;
+
+export const ConflictReportSchema = z.object({
+  reason: z.enum(["already_busy", "closure", "other"]),
+  details: z.string().trim().max(1000).optional(),
+});
+export type ConflictReport = z.infer<typeof ConflictReportSchema>;
+
+export const AcceptAlternativeSchema = z.object({ fieldId: uuid, authorized: z.literal(true) });
+export type AcceptAlternative = z.infer<typeof AcceptAlternativeSchema>;
+
+export const PrimaryChannelSchema = z.object({ provider: z.enum(["telegram", "whatsapp", "email", "phone"]) });
+export type PrimaryChannel = z.infer<typeof PrimaryChannelSchema>;
+
+export const PushSubscriptionSchema = z.object({
+  endpoint: z.string().url().max(2000),
+  keys: z.object({ p256dh: z.string().min(10).max(500), auth: z.string().min(10).max(200) }),
+});
+export type PushSubscriptionInput = z.infer<typeof PushSubscriptionSchema>;
+export const PushUnsubscribeSchema = z.object({ endpoint: z.string().url().max(2000) });
+
+/* ───────────── Gestore ───────────── */
+
+const addressFields = {
+  street: z.string().trim().min(1).max(200),
+  streetNumber: z.string().trim().max(20).optional(),
+  postalCode: z.string().trim().regex(/^\d{5}$/),
+  city: z.string().trim().min(1).max(120),
+  province: z.string().trim().max(3).optional(),
+  entranceNotes: z.string().trim().max(500).optional(),
+};
+
+export const GestoreRegisterSchema = z.object({
+  /** Referente. */
+  name: z.string().trim().min(1).max(120),
+  email,
+  password: z.string().min(8).max(200),
+  terms: z.literal(true),
+  phone: z.string().trim().min(6).max(24),
+  structure: z.object({ name: z.string().trim().min(1).max(160), ...addressFields }).optional(),
+  /** Invito dell'admin: lega l'account a una struttura gia' creata. */
+  inviteToken: z.string().min(20).max(200).optional(),
+});
+export type GestoreRegister = z.infer<typeof GestoreRegisterSchema>;
+
+export const StructureUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(160),
+    street: addressFields.street,
+    streetNumber: z.string().trim().max(20).nullable(),
+    postalCode: addressFields.postalCode,
+    city: addressFields.city,
+    province: z.string().trim().max(3).nullable(),
+    entranceNotes: z.string().trim().max(500).nullable(),
+    contactName: z.string().trim().max(120).nullable(),
+    lat: z.number().min(-90).max(90).nullable(),
+    lng: z.number().min(-180).max(180).nullable(),
+    openingTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    closingTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  })
+  .partial();
+export type StructureUpdate = z.infer<typeof StructureUpdateSchema>;
+
+export const FieldInputSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  footballType,
+  environment: z.enum(ENVIRONMENTS),
+  surface: z.string().trim().max(60).nullable().optional(),
+  price90Cents: z.number().int().nonnegative().max(1_000_000),
+  status: z.enum(FIELD_STATUSES).optional(),
+});
+export type FieldInput = z.infer<typeof FieldInputSchema>;
+export const FieldPatchSchema = FieldInputSchema.partial();
+
+export const CheckAnswerSchema = z.object({
+  answer: z.enum(["yes", "no"]),
+  busyFrom: iso.optional(),
+  busyTo: iso.optional(),
+  reason: z.enum(["external", "maintenance", "closure", "other"]).optional(),
+});
+export type CheckAnswer = z.infer<typeof CheckAnswerSchema>;
+
+export const ExternalEventSchema = z.object({
+  fieldId: uuid,
+  from: iso,
+  to: iso,
+  kind: z.enum(["busy", "closed"]).optional(),
+  note: z.string().trim().max(300).optional(),
+});
+export type ExternalEventInput = z.infer<typeof ExternalEventSchema>;
+export const ExternalEventPatchSchema = ExternalEventSchema.omit({ fieldId: true }).partial();
+
+const delegationBase = { structureId: uuid.optional() };
+export const DelegationSpecSchema = z.discriminatedUnion("kind", [
+  z.object({ ...delegationBase, kind: z.literal("single"), fieldId: uuid, startAt: iso }),
+  z.object({
+    ...delegationBase,
+    kind: z.literal("multi"),
+    slots: z.array(z.object({ fieldId: uuid, startAt: iso })).max(500).optional(),
+    fieldId: uuid.optional(),
+    from: iso.optional(),
+    to: iso.optional(),
+  }),
+  z.object({
+    ...delegationBase,
+    kind: z.literal("recurring"),
+    fieldId: uuid,
+    weekdays: z.array(z.number().int().min(1).max(7)).min(1),
+    fromTime: z.string().regex(/^\d{2}:\d{2}$/),
+    toTime: z.string().regex(/^\d{2}:\d{2}$/),
+    periodFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    periodTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    exceptions: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
+  }),
+]);
+export type DelegationSpecInput = z.infer<typeof DelegationSpecSchema>;
+
+const minutes = z.number().int().min(0).max(1440);
+export const CallWindowsSchema = z.object({
+  structureId: uuid.optional(),
+  /** 1 = lunedi ... 7 = domenica. Al massimo due fasce per giorno, senza sovrapposizioni. */
+  windows: z.array(z.object({ dayOfWeek: z.number().int().min(1).max(7), startMinute: minutes, endMinute: minutes })).max(28),
+  exceptions: z
+    .array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), startMinute: minutes, endMinute: minutes, enabled: z.boolean().default(true), note: z.string().max(200).nullish() }))
+    .max(60)
+    .default([]),
+});
+export type CallWindowsInput = z.infer<typeof CallWindowsSchema>;
+
+export const GestoreChannelsUpdateSchema = z.object({ primary: z.enum(["telegram", "whatsapp", "email", "phone"]), structureId: uuid.optional() });
+export type GestoreChannelsUpdate = z.infer<typeof GestoreChannelsUpdateSchema>;
+
+export const ServiceStateSchema = z.object({ serviceState: z.enum(SERVICE_STATES), structureId: uuid.optional() });
+export type ServiceStateInput = z.infer<typeof ServiceStateSchema>;
+
+/* ───────────── Admin ───────────── */
+
+export const AdminLoginSchema = z.object({ email: z.string().trim().toLowerCase().max(254), password: z.string().min(1).max(200) });
+export const AdminMfaSchema = z.object({ mfaToken: z.string().min(10).max(500), code: code6 });
+export type AdminLogin = z.infer<typeof AdminLoginSchema>;
+export type AdminMfa = z.infer<typeof AdminMfaSchema>;
+
+export const AdminStructureInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(160),
+    street: z.string().trim().max(200).nullable(),
+    streetNumber: z.string().trim().max(20).nullable(),
+    postalCode: z.string().trim().regex(/^\d{5}$/).nullable(),
+    city: z.string().trim().max(120).nullable(),
+    province: z.string().trim().max(3).nullable(),
+    country: z.string().trim().length(2),
+    lat: z.number().min(-90).max(90).nullable(),
+    lng: z.number().min(-180).max(180).nullable(),
+    coordinatesVerified: z.boolean(),
+    internalNotes: z.string().max(4000).nullable(),
+    contactName: z.string().trim().max(120).nullable(),
+    contactPhoneE164: z.string().trim().max(24).nullable(),
+    cancellationFreeWindowMinutes: z.number().int().min(0).max(60 * 24 * 30).nullable(),
+    operationalAuthorization: z.boolean(),
+  })
+  .partial();
+export type AdminStructureInput = z.infer<typeof AdminStructureInputSchema>;
+
+export const AdminStructureCreateSchema = AdminStructureInputSchema.extend({
+  name: z.string().trim().min(1).max(160),
+  /** Campi iniziali del wizard (passo 2). */
+  fields: z.array(FieldInputSchema).max(30).optional(),
+});
+export const AdminStructurePatchSchema = AdminStructureInputSchema.extend({ version: z.number().int().positive().optional() });
+export type AdminStructureCreate = z.infer<typeof AdminStructureCreateSchema>;
+export type AdminStructurePatch = z.infer<typeof AdminStructurePatchSchema>;
+
+export const AdminCancellationWindowSchema = z.object({ hours: z.number().int().min(0).max(24 * 30), version: z.number().int().positive().optional() });
+export const AdminManagerSchema = z.object({ userId: uuid.nullable() });
+export const AdminManagerInviteSchema = z.object({ email });
+export const AdminPreferredSchema = z.object({ channel: z.enum(["whatsapp", "telegram", "email"]) });

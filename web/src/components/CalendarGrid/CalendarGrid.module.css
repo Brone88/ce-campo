@@ -1,0 +1,118 @@
+/* Un solo riempimento per stato, usato sia dalle celle sia dalla legenda. */
+.unknown {
+  border-style: dashed;
+  background: var(--color-bg);
+  color: var(--color-muted);
+}
+
+.verified {
+  background: #e8f4d7;
+  color: #42672b;
+}
+
+.delegated {
+  background: var(--color-lime);
+  color: var(--color-primary);
+}
+
+.service {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.external {
+  background: repeating-linear-gradient(135deg, var(--color-external-bg), var(--color-external-bg) 5px, var(--color-bg) 5px, var(--color-bg) 10px);
+  color: var(--color-external-text);
+}
+
+.closed {
+  background: var(--color-disabled-bg);
+  color: var(--color-disabled-text);
+}
+
+.conflict {
+  background: var(--color-conflict-bg);
+  color: var(--color-conflict-text);
+  border-color: var(--color-conflict-rule);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+}
+
+.legendItem {
+  padding: 3px var(--space-2);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-sm);
+  font-size: 10px;
+}
+
+.scroll {
+  max-height: 60dvh;
+  padding: 3px; /* spazio per l'anello di focus delle celle sul bordo */
+  overflow: auto;
+}
+
+.grid {
+  --time-col: 44px;
+  display: grid;
+  gap: 6px;
+  grid-template-columns: var(--time-col) repeat(var(--cols), minmax(0, 1fr));
+}
+
+/* le righe ARIA non producono box: le celle restano figlie della griglia CSS */
+.row,
+.cellWrap {
+  display: contents;
+}
+
+.corner,
+.colHead {
+  position: sticky;
+  top: 0;
+  background: var(--color-bg);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  text-align: center;
+}
+
+.rowHead {
+  color: var(--color-muted);
+  font-size: 10px;
+  padding-top: var(--space-3);
+}
+
+.cell {
+  display: block;
+  width: 100%;
+  height: 40px;
+  border: 1px solid var(--color-rule);
+  border-radius: 8px;
+  font-size: var(--font-size-md);
+  text-align: center;
+}
+
+.cell::after {
+  display: inline-block;
+  height: 100%;
+  content: "";
+  vertical-align: middle;
+}
+
+.cell[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+.selected {
+  box-shadow: inset 0 0 0 2px var(--color-primary);
+  font-weight: 700;
+}
+
+.cell:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  z-index: 1;
+}

@@ -1,0 +1,63 @@
+/* Token visivi dello stile «Tavole». Origine: landing/styles.css e mockup-site/revision25.css. */
+:root {
+  /* colori */
+  --color-bg: #f6f6ef;
+  --color-surface: #ffffff;
+  --color-text: #15352b;
+  --color-muted: #52665d;
+  --color-primary: #123c2e;
+  --color-on-primary: #ffffff;
+  --color-lime: #d4ef7c;
+  --color-accent: #718b3e;
+  --color-section: #e9edde;
+  --color-bubble: #f8faef;
+  --color-rule: #d4dbcb;
+  --color-available-bg: #f1f7e7;
+  --color-available-rule: #80a15c;
+  --color-booked-bg: #e3efd4;
+  --color-booked-rule: #3a6745;
+  --color-external-bg: #efe9da;
+  --color-external-text: #776138;
+  --color-conflict-bg: #fff0e8;
+  --color-conflict-rule: #c46a52;
+  --color-conflict-text: #8e341e;
+  --color-disabled-bg: #e4e8dc;
+  --color-disabled-text: #7d8a82;
+  --color-focus: #123c2e;
+
+  /* tipografia (stack della landing) */
+  --font-family: Arial, Helvetica, sans-serif;
+  --font-size-xs: 11px;
+  --font-size-sm: 12px;
+  --font-size-md: 14px;
+  --font-size-lg: 16px;
+  --font-size-xl: 21px;
+  --font-size-title: 28px;
+  --letter-title: -1.2px;
+
+  /* spazi */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --gutter: 24px;
+
+  /* raggi */
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
+
+  /* altezze dei contenitori (valori di riferimento dal metadata Figma) */
+  --height-action: 48px;
+  --height-composer: 60px;
+  --height-nav: 69px;
+  --height-field-input: 56px;
+
+  /* contenuto */
+  --content-width: 342px;
+  --screen-max: 480px;
+
+  --motion-fast: 120ms;
+}

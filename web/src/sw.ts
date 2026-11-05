@@ -1,0 +1,80 @@
+/// <reference lib="webworker" />
+import { precacheAndRoute, cleanupOutdatedCaches, matchPrecache } from "workbox-precaching";
+import { NavigationRoute, registerRoute } from "workbox-routing";
+
+declare const self: ServiceWorkerGlobalScope;
+
+cleanupOutdatedCaches();
+precacheAndRoute(self.__WB_MANIFEST);
+
+// SPA: ogni navigazione serve l'app shell, tranne le route del server (con l'API su un altro dominio non passano di qui, ma in dev e same-origin sì).
+// Rete prima: dopo un deploy anche la prima visita (es. il link d'invito nella mail) riceve l'index.html nuovo e quindi il bundle
+// nuovo, senza ricaricare la pagina a meta' compilazione. La copia precaricata serve solo offline o con rete troppo lenta.
+const SHELL_TIMEOUT_MS = 3000;
+registerRoute(
+  new NavigationRoute(
+    async () => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), SHELL_TIMEOUT_MS);
+      try {
+        // "/" e non "/index.html": Pages risponde a /index.html con 308 -> /, e una risposta rediretta
+        // non e' accettata come risposta a una navigazione.
+        const res = await fetch("/", { cache: "no-store", signal: ctrl.signal });
+        if (res.ok && !res.redirected) return res;
+        if (res.ok) return new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers });
+      } catch {
+        /* offline o rete lenta: si ripiega sulla copia precaricata */
+      } finally {
+        clearTimeout(timer);
+      }
+      return (await matchPrecache("/index.html")) ?? Response.error();
+    },
+    {
+      denylist: [/^\/api\//, /^\/webhooks\//, /^\/identity\//, /^\/spid\//, /^\/admin\/api\//, /^\/internal\//, /^\/healthz/, /^\/manifest\.webmanifest/],
+    },
+  ),
+);
+
+self.addEventListener("install", () => void self.skipWaiting());
+self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+
+interface PushPayload {
+  title?: string;
+  body?: string;
+  url?: string;
+  tag?: string;
+}
+
+self.addEventListener("push", (event) => {
+  let data: PushPayload = {};
+  try {
+    data = event.data ? (event.data.json() as PushPayload) : {};
+  } catch {
+    data = { body: event.data?.text() };
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title ?? self.registration.scope, {
+      body: data.body,
+      tag: data.tag,
+      data: { url: data.url ?? "/" },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = new URL((event.notification.data as { url?: string } | undefined)?.url ?? "/", self.location.origin).href;
+  event.waitUntil(
+    (async () => {
+      const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const c of all) {
+        if ("focus" in c) {
+          await c.focus();
+          if ("navigate" in c) await (c as WindowClient).navigate(url);
+          return;
+        }
+      }
+      await self.clients.openWindow(url);
+    })(),
+  );
+});

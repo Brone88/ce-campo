@@ -1,0 +1,20 @@
+.screen {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  max-width: var(--screen-max);
+  margin: 0 auto;
+  background: var(--color-bg);
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-3) var(--gutter) var(--space-6);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.content > * + * {
+  margin-top: var(--space-4);
+}

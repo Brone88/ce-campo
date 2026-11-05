@@ -1,0 +1,197 @@
+/**
+ * Template delle notifiche (italiano) per NotificationKind. Il testo viene da docs/03 §2/§4 e
+ * docs/figma/copy.json; i nomi di agente e servizio vengono SEMPRE da `brand`.
+ *
+ * Chiavi di payload attese dal dominio (lette in modo difensivo, tutte opzionali):
+ *   check.request / check.fallback_call: checkId, structureName, fieldName, startAt, endAt (ISO)
+ *   booking.notice: bookingId, code (#CC-xxxx), structureName, fieldName, startAt, endAt, bookedAt,
+ *                   player: { firstName, lastName, phone } | playerName/playerFirstName/playerLastName/playerPhone
+ *   player.*:      bookingId, optionId, searchId, structureName, fieldName, startAt, endAt, priceCents
+ *   player.conflict / gestore.conflict_ack: bookingId, code, reason
+ */
+import type { NotificationKind } from "../domain/ports";
+import { brand as defaultBrand } from "../config/env";
+
+type Brand = typeof defaultBrand;
+type Payload = Record<string, unknown>;
+
+export interface TemplateButton {
+  /** Stesso id per WhatsApp (reply.id) e Telegram (callback_data, max 64 byte). */
+  id: string;
+  title: string;
+}
+
+export interface Rendered {
+  title: string;
+  text: string;
+  buttons: TemplateButton[];
+  /** Variabili dinamiche per l'assistente vocale (solo canale telefono). */
+  voiceVariables: Record<string, string>;
+}
+
+const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+const date = (v: unknown): Date | undefined => {
+  const s = str(v);
+  if (!s) return undefined;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? undefined : d;
+};
+
+const TZ = "Europe/Rome";
+const dayFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, weekday: "long", day: "numeric", month: "long" });
+const timeFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+
+export function formatSlot(start?: Date, end?: Date): string {
+  if (!start) return "";
+  const base = `${dayFmt.format(start)} alle ${timeFmt.format(start)}`;
+  return end ? `${base} (fino alle ${timeFmt.format(end)})` : base;
+}
+
+function playerOf(p: Payload) {
+  const pl = (p.player ?? {}) as Payload;
+  const first = str(pl.firstName) ?? str(p.playerFirstName);
+  const last = str(pl.lastName) ?? str(p.playerLastName);
+  const full = str(pl.name) ?? str(p.playerName) ?? [first, last].filter(Boolean).join(" ");
+  return { name: full || "", phone: str(pl.phone) ?? str(pl.phoneE164) ?? str(p.playerPhone) ?? "" };
+}
+
+const where = (p: Payload) => [str(p.structureName), str(p.fieldName)].filter(Boolean).join(" · ");
+const codeOf = (p: Payload) => {
+  const c = str(p.code) ?? "";
+  return c.startsWith("#") || !c ? c : `#${c}`;
+};
+
+/** Risposta chat dopo la segnalazione di un problema sulla prenotazione (bottone `cfr:`). */
+export function conflictReportReply(r: { status: string; reason?: string }, b: Brand = defaultBrand): string {
+  if (r.status === "applied") return `Segnalazione inviata. ${b.agentName} avvisa il giocatore.`;
+  if (r.status === "duplicate") return "Segnalazione già registrata.";
+  if (r.reason === "booking_not_active") return "Questa prenotazione non è più attiva: non c'è nulla da segnalare.";
+  if (r.reason === "forbidden") return "Non puoi segnalare un problema su questa prenotazione.";
+  if (r.reason === "not_found") return "Non trovo la prenotazione.";
+  return "Non riesco a registrare la segnalazione per questa prenotazione.";
+}
+
+export function openingLine(b: Brand = defaultBrand): string {
+  return `Buongiorno, sono ${b.agentName}, l'assistente virtuale di ${b.serviceName}. Come posso aiutarla?`;
+}
+
+/** Variabili base dell'assistente vocale (anche per l'inizializzazione di una chiamata in ingresso). */
+export function baseVoiceVariables(callMode: string, b: Brand = defaultBrand): Record<string, string> {
+  return {
+    service_name: b.serviceName,
+    agent_name: b.agentName,
+    call_mode: callMode,
+    call_purpose: callMode === "availability_check" ? "check" : callMode === "booking_notice" ? "booking_notice" : "inbound",
+    opening_line: openingLine(b),
+  };
+}
+
+export function renderNotification(kind: NotificationKind, p: Payload, b: Brand = defaultBrand): Rendered {
+  const start = date(p.startAt);
+  const end = date(p.endAt);
+  const slot = formatSlot(start, end);
+  const place = where(p);
+  const checkId = str(p.checkId) ?? "";
+  const bookingId = str(p.bookingId) ?? "";
+
+  switch (kind) {
+    case "check.request": {
+      const text = [`${b.agentName} · verifica disponibilità`, place && `Campo: ${place}`, slot && `Quando: ${slot}`, "Il campo è libero?"]
+        .filter(Boolean)
+        .join("\n");
+      return {
+        title: "Verifica disponibilità",
+        text,
+        buttons: [
+          { id: `chk:${checkId}:y`, title: "Sì, libero" },
+          { id: `chk:${checkId}:n`, title: "No, occupato" },
+        ],
+        voiceVariables: {},
+      };
+    }
+    case "check.fallback_call":
+      return {
+        title: "Verifica disponibilità",
+        text: `Chiamata di verifica: ${place} ${slot}`.trim(),
+        buttons: [],
+        voiceVariables: {
+          ...baseVoiceVariables("availability_check", b),
+          field_name: str(p.fieldName) ?? "",
+          structure_name: str(p.structureName) ?? "",
+          slot: slot,
+          question: `Il campo ${str(p.fieldName) ?? ""} è libero ${slot}?`.replace(/\s+/g, " "),
+        },
+      };
+    case "booking.notice": {
+      const pl = playerOf(p);
+      const code = codeOf(p);
+      const lines = [
+        "Prenotazione effettuata",
+        code,
+        place && `Campo: ${place}`,
+        slot && `Quando: ${slot}`,
+        pl.name && `Giocatore: ${pl.name}${pl.phone ? ` · ${pl.phone}` : ""}`,
+        `Origine: ${b.serviceName}`,
+        "Se è tutto corretto non devi fare nulla.",
+      ];
+      return {
+        title: "Prenotazione effettuata",
+        text: lines.filter(Boolean).join("\n"),
+        buttons: [{ id: `cfl:${bookingId}`, title: "Segnala variazione" }],
+        voiceVariables: {
+          ...baseVoiceVariables("booking_notice", b),
+          booking_code: code,
+          field_name: str(p.fieldName) ?? "",
+          structure_name: str(p.structureName) ?? "",
+          slot,
+          player_name: pl.name,
+          player_phone: pl.phone,
+        },
+      };
+    }
+    case "player.booked":
+      return {
+        title: "Prenotazione effettuata",
+        text: [`Prenotazione effettuata ${codeOf(p)}`.trim(), place && `Campo: ${place}`, slot && `Quando: ${slot}`].filter(Boolean).join("\n"),
+        buttons: [],
+        voiceVariables: {},
+      };
+    case "player.option_available":
+      return {
+        title: "Vuoi prenotare?",
+        text: [`${b.agentName} ha trovato un campo libero.`, place && `Campo: ${place}`, slot && `Quando: ${slot}`, "Apri l'app per prenotare."]
+          .filter(Boolean)
+          .join("\n"),
+        buttons: [],
+        voiceVariables: {},
+      };
+    case "player.option_lost":
+      return {
+        title: "Opzione non più disponibile",
+        text: [`L'opzione ${place} ${slot} non è più disponibile.`.replace(/\s+/g, " "), "Apri l'app per vedere altre disponibilità."].join("\n"),
+        buttons: [],
+        voiceVariables: {},
+      };
+    case "player.search_exhausted":
+      return {
+        title: "Nessuna disponibilità",
+        text: `${b.agentName} non ha trovato campi disponibili per la tua ricerca. Apri l'app per modificarla.`,
+        buttons: [],
+        voiceVariables: {},
+      };
+    case "player.conflict":
+      return {
+        title: "Problema segnalato dalla struttura",
+        text: [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), "Vuoi che cerchi un'alternativa con gli stessi vincoli?", "Apri l'app per decidere."].join("\n"),
+        buttons: [],
+        voiceVariables: {},
+      };
+    case "gestore.conflict_ack":
+      return {
+        title: "Segnalazione ricevuta",
+        text: `Segnalazione ricevuta ${codeOf(p)}. ${b.agentName} avvisa il giocatore.`.replace(/\s+/g, " "),
+        buttons: [],
+        voiceVariables: {},
+      };
+  }
+}

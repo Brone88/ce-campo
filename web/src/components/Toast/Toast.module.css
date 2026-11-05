@@ -1,0 +1,53 @@
+.region {
+  position: fixed;
+  right: var(--gutter);
+  bottom: calc(var(--height-nav) + var(--space-4) + env(safe-area-inset-bottom));
+  left: var(--gutter);
+  max-width: calc(var(--screen-max) - 2 * var(--gutter));
+  margin: 0 auto;
+  pointer-events: none;
+}
+
+.region > * + * {
+  margin-top: var(--space-2);
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: var(--font-size-md);
+  pointer-events: auto;
+  animation: toast-in var(--motion-fast) ease-out;
+}
+
+.message {
+  flex: 1;
+}
+
+.close {
+  width: 32px;
+  aspect-ratio: 1;
+  flex-shrink: 0;
+  color: inherit;
+}
+
+.close:focus-visible {
+  outline-color: var(--color-lime);
+}
+
+.glyph {
+  font-size: 20px;
+  line-height: 1;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}

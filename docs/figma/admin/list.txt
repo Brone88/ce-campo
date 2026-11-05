@@ -1,0 +1,232 @@
+# Admin · list · Strutture [91:521]
+# Fonte: Figma 7K9SRPcHIBd1wB2kBSV2gw nodo 90:512, REST 2026-11-03
+FRAME Admin · list · Strutture [91:521] @0,0 1440x1000 col gap=0 pad=0/0/0/0 align=/ fill=#f7f8f4 clip
+  FRAME Contenuto scorrevole [91:522] @0,0 1440x1000 col gap=0 pad=0/0/0/0 align=/ clip
+    FRAME Pagina · Strutture [91:523] @0,0 1440x1000 col gap=0 pad=0/0/0/0 align=/
+      FRAME body [91:524] @0,0 1440x967 col gap=0 pad=0/0/0/0 align=/ fill=#f7f8f4
+        FRAME shell [91:525] @246,0 1194x967 col gap=0 pad=0/0/0/0 align=/
+          INSTANCE Admin / header / 25822fd4 [91:541] @246,0 1194x83 col gap=0 pad=0/0/0/0 align=/
+            FRAME header [I91:541;91:527] @246,0 1194x83 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+              FRAME crumb [I91:541;91:528] @289,35 216x13 col gap=0 pad=0/0/0/0 align=/
+                T "Amministrazione " @289,35 82x13 Arimo 400 11px lh=13 LEFT color=#949b95
+                FRAME span [I91:541;91:530] @397,35 108x13 col gap=0 pad=0/0/0/0 align=/
+                  T "/ Gestione strutture" @397,35 94x13 Arimo 400 11px lh=13 LEFT color=#3d5144
+              FRAME header-right [I91:541;91:532] @1149,24 248x34 col gap=0 pad=0/0/0/0 align=/
+                FRAME demo [I91:541;91:533] @1149,29 136x24 col gap=0 pad=0/0/0/0 align=/ fill=#f5f5ed stroke=#e4e6da/1 r=5
+                  T "MOCKUP · DATI DEMO" @1159,36 114x10 Arimo 400 9px lh=10 LEFT color=#808675
+                FRAME iconbtn [I91:541;91:535] @1308,30 32x22 col gap=0 pad=0/0/0/0 align=/
+                  FRAME Icona / [object Object] [I91:541;91:536] @1314,31 20x20 clip
+                    VECTOR Vector [I91:541;91:537] @1318,34 12x14 stroke=#6b786c/1.25
+                  FRAME i [I91:541;91:538] @1331,32 5x5 col gap=0 pad=0/0/0/0 align=/ fill=#b4c985 r=2.5
+                FRAME avatar small [I91:541;91:539] @1363,24 34x34 col gap=0 pad=0/0/0/0 align=/ fill=#e9eddf stroke=#ffffff/3 r=17
+                  T "BA" @1372,35 16x13 Arimo 700 11px lh=13 LEFT color=#526343
+          FRAME main [91:556] @246,83 1194x835 col gap=0 pad=0/0/0/0 align=/
+            FRAME heading [91:557] @289,121 1108x95 col gap=0 pad=0/0/0/0 align=/
+              FRAME div [91:558] @289,121 424x95 col gap=0 pad=0/0/0/0 align=/
+                FRAME eyebrow [91:559] @289,121 424x11 col gap=0 pad=0/0/0/0 align=/
+                  T "AMMINISTRAZIONE DIGITAL MOP" @289,121 207x11 Arimo 700 10px lh=11 LEFT color=#87957e
+                FRAME h1 [91:561] @289,142 424x36 col gap=0 pad=0/0/0/0 align=/
+                  T "Le strutture, ben organizzate." @289,142 369x36 Arimo 400 31px lh=36 LEFT color=#193c32
+                FRAME p [91:563] @289,188 424x20 col gap=0 pad=0/0/0/0 align=/
+                  T "Anagrafiche e regole operative a disposizione del tuo agente." @289,190 326x14 Arimo 400 12px lh=14 LEFT color=#7c857f
+              INSTANCE Admin / a / 9123fdc7 [91:568] @1239,148 159x40 col gap=0 pad=0/0/0/0 align=/
+                FRAME btn primary [I91:568;91:566] @1239,148 159x40 col gap=0 pad=0/0/0/0 align=/ fill=#254d3d stroke=#254d3d/1 r=7
+                  T "+ Nuova struttura" @1257,161 100x14 Arimo 700 12px lh=14 LEFT color=#ffffff
+            FRAME stats [91:571] @289,244 1108x116 col gap=0 pad=0/0/0/0 align=/
+              FRAME stat [91:572] @289,244 358x116 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=11
+                FRAME stat-top [91:573] @311,264 314x13 col gap=0 pad=0/0/0/0 align=/
+                  T "Strutture censite" @311,264 81x13 Arimo 400 11px lh=13 LEFT color=#818a7f
+                FRAME strong [91:575] @311,291 16x31 col gap=0 pad=0/0/0/0 align=/
+                  T "4" @311,291 16x31 Arimo 400 27px lh=31 LEFT color=#193c32
+                FRAME small [91:577] @336,307 41x11 col gap=0 pad=0/0/0/0 align=/
+                  T "in totale" @336,307 36x11 Arimo 400 10px lh=11 LEFT color=#90988e
+                FRAME foot [91:579] @311,329 314x11 col gap=0 pad=0/0/0/0 align=/
+                  T "2 attive · 1 sospesa · 1 bozza" @311,329 131x11 Arimo 400 10px lh=11 LEFT color=#7b9569
+              FRAME stat [91:581] @664,244 358x116 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=11
+                FRAME stat-top [91:582] @686,264 314x13 col gap=0 pad=0/0/0/0 align=/
+                  T "Campi configurati" @686,264 86x13 Arimo 400 11px lh=13 LEFT color=#818a7f
+                FRAME strong [91:584] @686,291 16x31 col gap=0 pad=0/0/0/0 align=/
+                  T "9" @686,291 16x31 Arimo 400 27px lh=31 LEFT color=#193c32
+                FRAME small [91:586] @711,307 31x11 col gap=0 pad=0/0/0/0 align=/
+                  T "campi" @711,307 27x11 Arimo 400 10px lh=11 LEFT color=#90988e
+                FRAME foot [91:588] @686,329 314x11 col gap=0 pad=0/0/0/0 align=/
+                  T "Calcio a 5, 7 e 11" @686,329 78x11 Arimo 400 10px lh=11 LEFT color=#7b9569
+              FRAME stat [91:590] @1039,244 358x116 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=11
+                FRAME stat-top [91:591] @1061,264 314x13 col gap=0 pad=0/0/0/0 align=/
+                  T "Da completare" @1061,264 72x13 Arimo 400 11px lh=13 LEFT color=#818a7f
+                FRAME strong [91:593] @1061,291 16x31 col gap=0 pad=0/0/0/0 align=/
+                  T "1" @1061,291 16x31 Arimo 400 27px lh=31 LEFT color=#193c32
+                FRAME small [91:595] @1086,307 44x11 col gap=0 pad=0/0/0/0 align=/
+                  T "struttura" @1086,307 37x11 Arimo 400 10px lh=11 LEFT color=#90988e
+                FRAME foot [91:597] @1061,329 314x11 col gap=0 pad=0/0/0/0 align=/
+                  T "Autorizzazione di contatto mancante" @1061,329 162x11 Arimo 400 10px lh=11 LEFT color=#7b9569
+            FRAME card [91:599] @289,390 1108x412 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=12
+              FRAME filterbar [91:600] @313,414 1060x44 col gap=0 pad=0/0/0/0 align=/
+                FRAME admin-search [91:601] @313,414 805x44 col gap=0 pad=0/0/0/0 align=/ fill=#fafbf7 stroke=#dfe5d8/1 r=7
+                  T "Cerca per nome, comune o indirizzo…" @326,427 240x17 Arimo 400 14px lh=17 LEFT color=#7c857f
+                FRAME admin-filter [91:603] @1133,414 240x44 col gap=0 pad=0/0/0/0 align=/ fill=#fafbf7 stroke=#dfe5d8/1 r=7
+                  T "Tutti gli stati" @1146,427 75x17 Arimo 400 14px lh=17 LEFT color=#304936
+                  FRAME Frame [91:605] @1358,433 10x6 clip
+                    VECTOR Vector [91:606] @1359,434 8x4 stroke=#254d3d/1.5
+              FRAME admin-results [91:607] @313,475 1060x303 col gap=0 pad=0/0/0/0 align=/
+                FRAME table-wrap [91:608] @313,475 1060x303 col gap=0 pad=0/0/0/0 align=/ clip
+                  FRAME table [91:609] @313,475 1060x303 col gap=0 pad=0/0/0/0 align=/
+                    FRAME thead [91:610] @313,475 1060x40 col gap=0 pad=0/0/0/0 align=/
+                      FRAME tr [91:611] @313,475 1060x40 col gap=0 pad=0/0/0/0 align=/
+                        FRAME th [91:612] @313,475 259x40 col gap=0 pad=0/0/0/0 align=/ stroke=#e5e8e1/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "Struttura" @325,489 39x11 Arimo 400 10px lh=11 LEFT color=#95a08e
+                        FRAME th [91:614] @572,475 272x40 col gap=0 pad=0/0/0/0 align=/ stroke=#e5e8e1/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "Comune / indirizzo" @584,489 83x11 Arimo 400 10px lh=11 LEFT color=#95a08e
+                        FRAME th [91:616] @844,475 96x40 col gap=0 pad=0/0/0/0 align=/ stroke=#e5e8e1/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "Campi" @856,489 29x11 Arimo 400 10px lh=11 LEFT color=#95a08e
+                        FRAME th [91:618] @941,475 126x40 col gap=0 pad=0/0/0/0 align=/ stroke=#e5e8e1/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "Tipologie" @953,489 41x11 Arimo 400 10px lh=11 LEFT color=#95a08e
+                        FRAME th [91:620] @1066,475 163x40 col gap=0 pad=0/0/0/0 align=/ stroke=#e5e8e1/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "Stato" @1078,489 24x11 Arimo 400 10px lh=11 LEFT color=#95a08e
+                        FRAME th [91:622] @1230,475 143x40 col gap=0 pad=0/0/0/0 align=/ stroke=#e5e8e1/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                    FRAME tbody [91:623] @313,514 1060x264 col gap=0 pad=0/0/0/0 align=/
+                      FRAME tr [91:624] @313,514 1060x66 col gap=0 pad=0/0/0/0 align=/
+                        FRAME td [91:625] @313,514 259x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "Circolo degli Ulivi" @325,541 85x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:627] @572,514 272x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "Roma · Via degli Ulivi 24" @584,541 121x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:629] @844,514 96x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "3" @856,541 7x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:631] @941,514 126x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "5 · 7 · 11" @953,541 44x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:633] @1066,514 163x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          INSTANCE Admin / span / d041a728 [91:639] @1078,537 60x20 col gap=0 pad=0/0/0/0 align=/
+                            FRAME badge  [I91:639;91:635] @1078,537 60x20 col gap=0 pad=0/0/0/0 align=/ fill=#eff4e8 r=5
+                              FRAME span [I91:639;91:636] @1086,542 8x10 col gap=0 pad=0/0/0/0 align=/
+                                T "●" @1086,542 6x10 Arimo 700 9px lh=10 LEFT color=#587643
+                              T "Attiva" @1099,542 26x10 Arimo 700 9px lh=10 LEFT color=#587643
+                        FRAME td [91:644] @1230,514 143x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          INSTANCE Admin / button / de26c4f6 [91:648] @1242,533 59x29 col gap=0 pad=0/0/0/0 align=/
+                            FRAME btn  [I91:648;91:646] @1242,533 59x29 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                              T "Apri ↗" @1254,542 33x11 Arimo 700 10px lh=11 LEFT color=#193c32
+                      FRAME tr [91:651] @313,580 1060x66 col gap=0 pad=0/0/0/0 align=/
+                        FRAME td [91:652] @313,580 259x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "Sporting Verde" @325,607 73x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:654] @572,580 272x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "Roma · Via del Parco 8" @584,607 114x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:656] @844,580 96x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "3" @856,607 7x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:658] @941,580 126x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "5 · 7" @953,607 23x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:660] @1066,580 163x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          INSTANCE Admin / span / d041a728 [91:661] @1078,603 60x20 col gap=0 pad=0/0/0/0 align=/
+                            FRAME badge  [I91:661;91:635] @1078,603 60x20 col gap=0 pad=0/0/0/0 align=/ fill=#eff4e8 r=5
+                              FRAME span [I91:661;91:636] @1086,608 8x10 col gap=0 pad=0/0/0/0 align=/
+                                T "●" @1086,608 6x10 Arimo 700 9px lh=10 LEFT color=#587643
+                              T "Attiva" @1099,608 26x10 Arimo 700 9px lh=10 LEFT color=#587643
+                        FRAME td [91:666] @1230,580 143x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          INSTANCE Admin / button / de26c4f6 [91:667] @1242,599 59x29 col gap=0 pad=0/0/0/0 align=/
+                            FRAME btn  [I91:667;91:646] @1242,599 59x29 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                              T "Apri ↗" @1254,608 33x11 Arimo 700 10px lh=11 LEFT color=#193c32
+                      FRAME tr [91:670] @313,646 1060x66 col gap=0 pad=0/0/0/0 align=/
+                        FRAME td [91:671] @313,646 259x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "Centro Sportivo Aurora" @325,673 112x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:673] @572,646 272x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "Roma · Via Aurora 12" @584,673 106x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:675] @844,646 96x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "2" @856,673 7x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:677] @941,646 126x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          T "5 · 11" @953,673 28x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:679] @1066,646 163x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          INSTANCE Admin / span / a9a1708c [91:685] @1078,669 71x20 col gap=0 pad=0/0/0/0 align=/
+                            FRAME badge amber [I91:685;91:681] @1078,669 71x20 col gap=0 pad=0/0/0/0 align=/ fill=#fbf3df r=5
+                              FRAME span [I91:685;91:682] @1086,674 8x10 col gap=0 pad=0/0/0/0 align=/
+                                T "●" @1086,674 6x10 Arimo 700 9px lh=10 LEFT color=#9e782d
+                              T "Sospesa" @1099,674 38x10 Arimo 700 9px lh=10 LEFT color=#9e782d
+                        FRAME td [91:690] @1230,646 143x66 col gap=0 pad=0/0/0/0 align=/ stroke=#edf0e8/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                          INSTANCE Admin / button / de26c4f6 [91:691] @1242,665 59x29 col gap=0 pad=0/0/0/0 align=/
+                            FRAME btn  [I91:691;91:646] @1242,665 59x29 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                              T "Apri ↗" @1254,674 33x11 Arimo 700 10px lh=11 LEFT color=#193c32
+                      FRAME tr [91:694] @313,712 1060x66 col gap=0 pad=0/0/0/0 align=/
+                        FRAME td [91:695] @313,712 259x66 col gap=0 pad=0/0/0/0 align=/
+                          T "Arena Nord" @325,739 57x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:697] @572,712 272x66 col gap=0 pad=0/0/0/0 align=/
+                          T "Roma · Via delle Rose 4" @584,739 120x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:699] @844,712 96x66 col gap=0 pad=0/0/0/0 align=/
+                          T "1" @856,739 7x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:701] @941,712 126x66 col gap=0 pad=0/0/0/0 align=/
+                          T "7" @953,739 7x13 Arimo 400 11px lh=13 LEFT color=#193c32
+                        FRAME td [91:703] @1066,712 163x66 col gap=0 pad=0/0/0/0 align=/
+                          INSTANCE Admin / span / adf0d5f3 [91:709] @1078,735 59x20 col gap=0 pad=0/0/0/0 align=/
+                            FRAME badge amber [I91:709;91:705] @1078,735 59x20 col gap=0 pad=0/0/0/0 align=/ fill=#fbf3df r=5
+                              FRAME span [I91:709;91:706] @1086,740 8x10 col gap=0 pad=0/0/0/0 align=/
+                                T "●" @1086,740 6x10 Arimo 700 9px lh=10 LEFT color=#9e782d
+                              T "Bozza" @1099,740 27x10 Arimo 700 9px lh=10 LEFT color=#9e782d
+                        FRAME td [91:714] @1230,712 143x66 col gap=0 pad=0/0/0/0 align=/
+                          INSTANCE Admin / button / de26c4f6 [91:715] @1242,731 59x29 col gap=0 pad=0/0/0/0 align=/
+                            FRAME btn  [I91:715;91:646] @1242,731 59x29 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                              T "Apri ↗" @1254,740 33x11 Arimo 700 10px lh=11 LEFT color=#193c32
+            FRAME note  [91:718] @289,819 1108x75 col gap=0 pad=0/0/0/0 align=/ fill=#edf2e5 stroke=#e1e8d8/1 r=10
+              FRAME Icona / [object Object] [91:719] @310,839 20x20 clip
+                VECTOR Vector [91:720] @313,840 13x17 stroke=#193c32/1.25
+                VECTOR Vector [91:721] @317,846 7x5 stroke=#193c32/1.25
+              FRAME div [91:722] @343,837 661x39 col gap=0 pad=0/0/0/0 align=/
+                FRAME b [91:723] @343,839 300x14 col gap=0 pad=0/0/0/0 align=/
+                  T "Una struttura attiva non significa un campo libero" @343,839 261x14 Arimo 400 12px lh=14 LEFT color=#193c32
+                FRAME p [91:725] @343,858 661x18 col gap=0 pad=0/0/0/0 align=/
+                  T "L’agente verifica la disponibilità. Le anagrafiche definiscono offerta e regole di contatto, non l’inventario delle strutture." @343,860 574x13 Arimo 400 11px lh=13 LEFT color=#7c857f
+          FRAME footer [91:727] @246,918 1194x49 col gap=0 pad=0/0/0/0 align=/
+            FRAME span [91:728] @289,933 147x10 col gap=0 pad=0/0/0/0 align=/
+              T "Digital Mop · Tu pensa a giocare." @289,933 133x10 Arimo 400 9px lh=10 LEFT color=#a1a798
+            FRAME span [91:730] @1261,933 136x10 col gap=0 pad=0/0/0/0 align=/
+              T "Proposta UX/UI · Ottobre 2026" @1261,933 124x10 Arimo 400 9px lh=10 LEFT color=#a1a798
+      FRAME Azione · + Nuova struttura [91:819] @1239,148 159x40 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0
+      FRAME Azione · Apri ↗ [91:820] @1242,533 59x29 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0
+      FRAME Azione · Apri ↗ [91:821] @1242,599 59x29 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0
+      FRAME Azione · Apri ↗ [91:822] @1242,665 59x29 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0
+      FRAME Azione · Apri ↗ [91:823] @1242,731 59x29 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0
+  INSTANCE Admin / aside / 414eca0c [91:772] @0,0 246x1000 col gap=0 pad=0/0/0/0 align=/
+    FRAME aside [I91:772;91:733] @0,0 246x1000 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/0 sides={"top":0,"right":1,"bottom":0,"left":0}
+      FRAME brand [I91:772;91:734] @23,34 199x34 col gap=0 pad=0/0/0/0 align=/
+        FRAME brandmark [I91:772;91:735] @23,34 35x34 col gap=0 pad=0/0/0/0 align=/
+          T "m" @23,32 27x38 Tinos 700 32px lh=38 LEFT color=#193c32
+          FRAME span [I91:772;91:737] @39,21 20x34 col gap=0 pad=0/0/0/0 align=/
+            T "•" @39,19 12x38 Tinos 700 32px lh=38 LEFT color=#9eba64
+        T "digital mop" @67,39 108x25 Arimo 700 22px lh=25 LEFT color=#193c32
+        FRAME branddot [I91:772;91:740] @206,41 9x11 col gap=0 pad=0/0/0/0 align=/
+          T "®" @206,41 8x11 Arimo 700 10px lh=11 LEFT color=#193c32
+      FRAME workspace [I91:772;91:742] @33,117 179x15 col gap=0 pad=0/0/0/0 align=/
+        T "DIGITAL MOP " @33,117 80x11 Arimo 400 10px lh=11 LEFT color=#8d938e
+        FRAME span [I91:772;91:744] @173,117 39x15 col gap=0 pad=0/0/0/0 align=/ fill=#f1f3ed r=3
+          T "ADMIN" @178,120 28x9 Arimo 400 8px lh=9 LEFT color=#8d938e
+      FRAME nav [I91:772;91:746] @23,150 199x312 col gap=0 pad=0/0/0/0 align=/
+        FRAME active [I91:772;91:747] @23,155 199x44 col gap=0 pad=0/0/0/0 align=/ fill=#eaf0e4 r=8
+          FRAME Icona / [object Object] [I91:772;91:748] @38,168 18x18 clip
+            VECTOR Vector [I91:772;91:749] @39,170 17x14 stroke=#254d3d/1.125
+          T "Strutture" @69,170 55x15 Arimo 700 13px lh=15 LEFT color=#254d3d
+        FRAME a [I91:772;91:751] @23,204 199x44 col gap=0 pad=0/0/0/0 align=/ r=8
+          FRAME Icona / [object Object] [I91:772;91:752] @38,217 18x18 clip
+            VECTOR Vector [I91:772;91:753] @40,221 14x12 stroke=#727d75/1.125
+            VECTOR Vector [I91:772;91:754] @40,219 14x9 stroke=#727d75/1.125
+          T "Disponibilità rilevate" @69,219 116x15 Arimo 400 13px lh=15 LEFT color=#727d75
+        FRAME label [I91:772;91:756] @37,279 171x11 col gap=0 pad=0/0/0/0 align=/
+          T "ESPLORA IL MOCKUP" @37,279 132x11 Arimo 400 10px lh=11 LEFT color=#999f99
+        FRAME a [I91:772;91:758] @23,303 199x44 col gap=0 pad=0/0/0/0 align=/ r=8
+          FRAME Icona / [object Object] [I91:772;91:759] @38,316 18x18 clip
+            VECTOR Vector [I91:772;91:760] @40,318 14x14 stroke=#727d75/1.125
+          T "Area utente" @69,318 68x15 Arimo 400 13px lh=15 LEFT color=#727d75
+        FRAME a [I91:772;91:762] @23,352 199x56 col gap=0 pad=0/0/0/0 align=/ r=8
+          FRAME Icona / [object Object] [I91:772;91:763] @38,371 18x18 clip
+            VECTOR Vector [I91:772;91:764] @39,373 17x14 stroke=#727d75/1.125
+          T "Accesso " @69,365 50x15 Arimo 400 13px lh=15 LEFT color=#727d75
+          T "amministratore" @69,380 87x15 Arimo 400 13px lh=15 LEFT color=#727d75
+        FRAME a [I91:772;91:767] @23,413 199x44 col gap=0 pad=0/0/0/0 align=/ r=8
+          FRAME Icona / [object Object] [I91:772;91:768] @38,426 18x18 clip
+            VECTOR Vector [I91:772;91:769] @41,428 12x15 stroke=#727d75/1.125
+            VECTOR Vector [I91:772;91:770] @44,433 6x5 stroke=#727d75/1.125
+          T "Note di progetto" @69,428 93x15 Arimo 400 13px lh=15 LEFT color=#727d75
+  FRAME Azione · m
+•
+digital mop
+® [91:812] @23,34 199x34 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0
+  FRAME Azione · Strutture [91:813] @23,155 199x44 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0
+  FRAME Azione · Disponibilità rilevate [91:814] @23,204 199x44 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0
+  FRAME Azione · Area utente [91:815] @23,303 199x44 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0
+  FRAME Azione · Accesso amministratore [91:816] @23,352 199x56 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0
+  FRAME Azione · Note di progetto [91:817] @23,413 199x44 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0
+  FRAME Azione · Notifiche [91:818] @1308,30 32x22 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0

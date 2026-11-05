@@ -1,0 +1,251 @@
+/** /api/me/* — profilo, preferenze (UC29), canali (UC24), Web Push. */
+import { and, count, eq, inArray } from "drizzle-orm";
+import { Router } from "express";
+import { HomeSchema, PrefsSchema, PrimaryChannelSchema, PushSubscriptionSchema, PushUnsubscribeSchema } from "@cecampo/shared";
+import { db, schema } from "../../db/client";
+import {
+  cancelTelegramLink,
+  confirmTelegramLink,
+  createTelegramLinkRequest,
+  createWhatsAppLinkRequest,
+  findActiveLink,
+  getTelegramLinkRequest,
+  getWhatsAppLinkStatus,
+  insertActiveLink,
+  LinkError,
+  revokeLink,
+  setPrimaryLink,
+} from "../../channels/linking";
+import { setPlayerHome } from "../../domain/prefs";
+import { geocode } from "../../metering/providers/photon";
+import { ProviderError } from "../../metering/providers/errors";
+import { inShortOperation } from "../../channels/ops";
+import { requireUser } from "../../http/auth";
+import { buildChannels, buildMe, setPrimaryChannel } from "../../http/me";
+import type { AppOptions } from "../../http/options";
+import { limiter } from "../../http/ratelimit";
+import { httpError, parse, requireUserId } from "../../http/util";
+
+const { users, authMethods, playerPrefs, fields, channelLinks, pushSubscriptions } = schema;
+
+/** Un solo candidato per etichetta (confronto senza maiuscole e spazi ai bordi). */
+export function dedupeByLabel<T extends { label: string }>(items: T[]): T[] {
+  const seen = new Set<string>();
+  return items.filter((i) => {
+    const k = i.label.trim().toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+export function prefsView(p: typeof playerPrefs.$inferSelect | undefined) {
+  return {
+    orderedFieldIds: p?.orderedFieldIds ?? [],
+    excludedFieldIds: p?.excludedFieldIds ?? [],
+    automaticBookingDefault: p?.automaticBookingDefault ?? false,
+    footballType: (p?.footballType ?? null) as 5 | 7 | 9 | 11 | null,
+    radiusKm: p?.radiusKm ?? 10,
+    environment: p?.environment ?? null,
+    maxPriceCents: p?.maxPriceCents ?? null,
+    home: p?.homeLat != null && p.homeLng != null ? { lat: p.homeLat, lng: p.homeLng, label: p.homeLabel ?? null } : null,
+  };
+}
+
+export function meRouter(opts: AppOptions): Router {
+  const r = Router();
+  r.use(requireUser);
+  const linkLimit = limiter(opts.rateLimit, 10 * 60_000, 20);
+  const geocodeLimit = limiter(opts.rateLimit, 60_000, 30);
+
+  r.get("/", async (req, res) => {
+    const me = await buildMe(requireUserId(req));
+    if (!me) return void res.status(401).json({ error: "unauthenticated" });
+    res.json(me);
+  });
+
+  /* ───────── Metodi di accesso ───────── */
+
+  r.get("/auth-methods", async (req, res) => {
+    const me = await buildMe(requireUserId(req));
+    res.json({ authMethods: me?.authMethods ?? [] });
+  });
+
+  r.delete("/auth-methods/:id", async (req, res) => {
+    const userId = requireUserId(req);
+    const id = String(req.params.id);
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw httpError(404, "not_found");
+    // Serialized per user (row lock on the user): count + delete cannot interleave with a twin request.
+    await db.transaction(async (tx) => {
+      await tx.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.id, userId)).for("update");
+      const [{ n } = { n: 0 }] = await tx.select({ n: count() }).from(authMethods).where(eq(authMethods.userId, userId));
+      if (n <= 1) throw httpError(409, "last_auth_method");
+      const del = await tx.delete(authMethods).where(and(eq(authMethods.id, id), eq(authMethods.userId, userId))).returning({ id: authMethods.id });
+      if (del.length === 0) throw httpError(404, "not_found");
+    });
+    res.json({ ok: true });
+  });
+
+  /* ───────── Preferenze (UC29) ───────── */
+
+  r.get("/prefs", async (req, res) => {
+    const [p] = await db.select().from(playerPrefs).where(eq(playerPrefs.userId, requireUserId(req)));
+    res.json(prefsView(p));
+  });
+
+  r.put("/prefs", async (req, res) => {
+    const userId = requireUserId(req);
+    const body = parse(PrefsSchema, req.body);
+    const ids = [...new Set([...body.orderedFieldIds, ...body.excludedFieldIds])];
+    if (ids.length) {
+      const found = await db.select({ id: fields.id }).from(fields).where(inArray(fields.id, ids));
+      if (found.length !== ids.length) throw httpError(422, "unknown_field");
+    }
+    const values = {
+      orderedFieldIds: body.orderedFieldIds,
+      excludedFieldIds: body.excludedFieldIds,
+      automaticBookingDefault: body.automaticBookingDefault,
+      footballType: body.footballType,
+      radiusKm: body.radiusKm,
+      environment: body.environment,
+      maxPriceCents: body.maxPriceCents,
+      ...(body.home === undefined
+        ? {}
+        : { homeLat: body.home?.lat ?? null, homeLng: body.home?.lng ?? null, homeLabel: body.home?.label ?? null }),
+      updatedAt: new Date(),
+    };
+    const [row] = await db
+      .insert(playerPrefs)
+      .values({ userId, ...values })
+      .onConflictDoUpdate({ target: playerPrefs.userId, set: values })
+      .returning();
+    res.json(prefsView(row));
+  });
+
+  /** Posizione del giocatore: un solo campo, senza riscrivere le altre preferenze. */
+  r.put("/home", async (req, res) => {
+    const userId = requireUserId(req);
+    const { home } = parse(HomeSchema, req.body);
+    res.json(prefsView(await setPlayerHome(userId, home)));
+  });
+
+  r.get("/geocode", geocodeLimit, async (req, res) => {
+    const userId = requireUserId(req);
+    const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    if (q.length < 3 || q.length > 200) throw httpError(400, "invalid_query");
+    const [p] = await db.select().from(playerPrefs).where(eq(playerPrefs.userId, userId));
+    const bias = p?.homeLat != null && p.homeLng != null ? { lat: p.homeLat, lng: p.homeLng } : undefined;
+    try {
+      res.json({ results: dedupeByLabel(await geocode(q, bias)) });
+    } catch (e) {
+      if (e instanceof ProviderError) throw httpError(502, "geocoder_unavailable");
+      throw e;
+    }
+  });
+
+  /* ───────── Canali (UC24) ───────── */
+
+  r.get("/channels", async (req, res) => {
+    res.json(await buildChannels(requireUserId(req)));
+  });
+
+  r.put("/channels/primary", async (req, res) => {
+    const userId = requireUserId(req);
+    const { provider } = parse(PrimaryChannelSchema, req.body);
+    await setPrimaryChannel(userId, provider);
+    res.json(await buildChannels(userId));
+  });
+
+  r.post("/channels/email/link", async (req, res) => {
+    const userId = requireUserId(req);
+    const [u] = await db.select().from(users).where(eq(users.id, userId));
+    if (!u?.emailVerifiedAt) throw httpError(409, "email_not_verified");
+    if (!(await findActiveLink(userId, "email"))) await insertActiveLink(db, { userId, provider: "email", externalUserId: u.email });
+    res.status(201).json(await buildChannels(userId));
+  });
+
+  r.delete("/channels/email", async (req, res) => {
+    const userId = requireUserId(req);
+    if (!(await revokeLink(userId, "email"))) throw httpError(404, "not_linked");
+    res.json(await buildChannels(userId));
+  });
+
+  /* Telegram: pending -> claimed (webhook) -> completed (conferma PWA, anche in demo). */
+  r.post("/channels/telegram/link", linkLimit, async (req, res) => {
+    const userId = requireUserId(req);
+    try {
+      const out = await inShortOperation({ type: "linking", userId, actorRole: "player", channel: "pwa" }, () => createTelegramLinkRequest(userId));
+      res.status(201).json(out);
+    } catch (e) {
+      if (e instanceof LinkError) throw httpError(409, e.reason);
+      throw e;
+    }
+  });
+  r.get("/channels/telegram/link", async (req, res) => {
+    const s = await getTelegramLinkRequest(requireUserId(req));
+    res.json({ ...s, expiresAt: "expiresAt" in s && s.expiresAt ? s.expiresAt.toISOString() : undefined });
+  });
+  r.post("/channels/telegram/link/confirm", linkLimit, async (req, res) => {
+    const out = await confirmTelegramLink(requireUserId(req));
+    if (!out.ok) throw httpError(out.reason === "already_linked" ? 409 : 400, out.reason);
+    res.json(await buildChannels(requireUserId(req)));
+  });
+  r.post("/channels/telegram/link/cancel", async (req, res) => {
+    await cancelTelegramLink(requireUserId(req));
+    res.json({ ok: true });
+  });
+  r.delete("/channels/telegram", async (req, res) => {
+    const userId = requireUserId(req);
+    if (!(await revokeLink(userId, "telegram"))) throw httpError(404, "not_linked");
+    res.json(await buildChannels(userId));
+  });
+
+  /* WhatsApp: codice DM-WA-... inviato al numero business; il link si crea sul webhook firmato. */
+  r.post("/channels/whatsapp/link", linkLimit, async (req, res) => {
+    const userId = requireUserId(req);
+    if (await findActiveLink(userId, "whatsapp")) throw httpError(409, "already_linked");
+    const out = await inShortOperation({ type: "linking", userId, actorRole: "player", channel: "pwa" }, () => createWhatsAppLinkRequest(userId));
+    res.status(201).json({ code: out.code, linkUrl: out.linkUrl, expiresAt: out.expiresAt.toISOString() });
+  });
+  r.get("/channels/whatsapp/link", async (req, res) => {
+    const s = await getWhatsAppLinkStatus(requireUserId(req));
+    res.json({ ...s, expiresAt: "expiresAt" in s && s.expiresAt ? s.expiresAt.toISOString() : undefined });
+  });
+  r.delete("/channels/whatsapp", async (req, res) => {
+    const userId = requireUserId(req);
+    if (!(await revokeLink(userId, "whatsapp"))) throw httpError(404, "not_linked");
+    res.json(await buildChannels(userId));
+  });
+
+  /* ───────── Web Push ───────── */
+
+  const subscribe = async (req: import("express").Request, res: import("express").Response) => {
+    const userId = requireUserId(req);
+    const body = parse(PushSubscriptionSchema, req.body);
+    const values = {
+      userId,
+      endpoint: body.endpoint,
+      p256dh: body.keys.p256dh,
+      auth: body.keys.auth,
+      userAgent: req.get("user-agent")?.slice(0, 300) ?? null,
+    };
+    await db
+      .insert(pushSubscriptions)
+      .values(values)
+      .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: { userId, p256dh: values.p256dh, auth: values.auth, userAgent: values.userAgent } });
+    res.status(201).json({ ok: true });
+  };
+  const unsubscribe = async (req: import("express").Request, res: import("express").Response) => {
+    const userId = requireUserId(req);
+    const body = parse(PushUnsubscribeSchema, req.body);
+    await db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.userId, userId), eq(pushSubscriptions.endpoint, body.endpoint)));
+    res.json({ ok: true });
+  };
+  r.post("/push-subscriptions", subscribe);
+  r.delete("/push-subscriptions", unsubscribe);
+  // alias del contratto docs/02 §7.2
+  r.post("/push/subscribe", subscribe);
+  r.delete("/push/subscribe", unsubscribe);
+
+  return r;
+}

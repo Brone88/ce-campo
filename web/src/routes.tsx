@@ -1,0 +1,96 @@
+import { lazy, type ReactElement } from "react";
+import { Navigate } from "react-router-dom";
+import { StubPage } from "./pages/StubPage";
+import { PlayerHome } from "./pages/player/Home";
+import { SearchForm } from "./pages/player/SearchForm";
+import { SearchRecap } from "./pages/player/SearchRecap";
+import { SearchProgress } from "./pages/player/SearchProgress";
+import { History } from "./pages/player/History";
+import { BookingDetail } from "./pages/player/BookingDetail";
+import { Account } from "./pages/player/Account";
+import { Position } from "./pages/player/Position";
+import { Prefs } from "./pages/player/Prefs";
+import { Channels } from "./pages/player/Channels";
+import { Login } from "./pages/player/Login";
+import { Recover } from "./pages/player/Recover";
+import { Register } from "./pages/player/Register";
+import { Verify } from "./pages/player/Verify";
+import type { Access } from "./core/session";
+import { GestoreHome } from "./pages/gestore/Home";
+import { GestoreCalendar } from "./pages/gestore/Calendar";
+import { GestoreRecurring } from "./pages/gestore/Recurring";
+import { GestoreAccount } from "./pages/gestore/Account";
+import { GestoreStructure } from "./pages/gestore/Structure";
+import { GestoreFields } from "./pages/gestore/Fields";
+import { GestoreChannels } from "./pages/gestore/Channels";
+import { GestoreSubscription } from "./pages/gestore/Subscription";
+import { GestoreRegister } from "./pages/gestore/Register";
+import { GestoreBookingDetail, GestoreConflictForm } from "./pages/gestore/BookingDetail";
+import { GestoreEventDetail } from "./pages/gestore/EventDetail";
+
+const lazyAdmin = <K extends string>(load: () => Promise<Record<K, React.ComponentType>>, name: K) => lazy(() => load().then((m) => ({ default: m[name] })));
+// >>> admin
+const AdminLogin = lazyAdmin(() => import("./pages/admin/AdminLogin"), "AdminLogin");
+const AdminStructures = lazyAdmin(() => import("./pages/admin/AdminStructures"), "AdminStructures");
+const AdminWizard = lazyAdmin(() => import("./pages/admin/AdminWizard"), "AdminWizard");
+const AdminStructure = lazyAdmin(() => import("./pages/admin/AdminStructure"), "AdminStructure");
+const AdminReport = lazyAdmin(() => import("./pages/admin/AdminReport"), "AdminReport");
+const AdminOperation = lazyAdmin(() => import("./pages/admin/AdminOperation"), "AdminOperation");
+const AdminCycle = lazyAdmin(() => import("./pages/admin/AdminCycle"), "AdminCycle");
+// <<< admin
+
+export interface AppRoute {
+  path: string;
+  element: ReactElement;
+  /** Guardia (core/session): guest = solo anonimi, any = qualsiasi utente, player/gestore = ruolo. Assente = pubblica. */
+  access?: Access;
+}
+
+/** Tutte le route della PWA (docs/05-figma-map.md) e dell'admin (docs/06-admin.md). */
+export const routes: AppRoute[] = [
+  { path: "/", element: <Navigate to="/prenota" replace /> },
+
+  // Giocatore
+  { path: "/prenota", element: <PlayerHome />, access: "player" },
+  { path: "/prenota/riepilogo", element: <SearchRecap />, access: "player" },
+  { path: "/prenota/modulo", element: <SearchForm />, access: "player" },
+  { path: "/prenota/ricerca/:id", element: <SearchProgress />, access: "player" },
+  { path: "/storico", element: <History />, access: "player" },
+  { path: "/storico/:bookingId", element: <BookingDetail />, access: "player" },
+  { path: "/account", element: <Account />, access: "player" },
+  { path: "/account/canali", element: <Channels />, access: "player" },
+  { path: "/account/preferenze", element: <Prefs />, access: "player" },
+  { path: "/account/posizione", element: <Position />, access: "player" },
+  { path: "/accedi", element: <Login />, access: "guest" },
+  { path: "/recupera", element: <Recover /> },
+  { path: "/registrati", element: <Register />, access: "guest" },
+  { path: "/verifiche", element: <Verify />, access: "player" },
+
+  // Gestore
+  { path: "/gestore", element: <GestoreHome />, access: "gestore" },
+  { path: "/gestore/calendario", element: <GestoreCalendar />, access: "gestore" },
+  { path: "/gestore/calendario/ricorrenza", element: <GestoreRecurring />, access: "gestore" },
+  { path: "/gestore/account", element: <GestoreAccount />, access: "gestore" },
+  { path: "/gestore/account/abbonamento", element: <GestoreSubscription />, access: "gestore" },
+  { path: "/gestore/account/struttura", element: <GestoreStructure />, access: "gestore" },
+  { path: "/gestore/account/campi", element: <GestoreFields />, access: "gestore" },
+  { path: "/gestore/account/canali", element: <GestoreChannels />, access: "gestore" },
+  // Registrazione anonima: dopo l'invio ha già una sessione, quindi non usa la guardia «guest»
+  { path: "/gestore/registrazione", element: <GestoreRegister /> },
+  { path: "/gestore/prenotazioni/:id", element: <GestoreBookingDetail />, access: "gestore" },
+  { path: "/gestore/prenotazioni/:id/variazione", element: <GestoreConflictForm />, access: "gestore" },
+  { path: "/gestore/eventi/:id", element: <GestoreEventDetail />, access: "gestore" },
+
+  // Admin (login separato con TOTP)
+  // >>> admin (area amministrativa: web/src/pages/admin)
+  { path: "/admin/accesso", element: <AdminLogin /> },
+  { path: "/admin", element: <AdminStructures /> },
+  { path: "/admin/strutture/nuova", element: <AdminWizard /> },
+  { path: "/admin/strutture/:id", element: <AdminStructure /> },
+  { path: "/admin/report", element: <AdminReport /> },
+  { path: "/admin/report/operazioni/:id", element: <AdminOperation /> },
+  { path: "/admin/report/cicli/:searchId", element: <AdminCycle /> },
+  // <<< admin
+
+  // Revisione visiva
+];

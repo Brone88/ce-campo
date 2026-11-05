@@ -1,0 +1,214 @@
+/**
+ * Testi delle schermate collegate alle API che il design non scrive (stati di errore, etichette di
+ * moduli, pannello demo…). Sono tutti proposte in attesa del design: ogni voce è marcata
+ * TODO(copy:app) e finisce in `appPending`. Il testo che il design scrive sta in `generated.ts`.
+ */
+export const app = {
+  // Errori e stati generici
+  "err.generic": "Qualcosa non ha funzionato. Riprova.", // TODO(copy:app)
+  "err.network": "Connessione non riuscita. Riprova.", // TODO(copy:app)
+  "err.session": "Sessione scaduta. Accedi di nuovo.", // TODO(copy:app)
+  "common.loading": "Caricamento…", // TODO(copy:app)
+
+  // UC01
+  "home.greeting": "Ciao {name}, giochiamo?", // TODO(copy:app): nome dinamico al posto di «Luca»
+
+  // Chat
+  "chat.loadError": "Impossibile caricare la conversazione.", // TODO(copy:app)
+  "chat.sendError": "Messaggio non inviato. Riprova.", // TODO(copy:app)
+  "chat.thinking": "{agentName} sta scrivendo…", // TODO(copy:app)
+  "dictation.recording": "Sto ascoltando… tocca di nuovo il microfono per terminare.", // TODO(copy:app)
+  "dictation.transcribing": "Sto trascrivendo…", // TODO(copy:app)
+  "dictation.denied": "Microfono non disponibile. Controlla i permessi del browser.", // TODO(copy:app)
+  "dictation.unsupported": "La dettatura non è supportata da questo browser.", // TODO(copy:app)
+  "dictation.failed": "Trascrizione non riuscita. Riprova.", // TODO(copy:app)
+
+  "chat.newChat": "Nuova chat", // TODO(copy:app)
+  "chat.newChatTitle": "Cancellare la conversazione e ricominciare?", // TODO(copy:app)
+  "chat.newChatBody": "I messaggi di questa conversazione verranno eliminati.", // TODO(copy:app)
+  "chat.newChatCancel": "Annulla", // TODO(copy:app)
+  "chat.newChatError": "Impossibile ricominciare la chat. Riprova.", // TODO(copy:app)
+  "chat.newChatConfirm": "Conferma", // TODO(copy:app)
+
+  // Pannello demo
+  "demo.pending": "Verifiche in attesa", // TODO(copy:app)
+  "demo.competing": "Simula un altro giocatore", // TODO(copy:app)
+  "demo.competingTakes": "Un altro giocatore prenota {field}", // TODO(copy:app)
+  "demo.reset": "Azzera la demo", // TODO(copy:app)
+  "demo.resetDone": "Demo azzerata.", // TODO(copy:app)
+  "demo.answerDone": "Risposta registrata.", // TODO(copy:app)
+  "demo.feed": "Messaggi e chiamate simulati", // TODO(copy:app)
+  "demo.feedEmpty": "Nessun messaggio simulato.", // TODO(copy:app)
+  "demo.competingStarted": "Altro giocatore in ricerca.", // TODO(copy:app)
+
+  // Accesso e recupero
+  "auth.passkeyFailed": "Passkey non riuscita. Riprova.", // TODO(copy:app)
+  "auth.newPassword": "Nuova password", // TODO(copy:app)
+  "auth.savePassword": "Salva password", // TODO(copy:app)
+  "auth.passwordSaved": "Password aggiornata. Ora puoi accedere.", // TODO(copy:app)
+  "auth.resetInvalid": "Il link non è valido o è scaduto. Richiedine un altro.", // TODO(copy:app)
+  "register.exists": "Esiste già un account con questa email.", // TODO(copy:app)
+  "register.invalid": "Controlla i dati: la password richiede almeno 8 caratteri.", // TODO(copy:app)
+
+  // Verifiche
+  "verify.email": "Verifica la tua email", // TODO(copy:app)
+  "verify.phoneLabel": "Telefono", // TODO(copy:app)
+  "verify.phoneVerified": "Telefono verificato", // TODO(copy:app)
+  "verify.identityVerified": "Identità verificata", // TODO(copy:app)
+  "verify.sendCode": "Invia il codice", // TODO(copy:app)
+  "verify.codeSent": "Codice inviato.", // TODO(copy:app)
+  "verify.spid": "Verifica con SPID", // TODO(copy:app)
+  "verify.identityError": "Verifica dell’identità non riuscita. Riprova.", // TODO(copy:app)
+
+  // Modulo di ricerca (UC04)
+  "form.sportOption": "Calcetto {n}", // TODO(copy:app)
+  "form.radiusValue": "{n} km · intervallo 0–48 km", // TODO(copy:app)
+  "form.any": "Qualsiasi", // TODO(copy:app)
+  "form.indoor": "Indoor", // TODO(copy:app)
+  "form.outdoor": "Outdoor", // TODO(copy:app)
+  "form.maxPrice": "Prezzo massimo (€)", // TODO(copy:app)
+  "form.noFields": "Nessun campo ammesso con questi filtri.", // TODO(copy:app)
+  "form.invalidDate": "Scegli una data e un’ora future.", // TODO(copy:app)
+
+  // Riepilogo (UC03)
+  "recap.summary": "{when} · Calcetto {n} · {min} minuti · raggio {km} km", // TODO(copy:app)
+
+  // Ricerca in corso
+  "progress.meta": "{mode} · {when}", // TODO(copy:app)
+  "progress.stopped": "Questa ricerca non può più generare prenotazioni.", // TODO(copy:app)
+  "progress.notAvailable": "Il campo non è più disponibile.", // TODO(copy:app)
+
+  // Storico
+  "history.confirmed": "Confermata", // TODO(copy:app)
+  "history.done": "Conclusa", // TODO(copy:app)
+  "history.conflict": "Problema segnalato", // TODO(copy:app)
+  "history.cancelled": "Annullata", // TODO(copy:app)
+  "history.rowSub": "{range} · {status}", // TODO(copy:app)
+  "history.activeSearch": "Ricerca in corso", // TODO(copy:app)
+  "booking.when": "{range} · {min} minuti", // TODO(copy:app)
+  "alt.line": "{from} · {old} → {to} · {new}. Stesso giorno e orario.", // TODO(copy:app)
+  "alt.none": "Non ci sono alternative disponibili ora.", // TODO(copy:app)
+  "alt.toVerify": "Da verificare", // TODO(copy:app)
+
+  // Account
+  "account.identityLine": "{name} · Identità verificata", // TODO(copy:app)
+  "account.identityPending": "{name} · Identità da verificare", // TODO(copy:app)
+  "account.primaryLine": "{channel} · canale principale", // TODO(copy:app)
+  "account.logout": "Esci", // TODO(copy:app)
+  "account.phone": "Telefono", // TODO(copy:app)
+  "account.positionNone": "Non impostata", // TODO(copy:app)
+
+  // La tua posizione
+  "position.lede": "Indica il tuo indirizzo abituale: serve a cercare i campi vicino a te.", // TODO(copy:app)
+  "position.addressLabel": "Indirizzo", // TODO(copy:app)
+  "position.addressPlaceholder": "Via e città", // TODO(copy:app)
+  "position.minChars": "Scrivi almeno 3 caratteri", // TODO(copy:app)
+  "position.searching": "Cerco indirizzi…", // TODO(copy:app)
+  "position.choose": "Scegli il tuo indirizzo", // TODO(copy:app)
+  "position.none": "Nessun indirizzo trovato. Aggiungi la città.", // TODO(copy:app)
+  "position.unavailable": "Ricerca indirizzi non disponibile. Riprova.", // TODO(copy:app)
+  "position.current": "Posizione attuale", // TODO(copy:app)
+  "position.remove": "Rimuovi", // TODO(copy:app)
+  "position.saved": "Posizione salvata.", // TODO(copy:app)
+  "position.removed": "Posizione rimossa.", // TODO(copy:app)
+  "position.note": "Senza posizione la ricerca non filtra per distanza.", // TODO(copy:app)
+
+  // Preferenze (UC29)
+  "prefs.upGlyph": "↑", // TODO(copy:app)
+  "prefs.downGlyph": "↓", // TODO(copy:app)
+  "prefs.up": "Sposta su", // TODO(copy:app)
+  "prefs.down": "Sposta giù", // TODO(copy:app)
+  "prefs.included": "Incluso", // TODO(copy:app)
+  "prefs.excluded": "Escluso", // TODO(copy:app)
+  "prefs.exclude": "Escludi", // TODO(copy:app)
+  "prefs.reactivate": "Riattiva", // TODO(copy:app)
+  "prefs.rowMeta": "{state} · {km} km", // TODO(copy:app)
+
+  // Canali (UC24)
+  "channels.linkWhatsapp": "Collega WhatsApp", // TODO(copy:app)
+  "channels.linkEmail": "Collega Email", // TODO(copy:app)
+  "channels.openTelegram": "Apri Telegram", // TODO(copy:app)
+  "channels.telegramWaiting": "In attesa del tuo messaggio su Telegram…", // TODO(copy:app)
+  "channels.telegramClaimed": "Telegram ha ricevuto il messaggio: {name}.", // TODO(copy:app)
+  "channels.confirm": "Conferma il collegamento", // TODO(copy:app)
+  "channels.whatsappCode": "Invia questo codice a {agentName} su WhatsApp: {code}", // TODO(copy:app)
+  "channels.openWhatsapp": "Apri WhatsApp", // TODO(copy:app)
+  "channels.unavailable": "Non disponibile", // TODO(copy:app)
+  // Gestore: calendario e deleghe (UC18, UC31–UC33, UC28)
+  "gestore.today": "Oggi", // TODO(copy:app): nel design «‹ Oggi ›» è un'unica stringa
+  "gestore.prev": "‹", // TODO(copy:app)
+  "gestore.next": "›", // TODO(copy:app)
+  "gestore.prevLabel": "Precedente", // TODO(copy:app)
+  "gestore.nextLabel": "Successivo", // TODO(copy:app)
+  "gestore.noFields": "Nessun campo configurato per questa struttura.", // TODO(copy:app)
+  "gestore.slotLine": "{when} · {state}", // TODO(copy:app)
+  "gestore.excluded.delegated": "Già affidato · escluso", // TODO(copy:app)
+  "gestore.excluded.closed": "Chiuso · escluso", // TODO(copy:app)
+  "gestore.excluded.past": "Passato · escluso", // TODO(copy:app)
+  "gestore.excluded.other": "Escluso", // TODO(copy:app)
+  "gestore.slots": "{n} slot", // TODO(copy:app)
+  "gestore.delegation.active": "Deleghe attive", // TODO(copy:app)
+  "gestore.delegation.single": "Delega singola", // TODO(copy:app)
+  "gestore.delegation.multiple": "Delega multipla", // TODO(copy:app)
+  "gestore.delegation.recurring": "Delega ricorrente", // TODO(copy:app)
+  "gestore.delegation.failed": "Nessuno slot può essere affidato.", // TODO(copy:app)
+  "gestore.external.title": "Registra occupazione esterna", // TODO(copy:app): titolo del dialog = testo del comando
+  "delegation.from": "Dal", // TODO(copy:app)
+  "delegation.to": "Al", // TODO(copy:app)
+  "delegation.addException": "Aggiungi eccezione", // TODO(copy:app)
+  "delegation.removeException": "Rimuovi", // TODO(copy:app)
+  "delegation.excludeDate": "Escludi {when}", // TODO(copy:app)
+  "delegation.perimeter": "{n} giorni · slot da 90 minuti", // TODO(copy:app)
+
+  // Gestore: chat e servizio
+  "gestore.daysLeft": "{n} giorni rimanenti", // TODO(copy:app)
+  "gestore.checks.failed": "Risposta non registrata. Riprova.", // TODO(copy:app)
+  "gestore.checks.stale": "La verifica è già stata chiusa.", // TODO(copy:app)
+
+  // Gestore: prenotazione ed evento
+  "gestore.booking.phoneAuthorized": "{phone} · dati autorizzati", // TODO(copy:app)
+  "gestore.booking.assignedAt": "Assegnazione registrata alle {time}", // TODO(copy:app)
+  "gestore.booking.notFound": "Prenotazione non trovata.", // TODO(copy:app)
+  "gestore.event.notFound": "Evento non trovato.", // TODO(copy:app)
+  "gestore.event.editTitle": "Modifica evento", // TODO(copy:app)
+  "gestore.event.save": "Salva", // TODO(copy:app)
+  "gestore.event.note": "Nota", // TODO(copy:app)
+  "conflict.header": "#{code} · {field} · {when}", // TODO(copy:app)
+  "conflict.sent": "Segnalazione inviata.", // TODO(copy:app)
+
+  // Gestore: struttura e campi
+  "gestore.structure.noGeocode": "Senza geocodifica la struttura non entra nei filtri per distanza.", // TODO(copy:app)
+  "gestore.structure.saved": "Dati salvati.", // TODO(copy:app)
+  "gestore.structure.nameTaken": "Esiste già una struttura con questo nome.", // TODO(copy:app)
+  "gestore.fields.versus": "{n} vs {n}", // TODO(copy:app): nel design è «5 vs 5» fisso
+  "gestore.fields.versusLong": "{n} contro {n}", // TODO(copy:app)
+  "gestore.fields.meta": "Calcio a {n} · {env} · {surface}", // TODO(copy:app)
+  "gestore.fields.price": "€ {price} / 90 minuti", // TODO(copy:app)
+  "gestore.fields.saved": "Campo salvato.", // TODO(copy:app)
+  "gestore.fields.nameTaken": "Esiste già un campo con questo nome.", // TODO(copy:app)
+
+  // Gestore: canali e fasce (UC34)
+  "gestore.channels.removeRange": "Rimuovi fascia", // TODO(copy:app)
+  "gestore.channels.saved": "Disponibilità salvata.", // TODO(copy:app)
+  "gestore.channels.summaryLine": "{days} · {range}", // TODO(copy:app)
+  "gestore.channels.invalidRange": "Controlla gli orari: le fasce devono avere inizio prima della fine e non sovrapporsi.", // TODO(copy:app)
+  "gestore.channels.noDays": "Scegli almeno un giorno.", // TODO(copy:app)
+  "gestore.channels.primaryError": "Il canale non può essere impostato come principale.", // TODO(copy:app)
+
+  // Gestore: registrazione (UC27)
+  "gestore.register.invalid": "Controlla i dati: indirizzo, CAP di 5 cifre, telefono e password di almeno 8 caratteri.", // TODO(copy:app)
+  "gestore.register.nameTaken": "Esiste già una struttura con questo nome.", // TODO(copy:app)
+  "gestore.register.inviteInvalid": "Il link di invito non è valido o è scaduto. Chiedi un nuovo invito.", // TODO(copy:app)
+  "gestore.register.inviteFor": "Invito per la struttura «{name}».", // TODO(copy:app)
+  "gestore.otp.invalid": "Codice non valido. Riprova.", // TODO(copy:app)
+  "gestore.otp.expired": "Il codice è scaduto. Invia di nuovo.", // TODO(copy:app)
+  "gestore.otp.cooldown": "Attendi qualche istante prima di richiedere un nuovo codice.", // TODO(copy:app)
+  "gestore.otp.phoneInUse": "Questo telefono è già collegato a un altro account.", // TODO(copy:app)
+  "gestore.otp.sendFailed": "Invio del codice non riuscito. Riprova.", // TODO(copy:app)
+
+  // Gestore: abbonamento (UC22)
+  "gestore.subscription.changed": "Stato aggiornato.", // TODO(copy:app)
+} as const;
+
+/** Tutte le voci di `app` sono proposte in attesa del design. */
+export const appPending = Object.keys(app) as Array<keyof typeof app>;

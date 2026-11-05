@@ -1,0 +1,160 @@
+/**
+ * Client Telnyx misurato: WhatsApp (messages) e voce (Call Control). docs/07 §3.
+ * Nessuna chiamata a api.telnyx.com fuori da qui e da telnyx-verify.ts.
+ */
+import { randomUUID } from "node:crypto";
+import { env } from "../../config/env";
+import { recordUsage } from "../index";
+import { ProviderError } from "./errors";
+
+const BASE = "https://api.telnyx.com/v2";
+
+async function telnyxPost(path: string, body: unknown, timeoutMs = 15_000): Promise<{ data?: Record<string, any> }> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.TELNYX_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    throw new ProviderError(`Telnyx ${path} network error: ${(e as Error).message}`, "telnyx", true);
+  }
+  const json = (await res.json().catch(() => ({}))) as { data?: Record<string, any>; errors?: { code?: string; title?: string }[] };
+  if (!res.ok) {
+    const err = json.errors?.[0];
+    throw new ProviderError(
+      `Telnyx ${path} ${res.status}: ${err?.code ?? "unknown"} ${err?.title ?? ""}`.trim(),
+      "telnyx",
+      res.status === 429 || res.status >= 500,
+      String(err?.code ?? res.status),
+    );
+  }
+  return json;
+}
+
+/* ───────────────────────── WhatsApp ───────────────────────── */
+
+export interface WhatsAppButton {
+  id: string;
+  /** Massimo 20 caratteri (limite WhatsApp). */
+  title: string;
+}
+
+export type WhatsAppKind = "session" | "template";
+
+export function whatsappFromNumber(): string | undefined {
+  return env.TELNYX_WHATSAPP_NUMBER ?? env.TELNYX_CALLER_NUMBER;
+}
+
+async function sendWhatsApp(
+  to: string,
+  whatsappMessage: Record<string, unknown>,
+  kind: WhatsAppKind,
+): Promise<{ providerRef: string }> {
+  const json = await telnyxPost("/messages/whatsapp", {
+    from: whatsappFromNumber(),
+    to,
+    type: "WHATSAPP",
+    messaging_profile_id: env.TELNYX_WHATSAPP_MESSAGING_PROFILE_ID,
+    whatsapp_message: whatsappMessage,
+  });
+  const ref = String(json.data?.id ?? `wa_${randomUUID()}`);
+  await recordUsage({ provider: "telnyx_whatsapp", metric: "message_out", quantity: 1, unit: "message", model: kind, providerRef: ref });
+  return { providerRef: ref };
+}
+
+export function sendWhatsAppText(to: string, text: string) {
+  return sendWhatsApp(to, { type: "text", text: { body: text, preview_url: false } }, "session");
+}
+
+/** Messaggio di sessione con bottoni di risposta (max 3). */
+export function sendWhatsAppButtons(to: string, body: string, buttons: WhatsAppButton[]) {
+  const msg = {
+    type: "interactive",
+    interactive: {
+      type: "button",
+      body: { text: body },
+      action: { buttons: buttons.slice(0, 3).map((b) => ({ type: "reply", reply: { id: b.id, title: b.title.slice(0, 20) } })) },
+    },
+  };
+  return sendWhatsApp(to, msg, "session");
+}
+
+export async function recordWhatsAppInbound(messageId: string, kind: string): Promise<void> {
+  await recordUsage({ provider: "telnyx_whatsapp", metric: "message_in", quantity: 1, unit: "message", model: kind, providerRef: `in:${messageId}`, zeroCostIfNoPrice: true });
+}
+
+/* ───────────────────────── Voce (Call Control) ───────────────────────── */
+
+export function encodeClientState(state: Record<string, unknown>): string {
+  return Buffer.from(JSON.stringify(state), "utf8").toString("base64");
+}
+export function decodeClientState(value: unknown): Record<string, unknown> | null {
+  if (typeof value !== "string" || !value) return null;
+  try {
+    const v = JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Chiamata in uscita verso un gestore (fallback verifica / avviso prenotazione). */
+export async function dialCall(
+  to: string,
+  clientState: Record<string, unknown>,
+): Promise<{ callControlId: string }> {
+  const json = await telnyxPost("/calls", {
+    connection_id: env.TELNYX_VOICE_APP_ID,
+    to,
+    from: env.TELNYX_CALLER_NUMBER,
+    client_state: encodeClientState(clientState),
+    command_id: randomUUID(),
+  });
+  const id = String(json.data?.call_control_id ?? "");
+  if (!id) throw new ProviderError("Telnyx dial: missing call_control_id", "telnyx_voice", false);
+  await recordUsage({ provider: "telnyx_voice", metric: "call_attempt", quantity: 1, unit: "call", providerRef: id, zeroCostIfNoPrice: true });
+  return { callControlId: id };
+}
+
+/** Risponde a una chiamata in ingresso collegando l'assistente. */
+export async function answerCallWithAssistant(callControlId: string): Promise<void> {
+  await telnyxPost(`/calls/${encodeURIComponent(callControlId)}/actions/answer`, {
+    assistant: { id: env.TELNYX_ASSISTANT_ID },
+    command_id: randomUUID(),
+  }, 8000);
+  await recordUsage({ provider: "telnyx_voice", metric: "call_attempt", quantity: 1, unit: "call", providerRef: callControlId, zeroCostIfNoPrice: true });
+}
+
+export async function rejectCall(callControlId: string): Promise<void> {
+  await telnyxPost(`/calls/${encodeURIComponent(callControlId)}/actions/reject`, { cause: "CALL_REJECTED", command_id: randomUUID() }, 8000);
+}
+
+/** Chiamata in uscita risposta: avvia l'assistente (ai_assistant_start). */
+export async function startAssistant(callControlId: string): Promise<void> {
+  await telnyxPost(`/calls/${encodeURIComponent(callControlId)}/actions/ai_assistant_start`, {
+    assistant: { id: env.TELNYX_ASSISTANT_ID },
+    command_id: randomUUID(),
+  }, 8000);
+}
+
+/**
+ * Durata connessa dall'evento call.hangup. Tentativo senza risposta = 0 secondi (evento, non assenza).
+ * Il costo dell'AI assistant non e' esposto nei webhook: `missing`, mai 0 (docs/07 §3).
+ */
+export async function recordCallHangup(callControlId: string, seconds: number, direction: string): Promise<void> {
+  await recordUsage({ provider: "telnyx_voice", metric: "call_seconds", quantity: Math.max(0, seconds), unit: "second", model: direction, providerRef: callControlId });
+  if (seconds > 0) {
+    await recordUsage({
+      provider: "telnyx_voice",
+      metric: "ai_assistant_cost",
+      quantity: 0,
+      unit: "second",
+      providerRef: callControlId,
+      missing: true,
+      missingReason: "provider_not_exposed",
+    });
+  }
+}

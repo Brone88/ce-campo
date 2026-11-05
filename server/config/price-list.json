@@ -1,0 +1,23 @@
+{
+  "_comment": "PLACEHOLDER: valori inventati per la demo. Da rivedere prima della production con il listino reale dei provider (docs/07 sez. 2.3); per cambiare i prezzi serve una nuova version (il seed ignora una version gia' presente). unitPriceMicros = micro-EUR per unita di listino.",
+  "version": "2026-11-staging",
+  "entries": [
+    { "provider": "openai", "metric": "input_tokens", "model": "gpt-6-luna", "unit": "1M token", "unitPriceMicros": 2500000, "source": "PLACEHOLDER" },
+    { "provider": "openai", "metric": "cached_input_tokens", "model": "gpt-6-luna", "unit": "1M token", "unitPriceMicros": 250000, "source": "PLACEHOLDER" },
+    { "provider": "openai", "metric": "output_tokens", "model": "gpt-6-luna", "unit": "1M token", "unitPriceMicros": 10000000, "source": "PLACEHOLDER" },
+    { "provider": "openai", "metric": "reasoning_tokens", "model": "gpt-6-luna", "unit": "1M token", "unitPriceMicros": 10000000, "source": "PLACEHOLDER" },
+    { "provider": "openai", "metric": "audio_seconds", "model": "gpt-4o-mini-transcribe", "unit": "minute", "unitPriceMicros": 3000, "source": "PLACEHOLDER" },
+    { "provider": "telnyx_voice", "metric": "call_seconds", "unit": "minute", "unitPriceMicros": 9000, "source": "PLACEHOLDER" },
+    { "provider": "telnyx_whatsapp", "metric": "message_out", "unit": "message", "unitPriceMicros": 40000, "source": "PLACEHOLDER" },
+    { "provider": "telnyx_whatsapp", "metric": "message_in", "unit": "message", "unitPriceMicros": 0, "source": "PLACEHOLDER" },
+    { "provider": "telnyx_verify", "metric": "verification", "unit": "verification", "unitPriceMicros": 50000, "source": "PLACEHOLDER" },
+    { "provider": "telegram", "metric": "message_out", "unit": "message", "unitPriceMicros": 0, "source": "PLACEHOLDER" },
+    { "provider": "telegram", "metric": "message_in", "unit": "message", "unitPriceMicros": 0, "source": "PLACEHOLDER" },
+    { "provider": "resend", "metric": "email_sent", "unit": "email", "unitPriceMicros": 1000, "source": "PLACEHOLDER" },
+    { "provider": "telnyx_voice", "metric": "call_attempt", "unit": "call", "unitPriceMicros": 0, "source": "PLACEHOLDER" },
+    { "provider": "openai", "metric": "conversation_create", "unit": "conversation", "unitPriceMicros": 0, "source": "PLACEHOLDER" },
+    { "provider": "push", "metric": "push_sent", "unit": "push", "unitPriceMicros": 0, "source": "PLACEHOLDER" },
+    { "provider": "spid", "metric": "verification", "unit": "verification", "unitPriceMicros": 0, "source": "PLACEHOLDER" }
+  ],
+  "markup": { "default": 1.0 }
+}

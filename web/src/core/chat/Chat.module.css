@@ -1,0 +1,97 @@
+/* Contenitori della chat: solo spaziature, nessuna altezza fissa. */
+.thread > * + * {
+  margin-top: var(--space-3);
+}
+
+.message > * + * {
+  margin-top: var(--space-3);
+}
+
+.block > * + * {
+  margin-top: var(--space-3);
+}
+
+.actions > * + * {
+  margin-top: var(--space-2);
+}
+
+.rows > * + * {
+  margin-top: var(--space-2);
+}
+
+.title {
+  font-size: var(--font-size-xl);
+  font-weight: 400;
+  letter-spacing: -0.5px;
+}
+
+.subtitle {
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+}
+
+.question {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+}
+
+.mode > * + * {
+  margin-top: var(--space-2);
+}
+
+.timeline {
+  border-left: 2px solid var(--color-rule);
+  padding-left: var(--space-4);
+}
+
+.step {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.step + .step {
+  margin-top: var(--space-3);
+}
+
+.time {
+  flex-shrink: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+}
+
+.stepBody {
+  display: flex;
+  flex-direction: column;
+}
+
+.stepTitle {
+  font-size: var(--font-size-md);
+}
+
+.pending {
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+}
+
+.empty > * + * {
+  margin-top: var(--space-2);
+}
+
+.lede {
+  color: var(--color-muted);
+  font-size: var(--font-size-md);
+}
+
+.pageTitle {
+  font-size: var(--font-size-title);
+  font-weight: 400;
+  letter-spacing: var(--letter-title);
+}
+
+.newChat {
+  color: var(--color-primary);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  text-decoration: underline;
+}

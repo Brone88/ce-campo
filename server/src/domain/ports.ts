@@ -1,0 +1,106 @@
+/**
+ * Ports between the domain (task 3) and delivery: channels/outbox (task 2) and realtime (task 5).
+ *
+ * - The domain NEVER calls a provider directly. It writes `notifications_outbox` rows via
+ *   `enqueueNotification` inside its own transaction, and publishes realtime events via `bus`.
+ * - The outbox dispatcher (task 2, src/channels/dispatcher.ts) reads pending rows, resolves the
+ *   recipient's channel and sends; SSE/push (task 5) subscribe to `bus`.
+ */
+import { EventEmitter } from "node:events";
+import type { Db } from "../db/client";
+import { schema } from "../db/client";
+import { and, eq } from "drizzle-orm";
+import { currentOperation } from "../metering";
+
+/** Notification kinds produced by the domain. Payloads carry ids + display data, never secrets. */
+export type NotificationKind =
+  | "check.request" // anonymous availability question to the gestore (docs/03 §2)
+  | "check.fallback_call" // phone fallback for an unanswered check (D2)
+  | "booking.notice" // «Prenotazione effettuata» to the gestore, preferred channel only (docs/03 §4)
+  | "player.booked" // to the player: booking done (auto)
+  | "player.option_available" // to the player: «Vuoi prenotare? Sì / No» (manual alternative)
+  | "player.option_lost" // option no longer available
+  | "player.search_exhausted" // UC10
+  | "player.conflict" // UC17: problem reported by the structure
+  | "gestore.conflict_ack"; // UC17 confirmation to the gestore
+
+export interface NotificationInput {
+  kind: NotificationKind;
+  userId?: string | null; // recipient user (player or gestore)
+  structureId?: string | null;
+  bookingId?: string | null;
+  /** Forced channel (e.g. "phone" for fallback calls); otherwise the dispatcher resolves the preferred one. */
+  channel?: string | null;
+  payload: Record<string, unknown>;
+  /** Earliest send time (call windows, retries). */
+  notBefore?: Date;
+}
+
+type Tx = Pick<Db, "insert" | "select">;
+
+/** Operations a notification to a player may be billed to (docs/07 §5.1-5.2). */
+const PLAYER_BILLABLE_OPS = new Set(["search", "booking_commit", "conflict"]);
+
+/**
+ * Operation a notification is billed to. Gestore/system kinds: the current one. Player kinds never inherit
+ * a foreign ambient operation (a gestore chat turn, a shared availability_check, an external event, another
+ * player's search): the current op is kept only if it is a search/commit/conflict of THIS booking or search;
+ * otherwise `player.conflict` goes to the booking's conflict, then the booking's commit, then the search.
+ * null lets the dispatcher fall back (conversation_free).
+ */
+async function billingOperationId(tx: Tx, n: NotificationInput): Promise<string | null> {
+  const cur = currentOperation();
+  if (!n.kind.startsWith("player.")) return cur?.operationId ?? null;
+  const { operations } = schema;
+  const bookingId = n.bookingId ?? null;
+  const searchId = typeof n.payload.searchId === "string" ? n.payload.searchId : null;
+  if (cur && PLAYER_BILLABLE_OPS.has(cur.type)) {
+    const [op] = await tx
+      .select({ bookingId: operations.bookingId, searchId: operations.searchId })
+      .from(operations)
+      .where(eq(operations.id, cur.operationId))
+      .limit(1);
+    if (op && ((bookingId && op.bookingId === bookingId) || (searchId && op.searchId === searchId))) return cur.operationId;
+  }
+  const find = async (type: "conflict" | "booking_commit" | "search", col: "bookingId" | "searchId", id: string) =>
+    (await tx.select({ id: operations.id }).from(operations).where(and(eq(operations.type, type), eq(operations[col], id))).limit(1))[0]?.id;
+  if (bookingId) {
+    const id = (n.kind === "player.conflict" && (await find("conflict", "bookingId", bookingId))) || (await find("booking_commit", "bookingId", bookingId));
+    if (id) return id;
+  }
+  return (searchId && (await find("search", "searchId", searchId))) || null;
+}
+
+export async function enqueueNotification(tx: Tx, n: NotificationInput): Promise<void> {
+  await tx.insert(schema.notificationsOutbox).values({
+    kind: n.kind,
+    userId: n.userId ?? null,
+    structureId: n.structureId ?? null,
+    bookingId: n.bookingId ?? null,
+    channel: n.channel ?? null,
+    payload: { ...n.payload, operationId: await billingOperationId(tx, n) },
+    nextAttemptAt: n.notBefore ?? new Date(),
+  });
+}
+
+/** Realtime events (docs/04 §6). Publish AFTER the transaction commits. */
+export type RealtimeEvent =
+  | { type: "search.updated"; userId: string; searchId: string }
+  | { type: "option.updated"; userId: string; searchId: string; optionId: string }
+  | { type: "booking.committed"; userId: string; bookingId: string; structureId: string }
+  | { type: "check.created"; structureId: string; checkId: string }
+  | { type: "calendar.updated"; structureId: string; fieldId: string }
+  | { type: "chat.message"; userId: string; conversationId: string };
+
+class Bus extends EventEmitter {
+  publish(e: RealtimeEvent) {
+    this.emit("event", e);
+  }
+  subscribe(fn: (e: RealtimeEvent) => void): () => void {
+    this.on("event", fn);
+    return () => this.off("event", fn);
+  }
+}
+
+export const bus = new Bus();
+bus.setMaxListeners(1000);

@@ -1,0 +1,208 @@
+/**
+ * Stato persistito dell'agente. Tutto sta in `conversations.scope.agent` (jsonb, nessuna migrazione) e in
+ * `chat_messages` (testo + widget). Il client non e mai fonte di verita: bozze, riepiloghi e proposte vivono qui.
+ */
+import { randomBytes } from "node:crypto";
+import { and, desc, eq, lt } from "drizzle-orm";
+import type { ChatCommand, ChatWidget } from "@cecampo/shared";
+import { ChatWidgetSchema } from "@cecampo/shared";
+import { db, schema } from "../db/client";
+
+export type AgentChannel = "pwa" | "telegram" | "whatsapp";
+
+/** Bozza di ricerca che il modello costruisce a partire dal linguaggio naturale. */
+export interface DraftState {
+  date?: string; // YYYY-MM-DD locale
+  time?: string; // HH:MM locale
+  footballType?: 5 | 7 | 9 | 11;
+  environment?: "indoor" | "outdoor";
+  maxPriceCents?: number;
+  radiusKm?: number;
+  nearMe?: boolean;
+}
+
+/** Riepilogo mostrato (UC03). `start_search` usa SOLO questo, mai argomenti del modello. */
+export interface RecapState {
+  id: string;
+  startAt: string;
+  footballType: number | null;
+  environment: "indoor" | "outdoor" | null;
+  maxPriceCents: number | null;
+  radiusKm: number;
+  mode: "auto" | "manual";
+  saveAsDefault: boolean;
+  shownAt: string;
+}
+
+export type ProposalState =
+  | { kind: "external"; id: string; structureId: string; fieldId: string; from: string; to: string; note?: string; createdAt: string }
+  | { kind: "delegation"; id: string; structureId: string; spec: unknown; createdAt: string }
+  | { kind: "revoke"; id: string; delegationId: string; createdAt: string }
+  | { kind: "alternative"; id: string; bookingId: string; fieldId: string; createdAt: string }
+  | { kind: "stop"; id: string; searchId: string; createdAt: string };
+
+export interface PendingAction {
+  command: ChatCommand;
+  args: Record<string, unknown>;
+  createdAt: string;
+  /** «sì» in chat conferma questa azione. */
+  yes?: boolean;
+  /** «no» in chat sceglie questa azione. */
+  no?: boolean;
+}
+
+export interface NumberedOption {
+  n: number;
+  actionId: string;
+  label: string;
+  yes?: boolean;
+  no?: boolean;
+  /** Per i suggerimenti testuali: il testo da rimandare come messaggio. */
+  text?: string;
+}
+
+export interface AgentScope {
+  draft?: DraftState;
+  recap?: RecapState;
+  proposals: Record<string, ProposalState>;
+  pending: Record<string, PendingAction>;
+  /** Opzioni numerate dell'ultimo messaggio dell'assistente (risposta «1», «2» sui canali testuali). */
+  last?: { options: NumberedOption[] };
+  /** Esiti di azioni deterministiche non ancora viste dal modello. */
+  notes: string[];
+  /** Indirizzi proposti da `set_home_location` quando il geocoder ne trova piu di uno (scelta per etichetta esatta). */
+  addressCandidates?: { items: Array<{ label: string; lat: number; lng: number }>; createdAt: string };
+}
+
+export const emptyScope = (): AgentScope => ({ proposals: {}, pending: {}, notes: [] });
+
+export interface Conv {
+  id: string;
+  channel: string;
+  externalKey: string;
+  openaiConversationId: string | null;
+  userId: string | null;
+  role: "player" | "gestore" | null;
+  scope: AgentScope;
+}
+
+const MAX_PENDING = 200;
+const TTL_MS = 3 * 24 * 3600_000;
+
+export const newId = () => randomBytes(9).toString("base64url");
+
+function parseScope(raw: unknown): AgentScope {
+  const agent = (raw as { agent?: Partial<AgentScope> } | null)?.agent;
+  return { ...emptyScope(), ...(agent ?? {}), proposals: agent?.proposals ?? {}, pending: agent?.pending ?? {}, notes: agent?.notes ?? [] };
+}
+
+export async function loadConversation(
+  channel: AgentChannel,
+  externalKey: string,
+  user: { id: string; role: "player" | "gestore" },
+): Promise<Conv> {
+  const where = and(eq(schema.conversations.channel, channel), eq(schema.conversations.externalKey, externalKey));
+  let [row] = await db.select().from(schema.conversations).where(where).limit(1);
+  if (!row) {
+    await db
+      .insert(schema.conversations)
+      .values({ channel, externalKey, userId: user.id, role: user.role })
+      .onConflictDoNothing();
+    [row] = await db.select().from(schema.conversations).where(where).limit(1);
+  } else if (row.userId !== user.id || row.role !== user.role) {
+    // account ricollegato o cambio di ruolo: la conversazione segue l'utente autenticato, lo stato si azzera
+    await db
+      .update(schema.conversations)
+      .set({ userId: user.id, role: user.role, scope: null, openaiConversationId: null })
+      .where(eq(schema.conversations.id, row.id));
+    row = { ...row, userId: user.id, role: user.role, scope: null, openaiConversationId: null };
+  }
+  const r = row!;
+  return {
+    id: r.id,
+    channel: r.channel,
+    externalKey: r.externalKey,
+    openaiConversationId: r.openaiConversationId,
+    userId: r.userId,
+    role: r.role,
+    scope: parseScope(r.scope),
+  };
+}
+
+export async function saveScope(conv: Conv): Promise<void> {
+  const now = Date.now();
+  const entries = Object.entries(conv.scope.pending)
+    .filter(([, p]) => now - Date.parse(p.createdAt) < TTL_MS)
+    .sort((a, b) => Date.parse(b[1].createdAt) - Date.parse(a[1].createdAt))
+    .slice(0, MAX_PENDING);
+  conv.scope.pending = Object.fromEntries(entries);
+  for (const [k, p] of Object.entries(conv.scope.proposals)) {
+    if (now - Date.parse(p.createdAt) > TTL_MS) delete conv.scope.proposals[k];
+  }
+  conv.scope.notes = conv.scope.notes.slice(-8);
+  const cand = conv.scope.addressCandidates;
+  if (cand && now - Date.parse(cand.createdAt) > TTL_MS) delete conv.scope.addressCandidates;
+  await db
+    .update(schema.conversations)
+    .set({ scope: { agent: conv.scope }, lastActivityAt: new Date() })
+    .where(eq(schema.conversations.id, conv.id));
+}
+
+/** Nuova sessione: cancella i messaggi e azzera stato e conversazione OpenAI. La riga resta (id usato da metering e bus). */
+export async function resetConversation(convId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.delete(schema.chatMessages).where(eq(schema.chatMessages.conversationId, convId));
+    await tx
+      .update(schema.conversations)
+      .set({ scope: null, openaiConversationId: null })
+      .where(eq(schema.conversations.id, convId));
+  });
+}
+
+export async function saveOpenAIConversationId(conv: Conv, id: string): Promise<void> {
+  conv.openaiConversationId = id;
+  await db.update(schema.conversations).set({ openaiConversationId: id }).where(eq(schema.conversations.id, conv.id));
+}
+
+export interface StoredMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  text: string | null;
+  widgets: ChatWidget[];
+  createdAt: Date;
+}
+
+function toStored(r: typeof schema.chatMessages.$inferSelect): StoredMessage {
+  const parsed = ChatWidgetSchema.array().safeParse(r.widgets ?? []);
+  return { id: r.id, role: r.role, text: r.text, widgets: parsed.success ? parsed.data : [], createdAt: r.createdAt };
+}
+
+/** Valida i widget prima di salvarli: un widget malformato e un bug, non va mai in cronologia. */
+export async function addMessage(
+  convId: string,
+  role: StoredMessage["role"],
+  text: string | null,
+  widgets: ChatWidget[] = [],
+): Promise<StoredMessage> {
+  const valid = ChatWidgetSchema.array().parse(widgets);
+  const [row] = await db
+    .insert(schema.chatMessages)
+    .values({ conversationId: convId, role, text, widgets: valid })
+    .returning();
+  return toStored(row!);
+}
+
+export async function listMessages(convId: string, opts: { before?: Date; limit?: number } = {}): Promise<{ messages: StoredMessage[]; hasMore: boolean }> {
+  const limit = Math.min(Math.max(opts.limit ?? 30, 1), 100);
+  const where = opts.before
+    ? and(eq(schema.chatMessages.conversationId, convId), lt(schema.chatMessages.createdAt, opts.before))
+    : eq(schema.chatMessages.conversationId, convId);
+  const rows = await db
+    .select()
+    .from(schema.chatMessages)
+    .where(where)
+    .orderBy(desc(schema.chatMessages.createdAt))
+    .limit(limit + 1);
+  const hasMore = rows.length > limit;
+  return { messages: rows.slice(0, limit).reverse().map(toStored), hasMore };
+}

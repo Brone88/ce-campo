@@ -1,0 +1,276 @@
+import { z } from "zod";
+import type {
+  AcceptAlternative,
+  AdminLogin,
+  AdminMfa,
+  AdminStructureCreate,
+  AdminStructurePatch,
+  CallWindowsInput,
+  CheckAnswer,
+  ConflictReport,
+  DelegationSpecInput,
+  EmailOtpRequest,
+  EmailOtpVerify,
+  ExternalEventInput,
+  FieldInput,
+  HomeInput,
+  GestoreRegister,
+  LoginRequest,
+  PasskeyLoginVerify,
+  PasskeyRegisterVerify,
+  PasswordForgot,
+  PasswordReset,
+  PhoneOtpRequest,
+  PhoneOtpVerify,
+  Prefs,
+  PrimaryChannel,
+  PushSubscriptionInput,
+  RegisterRequest,
+  SearchRequest,
+  StructureUpdate,
+} from "./api-requests";
+import {
+  AcceptOptionResponseSchema,
+  ActiveSearchResponseSchema,
+  AdminAuditSchema,
+  AdminStructureDetailSchema,
+  AdminStructureListSchema,
+  AdminStructureSchema,
+  AlternativesResponseSchema,
+  ApiErrorSchema,
+  BookingResponseSchema,
+  BookingsResponseSchema,
+  CalendarResponseSchema,
+  CatalogResponseSchema,
+  ChannelsResponseSchema,
+  CheckAnswerResponseSchema,
+  DelegationCreatedResponseSchema,
+  DelegationPreviewResponseSchema,
+  DelegationRevokeResponseSchema,
+  DelegationsResponseSchema,
+  ExternalEventResponseSchema,
+  GeocodeResponseSchema,
+  GestoreBookingDetailSchema,
+  GestoreBookingsResponseSchema,
+  GestoreChannelsResponseSchema,
+  GestoreChecksResponseSchema,
+  GestoreFieldSchema,
+  GestoreStructureResponseSchema,
+  LinkStatusSchema,
+  MeResponseSchema,
+  OkSchema,
+  OtpRequestResponseSchema,
+  PasskeyOptionsResponseSchema,
+  ReplacedResponseSchema,
+  ReportCycleDetailSchema,
+  ReportCyclesSchema,
+  ReportOperationDetailSchema,
+  ReportOperationsSchema,
+  ReportPriceListSchema,
+  ReportQualitySchema,
+  ReportSummarySchema,
+  ReportUseCasesSchema,
+  SearchPreviewResponseSchema,
+  SearchResponseSchema,
+  ServiceStateResponseSchema,
+  TelegramLinkStartSchema,
+  WhatsAppLinkStartSchema,
+} from "./api-responses";
+import { PrefsSchema } from "./api-requests";
+import { AppConfigSchema, type AppConfig } from "./schemas";
+import type { ServiceStateResponse } from "./api-responses";
+
+const GestoreFieldResponse = z.object({ field: GestoreFieldSchema });
+const ADMIN_LOGIN = z.object({ mfaRequired: z.literal(true), mfaToken: z.string() });
+const ADMIN_ME = z.object({ email: z.string() });
+const CONFLICT_RESPONSE = z.object({ status: z.string(), conflictId: z.string().optional() });
+const ADMIN_STRUCTURE_WRITE = z.object({ structure: AdminStructureSchema, checklist: AdminStructureDetailSchema.shape.checklist });
+
+export interface ApiClientOptions {
+  /** Funzione fetch da usare (default: globalThis.fetch). */
+  fetch?: typeof fetch;
+}
+
+/** Risposta non 2xx: `body` e' il JSON dell'errore (`{ error, ...extra }`), es. `{ error: "verification_required", missing }`. */
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly body: unknown,
+    public readonly path: string,
+  ) {
+    super(`${path} -> ${status}`);
+    this.name = "ApiError";
+  }
+  /** Codice errore leggibile: stringa per /api, `error.code` per /admin/api. */
+  get code(): string | undefined {
+    const p = ApiErrorSchema.safeParse(this.body);
+    if (!p.success) return undefined;
+    return typeof p.data.error === "string" ? p.data.error : p.data.error.code;
+  }
+}
+
+type Q = { [k: string]: string | number | boolean | undefined | null } | object;
+const qs = (q?: Q) => {
+  const e = Object.entries(q ?? {}).filter(([, v]) => v !== undefined && v !== null && v !== "");
+  return e.length ? `?${new URLSearchParams(e.map(([k, v]): [string, string] => [k, String(v)])).toString()}` : "";
+};
+
+/** Client API tipizzato; baseUrl vuoto = stessa origine. Ogni metodo valida la risposta con lo schema condiviso. */
+export function createApiClient(baseUrl: string, options: ApiClientOptions = {}) {
+  const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const base = baseUrl.replace(/\/+$/, "");
+
+  async function call<S extends z.ZodTypeAny>(method: string, path: string, schema: S, body?: unknown, headers: Record<string, string> = {}): Promise<z.infer<S>> {
+    const res = await doFetch(`${base}${path}`, {
+      method,
+      credentials: "include",
+      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    const json: unknown = text ? JSON.parse(text) : null;
+    if (!res.ok) throw new ApiError(res.status, json, path);
+    return schema.parse(json);
+  }
+  const get = <S extends z.ZodTypeAny>(path: string, schema: S, q?: Q) => call("GET", `${path}${qs(q)}`, schema);
+  const post = <S extends z.ZodTypeAny>(path: string, schema: S, body?: unknown, headers?: Record<string, string>) => call("POST", path, schema, body ?? {}, headers);
+  const put = <S extends z.ZodTypeAny>(path: string, schema: S, body?: unknown) => call("PUT", path, schema, body ?? {});
+  const patch = <S extends z.ZodTypeAny>(path: string, schema: S, body?: unknown) => call("PATCH", path, schema, body ?? {});
+  const del = <S extends z.ZodTypeAny>(path: string, schema: S, body?: unknown) => call("DELETE", path, schema, body);
+  const idem = (key?: string) => (key ? { "Idempotency-Key": key } : undefined);
+
+  const auth = {
+    register: (b: RegisterRequest) => post("/api/auth/register", MeResponseSchema, b),
+    login: (b: LoginRequest) => post("/api/auth/login", MeResponseSchema, b),
+    logout: () => post("/api/auth/logout", OkSchema),
+    emailOtpRequest: (b: EmailOtpRequest = {}) => post("/api/auth/email/otp/request", OtpRequestResponseSchema, b),
+    emailOtpVerify: (b: EmailOtpVerify) => post("/api/auth/email/otp/verify", OkSchema, b),
+    phoneOtpRequest: (b: PhoneOtpRequest) => post("/api/auth/phone/otp/request", OtpRequestResponseSchema, b),
+    phoneOtpVerify: (b: PhoneOtpVerify) => post("/api/auth/phone/otp/verify", OkSchema, b),
+    passwordForgot: (b: PasswordForgot) => post("/api/auth/password/forgot", OkSchema, b),
+    passwordReset: (b: PasswordReset) => post("/api/auth/password/reset", OkSchema, b),
+    passkeyRegisterOptions: () => post("/api/auth/passkey/register/options", PasskeyOptionsResponseSchema),
+    passkeyRegisterVerify: (b: PasskeyRegisterVerify) => post("/api/auth/passkey/register/verify", OkSchema, b),
+    passkeyLoginOptions: () => post("/api/auth/passkey/login/options", PasskeyOptionsResponseSchema),
+    passkeyLoginVerify: (b: PasskeyLoginVerify) => post("/api/auth/passkey/login/verify", MeResponseSchema, b),
+    /** Navigazione (redirect): disponibile solo se `features.providers.google`. */
+    googleStartUrl: () => `${base}/api/auth/google/start`,
+  };
+
+  const me = {
+    get: () => get("/api/me", MeResponseSchema),
+    prefs: () => get("/api/me/prefs", PrefsSchema),
+    savePrefs: (b: Prefs) => put("/api/me/prefs", PrefsSchema, b),
+    geocode: (q: string) => get("/api/me/geocode", GeocodeResponseSchema, { q }),
+    setHome: (b: HomeInput) => put("/api/me/home", PrefsSchema, b),
+    channels: () => get("/api/me/channels", ChannelsResponseSchema),
+    setPrimaryChannel: (b: PrimaryChannel) => put("/api/me/channels/primary", ChannelsResponseSchema, b),
+    linkEmail: () => post("/api/me/channels/email/link", ChannelsResponseSchema),
+    telegramLinkStart: () => post("/api/me/channels/telegram/link", TelegramLinkStartSchema),
+    telegramLinkStatus: () => get("/api/me/channels/telegram/link", LinkStatusSchema),
+    telegramLinkConfirm: () => post("/api/me/channels/telegram/link/confirm", ChannelsResponseSchema),
+    telegramLinkCancel: () => post("/api/me/channels/telegram/link/cancel", OkSchema),
+    telegramRevoke: () => del("/api/me/channels/telegram", ChannelsResponseSchema),
+    whatsappLinkStart: () => post("/api/me/channels/whatsapp/link", WhatsAppLinkStartSchema),
+    whatsappLinkStatus: () => get("/api/me/channels/whatsapp/link", LinkStatusSchema),
+    whatsappRevoke: () => del("/api/me/channels/whatsapp", ChannelsResponseSchema),
+    pushSubscribe: (b: PushSubscriptionInput) => post("/api/me/push-subscriptions", OkSchema, b),
+    pushUnsubscribe: (endpoint: string) => del("/api/me/push-subscriptions", OkSchema, { endpoint }),
+  };
+
+  const player = {
+    catalog: () => get("/api/catalog", CatalogResponseSchema),
+    previewSearch: (b: SearchRequest) => post("/api/searches/preview", SearchPreviewResponseSchema, b),
+    createSearch: (b: SearchRequest) => post("/api/searches", SearchResponseSchema, b),
+    activeSearch: () => get("/api/searches/active", ActiveSearchResponseSchema),
+    search: (id: string) => get(`/api/searches/${id}`, SearchResponseSchema),
+    cancelSearch: (id: string) => post(`/api/searches/${id}/cancel`, OkSchema),
+    acceptOption: (searchId: string, optionId: string, idempotencyKey?: string) => post(`/api/searches/${searchId}/options/${optionId}/accept`, AcceptOptionResponseSchema, {}, idem(idempotencyKey)),
+    declineOption: (searchId: string, optionId: string) => post(`/api/searches/${searchId}/options/${optionId}/decline`, OkSchema),
+    bookings: () => get("/api/bookings", BookingsResponseSchema),
+    booking: (id: string) => get(`/api/bookings/${id}`, BookingResponseSchema),
+    alternatives: (bookingId: string) => get(`/api/bookings/${bookingId}/alternatives`, AlternativesResponseSchema),
+    acceptAlternative: (bookingId: string, b: AcceptAlternative) => post(`/api/bookings/${bookingId}/alternatives/accept`, ReplacedResponseSchema, b),
+  };
+
+  const sid = (structureId?: string) => ({ structureId });
+  const gestore = {
+    register: (b: GestoreRegister) => post("/api/gestore/register", MeResponseSchema, b),
+    inviteInfo: (token: string) => get(`/api/gestore/invites/${encodeURIComponent(token)}`, z.object({ email: z.string(), structureName: z.string() })),
+    phoneOtpRequest: (b: PhoneOtpRequest) => post("/api/gestore/phone/otp/request", OtpRequestResponseSchema, b),
+    phoneOtpVerify: (b: PhoneOtpVerify) => post("/api/gestore/phone/otp/verify", OkSchema, b),
+    structure: (structureId?: string) => get("/api/gestore/structure", GestoreStructureResponseSchema, sid(structureId)),
+    updateStructure: (b: StructureUpdate, structureId?: string) => call("PUT", `/api/gestore/structure${qs(sid(structureId))}`, GestoreStructureResponseSchema.pick({ structure: true }), b),
+    fields: (structureId?: string) => get("/api/gestore/fields", GestoreStructureResponseSchema.pick({ fields: true }), sid(structureId)),
+    createField: (b: FieldInput, structureId?: string) => call("POST", `/api/gestore/fields${qs(sid(structureId))}`, GestoreFieldResponse, b),
+    updateField: (id: string, b: Partial<FieldInput>) => put(`/api/gestore/fields/${id}`, GestoreFieldResponse, b),
+    checks: (status?: "pending" | "answered" | "all") => get("/api/gestore/checks", GestoreChecksResponseSchema, { status }),
+    answerCheck: (id: string, b: CheckAnswer, idempotencyKey?: string) => post(`/api/gestore/checks/${id}/answer`, CheckAnswerResponseSchema, b, idem(idempotencyKey)),
+    createExternalEvent: (b: ExternalEventInput) => post("/api/gestore/external-events", ExternalEventResponseSchema, b),
+    updateExternalEvent: (id: string, b: Partial<Omit<ExternalEventInput, "fieldId">>) => patch(`/api/gestore/external-events/${id}`, ExternalEventResponseSchema.partial(), b),
+    deleteExternalEvent: (id: string) => del(`/api/gestore/external-events/${id}`, CheckAnswerResponseSchema),
+    calendar: (q: { fieldId?: string; from?: string; to?: string; structureId?: string }) => get("/api/gestore/calendar", CalendarResponseSchema, q),
+    previewDelegation: (b: DelegationSpecInput) => post("/api/gestore/delegations/preview", DelegationPreviewResponseSchema, b),
+    createDelegation: (b: DelegationSpecInput, idempotencyKey?: string) => post("/api/gestore/delegations", DelegationCreatedResponseSchema, b, idem(idempotencyKey)),
+    delegations: () => get("/api/gestore/delegations", DelegationsResponseSchema),
+    revokeDelegation: (id: string) => post(`/api/gestore/delegations/${id}/revoke`, DelegationRevokeResponseSchema),
+    bookings: (from?: string) => get("/api/gestore/bookings", GestoreBookingsResponseSchema, { from }),
+    booking: (id: string) => get(`/api/gestore/bookings/${id}`, GestoreBookingDetailSchema),
+    reportConflict: (bookingId: string, b: ConflictReport) => post(`/api/gestore/bookings/${bookingId}/conflict`, CONFLICT_RESPONSE, b),
+    channels: (structureId?: string) => get("/api/gestore/channels", GestoreChannelsResponseSchema, sid(structureId)),
+    setPrimaryChannel: (primary: PrimaryChannel["provider"], structureId?: string) => put("/api/gestore/channels", ChannelsResponseSchema, { primary, structureId }),
+    setCallWindows: (b: CallWindowsInput) => put("/api/gestore/call-windows", GestoreStructureResponseSchema.shape.callWindows, b),
+    serviceState: (structureId?: string) => get("/api/gestore/service-state", ServiceStateResponseSchema, sid(structureId)),
+  };
+
+  const admin = {
+    config: () => get("/admin/api/auth/config", z.object({ configured: z.boolean() })),
+    login: (b: AdminLogin) => post("/admin/api/auth/login", ADMIN_LOGIN, b),
+    mfa: (b: AdminMfa) => post("/admin/api/auth/mfa", ADMIN_ME, b),
+    logout: () => post("/admin/api/auth/logout", OkSchema),
+    me: () => get("/admin/api/auth/me", ADMIN_ME),
+    structures: (q: { q?: string; status?: string; footballType?: number; incomplete?: boolean; sort?: "name" | "created" | "updated"; page?: number; pageSize?: number } = {}) => get("/admin/api/structures", AdminStructureListSchema, q),
+    structure: (id: string) => get(`/admin/api/structures/${id}`, AdminStructureDetailSchema),
+    createStructure: (b: AdminStructureCreate) => post("/admin/api/structures", ADMIN_STRUCTURE_WRITE, b),
+    updateStructure: (id: string, b: AdminStructurePatch) => patch(`/admin/api/structures/${id}`, ADMIN_STRUCTURE_WRITE, b),
+    audit: (id: string, q: { page?: number; pageSize?: number } = {}) => get(`/admin/api/structures/${id}/audit`, AdminAuditSchema, q),
+    /** UC22: solo l'admin cambia lo stato dell'abbonamento (setup, trial, ending, active, expired). */
+    setServiceState: (id: string, serviceState: ServiceStateResponse["serviceState"]) => put(`/admin/api/structures/${id}/service-state`, ADMIN_STRUCTURE_WRITE.pick({ structure: true }), { serviceState }),
+    reportSummary: (q: ReportQuery = {}) => get("/admin/api/report/summary", ReportSummarySchema, q),
+    reportOperations: (q: ReportQuery & { cursor?: string; limit?: number } = {}) => get("/admin/api/report/operations", ReportOperationsSchema, q),
+    reportOperation: (id: string) => get(`/admin/api/report/operations/${id}`, ReportOperationDetailSchema),
+    reportQuality: (q: ReportQuery = {}) => get("/admin/api/report/quality", ReportQualitySchema, q),
+    reportPriceList: () => get("/admin/api/report/price-list", ReportPriceListSchema),
+    reportCycles: (q: ReportQuery & { cursor?: string; limit?: number } = {}) => get("/admin/api/report/cycles", ReportCyclesSchema, q),
+    reportCycle: (searchId: string) => get(`/admin/api/report/cycles/${searchId}`, ReportCycleDetailSchema),
+    reportUseCases: (q: ReportQuery = {}) => get("/admin/api/report/use-cases", ReportUseCasesSchema, q),
+    /** URL del CSV (apertura/scaricamento dal browser con il cookie admin). */
+    reportCsvUrl: (q: ReportQuery & { level?: "operation" | "event" | "cycle" } = {}) => `${base}/admin/api/report/export.csv${qs(q)}`,
+  };
+
+  return {
+    async getConfig(): Promise<AppConfig> {
+      return get("/api/config", AppConfigSchema);
+    },
+    auth,
+    me,
+    player,
+    gestore,
+    admin,
+    /** URL dell'SSE `GET /api/events` (EventSource con `withCredentials`). */
+    eventsUrl: () => `${base}/api/events`,
+  };
+}
+export type ApiClient = ReturnType<typeof createApiClient>;
+
+export interface ReportQuery {
+  from?: string;
+  to?: string;
+  structureId?: string;
+  dataMode?: "demo" | "real";
+  channel?: string;
+  markup?: number;
+  type?: string;
+  outcome?: string;
+  unattributed?: boolean;
+}

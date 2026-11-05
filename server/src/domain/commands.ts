@@ -1,0 +1,63 @@
+/**
+ * Domain commands called by channels/webhooks (task 2), API routes (task 5) and agent tools (task 4).
+ * Contract owned by task 3: signatures are fixed, implementations live in src/domain/*.
+ * Every command is idempotent when `idempotencyKey` is given and serializes per slot internally.
+ */
+import type { OperationChannel } from "@cecampo/shared";
+
+export type BusyReason = "external" | "maintenance" | "closure" | "other";
+
+export interface Actor {
+  userId: string | null;
+  role: "player" | "gestore" | "system" | "admin";
+  channel: OperationChannel;
+}
+
+export interface AnswerCheckInput {
+  checkId: string;
+  answer: "yes" | "no";
+  /** For "no": the interval actually busy (UC15). Defaults to the checked slot. */
+  busyFrom?: Date;
+  busyTo?: Date;
+  reason?: BusyReason;
+  actor: Actor;
+  idempotencyKey?: string;
+}
+export type CommandResult = { status: "applied" | "duplicate" | "stale" | "rejected"; reason?: string };
+
+export interface ReportConflictInput {
+  bookingId: string;
+  reason: "already_busy" | "closure" | "other";
+  details?: string;
+  actor: Actor;
+  idempotencyKey?: string;
+}
+
+export interface CallOutcomeInput {
+  outboxId: string;
+  outcome: "answered" | "no_answer" | "failed";
+  providerRef?: string;
+}
+
+export interface DomainCommands {
+  answerCheck(input: AnswerCheckInput): Promise<CommandResult>;
+  reportConflict(input: ReportConflictInput): Promise<CommandResult & { conflictId?: string }>;
+  /** Phone notices/fallback calls: drives retry policy (docs/03 §4–5). */
+  recordCallOutcome(input: CallOutcomeInput): Promise<void>;
+}
+
+const notImplemented = (name: string) => () => {
+  throw new Error(`domain.${name} not implemented yet (task 3)`);
+};
+
+/** Replaced by the real implementation in src/domain/index.ts (task 3). */
+export const domainCommands: DomainCommands = {
+  answerCheck: notImplemented("answerCheck"),
+  reportConflict: notImplemented("reportConflict"),
+  recordCallOutcome: notImplemented("recordCallOutcome"),
+};
+
+/** Called once by src/domain/index.ts to install the implementation. */
+export function installDomainCommands(impl: DomainCommands) {
+  Object.assign(domainCommands, impl);
+}

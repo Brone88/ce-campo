@@ -1,3 +1,4 @@
+# Usato solo se si builda con context=server/. Il build normale usa il .dockerignore alla radice.
 node_modules
 npm-debug.log
 .git
@@ -6,3 +7,4 @@ Dockerfile
 .dockerignore
 .env
 .env.*
+!.env.example

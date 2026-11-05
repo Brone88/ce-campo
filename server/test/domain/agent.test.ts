@@ -1,0 +1,453 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { World, closeDb, db, hasDb, migrateOnce, resetConfig, schema } from "./helpers";
+import { getActiveSearch } from "../../src/domain";
+import { handleTurn, type TurnResult } from "../../src/agent";
+import { agentInboundText } from "../../src/agent/channels";
+import { setOpenAIClient } from "../../src/metering/providers/openai";
+import { ChatWidgetSchema, type ChatAction, type ChatWidget } from "@cecampo/shared";
+
+type Step = (params: { input: unknown; tools?: unknown[]; instructions?: string }) => { text?: string; calls?: Array<{ name: string; args: unknown }> };
+
+/** Client OpenAI finto al confine del provider: mai rete. Ogni giro consuma un passo dello script. */
+function fakeOpenAI(script: Step[]) {
+  const calls: Array<Record<string, unknown>> = [];
+  let n = 0;
+  const ids: string[] = [];
+  const client = {
+    conversations: { create: async () => ({ id: `conv_fake_${Math.random().toString(36).slice(2, 8)}` }) },
+    responses: {
+      create: async (params: Record<string, unknown>) => {
+        calls.push(params);
+        const step = script.shift();
+        if (!step) throw new Error("fake model: script exhausted");
+        const r = step(params as never);
+        const id = `resp_fake_${Date.now()}_${++n}_${Math.random().toString(36).slice(2, 6)}`;
+        ids.push(id);
+        return {
+          id,
+          output: (r.calls ?? []).map((c, i) => ({ type: "function_call", call_id: `call_${n}_${i}`, name: c.name, arguments: JSON.stringify(c.args) })),
+          output_text: r.text ?? "",
+          usage: { input_tokens: 100, output_tokens: 20, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } },
+        };
+      },
+    },
+  };
+  setOpenAIClient(client as never);
+  return { calls, ids, remaining: () => script.length };
+}
+
+const actionsOf = (w: ChatWidget): ChatAction[] => {
+  switch (w.type) {
+    case "actions":
+    case "transcript":
+    case "interval_picker":
+      return w.actions;
+    case "result_card":
+      return w.actions ?? [];
+    case "recap":
+      return [...w.mode.options, ...w.actions];
+    default:
+      return [];
+  }
+};
+const allActions = (r: TurnResult) => r.messages.flatMap((m) => m.widgets.flatMap(actionsOf));
+const find = (r: TurnResult, label: string) => {
+  const a = allActions(r).find((x) => x.label === label);
+  if (!a) throw new Error(`action "${label}" not found in ${JSON.stringify(allActions(r).map((x) => x.label))}`);
+  return a;
+};
+const assistant = (r: TurnResult) => r.messages.find((m) => m.role === "assistant")!;
+
+describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider boundary)", () => {
+  const w = new World();
+  beforeAll(async () => {
+    await migrateOnce();
+    resetConfig();
+  });
+  afterAll(async () => {
+    setOpenAIClient(null);
+    await w.cleanup();
+  });
+
+  const DAY = "2037-06-03";
+  const draftAndPreview: Step[] = [
+    () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true } }] }),
+    () => ({ calls: [{ name: "preview_search", args: {} }] }),
+    () => ({ text: "Ecco il riepilogo, controlla e autorizza." }),
+  ];
+
+  async function setup() {
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const p = await w.player({ order: [f.id] });
+    return { s, f, p };
+  }
+  const say = (userId: string, text: string, role: "player" | "gestore" = "player", channel: "pwa" | "telegram" | "whatsapp" = "pwa", key = userId) =>
+    handleTurn({ userId, role, channel, externalKey: key, input: { text } });
+  const click = (userId: string, actionId: string, role: "player" | "gestore" = "player", input?: never) =>
+    handleTurn({ userId, role, channel: "pwa", externalKey: userId, input: { actionId, input } });
+
+  it("recap is required before start_search: no recap, or recap without authorization, never starts a search", async () => {
+    const { p } = await setup();
+    // 1) start_search without any recap
+    let fake = fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Prima ti mostro il riepilogo." })]);
+    await say(p.id, "avvia la ricerca");
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+    expect(fake.remaining()).toBe(0);
+
+    // 2) recap shown, then a NON affirmative message makes the model call start_search: refused
+    fake = fakeOpenAI([...draftAndPreview]);
+    const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
+    const recap = assistant(r1).widgets.find((x) => x.type === "recap");
+    expect(recap).toBeTruthy();
+    expect(find(r1, "Autorizza e avvia la ricerca").variant).toBe("primary");
+    const outputs: unknown[] = [];
+    fake = fakeOpenAI([
+      () => ({ calls: [{ name: "start_search", args: {} }] }),
+      (params) => {
+        outputs.push(params.input);
+        return { text: "Mi serve la tua autorizzazione." };
+      },
+    ]);
+    await say(p.id, "fammi vedere i campi");
+    expect(JSON.stringify(outputs[0])).toContain("authorization_required");
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+  });
+
+  it("widget click runs deterministically (no model call), starts the search and attaches to its operation", async () => {
+    const { p } = await setup();
+    const fake = fakeOpenAI([...draftAndPreview]);
+    const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
+    const turn1Responses = [...fake.ids];
+    expect(fake.calls.length).toBe(3);
+
+    const before = fake.calls.length;
+    const r2 = await click(p.id, find(r1, "Autorizza e avvia la ricerca").id);
+    expect(fake.calls.length).toBe(before); // nessuna chiamata al modello
+    const s = await getActiveSearch(p.id);
+    expect(s).toBeTruthy();
+    expect(assistant(r2).widgets.some((x) => x.type === "result_card" && x.state === "pending")).toBe(true);
+    for (const x of assistant(r2).widgets) expect(ChatWidgetSchema.safeParse(x).success).toBe(true);
+
+    // il turno che ha portato al riepilogo era conversation_free dell'utente; la ricerca ha la propria operazione
+    const ops = await db.select().from(schema.operations).where(eq(schema.operations.userId, p.id));
+    const free = ops.find((o) => o.type === "conversation_free");
+    const searchOp = ops.find((o) => o.type === "search" && o.searchId === s!.id);
+    expect(free).toBeTruthy();
+    expect(free!.outcome).toBe("no_booking"); // docs/07 §4 anche senza giri del modello nel turno del clic
+    expect(searchOp).toBeTruthy();
+    const ev = await db.select().from(schema.usageEvents).where(inArray(schema.usageEvents.providerRef, turn1Responses));
+    expect(ev.length).toBeGreaterThan(0);
+    expect(ev.every((e) => e.operationId === free!.id)).toBe(true);
+    expect(ev.some((e) => e.metric === "input_tokens" && e.quantity === 100)).toBe(true);
+
+    // stale click: la stessa azione una seconda volta non crea una seconda ricerca
+    const r3 = await click(p.id, find(r1, "Autorizza e avvia la ricerca").id);
+    expect(assistant(r3).text).toBe("Questa azione non è più disponibile.");
+  });
+
+  it("an explicit 'sì' after the recap unlocks start_search; the turn's model usage moves to the search operation", async () => {
+    const { p } = await setup();
+    fakeOpenAI([...draftAndPreview]);
+    await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
+    const fake = fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Sto verificando." })]);
+    const r = await say(p.id, "sì, avvia pure");
+    const s = await getActiveSearch(p.id);
+    expect(s).toBeTruthy();
+    expect(assistant(r).text).toBe("Sto verificando.");
+    const searchOp = (await db.select().from(schema.operations).where(and(eq(schema.operations.userId, p.id), eq(schema.operations.type, "search"))))[0]!;
+    const ev = await db.select().from(schema.usageEvents).where(inArray(schema.usageEvents.providerRef, fake.ids));
+    expect(ev.length).toBeGreaterThan(0);
+    expect(ev.every((e) => e.operationId === searchOp.id)).toBe(true);
+    // la conversation_free precedente e chiusa no_booking (docs/07 §4)
+    const free = (await db.select().from(schema.operations).where(and(eq(schema.operations.userId, p.id), eq(schema.operations.type, "conversation_free"))))[0]!;
+    expect(free.outcome).toBe("no_booking");
+  });
+
+  it("a free chat with no search is metered as conversation_free (player: no structure)", async () => {
+    const { p } = await setup();
+    const fake = fakeOpenAI([() => ({ text: "Ciao! Quando vuoi giocare?" })]);
+    const r = await say(p.id, "ciao");
+    expect(assistant(r).text).toBe("Ciao! Quando vuoi giocare?");
+    const ev = await db.select().from(schema.usageEvents).where(inArray(schema.usageEvents.providerRef, fake.ids));
+    const ops = await db.select().from(schema.operations).where(inArray(schema.operations.id, ev.map((e) => e.operationId)));
+    expect(ops.map((o) => [o.type, o.userId, o.structureId])).toEqual([["conversation_free", p.id, null]]);
+  });
+
+  it("a player turn while a search is active is attributed to that search operation", async () => {
+    const { p } = await setup();
+    fakeOpenAI([...draftAndPreview]);
+    const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
+    await click(p.id, find(r1, "Autorizza e avvia la ricerca").id);
+    const s = (await getActiveSearch(p.id))!;
+    const fake = fakeOpenAI([() => ({ text: "Sto ancora verificando." })]);
+    await say(p.id, "come va?");
+    const ev = await db.select().from(schema.usageEvents).where(inArray(schema.usageEvents.providerRef, fake.ids));
+    const [op] = await db.select().from(schema.operations).where(eq(schema.operations.id, ev[0]!.operationId));
+    expect(op).toMatchObject({ type: "search", searchId: s.id });
+  });
+
+  it("text channels: widgets degrade to numbered options and a bare number runs the action without the model", async () => {
+    const { p } = await setup();
+    fakeOpenAI([...draftAndPreview]);
+    const key = `chat-${p.id}`;
+    const reply = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "Mercoledì alle 21, calcetto, vicino a me" });
+    expect(reply && "text" in reply ? reply.text : "").toMatch(/1\) Autorizza e avvia la ricerca/);
+    const fake = fakeOpenAI([]);
+    const reply2 = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "1" });
+    expect(fake.calls.length).toBe(0);
+    expect(await getActiveSearch(p.id)).toBeTruthy();
+    expect(reply2 && "text" in reply2 ? reply2.text : "").toContain("Sto verificando");
+    // la conversazione dei canali testuali e separata da quella della PWA
+    const rows = await db.select().from(schema.conversations).where(eq(schema.conversations.userId, p.id));
+    expect(rows.map((c) => c.channel).sort()).toEqual(["telegram"]);
+    expect(rows[0]!.openaiConversationId).toMatch(/^conv_fake_/);
+  });
+
+  it("UC11: a new request while a search is active asks for confirmation; stopping needs the explicit action", async () => {
+    const { p } = await setup();
+    fakeOpenAI([...draftAndPreview]);
+    const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
+    await click(p.id, find(r1, "Autorizza e avvia la ricerca").id);
+    const active = (await getActiveSearch(p.id))!;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { reset: true, date: DAY, time: "20:00", football_type: 5 } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "Hai già una ricerca attiva." }),
+    ]);
+    const r2 = await say(p.id, "meglio alle 20");
+    expect((await getActiveSearch(p.id))!.id).toBe(active.id);
+    const stop = find(r2, "Interrompi e prepara nuova richiesta");
+    expect(find(r2, "Mantieni la ricerca attuale").variant).toBe("ghost");
+    const fake = fakeOpenAI([]);
+    const r3 = await click(p.id, stop.id);
+    expect(fake.calls.length).toBe(0);
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+    expect(assistant(r3).text).toContain("Ricerca interrotta");
+    expect(find(r3, "Rivedi nuova richiesta")).toBeTruthy();
+  });
+
+  describe("gestore", () => {
+    async function gestoreSetup() {
+      const s = await w.structure();
+      const f1 = await w.field(s.id, { name: `Campo 1 ${w.tag}` });
+      const f2 = await w.field(s.id, { name: `Campo 2 ${w.tag}` });
+      return { s, f1, f2 };
+    }
+
+    it("external occupation: proposal first (nothing written), the button records it, usage goes to the external_event operation", async () => {
+      const { s, f2 } = await gestoreSetup();
+      const fake = fakeOpenAI([
+        () => ({ calls: [{ name: "record_external_event", args: { field_id: f2.id, date: DAY, from_time: "19:00", to_time: "22:00", note: "Stefano" } }] }),
+        () => ({ text: "Ho capito: campo 2 occupato dalle 19 alle 22." }),
+      ]);
+      const r1 = await say(s.gestoreId, "Domani dalle 19 alle 22 il campo 2 è occupato da Stefano", "gestore");
+      expect(await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f2.id))).toHaveLength(0);
+      expect(find(r1, "Sì, fino alle 22:00")).toBeTruthy();
+      expect(find(r1, "Cambia durata")).toBeTruthy();
+
+      // conversation_free del gestore attribuita alla sua struttura
+      const ev = await db.select().from(schema.usageEvents).where(inArray(schema.usageEvents.providerRef, fake.ids));
+      const [op] = await db.select().from(schema.operations).where(eq(schema.operations.id, ev[0]!.operationId));
+      expect(op).toMatchObject({ type: "conversation_free", structureId: s.id, actorRole: "gestore" });
+
+      const f = fakeOpenAI([]);
+      const r2 = await click(s.gestoreId, find(r1, "Conferma occupazione esterna").id, "gestore");
+      expect(f.calls.length).toBe(0);
+      const events = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f2.id));
+      expect(events).toHaveLength(1);
+      expect(events[0]!.note).toBe("Stefano");
+      expect(assistant(r2).widgets.some((x) => x.type === "result_card" && x.state === "external")).toBe(true);
+    });
+
+    it("an external occupation is recorded after a bare 'sì' too, and attributed to the external_event operation", async () => {
+      const { s, f1 } = await gestoreSetup();
+      fakeOpenAI([
+        () => ({ calls: [{ name: "record_external_event", args: { field_id: f1.id, date: DAY, from_time: "19:00" } }] }),
+        () => ({ text: "Campo 1 occupato dalle 19:00 alle 20:30?" }),
+      ]);
+      await say(s.gestoreId, "il campo 1 è occupato dalle 19", "gestore");
+      const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.userId, s.gestoreId));
+      const proposal = Object.values((conv!.scope as { agent: { proposals: Record<string, { id: string }> } }).agent.proposals)[0]!;
+      const fake = fakeOpenAI([
+        () => ({ calls: [{ name: "record_external_event", args: { proposal_id: proposal.id } }] }),
+        () => ({ text: "Registrato." }),
+      ]);
+      await say(s.gestoreId, "sì", "gestore");
+      expect(await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f1.id))).toHaveLength(1);
+      const ev = await db.select().from(schema.usageEvents).where(inArray(schema.usageEvents.providerRef, fake.ids));
+      const [op] = await db.select().from(schema.operations).where(eq(schema.operations.id, ev[0]!.operationId));
+      expect(op!.type).toBe("external_event");
+      expect(op!.structureId).toBe(s.id);
+    });
+
+    it("a gestore cannot touch fields of another structure", async () => {
+      const mine = await gestoreSetup();
+      const other = await gestoreSetup();
+      const outputs: unknown[] = [];
+      fakeOpenAI([
+        () => ({ calls: [{ name: "record_external_event", args: { field_id: other.f1.id, date: DAY, from_time: "19:00" } }] }),
+        (params) => {
+          outputs.push(params.input);
+          return { text: "Non trovo quel campo." };
+        },
+      ]);
+      await say(mine.s.gestoreId, "occupa il campo", "gestore");
+      expect(JSON.stringify(outputs[0])).toContain("field_not_found");
+      expect(await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, other.f1.id))).toHaveLength(0);
+    });
+
+    it("a player cannot call gestore tools through the orchestrator", async () => {
+      const { f2 } = await gestoreSetup();
+      const { p } = await setup();
+      const outputs: unknown[] = [];
+      fakeOpenAI([
+        () => ({ calls: [{ name: "record_external_event", args: { field_id: f2.id, date: DAY, from_time: "19:00", proposal_id: "x" } }] }),
+        (params) => {
+          outputs.push(params.input);
+          return { text: "Non posso." };
+        },
+      ]);
+      await say(p.id, "occupa il campo 2", "player");
+      expect(JSON.stringify(outputs[0])).toContain("tool_not_allowed");
+      expect(await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f2.id))).toHaveLength(0);
+    });
+
+    it("a client claiming role gestore without being one is treated as a player", async () => {
+      const { p } = await setup();
+      const outputs: unknown[] = [];
+      fakeOpenAI([
+        () => ({ calls: [{ name: "list_pending_checks", args: {} }] }),
+        (params) => {
+          outputs.push(params.input);
+          return { text: "ok" };
+        },
+      ]);
+      await say(p.id, "verifiche?", "gestore");
+      expect(JSON.stringify(outputs[0])).toContain("tool_not_allowed");
+    });
+
+    it("answers a pending check with the button (no model) and rejects another structure's check", async () => {
+      const { s, f1 } = await gestoreSetup();
+      const player = await w.player({ order: [f1.id] });
+      const { createSearch } = await import("../../src/domain");
+      const created = await createSearch(player.id, { startAt: new Date("2037-06-10T18:00:00.000Z"), footballType: 5 });
+      expect(created.ok).toBe(true);
+      fakeOpenAI([() => ({ calls: [{ name: "list_pending_checks", args: {} }] }), () => ({ text: "Hai una verifica in attesa." })]);
+      const r1 = await say(s.gestoreId, "ci sono verifiche?", "gestore");
+      const yes = find(r1, "Sì, libero");
+      expect(find(r1, "No, occupato")).toBeTruthy();
+      const fake = fakeOpenAI([]);
+      const r2 = await click(s.gestoreId, yes.id, "gestore");
+      expect(fake.calls.length).toBe(0);
+      expect(assistant(r2).text).toBe("Disponibilità registrata");
+      const [c] = await db.select().from(schema.availabilityChecks).where(and(eq(schema.availabilityChecks.fieldId, f1.id), eq(schema.availabilityChecks.status, "ANSWERED")));
+      expect(c?.answer).toBe("yes");
+
+      // un altro gestore non vede ne risponde alla verifica
+      const intruder = await gestoreSetup();
+      const r3 = await click(intruder.s.gestoreId, yes.id, "gestore");
+      expect(assistant(r3).text).toBe("Questa azione non è più disponibile.");
+    });
+  });
+});
+
+describe.skipIf(!hasDb)("POST/GET /api/chat (express router, OpenAI mocked)", () => {
+  const w = new World();
+  let server: import("node:http").Server;
+  let base = "";
+  let userId = "";
+  let role: "player" | "gestore" | null = "player";
+
+  beforeAll(async () => {
+    await migrateOnce();
+    resetConfig();
+    const express = (await import("express")).default;
+    const { chatRouter } = await import("../../src/routes/api/chat");
+    const app = express();
+    app.use((req, _res, next) => {
+      if (role) req.user = { id: userId, role, structureIds: [] };
+      next();
+    });
+    app.use("/api/chat", chatRouter);
+    server = app.listen(0);
+    base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/chat`;
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    userId = (await w.player({ order: [f.id] })).id;
+  });
+  afterAll(async () => {
+    server.close();
+    setOpenAIClient(null);
+    await w.cleanup();
+  });
+
+  const post = (path: string, body: unknown) => fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  it("requires a session", async () => {
+    role = null;
+    expect((await fetch(`${base}/history`)).status).toBe(401);
+    role = "player";
+  });
+
+  it("text message -> user + assistant messages with valid widgets, then paginated history; action by id; garbage rejected", async () => {
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: "2037-06-03", time: "21:00", football_type: 5 } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "Ecco il riepilogo." }),
+    ]);
+    const res = await post("/messages", { text: "Mercoledì alle 21 calcetto" });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { messages: Array<{ role: string; text: string; widgets: ChatWidget[] }> };
+    expect(body.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+    for (const x of body.messages[1]!.widgets) expect(ChatWidgetSchema.safeParse(x).success).toBe(true);
+    const recap = body.messages[1]!.widgets.find((x) => x.type === "recap");
+    expect(recap).toBeTruthy();
+
+    const h1 = (await (await fetch(`${base}/history?limit=1`)).json()) as { messages: unknown[]; nextBefore: string | null };
+    expect(h1.messages).toHaveLength(1);
+    expect(h1.nextBefore).toBeTruthy();
+    const h2 = (await (await fetch(`${base}/history?limit=5&before=${encodeURIComponent(h1.nextBefore!)}`)).json()) as { messages: Array<{ role: string }> };
+    expect(h2.messages.map((m) => m.role)).toEqual(["user"]);
+
+    const authorize = (recap as Extract<ChatWidget, { type: "recap" }>).actions[0]!;
+    // un payload forgiato dal client non conta: l'azione e quella salvata dal server
+    const act = await post("/messages", { type: "action", actionId: authorize.id, payload: { type: "command", command: "alt_accept" } });
+    expect(act.status).toBe(200);
+    expect(await getActiveSearch(userId)).toBeTruthy();
+
+    expect((await post("/messages", { text: "" })).status).toBe(400);
+    expect((await post("/messages", { type: "action", actionId: "x", input: { fieldId: "y" } })).status).toBe(400);
+    expect((await fetch(`${base}/history?before=nope`)).status).toBe(400);
+  });
+
+  it("transcribe: multipart audio -> metered transcription -> Trascrizione widget; rejects non-multipart and oversize", async () => {
+    setOpenAIClient({ audio: { transcriptions: { create: async () => ({ text: " Venerdì alle 21 ", usage: { type: "duration", seconds: 7 } }) } } } as never);
+    const fd = new FormData();
+    fd.append("audio", new File([new Uint8Array(2048)], "a.webm", { type: "audio/webm" }));
+    const res = await fetch(`${base}/transcribe`, { method: "POST", body: fd });
+    expect(res.status).toBe(200);
+    const j = (await res.json()) as { transcript: Extract<ChatWidget, { type: "transcript" }> };
+    expect(ChatWidgetSchema.safeParse(j.transcript).success).toBe(true);
+    expect(j.transcript).toMatchObject({ label: "Trascrizione", text: "Venerdì alle 21" });
+    expect(j.transcript.actions.map((a) => a.label)).toEqual(["Usa questa richiesta", "Registra di nuovo"]);
+    const ops = await db.select().from(schema.operations).where(eq(schema.operations.userId, userId));
+    const ev = await db.select().from(schema.usageEvents).where(inArray(schema.usageEvents.operationId, ops.map((o) => o.id)));
+    const audio = ev.find((e) => e.metric === "audio_seconds");
+    expect(audio).toMatchObject({ quantity: 7, unit: "second" });
+    expect(ops.find((o) => o.id === audio!.operationId)).toMatchObject({ type: "search", userId }); // il giocatore ha una ricerca attiva (test precedente)
+
+    expect((await post("/transcribe", {})).status).toBe(415);
+    const big = new FormData();
+    big.append("audio", new File([new Uint8Array(5 * 1024 * 1024)], "a.webm", { type: "audio/webm" }));
+    expect((await fetch(`${base}/transcribe`, { method: "POST", body: big })).status).toBe(413);
+    const wrong = new FormData();
+    wrong.append("audio", new File([new Uint8Array(10)], "a.txt", { type: "text/plain" }));
+    expect((await fetch(`${base}/transcribe`, { method: "POST", body: wrong })).status).toBe(415);
+  });
+});
+
+afterAll(async () => {
+  await closeDb();
+});

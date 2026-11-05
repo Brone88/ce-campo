@@ -1,0 +1,12 @@
+{
+  "name": "ce-campo",
+  "private": true,
+  "packageManager": "pnpm@9.15.4",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r --if-present test",
+    "dev:api": "pnpm --filter @cecampo/server dev",
+    "db:reset": "pnpm --filter @cecampo/server db:reset"
+  }
+}

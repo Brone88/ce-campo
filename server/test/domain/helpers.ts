@@ -1,0 +1,247 @@
+import { randomInt, randomUUID } from "node:crypto";
+import { and, desc, eq, sql } from "drizzle-orm";
+import "./setup";
+import { db, pool, schema } from "../../src/db/client";
+import { runMigrations } from "../../src/db/migrate";
+import { localToUtc } from "../../src/domain/time";
+import type { Actor } from "../../src/domain/commands";
+import { setDomainConfig } from "../../src/domain/config";
+import { answerCheck, createDelegation, createSearch, getSearch } from "../../src/domain";
+
+export { db, schema };
+
+export const hasDb = true;
+
+/** Run migrations once per process, serialized across parallel test files with an advisory lock. */
+export async function migrateOnce() {
+  const client = await pool.connect();
+  try {
+    await client.query("select pg_advisory_lock(424242)");
+    await runMigrations(db);
+  } finally {
+    await client.query("select pg_advisory_unlock(424242)").catch(() => undefined);
+    client.release();
+  }
+}
+
+export async function closeDb() {
+  await pool.end();
+}
+
+/** A wall-clock slot in Europe/Rome. Far in the future and DST-neutral by default (June). */
+export const slot = (day = 0, hour = 20, minute = 0) => {
+  const d = new Date(Date.UTC(2037, 5, 1 + day));
+  return localToUtc(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), hour, minute);
+};
+export const plus = (d: Date, minutes: number) => new Date(d.getTime() + minutes * 60_000);
+
+export const gestoreActor = (userId: string | null): Actor => ({ userId, role: "gestore", channel: "pwa" });
+export const systemActor: Actor = { userId: null, role: "system", channel: "system" };
+
+export function resetConfig() {
+  setDomainConfig({
+    featureSearchRecap: true,
+    gestoreCheckFallbackMinutes: 15,
+    phoneRetryIntervalMin: 10,
+    phoneRetryMax: 3,
+  });
+}
+
+export interface StructureFx {
+  id: string;
+  gestoreId: string;
+  name: string;
+}
+export interface FieldFx {
+  id: string;
+  structureId: string;
+  name: string;
+}
+
+/** Isolated fixtures: every test world lives at its own random place so catalog filters keep worlds apart. */
+export class World {
+  readonly lat = randomInt(-7000, 7000) / 100 + 0.0123;
+  readonly lng = randomInt(-17000, 17000) / 100 + 0.0456;
+  readonly tag = randomUUID().slice(0, 8);
+  private structureIds: string[] = [];
+  private n = 0;
+
+  async structure(opts: { status?: "active" | "draft" } = {}): Promise<StructureFx> {
+    const name = `S${++this.n}-${this.tag}`;
+    const [gestore] = await db
+      .insert(schema.users)
+      .values({
+        role: "gestore",
+        name: `Gestore ${name}`,
+        email: `g-${name}-${randomUUID().slice(0, 6)}@test.local`.toLowerCase(),
+        emailVerifiedAt: new Date(),
+        phoneE164: `+39333${randomInt(1000000, 9999999)}`,
+        phoneVerifiedAt: new Date(),
+      })
+      .returning();
+    const [s] = await db
+      .insert(schema.structures)
+      .values({
+        name,
+        status: opts.status ?? "active",
+        lat: this.lat + this.n * 0.0005,
+        lng: this.lng,
+        coordinatesVerified: true,
+        managerUserId: gestore!.id,
+      })
+      .returning();
+    this.structureIds.push(s!.id);
+    return { id: s!.id, gestoreId: gestore!.id, name };
+  }
+
+  async field(
+    structureId: string,
+    opts: { type?: 5 | 7 | 9 | 11; env?: "indoor" | "outdoor"; priceCents?: number; name?: string } = {},
+  ): Promise<FieldFx> {
+    const name = opts.name ?? `Campo-${++this.n}-${this.tag}`;
+    const [f] = await db
+      .insert(schema.fields)
+      .values({
+        structureId,
+        name,
+        footballType: opts.type ?? 5,
+        environment: opts.env ?? "outdoor",
+        price90Cents: opts.priceCents ?? 8000,
+      })
+      .returning();
+    return { id: f!.id, structureId, name };
+  }
+
+  /** Verified player with prefs; `order` is the global preference order (field ids). */
+  async player(
+    opts: {
+      order?: string[];
+      excluded?: string[];
+      auto?: boolean;
+      verified?: boolean;
+      radiusKm?: number;
+      maxPriceCents?: number | null;
+      at?: { lat: number; lng: number };
+    } = {},
+  ) {
+    const verified = opts.verified ?? true;
+    const [u] = await db
+      .insert(schema.users)
+      .values({
+        role: "player",
+        name: `Player ${this.tag}-${++this.n}`,
+        email: `p-${this.tag}-${this.n}-${randomUUID().slice(0, 6)}@test.local`.toLowerCase(),
+        emailVerifiedAt: verified ? new Date() : null,
+        phoneE164: `+39320${randomInt(1000000, 9999999)}`,
+        phoneVerifiedAt: verified ? new Date() : null,
+        identityVerifiedAt: verified ? new Date() : null,
+        identityMethod: verified ? "SPID" : null,
+      })
+      .returning();
+    const home = opts.at ?? { lat: this.lat, lng: this.lng };
+    await db.insert(schema.playerPrefs).values({
+      userId: u!.id,
+      orderedFieldIds: opts.order ?? [],
+      excludedFieldIds: opts.excluded ?? [],
+      automaticBookingDefault: opts.auto ?? false,
+      radiusKm: opts.radiusKm ?? 5,
+      maxPriceCents: opts.maxPriceCents ?? null,
+      homeLat: home.lat,
+      homeLng: home.lng,
+    });
+    return u!;
+  }
+
+  async cleanup() {
+    if (this.structureIds.length === 0) return;
+    await db.execute(
+      sql`update structures set status = 'archived' where id in (${sql.join(
+        this.structureIds.map((i) => sql`${i}::uuid`),
+        sql`, `,
+      )})`,
+    );
+  }
+}
+
+export async function search(
+  userId: string,
+  start: Date,
+  overrides: Parameters<typeof createSearch>[2] = undefined,
+  opts?: Parameters<typeof createSearch>[3],
+) {
+  const r = await createSearch(userId, { startAt: start }, overrides, opts);
+  if (!r.ok) throw new Error(`createSearch failed: ${JSON.stringify(r)}`);
+  return r.search;
+}
+
+export async function checkFor(fieldId: string, start: Date) {
+  const [c] = await db
+    .select()
+    .from(schema.availabilityChecks)
+    .where(and(eq(schema.availabilityChecks.fieldId, fieldId), eq(schema.availabilityChecks.startAt, start)))
+    .orderBy(desc(schema.availabilityChecks.requestedAt))
+    .limit(1);
+  return c;
+}
+
+export async function checksFor(fieldId: string, start: Date) {
+  return db
+    .select()
+    .from(schema.availabilityChecks)
+    .where(and(eq(schema.availabilityChecks.fieldId, fieldId), eq(schema.availabilityChecks.startAt, start)));
+}
+
+export async function answer(
+  structure: StructureFx,
+  fieldId: string,
+  start: Date,
+  ans: "yes" | "no",
+  extra: { idempotencyKey?: string } = {},
+) {
+  const c = await checkFor(fieldId, start);
+  if (!c) throw new Error("no check for slot");
+  return answerCheck({
+    checkId: c.id,
+    answer: ans,
+    actor: gestoreActor(structure.gestoreId),
+    ...extra,
+  });
+}
+
+export async function delegate(structure: StructureFx, fieldId: string, start: Date) {
+  const r = await createDelegation(structure.id, { kind: "single", fieldId, startAt: start }, gestoreActor(structure.gestoreId));
+  if (r.status !== "applied") throw new Error(`delegation failed: ${JSON.stringify(r)}`);
+  return r;
+}
+
+export async function bookingsOf(fieldId: string) {
+  return db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, fieldId));
+}
+export async function bookingOfSearch(searchId: string) {
+  const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.searchId, searchId));
+  return b;
+}
+export async function optionState(searchId: string, fieldId: string) {
+  const [o] = await db
+    .select()
+    .from(schema.searchOptions)
+    .where(and(eq(schema.searchOptions.searchId, searchId), eq(schema.searchOptions.fieldId, fieldId)));
+  return o;
+}
+export async function stateOf(searchId: string) {
+  const s = await getSearch(searchId);
+  return s!;
+}
+export async function outbox(filter: { kind: string; userId?: string; structureId?: string; bookingId?: string }) {
+  const rows = await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.kind, filter.kind));
+  return rows.filter(
+    (r) =>
+      (!filter.userId || r.userId === filter.userId) &&
+      (!filter.structureId || r.structureId === filter.structureId) &&
+      (!filter.bookingId || r.bookingId === filter.bookingId),
+  );
+}
+export async function auditOf(entityId: string, type?: string) {
+  const rows = await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.entityId, entityId));
+  return type ? rows.filter((r) => r.type === type) : rows;
+}

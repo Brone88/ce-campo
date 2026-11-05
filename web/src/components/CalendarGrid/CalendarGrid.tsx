@@ -1,0 +1,184 @@
+import { useCallback, useRef, useState, type KeyboardEvent } from "react";
+import type { CalendarResponse } from "@cecampo/shared";
+import type { CopyKey } from "../../copy/it";
+import { cx } from "../../lib/cx";
+import { useCopy } from "../../lib/useCopy";
+import styles from "./CalendarGrid.module.css";
+
+/** I 7 stati della legenda (UC18 / UC36). */
+export const CELL_STATES = ["unknown", "verified", "delegated", "service", "external", "closed", "conflict"] as const;
+export type CellState = (typeof CELL_STATES)[number];
+
+const LEGEND_KEY: Record<CellState, CopyKey> = {
+  unknown: "calendar.legend.unknown",
+  verified: "calendar.legend.verified",
+  delegated: "calendar.legend.delegated",
+  service: "calendar.legend.service",
+  external: "calendar.legend.external",
+  closed: "calendar.legend.closed",
+  conflict: "calendar.legend.conflict",
+};
+
+/** Solo questi stati possono essere affidati: gli altri sono esclusi dalla selezione. */
+const SELECTABLE = new Set<CellState>(["unknown", "verified", "service"]);
+
+/** Stato di visualizzazione di uno slot di GET /api/gestore/calendar. */
+export const SLOT_CELL_STATE: Record<CalendarResponse["slots"][number]["state"], CellState> = {
+  UNKNOWN: "unknown",
+  CHECKING: "unknown",
+  VERIFIED_FREE: "verified",
+  DELEGATED_FREE: "delegated",
+  BOOKED: "service",
+  EXTERNAL_BUSY: "external",
+  CLOSED: "closed",
+  CONFLICT_REPORTED: "conflict",
+};
+
+/** Stati che aprono il dettaglio (prenotazione o evento) invece di entrare nella selezione. */
+const OPENABLE = new Set<CellState>(["service", "external", "conflict"]);
+
+export const cellKey = (columnId: string, rowId: string) => `${columnId}|${rowId}`;
+
+export function CalendarLegend() {
+  const t = useCopy();
+  return (
+    <ul className={styles.legend}>
+      {CELL_STATES.map((s) => (
+        <li key={s} className={cx(styles.legendItem, styles[s])}>
+          {t(LEGEND_KEY[s])}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+interface Axis {
+  id: string;
+  label: string;
+}
+
+interface CalendarGridProps {
+  /** Colonne: campi nella vista giorno, giorni nella vista settimana. */
+  columns: Axis[];
+  rows: Axis[];
+  states: Record<string, CellState>;
+  selected?: ReadonlySet<string>;
+  onSelectionChange?: (next: Set<string>) => void;
+  /** Solo lettura: celle non interattive (né focus né click), la legenda resta. */
+  readOnly?: boolean;
+  /** Prenotazione, evento esterno o conflitto: invece di selezionare, apre il dettaglio (solo se non readOnly). */
+  onOpen?: (key: string, state: CellState) => void;
+  label?: string;
+  showLegend?: boolean;
+}
+
+const NO_SELECTION: ReadonlySet<string> = new Set();
+
+/**
+ * Griglia di selezione multipla (UC36). Tastiera: frecce per spostare il focus,
+ * Spazio / Invio per selezionare, Home / End per i bordi della riga. Un solo tab stop.
+ */
+export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, onSelectionChange, readOnly = false, onOpen, label, showLegend = true }: CalendarGridProps) {
+  const t = useCopy();
+  const [focusKey, setFocusKey] = useState(() => cellKey(columns[0]?.id ?? "", rows[0]?.id ?? ""));
+  const refs = useRef(new Map<string, HTMLButtonElement>());
+  // le colonne e le righe possono arrivare dopo il primo render (dati dal server): senza una cella valida il tab stop si perderebbe
+  const firstKey = cellKey(columns[0]?.id ?? "", rows[0]?.id ?? "");
+  const tabKey = columns.some((c) => rows.some((r) => cellKey(c.id, r.id) === focusKey)) ? focusKey : firstKey;
+
+  const moveTo = useCallback((c: number, r: number) => {
+    const col = columns[Math.max(0, Math.min(columns.length - 1, c))];
+    const row = rows[Math.max(0, Math.min(rows.length - 1, r))];
+    if (!col || !row) return;
+    const key = cellKey(col.id, row.id);
+    setFocusKey(key);
+    refs.current.get(key)?.focus();
+  }, [columns, rows]);
+
+  const toggle = (key: string, state: CellState) => {
+    if (onOpen && OPENABLE.has(state)) return onOpen(key, state);
+    if (!SELECTABLE.has(state)) return;
+    const next = new Set(selected);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    onSelectionChange?.(next);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>, c: number, r: number) => {
+    switch (e.key) {
+      case "ArrowRight": moveTo(c + 1, r); break;
+      case "ArrowLeft": moveTo(c - 1, r); break;
+      case "ArrowDown": moveTo(c, r + 1); break;
+      case "ArrowUp": moveTo(c, r - 1); break;
+      case "Home": moveTo(0, r); break;
+      case "End": moveTo(columns.length - 1, r); break;
+      default: return;
+    }
+    e.preventDefault();
+  };
+
+  return (
+    <div>
+      {showLegend && <CalendarLegend />}
+      <div className={styles.scroll}>
+        <div className={styles.grid} role="grid" aria-label={label ?? t("calendar.label")} aria-multiselectable={readOnly ? undefined : "true"} style={{ "--cols": columns.length } as React.CSSProperties}>
+          <div className={styles.row} role="row">
+            <span className={styles.corner} role="columnheader">
+              {t("calendar.hours")}
+            </span>
+            {columns.map((col) => (
+              <span key={col.id} className={styles.colHead} role="columnheader">
+                {col.label}
+              </span>
+            ))}
+          </div>
+          {rows.map((row, r) => (
+            <div key={row.id} className={styles.row} role="row">
+              <span className={styles.rowHead} role="rowheader">
+                {row.label}
+              </span>
+              {columns.map((col, c) => {
+                const key = cellKey(col.id, row.id);
+                const state = states[key] ?? "unknown";
+                const isSelected = selected.has(key);
+                const legend = t(LEGEND_KEY[state]);
+                const [glyph = "", ...rest] = legend.split(" ");
+                const glyphShown = isSelected ? t("calendar.selectedGlyph") : glyph;
+                const name = `${col.label} ${row.label} ${rest.join(" ")}`;
+                if (readOnly) {
+                  return (
+                    <div key={key} className={styles.cellWrap} role="gridcell" aria-label={name}>
+                      <span className={cx(styles.cell, styles[state])}>{glyph}</span>
+                    </div>
+                  );
+                }
+                const interactive = SELECTABLE.has(state) || (!!onOpen && OPENABLE.has(state));
+                return (
+                  <div key={key} className={styles.cellWrap} role="gridcell" aria-selected={isSelected}>
+                    <button
+                      type="button"
+                      ref={(el) => {
+                        if (el) refs.current.set(key, el);
+                        else refs.current.delete(key);
+                      }}
+                      className={cx(styles.cell, styles[state], isSelected && styles.selected)}
+                      tabIndex={key === tabKey ? 0 : -1}
+                      aria-pressed={isSelected}
+                      aria-disabled={!interactive}
+                      aria-label={name}
+                      onFocus={() => setFocusKey(key)}
+                      onClick={() => toggle(key, state)}
+                      onKeyDown={(e) => onKeyDown(e, c, r)}
+                    >
+                      {glyphShown}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,745 @@
+/**
+ * Modello dati (docs/01 §3/§9, 02 §7, 03, 06 §7, 07).
+ *
+ * Le invarianti che Drizzle non esprime (EXCLUDE gist, indici unici parziali, extension btree_gist)
+ * stanno nella migrazione SQL scritta a mano `src/db/migrations/*_invariants.sql` (docs/04 §5).
+ * Non riportarle qui: drizzle-kit le duplicherebbe alla prossima `generate`.
+ */
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  check,
+  customType,
+  date,
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  smallint,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import {
+  ACTOR_ROLES,
+  BOOKING_STATUSES,
+  DATA_MODES,
+  ENVIRONMENTS,
+  FIELD_STATUSES,
+  OPERATION_CHANNELS,
+  OPERATION_OUTCOMES,
+  OPERATION_TYPES,
+  OPTION_STATES,
+  SEARCH_MODES,
+  SEARCH_STATUSES,
+  SERVICE_STATES,
+  SLOT_STATES,
+  STRUCTURE_STATUSES,
+  USAGE_PROVIDERS,
+  USER_ROLES,
+} from "@cecampo/shared";
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const ts = (name: string) => timestamp(name, { withTimezone: true });
+const createdAt = () => ts("created_at").notNull().defaultNow();
+
+/** Colonna tstzrange (letta come stringa, es. `["2026-11-02 18:00+00","2026-11-02 19:30+00")`). */
+const tstzrange = customType<{ data: string }>({
+  dataType: () => "tstzrange",
+});
+
+/* ───────────────────────── Utenti e accesso ───────────────────────── */
+
+export const users = pgTable(
+  "users",
+  {
+    id: id(),
+    role: text("role", { enum: USER_ROLES }).notNull().default("player"),
+    name: text("name").notNull(),
+    email: text("email").notNull(),
+    emailVerifiedAt: ts("email_verified_at"),
+    phoneE164: text("phone_e164"),
+    phoneVerifiedAt: ts("phone_verified_at"),
+    identityVerifiedAt: ts("identity_verified_at"),
+    identityMethod: text("identity_method", { enum: ["SPID", "CIE"] as const }),
+    identityHash: text("identity_hash"),
+    termsAcceptedAt: ts("terms_accepted_at"),
+    termsVersion: text("terms_version"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("users_email_uq").on(t.email),
+    uniqueIndex("users_identity_hash_uq").on(t.identityHash),
+    check("users_email_lower", sql`${t.email} = lower(${t.email})`),
+  ],
+);
+
+export const authMethods = pgTable(
+  "auth_methods",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    type: text("type", { enum: ["password", "google", "passkey"] as const }).notNull(),
+    passwordHash: text("password_hash"),
+    googleSub: text("google_sub"),
+    credentialId: text("credential_id"),
+    publicKey: text("public_key"),
+    counter: bigint("counter", { mode: "number" }),
+    transports: jsonb("transports").$type<string[]>(),
+    label: text("label"),
+    createdAt: createdAt(),
+    lastUsedAt: ts("last_used_at"),
+  },
+  (t) => [
+    index("auth_methods_user_idx").on(t.userId),
+    uniqueIndex("auth_methods_google_sub_uq").on(t.googleSub),
+    uniqueIndex("auth_methods_credential_id_uq").on(t.credentialId),
+  ],
+);
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    /** Hash (sha256) del cookie di sessione. */
+    id: text("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+    expiresAt: ts("expires_at").notNull(),
+    lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+    userAgent: text("user_agent"),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+export const verifications = pgTable(
+  "verifications",
+  {
+    id: id(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind", {
+      enum: ["email_otp", "phone_otp", "identity", "password_reset", "webauthn_challenge"] as const,
+    }).notNull(),
+    target: text("target"),
+    codeHash: text("code_hash"),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(5),
+    expiresAt: ts("expires_at").notNull(),
+    consumedAt: ts("consumed_at"),
+    lastSentAt: ts("last_sent_at"),
+    method: text("method"),
+    meta: jsonb("meta"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("verifications_user_kind_idx").on(t.userId, t.kind)],
+);
+
+export const channelLinks = pgTable(
+  "channel_links",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider", { enum: ["telegram", "whatsapp", "email"] as const }).notNull(),
+    status: text("status", { enum: ["active", "revoked"] as const })
+      .notNull()
+      .default("active"),
+    externalUserId: text("external_user_id"),
+    chatId: text("chat_id"),
+    serviceChannelId: text("service_channel_id"),
+    isPrimary: boolean("is_primary").notNull().default(false),
+    linkedAt: ts("linked_at").notNull().defaultNow(),
+    revokedAt: ts("revoked_at"),
+  },
+  (t) => [index("channel_links_user_idx").on(t.userId)],
+);
+
+export const channelLinkRequests = pgTable(
+  "channel_link_requests",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider", { enum: ["telegram", "whatsapp"] as const }).notNull(),
+    status: text("status", {
+      enum: ["pending", "claimed", "completed", "expired", "cancelled", "used", "revoked"] as const,
+    })
+      .notNull()
+      .default("pending"),
+    tokenHash: text("token_hash"),
+    codeHash: text("code_hash"),
+    claimedExternalId: text("claimed_external_id"),
+    claimedDisplay: text("claimed_display"),
+    expiresAt: ts("expires_at").notNull(),
+    consumedAt: ts("consumed_at"),
+    attemptCount: integer("attempt_count").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("channel_link_requests_user_idx").on(t.userId)],
+);
+
+/** Dedupe e audit degli eventi in ingresso dai provider. */
+export const channelEvents = pgTable(
+  "channel_events",
+  {
+    id: id(),
+    provider: text("provider").notNull(),
+    eventId: text("event_id").notNull(),
+    kind: text("kind"),
+    receivedAt: ts("received_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("channel_events_provider_event_uq").on(t.provider, t.eventId)],
+);
+
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    userAgent: text("user_agent"),
+    createdAt: createdAt(),
+    lastOkAt: ts("last_ok_at"),
+  },
+  (t) => [
+    uniqueIndex("push_subscriptions_endpoint_uq").on(t.endpoint),
+    index("push_subscriptions_user_idx").on(t.userId),
+  ],
+);
+
+/* ───────────────────────── Strutture e campi ───────────────────────── */
+
+export const structures = pgTable(
+  "structures",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    street: text("street"),
+    streetNumber: text("street_number"),
+    city: text("city"),
+    province: text("province"),
+    postalCode: text("postal_code"),
+    country: text("country").notNull().default("IT"),
+    entranceNotes: text("entrance_notes"),
+    lat: doublePrecision("lat"),
+    lng: doublePrecision("lng"),
+    coordinatesVerified: boolean("coordinates_verified").notNull().default(false),
+    status: text("status", { enum: STRUCTURE_STATUSES }).notNull().default("draft"),
+    serviceState: text("service_state", { enum: SERVICE_STATES }).notNull().default("setup"),
+    serviceStateChangedAt: ts("service_state_changed_at"),
+    trialStartedAt: ts("trial_started_at"),
+    managerUserId: uuid("manager_user_id").references(() => users.id, { onDelete: "set null" }),
+    contactName: text("contact_name"),
+    contactPhoneE164: text("contact_phone_e164"),
+    /** Canale preferito per verifiche e notifiche (docs/06 §6.1). */
+    preferredChannel: text("preferred_channel", { enum: ["whatsapp", "telegram", "email"] as const }),
+    cancellationFreeWindowMinutes: integer("cancellation_free_window_minutes"),
+    /** Apertura configurata, ora locale HH:MM (griglia da 90 minuti). */
+    openingTime: text("opening_time").notNull().default("14:00"),
+    closingTime: text("closing_time").notNull().default("23:00"),
+    timezone: text("timezone").notNull().default("Europe/Rome"),
+    operationalAuthorizationAt: ts("operational_authorization_at"),
+    internalNotes: text("internal_notes"),
+    version: integer("version").notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("structures_status_idx").on(t.status), uniqueIndex("structures_name_uq").on(t.name)],
+);
+
+export const structureMembers = pgTable(
+  "structure_members",
+  {
+    structureId: uuid("structure_id")
+      .notNull()
+      .references(() => structures.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role", { enum: ["owner", "staff"] as const })
+      .notNull()
+      .default("owner"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.structureId, t.userId] })],
+);
+
+export const fields = pgTable(
+  "fields",
+  {
+    id: id(),
+    structureId: uuid("structure_id")
+      .notNull()
+      .references(() => structures.id),
+    name: text("name").notNull(),
+    footballType: smallint("football_type").notNull().$type<5 | 7 | 9 | 11>(),
+    environment: text("environment", { enum: ENVIRONMENTS }).notNull(),
+    surface: text("surface"),
+    price90Cents: integer("price90_cents").notNull(),
+    currency: text("currency").notNull().default("EUR"),
+    status: text("status", { enum: FIELD_STATUSES }).notNull().default("active"),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("fields_structure_name_uq").on(t.structureId, t.name),
+    check("fields_football_type", sql`${t.footballType} in (5,7,9,11)`),
+    check("fields_price_nonneg", sql`${t.price90Cents} >= 0`),
+  ],
+);
+
+/** Fasce di contatto del telefono fallback. `exceptionDate` valorizzata = eccezione per data. */
+export const callWindows = pgTable(
+  "call_windows",
+  {
+    id: id(),
+    structureId: uuid("structure_id")
+      .notNull()
+      .references(() => structures.id, { onDelete: "cascade" }),
+    /** 1 = lunedì … 7 = domenica (ISO). */
+    dayOfWeek: smallint("day_of_week"),
+    exceptionDate: date("exception_date"),
+    startMinute: smallint("start_minute").notNull(),
+    endMinute: smallint("end_minute").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    /** Nota interna dell'amministratore: solo sulle eccezioni per data. */
+    note: text("note"),
+  },
+  (t) => [
+    index("call_windows_structure_idx").on(t.structureId),
+    check(
+      "call_windows_range",
+      sql`${t.startMinute} >= 0 and ${t.endMinute} <= 1440 and ${t.endMinute} > ${t.startMinute}`,
+    ),
+  ],
+);
+
+/* ───────────────────────── Giocatore: preferenze e ricerche ───────────────────────── */
+
+export const playerPrefs = pgTable(
+  "player_prefs",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Array ordinato di fieldId (preferenza persistente). */
+    orderedFieldIds: jsonb("ordered_field_ids")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    excludedFieldIds: jsonb("excluded_field_ids")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    automaticBookingDefault: boolean("automatic_booking_default").notNull().default(false),
+    footballType: smallint("football_type"),
+    radiusKm: integer("radius_km").notNull().default(10),
+    environment: text("environment", { enum: ENVIRONMENTS }),
+    maxPriceCents: integer("max_price_cents"),
+    homeLat: doublePrecision("home_lat"),
+    homeLng: doublePrecision("home_lng"),
+    homeLabel: text("home_label"),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [check("player_prefs_radius", sql`${t.radiusKm} between 0 and 48`)],
+);
+
+export const searches = pgTable(
+  "searches",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    snapshot: jsonb("snapshot").notNull(),
+    effectiveFirstChoiceFieldId: uuid("effective_first_choice_field_id").references(() => fields.id),
+    mode: text("mode", { enum: SEARCH_MODES }).notNull(),
+    status: text("status", { enum: SEARCH_STATUSES }).notNull().default("SEARCHING"),
+    startAt: ts("start_at").notNull(),
+    endAt: ts("end_at").notNull(),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("searches_user_idx").on(t.userId, t.createdAt)],
+);
+
+/** Stato noto di un intervallo di un campo. `version` cresce a ogni evento (docs/04 §5). */
+export const slotStates = pgTable(
+  "slot_states",
+  {
+    id: id(),
+    fieldId: uuid("field_id")
+      .notNull()
+      .references(() => fields.id),
+    startAt: ts("start_at").notNull(),
+    endAt: ts("end_at").notNull(),
+    state: text("state", { enum: SLOT_STATES }).notNull().default("UNKNOWN"),
+    version: integer("version").notNull().default(1),
+    source: text("source"),
+    sourceRef: text("source_ref"),
+    declaredAt: ts("declared_at"),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("slot_states_slot_uq").on(t.fieldId, t.startAt, t.endAt),
+    check("slot_states_range", sql`${t.endAt} > ${t.startAt}`),
+  ],
+);
+
+export const availabilityChecks = pgTable(
+  "availability_checks",
+  {
+    id: id(),
+    structureId: uuid("structure_id")
+      .notNull()
+      .references(() => structures.id),
+    fieldId: uuid("field_id")
+      .notNull()
+      .references(() => fields.id),
+    startAt: ts("start_at").notNull(),
+    endAt: ts("end_at").notNull(),
+    status: text("status", {
+      enum: ["CHECKING", "ANSWERED", "EXPIRED", "CANCELLED"] as const,
+    })
+      .notNull()
+      .default("CHECKING"),
+    channel: text("channel"),
+    answer: text("answer", { enum: ["yes", "no"] as const }),
+    occupiedFrom: ts("occupied_from"),
+    occupiedTo: ts("occupied_to"),
+    reason: text("reason"),
+    providerRef: text("provider_ref"),
+    phoneAttempts: integer("phone_attempts").notNull().default(0),
+    /** Versione dello slot (slot_states.version) quando la verifica e' stata aperta: guardia anti risposte obsolete. */
+    slotVersion: integer("slot_version"),
+    fallbackAt: ts("fallback_at"),
+    requestedAt: ts("requested_at").notNull().defaultNow(),
+    answeredAt: ts("answered_at"),
+  },
+  (t) => [index("availability_checks_slot_idx").on(t.fieldId, t.startAt)],
+);
+
+export const searchOptions = pgTable(
+  "search_options",
+  {
+    id: id(),
+    searchId: uuid("search_id")
+      .notNull()
+      .references(() => searches.id, { onDelete: "cascade" }),
+    fieldId: uuid("field_id")
+      .notNull()
+      .references(() => fields.id),
+    structureId: uuid("structure_id")
+      .notNull()
+      .references(() => structures.id),
+    startAt: ts("start_at").notNull(),
+    endAt: ts("end_at").notNull(),
+    rank: integer("rank").notNull(),
+    state: text("state", { enum: OPTION_STATES }).notNull().default("pending"),
+    priceCents: integer("price_cents").notNull(),
+    checkId: uuid("check_id").references(() => availabilityChecks.id),
+    slotVersion: integer("slot_version"),
+    /** Valorizzata quando il giocatore risponde NO alla proposta «Vuoi prenotare?» (la ricerca continua). */
+    declinedAt: ts("declined_at"),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("search_options_uq").on(t.searchId, t.fieldId, t.startAt)],
+);
+
+export const bookings = pgTable(
+  "bookings",
+  {
+    id: id(),
+    /** Codice leggibile `CC-xxxx`. */
+    code: text("code").notNull(),
+    searchId: uuid("search_id").references(() => searches.id),
+    userId: uuid("user_id").references(() => users.id),
+    structureId: uuid("structure_id")
+      .notNull()
+      .references(() => structures.id),
+    fieldId: uuid("field_id")
+      .notNull()
+      .references(() => fields.id),
+    startAt: ts("start_at").notNull(),
+    endAt: ts("end_at").notNull(),
+    /** Generata da start_at/end_at: usata dal vincolo EXCLUDE (migrazione invariants). */
+    period: tstzrange("period").generatedAlwaysAs(sql`tstzrange(start_at, end_at, '[)')`),
+    status: text("status", { enum: BOOKING_STATUSES }).notNull().default("BOOKED"),
+    origin: text("origin", { enum: ["cecampo", "external"] as const })
+      .notNull()
+      .default("cecampo"),
+    priceCents: integer("price_cents").notNull(),
+    /** Snapshot alla conferma: modifiche successive non agiscono retroattivamente. */
+    snapshot: jsonb("snapshot"),
+    cancellationFreeWindowMinutes: integer("cancellation_free_window_minutes"),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("bookings_code_uq").on(t.code),
+    uniqueIndex("bookings_search_uq").on(t.searchId),
+    index("bookings_user_idx").on(t.userId),
+    check("bookings_range", sql`${t.endAt} > ${t.startAt}`),
+  ],
+);
+
+/* ───────────────────────── Gestore: occupazioni, deleghe, conflitti ───────────────────────── */
+
+export const externalEvents = pgTable(
+  "external_events",
+  {
+    id: id(),
+    structureId: uuid("structure_id")
+      .notNull()
+      .references(() => structures.id),
+    fieldId: uuid("field_id")
+      .notNull()
+      .references(() => fields.id),
+    startAt: ts("start_at").notNull(),
+    endAt: ts("end_at").notNull(),
+    kind: text("kind", { enum: ["busy", "closed"] as const })
+      .notNull()
+      .default("busy"),
+    source: text("source"),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id),
+    releasedAt: ts("released_at"),
+    note: text("note"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("external_events_field_idx").on(t.fieldId, t.startAt)],
+);
+
+export const delegations = pgTable("delegations", {
+  id: id(),
+  structureId: uuid("structure_id")
+    .notNull()
+    .references(() => structures.id),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id),
+  kind: text("kind", { enum: ["single", "multiple", "recurring"] as const }).notNull(),
+  /** Regola di ricorrenza / selezione (campo, giorni, orario, periodo, eccezioni). */
+  rule: jsonb("rule"),
+  status: text("status", { enum: ["active", "revoked"] as const })
+    .notNull()
+    .default("active"),
+  createdAt: createdAt(),
+  revokedAt: ts("revoked_at"),
+});
+
+/** Occorrenze espanse di una delega. */
+export const delegationSlots = pgTable(
+  "delegation_slots",
+  {
+    id: id(),
+    delegationId: uuid("delegation_id")
+      .notNull()
+      .references(() => delegations.id, { onDelete: "cascade" }),
+    fieldId: uuid("field_id")
+      .notNull()
+      .references(() => fields.id),
+    startAt: ts("start_at").notNull(),
+    endAt: ts("end_at").notNull(),
+    status: text("status", { enum: ["included", "excluded", "revoked"] as const })
+      .notNull()
+      .default("included"),
+    exclusionReason: text("exclusion_reason"),
+  },
+  (t) => [
+    index("delegation_slots_field_idx").on(t.fieldId, t.startAt),
+    index("delegation_slots_delegation_idx").on(t.delegationId),
+  ],
+);
+
+export const conflicts = pgTable("conflicts", {
+  id: id(),
+  bookingId: uuid("booking_id")
+    .notNull()
+    .references(() => bookings.id),
+  reportedByUserId: uuid("reported_by_user_id").references(() => users.id),
+  occupiedFrom: ts("occupied_from"),
+  occupiedTo: ts("occupied_to"),
+  reason: text("reason"),
+  status: text("status", {
+    enum: ["open", "replacement_offered", "replaced", "resolved"] as const,
+  })
+    .notNull()
+    .default("open"),
+  replacementBookingId: uuid("replacement_booking_id").references(() => bookings.id),
+  reportedAt: ts("reported_at").notNull().defaultNow(),
+  resolvedAt: ts("resolved_at"),
+});
+
+/* ───────────────────────── Notifiche, audit, idempotenza ───────────────────────── */
+
+export const notificationsOutbox = pgTable(
+  "notifications_outbox",
+  {
+    id: id(),
+    kind: text("kind").notNull(),
+    userId: uuid("user_id").references(() => users.id),
+    structureId: uuid("structure_id").references(() => structures.id),
+    bookingId: uuid("booking_id").references(() => bookings.id),
+    channel: text("channel"),
+    payload: jsonb("payload"),
+    status: text("status", { enum: ["pending", "sent", "failed", "dry_run"] as const })
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: ts("next_attempt_at").notNull().defaultNow(),
+    providerRef: text("provider_ref"),
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+    sentAt: ts("sent_at"),
+  },
+  (t) => [index("notifications_outbox_due_idx").on(t.status, t.nextAttemptAt)],
+);
+
+export const eventsAudit = pgTable(
+  "events_audit",
+  {
+    id: id(),
+    type: text("type").notNull(),
+    actorUserId: uuid("actor_user_id"),
+    actorRole: text("actor_role", { enum: ACTOR_ROLES }),
+    entityType: text("entity_type"),
+    entityId: text("entity_id"),
+    payload: jsonb("payload"),
+    operationId: uuid("operation_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("events_audit_entity_idx").on(t.entityType, t.entityId),
+    index("events_audit_type_idx").on(t.type, t.createdAt),
+  ],
+);
+
+export const idempotencyKeys = pgTable("idempotency_keys", {
+  key: text("key").primaryKey(),
+  scope: text("scope"),
+  response: jsonb("response"),
+  createdAt: createdAt(),
+  expiresAt: ts("expires_at"),
+});
+
+/* ───────────────────────── Conversazioni e chat PWA ───────────────────────── */
+
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: id(),
+    channel: text("channel").notNull(),
+    /** Chiave esterna del canale (chat id Telegram, numero WhatsApp, sessione PWA…). */
+    externalKey: text("external_key").notNull(),
+    openaiConversationId: text("openai_conversation_id"),
+    userId: uuid("user_id").references(() => users.id),
+    role: text("role", { enum: USER_ROLES }),
+    /** Ambito (es. structureId per il gestore). */
+    scope: jsonb("scope"),
+    createdAt: createdAt(),
+    lastActivityAt: ts("last_activity_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("conversations_channel_key_uq").on(t.channel, t.externalKey)],
+);
+
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    id: id(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    role: text("role", { enum: ["user", "assistant", "system"] as const }).notNull(),
+    text: text("text"),
+    widgets: jsonb("widgets"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("chat_messages_conversation_idx").on(t.conversationId, t.createdAt)],
+);
+
+/* ───────────────────────── Consumi (docs/07) ───────────────────────── */
+
+export const operations = pgTable(
+  "operations",
+  {
+    id: id(),
+    type: text("type", { enum: OPERATION_TYPES }).notNull(),
+    outcome: text("outcome", { enum: OPERATION_OUTCOMES }).notNull().default("open"),
+    structureId: uuid("structure_id").references(() => structures.id),
+    userId: uuid("user_id").references(() => users.id),
+    actorRole: text("actor_role", { enum: ACTOR_ROLES }),
+    channel: text("channel", { enum: OPERATION_CHANNELS }),
+    searchId: uuid("search_id"),
+    bookingId: uuid("booking_id"),
+    checkId: uuid("check_id"),
+    delegationId: uuid("delegation_id"),
+    parentOperationId: uuid("parent_operation_id"),
+    dataMode: text("data_mode", { enum: DATA_MODES }).notNull().default("demo"),
+    startedAt: ts("started_at").notNull().defaultNow(),
+    endedAt: ts("ended_at"),
+  },
+  (t) => [
+    index("operations_structure_idx").on(t.structureId, t.startedAt),
+    index("operations_type_idx").on(t.type),
+    // ciclo di prenotazione (docs/07 §11): ricerca per searchId, per (tipo, bookingId) e discendenti per parent
+    index("operations_search_idx").on(t.searchId),
+    index("operations_type_booking_idx").on(t.type, t.bookingId),
+    index("operations_parent_idx").on(t.parentOperationId),
+  ],
+);
+
+/** Una riga per voce di listino; `version` + `contentHash` identificano la versione (docs/07 §2.3). */
+export const priceList = pgTable(
+  "price_list",
+  {
+    id: id(),
+    version: text("version").notNull(),
+    contentHash: text("content_hash").notNull(),
+    validFrom: ts("valid_from").notNull().defaultNow(),
+    provider: text("provider", { enum: USAGE_PROVIDERS }).notNull(),
+    metric: text("metric").notNull(),
+    model: text("model").notNull().default(""),
+    unit: text("unit").notNull(),
+    unitPriceMicros: bigint("unit_price_micros", { mode: "number" }).notNull(),
+    currency: text("currency").notNull().default("EUR"),
+    source: text("source"),
+  },
+  (t) => [uniqueIndex("price_list_entry_uq").on(t.version, t.provider, t.metric, t.model)],
+);
+
+export const usageEvents = pgTable(
+  "usage_events",
+  {
+    id: id(),
+    operationId: uuid("operation_id")
+      .notNull()
+      .references(() => operations.id),
+    provider: text("provider", { enum: USAGE_PROVIDERS }).notNull(),
+    metric: text("metric").notNull(),
+    quantity: doublePrecision("quantity").notNull(),
+    unit: text("unit").notNull(),
+    model: text("model"),
+    priceVersionId: uuid("price_version_id").references(() => priceList.id),
+    costMicros: bigint("cost_micros", { mode: "number" }),
+    missing: boolean("missing").notNull().default(false),
+    missingReason: text("missing_reason"),
+    providerRef: text("provider_ref"),
+    occurredAt: ts("occurred_at").notNull().defaultNow(),
+    dataMode: text("data_mode", { enum: DATA_MODES }).notNull().default("demo"),
+  },
+  (t) => [
+    index("usage_events_operation_idx").on(t.operationId),
+    uniqueIndex("usage_events_dedupe_uq").on(t.provider, t.providerRef, t.metric),
+  ],
+);

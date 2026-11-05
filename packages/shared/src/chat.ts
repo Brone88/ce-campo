@@ -1,0 +1,215 @@
+/**
+ * Chat dell'agente (task 4): widget tipizzati, messaggi e corpo delle richieste.
+ * Additivo: nessuno schema esistente cambia. I testi dei widget sono gia risolti lato server
+ * ({agentName}/{serviceName} interpolati), il client li mostra senza ulteriore sostituzione.
+ */
+import { z } from "zod";
+
+export const CHAT_ACTION_VARIANTS = ["primary", "secondary", "ghost", "danger"] as const;
+export type ChatActionVariant = (typeof CHAT_ACTION_VARIANTS)[number];
+
+/** Comandi di dominio che il server esegue senza passare dal modello. */
+export const CHAT_COMMANDS = [
+  "authorize_search",
+  "set_search_mode",
+  "save_search_default",
+  "edit_search",
+  "show_options",
+  "option_accept",
+  "option_decline",
+  "search_stop",
+  "search_keep",
+  "review_search",
+  "alt_request",
+  "alt_accept",
+  "alt_keep",
+  "check_answer",
+  "check_busy_confirm",
+  "external_confirm",
+  "external_change_duration",
+  "external_release",
+  "external_other",
+  "delegation_confirm",
+  "delegation_cancel",
+  "delegation_revoke_confirm",
+  "conflict_report",
+] as const;
+export type ChatCommand = (typeof CHAT_COMMANDS)[number];
+
+/**
+ * Cosa succede al click:
+ * - command: il server esegue il comando (il client rimanda solo l'`id` dell'azione);
+ * - text: il client invia `text` come messaggio dell'utente (suggerimenti);
+ * - navigate: solo navigazione client (`target`);
+ * - client: azione puramente di interfaccia (es. «Registra di nuovo»).
+ */
+export const ChatActionPayloadSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("command"), command: z.enum(CHAT_COMMANDS) }),
+  z.object({ type: z.literal("text"), text: z.string().min(1) }),
+  z.object({ type: z.literal("navigate"), target: z.string().min(1) }),
+  z.object({ type: z.literal("client"), op: z.string().min(1) }),
+]);
+export type ChatActionPayload = z.infer<typeof ChatActionPayloadSchema>;
+
+export const ChatActionSchema = z.object({
+  /** Identificativo opaco generato dal server: e l'unico dato che il client rimanda. */
+  id: z.string().min(1),
+  label: z.string().min(1),
+  variant: z.enum(CHAT_ACTION_VARIANTS),
+  action: ChatActionPayloadSchema,
+  /** Per i controlli a scelta singola («Automatica» / «Scelta manuale»). */
+  selected: z.boolean().optional(),
+  disabled: z.boolean().optional(),
+});
+export type ChatAction = z.infer<typeof ChatActionSchema>;
+
+export const CHAT_RESULT_STATES = ["pending", "available", "booked", "unavailable", "lost", "external", "conflict"] as const;
+export type ChatResultState = (typeof CHAT_RESULT_STATES)[number];
+
+const RefsSchema = z
+  .object({
+    searchId: z.string().uuid().optional(),
+    optionId: z.string().uuid().optional(),
+    bookingId: z.string().uuid().optional(),
+    checkId: z.string().uuid().optional(),
+    eventId: z.string().uuid().optional(),
+    fieldId: z.string().uuid().optional(),
+  })
+  .strict();
+
+export const ChatRowSchema = z.object({
+  indicator: z.string().optional(),
+  title: z.string(),
+  subtitle: z.string().optional(),
+});
+export type ChatRow = z.infer<typeof ChatRowSchema>;
+
+export const ActionsWidgetSchema = z.object({ type: z.literal("actions"), actions: z.array(ChatActionSchema).min(1) });
+
+export const ResultCardWidgetSchema = z.object({
+  type: z.literal("result_card"),
+  state: z.enum(CHAT_RESULT_STATES),
+  title: z.string(),
+  subtitle: z.string().optional(),
+  details: z.array(z.string()).optional(),
+  priceCents: z.number().int().nonnegative().optional(),
+  refs: RefsSchema.optional(),
+  actions: z.array(ChatActionSchema).optional(),
+});
+
+export const RecapWidgetSchema = z.object({
+  type: z.literal("recap"),
+  title: z.string(),
+  /** «Venerdi 30 ottobre · 21:00–22:30 · Calcetto 5 · 90 minuti» */
+  subtitle: z.string(),
+  recapId: z.string().min(1),
+  mode: z.object({
+    question: z.string(),
+    value: z.enum(["auto", "manual"]),
+    editable: z.boolean(),
+    options: z.array(ChatActionSchema),
+    description: z.string(),
+    scopeNote: z.string(),
+  }),
+  rows: z.array(ChatRowSchema),
+  infoNote: z.string().optional(),
+  actions: z.array(ChatActionSchema),
+});
+
+export const RowsWidgetSchema = z.object({ type: z.literal("rows"), title: z.string().optional(), rows: z.array(ChatRowSchema) });
+
+export const FieldsWidgetSchema = z.object({
+  type: z.literal("fields"),
+  items: z.array(z.object({ label: z.string(), value: z.string() })),
+});
+
+export const InfoWidgetSchema = z.object({ type: z.literal("info"), text: z.string() });
+
+/** UC02 «Campo / Trascrizione» con «Usa questa richiesta» / «Registra di nuovo». */
+export const TranscriptWidgetSchema = z.object({
+  type: z.literal("transcript"),
+  label: z.string(),
+  text: z.string(),
+  actions: z.array(ChatActionSchema),
+});
+
+/** UC15 «Campo / Intervallo occupato» + motivi + «Registra indisponibilita». */
+export const IntervalPickerWidgetSchema = z.object({
+  type: z.literal("interval_picker"),
+  title: z.string(),
+  subtitle: z.string(),
+  checkId: z.string().uuid(),
+  from: z.string().datetime(),
+  to: z.string().datetime(),
+  reasons: z.array(z.object({ value: z.enum(["external", "maintenance", "closure"]), label: z.string(), selected: z.boolean() })),
+  actions: z.array(ChatActionSchema),
+});
+
+/** UC17 «Problema segnalato»: cronologia. */
+export const TimelineWidgetSchema = z.object({
+  type: z.literal("timeline"),
+  title: z.string().optional(),
+  items: z.array(z.object({ time: z.string(), title: z.string(), subtitle: z.string().optional() })),
+});
+
+export const ChatWidgetSchema = z.discriminatedUnion("type", [
+  ActionsWidgetSchema,
+  ResultCardWidgetSchema,
+  RecapWidgetSchema,
+  RowsWidgetSchema,
+  FieldsWidgetSchema,
+  InfoWidgetSchema,
+  TranscriptWidgetSchema,
+  IntervalPickerWidgetSchema,
+  TimelineWidgetSchema,
+]);
+export type ChatWidget = z.infer<typeof ChatWidgetSchema>;
+
+export const ChatMessageSchema = z.object({
+  id: z.string().uuid(),
+  role: z.enum(["user", "assistant", "system"]),
+  text: z.string().nullable(),
+  widgets: z.array(ChatWidgetSchema),
+  createdAt: z.string().datetime(),
+});
+export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
+/** Input accettato insieme a un'azione (UC15: intervallo e motivo scelti nel widget). */
+export const ChatActionInputSchema = z
+  .object({
+    from: z.string().datetime().optional(),
+    to: z.string().datetime().optional(),
+    reason: z.enum(["external", "maintenance", "closure"]).optional(),
+  })
+  .strict();
+export type ChatActionInput = z.infer<typeof ChatActionInputSchema>;
+
+/** POST /api/chat/messages */
+export const ChatPostBodySchema = z.union([
+  z.object({ text: z.string().trim().min(1).max(4000) }).strict(),
+  z
+    .object({
+      type: z.literal("action"),
+      actionId: z.string().min(1),
+      /** Ignorato dal server (usa quello salvato): resta per compatibilita con il client. */
+      payload: z.unknown().optional(),
+      input: ChatActionInputSchema.optional(),
+    })
+    .strict(),
+]);
+export type ChatPostBody = z.infer<typeof ChatPostBodySchema>;
+
+/** Risposta di POST /api/chat/messages. */
+export const ChatPostResponseSchema = z.object({ messages: z.array(ChatMessageSchema) });
+export type ChatPostResponse = z.infer<typeof ChatPostResponseSchema>;
+
+export const ChatHistoryResponseSchema = z.object({
+  messages: z.array(ChatMessageSchema),
+  /** Passare a `before` per la pagina precedente; null = inizio della cronologia. */
+  nextBefore: z.string().datetime().nullable(),
+});
+export type ChatHistoryResponse = z.infer<typeof ChatHistoryResponseSchema>;
+
+/** Risposta di POST /api/chat/transcribe. */
+export const ChatTranscribeResponseSchema = z.object({ transcript: TranscriptWidgetSchema });
+export type ChatTranscribeResponse = z.infer<typeof ChatTranscribeResponseSchema>;

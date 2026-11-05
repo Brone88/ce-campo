@@ -1,0 +1,279 @@
+# 04 · Architettura e ambienti
+
+**Versione:** 2026-11-03. Questo documento è il contratto tecnico per tutti i task di sviluppo. Il codice è lo stesso in ogni ambiente: cambia solo la configurazione (D20).
+
+## 1. Struttura del repo
+
+```
+ce-campo/
+  package.json · pnpm-workspace.yaml · tsconfig.base.json
+  packages/shared/      @cecampo/shared — schemi zod, tipi API, enum di dominio, client API tipizzato.
+                        Nessuna dipendenza da DOM o Node: deve essere riusabile da React Native.
+  server/               @cecampo/server — Node 22, Express 5, TypeScript (tsx in dev, tsc in build)
+    src/config/env.ts   unico parse zod di process.env; espone `env` e `features`
+    src/db/             Drizzle (schema.ts, migrations/), seed del listino, reset.ts (solo dev e staging)
+    src/domain/         search · availability · arbitration · booking · delegation · conflict · notify
+    src/agent/          orchestratore OpenAI + tool di dominio + widget
+    src/channels/       telegram · whatsapp · voice · linking · verify (OTP) · templates · dispatcher (outbox)
+    src/http/           sessioni, auth (requireUser/requireRole/requireAdmin), SSE, Web Push, rate limit
+    src/metering/       OperationContext, wrapper dei provider, listino (vedi 07)
+    src/routes/         api/* · gestore/* · admin/* · webhooks/* · identity/*
+    src/agent/          orchestratore OpenAI (testo: PWA, WhatsApp, Telegram), tool di dominio, widget — D17
+    src/jobs/           pg-boss: timeout delle verifiche → fallback, retry chiamate (l'outbox la consuma channels/dispatcher)
+    src/scripts/        script da riga di comando (telegram-set-webhook)
+    Dockerfile
+  web/                  @cecampo/web — Vite, React 19, TS, React Router, TanStack Query, vite-plugin-pwa (injectManifest)
+    Dockerfile · Caddyfile
+  landing/              la landing statica originale (ex fe/)
+  spid-adapter/         italia/spid-express @59d20f0 vendorizzato, configurato da env (modifiche locali in LOCAL-CHANGES.patch)
+  docker-compose.yml · docker-compose.dev.yml
+  tools/figma/          script che generano docs/figma/copy.json e docs/05-figma-map.md
+```
+
+## 2. Ambienti
+
+La «demo» è il flusso vero mostrato al gestore, non un insieme di schermate simulate. Nessun provider è simulato e gli strumenti demo non esistono, nemmeno in dev: anche in locale servono le chiavi vere.
+
+| | dev | staging | production |
+|---|---|---|---|
+| `APP_MODE` | `dev` | `staging` | `production` |
+| FE | Vite sulla macchina di sviluppo (`:5173`) | Cloudflare Pages, `https://campi.brugno.it` (dominio personalizzato) | Cloudflare Pages |
+| API, Postgres, SPID | docker sulla macchina di sviluppo | NAS dietro il tunnel Cloudflare: `https://api.brugno.it` (e `https://spid-test.brugno.it`) | VPS dietro cloudflared |
+| `TRUST_PROXY` | vuoto | `1` (cloudflared davanti all'api) | `1` |
+| SPID | `spid-testenv2` locale | `spid-testenv2` esposto da `spid-test.brugno.it` | IdP reali: serve l'accreditamento AgID o un aggregatore |
+| File env | `server/.env` (da `.env.example`) | `server/.env` sul NAS (da `.env.staging.example`) | `server/.env` sul server (da `.env.production.example`) |
+| Webhook in ingresso | nessuno, salvo un tunnel temporaneo | tutti su `api.<dominio>` | tutti su `api.<dominio>` |
+
+Il file `.env` vero non va mai nel repo.
+
+**Validazione all'avvio.** Senza `APP_MODE` il server non parte. Le variabili obbligatorie sono le stesse in tutti e tre gli ambienti e il messaggio d'errore nomina quelle mancanti.
+
+In `production`, inoltre:
+
+- `PUBLIC_BASE_URL` e `WEB_BASE_URL` devono essere `https`;
+- `SESSION_SECRET` deve avere almeno 32 byte;
+- `SPID_IDP_ENTITY_ID` non può essere l'IdP di test (`xx_testenv2`).
+
+## 3. Servizi Docker
+
+| Servizio | Immagine | Profilo | Note |
+|---|---|---|---|
+| `postgres` | `postgres:16-alpine` | sempre | volume `pgdata`; healthcheck `pg_isready`; password da `POSTGRES_PASSWORD` |
+| `api` | build `server/` | sempre | `env_file: server/.env`; porta `${PORT:-3000}`; healthcheck `/healthz`; migrazioni all'avvio (sotto `pg_advisory_lock`) e seed del listino |
+| `web` | build `web/` (Caddy) | `web` | **opzionale**: PWA e API sulla stessa origine. Non è il percorso di staging o produzione |
+| `spid-express-app`, `spid-testenv2`, `redis` | vedi sotto | `spid` | `spid-express-app` riceve solo le variabili SPID necessarie |
+| `cloudflared` | `cloudflare/cloudflared:2026.10.7` | `tunnel` | `tunnel run --token ${CLOUDFLARE_TUNNEL_TOKEN}`; non dipende da `web`, serve solo l'api |
+
+**Avvio in dev (locale)**
+
+```bash
+pnpm install
+cp server/.env.example server/.env        # compila le variabili obbligatorie (sezione 4)
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up postgres api   # api con tsx watch, bind mount
+pnpm --filter @cecampo/web dev                                                    # Vite, proxy verso localhost:3000
+```
+
+**Avvio in staging (NAS)**
+
+Il NAS è un QNAP **arm64 con 2 GB di RAM**. Le immagini `api` e `spid-express-app` si costruiscono sul PC per arm64 e si caricano sul NAS; non si compilano lì. Un comando solo fa tutto: build arm64, `docker save | ssh nas docker load`, copia di compose e `server/.env.staging` (sul NAS diventa `server/.env`), `up -d --no-build`, poi build del FE e deploy su Pages.
+
+```bash
+tools/deploy-staging.sh          # all | be | fe
+```
+
+Sul NAS:
+
+- **Dove sta:** `/share/CACHEDEV1_DATA/ce-campo-staging`, nome di progetto `ce-campo-staging`.
+- **Docker:** il binario è `/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker`, che in SSH non è nel `PATH`. Va impostato `DOCKER_CONFIG=/share/CACHEDEV1_DATA/ce-campo-staging/.docker`, perché la home di `Br1` non è scrivibile.
+- **Override:** `docker-compose.staging.yml` toglie le porte pubblicate (sul NAS la 3000 è già occupata) e dà a `cloudflared` i resolver `1.1.1.1`. Il DNS interno di Docker sul QNAP non risolve i record SRV del tunnel.
+- **Tunnel:** è dedicato, `ce-campo-staging`. Le regole di ingresso sono configurate in Cloudflare: `api.brugno.it` → `http://api:3000`, `spid-test.brugno.it` → `https://spid-testenv2:8088` (No TLS Verify).
+- **IdP di test:** l'immagine pubblicata `italia/spid-testenv2:1.1.0` esiste solo per amd64, e in emulazione QEMU la sua build va in crash. Si costruisce **una volta sola, sul NAS**: si estrae il sorgente del tag 1.1.0 con il Dockerfile del `dockerfile_inline` di `docker-compose.yml`, poi `tar czf - . | ssh nas "DOCKER_CONFIG=… docker build -t cecampo/spid-testenv2:1.1.0 -"`. Sul NAS non c'è `git`.
+
+```bash
+# comandi a mano sul NAS (ssh nas)
+cd /share/CACHEDEV1_DATA/ce-campo-staging && export DOCKER_CONFIG=$PWD/.docker
+D=/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker
+$D compose -p ce-campo-staging -f docker-compose.yml -f docker-compose.staging.yml --env-file server/.env \
+  --profile spid --profile tunnel ps          # oppure logs -f api, up -d --no-build, down
+```
+
+In staging compose gira **sempre** con `--env-file server/.env` (anche per `down`, `logs`, `ps`): l'interpolazione `${VAR}` di `docker-compose.yml` legge solo la shell e il `.env` alla radice del repo, non `server/.env`. Senza `--env-file`, `POSTGRES_PASSWORD` ricadrebbe sul default `cecampo` e `CLOUDFLARE_TUNNEL_TOKEN` sarebbe vuoto (compose valuta `${VAR:?}` anche per i profili inattivi, quindi non lo si può usare per fermarsi). `spid-express-app` legge invece `server/.env` con `env_file` e `entrypoint.sh` si ferma se mancano `SPID_INTERNAL_SECRET` o `PUBLIC_BASE_URL`.
+
+**Postgres.** Il default `cecampo` della password vale solo in dev. In staging e produzione si imposta `POSTGRES_PASSWORD` (variabile di compose, letta con `--env-file`) prima del primo avvio: il volume `pgdata` ricorda la password con cui è stato creato. `POSTGRES_PASSWORD` deve essere URL-safe (solo lettere e cifre, es. `openssl rand -hex 24`): compose la interpola così com'è dentro `DATABASE_URL`, e caratteri come `@`, `:`, `/` o `#` la romperebbero.
+
+**SPID in Docker**
+
+- `spid-express-app` legge `server/.env` (`env_file`): `SPID_INTERNAL_SECRET`, `PUBLIC_BASE_URL`, `SPID_COMPLETE_URL` (default dell'adapter `${PUBLIC_BASE_URL}/identity/spid/complete`) e `SPID_BACKEND_URL` (default `http://backend:3000`). `ORG_URL` (`${PUBLIC_BASE_URL}/spid`) lo ricava `entrypoint.sh`, che si ferma se mancano `SPID_INTERNAL_SECRET` o `PUBLIC_BASE_URL`. Il container parte con `node dist/example.js`; per sviluppare con nodemon e debug si sovrascrive il comando con `yarn dev`.
+- Il certificato dell'SP si genera una sola volta, al primo avvio (`spid-adapter/entrypoint.sh`), e resta nel volume `spid-certs`. Non cambia a ogni build. Per rigenerarlo: `docker compose down`, poi `docker volume rm <progetto>_spid-certs`.
+- `spid-testenv2` parte da `spid-adapter/spid-testenv/config.yaml`, usato come modello: all'avvio `base_url` e `hostname` si sostituiscono con `SPID_TESTENV_BASE_URL` e `SPID_TESTENV_HOSTNAME`. Se sono vuoti restano i valori del file (dev). In staging: `SPID_TESTENV_BASE_URL=https://spid-test.brugno.it`, `SPID_TESTENV_HOSTNAME=spid-test.brugno.it`.
+- Chiave e certificato dell'IdP di test (`idp.key`, `idp.crt`) si generano al primo avvio e restano nel volume `spid-idp-conf` (montato su `/app/conf`): il certificato non cambia tra `down` e `up`. `config.yaml` è riscritto dal modello a ogni avvio. Per rigenerarli: `docker compose down`, poi `docker volume rm <progetto>_spid-idp-conf` (e va riletto il metadata dell'IdP lato SP).
+- Il metadata dell'SP si legge dentro Docker (`http://spid-express-app:3000/metadata`) e non passa dal tunnel.
+- Nell'altra direzione, l'SP legge il metadata dell'IdP di test da `SPID_TESTENV_URL`, una sola volta all'avvio. Il valore deve coincidere con l'entityID dell'IdP, cioè `SPID_TESTENV_BASE_URL`, altrimenti `/spid/login?entityID=xx_testenv2` risponde 505.
+  - In dev resta il default `https://spid-testenv2:8088`.
+  - In staging vale `https://spid-test.brugno.it` e la lettura passa dal tunnel. `entrypoint.sh` aspetta fino a 90 s che l'IdP risponda.
+  - Se dopo un riavvio `/spid/login` risponde ancora 505, riavvia `spid-express-app`.
+
+## 4. Variabili d'ambiente (`server/.env`)
+
+Le variabili si leggono una sola volta in `config/env.ts`.
+
+**Obbligatorie in ogni ambiente**
+
+| Gruppo | Variabili |
+|---|---|
+| App | `APP_MODE` (dev, staging, production), `SESSION_SECRET`, `PUBLIC_BASE_URL`, `WEB_BASE_URL` |
+| Admin | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` |
+| OpenAI | `OPENAI_API_KEY` |
+| Email | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` |
+| Telnyx | `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY`, `TELNYX_CALLER_NUMBER`, `TELNYX_VERIFY_PROFILE_ID`, `TELNYX_WHATSAPP_MESSAGING_PROFILE_ID`, `TELNYX_WHATSAPP_NUMBER`, `TELNYX_VOICE_APP_ID`, `TELNYX_ASSISTANT_ID`, `TELNYX_INBOUND_NUMBER` |
+| Push | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` |
+| Identità | `SPID_INTERNAL_SECRET`, `SPID_IDENTITY_SECRET` |
+| Tool Telnyx | `TELNYX_TOOLS_SECRET` (Bearer dei tre tool dell'assistente) |
+
+**Facoltative**
+
+| Gruppo | Variabili | Senza |
+|---|---|---|
+| Telegram | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_BOT_USERNAME` | il canale non compare nella UI |
+| Google | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | il pulsante non compare |
+| Mappe | `GOOGLE_MAPS_API_KEY` | niente mappa |
+| Telnyx | `TELNYX_INBOUND_WHITELIST` | tutti i numeri in ingresso |
+| Server | `PORT`, `CORS_ORIGINS`, `TRUST_PROXY`, `COOKIE_DOMAIN`, `COOKIE_SAMESITE`, `DATABASE_URL`, `WEBAUTHN_RP_ID`, `SPID_BACKEND_URL`, `SPID_COMPLETE_URL`, `SPID_IDP_ENTITY_ID` | default |
+| Brand | `AGENT_NAME`, `BRAND_SERVICE_NAME`, `BRAND_COMPANY_NAME`, `BRAND_TAGLINE`, `BRAND_POWERED_BY` | default |
+| Feature | `FEATURE_SEARCH_RECAP` | `true` |
+| Gestore | `GESTORE_CHECK_FALLBACK_MINUTES`, `PHONE_RETRY_INTERVAL_MIN`, `PHONE_RETRY_MAX` | default |
+| Report | `PRICE_LIST_FILE`, `CREDITS_PER_EUR`, `GESTORE_TRIAL_CREDITS`, `REPORT_MARKUP`, `REPORT_CONVERSATION_IDLE_MIN`, `REPORT_RETENTION_DAYS` | default |
+| OpenAI | `OPENAI_DELEGATION_MODEL`, `OPENAI_TRANSCRIBE_MODEL` | default |
+| Compose | `CLOUDFLARE_TUNNEL_TOKEN`, `POSTGRES_PASSWORD`, `WEB_PORT`, `SPID_TESTENV_BASE_URL`, `SPID_TESTENV_HOSTNAME` | |
+| Test | `TEST_DATABASE_URL` | `cecampo_test` locale |
+
+Variabili del frontend (build): solo `VITE_API_BASE_URL` (vuota significa stessa origine, come in dev con il proxy di Vite). Brand, flag e chiave VAPID pubblica **non** sono variabili di build: si leggono a runtime da `GET /api/config`. Il manifest lo genera il server (`GET /manifest.webmanifest`) con URL assoluti su `WEB_BASE_URL`; il FE lo carica da `${VITE_API_BASE_URL}/manifest.webmanifest`.
+
+## 5. Convenzioni per tutti i task
+
+1. **Testi:** il testo visibile è quello di `docs/figma/copy.json` e sta in un catalogo `web/src/copy/it.ts`. Nessuna stringa visibile scritta direttamente nei componenti. I nomi diventano `{agentName}`/`{serviceName}`. Per le voci `TODO(copy:<id>)` vedi `00-decisioni.md` §3.
+2. **Nessun letterale** «Orietta» o «C'è Campo» in `server/src` e `web/src`: testi, prompt, template dei messaggi e frase di apertura vocale usano `env.brand`.
+3. **CSS:** si applicano le regole di `~/.claude/CLAUDE.md`.
+   - Altezza fissa solo sul contenitore; i figli usano `height:100%` o `align-self:stretch`.
+   - Icone con `width` e `aspect-ratio:1`; glifi con `font-size` e `line-height:1`.
+   - Flex solo quando ci sono nodi figli da posizionare.
+   - Riempimenti di stato (disabled, error, hover) solo sul contenitore.
+   - Niente radius ripetuto dentro `overflow:hidden`.
+   - Centratura verticale del testo con lo strut `::after`, non con `line-height`.
+   - I valori del metadata Figma sono un input, non vanno trascritti così come sono.
+4. **Token visivi:** variabili CSS su `:root` in `web/src/styles/tokens.css`, ricavate da `landing/styles.css` (`#f6f6ef`, `#15352b`, `#123c2e`, `#d4ef7c`, `#718b3e`, `#e9edde`, …) e da `docs/riferimenti/mockup-site/revision25.css`/`flow.css`.
+5. **Provider:** ogni chiamata esterna passa dal wrapper in `src/metering/` (vedi 07) e richiede un `OperationContext`.
+6. **Segreti:** confronti con `crypto.timingSafeEqual`; firma Ed25519 di Telnyx verificata in un solo modulo `channels/telnyx-signature.ts`.
+7. **Test:** vitest. I test di dominio usano un Postgres reale (`TEST_DATABASE_URL` oppure testcontainers).
+
+## 6. Dominio: invarianti tecniche
+
+- `bookings.period tstzrange` con `EXCLUDE USING gist (field_id WITH =, period WITH &&) WHERE (status IN ('BOOKED','CONFLICT_REPORTED'))`. Richiede l'estensione `btree_gist`.
+- `bookings.search_id UNIQUE`: al massimo un booking per ricerca.
+- `searches`: indice unico parziale su `(user_id) WHERE status IN ('SEARCHING','OPTIONS_AVAILABLE')`, per avere una sola ricerca attiva.
+- `availability_checks`: indice unico parziale su `(field_id, start_at) WHERE status = 'CHECKING'`, per il single-flight.
+- Arbitraggio dentro una transazione con `pg_advisory_xact_lock(hashtext(field_id || start_at))`.
+- `slot_states.version` incrementata a ogni evento. Le risposte con versione superata vengono ignorate.
+- Ogni comando esterno (click, webhook, callback) porta una `idempotency_key` salvata in `idempotency_keys`.
+
+## 7. Realtime
+
+- `GET /api/events`: SSE per sessione. Eventi `search.updated`, `option.updated`, `booking.committed`, `check.created`, `calendar.updated`, `chat.message`. Il client invalida le query di TanStack Query.
+- Web Push (`web-push`) per gli stessi eventi quando non c'è una connessione SSE attiva per l'utente, più sempre per `booking.committed` e per le opzioni «Vuoi prenotare?».
+
+## 8. Cloudflare
+
+**DNS.** La zona del dominio sta su Cloudflare: il tunnel con hostname pubblico lo richiede.
+
+| Hostname | Cosa | Dove punta |
+|---|---|---|
+| `app.<dominio>` (staging: `campi.brugno.it`) | FE | progetto Cloudflare Pages, dominio personalizzato |
+| `api.<dominio>` (staging: `api.brugno.it`) | API | tunnel, `http://api:3000` |
+| `spid-test.<dominio>` (staging: `spid-test.brugno.it`) | IdP di test (solo staging) | tunnel, `https://spid-testenv2:8088` con «No TLS Verify» (l'IdP di test serve già HTTPS con un certificato proprio) |
+
+**Pages**
+
+| Impostazione | Valore |
+|---|---|
+| Build command | `pnpm --filter @cecampo/web build` |
+| Output | `web/dist` |
+| Variabile | `VITE_API_BASE_URL=https://api.<dominio>` |
+
+`web/public/_headers` (no-cache su `/sw.js` e `/index.html`, immutabile su `/assets/*`, `nosniff`) e `web/public/_redirects` (fallback SPA) arrivano con la build.
+
+**Tunnel.** Si crea da Zero Trust, sezione Tunnels. Il token va in `CLOUDFLARE_TUNNEL_TOKEN` e gli hostname pubblici si configurano nella dashboard, non in compose. Con il tunnel davanti all'api il server vede un solo proxy: `TRUST_PROXY=1`.
+
+**Cookie.** FE e API stanno sotto lo stesso dominio padre (staging: `campi.brugno.it` e `api.brugno.it` sotto `brugno.it`), quindi il cookie di sessione è first-party. L'URL di anteprima `*.pages.dev` **non** va usato per il login: è un'altra registrable domain rispetto all'API, il cookie diventerebbe cross-site e non verrebbe inviato. Si usa sempre il dominio personalizzato.
+
+
+| Variabile | Valore |
+|---|---|
+| `COOKIE_SAMESITE` | `lax` (default) |
+| `COOKIE_DOMAIN` | vuoto |
+| `CORS_ORIGINS` | vuoto: l'origine di `WEB_BASE_URL` è sempre ammessa (le voci aggiuntive sono normalizzate a `schema://host[:porta]`) |
+| `WEB_BASE_URL` | `https://app.<dominio>` |
+| `PUBLIC_BASE_URL` | `https://api.<dominio>` |
+
+**Topologia di produzione.** Per ora è quella di staging: FE su Pages, API su una VPS dietro cloudflared (`TRUST_PROXY=1`). Se si sceglie Caddy con TLS diretto, cambia solo `TRUST_PROXY`.
+
+## 9. Webhook da registrare
+
+Gli URL partono tutti da `PUBLIC_BASE_URL` (`https://api.<dominio>`).
+
+| Servizio | Dove si configura | URL |
+|---|---|---|
+| Telnyx Voice App | Voice App `TELNYX_VOICE_APP_ID` | `/webhooks/telnyx/voice/inbound` |
+| Telnyx WhatsApp | messaging profile `TELNYX_WHATSAPP_MESSAGING_PROFILE_ID` | `/webhooks/telnyx-whatsapp` |
+| Telnyx Assistant, variabili dinamiche | Assistant `TELNYX_ASSISTANT_ID`, webhook di inizializzazione | `/webhooks/telnyx/assistant/init` |
+| Telnyx Assistant, 3 tool | Assistant, sezione Tools | `/webhooks/telnyx/assistant/tools/record-structure-response`, `.../report-conflict`, `.../record-external-event` |
+| Telegram | script, non a mano | `/webhooks/telegram` |
+| Google OAuth | Google Cloud, redirect autorizzato | `https://api.<dominio>/api/auth/google/callback` |
+
+- **Tool dell'assistente:** header `Authorization: Bearer <TELNYX_TOOLS_SECRET>` e `x-call-token: {{call_token}}`. Schemi e descrizioni sono in `telnyx-assistant-tools.md`. Dal prompt va tolta la variabile `{{demo_mode}}`.
+- **Telegram:** `pnpm --filter @cecampo/server telegram:set-webhook` chiama `setWebhook` con `${PUBLIC_BASE_URL}/webhooks/telegram` e `TELEGRAM_WEBHOOK_SECRET`. Va rilanciato quando cambia l'URL. Sul NAS non c'è pnpm: `docker compose exec api npx tsx src/scripts/telegram-set-webhook.ts`.
+- **Firme:** i webhook Telnyx sono verificati con `TELNYX_PUBLIC_KEY` (Ed25519); i non firmati vengono rifiutati.
+
+**Un solo webhook per risorsa.** Ogni Voice App, messaging profile, Assistant e bot Telegram ha **un solo** URL di webhook. Due strade:
+
+| Strada | Effetto |
+|---|---|
+| Risorse separate per ambiente | Dev e staging ricevono ciascuno i propri eventi. Il numero WhatsApp difficilmente si moltiplica |
+| Dev usa le risorse di staging | In dev non arriva niente in ingresso (né WhatsApp, né voce, né Telegram), salvo un tunnel temporaneo puntato a mano |
+
+**Stato al 2026-11-03: dev usa le risorse di staging.** Tutti i webhook, cioè Voice App, messaging profile WhatsApp, Assistant con i suoi 3 tool condivisi e bot Telegram, puntano su `https://api.brugno.it`.
+
+In Telnyx i tool sono **risorse condivise** (`/v2/ai/tools`) collegate all'assistente con `PUT /v2/ai/assistants/{id}/tools/{tool_id}`. Un tool inline con lo stesso nome viene rifiutato come duplicato.
+
+La regola `campi.brugno.it → localhost:3000` del tunnel `fantacalcio-dev` (sul PC) non serve più, perché il DNS di `campi` ora punta a Pages.
+
+## 10. Reset del database di staging
+
+Serve a ripulire il NAS prima di ogni incontro. È uno script, non una route HTTP, e **in `production` rifiuta di partire**.
+
+```bash
+# dev, con pnpm
+pnpm --filter @cecampo/server db:reset --confirm cecampo
+# NAS: l'immagine esegue tsx come utente node, senza pnpm
+ssh nas 'DOCKER_CONFIG=/share/CACHEDEV1_DATA/ce-campo-staging/.docker /share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker exec ce-campo-staging-api-1 npx tsx src/db/reset.ts --confirm cecampo'
+```
+
+`--confirm` vuole il nome del database. Dopo il reset il listino prezzi si riprende all'avvio dell'api (seed idempotente). Non esistono più utenti o strutture finti: si parte vuoti.
+
+## 11. Checklist «Prima dell'incontro col gestore»
+
+Prova a vuoto su staging, in ordine.
+
+- [ ] `db:reset` sul NAS (sezione 10).
+- [ ] Il secret TOTP dell'admin è già nell'app authenticator e il login `/admin` funziona.
+- [ ] Un secondo telefono fa da gestore: i suoi contatti (WhatsApp e telefono) sono nella struttura di prova.
+- [ ] `GESTORE_CHECK_FALLBACK_MINUTES` basso in staging (es. 2), così il fallback telefonico si vede durante l'incontro. Poi si riporta al valore normale.
+- [ ] Prova completa del flusso:
+  - creazione della struttura col wizard admin;
+  - registrazione giocatore su `https://campi.brugno.it`: OTP email (Resend), OTP telefono (Telnyx Verify), SPID con un utente di `spid-testenv2`;
+  - ricerca: la verifica arriva al gestore su WhatsApp; dopo il fallback arriva la chiamata dell'assistente; si risponde SÌ;
+  - commit, notifica push al giocatore e notifica di prenotazione al gestore.
+- [ ] Safari su iOS: cookie di sessione, installazione della PWA, push.
+- [ ] I template WhatsApp (verifica di disponibilità, avviso di prenotazione) sono approvati da Meta.
+- [ ] Dopo la prova, di nuovo `db:reset`.
+
+In `production` nessuno può prenotare finché l'accreditamento AgID (o l'aggregatore SPID) non è attivo. È un blocco voluto (D13 bis).

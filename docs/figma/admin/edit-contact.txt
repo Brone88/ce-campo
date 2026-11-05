@@ -1,0 +1,229 @@
+# Admin · edit-contact · Configura contatto [92:3946]
+# Fonte: Figma 7K9SRPcHIBd1wB2kBSV2gw nodo 90:512, REST 2026-11-03
+FRAME Admin · edit-contact · Configura contatto [92:3946] @0,0 1440x1000 col gap=0 pad=0/0/0/0 align=/ fill=#f7f8f4 clip
+  FRAME Contenuto scorrevole [92:3947] @0,0 1440x1000 col gap=0 pad=0/0/0/0 align=/ clip
+    FRAME Pagina · Configura contatto [92:3948] @0,0 1440x1000 col gap=0 pad=0/0/0/0 align=/
+      FRAME body [92:3949] @0,0 1440x945 col gap=0 pad=0/0/0/0 align=/ fill=#f7f8f4
+        FRAME shell [92:3950] @246,0 1194x945 col gap=0 pad=0/0/0/0 align=/
+          INSTANCE Admin / header / 1c1f92c4 [92:3951] @246,0 1194x83 col gap=0 pad=0/0/0/0 align=/
+            FRAME header [I92:3951;92:1001] @246,0 1194x83 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+              FRAME crumb [I92:3951;92:1002] @289,35 208x13 col gap=0 pad=0/0/0/0 align=/
+                T "Amministrazione " @289,35 82x13 Arimo 400 11px lh=13 LEFT color=#949b95
+                FRAME span [I92:3951;92:1004] @397,35 100x13 col gap=0 pad=0/0/0/0 align=/
+                  T "/ Scheda struttura" @397,35 87x13 Arimo 400 11px lh=13 LEFT color=#3d5144
+              FRAME header-right [I92:3951;92:1006] @1149,24 248x34 col gap=0 pad=0/0/0/0 align=/
+                FRAME demo [I92:3951;92:1007] @1149,29 136x24 col gap=0 pad=0/0/0/0 align=/ fill=#f5f5ed stroke=#e4e6da/1 r=5
+                  T "MOCKUP · DATI DEMO" @1159,36 114x10 Arimo 400 9px lh=10 LEFT color=#808675
+                FRAME iconbtn [I92:3951;92:1009] @1308,30 32x22 col gap=0 pad=0/0/0/0 align=/
+                  FRAME Icona / [object Object] [I92:3951;92:1010] @1314,31 20x20 clip
+                    VECTOR Vector [I92:3951;92:1011] @1318,34 12x14 stroke=#6b786c/1.25
+                  FRAME i [I92:3951;92:1012] @1331,32 5x5 col gap=0 pad=0/0/0/0 align=/ fill=#b4c985 r=2.5
+                FRAME avatar small [I92:3951;92:1013] @1363,24 34x34 col gap=0 pad=0/0/0/0 align=/ fill=#e9eddf stroke=#ffffff/3 r=17
+                  T "BA" @1372,35 16x13 Arimo 700 11px lh=13 LEFT color=#526343
+          FRAME main [92:3966] @246,83 1194x813 col gap=0 pad=0/0/0/0 align=/
+            FRAME heading [92:3967] @289,121 1108x95 col gap=0 pad=0/0/0/0 align=/
+              FRAME div [92:3968] @289,121 300x95 col gap=0 pad=0/0/0/0 align=/
+                FRAME eyebrow [92:3969] @289,121 300x11 col gap=0 pad=0/0/0/0 align=/
+                  T "STRUTTURA / ROMA" @289,121 126x11 Arimo 700 10px lh=11 LEFT color=#87957e
+                FRAME h1 [92:3971] @289,142 300x36 col gap=0 pad=0/0/0/0 align=/
+                  T "Circolo degli Ulivi" @289,142 217x36 Arimo 400 31px lh=36 LEFT color=#193c32
+                FRAME p [92:3973] @289,188 300x20 col gap=0 pad=0/0/0/0 align=/
+                  T "Via degli Ulivi 24 · 00152 Roma · Dati dimostrativi" @289,190 265x14 Arimo 400 12px lh=14 LEFT color=#7c857f
+              INSTANCE Admin / span / d041a728 [92:3975] @1338,158 60x20 col gap=0 pad=0/0/0/0 align=/
+                FRAME badge  [I92:3975;91:635] @1338,158 60x20 col gap=0 pad=0/0/0/0 align=/ fill=#eff4e8 r=5
+                  FRAME span [I92:3975;91:636] @1346,163 8x10 col gap=0 pad=0/0/0/0 align=/
+                    T "●" @1346,163 6x10 Arimo 700 9px lh=10 LEFT color=#587643
+                  T "Attiva" @1358,163 26x10 Arimo 700 9px lh=10 LEFT color=#587643
+            FRAME segments [92:3980] @289,244 1108x40 col gap=0 pad=0/0/0/0 align=/
+              INSTANCE Admin / button / a223630c [92:3981] @289,244 115x40 col gap=0 pad=0/0/0/0 align=/
+                FRAME btn  [I92:3981;92:1251] @289,244 115x40 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                  T "Panoramica" @307,257 69x14 Arimo 700 12px lh=14 LEFT color=#193c32
+              INSTANCE Admin / button / 7d0ae589 [92:3984] @411,244 109x40 col gap=0 pad=0/0/0/0 align=/
+                FRAME btn  [I92:3984;92:1052] @411,244 109x40 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                  T "Anagrafica" @429,257 63x14 Arimo 700 12px lh=14 LEFT color=#193c32
+              INSTANCE Admin / button / fccf21c [92:3987] @527,244 78x40 col gap=0 pad=0/0/0/0 align=/
+                FRAME btn  [I92:3987;92:1058] @527,244 78x40 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                  T "Campi" @545,257 37x14 Arimo 700 12px lh=14 LEFT color=#193c32
+              INSTANCE Admin / button / baaec74d [92:3990] @612,244 91x40 col gap=0 pad=0/0/0/0 align=/
+                FRAME btn selected [I92:3990;92:1671] @612,244 91x40 col gap=0 pad=0/0/0/0 align=/ fill=#e9f1dd stroke=#b7ca97/1 r=7
+                  T "Contatti" @630,257 46x14 Arimo 700 12px lh=14 LEFT color=#355324
+              INSTANCE Admin / button / 5421dd68 [92:3993] @710,244 115x40 col gap=0 pad=0/0/0/0 align=/
+                FRAME btn  [I92:3993;92:1070] @710,244 115x40 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                  T "Reperibilità" @728,257 66x14 Arimo 700 12px lh=14 LEFT color=#193c32
+              INSTANCE Admin / button / 234abeab [92:3996] @832,244 94x40 col gap=0 pad=0/0/0/0 align=/
+                FRAME btn  [I92:3996;92:1076] @832,244 94x40 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                  T "Disdette" @850,257 48x14 Arimo 700 12px lh=14 LEFT color=#193c32
+              INSTANCE Admin / button / 13efe588 [92:3999] @933,244 122x40 col gap=0 pad=0/0/0/0 align=/
+                FRAME btn  [I92:3999;92:1082] @933,244 122x40 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                  T "Disponibilità" @951,257 73x14 Arimo 700 12px lh=14 LEFT color=#193c32
+              INSTANCE Admin / button / d027e3e9 [92:4002] @1061,244 84x40 col gap=0 pad=0/0/0/0 align=/
+                FRAME btn  [I92:4002;92:1088] @1061,244 84x40 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                  T "Storico" @1079,257 42x14 Arimo 700 12px lh=14 LEFT color=#193c32
+            FRAME card [92:4005] @289,302 1108x555 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=12
+              FRAME sectionhead [92:4006] @313,326 1060x40 col gap=0 pad=0/0/0/0 align=/
+                FRAME h3 [92:4007] @313,336 145x19 col gap=0 pad=0/0/0/0 align=/
+                  T "Ordine di contatto" @313,336 127x19 Arimo 400 16px lh=19 LEFT color=#193c32
+                INSTANCE Admin / button / fe74301 [92:4009] @1201,326 172x40 col gap=0 pad=0/0/0/0 align=/
+                  FRAME btn  [I92:4009;92:1693] @1201,326 172x40 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                    T "+ Aggiungi contatto" @1219,339 113x14 Arimo 700 12px lh=14 LEFT color=#193c32
+              FRAME pref-row [92:4012] @313,383 1060x119 col gap=0 pad=0/0/0/0 align=/ stroke=#e5e8e1/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                FRAME rank [92:4013] @313,428 27x27 col gap=0 pad=0/0/0/0 align=/ fill=#f0f3e8 r=6
+                  T "1" @323,435 7x13 Arimo 400 11px lh=13 LEFT color=#869771
+                FRAME grow [92:4015] @354,407 903x70 col gap=0 pad=0/0/0/0 align=/
+                  FRAME b [92:4016] @354,407 83x16 col gap=0 pad=0/0/0/0 align=/
+                    T "Telefonata" @354,407 70x16 Arimo 700 14px lh=16 LEFT color=#193c32
+                  FRAME p [92:4018] @354,431 850x18 col gap=0 pad=0/0/0/0 align=/
+                    T "+39 ••• ••• 0000 · 09:00–12:30, 15:00–19:00" @354,433 214x13 Arimo 400 11px lh=13 LEFT color=#7c857f
+                  INSTANCE Admin / span / b9328e25 [92:4020] @354,457 87x20 col gap=0 pad=0/0/0/0 align=/
+                    FRAME badge  [I92:4020;92:1707] @354,457 87x20 col gap=0 pad=0/0/0/0 align=/ fill=#eff4e8 r=5
+                      FRAME span [I92:4020;92:1708] @362,462 8x10 col gap=0 pad=0/0/0/0 align=/
+                        T "●" @362,462 6x10 Arimo 700 9px lh=10 LEFT color=#587643
+                      T "Autorizzato" @375,462 50x10 Arimo 700 9px lh=10 LEFT color=#587643
+                  INSTANCE Admin / span / 6cedbb29 [92:4025] @446,457 72x20 col gap=0 pad=0/0/0/0 align=/
+                    FRAME badge gray [I92:4025;92:1717] @446,457 72x20 col gap=0 pad=0/0/0/0 align=/ fill=#f0f2ed r=5
+                      FRAME span [I92:4025;92:1718] @454,462 8x10 col gap=0 pad=0/0/0/0 align=/
+                        T "●" @454,462 6x10 Arimo 700 9px lh=10 LEFT color=#84907f
+                      T "Abilitato" @467,462 37x10 Arimo 700 9px lh=10 LEFT color=#84907f
+                INSTANCE Admin / button / 155c8b70 [92:4030] @1271,422 102x40 col gap=0 pad=0/0/0/0 align=/
+                  FRAME btn  [I92:4030;92:1727] @1271,422 102x40 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                    T "Configura" @1289,435 57x14 Arimo 700 12px lh=14 LEFT color=#193c32
+              FRAME pref-row [92:4033] @313,502 1060x119 col gap=0 pad=0/0/0/0 align=/ stroke=#e5e8e1/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                FRAME rank [92:4034] @313,548 27x27 col gap=0 pad=0/0/0/0 align=/ fill=#f0f3e8 r=6
+                  T "2" @323,555 7x13 Arimo 400 11px lh=13 LEFT color=#869771
+                FRAME grow [92:4036] @354,526 903x70 col gap=0 pad=0/0/0/0 align=/
+                  FRAME b [92:4037] @354,526 81x16 col gap=0 pad=0/0/0/0 align=/
+                    T "WhatsApp" @354,526 70x16 Arimo 700 14px lh=16 LEFT color=#193c32
+                  FRAME p [92:4039] @354,550 850x18 col gap=0 pad=0/0/0/0 align=/
+                    T "+39 ••• ••• 0000 · 08:00–21:00" @354,552 147x13 Arimo 400 11px lh=13 LEFT color=#7c857f
+                  INSTANCE Admin / span / b9328e25 [92:4041] @354,576 87x20 col gap=0 pad=0/0/0/0 align=/
+                    FRAME badge  [I92:4041;92:1707] @354,576 87x20 col gap=0 pad=0/0/0/0 align=/ fill=#eff4e8 r=5
+                      FRAME span [I92:4041;92:1708] @362,581 8x10 col gap=0 pad=0/0/0/0 align=/
+                        T "●" @362,581 6x10 Arimo 700 9px lh=10 LEFT color=#587643
+                      T "Autorizzato" @375,581 50x10 Arimo 700 9px lh=10 LEFT color=#587643
+                  INSTANCE Admin / span / 6cedbb29 [92:4046] @446,576 72x20 col gap=0 pad=0/0/0/0 align=/
+                    FRAME badge gray [I92:4046;92:1717] @446,576 72x20 col gap=0 pad=0/0/0/0 align=/ fill=#f0f2ed r=5
+                      FRAME span [I92:4046;92:1718] @454,581 8x10 col gap=0 pad=0/0/0/0 align=/
+                        T "●" @454,581 6x10 Arimo 700 9px lh=10 LEFT color=#84907f
+                      T "Abilitato" @467,581 37x10 Arimo 700 9px lh=10 LEFT color=#84907f
+                INSTANCE Admin / button / 155c8b70 [92:4051] @1271,541 102x40 col gap=0 pad=0/0/0/0 align=/
+                  FRAME btn  [I92:4051;92:1727] @1271,541 102x40 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                    T "Configura" @1289,554 57x14 Arimo 700 12px lh=14 LEFT color=#193c32
+              FRAME pref-row [92:4054] @313,621 1060x119 col gap=0 pad=0/0/0/0 align=/ stroke=#e5e8e1/0 sides={"top":0,"right":0,"bottom":1,"left":0}
+                FRAME rank [92:4055] @313,667 27x27 col gap=0 pad=0/0/0/0 align=/ fill=#f0f3e8 r=6
+                  T "3" @323,674 7x13 Arimo 400 11px lh=13 LEFT color=#869771
+                FRAME grow [92:4057] @354,645 903x70 col gap=0 pad=0/0/0/0 align=/
+                  FRAME b [92:4058] @354,645 43x16 col gap=0 pad=0/0/0/0 align=/
+                    T "Email" @354,645 38x16 Arimo 700 14px lh=16 LEFT color=#193c32
+                  FRAME p [92:4060] @354,669 850x18 col gap=0 pad=0/0/0/0 align=/
+                    T "segreteria@example.com · 08:00–21:00" @354,671 197x13 Arimo 400 11px lh=13 LEFT color=#7c857f
+                  INSTANCE Admin / span / b9328e25 [92:4062] @354,695 87x20 col gap=0 pad=0/0/0/0 align=/
+                    FRAME badge  [I92:4062;92:1707] @354,695 87x20 col gap=0 pad=0/0/0/0 align=/ fill=#eff4e8 r=5
+                      FRAME span [I92:4062;92:1708] @362,700 8x10 col gap=0 pad=0/0/0/0 align=/
+                        T "●" @362,700 6x10 Arimo 700 9px lh=10 LEFT color=#587643
+                      T "Autorizzato" @375,700 50x10 Arimo 700 9px lh=10 LEFT color=#587643
+                  INSTANCE Admin / span / 6cedbb29 [92:4067] @446,695 72x20 col gap=0 pad=0/0/0/0 align=/
+                    FRAME badge gray [I92:4067;92:1717] @446,695 72x20 col gap=0 pad=0/0/0/0 align=/ fill=#f0f2ed r=5
+                      FRAME span [I92:4067;92:1718] @454,700 8x10 col gap=0 pad=0/0/0/0 align=/
+                        T "●" @454,700 6x10 Arimo 700 9px lh=10 LEFT color=#84907f
+                      T "Abilitato" @467,700 37x10 Arimo 700 9px lh=10 LEFT color=#84907f
+                INSTANCE Admin / button / 155c8b70 [92:4072] @1271,660 102x40 col gap=0 pad=0/0/0/0 align=/
+                  FRAME btn  [I92:4072;92:1727] @1271,660 102x40 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=7
+                    T "Configura" @1289,673 57x14 Arimo 700 12px lh=14 LEFT color=#193c32
+              FRAME note  [92:4075] @313,757 1060x75 col gap=0 pad=0/0/0/0 align=/ fill=#edf2e5 stroke=#e1e8d8/1 r=10
+                FRAME Icona / [object Object] [92:4076] @334,777 20x20 clip
+                  VECTOR Vector [92:4077] @337,779 13x17 stroke=#193c32/1.25
+                  VECTOR Vector [92:4078] @341,785 7x5 stroke=#193c32/1.25
+                FRAME div [92:4079] @367,775 593x39 col gap=0 pad=0/0/0/0 align=/
+                  FRAME b [92:4080] @367,777 196x14 col gap=0 pad=0/0/0/0 align=/
+                    T "La priorità è solo il primo criterio" @367,777 171x14 Arimo 400 12px lh=14 LEFT color=#193c32
+                  FRAME p [92:4082] @367,796 593x18 col gap=0 pad=0/0/0/0 align=/
+                    T "Un canale deve essere autorizzato, supportato e dentro la propria fascia di reperibilità per essere utilizzato." @367,798 522x13 Arimo 400 11px lh=13 LEFT color=#7c857f
+          FRAME footer [92:4084] @246,896 1194x49 col gap=0 pad=0/0/0/0 align=/
+            FRAME span [92:4085] @289,911 147x10 col gap=0 pad=0/0/0/0 align=/
+              T "Digital Mop · Tu pensa a giocare." @289,911 133x10 Arimo 400 9px lh=10 LEFT color=#a1a798
+            FRAME span [92:4087] @1261,911 136x10 col gap=0 pad=0/0/0/0 align=/
+              T "Proposta UX/UI · Ottobre 2026" @1261,911 124x10 Arimo 400 9px lh=10 LEFT color=#a1a798
+  INSTANCE Admin / aside / 12d2844 [92:4089] @0,0 246x1000 col gap=0 pad=0/0/0/0 align=/
+    FRAME aside [I92:4089;92:660] @0,0 246x1000 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/0 sides={"top":0,"right":1,"bottom":0,"left":0}
+      FRAME brand [I92:4089;92:661] @23,34 199x34 col gap=0 pad=0/0/0/0 align=/
+        FRAME brandmark [I92:4089;92:662] @23,34 35x34 col gap=0 pad=0/0/0/0 align=/
+          T "m" @23,32 27x38 Tinos 700 32px lh=38 LEFT color=#193c32
+          FRAME span [I92:4089;92:664] @39,21 20x34 col gap=0 pad=0/0/0/0 align=/
+            T "•" @39,19 12x38 Tinos 700 32px lh=38 LEFT color=#9eba64
+        T "digital mop" @67,39 108x25 Arimo 700 22px lh=25 LEFT color=#193c32
+        FRAME branddot [I92:4089;92:667] @206,41 9x11 col gap=0 pad=0/0/0/0 align=/
+          T "®" @206,41 8x11 Arimo 700 10px lh=11 LEFT color=#193c32
+      FRAME workspace [I92:4089;92:669] @33,117 179x15 col gap=0 pad=0/0/0/0 align=/
+        T "DIGITAL MOP " @33,117 80x11 Arimo 400 10px lh=11 LEFT color=#8d938e
+        FRAME span [I92:4089;92:671] @173,117 39x15 col gap=0 pad=0/0/0/0 align=/ fill=#f1f3ed r=3
+          T "ADMIN" @178,120 28x9 Arimo 400 8px lh=9 LEFT color=#8d938e
+      FRAME nav [I92:4089;92:673] @23,150 199x312 col gap=0 pad=0/0/0/0 align=/
+        FRAME a [I92:4089;92:674] @23,155 199x44 col gap=0 pad=0/0/0/0 align=/ r=8
+          FRAME Icona / [object Object] [I92:4089;92:675] @38,168 18x18 clip
+            VECTOR Vector [I92:4089;92:676] @39,170 17x14 stroke=#727d75/1.125
+          T "Strutture" @69,170 50x15 Arimo 400 13px lh=15 LEFT color=#727d75
+        FRAME a [I92:4089;92:678] @23,204 199x44 col gap=0 pad=0/0/0/0 align=/ r=8
+          FRAME Icona / [object Object] [I92:4089;92:679] @38,217 18x18 clip
+            VECTOR Vector [I92:4089;92:680] @40,221 14x12 stroke=#727d75/1.125
+            VECTOR Vector [I92:4089;92:681] @40,219 14x9 stroke=#727d75/1.125
+          T "Disponibilità rilevate" @69,219 116x15 Arimo 400 13px lh=15 LEFT color=#727d75
+        FRAME label [I92:4089;92:683] @37,279 171x11 col gap=0 pad=0/0/0/0 align=/
+          T "ESPLORA IL MOCKUP" @37,279 132x11 Arimo 400 10px lh=11 LEFT color=#999f99
+        FRAME a [I92:4089;92:685] @23,303 199x44 col gap=0 pad=0/0/0/0 align=/ r=8
+          FRAME Icona / [object Object] [I92:4089;92:686] @38,316 18x18 clip
+            VECTOR Vector [I92:4089;92:687] @40,318 14x14 stroke=#727d75/1.125
+          T "Area utente" @69,318 68x15 Arimo 400 13px lh=15 LEFT color=#727d75
+        FRAME a [I92:4089;92:689] @23,352 199x56 col gap=0 pad=0/0/0/0 align=/ r=8
+          FRAME Icona / [object Object] [I92:4089;92:690] @38,371 18x18 clip
+            VECTOR Vector [I92:4089;92:691] @39,373 17x14 stroke=#727d75/1.125
+          T "Accesso " @69,365 50x15 Arimo 400 13px lh=15 LEFT color=#727d75
+          T "amministratore" @69,380 87x15 Arimo 400 13px lh=15 LEFT color=#727d75
+        FRAME a [I92:4089;92:694] @23,413 199x44 col gap=0 pad=0/0/0/0 align=/ r=8
+          FRAME Icona / [object Object] [I92:4089;92:695] @38,426 18x18 clip
+            VECTOR Vector [I92:4089;92:696] @41,428 12x15 stroke=#727d75/1.125
+            VECTOR Vector [I92:4089;92:697] @44,433 6x5 stroke=#727d75/1.125
+          T "Note di progetto" @69,428 93x15 Arimo 400 13px lh=15 LEFT color=#727d75
+  FRAME Sfondo modale [92:4129] @0,0 1440x1000 col gap=0 pad=0/0/0/0 align=/ fill=#17382c@0.4
+  FRAME dialog [92:4130] @460,225 520x550 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff stroke=#e5e8e1/1 r=16 clip
+    INSTANCE Admin / button / f57e8d61 [92:4131] @931,236 33x31 col gap=0 pad=0/0/0/0 align=/
+      FRAME close [I92:4131;92:840] @931,236 33x31 col gap=0 pad=0/0/0/0 align=/
+        T "×" @937,237 15x29 Arimo 400 25px lh=29 LEFT color=#83947a
+    FRAME modal [92:4134] @496,281 448x458 col gap=0 pad=0/0/0/0 align=/
+      FRAME h2 [92:4135] @496,281 448x28 col gap=0 pad=0/0/0/0 align=/
+        T "Telefonata" @496,281 111x28 Arimo 400 24px lh=28 LEFT color=#193c32
+      FRAME contact-form [92:4137] @496,329 448x410 col gap=0 pad=0/0/0/0 align=/
+        FRAME div [92:4138] @496,329 448x65 col gap=0 pad=0/0/0/0 align=/
+          FRAME label [92:4139] @496,329 448x13 col gap=0 pad=0/0/0/0 align=/
+            T "Canale" @496,329 35x13 Arimo 400 11px lh=13 LEFT color=#71806e
+          FRAME contact-channel [92:4141] @496,350 448x44 col gap=0 pad=0/0/0/0 align=/ fill=#fafbf7 stroke=#bdcdb0/1 r=10
+            T "Telefonata" @509,364 65x17 Arimo 400 14px lh=17 LEFT color=#304936
+            FRAME Frame [92:4143] @929,369 10x6 clip
+              VECTOR Vector [92:4144] @930,370 8x4 stroke=#254d3d/1.5
+        FRAME div [92:4145] @496,411 448x63 col gap=0 pad=0/0/0/0 align=/
+          FRAME label [92:4146] @496,411 448x13 col gap=0 pad=0/0/0/0 align=/
+            T "Recapito dimostrativo" @496,411 106x13 Arimo 400 11px lh=13 LEFT color=#71806e
+          FRAME contact-destination [92:4148] @496,432 448x42 col gap=0 pad=0/0/0/0 align=/ fill=#fafbf7 stroke=#bdcdb0/1 r=10
+        FRAME div [92:4149] @496,491 448x63 col gap=0 pad=0/0/0/0 align=/
+          FRAME label [92:4150] @496,491 448x13 col gap=0 pad=0/0/0/0 align=/
+            T "Priorità" @496,491 35x13 Arimo 400 11px lh=13 LEFT color=#71806e
+          FRAME contact-priority [92:4152] @496,512 448x42 col gap=0 pad=0/0/0/0 align=/ fill=#fafbf7 stroke=#bdcdb0/1 r=10
+            T "1" @509,525 8x17 Arimo 400 14px lh=17 LEFT color=#304936
+        FRAME check [92:4154] @496,570 448x28 col gap=0 pad=0/0/0/0 align=/
+          FRAME input [92:4155] @500,573 20x20 col gap=0 pad=0/0/0/0 align=/ fill=#fafbf7
+            ELLIPSE Ellipse [92:4156] @500,573 20x20 fill=#254d3d stroke=#7c857f/1
+            FRAME Frame [92:4157] @500,573 20x20 clip
+              VECTOR Vector [92:4158] @504,578 11x8 stroke=#ffffff/2.222222328186035
+          T "Abilitato" @523,582 43x14 Arimo 400 12px lh=14 LEFT color=#71806e
+        FRAME check [92:4160] @496,614 448x28 col gap=0 pad=0/0/0/0 align=/
+          FRAME input [92:4161] @500,617 20x20 col gap=0 pad=0/0/0/0 align=/ fill=#fafbf7
+            ELLIPSE Ellipse [92:4162] @500,617 20x20 fill=#254d3d stroke=#7c857f/1
+            FRAME Frame [92:4163] @500,617 20x20 clip
+              VECTOR Vector [92:4164] @504,622 11x8 stroke=#ffffff/2.222222328186035
+          T "Autorizzazione operativa registrata" @523,626 185x14 Arimo 400 12px lh=14 LEFT color=#71806e
+        FRAME smallprint [92:4166] @496,658 448x16 col gap=0 pad=0/0/0/0 align=/
+          T "Recapito, autorizzazione e disponibilità tecnica sono controlli distinti." @496,660 304x11 Arimo 400 10px lh=11 LEFT color=#90998a
+        INSTANCE Admin / button / 17b3726f [92:4168] @496,699 448x40 col gap=0 pad=0/0/0/0 align=/
+          FRAME btn primary wide [I92:4168;92:3939] @496,699 448x40 col gap=0 pad=0/0/0/0 align=/ fill=#254d3d stroke=#254d3d/1 r=7
+            T "Salva contatto demo" @650,712 118x14 Arimo 700 12px lh=14 LEFT color=#ffffff
+  FRAME Azione · × [92:4171] @931,236 33x31 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0
+  FRAME Azione · Salva contatto demo [92:4172] @496,699 448x40 col gap=0 pad=0/0/0/0 align=/ fill=#ffffff@0

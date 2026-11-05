@@ -1,0 +1,106 @@
+import { useNavigate, useParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { FieldBox } from "../../components/FieldBox/FieldBox";
+import { InfoNote } from "../../components/InfoNote/InfoNote";
+import { ResultCard } from "../../components/ResultCard/ResultCard";
+import { useToast } from "../../components/Toast/Toast";
+import { api } from "../../core/api";
+import { dayOf, euro, minutesBetween, rangeOf } from "../../core/format";
+import { useCopy } from "../../lib/useCopy";
+import { PlayerFrame } from "../frames";
+import styles from "../Page.module.css";
+import form from "./Form.module.css";
+
+/** UC12 dettaglio e UC17 lato giocatore: «Problema segnalato dalla struttura» con alternative da autorizzare esplicitamente. */
+export function BookingDetail() {
+  const t = useCopy();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const { bookingId = "" } = useParams();
+
+  const query = useQuery({ queryKey: ["bookings", bookingId], queryFn: async () => (await api.player.booking(bookingId)).booking });
+  const b = query.data;
+  const conflict = b?.status === "CONFLICT_REPORTED";
+  const alternatives = useQuery({
+    queryKey: ["bookings", bookingId, "alternatives"],
+    queryFn: () => api.player.alternatives(bookingId),
+    enabled: conflict,
+  });
+  const accept = useMutation({
+    mutationFn: (fieldId: string) => api.player.acceptAlternative(bookingId, { fieldId, authorized: true }),
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ["bookings"] });
+      navigate(`/storico/${r.newBookingId}`);
+    },
+    onError: () => toast(t("err.generic")),
+  });
+
+  if (!b) {
+    return (
+      <PlayerFrame>
+        <p className={styles.lede} role="status">
+          {query.isError ? t("err.generic") : t("common.loading")}
+        </p>
+      </PlayerFrame>
+    );
+  }
+
+  const a = b.structureAddress;
+  const where = [[a.street, a.streetNumber].filter(Boolean).join(" "), a.city].filter(Boolean).join(", ");
+  const directions = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([b.structureName, where].filter(Boolean).join(", "))}`;
+  const alts = alternatives.data?.options ?? [];
+
+  return (
+    <PlayerFrame>
+      <section>
+        <h1 className={styles.title}>{conflict ? t("conflict.problema-segnalato-dalla-struttura") : t("history.prenotazione-confermata")}</h1>
+        <p className={styles.lede}>{b.code}</p>
+      </section>
+
+      <div className={form.form}>
+        <FieldBox label={b.structureName} value={b.fieldName} />
+        <FieldBox label={t("history.quando")} value={`${dayOf(b.startAt)} · ${t("booking.when", { range: rangeOf(b.startAt, b.endAt), min: minutesBetween(b.startAt, b.endAt) })}`} />
+        <FieldBox label={t("history.prezzo")} value={`${euro(b.priceCents)} · ${t("history.prezzo-del-campo")}`} />
+        {where && <FieldBox label={t("history.dove")} value={where} />}
+      </div>
+
+      {conflict && (
+        <section className={form.form}>
+          <InfoNote>{t("conflict.vuoi-che-cerchi-un-alternativa-con-g")}</InfoNote>
+          {alternatives.isSuccess && alts.length === 0 && <InfoNote>{t("alt.none")}</InfoNote>}
+          {alts.map((o) => (
+            <ResultCard
+              key={o.fieldId}
+              state={o.availability === "available" ? "available" : "pending"}
+              statusLabel={o.availability === "available" ? t("conflict.valuta-l-alternativa") : t("alt.toVerify")}
+              title={o.structureName}
+              field={o.fieldName}
+              dateTime={`${dayOf(o.startAt)} · ${rangeOf(o.startAt, o.endAt)}`}
+              price={euro(o.priceCents)}
+            >
+              <InfoNote>{t("alt.line", { from: `${b.structureName}`, old: euro(b.priceCents), to: o.structureName, new: euro(o.priceCents) })}</InfoNote>
+              <ActionButton disabled={accept.isPending} onClick={() => accept.mutate(o.fieldId)}>
+                {t("action.autorizza-questa-alternativa")}
+              </ActionButton>
+            </ResultCard>
+          ))}
+          <ActionButton variant="secondary" to="/prenota">
+            {t("action.mantieni-e-contatta-assistenza")}
+          </ActionButton>
+        </section>
+      )}
+
+      {!conflict && (
+        <div className={form.form}>
+          <ActionButton href={directions}>{t("action.apri-indicazioni")}</ActionButton>
+          <InfoNote>{t("history.comunicazioni-sulla-partita-disponib")}</InfoNote>
+          <ActionButton variant="secondary" to="/prenota/modulo">
+            {t("action.organizza-un-altra-partita")}
+          </ActionButton>
+        </div>
+      )}
+    </PlayerFrame>
+  );
+}

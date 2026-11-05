@@ -1,0 +1,411 @@
+/**
+ * External occupations and their release (docs/01 §4.7, docs/03 §3, UC16/19).
+ * `markBusy` is the single place that turns a busy interval into invalidated slots, options,
+ * cancelled checks and (if a booking is overlapped) a conflict.
+ */
+import { randomUUID } from "node:crypto";
+import { and, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import type { OptionState } from "@cecampo/shared";
+import { db, schema } from "../db/client";
+import { runInOperation } from "../metering";
+import { canActOnStructure } from "./access";
+import type { Actor, CommandResult } from "./commands";
+import { evaluateOptionTx } from "./availability";
+import { openConflict } from "./conflict";
+import { closeCheckOps } from "./arbitration";
+import { closeOp, openOp } from "./metering";
+import { enqueueNotification } from "./ports";
+import { markReopened, refreshSearch } from "./searchState";
+import {
+  ACTIVE_BOOKING,
+  ACTIVE_SEARCH,
+  cancelChecks,
+  overlappingEvents,
+  overlappingSlotRows,
+  setSlotRowState,
+  slotInfo,
+  upsertSlot,
+} from "./slots";
+import { audit, claimKey, lockField, runTx, type Ctx } from "./tx";
+
+const { externalEvents, bookings, searchOptions, searches, delegationSlots, fields } = schema;
+
+export interface BusyParams {
+  fieldId: string;
+  structureId: string;
+  from: Date;
+  to: Date;
+  kind: "busy" | "closed";
+  source: string;
+  note?: string;
+  createdByUserId?: string | null;
+  /** State given to the waiting options of active searches. */
+  optionState: Extract<OptionState, "external" | "unavailable">;
+  /** A booking already handled by the caller (conflict report) must not open a second conflict. */
+  skipBookingId?: string;
+  actor: Actor;
+}
+
+export interface BusyResult {
+  eventId: string;
+  conflictBookingIds: string[];
+  invalidatedOptions: number;
+}
+
+export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
+  const { tx } = c;
+  const [ev] = await tx
+    .insert(externalEvents)
+    .values({
+      structureId: p.structureId,
+      fieldId: p.fieldId,
+      startAt: p.from,
+      endAt: p.to,
+      kind: p.kind,
+      source: p.source,
+      createdByUserId: p.createdByUserId ?? null,
+      note: p.note ?? null,
+    })
+    .returning();
+  const eventId = ev!.id;
+
+  // 1. open verifications on overlapping slots are moot
+  const cancelled = await cancelChecks(tx, p.fieldId, p.from, p.to, "external_busy");
+  if (cancelled.length > 0) c.after.push(() => closeCheckOps(cancelled.map((x) => x.id)));
+
+  // 2. slot rows -> EXTERNAL_BUSY / CLOSED (version++), delegated occurrences are excluded with a reason
+  const newState = p.kind === "closed" ? "CLOSED" : "EXTERNAL_BUSY";
+  const rows = await overlappingSlotRows(tx, p.fieldId, p.from, p.to);
+  for (const r of rows) {
+    if (r.state === "CLOSED" && newState === "EXTERNAL_BUSY") continue;
+    await setSlotRowState(tx, r.id, newState, "external_event", eventId);
+  }
+  await tx
+    .update(delegationSlots)
+    .set({ status: "excluded", exclusionReason: `external:${eventId}` })
+    .where(
+      and(
+        eq(delegationSlots.fieldId, p.fieldId),
+        eq(delegationSlots.status, "included"),
+        lt(delegationSlots.startAt, p.to),
+        gt(delegationSlots.endAt, p.from),
+      ),
+    );
+
+  // 3. options of active searches overlapping the interval
+  const hit = await tx
+    .select({ option: searchOptions, search: searches })
+    .from(searchOptions)
+    .innerJoin(searches, eq(searches.id, searchOptions.searchId))
+    .where(
+      and(
+        eq(searchOptions.fieldId, p.fieldId),
+        lt(searchOptions.startAt, p.to),
+        gt(searchOptions.endAt, p.from),
+        inArray(searchOptions.state, ["pending", "available"]),
+        inArray(searches.status, [...ACTIVE_SEARCH]),
+      ),
+    );
+  if (hit.length > 0) {
+    await tx
+      .update(searchOptions)
+      .set({ state: p.optionState, updatedAt: new Date() })
+      .where(
+        inArray(
+          searchOptions.id,
+          hit.map((h) => h.option.id),
+        ),
+      );
+  }
+  const touched = new Set<string>();
+  for (const h of hit) {
+    c.events.push({ type: "option.updated", userId: h.search.userId, searchId: h.search.id, optionId: h.option.id });
+    if (h.option.state === "available") {
+      await enqueueNotification(tx, {
+        kind: "player.option_lost",
+        userId: h.search.userId,
+        payload: { searchId: h.search.id, optionId: h.option.id, fieldId: p.fieldId },
+      });
+    }
+    touched.add(h.search.id);
+  }
+  if (hit.length > 0 || rows.length > 0) {
+    await audit(tx, {
+      type: "availability.invalidated",
+      entityType: "field",
+      entityId: p.fieldId,
+      actorUserId: p.actor.userId,
+      actorRole: p.actor.role,
+      payload: { eventId, from: p.from, to: p.to, options: hit.length, slots: rows.length, cancelledChecks: cancelled.length },
+    });
+  }
+
+  // 4. a concluded booking on the interval opens a conflict (docs/01 §8): never silently cancelled
+  const overlapped = await tx
+    .select()
+    .from(bookings)
+    .where(
+      and(
+        eq(bookings.fieldId, p.fieldId),
+        eq(bookings.status, "BOOKED"),
+        lt(bookings.startAt, p.to),
+        gt(bookings.endAt, p.from),
+        p.skipBookingId ? ne(bookings.id, p.skipBookingId) : sql`true`,
+      ),
+    );
+  const conflictBookingIds: string[] = [];
+  for (const b of overlapped) {
+    await openConflict(c, b, {
+      reason: p.kind === "closed" ? "closure" : "already_busy",
+      occupiedFrom: p.from,
+      occupiedTo: p.to,
+      reportedByUserId: p.createdByUserId ?? null,
+      actor: p.actor,
+      externalEventId: eventId,
+    });
+    conflictBookingIds.push(b.id);
+  }
+
+  for (const sid of touched) await refreshSearch(c, sid);
+  c.events.push({ type: "calendar.updated", structureId: p.structureId, fieldId: p.fieldId });
+  return { eventId, conflictBookingIds, invalidatedOptions: hit.length };
+}
+
+export interface RecordExternalEventInput {
+  structureId: string;
+  fieldId: string;
+  from: Date;
+  to: Date;
+  kind?: "busy" | "closed";
+  note?: string;
+  actor: Actor;
+  idempotencyKey?: string;
+}
+
+export type RecordExternalEventResult = CommandResult & {
+  eventId?: string;
+  conflictBookingIds?: string[];
+};
+
+/** UC16: the gestore communicates an external occupation. */
+export async function recordExternalEvent(input: RecordExternalEventInput): Promise<RecordExternalEventResult> {
+  if (!(input.from < input.to)) return { status: "rejected", reason: "invalid_interval" };
+  const [field] = await db.select().from(fields).where(eq(fields.id, input.fieldId));
+  if (!field || field.structureId !== input.structureId) return { status: "rejected", reason: "field_not_in_structure" };
+  if (!(await canActOnStructure(input.actor, input.structureId))) return { status: "rejected", reason: "forbidden" };
+
+  const op = await openOp("external_event", { structureId: input.structureId, actor: input.actor });
+  const run = () =>
+    runTx(async (c) => {
+      await lockField(c.tx, input.fieldId);
+      if (!(await claimKey(c.tx, input.idempotencyKey, "recordExternalEvent"))) return { status: "duplicate" } as RecordExternalEventResult;
+      const r = await markBusy(c, {
+        fieldId: input.fieldId,
+        structureId: input.structureId,
+        from: input.from,
+        to: input.to,
+        kind: input.kind ?? "busy",
+        source: "gestore",
+        note: input.note,
+        createdByUserId: input.actor.userId,
+        optionState: input.kind === "closed" ? "unavailable" : "external",
+        actor: input.actor,
+      });
+      await audit(c.tx, {
+        type: "external.booking.recorded",
+        entityType: "external_event",
+        entityId: r.eventId,
+        actorUserId: input.actor.userId,
+        actorRole: input.actor.role,
+        payload: { fieldId: input.fieldId, from: input.from, to: input.to, kind: input.kind ?? "busy", conflicts: r.conflictBookingIds },
+      });
+      return { status: "applied", eventId: r.eventId, conflictBookingIds: r.conflictBookingIds } as RecordExternalEventResult;
+    });
+  const result = op ? await runInOperation(op, run) : await run();
+  await closeOp(op, "completed");
+  return result;
+}
+
+type ExternalEventRow = typeof externalEvents.$inferSelect;
+
+/**
+ * Release `ev` inside the caller's transaction (field lock held). Slot rows fall back to what the
+ * remaining events say; only options whose slot is no longer covered by any other active event,
+ * closure, NO-answer block or booking are reopened. Returns the reopened option ids, or null when
+ * the event was already released.
+ */
+async function releaseInTx(c: Ctx, ev: ExternalEventRow, actor: Actor): Promise<string[] | null> {
+  const { tx } = c;
+  const upd = await tx
+    .update(externalEvents)
+    .set({ releasedAt: new Date() })
+    .where(and(eq(externalEvents.id, ev.id), isNull(externalEvents.releasedAt)))
+    .returning();
+  if (upd.length === 0) return null;
+  const eventId = ev.id;
+
+  for (const row of await overlappingSlotRows(tx, ev.fieldId, ev.startAt, ev.endAt)) {
+    if (row.state !== "EXTERNAL_BUSY" && row.state !== "CLOSED") continue;
+    const remaining = await overlappingEvents(tx, ev.fieldId, row.startAt, row.endAt);
+    if (remaining.length > 0) {
+      const kind = remaining.some((r) => r.kind === "closed") ? "CLOSED" : "EXTERNAL_BUSY";
+      if (kind !== row.state) await setSlotRowState(tx, row.id, kind, "external_event", remaining[0]!.id);
+      continue;
+    }
+    // delegated occurrence excluded only by this event goes back to DELEGATED_FREE
+    const back = await tx
+      .update(delegationSlots)
+      .set({ status: "included", exclusionReason: null })
+      .where(
+        and(
+          eq(delegationSlots.fieldId, ev.fieldId),
+          eq(delegationSlots.startAt, row.startAt),
+          eq(delegationSlots.endAt, row.endAt),
+          eq(delegationSlots.status, "excluded"),
+          sql`${delegationSlots.exclusionReason} like 'external:%'`,
+          sql`exists (select 1 from delegations d where d.id = ${delegationSlots.delegationId} and d.status = 'active')`,
+        ),
+      )
+      .returning();
+    await setSlotRowState(tx, row.id, back.length > 0 ? "DELEGATED_FREE" : "UNKNOWN", "external_event_released", eventId);
+  }
+
+  // options blocked by the occupation come back to pending (declined proposals do not), but only
+  // when nothing else still occupies their slot
+  const candidates = await tx
+    .select({ option: searchOptions, search: searches })
+    .from(searchOptions)
+    .innerJoin(searches, eq(searches.id, searchOptions.searchId))
+    .where(
+      and(
+        eq(searchOptions.fieldId, ev.fieldId),
+        lt(searchOptions.startAt, ev.endAt),
+        gt(searchOptions.endAt, ev.startAt),
+        inArray(searchOptions.state, ["external", "unavailable"]),
+        isNull(searchOptions.declinedAt),
+        inArray(searches.status, [...ACTIVE_SEARCH]),
+      ),
+    );
+  const blocked: typeof candidates = [];
+  for (const cand of candidates) {
+    const info = await slotInfo(tx, ev.fieldId, cand.option.startAt, cand.option.endAt);
+    if (info.kind === "booked" || info.kind === "external" || info.kind === "closed") continue;
+    blocked.push(cand);
+  }
+  if (blocked.length > 0) {
+    await tx
+      .update(searchOptions)
+      .set({ state: "pending", checkId: null, slotVersion: null, updatedAt: new Date() })
+      .where(
+        inArray(
+          searchOptions.id,
+          blocked.map((b) => b.option.id),
+        ),
+      );
+    for (const sid of new Set(blocked.map((b) => b.search.id))) await markReopened(c, sid);
+  }
+
+  await audit(tx, {
+    type: "external.booking.released",
+    entityType: "external_event",
+    entityId: eventId,
+    actorUserId: actor.userId,
+    actorRole: actor.role,
+    payload: { fieldId: ev.fieldId, from: ev.startAt, to: ev.endAt, reopened: blocked.length },
+  });
+  c.events.push({ type: "calendar.updated", structureId: ev.structureId, fieldId: ev.fieldId });
+  return blocked.map((b) => b.option.id);
+}
+
+/**
+ * UC19: release an external event. Restores the previous known state (UNKNOWN unless delegated, then
+ * DELEGATED_FREE) and re-runs availability for the active searches that were blocked by it.
+ */
+export async function removeExternalEvent(
+  eventId: string,
+  actor: Actor,
+): Promise<CommandResult & { reopenedOptions?: number }> {
+  const [ev] = await db.select().from(externalEvents).where(eq(externalEvents.id, eventId));
+  if (!ev) return { status: "rejected", reason: "not_found" };
+  if (!(await canActOnStructure(actor, ev.structureId))) return { status: "rejected", reason: "forbidden" };
+  if (ev.releasedAt) return { status: "duplicate" };
+
+  const op = await openOp("external_event", { structureId: ev.structureId, actor });
+  let reopened: string[] = [];
+  const result = await runTx(async (c) => {
+    await lockField(c.tx, ev.fieldId);
+    const r = await releaseInTx(c, ev, actor);
+    if (!r) return { status: "duplicate" } as CommandResult;
+    reopened = r;
+    return { status: "applied" } as CommandResult;
+  });
+
+  if (result.status === "applied") {
+    // re-run availability for the searches that were blocked (own transaction per option)
+    for (const id of reopened) await evaluateOptionTx(id);
+  }
+  await closeOp(op, "completed");
+  return { ...result, reopenedOptions: reopened.length };
+}
+
+export interface UpdateExternalEventInput {
+  eventId: string;
+  from: Date;
+  to: Date;
+  kind: "busy" | "closed";
+  note?: string;
+  actor: Actor;
+}
+
+export type UpdateExternalEventResult = CommandResult & {
+  eventId?: string;
+  conflictBookingIds?: string[];
+};
+
+/**
+ * Modify an external event atomically: the replacement is recorded and the old one released in ONE
+ * transaction under the field lock. The still-busy window is never re-evaluated; only parts of the
+ * old interval no longer covered are reopened (after the commit).
+ */
+export async function updateExternalEvent(input: UpdateExternalEventInput): Promise<UpdateExternalEventResult> {
+  if (!(input.from < input.to)) return { status: "rejected", reason: "invalid_interval" };
+  const [ev] = await db.select().from(externalEvents).where(eq(externalEvents.id, input.eventId));
+  if (!ev) return { status: "rejected", reason: "not_found" };
+  if (!(await canActOnStructure(input.actor, ev.structureId))) return { status: "rejected", reason: "forbidden" };
+  if (ev.releasedAt) return { status: "duplicate" };
+
+  const op = await openOp("external_event", { structureId: ev.structureId, actor: input.actor });
+  let reopened: string[] = [];
+  const run = () =>
+    runTx(async (c) => {
+      await lockField(c.tx, ev.fieldId);
+      const [fresh] = await c.tx.select().from(externalEvents).where(eq(externalEvents.id, ev.id)).for("update");
+      if (!fresh || fresh.releasedAt) return { status: "duplicate" } as UpdateExternalEventResult;
+      const r = await markBusy(c, {
+        fieldId: ev.fieldId,
+        structureId: ev.structureId,
+        from: input.from,
+        to: input.to,
+        kind: input.kind,
+        source: "gestore",
+        note: input.note,
+        createdByUserId: input.actor.userId,
+        optionState: input.kind === "closed" ? "unavailable" : "external",
+        actor: input.actor,
+      });
+      reopened = (await releaseInTx(c, fresh, input.actor)) ?? [];
+      await audit(c.tx, {
+        type: "external.booking.recorded",
+        entityType: "external_event",
+        entityId: r.eventId,
+        actorUserId: input.actor.userId,
+        actorRole: input.actor.role,
+        payload: { fieldId: ev.fieldId, from: input.from, to: input.to, kind: input.kind, conflicts: r.conflictBookingIds, replaces: ev.id },
+      });
+      return { status: "applied", eventId: r.eventId, conflictBookingIds: r.conflictBookingIds } as UpdateExternalEventResult;
+    });
+  const result = await (op ? runInOperation(op, run) : run());
+  if (result.status === "applied") for (const id of reopened) await evaluateOptionTx(id);
+  await closeOp(op, "completed");
+  return result;
+}

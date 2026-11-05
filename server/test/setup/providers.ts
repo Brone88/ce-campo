@@ -1,0 +1,80 @@
+/**
+ * setupFiles: sostituisce i client dei provider con il trasporto fittizio di test/fakes/providers.ts.
+ * Il codice sotto test resta quello di produzione; cambia solo cio' che sta oltre il confine HTTP del provider.
+ */
+import { randomInt } from "node:crypto";
+import { beforeEach, vi } from "vitest";
+import { fakeGeocode, fakeId, resetSent, sent, takeFailure } from "../fakes/providers";
+
+vi.mock("../../src/metering/providers/resend", () => ({
+  setResendClient: () => undefined,
+  async sendEmail(input: { to: string; subject: string; html: string }) {
+    takeFailure("email");
+    sent.emails.push({ to: input.to, subject: input.subject, html: input.html });
+    return { providerRef: fakeId("mail") };
+  },
+}));
+
+vi.mock("../../src/metering/providers/photon", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/metering/providers/photon")>()),
+  async geocode(q: string, bias?: { lat: number; lng: number }) {
+    takeFailure("geocode");
+    return fakeGeocode(q, bias);
+  },
+}));
+
+vi.mock("../../src/metering/providers/openai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/metering/providers/openai")>()),
+  deleteConversation: async (id: string) => {
+    sent.deletedConversations.push(id);
+  },
+}));
+
+vi.mock("../../src/metering/providers/telegram", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/metering/providers/telegram")>()),
+  async sendMessage(chatId: string, text: string) {
+    takeFailure("telegram");
+    sent.telegram.push({ chatId, text });
+    return { providerRef: fakeId("tg") };
+  },
+  sendChatAction: async () => undefined,
+  answerCallbackQuery: async () => undefined,
+  clearKeyboard: async () => undefined,
+}));
+
+vi.mock("../../src/metering/providers/telnyx", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/metering/providers/telnyx")>()),
+  async sendWhatsAppText(to: string, text: string) {
+    takeFailure("whatsapp");
+    sent.whatsapp.push({ to, text });
+    return { providerRef: fakeId("wa") };
+  },
+  async sendWhatsAppButtons(to: string, text: string, buttons: { id: string; title: string }[]) {
+    takeFailure("whatsapp");
+    sent.whatsapp.push({ to, text, buttons });
+    return { providerRef: fakeId("wa") };
+  },
+  async dialCall(to: string, clientState: Record<string, unknown>) {
+    takeFailure("call");
+    const callControlId = fakeId("call");
+    sent.calls.push({ to, clientState, callControlId });
+    return { callControlId };
+  },
+  answerCallWithAssistant: async () => undefined,
+  rejectCall: async () => undefined,
+  startAssistant: async () => undefined,
+}));
+
+vi.mock("../../src/metering/providers/telnyx-verify", () => ({
+  async sendVerification(phone: string) {
+    takeFailure("verify");
+    sent.verifications.push({ phone, code: randomInt(0, 1_000_000).toString().padStart(6, "0") });
+    return { providerRef: fakeId("verify") };
+  },
+  async checkVerification(phone: string, code: string) {
+    takeFailure("verify_check");
+    return [...sent.verifications].reverse().find((v) => v.phone === phone)?.code === code;
+  },
+}));
+
+beforeEach(() => resetSent());

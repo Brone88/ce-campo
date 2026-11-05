@@ -1,0 +1,155 @@
+/**
+ * POST /webhooks/telnyx-whatsapp. Firma Ed25519 sul body grezzo (401 se non valida), dedupe nel DB,
+ * solo eventi `whatsapp.messages` (gli altri feed generano doppie risposte). Codici di linking
+ * intercettati prima dell'agente; bottoni interattivi -> comandi di dominio; testo -> onInboundText.
+ */
+import express, { Router } from "express";
+import { eq } from "drizzle-orm";
+import { brand } from "../../config/env";
+import { db, schema } from "../../db/client";
+import { claimEvent } from "../../channels/events";
+import { onInboundText } from "../../channels/inbound";
+import { completeWhatsAppLink, findUserByWhatsApp, normalizeWhatsAppCode } from "../../channels/linking";
+import { inConversation, inShortOperation } from "../../channels/ops";
+import { normalizePhone } from "../../channels/phone";
+import { conflictReportReply } from "../../channels/templates";
+import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
+import { domainCommands, type Actor } from "../../domain/commands";
+import { recordWhatsAppInbound, sendWhatsAppButtons, sendWhatsAppText, whatsappFromNumber } from "../../metering/providers/telnyx";
+
+export const telnyxWhatsappRouter: Router = Router();
+
+type WaMessage = {
+  id?: string;
+  foreign_id?: string;
+  from?: string;
+  type?: string;
+  text?: string | { body?: string };
+  interactive?: { button_reply?: { id?: string; title?: string }; list_reply?: { id?: string } };
+  button?: { payload?: string; text?: string };
+};
+
+const textOf = (m: WaMessage): string | null => {
+  const v = m.text;
+  if (typeof v === "string") return v.trim();
+  if (typeof v?.body === "string") return v.body.trim();
+  return null;
+};
+const buttonIdOf = (m: WaMessage): string | null =>
+  m.interactive?.button_reply?.id ?? m.interactive?.list_reply?.id ?? m.button?.payload ?? null;
+
+const LINK_REPLY: Record<string, () => string> = {
+  ok: () => `Account WhatsApp collegato correttamente! Ora puoi usare ${brand.serviceName} da questa chat.`,
+  already_linked: () => "Questo numero WhatsApp è già collegato a un altro account.",
+  user_already_linked: () => "Il tuo account ha già un altro numero WhatsApp collegato.",
+  invalid: () => `Codice non valido o scaduto. Generane uno nuovo dalla webapp ${brand.serviceName}.`,
+};
+
+// Evita elaborazioni AI sovrapposte dello stesso mittente (solo ordinamento: il dedupe e' nel DB).
+const tails = new Map<string, Promise<unknown>>();
+function enqueue(sender: string, task: () => Promise<void>) {
+  const current = (tails.get(sender) ?? Promise.resolve()).catch(() => undefined).then(task);
+  tails.set(sender, current);
+  void current
+    .catch((e) => console.error("[whatsapp] processing failed:", (e as Error).message))
+    .finally(() => {
+      if (tails.get(sender) === current) tails.delete(sender);
+    });
+}
+
+async function roleOf(userId: string): Promise<"player" | "gestore"> {
+  const [u] = await db.select({ role: schema.users.role }).from(schema.users).where(eq(schema.users.id, userId)).limit(1);
+  return u?.role === "gestore" ? "gestore" : "player";
+}
+
+const CONFLICT: Record<string, "already_busy" | "closure" | "other"> = { a: "already_busy", c: "closure", o: "other" };
+
+async function handleButton(buttonId: string, from: string, userId: string, messageId: string): Promise<void> {
+  const actor: Actor = { userId, role: await roleOf(userId), channel: "whatsapp" };
+  const key = `wa:btn:${messageId}`;
+  let m: RegExpExecArray | null;
+  try {
+    if ((m = /^chk:([0-9a-f-]{36}):([yn])$/.exec(buttonId))) {
+      const res = await domainCommands.answerCheck({ checkId: m[1]!, answer: m[2] === "y" ? "yes" : "no", actor, idempotencyKey: key });
+      await sendWhatsAppText(from, res.status === "stale" || res.status === "rejected" ? "Verifica non più attiva." : "Risposta registrata.");
+    } else if ((m = /^cfl:([0-9a-f-]{36})$/.exec(buttonId))) {
+      await sendWhatsAppButtons(from, "Che cosa è cambiato?", [
+        { id: `cfr:${m[1]}:a`, title: "Già occupato" },
+        { id: `cfr:${m[1]}:c`, title: "Chiusura" },
+        { id: `cfr:${m[1]}:o`, title: "Altro" },
+      ]);
+    } else if ((m = /^cfr:([0-9a-f-]{36}):([aco])$/.exec(buttonId))) {
+      const res = await domainCommands.reportConflict({ bookingId: m[1]!, reason: CONFLICT[m[2]!]!, actor, idempotencyKey: key });
+      await sendWhatsAppText(from, conflictReportReply(res));
+    }
+  } catch (e) {
+    console.error("[whatsapp] button failed:", (e as Error).message);
+    await sendWhatsAppText(from, "Si è verificato un problema. Riprova tra poco.").catch(() => undefined);
+  }
+}
+
+async function processMessage(message: WaMessage): Promise<void> {
+  const from = normalizePhone(message.from);
+  if (!from) return;
+  if (from === normalizePhone(whatsappFromNumber())) return; // echo dal nostro numero
+  const messageId = (message.id ?? message.foreign_id)!;
+  const text = textOf(message);
+  const buttonId = buttonIdOf(message);
+
+  // Codice di linking: intercettato prima dell'agente, mai nei log.
+  if (text && normalizeWhatsAppCode(text)) {
+    await inShortOperation({ type: "linking", channel: "whatsapp" }, async () => {
+      await recordWhatsAppInbound(messageId, "session");
+      const r = await completeWhatsAppLink(text, from);
+      await sendWhatsAppText(from, (LINK_REPLY[r.ok ? "ok" : r.reason === "invalid_or_expired" ? "invalid" : r.reason] ?? LINK_REPLY.invalid!)());
+      return r;
+    }, (r) => r.ok);
+    return;
+  }
+
+  const userId = await findUserByWhatsApp(from);
+  if (!userId) {
+    if (text || buttonId) {
+      await sendWhatsAppText(
+        from,
+        `Ciao! Per utilizzare ${brand.serviceName} tramite WhatsApp, accedi alla webapp e collega il tuo account inviando qui il codice generato.`,
+      );
+    }
+    return;
+  }
+  const role = await roleOf(userId);
+  await inConversation({ userId, actorRole: role, channel: "whatsapp" }, async () => {
+    await recordWhatsAppInbound(messageId, buttonId ? "button" : "session");
+    if (buttonId) return handleButton(buttonId, from, userId, messageId);
+    if (!text) return;
+    const reply = await onInboundText({ channel: "whatsapp", user: { id: userId, role }, externalKey: from, text });
+    const out = reply && "text" in reply ? reply.text : null;
+    if (out?.trim()) await sendWhatsAppText(from, out.trim());
+  });
+}
+
+telnyxWhatsappRouter.post("/", express.raw({ type: "application/json" }), (req, res) => {
+  if (!Buffer.isBuffer(req.body)) return res.sendStatus(500);
+  if (!verifyTelnyxRequest(req)) return res.sendStatus(401);
+
+  let event: { data?: { event_type?: string; id?: string; payload?: { messages?: WaMessage[] } } };
+  try {
+    event = JSON.parse(req.body.toString("utf8"));
+  } catch {
+    return res.sendStatus(400);
+  }
+  if (event.data?.event_type !== "whatsapp.messages") return res.sendStatus(200);
+  const messages = event.data.payload?.messages;
+  if (!Array.isArray(messages) || messages.length === 0) return res.sendStatus(200);
+  res.sendStatus(200);
+
+  for (const message of messages) {
+    const id = message.id ?? message.foreign_id;
+    const sender = normalizePhone(message.from);
+    if (!id || !sender) continue;
+    enqueue(sender, async () => {
+      if (!(await claimEvent("telnyx-whatsapp", id, message.type))) return;
+      await processMessage(message);
+    });
+  }
+});

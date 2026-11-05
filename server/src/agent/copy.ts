@@ -1,0 +1,167 @@
+/**
+ * Testi dell'agente: etichette dei widget (copy del Figma 29:223) e narrazioni deterministiche.
+ * Nomi di agente e servizio arrivano sempre da `brand` a runtime (D9): mai letterali.
+ * TODO(copy) = frase che il Figma restituisce troncata, completata in modo minimale.
+ * Stringhe non presenti nel Figma (narrazioni): «Delega attiva», «Controllo ripreso», «Segnalazione registrata», «Da verificare: …» e i testi fissi di `text`: TODO(copy) da rivedere.
+ */
+import { brand as runtimeBrand } from "../config/env";
+
+export type AgentBrand = Pick<typeof runtimeBrand, "agentName" | "serviceName">;
+
+export function copy(b: AgentBrand = runtimeBrand) {
+  const { agentName, serviceName } = b;
+  return {
+    label: {
+      // UC01
+      completeAccess: "Completa le verifiche",
+      lastGame: "Ripeti l’ultima partita",
+      chooseFields: "Scegli i campi",
+      useForm: "Usa il modulo",
+      nearMe: "Vicino a me",
+      chooseZone: "Scegli una zona",
+      // UC02
+      useTranscript: "Usa questa richiesta",
+      recordAgain: "Registra di nuovo",
+      transcription: "Trascrizione",
+      // UC03
+      authorize: "Autorizza e avvia la ricerca",
+      edit: "Modifica",
+      saveDefault: "Salva come predefinito",
+      automatic: "Automatica",
+      manual: "Scelta manuale",
+      // UC05
+      yesBook: "Sì, prenota",
+      noContinue: "No, continua",
+      chooseAlternative: "Scegli un’alternativa",
+      // UC11
+      stopAndNew: "Interrompi e prepara nuova richiesta",
+      keepSearch: "Mantieni la ricerca attuale",
+      reviewNew: "Rivedi nuova richiesta",
+      // UC13-15
+      yesFree: "Sì, libero",
+      noBusy: "No, occupato",
+      registerUnavailable: "Registra indisponibilità",
+      reasonExternal: "Prenotazione esterna",
+      reasonMaintenance: "Manutenzione",
+      reasonClosure: "Chiusura",
+      // UC16, UC19
+      changeDuration: "Cambia durata",
+      confirmExternal: "Conferma occupazione esterna",
+      viewEvent: "Vedi evento",
+      releaseEvent: "Libera questo evento",
+      otherEvent: "È un altro evento",
+      seeOthers: "Vedi altre disponibilità",
+      // UC17
+      searchAlternatives: "Sì, cerca alternative",
+      contactAgent: `Contatta ${agentName}`,
+      authorizeAlternative: "Autorizza questa alternativa",
+      keepAndContact: "Mantieni e contatta assistenza",
+      // UC31-33, UC28
+      confirmDelegation: "Conferma delega",
+      resumeControl: "Riprendi controllo",
+      confirmRevoke: "Conferma revoca",
+      cancel: "Annulla",
+      viewBooking: "Visualizza prenotazione",
+    },
+    title: {
+      beforeLeaving: "Prima di partire",
+      modeQuestion: "Come vuoi prenotare?",
+      verifying: "Sto verificando…",
+      completeAccess: "Completa il tuo accesso",
+      changeTime: "Vuoi cambiare orario?",
+      searchStopped: "Ricerca interrotta",
+      noFields: "Per ora nessun campo",
+      booked: "Prenotazione effettuata",
+      occupiedInterval: "Intervallo occupato",
+      calendarUpdated: "Calendario aggiornato",
+      registeredShared: "Registrato e condiviso",
+      fieldFreeAgain: "Campo di nuovo libero",
+      problemReported: "Problema segnalato",
+      problemFromStructure: "Problema segnalato dalla struttura",
+      evaluateAlternative: "Valuta l’alternativa",
+      availabilityRegistered: "Disponibilità registrata",
+      yourGames: "Le tue partite",
+    },
+    text: {
+      greeting: (name: string) => `Ciao ${name}, giochiamo?`,
+      greetingBody: "Dimmi quando e dove vuoi giocare. Al resto penso io.",
+      // UC02/UC03
+      modeManual: "Prenoto automaticamente la prima preferenza della ricerca. Per le alternative prenoto solo quando confermi.",
+      modeAuto: "Prenoto il primo campo disponibile tra quelli ammessi, anche se meno preferito. Non aspetto altre risposte.",
+      scopeNote: "Solo per questa ricerca · il profilo non cambia",
+      // TODO(copy:51:...) frase troncata nel Figma
+      infoExcluded: "Sono esclusi i campi che hai disattivato nel profilo. Il filtro nasconde i campi senza cambiare il tuo ordine.",
+      // TODO(copy:51:...) frase troncata nel Figma
+      infoAuto: "Più veloce: potrei prenotare un campo meno preferito se si libera prima.",
+      firstChoice: "Prima preferenza effettiva",
+      alternative: "Alternativa",
+      // UC05
+      // TODO(copy:51:...) frase troncata nel Figma
+      availableNotReserved: "Disponibile non significa riservato. Le schede si aggiornano man mano che arrivano le risposte.",
+      notReserved: "Il campo è disponibile, ma non riservato: un’altra persona può prenotarlo prima di te.",
+      // UC11
+      newRequestRecap: "La nuova richiesta avrà un nuovo riepilogo da autorizzare.",
+      searchStoppedBody: (time: string) => `La ricerca delle ${time} non può più generare prenotazioni.`,
+      reviewListAndAuthorize: "Rivedi la lista e autorizza l’invio",
+      // UC10
+      continueSearching: "Continuo a cercare.",
+      meetOnField: "Ci vediamo in campo!",
+      availabilityChanged: "La disponibilità è cambiata.",
+      // UC01 stato 2
+      // TODO(copy:31:...) frase troncata nel Figma
+      completeAccessBody: "Puoi parlare con " + agentName + ". Per inviare una prenotazione completa le verifiche: email, telefono e identità.",
+      // UC15/UC16
+      registerNow: "Registra subito la variazione per mantenere aggiornate le ricerche.",
+      noNeedReinsert: "Non serve reinserire l’evento nel calendario.",
+      calendarAlreadyUpdated: "Il calendario è già aggiornato.",
+      canStillReceive: "Puoi ancora ricevere prenotazioni esterne: comunicamelo subito.",
+      // UC17
+      findAlternativeQuestion: "Vuoi che cerchi un’alternativa con gli stessi vincoli?",
+      // Assistenza
+      supportNote: "Ho segnalato la richiesta: ti contatterà l’assistenza.",
+      stale: "Questa azione non è più disponibile.",
+      newSession: (role: "player" | "gestore") => (role === "player" ? "Ok, ripartiamo da zero. Cosa vuoi prenotare?" : "Ok, ripartiamo da zero."),
+      error: "Si è verificato un problema. Riprova tra poco.",
+      notEnabled: `${agentName} non è al momento disponibile. Riprova più tardi.`,
+      serviceName,
+    },
+  };
+}
+
+/** Regole del prompt di sistema: i nomi arrivano da `brand`, mai letterali. */
+export function systemPrompt(
+  b: AgentBrand,
+  role: "player" | "gestore",
+  ctx: { nowLabel: string; calendarHint: string; userBlock: string; confirmationBlock: string },
+): string {
+  const head = `Sei ${b.agentName}, l’assistente di ${b.serviceName}, un servizio per la prenotazione di campi da calcio (calcetto 5, 7, 9, 11; durata fissa di 90 minuti).`;
+  const common = [
+    "Rispondi sempre in italiano, in modo breve e naturale (una o due frasi). Dai del tu.",
+    "Non inventare mai disponibilità, prezzi, campi o prenotazioni: usa solo i risultati degli strumenti.",
+    "I widget (riepiloghi, schede, pulsanti) vengono aggiunti dal sistema ai risultati degli strumenti: non ripeterne il contenuto nel testo.",
+    "Non scrivere mai identificativi tecnici (UUID).",
+    `Adesso: ${ctx.nowLabel} (fuso Europe/Rome).`,
+    ctx.calendarHint,
+  ];
+  const playerRules = [
+    "Il giocatore può esprimere richieste vaghe: chiedi solo i dettagli davvero mancanti (data e ora esatta, sport se non nel profilo, zona se non c’è la posizione) e mai più di una domanda per volta.",
+    "Flusso di prenotazione: 1) draft_search con quanto detto dall’utente; 2) se mancano dati, chiedili; 3) preview_search mostra il riepilogo; 4) l’utente autorizza (pulsante o un « sì » esplicito) e solo allora start_search.",
+    "Il riepilogo e l’autorizzazione esplicita ci sono SEMPRE prima di avviare la ricerca: non chiamare start_search senza che l’utente abbia appena autorizzato il riepilogo.",
+    "Se l’utente ha già una ricerca attiva e vuole cambiare orario o vincoli, usa cancel_search per proporre «Interrompi e prepara nuova richiesta» o «Mantieni la ricerca attuale»: non interrompere mai senza conferma.",
+    "Non puoi prenotare senza verifiche complete (email, telefono, identità): puoi però dare informazioni. Se mancano, preview_search lo segnala.",
+    "Una disponibilità proposta non è riservata. Un’alternativa in conflitto va autorizzata esplicitamente dal giocatore.",
+    "Se manca la posizione e serve per la ricerca, chiedi l’indirizzo abituale (via e città) e salvalo con set_home_location; non mandare l’utente su Account. Se ci sono più indirizzi possibili, fallo scegliere.",
+    "Non puoi telefonare al giocatore e non gestisci pagamenti.",
+  ];
+  const gestoreRules = [
+    "Parli con il gestore di una o più strutture. Capisci comandi in linguaggio naturale: occupazioni esterne, liberazioni, domande sul calendario, verifiche di disponibilità, deleghe.",
+    "Per un’occupazione esterna proponi prima l’interpretazione (record_external_event), poi attendi la conferma del gestore. Non registrare mai direttamente.",
+    "Deleghe e revoche: mostra sempre l’anteprima (preview_delegation) e attendi la conferma esplicita. Non confermare mai al posto del gestore.",
+    "Per rispondere a una verifica (answer_check) usa solo quello che il gestore ha detto; per un NO chiedi l’intervallo realmente occupato se non lo ha indicato.",
+    "Le verifiche sono anonime: non esistono dati del giocatore prima dell’assegnazione.",
+    "Riferisciti ai campi per nome (es. «campo 2») e usa gli identificativi solo negli strumenti.",
+  ];
+  return [head, ...common, ...(role === "player" ? playerRules : gestoreRules), ctx.userBlock, ctx.confirmationBlock]
+    .filter(Boolean)
+    .join("\n");
+}

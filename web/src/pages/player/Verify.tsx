@@ -1,0 +1,158 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
+import { InfoNote } from "../../components/InfoNote/InfoNote";
+import { useToast } from "../../components/Toast/Toast";
+import { api, apiUrl } from "../../core/api";
+import { ME_KEY, useMe } from "../../core/session";
+import { useCopy } from "../../lib/useCopy";
+import { PlainFrame } from "../frames";
+import styles from "../Page.module.css";
+import form from "./Form.module.css";
+
+interface StepProps {
+  index: number;
+  done: boolean;
+  title: string;
+  sub: string;
+  children?: ReactNode;
+}
+
+function Step({ index, done, title, sub, children }: StepProps) {
+  return (
+    <section className={`${form.step} ${done ? form.done : ""}`}>
+      <div className={form.stepHead}>
+        <span className={form.stepNumber}>{index}</span>
+        <div>
+          <h2 className={form.stepTitle}>{title}</h2>
+          <p className={form.stepSub}>{sub}</p>
+        </div>
+      </div>
+      {!done && children}
+    </section>
+  );
+}
+
+interface OtpFormProps {
+  withPhone?: boolean;
+  onRequest: (phone: string) => Promise<unknown>;
+  onVerify: (code: string, phone: string) => Promise<unknown>;
+  onVerified: () => void;
+}
+
+/** Richiesta del codice e verifica: lo stesso schema per email e telefono. */
+function OtpForm({ withPhone, onRequest, onVerify, onVerified }: OtpFormProps) {
+  const t = useCopy();
+  const toast = useToast();
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [sent, setSent] = useState(false);
+  const [wrong, setWrong] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const request = async () => {
+    setBusy(true);
+    setWrong(false);
+    try {
+      await onRequest(phone);
+      setSent(true);
+      toast(t("verify.codeSent"));
+    } catch {
+      toast(t("err.generic"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const verify = async () => {
+    setBusy(true);
+    setWrong(false);
+    try {
+      await onVerify(code, phone);
+      onVerified();
+    } catch {
+      setWrong(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className={form.form}>
+      {withPhone && (
+        <FieldBox label={t("verify.phoneLabel")}>
+          {(id) => <FieldInput id={id} type="tel" autoComplete="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />}
+        </FieldBox>
+      )}
+      {sent ? (
+        <>
+          <FieldBox label={t("register.codice")} error={wrong ? t("register.codice-errato-o-scaduto-puoi-richied") : undefined}>
+            {(id) => <FieldInput id={id} inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={code} onChange={(e) => setCode(e.target.value)} placeholder={t("register.x")} />}
+          </FieldBox>
+          <ActionButton disabled={busy || code.length < 4} onClick={() => void verify()}>
+            {t("action.verifica-codice")}
+          </ActionButton>
+          <ActionButton variant="secondary" disabled={busy} onClick={() => void request()}>
+            {t("action.invia-un-nuovo-codice")}
+          </ActionButton>
+        </>
+      ) : (
+        <ActionButton disabled={busy || (withPhone && phone.trim().length < 6)} onClick={() => void request()}>
+          {t("verify.sendCode")}
+        </ActionButton>
+      )}
+    </div>
+  );
+}
+
+/** UC26 Stato 2 e 3: verifica di email, telefono e identità (SPID o CIE), poi «Sei pronto a prenotare.» */
+export function Verify() {
+  const t = useCopy();
+  const qc = useQueryClient();
+  const me = useMe().data;
+  const [params, setParams] = useSearchParams();
+  const identity = params.get("identity");
+  const [identityError, setIdentityError] = useState(false);
+
+  useEffect(() => {
+    if (!identity) return;
+    setIdentityError(identity === "error");
+    void qc.invalidateQueries({ queryKey: ME_KEY });
+    setParams({}, { replace: true });
+  }, [identity, qc, setParams]);
+
+  const refresh = () => void qc.invalidateQueries({ queryKey: ME_KEY });
+  if (!me) return null;
+  const v = me.verification;
+
+  if (me.canBook) {
+    return (
+      <PlainFrame>
+        <h1 className={styles.title}>{t("register.sei-pronto-a-prenotare")}</h1>
+        <p className={styles.lede}>{t("register.email-telefono-e-identita-verificati")}</p>
+        <ActionButton to="/prenota">{t("action.apri-la-chat")}</ActionButton>
+      </PlainFrame>
+    );
+  }
+
+  return (
+    <PlainFrame>
+      <h1 className={styles.title}>{t("register.verifica-il-tuo-profilo")}</h1>
+      {identityError && <InfoNote>{t("verify.identityError")}</InfoNote>}
+      <div className={form.steps}>
+        <Step index={1} done={v.email} title={v.email ? t("register.email-verificata") : t("verify.email")} sub={t("register.inserisci-il-codice-ricevuto")}>
+          <OtpForm onRequest={() => api.auth.emailOtpRequest({})} onVerify={(code) => api.auth.emailOtpVerify({ code })} onVerified={refresh} />
+        </Step>
+        <Step index={2} done={v.phone} title={v.phone ? t("verify.phoneVerified") : t("register.conferma-il-telefono")} sub={t("register.inserisci-il-codice-ricevuto")}>
+          <OtpForm withPhone onRequest={(phone) => api.auth.phoneOtpRequest({ phone })} onVerify={(code, phone) => api.auth.phoneOtpVerify({ phone, code })} onVerified={refresh} />
+        </Step>
+        <Step index={3} done={v.identity} title={v.identity ? t("verify.identityVerified") : t("register.verifica-identita")} sub={t("register.completa-spid-o-cie")}>
+          <ActionButton variant="secondary" href={apiUrl("/identity/spid/start")}>
+            {t("verify.spid")}
+          </ActionButton>
+        </Step>
+      </div>
+    </PlainFrame>
+  );
+}

@@ -1,0 +1,136 @@
+/**
+ * Web Push (docs/02 §4, 04 §6). `setupWebPush()` registra il sender reale nel hook `channels/push.ts`.
+ * - Giocatore: il dispatcher dell'outbox chiama gia' `sendPush` per le notifiche player.* (sempre, anche con SSE aperto).
+ * - Gestore: questo modulo ascolta il bus (`check.created`, `booking.committed`) e invia il push solo se l'utente non ha
+ *   una connessione SSE attiva.
+ * Senza VAPID_* e' un no-op: nessun sender registrato.
+ */
+import { and, eq } from "drizzle-orm";
+import webpush from "web-push";
+import { brand, env, features } from "../config/env";
+import { db, schema } from "../db/client";
+import { renderNotification } from "../channels/templates";
+import { sendPush, setPushSender, type PushPayload } from "../channels/push";
+import { bus, type RealtimeEvent } from "../domain/ports";
+import { recordUsage, runInOperation, type OperationContext } from "../metering";
+import { hasLiveConnection } from "./events";
+
+export interface PushSubscriptionLike {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
+export type WebPushTransport = (sub: PushSubscriptionLike, payload: string) => Promise<void>;
+
+let transport: WebPushTransport | null = null;
+/** Sostituibile nei test. */
+export function setWebPushTransport(t: WebPushTransport | null) {
+  transport = t;
+}
+
+const { pushSubscriptions: subs } = schema;
+
+async function sendToUser(userId: string, payload: PushPayload): Promise<void> {
+  if (!transport) return;
+  const rows = await db.select().from(subs).where(eq(subs.userId, userId));
+  const body = JSON.stringify({ title: payload.title, body: payload.body, url: payload.url ?? "/", tag: payload.tag });
+  for (const r of rows) {
+    try {
+      await transport({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }, body);
+      await db.update(subs).set({ lastOkAt: new Date() }).where(eq(subs.id, r.id));
+      await recordUsage({ provider: "push", metric: "push_sent", quantity: 1, unit: "push", zeroCostIfNoPrice: true }, { userId, actorRole: "system", channel: "system" }).catch(
+        () => undefined,
+      );
+    } catch (e) {
+      const status = (e as { statusCode?: number }).statusCode;
+      if (status === 404 || status === 410) await db.delete(subs).where(and(eq(subs.id, r.id)));
+      else console.error("[push] send failed:", (e as Error).message);
+    }
+  }
+}
+
+/** Operazione a cui attribuire il push (la verifica o il commit che lo ha causato); senza, il wrapper ne apre una libera. */
+async function operationFor(col: "checkId" | "bookingId", id: string, types: string[]): Promise<OperationContext | undefined> {
+  const { operations } = schema;
+  const rows = await db.select({ id: operations.id, type: operations.type }).from(operations).where(eq(operations[col], id));
+  const op = rows.find((r) => types.includes(r.type)) ?? rows[0];
+  return op ? { operationId: op.id, type: op.type } : undefined;
+}
+const inOp = <T>(ctx: OperationContext | undefined, fn: () => Promise<T>) => (ctx ? runInOperation(ctx, fn) : fn());
+
+async function managersOf(structureId: string): Promise<string[]> {
+  const { structures, structureMembers } = schema;
+  const [s] = await db.select({ m: structures.managerUserId, name: structures.name }).from(structures).where(eq(structures.id, structureId));
+  const members = await db.select({ u: structureMembers.userId }).from(structureMembers).where(eq(structureMembers.structureId, structureId));
+  return [...new Set([s?.m, ...members.map((m) => m.u)].filter((x): x is string => Boolean(x)))];
+}
+
+async function onEvent(e: RealtimeEvent): Promise<void> {
+  if (e.type === "check.created") {
+    const { availabilityChecks: c, fields, structures } = schema;
+    const [row] = await db
+      .select({ c, fieldName: fields.name, structureName: structures.name })
+      .from(c)
+      .innerJoin(fields, eq(fields.id, c.fieldId))
+      .innerJoin(structures, eq(structures.id, c.structureId))
+      .where(eq(c.id, e.checkId));
+    if (!row) return;
+    const r = renderNotification("check.request", {
+      checkId: e.checkId,
+      structureName: row.structureName,
+      fieldName: row.fieldName,
+      startAt: row.c.startAt.toISOString(),
+      endAt: row.c.endAt.toISOString(),
+    }, brand);
+    const ctx = await operationFor("checkId", e.checkId, ["availability_check"]);
+    for (const userId of await managersOf(e.structureId)) {
+      if (hasLiveConnection(userId)) continue;
+      await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 3).join(" · "), url: "/gestore/chat", tag: `check:${e.checkId}` }));
+    }
+  } else if (e.type === "booking.committed") {
+    const { bookings, fields, structures } = schema;
+    const [row] = await db
+      .select({ b: bookings, fieldName: fields.name, structureName: structures.name })
+      .from(bookings)
+      .innerJoin(fields, eq(fields.id, bookings.fieldId))
+      .innerJoin(structures, eq(structures.id, bookings.structureId))
+      .where(eq(bookings.id, e.bookingId));
+    if (!row) return;
+    const r = renderNotification("booking.notice", {
+      code: row.b.code,
+      structureName: row.structureName,
+      fieldName: row.fieldName,
+      startAt: row.b.startAt.toISOString(),
+      endAt: row.b.endAt.toISOString(),
+    }, brand);
+    const ctx = await operationFor("bookingId", e.bookingId, ["booking_notice", "booking_commit"]);
+    for (const userId of await managersOf(e.structureId)) {
+      if (hasLiveConnection(userId)) continue;
+      await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 4).join(" · "), url: `/gestore/prenotazioni/${e.bookingId}`, tag: `booking:${e.bookingId}` }));
+    }
+  }
+}
+
+let unsubscribe: (() => void) | null = null;
+
+/** Registra sender e ascolto del bus. Idempotente. Ritorna false se VAPID non e' configurato. */
+export function setupWebPush(): boolean {
+  if (unsubscribe) return true;
+  if (!features.providers.push && !transport) return false;
+  if (!transport) {
+    webpush.setVapidDetails(env.VAPID_SUBJECT!, env.VAPID_PUBLIC_KEY!, env.VAPID_PRIVATE_KEY!);
+    transport = async (sub, payload) => {
+      await webpush.sendNotification(sub, payload, { TTL: 3600 });
+    };
+  }
+  setPushSender((userId, payload) => sendToUser(userId, payload));
+  unsubscribe = bus.subscribe((e) => {
+    onEvent(e).catch((err) => console.error("[push] bridge failed:", (err as Error).message));
+  });
+  return true;
+}
+
+export function teardownWebPush() {
+  unsubscribe?.();
+  unsubscribe = null;
+  setPushSender(null);
+}

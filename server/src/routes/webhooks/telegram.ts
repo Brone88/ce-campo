@@ -1,0 +1,162 @@
+/**
+ * POST /webhooks/telegram. Solo chat private. Header segreto verificato a tempo costante, dedupe per
+ * update_id nel DB. /start TOKEN -> claim del linking (la conferma e' nella PWA); callback_query ->
+ * comandi di dominio (verifica Sì/No, «Segnala variazione»); altro testo -> onInboundText.
+ */
+import express, { Router } from "express";
+import { eq } from "drizzle-orm";
+import { brand, env } from "../../config/env";
+import { db, schema } from "../../db/client";
+import { claimEvent } from "../../channels/events";
+import { onInboundText } from "../../channels/inbound";
+import { claimTelegramLink, findUserByTelegramId } from "../../channels/linking";
+import { inConversation, inShortOperation } from "../../channels/ops";
+import { safeEqual } from "../../channels/secrets";
+import { conflictReportReply } from "../../channels/templates";
+import { domainCommands, type Actor } from "../../domain/commands";
+import {
+  answerCallbackQuery,
+  clearKeyboard,
+  recordInbound,
+  sendChatAction,
+  sendMessage,
+} from "../../metering/providers/telegram";
+
+export const telegramRouter: Router = Router();
+
+interface TgUpdate {
+  update_id: number;
+  message?: { text?: string; chat: { id: number; type: string }; from?: { id: number; username?: string; first_name?: string; last_name?: string } };
+  callback_query?: {
+    id: string;
+    data?: string;
+    from: { id: number };
+    message?: { message_id: number; chat: { id: number; type: string } };
+  };
+}
+
+const display = (f: { username?: string; first_name?: string; last_name?: string }) =>
+  f.username ? `@${f.username}` : [f.first_name, f.last_name].filter(Boolean).join(" ") || "Telegram";
+
+async function roleOf(userId: string): Promise<"player" | "gestore"> {
+  const [u] = await db.select({ role: schema.users.role }).from(schema.users).where(eq(schema.users.id, userId)).limit(1);
+  return u?.role === "gestore" ? "gestore" : "player";
+}
+
+const MSG = {
+  claimed: () => `Richiesta ricevuta! Torna su ${brand.serviceName} per confermare il collegamento.`,
+  claimFailed: () => "Collegamento non riuscito. Genera un nuovo link.",
+  notLinked: () => `Per utilizzare ${brand.serviceName} devi prima collegare Telegram al tuo account.`,
+  hello: () => `Ciao! Sono ${brand.agentName}. Come posso aiutarti?`,
+  problem: () => "Si è verificato un problema. Riprova tra poco.",
+  recorded: () => "Risposta registrata.",
+  whatChanged: () => "Che cosa è cambiato?",
+};
+
+const CONFLICT_REASONS: Record<string, { reason: "already_busy" | "closure" | "other"; label: string }> = {
+  a: { reason: "already_busy", label: "Già occupato" },
+  c: { reason: "closure", label: "Chiusura" },
+  o: { reason: "other", label: "Altro" },
+};
+
+async function handleCallback(update: TgUpdate): Promise<void> {
+  const cb = update.callback_query!;
+  const chatId = String(cb.message?.chat.id ?? cb.from.id);
+  const userId = await findUserByTelegramId(String(cb.from.id));
+  if (!userId) {
+    await answerCallbackQuery(cb.id);
+    await sendMessage(chatId, MSG.notLinked());
+    return;
+  }
+  const role = await roleOf(userId);
+  const actor: Actor = { userId, role, channel: "telegram" };
+  const data = cb.data ?? "";
+  const key = `tg:cb:${cb.id}`;
+  const done = async (text?: string) => {
+    await answerCallbackQuery(cb.id, text);
+    if (cb.message) await clearKeyboard(chatId, cb.message.message_id).catch(() => undefined);
+  };
+
+  try {
+    let m: RegExpExecArray | null;
+    if ((m = /^chk:([0-9a-f-]{36}):([yn])$/.exec(data))) {
+      const res = await domainCommands.answerCheck({ checkId: m[1]!, answer: m[2] === "y" ? "yes" : "no", actor, idempotencyKey: key });
+      await done();
+      await sendMessage(chatId, res.status === "stale" || res.status === "rejected" ? "Verifica non più attiva." : MSG.recorded());
+    } else if ((m = /^cfl:([0-9a-f-]{36})$/.exec(data))) {
+      await done();
+      await sendMessage(chatId, MSG.whatChanged(), {
+        keyboard: [Object.entries(CONFLICT_REASONS).map(([k, v]) => ({ text: v.label, callback_data: `cfr:${m![1]}:${k}` }))],
+      });
+    } else if ((m = /^cfr:([0-9a-f-]{36}):([aco])$/.exec(data))) {
+      const reason = CONFLICT_REASONS[m[2]!]!.reason;
+      const res = await domainCommands.reportConflict({ bookingId: m[1]!, reason, actor, idempotencyKey: key });
+      await done();
+      await sendMessage(chatId, conflictReportReply(res));
+    } else {
+      await done();
+    }
+  } catch (e) {
+    console.error("[telegram] callback failed:", (e as Error).message);
+    await answerCallbackQuery(cb.id).catch(() => undefined);
+    await sendMessage(chatId, MSG.problem()).catch(() => undefined);
+  }
+}
+
+async function handleMessage(update: TgUpdate): Promise<void> {
+  const message = update.message!;
+  if (!message.text || !message.from?.id || message.chat.type !== "private") return;
+  const chatId = String(message.chat.id);
+  const telegramUserId = String(message.from.id);
+  const text = message.text.trim();
+
+  const start = /^\/start(?:@\w+)?\s+([A-Za-z0-9_-]+)$/.exec(text);
+  if (start) {
+    const result = await inShortOperation({ type: "linking", channel: "telegram" }, async () => {
+      await recordInbound(update.update_id);
+      const r = await claimTelegramLink(start[1]!, telegramUserId, display(message.from!));
+      await sendMessage(chatId, r.ok ? MSG.claimed() : MSG.claimFailed());
+      return r;
+    }, (r) => r.ok);
+    void result;
+    return;
+  }
+
+  const userId = await findUserByTelegramId(telegramUserId);
+  if (!userId) {
+    await sendMessage(chatId, MSG.notLinked());
+    return;
+  }
+  if (text === "/start") {
+    await sendMessage(chatId, MSG.hello());
+    return;
+  }
+  const role = await roleOf(userId);
+  await inConversation({ userId, actorRole: role, channel: "telegram" }, async () => {
+    await recordInbound(update.update_id);
+    await sendChatAction(chatId, "typing").catch(() => undefined);
+    const reply = await onInboundText({ channel: "telegram", user: { id: userId, role }, externalKey: chatId, text });
+    const out = reply && "text" in reply ? reply.text : null;
+    if (out) await sendMessage(chatId, out);
+  });
+}
+
+async function processUpdate(update: TgUpdate): Promise<void> {
+  if (!(await claimEvent("telegram", `upd:${update.update_id}`, update.callback_query ? "callback" : "message"))) return;
+  if (update.callback_query) return handleCallback(update);
+  if (update.message) return handleMessage(update);
+}
+
+telegramRouter.post("/", express.json({ limit: "256kb" }), (req, res) => {
+  if (!env.TELEGRAM_WEBHOOK_SECRET || !safeEqual(req.get("X-Telegram-Bot-Api-Secret-Token"), env.TELEGRAM_WEBHOOK_SECRET)) {
+    return res.sendStatus(403);
+  }
+  const update = req.body as TgUpdate | undefined;
+  if (!update || !Number.isSafeInteger(update.update_id)) return res.sendStatus(400);
+  res.sendStatus(200);
+  void processUpdate(update).catch(async (e) => {
+    console.error("[telegram] processing failed:", (e as Error).message);
+    const chat = update.message?.chat;
+    if (chat?.type === "private") await sendMessage(String(chat.id), MSG.problem()).catch(() => undefined);
+  });
+});

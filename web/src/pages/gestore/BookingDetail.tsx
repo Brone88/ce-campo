@@ -1,0 +1,151 @@
+import { useState, type ReactNode } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ConflictReport } from "@cecampo/shared";
+import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { FieldBox, FieldTextarea } from "../../components/FieldBox/FieldBox";
+import { InfoNote } from "../../components/InfoNote/InfoNote";
+import { Row } from "../../components/Row/Row";
+import { useToast } from "../../components/Toast/Toast";
+import { api, errorCode } from "../../core/api";
+import { dayOf, rangeOf, shortWhen, timeOf } from "../../core/format";
+import type { CopyKey } from "../../copy/it";
+import { useCopy } from "../../lib/useCopy";
+import { GestoreFrame } from "../frames";
+import page from "../Page.module.css";
+import g from "./Gestore.module.css";
+import { GK } from "./hooks";
+
+const withHash = (code: string) => (code.startsWith("#") ? code : `#${code}`);
+
+/** Voci della cronologia della prenotazione con un testo nel design (UC17). */
+const TIMELINE: Record<string, CopyKey> = {
+  "availability.check.answered": "conflict.risposta-della-struttura",
+  "booking.committed": "conflict.prenotazione-registrata",
+  "external.booking.recorded": "conflict.occupazione-esterna",
+  "booking.conflict.reported": "conflict.segnalazione-da-verificare",
+};
+
+export function useGestoreBooking(id: string) {
+  return useQuery({ queryKey: [...GK.bookings, id], queryFn: async () => (await api.gestore.booking(id)).booking, enabled: !!id });
+}
+
+const lines = (...nodes: ReactNode[]) => (
+  <>
+    {nodes.filter(Boolean).map((n, i) => (
+      <span key={i} className={i === 0 ? g.block : `${g.block} ${g.small}`}>
+        {n}
+      </span>
+    ))}
+  </>
+);
+
+/** UC20 Stato 1 e UC14 Stato 2: «Prenotazione effettuata» con una sola azione, «Segnala variazione». */
+export function GestoreBookingDetail() {
+  const t = useCopy();
+  const { id = "" } = useParams();
+  const q = useGestoreBooking(id);
+  const b = q.data;
+
+  if (!b) {
+    return (
+      <GestoreFrame>
+        <p className={page.lede} role="status">
+          {q.isError ? t("gestore.booking.notFound") : t("common.loading")}
+        </p>
+      </GestoreFrame>
+    );
+  }
+
+  const conflict = b.status === "CONFLICT_REPORTED";
+  const phone = b.player?.phone ?? null;
+  const timeline = b.timeline.flatMap((x) => (TIMELINE[x.type] ? [{ ...x, label: TIMELINE[x.type]! }] : []));
+  return (
+    <GestoreFrame>
+      <section>
+        <h1 className={page.title}>{conflict ? t("conflict.problema-segnalato") : t("gestore.booking.prenotazione-effettuata")}</h1>
+        <p className={page.lede}>{withHash(b.code)}</p>
+      </section>
+      <div className={g.stack}>
+        <FieldBox label={t("gestore.booking.dove")} value={lines(`${b.structureName} · ${b.fieldName}`, `${dayOf(b.startAt)} · ${rangeOf(b.startAt, b.endAt)}`)} />
+        {b.player && (
+          <FieldBox label={t("gestore.booking.chi")} value={lines(b.player.name, phone ? t("gestore.booking.phoneAuthorized", { phone }) : undefined)} />
+        )}
+        <FieldBox label={t("gestore.booking.origine")} value={t("gestore.booking.assignedAt", { time: timeOf(b.createdAt) })} />
+        {conflict && timeline.length > 0 && (
+          <div className={g.stack}>
+            {timeline.map((x, i) => (
+              <Row key={i} indicator={timeOf(x.at)} title={t(x.label)} />
+            ))}
+          </div>
+        )}
+        {!conflict && b.status === "BOOKED" && (
+          <>
+            <InfoNote>{t("gestore.booking.se-e-tutto-corretto-non-devi-fare-nu")}</InfoNote>
+            <ActionButton to={`/gestore/prenotazioni/${b.id}/variazione`}>{t("action.segnala-variazione")}</ActionButton>
+          </>
+        )}
+      </div>
+    </GestoreFrame>
+  );
+}
+
+const CONFLICT_REASONS: Array<{ value: ConflictReport["reason"]; label: CopyKey }> = [
+  { value: "already_busy", label: "action.gia-occupato" },
+  { value: "closure", label: "action.chiusura" },
+  { value: "other", label: "action.altro" },
+];
+
+/** UC17: «Che cosa è cambiato?» → «Invia segnalazione». */
+export function GestoreConflictForm() {
+  const t = useCopy();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const { id = "" } = useParams();
+  const q = useGestoreBooking(id);
+  const [reason, setReason] = useState<ConflictReport["reason"]>("already_busy");
+  const [details, setDetails] = useState("");
+  const b = q.data;
+
+  const send = useMutation({
+    mutationFn: () => api.gestore.reportConflict(id, { reason, ...(details.trim() ? { details: details.trim() } : {}) }),
+    onSuccess: () => {
+      toast(t("conflict.sent"));
+      void qc.invalidateQueries({ queryKey: ["gestore"] });
+      navigate(`/gestore/prenotazioni/${id}`, { replace: true });
+    },
+    onError: (e) => toast(errorCode(e) === "booking_not_active" ? t("gestore.checks.stale") : t("err.generic")),
+  });
+
+  return (
+    <GestoreFrame>
+      <section>
+        <h1 className={page.title}>{t("conflict.che-cosa-e-cambiato")}</h1>
+        {b && <p className={page.lede}>{t("conflict.header", { code: b.code, field: b.fieldName, when: shortWhen(b.startAt).split(" · ")[0] ?? "" })}</p>}
+      </section>
+      <form
+        className={g.stack}
+        onSubmit={(e) => {
+          e.preventDefault();
+          send.mutate();
+        }}
+      >
+        <div role="radiogroup" className={g.stack}>
+          {CONFLICT_REASONS.map((r) => (
+            <ActionButton key={r.value} variant="radio" selected={reason === r.value} onClick={() => setReason(r.value)}>
+              {t(r.label)}
+            </ActionButton>
+          ))}
+        </div>
+        <FieldBox label={t("conflict.dettagli")}>
+          {(fid) => <FieldTextarea id={fid} maxLength={1000} value={details} onChange={(e) => setDetails(e.target.value)} placeholder={t("conflict.campo-occupato-da-stefano-prenotato")} />}
+        </FieldBox>
+        <InfoNote>{t("conflict.registrero-la-segnalazione-e-impedir")}</InfoNote>
+        <ActionButton type="submit" disabled={!b || send.isPending}>
+          {t("action.invia-segnalazione")}
+        </ActionButton>
+      </form>
+    </GestoreFrame>
+  );
+}

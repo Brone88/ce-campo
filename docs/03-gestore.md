@@ -1,0 +1,157 @@
+# 03 · Gestore: account, verifica, calendario, deleghe, canali
+
+**Versione:** 2026-11-01
+**Fonti:**
+- Figma UC13–UC22, UC27, UC28, UC31–UC36;
+- `01-flusso-prenotazione.md` §4, §6, §7, §8;
+- decisioni D1, D2, D7, D12 in `00-decisioni.md`.
+
+Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'interfaccia è la stessa PWA, con navigazione **Chat · Calendario · Account**. Nella vista gestore l'header mostra «GESTORE». Il contatore consumi e crediti del Figma **non** c'è (D19): i costi si vedono solo nel report admin.
+
+## 1. Registrazione, struttura e campi (UC27)
+
+1. **«REGISTRAZIONE GESTORE · Configura la tua struttura».** Campi: Nome della struttura, indirizzo (Via / piazza e numero civico, CAP, Comune, Provincia, Indicazioni per l'ingresso facoltative), Referente, Telefono. Il testo dice «Telefono verificato obbligatorio. Nessuna carta o dato di fatturazione.» e il pulsante è «Continua con la verifica OTP».
+2. **«COLLEGAMENTO SICURO · Verifica telefono».** OTP Telnyx Verify, con i comandi «Verifica e collega», «Invia di nuovo» e «Annulla». Il telefono verificato diventa il **fallback** (§5).
+3. **«Dati della struttura».** «L'indirizzo è condiviso da tutti i campi della struttura.» La geocodifica è opzionale (`GOOGLE_MAPS_API_KEY`). Senza geocodifica la struttura non entra nei filtri per distanza, e la UI lo dice.
+4. **«I campi della struttura».** «Tipologia, ambiente, superficie e prezzo per 90 minuti.» Comandi: «+ Aggiungi campo» e modifica dal dialog «Modifica campo». Campi del dialog:
+   - Nome del campo;
+   - Giocatori per squadra (5/7/9/11 contro);
+   - Ambiente (Indoor/Outdoor);
+   - Superficie;
+   - Prezzo per 90 minuti (€).
+
+   Le modifiche non toccano le ricerche già inviate.
+
+## 2. Verifica anonima di disponibilità (UC13–UC15, UC23)
+
+- Per ogni slot `(structureId, fieldId, startAt, endAt)` in stato `UNKNOWN` parte **una sola** domanda, condivisa da tutte le ricerche interessate (single-flight). Non contiene **nessun dato del giocatore**.
+- **Canale della domanda:**
+  - nella chat della PWA del gestore sempre, con le card «Sì, libero» / «No, occupato»;
+  - sul canale preferito: bottoni WhatsApp, inline keyboard Telegram, link nella mail;
+  - a voce, solo in fallback (§5).
+- **SÌ** (UC14): lo slot diventa `VERIFIED_FREE`, **non riservato**. «Puoi ancora ricevere prenotazioni esterne: comunicamele subito.»
+- **NO** (UC15): lo slot non viene proposto. {agentName} chiede l'intervallo occupato e il motivo («Prenotazione esterna», «Manutenzione», «Chiusura»), poi «Registra indisponibilità». Risultato: «Calendario aggiornato».
+- Risposte tardive, duplicate o superate da eventi più recenti non riaprono slot occupati (versione dello slot).
+
+## 3. Occupazioni esterne e liberazione (UC16, UC19, UC20)
+
+- Il gestore comunica un'occupazione esterna in linguaggio naturale. Esempio: «Domani dalle 19 alle 22 il campo 2 è occupato da Stefano». {agentName} propone l'interpretazione («Sì, fino alle 22:30», «Cambia durata») e chiede conferma con «Conferma occupazione esterna».
+- L'effetto è `EXTERNAL_BUSY`: le ricerche compatibili si aggiornano subito, la card del giocatore passa a `unavailable` e compare «Vedi altre disponibilità».
+- Se esiste già un booking C'è Campo su quell'intervallo, si apre un **conflitto** (§7).
+- **Liberazione (UC19):** «Libera questo evento» / «È un altro evento». La rimozione riapre lo stato precedente noto e rilancia l'abbinamento con le ricerche attive.
+- **Dettaglio dell'evento** (UC20 Stato 2): Dove, Chi, Origine «Prenotato · Esterno». Comandi: «Modifica evento», «Gestisci disdetta».
+
+## 4. Prenotazione effettuata (UC06 Stato 2, UC14 Stato 2, UC20, UC21)
+
+- La notifica parte **solo dopo il commit**, alla struttura assegnataria e **solo sul canale preferito**. In più compare sempre nella chat della PWA del gestore.
+- **Contenuto:**
+  - titolo «Prenotazione effettuata»;
+  - riferimento `#CC-xxxx`;
+  - struttura e campo, data e ora (90 minuti);
+  - giocatore: nome, cognome e telefono («dati autorizzati»);
+  - origine «C'è Campo» con l'ora dell'assegnazione.
+- **Una sola azione:** «Segnala variazione». Note: «Se è tutto corretto non devi fare nulla.» e «Nessuna risposta necessaria se tutto è corretto.»
+- Lettura e consegna si registrano per il monitoraggio, ma **non** confermano né annullano nulla.
+- **Canale telefonico come preferito (UC35):**
+  - un tentativo iniziale;
+  - se il gestore risponde, la comunicazione è avvenuta;
+  - se non risponde, retry ogni `PHONE_RETRY_INTERVAL_MIN` fino a `PHONE_RETRY_MAX`, poi escalation operativa;
+  - il booking resta sempre `BOOKED` («Non dipende dall'esito della chiamata»).
+
+## 5. Canali e fallback (UC34) — decisione D2
+
+**Canali e notifiche**
+- Le card WhatsApp, Telegram ed Email mostrano «Opzionale · non collegato» e i comandi «Collega e verifica» / «Usa come principale».
+- «I canali opzionali sono selezionabili solo dopo la verifica.»
+- Il collegamento usa gli stessi servizi del giocatore (`02-giocatore-identita-canali.md`): codice WhatsApp, deep link Telegram con conferma PWA, OTP email.
+
+**Telefono**
+- Mostra «Fallback · verificato». Il gestore sceglie «Quando può chiamarti {agentName}?»:
+  - giorni: Lun–Ven, Tutti i giorni, Weekend o giorni singoli;
+  - preset orari: Durante il giorno 09:00–21:00, Pausa pranzo 12:00–14:00, Dopo il lavoro 18:00–21:00;
+  - intervallo Dalle/Alle, con «+ Aggiungi una seconda fascia»;
+  - fuso Europe/Rome.
+
+**Canale principale predefinito (D2 bis):** finché il gestore non verifica e sceglie WhatsApp, Telegram o Email, il canale principale è il telefono verificato. Le notifiche di prenotazione arrivano quindi per telefonata, con le regole di UC35.
+
+**Regola di fallback**
+- Il fallback scatta solo se una **verifica di disponibilità** resta senza risposta per `GESTORE_CHECK_FALLBACK_MINUTES`. In quel caso parte una chiamata Telnyx con l'assistente vocale, dentro la prossima fascia consentita.
+- La chiamata pone la stessa domanda anonima. La risposta passa dal tool `record-structure-response`.
+- Se la verifica riceve risposta prima dell'inizio della fascia, la chiamata si annulla.
+- La **notifica di prenotazione** non usa mai il fallback.
+
+## 6. Calendario e deleghe (UC18, UC28, UC31–UC33, UC36)
+
+**Viste**
+- Giorno e Settimana per campo, con la selezione «Campo: … ▾» e la navigazione «‹ Oggi ›».
+- Sette stati distinguibili per testo e simbolo:
+
+| Simbolo e testo | Stato |
+|---|---|
+| … Da verificare | `UNKNOWN` / `CHECKING` |
+| ✓ Verificato | `VERIFIED_FREE` |
+| ✦ Affidato a {agentName} | `DELEGATED_FREE` |
+| ● C'è Campo | `BOOKED` |
+| ↗ Esterno | `EXTERNAL_BUSY` |
+| × Chiuso | `CLOSED` |
+| ! Conflitto | `CONFLICT_REPORTED` |
+
+- La griglia usa fasce da 90 minuti a partire dall'apertura configurata (default 14:00–23:00). Le occupazioni esterne possono avere intervalli arbitrari e coprono tutte le fasce con cui si sovrappongono.
+
+**Delega**
+- **Singola (UC31):** si seleziona uno slot libero, poi «Affida a {agentName}», il riepilogo «Stai affidando a {agentName}», «Conferma delega» e infine «Delega attiva». Testo: «{agentName} potrà prenotarlo senza chiederti conferma.»
+- **Multipla (UC32):** la selezione o la fascia elenca gli slot inclusi ed esclusi («Libero · incluso», «Occupazione esterna · escluso»). Nessuna modifica alle occupazioni preesistenti.
+- **Ricorrente (UC33):** Campo, Giorni, Orario, Periodo, Eccezioni, poi «Controlla le occorrenze». Il riepilogo mostra gli slot nel perimetro, quelli liberi delegabili e quelli già occupati (esclusi). Le modifiche successive valgono solo per le occorrenze future.
+- **Da tastiera (UC36):** selezione multipla con focus visibile e frecce. Gli stessi comandi sono disponibili in chat.
+
+**Revoca (UC28)**
+- «Riprendi controllo» vale solo per le occorrenze **future e ancora libere**. Quelle già prenotate restano escluse («Prenotato · C'è Campo · escluso»).
+- Dopo la revoca, {agentName} verifica di nuovo la disponibilità.
+
+**Effetto della delega**
+- Gli slot `DELEGATED_FREE` sono prenotabili **subito**, senza chiedere SÌ.
+- Per il giocatore manuale che non ha quello slot come prima scelta compare: «Questo slot è affidato a {agentName}. Per te è un'alternativa» (UC30).
+
+## 7. Conflitto (UC17)
+
+1. Il gestore apre «Segnala variazione» e risponde a «Che cosa è cambiato?» per `#CC-xxxx`. Opzioni: «Già occupato», «Chiusura», «Altro». Il dettaglio è libero; il comando è «Invia segnalazione».
+2. Il booking passa a `CONFLICT_REPORTED`, le nuove assegnazioni incompatibili vengono bloccate e la timeline si registra: Disponibilità verificata, Prenotazione registrata, Occupazione esterna.
+3. Il giocatore riceve «Problema segnalato dalla struttura» con «Vuoi che cerchi un'alternativa con gli stessi vincoli?». I comandi sono «Sì, cerca alternative» / «Contatta {agentName}».
+4. L'alternativa va **autorizzata** dal giocatore («Autorizza questa alternativa» / «Mantieni e contatta assistenza») e mostra le differenze di prezzo. Esempio: «Sporting Club · €100 → Olimpia · €90».
+5. Nessuna cancellazione silenziosa.
+
+## 8. Prova e abbonamento (UC22, simulati) — decisione D1
+
+| Stato | Badge | Azione principale |
+|---|---|---|
+| `setup` | «Configura {agentName}» | «Attiva la prova · demo» |
+| `trial` | «Prova gratuita» + «N giorni rimanenti» | «Gestisci abbonamento» |
+| `ending` | «Prova in scadenza» | «Continua con un abbonamento» |
+| `active` | «Abbonamento attivo» | «Gestisci abbonamento» |
+| `expired` | «Prova terminata» | «Attiva l'abbonamento» |
+
+- Con `expired`, le nuove operazioni di {agentName} sono sospese. Booking, storico e segnalazioni restano disponibili.
+- Nessun pagamento reale. Lo stato dell'abbonamento lo cambia solo l'admin dalla scheda struttura.
+- Nessun contatore consumi (D19).
+
+## 9. Chat del gestore (UC18)
+
+- «Il tuo segretario digitale»: card del servizio, sezioni «Verifiche disponibilità» (con contatore) e «Prenotazioni effettuate», e il prompt «Una prenotazione è arrivata fuori da C'è Campo? Dimmelo subito.».
+- Suggerimenti: «Domani dalle 19 alle 22 il campo 2 è occupato da Stefano ↗», «Quanto abbiamo libero sabato pomeriggio? ↗».
+- Il composer usa «Comunica una variazione…».
+
+## 10. API (contratto)
+
+| Metodo e percorso | Uso |
+|---|---|
+| `POST /api/gestore/register`, `POST /api/gestore/phone/otp/*` | UC27 |
+| `GET/PUT /api/gestore/structure`, `GET/POST/PUT /api/gestore/fields[/:id]` | struttura e campi |
+| `GET /api/gestore/checks`, `POST /api/gestore/checks/:id/answer` `{answer: yes|no, busyFrom?, busyTo?, reason?}` | verifiche |
+| `POST /api/gestore/external-events`, `PATCH/DELETE /api/gestore/external-events/:id` | occupazioni esterne |
+| `GET /api/gestore/calendar?fieldId&from&to` | calendario |
+| `POST /api/gestore/delegations` `{kind: single|multi|recurring, …}`, `POST /api/gestore/delegations/preview`, `POST /api/gestore/delegations/:id/revoke` | deleghe |
+| `GET /api/gestore/bookings/:id`, `POST /api/bookings/:id/conflict` | dettaglio e conflitto |
+| `GET/PUT /api/gestore/channels`, `PUT /api/gestore/call-windows` | canali e fasce |
+| `GET/PUT /api/gestore/service-state` | abbonamento (stato simulato) |
+
+Webhook in ingresso: WhatsApp (bottoni), Telegram (callback query) e voce (tool) passano dallo stesso servizio di dominio delle API.

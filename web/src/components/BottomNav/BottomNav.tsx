@@ -1,0 +1,43 @@
+import { NavLink } from "react-router-dom";
+import type { CopyKey } from "../../copy/it";
+import { cx } from "../../lib/cx";
+import { useCopy } from "../../lib/useCopy";
+import { Icon, type IconName } from "../Icon/Icon";
+import styles from "./BottomNav.module.css";
+
+interface NavItem {
+  to: string;
+  label: CopyKey;
+  icon: IconName;
+  end?: boolean;
+}
+
+const ITEMS: Record<"player" | "gestore", NavItem[]> = {
+  player: [
+    { to: "/prenota", label: "nav.player.book", icon: "book" },
+    { to: "/storico", label: "nav.player.history", icon: "history" },
+    { to: "/account", label: "nav.player.account", icon: "account" },
+  ],
+  gestore: [
+    { to: "/gestore", label: "nav.gestore.chat", icon: "chat", end: true },
+    { to: "/gestore/calendario", label: "nav.gestore.calendar", icon: "calendar" },
+    { to: "/gestore/account", label: "nav.gestore.account", icon: "account" },
+  ],
+};
+
+/** «Navigazione mobile · persistente». */
+export function BottomNav({ variant }: { variant: "player" | "gestore" }) {
+  const t = useCopy();
+  return (
+    <nav className={styles.nav}>
+      {ITEMS[variant].map((item) => (
+        <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => cx(styles.item, isActive && styles.active)}>
+          <span className={styles.icon}>
+            <Icon name={item.icon} />
+          </span>
+          <span className={styles.label}>{t(item.label)}</span>
+        </NavLink>
+      ))}
+    </nav>
+  );
+}

@@ -1,0 +1,43 @@
+/**
+ * Booking domain engine (task 3). Pure services: no HTTP. Importing this module installs the real
+ * implementations behind `domainCommands` (src/domain/commands.ts).
+ */
+import { installDomainCommands } from "./commands";
+import { answerCheck } from "./answer";
+import { reportConflict } from "./conflict";
+import { recordCallOutcome } from "./phone";
+
+installDomainCommands({
+  answerCheck,
+  reportConflict,
+  recordCallOutcome: (input) => recordCallOutcome(input),
+});
+
+export * from "./commands";
+export * from "./ports";
+export { domainConfig, setDomainConfig, SLOT_MINUTES } from "./config";
+export * from "./time";
+export * from "./catalog";
+export { previewSearch, createSearch, cancelSearch, getSearch, getActiveSearch, verificationMissing } from "./search";
+export type {
+  SearchDraft,
+  SearchOverrides,
+  SearchPreview,
+  SearchView,
+  CreateSearchResult,
+  CreateSearchOptions,
+} from "./search";
+export { evaluateSearch, evaluateOptionTx, ensureCheck } from "./availability";
+export { answerCheck } from "./answer";
+export { arbitrateSlotTx, acceptOption, declineOption } from "./arbitration";
+export type { AcceptResult } from "./arbitration";
+export { recordExternalEvent, removeExternalEvent, updateExternalEvent } from "./external";
+export { previewDelegation, createDelegation, revokeDelegation } from "./delegation";
+export type { DelegationSpec, DelegationPreview, PreviewSlot } from "./delegation";
+export { reportConflict, proposeAlternatives, acceptAlternative, resolveConflict } from "./conflict";
+export { releaseBooking } from "./booking";
+export { getCalendar, gridForDay } from "./calendar";
+export { resolvePreferredChannel, pickChannel } from "./channels";
+export type { ResolvedChannel, PreferredChannel } from "./channels";
+export { nextCallTime, isWithinCallWindow, runCheckFallback, sweepDueFallbacks, recordCallOutcome } from "./phone";
+export { installScheduler } from "./scheduler";

@@ -1,0 +1,159 @@
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { ChatPostBodySchema, ChatWidgetSchema, type ChatWidget } from "@cecampo/shared";
+import { copy, systemPrompt } from "../src/agent/copy";
+import { isAffirmative } from "../src/agent/orchestrator";
+import { callTool, openaiTools, toolsForRole } from "../src/agent/tools";
+import { buildDelegationSpec } from "../src/agent/tools/delegation-spec";
+import { renderForText } from "../src/agent/widgets";
+import type { PendingAction } from "../src/agent/state";
+import type { TurnCtx } from "../src/agent/turn";
+
+const BRAND = { agentName: "AgentX", serviceName: "ServiceY" };
+
+function walk(dir: string, out: string[] = []): string[] {
+  for (const n of readdirSync(dir)) {
+    const p = join(dir, n);
+    if (statSync(p).isDirectory()) walk(p, out);
+    else if (/\.ts$/.test(n)) out.push(p);
+  }
+  return out;
+}
+
+describe("brand at runtime (D9)", () => {
+  it("no literal brand value from config/brand.defaults.json appears in src/agent or the chat route", () => {
+    const defaults = JSON.parse(readFileSync(new URL("../config/brand.defaults.json", import.meta.url), "utf-8")) as Record<string, string>;
+    const norm = (s: string) => s.replace(/[’‘`]/g, "'").toLowerCase();
+    const values = Object.entries(defaults)
+      .filter(([k, v]) => !k.startsWith("_") && v.trim().length > 0)
+      .map(([, v]) => norm(v));
+    expect(values.length).toBeGreaterThan(0);
+    const files = [...walk(new URL("../src/agent", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), new URL("../src/routes/api/chat.ts", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")];
+    expect(files.length).toBeGreaterThan(8);
+    for (const f of files) {
+      const text = norm(readFileSync(f, "utf-8"));
+      for (const v of values) expect(text.includes(v), `${f} contains the brand value`).toBe(false);
+    }
+  });
+
+  it("system prompt and widget labels are built from the brand passed at runtime", () => {
+    for (const role of ["player", "gestore"] as const) {
+      const p = systemPrompt(BRAND, role, { nowLabel: "domenica", calendarHint: "", userBlock: "", confirmationBlock: "" });
+      expect(p).toContain("AgentX");
+      expect(p).toContain("ServiceY");
+    }
+    const c = copy(BRAND);
+    expect(c.label.contactAgent).toBe("Contatta AgentX");
+    expect(c.text.completeAccessBody).toContain("AgentX");
+  });
+});
+
+describe("tool authorization by role", () => {
+  const fakeCtx = (role: "player" | "gestore") => ({ user: { id: "u", role, name: "n", structureIds: [] } }) as unknown as TurnCtx;
+
+  it("exposes disjoint tool sets and the documented tools", () => {
+    const p = toolsForRole("player").map((t) => t.name);
+    const g = toolsForRole("gestore").map((t) => t.name);
+    for (const n of ["get_preferences", "set_home_location", "draft_search", "preview_search", "start_search", "get_active_search", "answer_option", "cancel_search", "list_bookings", "booking_details", "request_alternatives", "accept_alternative"]) expect(p).toContain(n);
+    for (const n of ["list_pending_checks", "answer_check", "record_external_event", "remove_external_event", "free_slots_query", "preview_delegation", "create_delegation", "revoke_delegation", "report_conflict"]) expect(g).toContain(n);
+    expect(p.filter((n) => g.includes(n))).toEqual([]);
+    expect(openaiTools("player").map((t) => t.name)).toEqual(p);
+  });
+
+  it("the dispatcher rejects a gestore tool requested by a player (and vice versa) whatever the model asks", async () => {
+    expect(await callTool(fakeCtx("player"), "record_external_event", "{}")).toEqual({ error: "tool_not_allowed", tool: "record_external_event" });
+    expect(await callTool(fakeCtx("player"), "create_delegation", JSON.stringify({ proposal_id: "x" }))).toMatchObject({ error: "tool_not_allowed" });
+    expect(await callTool(fakeCtx("gestore"), "start_search", "{}")).toMatchObject({ error: "tool_not_allowed" });
+    expect(await callTool(fakeCtx("gestore"), "nope", "{}")).toMatchObject({ error: "tool_not_allowed" });
+  });
+
+  it("rejects malformed arguments without running the tool", async () => {
+    expect(await callTool(fakeCtx("player"), "draft_search", "{not json")).toMatchObject({ error: "invalid_arguments" });
+    expect(await callTool(fakeCtx("player"), "draft_search", JSON.stringify({ football_type: 6 }))).toMatchObject({ error: "invalid_arguments" });
+    expect(await callTool(fakeCtx("player"), "draft_search", JSON.stringify({ extra: 1 }))).toMatchObject({ error: "invalid_arguments" });
+  });
+});
+
+describe("widgets", () => {
+  const act = (id: string, label: string) => ({ id, label, variant: "primary" as const, action: { type: "command" as const, command: "option_accept" as const } });
+  const widgets: ChatWidget[] = [
+    { type: "info", text: "x" },
+    { type: "actions", actions: [act("a1", "Sì, prenota")] },
+    { type: "result_card", state: "available", title: "Campo 1", priceCents: 8000, actions: [act("a2", "No, continua")] },
+    { type: "rows", rows: [{ indicator: "01", title: "A" }] },
+    { type: "fields", items: [{ label: "Raggio", value: "10 km" }] },
+    { type: "transcript", label: "Trascrizione", text: "ciao", actions: [act("a3", "Usa questa richiesta")] },
+    {
+      type: "interval_picker",
+      title: "Intervallo occupato",
+      subtitle: "s",
+      checkId: "11111111-1111-4111-8111-111111111111",
+      from: "2037-06-01T18:00:00.000Z",
+      to: "2037-06-01T19:30:00.000Z",
+      reasons: [{ value: "external", label: "Prenotazione esterna", selected: true }],
+      actions: [act("a4", "Registra indisponibilità")],
+    },
+    { type: "timeline", items: [{ time: "15:00", title: "Disponibilità verificata" }] },
+    {
+      type: "recap",
+      title: "Prima di partire",
+      subtitle: "Venerdì",
+      recapId: "r",
+      mode: { question: "Come vuoi prenotare?", value: "manual", editable: true, options: [act("a5", "Automatica")], description: "d", scopeNote: "s" },
+      rows: [{ indicator: "01", title: "Sporting", subtitle: "Prima preferenza effettiva" }],
+      actions: [act("a6", "Autorizza e avvia la ricerca")],
+    },
+  ];
+
+  it("every widget type validates against the shared schema and unknown shapes do not", () => {
+    for (const w of widgets) expect(ChatWidgetSchema.safeParse(w).success, w.type).toBe(true);
+    expect(ChatWidgetSchema.safeParse({ type: "result_card", state: "nope", title: "x" }).success).toBe(false);
+    expect(ChatWidgetSchema.safeParse({ type: "mystery" }).success).toBe(false);
+  });
+
+  it("post body: text xor structured action, nothing else", () => {
+    expect(ChatPostBodySchema.safeParse({ text: "ciao" }).success).toBe(true);
+    expect(ChatPostBodySchema.safeParse({ type: "action", actionId: "abc" }).success).toBe(true);
+    expect(ChatPostBodySchema.safeParse({ type: "action", actionId: "abc", input: { reason: "closure" } }).success).toBe(true);
+    expect(ChatPostBodySchema.safeParse({ type: "action", actionId: "abc", input: { fieldId: "x" } }).success).toBe(false);
+    expect(ChatPostBodySchema.safeParse({ text: "" }).success).toBe(false);
+  });
+
+  it("text channels get numbered options and the yes/no markers survive", () => {
+    const pending: Record<string, PendingAction> = {
+      a1: { command: "option_accept", args: {}, createdAt: "", yes: true },
+      a2: { command: "option_decline", args: {}, createdAt: "", no: true },
+    };
+    const r = renderForText("Un’alternativa è libera", widgets.slice(0, 3), pending);
+    expect(r.text).toContain("1) Sì, prenota");
+    expect(r.text).toContain("2) No, continua");
+    expect(r.text).toContain("Rispondi con il numero");
+    expect(r.options.map((o) => [o.n, o.actionId, !!o.yes, !!o.no])).toEqual([
+      [1, "a1", true, false],
+      [2, "a2", false, true],
+    ]);
+  });
+
+  it("a message without actions has no numbered footer", () => {
+    expect(renderForText("ciao", [{ type: "info", text: "x" }], {}).text).not.toContain("Rispondi con il numero");
+  });
+});
+
+describe("explicit confirmation in chat", () => {
+  it("accepts short affirmatives and refuses corrections", () => {
+    for (const t of ["sì", "Si", "ok", "ok, autorizzo", "sì avvia pure", "va bene", "confermo"]) expect(isAffirmative(t), t).toBe(true);
+    for (const t of ["sì ma alle 22", "no", "non ancora", "cambia orario", "forse", "mi dici i campi?", "sì ".repeat(30)]) expect(isAffirmative(t), t).toBe(false);
+  });
+});
+
+describe("delegation spec builder", () => {
+  it("builds the three kinds and rejects incomplete input", () => {
+    const f = "11111111-1111-4111-8111-111111111111";
+    expect(buildDelegationSpec({ kind: "single", fieldId: f, date: "2037-06-02", time: "20:00" })).toMatchObject({ spec: { kind: "single" } });
+    expect(buildDelegationSpec({ kind: "multiple", fieldId: f, date: "2037-06-02", from_time: "14:00", to_time: "18:30" })).toMatchObject({ spec: { kind: "multiple" } });
+    expect(buildDelegationSpec({ kind: "recurring", fieldId: f, weekdays: [2, 4], from_time: "20:00", to_time: "21:30", period_from: "2037-06-01", period_to: "2037-07-01" })).toMatchObject({ spec: { kind: "recurring" } });
+    expect(buildDelegationSpec({ kind: "single", fieldId: f })).toHaveProperty("error");
+    expect(buildDelegationSpec({ kind: "recurring", fieldId: f, weekdays: [9], from_time: "20:00", to_time: "21:30", period_from: "a", period_to: "b" })).toHaveProperty("error");
+  });
+});

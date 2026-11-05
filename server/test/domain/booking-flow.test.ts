@@ -1,0 +1,586 @@
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  World,
+  answer,
+  auditOf,
+  bookingOfSearch,
+  bookingsOf,
+  checkFor,
+  checksFor,
+  closeDb,
+  db,
+  delegate,
+  gestoreActor,
+  hasDb,
+  migrateOnce,
+  optionState,
+  outbox,
+  plus,
+  resetConfig,
+  schema,
+  search,
+  slot,
+  stateOf,
+} from "./helpers";
+import {
+  acceptOption,
+  answerCheck,
+  cancelSearch,
+  createSearch,
+  declineOption,
+  recordExternalEvent,
+} from "../../src/domain";
+import { runInOperation, startOperation } from "../../src/metering";
+
+describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => {
+  const worlds: World[] = [];
+  const world = () => {
+    const w = new World();
+    worlds.push(w);
+    return w;
+  };
+
+  beforeAll(async () => {
+    await migrateOnce();
+  });
+  beforeEach(() => resetConfig());
+  afterAll(async () => {
+    for (const w of worlds) await w.cleanup();
+    await closeDb();
+  });
+
+  it("auto ON: the second preference answers first -> booked there; the first preference answering later makes no second booking", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const p = await w.player({ order: [f1.id, f2.id], auto: true });
+    const start = slot(0);
+    const sr = await search(p.id, start);
+    expect(sr.options.map((o) => o.state)).toEqual(["pending", "pending"]);
+
+    expect(await answer(s2, f2.id, start, "yes")).toMatchObject({ status: "applied" });
+    const b = await bookingOfSearch(sr.id);
+    expect(b?.fieldId).toBe(f2.id);
+    expect(b?.status).toBe("BOOKED");
+    expect((await stateOf(sr.id)).status).toBe("COMPLETED");
+
+    // the first preference now says yes: the check was dropped with the search, nothing happens
+    const late = await answer(s1, f1.id, start, "yes");
+    expect(late.status).toBe("stale");
+    expect(await bookingsOf(f1.id)).toHaveLength(0);
+    expect(await bookingOfSearch(sr.id)).toMatchObject({ id: b!.id });
+  });
+
+  it("auto OFF: a YES on the first field of the FILTERED list books automatically", async () => {
+    const w = world();
+    const s = await w.structure();
+    const far = await w.structure();
+    await db.update(schema.structures).set({ lat: w.lat + 2 }).where(eq(schema.structures.id, far.id)); // ~220 km away
+    const fa = await w.field(far.id, { name: `A-${w.tag}` });
+    const fb = await w.field(s.id, { name: `B-${w.tag}` });
+    const fc = await w.field(s.id, { name: `C-${w.tag}` });
+    const fd = await w.field(s.id, { name: `D-${w.tag}` });
+    // global A,B,C,D: A out of radius, B excluded -> C is the effective first choice (UC29 state 3)
+    const p = await w.player({ order: [fa.id, fb.id, fc.id, fd.id], excluded: [fb.id], auto: false });
+    const start = slot(1);
+    const sr = await search(p.id, start);
+    expect(sr.options.map((o) => o.fieldId)).toEqual([fc.id, fd.id]);
+    expect(sr.effectiveFirstChoiceFieldId).toBe(fc.id);
+
+    await answer(s, fc.id, start, "yes");
+    const b = await bookingOfSearch(sr.id);
+    expect(b?.fieldId).toBe(fc.id);
+    expect(p.id).toBe(b?.userId);
+  });
+
+  it("auto OFF: an alternative answers YES -> «Vuoi prenotare?»; NO occupies nothing and the slot stays open for others", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const p = await w.player({ order: [f1.id, f2.id], auto: false });
+    const start = slot(2);
+    const sr = await search(p.id, start);
+    await answer(s2, f2.id, start, "yes");
+
+    const opt = await optionState(sr.id, f2.id);
+    expect(opt?.state).toBe("available");
+    expect((await stateOf(sr.id)).status).toBe("OPTIONS_AVAILABLE");
+    const notes = await outbox({ kind: "player.option_available", userId: p.id });
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.payload).toMatchObject({ optionId: opt!.id, notReserved: true });
+    expect(await bookingsOf(f2.id)).toHaveLength(0);
+
+    expect(await declineOption(sr.id, opt!.id, { userId: p.id })).toEqual({ status: "declined" });
+    expect(await bookingsOf(f2.id)).toHaveLength(0);
+    const after = await stateOf(sr.id);
+    expect(after.status).toBe("SEARCHING"); // the search continues (f1 still pending)
+    expect(after.exhausted).toBe(false);
+
+    // someone else with f2 as first choice still gets it: VERIFIED_FREE was not consumed
+    const p2 = await w.player({ order: [f2.id], auto: false });
+    const sr2 = await search(p2.id, start);
+    expect((await bookingOfSearch(sr2.id))?.fieldId).toBe(f2.id);
+  });
+
+  it("two manual players click YES at the same time -> exactly one booking, the other gets not_available", async () => {
+    for (let round = 0; round < 3; round++) {
+      const w = world();
+      const s1 = await w.structure();
+      const s2 = await w.structure();
+      const first = await w.field(s1.id);
+      const shared = await w.field(s2.id);
+      const start = slot(3 + round);
+      await delegate(s2, shared.id, start); // free slot, bookable by arbitration
+      const pa = await w.player({ order: [first.id, shared.id] });
+      const pb = await w.player({ order: [first.id, shared.id] });
+      const sa = await search(pa.id, start);
+      const sb = await search(pb.id, start);
+      const oa = await optionState(sa.id, shared.id);
+      const ob = await optionState(sb.id, shared.id);
+      expect([oa?.state, ob?.state]).toEqual(["available", "available"]);
+
+      const [ra, rb] = await Promise.all([
+        acceptOption(sa.id, oa!.id, { userId: pa.id }),
+        acceptOption(sb.id, ob!.id, { userId: pb.id }),
+      ]);
+      const statuses = [ra.status, rb.status].sort();
+      expect(statuses).toEqual(["booked", "not_available"]);
+      expect(await bookingsOf(shared.id)).toHaveLength(1);
+      const loserSearch = ra.status === "booked" ? sb : sa;
+      expect((await optionState(loserSearch.id, shared.id))?.state).toBe("lost");
+      // the loser's search is still alive (its first choice is pending)
+      expect((await stateOf(loserSearch.id)).status).toBe("SEARCHING");
+    }
+  });
+
+  it("several first choices on the same slot -> FIFO among active, still eligible searches", async () => {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const start = slot(7);
+    const u1 = await w.player({ order: [f.id], auto: false });
+    const u2 = await w.player({ order: [f.id], auto: true });
+    const u3 = await w.player({ order: [f.id], auto: false });
+    const s1 = await search(u1.id, start);
+    const s2 = await search(u2.id, start);
+    const s3 = await search(u3.id, start);
+    await cancelSearch(u1.id, s1.id); // u1 is no longer eligible (UC11)
+
+    await answer(s, f.id, start, "yes");
+    expect(await bookingOfSearch(s1.id)).toBeUndefined();
+    expect((await bookingOfSearch(s2.id))?.userId).toBe(u2.id); // oldest eligible
+    expect(await bookingOfSearch(s3.id)).toBeUndefined();
+    expect((await optionState(s3.id, f.id))?.state).toBe("lost");
+    expect(await bookingsOf(f.id)).toHaveLength(1);
+  });
+
+  it("FIFO: with all eligible the oldest search wins even if a later one is auto ON", async () => {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const start = slot(8);
+    const u1 = await w.player({ order: [f.id], auto: false });
+    const u2 = await w.player({ order: [f.id], auto: true });
+    const s1 = await search(u1.id, start);
+    await search(u2.id, start);
+    await answer(s, f.id, start, "yes");
+    expect((await bookingOfSearch(s1.id))?.userId).toBe(u1.id);
+  });
+
+  it("a slot serving three active searches -> a single anonymous check; the answer reaches all of them", async () => {
+    const w = world();
+    const sx = await w.structure();
+    const sh = await w.structure();
+    const shared = await w.field(sh.id);
+    const own = await Promise.all([w.field(sx.id), w.field(sx.id), w.field(sx.id)]);
+    const players = await Promise.all(own.map((f) => w.player({ order: [f.id, shared.id], auto: false })));
+    const start = slot(9);
+
+    const results = await Promise.all(players.map((p) => createSearch(p.id, { startAt: start })));
+    expect(results.every((r) => r.ok)).toBe(true);
+    const checks = await checksFor(shared.id, start);
+    expect(checks).toHaveLength(1);
+    const requests = (await outbox({ kind: "check.request", structureId: sh.id })).filter(
+      (r) => (r.payload as { checkId?: string }).checkId === checks[0]!.id,
+    );
+    expect(requests).toHaveLength(1);
+    // anonymous: no player data in the request
+    const raw = JSON.stringify(requests[0]!.payload);
+    for (const p of players) {
+      expect(raw).not.toContain(p.name);
+      expect(raw).not.toContain(p.email);
+      expect(raw).not.toContain(p.phoneE164 ?? "?");
+    }
+    expect(requests[0]!.userId).toBeNull();
+
+    for (const r of results) {
+      if (!r.ok) continue;
+      const o = r.search.options.find((x) => x.fieldId === shared.id);
+      expect(o?.checkId).toBe(checks[0]!.id);
+    }
+
+    await answer(sh, shared.id, start, "yes");
+    for (const r of results) {
+      if (!r.ok) continue;
+      expect((await optionState(r.search.id, shared.id))?.state).toBe("available");
+    }
+    expect(await outbox({ kind: "player.option_available" }).then((l) => l.filter((n) => players.some((p) => p.id === n.userId)))).toHaveLength(3);
+    expect(await bookingsOf(shared.id)).toHaveLength(0);
+  });
+
+  it("external occupation reported after YES but BEFORE the commit -> the slot is no longer selectable", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const p = await w.player({ order: [f1.id, f2.id] });
+    const start = slot(10);
+    const sr = await search(p.id, start);
+    await answer(s2, f2.id, start, "yes");
+    const opt = await optionState(sr.id, f2.id);
+    expect(opt?.state).toBe("available");
+
+    const ev = await recordExternalEvent({
+      structureId: s2.id,
+      fieldId: f2.id,
+      from: plus(start, 30),
+      to: plus(start, 120),
+      actor: gestoreActor(s2.gestoreId),
+    });
+    expect(ev.status).toBe("applied");
+    expect((await optionState(sr.id, f2.id))?.state).toBe("external");
+    expect(await acceptOption(sr.id, opt!.id, { userId: p.id })).toMatchObject({ status: "not_available" });
+    expect(await bookingsOf(f2.id)).toHaveLength(0);
+    // the player had a live CTA: told it is gone
+    expect(await outbox({ kind: "player.option_lost", userId: p.id })).toHaveLength(1);
+  });
+
+  it("stale answer: a YES arriving after an external occupation never reopens the slot", async () => {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const p = await w.player({ order: [f.id], auto: true });
+    const start = slot(11);
+    const sr = await search(p.id, start);
+    const check = await checkFor(f.id, start);
+    await recordExternalEvent({
+      structureId: s.id,
+      fieldId: f.id,
+      from: start,
+      to: plus(start, 90),
+      actor: gestoreActor(s.gestoreId),
+    });
+    const res = await answerCheck({ checkId: check!.id, answer: "yes", actor: gestoreActor(s.gestoreId) });
+    expect(res.status).toBe("stale");
+    expect(await bookingsOf(f.id)).toHaveLength(0);
+    expect((await optionState(sr.id, f.id))?.state).toBe("external");
+  });
+
+  it("external occupation reported AFTER the commit -> conflict opened, player told, booking never silently cancelled", async () => {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const start = slot(12);
+    await delegate(s, f.id, start);
+    const p = await w.player({ order: [f.id], auto: true });
+    const sr = await search(p.id, start);
+    const b = await bookingOfSearch(sr.id);
+    expect(b?.status).toBe("BOOKED");
+
+    const ev = await recordExternalEvent({
+      structureId: s.id,
+      fieldId: f.id,
+      from: start,
+      to: plus(start, 90),
+      actor: gestoreActor(s.gestoreId),
+    });
+    expect(ev).toMatchObject({ status: "applied", conflictBookingIds: [b!.id] });
+    const [after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b!.id));
+    expect(after!.status).toBe("CONFLICT_REPORTED");
+    const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b!.id));
+    expect(cf?.status).toBe("open");
+    expect(await outbox({ kind: "player.conflict", userId: p.id })).toHaveLength(1);
+    expect((await auditOf(b!.id, "booking.conflict.reported")).length).toBe(1);
+    expect((await optionState(sr.id, f.id))?.state).toBe("conflict");
+
+    // incompatible assignments are blocked: another player cannot get the slot
+    const p2 = await w.player({ order: [f.id], auto: true });
+    const sr2 = await search(p2.id, start);
+    expect(await bookingOfSearch(sr2.id)).toBeUndefined();
+    expect((await optionState(sr2.id, f.id))?.state).toBe("unavailable");
+  });
+
+  it("late click after thirty minutes -> no choice timer: it books if the calendar still allows it", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const p = await w.player({ order: [f1.id, f2.id] });
+    const start = slot(13);
+    const sr = await search(p.id, start);
+    await answer(s2, f2.id, start, "yes");
+    const opt = await optionState(sr.id, f2.id);
+    const old = new Date(Date.now() - 31 * 60_000);
+    await db.update(schema.searchOptions).set({ updatedAt: old }).where(eq(schema.searchOptions.id, opt!.id));
+    await db
+      .update(schema.availabilityChecks)
+      .set({ answeredAt: old })
+      .where(eq(schema.availabilityChecks.fieldId, f2.id));
+    const r = await acceptOption(sr.id, opt!.id, { userId: p.id });
+    expect(r.status).toBe("booked");
+  });
+
+  it("delegated free slot -> booking without contacting the gestore; the notice is informational", async () => {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const start = slot(14);
+    await delegate(s, f.id, start);
+    const p = await w.player({ order: [f.id], auto: false });
+    const sr = await search(p.id, start);
+    const b = await bookingOfSearch(sr.id);
+    expect(b?.status).toBe("BOOKED");
+    expect(await checksFor(f.id, start)).toHaveLength(0);
+    expect(await outbox({ kind: "check.request", structureId: s.id })).toHaveLength(0);
+    const notice = await outbox({ kind: "booking.notice", bookingId: b!.id });
+    expect(notice).toHaveLength(1);
+    expect(notice[0]!.structureId).toBe(s.id);
+    expect(notice[0]!.payload).toMatchObject({ informational: true, code: b!.code });
+  });
+
+  it("gestore notice: only the winning structure, only after the commit, personal data minimal, no cascade", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const p = await w.player({ order: [f1.id, f2.id], auto: true });
+    const start = slot(15);
+    await search(p.id, start);
+    // before any YES: no notice at all
+    expect(await outbox({ kind: "booking.notice", structureId: s1.id })).toHaveLength(0);
+    expect(await outbox({ kind: "booking.notice", structureId: s2.id })).toHaveLength(0);
+    await answer(s2, f2.id, start, "yes");
+    expect(await outbox({ kind: "booking.notice", structureId: s1.id })).toHaveLength(0);
+    const n = await outbox({ kind: "booking.notice", structureId: s2.id });
+    expect(n).toHaveLength(1);
+    expect(n[0]!.channel).toBeNull(); // preferred channel is resolved by the dispatcher
+    expect(Object.keys(n[0]!.payload as object)).not.toContain("email");
+    expect(n[0]!.payload).toMatchObject({ player: { name: p.name, phoneE164: p.phoneE164 } });
+    // silence from the gestore changes nothing: no reminder, no phone call, one booking
+    expect(await outbox({ kind: "check.fallback_call", structureId: s2.id })).toHaveLength(0);
+    expect((await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.bookingId, n[0]!.bookingId!))).filter((r) => r.channel === "phone")).toHaveLength(0);
+  });
+
+  it("overlapping intervals: 21:30-23:00 is unavailable on a field assigned 21:00-22:30 (UC23)", async () => {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const t2100 = slot(16, 21, 0);
+    const t2130 = slot(16, 21, 30);
+    await delegate(s, f.id, t2100);
+    const p1 = await w.player({ order: [f.id], auto: true });
+    const sr1 = await search(p1.id, t2100);
+    expect(await bookingOfSearch(sr1.id)).toBeDefined();
+
+    const p2 = await w.player({ order: [f.id], auto: true });
+    const sr2 = await search(p2.id, t2130);
+    expect((await optionState(sr2.id, f.id))?.state).toBe("unavailable");
+    expect(await bookingOfSearch(sr2.id)).toBeUndefined();
+    expect(sr2.exhausted).toBe(true);
+    expect(await checksFor(f.id, t2130)).toHaveLength(0);
+  });
+
+  it("overlapping slots clicked concurrently -> the field lock + EXCLUDE allow one booking", async () => {
+    const w = world();
+    const s = await w.structure();
+    const sx = await w.structure();
+    const fx = await w.field(sx.id);
+    const f = await w.field(s.id);
+    const a = slot(17, 21, 0);
+    const b = slot(17, 21, 30);
+    await delegate(s, f.id, a);
+    await delegate(s, f.id, b);
+    const pa = await w.player({ order: [fx.id, f.id] });
+    const pb = await w.player({ order: [fx.id, f.id] });
+    const sa = await search(pa.id, a);
+    const sb = await search(pb.id, b);
+    const oa = await optionState(sa.id, f.id);
+    const ob = await optionState(sb.id, f.id);
+    expect([oa?.state, ob?.state]).toEqual(["available", "available"]);
+    const res = await Promise.all([
+      acceptOption(sa.id, oa!.id, { userId: pa.id }),
+      acceptOption(sb.id, ob!.id, { userId: pb.id }),
+    ]);
+    expect(res.map((r) => r.status).sort()).toEqual(["booked", "not_available"]);
+    expect(await bookingsOf(f.id)).toHaveLength(1);
+  });
+
+  it("duplicate callbacks and late answers -> one booking, coherent states", async () => {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const p = await w.player({ order: [f.id], auto: true });
+    const start = slot(18);
+    const sr = await search(p.id, start);
+    const check = await checkFor(f.id, start);
+    const actor = gestoreActor(s.gestoreId);
+    const k1 = `k-${randomUUID()}`;
+
+    expect(await answerCheck({ checkId: check!.id, answer: "yes", actor, idempotencyKey: k1 })).toMatchObject({ status: "applied" });
+    expect(await answerCheck({ checkId: check!.id, answer: "yes", actor, idempotencyKey: k1 })).toMatchObject({ status: "duplicate" });
+    expect(await answerCheck({ checkId: check!.id, answer: "yes", actor, idempotencyKey: `${k1}-b` })).toMatchObject({ status: "duplicate" });
+    expect(await answerCheck({ checkId: check!.id, answer: "no", actor, idempotencyKey: `${k1}-c` })).toMatchObject({ status: "stale" });
+    expect(await bookingsOf(f.id)).toHaveLength(1);
+    expect((await bookingOfSearch(sr.id))?.status).toBe("BOOKED");
+
+    // a double click on the same option is idempotent, not a second booking
+    const w2 = world();
+    const s2 = await w2.structure();
+    const sh = await w2.structure();
+    const first = await w2.field(s2.id);
+    const shared = await w2.field(sh.id);
+    const start2 = slot(19);
+    await delegate(sh, shared.id, start2);
+    const p2 = await w2.player({ order: [first.id, shared.id] });
+    const sr2 = await search(p2.id, start2);
+    const opt = await optionState(sr2.id, shared.id);
+    const click = `click-${randomUUID()}`;
+    const r1 = await acceptOption(sr2.id, opt!.id, { userId: p2.id, idempotencyKey: click });
+    const r2 = await acceptOption(sr2.id, opt!.id, { userId: p2.id, idempotencyKey: click });
+    const r3 = await acceptOption(sr2.id, opt!.id, { userId: p2.id });
+    expect(r1.status).toBe("booked");
+    expect(r2.status).toBe("duplicate");
+    expect(r3).toMatchObject({ status: "booked", duplicate: true });
+    expect(await bookingsOf(shared.id)).toHaveLength(1);
+  });
+
+  it("all options answered NO -> exhausted flag + «nessuna disponibilità» notice; the search stays SEARCHING", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const p = await w.player({ order: [f1.id, f2.id] });
+    const start = slot(20);
+    const sr = await search(p.id, start);
+    await answer(s1, f1.id, start, "no");
+    expect((await stateOf(sr.id)).exhausted).toBe(false);
+    await answer(s2, f2.id, start, "no");
+    const view = await stateOf(sr.id);
+    expect(view.exhausted).toBe(true);
+    expect(view.status).toBe("SEARCHING");
+    expect(await outbox({ kind: "player.search_exhausted", userId: p.id })).toHaveLength(1);
+    // a NO registered an external occupation the gestore can later release
+    const evs = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f1.id));
+    expect(evs).toHaveLength(1);
+    expect(evs[0]!.source).toBe("check_no");
+  });
+
+  it("cancelled search (UC11) can no longer produce a booking", async () => {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const p = await w.player({ order: [f.id], auto: true });
+    const start = slot(21);
+    const sr = await search(p.id, start);
+    expect(await cancelSearch(p.id, sr.id)).toEqual({ status: "cancelled" });
+    expect((await answer(s, f.id, start, "yes")).status).toBe("stale");
+    expect(await bookingsOf(f.id)).toHaveLength(0);
+    expect((await stateOf(sr.id)).status).toBe("CANCELLED");
+    // a new search is allowed straight away
+    const again = await createSearch(p.id, { startAt: slot(22) });
+    expect(again.ok).toBe(true);
+  });
+
+  it("metering: check attributed to the verified structure; the winning search is linked to the structure and completed", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const p = await w.player({ order: [f1.id, f2.id], auto: true });
+    const start = slot(23);
+    const sr = await search(p.id, start);
+    const ops0 = await db.select().from(schema.operations).where(eq(schema.operations.searchId, sr.id));
+    const searchOp = ops0.find((o) => o.type === "search");
+    expect(searchOp?.structureId).toBeNull();
+    expect(searchOp?.outcome).toBe("open");
+
+    const check2 = await checkFor(f2.id, start);
+    await answer(s2, f2.id, start, "yes");
+    const [op2] = await db
+      .select()
+      .from(schema.operations)
+      .where(and(eq(schema.operations.type, "availability_check"), eq(schema.operations.checkId, check2!.id)));
+    expect(op2?.structureId).toBe(s2.id);
+    expect(op2?.outcome).toBe("completed");
+
+    const b = await bookingOfSearch(sr.id);
+    const [sop] = await db.select().from(schema.operations).where(eq(schema.operations.id, searchOp!.id));
+    expect(sop).toMatchObject({ structureId: s2.id, bookingId: b!.id, outcome: "completed" });
+    const commitOps = await db.select().from(schema.operations).where(and(eq(schema.operations.type, "booking_commit"), eq(schema.operations.bookingId, b!.id)));
+    expect(commitOps).toHaveLength(1);
+    expect(commitOps[0]!.outcome).toBe("completed");
+    const noticeOps = await db.select().from(schema.operations).where(and(eq(schema.operations.type, "booking_notice"), eq(schema.operations.bookingId, b!.id)));
+    expect(noticeOps).toHaveLength(1);
+    expect(noticeOps[0]!.parentOperationId).toBe(commitOps[0]!.id);
+    // the dropped check of the other structure is closed as not completed
+    const check1 = await checkFor(f1.id, start);
+    const [op1] = await db
+      .select()
+      .from(schema.operations)
+      .where(and(eq(schema.operations.type, "availability_check"), eq(schema.operations.checkId, check1!.id)));
+    expect(op1?.outcome).toBe("not_completed");
+  });
+
+  it("metering: player notifications are billed to their search / booking commit, not to the caller's ambient operation", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const p = await w.player({ order: [f1.id, f2.id], auto: false });
+    const start = slot(9);
+    const sr = await search(p.id, start);
+    // e.g. the gestore answering from a chat turn: the answer runs inside the gestore's own operation
+    const ambient = await startOperation({ type: "conversation_free", userId: s2.gestoreId, actorRole: "gestore", channel: "pwa" });
+    const opOf = async (type: "search" | "booking_commit", col: "searchId" | "bookingId", id: string) =>
+      (await db.select().from(schema.operations).where(and(eq(schema.operations.type, type), eq(schema.operations[col], id))))[0]?.id;
+
+    await runInOperation(ambient, () => answer(s2, f2.id, start, "yes"));
+    const [avail] = await outbox({ kind: "player.option_available", userId: p.id });
+    expect((avail!.payload as { operationId?: string }).operationId).toBe(await opOf("search", "searchId", sr.id));
+
+    await runInOperation(ambient, () => answer(s1, f1.id, start, "yes"));
+    const b = await bookingOfSearch(sr.id);
+    const [booked] = await outbox({ kind: "player.booked", userId: p.id });
+    expect((booked!.payload as { operationId?: string }).operationId).toBe(await opOf("booking_commit", "bookingId", b!.id));
+    expect([avail, booked].map((n) => (n!.payload as { operationId?: string }).operationId)).not.toContain(ambient.operationId);
+  });
+
+  it("metering: «ricerca esaurita» after a NO from a gestore chat turn is billed to the search, not to the gestore", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const p = await w.player({ order: [f1.id], auto: false });
+    const start = slot(10);
+    const sr = await search(p.id, start);
+    const ambient = await startOperation({ type: "gestore_command", userId: s1.gestoreId, structureId: s1.id, actorRole: "gestore", channel: "pwa" });
+    await runInOperation(ambient, () => answer(s1, f1.id, start, "no"));
+    const [exhausted] = await outbox({ kind: "player.search_exhausted", userId: p.id });
+    const [searchOp] = await db
+      .select()
+      .from(schema.operations)
+      .where(and(eq(schema.operations.type, "search"), eq(schema.operations.searchId, sr.id)));
+    expect((exhausted!.payload as { operationId?: string }).operationId).toBe(searchOp!.id);
+  });
+});

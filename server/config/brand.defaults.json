@@ -1,0 +1,8 @@
+{
+  "_comment": "Valori di brand usati solo se le variabili d'ambiente mancano (docs/00 D9). Modificare qui o, meglio, in server/.env.",
+  "AGENT_NAME": "Orietta",
+  "BRAND_SERVICE_NAME": "C'è Campo",
+  "BRAND_COMPANY_NAME": "C'è Campo",
+  "BRAND_TAGLINE": "Trova e prenota il tuo campo",
+  "BRAND_POWERED_BY": ""
+}

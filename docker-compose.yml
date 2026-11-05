@@ -1,52 +1,173 @@
+# Interpolazione ${VAR}: compose legge la shell e un eventuale .env alla radice del repo.
+# Per riusare i valori di server/.env: docker compose --env-file server/.env ...
+# (le variabili del container vengono comunque da env_file: ./server/.env).
 services:
-  backend:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: cecampo
+      # Il default vale solo in dev: in staging e produzione imposta POSTGRES_PASSWORD.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cecampo}
+      POSTGRES_DB: cecampo
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cecampo -d cecampo"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - campi-network
+    restart: unless-stopped
+
+  api:
     build:
-      context: ./server
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: server/Dockerfile
     env_file:
       - ./server/.env
+    environment:
+      PORT: ${PORT:-3000}
+      DATABASE_URL: postgres://cecampo:${POSTGRES_PASSWORD:-cecampo}@postgres:5432/cecampo
     ports:
-      - "3000:3000"
+      - "${PORT:-3000}:${PORT:-3000}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:$${PORT:-3000}/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks:
+      campi-network:
+        # spid-express-app chiama l'host "backend" (spid-adapter/src/example.ts).
+        aliases:
+          - backend
+    restart: unless-stopped
+
+  # Opzionale: PWA e API sulla stessa origine (un solo hostname, cookie first-party).
+  # Non e' il percorso di staging/produzione, dove il FE sta su Cloudflare Pages (docs/04-architettura-ambienti.md).
+  web:
+    profiles: ["web"]
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      - api
     networks:
       - campi-network
     restart: unless-stopped
 
   spid-express-app:
+    profiles: ["spid"]
     build:
       context: ./spid-adapter
       dockerfile: Dockerfile
+    # Le variabili SPID (SPID_INTERNAL_SECRET, PUBLIC_BASE_URL, SPID_BACKEND_URL, SPID_COMPLETE_URL) arrivano da
+    # server/.env, senza interpolazione di compose: nessun default silenzioso. entrypoint.sh si ferma se mancano
+    # SPID_INTERNAL_SECRET o PUBLIC_BASE_URL e ne ricava ORG_URL (<PUBLIC_BASE_URL>/spid).
     env_file:
       - ./server/.env
     environment:
       NODE_ENV: dev
       REDIS_URL: redis://redis
+      REDIS_HOST: redis
       NODE_TLS_REJECT_UNAUTHORIZED: "0"
-      ORG_URL: https://campi.brugno.it/spid
       SPID_ATTRIBUTES: name,familyName,fiscalNumber
+    # Il certificato dell'SP si genera una volta sola (entrypoint.sh) e resta nel volume.
+    volumes:
+      - spid-certs:/usr/src/app/certs
     networks:
       - campi-network
     depends_on:
       - redis
       - spid-testenv2
+    restart: unless-stopped
 
+  # L'IdP di test e' raggiunto dal browser: in staging va esposto dal tunnel come
+  # https://spid-test.<dominio> (staging: spid-test.brugno.it; ingresso del tunnel: https://spid-testenv2:8088, "No TLS Verify").
+  # config.yaml e' un modello: all'avvio base_url e hostname si sostituiscono con
+  # SPID_TESTENV_BASE_URL e SPID_TESTENV_HOSTNAME (vuoti = valori del file, cioe' dev).
+  # Il metadata dell'SP si legge dentro Docker (http://spid-express-app:3000/metadata).
   spid-testenv2:
-    image: italia/spid-testenv2:1.1.0
+    profiles: ["spid"]
+    # L'immagine pubblicata italia/spid-testenv2:1.1.0 esiste solo per amd64 e il NAS di staging e' arm64:
+    # si costruisce dal tag 1.1.0. Il Dockerfile originale (python:3.7-slim + libffi6) non compila piu' su bookworm,
+    # quindi si usa bullseye con libffi7.
+    image: cecampo/spid-testenv2:1.1.0
+    build:
+      context: https://github.com/italia/spid-testenv2.git#1.1.0
+      dockerfile_inline: |
+        FROM python:3.7-slim-bullseye
+        # bullseye e' fuori LTS (08/2026): il repository di sicurezza non esiste piu'. Va bene per un IdP di test;
+        # serve bullseye (OpenSSL 1.1) perche' cryptography==2.3.1 non compila con OpenSSL 3.
+        RUN sed -i '/bullseye-security/d' /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null; \
+            apt-get update && apt-get install -y --no-install-recommends ca-certificates xmlsec1 libffi7 build-essential libpq-dev libffi-dev libssl-dev libxml2-dev libxslt1-dev zlib1g-dev \
+         && apt-get clean && rm -rf /var/lib/apt/lists/*
+        COPY ./requirements.txt /app/requirements.txt
+        WORKDIR /app
+        RUN pip install --no-cache-dir -r requirements.txt
+        COPY conf/*.example /usr/local/share/spid-testenv2/
+        COPY . /app
+        EXPOSE 8088
+        VOLUME /app/conf
+        ENTRYPOINT ["/app/entrypoint.sh"]
+        CMD ["python", "spid-testenv.py"]
     ports:
       - "8088:8088"
+    environment:
+      SPID_TESTENV_BASE_URL: ${SPID_TESTENV_BASE_URL:-}
+      SPID_TESTENV_HOSTNAME: ${SPID_TESTENV_HOSTNAME:-}
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cp /app/conf-template/config.yaml /app/conf/config.yaml
+        [ -z "$$SPID_TESTENV_BASE_URL" ] || sed -i "s|^base_url:.*|base_url: \"$$SPID_TESTENV_BASE_URL\"|" /app/conf/config.yaml
+        [ -z "$$SPID_TESTENV_HOSTNAME" ] || sed -i "s|^hostname:.*|hostname: \"$$SPID_TESTENV_HOSTNAME\"|" /app/conf/config.yaml
+        exec /app/entrypoint.sh "$$@"
+      - sh
+    command: ["python", "spid-testenv.py"]
     volumes:
-      - "./spid-adapter/spid-testenv/config.yaml:/app/conf/config.yaml"
+      - "./spid-adapter/spid-testenv/config.yaml:/app/conf-template/config.yaml:ro"
       - "./spid-adapter/spid-testenv/users.json:/app/conf/users.json"
+      # Chiave e certificato dell'IdP (idp.key/idp.crt) si generano al primo avvio e restano qui: il cert non cambia
+      # tra down/up. config.yaml viene riscritto dal modello a ogni avvio (entrypoint sopra).
+      - spid-idp-conf:/app/conf
     networks:
       - campi-network
+    restart: unless-stopped
 
   redis:
-    image: wodby/redis:3.2-2.1.5
-    environment:
-      REDIS_TIMEOUT: 300
-      REDIS_TCP_KEEPALIVE: 60
-      REDIS_MAXMEMORY: 182m
+    profiles: ["spid"]
+    # redis ufficiale (multi-arch: il NAS di staging e' arm64); stessi parametri del vecchio wodby/redis.
+    image: redis:7-alpine
+    command: ["redis-server", "--timeout", "300", "--tcp-keepalive", "60", "--maxmemory", "182mb", "--save", ""]
     networks:
       - campi-network
+    restart: unless-stopped
+
+  cloudflared:
+    profiles: ["tunnel"]
+    image: cloudflare/cloudflared:2026.10.7
+    # Gli hostname pubblici si configurano nella dashboard Cloudflare (Zero Trust > Tunnels):
+    #   api.<dominio>        -> http://api:3000   (staging: api.brugno.it)
+    #   spid-test.<dominio>  -> https://spid-testenv2:8088   (No TLS Verify; solo con il profilo spid; staging: spid-test.brugno.it)
+    # CLOUDFLARE_TUNNEL_TOKEN: compose valuta `:?` anche per i profili inattivi, quindi qui resta `:-`;
+    # con il token vuoto cloudflared esce subito con errore.
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    networks:
+      - campi-network
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  spid-certs:
+  spid-idp-conf:
 
 networks:
   campi-network:

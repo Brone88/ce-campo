@@ -1,0 +1,7 @@
+.state {
+  min-height: 100dvh;
+  padding: var(--space-6);
+  text-align: center;
+  color: var(--color-muted);
+  font-size: var(--font-size-md);
+}

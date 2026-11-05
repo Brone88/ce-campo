@@ -1,0 +1,38 @@
+.title {
+  font-size: var(--font-size-title);
+  font-weight: 400;
+  letter-spacing: var(--letter-title);
+  line-height: 1.1;
+}
+
+.lede {
+  margin-top: var(--space-2);
+  color: var(--color-muted);
+  font-size: var(--font-size-md);
+}
+
+.group > * + * {
+  margin-top: var(--space-2);
+}
+
+.section {
+  margin-top: var(--space-6);
+}
+
+.heading {
+  margin-bottom: var(--space-3);
+  color: var(--color-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+}
+
+.stack > * + * {
+  margin-top: var(--space-3);
+}
+
+.pending {
+  color: var(--color-muted);
+  font-size: var(--font-size-xs);
+}

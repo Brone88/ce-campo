@@ -1,0 +1,36 @@
+/* Altezza fissa sul contenitore; la zona sicura sotto è padding, quindi si somma. */
+.nav {
+  display: flex;
+  height: calc(var(--height-nav) + env(safe-area-inset-bottom));
+  padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--color-rule);
+  background: var(--color-surface);
+}
+
+/* Ogni voce riempie l'altezza; lo stato attivo è un riempimento sul contenitore della voce. */
+.item {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  align-self: stretch;
+  border-radius: var(--radius-md);
+  color: var(--color-muted);
+  font-size: var(--font-size-xs);
+}
+
+.item:hover {
+  background: var(--color-bg);
+}
+
+.active {
+  background: var(--color-section);
+  color: var(--color-primary);
+  font-weight: 700;
+}
+
+.icon {
+  width: 22px;
+}

@@ -1,0 +1,22 @@
+# Sviluppo: docker compose -f docker-compose.yml -f docker-compose.dev.yml up postgres api
+services:
+  postgres:
+    ports:
+      - "5432:5432"
+
+  api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      target: build
+    working_dir: /app/server
+    command: ["node_modules/.bin/tsx", "watch", "--clear-screen=false", "src/index.ts"]
+    environment:
+      APP_MODE: dev
+      CHOKIDAR_USEPOLLING: "true"
+    ports:
+      - "${PORT:-3000}:${PORT:-3000}"
+    volumes:
+      - ./server/src:/app/server/src
+      - ./server/config:/app/server/config
+      - ./packages/shared/src:/app/packages/shared/src

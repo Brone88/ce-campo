@@ -1,0 +1,121 @@
+/**
+ * Time helpers. All instants are UTC `Date`s; user-facing wall-clock times are interpreted in
+ * Europe/Rome (or the structure's timezone). No dependency: Intl only, DST-correct.
+ */
+import { domainConfig } from "./config";
+
+const fmtCache = new Map<string, Intl.DateTimeFormat>();
+function fmt(tz: string): Intl.DateTimeFormat {
+  let f = fmtCache.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    fmtCache.set(tz, f);
+  }
+  return f;
+}
+
+export interface LocalParts {
+  year: number;
+  month: number; // 1-12
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+/** Wall-clock parts of an instant in `tz`. */
+export function utcToLocal(d: Date, tz: string = domainConfig.timezone): LocalParts {
+  const out: Record<string, number> = {};
+  for (const p of fmt(tz).formatToParts(d)) if (p.type !== "literal") out[p.type] = Number(p.value);
+  return {
+    year: out.year!,
+    month: out.month!,
+    day: out.day!,
+    hour: out.hour!,
+    minute: out.minute!,
+    second: out.second!,
+  };
+}
+
+/** Offset (ms) of `tz` from UTC at the instant `d`. */
+function offsetAt(d: Date, tz: string): number {
+  const p = utcToLocal(d, tz);
+  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return asUtc - Math.floor(d.getTime() / 1000) * 1000;
+}
+
+/** Wall-clock time in `tz` -> UTC instant. Gap times move forward, ambiguous times pick the earlier instant. */
+export function localToUtc(
+  year: number,
+  month: number,
+  day: number,
+  hour = 0,
+  minute = 0,
+  tz: string = domainConfig.timezone,
+): Date {
+  const guess = Date.UTC(year, month - 1, day, hour, minute);
+  const want = new Date(guess); // normalises overflowing days/hours (e.g. day 32)
+  // offsets on both sides of any transition within a day of the wall-clock time
+  const before = offsetAt(new Date(guess - 86_400_000), tz);
+  const after = offsetAt(new Date(guess + 86_400_000), tz);
+  const matches = [...new Set([guess - before, guess - after])]
+    .filter((utc) => {
+      const p = utcToLocal(new Date(utc), tz);
+      return (
+        p.year === want.getUTCFullYear() &&
+        p.month === want.getUTCMonth() + 1 &&
+        p.day === want.getUTCDate() &&
+        p.hour === want.getUTCHours() &&
+        p.minute === want.getUTCMinutes()
+      );
+    })
+    .sort((a, b) => a - b);
+  // ambiguous (autumn) -> earlier instant; non-existent (spring gap) -> shifted forward using the old offset
+  return new Date(matches[0] ?? guess - before);
+}
+
+export function parseHHMM(s: string): { hour: number; minute: number } {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(s);
+  if (!m) throw new Error(`invalid HH:MM "${s}"`);
+  return { hour: Number(m[1]), minute: Number(m[2]) };
+}
+
+export function parseYMD(s: string): { year: number; month: number; day: number } {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) throw new Error(`invalid YYYY-MM-DD "${s}"`);
+  return { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
+}
+
+export function ymd(p: { year: number; month: number; day: number }): string {
+  return `${String(p.year).padStart(4, "0")}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+}
+
+/** ISO weekday 1 (Mon) .. 7 (Sun) of a calendar date. */
+export function isoWeekday(p: { year: number; month: number; day: number }): number {
+  const wd = new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay();
+  return wd === 0 ? 7 : wd;
+}
+
+/** Calendar date + n days (pure date arithmetic, no tz). */
+export function addDays(p: { year: number; month: number; day: number }, n: number) {
+  const d = new Date(Date.UTC(p.year, p.month - 1, p.day + n));
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+}
+
+export function addMinutes(d: Date, minutes: number): Date {
+  return new Date(d.getTime() + minutes * 60_000);
+}
+
+/** Half-open interval overlap. */
+export function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date): boolean {
+  return aStart < bEnd && bStart < aEnd;
+}

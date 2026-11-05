@@ -1,0 +1,74 @@
+/* Il contenitore porta l'unica altezza; il testo si centra con lo strut. */
+.action {
+  display: inline-block;
+  width: 100%;
+  height: var(--height-action);
+  border: 1px solid transparent;
+  border-radius: calc(var(--height-action) / 2);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  vertical-align: middle;
+  cursor: pointer;
+  transition: background-color var(--motion-fast);
+}
+
+.action::after {
+  display: inline-block;
+  height: 100%;
+  content: "";
+  vertical-align: middle;
+}
+
+.primary {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.primary:hover:not(:disabled) {
+  background: #0c2e23;
+}
+
+.secondary,
+.radio {
+  border-color: var(--color-rule);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.secondary:hover:not(:disabled),
+.radio:hover:not(:disabled) {
+  background: var(--color-section);
+}
+
+/* radio-like: «○ Automatica / ● Scelta manuale». Il glifo è decorazione, non testo. */
+.radio {
+  font-weight: 400;
+}
+
+.radio::before {
+  display: inline-block;
+  margin-right: var(--space-2);
+  content: "\25CB";
+  font-size: 15px;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.selected {
+  border-color: var(--color-primary);
+  background: var(--color-section);
+  font-weight: 700;
+}
+
+.selected::before {
+  content: "\25CF";
+}
+
+/* Stato disabilitato: riempimento una sola volta, sul contenitore. */
+.action:disabled {
+  border-color: transparent;
+  background: var(--color-disabled-bg);
+  color: var(--color-disabled-text);
+  cursor: not-allowed;
+}

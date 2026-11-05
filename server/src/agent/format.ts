@@ -1,0 +1,68 @@
+/** Formattazione italiana di date e orari (Europe/Rome), senza dipendenze. */
+import { domainConfig } from "../domain/config";
+import { addDays, localToUtc, utcToLocal, ymd } from "../domain/time";
+
+const tz = () => domainConfig.timezone;
+
+const cap = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
+
+export function hhmm(d: Date): string {
+  return new Intl.DateTimeFormat("it-IT", { timeZone: tz(), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+}
+
+/** «Venerdì 30 ottobre» */
+export function dayLabel(d: Date): string {
+  return cap(new Intl.DateTimeFormat("it-IT", { timeZone: tz(), weekday: "long", day: "numeric", month: "long" }).format(d));
+}
+
+/** «Venerdì 30 ottobre · 21:00–22:30» */
+export function slotLabel(start: Date, end: Date): string {
+  return `${dayLabel(start)} · ${hhmm(start)}–${hhmm(end)}`;
+}
+
+export function euro(cents: number): string {
+  const v = cents / 100;
+  return `€ ${Number.isInteger(v) ? v : v.toFixed(2).replace(".", ",")}`;
+}
+
+/** Data/ora locale per il prompt: «domenica 1 novembre 2026, 18:42». */
+export function nowLabel(now: Date): string {
+  return new Intl.DateTimeFormat("it-IT", {
+    timeZone: tz(),
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(now);
+}
+
+/** Prossimi 14 giorni con data ISO: aiuta il modello a risolvere «venerdì», «domani», «sabato». */
+export function calendarHint(now: Date): string {
+  const today = utcToLocal(now, tz());
+  const lines: string[] = [];
+  for (let i = 0; i < 14; i++) {
+    const p = addDays(today, i);
+    const d = localToUtc(p.year, p.month, p.day, 12, 0, tz());
+    const w = new Intl.DateTimeFormat("it-IT", { timeZone: tz(), weekday: "long" }).format(d);
+    const tag = i === 0 ? "oggi" : i === 1 ? "domani" : i === 2 ? "dopodomani" : "";
+    lines.push(`${w} ${ymd(p)}${tag ? ` (${tag})` : ""}`);
+  }
+  return `Date dei prossimi giorni: ${lines.join("; ")}.`;
+}
+
+/** Istante UTC da data locale `YYYY-MM-DD` e `HH:MM` (Europe/Rome). */
+export function localInstant(date: string, time: string): Date | null {
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  const t = /^(\d{1,2}):(\d{2})$/.exec(time);
+  if (!d || !t) return null;
+  const hour = Number(t[1]);
+  const minute = Number(t[2]);
+  if (hour > 23 || minute > 59) return null;
+  const month = Number(d[2]);
+  const day = Number(d[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return localToUtc(Number(d[1]), month, day, hour, minute, tz());
+}

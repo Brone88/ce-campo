@@ -1,0 +1,88 @@
+import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { FieldBox, FieldSelect } from "../../components/FieldBox/FieldBox";
+import { Row } from "../../components/Row/Row";
+import { api } from "../../core/api";
+import { useLogout, useMe } from "../../core/session";
+import type { CopyKey } from "../../copy/it";
+import { useCopy } from "../../lib/useCopy";
+import { GestoreFrame } from "../frames";
+import page from "../Page.module.css";
+import g from "./Gestore.module.css";
+import { useActiveStructure } from "./hooks";
+
+/** Selezione della struttura quando il gestore ne gestisce più d'una (le schermate dell'account lavorano su quella scelta). */
+export function StructurePicker() {
+  const t = useCopy();
+  const { structures, active, select } = useActiveStructure();
+  if (structures.length < 2) return null;
+  return (
+    <FieldBox label={t("gestore.home.struttura")}>
+      {(id) => (
+        <FieldSelect id={id} value={active?.id ?? ""} onChange={(e) => select(e.target.value)}>
+          {structures.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </FieldSelect>
+      )}
+    </FieldBox>
+  );
+}
+
+const CHANNEL_LABEL: Record<string, CopyKey> = {
+  whatsapp: "account.whatsapp",
+  telegram: "account.telegram",
+  email: "account.email",
+  phone: "account.phone",
+  pwa: "app.title",
+};
+
+/** UC18 «Account gestore»: scorciatoie, «Verifica e canali» e, con gli strumenti demo, il cambio di ruolo. */
+export function GestoreAccount() {
+  const t = useCopy();
+  const me = useMe().data;
+  const logout = useLogout();
+
+  if (!me) return null;
+  const arrow = t("gestore.home.x-3");
+  const primary = t("account.primaryLine", { channel: t(CHANNEL_LABEL[me.primaryChannel] ?? "account.email") });
+
+  return (
+    <GestoreFrame>
+      <section>
+        <h1 className={page.title}>{t("gestore.home.account-gestore-2")}</h1>
+        <p className={page.lede}>{t("gestore.home.impostazioni-di-agentname")}</p>
+        <ActionButton variant="secondary" to="/gestore">
+          {t("gestore.home.torna-a-agentname")}
+        </ActionButton>
+      </section>
+
+      <div className={g.stack}>
+        <StructurePicker />
+        <Row indicator={arrow} title={t("gestore.home.dati-struttura")} subtitle={t("gestore.home.nome-indirizzo-e-indicazioni-per-rag")} to="/gestore/account/struttura" />
+        <Row indicator={arrow} title={t("gestore.home.campi")} subtitle={t("gestore.home.aggiungi-e-modifica-i-campi-della-st")} to="/gestore/account/campi" />
+        <Row indicator={arrow} title={t("gestore.home.abbonamento")} subtitle={t("gestore.home.prova-piano-e-rinnovo")} to="/gestore/account/abbonamento" />
+        <Row indicator={arrow} title={t("gestore.home.notifiche")} subtitle={t("gestore.home.canale-preferito-e-orari")} to="/gestore/account/canali" />
+      </div>
+
+      <section className={`${g.card} ${g.section}`}>
+        <h2 className={g.cardTitle}>{t("gestore.home.verifica-e-canali")}</h2>
+        <p className={g.muted}>{t("gestore.home.telefono-verificato-in-registrazione")}</p>
+        {me.verification.phone && <p className={g.muted}>{`✓ ${t("verify.phoneVerified")}`}</p>}
+        <div className={g.badges}>
+          <span className={`${g.badge} ${g.primary}`}>{primary}</span>
+        </div>
+        <ActionButton variant="secondary" to="/gestore/account/canali">
+          {t("gestore.home.gestisci-canali")}
+        </ActionButton>
+      </section>
+
+      <section className={g.section}>
+        <ActionButton variant="secondary" onClick={() => void logout()}>
+          {t("account.logout")}
+        </ActionButton>
+      </section>
+    </GestoreFrame>
+  );
+}

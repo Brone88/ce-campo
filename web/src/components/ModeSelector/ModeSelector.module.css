@@ -1,0 +1,25 @@
+.block {
+  padding: var(--space-4);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.title {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+}
+
+.options {
+  margin-top: var(--space-3);
+}
+
+.options > * + * {
+  margin-top: var(--space-2);
+}
+
+.help {
+  margin-top: var(--space-3);
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+}

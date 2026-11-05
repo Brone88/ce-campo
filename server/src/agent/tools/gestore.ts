@@ -1,0 +1,352 @@
+/** Strumenti del gestore. Ogni scrittura e preceduta da una proposta e da una conferma esplicita. */
+import { z } from "zod";
+import { getCalendar, previewDelegation, type DelegationPreview } from "../../domain";
+import { answerCheckCmd, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict } from "../commands";
+import { hhmm, localInstant, slotLabel } from "../format";
+import { activeDelegations, activeExternalEvents, gestoreFields, pendingChecks, structureBooking } from "../queries";
+import { newId } from "../state";
+import type { TurnCtx } from "../turn";
+import { buildDelegationSpec } from "./delegation-spec";
+import { bool, defineTool, obj, oneOf, str } from "./types";
+
+const YMD = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const HM = z.string().regex(/^\d{1,2}:\d{2}$/);
+const UUID = z.string().uuid();
+
+async function ownField(t: TurnCtx, fieldId: string) {
+  return (await gestoreFields(t.user.structureIds)).find((f) => f.id === fieldId);
+}
+
+const STATE_LABEL = (t: TurnCtx) =>
+  ({
+    UNKNOWN: "… Da verificare",
+    VERIFIED_FREE: "✓ Verificato",
+    DELEGATED_FREE: `✦ Affidato a ${t.brand.agentName}`,
+    BOOKED: `● ${t.brand.serviceName}`,
+    EXTERNAL_BUSY: "↗ Esterno",
+    CLOSED: "× Chiuso",
+    CONFLICT_REPORTED: "! Conflitto",
+  }) as Record<string, string>;
+
+const FREE_STATES = new Set(["UNKNOWN", "VERIFIED_FREE", "DELEGATED_FREE"]);
+
+const delegationShape = {
+  kind: oneOf(["single", "multiple", "recurring"], "Tipo di delega"),
+  field_id: str("Identificativo del campo"),
+  date: str("Data YYYY-MM-DD (single/multiple)"),
+  time: str("Ora di inizio HH:MM (single)"),
+  from_time: str("Inizio fascia HH:MM"),
+  to_time: str("Fine fascia HH:MM"),
+  weekdays: { type: "array", items: { type: "integer" }, description: "Giorni ISO 1=lunedi..7=domenica (recurring)" },
+  period_from: str("Inizio periodo YYYY-MM-DD (recurring)"),
+  period_to: str("Fine periodo YYYY-MM-DD (recurring)"),
+  exceptions: { type: "array", items: { type: "string" }, description: "Date escluse YYYY-MM-DD" },
+};
+
+export const gestoreTools = [
+  defineTool({
+    name: "list_pending_checks",
+    roles: ["gestore"],
+    description: "Verifiche di disponibilità in attesa di risposta per le strutture del gestore (anonime).",
+    parameters: obj({}),
+    schema: z.object({}).strict(),
+    async run(t) {
+      const rows = await pendingChecks(t.user.structureIds);
+      for (const c of rows.slice(0, 5)) {
+        t.widgets.push({
+          type: "result_card",
+          state: "pending",
+          title: c.fieldName,
+          subtitle: slotLabel(c.startAt, c.endAt),
+          refs: { checkId: c.id, fieldId: c.fieldId },
+          actions: [
+            t.act(t.c.label.yesFree, "primary", "check_answer", { checkId: c.id, answer: "yes" }, { yes: rows.length === 1 }),
+            t.act(t.c.label.noBusy, "secondary", "check_answer", { checkId: c.id, answer: "no" }, { no: rows.length === 1 }),
+          ],
+        });
+      }
+      return rows.map((c) => ({ check_id: c.id, field: c.fieldName, when: slotLabel(c.startAt, c.endAt) }));
+    },
+  }),
+
+  defineTool({
+    name: "answer_check",
+    roles: ["gestore"],
+    description:
+      "Registra la risposta del gestore a una verifica: yes = libero, no = occupato. Per 'no' servono l'intervallo realmente occupato e il motivo; se mancano, mostra il selettore all'utente.",
+    parameters: obj(
+      {
+        check_id: str("Identificativo della verifica (da list_pending_checks)"),
+        answer: oneOf(["yes", "no"], "Risposta del gestore"),
+        busy_from_time: str("Inizio occupazione HH:MM (stesso giorno della verifica)"),
+        busy_to_time: str("Fine occupazione HH:MM"),
+        reason: oneOf(["external", "maintenance", "closure"], "Motivo"),
+      },
+      ["check_id", "answer"],
+    ),
+    schema: z
+      .object({ check_id: UUID, answer: z.enum(["yes", "no"]), busy_from_time: HM.optional(), busy_to_time: HM.optional(), reason: z.enum(["external", "maintenance", "closure"]).optional() })
+      .strict(),
+    async run(t, a) {
+      const checks = await pendingChecks(t.user.structureIds);
+      const c = checks.find((x) => x.id === a.check_id);
+      if (!c) return { status: "not_found_or_not_pending" };
+      if (a.answer === "no" && !(a.busy_from_time && a.busy_to_time)) {
+        t.widgets.push(intervalPicker(t, c));
+        return { status: "interval_needed", hint: "chiedi all'utente l'intervallo occupato e il motivo (selettore mostrato)" };
+      }
+      let busyFrom: Date | undefined;
+      let busyTo: Date | undefined;
+      if (a.answer === "no") {
+        const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome" }).format(c.startAt);
+        busyFrom = localInstant(day, a.busy_from_time!) ?? undefined;
+        busyTo = localInstant(day, a.busy_to_time!) ?? undefined;
+        if (!busyFrom || !busyTo) return { status: "invalid_interval" };
+      }
+      const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, busyFrom, busyTo, reason: a.reason ?? "external" });
+      return r;
+    },
+  }),
+
+  defineTool({
+    name: "record_external_event",
+    roles: ["gestore"],
+    description:
+      "Occupazione esterna comunicata dal gestore (es. 'domani dalle 19 alle 22 il campo 2 è occupato da Stefano'). Prima chiamata: PROPONE l'interpretazione e chiede conferma (non scrive nulla). Con proposal_id e conferma esplicita nel messaggio: la registra.",
+    parameters: obj({
+      field_id: str("Identificativo del campo"),
+      date: str("Data YYYY-MM-DD"),
+      from_time: str("Inizio HH:MM"),
+      to_time: str("Fine HH:MM (se assente: 90 minuti)"),
+      note: str("Chi/che cosa (es. 'Stefano')"),
+      proposal_id: str("Solo per confermare una proposta già mostrata"),
+    }),
+    schema: z
+      .object({ field_id: UUID.optional(), date: YMD.optional(), from_time: HM.optional(), to_time: HM.optional(), note: z.string().max(200).optional(), proposal_id: z.string().optional() })
+      .strict(),
+    async run(t, a) {
+      if (a.proposal_id) {
+        if (requireAuth(t, `external:${a.proposal_id}`)) return { status: "authorization_required" };
+        return { status: "done", message: await confirmExternal(t, a.proposal_id) };
+      }
+      if (!a.field_id || !a.date || !a.from_time) return { status: "missing_details", missing: ["field_id", "date", "from_time"].filter((k) => !(a as Record<string, unknown>)[k]) };
+      const f = await ownField(t, a.field_id);
+      if (!f) return { status: "field_not_found" };
+      const from = localInstant(a.date, a.from_time);
+      const to = a.to_time ? localInstant(a.date, a.to_time) : from ? new Date(from.getTime() + 90 * 60_000) : null;
+      if (!from || !to || !(from < to)) return { status: "invalid_interval" };
+      const id = newId();
+      t.conv.scope.proposals[id] = { kind: "external", id, structureId: f.structureId, fieldId: f.id, from: from.toISOString(), to: to.toISOString(), note: a.note, createdAt: new Date().toISOString() };
+      t.widgets.push(
+        {
+          type: "result_card",
+          state: "external",
+          title: f.name,
+          subtitle: slotLabel(from, to),
+          ...(a.note ? { details: [a.note] } : {}),
+          refs: { fieldId: f.id },
+        },
+        { type: "info", text: t.c.text.registerNow },
+        {
+          type: "actions",
+          actions: [
+            t.act(`Sì, fino alle ${hhmm(to)}`, "secondary", "external_confirm", { proposalId: id }, { yes: true }),
+            t.act(t.c.label.changeDuration, "ghost", "external_change_duration", { proposalId: id }, { no: true }),
+            t.act(t.c.label.confirmExternal, "primary", "external_confirm", { proposalId: id }),
+          ],
+        },
+      );
+      return { status: "confirmation_requested", proposal_id: id, field: f.name, from: from.toISOString(), to: to.toISOString() };
+    },
+  }),
+
+  defineTool({
+    name: "remove_external_event",
+    roles: ["gestore"],
+    description: "Libera un'occupazione esterna (es. disdetta). Mostra gli eventi trovati con 'Libera questo evento' / 'È un altro evento': l'utente conferma col pulsante.",
+    parameters: obj({ field_id: str("Campo (opzionale)"), date: str("Data YYYY-MM-DD (opzionale, default prossimi 7 giorni)") }),
+    schema: z.object({ field_id: UUID.optional(), date: YMD.optional() }).strict(),
+    async run(t, a) {
+      const from = a.date ? (localInstant(a.date, "00:00") ?? t.now) : t.now;
+      const to = a.date ? new Date(from.getTime() + 24 * 3600_000) : new Date(t.now.getTime() + 7 * 24 * 3600_000);
+      const events = (await activeExternalEvents(t.user.structureIds, from, to)).filter((e) => !a.field_id || e.fieldId === a.field_id);
+      if (events.length === 0) return { status: "none_found" };
+      for (const e of events.slice(0, 5)) {
+        const single = events.length === 1;
+        t.widgets.push({
+          type: "result_card",
+          state: "external",
+          title: e.fieldName,
+          subtitle: slotLabel(e.startAt, e.endAt),
+          ...(e.note ? { details: [e.note] } : {}),
+          refs: { eventId: e.id, fieldId: e.fieldId },
+          actions: [
+            t.act(t.c.label.releaseEvent, "primary", "external_release", { eventId: e.id }, { yes: single }),
+            t.act(t.c.label.otherEvent, "ghost", "external_other", {}, { no: single }),
+          ],
+        });
+      }
+      return { status: "choose", events: events.slice(0, 5).map((e) => ({ field: e.fieldName, when: slotLabel(e.startAt, e.endAt), note: e.note })) };
+    },
+  }),
+
+  defineTool({
+    name: "free_slots_query",
+    roles: ["gestore"],
+    description: "Quanto c'è di libero in una data/fascia (lettura del calendario, non modifica nulla). Default 14:00-23:00, tutti i campi.",
+    parameters: obj({ date: str("Data YYYY-MM-DD"), from_time: str("Inizio fascia HH:MM"), to_time: str("Fine fascia HH:MM"), field_id: str("Campo (opzionale)") }, ["date"]),
+    schema: z.object({ date: YMD, from_time: HM.optional(), to_time: HM.optional(), field_id: UUID.optional() }).strict(),
+    async run(t, a) {
+      const from = localInstant(a.date, a.from_time ?? "00:00");
+      const to = localInstant(a.date, a.to_time ?? "23:59");
+      if (!from || !to || !(from < to)) return { status: "invalid_range" };
+      const fs = (await gestoreFields(t.user.structureIds)).filter((f) => !a.field_id || f.id === a.field_id);
+      const labels = STATE_LABEL(t);
+      const out: unknown[] = [];
+      for (const f of fs) {
+        const cal = await getCalendar(f.structureId, f.id, from, to);
+        const slots = cal.slots.filter((s) => s.startAt < to && s.endAt > from);
+        t.widgets.push({
+          type: "rows",
+          title: `${f.name} · ${a.date}`,
+          rows: slots.map((s) => ({ indicator: `${hhmm(s.startAt)}–${hhmm(s.endAt)}`, title: labels[s.state] ?? s.state })),
+        });
+        out.push({ field: f.name, free: slots.filter((s) => FREE_STATES.has(s.state)).map((s) => `${hhmm(s.startAt)}-${hhmm(s.endAt)} (${s.state})`), occupied: slots.filter((s) => !FREE_STATES.has(s.state)).map((s) => `${hhmm(s.startAt)}-${hhmm(s.endAt)} (${s.state})`) });
+      }
+      return out;
+    },
+  }),
+
+  defineTool({
+    name: "preview_delegation",
+    roles: ["gestore"],
+    description:
+      "Anteprima di una delega di slot all'agente (singola, fascia o ricorrente): elenca gli slot inclusi ed esclusi. Non attiva nulla: la conferma è un passo separato.",
+    parameters: obj(delegationShape, ["kind", "field_id"]),
+    schema: z
+      .object({
+        kind: z.enum(["single", "multiple", "recurring"]),
+        field_id: UUID,
+        date: YMD.optional(),
+        time: HM.optional(),
+        from_time: HM.optional(),
+        to_time: HM.optional(),
+        weekdays: z.array(z.number().int().min(1).max(7)).optional(),
+        period_from: YMD.optional(),
+        period_to: YMD.optional(),
+        exceptions: z.array(YMD).optional(),
+      })
+      .strict(),
+    async run(t, a) {
+      const f = await ownField(t, a.field_id);
+      if (!f) return { status: "field_not_found" };
+      const args = { ...a, fieldId: a.field_id } as Record<string, unknown>;
+      const built = buildDelegationSpec(args);
+      if ("error" in built) return { status: "missing_details", error: built.error };
+      const p = await previewDelegation(f.structureId, built.spec);
+      if ("error" in p) return { status: "error", error: p.error };
+      const id = newId();
+      t.conv.scope.proposals[id] = { kind: "delegation", id, structureId: f.structureId, spec: args, createdAt: new Date().toISOString() };
+      const reason: Record<string, string> = {
+        booked: `Prenotato · ${t.brand.serviceName} · escluso`,
+        external: "Occupazione esterna · escluso",
+        closed: "Chiuso · escluso",
+        past: "Passato · escluso",
+        exception: "Eccezione · escluso",
+        already_delegated: "Già affidato · escluso",
+      };
+      t.widgets.push({
+        type: "rows",
+        title: `${f.name}: ${p.included} inclusi, ${p.excluded} esclusi`,
+        rows: p.slots.slice(0, 20).map((s: DelegationPreview["slots"][number]) => ({
+          indicator: `${hhmm(s.startAt)}–${hhmm(s.endAt)}`,
+          title: new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", weekday: "short", day: "numeric", month: "short" }).format(s.startAt),
+          subtitle: s.status === "included" ? "Libero · incluso" : (reason[s.reason ?? ""] ?? "escluso"),
+        })),
+      });
+      t.widgets.push({
+        type: "actions",
+        actions: [
+          t.act(t.c.label.confirmDelegation, "primary", "delegation_confirm", { proposalId: id }, { yes: true }),
+          t.act(t.c.label.cancel, "ghost", "delegation_cancel", { proposalId: id }, { no: true }),
+        ],
+      });
+      return { status: "confirmation_requested", proposal_id: id, included: p.included, excluded: p.excluded };
+    },
+  }),
+
+  defineTool({
+    name: "create_delegation",
+    roles: ["gestore"],
+    description: "Attiva una delega mostrata da preview_delegation. Funziona solo se in questo messaggio il gestore ha confermato esplicitamente (pulsante 'Conferma delega' o 'sì').",
+    parameters: obj({ proposal_id: str("Identificativo della proposta") }, ["proposal_id"]),
+    schema: z.object({ proposal_id: z.string().min(3) }).strict(),
+    async run(t, a) {
+      if (requireAuth(t, `delegation:${a.proposal_id}`)) return { status: "authorization_required", hint: "mostra prima preview_delegation e attendi la conferma" };
+      return { status: "done", message: await confirmDelegation(t, a.proposal_id) };
+    },
+  }),
+
+  defineTool({
+    name: "revoke_delegation",
+    roles: ["gestore"],
+    description:
+      "Riprende il controllo di una delega attiva. Senza delegation_id elenca le deleghe attive. Con delegation_id propone la revoca e chiede conferma; con proposal_id e conferma esplicita nel messaggio la esegue.",
+    parameters: obj({ delegation_id: str("Identificativo della delega"), proposal_id: str("Per confermare una proposta di revoca") }),
+    schema: z.object({ delegation_id: UUID.optional(), proposal_id: z.string().optional() }).strict(),
+    async run(t, a) {
+      if (a.proposal_id) {
+        if (requireAuth(t, `revoke:${a.proposal_id}`)) return { status: "authorization_required" };
+        return { status: "done", message: await confirmRevoke(t, a.proposal_id) };
+      }
+      const list = await activeDelegations(t.user.structureIds);
+      if (!a.delegation_id) {
+        return list.map((d) => ({ delegation_id: d.id, kind: d.kind, rule: d.rule, since: d.createdAt.toISOString() }));
+      }
+      const d = list.find((x) => x.id === a.delegation_id);
+      if (!d) return { status: "not_found" };
+      const id = newId();
+      t.conv.scope.proposals[id] = { kind: "revoke", id, delegationId: d.id, createdAt: new Date().toISOString() };
+      t.widgets.push({
+        type: "actions",
+        actions: [
+          t.act(t.c.label.confirmRevoke, "primary", "delegation_revoke_confirm", { proposalId: id }, { yes: true }),
+          t.act(t.c.label.cancel, "ghost", "delegation_cancel", { proposalId: id }, { no: true }),
+        ],
+      });
+      return { status: "confirmation_requested", proposal_id: id };
+    },
+  }),
+
+  defineTool({
+    name: "report_conflict",
+    roles: ["gestore"],
+    description:
+      "Segnala una variazione su una prenotazione già effettuata (es. il campo risulta occupato). Senza reason mostra le opzioni 'Già occupato' / 'Chiusura' / 'Altro'; con reason chiede conferma 'Invia segnalazione'. L'invio avviene solo dopo conferma esplicita.",
+    parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)"), reason: oneOf(["already_busy", "closure", "other"], "Che cosa è cambiato"), details: str("Dettagli liberi"), confirmed: bool("Il gestore ha appena confermato l'invio") }, ["booking"]),
+    schema: z.object({ booking: z.string().min(3).max(64), reason: z.enum(["already_busy", "closure", "other"]).optional(), details: z.string().max(500).optional(), confirmed: z.boolean().optional() }).strict(),
+    async run(t, a) {
+      const b = await structureBooking(t.user.structureIds, a.booking);
+      if (!b) return { status: "not_found" };
+      if (!a.reason) {
+        t.widgets.push({
+          type: "actions",
+          actions: [
+            t.act("Già occupato", "secondary", "conflict_report", { bookingId: b.id, reason: "already_busy", details: a.details }),
+            t.act(t.c.label.reasonClosure, "secondary", "conflict_report", { bookingId: b.id, reason: "closure", details: a.details }),
+            t.act("Altro", "secondary", "conflict_report", { bookingId: b.id, reason: "other", details: a.details }),
+          ],
+        });
+        return { status: "reason_requested", booking: b.code };
+      }
+      if (requireAuth(t, `conflict:${b.id}:${a.reason}`)) {
+        t.widgets.push({
+          type: "actions",
+          actions: [t.act("Invia segnalazione", "primary", "conflict_report", { bookingId: b.id, reason: a.reason, details: a.details }, { yes: true })],
+        });
+        return { status: "confirmation_requested", booking: b.code };
+      }
+      return { status: "done", message: await sendConflict(t, b.id, a.reason, a.details) };
+    },
+  }),
+];

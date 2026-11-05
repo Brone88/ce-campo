@@ -1,0 +1,632 @@
+/** /api/gestore/* — docs/03 §10. Il gestore agisce solo sulle proprie strutture (403 sulle altre). */
+import { createHash } from "node:crypto";
+import { hash } from "@node-rs/argon2";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { Router, type Request } from "express";
+import {
+  CallWindowsSchema,
+  CheckAnswerSchema,
+  ConflictReportSchema,
+  DelegationSpecSchema,
+  ExternalEventPatchSchema,
+  ExternalEventSchema,
+  FieldInputSchema,
+  FieldPatchSchema,
+  GestoreChannelsUpdateSchema,
+  GestoreRegisterSchema,
+  PhoneOtpRequestSchema,
+  PhoneOtpVerifySchema,
+  StructureUpdateSchema,
+} from "@cecampo/shared";
+import { db, schema } from "../../db/client";
+import { requestPhoneOtp, verifyPhoneOtp } from "../../channels/verify/otp";
+import {
+  addDays,
+  createDelegation,
+  domainCommands,
+  getCalendar,
+  localToUtc,
+  previewDelegation,
+  recordExternalEvent,
+  updateExternalEvent,
+  removeExternalEvent,
+  revokeDelegation,
+  utcToLocal,
+  type Actor,
+  type DelegationSpec,
+} from "../../domain";
+import { requireRole } from "../../http/auth";
+import { buildChannels, buildMe, setPrimaryChannel } from "../../http/me";
+import type { AppOptions } from "../../http/options";
+import { limiter } from "../../http/ratelimit";
+import { createSession, structureIdsOf } from "../../http/session";
+import { loadStructure, readCallWindows, writeCallWindows } from "../../http/structures";
+import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
+import { TERMS_VERSION } from "./auth";
+
+const { users, authMethods, structures, structureMembers, fields, availabilityChecks, externalEvents, delegations, delegationSlots, bookings, conflicts, eventsAudit, idempotencyKeys } = schema;
+
+const actorOf = (req: Request): Actor => ({ userId: requireUserId(req), role: "gestore", channel: "pwa" });
+const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
+
+/** Struttura di default o esplicita; 403 se non gestita dall'utente. */
+export function ownedStructure(req: Request, explicit?: string | null): string {
+  const ids = req.user?.structureIds ?? [];
+  if (explicit) {
+    if (!ids.includes(explicit)) throw httpError(403, "forbidden");
+    return explicit;
+  }
+  if (!ids[0]) throw httpError(404, "no_structure");
+  return ids[0];
+}
+const assertOwned = (req: Request, structureId: string) => ownedStructure(req, structureId);
+
+/** Invito gestore ancora valido (non scaduto, non consumato): `{ structureId, email }` oppure null. */
+async function findManagerInvite(token: string): Promise<{ structureId: string; email: string } | null> {
+  const [row] = await db.select().from(idempotencyKeys).where(and(eq(idempotencyKeys.key, `manager_invite:${sha256(token)}`), eq(idempotencyKeys.scope, "manager_invite"), gt(idempotencyKeys.expiresAt, new Date())));
+  const data = row?.response as { structureId?: string; email?: string } | null | undefined;
+  return data?.structureId && data.email ? { structureId: data.structureId, email: data.email } : null;
+}
+
+const queryStr = (req: Request, k: string): string | undefined => (typeof req.query[k] === "string" && req.query[k] ? (req.query[k] as string) : undefined);
+
+/** `YYYY-MM-DD` (giorno locale) oppure istante ISO. `endOfDay`: il solo giorno vale fino a fine giornata. */
+function parseWhen(v: string, tz: string, endOfDay: boolean): Date | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+    const [y, m, d] = v.split("-").map(Number) as [number, number, number];
+    const day = endOfDay ? addDays({ year: y, month: m, day: d }, 1) : { year: y, month: m, day: d };
+    return localToUtc(day.year, day.month, day.day, 0, 0, tz);
+  }
+  const t = new Date(v);
+  return Number.isNaN(t.getTime()) ? null : t;
+}
+
+async function fieldStructure(fieldId: string): Promise<string> {
+  const [f] = await db.select({ s: fields.structureId }).from(fields).where(eq(fields.id, fieldId));
+  if (!f) throw httpError(404, "not_found");
+  return f.s;
+}
+
+function domainResult(res: import("express").Response, r: { status: string; reason?: string }, extra: Record<string, unknown> = {}) {
+  if (r.status === "applied" || r.status === "duplicate") return res.status(200).json({ ...extra, status: r.status });
+  if (r.status === "stale") return res.status(409).json({ error: "stale", ...extra });
+  const reason = r.reason ?? "rejected";
+  const code = reason === "forbidden" ? 403 : reason === "not_found" ? 404 : reason === "booking_not_active" ? 409 : 422;
+  return res.status(code).json({ error: reason });
+}
+
+export function gestoreRouter(opts: AppOptions): Router {
+  const r = Router();
+  const strict = limiter(opts.rateLimit, 10 * 60_000, 30);
+
+  /* ───────── Registrazione (UC27) ───────── */
+
+  /** Dati dell'invito per precompilare la registrazione (anonimo). */
+  r.get("/invites/:token", strict, async (req, res) => {
+    const token = String(req.params.token);
+    if (token.length < 20 || token.length > 200) throw httpError(404, "invalid_invite");
+    const data = await findManagerInvite(token);
+    const [st] = data ? await db.select({ name: structures.name, managerUserId: structures.managerUserId }).from(structures).where(eq(structures.id, data.structureId)) : [];
+    if (!data || !st || st.managerUserId) throw httpError(404, "invalid_invite");
+    res.json({ email: data.email, structureName: st.name });
+  });
+
+  r.post("/register", strict, async (req, res) => {
+    const b = parse(GestoreRegisterSchema, req.body);
+    const [dup] = await db.select({ id: users.id }).from(users).where(eq(users.email, b.email));
+    if (dup) throw httpError(409, "email_in_use");
+
+    let invite: { structureId: string } | null = null;
+    if (b.inviteToken) {
+      const data = await findManagerInvite(b.inviteToken);
+      if (!data || data.email !== b.email) throw httpError(400, "invalid_invite");
+      invite = { structureId: data.structureId };
+    } else if (!b.structure) {
+      throw httpError(400, "structure_required");
+    }
+
+    const passwordHash = await hash(b.password);
+    const now = new Date();
+    try {
+      const userId = await db.transaction(async (tx) => {
+        const [u] = await tx
+          .insert(users)
+          .values({ role: "gestore", name: b.name, email: b.email, termsAcceptedAt: now, termsVersion: TERMS_VERSION })
+          .returning({ id: users.id });
+        await tx.insert(authMethods).values({ userId: u!.id, type: "password", passwordHash });
+        if (invite) {
+          // Solo una struttura ancora senza gestore: un invito non sostituisce un gestore gia' assegnato.
+          const [linked] = await tx
+            .update(structures)
+            .set({ managerUserId: u!.id, contactName: b.name, updatedAt: now, version: sql`${structures.version} + 1` })
+            .where(and(eq(structures.id, invite.structureId), isNull(structures.managerUserId)))
+            .returning({ id: structures.id });
+          if (!linked) throw httpError(409, "structure_has_manager");
+          await tx.insert(structureMembers).values({ structureId: invite.structureId, userId: u!.id }).onConflictDoNothing();
+          // L'invito usato chiude anche gli altri inviti pendenti della stessa struttura.
+          await tx.delete(idempotencyKeys).where(and(eq(idempotencyKeys.scope, "manager_invite"), sql`${idempotencyKeys.response}->>'structureId' = ${invite.structureId}`));
+          await tx.insert(eventsAudit).values({
+            type: "structure.manager",
+            actorUserId: u!.id,
+            actorRole: "gestore",
+            entityType: "structure",
+            entityId: invite.structureId,
+            payload: { structureId: invite.structureId, via: "invite", changes: { managerUserId: [null, u!.id] } },
+          });
+        } else {
+          const s = b.structure!;
+          const [st] = await tx
+            .insert(structures)
+            .values({ ...s, name: s.name, status: "draft", serviceState: "setup", managerUserId: u!.id, contactName: b.name })
+            .returning({ id: structures.id });
+          await tx.insert(structureMembers).values({ structureId: st!.id, userId: u!.id });
+        }
+        return u!.id;
+      });
+      await createSession(req, res, userId);
+      res.status(201).json(await buildMe(userId));
+    } catch (e) {
+      const code = (e as { cause?: { code?: string }; code?: string }).cause?.code ?? (e as { code?: string }).code;
+      // Con l'invito non si inserisce alcuna struttura: l'unico vincolo violabile e' l'email (gara col controllo iniziale).
+      if (code === "23505") throw httpError(409, invite ? "email_in_use" : "structure_name_taken");
+      throw e;
+    }
+  });
+
+  r.use(requireRole("gestore"));
+
+  /** Telefono del gestore: verificato via OTP; diventa il telefono di contatto della struttura (fallback). */
+  r.post("/phone/otp/request", limiter(opts.rateLimit, 10 * 60_000, 20), async (req, res) => {
+    const b = parse(PhoneOtpRequestSchema, req.body);
+    const out = await requestPhoneOtp(requireUserId(req), b.phone);
+    if (out.ok) return void res.json({ ok: true, expiresAt: out.expiresAt.toISOString() });
+    const status = out.reason === "cooldown" ? 429 : out.reason === "phone_in_use" ? 409 : out.reason === "send_failed" ? 502 : 400;
+    res.status(status).json({ error: out.reason, retryAfterSeconds: out.retryAfterSeconds });
+  });
+  r.post("/phone/otp/verify", limiter(opts.rateLimit, 10 * 60_000, 20), async (req, res) => {
+    const userId = requireUserId(req);
+    const b = parse(PhoneOtpVerifySchema, req.body);
+    const out = await verifyPhoneOtp(userId, b.phone, b.code);
+    if (!out.ok) return void res.status(out.reason === "locked" ? 429 : out.reason === "expired" ? 410 : out.reason === "not_found" ? 404 : 400).json({ error: out.reason });
+    const [u] = await db.select({ p: users.phoneE164 }).from(users).where(eq(users.id, userId));
+    const ids = await structureIdsOf(userId);
+    if (ids.length && u?.p) await db.update(structures).set({ contactPhoneE164: u.p, updatedAt: new Date() }).where(inArray(structures.id, ids));
+    res.json({ ok: true });
+  });
+
+  /* ───────── Struttura e campi ───────── */
+
+  r.get("/structure", async (req, res) => {
+    const id = ownedStructure(req, queryStr(req, "structureId"));
+    const s = await loadStructure(id);
+    const fs = await db.select().from(fields).where(eq(fields.structureId, id)).orderBy(asc(fields.name));
+    res.json({ structure: structureJson(s), fields: fs.map(fieldJson), callWindows: await readCallWindows(id) });
+  });
+
+  r.put("/structure", async (req, res) => {
+    const id = ownedStructure(req, queryStr(req, "structureId"));
+    const b = parse(StructureUpdateSchema, req.body);
+    // Le coordinate cambiate a mano non sono piu' "verificate" da una geocodifica.
+    const patch: Partial<typeof structures.$inferInsert> = { ...b, updatedAt: new Date() };
+    const before = await loadStructure(id);
+    if ((b.lat !== undefined && b.lat !== before.lat) || (b.lng !== undefined && b.lng !== before.lng)) patch.coordinatesVerified = false;
+    try {
+      await db.update(structures).set(patch).where(eq(structures.id, id));
+    } catch (e) {
+      if (((e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code) === "23505") throw httpError(409, "structure_name_taken");
+      throw e;
+    }
+    res.json({ structure: structureJson(await loadStructure(id)) });
+  });
+
+  r.get("/fields", async (req, res) => {
+    const id = ownedStructure(req, queryStr(req, "structureId"));
+    const fs = await db.select().from(fields).where(eq(fields.structureId, id)).orderBy(asc(fields.name));
+    res.json({ fields: fs.map(fieldJson) });
+  });
+
+  r.post("/fields", async (req, res) => {
+    const id = ownedStructure(req, queryStr(req, "structureId"));
+    const b = parse(FieldInputSchema, req.body);
+    try {
+      const [f] = await db.insert(fields).values({ ...b, structureId: id }).returning();
+      res.status(201).json({ field: fieldJson(f!) });
+    } catch (e) {
+      if (((e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code) === "23505") throw httpError(409, "field_name_taken");
+      throw e;
+    }
+  });
+
+  r.put("/fields/:id", async (req, res) => {
+    const fieldId = uuidParam(req, "id");
+    assertOwned(req, await fieldStructure(fieldId));
+    const b = parse(FieldPatchSchema, req.body);
+    // Le ricerche gia' inviate conservano il proprio snapshot: la modifica vale per le nuove.
+    const [f] = await db.update(fields).set({ ...b, updatedAt: new Date() }).where(eq(fields.id, fieldId)).returning();
+    res.json({ field: fieldJson(f!) });
+  });
+
+  /* ───────── Verifiche di disponibilita' ───────── */
+
+  r.get("/checks", async (req, res) => {
+    const ids = req.user!.structureIds;
+    const status = queryStr(req, "status") ?? "pending";
+    if (!ids.length) return void res.json({ checks: [] });
+    const rows = await db
+      .select({ c: availabilityChecks, fieldName: fields.name, structureName: structures.name })
+      .from(availabilityChecks)
+      .innerJoin(fields, eq(fields.id, availabilityChecks.fieldId))
+      .innerJoin(structures, eq(structures.id, availabilityChecks.structureId))
+      .where(
+        and(
+          inArray(availabilityChecks.structureId, ids),
+          status === "all" ? undefined : status === "answered" ? eq(availabilityChecks.status, "ANSWERED") : eq(availabilityChecks.status, "CHECKING"),
+        ),
+      )
+      .orderBy(asc(availabilityChecks.startAt))
+      .limit(100);
+    // Domanda anonima: nessun dato del giocatore (docs/03 §2).
+    res.json({
+      checks: rows.map((x) => ({
+        id: x.c.id,
+        status: x.c.status,
+        structureId: x.c.structureId,
+        structureName: x.structureName,
+        fieldId: x.c.fieldId,
+        fieldName: x.fieldName,
+        startAt: x.c.startAt.toISOString(),
+        endAt: x.c.endAt.toISOString(),
+        requestedAt: x.c.requestedAt.toISOString(),
+        answer: x.c.answer,
+      })),
+    });
+  });
+
+  r.post("/checks/:id/answer", async (req, res) => {
+    const checkId = uuidParam(req, "id");
+    const [c] = await db.select({ s: availabilityChecks.structureId }).from(availabilityChecks).where(eq(availabilityChecks.id, checkId));
+    if (!c) throw httpError(404, "not_found");
+    assertOwned(req, c.s);
+    const b = parse(CheckAnswerSchema, req.body);
+    const out = await domainCommands.answerCheck({
+      checkId,
+      answer: b.answer,
+      busyFrom: b.busyFrom ? new Date(b.busyFrom) : undefined,
+      busyTo: b.busyTo ? new Date(b.busyTo) : undefined,
+      reason: b.reason,
+      actor: actorOf(req),
+      idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
+    });
+    domainResult(res, out);
+  });
+
+  /* ───────── Occupazioni esterne ───────── */
+
+  r.post("/external-events", async (req, res) => {
+    const b = parse(ExternalEventSchema, req.body);
+    const sid = assertOwned(req, await fieldStructure(b.fieldId));
+    const out = await recordExternalEvent({
+      structureId: sid,
+      fieldId: b.fieldId,
+      from: new Date(b.from),
+      to: new Date(b.to),
+      kind: b.kind,
+      note: b.note,
+      actor: actorOf(req),
+      idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
+    });
+    if (out.status === "applied" || out.status === "duplicate") {
+      return void res.status(201).json({ status: out.status, eventId: out.eventId, conflictBookingIds: out.conflictBookingIds ?? [] });
+    }
+    domainResult(res, out);
+  });
+
+  async function ownEvent(req: Request) {
+    const [ev] = await db.select().from(externalEvents).where(eq(externalEvents.id, uuidParam(req, "id")));
+    if (!ev) throw httpError(404, "not_found");
+    assertOwned(req, ev.structureId);
+    return ev;
+  }
+
+  /** Modifica atomica: il nuovo evento viene registrato e il vecchio liberato nella stessa transazione. */
+  r.patch("/external-events/:id", async (req, res) => {
+    const ev = await ownEvent(req);
+    if (ev.releasedAt) throw httpError(409, "already_released");
+    const b = parse(ExternalEventPatchSchema, req.body);
+    const actor = actorOf(req);
+    const next = {
+      eventId: ev.id,
+      from: b.from ? new Date(b.from) : ev.startAt,
+      to: b.to ? new Date(b.to) : ev.endAt,
+      kind: b.kind ?? ev.kind,
+      note: b.note ?? ev.note ?? undefined,
+      actor,
+    };
+    if (!(next.from < next.to)) throw httpError(422, "invalid_interval");
+    const out = await updateExternalEvent(next);
+    if (out.status !== "applied") return void domainResult(res, out);
+    res.json({ status: "applied", eventId: out.eventId, replacedEventId: ev.id, conflictBookingIds: out.conflictBookingIds ?? [] });
+  });
+
+  r.delete("/external-events/:id", async (req, res) => {
+    const ev = await ownEvent(req);
+    domainResult(res, await removeExternalEvent(ev.id, actorOf(req)));
+  });
+
+  /* ───────── Calendario ───────── */
+
+  r.get("/calendar", async (req, res) => {
+    const sid = ownedStructure(req, queryStr(req, "structureId"));
+    const s = await loadStructure(sid);
+    let fieldId = queryStr(req, "fieldId");
+    if (fieldId) {
+      assertOwned(req, await fieldStructure(fieldId));
+    } else {
+      const [f] = await db.select({ id: fields.id }).from(fields).where(eq(fields.structureId, sid)).orderBy(asc(fields.name)).limit(1);
+      if (!f) throw httpError(404, "no_fields");
+      fieldId = f.id;
+    }
+    const fieldStruct = await fieldStructure(fieldId);
+    const tz = s.timezone;
+    const today = utcToLocal(new Date(), tz);
+    const from = parseWhen(queryStr(req, "from") ?? `${today.year}-${String(today.month).padStart(2, "0")}-${String(today.day).padStart(2, "0")}`, tz, false);
+    const to = parseWhen(queryStr(req, "to") ?? new Date((from?.getTime() ?? Date.now()) + 7 * 86400_000).toISOString(), tz, true);
+    if (!from || !to || !(from < to) || to.getTime() - from.getTime() > 62 * 86400_000) throw httpError(400, "invalid_range");
+    const v = await getCalendar(fieldStruct, fieldId, from, to);
+    res.json({
+      fieldId: v.fieldId,
+      structureId: v.structureId,
+      timezone: v.timezone,
+      slots: v.slots.map((x) => ({ ...x, startAt: x.startAt.toISOString(), endAt: x.endAt.toISOString() })),
+      externalEvents: v.externalEvents.map((e) => ({ id: e.id, fieldId: e.fieldId, startAt: e.startAt.toISOString(), endAt: e.endAt.toISOString(), kind: e.kind, note: e.note, source: e.source })),
+    });
+  });
+
+  /* ───────── Deleghe ───────── */
+
+  function toSpec(b: ReturnType<typeof DelegationSpecSchema.parse>): { spec: DelegationSpec; fieldId?: string } {
+    if (b.kind === "single") return { spec: { kind: "single", fieldId: b.fieldId, startAt: new Date(b.startAt) }, fieldId: b.fieldId };
+    if (b.kind === "multi") {
+      return {
+        spec: {
+          kind: "multi",
+          slots: b.slots?.map((s) => ({ fieldId: s.fieldId, startAt: new Date(s.startAt) })),
+          fieldId: b.fieldId,
+          from: b.from ? new Date(b.from) : undefined,
+          to: b.to ? new Date(b.to) : undefined,
+        },
+        fieldId: b.fieldId ?? b.slots?.[0]?.fieldId,
+      };
+    }
+    return { spec: { kind: "recurring", fieldId: b.fieldId, weekdays: b.weekdays, fromTime: b.fromTime, toTime: b.toTime, periodFrom: b.periodFrom, periodTo: b.periodTo, exceptions: b.exceptions }, fieldId: b.fieldId };
+  }
+  async function delegationTarget(req: Request) {
+    const b = parse(DelegationSpecSchema, req.body);
+    const { spec, fieldId } = toSpec(b);
+    const sid = b.structureId ? assertOwned(req, b.structureId) : fieldId ? assertOwned(req, await fieldStructure(fieldId)) : ownedStructure(req);
+    // ogni campo citato deve appartenere alla struttura
+    const ids = [spec.kind === "multi" ? (spec.slots?.map((s) => s.fieldId) ?? []) : [], fieldId ? [fieldId] : []].flat();
+    if (ids.length) {
+      const found = await db.select({ id: fields.id }).from(fields).where(and(inArray(fields.id, [...new Set(ids)]), eq(fields.structureId, sid)));
+      if (found.length !== new Set(ids).size) throw httpError(403, "forbidden");
+    }
+    return { sid, spec };
+  }
+  const previewJson = (p: Awaited<ReturnType<typeof previewDelegation>>) => {
+    if ("error" in p) throw httpError(422, p.error);
+    return { ...p, slots: p.slots.map((s) => ({ ...s, startAt: s.startAt.toISOString(), endAt: s.endAt.toISOString() })) };
+  };
+
+  r.post("/delegations/preview", async (req, res) => {
+    const { sid, spec } = await delegationTarget(req);
+    res.json(previewJson(await previewDelegation(sid, spec)));
+  });
+
+  r.post("/delegations", async (req, res) => {
+    const { sid, spec } = await delegationTarget(req);
+    const out = await createDelegation(sid, spec, actorOf(req), {
+      idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
+    });
+    if (out.status === "applied") return void res.status(201).json({ delegationId: out.delegationId, preview: previewJson(out.preview) });
+    if (out.status === "duplicate") return void res.json({ status: "duplicate" });
+    const code = out.reason === "forbidden" ? 403 : 422;
+    res.status(code).json({ error: out.reason, preview: out.preview ? previewJson(out.preview) : undefined });
+  });
+
+  r.get("/delegations", async (req, res) => {
+    const ids = req.user!.structureIds;
+    if (!ids.length) return void res.json({ delegations: [] });
+    const rows = await db.select().from(delegations).where(inArray(delegations.structureId, ids)).orderBy(desc(delegations.createdAt)).limit(100);
+    const slots = rows.length
+      ? await db.select({ d: delegationSlots.delegationId, status: delegationSlots.status }).from(delegationSlots).where(inArray(delegationSlots.delegationId, rows.map((x) => x.id)))
+      : [];
+    res.json({
+      delegations: rows.map((d) => ({
+        id: d.id,
+        structureId: d.structureId,
+        kind: d.kind,
+        status: d.status,
+        rule: d.rule,
+        createdAt: d.createdAt.toISOString(),
+        revokedAt: d.revokedAt?.toISOString() ?? null,
+        includedSlots: slots.filter((s) => s.d === d.id && s.status === "included").length,
+      })),
+    });
+  });
+
+  r.post("/delegations/:id/revoke", async (req, res) => {
+    const id = uuidParam(req, "id");
+    const [d] = await db.select().from(delegations).where(eq(delegations.id, id));
+    if (!d) throw httpError(404, "not_found");
+    assertOwned(req, d.structureId);
+    const out = await revokeDelegation(id, actorOf(req));
+    domainResult(res, out, { revoked: out.revoked ?? 0, keptBooked: out.keptBooked ?? 0 });
+  });
+
+  /* ───────── Prenotazioni della struttura ───────── */
+
+  r.get("/bookings", async (req, res) => {
+    const ids = req.user!.structureIds;
+    if (!ids.length) return void res.json({ bookings: [] });
+    const from = queryStr(req, "from") ? new Date(queryStr(req, "from")!) : new Date(Date.now() - 86400_000);
+    const rows = await db
+      .select({ b: bookings, fName: fields.name, sName: structures.name })
+      .from(bookings)
+      .innerJoin(fields, eq(fields.id, bookings.fieldId))
+      .innerJoin(structures, eq(structures.id, bookings.structureId))
+      .where(and(inArray(bookings.structureId, ids), gt(bookings.endAt, from)))
+      .orderBy(asc(bookings.startAt))
+      .limit(200);
+    res.json({
+      bookings: rows.map((x) => ({
+        id: x.b.id,
+        code: x.b.code,
+        status: x.b.status,
+        origin: x.b.origin,
+        structureId: x.b.structureId,
+        structureName: x.sName,
+        fieldId: x.b.fieldId,
+        fieldName: x.fName,
+        startAt: x.b.startAt.toISOString(),
+        endAt: x.b.endAt.toISOString(),
+        priceCents: x.b.priceCents,
+      })),
+    });
+  });
+
+  r.get("/bookings/:id", async (req, res) => {
+    const id = uuidParam(req, "id");
+    const [row] = await db
+      .select({ b: bookings, fName: fields.name, s: structures })
+      .from(bookings)
+      .innerJoin(fields, eq(fields.id, bookings.fieldId))
+      .innerJoin(structures, eq(structures.id, bookings.structureId))
+      .where(eq(bookings.id, id));
+    if (!row) throw httpError(404, "not_found");
+    assertOwned(req, row.b.structureId); // 403 sulla struttura altrui
+    // Nome, cognome e telefono del giocatore: dati autorizzati, solo dopo il commit (docs/03 §4).
+    const [p] = row.b.userId ? await db.select({ name: users.name, phone: users.phoneE164 }).from(users).where(eq(users.id, row.b.userId)) : [];
+    const cfs = await db.select().from(conflicts).where(eq(conflicts.bookingId, id)).orderBy(desc(conflicts.reportedAt));
+    const timeline = await db
+      .select({ type: eventsAudit.type, at: eventsAudit.createdAt })
+      .from(eventsAudit)
+      .where(and(eq(eventsAudit.entityType, "booking"), eq(eventsAudit.entityId, id)))
+      .orderBy(asc(eventsAudit.createdAt));
+    res.json({
+      booking: {
+        id: row.b.id,
+        code: row.b.code,
+        status: row.b.status,
+        origin: row.b.origin,
+        structureId: row.b.structureId,
+        structureName: row.s.name,
+        structureAddress: { street: row.s.street, streetNumber: row.s.streetNumber, postalCode: row.s.postalCode, city: row.s.city, province: row.s.province, entranceNotes: row.s.entranceNotes },
+        fieldId: row.b.fieldId,
+        fieldName: row.fName,
+        startAt: row.b.startAt.toISOString(),
+        endAt: row.b.endAt.toISOString(),
+        priceCents: row.b.priceCents,
+        createdAt: row.b.createdAt.toISOString(),
+        player: p ? { name: p.name, phone: p.phone } : null,
+        conflicts: cfs.map((c) => ({ id: c.id, status: c.status, reason: c.reason, reportedAt: c.reportedAt.toISOString() })),
+        timeline: timeline.map((t) => ({ type: t.type, at: t.at.toISOString() })),
+      },
+    });
+  });
+
+  r.post("/bookings/:id/conflict", conflictHandler);
+
+  /* ───────── Canali e fasce (UC34) ───────── */
+
+  r.get("/channels", async (req, res) => {
+    const userId = requireUserId(req);
+    const sid = ownedStructure(req, queryStr(req, "structureId"));
+    const [s] = await db.select({ phone: structures.contactPhoneE164 }).from(structures).where(eq(structures.id, sid));
+    res.json({ ...(await buildChannels(userId)), contactPhone: s?.phone ?? null, callWindows: await readCallWindows(sid) });
+  });
+
+  r.put("/channels", async (req, res) => {
+    const userId = requireUserId(req);
+    const b = parse(GestoreChannelsUpdateSchema, req.body);
+    const sid = ownedStructure(req, b.structureId);
+    await setPrimaryChannel(userId, b.primary);
+    // specchio informativo della colonna (la fonte e' channel_links.is_primary)
+    await db
+      .update(structures)
+      .set({ preferredChannel: b.primary === "phone" ? null : b.primary, updatedAt: new Date() })
+      .where(eq(structures.id, sid));
+    res.json(await buildChannels(userId));
+  });
+
+  r.put("/call-windows", async (req, res) => {
+    const b = parse(CallWindowsSchema, req.body);
+    const sid = ownedStructure(req, b.structureId);
+    res.json(await writeCallWindows(sid, b));
+  });
+
+  /* ───────── Abbonamento e consumi ───────── */
+
+  const serviceStateJson = async (sid: string) => {
+    const s = await loadStructure(sid);
+    const trialDays = 14;
+    const daysRemaining = s.trialStartedAt ? Math.max(0, Math.ceil((s.trialStartedAt.getTime() + trialDays * 86400_000 - Date.now()) / 86400_000)) : null;
+    return { structureId: sid, serviceState: s.serviceState, changedAt: s.serviceStateChangedAt?.toISOString() ?? null, trialStartedAt: s.trialStartedAt?.toISOString() ?? null, daysRemaining };
+  };
+  r.get("/service-state", async (req, res) => {
+    res.json(await serviceStateJson(ownedStructure(req, queryStr(req, "structureId"))));
+  });
+  // Lo stato dell'abbonamento lo cambia solo l'admin (PUT /admin/api/structures/:id/service-state, UC22).
+
+  // Nessun contatore consumi per il gestore (D19): i costi si vedono solo nel report admin.
+
+  return r;
+}
+
+/** POST /api/bookings/:id/conflict e /api/gestore/bookings/:id/conflict (UC17). */
+export async function conflictHandler(req: Request, res: import("express").Response) {
+  if (req.user?.role !== "gestore") throw httpError(req.user ? 403 : 401, req.user ? "forbidden" : "unauthenticated");
+  const id = uuidParam(req, "id");
+  const [b] = await db.select({ s: bookings.structureId }).from(bookings).where(eq(bookings.id, id));
+  if (!b) throw httpError(404, "not_found");
+  assertOwnedExport(req, b.s);
+  const body = parse(ConflictReportSchema, req.body);
+  const out = await domainCommands.reportConflict({
+    bookingId: id,
+    reason: body.reason,
+    details: body.details,
+    actor: actorOf(req),
+    idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
+  });
+  domainResult(res, out, { conflictId: out.conflictId });
+}
+const assertOwnedExport = (req: Request, id: string) => ownedStructure(req, id);
+
+function structureJson(s: typeof structures.$inferSelect) {
+  return {
+    id: s.id,
+    name: s.name,
+    status: s.status,
+    serviceState: s.serviceState,
+    street: s.street,
+    streetNumber: s.streetNumber,
+    postalCode: s.postalCode,
+    city: s.city,
+    province: s.province,
+    entranceNotes: s.entranceNotes,
+    lat: s.lat,
+    lng: s.lng,
+    coordinatesVerified: s.coordinatesVerified,
+    contactName: s.contactName,
+    contactPhone: s.contactPhoneE164,
+    openingTime: s.openingTime,
+    closingTime: s.closingTime,
+    timezone: s.timezone,
+    cancellationFreeWindowMinutes: s.cancellationFreeWindowMinutes,
+    geocoded: s.lat != null && s.lng != null,
+  };
+}
+function fieldJson(f: typeof fields.$inferSelect) {
+  return { id: f.id, structureId: f.structureId, name: f.name, footballType: f.footballType, environment: f.environment, surface: f.surface, price90Cents: f.price90Cents, status: f.status };
+}
+
+void lt;

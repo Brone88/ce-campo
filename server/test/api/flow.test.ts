@@ -1,0 +1,301 @@
+import { eq } from "drizzle-orm";
+import request from "supertest";
+import { afterAll, describe, expect, it } from "vitest";
+import { schema } from "../../src/db/client";
+import { dispatchOnce, processRow } from "../../src/channels/dispatcher";
+import { as, app, bookingOfSearch, checkFor, closeDb, db, slot, World } from "./helpers";
+
+afterAll(closeDb);
+
+const worlds: World[] = [];
+const newWorld = () => {
+  const x = new World();
+  worlds.push(x);
+  return x;
+};
+afterAll(async () => {
+  for (const x of worlds) await x.cleanup();
+});
+
+/** Due strutture con un campo ciascuna e un giocatore verificato che le ordina [f1, f2]. */
+async function scenario(opts: { auto?: boolean; verified?: boolean } = {}) {
+  const w = newWorld();
+  const s1 = await w.structure();
+  const s2 = await w.structure();
+  const f1 = await w.field(s1.id);
+  const f2 = await w.field(s2.id);
+  const p = await w.player({ order: [f1.id, f2.id], auto: opts.auto ?? false, verified: opts.verified });
+  return { s1, s2, f1, f2, p };
+}
+const searchBody = (start: Date, extra: object = {}) => ({ startAt: start.toISOString(), ...extra });
+
+describe("player API", () => {
+  it("verification gate: 403 verification_required lists what is missing (docs/02 §2.3)", async () => {
+    const { p } = await scenario({ verified: false });
+    const r = await as(p.id).post("/api/searches").send(searchBody(slot(10)));
+    expect(r.status).toBe(403);
+    expect(r.body).toMatchObject({ error: "verification_required", missing: ["email", "phone", "identity"] });
+    // l'anteprima resta possibile e segnala il blocco
+    const prev = await as(p.id).post("/api/searches/preview").send(searchBody(slot(10)));
+    expect(prev.status).toBe(200);
+    expect(prev.body.verification).toEqual({ ok: false, missing: ["email", "phone", "identity"] });
+  });
+
+  it("preferences round-trip (UC29) and the catalog", async () => {
+    const { p, f1, f2 } = await scenario();
+    const cat = await as(p.id).get("/api/catalog");
+    expect(cat.status).toBe(200);
+    expect(cat.body.fields.map((f: { fieldId: string }) => f.fieldId)).toEqual(expect.arrayContaining([f1.id, f2.id]));
+
+    const prefs = { orderedFieldIds: [f2.id, f1.id], excludedFieldIds: [f1.id], automaticBookingDefault: true, footballType: 5, radiusKm: 20, environment: null, maxPriceCents: 9000, home: { lat: 41.9, lng: 12.5, label: "Roma" } };
+    const put = await as(p.id).put("/api/me/prefs").send(prefs);
+    expect(put.status).toBe(200);
+    expect(put.body).toEqual(prefs);
+    expect((await as(p.id).get("/api/me/prefs")).body).toEqual(prefs);
+    expect((await as(p.id).put("/api/me/prefs").send({ ...prefs, radiusKm: 49 })).status).toBe(400); // 0-48 km
+    expect((await as(p.id).put("/api/me/prefs").send({ ...prefs, excludedFieldIds: ["00000000-0000-4000-8000-000000000000"] })).status).toBe(422);
+  });
+
+  it("one active search per player: the second create is a typed 409 with the existing id", async () => {
+    const { p } = await scenario();
+    const first = await as(p.id).post("/api/searches").send(searchBody(slot(11)));
+    expect(first.status).toBe(201);
+    expect(first.body.search).toMatchObject({ status: "SEARCHING", mode: "manual" });
+    expect(first.body.search.options).toHaveLength(2);
+
+    const again = await as(p.id).post("/api/searches").send(searchBody(slot(12)));
+    expect(again.status).toBe(409);
+    expect(again.body).toEqual({ error: "active_search_exists", searchId: first.body.search.id });
+
+    const active = await as(p.id).get("/api/searches/active");
+    expect(active.body.search.id).toBe(first.body.search.id);
+    expect((await as(p.id).get(`/api/searches/${first.body.search.id}`)).status).toBe(200);
+
+    expect((await as(p.id).post(`/api/searches/${first.body.search.id}/cancel`)).status).toBe(200);
+    expect((await as(p.id).post(`/api/searches/${first.body.search.id}/cancel`)).status).toBe(409);
+    expect((await as(p.id).get("/api/searches/active")).body.search).toBeNull();
+  });
+
+  it("a search of another player is invisible (404)", async () => {
+    const a = await scenario();
+    const b = await scenario();
+    const s = await as(a.p.id).post("/api/searches").send(searchBody(slot(13)));
+    expect((await as(b.p.id).get(`/api/searches/${s.body.search.id}`)).status).toBe(404);
+    expect((await as(b.p.id).post(`/api/searches/${s.body.search.id}/cancel`)).status).toBe(404);
+  });
+
+  it("FEATURE_SEARCH_RECAP: overrides are honoured by the recap and ignored without it (D3)", async () => {
+    const { p, f1, f2 } = await scenario();
+    const r = await as(p.id).post("/api/searches/preview").send(searchBody(slot(14), { overrides: { mode: "auto", orderedFieldIds: [f2.id, f1.id] } }));
+    expect(r.status).toBe(200);
+    expect(r.body.recapEditable).toBe(true);
+    expect(r.body.mode).toBe("auto");
+    expect(r.body.list.map((x: { fieldId: string }) => x.fieldId)).toEqual([f2.id, f1.id]);
+  });
+
+  it("option accept: Idempotency-Key makes the HTTP click idempotent; a late click without key is a duplicate, not a second booking", async () => {
+    const { p, s1, s2, f1, f2 } = await scenario({ auto: false });
+    const start = slot(15);
+    const created = await as(p.id).post("/api/searches").send(searchBody(start));
+    const sid = created.body.search.id as string;
+
+    // un'alternativa (2a scelta) risponde SI: «Vuoi prenotare?»
+    const check = (await checkFor(f2.id, start))!;
+    const ans = await as(s2.gestoreId).post(`/api/gestore/checks/${check.id}/answer`).send({ answer: "yes" });
+    expect(ans.status).toBe(200);
+    const search = (await as(p.id).get(`/api/searches/${sid}`)).body.search;
+    const opt = search.options.find((o: { fieldId: string }) => o.fieldId === f2.id);
+    expect(opt.state).toBe("available");
+    expect(search.status).toBe("OPTIONS_AVAILABLE");
+
+    const key = `idem-${Math.random().toString(36).slice(2)}`;
+    const a1 = await as(p.id).post(`/api/searches/${sid}/options/${opt.id}/accept`).set("Idempotency-Key", key);
+    expect(a1.status).toBe(200);
+    expect(a1.body).toMatchObject({ status: "booked", duplicate: false });
+    const a2 = await as(p.id).post(`/api/searches/${sid}/options/${opt.id}/accept`).set("Idempotency-Key", key);
+    expect(a2.status).toBe(200);
+    expect(a2.body).toMatchObject({ status: "booked", bookingId: a1.body.bookingId, code: a1.body.code, duplicate: true });
+    const a3 = await as(p.id).post(`/api/searches/${sid}/options/${opt.id}/accept`);
+    expect(a3.body).toMatchObject({ bookingId: a1.body.bookingId, duplicate: true });
+
+    const b = await bookingOfSearch(sid);
+    expect(b?.id).toBe(a1.body.bookingId);
+    // prenotazioni del giocatore
+    const list = await as(p.id).get("/api/bookings");
+    expect(list.body.bookings.map((x: { id: string }) => x.id)).toContain(b!.id);
+    const detail = await as(p.id).get(`/api/bookings/${b!.id}`);
+    expect(detail.body.booking).toMatchObject({ code: a1.body.code, status: "BOOKED", fieldId: f2.id });
+    // un altro giocatore non la vede
+    const other = await scenario();
+    expect((await as(other.p.id).get(`/api/bookings/${b!.id}`)).status).toBe(404);
+    // la struttura 1 non ha nulla
+    expect(f1.id).not.toBe(b!.fieldId);
+    expect(s1.id).not.toBe(b!.structureId);
+  });
+
+  it("decline: «No» drops the option for this search only", async () => {
+    const { p, s2, f2 } = await scenario({ auto: false });
+    const start = slot(16);
+    const sid = (await as(p.id).post("/api/searches").send(searchBody(start))).body.search.id as string;
+    const check = (await checkFor(f2.id, start))!;
+    await as(s2.gestoreId).post(`/api/gestore/checks/${check.id}/answer`).send({ answer: "yes" });
+    const opt = (await as(p.id).get(`/api/searches/${sid}`)).body.search.options.find((o: { fieldId: string }) => o.fieldId === f2.id);
+    expect((await as(p.id).post(`/api/searches/${sid}/options/${opt.id}/decline`)).status).toBe(200);
+    expect((await as(p.id).post(`/api/searches/${sid}/options/${opt.id}/decline`)).status).toBe(409);
+    expect(await bookingOfSearch(sid)).toBeUndefined();
+  });
+});
+
+describe("gestore API: authorization and workflow", () => {
+  it("a gestore cannot touch another structure (403) but sees his own", async () => {
+    const { s1, s2, f1, f2, p } = await scenario({ auto: true });
+    const start = slot(20);
+    await as(p.id).post("/api/searches").send(searchBody(start));
+    const c1 = (await checkFor(f1.id, start))!;
+    const c2 = (await checkFor(f2.id, start))!;
+
+    // elenco: solo le proprie verifiche, anonime
+    const mine = await as(s1.gestoreId).get("/api/gestore/checks");
+    expect(mine.status).toBe(200);
+    expect(mine.body.checks.map((c: { id: string }) => c.id)).toEqual([c1.id]);
+    expect(JSON.stringify(mine.body)).not.toMatch(/player|userId|phone/i);
+
+    expect((await as(s1.gestoreId).post(`/api/gestore/checks/${c2.id}/answer`).send({ answer: "yes" })).status).toBe(403);
+    expect((await as(s1.gestoreId).get(`/api/gestore/calendar?fieldId=${f2.id}`)).status).toBe(403);
+    expect((await as(s1.gestoreId).put(`/api/gestore/fields/${f2.id}`).send({ name: "Rubato" })).status).toBe(403);
+    expect((await as(s1.gestoreId).get(`/api/gestore/structure?structureId=${s2.id}`)).status).toBe(403);
+    expect((await as(s1.gestoreId).post("/api/gestore/external-events").send({ fieldId: f2.id, from: start.toISOString(), to: new Date(start.getTime() + 5400_000).toISOString() })).status).toBe(403);
+    expect((await as(s1.gestoreId).post("/api/gestore/delegations/preview").send({ kind: "single", fieldId: f2.id, startAt: start.toISOString() })).status).toBe(403);
+    // un giocatore non e' un gestore
+    expect((await as(p.id).get("/api/gestore/checks")).status).toBe(403);
+
+    // SI sul proprio campo: prenotazione automatica (auto ON) e dettaglio con i dati autorizzati
+    expect((await as(s1.gestoreId).post(`/api/gestore/checks/${c1.id}/answer`).send({ answer: "yes" })).status).toBe(200);
+    const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, f1.id));
+    expect(b?.status).toBe("BOOKED");
+    const detail = await as(s1.gestoreId).get(`/api/gestore/bookings/${b!.id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.booking.player).toMatchObject({ name: p.name, phone: p.phoneE164 });
+    expect((await as(s2.gestoreId).get(`/api/gestore/bookings/${b!.id}`)).status).toBe(403);
+
+    // segnalazione di variazione (UC17): solo la struttura della prenotazione
+    expect((await as(s2.gestoreId).post(`/api/gestore/bookings/${b!.id}/conflict`).send({ reason: "other" })).status).toBe(403);
+    const cf = await as(s1.gestoreId).post(`/api/bookings/${b!.id}/conflict`).send({ reason: "already_busy", details: "Doppia prenotazione" });
+    expect(cf.status).toBe(200);
+    expect((await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking.status).toBe("CONFLICT_REPORTED");
+  });
+
+  it("calendar, external events, delegations preview, channels, call windows and service state", async () => {
+    const w = newWorld();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const g = s.gestoreId;
+    const day = slot(30);
+    const dayStr = day.toISOString().slice(0, 10);
+
+    const cal = await as(g).get(`/api/gestore/calendar?fieldId=${f.id}&from=${dayStr}&to=${dayStr}`);
+    expect(cal.status).toBe(200);
+    expect(cal.body.slots.length).toBeGreaterThan(0);
+    expect(cal.body.slots[0]).toMatchObject({ state: "UNKNOWN", symbol: "…" });
+
+    const from = cal.body.slots[0].startAt as string;
+    const to = cal.body.slots[0].endAt as string;
+    const ev = await as(g).post("/api/gestore/external-events").send({ fieldId: f.id, from, to, note: "Stefano" });
+    expect(ev.status).toBe(201);
+    const cal2 = await as(g).get(`/api/gestore/calendar?fieldId=${f.id}&from=${dayStr}&to=${dayStr}`);
+    expect(cal2.body.slots[0].state).toBe("EXTERNAL_BUSY");
+    expect((await as(g).delete(`/api/gestore/external-events/${ev.body.eventId}`)).status).toBe(200);
+    expect((await as(g).get(`/api/gestore/calendar?fieldId=${f.id}&from=${dayStr}&to=${dayStr}`)).body.slots[0].state).toBe("UNKNOWN");
+
+    const prev = await as(g).post("/api/gestore/delegations/preview").send({ kind: "single", fieldId: f.id, startAt: from });
+    expect(prev.status).toBe(200);
+    expect(prev.body).toMatchObject({ included: 1, excluded: 0 });
+    const del = await as(g).post("/api/gestore/delegations").send({ kind: "single", fieldId: f.id, startAt: from });
+    expect(del.status).toBe(201);
+    expect((await as(g).get(`/api/gestore/calendar?fieldId=${f.id}&from=${dayStr}&to=${dayStr}`)).body.slots[0].state).toBe("DELEGATED_FREE");
+    expect((await as(g).post(`/api/gestore/delegations/${del.body.delegationId}/revoke`)).status).toBe(200);
+
+    // canali e fasce (UC34)
+    const ch = await as(g).get("/api/gestore/channels");
+    expect(ch.body).toMatchObject({ primary: "phone", phone: { verified: true, isPrimary: true } });
+    const win = { windows: [1, 2, 3, 4, 5].map((d) => ({ dayOfWeek: d, startMinute: 540, endMinute: 1260 })), exceptions: [{ date: "2037-08-15", startMinute: 600, endMinute: 720, enabled: true }] };
+    const cw = await as(g).put("/api/gestore/call-windows").send(win);
+    expect(cw.status).toBe(200);
+    expect(cw.body.windows).toHaveLength(5);
+    expect((await as(g).put("/api/gestore/call-windows").send({ windows: [{ dayOfWeek: 1, startMinute: 600, endMinute: 600 }], exceptions: [] })).status).toBe(422);
+    expect((await as(g).put("/api/gestore/call-windows").send({ windows: [{ dayOfWeek: 1, startMinute: 540, endMinute: 720 }, { dayOfWeek: 1, startMinute: 700, endMinute: 800 }], exceptions: [] })).status).toBe(422);
+    expect((await as(g).put("/api/gestore/channels").send({ primary: "telegram" })).status).toBe(409); // non collegato
+
+    // struttura e campi
+    const st = await as(g).put("/api/gestore/structure").send({ street: "Via Prova", streetNumber: "1", city: "Roma", postalCode: "00100" });
+    expect(st.status).toBe(200);
+    const nf = await as(g).post("/api/gestore/fields").send({ name: "Campo nuovo", footballType: 7, environment: "indoor", price90Cents: 9500 });
+    expect(nf.status).toBe(201);
+    expect((await as(g).put(`/api/gestore/fields/${nf.body.field.id}`).send({ price90Cents: 10000 })).body.field.price90Cents).toBe(10000);
+    expect((await as(g).post("/api/gestore/fields").send({ name: "Campo nuovo", footballType: 7, environment: "indoor", price90Cents: 9500 })).status).toBe(409);
+    expect((await as(g).post("/api/gestore/fields").send({ name: "Campo 13", footballType: 13, environment: "indoor", price90Cents: 1 })).status).toBe(400);
+
+    // nessun contatore consumi per il gestore (D19)
+    expect((await as(g).get("/api/gestore/usage")).status).toBe(404);
+    expect((await as(g).get("/api/gestore/consumption")).status).toBe(404);
+
+    // stato del servizio: il gestore lo legge, lo cambia solo l'admin
+    expect((await as(g).get("/api/gestore/service-state")).body.serviceState).toBe("setup");
+  });
+
+  it("gestore registration: structure + session + phone OTP (docs/03 §1)", async () => {
+    const agent = request.agent(app);
+    const email = `g${Date.now().toString(36)}@test.local`;
+    const reg = await agent.post("/api/gestore/register").send({
+      name: "Referente Prova",
+      email,
+      password: "password-di-prova",
+      terms: true,
+      phone: "+393205550101",
+      structure: { name: `Struttura ${Date.now().toString(36)}`, street: "Via Roma", streetNumber: "10", postalCode: "00100", city: "Roma", province: "RM" },
+    });
+    expect(reg.status).toBe(201);
+    expect(reg.body.user.role).toBe("gestore");
+    expect(reg.body.structures).toHaveLength(1);
+    expect(reg.body.structures[0]).toMatchObject({ status: "draft", serviceState: "setup" });
+    expect((await agent.get("/api/gestore/structure")).status).toBe(200);
+    expect((await request(app).post("/api/gestore/register").send({ name: "x", email, password: "password-di-prova", terms: true, phone: "+393205550101", structure: { name: "Altra", street: "Via", postalCode: "00100", city: "Roma" } })).status).toBe(409);
+  });
+});
+
+describe("production surface", () => {
+  it("there are no demo routes and the dev header grants nothing", async () => {
+    const { p } = await scenario();
+    for (const path of ["/api/demo/state", "/api/demo/reset", "/api/demo/switch", "/identity/cie/start"]) {
+      expect((await as(p.id).post(path).send({ role: "gestore" })).status).toBe(404);
+    }
+    expect((await request(app).get("/api/me").set("X-Dev-User-Id", p.id)).status).toBe(401);
+    expect((await as(p.id).get("/api/me")).status).toBe(200);
+    const config = (await request(app).get("/api/config")).body;
+    expect(Object.keys(config.features).sort()).toEqual(["providers", "searchRecap"]);
+    // lo stato dell'abbonamento non si cambia piu' dal lato gestore
+    expect((await as(p.id).put("/api/gestore/service-state").send({ serviceState: "active" })).status).toBeGreaterThanOrEqual(400);
+  });
+
+  it("the gestore answers the check: booking made, the notice call goes out through the provider", async () => {
+    const { p, s1, f1 } = await scenario({ auto: true });
+    const start = slot(40);
+    const created = await as(p.id).post("/api/searches").send(searchBody(start));
+    expect(created.status).toBe(201);
+
+    const pending = (await checkFor(f1.id, start))!;
+    expect(pending).toBeTruthy();
+    const ans = await as(s1.gestoreId).post(`/api/gestore/checks/${pending.id}/answer`).send({ answer: "yes" });
+    expect(ans.status).toBe(200);
+    const b = await bookingOfSearch(created.body.search.id);
+    expect(b?.status).toBe("BOOKED");
+
+    const [row] = (await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.bookingId, b!.id))).filter((r) => r.kind === "booking.notice");
+    expect(row).toBeTruthy();
+    expect(row!.structureId).toBe(s1.id);
+    await processRow({ ...row!, attempts: 1 });
+    const [after] = await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.id, row!.id));
+    expect(after!.status).toBe("sent");
+    void dispatchOnce;
+  });
+});

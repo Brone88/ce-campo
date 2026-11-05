@@ -1,0 +1,221 @@
+/**
+ * Voce Telnyx.
+ *  - POST /webhooks/telnyx/voice/inbound: eventi Call Control di ENTRAMBE le direzioni (stesso URL della Voice App).
+ *    incoming + call.initiated: gate whitelist -> answer con assistente / reject.
+ *    outgoing + call.answered: avvia l'assistente (ai_assistant_start).
+ *    call.hangup: durata connessa -> usage + domainCommands.recordCallOutcome.
+ *  - POST /webhooks/telnyx/assistant/init: variabili dinamiche del Telnyx AI Assistant (brand da env).
+ *  - POST /webhooks/telnyx/assistant/tools/record-structure-response: risposta della struttura -> answerCheck.
+ */
+import { randomBytes } from "node:crypto";
+import express, { Router } from "express";
+import { and, eq, isNotNull } from "drizzle-orm";
+import { env } from "../../config/env";
+import { db, schema } from "../../db/client";
+import { claimEvent } from "../../channels/events";
+import { ensureOperationFor } from "../../channels/call-ops";
+import { normalizePhone } from "../../channels/phone";
+import { bearerMatches } from "../../channels/secrets";
+import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
+import { baseVoiceVariables } from "../../channels/templates";
+import { identifyGestoreCaller } from "../../channels/voice-identity";
+import { getCallToken, getVoiceContext, saveCallToken, setVoiceContext, storeCallResult } from "../../channels/voice-context";
+import { domainCommands } from "../../domain/commands";
+import { registerAssistantTools, structureVariables } from "./telnyx-tools";
+import { runInOperation } from "../../metering";
+import { answerCallWithAssistant, recordCallHangup, rejectCall, startAssistant, decodeClientState } from "../../metering/providers/telnyx";
+
+export const telnyxVoiceRouter: Router = Router();
+export const telnyxAssistantRouter: Router = Router();
+
+/* ───────────────────────── Whitelist (chiamate in ingresso) ───────────────────────── */
+
+export function envWhitelist(): Set<string> {
+  return new Set((env.TELNYX_INBOUND_WHITELIST ?? "").split(",").map((s) => normalizePhone(s)).filter((x): x is string => !!x));
+}
+
+/** Contatti struttura: telefono di contatto della struttura e telefono verificato dei gestori. */
+export async function isKnownStructureContact(phone: string): Promise<boolean> {
+  const [s] = await db.select({ id: schema.structures.id }).from(schema.structures).where(eq(schema.structures.contactPhoneE164, phone)).limit(1);
+  if (s) return true;
+  const [u] = await db
+    .select({ id: schema.users.id })
+    .from(schema.users)
+    .where(and(eq(schema.users.phoneE164, phone), eq(schema.users.role, "gestore"), isNotNull(schema.users.phoneVerifiedAt)))
+    .limit(1);
+  return !!u;
+}
+
+export async function isAuthorizedCaller(caller: string | null): Promise<boolean> {
+  if (!caller) return false;
+  if (envWhitelist().has(caller)) return true;
+  return isKnownStructureContact(caller);
+}
+
+/* ───────────────────────── Eventi di chiamata ───────────────────────── */
+
+type CallPayload = {
+  call_control_id?: string;
+  connection_id?: string;
+  direction?: string;
+  from?: string;
+  to?: string;
+  client_state?: string;
+  start_time?: string;
+  end_time?: string;
+  hangup_cause?: string;
+};
+
+async function onInitiated(p: CallPayload): Promise<void> {
+  const callId = p.call_control_id!;
+  if (p.direction !== "incoming") return; // chiamata in uscita: la gestiamo noi
+  if (p.connection_id !== env.TELNYX_VOICE_APP_ID) {
+    console.warn("[voice] ignored call for another connection");
+    return;
+  }
+  const caller = normalizePhone(p.from);
+  const destination = normalizePhone(p.to);
+  const authorized =
+    !!env.TELNYX_API_KEY && !!env.TELNYX_ASSISTANT_ID && !!caller && !!destination && destination === normalizePhone(env.TELNYX_INBOUND_NUMBER) && (await isAuthorizedCaller(caller));
+  console.log("[voice] inbound", { authorized, callerLast4: caller?.slice(-4) ?? "UNKNOWN" });
+  const op = await ensureOperationFor({ channel: "voice", actorRole: "gestore" });
+  const who = authorized && caller ? await identifyGestoreCaller(caller) : { userId: null, structureIds: [] };
+  await setVoiceContext(callId, { direction: "incoming", operationId: op.operationId, operationType: op.type, gestoreUserId: who.userId, structureIds: who.structureIds });
+  await runInOperation(op, () => (authorized ? answerCallWithAssistant(callId) : rejectCall(callId)));
+}
+
+async function onAnswered(p: CallPayload): Promise<void> {
+  const callId = p.call_control_id!;
+  await setVoiceContext(callId, { answeredAt: new Date().toISOString(), direction: p.direction === "outgoing" ? "outgoing" : "incoming" });
+  if (p.direction === "outgoing" && decodeClientState(p.client_state)?.outboxId) {
+    const outboxId = String(decodeClientState(p.client_state)!.outboxId);
+    const op = await ensureOperationFor({ outboxId, channel: "voice", actorRole: "system" });
+    await runInOperation(op, () => startAssistant(callId));
+  }
+}
+
+async function onHangup(p: CallPayload): Promise<void> {
+  const callId = p.call_control_id!;
+  const ctx = await getVoiceContext(callId);
+  const state = decodeClientState(p.client_state);
+  const outboxId = ctx?.outboxId ?? (state?.outboxId ? String(state.outboxId) : undefined);
+  const end = p.end_time ? Date.parse(p.end_time) : Date.now();
+  const answeredAt = ctx?.answeredAt ? Date.parse(ctx.answeredAt) : NaN;
+  const seconds = Number.isFinite(answeredAt) && Number.isFinite(end) ? Math.max(0, Math.round((end - answeredAt) / 1000)) : 0;
+  const direction = p.direction === "outgoing" ? "outbound" : "inbound";
+
+  const op = await ensureOperationFor({ outboxId, channel: "voice", actorRole: outboxId ? "system" : "gestore" });
+  await runInOperation(op, () => recordCallHangup(callId, seconds, direction));
+
+  if (outboxId) {
+    try {
+      await domainCommands.recordCallOutcome({ outboxId, outcome: seconds > 0 ? "answered" : "no_answer", providerRef: callId });
+    } catch (e) {
+      console.error("[voice] recordCallOutcome failed:", (e as Error).message);
+    }
+  }
+}
+
+telnyxVoiceRouter.post("/inbound", express.raw({ type: "application/json", limit: "64kb" }), (req, res) => {
+  if (!verifyTelnyxRequest(req)) return res.sendStatus(403);
+  let event: { data?: { id?: string; event_type?: string; payload?: CallPayload } };
+  try {
+    event = JSON.parse((req.body as Buffer).toString("utf8"));
+  } catch {
+    return res.sendStatus(400);
+  }
+  const type = event.data?.event_type;
+  const payload = event.data?.payload;
+  res.sendStatus(200);
+  if (!payload?.call_control_id || !type) return;
+  const handler = type === "call.initiated" ? onInitiated : type === "call.answered" ? onAnswered : type === "call.hangup" ? onHangup : null;
+  if (!handler) return;
+  void (async () => {
+    // Dedupe per id evento, oppure per (tipo, chiamata) se manca.
+    if (!(await claimEvent("telnyx-voice", event.data?.id ?? `${type}:${payload.call_control_id}`, type))) return;
+    await handler(payload);
+  })().catch((e) => console.error(`[voice] ${type} failed:`, (e as Error).message));
+});
+
+/* ───────────────────────── Assistente: init + tool ───────────────────────── */
+
+telnyxAssistantRouter.post("/init", express.raw({ type: "application/json", limit: "64kb" }), async (req, res) => {
+  if (!env.TELNYX_PUBLIC_KEY || !env.TELNYX_ASSISTANT_ID) return res.sendStatus(503);
+  if (!verifyTelnyxRequest(req)) return res.sendStatus(403);
+  let event: { data?: { event_type?: string; payload?: { assistant_id?: string; telnyx_conversation_channel?: string; call_control_id?: string } } };
+  try {
+    event = JSON.parse((req.body as Buffer).toString("utf8"));
+  } catch {
+    return res.sendStatus(400);
+  }
+  if (event.data?.event_type !== "assistant.initialization") return res.sendStatus(400);
+  const p = event.data.payload;
+  if (p?.assistant_id !== env.TELNYX_ASSISTANT_ID || p.telnyx_conversation_channel !== "phone_call" || !p.call_control_id) {
+    return res.sendStatus(403);
+  }
+  try {
+    const ctx = await getVoiceContext(p.call_control_id);
+    const callToken = randomBytes(32).toString("hex");
+    await saveCallToken(callToken, { callControlId: p.call_control_id, outboxId: ctx?.outboxId, result: null });
+    const variables = ctx?.variables ?? baseVoiceVariables("inbound");
+    const extra = await structureVariables(p.call_control_id, variables);
+    return res.json({ dynamic_variables: { ...variables, ...extra, call_token: callToken } });
+  } catch (e) {
+    console.error("[assistant] init failed:", (e as Error).message);
+    return res.sendStatus(500);
+  }
+});
+
+registerAssistantTools(telnyxAssistantRouter);
+
+const AVAILABILITY = ["available", "unavailable", "unknown"] as const;
+
+telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ type: "application/json", limit: "64kb" }), async (req, res) => {
+  if (!bearerMatches(req.get("authorization"), env.TELNYX_TOOLS_SECRET)) return res.sendStatus(401);
+  const token = req.get("x-call-token");
+  if (!token) return res.sendStatus(400);
+  const call = await getCallToken(token);
+  if (!call) return res.status(404).json({ ok: false, error: "CALL_NOT_FOUND" });
+  if (call.result) return res.json({ ok: true, duplicate: true, message: "Risultato già registrato" });
+
+  let input: Record<string, unknown>;
+  try {
+    input = JSON.parse((req.body as Buffer).toString("utf8")) ?? {};
+  } catch {
+    return res.status(400).json({ ok: false, error: "INVALID_JSON" });
+  }
+  const { availability, price_eur, alternative, notes } = input;
+  const valid =
+    AVAILABILITY.includes(availability as (typeof AVAILABILITY)[number]) &&
+    (price_eur == null || (typeof price_eur === "number" && Number.isFinite(price_eur) && price_eur >= 0 && price_eur <= 1000)) &&
+    (alternative == null || (typeof alternative === "string" && alternative.length <= 500)) &&
+    (notes == null || (typeof notes === "string" && notes.length <= 1000));
+  if (!valid) return res.status(422).json({ ok: false, error: "INVALID_PARAMETERS" });
+
+  // Chiamata di verifica: la risposta passa dallo stesso servizio di dominio delle API.
+  if (call.outboxId && availability !== "unknown") {
+    try {
+      const [row] = await db.select({ payload: schema.notificationsOutbox.payload }).from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.id, call.outboxId)).limit(1);
+      const checkId = (row?.payload as { checkId?: string } | null)?.checkId;
+      if (checkId) {
+        const op = await ensureOperationFor({ outboxId: call.outboxId, channel: "voice", actorRole: "system" });
+        await runInOperation(op, () =>
+          domainCommands.answerCheck({
+            checkId,
+            answer: availability === "available" ? "yes" : "no",
+            actor: { userId: null, role: "system", channel: "voice" },
+            idempotencyKey: `voice:${call.callControlId}`,
+          }),
+        );
+      }
+    } catch (e) {
+      console.error("[assistant] answerCheck failed:", (e as Error).message);
+      return res.status(500).json({ ok: false, error: "COMMAND_FAILED" });
+    }
+  }
+  // The result is stored only after the command succeeded: a failed attempt can be retried, a replay
+  // is absorbed by answerCheck's own idempotency key.
+  const stored = await storeCallResult(token, { availability, price_eur: price_eur ?? null, alternative: alternative ?? "", notes: notes ?? "", recordedAt: new Date().toISOString() });
+  if (!stored) return res.json({ ok: true, duplicate: true, message: "Risultato già registrato" });
+  return res.json({ ok: true, message: "Risposta registrata. Nessuna prenotazione confermata." });
+});

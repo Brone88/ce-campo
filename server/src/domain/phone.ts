@@ -1,0 +1,287 @@
+/**
+ * Phone policy (docs/03 §4-5, D2): fallback call for unanswered checks inside the allowed windows,
+ * retry of unanswered calls with a limit, escalation. Booking notices never fall back and never
+ * change the booking status.
+ */
+import { and, eq, lte, sql } from "drizzle-orm";
+import { db, schema } from "../db/client";
+import { completeOperation, runInOperation } from "../metering";
+import type { CallOutcomeInput } from "./commands";
+import { domainConfig } from "./config";
+import { refreshSearch } from "./searchState";
+import { enqueueNotification } from "./ports";
+import { finishCheckOp } from "./metering";
+import { cancelCheckOutbox } from "./slots";
+import { addDays, isoWeekday, localToUtc, utcToLocal } from "./time";
+import { audit, runTx } from "./tx";
+
+const { callWindows, structures, availabilityChecks, notificationsOutbox, searchOptions, slotStates, operations } = schema;
+
+/** «Durante il giorno 09:00-21:00»: used when the gestore has not configured any window yet. */
+const DEFAULT_WINDOW = { startMinute: 9 * 60, endMinute: 21 * 60 };
+
+/**
+ * First instant >= `from` at which a phone call is allowed (the later of `from` and the window start,
+ * strictly before the window end). Exceptions by date replace that day's weekly windows. Europe/Rome.
+ */
+export async function nextCallTime(structureId: string, from: Date): Promise<Date | null> {
+  const [st] = await db.select({ tz: structures.timezone }).from(structures).where(eq(structures.id, structureId));
+  const tz = st?.tz ?? domainConfig.timezone;
+  const rows = await db.select().from(callWindows).where(eq(callWindows.structureId, structureId));
+  const configured = rows.length > 0;
+  const startLocal = utcToLocal(from, tz);
+  let day = { year: startLocal.year, month: startLocal.month, day: startLocal.day };
+
+  for (let i = 0; i < 15; i++, day = addDays(day, 1)) {
+    const dateKey = `${String(day.year).padStart(4, "0")}-${String(day.month).padStart(2, "0")}-${String(day.day).padStart(2, "0")}`;
+    let wins: Array<{ startMinute: number; endMinute: number }>;
+    if (!configured) {
+      wins = [DEFAULT_WINDOW];
+    } else {
+      const exc = rows.filter((r) => r.exceptionDate === dateKey);
+      const source = exc.length > 0 ? exc : rows.filter((r) => r.exceptionDate == null && r.dayOfWeek === isoWeekday(day));
+      wins = source.filter((r) => r.enabled).sort((a, b) => a.startMinute - b.startMinute);
+    }
+    for (const w of wins) {
+      const startUtc = localToUtc(day.year, day.month, day.day, Math.floor(w.startMinute / 60), w.startMinute % 60, tz);
+      const endUtc =
+        w.endMinute >= 1440
+          ? localToUtc(day.year, day.month, day.day + 1, 0, 0, tz)
+          : localToUtc(day.year, day.month, day.day, Math.floor(w.endMinute / 60), w.endMinute % 60, tz);
+      if (from < endUtc) return from > startUtc ? from : startUtc;
+    }
+  }
+  return null;
+}
+
+export async function isWithinCallWindow(structureId: string, at: Date): Promise<boolean> {
+  const t = await nextCallTime(structureId, at);
+  return t != null && t.getTime() === at.getTime();
+}
+
+async function checkOperationContext(checkId: string) {
+  const [op] = await db
+    .select({ id: operations.id })
+    .from(operations)
+    .where(and(eq(operations.type, "availability_check"), eq(operations.checkId, checkId)))
+    .limit(1);
+  return op ? { operationId: op.id, type: "availability_check" as const } : undefined;
+}
+
+export type FallbackResult =
+  | { status: "enqueued"; notBefore: Date }
+  | { status: "skipped"; reason: "not_found" | "not_checking" | "already_called" | "too_early" | "no_window" };
+
+/**
+ * Fires `GESTORE_CHECK_FALLBACK_MINUTES` after a check was requested. If the check is still CHECKING it
+ * enqueues ONE phone call (same anonymous question) no earlier than the next allowed window; if the check
+ * is answered before the window starts the call is withdrawn by answerCheck.
+ */
+export async function runCheckFallback(checkId: string, now = new Date()): Promise<FallbackResult> {
+  const [check] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, checkId));
+  if (!check) return { status: "skipped", reason: "not_found" };
+  if (check.status !== "CHECKING") return { status: "skipped", reason: "not_checking" };
+  if (check.phoneAttempts > 0) return { status: "skipped", reason: "already_called" };
+  if (check.fallbackAt && now < check.fallbackAt) return { status: "skipped", reason: "too_early" };
+  const notBefore = await nextCallTime(check.structureId, now);
+  if (!notBefore) return { status: "skipped", reason: "no_window" };
+
+  const [fieldRow] = await db
+    .select({ fieldName: schema.fields.name, structureName: structures.name })
+    .from(schema.fields)
+    .innerJoin(structures, eq(structures.id, schema.fields.structureId))
+    .where(eq(schema.fields.id, check.fieldId));
+  const ctx = await checkOperationContext(checkId);
+
+  const res = await runTx(async (c) => {
+    const claimed = await c.tx
+      .update(availabilityChecks)
+      .set({ phoneAttempts: 1 })
+      .where(and(eq(availabilityChecks.id, checkId), eq(availabilityChecks.status, "CHECKING"), eq(availabilityChecks.phoneAttempts, 0)))
+      .returning({ id: availabilityChecks.id });
+    if (claimed.length === 0) return false;
+    const send = () =>
+      enqueueNotification(c.tx, {
+        kind: "check.fallback_call",
+        structureId: check.structureId,
+        channel: "phone",
+        notBefore,
+        payload: {
+          checkId,
+          structureId: check.structureId,
+          structureName: fieldRow?.structureName,
+          fieldId: check.fieldId,
+          fieldName: fieldRow?.fieldName,
+          startAt: check.startAt.toISOString(),
+          endAt: check.endAt.toISOString(),
+          phoneAttempt: 1,
+        },
+      });
+    if (ctx) await runInOperation(ctx, send);
+    else await send();
+    await audit(c.tx, {
+      type: "availability.check.fallback_call.requested",
+      entityType: "check",
+      entityId: checkId,
+      payload: { notBefore, deferred: notBefore.getTime() > now.getTime() },
+    });
+    return true;
+  });
+  if (!res) return { status: "skipped", reason: "already_called" };
+  return { status: "enqueued", notBefore };
+}
+
+/** Safety net for restarts: fire the fallback of every check whose time has come. */
+export async function sweepDueFallbacks(now = new Date()): Promise<number> {
+  const due = await db
+    .select({ id: availabilityChecks.id })
+    .from(availabilityChecks)
+    .where(
+      and(
+        eq(availabilityChecks.status, "CHECKING"),
+        eq(availabilityChecks.phoneAttempts, 0),
+        lte(availabilityChecks.fallbackAt, now),
+      ),
+    );
+  let n = 0;
+  for (const d of due) {
+    const r = await runCheckFallback(d.id, now);
+    if (r.status === "enqueued") n++;
+  }
+  return n;
+}
+
+/** The fallback call found nobody: the check expires, waiting options are dropped (op not_completed). */
+async function expireCheck(checkId: string) {
+  await runTx(async (c) => {
+    const { tx } = c;
+    const [ch] = await tx
+      .update(availabilityChecks)
+      .set({ status: "EXPIRED", reason: "no_answer" })
+      .where(and(eq(availabilityChecks.id, checkId), eq(availabilityChecks.status, "CHECKING")))
+      .returning();
+    if (!ch) return;
+    await cancelCheckOutbox(tx, [checkId], "expired");
+    await tx
+      .update(slotStates)
+      .set({ state: "UNKNOWN", updatedAt: new Date(), version: sql`${slotStates.version} + 1` })
+      .where(
+        and(
+          eq(slotStates.fieldId, ch.fieldId),
+          eq(slotStates.startAt, ch.startAt),
+          eq(slotStates.endAt, ch.endAt),
+          eq(slotStates.state, "CHECKING"),
+        ),
+      );
+    const waiting = await tx
+      .update(searchOptions)
+      .set({ state: "unavailable", updatedAt: new Date() })
+      .where(and(eq(searchOptions.checkId, checkId), eq(searchOptions.state, "pending")))
+      .returning();
+    await audit(tx, { type: "availability.check.expired", entityType: "check", entityId: checkId });
+    for (const sid of new Set(waiting.map((w) => w.searchId))) await refreshSearch(c, sid);
+    c.after.push(() => finishCheckOp(checkId, "not_completed"));
+  });
+}
+
+/**
+ * Result of a phone call placed by the dispatcher for a `booking.notice` or a `check.fallback_call`.
+ * Answered: done. No answer: retry every PHONE_RETRY_INTERVAL_MIN up to PHONE_RETRY_MAX retries, then an
+ * audited escalation. The booking is never touched (docs/03 §4: «Non dipende dall'esito della chiamata»).
+ */
+export async function recordCallOutcome(input: CallOutcomeInput, now = new Date()): Promise<void> {
+  const [row] = await db.select().from(notificationsOutbox).where(eq(notificationsOutbox.id, input.outboxId));
+  if (!row) return;
+  const isNotice = row.kind === "booking.notice";
+  const isFallback = row.kind === "check.fallback_call";
+  if (!isNotice && !isFallback) return;
+  const payload = (row.payload ?? {}) as Record<string, unknown>;
+  const attempt = typeof payload.phoneAttempt === "number" ? payload.phoneAttempt : 1;
+  const operationId = typeof payload.operationId === "string" ? payload.operationId : undefined;
+  const entity = isNotice
+    ? { entityType: "booking", entityId: row.bookingId ?? undefined }
+    : { entityType: "check", entityId: typeof payload.checkId === "string" ? payload.checkId : undefined };
+  const prefix = isNotice ? "booking.notice" : "availability.check.fallback_call";
+
+  if (input.outcome === "answered") {
+    await db
+      .update(notificationsOutbox)
+      .set({ status: "sent", sentAt: now, providerRef: input.providerRef ?? row.providerRef, attempts: attempt })
+      .where(eq(notificationsOutbox.id, row.id));
+    await db.insert(schema.eventsAudit).values({
+      type: isNotice ? "booking.notice.sent" : `${prefix}.answered`,
+      ...entity,
+      actorRole: "system",
+      payload: { attempt, channel: "phone", providerRef: input.providerRef ?? null },
+      operationId: operationId ?? null,
+    });
+    if (isNotice && operationId) await completeOperation(operationId, "completed");
+    return;
+  }
+
+  if (input.outcome === "failed") {
+    // technical failure: logged for operations, never duplicated into a retry loop, booking untouched
+    await db
+      .update(notificationsOutbox)
+      .set({ status: "failed", lastError: "provider_failure", providerRef: input.providerRef ?? row.providerRef, attempts: attempt })
+      .where(eq(notificationsOutbox.id, row.id));
+    await db.insert(schema.eventsAudit).values({
+      type: isNotice ? "booking.notice.failed" : `${prefix}.failed`,
+      ...entity,
+      actorRole: "system",
+      payload: { attempt, channel: "phone" },
+      operationId: operationId ?? null,
+    });
+    if (isNotice && operationId) await completeOperation(operationId, "not_completed");
+    return;
+  }
+
+  // no_answer
+  await db
+    .update(notificationsOutbox)
+    .set({ status: "failed", lastError: "no_answer", providerRef: input.providerRef ?? row.providerRef, attempts: attempt })
+    .where(eq(notificationsOutbox.id, row.id));
+  await db.insert(schema.eventsAudit).values({
+    type: isNotice ? "booking.notice.call.no_answer" : `${prefix}.no_answer`,
+    ...entity,
+    actorRole: "system",
+    payload: { attempt, channel: "phone" },
+    operationId: operationId ?? null,
+  });
+
+  const checkId = typeof payload.checkId === "string" ? payload.checkId : undefined;
+  if (isFallback && checkId) {
+    const [ch] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, checkId));
+    if (!ch || ch.status !== "CHECKING") return; // answered meanwhile: no more calls
+    await db.update(availabilityChecks).set({ phoneAttempts: attempt }).where(eq(availabilityChecks.id, checkId));
+  }
+
+  const retriesDone = attempt - 1;
+  if (retriesDone >= domainConfig.phoneRetryMax) {
+    await db.insert(schema.eventsAudit).values({
+      type: isNotice ? "booking.notice.call.escalated" : `${prefix}.escalated`,
+      ...entity,
+      actorRole: "system",
+      payload: { attempts: attempt, reason: "unreachable" },
+      operationId: operationId ?? null,
+    });
+    if (isNotice && operationId) await completeOperation(operationId, "not_completed");
+    if (isFallback && checkId) await expireCheck(checkId);
+    return; // the booking stays BOOKED
+  }
+
+  let notBefore = new Date(now.getTime() + domainConfig.phoneRetryIntervalMin * 60_000);
+  if (isFallback && row.structureId) {
+    // retries of a fallback question stay inside the allowed call windows
+    notBefore = (await nextCallTime(row.structureId, notBefore)) ?? notBefore;
+  }
+  await db.insert(notificationsOutbox).values({
+    kind: row.kind,
+    userId: row.userId,
+    structureId: row.structureId,
+    bookingId: row.bookingId,
+    channel: "phone",
+    payload: { ...payload, phoneAttempt: attempt + 1 },
+    nextAttemptAt: notBefore,
+  });
+}

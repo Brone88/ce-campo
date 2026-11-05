@@ -1,0 +1,207 @@
+import "@testing-library/jest-dom/vitest";
+import type { ReactElement } from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { AppConfig, DelegationSpecInput } from "@cecampo/shared";
+import { ToastProvider } from "../../components/Toast/Toast";
+import { StaticConfigProvider } from "../../config/ConfigProvider";
+import { RequireAccess } from "../../core/session";
+import { testConfig } from "../../test/helpers";
+import { ALL_DAYS, WEEKDAYS, fromWindows, rangesValid, toWindows } from "./callWindows";
+import { CallWindowsEditor } from "./Channels";
+import { DelegationDialog } from "./Delegations";
+import { CheckCard } from "./Home";
+import { GestoreSubscription } from "./Subscription";
+
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+function renderApp(ui: ReactElement, opts: { route?: string; path?: string; config?: AppConfig } = {}) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <StaticConfigProvider config={opts.config ?? testConfig()}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[opts.route ?? "/"]}>
+            <Routes>
+              <Route path={opts.path ?? "*"} element={ui} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </StaticConfigProvider>
+    </QueryClientProvider>,
+  );
+}
+
+type Handler = (url: string, init?: RequestInit) => unknown;
+function stubFetch(handler: Handler) {
+  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const out = handler(String(input), init);
+    if (out === undefined) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+    return new Response(JSON.stringify(out), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fn);
+  return fn;
+}
+const calls = (fn: ReturnType<typeof stubFetch>, path: string) => fn.mock.calls.filter(([u]) => String(u).includes(path));
+const bodyOf = (call: unknown[]) => JSON.parse(String((call[1] as RequestInit).body));
+
+afterEach(() => vi.unstubAllGlobals());
+
+const me = (role: "player" | "gestore") => ({
+  user: { id: uuid(1), name: "Nome", email: "n@example.com", role, phone: null },
+  verification: { email: true, phone: true, identity: true, identityMethod: null },
+  missing: [],
+  canBook: true,
+  primaryChannel: "phone",
+  authMethods: [],
+  structures: role === "gestore" ? [{ id: uuid(2), name: "Circolo", status: "active", serviceState: "trial" }] : [],
+});
+
+const check = { id: uuid(5), status: "CHECKING", structureId: uuid(2), structureName: "Circolo", fieldId: uuid(3), fieldName: "Campo 1", startAt: "2026-11-10T19:00:00.000Z", endAt: "2026-11-10T20:30:00.000Z", requestedAt: "2026-11-01T10:00:00.000Z", answer: null };
+
+describe("verifica di disponibilità", () => {
+  test("«Sì, libero» risponde yes", async () => {
+    const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : url.includes("/api/gestore/checks") ? { checks: [] } : undefined));
+    renderApp(<CheckCard check={check} />);
+    fireEvent.click(screen.getByText("Sì, libero"));
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/answer")[0]!)).toEqual({ answer: "yes" });
+    expect(await screen.findByText("Disponibilità registrata")).toBeInTheDocument();
+  });
+
+  test("«No, occupato» chiede intervallo e motivo, poi «Registra indisponibilità»", async () => {
+    const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : undefined));
+    renderApp(<CheckCard check={check} />);
+    fireEvent.click(screen.getByText("No, occupato"));
+    expect(screen.getByText("Intervallo occupato")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Prenotazione esterna" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("radio", { name: "Manutenzione" }));
+    fireEvent.click(screen.getByText("Registra indisponibilità"));
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    const body = bodyOf(calls(f, "/answer")[0]!);
+    expect(body).toMatchObject({ answer: "no", reason: "maintenance" });
+    expect(new Date(body.busyFrom).toISOString()).toBe(check.startAt);
+    expect(new Date(body.busyTo).toISOString()).toBe(check.endAt);
+    expect(await screen.findByText("Calendario aggiornato")).toBeInTheDocument();
+  });
+});
+
+describe("delega", () => {
+  const spec = { kind: "single", fieldId: uuid(3), startAt: "2026-11-11T13:00:00.000Z" } as const;
+  const preview = { included: 1, excluded: 0, slots: [{ fieldId: uuid(3), startAt: spec.startAt, endAt: "2026-11-11T14:30:00.000Z", status: "included" }] };
+
+  test("anteprima → «Conferma delega» → «Delega attiva»", async () => {
+    const f = stubFetch((url) => (url.endsWith("/delegations/preview") ? preview : url.endsWith("/delegations") ? { delegationId: uuid(9), preview } : undefined));
+    renderApp(<DelegationDialog spec={spec} tz="Europe/Rome" fieldName="Campo 1" onClose={() => undefined} />);
+    expect(await screen.findByText("Libero e selezionato")).toBeInTheDocument();
+    expect(screen.getByText("Stai affidando a AgenteProva")).toBeInTheDocument();
+    expect(calls(f, "/delegations")).toHaveLength(1);
+    fireEvent.click(screen.getByText("Conferma delega"));
+    expect(await screen.findByText("Delega attiva")).toBeInTheDocument();
+    const create = calls(f, "/api/gestore/delegations").find(([u]) => !String(u).includes("preview"))!;
+    expect(bodyOf(create)).toEqual(spec);
+  });
+
+  test("selezione multipla: righe incluse ed escluse", async () => {
+    const multi: DelegationSpecInput = { kind: "multi", slots: [{ fieldId: uuid(3), startAt: spec.startAt }, { fieldId: uuid(3), startAt: "2026-11-11T14:30:00.000Z" }] };
+    stubFetch((url) =>
+      url.endsWith("/preview")
+        ? { included: 1, excluded: 1, slots: [preview.slots[0], { fieldId: uuid(3), startAt: "2026-11-11T14:30:00.000Z", endAt: "2026-11-11T16:00:00.000Z", status: "excluded", reason: "external" }] }
+        : undefined,
+    );
+    renderApp(<DelegationDialog spec={multi} tz="Europe/Rome" onClose={() => undefined} />);
+    expect(await screen.findByText("Libero · incluso")).toBeInTheDocument();
+    expect(screen.getByText("Occupazione esterna · escluso")).toBeInTheDocument();
+  });
+});
+
+describe("fasce di chiamata", () => {
+  test("serializzazione giorni × fasce", () => {
+    expect(toWindows(WEEKDAYS, [{ start: 540, end: 720 }])).toHaveLength(5);
+    const w = toWindows([6, 7], [{ start: 1080, end: 1260 }, { start: 720, end: 840 }]);
+    expect(w).toEqual([
+      { dayOfWeek: 6, startMinute: 720, endMinute: 840 },
+      { dayOfWeek: 6, startMinute: 1080, endMinute: 1260 },
+      { dayOfWeek: 7, startMinute: 720, endMinute: 840 },
+      { dayOfWeek: 7, startMinute: 1080, endMinute: 1260 },
+    ]);
+    expect(toWindows(ALL_DAYS, [{ start: 0, end: 60 }, { start: 100, end: 200 }])).toHaveLength(14);
+  });
+
+  test("lettura inversa e validazione", () => {
+    expect(fromWindows(toWindows(WEEKDAYS, [{ start: 540, end: 720 }, { start: 900, end: 1200 }]))).toEqual({ days: WEEKDAYS, ranges: [{ start: 540, end: 720 }, { start: 900, end: 1200 }] });
+    expect(fromWindows([]).days).toEqual(ALL_DAYS);
+    expect(rangesValid([{ start: 600, end: 700 }, { start: 650, end: 800 }])).toBe(false);
+    expect(rangesValid([{ start: 700, end: 600 }])).toBe(false);
+  });
+
+  test("«Salva disponibilità» invia PUT /api/gestore/call-windows con il preset scelto", async () => {
+    const f = stubFetch((url) => (url.includes("/call-windows") ? { timezone: "Europe/Rome", windows: [], exceptions: [] } : undefined));
+    renderApp(<CallWindowsEditor structureId={uuid(2)} callWindows={{ timezone: "Europe/Rome", windows: [], exceptions: [] }} />);
+    expect(screen.getByText("Tutti i giorni · 09:00–21:00")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Weekend" }));
+    fireEvent.click(screen.getByRole("button", { name: /Dopo il lavoro/ }));
+    expect(screen.getByText("Weekend · 18:00–21:00")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Salva disponibilità"));
+    await waitFor(() => expect(calls(f, "/call-windows")).toHaveLength(1));
+    const call = calls(f, "/call-windows")[0]!;
+    expect((call[1] as RequestInit).method).toBe("PUT");
+    expect(bodyOf(call)).toEqual({ structureId: uuid(2), windows: [{ dayOfWeek: 6, startMinute: 1080, endMinute: 1260 }, { dayOfWeek: 7, startMinute: 1080, endMinute: 1260 }], exceptions: [] });
+  });
+
+  test("seconda fascia sovrapposta: salvataggio disabilitato", () => {
+    renderApp(<CallWindowsEditor callWindows={{ timezone: "Europe/Rome", windows: [{ id: "1", dayOfWeek: 1, startMinute: 540, endMinute: 1440 }], exceptions: [] }} />);
+    fireEvent.click(screen.getByText("+ Aggiungi una seconda fascia"));
+    expect(screen.getByText("Salva disponibilità")).toBeDisabled();
+  });
+});
+
+describe("abbonamento (nessun contatore consumi, D19)", () => {
+  const serviceState = { structureId: uuid(2), serviceState: "trial", changedAt: null, trialStartedAt: null, daysRemaining: 24 };
+  const handler: Handler = (url) => {
+    if (url.includes("/api/me")) return me("gestore");
+    if (url.includes("/api/gestore/service-state")) return serviceState;
+    return undefined;
+  };
+
+  test("la pagina abbonamento non mostra consumi né crediti", async () => {
+    stubFetch(handler);
+    renderApp(<GestoreSubscription />);
+    expect(await screen.findByText("24 giorni rimanenti")).toBeInTheDocument();
+    expect(screen.queryByText(/CONSUMI/)).toBeNull();
+    expect(screen.queryByText(/crediti disponibili/)).toBeNull();
+  });
+
+  test("nessun selettore di stato: lo stato non si cambia dalla pagina", async () => {
+    stubFetch(handler);
+    renderApp(<GestoreSubscription />);
+    expect(await screen.findByText("24 giorni rimanenti")).toBeInTheDocument();
+    expect(screen.queryByText("Esplora gli stati · demo")).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+  });
+});
+
+describe("guardia di ruolo", () => {
+  test("un giocatore che apre una route del gestore va alla propria home", async () => {
+    stubFetch((url) => (url.includes("/api/me") ? me("player") : undefined));
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <StaticConfigProvider config={testConfig()}>
+          <MemoryRouter initialEntries={["/gestore/calendario"]}>
+            <Routes>
+              <Route element={<RequireAccess access="gestore" />}>
+                <Route path="/gestore/calendario" element={<p>area gestore</p>} />
+              </Route>
+              <Route path="/prenota" element={<p>area giocatore</p>} />
+            </Routes>
+          </MemoryRouter>
+        </StaticConfigProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("area giocatore")).toBeInTheDocument();
+    expect(screen.queryByText("area gestore")).not.toBeInTheDocument();
+  });
+});

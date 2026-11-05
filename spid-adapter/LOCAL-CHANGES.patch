@@ -1,0 +1,196 @@
+# Vendored from https://github.com/italia/spid-express @ 59d20f0
+# Local changes vs upstream (git diff at vendoring time, 2026-11-02):
+diff --git a/docker-compose.yml b/docker-compose.yml
+deleted file mode 100644
+index 2a50fc8..0000000
+--- a/docker-compose.yml
++++ /dev/null
+@@ -1,48 +0,0 @@
+-version: "2.2"
+-
+-services:
+-  spid-express-app:
+-    build:
+-      context: ./
+-      dockerfile: Dockerfile
+-    environment:
+-      - NODE_ENV=dev
+-      - REDIS_URL=redis://redis
+-      - NODE_TLS_REJECT_UNAUTHORIZED=0
+-    expose:
+-      - "3000"
+-    ports:
+-      - "3000:3000"
+-    image: node:10.14.2-alpine
+-    working_dir: /usr/src/app
+-    command: ["yarn", "dev"]
+-    networks:
+-      - spid-express-app
+-    depends_on:
+-      - spid-testenv2
+-
+-  spid-testenv2:
+-    image: italia/spid-testenv2:1.1.0
+-    ports:
+-      - "8088:8088"
+-    volumes:
+-      - "./spid-testenv/config.yaml:/app/conf/config.yaml"
+-      - "./spid-testenv/users.json:/app/conf/users.json"
+-    networks:
+-      - spid-express-app
+-
+-  redis:
+-    image: wodby/redis:3.2-2.1.5
+-    environment:
+-      REDIS_TIMEOUT: 300
+-      REDIS_TCP_KEEPALIVE: 60
+-      REDIS_MAXMEMORY: 182m
+-    networks:
+-      - spid-express-app
+-
+-# needed to make TSL work
+-networks:
+-  spid-express-app:
+-    driver: bridge
+-    driver_opts:
+-      com.docker.network.driver.mtu: 1450
+diff --git a/src/example.ts b/src/example.ts
+index 7120a73..960fce1 100644
+--- a/src/example.ts
++++ b/src/example.ts
+@@ -1,4 +1,6 @@
+ import * as bodyParser from "body-parser";
++import * as http from "http";
++import * as crypto from "crypto";
+ import * as express from "express";
+ import * as fs from "fs";
+ import * as https from "https";
+@@ -21,6 +23,64 @@ import {
+ import { IServiceProviderConfig } from "./utils/middleware";
+ import { SamlAttributeT } from "./utils/saml";
+ 
++const BACKEND_URL = new URL(process.env.SPID_BACKEND_URL || "http://backend:3000");
++
++const notifyBackend = (
++  resultToken: string,
++  payload: any
++): Promise<void> =>
++  new Promise((resolve, reject) => {
++    const body = JSON.stringify({
++      resultToken,
++      name: payload.name,
++      familyName: payload.familyName,
++      fiscalNumber: payload.fiscalNumber
++    });
++
++    const req = http.request(
++      {
++        hostname: BACKEND_URL.hostname,
++        port: BACKEND_URL.port || 3000,
++        path: "/internal/identity/spid",
++        method: "POST",
++        headers: {
++          "Content-Type": "application/json",
++          "Content-Length": Buffer.byteLength(body),
++          "X-SPID-Internal-Secret":
++            process.env.SPID_INTERNAL_SECRET || ""
++        }
++      },
++      res => {
++        let responseBody = "";
++
++        res.on("data", chunk => {
++          responseBody += chunk;
++        });
++
++        res.on("end", () => {
++          if (
++            res.statusCode &&
++            res.statusCode >= 200 &&
++            res.statusCode < 300
++          ) {
++            resolve();
++            return;
++          }
++
++          reject(
++            new Error(
++              `Backend returned ${res.statusCode}: ${responseBody}`
++            )
++          );
++        });
++      }
++    );
++
++    req.on("error", reject);
++    req.write(body);
++    req.end();
++  });
++
+ export const SpidUser = t.intersection([
+   t.interface({
+     // the following values may be set
+@@ -102,7 +162,7 @@ const serviceProviderConfig: IServiceProviderConfig = {
+ /* tslint:enable:object-literal-sort-keys */
+ 
+ const redisClient = redis.createClient({
+-  host: "redis"
++  host: process.env.REDIS_HOST || "redis"
+ });
+ 
+ const samlConfig: SamlConfig = {
+@@ -119,9 +179,22 @@ const samlConfig: SamlConfig = {
+   validateInResponseTo: true
+ };
+ 
+-const acs: AssertionConsumerServiceT = async _ => {
++const acs: AssertionConsumerServiceT = async userPayload => {
++  const resultToken = crypto
++    .randomBytes(32)
++    .toString("hex");
++
++  await notifyBackend(
++    resultToken,
++    userPayload
++  );
++
++  const completeUrl =
++    process.env.SPID_COMPLETE_URL ||
++    `${process.env.PUBLIC_BASE_URL || "http://localhost:3000"}/identity/spid/complete`;
++
+   return ResponsePermanentRedirect({
+-    href: `${process.env.ENDPOINT_SUCCESS}?acs`
++    href: `${completeUrl}?result=${resultToken}`
+   });
+ };
+ 
+@@ -135,26 +208,15 @@ const app = express();
+ const serverOptions =
+   process.env.USE_HTTPS === "true"
+     ? {
+-        cert: fs.readFileSync(process.env.HTTPS_CRT),
+-        key: fs.readFileSync(process.env.HTTPS_KEY)
+-      }
++      cert: fs.readFileSync(process.env.HTTPS_CRT),
++      key: fs.readFileSync(process.env.HTTPS_KEY)
++    }
+     : {};
+ 
+ app.use(bodyParser.json());
+ app.use(bodyParser.urlencoded({ extended: true }));
+ app.use(passport.initialize());
+ 
+-// Create a Proxy to forward local calls to spid validator container
+-const proxyApp = express();
+-proxyApp.get("*", (req, res) => {
+-  // tslint:disable-next-line:no-console
+-  console.log(
+-    "###############  REDIRECT from " + req.path + " to spid-saml-check"
+-  );
+-  res.redirect("http://spid-saml-check:8080" + req.path);
+-});
+-proxyApp.listen(8080);
+-
+ const doneCb = (ip: string | null, request: string, response: string) => {
+   // tslint:disable-next-line: no-console
+   console.log(`*************** Callback done: ${ip}`);

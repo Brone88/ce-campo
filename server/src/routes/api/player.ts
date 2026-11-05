@@ -1,0 +1,283 @@
+/** Giocatore: catalogo, ricerche, opzioni, prenotazioni, alternative di conflitto (docs/01, 02 §7.2). */
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { Router, type Request } from "express";
+import { AcceptAlternativeSchema, SearchRequestSchema, type SearchRequest } from "@cecampo/shared";
+import { db, schema } from "../../db/client";
+import {
+  acceptAlternative,
+  acceptOption,
+  cancelSearch,
+  createSearch,
+  declineOption,
+  getActiveSearch,
+  getSearch,
+  loadCatalog,
+  previewSearch,
+  proposeAlternatives,
+  type SearchDraft,
+  type SearchOverrides,
+  type SearchView,
+} from "../../domain";
+import { requireUser } from "../../http/auth";
+import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
+
+const { bookings, structures, fields, conflicts } = schema;
+
+const draftOf = (b: SearchRequest): SearchDraft => {
+  const d: SearchDraft = { startAt: b.startAt };
+  if (b.footballType !== undefined) d.footballType = b.footballType;
+  if (b.environment !== undefined) d.environment = b.environment;
+  if (b.maxPriceCents !== undefined) d.maxPriceCents = b.maxPriceCents;
+  if (b.radiusKm !== undefined) d.radiusKm = b.radiusKm;
+  if (b.location !== undefined) d.location = b.location;
+  return d;
+};
+const overridesOf = (b: SearchRequest): SearchOverrides | undefined => b.overrides;
+
+export function searchJson(s: SearchView) {
+  return {
+    id: s.id,
+    status: s.status,
+    mode: s.mode,
+    startAt: s.startAt.toISOString(),
+    endAt: s.endAt.toISOString(),
+    createdAt: s.createdAt.toISOString(),
+    effectiveFirstChoiceFieldId: s.effectiveFirstChoiceFieldId,
+    snapshot: s.snapshot,
+    exhausted: s.exhausted,
+    bookingId: s.bookingId,
+    options: s.options.map((o) => ({
+      id: o.id,
+      fieldId: o.fieldId,
+      fieldName: o.fieldName,
+      structureId: o.structureId,
+      structureName: o.structureName,
+      footballType: o.footballType,
+      startAt: o.startAt.toISOString(),
+      endAt: o.endAt.toISOString(),
+      rank: o.rank,
+      state: o.state,
+      priceCents: o.priceCents,
+    })),
+  };
+}
+
+type BookingRow = typeof bookings.$inferSelect;
+type StructureRow = typeof structures.$inferSelect;
+const addressOf = (s: StructureRow) => ({
+  street: s.street,
+  streetNumber: s.streetNumber,
+  postalCode: s.postalCode,
+  city: s.city,
+  province: s.province,
+  entranceNotes: s.entranceNotes,
+});
+function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflict?: { id: string; status: string; reason: string | null } | null) {
+  return {
+    id: b.id,
+    code: b.code,
+    status: b.status,
+    origin: b.origin,
+    startAt: b.startAt.toISOString(),
+    endAt: b.endAt.toISOString(),
+    priceCents: b.priceCents,
+    structureId: b.structureId,
+    structureName: st.name,
+    structureAddress: addressOf(st),
+    fieldId: b.fieldId,
+    fieldName,
+    searchId: b.searchId,
+    cancellationFreeWindowMinutes: b.cancellationFreeWindowMinutes,
+    conflict: conflict ?? null,
+    createdAt: b.createdAt.toISOString(),
+  };
+}
+
+export async function loadBookingView(bookingId: string) {
+  const [row] = await db
+    .select({ b: bookings, s: structures, fName: fields.name })
+    .from(bookings)
+    .innerJoin(structures, eq(structures.id, bookings.structureId))
+    .innerJoin(fields, eq(fields.id, bookings.fieldId))
+    .where(eq(bookings.id, bookingId));
+  if (!row) return null;
+  const [cf] = await db
+    .select()
+    .from(conflicts)
+    .where(and(eq(conflicts.bookingId, bookingId), inArray(conflicts.status, ["open", "replacement_offered"])))
+    .orderBy(desc(conflicts.reportedAt))
+    .limit(1);
+  return { row, view: bookingJson(row.b, row.s, row.fName, cf ? { id: cf.id, status: cf.status, reason: cf.reason } : null) };
+}
+
+const idemKey = (req: Request, userId: string): string | undefined => {
+  const h = req.get("idempotency-key");
+  return h ? `${userId}:${h.slice(0, 200)}` : undefined;
+};
+
+export function playerRouter(): Router {
+  const r = Router();
+  // solo i propri percorsi: il router e' montato su /api e non deve intercettare altro (404 vs 401)
+  r.use(["/catalog", "/searches", "/bookings"], requireUser);
+
+  r.get("/catalog", async (_req, res) => {
+    const catalog = await loadCatalog();
+    const sts = catalog.length
+      ? await db.select({ id: structures.id, city: structures.city, street: structures.street, streetNumber: structures.streetNumber }).from(structures).where(inArray(structures.id, [...new Set(catalog.map((c) => c.structureId))]))
+      : [];
+    const byId = new Map(sts.map((s) => [s.id, s]));
+    res.json({
+      fields: catalog.map((c) => ({
+        fieldId: c.fieldId,
+        fieldName: c.fieldName,
+        structureId: c.structureId,
+        structureName: c.structureName,
+        footballType: c.footballType,
+        environment: c.environment,
+        priceCents: c.priceCents,
+        lat: c.lat,
+        lng: c.lng,
+        city: byId.get(c.structureId)?.city ?? null,
+        address: [byId.get(c.structureId)?.street, byId.get(c.structureId)?.streetNumber].filter(Boolean).join(" ") || null,
+      })),
+    });
+  });
+
+  /* ───────── Ricerche ───────── */
+
+  r.post("/searches/preview", async (req, res) => {
+    const b = parse(SearchRequestSchema, req.body);
+    const p = await previewSearch(requireUserId(req), draftOf(b), overridesOf(b));
+    if ("error" in p) throw httpError(p.error === "user_not_found" ? 401 : 422, p.error);
+    res.json({
+      startAt: p.startAt.toISOString(),
+      endAt: p.endAt.toISOString(),
+      mode: p.mode,
+      recapEditable: p.recapEditable,
+      criteria: p.criteria,
+      effectiveFirstChoiceFieldId: p.effectiveFirstChoiceFieldId,
+      orderedFieldIds: p.orderedFieldIds,
+      excludedFieldIds: p.excludedFieldIds,
+      list: p.list,
+      verification: p.verification,
+    });
+  });
+
+  r.post("/searches", async (req, res) => {
+    const userId = requireUserId(req);
+    const b = parse(SearchRequestSchema, req.body);
+    const out = await createSearch(userId, draftOf(b), overridesOf(b), { saveAsDefault: b.saveAsDefault, channel: "pwa" });
+    if (out.ok) return void res.status(201).json({ search: searchJson(out.search) });
+    switch (out.error) {
+      case "active_search_exists":
+        throw httpError(409, out.error, { searchId: out.searchId });
+      case "verification_required":
+        throw httpError(403, out.error, { missing: out.missing });
+      case "no_eligible_fields":
+        throw httpError(422, out.error);
+      case "user_not_found":
+        throw httpError(401, "unauthenticated");
+      default:
+        throw httpError(422, out.error);
+    }
+  });
+
+  r.get("/searches/active", async (req, res) => {
+    const s = await getActiveSearch(requireUserId(req));
+    res.json({ search: s ? searchJson(s) : null });
+  });
+
+  r.get("/searches/:id", async (req, res) => {
+    const s = await getSearch(uuidParam(req, "id"));
+    if (!s || s.userId !== requireUserId(req)) throw httpError(404, "not_found");
+    res.json({ search: searchJson(s) });
+  });
+
+  r.post("/searches/:id/cancel", async (req, res) => {
+    const out = await cancelSearch(requireUserId(req), uuidParam(req, "id"));
+    if (out.status === "cancelled") return void res.json({ ok: true });
+    if (out.status === "not_active") throw httpError(409, "not_active");
+    throw httpError(404, "not_found"); // forbidden e not_found: non si rivela l'esistenza
+  });
+
+  r.post("/searches/:id/options/:optionId/accept", async (req, res) => {
+    const userId = requireUserId(req);
+    const searchId = uuidParam(req, "id");
+    const out = await acceptOption(searchId, uuidParam(req, "optionId"), { userId, idempotencyKey: idemKey(req, userId) });
+    switch (out.status) {
+      case "booked":
+        return void res.json({ status: "booked", bookingId: out.bookingId, code: out.code, duplicate: out.duplicate ?? false });
+      case "duplicate": {
+        // stessa Idempotency-Key gia' consumata: stesso esito della prima chiamata
+        const [b] = await db.select().from(bookings).where(eq(bookings.searchId, searchId));
+        if (b) return void res.json({ status: "booked", bookingId: b.id, code: b.code, duplicate: true });
+        throw httpError(409, "request_in_progress");
+      }
+      case "not_available":
+        throw httpError(409, "not_available", out.reason ? { reason: out.reason } : {});
+      default:
+        throw httpError(404, "not_found");
+    }
+  });
+
+  r.post("/searches/:id/options/:optionId/decline", async (req, res) => {
+    const out = await declineOption(uuidParam(req, "id"), uuidParam(req, "optionId"), { userId: requireUserId(req) });
+    if (out.status === "declined") return void res.json({ ok: true });
+    if (out.status === "not_available") throw httpError(409, "not_available");
+    throw httpError(404, "not_found");
+  });
+
+  /* ───────── Prenotazioni ───────── */
+
+  r.get("/bookings", async (req, res) => {
+    const userId = requireUserId(req);
+    const rows = await db
+      .select({ b: bookings, s: structures, fName: fields.name })
+      .from(bookings)
+      .innerJoin(structures, eq(structures.id, bookings.structureId))
+      .innerJoin(fields, eq(fields.id, bookings.fieldId))
+      .where(eq(bookings.userId, userId))
+      .orderBy(desc(bookings.startAt))
+      .limit(200);
+    res.json({ bookings: rows.map((x) => bookingJson(x.b, x.s, x.fName)) });
+  });
+
+  async function ownBooking(req: Request) {
+    const found = await loadBookingView(uuidParam(req, "id"));
+    if (!found || found.row.b.userId !== requireUserId(req)) throw httpError(404, "not_found");
+    return found;
+  }
+
+  r.get("/bookings/:id", async (req, res) => {
+    res.json({ booking: (await ownBooking(req)).view });
+  });
+
+  r.get("/bookings/:id/alternatives", async (req, res) => {
+    const userId = requireUserId(req);
+    const out = await proposeAlternatives(uuidParam(req, "id"), { userId });
+    if (out.status !== "ok") throw httpError(out.status === "not_in_conflict" ? 409 : 404, out.status);
+    res.json({
+      conflictId: out.conflictId,
+      options: out.options.map((o) => ({ ...o, startAt: o.startAt.toISOString(), endAt: o.endAt.toISOString() })),
+    });
+  });
+
+  const acceptAlt = async (req: Request, res: import("express").Response, fieldId: string) => {
+    const userId = requireUserId(req);
+    const out = await acceptAlternative({ bookingId: uuidParam(req, "id"), fieldId, userId, authorized: true });
+    if (out.status === "replaced") return void res.json({ status: "replaced", newBookingId: out.newBookingId, code: out.code });
+    const code = out.status === "forbidden" || out.status === "not_found" ? 404 : out.status === "authorization_required" ? 400 : 409;
+    throw httpError(code, out.status);
+  };
+  r.post("/bookings/:id/alternatives/accept", async (req, res) => {
+    const b = parse(AcceptAlternativeSchema, req.body);
+    await acceptAlt(req, res, b.fieldId);
+  });
+  // forma del docs/05 (UC17): l'opzione e' il campo alternativo
+  r.post("/bookings/:id/alternatives/:optionId/accept", async (req, res) => {
+    parse(AcceptAlternativeSchema.pick({ authorized: true }), req.body);
+    await acceptAlt(req, res, uuidParam(req, "optionId"));
+  });
+
+  return r;
+}

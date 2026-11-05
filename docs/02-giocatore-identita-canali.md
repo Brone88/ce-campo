@@ -1,0 +1,450 @@
+# 02 · Giocatore: identità, accesso e canali
+
+## 0. Ambito, fonti, precedenza
+
+**Ambito.** Tutto ciò che riguarda l'account del giocatore prima e fuori dalla prenotazione:
+accesso e recupero (UC25), registrazione e verifiche (UC26), gate di accesso alla prenotazione (UC01),
+account e canali (UC24), collegamento WhatsApp e Telegram.
+
+**Fonti condensate** (originali in `docs/archivio/`, non modificati):
+
+- REG: registrazione, verifica identità, canali (UX-01…UX-10, §7-§8, §20, §23);
+- TG: Telegram account linking, production hardening;
+- WAZ: linking WhatsApp (il contenuto è Telnyx; Wazzup non esiste più);
+- Figma `29:223`, via `docs/figma/outline-29-223.txt`: UC 01, UC 24, UC 25, UC 26.
+
+**Precedenza.** Figma > `docs/00-decisioni.md` > questo documento > documenti archiviati.
+
+**Fuori ambito** (non sono descritti qui): Pass, prova, abbonamento, wallet, crediti, budget, Wazzup.
+
+**Nome dell'agente e del servizio.** Nel prodotto sono due variabili d'ambiente, `AGENT_NAME` (oggi «Orietta»)
+e `BRAND_SERVICE_NAME` (oggi «C'è Campo»), lette dal FE a runtime da `GET /api/config`. Nel copy si scrivono
+`{agentName}` e `{serviceName}`; nessuna occorrenza letterale nel codice o nei template. Il testo Figma resta
+parola per parola, con il solo nome sostituito dal placeholder.
+
+---
+
+## 1. Accesso (UC25)
+
+Gli stati di accesso sono separati dal flusso di prenotazione. La navigazione mobile resta quella persistente
+(Prenota / Storico / Account).
+
+### 1.1 Metodi
+
+| Metodo | Disponibilità | Note |
+|---|---|---|
+| Email e password | sempre | password con argon2, riga in `auth_methods` |
+| Google | **solo se `GOOGLE_OAUTH_CLIENT_ID` è configurato** | senza la variabile il pulsante non compare |
+| Passkey (WebAuthn) | sempre; RP da `WEBAUTHN_RP_ID` | proposta facoltativa dopo il primo accesso (REG UX-01A) |
+
+Regole comuni (REG UX-01, UX-01B, UX-01C):
+
+- L'email non produce mai duplicati né fusioni automatiche non verificate. Se l'email esiste e Google non è
+  collegato, si accede prima con un metodo già abilitato e poi si autorizza il collegamento.
+- Google è identificato dal suo `sub`, non dalla sola email. La risposta Google è validata dal backend
+  (audience, scadenza, legame con il tentativo). Nome e immagine di Google sono dati di profilo, non una
+  verifica anagrafica.
+- Email Google: verificata senza OTP solo per Gmail o Workspace con `hd` attestato. In ogni altro caso si usa
+  l'OTP di §2.1.
+- Passkey: la conferma compare solo dopo il salvataggio riuscito. Non verifica l'email e non dà identità
+  SPID/CIE. Nessun dato biometrico lascia il dispositivo. La proposta ha «Attiva passkey» e «Più tardi», non
+  blocca l'onboarding e non ricompare a ogni visita dopo essere stata rimandata.
+- Non si può rimuovere l'ultimo metodo di accesso senza un'alternativa utilizzabile. Collegare, rimuovere o
+  modificare un metodo richiede una conferma con un metodo già affidabile.
+- Per chi nasce con Google non si mostra una password inesistente.
+- Gli accessi successivi non ripetono OTP o SPID/CIE.
+
+### 1.2 Schermate (copy Figma verbatim)
+
+**UC25 · Stato 1 · «Bentornato in campo.»**
+Campi: «Email» (`luca@example.com`), «Password» (`••••••••••`). Link secondario:
+«Password dimenticata? Recupera l'accesso.»
+
+**UC25 · Stato 2 · «Recupera l'accesso»**
+Testo: «Ti invieremo un link per scegliere una nuova password.» Campo «Email».
+Conferma: «Controlla la tua email. Se il link non è più valido, ric…» (testo troncato nell'outline;
+`TODO(copy:38:496)`, da completare con il mockup, senza inventare).
+
+**UC25 · Stato 3 · «Controlla i dati»**
+Testo: «Email o password non corrette. Riprova oppure recupera l'a…» (troncato; `TODO(copy:38:510)`).
+Il messaggio è generico: non rivela se l'email esiste.
+
+> L'outline di UC25 non mostra testi per «Continua con Google» né per la passkey. Sono pulsanti secondari
+> sotto il modulo; le etichette si prendono dal mockup o da REG («Continua con Google», «Accedi più
+> velocemente», «Attiva passkey», «Più tardi»), segnando `TODO(copy)` se il mockup non le ha.
+
+### 1.3 Recupero password: link, non OTP
+
+Il recupero password usa un **link via email** (Figma UC25). È una funzione diversa dalla verifica email, che
+resta OTP (§2.1). Non c'è conflitto.
+
+- `POST /api/auth/password/forgot` risponde sempre con lo stesso esito, anche se l'email non esiste.
+- Il link contiene un token casuale (32 byte, Base64URL); si salva solo l'hash SHA-256.
+- Il token è monouso, vale 60 minuti e un nuovo invio invalida i precedenti. Lo scopo del token è separato
+  da quello dell'OTP.
+- `POST /api/auth/password/reset` imposta la nuova password, chiude le altre sessioni e non verifica l'email
+  se non lo era già.
+- Chi ha solo Google o passkey non riceve un link di reset. Attiva email e password da un percorso esplicito
+  in Account, dopo una conferma di accesso.
+- Se tutti i metodi sono indisponibili esiste un recupero assistito, la cui procedura operativa è da definire
+  (REG UX-01C). Un indirizzo email dichiarato non basta mai a collegare un metodo.
+
+---
+
+## 2. Registrazione e verifiche (UC26)
+
+### 2.1 Registrazione
+
+**UC26 · Stato 1 · «La tua prossima partita.»**
+Campi: «Nome» (`Luca Rossi`), «Email» (`luca@example.com`), «Password» (placeholder «Scegli una password»).
+Consenso: «Accetta termini e informativa privacy per creare l'accou…» (troncato; `TODO(copy:38:548)`).
+
+Il Figma usa «Nome»; lo «username» di REG è superato. Il consenso a termini e informativa è obbligatorio e
+`consentAt` + versione dei testi si salvano sull'utente.
+
+### 2.2 Le tre verifiche
+
+**UC26 · Stato 2 · «Verifica il tuo profilo»**: un elenco di tre passi numerati.
+
+| # | Titolo Figma | Sottotitolo Figma | Meccanismo |
+|---|---|---|---|
+| 1 | «Email verificata» | l'indirizzo (`luca@example.com`) | OTP via Resend |
+| 2 | «Conferma il telefono» | «Inserisci il codice ricevuto» | OTP via Telnyx Verify |
+| 3 | «Verifica identità» | «Completa SPID o CIE» | SPID o CIE |
+
+Sotto l'elenco: campo «Codice» (`— — — — — —`) e il messaggio «Codice errato o scaduto? Puoi richiederne un altro.»
+
+**1. Email, OTP via Resend** (REG UX-02)
+
+- Codice di 6 cifre, valido 10 minuti, massimo 5 tentativi, 60 secondi di attesa fra un invio e l'altro,
+  uso singolo. Pulsante di reinvio.
+- Il codice è legato a utente, indirizzo e finalità (`email_verify`). Un reinvio o la correzione
+  dell'indirizzo invalida i codici precedenti. Si salva solo l'hash.
+- Persistente su DB (`verifications`), non in memoria come nella demo precedente.
+- Cambiare l'email azzera `emailVerified` finché il nuovo indirizzo non è confermato.
+
+**2. Telefono, OTP via Telnyx Verify** (REG UX-03/04)
+
+- Numero in formato E.164 normalizzato; distinguere «inserito» da «verificato». Lo stato diventa verificato
+  solo alla conferma del codice, non quando Telnyx accetta l'invio.
+- Un numero già verificato su un altro account è rifiutato senza rivelare quale.
+- Limiti ai tentativi di invio e verifica. Il cambio numero richiede una nuova verifica.
+- L'OTP telefonico resta necessario anche con SPID/CIE: i due requisiti hanno scopi diversi (possesso del
+  recapito e identità personale).
+- Il telefono verificato **non** collega WhatsApp (§6.1).
+- Il dialog OTP è lo stesso componente in onboarding e in Account.
+
+**3. Identità, SPID o CIE** (REG §7)
+
+- Due opzioni equivalenti che producono lo **stesso stato** `identityVerified`. Ne basta una; il metodo
+  (`SPID` o `CIE`) è solo un dettaglio informativo. Chi ha fatto SPID non deve rifare CIE e viceversa.
+- Il codice fiscale **non** si conserva in chiaro. Si salva soltanto `HMAC(codiceFiscale, SPID_IDENTITY_SECRET)`
+  come raccordo fra SPID e CIE e per l'unicità della persona. Nessun altro attributo non necessario, niente
+  dati identificativi nei log o nel FE.
+- Un hash già associato a un altro account è un conflitto: nessuna riassegnazione, recupero controllato.
+- Il flusso SPID passa da `spid-adapter` (`SPID_BACKEND_URL`, `SPID_COMPLETE_URL`, `SPID_IDP_ENTITY_ID`);
+  il ritorno è `/identity/spid/complete`, che collega l'identità alla **sessione utente** e rimanda al FE.
+  Annullamento, errore o sessione scaduta riportano al wizard senza falsa verifica.
+- La CIE segue lo stesso contratto con `method = CIE`. Non c'è nessun adapter CIE nel repo e il percorso simulato
+  è stato rimosso (D13 bis): finché non esiste un adapter, il pulsante CIE non compare.
+- Non usare ID transitori di sessione come identificativi permanenti.
+
+**UC26 · Stato 3 · «Sei pronto a prenotare.»**
+Testo: «Email, telefono e identità verificati. Racconta a Oriett…» → «Racconta a {agentName}…» (troncato;
+`TODO(copy:38:602)`). Pulsante di ingresso alla chat.
+
+### 2.3 Gate di prenotazione (UC01 Stato 2)
+
+Il giocatore **può sempre parlare** con l'agente: chiedere informazioni, preparare una ricerca. Non può
+**inviare una richiesta di prenotazione** (avviare la ricerca) finché non ha tutte e tre le verifiche
+(`emailVerified && phoneVerified && identityVerified`).
+
+- **UC01 · Stato 1**, giocatore pronto: titolo «Ciao Luca, giochiamo?»; «Dimmi quando e dove vuoi giocare. Al
+  resto penso io.»; azioni rapide «Venerdì alle 21», «Ripeti l'ultima partita», «Scegli i campi», «Usa il
+  modulo»; badge «Abilitato a prenotare»; composer «Scrivi a {agentName}…».
+- **UC01 · Stato 2**, giocatore non verificato: titolo «Completa il tuo accesso»; testo «Puoi parlare con
+  {agentName}. Per inviare una prenotazione c…» (troncato; `TODO(copy:31:281)`); card di stato `Risultato /
+  pending`; azione «Completa le verifiche»; composer «Chiedi informazioni a {agentName}…».
+- «Completa le verifiche» apre il wizard con i soli passi mancanti. Non si ripetono passi già completati.
+- Il wizard è un componente unico, riusato da registrazione, Account → Dati e sicurezza e gate di prenotazione.
+- **Il rientro dalla verifica non invia nulla.** La bozza (preferenze già raccolte) viene conservata e il
+  giocatore la riprende e la autorizza di sua mano (REG §4, §23: «Sessione scaduta: nuovo accesso e bozza
+  ripresa, mai invio automatico»).
+- Il controllo dei requisiti è **centralizzato nel backend**: `POST /api/searches` risponde `403
+  verification_required` con l'elenco di ciò che manca. Lo stesso controllo vale per chat, Telegram e WhatsApp:
+  nessun canale implementa condizioni proprie.
+
+---
+
+## 3. Account (UC24)
+
+**UC24 · «Il tuo account»**, sottotitolo `Nome · Identità verificata` (es. «Bruno Aquino · Identità verificata»).
+
+| Voce | Sottotitolo Figma | Contenuto |
+|---|---|---|
+| Preferenze campi | «Ordine, esclusioni e modalità di prenotazione» | ordine globale, esclusioni, modalità auto (rimando a `01-flusso-prenotazione.md`, raggio 0-48 km) |
+| La tua posizione | «Roma, Monteverde» | indirizzo abituale e raggio massimo |
+| Come ti contattiamo | «WhatsApp · canale principale» | apre la schermata Canali (§4) |
+| Dati e sicurezza | «Profilo e verifiche» | profilo, stato di email/telefono/identità, metodi di accesso (Google, passkey, password), uscita |
+
+- Email, telefono e identità sono mostrati come tre verifiche **separate**. Per l'identità si può mostrare il
+  metodo usato (SPID o CIE).
+- Non c'è una lista «Preferiti campi» nell'Account: la ricerca si precompila dall'ultima selezione compatibile.
+- «Dati e sicurezza» gestisce anche Google (collega / scollega), passkey (nome, data di creazione, ultimo uso,
+  aggiungi / rimuovi) ed email e password.
+- Il blocco «Esplora il prototipo» (cambio ruolo) è stato rimosso insieme agli strumenti demo (D20). La voce
+  «Note di progetto» **va rimossa** (`docs/00-decisioni.md`).
+
+**Nessun wallet, credito, bonus o ricarica per il giocatore.** Decisione vincolante: il giocatore non ha
+saldo né consumi nell'app. La voce «Crediti e ricariche» di REG §20 è eliminata e l'unicità del bonus
+iniziale (REG §7.3) non esiste. Il progetto futuro è in `docs/futuro/` (WAL, BUD).
+
+---
+
+## 4. Canali del giocatore (UC24 «Canali giocatore»)
+
+**Schermata «LE TUE COMUNICAZIONI»**: titolo «Il tuo agente, dove vuoi tu.» e sottotitolo «Scegli il tuo canale
+preferito per gli aggiornamenti.» Tre card:
+
+| Canale | Stato | Azione Figma |
+|---|---|---|
+| WhatsApp | «Collegato», badge «✓ Canale principale» | (è già il principale) |
+| Telegram | «Da collegare» | «Collega Telegram» |
+| Email | «Collegato» | «Usa come principale» |
+
+Regole:
+
+- Esiste **un solo canale principale** (`channel_links.is_primary`, unico per utente). Cambiarlo vale per le
+  notifiche successive e non modifica snapshot né autorizzazioni già registrate.
+- Un canale è selezionabile come principale **solo se è collegato**. Prima compare l'azione di collegamento.
+- Il canale email è disponibile solo con l'email verificata. Le risposte per email non fanno parte della demo:
+  l'email invia comunicazioni, non è una chat con l'agente.
+- Scollegare un canale (con conferma) non cancella account, storico o altri canali. Se si scollega il
+  principale, il primo canale collegato rimasto diventa principale.
+- **Web Push è sempre attivo, in aggiunta al canale principale.** Non è una card e non compare in UC24. Il
+  permesso del browser si chiede **all'avvio della prima ricerca** (non al login) e la subscription è salvata
+  in `push_subscriptions`. Se il permesso è negato, le notifiche continuano sul canale principale e nella PWA
+  via SSE.
+- **Nessuna telefonata al giocatore, mai.** La voce Telnyx è riservata alle strutture. Se un canale non è
+  raggiungibile si usano la PWA e le alternative già autorizzate, senza cascata.
+- I contatti del gestore usano binding separati; un collegamento giocatore non completa mai un binding
+  struttura e viceversa. Il gestore è comunque un `user` e riusa gli stessi servizi di link.
+
+---
+
+## 5. Linking Telegram
+
+Codice da riusare e persistere: `server/services/telegram-link.js` (`createLink`, `completeLink`, `getLink`,
+`findUserByTelegramId`, oggi con `Map` in memoria) e `server/routes/telegram.js`.
+
+### 5.1 Stati e flusso
+
+`pending → claimed → completed`, con uscite `expired` e `cancelled`.
+
+1. **Richiesta.** La PWA autenticata chiama `POST /api/me/channels/telegram/link`. Il backend ricava `userId`
+   dalla sessione (mai dal client), rifiuta se esiste un link attivo, invalida le richieste precedenti, genera
+   `crypto.randomBytes(32)` in Base64URL, salva solo l'hash SHA-256 e risponde
+   `{ status: "pending", url: "https://t.me/<bot>?start=TOKEN", expiresInSeconds: 600 }`.
+2. **Claim.** L'utente apre il deep link e preme Avvia; Telegram invia `/start TOKEN` al webhook. Il webhook:
+   verifica `X-Telegram-Bot-Api-Secret-Token`, accetta solo chat private, prende l'ID da `message.from.id`
+   (mai dal testo), cerca per hash una richiesta valida, controlla che quell'ID Telegram non sia già di un
+   altro utente e porta la richiesta a `claimed`. **Non crea il link definitivo.** Risposta del bot:
+   «Richiesta ricevuta! Torna su {serviceName} per confermare il collegamento.» Il comando è intercettato
+   prima dell'orchestratore.
+3. **Conferma nella PWA.** `GET /api/me/channels/telegram/link` restituisce `claimed` con nome o `@username`.
+   La PWA chiede «Collega questo account Telegram?» con «Conferma collegamento» e «Annulla».
+   `POST /api/me/channels/telegram/link/confirm` ricontrolla sessione, scadenza e conflitti, crea il link e
+   porta la richiesta a `completed`, in transazione e senza chiamate esterne all'interno.
+4. **Attivazione.** La PWA mostra «Telegram collegato»; il bot può inviare un messaggio di benvenuto, ma la
+   conferma non dipende dal suo successo.
+
+### 5.2 Demo = produzione
+
+In ogni ambiente **la conferma nella PWA è obbligatoria**: niente scorciatoia che salti
+`claimed → completed`. Senza `TELEGRAM_BOT_TOKEN` il canale Telegram non compare nella UI (non viene simulato).
+Gli endpoint `/demo/telegram/*` con `X-Demo-Secret` non esistono più; `TELEGRAM_LINK_REQUIRE_CONFIRMATION`
+resta sempre `true`.
+
+### 5.3 Sicurezza
+
+- Token: 10 minuti (`TELEGRAM_LINK_TTL_SECONDS=600`), mai nei log né nelle risposte di stato, invalidato da
+  conferma, annullamento o nuova richiesta. Rate limit su generazione e richieste.
+- Un soggetto che ottiene il link può fare il claim ma non completare: serve la sessione del proprietario,
+  che vede quale account sta per collegare e può annullare.
+- Concorrenza: aggiornamenti condizionali e indici univoci parziali sui link attivi, `(provider, user_id)` e
+  `(provider, service_channel_id, external_user_id)`. Coperti: doppia generazione, due account sullo stesso
+  link, doppio clic sulla conferma, webhook duplicati (dedupe per `update_id`), conferma alla scadenza.
+- Disconnessione: `DELETE /api/me/channels/telegram` con conferma; disattiva il link, invalida le richieste
+  pendenti, scrive l'audit. Non cancella prenotazioni né altri canali.
+- Gli ID Telegram sono stringhe.
+
+---
+
+## 6. Linking WhatsApp (Telnyx)
+
+Codice da riusare e persistere: `server/services/whatsapp-link.js` (`createLink`, `completeLink`,
+`findUserByWhatsApp`, oggi in memoria) e la route Telnyx esistente. Wazzup è eliminato.
+
+### 6.1 Challenge
+
+1. La PWA autenticata chiama `POST /api/me/channels/whatsapp/link`. Il server applica rate limit, controlla i
+   conflitti, **invalida le challenge pendenti** e restituisce il codice una sola volta.
+2. Il codice ha formato `DM-WA-…` (prefisso fisso; il suffisso è casuale, da RNG crittografico, Base32 di
+   almeno 16 caratteri raggruppati). Il prefisso `DM-WA-` è un identificatore tecnico e non è copy visibile.
+3. Vale **10 minuti**. Si salva solo `code_hash` (HMAC con segreto server). Il controllo di `expires_at` è
+   sempre esplicito: un eventuale TTL del DB serve solo alla pulizia.
+4. La risposta include il link `wa.me/<numero business>?text=<codice>` con il testo precompilato. Aprire il
+   link **non** completa il processo: serve l'invio del messaggio.
+5. Il telefono verificato con Telnyx Verify **non** collega WhatsApp.
+
+### 6.2 Webhook inbound
+
+1. Verifica della firma **Ed25519** sul raw body (`telnyx-signature-ed25519`, `telnyx-timestamp`, chiave
+   `TELNYX_PUBLIC_KEY`) con controllo anti-replay. Nessun fallback senza autenticazione. Il modulo di verifica
+   è uno solo, condiviso con voce e Verify.
+2. Controllo del numero business destinatario e normalizzazione del mittente in E.164. Nome o testo non
+   autorizzano nulla.
+3. **Dedupe** per `event_id` e per messaggio logico: lo stesso messaggio può arrivare da due feed con ID
+   evento diversi e non deve produrre due effetti.
+4. Gli `echo`, gli stati di consegna e il lifecycle non avviano mai l'agente.
+5. Se il testo corrisponde a una challenge, il comando è intercettato **prima dell'agente**. Si verificano
+   hash, scadenza, stato e account. In un'unica transazione si crea il link e si consuma la challenge; un
+   retry dà lo stesso esito e nessun nuovo link.
+6. Il codice non va mai all'agente, ai log o alla reportistica.
+7. Stati: `pending → used | expired | revoked`. Link già attivo per lo stesso utente: esito idempotente. Link
+   di un altro utente: conflitto, nessuna riassegnazione.
+8. La conferma al giocatore parte dall'outbox; se fallisce, il link resta valido. La PWA legge lo stato
+   persistente (`GET /api/me/channels/whatsapp/link`) e mostra «Collegato».
+
+### 6.3 Invio e finestra di 24 ore
+
+- Invio con l'API WhatsApp di Telnyx (`POST /v2/messages/whatsapp`), chiave solo server. `queued` non prova
+  la consegna; dopo un timeout si riconcilia prima di reinviare.
+- Fuori dalla finestra di assistenza di 24 ore sono ammessi solo i **template approvati** e i consensi
+  applicabili. Se non esiste un invio consentito, la decisione resta nella PWA (e nel Web Push) e la ricerca
+  non resta bloccata in attesa. Nessun invio libero forzato fuori finestra.
+- Disconnessione: `DELETE /api/me/channels/whatsapp`, stessa semantica di Telegram. Un provider disconnesso
+  (trasporto) è uno stato diverso da un link revocato.
+
+---
+
+## 7. Modello dati e API (contratto)
+
+### 7.1 Tabelle (Postgres, Drizzle)
+
+| Tabella | Campi principali |
+|---|---|
+| `users` | `id`, `role` (`player` \| `gestore`), `name`, `email` (unica, minuscola), `email_verified_at`, `phone_e164`, `phone_verified_at`, `identity_verified_at`, `identity_method` (`SPID` \| `CIE`), `identity_hash`, `terms_accepted_at`, `terms_version`, `created_at` |
+| `auth_methods` | `id`, `user_id`, `type` (`password` \| `google` \| `passkey`), `password_hash` (argon2), `google_sub`, `credential_id`, `public_key`, `counter`, `transports`, `label`, `created_at`, `last_used_at`. Indici unici su `google_sub` e `credential_id` |
+| `sessions` | `id` (hash del cookie), `user_id`, `created_at`, `expires_at`, `last_seen_at`, `user_agent` |
+| `verifications` | `id`, `user_id`, `kind` (`email_otp` \| `phone_otp` \| `identity` \| `password_reset` \| `webauthn_challenge`), `target`, `code_hash`, `attempts`, `max_attempts`, `expires_at`, `consumed_at`, `last_sent_at`, `method`, `meta` |
+| `channel_links` | `id`, `user_id`, `provider` (`telegram` \| `whatsapp` \| `email`), `status`, `external_user_id`, `chat_id`, `service_channel_id`, `is_primary`, `linked_at`, `revoked_at`. Unici parziali sui link `active`: `(provider, user_id)` e `(provider, service_channel_id, external_user_id)`; unico parziale su `(user_id) WHERE is_primary` |
+| `channel_link_requests` | `id`, `user_id`, `provider`, `status` (`pending` \| `claimed` \| `completed` \| `expired` \| `cancelled`; per WhatsApp `used`/`revoked`), `token_hash` o `code_hash`, `claimed_external_id`, `claimed_display`, `expires_at`, `consumed_at`, `attempt_count` |
+| `push_subscriptions` | `id`, `user_id`, `endpoint` (unico), `p256dh`, `auth`, `user_agent`, `created_at`, `last_ok_at` |
+| `channel_events` | dedupe e audit: `provider`, `event_id` (unico per provider), `received_at`, `kind` |
+
+`identityVerified` è derivato da `identity_verified_at IS NOT NULL`. `identity_hash` è
+`HMAC-SHA256(codiceFiscale, SPID_IDENTITY_SECRET)` con indice unico. Nessun codice, token o numero completo nei
+log; gli audit registrano solo l'evento e un motivo sintetico.
+
+### 7.2 Endpoint
+
+Tutti sotto `/api`, sessione via cookie `HttpOnly` con `SameSite` da `COOKIE_SAMESITE`; CSRF per le mutazioni;
+rate limit su ogni invio e verifica di codice.
+
+**Sessione e profilo**
+
+- `GET /api/config`: nomi di brand e agente, flag (`googleEnabled`, `FEATURE_*`), `APP_MODE` (dev, staging, production).
+- `GET /api/me`: profilo e flag `emailVerified`, `phoneVerified`, `identityVerified`, `identityMethod`,
+  `canBook`, canali collegati, metodi di accesso.
+- `POST /api/auth/register` · `POST /api/auth/login` · `POST /api/auth/logout`
+
+**Password**
+
+- `POST /api/auth/password/forgot` · `POST /api/auth/password/reset` (link, §1.3)
+
+**Verifica email e telefono (OTP)**
+
+- `POST /api/auth/email/otp/request` · `POST /api/auth/email/otp/verify`
+- `POST /api/auth/phone/otp/request` · `POST /api/auth/phone/otp/verify`
+
+**Identità**
+
+- `GET /identity/spid/start` · `GET /identity/spid/complete` (ritorno dall'adapter)
+- Percorso CIE con lo stesso contratto: `/identity/cie/start`, `/identity/cie/complete`.
+
+**Google e passkey**
+
+- `GET /api/auth/google/start` · `GET /api/auth/google/callback` (montati solo se `GOOGLE_OAUTH_CLIENT_ID`)
+- `POST /api/auth/passkey/register/options` · `POST /api/auth/passkey/register/verify`
+- `POST /api/auth/passkey/login/options` · `POST /api/auth/passkey/login/verify`
+- `GET /api/me/auth-methods` · `DELETE /api/me/auth-methods/:id`
+
+**Canali**
+
+- `GET /api/me/channels`: stato dei tre canali e canale principale.
+- `PUT /api/me/channels/primary`: `{ provider }`; rifiuta se il canale non è collegato.
+- `POST /api/me/channels/telegram/link` · `GET …/telegram/link` · `POST …/telegram/link/confirm` ·
+  `POST …/telegram/link/cancel` · `DELETE /api/me/channels/telegram`
+- `POST /api/me/channels/whatsapp/link` · `GET …/whatsapp/link` · `DELETE /api/me/channels/whatsapp`
+- `POST /api/me/push/subscribe` · `DELETE /api/me/push/subscribe`
+
+**Webhook**
+
+- `POST /webhooks/telegram` (secret header, dedupe `update_id`)
+- `POST /webhooks/telnyx-whatsapp` (firma Ed25519, dedupe)
+
+### 7.3 Variabili d'ambiente coinvolte
+
+`GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET`, `WEBAUTHN_RP_ID`, `SESSION_SECRET`, `COOKIE_DOMAIN`,
+`COOKIE_SAMESITE`, `RESEND_*`, `TELNYX_*` (Verify, WhatsApp, `TELNYX_PUBLIC_KEY`), `TELEGRAM_BOT_TOKEN`,
+`TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_LINK_TTL_SECONDS`, `SPID_*`
+(`SPID_IDENTITY_SECRET`, `SPID_BACKEND_URL`, `SPID_COMPLETE_URL`, `SPID_IDP_ENTITY_ID`),
+`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Le chiavi dei provider obbligatori servono in ogni
+ambiente (elenco in `04-architettura-ambienti.md`); Telegram e Google sono facoltativi e, senza variabili, il
+canale o il pulsante non compare. Nessun provider è simulato.
+
+---
+
+## 8. Criteri di accettazione
+
+**Accesso e recupero**
+- [ ] Login con email e password; errore generico «Controlla i dati» che non rivela l'esistenza dell'email.
+- [ ] «Continua con Google» compare solo con `GOOGLE_OAUTH_CLIENT_ID`; con una email già esistente non crea un
+      duplicato né fonde in automatico.
+- [ ] Registrazione e login con passkey; nessun dato biometrico salvato; l'ultimo metodo non è rimovibile.
+- [ ] «Password dimenticata?» invia un **link**; token monouso, scadenza 60 minuti, risposta identica per
+      email inesistente.
+
+**Verifiche**
+- [ ] OTP email: 6 cifre, 10 minuti, 5 tentativi, 60 s fra i reinvii, uso singolo, reinvio che invalida il
+      precedente; persistito su DB.
+- [ ] OTP telefono via Telnyx Verify; `phoneVerified` solo dopo conferma del codice; numero duplicato rifiutato.
+- [ ] SPID o CIE producono lo stesso `identityVerified`; ne basta uno; salvato solo l'HMAC del codice fiscale.
+- [ ] Lo stesso codice fiscale su un secondo account è un conflitto.
+- [ ] Un utente senza tutte e tre le verifiche vede «Completa il tuo accesso», può chattare e riceve `403
+      verification_required` su `POST /api/searches` da qualunque canale.
+- [ ] Il rientro dal wizard **non** invia alcuna richiesta; la bozza è conservata.
+- [ ] Il wizard non ripete i passi completati.
+
+**Account**
+- [ ] Le quattro voci di UC24 con i testi del Figma; nessun wallet, credito o bonus; «Note di progetto» assente.
+- [ ] Email, telefono e identità visibili come tre stati distinti.
+
+**Canali**
+- [ ] I tre canali con gli stati «Collegato» / «Da collegare»; un solo principale; «Usa come principale»
+      disponibile solo per i canali collegati.
+- [ ] Web Push attivo in aggiunta; permesso richiesto all'avvio della prima ricerca; nessuna card in UC24.
+- [ ] Nessuna chiamata telefonica al giocatore in alcun percorso.
+- [ ] Telegram: `pending → claimed → completed`; senza conferma nella PWA il link non diventa attivo, anche
+      in qualunque ambiente; token scaduto o già usato rifiutato; un ID Telegram già collegato ad altri è conflitto.
+- [ ] WhatsApp: challenge `DM-WA-…` valida 10 minuti, salvata come hash, nuova challenge che invalida la
+      precedente; link `wa.me` con testo precompilato; il link si crea solo dopo l'inbound firmato.
+- [ ] Webhook Telnyx: firma Ed25519 invalida respinta; evento duplicato = un solo effetto; echo e stati non
+      avviano l'agente; il codice non arriva all'agente né ai log.
+- [ ] Fuori dalla finestra di 24 ore si usano solo template; senza invio consentito la decisione resta nella PWA.
+- [ ] Disconnessione di un canale: nessuna perdita di account, storico o altri canali.
+- [ ] `server/services/telegram-link.js` e `whatsapp-link.js` persistono su DB e superano i test di
+      concorrenza (doppia generazione, doppio clic, duplicati).
+- [ ] Cambiando `AGENT_NAME` e `BRAND_SERVICE_NAME`, i messaggi del bot, i template WA e il copy cambiano senza
+      rebuild del FE.

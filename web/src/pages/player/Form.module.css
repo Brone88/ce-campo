@@ -1,0 +1,163 @@
+/* Moduli e blocchi comuni alle schermate del giocatore: solo spaziature e riempimenti di contenitore. */
+.form > * + *,
+.stack > * + * {
+  margin-top: var(--space-3);
+}
+
+.section > * + * {
+  margin-top: var(--space-3);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.error {
+  padding: var(--space-4);
+  border: 1px solid var(--color-conflict-rule);
+  border-radius: var(--radius-md);
+  background: var(--color-conflict-bg);
+  color: var(--color-conflict-text);
+  font-size: var(--font-size-md);
+}
+
+.error > * + * {
+  margin-top: var(--space-2);
+}
+
+.errorTitle {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+}
+
+.hint {
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  font-size: var(--font-size-md);
+}
+
+.check input {
+  flex-shrink: 0;
+  width: 20px;
+  aspect-ratio: 1;
+}
+
+.range {
+  width: 100%;
+  margin-top: var(--space-2);
+  accent-color: var(--color-primary);
+}
+
+.steps > * + * {
+  margin-top: var(--space-3);
+}
+
+.step {
+  padding: var(--space-4);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.step > * + * {
+  margin-top: var(--space-3);
+}
+
+.done {
+  background: var(--color-booked-bg);
+  border-color: var(--color-booked-rule);
+}
+
+.stepHead {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.stepNumber {
+  flex-shrink: 0;
+  align-self: center;
+  width: 28px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--color-section);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  text-align: center;
+}
+
+.stepNumber::after {
+  display: inline-block;
+  height: 100%;
+  content: "";
+  vertical-align: middle;
+}
+
+.stepTitle {
+  font-size: var(--font-size-lg);
+}
+
+.stepSub {
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+}
+
+.controlsBtn {
+  flex-shrink: 0;
+  width: 32px;
+  aspect-ratio: 1;
+  border: 1px solid var(--color-rule);
+  border-radius: 50%;
+  background: var(--color-surface);
+  font-size: var(--font-size-md);
+  line-height: 1;
+}
+
+.controlsBtn:disabled {
+  background: var(--color-disabled-bg);
+  color: var(--color-disabled-text);
+  cursor: default;
+}
+
+.textBtn {
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-primary);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.dragging {
+  opacity: 0.5;
+}
+
+.channel > * + * {
+  margin-top: var(--space-2);
+}
+
+.channelCard {
+  padding: var(--space-4);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.channelCard > * + * {
+  margin-top: var(--space-2);
+}
+
+.cardTitle {
+  font-size: var(--font-size-lg);
+}
+
+.status {
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+}

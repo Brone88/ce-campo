@@ -1,0 +1,234 @@
+/**
+ * Dispatcher dell'outbox (docs/04, 03 §4-5). Legge `notifications_outbox` (pending e dovute) con
+ * FOR UPDATE SKIP LOCKED, risolve il canale, renderizza il template e invia dentro l'operazione
+ * indicata da payload.operationId. Retry con backoff solo sugli errori tecnici.
+ *
+ * Avvio: `startOutboxDispatcher()` (una riga in src/index.ts). I job del task 3 NON devono fare
+ * un secondo polling dello stesso outbox.
+ */
+import { and, eq, lte } from "drizzle-orm";
+import { brand } from "../config/env";
+import { db, schema } from "../db/client";
+import type { NotificationKind } from "../domain/ports";
+import { domainCommands } from "../domain/commands";
+import { runInOperation, type OperationContext } from "../metering";
+import { sendMessage as telegramSend } from "../metering/providers/telegram";
+import { sendEmail } from "../metering/providers/resend";
+import { dialCall, sendWhatsAppButtons, sendWhatsAppText } from "../metering/providers/telnyx";
+import { ProviderError } from "../metering/providers/errors";
+import { sendPush } from "./push";
+import { resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
+import { renderNotification } from "./templates";
+import { setVoiceContext } from "./voice-context";
+
+const { notificationsOutbox: outbox, operations } = schema;
+type OutboxRow = typeof outbox.$inferSelect;
+
+export const OUTBOX_MAX_ATTEMPTS = 5;
+const LEASE_MS = 2 * 60_000;
+const BACKOFF_BASE_MS = 30_000;
+
+export const backoffMs = (attempts: number) => BACKOFF_BASE_MS * 2 ** Math.max(0, attempts - 1);
+
+const PLAYER_KINDS = new Set<NotificationKind>([
+  "player.booked",
+  "player.option_available",
+  "player.option_lost",
+  "player.search_exhausted",
+  "player.conflict",
+]);
+
+/** Prende un lotto di righe dovute e le "affitta" (nextAttemptAt in avanti) prima di inviare. */
+export async function claimDue(limit = 10): Promise<OutboxRow[]> {
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .select()
+      .from(outbox)
+      .where(and(eq(outbox.status, "pending"), lte(outbox.nextAttemptAt, new Date())))
+      .orderBy(outbox.nextAttemptAt)
+      .limit(limit)
+      .for("update", { skipLocked: true });
+    for (const r of rows) {
+      await tx
+        .update(outbox)
+        .set({ attempts: r.attempts + 1, nextAttemptAt: new Date(Date.now() + LEASE_MS) })
+        .where(eq(outbox.id, r.id));
+    }
+    return rows.map((r) => ({ ...r, attempts: r.attempts + 1 }));
+  });
+}
+
+const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+
+/**
+ * Operazione a cui attribuire l'invio: payload.operationId; se manca (accodata fuori da un contesto,
+ * es. l'arbitraggio dopo il commit di una verifica) il commit della prenotazione, poi la ricerca.
+ * Senza nessuna delle tre, recordUsage ricade su conversation_free.
+ */
+async function operationContextOf(payload: Record<string, unknown>, row: OutboxRow): Promise<OperationContext | undefined> {
+  const id = str(payload.operationId);
+  if (id) {
+    const [op] = await db.select({ type: operations.type }).from(operations).where(eq(operations.id, id)).limit(1);
+    if (op) return { operationId: id, type: op.type };
+  }
+  const bookingId = row.bookingId ?? str(payload.bookingId);
+  if (bookingId) {
+    const [op] = await db
+      .select({ id: operations.id, type: operations.type })
+      .from(operations)
+      .where(and(eq(operations.bookingId, bookingId), eq(operations.type, "booking_commit")))
+      .limit(1);
+    if (op) return { operationId: op.id, type: op.type };
+  }
+  const searchId = str(payload.searchId);
+  if (searchId) {
+    const [op] = await db
+      .select({ id: operations.id, type: operations.type })
+      .from(operations)
+      .where(and(eq(operations.searchId, searchId), eq(operations.type, "search")))
+      .limit(1);
+    if (op) return { operationId: op.id, type: op.type };
+  }
+  return undefined;
+}
+
+interface Outcome {
+  status: "sent";
+  providerRef?: string;
+  note?: string;
+}
+
+async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: ResolvedChannel): Promise<Outcome> {
+  const payload = (row.payload ?? {}) as Record<string, unknown>;
+  const r = renderNotification(kind, payload, brand);
+
+  switch (target.channel) {
+    case "whatsapp": {
+      const res = r.buttons.length
+        ? await sendWhatsAppButtons(target.address, r.text, r.buttons)
+        : await sendWhatsAppText(target.address, r.text);
+      return { status: "sent", providerRef: res.providerRef };
+    }
+    case "telegram": {
+      const res = await telegramSend(target.address, r.text, {
+        keyboard: r.buttons.length ? [r.buttons.map((b) => ({ text: b.title, callback_data: b.id }))] : undefined,
+      });
+      return { status: "sent", providerRef: res.providerRef };
+    }
+    case "email": {
+      const res = await sendEmail({
+        to: target.address,
+        subject: `${brand.serviceName} - ${r.title}`,
+        html: `<p>${r.text.replace(/\n/g, "<br>")}</p>`,
+      });
+      return { status: "sent", providerRef: res.providerRef };
+    }
+    case "phone": {
+      // Il telefono parte solo per la chiamata di fallback e per l'avviso di prenotazione (D2).
+      if (kind !== "check.fallback_call" && kind !== "booking.notice") {
+        return { status: "sent", note: "phone_primary_pwa_only" };
+      }
+      const res = await dialCall(target.address, { outboxId: row.id, kind });
+      await setVoiceContext(res.callControlId, { outboxId: row.id, kind, variables: r.voiceVariables });
+      return { status: "sent", providerRef: res.callControlId };
+    }
+    case "pwa":
+      return { status: "sent", note: "pwa_only" };
+  }
+}
+
+export async function processRow(row: OutboxRow): Promise<void> {
+  const kind = row.kind as NotificationKind;
+  const payload = (row.payload ?? {}) as Record<string, unknown>;
+  const ctx = await operationContextOf(payload, row);
+  const run = <T>(fn: () => Promise<T>) => (ctx ? runInOperation(ctx, fn) : fn());
+
+  try {
+    let userId = row.userId;
+    let target: ResolvedChannel;
+    if (row.channel && row.channel !== "pwa") {
+      // Canale forzato: indirizzo dal link / telefono del destinatario.
+      const resolved = await resolvePreferredChannel({ userId: row.userId, structureId: row.structureId });
+      userId ??= resolved.userId;
+      target = await forcedTarget(row.channel, resolved, row);
+    } else {
+      const resolved = await resolvePreferredChannel({ userId: row.userId, structureId: row.structureId });
+      userId ??= resolved.userId;
+      target = resolved;
+    }
+
+    const outcome = await run(async () => {
+      const o = await sendOnChannel(row, kind, target);
+      if (userId && PLAYER_KINDS.has(kind)) {
+        const r = renderNotification(kind, payload, brand);
+        await sendPush(userId, { title: r.title, body: r.text.split("\n")[0] ?? r.title, tag: kind }).catch((e) =>
+          console.error("[dispatcher] push failed:", (e as Error).message),
+        );
+      }
+      return o;
+    });
+    await db
+      .update(outbox)
+      .set({ status: outcome.status, providerRef: outcome.providerRef ?? null, sentAt: new Date(), lastError: outcome.note ?? null })
+      .where(eq(outbox.id, row.id));
+  } catch (e) {
+    const err = e as Error;
+    const retryable = e instanceof ProviderError ? e.retryable : false;
+    const giveUp = !retryable || row.attempts >= OUTBOX_MAX_ATTEMPTS;
+    console.error(`[dispatcher] ${row.kind} ${row.id} attempt ${row.attempts}: ${err.message}`);
+    await db
+      .update(outbox)
+      .set({
+        status: giveUp ? "failed" : "pending",
+        lastError: err.message.slice(0, 500),
+        nextAttemptAt: new Date(Date.now() + backoffMs(row.attempts)),
+      })
+      .where(eq(outbox.id, row.id));
+    if (giveUp && (kind === "check.fallback_call" || kind === "booking.notice") && row.channel !== "pwa") {
+      try {
+        await domainCommands.recordCallOutcome({ outboxId: row.id, outcome: "failed" });
+      } catch (e2) {
+        console.error("[dispatcher] recordCallOutcome failed:", (e2 as Error).message);
+      }
+    }
+  }
+}
+
+async function forcedTarget(channel: string, resolved: ResolvedChannel, row: OutboxRow): Promise<ResolvedChannel> {
+  if (channel === "phone") {
+    if (resolved.channel === "phone") return resolved;
+    const [s] = row.structureId
+      ? await db.select({ p: schema.structures.contactPhoneE164 }).from(schema.structures).where(eq(schema.structures.id, row.structureId)).limit(1)
+      : [];
+    if (s?.p) return { channel: "phone", address: s.p };
+    if (row.userId) {
+      const [u] = await db.select({ p: schema.users.phoneE164 }).from(schema.users).where(eq(schema.users.id, row.userId)).limit(1);
+      if (u?.p) return { channel: "phone", address: u.p };
+    }
+    throw new ProviderError("no phone number for recipient", "phone", false, "no_phone");
+  }
+  if (resolved.channel === channel) return resolved;
+  throw new ProviderError(`recipient has no ${channel} channel`, channel, false, "no_channel");
+}
+
+export async function dispatchOnce(limit = 10): Promise<number> {
+  const rows = await claimDue(limit);
+  for (const r of rows) await processRow(r);
+  return rows.length;
+}
+
+export function startOutboxDispatcher(intervalMs = 3000): () => void {
+  if (!intervalMs) return () => undefined;
+  let running = false;
+  const timer = setInterval(() => {
+    if (running) return;
+    running = true;
+    dispatchOnce()
+      .catch((e) => console.error("[dispatcher] tick failed:", (e as Error).message))
+      .finally(() => {
+        running = false;
+      });
+  }, intervalMs);
+  timer.unref();
+  return () => clearInterval(timer);
+}

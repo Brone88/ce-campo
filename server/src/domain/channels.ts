@@ -1,0 +1,122 @@
+/**
+ * Risoluzione del canale di un destinatario: UNICA implementazione (dispatcher, domain, API).
+ *
+ * Fonte unica della preferenza: `channel_links.is_primary` dei link ATTIVI e verificati (docs/02 §4, 03 §5).
+ * Gestore (D2 bis): link primario verificato, altrimenti telefono verificato (poi telefono di contatto della struttura).
+ * Giocatore (D14): link primario verificato, altrimenti solo PWA/push; mai telefono.
+ *
+ * `structures.preferred_channel` NON e' la fonte: resta una colonna "specchio" scritta dall'admin quando imposta il
+ * canale preferito (che imposta `is_primary`). Si legge solo come ripiego, dopo il primario e prima del telefono, per i
+ * dati senza migrazione che hanno solo la colonna: vale solo se NESSUN link attivo e' primario.
+ * La notifica di prenotazione usa questo canale e non fa cascata (docs/01 §0.11).
+ */
+import { and, eq, inArray } from "drizzle-orm";
+import { db as defaultDb, schema } from "../db/client";
+
+export type PreferredChannel = "whatsapp" | "telegram" | "email" | "phone";
+
+export type ResolvedChannel =
+  | { channel: "telegram" | "whatsapp" | "email" | "phone"; address: string }
+  | { channel: "pwa"; address: null };
+
+export interface ResolveInput {
+  role: "player" | "gestore";
+  user: { email: string; emailVerifiedAt: Date | null; phoneE164: string | null; phoneVerifiedAt: Date | null };
+  links: {
+    provider: "telegram" | "whatsapp" | "email";
+    status: "active" | "revoked";
+    isPrimary: boolean;
+    chatId: string | null;
+    externalUserId: string | null;
+  }[];
+  structure?: { preferredChannel: "whatsapp" | "telegram" | "email" | null; contactPhoneE164: string | null } | null;
+}
+
+/** Funzione pura: facile da testare. */
+export function pickChannel(i: ResolveInput): ResolvedChannel {
+  const active = i.links.filter((l) => l.status === "active");
+  const addressOf = (provider: "telegram" | "whatsapp" | "email"): string | null => {
+    if (provider === "email") {
+      const link = active.find((l) => l.provider === "email");
+      return link && i.user.emailVerifiedAt ? i.user.email : null;
+    }
+    const l = active.find((x) => x.provider === provider);
+    return l ? (l.chatId ?? l.externalUserId) : null;
+  };
+
+  const primary = active.find((l) => l.isPrimary);
+  if (primary) {
+    const a = addressOf(primary.provider);
+    if (a) return { channel: primary.provider, address: a };
+  }
+  // Ripiego senza migrazione: la colonna specchio vale solo se nessun link e' primario.
+  const pref = i.role === "gestore" && !primary ? i.structure?.preferredChannel : null;
+  if (pref) {
+    const a = addressOf(pref);
+    if (a) return { channel: pref, address: a };
+  }
+  if (i.role === "gestore") {
+    const phone = (i.user.phoneVerifiedAt ? i.user.phoneE164 : null) ?? i.structure?.contactPhoneE164 ?? null;
+    if (phone) return { channel: "phone", address: phone };
+  }
+  return { channel: "pwa", address: null };
+}
+
+export type ResolvedTarget = ResolvedChannel & { userId: string | null; role: ResolveInput["role"] | null };
+
+/**
+ * Canale di un utente o del gestore di una struttura. Con `structureId` senza `userId` il destinatario e' il gestore
+ * (manager, poi i membri): vince il primo che ha un canale esterno verificato, altrimenti il telefono del manager.
+ */
+export async function resolvePreferredChannel(
+  target: { userId?: string | null; structureId?: string | null },
+  db: typeof defaultDb = defaultDb,
+): Promise<ResolvedTarget> {
+  const { users, structures, structureMembers, channelLinks } = schema;
+  let structure: ResolveInput["structure"] = null;
+  let candidates: string[] = target.userId ? [target.userId] : [];
+  if (target.structureId) {
+    const [s] = await db.select().from(structures).where(eq(structures.id, target.structureId)).limit(1);
+    if (s) {
+      structure = { preferredChannel: s.preferredChannel ?? null, contactPhoneE164: s.contactPhoneE164 ?? null };
+      if (!target.userId) {
+        const members = await db
+          .select({ userId: structureMembers.userId })
+          .from(structureMembers)
+          .where(eq(structureMembers.structureId, s.id));
+        candidates = [...new Set([s.managerUserId, ...members.map((m) => m.userId)].filter((x): x is string => Boolean(x)))];
+      }
+    }
+  }
+  if (candidates.length === 0) {
+    // Struttura senza account: solo il telefono di contatto.
+    return structure?.contactPhoneE164
+      ? { channel: "phone", address: structure.contactPhoneE164, userId: null, role: "gestore" }
+      : { channel: "pwa", address: null, userId: null, role: null };
+  }
+
+  const rows = await db.select().from(users).where(inArray(users.id, candidates));
+  const byId = new Map(rows.map((u) => [u.id, u]));
+  const ordered = candidates.map((id) => byId.get(id)).filter((u): u is NonNullable<typeof u> => Boolean(u));
+  if (ordered.length === 0) return { channel: "pwa", address: null, userId: candidates[0] ?? null, role: null };
+  const links = await db
+    .select()
+    .from(channelLinks)
+    .where(and(inArray(channelLinks.userId, ordered.map((u) => u.id)), eq(channelLinks.status, "active")));
+
+  let first: ResolvedTarget | null = null;
+  for (const u of ordered) {
+    const role = u.role === "gestore" ? "gestore" : "player";
+    const picked = pickChannel({
+      role,
+      user: u,
+      links: links.filter((l) => l.userId === u.id),
+      structure: role === "gestore" ? structure : null,
+    });
+    const r: ResolvedTarget = { ...picked, userId: u.id, role };
+    first ??= r;
+    // un canale esterno verificato (non il ripiego telefono) vince sull'ordine dei candidati
+    if (picked.channel !== "phone" && picked.channel !== "pwa") return r;
+  }
+  return first!;
+}

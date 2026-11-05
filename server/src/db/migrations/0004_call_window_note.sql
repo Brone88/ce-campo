@@ -1,0 +1,1 @@
+ALTER TABLE "call_windows" ADD COLUMN "note" text;

@@ -1,0 +1,56 @@
+.dialog {
+  width: calc(100% - 2 * var(--gutter));
+  max-width: 420px;
+  max-height: 90dvh;
+  padding: var(--space-6);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+  overflow-y: auto;
+}
+
+.dialog::backdrop {
+  background: rgb(21 53 43 / 55%);
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.title {
+  font-size: var(--font-size-xl);
+  font-weight: 400;
+  letter-spacing: -0.6px;
+}
+
+.close {
+  width: 32px;
+  aspect-ratio: 1;
+  flex-shrink: 0;
+}
+
+.glyph {
+  font-size: 24px;
+  line-height: 1;
+}
+
+.body {
+  margin-top: var(--space-3);
+  font-size: var(--font-size-md);
+}
+
+.actions {
+  margin-top: var(--space-5);
+}
+
+.actions > * + * {
+  margin-top: var(--space-2);
+}
+
+.icon {
+  margin-bottom: var(--space-4);
+}

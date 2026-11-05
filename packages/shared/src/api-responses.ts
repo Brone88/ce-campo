@@ -1,0 +1,521 @@
+/**
+ * Schemi zod delle RISPOSTE HTTP (server e web). Le date viaggiano come stringhe ISO.
+ * Un test di contratto del server (test/api/contract.test.ts) fa passare risposte reali da questi schemi.
+ */
+import { z } from "zod";
+import { ENVIRONMENTS, FIELD_STATUSES, OPTION_STATES, SEARCH_MODES, SEARCH_STATUSES, SERVICE_STATES, SLOT_STATES, STRUCTURE_STATUSES } from "./domain";
+
+const iso = z.string();
+const footballType = z.union([z.literal(5), z.literal(7), z.literal(9), z.literal(11)]);
+const missing = z.array(z.enum(["email", "phone", "identity"]));
+const primaryChannel = z.enum(["telegram", "whatsapp", "email", "phone", "pwa"]);
+
+/** Errore standard del giocatore/gestore: `{ error, ...extra }`. Le route admin usano `{ error: { code, message, fields? } }`. */
+export const ApiErrorSchema = z
+  .object({ error: z.union([z.string(), z.object({ code: z.string(), message: z.string().optional(), fields: z.unknown().optional() })]) })
+  .passthrough();
+export type ApiErrorBody = z.infer<typeof ApiErrorSchema>;
+
+export const OkSchema = z.object({ ok: z.literal(true) });
+
+export const GeocodeResponseSchema = z.object({
+  results: z.array(z.object({ label: z.string(), lat: z.number(), lng: z.number() })),
+});
+export type GeocodeResponse = z.infer<typeof GeocodeResponseSchema>;
+
+/* ───────────── Sessione e profilo ───────────── */
+
+export const MeResponseSchema = z.object({
+  user: z.object({ id: z.string().uuid(), name: z.string(), email: z.string(), role: z.enum(["player", "gestore"]), phone: z.string().nullable() }),
+  verification: z.object({ email: z.boolean(), phone: z.boolean(), identity: z.boolean(), identityMethod: z.enum(["SPID", "CIE"]).nullable() }),
+  missing,
+  canBook: z.boolean(),
+  primaryChannel,
+  authMethods: z.array(z.object({ id: z.string(), type: z.enum(["password", "google", "passkey"]), label: z.string().nullable(), createdAt: iso, lastUsedAt: iso.nullable() })),
+  structures: z.array(z.object({ id: z.string().uuid(), name: z.string(), status: z.enum(STRUCTURE_STATUSES), serviceState: z.enum(SERVICE_STATES) })),
+});
+export type MeResponse = z.infer<typeof MeResponseSchema>;
+
+export const OtpRequestResponseSchema = z.object({ ok: z.literal(true), expiresAt: iso });
+export type OtpRequestResponse = z.infer<typeof OtpRequestResponseSchema>;
+
+export const PasskeyOptionsResponseSchema = z.object({ options: z.record(z.unknown()), challengeId: z.string().uuid() });
+export type PasskeyOptionsResponse = z.infer<typeof PasskeyOptionsResponseSchema>;
+
+export const ChannelsResponseSchema = z.object({
+  channels: z.array(z.object({ provider: z.enum(["whatsapp", "telegram", "email"]), linked: z.boolean(), isPrimary: z.boolean(), linkedAt: iso.nullable(), available: z.boolean() })),
+  primary: primaryChannel,
+  phone: z.object({ verified: z.boolean(), isPrimary: z.boolean() }).nullable(),
+});
+export type ChannelsResponse = z.infer<typeof ChannelsResponseSchema>;
+
+export const TelegramLinkStartSchema = z.object({ status: z.literal("pending"), url: z.string(), expiresInSeconds: z.number() });
+export const LinkStatusSchema = z.object({ status: z.string(), display: z.string().optional(), expiresAt: iso.optional() });
+export const WhatsAppLinkStartSchema = z.object({ code: z.string(), linkUrl: z.string(), expiresAt: iso });
+
+/* ───────────── Giocatore ───────────── */
+
+export const CatalogResponseSchema = z.object({
+  fields: z.array(
+    z.object({
+      fieldId: z.string().uuid(),
+      fieldName: z.string(),
+      structureId: z.string().uuid(),
+      structureName: z.string(),
+      footballType: z.number(),
+      environment: z.enum(ENVIRONMENTS),
+      priceCents: z.number(),
+      lat: z.number().nullable(),
+      lng: z.number().nullable(),
+      city: z.string().nullable(),
+      address: z.string().nullable(),
+    }),
+  ),
+});
+export type CatalogResponse = z.infer<typeof CatalogResponseSchema>;
+
+export const SearchOptionSchema = z.object({
+  id: z.string().uuid(),
+  fieldId: z.string().uuid(),
+  fieldName: z.string(),
+  structureId: z.string().uuid(),
+  structureName: z.string(),
+  footballType: z.number(),
+  startAt: iso,
+  endAt: iso,
+  rank: z.number(),
+  state: z.enum(OPTION_STATES),
+  priceCents: z.number(),
+});
+export const SearchViewSchema = z.object({
+  id: z.string().uuid(),
+  status: z.enum(SEARCH_STATUSES),
+  mode: z.enum(SEARCH_MODES),
+  startAt: iso,
+  endAt: iso,
+  createdAt: iso,
+  effectiveFirstChoiceFieldId: z.string().nullable(),
+  snapshot: z.unknown(),
+  exhausted: z.boolean(),
+  bookingId: z.string().nullable(),
+  options: z.array(SearchOptionSchema),
+});
+export type SearchView = z.infer<typeof SearchViewSchema>;
+export const SearchResponseSchema = z.object({ search: SearchViewSchema });
+export const ActiveSearchResponseSchema = z.object({ search: SearchViewSchema.nullable() });
+
+export const SearchPreviewResponseSchema = z.object({
+  startAt: iso,
+  endAt: iso,
+  mode: z.enum(SEARCH_MODES),
+  recapEditable: z.boolean(),
+  criteria: z.object({
+    footballType: z.number().nullable().optional(),
+    environment: z.enum(ENVIRONMENTS).nullable().optional(),
+    maxPriceCents: z.number().nullable().optional(),
+    radiusKm: z.number(),
+    location: z.object({ lat: z.number(), lng: z.number() }).nullable().optional(),
+  }),
+  effectiveFirstChoiceFieldId: z.string().nullable(),
+  orderedFieldIds: z.array(z.string()),
+  excludedFieldIds: z.array(z.string()),
+  list: z.array(z.object({ fieldId: z.string(), structureId: z.string(), fieldName: z.string(), structureName: z.string(), footballType: z.number(), environment: z.enum(ENVIRONMENTS), priceCents: z.number(), rank: z.number(), distanceKm: z.number().nullable() })),
+  verification: z.object({ ok: z.boolean(), missing }),
+});
+export type SearchPreviewResponse = z.infer<typeof SearchPreviewResponseSchema>;
+
+export const AcceptOptionResponseSchema = z.object({ status: z.literal("booked"), bookingId: z.string().uuid(), code: z.string(), duplicate: z.boolean() });
+export type AcceptOptionResponse = z.infer<typeof AcceptOptionResponseSchema>;
+
+/** Indirizzo della struttura (dal dettaglio prenotazione: niente ricerche nel catalogo). */
+export const StructureAddressSchema = z.object({
+  street: z.string().nullable(),
+  streetNumber: z.string().nullable(),
+  postalCode: z.string().nullable(),
+  city: z.string().nullable(),
+  province: z.string().nullable(),
+  entranceNotes: z.string().nullable(),
+});
+export type StructureAddress = z.infer<typeof StructureAddressSchema>;
+
+export const BookingSchema = z.object({
+  id: z.string().uuid(),
+  code: z.string(),
+  status: z.enum(["BOOKED", "CONFLICT_REPORTED", "CANCELLED"]),
+  origin: z.enum(["cecampo", "external"]),
+  startAt: iso,
+  endAt: iso,
+  priceCents: z.number(),
+  structureId: z.string().uuid(),
+  structureName: z.string(),
+  structureAddress: StructureAddressSchema,
+  fieldId: z.string().uuid(),
+  fieldName: z.string(),
+  searchId: z.string().nullable(),
+  cancellationFreeWindowMinutes: z.number().nullable(),
+  conflict: z.object({ id: z.string(), status: z.string(), reason: z.string().nullable() }).nullable(),
+  createdAt: iso,
+});
+export type Booking = z.infer<typeof BookingSchema>;
+export const BookingsResponseSchema = z.object({ bookings: z.array(BookingSchema) });
+export const BookingResponseSchema = z.object({ booking: BookingSchema });
+
+export const AlternativesResponseSchema = z.object({
+  conflictId: z.string(),
+  options: z.array(z.object({ fieldId: z.string(), structureId: z.string(), structureName: z.string(), fieldName: z.string(), startAt: iso, endAt: iso, priceCents: z.number(), priceDiffCents: z.number(), availability: z.enum(["available", "needs_verification"]) })),
+});
+export type AlternativesResponse = z.infer<typeof AlternativesResponseSchema>;
+export const ReplacedResponseSchema = z.object({ status: z.literal("replaced"), newBookingId: z.string(), code: z.string() });
+
+/* ───────────── Gestore ───────────── */
+
+export const GestoreStructureSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  status: z.enum(STRUCTURE_STATUSES),
+  serviceState: z.enum(SERVICE_STATES),
+  street: z.string().nullable(),
+  streetNumber: z.string().nullable(),
+  postalCode: z.string().nullable(),
+  city: z.string().nullable(),
+  province: z.string().nullable(),
+  entranceNotes: z.string().nullable(),
+  lat: z.number().nullable(),
+  lng: z.number().nullable(),
+  coordinatesVerified: z.boolean(),
+  contactName: z.string().nullable(),
+  contactPhone: z.string().nullable(),
+  openingTime: z.string(),
+  closingTime: z.string(),
+  timezone: z.string(),
+  cancellationFreeWindowMinutes: z.number().nullable(),
+  /** false => la struttura non entra nei filtri per distanza (docs/03 §1). */
+  geocoded: z.boolean(),
+});
+export const GestoreFieldSchema = z.object({
+  id: z.string().uuid(),
+  structureId: z.string().uuid(),
+  name: z.string(),
+  footballType,
+  environment: z.enum(ENVIRONMENTS),
+  surface: z.string().nullable(),
+  price90Cents: z.number(),
+  status: z.enum(FIELD_STATUSES),
+});
+export const CallWindowsViewSchema = z.object({
+  timezone: z.string(),
+  windows: z.array(z.object({ id: z.string(), dayOfWeek: z.number(), startMinute: z.number(), endMinute: z.number() })),
+  exceptions: z.array(z.object({ id: z.string(), date: z.string(), startMinute: z.number(), endMinute: z.number(), enabled: z.boolean(), note: z.string().nullish() })),
+});
+export const GestoreStructureResponseSchema = z.object({ structure: GestoreStructureSchema, fields: z.array(GestoreFieldSchema), callWindows: CallWindowsViewSchema });
+export type GestoreStructureResponse = z.infer<typeof GestoreStructureResponseSchema>;
+
+export const GestoreChecksResponseSchema = z.object({
+  checks: z.array(z.object({ id: z.string().uuid(), status: z.string(), structureId: z.string(), structureName: z.string(), fieldId: z.string(), fieldName: z.string(), startAt: iso, endAt: iso, requestedAt: iso, answer: z.enum(["yes", "no"]).nullable() })),
+});
+export type GestoreChecksResponse = z.infer<typeof GestoreChecksResponseSchema>;
+export const CheckAnswerResponseSchema = z.object({ status: z.enum(["applied", "duplicate"]) });
+
+export const CalendarResponseSchema = z.object({
+  fieldId: z.string(),
+  structureId: z.string(),
+  timezone: z.string(),
+  slots: z.array(
+    z.object({
+      startAt: iso,
+      endAt: iso,
+      state: z.union([z.enum(SLOT_STATES), z.literal("BOOKED"), z.literal("CONFLICT_REPORTED")]),
+      symbol: z.string(),
+      labelKey: z.string(),
+      checking: z.boolean(),
+      bookingId: z.string().optional(),
+      bookingCode: z.string().optional(),
+      bookingOrigin: z.enum(["cecampo", "external"]).optional(),
+      externalEventIds: z.array(z.string()),
+    }),
+  ),
+  externalEvents: z.array(z.object({ id: z.string(), fieldId: z.string(), startAt: iso, endAt: iso, kind: z.enum(["busy", "closed"]), note: z.string().nullable(), source: z.string().nullable() })),
+});
+export type CalendarResponse = z.infer<typeof CalendarResponseSchema>;
+
+export const ExternalEventResponseSchema = z.object({ status: z.string(), eventId: z.string().optional(), conflictBookingIds: z.array(z.string()) });
+
+export const DelegationPreviewResponseSchema = z.object({
+  included: z.number(),
+  excluded: z.number(),
+  slots: z.array(z.object({ fieldId: z.string(), startAt: iso, endAt: iso, status: z.enum(["included", "excluded"]), reason: z.string().optional() })),
+});
+export type DelegationPreviewResponse = z.infer<typeof DelegationPreviewResponseSchema>;
+export const DelegationCreatedResponseSchema = z.object({ delegationId: z.string(), preview: DelegationPreviewResponseSchema });
+export const DelegationsResponseSchema = z.object({
+  delegations: z.array(z.object({ id: z.string(), structureId: z.string(), kind: z.enum(["single", "multiple", "recurring"]), status: z.enum(["active", "revoked"]), rule: z.unknown(), createdAt: iso, revokedAt: iso.nullable(), includedSlots: z.number() })),
+});
+export const DelegationRevokeResponseSchema = z.object({ status: z.string(), revoked: z.number(), keptBooked: z.number() });
+
+export const GestoreBookingDetailSchema = z.object({
+  booking: z.object({
+    id: z.string(),
+    code: z.string(),
+    status: z.enum(["BOOKED", "CONFLICT_REPORTED", "CANCELLED"]),
+    origin: z.enum(["cecampo", "external"]),
+    structureId: z.string(),
+    structureName: z.string(),
+    structureAddress: StructureAddressSchema,
+    fieldId: z.string(),
+    fieldName: z.string(),
+    startAt: iso,
+    endAt: iso,
+    priceCents: z.number(),
+    createdAt: iso,
+    /** Dati autorizzati: disponibili solo dopo il commit. */
+    player: z.object({ name: z.string(), phone: z.string().nullable() }).nullable(),
+    conflicts: z.array(z.object({ id: z.string(), status: z.string(), reason: z.string().nullable(), reportedAt: iso })),
+    timeline: z.array(z.object({ type: z.string(), at: iso })),
+  }),
+});
+export type GestoreBookingDetail = z.infer<typeof GestoreBookingDetailSchema>;
+export const GestoreBookingsResponseSchema = z.object({
+  bookings: z.array(z.object({ id: z.string(), code: z.string(), status: z.string(), origin: z.string(), structureId: z.string(), structureName: z.string(), fieldId: z.string(), fieldName: z.string(), startAt: iso, endAt: iso, priceCents: z.number() })),
+});
+
+export const GestoreChannelsResponseSchema = ChannelsResponseSchema.extend({
+  contactPhone: z.string().nullable(),
+  callWindows: CallWindowsViewSchema,
+});
+export type GestoreChannelsResponse = z.infer<typeof GestoreChannelsResponseSchema>;
+
+export const ServiceStateResponseSchema = z.object({
+  structureId: z.string(),
+  serviceState: z.enum(SERVICE_STATES),
+  changedAt: iso.nullable(),
+  trialStartedAt: iso.nullable(),
+  daysRemaining: z.number().nullable(),
+});
+export type ServiceStateResponse = z.infer<typeof ServiceStateResponseSchema>;
+
+/** Contatore «Consumi {agentName}» (docs/07 §6). */
+
+/* ───────────── Admin ───────────── */
+
+export const AdminStructureSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  status: z.enum(STRUCTURE_STATUSES),
+  serviceState: z.enum(SERVICE_STATES),
+  street: z.string().nullable(),
+  streetNumber: z.string().nullable(),
+  postalCode: z.string().nullable(),
+  city: z.string().nullable(),
+  province: z.string().nullable(),
+  country: z.string(),
+  lat: z.number().nullable(),
+  lng: z.number().nullable(),
+  coordinatesVerified: z.boolean(),
+  timezone: z.string(),
+  internalNotes: z.string().nullable(),
+  contactName: z.string().nullable(),
+  contactPhone: z.string().nullable(),
+  preferredChannel: z.enum(["whatsapp", "telegram", "email"]).nullable(),
+  cancellationFreeWindowMinutes: z.number().nullable(),
+  operationalAuthorizationAt: iso.nullable(),
+  managerUserId: z.string().nullable(),
+  version: z.number(),
+  createdAt: iso,
+  updatedAt: iso,
+});
+export const ActivationChecklistSchema = z.object({ canActivate: z.boolean(), blocking: z.array(z.string()), warnings: z.array(z.string()) });
+export const AdminStructureListSchema = z.object({
+  stats: z.object({
+    total: z.number(),
+    byStatus: z.record(z.number()),
+    fields: z.number(),
+    footballTypes: z.array(z.number()),
+    toComplete: z.object({ count: z.number(), firstReason: z.string().nullable() }),
+  }),
+  page: z.number(),
+  pageSize: z.number(),
+  total: z.number(),
+  items: z.array(z.object({ id: z.string(), name: z.string(), city: z.string().nullable(), address: z.string().nullable(), status: z.enum(STRUCTURE_STATUSES), serviceState: z.enum(SERVICE_STATES), fieldCount: z.number(), footballTypes: z.array(z.number()), incomplete: z.boolean().nullable(), updatedAt: iso })),
+});
+export type AdminStructureList = z.infer<typeof AdminStructureListSchema>;
+export const AdminStructureDetailSchema = z.object({
+  structure: AdminStructureSchema,
+  fields: z.array(GestoreFieldSchema),
+  manager: z.object({ id: z.string(), name: z.string(), email: z.string(), phoneVerified: z.boolean() }).nullable(),
+  callWindows: CallWindowsViewSchema,
+  checklist: ActivationChecklistSchema,
+});
+export type AdminStructureDetail = z.infer<typeof AdminStructureDetailSchema>;
+export const AdminAuditSchema = z.object({
+  page: z.number(),
+  pageSize: z.number(),
+  total: z.number(),
+  items: z.array(z.object({ id: z.string(), type: z.string(), at: iso, operator: z.string().nullable(), entityType: z.string().nullable(), entityId: z.string().nullable(), changes: z.unknown().nullable(), before: z.unknown().nullable(), after: z.unknown().nullable() })),
+});
+
+const reportBucket = z.object({
+  operations: z.number(),
+  completed: z.number(),
+  notCompleted: z.number(),
+  noBooking: z.number(),
+  open: z.number(),
+  costMicros: z.number(),
+  priceMicros: z.number(),
+  credits: z.number(),
+  events: z.number(),
+  missingEvents: z.number(),
+  byType: z.record(z.object({ count: z.number(), costMicros: z.number() })),
+  byGroup: z.record(z.object({ count: z.number(), costMicros: z.number() })),
+  coverage: z.number(),
+  completeCostPercent: z.number(),
+});
+const perBooking = z.object({ bookings: z.number(), directMicros: z.number().nullable(), fullMicros: z.number().nullable() });
+export const ReportSummarySchema = z.object({
+  filters: z.object({ dataMode: z.enum(["demo", "real"]), from: iso, to: iso, structureId: z.string().nullable(), channel: z.string().nullable(), markup: z.number() }),
+  totals: reportBucket,
+  structures: z.array(reportBucket.extend({ structureId: z.string(), name: z.string(), costPerCompletedBooking: perBooking })),
+  unattributed: reportBucket,
+  costPerCompletedBooking: perBooking,
+  conversations: z.record(z.object({ operations: z.number(), costMicros: z.number(), costShare: z.number(), countShare: z.number() })),
+});
+export type ReportSummary = z.infer<typeof ReportSummarySchema>;
+export const ReportOperationsSchema = z.object({
+  items: z.array(z.object({ id: z.string(), type: z.string(), outcome: z.string(), structureId: z.string().nullable(), structureName: z.string().nullable(), actorRole: z.string().nullable(), channel: z.string().nullable(), dataMode: z.enum(["demo", "real"]), startedAt: iso, endedAt: iso.nullable(), costMicros: z.number(), priceMicros: z.number(), credits: z.number(), events: z.number(), missingEvents: z.number() })),
+  nextCursor: z.string().nullable(),
+});
+export const ReportOperationDetailSchema = z.object({
+  operation: z.object({ id: z.string(), type: z.string(), outcome: z.string(), structureId: z.string().nullable(), structureName: z.string().nullable(), actorRole: z.string().nullable(), channel: z.string().nullable(), dataMode: z.enum(["demo", "real"]), startedAt: iso, endedAt: iso.nullable(), durationMs: z.number().nullable(), costMicros: z.number(), priceMicros: z.number(), credits: z.number(), links: z.record(z.string().nullable()) }),
+  timeline: z.array(z.object({ id: z.string(), at: iso, provider: z.string(), metric: z.string(), quantity: z.number(), unit: z.string(), model: z.string().nullable(), priceVersion: z.string().nullable(), costMicros: z.number().nullable(), missing: z.boolean(), missingReason: z.string().nullable(), providerRef: z.string().nullable() })),
+});
+export const ReportQualitySchema = z.object({
+  missingByProviderReason: z.array(z.object({ provider: z.string(), reason: z.string(), count: z.number() })),
+  eventsWithoutContext: z.number(),
+  reconciliation: z.object({ operationsCostMicros: z.number(), eventsCostMicros: z.number(), diffMicros: z.number(), events: z.number() }),
+});
+export const ReportPriceListSchema = z.object({
+  versions: z.array(z.object({ version: z.string(), contentHash: z.string(), validFrom: iso, entries: z.array(z.record(z.unknown())) })),
+  markup: z.object({ default: z.number() }),
+  creditsPerEur: z.number(),
+  trialCredits: z.number(),
+});
+
+/* ───────────── Ciclo di prenotazione (docs/07 §11) ───────────── */
+
+/** Voci di costo per caso d'uso (docs/07 §11.3). */
+export const CYCLE_ITEMS = ["request", "searching", "check_unanswered", "check_yes", "check_no", "fallback_call", "confirmation", "notice", "conflict"] as const;
+export type CycleItem = (typeof CYCLE_ITEMS)[number];
+/** Esiti del ciclo (docs/07 §11.2). */
+export const CYCLE_OUTCOMES = ["auto_first_choice", "auto_mode", "manual", "booked_unknown", "replaced", "no_availability", "cancelled", "in_progress"] as const;
+export type CycleOutcome = (typeof CYCLE_OUTCOMES)[number];
+/** Righe «fuori ciclo» (docs/07 §11.1). */
+export const OUT_OF_CYCLE_KINDS = ["conversation_player", "conversation_gestore", "gestore_work", "account", "other_cycles", "other"] as const;
+export type OutOfCycleKind = (typeof OUT_OF_CYCLE_KINDS)[number];
+
+const cycleItemCosts = z.record(z.number());
+const cycleRow = z.object({
+  searchId: z.string(),
+  searchedAt: iso,
+  channel: z.string().nullable(),
+  outcome: z.enum(CYCLE_OUTCOMES),
+  lostInArbitration: z.boolean(),
+  structureName: z.string().nullable(),
+  costMicros: z.number(),
+  items: cycleItemCosts,
+  checksOpened: z.number(),
+  checksReused: z.number(),
+  events: z.number(),
+  missingEvents: z.number(),
+  coverage: z.number(),
+});
+export type ReportCycle = z.infer<typeof cycleRow>;
+export const ReportCyclesSchema = z.object({
+  items: z.array(cycleRow),
+  nextCursor: z.string().nullable(),
+  totals: z.object({ cycles: z.number(), costMicros: z.number(), events: z.number(), missingEvents: z.number(), coverage: z.number() }),
+});
+export type ReportCycles = z.infer<typeof ReportCyclesSchema>;
+export const ReportCycleDetailSchema = z.object({
+  cycle: cycleRow,
+  operations: z.array(
+    z.object({
+      id: z.string(),
+      type: z.string(),
+      outcome: z.string(),
+      channel: z.string().nullable(),
+      structureName: z.string().nullable(),
+      startedAt: iso,
+      parentOperationId: z.string().nullable(),
+      depth: z.number(),
+      costMicros: z.number(),
+      events: z.number(),
+      missingEvents: z.number(),
+    }),
+  ),
+  groups: z.array(
+    z.object({
+      item: z.enum(CYCLE_ITEMS),
+      costMicros: z.number(),
+      missingEvents: z.number(),
+      events: z.array(
+        z.object({
+          id: z.string(),
+          at: iso,
+          operationId: z.string(),
+          operationType: z.string(),
+          provider: z.string(),
+          metric: z.string(),
+          quantity: z.number(),
+          unit: z.string(),
+          costMicros: z.number().nullable(),
+          missing: z.boolean(),
+          missingReason: z.string().nullable(),
+          channel: z.string().nullable(),
+        }),
+      ),
+    }),
+  ),
+  reusedChecks: z.array(
+    z.object({
+      checkId: z.string(),
+      openedBySearchId: z.string().nullable(),
+      structureName: z.string().nullable(),
+      channel: z.string().nullable(),
+      status: z.string(),
+      answer: z.string().nullable(),
+    }),
+  ),
+});
+export type ReportCycleDetail = z.infer<typeof ReportCycleDetailSchema>;
+export const ReportUseCasesSchema = z.object({
+  cycles: z.number(),
+  byItem: z.array(
+    z.object({
+      item: z.enum(CYCLE_ITEMS),
+      cycles: z.number(),
+      costMicros: z.number(),
+      avgMicros: z.number().nullable(),
+      medianMicros: z.number().nullable(),
+      minMicros: z.number().nullable(),
+      maxMicros: z.number().nullable(),
+      events: z.number(),
+      missingEvents: z.number(),
+      coverage: z.number(),
+      byChannel: z.record(z.number()),
+    }),
+  ),
+  byOutcome: z.array(
+    z.object({
+      outcome: z.enum(CYCLE_OUTCOMES),
+      cycles: z.number(),
+      costMicros: z.number(),
+      avgMicros: z.number().nullable(),
+      medianMicros: z.number().nullable(),
+      avgByItem: z.record(z.number()),
+    }),
+  ),
+  lostInArbitration: z.number(),
+  reusedChecks: z.number(),
+  outOfCycle: z.array(z.object({ kind: z.enum(OUT_OF_CYCLE_KINDS), operations: z.number(), costMicros: z.number(), events: z.number(), missingEvents: z.number() })),
+  reconciliation: z.object({ periodMicros: z.number(), periodEvents: z.number(), periodMissingEvents: z.number(), outOfCycleMicros: z.number(), cyclesInPeriodMicros: z.number(), otherCyclesMicros: z.number(), diffMicros: z.number() }),
+});
+export type ReportUseCases = z.infer<typeof ReportUseCasesSchema>;

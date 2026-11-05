@@ -1,0 +1,100 @@
+# 00 · Registro delle decisioni
+
+**Aggiornato:** 2026-11-03
+**Gerarchia delle fonti:** Figma `7K9SRPcHIBd1wB2kBSV2gw`, nodo `29:223` («Flusso 2026 · Tutti gli use case») **>** questo registro **>** documenti `01`–`07` **>** `archivio/`.
+
+Il nome dell'agente e il brand sono variabili d'ambiente (`AGENT_NAME`, `BRAND_*`). Nei documenti si usa «Orietta» e «C'è Campo» solo come valori attuali di esempio. Nell'interfaccia vanno scritti `{agentName}` e `{serviceName}`.
+
+## 1. Decisioni di prodotto
+
+| # | Tema | Decisione | Origine |
+|---|---|---|---|
+| D1 | Crediti e monetizzazione | Si segue solo il Figma. Gestore: stati di prova e abbonamento **simulati** (UC22: setup, trial, ending, active, expired) e contatore «Consumi {agentName}» (contatore **rimosso**: D19). Giocatore: **nessun wallet**, bonus o garanzia. WAL e BUD diventano `futuro/`. | Utente, 2026-11-01 |
+| D2 | Fallback telefonico al gestore | Se una **verifica di disponibilità** non riceve risposta entro `GESTORE_CHECK_FALLBACK_MINUTES`, il sistema chiama, ma solo nelle fasce consentite (UC34). La **notifica di prenotazione** va solo sul canale preferito, senza cascata. Il retry telefonico scatta solo per mancata risposta, con `PHONE_RETRY_INTERVAL_MIN` e `PHONE_RETRY_MAX` (UC35). | Utente |
+| D2 bis | Canale principale predefinito del gestore | Telefono verificato finché non viene scelto un canale verificato tra WhatsApp, Telegram ed Email (UC34 + UC35). | Lettura combinata di UC34 e UC35 |
+| D3 | Riepilogo per ricerca | `FEATURE_SEARCH_RECAP=true`: UC03 completo (modalità auto/manuale per questa ricerca, lista, «Salva come predefinito»). `false`: riepilogo **in sola lettura** dalle preferenze con il solo «Autorizza e avvia la ricerca». In entrambi i casi si crea uno snapshot immutabile. | Utente |
+| D4 | Notifiche push | Web Push sempre attivo **in aggiunta** al canale principale. Il permesso si chiede all'avvio della prima ricerca. Nessuna card nuova in UC24. | Utente |
+| D5 | Admin | Incluso nella demo: login separato con TOTP, strutture, scheda a tab, wizard in 6 passi. Fonte: il Figma admin (nodo 90:512), scaricato offline in `docs/figma/admin/` (31 frame, testo e PNG) dal 2026-11-03; supera il mockup `docs/riferimenti/mockup-site/`, che resta solo come riferimento storico. Gli elementi di demo del Figma non si implementano (D20): badge «MOCKUP · DATI DEMO», sezione «ESPLORA IL MOCKUP», «Note di progetto», footer «Proposta UX/UI · Ottobre 2026». Nei controlli reali le parole demo/mockup/dimostrativo sono tolte dal testo. Vedi `06-admin.md`. | Utente |
+| D6 | Ricerche attive | **Una sola** ricerca attiva per giocatore. Per cambiarla: interrompi e crea una nuova richiesta (UC11). | Utente |
+| D7 | Linguaggio visivo | Le **Tavole** sono il design system ovunque. Le schermate presenti solo come «Sites mobile» (UC18, 22, 24, 27, 34, storico vuoto) vanno ridisegnate in stile Tavole **con gli stessi testi**. L'header «MOCKUP · DATI DEMO» non esiste più: con D20 non ci sono più modalità o badge demo. | Utente |
+| D8 | Reportistica | Nella demo: ogni costo (token, minuti, messaggi) è legato a un'operazione e a una struttura per quantificare il prezzo al gestore. Vedi `07-reportistica-consumi.md`. | Utente |
+| D9 | Brand e agente | Tutti i nomi sono variabili, letti a runtime (`GET /api/config`): non si scrivono come letterali in codice, prompt o template. | Utente |
+| D10 | Ricerca | Ricerca parallela su tutti i campi ammessi. Verifica single-flight per slot, FIFO sulla prima scelta effettiva, poi auto ON, poi click manuali. Nessun hold e nessun timer. Commit atomico. | FO §0 |
+| D11 | Raggio | 0–48 km (UC04 «10 km · intervallo 0–48 km», FO §2.1). | Figma |
+| D12 | Gestore | Ha un account, una chat, il calendario e la delega dei campi (UC18, UC27, UC31–36). | Figma + FO §1 |
+| D13 | Accesso giocatore | Email e password, Google (solo se configurato), passkey. Recupero password **via link**. Verifica email **via OTP**. Telefono via OTP Telnyx Verify. Identità via SPID **o** CIE. | Figma UC25–26 + REG |
+| D13 bis | Gate prenotazione | Per inviare una ricerca servono email, telefono **e** identità verificati (UC26 tre passi). Il telefono non si può saltare per prenotare. Nel Figma il campo è «Nome» (non «username»). CIE: nessun adapter nel repo e il percorso simulato è stato rimosso (D20). In staging SPID passa da `spid-testenv2`. In production servono l'accreditamento AgID o un aggregatore prima che chiunque possa prenotare: è un blocco consapevole. | Figma UC26 |
+| D14 | Telefono e giocatore | Nessuna telefonata da o verso il giocatore. | LEGGIMI, REG §16 |
+| D15 | Sport | Solo calcio a 5, 7, 9 e 11. Durata fissa di 90 minuti. Prezzo per 90 minuti. | Figma UC04, ADM §7 |
+| D17 | Motore conversazionale | **Voce:** l'AI Assistant di Telnyx conduce la conversazione telefonica; il backend fornisce variabili dinamiche e tool webhook (`record-structure-response`, `report_conflict`, `record_external_event`), che chiamano gli stessi comandi di dominio. **Testo** (PWA, WhatsApp, Telegram): orchestratore OpenAI del backend. Telnyx è scelto solo perché rende meglio al telefono. | Utente, 2026-11-01 |
+| D18 | Report dei consumi | Il report serve al titolare per capire **quanto costa ogni operazione**. La fatturazione vera arriverà con l'abbonamento della struttura a fine prova. L'unità è il **ciclo di prenotazione**, cioè tutto quello che nasce da una ricerca, legato alla prenotazione qualunque struttura la concluda. Il costo di una verifica condivisa va per intero alla ricerca che l'ha aperta. Il dettaglio per caso d'uso segue la granularità del Figma. La vista per struttura resta informativa. Dettaglio in `07` §11. | Utente, 2026-11-02 |
+| D19 | Contatore consumi del gestore | **Rimosso dalla PWA del gestore**, nonostante il Figma (UC06/UC13/UC22): è un'informazione che il gestore non saprebbe leggere. Consumi e crediti si vedono solo nel report admin. Non esiste più `GET /api/gestore/usage` o `/consumption`. Supera D1 nella parte sul contatore. | Utente, 2026-11-02 |
+| D20 | Ambienti | Tre ambienti, `APP_MODE` = `dev` \| `staging` \| `production`, obbligatorio. Il codice è lo stesso: cambia solo la configurazione (`04-architettura-ambienti.md`). La **demo è il flusso reale in staging**: da admin si registra la struttura davanti al gestore, ci si registra come giocatore e si fa una prenotazione vera. Gli strumenti demo e di simulazione sono rimossi ovunque, anche in dev (pannello simulatore, cambio ruolo, le route demo dell'API, badge, CIE simulata, provider simulati, dry-run). Il reindirizzamento dei canali su un numero di prova è abbandonato. | Utente, 2026-11-03 |
+| D16 | Provider | Telnyx per voce, WhatsApp e Verify. Telegram Bot API. Resend per le email. OpenAI per l'orchestratore testuale e la trascrizione. Wazzup non è più usato. | LEGGIMI |
+
+## 2. Incongruenze trovate e come sono risolte
+
+### 2.1 Flusso operativo 25/10 rispetto ai piani precedenti
+
+| # | Incongruenza | Risoluzione |
+|---|---|---|
+| 1 | Raggio 1–100 km (FUN §6.1, REG §20) contro 0–48 km (FO §2.1) | 0–48 km (D11) |
+| 2 | «Niente pagina Preferiti» (FUN §5.1, REG §20) contro lista completa ordinata nel profilo (FO §2.1) | Lista nel profilo (UC29). Il modulo e il riepilogo la usano come default modificabile per la singola ricerca (UC03/04). |
+| 3 | Esclusione che richiede una nuova autorizzazione (FUN §5.3, §15) contro esclusione categorica (FO) | Categorica: «Un campo escluso non verrà contattato né prenotato» (UC29). |
+| 4 | Ricerca sequenziale (FUN §8) contro parallela (FO §0.5) | Parallela |
+| 5 | Blocco interno e hold (FUN §11, ADM §12, WAL §10) contro «Nessuna HELD» (FO §3) | Nessun hold. Lo stato `HELD` del vecchio wallet non esiste nella demo. |
+| 6 | Attesa e richiamata della struttura (FUN §10, REP) | Eliminate. La verifica ha solo due esiti, SÌ o NO, con un eventuale intervallo occupato (UC15). |
+| 7 | Conferma verbale della struttura che vale come booking (FUN §3.5) | No. Il SÌ registra disponibilità. Il booking è il commit interno e il gestore riceve solo una notifica (FO §0.2, §0.11). |
+| 8 | Avvisare le strutture non scelte (FUN §13.2) | Non serve, perché il SÌ non riserva nulla. |
+| 9 | Parità tra risposte risolta per ranking (FUN §13.4) | Regole FO §5.1 |
+| 10 | Coda per risorsa con priorità (FUN §12) | FIFO solo tra le prime scelte, poi auto ON, poi corsa manuale (FO §5.1). |
+| 11 | Scadenze delle proposte (FUN §18.4, §28.12) | Nessun timer di scelta (FO §0.9) |
+| 12 | Strutture senza account (WHL §14, ADM §23) | Il gestore ha un account (D12). L'admin resta per la gestione centrale. |
+| 13 | Calendario in sola lettura senza disponibilità inserite (ADM §11.5) | Calendario del gestore con delega (FO §7). L'admin vede gli stati e non inventa disponibilità. |
+| 14 | Giocatore al telefono (FO §1) contro rifiuto della chiamata (WHL §9, REG §16) | Nessuna telefonia per il giocatore (D14). |
+| 15 | Cascata di canali con priorità (ADM §8, §13) contro canale preferito unico (FO §6.2) | Canale preferito più fallback telefonico solo sulle verifiche (D2). |
+| 16 | Orari di contatto bloccanti (ADM §9.5) contro solo informativi (FO §1) | Le fasce sono **bloccanti per le chiamate di fallback** e informative per i messaggi asincroni. |
+| 17 | Chi configura i canali del gestore (ADM: l'admin; FO: il gestore) | Entrambi: il gestore dal proprio account (UC34), l'admin dalla scheda struttura. |
+| 18 | Dati del giocatore inviati al gestore | Nome, cognome e telefono, solo dopo il commit (FO §6.1, UC20 «dati autorizzati»). |
+| 19 | Stati UX vecchi (FUN §16) | Si usano gli stati di FO §3 più gli stati delle card `Risultato / pending|available|booked|unavailable|lost|external|conflict`. |
+| 20 | Prezzo massimo | Filtro predefinito nel profilo e override per ricerca (UC04 «massimo € 100», UC29). |
+| 21 | «Sport» generico (FO) | Solo calcio (D15) |
+| 22 | Compensazione con chiamata alla struttura (FUN §13.5) | Incidente `CONFLICT_REPORTED`, avviso, alternativa con consenso (UC17, FO §8). |
+| 23 | Crediti assenti in FO | Fuori dalla demo per il giocatore (D1) |
+| 24 | Avvio da chat senza riepilogo esplicito (FO §2.2) contro riepilogo obbligatorio (FUN §6.5, REG §13) | Il riepilogo e l'autorizzazione sono sempre presenti (D3). |
+
+### 2.2 Incongruenze tra i piani precedenti
+
+| # | Incongruenza | Risoluzione |
+|---|---|---|
+| 25 | Pass, prova e abbonamenti residui nel piano funzionale | Rimossi. L'unica «prova» è quella del gestore, simulata (D1). |
+| 26 | Budget residuo (WAL §6) | Rimosso |
+| 27 | Sostituto sulla disdetta (FUN §20) contro nessuna lista d'attesa (WAL §10) | La disdetta del giocatore non è nella demo (`futuro/`). |
+| 28 | Nome «Wazzup» nel file | Solo Telnyx (D16) |
+| 29 | Link email (prototipo) contro OTP (REG) | OTP per verificare l'email, link per il recupero password (D13). |
+| 30 | «Una ricerca attiva» non deliberata | Deliberata: una sola ricerca attiva (D6). |
+| 31 | Precompilazione dall'ultima richiesta (FUN) contro preferenze del profilo (FO) | Preferenze del profilo. «Ripeti l'ultima partita» (UC01) è una scorciatoia esplicita. |
+| 32 | Telegram: demo senza conferma PWA | La conferma PWA è richiesta anche in demo. |
+| 33 | Retry telefonici | Compatibili. Limitati e solo su mancata risposta (D2). |
+| 34 | Finestra di disdetta | Resta un dato anagrafico della struttura (ADM). Non serve alla demo. |
+
+### 2.3 Figma rispetto ai documenti
+
+| # | Incongruenza | Risoluzione |
+|---|---|---|
+| F1 | UC22 «Prova e abbonamento» (nell'indice compare come «Consumi della struttura») | Stati di abbonamento. Il contatore consumi è stato rimosso (D19). |
+| F2 | UC34: telefono come «Fallback · verificato» | D2 |
+| F3 | Email come canale del gestore (UC34), assente in FO | Ammessa come canale principale per le notifiche dopo la verifica. |
+| F4 | Header «digital mop®» nei frame Sites | D7, D9 |
+
+## 3. Testi
+
+Il testo visibile è **esattamente** quello del design (`docs/figma/copy.json`). Ci sono solo due eccezioni:
+
+- I nomi dell'agente e del brand diventano placeholder.
+- I testi che il metadata Figma restituisce troncati e che non si trovano nel mockup, più i testi che il design non contiene (stati di errore, etichette admin…), sono marcati `TODO(copy:…)`.
+  - L'implementazione li completa in modo minimale e coerente con FO.
+  - **Il registro da rivedere è l'export `pendingCopy` di `web/src/copy/it.ts`** (fonti: `copy/generated.ts`, `copy/core.ts`, `copy/app.ts`, `copy/admin.ts`).
+  - Quando la quota Figma si rinnova, un dump dei nodi TEXT sostituisce quelli di origine Figma.
+
+Il registro aperto si trova in `docs/figma/copy.json`: voci con `source: "figma-truncated"`.

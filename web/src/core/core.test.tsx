@@ -1,0 +1,414 @@
+import type { ReactElement } from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { AppConfig, ChatWidget } from "@cecampo/shared";
+import { ToastProvider } from "../components/Toast/Toast";
+import { StaticConfigProvider } from "../config/ConfigProvider";
+import { Account } from "../pages/player/Account";
+import { Position } from "../pages/player/Position";
+import { SearchProgress } from "../pages/player/SearchProgress";
+import { SearchRecap } from "../pages/player/SearchRecap";
+import { testConfig } from "../test/helpers";
+import { ChatView } from "./chat/ChatView";
+import { WidgetView } from "./chat/WidgetView";
+import { saveDraft } from "./draft";
+import { ensurePushSubscription } from "./push";
+import { RequireAccess } from "./session";
+
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+function renderApp(ui: ReactElement, opts: { route?: string; path?: string; config?: AppConfig } = {}) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <StaticConfigProvider config={opts.config ?? testConfig()}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[opts.route ?? "/"]}>
+            <Routes>
+              <Route path={opts.path ?? "*"} element={ui} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </StaticConfigProvider>
+    </QueryClientProvider>,
+  );
+}
+
+type Handler = (url: string, init?: RequestInit) => unknown;
+function stubFetch(handler: Handler) {
+  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const out = handler(url, init);
+    if (out instanceof Response) return out;
+    if (out === undefined) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+    return new Response(JSON.stringify(out), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fn);
+  return fn;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
+
+describe("WidgetView: ogni tipo di widget", () => {
+  const act = { id: "a1", label: "Azione uno", variant: "primary" as const, action: { type: "command" as const, command: "authorize_search" as const } };
+  const widgets: Array<[ChatWidget, string]> = [
+    [{ type: "actions", actions: [act] }, "Azione uno"],
+    [{ type: "result_card", state: "available", title: "Sporting Club", subtitle: "Campo 5", details: ["Ven 30"], priceCents: 10000, actions: [act] }, "Sporting Club"],
+    [
+      {
+        type: "recap",
+        title: "Prima di partire",
+        subtitle: "Sottotitolo",
+        recapId: "r1",
+        mode: { question: "Come vuoi prenotare?", value: "auto", editable: true, options: [{ ...act, id: "m1", label: "Automatica", selected: true }, { ...act, id: "m2", label: "Scelta manuale", selected: false }], description: "Descrizione modalità", scopeNote: "Solo questa ricerca" },
+        rows: [{ indicator: "01", title: "Riga recap" }],
+        infoNote: "Nota recap",
+        actions: [act],
+      },
+      "Riga recap",
+    ],
+    [{ type: "rows", title: "Titolo righe", rows: [{ indicator: "01", title: "Riga uno" }] }, "Riga uno"],
+    [{ type: "fields", items: [{ label: "Campo", value: "Valore campo" }] }, "Valore campo"],
+    [{ type: "info", text: "Testo informativo" }, "Testo informativo"],
+    [{ type: "transcript", label: "Trascrizione", text: "Venerdì alle 21", actions: [act] }, "Venerdì alle 21"],
+    [
+      {
+        type: "interval_picker",
+        title: "Intervallo occupato",
+        subtitle: "Venerdì · 20:00–23:00",
+        checkId: uuid(1),
+        from: "2026-10-30T18:00:00.000Z",
+        to: "2026-10-30T21:00:00.000Z",
+        reasons: [{ value: "external", label: "Prenotazione esterna", selected: true }, { value: "maintenance", label: "Manutenzione", selected: false }],
+        actions: [act],
+      },
+      "Prenotazione esterna",
+    ],
+    [{ type: "timeline", title: "Cronologia", items: [{ time: "15:00", title: "Disponibilità verificata" }] }, "Disponibilità verificata"],
+  ];
+
+  test.each(widgets)("%j", (widget, text) => {
+    const onAction = vi.fn();
+    renderApp(<WidgetView widget={widget} onAction={onAction} />);
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  test("le azioni risalgono con l'azione e, per l'intervallo, con from/to/reason", () => {
+    const onAction = vi.fn();
+    const w = widgets.find(([x]) => x.type === "interval_picker")![0];
+    renderApp(<WidgetView widget={w} onAction={onAction} />);
+    fireEvent.click(screen.getByText("Manutenzione"));
+    fireEvent.click(screen.getByText("Azione uno"));
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "a1" }), { from: "2026-10-30T18:00:00.000Z", to: "2026-10-30T21:00:00.000Z", reason: "maintenance" });
+  });
+});
+
+const searchView = (over: object = {}) => ({
+  id: uuid(10),
+  status: "OPTIONS_AVAILABLE",
+  mode: "manual",
+  startAt: "2026-10-30T19:00:00.000Z",
+  endAt: "2026-10-30T20:30:00.000Z",
+  createdAt: "2026-10-29T10:00:00.000Z",
+  effectiveFirstChoiceFieldId: uuid(21),
+  snapshot: {},
+  exhausted: false,
+  bookingId: null,
+  options: [{ id: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: "2026-10-30T19:00:00.000Z", endAt: "2026-10-30T20:30:00.000Z", rank: 1, state: "available", priceCents: 10000 }],
+  ...over,
+});
+
+describe("Ricerca in corso", () => {
+  test("«Sì, prenota» manda una Idempotency-Key e la riusa se il tentativo si ripete", async () => {
+    const accept: Array<Record<string, string>> = [];
+    let fail = true;
+    stubFetch((url, init) => {
+      if (url.includes("/accept")) {
+        accept.push(init?.headers as Record<string, string>);
+        if (fail) {
+          fail = false;
+          return new Response(JSON.stringify({ error: "x" }), { status: 500 });
+        }
+        return { status: "booked", bookingId: uuid(50), code: "CC-1", duplicate: false };
+      }
+      if (url.includes("/api/catalog")) return { fields: [] };
+      if (url.includes("/api/searches/")) return { search: searchView() };
+    });
+    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
+    const btn = await screen.findByRole("button", { name: "Sì, prenota" });
+    fireEvent.click(btn);
+    await waitFor(() => expect(accept).toHaveLength(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
+    await waitFor(() => expect(accept).toHaveLength(2));
+    expect(accept[0]!["Idempotency-Key"]).toBeTruthy();
+    expect(accept[1]!["Idempotency-Key"]).toBe(accept[0]!["Idempotency-Key"]);
+  });
+
+  test("ricerca prenotata: «Ci vediamo in campo!» o «Il tuo preferito è tuo.»", async () => {
+    const booked = searchView({ status: "COMPLETED", bookingId: uuid(50), options: [{ ...searchView().options[0], state: "booked" }] });
+    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: booked }));
+    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
+    expect(await screen.findByText("Il tuo preferito è tuo.")).toBeInTheDocument();
+  });
+
+  test("ricerca esaurita: «Per ora nessun campo» e «Crea una nuova richiesta»", async () => {
+    const none = searchView({ status: "COMPLETED", exhausted: true, options: [] });
+    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: none }));
+    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
+    expect(await screen.findByText("Per ora nessun campo")).toBeInTheDocument();
+    expect(screen.getByText("Crea una nuova richiesta")).toBeInTheDocument();
+  });
+});
+
+const preview = {
+  startAt: "2026-10-30T19:00:00.000Z",
+  endAt: "2026-10-30T20:30:00.000Z",
+  mode: "auto",
+  recapEditable: true,
+  criteria: { footballType: 5, radiusKm: 10 },
+  effectiveFirstChoiceFieldId: uuid(21),
+  orderedFieldIds: [uuid(21)],
+  excludedFieldIds: [],
+  list: [{ fieldId: uuid(21), structureId: uuid(40), fieldName: "Campo 5", structureName: "Sporting Club", footballType: 5, environment: "outdoor", priceCents: 10000, rank: 1, distanceKm: 2 }],
+  verification: { ok: true, missing: [] },
+};
+
+function notificationStub() {
+  const requestPermission = vi.fn(async () => "denied");
+  vi.stubGlobal("Notification", { permission: "default", requestPermission });
+  Object.defineProperty(navigator, "serviceWorker", { value: {}, configurable: true });
+  vi.stubGlobal("PushManager", class {});
+  return requestPermission;
+}
+
+describe("Riepilogo (D3) e permesso push (D4)", () => {
+  beforeEach(() => {
+    saveDraft({ request: { startAt: "2026-10-30T19:00:00.000Z", footballType: 5 }, mode: "auto" });
+    stubFetch((url) => {
+      if (url.includes("/searches/preview")) return preview;
+      if (url.endsWith("/api/searches")) return new Response(JSON.stringify({ search: searchView({ status: "SEARCHING" }) }), { status: 201 });
+    });
+  });
+
+  test("con searchRecap: scelta della modalità e «Salva come predefinito»", async () => {
+    renderApp(<SearchRecap />, { config: testConfig({ features: { ...testConfig().features, searchRecap: true } }) });
+    expect(await screen.findByText("Sporting Club")).toBeInTheDocument();
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    expect(screen.getByText("Salva come predefinito")).toBeInTheDocument();
+    expect(screen.getByText("Autorizza e avvia la ricerca")).toBeInTheDocument();
+  });
+
+  test("senza searchRecap: sola lettura, solo «Autorizza e avvia la ricerca»", async () => {
+    renderApp(<SearchRecap />, { config: testConfig({ features: { ...testConfig().features, searchRecap: false } }) });
+    expect(await screen.findByText("Sporting Club")).toBeInTheDocument();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(screen.queryByText("Salva come predefinito")).toBeNull();
+    expect(screen.getByText("Autorizza e avvia la ricerca")).toBeInTheDocument();
+  });
+
+  test("il permesso push si chiede all'avvio della ricerca, non al caricamento", async () => {
+    const requestPermission = notificationStub();
+    renderApp(<SearchRecap />, { config: testConfig({ vapidPublicKey: "BPublicKeyDiProvaPublicKeyDiProvaPublicKeyDiProvaPublicKeyDiProva" }) });
+    await screen.findByText("Sporting Club");
+    expect(requestPermission).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Autorizza e avvia la ricerca"));
+    await waitFor(() => expect(requestPermission).toHaveBeenCalledTimes(1));
+  });
+
+  test("senza chiave VAPID non chiede nulla", async () => {
+    const requestPermission = notificationStub();
+    expect(await ensurePushSubscription(null)).toBe("skipped");
+    expect(requestPermission).not.toHaveBeenCalled();
+  });
+});
+
+describe("Guardie", () => {
+  const meBody = (role: "player" | "gestore") => ({
+    user: { id: uuid(1), name: "Luca Rossi", email: "l@e.it", role, phone: null },
+    verification: { email: true, phone: true, identity: true, identityMethod: "SPID" },
+    missing: [],
+    canBook: true,
+    primaryChannel: "pwa",
+    authMethods: [],
+    structures: [],
+  });
+
+  function renderGuard(access: "player" | "gestore" | "guest", me: Response) {
+    stubFetch((url) => (url.includes("/api/me") ? me : undefined));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={qc}>
+        <StaticConfigProvider config={testConfig()}>
+          <MemoryRouter initialEntries={["/qui"]}>
+            <Routes>
+              <Route element={<RequireAccess access={access} />}>
+                <Route path="/qui" element={<p>pagina protetta</p>} />
+              </Route>
+              <Route path="/accedi" element={<p>pagina accesso</p>} />
+              <Route path="/gestore" element={<p>home gestore</p>} />
+              <Route path="/prenota" element={<p>home giocatore</p>} />
+            </Routes>
+          </MemoryRouter>
+        </StaticConfigProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal("EventSource", class { addEventListener() {} close() {} });
+  });
+
+  test("anonimo -> /accedi", async () => {
+    renderGuard("player", new Response("{}", { status: 401 }));
+    expect(await screen.findByText("pagina accesso")).toBeInTheDocument();
+  });
+
+  test("giocatore su route gestore -> /prenota", async () => {
+    renderGuard("gestore", new Response(JSON.stringify(meBody("player")), { status: 200 }));
+    expect(await screen.findByText("home giocatore")).toBeInTheDocument();
+  });
+
+  test("gestore su route giocatore -> /gestore", async () => {
+    renderGuard("player", new Response(JSON.stringify(meBody("gestore")), { status: 200 }));
+    expect(await screen.findByText("home gestore")).toBeInTheDocument();
+  });
+
+  test("ruolo giusto: mostra la pagina", async () => {
+    renderGuard("player", new Response(JSON.stringify(meBody("player")), { status: 200 }));
+    expect(await screen.findByText("pagina protetta")).toBeInTheDocument();
+  });
+
+  test("route guest con sessione -> home del ruolo", async () => {
+    renderGuard("guest", new Response(JSON.stringify(meBody("player")), { status: 200 }));
+    expect(await screen.findByText("home giocatore")).toBeInTheDocument();
+  });
+});
+
+describe("Nuova chat", () => {
+  test("pulsante -> dialog -> reset sul server -> cronologia svuotata e intro di nuovo vuota", async () => {
+    let cleared = false;
+    const msg = { id: uuid(9), role: "assistant", text: "Ciao dal passato", widgets: [], createdAt: "2026-11-01T10:00:00.000Z" };
+    const fetchFn = stubFetch((url, init) => {
+      if (url.endsWith("/api/chat/reset") && init?.method === "POST") {
+        cleared = true;
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes("/api/chat/history")) return { messages: cleared ? [] : [msg], nextBefore: null };
+    });
+    renderApp(<ChatView intro={({ empty }) => <p>{empty ? "intro vuota" : "intro piena"}</p>} />);
+    expect(await screen.findByText("Ciao dal passato")).toBeInTheDocument();
+    expect(screen.getByText("intro piena")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Nuova chat"));
+    expect(screen.getByText("Cancellare la conversazione e ricominciare?")).toBeInTheDocument();
+    expect(cleared).toBe(false);
+    fireEvent.click(screen.getByText("Conferma"));
+
+    await waitFor(() => expect(screen.getByText("intro vuota")).toBeInTheDocument());
+    expect(screen.queryByText("Ciao dal passato")).toBeNull();
+    expect(fetchFn.mock.calls.some(([u, i]) => String(u).endsWith("/api/chat/reset") && i?.method === "POST")).toBe(true);
+  });
+
+  test("Annulla chiude il dialog senza chiamare il server", async () => {
+    const fetchFn = stubFetch((url) => (url.includes("/api/chat/history") ? { messages: [], nextBefore: null } : undefined));
+    renderApp(<ChatView />);
+    await screen.findByText("Nuova chat");
+    fireEvent.click(screen.getByText("Nuova chat"));
+    fireEvent.click(screen.getByText("Annulla"));
+    expect(fetchFn.mock.calls.some(([u]) => String(u).endsWith("/api/chat/reset"))).toBe(false);
+  });
+});
+
+describe("La tua posizione", () => {
+  const prefs = (home: { lat: number; lng: number; label: string | null } | null) => ({
+    orderedFieldIds: [],
+    excludedFieldIds: [],
+    automaticBookingDefault: false,
+    footballType: null,
+    radiusKm: 10,
+    environment: null,
+    maxPriceCents: null,
+    home,
+  });
+  const meBody = {
+    user: { id: uuid(1), name: "Luca Rossi", email: "l@e.it", role: "player", phone: null },
+    verification: { email: true, phone: true, identity: true, identityMethod: "SPID" },
+    missing: [],
+    canBook: true,
+    primaryChannel: "pwa",
+    authMethods: [],
+    structures: [],
+  };
+  const results = [
+    { label: "Via Roma, Torino", lat: 45.07, lng: 7.68 },
+    { label: "Via Roma, Napoli", lat: 40.84, lng: 14.25 },
+  ];
+
+  beforeEach(() => {
+    vi.stubGlobal("EventSource", class { addEventListener() {} close() {} });
+  });
+
+  test("la riga di Account porta alla pagina", async () => {
+    stubFetch((url) => (url.includes("/api/me/prefs") ? prefs(null) : url.includes("/api/me") ? meBody : undefined));
+    renderApp(<Account />);
+    const link = (await screen.findByText("La tua posizione")).closest("a");
+    expect(link).toHaveAttribute("href", "/account/posizione");
+  });
+
+  test("ricerca con debounce, scelta del candidato, salvataggio e ritorno ad Account", async () => {
+    const calls: string[] = [];
+    let saved: unknown = null;
+    stubFetch((url, init) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.includes("/api/me/geocode")) return { results };
+      if (url.endsWith("/api/me/home") && init?.method === "PUT") {
+        saved = JSON.parse(String(init.body));
+        return prefs({ lat: 40.84, lng: 14.25, label: "Via Roma, Napoli" });
+      }
+      if (url.includes("/api/me/prefs")) return prefs(null);
+    });
+    renderApp(
+      <Routes>
+        <Route path="/account/posizione" element={<Position />} />
+        <Route path="/account" element={<p>pagina account</p>} />
+      </Routes>,
+      { route: "/account/posizione", path: "/*" },
+    );
+    const input = await screen.findByLabelText("Indirizzo");
+    fireEvent.change(input, { target: { value: "Vi" } });
+    expect(screen.getByText("Scrivi almeno 3 caratteri")).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "Via Roma" } });
+    fireEvent.click(await screen.findByText("Via Roma, Napoli"));
+    await screen.findByText("pagina account");
+    expect(saved).toEqual({ home: { lat: 40.84, lng: 14.25, label: "Via Roma, Napoli" } });
+    // nessuna ricerca per il testo troppo corto
+    expect(calls.filter((c) => c.includes("/api/me/geocode"))).toHaveLength(1);
+  });
+
+  test("con una posizione presente si mostra e «Rimuovi» la azzera", async () => {
+    let body: unknown = null;
+    stubFetch((url, init) => {
+      if (url.endsWith("/api/me/home") && init?.method === "PUT") {
+        body = JSON.parse(String(init.body));
+        return prefs(null);
+      }
+      if (url.includes("/api/me/prefs")) return prefs({ lat: 45.07, lng: 7.68, label: "Via Roma, Torino" });
+    });
+    renderApp(
+      <Routes>
+        <Route path="/account/posizione" element={<Position />} />
+        <Route path="/account" element={<p>pagina account</p>} />
+      </Routes>,
+      { route: "/account/posizione", path: "/*" },
+    );
+    expect(await screen.findByText("Via Roma, Torino")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Rimuovi"));
+    await screen.findByText("pagina account");
+    expect(body).toEqual({ home: null });
+  });
+});

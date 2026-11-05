@@ -1,0 +1,77 @@
+.row {
+  display: flex;
+  min-height: 64px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+
+a.row:hover,
+button.row:hover {
+  background: var(--color-section);
+}
+
+button.row {
+  width: 100%;
+  text-align: left;
+}
+
+/* Indicatore: occupa tutta l'altezza della riga e centra il testo con lo strut. */
+.indicator {
+  align-self: stretch;
+  width: 64px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--color-rule);
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  text-align: center;
+}
+
+.indicator::after {
+  display: inline-block;
+  height: 100%;
+  content: "";
+  vertical-align: middle;
+}
+
+.details {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
+.title,
+.subtitle {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.title {
+  font-size: var(--font-size-lg);
+}
+
+.subtitle {
+  margin-top: 2px;
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+}
+
+.muted {
+  background: var(--color-disabled-bg);
+  color: var(--color-disabled-text);
+}
+
+.muted .indicator,
+.muted .subtitle {
+  color: inherit;
+}
+
+.controls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-3);
+}

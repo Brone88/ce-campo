@@ -1,0 +1,169 @@
+/**
+ * Contratto client <-> server: il client tipizzato di @cecampo/shared (schemi zod di richieste e risposte) contro l'app vera.
+ * Se una risposta si discosta dallo schema condiviso, `schema.parse` nel client fallisce qui.
+ */
+import { afterAll, describe, expect, it } from "vitest";
+import { ApiError, createApiClient } from "@cecampo/shared";
+import { env } from "../../src/config/env";
+import { totp } from "../../src/http/totp";
+import { resetAdminLockouts } from "../../src/routes/admin/auth";
+import { checkFor } from "../domain/helpers";
+import { closeDb, createTestSession, listen, slot, World } from "./helpers";
+
+afterAll(closeDb);
+
+/** fetch con jar di cookie; con `userId` parte con una sessione vera di quell'utente (stesso cookie del login). */
+function jarFetch(userId?: string): typeof fetch {
+  const jar = new Map<string, string>();
+  let ready: Promise<void> | undefined;
+  return (async (input: string | URL | Request, init: RequestInit = {}) => {
+    if (userId) ready ??= createTestSession(userId).then((t) => void jar.set("cc_session", t));
+    await ready;
+    const headers = new Headers(init.headers);
+    if (jar.size) headers.set("cookie", [...jar].map(([k, v]) => `${k}=${v}`).join("; "));
+    const res = await fetch(input as string, { ...init, headers });
+    for (const c of res.headers.getSetCookie()) {
+      const [kv] = c.split(";");
+      const [k, ...v] = kv!.split("=");
+      if (/Max-Age=0|Expires=Thu, 01 Jan 1970/i.test(c)) jar.delete(k!);
+      else jar.set(k!, v.join("="));
+    }
+    return res;
+  }) as typeof fetch;
+}
+
+describe("typed client against the real API", () => {
+  it("player flow: me, prefs, catalog, preview, search, accept (idempotent), bookings, channels", async () => {
+    const w = new World();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const p = await w.player({ order: [f1.id, f2.id], auto: false });
+    const gest2 = await w.player(); // un secondo giocatore, per i 404
+    const srv = await listen();
+    try {
+      const api = createApiClient(srv.base, { fetch: jarFetch(p.id) });
+      const g = createApiClient(srv.base, { fetch: jarFetch(s2.gestoreId) });
+
+      const config = await api.getConfig();
+      expect(config.features).toEqual({ searchRecap: true, providers: expect.any(Object) });
+      expect(config.appMode).toBe("dev");
+      const me = await api.me.get();
+      expect(me).toMatchObject({ canBook: true, missing: [], user: { id: p.id } });
+      const prefs = await api.me.prefs();
+      expect(prefs.orderedFieldIds).toEqual([f1.id, f2.id]);
+      await g.gestore.updateStructure({ street: "Via Roma", streetNumber: "1", postalCode: "00100", city: "Roma" }, s2.id);
+      expect((await api.me.savePrefs({ ...prefs, radiusKm: 15 })).radiusKm).toBe(15);
+      expect((await api.player.catalog()).fields.map((f) => f.fieldId)).toEqual(expect.arrayContaining([f1.id, f2.id]));
+
+      const start = slot(60).toISOString();
+      const prev = await api.player.previewSearch({ startAt: start });
+      expect(prev.list.map((x) => x.fieldId)).toEqual([f1.id, f2.id]);
+      const created = await api.player.createSearch({ startAt: start });
+      expect(created.search.options).toHaveLength(2);
+      // l'opzione porta struttura e tipo di campo: le pagine non consultano piu' il catalogo
+      expect(created.search.options.map((o) => o.structureName).sort()).toEqual([s1.name, s2.name].sort());
+      expect(created.search.options.every((o) => o.footballType > 0)).toBe(true);
+      await expect(api.player.createSearch({ startAt: start })).rejects.toMatchObject({ status: 409, code: "active_search_exists" });
+      expect((await api.player.activeSearch()).search?.id).toBe(created.search.id);
+      expect((await api.player.search(created.search.id)).search.status).toBe("SEARCHING");
+
+      // il gestore della 2a scelta risponde SI tramite il client gestore
+      const checks = await g.gestore.checks();
+      expect(checks.checks).toHaveLength(1);
+      const c2 = (await checkFor(f2.id, slot(60)))!;
+      expect(checks.checks[0]!.id).toBe(c2.id);
+      expect(await g.gestore.answerCheck(c2.id, { answer: "yes" })).toEqual({ status: "applied" });
+      const opt = (await api.player.search(created.search.id)).search.options.find((o) => o.fieldId === f2.id)!;
+      expect(opt.state).toBe("available");
+
+      const a1 = await api.player.acceptOption(created.search.id, opt.id, "k-1");
+      const a2 = await api.player.acceptOption(created.search.id, opt.id, "k-1");
+      expect(a2.bookingId).toBe(a1.bookingId);
+      expect(a2.duplicate).toBe(true);
+      expect((await api.player.bookings()).bookings[0]).toMatchObject({ id: a1.bookingId, status: "BOOKED" });
+      const detail = (await api.player.booking(a1.bookingId)).booking;
+      expect(detail.code).toBe(a1.code);
+      expect(detail.structureName).toBe(s2.name);
+      expect(detail.structureAddress).toMatchObject({ street: "Via Roma", streetNumber: "1", postalCode: "00100", city: "Roma" });
+      expect((await g.gestore.booking(a1.bookingId)).booking.structureAddress.city).toBe(detail.structureAddress.city);
+
+      // il gestore vede la prenotazione con i dati autorizzati
+      expect((await g.gestore.booking(a1.bookingId)).booking.player?.name).toBe(p.name);
+      expect((await g.gestore.bookings()).bookings.map((b) => b.id)).toContain(a1.bookingId);
+
+      const ch = await api.me.channels();
+      expect(ch.channels.map((c) => c.provider)).toEqual(["whatsapp", "telegram", "email"]);
+      await expect(api.me.setPrimaryChannel({ provider: "telegram" })).rejects.toBeInstanceOf(ApiError);
+      const gw = createApiClient(srv.base, { fetch: jarFetch(gest2.id) });
+      await expect(gw.player.booking(a1.bookingId)).rejects.toMatchObject({ status: 404 });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("gestore flow: structure, calendar, delegation preview, channels, call windows, usage, service state", async () => {
+    const w = new World();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const srv = await listen();
+    try {
+      const g = createApiClient(srv.base, { fetch: jarFetch(s.gestoreId) });
+      const st = await g.gestore.structure();
+      expect(st.structure.id).toBe(s.id);
+      expect(st.fields.map((x) => x.id)).toEqual([f.id]);
+      expect(st.structure.geocoded).toBe(true);
+      const day = slot(70).toISOString().slice(0, 10);
+      const cal = await g.gestore.calendar({ fieldId: f.id, from: day, to: day });
+      expect(cal.slots[0]!.state).toBe("UNKNOWN");
+      const prev = await g.gestore.previewDelegation({ kind: "single", fieldId: f.id, startAt: cal.slots[0]!.startAt });
+      expect(prev.included).toBe(1);
+      const made = await g.gestore.createDelegation({ kind: "single", fieldId: f.id, startAt: cal.slots[0]!.startAt });
+      expect((await g.gestore.delegations()).delegations.some((d) => d.id === made.delegationId)).toBe(true);
+      expect((await g.gestore.revokeDelegation(made.delegationId)).status).toBe("applied");
+      const ev = await g.gestore.createExternalEvent({ fieldId: f.id, from: cal.slots[1]!.startAt, to: cal.slots[1]!.endAt });
+      expect(ev.eventId).toBeTruthy();
+      expect((await g.gestore.checks()).checks).toEqual([]);
+      const chans = await g.gestore.channels();
+      expect(chans.primary).toBe("phone");
+      expect((await g.gestore.setCallWindows({ windows: [{ dayOfWeek: 1, startMinute: 540, endMinute: 720 }], exceptions: [] })).windows).toHaveLength(1);
+      expect((await g.gestore.serviceState()).serviceState).toBeTruthy();
+      const nf = await g.gestore.createField({ name: "Campo extra", footballType: 7, environment: "indoor", price90Cents: 9000 });
+      expect(nf.field.footballType).toBe(7);
+      await expect(g.gestore.structure(slot(1).toISOString())).rejects.toMatchObject({ status: 403 });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("admin flows through the typed client", async () => {
+    resetAdminLockouts();
+    const w = new World();
+    const p = await w.player();
+    const srv = await listen();
+    try {
+      const a = createApiClient(srv.base, { fetch: jarFetch() });
+      expect(await a.admin.config()).toEqual({ configured: true });
+      const l = await a.admin.login({ email: env.ADMIN_EMAIL!, password: env.ADMIN_PASSWORD! });
+      expect(await a.admin.mfa({ mfaToken: l.mfaToken, code: totp(env.ADMIN_TOTP_SECRET!) })).toEqual({ email: env.ADMIN_EMAIL });
+      const list = await a.admin.structures({ pageSize: 5 });
+      expect(list.items.length).toBeGreaterThan(0);
+      const detail = await a.admin.structure(list.items[0]!.id);
+      expect(detail.structure.id).toBe(list.items[0]!.id);
+      expect((await a.admin.audit(detail.structure.id)).page).toBe(1);
+      const created = await a.admin.createStructure({ name: `Contratto ${Date.now().toString(36)}` });
+      expect(created.structure.status).toBe("draft");
+      expect((await a.admin.setServiceState(created.structure.id, "trial")).structure.serviceState).toBe("trial");
+      const sum = await a.admin.reportSummary({ dataMode: "demo" });
+      expect(sum.filters.dataMode).toBe("demo");
+      expect((await a.admin.reportOperations({ limit: 3 })).items.length).toBeLessThanOrEqual(3);
+      expect((await a.admin.reportQuality()).reconciliation.diffMicros).toBe(0);
+      expect((await a.admin.reportPriceList()).creditsPerEur).toBe(env.CREDITS_PER_EUR);
+      await a.admin.logout();
+      await expect(a.admin.structures()).rejects.toMatchObject({ status: 401, code: "admin_unauthenticated" });
+    } finally {
+      await srv.close();
+    }
+  });
+});

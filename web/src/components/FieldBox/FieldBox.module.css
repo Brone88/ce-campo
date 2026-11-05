@@ -1,0 +1,63 @@
+/* Il contenitore porta altezza minima e riempimenti di stato; label e valore restano trasparenti. */
+.box {
+  min-height: var(--height-field-input);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.box:focus-within {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.label {
+  display: block;
+  color: var(--color-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  letter-spacing: 0.6px;
+}
+
+.value {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-lg);
+  overflow-wrap: anywhere;
+}
+
+.control {
+  display: block;
+  width: 100%;
+  margin-top: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--font-size-lg); /* 16px: evita lo zoom su iOS */
+}
+
+.control:focus,
+.control:focus-visible {
+  outline: none;
+}
+
+.multiline {
+  resize: vertical;
+}
+
+.invalid {
+  border-color: var(--color-conflict-rule);
+  background: var(--color-conflict-bg);
+}
+
+.error {
+  margin-top: var(--space-1);
+  color: var(--color-conflict-text);
+  font-size: var(--font-size-sm);
+}
+
+.disabled {
+  background: var(--color-disabled-bg);
+  color: var(--color-disabled-text);
+}

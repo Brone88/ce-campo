@@ -1,0 +1,85 @@
+.area {
+  padding: var(--space-3) var(--gutter) var(--space-2);
+  background: var(--color-bg);
+}
+
+/* Altezza fissa solo qui: input e pulsanti si dimensionano da soli. */
+.composer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--height-composer);
+  padding-right: var(--space-2);
+  border: 1px solid var(--color-rule);
+  border-radius: calc(var(--height-composer) / 2);
+  background: var(--color-surface);
+}
+
+.composer:focus-within {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.input {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  padding: 0 var(--space-5);
+  border: 0;
+  background: transparent;
+  font-size: var(--font-size-lg);
+}
+
+.input:focus-visible {
+  outline: none;
+}
+
+.round {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  aspect-ratio: 1;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.mic {
+  background: var(--color-section);
+  color: var(--color-text);
+}
+
+.listening {
+  background: var(--color-lime);
+}
+
+.micIcon {
+  width: 22px;
+}
+
+.send {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.glyph {
+  font-size: 22px;
+  line-height: 1;
+}
+
+.note {
+  margin-top: var(--space-2);
+  color: var(--color-muted);
+  font-size: var(--font-size-xs);
+  text-align: center;
+}
+
+.disabled {
+  background: var(--color-disabled-bg);
+}
+
+.disabled .input,
+.disabled .round {
+  background: transparent;
+  color: var(--color-disabled-text);
+}
