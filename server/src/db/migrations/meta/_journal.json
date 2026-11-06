@@ -36,6 +36,13 @@
       "when": 1793702418667,
       "tag": "0004_call_window_note",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793982638181,
+      "tag": "0005_drop_passkeys",
+      "breakpoints": true
     }
   ]
 }

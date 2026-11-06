@@ -42,7 +42,6 @@ export const app = {
   "demo.competingStarted": "Altro giocatore in ricerca.", // TODO(copy:app)
 
   // Accesso e recupero
-  "auth.passkeyFailed": "Passkey non riuscita. Riprova.", // TODO(copy:app)
   "auth.newPassword": "Nuova password", // TODO(copy:app)
   "auth.savePassword": "Salva password", // TODO(copy:app)
   "auth.passwordSaved": "Password aggiornata. Ora puoi accedere.", // TODO(copy:app)

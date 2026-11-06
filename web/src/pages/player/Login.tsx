@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { startAuthentication } from "@simplewebauthn/browser";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
@@ -13,7 +12,7 @@ import { PlainFrame } from "../frames";
 import styles from "../Page.module.css";
 import form from "./Form.module.css";
 
-/** UC25: accesso con email e password, Google (se configurato) e passkey. */
+/** UC25: accesso con email e password, Google (se configurato). */
 export function Login() {
   const t = useCopy();
   const toast = useToast();
@@ -41,19 +40,6 @@ export function Login() {
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 400)) setFailed(true);
       else toast(t("err.network"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const passkey = async () => {
-    setBusy(true);
-    try {
-      const { options, challengeId } = await api.auth.passkeyLoginOptions();
-      const response = await startAuthentication({ optionsJSON: options as unknown as Parameters<typeof startAuthentication>[0]["optionsJSON"] });
-      done(await api.auth.passkeyLoginVerify({ challengeId, response: response as unknown as Record<string, unknown> }));
-    } catch {
-      toast(t("auth.passkeyFailed"));
     } finally {
       setBusy(false);
     }
@@ -96,9 +82,6 @@ export function Login() {
             {t("action.continua-con-google")}
           </ActionButton>
         )}
-        <ActionButton variant="secondary" disabled={busy} onClick={() => void passkey()}>
-          {t("action.usa-una-passkey")}
-        </ActionButton>
         <ActionButton variant="secondary" to="/registrati">
           {t("action.crea-account")}
         </ActionButton>

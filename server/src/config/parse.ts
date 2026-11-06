@@ -98,7 +98,6 @@ export const EnvSchema = z.object({
   SPID_IDP_ENTITY_ID: str(),
   GOOGLE_OAUTH_CLIENT_ID: str(),
   GOOGLE_OAUTH_CLIENT_SECRET: str(),
-  WEBAUTHN_RP_ID: str(),
 
   // Push
   VAPID_PUBLIC_KEY: str(),

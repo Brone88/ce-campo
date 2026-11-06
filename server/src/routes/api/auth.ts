@@ -1,22 +1,12 @@
-/** /api/auth/* — registrazione, accesso, OTP, recupero password, passkey, Google (docs/02 §1-2, §7.2). */
+/** /api/auth/* — registrazione, accesso, OTP, recupero password, Google (docs/02 §1-2, §7.2). */
 import { createHash, randomBytes } from "node:crypto";
 import { hash, verify } from "@node-rs/argon2";
-import {
-  generateAuthenticationOptions,
-  generateRegistrationOptions,
-  verifyAuthenticationResponse,
-  verifyRegistrationResponse,
-  type AuthenticationResponseJSON,
-  type RegistrationResponseJSON,
-} from "@simplewebauthn/server";
 import { and, desc, eq, gt, isNull, ne } from "drizzle-orm";
 import { Router, type Request } from "express";
 import {
   EmailOtpRequestSchema,
   EmailOtpVerifySchema,
   LoginRequestSchema,
-  PasskeyLoginVerifySchema,
-  PasskeyRegisterVerifySchema,
   PasswordForgotSchema,
   PasswordResetSchema,
   PhoneOtpRequestSchema,
@@ -32,22 +22,19 @@ import { requireUser } from "../../http/auth";
 import { buildMe } from "../../http/me";
 import type { AppOptions } from "../../http/options";
 import { limiter } from "../../http/ratelimit";
-import { allowedOrigins, createSession, destroySession, destroyUserSessions } from "../../http/session";
+import { createSession, destroySession, destroyUserSessions } from "../../http/session";
 import { httpError, parse, requireUserId } from "../../http/util";
 
 const { users, authMethods, verifications } = schema;
 
 export const TERMS_VERSION = "2026-11";
 const RESET_TTL_MS = 60 * 60_000;
-const CHALLENGE_TTL_MS = 5 * 60_000;
 
 const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
 
 let dummyHash: Promise<string> | undefined;
 const getDummyHash = () => (dummyHash ??= hash("not-a-real-password"));
 
-const rpId = () => env.WEBAUTHN_RP_ID ?? new URL(env.WEB_BASE_URL).hostname;
-const webOrigins = () => [...allowedOrigins()];
 
 function otpRequestResponse(r: OtpRequestResult, res: import("express").Response) {
   if (r.ok) return res.json({ ok: true, expiresAt: r.expiresAt.toISOString() });
@@ -227,107 +214,6 @@ export function authRouter(opts: AppOptions): Router {
     if (!userId) return void res.status(400).json({ error: "invalid_or_expired_token" });
     await destroyUserSessions(userId); // chiude le altre sessioni
     res.json({ ok: true });
-  });
-
-  /* ───────── Passkey (WebAuthn) ───────── */
-
-  async function storeChallenge(userId: string | null, challenge: string, purpose: "register" | "login") {
-    const [row] = await db
-      .insert(verifications)
-      .values({ userId, kind: "webauthn_challenge", target: challenge, expiresAt: new Date(Date.now() + CHALLENGE_TTL_MS), meta: { purpose } })
-      .returning({ id: verifications.id });
-    return row!.id;
-  }
-  async function takeChallenge(id: string, purpose: "register" | "login", userId: string | null) {
-    const [row] = await db
-      .update(verifications)
-      .set({ consumedAt: new Date() })
-      .where(and(eq(verifications.id, id), eq(verifications.kind, "webauthn_challenge"), isNull(verifications.consumedAt), gt(verifications.expiresAt, new Date())))
-      .returning();
-    if (!row || (row.meta as { purpose?: string } | null)?.purpose !== purpose) return null;
-    if (purpose === "register" && row.userId !== userId) return null;
-    return row.target;
-  }
-
-  r.post("/passkey/register/options", strict, requireUser, async (req, res) => {
-    const userId = requireUserId(req);
-    const [u] = await db.select().from(users).where(eq(users.id, userId));
-    const existing = await db.select().from(authMethods).where(and(eq(authMethods.userId, userId), eq(authMethods.type, "passkey")));
-    const options = await generateRegistrationOptions({
-      rpName: brand.serviceName,
-      rpID: rpId(),
-      userName: u!.email,
-      userDisplayName: u!.name,
-      userID: new TextEncoder().encode(userId),
-      attestationType: "none",
-      excludeCredentials: existing.filter((m) => m.credentialId).map((m) => ({ id: m.credentialId!, transports: (m.transports ?? undefined) as never })),
-      authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
-    });
-    res.json({ options, challengeId: await storeChallenge(userId, options.challenge, "register") });
-  });
-
-  r.post("/passkey/register/verify", strict, requireUser, async (req, res) => {
-    const userId = requireUserId(req);
-    const body = parse(PasskeyRegisterVerifySchema, req.body);
-    const challenge = await takeChallenge(body.challengeId, "register", userId);
-    if (!challenge) return void res.status(400).json({ error: "invalid_or_expired_challenge" });
-    let v;
-    try {
-      v = await verifyRegistrationResponse({
-        response: body.response as unknown as RegistrationResponseJSON,
-        expectedChallenge: challenge,
-        expectedOrigin: webOrigins(),
-        expectedRPID: rpId(),
-      });
-    } catch (e) {
-      return void res.status(400).json({ error: "passkey_verification_failed", message: (e as Error).message });
-    }
-    if (!v.verified) return void res.status(400).json({ error: "passkey_verification_failed" });
-    const c = v.registrationInfo.credential;
-    await db.insert(authMethods).values({
-      userId,
-      type: "passkey",
-      credentialId: c.id,
-      publicKey: Buffer.from(c.publicKey).toString("base64url"),
-      counter: c.counter,
-      transports: (c.transports ?? null) as string[] | null,
-      label: body.label ?? "Passkey",
-    });
-    res.status(201).json({ ok: true });
-  });
-
-  r.post("/passkey/login/options", strict, async (_req, res) => {
-    const options = await generateAuthenticationOptions({ rpID: rpId(), userVerification: "preferred" });
-    res.json({ options, challengeId: await storeChallenge(null, options.challenge, "login") });
-  });
-
-  r.post("/passkey/login/verify", strict, async (req, res) => {
-    const body = parse(PasskeyLoginVerifySchema, req.body);
-    const challenge = await takeChallenge(body.challengeId, "login", null);
-    if (!challenge) return void res.status(400).json({ error: "invalid_or_expired_challenge" });
-    const response = body.response as unknown as AuthenticationResponseJSON;
-    const [m] = await db.select().from(authMethods).where(and(eq(authMethods.type, "passkey"), eq(authMethods.credentialId, response.id ?? "")));
-    if (!m?.publicKey) return void res.status(401).json({ error: "invalid_credentials" });
-    try {
-      const v = await verifyAuthenticationResponse({
-        response,
-        expectedChallenge: challenge,
-        expectedOrigin: webOrigins(),
-        expectedRPID: rpId(),
-        credential: {
-          id: m.credentialId!,
-          publicKey: new Uint8Array(Buffer.from(m.publicKey, "base64url")),
-          counter: m.counter ?? 0,
-          transports: (m.transports ?? undefined) as never,
-        },
-      });
-      if (!v.verified) return void res.status(401).json({ error: "invalid_credentials" });
-      await db.update(authMethods).set({ counter: v.authenticationInfo.newCounter, lastUsedAt: new Date() }).where(eq(authMethods.id, m.id));
-    } catch {
-      return void res.status(401).json({ error: "invalid_credentials" });
-    }
-    await createSession(req, res, m.userId);
-    res.json(await buildMe(m.userId));
   });
 
   /* ───────── Google (authorization code flow) ───────── */

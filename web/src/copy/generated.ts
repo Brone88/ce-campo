@@ -683,7 +683,6 @@ export const generated = {
   "action.gestisci-disdetta": "Gestisci disdetta",
   "action.accedi": "Accedi",
   "action.continua-con-google": "Continua con Google",
-  "action.usa-una-passkey": "Usa una passkey",
   "action.invia-link": "Invia link",
   "action.riprova": "Riprova",
   "action.recupera-l-accesso": "Recupera l’accesso",

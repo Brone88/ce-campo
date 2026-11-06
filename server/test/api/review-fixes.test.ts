@@ -255,7 +255,7 @@ describe("6. DELETE /me/auth-methods/:id cannot remove the last method concurren
       .insert(authMethods)
       .values([
         { userId: p.id, type: "password", passwordHash: "x" },
-        { userId: p.id, type: "passkey", credentialId: `cred-${randomUUID()}`, publicKey: "k", counter: 0 },
+        { userId: p.id, type: "google", googleSub: `sub-${randomUUID()}` },
       ])
       .returning();
     const [r1, r2] = await Promise.all([

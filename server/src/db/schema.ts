@@ -85,13 +85,9 @@ export const authMethods = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    type: text("type", { enum: ["password", "google", "passkey"] as const }).notNull(),
+    type: text("type", { enum: ["password", "google"] as const }).notNull(),
     passwordHash: text("password_hash"),
     googleSub: text("google_sub"),
-    credentialId: text("credential_id"),
-    publicKey: text("public_key"),
-    counter: bigint("counter", { mode: "number" }),
-    transports: jsonb("transports").$type<string[]>(),
     label: text("label"),
     createdAt: createdAt(),
     lastUsedAt: ts("last_used_at"),
@@ -99,7 +95,6 @@ export const authMethods = pgTable(
   (t) => [
     index("auth_methods_user_idx").on(t.userId),
     uniqueIndex("auth_methods_google_sub_uq").on(t.googleSub),
-    uniqueIndex("auth_methods_credential_id_uq").on(t.credentialId),
   ],
 );
 
@@ -125,7 +120,7 @@ export const verifications = pgTable(
     id: id(),
     userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
     kind: text("kind", {
-      enum: ["email_otp", "phone_otp", "identity", "password_reset", "webauthn_challenge"] as const,
+      enum: ["email_otp", "phone_otp", "identity", "password_reset"] as const,
     }).notNull(),
     target: text("target"),
     codeHash: text("code_hash"),

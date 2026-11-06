@@ -23,8 +23,6 @@ export const core = {
   "composer.placeholder": "Scrivi a {agentName}…",
   "composer.placeholderInfo": "Chiedi informazioni a {agentName}…",
   "composer.send": "↑",
-  "composer.note": "Testo e dettatura · stessa conversazione",
-  "composer.mic": "Detta a {agentName}", // etichetta accessibile del pulsante microfono
   "composer.sendLabel": "Scrivi a {agentName}", // etichetta accessibile del pulsante ↑
 
   // Modalità prenotazione (UC03, UC29)

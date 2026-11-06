@@ -70,7 +70,7 @@ describe("Composer", () => {
     fireEvent.submit(input.closest("form")!);
     expect(fn).toHaveBeenCalledWith("ciao");
     expect(input).toHaveValue("");
-    expect(screen.getByText("Testo e dettatura · stessa conversazione")).toBeInTheDocument();
+    expect(screen.queryByText(/dettatura/i)).not.toBeInTheDocument();
   });
 });
 

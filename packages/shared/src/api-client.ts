@@ -16,8 +16,6 @@ import type {
   HomeInput,
   GestoreRegister,
   LoginRequest,
-  PasskeyLoginVerify,
-  PasskeyRegisterVerify,
   PasswordForgot,
   PasswordReset,
   PhoneOtpRequest,
@@ -60,7 +58,6 @@ import {
   MeResponseSchema,
   OkSchema,
   OtpRequestResponseSchema,
-  PasskeyOptionsResponseSchema,
   ReplacedResponseSchema,
   ReportCycleDetailSchema,
   ReportCyclesSchema,
@@ -149,10 +146,6 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     phoneOtpVerify: (b: PhoneOtpVerify) => post("/api/auth/phone/otp/verify", OkSchema, b),
     passwordForgot: (b: PasswordForgot) => post("/api/auth/password/forgot", OkSchema, b),
     passwordReset: (b: PasswordReset) => post("/api/auth/password/reset", OkSchema, b),
-    passkeyRegisterOptions: () => post("/api/auth/passkey/register/options", PasskeyOptionsResponseSchema),
-    passkeyRegisterVerify: (b: PasskeyRegisterVerify) => post("/api/auth/passkey/register/verify", OkSchema, b),
-    passkeyLoginOptions: () => post("/api/auth/passkey/login/options", PasskeyOptionsResponseSchema),
-    passkeyLoginVerify: (b: PasskeyLoginVerify) => post("/api/auth/passkey/login/verify", MeResponseSchema, b),
     /** Navigazione (redirect): disponibile solo se `features.providers.google`. */
     googleStartUrl: () => `${base}/api/auth/google/start`,
   };

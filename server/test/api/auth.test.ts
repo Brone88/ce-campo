@@ -170,25 +170,11 @@ describe("auth: password recovery by link", () => {
   });
 });
 
-describe("auth: optional providers and passkeys", () => {
+describe("auth: optional providers", () => {
   it("Google is a 404 feature_disabled without GOOGLE_OAUTH_CLIENT_ID", async () => {
     const r = await request(app).get("/api/auth/google/start");
     expect(r.status).toBe(404);
     expect(r.body.error).toBe("feature_disabled");
     expect((await request(app).get("/api/auth/google/callback")).status).toBe(404);
-  });
-
-  it("passkey options carry a challenge; garbage responses are refused", async () => {
-    const agent = request.agent(app);
-    await agent.post("/api/auth/register").send(body(`${uniq()}@test.local`));
-    const reg = await agent.post("/api/auth/passkey/register/options").send({});
-    expect(reg.status).toBe(200);
-    expect(reg.body.options.challenge).toBeTruthy();
-    expect(reg.body.options.rp.id).toBe("localhost");
-    expect((await agent.post("/api/auth/passkey/register/verify").send({ challengeId: reg.body.challengeId, response: { id: "x" } })).status).toBe(400);
-
-    const login = await request(app).post("/api/auth/passkey/login/options").send({});
-    expect(login.status).toBe(200);
-    expect((await request(app).post("/api/auth/passkey/login/verify").send({ challengeId: login.body.challengeId, response: { id: "nope" } })).status).toBe(401);
   });
 });

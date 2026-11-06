@@ -86,6 +86,8 @@ Il nome dell'agente e il brand sono variabili d'ambiente (`AGENT_NAME`, `BRAND_*
 | F2 | UC34: telefono come «Fallback · verificato» | D2 |
 | F3 | Email come canale del gestore (UC34), assente in FO | Ammessa come canale principale per le notifiche dopo la verifica. |
 | F4 | Header «digital mop®» nei frame Sites | D7, D9 |
+| F8 | Il login mostra «Usa una passkey» (`I Action / Usa una passkey`) | Passkey tolta dal prodotto, frontend e backend, su richiesta dell'utente (2026-11-06). Il pulsante non si genera più (`REMOVED` in `tools/web/gen-copy.cjs`). Da togliere in Figma. |
+| F9 | Sotto il composer c'è la nota «Testo e dettatura · stessa conversazione» | Dettatura sospesa e nota tolta del tutto, su richiesta dell'utente (2026-11-06). Da togliere in Figma. |
 
 ## 3. Testi
 

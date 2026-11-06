@@ -152,15 +152,18 @@ const REMOVED = [
   "gestore.subscription.stato-del-servizio",
   "gestore.subscription.questa-selezione-simula-gli-stati-no",
   "gestore.subscription.attiva-la-prova-demo",
+  "action.usa-una-passkey", // passkey tolta dal prodotto (2026-11-06)
 ];
-for (const k of REMOVED) delete out[k];
-for (let i = pending.length - 1; i >= 0; i--) if (REMOVED.includes(pending[i][0])) pending.splice(i, 1);
 
 // Etichette dei pulsanti: sono i nomi delle istanze «Action / …» nell outline.
 const outline = fs.readFileSync(__dirname + "/../../docs/figma/outline-29-223.txt", "utf8");
 for (const m of new Set([...outline.matchAll(/^\s*I Action \/ (.+?)\s*(?:\[|$)/gm)].map((x) => x[1]))) {
   out["action." + slug(brand(m))] = brand(m);
 }
+
+// Dopo l outline, così REMOVED copre anche le etichette dei pulsanti.
+for (const k of REMOVED) delete out[k];
+for (let i = pending.length - 1; i >= 0; i--) if (REMOVED.includes(pending[i][0])) pending.splice(i, 1);
 
 let ts = "// GENERATO da tools/web/gen-copy.cjs a partire da docs/figma/copy.json. Non modificare a mano.\n";
 ts += "export const generated = {\n";

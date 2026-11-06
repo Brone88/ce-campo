@@ -34,7 +34,7 @@ M = {
  "22": ("/gestore/account/abbonamento", "03 §8; D1, D19", "GET/PUT /api/gestore/service-state (contatore consumi rimosso: D19)"),
  "23": ("—", "01 §4.4, §5.2", "single-flight + EXCLUDE gist"),
  "24": ("/account, /account/canali", "02 §4–6", "/api/me/channels/*"),
- "25": ("/accedi, /recupera", "02 §1", "/api/auth/login, /api/auth/password/*, /api/auth/passkey/*, /api/auth/google/*"),
+ "25": ("/accedi, /recupera", "02 §1", "/api/auth/login, /api/auth/password/*, /api/auth/google/*"),
  "26": ("/registrati, /verifiche", "02 §2", "/api/auth/register, /api/auth/email/otp/*, /api/auth/phone/otp/*, /identity/spid/*"),
  "27": ("/gestore/registrazione, /gestore/account/struttura, /gestore/account/campi", "03 §1", "/api/gestore/register, /api/gestore/structure, /api/gestore/fields"),
  "28": ("/gestore (chat), /gestore/calendario", "03 §6", "POST /api/gestore/delegations/:id/revoke"),

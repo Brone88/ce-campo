@@ -31,16 +31,13 @@ export const MeResponseSchema = z.object({
   missing,
   canBook: z.boolean(),
   primaryChannel,
-  authMethods: z.array(z.object({ id: z.string(), type: z.enum(["password", "google", "passkey"]), label: z.string().nullable(), createdAt: iso, lastUsedAt: iso.nullable() })),
+  authMethods: z.array(z.object({ id: z.string(), type: z.enum(["password", "google"]), label: z.string().nullable(), createdAt: iso, lastUsedAt: iso.nullable() })),
   structures: z.array(z.object({ id: z.string().uuid(), name: z.string(), status: z.enum(STRUCTURE_STATUSES), serviceState: z.enum(SERVICE_STATES) })),
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
 export const OtpRequestResponseSchema = z.object({ ok: z.literal(true), expiresAt: iso });
 export type OtpRequestResponse = z.infer<typeof OtpRequestResponseSchema>;
-
-export const PasskeyOptionsResponseSchema = z.object({ options: z.record(z.unknown()), challengeId: z.string().uuid() });
-export type PasskeyOptionsResponse = z.infer<typeof PasskeyOptionsResponseSchema>;
 
 export const ChannelsResponseSchema = z.object({
   channels: z.array(z.object({ provider: z.enum(["whatsapp", "telegram", "email"]), linked: z.boolean(), isPrimary: z.boolean(), linkedAt: iso.nullable(), available: z.boolean() })),

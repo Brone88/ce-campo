@@ -41,14 +41,6 @@ export const PasswordResetSchema = z.object({ token: z.string().min(20).max(200)
 export type PasswordForgot = z.infer<typeof PasswordForgotSchema>;
 export type PasswordReset = z.infer<typeof PasswordResetSchema>;
 
-/** Risposta di navigator.credentials.create()/get() serializzata (JSON WebAuthn). */
-const webauthnResponse = z.record(z.unknown());
-export const PasskeyRegisterVerifySchema = z.object({ challengeId: uuid, response: webauthnResponse, label: z.string().trim().max(80).optional() });
-export const PasskeyLoginOptionsSchema = z.object({}).passthrough();
-export const PasskeyLoginVerifySchema = z.object({ challengeId: uuid, response: webauthnResponse });
-export type PasskeyRegisterVerify = z.infer<typeof PasskeyRegisterVerifySchema>;
-export type PasskeyLoginVerify = z.infer<typeof PasskeyLoginVerifySchema>;
-
 /* ───────────── Giocatore ───────────── */
 
 export const PrefsSchema = z.object({

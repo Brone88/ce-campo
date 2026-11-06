@@ -1,5 +1,5 @@
 /**
- * Chat dell'agente: cronologia (GET /api/chat/history), invio (POST /api/chat/messages) e dettatura.
+ * Chat dell'agente: cronologia (GET /api/chat/history) e invio (POST /api/chat/messages).
  * `ChatView` rende l'intera schermata (intestazione, conversazione, composer persistente, navigazione) e serve
  * sia il giocatore sia il gestore: cambia solo `variant`.
  *
@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ChatAction, ChatActionInput, ChatMessage, ChatPostBody, ChatTranscribeResponse } from "@cecampo/shared";
+import type { ChatAction, ChatActionInput, ChatMessage, ChatPostBody } from "@cecampo/shared";
 import { AppHeader } from "../../components/AppHeader/AppHeader";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { BottomNav } from "../../components/BottomNav/BottomNav";
@@ -20,12 +20,10 @@ import { Dialog } from "../../components/Dialog/Dialog";
 import { Screen } from "../../components/Screen/Screen";
 import { useToast } from "../../components/Toast/Toast";
 import { useVapidPublicKey } from "../../config/ConfigProvider";
-import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
 import { chatApi } from "../api";
 import { ensurePushSubscription } from "../push";
 import styles from "./Chat.module.css";
-import { useDictation } from "./useDictation";
 import { WidgetView } from "./WidgetView";
 
 export const CHAT_KEY = ["chat", "history"] as const;
@@ -36,8 +34,6 @@ interface ChatViewProps {
   composerVariant?: "default" | "info";
   /** Segnaposto del composer (gestore: «Comunica una variazione…»). */
   composerPlaceholder?: string;
-  /** Nota sotto il composer: `undefined` = quella predefinita della variante, `null` = nessuna. */
-  note?: string | null;
   /** Mostrato in cima alla conversazione (saluto, azioni rapide, gate). */
   intro?: ReactNode | ((api: { send: (text: string) => void; empty: boolean }) => ReactNode);
 }
@@ -59,7 +55,7 @@ function MessageView({ message, onAction, disabled }: { message: ChatMessage; on
   );
 }
 
-export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, note, intro }: ChatViewProps) {
+export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, intro }: ChatViewProps) {
   const t = useCopy();
   const toast = useToast();
   const navigate = useNavigate();
@@ -68,7 +64,6 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
   const endRef = useRef<HTMLDivElement>(null);
   const nextId = useRef(1);
   const [pending, setPending] = useState<Pending[]>([]);
-  const [transcript, setTranscript] = useState<ChatTranscribeResponse["transcript"] | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
   const history = useQuery({ queryKey: CHAT_KEY, queryFn: () => chatApi.history({ limit: 100 }) });
@@ -84,7 +79,6 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
       const value = text.trim();
       if (!value) return;
       const id = nextId.current++;
-      setTranscript(null);
       setPending((cur) => [...cur, { id, text: value }]);
       post.mutate(
         { text: value },
@@ -102,17 +96,11 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
     mutationFn: () => chatApi.reset(),
     onSuccess: () => {
       setPending([]);
-      setTranscript(null);
       setConfirmReset(false);
       qc.setQueryData(CHAT_KEY, { messages: [], nextBefore: null });
       void qc.invalidateQueries({ queryKey: CHAT_KEY });
     },
     onError: () => toast(t("chat.newChatError")),
-  });
-
-  const dictation = useDictation({
-    onTranscript: setTranscript,
-    onError: (key: CopyKey) => toast(t(key)),
   });
 
   const onAction = useCallback(
@@ -129,21 +117,15 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
         case "navigate":
           navigate(p.target);
           break;
-        case "client":
-          if (p.op === "record_again") {
-            setTranscript(null);
-            dictation.start();
-          }
-          break;
       }
     },
-    [vapid, post, send, navigate, toast, t, dictation],
+    [vapid, post, send, navigate, toast, t],
   );
 
-  const shown = messages.length + pending.length + (transcript ? 1 : 0);
+  const shown = messages.length + pending.length;
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "end" });
-  }, [shown, post.isPending, dictation.state]);
+  }, [shown, post.isPending]);
 
   const busy = post.isPending;
   const intro_ = typeof intro === "function" ? intro({ send, empty: messages.length === 0 && pending.length === 0 }) : intro;
@@ -165,11 +147,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
           <Composer
             variant={composerVariant}
             onSubmit={send}
-            onMic={dictation.toggle}
-            listening={dictation.state === "recording"}
-            disabled={dictation.state === "transcribing"}
             placeholder={composerPlaceholder}
-            note={note}
           />
           <BottomNav variant={variant} />
         </div>
@@ -203,24 +181,9 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
             {p.text}
           </ChatBubble>
         ))}
-        {transcript && (
-          <div className={styles.message}>
-            <WidgetView widget={transcript} onAction={onAction} disabled={busy} />
-          </div>
-        )}
         {busy && (
           <p className={styles.pending} role="status">
             {t("chat.thinking")}
-          </p>
-        )}
-        {dictation.state === "recording" && (
-          <p className={styles.pending} role="status">
-            {t("dictation.recording")}
-          </p>
-        )}
-        {dictation.state === "transcribing" && (
-          <p className={styles.pending} role="status">
-            {t("dictation.transcribing")}
           </p>
         )}
         <div ref={endRef} />
