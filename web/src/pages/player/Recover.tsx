@@ -22,15 +22,18 @@ export function Recover() {
   const [sent, setSent] = useState(false);
   const [invalid, setInvalid] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [emailError, setEmailError] = useState<string | undefined>();
 
   const forgot = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    setEmailError(undefined);
     try {
       await api.auth.passwordForgot({ email });
       setSent(true);
-    } catch {
-      toast(t("err.network"));
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "email_not_found") setEmailError(t("auth.emailNotFound"));
+      else toast(t("err.network"));
     } finally {
       setBusy(false);
     }
@@ -87,8 +90,12 @@ export function Recover() {
         <InfoNote>{t("auth.controlla-la-tua-email-se-il-link-no")}</InfoNote>
       ) : (
         <form className={form.form} onSubmit={forgot}>
-          <FieldBox label={t("auth.email")}>
-            {(id) => <FieldInput id={id} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t("auth.luca-example-com")} />}
+          <FieldBox label={t("auth.email")} error={emailError}>
+            {(id) => <FieldInput id={id} type="email" autoComplete="email" required value={email} onChange={(e) => {
+                  setEmail(e.target.value);
+                  setEmailError(undefined);
+                }}
+                placeholder={t("auth.luca-example-com")} />}
           </FieldBox>
           <ActionButton type="submit" disabled={busy}>
             {t("action.invia-link")}

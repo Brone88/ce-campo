@@ -154,12 +154,10 @@ export function authRouter(opts: AppOptions): Router {
 
   r.post("/password/forgot", strict, async (req, res) => {
     const body = parse(PasswordForgotSchema, req.body);
-    // Risposta uniforme: identica per email inesistente, senza metodo password o con invio riuscito.
-    const uniform = () => res.json({ ok: true });
+    // Niente risposta uniforme: la registrazione rivela già se un'email esiste (409 email_in_use),
+    // quindi l'uniformità non proteggeva nulla. Il rate limit `strict` resta.
     const [u] = await db.select().from(users).where(eq(users.email, body.email));
-    if (!u) return uniform();
-    const [m] = await db.select({ id: authMethods.id }).from(authMethods).where(and(eq(authMethods.userId, u.id), eq(authMethods.type, "password")));
-    if (!m) return uniform();
+    if (!u) return void res.status(404).json({ error: "email_not_found" });
 
     const token = randomBytes(32).toString("base64url");
     const link = `${env.WEB_BASE_URL.replace(/\/$/, "")}/recupera?token=${token}`;
@@ -186,7 +184,7 @@ export function authRouter(opts: AppOptions): Router {
     } catch (e) {
       console.error("[auth] password reset send failed:", (e as Error).message);
     }
-    uniform();
+    res.json({ ok: true });
   });
 
   r.post("/password/reset", strict, async (req, res) => {

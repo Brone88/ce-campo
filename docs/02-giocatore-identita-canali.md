@@ -64,6 +64,8 @@ Campi: «Email» (`luca@example.com`), «Password» (`••••••••�
 Testo: «Ti invieremo un link per scegliere una nuova password.» Campo «Email».
 Conferma: «Controlla la tua email. Se il link non è più valido, ric…» (testo troncato nell'outline;
 `TODO(copy:38:496)`, da completare con il mockup, senza inventare).
+Errore sotto «Email» se l'email non è registrata: «Nessun account con questa email.» (decisione dell'utente,
+non nel Figma; `TODO(copy:app)`).
 
 **UC25 · Stato 3 · «Controlla i dati»**
 Testo: «Email o password non corrette. Riprova oppure recupera l'a…» (troncato; `TODO(copy:38:510)`).
@@ -78,7 +80,7 @@ Il messaggio è generico: non rivela se l'email esiste.
 Il recupero password usa un **link via email** (Figma UC25). È una funzione diversa dalla verifica email, che
 resta OTP (§2.1). Non c'è conflitto.
 
-- `POST /api/auth/password/forgot` risponde sempre con lo stesso esito, anche se l'email non esiste.
+- `POST /api/auth/password/forgot` risponde 404 `email_not_found` se l'email non è registrata, altrimenti invia il link. Motivo: la registrazione rivela già le email esistenti (409 `email_in_use`); il rate limit `strict` resta.
 - Il link contiene un token casuale (32 byte, Base64URL); si salva solo l'hash SHA-256.
 - Il token è monouso, vale 60 minuti e un nuovo invio invalida i precedenti. Lo scopo del token è separato
   da quello dell'OTP.

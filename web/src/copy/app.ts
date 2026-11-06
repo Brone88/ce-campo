@@ -47,6 +47,7 @@ export const app = {
   "auth.passwordSaved": "Password aggiornata. Ora puoi accedere.", // TODO(copy:app)
   "auth.resetInvalid": "Il link non è valido o è scaduto. Richiedine un altro.", // TODO(copy:app)
   "register.exists": "Esiste già un account con questa email.", // TODO(copy:app)
+  "auth.emailNotFound": "Nessun account con questa email.", // TODO(copy:app)
   "register.invalid": "Controlla i dati: la password richiede almeno 8 caratteri.", // TODO(copy:app)
 
   // Verifiche

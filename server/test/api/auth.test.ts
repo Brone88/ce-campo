@@ -141,15 +141,18 @@ describe("auth: phone OTP provider failures", () => {
 });
 
 describe("auth: password recovery by link", () => {
-  it("forgot is uniform; the link token resets the password once and closes the sessions", async () => {
+  it("forgot answers 404 for an unknown email; the link token resets the password once and closes the sessions", async () => {
     const email = `${uniq()}@test.local`;
     const agent = request.agent(app);
     const reg = await agent.post("/api/auth/register").send(body(email));
 
     const unknown = await request(app).post("/api/auth/password/forgot").send({ email: `nope-${email}` });
     const known = await request(app).post("/api/auth/password/forgot").send({ email });
-    expect(unknown.status).toBe(200);
-    expect(known.body).toEqual(unknown.body);
+    expect(unknown.status).toBe(404);
+    expect(unknown.body).toEqual({ error: "email_not_found" });
+    expect(lastEmail(`nope-${email}`)).toBeFalsy();
+    expect(known.status).toBe(200);
+    expect(known.body).toEqual({ ok: true });
 
     expect(lastEmail(email)).toBeTruthy();
     const link = lastEmailLink(email)!;
