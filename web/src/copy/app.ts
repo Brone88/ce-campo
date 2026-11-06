@@ -48,6 +48,8 @@ export const app = {
   "auth.resetInvalid": "Il link non è valido o è scaduto. Richiedine un altro.", // TODO(copy:app)
   "register.exists": "Esiste già un account con questa email.", // TODO(copy:app)
   "auth.emailNotFound": "Nessun account con questa email.", // TODO(copy:app)
+  "auth.googleEmailExists": "Esiste già un account con questa email. Accedi con email e password.", // TODO(copy:app)
+  "auth.googleFailed": "Accesso con Google non riuscito. Riprova o accedi con email e password.", // TODO(copy:app)
   "register.invalid": "Controlla i dati: la password richiede almeno 8 caratteri.", // TODO(copy:app)
 
   // Verifiche

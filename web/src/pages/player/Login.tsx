@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
@@ -18,12 +18,15 @@ export function Login() {
   const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
+  const [params, setParams] = useSearchParams();
   const setSession = useSetSession();
   const { providers } = useFeatures();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const googleError = params.get("error")?.startsWith("google_") ? params.get("error") : null;
 
   const from = (location.state as { from?: string } | null)?.from;
   const done = (me: Awaited<ReturnType<typeof api.auth.login>>) => {
@@ -35,6 +38,7 @@ export function Login() {
     e.preventDefault();
     setBusy(true);
     setFailed(false);
+    if (googleError) setParams({}, { replace: true });
     try {
       done(await api.auth.login({ email, password }));
     } catch (err) {
@@ -60,6 +64,11 @@ export function Login() {
               {t("action.recupera-l-accesso")}
             </ActionButton>
           </div>
+        </section>
+      )}
+      {!failed && googleError && (
+        <section className={form.error} role="alert">
+          <p>{t(googleError === "google_email_exists" ? "auth.googleEmailExists" : "auth.googleFailed")}</p>
         </section>
       )}
       <form className={form.form} onSubmit={submit}>

@@ -275,10 +275,29 @@ export function authRouter(opts: AppOptions): Router {
       }
       const email = claims.email?.trim().toLowerCase();
       if (!email) return void fail("google_no_email");
-      const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
-      // Nessuna fusione automatica: si accede prima con un metodo gia' abilitato (docs/02 §1.1).
-      if (existing) return void fail("google_email_exists");
-      const trusted = claims.email_verified === true && (email.endsWith("@gmail.com") || Boolean(claims.hd));
+      // Google attesta la casella solo con email_verified + Gmail o Workspace (`hd`): in quel caso vale come verifica.
+      const trusted = claims.email_verified === true && (/@(gmail|googlemail)\.com$/.test(email) || Boolean(claims.hd));
+      const [existing] = await db.select({ id: users.id, emailVerifiedAt: users.emailVerifiedAt }).from(users).where(eq(users.email, email));
+      // Email gia' registrata: se Google attesta la casella, Google si collega all'account esistente al primo
+      // accesso (docs/02 §1.1); altrimenti, o se l'account ha gia' un altro Google, si rifiuta (niente fusioni non verificate).
+      if (existing) {
+        if (!trusted) return void fail("google_email_exists");
+        const [hasGoogle] = await db.select({ id: authMethods.id }).from(authMethods).where(and(eq(authMethods.userId, existing.id), eq(authMethods.type, "google")));
+        if (hasGoogle) return void fail("google_email_exists");
+        const now = new Date();
+        await db.transaction(async (tx) => {
+          await tx.insert(authMethods).values({ userId: existing.id, type: "google", googleSub: claims.sub!, label: "Google", lastUsedAt: now });
+          if (!existing.emailVerifiedAt) {
+            // Chi ha messo la password non ha mai provato la casella, chi arriva da Google si': la password
+            // (forse di chi ha pre-registrato l'email altrui) si toglie. Si ricrea da /recupera.
+            await tx.update(users).set({ emailVerifiedAt: now }).where(eq(users.id, existing.id));
+            await tx.delete(authMethods).where(and(eq(authMethods.userId, existing.id), eq(authMethods.type, "password")));
+          }
+        });
+        if (!existing.emailVerifiedAt) await destroyUserSessions(existing.id);
+        await createSession(req, res, existing.id);
+        return void res.redirect(webRedirect("/"));
+      }
       const userId = await db.transaction(async (tx) => {
         const [u] = await tx
           .insert(users)

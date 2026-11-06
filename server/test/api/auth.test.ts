@@ -1,6 +1,8 @@
 import { eq } from "drizzle-orm";
 import request from "supertest";
-import { afterAll, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { env } from "../../src/config/env";
 import { schema } from "../../src/db/client";
 import { failNext } from "../fakes/providers";
 import { ProviderError } from "../../src/metering/providers/errors";
@@ -179,5 +181,128 @@ describe("auth: optional providers", () => {
     expect(r.status).toBe(404);
     expect(r.body.error).toBe("feature_disabled");
     expect((await request(app).get("/api/auth/google/callback")).status).toBe(404);
+  });
+});
+
+describe("auth: Google callback", () => {
+  const CLIENT_ID = "test-client-id";
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const realFetch = globalThis.fetch; // catturato una volta: dentro un test fetch puo' essere gia' lo spy
+
+  beforeEach(() => {
+    env.GOOGLE_OAUTH_CLIENT_ID = CLIENT_ID;
+    env.GOOGLE_OAUTH_CLIENT_SECRET = "test-secret";
+  });
+  afterEach(() => {
+    env.GOOGLE_OAUTH_CLIENT_ID = undefined;
+    env.GOOGLE_OAUTH_CLIENT_SECRET = undefined;
+    vi.restoreAllMocks();
+  });
+
+  /** Percorre start + callback con un id_token (non firmato) che porta `claims`; restituisce agent e risposta. */
+  async function googleLogin(claims: Record<string, unknown>) {
+    const agent = request.agent(app);
+    const start = await agent.get("/api/auth/google/start");
+    expect(start.status).toBe(302);
+    const state = new URL(start.headers.location!).searchParams.get("state")!;
+    const payload = {
+      iss: "https://accounts.google.com",
+      aud: CLIENT_ID,
+      exp: Math.floor(Date.now() / 1000) + 600,
+      nonce: createHash("sha256").update(state).digest("hex").slice(0, 32),
+      ...claims,
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) =>
+      String(input).startsWith("https://oauth2.googleapis.com/token")
+        ? new Response(JSON.stringify({ id_token: `${b64({ alg: "none" })}.${b64(payload)}.sig` }), { status: 200 })
+        : realFetch(input, init),
+    );
+    const res = await agent.get(`/api/auth/google/callback?code=x&state=${state}`);
+    return { agent, res };
+  }
+  const webUrl = (path: string) => `${env.WEB_BASE_URL.replace(/\/$/, "")}${path}`;
+
+  it("new Gmail user: account created, session open", async () => {
+    const email = `${uniq()}@gmail.com`;
+    const { agent, res } = await googleLogin({ sub: uniq(), email, email_verified: true, name: "Gia Google" });
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe(webUrl("/"));
+    const me = await agent.get("/api/me");
+    expect(me.status).toBe(200);
+    expect(me.body.user.email).toBe(email);
+  });
+
+  it("existing user with a verified Gmail address: Google is linked, password and a second Google login keep working", async () => {
+    const email = `${uniq()}@gmail.com`;
+    const sub = uniq();
+    const reg = await request(app).post("/api/auth/register").send(body(email));
+    const userId = reg.body.user.id as string;
+    await db.update(schema.users).set({ emailVerifiedAt: new Date() }).where(eq(schema.users.id, userId));
+
+    const first = await googleLogin({ sub, email, email_verified: true });
+    expect(first.res.status).toBe(302);
+    expect(first.res.headers.location).toBe(webUrl("/"));
+    expect((await first.agent.get("/api/me")).body.user.id).toBe(userId);
+    const methods = await db.select().from(schema.authMethods).where(eq(schema.authMethods.userId, userId));
+    expect(methods.map((m) => m.type).sort()).toEqual(["google", "password"]);
+    expect(methods.find((m) => m.type === "google")).toMatchObject({ googleSub: sub, label: "Google" });
+    const [u] = await db.select().from(schema.users).where(eq(schema.users.id, userId));
+    expect(u!.emailVerifiedAt).not.toBeNull();
+
+    expect((await request(app).post("/api/auth/login").send({ email, password: "password-di-prova" })).status).toBe(200);
+
+    const second = await googleLogin({ sub, email, email_verified: true });
+    expect(second.res.headers.location).toBe(webUrl("/"));
+    expect((await second.agent.get("/api/me")).body.user.id).toBe(userId);
+    expect(await db.select().from(schema.authMethods).where(eq(schema.authMethods.userId, userId))).toHaveLength(2);
+  });
+
+  it("existing user with an UNVERIFIED email: Google is linked, the password and its sessions are dropped", async () => {
+    const email = `${uniq()}@gmail.com`;
+    const squatter = request.agent(app);
+    const reg = await squatter.post("/api/auth/register").send(body(email));
+    const userId = reg.body.user.id as string;
+    expect((await squatter.get("/api/me")).status).toBe(200);
+
+    const { agent, res } = await googleLogin({ sub: uniq(), email, email_verified: true });
+    expect(res.headers.location).toBe(webUrl("/"));
+    expect((await agent.get("/api/me")).body.user.id).toBe(userId);
+    expect((await squatter.get("/api/me")).status).toBe(401);
+    const methods = await db.select().from(schema.authMethods).where(eq(schema.authMethods.userId, userId));
+    expect(methods.map((m) => m.type)).toEqual(["google"]);
+    expect((await request(app).post("/api/auth/login").send({ email, password: "password-di-prova" })).status).toBe(401);
+  });
+
+  it("Workspace address with hd is trusted and linked; Gmail with email_verified false is refused", async () => {
+    const ws = `${uniq()}@azienda.test`;
+    const wsReg = await request(app).post("/api/auth/register").send(body(ws));
+    await db.update(schema.users).set({ emailVerifiedAt: new Date() }).where(eq(schema.users.id, wsReg.body.user.id));
+    const linked = await googleLogin({ sub: uniq(), email: ws, email_verified: true, hd: "azienda.test" });
+    expect(linked.res.headers.location).toBe(webUrl("/"));
+
+    const gm = `${uniq()}@gmail.com`;
+    await request(app).post("/api/auth/register").send(body(gm));
+    const refused = await googleLogin({ sub: uniq(), email: gm, email_verified: false });
+    expect(refused.res.headers.location).toBe(webUrl("/accedi?error=google_email_exists"));
+  });
+
+  it("existing user already linked to another Google account: refused", async () => {
+    const email = `${uniq()}@gmail.com`;
+    await request(app).post("/api/auth/register").send(body(email));
+    await googleLogin({ sub: uniq(), email, email_verified: true });
+    const other = await googleLogin({ sub: uniq(), email, email_verified: true });
+    expect(other.res.headers.location).toBe(webUrl("/accedi?error=google_email_exists"));
+    expect((await other.agent.get("/api/me")).status).toBe(401);
+  });
+
+  it("existing user, non-Gmail address without hd: refused, nothing linked", async () => {
+    const email = `${uniq()}@test.local`;
+    const reg = await request(app).post("/api/auth/register").send(body(email));
+    const { agent, res } = await googleLogin({ sub: uniq(), email, email_verified: true });
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe(webUrl("/accedi?error=google_email_exists"));
+    expect((await agent.get("/api/me")).status).toBe(401);
+    const methods = await db.select().from(schema.authMethods).where(eq(schema.authMethods.userId, reg.body.user.id));
+    expect(methods.map((m) => m.type)).toEqual(["password"]);
   });
 });

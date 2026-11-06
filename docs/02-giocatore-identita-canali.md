@@ -39,8 +39,12 @@ Gli stati di accesso sono separati dal flusso di prenotazione. La navigazione mo
 
 Regole comuni (REG UX-01, UX-01B, UX-01C):
 
-- L'email non produce mai duplicati né fusioni automatiche non verificate. Se l'email esiste e Google non è
-  collegato, si accede prima con un metodo già abilitato e poi si autorizza il collegamento.
+- L'email non produce mai duplicati. Se l'email esiste e Google attesta la casella (`email_verified` più Gmail
+  o Workspace con `hd`), Google viene collegato all'account esistente al primo accesso (decisione 2026-11-06,
+  ticket Trello #15). Se l'email dell'account non era ancora verificata, la password viene tolta e le sessioni
+  aperte chiuse: chi l'ha scelta non ha mai provato la casella (potrebbe aver pre-registrato un'email altrui);
+  si ricrea da «Recupera l'accesso». Altrimenti l'accesso è rifiutato con un messaggio e si accede con email e
+  password.
 - Google è identificato dal suo `sub`, non dalla sola email. La risposta Google è validata dal backend
   (audience, scadenza, legame con il tentativo). Nome e immagine di Google sono dati di profilo, non una
   verifica anagrafica.
@@ -50,7 +54,8 @@ Regole comuni (REG UX-01, UX-01B, UX-01C):
   SPID/CIE. Nessun dato biometrico lascia il dispositivo. La proposta ha «Attiva passkey» e «Più tardi», non
   blocca l'onboarding e non ricompare a ogni visita dopo essere stata rimandata.
 - Non si può rimuovere l'ultimo metodo di accesso senza un'alternativa utilizzabile. Collegare, rimuovere o
-  modificare un metodo richiede una conferma con un metodo già affidabile.
+  modificare un metodo richiede una conferma con un metodo già affidabile, salvo il collegamento automatico di
+  Google al primo accesso (sopra).
 - Per chi nasce con Google non si mostra una password inesistente.
 - Gli accessi successivi non ripetono OTP o SPID/CIE.
 
@@ -70,6 +75,11 @@ non nel Figma; `TODO(copy:app)`).
 **UC25 · Stato 3 · «Controlla i dati»**
 Testo: «Email o password non corrette. Riprova oppure recupera l'a…» (troncato; `TODO(copy:38:510)`).
 Il messaggio è generico: non rivela se l'email esiste.
+
+Errori di «Continua con Google» (il backend rimanda a `/accedi?error=<codice>`; non nel Figma, `TODO(copy:app)`),
+mostrati nel riquadro d'errore sopra il modulo: «Esiste già un account con questa email. Accedi con email e
+password.» (`google_email_exists`); «Accesso con Google non riuscito. Riprova o accedi con email e password.»
+(ogni altro `google_*`).
 
 > L'outline di UC25 non mostra testi per «Continua con Google» né per la passkey. Sono pulsanti secondari
 > sotto il modulo; le etichette si prendono dal mockup o da REG («Continua con Google», «Accedi più
