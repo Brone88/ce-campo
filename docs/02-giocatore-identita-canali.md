@@ -86,8 +86,8 @@ resta OTP (§2.1). Non c'è conflitto.
   da quello dell'OTP.
 - `POST /api/auth/password/reset` imposta la nuova password, chiude le altre sessioni e non verifica l'email
   se non lo era già.
-- Chi ha solo Google o passkey non riceve un link di reset. Attiva email e password da un percorso esplicito
-  in Account, dopo una conferma di accesso.
+- Anche chi ha solo Google riceve il link: scegliendo la nuova password attiva email e password, perché il link
+  prova il controllo della casella (decisione del 2026-11-06, ticket Trello #9).
 - Se tutti i metodi sono indisponibili esiste un recupero assistito, la cui procedura operativa è da definire
   (REG UX-01C). Un indirizzo email dichiarato non basta mai a collegare un metodo.
 
