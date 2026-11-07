@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { DELETION_CANCELLED_STATE } from "../../components/AccountDeletion/AccountDeletion";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
@@ -30,7 +31,10 @@ export function Login() {
 
   const from = (location.state as { from?: string } | null)?.from;
   const done = (me: Awaited<ReturnType<typeof api.auth.login>>) => {
-    setSession(me);
+    const { deletionCancelled, ...session } = me;
+    setSession(session);
+    // con l'avviso si va sempre alla home del ruolo: un `from` lo farebbe perdere
+    if (deletionCancelled) return navigate(homeFor(me.user.role), { replace: true, state: DELETION_CANCELLED_STATE });
     navigate(me.user.role === "gestore" ? homeFor("gestore") : (from ?? homeFor(me.user.role)), { replace: true });
   };
 

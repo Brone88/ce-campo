@@ -66,10 +66,14 @@ export async function createSession(req: Request, res: Response, userId: string)
   res.cookie(SESSION_COOKIE, token, cookieOptions(SESSION_TTL_MS));
 }
 
+export function clearSessionCookie(res: Response): void {
+  res.clearCookie(SESSION_COOKIE, { ...cookieOptions(0), maxAge: undefined });
+}
+
 export async function destroySession(req: Request, res: Response): Promise<void> {
   const token = req.cookies?.[SESSION_COOKIE];
   if (typeof token === "string") await db.delete(schema.sessions).where(eq(schema.sessions.id, sha256(token)));
-  res.clearCookie(SESSION_COOKIE, { ...cookieOptions(0), maxAge: undefined });
+  clearSessionCookie(res);
 }
 
 /** Chiude tutte le sessioni dell'utente (reset password), opzionalmente tenendone una. */

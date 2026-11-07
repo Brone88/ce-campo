@@ -43,6 +43,13 @@
       "when": 1793982638181,
       "tag": "0005_drop_passkeys",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1794073724210,
+      "tag": "0006_account_deletion",
+      "breakpoints": true
     }
   ]
 }

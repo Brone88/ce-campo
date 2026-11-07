@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { DeletionCancelledNote } from "../../components/AccountDeletion/AccountDeletion";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { api } from "../../core/api";
@@ -31,6 +32,7 @@ export function PlayerHome() {
             <h1 className={styles.title}>{t("home.greeting", { name: firstName })}</h1>
             <p className={styles.lede}>{t("player.home.dimmi-quando-e-dove-vuoi-giocare-al")}</p>
           </section>
+          <DeletionCancelledNote />
           {canBook ? (
             <>
               {activeId && (

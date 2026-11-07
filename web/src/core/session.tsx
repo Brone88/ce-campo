@@ -45,20 +45,28 @@ export function useSetSession() {
   );
 }
 
-export function useLogout() {
+/** Svuota la cache e segna l'utente come anonimo (la sessione è già chiusa sul server). */
+export function useClearSession() {
   const qc = useQueryClient();
+  return useCallback(() => {
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "config" });
+    qc.setQueryData(ME_KEY, null);
+  }, [qc]);
+}
+
+export function useLogout() {
+  const clearSession = useClearSession();
   const navigate = useNavigate();
   return useCallback(
     async (to = "/accedi") => {
       try {
         await api.auth.logout();
       } finally {
-        qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "config" });
-        qc.setQueryData(ME_KEY, null);
+        clearSession();
         navigate(to, { replace: true });
       }
     },
-    [qc, navigate],
+    [clearSession, navigate],
   );
 }
 

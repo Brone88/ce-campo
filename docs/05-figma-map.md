@@ -283,6 +283,19 @@ Frame non presente nel dump `29:223` (letto via MCP il 2026-11-06). Fuori dal ge
 |---|---|---|
 | `106:2863` | La tua posizione | `web/src/pages/player/Position.tsx` (`/account/posizione`); dump offline `docs/figma/player/position-106-2863.txt`, screenshot `docs/figma/player/png/position-106-2863.png`; testi in `web/src/copy/app.ts` |
 
+### Aggiunta manuale · Elimina account · `126:2641`
+
+Gruppo non presente nel dump `29:223` (letto via REST API il 2026-11-07). Fuori dal generatore `build_map.py`. Aggiunge anche la sezione «Gestione account» in fondo all'Account giocatore e gestore.
+
+| Nodo | Schermata | Implementazione |
+|---|---|---|
+| `124:2997` | Elimina account · giocatore (sezione «Gestione account» + dialog «Conferma eliminazione») | `web/src/components/AccountDeletion/` in `pages/player/Account.tsx` |
+| `124:3091` | Richiesta inviata · giocatore | pagina pubblica `/account/eliminato?ruolo=giocatore` |
+| `124:3107` | Elimina account · gestore | `web/src/components/AccountDeletion/` in `pages/gestore/Account.tsx` |
+| `124:3199` | Richiesta inviata · gestore | `/account/eliminato?ruolo=gestore` |
+
+Dump offline: `docs/figma/player/account-delete-126-2641.json`, render `docs/figma/player/png/account-delete-126-2641.png`. Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
+
 ## UC 25 · Giocatore · Accesso e recupero · `38:453`
 
 - **Route PWA:** /accedi, /recupera

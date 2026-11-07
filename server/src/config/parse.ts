@@ -59,6 +59,9 @@ export const EnvSchema = z.object({
   REPORT_CONVERSATION_IDLE_MIN: num(30),
   REPORT_RETENTION_DAYS: num(90),
 
+  // Account
+  ACCOUNT_DELETION_GRACE_DAYS: z.preprocess(empty, z.coerce.number().int().min(0).default(30)),
+
   // Admin
   ADMIN_EMAIL: str(),
   ADMIN_PASSWORD: str(),

@@ -11,10 +11,16 @@ interface DialogProps {
   actions?: ReactNode;
   /** Elemento decorativo sopra il titolo (es. ✓ di conferma). */
   icon?: ReactNode;
+  /** Nasconde la X in testa: si chiude dai pulsanti o con Esc. */
+  hideClose?: boolean;
+  /** Occhiello sopra il titolo (es. «ACCOUNT GIOCATORE»). */
+  eyebrow?: string;
+  /** Esc non chiude (es. richiesta in corso). */
+  locked?: boolean;
 }
 
 /** Dialog modale su <dialog>: focus intrappolato, Esc chiude, il focus torna all'origine. */
-export function Dialog({ open, title, onClose, children, actions, icon }: DialogProps) {
+export function Dialog({ open, title, onClose, children, actions, icon, hideClose, eyebrow, locked }: DialogProps) {
   const t = useCopy();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -32,15 +38,18 @@ export function Dialog({ open, title, onClose, children, actions, icon }: Dialog
   }, [open]);
 
   return (
-    <dialog ref={ref} className={styles.dialog} aria-labelledby={titleId} onClose={onClose}>
+    <dialog ref={ref} className={styles.dialog} aria-labelledby={titleId} onClose={onClose} onCancel={(e) => locked && e.preventDefault()}>
       {icon && <div className={styles.icon}>{icon}</div>}
+      {eyebrow && <p className={styles.eyebrow}>{eyebrow}</p>}
       <div className={styles.head}>
         <h2 id={titleId} className={styles.title}>
           {title}
         </h2>
-        <button type="button" className={styles.close} onClick={onClose} aria-label={t("ui.closeLabel")}>
-          <span className={styles.glyph}>{t("ui.close")}</span>
-        </button>
+        {!hideClose && (
+          <button type="button" className={styles.close} onClick={onClose} aria-label={t("ui.closeLabel")}>
+            <span className={styles.glyph}>{t("ui.close")}</span>
+          </button>
+        )}
       </div>
       <div className={styles.body}>{children}</div>
       {actions && <div className={styles.actions}>{actions}</div>}

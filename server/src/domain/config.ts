@@ -12,6 +12,8 @@ export interface DomainConfig {
   gestoreCheckFallbackMinutes: number;
   phoneRetryIntervalMin: number;
   phoneRetryMax: number;
+  /** Giorni di grazia tra la richiesta di eliminazione account e la cancellazione (0 = subito). */
+  accountDeletionGraceDays: number;
   /** Fallback timezone when a structure does not define one. */
   timezone: string;
 }
@@ -21,6 +23,7 @@ export const domainConfig: DomainConfig = {
   gestoreCheckFallbackMinutes: env.GESTORE_CHECK_FALLBACK_MINUTES,
   phoneRetryIntervalMin: env.PHONE_RETRY_INTERVAL_MIN,
   phoneRetryMax: env.PHONE_RETRY_MAX,
+  accountDeletionGraceDays: env.ACCOUNT_DELETION_GRACE_DAYS,
   timezone: "Europe/Rome",
 };
 

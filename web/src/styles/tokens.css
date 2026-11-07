@@ -24,6 +24,8 @@
   --color-disabled-bg: #e4e8dc;
   --color-disabled-text: #7d8a82;
   --color-focus: #123c2e;
+  --color-danger: #992626;
+  --color-danger-hover: #7d1f1f;
 
   /* tipografia (stack della landing) */
   --font-family: Arial, Helvetica, sans-serif;

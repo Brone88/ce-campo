@@ -16,6 +16,7 @@ import {
   revokeLink,
   setPrimaryLink,
 } from "../../channels/linking";
+import { requestAccountDeletion } from "../../domain/account";
 import { setPlayerHome } from "../../domain/prefs";
 import { geocode, reverseGeocode } from "../../metering/providers/photon";
 import { ProviderError } from "../../metering/providers/errors";
@@ -24,6 +25,7 @@ import { requireUser } from "../../http/auth";
 import { buildChannels, buildMe, setPrimaryChannel } from "../../http/me";
 import type { AppOptions } from "../../http/options";
 import { limiter } from "../../http/ratelimit";
+import { clearSessionCookie } from "../../http/session";
 import { httpError, parse, requireUserId } from "../../http/util";
 
 const { users, authMethods, playerPrefs, fields, channelLinks, pushSubscriptions } = schema;
@@ -57,6 +59,14 @@ export function meRouter(opts: AppOptions): Router {
   r.use(requireUser);
   const linkLimit = limiter(opts.rateLimit, 10 * 60_000, 20);
   const geocodeLimit = limiter(opts.rateLimit, 60_000, 30);
+  const strict = limiter(opts.rateLimit, 10 * 60_000, 30);
+
+  /** Eliminazione account (docs/00 F12): con grazia > 0 e' una richiesta, annullata dal prossimo accesso. */
+  r.delete("/", strict, async (req, res) => {
+    await requestAccountDeletion(requireUserId(req));
+    clearSessionCookie(res);
+    res.json({ ok: true });
+  });
 
   r.get("/", async (req, res) => {
     const me = await buildMe(requireUserId(req));

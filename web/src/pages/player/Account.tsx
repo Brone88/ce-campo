@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { AccountDeletion } from "../../components/AccountDeletion/AccountDeletion";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Row } from "../../components/Row/Row";
 import { api } from "../../core/api";
@@ -44,6 +45,7 @@ export function Account() {
         <Row indicator={arrow} title={t("account.come-ti-contattiamo")} subtitle={channel} to="/account/canali" />
         <Row indicator={arrow} title={t("account.dati-e-sicurezza")} subtitle={t("account.profilo-e-verifiche")} to="/account/verifiche" />
       </div>
+      <AccountDeletion role="giocatore" />
       <ActionButton variant="secondary" onClick={() => void logout()}>
         {t("account.logout")}
       </ActionButton>

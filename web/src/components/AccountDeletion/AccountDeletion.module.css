@@ -1,0 +1,46 @@
+.card {
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.card > * + * {
+  margin-top: var(--space-3);
+}
+
+.cardTitle {
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+}
+
+.text {
+  font-size: var(--font-size-md);
+}
+
+.eyebrow {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.sentTitle {
+  font-size: var(--font-size-xl);
+  font-weight: 600;
+}
+
+.final {
+  font-weight: 600;
+}
+
+.paragraphs > * + * {
+  margin-top: var(--space-3);
+}
+
+.error {
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-conflict-rule);
+  border-radius: var(--radius-md);
+  background: var(--color-conflict-bg);
+  color: var(--color-conflict-text);
+}

@@ -55,6 +55,7 @@ import {
   GestoreFieldSchema,
   GestoreStructureResponseSchema,
   LinkStatusSchema,
+  LoginResponseSchema,
   MeResponseSchema,
   OkSchema,
   OtpRequestResponseSchema,
@@ -138,7 +139,7 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
 
   const auth = {
     register: (b: RegisterRequest) => post("/api/auth/register", MeResponseSchema, b),
-    login: (b: LoginRequest) => post("/api/auth/login", MeResponseSchema, b),
+    login: (b: LoginRequest) => post("/api/auth/login", LoginResponseSchema, b),
     logout: () => post("/api/auth/logout", OkSchema),
     emailOtpRequest: (b: EmailOtpRequest = {}) => post("/api/auth/email/otp/request", OtpRequestResponseSchema, b),
     emailOtpVerify: (b: EmailOtpVerify) => post("/api/auth/email/otp/verify", OkSchema, b),
@@ -156,6 +157,7 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     savePrefs: (b: Prefs) => put("/api/me/prefs", PrefsSchema, b),
     geocode: (q: string) => get("/api/me/geocode", GeocodeResponseSchema, { q }),
     reverseGeocode: (lat: number, lng: number) => get("/api/me/geocode/reverse", GeocodeResponseSchema, { lat: String(lat), lng: String(lng) }),
+    deleteAccount: () => del("/api/me", OkSchema),
     setHome: (b: HomeInput) => put("/api/me/home", PrefsSchema, b),
     channels: () => get("/api/me/channels", ChannelsResponseSchema),
     setPrimaryChannel: (b: PrimaryChannel) => put("/api/me/channels/primary", ChannelsResponseSchema, b),

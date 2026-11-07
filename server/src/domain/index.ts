@@ -40,4 +40,5 @@ export { getCalendar, gridForDay } from "./calendar";
 export { resolvePreferredChannel, pickChannel } from "./channels";
 export type { ResolvedChannel, PreferredChannel } from "./channels";
 export { nextCallTime, isWithinCallWindow, runCheckFallback, sweepDueFallbacks, recordCallOutcome } from "./phone";
+export { deleteUserAccount, requestAccountDeletion, sweepDueAccountDeletions, cancelPendingDeletion, completeAccountDeletion } from "./account";
 export { installScheduler } from "./scheduler";

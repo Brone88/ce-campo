@@ -1,3 +1,4 @@
+import { AccountDeletion } from "../../components/AccountDeletion/AccountDeletion";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { Row } from "../../components/Row/Row";
@@ -43,6 +44,7 @@ export function GestoreAccount() {
   const t = useCopy();
   const me = useMe().data;
   const logout = useLogout();
+  const { active } = useActiveStructure();
 
   if (!me) return null;
   const arrow = t("gestore.home.x-3");
@@ -76,6 +78,10 @@ export function GestoreAccount() {
         <ActionButton variant="secondary" to="/gestore/account/canali">
           {t("gestore.home.gestisci-canali")}
         </ActionButton>
+      </section>
+
+      <section className={g.section}>
+        <AccountDeletion role="gestore" structureName={active?.name ?? ""} />
       </section>
 
       <section className={g.section}>

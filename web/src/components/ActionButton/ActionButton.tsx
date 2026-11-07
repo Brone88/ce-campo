@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { cx } from "../../lib/cx";
 import styles from "./ActionButton.module.css";
 
-type Variant = "primary" | "secondary" | "radio";
+type Variant = "primary" | "secondary" | "radio" | "danger" | "danger-secondary" | "tertiary";
 
 interface ActionButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> {
   variant?: Variant;
@@ -17,7 +17,7 @@ interface ActionButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>
 }
 
 export function ActionButton({ variant = "primary", selected, to, href, className, children, disabled, type = "button", ...rest }: ActionButtonProps) {
-  const cls = cx(styles.action, styles[variant], variant === "radio" && selected && styles.selected, className);
+  const cls = cx(styles.action, styles[variant === "danger-secondary" ? "dangerSecondary" : variant], variant === "radio" && selected && styles.selected, className);
   if (href && !disabled) {
     return (
       <a href={href} className={cls}>

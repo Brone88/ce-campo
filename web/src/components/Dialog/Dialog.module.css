@@ -21,6 +21,12 @@
   gap: var(--space-3);
 }
 
+.eyebrow {
+  margin-bottom: var(--space-3);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
 .title {
   font-size: var(--font-size-xl);
   font-weight: 400;

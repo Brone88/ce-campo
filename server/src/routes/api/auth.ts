@@ -19,6 +19,7 @@ import { inShortOperation } from "../../channels/ops";
 import { requestEmailOtp, requestPhoneOtp, verifyEmailOtp, verifyPhoneOtp, type OtpRequestResult, type OtpVerifyResult } from "../../channels/verify/otp";
 import { sendEmail } from "../../metering/providers/resend";
 import { requireUser } from "../../http/auth";
+import { cancelPendingDeletion } from "../../domain/account";
 import { buildMe } from "../../http/me";
 import type { AppOptions } from "../../http/options";
 import { limiter } from "../../http/ratelimit";
@@ -29,6 +30,7 @@ const { users, authMethods, verifications } = schema;
 
 export const TERMS_VERSION = "2026-11";
 const RESET_TTL_MS = 60 * 60_000;
+const DELETION_CANCELLED = "notice=deletion_cancelled";
 
 const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
 
@@ -104,8 +106,12 @@ export function authRouter(opts: AppOptions): Router {
     const ok = await verify(m?.passwordHash ?? (await getDummyHash()), body.password).catch(() => false);
     if (!u || !m || !ok) return void res.status(401).json({ error: "invalid_credentials" });
     await db.update(authMethods).set({ lastUsedAt: new Date() }).where(eq(authMethods.id, m.id));
+    // il rientro entro la grazia annulla la richiesta di eliminazione account (prima della sessione: nessuna gara con lo sweep)
+    const deletionCancelled = await cancelPendingDeletion(u.id);
     await createSession(req, res, u.id);
-    res.json(await buildMe(u.id));
+    const me = await buildMe(u.id);
+    if (!me) return void res.status(401).json({ error: "invalid_credentials" });
+    res.json(deletionCancelled ? { ...me, deletionCancelled: true } : me);
   });
 
   r.post("/logout", async (req, res) => {
@@ -270,8 +276,9 @@ export function authRouter(opts: AppOptions): Router {
       const [byGoogle] = await db.select().from(authMethods).where(and(eq(authMethods.type, "google"), eq(authMethods.googleSub, claims.sub)));
       if (byGoogle) {
         await db.update(authMethods).set({ lastUsedAt: new Date() }).where(eq(authMethods.id, byGoogle.id));
+        const cancelled = await cancelPendingDeletion(byGoogle.userId);
         await createSession(req, res, byGoogle.userId);
-        return void res.redirect(webRedirect("/"));
+        return void res.redirect(webRedirect(cancelled ? `/?${DELETION_CANCELLED}` : "/"));
       }
       const email = claims.email?.trim().toLowerCase();
       if (!email) return void fail("google_no_email");
@@ -295,8 +302,9 @@ export function authRouter(opts: AppOptions): Router {
           }
         });
         if (!existing.emailVerifiedAt) await destroyUserSessions(existing.id);
+        const cancelled = await cancelPendingDeletion(existing.id);
         await createSession(req, res, existing.id);
-        return void res.redirect(webRedirect("/"));
+        return void res.redirect(webRedirect(cancelled ? `/?${DELETION_CANCELLED}` : "/"));
       }
       const userId = await db.transaction(async (tx) => {
         const [u] = await tx

@@ -19,6 +19,7 @@ import { db, schema } from "../../db/client";
 import { createTelegramLinkRequest, createWhatsAppLinkRequest, findActiveLink, insertActiveLink, setPrimaryLink, LinkError } from "../../channels/linking";
 import { sendEmail } from "../../metering/providers/resend";
 import { resolvePreferredChannel } from "../../domain/channels";
+import { completeAccountDeletion, deleteUserAccount, type DeletedAccount } from "../../domain/account";
 import { lockFields } from "../../domain/tx";
 import { getCalendar, localToUtc, parseYMD, addDays } from "../../domain";
 import { activationChecklist, loadStructure, managerUserIds, readCallWindows, writeCallWindows } from "../../http/structures";
@@ -309,7 +310,7 @@ export function adminStructuresRouter(): Router {
       throw adminError(404, "not_found");
     });
     const managerUserId = before.managerUserId;
-    const counts = await db.transaction(async (tx) => {
+    const { deletedManager, ...counts } = await db.transaction(async (tx) => {
       // stessa serializzazione dei commit di prenotazione: nessuna prenotazione nasce tra il controllo e la cancellazione
       const lockedFields = await tx.select({ id: fields.id }).from(fields).where(eq(fields.structureId, id));
       await lockFields(tx, lockedFields.map((f) => f.id));
@@ -343,29 +344,21 @@ export function adminStructuresRouter(): Router {
       await tx.delete(structures).where(eq(structures.id, id)); // a cascata: structure_members, call_windows
 
       let managerDeleted = false;
+      let deletedManager: DeletedAccount | null = null;
       if (managerUserId) {
         const [m] = await tx.select({ role: users.role }).from(users).where(eq(users.id, managerUserId));
         // l'account si cancella solo se non serve a nessun'altra struttura (gestore o staff): altrimenti basta scollegarlo
         const [otherManaged] = await tx.select({ id: structures.id }).from(structures).where(eq(structures.managerUserId, managerUserId)).limit(1);
         const [otherMember] = await tx.select({ id: structureMembers.structureId }).from(structureMembers).where(eq(structureMembers.userId, managerUserId)).limit(1);
         if (m?.role === "gestore" && !otherManaged && !otherMember) {
-          await tx.update(externalEvents).set({ createdByUserId: null }).where(eq(externalEvents.createdByUserId, managerUserId));
-          await tx.update(delegations).set({ createdByUserId: null }).where(eq(delegations.createdByUserId, managerUserId));
-          await tx.update(conflicts).set({ reportedByUserId: null }).where(eq(conflicts.reportedByUserId, managerUserId));
-          await tx.update(operations).set({ userId: null }).where(eq(operations.userId, managerUserId));
-          await tx.update(bookings).set({ userId: null }).where(eq(bookings.userId, managerUserId));
-          await tx.delete(notificationsOutbox).where(eq(notificationsOutbox.userId, managerUserId));
-          // eventuali ricerche fatte col profilo del gestore: le prenotazioni collegate restano senza ricerca
-          const ownSearches = tx.select({ id: searches.id }).from(searches).where(eq(searches.userId, managerUserId));
-          await tx.update(bookings).set({ searchId: null }).where(inArray(bookings.searchId, ownSearches));
-          await tx.delete(searches).where(eq(searches.userId, managerUserId)); // search_options a cascata
-          await tx.delete(conversations).where(eq(conversations.userId, managerUserId)); // chat_messages a cascata
-          await tx.delete(users).where(eq(users.id, managerUserId)); // a cascata: metodi di accesso, sessioni, canali, push, preferenze
+          deletedManager = await deleteUserAccount(tx, managerUserId); // stesso helper dell'eliminazione account
           managerDeleted = true;
         }
       }
-      return { fields: removedFields.length, bookings: removedBookings.length, managerDeleted };
+      return { fields: removedFields.length, bookings: removedBookings.length, managerDeleted, deletedManager };
     });
+    // solo le chat OpenAI: l'email «Account eliminato» e il suo testo valgono per l'eliminazione chiesta dall'utente
+    if (deletedManager) await completeAccountDeletion({ ...deletedManager, email: null });
     await audit(req, "structure.deleted", id, "structure", id, { before: structureJson(before), managerUserId, counts });
     res.status(204).end();
   });

@@ -36,6 +36,10 @@ export const MeResponseSchema = z.object({
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
+/** Risposta del login: `deletionCancelled` c'e' solo se la richiesta di eliminazione account pendente e' stata annullata. */
+export const LoginResponseSchema = MeResponseSchema.extend({ deletionCancelled: z.boolean().optional() });
+export type LoginResponse = z.infer<typeof LoginResponseSchema>;
+
 export const OtpRequestResponseSchema = z.object({ ok: z.literal(true), expiresAt: iso });
 export type OtpRequestResponse = z.infer<typeof OtpRequestResponseSchema>;
 

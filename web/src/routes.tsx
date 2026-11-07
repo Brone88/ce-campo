@@ -15,6 +15,8 @@ import { Login } from "./pages/player/Login";
 import { Recover } from "./pages/player/Recover";
 import { Register } from "./pages/player/Register";
 import { Verify } from "./pages/player/Verify";
+import { AccountDeleted } from "./pages/AccountDeleted";
+import { Landing } from "./pages/Landing";
 import type { Access } from "./core/session";
 import { GestoreHome } from "./pages/gestore/Home";
 import { GestoreCalendar } from "./pages/gestore/Calendar";
@@ -48,7 +50,7 @@ export interface AppRoute {
 
 /** Tutte le route della PWA (docs/05-figma-map.md) e dell'admin (docs/06-admin.md). */
 export const routes: AppRoute[] = [
-  { path: "/", element: <Navigate to="/prenota" replace /> },
+  { path: "/", element: <Landing /> },
 
   // Giocatore
   { path: "/prenota", element: <PlayerHome />, access: "player" },
@@ -63,6 +65,7 @@ export const routes: AppRoute[] = [
   { path: "/account/posizione", element: <Position />, access: "player" },
   { path: "/accedi", element: <Login />, access: "guest" },
   { path: "/recupera", element: <Recover /> },
+  { path: "/account/eliminato", element: <AccountDeleted /> },
   { path: "/registrati", element: <Register />, access: "guest" },
   { path: "/verifiche", element: <Verify key="wizard" />, access: "player" },
   { path: "/account/verifiche", element: <Verify key="account" context="account" />, access: "player" },

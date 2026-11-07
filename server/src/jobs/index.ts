@@ -4,10 +4,11 @@
  */
 import { PgBoss } from "pg-boss";
 import { env } from "../config/env";
-import { installScheduler, runCheckFallback, sweepDueFallbacks } from "../domain";
+import { installScheduler, runCheckFallback, sweepDueAccountDeletions, sweepDueFallbacks } from "../domain";
 
 export const QUEUE_CHECK_FALLBACK = "check-fallback";
 export const QUEUE_SWEEP = "check-fallback-sweep";
+export const QUEUE_ACCOUNT_DELETION = "account-deletion-sweep";
 
 let boss: PgBoss | undefined;
 
@@ -19,6 +20,7 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   await b.start();
   await b.createQueue(QUEUE_CHECK_FALLBACK);
   await b.createQueue(QUEUE_SWEEP);
+  await b.createQueue(QUEUE_ACCOUNT_DELETION);
 
   await b.work<{ checkId: string }>(QUEUE_CHECK_FALLBACK, async (jobs) => {
     for (const job of jobs) await runCheckFallback(job.data.checkId);
@@ -28,6 +30,11 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   });
   // restart safety net: a delayed job lost with a crashed process is still honoured within a minute
   await b.schedule(QUEUE_SWEEP, "* * * * *");
+
+  await b.work(QUEUE_ACCOUNT_DELETION, async () => {
+    await sweepDueAccountDeletions();
+  });
+  await b.schedule(QUEUE_ACCOUNT_DELETION, "0 * * * *");
 
   installScheduler({
     async scheduleCheckFallback(checkId, at) {

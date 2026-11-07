@@ -69,6 +69,8 @@ export const users = pgTable(
     identityHash: text("identity_hash"),
     termsAcceptedAt: ts("terms_accepted_at"),
     termsVersion: text("terms_version"),
+    /** Richiesta di eliminazione account: scade qui (periodo di grazia); null = nessuna richiesta. */
+    deletionDueAt: ts("deletion_due_at"),
     createdAt: createdAt(),
   },
   (t) => [

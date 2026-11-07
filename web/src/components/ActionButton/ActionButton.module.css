@@ -41,6 +41,42 @@
   background: var(--color-section);
 }
 
+/* Azioni distruttive (Figma 126:2641): raggio e testo come nel dialog di conferma. */
+.danger,
+.dangerSecondary,
+.tertiary {
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+}
+
+.danger {
+  background: var(--color-danger);
+  color: var(--color-on-primary);
+}
+
+.danger:hover:not(:disabled) {
+  background: var(--color-danger-hover);
+}
+
+.dangerSecondary,
+.tertiary {
+  background: var(--color-bg);
+}
+
+.dangerSecondary {
+  color: var(--color-danger);
+}
+
+.tertiary {
+  color: var(--color-text);
+}
+
+.dangerSecondary:hover:not(:disabled),
+.tertiary:hover:not(:disabled) {
+  background: var(--color-section);
+}
+
 /* radio-like: «○ Automatica / ● Scelta manuale». Il glifo è decorazione, non testo. */
 .radio {
   font-weight: 400;

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CheckAnswer, GestoreChecksResponse } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
+import { DeletionCancelledNote } from "../../components/AccountDeletion/AccountDeletion";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { Row } from "../../components/Row/Row";
@@ -136,6 +137,7 @@ function Intro({ send }: { send: (text: string) => void }) {
   return (
     <div className={g.stack}>
       <h1 className={page.title}>{t("gestore.check.il-tuo-segretario-digitale")}</h1>
+      <DeletionCancelledNote />
       <ServiceCard />
 
       <section className={g.section} aria-labelledby="checks-heading">
