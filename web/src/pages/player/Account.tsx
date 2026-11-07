@@ -1,7 +1,9 @@
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Row } from "../../components/Row/Row";
 import { api } from "../../core/api";
+import { clearResume } from "../../core/draft";
 import { useLogout, useMe } from "../../core/session";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
@@ -22,6 +24,7 @@ export function Account() {
   const t = useCopy();
   const me = useMe().data;
   const logout = useLogout();
+  useEffect(() => clearResume(), []);
   const prefs = useQuery({ queryKey: ["me", "prefs"], queryFn: () => api.me.prefs() });
   if (!me) return null;
 
@@ -39,7 +42,7 @@ export function Account() {
         <Row indicator={arrow} title={t("account.preferenze-campi")} subtitle={t("account.ordine-esclusioni-e-modalita-di-pren")} to="/account/preferenze" />
         <Row indicator={arrow} title={t("account.la-tua-posizione")} subtitle={prefs.data?.home?.label ?? t("account.positionNone")} to="/account/posizione" />
         <Row indicator={arrow} title={t("account.come-ti-contattiamo")} subtitle={channel} to="/account/canali" />
-        <Row indicator={arrow} title={t("account.dati-e-sicurezza")} subtitle={t("account.profilo-e-verifiche")} to="/verifiche" />
+        <Row indicator={arrow} title={t("account.dati-e-sicurezza")} subtitle={t("account.profilo-e-verifiche")} to="/account/verifiche" />
       </div>
       <ActionButton variant="secondary" onClick={() => void logout()}>
         {t("account.logout")}

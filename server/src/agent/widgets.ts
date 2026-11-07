@@ -65,7 +65,7 @@ export function completeAccessWidgets(t: TurnCtx, missing: Array<"email" | "phon
       title: t.c.title.completeAccess,
       subtitle: `Da verificare: ${missing.map((m) => labels[m]).join(", ")}`,
     },
-    { type: "actions", actions: [t.navAction(t.c.label.completeAccess, "verifiche", "primary")] },
+    { type: "actions", actions: [t.navAction(t.c.label.completeAccess, "/account/verifiche", "primary")] },
   ];
 }
 

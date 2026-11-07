@@ -9,7 +9,7 @@ import { ModeSelector } from "../../components/ModeSelector/ModeSelector";
 import { Row } from "../../components/Row/Row";
 import { useFeatures } from "../../config/ConfigProvider";
 import { api } from "../../core/api";
-import { saveDraft } from "../../core/draft";
+import { clearResume, saveDraft } from "../../core/draft";
 import { isoToLocal, localToIso, nextFridayAt21 } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
@@ -23,6 +23,7 @@ export function SearchForm() {
   const t = useCopy();
   const navigate = useNavigate();
   const { searchRecap } = useFeatures();
+  useEffect(() => clearResume(), []);
   const prefs = useQuery({ queryKey: ["me", "prefs"], queryFn: () => api.me.prefs() });
 
   const [startLocal, setStartLocal] = useState(() => isoToLocal(nextFridayAt21().toISOString()));

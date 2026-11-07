@@ -64,7 +64,8 @@ export const routes: AppRoute[] = [
   { path: "/accedi", element: <Login />, access: "guest" },
   { path: "/recupera", element: <Recover /> },
   { path: "/registrati", element: <Register />, access: "guest" },
-  { path: "/verifiche", element: <Verify />, access: "player" },
+  { path: "/verifiche", element: <Verify key="wizard" />, access: "player" },
+  { path: "/account/verifiche", element: <Verify key="account" context="account" />, access: "player" },
 
   // Gestore
   { path: "/gestore", element: <GestoreHome />, access: "gestore" },

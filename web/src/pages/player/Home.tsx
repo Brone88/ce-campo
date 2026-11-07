@@ -1,9 +1,11 @@
+import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { api } from "../../core/api";
+import { clearResume } from "../../core/draft";
 import { ChatView } from "../../core/chat/ChatView";
 import { useMe } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
@@ -13,6 +15,7 @@ import styles from "../Page.module.css";
 export function PlayerHome() {
   const t = useCopy();
   const navigate = useNavigate();
+  useEffect(() => clearResume(), []);
   const me = useMe().data;
   const canBook = me?.canBook ?? false;
   const active = useQuery({ queryKey: ["search", "active"], queryFn: () => api.player.activeSearch(), enabled: canBook });
@@ -53,7 +56,7 @@ export function PlayerHome() {
             </>
           ) : (
             <ResultCard state="pending" title={t("player.home.completa-il-tuo-accesso")} field={t("player.home.puoi-parlare-con-agentname-per-invia")}>
-              <ActionButton to="/verifiche">{t("action.completa-le-verifiche")}</ActionButton>
+              <ActionButton to="/account/verifiche">{t("action.completa-le-verifiche")}</ActionButton>
             </ResultCard>
           )}
         </>

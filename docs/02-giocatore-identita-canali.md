@@ -161,6 +161,12 @@ Sotto l'elenco: campo «Codice» (`— — — — — —`) e il messaggio «Co
   è stato rimosso (D13 bis): finché non esiste un adapter, il pulsante CIE non compare.
 - Non usare ID transitori di sessione come identificativi permanenti.
 
+**Salta (wizard).** Nel wizard di registrazione (`/verifiche`) il pulsante «Salta» si abilita appena il telefono è verificato
+e porta a `/prenota`: email e identità si possono completare dopo, e vengono richieste quando si prenota (il gate
+del §2.3 resta invariato). Dall'account (`/account/verifiche`, con il menu) l'elenco dei tre passi non ha «Salta» e
+non mostra mai lo Stato 3 (F10 in `docs/00-decisioni.md`). Se la ricerca è stata interrotta da `verification_required`,
+a verifiche complete si torna al riepilogo.
+
 **UC26 · Stato 3 · «Sei pronto a prenotare.»**
 Testo: «Email, telefono e identità verificati. Racconta a Oriett…» → «Racconta a {agentName}…» (troncato;
 `TODO(copy:38:602)`). Pulsante di ingresso alla chat.

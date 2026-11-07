@@ -11,7 +11,7 @@ import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
 import { useFeatures, useVapidPublicKey } from "../../config/ConfigProvider";
 import { api, ApiError, errorBody } from "../../core/api";
-import { clearDraft, loadDraft } from "../../core/draft";
+import { clearDraft, loadDraft, markResume } from "../../core/draft";
 import { dayOf, minutesBetween, rangeOf } from "../../core/format";
 import { ensurePushSubscription } from "../../core/push";
 import { useCopy } from "../../lib/useCopy";
@@ -53,7 +53,7 @@ function RecapBody({ base, initialMode }: { base: SearchRequest; initialMode: Se
     } catch (e) {
       const code = e instanceof ApiError ? e.code : undefined;
       if (code === "active_search_exists") setConflictId(errorBody<{ searchId?: string }>(e)?.searchId ?? null);
-      else if (code === "verification_required") navigate("/verifiche");
+      else if (code === "verification_required") { markResume(); navigate("/account/verifiche"); }
       else if (code === "no_eligible_fields") toast(t("form.noFields"));
       else toast(t("err.generic"));
     } finally {
@@ -119,7 +119,7 @@ function RecapBody({ base, initialMode }: { base: SearchRequest; initialMode: Se
 
       <div className={form.form}>
         {p && !p.verification.ok ? (
-          <ActionButton to="/verifiche">{t("action.completa-le-verifiche")}</ActionButton>
+          <ActionButton onClick={() => { markResume(); navigate("/account/verifiche"); }}>{t("action.completa-le-verifiche")}</ActionButton>
         ) : (
           <ActionButton disabled={busy || !p || p.list.length === 0} onClick={() => authorize(false)}>
             {t("action.autorizza-e-avvia-la-ricerca")}

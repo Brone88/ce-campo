@@ -91,6 +91,7 @@ Il nome dell'agente e il brand sono variabili d'ambiente (`AGENT_NAME`, `BRAND_*
 | F7 | «La tua posizione» non prevede «Rimuovi» | Niente «Rimuovi»: campo vuoto e «Salva posizione predefinita» azzerano la posizione. Comportamento non disegnato. |
 | F8 | Il login mostra «Usa una passkey» (`I Action / Usa una passkey`) | Passkey tolta dal prodotto, frontend e backend, su richiesta dell'utente (2026-11-06). Il pulsante non si genera più (`REMOVED` in `tools/web/gen-copy.cjs`). Da togliere in Figma. |
 | F9 | Sotto il composer c'è la nota «Testo e dettatura · stessa conversazione» | Dettatura sospesa e nota tolta del tutto, su richiesta dell'utente (2026-11-06). Da togliere in Figma. |
+| F10 | UC26 mostra il menu di navigazione in tutti gli stati, e non prevede «Salta» | Il menu c'è solo nel contesto account (`/account/verifiche`, voce Account attiva); il wizard di registrazione (`/verifiche`) resta senza menu e, dopo il telefono verificato, ha il pulsante secondario «Salta» con la nota «Email e identità ti verranno chieste quando prenoti.». Entrambi i testi non sono nel Figma (`TODO(copy:app)`), approvati dall'utente (2026-11-07). Nel contesto account non compare mai lo Stato 3 «Sei pronto a prenotare.»: si vede sempre l'elenco dei tre passi. Da aggiornare in Figma. |
 
 ## 3. Testi
 

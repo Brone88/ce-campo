@@ -297,7 +297,7 @@ Frame non presente nel dump `29:223` (letto via MCP il 2026-11-06). Fuori dal ge
 
 ## UC 26 · Giocatore · Registrazione e verifiche · `38:524`
 
-- **Route PWA:** /registrati, /verifiche
+- **Route PWA:** /registrati, /verifiche (wizard, senza menu, con «Salta»), /account/verifiche (con menu, senza «Salta»; F10)
 - **Regola:** 02 §2
 - **Backend:** /api/auth/register, /api/auth/email/otp/*, /api/auth/phone/otp/*, /identity/spid/*
 

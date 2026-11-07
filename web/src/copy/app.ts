@@ -61,6 +61,8 @@ export const app = {
   "verify.codeSent": "Codice inviato.", // TODO(copy:app)
   "verify.spid": "Verifica con SPID", // TODO(copy:app)
   "verify.identityError": "Verifica dell’identità non riuscita. Riprova.", // TODO(copy:app)
+  "verify.skip": "Salta", // TODO(copy:app): non nel Figma, approvato
+  "verify.skipNote": "Email e identità ti verranno chieste quando prenoti.", // TODO(copy:app): non nel Figma, approvato
 
   // Modulo di ricerca (UC04)
   "form.sportOption": "Calcetto {n}", // TODO(copy:app)

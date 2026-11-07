@@ -1,14 +1,15 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
 import { api, apiUrl } from "../../core/api";
+import { clearResume, hasResume, loadDraft, setVerifyContext, takeVerifyContext } from "../../core/draft";
 import { ME_KEY, useMe } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
-import { PlainFrame } from "../frames";
+import { PlainFrame, PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
 import form from "./Form.module.css";
 
@@ -106,27 +107,52 @@ function OtpForm({ withPhone, onRequest, onVerify, onVerified }: OtpFormProps) {
   );
 }
 
-/** UC26 Stato 2 e 3: verifica di email, telefono e identità (SPID o CIE), poi «Sei pronto a prenotare.» */
-export function Verify() {
+/**
+ * UC26 Stato 2 e 3: verifica di email, telefono e identità (SPID o CIE), poi «Sei pronto a prenotare.»
+ * Nel wizard (`/verifiche`, senza menu) dopo il telefono si può saltare; dall'account (`/account/verifiche`,
+ * con menu) c'è sempre l'elenco dei tre step, mai lo Stato 3.
+ */
+export function Verify({ context = "wizard" }: { context?: "wizard" | "account" }) {
   const t = useCopy();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const me = useMe().data;
   const [params, setParams] = useSearchParams();
   const identity = params.get("identity");
   const [identityError, setIdentityError] = useState(false);
+  const account = context === "account";
 
+  // il server rimanda sempre a /verifiche: se il giro SPID è partito dall'account, si torna lì
+  // (il ref evita di consumare il segno due volte quando l'effetto riparte in sviluppo)
+  const toAccount = useRef<boolean | null>(null);
   useEffect(() => {
     if (!identity) return;
+    if (!account) {
+      if (toAccount.current === null) toAccount.current = takeVerifyContext();
+      if (toAccount.current) {
+        navigate(`/account/verifiche?identity=${encodeURIComponent(identity)}`, { replace: true });
+        return;
+      }
+    }
     setIdentityError(identity === "error");
     void qc.invalidateQueries({ queryKey: ME_KEY });
     setParams({}, { replace: true });
-  }, [identity, qc, setParams]);
+  }, [account, identity, navigate, qc, setParams]);
+
+  // ricerca interrotta da verification_required: a verifiche complete si torna al riepilogo
+  const resume = !!me?.canBook && hasResume() && !!loadDraft();
+  useEffect(() => {
+    if (!resume) return;
+    clearResume();
+    navigate("/prenota/riepilogo", { replace: true });
+  }, [resume, navigate]);
 
   const refresh = () => void qc.invalidateQueries({ queryKey: ME_KEY });
-  if (!me) return null;
+  if (!me || resume) return null;
   const v = me.verification;
+  const Frame = account ? PlayerFrame : PlainFrame;
 
-  if (me.canBook) {
+  if (me.canBook && !account) {
     return (
       <PlainFrame>
         <h1 className={styles.title}>{t("register.sei-pronto-a-prenotare")}</h1>
@@ -137,7 +163,7 @@ export function Verify() {
   }
 
   return (
-    <PlainFrame>
+    <Frame>
       <h1 className={styles.title}>{t("register.verifica-il-tuo-profilo")}</h1>
       {identityError && <InfoNote>{t("verify.identityError")}</InfoNote>}
       <div className={form.steps}>
@@ -148,11 +174,38 @@ export function Verify() {
           <OtpForm withPhone onRequest={(phone) => api.auth.phoneOtpRequest({ phone })} onVerify={(code, phone) => api.auth.phoneOtpVerify({ phone, code })} onVerified={refresh} />
         </Step>
         <Step index={3} done={v.identity} title={v.identity ? t("verify.identityVerified") : t("register.verifica-identita")} sub={t("register.completa-spid-o-cie")}>
-          <ActionButton variant="secondary" href={apiUrl("/identity/spid/start")}>
-            {t("verify.spid")}
-          </ActionButton>
+          {account ? (
+            <ActionButton
+              variant="secondary"
+              onClick={() => {
+                setVerifyContext();
+                window.location.assign(apiUrl("/identity/spid/start"));
+              }}
+            >
+              {t("verify.spid")}
+            </ActionButton>
+          ) : (
+            <ActionButton
+              variant="secondary"
+              onClick={() => {
+                // un segno rimasto da un giro SPID abbandonato dall'account non deve dirottare il wizard
+                takeVerifyContext();
+                window.location.assign(apiUrl("/identity/spid/start"));
+              }}
+            >
+              {t("verify.spid")}
+            </ActionButton>
+          )}
         </Step>
       </div>
-    </PlainFrame>
+      {!account && !me.canBook && (
+        <>
+          <ActionButton variant="secondary" disabled={!v.phone} onClick={() => navigate("/prenota")}>
+            {t("verify.skip")}
+          </ActionButton>
+          <InfoNote>{t("verify.skipNote")}</InfoNote>
+        </>
+      )}
+    </Frame>
   );
 }
