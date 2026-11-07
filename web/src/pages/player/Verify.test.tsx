@@ -57,6 +57,7 @@ function renderVerify(url: string) {
 
 const where = () => screen.getByTestId("where").textContent;
 const SKIP = "Salta";
+const CONTINUE = "Continua";
 const READY = "Sei pronto a prenotare.";
 
 beforeEach(() => {
@@ -72,19 +73,39 @@ afterEach(() => {
 });
 
 describe("Verify: wizard", () => {
-  test("Salta è disabilitato finché il telefono non è verificato", () => {
+  test("passo 1: solo il telefono, Continua disabilitato finché non è verificato", () => {
     renderVerify("/verifiche");
-    expect(screen.getByRole("button", { name: SKIP })).toBeDisabled();
-    expect(screen.getByText("Email e identità ti verranno chieste quando prenoti.")).toBeInTheDocument();
+    expect(screen.getByText("Conferma il telefono")).toBeInTheDocument();
+    expect(screen.queryByText("Verifica identità")).not.toBeInTheDocument();
+    expect(screen.queryByText(SKIP)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: CONTINUE })).toBeDisabled();
   });
 
-  test("con il telefono verificato Salta porta a /prenota", () => {
+  test("con il telefono verificato Continua porta al passo 2", () => {
     me = meWith({ email: false, phone: true, identity: false });
     renderVerify("/verifiche");
+    expect(screen.getByText("Telefono verificato")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: CONTINUE }));
+    expect(where()).toBe("/verifiche?passo=altre");
+    expect(screen.queryByRole("button", { name: CONTINUE })).not.toBeInTheDocument();
+  });
+
+  test("passo 2: email e identità, Salta attivo porta a /prenota", () => {
+    me = meWith({ email: false, phone: true, identity: false });
+    renderVerify("/verifiche?passo=altre");
+    expect(screen.queryByText("Telefono verificato")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: CONTINUE })).not.toBeInTheDocument();
+    expect(screen.getByText("Senza email e identità verificate non potrai prenotare. Puoi completarle anche più tardi dal tuo account.")).toBeInTheDocument();
     const skip = screen.getByRole("button", { name: SKIP });
     expect(skip).toBeEnabled();
     fireEvent.click(skip);
     expect(where()).toBe("/prenota");
+  });
+
+  test("passo 2 senza telefono rimanda al passo 1", async () => {
+    renderVerify("/verifiche?passo=altre");
+    await waitFor(() => expect(where()).toBe("/verifiche"));
+    expect(screen.getByRole("button", { name: CONTINUE })).toBeDisabled();
   });
 
   test("senza menu di navigazione", () => {
@@ -106,6 +127,10 @@ describe("Verify: account", () => {
     renderVerify("/account/verifiche");
     expect(screen.getByRole("navigation")).toBeInTheDocument();
     expect(screen.queryByText(SKIP)).not.toBeInTheDocument();
+    expect(screen.queryByText(CONTINUE)).not.toBeInTheDocument();
+    expect(screen.getByText("Telefono verificato")).toBeInTheDocument();
+    expect(screen.getByText("Verifica la tua email")).toBeInTheDocument();
+    expect(screen.getByText("Verifica identità")).toBeInTheDocument();
   });
 
   test("con canBook mostra l'elenco, non lo Stato 3", () => {
@@ -135,16 +160,19 @@ describe("Verify: ritorno da SPID", () => {
   });
 
   test("il segno si consuma: il ritorno successivo resta nel wizard", async () => {
+    me = meWith({ email: false, phone: true, identity: false });
     setVerifyContext();
     renderVerify("/verifiche?identity=ok").unmount();
     renderVerify("/verifiche?identity=ok");
-    await waitFor(() => expect(where()).toBe("/verifiche"));
+    await waitFor(() => expect(where()).toBe("/verifiche?passo=altre"));
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
   });
 
-  test("senza il segno resta nel wizard", async () => {
+  test("senza il segno resta nel wizard, sul passo 2", async () => {
+    me = meWith({ email: false, phone: true, identity: false });
     renderVerify("/verifiche?identity=ok");
-    await waitFor(() => expect(where()).toBe("/verifiche"));
+    await waitFor(() => expect(where()).toBe("/verifiche?passo=altre"));
+    expect(screen.getByRole("button", { name: SKIP })).toBeEnabled();
   });
 });
 

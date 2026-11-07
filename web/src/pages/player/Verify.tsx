@@ -109,8 +109,9 @@ function OtpForm({ withPhone, onRequest, onVerify, onVerified }: OtpFormProps) {
 
 /**
  * UC26 Stato 2 e 3: verifica di email, telefono e identità (SPID o CIE), poi «Sei pronto a prenotare.»
- * Nel wizard (`/verifiche`, senza menu) dopo il telefono si può saltare; dall'account (`/account/verifiche`,
- * con menu) c'è sempre l'elenco dei tre step, mai lo Stato 3.
+ * Il wizard (`/verifiche`, senza menu) ha due passi: il telefono con «Continua», poi (`?passo=altre`) email e
+ * identità con «Salta» sempre attivo; dall'account (`/account/verifiche`, con menu) c'è sempre l'elenco dei tre
+ * step, mai lo Stato 3.
  */
 export function Verify({ context = "wizard" }: { context?: "wizard" | "account" }) {
   const t = useCopy();
@@ -121,6 +122,7 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
   const identity = params.get("identity");
   const [identityError, setIdentityError] = useState(false);
   const account = context === "account";
+  const second = !account && params.get("passo") === "altre";
 
   // il server rimanda sempre a /verifiche: se il giro SPID è partito dall'account, si torna lì
   // (il ref evita di consumare il segno due volte quando l'effetto riparte in sviluppo)
@@ -136,7 +138,7 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
     }
     setIdentityError(identity === "error");
     void qc.invalidateQueries({ queryKey: ME_KEY });
-    setParams({}, { replace: true });
+    setParams(account ? {} : { passo: "altre" }, { replace: true });
   }, [account, identity, navigate, qc, setParams]);
 
   // ricerca interrotta da verification_required: a verifiche complete si torna al riepilogo
@@ -147,10 +149,42 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
     navigate("/prenota/riepilogo", { replace: true });
   }, [resume, navigate]);
 
+  // il secondo passo presuppone il telefono verificato
+  const backToPhone = second && !!me && !me.verification.phone && !me.canBook;
+  useEffect(() => {
+    if (backToPhone) navigate("/verifiche", { replace: true });
+  }, [backToPhone, navigate]);
+
   const refresh = () => void qc.invalidateQueries({ queryKey: ME_KEY });
-  if (!me || resume) return null;
+  if (!me || resume || backToPhone) return null;
   const v = me.verification;
   const Frame = account ? PlayerFrame : PlainFrame;
+
+  const emailStep = (index: number) => (
+    <Step index={index} done={v.email} title={v.email ? t("register.email-verificata") : t("verify.email")} sub={t("register.inserisci-il-codice-ricevuto")}>
+      <OtpForm onRequest={() => api.auth.emailOtpRequest({})} onVerify={(code) => api.auth.emailOtpVerify({ code })} onVerified={refresh} />
+    </Step>
+  );
+  const phoneStep = (index: number) => (
+    <Step index={index} done={v.phone} title={v.phone ? t("verify.phoneVerified") : t("register.conferma-il-telefono")} sub={t("register.inserisci-il-codice-ricevuto")}>
+      <OtpForm withPhone onRequest={(phone) => api.auth.phoneOtpRequest({ phone })} onVerify={(code, phone) => api.auth.phoneOtpVerify({ phone, code })} onVerified={refresh} />
+    </Step>
+  );
+  const identityStep = (index: number) => (
+    <Step index={index} done={v.identity} title={v.identity ? t("verify.identityVerified") : t("register.verifica-identita")} sub={t("register.completa-spid-o-cie")}>
+      <ActionButton
+        variant="secondary"
+        onClick={() => {
+          // nel wizard un segno rimasto da un giro SPID abbandonato dall'account non deve dirottarlo
+          if (account) setVerifyContext();
+          else takeVerifyContext();
+          window.location.assign(apiUrl("/identity/spid/start"));
+        }}
+      >
+        {t("verify.spid")}
+      </ActionButton>
+    </Step>
+  );
 
   if (me.canBook && !account) {
     return (
@@ -165,42 +199,31 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
   return (
     <Frame>
       <h1 className={styles.title}>{t("register.verifica-il-tuo-profilo")}</h1>
-      {identityError && <InfoNote>{t("verify.identityError")}</InfoNote>}
+      {identityError && (account || second) && <InfoNote>{t("verify.identityError")}</InfoNote>}
       <div className={form.steps}>
-        <Step index={1} done={v.email} title={v.email ? t("register.email-verificata") : t("verify.email")} sub={t("register.inserisci-il-codice-ricevuto")}>
-          <OtpForm onRequest={() => api.auth.emailOtpRequest({})} onVerify={(code) => api.auth.emailOtpVerify({ code })} onVerified={refresh} />
-        </Step>
-        <Step index={2} done={v.phone} title={v.phone ? t("verify.phoneVerified") : t("register.conferma-il-telefono")} sub={t("register.inserisci-il-codice-ricevuto")}>
-          <OtpForm withPhone onRequest={(phone) => api.auth.phoneOtpRequest({ phone })} onVerify={(code, phone) => api.auth.phoneOtpVerify({ phone, code })} onVerified={refresh} />
-        </Step>
-        <Step index={3} done={v.identity} title={v.identity ? t("verify.identityVerified") : t("register.verifica-identita")} sub={t("register.completa-spid-o-cie")}>
-          {account ? (
-            <ActionButton
-              variant="secondary"
-              onClick={() => {
-                setVerifyContext();
-                window.location.assign(apiUrl("/identity/spid/start"));
-              }}
-            >
-              {t("verify.spid")}
-            </ActionButton>
-          ) : (
-            <ActionButton
-              variant="secondary"
-              onClick={() => {
-                // un segno rimasto da un giro SPID abbandonato dall'account non deve dirottare il wizard
-                takeVerifyContext();
-                window.location.assign(apiUrl("/identity/spid/start"));
-              }}
-            >
-              {t("verify.spid")}
-            </ActionButton>
-          )}
-        </Step>
+        {account ? (
+          <>
+            {emailStep(1)}
+            {phoneStep(2)}
+            {identityStep(3)}
+          </>
+        ) : second ? (
+          <>
+            {emailStep(2)}
+            {identityStep(3)}
+          </>
+        ) : (
+          phoneStep(1)
+        )}
       </div>
-      {!account && !me.canBook && (
+      {!account && !second && (
+        <ActionButton disabled={!v.phone} onClick={() => setParams({ passo: "altre" })}>
+          {t("verify.continue")}
+        </ActionButton>
+      )}
+      {second && (
         <>
-          <ActionButton variant="secondary" disabled={!v.phone} onClick={() => navigate("/prenota")}>
+          <ActionButton variant="secondary" onClick={() => navigate("/prenota")}>
             {t("verify.skip")}
           </ActionButton>
           <InfoNote>{t("verify.skipNote")}</InfoNote>
