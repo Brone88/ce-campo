@@ -4,7 +4,7 @@
  */
 import { randomInt } from "node:crypto";
 import { beforeEach, vi } from "vitest";
-import { fakeGeocode, fakeId, resetSent, sent, takeFailure } from "../fakes/providers";
+import { fakeGeocode, fakeReverseGeocode, fakeId, resetSent, sent, takeFailure } from "../fakes/providers";
 
 vi.mock("../../src/metering/providers/resend", () => ({
   setResendClient: () => undefined,
@@ -20,6 +20,10 @@ vi.mock("../../src/metering/providers/photon", async (importOriginal) => ({
   async geocode(q: string, bias?: { lat: number; lng: number }) {
     takeFailure("geocode");
     return fakeGeocode(q, bias);
+  },
+  async reverseGeocode(lat: number, lng: number) {
+    takeFailure("geocode");
+    return fakeReverseGeocode(lat, lng);
   },
 }));
 

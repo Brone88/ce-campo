@@ -275,6 +275,14 @@ Le schermate «Sites mobile» vanno rese in stile Tavole (D7). L'admin è su un'
 | `71:1073` | Sites mobile · Account giocatore | Sites → stile Tavole |
 | `71:1151` | Sites mobile · Canali giocatore | Sites → stile Tavole |
 
+### Aggiunta manuale · La tua posizione · `106:2863`
+
+Frame non presente nel dump `29:223` (letto via MCP il 2026-11-06). Fuori dal generatore `build_map.py`.
+
+| Nodo | Schermata | Implementazione |
+|---|---|---|
+| `106:2863` | La tua posizione | `web/src/pages/player/Position.tsx` (`/account/posizione`); dump offline `docs/figma/player/position-106-2863.txt`, screenshot `docs/figma/player/png/position-106-2863.png`; testi in `web/src/copy/app.ts` |
+
 ## UC 25 · Giocatore · Accesso e recupero · `38:453`
 
 - **Route PWA:** /accedi, /recupera

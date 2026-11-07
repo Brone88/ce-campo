@@ -8,6 +8,7 @@ export interface GeoResult {
 }
 
 const PHOTON_URL = "https://photon.komoot.io/api/";
+const PHOTON_REVERSE_URL = "https://photon.komoot.io/reverse";
 /** Bias di default quando l'utente non ha ancora una posizione: Roma. */
 const DEFAULT_BIAS = { lat: 41.9, lng: 12.5 };
 
@@ -24,12 +25,11 @@ export function addressLabel(feature: PhotonFeature): string {
   return [...new Set(parts)].join(", ").slice(0, 200);
 }
 
-export async function geocode(q: string, bias?: { lat: number; lng: number }): Promise<GeoResult[]> {
-  const at = bias ?? DEFAULT_BIAS;
-  const params = new URLSearchParams({ q, limit: "5", lat: String(at.lat), lon: String(at.lng) });
+/** GET su Photon e conversione delle feature in candidati; gli errori del provider diventano ProviderError. */
+async function fetchResults(url: string, params: URLSearchParams): Promise<GeoResult[]> {
   let res: Response;
   try {
-    res = await fetch(`${PHOTON_URL}?${params}`, {
+    res = await fetch(`${url}?${params}`, {
       headers: { "User-Agent": "ce-campo/1.0", Accept: "application/json" },
       signal: AbortSignal.timeout(5000),
     });
@@ -47,4 +47,14 @@ export async function geocode(q: string, bias?: { lat: number; lng: number }): P
     out.push({ label: addressLabel(f) || `${lat.toFixed(5)}, ${lng.toFixed(5)}`, lat, lng });
   }
   return out;
+}
+
+export function geocode(q: string, bias?: { lat: number; lng: number }): Promise<GeoResult[]> {
+  const at = bias ?? DEFAULT_BIAS;
+  return fetchResults(PHOTON_URL, new URLSearchParams({ q, limit: "5", lat: String(at.lat), lon: String(at.lng) }));
+}
+
+/** Indirizzo piu vicino a una coordinata (la posizione del dispositivo). */
+export function reverseGeocode(lat: number, lng: number): Promise<GeoResult[]> {
+  return fetchResults(PHOTON_REVERSE_URL, new URLSearchParams({ lat: String(lat), lon: String(lng), limit: "1" }));
 }

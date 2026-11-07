@@ -86,6 +86,9 @@ Il nome dell'agente e il brand sono variabili d'ambiente (`AGENT_NAME`, `BRAND_*
 | F2 | UC34: telefono come «Fallback · verificato» | D2 |
 | F3 | Email come canale del gestore (UC34), assente in FO | Ammessa come canale principale per le notifiche dopo la verifica. |
 | F4 | Header «digital mop®» nei frame Sites | D7, D9 |
+| F5 | «La tua posizione» (106:2863) mostra il raggio 1–100 km | Si mantiene 0–48 km (D11): gli estremi dello slider sono «0 km» e «48 km». |
+| F6 | «La tua posizione» scrive «Preferenza salvata sul dispositivo», ma la posizione e il raggio si salvano sul server (`player_prefs`) | Si tiene il testo del design. Da correggere in Figma. |
+| F7 | «La tua posizione» non prevede «Rimuovi» | Niente «Rimuovi»: campo vuoto e «Salva posizione predefinita» azzerano la posizione. Comportamento non disegnato. |
 | F8 | Il login mostra «Usa una passkey» (`I Action / Usa una passkey`) | Passkey tolta dal prodotto, frontend e backend, su richiesta dell'utente (2026-11-06). Il pulsante non si genera più (`REMOVED` in `tools/web/gen-copy.cjs`). Da togliere in Figma. |
 | F9 | Sotto il composer c'è la nota «Testo e dettatura · stessa conversazione» | Dettatura sospesa e nota tolta del tutto, su richiesta dell'utente (2026-11-06). Da togliere in Figma. |
 

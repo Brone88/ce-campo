@@ -195,7 +195,7 @@ Il giocatore **può sempre parlare** con l'agente: chiedere informazioni, prepar
 | Voce | Sottotitolo Figma | Contenuto |
 |---|---|---|
 | Preferenze campi | «Ordine, esclusioni e modalità di prenotazione» | ordine globale, esclusioni, modalità auto (rimando a `01-flusso-prenotazione.md`, raggio 0-48 km) |
-| La tua posizione | «Roma, Monteverde» | indirizzo abituale e raggio massimo |
+| La tua posizione | «Roma, Monteverde» | indirizzo abituale e raggio massimo: la schermata salva posizione e raggio insieme («Salva posizione predefinita») |
 | Come ti contattiamo | «WhatsApp · canale principale» | apre la schermata Canali (§4) |
 | Dati e sicurezza | «Profilo e verifiche» | profilo, stato di email/telefono/identità, metodi di accesso (Google, passkey, password), uscita |
 

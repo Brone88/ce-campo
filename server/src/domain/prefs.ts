@@ -7,9 +7,10 @@ export interface PlayerHome {
   label: string | null;
 }
 
-/** Un solo punto di scrittura della posizione: tocca solo home* e updatedAt (le altre colonne hanno un default). */
-export async function setPlayerHome(userId: string, home: PlayerHome | null) {
+/** Un solo punto di scrittura della posizione: tocca solo home*, updatedAt e, se dato, il raggio (le altre colonne hanno un default). */
+export async function setPlayerHome(userId: string, home: PlayerHome | null, radiusKm?: number) {
   const values = {
+    ...(radiusKm === undefined ? {} : { radiusKm }),
     homeLat: home?.lat ?? null,
     homeLng: home?.lng ?? null,
     homeLabel: home?.label ?? null,

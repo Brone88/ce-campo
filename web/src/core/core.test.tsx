@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -360,7 +360,16 @@ describe("La tua posizione", () => {
     expect(link).toHaveAttribute("href", "/account/posizione");
   });
 
-  test("ricerca con debounce, scelta del candidato, salvataggio e ritorno ad Account", async () => {
+  const renderPosition = () =>
+    renderApp(
+      <Routes>
+        <Route path="/account/posizione" element={<Position />} />
+        <Route path="/account" element={<p>pagina account</p>} />
+      </Routes>,
+      { route: "/account/posizione", path: "/*" },
+    );
+
+  test("scelta del candidato: nessun salvataggio finché non si preme «Salva posizione predefinita»", async () => {
     const calls: string[] = [];
     let saved: unknown = null;
     stubFetch((url, init) => {
@@ -372,25 +381,41 @@ describe("La tua posizione", () => {
       }
       if (url.includes("/api/me/prefs")) return prefs(null);
     });
-    renderApp(
-      <Routes>
-        <Route path="/account/posizione" element={<Position />} />
-        <Route path="/account" element={<p>pagina account</p>} />
-      </Routes>,
-      { route: "/account/posizione", path: "/*" },
-    );
-    const input = await screen.findByLabelText("Indirizzo");
+    renderPosition();
+    const input = await screen.findByLabelText("Dove ti trovi?");
     fireEvent.change(input, { target: { value: "Vi" } });
-    expect(screen.getByText("Scrivi almeno 3 caratteri")).toBeInTheDocument();
+    // nessuna ricerca per il testo troppo corto
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    expect(calls.filter((c) => c.includes("/api/me/geocode"))).toHaveLength(0);
     fireEvent.change(input, { target: { value: "Via Roma" } });
     fireEvent.click(await screen.findByText("Via Roma, Napoli"));
+    expect(input).toHaveValue("Via Roma, Napoli");
+    expect(calls.some((c) => c.startsWith("PUT"))).toBe(false);
+    fireEvent.click(screen.getByText("Salva posizione predefinita"));
     await screen.findByText("pagina account");
-    expect(saved).toEqual({ home: { lat: 40.84, lng: 14.25, label: "Via Roma, Napoli" } });
-    // nessuna ricerca per il testo troppo corto
+    expect(saved).toEqual({ home: { lat: 40.84, lng: 14.25, label: "Via Roma, Napoli" }, radiusKm: 10 });
+    // una sola ricerca: quella del testo lungo abbastanza
     expect(calls.filter((c) => c.includes("/api/me/geocode"))).toHaveLength(1);
   });
 
-  test("con una posizione presente si mostra e «Rimuovi» la azzera", async () => {
+  test("modificare il testo dopo la scelta disabilita il salvataggio", async () => {
+    stubFetch((url) => {
+      if (url.includes("/api/me/geocode")) return { results };
+      if (url.includes("/api/me/prefs")) return prefs(null);
+    });
+    renderPosition();
+    const input = await screen.findByLabelText("Dove ti trovi?");
+    fireEvent.change(input, { target: { value: "Via Roma" } });
+    fireEvent.click(await screen.findByText("Via Roma, Napoli"));
+    const saveBtn = screen.getByText("Salva posizione predefinita");
+    await waitFor(() => expect(saveBtn).toBeEnabled());
+    fireEvent.change(input, { target: { value: "Via Roma, Napol" } });
+    expect(saveBtn).toBeDisabled();
+  });
+
+  test("la posizione presente compare nell'input; svuotare e salvare la azzera", async () => {
     let body: unknown = null;
     stubFetch((url, init) => {
       if (url.endsWith("/api/me/home") && init?.method === "PUT") {
@@ -399,16 +424,100 @@ describe("La tua posizione", () => {
       }
       if (url.includes("/api/me/prefs")) return prefs({ lat: 45.07, lng: 7.68, label: "Via Roma, Torino" });
     });
-    renderApp(
-      <Routes>
-        <Route path="/account/posizione" element={<Position />} />
-        <Route path="/account" element={<p>pagina account</p>} />
-      </Routes>,
-      { route: "/account/posizione", path: "/*" },
-    );
-    expect(await screen.findByText("Via Roma, Torino")).toBeInTheDocument();
-    fireEvent.click(screen.getByText("Rimuovi"));
+    renderPosition();
+    const input = await screen.findByLabelText("Dove ti trovi?");
+    await waitFor(() => expect(input).toHaveValue("Via Roma, Torino"));
+    expect(screen.queryByText("Rimuovi")).not.toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(screen.getByText("Salva posizione predefinita"));
     await screen.findByText("pagina account");
-    expect(body).toEqual({ home: null });
+    expect(body).toEqual({ home: null, radiusKm: 10 });
   });
+
+  test("lo slider aggiorna «N km» e viaggia nel body", async () => {
+    let body: unknown = null;
+    stubFetch((url, init) => {
+      if (url.endsWith("/api/me/home") && init?.method === "PUT") {
+        body = JSON.parse(String(init.body));
+        return prefs({ lat: 45.07, lng: 7.68, label: "Via Roma, Torino" });
+      }
+      if (url.includes("/api/me/prefs")) return { ...prefs({ lat: 45.07, lng: 7.68, label: "Via Roma, Torino" }), radiusKm: 15 };
+    });
+    renderPosition();
+    const slider = await screen.findByLabelText("Raggio massimo");
+    await waitFor(() => expect(screen.getByText("15 km")).toBeInTheDocument());
+    fireEvent.change(slider, { target: { value: "48" } });
+    expect(screen.getByText("48 km", { selector: "output" })).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Salva posizione predefinita"));
+    await screen.findByText("pagina account");
+    expect(body).toEqual({ home: { lat: 45.07, lng: 7.68, label: "Via Roma, Torino" }, radiusKm: 48 });
+  });
+
+  test("«Usa la mia posizione»: coordinate del dispositivo, indirizzo inverso, poi salvataggio", async () => {
+    vi.stubGlobal("navigator", { ...navigator, geolocation: { getCurrentPosition: (ok: (p: unknown) => void) => ok({ coords: { latitude: 41.88, longitude: 12.45 } }) } });
+    const urls: string[] = [];
+    let body: unknown = null;
+    stubFetch((url, init) => {
+      urls.push(url);
+      if (url.includes("/api/me/geocode/reverse")) return { results: [{ label: "Via di Monteverde, Roma", lat: 41.88, lng: 12.45 }] };
+      if (url.endsWith("/api/me/home") && init?.method === "PUT") {
+        body = JSON.parse(String(init.body));
+        return prefs({ lat: 41.88, lng: 12.45, label: "Via di Monteverde, Roma" });
+      }
+      if (url.includes("/api/me/prefs")) return prefs(null);
+    });
+    renderPosition();
+    const input = await screen.findByLabelText("Dove ti trovi?");
+    fireEvent.click(screen.getByText("⌖ Usa la mia posizione"));
+    await waitFor(() => expect(input).toHaveValue("Via di Monteverde, Roma"));
+    expect(urls.some((u) => u.includes("lat=41.88") && u.includes("lng=12.45"))).toBe(true);
+    fireEvent.click(screen.getByText("Salva posizione predefinita"));
+    await screen.findByText("pagina account");
+    expect(body).toEqual({ home: { lat: 41.88, lng: 12.45, label: "Via di Monteverde, Roma" }, radiusKm: 10 });
+  });
+
+  test("posizione del dispositivo negata: messaggio e nessuna scelta", async () => {
+    vi.stubGlobal("navigator", { ...navigator, geolocation: { getCurrentPosition: (_ok: unknown, fail: () => void) => fail() } });
+    stubFetch((url) => (url.includes("/api/me/prefs") ? prefs(null) : undefined));
+    renderPosition();
+    const input = await screen.findByLabelText("Dove ti trovi?");
+    fireEvent.click(screen.getByText("⌖ Usa la mia posizione"));
+    expect(await screen.findByText("Posizione del dispositivo non disponibile. Cerca un indirizzo.")).toBeInTheDocument();
+    expect(input).toHaveValue("");
+    expect(screen.getByText("⌖ Usa la mia posizione")).toBeEnabled();
+  });
+
+  test("l'esito della geolocalizzazione arrivato dopo una scelta o una modifica non sovrascrive", async () => {
+    let finish: (() => void) | undefined;
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      geolocation: { getCurrentPosition: (ok: (p: unknown) => void) => (finish = () => ok({ coords: { latitude: 41.88, longitude: 12.45 } })) },
+    });
+    stubFetch((url) => {
+      if (url.includes("/api/me/geocode/reverse")) return { results: [{ label: "Via di Monteverde, Roma", lat: 41.88, lng: 12.45 }] };
+      if (url.includes("/api/me/geocode")) return { results };
+      if (url.includes("/api/me/prefs")) return prefs(null);
+    });
+    renderPosition();
+    const input = await screen.findByLabelText("Dove ti trovi?");
+    // 1) l'utente scrive mentre il dispositivo risponde
+    fireEvent.click(screen.getByText("⌖ Usa la mia posizione"));
+    fireEvent.change(input, { target: { value: "Via Ro" } });
+    finish!();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(input).toHaveValue("Via Ro");
+    // 2) l'utente sceglie un candidato mentre il dispositivo risponde
+    fireEvent.change(input, { target: { value: "Via Roma" } });
+    fireEvent.click(screen.getByText("⌖ Usa la mia posizione"));
+    fireEvent.click(await screen.findByText("Via Roma, Napoli"));
+    finish!();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(input).toHaveValue("Via Roma, Napoli");
+    expect(screen.getByText("⌖ Usa la mia posizione")).toBeEnabled();
+  });
+
 });

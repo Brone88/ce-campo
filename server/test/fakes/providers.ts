@@ -34,6 +34,7 @@ export const sent = {
   verifications: [] as { phone: string; code: string }[],
   deletedConversations: [] as string[],
   geocodes: [] as { q: string; bias?: { lat: number; lng: number } }[],
+  reverseGeocodes: [] as { lat: number; lng: number }[],
 };
 
 /** Risultati del geocoder finto, per testo cercato (sottostringa, minuscolo). Nessuna corrispondenza = nessun risultato. */
@@ -51,6 +52,11 @@ export function fakeGeocode(q: string, bias?: { lat: number; lng: number }) {
   sent.geocodes.push({ q, bias });
   const key = Object.keys(geocodeFixtures).find((k) => q.toLowerCase().includes(k));
   return key ? geocodeFixtures[key]! : [];
+}
+
+export function fakeReverseGeocode(lat: number, lng: number) {
+  sent.reverseGeocodes.push({ lat, lng });
+  return [{ label: "Via di Monteverde, 00152, Roma, Lazio, Italia", lat, lng }];
 }
 
 /** Errore da lanciare alla prossima chiamata del trasporto indicato (poi si azzera da solo). */
@@ -74,6 +80,7 @@ export function resetSent(): void {
   sent.calls.length = 0;
   sent.verifications.length = 0;
   sent.geocodes.length = 0;
+  sent.reverseGeocodes.length = 0;
   sent.deletedConversations.length = 0;
   for (const k of Object.keys(failNext)) delete failNext[k as FailableTransport];
 }

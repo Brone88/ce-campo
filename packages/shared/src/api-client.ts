@@ -155,6 +155,7 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     prefs: () => get("/api/me/prefs", PrefsSchema),
     savePrefs: (b: Prefs) => put("/api/me/prefs", PrefsSchema, b),
     geocode: (q: string) => get("/api/me/geocode", GeocodeResponseSchema, { q }),
+    reverseGeocode: (lat: number, lng: number) => get("/api/me/geocode/reverse", GeocodeResponseSchema, { lat: String(lat), lng: String(lng) }),
     setHome: (b: HomeInput) => put("/api/me/home", PrefsSchema, b),
     channels: () => get("/api/me/channels", ChannelsResponseSchema),
     setPrimaryChannel: (b: PrimaryChannel) => put("/api/me/channels/primary", ChannelsResponseSchema, b),

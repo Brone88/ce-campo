@@ -34,6 +34,29 @@ describe("/api/me/geocode e /api/me/home", () => {
     expect((await as(p.id).get("/api/me/geocode?q=via%20roma")).status).toBe(502);
   });
 
+  it("reverse: indirizzo dalla coordinata, 400 se non valida, 502 se il provider cade", async () => {
+    const p = await world.player();
+    const ok = await as(p.id).get("/api/me/geocode/reverse?lat=41.88&lng=12.45");
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ results: [{ label: "Via di Monteverde, 00152, Roma, Lazio, Italia", lat: 41.88, lng: 12.45 }] });
+    for (const q of ["", "?lat=41.88", "?lat=abc&lng=12", "?lat=91&lng=12", "?lat=41&lng=181"]) {
+      expect((await as(p.id).get(`/api/me/geocode/reverse${q}`)).status).toBe(400);
+    }
+    failNext.geocode = new ProviderError("down", "photon", true);
+    expect((await as(p.id).get("/api/me/geocode/reverse?lat=41.88&lng=12.45")).status).toBe(502);
+  });
+
+  it("home con radiusKm salva posizione e raggio insieme; 49 -> 400; senza radiusKm il raggio non cambia", async () => {
+    const p = await world.player({ radiusKm: 12 });
+    const both = await as(p.id).put("/api/me/home").send({ home: { lat: 41.88, lng: 12.45, label: "Roma, Monteverde" }, radiusKm: 30 });
+    expect(both.status).toBe(200);
+    expect(both.body).toMatchObject({ home: { lat: 41.88, lng: 12.45, label: "Roma, Monteverde" }, radiusKm: 30 });
+    expect((await as(p.id).put("/api/me/home").send({ home: null, radiusKm: 49 })).status).toBe(400);
+    expect((await as(p.id).put("/api/me/home").send({ home: null, radiusKm: 0 })).body).toMatchObject({ home: null, radiusKm: 0 });
+    const kept = await as(p.id).put("/api/me/home").send({ home: { lat: 45, lng: 7, label: "Torino" } });
+    expect(kept.body).toMatchObject({ radiusKm: 0 });
+  });
+
   it("PUT /prefs senza home non tocca la posizione; con home null la rimuove", async () => {
     const p = await world.player();
     await as(p.id).put("/api/me/home").send({ home: { lat: 45, lng: 7, label: "Torino" } });

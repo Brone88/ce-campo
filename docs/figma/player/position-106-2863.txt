@@ -1,0 +1,26 @@
+# Giocatore · La tua posizione [106:2863]
+# Fonte: Figma 7K9SRPcHIBd1wB2kBSV2gw nodo 106:2863, MCP 2026-11-06
+# Screenshot: docs/figma/player/png/position-106-2863.png
+# Frame 390 di larghezza. Header (106:2940: «digital mop ®», «MOCKUP · DATI DEMO», campanella) fuori scope: lo fornisce PlayerFrame.
+# Misure = input da tradurre con le regole CSS, non da trascrivere.
+FRAME Giocatore · La tua posizione [106:2863] @0,0 390 col fill=#f7f8f4
+  T "IL TUO PUNTO DI PARTENZA" [106:2948] Inter 500 10px color=#7c857f
+  T "Dove ti trovi di solito?" [106:2949] Inter 500 26px color=#193c32
+  T "La nuova ricerca parte da qui. Puoi cambiare zona per una singola partita." [106:2950] Inter 400 13px color=#7c857f
+  FRAME Posizione predefinita [106:2951] 354 col fill=#ffffff stroke=#e5e8e1/1 r=18 clip pad-x=19
+    T "Dove ti trovi?" [106:2952] 12px color=#193c32
+    FRAME input autocomplete [106:2953] h=48 fill=#f7f8f4 stroke=#e5e8e1/1 r=7 pad=11
+      T "Roma, Monteverde" (valore d'esempio) 14px color=#193c32
+    T "⌖ Usa la mia posizione" [106:2955-2956] 12px color=#193c32 riga 32px
+    T "Indirizzi © OpenStreetMap · Photon" [106:2957] 9px color=#7c857f
+    T "Raggio massimo" [106:2958] 12px color=#193c32 (a sinistra)
+    T "10 km" [106:2959] Inter 500 19px color=#193c32 (a destra, stessa riga)
+    SLIDER [106:2960-2962] traccia 5px #e5e8e1 r=2; riempimento #254d3d; cursore anello 22px (Ellipse)
+    T "1 km" [106:2963] 10px color=#7c857f (a sinistra)
+    T "100 km" [106:2964] 10px color=#7c857f (a destra)
+    T "Cerca un indirizzo oppure usa la posizione del dispositivo." [106:2965] 11px color=#7c857f
+    FRAME pulsante [106:2966-2967] fill=#254d3d
+      T "Salva posizione predefinita" Inter 700 12px color=#ffffff centrato
+    T "Preferenza salvata sul dispositivo  ⓘ" [106:2968] 10px color=#7c857f
+# Spaziature verticali: label→input 24 · input→azione 8 · attribuzione→raggio 40 · valore→slider ~22 · slider→estremi 13 · hint→pulsante 57 · pulsante→nota 11
+# Scostamenti accettati nell'implementazione (docs/00-decisioni.md): estremi «0 km»/«48 km» (D11), pulsante ActionButton primario a pillola (il frame: 46px, r=10).

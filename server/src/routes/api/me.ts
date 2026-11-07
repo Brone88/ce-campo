@@ -17,7 +17,7 @@ import {
   setPrimaryLink,
 } from "../../channels/linking";
 import { setPlayerHome } from "../../domain/prefs";
-import { geocode } from "../../metering/providers/photon";
+import { geocode, reverseGeocode } from "../../metering/providers/photon";
 import { ProviderError } from "../../metering/providers/errors";
 import { inShortOperation } from "../../channels/ops";
 import { requireUser } from "../../http/auth";
@@ -125,8 +125,8 @@ export function meRouter(opts: AppOptions): Router {
   /** Posizione del giocatore: un solo campo, senza riscrivere le altre preferenze. */
   r.put("/home", async (req, res) => {
     const userId = requireUserId(req);
-    const { home } = parse(HomeSchema, req.body);
-    res.json(prefsView(await setPlayerHome(userId, home)));
+    const { home, radiusKm } = parse(HomeSchema, req.body);
+    res.json(prefsView(await setPlayerHome(userId, home, radiusKm)));
   });
 
   r.get("/geocode", geocodeLimit, async (req, res) => {
@@ -137,6 +137,20 @@ export function meRouter(opts: AppOptions): Router {
     const bias = p?.homeLat != null && p.homeLng != null ? { lat: p.homeLat, lng: p.homeLng } : undefined;
     try {
       res.json({ results: dedupeByLabel(await geocode(q, bias)) });
+    } catch (e) {
+      if (e instanceof ProviderError) throw httpError(502, "geocoder_unavailable");
+      throw e;
+    }
+  });
+
+  /** «Usa la mia posizione»: da una coordinata del dispositivo all'indirizzo piu vicino. */
+  r.get("/geocode/reverse", geocodeLimit, async (req, res) => {
+    const num = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
+    const lat = num(req.query.lat);
+    const lng = num(req.query.lng);
+    if (!(Math.abs(lat) <= 90) || !(Math.abs(lng) <= 180)) throw httpError(400, "invalid_query");
+    try {
+      res.json({ results: dedupeByLabel(await reverseGeocode(lat, lng)) });
     } catch (e) {
       if (e instanceof ProviderError) throw httpError(502, "geocoder_unavailable");
       throw e;

@@ -1,0 +1,159 @@
+/* «Dove ti trovi di solito?» (Figma 106:2863). Solo il contenitore dichiara l'altezza; gli altri blocchi si dispongono con le spaziature. */
+.eyebrow {
+  margin-bottom: var(--space-2);
+  color: var(--color-muted);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.6px;
+}
+
+/* La scheda ritaglia i figli: nessuno di loro ripete il raggio. */
+.card {
+  padding: var(--space-5);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+
+.card > * + * {
+  margin-top: var(--space-2);
+}
+
+.label {
+  display: block;
+  font-size: var(--font-size-sm);
+}
+
+.card > .address {
+  /* il contenitore del campo: bordo, fondo e altezza stanno qui */
+  box-sizing: border-box;
+  height: 48px;
+  margin-top: var(--space-6);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  font-size: var(--font-size-lg); /* 16px come FieldBox: evita lo zoom su iOS (il frame scrive 14px) */
+}
+
+.card .address:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.results > li + li {
+  margin-top: var(--space-1);
+}
+
+.result {
+  display: block;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  font-size: var(--font-size-md);
+}
+
+.result:hover {
+  background: var(--color-section);
+}
+
+.status,
+.hint,
+.attribution,
+.note,
+.ends {
+  color: var(--color-muted);
+}
+
+.status {
+  font-size: var(--font-size-sm);
+}
+
+.locate {
+  display: block;
+  padding: var(--space-2) 0;
+  font-size: var(--font-size-sm);
+}
+
+.locate:disabled {
+  color: var(--color-disabled-text);
+  cursor: default;
+}
+
+.card > .attribution {
+  font-size: 9px;
+}
+
+.card > .radiusRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: var(--space-6);
+}
+
+.radiusValue {
+  font-size: 19px;
+  font-weight: 500;
+}
+
+/* Traccia e riempimento in un solo gradiente: `--fill` arriva dal componente. */
+.card > .slider {
+  width: 100%;
+  margin-top: var(--space-4);
+  appearance: none;
+  background: linear-gradient(to right, var(--color-primary) var(--fill, 0%), var(--color-rule) var(--fill, 0%));
+  background-size: 100% 5px;
+  background-position: center;
+  background-repeat: no-repeat;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.slider::-webkit-slider-thumb {
+  width: 22px;
+  aspect-ratio: 1;
+  appearance: none;
+  border: 5px solid var(--color-primary);
+  border-radius: 50%;
+  background: var(--color-surface);
+}
+
+.slider::-moz-range-track {
+  border: 0;
+  background: transparent;
+}
+
+.slider::-moz-range-thumb {
+  width: 22px;
+  height: auto;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border: 5px solid var(--color-primary);
+  border-radius: 50%;
+  background: var(--color-surface);
+}
+
+.card > .ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+}
+
+.card > .hint {
+  font-size: var(--font-size-xs);
+}
+
+.card > .hint + * {
+  margin-top: var(--space-6);
+}
+
+.card > .note {
+  margin-top: var(--space-3);
+  font-size: 10px;
+}
+
+/* Area live sempre presente: vuota non occupa spazio. */
+.card > .status:empty {
+  margin-top: 0;
+}

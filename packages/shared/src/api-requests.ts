@@ -57,7 +57,11 @@ export const PrefsSchema = z.object({
 export type Prefs = z.infer<typeof PrefsSchema>;
 
 /** Posizione del giocatore (indirizzo scelto tra i candidati del geocoder); `null` la rimuove. */
-export const HomeSchema = z.object({ home: latLng.extend({ label: z.string().trim().min(1).max(200) }).nullable() });
+export const HomeSchema = z.object({
+  home: latLng.extend({ label: z.string().trim().min(1).max(200) }).nullable(),
+  /** Raggio massimo (0-48 km, D11) salvato insieme alla posizione; assente = resta com'e. */
+  radiusKm: z.number().int().min(0).max(48).optional(),
+});
 export type HomeInput = z.infer<typeof HomeSchema>;
 
 export const SearchOverridesSchema = z.object({

@@ -100,20 +100,27 @@ export const app = {
   "account.phone": "Telefono", // TODO(copy:app)
   "account.positionNone": "Non impostata", // TODO(copy:app)
 
-  // La tua posizione
-  "position.lede": "Indica il tuo indirizzo abituale: serve a cercare i campi vicino a te.", // TODO(copy:app)
-  "position.addressLabel": "Indirizzo", // TODO(copy:app)
-  "position.addressPlaceholder": "Via e città", // TODO(copy:app)
-  "position.minChars": "Scrivi almeno 3 caratteri", // TODO(copy:app)
+  // La tua posizione. Le prime voci sono il testo del frame Figma 106:2863 (docs/figma/player/position-106-2863.txt):
+  // non sta in copy.json (dump 29:223), quindi e scritto qui senza TODO. Le ultime sono stati che il frame non disegna.
+  "position.eyebrow": "IL TUO PUNTO DI PARTENZA",
+  "position.title": "Dove ti trovi di solito?",
+  "position.lede": "La nuova ricerca parte da qui. Puoi cambiare zona per una singola partita.",
+  "position.addressLabel": "Dove ti trovi?",
+  "position.useLocation": "⌖ Usa la mia posizione",
+  "position.attribution": "Indirizzi © OpenStreetMap · Photon",
+  "position.radiusLabel": "Raggio massimo",
+  "position.radiusValue": "{n} km",
+  "position.radiusMin": "0 km", // il frame scrive «1 km»: l'intervallo resta 0-48 (D11)
+  "position.radiusMax": "48 km", // il frame scrive «100 km»
+  "position.hint": "Cerca un indirizzo oppure usa la posizione del dispositivo.",
+  "position.save": "Salva posizione predefinita",
+  "position.storedNote": "Preferenza salvata sul dispositivo  ⓘ", // il salvataggio e sul server: da correggere in Figma
   "position.searching": "Cerco indirizzi…", // TODO(copy:app)
-  "position.choose": "Scegli il tuo indirizzo", // TODO(copy:app)
   "position.none": "Nessun indirizzo trovato. Aggiungi la città.", // TODO(copy:app)
   "position.unavailable": "Ricerca indirizzi non disponibile. Riprova.", // TODO(copy:app)
-  "position.current": "Posizione attuale", // TODO(copy:app)
-  "position.remove": "Rimuovi", // TODO(copy:app)
+  "position.geoDenied": "Posizione del dispositivo non disponibile. Cerca un indirizzo.", // TODO(copy:app)
   "position.saved": "Posizione salvata.", // TODO(copy:app)
   "position.removed": "Posizione rimossa.", // TODO(copy:app)
-  "position.note": "Senza posizione la ricerca non filtra per distanza.", // TODO(copy:app)
 
   // Preferenze (UC29)
   "prefs.upGlyph": "↑", // TODO(copy:app)
