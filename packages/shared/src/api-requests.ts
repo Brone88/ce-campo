@@ -12,6 +12,13 @@ const footballType = z.union([z.literal(5), z.literal(7), z.literal(9), z.litera
 const code6 = z.string().regex(/^\d{6}$/);
 const latLng = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) });
 
+/** Riquadro dell'Italia: le coordinate di un indirizzo scelto dal geocoder cadono qui dentro. */
+export const ITALY_BBOX = { west: 6.6, south: 35.4, east: 18.6, north: 47.1 } as const;
+const italyLat = z.number().min(ITALY_BBOX.south).max(ITALY_BBOX.north);
+const italyLng = z.number().min(ITALY_BBOX.west).max(ITALY_BBOX.east);
+/** Coordinate dell'indirizzo scelto dall'autocompletamento: obbligatorie insieme all'indirizzo. */
+const pickedCoords = { lat: italyLat, lng: italyLng };
+
 /* ───────────── Auth ───────────── */
 
 export const RegisterRequestSchema = z.object({
@@ -110,7 +117,7 @@ const addressFields = {
   streetNumber: z.string().trim().max(20).optional(),
   postalCode: z.string().trim().regex(/^\d{5}$/),
   city: z.string().trim().min(1).max(120),
-  province: z.string().trim().max(3).optional(),
+  province: z.string().trim().max(3).nullish(),
   entranceNotes: z.string().trim().max(500).optional(),
 };
 
@@ -120,11 +127,11 @@ export const GestoreRegisterSchema = z.object({
   email,
   password: z.string().min(8).max(200),
   terms: z.literal(true),
-  structure: z.object({ name: z.string().trim().min(1).max(160), ...addressFields }).optional(),
+  structure: z.object({ name: z.string().trim().min(1).max(160), ...addressFields, ...pickedCoords }).optional(),
   /** Invito dell'admin: lega l'account a una struttura gia' creata. */
   inviteToken: z.string().min(20).max(200).optional(),
   /** Indirizzo corretto dal gestore invitato; vale solo con `inviteToken` (il nome non e' mai modificabile). */
-  address: z.object({ street: addressFields.street, streetNumber: addressFields.streetNumber, postalCode: addressFields.postalCode, city: addressFields.city, province: addressFields.province }).optional(),
+  address: z.object({ street: addressFields.street, streetNumber: addressFields.streetNumber, postalCode: addressFields.postalCode, city: addressFields.city, province: addressFields.province, ...pickedCoords }).optional(),
 });
 export type GestoreRegister = z.infer<typeof GestoreRegisterSchema>;
 
@@ -138,12 +145,16 @@ export const StructureUpdateSchema = z
     province: z.string().trim().max(3).nullable(),
     entranceNotes: z.string().trim().max(500).nullable(),
     contactName: z.string().trim().max(120).nullable(),
-    lat: z.number().min(-90).max(90).nullable(),
-    lng: z.number().min(-180).max(180).nullable(),
+    lat: italyLat,
+    lng: italyLng,
     openingTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
     closingTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   })
-  .partial();
+  .partial()
+  .refine((b) => !["street", "streetNumber", "postalCode", "city", "province"].some((k) => (b as Record<string, unknown>)[k] !== undefined) || (b.lat !== undefined && b.lng !== undefined), {
+    message: "coordinates_required",
+    path: ["lat"],
+  });
 export type StructureUpdate = z.infer<typeof StructureUpdateSchema>;
 
 export const FieldInputSchema = z.object({
@@ -234,8 +245,8 @@ export const AdminStructureInputSchema = z
     city: z.string().trim().max(120).nullable(),
     province: z.string().trim().max(3).nullable(),
     country: z.string().trim().length(2),
-    lat: z.number().min(-90).max(90).nullable(),
-    lng: z.number().min(-180).max(180).nullable(),
+    lat: italyLat.nullable(),
+    lng: italyLng.nullable(),
     coordinatesVerified: z.boolean(),
     internalNotes: z.string().max(4000).nullable(),
     contactName: z.string().trim().max(120).nullable(),
@@ -246,12 +257,17 @@ export const AdminStructureInputSchema = z
   .partial();
 export type AdminStructureInput = z.infer<typeof AdminStructureInputSchema>;
 
+/** L'admin ha mandato un indirizzo (almeno un campo non nullo): servono anche le coordinate scelte dall'autocompletamento. */
+export const adminAddressSent = (b: Partial<AdminStructureInput>): boolean => [b.street, b.streetNumber, b.postalCode, b.city, b.province].some((v) => v != null);
+const adminCoordsRequired = (b: Partial<AdminStructureInput>): boolean => !adminAddressSent(b) || (b.lat != null && b.lng != null);
+const adminCoordsIssue = { message: "coordinates_required", path: ["lat"] };
+
 export const AdminStructureCreateSchema = AdminStructureInputSchema.extend({
   name: z.string().trim().min(1).max(160),
   /** Campi iniziali del wizard (passo 2). */
   fields: z.array(FieldInputSchema).max(30).optional(),
-});
-export const AdminStructurePatchSchema = AdminStructureInputSchema.extend({ version: z.number().int().positive().optional() });
+}).refine(adminCoordsRequired, adminCoordsIssue);
+export const AdminStructurePatchSchema = AdminStructureInputSchema.extend({ version: z.number().int().positive().optional() }).refine(adminCoordsRequired, adminCoordsIssue);
 export type AdminStructureCreate = z.infer<typeof AdminStructureCreateSchema>;
 export type AdminStructurePatch = z.infer<typeof AdminStructurePatchSchema>;
 

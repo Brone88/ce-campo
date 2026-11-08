@@ -97,6 +97,7 @@ describe("wizard nuova struttura", () => {
   const noChecks = { canActivate: false, blocking: [], warnings: [] };
   const wizardRoutes = () => ({
     ...ME,
+    "GET /api/geo/suggest": { results: [{ label: "Via Roma 1, Roma", lat: 41.9, lng: 12.5, street: "Via Roma", houseNumber: "1", postalCode: "00100", city: "Roma", province: "RM" }] },
     "POST /admin/api/structures": { status: 201, body: { structure, checklist: noChecks } },
     [`PATCH /admin/api/structures/${structure.id}`]: { structure: { ...structure, version: 2 }, checklist: noChecks },
     [`POST /admin/api/structures/${structure.id}/fields`]: { status: 201, body: { field: { id: fieldId } } },
@@ -117,9 +118,13 @@ describe("wizard nuova struttura", () => {
 
   async function fillStep1(user: ReturnType<typeof userEvent.setup>) {
     await user.type(await screen.findByLabelText("Nome struttura"), "Circolo Prova");
-    await user.type(screen.getByLabelText("Indirizzo completo"), "Via Roma 1");
-    await user.type(screen.getByLabelText("Comune"), "Roma");
-    await user.type(screen.getByLabelText("CAP"), "00100");
+    await user.type(screen.getByRole("combobox", { name: "Indirizzo completo" }), "Via Roma");
+    await user.click(await screen.findByRole("option", { name: "Via Roma 1, Roma" }));
+    expect(screen.getByRole("combobox", { name: "Indirizzo completo" })).toHaveValue("Via Roma 1");
+    expect(screen.getByLabelText("Comune")).toHaveValue("Roma");
+    expect(screen.getByLabelText("Comune")).toHaveAttribute("readonly");
+    expect(screen.getByLabelText("CAP")).toHaveValue("00100");
+    expect(screen.getByLabelText("CAP")).toHaveAttribute("readonly");
   }
 
   async function fillField(user: ReturnType<typeof userEvent.setup>) {
@@ -158,7 +163,7 @@ describe("wizard nuova struttura", () => {
       await next(user);
       expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
     }
-    expect(screen.getByText("Coordinate non verificate: nessuna distanza viene calcolata.")).toBeInTheDocument();
+    expect(screen.queryByText("Coordinate non verificate: nessuna distanza viene calcolata.")).not.toBeInTheDocument();
     expect(screen.getByText("La struttura si attiva quando il gestore verifica il telefono.")).toBeInTheDocument();
     expect(screen.queryByText("Telefono del gestore verificato")).not.toBeInTheDocument();
     expect(calls.filter((c) => c.method !== "GET")).toHaveLength(0);
@@ -178,7 +183,7 @@ describe("wizard nuova struttura", () => {
     expect(dialog).toHaveTextContent("Circolo Prova · gestore@example.com");
     expect(dialog).toHaveTextContent("Abbiamo inviato il link di registrazione a questo indirizzo.");
     const created = last(calls, "POST", "/admin/api/structures")?.body;
-    expect(created).toMatchObject({ name: "Circolo Prova", street: "Via Roma 1", city: "Roma", postalCode: "00100", cancellationFreeWindowMinutes: 1440 });
+    expect(created).toMatchObject({ name: "Circolo Prova", street: "Via Roma", streetNumber: "1", city: "Roma", province: "RM", postalCode: "00100", lat: 41.9, lng: 12.5, cancellationFreeWindowMinutes: 1440 });
     expect(created).not.toHaveProperty("contactName");
     expect(created).not.toHaveProperty("operationalAuthorization");
     expect(last(calls, "POST", `/admin/api/structures/${structure.id}/fields`)?.body).toEqual({ name: "Campo 1", footballType: 7, environment: "outdoor", price90Cents: 10000 });
@@ -189,6 +194,24 @@ describe("wizard nuova struttura", () => {
     // dal dialog finale si torna all'elenco senza chiedere conferma
     await user.click(within(dialog).getByRole("link", { name: "Torna alle strutture" }));
     expect(await screen.findByText("elenco")).toBeInTheDocument();
+  });
+
+  test("passo 1: un indirizzo digitato ma non scelto dall'elenco non fa avanzare", async () => {
+    mockFetch(wizardRoutes());
+    const user = userEvent.setup();
+    render();
+    await user.type(await screen.findByLabelText("Nome struttura"), "Circolo Prova");
+    await user.type(screen.getByRole("combobox", { name: "Indirizzo completo" }), "Via Roma");
+    await next(user);
+    expect(await screen.findByText("Scegli un indirizzo dall'elenco")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Anagrafica" })).toBeInTheDocument();
+    // modificare la via dopo la scelta svuota Comune e CAP
+    await user.click(screen.getByRole("combobox", { name: "Indirizzo completo" }));
+    await user.click(await screen.findByRole("option", { name: "Via Roma 1, Roma" }));
+    expect(screen.getByLabelText("Comune")).toHaveValue("Roma");
+    await user.type(screen.getByRole("combobox", { name: "Indirizzo completo" }), " Zzzzz");
+    expect(screen.getByLabelText("Comune")).toHaveValue("");
+    expect(screen.getByLabelText("CAP")).toHaveValue("");
   });
 
   test("invito fallito: il riprovo aggiorna la stessa struttura, senza un secondo POST", async () => {

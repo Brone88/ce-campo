@@ -122,6 +122,11 @@ export const app = {
   "position.none": "Nessun indirizzo trovato. Aggiungi la città.", // TODO(copy:app)
   "position.unavailable": "Ricerca indirizzi non disponibile. Riprova.", // TODO(copy:app)
   "position.geoDenied": "Posizione del dispositivo non disponibile. Cerca un indirizzo.", // TODO(copy:app)
+  "address.searching": "Cerco indirizzi…", // TODO(copy:app)
+  "address.none": "Nessun indirizzo trovato. Aggiungi la città.", // TODO(copy:app)
+  "address.unavailable": "Ricerca indirizzi non disponibile. Riprova.", // TODO(copy:app)
+  "address.attribution": "Indirizzi © OpenStreetMap · Photon", // TODO(copy:app)
+  "address.pick-from-list": "Scegli un indirizzo dall'elenco", // TODO(copy:app)
   "position.saved": "Posizione salvata.", // TODO(copy:app)
   "position.removed": "Posizione rimossa.", // TODO(copy:app)
 

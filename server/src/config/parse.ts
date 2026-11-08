@@ -107,8 +107,8 @@ export const EnvSchema = z.object({
   VAPID_PRIVATE_KEY: str(),
   VAPID_SUBJECT: str(),
 
-  // Mappe
-  GOOGLE_MAPS_API_KEY: str(),
+  // Geocoding
+  PHOTON_URL: strDefault("https://photon.komoot.io"),
 
   // Tunnel
   CLOUDFLARE_TUNNEL_TOKEN: str(),

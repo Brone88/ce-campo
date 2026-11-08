@@ -33,30 +33,53 @@ export const sent = {
   calls: [] as PlacedCall[],
   verifications: [] as { phone: string; code: string }[],
   deletedConversations: [] as string[],
-  geocodes: [] as { q: string; bias?: { lat: number; lng: number } }[],
+  geocodes: [] as { q: string; kind: "address" | "place"; bias?: { lat: number; lng: number } }[],
   reverseGeocodes: [] as { lat: number; lng: number }[],
 };
 
+export interface FakeGeoResult {
+  label: string;
+  lat: number;
+  lng: number;
+  street: string | null;
+  houseNumber: string | null;
+  postalCode: string | null;
+  city: string | null;
+  province: string | null;
+}
+const geo = (label: string, lat: number, lng: number, street: string | null, houseNumber: string | null, postalCode: string | null, city: string | null, province: string | null): FakeGeoResult => ({
+  label, lat, lng, street, houseNumber, postalCode, city, province,
+});
+
 /** Risultati del geocoder finto, per testo cercato (sottostringa, minuscolo). Nessuna corrispondenza = nessun risultato. */
-export const geocodeFixtures: Record<string, { label: string; lat: number; lng: number }[]> = {
-  "via del corso": [{ label: "Via del Corso, 00186, Roma, Lazio, Italia", lat: 41.9028, lng: 12.4796 }],
+export const geocodeFixtures: Record<string, FakeGeoResult[]> = {
+  "via del corso": [geo("Via del Corso, 00186, Roma, Lazio, Italia", 41.9028, 12.4796, "Via del Corso", null, "00186", "Roma", "RM")],
   "via roma": [
-    { label: "Via Roma, 10121, Torino, Piemonte, Italia", lat: 45.0677, lng: 7.6824 },
-    { label: "Via Roma, 80132, Napoli, Campania, Italia", lat: 40.8387, lng: 14.2487 },
-    { label: "Via Roma, 50123, Firenze, Toscana, Italia", lat: 43.7715, lng: 11.2531 },
-    { label: "Via Roma, 40124, Bologna, Emilia-Romagna, Italia", lat: 44.4938, lng: 11.3426 },
+    geo("Via Roma, 10121, Torino, Piemonte, Italia", 45.0677, 7.6824, "Via Roma", null, "10121", "Torino", "TO"),
+    geo("Via Roma, 80132, Napoli, Campania, Italia", 40.8387, 14.2487, "Via Roma", null, "80132", "Napoli", "NA"),
+    geo("Via Roma, 50123, Firenze, Toscana, Italia", 43.7715, 11.2531, "Via Roma", null, "50123", "Firenze", "FI"),
+    geo("Via Roma, 40124, Bologna, Emilia-Romagna, Italia", 44.4938, 11.3426, "Via Roma", null, "40124", "Bologna", "BO"),
+  ],
+  // Solo luogo (nessuna via): `kind=address` lo scarta, `place` lo tiene.
+  ostia: [geo("Ostia, Roma, Lazio, Italia", 41.73, 12.28, null, null, null, "Ostia", "RM")],
+  // Doppione per etichetta: il router tiene un solo candidato.
+  "via dante": [
+    geo("Via Dante Alighieri 3, 20121 Milano (MI)", 45.465, 9.19, "Via Dante Alighieri", "3", "20121", "Milano", "MI"),
+    geo("Via Dante Alighieri 3, 20121 Milano (MI)", 45.466, 9.191, "Via Dante Alighieri", "3", "20121", "Milano", "MI"),
   ],
 };
 
-export function fakeGeocode(q: string, bias?: { lat: number; lng: number }) {
-  sent.geocodes.push({ q, bias });
+export function fakeGeocode(q: string, opts: { kind?: "address" | "place"; bias?: { lat: number; lng: number } } = {}): FakeGeoResult[] {
+  const kind = opts.kind ?? "place";
+  sent.geocodes.push({ q, kind, bias: opts.bias });
   const key = Object.keys(geocodeFixtures).find((k) => q.toLowerCase().includes(k));
-  return key ? geocodeFixtures[key]! : [];
+  const all = key ? geocodeFixtures[key]! : [];
+  return kind === "address" ? all.filter((r) => r.street) : all;
 }
 
-export function fakeReverseGeocode(lat: number, lng: number) {
+export function fakeReverseGeocode(lat: number, lng: number): FakeGeoResult[] {
   sent.reverseGeocodes.push({ lat, lng });
-  return [{ label: "Via di Monteverde, 00152, Roma, Lazio, Italia", lat, lng }];
+  return [geo("Via di Monteverde, 00152, Roma, Lazio, Italia", lat, lng, "Via di Monteverde", null, "00152", "Roma", "RM")];
 }
 
 /** Errore da lanciare alla prossima chiamata del trasporto indicato (poi si azzera da solo). */

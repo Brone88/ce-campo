@@ -136,7 +136,7 @@ Le variabili si leggono una sola volta in `config/env.ts`.
 |---|---|---|
 | Telegram | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_BOT_USERNAME` | il canale non compare nella UI |
 | Google | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | il pulsante non compare |
-| Mappe | `GOOGLE_MAPS_API_KEY` | niente mappa |
+| Geocoding | `PHOTON_URL` (default `https://photon.komoot.io`) | istanza pubblica di Photon |
 | Telnyx | `TELNYX_INBOUND_WHITELIST` | tutti i numeri in ingresso |
 | Server | `PORT`, `CORS_ORIGINS`, `TRUST_PROXY`, `COOKIE_DOMAIN`, `COOKIE_SAMESITE`, `DATABASE_URL`, `WEBAUTHN_RP_ID`, `SPID_BACKEND_URL`, `SPID_COMPLETE_URL`, `SPID_IDP_ENTITY_ID` | default |
 | Brand | `AGENT_NAME`, `BRAND_SERVICE_NAME`, `BRAND_COMPANY_NAME`, `BRAND_TAGLINE`, `BRAND_POWERED_BY` | default |

@@ -6,6 +6,7 @@ import {
   AdminStructureSchema,
   ApiError,
   CallWindowsViewSchema,
+  GeocodeResponseSchema,
   GestoreFieldSchema,
   ReportCycleDetailSchema,
   ReportCyclesSchema,
@@ -43,8 +44,8 @@ export const toQuery = (q: Query = {}): string => {
 
 const baseUrl = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
 
-async function call<T>(method: string, path: string, parser: Parser<T> | null, body?: unknown): Promise<T> {
-  const res = await fetch(`${baseUrl}/admin/api${path}`, {
+async function call<T>(method: string, path: string, parser: Parser<T> | null, body?: unknown, prefix = "/admin/api"): Promise<T> {
+  const res = await fetch(`${baseUrl}${prefix}${path}`, {
     method,
     credentials: "include",
     headers: body !== undefined ? { "content-type": "application/json" } : undefined,
@@ -156,6 +157,13 @@ export const adminApi = {
   mfa: (b: { mfaToken: string; code: string }) => call<{ email: string }>("POST", "/auth/mfa", null, b),
   logout: () => call<{ ok: boolean }>("POST", "/auth/logout", null, {}),
   me: () => get<{ email: string }>("/auth/me", null),
+
+  /** Suggerimenti di indirizzo: gli endpoint pubblici /api/geo/*, non quelli sotto /admin/api. */
+  geo: {
+    suggest: (q: string, o: { kind: "address" | "place"; lat?: number; lng?: number }) =>
+      call("GET", `/geo/suggest${toQuery({ q, kind: o.kind, lat: o.lat, lng: o.lng })}`, GeocodeResponseSchema, undefined, "/api"),
+    reverse: (lat: number, lng: number) => call("GET", `/geo/reverse${toQuery({ lat, lng })}`, GeocodeResponseSchema, undefined, "/api"),
+  },
 
   structures: (q: Query) => get<AdminStructureList>("/structures", AdminStructureListSchema, q),
   structure: (id: string) => get<AdminStructureDetail>(`/structures/${id}`, AdminStructureDetailSchema),

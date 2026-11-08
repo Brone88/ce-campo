@@ -1,8 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
-import { failNext } from "../fakes/providers";
-import { ProviderError } from "../../src/metering/providers/errors";
 import { schema } from "../../src/db/client";
 import { as, closeDb, db, World } from "./helpers";
 import { migrateOnce } from "../domain/helpers";
@@ -17,35 +15,7 @@ afterAll(async () => {
   await closeDb();
 });
 
-describe("/api/me/geocode e /api/me/home", () => {
-  it("geocode: 400 sotto i 3 caratteri, risultati altrimenti", async () => {
-    const p = await world.player();
-    expect((await as(p.id).get("/api/me/geocode?q=ab")).status).toBe(400);
-    expect((await as(p.id).get("/api/me/geocode")).status).toBe(400);
-    const res = await as(p.id).get("/api/me/geocode?q=via%20del%20corso");
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual({ results: [{ label: "Via del Corso, 00186, Roma, Lazio, Italia", lat: 41.9028, lng: 12.4796 }] });
-    expect((await as(p.id).get("/api/me/geocode?q=nessuno%20qui")).body).toEqual({ results: [] });
-  });
-
-  it("geocode: errore del provider -> 502", async () => {
-    const p = await world.player();
-    failNext.geocode = new ProviderError("down", "photon", true);
-    expect((await as(p.id).get("/api/me/geocode?q=via%20roma")).status).toBe(502);
-  });
-
-  it("reverse: indirizzo dalla coordinata, 400 se non valida, 502 se il provider cade", async () => {
-    const p = await world.player();
-    const ok = await as(p.id).get("/api/me/geocode/reverse?lat=41.88&lng=12.45");
-    expect(ok.status).toBe(200);
-    expect(ok.body).toEqual({ results: [{ label: "Via di Monteverde, 00152, Roma, Lazio, Italia", lat: 41.88, lng: 12.45 }] });
-    for (const q of ["", "?lat=41.88", "?lat=abc&lng=12", "?lat=91&lng=12", "?lat=41&lng=181"]) {
-      expect((await as(p.id).get(`/api/me/geocode/reverse${q}`)).status).toBe(400);
-    }
-    failNext.geocode = new ProviderError("down", "photon", true);
-    expect((await as(p.id).get("/api/me/geocode/reverse?lat=41.88&lng=12.45")).status).toBe(502);
-  });
-
+describe("/api/me/home", () => {
   it("home con radiusKm salva posizione e raggio insieme; 49 -> 400; senza radiusKm il raggio non cambia", async () => {
     const p = await world.player({ radiusKm: 12 });
     const both = await as(p.id).put("/api/me/home").send({ home: { lat: 41.88, lng: 12.45, label: "Roma, Monteverde" }, radiusKm: 30 });

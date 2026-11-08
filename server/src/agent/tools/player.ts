@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { getActiveSearch } from "../../domain";
 import { setPlayerHome } from "../../domain/prefs";
-import { dedupeByLabel } from "../../routes/api/me";
+import { dedupeByLabel } from "../../routes/api/geo";
 import { geocode } from "../../metering/providers/photon";
 import { acceptAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, showRecap, startSearch } from "../commands";
 import { draftToSearch } from "../draft";
@@ -105,7 +105,7 @@ export const playerTools = [
         const bias = prefs?.homeLat != null && prefs?.homeLng != null ? { lat: prefs.homeLat, lng: prefs.homeLng } : undefined;
         let results: Awaited<ReturnType<typeof geocode>>;
         try {
-          results = dedupeByLabel(await geocode(a.address, bias));
+          results = dedupeByLabel(await geocode(a.address, { kind: "place", bias }));
         } catch (e) {
           console.error("[agent] geocode failed:", (e as Error).message);
           return { saved: false, error: "geocoder_unavailable" };

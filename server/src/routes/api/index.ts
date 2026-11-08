@@ -7,6 +7,7 @@ import { eventsHandler } from "../../http/events";
 import type { AppOptions } from "../../http/options";
 import { authRouter } from "./auth";
 import { chatRouter } from "./chat";
+import { geoRouter } from "./geo";
 import { conflictHandler, gestoreRouter } from "./gestore";
 import { meRouter } from "./me";
 import { playerRouter } from "./player";
@@ -18,6 +19,7 @@ export function mountApi(app: Express, opts: AppOptions): Router {
   api.get("/events", eventsHandler());
 
   api.use("/auth", authRouter(opts));
+  api.use("/geo", geoRouter(opts)); // pubblico: autocompletamento indirizzi
   api.use("/me", meRouter(opts));
   api.use("/gestore", gestoreRouter(opts));
   api.post("/bookings/:id/conflict", conflictHandler);

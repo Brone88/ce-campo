@@ -1,4 +1,5 @@
 import type { AdminStructureCreate, AdminStructurePatch } from "@cecampo/shared";
+import { addressParts, emptyAddress, type AddressValue } from "../components/AddressCombobox/AddressCombobox";
 import { adminApi } from "./api";
 import { eurosToCents, timeToMinutes } from "./format";
 
@@ -15,9 +16,11 @@ export interface WizardState {
   id?: string;
   version?: number;
   name: string;
-  street: string;
+  /** Via e civico scelti dall'elenco; da lì arrivano anche coordinate e provincia. */
+  address: AddressValue;
   city: string;
   postalCode: string;
+  province: string;
   fields: WizardField[];
   from: string;
   to: string;
@@ -28,9 +31,10 @@ export interface WizardState {
 
 export const initialState = (): WizardState => ({
   name: "",
-  street: "",
+  address: emptyAddress,
   city: "",
   postalCode: "",
+  province: "",
   fields: [{ name: "", footballType: 7, environment: "", price: "" }],
   from: "09:00",
   to: "19:00",
@@ -45,11 +49,21 @@ export const fieldIsValid = (f: WizardField) => f.name.trim() !== "" && f.enviro
 /** Corpo anagrafico comune a creazione e modifica; i valori non validi diventano null. */
 function structureBody(s: WizardState): AdminStructurePatch {
   const hours = Number(s.hours);
+  // l'indirizzo viaggia solo se scelto dall'elenco: con lui vanno le coordinate
+  const parts = addressParts(s.address);
   return {
     name: s.name.trim(),
-    street: orNull(s.street),
-    city: orNull(s.city),
-    postalCode: /^\d{5}$/.test(s.postalCode.trim()) ? s.postalCode.trim() : null,
+    ...(parts
+      ? {
+          street: parts.street,
+          streetNumber: parts.streetNumber,
+          city: orNull(s.city),
+          province: orNull(s.province),
+          postalCode: /^\d{5}$/.test(s.postalCode.trim()) ? s.postalCode.trim() : null,
+          lat: parts.lat,
+          lng: parts.lng,
+        }
+      : {}),
     cancellationFreeWindowMinutes: s.hours !== "" && Number.isInteger(hours) && hours >= 0 ? hours * 60 : null,
   };
 }

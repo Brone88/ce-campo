@@ -227,7 +227,7 @@ describe("gestore API: authorization and workflow", () => {
     expect((await as(g).put("/api/gestore/channels").send({ primary: "telegram" })).status).toBe(409); // non collegato
 
     // struttura e campi
-    const st = await as(g).put("/api/gestore/structure").send({ street: "Via Prova", streetNumber: "1", city: "Roma", postalCode: "00100" });
+    const st = await as(g).put("/api/gestore/structure").send({ street: "Via Prova", streetNumber: "1", city: "Roma", postalCode: "00100", lat: 41.9, lng: 12.5 });
     expect(st.status).toBe(200);
     const nf = await as(g).post("/api/gestore/fields").send({ name: "Campo nuovo", footballType: 7, environment: "indoor", price90Cents: 9500 });
     expect(nf.status).toBe(201);
@@ -252,19 +252,47 @@ describe("gestore API: authorization and workflow", () => {
       password: "password-di-prova",
       terms: true,
       phone: "+393205550101",
-      structure: { name: `Struttura ${Date.now().toString(36)}`, street: "Via Roma", streetNumber: "10", postalCode: "00100", city: "Roma", province: "RM" },
+      structure: { name: `Struttura ${Date.now().toString(36)}`, street: "Via Roma", streetNumber: "10", postalCode: "00100", city: "Roma", province: "RM", lat: 41.9, lng: 12.5 },
     });
     expect(reg.status).toBe(201);
     expect(reg.body.user.role).toBe("gestore");
     expect(reg.body.structures).toHaveLength(1);
     expect(reg.body.structures[0]).toMatchObject({ status: "draft", serviceState: "setup" });
     expect((await agent.get("/api/gestore/structure")).status).toBe(200);
-    expect((await request(app).post("/api/gestore/register").send({ name: "x", email, password: "password-di-prova", terms: true, phone: "+393205550101", structure: { name: "Altra", street: "Via", postalCode: "00100", city: "Roma" } })).status).toBe(409);
+    expect((await request(app).post("/api/gestore/register").send({ name: "x", email, password: "password-di-prova", terms: true, phone: "+393205550101", structure: { name: "Altra", street: "Via", postalCode: "00100", city: "Roma", lat: 41.9, lng: 12.5 } })).status).toBe(409);
+  });
+
+  it("gestore registration e modifica struttura: l'indirizzo vuole le coordinate (dentro l'Italia) e le salva", async () => {
+    const tag = Date.now().toString(36);
+    const addr = { street: "Via Roma", postalCode: "10121", city: "Torino", province: "TO" };
+    const reg = (structure: object, email: string) => request(app).post("/api/gestore/register").send({ email, password: "password-di-prova", terms: true, structure });
+    expect((await reg({ name: `NoCoord ${tag}`, ...addr }, `a${tag}@test.local`)).status).toBe(400);
+    expect((await reg({ name: `Fuori ${tag}`, ...addr, lat: 48.85, lng: 2.35 }, `b${tag}@test.local`)).status).toBe(400);
+    const ok = await reg({ name: `Coord ${tag}`, ...addr, lat: 45.0677, lng: 7.6824 }, `c${tag}@test.local`);
+    expect(ok.status).toBe(201);
+    const sid = ok.body.structures[0].id as string;
+    const [row] = await db.select().from(schema.structures).where(eq(schema.structures.id, sid));
+    expect(row).toMatchObject({ lat: 45.0677, lng: 7.6824, coordinatesVerified: false, province: "TO" });
+    // senza provincia: il database la lascia vuota
+    const noProv = await reg({ name: `NoProv ${tag}`, street: "Via Test", postalCode: "07026", city: "Olbia", lat: 40.92, lng: 9.5 }, `d${tag}@test.local`);
+    expect(noProv.status).toBe(201);
+    const [np] = await db.select().from(schema.structures).where(eq(schema.structures.id, noProv.body.structures[0].id));
+    expect(np!.province).toBeNull();
+
+    const g = ok.body.user.id as string;
+    const newAddr = { street: "Via Garibaldi", streetNumber: "4", postalCode: "10122", city: "Torino", province: "TO" };
+    expect((await as(g).put("/api/gestore/structure").send(newAddr)).status).toBe(400);
+    expect((await as(g).put("/api/gestore/structure").send({ ...newAddr, lat: 0, lng: 0 })).status).toBe(400);
+    const upd = await as(g).put("/api/gestore/structure").send({ ...newAddr, lat: 45.07, lng: 7.68 });
+    expect(upd.status).toBe(200);
+    expect(upd.body.structure).toMatchObject({ street: "Via Garibaldi", lat: 45.07, lng: 7.68, coordinatesVerified: false });
+    // un cambio senza indirizzo non chiede coordinate
+    expect((await as(g).put("/api/gestore/structure").send({ openingTime: "08:00" })).status).toBe(200);
   });
 
   it("gestore registration: senza telefono né username riesce; il nome dato finisce in users.name e contactName", async () => {
     const tag = Date.now().toString(36);
-    const struttura = (n: string) => ({ name: `${n} ${tag}`, street: "Via Roma", postalCode: "00100", city: "Roma" });
+    const struttura = (n: string) => ({ name: `${n} ${tag}`, street: "Via Roma", postalCode: "00100", city: "Roma", lat: 41.9, lng: 12.5 });
     const senza = await request(app).post("/api/gestore/register").send({ email: `s${tag}@test.local`, password: "password-di-prova", terms: true, structure: struttura("Senza") });
     expect(senza.status).toBe(201);
     expect(senza.body.user.name).toBe("");

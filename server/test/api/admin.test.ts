@@ -104,6 +104,8 @@ describe("admin structures", () => {
       streetNumber: "1",
       postalCode: "00100",
       city: "Roma",
+      lat: 41.9,
+      lng: 12.5,
       fields: [{ name: "Campo 1", footballType: 5, environment: "outdoor", price90Cents: 6500 }],
     });
     expect(created.status).toBe(201);
@@ -113,7 +115,7 @@ describe("admin structures", () => {
     expect(created.body.checklist.blocking).toEqual(expect.arrayContaining(["preferred_channel", "phone", "call_windows", "cancellation_window"]));
     expect(created.body.checklist.blocking).not.toContain("operational_authorization");
     expect(created.body.checklist.blocking).not.toContain("fields");
-    expect(created.body.checklist.warnings).toContain("coordinates");
+    expect(created.body.checklist.warnings).not.toContain("coordinates"); // l'indirizzo porta le coordinate
 
     // l'attivazione non si forza
     const act = await agent.post(`/admin/api/structures/${id}/activate`);
@@ -123,10 +125,10 @@ describe("admin structures", () => {
     expect((await agent.post(`/admin/api/structures/${id}/suspend`)).status).toBe(409);
 
     // modifica con versione; una versione obsoleta e' 409
-    const p1 = await agent.patch(`/admin/api/structures/${id}`).send({ city: "Milano", version: 1 });
+    const p1 = await agent.patch(`/admin/api/structures/${id}`).send({ city: "Milano", lat: 45.46, lng: 9.19, version: 1 });
     expect(p1.status).toBe(200);
     expect(p1.body.structure).toMatchObject({ city: "Milano", version: 2 });
-    expect((await agent.patch(`/admin/api/structures/${id}`).send({ city: "Torino", version: 1 })).status).toBe(409);
+    expect((await agent.patch(`/admin/api/structures/${id}`).send({ city: "Torino", lat: 45.07, lng: 7.68, version: 1 })).status).toBe(409);
     const cw = await agent.put(`/admin/api/structures/${id}/cancellation-window`).send({ hours: 24 });
     expect(cw.body.structure.cancellationFreeWindowMinutes).toBe(1440);
     const cwRes = await agent.put(`/admin/api/structures/${id}/call-windows`).send({ windows: [{ dayOfWeek: 1, startMinute: 540, endMinute: 1260 }], exceptions: [{ date: "2026-10-15", startMinute: 540, endMinute: 1140, enabled: false, note: "  Torneo  " }] });
@@ -169,9 +171,34 @@ describe("admin structures", () => {
     expect(av.body.fields[0].slots[0]).toMatchObject({ state: "UNKNOWN" });
   });
 
+  it("indirizzo: coordinate obbligatorie (create e patch), salvate e verificate", async () => {
+    const agent = await adminAgent();
+    const name = `Coord ${randomUUID().slice(0, 6)}`;
+    const addr = { street: "Via Roma", postalCode: "10121", city: "Torino", province: "TO" };
+    expect((await agent.post("/admin/api/structures").send({ name, ...addr })).status).toBe(400);
+    expect((await agent.post("/admin/api/structures").send({ name, ...addr, lat: 48.85, lng: 2.35 })).status).toBe(400);
+    const created = await agent.post("/admin/api/structures").send({ name, ...addr, lat: 45.0677, lng: 7.6824 });
+    expect(created.status).toBe(201);
+    expect(created.body.structure).toMatchObject({ lat: 45.0677, lng: 7.6824, coordinatesVerified: true, province: "TO" });
+    // senza indirizzo (solo il nome) la bozza si crea ancora
+    const bare = await agent.post("/admin/api/structures").send({ name: `Solo nome ${randomUUID().slice(0, 6)}` });
+    expect(bare.status).toBe(201);
+    expect(bare.body.checklist.warnings).toContain("coordinates");
+    const id = created.body.structure.id as string;
+    expect((await agent.patch(`/admin/api/structures/${id}`).send({ street: "Via Nuova" })).status).toBe(400);
+    const patched = await agent.patch(`/admin/api/structures/${id}`).send({ street: "Via Nuova", city: "Milano", postalCode: "20100", province: null, lat: 45.46, lng: 9.19 });
+    expect(patched.status).toBe(200);
+    expect(patched.body.structure).toMatchObject({ street: "Via Nuova", lat: 45.46, lng: 9.19, coordinatesVerified: true, province: null });
+    expect((await agent.patch(`/admin/api/structures/${id}`).send({ internalNotes: "x" })).status).toBe(200);
+    // via svuotata (tutti i campi nulli): coordinate azzerate e non piu' verificate
+    const cleared = await agent.patch(`/admin/api/structures/${id}`).send({ street: null, streetNumber: null, city: null, province: null, postalCode: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.structure).toMatchObject({ street: null, city: null, lat: null, lng: null, coordinatesVerified: false });
+  });
+
   it("pending invites are dropped when the structure gets a manager", async () => {
     const agent = await adminAgent();
-    const created = await agent.post("/admin/api/structures").send({ name: `Inviti ${randomUUID().slice(0, 6)}`, street: "Via A", postalCode: "00100", city: "Roma" });
+    const created = await agent.post("/admin/api/structures").send({ name: `Inviti ${randomUUID().slice(0, 6)}`, street: "Via A", postalCode: "00100", city: "Roma", lat: 41.9, lng: 12.5 });
     const id = created.body.structure.id as string;
     const tokenOf = (r: { body: { inviteUrl: string } }) => new URL(r.body.inviteUrl).searchParams.get("invite")!;
     const e1 = `a${randomUUID().slice(0, 6)}@test.local`;
@@ -197,7 +224,7 @@ describe("admin structures", () => {
 
   it("manager assignment and invite: the invited gestore registers bound to the structure", async () => {
     const agent = await adminAgent();
-    const created = await agent.post("/admin/api/structures").send({ name: `Invito ${randomUUID().slice(0, 6)}`, street: "Via A", postalCode: "00100", city: "Roma" });
+    const created = await agent.post("/admin/api/structures").send({ name: `Invito ${randomUUID().slice(0, 6)}`, street: "Via A", postalCode: "00100", city: "Roma", lat: 41.9, lng: 12.5 });
     const id = created.body.structure.id as string;
     const email = `inv${randomUUID().slice(0, 6)}@test.local`;
 
@@ -207,7 +234,7 @@ describe("admin structures", () => {
     // info invito (pubblica): email e nome struttura; token sconosciuto -> 404
     const info = await request(app).get(`/api/gestore/invites/${token}`);
     expect(info.status).toBe(200);
-    expect(info.body).toEqual({ email, structureName: created.body.structure.name, street: "Via A", streetNumber: null, postalCode: "00100", city: "Roma", province: null });
+    expect(info.body).toEqual({ email, structureName: created.body.structure.name, street: "Via A", streetNumber: null, postalCode: "00100", city: "Roma", province: null, lat: 41.9, lng: 12.5 });
     const bad = await request(app).get(`/api/gestore/invites/${"x".repeat(40)}`);
     expect(bad.status).toBe(404);
     expect(bad.body.error).toBe("invalid_invite");
@@ -217,8 +244,8 @@ describe("admin structures", () => {
     // indirizzo corretto in registrazione; il nome inviato dal client e' ignorato
     const reg = await request(app).post("/api/gestore/register").send({
       name: "Gestore Invitato", email, password: "password-di-prova", terms: true, phone: "+393205550102", inviteToken: token,
-      address: { street: "Via Corretta", streetNumber: "7", postalCode: "20100", city: "Milano", province: "MI" },
-      structure: { name: "Nome Hackerato", street: "x", postalCode: "00100", city: "x" },
+      address: { street: "Via Corretta", streetNumber: "7", postalCode: "20100", city: "Milano", province: "MI", lat: 45.46, lng: 9.19 },
+      structure: { name: "Nome Hackerato", street: "x", postalCode: "00100", city: "x", lat: 41.9, lng: 12.5 },
     });
     expect(reg.status).toBe(201);
     const [inviteeRow] = await db.select().from(schema.users).where(eq(schema.users.email, email));
@@ -231,7 +258,7 @@ describe("admin structures", () => {
 
     const detail = await agent.get(`/admin/api/structures/${id}`);
     expect(detail.body.manager).toMatchObject({ email, name: "Gestore Invitato" });
-    expect(detail.body.structure).toMatchObject({ name: created.body.structure.name, street: "Via Corretta", streetNumber: "7", postalCode: "20100", city: "Milano", province: "MI" });
+    expect(detail.body.structure).toMatchObject({ name: created.body.structure.name, street: "Via Corretta", streetNumber: "7", postalCode: "20100", city: "Milano", province: "MI", lat: 45.46, lng: 9.19, coordinatesVerified: false });
     // il collegamento via invito incrementa la versione (blocco ottimistico dell'admin)
     expect(detail.body.structure.version).toBeGreaterThan(created.body.structure.version);
     // con un gestore assegnato non si invita un altro gestore
@@ -257,7 +284,7 @@ describe("admin structures", () => {
     const agent = await adminAgent();
     const invitato = async (complete: boolean) => {
       const created = await agent.post("/admin/api/structures").send({
-        name: `Auto ${randomUUID().slice(0, 6)}`, street: "Via A", postalCode: "00100", city: "Roma",
+        name: `Auto ${randomUUID().slice(0, 6)}`, street: "Via A", postalCode: "00100", city: "Roma", lat: 41.9, lng: 12.5,
         fields: [{ name: "Campo 1", footballType: 5, environment: "outdoor", price90Cents: 6500 }],
       });
       const id = created.body.structure.id as string;

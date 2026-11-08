@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { AddressCombobox, needsPick, type AddressValue } from "../../components/AddressCombobox/AddressCombobox";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { Dialog } from "../../components/Dialog/Dialog";
 import type { CopyKey } from "../../copy/it";
@@ -31,12 +32,22 @@ export function AdminWizard() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
+  const [triedStep1, setTriedStep1] = useState(false);
 
   // uscire a metà (link, indietro, chiusura scheda) perde i dati: prima si chiede conferma
   const dirty = JSON.stringify(state) !== JSON.stringify(initialState()) || inviteEmail !== "";
   const blocker = useLeaveGuard(dirty && !done, (p) => p.startsWith("/admin/accesso"));
 
   const set = <K extends keyof WizardState>(k: K, v: WizardState[K]) => setState((s) => ({ ...s, [k]: v }));
+  // Comune, CAP e provincia arrivano dal suggerimento scelto; cambiare scelta li rimpiazza, toglierla li svuota.
+  const setAddress = (next: AddressValue) =>
+    setState((s) =>
+      next.picked === s.address.picked
+        ? { ...s, address: next }
+        : { ...s, address: next, city: next.picked?.city ?? "", postalCode: next.picked?.postalCode ?? "", province: next.picked?.province ?? "" },
+    );
+  // un campo resta modificabile solo se il suggerimento scelto non lo porta
+  const editable = (k: "postalCode" | "city") => state.address.picked !== null && !state.address.picked[k];
   const setField = (i: number, p: Partial<WizardField>) => setState((s) => ({ ...s, fields: s.fields.map((f, j) => (j === i ? { ...f, ...p } : f)) }));
 
   /** Crea la struttura e invita il gestore. Se l'invito fallisce l'id resta nello stato: il riprovo aggiorna la stessa struttura. */
@@ -60,6 +71,7 @@ export function AdminWizard() {
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (step === 1 && !state.address.picked) return setTriedStep1(true);
     if (step < LAST) return setStep(step + 1);
     void submit();
   };
@@ -84,9 +96,19 @@ export function AdminWizard() {
         {step === 1 && (
           <div className={ui.formGrid}>
             <FieldBox label={t("adm.wz.name")}>{(id) => <FieldInput id={id} required value={state.name} onChange={(e) => set("name", e.target.value)} />}</FieldBox>
-            <FieldBox label={t("adm.wz.address")}>{(id) => <FieldInput id={id} required value={state.street} onChange={(e) => set("street", e.target.value)} />}</FieldBox>
-            <FieldBox label={t("adm.wz.city")}>{(id) => <FieldInput id={id} required value={state.city} onChange={(e) => set("city", e.target.value)} />}</FieldBox>
-            <FieldBox label={t("adm.wz.zip")}>{(id) => <FieldInput id={id} required inputMode="numeric" pattern="[0-9]{5}" value={state.postalCode} onChange={(e) => set("postalCode", e.target.value)} />}</FieldBox>
+            <AddressCombobox
+              kind="address"
+              label={t("adm.wz.address")}
+              required
+              value={state.address}
+              onChange={setAddress}
+              search={adminApi.geo.suggest}
+              error={triedStep1 && needsPick(state.address) ? t("address.pick-from-list") : undefined}
+            />
+            <FieldBox label={t("adm.wz.city")}>{(id) => <FieldInput id={id} required readOnly={!editable("city")} value={state.city} onChange={(e) => set("city", e.target.value)} />}</FieldBox>
+            <FieldBox label={t("adm.wz.zip")}>
+              {(id) => <FieldInput id={id} required inputMode="numeric" pattern="[0-9]{5}" readOnly={!editable("postalCode")} value={state.postalCode} onChange={(e) => set("postalCode", e.target.value)} />}
+            </FieldBox>
           </div>
         )}
 
@@ -167,7 +189,7 @@ export function AdminWizard() {
                   {(
                     [
                       ["adm.wz.sumStructure", state.name],
-                      ["adm.wz.sumAddress", state.street],
+                      ["adm.wz.sumAddress", state.address.text],
                       ["adm.wz.sumCity", state.city],
                       ["adm.wz.sumZip", state.postalCode],
                       ...state.fields.flatMap((f) => [
@@ -189,7 +211,6 @@ export function AdminWizard() {
                 </tbody>
               </table>
             </div>
-            <p className={ui.small}>{t("adm.wz.coordsWarn")}</p>
             <div className={ui.formGrid}>
               <FieldBox label={t("adm.ov.inviteEmail")}>{(id) => <FieldInput id={id} type="email" required value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />}</FieldBox>
             </div>

@@ -18,8 +18,6 @@ import {
 } from "../../channels/linking";
 import { requestAccountDeletion } from "../../domain/account";
 import { setPlayerHome } from "../../domain/prefs";
-import { geocode, reverseGeocode } from "../../metering/providers/photon";
-import { ProviderError } from "../../metering/providers/errors";
 import { inShortOperation } from "../../channels/ops";
 import { requireUser } from "../../http/auth";
 import { buildChannels, buildMe, setPrimaryChannel } from "../../http/me";
@@ -29,17 +27,6 @@ import { clearSessionCookie } from "../../http/session";
 import { httpError, parse, requireUserId } from "../../http/util";
 
 const { users, authMethods, playerPrefs, fields, channelLinks, pushSubscriptions } = schema;
-
-/** Un solo candidato per etichetta (confronto senza maiuscole e spazi ai bordi). */
-export function dedupeByLabel<T extends { label: string }>(items: T[]): T[] {
-  const seen = new Set<string>();
-  return items.filter((i) => {
-    const k = i.label.trim().toLowerCase();
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-}
 
 export function prefsView(p: typeof playerPrefs.$inferSelect | undefined) {
   return {
@@ -58,7 +45,6 @@ export function meRouter(opts: AppOptions): Router {
   const r = Router();
   r.use(requireUser);
   const linkLimit = limiter(opts.rateLimit, 10 * 60_000, 20);
-  const geocodeLimit = limiter(opts.rateLimit, 60_000, 30);
   const strict = limiter(opts.rateLimit, 10 * 60_000, 30);
 
   /** Eliminazione account (docs/00 F12): con grazia > 0 e' una richiesta, annullata dal prossimo accesso. */
@@ -137,34 +123,6 @@ export function meRouter(opts: AppOptions): Router {
     const userId = requireUserId(req);
     const { home, radiusKm } = parse(HomeSchema, req.body);
     res.json(prefsView(await setPlayerHome(userId, home, radiusKm)));
-  });
-
-  r.get("/geocode", geocodeLimit, async (req, res) => {
-    const userId = requireUserId(req);
-    const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
-    if (q.length < 3 || q.length > 200) throw httpError(400, "invalid_query");
-    const [p] = await db.select().from(playerPrefs).where(eq(playerPrefs.userId, userId));
-    const bias = p?.homeLat != null && p.homeLng != null ? { lat: p.homeLat, lng: p.homeLng } : undefined;
-    try {
-      res.json({ results: dedupeByLabel(await geocode(q, bias)) });
-    } catch (e) {
-      if (e instanceof ProviderError) throw httpError(502, "geocoder_unavailable");
-      throw e;
-    }
-  });
-
-  /** «Usa la mia posizione»: da una coordinata del dispositivo all'indirizzo piu vicino. */
-  r.get("/geocode/reverse", geocodeLimit, async (req, res) => {
-    const num = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
-    const lat = num(req.query.lat);
-    const lng = num(req.query.lng);
-    if (!(Math.abs(lat) <= 90) || !(Math.abs(lng) <= 180)) throw httpError(400, "invalid_query");
-    try {
-      res.json({ results: dedupeByLabel(await reverseGeocode(lat, lng)) });
-    } catch (e) {
-      if (e instanceof ProviderError) throw httpError(502, "geocoder_unavailable");
-      throw e;
-    }
   });
 
   /* ───────── Canali (UC24) ───────── */

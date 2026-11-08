@@ -92,7 +92,7 @@ Tab (segmenti): «Panoramica», «Anagrafica», «Campi», «Contatti», «Reper
 - Campi: «Nome», «Indirizzo», «Civico», «Comune», «Provincia», «CAP» (5 cifre), «Paese», «Latitudine», «Longitudine», «Fuso orario» (sola lettura, `Europe/Rome`). Nel mockup le etichette coordinate hanno il suffisso «· demo»: si toglie.
 - «Note operative interne» (textarea) con nota «Le note interne non vengono mostrate nell'area utente.»
 - Pulsante «Salva modifiche».
-- Coordinate: geocoding con `GOOGLE_MAPS_API_KEY` se presente, sempre modificabili; flag «verificata». Se mancano o sono incerte, nessuna distanza viene calcolata e la struttura non entra nelle ricerche per raggio.
+- Coordinate: vengono solo dall'autocompletamento dell'indirizzo (Photon, `GET /api/geo/suggest`, `PHOTON_URL`), non si digitano a mano; l'indirizzo scelto dall'admin le segna «verificate», quello scelto dal gestore no. Se mancano, nessuna distanza viene calcolata e la struttura non entra nelle ricerche per raggio.
 
 **Campi** (`adminFieldsTable()`)
 - Card con titolo «I campi della struttura» e pulsante «+ Aggiungi campo».

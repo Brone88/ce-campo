@@ -272,6 +272,8 @@ describe("8. PUT /gestore/structure drops coordinatesVerified when the coordinat
     const w = world();
     const s = await w.structure();
     const g = s.gestoreId;
+    // Le coordinate dei test world sono sparse per il mondo; l'API accetta solo l'Italia.
+    await db.update(schema.structures).set({ lat: 41.9, lng: 12.5 }).where(eq(schema.structures.id, s.id));
     const [row] = await db.select().from(schema.structures).where(eq(schema.structures.id, s.id));
     expect(row!.coordinatesVerified).toBe(true);
     const same = await as(g).put(`/api/gestore/structure?structureId=${s.id}`).send({ name: s.name, lat: row!.lat, lng: row!.lng });

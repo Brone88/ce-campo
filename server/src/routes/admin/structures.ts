@@ -9,6 +9,7 @@ import {
   AdminPreferredSchema,
   AdminStructureCreateSchema,
   AdminStructurePatchSchema,
+  adminAddressSent,
   CallWindowsSchema,
   FieldInputSchema,
   FieldPatchSchema,
@@ -129,6 +130,10 @@ function toColumns(b: ReturnType<typeof AdminStructurePatchSchema.parse>): Updat
   void _f;
   const out: Update = { ...rest };
   if (contactPhoneE164 !== undefined) out.contactPhoneE164 = contactPhoneE164;
+  // L'indirizzo scelto dall'admin dall'autocompletamento porta con se' coordinate verificate.
+  if (adminAddressSent(b)) out.coordinatesVerified = true;
+  // indirizzo svuotato (tutti e cinque i campi nulli): via le coordinate e il loro bollino di verifica
+  else if ([b.street, b.streetNumber, b.postalCode, b.city, b.province].every((v) => v === null)) Object.assign(out, { lat: null, lng: null, coordinatesVerified: false });
   if (operationalAuthorization !== undefined) out.operationalAuthorizationAt = operationalAuthorization ? new Date() : null;
   return out;
 }

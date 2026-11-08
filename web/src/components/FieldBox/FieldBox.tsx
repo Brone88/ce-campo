@@ -23,7 +23,7 @@ export function FieldBox({ label, value, children, error, disabled }: FieldBoxPr
         </label>
         {children(id)}
         {error && (
-          <p className={styles.error} role="alert">
+          <p id={`${id}-error`} className={styles.error} role="alert">
             {error}
           </p>
         )}

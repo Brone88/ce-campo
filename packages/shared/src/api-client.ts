@@ -152,12 +152,17 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     googleStartUrl: () => `${base}/api/auth/google/start`,
   };
 
+  /** Geocoding pubblico (Photon), senza sessione. `address`: via e civico per le strutture; `place`: qualsiasi luogo. */
+  const geo = {
+    suggest: (q: string, o: { kind: "address" | "place"; lat?: number; lng?: number }) =>
+      get("/api/geo/suggest", GeocodeResponseSchema, { q, kind: o.kind, ...(o.lat != null && o.lng != null ? { lat: String(o.lat), lng: String(o.lng) } : {}) }),
+    reverse: (lat: number, lng: number) => get("/api/geo/reverse", GeocodeResponseSchema, { lat: String(lat), lng: String(lng) }),
+  };
+
   const me = {
     get: () => get("/api/me", MeResponseSchema),
     prefs: () => get("/api/me/prefs", PrefsSchema),
     savePrefs: (b: Prefs) => put("/api/me/prefs", PrefsSchema, b),
-    geocode: (q: string) => get("/api/me/geocode", GeocodeResponseSchema, { q }),
-    reverseGeocode: (lat: number, lng: number) => get("/api/me/geocode/reverse", GeocodeResponseSchema, { lat: String(lat), lng: String(lng) }),
     deleteAccount: () => del("/api/me", OkSchema),
     setHome: (b: HomeInput) => put("/api/me/home", PrefsSchema, b),
     channels: () => get("/api/me/channels", ChannelsResponseSchema),
@@ -251,6 +256,7 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     },
     auth,
     me,
+    geo,
     player,
     gestore,
     admin,

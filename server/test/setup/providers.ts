@@ -17,9 +17,9 @@ vi.mock("../../src/metering/providers/resend", () => ({
 
 vi.mock("../../src/metering/providers/photon", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/metering/providers/photon")>()),
-  async geocode(q: string, bias?: { lat: number; lng: number }) {
+  async geocode(q: string, opts?: { kind?: "address" | "place"; bias?: { lat: number; lng: number } }) {
     takeFailure("geocode");
-    return fakeGeocode(q, bias);
+    return fakeGeocode(q, opts);
   },
   async reverseGeocode(lat: number, lng: number) {
     takeFailure("geocode");

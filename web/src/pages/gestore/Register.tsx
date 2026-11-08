@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { AddressCombobox, addressParts, emptyAddress, needsPick, savedAddress, type AddressValue } from "../../components/AddressCombobox/AddressCombobox";
 import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
 import { useToast } from "../../components/Toast/Toast";
 import { api, ApiError } from "../../core/api";
@@ -11,7 +12,6 @@ import { PlainFrame } from "../frames";
 import page from "../Page.module.css";
 import form from "../player/Form.module.css";
 import g from "./Gestore.module.css";
-import { splitStreet } from "./Structure";
 
 /** UC27: registrazione del gestore (anonima) -> /gestore/verifiche, dove si verifica il telefono. */
 export function GestoreRegister() {
@@ -29,7 +29,9 @@ export function GestoreRegister() {
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [v, setV] = useState({ structure: "", address: "", postalCode: "", city: "", province: "", notes: "", name: "", email: "", password: "", passwordRepeat: "" });
+  const [v, setV] = useState({ structure: "", postalCode: "", city: "", province: "", notes: "", name: "", email: "", password: "", passwordRepeat: "" });
+  const [address, setAddressState] = useState<AddressValue>(emptyAddress);
+  const [triedSubmit, setTriedSubmit] = useState(false);
   const [mismatch, setMismatch] = useState(false);
   const [inviteGone, setInviteGone] = useState(false);
   const [terms, setTerms] = useState(false);
@@ -38,19 +40,25 @@ export function GestoreRegister() {
     if (k === "password" || k === "passwordRepeat") setMismatch(false);
   };
 
+  // CAP, Comune e Provincia arrivano dal suggerimento scelto; cambiare scelta li rimpiazza, toglierla li svuota.
+  const setAddress = (next: AddressValue) => {
+    setAddressState(next);
+    setV((cur) => (next.picked === address.picked ? cur : { ...cur, postalCode: next.picked?.postalCode ?? "", city: next.picked?.city ?? "", province: next.picked?.province ?? "" }));
+  };
+  // un campo resta modificabile solo se il suggerimento scelto non lo porta
+  const editable = (k: "postalCode" | "city" | "province") => address.picked !== null && !address.picked[k];
+
   // Indirizzo dell'invito: precompilato una volta sola, poi il gestore lo corregge a mano.
   const prefilled = useRef(false);
   useEffect(() => {
     const d = invite.data;
     if (!d || prefilled.current) return;
     prefilled.current = true;
-    setV((cur) => ({
-      ...cur,
-      address: [d.street, d.streetNumber].filter(Boolean).join(" "),
-      postalCode: d.postalCode ?? "",
-      city: d.city ?? "",
-      province: d.province ?? "",
-    }));
+    // con le coordinate dell'admin l'indirizzo vale come scelto; senza, va riscelto dall'elenco
+    const saved = savedAddress(d);
+    setAddressState(saved);
+    // anche senza coordinate si mostrano CAP, Comune e Provincia dell'invito (sola lettura finche' non si sceglie)
+    setV((cur) => ({ ...cur, postalCode: d.postalCode ?? "", city: d.city ?? "", province: d.province ?? "" }));
   }, [invite.data]);
 
   const inviteEmail = invite.data?.email;
@@ -60,6 +68,11 @@ export function GestoreRegister() {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!terms) return;
+    const parts = addressParts(address);
+    if (!parts) {
+      setTriedSubmit(true);
+      return;
+    }
     if (v.password !== v.passwordRepeat) {
       setMismatch(true);
       return;
@@ -67,7 +80,7 @@ export function GestoreRegister() {
     setBusy(true);
     setError(null);
     try {
-      const { street, streetNumber } = splitStreet(v.address);
+      const { street, streetNumber, lat, lng } = parts;
       const me = await api.gestore.register({
         ...(v.name.trim() ? { name: v.name.trim() } : {}),
         email,
@@ -82,6 +95,8 @@ export function GestoreRegister() {
                 postalCode: v.postalCode,
                 city: v.city,
                 ...(v.province.trim() ? { province: v.province.trim() } : {}),
+                lat,
+                lng,
               },
             }
           : {
@@ -92,6 +107,8 @@ export function GestoreRegister() {
                 postalCode: v.postalCode,
                 city: v.city,
                 ...(v.province.trim() ? { province: v.province.trim() } : {}),
+                lat,
+                lng,
                 ...(v.notes.trim() ? { entranceNotes: v.notes.trim() } : {}),
               },
             }),
@@ -149,19 +166,24 @@ export function GestoreRegister() {
           </FieldBox>
         )}
         <p className={g.heading}>{t("gestore.structure.indirizzo-della-struttura")}</p>
-        <FieldBox label={t("gestore.structure.via-piazza-e-numero-civico")}>
-          {(id) => <FieldInput id={id} required autoComplete="street-address" value={v.address} onChange={set("address")} />}
-        </FieldBox>
+        <AddressCombobox
+          kind="address"
+          label={t("gestore.structure.via-piazza-e-numero-civico")}
+          required
+          value={address}
+          onChange={setAddress}
+          error={triedSubmit && needsPick(address) ? t("address.pick-from-list") : undefined}
+        />
         <div className={g.pair}>
           <FieldBox label={t("gestore.structure.cap")}>
-            {(id) => <FieldInput id={id} required inputMode="numeric" pattern="\d{5}" maxLength={5} autoComplete="postal-code" value={v.postalCode} onChange={set("postalCode")} />}
+            {(id) => <FieldInput id={id} required inputMode="numeric" pattern="\d{5}" maxLength={5} autoComplete="postal-code" readOnly={!editable("postalCode")} value={v.postalCode} onChange={set("postalCode")} />}
           </FieldBox>
           <FieldBox label={t("gestore.structure.provincia-sigla")}>
-            {(id) => <FieldInput id={id} maxLength={3} value={v.province} onChange={(e) => setV((cur) => ({ ...cur, province: e.target.value.toUpperCase() }))} />}
+            {(id) => <FieldInput id={id} maxLength={3} readOnly={!editable("province")} value={v.province} onChange={(e) => setV((cur) => ({ ...cur, province: e.target.value.toUpperCase() }))} />}
           </FieldBox>
         </div>
         <FieldBox label={t("gestore.structure.comune")}>
-          {(id) => <FieldInput id={id} required autoComplete="address-level2" value={v.city} onChange={set("city")} />}
+          {(id) => <FieldInput id={id} required autoComplete="address-level2" readOnly={!editable("city")} value={v.city} onChange={set("city")} />}
         </FieldBox>
         {inviteOk ? (
           <FieldBox label={t("gestore.register.invitedEmail")}>

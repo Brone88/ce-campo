@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { GeocodeResponse, HomeInput } from "@cecampo/shared";
+import type { HomeInput } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
-import { FieldInput } from "../../components/FieldBox/FieldBox";
+import { AddressSuggest, emptyAddress, pickAddress, type AddressResult, type AddressValue } from "../../components/AddressCombobox/AddressCombobox";
 import { useToast } from "../../components/Toast/Toast";
 import { api } from "../../core/api";
 import { useCopy } from "../../lib/useCopy";
@@ -11,10 +11,6 @@ import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
 import own from "./Position.module.css";
 
-type Candidate = GeocodeResponse["results"][number];
-
-const MIN_CHARS = 3;
-const DEBOUNCE_MS = 300;
 const RADIUS_MAX = 48;
 
 /** «Dove ti trovi di solito?» (Figma 106:2863): indirizzo (Photon via server) o posizione del dispositivo, più il raggio massimo. */
@@ -24,11 +20,9 @@ export function Position() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const prefs = useQuery({ queryKey: ["me", "prefs"], queryFn: () => api.me.prefs() });
-  const [text, setText] = useState("");
-  const [picked, setPicked] = useState<Candidate | null>(null);
+  const [address, setAddress] = useState<AddressValue>(emptyAddress);
   const [radius, setRadius] = useState(10);
   const [seeded, setSeeded] = useState(false);
-  const [query, setQuery] = useState("");
   const [locating, setLocating] = useState(false);
   const [geoMsg, setGeoMsg] = useState<"geoDenied" | "unavailable" | "none" | null>(null);
 
@@ -47,20 +41,17 @@ export function Position() {
     const p = prefs.data;
     if (!p || seeded) return;
     setSeeded(true);
-    setText((typedAlready) => typedAlready || (p.home?.label ?? ""));
+    // la casa salvata vale come scelta: finché il testo non cambia si può salvare così com'è
+    const h = p.home;
+    setAddress((typedAlready) =>
+      typedAlready.text || !h?.label
+        ? typedAlready
+        : { text: h.label, number: null, picked: { label: h.label, lat: h.lat, lng: h.lng, street: null, houseNumber: null, postalCode: null, city: null, province: null } },
+    );
     setRadius(p.radiusKm);
   }, [prefs.data, seeded]);
 
-  const typed = text.trim();
-  // niente ricerca finché il testo è quello già scelto o quello della posizione attuale
-  const searchable = typed.length >= MIN_CHARS && typed !== picked?.label && typed !== home?.label;
-
-  useEffect(() => {
-    const id = window.setTimeout(() => setQuery(searchable ? typed : ""), DEBOUNCE_MS);
-    return () => window.clearTimeout(id);
-  }, [typed, searchable]);
-
-  const found = useQuery({ queryKey: ["geocode", query], queryFn: () => api.me.geocode(query), enabled: query !== "", staleTime: 60_000, retry: false });
+  const typed = address.text.trim();
 
   const save = useMutation({
     mutationFn: (body: HomeInput) => api.me.setHome(body),
@@ -72,11 +63,10 @@ export function Position() {
     onError: () => toast(t("err.generic")),
   });
 
-  const choose = (r: Candidate) => {
+  const choose = (r: AddressResult) => {
     stamp.current += 1;
     setLocating(false);
-    setPicked(r);
-    setText(r.label);
+    setAddress(pickAddress(r, "place"));
     setGeoMsg(null);
   };
 
@@ -89,7 +79,7 @@ export function Position() {
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         try {
-          const first = (await api.me.reverseGeocode(pos.coords.latitude, pos.coords.longitude)).results[0];
+          const first = (await api.geo.reverse(pos.coords.latitude, pos.coords.longitude)).results[0];
           if (stale()) return;
           if (first) choose(first);
           else setGeoMsg("none");
@@ -108,30 +98,12 @@ export function Position() {
     );
   };
 
-  const live = searchable && query === typed;
-  const results = live && !found.isFetching ? (found.data?.results ?? []) : [];
-  const status = locating
-    ? t("position.searching")
-    : geoMsg
-      ? t(`position.${geoMsg}`)
-      : !searchable
-        ? ""
-        : found.isError && live
-          ? t("position.unavailable")
-          : !live || found.isFetching
-            ? t("position.searching")
-            : results.length
-              ? ""
-              : t("position.none");
+  // durante la geolocalizzazione il messaggio di stato è il suo, non quello della ricerca
+  const status = locating ? t("position.searching") : geoMsg ? t(`position.${geoMsg}`) : undefined;
 
-  // posizione da salvare: il candidato scelto, la posizione attuale se il testo è invariato, nessuna se il campo è vuoto
-  const target: HomeInput["home"] | undefined = picked
-    ? { lat: picked.lat, lng: picked.lng, label: picked.label }
-    : home?.label && typed === home.label
-      ? { lat: home.lat, lng: home.lng, label: home.label }
-      : typed === ""
-        ? null
-        : undefined;
+  // posizione da salvare: il candidato scelto (o la casa già salvata), nessuna se il campo è vuoto
+  const picked = address.picked;
+  const target: HomeInput["home"] | undefined = picked ? { lat: picked.lat, lng: picked.lng, label: picked.label } : typed === "" ? null : undefined;
 
   return (
     <PlayerFrame>
@@ -150,34 +122,22 @@ export function Position() {
         <label className={own.label} htmlFor="position-address">
           {t("position.addressLabel")}
         </label>
-        <FieldInput
+        <AddressSuggest
           id="position-address"
-          className={own.address}
-          type="text"
-          autoComplete="off"
-          value={text}
-          onChange={(e) => {
+          label={t("position.addressLabel")}
+          kind="place"
+          value={address}
+          bias={home ? { lat: home.lat, lng: home.lng } : null}
+          status={status}
+          attribution={false}
+          classNames={{ input: own.address, list: own.results, option: own.result, status: own.status }}
+          onChange={(next) => {
             stamp.current += 1;
             setLocating(false);
-            setText(e.target.value);
-            setPicked(null);
+            setAddress(next);
             setGeoMsg(null);
           }}
         />
-        {results.length > 0 && (
-          <ul className={own.results}>
-            {results.map((r) => (
-              <li key={`${r.lat},${r.lng},${r.label}`}>
-                <button type="button" className={own.result} onClick={() => choose(r)}>
-                  {r.label}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className={own.status} role="status">
-          {status}
-        </p>
         <button type="button" className={own.locate} disabled={locating} onClick={locate}>
           {t("position.useLocation")}
         </button>

@@ -345,8 +345,8 @@ describe("La tua posizione", () => {
     structures: [],
   };
   const results = [
-    { label: "Via Roma, Torino", lat: 45.07, lng: 7.68 },
-    { label: "Via Roma, Napoli", lat: 40.84, lng: 14.25 },
+    { label: "Via Roma, Torino", lat: 45.07, lng: 7.68, street: "Via Roma", houseNumber: null, postalCode: "10121", city: "Torino", province: "TO" },
+    { label: "Via Roma, Napoli", lat: 40.84, lng: 14.25, street: "Via Roma", houseNumber: null, postalCode: "80132", city: "Napoli", province: "NA" },
   ];
 
   beforeEach(() => {
@@ -374,7 +374,7 @@ describe("La tua posizione", () => {
     let saved: unknown = null;
     stubFetch((url, init) => {
       calls.push(`${init?.method ?? "GET"} ${url}`);
-      if (url.includes("/api/me/geocode")) return { results };
+      if (url.includes("/api/geo/suggest")) return { results };
       if (url.endsWith("/api/me/home") && init?.method === "PUT") {
         saved = JSON.parse(String(init.body));
         return prefs({ lat: 40.84, lng: 14.25, label: "Via Roma, Napoli" });
@@ -382,13 +382,13 @@ describe("La tua posizione", () => {
       if (url.includes("/api/me/prefs")) return prefs(null);
     });
     renderPosition();
-    const input = await screen.findByLabelText("Dove ti trovi?");
+    const input = await screen.findByRole("combobox", { name: "Dove ti trovi?" });
     fireEvent.change(input, { target: { value: "Vi" } });
     // nessuna ricerca per il testo troppo corto
     await act(async () => {
       await new Promise((r) => setTimeout(r, 400));
     });
-    expect(calls.filter((c) => c.includes("/api/me/geocode"))).toHaveLength(0);
+    expect(calls.filter((c) => c.includes("/api/geo/suggest"))).toHaveLength(0);
     fireEvent.change(input, { target: { value: "Via Roma" } });
     fireEvent.click(await screen.findByText("Via Roma, Napoli"));
     expect(input).toHaveValue("Via Roma, Napoli");
@@ -397,16 +397,16 @@ describe("La tua posizione", () => {
     await screen.findByText("pagina account");
     expect(saved).toEqual({ home: { lat: 40.84, lng: 14.25, label: "Via Roma, Napoli" }, radiusKm: 10 });
     // una sola ricerca: quella del testo lungo abbastanza
-    expect(calls.filter((c) => c.includes("/api/me/geocode"))).toHaveLength(1);
+    expect(calls.filter((c) => c.includes("/api/geo/suggest"))).toHaveLength(1);
   });
 
   test("modificare il testo dopo la scelta disabilita il salvataggio", async () => {
     stubFetch((url) => {
-      if (url.includes("/api/me/geocode")) return { results };
+      if (url.includes("/api/geo/suggest")) return { results };
       if (url.includes("/api/me/prefs")) return prefs(null);
     });
     renderPosition();
-    const input = await screen.findByLabelText("Dove ti trovi?");
+    const input = await screen.findByRole("combobox", { name: "Dove ti trovi?" });
     fireEvent.change(input, { target: { value: "Via Roma" } });
     fireEvent.click(await screen.findByText("Via Roma, Napoli"));
     const saveBtn = screen.getByText("Salva posizione predefinita");
@@ -425,7 +425,7 @@ describe("La tua posizione", () => {
       if (url.includes("/api/me/prefs")) return prefs({ lat: 45.07, lng: 7.68, label: "Via Roma, Torino" });
     });
     renderPosition();
-    const input = await screen.findByLabelText("Dove ti trovi?");
+    const input = await screen.findByRole("combobox", { name: "Dove ti trovi?" });
     await waitFor(() => expect(input).toHaveValue("Via Roma, Torino"));
     expect(screen.queryByText("Rimuovi")).not.toBeInTheDocument();
     fireEvent.change(input, { target: { value: "" } });
@@ -459,7 +459,7 @@ describe("La tua posizione", () => {
     let body: unknown = null;
     stubFetch((url, init) => {
       urls.push(url);
-      if (url.includes("/api/me/geocode/reverse")) return { results: [{ label: "Via di Monteverde, Roma", lat: 41.88, lng: 12.45 }] };
+      if (url.includes("/api/geo/reverse")) return { results: [{ label: "Via di Monteverde, Roma", lat: 41.88, lng: 12.45, street: "Via di Monteverde", houseNumber: null, postalCode: null, city: "Roma", province: "RM" }] };
       if (url.endsWith("/api/me/home") && init?.method === "PUT") {
         body = JSON.parse(String(init.body));
         return prefs({ lat: 41.88, lng: 12.45, label: "Via di Monteverde, Roma" });
@@ -467,7 +467,7 @@ describe("La tua posizione", () => {
       if (url.includes("/api/me/prefs")) return prefs(null);
     });
     renderPosition();
-    const input = await screen.findByLabelText("Dove ti trovi?");
+    const input = await screen.findByRole("combobox", { name: "Dove ti trovi?" });
     fireEvent.click(screen.getByText("⌖ Usa la mia posizione"));
     await waitFor(() => expect(input).toHaveValue("Via di Monteverde, Roma"));
     expect(urls.some((u) => u.includes("lat=41.88") && u.includes("lng=12.45"))).toBe(true);
@@ -480,7 +480,7 @@ describe("La tua posizione", () => {
     vi.stubGlobal("navigator", { ...navigator, geolocation: { getCurrentPosition: (_ok: unknown, fail: () => void) => fail() } });
     stubFetch((url) => (url.includes("/api/me/prefs") ? prefs(null) : undefined));
     renderPosition();
-    const input = await screen.findByLabelText("Dove ti trovi?");
+    const input = await screen.findByRole("combobox", { name: "Dove ti trovi?" });
     fireEvent.click(screen.getByText("⌖ Usa la mia posizione"));
     expect(await screen.findByText("Posizione del dispositivo non disponibile. Cerca un indirizzo.")).toBeInTheDocument();
     expect(input).toHaveValue("");
@@ -494,12 +494,12 @@ describe("La tua posizione", () => {
       geolocation: { getCurrentPosition: (ok: (p: unknown) => void) => (finish = () => ok({ coords: { latitude: 41.88, longitude: 12.45 } })) },
     });
     stubFetch((url) => {
-      if (url.includes("/api/me/geocode/reverse")) return { results: [{ label: "Via di Monteverde, Roma", lat: 41.88, lng: 12.45 }] };
-      if (url.includes("/api/me/geocode")) return { results };
+      if (url.includes("/api/geo/reverse")) return { results: [{ label: "Via di Monteverde, Roma", lat: 41.88, lng: 12.45, street: "Via di Monteverde", houseNumber: null, postalCode: null, city: "Roma", province: "RM" }] };
+      if (url.includes("/api/geo/suggest")) return { results };
       if (url.includes("/api/me/prefs")) return prefs(null);
     });
     renderPosition();
-    const input = await screen.findByLabelText("Dove ti trovi?");
+    const input = await screen.findByRole("combobox", { name: "Dove ti trovi?" });
     // 1) l'utente scrive mentre il dispositivo risponde
     fireEvent.click(screen.getByText("⌖ Usa la mia posizione"));
     fireEvent.change(input, { target: { value: "Via Ro" } });

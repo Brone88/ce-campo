@@ -106,9 +106,9 @@ export function gestoreRouter(opts: AppOptions): Router {
     const token = String(req.params.token);
     if (token.length < 20 || token.length > 200) throw httpError(404, "invalid_invite");
     const data = await findManagerInvite(token);
-    const [st] = data ? await db.select({ name: structures.name, managerUserId: structures.managerUserId, street: structures.street, streetNumber: structures.streetNumber, postalCode: structures.postalCode, city: structures.city, province: structures.province }).from(structures).where(eq(structures.id, data.structureId)) : [];
+    const [st] = data ? await db.select({ name: structures.name, managerUserId: structures.managerUserId, street: structures.street, streetNumber: structures.streetNumber, postalCode: structures.postalCode, city: structures.city, province: structures.province, lat: structures.lat, lng: structures.lng }).from(structures).where(eq(structures.id, data.structureId)) : [];
     if (!data || !st || st.managerUserId) throw httpError(404, "invalid_invite");
-    res.json({ email: data.email, structureName: st.name, street: st.street, streetNumber: st.streetNumber, postalCode: st.postalCode, city: st.city, province: st.province });
+    res.json({ email: data.email, structureName: st.name, street: st.street, streetNumber: st.streetNumber, postalCode: st.postalCode, city: st.city, province: st.province, lat: st.lat, lng: st.lng });
   });
 
   r.post("/register", strict, async (req, res) => {
@@ -138,7 +138,7 @@ export function gestoreRouter(opts: AppOptions): Router {
           // Solo una struttura ancora senza gestore: un invito non sostituisce un gestore gia' assegnato.
           const [linked] = await tx
             .update(structures)
-            .set({ ...(b.address ? { street: b.address.street, streetNumber: b.address.streetNumber ?? null, postalCode: b.address.postalCode, city: b.address.city, province: b.address.province ?? null } : {}), managerUserId: u!.id, contactName: b.name || null, updatedAt: now, version: sql`${structures.version} + 1` })
+            .set({ ...(b.address ? { street: b.address.street, streetNumber: b.address.streetNumber ?? null, postalCode: b.address.postalCode, city: b.address.city, province: b.address.province ?? null, lat: b.address.lat, lng: b.address.lng, coordinatesVerified: sql`case when ${structures.lat} is not distinct from ${b.address.lat} and ${structures.lng} is not distinct from ${b.address.lng} then ${structures.coordinatesVerified} else false end` } : {}), managerUserId: u!.id, contactName: b.name || null, updatedAt: now, version: sql`${structures.version} + 1` })
             .where(and(eq(structures.id, invite.structureId), isNull(structures.managerUserId)))
             .returning({ id: structures.id });
           if (!linked) throw httpError(409, "structure_has_manager");
@@ -157,7 +157,7 @@ export function gestoreRouter(opts: AppOptions): Router {
           const s = b.structure!;
           const [st] = await tx
             .insert(structures)
-            .values({ ...s, name: s.name, status: "draft", serviceState: "setup", managerUserId: u!.id, contactName: b.name || null })
+            .values({ ...s, province: s.province ?? null, coordinatesVerified: false, name: s.name, status: "draft", serviceState: "setup", managerUserId: u!.id, contactName: b.name || null })
             .returning({ id: structures.id });
           await tx.insert(structureMembers).values({ structureId: st!.id, userId: u!.id });
         }
@@ -208,7 +208,7 @@ export function gestoreRouter(opts: AppOptions): Router {
   r.put("/structure", async (req, res) => {
     const id = ownedStructure(req, queryStr(req, "structureId"));
     const b = parse(StructureUpdateSchema, req.body);
-    // Le coordinate cambiate a mano non sono piu' "verificate" da una geocodifica.
+    // Indirizzo e coordinate si scrivono insieme (lo schema li vuole insieme). Coordinate cambiate = non piu' "verificate" dall'admin.
     const patch: Partial<typeof structures.$inferInsert> = { ...b, updatedAt: new Date() };
     const before = await loadStructure(id);
     if ((b.lat !== undefined && b.lat !== before.lat) || (b.lng !== undefined && b.lng !== before.lng)) patch.coordinatesVerified = false;

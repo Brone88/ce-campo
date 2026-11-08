@@ -2,13 +2,15 @@
  * Contratto client <-> server: il client tipizzato di @cecampo/shared (schemi zod di richieste e risposte) contro l'app vera.
  * Se una risposta si discosta dallo schema condiviso, `schema.parse` nel client fallisce qui.
  */
+import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { ApiError, createApiClient } from "@cecampo/shared";
 import { env } from "../../src/config/env";
+import { schema } from "../../src/db/client";
 import { totp } from "../../src/http/totp";
 import { resetAdminLockouts } from "../../src/routes/admin/auth";
 import { checkFor } from "../domain/helpers";
-import { closeDb, createTestSession, listen, slot, World } from "./helpers";
+import { closeDb, createTestSession, db, listen, slot, World } from "./helpers";
 
 afterAll(closeDb);
 
@@ -53,7 +55,10 @@ describe("typed client against the real API", () => {
       expect(me).toMatchObject({ canBook: true, missing: [], user: { id: p.id } });
       const prefs = await api.me.prefs();
       expect(prefs.orderedFieldIds).toEqual([f1.id, f2.id]);
-      await g.gestore.updateStructure({ street: "Via Roma", streetNumber: "1", postalCode: "00100", city: "Roma" }, s2.id);
+      await g.gestore.updateStructure({ street: "Via Roma", streetNumber: "1", postalCode: "00100", city: "Roma", lat: 41.9, lng: 12.5 }, s2.id);
+      // L'API accetta solo coordinate italiane; il test world sta altrove: si rimette la struttura accanto al giocatore.
+      const [orig] = await db.select({ lat: schema.structures.lat, lng: schema.structures.lng }).from(schema.structures).where(eq(schema.structures.id, s1.id));
+      await db.update(schema.structures).set({ lat: orig!.lat!, lng: orig!.lng! }).where(eq(schema.structures.id, s2.id));
       expect((await api.me.savePrefs({ ...prefs, radiusKm: 15 })).radiusKm).toBe(15);
       expect((await api.player.catalog()).fields.map((f) => f.fieldId)).toEqual(expect.arrayContaining([f1.id, f2.id]));
 

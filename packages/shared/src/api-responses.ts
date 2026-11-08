@@ -19,7 +19,18 @@ export type ApiErrorBody = z.infer<typeof ApiErrorSchema>;
 export const OkSchema = z.object({ ok: z.literal(true) });
 
 export const GeocodeResponseSchema = z.object({
-  results: z.array(z.object({ label: z.string(), lat: z.number(), lng: z.number() })),
+  results: z.array(
+    z.object({
+      label: z.string(),
+      lat: z.number(),
+      lng: z.number(),
+      street: z.string().nullable(),
+      houseNumber: z.string().nullable(),
+      postalCode: z.string().nullable(),
+      city: z.string().nullable(),
+      province: z.string().nullable(),
+    }),
+  ),
 });
 export type GeocodeResponse = z.infer<typeof GeocodeResponseSchema>;
 
@@ -217,6 +228,8 @@ export const GestoreInviteInfoSchema = z.object({
   postalCode: z.string().nullable(),
   city: z.string().nullable(),
   province: z.string().nullable(),
+  lat: z.number().nullable(),
+  lng: z.number().nullable(),
 });
 export type GestoreInviteInfo = z.infer<typeof GestoreInviteInfoSchema>;
 
