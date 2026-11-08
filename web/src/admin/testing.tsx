@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
 import { vi } from "vitest";
 import { ToastProvider } from "../components/Toast/Toast";
 import { StaticConfigProvider } from "../config/ConfigProvider";
@@ -45,22 +45,33 @@ function Where() {
   return <p data-testid="where">{l.pathname + l.search}</p>;
 }
 
+function Shell() {
+  return (
+    <>
+      <Outlet />
+      <Where />
+    </>
+  );
+}
+
 /** Render con React Query, toast, configurazione e router; `routes` permette di aggiungere pagine di arrivo. */
 export function renderAdmin(ui: ReactElement, opts: { path: string; route: string; extra?: Array<[string, ReactElement]> }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // router a oggetti: le pagine con useBlocker lo richiedono
+  const router = createMemoryRouter(
+    [
+      {
+        element: <Shell />,
+        children: [{ path: opts.path, element: ui }, ...(opts.extra ?? []).map(([path, element]) => ({ path, element }))],
+      },
+    ],
+    { initialEntries: [opts.route] },
+  );
   return render(
     <StaticConfigProvider config={testConfig()}>
       <QueryClientProvider client={client}>
         <ToastProvider>
-          <MemoryRouter initialEntries={[opts.route]}>
-            <Routes>
-              <Route path={opts.path} element={ui} />
-              {(opts.extra ?? []).map(([p, el]) => (
-                <Route key={p} path={p} element={el} />
-              ))}
-            </Routes>
-            <Where />
-          </MemoryRouter>
+          <RouterProvider router={router} />
         </ToastProvider>
       </QueryClientProvider>
     </StaticConfigProvider>,

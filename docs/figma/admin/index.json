@@ -153,5 +153,20 @@
   "slug": "wizard-success",
   "id": "98:2799",
   "name": "Admin · wizard-success · Struttura configurata"
+ },
+ {
+  "slug": "cr14-exit",
+  "id": "132:2863",
+  "name": "Admin · Uscire senza salvare?"
+ },
+ {
+  "slug": "cr14-invite-ready",
+  "id": "132:2895",
+  "name": "Admin · Invito preparato"
+ },
+ {
+  "slug": "cr14-gestore-invite",
+  "id": "132:2903",
+  "name": "Gestore · Registrazione da invito"
  }
 ]

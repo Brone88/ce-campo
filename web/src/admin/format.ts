@@ -27,7 +27,7 @@ export const timeToMinutes = (v: string) => {
 
 /** «12,50» o «12.5» -> centesimi interi; NaN se non valido. */
 export const eurosToCents = (v: string) => {
-  // Vuoto non è zero: un prezzo mancante resta invalido anche con «Salva bozza».
+  // Vuoto non è zero: un prezzo mancante resta invalido.
   if (v.trim() === "") return Number.NaN;
   const n = Number(v.replace(",", "."));
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : Number.NaN;

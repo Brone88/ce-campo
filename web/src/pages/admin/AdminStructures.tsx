@@ -29,7 +29,7 @@ export function AdminStructures() {
   const data = q.data;
   const by = data?.stats.byStatus ?? {};
   const todo = data?.stats.toComplete;
-  const todoReason = todo?.firstReason === "operational_authorization" ? "adm.list.todoAuth" : todo?.firstReason ? checkKey(todo.firstReason) : null;
+  const todoReason = todo?.firstReason ? checkKey(todo.firstReason) : null;
   const count = (kind: "Active" | "Suspended" | "Draft", n: number) => t(`adm.list.foot${kind}${n === 1 ? "One" : ""}`, { n });
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 

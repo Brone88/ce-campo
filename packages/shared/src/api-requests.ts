@@ -124,6 +124,8 @@ export const GestoreRegisterSchema = z.object({
   structure: z.object({ name: z.string().trim().min(1).max(160), ...addressFields }).optional(),
   /** Invito dell'admin: lega l'account a una struttura gia' creata. */
   inviteToken: z.string().min(20).max(200).optional(),
+  /** Indirizzo corretto dal gestore invitato; vale solo con `inviteToken` (il nome non e' mai modificabile). */
+  address: z.object({ street: addressFields.street, streetNumber: addressFields.streetNumber, postalCode: addressFields.postalCode, city: addressFields.city, province: addressFields.province }).optional(),
 });
 export type GestoreRegister = z.infer<typeof GestoreRegisterSchema>;
 

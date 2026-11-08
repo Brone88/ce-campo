@@ -27,6 +27,7 @@ import { GestoreFields } from "./pages/gestore/Fields";
 import { GestoreChannels } from "./pages/gestore/Channels";
 import { GestoreSubscription } from "./pages/gestore/Subscription";
 import { GestoreRegister } from "./pages/gestore/Register";
+import { GestoreVerifiche } from "./pages/gestore/Verifiche";
 import { GestoreBookingDetail, GestoreConflictForm } from "./pages/gestore/BookingDetail";
 import { GestoreEventDetail } from "./pages/gestore/EventDetail";
 
@@ -81,6 +82,7 @@ export const routes: AppRoute[] = [
   { path: "/gestore/account/canali", element: <GestoreChannels />, access: "gestore" },
   // Registrazione anonima: dopo l'invio ha già una sessione, quindi non usa la guardia «guest»
   { path: "/gestore/registrazione", element: <GestoreRegister /> },
+  { path: "/gestore/verifiche", element: <GestoreVerifiche />, access: "gestore" },
   { path: "/gestore/prenotazioni/:id", element: <GestoreBookingDetail />, access: "gestore" },
   { path: "/gestore/prenotazioni/:id/variazione", element: <GestoreConflictForm />, access: "gestore" },
   { path: "/gestore/eventi/:id", element: <GestoreEventDetail />, access: "gestore" },

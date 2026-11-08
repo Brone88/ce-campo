@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
@@ -11,77 +11,8 @@ import { PlainFrame } from "../frames";
 import page from "../Page.module.css";
 import form from "../player/Form.module.css";
 import g from "./Gestore.module.css";
+import { OtpStep } from "./OtpStep";
 import { splitStreet } from "./Structure";
-
-interface OtpStepProps {
-  phone: string;
-  onResend: () => Promise<void>;
-  onVerified: () => void;
-  onCancel: () => void;
-}
-
-/** UC27 «COLLEGAMENTO SICURO · Verifica telefono». */
-function OtpStep({ phone, onResend, onVerified, onCancel }: OtpStepProps) {
-  const t = useCopy();
-  const toast = useToast();
-  const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const verify = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await api.gestore.phoneOtpVerify({ phone, code });
-      onVerified();
-    } catch (err) {
-      const c = err instanceof ApiError ? err.code : undefined;
-      if (c === "send_failed") {
-        // Errore tecnico del provider: il codice non e' stato giudicato, quindi nessun errore sul campo.
-        toast(t("gestore.otp.sendFailed"));
-        return;
-      }
-      setError(c === "expired" ? t("gestore.otp.expired") : t("gestore.otp.invalid"));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const resend = async () => {
-    setBusy(true);
-    try {
-      await onResend();
-    } catch (err) {
-      const c = err instanceof ApiError ? err.code : undefined;
-      toast(c === "cooldown" ? t("gestore.otp.cooldown") : t("gestore.otp.sendFailed"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <>
-      <section>
-        <p className={g.heading}>{t("gestore.structure.collegamento-sicuro")}</p>
-        <h1 className={page.title}>{t("gestore.structure.verifica-telefono")}</h1>
-      </section>
-      <form className={form.form} onSubmit={verify}>
-        <FieldBox label={t("gestore.structure.codice-di-verifica")} error={error ?? undefined}>
-          {(id) => <FieldInput id={id} inputMode="numeric" autoComplete="one-time-code" pattern="\d{4,8}" required value={code} onChange={(e) => setCode(e.target.value)} />}
-        </FieldBox>
-        <ActionButton type="submit" disabled={busy || !/^\d{4,8}$/.test(code)}>
-          {t("gestore.structure.verifica-e-collega")}
-        </ActionButton>
-        <ActionButton variant="secondary" disabled={busy} onClick={() => void resend()}>
-          {t("gestore.structure.invia-di-nuovo")}
-        </ActionButton>
-        <ActionButton variant="secondary" onClick={onCancel}>
-          {t("gestore.structure.annulla")}
-        </ActionButton>
-      </form>
-    </>
-  );
-}
 
 /** UC27: registrazione del gestore (anonima) -> verifica OTP del telefono -> dati della struttura. */
 export function GestoreRegister() {
@@ -106,6 +37,21 @@ export function GestoreRegister() {
   const [terms, setTerms] = useState(false);
   const set = (k: keyof typeof v) => (e: { target: { value: string } }) => setV((cur) => ({ ...cur, [k]: e.target.value }));
 
+  // Indirizzo dell'invito: precompilato una volta sola, poi il gestore lo corregge a mano.
+  const prefilled = useRef(false);
+  useEffect(() => {
+    const d = invite.data;
+    if (!d || prefilled.current) return;
+    prefilled.current = true;
+    setV((cur) => ({
+      ...cur,
+      address: [d.street, d.streetNumber].filter(Boolean).join(" "),
+      postalCode: d.postalCode ?? "",
+      city: d.city ?? "",
+      province: d.province ?? "",
+    }));
+  }, [invite.data]);
+
   const inviteEmail = invite.data?.email;
   const inviteOk = !!inviteToken && !!invite.data;
   const email = inviteEmail ?? v.email;
@@ -128,7 +74,16 @@ export function GestoreRegister() {
         terms: true,
         phone: v.phone,
         ...(inviteOk
-          ? { inviteToken }
+          ? {
+              inviteToken,
+              address: {
+                street,
+                ...(streetNumber ? { streetNumber } : {}),
+                postalCode: v.postalCode,
+                city: v.city,
+                ...(v.province.trim() ? { province: v.province.trim() } : {}),
+              },
+            }
           : {
               structure: {
                 name: v.structure,
@@ -148,7 +103,8 @@ export function GestoreRegister() {
       } catch (err) {
         const c = err instanceof ApiError ? err.code : undefined;
         toast(c === "phone_in_use" ? t("gestore.otp.phoneInUse") : t("gestore.otp.sendFailed"));
-        setStep("otp");
+        // l'account esiste già: si prosegue dalle verifiche, dove il numero si può correggere
+        navigate("/gestore/verifiche", { replace: true });
       }
     } catch (err) {
       const c = err instanceof ApiError ? err.code : undefined;
@@ -169,10 +125,9 @@ export function GestoreRegister() {
           phone={v.phone}
           onResend={requestOtp}
           onVerified={() => {
-            void qc.invalidateQueries({ queryKey: ME_KEY });
-            navigate("/gestore/account/struttura", { replace: true });
+            // il telefono verificato attiva la struttura: si rilegge `me` prima di cambiare pagina
+            void qc.refetchQueries({ queryKey: ME_KEY }).then(() => navigate("/gestore/verifiche", { replace: true }));
           }}
-          onCancel={() => setStep("form")}
         />
       </PlainFrame>
     );
@@ -204,14 +159,17 @@ export function GestoreRegister() {
         <p className={g.heading}>{t("gestore.structure.registrazione-gestore")}</p>
         <h1 className={page.title}>{t("gestore.structure.configura-la-tua-struttura")}</h1>
         <p className={page.lede}>{t("gestore.structure.telefono-verificato-obbligatorio-nes")}</p>
-        {inviteOk ? <p className={page.lede}>{t("gestore.register.inviteFor", { name: invite.data!.structureName })}</p> : null}
       </section>
       <form className={form.form} onSubmit={submit}>
-        {inviteOk ? null : (
-          <>
-        <FieldBox label={t("gestore.structure.nome-della-struttura")}>
-          {(id) => <FieldInput id={id} required maxLength={160} value={v.structure} onChange={set("structure")} />}
-        </FieldBox>
+        {inviteOk ? (
+          <FieldBox label={t("gestore.structure.nome-della-struttura")}>
+            {(id) => <FieldInput id={id} readOnly value={invite.data!.structureName} />}
+          </FieldBox>
+        ) : (
+          <FieldBox label={t("gestore.structure.nome-della-struttura")}>
+            {(id) => <FieldInput id={id} required maxLength={160} value={v.structure} onChange={set("structure")} />}
+          </FieldBox>
+        )}
         <p className={g.heading}>{t("gestore.structure.indirizzo-della-struttura")}</p>
         <FieldBox label={t("gestore.structure.via-piazza-e-numero-civico")}>
           {(id) => <FieldInput id={id} required autoComplete="street-address" value={v.address} onChange={set("address")} />}
@@ -227,10 +185,14 @@ export function GestoreRegister() {
         <FieldBox label={t("gestore.structure.comune")}>
           {(id) => <FieldInput id={id} required autoComplete="address-level2" value={v.city} onChange={set("city")} />}
         </FieldBox>
-        <FieldBox label={t("gestore.structure.indicazioni-per-l-ingresso-facoltati")}>
-          {(id) => <FieldTextarea id={id} maxLength={500} value={v.notes} onChange={set("notes")} />}
-        </FieldBox>
-          </>
+        {inviteOk ? (
+          <FieldBox label={t("gestore.register.invitedEmail")}>
+            {(id) => <FieldInput id={id} readOnly type="email" autoComplete="email" value={email} />}
+          </FieldBox>
+        ) : (
+          <FieldBox label={t("gestore.structure.indicazioni-per-l-ingresso-facoltati")}>
+            {(id) => <FieldTextarea id={id} maxLength={500} value={v.notes} onChange={set("notes")} />}
+          </FieldBox>
         )}
         <FieldBox label={t("gestore.structure.referente")}>
           {(id) => <FieldInput id={id} required autoComplete="name" value={v.name} onChange={set("name")} />}
@@ -238,9 +200,11 @@ export function GestoreRegister() {
         <FieldBox label={t("gestore.structure.telefono")}>
           {(id) => <FieldInput id={id} required type="tel" autoComplete="tel" value={v.phone} onChange={set("phone")} />}
         </FieldBox>
-        <FieldBox label={t("register.email")}>
-          {(id) => <FieldInput id={id} required type="email" autoComplete="email" value={email} readOnly={inviteOk} onChange={set("email")} />}
-        </FieldBox>
+        {inviteOk ? null : (
+          <FieldBox label={t("register.email")}>
+            {(id) => <FieldInput id={id} required type="email" autoComplete="email" value={v.email} onChange={set("email")} />}
+          </FieldBox>
+        )}
         <FieldBox label={t("register.password")} error={error ?? undefined}>
           {(id) => <FieldInput id={id} required type="password" autoComplete="new-password" minLength={8} value={v.password} onChange={set("password")} />}
         </FieldBox>

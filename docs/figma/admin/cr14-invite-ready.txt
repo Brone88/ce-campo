@@ -1,0 +1,8 @@
+# Admin · Invito preparato [132:2895]
+# Fonte: Figma 7K9SRPcHIBd1wB2kBSV2gw section 132:2862 «CR 14 · Uscita, invito e registrazione da invito», REST 2026-11-08 (depth=2: la fetch completa è andata in 429)
+FRAME Admin · Invito preparato [132:2895] 620x310 fill=#ffffff r=18.0
+  T 'INVITO GESTORE' 570x15 Inter 600 12.0px fill=#214a3b
+  T 'Invito preparato' 570x31 Inter 600 26.0px fill=#214a3b
+  T 'Circolo degli Ulivi · gestore@example.com' 570x18 Inter 400 15.0px fill=#214a3b
+  T 'Simulazione: nessuna email viene inviata.' 570x17 Inter 400 14.0px fill=#57665c
+  FRAME Apri invito demo [132:2900] 180x46 fill=#214a3b r=9.0

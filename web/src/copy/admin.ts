@@ -58,7 +58,6 @@ export const adminCopy = {
   "adm.list.footSuspendedOne": "{n} sospesa",
   "adm.list.footDraft": "{n} bozze",
   "adm.list.footDraftOne": "{n} bozza",
-  "adm.list.todoAuth": "Autorizzazione di contatto mancante",
   "adm.list.statFields": "Campi configurati",
   "adm.list.statFieldsUnit": "campi",
   "adm.list.statFieldsFoot": "Calcio a {types}",
@@ -127,7 +126,6 @@ export const adminCopy = {
   "adm.ov.reactivate": "Riattiva",
   "adm.ov.archive": "Archivia",
   "adm.ov.activate": "Attiva struttura",
-  "adm.ov.resume": "Riprendi la configurazione", // TODO(copy:adm)
   "adm.ov.delete": "Elimina struttura e gestore", // TODO(copy:adm)
   "adm.ov.confirmDelete": "Eliminare struttura e gestore?", // TODO(copy:adm)
   "adm.ov.deleteBody": "Verranno eliminati la struttura, i suoi campi, il gestore e tutto lo storico collegato, comprese le prenotazioni passate. L'operazione non si può annullare.", // TODO(copy:adm)
@@ -157,7 +155,6 @@ export const adminCopy = {
   "adm.check.preferred_channel": "Canale di contatto verificato", // TODO(copy:adm)
   "adm.check.call_windows": "Almeno una fascia di chiamata per il telefono", // TODO(copy:adm)
   "adm.check.cancellation_window": "Preavviso di disdetta gratuita impostato", // TODO(copy:adm)
-  "adm.check.operational_authorization": "Autorizzazione operativa registrata", // TODO(copy:adm)
   "adm.check.blocking": "Da completare prima dell'attivazione", // TODO(copy:adm)
   "adm.check.warnings": "Avvisi", // TODO(copy:adm)
   "adm.check.ok": "Controlli completati",
@@ -217,7 +214,6 @@ export const adminCopy = {
   "adm.ct.telegram": "Telegram",
   "adm.ct.email": "Email",
   "adm.ct.phone": "Telefono",
-  "adm.ct.authorized": "Autorizzato",
   "adm.ct.enabled": "Abilitato",
   "adm.ct.verified": "Verificato",
   "adm.ct.toVerify": "Da verificare",
@@ -328,23 +324,14 @@ export const adminCopy = {
   // Wizard (4.4)
   "adm.wz.eyebrow": "NUOVA STRUTTURA",
   "adm.wz.title": "Una nuova possibilità di gioco.",
-  "adm.wz.lede": "Configura la struttura in sei passaggi o conserva una bozza.",
+  "adm.wz.lede": "Configura la struttura in cinque passaggi.",
   "adm.wz.stepsLabel": "Passaggi della configurazione", // TODO(copy:adm)
   "adm.wz.step1": "Anagrafica",
   "adm.wz.step2": "Campi",
-  "adm.wz.step3": "Contatti",
-  "adm.wz.step4": "Reperibilità",
-  "adm.wz.step5": "Disdette",
-  "adm.wz.step6": "Riepilogo",
-  "adm.wz.stepOf": "{n} / 6",
-  "adm.wz.draft": "Salva bozza",
-  "adm.wz.draftSaved": "Bozza conservata. Puoi riprendere dalla scheda della struttura.",
-  "adm.wz.activate": "Attiva struttura",
-  "adm.wz.done": "Struttura configurata.",
-  "adm.wz.doneMark": "✓",
-  "adm.wz.doneBody": "{name} è pronta.", // TODO(copy:adm)
-  "adm.wz.checksBody": "Anagrafica, campo, prezzo, recapito, fascia, autorizzazione e termine di disdetta sono presenti.",
-  "adm.wz.back": "Torna alle strutture",
+  "adm.wz.step3": "Reperibilità",
+  "adm.wz.step4": "Disdette",
+  "adm.wz.step5": "Riepilogo",
+  "adm.wz.stepOf": "{n} / 5",
   "adm.wz.name": "Nome struttura",
   "adm.wz.address": "Indirizzo completo",
   "adm.wz.city": "Comune",
@@ -354,12 +341,6 @@ export const adminCopy = {
   "adm.wz.defaultField": "Campo {n}",
   "adm.wz.addField": "+ Aggiungi un altro campo", // TODO(copy:adm)
   "adm.wz.removeField": "Rimuovi campo", // TODO(copy:adm)
-  "adm.wz.preferred": "Canale prioritario",
-  "adm.wz.phone": "Recapito",
-  "adm.wz.phoneNote": "Il telefono viene usato solo se una verifica di disponibilità non riceve risposta.",
-  "adm.wz.contactName": "Nome del referente", // TODO(copy:adm)
-  "adm.wz.inviteHint": "Il gestore completa la verifica dei canali e del telefono nel proprio account: invitalo dalla scheda della struttura dopo aver salvato la bozza.", // TODO(copy:adm)
-  "adm.wz.auth": "Autorizzazione operativa registrata",
   "adm.wz.windowIntro": "Fascia feriale del canale prioritario. Potrai aggiungere altre fasce ed eccezioni nella scheda.",
   "adm.wz.from": "Dalle",
   "adm.wz.to": "Alle",
@@ -376,16 +357,23 @@ export const adminCopy = {
   "adm.wz.sumType": "Tipologia",
   "adm.wz.sumEnv": "Ambiente",
   "adm.wz.sumPrice": "Prezzo 90 min (€)",
-  "adm.wz.sumChannel": "Canale",
-  "adm.wz.sumContact": "Recapito",
   "adm.wz.sumFrom": "Dalle",
   "adm.wz.sumTo": "Alle",
   "adm.wz.sumNotice": "Preavviso (ore)",
   "adm.wz.coordsWarn": "Coordinate non verificate: nessuna distanza viene calcolata.",
-  "adm.wz.needName": "Il nome della struttura è obbligatorio per conservare la bozza.", // TODO(copy:adm)
+  "adm.wz.leaveTitle": "Uscire senza salvare?",
+  "adm.wz.leaveBody": "I dati inseriti per questa struttura andranno persi. Puoi restare nel wizard per completare la registrazione.",
+  "adm.wz.leaveStay": "Continua la registrazione",
+  "adm.wz.leaveGo": "Esci senza salvare",
+  "adm.wz.inviteEyebrow": "INVITO GESTORE",
+  "adm.wz.inviteTitle": "Invito preparato",
+  "adm.wz.inviteFor": "{name} · {email}",
+  "adm.wz.inviteBody": "Abbiamo inviato il link di registrazione a questo indirizzo.",
+  "adm.wz.inviteBack": "Torna alle strutture",
+  "adm.wz.activationNote": "La struttura si attiva quando il gestore verifica il telefono.",
+  "adm.wz.activateBlocked": "Requisiti di attivazione mancanti.", // TODO(copy:adm)
   "adm.wz.saveError": "Salvataggio non riuscito.", // TODO(copy:adm)
   "adm.wz.required": "Campo obbligatorio.", // TODO(copy:adm)
-  "adm.wz.activateBlocked": "Requisiti di attivazione mancanti.", // TODO(copy:adm)
 
   // Report (07 §7)
   "adm.rp.eyebrow": "REPORT CONSUMI", // TODO(copy:adm)
@@ -607,7 +595,6 @@ export const adminPending: readonly AdminCopyKey[] = [
   "adm.check.preferred_channel",
   "adm.check.call_windows",
   "adm.check.cancellation_window",
-  "adm.check.operational_authorization",
   "adm.check.blocking",
   "adm.check.warnings",
   "adm.rp.eyebrow",
@@ -661,9 +648,7 @@ export const adminPending: readonly AdminCopyKey[] = [
   "adm.rp.ucReconCoverage",
   "adm.rp.ucReconCoverageOf",
   "adm.rp.cyc.booked_unknown",
-  "adm.wz.needName",
   "adm.wz.saveError",
   "adm.wz.required",
   "adm.wz.activateBlocked",
-  "adm.wz.doneBody",
 ];

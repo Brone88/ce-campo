@@ -40,7 +40,7 @@ import { buildChannels, buildMe, setPrimaryChannel } from "../../http/me";
 import type { AppOptions } from "../../http/options";
 import { limiter } from "../../http/ratelimit";
 import { createSession, structureIdsOf } from "../../http/session";
-import { loadStructure, readCallWindows, writeCallWindows } from "../../http/structures";
+import { activateReadyDrafts, loadStructure, readCallWindows, writeCallWindows } from "../../http/structures";
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 import { TERMS_VERSION } from "./auth";
 
@@ -106,9 +106,9 @@ export function gestoreRouter(opts: AppOptions): Router {
     const token = String(req.params.token);
     if (token.length < 20 || token.length > 200) throw httpError(404, "invalid_invite");
     const data = await findManagerInvite(token);
-    const [st] = data ? await db.select({ name: structures.name, managerUserId: structures.managerUserId }).from(structures).where(eq(structures.id, data.structureId)) : [];
+    const [st] = data ? await db.select({ name: structures.name, managerUserId: structures.managerUserId, street: structures.street, streetNumber: structures.streetNumber, postalCode: structures.postalCode, city: structures.city, province: structures.province }).from(structures).where(eq(structures.id, data.structureId)) : [];
     if (!data || !st || st.managerUserId) throw httpError(404, "invalid_invite");
-    res.json({ email: data.email, structureName: st.name });
+    res.json({ email: data.email, structureName: st.name, street: st.street, streetNumber: st.streetNumber, postalCode: st.postalCode, city: st.city, province: st.province });
   });
 
   r.post("/register", strict, async (req, res) => {
@@ -131,14 +131,14 @@ export function gestoreRouter(opts: AppOptions): Router {
       const userId = await db.transaction(async (tx) => {
         const [u] = await tx
           .insert(users)
-          .values({ role: "gestore", name: b.name, email: b.email, termsAcceptedAt: now, termsVersion: TERMS_VERSION })
+          .values({ role: "gestore", name: b.name, email: b.email, termsAcceptedAt: now, termsVersion: TERMS_VERSION, ...(invite ? { emailVerifiedAt: now } : {}) })
           .returning({ id: users.id });
         await tx.insert(authMethods).values({ userId: u!.id, type: "password", passwordHash });
         if (invite) {
           // Solo una struttura ancora senza gestore: un invito non sostituisce un gestore gia' assegnato.
           const [linked] = await tx
             .update(structures)
-            .set({ managerUserId: u!.id, contactName: b.name, updatedAt: now, version: sql`${structures.version} + 1` })
+            .set({ ...(b.address ? { street: b.address.street, streetNumber: b.address.streetNumber ?? null, postalCode: b.address.postalCode, city: b.address.city, province: b.address.province ?? null } : {}), managerUserId: u!.id, contactName: b.name, updatedAt: now, version: sql`${structures.version} + 1` })
             .where(and(eq(structures.id, invite.structureId), isNull(structures.managerUserId)))
             .returning({ id: structures.id });
           if (!linked) throw httpError(409, "structure_has_manager");
@@ -191,6 +191,8 @@ export function gestoreRouter(opts: AppOptions): Router {
     const [u] = await db.select({ p: users.phoneE164 }).from(users).where(eq(users.id, userId));
     const ids = await structureIdsOf(userId);
     if (ids.length && u?.p) await db.update(structures).set({ contactPhoneE164: u.p, updatedAt: new Date() }).where(inArray(structures.id, ids));
+    // Con il telefono verificato una bozza completa si attiva da sola; un errore qui non fa fallire la verifica.
+    await activateReadyDrafts(userId).catch((e) => console.error("[gestore] auto-attivazione fallita:", (e as Error).message));
     res.json({ ok: true });
   });
 

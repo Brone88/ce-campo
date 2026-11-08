@@ -48,6 +48,7 @@ import {
   DelegationsResponseSchema,
   ExternalEventResponseSchema,
   GeocodeResponseSchema,
+  GestoreInviteInfoSchema,
   GestoreBookingDetailSchema,
   GestoreBookingsResponseSchema,
   GestoreChannelsResponseSchema,
@@ -192,7 +193,7 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
   const sid = (structureId?: string) => ({ structureId });
   const gestore = {
     register: (b: GestoreRegister) => post("/api/gestore/register", MeResponseSchema, b),
-    inviteInfo: (token: string) => get(`/api/gestore/invites/${encodeURIComponent(token)}`, z.object({ email: z.string(), structureName: z.string() })),
+    inviteInfo: (token: string) => get(`/api/gestore/invites/${encodeURIComponent(token)}`, GestoreInviteInfoSchema),
     phoneOtpRequest: (b: PhoneOtpRequest) => post("/api/gestore/phone/otp/request", OtpRequestResponseSchema, b),
     phoneOtpVerify: (b: PhoneOtpVerify) => post("/api/gestore/phone/otp/verify", OkSchema, b),
     structure: (structureId?: string) => get("/api/gestore/structure", GestoreStructureResponseSchema, sid(structureId)),

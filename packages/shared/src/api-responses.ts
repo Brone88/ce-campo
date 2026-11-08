@@ -208,6 +208,18 @@ export const CallWindowsViewSchema = z.object({
   windows: z.array(z.object({ id: z.string(), dayOfWeek: z.number(), startMinute: z.number(), endMinute: z.number() })),
   exceptions: z.array(z.object({ id: z.string(), date: z.string(), startMinute: z.number(), endMinute: z.number(), enabled: z.boolean(), note: z.string().nullish() })),
 });
+/** Invito del gestore: email, nome (sola lettura) e indirizzo attuale della struttura, da correggere in registrazione. */
+export const GestoreInviteInfoSchema = z.object({
+  email: z.string(),
+  structureName: z.string(),
+  street: z.string().nullable(),
+  streetNumber: z.string().nullable(),
+  postalCode: z.string().nullable(),
+  city: z.string().nullable(),
+  province: z.string().nullable(),
+});
+export type GestoreInviteInfo = z.infer<typeof GestoreInviteInfoSchema>;
+
 export const GestoreStructureResponseSchema = z.object({ structure: GestoreStructureSchema, fields: z.array(GestoreFieldSchema), callWindows: CallWindowsViewSchema });
 export type GestoreStructureResponse = z.infer<typeof GestoreStructureResponseSchema>;
 

@@ -1,138 +1,71 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
-import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { Dialog } from "../../components/Dialog/Dialog";
-import { useToast } from "../../components/Toast/Toast";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
+import { useLeaveGuard } from "../../lib/useLeaveGuard";
 import { cx } from "../../lib/cx";
-import { adminApi, errorInfo, type AdminStructureDetail, type Checklist as ChecklistData } from "../../admin/api";
+import { adminApi, errorInfo } from "../../admin/api";
 import { AdminLayout } from "../../admin/AdminLayout";
-import { Checklist } from "../../admin/Checklist";
 import { timeToMinutes } from "../../admin/format";
 import { ErrorBox, Heading, ui } from "../../admin/ui";
 import { EnvironmentRadios, FOOTBALL_TYPES } from "../../admin/tabs/Fields";
-import { fieldIsValid, fromDetail, initialState, persist, type WizardField, type WizardState } from "../../admin/wizard";
+import { fieldIsValid, initialState, persist, type WizardField, type WizardState } from "../../admin/wizard";
 
-const STEPS = [1, 2, 3, 4, 5, 6] as const;
+const STEPS = [1, 2, 3, 4, 5] as const;
+const LAST = 5;
 const stepKey = (n: number) => `adm.wz.step${n}` as CopyKey;
 
-/** /admin/strutture/nuova — wizard in sei passi con bozza (docs/06 §4.4). */
+/** /admin/strutture/nuova — wizard in cinque passi: i dati restano in memoria fino all'invito finale al gestore. */
 export function AdminWizard() {
   const t = useCopy();
-  const toast = useToast();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [params] = useSearchParams();
-  const resumeId = params.get("bozza");
 
   const [step, setStep] = useState(1);
   const [state, setState] = useState<WizardState>(initialState);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [checklist, setChecklist] = useState<ChecklistData | null>(null);
   const [done, setDone] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
-  const exceptions = useRef<AdminStructureDetail["callWindows"]["exceptions"]>([]);
-  const loaded = useRef(false);
-  const hasWindows = useRef(false);
 
-  const resume = useQuery({ queryKey: ["admin", "structure", resumeId], queryFn: () => adminApi.structure(resumeId ?? ""), enabled: Boolean(resumeId) });
-  useEffect(() => {
-    if (resume.data && !loaded.current) {
-      loaded.current = true;
-      exceptions.current = resume.data.callWindows.exceptions;
-      hasWindows.current = resume.data.callWindows.windows.length > 0;
-      setState(fromDetail(resume.data));
-      setChecklist(resume.data.checklist);
-    }
-  }, [resume.data]);
+  // uscire a metà (link, indietro, chiusura scheda) perde i dati: prima si chiede conferma
+  const dirty = JSON.stringify(state) !== JSON.stringify(initialState()) || inviteEmail !== "";
+  const blocker = useLeaveGuard(dirty && !done, (p) => p.startsWith("/admin/accesso"));
 
   const set = <K extends keyof WizardState>(k: K, v: WizardState[K]) => setState((s) => ({ ...s, [k]: v }));
   const setField = (i: number, p: Partial<WizardField>) => setState((s) => ({ ...s, fields: s.fields.map((f, j) => (j === i ? { ...f, ...p } : f)) }));
 
-  const save = async (): Promise<WizardState | null> => {
+  /** Crea la struttura e invita il gestore. Se l'invito fallisce l'id resta nello stato: il riprovo aggiorna la stessa struttura. */
+  const submit = async () => {
     setBusy(true);
     setError(null);
     try {
-      const r = await persist(state, exceptions.current);
-      setState(r.state);
-      setChecklist(r.checklist);
-      await qc.invalidateQueries({ queryKey: ["admin", "structures"] });
-      return r.state;
+      const saved = await persist(state, setState);
+      setState(saved);
+      await adminApi.inviteManager(saved.id!, inviteEmail.trim());
+      await qc.invalidateQueries({ queryKey: ["admin"] });
+      setDone(true);
     } catch (e) {
       const info = errorInfo(e);
       setError(info.code === "name_taken" ? t("adm.reg.nameTaken") : (info.message ?? t("adm.wz.saveError")));
-      return null;
     } finally {
       setBusy(false);
     }
   };
 
-  const refreshChecklist = async (id: string) => {
-    try {
-      setChecklist((await adminApi.structure(id)).checklist);
-    } catch {
-      /* il riepilogo mostra l'ultima checklist nota */
-    }
-  };
-
-  const saveDraft = async () => {
-    if (state.name.trim() === "") return setError(t("adm.wz.needName"));
-    if (await save()) toast(t("adm.wz.draftSaved"));
-  };
-
-  const invite = async () => {
-    if (state.name.trim() === "") return setError(t("adm.wz.needName"));
-    const saved = await save();
-    if (!saved?.id) return;
-    try {
-      const r = await adminApi.inviteManager(saved.id, inviteEmail);
-      setInviteUrl(r.inviteUrl);
-      toast(t("adm.ov.inviteSent"));
-    } catch (e) {
-      setError(errorInfo(e).message ?? t("adm.wz.saveError"));
-    }
-  };
-
-  const activate = async () => {
-    const saved = await save();
-    if (!saved?.id) return;
-    try {
-      await adminApi.activate(saved.id);
-      await qc.invalidateQueries({ queryKey: ["admin"] });
-      setDone(true);
-    } catch (e) {
-      const info = errorInfo(e);
-      if (Array.isArray(info.fields)) setChecklist({ canActivate: false, blocking: info.fields as string[], warnings: checklist?.warnings ?? [] });
-      setError(t("adm.wz.activateBlocked"));
-    }
-  };
-
-  const onSubmit = async (e: FormEvent) => {
+  const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    // senza fasce già salvate, i valori mostrati al passo 4 (anche quelli predefiniti) vanno scritti
-    if (step === 4 && !hasWindows.current) set("windowsTouched", true);
-    if (step < 5) return setStep(step + 1);
-    if (step === 5) {
-      const saved = await save();
-      if (saved?.id) {
-        await refreshChecklist(saved.id);
-        setStep(6);
-      }
-      return;
-    }
-    await activate();
+    if (step < LAST) return setStep(step + 1);
+    void submit();
   };
 
   const windowInvalid = !(timeToMinutes(state.from) >= 0 && timeToMinutes(state.to) > timeToMinutes(state.from));
   const first = state.fields[0];
-  const channelLabel = t("adm.ov.contactPhone");
 
   return (
     <AdminLayout>
@@ -200,45 +133,6 @@ export function AdminWizard() {
 
         {step === 3 && (
           <div className={ui.stack}>
-            <FieldBox label={t("adm.wz.preferred")}>
-              {(id) => (
-                <FieldSelect id={id} value="phone" onChange={() => undefined}>
-                  <option value="phone">{t("adm.cw.channelPhone")}</option>
-                  {(["whatsapp", "telegram", "email"] as const).map((c) => (
-                    <option key={c} value={c} disabled>
-                      {`${t(`adm.ct.${c}`)} · ${t("adm.ct.toVerify")}`}
-                    </option>
-                  ))}
-                </FieldSelect>
-              )}
-            </FieldBox>
-            <div className={ui.formGrid}>
-              <FieldBox label={t("adm.wz.contactName")}>{(id) => <FieldInput id={id} value={state.contactName} onChange={(e) => set("contactName", e.target.value)} />}</FieldBox>
-              <FieldBox label={t("adm.wz.phone")}>{(id) => <FieldInput id={id} type="tel" placeholder={state.phoneMasked || "+39…"} value={state.phone} onChange={(e) => setState((s) => ({ ...s, phone: e.target.value, phoneDirty: true }))} />}</FieldBox>
-            </div>
-            <p className={ui.small}>{t("adm.wz.phoneNote")}</p>
-            <label className={ui.check}>
-              <input type="checkbox" checked={state.authorized} onChange={(e) => set("authorized", e.target.checked)} /> {t("adm.wz.auth")}
-            </label>
-            <InfoNote>{t("adm.wz.inviteHint")}</InfoNote>
-            <div className={ui.formGrid}>
-              <FieldBox label={t("adm.ov.inviteEmail")}>{(id) => <FieldInput id={id} type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />}</FieldBox>
-            </div>
-            <div className={ui.actions}>
-              <ActionButton variant="secondary" className={ui.compact} disabled={busy || inviteEmail === ""} onClick={() => void invite()}>
-                {t("adm.ov.invite")}
-              </ActionButton>
-            </div>
-            {inviteUrl && (
-              <p className={ui.small}>
-                {`${t("adm.ov.inviteLink")}: ${inviteUrl}`}
-              </p>
-            )}
-          </div>
-        )}
-
-        {step === 4 && (
-          <div className={ui.stack}>
             <p className={ui.stepNote}>{t("adm.wz.windowIntro")}</p>
             <div className={ui.formGrid}>
               <FieldBox label={t("adm.wz.from")}>
@@ -252,14 +146,14 @@ export function AdminWizard() {
           </div>
         )}
 
-        {step === 5 && (
+        {step === 4 && (
           <div className={ui.stack}>
             <FieldBox label={t("adm.wz.cancelHours")}>{(id) => <FieldInput id={id} type="number" min="0" step="1" required value={state.hours} onChange={(e) => set("hours", e.target.value)} />}</FieldBox>
             <p className={ui.stepNote}>{t("adm.wz.cancelNote")}</p>
           </div>
         )}
 
-        {step === 6 && (
+        {step === 5 && (
           <div className={ui.stack}>
             <div className={ui.tableWrap}>
               <table className={ui.table}>
@@ -282,8 +176,6 @@ export function AdminWizard() {
                         ["adm.wz.sumEnv", f.environment ? t(`adm.fld.${f.environment}`).toLowerCase() : ""],
                         ["adm.wz.sumPrice", f.price],
                       ]),
-                      ["adm.wz.sumChannel", channelLabel],
-                      ["adm.wz.sumContact", state.phone || state.phoneMasked],
                       ["adm.wz.sumFrom", state.from],
                       ["adm.wz.sumTo", state.to],
                       ["adm.wz.sumNotice", state.hours],
@@ -297,8 +189,11 @@ export function AdminWizard() {
                 </tbody>
               </table>
             </div>
-            {checklist && <Checklist checklist={checklist} readyTitle={t("adm.check.ok")} readyBody={t("adm.wz.checksBody")} />}
             <p className={ui.small}>{t("adm.wz.coordsWarn")}</p>
+            <div className={ui.formGrid}>
+              <FieldBox label={t("adm.ov.inviteEmail")}>{(id) => <FieldInput id={id} type="email" required value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />}</FieldBox>
+            </div>
+            <p className={ui.small}>{t("adm.wz.activationNote")}</p>
           </div>
         )}
 
@@ -309,27 +204,42 @@ export function AdminWizard() {
               {t("adm.prev")}
             </ActionButton>
           )}
-          <ActionButton variant="secondary" className={ui.compact} disabled={busy} onClick={() => void saveDraft()}>
-            {t("adm.wz.draft")}
-          </ActionButton>
           <ActionButton
             type="submit"
             className={ui.compact}
-            disabled={busy || done || (step === 2 && !state.fields.every(fieldIsValid)) || (step === 4 && windowInvalid) || (step === 6 && checklist?.canActivate === false)}
+            disabled={busy || done || (step === 2 && !state.fields.every(fieldIsValid)) || (step === 3 && windowInvalid)}
           >
-            {step === 6 ? t("adm.wz.activate") : t("adm.next")}
+            {step === LAST ? t("adm.ov.inviteSend") : t("adm.next")}
           </ActionButton>
         </div>
         {first && step === 2 && !fieldIsValid(first) && <p className={ui.small}>{t("adm.wz.required")}</p>}
       </form>
       <Dialog
         open={done}
-        title={t("adm.wz.done")}
-        icon={<span className={ui.successIcon}>{t("adm.wz.doneMark")}</span>}
+        eyebrow={t("adm.wz.inviteEyebrow")}
+        title={t("adm.wz.inviteTitle")}
+        hideClose
         onClose={() => navigate("/admin")}
-        actions={<ActionButton to="/admin">{t("adm.wz.back")}</ActionButton>}
+        actions={<ActionButton to="/admin">{t("adm.wz.inviteBack")}</ActionButton>}
       >
-        <p className={ui.stepNote}>{t("adm.wz.doneBody", { name: state.name })}</p>
+        <p className={ui.stepNote}>{t("adm.wz.inviteFor", { name: state.name, email: inviteEmail.trim() })}</p>
+        <p className={ui.stepNote}>{t("adm.wz.inviteBody")}</p>
+      </Dialog>
+      <Dialog
+        open={blocker.state === "blocked"}
+        title={t("adm.wz.leaveTitle")}
+        hideClose
+        onClose={() => blocker.state === "blocked" && blocker.reset()}
+        actions={
+          <>
+            <ActionButton onClick={() => blocker.state === "blocked" && blocker.reset()}>{t("adm.wz.leaveStay")}</ActionButton>
+            <ActionButton variant="secondary" onClick={() => blocker.state === "blocked" && blocker.proceed()}>
+              {t("adm.wz.leaveGo")}
+            </ActionButton>
+          </>
+        }
+      >
+        <p className={ui.stepNote}>{t("adm.wz.leaveBody")}</p>
       </Dialog>
     </AdminLayout>
   );

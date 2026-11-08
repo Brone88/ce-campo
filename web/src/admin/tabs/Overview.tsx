@@ -117,14 +117,9 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
           <p>{t("adm.ov.statusBody")}</p>
           <div className={ui.actions}>
             {status === "draft" && (
-              <>
-                <ActionButton className={ui.compact} onClick={() => open("activate")}>
-                  {t("adm.ov.activate")}
-                </ActionButton>
-                <ActionButton variant="secondary" className={ui.compact} to={`/admin/strutture/nuova?bozza=${s.id}`}>
-                  {t("adm.ov.resume")}
-                </ActionButton>
-              </>
+              <ActionButton className={ui.compact} onClick={() => open("activate")}>
+                {t("adm.ov.activate")}
+              </ActionButton>
             )}
             {status === "active" && (
               <ActionButton variant="secondary" className={ui.compact} onClick={() => open("suspend")}>

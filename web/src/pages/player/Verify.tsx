@@ -21,7 +21,7 @@ interface StepProps {
   children?: ReactNode;
 }
 
-function Step({ index, done, title, sub, children }: StepProps) {
+export function Step({ index, done, title, sub, children }: StepProps) {
   return (
     <section className={`${form.step} ${done ? form.done : ""}`}>
       <div className={form.stepHead}>

@@ -8,6 +8,11 @@
   background: var(--color-surface);
 }
 
+/* Campo in sola lettura: il riempimento sta sul contenitore, l'input resta trasparente. */
+.box:has(.control[readonly]) {
+  background: var(--color-field-readonly);
+}
+
 .box:focus-within {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;

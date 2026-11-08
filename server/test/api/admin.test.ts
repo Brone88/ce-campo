@@ -7,7 +7,7 @@ import { schema } from "../../src/db/client";
 import { resetAdminLockouts } from "../../src/routes/admin/auth";
 import { base32Decode, hotp, totp, verifyTotp } from "../../src/http/totp";
 import { eq, inArray } from "drizzle-orm";
-import { app, as, closeDb, db, plus, slot, World } from "./helpers";
+import { app, as, closeDb, db, lastPhoneCode, plus, slot, World } from "./helpers";
 
 afterAll(closeDb);
 beforeEach(() => resetAdminLockouts());
@@ -110,7 +110,8 @@ describe("admin structures", () => {
     const id = created.body.structure.id as string;
     expect(created.body.structure).toMatchObject({ status: "draft", version: 1 });
     expect(created.body.checklist.canActivate).toBe(false);
-    expect(created.body.checklist.blocking).toEqual(expect.arrayContaining(["preferred_channel", "phone", "call_windows", "cancellation_window", "operational_authorization"]));
+    expect(created.body.checklist.blocking).toEqual(expect.arrayContaining(["preferred_channel", "phone", "call_windows", "cancellation_window"]));
+    expect(created.body.checklist.blocking).not.toContain("operational_authorization");
     expect(created.body.checklist.blocking).not.toContain("fields");
     expect(created.body.checklist.warnings).toContain("coordinates");
 
@@ -128,7 +129,6 @@ describe("admin structures", () => {
     expect((await agent.patch(`/admin/api/structures/${id}`).send({ city: "Torino", version: 1 })).status).toBe(409);
     const cw = await agent.put(`/admin/api/structures/${id}/cancellation-window`).send({ hours: 24 });
     expect(cw.body.structure.cancellationFreeWindowMinutes).toBe(1440);
-    expect((await agent.patch(`/admin/api/structures/${id}`).send({ operationalAuthorization: true })).status).toBe(200);
     const cwRes = await agent.put(`/admin/api/structures/${id}/call-windows`).send({ windows: [{ dayOfWeek: 1, startMinute: 540, endMinute: 1260 }], exceptions: [{ date: "2026-10-15", startMinute: 540, endMinute: 1140, enabled: false, note: "  Torneo  " }] });
     expect(cwRes.status).toBe(200);
     expect(cwRes.body.exceptions[0]).toMatchObject({ date: "2026-10-15", enabled: false, note: "Torneo" }); // nota interna conservata e ripulita
@@ -207,15 +207,22 @@ describe("admin structures", () => {
     // info invito (pubblica): email e nome struttura; token sconosciuto -> 404
     const info = await request(app).get(`/api/gestore/invites/${token}`);
     expect(info.status).toBe(200);
-    expect(info.body).toEqual({ email, structureName: created.body.structure.name });
+    expect(info.body).toEqual({ email, structureName: created.body.structure.name, street: "Via A", streetNumber: null, postalCode: "00100", city: "Roma", province: null });
     const bad = await request(app).get(`/api/gestore/invites/${"x".repeat(40)}`);
     expect(bad.status).toBe(404);
     expect(bad.body.error).toBe("invalid_invite");
     expect((await request(app).get("/api/gestore/invites/corto")).status).toBe(404);
     // l'invito vale solo per l'email indicata
     expect((await request(app).post("/api/gestore/register").send({ name: "A", email: `x${email}`, password: "password-di-prova", terms: true, phone: "+393205550102", inviteToken: token })).status).toBe(400);
-    const reg = await request(app).post("/api/gestore/register").send({ name: "Gestore Invitato", email, password: "password-di-prova", terms: true, phone: "+393205550102", inviteToken: token });
+    // indirizzo corretto in registrazione; il nome inviato dal client e' ignorato
+    const reg = await request(app).post("/api/gestore/register").send({
+      name: "Gestore Invitato", email, password: "password-di-prova", terms: true, phone: "+393205550102", inviteToken: token,
+      address: { street: "Via Corretta", streetNumber: "7", postalCode: "20100", city: "Milano", province: "MI" },
+      structure: { name: "Nome Hackerato", street: "x", postalCode: "00100", city: "x" },
+    });
     expect(reg.status).toBe(201);
+    const [inviteeRow] = await db.select().from(schema.users).where(eq(schema.users.email, email));
+    expect(inviteeRow!.emailVerifiedAt).not.toBeNull();
     expect(reg.body.structures.map((s: { id: string }) => s.id)).toEqual([id]);
     // invito consumato: le info non sono piu' disponibili
     expect((await request(app).get(`/api/gestore/invites/${token}`)).status).toBe(404);
@@ -224,6 +231,7 @@ describe("admin structures", () => {
 
     const detail = await agent.get(`/admin/api/structures/${id}`);
     expect(detail.body.manager).toMatchObject({ email, name: "Gestore Invitato" });
+    expect(detail.body.structure).toMatchObject({ name: created.body.structure.name, street: "Via Corretta", streetNumber: "7", postalCode: "20100", city: "Milano", province: "MI" });
     // il collegamento via invito incrementa la versione (blocco ottimistico dell'admin)
     expect(detail.body.structure.version).toBeGreaterThan(created.body.structure.version);
     // con un gestore assegnato non si invita un altro gestore
@@ -243,6 +251,42 @@ describe("admin structures", () => {
     const link = await agent.post(`/admin/api/structures/${id}/contacts/whatsapp/link`);
     expect(link.status).toBe(201);
     expect(link.body.code).toMatch(/^DM-WA-/);
+  });
+
+  it("la verifica OTP del telefono attiva da sola la bozza completa, non quella a cui mancano requisiti", async () => {
+    const agent = await adminAgent();
+    const invitato = async (complete: boolean) => {
+      const created = await agent.post("/admin/api/structures").send({
+        name: `Auto ${randomUUID().slice(0, 6)}`, street: "Via A", postalCode: "00100", city: "Roma",
+        fields: [{ name: "Campo 1", footballType: 5, environment: "outdoor", price90Cents: 6500 }],
+      });
+      const id = created.body.structure.id as string;
+      expect((await agent.put(`/admin/api/structures/${id}/cancellation-window`).send({ hours: 24 })).status).toBe(200);
+      if (complete) expect((await agent.put(`/admin/api/structures/${id}/call-windows`).send({ windows: [{ dayOfWeek: 1, startMinute: 540, endMinute: 1260 }], exceptions: [] })).status).toBe(200);
+      const email = `otp${randomUUID().slice(0, 8)}@test.local`;
+      const inv = await agent.post(`/admin/api/structures/${id}/manager-invites`).send({ email });
+      const token = new URL(inv.body.inviteUrl).searchParams.get("invite")!;
+      const gestore = request.agent(app);
+      const reg = await gestore.post("/api/gestore/register").send({ name: "Gestore", email, password: "password-di-prova", terms: true, phone: "+393205550199", inviteToken: token });
+      expect(reg.status).toBe(201);
+      const phone = `+39320${Math.floor(1000000 + Math.random() * 8999999)}`;
+      expect((await gestore.post("/api/gestore/phone/otp/request").send({ phone })).status).toBe(200);
+      const v = await gestore.post("/api/gestore/phone/otp/verify").send({ phone, code: lastPhoneCode(phone)! });
+      expect(v.status).toBe(200);
+      return { id, versionBefore: (await db.select().from(schema.structures).where(eq(schema.structures.id, id)))[0]!.version, userId: reg.body.user.id as string };
+    };
+
+    const ok = await invitato(true);
+    const [after] = await db.select().from(schema.structures).where(eq(schema.structures.id, ok.id));
+    expect(after!.status).toBe("active");
+    const [aud] = await db.select().from(schema.eventsAudit).where(sql`${schema.eventsAudit.entityId} = ${ok.id} and ${schema.eventsAudit.type} = 'structure.status'`);
+    expect(aud).toMatchObject({ actorUserId: ok.userId, actorRole: "gestore" });
+    expect((aud!.payload as { via?: string }).via).toBe("otp");
+
+    const ko = await invitato(false);
+    const [still] = await db.select().from(schema.structures).where(eq(schema.structures.id, ko.id));
+    expect(still!.status).toBe("draft");
+    expect(still!.version).toBe(ko.versionBefore);
   });
 
   it("suspend / archive follow the state machine on a seeded-like active structure", async () => {

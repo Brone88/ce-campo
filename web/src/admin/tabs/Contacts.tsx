@@ -52,7 +52,7 @@ export function Contacts({ structure }: { structure: Structure }) {
                   <span className={ui.small}>{ch.address ?? t("adm.ct.none")}</span>
                 </td>
                 <td>
-                  {structure.operationalAuthorizationAt && <Badge tone="ok">{t("adm.ct.authorized")}</Badge>} {ch.linked && <Badge tone="ok">{t("adm.ct.enabled")}</Badge>}{" "}
+                  {ch.linked && <Badge tone="ok">{t("adm.ct.enabled")}</Badge>}{" "}
                   <Badge tone={ch.verified ? "ok" : "warn"}>{ch.verified ? t("adm.ct.verified") : t("adm.ct.toVerify")}</Badge> {ch.isPreferred && <Badge>{t("adm.ct.main")}</Badge>}
                 </td>
                 <td>

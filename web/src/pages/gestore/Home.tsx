@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CheckAnswer, GestoreChecksResponse } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
@@ -10,6 +10,7 @@ import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
 import { api, ApiError, newIdempotencyKey } from "../../core/api";
+import { useMe } from "../../core/session";
 import { ChatView } from "../../core/chat/ChatView";
 import { badgeOf, dayOf, isoToLocal, localToIso, rangeOf } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
@@ -183,6 +184,9 @@ function Intro({ send }: { send: (text: string) => void }) {
 /** UC18 / UC13–UC15: chat del gestore con verifiche in attesa e prenotazioni effettuate. */
 export function GestoreHome() {
   const t = useCopy();
+  const me = useMe().data;
+  // senza telefono verificato la struttura non e' attiva: la verifica si fa in /gestore/verifiche (che non rimanda qui)
+  if (me && !me.verification.phone) return <Navigate to="/gestore/verifiche" replace />;
   return (
     <ChatView
       variant="gestore"

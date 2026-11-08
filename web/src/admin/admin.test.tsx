@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Link } from "react-router-dom";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { Checklist } from "./Checklist";
 import { mockFetch, err, renderAdmin, type Call } from "./testing";
@@ -92,13 +93,27 @@ describe("checklist di attivazione", () => {
 
 describe("wizard nuova struttura", () => {
   const structure = { id: "11111111-1111-4111-8111-111111111111", version: 1 };
-  const wizardRoutes = (checklist = { canActivate: false, blocking: ["phone", "call_windows"], warnings: ["coordinates"] }) => ({
+  const fieldId = "22222222-2222-4222-8222-222222222222";
+  const noChecks = { canActivate: false, blocking: [], warnings: [] };
+  const wizardRoutes = () => ({
     ...ME,
-    "POST /admin/api/structures": { status: 201, body: { structure, checklist } },
-    [`POST /admin/api/structures/${structure.id}/fields`]: { status: 201, body: { field: { id: "22222222-2222-4222-8222-222222222222" } } },
+    "POST /admin/api/structures": { status: 201, body: { structure, checklist: noChecks } },
+    [`PATCH /admin/api/structures/${structure.id}`]: { structure: { ...structure, version: 2 }, checklist: noChecks },
+    [`POST /admin/api/structures/${structure.id}/fields`]: { status: 201, body: { field: { id: fieldId } } },
+    [`PATCH /admin/api/fields/${fieldId}`]: { field: { id: fieldId } },
     [`PUT /admin/api/structures/${structure.id}/call-windows`]: { timezone: "Europe/Rome", windows: [], exceptions: [] },
-    [`GET /admin/api/structures/${structure.id}`]: { structure, fields: [], manager: null, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] }, checklist },
+    [`POST /admin/api/structures/${structure.id}/manager-invites`]: { status: 201, body: { ok: true, inviteUrl: "https://example.test/gestore/registrazione?invite=x" } },
   });
+  const render = () => renderAdmin(<AdminWizard />, { path: "/admin/strutture/nuova", route: "/admin/strutture/nuova", extra: [["/admin", <p key="l">elenco</p>]] });
+  const renderWithLink = () =>
+    renderAdmin(
+      <>
+        <AdminWizard />
+        <Link to="/fuori">fuori</Link>
+      </>,
+      { path: "/admin/strutture/nuova", route: "/admin/strutture/nuova", extra: [["/fuori", <p key="f">pagina esterna</p>]] },
+    );
+  const next = (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Continua →" }));
 
   async function fillStep1(user: ReturnType<typeof userEvent.setup>) {
     await user.type(await screen.findByLabelText("Nome struttura"), "Circolo Prova");
@@ -107,116 +122,118 @@ describe("wizard nuova struttura", () => {
     await user.type(screen.getByLabelText("CAP"), "00100");
   }
 
-  test("avanti e indietro tra i passi conservano i dati, il riepilogo mostra la checklist", async () => {
-    const calls = mockFetch(wizardRoutes());
-    const user = userEvent.setup();
-    renderAdmin(<AdminWizard />, { path: "/admin/strutture/nuova", route: "/admin/strutture/nuova" });
-
-    await fillStep1(user);
-    await user.click(screen.getByRole("button", { name: "Continua →" }));
-    expect(screen.getByRole("heading", { name: "Campi" })).toBeInTheDocument();
-    expect(screen.getByText("2 / 6")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "← Indietro" }));
-    expect(screen.getByRole("heading", { name: "Anagrafica" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Nome struttura")).toHaveValue("Circolo Prova");
-    await user.click(screen.getByRole("button", { name: "Continua →" }));
-
-    expect(screen.getByRole("button", { name: "Continua →" })).toBeDisabled(); // ambiente obbligatorio
+  async function fillField(user: ReturnType<typeof userEvent.setup>) {
     await user.type(screen.getByLabelText("Nome primo campo"), "Campo 1");
     await user.click(screen.getByRole("radio", { name: /Outdoor/ }));
     await user.type(screen.getByLabelText("Prezzo per 90 minuti (€)"), "100");
-    for (const heading of ["Contatti", "Reperibilità", "Disdette"]) {
-      await user.click(screen.getByRole("button", { name: "Continua →" }));
+  }
+
+  async function fillUpToSummary(user: ReturnType<typeof userEvent.setup>) {
+    await fillStep1(user);
+    await next(user);
+    await fillField(user);
+    for (const heading of ["Reperibilità", "Disdette", "Riepilogo"]) {
+      await next(user);
       expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
     }
-    await user.click(screen.getByRole("button", { name: "Continua →" }));
+  }
 
-    expect(await screen.findByRole("heading", { name: "Riepilogo" })).toBeInTheDocument();
-    expect(await screen.findByText("Telefono del gestore verificato")).toBeInTheDocument();
-    expect(screen.getByText("Coordinate mancanti: nessuna distanza viene calcolata.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Attiva struttura" })).toBeDisabled();
-
-    expect(last(calls, "POST", "/admin/api/structures")?.body).toMatchObject({ name: "Circolo Prova", street: "Via Roma 1", city: "Roma", postalCode: "00100", cancellationFreeWindowMinutes: 1440 });
-    expect(last(calls, "POST", `/admin/api/structures/${structure.id}/fields`)?.body).toEqual({ name: "Campo 1", footballType: 7, environment: "outdoor", price90Cents: 10000 });
-    // la fascia mostrata di default al passo 4 viene scritta (lun-ven 09:00-19:00)
-    expect((last(calls, "PUT", `/admin/api/structures/${structure.id}/call-windows`)?.body as { windows: unknown[] }).windows).toHaveLength(5);
-  });
-
-  test("«Salva bozza» persiste la struttura in Bozza e conferma con il toast", async () => {
+  test("cinque passi: avanti e indietro conservano i dati e non salvano nulla sul server", async () => {
     const calls = mockFetch(wizardRoutes());
     const user = userEvent.setup();
-    renderAdmin(<AdminWizard />, { path: "/admin/strutture/nuova", route: "/admin/strutture/nuova" });
+    render();
 
-    await user.click(await screen.findByRole("button", { name: "Salva bozza" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Il nome della struttura è obbligatorio");
-    expect(last(calls, "POST", "/admin/api/structures")).toBeUndefined();
+    await fillStep1(user);
+    await next(user);
+    expect(screen.getByRole("heading", { name: "Campi" })).toBeInTheDocument();
+    expect(screen.getByText("2 / 5")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Salva bozza" })).not.toBeInTheDocument();
 
-    await user.type(screen.getByLabelText("Nome struttura"), "Solo nome");
-    await user.click(screen.getByRole("button", { name: "Salva bozza" }));
-    expect(await screen.findByText("Bozza conservata. Puoi riprendere dalla scheda della struttura.")).toBeInTheDocument();
-    expect(last(calls, "POST", "/admin/api/structures")?.body).toMatchObject({ name: "Solo nome", postalCode: null });
-
-    // una seconda pressione aggiorna la stessa struttura (PATCH con version), non ne crea un'altra
-    const patched = mockFetch({ ...wizardRoutes(), [`PATCH /admin/api/structures/${structure.id}`]: { structure: { ...structure, version: 2 }, checklist: { canActivate: false, blocking: [], warnings: [] } } });
-    await user.click(screen.getByRole("button", { name: "Salva bozza" }));
-    await waitFor(() => expect(last(patched, "PATCH", `/admin/api/structures/${structure.id}`)?.body).toMatchObject({ name: "Solo nome", version: 1 }));
-    expect(last(patched, "POST", "/admin/api/structures")).toBeUndefined();
-  });
-});
-
-describe("wizard: ripresa della bozza e conferma finale", () => {
-  const structure = {
-    id: "11111111-1111-4111-8111-111111111111", name: "Circolo Bozza", status: "draft", serviceState: "setup", street: "Via Roma 1", streetNumber: null, postalCode: "00100", city: "Roma", province: null, country: "IT",
-    lat: null, lng: null, coordinatesVerified: false, timezone: "Europe/Rome", internalNotes: null, contactName: "Mario", contactPhone: "+39 ••• ••• 0000", preferredChannel: null, cancellationFreeWindowMinutes: 1440,
-    operationalAuthorizationAt: iso, managerUserId: null, version: 3, createdAt: iso, updatedAt: iso,
-  };
-  const ok = { canActivate: true, blocking: [], warnings: [] };
-  const detail = {
-    structure,
-    fields: [{ id: "22222222-2222-4222-8222-222222222222", structureId: structure.id, surface: null, name: "Campo 1", footballType: 7, environment: "outdoor", price90Cents: 10000, status: "active" }],
-    manager: null,
-    callWindows: { timezone: "Europe/Rome", windows: [{ id: "w1", dayOfWeek: 1, startMinute: 540, endMinute: 1140 }], exceptions: [] },
-    checklist: ok,
-  };
-  const routes = () => ({
-    ...ME,
-    [`GET /admin/api/structures/${structure.id}`]: detail,
-    [`PATCH /admin/api/structures/${structure.id}`]: { structure: { ...structure, version: 4 }, checklist: ok },
-    [`PATCH /admin/api/fields/${detail.fields[0]!.id}`]: { field: detail.fields[0] },
-    [`POST /admin/api/structures/${structure.id}/activate`]: { structure: { ...structure, status: "active" }, checklist: ok },
+    await user.click(screen.getByRole("button", { name: "← Indietro" }));
+    expect(screen.getByLabelText("Nome struttura")).toHaveValue("Circolo Prova");
+    await next(user);
+    expect(screen.getByRole("button", { name: "Continua →" })).toBeDisabled(); // ambiente obbligatorio
+    await fillField(user);
+    for (const heading of ["Reperibilità", "Disdette", "Riepilogo"]) {
+      await next(user);
+      expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
+    }
+    expect(screen.getByText("Coordinate non verificate: nessuna distanza viene calcolata.")).toBeInTheDocument();
+    expect(screen.getByText("La struttura si attiva quando il gestore verifica il telefono.")).toBeInTheDocument();
+    expect(screen.queryByText("Telefono del gestore verificato")).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.method !== "GET")).toHaveLength(0);
   });
 
-  test("riprendendo la bozza il recapito già salvato non viene cancellato dal salvataggio", async () => {
-    const calls = mockFetch(routes());
+  test("«Invia invito» crea struttura, campi e fascia, invita il gestore e mostra «Invito preparato»", async () => {
+    const calls = mockFetch(wizardRoutes());
     const user = userEvent.setup();
-    renderAdmin(<AdminWizard />, { path: "/admin/strutture/nuova", route: "/admin/strutture/nuova?bozza=" + structure.id });
+    render();
+    await fillUpToSummary(user);
 
-    expect(await screen.findByDisplayValue("Circolo Bozza")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Salva bozza" }));
-    await waitFor(() => expect(last(calls, "PATCH", `/admin/api/structures/${structure.id}`)).toBeDefined());
-    const body = last(calls, "PATCH", `/admin/api/structures/${structure.id}`)?.body as Record<string, unknown>;
-    expect(body).toMatchObject({ name: "Circolo Bozza", contactName: "Mario", operationalAuthorization: true, version: 3 });
-    expect(body).not.toHaveProperty("contactPhoneE164");
-  });
+    await user.type(screen.getByLabelText("Email del gestore"), "gestore@example.com");
+    await user.click(screen.getByRole("button", { name: "Invia invito" }));
 
-  test("«Attiva struttura» apre la conferma «Struttura configurata.» con il nome e il ritorno all'elenco", async () => {
-    mockFetch(routes());
-    const user = userEvent.setup();
-    renderAdmin(<AdminWizard />, { path: "/admin/strutture/nuova", route: "/admin/strutture/nuova?bozza=" + structure.id, extra: [["/admin", <p key="l">elenco</p>]] });
+    const dialog = await screen.findByRole("dialog", { name: "Invito preparato" });
+    expect(dialog).toHaveTextContent("INVITO GESTORE");
+    expect(dialog).toHaveTextContent("Circolo Prova · gestore@example.com");
+    expect(dialog).toHaveTextContent("Abbiamo inviato il link di registrazione a questo indirizzo.");
+    const created = last(calls, "POST", "/admin/api/structures")?.body;
+    expect(created).toMatchObject({ name: "Circolo Prova", street: "Via Roma 1", city: "Roma", postalCode: "00100", cancellationFreeWindowMinutes: 1440 });
+    expect(created).not.toHaveProperty("contactName");
+    expect(created).not.toHaveProperty("operationalAuthorization");
+    expect(last(calls, "POST", `/admin/api/structures/${structure.id}/fields`)?.body).toEqual({ name: "Campo 1", footballType: 7, environment: "outdoor", price90Cents: 10000 });
+    expect((last(calls, "PUT", `/admin/api/structures/${structure.id}/call-windows`)?.body as { windows: unknown[] }).windows).toHaveLength(5);
+    expect(last(calls, "POST", `/admin/api/structures/${structure.id}/manager-invites`)?.body).toEqual({ email: "gestore@example.com" });
+    expect(calls.some((c) => c.path.endsWith("/activate"))).toBe(false);
 
-    await screen.findByDisplayValue("Circolo Bozza");
-    for (let i = 0; i < 4; i++) await user.click(screen.getByRole("button", { name: "Continua →" }));
-    await user.click(screen.getByRole("button", { name: "Continua →" }));
-    expect(await screen.findByRole("heading", { name: "Riepilogo" })).toBeInTheDocument();
-    expect(screen.getByText("Anagrafica, campo, prezzo, recapito, fascia, autorizzazione e termine di disdetta sono presenti.")).toBeInTheDocument();
-    expect(screen.getByText("outdoor")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Attiva struttura" }));
-    const dialog = await screen.findByRole("dialog", { name: "Struttura configurata." });
-    expect(dialog).toHaveTextContent("Circolo Bozza è pronta.");
-    await user.click(screen.getByRole("link", { name: "Torna alle strutture" }));
+    // dal dialog finale si torna all'elenco senza chiedere conferma
+    await user.click(within(dialog).getByRole("link", { name: "Torna alle strutture" }));
     expect(await screen.findByText("elenco")).toBeInTheDocument();
+  });
+
+  test("invito fallito: il riprovo aggiorna la stessa struttura, senza un secondo POST", async () => {
+    const first = mockFetch({ ...wizardRoutes(), [`POST /admin/api/structures/${structure.id}/manager-invites`]: err(502, "email_failed", "Invio non riuscito") });
+    const user = userEvent.setup();
+    render();
+    await fillUpToSummary(user);
+    await user.type(screen.getByLabelText("Email del gestore"), "gestore@example.com");
+    await user.click(screen.getByRole("button", { name: "Invia invito" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invio non riuscito");
+    expect(first.filter((c) => c.method === "POST" && c.path === "/admin/api/structures")).toHaveLength(1);
+
+    const retry = mockFetch(wizardRoutes());
+    await user.click(screen.getByRole("button", { name: "Invia invito" }));
+    expect(await screen.findByRole("dialog", { name: "Invito preparato" })).toBeInTheDocument();
+    expect(retry.filter((c) => c.method === "POST" && c.path === "/admin/api/structures")).toHaveLength(0);
+    expect(last(retry, "PATCH", `/admin/api/structures/${structure.id}`)?.body).toMatchObject({ name: "Circolo Prova", version: 1 });
+    expect(last(retry, "PATCH", `/admin/api/fields/${fieldId}`)).toBeDefined();
+  });
+
+  test("uscita con dati inseriti: il dialog chiede conferma; restare mantiene il wizard, uscire naviga", async () => {
+    mockFetch(wizardRoutes());
+    const user = userEvent.setup();
+    renderWithLink();
+    await user.type(await screen.findByLabelText("Nome struttura"), "Circolo Prova");
+    await user.click(screen.getByRole("link", { name: "fuori" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Uscire senza salvare?" });
+    expect(dialog).toHaveTextContent("I dati inseriti per questa struttura andranno persi.");
+    await user.click(within(dialog).getByRole("button", { name: "Continua la registrazione" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Uscire senza salvare?" })).not.toBeInTheDocument());
+    expect(screen.getByLabelText("Nome struttura")).toHaveValue("Circolo Prova");
+
+    await user.click(screen.getByRole("link", { name: "fuori" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Uscire senza salvare?" })).getByRole("button", { name: "Esci senza salvare" }));
+    expect(await screen.findByText("pagina esterna")).toBeInTheDocument();
+  });
+
+  test("wizard intatto: nessuna conferma all'uscita", async () => {
+    mockFetch(wizardRoutes());
+    const user = userEvent.setup();
+    renderWithLink();
+    await screen.findByLabelText("Nome struttura");
+    await user.click(screen.getByRole("link", { name: "fuori" }));
+    expect(await screen.findByText("pagina esterna")).toBeInTheDocument();
   });
 });
 

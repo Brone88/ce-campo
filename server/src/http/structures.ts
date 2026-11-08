@@ -1,10 +1,10 @@
 /** Logica condivisa tra API gestore e admin: checklist di attivazione, fasce di chiamata. */
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { CallWindowsInput } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { httpError } from "./util";
 
-const { structures, fields, callWindows, channelLinks, users, structureMembers } = schema;
+const { structures, fields, callWindows, channelLinks, users, structureMembers, eventsAudit } = schema;
 
 export type StructureRow = typeof structures.$inferSelect;
 
@@ -27,8 +27,7 @@ export type ActivationCode =
   | "preferred_channel"
   | "phone"
   | "call_windows"
-  | "cancellation_window"
-  | "operational_authorization";
+  | "cancellation_window";
 
 export interface ActivationChecklist {
   /** Tutti i requisiti bloccanti soddisfatti (docs/06 §5.3). */
@@ -65,9 +64,39 @@ export async function activationChecklist(structureId: string): Promise<Activati
   const [win] = await db.select({ id: callWindows.id }).from(callWindows).where(and(eq(callWindows.structureId, structureId), eq(callWindows.enabled, true))).limit(1);
   if (!win) blocking.push("call_windows");
   if (s.cancellationFreeWindowMinutes == null) blocking.push("cancellation_window");
-  if (!s.operationalAuthorizationAt) blocking.push("operational_authorization");
 
   return { canActivate: blocking.length === 0, blocking, warnings };
+}
+
+/**
+ * Attiva le bozze del gestore (managerUserId) che soddisfano la checklist, come la transizione admin
+ * draft -> active (versione +1, audit `structure.status`). Restituisce gli id attivati.
+ */
+export async function activateReadyDrafts(userId: string): Promise<string[]> {
+  const drafts = await db.select({ id: structures.id }).from(structures).where(and(eq(structures.managerUserId, userId), eq(structures.status, "draft")));
+  const activated: string[] = [];
+  for (const { id } of drafts) {
+    if (!(await activationChecklist(id)).canActivate) continue;
+    const done = await db.transaction(async (tx) => {
+      const [u] = await tx
+        .update(structures)
+        .set({ status: "active", updatedAt: new Date(), version: sql`${structures.version} + 1` })
+        .where(and(eq(structures.id, id), eq(structures.status, "draft")))
+        .returning({ id: structures.id });
+      if (!u) return false;
+      await tx.insert(eventsAudit).values({
+        type: "structure.status",
+        actorUserId: userId,
+        actorRole: "gestore",
+        entityType: "structure",
+        entityId: id,
+        payload: { structureId: id, changes: { status: ["draft", "active"] }, transition: ["draft", "active"], via: "otp" },
+      });
+      return true;
+    });
+    if (done) activated.push(id);
+  }
+  return activated;
 }
 
 /* ───────────── Fasce di chiamata ───────────── */
