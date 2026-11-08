@@ -130,7 +130,7 @@ export function Position() {
           bias={home ? { lat: home.lat, lng: home.lng } : null}
           status={status}
           attribution={false}
-          classNames={{ input: own.address, list: own.results, option: own.result, status: own.status }}
+          classNames={{ anchor: own.addressAnchor, input: own.address, list: own.results, option: own.result, status: own.status }}
           onChange={(next) => {
             stamp.current += 1;
             setLocating(false);

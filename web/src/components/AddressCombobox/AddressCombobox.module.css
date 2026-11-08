@@ -1,10 +1,21 @@
-/* L'elenco ritaglia le voci: nessuna ripete il raggio. Nessuna altezza fissa. */
+/* Ancora della tendina: campo ed elenco; l'elenco si apre sotto il campo, sopra il resto della pagina. */
+.anchor {
+  position: relative;
+}
+
+/* Tendina sovrapposta: scorre al suo interno oltre l'altezza massima e ritaglia le voci, che non ripetono il raggio. */
 .list {
-  margin-top: var(--space-2);
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  left: 0;
+  z-index: 10;
+  max-height: 240px;
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
-  overflow: hidden;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+  overflow-y: auto;
 }
 
 .list[hidden] {

@@ -84,7 +84,7 @@ function editPicked(v: AddressValue, text: string, kind: AddressKind): AddressVa
 }
 
 type Search = (q: string, o: { kind: AddressKind; lat?: number; lng?: number }) => Promise<GeocodeResponse>;
-type ClassNames = Partial<Record<"input" | "list" | "option" | "status", string>>;
+type ClassNames = Partial<Record<"anchor" | "input" | "list" | "option" | "status", string>>;
 
 interface CoreProps {
   id?: string;
@@ -143,6 +143,11 @@ export function AddressSuggest({ id, kind, value, onChange, bias, required, labe
   const describedBy = [invalid && id ? `${id}-error` : "", status ? statusId : ""].filter(Boolean).join(" ") || undefined;
   const optionId = (i: number) => `${listId}-${i}`;
 
+  // la voce attiva da tastiera resta visibile nella tendina che scorre
+  useEffect(() => {
+    if (active >= 0) document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [active, listId]);
+
   const choose = (r: AddressResult) => {
     setOpen(false);
     setActive(-1);
@@ -168,46 +173,48 @@ export function AddressSuggest({ id, kind, value, onChange, bias, required, labe
 
   return (
     <>
-      <FieldInput
-        id={id}
-        className={classNames?.input}
-        type="text"
-        role="combobox"
-        aria-expanded={shown}
-        aria-controls={listId}
-        aria-activedescendant={shown && active >= 0 ? optionId(active) : undefined}
-        aria-autocomplete="list"
-        autoComplete="off"
-        required={required}
-        aria-invalid={invalid || undefined}
-        aria-describedby={describedBy}
-        value={value.text}
-        onChange={(e) => {
-          setOpen(true);
-          setActive(-1);
-          onChange(editPicked(value, e.target.value, kind));
-        }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
-        onKeyDown={onKeyDown}
-      />
-      <ul id={listId} role="listbox" aria-label={label} className={cx(styles.list, classNames?.list)} hidden={!shown}>
-        {shown &&
-          results.map((r, i) => (
-            <li
-              key={`${r.lat},${r.lng},${r.label}`}
-              id={optionId(i)}
-              role="option"
-              aria-selected={i === active}
-              className={cx(styles.option, classNames?.option)}
-              // il mouse non deve togliere il fuoco al campo prima del clic
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => choose(r)}
-            >
-              {r.label}
-            </li>
-          ))}
-      </ul>
+      <div className={cx(styles.anchor, classNames?.anchor)}>
+        <FieldInput
+          id={id}
+          className={classNames?.input}
+          type="text"
+          role="combobox"
+          aria-expanded={shown}
+          aria-controls={listId}
+          aria-activedescendant={shown && active >= 0 ? optionId(active) : undefined}
+          aria-autocomplete="list"
+          autoComplete="off"
+          required={required}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
+          value={value.text}
+          onChange={(e) => {
+            setOpen(true);
+            setActive(-1);
+            onChange(editPicked(value, e.target.value, kind));
+          }}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={onKeyDown}
+        />
+        <ul id={listId} role="listbox" aria-label={label} className={cx(styles.list, classNames?.list)} hidden={!shown}>
+          {shown &&
+            results.map((r, i) => (
+              <li
+                key={`${r.lat},${r.lng},${r.label}`}
+                id={optionId(i)}
+                role="option"
+                aria-selected={i === active}
+                className={cx(styles.option, classNames?.option)}
+                // il mouse non deve togliere il fuoco al campo prima del clic
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => choose(r)}
+              >
+                {r.label}
+              </li>
+            ))}
+        </ul>
+      </div>
       <p id={statusId} className={cx(styles.status, classNames?.status)} role="status">
         {status}
       </p>
