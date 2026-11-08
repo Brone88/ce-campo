@@ -208,9 +208,12 @@ export const app = {
   "gestore.channels.primaryError": "Il canale non può essere impostato come principale.", // TODO(copy:app)
 
   // Gestore: registrazione (UC27)
-  "gestore.register.invalid": "Controlla i dati: indirizzo, CAP di 5 cifre, telefono e password di almeno 8 caratteri.", // TODO(copy:app)
+  "gestore.register.invalid": "Controlla i dati: indirizzo, CAP di 5 cifre e password di almeno 8 caratteri.", // TODO(copy:app)
   "gestore.register.nameTaken": "Esiste già una struttura con questo nome.", // TODO(copy:app)
   "gestore.register.inviteInvalid": "Il link di invito non è valido o è scaduto. Chiedi un nuovo invito.", // TODO(copy:app)
+  "gestore.register.username": "Username (facoltativo)", // Richiesta utente 2026-11-08
+  "gestore.register.passwordRepeat": "Ripeti password", // Richiesta utente 2026-11-08
+  "gestore.register.passwordMismatch": "Le password non coincidono.", // Richiesta utente 2026-11-08
   "gestore.register.invitedEmail": "Email invitata", // Figma «Gestore · Registrazione da invito»
   "gestore.verifiche.skipNote": "Puoi collegare i canali anche più tardi da «Canali e notifiche».", // TODO(copy:app): non nel Figma
   "gestore.otp.invalid": "Codice non valido. Riprova.", // TODO(copy:app)

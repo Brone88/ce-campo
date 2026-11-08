@@ -115,12 +115,11 @@ const addressFields = {
 };
 
 export const GestoreRegisterSchema = z.object({
-  /** Referente. */
-  name: z.string().trim().min(1).max(120),
+  /** Username facoltativo: il nome con cui l'agente si rivolge al gestore. */
+  name: z.string().trim().max(120).optional(),
   email,
   password: z.string().min(8).max(200),
   terms: z.literal(true),
-  phone: z.string().trim().min(6).max(24),
   structure: z.object({ name: z.string().trim().min(1).max(160), ...addressFields }).optional(),
   /** Invito dell'admin: lega l'account a una struttura gia' creata. */
   inviteToken: z.string().min(20).max(200).optional(),

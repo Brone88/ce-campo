@@ -91,10 +91,17 @@ describe("registrazione da invito", () => {
     expect(street).not.toHaveAttribute("readonly");
     fireEvent.change(street, { target: { value: "Via Roma 5" } });
 
-    fireEvent.change(screen.getByLabelText("Referente"), { target: { value: "Mario Rossi" } });
-    fireEvent.change(screen.getByLabelText("Telefono"), { target: { value: "+393331112233" } });
+    expect(screen.queryByLabelText("Telefono")).toBeNull();
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "password123" } });
+    fireEvent.change(screen.getByLabelText("Ripeti password"), { target: { value: "password124" } });
     fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByText("Continua con la verifica OTP"));
+    expect(await screen.findByText("Le password non coincidono.")).toBeInTheDocument();
+    expect(calls(f, "/api/gestore/register")).toHaveLength(0);
+
+    // l'errore sparisce modificando il campo; senza username il nome non viene inviato
+    fireEvent.change(screen.getByLabelText("Ripeti password"), { target: { value: "password123" } });
+    expect(screen.queryByText("Le password non coincidono.")).toBeNull();
     fireEvent.click(screen.getByText("Continua con la verifica OTP"));
 
     await waitFor(() => expect(calls(f, "/api/gestore/register")).toHaveLength(1));
@@ -102,14 +109,32 @@ describe("registrazione da invito", () => {
     expect(body.inviteToken).toBe("tok123");
     expect(body.address).toEqual({ street: "Via Roma", streetNumber: "5", postalCode: "00100", city: "Roma", province: "RM" });
     expect(body.structure).toBeUndefined();
+    expect(body).not.toHaveProperty("phone");
+    expect(body).not.toHaveProperty("name");
+    expect(body).not.toHaveProperty("passwordRepeat");
 
-    // OTP: nessun «Annulla», e a verifica riuscita si va ai canali
-    const code = await screen.findByLabelText("Codice di verifica");
-    expect(screen.queryByText("Annulla")).toBeNull();
-    fireEvent.change(code, { target: { value: "123456" } });
-    fireEvent.click(screen.getByText("Verifica e collega"));
+    // dopo la registrazione si va alle verifiche, che chiedono numero e codice
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/gestore/verifiche"));
-    await screen.findByText("Salta");
+    expect(await screen.findByLabelText("Telefono")).toBeInTheDocument();
+    expect(calls(f, "/api/gestore/phone/otp/request")).toHaveLength(0);
+  });
+
+  test("con lo username compilato il nome viene inviato", async () => {
+    const f = stubFetch((url) => {
+      if (url.includes("/api/gestore/invite")) return invite;
+      if (url.includes("/api/gestore/register")) return me(false);
+      if (url.endsWith("/api/me")) return me(false);
+      if (url.includes("/api/gestore")) return { checks: [] };
+      return undefined;
+    });
+    renderRoutes("/gestore/registrazione?invite=tok123");
+    fireEvent.change(await screen.findByLabelText("Username (facoltativo)"), { target: { value: "Mario" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "password123" } });
+    fireEvent.change(screen.getByLabelText("Ripeti password"), { target: { value: "password123" } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByText("Continua con la verifica OTP"));
+    await waitFor(() => expect(calls(f, "/api/gestore/register")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/api/gestore/register")[0]!).name).toBe("Mario");
   });
 });
 

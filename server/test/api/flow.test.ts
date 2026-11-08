@@ -261,6 +261,21 @@ describe("gestore API: authorization and workflow", () => {
     expect((await agent.get("/api/gestore/structure")).status).toBe(200);
     expect((await request(app).post("/api/gestore/register").send({ name: "x", email, password: "password-di-prova", terms: true, phone: "+393205550101", structure: { name: "Altra", street: "Via", postalCode: "00100", city: "Roma" } })).status).toBe(409);
   });
+
+  it("gestore registration: senza telefono né username riesce; il nome dato finisce in users.name e contactName", async () => {
+    const tag = Date.now().toString(36);
+    const struttura = (n: string) => ({ name: `${n} ${tag}`, street: "Via Roma", postalCode: "00100", city: "Roma" });
+    const senza = await request(app).post("/api/gestore/register").send({ email: `s${tag}@test.local`, password: "password-di-prova", terms: true, structure: struttura("Senza") });
+    expect(senza.status).toBe(201);
+    expect(senza.body.user.name).toBe("");
+    const con = await request(app).post("/api/gestore/register").send({ name: " Mario ", email: `c${tag}@test.local`, password: "password-di-prova", terms: true, structure: struttura("Con") });
+    expect(con.status).toBe(201);
+    expect(con.body.user.name).toBe("Mario");
+    const [sRow] = await db.select().from(schema.structures).where(eq(schema.structures.id, con.body.structures[0].id));
+    expect(sRow!.contactName).toBe("Mario");
+    const [nRow] = await db.select().from(schema.structures).where(eq(schema.structures.id, senza.body.structures[0].id));
+    expect(nRow!.contactName).toBeNull();
+  });
 });
 
 describe("production surface", () => {

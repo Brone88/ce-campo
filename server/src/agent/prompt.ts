@@ -32,7 +32,7 @@ async function playerBlock(t: TurnCtx): Promise<string> {
 async function gestoreBlock(t: TurnCtx): Promise<string> {
   const fs = await gestoreFields(t.user.structureIds);
   const checks = await pendingChecks(t.user.structureIds);
-  const lines = [`Gestore: ${t.user.name}.`, "Campi (usa questi identificativi negli strumenti):"];
+  const lines = [t.user.name ? `Gestore: ${t.user.name}.` : "Gestore: il nome non è stato dato (non inventarne uno).", "Campi (usa questi identificativi negli strumenti):"];
   for (const f of fs) lines.push(`- ${f.structureName} / ${f.name} (calcio a ${f.footballType}, ${f.environment}) id=${f.id}`);
   lines.push(checks.length ? `Verifiche in attesa: ${checks.length}.` : "Nessuna verifica in attesa.");
   const proposals = Object.values(t.conv.scope.proposals);

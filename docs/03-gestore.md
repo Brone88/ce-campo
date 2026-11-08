@@ -10,8 +10,8 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 
 ## 1. Registrazione, struttura e campi (UC27)
 
-1. **«REGISTRAZIONE GESTORE · Configura la tua struttura».** Campi: Nome della struttura, indirizzo (Via / piazza e numero civico, CAP, Comune, Provincia, Indicazioni per l'ingresso facoltative), Referente, Telefono. Il testo dice «Telefono verificato obbligatorio. Nessuna carta o dato di fatturazione.» e il pulsante è «Continua con la verifica OTP».
-2. **«COLLEGAMENTO SICURO · Verifica telefono».** OTP Telnyx Verify, con i comandi «Verifica e collega», «Invia di nuovo» e «Annulla». Il telefono verificato diventa il **fallback** (§5).
+1. **«REGISTRAZIONE GESTORE · Configura la tua struttura».** Campi: Nome della struttura, indirizzo (Via / piazza e numero civico, CAP, Comune, Provincia, Indicazioni per l'ingresso facoltative), Email, «Username (facoltativo)» (il nome con cui `{agentName}` si rivolge al gestore), Password e «Ripeti password». Da invito dell'admin (#14) nome struttura ed «Email invitata» sono in sola lettura e l'indirizzo è precompilato. Il testo dice «Telefono verificato obbligatorio. Nessuna carta o dato di fatturazione.» e il pulsante è «Continua con la verifica OTP».
+2. **«Verifica telefono»** (`/gestore/verifiche`, account già creato). Si inserisce il numero, poi il codice OTP Telnyx Verify («Verifica e collega», «Invia di nuovo»). Il telefono verificato diventa il **fallback** (§5) e attiva da sola la struttura se la checklist passa. Poi Telegram e WhatsApp, saltabili.
 3. **«Dati della struttura».** «L'indirizzo è condiviso da tutti i campi della struttura.» La geocodifica è opzionale (`GOOGLE_MAPS_API_KEY`). Senza geocodifica la struttura non entra nei filtri per distanza, e la UI lo dice.
 4. **«I campi della struttura».** «Tipologia, ambiente, superficie e prezzo per 90 minuti.» Comandi: «+ Aggiungi campo» e modifica dal dialog «Modifica campo». Campi del dialog:
    - Nome del campo;

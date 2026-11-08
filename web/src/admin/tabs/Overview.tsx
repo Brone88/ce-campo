@@ -105,7 +105,7 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
           <Line label={t("adm.ov.nextWindow")}>{next ? `${t(`adm.day.${next.day}` as CopyKey)} · ${minutesToTime(next.start)}–${minutesToTime(next.end)}` : t("adm.none")}</Line>
           <Line label={t("adm.ov.cancel")}>{s.cancellationFreeWindowMinutes == null ? t("adm.none") : t("adm.ov.cancelValue", { n: s.cancellationFreeWindowMinutes / 60 })}</Line>
           <Line label={t("adm.ov.geo")}>{s.coordinatesVerified ? t("adm.ov.geoOk") : t("adm.ov.geoKo")}</Line>
-          <Line label={t("adm.ov.manager")}>{manager ? manager.name : t("adm.ov.noManager")}</Line>
+          <Line label={t("adm.ov.manager")}>{manager ? manager.name || manager.email : t("adm.ov.noManager")}</Line>
           <Line label={t("adm.ov.service")}>
             <Badge>{t(serviceKey(s.serviceState))}</Badge>
           </Line>
@@ -149,7 +149,7 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
           </div>
         </Card>
         <Card title={t("adm.ov.manager")}>
-          <p>{manager ? `${manager.name} · ${manager.email}` : t("adm.ov.noManager")}</p>
+          <p>{manager ? [manager.name, manager.email].filter(Boolean).join(" · ") : t("adm.ov.noManager")}</p>
           <div className={ui.actions}>
             <ActionButton variant="secondary" className={ui.compact} onClick={() => setDialog("assign")}>
               {t("adm.ov.assign")}

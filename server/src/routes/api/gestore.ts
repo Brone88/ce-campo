@@ -131,14 +131,14 @@ export function gestoreRouter(opts: AppOptions): Router {
       const userId = await db.transaction(async (tx) => {
         const [u] = await tx
           .insert(users)
-          .values({ role: "gestore", name: b.name, email: b.email, termsAcceptedAt: now, termsVersion: TERMS_VERSION, ...(invite ? { emailVerifiedAt: now } : {}) })
+          .values({ role: "gestore", name: b.name ?? "", email: b.email, termsAcceptedAt: now, termsVersion: TERMS_VERSION, ...(invite ? { emailVerifiedAt: now } : {}) })
           .returning({ id: users.id });
         await tx.insert(authMethods).values({ userId: u!.id, type: "password", passwordHash });
         if (invite) {
           // Solo una struttura ancora senza gestore: un invito non sostituisce un gestore gia' assegnato.
           const [linked] = await tx
             .update(structures)
-            .set({ ...(b.address ? { street: b.address.street, streetNumber: b.address.streetNumber ?? null, postalCode: b.address.postalCode, city: b.address.city, province: b.address.province ?? null } : {}), managerUserId: u!.id, contactName: b.name, updatedAt: now, version: sql`${structures.version} + 1` })
+            .set({ ...(b.address ? { street: b.address.street, streetNumber: b.address.streetNumber ?? null, postalCode: b.address.postalCode, city: b.address.city, province: b.address.province ?? null } : {}), managerUserId: u!.id, contactName: b.name || null, updatedAt: now, version: sql`${structures.version} + 1` })
             .where(and(eq(structures.id, invite.structureId), isNull(structures.managerUserId)))
             .returning({ id: structures.id });
           if (!linked) throw httpError(409, "structure_has_manager");
@@ -157,7 +157,7 @@ export function gestoreRouter(opts: AppOptions): Router {
           const s = b.structure!;
           const [st] = await tx
             .insert(structures)
-            .values({ ...s, name: s.name, status: "draft", serviceState: "setup", managerUserId: u!.id, contactName: b.name })
+            .values({ ...s, name: s.name, status: "draft", serviceState: "setup", managerUserId: u!.id, contactName: b.name || null })
             .returning({ id: structures.id });
           await tx.insert(structureMembers).values({ structureId: st!.id, userId: u!.id });
         }

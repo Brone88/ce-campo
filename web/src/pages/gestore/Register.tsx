@@ -1,25 +1,23 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
 import { useToast } from "../../components/Toast/Toast";
 import { api, ApiError } from "../../core/api";
-import { ME_KEY, useSetSession } from "../../core/session";
+import { useSetSession } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
 import { PlainFrame } from "../frames";
 import page from "../Page.module.css";
 import form from "../player/Form.module.css";
 import g from "./Gestore.module.css";
-import { OtpStep } from "./OtpStep";
 import { splitStreet } from "./Structure";
 
-/** UC27: registrazione del gestore (anonima) -> verifica OTP del telefono -> dati della struttura. */
+/** UC27: registrazione del gestore (anonima) -> /gestore/verifiche, dove si verifica il telefono. */
 export function GestoreRegister() {
   const t = useCopy();
   const toast = useToast();
   const navigate = useNavigate();
-  const qc = useQueryClient();
   const setSession = useSetSession();
   const [params] = useSearchParams();
   const inviteToken = params.get("invite") ?? "";
@@ -29,13 +27,16 @@ export function GestoreRegister() {
     enabled: !!inviteToken,
     retry: false,
   });
-  const [step, setStep] = useState<"form" | "otp">("form");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [v, setV] = useState({ structure: "", address: "", postalCode: "", city: "", province: "", notes: "", name: "", phone: "", email: "", password: "" });
+  const [v, setV] = useState({ structure: "", address: "", postalCode: "", city: "", province: "", notes: "", name: "", email: "", password: "", passwordRepeat: "" });
+  const [mismatch, setMismatch] = useState(false);
   const [inviteGone, setInviteGone] = useState(false);
   const [terms, setTerms] = useState(false);
-  const set = (k: keyof typeof v) => (e: { target: { value: string } }) => setV((cur) => ({ ...cur, [k]: e.target.value }));
+  const set = (k: keyof typeof v) => (e: { target: { value: string } }) => {
+    setV((cur) => ({ ...cur, [k]: e.target.value }));
+    if (k === "password" || k === "passwordRepeat") setMismatch(false);
+  };
 
   // Indirizzo dell'invito: precompilato una volta sola, poi il gestore lo corregge a mano.
   const prefilled = useRef(false);
@@ -56,23 +57,22 @@ export function GestoreRegister() {
   const inviteOk = !!inviteToken && !!invite.data;
   const email = inviteEmail ?? v.email;
 
-  const requestOtp = async () => {
-    await api.gestore.phoneOtpRequest({ phone: v.phone });
-  };
-
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!terms) return;
+    if (v.password !== v.passwordRepeat) {
+      setMismatch(true);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       const { street, streetNumber } = splitStreet(v.address);
       const me = await api.gestore.register({
-        name: v.name,
+        ...(v.name.trim() ? { name: v.name.trim() } : {}),
         email,
         password: v.password,
         terms: true,
-        phone: v.phone,
         ...(inviteOk
           ? {
               inviteToken,
@@ -97,15 +97,8 @@ export function GestoreRegister() {
             }),
       });
       setSession(me);
-      try {
-        await requestOtp();
-        setStep("otp");
-      } catch (err) {
-        const c = err instanceof ApiError ? err.code : undefined;
-        toast(c === "phone_in_use" ? t("gestore.otp.phoneInUse") : t("gestore.otp.sendFailed"));
-        // l'account esiste già: si prosegue dalle verifiche, dove il numero si può correggere
-        navigate("/gestore/verifiche", { replace: true });
-      }
+      // il telefono si verifica in /gestore/verifiche (numero, poi codice)
+      navigate("/gestore/verifiche", { replace: true });
     } catch (err) {
       const c = err instanceof ApiError ? err.code : undefined;
       if (c === "invalid_invite" || c === "structure_has_manager") setInviteGone(true);
@@ -117,21 +110,6 @@ export function GestoreRegister() {
       setBusy(false);
     }
   };
-
-  if (step === "otp") {
-    return (
-      <PlainFrame>
-        <OtpStep
-          phone={v.phone}
-          onResend={requestOtp}
-          onVerified={() => {
-            // il telefono verificato attiva la struttura: si rilegge `me` prima di cambiare pagina
-            void qc.refetchQueries({ queryKey: ME_KEY }).then(() => navigate("/gestore/verifiche", { replace: true }));
-          }}
-        />
-      </PlainFrame>
-    );
-  }
 
   // Solo il 404 dice che l'invito non vale: rete, 5xx o 429 sono transitori e si riprovano.
   const inviteInvalid = inviteGone || (invite.error instanceof ApiError && invite.error.status === 404);
@@ -194,11 +172,8 @@ export function GestoreRegister() {
             {(id) => <FieldTextarea id={id} maxLength={500} value={v.notes} onChange={set("notes")} />}
           </FieldBox>
         )}
-        <FieldBox label={t("gestore.structure.referente")}>
-          {(id) => <FieldInput id={id} required autoComplete="name" value={v.name} onChange={set("name")} />}
-        </FieldBox>
-        <FieldBox label={t("gestore.structure.telefono")}>
-          {(id) => <FieldInput id={id} required type="tel" autoComplete="tel" value={v.phone} onChange={set("phone")} />}
+        <FieldBox label={t("gestore.register.username")}>
+          {(id) => <FieldInput id={id} autoComplete="nickname" maxLength={120} value={v.name} onChange={set("name")} />}
         </FieldBox>
         {inviteOk ? null : (
           <FieldBox label={t("register.email")}>
@@ -207,6 +182,9 @@ export function GestoreRegister() {
         )}
         <FieldBox label={t("register.password")} error={error ?? undefined}>
           {(id) => <FieldInput id={id} required type="password" autoComplete="new-password" minLength={8} value={v.password} onChange={set("password")} />}
+        </FieldBox>
+        <FieldBox label={t("gestore.register.passwordRepeat")} error={mismatch ? t("gestore.register.passwordMismatch") : undefined}>
+          {(id) => <FieldInput id={id} required type="password" autoComplete="new-password" minLength={8} value={v.passwordRepeat} onChange={set("passwordRepeat")} />}
         </FieldBox>
         <label className={form.check}>
           <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} />
