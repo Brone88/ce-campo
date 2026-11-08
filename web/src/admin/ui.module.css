@@ -117,7 +117,7 @@
 .table td {
   padding: var(--space-3);
   border-bottom: 1px solid var(--color-rule);
-  vertical-align: top;
+  vertical-align: middle;
 }
 
 .table tr:last-child td {
