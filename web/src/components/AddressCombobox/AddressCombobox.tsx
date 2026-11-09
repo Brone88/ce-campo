@@ -10,25 +10,32 @@ import styles from "./AddressCombobox.module.css";
 export type AddressResult = GeocodeResponse["results"][number];
 export type AddressKind = "address" | "place";
 
-/** Stato di un campo indirizzo: il testo digitato, il suggerimento scelto e il civico (scritto a mano o di Photon). */
+/**
+ * Stato di un campo indirizzo: il testo digitato, il suggerimento scelto, il civico (a mano o di Photon) e il CAP.
+ * Il CAP lo scrive sempre l'utente (o è quello già salvato): non arriva mai dal suggerimento.
+ */
 export interface AddressValue {
   text: string;
   picked: AddressResult | null;
   number: string | null;
+  postalCode: string | null;
 }
 
-export const emptyAddress: AddressValue = { text: "", picked: null, number: null };
+export const emptyAddress: AddressValue = { text: "", picked: null, number: null, postalCode: null };
 
 const MIN_CHARS = 3;
 const DEBOUNCE_MS = 300;
 
-/** Testo mostrato dopo la scelta: via (e civico) per gli indirizzi, l'etichetta per i luoghi. */
-export function pickedText(r: AddressResult, number: string | null, kind: AddressKind): string {
-  return kind === "place" ? r.label : [r.street ?? r.label, number].filter(Boolean).join(" ");
+/** "Comune (SIGLA)": il comune con la provincia tra parentesi se c'è. */
+const cityWithProvince = (city: string | null, province: string | null) => (city ? `${city}${province ? ` (${province})` : ""}` : null);
+
+/** Testo mostrato dopo la scelta: "<via>, <comune> (<sigla>)" per gli indirizzi (senza civico né CAP), l'etichetta per i luoghi. */
+export function pickedText(r: AddressResult, kind: AddressKind): string {
+  return kind === "place" ? r.label : [r.street ?? r.label, cityWithProvince(r.city, r.province)].filter(Boolean).join(", ");
 }
 
 export function pickAddress(r: AddressResult, kind: AddressKind): AddressValue {
-  return { text: pickedText(r, r.houseNumber, kind), picked: r, number: r.houseNumber };
+  return { text: pickedText(r, kind), picked: r, number: r.houseNumber, postalCode: null };
 }
 
 export interface SavedAddress {
@@ -41,46 +48,61 @@ export interface SavedAddress {
   lng: number | null;
 }
 
-/** Indirizzo già salvato: vale come scelto solo se ha via e coordinate; altrimenti resta testo da riscegliere. */
+/**
+ * Indirizzo già salvato: vale come scelto solo se ha via e coordinate; altrimenti resta testo ("via, comune") da riscegliere.
+ * Il civico è sempre a parte.
+ */
 export function savedAddress(s: SavedAddress): AddressValue {
-  const text = [s.street, s.streetNumber].filter(Boolean).join(" ");
-  if (!s.street || s.lat == null || s.lng == null) return { text, picked: null, number: s.streetNumber };
-  const label = [text, s.postalCode, s.city].filter(Boolean).join(", ");
+  if (!s.street || s.lat == null || s.lng == null) {
+    return { text: [s.street, s.city].filter(Boolean).join(", "), picked: null, number: s.streetNumber, postalCode: s.postalCode };
+  }
+  const place = cityWithProvince(s.city, s.province);
   return {
-    text,
+    text: [s.street, place].filter(Boolean).join(", "),
     number: s.streetNumber,
-    picked: { label, lat: s.lat, lng: s.lng, street: s.street, houseNumber: s.streetNumber, postalCode: s.postalCode, city: s.city, province: s.province },
+    postalCode: s.postalCode,
+    picked: {
+      label: [s.street, place].filter(Boolean).join(", "),
+      lat: s.lat,
+      lng: s.lng,
+      street: s.street,
+      houseNumber: s.streetNumber,
+      postalCode: s.postalCode,
+      city: s.city,
+      province: s.province,
+    },
   };
 }
 
-/** Via e civico da inviare: la via è quella del suggerimento, mai il testo spezzato. */
-export function addressParts(v: AddressValue): { street: string; streetNumber: string | null; lat: number; lng: number } | null {
+/** Il valore è quello di partenza, senza modifiche (testo, civico, CAP e scelta). */
+export const sameAddress = (a: AddressValue, b: AddressValue): boolean =>
+  a.text === b.text && a.picked === b.picked && (a.number ?? "") === (b.number ?? "") && (a.postalCode ?? "") === (b.postalCode ?? "");
+
+/** Cinque cifre: il CAP da inviare. */
+export const isCap = (s: string | null): s is string => !!s && /^\d{5}$/.test(s);
+
+/** Dati da inviare: la via è quella del suggerimento, mai il testo digitato. Senza scelta, comune o CAP valido: `null`. */
+export function addressParts(v: AddressValue): {
+  street: string;
+  streetNumber: string | null;
+  postalCode: string;
+  city: string;
+  province: string | null;
+  lat: number;
+  lng: number;
+} | null {
   const p = v.picked;
-  if (!p) return null;
-  return { street: p.street ?? p.label, streetNumber: v.number, lat: p.lat, lng: p.lng };
+  const cap = v.postalCode?.trim() ?? null;
+  if (!p || !p.city || !isCap(cap)) return null;
+  return { street: p.street ?? p.label, streetNumber: v.number?.trim() || null, postalCode: cap, city: p.city, province: p.province, lat: p.lat, lng: p.lng };
 }
 
-/** C'è del testo ma nessun suggerimento scelto: all'invio va mostrato l'errore. */
-export const needsPick = (v: AddressValue): boolean => v.text.trim() !== "" && v.picked === null;
+/** C'è del testo ma nessun suggerimento utilizzabile (nessuna scelta, o senza comune): all'invio va mostrato l'errore. */
+export const needsPick = (v: AddressValue): boolean => v.text.trim() !== "" && (v.picked === null || !v.picked.city);
 
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Dopo una scelta, solo il civico finale può cambiare senza perderla. */
-function editPicked(v: AddressValue, text: string, kind: AddressKind): AddressValue {
-  const p = v.picked;
-  if (p) {
-    const typed = text.trim();
-    if (kind === "place" || !p.street) {
-      if (text === pickedText(p, v.number, kind)) return { ...v, text };
-    } else {
-      if (typed === p.street) return { text, picked: p, number: null };
-      // civico italiano: 12, 12A, 12 bis, 12/B, 12-14, snc (gli spazi ai bordi sono gia' tolti da trim);
-      // sono ammesse anche le forme a meta' digitazione ("12/", "s", "sn"), che non diventano civico
-      const m = typed.match(new RegExp(`^${escapeRegExp(p.street)}\\s+(\\d+(?:[/-]\\w*)?(?:\\s?[A-Za-z]{1,4})?|snc|sn?)$`, "i"));
-      if (m) return { text, picked: p, number: /^sn?$/i.test(m[1]!) ? null : m[1]!.replace(/[/-]$/, "") };
-    }
-  }
-  return { text, picked: null, number: null };
+/** Qualsiasi modifica del testo toglie la scelta; civico e CAP restano come sono. */
+function editPicked(v: AddressValue, text: string): AddressValue {
+  return { ...v, text, picked: null };
 }
 
 type Search = (q: string, o: { kind: AddressKind; lat?: number; lng?: number }) => Promise<GeocodeResponse>;
@@ -100,7 +122,7 @@ interface CoreProps {
   invalid?: boolean;
   /** Sostituisce il messaggio di stato (es. durante la geolocalizzazione). */
   status?: string;
-  /** Mostra la nota © OpenStreetMap · Photon sotto il campo. */
+  /** Mostra la nota di attribuzione sotto il campo. */
   attribution?: boolean;
   classNames?: ClassNames;
   search?: Search;
@@ -151,7 +173,9 @@ export function AddressSuggest({ id, kind, value, onChange, bias, required, labe
   const choose = (r: AddressResult) => {
     setOpen(false);
     setActive(-1);
-    onChange(pickAddress(r, kind));
+    const next = pickAddress(r, kind);
+    // civico e CAP già scritti restano: la scelta porta il civico solo se ne ha uno, il CAP mai
+    onChange({ ...next, number: next.number ?? value.number, postalCode: value.postalCode });
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -191,7 +215,7 @@ export function AddressSuggest({ id, kind, value, onChange, bias, required, labe
           onChange={(e) => {
             setOpen(true);
             setActive(-1);
-            onChange(editPicked(value, e.target.value, kind));
+            onChange(editPicked(value, e.target.value));
           }}
           onFocus={() => setOpen(true)}
           onBlur={() => setOpen(false)}
@@ -234,5 +258,55 @@ export function AddressCombobox({ label, error, ...core }: Props) {
     <FieldBox label={label} error={error}>
       {(id) => <AddressSuggest {...core} id={id} label={label} invalid={!!error} />}
     </FieldBox>
+  );
+}
+
+interface StructureAddressProps {
+  /** Etichette dei tre campi: indirizzo, civico, CAP. */
+  labels: { address: string; civico: string; cap: string };
+  value: AddressValue;
+  onChange: (next: AddressValue) => void;
+  required?: boolean;
+  /** Indirizzo salvato: finché il valore è uguale non c'è nulla da inviare, quindi il CAP non è obbligatorio. */
+  initial?: AddressValue;
+  error?: string;
+  search?: Search;
+}
+
+/**
+ * Indirizzo di una struttura: ricerca (via, comune e provincia vengono dalla scelta), civico facoltativo e CAP.
+ * Il CAP è sempre un campo di testo scritto dall'utente; è obbligatorio quando l'indirizzo sta per essere inviato.
+ */
+export function StructureAddress({ labels, value, onChange, required, initial, error, search }: StructureAddressProps) {
+  const sending = (required || value.text.trim() !== "") && !(initial && sameAddress(value, initial));
+  const onAddress = (next: AddressValue) => {
+    // indirizzo svuotato: anche civico e CAP vanno via, come nel salvataggio
+    if (next.text.trim() === "") return onChange({ ...next, number: null, postalCode: null });
+    // scelto un altro comune: il CAP salvato era del vecchio comune, quello scritto dall'utente resta
+    const savedCity = initial?.picked?.city;
+    if (next.picked?.city && savedCity && next.picked.city !== savedCity && next.postalCode === initial?.postalCode) return onChange({ ...next, postalCode: null });
+    onChange(next);
+  };
+  return (
+    <>
+      <AddressCombobox kind="address" label={labels.address} required={required} value={value} onChange={onAddress} error={error} search={search} />
+      <FieldBox label={labels.civico}>
+        {(id) => <FieldInput id={id} maxLength={10} autoComplete="off" value={value.number ?? ""} onChange={(e) => onChange({ ...value, number: e.target.value || null })} />}
+      </FieldBox>
+      <FieldBox label={labels.cap}>
+        {(id) => (
+          <FieldInput
+            id={id}
+            required={sending}
+            inputMode="numeric"
+            pattern="^\d{5}$"
+            maxLength={5}
+            autoComplete="postal-code"
+            value={value.postalCode ?? ""}
+            onChange={(e) => onChange({ ...value, postalCode: e.target.value || null })}
+          />
+        )}
+      </FieldBox>
+    </>
   );
 }

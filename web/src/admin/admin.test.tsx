@@ -97,7 +97,7 @@ describe("wizard nuova struttura", () => {
   const noChecks = { canActivate: false, blocking: [], warnings: [] };
   const wizardRoutes = () => ({
     ...ME,
-    "GET /api/geo/suggest": { results: [{ label: "Via Roma 1, Roma", lat: 41.9, lng: 12.5, street: "Via Roma", houseNumber: "1", postalCode: "00100", city: "Roma", province: "RM" }] },
+    "GET /api/geo/suggest": { results: [{ label: "Via Roma 1, Roma (RM)", lat: 41.9, lng: 12.5, street: "Via Roma", houseNumber: "1", postalCode: "00186", city: "Roma", province: "RM" }, { label: "Via Persa", lat: 41.9, lng: 12.5, street: "Via Persa", houseNumber: null, postalCode: null, city: null, province: null }] },
     "POST /admin/api/structures": { status: 201, body: { structure, checklist: noChecks } },
     [`PATCH /admin/api/structures/${structure.id}`]: { structure: { ...structure, version: 2 }, checklist: noChecks },
     [`POST /admin/api/structures/${structure.id}/fields`]: { status: 201, body: { field: { id: fieldId } } },
@@ -118,13 +118,14 @@ describe("wizard nuova struttura", () => {
 
   async function fillStep1(user: ReturnType<typeof userEvent.setup>) {
     await user.type(await screen.findByLabelText("Nome struttura"), "Circolo Prova");
-    await user.type(screen.getByRole("combobox", { name: "Indirizzo completo" }), "Via Roma");
-    await user.click(await screen.findByRole("option", { name: "Via Roma 1, Roma" }));
-    expect(screen.getByRole("combobox", { name: "Indirizzo completo" })).toHaveValue("Via Roma 1");
-    expect(screen.getByLabelText("Comune")).toHaveValue("Roma");
-    expect(screen.getByLabelText("Comune")).toHaveAttribute("readonly");
-    expect(screen.getByLabelText("CAP")).toHaveValue("00100");
-    expect(screen.getByLabelText("CAP")).toHaveAttribute("readonly");
+    await user.type(screen.getByRole("combobox", { name: "Indirizzo" }), "Via Roma");
+    await user.click(await screen.findByRole("option", { name: "Via Roma 1, Roma (RM)" }));
+    expect(screen.getByRole("combobox", { name: "Indirizzo" })).toHaveValue("Via Roma, Roma (RM)");
+    expect(screen.getByLabelText("Civico")).toHaveValue("1");
+    expect(screen.queryByLabelText("Comune")).toBeNull();
+    // il CAP non viene da Photon: campo vuoto da scrivere
+    expect(screen.getByLabelText("CAP")).toHaveValue("");
+    await user.type(screen.getByLabelText("CAP"), "00187");
   }
 
   async function fillField(user: ReturnType<typeof userEvent.setup>) {
@@ -183,7 +184,7 @@ describe("wizard nuova struttura", () => {
     expect(dialog).toHaveTextContent("Circolo Prova · gestore@example.com");
     expect(dialog).toHaveTextContent("Abbiamo inviato il link di registrazione a questo indirizzo.");
     const created = last(calls, "POST", "/admin/api/structures")?.body;
-    expect(created).toMatchObject({ name: "Circolo Prova", street: "Via Roma", streetNumber: "1", city: "Roma", province: "RM", postalCode: "00100", lat: 41.9, lng: 12.5, cancellationFreeWindowMinutes: 1440 });
+    expect(created).toMatchObject({ name: "Circolo Prova", street: "Via Roma", streetNumber: "1", city: "Roma", province: "RM", postalCode: "00187", lat: 41.9, lng: 12.5, cancellationFreeWindowMinutes: 1440 });
     expect(created).not.toHaveProperty("contactName");
     expect(created).not.toHaveProperty("operationalAuthorization");
     expect(last(calls, "POST", `/admin/api/structures/${structure.id}/fields`)?.body).toEqual({ name: "Campo 1", footballType: 7, environment: "outdoor", price90Cents: 10000 });
@@ -196,22 +197,35 @@ describe("wizard nuova struttura", () => {
     expect(await screen.findByText("elenco")).toBeInTheDocument();
   });
 
-  test("passo 1: un indirizzo digitato ma non scelto dall'elenco non fa avanzare", async () => {
+  test("passo 1: un indirizzo digitato ma non scelto dall'elenco non fa avanzare; il CAP scritto resta", async () => {
     mockFetch(wizardRoutes());
     const user = userEvent.setup();
     render();
     await user.type(await screen.findByLabelText("Nome struttura"), "Circolo Prova");
-    await user.type(screen.getByRole("combobox", { name: "Indirizzo completo" }), "Via Roma");
+    await user.type(screen.getByLabelText("CAP"), "00187");
+    await user.type(screen.getByRole("combobox", { name: "Indirizzo" }), "Via Roma");
     await next(user);
     expect(await screen.findByText("Scegli un indirizzo dall'elenco")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Anagrafica" })).toBeInTheDocument();
-    // modificare la via dopo la scelta svuota Comune e CAP
-    await user.click(screen.getByRole("combobox", { name: "Indirizzo completo" }));
-    await user.click(await screen.findByRole("option", { name: "Via Roma 1, Roma" }));
-    expect(screen.getByLabelText("Comune")).toHaveValue("Roma");
-    await user.type(screen.getByRole("combobox", { name: "Indirizzo completo" }), " Zzzzz");
-    expect(screen.getByLabelText("Comune")).toHaveValue("");
-    expect(screen.getByLabelText("CAP")).toHaveValue("");
+    // la scelta e poi la modifica del testo: toglie la scelta, non il CAP
+    await user.click(screen.getByRole("combobox", { name: "Indirizzo" }));
+    await user.click(await screen.findByRole("option", { name: "Via Roma 1, Roma (RM)" }));
+    expect(screen.getByLabelText("CAP")).toHaveValue("00187");
+    await user.type(screen.getByRole("combobox", { name: "Indirizzo" }), " Zzzzz");
+    expect(screen.getByLabelText("CAP")).toHaveValue("00187");
+  });
+
+  test("passo 1: una scelta senza comune mostra l'errore e non fa avanzare", async () => {
+    mockFetch(wizardRoutes());
+    const user = userEvent.setup();
+    render();
+    await user.type(await screen.findByLabelText("Nome struttura"), "Circolo Prova");
+    await user.type(screen.getByLabelText("CAP"), "00187");
+    await user.type(screen.getByRole("combobox", { name: "Indirizzo" }), "Via Persa");
+    await user.click(await screen.findByRole("option", { name: "Via Persa" }));
+    await next(user);
+    expect(await screen.findByText("Scegli un indirizzo dall'elenco")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Anagrafica" })).toBeInTheDocument();
   });
 
   test("invito fallito: il riprovo aggiorna la stessa struttura, senza un secondo POST", async () => {
@@ -262,7 +276,7 @@ describe("wizard nuova struttura", () => {
 
 describe("eliminazione di struttura e gestore", () => {
   const structure = {
-    id: "33333333-3333-4333-8333-333333333333", name: "Circolo Da Eliminare", status: "active", serviceState: "setup", street: "Via Roma 1", streetNumber: null, postalCode: "00100", city: "Roma", province: null, country: "IT",
+    id: "33333333-3333-4333-8333-333333333333", name: "Circolo Da Eliminare", status: "active", serviceState: "setup", street: "Via Roma 1", streetNumber: null, postalCode: "00186", city: "Roma", province: null, country: "IT",
     lat: null, lng: null, coordinatesVerified: false, timezone: "Europe/Rome", internalNotes: null, contactName: null, contactPhone: null, preferredChannel: null, cancellationFreeWindowMinutes: 1440,
     operationalAuthorizationAt: iso, managerUserId: null, version: 1, createdAt: iso, updatedAt: iso,
   };

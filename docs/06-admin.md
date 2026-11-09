@@ -89,7 +89,7 @@ Tab (segmenti): «Panoramica», «Anagrafica», «Campi», «Contatti», «Reper
 - Conferma di cambio stato (modale): titolo «Sospendere la struttura?» / «Riattivare la struttura?» / «Archiviare la struttura?»; testo «Le prenotazioni storiche e gli impegni già confermati restano consultabili.» (senza la frase «Questa modifica riguarda solo la simulazione.»); pulsanti «Annulla» e «Conferma stato {Sospesa|Attiva|Archiviata}»; toast «Stato aggiornato».
 
 **Anagrafica** (form «Dati della struttura»)
-- Campi: «Nome», «Indirizzo», «Civico», «Comune», «Provincia», «CAP» (5 cifre), «Paese», «Latitudine», «Longitudine», «Fuso orario» (sola lettura, `Europe/Rome`). Nel mockup le etichette coordinate hanno il suffisso «· demo»: si toglie.
+- Campi: «Nome», «Indirizzo» (autocompletamento Photon, senza CAP nelle voci; comune e provincia vengono dalla scelta e non sono campi), «Civico» (facoltativo), «CAP» (5 cifre, scritto dall'admin, obbligatorio se l'indirizzo viene inviato), «Paese», «Latitudine», «Longitudine», «Fuso orario» (sola lettura, `Europe/Rome`). Nel mockup le etichette coordinate hanno il suffisso «· demo»: si toglie.
 - «Note operative interne» (textarea) con nota «Le note interne non vengono mostrate nell'area utente.»
 - Pulsante «Salva modifiche».
 - Coordinate: vengono solo dall'autocompletamento dell'indirizzo (Photon, `GET /api/geo/suggest`, `PHOTON_URL`), non si digitano a mano; l'indirizzo scelto dall'admin le segna «verificate», quello scelto dal gestore no. Se mancano, nessuna distanza viene calcolata e la struttura non entra nelle ricerche per raggio.
@@ -126,7 +126,7 @@ Indicatore passi: «1. Anagrafica», «2. Campi», «3. Contatti», «4. Reperib
 
 | Passo | Contenuto (testi del Figma) |
 |---|---|
-| 1 Anagrafica | «Nome struttura», «Indirizzo completo», «Comune», «CAP» (griglia a due colonne) |
+| 1 Anagrafica | «Nome struttura», «Indirizzo» (autocompletamento Photon), «Civico» (facoltativo), «CAP» (scritto dall'admin, 5 cifre); Comune e Provincia dalla scelta (griglia a due colonne) |
 | 2 Campi | «Nome primo campo» e «Tipologia» (Calcio a 5/7/9/11) affiancati; «Ambiente del campo» come due schede radio: **Outdoor** «All'aperto», **Indoor** «Al coperto» (obbligatorio, nessun predefinito); «Prezzo per 90 minuti (€)». Il Figma mostra un solo campo; il wizard permette di aggiungerne altri («+ Aggiungi un altro campo») perché una struttura reale ne ha più d'uno |
 | 3 Contatti | Select «Canale prioritario» (valore «Telefonata»: il telefono è il canale principale predefinito, D2 bis; WhatsApp, Telegram, Email compaiono disabilitati «Da verificare» finché il gestore non li verifica), «Recapito» (telefono E.164), checkbox «Autorizzazione operativa registrata». In più rispetto al Figma, per il modello di produzione: «Nome del referente», nota sul fallback telefonico e invito del gestore via email (la verifica del telefono la completa il gestore: senza di essa la struttura non è attivabile, 5.3) |
 | 4 Reperibilità | Testo «Fascia feriale del canale prioritario. Potrai aggiungere altre fasce ed eccezioni nella scheda.»; «Dalle», «Alle» (predefiniti 09:00 / 19:00, applicati da lunedì a venerdì); nota «Sabato e domenica: non contattare. Fuso Europe/Rome.» |

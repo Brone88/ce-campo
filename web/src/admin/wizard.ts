@@ -16,11 +16,8 @@ export interface WizardState {
   id?: string;
   version?: number;
   name: string;
-  /** Via e civico scelti dall'elenco; da lì arrivano anche coordinate e provincia. */
+  /** Indirizzo scelto dall'elenco con civico e CAP; da lì arrivano anche comune, provincia e coordinate. */
   address: AddressValue;
-  city: string;
-  postalCode: string;
-  province: string;
   fields: WizardField[];
   from: string;
   to: string;
@@ -32,17 +29,12 @@ export interface WizardState {
 export const initialState = (): WizardState => ({
   name: "",
   address: emptyAddress,
-  city: "",
-  postalCode: "",
-  province: "",
   fields: [{ name: "", footballType: 7, environment: "", price: "" }],
   from: "09:00",
   to: "19:00",
   hours: "24",
   removed: [],
 });
-
-const orNull = (v: string) => (v.trim() === "" ? null : v.trim());
 
 export const fieldIsValid = (f: WizardField) => f.name.trim() !== "" && f.environment !== "" && Number.isFinite(eurosToCents(f.price));
 
@@ -57,9 +49,9 @@ function structureBody(s: WizardState): AdminStructurePatch {
       ? {
           street: parts.street,
           streetNumber: parts.streetNumber,
-          city: orNull(s.city),
-          province: orNull(s.province),
-          postalCode: /^\d{5}$/.test(s.postalCode.trim()) ? s.postalCode.trim() : null,
+          city: parts.city,
+          province: parts.province,
+          postalCode: parts.postalCode,
           lat: parts.lat,
           lng: parts.lng,
         }

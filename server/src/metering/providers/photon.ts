@@ -61,12 +61,11 @@ function parts(p: PhotonProps) {
   };
 }
 
-/** "<via>[ <civico>], <CAP> <citta>[ (<PROV>)]": i pezzi mancanti si omettono. */
-export function structuredLabel(x: { street: string | null; houseNumber: string | null; postalCode: string | null; city: string | null; province: string | null }): string {
+/** "<via>[ <civico>], <citta>[ (<PROV>)]": senza CAP (lo scrive l'utente), i pezzi mancanti si omettono. */
+export function structuredLabel(x: { street: string | null; houseNumber: string | null; city: string | null; province: string | null }): string {
   const line1 = [x.street, x.houseNumber].filter(Boolean).join(" ");
-  const city = [x.postalCode, x.city].filter(Boolean).join(" ");
-  const prov = x.province ? ` (${x.province})` : "";
-  return [line1, city ? `${city}${prov}` : ""].filter(Boolean).join(", ").slice(0, 200);
+  const city = x.city ? `${x.city}${x.province ? ` (${x.province})` : ""}` : "";
+  return [line1, city].filter(Boolean).join(", ").slice(0, 200);
 }
 
 /** GET su Photon e conversione delle feature in candidati; gli errori del provider diventano ProviderError. */
@@ -93,7 +92,8 @@ async function fetchResults(path: string, params: URLSearchParams, kind: GeoKind
       // Solo vie e civici: niente comuni, POI o fermate (osm_key highway di tipo house) nel campo "Via/piazza".
       if (p.type !== "street" && p.type !== "house") continue;
       if (p.type === "house" && p.osm_key === "highway") continue;
-      if (!x.street) continue;
+      // senza comune l'indirizzo non e' utilizzabile (la struttura salva via, comune e provincia insieme)
+      if (!x.street || !x.city) continue;
     }
     const lat = c[1];
     const lng = c[0];

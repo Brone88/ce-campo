@@ -61,8 +61,9 @@ const me = (phone: boolean) => ({
   structures: [{ id: uuid(2), name: "Circolo degli Ulivi", status: phone ? "active" : "draft", serviceState: "trial" }],
 });
 
-const invite = { email: "gestore@example.com", structureName: "Circolo degli Ulivi", street: "Via degli Ulivi", streetNumber: "24", postalCode: "00100", city: "Roma", province: "RM", lat: 41.9, lng: 12.5 };
-const pick = { label: "Via Roma, Napoli", lat: 40.84, lng: 14.25, street: "Via Roma", houseNumber: null, postalCode: "80132", city: "Napoli", province: "NA" };
+const invite = { email: "gestore@example.com", structureName: "Circolo degli Ulivi", street: "Via degli Ulivi", streetNumber: "24", postalCode: "00186", city: "Roma", province: "RM", lat: 41.9, lng: 12.5 };
+const pick = { label: "Via Roma, Napoli (NA)", lat: 40.84, lng: 14.25, street: "Via Roma", houseNumber: null, postalCode: "80132", city: "Napoli", province: "NA" };
+const senzaComune = { label: "Via Persa", lat: 40.84, lng: 14.25, street: "Via Persa", houseNumber: null, postalCode: null, city: null, province: null };
 const channels = { channels: [{ provider: "telegram", linked: false, available: true, isPrimary: false }, { provider: "whatsapp", linked: false, available: true, isPrimary: false }], phone: null, contactPhone: null, callWindows: { windows: [], exceptions: [] } };
 
 describe("registrazione da invito", () => {
@@ -87,15 +88,16 @@ describe("registrazione da invito", () => {
     expect(name).toHaveAttribute("readonly");
     expect(screen.getByLabelText("Email invitata")).toHaveValue("gestore@example.com");
     expect(screen.getByLabelText("Email invitata")).toHaveAttribute("readonly");
-    const street = screen.getByRole("combobox", { name: "Via / piazza e numero civico" });
-    await waitFor(() => expect(street).toHaveValue("Via degli Ulivi 24"));
+    const street = screen.getByRole("combobox", { name: "Indirizzo" });
+    await waitFor(() => expect(street).toHaveValue("Via degli Ulivi, Roma (RM)"));
     expect(street).not.toHaveAttribute("readonly");
-    // l'indirizzo dell'invito ha le coordinate: vale come scelto, CAP, Comune e Provincia sono bloccati
-    expect(screen.getByLabelText("CAP")).toHaveAttribute("readonly");
-    expect(screen.getByLabelText("Comune")).toHaveAttribute("readonly");
-    expect(screen.getByLabelText("Provincia (sigla)")).toHaveAttribute("readonly");
+    // l'indirizzo dell'invito ha le coordinate: vale come scelto; il CAP è un campo con quello dell'invito, Comune e Provincia no
+    expect(screen.getByLabelText("Civico")).toHaveValue("24");
+    expect(screen.getByLabelText("CAP")).toHaveValue("00186");
+    expect(screen.queryByLabelText("Comune")).toBeNull();
+    expect(screen.queryByLabelText("Provincia (sigla)")).toBeNull();
     // cambiare solo il civico mantiene la scelta
-    fireEvent.change(street, { target: { value: "Via degli Ulivi 5" } });
+    fireEvent.change(screen.getByLabelText("Civico"), { target: { value: "5" } });
 
     expect(screen.queryByLabelText("Telefono")).toBeNull();
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "password123" } });
@@ -113,7 +115,7 @@ describe("registrazione da invito", () => {
     await waitFor(() => expect(calls(f, "/api/gestore/register")).toHaveLength(1));
     const body = bodyOf(calls(f, "/api/gestore/register")[0]!);
     expect(body.inviteToken).toBe("tok123");
-    expect(body.address).toEqual({ street: "Via degli Ulivi", streetNumber: "5", postalCode: "00100", city: "Roma", province: "RM", lat: 41.9, lng: 12.5 });
+    expect(body.address).toEqual({ street: "Via degli Ulivi", streetNumber: "5", postalCode: "00186", city: "Roma", province: "RM", lat: 41.9, lng: 12.5 });
     expect(body.structure).toBeUndefined();
     expect(body).not.toHaveProperty("phone");
     expect(body).not.toHaveProperty("name");
@@ -152,42 +154,88 @@ describe("indirizzo da elenco", () => {
     fireEvent.click(screen.getByText("Continua con la verifica OTP"));
   };
 
-  test("senza invito: un testo non scelto dall'elenco non si invia; scelto, parte con via, CAP, Comune e coordinate", async () => {
-    const f = stubFetch((url) => {
-      if (url.includes("/api/geo/suggest")) return { results: [pick] };
+  const fillBase = async () => {
+    fireEvent.change(await screen.findByLabelText("Nome della struttura"), { target: { value: "Circolo Nuovo" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "g@example.com" } });
+  };
+  const stubGeo = (results: unknown[]) =>
+    stubFetch((url) => {
+      if (url.includes("/api/geo/suggest")) return { results };
       if (url.includes("/api/gestore/register")) return me(false);
       if (url.endsWith("/api/me")) return me(false);
       if (url.includes("/api/gestore")) return { checks: [] };
       return undefined;
     });
+
+  test("senza invito: un testo non scelto dall'elenco non si invia; scelto, il campo mostra via, comune e sigla senza CAP; parte con civico, CAP scritto, comune e coordinate", async () => {
+    const f = stubGeo([pick]);
     renderRoutes("/gestore/registrazione");
-    fireEvent.change(await screen.findByLabelText("Nome della struttura"), { target: { value: "Circolo Nuovo" } });
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "g@example.com" } });
-    const street = screen.getByRole("combobox", { name: "Via / piazza e numero civico" });
-    expect(street).toHaveAttribute("role", "combobox");
-    expect(screen.getByLabelText("Comune")).toHaveAttribute("readonly");
+    await fillBase();
+    const street = screen.getByRole("combobox", { name: "Indirizzo" });
+    expect(screen.queryByLabelText("Comune")).toBeNull();
 
     fireEvent.change(street, { target: { value: "Via Roma 4 Novembre" } });
+    fireEvent.change(screen.getByLabelText("CAP"), { target: { value: "80100" } });
     fill();
     expect(await screen.findByText("Scegli un indirizzo dall'elenco")).toBeInTheDocument();
     expect(calls(f, "/api/gestore/register")).toHaveLength(0);
 
-    fireEvent.click(await screen.findByRole("option", { name: "Via Roma, Napoli" }));
-    expect(street).toHaveValue("Via Roma");
+    fireEvent.click(await screen.findByRole("option", { name: "Via Roma, Napoli (NA)" }));
+    expect(street).toHaveValue("Via Roma, Napoli (NA)");
     expect(screen.queryByText("Scegli un indirizzo dall'elenco")).toBeNull();
-    expect(screen.getByLabelText("CAP")).toHaveValue("80132");
-    expect(screen.getByLabelText("Comune")).toHaveValue("Napoli");
-    expect(screen.getByLabelText("Provincia (sigla)")).toHaveValue("NA");
-    // il civico si aggiunge a mano senza perdere la scelta
-    fireEvent.change(street, { target: { value: "Via Roma 12b" } });
-    expect(screen.getByLabelText("Comune")).toHaveValue("Napoli");
+    // il CAP non è mai precompilato dalla scelta: vuoto e obbligatorio, senza non si invia
+    const cap = screen.getByLabelText("CAP");
+    expect(cap).toHaveValue("80100");
+    fireEvent.change(cap, { target: { value: "" } });
+    expect(cap).toBeRequired();
+    fireEvent.click(screen.getByText("Continua con la verifica OTP"));
+    expect(calls(f, "/api/gestore/register")).toHaveLength(0);
+    fireEvent.change(cap, { target: { value: "80132" } });
+    fireEvent.change(screen.getByLabelText("Civico"), { target: { value: "12 bis" } });
     fireEvent.click(screen.getByText("Continua con la verifica OTP"));
 
     await waitFor(() => expect(calls(f, "/api/gestore/register")).toHaveLength(1));
-    expect(bodyOf(calls(f, "/api/gestore/register")[0]!).structure).toEqual({ name: "Circolo Nuovo", street: "Via Roma", streetNumber: "12b", postalCode: "80132", city: "Napoli", province: "NA", lat: 40.84, lng: 14.25 });
+    expect(bodyOf(calls(f, "/api/gestore/register")[0]!).structure).toEqual({ name: "Circolo Nuovo", street: "Via Roma", streetNumber: "12 bis", postalCode: "80132", city: "Napoli", province: "NA", lat: 40.84, lng: 14.25 });
   });
 
-  test("invito senza coordinate: l'indirizzo va riscelto; modificare la via svuota Comune e CAP", async () => {
+  test("senza civico il campo non è inviato", async () => {
+    const f = stubGeo([pick]);
+    renderRoutes("/gestore/registrazione");
+    await fillBase();
+    fireEvent.change(screen.getByRole("combobox", { name: "Indirizzo" }), { target: { value: "Via Roma" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Via Roma, Napoli (NA)" }));
+    fireEvent.change(screen.getByLabelText("CAP"), { target: { value: "80132" } });
+    fill();
+    await waitFor(() => expect(calls(f, "/api/gestore/register")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/api/gestore/register")[0]!).structure).not.toHaveProperty("streetNumber");
+  });
+
+  test("un CAP già scritto resta quando si sceglie l'indirizzo e quando si modifica il testo", async () => {
+    stubGeo([pick]);
+    renderRoutes("/gestore/registrazione");
+    await fillBase();
+    fireEvent.change(screen.getByLabelText("CAP"), { target: { value: "80100" } });
+    const street = screen.getByRole("combobox", { name: "Indirizzo" });
+    fireEvent.change(street, { target: { value: "Via Roma" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Via Roma, Napoli (NA)" }));
+    expect(screen.getByLabelText("CAP")).toHaveValue("80100");
+    fireEvent.change(street, { target: { value: "Via Roma, Napoli (NA) 2" } });
+    expect(screen.getByLabelText("CAP")).toHaveValue("80100");
+  });
+
+  test("una scelta senza comune mostra l'errore invece di non fare nulla", async () => {
+    const f = stubGeo([senzaComune]);
+    renderRoutes("/gestore/registrazione");
+    await fillBase();
+    fireEvent.change(screen.getByRole("combobox", { name: "Indirizzo" }), { target: { value: "Via Persa" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Via Persa" }));
+    fireEvent.change(screen.getByLabelText("CAP"), { target: { value: "80132" } });
+    fill();
+    expect(await screen.findByText("Scegli un indirizzo dall'elenco")).toBeInTheDocument();
+    expect(calls(f, "/api/gestore/register")).toHaveLength(0);
+  });
+
+  test("invito senza coordinate: l'indirizzo è testo da riscegliere, il civico è precompilato", async () => {
     const f = stubFetch((url) => {
       if (url.includes("/api/gestore/invite")) return { ...invite, lat: null, lng: null };
       if (url.includes("/api/gestore/register")) return me(false);
@@ -196,12 +244,10 @@ describe("indirizzo da elenco", () => {
       return undefined;
     });
     renderRoutes("/gestore/registrazione?invite=tok123");
-    const street = await screen.findByRole("combobox", { name: "Via / piazza e numero civico" });
-    await waitFor(() => expect(street).toHaveValue("Via degli Ulivi 24"));
-    // senza coordinate l'indirizzo non e' scelto, ma CAP, Comune e Provincia dell'invito restano visibili (sola lettura)
-    expect(screen.getByLabelText("Comune")).toHaveValue("Roma");
-    expect(screen.getByLabelText("CAP")).toHaveValue("00100");
-    expect(screen.getByLabelText("Comune")).toHaveAttribute("readonly");
+    const street = await screen.findByRole("combobox", { name: "Indirizzo" });
+    await waitFor(() => expect(street).toHaveValue("Via degli Ulivi, Roma"));
+    expect(screen.getByLabelText("Civico")).toHaveValue("24");
+    expect(screen.queryByLabelText("Comune")).toBeNull();
     fill();
     expect(await screen.findByText("Scegli un indirizzo dall'elenco")).toBeInTheDocument();
     expect(calls(f, "/api/gestore/register")).toHaveLength(0);

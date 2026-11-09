@@ -46,7 +46,7 @@ export function Position() {
     setAddress((typedAlready) =>
       typedAlready.text || !h?.label
         ? typedAlready
-        : { text: h.label, number: null, picked: { label: h.label, lat: h.lat, lng: h.lng, street: null, houseNumber: null, postalCode: null, city: null, province: null } },
+        : { text: h.label, number: null, postalCode: null, picked: { label: h.label, lat: h.lat, lng: h.lng, street: null, houseNumber: null, postalCode: null, city: null, province: null } },
     );
     setRadius(p.radiusKm);
   }, [prefs.data, seeded]);

@@ -18,7 +18,7 @@ describe("Photon: kind=address", () => {
       feat({ name: "Via del Corso", postcode: "00187", city: "Roma", county: "Roma Capitale", state: "Lazio", type: "street", osm_key: "highway" }),
       feat({ name: "San Domenico", street: "Via Roma", housenumber: "12", postcode: "10121", city: "Torino", county: "Torino", type: "house", osm_key: "tourism" }),
       feat({ name: "Fermata ARST", street: "Via Roma", housenumber: "1", postcode: "09100", city: "Cagliari", county: "Casteddu/Cagliari", type: "house", osm_key: "highway" }),
-      feat({ name: "Museo", postcode: "00100", city: "Roma", type: "house", osm_key: "tourism" }),
+      feat({ name: "Museo", postcode: "00186", city: "Roma", type: "house", osm_key: "tourism" }),
       feat({ name: "Roma", county: "Roma Capitale", type: "city" }),
       feat({ name: "Rue de Rivoli", postcode: "75001", city: "Paris", type: "street", countrycode: "FR" }),
       feat({ name: "Via - Rue Jean-Boniface Festaz", postcode: "11100", city: "Aosta - Aoste", state: "Valle d'Aosta", type: "street" }),
@@ -26,9 +26,9 @@ describe("Photon: kind=address", () => {
     const { geocode } = await real();
     const out = await geocode("via", { kind: "address" });
     expect(out.map((r) => r.label)).toEqual([
-      "Via del Corso, 00187 Roma (RM)",
-      "Via Roma 12, 10121 Torino (TO)",
-      "Via - Rue Jean-Boniface Festaz, 11100 Aosta - Aoste (AO)",
+      "Via del Corso, Roma (RM)",
+      "Via Roma 12, Torino (TO)",
+      "Via - Rue Jean-Boniface Festaz, Aosta - Aoste (AO)",
     ]);
     expect(out[1]).toMatchObject({ street: "Via Roma", houseNumber: "12", postalCode: "10121", city: "Torino", province: "TO", lat: 41.9, lng: 12.48 });
     const url = new URL(fn.mock.calls[0]![0]);
@@ -47,11 +47,22 @@ describe("Photon: kind=address", () => {
     expect(url.searchParams.get("lon")).toBe("7.68");
   });
 
-  it("provincia sconosciuta -> null, etichetta senza sigla", async () => {
+  it("provincia sconosciuta -> null, etichetta senza sigla e senza CAP", async () => {
     stubFetch([feat({ name: "Via Test", postcode: "07026", city: "Olbia", county: "Gallura Nord-Est Sardegna", type: "street" })]);
     const { geocode } = await real();
     const [r] = await geocode("via test", { kind: "address" });
-    expect(r).toMatchObject({ province: null, label: "Via Test, 07026 Olbia" });
+    expect(r).toMatchObject({ province: null, label: "Via Test, Olbia" });
+  });
+
+  it("senza comune (city/town/village) il risultato e' scartato", async () => {
+    stubFetch([
+      feat({ name: "Via Senza Comune", postcode: "07026", county: "Sassari", type: "street" }),
+      feat({ name: "Via Paese", street: "Via Paese", housenumber: "3", village: "Borgo", county: "Sassari", type: "house" }),
+    ]);
+    const { geocode } = await real();
+    const out = await geocode("via", { kind: "address" });
+    expect(out.map((r) => r.label)).toEqual(["Via Paese 3, Borgo (SS)"]);
+    expect(out.every((r) => !/\d{5}/.test(r.label))).toBe(true);
   });
 });
 
