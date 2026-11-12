@@ -69,6 +69,16 @@ PIN = "#fe542d"
 PIN_HIGHLIGHT = "#fe8755"
 PIN_SHADE = "#dc3f10"
 
+# --- grass grain -------------------------------------------------------------
+# Fine felt-like noise on the green bands only (markings and pin stay smooth).
+# On the original a flat patch of grass deviates by about 5 levels of green on
+# the light bands and 4 on the dark ones, with a grain of 2-3 px. The noise
+# both scales the grass colour (GRAIN_GAIN) and shifts it (GRAIN_LIFT), which
+# is what gives the two bands those two different amounts.
+GRAIN_FREQUENCY = 0.33  # feTurbulence base frequency, in 1/px
+GRAIN_GAIN = 0.24
+GRAIN_LIFT = 0.035
+
 
 def project(points: np.ndarray) -> np.ndarray:
     """Ground (X, Y) -> image (u, v), for an (n, 2) array."""
@@ -239,11 +249,20 @@ def build_svg() -> str:
       <stop offset=".65" stop-color="#001400" stop-opacity=".32"/>
       <stop offset="1" stop-color="#001400" stop-opacity="0"/>
     </radialGradient>
+    <!-- Grain: grass * (1 + gain * (n - 1/2)) + lift * (n - 1/2), where n is
+         the noise, kept out of the blue channel so the specks stay grass-coloured. -->
+    <filter id="grain" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="{GRAIN_FREQUENCY}" numOctaves="2" seed="7"/>
+      <feColorMatrix values="0 1 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 0 1" result="noise"/>
+      <feComposite in="SourceGraphic" in2="noise" operator="arithmetic" k1="{GRAIN_GAIN}" k2="{1 - GRAIN_GAIN / 2:.4g}" k3="{GRAIN_LIFT}" k4="{-GRAIN_LIFT / 2:.4g}"/>
+    </filter>
   </defs>
   <g clip-path="url(#tile)">
-    <rect width="{SIZE}" height="{SIZE}" fill="{GRASS_LIGHT}"/>
-    <g id="stripes" fill="{GRASS_DARK}">
-      {dark}
+    <g id="grass" filter="url(#grain)">
+      <rect width="{SIZE}" height="{SIZE}" fill="{GRASS_LIGHT}"/>
+      <g id="stripes" fill="{GRASS_DARK}">
+        {dark}
+      </g>
     </g>
     <g id="markings" fill="{WHITE}">
       {lines}
