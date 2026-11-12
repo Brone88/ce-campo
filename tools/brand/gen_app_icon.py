@@ -70,10 +70,14 @@ LINE_RING_GAP = 0.12
 STRIPE_WIDTH = 1.0  # every stripe is as wide as the circle radius
 # A stripe boundary runs along the centre of the white line.
 
-# --- palette, sampled from the original -------------------------------------
-GRASS_LIGHT = "#3c9e01"
-GRASS_DARK = "#024d01"
+# --- palette ------------------------------------------------------------------
+# Pastel grass: lighter, less saturated and closer to each other than the
+# original raster's greens (#3c9e01 / #024d01), after a flat illustrated pitch.
+# The light band is as light as it can get with the "C" still at ~2.9:1 on it.
+GRASS_LIGHT = "#5f9a4b"
+GRASS_DARK = "#487d3c"
 WHITE = "#f1eded"
+SHADOW = "#0f2a0c"  # the pin's cast shadow: a dark green, so it never greys the grass
 PIN = "#fe542d"
 PIN_HIGHLIGHT = "#fe8755"
 PIN_SHADE = "#dc3f10"
@@ -85,8 +89,8 @@ PIN_SHADE = "#dc3f10"
 # both scales the grass colour (GRAIN_GAIN) and shifts it (GRAIN_LIFT), which
 # is what gives the two bands those two different amounts.
 GRAIN_FREQUENCY = 0.33  # feTurbulence base frequency, in 1/px
-GRAIN_GAIN = 0.24
-GRAIN_LIFT = 0.035
+GRAIN_GAIN = 0.15
+GRAIN_LIFT = 0.02
 
 
 def project(points: np.ndarray) -> np.ndarray:
@@ -136,7 +140,10 @@ def band(offset_from: float, offset_to: float, along_from: float, along_to: floa
 # (x0, y0, width). The master shows the whole tile; the other formats move and
 # scale the same scene by changing only this window (the viewBox).
 Window = tuple[float, float, float]
-MASTER_WINDOW: Window = (0.0, 0.0, float(SIZE))
+# The master's window is placed so that the bounding box of the "C" (as drawn,
+# with its opening) is centred in the tile; at (0, 0), the original raster's
+# framing, the circle sits a little above and right of the centre.
+MASTER_WINDOW: Window = (-6.0, -19.5, float(SIZE))
 
 
 def ground_extent(window: Window = MASTER_WINDOW) -> tuple[float, float, float, float]:
@@ -272,12 +279,12 @@ def build_svg(
     window: Window = MASTER_WINDOW,
     corner_radius: float = CORNER_RADIUS,
     px: int = SIZE,
-    grain: tuple[float, float, float] = (GRAIN_FREQUENCY, GRAIN_GAIN, GRAIN_LIFT),
+    grain: tuple[float, float, float] | None = None,
 ) -> str:
     """The full-detail icon. With the defaults it is the master; another window
     reframes the same scene (the stripes and the line are recomputed so the
     grass reaches every edge of it), and corner_radius 0 makes it full-bleed."""
-    grain_frequency, grain_gain, grain_lift = grain
+    grain_frequency, grain_gain, grain_lift = grain or (GRAIN_FREQUENCY, GRAIN_GAIN, GRAIN_LIFT)
     tip_x, tip_y = pin_tip()
     dark = "\n      ".join(f'<path d="{d}"/>' for d in stripes(window))
     lines = "\n      ".join(f'<path d="{d}"/>' for d in line_segments(window))
@@ -304,10 +311,10 @@ def build_svg(
       <stop offset="1" stop-color="#f04a22"/>
     </linearGradient>
     <radialGradient id="shadow-fade" cx="0" cy="0" r="1" fx="-.3" fy=".1">
-      <stop offset="0" stop-color="#001400" stop-opacity=".96"/>
-      <stop offset=".3" stop-color="#001400" stop-opacity=".78"/>
-      <stop offset=".65" stop-color="#001400" stop-opacity=".32"/>
-      <stop offset="1" stop-color="#001400" stop-opacity="0"/>
+      <stop offset="0" stop-color="{SHADOW}" stop-opacity=".77"/>
+      <stop offset=".3" stop-color="{SHADOW}" stop-opacity=".62"/>
+      <stop offset=".65" stop-color="{SHADOW}" stop-opacity=".26"/>
+      <stop offset="1" stop-color="{SHADOW}" stop-opacity="0"/>
     </radialGradient>
     <!-- Grain: grass * (1 + gain * (n - 1/2)) + lift * (n - 1/2), where n is
          the noise, kept out of the blue channel so the specks stay grass-coloured. -->
