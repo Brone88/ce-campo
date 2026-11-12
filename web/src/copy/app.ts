@@ -253,6 +253,13 @@ export const app = {
 
   // Gestore: abbonamento (UC22)
   "gestore.subscription.changed": "Stato aggiornato.", // TODO(copy:app)
+  "gestore.notifiche.title": "Notifiche", // TODO(copy:app)
+  "gestore.notifiche.lede": "Verifiche e prenotazioni della tua struttura.", // TODO(copy:app)
+  "gestore.calendar.title": "Calendario", // TODO(copy:app)
+  "gestore.calendar.torna-alle-notifiche": "Torna alle notifiche", // TODO(copy:app)
+  "gestore.calendar.verifica-disponibilita": "Verifica disponibilità", // TODO(copy:app)
+  "gestore.calendar.il-campo-e-libero": "Il campo è libero? Il sì non lo riserva.", // TODO(copy:app)
+  "gestore.calendar.prenotazione-confermata": "Prenotazione confermata · {name}", // TODO(copy:app)
 } as const;
 
 /** Tutte le voci di `app` sono proposte in attesa del design. */

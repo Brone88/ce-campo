@@ -84,7 +84,7 @@ async function onEvent(e: RealtimeEvent): Promise<void> {
     const ctx = await operationFor("checkId", e.checkId, ["availability_check"]);
     for (const userId of await managersOf(e.structureId)) {
       if (hasLiveConnection(userId)) continue;
-      await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 3).join(" · "), url: "/gestore/chat", tag: `check:${e.checkId}` }));
+      await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 3).join(" · "), url: `/gestore/calendario?verifica=${e.checkId}`, tag: `check:${e.checkId}` }));
     }
   } else if (e.type === "booking.committed") {
     const { bookings, fields, structures } = schema;
@@ -105,7 +105,7 @@ async function onEvent(e: RealtimeEvent): Promise<void> {
     const ctx = await operationFor("bookingId", e.bookingId, ["booking_notice", "booking_commit"]);
     for (const userId of await managersOf(e.structureId)) {
       if (hasLiveConnection(userId)) continue;
-      await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 4).join(" · "), url: `/gestore/prenotazioni/${e.bookingId}`, tag: `booking:${e.bookingId}` }));
+      await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 4).join(" · "), url: `/gestore/calendario?prenotazione=${e.bookingId}`, tag: `booking:${e.bookingId}` }));
     }
   }
 }

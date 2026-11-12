@@ -1,4 +1,4 @@
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import type { CopyKey } from "../../copy/it";
 import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
@@ -10,6 +10,8 @@ interface NavItem {
   label: CopyKey;
   icon: IconName;
   end?: boolean;
+  /** Altri percorsi su cui la voce risulta attiva. */
+  also?: string;
 }
 
 const ITEMS: Record<"player" | "gestore", NavItem[]> = {
@@ -20,7 +22,7 @@ const ITEMS: Record<"player" | "gestore", NavItem[]> = {
   ],
   gestore: [
     { to: "/gestore", label: "nav.gestore.chat", icon: "chat", end: true },
-    { to: "/gestore/calendario", label: "nav.gestore.calendar", icon: "calendar" },
+    { to: "/gestore/calendario", label: "nav.gestore.calendar", icon: "calendar", also: "/gestore/notifiche" },
     { to: "/gestore/account", label: "nav.gestore.account", icon: "account" },
   ],
 };
@@ -28,10 +30,11 @@ const ITEMS: Record<"player" | "gestore", NavItem[]> = {
 /** «Navigazione mobile · persistente». */
 export function BottomNav({ variant }: { variant: "player" | "gestore" }) {
   const t = useCopy();
+  const { pathname } = useLocation();
   return (
     <nav className={styles.nav}>
       {ITEMS[variant].map((item) => (
-        <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => cx(styles.item, isActive && styles.active)}>
+        <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => cx(styles.item, (isActive || (!!item.also && pathname.startsWith(item.also))) && styles.active)}>
           <span className={styles.icon}>
             <Icon name={item.icon} />
           </span>

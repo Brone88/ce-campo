@@ -136,8 +136,8 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 
 ## 9. Chat del gestore (UC18)
 
-- «Il tuo segretario digitale»: card del servizio, sezioni «Verifiche disponibilità» (con contatore) e «Prenotazioni effettuate», e il prompt «Una prenotazione è arrivata fuori da C'è Campo? Dimmelo subito.».
-- Suggerimenti: «Domani dalle 19 alle 22 il campo 2 è occupato da Stefano ↗», «Quanto abbiamo libero sabato pomeriggio? ↗».
+- «Il tuo segretario digitale»: card del servizio (prova) e chat. Verifiche e prenotazioni non stanno più qui: sono nella pagina **Notifiche** (`/gestore/notifiche`), raggiunta dalla campanella in intestazione (pallino acceso con almeno una verifica in attesa; solo in app, decisione D21).
+- Ogni riga delle Notifiche apre il Calendario con una card di dettaglio sopra: «Sì, libero» / «No, occupato» per la verifica, «Segnala variazione» per la prenotazione. Le push puntano allo stesso dettaglio (`/gestore/calendario?verifica=<id>` o `?prenotazione=<id>`).
 - Il composer usa «Comunica una variazione…».
 
 ## 10. API (contratto)

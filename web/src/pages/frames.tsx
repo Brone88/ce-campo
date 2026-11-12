@@ -5,6 +5,7 @@ import { AppHeader } from "../components/AppHeader/AppHeader";
 import { BottomNav } from "../components/BottomNav/BottomNav";
 import { Composer } from "../components/Composer/Composer";
 import { Screen } from "../components/Screen/Screen";
+import { Bell } from "./gestore/Bell";
 
 interface FrameProps {
   /** `false` = niente composer (schermate non conversazionali). */
@@ -34,7 +35,7 @@ export function GestoreFrame({ composer = false, children }: FrameProps) {
   // il composer fuori dalla chat porta il messaggio nella stessa conversazione e vi apre la chat
   const send = (text: string) => void chatApi.post({ text }).finally(() => navigate("/gestore"));
   return (
-    <Screen header={<AppHeader variant="gestore" />} bottom={<Bottom variant="gestore" composer={composer} onSubmit={send} />}>
+    <Screen header={<AppHeader variant="gestore" bell={<Bell />} />} bottom={<Bottom variant="gestore" composer={composer} onSubmit={send} />}>
       {children}
     </Screen>
   );

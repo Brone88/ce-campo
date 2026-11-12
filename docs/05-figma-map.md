@@ -296,6 +296,14 @@ Gruppo non presente nel dump `29:223` (letto via REST API il 2026-11-07). Fuori 
 
 Dump offline: `docs/figma/player/account-delete-126-2641.json`, render `docs/figma/player/png/account-delete-126-2641.png`. Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 
+### Aggiunta manuale · Notifiche gestore · `137:2867`
+
+Frame non presente nel dump `29:223` (render letto via REST API il 2026-11-12, JSON del nodo non disponibile per quota). Fuori dal generatore `build_map.py`. Stile «Sites mobile» ridisegnato in Tavole con gli stessi testi (D7).
+
+| Nodo | Schermata | Implementazione |
+|---|---|---|
+| `137:2867` | Notifiche · Calendario con dettaglio verifica · Calendario con dettaglio prenotazione | `web/src/pages/gestore/Notifications.tsx` (`/gestore/notifiche`), `Bell.tsx` (campanella in `AppHeader`), `NotificationDetail.tsx` e `CheckAnswer.tsx` in `Calendar.tsx` (`/gestore/calendario?verifica=` / `?prenotazione=`); render `docs/figma/gestore/png/notifiche-137-2867.png`, spec `docs/figma/gestore/spec-32-notifiche.md`; testi in `web/src/copy/app.ts` (`gestore.notifiche.*`, `gestore.calendar.*`) |
+
 ## UC 25 · Giocatore · Accesso e recupero · `38:453`
 
 - **Route PWA:** /accedi, /recupera

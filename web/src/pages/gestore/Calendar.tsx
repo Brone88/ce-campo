@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CalendarResponse, DelegationSpecInput } from "@cecampo/shared";
@@ -16,6 +16,7 @@ import page from "../Page.module.css";
 import { DelegationDialog, RevokeDialog } from "./Delegations";
 import g from "./Gestore.module.css";
 import { GK, useAllStructures } from "./hooks";
+import { NotificationDetail, type DetailTarget } from "./NotificationDetail";
 import { addDays, dayNumber, formatLongDay, formatMonthDay, localParts, mondayOf, weekdayOf } from "./time";
 
 type Slot = CalendarResponse["slots"][number];
@@ -137,6 +138,20 @@ export function GestoreCalendar() {
   };
   const step = week ? 7 : 1;
 
+  // dettaglio di una notifica: appena caricato, il calendario si àncora al suo campo e al suo giorno (una sola volta)
+  const verifica = params.get("verifica");
+  const prenotazione = params.get("prenotazione");
+  const [target, setTarget] = useState<DetailTarget | null>(null);
+  const anchored = useRef<string | null>(null);
+  useEffect(() => {
+    if (!target || anchored.current === target.id) return;
+    const f = fields.find((x) => x.id === target.fieldId);
+    if (!f) return;
+    anchored.current = target.id;
+    const day = localParts(target.startAt, f.tz).date;
+    if (params.get("campo") !== f.id || params.get("giorno") !== day) update({ campo: f.id, giorno: day });
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+
   const onOpen = (key: string, state: CellState) => {
     const slot = grid.slotByKey.get(key);
     if (!slot || !field) return;
@@ -163,9 +178,11 @@ export function GestoreCalendar() {
   return (
     <GestoreFrame composer="default">
       <section>
-        <h1 className={page.title}>{t("gestore.calendar.una-settimana-in-campo")}</h1>
-        <p className={page.lede}>{t("gestore.calendar.puoi-selezionare-le-fasce-dal-calend")}</p>
+        <h1 className={page.title}>{t("gestore.calendar.title")}</h1>
+        <p className={page.lede}>{t("gestore.home.disponibilita-e-deleghe-dei-tuoi-cam")}</p>
       </section>
+
+      {(verifica || prenotazione) && <NotificationDetail verifica={verifica} prenotazione={prenotazione} onTarget={setTarget} />}
 
       <div className={`${g.toolbar} ${g.legendShell}`}>
         {fields.length > 0 && (

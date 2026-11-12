@@ -19,6 +19,7 @@ import { AccountDeleted } from "./pages/AccountDeleted";
 import { Landing } from "./pages/Landing";
 import type { Access } from "./core/session";
 import { GestoreHome } from "./pages/gestore/Home";
+import { GestoreNotifications } from "./pages/gestore/Notifications";
 import { GestoreCalendar } from "./pages/gestore/Calendar";
 import { GestoreRecurring } from "./pages/gestore/Recurring";
 import { GestoreAccount } from "./pages/gestore/Account";
@@ -73,6 +74,7 @@ export const routes: AppRoute[] = [
 
   // Gestore
   { path: "/gestore", element: <GestoreHome />, access: "gestore" },
+  { path: "/gestore/notifiche", element: <GestoreNotifications />, access: "gestore" },
   { path: "/gestore/calendario", element: <GestoreCalendar />, access: "gestore" },
   { path: "/gestore/calendario/ricorrenza", element: <GestoreRecurring />, access: "gestore" },
   { path: "/gestore/account", element: <GestoreAccount />, access: "gestore" },

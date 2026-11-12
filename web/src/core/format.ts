@@ -16,6 +16,8 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export const timeOf = (iso: string): string => timeFmt.format(new Date(iso));
 /** «Venerdì 30 ottobre» */
 export const dayOf = (iso: string): string => cap(dayFmt.format(new Date(iso)));
+/** «30 ottobre» */
+export const dateOf = (iso: string): string => shortFmt.format(new Date(iso));
 /** «30 ottobre · 21:00» */
 export const shortWhen = (iso: string): string => `${shortFmt.format(new Date(iso))} · ${timeOf(iso)}`;
 /** «Venerdì 30 ottobre · 21:00» */

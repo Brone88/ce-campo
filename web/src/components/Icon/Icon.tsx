@@ -1,6 +1,6 @@
 import styles from "./Icon.module.css";
 
-export type IconName = "book" | "history" | "account" | "chat" | "calendar";
+export type IconName = "book" | "history" | "account" | "chat" | "calendar" | "bell";
 
 const PATHS: Record<IconName, string> = {
   book: "M5 5h14v14H5zM5 10h14M10 5v14",
@@ -8,6 +8,7 @@ const PATHS: Record<IconName, string> = {
   account: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0",
   chat: "M5 6h14v9H10l-4 3v-3H5z",
   calendar: "M5 7h14v12H5zM5 11h14M9 4v4M15 4v4",
+  bell: "M7 15v-4a5 5 0 0 1 10 0v4l2 3H5zM10.5 21h3",
 };
 
 /** Icona decorativa: la larghezza viene dal contesto, l'altezza da aspect-ratio. */

@@ -34,6 +34,8 @@ interface ChatViewProps {
   composerVariant?: "default" | "info";
   /** Segnaposto del composer (gestore: «Comunica una variazione…»). */
   composerPlaceholder?: string;
+  /** Campanella nell'intestazione (la passa la chat del gestore). */
+  bell?: ReactNode;
   /** Mostrato in cima alla conversazione (saluto, azioni rapide, gate). */
   intro?: ReactNode | ((api: { send: (text: string) => void; empty: boolean }) => ReactNode);
 }
@@ -55,7 +57,7 @@ function MessageView({ message, onAction, disabled }: { message: ChatMessage; on
   );
 }
 
-export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, intro }: ChatViewProps) {
+export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, bell, intro }: ChatViewProps) {
   const t = useCopy();
   const toast = useToast();
   const navigate = useNavigate();
@@ -135,6 +137,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
       header={
         <AppHeader
           variant={variant}
+          bell={bell}
           action={
             <button type="button" className={styles.newChat} onClick={() => setConfirmReset(true)} disabled={busy}>
               {t("chat.newChat")}

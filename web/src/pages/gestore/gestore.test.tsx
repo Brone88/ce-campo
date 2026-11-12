@@ -12,12 +12,16 @@ import { testConfig } from "../../test/helpers";
 import { ALL_DAYS, WEEKDAYS, fromWindows, rangesValid, toWindows } from "./callWindows";
 import { CallWindowsEditor } from "./Channels";
 import { DelegationDialog } from "./Delegations";
-import { CheckCard, GestoreHome } from "./Home";
+import { Bell } from "./Bell";
+import { GestoreCalendar } from "./Calendar";
+import { CheckAnswer } from "./CheckAnswer";
+import { GestoreHome } from "./Home";
+import { GestoreNotifications } from "./Notifications";
 import { GestoreSubscription } from "./Subscription";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-function renderApp(ui: ReactElement, opts: { route?: string; path?: string; config?: AppConfig } = {}) {
+function renderApp(ui: ReactElement, opts: { route?: string; path?: string; config?: AppConfig; notifiche?: boolean } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
@@ -25,6 +29,8 @@ function renderApp(ui: ReactElement, opts: { route?: string; path?: string; conf
         <ToastProvider>
           <MemoryRouter initialEntries={[opts.route ?? "/"]}>
             <Routes>
+              <Route path="/gestore/prenotazioni/:id" element={<p>PAGINA PRENOTAZIONE</p>} />
+              {opts.notifiche && <Route path="/gestore/notifiche" element={<p>PAGINA NOTIFICHE</p>} />}
               <Route path={opts.path ?? "*"} element={ui} />
             </Routes>
           </MemoryRouter>
@@ -64,16 +70,17 @@ const check = { id: uuid(5), status: "CHECKING", structureId: uuid(2), structure
 describe("verifica di disponibilità", () => {
   test("«Sì, libero» risponde yes", async () => {
     const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : url.includes("/api/gestore/checks") ? { checks: [] } : undefined));
-    renderApp(<CheckCard check={check} />);
+    renderApp(<CheckAnswer check={check} />, { notifiche: true });
     fireEvent.click(screen.getByText("Sì, libero"));
     await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
     expect(bodyOf(calls(f, "/answer")[0]!)).toEqual({ answer: "yes" });
     expect(await screen.findByText("Disponibilità registrata")).toBeInTheDocument();
+    expect(screen.getByText("PAGINA NOTIFICHE")).toBeInTheDocument();
   });
 
   test("«No, occupato» chiede intervallo e motivo, poi «Registra indisponibilità»", async () => {
     const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : undefined));
-    renderApp(<CheckCard check={check} />);
+    renderApp(<CheckAnswer check={check} />);
     fireEvent.click(screen.getByText("No, occupato"));
     expect(screen.getByText("Intervallo occupato")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Prenotazione esterna" })).toHaveAttribute("aria-checked", "true");
@@ -85,6 +92,67 @@ describe("verifica di disponibilità", () => {
     expect(new Date(body.busyFrom).toISOString()).toBe(check.startAt);
     expect(new Date(body.busyTo).toISOString()).toBe(check.endAt);
     expect(await screen.findByText("Calendario aggiornato")).toBeInTheDocument();
+  });
+});
+
+describe("calendario: dettaglio notifica", () => {
+  const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], timeline: [] };
+  const feed = (checks: unknown[], b?: unknown): Handler => (url) => {
+    if (url.includes("/api/me")) return me("gestore");
+    if (url.includes("/answer")) return { status: "applied" };
+    if (url.includes("/api/gestore/checks")) return { checks };
+    if (b && url.includes(`/api/gestore/bookings/${booking.id}`)) return { booking: b };
+    return undefined;
+  };
+
+  test("?verifica= mostra la card, «Sì, libero» risponde e torna alle notifiche", async () => {
+    const f = stubFetch(feed([check]));
+    renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}`, notifiche: true });
+    expect(await screen.findByText("Il campo è libero? Il sì non lo riserva.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Campo 1 · Circolo" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Calendario" })).toBeInTheDocument();
+    expect(screen.getByText("Disponibilità e deleghe dei tuoi campi.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Torna alle notifiche" })).toHaveAttribute("href", "/gestore/notifiche");
+    fireEvent.click(screen.getByText("Sì, libero"));
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/answer")[0]!)).toEqual({ answer: "yes" });
+    expect(await screen.findByText("PAGINA NOTIFICHE")).toBeInTheDocument();
+  });
+
+  test("verifica già chiusa: messaggio e nessuna card", async () => {
+    stubFetch(feed([]));
+    renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}` });
+    expect(await screen.findByText("La verifica è già stata chiusa.")).toBeInTheDocument();
+    expect(screen.queryByText("Sì, libero")).toBeNull();
+  });
+
+  test("?prenotazione= mostra il nome di battesimo e «Segnala variazione»", async () => {
+    stubFetch(feed([], booking));
+    renderApp(<GestoreCalendar />, { route: `/gestore/calendario?prenotazione=${booking.id}` });
+    expect(await screen.findByText("Prenotazione confermata · Marco")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Segnala variazione" })).toHaveAttribute("href", `/gestore/prenotazioni/${booking.id}/variazione`);
+    expect(screen.getByText(/^\d{1,2} novembre · /)).toBeInTheDocument();
+    expect(screen.queryByText(/[a-zì]+ \d{1,2} novembre · /i)).toBeNull();
+  });
+
+  test("?prenotazione= non BOOKED: rimanda al dettaglio prenotazione, senza card", async () => {
+    stubFetch(feed([], { ...booking, status: "CANCELLED" }));
+    renderApp(<GestoreCalendar />, { route: `/gestore/calendario?prenotazione=${booking.id}` });
+    expect(await screen.findByText("PAGINA PRENOTAZIONE")).toBeInTheDocument();
+    expect(screen.queryByText("Prenotazione confermata · Marco")).toBeNull();
+  });
+
+  test("prenotazione inesistente: messaggio di non trovata", async () => {
+    stubFetch(feed([]));
+    renderApp(<GestoreCalendar />, { route: `/gestore/calendario?prenotazione=${booking.id}` });
+    expect(await screen.findByText("Prenotazione non trovata.")).toBeInTheDocument();
+  });
+
+  test("senza parametri non c'è nessuna card", async () => {
+    stubFetch(feed([check]));
+    renderApp(<GestoreCalendar />, { route: "/gestore/calendario" });
+    expect(await screen.findByRole("heading", { name: "Calendario" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Torna alle notifiche" })).toBeNull();
   });
 });
 
@@ -211,10 +279,21 @@ describe("home: avviso di prova", () => {
     expect(screen.getByText("Prova in scadenza · AgenteProva")).toBeInTheDocument();
   });
 
+  test("la chat non mostra più le sezioni di verifiche e prenotazioni né i suggerimenti", async () => {
+    stubFetch(home("trial", 24));
+    renderApp(<GestoreHome />);
+    expect(await screen.findByText("Il tuo segretario digitale")).toBeInTheDocument();
+    expect(screen.queryByText("Verifiche disponibilità")).toBeNull();
+    expect(screen.queryByText("Prenotazioni effettuate")).toBeNull();
+    expect(screen.queryByTestId("checks-count")).toBeNull();
+    expect(screen.queryByText(/Quanto abbiamo libero sabato/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Notifiche" })).toHaveAttribute("href", "/gestore/notifiche");
+  });
+
   test.each([["setup", null], ["active", null]] as const)("in stato %s non c'è nessun avviso", async (stato, days) => {
     const fetchMock = stubFetch(home(stato, days));
     renderApp(<GestoreHome />);
-    expect(await screen.findByText("Verifiche disponibilità")).toBeInTheDocument();
+    expect(await screen.findByText("Il tuo segretario digitale")).toBeInTheDocument();
     await waitFor(() => expect(calls(fetchMock, "/api/gestore/service-state").length).toBeGreaterThan(0));
     await waitFor(() => expect(screen.queryByText(/giorni rimanenti/)).toBeNull());
     expect(screen.queryByLabelText("Tempo di prova trascorso")).toBeNull();
@@ -243,5 +322,54 @@ describe("guardia di ruolo", () => {
     );
     expect(await screen.findByText("area giocatore")).toBeInTheDocument();
     expect(screen.queryByText("area gestore")).not.toBeInTheDocument();
+  });
+});
+
+describe("notifiche: pagina e campanella", () => {
+  const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0 };
+  const feed = (checks: unknown[], bookings: unknown[]): Handler => (url) => {
+    if (url.includes("/api/me")) return me("gestore");
+    if (url.includes("/api/gestore/checks")) return { checks };
+    if (url.includes("/api/gestore/bookings")) return { bookings };
+    return undefined;
+  };
+
+  test("elenca verifiche e prenotazioni con i link al calendario", async () => {
+    stubFetch(feed([check], [booking, { ...booking, id: uuid(8), status: "CANCELLED" }, { ...booking, id: uuid(9), origin: "manual" }, { ...booking, id: uuid(10), fieldName: "Campo 3", status: "CONFLICT" }]));
+    renderApp(<GestoreNotifications />, { route: "/gestore/notifiche" });
+    expect(await screen.findByText("Circolo · Campo 1")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Circolo · Campo 1/ })).toHaveAttribute("href", `/gestore/calendario?verifica=${check.id}`);
+    expect(screen.getByRole("link", { name: /Circolo · Campo 2/ })).toHaveAttribute("href", `/gestore/calendario?prenotazione=${booking.id}`);
+    expect(screen.getAllByRole("link", { name: /Circolo · Campo 2/ })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: /Circolo · Campo 3/ })).toHaveAttribute("href", `/gestore/prenotazioni/${uuid(10)}`);
+    expect(screen.getAllByText(/^\d{1,2} novembre · /).length).toBeGreaterThan(0);
+    expect(screen.getByRole("link", { name: "Torna alla chat" })).toHaveAttribute("href", "/gestore");
+  });
+
+  test("senza verifiche né prenotazioni mostra i due stati vuoti", async () => {
+    stubFetch(feed([], []));
+    renderApp(<GestoreNotifications />, { route: "/gestore/notifiche" });
+    expect(await screen.findByText("Nessuna verifica in attesa per questa struttura.")).toBeInTheDocument();
+    expect(screen.getByText(/Nessuna nuova prenotazione/)).toBeInTheDocument();
+  });
+
+  test("campanella: pallino solo con verifiche in attesa, link alle notifiche", async () => {
+    stubFetch(feed([check], []));
+    renderApp(<Bell />);
+    expect(await screen.findByTestId("bell-dot")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Notifiche" })).toHaveAttribute("href", "/gestore/notifiche");
+  });
+
+  test("campanella: nessun pallino senza verifiche, né se la richiesta fallisce", async () => {
+    const f = stubFetch(feed([], []));
+    const { unmount } = renderApp(<Bell />);
+    await waitFor(() => expect(calls(f, "/api/gestore/checks")).toHaveLength(1));
+    expect(screen.getByRole("link", { name: "Notifiche" })).toBeInTheDocument();
+    expect(screen.queryByTestId("bell-dot")).toBeNull();
+    unmount();
+    const g = stubFetch(() => undefined);
+    renderApp(<Bell />);
+    await waitFor(() => expect(calls(g, "/api/gestore/checks")).toHaveLength(1));
+    expect(screen.queryByTestId("bell-dot")).toBeNull();
   });
 });
