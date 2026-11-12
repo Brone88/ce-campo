@@ -269,6 +269,10 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     expect(prop.options).toHaveLength(1);
     expect(prop.options[0]).toMatchObject({ fieldId: f2.id, availability: "available", priceDiffCents: -1000 });
     expect((await auditOf(b!.id, "booking.replacement.offered")).length).toBe(1);
+    // reading the alternatives again (page refetch) must not message the player again
+    await proposeAlternatives(b!.id, { userId: p.id });
+    expect(await outbox({ kind: "player.conflict", bookingId: b!.id })).toHaveLength(1);
+    expect((await auditOf(b!.id, "booking.replacement.offered")).length).toBe(1);
 
     expect(await acceptAlternative({ bookingId: b!.id, fieldId: f2.id, userId: p.id, authorized: false })).toEqual({ status: "authorization_required" });
     expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b!.id)))[0]!.status).toBe("CONFLICT_REPORTED");
@@ -296,7 +300,7 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     const acks = await outbox({ kind: "gestore.conflict_ack", structureId: s1.id });
     expect(acks.map(opIdOf)).toContain(conflictOp!.id);
     const alt = await outbox({ kind: "player.conflict", bookingId: b!.id });
-    expect(alt.length).toBeGreaterThan(0);
+    expect(alt).toHaveLength(1);
     for (const n of alt) expect(opIdOf(n)).toBe(conflictOp!.id);
     expect(await bookingsOf(f1.id)).toHaveLength(1); // the record is kept
     expect(await acceptAlternative({ bookingId: b!.id, fieldId: f2.id, userId: p.id, authorized: true })).toEqual({ status: "not_in_conflict" });

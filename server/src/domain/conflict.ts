@@ -262,35 +262,23 @@ export async function proposeAlternatives(
   return runTx(async (c) => {
     const { tx } = c;
     const options = await computeAlternatives(tx, booking);
-    await tx.update(conflicts).set({ status: "replacement_offered" }).where(eq(conflicts.id, cf.id));
-    await audit(tx, {
-      type: "booking.replacement.offered",
-      entityType: "booking",
-      entityId: bookingId,
-      actorUserId: booking.userId,
-      actorRole: "system",
-      payload: { conflictId: cf.id, options: options.map((o) => ({ fieldId: o.fieldId, availability: o.availability })) },
-    });
-    if (booking.userId) {
-      await enqueueNotification(tx, {
-        kind: "player.conflict",
-        userId: booking.userId,
-        bookingId,
-        payload: {
-          conflictId: cf.id,
-          stage: "alternatives",
-          code: booking.code,
-          options: options.map((o) => ({
-            fieldId: o.fieldId,
-            fieldName: o.fieldName,
-            structureName: o.structureName,
-            priceCents: o.priceCents,
-            priceDiffCents: o.priceDiffCents,
-            availability: o.availability,
-          })),
-        },
+    const firstOffer = await tx
+      .update(conflicts)
+      .set({ status: "replacement_offered" })
+      .where(and(eq(conflicts.id, cf.id), eq(conflicts.status, "open")))
+      .returning({ id: conflicts.id });
+    if (firstOffer.length) {
+      await audit(tx, {
+        type: "booking.replacement.offered",
+        entityType: "booking",
+        entityId: bookingId,
+        actorUserId: booking.userId,
+        actorRole: "system",
+        payload: { conflictId: cf.id, options: options.map((o) => ({ fieldId: o.fieldId, availability: o.availability })) },
       });
     }
+    // No notification: the caller (booking page GET, chat turn) shows the options to the player who asked.
+    // The page refetches this on every mount/focus, so enqueuing here re-sent «Problema segnalato» each time.
     return { status: "ok" as const, conflictId: cf.id, options };
   });
 }
