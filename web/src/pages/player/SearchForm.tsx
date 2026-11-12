@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { Environment, FootballType, SearchMode, SearchRequest } from "@cecampo/shared";
+import { FOOTBALL_TYPES, type Environment, type FootballType, type SearchMode, type SearchRequest } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
@@ -16,7 +16,6 @@ import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
 import form from "./Form.module.css";
 
-const TYPES: FootballType[] = [5, 7, 9, 11];
 
 /** UC04: modulo di ricerca. Il server calcola la lista ordinata (preview) a ogni modifica. */
 export function SearchForm() {
@@ -87,7 +86,7 @@ export function SearchForm() {
         <FieldBox label={t("search.form.sport-e-capienza")}>
           {(id) => (
             <FieldSelect id={id} value={type} onChange={(e) => setType(Number(e.target.value) as FootballType)}>
-              {TYPES.map((n) => (
+              {FOOTBALL_TYPES.map((n) => (
                 <option key={n} value={n}>
                   {t("form.sportOption", { n })}
                 </option>

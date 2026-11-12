@@ -1,4 +1,4 @@
-import type { AdminStructureCreate, AdminStructurePatch } from "@cecampo/shared";
+import type { AdminStructureCreate, AdminStructurePatch, FootballType } from "@cecampo/shared";
 import { addressParts, emptyAddress, type AddressValue } from "../components/AddressCombobox/AddressCombobox";
 import { adminApi } from "./api";
 import { eurosToCents, timeToMinutes } from "./format";
@@ -85,7 +85,7 @@ export async function persist(state: WizardState, onProgress?: (partial: WizardS
   for (const fid of state.removed) await adminApi.deactivateField(fid);
   for (const [i, f] of state.fields.entries()) {
     if (!fieldIsValid(f)) continue;
-    const body = { name: f.name.trim(), footballType: f.footballType as 5, environment: f.environment as "indoor", price90Cents: eurosToCents(f.price) };
+    const body = { name: f.name.trim(), footballType: f.footballType as FootballType, environment: f.environment as "indoor", price90Cents: eurosToCents(f.price) };
     const saved = f.id ? await adminApi.updateField(f.id, body) : await adminApi.addField(id, body);
     fields[i] = { ...f, id: saved.field.id };
     // i campi già creati restano agganciati allo stato anche se un passo successivo fallisce

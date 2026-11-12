@@ -1,5 +1,6 @@
 /** Strumenti del giocatore. Il dominio autorizza; qui si passa sempre l'attore reale. */
 import { z } from "zod";
+import { FOOTBALL_TYPES, FootballTypeSchema } from "@cecampo/shared";
 import { getActiveSearch } from "../../domain";
 import { setPlayerHome } from "../../domain/prefs";
 import { dedupeByLabel } from "../../routes/api/geo";
@@ -11,8 +12,6 @@ import { playerBooking, playerBookings, playerContext } from "../queries";
 import type { DraftState } from "../state";
 import { bookingCard, searchWidgets } from "../widgets";
 import { bool, defineTool, num, obj, oneOf, str } from "./types";
-
-const FOOTBALL = [5, 7, 9, 11] as const;
 
 export const playerTools = [
   defineTool({
@@ -47,7 +46,7 @@ export const playerTools = [
     parameters: obj({
       date: str("Data YYYY-MM-DD (risolvi 'venerdi', 'domani' dalla data odierna)"),
       time: str("Ora di inizio HH:MM (24h)"),
-      football_type: { type: "integer", enum: [...FOOTBALL], description: "Giocatori per squadra: 5 (calcetto), 7, 9, 11" },
+      football_type: { type: "integer", enum: [...FOOTBALL_TYPES], description: `Giocatori per squadra: 5 (calcetto), ${FOOTBALL_TYPES.filter((n) => n !== 5).join(", ")}` },
       environment: oneOf(["indoor", "outdoor"], "Ambiente"),
       max_price_eur: num("Prezzo massimo per 90 minuti in euro"),
       radius_km: num("Raggio in km (0-48)"),
@@ -58,7 +57,7 @@ export const playerTools = [
       .object({
         date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         time: z.string().regex(/^\d{1,2}:\d{2}$/).optional(),
-        football_type: z.union([z.literal(5), z.literal(7), z.literal(9), z.literal(11)]).optional(),
+        football_type: FootballTypeSchema.optional(),
         environment: z.enum(["indoor", "outdoor"]).optional(),
         max_price_eur: z.number().positive().max(1000).optional(),
         radius_km: z.number().min(0).max(48).optional(),

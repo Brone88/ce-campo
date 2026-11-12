@@ -4,7 +4,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { and, desc, eq, lt } from "drizzle-orm";
-import type { ChatCommand, ChatWidget } from "@cecampo/shared";
+import type { ChatCommand, ChatWidget, FootballType } from "@cecampo/shared";
 import { ChatWidgetSchema } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 
@@ -14,7 +14,7 @@ export type AgentChannel = "pwa" | "telegram" | "whatsapp";
 export interface DraftState {
   date?: string; // YYYY-MM-DD locale
   time?: string; // HH:MM locale
-  footballType?: 5 | 7 | 9 | 11;
+  footballType?: FootballType;
   environment?: "indoor" | "outdoor";
   maxPriceCents?: number;
   radiusKm?: number;

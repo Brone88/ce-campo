@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { FOOTBALL_TYPES, type FootballType } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
@@ -12,7 +13,6 @@ import { adminApi, errorInfo, type StructureField } from "../api";
 import { centsToEuros, eurosToCents, formatCents } from "../format";
 import { Badge, Card, ErrorBox, ui } from "../ui";
 
-export const FOOTBALL_TYPES = [5, 7, 9, 11] as const;
 export const FIELD_STATE_KEY: Record<StructureField["status"], CopyKey> = {
   active: "adm.fld.stActive",
   unavailable: "adm.fld.stUnavailable",
@@ -69,7 +69,7 @@ export function Fields({ structureId, fields }: { structureId: string; fields: S
 
   const save = useMutation({
     mutationFn: () => {
-      const body = { name: draft.name.trim(), footballType: draft.footballType as 5, environment: draft.environment as "indoor", price90Cents: cents, status: draft.status };
+      const body = { name: draft.name.trim(), footballType: draft.footballType as FootballType, environment: draft.environment as "indoor", price90Cents: cents, status: draft.status };
       return editing === "new" ? adminApi.addField(structureId, body) : adminApi.updateField((editing as StructureField).id, body);
     },
     onSuccess: async () => {

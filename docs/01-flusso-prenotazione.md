@@ -49,7 +49,7 @@
 
 **Gestore:** account autorizzato per una o più strutture; può usare calendario, chat/app, WhatsApp, Telegram, telefono. Configura il **canale preferito per le notifiche di booking** e i dati di recapito verificati/collegati. Può indicare contatti/orari di reperibilità per il canale; fuori orario mostrare eventuale rischio di non risposta. Le richieste di disponibilità sono **anonime**: niente dati del giocatore prima dell'effettiva assegnazione.
 
-**Struttura/campo:** identificativi stabili, sport e capienza (es. 5/7/9/11), indoor/outdoor, ubicazione, prezzo per 90 minuti, eventuali chiusure, occupazioni, disponibilità verificate, deleghe AI. Orario esatto e durata **90 minuti fissi**, salvo esplicito cambiamento futuro dei requisiti.
+**Struttura/campo:** identificativi stabili, sport e capienza (es. 5/7/8/9/11), indoor/outdoor, ubicazione, prezzo per 90 minuti, eventuali chiusure, occupazioni, disponibilità verificate, deleghe AI. Orario esatto e durata **90 minuti fissi**, salvo esplicito cambiamento futuro dei requisiti.
 
 **Calendario centrale:** fonte autorevole per gli stati *conosciuti dal sistema*, non promessa che conosca prenotazioni esterne non comunicate.
 

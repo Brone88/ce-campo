@@ -4,11 +4,12 @@
  */
 import { z } from "zod";
 import { ENVIRONMENTS, FIELD_STATUSES, SERVICE_STATES } from "./domain";
+import { FootballTypeSchema } from "./schemas";
 
 const email = z.string().trim().toLowerCase().email().max(254);
 const uuid = z.string().uuid();
 const iso = z.string().datetime({ offset: true });
-const footballType = z.union([z.literal(5), z.literal(7), z.literal(9), z.literal(11)]);
+const footballType = FootballTypeSchema;
 const code6 = z.string().regex(/^\d{6}$/);
 const latLng = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) });
 

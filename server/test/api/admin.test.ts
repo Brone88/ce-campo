@@ -145,6 +145,10 @@ describe("admin structures", () => {
     expect(pf.body.field).toMatchObject({ price90Cents: 13000, structureId: id }); // lo structureId non si cambia
     expect((await agent.post(`/admin/api/fields/${nf.body.field.id}/deactivate`)).body.field.status).toBe("disabled");
     expect((await agent.post(`/admin/api/structures/${id}/fields`).send({ name: "Campo 2", footballType: 9, environment: "indoor", price90Cents: 1 })).status).toBe(409);
+    // calcetto a 8: ok in modifica; il 10 e rifiutato
+    expect((await agent.patch(`/admin/api/fields/${nf.body.field.id}`).send({ footballType: 8 })).body.field.footballType).toBe(8);
+    expect((await agent.patch(`/admin/api/fields/${nf.body.field.id}`).send({ footballType: 9 })).body.field.footballType).toBe(9);
+    expect((await agent.post(`/admin/api/structures/${id}/fields`).send({ name: "Campo 10", footballType: 10, environment: "indoor", price90Cents: 1 })).status).toBe(400);
 
     // elenco: ricerca, filtro stato, statistiche
     const list = await agent.get(`/admin/api/structures?q=${encodeURIComponent(name)}`);
@@ -154,6 +158,9 @@ describe("admin structures", () => {
     expect((await agent.get(`/admin/api/structures?q=${encodeURIComponent(name)}&status=active`)).body.items).toHaveLength(0);
     expect((await agent.get(`/admin/api/structures?q=${encodeURIComponent(name)}&footballType=9`)).body.items).toHaveLength(1);
     expect((await agent.get(`/admin/api/structures?q=${encodeURIComponent(name)}&footballType=11`)).body.items).toHaveLength(0);
+    const f8 = await agent.post(`/admin/api/structures/${id}/fields`).send({ name: "Campo a 8", footballType: 8, environment: "indoor", price90Cents: 1000 });
+    expect(f8.status).toBe(201);
+    expect(f8.body.field.footballType).toBe(8);
 
     // storico: operatore, prima/dopo
     const audit = await agent.get(`/admin/api/structures/${id}/audit`);
@@ -167,7 +174,7 @@ describe("admin structures", () => {
     // disponibilita' in sola lettura
     const av = await agent.get(`/admin/api/structures/${id}/availability?date=2037-06-01`);
     expect(av.status).toBe(200);
-    expect(av.body.fields.length).toBe(2);
+    expect(av.body.fields.length).toBe(3);
     expect(av.body.fields[0].slots[0]).toMatchObject({ state: "UNKNOWN" });
   });
 

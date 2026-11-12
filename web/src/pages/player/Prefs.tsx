@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Environment, FootballType, Prefs as PrefsData, SearchMode } from "@cecampo/shared";
+import { FOOTBALL_TYPES, type Environment, type FootballType, type Prefs as PrefsData, type SearchMode } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
@@ -15,7 +15,6 @@ import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
 import form from "./Form.module.css";
 
-const TYPES: FootballType[] = [5, 7, 9, 11];
 
 /** La posizione si cambia solo da «La tua posizione»: salvando le preferenze non la si riscrive. */
 const withoutHome = ({ home: _home, ...rest }: PrefsData): PrefsData => rest;
@@ -157,7 +156,7 @@ export function Prefs() {
           {(id) => (
             <FieldSelect id={id} value={type ?? ""} onChange={(e) => setType(e.target.value === "" ? null : (Number(e.target.value) as FootballType))}>
               <option value="">{t("form.any")}</option>
-              {TYPES.map((n) => (
+              {FOOTBALL_TYPES.map((n) => (
                 <option key={n} value={n}>
                   {t("form.sportOption", { n })}
                 </option>

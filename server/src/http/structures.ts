@@ -1,6 +1,6 @@
 /** Logica condivisa tra API gestore e admin: checklist di attivazione, fasce di chiamata. */
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import type { CallWindowsInput } from "@cecampo/shared";
+import { FOOTBALL_TYPES, type CallWindowsInput } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { httpError } from "./util";
 
@@ -46,7 +46,7 @@ export async function activationChecklist(structureId: string): Promise<Activati
   if (s.lat == null || s.lng == null) warnings.push("coordinates");
 
   const fs = await db.select().from(fields).where(and(eq(fields.structureId, structureId), eq(fields.status, "active")));
-  if (!fs.some((f) => [5, 7, 9, 11].includes(f.footballType) && f.price90Cents >= 0)) blocking.push("fields");
+  if (!fs.some((f) => (FOOTBALL_TYPES as readonly number[]).includes(f.footballType) && f.price90Cents >= 0)) blocking.push("fields");
 
   const managers = await managerUserIds(structureId);
   let phoneOk = false;

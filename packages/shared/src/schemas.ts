@@ -6,6 +6,7 @@ import {
   OPTION_STATES,
   SEARCH_MODES,
   SLOT_STATES,
+  type FootballType,
 } from "./domain";
 
 export const ProviderFlagsSchema = z.object({
@@ -39,12 +40,11 @@ export const AppConfigSchema = z.object({
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;
 
-const FootballTypeSchema = z.union([z.literal(5), z.literal(7), z.literal(9), z.literal(11)]);
-// compile-time guard: lo schema resta allineato a FOOTBALL_TYPES
-const _footballTypes: readonly (typeof FOOTBALL_TYPES)[number][] = FootballTypeSchema.options.map(
-  (o) => o.value,
+/** Formato di gioco: derivato da FOOTBALL_TYPES (fonte unica). */
+export const FootballTypeSchema = z.custom<FootballType>(
+  (v) => typeof v === "number" && (FOOTBALL_TYPES as readonly number[]).includes(v),
+  { message: `Formato non valido: ammessi ${FOOTBALL_TYPES.join(", ")}` },
 );
-void _footballTypes;
 
 /** Snapshot immutabile dei parametri di una ricerca (docs/01 §2.2). */
 export const SearchSnapshotSchema = z.object({

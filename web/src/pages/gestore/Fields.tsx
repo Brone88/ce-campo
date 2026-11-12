@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { FieldInput, GestoreStructureResponse } from "@cecampo/shared";
+import { FOOTBALL_TYPES, type FieldInput, type GestoreStructureResponse } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox, FieldInput as TextInput, FieldSelect } from "../../components/FieldBox/FieldBox";
@@ -15,7 +15,6 @@ import g from "./Gestore.module.css";
 import { useActiveStructure, useStructureData } from "./hooks";
 
 type Field = GestoreStructureResponse["fields"][number];
-const SIZES = [5, 7, 9, 11] as const;
 const euros = (cents: number): string => (cents / 100).toFixed(2).replace(".", ",");
 
 interface FieldDialogProps {
@@ -69,7 +68,7 @@ function FieldDialog({ structureId, field, onClose }: FieldDialogProps) {
         <FieldBox label={t("gestore.structure.giocatori-per-squadra")}>
           {(id) => (
             <FieldSelect id={id} value={size} onChange={(e) => setSize(Number(e.target.value) as FieldInput["footballType"])}>
-              {SIZES.map((n) => (
+              {FOOTBALL_TYPES.map((n) => (
                 <option key={n} value={n}>
                   {t("gestore.fields.versusLong", { n })}
                 </option>

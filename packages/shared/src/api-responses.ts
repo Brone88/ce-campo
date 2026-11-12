@@ -4,9 +4,10 @@
  */
 import { z } from "zod";
 import { ENVIRONMENTS, FIELD_STATUSES, OPTION_STATES, SEARCH_MODES, SEARCH_STATUSES, SERVICE_STATES, SLOT_STATES, STRUCTURE_STATUSES } from "./domain";
+import { FootballTypeSchema } from "./schemas";
 
 const iso = z.string();
-const footballType = z.union([z.literal(5), z.literal(7), z.literal(9), z.literal(11)]);
+const footballType = FootballTypeSchema;
 const missing = z.array(z.enum(["email", "phone", "identity"]));
 const primaryChannel = z.enum(["telegram", "whatsapp", "email", "phone", "pwa"]);
 

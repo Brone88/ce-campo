@@ -15,7 +15,7 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 3. **«Dati della struttura».** «L'indirizzo è condiviso da tutti i campi della struttura.» Il campo «Indirizzo» è un autocompletamento (Photon, `GET /api/geo/suggest?kind=address`, istanza configurabile con `PHOTON_URL`): i suggerimenti sono «Via X, Comune (SIGLA)» senza CAP; Comune e Provincia (può mancare) vengono dalla scelta e le coordinate viaggiano con l'indirizzo (obbligatorie, dentro l'Italia); i risultati senza comune sono scartati. Il «Civico» è testo libero e facoltativo. Il «CAP» è un campo di testo di 5 cifre sempre visibile, mai precompilato da Photon: è obbligatorio quando l'indirizzo viene inviato (nuova scelta o testo cambiato); con l'indirizzo salvato intatto mostra il CAP già salvato e non si invia nulla. Modificare il testo dell'indirizzo toglie la scelta (civico e CAP restano) e va riscelto dall'elenco. Una struttura senza coordinate (indirizzi precedenti) non entra nei filtri per distanza, e la UI lo dice finché il gestore non salva di nuovo l'indirizzo.
 4. **«I campi della struttura».** «Tipologia, ambiente, superficie e prezzo per 90 minuti.» Comandi: «+ Aggiungi campo» e modifica dal dialog «Modifica campo». Campi del dialog:
    - Nome del campo;
-   - Giocatori per squadra (5/7/9/11 contro);
+   - Giocatori per squadra (5/7/8/9/11 contro);
    - Ambiente (Indoor/Outdoor);
    - Superficie;
    - Prezzo per 90 minuti (€).

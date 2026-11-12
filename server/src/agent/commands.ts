@@ -21,6 +21,7 @@ import {
   type Actor,
   type SearchDraft,
 } from "../domain";
+import { buildList, loadCatalog } from "../domain/catalog";
 import { dayLabel, euro, hhmm, slotLabel } from "./format";
 import { draftToSearch } from "./draft";
 import { gestoreFields, pendingChecks, playerBooking, structureBooking } from "./queries";
@@ -122,7 +123,12 @@ export async function showRecap(
   }
   if (p.list.length === 0) {
     t.widgets.push({ type: "result_card", state: "unavailable", title: t.c.title.noFields });
-    return { status: "no_eligible_fields" };
+    const requested = p.criteria.footballType;
+    if (requested == null) return { status: "no_eligible_fields", reason: "filters" };
+    const others = buildList(await loadCatalog(), p.orderedFieldIds, p.excludedFieldIds, { ...p.criteria, footballType: null });
+    const availableFootballTypes = [...new Set(others.map((f) => f.footballType))].sort((a, b) => a - b);
+    if (availableFootballTypes.length === 0) return { status: "no_eligible_fields", reason: "filters" };
+    return { status: "no_eligible_fields", reason: "format", requestedFootballType: requested, availableFootballTypes };
   }
   const recap = newRecap({
     startAt: p.startAt,

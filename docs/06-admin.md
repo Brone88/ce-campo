@@ -67,7 +67,7 @@ Copy dal mockup:
 - Intestazione: eyebrow «AMMINISTRAZIONE {serviceName}», titolo «Le strutture, ben organizzate.», sottotitolo «Anagrafiche e regole operative a disposizione del tuo agente.», azione primaria «+ Nuova struttura».
 - Tre statistiche:
   - «Strutture censite» (totale) con riga «2 attive · 1 sospesa · 1 bozza» calcolata;
-  - «Campi configurati» con riga «Calcio a 5, 7 e 11» (tipologie realmente presenti, incluso 9 se esiste);
+  - «Campi configurati» con riga «Calcio a 5, 7 e 11» (tipologie realmente presenti, incluso 8 o 9 se esistono);
   - «Da completare» («struttura») con riga motivo, es. «Autorizzazione di contatto mancante».
 - Filtri: ricerca «Cerca per nome, comune o indirizzo…» (aria-label «Cerca struttura»), select «Filtra per stato» con «Tutti gli stati», «Attiva», «Sospesa», «Bozza», «Archiviata».
 - Tabella: colonne «Struttura», «Comune / indirizzo», «Campi», «Tipologie», «Stato», (azioni). Riga: nome, «Roma · Via degli Ulivi 24», numero campi, «5 · 7 · 11», badge stato, pulsante «Apri ↗».
@@ -96,10 +96,10 @@ Tab (segmenti): «Panoramica», «Anagrafica», «Campi», «Contatti», «Reper
 
 **Campi** (`adminFieldsTable()`)
 - Card con titolo «I campi della struttura» e pulsante «+ Aggiungi campo».
-- Tabella: «Nome», «Tipologia» («Calcio a 5/7/9/11»), «Ambiente» («Indoor»/«Outdoor»), «Prezzo / 90 min», «Stato», azione «Modifica».
+- Tabella: «Nome», «Tipologia» («Calcio a 5/7/8/9/11»), «Ambiente» («Indoor»/«Outdoor»), «Prezzo / 90 min», «Stato», azione «Modifica».
 - Nota: «Ambiente e prezzo appartengono al singolo campo. Le richieste inviate conservano i propri dati.»
 - Modale «Aggiungi campo» / «Modifica {nome}»: «Nome», «Tipologia», radio «Ambiente del campo» con «Outdoor» (sottotitolo «All'aperto») e «Indoor» (sottotitolo «Al coperto»), «Prezzo per 90 minuti (€)», «Stato» (opzioni «Attivo», «Temporaneamente non utilizzabile», «Disattivato»); pulsante «Salva campo». Toast «Campo salvato.»
-- Il mockup offre solo 5/7/11 nel select: l'app offre 5/7/9/11.
+- Il mockup offre solo 5/7/11 nel select: l'app offre 5/7/8/9/11.
 
 **Contatti** — vedi sez. 6.
 
@@ -127,7 +127,7 @@ Indicatore passi: «1. Anagrafica», «2. Campi», «3. Contatti», «4. Reperib
 | Passo | Contenuto (testi del Figma) |
 |---|---|
 | 1 Anagrafica | «Nome struttura», «Indirizzo» (autocompletamento Photon), «Civico» (facoltativo), «CAP» (scritto dall'admin, 5 cifre); Comune e Provincia dalla scelta (griglia a due colonne) |
-| 2 Campi | «Nome primo campo» e «Tipologia» (Calcio a 5/7/9/11) affiancati; «Ambiente del campo» come due schede radio: **Outdoor** «All'aperto», **Indoor** «Al coperto» (obbligatorio, nessun predefinito); «Prezzo per 90 minuti (€)». Il Figma mostra un solo campo; il wizard permette di aggiungerne altri («+ Aggiungi un altro campo») perché una struttura reale ne ha più d'uno |
+| 2 Campi | «Nome primo campo» e «Tipologia» (Calcio a 5/7/8/9/11) affiancati; «Ambiente del campo» come due schede radio: **Outdoor** «All'aperto», **Indoor** «Al coperto» (obbligatorio, nessun predefinito); «Prezzo per 90 minuti (€)». Il Figma mostra un solo campo; il wizard permette di aggiungerne altri («+ Aggiungi un altro campo») perché una struttura reale ne ha più d'uno |
 | 3 Contatti | Select «Canale prioritario» (valore «Telefonata»: il telefono è il canale principale predefinito, D2 bis; WhatsApp, Telegram, Email compaiono disabilitati «Da verificare» finché il gestore non li verifica), «Recapito» (telefono E.164), checkbox «Autorizzazione operativa registrata». In più rispetto al Figma, per il modello di produzione: «Nome del referente», nota sul fallback telefonico e invito del gestore via email (la verifica del telefono la completa il gestore: senza di essa la struttura non è attivabile, 5.3) |
 | 4 Reperibilità | Testo «Fascia feriale del canale prioritario. Potrai aggiungere altre fasce ed eccezioni nella scheda.»; «Dalle», «Alle» (predefiniti 09:00 / 19:00, applicati da lunedì a venerdì); nota «Sabato e domenica: non contattare. Fuso Europe/Rome.» |
 | 5 Disdette | «Preavviso minimo per disdetta gratuita (ore)» (predefinito 24); testo «Applicato a tutti i campi. Nessuna penale economica viene configurata nella scheda.» |
@@ -160,7 +160,7 @@ Valori `setup`, `trial`, `ending`, `active`, `expired` (UC22). Nell'admin è mos
 
 Una struttura passa a Attiva solo se, verificato dal backend:
 1. nome e indirizzo validi; coordinate presenti (altrimenti avviso non bloccante);
-2. almeno un campo Attivo con tipologia 5/7/9/11, ambiente e prezzo validi;
+2. almeno un campo Attivo con tipologia 5/7/8/9/11, ambiente e prezzo validi;
 3. un **telefono verificato**: per D2 bis vale come canale principale predefinito; WhatsApp, Telegram o Email verificati sono facoltativi;
 4. almeno una fascia di chiamata valida per il telefono;
 5. `cancellationFreeWindowMinutes` impostato;
@@ -221,7 +221,7 @@ Regole: fuso `Europe/Rome` con ora legale; timestamp in UTC; senza fascia valida
 ## 7. Dati di dominio (Postgres)
 
 - `structures`: nome, indirizzo, civico, comune, provincia, CAP, paese, lat/lon, `coordinates_verified`, `status`, `service_state`, `manager_user_id` nullable, `cancellation_free_window_minutes`, `timezone`, note interne, `version`, timestamp.
-- `fields`: `structure_id`, nome (unico nella struttura), `football_type` in {5,7,9,11}, `environment` in {indoor, outdoor} NOT NULL, `price90_cents` ≥ 0, `currency` = EUR, `status`.
+- `fields`: `structure_id`, nome (unico nella struttura), `football_type` in {5,7,8,9,11}, `environment` in {indoor, outdoor} NOT NULL, `price90_cents` ≥ 0, `currency` = EUR, `status`.
 - Contatti della struttura = canali del gestore (`channel_links`: telegram/whatsapp/email, principale) + `call_windows`; non c'è una tabella separata di priorità.
 - Un campo preesistente senza ambiente richiede classificazione dall'admin: nessun valore inventato.
 - Le prenotazioni confermate conservano snapshot di struttura, campo, inizio, durata (90'), prezzo e `cancellationFreeWindowMinutes`. Modifiche successive non agiscono retroattivamente.
@@ -326,7 +326,7 @@ Elenco e wizard
 - [ ] «Attiva struttura» fallisce con elenco dei requisiti mancanti, e riesce solo con campo valido, canale preferito verificato, telefono verificato, fascia di chiamata e soglia.
 
 Campi
-- [ ] Tipologie 5/7/9/11; ambiente Indoor/Outdoor obbligatorio; prezzo per campo in centesimi interi per 90 minuti.
+- [ ] Tipologie 5/7/8/9/11; ambiente Indoor/Outdoor obbligatorio; prezzo per campo in centesimi interi per 90 minuti.
 - [ ] Un campo non Attivo non compare nelle nuove ricerche; le prenotazioni storiche conservano snapshot.
 
 Contatti
@@ -352,6 +352,6 @@ Branding e copy
 
 1. Il mockup mostra «Ordine di contatto» con rango 1-3; il modello attuale non ha priorità. Qui il tab è riscritto come «Canali di contatto» con un canale principale. È una deviazione dal copy del mockup, decisa dalle "Decisioni prese".
 2. **Risolto (D2 bis in `00-decisioni.md`).** Il telefono verificato è il canale predefinito delle notifiche finché non viene verificato e scelto come principale un altro canale tra WhatsApp, Telegram ed Email (UC34 + UC35). Il selettore offre solo canali verificati. Il telefono non va mai in cascata dopo un altro canale.
-3. Il mockup elenca solo 5/7/11; il piano e FO dicono 5/7/9/11. Si usa 5/7/9/11.
+3. Il mockup elenca solo 5/7/11; il piano e FO dicono 5/7/8/9/11. Si usa 5/7/8/9/11.
 4. Copy del login: il mockup è esplicitamente "demo/simulazione"; in questo documento sono rimossi i riferimenti a «simulazione» perché l'auth è reale. Con D20 non esiste più un testo «demo» diverso.
 5. Il fallback telefonico dipende dalle fasce del telefono; l'ADM voleva fasce per ogni canale. Qui sono solo per il telefono (UC34). Le eccezioni per data (ADM §9.3) restano in scope.

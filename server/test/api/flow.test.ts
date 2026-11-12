@@ -234,6 +234,12 @@ describe("gestore API: authorization and workflow", () => {
     expect((await as(g).put(`/api/gestore/fields/${nf.body.field.id}`).send({ price90Cents: 10000 })).body.field.price90Cents).toBe(10000);
     expect((await as(g).post("/api/gestore/fields").send({ name: "Campo nuovo", footballType: 7, environment: "indoor", price90Cents: 9500 })).status).toBe(409);
     expect((await as(g).post("/api/gestore/fields").send({ name: "Campo 13", footballType: 13, environment: "indoor", price90Cents: 1 })).status).toBe(400);
+    // calcetto a 8: creazione e modifica ok, il 10 no
+    const f8 = await as(g).post("/api/gestore/fields").send({ name: "Campo a 8", footballType: 8, environment: "outdoor", price90Cents: 9000 });
+    expect(f8.status).toBe(201);
+    expect(f8.body.field.footballType).toBe(8);
+    expect((await as(g).put(`/api/gestore/fields/${nf.body.field.id}`).send({ footballType: 8 })).body.field.footballType).toBe(8);
+    expect((await as(g).post("/api/gestore/fields").send({ name: "Campo a 10", footballType: 10, environment: "indoor", price90Cents: 1 })).status).toBe(400);
 
     // nessun contatore consumi per il gestore (D19)
     expect((await as(g).get("/api/gestore/usage")).status).toBe(404);

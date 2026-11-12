@@ -7,6 +7,7 @@ import { localToUtc } from "../../src/domain/time";
 import type { Actor } from "../../src/domain/commands";
 import { setDomainConfig } from "../../src/domain/config";
 import { answerCheck, createDelegation, createSearch, getSearch } from "../../src/domain";
+import type { FootballType } from "@cecampo/shared";
 
 export { db, schema };
 
@@ -96,7 +97,7 @@ export class World {
 
   async field(
     structureId: string,
-    opts: { type?: 5 | 7 | 9 | 11; env?: "indoor" | "outdoor"; priceCents?: number; name?: string } = {},
+    opts: { type?: FootballType; env?: "indoor" | "outdoor"; priceCents?: number; name?: string } = {},
   ): Promise<FieldFx> {
     const name = opts.name ?? `Campo-${++this.n}-${this.tag}`;
     const [f] = await db

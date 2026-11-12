@@ -136,6 +136,9 @@ describe("typed client against the real API", () => {
       expect((await g.gestore.serviceState()).serviceState).toBeTruthy();
       const nf = await g.gestore.createField({ name: "Campo extra", footballType: 7, environment: "indoor", price90Cents: 9000 });
       expect(nf.field.footballType).toBe(7);
+      const f8 = await g.gestore.createField({ name: "Campo a 8", footballType: 8, environment: "outdoor", price90Cents: 9000 });
+      expect(f8.field.footballType).toBe(8);
+      expect((await g.gestore.structure()).fields.some((x) => x.footballType === 8)).toBe(true);
       await expect(g.gestore.structure(slot(1).toISOString())).rejects.toMatchObject({ status: 403 });
     } finally {
       await srv.close();

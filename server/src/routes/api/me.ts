@@ -1,7 +1,7 @@
 /** /api/me/* — profilo, preferenze (UC29), canali (UC24), Web Push. */
 import { and, count, eq, inArray } from "drizzle-orm";
 import { Router } from "express";
-import { HomeSchema, PrefsSchema, PrimaryChannelSchema, PushSubscriptionSchema, PushUnsubscribeSchema } from "@cecampo/shared";
+import { type FootballType, HomeSchema, PrefsSchema, PrimaryChannelSchema, PushSubscriptionSchema, PushUnsubscribeSchema } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
 import {
   cancelTelegramLink,
@@ -33,7 +33,7 @@ export function prefsView(p: typeof playerPrefs.$inferSelect | undefined) {
     orderedFieldIds: p?.orderedFieldIds ?? [],
     excludedFieldIds: p?.excludedFieldIds ?? [],
     automaticBookingDefault: p?.automaticBookingDefault ?? false,
-    footballType: (p?.footballType ?? null) as 5 | 7 | 9 | 11 | null,
+    footballType: (p?.footballType ?? null) as FootballType | null,
     radiusKm: p?.radiusKm ?? 10,
     environment: p?.environment ?? null,
     maxPriceCents: p?.maxPriceCents ?? null,

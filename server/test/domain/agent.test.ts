@@ -65,8 +65,10 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     await migrateOnce();
     resetConfig();
   });
+  const cleanups: Array<() => Promise<void>> = [];
   afterAll(async () => {
     setOpenAIClient(null);
+    for (const c of cleanups) await c();
     await w.cleanup();
   });
 
@@ -226,6 +228,54 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     expect(await getActiveSearch(p.id)).toBeUndefined();
     expect(assistant(r3).text).toContain("Ricerca interrotta");
     expect(find(r3, "Rivedi nuova richiesta")).toBeTruthy();
+  });
+
+  it("football_type 8 is accepted by draft_search (nothing missing); without 8-a-side fields the recap lists the available formats", async () => {
+    const w8 = new World();
+    const s8 = await w8.structure();
+    const f8 = await w8.field(s8.id);
+    const p = await w8.player({ order: [f8.id], at: { lat: w8.lat, lng: w8.lng } }); // un solo campo a 5
+    cleanups.push(() => w8.cleanup());
+    const outputs: string[] = [];
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 8, near_me: true } }] }),
+      (params) => {
+        outputs.push(JSON.stringify(params.input));
+        return { calls: [{ name: "preview_search", args: {} }] };
+      },
+      (params) => {
+        outputs.push(JSON.stringify(params.input));
+        return { text: "Non ci sono campi a 8: ci sono quelli a 5." };
+      },
+    ]);
+    await say(p.id, "voglio giocare a 8 mercoledì alle 21");
+    expect(outputs[0]).toContain('\\"footballType\\":8');
+    expect(outputs[0]).toContain('\\"ready\\":true');
+    expect(outputs[1]).toContain("no_eligible_fields");
+    expect(outputs[1]).toContain('\\"reason\\":\\"format\\"');
+    expect(outputs[1]).toContain('\\"requestedFootballType\\":8');
+    expect(outputs[1]).toContain('\\"availableFootballTypes\\":[5]');
+  });
+
+  it("no_eligible_fields with reason filters when an 8-a-side field exists but is filtered out by price", async () => {
+    const w8 = new World();
+    const s8 = await w8.structure();
+    const f8 = await w8.field(s8.id, { type: 8, priceCents: 20000 });
+    const p = await w8.player({ order: [f8.id], at: { lat: w8.lat, lng: w8.lng }, maxPriceCents: 5000 });
+    cleanups.push(() => w8.cleanup());
+    const outputs: string[] = [];
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 8, near_me: true } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      (params) => {
+        outputs.push(JSON.stringify(params.input));
+        return { text: "Nessun campo con questi filtri." };
+      },
+    ]);
+    await say(p.id, "voglio giocare a 8 mercoledì alle 21");
+    expect(outputs[0]).toContain("no_eligible_fields");
+    expect(outputs[0]).toContain('\\"reason\\":\\"filters\\"');
+    expect(outputs[0]).not.toContain("availableFootballTypes");
   });
 
   describe("gestore", () => {

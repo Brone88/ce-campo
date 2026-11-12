@@ -4,6 +4,7 @@
  * TODO(copy) = frase che il Figma restituisce troncata, completata in modo minimale.
  * Stringhe non presenti nel Figma (narrazioni): «Delega attiva», «Controllo ripreso», «Segnalazione registrata», «Da verificare: …» e i testi fissi di `text`: TODO(copy) da rivedere.
  */
+import { FOOTBALL_TYPES } from "@cecampo/shared";
 import { brand as runtimeBrand } from "../config/env";
 
 export type AgentBrand = Pick<typeof runtimeBrand, "agentName" | "serviceName">;
@@ -134,7 +135,7 @@ export function systemPrompt(
   role: "player" | "gestore",
   ctx: { nowLabel: string; calendarHint: string; userBlock: string; confirmationBlock: string },
 ): string {
-  const head = `Sei ${b.agentName}, l’assistente di ${b.serviceName}, un servizio per la prenotazione di campi da calcio (calcetto 5, 7, 9, 11; durata fissa di 90 minuti).`;
+  const head = `Sei ${b.agentName}, l’assistente di ${b.serviceName}, un servizio per la prenotazione di campi da calcio (calcetto ${FOOTBALL_TYPES.join(", ")}; durata fissa di 90 minuti).`;
   const common = [
     "Rispondi sempre in italiano, in modo breve e naturale (una o due frasi). Dai del tu.",
     "Non inventare mai disponibilità, prezzi, campi o prenotazioni: usa solo i risultati degli strumenti.",
@@ -151,6 +152,7 @@ export function systemPrompt(
     "Non puoi prenotare senza verifiche complete (email, telefono, identità): puoi però dare informazioni. Se mancano, preview_search lo segnala.",
     "Una disponibilità proposta non è riservata. Un’alternativa in conflitto va autorizzata esplicitamente dal giocatore.",
     "Se manca la posizione e serve per la ricerca, chiedi l’indirizzo abituale (via e città) e salvalo con set_home_location; non mandare l’utente su Account. Se ci sono più indirizzi possibili, fallo scegliere.",
+    "Se preview_search dà no_eligible_fields: con reason «format» dì che non ci sono campi di quel formato e proponi i formati disponibili (availableFootballTypes); con reason «filters» suggerisci di ampliare raggio, prezzo o ambiente. Non chiedere mai di nuovo il formato se l’utente l’ha già indicato.",
     "Non puoi telefonare al giocatore e non gestisci pagamenti.",
   ];
   const gestoreRules = [

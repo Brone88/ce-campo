@@ -13,7 +13,8 @@ import { adminApi, errorInfo } from "../../admin/api";
 import { AdminLayout } from "../../admin/AdminLayout";
 import { timeToMinutes } from "../../admin/format";
 import { ErrorBox, Heading, ui } from "../../admin/ui";
-import { EnvironmentRadios, FOOTBALL_TYPES } from "../../admin/tabs/Fields";
+import { FOOTBALL_TYPES } from "@cecampo/shared";
+import { EnvironmentRadios } from "../../admin/tabs/Fields";
 import { fieldIsValid, initialState, persist, type WizardField, type WizardState } from "../../admin/wizard";
 
 const STEPS = [1, 2, 3, 4, 5] as const;

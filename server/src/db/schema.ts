@@ -30,6 +30,7 @@ import {
   DATA_MODES,
   ENVIRONMENTS,
   FIELD_STATUSES,
+  type FootballType,
   OPERATION_CHANNELS,
   OPERATION_OUTCOMES,
   OPERATION_TYPES,
@@ -282,7 +283,7 @@ export const fields = pgTable(
       .notNull()
       .references(() => structures.id),
     name: text("name").notNull(),
-    footballType: smallint("football_type").notNull().$type<5 | 7 | 9 | 11>(),
+    footballType: smallint("football_type").notNull().$type<FootballType>(),
     environment: text("environment", { enum: ENVIRONMENTS }).notNull(),
     surface: text("surface"),
     price90Cents: integer("price90_cents").notNull(),
@@ -293,7 +294,8 @@ export const fields = pgTable(
   },
   (t) => [
     uniqueIndex("fields_structure_name_uq").on(t.structureId, t.name),
-    check("fields_football_type", sql`${t.footballType} in (5,7,9,11)`),
+    // deve coincidere con FOOTBALL_TYPES (packages/shared/src/domain.ts): cambiarlo richiede una migrazione
+    check("fields_football_type", sql`${t.footballType} in (5,7,8,9,11)`),
     check("fields_price_nonneg", sql`${t.price90Cents} >= 0`),
   ],
 );

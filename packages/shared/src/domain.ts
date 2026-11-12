@@ -27,7 +27,7 @@ export const OPTION_STATES = [
 ] as const;
 export type OptionState = (typeof OPTION_STATES)[number];
 
-export const FOOTBALL_TYPES = [5, 7, 9, 11] as const;
+export const FOOTBALL_TYPES = [5, 7, 8, 9, 11] as const;
 export type FootballType = (typeof FOOTBALL_TYPES)[number];
 
 export const ENVIRONMENTS = ["indoor", "outdoor"] as const;
