@@ -7,6 +7,7 @@ import { schema } from "../../src/db/client";
 import { resetAdminLockouts } from "../../src/routes/admin/auth";
 import { base32Decode, hotp, totp, verifyTotp } from "../../src/http/totp";
 import { eq, inArray } from "drizzle-orm";
+import { insertActiveLink, revokeLink } from "../../src/channels/linking/links";
 import { app, as, closeDb, db, lastPhoneCode, plus, slot, World } from "./helpers";
 
 afterAll(closeDb);
@@ -248,6 +249,13 @@ describe("admin structures", () => {
     expect(reg.status).toBe(201);
     const [inviteeRow] = await db.select().from(schema.users).where(eq(schema.users.email, email));
     expect(inviteeRow!.emailVerifiedAt).not.toBeNull();
+    // l'email dell'invito e' gia' collegata come canale, ma il primario resta il telefono
+    const links = await db.select().from(schema.channelLinks).where(eq(schema.channelLinks.userId, inviteeRow!.id));
+    expect(links.filter((l) => l.provider === "email" && l.status === "active")).toMatchObject([{ externalUserId: email, isPrimary: false }]);
+    const ch = await as(inviteeRow!.id).get(`/api/gestore/channels?structureId=${id}`);
+    expect(ch.status).toBe(200);
+    expect(ch.body.channels.find((c: { provider: string }) => c.provider === "email")).toMatchObject({ linked: true, isPrimary: false });
+    expect(ch.body.primary).not.toBe("email");
     expect(reg.body.structures.map((s: { id: string }) => s.id)).toEqual([id]);
     // invito consumato: le info non sono piu' disponibili
     expect((await request(app).get(`/api/gestore/invites/${token}`)).status).toBe(404);
@@ -269,13 +277,40 @@ describe("admin structures", () => {
     const p = await w.player();
     expect((await agent.put(`/admin/api/structures/${id}/manager`).send({ userId: p.id })).status).toBe(422);
 
-    // contatti: nessun canale verificato -> il preferito e' rifiutato
+    // contatti: solo l'email (collegata dall'invito) e' verificata; whatsapp non lo e' -> il preferito e' rifiutato
     const contacts = await agent.get(`/admin/api/structures/${id}/contacts`);
-    expect(contacts.body.channels.map((c: { verified: boolean }) => c.verified)).toEqual([false, false, false]);
+    expect(contacts.body.channels.map((c: { provider: string; verified: boolean }) => [c.provider, c.verified])).toEqual([["whatsapp", false], ["telegram", false], ["email", true]]);
     expect((await agent.put(`/admin/api/structures/${id}/contacts/preferred`).send({ channel: "whatsapp" })).status).toBe(409);
     const link = await agent.post(`/admin/api/structures/${id}/contacts/whatsapp/link`);
     expect(link.status).toBe(201);
     expect(link.body.code).toMatch(/^DM-WA-/);
+  });
+
+  it("invito: l'email collegata non diventa primaria (ne' per specchio ne' dopo la revoca di un altro canale)", async () => {
+    const agent = await adminAgent();
+    const created = await agent.post("/admin/api/structures").send({ name: `Prim ${randomUUID().slice(0, 6)}`, street: "Via A", postalCode: "00100", city: "Roma", lat: 41.9, lng: 12.5 });
+    const id = created.body.structure.id as string;
+    // colonna specchio rimasta da un gestore precedente
+    await db.update(schema.structures).set({ preferredChannel: "email" }).where(eq(schema.structures.id, id));
+    const email = `pri${randomUUID().slice(0, 6)}@test.local`;
+    const inv = await agent.post(`/admin/api/structures/${id}/manager-invites`).send({ email });
+    const token = new URL(inv.body.inviteUrl).searchParams.get("invite")!;
+    const reg = await request(app).post("/api/gestore/register").send({ name: "G", email, password: "password-di-prova", terms: true, phone: "+393205550177", inviteToken: token });
+    expect(reg.status).toBe(201);
+    const userId = reg.body.user.id as string;
+    const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, id));
+    expect(st!.preferredChannel).toBeNull();
+    await db.update(schema.users).set({ phoneE164: "+393205550177", phoneVerifiedAt: new Date() }).where(eq(schema.users.id, userId));
+    const primaryOf = async () => (await as(userId).get(`/api/gestore/channels?structureId=${id}`)).body;
+    expect((await primaryOf()).primary).toBe("phone");
+
+    // WhatsApp collegato diventa primario; revocato, il primario torna al telefono (non all'email)
+    await insertActiveLink(db, { userId, provider: "whatsapp", externalUserId: "+393205550177" });
+    expect((await primaryOf()).primary).toBe("whatsapp");
+    expect(await revokeLink(userId, "whatsapp")).toBe(true);
+    const after = await primaryOf();
+    expect(after.primary).toBe("phone");
+    expect(after.channels.find((c: { provider: string }) => c.provider === "email")).toMatchObject({ linked: true, isPrimary: false });
   });
 
   it("la verifica OTP del telefono attiva da sola la bozza completa, non quella a cui mancano requisiti", async () => {

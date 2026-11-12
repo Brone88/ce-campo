@@ -181,6 +181,9 @@ export const app = {
 
   // Gestore: chat e servizio
   "gestore.daysLeft": "{n} giorni rimanenti", // TODO(copy:app)
+  "gestore.trial.eyebrow": "{state} · {agentName}", // TODO(copy:app)
+  "gestore.trial.daysLeft": "{n} giorni rimanenti · esempio", // TODO(copy:app)
+  "gestore.trial.progress": "Tempo di prova trascorso", // TODO(copy:app)
   "gestore.checks.failed": "Risposta non registrata. Riprova.", // TODO(copy:app)
   "gestore.checks.stale": "La verifica è già stata chiusa.", // TODO(copy:app)
 

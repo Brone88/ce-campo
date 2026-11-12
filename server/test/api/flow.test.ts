@@ -247,6 +247,7 @@ describe("gestore API: authorization and workflow", () => {
 
     // stato del servizio: il gestore lo legge, lo cambia solo l'admin
     expect((await as(g).get("/api/gestore/service-state")).body.serviceState).toBe("setup");
+    expect((await as(g).get("/api/gestore/service-state")).body.trialDays).toBe(14);
   });
 
   it("gestore registration: structure + session + phone OTP (docs/03 §1)", async () => {

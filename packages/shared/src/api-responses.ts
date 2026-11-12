@@ -316,6 +316,7 @@ export const ServiceStateResponseSchema = z.object({
   serviceState: z.enum(SERVICE_STATES),
   changedAt: iso.nullable(),
   trialStartedAt: iso.nullable(),
+  trialDays: z.number(),
   daysRemaining: z.number().nullable(),
 });
 export type ServiceStateResponse = z.infer<typeof ServiceStateResponseSchema>;

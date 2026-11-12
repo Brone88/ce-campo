@@ -12,7 +12,7 @@ import { testConfig } from "../../test/helpers";
 import { ALL_DAYS, WEEKDAYS, fromWindows, rangesValid, toWindows } from "./callWindows";
 import { CallWindowsEditor } from "./Channels";
 import { DelegationDialog } from "./Delegations";
-import { CheckCard } from "./Home";
+import { CheckCard, GestoreHome } from "./Home";
 import { GestoreSubscription } from "./Subscription";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -159,7 +159,7 @@ describe("fasce di chiamata", () => {
 });
 
 describe("abbonamento (nessun contatore consumi, D19)", () => {
-  const serviceState = { structureId: uuid(2), serviceState: "trial", changedAt: null, trialStartedAt: null, daysRemaining: 24 };
+  const serviceState = { structureId: uuid(2), serviceState: "trial", changedAt: null, trialStartedAt: null, trialDays: 30, daysRemaining: 24 };
   const handler: Handler = (url) => {
     if (url.includes("/api/me")) return me("gestore");
     if (url.includes("/api/gestore/service-state")) return serviceState;
@@ -180,6 +180,46 @@ describe("abbonamento (nessun contatore consumi, D19)", () => {
     expect(await screen.findByText("24 giorni rimanenti")).toBeInTheDocument();
     expect(screen.queryByText("Esplora gli stati · demo")).not.toBeInTheDocument();
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
+  });
+});
+
+describe("home: avviso di prova", () => {
+  const home = (serviceState: string, daysRemaining: number | null): Handler => (url) => {
+    if (url.includes("/api/me")) return me("gestore");
+    if (url.includes("/api/gestore/service-state")) return { structureId: uuid(2), serviceState, changedAt: null, trialStartedAt: null, trialDays: 30, daysRemaining };
+    if (url.includes("/api/gestore/checks")) return { checks: [] };
+    if (url.includes("/api/gestore/bookings")) return { bookings: [] };
+    return undefined;
+  };
+
+  test("in prova: eyebrow, barra dei giorni trascorsi e giorni rimanenti, senza link né bottoni", async () => {
+    stubFetch(home("trial", 24));
+    renderApp(<GestoreHome />);
+    expect(await screen.findByText("24 giorni rimanenti · esempio")).toBeInTheDocument();
+    expect(screen.getByText("Prova gratuita · AgenteProva")).toBeInTheDocument();
+    const bar = screen.getByLabelText("Tempo di prova trascorso");
+    expect(bar).toHaveAttribute("max", "30");
+    expect(bar).toHaveAttribute("value", "6");
+    expect(screen.queryByText("Account gestore ↗")).toBeNull();
+    expect(screen.queryByText(/Configura/)).toBeNull();
+  });
+
+  test("in scadenza: eyebrow «Prova in scadenza»", async () => {
+    stubFetch(home("ending", 2));
+    renderApp(<GestoreHome />);
+    expect(await screen.findByText("2 giorni rimanenti · esempio")).toBeInTheDocument();
+    expect(screen.getByText("Prova in scadenza · AgenteProva")).toBeInTheDocument();
+  });
+
+  test.each([["setup", null], ["active", null]] as const)("in stato %s non c'è nessun avviso", async (stato, days) => {
+    const fetchMock = stubFetch(home(stato, days));
+    renderApp(<GestoreHome />);
+    expect(await screen.findByText("Verifiche disponibilità")).toBeInTheDocument();
+    await waitFor(() => expect(calls(fetchMock, "/api/gestore/service-state").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.queryByText(/giorni rimanenti/)).toBeNull());
+    expect(screen.queryByLabelText("Tempo di prova trascorso")).toBeNull();
+    expect(screen.queryByText(/Configura/)).toBeNull();
+    expect(screen.queryByText("Account gestore ↗")).toBeNull();
   });
 });
 

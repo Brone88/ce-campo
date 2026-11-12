@@ -19,6 +19,7 @@ import {
   StructureUpdateSchema,
 } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
+import { findOwnerOfExternal, insertActiveLink } from "../../channels/linking/links";
 import { requestPhoneOtp, verifyPhoneOtp } from "../../channels/verify/otp";
 import {
   addDays,
@@ -138,11 +139,15 @@ export function gestoreRouter(opts: AppOptions): Router {
           // Solo una struttura ancora senza gestore: un invito non sostituisce un gestore gia' assegnato.
           const [linked] = await tx
             .update(structures)
-            .set({ ...(b.address ? { street: b.address.street, streetNumber: b.address.streetNumber ?? null, postalCode: b.address.postalCode, city: b.address.city, province: b.address.province ?? null, lat: b.address.lat, lng: b.address.lng, coordinatesVerified: sql`case when ${structures.lat} is not distinct from ${b.address.lat} and ${structures.lng} is not distinct from ${b.address.lng} then ${structures.coordinatesVerified} else false end` } : {}), managerUserId: u!.id, contactName: b.name || null, updatedAt: now, version: sql`${structures.version} + 1` })
+            .set({ ...(b.address ? { street: b.address.street, streetNumber: b.address.streetNumber ?? null, postalCode: b.address.postalCode, city: b.address.city, province: b.address.province ?? null, lat: b.address.lat, lng: b.address.lng, coordinatesVerified: sql`case when ${structures.lat} is not distinct from ${b.address.lat} and ${structures.lng} is not distinct from ${b.address.lng} then ${structures.coordinatesVerified} else false end` } : {}), managerUserId: u!.id, preferredChannel: null, contactName: b.name || null, updatedAt: now, version: sql`${structures.version} + 1` })
             .where(and(eq(structures.id, invite.structureId), isNull(structures.managerUserId)))
             .returning({ id: structures.id });
           if (!linked) throw httpError(409, "structure_has_manager");
           await tx.insert(structureMembers).values({ structureId: invite.structureId, userId: u!.id }).onConflictDoNothing();
+          // L'email dell'invito e' gia' verificata: canale collegato, ma non primario (il primario resta il telefono).
+          // Se un vecchio link attivo con questa email e' rimasto a un altro utente (email cambiata), non lo si duplica.
+          const owner = await findOwnerOfExternal("email", b.email, tx);
+          if (!owner || owner === u!.id) await insertActiveLink(tx, { userId: u!.id, provider: "email", externalUserId: b.email, primary: false });
           // L'invito usato chiude anche gli altri inviti pendenti della stessa struttura.
           await tx.delete(idempotencyKeys).where(and(eq(idempotencyKeys.scope, "manager_invite"), sql`${idempotencyKeys.response}->>'structureId' = ${invite.structureId}`));
           await tx.insert(eventsAudit).values({
@@ -572,7 +577,7 @@ export function gestoreRouter(opts: AppOptions): Router {
     const s = await loadStructure(sid);
     const trialDays = 14;
     const daysRemaining = s.trialStartedAt ? Math.max(0, Math.ceil((s.trialStartedAt.getTime() + trialDays * 86400_000 - Date.now()) / 86400_000)) : null;
-    return { structureId: sid, serviceState: s.serviceState, changedAt: s.serviceStateChangedAt?.toISOString() ?? null, trialStartedAt: s.trialStartedAt?.toISOString() ?? null, daysRemaining };
+    return { structureId: sid, serviceState: s.serviceState, changedAt: s.serviceStateChangedAt?.toISOString() ?? null, trialStartedAt: s.trialStartedAt?.toISOString() ?? null, trialDays, daysRemaining };
   };
   r.get("/service-state", async (req, res) => {
     res.json(await serviceStateJson(ownedStructure(req, queryStr(req, "structureId"))));

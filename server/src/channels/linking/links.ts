@@ -2,7 +2,7 @@
  * Persistenza dei canali collegati (channel_links) condivisa da Telegram e WhatsApp.
  * Unici parziali e primario unico sono in 0001_invariants.sql.
  */
-import { and, eq, ne } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 import { db as defaultDb, schema } from "../../db/client";
 
 export type LinkProvider = "telegram" | "whatsapp" | "email";
@@ -30,16 +30,22 @@ export async function findOwnerOfExternal(provider: LinkProvider, externalId: st
   return row?.userId ?? null;
 }
 
-/** Crea il link attivo; e' primario se l'utente non ha ancora un canale primario. */
-export async function insertActiveLink(
-  tx: Tx,
-  v: { userId: string; provider: LinkProvider; externalUserId: string; chatId?: string; serviceChannelId?: string },
-) {
+async function hasPrimary(tx: Tx, userId: string) {
   const [primary] = await tx
     .select({ id: channelLinks.id })
     .from(channelLinks)
-    .where(and(eq(channelLinks.userId, v.userId), eq(channelLinks.status, "active"), eq(channelLinks.isPrimary, true)))
+    .where(and(eq(channelLinks.userId, userId), eq(channelLinks.status, "active"), eq(channelLinks.isPrimary, true)))
     .limit(1);
+  return !!primary;
+}
+
+/** Crea il link attivo; e' primario se l'utente non ha ancora un canale primario. */
+export async function insertActiveLink(
+  tx: Tx,
+  v: { userId: string; provider: LinkProvider; externalUserId: string; chatId?: string; serviceChannelId?: string; primary?: boolean },
+) {
+  // primary: false collega il canale senza cercare (né togliere) il primario di un altro
+  const isPrimary = v.primary === false ? false : !(await hasPrimary(tx, v.userId));
   const [row] = await tx
     .insert(channelLinks)
     .values({
@@ -48,7 +54,7 @@ export async function insertActiveLink(
       externalUserId: v.externalUserId,
       chatId: v.chatId ?? v.externalUserId,
       serviceChannelId: v.serviceChannelId ?? null,
-      isPrimary: !primary,
+      isPrimary,
     })
     .returning();
   return row!;
@@ -60,21 +66,34 @@ export async function revokeLink(userId: string, provider: LinkProvider): Promis
     const link = await findActiveLink(userId, provider, tx);
     if (!link) return false;
     await tx.update(channelLinks).set({ status: "revoked", isPrimary: false, revokedAt: new Date() }).where(eq(channelLinks.id, link.id));
-    await tx
-      .update(schema.channelLinkRequests)
-      .set({ status: "cancelled" })
-      .where(
-        and(
-          eq(schema.channelLinkRequests.userId, userId),
-          eq(schema.channelLinkRequests.provider, provider === "telegram" ? "telegram" : "whatsapp"),
-          eq(schema.channelLinkRequests.status, "pending"),
-        ),
-      );
+    // le richieste di collegamento esistono solo per telegram e whatsapp
+    if (provider !== "email") {
+      await tx
+        .update(schema.channelLinkRequests)
+        .set({ status: "cancelled" })
+        .where(
+          and(
+            eq(schema.channelLinkRequests.userId, userId),
+            eq(schema.channelLinkRequests.provider, provider),
+            eq(schema.channelLinkRequests.status, "pending"),
+          ),
+        );
+    }
     if (link.isPrimary) {
+      // al gestore l'email non passa mai in automatico a primaria: se resta solo quella, il primario e' il telefono (D2 bis)
+      const [u] = await tx.select({ role: schema.users.role }).from(schema.users).where(eq(schema.users.id, userId));
       const [next] = await tx
         .select({ id: channelLinks.id })
         .from(channelLinks)
-        .where(and(eq(channelLinks.userId, userId), eq(channelLinks.status, "active"), ne(channelLinks.id, link.id)))
+        .where(
+          and(
+            eq(channelLinks.userId, userId),
+            eq(channelLinks.status, "active"),
+            ne(channelLinks.id, link.id),
+            ...(u?.role === "gestore" ? [ne(channelLinks.provider, "email")] : []),
+          ),
+        )
+        .orderBy(asc(channelLinks.linkedAt))
         .limit(1);
       if (next) await tx.update(channelLinks).set({ isPrimary: true }).where(eq(channelLinks.id, next.id));
     }

@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { useId, useRef, useState } from "react";
+import { Navigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CheckAnswer, GestoreChecksResponse } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
@@ -17,7 +17,7 @@ import { useCopy } from "../../lib/useCopy";
 import page from "../Page.module.css";
 import g from "./Gestore.module.css";
 import { GK, useActiveStructure } from "./hooks";
-import { SERVICE_ACTION, SERVICE_BADGE, SHOWS_DAYS } from "./service";
+import { SERVICE_BADGE, SHOWS_DAYS } from "./service";
 
 type Check = GestoreChecksResponse["checks"][number];
 
@@ -96,33 +96,20 @@ export function CheckCard({ check }: { check: Check }) {
   );
 }
 
-/** Card del servizio (UC18, UC22): stato simulato dell'abbonamento della struttura selezionata. */
-function ServiceCard() {
+/** Avviso di prova (UC18, UC22): solo negli stati con giorni rimanenti; stato simulato della struttura selezionata. */
+function TrialNotice() {
   const t = useCopy();
   const { active } = useActiveStructure();
   const state = useQuery({ queryKey: GK.service(active?.id), queryFn: () => api.gestore.serviceState(active?.id), enabled: !!active });
   const s = state.data;
+  const id = useId();
+  if (!s || !SHOWS_DAYS.has(s.serviceState) || s.daysRemaining === null) return null;
+  const label = t("gestore.trial.eyebrow", { state: t(SERVICE_BADGE[s.serviceState]) });
   return (
-    <section className={g.card} aria-label={t("gestore.home.il-tuo-segretario-digitale")}>
-      <p className={g.eyebrow}>{t("gestore.home.agentname")}</p>
-      <h2 className={g.cardTitle}>{t("gestore.home.il-tuo-segretario-digitale")}</h2>
-      <p className={g.muted}>{t("gestore.home.disponibilita-calendario-e-aggiornam")}</p>
-      {s && (
-        <>
-          <div className={g.badges}>
-            <span className={`${g.badge} ${g.primary}`}>{t(SERVICE_BADGE[s.serviceState])}</span>
-            {SHOWS_DAYS.has(s.serviceState) && s.daysRemaining !== null && <span className={g.badge}>{t("gestore.daysLeft", { n: s.daysRemaining })}</span>}
-          </div>
-          {s.serviceState !== "setup" && (
-            <ActionButton variant="secondary" to="/gestore/account/abbonamento">
-              {t(SERVICE_ACTION[s.serviceState])}
-            </ActionButton>
-          )}
-        </>
-      )}
-      <Link className={g.link} to="/gestore/account">
-        {t("gestore.home.account-gestore")}
-      </Link>
+    <section className={g.card} aria-labelledby={id}>
+      <p id={id} className={g.eyebrow}>{label}</p>
+      <progress className={g.trialBar} max={s.trialDays} value={s.trialDays - s.daysRemaining} aria-label={t("gestore.trial.progress")} />
+      <p className={g.muted}>{t("gestore.trial.daysLeft", { n: s.daysRemaining })}</p>
     </section>
   );
 }
@@ -139,7 +126,7 @@ function Intro({ send }: { send: (text: string) => void }) {
     <div className={g.stack}>
       <h1 className={page.title}>{t("gestore.check.il-tuo-segretario-digitale")}</h1>
       <DeletionCancelledNote />
-      <ServiceCard />
+      <TrialNotice />
 
       <section className={g.section} aria-labelledby="checks-heading">
         <div className={g.head}>
