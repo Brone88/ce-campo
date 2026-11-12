@@ -309,6 +309,30 @@ describe("eliminazione di struttura e gestore", () => {
   });
 });
 
+describe("scheda struttura: tab", () => {
+  const structure = {
+    id: "44444444-4444-4444-8444-444444444444", name: "Circolo Tab", status: "active", serviceState: "setup", street: "Via Roma 1", streetNumber: null, postalCode: "00186", city: "Roma", province: null, country: "IT",
+    lat: null, lng: null, coordinatesVerified: false, timezone: "Europe/Rome", internalNotes: null, contactName: null, contactPhone: null, preferredChannel: null, cancellationFreeWindowMinutes: 1440,
+    operationalAuthorizationAt: iso, managerUserId: null, version: 1, createdAt: iso, updatedAt: iso,
+  };
+  const detail = { structure, fields: [], manager: null, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] }, checklist: { canActivate: true, blocking: [], warnings: [] } };
+  const render = (query = "") => renderAdmin(<AdminStructure />, { path: "/admin/strutture/:id", route: `/admin/strutture/${structure.id}${query}` });
+
+  test("non c'e' il tab «Storico»", async () => {
+    mockFetch({ ...ME, [`GET /admin/api/structures/${structure.id}`]: detail });
+    render();
+    expect(await screen.findByRole("link", { name: "Panoramica" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Storico" })).not.toBeInTheDocument();
+  });
+
+  test("?tab=storico ricade su Panoramica", async () => {
+    mockFetch({ ...ME, [`GET /admin/api/structures/${structure.id}`]: detail });
+    render("?tab=storico");
+    expect(await screen.findByRole("button", { name: "Elimina struttura e gestore" })).toBeInTheDocument();
+    expect(screen.queryByText("Storico delle modifiche")).not.toBeInTheDocument();
+  });
+});
+
 describe("report: i filtri diventano parametri di query", () => {
   const bucket = { operations: 2, completed: 1, notCompleted: 1, noBooking: 0, open: 0, costMicros: 1500, priceMicros: 3000, credits: 1, events: 3, missingEvents: 0, byType: {}, byGroup: { prenotazione: { count: 2, costMicros: 1500 } }, coverage: 1, completeCostPercent: 100 };
   const perBooking = { bookings: 1, directMicros: 1500, fullMicros: 1500 };

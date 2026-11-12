@@ -1,4 +1,4 @@
-/** /admin/api/structures, fields, contacts, availability, audit (docs/06 §12). Nessun endpoint scrive slot_states. */
+/** /admin/api/structures, fields, contacts, availability (docs/06 §12). Nessun endpoint scrive slot_states. */
 import { createHash, randomBytes } from "node:crypto";
 import { and, asc, desc, eq, gt, ilike, inArray, or, sql } from "drizzle-orm";
 import { Router, type Request } from "express";
@@ -33,7 +33,6 @@ const {
   users,
   channelLinks,
   structureMembers,
-  eventsAudit,
   slotStates,
   idempotencyKeys,
   bookings,
@@ -59,27 +58,6 @@ function idParam(req: Request, name = "id"): string {
 const q = (req: Request, k: string) => (typeof req.query[k] === "string" && req.query[k] ? (req.query[k] as string) : undefined);
 
 const maskPhone = (p: string | null) => (p ? `${p.slice(0, 3)} ••• ••• ${p.slice(-4)}` : null);
-
-/** Audit amministrativo: operatore, entita', prima/dopo (mai segreti). */
-async function audit(req: Request, type: string, structureId: string, entityType: string, entityId: string, change: Record<string, unknown>) {
-  await db.insert(eventsAudit).values({
-    type,
-    actorRole: "admin",
-    entityType,
-    entityId,
-    payload: { structureId, operator: req.admin?.email ?? null, ...change },
-  });
-}
-
-function diff<T extends Record<string, unknown>>(before: T, after: Partial<T>) {
-  const changes: Record<string, [unknown, unknown]> = {};
-  for (const [k, v] of Object.entries(after)) {
-    if (v === undefined) continue;
-    const b = before[k];
-    if (JSON.stringify(b) !== JSON.stringify(v)) changes[k] = [b ?? null, v];
-  }
-  return changes;
-}
 
 function structureJson(s: typeof structures.$inferSelect) {
   return {
@@ -139,10 +117,9 @@ function toColumns(b: ReturnType<typeof AdminStructurePatchSchema.parse>): Updat
 }
 
 /** Aggiornamento con concorrenza ottimistica: `version` obsoleta => 409. */
-async function updateStructure(req: Request, id: string, patch: Update, version: number | undefined, auditType: string, extra: Record<string, unknown> = {}) {
+async function updateStructure(id: string, patch: Update, version?: number) {
   const before = await loadStructure(id);
   if (version !== undefined && version !== before.version) throw adminError(409, "version_conflict", "La struttura è stata modificata da qualcun altro.");
-  const changes = diff(before as unknown as Record<string, unknown>, patch as Record<string, unknown>);
   let updated;
   try {
     [updated] = await db
@@ -155,9 +132,6 @@ async function updateStructure(req: Request, id: string, patch: Update, version:
     throw e;
   }
   if (!updated) throw adminError(409, "version_conflict");
-  // le coordinate non sono tracciate col contenuto sensibile; il telefono si audita mascherato
-  if ("contactPhoneE164" in changes) changes.contactPhoneE164 = [maskPhone(before.contactPhoneE164), maskPhone(updated.contactPhoneE164)];
-  await audit(req, auditType, id, "structure", id, { changes, ...extra });
   return updated;
 }
 
@@ -245,7 +219,6 @@ export function adminStructuresRouter(): Router {
         if (initialFields?.length) await tx.insert(fields).values(initialFields.map((f) => ({ ...f, structureId: s!.id })));
         return s!;
       });
-      await audit(req, "structure.created", created.id, "structure", created.id, { after: { name: created.name, status: "draft", fields: initialFields?.length ?? 0 } });
       res.status(201).json({ structure: structureJson(created), checklist: await activationChecklist(created.id) });
     } catch (e) {
       if (isUniqueViolation(e)) throw adminError(409, "name_taken", "Esiste già una struttura con questo nome.");
@@ -274,14 +247,14 @@ export function adminStructuresRouter(): Router {
   r.patch("/structures/:id", async (req, res) => {
     const id = idParam(req);
     const b = parse(AdminStructurePatchSchema, req.body);
-    const u = await updateStructure(req, id, toColumns(b), b.version, "structure.updated");
+    const u = await updateStructure(id, toColumns(b), b.version);
     res.json({ structure: structureJson(u), checklist: await activationChecklist(id) });
   });
 
   r.put("/structures/:id/cancellation-window", async (req, res) => {
     const id = idParam(req);
     const b = parse(AdminCancellationWindowSchema, req.body);
-    const u = await updateStructure(req, id, { cancellationFreeWindowMinutes: b.hours * 60 }, b.version, "structure.cancellation_window");
+    const u = await updateStructure(id, { cancellationFreeWindowMinutes: b.hours * 60 }, b.version);
     res.json({ structure: structureJson(u) });
   });
 
@@ -297,7 +270,7 @@ export function adminStructuresRouter(): Router {
       const cl = await activationChecklist(id);
       if (!cl.canActivate) throw adminError(422, "activation_blocked", "Requisiti di attivazione mancanti.", cl.blocking);
     }
-    const u = await updateStructure(req, id, { status: to }, undefined, "structure.status", { transition: [s.status, to] });
+    const u = await updateStructure(id, { status: to });
     res.json({ structure: structureJson(u), checklist: await activationChecklist(id) });
   };
   r.post("/structures/:id/activate", transition("active", ["draft", "suspended"]));
@@ -315,7 +288,7 @@ export function adminStructuresRouter(): Router {
       throw adminError(404, "not_found");
     });
     const managerUserId = before.managerUserId;
-    const { deletedManager, ...counts } = await db.transaction(async (tx) => {
+    const deletedManager = await db.transaction(async (tx) => {
       // stessa serializzazione dei commit di prenotazione: nessuna prenotazione nasce tra il controllo e la cancellazione
       const lockedFields = await tx.select({ id: fields.id }).from(fields).where(eq(fields.structureId, id));
       await lockFields(tx, lockedFields.map((f) => f.id));
@@ -333,7 +306,7 @@ export function adminStructuresRouter(): Router {
       await tx.update(conflicts).set({ replacementBookingId: null }).where(inArray(conflicts.replacementBookingId, structureBookings));
       await tx.delete(conflicts).where(inArray(conflicts.bookingId, structureBookings));
       await tx.delete(notificationsOutbox).where(or(inArray(notificationsOutbox.bookingId, structureBookings), eq(notificationsOutbox.structureId, id)));
-      const removedBookings = await tx.delete(bookings).where(eq(bookings.structureId, id)).returning({ id: bookings.id });
+      await tx.delete(bookings).where(eq(bookings.structureId, id));
       await tx.delete(searchOptions).where(eq(searchOptions.structureId, id));
       await tx.delete(availabilityChecks).where(eq(availabilityChecks.structureId, id));
       // la ricerca e' del giocatore e resta: perde solo il riferimento al campo
@@ -345,10 +318,9 @@ export function adminStructuresRouter(): Router {
       await tx.update(operations).set({ structureId: null }).where(eq(operations.structureId, id));
       // gli inviti pendenti stanno in idempotency_keys (vedi manager-invites)
       await tx.delete(idempotencyKeys).where(and(eq(idempotencyKeys.scope, "manager_invite"), sql`${idempotencyKeys.response}->>'structureId' = ${id}`));
-      const removedFields = await tx.delete(fields).where(eq(fields.structureId, id)).returning({ id: fields.id });
+      await tx.delete(fields).where(eq(fields.structureId, id));
       await tx.delete(structures).where(eq(structures.id, id)); // a cascata: structure_members, call_windows
 
-      let managerDeleted = false;
       let deletedManager: DeletedAccount | null = null;
       if (managerUserId) {
         const [m] = await tx.select({ role: users.role }).from(users).where(eq(users.id, managerUserId));
@@ -357,14 +329,12 @@ export function adminStructuresRouter(): Router {
         const [otherMember] = await tx.select({ id: structureMembers.structureId }).from(structureMembers).where(eq(structureMembers.userId, managerUserId)).limit(1);
         if (m?.role === "gestore" && !otherManaged && !otherMember) {
           deletedManager = await deleteUserAccount(tx, managerUserId); // stesso helper dell'eliminazione account
-          managerDeleted = true;
         }
       }
-      return { fields: removedFields.length, bookings: removedBookings.length, managerDeleted, deletedManager };
+      return deletedManager;
     });
     // solo le chat OpenAI: l'email «Account eliminato» e il suo testo valgono per l'eliminazione chiesta dall'utente
     if (deletedManager) await completeAccountDeletion({ ...deletedManager, email: null });
-    await audit(req, "structure.deleted", id, "structure", id, { before: structureJson(before), managerUserId, counts });
     res.status(204).end();
   });
 
@@ -372,13 +342,7 @@ export function adminStructuresRouter(): Router {
     const id = idParam(req);
     const b = parse(ServiceStateSchema.pick({ serviceState: true }), req.body);
     const before = await loadStructure(id);
-    const u = await updateStructure(
-      req,
-      id,
-      { serviceState: b.serviceState, serviceStateChangedAt: new Date(), ...(b.serviceState === "trial" && !before.trialStartedAt ? { trialStartedAt: new Date() } : {}) },
-      undefined,
-      "structure.service_state",
-    );
+    const u = await updateStructure(id, { serviceState: b.serviceState, serviceStateChangedAt: new Date(), ...(b.serviceState === "trial" && !before.trialStartedAt ? { trialStartedAt: new Date() } : {}) });
     res.json({ structure: structureJson(u) });
   });
 
@@ -404,7 +368,6 @@ export function adminStructuresRouter(): Router {
         await tx.delete(idempotencyKeys).where(and(eq(idempotencyKeys.scope, "manager_invite"), sql`${idempotencyKeys.response}->>'structureId' = ${id}`));
       }
     });
-    await audit(req, "structure.manager", id, "structure", id, { changes: { managerUserId: [before.managerUserId, b.userId] } });
     res.json({ structure: structureJson(await loadStructure(id)) });
   });
 
@@ -426,7 +389,6 @@ export function adminStructuresRouter(): Router {
     const link = `${env.WEB_BASE_URL.replace(/\/$/, "")}/gestore/registrazione?invite=${token}`;
     const subject = `${brand.serviceName} - Invito gestore`;
     await sendEmail({ to: b.email, subject, html: `<p>Completa la registrazione come gestore:</p><p><a href="${link}">${link}</a></p>` });
-    await audit(req, "structure.manager_invited", id, "structure", id, { email: b.email });
     res.status(201).json({ ok: true, inviteUrl: link });
   });
 
@@ -445,7 +407,6 @@ export function adminStructuresRouter(): Router {
     const b = parse(FieldInputSchema, req.body);
     try {
       const [f] = await db.insert(fields).values({ ...b, structureId: id }).returning();
-      await audit(req, "field.created", id, "field", f!.id, { after: fieldJson(f!) });
       res.status(201).json({ field: fieldJson(f!) });
     } catch (e) {
       if (isUniqueViolation(e)) throw adminError(409, "field_name_taken", "Esiste già un campo con questo nome.");
@@ -453,10 +414,9 @@ export function adminStructuresRouter(): Router {
     }
   });
 
-  async function changeField(req: Request, fieldId: string, patch: Partial<typeof fields.$inferInsert>, type: string) {
+  async function changeField(fieldId: string, patch: Partial<typeof fields.$inferInsert>) {
     const [before] = await db.select().from(fields).where(eq(fields.id, fieldId));
     if (!before) throw adminError(404, "not_found");
-    const changes = diff(before as unknown as Record<string, unknown>, patch as Record<string, unknown>);
     // il structureId di un campo non e' modificabile
     delete (patch as Record<string, unknown>).structureId;
     let after;
@@ -466,15 +426,14 @@ export function adminStructuresRouter(): Router {
       if (isUniqueViolation(e)) throw adminError(409, "field_name_taken");
       throw e;
     }
-    await audit(req, type, before.structureId, "field", fieldId, { changes });
     return after!;
   }
   r.patch("/fields/:fieldId", async (req, res) => {
-    const f = await changeField(req, idParam(req, "fieldId"), parse(FieldPatchSchema, req.body), "field.updated");
+    const f = await changeField(idParam(req, "fieldId"), parse(FieldPatchSchema, req.body));
     res.json({ field: fieldJson(f) });
   });
   r.post("/fields/:fieldId/deactivate", async (req, res) => {
-    const f = await changeField(req, idParam(req, "fieldId"), { status: "disabled" }, "field.deactivated");
+    const f = await changeField(idParam(req, "fieldId"), { status: "disabled" });
     res.json({ field: fieldJson(f) });
   });
 
@@ -523,7 +482,7 @@ export function adminStructuresRouter(): Router {
     const verified = b.channel === "email" ? Boolean(linked && mu?.emailVerifiedAt) : Boolean(linked);
     if (!verified) throw adminError(409, "channel_not_verified", "Il canale deve essere collegato e verificato dal gestore.");
     await setPrimaryLink(managerId, b.channel);
-    const u = await updateStructure(req, id, { preferredChannel: b.channel }, undefined, "structure.preferred_channel");
+    const u = await updateStructure(id, { preferredChannel: b.channel });
     res.json({ structure: structureJson(u) });
   });
 
@@ -551,7 +510,6 @@ export function adminStructuresRouter(): Router {
       if (e instanceof LinkError) throw adminError(409, e.reason);
       throw e;
     }
-    await audit(req, "structure.contact_link_started", id, "structure", id, { channel });
   });
 
   r.put("/structures/:id/call-windows", async (req, res) => {
@@ -560,9 +518,7 @@ export function adminStructuresRouter(): Router {
       throw adminError(404, "not_found");
     });
     const b = parse(CallWindowsSchema, req.body);
-    const before = await readCallWindows(id);
     const after = await writeCallWindows(id, b, true);
-    await audit(req, "structure.call_windows", id, "structure", id, { before: { windows: before.windows.length, exceptions: before.exceptions.length }, after: { windows: after.windows.length, exceptions: after.exceptions.length } });
     res.json(after);
   });
 
@@ -626,26 +582,6 @@ export function adminStructuresRouter(): Router {
     const [f] = await db.select({ s: fields.structureId }).from(fields).where(eq(fields.id, fieldId));
     if (!f) throw adminError(404, "not_found");
     res.json(await availability(req, f.s, [fieldId]));
-  });
-
-  /* ───────── Storico ───────── */
-
-  r.get("/structures/:id/audit", async (req, res) => {
-    const id = idParam(req);
-    const page = Math.max(1, Number(q(req, "page") ?? 1));
-    const pageSize = Math.min(100, Math.max(1, Number(q(req, "pageSize") ?? 25)));
-    const where = or(and(eq(eventsAudit.entityType, "structure"), eq(eventsAudit.entityId, id)), sql`${eventsAudit.payload}->>'structureId' = ${id}`);
-    const rows = await db.select().from(eventsAudit).where(where).orderBy(desc(eventsAudit.createdAt)).limit(pageSize).offset((page - 1) * pageSize);
-    const [{ n } = { n: 0 }] = await db.select({ n: sql<number>`count(*)::int` }).from(eventsAudit).where(where);
-    res.json({
-      page,
-      pageSize,
-      total: n,
-      items: rows.map((a) => {
-        const p = (a.payload ?? {}) as Record<string, unknown>;
-        return { id: a.id, type: a.type, at: a.createdAt.toISOString(), operator: (p.operator as string | null) ?? null, entityType: a.entityType, entityId: a.entityId, changes: p.changes ?? null, before: p.before ?? null, after: p.after ?? null };
-      }),
-    });
   });
 
   void ilike;

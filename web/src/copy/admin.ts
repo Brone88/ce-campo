@@ -101,7 +101,6 @@ export const adminCopy = {
   "adm.tab.reperibilita": "Reperibilità",
   "adm.tab.disdette": "Disdette",
   "adm.tab.disponibilita": "Disponibilità",
-  "adm.tab.storico": "Storico",
 
   // Panoramica
   "adm.ov.title": "Configurazione operativa",
@@ -307,15 +306,6 @@ export const adminCopy = {
   "adm.av.CONFLICT_REPORTED": "Conflitto segnalato",
   "adm.av.sourceBooking": "Prenotazione", // TODO(copy:adm)
   "adm.av.sourceExternal": "Evento esterno", // TODO(copy:adm)
-
-  // Storico (9)
-  "adm.au.title": "Storico delle modifiche",
-  "adm.au.colWhen": "Quando",
-  "adm.au.colWho": "Operatore",
-  "adm.au.colChange": "Modifica",
-  "adm.au.colDiff": "Prima → dopo",
-  "adm.au.note": "Audit amministrativo della struttura.",
-  "adm.au.empty": "Nessuna modifica registrata.", // TODO(copy:adm)
 
   // Wizard (4.4)
   "adm.wz.eyebrow": "NUOVA STRUTTURA",

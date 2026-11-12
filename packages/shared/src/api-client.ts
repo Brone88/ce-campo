@@ -30,7 +30,6 @@ import type {
 import {
   AcceptOptionResponseSchema,
   ActiveSearchResponseSchema,
-  AdminAuditSchema,
   AdminStructureDetailSchema,
   AdminStructureListSchema,
   AdminStructureSchema,
@@ -235,7 +234,6 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     structure: (id: string) => get(`/admin/api/structures/${id}`, AdminStructureDetailSchema),
     createStructure: (b: AdminStructureCreate) => post("/admin/api/structures", ADMIN_STRUCTURE_WRITE, b),
     updateStructure: (id: string, b: AdminStructurePatch) => patch(`/admin/api/structures/${id}`, ADMIN_STRUCTURE_WRITE, b),
-    audit: (id: string, q: { page?: number; pageSize?: number } = {}) => get(`/admin/api/structures/${id}/audit`, AdminAuditSchema, q),
     /** UC22: solo l'admin cambia lo stato dell'abbonamento (setup, trial, ending, active, expired). */
     setServiceState: (id: string, serviceState: ServiceStateResponse["serviceState"]) => put(`/admin/api/structures/${id}/service-state`, ADMIN_STRUCTURE_WRITE.pick({ structure: true }), { serviceState }),
     reportSummary: (q: ReportQuery = {}) => get("/admin/api/report/summary", ReportSummarySchema, q),

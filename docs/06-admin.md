@@ -18,11 +18,11 @@ Segnaposto per il copy: `{agentName}` (env `AGENT_NAME`) e `{serviceName}` (env 
 | Persistenza | MongoDB | Postgres 16 con Drizzle |
 | Admin | Creare/modificare strutture | Resta così, e in più può **assegnare o invitare un gestore** a una struttura |
 
-Resta valido da ADM: stati struttura, regole di attivazione, prezzo per campo in centesimi, soglia unica di disdetta gratuita, audit, divieto per l'agente di eseguire azioni amministrative, fuso `Europe/Rome`.
+Resta valido da ADM: stati struttura, regole di attivazione, prezzo per campo in centesimi, soglia unica di disdetta gratuita, divieto per l'agente di eseguire azioni amministrative, fuso `Europe/Rome`.
 
 ## 2. Responsabilità
 
-- **Admin**: censisce strutture e campi, configura contatti, fasce, disdetta; assegna il gestore; consulta disponibilità, audit e report.
+- **Admin**: censisce strutture e campi, configura contatti, fasce, disdetta; assegna il gestore; consulta disponibilità e report.
 - **Gestore**: gestisce il proprio calendario, le deleghe e i propri canali dall'app (`/gestore/*`). L'admin non lo sostituisce nel dichiarare disponibilità.
 - **Agente {agentName}**: legge i dati operativi tramite servizi di dominio; non modifica prezzi, tipologie, indirizzi, canali, fasce o soglia di disdetta.
 - **Motore prenotazioni**: possiede gli stati reali dei calendari e delle prenotazioni. L'admin non crea prenotazioni.
@@ -46,7 +46,7 @@ Resta valido da ADM: stati struttura, regole di attivazione, prezzo per campo in
 | `/admin/strutture/:id?tab=…` | Scheda struttura a tab | `adminDetail()`, `adminContent()` |
 | `/admin/report` | Report consumi (vedi sez. 11) | fuori da questo doc |
 
-Valori di `tab`: `panoramica` (default), `anagrafica`, `campi`, `contatti`, `reperibilita`, `disdette`, `disponibilita`, `storico`.
+Valori di `tab`: `panoramica` (default), `anagrafica`, `campi`, `contatti`, `reperibilita`, `disdette`, `disponibilita`. Un valore sconosciuto (anche il vecchio `storico`) ricade su `panoramica`.
 
 Navigazione laterale admin (mockup): «Strutture» e «Disponibilità rilevate» (quest'ultima è la vista `availability()` con intestazione, per struttura e data; in alternativa al tab «Disponibilità»). Etichetta area: «{serviceName} ADMIN». Voci "Note di progetto", "Area utente" e "ESPLORA IL MOCKUP" non esistono nell'app.
 
@@ -79,7 +79,7 @@ Copy dal mockup:
 
 Intestazione: eyebrow «STRUTTURA / {COMUNE}», titolo nome struttura, sottotitolo «{indirizzo} · {CAP} {comune}», badge stato. Il suffisso «· Dati dimostrativi» del mockup non esiste più (D20).
 
-Tab (segmenti): «Panoramica», «Anagrafica», «Campi», «Contatti», «Reperibilità», «Disdette», «Disponibilità», «Storico».
+Tab (segmenti): «Panoramica», «Anagrafica», «Campi», «Contatti», «Reperibilità», «Disdette», «Disponibilità».
 
 **Panoramica**
 - Card «Configurazione operativa» con righe: «Campi attivi» («3 · calcio a 5, 7, 11»), «Contatto prioritario» (qui: canale preferito, vedi 6.1), «Prossima fascia utile», «Preavviso disdetta gratuita» («24 ore»), «Posizione geografica» («Verificata» / «Non verificata»).
@@ -113,8 +113,6 @@ Tab (segmenti): «Panoramica», «Anagrafica», «Campi», «Contatti», «Reper
 - Nessun importo, percentuale o formula di penale.
 
 **Disponibilità** — vedi sez. 8.
-
-**Storico** — vedi sez. 9.
 
 ### 4.4 `/admin/strutture/nuova` — Wizard
 
@@ -254,11 +252,9 @@ Mappa degli stati (etichette UI) sugli stati del dominio:
 
 Ogni cella porta fonte (canale o delega), istante della dichiarazione, versione, prenotazione collegata. «In attesa {serviceName}» del mockup non esiste più. Le prenotazioni confermate prevalgono sulle osservazioni precedenti; una cancellazione non rende lo slot libero.
 
-## 9. Storico modifiche (audit)
+## 9. Audit delle modifiche
 
-Tab «Storico»: card «Storico delle modifiche», tabella «Quando», «Operatore», «Modifica», «Prima → dopo» (es. «Prezzo Campo 2» / «€ 95 → € 100 / 90 min»; «Preavviso disdetta» / «12 → 24 ore»; «Struttura attivata» / «Bozza → Attiva»). Nota: «Audit amministrativo della struttura.» (si toglie «La reportistica agenti è esclusa da questo mockup.»).
-
-Si registrano: creazione, modifica anagrafica, aggiunta e modifica campo (prezzo, ambiente, stato), contatti e collegamenti, fasce, soglia disdetta, assegnazione/invito gestore, cambio stato struttura e stato servizio, login admin riusciti e falliti. Per voce: operatore, entità, tipo, timestamp UTC, prima/dopo, `correlation_id`. Mai password, token, segreti TOTP. Elenco in ordine cronologico inverso con paginazione.
+Le modifiche amministrative (anagrafica, campi, contatti, fasce, gestore, stato, eliminazione) **non** scrivono più eventi di audit e la scheda struttura non ha il tab «Storico». Restano gli eventi di dominio in `events_audit` (prenotazioni, ricerche, verifiche, eliminazione account) l'evento `structure.status` dell'attivazione da parte del gestore, `structure.manager` all'accettazione di un invito, i login admin (`admin.login`, `admin.login_failed`) e l'export CSV dei report (`report.export`); nessun endpoint admin li legge.
 
 ## 10. Gestore assegnato
 
@@ -272,7 +268,7 @@ Route `/admin/report`, descritta in `docs/07-reportistica-consumi.md`. Dalla sch
 
 ## 12. API `/admin/api/*`
 
-Tutte richiedono sessione admin e, per le scritture, token CSRF. Errori standard `{ error: { code, message, fields? } }`. Le scritture usano `version` (concorrenza ottimistica: `409` se obsoleta) e scrivono l'audit nella stessa transazione.
+Tutte richiedono sessione admin e, per le scritture, token CSRF. Errori standard `{ error: { code, message, fields? } }`. Le scritture usano `version` (concorrenza ottimistica: `409` se obsoleta).
 
 | Metodo e path | Scopo |
 |---|---|
@@ -301,7 +297,6 @@ Tutte richiedono sessione admin e, per le scritture, token CSRF. Errori standard
 | `PUT /admin/api/structures/:id/cancellation-window` | Imposta `cancellationFreeWindowMinutes` (alias esplicito di PATCH) |
 | `GET /admin/api/structures/:id/availability?date=` | Stati dei `slot_states` per campo e finestra |
 | `GET /admin/api/fields/:fieldId/availability?date=` | Come sopra per un campo |
-| `GET /admin/api/structures/:id/audit` | Storico modifiche |
 | `GET /admin/api/report/*` | Endpoint del report: contratto in `07-reportistica-consumi.md` |
 
 Nessun endpoint scrive in `slot_states` o crea prenotazioni. L'agente non ha strumenti amministrativi.
@@ -340,9 +335,8 @@ Disdette
 - [ ] Esiste solo `cancellationFreeWindowMinutes`, per struttura; nessun campo monetario di penale.
 - [ ] Cambiare la soglia non modifica le prenotazioni già confermate.
 
-Disponibilità e audit
+Disponibilità
 - [ ] La tab «Disponibilità» mostra gli stati UNKNOWN, CHECKING, VERIFIED_FREE, EXTERNAL_BUSY, CLOSED, DELEGATED_FREE, BOOKED, CONFLICT_REPORTED con fonte e ultima verifica; non ha azioni di scrittura.
-- [ ] Ogni modifica admin compare nello «Storico» con operatore, prima/dopo e timestamp; nessun segreto nei log.
 
 Branding e copy
 - [ ] Nessuna occorrenza letterale di «Orietta», «C'è Campo» o «Digital Mop» nel codice della UI admin: il nome viene da `/api/config`.

@@ -95,7 +95,7 @@ describe("admin login: email + password + TOTP", () => {
 });
 
 describe("admin structures", () => {
-  it("draft -> checklist blocks activation -> audit trail -> optimistic concurrency", async () => {
+  it("draft -> checklist blocks activation -> optimistic concurrency", async () => {
     const agent = await adminAgent();
     const name = `Admin Struttura ${randomUUID().slice(0, 6)}`;
     const created = await agent.post("/admin/api/structures").send({
@@ -161,15 +161,6 @@ describe("admin structures", () => {
     const f8 = await agent.post(`/admin/api/structures/${id}/fields`).send({ name: "Campo a 8", footballType: 8, environment: "indoor", price90Cents: 1000 });
     expect(f8.status).toBe(201);
     expect(f8.body.field.footballType).toBe(8);
-
-    // storico: operatore, prima/dopo
-    const audit = await agent.get(`/admin/api/structures/${id}/audit`);
-    expect(audit.status).toBe(200);
-    const types = audit.body.items.map((a: { type: string }) => a.type);
-    expect(types).toEqual(expect.arrayContaining(["structure.created", "structure.updated", "field.created", "field.updated", "field.deactivated", "structure.call_windows"]));
-    const upd = audit.body.items.find((a: { type: string; changes?: { city?: unknown } }) => a.type === "structure.updated" && a.changes?.city);
-    expect(upd.operator).toBe(env.ADMIN_EMAIL);
-    expect(upd.changes.city).toEqual(["Roma", "Milano"]);
 
     // disponibilita' in sola lettura
     const av = await agent.get(`/admin/api/structures/${id}/availability?date=2037-06-01`);
@@ -336,7 +327,7 @@ describe("admin structures", () => {
 });
 
 describe("admin: eliminazione struttura e gestore", () => {
-  const { users, structures, structureMembers, fields, bookings, searches, searchOptions, availabilityChecks, callWindows, conversations, chatMessages, channelLinks, externalEvents, delegations, delegationSlots, notificationsOutbox, conflicts, slotStates, operations, eventsAudit } = schema;
+  const { users, structures, structureMembers, fields, bookings, searches, searchOptions, availabilityChecks, callWindows, conversations, chatMessages, channelLinks, externalEvents, delegations, delegationSlots, notificationsOutbox, conflicts, slotStates, operations } = schema;
 
   async function seed(w: World, bookingAt: Date, status: "BOOKED" | "CANCELLED" = "BOOKED") {
     const s = await w.structure();
@@ -398,9 +389,6 @@ describe("admin: eliminazione struttura e gestore", () => {
     // l'email del gestore torna libera
     await db.insert(users).values({ role: "gestore", name: "Nuovo", email: gestore!.email });
     await db.delete(users).where(eq(users.email, gestore!.email));
-    // audit
-    const [a] = await db.select().from(eventsAudit).where(eq(eventsAudit.entityId, x.s.id));
-    expect(a?.type).toBe("structure.deleted");
     await db.delete(searches).where(inArray(searches.id, [x.search.id]));
   });
 
@@ -457,8 +445,6 @@ describe("admin: eliminazione struttura e gestore", () => {
     const [o] = await db.select().from(structures).where(eq(structures.id, other.id));
     expect(o?.managerUserId).toBe(x.s.gestoreId);
     expect(await db.select().from(structureMembers).where(eq(structureMembers.structureId, other.id))).toHaveLength(1);
-    const [a] = await db.select().from(eventsAudit).where(eq(eventsAudit.entityId, x.s.id));
-    expect((a?.payload as { counts: { managerDeleted: boolean } }).counts.managerDeleted).toBe(false);
   });
 
   it("404 for a missing structure, 401 without an admin session", async () => {

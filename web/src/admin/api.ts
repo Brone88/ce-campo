@@ -1,6 +1,5 @@
 import {
   ActivationChecklistSchema,
-  AdminAuditSchema,
   AdminStructureDetailSchema,
   AdminStructureListSchema,
   AdminStructureSchema,
@@ -188,7 +187,6 @@ export const adminApi = {
   setCallWindows: (id: string, b: CallWindowsInput) => call<CallWindowsView>("PUT", `/structures/${id}/call-windows`, CallWindowsViewSchema, b),
 
   availability: (id: string, date?: string) => get<Availability>(`/structures/${id}/availability`, null, { date }),
-  audit: (id: string, q: { page?: number; pageSize?: number } = {}) => get(`/structures/${id}/audit`, AdminAuditSchema, q),
 
   reportSummary: (q: ReportParams) => get<ReportSummary>("/report/summary", ReportSummarySchema, q),
   reportOperations: (q: ReportParams & { cursor?: string; limit?: number }) => get<ReportOperations>("/report/operations", ReportOperationsSchema, q),

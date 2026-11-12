@@ -159,7 +159,6 @@ describe("typed client against the real API", () => {
       expect(list.items.length).toBeGreaterThan(0);
       const detail = await a.admin.structure(list.items[0]!.id);
       expect(detail.structure.id).toBe(list.items[0]!.id);
-      expect((await a.admin.audit(detail.structure.id)).page).toBe(1);
       const created = await a.admin.createStructure({ name: `Contratto ${Date.now().toString(36)}` });
       expect(created.structure.status).toBe("draft");
       expect((await a.admin.setServiceState(created.structure.id, "trial")).structure.serviceState).toBe("trial");

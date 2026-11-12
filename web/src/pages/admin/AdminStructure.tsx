@@ -5,7 +5,6 @@ import type { CopyKey } from "../../copy/it";
 import { adminApi, errorInfo } from "../../admin/api";
 import { AdminLayout } from "../../admin/AdminLayout";
 import { statusKey, statusTone } from "../../admin/labels";
-import { Audit } from "../../admin/tabs/Audit";
 import { Availability } from "../../admin/tabs/Availability";
 import { Cancellation } from "../../admin/tabs/Cancellation";
 import { CallWindows } from "../../admin/tabs/CallWindows";
@@ -15,7 +14,7 @@ import { Overview } from "../../admin/tabs/Overview";
 import { Registry } from "../../admin/tabs/Registry";
 import { Badge, Heading, LoadError, Loading, Tabs } from "../../admin/ui";
 
-export const TABS = ["panoramica", "anagrafica", "campi", "contatti", "reperibilita", "disdette", "disponibilita", "storico"] as const;
+export const TABS = ["panoramica", "anagrafica", "campi", "contatti", "reperibilita", "disdette", "disponibilita"] as const;
 type Tab = (typeof TABS)[number];
 
 /** /admin/strutture/:id?tab=… — scheda a tab (docs/06 §4.3). */
@@ -57,7 +56,6 @@ export function AdminStructure() {
           {tab === "reperibilita" && <CallWindows key={JSON.stringify(q.data.callWindows)} structureId={id} view={q.data.callWindows} />}
           {tab === "disdette" && <Cancellation key={q.data.structure.version} structure={q.data.structure} />}
           {tab === "disponibilita" && <Availability structureId={id} />}
-          {tab === "storico" && <Audit structureId={id} />}
         </>
       )}
     </AdminLayout>

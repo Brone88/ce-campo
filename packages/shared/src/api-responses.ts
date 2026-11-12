@@ -373,12 +373,6 @@ export const AdminStructureDetailSchema = z.object({
   checklist: ActivationChecklistSchema,
 });
 export type AdminStructureDetail = z.infer<typeof AdminStructureDetailSchema>;
-export const AdminAuditSchema = z.object({
-  page: z.number(),
-  pageSize: z.number(),
-  total: z.number(),
-  items: z.array(z.object({ id: z.string(), type: z.string(), at: iso, operator: z.string().nullable(), entityType: z.string().nullable(), entityId: z.string().nullable(), changes: z.unknown().nullable(), before: z.unknown().nullable(), after: z.unknown().nullable() })),
-});
 
 const reportBucket = z.object({
   operations: z.number(),
