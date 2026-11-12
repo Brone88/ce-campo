@@ -2,6 +2,7 @@ import { Resend } from "resend";
 import { env } from "../../config/env";
 import { recordUsage } from "../index";
 import { ProviderError } from "./errors";
+import { emailLayout } from "../../channels/email-layout";
 
 let client: Resend | null = null;
 export function setResendClient(c: Resend | null) {
@@ -18,7 +19,7 @@ export async function sendEmail(input: EmailInput): Promise<{ providerRef: strin
   client ??= new Resend(env.RESEND_API_KEY);
   let result;
   try {
-    result = await client.emails.send({ from: env.RESEND_FROM_EMAIL, to: input.to, subject: input.subject, html: input.html });
+    result = await client.emails.send({ from: env.RESEND_FROM_EMAIL, to: input.to, subject: input.subject, html: emailLayout(input.html) });
   } catch (e) {
     throw new ProviderError(`Resend: ${(e as Error).message}`, "resend", true);
   }

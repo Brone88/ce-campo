@@ -94,3 +94,12 @@ describe("whatsapp code", () => {
     expect(normalizeWhatsAppCode("DM-WA-0000-0000-0000-0000")).toBeNull();
   });
 });
+
+describe("email layout", () => {
+  it("puts the absolute app logo above the body", async () => {
+    const { wrapEmail } = await import("../src/channels/email-layout");
+    const html = wrapEmail("<p>ciao</p>", { serviceName: 'C"è', logoUrl: "https://app.example/icons/email-logo.png" });
+    expect(html).toMatch(/<img src="https:\/\/app\.example\/icons\/email-logo\.png" width="64" height="64" alt="C&quot;è"/);
+    expect(html.indexOf("<img")).toBeLessThan(html.indexOf("<p>ciao</p>"));
+  });
+});

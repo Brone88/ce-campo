@@ -29,7 +29,8 @@ export default defineConfig(({ mode }) => {
       filename: "sw.ts",
       manifest: false,
       injectRegister: false,
-      injectManifest: { globPatterns: ["**/*.{js,css,html,svg,png,ico,woff2}"] },
+      // Le icone (manifest, favicon, notifiche, email) non servono offline alla pagina: fuori dal precache.
+      injectManifest: { globPatterns: ["**/*.{js,css,html,svg,png,ico,woff2}"], globIgnores: ["icons/**", "favicon.ico"] },
     }),
   ],
   server: {
