@@ -47,7 +47,7 @@ Chiamata di verifica (`call_purpose = check`): la struttura risponde se il campo
 }
 ```
 
-- **Descrizione per il portale**: "Registra la risposta della struttura alla verifica di disponibilita. Chiamalo una sola volta, appena il gestore ha detto chiaramente se il campo e libero (available), occupato (unavailable) o non lo sa (unknown). Se il gestore indica un prezzo o un orario alternativo, riportali in price_eur e alternative. Non confermare mai una prenotazione."
+- **Descrizione per il portale** (come nel portale al 2026-11-13): "Registra il risultato di una chiamata a una struttura sportiva. Utilizza questo strumento una sola volta, quando il gestore ha comunicato disponibilità, eventuale prezzo e alternative. Non utilizzare il tool per confermare una prenotazione."
 - **Risposta**: `{ "ok": true, "message": "Risposta registrata. Nessuna prenotazione confermata." }`; una seconda chiamata restituisce `duplicate: true`.
 
 ## Tool 2: `report-conflict`
