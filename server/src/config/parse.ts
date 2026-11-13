@@ -71,6 +71,8 @@ export const EnvSchema = z.object({
   OPENAI_API_KEY: str(),
   OPENAI_DELEGATION_MODEL: strDefault("gpt-6-luna"),
   OPENAI_TRANSCRIBE_MODEL: strDefault("gpt-4o-mini-transcribe"),
+  AGENT_TURNS_PER_HOUR: z.preprocess(empty, z.coerce.number().int().positive().default(60)),
+  AGENT_TURNS_PER_DAY: z.preprocess(empty, z.coerce.number().int().positive().default(200)),
 
   // Telnyx
   TELNYX_API_KEY: str(),

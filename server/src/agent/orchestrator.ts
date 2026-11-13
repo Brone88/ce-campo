@@ -4,7 +4,7 @@
  *  - un TESTO: ciclo Responses con strumenti (max MAX_ROUNDS giri), dove le conferme sono gate lato server.
  * I turni della stessa conversazione sono serializzati. Tutto passa da src/metering/providers/openai.ts.
  */
-import { desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, gte, lt, sql } from "drizzle-orm";
 import type { ChatActionInput, ChatWidget } from "@cecampo/shared";
 import { env } from "../config/env";
 import { db, schema } from "../db/client";
@@ -157,19 +157,20 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
     const opt = numbered ? conv.scope.last?.options.find((o) => o.n === Number(numbered[1])) : undefined;
     if (opt?.text) {
       // suggerimento testuale numerato: equivale a scrivere quel testo
-      assistantText = await modelTurn(t, opt.text);
+      assistantText = await guardedModelTurn(t, opt.text);
     } else if (opt && conv.scope.pending[opt.actionId]) {
       deterministic = true;
       assistantText = await runPending(t, opt.actionId);
     } else {
       markConfirmation(t, userText);
-      assistantText = await modelTurn(t, userText);
+      assistantText = await guardedModelTurn(t, userText);
     }
   }
 
   const widgets = validateWidgets(t.widgets);
   const rendered = renderForText(assistantText, widgets, conv.scope.pending);
-  conv.scope.last = { options: rendered.options };
+  // un turno bloccato dal tetto non ha proposto nulla: le opzioni numerate precedenti restano valide
+  if (!unproposed.has(t)) conv.scope.last = { options: rendered.options };
   if (deterministic) conv.scope.notes = [...conv.scope.notes, ...t.notes].slice(-8);
   const msg = await addMessage(conv.id, "assistant", assistantText || null, widgets);
   out.push(msg);
@@ -212,6 +213,83 @@ async function ensureOpenAIConversation(t: TurnCtx): Promise<string> {
   );
   await saveOpenAIConversationId(t.conv, id);
   return id;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * Tetto di turni col modello per account (somma di tutti i canali e conversazioni): finestre mobili di 1 ora e 24 ore.
+ * Conteggio e inserimento sono serializzati per utente (lock advisory di transazione). Ritorna la finestra superata,
+ * oppure null se il turno e ammesso (e registrato). I turni deterministici non passano di qui.
+ * Un turno che poi fallisce dopo la prenotazione consuma comunque la quota (voluto: scoraggia i tentativi a raffica).
+ */
+export async function reserveModelTurn(userId: string, now: Date = new Date()): Promise<"hour" | "day" | null> {
+  const turns = schema.agentModelTurns;
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"agent_model_turns:" + userId}))`);
+    const since = new Date(now.getTime() - DAY_MS);
+    const hourAgo = new Date(now.getTime() - HOUR_MS);
+    const [row] = await tx
+      .select({
+        day: count(),
+        hour: sql<number>`count(*) filter (where ${turns.createdAt} >= ${hourAgo.toISOString()})`.mapWith(Number),
+      })
+      .from(turns)
+      .where(and(eq(turns.userId, userId), gte(turns.createdAt, since)));
+    // il tetto orario vince nella segnalazione: e la finestra che si libera prima
+    if ((row?.hour ?? 0) >= env.AGENT_TURNS_PER_HOUR) return "hour";
+    if ((row?.day ?? 0) >= env.AGENT_TURNS_PER_DAY) return "day";
+    await tx.insert(turns).values({ userId, createdAt: now });
+    // pulizia opportunistica delle righe che non servono piu a nessuna finestra
+    await tx.delete(turns).where(and(eq(turns.userId, userId), lt(turns.createdAt, new Date(now.getTime() - 2 * DAY_MS))));
+    return null;
+  });
+}
+
+/** Turni chiusi dal tetto (o da un errore del controllo): non toccano le opzioni numerate dell'ultimo messaggio. */
+const unproposed = new WeakSet<TurnCtx>();
+
+/** Turno col modello dietro al tetto per account: oltre il tetto non chiama il modello e lo registra nell'audit. */
+async function guardedModelTurn(t: TurnCtx, text: string): Promise<string> {
+  let hit: "hour" | "day" | null;
+  try {
+    hit = await reserveModelTurn(t.user.id);
+  } catch (e) {
+    console.error("[agent] turn cap check failed:", (e as Error).message);
+    unproposed.add(t);
+    return t.c.text.error;
+  }
+  if (hit) {
+    unproposed.add(t);
+    await auditRateLimited(t, hit);
+    return t.c.text.rateLimited;
+  }
+  return modelTurn(t, text);
+}
+
+/** Audit del blocco: una sola riga all'ora per utente (un flood non gonfia events_audit); un errore non decide la risposta. */
+async function auditRateLimited(t: TurnCtx, window: "hour" | "day"): Promise<void> {
+  try {
+    const audit = schema.eventsAudit;
+    const since = new Date(t.now.getTime() - HOUR_MS);
+    const [recent] = await db
+      .select({ id: audit.id })
+      .from(audit)
+      .where(and(eq(audit.type, "agent.turn.rate_limited"), eq(audit.actorUserId, t.user.id), gte(audit.createdAt, since)))
+      .limit(1);
+    if (recent) return;
+    await db.insert(audit).values({
+      type: "agent.turn.rate_limited",
+      actorUserId: t.user.id,
+      actorRole: t.user.role,
+      entityType: "conversation",
+      entityId: t.conv.id,
+      payload: { window, channel: t.channel },
+    });
+  } catch (e) {
+    console.error("[agent] rate-limit audit failed:", (e as Error).message);
+  }
 }
 
 async function modelTurn(t: TurnCtx, text: string): Promise<string> {

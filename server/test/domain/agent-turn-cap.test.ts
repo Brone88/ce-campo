@@ -1,0 +1,224 @@
+import { eq, inArray } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { World, closeDb, db, hasDb, migrateOnce, resetConfig, schema } from "./helpers";
+import { handleTurn } from "../../src/agent";
+import { env } from "../../src/config/env";
+import { getActiveSearch } from "../../src/domain";
+import { setOpenAIClient } from "../../src/metering/providers/openai";
+
+const BLOCKED = "Hai mandato tanti messaggi in poco tempo. Riprova tra un po'!";
+
+/** Client OpenAI finto al confine del provider: conta le chiamate al modello. */
+type Step = { text?: string; calls?: Array<{ name: string; args: unknown }> };
+function fakeOpenAI(script: Step[] = []) {
+  const state = { calls: 0 };
+  setOpenAIClient({
+    conversations: { create: async () => ({ id: `conv_fake_${Math.random().toString(36).slice(2, 8)}` }) },
+    responses: {
+      create: async () => {
+        state.calls++;
+        const step = script.shift() ?? { text: "ok" };
+        return {
+          id: `resp_fake_${Math.random().toString(36).slice(2, 8)}`,
+          output: (step.calls ?? []).map((c, i) => ({ type: "function_call", call_id: `call_${state.calls}_${i}`, name: c.name, arguments: JSON.stringify(c.args) })),
+          output_text: step.text ?? "",
+          usage: { input_tokens: 10, output_tokens: 5, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } },
+        };
+      },
+    },
+  } as never);
+  return state;
+}
+
+describe.skipIf(!hasDb)("per-account model turn cap", () => {
+  const w = new World();
+  const saved = { hour: env.AGENT_TURNS_PER_HOUR, day: env.AGENT_TURNS_PER_DAY };
+  beforeAll(async () => {
+    await migrateOnce();
+    resetConfig();
+  });
+  afterEach(() => {
+    env.AGENT_TURNS_PER_HOUR = saved.hour;
+    env.AGENT_TURNS_PER_DAY = saved.day;
+  });
+  afterAll(async () => {
+    setOpenAIClient(null);
+    await w.cleanup();
+    await closeDb();
+  });
+
+  const newPlayer = async () => {
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    return w.player({ order: [f.id] });
+  };
+  const say = (userId: string, text: string, channel: "pwa" | "telegram" | "whatsapp" = "pwa", key = userId, role: "player" | "gestore" = "player") =>
+    handleTurn({ userId, role, channel, externalKey: key, input: { text } });
+  const reply = (r: Awaited<ReturnType<typeof say>>) => r.messages.find((m) => m.role === "assistant")!.text;
+  const seed = (userId: string, ageMs: number, n = 1) =>
+    db.insert(schema.agentModelTurns).values(Array.from({ length: n }, () => ({ userId, createdAt: new Date(Date.now() - ageMs) })));
+  const rows = async (userId: string) => (await db.select().from(schema.agentModelTurns).where(eq(schema.agentModelTurns.userId, userId))).length;
+
+  it("blocks over the hourly cap: no model call, fixed reply, user message stored, audit written", async () => {
+    const p = await newPlayer();
+    const fake = fakeOpenAI();
+    env.AGENT_TURNS_PER_HOUR = 2;
+    expect(reply(await say(p.id, "uno"))).toBe("ok");
+    expect(reply(await say(p.id, "due"))).toBe("ok");
+    const r = await say(p.id, "tre");
+    expect(fake.calls).toBe(2);
+    expect(reply(r)).toBe(BLOCKED);
+    expect(r.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(r.messages[0]!.text).toBe("tre");
+    expect(r.messages[1]!.widgets).toEqual([]);
+    expect(await rows(p.id)).toBe(2);
+    const audit = await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.actorUserId, p.id));
+    expect(audit.map((a) => a.type)).toEqual(["agent.turn.rate_limited"]);
+    expect(audit[0]!.payload).toMatchObject({ window: "hour" });
+  });
+
+  it("blocks over the daily cap while the hourly one is free", async () => {
+    const p = await newPlayer();
+    const fake = fakeOpenAI();
+    env.AGENT_TURNS_PER_DAY = 3;
+    await seed(p.id, 5 * 3600_000, 3); // 5 ore fa: fuori dalla finestra oraria, dentro quella giornaliera
+    const r = await say(p.id, "ciao");
+    expect(fake.calls).toBe(0);
+    expect(reply(r)).toBe(BLOCKED);
+    const audit = await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.actorUserId, p.id));
+    expect(audit[0]!.payload).toMatchObject({ window: "day" });
+  });
+
+  it("sums turns of different channels and conversations of the same user, not of other users", async () => {
+    const p = await newPlayer();
+    const other = await newPlayer();
+    const fake = fakeOpenAI();
+    env.AGENT_TURNS_PER_HOUR = 2;
+    await say(p.id, "uno", "pwa");
+    await say(p.id, "due", "telegram", `tg-${p.id}`);
+    expect(reply(await say(p.id, "tre", "whatsapp", `wa-${p.id}`))).toBe(BLOCKED);
+    expect(reply(await say(other.id, "ciao"))).toBe("ok");
+    expect(fake.calls).toBe(3);
+  });
+
+  it("does not count or block widget actions and /nuova", async () => {
+    const p = await newPlayer();
+    const fake = fakeOpenAI();
+    env.AGENT_TURNS_PER_HOUR = 1;
+    await seed(p.id, 60_000);
+    const stale = await handleTurn({ userId: p.id, role: "player", channel: "pwa", externalKey: p.id, input: { actionId: "nope" } });
+    expect(reply(stale)).not.toBe(BLOCKED);
+    await say(p.id, "/nuova");
+    expect(fake.calls).toBe(0);
+    expect(await rows(p.id)).toBe(1);
+  });
+
+  it("ignores rows outside the windows and prunes the old ones", async () => {
+    const p = await newPlayer();
+    const fake = fakeOpenAI();
+    env.AGENT_TURNS_PER_HOUR = 1;
+    env.AGENT_TURNS_PER_DAY = 1;
+    await seed(p.id, 3 * 24 * 3600_000, 5); // oltre 2 giorni: non contano e vengono potate
+    expect(reply(await say(p.id, "ciao"))).toBe("ok");
+    expect(fake.calls).toBe(1);
+    expect(await rows(p.id)).toBe(1);
+  });
+
+  const DAY = "2037-06-03";
+  const draftAndPreview = (): Step[] => [
+    { calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true } }] },
+    { calls: [{ name: "preview_search", args: {} }] },
+    { text: "Ecco il riepilogo, controlla e autorizza." },
+  ];
+  const actionLabels = (r: Awaited<ReturnType<typeof say>>) =>
+    r.messages.flatMap((m) => m.widgets.flatMap((w) => ("actions" in w && w.actions ? w.actions : []) as Array<{ id: string; label: string }>));
+
+  it("at cap, a real pending widget action still runs and adds no row", async () => {
+    const p = await newPlayer();
+    const fake = fakeOpenAI(draftAndPreview());
+    env.AGENT_TURNS_PER_HOUR = 1;
+    const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
+    expect(await rows(p.id)).toBe(1);
+    const go = actionLabels(r1).find((a) => a.label === "Autorizza e avvia la ricerca")!;
+    const calls = fake.calls;
+    const r2 = await handleTurn({ userId: p.id, role: "player", channel: "pwa", externalKey: p.id, input: { actionId: go.id } });
+    expect(reply(r2)).not.toBe(BLOCKED);
+    expect(await getActiveSearch(p.id)).toBeTruthy();
+    expect(fake.calls).toBe(calls);
+    expect(await rows(p.id)).toBe(1);
+  });
+
+  it("at cap, a numbered reply to a pending option works, also right after a blocked turn", async () => {
+    const p = await newPlayer();
+    const fake = fakeOpenAI(draftAndPreview());
+    env.AGENT_TURNS_PER_HOUR = 1;
+    const key = `tg-${p.id}`;
+    const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me", "telegram", key);
+    expect(r1.plainText).toMatch(/1\) Autorizza e avvia la ricerca/);
+    const blocked = await say(p.id, "e un'altra cosa", "telegram", key);
+    expect(reply(blocked)).toBe(BLOCKED);
+    const calls = fake.calls;
+    const r3 = await say(p.id, "1", "telegram", key);
+    expect(reply(r3)).not.toBe(BLOCKED);
+    expect(await getActiveSearch(p.id)).toBeTruthy();
+    expect(fake.calls).toBe(calls);
+    expect(await rows(p.id)).toBe(1);
+  });
+
+  it("a numbered text suggestion calls the model: counted, and blocked at cap", async () => {
+    const p = await newPlayer();
+    const fake = fakeOpenAI();
+    env.AGENT_TURNS_PER_HOUR = 2;
+    const key = `tg-${p.id}`;
+    await say(p.id, "ciao", "telegram", key); // crea la conversazione (1 turno)
+    const setSuggestion = async () => {
+      const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, key));
+      await db
+        .update(schema.conversations)
+        .set({ scope: { agent: { proposals: {}, pending: {}, notes: [], last: { options: [{ n: 1, actionId: "x", label: "Via Roma", text: "Via Roma" }] } } } })
+        .where(eq(schema.conversations.id, c!.id));
+    };
+    await setSuggestion();
+    expect(reply(await say(p.id, "1", "telegram", key))).toBe("ok"); // 2° turno, conta
+    expect(await rows(p.id)).toBe(2);
+    await setSuggestion();
+    expect(reply(await say(p.id, "1", "telegram", key))).toBe(BLOCKED);
+    expect(fake.calls).toBe(2);
+  });
+
+  it("the cap applies to the gestore too", async () => {
+    const s = await w.structure();
+    const fake = fakeOpenAI();
+    env.AGENT_TURNS_PER_HOUR = 1;
+    expect(reply(await say(s.gestoreId, "ciao", "pwa", s.gestoreId, "gestore"))).toBe("ok");
+    expect(reply(await say(s.gestoreId, "ancora", "pwa", s.gestoreId, "gestore"))).toBe(BLOCKED);
+    expect(fake.calls).toBe(1);
+  });
+
+  it("parallel turns on different channels of the same user: exactly one model call at cap 1", async () => {
+    const p = await newPlayer();
+    const fake = fakeOpenAI();
+    env.AGENT_TURNS_PER_HOUR = 1;
+    const out = await Promise.all([say(p.id, "uno", "telegram", `a-${p.id}`), say(p.id, "due", "whatsapp", `b-${p.id}`)]);
+    expect(fake.calls).toBe(1);
+    expect(out.map(reply).sort()).toEqual([BLOCKED, "ok"].sort());
+    expect(await rows(p.id)).toBe(1);
+  });
+
+  it("a blocked turn creates no operations or usage_events, and the audit is written once per hour", async () => {
+    const p = await newPlayer();
+    fakeOpenAI();
+    env.AGENT_TURNS_PER_HOUR = 1;
+    await say(p.id, "uno");
+    const ops = async () => db.select().from(schema.operations).where(eq(schema.operations.userId, p.id));
+    const before = await ops();
+    const usageCount = async () => (before.length ? (await db.select().from(schema.usageEvents).where(inArray(schema.usageEvents.operationId, before.map((o) => o.id)))).length : 0);
+    const usageBefore = await usageCount();
+    await say(p.id, "due");
+    await say(p.id, "tre");
+    expect((await ops()).length).toBe(before.length);
+    expect(await usageCount()).toBe(usageBefore);
+    const audit = await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.actorUserId, p.id));
+    expect(audit.filter((a) => a.type === "agent.turn.rate_limited").length).toBe(1);
+  });
+});

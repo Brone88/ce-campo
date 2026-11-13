@@ -667,6 +667,19 @@ export const chatMessages = pgTable(
   (t) => [index("chat_messages_conversation_idx").on(t.conversationId, t.createdAt)],
 );
 
+/** Turni dell'agente che hanno chiamato il modello (tetto per account, finestre oraria e giornaliera). */
+export const agentModelTurns = pgTable(
+  "agent_model_turns",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("agent_model_turns_user_idx").on(t.userId, t.createdAt)],
+);
+
 /* ───────────────────────── Consumi (docs/07) ───────────────────────── */
 
 export const operations = pgTable(

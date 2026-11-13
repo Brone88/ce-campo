@@ -80,6 +80,16 @@ describe("env parsing", () => {
     expect(message).not.toContain("SESSION_SECRET");
   });
 
+  it("agent turn caps default to 60/200 and must be positive integers", () => {
+    const env = parseEnv(base);
+    expect([env.AGENT_TURNS_PER_HOUR, env.AGENT_TURNS_PER_DAY]).toEqual([60, 200]);
+    expect(parseEnv({ ...base, AGENT_TURNS_PER_HOUR: "5", AGENT_TURNS_PER_DAY: "" }).AGENT_TURNS_PER_HOUR).toBe(5);
+    for (const bad of ["0", "-1", "1.5", "abc"]) {
+      expect(() => parseEnv({ ...base, AGENT_TURNS_PER_HOUR: bad })).toThrow();
+      expect(() => parseEnv({ ...base, AGENT_TURNS_PER_DAY: bad })).toThrow();
+    }
+  });
+
   it("requires APP_MODE and rejects unknown values", () => {
     expect(() => parseEnv(without(base, "APP_MODE"))).toThrow(/APP_MODE/);
     expect(() => parseEnv({ ...base, APP_MODE: "demo" })).toThrow();

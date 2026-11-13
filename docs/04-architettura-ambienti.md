@@ -144,6 +144,7 @@ Le variabili si leggono una sola volta in `config/env.ts`.
 | Gestore | `GESTORE_CHECK_FALLBACK_MINUTES`, `PHONE_RETRY_INTERVAL_MIN`, `PHONE_RETRY_MAX` | default |
 | Report | `PRICE_LIST_FILE`, `CREDITS_PER_EUR`, `GESTORE_TRIAL_CREDITS`, `REPORT_MARKUP`, `REPORT_CONVERSATION_IDLE_MIN`, `REPORT_RETENTION_DAYS` | default |
 | OpenAI | `OPENAI_DELEGATION_MODEL`, `OPENAI_TRANSCRIBE_MODEL` | default |
+| Agente | `AGENT_TURNS_PER_HOUR`, `AGENT_TURNS_PER_DAY` | `60`, `200` (turni col modello per account, tutti i canali) |
 | Compose | `CLOUDFLARE_TUNNEL_TOKEN`, `POSTGRES_PASSWORD`, `WEB_PORT`, `SPID_TESTENV_BASE_URL`, `SPID_TESTENV_HOSTNAME` | |
 | Test | `TEST_DATABASE_URL` | `cecampo_test` locale |
 

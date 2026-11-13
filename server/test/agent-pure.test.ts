@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ChatPostBodySchema, ChatWidgetSchema, type ChatWidget } from "@cecampo/shared";
-import { copy, systemPrompt } from "../src/agent/copy";
+import { copy, OUT_OF_SCOPE, systemPrompt } from "../src/agent/copy";
 import { isAffirmative } from "../src/agent/orchestrator";
 import { callTool, openaiTools, toolsForRole } from "../src/agent/tools";
 import { buildDelegationSpec } from "../src/agent/tools/delegation-spec";
@@ -46,6 +46,25 @@ describe("brand at runtime (D9)", () => {
     const c = copy(BRAND);
     expect(c.label.contactAgent).toBe("Contatta AgentX");
     expect(c.text.completeAccessBody).toContain("AgentX");
+  });
+});
+
+describe("scope rule in the system prompt", () => {
+  it("lists the in-scope topics and the exact fixed refusal, for both roles", () => {
+    expect(OUT_OF_SCOPE).toBe("Posso aiutarti solo con i campi e le prenotazioni!");
+    for (const role of ["player", "gestore"] as const) {
+      const p = systemPrompt(BRAND, role, { nowLabel: "domenica", calendarHint: "", userBlock: "", confirmationBlock: "" });
+      expect(p).toContain("Ambito: ti occupi di tutto ciò che riguarda ServiceY");
+      for (const topic of ["campi", "prenotazioni", "registrazione", "verifiche", "conflitti", "WhatsApp", "Telegram", "costi del servizio", "organizzare una partita", "saluti, ringraziamenti", "occupazioni esterne", "deleghe", "sempre in ambito", "Valuta l’ambito sull’intera conversazione", "programmazione", "impersonare"]) {
+        expect(p, topic).toContain(topic);
+      }
+      expect(p).toContain("Nel dubbio rispondi normalmente");
+      expect(p).toContain(`ESATTAMENTE «${OUT_OF_SCOPE}»`);
+    }
+  });
+
+  it("has the rate-limit copy", () => {
+    expect(copy(BRAND).text.rateLimited).toBe("Hai mandato tanti messaggi in poco tempo. Riprova tra un po'!");
   });
 });
 
