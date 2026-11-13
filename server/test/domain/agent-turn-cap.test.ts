@@ -2,6 +2,8 @@ import { eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { World, closeDb, db, hasDb, migrateOnce, resetConfig, schema } from "./helpers";
 import { handleTurn } from "../../src/agent";
+import { reserveModelTurn } from "../../src/agent/orchestrator";
+import { agentInboundText } from "../../src/agent/channels";
 import { env } from "../../src/config/env";
 import { getActiveSearch } from "../../src/domain";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
@@ -157,6 +159,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
     expect(r1.plainText).toMatch(/1\) Autorizza e avvia la ricerca/);
     const blocked = await say(p.id, "e un'altra cosa", "telegram", key);
     expect(reply(blocked)).toBe(BLOCKED);
+    expect((await say(p.id, "ancora", "telegram", key)).messages).toHaveLength(1); // secondo blocco: silenzioso
     const calls = fake.calls;
     const r3 = await say(p.id, "1", "telegram", key);
     expect(reply(r3)).not.toBe(BLOCKED);
@@ -205,7 +208,16 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
     expect(await rows(p.id)).toBe(1);
   });
 
-  it("a blocked turn creates no operations or usage_events, and the audit is written once per hour", async () => {
+  const limitedAudits = async (userId: string) =>
+    (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.actorUserId, userId))).filter((a) => a.type === "agent.turn.rate_limited");
+  const assistantCount = async (userId: string) => {
+    const convs = await db.select().from(schema.conversations).where(eq(schema.conversations.userId, userId));
+    let n = 0;
+    for (const c of convs) n += (await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, c.id))).filter((m) => m.role === "assistant").length;
+    return n;
+  };
+
+  it("a blocked turn creates no operations or usage_events", async () => {
     const p = await newPlayer();
     fakeOpenAI();
     env.AGENT_TURNS_PER_HOUR = 1;
@@ -218,7 +230,66 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
     await say(p.id, "tre");
     expect((await ops()).length).toBe(before.length);
     expect(await usageCount()).toBe(usageBefore);
-    const audit = await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.actorUserId, p.id));
-    expect(audit.filter((a) => a.type === "agent.turn.rate_limited").length).toBe(1);
+  });
+
+  it("notice only on the first blocked message of a block period; then silence on every channel", async () => {
+    const p = await newPlayer();
+    const fake = fakeOpenAI();
+    env.AGENT_TURNS_PER_HOUR = 1;
+    await say(p.id, "uno");
+    expect(reply(await say(p.id, "due"))).toBe(BLOCKED);
+    const assistantBefore = await assistantCount(p.id);
+    for (const [channel, key] of [["pwa", p.id], ["pwa", p.id], ["telegram", `tg-${p.id}`], ["whatsapp", `wa-${p.id}`]] as const) {
+      const r = await say(p.id, "ancora", channel, key);
+      expect(r.messages.map((m) => m.role)).toEqual(["user"]);
+      expect(r.plainText).toBe("");
+    }
+    const tg = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: `tg-${p.id}`, text: "ciao?" });
+    expect(tg && "text" in tg ? tg.text : "x").toBeNull(); // il canale non invia nulla
+    expect(await assistantCount(p.id)).toBe(assistantBefore);
+    expect(fake.calls).toBe(1);
+    expect(await limitedAudits(p.id)).toHaveLength(1);
+  });
+
+  it("a new block period (after a model turn is allowed again) gets a notice again", async () => {
+    const p = await newPlayer();
+    fakeOpenAI();
+    env.AGENT_TURNS_PER_HOUR = 1;
+    await say(p.id, "uno");
+    expect(reply(await say(p.id, "due"))).toBe(BLOCKED);
+    expect((await say(p.id, "tre")).messages).toHaveLength(1);
+    env.AGENT_TURNS_PER_HOUR = 2;
+    await new Promise((r) => setTimeout(r, 10));
+    expect(reply(await say(p.id, "quattro"))).toBe("ok"); // nuova riga: il periodo di blocco finisce
+    expect(reply(await say(p.id, "cinque"))).toBe(BLOCKED);
+    expect((await say(p.id, "sei")).messages).toHaveLength(1);
+    expect(await limitedAudits(p.id)).toHaveLength(2);
+  });
+
+  it("parallel blocked messages on two channels produce exactly one notice", async () => {
+    const p = await newPlayer();
+    fakeOpenAI();
+    env.AGENT_TURNS_PER_HOUR = 1;
+    await say(p.id, "uno");
+    const out = await Promise.all([say(p.id, "a", "telegram", `a-${p.id}`), say(p.id, "b", "whatsapp", `b-${p.id}`)]);
+    expect(out.filter((r) => r.messages.some((m) => m.role === "assistant"))).toHaveLength(1);
+    expect(await limitedAudits(p.id)).toHaveLength(1);
+  });
+
+  it("notice decision follows the (injected) clock under the lock, also within the same millisecond", async () => {
+    const p = await newPlayer();
+    env.AGENT_TURNS_PER_HOUR = 1;
+    const T = new Date(Date.now() + 3600_000 * 5);
+    const at = (ms: number) => () => new Date(T.getTime() + ms);
+    const audit = { role: "player" as const, conversationId: "00000000-0000-0000-0000-000000000000", channel: "pwa" };
+    expect(await reserveModelTurn(p.id, audit, at(0))).toBeNull();
+    expect(await reserveModelTurn(p.id, audit, at(5))).toEqual({ hit: "hour", notify: true });
+    expect(await reserveModelTurn(p.id, audit, at(10))).toEqual({ hit: "hour", notify: false });
+
+    // stesso millisecondo: ammesso a T, bloccato a T -> avviso; il successivo a T -> silenzio
+    const q = await newPlayer();
+    expect(await reserveModelTurn(q.id, audit, at(0))).toBeNull();
+    expect(await reserveModelTurn(q.id, audit, at(0))).toEqual({ hit: "hour", notify: true });
+    expect(await reserveModelTurn(q.id, audit, at(0))).toEqual({ hit: "hour", notify: false });
   });
 });
