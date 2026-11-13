@@ -17,7 +17,7 @@ import { ensureOperationFor } from "../../channels/call-ops";
 import { normalizePhone } from "../../channels/phone";
 import { bearerMatches } from "../../channels/secrets";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
-import { baseVoiceVariables } from "../../channels/templates";
+import { baseVoiceVariables, todayForVoice } from "../../channels/templates";
 import { identifyGestoreCaller } from "../../channels/voice-identity";
 import { getCallToken, getVoiceContext, saveCallToken, setVoiceContext, storeCallResult } from "../../channels/voice-context";
 import { domainCommands } from "../../domain/commands";
@@ -159,7 +159,7 @@ telnyxAssistantRouter.post("/init", express.raw({ type: "application/json", limi
     await saveCallToken(callToken, { callControlId: p.call_control_id, outboxId: ctx?.outboxId, result: null });
     const variables = ctx?.variables ?? baseVoiceVariables("inbound");
     const extra = await structureVariables(p.call_control_id, variables);
-    return res.json({ dynamic_variables: { ...variables, ...extra, call_token: callToken } });
+    return res.json({ dynamic_variables: { ...variables, ...extra, today: todayForVoice(), call_token: callToken } });
   } catch (e) {
     console.error("[assistant] init failed:", (e as Error).message);
     return res.sendStatus(500);

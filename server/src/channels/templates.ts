@@ -71,18 +71,41 @@ export function conflictReportReply(r: { status: string; reason?: string }, b: B
   return "Non riesco a registrare la segnalazione per questa prenotazione.";
 }
 
-export function openingLine(b: Brand = defaultBrand): string {
-  return `Buongiorno, sono ${b.agentName}, l'assistente virtuale di ${b.serviceName}. Come posso aiutarla?`;
+export function openingLine(b: Brand = defaultBrand, callMode: string = "inbound"): string {
+  const intro = `Buongiorno, sono ${b.agentName}, l'assistente virtuale di ${b.serviceName}.`;
+  if (callMode === "availability_check") return `${intro} Ti chiamo per sapere se un campo è libero.`;
+  if (callMode === "booking_notice") return `${intro} Ti chiamo per avvisarti di una nuova prenotazione.`;
+  return `${intro} Come posso aiutarti?`;
 }
 
-/** Variabili base dell'assistente vocale (anche per l'inizializzazione di una chiamata in ingresso). */
+const todayFmt = new Intl.DateTimeFormat("it-IT", { timeZone: TZ, weekday: "long", day: "numeric", month: "long", year: "numeric" });
+const isoDayFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
+
+/** Data di oggi in Europe/Rome per l'assistente vocale, es. `venerdì 13 novembre 2026 (2026-11-13)`. */
+export function todayForVoice(now: Date = new Date()): string {
+  return `${todayFmt.format(now)} (${isoDayFmt.format(now)})`;
+}
+
+/**
+ * Variabili base dell'assistente vocale (anche per l'inizializzazione di una chiamata in ingresso).
+ * Le chiavi opzionali hanno sempre default "" così Telnyx non lascia mai `{{x}}` letterale nel prompt;
+ * i template specifici (check.fallback_call, booking.notice) le sovrascrivono.
+ */
 export function baseVoiceVariables(callMode: string, b: Brand = defaultBrand): Record<string, string> {
   return {
     service_name: b.serviceName,
     agent_name: b.agentName,
     call_mode: callMode,
     call_purpose: callMode === "availability_check" ? "check" : callMode === "booking_notice" ? "booking_notice" : "inbound",
-    opening_line: openingLine(b),
+    opening_line: openingLine(b, callMode),
+    structure_name: "",
+    fields_list: "",
+    field_name: "",
+    slot: "",
+    question: "",
+    booking_code: "",
+    player_name: "",
+    player_phone: "",
   };
 }
 
@@ -119,7 +142,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           field_name: str(p.fieldName) ?? "",
           structure_name: str(p.structureName) ?? "",
           slot: slot,
-          question: `Il campo ${str(p.fieldName) ?? ""} è libero ${slot}?`.replace(/\s+/g, " "),
+          question: `È libero ${str(p.fieldName) ?? "il campo"} ${slot}?`.replace(/\s+/g, " "),
         },
       };
     case "booking.notice": {

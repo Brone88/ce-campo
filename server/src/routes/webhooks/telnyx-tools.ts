@@ -213,13 +213,13 @@ async function recordExternalEventTool(req: Request, res: Response) {
     let hits = fields.filter((f) => f.name.toLowerCase() === wanted);
     if (hits.length === 0) hits = fields.filter((f) => f.name.toLowerCase().includes(wanted) || wanted.includes(f.name.toLowerCase()));
     if (hits.length > 1) {
-      return speak(res, false, `Quale campo intende? ${hits.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: hits.map((f) => f.name) });
+      return speak(res, false, `Quale campo intendi? ${hits.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: hits.map((f) => f.name) });
     }
     match = hits[0];
   } else if (fields.length === 1) {
     match = fields[0];
   } else {
-    return speak(res, false, `Quale campo intende? ${fields.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: fields.map((f) => f.name) });
+    return speak(res, false, `Quale campo intendi? ${fields.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: fields.map((f) => f.name) });
   }
   if (!match) {
     return speak(res, false, `Non trovo quel campo. I campi sono: ${fields.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: fields.map((f) => f.name) });

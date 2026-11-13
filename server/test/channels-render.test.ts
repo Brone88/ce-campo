@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pickChannel, type ResolveInput } from "../src/domain/channels";
-import { baseVoiceVariables, openingLine, renderNotification } from "../src/channels/templates";
+import { baseVoiceVariables, openingLine, renderNotification, todayForVoice } from "../src/channels/templates";
 import { generateWhatsAppCode, normalizeWhatsAppCode } from "../src/channels/linking/whatsapp-link";
 
 const brand = { agentName: "Gaia", serviceName: "Campo Test", companyName: "X", tagline: "t", poweredBy: "" };
@@ -44,6 +44,45 @@ describe("templates", () => {
     expect(v.service_name).toBe("Campo Test");
     expect(openingLine(brand)).toContain("Gaia");
     expect(openingLine(brand)).toContain("Campo Test");
+  });
+  it("opening line depends on the call mode", () => {
+    for (const mode of ["inbound", "availability_check", "booking_notice"]) {
+      expect(openingLine(brand, mode)).toContain("Gaia");
+      expect(openingLine(brand, mode)).toContain("Campo Test");
+    }
+    expect(openingLine(brand, "inbound")).toContain("aiutarti");
+    expect(openingLine(brand, "availability_check")).toContain("libero");
+    expect(openingLine(brand, "booking_notice")).toContain("prenotazione");
+    expect(baseVoiceVariables("availability_check", brand).opening_line).toBe(openingLine(brand, "availability_check"));
+  });
+  it("inbound base variables always carry the optional keys as empty strings", () => {
+    const v = baseVoiceVariables("inbound", brand);
+    for (const k of ["structure_name", "fields_list", "field_name", "slot", "question", "booking_code", "player_name", "player_phone"]) {
+      expect(v[k]).toBe("");
+    }
+  });
+  it("check.fallback_call fills slot and question", () => {
+    const r = renderNotification("check.fallback_call", { structureName: "S", fieldName: "Campo 1", startAt: "2026-11-06T19:30:00Z" }, brand);
+    expect(r.voiceVariables.slot).not.toBe("");
+    expect(r.voiceVariables.question).not.toBe("");
+    expect(r.voiceVariables.opening_line).toContain("libero");
+    expect(r.voiceVariables.question).toMatch(/^È libero Campo 1 /);
+  });
+  it("booking.notice carries code, player and the notice opening line", () => {
+    const v = renderNotification(
+      "booking.notice",
+      { bookingId: CHECK, code: "CC-1042", structureName: "S", fieldName: "Campo 2", startAt: "2026-11-06T19:30:00Z", player: { firstName: "Luca", lastName: "Rossi", phone: "+393331234567" } },
+      brand,
+    ).voiceVariables;
+    expect(v.call_mode).toBe("booking_notice");
+    expect(v.booking_code).toBe("#CC-1042");
+    expect(v.player_name).toBe("Luca Rossi");
+    expect(v.player_phone).toBe("+393331234567");
+    expect(v.question).toBe("");
+    expect(v.opening_line).toBe(openingLine(brand, "booking_notice"));
+  });
+  it("todayForVoice uses the Europe/Rome day", () => {
+    expect(todayForVoice(new Date("2026-11-13T23:30:00Z"))).toBe("sabato 14 novembre 2026 (2026-11-14)");
   });
 });
 
