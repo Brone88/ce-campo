@@ -9,11 +9,11 @@ import type { ChatActionInput, ChatWidget } from "@cecampo/shared";
 import { env } from "../config/env";
 import { db, schema } from "../db/client";
 import { bus } from "../domain";
-import { createConversation, deleteConversation } from "../metering/providers/openai";
+import { addConversationItems, createConversation, deleteConversation } from "../metering/providers/openai";
 import { authKeyOf, executeCommand } from "./commands";
 import { buildInstructions } from "./prompt";
 import { loadAgentUser } from "./queries";
-import { addMessage, listMessages, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type NumberedOption, type StoredMessage } from "./state";
+import { addMessage, listMessages, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
 import { openaiTools, callTool } from "./tools";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
 import { renderForText, validateWidgets } from "./widgets";
@@ -58,15 +58,40 @@ export function isAffirmative(text: string): boolean {
 
 const NUMBER_ONLY = /^\s*(\d{1,2})\s*[.)]?\s*$/;
 
-async function labelOfAction(convId: string, actionId: string): Promise<string | null> {
+/**
+ * Etichetta di un'azione e id delle sorelle: le altre azioni dello STESSO widget (un messaggio puo avere piu gruppi
+ * indipendenti, es. sì/no per ogni riga di verifica). Prima i dati della pending (`label`, `group`); la lettura dei
+ * messaggi resta di ripiego per le pending salvate prima che avessero questi campi. Da chiamare prima di eseguire il
+ * comando, che crea nuove azioni.
+ */
+async function findAction(convId: string, scope: AgentScope, actionId: string): Promise<{ label: string; siblingIds: string[] } | null> {
+  const own = scope.pending[actionId];
+  if (own?.label && own.group) {
+    const siblingIds = Object.entries(scope.pending)
+      .filter(([id, p]) => id !== actionId && p.group === own.group)
+      .map(([id]) => id);
+    return { label: own.label, siblingIds };
+  }
   const { messages } = await listMessages(convId, { limit: 40 });
   for (const m of [...messages].reverse()) {
     for (const w of m.widgets) {
-      const hit = collectActions(w).find((a) => a.id === actionId);
-      if (hit) return hit.label;
+      const all = collectActions(w);
+      const hit = all.find((a) => a.id === actionId);
+      if (hit) return { label: hit.label, siblingIds: all.filter((a) => a.id !== actionId).map((a) => a.id) };
     }
   }
-  return null;
+  return own?.label ? { label: own.label, siblingIds: [] } : null;
+}
+
+/** Un gruppo per widget: le azioni create per lo stesso widget si riconoscono come sorelle. */
+function tagGroups(widgets: ChatWidget[], pending: AgentScope["pending"]): void {
+  for (const w of widgets) {
+    const group = newId();
+    for (const a of collectActions(w)) {
+      const p = pending[a.id];
+      if (p) p.group = group;
+    }
+  }
 }
 
 function collectActions(w: ChatWidget) {
@@ -139,16 +164,25 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
   let assistantText = "";
   /** Le azioni eseguite senza modello vanno raccontate al modello al turno successivo. */
   let deterministic = false;
+  /** Etichetta dell'azione eseguita senza modello: e il messaggio «utente» che entra nella conversazione OpenAI. */
+  let executedLabel: string | null = null;
+  /** Azioni uscite da `pending` in questo turno deterministico. */
+  let removed = new Set<string>();
+  const prevOptions = conv.scope.last?.options ?? [];
 
   if ("actionId" in p.input) {
     const pending = conv.scope.pending[p.input.actionId];
-    userText = (await labelOfAction(conv.id, p.input.actionId)) ?? "…";
+    const found = await findAction(conv.id, conv.scope, p.input.actionId);
+    userText = found?.label ?? "…";
     out.push(await addMessage(conv.id, "user", userText));
     if (!pending) {
       assistantText = t.c.text.stale;
     } else {
       deterministic = true;
-      assistantText = await runPending(t, p.input.actionId, p.input.input);
+      executedLabel = found?.label ?? null;
+      const r = await runPending(t, p.input.actionId, p.input.input, found?.siblingIds ?? []);
+      assistantText = r.text;
+      removed = r.removed;
     }
   } else {
     userText = p.input.text;
@@ -160,7 +194,10 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
       assistantText = await guardedModelTurn(t, opt.text);
     } else if (opt && conv.scope.pending[opt.actionId]) {
       deterministic = true;
-      assistantText = await runPending(t, opt.actionId);
+      executedLabel = opt.label;
+      const r = await runPending(t, opt.actionId, undefined, (await findAction(conv.id, conv.scope, opt.actionId))?.siblingIds ?? []);
+      assistantText = r.text;
+      removed = r.removed;
     } else {
       markConfirmation(t, userText);
       assistantText = await guardedModelTurn(t, userText);
@@ -168,28 +205,67 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
   }
 
   const widgets = validateWidgets(t.widgets);
+  tagGroups(widgets, conv.scope.pending);
   const rendered = renderForText(assistantText, widgets, conv.scope.pending);
   // un turno bloccato dal tetto non ha proposto nulla: le opzioni numerate precedenti restano valide
-  if (!unproposed.has(t)) conv.scope.last = { options: rendered.options };
+  if (!unproposed.has(t)) {
+    // un turno deterministico senza nuove opzioni non azzera quelle di prima (tolte solo le azioni uscite da pending)
+    conv.scope.last = {
+      options: deterministic && rendered.options.length === 0 ? prevOptions.filter((o) => !removed.has(o.actionId)) : rendered.options,
+    };
+  }
   if (deterministic) conv.scope.notes = [...conv.scope.notes, ...t.notes].slice(-8);
   // oltre il primo messaggio bloccato di un periodo l’agente tace: resta solo il messaggio dell'utente
   if (!silenced.has(t)) out.push(await addMessage(conv.id, "assistant", assistantText || null, widgets));
   await saveScope(conv);
   bus.publish({ type: "chat.message", userId: user.id, conversationId: conv.id });
+  // dopo salvataggio e messaggi, ancora dentro la coda del turno: un'attesa lunga qui non perde nulla
+  if (deterministic && executedLabel) await tellModel(t, executedLabel, rendered.text, assistantText);
   return { messages: out, plainText: silenced.has(t) ? "" : rendered.text, conversationId: conv.id };
 }
 
-/** Esegue un'azione salvata: il click e la conferma esplicita per il suo comando. */
-async function runPending(t: TurnCtx, actionId: string, input?: ChatActionInput): Promise<string> {
+/**
+ * Esegue un'azione salvata: il click e la conferma esplicita per il suo comando.
+ * Se il comando e terminale e riuscito (`done`), l'azione e le sorelle del suo widget escono da `pending` e dalle
+ * opzioni numerate: un nuovo «1» o «sì» non deve rieseguirla.
+ */
+async function runPending(
+  t: TurnCtx,
+  actionId: string,
+  input: ChatActionInput | undefined,
+  siblingIds: string[],
+): Promise<{ text: string; removed: Set<string> }> {
   const pending = t.conv.scope.pending[actionId]!;
   const key = authKeyOf(pending.command, pending.args);
   if (key) t.authorized.add(key);
+  const before = Object.keys(t.conv.scope.pending);
   try {
     const r = await executeCommand(t, pending.command, pending.args, { actionId, input });
-    return r.text;
+    if (r.done) for (const id of [actionId, ...siblingIds]) delete t.conv.scope.pending[id];
+    // anche quelle tolte dal comando stesso (chiave di autorizzazione consumata)
+    return { text: r.text, removed: new Set(before.filter((id) => !t.conv.scope.pending[id])) };
   } catch (e) {
     console.error("[agent] command failed:", pending.command, (e as Error).message);
-    return t.c.text.error;
+    // il comando puo aver gia consumato azioni prima di fallire
+    return { text: t.c.text.error, removed: new Set(before.filter((id) => !t.conv.scope.pending[id])) };
+  }
+}
+
+/**
+ * Racconta al modello un turno eseguito senza di lui: etichetta dell'azione come messaggio utente, esito come messaggio
+ * assistente. Best effort: un errore (anche `not_configured`) non cambia la risposta, le `notes` restano di ripiego.
+ */
+async function tellModel(t: TurnCtx, label: string, renderedText: string, assistantText: string): Promise<void> {
+  const user = label.trim();
+  const assistant = renderedText.trim() || assistantText.trim() || t.notes.join(" ").trim();
+  if (!user) return;
+  const items: Array<{ role: "user" | "assistant"; text: string }> = [{ role: "user", text: user }];
+  if (assistant) items.push({ role: "assistant", text: assistant });
+  try {
+    const conversation = await ensureOpenAIConversation(t, SIDE_CALL);
+    await t.meter.run(() => addConversationItems(conversation, items, SIDE_CALL));
+  } catch (e) {
+    console.error("[agent] conversation items failed:", (e as Error).message);
   }
 }
 
@@ -206,10 +282,13 @@ function markConfirmation(t: TurnCtx, text: string): void {
   if (key) t.authorized.add(key);
 }
 
-async function ensureOpenAIConversation(t: TurnCtx): Promise<string> {
+/** Chiamate accessorie dei turni deterministici: poco tempo e nessun retry, il turno non deve aspettare. */
+const SIDE_CALL = { timeout: 5000, maxRetries: 0 };
+
+async function ensureOpenAIConversation(t: TurnCtx, options?: { timeout?: number; maxRetries?: number }): Promise<string> {
   if (t.conv.openaiConversationId) return t.conv.openaiConversationId;
   const id = await t.meter.run(() =>
-    createConversation({ channel: t.channel, userId: t.user.id, conversationId: t.conv.id }),
+    createConversation({ channel: t.channel, userId: t.user.id, conversationId: t.conv.id }, options),
   );
   await saveOpenAIConversationId(t.conv, id);
   return id;

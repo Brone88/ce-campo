@@ -1,0 +1,398 @@
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { World, bookingOfSearch, closeDb, db, delegate, hasDb, migrateOnce, resetConfig, schema, search, slot } from "./helpers";
+import { domainCommands, getActiveSearch } from "../../src/domain";
+import { handleTurn, type TurnResult } from "../../src/agent";
+import { setOpenAIClient } from "../../src/metering/providers/openai";
+import type { ChatAction, ChatWidget } from "@cecampo/shared";
+
+type Step = (params: { input: unknown }) => { text?: string; calls?: Array<{ name: string; args: unknown }> };
+interface Item {
+  type?: string;
+  role: string;
+  content: string;
+}
+
+/**
+ * Client OpenAI finto: `conversations.items.create` REGISTRA le chiamate, cosi le asserzioni sono sul contenuto
+ * e non su un errore inghiottito. Con `items: false` manca del tutto (come un SDK/provider che fallisce).
+ */
+function fakeOpenAI(script: Step[] = [], opts: { items?: boolean } = {}) {
+  const itemCalls: Array<{ conversationId: string; items: Item[] }> = [];
+  const modelInputs: unknown[] = [];
+  let n = 0;
+  const conversations: Record<string, unknown> = { create: async () => ({ id: `conv_fake_${Math.random().toString(36).slice(2, 8)}` }) };
+  if (opts.items !== false) {
+    conversations.items = {
+      create: async (conversationId: string, params: { items: Item[] }) => {
+        itemCalls.push({ conversationId, items: params.items });
+        return { data: [], first_id: `item_${++n}` };
+      },
+    };
+  } else {
+    conversations.items = {
+      create: async () => {
+        throw new Error("items down");
+      },
+    };
+  }
+  setOpenAIClient({
+    conversations,
+    responses: {
+      create: async (params: { input: unknown }) => {
+        modelInputs.push(params.input);
+        const step = script.shift();
+        if (!step) throw new Error("fake model: script exhausted");
+        const r = step(params);
+        return {
+          id: `resp_fake_${Math.random().toString(36).slice(2, 10)}`,
+          output: (r.calls ?? []).map((c, i) => ({ type: "function_call", call_id: `call_${++n}_${i}`, name: c.name, arguments: JSON.stringify(c.args) })),
+          output_text: r.text ?? "",
+          usage: { input_tokens: 10, output_tokens: 5, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } },
+        };
+      },
+    },
+  } as never);
+  return { itemCalls, modelInputs, remaining: () => script.length };
+}
+
+const actionsOf = (w: ChatWidget): ChatAction[] => {
+  switch (w.type) {
+    case "actions":
+    case "transcript":
+    case "interval_picker":
+      return w.actions;
+    case "result_card":
+      return w.actions ?? [];
+    case "recap":
+      return [...w.mode.options, ...w.actions];
+    default:
+      return [];
+  }
+};
+const allActions = (r: TurnResult) => r.messages.flatMap((m) => m.widgets.flatMap(actionsOf));
+const find = (r: TurnResult, label: string) => {
+  const a = allActions(r).find((x) => x.label === label);
+  if (!a) throw new Error(`action "${label}" not found in ${JSON.stringify(allActions(r).map((x) => x.label))}`);
+  return a;
+};
+const assistant = (r: TurnResult) => r.messages.find((m) => m.role === "assistant")!;
+
+describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, executed actions leave scope.pending", () => {
+  const w = new World();
+  beforeAll(async () => {
+    await migrateOnce();
+    resetConfig();
+  });
+  afterAll(async () => {
+    setOpenAIClient(null);
+    await w.cleanup();
+    await closeDb();
+  });
+
+  const say = (userId: string, text: string, role: "player" | "gestore", channel: "pwa" | "telegram" | "whatsapp" = "pwa", key = userId) =>
+    handleTurn({ userId, role, channel, externalKey: key, input: { text } });
+  const click = (userId: string, actionId: string, role: "player" | "gestore") =>
+    handleTurn({ userId, role, channel: "pwa", externalKey: userId, input: { actionId } });
+  const pendingOf = async (userId: string, key = userId, channel = "pwa") => {
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, key));
+    expect(c!.channel).toBe(channel);
+    return (c!.scope as { agent: { pending: Record<string, { command: string }> } }).agent.pending;
+  };
+
+  const scopeOf = async (key: string) => {
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, key));
+    type Agent = { pending: Record<string, { command: string }>; proposals: Record<string, unknown>; last?: { options: Array<{ n: number; actionId: string }> } };
+    return { id: c!.id, agent: (c!.scope as { agent: Agent }).agent };
+  };
+
+  async function bookedGestore() {
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const start = slot(5, 20);
+    await delegate(s, f.id, start);
+    const p = await w.player({ order: [f.id], auto: true });
+    const b = await bookingOfSearch((await search(p.id, start)).id);
+    return { s, b: b! };
+  }
+
+  it("a numbered «1» on «Invia segnalazione» tells the model label+outcome, drops the action and a later «sì» authorizes nothing", async () => {
+    const { s, b } = await bookedGestore();
+    const key = `wa-${s.gestoreId}`;
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "already_busy" } }] }),
+      () => ({ text: "Ho preparato la segnalazione: confermi?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "il campo risulta occupato", "gestore", "whatsapp", key);
+    const send = find(r1, "Invia segnalazione");
+    expect(r1.plainText).toMatch(/1\) Invia segnalazione/);
+    expect((await pendingOf(s.gestoreId, key, "whatsapp"))[send.id]?.command).toBe("conflict_report");
+    expect(fake.itemCalls).toHaveLength(0);
+
+    const r2 = await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    expect(fake.remaining()).toBe(0);
+    expect(r2.plainText).toContain("Segnalazione inviata.");
+    const [booking] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    expect(booking!.status).toBe("CONFLICT_REPORTED");
+
+    // l'azione eseguita non e piu in pending
+    expect((await pendingOf(s.gestoreId, key, "whatsapp"))[send.id]).toBeUndefined();
+
+    // l'esito e entrato nella conversazione OpenAI: utente = etichetta (non «1»), assistente = esito
+    expect(fake.itemCalls).toHaveLength(1);
+    const [call] = fake.itemCalls;
+    expect(call!.items).toHaveLength(2);
+    expect(call!.items[0]).toMatchObject({ type: "message", role: "user", content: "Invia segnalazione" });
+    expect(call!.items[1]).toMatchObject({ type: "message", role: "assistant" });
+    expect(call!.items[1]!.content).toContain("Segnalazione inviata.");
+
+    // un «sì» successivo non riesegue nulla: il modello vede la richiesta di conferma, non «done»
+    const fake2 = fakeOpenAI([
+      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "already_busy" } }] }),
+      () => ({ text: "Serve la tua conferma." }),
+    ]);
+    const r3 = await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
+    expect(fake2.remaining()).toBe(0);
+    expect(JSON.stringify(fake2.modelInputs[1])).toContain("confirmation_requested");
+    expect(JSON.stringify(fake2.modelInputs[1])).not.toContain('\\"done\\"');
+    expect(r3.plainText).not.toContain("Segnalazione inviata.");
+    expect(fake2.itemCalls).toHaveLength(0); // turno col modello: nessun item aggiunto a mano
+    // nessuna seconda segnalazione
+    expect((await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b.id)))).toHaveLength(1);
+  });
+
+  it("siblings: answering one verification row drops its yes/no but keeps the other row's", async () => {
+    const s = await w.structure();
+    const f1 = await w.field(s.id, { name: `Campo 1 ${w.tag}` });
+    const f2 = await w.field(s.id, { name: `Campo 2 ${w.tag}` });
+    const { createSearch } = await import("../../src/domain");
+    const p1 = await w.player({ order: [f1.id] });
+    const p2 = await w.player({ order: [f2.id] });
+    expect((await createSearch(p1.id, { startAt: new Date("2037-06-10T18:00:00.000Z"), footballType: 5 })).ok).toBe(true);
+    expect((await createSearch(p2.id, { startAt: new Date("2037-06-11T18:00:00.000Z"), footballType: 5 })).ok).toBe(true);
+    fakeOpenAI([() => ({ calls: [{ name: "list_pending_checks", args: {} }] }), () => ({ text: "Hai due verifiche." })]);
+    const r1 = await say(s.gestoreId, "ci sono verifiche?", "gestore");
+    // una verifica per campo e per ricerca: piu righe, ognuna col proprio sì/no
+    const cards = assistant(r1).widgets.filter((x) => x.type === "result_card");
+    expect(cards.length).toBeGreaterThanOrEqual(2);
+    const firstIds = actionsOf(cards[0]!).map((a) => a.id);
+    const secondIds = actionsOf(cards[1]!).map((a) => a.id);
+    expect(firstIds).toHaveLength(2);
+    expect(secondIds).toHaveLength(2);
+
+    const fake = fakeOpenAI([]);
+    await click(s.gestoreId, firstIds[0]!, "gestore");
+    const pending = await pendingOf(s.gestoreId);
+    for (const id of firstIds) expect(pending[id]).toBeUndefined();
+    for (const id of secondIds) expect(pending[id]).toBeTruthy();
+    expect(fake.itemCalls).toHaveLength(1);
+    expect(fake.itemCalls[0]!.items[0]!.content).toBe("Sì, libero");
+  });
+
+  it("non terminal commands keep their siblings: «Salva come predefinito» leaves «Autorizza» pending", async () => {
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const p = await w.player({ order: [f.id], auto: true });
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: "2037-06-03", time: "21:00", football_type: 5, near_me: true } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "Ecco il riepilogo." }),
+    ]);
+    const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me", "player");
+    const authorize = find(r1, "Autorizza e avvia la ricerca");
+    const save = find(r1, "Salva come predefinito");
+    const fake = fakeOpenAI([]);
+    const r2 = await click(p.id, save.id, "player");
+    expect(assistant(r2).text).toContain("salvo queste preferenze");
+    const pending = await pendingOf(p.id);
+    expect(pending[authorize.id]?.command).toBe("authorize_search");
+    expect(pending[save.id]).toBeTruthy(); // non terminale: resta toccabile
+    // anche un esito non terminale viene raccontato al modello
+    expect(fake.itemCalls).toHaveLength(1);
+    expect(fake.itemCalls[0]!.items[0]!.content).toBe("Salva come predefinito");
+  });
+
+  it("a refused command (stale) keeps the action pending and tells the model", async () => {
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const p = await w.player({ order: [f.id], auto: true });
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: "2037-06-03", time: "21:00", football_type: 5, near_me: true } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "Ecco il riepilogo." }),
+    ]);
+    const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me", "player");
+    const authorize = find(r1, "Autorizza e avvia la ricerca");
+    // il riepilogo salvato non corrisponde piu: il comando e rifiutato (stale)
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, p.id));
+    const scope = (c!.scope as { agent: Record<string, unknown> }).agent;
+    await db
+      .update(schema.conversations)
+      .set({ scope: { agent: { ...scope, recap: undefined } } })
+      .where(eq(schema.conversations.id, c!.id));
+    const fake = fakeOpenAI([]);
+    const r2 = await click(p.id, authorize.id, "player");
+    expect(assistant(r2).text).toBe("Questa azione non è più disponibile.");
+    expect((await pendingOf(p.id))[authorize.id]?.command).toBe("authorize_search");
+    expect(fake.itemCalls).toHaveLength(1);
+    expect(fake.itemCalls[0]!.items[1]!.content).toBe("Questa azione non è più disponibile.");
+  });
+
+  it("an unknown action id (stale branch) tells the model nothing", async () => {
+    const { s } = await bookedGestore();
+    const fake = fakeOpenAI([]);
+    const r = await click(s.gestoreId, "inesistente", "gestore");
+    expect(assistant(r).text).toBe("Questa azione non è più disponibile.");
+    expect(fake.itemCalls).toHaveLength(0);
+  });
+
+  it("a failing items.create does not change the reply (action still runs, notes remain)", async () => {
+    const { s, b } = await bookedGestore();
+    const key = `wa-${s.gestoreId}`;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "closure" } }] }),
+      () => ({ text: "Confermi?" }),
+    ]);
+    await say(s.gestoreId, "il campo e chiuso", "gestore", "whatsapp", key);
+    fakeOpenAI([], { items: false });
+    const r = await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    expect(r.plainText).toContain("Segnalazione inviata.");
+    const [booking] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    expect(booking!.status).toBe("CONFLICT_REPORTED");
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, key));
+    const notes = (c!.scope as { agent: { notes: string[] } }).agent.notes;
+    expect(notes.some((n) => n.includes("segnalato una variazione"))).toBe(true);
+  });
+
+  it("two «Invia segnalazione» in one message: «1» drops the executed option from scope.last, a «sì» authorizes nothing for it", async () => {
+    const { s, b } = await bookedGestore();
+    const [fieldRow] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    const fieldId = fieldRow!.fieldId;
+    const start2 = slot(6, 20);
+    await delegate(s, fieldId, start2);
+    const p2 = await w.player({ order: [fieldId], auto: true });
+    const b2 = (await bookingOfSearch((await search(p2.id, start2)).id))!;
+    const key = `wa-${s.gestoreId}`;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "already_busy" } }] }),
+      () => ({ calls: [{ name: "report_conflict", args: { booking: b2.id, reason: "already_busy" } }] }),
+      () => ({ text: "Due segnalazioni pronte." }),
+    ]);
+    const r1 = await say(s.gestoreId, "due campi occupati", "gestore", "whatsapp", key);
+    const sends = allActions(r1).filter((a) => a.label === "Invia segnalazione");
+    expect(sends).toHaveLength(2);
+    const [first, second] = sends;
+    expect((await scopeOf(key)).agent.last!.options.map((o) => o.actionId)).toEqual([first!.id, second!.id]);
+
+    fakeOpenAI([]);
+    await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    const after = await scopeOf(key);
+    expect(after.agent.pending[first!.id]).toBeUndefined();
+    expect(after.agent.pending[second!.id]?.command).toBe("conflict_report"); // altro widget: resta
+    expect(after.agent.last!.options.map((o) => o.actionId)).toEqual([second!.id]); // il turno non azzera le opzioni
+
+    // un «sì» conferma al massimo la seconda, mai la prima gia eseguita
+    const fake = fakeOpenAI([() => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "already_busy" } }] }), () => ({ text: "ok" })]);
+    await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
+    expect(JSON.stringify(fake.modelInputs[1])).toContain("confirmation_requested");
+  });
+
+  it("«sì» through the model: a successful gated tool drops the executed action from pending and from scope.last", async () => {
+    const { s, b } = await bookedGestore();
+    fakeOpenAI([
+      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "other" } }] }),
+      () => ({ text: "Confermi l'invio?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "segnala", "gestore");
+    const send = find(r1, "Invia segnalazione");
+    expect((await scopeOf(s.gestoreId)).agent.pending[send.id]).toBeTruthy();
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "other" } }] }),
+      () => ({ text: "Inviata." }),
+    ]);
+    await say(s.gestoreId, "sì", "gestore");
+    expect(JSON.stringify(fake.modelInputs[1])).toContain("done");
+    const [booking] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    expect(booking!.status).toBe("CONFLICT_REPORTED");
+    const sc = await scopeOf(s.gestoreId);
+    expect(sc.agent.pending[send.id]).toBeUndefined();
+    expect((sc.agent.last?.options ?? []).some((o) => o.actionId === send.id)).toBe(false);
+  });
+
+  it("an exception during the command leaves the action pending", async () => {
+    const { s, b } = await bookedGestore();
+    const key = `wa-${s.gestoreId}`;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "closure" } }] }),
+      () => ({ text: "Confermi?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "chiuso", "gestore", "whatsapp", key);
+    const send = find(r1, "Invia segnalazione");
+    fakeOpenAI([]);
+    const spy = vi.spyOn(domainCommands, "reportConflict").mockRejectedValueOnce(new Error("boom"));
+    try {
+      const r2 = await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+      expect(r2.plainText).not.toContain("Segnalazione inviata.");
+    } finally {
+      spy.mockRestore();
+    }
+    const sc = await scopeOf(key);
+    expect(sc.agent.pending[send.id]?.command).toBe("conflict_report");
+    expect(sc.agent.last!.options.some((o) => o.actionId === send.id)).toBe(true);
+  });
+
+  it("external_confirm clears the proposal and the whole widget's actions", async () => {
+    const s = await w.structure();
+    const f = await w.field(s.id, { name: `Campo X ${w.tag}` });
+    fakeOpenAI([
+      () => ({ calls: [{ name: "record_external_event", args: { field_id: f.id, date: "2037-06-03", from_time: "19:00", to_time: "22:00" } }] }),
+      () => ({ text: "Registro?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "campo occupato", "gestore");
+    expect(Object.keys((await scopeOf(s.gestoreId)).agent.proposals)).toHaveLength(1);
+    const ids = allActions(r1).map((a) => a.id);
+    expect(ids).toHaveLength(3);
+    fakeOpenAI([]);
+    await click(s.gestoreId, find(r1, "Conferma occupazione esterna").id, "gestore");
+    const sc = await scopeOf(s.gestoreId);
+    expect(Object.keys(sc.agent.proposals)).toHaveLength(0);
+    for (const id of ids) expect(sc.agent.pending[id]).toBeUndefined();
+  });
+
+  it("text channel: after a non terminal command («2» = save default) «1» still authorizes the search", async () => {
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const p = await w.player({ order: [f.id], auto: true });
+    const key = `tg-${p.id}`;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: "2037-06-03", time: "21:00", football_type: 5, near_me: true } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "Ecco il riepilogo." }),
+    ]);
+    const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me", "player", "telegram", key);
+    expect(r1.plainText).toMatch(/1\) Autorizza e avvia la ricerca/);
+    expect(r1.plainText).toMatch(/2\) Salva come predefinito/);
+    const fake = fakeOpenAI([]);
+    const r2 = await say(p.id, "2", "player", "telegram", key);
+    expect(r2.plainText).toContain("salvo queste preferenze");
+    expect((await scopeOf(key)).agent.last!.options.map((o) => o.n).slice(0, 3)).toEqual([1, 2, 3]);
+    await say(p.id, "1", "player", "telegram", key);
+    expect(fake.remaining()).toBe(0);
+    expect(await getActiveSearch(p.id)).toBeTruthy();
+  });
+
+  it("a refused review_search stays pending (no draft to review)", async () => {
+    const p = await w.player();
+    fakeOpenAI([() => ({ text: "ciao" })]);
+    await say(p.id, "ciao", "player");
+    const sc = await scopeOf(p.id);
+    await db
+      .update(schema.conversations)
+      .set({ scope: { agent: { ...sc.agent, pending: { rv1: { command: "review_search", args: {}, createdAt: new Date().toISOString(), label: "Rivedi nuova richiesta" } } } } })
+      .where(eq(schema.conversations.id, sc.id));
+    fakeOpenAI([]);
+    const r = await click(p.id, "rv1", "player");
+    expect(assistant(r).text).toBe("Dimmi quando vuoi giocare.");
+    expect((await scopeOf(p.id)).agent.pending.rv1?.command).toBe("review_search");
+  });
+});

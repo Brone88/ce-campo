@@ -127,7 +127,10 @@ export const gestoreTools = [
     async run(t, a) {
       if (a.proposal_id) {
         if (requireAuth(t, `external:${a.proposal_id}`)) return { status: "authorization_required" };
-        return { status: "done", message: await confirmExternal(t, a.proposal_id) };
+        {
+        const r = await confirmExternal(t, a.proposal_id);
+        return { status: r.ok ? "done" : "refused", message: r.text };
+      }
       }
       if (!a.field_id || !a.date || !a.from_time) return { status: "missing_details", missing: ["field_id", "date", "from_time"].filter((k) => !(a as Record<string, unknown>)[k]) };
       const f = await ownField(t, a.field_id);
@@ -283,7 +286,10 @@ export const gestoreTools = [
     schema: z.object({ proposal_id: z.string().min(3) }).strict(),
     async run(t, a) {
       if (requireAuth(t, `delegation:${a.proposal_id}`)) return { status: "authorization_required", hint: "mostra prima preview_delegation e attendi la conferma" };
-      return { status: "done", message: await confirmDelegation(t, a.proposal_id) };
+      {
+        const r = await confirmDelegation(t, a.proposal_id);
+        return { status: r.ok ? "done" : "refused", message: r.text };
+      }
     },
   }),
 
@@ -297,7 +303,10 @@ export const gestoreTools = [
     async run(t, a) {
       if (a.proposal_id) {
         if (requireAuth(t, `revoke:${a.proposal_id}`)) return { status: "authorization_required" };
-        return { status: "done", message: await confirmRevoke(t, a.proposal_id) };
+        {
+        const r = await confirmRevoke(t, a.proposal_id);
+        return { status: r.ok ? "done" : "refused", message: r.text };
+      }
       }
       const list = await activeDelegations(t.user.structureIds);
       if (!a.delegation_id) {
@@ -346,7 +355,10 @@ export const gestoreTools = [
         });
         return { status: "confirmation_requested", booking: b.code };
       }
-      return { status: "done", message: await sendConflict(t, b.id, a.reason, a.details) };
+      {
+        const r = await sendConflict(t, b.id, a.reason, a.details);
+        return { status: r.ok ? "done" : "refused", message: r.text };
+      }
     },
   }),
 ];

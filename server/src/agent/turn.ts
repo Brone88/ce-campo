@@ -218,6 +218,7 @@ export function makeTurn(p: {
         command,
         args,
         createdAt: new Date().toISOString(),
+        label,
         ...(opts.yes ? { yes: true } : {}),
         ...(opts.no ? { no: true } : {}),
       };

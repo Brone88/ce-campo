@@ -19,6 +19,9 @@ function getClient(): OpenAI {
   return client;
 }
 
+/** Opzioni per singola richiesta dell'SDK (timeout, retry). */
+export type RequestOptions = { timeout?: number; maxRetries?: number };
+
 interface ResponseUsageLike {
   input_tokens?: number;
   output_tokens?: number;
@@ -82,8 +85,8 @@ export async function deleteConversation(id: string): Promise<void> {
   }
 }
 
-export async function createConversation(metadata: Record<string, string>): Promise<string> {
-  const conversation = await getClient().conversations.create({ metadata });
+export async function createConversation(metadata: Record<string, string>, options?: RequestOptions): Promise<string> {
+  const conversation = await getClient().conversations.create({ metadata }, options);
   await recordUsage({
     provider: "openai",
     metric: "conversation_create",
@@ -93,6 +96,28 @@ export async function createConversation(metadata: Record<string, string>): Prom
     zeroCostIfNoPrice: true,
   });
   return conversation.id;
+}
+
+/**
+ * Aggiunge messaggi (utente/assistente) a una conversazione esistente senza far girare il modello:
+ * serve a raccontargli i turni eseguiti in modo deterministico.
+ */
+export async function addConversationItems(
+  conversationId: string,
+  items: Array<{ role: "user" | "assistant"; text: string }>,
+  options?: RequestOptions,
+): Promise<void> {
+  const list = await getClient().conversations.items.create(conversationId, {
+    items: items.map((i) => ({ type: "message" as const, role: i.role, content: i.text })),
+  }, options);
+  await recordUsage({
+    provider: "openai",
+    metric: "conversation_items_create",
+    quantity: 1,
+    unit: "call",
+    providerRef: `items:${conversationId}:${list?.first_id ?? list?.data?.[0]?.id ?? `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`}`,
+    zeroCostIfNoPrice: true,
+  });
 }
 
 /** Trascrizione: secondi di audio (`usage.type=duration`) oppure token. L'audio non si conserva. */

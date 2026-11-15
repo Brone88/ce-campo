@@ -49,6 +49,10 @@ export interface PendingAction {
   yes?: boolean;
   /** «no» in chat sceglie questa azione. */
   no?: boolean;
+  /** Etichetta del pulsante (le pending vecchie non l'hanno: ripiego sulla lettura dei messaggi). */
+  label?: string;
+  /** Id del widget che contiene l'azione: le azioni dello stesso widget sono «sorelle». */
+  group?: string;
 }
 
 export interface NumberedOption {

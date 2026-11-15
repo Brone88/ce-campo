@@ -15,7 +15,10 @@ function fakeOpenAI(script: Step[]) {
   let n = 0;
   const ids: string[] = [];
   const client = {
-    conversations: { create: async () => ({ id: `conv_fake_${Math.random().toString(36).slice(2, 8)}` }) },
+    conversations: {
+      create: async () => ({ id: `conv_fake_${Math.random().toString(36).slice(2, 8)}` }),
+      items: { create: async () => ({ data: [] }) },
+    },
     responses: {
       create: async (params: Record<string, unknown>) => {
         calls.push(params);

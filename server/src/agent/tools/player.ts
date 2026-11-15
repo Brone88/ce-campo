@@ -190,8 +190,8 @@ export const playerTools = [
       const s = await getActiveSearch(t.user.id);
       const o = s?.options.find((x) => x.id === a.option_id);
       if (!s || !o) return { status: "not_found" };
-      const text = await optionAnswer(t, a.answer, s.id, o.id);
-      return { status: "done", message: text };
+      const r = await optionAnswer(t, a.answer, s.id, o.id);
+      return { status: r.ok ? "done" : "refused", message: r.text };
     },
   }),
 
@@ -260,7 +260,8 @@ export const playerTools = [
       const b = await playerBooking(t.user.id, a.booking);
       if (!b) return { status: "not_found" };
       if (requireAuth(t, `alt:${b.id}:${a.field_id}`)) return { status: "authorization_required" };
-      return { status: "done", message: await acceptAlt(t, b.id, a.field_id) };
+      const r = await acceptAlt(t, b.id, a.field_id);
+      return { status: r.ok ? "done" : "refused", message: r.text };
     },
   }),
 ];

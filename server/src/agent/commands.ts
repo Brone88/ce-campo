@@ -63,6 +63,22 @@ export function requireAuth(t: TurnCtx, key: string): string | null {
 
 const note = (t: TurnCtx, s: string) => t.notes.push(s);
 
+/**
+ * Una conferma e riuscita (bottone o «sì» col modello): escono da `pending` e dalle opzioni numerate le azioni con la
+ * stessa chiave di autorizzazione e le loro sorelle di gruppo, cosi un nuovo «1»/«sì» non la riesegue.
+ */
+export function dropConsumed(t: TurnCtx, key: string): void {
+  const pend = t.conv.scope.pending;
+  const hit = Object.entries(pend).filter(([, p]) => authKeyOf(p.command, p.args) === key);
+  if (hit.length === 0) return;
+  const groups = new Set(hit.map(([, p]) => p.group).filter(Boolean));
+  const gone = new Set(hit.map(([id]) => id));
+  for (const [id, p] of Object.entries(pend)) if (p.group && groups.has(p.group)) gone.add(id);
+  for (const id of gone) delete pend[id];
+  const last = t.conv.scope.last;
+  if (last) t.conv.scope.last = { options: last.options.filter((o) => !gone.has(o.actionId)) };
+}
+
 /* ───────────────────────── Giocatore ───────────────────────── */
 
 export function newRecap(p: { startAt: Date; footballType: number | null; environment: "indoor" | "outdoor" | null; maxPriceCents: number | null; radiusKm: number; mode: "auto" | "manual" }): RecapState {
@@ -168,18 +184,22 @@ export async function startSearch(t: TurnCtx, recapId: string, actionId?: string
   t.conv.scope.recap = undefined;
   t.conv.scope.draft = undefined;
   t.searchStarted = r.search.id;
+  dropConsumed(t, `search:${recapId}`);
   await t.meter.attachToSearch(r.search.id);
   t.widgets.push(...searchWidgets(t, r.search));
   note(t, "L'utente ha autorizzato il riepilogo e la ricerca è partita (i risultati arrivano progressivamente).");
   return { ok: true, text: t.c.title.verifying };
 }
 
-export async function stopSearch(t: TurnCtx, searchId: string): Promise<string> {
+export async function stopSearch(t: TurnCtx, searchId: string): Promise<{ ok: boolean; text: string }> {
   const denied = requireAuth(t, `stop:${searchId}`);
-  if (denied) return t.c.text.stale;
+  if (denied) return { ok: false, text: t.c.text.stale };
   const a = await getActiveSearch(t.user.id);
   const r = await cancelSearch(t.user.id, searchId);
-  if (r.status === "forbidden" || r.status === "not_found") return t.c.text.stale;
+  if (r.status === "forbidden" || r.status === "not_found") return { ok: false, text: t.c.text.stale };
+  // cancelled o not_active (gia ferma): la proposta di fermarsi e esaurita
+  for (const [k, p] of Object.entries(t.conv.scope.proposals)) if (p.kind === "stop" && p.searchId === searchId) delete t.conv.scope.proposals[k];
+  dropConsumed(t, `stop:${searchId}`);
   const when = a?.startAt ?? t.now;
   note(t, "L'utente ha interrotto la ricerca attiva.");
   const lines: string[] = [t.c.title.searchStopped, t.c.text.searchStoppedBody(hhmm(when))];
@@ -191,27 +211,32 @@ export async function stopSearch(t: TurnCtx, searchId: string): Promise<string> 
     });
     t.widgets.push({ type: "actions", actions: [t.act(t.c.label.reviewNew, "primary", "review_search", {})] });
   }
-  return lines.join(" ");
+  return { ok: true, text: lines.join(" ") };
 }
 
-export async function optionAnswer(t: TurnCtx, kind: "accept" | "decline", searchId: string, optionId: string, actionId?: string): Promise<string> {
+export async function optionAnswer(t: TurnCtx, kind: "accept" | "decline", searchId: string, optionId: string, actionId?: string): Promise<{ ok: boolean; text: string }> {
   if (kind === "accept") {
-    if (requireAuth(t, `option:${optionId}`)) return t.c.text.stale;
+    if (requireAuth(t, `option:${optionId}`)) return { ok: false, text: t.c.text.stale };
     const r = await acceptOption(searchId, optionId, { userId: t.user.id, idempotencyKey: actionId ? `chat:${actionId}` : undefined });
     if (r.status === "booked") {
       const b = await playerBooking(t.user.id, r.bookingId);
       if (b) t.widgets.push(bookingCard(t, b));
       note(t, `L'utente ha accettato un campo: prenotazione ${r.code}.`);
-      return t.c.text.meetOnField;
+      dropConsumed(t, `option:${optionId}`);
+      return { ok: true, text: t.c.text.meetOnField };
     }
-    if (r.status === "duplicate") return t.c.text.stale;
+    // duplicate: la stessa azione era gia stata eseguita (idempotenza)
+    if (r.status === "duplicate") {
+      dropConsumed(t, `option:${optionId}`);
+      return { ok: true, text: t.c.text.stale };
+    }
     const a = await getActiveSearch(t.user.id);
     if (a) t.widgets.push(...searchWidgets(t, a));
-    return r.status === "not_available" ? t.c.text.availabilityChanged : t.c.text.stale;
+    return { ok: false, text: r.status === "not_available" ? t.c.text.availabilityChanged : t.c.text.stale };
   }
   const r = await declineOption(searchId, optionId, { userId: t.user.id });
   note(t, "L'utente ha rifiutato una proposta, la ricerca continua.");
-  return r.status === "declined" ? t.c.text.continueSearching : t.c.text.stale;
+  return r.status === "declined" ? { ok: true, text: t.c.text.continueSearching } : { ok: false, text: t.c.text.stale };
 }
 
 export async function requestAlternatives(t: TurnCtx, bookingRef: string): Promise<{ status: string; text: string }> {
@@ -245,15 +270,17 @@ export async function requestAlternatives(t: TurnCtx, bookingRef: string): Promi
   return { status: "ok", text: t.c.title.evaluateAlternative };
 }
 
-export async function acceptAlt(t: TurnCtx, bookingId: string, fieldId: string): Promise<string> {
+export async function acceptAlt(t: TurnCtx, bookingId: string, fieldId: string): Promise<{ ok: boolean; text: string }> {
   const denied = requireAuth(t, `alt:${bookingId}:${fieldId}`);
-  if (denied) return t.c.text.stale;
+  if (denied) return { ok: false, text: t.c.text.stale };
   const r = await acceptAlternative({ bookingId, fieldId, userId: t.user.id, authorized: true });
-  if (r.status !== "replaced") return r.status === "not_available" ? t.c.text.availabilityChanged : t.c.text.stale;
+  if (r.status !== "replaced") return { ok: false, text: r.status === "not_available" ? t.c.text.availabilityChanged : t.c.text.stale };
+  for (const [k, p] of Object.entries(t.conv.scope.proposals)) if (p.kind === "alternative" && p.bookingId === bookingId) delete t.conv.scope.proposals[k];
+  dropConsumed(t, `alt:${bookingId}:${fieldId}`);
   const nb = await playerBooking(t.user.id, r.newBookingId);
   if (nb) t.widgets.push(bookingCard(t, nb));
   note(t, `L'utente ha autorizzato l'alternativa: nuova prenotazione ${r.code}.`);
-  return t.c.text.meetOnField;
+  return { ok: true, text: t.c.text.meetOnField };
 }
 
 /* ───────────────────────── Gestore ───────────────────────── */
@@ -295,7 +322,7 @@ const REASON_MAP = { external: "external", maintenance: "maintenance", closure: 
 export async function answerCheckCmd(
   t: TurnCtx,
   p: { checkId: string; answer: "yes" | "no"; busyFrom?: Date; busyTo?: Date; reason?: keyof typeof REASON_MAP; idempotencyKey?: string },
-): Promise<{ status: string; text: string }> {
+): Promise<{ status: string; ok: boolean; text: string }> {
   const res = await t.meter.domain(() =>
     domainCommands.answerCheck({
       checkId: p.checkId,
@@ -312,20 +339,21 @@ export async function answerCheckCmd(
     if (p.answer === "yes") {
       t.widgets.push({ type: "info", text: t.c.text.canStillReceive });
       note(t, "Il gestore ha risposto Sì a una verifica.");
-      return { status: res.status, text: t.c.title.availabilityRegistered };
+      return { status: res.status, ok: true, text: t.c.title.availabilityRegistered };
     }
     t.widgets.push({ type: "result_card", state: "external", title: t.c.title.calendarUpdated, subtitle: t.c.text.noNeedReinsert });
     note(t, "Il gestore ha risposto No a una verifica e ha registrato l'intervallo occupato.");
-    return { status: res.status, text: t.c.title.calendarUpdated };
+    return { status: res.status, ok: true, text: t.c.title.calendarUpdated };
   }
-  return { status: res.status, text: res.status === "stale" ? t.c.text.stale : t.c.text.stale };
+  return { status: res.status, ok: false, text: t.c.text.stale };
 }
 
-export async function confirmExternal(t: TurnCtx, proposalId: string): Promise<string> {
+export async function confirmExternal(t: TurnCtx, proposalId: string): Promise<{ ok: boolean; text: string }> {
+  const stale = { ok: false, text: t.c.text.stale };
   const p = t.conv.scope.proposals[proposalId];
-  if (!p || p.kind !== "external") return t.c.text.stale;
+  if (!p || p.kind !== "external") return stale;
   const denied = requireAuth(t, `external:${proposalId}`);
-  if (denied) return t.c.text.stale;
+  if (denied) return stale;
   const r = await t.meter.domain(() =>
     recordExternalEvent({
       structureId: p.structureId,
@@ -337,8 +365,15 @@ export async function confirmExternal(t: TurnCtx, proposalId: string): Promise<s
       idempotencyKey: `chat:ext:${proposalId}`,
     }),
   );
-  if (r.status !== "applied") return r.status === "duplicate" ? t.c.text.stale : `${t.c.text.stale} (${r.reason ?? r.status})`;
+  if (r.status === "duplicate") {
+    // gia registrata (idempotenza): la proposta e esaurita
+    delete t.conv.scope.proposals[proposalId];
+    dropConsumed(t, `external:${proposalId}`);
+    return { ok: true, text: t.c.text.stale };
+  }
+  if (r.status !== "applied") return { ok: false, text: `${t.c.text.stale} (${r.reason ?? r.status})` };
   delete t.conv.scope.proposals[proposalId];
+  dropConsumed(t, `external:${proposalId}`);
   await attachGestoreOp(t, { child: "external_event" });
   const f = (await gestoreFields(t.user.structureIds)).find((x) => x.id === p.fieldId);
   t.widgets.push({
@@ -351,28 +386,38 @@ export async function confirmExternal(t: TurnCtx, proposalId: string): Promise<s
     actions: [t.navAction(t.c.label.viewEvent, `calendar:${p.fieldId}:${p.from}`)],
   });
   note(t, `Il gestore ha confermato un'occupazione esterna (${f?.name ?? "campo"}).`);
-  return t.c.title.registeredShared;
+  return { ok: true, text: t.c.title.registeredShared };
 }
 
-export async function releaseExternal(t: TurnCtx, eventId: string): Promise<string> {
+export async function releaseExternal(t: TurnCtx, eventId: string): Promise<{ ok: boolean; text: string }> {
   const r = await t.meter.domain(() => removeExternalEvent(eventId, actorOf(t)));
-  if (r.status !== "applied") return t.c.text.stale;
+  // duplicate: gia liberato (idempotenza)
+  if (r.status === "duplicate") return { ok: true, text: t.c.text.stale };
+  if (r.status !== "applied") return { ok: false, text: t.c.text.stale };
   await attachGestoreOp(t, { child: "external_event" });
   t.widgets.push({ type: "result_card", state: "available", title: t.c.title.fieldFreeAgain, subtitle: t.c.text.calendarAlreadyUpdated });
   note(t, "Il gestore ha liberato un'occupazione esterna.");
-  return t.c.title.fieldFreeAgain;
+  return { ok: true, text: t.c.title.fieldFreeAgain };
 }
 
-export async function confirmDelegation(t: TurnCtx, proposalId: string): Promise<string> {
+export async function confirmDelegation(t: TurnCtx, proposalId: string): Promise<{ ok: boolean; text: string }> {
+  const stale = { ok: false, text: t.c.text.stale };
   const p = t.conv.scope.proposals[proposalId];
-  if (!p || p.kind !== "delegation") return t.c.text.stale;
+  if (!p || p.kind !== "delegation") return stale;
   const denied = requireAuth(t, `delegation:${proposalId}`);
-  if (denied) return t.c.text.stale;
+  if (denied) return stale;
   const spec = buildDelegationSpec(p.spec as Record<string, unknown>);
-  if ("error" in spec) return t.c.text.stale;
+  if ("error" in spec) return stale;
   const r = await t.meter.domain(() => createDelegation(p.structureId, spec.spec, actorOf(t), { idempotencyKey: `chat:del:${proposalId}` }));
-  if (r.status !== "applied") return r.status === "rejected" ? `${t.c.text.stale} (${r.reason})` : t.c.text.stale;
+  if (r.status === "duplicate") {
+    // gia attivata (idempotenza): la proposta e esaurita
+    delete t.conv.scope.proposals[proposalId];
+    dropConsumed(t, `delegation:${proposalId}`);
+    return { ok: true, text: t.c.text.stale };
+  }
+  if (r.status !== "applied") return { ok: false, text: r.status === "rejected" ? `${t.c.text.stale} (${r.reason})` : t.c.text.stale };
   delete t.conv.scope.proposals[proposalId];
+  dropConsumed(t, `delegation:${proposalId}`);
   await attachGestoreOp(t, { child: "delegation" });
   t.widgets.push({
     type: "result_card",
@@ -382,17 +427,25 @@ export async function confirmDelegation(t: TurnCtx, proposalId: string): Promise
     details: [`${t.brand.agentName} potrà prenotarli senza chiederti conferma.`],
   });
   note(t, `Il gestore ha confermato una delega (${r.preview.included} slot).`);
-  return "Delega attiva";
+  return { ok: true, text: "Delega attiva" };
 }
 
-export async function confirmRevoke(t: TurnCtx, proposalId: string): Promise<string> {
+export async function confirmRevoke(t: TurnCtx, proposalId: string): Promise<{ ok: boolean; text: string }> {
+  const stale = { ok: false, text: t.c.text.stale };
   const p = t.conv.scope.proposals[proposalId];
-  if (!p || p.kind !== "revoke") return t.c.text.stale;
+  if (!p || p.kind !== "revoke") return stale;
   const denied = requireAuth(t, `revoke:${proposalId}`);
-  if (denied) return t.c.text.stale;
+  if (denied) return stale;
   const r = await t.meter.domain(() => revokeDelegation(p.delegationId, actorOf(t)));
-  if (r.status !== "applied") return t.c.text.stale;
+  if (r.status === "duplicate") {
+    // gia revocata (idempotenza): la proposta e esaurita
+    delete t.conv.scope.proposals[proposalId];
+    dropConsumed(t, `revoke:${proposalId}`);
+    return { ok: true, text: t.c.text.stale };
+  }
+  if (r.status !== "applied") return stale;
   delete t.conv.scope.proposals[proposalId];
+  dropConsumed(t, `revoke:${proposalId}`);
   await attachGestoreOp(t, { child: "delegation" });
   t.widgets.push({
     type: "result_card",
@@ -402,18 +455,25 @@ export async function confirmRevoke(t: TurnCtx, proposalId: string): Promise<str
     ...(r.keptBooked ? { details: [`${r.keptBooked} già prenotati restano invariati.`] } : {}),
   });
   note(t, "Il gestore ha revocato una delega.");
-  return "Controllo ripreso";
+  return { ok: true, text: "Controllo ripreso" };
 }
 
-export async function sendConflict(t: TurnCtx, bookingId: string, reason: "already_busy" | "closure" | "other", details?: string, actionId?: string): Promise<string> {
+export async function sendConflict(t: TurnCtx, bookingId: string, reason: "already_busy" | "closure" | "other", details?: string, actionId?: string): Promise<{ ok: boolean; text: string }> {
+  const stale = { ok: false, text: t.c.text.stale };
   const denied = requireAuth(t, `conflict:${bookingId}:${reason}`);
-  if (denied) return t.c.text.stale;
+  if (denied) return stale;
   const b = await structureBooking(t.user.structureIds, bookingId);
-  if (!b) return t.c.text.stale;
+  if (!b) return stale;
   const r = await t.meter.domain(() =>
     domainCommands.reportConflict({ bookingId: b.id, reason, details, actor: actorOf(t), idempotencyKey: actionId ? `chat:${actionId}` : undefined }),
   );
-  if (r.status !== "applied") return t.c.text.stale;
+  // duplicate: segnalazione gia inviata (idempotenza)
+  if (r.status === "duplicate") {
+    dropConsumed(t, `conflict:${bookingId}:${reason}`);
+    return { ok: true, text: t.c.text.stale };
+  }
+  if (r.status !== "applied") return stale;
+  dropConsumed(t, `conflict:${bookingId}:${reason}`);
   t.widgets.push({
     type: "timeline",
     title: t.c.title.problemReported,
@@ -421,13 +481,15 @@ export async function sendConflict(t: TurnCtx, bookingId: string, reason: "alrea
   });
   await attachGestoreOp(t, {});
   note(t, `Il gestore ha segnalato una variazione sulla prenotazione ${b.code}.`);
-  return "Segnalazione inviata.";
+  return { ok: true, text: "Segnalazione inviata." };
 }
 
 /* ───────────────────────── Dispatcher dei comandi ───────────────────────── */
 
 export interface Executed {
   text: string;
+  /** Comando terminale riuscito (o gia fatto): l'azione e le sorelle non vanno piu riproposte. Un rifiuto la lascia falsa. */
+  done?: boolean;
 }
 
 /**
@@ -462,7 +524,7 @@ export async function executeCommand(
   switch (command) {
     case "authorize_search": {
       const r = await startSearch(t, s("recapId"), extra.actionId);
-      return { text: r.text };
+      return { text: r.text, done: r.ok };
     }
     case "set_search_mode": {
       const recap = t.conv.scope.recap;
@@ -484,8 +546,8 @@ export async function executeCommand(
       const d = t.conv.scope.draft;
       const sd = d ? await draftToSearch(t, d) : null;
       if (!sd || "missing" in sd) return { text: "Dimmi quando vuoi giocare." };
-      await showRecap(t, sd.draft);
-      return { text: "" };
+      const shown = await showRecap(t, sd.draft);
+      return { text: "", done: shown.status === "recap_shown" };
     }
     case "show_options": {
       const a = await getActiveSearch(t.user.id);
@@ -494,22 +556,22 @@ export async function executeCommand(
       return { text: t.c.label.chooseAlternative };
     }
     case "option_accept":
-      return { text: await optionAnswer(t, "accept", s("searchId"), s("optionId"), extra.actionId) };
+      return optionAnswer(t, "accept", s("searchId"), s("optionId"), extra.actionId).then((r) => ({ text: r.text, done: r.ok }));
     case "option_decline":
-      return { text: await optionAnswer(t, "decline", s("searchId"), s("optionId"), extra.actionId) };
+      return optionAnswer(t, "decline", s("searchId"), s("optionId"), extra.actionId).then((r) => ({ text: r.text, done: r.ok }));
     case "search_stop":
-      return { text: await stopSearch(t, s("searchId")) };
+      return stopSearch(t, s("searchId")).then((r) => ({ text: r.text, done: r.ok }));
     case "search_keep":
-      return { text: "Va bene, tengo la ricerca attuale." };
+      return { text: "Va bene, tengo la ricerca attuale.", done: true };
     case "alt_request": {
       const r = await requestAlternatives(t, s("bookingId"));
       return { text: r.text };
     }
     case "alt_accept":
-      return { text: await acceptAlt(t, s("bookingId"), s("fieldId")) };
+      return acceptAlt(t, s("bookingId"), s("fieldId")).then((r) => ({ text: r.text, done: r.ok }));
     case "alt_keep":
       note(t, "Il giocatore ha tenuto la prenotazione e chiede assistenza.");
-      return { text: t.c.text.supportNote };
+      return { text: t.c.text.supportNote, done: true };
     case "check_answer": {
       const answer = s("answer") === "yes" ? "yes" : "no";
       if (answer === "no") {
@@ -520,7 +582,7 @@ export async function executeCommand(
         return { text: "Capito, aggiorniamo." };
       }
       const r = await answerCheckCmd(t, { checkId: s("checkId"), answer, idempotencyKey: extra.actionId ? `chat:${extra.actionId}` : undefined });
-      return { text: r.text };
+      return { text: r.text, done: r.ok };
     }
     case "check_busy_confirm": {
       const checks = await pendingChecks(t.user.structureIds);
@@ -535,26 +597,27 @@ export async function executeCommand(
         reason: inp.reason ?? "external",
         idempotencyKey: extra.actionId ? `chat:${extra.actionId}` : undefined,
       });
-      return { text: r.text };
+      return { text: r.text, done: r.ok };
     }
     case "external_confirm":
-      return { text: await confirmExternal(t, s("proposalId")) };
+      return confirmExternal(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
     case "external_change_duration":
       return { text: "Fino a che ora? Scrivimi l’orario di fine." };
     case "external_release":
-      return { text: await releaseExternal(t, s("eventId")) };
+      return releaseExternal(t, s("eventId")).then((r) => ({ text: r.text, done: r.ok }));
     case "external_other":
       return { text: "Dimmi quale evento vuoi liberare." };
     case "delegation_confirm":
-      return { text: await confirmDelegation(t, s("proposalId")) };
+      return confirmDelegation(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
     case "delegation_cancel":
       delete t.conv.scope.proposals[s("proposalId")];
-      return { text: "Va bene, non cambio nulla." };
+      return { text: "Va bene, non cambio nulla.", done: true };
     case "delegation_revoke_confirm":
-      return { text: await confirmRevoke(t, s("proposalId")) };
+      return confirmRevoke(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
     case "conflict_report": {
       const reason = (["already_busy", "closure", "other"] as const).find((x) => x === s("reason")) ?? "other";
-      return { text: await sendConflict(t, s("bookingId"), reason, typeof args.details === "string" ? args.details : undefined, extra.actionId) };
+      const r = await sendConflict(t, s("bookingId"), reason, typeof args.details === "string" ? args.details : undefined, extra.actionId);
+      return { text: r.text, done: r.ok };
     }
   }
 }
