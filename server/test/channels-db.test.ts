@@ -240,6 +240,11 @@ describe.skipIf(!url)("channels with a real database", () => {
 
     it("a gestore already on a call with us is deferred 60 s, not dialed", async () => {
       const { phone, row } = await setup("check.fallback_call");
+      // finestre di chiamata aperte tutto il giorno: senza, fuori dalla finestra predefinita 09-21 (prima delle 08:59 o
+      // dalle 20:59, Europe/Rome) il rinvio slitta all'apertura successiva
+      await M.db
+        .insert(M.schema.callWindows)
+        .values([1, 2, 3, 4, 5, 6, 7].map((d) => ({ structureId: row.structureId!, dayOfWeek: d, startMinute: 0, endMinute: 1440 })));
       await M.voice.markActiveCall(phone, "cc-busy");
       const before = Date.now();
       await M.dispatcher.processRow(row);
