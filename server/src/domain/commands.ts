@@ -44,6 +44,8 @@ export interface DomainCommands {
   reportConflict(input: ReportConflictInput): Promise<CommandResult & { conflictId?: string }>;
   /** Phone notices/fallback calls: drives retry policy (docs/03 §4–5). */
   recordCallOutcome(input: CallOutcomeInput): Promise<void>;
+  /** A fallback call row retired because no call window is enabled: the check expires (audited escalation). */
+  expireFallbackNoWindow(input: { outboxId: string }): Promise<void>;
 }
 
 const notImplemented = (name: string) => () => {
@@ -55,6 +57,7 @@ export const domainCommands: DomainCommands = {
   answerCheck: notImplemented("answerCheck"),
   reportConflict: notImplemented("reportConflict"),
   recordCallOutcome: notImplemented("recordCallOutcome"),
+  expireFallbackNoWindow: notImplemented("expireFallbackNoWindow"),
 };
 
 /** Called once by src/domain/index.ts to install the implementation. */

@@ -267,6 +267,40 @@ describe.skipIf(!hasDb)("gestore phone policy and channel resolution", () => {
     expect(late.status).toBe("stale");
   });
 
+  it("a fallback row retired for no_window expires the check (audited escalation)", async () => {
+    const w = world();
+    const s = await w.structure();
+    await windows(s.id);
+    const a = await pendingCheck(w, s, 6);
+    await runCheckFallback(a.check.id, rome(3, 10));
+    const [first] = (await outbox({ kind: "check.fallback_call", structureId: s.id })).filter((x) => (x.payload as { checkId: string }).checkId === a.check.id);
+    await domainCommands.expireFallbackNoWindow({ outboxId: first!.id });
+    const [check] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, a.check.id));
+    expect(check!.status).toBe("EXPIRED");
+    const esc = await auditOf(a.check.id, "availability.check.fallback_call.escalated");
+    expect(esc).toHaveLength(1);
+    expect((esc[0]!.payload as { reason: string }).reason).toBe("no_window");
+  });
+
+  it("fallback no_answer with no enabled window: no retry is queued, escalation no_window, check EXPIRED", async () => {
+    const w = world();
+    const s = await w.structure();
+    await windows(s.id);
+    const a = await pendingCheck(w, s, 5);
+    await runCheckFallback(a.check.id, rome(3, 10));
+    const [first] = (await outbox({ kind: "check.fallback_call", structureId: s.id })).filter((x) => (x.payload as { checkId: string }).checkId === a.check.id);
+    await db.update(schema.callWindows).set({ enabled: false }).where(eq(schema.callWindows.structureId, s.id));
+
+    await domainCommands.recordCallOutcome({ outboxId: first!.id, outcome: "no_answer" });
+
+    expect((await outbox({ kind: "check.fallback_call", structureId: s.id })).filter((x) => (x.payload as { checkId: string }).checkId === a.check.id)).toHaveLength(1);
+    const esc = await auditOf(a.check.id, "availability.check.fallback_call.escalated");
+    expect(esc).toHaveLength(1);
+    expect((esc[0]!.payload as { reason: string }).reason).toBe("no_window");
+    const [check] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, a.check.id));
+    expect(check!.status).toBe("EXPIRED");
+  });
+
   it("fallback retries stop when the check is answered in the meantime", async () => {
     const w = world();
     const s = await w.structure();

@@ -5,12 +5,13 @@
 import { installDomainCommands } from "./commands";
 import { answerCheck } from "./answer";
 import { reportConflict } from "./conflict";
-import { recordCallOutcome } from "./phone";
+import { expireFallbackNoWindow, recordCallOutcome } from "./phone";
 
 installDomainCommands({
   answerCheck,
   reportConflict,
   recordCallOutcome: (input) => recordCallOutcome(input),
+  expireFallbackNoWindow: (input) => expireFallbackNoWindow(input),
 });
 
 export * from "./commands";

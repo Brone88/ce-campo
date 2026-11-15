@@ -175,6 +175,18 @@ export async function processRow(row: OutboxRow): Promise<void> {
     }
 
     if (target.channel === "phone" && (kind === "booking.notice" || kind === "check.fallback_call")) {
+      if (kind === "check.fallback_call" && row.structureId) {
+        // La finestra si controlla al momento della chiamata: copre backoff e righe dovute in ritardo.
+        const open = await nextCallTime(row.structureId, new Date());
+        if (!open) return retireNoWindow(row);
+        if (open.getTime() > Date.now() + 1000) {
+          await db
+            .update(outbox)
+            .set({ attempts: row.attempts - 1, nextAttemptAt: open })
+            .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+          return;
+        }
+      }
       let until: number | null = null;
       if (kind === "booking.notice" && Date.now() < row.createdAt.getTime() + PHONE_NOTICE_MIN_DELAY_MS) {
         until = row.createdAt.getTime() + PHONE_NOTICE_MIN_DELAY_MS;
@@ -184,6 +196,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
       if (until !== null) {
         // claimDue ha gia' contato il tentativo: non si consuma per un rinvio.
         const at = await withinCallWindow(row, kind, new Date(until));
+        if (!at) return retireNoWindow(row);
         await db
           .update(outbox)
           .set({ attempts: row.attempts - 1, nextAttemptAt: at })
@@ -213,6 +226,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
       if (deferrals <= MAX_BUSY_DEFERRALS) {
         console.warn(`[dispatcher] ${row.kind} ${row.id}: phone busy, deferral ${deferrals}/${MAX_BUSY_DEFERRALS}`);
         const at = await withinCallWindow(row, kind, new Date(Date.now() + BUSY_DEFER_MS));
+        if (!at) return retireNoWindow(row); // niente recordCallOutcome: nessuna richiamata fuori finestra
         await db
           .update(outbox)
           .set({
@@ -256,9 +270,23 @@ export async function processRow(row: OutboxRow): Promise<void> {
 }
 
 /** Le domande di verifica non squillano fuori dalle finestre di chiamata della struttura. */
-async function withinCallWindow(row: OutboxRow, kind: NotificationKind, at: Date): Promise<Date> {
+async function withinCallWindow(row: OutboxRow, kind: NotificationKind, at: Date): Promise<Date | null> {
   if (kind !== "check.fallback_call" || !row.structureId) return at;
-  return (await nextCallTime(row.structureId, at)) ?? at;
+  return nextCallTime(row.structureId, at); // null: nessuna finestra abilitata
+}
+
+/** Nessuna finestra abilitata: la chiamata non parte, la riga si ritira e la verifica scade (come a richiamate esaurite). */
+async function retireNoWindow(row: OutboxRow): Promise<void> {
+  console.warn(`[dispatcher] ${row.kind} ${row.id}: no enabled call window, row retired`);
+  await db
+    .update(outbox)
+    .set({ status: "failed", lastError: "no_window" })
+    .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+  try {
+    await domainCommands.expireFallbackNoWindow({ outboxId: row.id });
+  } catch (e) {
+    console.error("[dispatcher] expireFallbackNoWindow failed:", (e as Error).message);
+  }
 }
 
 /** Errore Telnyx di limite chiamate simultanee su un invio telefonico. */

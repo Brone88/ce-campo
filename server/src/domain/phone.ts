@@ -184,6 +184,26 @@ async function expireCheck(checkId: string) {
   });
 }
 
+/** A fallback call row retired by the dispatcher (no enabled call window): audited escalation, then the check expires. */
+export async function expireFallbackNoWindow(input: { outboxId: string }): Promise<void> {
+  const [row] = await db.select().from(notificationsOutbox).where(eq(notificationsOutbox.id, input.outboxId));
+  if (!row || row.kind !== "check.fallback_call") return;
+  const payload = (row.payload ?? {}) as Record<string, unknown>;
+  const checkId = typeof payload.checkId === "string" ? payload.checkId : undefined;
+  if (!checkId) return;
+  const [ch] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, checkId));
+  if (!ch || ch.status !== "CHECKING") return;
+  await db.insert(schema.eventsAudit).values({
+    type: "availability.check.fallback_call.escalated",
+    entityType: "check",
+    entityId: checkId,
+    actorRole: "system",
+    payload: { attempts: typeof payload.phoneAttempt === "number" ? payload.phoneAttempt : 1, reason: "no_window" },
+    operationId: typeof payload.operationId === "string" ? payload.operationId : null,
+  });
+  await expireCheck(checkId);
+}
+
 /**
  * Result of a phone call placed by the dispatcher for a `booking.notice` or a `check.fallback_call`.
  * Answered: done. No answer: retry every PHONE_RETRY_INTERVAL_MIN up to PHONE_RETRY_MAX retries, then an
@@ -273,7 +293,20 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
   let notBefore = new Date(now.getTime() + domainConfig.phoneRetryIntervalMin * 60_000);
   if (isFallback && row.structureId) {
     // retries of a fallback question stay inside the allowed call windows
-    notBefore = (await nextCallTime(row.structureId, notBefore)) ?? notBefore;
+    const inWindow = await nextCallTime(row.structureId, notBefore);
+    if (!inWindow) {
+      // no enabled window: no retry can be placed, so the check expires like when the retries run out
+      await db.insert(schema.eventsAudit).values({
+        type: `${prefix}.escalated`,
+        ...entity,
+        actorRole: "system",
+        payload: { attempts: attempt, reason: "no_window" },
+        operationId: operationId ?? null,
+      });
+      if (checkId) await expireCheck(checkId);
+      return;
+    }
+    notBefore = inWindow;
   }
   // the busy-deferral counter belongs to the row that was deferred, not to its retries
   const { deferrals: _deferrals, ...rest } = payload;

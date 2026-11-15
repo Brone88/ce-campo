@@ -220,6 +220,8 @@ describe.skipIf(!url)("channels with a real database", () => {
         .returning();
       return { phone, row: { ...row!, attempts: 3 } };
     };
+    const romeHm = (d: Date) =>
+      new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Rome", hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
     const reload = async (id: string) => (await M.db.select().from(M.schema.notificationsOutbox).where(eq(M.schema.notificationsOutbox.id, id)))[0]!;
 
     it("a phone booking.notice younger than 120 s is deferred to createdAt + 120 s, not dialed, attempt not consumed", async () => {
@@ -254,6 +256,56 @@ describe.skipIf(!url)("channels with a real database", () => {
       expect(after.nextAttemptAt.getTime()).toBeGreaterThanOrEqual(before + M.dispatcher.ACTIVE_CALL_DEFER_MS);
       expect(after.nextAttemptAt.getTime()).toBeLessThan(before + M.dispatcher.ACTIVE_CALL_DEFER_MS + 10_000);
       expect(sent.calls).toHaveLength(0);
+    });
+
+    it("a deferred check.fallback_call lands inside the call window, not at now + 60 s", async () => {
+      const { phone, row } = await setup("check.fallback_call");
+      // un solo minuto abilitato al giorno (03:00-03:01): il rinvio deve slittare all'apertura
+      await M.db
+        .insert(M.schema.callWindows)
+        .values([1, 2, 3, 4, 5, 6, 7].map((d) => ({ structureId: row.structureId!, dayOfWeek: d, startMinute: 180, endMinute: 181 })));
+      await M.voice.markActiveCall(phone, "cc-window");
+      await M.dispatcher.processRow(row);
+      const after = await reload(row.id);
+      expect(after.status).toBe("pending");
+      expect(after.attempts).toBe(2);
+      expect(romeHm(after.nextAttemptAt)).toBe("03:00");
+      expect(sent.calls).toHaveLength(0);
+    });
+
+    it("a check.fallback_call due outside the call window is deferred to its opening, not dialed, attempt kept", async () => {
+      const { row } = await setup("check.fallback_call");
+      await M.db
+        .insert(M.schema.callWindows)
+        .values([1, 2, 3, 4, 5, 6, 7].map((d) => ({ structureId: row.structureId!, dayOfWeek: d, startMinute: 180, endMinute: 181 })));
+      await M.dispatcher.processRow(row);
+      const after = await reload(row.id);
+      expect(after.status).toBe("pending");
+      expect(after.attempts).toBe(2);
+      expect(romeHm(after.nextAttemptAt)).toBe("03:00");
+      expect(sent.calls).toHaveLength(0);
+    });
+
+    it("a check.fallback_call with no enabled call window is retired, not dialed, and the check is expired", async () => {
+      const { phone, row } = await setup("check.fallback_call");
+      await M.db
+        .insert(M.schema.callWindows)
+        .values([1, 2, 3, 4, 5, 6, 7].map((d) => ({ structureId: row.structureId!, dayOfWeek: d, startMinute: 0, endMinute: 1440, enabled: false })));
+      await M.voice.markActiveCall(phone, "cc-nowindow");
+      const outcome = vi.spyOn(domainCommands, "recordCallOutcome").mockResolvedValue();
+      const expire = vi.spyOn(domainCommands, "expireFallbackNoWindow").mockResolvedValue();
+      try {
+        await M.dispatcher.processRow(row);
+        const after = await reload(row.id);
+        expect(after.status).toBe("failed");
+        expect(after.lastError).toBe("no_window");
+        expect(sent.calls).toHaveLength(0);
+        expect(outcome).not.toHaveBeenCalled();
+        expect(expire).toHaveBeenCalledWith({ outboxId: row.id });
+      } finally {
+        outcome.mockRestore();
+        expire.mockRestore();
+      }
     });
 
     it("a successful dial marks the number as on a call and stores peerPhone", async () => {
