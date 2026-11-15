@@ -1,7 +1,7 @@
 /** /api/gestore/* — docs/03 §10. Il gestore agisce solo sulle proprie strutture (403 sulle altre). */
 import { createHash } from "node:crypto";
 import { hash } from "@node-rs/argon2";
-import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { Router, type Request } from "express";
 import {
   CallWindowsSchema,
@@ -557,11 +557,13 @@ export function gestoreRouter(opts: AppOptions): Router {
     const b = parse(GestoreChannelsUpdateSchema, req.body);
     const sid = ownedStructure(req, b.structureId);
     await setPrimaryChannel(userId, b.primary);
-    // specchio informativo della colonna (la fonte e' channel_links.is_primary)
+    // specchio informativo della colonna (la fonte e' channel_links.is_primary). Il primario e' dell'utente,
+    // non della struttura: scegliendo il telefono lo specchio va tolto su tutte le sue strutture, altrimenti
+    // senza link primario uno specchio rimasto altrove vincerebbe sul telefono (pickChannel).
     await db
       .update(structures)
       .set({ preferredChannel: b.primary === "phone" ? null : b.primary, updatedAt: new Date() })
-      .where(eq(structures.id, sid));
+      .where(b.primary === "phone" ? or(eq(structures.id, sid), eq(structures.managerUserId, userId)) : eq(structures.id, sid));
     res.json(await buildChannels(userId));
   });
 

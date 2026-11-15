@@ -155,7 +155,7 @@ const PROVIDER_LABEL: Record<"whatsapp" | "telegram" | "email", CopyKey> = {
   email: "gestore.channels.email",
 };
 
-/** UC34 «Canali e notifiche»: WhatsApp, Telegram, Email (opzionali), Telefono (fallback) e fasce di chiamata. */
+/** UC34 «Canali e notifiche»: WhatsApp, Telegram, Email (opzionali), Telefono (principale di default, fallback quando ne scegli un altro) e fasce di chiamata. */
 export function GestoreChannels() {
   const t = useCopy();
   const toast = useToast();
@@ -166,7 +166,7 @@ export function GestoreChannels() {
   const data = channels.data;
 
   const primary = useMutation({
-    mutationFn: (provider: "whatsapp" | "telegram" | "email") => api.gestore.setPrimaryChannel(provider, active?.id),
+    mutationFn: (provider: "whatsapp" | "telegram" | "email" | "phone") => api.gestore.setPrimaryChannel(provider, active?.id),
     onSuccess: () => {
       refresh();
       void qc.invalidateQueries({ queryKey: ["me"] });
@@ -214,11 +214,14 @@ export function GestoreChannels() {
           <section className={g.card} data-provider="phone">
             <h2 className={g.cardTitle}>{t("gestore.channels.telefono")}</h2>
             <div className={g.badges}>
-              {data.phone?.verified && <span className={g.badge}>{t("gestore.channels.fallback-verificato")}</span>}
+              {data.phone?.verified && !data.phone.isPrimary && <span className={g.badge}>{t("gestore.channels.fallback-verificato")}</span>}
               {data.phone?.isPrimary && <span className={`${g.badge} ${g.primary}`}>{t("account.canale-principale")}</span>}
             </div>
             {data.contactPhone && <p className={g.muted}>{data.contactPhone}</p>}
-            <p className={g.muted}>{t("gestore.channels.agentname-puo-chiamarti-come-alterna")}</p>
+            {!data.phone?.isPrimary && <p className={g.muted}>{t("gestore.channels.agentname-puo-chiamarti-come-alterna")}</p>}
+            <ActionButton variant="secondary" disabled={!data.phone?.verified || data.phone?.isPrimary || primary.isPending} onClick={() => primary.mutate("phone")}>
+              {t("gestore.channels.usa-come-principale")}
+            </ActionButton>
           </section>
         )}
 

@@ -8,6 +8,7 @@ import { resetAdminLockouts } from "../../src/routes/admin/auth";
 import { base32Decode, hotp, totp, verifyTotp } from "../../src/http/totp";
 import { eq, inArray } from "drizzle-orm";
 import { insertActiveLink, revokeLink } from "../../src/channels/linking/links";
+import { resolvePreferredChannel } from "../../src/domain/channels";
 import { app, as, closeDb, db, lastPhoneCode, plus, slot, World } from "./helpers";
 
 afterAll(closeDb);
@@ -307,6 +308,26 @@ describe("admin structures", () => {
     // WhatsApp collegato diventa primario; revocato, il primario torna al telefono (non all'email)
     await insertActiveLink(db, { userId, provider: "whatsapp", externalUserId: "+393205550177" });
     expect((await primaryOf()).primary).toBe("whatsapp");
+    // seconda struttura dello stesso gestore con lo specchio su WhatsApp
+    const other = await agent.post("/admin/api/structures").send({ name: `Prim2 ${randomUUID().slice(0, 6)}`, street: "Via B", postalCode: "00100", city: "Roma", lat: 41.9, lng: 12.5 });
+    const otherId = other.body.structure.id as string;
+    await db.update(schema.structures).set({ managerUserId: userId, preferredChannel: "whatsapp" }).where(eq(schema.structures.id, otherId));
+    const mirrorOf = async (sid: string) => (await db.select({ p: schema.structures.preferredChannel }).from(schema.structures).where(eq(schema.structures.id, sid)))[0]!.p;
+    // il gestore sceglie il telefono come principale e poi torna a WhatsApp
+    expect((await as(userId).put("/api/gestore/channels").send({ primary: "phone", structureId: id })).status).toBe(200);
+    // lo specchio va tolto su tutte le sue strutture, non solo su quella attiva
+    expect(await mirrorOf(id)).toBeNull();
+    expect(await mirrorOf(otherId)).toBeNull();
+    expect((await resolvePreferredChannel({ userId, structureId: otherId }, db)).channel).toBe("phone");
+    const phonePrimary = await primaryOf();
+    expect(phonePrimary.primary).toBe("phone");
+    expect(phonePrimary.phone.isPrimary).toBe(true);
+    expect(phonePrimary.channels.find((c: { provider: string }) => c.provider === "whatsapp")).toMatchObject({ linked: true, isPrimary: false });
+    expect((await as(userId).put("/api/gestore/channels").send({ primary: "whatsapp", structureId: id })).status).toBe(200);
+    const back = await primaryOf();
+    expect(back.primary).toBe("whatsapp");
+    expect(await mirrorOf(id)).toBe("whatsapp");
+    expect(back.phone.isPrimary).toBe(false);
     expect(await revokeLink(userId, "whatsapp")).toBe(true);
     const after = await primaryOf();
     expect(after.primary).toBe("phone");
