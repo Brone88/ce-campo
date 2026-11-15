@@ -8,7 +8,9 @@
  * `structures.preferred_channel` NON e' la fonte: resta una colonna "specchio" scritta dall'admin quando imposta il
  * canale preferito (che imposta `is_primary`). Si legge solo come ripiego, dopo il primario e prima del telefono, per i
  * dati senza migrazione che hanno solo la colonna: vale solo se NESSUN link attivo e' primario.
- * La notifica di prenotazione usa questo canale e non fa cascata (docs/01 §0.11).
+ * La notifica di prenotazione usa questo canale e non fa cascata per mancata risposta (docs/01 §0.11). Se pero' il
+ * provider RIFIUTA l'invio in modo definitivo, il dispatcher ritenta una volta sui canali messaggio restanti dello
+ * stesso destinatario (`fallbackChannels`: WhatsApp -> Telegram -> Email); il telefono non e' mai un ripiego.
  */
 import { and, eq, inArray } from "drizzle-orm";
 import { db as defaultDb, schema } from "../db/client";
@@ -32,27 +34,33 @@ export interface ResolveInput {
   structure?: { preferredChannel: "whatsapp" | "telegram" | "email" | null; contactPhoneE164: string | null } | null;
 }
 
+type MessageProvider = "telegram" | "whatsapp" | "email";
+
+/** Indirizzo verificato del destinatario su un canale messaggio, o null (link non attivo / email non verificata). */
+function addressOf(i: ResolveInput, provider: MessageProvider): string | null {
+  const active = i.links.filter((l) => l.status === "active");
+  if (provider === "email") {
+    const link = active.find((l) => l.provider === "email");
+    return link && i.user.emailVerifiedAt ? i.user.email : null;
+  }
+  const l = active.find((x) => x.provider === provider);
+  return l ? (l.chatId ?? l.externalUserId) : null;
+}
+
 /** Funzione pura: facile da testare. */
 export function pickChannel(i: ResolveInput): ResolvedChannel {
   const active = i.links.filter((l) => l.status === "active");
-  const addressOf = (provider: "telegram" | "whatsapp" | "email"): string | null => {
-    if (provider === "email") {
-      const link = active.find((l) => l.provider === "email");
-      return link && i.user.emailVerifiedAt ? i.user.email : null;
-    }
-    const l = active.find((x) => x.provider === provider);
-    return l ? (l.chatId ?? l.externalUserId) : null;
-  };
+  const addr = (provider: MessageProvider) => addressOf(i, provider);
 
   const primary = active.find((l) => l.isPrimary);
   if (primary) {
-    const a = addressOf(primary.provider);
+    const a = addr(primary.provider);
     if (a) return { channel: primary.provider, address: a };
   }
   // Ripiego senza migrazione: la colonna specchio vale solo se nessun link e' primario.
   const pref = i.role === "gestore" && !primary ? i.structure?.preferredChannel : null;
   if (pref) {
-    const a = addressOf(pref);
+    const a = addr(pref);
     if (a) return { channel: pref, address: a };
   }
   if (i.role === "gestore") {
@@ -60,6 +68,22 @@ export function pickChannel(i: ResolveInput): ResolvedChannel {
     if (phone) return { channel: "phone", address: phone };
   }
   return { channel: "pwa", address: null };
+}
+
+const FALLBACK_ORDER: MessageProvider[] = ["whatsapp", "telegram", "email"];
+
+/**
+ * Canali messaggio alternativi del destinatario (attivi e verificati), nell'ordine fisso WhatsApp -> Telegram -> Email,
+ * esclusi quelli indicati. Mai telefono ne' PWA: il telefono non va in cascata dopo un altro canale (docs/06).
+ */
+export function fallbackChannels(i: ResolveInput, exclude: string[]): ResolvedChannel[] {
+  const out: ResolvedChannel[] = [];
+  for (const provider of FALLBACK_ORDER) {
+    if (exclude.includes(provider)) continue;
+    const address = addressOf(i, provider);
+    if (address) out.push({ channel: provider, address });
+  }
+  return out;
 }
 
 export type ResolvedTarget = ResolvedChannel & { userId: string | null; role: ResolveInput["role"] | null };
@@ -119,4 +143,26 @@ export async function resolvePreferredChannel(
     if (picked.channel !== "phone" && picked.channel !== "pwa") return r;
   }
   return first!;
+}
+
+/** Canali alternativi di un utente preciso (lo stesso risolto per l'invio primario), esclusi quelli indicati. */
+export async function fallbackChannelsFor(
+  target: { userId: string; structureId?: string | null },
+  exclude: string[],
+  db: typeof defaultDb = defaultDb,
+): Promise<ResolvedChannel[]> {
+  const { users, structures, channelLinks } = schema;
+  const [u] = await db.select().from(users).where(eq(users.id, target.userId)).limit(1);
+  if (!u) return [];
+  const links = await db
+    .select()
+    .from(channelLinks)
+    .where(and(eq(channelLinks.userId, u.id), eq(channelLinks.status, "active")));
+  let structure: ResolveInput["structure"] = null;
+  if (target.structureId) {
+    const [s] = await db.select().from(structures).where(eq(structures.id, target.structureId)).limit(1);
+    if (s) structure = { preferredChannel: s.preferredChannel ?? null, contactPhoneE164: s.contactPhoneE164 ?? null };
+  }
+  const role = u.role === "gestore" ? "gestore" : "player";
+  return fallbackChannels({ role, user: u, links, structure: role === "gestore" ? structure : null }, exclude);
 }

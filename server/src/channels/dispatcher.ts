@@ -3,6 +3,10 @@
  * FOR UPDATE SKIP LOCKED, risolve il canale, renderizza il template e invia dentro l'operazione
  * indicata da payload.operationId. Retry con backoff solo sugli errori tecnici.
  *
+ * Rifiuto definitivo del provider (check.request / booking.notice su un canale messaggio): l'invio e' ritentato UNA volta
+ * su ciascun canale messaggio restante dello stesso destinatario (WhatsApp -> Telegram -> Email), mai sul telefono;
+ * l'esito e' tracciato con l'audit `notification.channel_fallback`. Non c'e' cascata per le risposte mancanti.
+ *
  * Telefono (booking.notice / check.fallback_call): una sola linea per volta con lo stesso gestore. L'avviso di
  * prenotazione aspetta PHONE_NOTICE_MIN_DELAY_MS dalla creazione (il gestore e' ancora nella chiamata di verifica),
  * non parte se il numero e' gia' in chiamata con noi, e il limite di chiamate simultanee di Telnyx (90042) rimanda
@@ -22,8 +26,9 @@ import { sendEmail } from "../metering/providers/resend";
 import { dialCall, sendWhatsAppButtons, sendWhatsAppText } from "../metering/providers/telnyx";
 import { ProviderError } from "../metering/providers/errors";
 import { sendPush } from "./push";
-import { resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
+import { fallbackChannelsFor, resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
 import { nextCallTime } from "../domain/phone";
+import { audit } from "../domain/tx";
 import { renderNotification } from "./templates";
 import { isOnActiveCall, markActiveCall, setVoiceContext } from "./voice-context";
 
@@ -160,9 +165,9 @@ export async function processRow(row: OutboxRow): Promise<void> {
   const ctx = await operationContextOf(payload, row);
   const run = <T>(fn: () => Promise<T>) => (ctx ? runInOperation(ctx, fn) : fn());
 
+  let userId = row.userId;
+  let target: ResolvedChannel | undefined;
   try {
-    let userId = row.userId;
-    let target: ResolvedChannel;
     if (row.channel && row.channel !== "pwa") {
       // Canale forzato: indirizzo dal link / telefono del destinatario.
       const resolved = await resolvePreferredChannel({ userId: row.userId, structureId: row.structureId });
@@ -205,8 +210,9 @@ export async function processRow(row: OutboxRow): Promise<void> {
       }
     }
 
+    const chosen: ResolvedChannel = target;
     const outcome = await run(async () => {
-      const o = await sendOnChannel(row, kind, target);
+      const o = await sendOnChannel(row, kind, chosen);
       if (userId && PLAYER_KINDS.has(kind)) {
         const r = renderNotification(kind, payload, brand);
         await sendPush(userId, { title: r.title, body: r.text.split("\n")[0] ?? r.title, tag: kind }).catch((e) =>
@@ -251,22 +257,101 @@ export async function processRow(row: OutboxRow): Promise<void> {
     const retryable = e instanceof ProviderError ? e.retryable : false;
     const giveUp = !retryable || row.attempts >= OUTBOX_MAX_ATTEMPTS;
     console.error(`[dispatcher] ${row.kind} ${row.id} attempt ${row.attempts}: ${err.message}`);
+    let lastError = err.message.slice(0, 500);
+    // Solo un rifiuto definitivo dell'invio (ProviderError non riprovabile): un errore dopo l'invio, o un timeout
+    // ripetuto, potrebbe essere un messaggio gia' consegnato e il ripiego lo duplicherebbe.
+    const rejected = e instanceof ProviderError && !e.retryable;
+    if (rejected && target && userId && isFallbackEligible(kind, row, target)) {
+      const fb = await tryFallback(row, kind, target.channel, userId, err.message, run);
+      if (fb.sent) return;
+      lastError = fb.note ? `${err.message.slice(0, 500 - fb.note.length - 1)} ${fb.note}` : lastError;
+    }
     await db
       .update(outbox)
       .set({
         status: giveUp ? "failed" : "pending",
-        lastError: err.message.slice(0, 500),
+        lastError,
         nextAttemptAt: new Date(Date.now() + backoffMs(row.attempts)),
       })
       .where(eq(outbox.id, row.id));
     if (giveUp && (kind === "check.fallback_call" || kind === "booking.notice") && row.channel !== "pwa") {
       try {
-        await domainCommands.recordCallOutcome({ outboxId: row.id, outcome: "failed" });
+        await domainCommands.recordCallOutcome({ outboxId: row.id, outcome: "failed", reason: lastError, channel: target?.channel });
       } catch (e2) {
         console.error("[dispatcher] recordCallOutcome failed:", (e2 as Error).message);
       }
     }
   }
+}
+
+/** Il ripiego vale per i soli avvisi al gestore, su un canale messaggio e mai se il canale era forzato al telefono. */
+function isFallbackEligible(kind: NotificationKind, row: OutboxRow, target: ResolvedChannel): boolean {
+  if (kind !== "check.request" && kind !== "booking.notice") return false;
+  if (row.channel === "phone") return false;
+  return target.channel === "whatsapp" || target.channel === "telegram" || target.channel === "email";
+}
+
+/**
+ * Rifiuto definitivo del provider: ogni canale alternativo e' tentato UNA volta, in ordine. Il primo che riesce chiude
+ * la riga come `sent` (lastError conserva il motivo originale). La riga non resta mai `pending`: si rischierebbe un
+ * doppio invio. Ritorna `sent: false` (con una nota sugli alternativi falliti) se nessuno ha funzionato.
+ */
+async function tryFallback(
+  row: OutboxRow,
+  kind: NotificationKind,
+  from: ResolvedChannel["channel"],
+  userId: string,
+  reason: string,
+  run: <T>(fn: () => Promise<T>) => Promise<T>,
+): Promise<{ sent: boolean; note?: string }> {
+  let alternates: ResolvedChannel[] = [];
+  try {
+    alternates = await fallbackChannelsFor({ userId, structureId: row.structureId }, [from]);
+  } catch (e) {
+    console.error("[dispatcher] fallback lookup failed:", (e as Error).message);
+  }
+  const failed: string[] = [];
+  for (const alt of alternates) {
+    let outcome: Outcome | null = null;
+    let altReason = "";
+    try {
+      outcome = await run(() => sendOnChannel(row, kind, alt));
+    } catch (e) {
+      altReason = (e as Error).message;
+      failed.push(alt.channel);
+    }
+    try {
+      await run(() =>
+        audit(db, {
+          type: "notification.channel_fallback",
+          entityType: "outbox",
+          entityId: row.id,
+          payload: { kind, from, to: alt.channel, reason: outcome ? reason : altReason, ok: Boolean(outcome) },
+        }),
+      );
+    } catch (e) {
+      console.error("[dispatcher] fallback audit failed:", (e as Error).message);
+    }
+    if (outcome) {
+      console.warn(`[dispatcher] ${row.kind} ${row.id}: ${from} rejected, sent on ${alt.channel}`);
+      try {
+        await db
+          .update(outbox)
+          .set({
+            status: "sent",
+            providerRef: outcome.providerRef ?? null,
+            sentAt: new Date(),
+            lastError: `fallback ${from}->${alt.channel}: ${reason}`.slice(0, 500),
+          })
+          .where(eq(outbox.id, row.id));
+      } catch (e) {
+        // Il messaggio e' partito: non si interrompe il lotto. La riga resta affittata e verra' ripresa.
+        console.error(`[dispatcher] ${row.kind} ${row.id}: fallback sent but row update failed:`, (e as Error).message);
+      }
+      return { sent: true };
+    }
+  }
+  return { sent: false, note: failed.length ? `(fallback failed: ${failed.join(", ")})` : undefined };
 }
 
 /** Le domande di verifica non squillano fuori dalle finestre di chiamata della struttura. */

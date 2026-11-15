@@ -9,7 +9,8 @@ import { ProviderError } from "./errors";
 
 const BASE = "https://api.telnyx.com/v2";
 
-async function telnyxPost(path: string, body: unknown, timeoutMs = 15_000): Promise<{ data?: Record<string, any> }> {
+/** Esportata per i test: la POST misurata verso Telnyx con l'errore completo. */
+export async function telnyxPost(path: string, body: unknown, timeoutMs = 15_000): Promise<{ data?: Record<string, any> }> {
   let res: Response;
   try {
     res = await fetch(`${BASE}${path}`, {
@@ -21,11 +22,14 @@ async function telnyxPost(path: string, body: unknown, timeoutMs = 15_000): Prom
   } catch (e) {
     throw new ProviderError(`Telnyx ${path} network error: ${(e as Error).message}`, "telnyx", true);
   }
-  const json = (await res.json().catch(() => ({}))) as { data?: Record<string, any>; errors?: { code?: string; title?: string }[] };
+  const json = (await res.json().catch(() => ({}))) as { data?: Record<string, any>; errors?: { code?: string; title?: string; detail?: string; meta?: unknown }[] };
   if (!res.ok) {
     const err = json.errors?.[0];
+    // Motivo completo (code, title, detail, poi meta): last_error dell'outbox e' tagliato a 500 caratteri.
+    const meta = err?.meta === undefined ? "" : (JSON.stringify(err.meta) ?? "").slice(0, 200);
+    const reason = [err?.code ?? "unknown", err?.title, err?.detail, meta].filter(Boolean).join(" - ");
     throw new ProviderError(
-      `Telnyx ${path} ${res.status}: ${err?.code ?? "unknown"} ${err?.title ?? ""}`.trim(),
+      `Telnyx ${path} ${res.status}: ${reason}`,
       "telnyx",
       res.status === 429 || res.status >= 500,
       String(err?.code ?? res.status),

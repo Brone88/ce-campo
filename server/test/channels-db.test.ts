@@ -198,7 +198,148 @@ describe.skipIf(!url)("channels with a real database", () => {
     await M.dispatcher.processRow({ ...row!, attempts: 1 });
     const [after] = await M.db.select().from(M.schema.notificationsOutbox).where(eq(M.schema.notificationsOutbox.id, row!.id));
     expect(after!.status).toBe("failed");
-    expect(after!.lastError).toBe("provider_failure"); // real recordCallOutcome(failed) is installed by importing the domain
+    expect(after!.lastError).toBe("no phone number for recipient"); // real recordCallOutcome(failed) keeps the full reason
+  });
+
+  describe("fallback su rifiuto definitivo del provider (Trello #41)", () => {
+    const REJECT = "Telnyx /messages/whatsapp 400: 10015 - Bad Request - Message failed to send: session window closed";
+    const rejectWa = () => {
+      failNext.whatsapp = new ProviderError(REJECT, "telnyx", false, "10015");
+    };
+    const setup = async (kind: "check.request" | "booking.notice", opts: { telegram?: boolean; email?: boolean } = {}) => {
+      const g = await newUser("gestore", opts.email ? { emailVerifiedAt: new Date() } : {});
+      const [s] = await M.db.insert(M.schema.structures).values({ name: `S ${suffix} ${randomUUID().slice(0, 6)}`, managerUserId: g.id }).returning();
+      const links: (typeof M.schema.channelLinks.$inferInsert)[] = [
+        { userId: g.id, provider: "whatsapp", chatId: `+39333${String(Math.floor(Math.random() * 1e7)).padStart(7, "0")}`, isPrimary: true },
+      ];
+      if (opts.telegram) links.push({ userId: g.id, provider: "telegram", chatId: `tg-${randomUUID()}` });
+      if (opts.email) links.push({ userId: g.id, provider: "email", externalUserId: `e-${randomUUID()}` });
+      await M.db.insert(M.schema.channelLinks).values(links);
+      const op = await M.metering.startOperation({ type: kind === "check.request" ? "availability_check" : "booking_notice", structureId: s!.id, userId: g.id });
+      const [row] = await M.db
+        .insert(M.schema.notificationsOutbox)
+        .values({
+          kind,
+          userId: g.id,
+          structureId: s!.id,
+          payload: { operationId: op.operationId, checkId: randomUUID(), code: "CC-1", fieldName: "Campo 1", startAt: new Date().toISOString(), endAt: new Date().toISOString() },
+        })
+        .returning();
+      return { g, row: { ...row!, attempts: 1 }, op };
+    };
+    const reload = async (id: string) => (await M.db.select().from(M.schema.notificationsOutbox).where(eq(M.schema.notificationsOutbox.id, id)))[0]!;
+    const audits = (id: string) => M.db.select().from(M.schema.eventsAudit).where(eq(M.schema.eventsAudit.entityId, id));
+
+    it("check.request: WhatsApp rejected -> one Telegram message, row sent, audit written", async () => {
+      const { row, op } = await setup("check.request", { telegram: true });
+      rejectWa();
+      await M.dispatcher.processRow(row);
+      const after = await reload(row.id);
+      expect(after.status).toBe("sent");
+      expect(after.providerRef).toMatch(/^fake_tg_/);
+      expect(after.lastError).toContain("fallback whatsapp->telegram");
+      expect(after.lastError).toContain(REJECT);
+      expect(sent.telegram).toHaveLength(1);
+      expect(sent.whatsapp).toHaveLength(0);
+      const a = await audits(row.id);
+      expect(a).toHaveLength(1);
+      expect(a[0]).toMatchObject({ type: "notification.channel_fallback", entityType: "outbox", operationId: op.operationId });
+      expect(a[0]!.payload).toMatchObject({ kind: "check.request", from: "whatsapp", to: "telegram", ok: true, reason: REJECT });
+    });
+
+    it("WhatsApp rejected and no other channel -> failed with the full reason, nothing else sent", async () => {
+      const { row } = await setup("check.request");
+      rejectWa();
+      await M.dispatcher.processRow(row);
+      const after = await reload(row.id);
+      expect(after.status).toBe("failed");
+      expect(after.lastError).toContain(REJECT);
+      expect(sent.telegram).toHaveLength(0);
+      expect(sent.emails).toHaveLength(0);
+      expect(await audits(row.id)).toHaveLength(0);
+    });
+
+    it("WhatsApp rejected and Telegram fails too -> Email is used", async () => {
+      const { g, row } = await setup("check.request", { telegram: true, email: true });
+      rejectWa();
+      failNext.telegram = new ProviderError("Telegram 403: bot blocked", "telegram", false, "403");
+      await M.dispatcher.processRow(row);
+      const after = await reload(row.id);
+      expect(after.status).toBe("sent");
+      expect(after.providerRef).toMatch(/^fake_mail_/);
+      expect(after.lastError).toContain("fallback whatsapp->email");
+      expect(sent.emails).toHaveLength(1);
+      expect(sent.emails[0]!.to).toBe(g.email);
+      const a = await audits(row.id);
+      const summary = a.map((x) => `${(x.payload as { to: string }).to}:${(x.payload as { ok: boolean }).ok}`).sort();
+      expect(summary).toEqual(["email:true", "telegram:false"]);
+    });
+
+    it("all alternates fail -> failed with the original reason, call outcome recorded for booking.notice", async () => {
+      const { row } = await setup("booking.notice", { telegram: true });
+      rejectWa();
+      failNext.telegram = new ProviderError("Telegram 403: bot blocked", "telegram", false, "403");
+      // recordCallOutcome reale: deve conservare il motivo completo, non scrivere "provider_failure".
+      await M.dispatcher.processRow(row);
+      const after = await reload(row.id);
+      expect(after.status).toBe("failed");
+      expect(after.lastError).toContain(REJECT);
+      expect(after.lastError).toContain("fallback failed: telegram");
+      const failedAudit = (await M.db.select().from(M.schema.eventsAudit).where(eq(M.schema.eventsAudit.type, "booking.notice.failed")))
+        .find((a) => (a.payload as { reason?: string }).reason?.includes(REJECT));
+      expect(failedAudit?.payload).toMatchObject({ channel: "whatsapp" });
+    });
+
+    it("production row shape (structureId only): the fallback stays on the gestore who was resolved", async () => {
+      const { row } = await setup("check.request", { telegram: true });
+      await M.db.update(M.schema.notificationsOutbox).set({ userId: null }).where(eq(M.schema.notificationsOutbox.id, row.id));
+      const other = await newUser("gestore");
+      await M.db.insert(M.schema.structureMembers).values({ structureId: row.structureId!, userId: other.id });
+      const tgOther = `tg-${randomUUID()}`;
+      await M.db.insert(M.schema.channelLinks).values({ userId: other.id, provider: "telegram", chatId: tgOther, isPrimary: true });
+      rejectWa();
+      await M.dispatcher.processRow({ ...row, userId: null });
+      const after = await reload(row.id);
+      expect(after.status).toBe("sent");
+      expect(sent.telegram).toHaveLength(1);
+      expect(sent.telegram[0]!.chatId).not.toBe(tgOther);
+      expect(after.lastError).toContain("fallback whatsapp->telegram");
+    });
+
+    it("retryable WhatsApp error at the attempt cap -> failed, no fallback (the message may have been delivered)", async () => {
+      const { row } = await setup("check.request", { telegram: true });
+      failNext.whatsapp = new ProviderError("Telnyx /messages/whatsapp network error: timeout", "telnyx", true);
+      await M.dispatcher.processRow({ ...row, attempts: M.dispatcher.OUTBOX_MAX_ATTEMPTS });
+      const after = await reload(row.id);
+      expect(after.status).toBe("failed");
+      expect(sent.telegram).toHaveLength(0);
+      expect(await audits(row.id)).toHaveLength(0);
+    });
+
+    it("booking.notice: WhatsApp rejected -> Telegram, recordCallOutcome not called", async () => {
+      const { row } = await setup("booking.notice", { telegram: true });
+      rejectWa();
+      const spy = vi.spyOn(domainCommands, "recordCallOutcome").mockResolvedValue();
+      try {
+        await M.dispatcher.processRow(row);
+        const after = await reload(row.id);
+        expect(after.status).toBe("sent");
+        expect(sent.telegram).toHaveLength(1);
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("retryable WhatsApp error below the attempt cap stays pending, no fallback", async () => {
+      const { row } = await setup("check.request", { telegram: true });
+      failNext.whatsapp = new ProviderError("Telnyx /messages/whatsapp 503: unavailable", "telnyx", true, "503");
+      await M.dispatcher.processRow(row);
+      const after = await reload(row.id);
+      expect(after.status).toBe("pending");
+      expect(sent.telegram).toHaveLength(0);
+      expect(await audits(row.id)).toHaveLength(0);
+    });
   });
 
   describe("phone: one line at a time with the same gestore (Trello #43)", () => {

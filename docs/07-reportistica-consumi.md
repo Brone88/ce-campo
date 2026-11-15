@@ -64,7 +64,7 @@ Tipi di operazione:
 | `search` | prenotazione | turni agente del giocatore per costruire e seguire una ricerca (snapshot, risultati, scelta) | `completed` se arriva a un booking, `not_completed` se interrotta/senza esito |
 | `availability_check` | prenotazione | una verifica single-flight verso il gestore: invio WA/TG/voce, risposta, fallback, retry | `completed` se risposta; `not_completed` se scaduta/senza risposta |
 | `booking_commit` | prenotazione | arbitraggio e conferma atomica | `completed` |
-| `booking_notice` | prenotazione | notifica di avvenuta prenotazione al gestore (canale preferito, nessuna cascata) | `completed` / `not_completed` se `failed` |
+| `booking_notice` | prenotazione | notifica di avvenuta prenotazione al gestore (canale preferito; nessuna cascata per mancata risposta, solo ripiego su rifiuto definitivo del provider) | `completed` / `not_completed` se `failed` |
 | `conflict` | prenotazione | segnalazione di variazione/conflitto, alternative, sostituzione | `completed` / `not_completed` |
 | `delegation` | gestore | creazione/revoca di delega di slot (singola, multipla, ricorrente) | `completed` |
 | `external_event` | gestore | occupazione esterna registrata o liberata | `completed` |
@@ -197,8 +197,9 @@ riferimenti (`search_check_refs`: `searchId`, `checkId`) e non portano costo.
    Eventuale ripartizione è una politica commerciale futura (vista «what if»).
 4. **Conversazioni libere.** Del gestore: attribuite alla sua struttura. Del giocatore: non attribuite.
 5. **Notifica e conflitto.** `booking_notice` e `conflict` ereditano la struttura del booking. Il fallback
-   telefonico della verifica resta nell'`availability_check`; la notifica di prenotazione non genera cascata, quindi
-   non produce chiamate di fallback.
+   telefonico della verifica resta nell'`availability_check`; la notifica di prenotazione non genera cascata per mancata risposta, quindi
+   non produce chiamate di fallback. Se il provider rifiuta l'invio, il ripiego sugli altri canali (WhatsApp → Telegram → Email)
+   registra il consumo nella stessa operazione e l'evento di audit `notification.channel_fallback`.
 6. **Gestori con più strutture.** Si attribuisce alla struttura dell'oggetto (campo, slot, booking), non all'utente.
 7. **Account.** `linking` e `verification`: struttura del gestore se l'utente è gestore, altrimenti non attribuite.
 

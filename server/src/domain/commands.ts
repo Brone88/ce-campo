@@ -37,6 +37,10 @@ export interface CallOutcomeInput {
   outboxId: string;
   outcome: "answered" | "no_answer" | "failed";
   providerRef?: string;
+  /** `failed`: motivo completo da conservare in last_error (default "provider_failure"). */
+  reason?: string;
+  /** `failed`: canale su cui e' fallito l'invio, per l'audit (default "phone"). */
+  channel?: string;
 }
 
 export interface DomainCommands {

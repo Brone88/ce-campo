@@ -243,13 +243,13 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
     // technical failure: logged for operations, never duplicated into a retry loop, booking untouched
     await db
       .update(notificationsOutbox)
-      .set({ status: "failed", lastError: "provider_failure", providerRef: input.providerRef ?? row.providerRef, attempts: attempt })
+      .set({ status: "failed", lastError: input.reason?.slice(0, 500) ?? "provider_failure", providerRef: input.providerRef ?? row.providerRef, attempts: attempt })
       .where(eq(notificationsOutbox.id, row.id));
     await db.insert(schema.eventsAudit).values({
       type: isNotice ? "booking.notice.failed" : `${prefix}.failed`,
       ...entity,
       actorRole: "system",
-      payload: { attempt, channel: "phone" },
+      payload: { attempt, channel: input.channel ?? "phone", ...(input.reason ? { reason: input.reason.slice(0, 500) } : {}) },
       operationId: operationId ?? null,
     });
     if (isNotice && operationId) await completeOperation(operationId, "not_completed");

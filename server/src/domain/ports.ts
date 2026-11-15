@@ -16,7 +16,7 @@ import { currentOperation } from "../metering";
 export type NotificationKind =
   | "check.request" // anonymous availability question to the gestore (docs/03 §2)
   | "check.fallback_call" // phone fallback for an unanswered check (D2)
-  | "booking.notice" // «Prenotazione effettuata» to the gestore, preferred channel only (docs/03 §4)
+  | "booking.notice" // «Prenotazione effettuata» to the gestore, preferred channel; a provider rejection retries on the other message channels (Trello #41)
   | "player.booked" // to the player: booking done (auto)
   | "player.option_available" // to the player: «Vuoi prenotare? Sì / No» (manual alternative)
   | "player.option_lost" // option no longer available
