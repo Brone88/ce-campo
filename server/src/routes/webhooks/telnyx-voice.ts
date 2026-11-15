@@ -2,7 +2,7 @@
  * Voce Telnyx.
  *  - POST /webhooks/telnyx/voice/inbound: eventi Call Control di ENTRAMBE le direzioni (stesso URL della Voice App).
  *    incoming + call.initiated: gate whitelist -> answer con assistente / reject.
- *    outgoing + call.answered: avvia l'assistente (ai_assistant_start).
+ *    call.answered di una chiamata nostra (outboxId nel client_state): avvia l'assistente (ai_assistant_start).
  *    call.hangup: durata connessa -> usage + domainCommands.recordCallOutcome.
  *  - POST /webhooks/telnyx/assistant/init: variabili dinamiche del Telnyx AI Assistant (brand da env).
  *  - POST /webhooks/telnyx/assistant/tools/record-structure-response: risposta della struttura -> answerCheck.
@@ -84,11 +84,20 @@ async function onInitiated(p: CallPayload): Promise<void> {
   await runInOperation(op, () => (authorized ? answerCallWithAssistant(callId) : rejectCall(callId)));
 }
 
+/**
+ * Telnyx manda `direction` solo su call.initiated: su call.answered e call.hangup manca. Le chiamate in uscita
+ * le facciamo solo noi e portano sempre `outboxId` nel client_state, che Telnyx ripete su ogni evento.
+ */
+export function outboxIdOfCall(p: Pick<CallPayload, "client_state">): string | undefined {
+  const id = decodeClientState(p.client_state)?.outboxId;
+  return id ? String(id) : undefined;
+}
+
 async function onAnswered(p: CallPayload): Promise<void> {
   const callId = p.call_control_id!;
-  await setVoiceContext(callId, { answeredAt: new Date().toISOString(), direction: p.direction === "outgoing" ? "outgoing" : "incoming" });
-  if (p.direction === "outgoing" && decodeClientState(p.client_state)?.outboxId) {
-    const outboxId = String(decodeClientState(p.client_state)!.outboxId);
+  const outboxId = outboxIdOfCall(p) ?? (await getVoiceContext(callId))?.outboxId;
+  await setVoiceContext(callId, { answeredAt: new Date().toISOString(), direction: outboxId ? "outgoing" : "incoming" });
+  if (outboxId) {
     const op = await ensureOperationFor({ outboxId, channel: "voice", actorRole: "system" });
     await runInOperation(op, () => startAssistant(callId));
   }
@@ -97,12 +106,11 @@ async function onAnswered(p: CallPayload): Promise<void> {
 async function onHangup(p: CallPayload): Promise<void> {
   const callId = p.call_control_id!;
   const ctx = await getVoiceContext(callId);
-  const state = decodeClientState(p.client_state);
-  const outboxId = ctx?.outboxId ?? (state?.outboxId ? String(state.outboxId) : undefined);
+  const outboxId = ctx?.outboxId ?? outboxIdOfCall(p);
   const end = p.end_time ? Date.parse(p.end_time) : Date.now();
   const answeredAt = ctx?.answeredAt ? Date.parse(ctx.answeredAt) : NaN;
   const seconds = Number.isFinite(answeredAt) && Number.isFinite(end) ? Math.max(0, Math.round((end - answeredAt) / 1000)) : 0;
-  const direction = p.direction === "outgoing" ? "outbound" : "inbound";
+  const direction = outboxId ? "outbound" : "inbound";
 
   const op = await ensureOperationFor({ outboxId, channel: "voice", actorRole: outboxId ? "system" : "gestore" });
   await runInOperation(op, () => recordCallHangup(callId, seconds, direction));
