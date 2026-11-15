@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { lastEmailCode, sent } from "./fakes/providers";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { failNext, lastEmailCode, sent } from "./fakes/providers";
+import { ProviderError } from "../src/metering/providers/errors";
+import { domainCommands } from "../src/domain/commands";
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -20,6 +22,10 @@ describe.skipIf(!url)("channels with a real database", () => {
       linking: await import("../src/channels/linking"),
       otp: await import("../src/channels/verify/otp"),
       dispatcher: await import("../src/channels/dispatcher"),
+      voice: await import("../src/channels/voice-context"),
+      webhook: await import("../src/routes/webhooks/telnyx-voice"),
+      ...(await import("../src/domain")),
+      domainConfig: (await import("../src/domain/config")).domainConfig,
       metering: await import("../src/metering"),
       ports: await import("../src/domain/ports"),
       push: await import("../src/http/push"),
@@ -134,7 +140,8 @@ describe.skipIf(!url)("channels with a real database", () => {
   });
 
   it("dispatcher: gestore without channels is called (phone, D2 bis); the call goes out through the provider", async () => {
-    const g = await newUser("gestore", { phoneE164: "+393331112222", phoneVerifiedAt: new Date() });
+    const phone = "+39333" + String(Math.floor(Math.random() * 1e7)).padStart(7, "0"); // unique: dialing marks the number as on a call
+    const g = await newUser("gestore", { phoneE164: phone, phoneVerifiedAt: new Date() });
     const [s] = await M.db.insert(M.schema.structures).values({ name: `S ${suffix}`, managerUserId: g.id }).returning();
     const op = await M.metering.startOperation({ type: "booking_notice", structureId: s!.id, userId: g.id });
     const [row] = await M.db
@@ -143,13 +150,14 @@ describe.skipIf(!url)("channels with a real database", () => {
         kind: "booking.notice",
         userId: g.id,
         structureId: s!.id,
+        createdAt: new Date(Date.now() - 10 * 60_000),
         payload: { operationId: op.operationId, code: "CC-1", fieldName: "Campo 1", startAt: new Date().toISOString() },
       })
       .returning();
     await M.dispatcher.processRow({ ...row!, attempts: 1 });
     const [after] = await M.db.select().from(M.schema.notificationsOutbox).where(eq(M.schema.notificationsOutbox.id, row!.id));
     expect(after!.status).toBe("sent");
-    expect(sent.calls).toContainEqual(expect.objectContaining({ to: "+393331112222", clientState: { outboxId: row!.id, kind: "booking.notice" } }));
+    expect(sent.calls).toContainEqual(expect.objectContaining({ to: phone, clientState: { outboxId: row!.id, kind: "booking.notice" } }));
   });
 
   it("dispatcher: a player notification queued without operationId is attributed to its search, push included", async () => {
@@ -190,6 +198,145 @@ describe.skipIf(!url)("channels with a real database", () => {
     await M.dispatcher.processRow({ ...row!, attempts: 1 });
     const [after] = await M.db.select().from(M.schema.notificationsOutbox).where(eq(M.schema.notificationsOutbox.id, row!.id));
     expect(after!.status).toBe("failed");
-    expect(after!.lastError).toContain("no phone");
+    expect(after!.lastError).toBe("provider_failure"); // real recordCallOutcome(failed) is installed by importing the domain
+  });
+
+  describe("phone: one line at a time with the same gestore (Trello #43)", () => {
+    const newPhone = () => "+39333" + String(Math.floor(Math.random() * 1e7)).padStart(7, "0");
+    const setup = async (kind: "booking.notice" | "check.fallback_call", opts: { ageMs?: number; payload?: Record<string, unknown> } = {}) => {
+      const phone = newPhone();
+      const g = await newUser("gestore", { phoneE164: phone, phoneVerifiedAt: new Date() });
+      const [s] = await M.db.insert(M.schema.structures).values({ name: `S ${suffix} ${randomUUID().slice(0, 6)}`, managerUserId: g.id }).returning();
+      const op = await M.metering.startOperation({ type: "booking_notice", structureId: s!.id, userId: g.id });
+      const [row] = await M.db
+        .insert(M.schema.notificationsOutbox)
+        .values({
+          kind,
+          userId: g.id,
+          structureId: s!.id,
+          createdAt: new Date(Date.now() - (opts.ageMs ?? 10 * 60_000)),
+          payload: { operationId: op.operationId, code: "CC-1", fieldName: "Campo 1", startAt: new Date().toISOString(), ...opts.payload },
+        })
+        .returning();
+      return { phone, row: { ...row!, attempts: 3 } };
+    };
+    const reload = async (id: string) => (await M.db.select().from(M.schema.notificationsOutbox).where(eq(M.schema.notificationsOutbox.id, id)))[0]!;
+
+    it("a phone booking.notice younger than 120 s is deferred to createdAt + 120 s, not dialed, attempt not consumed", async () => {
+      const { row } = await setup("booking.notice", { ageMs: 5_000 });
+      const spy = vi.spyOn(domainCommands, "recordCallOutcome").mockResolvedValue();
+      try {
+        await M.dispatcher.processRow(row);
+        const after = await reload(row.id);
+        expect(after.status).toBe("pending");
+        expect(after.attempts).toBe(2);
+        expect(after.nextAttemptAt.getTime()).toBe(row.createdAt.getTime() + M.dispatcher.PHONE_NOTICE_MIN_DELAY_MS);
+        expect(sent.calls).toHaveLength(0);
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("a gestore already on a call with us is deferred 60 s, not dialed", async () => {
+      const { phone, row } = await setup("check.fallback_call");
+      await M.voice.markActiveCall(phone, "cc-busy");
+      const before = Date.now();
+      await M.dispatcher.processRow(row);
+      const after = await reload(row.id);
+      expect(after.status).toBe("pending");
+      expect(after.attempts).toBe(2);
+      expect(after.nextAttemptAt.getTime()).toBeGreaterThanOrEqual(before + M.dispatcher.ACTIVE_CALL_DEFER_MS);
+      expect(after.nextAttemptAt.getTime()).toBeLessThan(before + M.dispatcher.ACTIVE_CALL_DEFER_MS + 10_000);
+      expect(sent.calls).toHaveLength(0);
+    });
+
+    it("a successful dial marks the number as on a call and stores peerPhone", async () => {
+      const { phone, row } = await setup("booking.notice");
+      await M.dispatcher.processRow(row);
+      expect(sent.calls).toHaveLength(1);
+      expect(await M.voice.isOnActiveCall(phone)).toBe(true);
+      expect((await M.voice.getVoiceContext(sent.calls[0]!.callControlId))?.peerPhone).toBe(phone);
+    });
+
+    it("Telnyx 90042 is a deferral: pending, deferrals incremented, attempt kept, no recordCallOutcome", async () => {
+      const { row } = await setup("booking.notice", { payload: { deferrals: 2 } });
+      const spy = vi.spyOn(domainCommands, "recordCallOutcome").mockResolvedValue();
+      failNext.call = new ProviderError("Telnyx /calls 403: 90042 concurrent", "telnyx", false, "90042");
+      try {
+        const before = Date.now();
+        await M.dispatcher.processRow(row);
+        const after = await reload(row.id);
+        expect(after.status).toBe("pending");
+        expect(after.attempts).toBe(2);
+        expect((after.payload as { deferrals: number; code: string }).deferrals).toBe(3);
+        expect((after.payload as { code: string }).code).toBe("CC-1");
+        expect(after.nextAttemptAt.getTime()).toBeGreaterThanOrEqual(before + M.dispatcher.BUSY_DEFER_MS);
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("beyond the deferral cap a 90042 runs the real no_answer path: original failed, retry row without deferrals", async () => {
+      const { row } = await setup("booking.notice", { payload: { deferrals: M.dispatcher.MAX_BUSY_DEFERRALS } });
+      failNext.call = new ProviderError("Telnyx /calls 403: 90042 concurrent", "telnyx", false, "90042");
+      const before = Date.now();
+      await M.dispatcher.processRow(row);
+      const original = await reload(row.id);
+      expect(original.status).toBe("failed");
+      expect(original.lastError).toBe("no_answer");
+      const rows = await M.db.select().from(M.schema.notificationsOutbox).where(eq(M.schema.notificationsOutbox.userId, row.userId!));
+      const retry = rows.find((r) => r.id !== row.id && r.kind === "booking.notice");
+      expect(retry).toBeTruthy();
+      expect(retry!.status).toBe("pending");
+      expect(retry!.channel).toBe("phone");
+      const rp = retry!.payload as Record<string, unknown>;
+      expect(rp.phoneAttempt).toBe(2);
+      expect(rp).not.toHaveProperty("deferrals");
+      const expected = before + M.domainConfig.phoneRetryIntervalMin * 60_000;
+      expect(Math.abs(retry!.nextAttemptAt.getTime() - expected)).toBeLessThan(30_000);
+    });
+
+    it("webhook: an authorized inbound call marks the number, a rejected one does not, hangup clears it", async () => {
+      const phone = newPhone();
+      await newUser("gestore", { phoneE164: phone, phoneVerifiedAt: new Date() });
+      const stranger = newPhone();
+      const base = { connection_id: "voice-app-test", direction: "incoming", to: "+390000000001" };
+      await M.webhook.onInitiated({ ...base, call_control_id: "in-ok", from: phone });
+      expect(await M.voice.isOnActiveCall(phone)).toBe(true);
+      expect((await M.voice.getVoiceContext("in-ok"))?.peerPhone).toBe(phone);
+      await M.webhook.onInitiated({ ...base, call_control_id: "in-no", from: stranger });
+      expect(await M.voice.isOnActiveCall(stranger)).toBe(false);
+      await M.webhook.onHangup({ call_control_id: "in-ok", from: phone });
+      expect(await M.voice.isOnActiveCall(phone)).toBe(false);
+    });
+
+    it("webhook: hangup without a stored context frees the line from from/to; a different call id leaves it", async () => {
+      const phone = newPhone();
+      await M.voice.markActiveCall(phone, "cc-x");
+      await M.webhook.onHangup({ call_control_id: "cc-other", from: phone });
+      expect(await M.voice.isOnActiveCall(phone)).toBe(true);
+      await M.webhook.onHangup({ call_control_id: "cc-x", from: phone });
+      expect(await M.voice.isOnActiveCall(phone)).toBe(false);
+    });
+
+    it("active-call helpers: mark, clear only on a matching id, expire", async () => {
+      const phone = newPhone();
+      expect(await M.voice.isOnActiveCall(phone)).toBe(false);
+      await M.voice.markActiveCall(phone, "cc-1");
+      expect(await M.voice.isOnActiveCall(phone)).toBe(true);
+      await M.voice.clearActiveCall(phone, "cc-other");
+      expect(await M.voice.isOnActiveCall(phone)).toBe(true);
+      await M.voice.clearActiveCall(phone, "cc-1");
+      expect(await M.voice.isOnActiveCall(phone)).toBe(false);
+      // a newer call replaces the row: the old call hanging up must not free the line
+      await M.voice.markActiveCall(phone, "cc-2");
+      await M.voice.markActiveCall(phone, "cc-3");
+      await M.voice.clearActiveCall(phone, "cc-2");
+      expect(await M.voice.isOnActiveCall(phone)).toBe(true);
+      // expired rows are ignored
+      expect(await M.voice.isOnActiveCall(phone, new Date(Date.now() + M.voice.ACTIVE_CALL_TTL_MS + 1000))).toBe(false);
+    });
   });
 });

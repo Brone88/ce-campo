@@ -275,13 +275,15 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
     // retries of a fallback question stay inside the allowed call windows
     notBefore = (await nextCallTime(row.structureId, notBefore)) ?? notBefore;
   }
+  // the busy-deferral counter belongs to the row that was deferred, not to its retries
+  const { deferrals: _deferrals, ...rest } = payload;
   await db.insert(notificationsOutbox).values({
     kind: row.kind,
     userId: row.userId,
     structureId: row.structureId,
     bookingId: row.bookingId,
     channel: "phone",
-    payload: { ...payload, phoneAttempt: attempt + 1 },
+    payload: { ...rest, phoneAttempt: attempt + 1 },
     nextAttemptAt: notBefore,
   });
 }

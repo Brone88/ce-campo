@@ -2,7 +2,7 @@
  * Stato di una chiamata: call_control_id -> contesto (outbox, variabili, risposta, durata).
  * Persistito in idempotency_keys (scadenza 6 ore) per non dipendere dalla memoria del processo.
  */
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 
 export interface VoiceContext {
@@ -18,6 +18,8 @@ export interface VoiceContext {
   /** Operazione della chiamata (docs/07): i tool girano dentro questa. */
   operationId?: string;
   operationType?: string;
+  /** Numero E.164 dell'altro capo della chiamata (chiamante o chiamato): serve a liberare la linea occupata. */
+  peerPhone?: string;
 }
 
 const ctxKey = (callControlId: string) => `voice-ctx:${callControlId}`;
@@ -68,4 +70,32 @@ export async function storeCallResult(token: string, result: unknown): Promise<b
         where key = ${tokKey(token)} and response->>'result' is null returning key`,
   );
   return r.rows.length > 0;
+}
+
+/* ───────────────────────── Chiamate attive per numero ───────────────────────── */
+
+/** Rete di sicurezza: la chiamata dell'assistente dura al massimo 180 s, l'hangup libera il numero prima. */
+export const ACTIVE_CALL_TTL_MS = 15 * 60_000;
+const activeKey = (phone: string) => `voice-active:${phone}`;
+
+/** Segna `phone` come "in chiamata con noi" (una riga per numero, l'ultima chiamata vince). */
+export async function markActiveCall(phone: string, callControlId: string): Promise<void> {
+  const response = { callControlId };
+  const expiresAt = new Date(Date.now() + ACTIVE_CALL_TTL_MS);
+  await db
+    .insert(schema.idempotencyKeys)
+    .values({ key: activeKey(phone), scope: "voice", response, expiresAt })
+    .onConflictDoUpdate({ target: schema.idempotencyKeys.key, set: { response, expiresAt } });
+}
+
+/** Libera il numero, ma solo se la riga appartiene ancora a questa chiamata. */
+export async function clearActiveCall(phone: string, callControlId: string): Promise<void> {
+  await db
+    .delete(schema.idempotencyKeys)
+    .where(and(eq(schema.idempotencyKeys.key, activeKey(phone)), sql`${schema.idempotencyKeys.response}->>'callControlId' = ${callControlId}`));
+}
+
+export async function isOnActiveCall(phone: string, now: Date = new Date()): Promise<boolean> {
+  const [row] = await db.select().from(schema.idempotencyKeys).where(eq(schema.idempotencyKeys.key, activeKey(phone))).limit(1);
+  return !!row && !!row.expiresAt && row.expiresAt.getTime() > now.getTime();
 }

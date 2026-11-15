@@ -343,7 +343,8 @@ describe("production surface", () => {
     const [row] = (await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.bookingId, b!.id))).filter((r) => r.kind === "booking.notice");
     expect(row).toBeTruthy();
     expect(row!.structureId).toBe(s1.id);
-    await processRow({ ...row!, attempts: 1 });
+    // the notice waits PHONE_NOTICE_MIN_DELAY_MS after creation: simulate it being due
+    await processRow({ ...row!, attempts: 1, createdAt: new Date(Date.now() - 10 * 60_000) });
     const [after] = await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.id, row!.id));
     expect(after!.status).toBe("sent");
     void dispatchOnce;

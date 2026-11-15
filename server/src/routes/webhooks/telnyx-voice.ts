@@ -19,7 +19,7 @@ import { bearerMatches } from "../../channels/secrets";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
 import { baseVoiceVariables, todayForVoice } from "../../channels/templates";
 import { identifyGestoreCaller } from "../../channels/voice-identity";
-import { getCallToken, getVoiceContext, saveCallToken, setVoiceContext, storeCallResult } from "../../channels/voice-context";
+import { clearActiveCall, getCallToken, getVoiceContext, markActiveCall, saveCallToken, setVoiceContext, storeCallResult } from "../../channels/voice-context";
 import { domainCommands } from "../../domain/commands";
 import { registerAssistantTools, structureVariables } from "./telnyx-tools";
 import { runInOperation } from "../../metering";
@@ -66,7 +66,7 @@ type CallPayload = {
   hangup_cause?: string;
 };
 
-async function onInitiated(p: CallPayload): Promise<void> {
+export async function onInitiated(p: CallPayload): Promise<void> {
   const callId = p.call_control_id!;
   if (p.direction !== "incoming") return; // chiamata in uscita: la gestiamo noi
   if (p.connection_id !== env.TELNYX_VOICE_APP_ID) {
@@ -80,7 +80,8 @@ async function onInitiated(p: CallPayload): Promise<void> {
   console.log("[voice] inbound", { authorized, callerLast4: caller?.slice(-4) ?? "UNKNOWN" });
   const op = await ensureOperationFor({ channel: "voice", actorRole: "gestore" });
   const who = authorized && caller ? await identifyGestoreCaller(caller) : { userId: null, structureIds: [] };
-  await setVoiceContext(callId, { direction: "incoming", operationId: op.operationId, operationType: op.type, gestoreUserId: who.userId, structureIds: who.structureIds });
+  await setVoiceContext(callId, { direction: "incoming", operationId: op.operationId, operationType: op.type, gestoreUserId: who.userId, structureIds: who.structureIds, peerPhone: authorized && caller ? caller : undefined });
+  if (authorized && caller) await markActiveCall(caller, callId);
   await runInOperation(op, () => (authorized ? answerCallWithAssistant(callId) : rejectCall(callId)));
 }
 
@@ -103,7 +104,7 @@ async function onAnswered(p: CallPayload): Promise<void> {
   }
 }
 
-async function onHangup(p: CallPayload): Promise<void> {
+export async function onHangup(p: CallPayload): Promise<void> {
   const callId = p.call_control_id!;
   const ctx = await getVoiceContext(callId);
   const outboxId = ctx?.outboxId ?? outboxIdOfCall(p);
@@ -111,6 +112,9 @@ async function onHangup(p: CallPayload): Promise<void> {
   const answeredAt = ctx?.answeredAt ? Date.parse(ctx.answeredAt) : NaN;
   const seconds = Number.isFinite(answeredAt) && Number.isFinite(end) ? Math.max(0, Math.round((end - answeredAt) / 1000)) : 0;
   const direction = outboxId ? "outbound" : "inbound";
+  // Senza contesto: l'altro capo e' `to` se l'abbiamo chiamato noi, `from` altrimenti. clearActiveCall tocca solo la riga di questa chiamata.
+  const peer = ctx?.peerPhone ?? normalizePhone(outboxId ? p.to : p.from);
+  if (peer) await clearActiveCall(peer, callId).catch((e) => console.error("[voice] clearActiveCall failed:", (e as Error).message));
 
   const op = await ensureOperationFor({ outboxId, channel: "voice", actorRole: outboxId ? "system" : "gestore" });
   await runInOperation(op, () => recordCallHangup(callId, seconds, direction));

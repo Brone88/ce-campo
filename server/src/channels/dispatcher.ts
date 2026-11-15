@@ -3,6 +3,11 @@
  * FOR UPDATE SKIP LOCKED, risolve il canale, renderizza il template e invia dentro l'operazione
  * indicata da payload.operationId. Retry con backoff solo sugli errori tecnici.
  *
+ * Telefono (booking.notice / check.fallback_call): una sola linea per volta con lo stesso gestore. L'avviso di
+ * prenotazione aspetta PHONE_NOTICE_MIN_DELAY_MS dalla creazione (il gestore e' ancora nella chiamata di verifica),
+ * non parte se il numero e' gia' in chiamata con noi, e il limite di chiamate simultanee di Telnyx (90042) rimanda
+ * la riga senza consumare tentativi; oltre MAX_BUSY_DEFERRALS passa alla policy di richiamata (no_answer).
+ *
  * Avvio: `startOutboxDispatcher()` (una riga in src/index.ts). I job del task 3 NON devono fare
  * un secondo polling dello stesso outbox.
  */
@@ -18,8 +23,9 @@ import { dialCall, sendWhatsAppButtons, sendWhatsAppText } from "../metering/pro
 import { ProviderError } from "../metering/providers/errors";
 import { sendPush } from "./push";
 import { resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
+import { nextCallTime } from "../domain/phone";
 import { renderNotification } from "./templates";
-import { setVoiceContext } from "./voice-context";
+import { isOnActiveCall, markActiveCall, setVoiceContext } from "./voice-context";
 
 const { notificationsOutbox: outbox, operations } = schema;
 type OutboxRow = typeof outbox.$inferSelect;
@@ -27,6 +33,16 @@ type OutboxRow = typeof outbox.$inferSelect;
 export const OUTBOX_MAX_ATTEMPTS = 5;
 const LEASE_MS = 2 * 60_000;
 const BACKOFF_BASE_MS = 30_000;
+
+/** Un avviso di prenotazione al telefono non parte prima di cosi' tanto dalla creazione. */
+export const PHONE_NOTICE_MIN_DELAY_MS = 120_000;
+/** Rinvio quando il gestore e' gia' in chiamata con noi. */
+export const ACTIVE_CALL_DEFER_MS = 60_000;
+/** Rinvio quando Telnyx rifiuta per limite di chiamate simultanee. */
+export const BUSY_DEFER_MS = 90_000;
+export const MAX_BUSY_DEFERRALS = 15;
+/** Codici Telnyx (confrontati come stringa) che significano "troppe chiamate", non un guasto. */
+export const TELNYX_BUSY_CODES: ReadonlySet<string> = new Set(["90042"]);
 
 export const backoffMs = (attempts: number) => BACKOFF_BASE_MS * 2 ** Math.max(0, attempts - 1);
 
@@ -129,7 +145,8 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
         return { status: "sent", note: "phone_primary_pwa_only" };
       }
       const res = await dialCall(target.address, { outboxId: row.id, kind });
-      await setVoiceContext(res.callControlId, { outboxId: row.id, kind, variables: r.voiceVariables });
+      await setVoiceContext(res.callControlId, { outboxId: row.id, kind, variables: r.voiceVariables, peerPhone: target.address });
+      await markActiveCall(target.address, res.callControlId).catch((e) => console.error("[dispatcher] markActiveCall failed:", (e as Error).message));
       return { status: "sent", providerRef: res.callControlId };
     }
     case "pwa":
@@ -157,6 +174,24 @@ export async function processRow(row: OutboxRow): Promise<void> {
       target = resolved;
     }
 
+    if (target.channel === "phone" && (kind === "booking.notice" || kind === "check.fallback_call")) {
+      let until: number | null = null;
+      if (kind === "booking.notice" && Date.now() < row.createdAt.getTime() + PHONE_NOTICE_MIN_DELAY_MS) {
+        until = row.createdAt.getTime() + PHONE_NOTICE_MIN_DELAY_MS;
+      } else if (await isOnActiveCall(target.address)) {
+        until = Date.now() + ACTIVE_CALL_DEFER_MS;
+      }
+      if (until !== null) {
+        // claimDue ha gia' contato il tentativo: non si consuma per un rinvio.
+        const at = await withinCallWindow(row, kind, new Date(until));
+        await db
+          .update(outbox)
+          .set({ attempts: row.attempts - 1, nextAttemptAt: at })
+          .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+        return;
+      }
+    }
+
     const outcome = await run(async () => {
       const o = await sendOnChannel(row, kind, target);
       if (userId && PLAYER_KINDS.has(kind)) {
@@ -173,6 +208,32 @@ export async function processRow(row: OutboxRow): Promise<void> {
       .where(eq(outbox.id, row.id));
   } catch (e) {
     const err = e as Error;
+    if (isPhoneBusy(e, row, kind)) {
+      const deferrals = (Number(payload.deferrals) || 0) + 1;
+      if (deferrals <= MAX_BUSY_DEFERRALS) {
+        console.warn(`[dispatcher] ${row.kind} ${row.id}: phone busy, deferral ${deferrals}/${MAX_BUSY_DEFERRALS}`);
+        const at = await withinCallWindow(row, kind, new Date(Date.now() + BUSY_DEFER_MS));
+        await db
+          .update(outbox)
+          .set({
+            attempts: row.attempts - 1,
+            nextAttemptAt: at,
+            lastError: err.message.slice(0, 500),
+            payload: { ...payload, deferrals },
+          })
+          .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+        return;
+      }
+      // Troppi rinvii: la normale policy di richiamata (PHONE_RETRY_INTERVAL_MIN) prende il posto.
+      console.error(`[dispatcher] ${row.kind} ${row.id}: phone busy beyond ${MAX_BUSY_DEFERRALS} deferrals -> no_answer`);
+      await db.update(outbox).set({ status: "failed", lastError: err.message.slice(0, 500) }).where(eq(outbox.id, row.id));
+      try {
+        await domainCommands.recordCallOutcome({ outboxId: row.id, outcome: "no_answer" });
+      } catch (e2) {
+        console.error("[dispatcher] recordCallOutcome failed:", (e2 as Error).message);
+      }
+      return;
+    }
     const retryable = e instanceof ProviderError ? e.retryable : false;
     const giveUp = !retryable || row.attempts >= OUTBOX_MAX_ATTEMPTS;
     console.error(`[dispatcher] ${row.kind} ${row.id} attempt ${row.attempts}: ${err.message}`);
@@ -192,6 +253,19 @@ export async function processRow(row: OutboxRow): Promise<void> {
       }
     }
   }
+}
+
+/** Le domande di verifica non squillano fuori dalle finestre di chiamata della struttura. */
+async function withinCallWindow(row: OutboxRow, kind: NotificationKind, at: Date): Promise<Date> {
+  if (kind !== "check.fallback_call" || !row.structureId) return at;
+  return (await nextCallTime(row.structureId, at)) ?? at;
+}
+
+/** Errore Telnyx di limite chiamate simultanee su un invio telefonico. */
+function isPhoneBusy(e: unknown, row: OutboxRow, kind: NotificationKind): boolean {
+  if (!(e instanceof ProviderError) || e.provider !== "telnyx") return false;
+  if (kind !== "check.fallback_call" && kind !== "booking.notice") return false;
+  return row.channel !== "pwa" && TELNYX_BUSY_CODES.has(String(e.code));
 }
 
 async function forcedTarget(channel: string, resolved: ResolvedChannel, row: OutboxRow): Promise<ResolvedChannel> {
