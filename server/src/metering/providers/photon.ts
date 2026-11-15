@@ -41,11 +41,11 @@ interface PhotonFeature {
 const base = () => (env.PHOTON_URL ?? "https://photon.komoot.io").replace(/\/+$/, "");
 const clean = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null);
 
-/** Via e civico (o nome), CAP, citta, regione, paese: senza duplicati. Etichetta dei luoghi generici. */
+/** Via e civico (o nome), citta, regione, paese: senza CAP né duplicati. Etichetta dei luoghi generici. */
 export function addressLabel(feature: PhotonFeature): string {
   const p = feature.properties ?? {};
   const street = p.street ? [p.street, p.housenumber].filter(Boolean).join(" ") : p.name;
-  const parts = [street, p.postcode, p.city || p.town || p.village || p.county, p.state, p.country].filter((x): x is string => Boolean(x));
+  const parts = [street, p.city || p.town || p.village || p.county, p.state, p.country].filter((x): x is string => Boolean(x));
   return [...new Set(parts)].join(", ").slice(0, 200);
 }
 

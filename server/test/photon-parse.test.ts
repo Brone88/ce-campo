@@ -81,6 +81,8 @@ describe("Photon: kind=place e reverse", () => {
     const { reverseGeocode } = await real();
     const [r] = await reverseGeocode(41.88, 12.5);
     expect(r).toMatchObject({ street: "Via Appia", houseNumber: "5", postalCode: "00179", city: "Roma", province: "RM" });
+    // etichetta come per le strutture: civico sì, CAP no
+    expect(r!.label).toBe("Via Appia 5, Roma");
   });
 
   it("HTTP 400/500 -> ProviderError", async () => {
