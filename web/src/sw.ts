@@ -56,8 +56,8 @@ self.addEventListener("push", (event) => {
     self.registration.showNotification(data.title ?? self.registration.scope, {
       body: data.body,
       tag: data.tag,
-      icon: "/icons/icon-192.png?v=2",
-      badge: "/icons/badge-96.png?v=2",
+      icon: "/icons/icon-192.png?v=3",
+      badge: "/icons/badge-96.png?v=3",
       data: { url: data.url ?? "/" },
     }),
   );

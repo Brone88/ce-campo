@@ -350,9 +350,9 @@ WEB_PUBLIC = REPO / "web" / "public"
 LANDING_DIR = REPO / "landing"  # gets the same favicon.svg and favicon.ico
 ICONS_DIR = WEB_PUBLIC / "icons"
 
-# Full-bleed framings: the window is centred on the circle enclosing the mark
-# (C, spot, pin, shadow) and sized so that circle's radius is this fraction of
-# the side. The maskable safe zone is a circle of radius 0.40; 0.30 also stays
+# Full-bleed framings: the window is centred on the C (like the master) and
+# sized so the farthest point of the mark (C, spot, pin, shadow) is this
+# fraction of the side away from the centre. The maskable safe zone is a circle of radius 0.40; 0.30 also stays
 # inside Android's own 66/108 dp safe zone (0.306). iOS only rounds the corners,
 # so the apple icon can show the mark larger.
 SAFE_ZONE_RATIO = 0.40
@@ -404,25 +404,25 @@ def mark_points() -> np.ndarray:
     ]
 
 
-def enclosing_circle(points: np.ndarray, iterations: int = 20000) -> tuple[np.ndarray, float]:
-    """Smallest circle around the points (Badoiu-Clarkson iteration)."""
-    c = points.mean(axis=0)
-    for i in range(1, iterations + 1):
-        far = points[np.argmax(((points - c) ** 2).sum(axis=1))]
-        c = c + (far - c) / (i + 1)
-    return c, float(np.sqrt(((points - c) ** 2).sum(axis=1)).max())
+def c_centre(ring_width: float = RING_WIDTH) -> np.ndarray:
+    """Centre of the C's bounding box (as drawn, with its opening): every format
+    is centred here, like the master, never on the whole mark with the pin."""
+    o = ring_outline(ring_width, 3)
+    return (o.min(axis=0) + o.max(axis=0)) / 2
 
 
-def circle_window(points: np.ndarray, ratio: float) -> Window:
-    c, r = enclosing_circle(points)
-    w = r / ratio
+def _window(c: np.ndarray, w: float) -> Window:
     return (round(float(c[0]) - w / 2, 2), round(float(c[1]) - w / 2, 2), round(w, 2))
 
 
-def box_window(points: np.ndarray, fill: float) -> Window:
-    lo, hi = points.min(axis=0), points.max(axis=0)
-    c, w = (lo + hi) / 2, float((hi - lo).max()) / fill
-    return (round(float(c[0]) - w / 2, 2), round(float(c[1]) - w / 2, 2), round(w, 2))
+def circle_window(points: np.ndarray, ratio: float, centre: np.ndarray) -> Window:
+    """Centred on the C, sized so the farthest mark point is `ratio` of the side away."""
+    return _window(centre, float(np.sqrt(((points - centre) ** 2).sum(axis=1)).max()) / ratio)
+
+
+def box_window(points: np.ndarray, fill: float, centre: np.ndarray) -> Window:
+    """Centred on the C, sized so the mark spans at most `fill` of the side on each axis."""
+    return _window(centre, 2 * float(np.abs(points - centre).max()) / fill)
 
 
 def safe_zone_ratio(window: Window, points: np.ndarray) -> float:
@@ -624,7 +624,7 @@ def write_pwa() -> None:
     save_png(email, ICONS_DIR / "email-logo.png")
 
     # maskable: full-bleed, the mark well inside the 80% safe circle.
-    window = circle_window(points, MASKABLE_MARK_RATIO)
+    window = circle_window(points, MASKABLE_MARK_RATIO, c_centre())
     ratio = safe_zone_ratio(window, points)
     assert ratio < SAFE_ZONE_RATIO, ratio
     print(f"maskable window {window}: mark radius {ratio:.3f} of the side (safe zone {SAFE_ZONE_RATIO})")
@@ -634,14 +634,14 @@ def write_pwa() -> None:
         save_png(maskable.resize((size, size), Image.LANCZOS), ICONS_DIR / f"icon-maskable-{size}.png")
 
     # apple-touch-icon: full-bleed and opaque, iOS rounds it itself.
-    window = circle_window(points, APPLE_MARK_RATIO)
+    window = circle_window(points, APPLE_MARK_RATIO, c_centre())
     print(f"apple window {window}: mark radius {safe_zone_ratio(window, points):.3f} of the side")
     apple = opaque(render(build_svg(window, 0, px=720), 720), "apple-touch-icon")
     save_png(apple.resize((180, 180), Image.LANCZOS), ICONS_DIR / "apple-touch-icon.png")
 
     # favicon.svg: a browser tab shows it at 16 px (32 on a dense screen), so
     # it is the tiny design: chunky ring and pin, no hole, no spot.
-    tiny_window = box_window(flat_mark_points(TINY_RING_WIDTH, TINY_PIN_SCALE), TINY_FILL)
+    tiny_window = box_window(flat_mark_points(TINY_RING_WIDTH, TINY_PIN_SCALE), TINY_FILL, c_centre(TINY_RING_WIDTH))
     tiny = build_flat(
         tiny_window,
         CORNER_RADIUS / SIZE * tiny_window[2],
@@ -659,7 +659,7 @@ def write_pwa() -> None:
     # favicon.ico: the 16 px frame is the tiny design snapped to the palette;
     # 32 and 48 have the pixels for the flat design with its hole and spot.
     flat_points = flat_mark_points()
-    window = box_window(flat_points, FAVICON_FILL)
+    window = box_window(flat_points, FAVICON_FILL, c_centre(FLAT_RING_WIDTH))
     flat = build_flat(window, CORNER_RADIUS / SIZE * window[2])
     big = render(flat.replace("<svg ", '<svg width="512" height="512" ', 1), 512)
     frames = [snap_to_palette(downsample(small, 16)), downsample(big, 32), downsample(big, 48)]
@@ -667,7 +667,7 @@ def write_pwa() -> None:
         write_ico(frames, ico_path)
 
     # BIMI: the flat design, full-bleed square, mark centred for a circle crop.
-    window = circle_window(flat_points, BIMI_MARK_RATIO)
+    window = circle_window(flat_points, BIMI_MARK_RATIO, c_centre(FLAT_RING_WIDTH))
     bimi = build_flat(window, 0, bimi=True)
     bimi_path = OUT_DIR / "bimi.svg"
     bimi_path.write_text(bimi, encoding="utf-8", newline="\n")
@@ -675,7 +675,7 @@ def write_pwa() -> None:
 
     # Notification badge: white silhouette, alpha is all Android uses.
     badge_points = np.r_[ring_outline(BADGE_RING_WIDTH, 3), flat_mark_points()[-73:]]
-    window = box_window(badge_points, BADGE_FILL)
+    window = box_window(badge_points, BADGE_FILL, c_centre(BADGE_RING_WIDTH))
     badge = downsample(render(build_badge(window).replace("{px}", "768"), 768), 96)
     white = Image.new("L", badge.size, 255)
     badge = Image.merge("RGBA", (white, white, white, badge.getchannel("A")))
