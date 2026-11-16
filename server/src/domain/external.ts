@@ -20,13 +20,14 @@ import {
   ACTIVE_BOOKING,
   ACTIVE_SEARCH,
   cancelChecks,
+  cancelOrphanChecks,
   overlappingEvents,
   overlappingSlotRows,
   setSlotRowState,
   slotInfo,
   upsertSlot,
 } from "./slots";
-import { audit, claimKey, lockField, runTx, type Ctx } from "./tx";
+import { audit, claimKey, lockField, queueReevaluate, runTx, type Ctx } from "./tx";
 
 const { externalEvents, bookings, searchOptions, searches, delegationSlots, fields } = schema;
 
@@ -70,7 +71,7 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
   const eventId = ev!.id;
 
   // 1. open verifications on overlapping slots are moot
-  const cancelled = await cancelChecks(tx, p.fieldId, p.from, p.to, "external_busy");
+  const cancelled = await cancelChecks(c, p.fieldId, p.from, p.to, "external_busy");
   if (cancelled.length > 0) c.after.push(() => closeCheckOps(cancelled.map((x) => x.id)));
 
   // 2. slot rows -> EXTERNAL_BUSY / CLOSED (version++), delegated occurrences are excluded with a reason
@@ -128,7 +129,12 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
       });
     }
     touched.add(h.search.id);
+    // the other legs of the structure may need a check of their own now
+    queueReevaluate(c, h.search.id, h.option.structureId);
   }
+  // checks that only waited for the legs just closed are moot
+  const orphans = await cancelOrphanChecks(c, p.fieldId, p.from, p.to);
+  if (orphans.length > 0) c.after.push(() => closeCheckOps(orphans.map((x) => x.id)));
   if (hit.length > 0 || rows.length > 0) {
     await audit(tx, {
       type: "availability.invalidated",

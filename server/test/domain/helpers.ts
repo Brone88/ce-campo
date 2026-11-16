@@ -43,6 +43,7 @@ export function resetConfig() {
   setDomainConfig({
     featureSearchRecap: true,
     gestoreCheckFallbackMinutes: 15,
+    gestoreFieldChoiceMinutes: 10,
     phoneRetryIntervalMin: 10,
     phoneRetryMax: 3,
   });
@@ -175,21 +176,34 @@ export async function search(
   return r.search;
 }
 
+/** The newest check that has `fieldId` among its candidates (a check is per structure and format). */
 export async function checkFor(fieldId: string, start: Date) {
   const [c] = await db
-    .select()
-    .from(schema.availabilityChecks)
-    .where(and(eq(schema.availabilityChecks.fieldId, fieldId), eq(schema.availabilityChecks.startAt, start)))
+    .select({ c: schema.availabilityChecks })
+    .from(schema.availabilityCheckFields)
+    .innerJoin(schema.availabilityChecks, eq(schema.availabilityChecks.id, schema.availabilityCheckFields.checkId))
+    .where(and(eq(schema.availabilityCheckFields.fieldId, fieldId), eq(schema.availabilityChecks.startAt, start)))
     .orderBy(desc(schema.availabilityChecks.requestedAt))
     .limit(1);
-  return c;
+  return c?.c;
 }
 
 export async function checksFor(fieldId: string, start: Date) {
+  const rows = await db
+    .select({ c: schema.availabilityChecks })
+    .from(schema.availabilityCheckFields)
+    .innerJoin(schema.availabilityChecks, eq(schema.availabilityChecks.id, schema.availabilityCheckFields.checkId))
+    .where(and(eq(schema.availabilityCheckFields.fieldId, fieldId), eq(schema.availabilityChecks.startAt, start)));
+  return rows.map((r) => r.c);
+}
+
+/** Candidate rows of a check, by `ord`. */
+export async function candidatesOf(checkId: string) {
   return db
     .select()
-    .from(schema.availabilityChecks)
-    .where(and(eq(schema.availabilityChecks.fieldId, fieldId), eq(schema.availabilityChecks.startAt, start)));
+    .from(schema.availabilityCheckFields)
+    .where(eq(schema.availabilityCheckFields.checkId, checkId))
+    .orderBy(schema.availabilityCheckFields.ord);
 }
 
 export async function answer(
@@ -197,7 +211,7 @@ export async function answer(
   fieldId: string,
   start: Date,
   ans: "yes" | "no",
-  extra: { idempotencyKey?: string } = {},
+  extra: { idempotencyKey?: string; fieldId?: string; fieldOrd?: number } = {},
 ) {
   const c = await checkFor(fieldId, start);
   if (!c) throw new Error("no check for slot");

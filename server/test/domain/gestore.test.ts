@@ -7,6 +7,7 @@ import {
   bookingOfSearch,
   bookingsOf,
   checkFor,
+  checksFor,
   closeDb,
   db,
   delegate,
@@ -201,7 +202,7 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     const view = await stateOf(sr.id);
     expect(view.exhausted).toBe(false);
     expect((await optionState(sr.id, f.id))?.state).toBe("pending");
-    const checks = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.fieldId, f.id));
+    const checks = await checksFor(f.id, start);
     expect(checks.filter((c) => c.status === "CHECKING")).toHaveLength(1); // a fresh single-flight check
     await answer(s, f.id, start, "yes");
     expect((await bookingOfSearch(sr.id))?.fieldId).toBe(f.id);

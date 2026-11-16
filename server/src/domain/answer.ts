@@ -1,18 +1,112 @@
 /** answerCheck: the gestore's SÌ / NO to an anonymous availability check (docs/01 §4, docs/03 §2, UC14/15). */
-import { eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
-import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
-import type { AnswerCheckInput, CommandResult } from "./commands";
+import type { AnswerCheckInput, AnswerCheckResult, NeedsField } from "./commands";
 import { arbitrateSlot } from "./arbitration";
+import { domainConfig } from "./config";
 import { markBusy } from "./external";
 import { finishCheckOp } from "./metering";
-import { cancelCheckOutbox, upsertSlot } from "./slots";
-import { audit, claimKey, lockField, runTx } from "./tx";
+import { scheduler } from "./scheduler";
+import {
+  cancelCheckOutbox,
+  liveCandidates,
+  queueGroupsAt,
+  resetCandidateSlots,
+  upsertSlot,
+  wantedCandidates,
+  type CheckRow,
+  type LiveCandidate,
+} from "./slots";
+import { audit, claimKey, lockFields, queueReevaluate, runTx, type Ctx, type Tx } from "./tx";
 
-const { availabilityChecks, slotStates } = schema;
+const { availabilityChecks, availabilityCheckFields, searchOptions, structures, fields } = schema;
 
-export async function answerCheck(input: AnswerCheckInput): Promise<CommandResult> {
+const choicesOf = (cands: LiveCandidate[]) => cands.map((x) => ({ ord: x.ord, fieldId: x.fieldId, name: x.name }));
+
+async function needsFieldOf(tx: Tx, check: CheckRow, cands: LiveCandidate[]): Promise<NeedsField> {
+  const [st] = await tx.select({ name: structures.name }).from(structures).where(eq(structures.id, check.structureId));
+  return { checkId: check.id, structureName: st?.name ?? "", footballType: check.footballType, choices: choicesOf(cands) };
+}
+
+/** Every field a check may touch: its candidates and the active fields of its format at the structure (same set as evaluation). */
+export async function checkLockSet(check: Pick<CheckRow, "id" | "structureId" | "footballType">): Promise<string[]> {
+  const cands = await db.select({ f: availabilityCheckFields.fieldId }).from(availabilityCheckFields).where(eq(availabilityCheckFields.checkId, check.id));
+  const sameFormat = await db
+    .select({ id: fields.id })
+    .from(fields)
+    .where(and(eq(fields.structureId, check.structureId), eq(fields.footballType, check.footballType), eq(fields.status, "active")));
+  return [...cands.map((c) => c.f), ...sameFormat.map((f) => f.id)];
+}
+
+interface Resolver {
+  userId: string | null;
+  role: "player" | "gestore" | "system" | "admin";
+  channel: string;
+}
+
+/** The yes is final: `chosen` is VERIFIED_FREE, the other candidates go back to UNKNOWN, the slot is arbitrated. */
+async function resolveYes(c: Ctx, check: CheckRow, chosen: LiveCandidate, by: Resolver, reason: string | null): Promise<void> {
+  const { tx } = c;
+  await tx
+    .update(availabilityChecks)
+    .set({
+      status: "ANSWERED",
+      answer: "yes",
+      answeredAt: new Date(),
+      fieldId: chosen.fieldId,
+      occupiedFrom: null,
+      occupiedTo: null,
+      reason,
+      channel: by.channel,
+    })
+    .where(eq(availabilityChecks.id, check.id));
+  await cancelCheckOutbox(tx, [check.id], "answered");
+  await audit(tx, {
+    type: "availability.check.answered",
+    entityType: "check",
+    entityId: check.id,
+    actorUserId: by.userId,
+    actorRole: by.role,
+    payload: { answer: "yes", channel: by.channel, fieldId: chosen.fieldId, from: null, to: null, reason },
+  });
+  c.after.push(() => finishCheckOp(check.id, "completed"));
+
+  // VERIFIED_FREE: free at the moment of the answer, NOT reserved (docs/01 §0.2); the others go back to UNKNOWN
+  await upsertSlot(tx, chosen.fieldId, check.startAt, check.endAt, { state: "VERIFIED_FREE", source: "check", sourceRef: check.id });
+  await resetCandidateSlots(tx, check);
+  // legs on the other fields lose the link: they are evaluated again (a new question if the chosen field is taken)
+  const unlinked = await tx
+    .update(searchOptions)
+    .set({ checkId: null, slotVersion: null, updatedAt: new Date() })
+    .where(and(eq(searchOptions.checkId, check.id), eq(searchOptions.state, "pending"), ne(searchOptions.fieldId, chosen.fieldId)))
+    .returning({ searchId: searchOptions.searchId, structureId: searchOptions.structureId });
+  for (const l of unlinked) queueReevaluate(c, l.searchId, l.structureId);
+  await queueGroupsAt(c, check);
+  await arbitrateSlot(c, chosen.fieldId, check.startAt, check.endAt);
+}
+
+/**
+ * A check that already got its «sì» and waits for the field: if the wanted fields shrank to exactly one, that is the
+ * answer (it is never guessed among several). Called after a drop and when the fallback fires.
+ */
+export async function settleYesPool(checkId: string): Promise<void> {
+  const [probe] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, checkId));
+  if (!probe || probe.status !== "CHECKING" || !probe.yesAt) return;
+  const lockSet = await checkLockSet(probe);
+  await runTx(async (c) => {
+    const { tx } = c;
+    await lockFields(tx, lockSet);
+    const [check] = await tx.select().from(availabilityChecks).where(eq(availabilityChecks.id, checkId)).for("update");
+    if (!check || check.status !== "CHECKING" || !check.yesAt) return;
+    const live = await liveCandidates(tx, check);
+    const pool = await wantedCandidates(tx, check, live);
+    if (pool.length !== 1) return;
+    await resolveYes(c, check, pool[0]!, { userId: null, role: "system", channel: check.channel ?? "system" }, null);
+  });
+}
+
+export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckResult> {
   const [probe] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, input.checkId));
   if (!probe) return { status: "rejected", reason: "not_found" };
   if (!(await canActOnStructure(input.actor, probe.structureId))) return { status: "rejected", reason: "forbidden" };
@@ -23,75 +117,150 @@ export async function answerCheck(input: AnswerCheckInput): Promise<CommandResul
     return { status: "rejected", reason: "invalid_interval" };
   }
 
+  const lockSet = await checkLockSet(probe);
+  const choosing = input.fieldId != null || input.fieldOrd != null;
+  // the choice step has its own key: «yes» and the choice may share the caller's base key, a stale choice never blocks another
+  const key = input.idempotencyKey && choosing ? `${input.idempotencyKey}:f${input.fieldOrd ?? input.fieldId}` : input.idempotencyKey;
+
   return runTx(async (c) => {
     const { tx } = c;
-    await lockField(tx, probe.fieldId);
-    if (!(await claimKey(tx, input.idempotencyKey, "answerCheck"))) return { status: "duplicate" } as CommandResult;
+    // every candidate and every active field of the format is locked (sorted), like the evaluation does
+    await lockFields(tx, lockSet);
+    const candidateRows = await tx.select().from(availabilityCheckFields).where(eq(availabilityCheckFields.checkId, probe.id));
+
+    /** A repeated answer while the field is still to choose gives the choices again, so the surface can re-prompt. */
+    const duplicate = async (check: CheckRow): Promise<AnswerCheckResult> => {
+      if (check.status === "CHECKING" && check.yesAt) {
+        const live = await liveCandidates(tx, check);
+        const pool = await wantedCandidates(tx, check, live);
+        return { status: "duplicate", needsField: await needsFieldOf(tx, check, pool.length ? pool : live) };
+      }
+      return { status: "duplicate" };
+    };
+
+    if (!(await claimKey(tx, key, "answerCheck"))) {
+      const [seen] = await tx.select().from(availabilityChecks).where(eq(availabilityChecks.id, input.checkId));
+      return seen ? duplicate(seen) : ({ status: "duplicate" } as AnswerCheckResult);
+    }
 
     const [check] = await tx.select().from(availabilityChecks).where(eq(availabilityChecks.id, input.checkId)).for("update");
-    if (!check) return { status: "rejected", reason: "not_found" } as CommandResult;
+    if (!check) return { status: "rejected", reason: "not_found" } as AnswerCheckResult;
     if (check.status !== "CHECKING") {
       // repeated callback with the same answer = duplicate; anything else arrives after newer events = stale
-      if (check.status === "ANSWERED" && check.answer === input.answer) return { status: "duplicate" } as CommandResult;
-      return { status: "stale", reason: check.status.toLowerCase() } as CommandResult;
+      if (check.status === "ANSWERED" && check.answer === input.answer) return { status: "duplicate" } as AnswerCheckResult;
+      return { status: "stale", reason: check.status.toLowerCase() } as AnswerCheckResult;
     }
-    const [slot] = await tx
-      .select()
-      .from(slotStates)
-      .where(
-        sql`${slotStates.fieldId} = ${check.fieldId} and ${slotStates.startAt} = ${check.startAt} and ${slotStates.endAt} = ${check.endAt}`,
-      );
-    if (check.slotVersion != null && (!slot || slot.version !== check.slotVersion)) {
-      return { status: "stale", reason: "slot_version" } as CommandResult;
+    if (check.yesAt) {
+      // the gestore already said yes and is choosing the field: a «no» is stale, a repeated «yes» a duplicate
+      if (input.answer === "no") return { status: "stale", reason: "yes_received" } as AnswerCheckResult;
+      if (!choosing) return duplicate(check);
     }
+    if (input.answer === "no" && choosing) return { status: "rejected", reason: "field_not_allowed" } as AnswerCheckResult;
 
+    const live = await liveCandidates(tx, check);
+    if (live.length === 0) return { status: "stale", reason: "slot_version" } as AnswerCheckResult;
+    const wanted = await wantedCandidates(tx, check, live);
+    const pool = wanted.length > 0 ? wanted : live;
     const now = new Date();
-    await tx
-      .update(availabilityChecks)
-      .set({
-        status: "ANSWERED",
-        answer: input.answer,
-        answeredAt: now,
-        occupiedFrom: input.answer === "no" ? from : null,
-        occupiedTo: input.answer === "no" ? to : null,
-        reason: input.reason ?? null,
-        channel: input.actor.channel,
-      })
-      .where(eq(availabilityChecks.id, check.id));
-    await cancelCheckOutbox(tx, [check.id], "answered");
-    await audit(tx, {
-      type: "availability.check.answered",
-      entityType: "check",
-      entityId: check.id,
-      actorUserId: input.actor.userId,
-      actorRole: input.actor.role,
-      payload: { answer: input.answer, channel: input.actor.channel, from: input.answer === "no" ? from : null, to: input.answer === "no" ? to : null, reason: input.reason ?? null },
-    });
-    c.after.push(() => finishCheckOp(check.id, "completed"));
+    const by: Resolver = { userId: input.actor.userId, role: input.actor.role, channel: input.actor.channel };
 
-    if (input.answer === "yes") {
-      // VERIFIED_FREE: free at the moment of the answer, NOT reserved (docs/01 §0.2)
-      await upsertSlot(tx, check.fieldId, check.startAt, check.endAt, {
-        state: "VERIFIED_FREE",
-        source: "check",
-        sourceRef: check.id,
+    if (input.answer === "no") {
+      // no field of the format is free: every live candidate is busy for the requested slot; the interval the gestore
+      // gave counts only when the question is effectively about one field (a single live candidate)
+      const [applyFrom, applyTo] = live.length === 1 ? [from, to] : [check.startAt, check.endAt];
+      await tx
+        .update(availabilityChecks)
+        .set({
+          status: "ANSWERED",
+          answer: "no",
+          answeredAt: now,
+          occupiedFrom: applyFrom,
+          occupiedTo: applyTo,
+          reason: input.reason ?? null,
+          channel: input.actor.channel,
+        })
+        .where(eq(availabilityChecks.id, check.id));
+      await cancelCheckOutbox(tx, [check.id], "answered");
+      await audit(tx, {
+        type: "availability.check.answered",
+        entityType: "check",
+        entityId: check.id,
+        actorUserId: input.actor.userId,
+        actorRole: input.actor.role,
+        payload: { answer: "no", channel: input.actor.channel, from: applyFrom, to: applyTo, reason: input.reason ?? null, fieldIds: live.map((l) => l.fieldId) },
       });
-      await arbitrateSlot(c, check.fieldId, check.startAt, check.endAt);
-    } else {
-      await markBusy(c, {
-        fieldId: check.fieldId,
-        structureId: check.structureId,
-        from,
-        to,
-        kind: input.reason === "closure" ? "closed" : "busy",
-        source: "check_no",
-        note: input.reason,
-        createdByUserId: input.actor.userId,
-        optionState: "unavailable",
-        actor: input.actor,
-      });
+      c.after.push(() => finishCheckOp(check.id, "completed"));
+      for (const cand of live) {
+        await markBusy(c, {
+          fieldId: cand.fieldId,
+          structureId: check.structureId,
+          from: applyFrom,
+          to: applyTo,
+          kind: input.reason === "closure" ? "closed" : "busy",
+          source: "check_no",
+          note: input.reason,
+          createdByUserId: input.actor.userId,
+          optionState: "unavailable",
+          actor: input.actor,
+        });
+      }
+      await queueGroupsAt(c, check);
+      return { status: "applied" } as AnswerCheckResult;
     }
-    return { status: "applied" } as CommandResult;
+
+    // yes: which field?
+    let chosen: LiveCandidate | undefined;
+    if (choosing) {
+      const row = input.fieldId
+        ? candidateRows.find((r) => r.fieldId === input.fieldId)
+        : candidateRows.find((r) => r.ord === input.fieldOrd);
+      if (!row) return { status: "rejected", reason: "invalid_field" } as AnswerCheckResult;
+      chosen = pool.find((l) => l.fieldId === row.fieldId);
+      if (!chosen) {
+        // dropped, taken or nobody waits for it any more: the gestore chooses again among the wanted ones
+        return { status: "stale", reason: "field_unavailable", needsField: await needsFieldOf(tx, check, pool) } as AnswerCheckResult;
+      }
+    } else if (pool.length === 1) {
+      chosen = pool[0];
+    }
+
+    if (!chosen) {
+      // several fields are wanted: remember the yes and ask which one (the fallback call asks only that, later)
+      const fallbackAt = new Date(now.getTime() + domainConfig.gestoreFieldChoiceMinutes * 60_000);
+      const inFlight = await tx.execute(
+        sql`select 1 from notifications_outbox
+            where kind = 'check.fallback_call' and status = 'pending' and payload->>'checkId' = ${check.id} limit 1`,
+      );
+      await tx
+        .update(availabilityChecks)
+        .set({
+          yesAt: now,
+          fallbackAt,
+          channel: input.actor.channel,
+          ...(inFlight.rows.length === 0 ? { phoneAttempts: 0 } : {}),
+        })
+        .where(eq(availabilityChecks.id, check.id));
+      // a call still waiting for its window will now ask only which field
+      if (inFlight.rows.length > 0) {
+        await tx.execute(
+          sql`update notifications_outbox
+              set payload = payload || ${JSON.stringify({ phase: "choose_field", fieldsList: pool.map((p) => p.name).join(", ") })}::jsonb
+              where kind = 'check.fallback_call' and status = 'pending' and payload->>'checkId' = ${check.id}`,
+        );
+      }
+      await audit(tx, {
+        type: "availability.check.yes_pending_field",
+        entityType: "check",
+        entityId: check.id,
+        actorUserId: input.actor.userId,
+        actorRole: input.actor.role,
+        payload: { channel: input.actor.channel, fieldIds: pool.map((p) => p.fieldId) },
+      });
+      c.after.push(() => scheduler.scheduleCheckFallback(check.id, fallbackAt));
+      return { status: "applied", needsField: await needsFieldOf(tx, check, pool) } as AnswerCheckResult;
+    }
+
+    await resolveYes(c, check, chosen, by, input.reason ?? null);
+    return { status: "applied" } as AnswerCheckResult;
   });
 }
-

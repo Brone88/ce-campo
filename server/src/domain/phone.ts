@@ -3,7 +3,7 @@
  * retry of unanswered calls with a limit, escalation. Booking notices never fall back and never
  * change the booking status.
  */
-import { and, eq, lte, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { completeOperation, runInOperation } from "../metering";
 import type { CallOutcomeInput } from "./commands";
@@ -11,11 +11,12 @@ import { domainConfig } from "./config";
 import { refreshSearch } from "./searchState";
 import { enqueueNotification } from "./ports";
 import { finishCheckOp } from "./metering";
-import { cancelCheckOutbox } from "./slots";
+import { settleYesPool } from "./answer";
+import { cancelCheckOutbox, queueGroupsAt, resetCandidateSlots, wantedCandidates } from "./slots";
 import { addDays, isoWeekday, localToUtc, utcToLocal } from "./time";
 import { audit, runTx } from "./tx";
 
-const { callWindows, structures, availabilityChecks, notificationsOutbox, searchOptions, slotStates, operations } = schema;
+const { callWindows, structures, availabilityChecks, notificationsOutbox, searchOptions, operations } = schema;
 
 /** «Durante il giorno 09:00-21:00»: used when the gestore has not configured any window yet. */
 const DEFAULT_WINDOW = { startMinute: 9 * 60, endMinute: 21 * 60 };
@@ -78,6 +79,9 @@ export type FallbackResult =
  * is answered before the window starts the call is withdrawn by answerCheck.
  */
 export async function runCheckFallback(checkId: string, now = new Date()): Promise<FallbackResult> {
+  const [first] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, checkId));
+  // a «sì» is waiting for its field: if the wanted fields shrank to one, that one is the answer and no call is needed
+  if (first?.status === "CHECKING" && first.yesAt) await settleYesPool(checkId);
   const [check] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, checkId));
   if (!check) return { status: "skipped", reason: "not_found" };
   if (check.status !== "CHECKING") return { status: "skipped", reason: "not_checking" };
@@ -86,20 +90,27 @@ export async function runCheckFallback(checkId: string, now = new Date()): Promi
   const notBefore = await nextCallTime(check.structureId, now);
   if (!notBefore) return { status: "skipped", reason: "no_window" };
 
-  const [fieldRow] = await db
-    .select({ fieldName: schema.fields.name, structureName: structures.name })
-    .from(schema.fields)
-    .innerJoin(structures, eq(structures.id, schema.fields.structureId))
-    .where(eq(schema.fields.id, check.fieldId));
+  const [structureRow] = await db.select({ name: structures.name }).from(structures).where(eq(structures.id, check.structureId));
   const ctx = await checkOperationContext(checkId);
 
   const res = await runTx(async (c) => {
     const claimed = await c.tx
       .update(availabilityChecks)
       .set({ phoneAttempts: 1 })
-      .where(and(eq(availabilityChecks.id, checkId), eq(availabilityChecks.status, "CHECKING"), eq(availabilityChecks.phoneAttempts, 0)))
-      .returning({ id: availabilityChecks.id });
+      .where(
+        and(
+          eq(availabilityChecks.id, checkId),
+          eq(availabilityChecks.status, "CHECKING"),
+          eq(availabilityChecks.phoneAttempts, 0),
+          or(isNull(availabilityChecks.fallbackAt), lte(availabilityChecks.fallbackAt, now)),
+        ),
+      )
+      .returning();
     if (claimed.length === 0) return false;
+    // the question is about the format; after a «sì» without a field it only asks which one among the wanted fields
+    // (the phase comes from the claimed row: a yes may have arrived since the first read)
+    const wanted = await wantedCandidates(c.tx, check);
+    const phase = claimed[0]!.yesAt ? "choose_field" : "ask";
     const send = () =>
       enqueueNotification(c.tx, {
         kind: "check.fallback_call",
@@ -109,9 +120,10 @@ export async function runCheckFallback(checkId: string, now = new Date()): Promi
         payload: {
           checkId,
           structureId: check.structureId,
-          structureName: fieldRow?.structureName,
-          fieldId: check.fieldId,
-          fieldName: fieldRow?.fieldName,
+          structureName: structureRow?.name,
+          footballType: check.footballType,
+          fieldsList: wanted.map((w) => w.name).join(", "),
+          phase,
           startAt: check.startAt.toISOString(),
           endAt: check.endAt.toISOString(),
           phoneAttempt: 1,
@@ -123,7 +135,7 @@ export async function runCheckFallback(checkId: string, now = new Date()): Promi
       type: "availability.check.fallback_call.requested",
       entityType: "check",
       entityId: checkId,
-      payload: { notBefore, deferred: notBefore.getTime() > now.getTime() },
+      payload: { notBefore, deferred: notBefore.getTime() > now.getTime(), phase },
     });
     return true;
   });
@@ -148,6 +160,17 @@ export async function sweepDueFallbacks(now = new Date()): Promise<number> {
     const r = await runCheckFallback(d.id, now);
     if (r.status === "enqueued") n++;
   }
+  // a «sì» whose field never came: the phone path is exhausted (nothing queued, nothing recent) -> the check expires
+  const cutoff = new Date(now.getTime() - 60 * 60_000);
+  const stuck = await db.execute(
+    sql`select c.id from availability_checks c
+        where c.status = 'CHECKING' and c.yes_at is not null and c.phone_attempts > 0 and c.yes_at < ${cutoff}
+          and not exists (
+            select 1 from notifications_outbox o
+            where o.kind = 'check.fallback_call' and o.payload->>'checkId' = c.id::text
+              and (o.status = 'pending' or coalesce(o.sent_at, o.created_at) > ${cutoff}))`,
+  );
+  for (const row of stuck.rows as Array<{ id: string }>) await expireCheck(row.id);
   return n;
 }
 
@@ -162,17 +185,9 @@ async function expireCheck(checkId: string) {
       .returning();
     if (!ch) return;
     await cancelCheckOutbox(tx, [checkId], "expired");
-    await tx
-      .update(slotStates)
-      .set({ state: "UNKNOWN", updatedAt: new Date(), version: sql`${slotStates.version} + 1` })
-      .where(
-        and(
-          eq(slotStates.fieldId, ch.fieldId),
-          eq(slotStates.startAt, ch.startAt),
-          eq(slotStates.endAt, ch.endAt),
-          eq(slotStates.state, "CHECKING"),
-        ),
-      );
+    await queueGroupsAt(c, ch);
+    // every candidate goes back to UNKNOWN (guarded: only the rows this check still owns)
+    await resetCandidateSlots(tx, ch);
     const waiting = await tx
       .update(searchOptions)
       .set({ state: "unavailable", updatedAt: new Date() })
@@ -223,7 +238,15 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
     : { entityType: "check", entityId: typeof payload.checkId === "string" ? payload.checkId : undefined };
   const prefix = isNotice ? "booking.notice" : "availability.check.fallback_call";
 
-  if (input.outcome === "answered") {
+  // the field question was answered without naming a field: the gestore is still choosing, so it counts as unanswered
+  // (bounded retry inside the call windows, then the check expires); a bare yes is never turned into a guess
+  let outcome = input.outcome;
+  if (outcome === "answered" && isFallback && typeof payload.checkId === "string" && payload.phase === "choose_field") {
+    const [ch] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, payload.checkId));
+    if (ch && ch.status === "CHECKING" && ch.yesAt) outcome = "no_answer";
+  }
+
+  if (outcome === "answered") {
     await db
       .update(notificationsOutbox)
       .set({ status: "sent", sentAt: now, providerRef: input.providerRef ?? row.providerRef, attempts: attempt })
@@ -236,10 +259,17 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
       operationId: operationId ?? null,
     });
     if (isNotice && operationId) await completeOperation(operationId, "completed");
+    if (isFallback && typeof payload.checkId === "string" && payload.phase !== "choose_field") {
+      // a «sì» arrived while this «is a field free?» call was going on, without a field: the next call asks which one
+      await db
+        .update(availabilityChecks)
+        .set({ phoneAttempts: 0 })
+        .where(and(eq(availabilityChecks.id, payload.checkId), eq(availabilityChecks.status, "CHECKING"), isNotNull(availabilityChecks.yesAt)));
+    }
     return;
   }
 
-  if (input.outcome === "failed") {
+  if (outcome === "failed") {
     // technical failure: logged for operations, never duplicated into a retry loop, booking untouched
     await db
       .update(notificationsOutbox)
@@ -270,10 +300,12 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
   });
 
   const checkId = typeof payload.checkId === "string" ? payload.checkId : undefined;
+  let retryPhase: unknown = payload.phase;
   if (isFallback && checkId) {
     const [ch] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, checkId));
     if (!ch || ch.status !== "CHECKING") return; // answered meanwhile: no more calls
     await db.update(availabilityChecks).set({ phoneAttempts: attempt }).where(eq(availabilityChecks.id, checkId));
+    if (ch.yesAt) retryPhase = "choose_field"; // the yes came in meanwhile: the retry asks only which field
   }
 
   const retriesDone = attempt - 1;
@@ -316,7 +348,7 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
     structureId: row.structureId,
     bookingId: row.bookingId,
     channel: "phone",
-    payload: { ...rest, phoneAttempt: attempt + 1 },
+    payload: { ...rest, ...(retryPhase !== undefined ? { phase: retryPhase } : {}), phoneAttempt: attempt + 1 },
     nextAttemptAt: notBefore,
   });
 }

@@ -400,7 +400,8 @@ describe("admin: eliminazione struttura e gestore", () => {
     await db.insert(slotStates).values({ fieldId: f.id, startAt: plus(bookingAt, 1500), endAt: plus(bookingAt, 1590) });
     await db.insert(notificationsOutbox).values({ kind: "test", bookingId: b!.id, structureId: s.id, userId: s.gestoreId });
     await db.insert(conflicts).values({ bookingId: b!.id, reportedByUserId: s.gestoreId });
-    const [chk] = await db.insert(availabilityChecks).values({ structureId: s.id, fieldId: f.id, startAt: bookingAt, endAt: plus(bookingAt, 90) }).returning();
+    const [chk] = await db.insert(availabilityChecks).values({ structureId: s.id, footballType: 5, startAt: bookingAt, endAt: plus(bookingAt, 90) }).returning();
+    await db.insert(schema.availabilityCheckFields).values({ checkId: chk!.id, fieldId: f.id, ord: 1, slotVersion: 1 });
     await db.insert(searchOptions).values({ searchId: search!.id, fieldId: f.id, structureId: s.id, startAt: bookingAt, endAt: plus(bookingAt, 90), rank: 1, priceCents: 8000, checkId: chk!.id });
     await db.insert(callWindows).values({ structureId: s.id, dayOfWeek: 1, startMinute: 540, endMinute: 1140 });
     const [conv] = await db.insert(conversations).values({ channel: "pwa", externalKey: `k-${randomUUID()}`, userId: s.gestoreId }).returning();

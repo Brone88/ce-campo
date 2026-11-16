@@ -28,7 +28,7 @@ export type {
   CreateSearchResult,
   CreateSearchOptions,
 } from "./search";
-export { evaluateSearch, evaluateOptionTx, ensureCheck } from "./availability";
+export { evaluateSearch, evaluateOptionTx, evaluateGroupTx, ensureCheck, sweepOrphanLegs } from "./availability";
 export { answerCheck } from "./answer";
 export { arbitrateSlotTx, acceptOption, declineOption } from "./arbitration";
 export type { AcceptResult } from "./arbitration";

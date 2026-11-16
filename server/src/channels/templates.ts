@@ -3,7 +3,8 @@
  * docs/figma/copy.json; i nomi di agente e servizio vengono SEMPRE da `brand`.
  *
  * Chiavi di payload attese dal dominio (lette in modo difensivo, tutte opzionali):
- *   check.request / check.fallback_call: checkId, structureName, fieldName, startAt, endAt (ISO)
+ *   check.request / check.fallback_call: checkId, structureName, footballType, startAt, endAt (ISO)
+ *                                        (fallback: fieldsList, phase 'ask' | 'choose_field')
  *   booking.notice: bookingId, code (#CC-xxxx), structureName, fieldName, startAt, endAt, bookedAt,
  *                   player: { firstName, lastName, phone } | playerName/playerFirstName/playerLastName/playerPhone
  *   player.*:      bookingId, optionId, searchId, structureName, fieldName, startAt, endAt, priceCents
@@ -55,6 +56,17 @@ function playerOf(p: Payload) {
   return { name: full || "", phone: str(pl.phone) ?? str(pl.phoneE164) ?? str(p.playerPhone) ?? "" };
 }
 
+/** «calcio a 5» dal payload di una verifica (footballType), se noto. */
+const formatLabel = (p: Payload): string | undefined => {
+  const n = typeof p.footballType === "number" ? p.footballType : Number(p.footballType);
+  return Number.isFinite(n) && n > 0 ? `calcio a ${n}` : undefined;
+};
+/** «un campo da calcio a 5» (o «un campo» se il formato non è noto). */
+const formatArticle = (p: Payload): string => {
+  const f = formatLabel(p);
+  return f ? `un campo da ${f}` : "un campo";
+};
+
 const where = (p: Payload) => [str(p.structureName), str(p.fieldName)].filter(Boolean).join(" · ");
 const codeOf = (p: Payload) => {
   const c = str(p.code) ?? "";
@@ -101,6 +113,7 @@ export function baseVoiceVariables(callMode: string, b: Brand = defaultBrand): R
     structure_name: "",
     fields_list: "",
     field_name: "",
+    football_type: "",
     slot: "",
     question: "",
     booking_code: "",
@@ -119,7 +132,13 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
 
   switch (kind) {
     case "check.request": {
-      const text = [`${b.agentName} · verifica disponibilità`, place && `Campo: ${place}`, slot && `Quando: ${slot}`, "Il campo è libero?"]
+      const text = [
+        `${b.agentName} · verifica disponibilità`,
+        str(p.structureName) && `Struttura: ${str(p.structureName)}`,
+        formatLabel(p) && `Campo: ${formatLabel(p)}`,
+        slot && `Quando: ${slot}`,
+        "Hai un campo libero?",
+      ]
         .filter(Boolean)
         .join("\n");
       return {
@@ -135,14 +154,18 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "check.fallback_call":
       return {
         title: "Verifica disponibilità",
-        text: `Chiamata di verifica: ${place} ${slot}`.trim(),
+        text: `Chiamata di verifica: ${[str(p.structureName), formatLabel(p)].filter(Boolean).join(" · ")} ${slot}`.trim(),
         buttons: [],
         voiceVariables: {
           ...baseVoiceVariables("availability_check", b),
-          field_name: str(p.fieldName) ?? "",
           structure_name: str(p.structureName) ?? "",
+          football_type: formatLabel(p) ?? "",
+          fields_list: str(p.fieldsList) ?? "",
           slot: slot,
-          question: `È libero ${str(p.fieldName) ?? "il campo"} ${slot}?`.replace(/\s+/g, " "),
+          question: (p.phase === "choose_field"
+            ? `Mi avevi detto che ${formatArticle(p)} è libero ${slot}: quale?`
+            : `Hai ${formatArticle(p)} libero ${slot}?`
+          ).replace(/\s+/g, " "),
         },
       };
     case "booking.notice": {

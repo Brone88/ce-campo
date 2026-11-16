@@ -65,7 +65,7 @@ const me = (role: "player" | "gestore") => ({
   structures: role === "gestore" ? [{ id: uuid(2), name: "Circolo", status: "active", serviceState: "trial" }] : [],
 });
 
-const check = { id: uuid(5), status: "CHECKING", structureId: uuid(2), structureName: "Circolo", fieldId: uuid(3), fieldName: "Campo 1", startAt: "2026-11-10T19:00:00.000Z", endAt: "2026-11-10T20:30:00.000Z", requestedAt: "2026-11-01T10:00:00.000Z", answer: null };
+const check = { id: uuid(5), status: "CHECKING", structureId: uuid(2), structureName: "Circolo", fieldId: uuid(3), fieldName: "Campo 1", footballType: 5, candidates: [{ fieldId: uuid(3), name: "Campo 1", ord: 1, dropped: false }], yesAt: null, startAt: "2026-11-10T19:00:00.000Z", endAt: "2026-11-10T20:30:00.000Z", requestedAt: "2026-11-01T10:00:00.000Z", answer: null };
 
 describe("verifica di disponibilità", () => {
   test("«Sì, libero» risponde yes", async () => {

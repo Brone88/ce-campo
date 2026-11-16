@@ -45,7 +45,7 @@ import { activateReadyDrafts, loadStructure, readCallWindows, writeCallWindows }
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 import { TERMS_VERSION } from "./auth";
 
-const { users, authMethods, structures, structureMembers, fields, availabilityChecks, externalEvents, delegations, delegationSlots, bookings, conflicts, eventsAudit, idempotencyKeys } = schema;
+const { users, authMethods, structures, structureMembers, fields, availabilityChecks, availabilityCheckFields, externalEvents, delegations, delegationSlots, bookings, conflicts, eventsAudit, idempotencyKeys } = schema;
 
 const actorOf = (req: Request): Actor => ({ userId: requireUserId(req), role: "gestore", channel: "pwa" });
 const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
@@ -260,9 +260,8 @@ export function gestoreRouter(opts: AppOptions): Router {
     const status = queryStr(req, "status") ?? "pending";
     if (!ids.length) return void res.json({ checks: [] });
     const rows = await db
-      .select({ c: availabilityChecks, fieldName: fields.name, structureName: structures.name })
+      .select({ c: availabilityChecks, structureName: structures.name })
       .from(availabilityChecks)
-      .innerJoin(fields, eq(fields.id, availabilityChecks.fieldId))
       .innerJoin(structures, eq(structures.id, availabilityChecks.structureId))
       .where(
         and(
@@ -272,6 +271,14 @@ export function gestoreRouter(opts: AppOptions): Router {
       )
       .orderBy(asc(availabilityChecks.startAt))
       .limit(100);
+    const cands = rows.length
+      ? await db
+          .select({ checkId: availabilityCheckFields.checkId, fieldId: availabilityCheckFields.fieldId, name: fields.name, ord: availabilityCheckFields.ord, droppedAt: availabilityCheckFields.droppedAt })
+          .from(availabilityCheckFields)
+          .innerJoin(fields, eq(fields.id, availabilityCheckFields.fieldId))
+          .where(inArray(availabilityCheckFields.checkId, rows.map((x) => x.c.id)))
+          .orderBy(asc(availabilityCheckFields.ord))
+      : [];
     // Domanda anonima: nessun dato del giocatore (docs/03 §2).
     res.json({
       checks: rows.map((x) => ({
@@ -280,7 +287,10 @@ export function gestoreRouter(opts: AppOptions): Router {
         structureId: x.c.structureId,
         structureName: x.structureName,
         fieldId: x.c.fieldId,
-        fieldName: x.fieldName,
+        fieldName: cands.find((k) => k.checkId === x.c.id && k.fieldId === x.c.fieldId)?.name ?? `calcio a ${x.c.footballType}`,
+        footballType: x.c.footballType,
+        candidates: cands.filter((k) => k.checkId === x.c.id).map((k) => ({ fieldId: k.fieldId, name: k.name, ord: k.ord, dropped: k.droppedAt != null })),
+        yesAt: x.c.yesAt ? x.c.yesAt.toISOString() : null,
         startAt: x.c.startAt.toISOString(),
         endAt: x.c.endAt.toISOString(),
         requestedAt: x.c.requestedAt.toISOString(),
@@ -301,10 +311,11 @@ export function gestoreRouter(opts: AppOptions): Router {
       busyFrom: b.busyFrom ? new Date(b.busyFrom) : undefined,
       busyTo: b.busyTo ? new Date(b.busyTo) : undefined,
       reason: b.reason,
+      fieldId: b.fieldId,
       actor: actorOf(req),
       idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
     });
-    domainResult(res, out);
+    domainResult(res, out, out.needsField ? { needsField: out.needsField } : {});
   });
 
   /* ───────── Occupazioni esterne ───────── */

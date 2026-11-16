@@ -33,7 +33,8 @@ function CheckDetail({ id, onTarget }: { id: string; onTarget: (t: DetailTarget)
   const checks = useQuery({ queryKey: GK.checks, queryFn: async () => (await api.gestore.checks()).checks });
   const check = checks.data?.find((c) => c.id === id);
   useEffect(() => {
-    if (check) onTarget({ id: check.id, fieldId: check.fieldId, startAt: check.startAt });
+    const target = check?.fieldId ?? check?.candidates.find((k) => !k.dropped)?.fieldId;
+    if (check && target) onTarget({ id: check.id, fieldId: target, startAt: check.startAt });
   }, [check?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (check) {
     return (

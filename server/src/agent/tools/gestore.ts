@@ -58,7 +58,7 @@ export const gestoreTools = [
           state: "pending",
           title: c.fieldName,
           subtitle: slotLabel(c.startAt, c.endAt),
-          refs: { checkId: c.id, fieldId: c.fieldId },
+          refs: { checkId: c.id },
           actions: [
             t.act(t.c.label.yesFree, "primary", "check_answer", { checkId: c.id, answer: "yes" }, { yes: rows.length === 1 }),
             t.act(t.c.label.noBusy, "secondary", "check_answer", { checkId: c.id, answer: "no" }, { no: rows.length === 1 }),

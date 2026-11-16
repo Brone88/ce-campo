@@ -48,6 +48,7 @@ export const EnvSchema = z.object({
 
   // Gestore
   GESTORE_CHECK_FALLBACK_MINUTES: num(15),
+  GESTORE_FIELD_CHOICE_MINUTES: num(10),
   PHONE_RETRY_INTERVAL_MIN: num(10),
   PHONE_RETRY_MAX: num(3),
 

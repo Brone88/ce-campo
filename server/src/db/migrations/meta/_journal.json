@@ -64,6 +64,13 @@
       "when": 1794577035323,
       "tag": "0008_agent_model_turns",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1794826199118,
+      "tag": "0009_structure_checks",
+      "breakpoints": true
     }
   ]
 }

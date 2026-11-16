@@ -20,10 +20,22 @@ export interface AnswerCheckInput {
   busyFrom?: Date;
   busyTo?: Date;
   reason?: BusyReason;
+  /** For "yes": the field the gestore chose (by id or by the stable `ord` of the buttons) when several are candidates. */
+  fieldId?: string;
+  fieldOrd?: number;
   actor: Actor;
   idempotencyKey?: string;
 }
 export type CommandResult = { status: "applied" | "duplicate" | "stale" | "rejected"; reason?: string };
+
+/** «Si» without a field while several candidates are still wanted: the gestore must say which one. */
+export interface NeedsField {
+  checkId: string;
+  structureName: string;
+  footballType: number;
+  choices: Array<{ ord: number; fieldId: string; name: string }>;
+}
+export type AnswerCheckResult = CommandResult & { needsField?: NeedsField };
 
 export interface ReportConflictInput {
   bookingId: string;
@@ -44,7 +56,7 @@ export interface CallOutcomeInput {
 }
 
 export interface DomainCommands {
-  answerCheck(input: AnswerCheckInput): Promise<CommandResult>;
+  answerCheck(input: AnswerCheckInput): Promise<AnswerCheckResult>;
   reportConflict(input: ReportConflictInput): Promise<CommandResult & { conflictId?: string }>;
   /** Phone notices/fallback calls: drives retry policy (docs/03 §4–5). */
   recordCallOutcome(input: CallOutcomeInput): Promise<void>;

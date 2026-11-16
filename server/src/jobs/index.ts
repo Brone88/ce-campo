@@ -4,7 +4,7 @@
  */
 import { PgBoss } from "pg-boss";
 import { env } from "../config/env";
-import { installScheduler, runCheckFallback, sweepDueAccountDeletions, sweepDueFallbacks } from "../domain";
+import { installScheduler, runCheckFallback, sweepDueAccountDeletions, sweepDueFallbacks, sweepOrphanLegs } from "../domain";
 
 export const QUEUE_CHECK_FALLBACK = "check-fallback";
 export const QUEUE_SWEEP = "check-fallback-sweep";
@@ -27,6 +27,7 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   });
   await b.work(QUEUE_SWEEP, async () => {
     await sweepDueFallbacks();
+    await sweepOrphanLegs();
   });
   // restart safety net: a delayed job lost with a crashed process is still honoured within a minute
   await b.schedule(QUEUE_SWEEP, "* * * * *");

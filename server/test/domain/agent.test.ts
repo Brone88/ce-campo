@@ -382,8 +382,9 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     });
 
     it("answers a pending check with the button (no model) and rejects another structure's check", async () => {
-      const { s, f1 } = await gestoreSetup();
-      const player = await w.player({ order: [f1.id] });
+      const { s, f1, f2 } = await gestoreSetup();
+      // only Campo 1 is wanted: a «sì» resolves the field without asking which one
+      const player = await w.player({ order: [f1.id], excluded: [f2.id] });
       const { createSearch } = await import("../../src/domain");
       const created = await createSearch(player.id, { startAt: new Date("2037-06-10T18:00:00.000Z"), footballType: 5 });
       expect(created.ok).toBe(true);
@@ -395,7 +396,7 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
       const r2 = await click(s.gestoreId, yes.id, "gestore");
       expect(fake.calls.length).toBe(0);
       expect(assistant(r2).text).toBe("Disponibilità registrata");
-      const [c] = await db.select().from(schema.availabilityChecks).where(and(eq(schema.availabilityChecks.fieldId, f1.id), eq(schema.availabilityChecks.status, "ANSWERED")));
+      const [c] = await db.select().from(schema.availabilityChecks).where(and(eq(schema.availabilityChecks.structureId, s.id), eq(schema.availabilityChecks.status, "ANSWERED")));
       expect(c?.answer).toBe("yes");
 
       // un altro gestore non vede ne risponde alla verifica

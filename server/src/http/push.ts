@@ -66,18 +66,17 @@ async function managersOf(structureId: string): Promise<string[]> {
 
 async function onEvent(e: RealtimeEvent): Promise<void> {
   if (e.type === "check.created") {
-    const { availabilityChecks: c, fields, structures } = schema;
+    const { availabilityChecks: c, structures } = schema;
     const [row] = await db
-      .select({ c, fieldName: fields.name, structureName: structures.name })
+      .select({ c, structureName: structures.name })
       .from(c)
-      .innerJoin(fields, eq(fields.id, c.fieldId))
       .innerJoin(structures, eq(structures.id, c.structureId))
       .where(eq(c.id, e.checkId));
     if (!row) return;
     const r = renderNotification("check.request", {
       checkId: e.checkId,
       structureName: row.structureName,
-      fieldName: row.fieldName,
+      footballType: row.c.footballType,
       startAt: row.c.startAt.toISOString(),
       endAt: row.c.endAt.toISOString(),
     }, brand);

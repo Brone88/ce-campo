@@ -10,6 +10,8 @@ export const SLOT_MS = SLOT_MINUTES * 60_000;
 export interface DomainConfig {
   featureSearchRecap: boolean;
   gestoreCheckFallbackMinutes: number;
+  /** After a «sì» without a field, minutes before the fallback call asks which field. */
+  gestoreFieldChoiceMinutes: number;
   phoneRetryIntervalMin: number;
   phoneRetryMax: number;
   /** Giorni di grazia tra la richiesta di eliminazione account e la cancellazione (0 = subito). */
@@ -21,6 +23,7 @@ export interface DomainConfig {
 export const domainConfig: DomainConfig = {
   featureSearchRecap: env.FEATURE_SEARCH_RECAP,
   gestoreCheckFallbackMinutes: env.GESTORE_CHECK_FALLBACK_MINUTES,
+  gestoreFieldChoiceMinutes: env.GESTORE_FIELD_CHOICE_MINUTES,
   phoneRetryIntervalMin: env.PHONE_RETRY_INTERVAL_MIN,
   phoneRetryMax: env.PHONE_RETRY_MAX,
   accountDeletionGraceDays: env.ACCOUNT_DELETION_GRACE_DAYS,

@@ -15,6 +15,20 @@ export interface Ctx {
   events: RealtimeEvent[];
   /** Callbacks run after commit (metering links, scheduling). Failures are logged, never thrown. */
   after: Array<() => Promise<void> | void>;
+  /** Groups (`searchId:structureId`) to re-evaluate after commit: an availability event left their legs without a live check. */
+  reevaluate: Set<string>;
+  /** Checks with a «sì» pending whose wanted fields shrank: settled after commit (one wanted field left = that one). */
+  settle: Set<string>;
+}
+
+/** Ask for a post-commit settlement of a check that already got its «sì» and is waiting for the field choice. */
+export function queueSettle(c: Ctx, checkId: string): void {
+  c.settle.add(checkId);
+}
+
+/** Ask for a re-evaluation of the legs of (search, structure) once the transaction has committed. */
+export function queueReevaluate(c: Ctx, searchId: string, structureId: string): void {
+  c.reevaluate.add(`${searchId}:${structureId}`);
 }
 
 /** Driver errors wrap the Postgres error in `cause`. */
@@ -33,7 +47,7 @@ const RETRYABLE = new Set(["40P01", "40001"]);
 export async function runTx<T>(fn: (c: Ctx) => Promise<T>): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 0; attempt < 4; attempt++) {
-    const c: Ctx = { tx: undefined as unknown as Tx, events: [], after: [] };
+    const c: Ctx = { tx: undefined as unknown as Tx, events: [], after: [], reevaluate: new Set(), settle: new Set() };
     try {
       const result = await db.transaction(async (tx) => {
         c.tx = tx;
@@ -45,6 +59,28 @@ export async function runTx<T>(fn: (c: Ctx) => Promise<T>): Promise<T> {
           await a();
         } catch (err) {
           console.error("[domain] after-commit hook failed", err);
+        }
+      }
+      if (c.settle.size > 0) {
+        const { settleYesPool } = await import("./answer");
+        for (const checkId of c.settle) {
+          try {
+            await settleYesPool(checkId);
+          } catch (err) {
+            console.error("[domain] settle of check", checkId, "failed", err);
+          }
+        }
+      }
+      if (c.reevaluate.size > 0) {
+        // idempotent: every group is evaluated in its own transaction, which may queue further groups
+        const { evaluateGroupTx } = await import("./availability");
+        for (const key of c.reevaluate) {
+          const [searchId, structureId] = key.split(":") as [string, string];
+          try {
+            await evaluateGroupTx(searchId, structureId);
+          } catch (err) {
+            console.error("[domain] re-evaluation of", key, "failed", err);
+          }
         }
       }
       return result;

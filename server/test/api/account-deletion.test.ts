@@ -126,7 +126,8 @@ describe("DELETE /api/me: grazia 0 (cancellazione immediata)", () => {
     expect(await db.select().from(searches).where(eq(searches.id, sr.id))).toHaveLength(0);
     expect(await db.select().from(searchOptions).where(eq(searchOptions.searchId, sr.id))).toHaveLength(0);
     // il controllo rimasto orfano e' stato annullato dall'Interrompi
-    const checks = await db.select().from(availabilityChecks).where(eq(availabilityChecks.fieldId, f.id));
+    const checks = await db.select().from(availabilityChecks).where(eq(availabilityChecks.structureId, f.structureId));
+    expect(checks.length).toBeGreaterThan(0);
     expect(checks.every((c) => c.status === "CANCELLED")).toBe(true);
     await w.cleanup();
   });
@@ -208,7 +209,8 @@ describe("DELETE /api/me: grazia > 0 (richiesta)", () => {
     expect(row!.status).toBe("CANCELLED");
     const opts = await db.select().from(searchOptions).where(eq(searchOptions.searchId, sr.id));
     expect(opts.every((o) => o.state === "unavailable")).toBe(true);
-    const checks = await db.select().from(availabilityChecks).where(eq(availabilityChecks.fieldId, f.id));
+    const checks = await db.select().from(availabilityChecks).where(eq(availabilityChecks.structureId, f.structureId));
+    expect(checks.length).toBeGreaterThan(0);
     expect(checks.every((c) => c.status === "CANCELLED")).toBe(true);
     expect((await db.select().from(users).where(eq(users.id, p.id)))[0]!.deletionDueAt).not.toBeNull();
     await w.cleanup();

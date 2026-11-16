@@ -405,9 +405,9 @@ export const availabilityChecks = pgTable(
     structureId: uuid("structure_id")
       .notNull()
       .references(() => structures.id),
-    fieldId: uuid("field_id")
-      .notNull()
-      .references(() => fields.id),
+    /** Il campo e' noto solo a risposta data (la verifica e' per struttura e formato: candidati in availability_check_fields). */
+    fieldId: uuid("field_id").references(() => fields.id),
+    footballType: smallint("football_type").notNull().$type<FootballType>(),
     startAt: ts("start_at").notNull(),
     endAt: ts("end_at").notNull(),
     status: text("status", {
@@ -427,8 +427,29 @@ export const availabilityChecks = pgTable(
     fallbackAt: ts("fallback_at"),
     requestedAt: ts("requested_at").notNull().defaultNow(),
     answeredAt: ts("answered_at"),
+    /** «Si» ricevuto ma campo ancora da scegliere (lo stato resta CHECKING). */
+    yesAt: ts("yes_at"),
   },
   (t) => [index("availability_checks_slot_idx").on(t.fieldId, t.startAt)],
+);
+
+/** Campi candidati di una verifica; `ord` e' l'indice stabile usato dai bottoni di scelta del campo. */
+export const availabilityCheckFields = pgTable(
+  "availability_check_fields",
+  {
+    checkId: uuid("check_id")
+      .notNull()
+      .references(() => availabilityChecks.id, { onDelete: "cascade" }),
+    fieldId: uuid("field_id")
+      .notNull()
+      .references(() => fields.id),
+    ord: smallint("ord").notNull(),
+    /** Versione dello slot (slot_states.version) del campo quando e' diventato candidato. */
+    slotVersion: integer("slot_version").notNull(),
+    droppedAt: ts("dropped_at"),
+    droppedReason: text("dropped_reason"),
+  },
+  (t) => [primaryKey({ columns: [t.checkId, t.fieldId] }), index("availability_check_fields_field_idx").on(t.fieldId)],
 );
 
 export const searchOptions = pgTable(

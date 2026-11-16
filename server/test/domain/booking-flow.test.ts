@@ -91,7 +91,10 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     expect(sr.options.map((o) => o.fieldId)).toEqual([fc.id, fd.id]);
     expect(sr.effectiveFirstChoiceFieldId).toBe(fc.id);
 
-    await answer(s, fc.id, start, "yes");
+    // C and D are both wanted: a plain yes asks which field, the choice books the first one
+    expect(await answer(s, fc.id, start, "yes")).toMatchObject({ status: "applied", needsField: { choices: [{ fieldId: fc.id }, { fieldId: fd.id }] } });
+    expect(await bookingOfSearch(sr.id)).toBeUndefined();
+    await answer(s, fc.id, start, "yes", { fieldId: fc.id });
     const b = await bookingOfSearch(sr.id);
     expect(b?.fieldId).toBe(fc.id);
     expect(p.id).toBe(b?.userId);
@@ -333,7 +336,7 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     await db
       .update(schema.availabilityChecks)
       .set({ answeredAt: old })
-      .where(eq(schema.availabilityChecks.fieldId, f2.id));
+      .where(eq(schema.availabilityChecks.structureId, s2.id));
     const r = await acceptOption(sr.id, opt!.id, { userId: p.id });
     expect(r.status).toBe("booked");
   });

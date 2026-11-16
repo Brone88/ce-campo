@@ -13,11 +13,11 @@ import { gridForDay } from "./calendar";
 import { SLOT_MS } from "./config";
 import { closeOp, openOp } from "./metering";
 import { markReopened } from "./searchState";
-import { ACTIVE_SEARCH, cancelCheckOutbox, overlappingBooking, setSlotRowState, slotInfo, upsertSlot } from "./slots";
+import { ACTIVE_SEARCH, cancelChecks, overlappingBooking, setSlotRowState, slotInfo, upsertSlot } from "./slots";
 import { addDays, isoWeekday, localToUtc, parseHHMM, parseYMD, utcToLocal, ymd } from "./time";
 import { audit, claimKey, lockFields, runTx, type Tx } from "./tx";
 
-const { delegations, delegationSlots, fields, structures, availabilityChecks, searches, searchOptions } = schema;
+const { delegations, delegationSlots, fields, structures, searches, searchOptions } = schema;
 
 export type DelegationSpec =
   | { kind: "single"; fieldId: string; startAt: Date }
@@ -219,19 +219,8 @@ export async function createDelegation(
       );
       for (const s of preview.slots.filter((x) => x.status === "included")) {
         // an open verification of exactly this slot is moot: the slot is already free for the agent
-        const cancelled = await tx
-          .update(availabilityChecks)
-          .set({ status: "CANCELLED", reason: "delegated" })
-          .where(
-            and(
-              eq(availabilityChecks.fieldId, s.fieldId),
-              eq(availabilityChecks.startAt, s.startAt),
-              eq(availabilityChecks.endAt, s.endAt),
-              eq(availabilityChecks.status, "CHECKING"),
-            ),
-          )
-          .returning();
-        await cancelCheckOutbox(tx, cancelled.map((x) => x.id), "delegated");
+        // the field leaves the check (a check left with no candidate is cancelled and its waiting legs re-evaluated)
+        await cancelChecks(c, s.fieldId, s.startAt, s.endAt, "delegated", { exact: true });
         await upsertSlot(tx, s.fieldId, s.startAt, s.endAt, {
           state: "DELEGATED_FREE",
           source: "delegation",

@@ -331,7 +331,7 @@ export async function cancelSearch(
       .where(and(eq(searchOptions.searchId, searchId), inArray(searchOptions.state, ["pending", "available"])))
       .returning();
     for (const o of closed) {
-      for (const ch of await cancelOrphanChecks(tx, o.fieldId, o.startAt, o.endAt)) dropped.push(ch.id);
+      for (const ch of await cancelOrphanChecks(c, o.fieldId, o.startAt, o.endAt)) dropped.push(ch.id);
     }
     await audit(tx, {
       type: "search.cancelled",

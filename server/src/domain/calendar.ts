@@ -6,7 +6,7 @@ import { SLOT_MINUTES, domainConfig } from "./config";
 import { ACTIVE_BOOKING } from "./slots";
 import { addDays, addMinutes, isoWeekday, localToUtc, overlaps, parseHHMM, utcToLocal, ymd } from "./time";
 
-const { structures, bookings, externalEvents, slotStates, availabilityChecks, fields } = schema;
+const { structures, bookings, externalEvents, slotStates, availabilityChecks, availabilityCheckFields, fields } = schema;
 
 /** Display state: the 7 states of the table plus overlays (CONFLICT_REPORTED / BOOKED win over the rest). */
 export type CalendarState = SlotState | "BOOKED" | "CONFLICT_REPORTED";
@@ -107,11 +107,13 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
       .from(slotStates)
       .where(and(eq(slotStates.fieldId, fieldId), lt(slotStates.startAt, to), gt(slotStates.endAt, from))),
     db
-      .select()
-      .from(availabilityChecks)
+      .select({ startAt: availabilityChecks.startAt })
+      .from(availabilityCheckFields)
+      .innerJoin(availabilityChecks, eq(availabilityChecks.id, availabilityCheckFields.checkId))
       .where(
         and(
-          eq(availabilityChecks.fieldId, fieldId),
+          eq(availabilityCheckFields.fieldId, fieldId),
+          isNull(availabilityCheckFields.droppedAt),
           eq(availabilityChecks.status, "CHECKING"),
           lt(availabilityChecks.startAt, to),
           gt(availabilityChecks.endAt, from),

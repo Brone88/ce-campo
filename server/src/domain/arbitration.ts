@@ -10,6 +10,7 @@ import { finishSearchOp, openOp, closeOp, inSearchOperation } from "./metering";
 import { refreshSearch, optionsOnSlot } from "./searchState";
 import {
   ACTIVE_SEARCH,
+  cancelChecks,
   cancelOrphanChecks,
   isBookable,
   overlappingSlotRows,
@@ -18,7 +19,7 @@ import {
   type OptionRow,
   type SearchRow,
 } from "./slots";
-import { audit, pgCode, pgConstraint, randomBookingCode, claimKey, lockField, runTx, type Ctx } from "./tx";
+import { audit, pgCode, pgConstraint, queueReevaluate, randomBookingCode, claimKey, lockField, runTx, type Ctx } from "./tx";
 
 const { bookings, searches, searchOptions, fields, structures, users } = schema;
 
@@ -79,7 +80,9 @@ export async function settleAfterBooking(
         ),
       );
   }
-  for (const ch of await cancelOrphanChecks(tx, p.fieldId, p.start, p.end)) dropped.push(ch.id);
+  for (const ch of await cancelOrphanChecks(c, p.fieldId, p.start, p.end)) dropped.push(ch.id);
+  // the field is gone from the checks that are still awaited by someone else (a check left empty is cancelled)
+  for (const ch of await cancelChecks(c, p.fieldId, p.start, p.end, "booked")) dropped.push(ch.id);
 
   for (const row of await overlappingSlotRows(tx, p.fieldId, p.start, p.end)) {
     if (row.state === "VERIFIED_FREE" || row.state === "CHECKING") {
@@ -105,6 +108,8 @@ export async function settleAfterBooking(
       );
     }
     touched.add(r.search.id);
+    // the other legs of the structure may now need a check of their own (yes on A, A taken -> ask again for B)
+    queueReevaluate(c, r.search.id, r.option.structureId);
   }
   for (const sid of touched) await refreshSearch(c, sid);
   return dropped;
@@ -197,7 +202,7 @@ export async function commitOption(
     .returning();
   const droppedChecks: string[] = [];
   for (const o of closed) {
-    for (const ch of await cancelOrphanChecks(tx, o.fieldId, o.startAt, o.endAt)) droppedChecks.push(ch.id);
+    for (const ch of await cancelOrphanChecks(c, o.fieldId, o.startAt, o.endAt)) droppedChecks.push(ch.id);
   }
 
   const settled = await settleAfterBooking(c, {
@@ -355,6 +360,19 @@ export async function arbitrateSlot(c: Ctx, fieldId: string, start: Date, end: D
     const label = await slotLabels(c, fieldId);
     for (const r of tier3) {
       if (r.option.state === "available") continue;
+      // one offer per structure: the player already has an available leg on this one
+      const [offered1] = await tx
+        .select({ id: searchOptions.id })
+        .from(searchOptions)
+        .where(
+          and(
+            eq(searchOptions.searchId, r.search.id),
+            eq(searchOptions.structureId, r.option.structureId),
+            eq(searchOptions.state, "available"),
+          ),
+        )
+        .limit(1);
+      if (offered1) continue;
       await tx
         .update(searchOptions)
         .set({ state: "available", updatedAt: new Date() })
@@ -451,7 +469,11 @@ export async function acceptOption(
       payload: { optionId, reason: res.reason },
     });
     c.events.push({ type: "option.updated", userId: probe.userId, searchId, optionId });
-    if (res.reason !== "search_closed") await refreshSearch(c, searchId);
+    if (res.reason !== "search_closed") {
+      await refreshSearch(c, searchId);
+      // the other legs of the structure get a chance of their own
+      queueReevaluate(c, searchId, option.structureId);
+    }
     return { status: "not_available", reason: res.reason } as AcceptResult;
   });
 }
@@ -473,14 +495,27 @@ export async function declineOption(
   const [probe] = await schema_db_select(optionId, searchId);
   if (!probe) return { status: "not_found" };
   if (opts.userId && probe.userId !== opts.userId) return { status: "forbidden" };
+  const dropped: string[] = [];
   return runTx(async (c) => {
     const { tx } = c;
-    const upd = await tx
+    dropped.length = 0;
+    const [opt] = await tx.select().from(searchOptions).where(eq(searchOptions.id, optionId));
+    if (!opt || opt.state !== "available") return { status: "not_available" as const };
+    // «No» refuses the structure: every leg of the group is closed for this search
+    const closed = await tx
       .update(searchOptions)
       .set({ state: "unavailable", declinedAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(searchOptions.id, optionId), eq(searchOptions.state, "available")))
+      .where(
+        and(
+          eq(searchOptions.searchId, searchId),
+          eq(searchOptions.structureId, opt.structureId),
+          inArray(searchOptions.state, ["pending", "available"]),
+        ),
+      )
       .returning();
-    if (upd.length === 0) return { status: "not_available" as const };
+    for (const o of closed) {
+      for (const ch of await cancelOrphanChecks(c, o.fieldId, o.startAt, o.endAt)) dropped.push(ch.id);
+    }
     await audit(tx, {
       type: "option.declined",
       entityType: "search",
@@ -489,8 +524,9 @@ export async function declineOption(
       actorRole: "player",
       payload: { optionId },
     });
-    c.events.push({ type: "option.updated", userId: probe.userId, searchId, optionId });
+    for (const o of closed) c.events.push({ type: "option.updated", userId: probe.userId, searchId, optionId: o.id });
     await refreshSearch(c, searchId);
+    if (dropped.length) c.after.push(() => closeCheckOps(dropped));
     return { status: "declined" as const };
   });
 }

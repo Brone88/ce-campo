@@ -2,12 +2,13 @@
 import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { SlotState } from "@cecampo/shared";
 import { schema } from "../db/client";
-import type { Tx } from "./tx";
+import { queueReevaluate, queueSettle, type Ctx, type Tx } from "./tx";
 
-const { bookings, externalEvents, slotStates, availabilityChecks, searchOptions, searches } = schema;
+const { bookings, externalEvents, slotStates, availabilityChecks, availabilityCheckFields, fields, searchOptions, searches } = schema;
 
 export type SlotRow = typeof slotStates.$inferSelect;
 export type CheckRow = typeof availabilityChecks.$inferSelect;
+export type CheckFieldRow = typeof availabilityCheckFields.$inferSelect;
 export type BookingRow = typeof bookings.$inferSelect;
 export type ExternalEventRow = typeof externalEvents.$inferSelect;
 export type OptionRow = typeof searchOptions.$inferSelect;
@@ -75,16 +76,20 @@ export async function slotInfo(tx: Tx, fieldId: string, start: Date, end: Date):
   if (row?.state === "VERIFIED_FREE") return { kind: "verified", row };
   if (row?.state === "EXTERNAL_BUSY") return { kind: "external", row };
   if (row?.state === "CLOSED") return { kind: "closed", row };
-  const [check] = await tx
-    .select()
-    .from(availabilityChecks)
+  const [live] = await tx
+    .select({ check: availabilityChecks })
+    .from(availabilityCheckFields)
+    .innerJoin(availabilityChecks, eq(availabilityChecks.id, availabilityCheckFields.checkId))
     .where(
       and(
-        eq(availabilityChecks.fieldId, fieldId),
+        eq(availabilityCheckFields.fieldId, fieldId),
+        isNull(availabilityCheckFields.droppedAt),
         eq(availabilityChecks.startAt, start),
         eq(availabilityChecks.status, "CHECKING"),
       ),
-    );
+    )
+    .limit(1);
+  const check = live?.check;
   if (check) return { kind: "checking", row, check };
   return { kind: "unknown", row };
 }
@@ -162,76 +167,232 @@ export async function cancelCheckOutbox(tx: Tx, checkIds: string[], why: string)
   );
 }
 
+export interface LiveCandidate {
+  fieldId: string;
+  ord: number;
+  name: string;
+  slotVersion: number;
+}
+
 /**
- * Cancel the CHECKING checks overlapping [start,end). Late answers to a cancelled check are
- * `stale` (docs/01 §4.8). Slot rows left in CHECKING are not touched: callers set the new state.
+ * Candidates of `check` that still count: not dropped, and whose slot is still the CHECKING row this check opened
+ * (the version guard of docs/01 §4.8: any later write on the slot makes the candidate stale). Sorted by `ord`.
  */
-export async function cancelChecks(tx: Tx, fieldId: string, start: Date, end: Date, why: string): Promise<CheckRow[]> {
-  const cancelled = await tx
-    .update(availabilityChecks)
-    .set({ status: "CANCELLED", reason: why })
-    .where(
+export async function liveCandidates(tx: Tx, check: Pick<CheckRow, "id" | "startAt" | "endAt">): Promise<LiveCandidate[]> {
+  return tx
+    .select({
+      fieldId: availabilityCheckFields.fieldId,
+      ord: availabilityCheckFields.ord,
+      slotVersion: availabilityCheckFields.slotVersion,
+      name: fields.name,
+    })
+    .from(availabilityCheckFields)
+    .innerJoin(fields, eq(fields.id, availabilityCheckFields.fieldId))
+    .innerJoin(
+      slotStates,
       and(
-        eq(availabilityChecks.fieldId, fieldId),
-        eq(availabilityChecks.status, "CHECKING"),
-        lt(availabilityChecks.startAt, end),
-        gt(availabilityChecks.endAt, start),
+        eq(slotStates.fieldId, availabilityCheckFields.fieldId),
+        eq(slotStates.startAt, check.startAt),
+        eq(slotStates.endAt, check.endAt),
       ),
     )
-    .returning();
-  await cancelCheckOutbox(
-    tx,
-    cancelled.map((c) => c.id),
-    why,
-  );
+    .where(
+      and(
+        eq(availabilityCheckFields.checkId, check.id),
+        isNull(availabilityCheckFields.droppedAt),
+        eq(slotStates.state, "CHECKING"),
+        eq(slotStates.version, availabilityCheckFields.slotVersion),
+      ),
+    )
+    .orderBy(availabilityCheckFields.ord);
+}
+
+/** Live candidates that at least one pending leg of an active search linked to the check is on. */
+export async function wantedCandidates(
+  tx: Tx,
+  check: Pick<CheckRow, "id" | "startAt" | "endAt">,
+  live?: LiveCandidate[],
+): Promise<LiveCandidate[]> {
+  const cands = live ?? (await liveCandidates(tx, check));
+  if (cands.length === 0) return [];
+  const legs = await tx
+    .select({ fieldId: searchOptions.fieldId })
+    .from(searchOptions)
+    .innerJoin(searches, eq(searches.id, searchOptions.searchId))
+    .where(and(eq(searchOptions.checkId, check.id), eq(searchOptions.state, "pending"), inArray(searches.status, [...ACTIVE_SEARCH])));
+  const on = new Set(legs.map((l) => l.fieldId));
+  return cands.filter((c) => on.has(c.fieldId));
+}
+
+/**
+ * Put every candidate slot that is still this check's CHECKING row back to UNKNOWN. Guarded updates only
+ * (`state='CHECKING' AND source_ref=checkId`): they never need the lock of the other candidates' fields.
+ */
+export async function resetCandidateSlots(tx: Tx, check: Pick<CheckRow, "id" | "startAt" | "endAt">): Promise<void> {
+  await tx
+    .update(slotStates)
+    .set({ state: "UNKNOWN", updatedAt: new Date(), version: sql`${slotStates.version} + 1` })
+    .where(
+      and(
+        eq(slotStates.state, "CHECKING"),
+        eq(slotStates.sourceRef, check.id),
+        eq(slotStates.startAt, check.startAt),
+        eq(slotStates.endAt, check.endAt),
+        inArray(
+          slotStates.fieldId,
+          tx.select({ id: availabilityCheckFields.fieldId }).from(availabilityCheckFields).where(eq(availabilityCheckFields.checkId, check.id)),
+        ),
+      ),
+    );
+}
+
+/** Pending legs waiting on a cancelled check lose the link and are evaluated again after the commit. */
+export async function releaseWaitingLegs(c: Ctx, checkIds: string[]): Promise<void> {
+  if (checkIds.length === 0) return;
+  const legs = await c.tx
+    .update(searchOptions)
+    .set({ checkId: null, slotVersion: null, updatedAt: new Date() })
+    .where(and(inArray(searchOptions.checkId, checkIds), eq(searchOptions.state, "pending")))
+    .returning({ searchId: searchOptions.searchId, structureId: searchOptions.structureId });
+  for (const l of legs) queueReevaluate(c, l.searchId, l.structureId);
+}
+
+/**
+ * A check ended (answered, cancelled, expired): every pending leg of an active search on the same (structure, format,
+ * slot) is evaluated again after the commit, whether or not it was linked to the check (a leg on a field that never
+ * became a candidate would otherwise stay pending for ever).
+ */
+export async function queueGroupsAt(c: Ctx, check: Pick<CheckRow, "structureId" | "footballType" | "startAt">): Promise<void> {
+  const rows = await c.tx
+    .selectDistinct({ searchId: searchOptions.searchId })
+    .from(searchOptions)
+    .innerJoin(searches, eq(searches.id, searchOptions.searchId))
+    .innerJoin(fields, eq(fields.id, searchOptions.fieldId))
+    .where(
+      and(
+        eq(searchOptions.structureId, check.structureId),
+        eq(fields.footballType, check.footballType),
+        eq(searchOptions.startAt, check.startAt),
+        eq(searchOptions.state, "pending"),
+        inArray(searches.status, [...ACTIVE_SEARCH]),
+      ),
+    );
+  for (const r of rows) queueReevaluate(c, r.searchId, check.structureId);
+}
+
+/**
+ * The slot of `fieldId` on [start,end) is no longer free to ask about: the field is dropped from the CHECKING checks
+ * overlapping it (`exact`: only the checks of exactly that slot), and a check left with no candidate is cancelled
+ * (late answers are `stale`, docs/01 §4.8). Pending legs on the dropped field lose their link. When the gestore
+ * already said yes and the wanted fields shrink, the check is settled after the commit.
+ * The dropped field's own slot row is not touched: callers set the new state. Returns the cancelled checks.
+ */
+export async function cancelChecks(
+  c: Ctx,
+  fieldId: string,
+  start: Date,
+  end: Date,
+  why: string,
+  opts: { exact?: boolean } = {},
+): Promise<CheckRow[]> {
+  const { tx } = c;
+  const hit = await tx
+    .select({ check: availabilityChecks })
+    .from(availabilityCheckFields)
+    .innerJoin(availabilityChecks, eq(availabilityChecks.id, availabilityCheckFields.checkId))
+    .where(
+      and(
+        eq(availabilityCheckFields.fieldId, fieldId),
+        isNull(availabilityCheckFields.droppedAt),
+        eq(availabilityChecks.status, "CHECKING"),
+        opts.exact
+          ? and(eq(availabilityChecks.startAt, start), eq(availabilityChecks.endAt, end))
+          : and(lt(availabilityChecks.startAt, end), gt(availabilityChecks.endAt, start)),
+      ),
+    );
+  const cancelled: CheckRow[] = [];
+  for (const { check } of hit) {
+    // two transactions holding different field locks may drop their candidate at the same time: the check row
+    // serializes them (always taken after the field locks, so no lock cycle) and each sees the other's drop
+    const [locked] = await tx.select().from(availabilityChecks).where(eq(availabilityChecks.id, check.id)).for("update");
+    if (!locked || locked.status !== "CHECKING") continue;
+    await tx
+      .update(availabilityCheckFields)
+      .set({ droppedAt: new Date(), droppedReason: why })
+      .where(and(eq(availabilityCheckFields.checkId, check.id), eq(availabilityCheckFields.fieldId, fieldId)));
+    const legs = await tx
+      .update(searchOptions)
+      .set({ checkId: null, slotVersion: null, updatedAt: new Date() })
+      .where(and(eq(searchOptions.checkId, check.id), eq(searchOptions.fieldId, fieldId), eq(searchOptions.state, "pending")))
+      .returning({ searchId: searchOptions.searchId, structureId: searchOptions.structureId });
+    for (const l of legs) queueReevaluate(c, l.searchId, l.structureId);
+    const left = await tx
+      .select({ f: availabilityCheckFields.fieldId })
+      .from(availabilityCheckFields)
+      .where(and(eq(availabilityCheckFields.checkId, check.id), isNull(availabilityCheckFields.droppedAt)))
+      .limit(1);
+    if (left.length > 0) {
+      if (locked.yesAt) queueSettle(c, check.id);
+      continue;
+    }
+    const [done] = await tx
+      .update(availabilityChecks)
+      .set({ status: "CANCELLED", reason: why })
+      .where(and(eq(availabilityChecks.id, check.id), eq(availabilityChecks.status, "CHECKING")))
+      .returning();
+    if (!done) continue;
+    await resetCandidateSlots(tx, done);
+    await queueGroupsAt(c, done);
+    cancelled.push(done);
+  }
+  const ids = cancelled.map((x) => x.id);
+  await cancelCheckOutbox(tx, ids, why);
+  await releaseWaitingLegs(c, ids);
   return cancelled;
 }
 
 /** CHECKING checks no longer awaited by any pending option get cancelled (everyone lost/closed the slot). */
-export async function cancelOrphanChecks(tx: Tx, fieldId: string, start: Date, end: Date): Promise<CheckRow[]> {
-  const checks = await tx
-    .select()
-    .from(availabilityChecks)
+export async function cancelOrphanChecks(c: Ctx, fieldId: string, start: Date, end: Date): Promise<CheckRow[]> {
+  const { tx } = c;
+  const found = await tx
+    .selectDistinct({ id: availabilityChecks.id })
+    .from(availabilityCheckFields)
+    .innerJoin(availabilityChecks, eq(availabilityChecks.id, availabilityCheckFields.checkId))
     .where(
       and(
-        eq(availabilityChecks.fieldId, fieldId),
+        eq(availabilityCheckFields.fieldId, fieldId),
         eq(availabilityChecks.status, "CHECKING"),
         lt(availabilityChecks.startAt, end),
         gt(availabilityChecks.endAt, start),
       ),
     );
   const cancelled: CheckRow[] = [];
-  for (const c of checks) {
+  for (const { id } of found) {
+    const [locked] = await tx.select().from(availabilityChecks).where(eq(availabilityChecks.id, id)).for("update");
+    if (!locked || locked.status !== "CHECKING") continue;
     const waiting = await tx
       .select({ id: searchOptions.id })
       .from(searchOptions)
       .innerJoin(searches, eq(searches.id, searchOptions.searchId))
       .where(
         and(
-          eq(searchOptions.checkId, c.id),
+          eq(searchOptions.checkId, id),
           eq(searchOptions.state, "pending"),
           inArray(searches.status, [...ACTIVE_SEARCH]),
         ),
       )
       .limit(1);
     if (waiting.length > 0) continue;
-    await tx
+    const [done] = await tx
       .update(availabilityChecks)
       .set({ status: "CANCELLED", reason: "no_waiting_search" })
-      .where(and(eq(availabilityChecks.id, c.id), eq(availabilityChecks.status, "CHECKING")));
-    await cancelCheckOutbox(tx, [c.id], "no_waiting_search");
-    await tx
-      .update(slotStates)
-      .set({ state: "UNKNOWN", updatedAt: new Date(), version: sql`${slotStates.version} + 1` })
-      .where(
-        and(
-          eq(slotStates.fieldId, c.fieldId),
-          eq(slotStates.startAt, c.startAt),
-          eq(slotStates.endAt, c.endAt),
-          eq(slotStates.state, "CHECKING"),
-        ),
-      );
-    cancelled.push(c);
+      .where(and(eq(availabilityChecks.id, id), eq(availabilityChecks.status, "CHECKING")))
+      .returning();
+    if (!done) continue;
+    await cancelCheckOutbox(tx, [id], "no_waiting_search");
+    await resetCandidateSlots(tx, done);
+    await queueGroupsAt(c, done);
+    cancelled.push(done);
   }
   return cancelled;
 }

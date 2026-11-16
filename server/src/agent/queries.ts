@@ -107,21 +107,25 @@ export async function playerBooking(userId: string, ref: string): Promise<Bookin
 
 export async function pendingChecks(structureIds: string[]) {
   if (structureIds.length === 0) return [];
-  return db
+  // La verifica e' per struttura e formato: nessun campo finche' il gestore non risponde.
+  const rows = await db
     .select({
       id: availabilityChecks.id,
       structureId: availabilityChecks.structureId,
+      structureName: structures.name,
+      footballType: availabilityChecks.footballType,
       fieldId: availabilityChecks.fieldId,
-      fieldName: fields.name,
+      yesAt: availabilityChecks.yesAt,
       startAt: availabilityChecks.startAt,
       endAt: availabilityChecks.endAt,
     })
     .from(availabilityChecks)
-    .innerJoin(fields, eq(fields.id, availabilityChecks.fieldId))
+    .innerJoin(structures, eq(structures.id, availabilityChecks.structureId))
     .where(and(inArray(availabilityChecks.structureId, structureIds), eq(availabilityChecks.status, "CHECKING")))
-    // Ordine stabile: a parità di orario, per nome del campo (le card non cambiano posto tra una richiesta e l'altra).
-    .orderBy(asc(availabilityChecks.startAt), asc(fields.name), asc(availabilityChecks.id))
+    // Ordine stabile: a parità di orario, per struttura e formato (le card non cambiano posto tra una richiesta e l'altra).
+    .orderBy(asc(availabilityChecks.startAt), asc(structures.name), asc(availabilityChecks.footballType), asc(availabilityChecks.id))
     .limit(20);
+  return rows.map((r) => ({ ...r, fieldName: `${r.structureName} · calcio a ${r.footballType}` }));
 }
 
 export async function activeExternalEvents(structureIds: string[], from: Date, to: Date) {

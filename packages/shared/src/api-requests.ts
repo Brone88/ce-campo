@@ -174,6 +174,8 @@ export const CheckAnswerSchema = z.object({
   busyFrom: iso.optional(),
   busyTo: iso.optional(),
   reason: z.enum(["external", "maintenance", "closure", "other"]).optional(),
+  /** «yes» with several candidate fields: the field the gestore chose. */
+  fieldId: z.string().uuid().optional(),
 });
 export type CheckAnswer = z.infer<typeof CheckAnswerSchema>;
 

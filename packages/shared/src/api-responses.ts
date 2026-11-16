@@ -238,10 +238,41 @@ export const GestoreStructureResponseSchema = z.object({ structure: GestoreStruc
 export type GestoreStructureResponse = z.infer<typeof GestoreStructureResponseSchema>;
 
 export const GestoreChecksResponseSchema = z.object({
-  checks: z.array(z.object({ id: z.string().uuid(), status: z.string(), structureId: z.string(), structureName: z.string(), fieldId: z.string(), fieldName: z.string(), startAt: iso, endAt: iso, requestedAt: iso, answer: z.enum(["yes", "no"]).nullable() })),
+  checks: z.array(
+    z.object({
+      id: z.string().uuid(),
+      status: z.string(),
+      structureId: z.string(),
+      structureName: z.string(),
+      /** The check is per structure and format: the field is known only once answered. */
+      fieldId: z.string().nullable(),
+      /** The answered field's name, or the format label («calcio a 5») while the field is still to choose. */
+      fieldName: z.string(),
+      footballType: z.number().int(),
+      /** Fields asked about (`ord` is the stable index of the choice buttons). */
+      candidates: z.array(z.object({ fieldId: z.string(), name: z.string(), ord: z.number().int(), dropped: z.boolean() })),
+      /** «Yes» received, field still to choose. */
+      yesAt: iso.nullable(),
+      startAt: iso,
+      endAt: iso,
+      requestedAt: iso,
+      answer: z.enum(["yes", "no"]).nullable(),
+    }),
+  ),
 });
 export type GestoreChecksResponse = z.infer<typeof GestoreChecksResponseSchema>;
-export const CheckAnswerResponseSchema = z.object({ status: z.enum(["applied", "duplicate"]) });
+export const CheckAnswerResponseSchema = z.object({
+  status: z.enum(["applied", "duplicate"]),
+  /** «Yes» recorded but the field is still to choose. */
+  needsField: z
+    .object({
+      checkId: z.string(),
+      structureName: z.string(),
+      footballType: z.number().int(),
+      choices: z.array(z.object({ ord: z.number().int(), fieldId: z.string(), name: z.string() })),
+    })
+    .optional(),
+});
 
 export const CalendarResponseSchema = z.object({
   fieldId: z.string(),

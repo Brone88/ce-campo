@@ -62,11 +62,28 @@ describe("templates", () => {
     }
   });
   it("check.fallback_call fills slot and question", () => {
-    const r = renderNotification("check.fallback_call", { structureName: "S", fieldName: "Campo 1", startAt: "2026-11-06T19:30:00Z" }, brand);
+    const r = renderNotification("check.fallback_call", { structureName: "S", footballType: 5, startAt: "2026-11-06T19:30:00Z" }, brand);
     expect(r.voiceVariables.slot).not.toBe("");
     expect(r.voiceVariables.question).not.toBe("");
     expect(r.voiceVariables.opening_line).toContain("libero");
-    expect(r.voiceVariables.question).toMatch(/^È libero Campo 1 /);
+    expect(r.voiceVariables.football_type).toBe("calcio a 5");
+    expect(r.voiceVariables.question).toMatch(/^Hai un campo da calcio a 5 libero /);
+  });
+  it("check.fallback_call in the choose_field phase asks only which field, listing the wanted ones", () => {
+    const r = renderNotification(
+      "check.fallback_call",
+      { structureName: "S", footballType: 5, fieldsList: "Campo 1, Campo 2", phase: "choose_field", startAt: "2026-11-06T19:30:00Z" },
+      brand,
+    );
+    expect(r.voiceVariables.fields_list).toBe("Campo 1, Campo 2");
+    expect(r.voiceVariables.question).toMatch(/^Mi avevi detto che un campo da calcio a 5 è libero .*: quale\?$/);
+  });
+  it("check.request is about the structure and the format, never a field", () => {
+    const r = renderNotification("check.request", { checkId: CHECK, structureName: "Antistadio", footballType: 5, startAt: "2026-11-06T19:30:00Z", endAt: "2026-11-06T21:00:00Z" }, brand);
+    expect(r.text).toContain("Struttura: Antistadio");
+    expect(r.text).toContain("Campo: calcio a 5");
+    expect(r.text).toContain("Hai un campo libero?");
+    expect(r.buttons.map((b) => b.title)).toEqual(["Sì, libero", "No, occupato"]);
   });
   it("booking.notice carries code, player and the notice opening line", () => {
     const v = renderNotification(
