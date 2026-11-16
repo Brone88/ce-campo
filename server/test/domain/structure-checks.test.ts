@@ -122,7 +122,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     const start = slot(2);
     const sr = await search(p.id, start);
     expect(await live(s.id, start)).toHaveLength(1);
-    expect(await answer(s, a.id, start, "yes")).toEqual({ status: "applied" });
+    expect(await answer(s, a.id, start, "yes")).toMatchObject({ status: "applied" });
     expect((await bookingOfSearch(sr.id))?.fieldId).toBe(a.id);
     const [check] = await checksFor(a.id, start);
     expect(check).toMatchObject({ status: "ANSWERED", answer: "yes", fieldId: a.id });
@@ -156,7 +156,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     expect(await answerCheck({ checkId: check.id, answer: "yes", fieldOrd: 9, actor: gestoreActor(s.gestoreId) })).toMatchObject({ status: "rejected", reason: "invalid_field" });
 
     // the second field is chosen by its ord: the first preference is not the one booked
-    expect(await answerCheck({ checkId: check.id, answer: "yes", fieldOrd: 2, actor: gestoreActor(s.gestoreId) })).toEqual({ status: "applied" });
+    expect(await answerCheck({ checkId: check.id, answer: "yes", fieldOrd: 2, actor: gestoreActor(s.gestoreId) })).toMatchObject({ status: "applied" });
     expect((await bookingOfSearch(sr.id))?.fieldId).toBe(b.id);
     expect(await checkFor(a.id, start)).toMatchObject({ status: "ANSWERED", fieldId: b.id });
     expect((await slotRow(a.id, start))?.state).toBe("UNKNOWN");
@@ -200,7 +200,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     const late = await answerCheck({ checkId: check.id, answer: "yes", fieldOrd: 2, actor: gestoreActor(s.gestoreId) });
     expect(late).toMatchObject({ status: "stale", reason: "field_unavailable", needsField: { choices: [{ ord: 1, fieldId: a.id }, { ord: 3, fieldId: c.id }] } });
     // the still-valid field can be chosen
-    expect(await answerCheck({ checkId: check.id, answer: "yes", fieldOrd: 3, actor: gestoreActor(s.gestoreId) })).toEqual({ status: "applied" });
+    expect(await answerCheck({ checkId: check.id, answer: "yes", fieldOrd: 3, actor: gestoreActor(s.gestoreId) })).toMatchObject({ status: "applied" });
   });
 
   it("no marks every live candidate busy for the requested slot ONLY, whatever interval the gestore sent", async () => {
@@ -212,7 +212,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     const check = (await checkFor(a.id, start))!;
 
     const r = await answerCheck({ checkId: check.id, answer: "no", busyFrom: start, busyTo: plus(start, 270), reason: "external", actor: gestoreActor(s.gestoreId) });
-    expect(r).toEqual({ status: "applied" });
+    expect(r).toMatchObject({ status: "applied" });
     for (const f of [a, b]) {
       const evs = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id));
       expect(evs).toHaveLength(1);
@@ -359,7 +359,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     const check = (await checkFor(a.id, start))!;
     expect(await live(s.id, start)).toHaveLength(1);
     // yes with A: the first choice p1 books A; p2's leg A is lost, leg B is asked again
-    expect(await answerCheck({ checkId: check.id, answer: "yes", fieldOrd: 1, actor: gestoreActor(s.gestoreId) })).toEqual({ status: "applied" });
+    expect(await answerCheck({ checkId: check.id, answer: "yes", fieldOrd: 1, actor: gestoreActor(s.gestoreId) })).toMatchObject({ status: "applied" });
     expect((await bookingOfSearch(s1.id))?.fieldId).toBe(a.id);
     expect((await optionState(s2.id, a.id))?.state).toBe("lost");
     const [again] = await live(s.id, start);
@@ -467,7 +467,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     expect(await answerCheck({ checkId: check.id, answer: "yes", actor, idempotencyKey: key })).toMatchObject({ status: "duplicate", needsField: { choices: [{}, {}] } });
     // a stale choice does not burn the key of another choice
     expect(await answerCheck({ checkId: check.id, answer: "yes", fieldOrd: 9, actor, idempotencyKey: key })).toMatchObject({ status: "rejected" });
-    expect(await answerCheck({ checkId: check.id, answer: "yes", fieldOrd: 2, actor, idempotencyKey: key })).toEqual({ status: "applied" });
+    expect(await answerCheck({ checkId: check.id, answer: "yes", fieldOrd: 2, actor, idempotencyKey: key })).toMatchObject({ status: "applied" });
     expect((await bookingOfSearch(sr.id))?.fieldId).toBe(b.id);
   });
 
@@ -500,7 +500,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
       needsField: { choices: [{ fieldId: a.id }, { fieldId: b.id }] },
     });
     // no prior bare yes: the field comes with the first answer
-    expect(await answerCheck({ checkId: check.id, answer: "yes", fieldId: b.id, actor })).toEqual({ status: "applied" });
+    expect(await answerCheck({ checkId: check.id, answer: "yes", fieldId: b.id, actor })).toMatchObject({ status: "applied" });
     expect(await checkFor(a.id, start)).toMatchObject({ status: "ANSWERED", fieldId: b.id });
   });
 
@@ -583,7 +583,10 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     expect(await answerCheck({ checkId: check.id, answer: "yes", actor })).toMatchObject({ needsField: { choices: [{ fieldId: a.id }, { fieldId: b.id }] } });
     expect(await cancelSearch(p2.id, s2.id)).toEqual({ status: "cancelled" });
     expect(await checkFor(a.id, start)).toMatchObject({ status: "ANSWERED", answer: "yes", fieldId: a.id });
-    expect((await bookingOfSearch(s1.id))?.fieldId).toBe(a.id);
+    // settled later by itself, not by a yes in conversation: the notice stays
+    const settled = await bookingOfSearch(s1.id);
+    expect(settled?.fieldId).toBe(a.id);
+    expect(await outbox({ kind: "booking.notice", bookingId: settled!.id })).toHaveLength(1);
   });
 
   it("a repeated yes resolves when the wanted pool is already down to one", async () => {
@@ -599,8 +602,12 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     await answerCheck({ checkId: check.id, answer: "yes", actor });
     // the second search's leg is closed behind the domain's back (no hook ran)
     await db.update(schema.searchOptions).set({ state: "unavailable" }).where(eq(schema.searchOptions.searchId, s2.id));
-    expect(await answerCheck({ checkId: check.id, answer: "yes", actor })).toEqual({ status: "applied" });
-    expect((await bookingOfSearch(s1.id))?.fieldId).toBe(a.id);
+    // the repeated yes is still the gestore talking: the booking it makes is silent and comes back in the answer
+    const r = await answerCheck({ checkId: check.id, answer: "yes", actor });
+    const booked = await bookingOfSearch(s1.id);
+    expect(r).toMatchObject({ status: "applied", booked: { bookingId: booked!.id } });
+    expect(booked?.fieldId).toBe(a.id);
+    expect(await outbox({ kind: "booking.notice", bookingId: booked!.id })).toHaveLength(0);
   });
 
   it("giving up on a yes settles a single wanted field instead of expiring", async () => {

@@ -86,6 +86,8 @@ async function onEvent(e: RealtimeEvent): Promise<void> {
       await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 3).join(" · "), url: `/gestore/calendario?verifica=${e.checkId}`, tag: `check:${e.checkId}` }));
     }
   } else if (e.type === "booking.committed") {
+    // born from the gestore's own «sì»: the reply to it already carried the confirmation
+    if (e.silent) return;
     const { bookings, fields, structures } = schema;
     const [row] = await db
       .select({ b: bookings, fieldName: fields.name, structureName: structures.name })

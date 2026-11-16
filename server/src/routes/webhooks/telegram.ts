@@ -12,6 +12,7 @@ import { onInboundText } from "../../channels/inbound";
 import { claimTelegramLink, findUserByTelegramId } from "../../channels/linking";
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { safeEqual } from "../../channels/secrets";
+import { deliverBookedReply } from "../../channels/booking-notice";
 import { checkFieldChoice, conflictReportReply } from "../../channels/templates";
 import { answerTypedField } from "./field-reply";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
@@ -60,6 +61,15 @@ const CONFLICT_REASONS: Record<string, { reason: "already_busy" | "closure" | "o
   o: { reason: "other", label: "Altro" },
 };
 
+/** The reply to a «sì» that booked the slot is the booking notice itself, with the «Segnala variazione» button. */
+async function sendRecorded(chatId: string, booked?: { bookingId: string }): Promise<void> {
+  // a reply that cannot be delivered queues the regular notice instead (the gestore must learn of the booking)
+  if (booked && (await deliverBookedReply(booked.bookingId, async (n) => void (await sendMessage(chatId, n.text, { keyboard: [n.buttons.map((b) => ({ text: b.title, callback_data: b.id }))] }))))) return;
+  await sendMessage(chatId, MSG.recorded()).catch((e) => {
+    if (!booked) throw e;
+  });
+}
+
 /** «Quale campo?»: un bottone per riga (i nomi dei campi si leggono meglio così). */
 async function sendFieldChoice(chatId: string, nf: NeedsField): Promise<void> {
   const { text, buttons } = checkFieldChoice(nf);
@@ -90,7 +100,8 @@ async function handleCallback(update: TgUpdate): Promise<void> {
       const res = await domainCommands.answerCheck({ checkId: m[1]!, answer: m[2] === "y" ? "yes" : "no", actor, idempotencyKey: key });
       await done();
       if (res.needsField && res.status !== "stale" && res.status !== "rejected") await sendFieldChoice(chatId, res.needsField);
-      else await sendMessage(chatId, res.status === "stale" || res.status === "rejected" ? "Verifica non più attiva." : MSG.recorded());
+      else if (res.status === "stale" || res.status === "rejected") await sendMessage(chatId, "Verifica non più attiva.");
+      else await sendRecorded(chatId, res.booked);
     } else if ((m = /^chf:([0-9a-f-]{36}):(\d{1,2})$/.exec(data))) {
       const res = await domainCommands.answerCheck({ checkId: m[1]!, answer: "yes", fieldOrd: Number(m[2]), actor, idempotencyKey: key });
       await done();
@@ -98,7 +109,8 @@ async function handleCallback(update: TgUpdate): Promise<void> {
         await sendMessage(chatId, "Quel campo non è più disponibile.");
         await sendFieldChoice(chatId, res.needsField);
       } else if (res.needsField && res.status === "duplicate") await sendFieldChoice(chatId, res.needsField);
-      else await sendMessage(chatId, res.status === "stale" || res.status === "rejected" ? "Verifica non più attiva." : MSG.recorded());
+      else if (res.status === "stale" || res.status === "rejected") await sendMessage(chatId, "Verifica non più attiva.");
+      else await sendRecorded(chatId, res.booked);
     } else if ((m = /^cfl:([0-9a-f-]{36})$/.exec(data))) {
       await done();
       await sendMessage(chatId, MSG.whatChanged(), {
@@ -154,7 +166,7 @@ async function handleMessage(update: TgUpdate): Promise<void> {
       // a field name typed by hand after the «sì»: resolved before the chat agent
       const r = await answerTypedField(userId, text, { userId, role, channel: "telegram" }, `tg:msg:${update.update_id}`, { channel: "telegram", externalKey: chatId });
       if (r.kind !== "none") {
-        if (r.kind === "answered") await sendMessage(chatId, MSG.recorded());
+        if (r.kind === "answered") await sendRecorded(chatId, r.booked);
         else if (r.kind === "reask") await sendFieldChoice(chatId, r.needsField);
         else if (r.needsField) {
           await sendMessage(chatId, "Quel campo non è più disponibile.");

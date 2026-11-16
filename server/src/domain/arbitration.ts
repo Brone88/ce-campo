@@ -23,8 +23,18 @@ import { audit, pgCode, pgConstraint, queueReevaluate, randomBookingCode, claimK
 
 const { bookings, searches, searchOptions, fields, structures, users } = schema;
 
+export interface ArbitrationOpts {
+  /** The slot was just freed by the gestore's «sì» in conversation: an automatic booking skips the `booking.notice`. */
+  gestoreAnswered?: boolean;
+  /** The check the «sì» answered: recorded in the audit of a silent booking, so a replayed «sì» can find it. */
+  checkId?: string;
+}
+
+/** `noticeSkipped` value of the `booking.committed` audit when the gestore's «sì» replaced the notice. */
+export const NOTICE_SKIPPED = "gestore_answered";
+
 export type CommitFailure = "search_closed" | "option_closed" | "not_available" | "ineligible";
-export type CommitResult = { ok: true; bookingId: string; code: string } | { ok: false; reason: CommitFailure };
+export type CommitResult = { ok: true; bookingId: string; code: string; silent: boolean } | { ok: false; reason: CommitFailure };
 
 export async function slotLabels(c: Ctx, fieldId: string) {
   const [row] = await c.tx
@@ -115,6 +125,77 @@ export async function settleAfterBooking(
   return dropped;
 }
 
+/** Payload of the gestore's `booking.notice`, shared by the commit and by the fallback when the «sì» reply was lost. */
+export function bookingNoticePayload(
+  common: Record<string, unknown>,
+  p: { assignedAt: Date; delegated: boolean; player?: { name: string | null; phoneE164: string | null } | null },
+) {
+  return {
+    ...common,
+    origin: "cecampo",
+    assignedAt: p.assignedAt.toISOString(),
+    // informational for delegated slots: no approval, no acknowledgement (docs/01 §6)
+    informational: p.delegated,
+    // personal data only AFTER the commit and only to the winning structure
+    player: { name: p.player?.name ?? null, phoneE164: p.player?.phoneE164 ?? null },
+    phoneAttempt: 1,
+  };
+}
+
+/**
+ * A silent booking whose reply to the gestore's «sì» could not be delivered (channel error): the regular
+ * `booking.notice` goes out after all, like a booking that was never silent. Idempotent per booking.
+ */
+export async function requestBookingNotice(bookingId: string, reason: string): Promise<boolean> {
+  return runTx(async (c) => {
+    const { tx } = c;
+    const [b] = await tx.select().from(bookings).where(eq(bookings.id, bookingId));
+    if (!b) return false;
+    const existing = await tx.execute(sql`select 1 from notifications_outbox where kind = 'booking.notice' and booking_id = ${b.id} limit 1`);
+    if (existing.rows.length > 0) return false;
+    const label = await slotLabels(c, b.fieldId);
+    const [player] = b.userId ? await tx.select().from(users).where(eq(users.id, b.userId)) : [];
+    const [commitOp] = (await tx.execute(
+      sql`select id from operations where type = 'booking_commit' and booking_id = ${b.id} order by started_at limit 1`,
+    )).rows as Array<{ id: string }>;
+    const noticeOp = await openOp("booking_notice", {
+      structureId: b.structureId,
+      bookingId: b.id,
+      parentOperationId: commitOp?.id,
+      actor: { userId: null, role: "system", channel: "system" },
+    }, tx);
+    const send = () =>
+      enqueueNotification(tx, {
+        kind: "booking.notice",
+        structureId: b.structureId,
+        bookingId: b.id,
+        payload: bookingNoticePayload(
+          {
+            bookingId: b.id,
+            code: b.code,
+            structureId: b.structureId,
+            structureName: label.structureName,
+            fieldId: b.fieldId,
+            fieldName: label.fieldName,
+            startAt: b.startAt.toISOString(),
+            endAt: b.endAt.toISOString(),
+            priceCents: b.priceCents,
+          },
+          { assignedAt: new Date(), delegated: (b.snapshot as { delegated?: boolean } | null)?.delegated === true, player },
+        ),
+      });
+    if (noticeOp) await runInOperation(noticeOp, send);
+    else await send();
+    await audit(tx, {
+      type: "booking.notice.requested",
+      entityType: "booking",
+      entityId: b.id,
+      payload: { structureId: b.structureId, operationId: noticeOp?.operationId ?? null, fallbackFor: reason },
+    });
+    return true;
+  });
+}
+
 /**
  * Atomic commit of one option: revalidate the internal calendar only (docs/01 §5.2), insert the booking
  * (EXCLUDE gist is the last line of defense), close the search and propagate to the others.
@@ -124,8 +205,10 @@ export async function commitOption(
   searchId: string,
   optionId: string,
   trigger: "auto_first_choice" | "auto_mode" | "manual",
+  opts: ArbitrationOpts = {},
 ): Promise<CommitResult> {
   const { tx } = c;
+
   const [search] = await tx.select().from(searches).where(eq(searches.id, searchId)).for("update");
   if (!search || !(ACTIVE_SEARCH as readonly string[]).includes(search.status)) {
     return { ok: false, reason: "search_closed" };
@@ -140,6 +223,9 @@ export async function commitOption(
   }
   const info = await slotInfo(tx, option.fieldId, option.startAt, option.endAt);
   if (!isBookable(info)) return { ok: false, reason: "not_available" };
+  // born from the gestore's own «sì» in conversation: the reply to it carries the notice, nothing is sent (delegated
+  // slots stay informational notices)
+  const silent = opts.gestoreAnswered === true && trigger !== "manual" && info.kind !== "delegated";
 
   // booking insert inside a savepoint: 23P01 / 23505 abort only the savepoint
   let booking: typeof bookings.$inferSelect | undefined;
@@ -223,12 +309,14 @@ export async function commitOption(
     actor: { userId: search.userId, role: "system", channel: "system" },
   }, tx);
   await closeOp(commitOp, "completed", {}, tx);
-  const noticeOp = await openOp("booking_notice", {
-    structureId: option.structureId,
-    bookingId: booking.id,
-    parentOperationId: commitOp?.operationId,
-    actor: { userId: null, role: "system", channel: "system" },
-  }, tx);
+  const noticeOp = silent
+    ? undefined
+    : await openOp("booking_notice", {
+        structureId: option.structureId,
+        bookingId: booking.id,
+        parentOperationId: commitOp?.operationId,
+        actor: { userId: null, role: "system", channel: "system" },
+      }, tx);
 
   const [player] = await tx.select().from(users).where(eq(users.id, search.userId));
   const common = {
@@ -248,18 +336,11 @@ export async function commitOption(
       kind: "booking.notice",
       structureId: option.structureId,
       bookingId: booking!.id,
-      payload: {
-        ...common,
-        origin: "cecampo",
-        assignedAt: now.toISOString(),
-        // informational for delegated slots: no approval, no acknowledgement (docs/01 §6)
-        informational: delegated,
-        // personal data only AFTER the commit and only to the winning structure
-        player: { name: player?.name ?? null, phoneE164: player?.phoneE164 ?? null },
-        phoneAttempt: 1,
-      },
+      payload: bookingNoticePayload(common, { assignedAt: now, delegated, player }),
     });
-  if (noticeOp) await runInOperation(noticeOp, sendNotice);
+  if (silent) {
+    // no notice
+  } else if (noticeOp) await runInOperation(noticeOp, sendNotice);
   else await sendNotice();
   // Billed to the commit (winning structure, docs/07 §5.2), never to the caller's ambient op.
   const sendBooked = () =>
@@ -278,17 +359,34 @@ export async function commitOption(
     entityId: booking.id,
     actorUserId: search.userId,
     actorRole: trigger === "manual" ? "player" : "system",
-    payload: { searchId, optionId, trigger, delegated, fieldId: option.fieldId, startAt: option.startAt, endAt: option.endAt },
+    payload: {
+      searchId,
+      optionId,
+      trigger,
+      delegated,
+      fieldId: option.fieldId,
+      startAt: option.startAt,
+      endAt: option.endAt,
+      ...(silent ? { noticeSkipped: NOTICE_SKIPPED, checkId: opts.checkId ?? null } : {}),
+    },
   });
-  await audit(tx, {
-    type: "booking.notice.requested",
-    entityType: "booking",
-    entityId: booking.id,
-    payload: { structureId: option.structureId, operationId: noticeOp?.operationId ?? null },
-  });
+  if (!silent) {
+    await audit(tx, {
+      type: "booking.notice.requested",
+      entityType: "booking",
+      entityId: booking.id,
+      payload: { structureId: option.structureId, operationId: noticeOp?.operationId ?? null },
+    });
+  }
 
   c.events.push(
-    { type: "booking.committed", userId: search.userId, bookingId: booking.id, structureId: option.structureId },
+    {
+      type: "booking.committed",
+      userId: search.userId,
+      bookingId: booking.id,
+      structureId: option.structureId,
+      ...(silent ? { silent: true } : {}),
+    },
     { type: "search.updated", userId: search.userId, searchId },
     { type: "calendar.updated", structureId: option.structureId, fieldId: option.fieldId },
   );
@@ -297,7 +395,7 @@ export async function commitOption(
     if (droppedChecks.length) await closeCheckOps(droppedChecks);
   });
 
-  return { ok: true, bookingId: booking.id, code: booking.code };
+  return { ok: true, bookingId: booking.id, code: booking.code, silent };
 }
 
 /** Close availability_check operations of cancelled checks as not_completed. */
@@ -316,6 +414,8 @@ export async function closeCheckOps(checkIds: string[]): Promise<void> {
 export interface ArbitrationResult {
   committed: boolean;
   bookingId?: string;
+  /** The booking sent no `booking.notice` (the gestore's own «sì» answers with it). */
+  silent?: boolean;
   offered: number;
 }
 
@@ -325,7 +425,7 @@ export interface ArbitrationResult {
  *  2. other auto-ON searches (deterministic order: creation, id) -> commit;
  *  3. remaining manual searches -> option `available` + «Non è riservato…» notification.
  */
-export async function arbitrateSlot(c: Ctx, fieldId: string, start: Date, end: Date): Promise<ArbitrationResult> {
+export async function arbitrateSlot(c: Ctx, fieldId: string, start: Date, end: Date, opts: ArbitrationOpts = {}): Promise<ArbitrationResult> {
   const { tx } = c;
   const info = await slotInfo(tx, fieldId, start, end);
   if (!isBookable(info)) return { committed: false, offered: 0 };
@@ -345,13 +445,13 @@ export async function arbitrateSlot(c: Ctx, fieldId: string, start: Date, end: D
     .sort(byFifo);
 
   for (const r of tier1) {
-    const res = await commitOption(c, r.search.id, r.option.id, "auto_first_choice");
-    if (res.ok) return { committed: true, bookingId: res.bookingId, offered: 0 };
+    const res = await commitOption(c, r.search.id, r.option.id, "auto_first_choice", opts);
+    if (res.ok) return { committed: true, bookingId: res.bookingId, silent: res.silent, offered: 0 };
     if (res.reason === "not_available") return { committed: false, offered: 0 };
   }
   for (const r of tier2) {
-    const res = await commitOption(c, r.search.id, r.option.id, "auto_mode");
-    if (res.ok) return { committed: true, bookingId: res.bookingId, offered: 0 };
+    const res = await commitOption(c, r.search.id, r.option.id, "auto_mode", opts);
+    if (res.ok) return { committed: true, bookingId: res.bookingId, silent: res.silent, offered: 0 };
     if (res.reason === "not_available") return { committed: false, offered: 0 };
   }
 

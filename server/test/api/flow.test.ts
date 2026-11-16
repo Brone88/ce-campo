@@ -329,7 +329,7 @@ describe("production surface", () => {
     expect((await as(p.id).put("/api/gestore/service-state").send({ serviceState: "active" })).status).toBeGreaterThanOrEqual(400);
   });
 
-  it("the gestore answers the check: booking made, the notice call goes out through the provider", async () => {
+  it("the gestore's yes books automatically: no notice call, the reply to the yes carries the confirmation", async () => {
     const { p, s1, f1 } = await scenario({ auto: true });
     const start = slot(40);
     const created = await as(p.id).post("/api/searches").send(searchBody(start));
@@ -342,13 +342,36 @@ describe("production surface", () => {
     const b = await bookingOfSearch(created.body.search.id);
     expect(b?.status).toBe("BOOKED");
 
+    // nothing is sent to the gestore: the reply to the yes IS the notice
+    const rows = (await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.bookingId, b!.id))).filter((r) => r.kind === "booking.notice");
+    expect(rows).toHaveLength(0);
+    expect(ans.body.booked).toMatchObject({ bookingId: b!.id, title: "Prenotazione effettuata" });
+    expect(ans.body.booked.text).toContain(`#${b!.code}`);
+    expect(ans.body.booked.text).toContain("Se è tutto corretto non devi fare nulla.");
+    void dispatchOnce;
+  });
+
+  it("a manual booking (the player accepts after the gestore's yes) still sends the notice call through the provider", async () => {
+    const { p, s2, f2 } = await scenario({ auto: false });
+    const start = slot(41);
+    const created = await as(p.id).post("/api/searches").send(searchBody(start));
+    const sid = created.body.search.id as string;
+    const pending = (await checkFor(f2.id, start))!;
+    const ans = await as(s2.gestoreId).post(`/api/gestore/checks/${pending.id}/answer`).send({ answer: "yes" });
+    expect(ans.status).toBe(200);
+    expect(ans.body.booked).toBeUndefined();
+    const search = (await as(p.id).get(`/api/searches/${sid}`)).body.search;
+    const opt = search.options.find((o: { structureId: string }) => o.structureId === s2.id);
+    const acc = await as(p.id).post(`/api/searches/${sid}/options/${opt.optionId}/accept`);
+    expect(acc.body).toMatchObject({ status: "booked" });
+    const b = await bookingOfSearch(sid);
+
     const [row] = (await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.bookingId, b!.id))).filter((r) => r.kind === "booking.notice");
     expect(row).toBeTruthy();
-    expect(row!.structureId).toBe(s1.id);
+    expect(row!.structureId).toBe(s2.id);
     // the notice waits PHONE_NOTICE_MIN_DELAY_MS after creation: simulate it being due
     await processRow({ ...row!, attempts: 1, createdAt: new Date(Date.now() - 10 * 60_000) });
     const [after] = await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.id, row!.id));
     expect(after!.status).toBe("sent");
-    void dispatchOnce;
   });
 });

@@ -6,7 +6,7 @@ import { schema } from "../../src/db/client";
 import { bus, type RealtimeEvent } from "../../src/domain/ports";
 import { deliversTo, eventsHandler, hasLiveConnection, liveConnectionCount } from "../../src/http/events";
 import { setupWebPush, setWebPushTransport, teardownWebPush } from "../../src/http/push";
-import { search } from "../domain/helpers";
+import { answer, bookingOfSearch, search } from "../domain/helpers";
 import { closeDb, db, listen, sessionCookie, slot, sleep, waitFor, World } from "./helpers";
 
 afterAll(closeDb);
@@ -149,6 +149,40 @@ describe("Web Push for the gestore", () => {
       // il push registra l'ultimo invio riuscito
       const [row] = await db.select().from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.endpoint, endpoint));
       expect(row!.lastOkAt).toBeTruthy();
+    } finally {
+      teardownWebPush();
+      setWebPushTransport(null);
+      await srv.close();
+    }
+  });
+
+  it("booking.committed: no push when it is silent (born from the gestore's own yes), push otherwise; SSE still delivers it", async () => {
+    const sent: Array<Record<string, string>> = [];
+    setWebPushTransport(async (_sub, payload) => {
+      sent.push(JSON.parse(payload) as Record<string, string>);
+    });
+    expect(setupWebPush()).toBe(true);
+    const srv = await listen();
+    try {
+      const w = new World();
+      const s = await w.structure();
+      const f = await w.field(s.id);
+      const p = await w.player({ order: [f.id] });
+      await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://push.example/${s.gestoreId}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
+      const sr = await search(p.id, slot(60));
+      await waitFor(() => (sent.some((m) => m.title === "Verifica disponibilità") ? true : undefined));
+      // the yes books the first choice silently: the gestore's SSE sees the booking, no «Prenotazione effettuata» push
+      const live = await openSse(srv.base, s.gestoreId);
+      expect((await answer(s, f.id, slot(60), "yes")).booked).toBeDefined();
+      await waitFor(() => (live.events.some((e) => e.event === "booking.committed") ? true : undefined));
+      live.close();
+      await waitFor(() => (hasLiveConnection(s.gestoreId) ? undefined : true));
+      await sleep(150);
+      expect(sent.filter((m) => m.title === "Prenotazione effettuata")).toHaveLength(0);
+      // the same event without `silent` (a manual booking) pushes as before
+      const b = (await bookingOfSearch(sr.id))!;
+      bus.publish({ type: "booking.committed", userId: p.id, bookingId: b.id, structureId: s.id });
+      await waitFor(() => (sent.some((m) => m.title === "Prenotazione effettuata") ? true : undefined));
     } finally {
       teardownWebPush();
       setWebPushTransport(null);

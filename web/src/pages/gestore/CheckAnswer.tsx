@@ -57,6 +57,13 @@ export function CheckAnswer({ check }: { check: Check }) {
         setFieldId(null);
         return;
       }
+      if (r.booked) {
+        // the booking is the answer: its card already says «Prenotazione effettuata» and offers «Segnala variazione»;
+        // the check leaves the pending list, so staying here would show «stale»
+        navigate(`/gestore/calendario?prenotazione=${r.booked.bookingId}`, { replace: true });
+        void qc.invalidateQueries({ queryKey: ["gestore"] });
+        return;
+      }
       navigate("/gestore/notifiche", { replace: true });
       void qc.invalidateQueries({ queryKey: ["gestore"] });
       toast(body.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));

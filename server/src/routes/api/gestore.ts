@@ -19,6 +19,7 @@ import {
   StructureUpdateSchema,
 } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
+import { bookingNoticeFor } from "../../channels/booking-notice";
 import { findOwnerOfExternal, insertActiveLink } from "../../channels/linking/links";
 import { requestPhoneOtp, verifyPhoneOtp } from "../../channels/verify/otp";
 import {
@@ -326,7 +327,12 @@ export function gestoreRouter(opts: AppOptions): Router {
       actor: actorOf(req),
       idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
     });
-    domainResult(res, out, out.needsField ? { needsField: out.needsField } : {});
+    // the «sì» booked the slot: the reply carries the notice text (no notice goes out to the gestore)
+    const notice = out.booked ? await bookingNoticeFor(out.booked.bookingId) : null;
+    domainResult(res, out, {
+      ...(out.needsField ? { needsField: out.needsField } : {}),
+      ...(notice ? { booked: { bookingId: notice.bookingId, title: notice.title, text: notice.text } } : {}),
+    });
   });
 
   /* ───────── Occupazioni esterne ───────── */

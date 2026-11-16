@@ -59,6 +59,7 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 ## 4. Prenotazione effettuata (UC06 Stato 2, UC14 Stato 2, UC20, UC21)
 
 - La notifica parte **solo dopo il commit**, alla struttura assegnataria e **solo sul canale preferito**. In più compare sempre nella chat della PWA del gestore.
+- **Quando la prenotazione nasce dal «Sì» del gestore** (primo campo preferito del giocatore o ricerca automatica) non parte nessuna notifica a parte, né chiamata né push: la **risposta al «Sì» è l'avviso**, con lo stesso testo e il pulsante «Segnala variazione» (WhatsApp, Telegram, app, chat); a voce la risposta dice «Prenotazione effettuata: campo, quando, a nome di giocatore». La notifica resta per le prenotazioni manuali, gli slot già verificati o delegati e i «sì» dati da un admin.
 - **Contenuto:**
   - titolo «Prenotazione effettuata»;
   - riferimento `#CC-xxxx`;

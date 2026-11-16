@@ -13,6 +13,8 @@ import { and, eq, isNotNull } from "drizzle-orm";
 import { env } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { claimEvent } from "../../channels/events";
+import { bookingNoticeFor } from "../../channels/booking-notice";
+import { requestBookingNotice } from "../../domain/arbitration";
 import { ensureOperationFor } from "../../channels/call-ops";
 import { normalizePhone } from "../../channels/phone";
 import { bearerMatches } from "../../channels/secrets";
@@ -208,16 +210,19 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
 
   if (call.result) {
     // a repeated call is absorbed; a different answer (or another field) after the result is recorded cannot change it
-    const recorded = call.result as { availability?: string; fieldName?: string };
+    const recorded = call.result as { availability?: string; fieldName?: string; bookedMessage?: string };
     const sameField =
       !(typeof field_name === "string" && field_name.trim() && recorded.fieldName) || matchByName([{ name: recorded.fieldName }], field_name).length === 1;
     if ((recorded.availability !== undefined && recorded.availability !== availability) || !sameField) {
       return res.json({ ok: false, message: "La risposta è già registrata: per cambiarla usa l'app." });
     }
-    return res.json({ ok: true, duplicate: true, message: "Risultato già registrato" });
+    // a replay (the first answer may have been lost) gets the booking sentence again
+    return res.json({ ok: true, duplicate: true, message: recorded.bookedMessage ?? "Risultato già registrato" });
   }
 
   let recordedField: string | undefined;
+  // the «sì» booked the slot and no notice call follows: the answer to the call says so
+  let bookedMessage: string | undefined;
   // Chiamata di verifica: la risposta passa dallo stesso servizio di dominio delle API.
   if (call.outboxId && availability !== "unknown") {
     try {
@@ -262,6 +267,16 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
         if (result.needsField) return clarifyField(res, clarify ?? result.needsField.choices.map((c) => c.name));
         // expired, answered elsewhere or nobody left to choose among: never claim the answer was recorded
         if (result.status === "stale" || result.status === "rejected") return res.json({ ok: false, message: "Verifica non più attiva." });
+        if (result.booked) {
+          // the booking is already committed: a failure here must not turn the call into an error; the regular notice goes out instead
+          try {
+            bookedMessage = (await bookingNoticeFor(result.booked.bookingId))?.voiceMessage;
+            if (!bookedMessage) throw new Error("booking not found");
+          } catch (e) {
+            console.error("[assistant] booked message failed, queueing the notice:", (e as Error).message);
+            await requestBookingNotice(result.booked.bookingId, "reply_failed").catch((e2) => console.error("[assistant] notice fallback failed:", (e2 as Error).message));
+          }
+        }
       }
     } catch (e) {
       console.error("[assistant] answerCheck failed:", (e as Error).message);
@@ -270,7 +285,7 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
   }
   // The result is stored only after the command succeeded: a failed attempt can be retried, a replay
   // is absorbed by answerCheck's own idempotency key.
-  const stored = await storeCallResult(token, { availability, price_eur: price_eur ?? null, alternative: alternative ?? "", notes: notes ?? "", ...(recordedField ? { fieldName: recordedField } : {}), recordedAt: new Date().toISOString() });
-  if (!stored) return res.json({ ok: true, duplicate: true, message: "Risultato già registrato" });
-  return res.json({ ok: true, message: "Risposta registrata. Nessuna prenotazione confermata." });
+  const stored = await storeCallResult(token, { availability, price_eur: price_eur ?? null, alternative: alternative ?? "", notes: notes ?? "", ...(recordedField ? { fieldName: recordedField } : {}), ...(bookedMessage ? { bookedMessage } : {}), recordedAt: new Date().toISOString() });
+  if (!stored) return res.json({ ok: true, duplicate: true, message: bookedMessage ?? "Risultato già registrato" });
+  return res.json({ ok: true, message: bookedMessage ?? "Risposta registrata. Nessuna prenotazione confermata." });
 });

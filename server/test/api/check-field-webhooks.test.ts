@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { env } from "../../src/config/env";
 import { schema } from "../../src/db/client";
 import { app, checkFor, closeDb, db, sent, slot, World } from "./helpers";
+import { failNext } from "../fakes/providers";
 import { candidatesOf, search } from "../domain/helpers";
 import { answerCheck } from "../../src/domain";
 
@@ -66,9 +67,63 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     expect(msg.buttons![0]!.title.length).toBeLessThanOrEqual(20);
 
     await wa(x.phone, `chf:${x.check.id}:2`);
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text === "Risposta registrata.")).toBe(true));
+    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
     const after = await checkFor(x.fields[0]!.id, x.start);
     expect(after).toMatchObject({ status: "ANSWERED", answer: "yes", fieldId: x.fields[1]!.id });
+    // the yes booked the player's first choice: the reply IS the booking notice, with «Segnala variazione»
+    const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, x.fields[1]!.id));
+    const reply = sent.whatsapp.find((m) => m.text.startsWith("Prenotazione effettuata") && m.buttons?.[0]?.id === `cfl:${b!.id}`)!;
+    expect(reply).toBeTruthy();
+    expect(reply.text).toContain(`#${b!.code}`);
+    expect(reply.buttons).toEqual([{ id: `cfl:${b!.id}`, title: "Segnala variazione" }]);
+    expect(await db.select().from(schema.notificationsOutbox).where(and(eq(schema.notificationsOutbox.bookingId, b!.id), eq(schema.notificationsOutbox.kind, "booking.notice")))).toHaveLength(0);
+  });
+
+  it("WhatsApp: se la risposta con l'avviso non parte, il gestore riceve comunque il booking.notice normale", async () => {
+    const x = await scenario(1, 52);
+    failNext.whatsapp = new Error("provider down");
+    await wa(x.phone, `chk:${x.check.id}:y`);
+    const [b] = await vi.waitFor(async () => {
+      const rows = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, x.fields[0]!.id));
+      expect(rows).toHaveLength(1);
+      return rows;
+    });
+    await vi.waitFor(async () => {
+      const n = await db.select().from(schema.notificationsOutbox).where(and(eq(schema.notificationsOutbox.bookingId, b!.id), eq(schema.notificationsOutbox.kind, "booking.notice")));
+      expect(n).toHaveLength(1);
+    });
+  });
+
+  it("Telegram: se la risposta con l'avviso non parte, il gestore riceve comunque il booking.notice normale", async () => {
+    const x = await scenario(1, 53);
+    failNext.telegram = new Error("provider down");
+    await tg(x.tgId, `chk:${x.check.id}:y`);
+    const [b] = await vi.waitFor(async () => {
+      const rows = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, x.fields[0]!.id));
+      expect(rows).toHaveLength(1);
+      return rows;
+    });
+    await vi.waitFor(async () => {
+      const n = await db.select().from(schema.notificationsOutbox).where(and(eq(schema.notificationsOutbox.bookingId, b!.id), eq(schema.notificationsOutbox.kind, "booking.notice")));
+      expect(n).toHaveLength(1);
+    });
+  });
+
+  it("WhatsApp e Telegram: un sì con un solo campo prenota e risponde con l'avviso e «Segnala variazione»", async () => {
+    const x = await scenario(1, 49);
+    await wa(x.phone, `chk:${x.check.id}:y`);
+    const [b] = await vi.waitFor(async () => {
+      const rows = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, x.fields[0]!.id));
+      expect(rows).toHaveLength(1);
+      return rows;
+    });
+    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.buttons?.[0]?.id === `cfl:${b!.id}`)).toBe(true));
+    // a repeated tap on the old message (new webhook id) gets the confirmation again
+    await wa(x.phone, `chk:${x.check.id}:y`);
+    await vi.waitFor(() => expect(sent.whatsapp.filter((m) => m.buttons?.[0]?.id === `cfl:${b!.id}`)).toHaveLength(2));
+    // Telegram: same text, inline button
+    await tg(x.tgId, `chk:${x.check.id}:y`);
+    await vi.waitFor(() => expect(sent.telegram.some((m) => m.text.startsWith("Prenotazione effettuata") && JSON.stringify(m.keyboard).includes(`cfl:${b!.id}`))).toBe(true));
   });
 
   it("WhatsApp: oltre 3 campi usa la lista", async () => {
@@ -105,7 +160,7 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     expect(kb.every((r) => Buffer.byteLength(r[0]!.callback_data) <= 64)).toBe(true);
 
     await tg(x.tgId, `chf:${x.check.id}:1`);
-    await vi.waitFor(() => expect(sent.telegram.some((m) => m.text === "Risposta registrata.")).toBe(true));
+    await vi.waitFor(() => expect(sent.telegram.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
     expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "ANSWERED", fieldId: x.fields[0]!.id });
   });
 
@@ -114,7 +169,7 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     await answerCheck({ checkId: x.check.id, answer: "yes", fieldId: x.fields[0]!.id, actor: { userId: x.s.gestoreId, role: "gestore", channel: "pwa" } });
     await tg(x.tgId, `chf:${x.check.id}:2`);
     await vi.waitFor(() => expect(sent.telegram.some((m) => m.text === "Verifica non più attiva.")).toBe(true));
-    expect(sent.telegram.some((m) => m.text === "Risposta registrata.")).toBe(false);
+    expect(sent.telegram.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(false);
   });
 
   const waText = (from: string, text: string) =>
@@ -138,7 +193,7 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "CHECKING" });
 
     await waText(x.phone, "il campo 3, grazie");
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text === "Risposta registrata.")).toBe(true));
+    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
     expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "ANSWERED", fieldId: x.fields[2]!.id });
   });
 
@@ -150,7 +205,7 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
       .post("/webhooks/telnyx-whatsapp")
       .set("Content-Type", "application/json")
       .send(JSON.stringify({ data: { event_type: "whatsapp.messages", id: randomUUID(), payload: { messages: [{ id: randomUUID(), from: x.phone, type: "interactive", interactive: { type: "list_reply", list_reply: { id: `chf:${x.check.id}:3`, title: "Campo 3" } } }] } } }));
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text === "Risposta registrata.")).toBe(true));
+    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
     expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "ANSWERED", fieldId: (await candidatesOf(x.check.id)).find((c) => c.ord === 3)!.fieldId });
   });
 
@@ -162,7 +217,7 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
       .post("/webhooks/telegram")
       .set("X-Telegram-Bot-Api-Secret-Token", env.TELEGRAM_WEBHOOK_SECRET!)
       .send({ update_id: Math.floor(Math.random() * 2e9), message: { text: "campo 2", chat: { id: Number(x.tgId), type: "private" }, from: { id: Number(x.tgId) } } });
-    await vi.waitFor(() => expect(sent.telegram.some((m) => m.text === "Risposta registrata.")).toBe(true));
+    await vi.waitFor(() => expect(sent.telegram.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
     expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "ANSWERED", fieldId: x.fields[1]!.id });
   });
 

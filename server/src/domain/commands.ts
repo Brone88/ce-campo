@@ -37,7 +37,11 @@ export interface NeedsField {
   endAt: string;
   choices: Array<{ ord: number; fieldId: string; name: string }>;
 }
-export type AnswerCheckResult = CommandResult & { needsField?: NeedsField };
+export type AnswerCheckResult = CommandResult & {
+  needsField?: NeedsField;
+  /** The «sì» booked the slot on the spot and no `booking.notice` goes out: the reply to the «sì» is the notice. */
+  booked?: { bookingId: string };
+};
 
 export interface ReportConflictInput {
   bookingId: string;

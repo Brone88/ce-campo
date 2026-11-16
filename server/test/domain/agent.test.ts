@@ -422,7 +422,11 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
       const fake = fakeOpenAI([]);
       const r2 = await click(s.gestoreId, yes.id, "gestore");
       expect(fake.calls.length).toBe(0);
-      expect(assistant(r2).text).toBe("Disponibilità registrata");
+      // the yes booked the first choice: the reply is the booking notice itself
+      expect(assistant(r2).text).toMatch(/^Prenotazione effettuata\n#CC-/);
+      expect(assistant(r2).text).toContain("Se è tutto corretto non devi fare nulla.");
+      // «Segnala variazione» in chat: the conflict-report actions
+      expect(find(r2, "Già occupato")).toBeTruthy();
       const [c] = await db.select().from(schema.availabilityChecks).where(and(eq(schema.availabilityChecks.structureId, s.id), eq(schema.availabilityChecks.status, "ANSWERED")));
       expect(c?.answer).toBe("yes");
 
@@ -448,7 +452,7 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
       const second = find(r2, f2.name);
       expect(find(r2, f1.name)).toBeTruthy();
       const r3 = await click(s.gestoreId, second.id, "gestore");
-      expect(assistant(r3).text).toBe("Disponibilità registrata");
+      expect(assistant(r3).text).toMatch(/^Prenotazione effettuata\n#CC-/);
       const [c] = await db.select().from(schema.availabilityChecks).where(and(eq(schema.availabilityChecks.structureId, s.id), eq(schema.availabilityChecks.status, "ANSWERED")));
       expect(c).toMatchObject({ answer: "yes", fieldId: f2.id });
     });

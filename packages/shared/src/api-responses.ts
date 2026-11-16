@@ -293,6 +293,8 @@ export const CheckAnswerResponseSchema = z.object({
       choices: z.array(z.object({ ord: z.number().int(), fieldId: z.string(), name: z.string() })),
     })
     .optional(),
+  /** The «yes» booked the slot: no notice follows, this is it (text rendered by the server). */
+  booked: z.object({ bookingId: z.string(), title: z.string(), text: z.string() }).optional(),
 });
 
 export type CheckAnswerResponse = z.infer<typeof CheckAnswerResponseSchema>;

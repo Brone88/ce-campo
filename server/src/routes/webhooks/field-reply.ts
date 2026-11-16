@@ -10,7 +10,7 @@ import { checkPoolOf, norm, resolveNamedField } from "./telnyx-tools";
 
 export type TypedFieldResult =
   | { kind: "none" }
-  | { kind: "answered" }
+  | { kind: "answered"; booked?: { bookingId: string } }
   | { kind: "stale"; needsField?: NeedsField }
   | { kind: "reask"; needsField: NeedsField };
 
@@ -86,6 +86,6 @@ export async function answerTypedField(
   const o = hits[0]!.o;
   const fieldId = hits[0]!.hit!.fieldId;
   const res = await domainCommands.answerCheck({ checkId: o.check.id, answer: "yes", fieldId, actor, idempotencyKey: key });
-  if (res.status === "applied" || res.status === "duplicate") return res.needsField ? { kind: "reask", needsField: res.needsField } : { kind: "answered" };
+  if (res.status === "applied" || res.status === "duplicate") return res.needsField ? { kind: "reask", needsField: res.needsField } : { kind: "answered", ...(res.booked ? { booked: res.booked } : {}) };
   return { kind: "stale", needsField: res.needsField?.choices.length ? res.needsField : undefined };
 }

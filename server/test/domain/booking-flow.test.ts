@@ -34,6 +34,7 @@ import {
   recordExternalEvent,
 } from "../../src/domain";
 import { runInOperation, startOperation } from "../../src/metering";
+import { requestBookingNotice } from "../../src/domain/arbitration";
 
 describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => {
   const worlds: World[] = [];
@@ -383,28 +384,154 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     expect(notice[0]!.payload).toMatchObject({ informational: true, code: b!.code });
   });
 
-  it("gestore notice: only the winning structure, only after the commit, personal data minimal, no cascade", async () => {
+  it("gestore notice (manual booking): only the winning structure, only after the player's accept, personal data minimal, no cascade", async () => {
     const w = world();
     const s1 = await w.structure();
     const s2 = await w.structure();
     const f1 = await w.field(s1.id);
     const f2 = await w.field(s2.id);
-    const p = await w.player({ order: [f1.id, f2.id], auto: true });
+    const p = await w.player({ order: [f1.id, f2.id], auto: false });
     const start = slot(15);
-    await search(p.id, start);
+    const sr = await search(p.id, start);
     // before any YES: no notice at all
     expect(await outbox({ kind: "booking.notice", structureId: s1.id })).toHaveLength(0);
     expect(await outbox({ kind: "booking.notice", structureId: s2.id })).toHaveLength(0);
-    await answer(s2, f2.id, start, "yes");
+    // the gestore's yes only offers the option: nothing to notice yet
+    const yes = await answer(s2, f2.id, start, "yes");
+    expect(yes.booked).toBeUndefined();
+    expect(await outbox({ kind: "booking.notice", structureId: s2.id })).toHaveLength(0);
+    const opt = await optionState(sr.id, f2.id);
+    const acc = await acceptOption(sr.id, opt!.id, { userId: p.id });
+    expect(acc.status).toBe("booked");
     expect(await outbox({ kind: "booking.notice", structureId: s1.id })).toHaveLength(0);
     const n = await outbox({ kind: "booking.notice", structureId: s2.id });
     expect(n).toHaveLength(1);
     expect(n[0]!.channel).toBeNull(); // preferred channel is resolved by the dispatcher
     expect(Object.keys(n[0]!.payload as object)).not.toContain("email");
     expect(n[0]!.payload).toMatchObject({ player: { name: p.name, phoneE164: p.phoneE164 } });
+    // the manual commit keeps the notice audit and is not marked silent
+    expect(await auditOf(n[0]!.bookingId!, "booking.notice.requested")).toHaveLength(1);
+    expect((await auditOf(n[0]!.bookingId!, "booking.committed"))[0]!.payload).not.toHaveProperty("noticeSkipped");
     // silence from the gestore changes nothing: no reminder, no phone call, one booking
     expect(await outbox({ kind: "check.fallback_call", structureId: s2.id })).toHaveLength(0);
     expect((await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.bookingId, n[0]!.bookingId!))).filter((r) => r.channel === "phone")).toHaveLength(0);
+  });
+
+  it("a silent booking whose reply is lost falls back to the regular notice, once", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const p = await w.player({ order: [f1.id], auto: false });
+    const start = slot(35);
+    const sr = await search(p.id, start);
+    const r = await answer(s1, f1.id, start, "yes");
+    const b = (await bookingOfSearch(sr.id))!;
+    expect(r.booked?.bookingId).toBe(b.id);
+    expect((await auditOf(b.id, "booking.committed"))[0]!.payload).toMatchObject({ checkId: expect.any(String) });
+    expect(await requestBookingNotice(b.id, "reply_failed")).toBe(true);
+    expect(await requestBookingNotice(b.id, "reply_failed")).toBe(false);
+    const n = await outbox({ kind: "booking.notice", bookingId: b.id });
+    expect(n).toHaveLength(1);
+    expect(n[0]).toMatchObject({ structureId: s1.id });
+    expect(n[0]!.payload).toMatchObject({ code: b.code, player: { name: p.name } });
+    expect(await auditOf(b.id, "booking.notice.requested")).toHaveLength(1);
+    const ops = await db.select().from(schema.operations).where(and(eq(schema.operations.type, "booking_notice"), eq(schema.operations.bookingId, b.id)));
+    expect(ops).toHaveLength(1);
+    expect(ops[0]!.parentOperationId).toBeTruthy();
+  });
+
+  const noticeOps = async (bookingId: string) =>
+    db.select().from(schema.operations).where(and(eq(schema.operations.type, "booking_notice"), eq(schema.operations.bookingId, bookingId)));
+
+  it("the gestore's yes books the first choice (tier 1): no notice, no notice op, audit says why, the answer carries the booking", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const p = await w.player({ order: [f1.id], auto: false });
+    const start = slot(30);
+    const sr = await search(p.id, start);
+    const r = await answer(s1, f1.id, start, "yes");
+    const b = await bookingOfSearch(sr.id);
+    expect(b?.status).toBe("BOOKED");
+    expect(r).toMatchObject({ status: "applied", booked: { bookingId: b!.id } });
+    expect(await outbox({ kind: "booking.notice", bookingId: b!.id })).toHaveLength(0);
+    expect(await noticeOps(b!.id)).toHaveLength(0);
+    expect(await auditOf(b!.id, "booking.notice.requested")).toHaveLength(0);
+    expect((await auditOf(b!.id, "booking.committed"))[0]!.payload).toMatchObject({ trigger: "auto_first_choice", noticeSkipped: "gestore_answered" });
+    // the player is told as ever
+    expect(await outbox({ kind: "player.booked", userId: p.id, bookingId: b!.id })).toHaveLength(1);
+  });
+
+  it("the gestore's yes books an auto search on its second choice (tier 2): same silent result", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const p = await w.player({ order: [f1.id, f2.id], auto: true });
+    const start = slot(31);
+    const sr = await search(p.id, start);
+    const r = await answer(s2, f2.id, start, "yes");
+    const b = await bookingOfSearch(sr.id);
+    expect(r).toMatchObject({ status: "applied", booked: { bookingId: b!.id } });
+    expect(await outbox({ kind: "booking.notice", bookingId: b!.id })).toHaveLength(0);
+    expect((await auditOf(b!.id, "booking.committed"))[0]!.payload).toMatchObject({ trigger: "auto_mode", noticeSkipped: "gestore_answered" });
+  });
+
+  it("a yes given by an admin on the gestore's behalf keeps the notice", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const p = await w.player({ order: [f1.id], auto: false });
+    const start = slot(32);
+    const sr = await search(p.id, start);
+    const c = (await checkFor(f1.id, start))!;
+    const r = await answerCheck({ checkId: c.id, answer: "yes", actor: { userId: null, role: "admin", channel: "pwa" } });
+    const b = await bookingOfSearch(sr.id);
+    expect(b?.status).toBe("BOOKED");
+    expect(r.booked).toBeUndefined();
+    expect(await outbox({ kind: "booking.notice", bookingId: b!.id })).toHaveLength(1);
+    expect(await auditOf(b!.id, "booking.notice.requested")).toHaveLength(1);
+  });
+
+  it("a replayed yes (same key, or none) on a check that booked silently gets the booking again", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const p = await w.player({ order: [f1.id], auto: false });
+    const start = slot(33);
+    const sr = await search(p.id, start);
+    const key = `k-silent-${randomUUID()}`;
+    const first = await answer(s1, f1.id, start, "yes", { idempotencyKey: key });
+    const b = await bookingOfSearch(sr.id);
+    expect(first.booked?.bookingId).toBe(b!.id);
+    expect(await answer(s1, f1.id, start, "yes", { idempotencyKey: key })).toMatchObject({ status: "duplicate", booked: { bookingId: b!.id } });
+    expect(await answer(s1, f1.id, start, "yes", { idempotencyKey: `${key}-2` })).toMatchObject({ status: "duplicate", booked: { bookingId: b!.id } });
+    expect(await outbox({ kind: "booking.notice", bookingId: b!.id })).toHaveLength(0);
+    expect(await bookingsOf(f1.id)).toHaveLength(1);
+  });
+
+  it("a slot verified free earlier and booked later by a new auto search keeps the notice", async () => {
+    const w = world();
+    const s0 = await w.structure();
+    const s1 = await w.structure();
+    const f0 = await w.field(s0.id);
+    const f1 = await w.field(s1.id);
+    // p1 prefers another structure and is manual: the yes on s1 only offers the slot, it stays VERIFIED_FREE
+    const p1 = await w.player({ order: [f0.id, f1.id], auto: false });
+    const p2 = await w.player({ order: [f1.id], auto: true });
+    const start = slot(34);
+    const sr1 = await search(p1.id, start);
+    const yes = await answer(s1, f1.id, start, "yes");
+    expect(yes.booked).toBeUndefined();
+    expect(await bookingOfSearch(sr1.id)).toBeUndefined();
+    const [slotRow] = await db.select().from(schema.slotStates).where(and(eq(schema.slotStates.fieldId, f1.id), eq(schema.slotStates.startAt, start)));
+    expect(slotRow?.state).toBe("VERIFIED_FREE");
+    const sr2 = await search(p2.id, start);
+    const b = await bookingOfSearch(sr2.id);
+    expect(b?.status).toBe("BOOKED");
+    expect(await outbox({ kind: "booking.notice", bookingId: b!.id })).toHaveLength(1);
+    expect(await auditOf(b!.id, "booking.notice.requested")).toHaveLength(1);
   });
 
   it("overlapping intervals: 21:30-23:00 is unavailable on a field assigned 21:00-22:30 (UC23)", async () => {
@@ -557,9 +684,8 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     const commitOps = await db.select().from(schema.operations).where(and(eq(schema.operations.type, "booking_commit"), eq(schema.operations.bookingId, b!.id)));
     expect(commitOps).toHaveLength(1);
     expect(commitOps[0]!.outcome).toBe("completed");
-    const noticeOps = await db.select().from(schema.operations).where(and(eq(schema.operations.type, "booking_notice"), eq(schema.operations.bookingId, b!.id)));
-    expect(noticeOps).toHaveLength(1);
-    expect(noticeOps[0]!.parentOperationId).toBe(commitOps[0]!.id);
+    // the gestore's own yes made the booking: the reply to it is the notice, no booking_notice operation is opened
+    expect(await noticeOps(b!.id)).toHaveLength(0);
     // the dropped check of the other structure is closed as not completed
     const check1 = await checkFor(f1.id, start);
     const [op1] = await db

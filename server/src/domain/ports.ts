@@ -87,7 +87,7 @@ export async function enqueueNotification(tx: Tx, n: NotificationInput): Promise
 export type RealtimeEvent =
   | { type: "search.updated"; userId: string; searchId: string }
   | { type: "option.updated"; userId: string; searchId: string; optionId: string }
-  | { type: "booking.committed"; userId: string; bookingId: string; structureId: string }
+  | { type: "booking.committed"; userId: string; bookingId: string; structureId: string; silent?: boolean }
   | { type: "check.created"; structureId: string; checkId: string }
   | { type: "calendar.updated"; structureId: string; fieldId: string }
   | { type: "chat.message"; userId: string; conversationId: string };

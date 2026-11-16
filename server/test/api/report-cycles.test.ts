@@ -98,15 +98,14 @@ describe("C1 · bozza in chat, verifica Sì, prenotazione automatica della prima
     const b = await bookingOfSearch(sr.id);
     expect(b).toBeDefined();
     const commit = await opOf("booking_commit", { bookingId: b!.id });
-    const notice = await opOf("booking_notice", { bookingId: b!.id });
+    // the gestore's own yes made the booking: the reply is the notice, no booking_notice op is opened
     await events(commit.id, [{ cost: 400, provider: "telegram", metric: "message_out" }]);
-    await events(notice.id, [{ cost: 600, provider: "telnyx_voice", metric: "call_seconds" }]);
 
     const c = await cycleOf(sr.id);
     expect(c.outcome).toBe("auto_first_choice");
-    expect(c.items).toMatchObject({ request: 100 + 200 + 300 + 50, searching: 70, check_yes: 1000, confirmation: 400, notice: 600, conflict: 0 });
+    expect(c.items).toMatchObject({ request: 100 + 200 + 300 + 50, searching: 70, check_yes: 1000, confirmation: 400, notice: 0, conflict: 0 });
     expect(c.costMicros).toBe(sumItems(c));
-    expect(c.costMicros).toBe(2720);
+    expect(c.costMicros).toBe(2120);
     expect(c.structureName).toBe(s.name);
     expect(c.checksOpened).toBe(1);
   });

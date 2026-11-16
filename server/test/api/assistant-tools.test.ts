@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { env } from "../../src/config/env";
 import { schema } from "../../src/db/client";
+import { formatSlot } from "../../src/channels/templates";
 import { saveCallToken, setVoiceContext } from "../../src/channels/voice-context";
 import { app, bookingOfSearch, closeDb, db, slot, World } from "./helpers";
 import { candidatesOf, checkFor, delegate, search } from "../domain/helpers";
@@ -222,6 +223,33 @@ describe("record-structure-response: campo da scegliere (Trello #47)", () => {
     expect(ok.body).toMatchObject({ ok: true });
     expect(await state()).toMatchObject({ status: "ANSWERED", answer: "yes", fieldId: b.id });
     expect((await candidatesOf(check.id)).length).toBe(2);
+    // the yes booked the first choice and no notice call follows: the answer says so, in one sentence
+    const [bk] = await db.select().from(schema.bookings).where(eq(schema.bookings.searchId, (await db.select().from(schema.searches).where(eq(schema.searches.userId, p.id)))[0]!.id));
+    expect(bk?.fieldId).toBe(b.id);
+    expect(ok.body.message).toBe(`Prenotazione effettuata: ${b.name}, ${formatSlot(bk!.startAt, bk!.endAt)}, a nome di ${p.name}.`);
+    expect(ok.body.message).not.toContain("Nessuna prenotazione confermata");
+    // a replay (the first answer may have been lost) gets the same sentence again
+    const replay = await post("record-structure-response", call.token, { availability: "available", field_name: b.name.toLowerCase() });
+    expect(replay.body).toMatchObject({ ok: true, duplicate: true, message: ok.body.message });
+    expect(await db.select().from(schema.notificationsOutbox).where(and(eq(schema.notificationsOutbox.bookingId, bk!.id), eq(schema.notificationsOutbox.kind, "booking.notice")))).toHaveLength(0);
+  });
+
+  it("un sì che non prenota (il campo non è la prima scelta del giocatore) risponde ancora «Nessuna prenotazione confermata»", async () => {
+    const s0 = await world.structure();
+    const s = await world.structure();
+    const f0 = await world.field(s0.id);
+    const a = await world.field(s.id, { name: `Solo ${randomUUID().slice(0, 4)}` });
+    const p = await world.player({ order: [f0.id, a.id], auto: false });
+    const t = slot(100 + Math.floor(Math.random() * 100), 20);
+    await search(p.id, t);
+    const check = (await checkFor(a.id, t))!;
+    const [row] = await db
+      .insert(schema.notificationsOutbox)
+      .values({ kind: "check.fallback_call", userId: s.gestoreId, structureId: s.id, payload: { checkId: check.id } })
+      .returning();
+    const call = await callOf({ outboxId: row!.id, kind: "check.fallback_call", structureIds: [s.id] });
+    const r = await post("record-structure-response", call.token, { availability: "available" });
+    expect(r.body).toMatchObject({ ok: true, message: "Risposta registrata. Nessuna prenotazione confermata." });
   });
 
   /** Search over every field of the structure, then the unwanted candidates leave the check (the field stays active). */

@@ -156,7 +156,7 @@ Prima di creare un `BOOKED` il backend rivalida **soltanto lo stato corrente nel
 
 ### 6.1 Contenuto e invio
 
-**Inviare soltanto dopo il commit `BOOKED`**, a struttura assegnataria, **solo sul canale preferito** scelto nel profilo gestore:
+**Inviare soltanto dopo il commit `BOOKED`**, a struttura assegnataria, **solo sul canale preferito** scelto nel profilo gestore. **Eccezione:** se la prenotazione nasce dal «Sì» che il gestore ha appena dato in conversazione (primo campo preferito del giocatore, oppure ricerca in modalità automatica), l'avviso dopo il commit si salta (nessun `booking.notice`, nessuna chiamata, nessuna push): la **risposta al «Sì» è l'avviso stesso**, sullo stesso canale, con lo stesso testo e il pulsante «Segnala variazione» (a voce: «Prenotazione effettuata: campo, quando, a nome di giocatore»). Un «Sì» dato da un admin al posto del gestore, le prenotazioni manuali (il giocatore conferma dopo), gli slot già verificati liberi in precedenza, gli slot delegati e i «sì» risolti più tardi dal sistema mantengono l'avviso. Un «Sì» ripetuto riceve di nuovo la conferma. Il contenuto dell'avviso:
 
 - titolo «Prenotazione effettuata»;
 - riferimento univoco prenotazione;
@@ -243,6 +243,7 @@ Ogni evento con costo di provider è collegato a un'operazione (`07-reportistica
 - [ ] Delega parziale/ricorrente non sovrascrive booking preesistenti; revoca non annulla booking.
 - [ ] Slot delegato poi occupato esternamente e comunicato → non prenotabile; registro modifica e conflitto se già assegnato.
 - [ ] Notifica gestore su canale preferito WhatsApp/Telegram: unico pulsante «Segnala variazione», nessun ACK.
+- [ ] «Sì» del gestore in conversazione che prenota in automatico (tier 1 o 2): nessun `booking.notice`, nessuna push, la risposta al «Sì» porta l'avviso con «Segnala variazione»; un «Sì» ripetuto la riporta; prenotazione manuale, slot già verificato, slot delegato, «sì» risolto dal sistema e «Sì» di un admin mantengono l'avviso.
 - [ ] Notifica telefonica: risposta al primo tentativo → nessun richiamo; mancata risposta → retry distanziati e limitati; un booking solo.
 - [ ] Nessuna risposta alle notifiche testuali → booking invariato, nessuna chiamata di sollecito automatica.
 - [ ] Notifica al gestore inviata solo a struttura aggiudicataria e solo dopo commit, con dati personali minimi.

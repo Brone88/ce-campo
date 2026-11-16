@@ -21,6 +21,8 @@ import {
   type Actor,
   type SearchDraft,
 } from "../domain";
+import { bookingNoticeFor } from "../channels/booking-notice";
+import { requestBookingNotice } from "../domain/arbitration";
 import { buildStructureList, loadCatalog } from "../domain/catalog";
 import { dayLabel, euro, hhmm, slotLabel } from "./format";
 import { draftToSearch } from "./draft";
@@ -361,6 +363,29 @@ export async function answerCheckCmd(
   if (res.status === "rejected" && res.reason === "invalid_field") return { status: res.status, ok: false, text: t.c.text.invalidField };
   if (res.status === "applied" || res.status === "duplicate") {
     await attachGestoreOp(t, { checkId: p.checkId });
+    if (p.answer === "yes" && res.booked) {
+      // the «sì» booked the slot: the reply is the booking notice itself (no call or message follows)
+      const bookedId = res.booked.bookingId;
+      const notice = await bookingNoticeFor(bookedId).catch(async () => {
+        // the booking is committed and silent: if its notice cannot be built the regular one goes out
+        await requestBookingNotice(bookedId, "reply_failed").catch(() => undefined);
+        return null;
+      });
+      if (notice) {
+        t.widgets.push({ type: "info", text: notice.text });
+        // «Segnala variazione»: the same reasons as the conflict report tool
+        t.widgets.push({
+          type: "actions",
+          actions: [
+            t.act("Già occupato", "secondary", "conflict_report", { bookingId: bookedId, reason: "already_busy" }),
+            t.act(t.c.label.reasonClosure, "secondary", "conflict_report", { bookingId: bookedId, reason: "closure" }),
+            t.act("Altro", "secondary", "conflict_report", { bookingId: bookedId, reason: "other" }),
+          ],
+        });
+        note(t, "Il gestore ha risposto Sì a una verifica e la prenotazione è stata effettuata.");
+        return { status: res.status, ok: true, text: notice.text };
+      }
+    }
     if (p.answer === "yes") {
       t.widgets.push({ type: "info", text: t.c.text.canStillReceive });
       note(t, "Il gestore ha risposto Sì a una verifica.");

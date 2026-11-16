@@ -163,6 +163,23 @@ describe("calendario: dettaglio notifica", () => {
     expect(await screen.findByText("PAGINA NOTIFICHE")).toBeInTheDocument();
   });
 
+  test("«Sì, libero» che prenota va alla card della prenotazione anche se la verifica sparisce dall'elenco", async () => {
+    let answered = false;
+    const f = stubFetch((url) => {
+      if (url.includes("/answer")) {
+        answered = true;
+        return { status: "applied", booked: { bookingId: booking.id, title: "Prenotazione effettuata", text: "Prenotazione effettuata" } };
+      }
+      return feed(answered ? [] : [check], booking)(url);
+    });
+    renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}` });
+    fireEvent.click(await screen.findByText("Sì, libero"));
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    expect(await screen.findByText("Prenotazione confermata · Marco")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Segnala variazione" })).toBeInTheDocument();
+    expect(screen.queryByText("La verifica è già stata chiusa.")).toBeNull();
+  });
+
   test("verifica già chiusa: messaggio e nessuna card", async () => {
     stubFetch(feed([]));
     renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}` });

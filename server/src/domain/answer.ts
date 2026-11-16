@@ -3,7 +3,7 @@ import { and, eq, ne, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { canActOnStructure } from "./access";
 import type { AnswerCheckInput, AnswerCheckResult, NeedsField } from "./commands";
-import { arbitrateSlot } from "./arbitration";
+import { arbitrateSlot, NOTICE_SKIPPED } from "./arbitration";
 import { domainConfig } from "./config";
 import { markBusy } from "./external";
 import { finishCheckOp } from "./metering";
@@ -20,7 +20,7 @@ import {
 } from "./slots";
 import { audit, claimKey, lockFields, queueReevaluate, runTx, type Ctx, type Tx } from "./tx";
 
-const { availabilityChecks, availabilityCheckFields, searchOptions, structures, fields } = schema;
+const { availabilityChecks, availabilityCheckFields, searchOptions, structures, fields, bookings, eventsAudit } = schema;
 
 const choicesOf = (cands: LiveCandidate[]) => cands.map((x) => ({ ord: x.ord, fieldId: x.fieldId, name: x.name }));
 
@@ -52,8 +52,19 @@ interface Resolver {
   channel: string;
 }
 
-/** The yes is final: `chosen` is VERIFIED_FREE, the other candidates go back to UNKNOWN, the slot is arbitrated. */
-async function resolveYes(c: Ctx, check: CheckRow, chosen: LiveCandidate, by: Resolver, reason: string | null): Promise<void> {
+/**
+ * The yes is final: `chosen` is VERIFIED_FREE, the other candidates go back to UNKNOWN, the slot is arbitrated.
+ * `inConversation`: the gestore just said it himself (not the admin, not a later settlement), so an automatic booking
+ * made by this yes sends no notice and the reply to the yes carries it. Returns that booking, if any.
+ */
+async function resolveYes(
+  c: Ctx,
+  check: CheckRow,
+  chosen: LiveCandidate,
+  by: Resolver,
+  reason: string | null,
+  inConversation: boolean,
+): Promise<{ bookingId: string } | undefined> {
   const { tx } = c;
   await tx
     .update(availabilityChecks)
@@ -90,7 +101,32 @@ async function resolveYes(c: Ctx, check: CheckRow, chosen: LiveCandidate, by: Re
     .returning({ searchId: searchOptions.searchId, structureId: searchOptions.structureId });
   for (const l of unlinked) queueReevaluate(c, l.searchId, l.structureId);
   await queueGroupsAt(c, check);
-  await arbitrateSlot(c, chosen.fieldId, check.startAt, check.endAt);
+  const arb = await arbitrateSlot(c, chosen.fieldId, check.startAt, check.endAt, { gestoreAnswered: inConversation, checkId: check.id });
+  return arb.committed && arb.silent && arb.bookingId ? { bookingId: arb.bookingId } : undefined;
+}
+
+/**
+ * The booking that a past «sì» of this check made without sending the notice (its reply may have been lost): a BOOKED
+ * booking on the answered field and slot whose `booking.committed` audit says the notice was skipped.
+ */
+async function silentBookingOf(tx: Tx, check: CheckRow): Promise<{ bookingId: string } | undefined> {
+  if (check.status !== "ANSWERED" || check.answer !== "yes" || !check.fieldId) return undefined;
+  const [row] = await tx
+    .select({ id: bookings.id })
+    .from(bookings)
+    .innerJoin(eventsAudit, and(eq(eventsAudit.entityType, "booking"), eq(eventsAudit.entityId, sql`${bookings.id}::text`), eq(eventsAudit.type, "booking.committed")))
+    .where(
+      and(
+        eq(bookings.fieldId, check.fieldId),
+        eq(bookings.startAt, check.startAt),
+        eq(bookings.endAt, check.endAt),
+        eq(bookings.status, "BOOKED"),
+        sql`${eventsAudit.payload}->>'noticeSkipped' = ${NOTICE_SKIPPED}`,
+        sql`${eventsAudit.payload}->>'checkId' = ${check.id}`,
+      ),
+    )
+    .limit(1);
+  return row ? { bookingId: row.id } : undefined;
 }
 
 /**
@@ -109,7 +145,7 @@ export async function settleYesPool(checkId: string): Promise<void> {
     const live = await liveCandidates(tx, check);
     const pool = await wantedCandidates(tx, check, live);
     if (pool.length !== 1) return;
-    await resolveYes(c, check, pool[0]!, { userId: null, role: "system", channel: check.channel ?? "system" }, null);
+    await resolveYes(c, check, pool[0]!, { userId: null, role: "system", channel: check.channel ?? "system" }, null, false);
   });
 }
 
@@ -129,6 +165,10 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
   // the choice step has its own key: «yes» and the choice may share the caller's base key, a stale choice never blocks another
   const key = input.idempotencyKey && choosing ? `${input.idempotencyKey}:f${input.fieldOrd ?? input.fieldId}` : input.idempotencyKey;
 
+  // only the gestore himself (any structure member, on any channel) or the voice assistant on his call is a conversation;
+  // an admin answering for him, or any other system actor, is not: the notice stays
+  const inConversation = input.actor.role === "gestore" || (input.actor.role === "system" && input.actor.channel === "voice");
+
   return runTx(async (c) => {
     const { tx } = c;
     // every candidate and every active field of the format is locked (sorted), like the evaluation does
@@ -144,8 +184,8 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
           // the wanted fields shrank to one since the yes: that field is the answer, no need to ask again
           const [fresh] = await tx.select().from(availabilityChecks).where(eq(availabilityChecks.id, check.id)).for("update");
           if (fresh && fresh.status === "CHECKING") {
-            await resolveYes(c, fresh, pool[0]!, { userId: input.actor.userId, role: input.actor.role, channel: input.actor.channel }, null);
-            return { status: "applied" };
+            const booked = await resolveYes(c, fresh, pool[0]!, { userId: input.actor.userId, role: input.actor.role, channel: input.actor.channel }, null, inConversation);
+            return { status: "applied", ...(booked ? { booked } : {}) };
           }
         }
         const choices = pool.length ? pool : live;
@@ -153,7 +193,9 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
         if (choices.length === 0) return { status: "stale", reason: "field_unavailable" };
         return { status: "duplicate", needsField: await needsFieldOf(tx, check, choices) };
       }
-      return { status: "duplicate" };
+      // a replayed «sì» that had booked silently brings the confirmation again, in case the first reply was lost
+      const booked = await silentBookingOf(tx, check);
+      return { status: "duplicate", ...(booked ? { booked } : {}) };
     };
 
     if (!(await claimKey(tx, key, "answerCheck"))) {
@@ -171,7 +213,8 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
           const row = input.fieldId ? candidateRows.find((r) => r.fieldId === input.fieldId) : candidateRows.find((r) => r.ord === input.fieldOrd);
           if (row && row.fieldId !== check.fieldId) return { status: "stale", reason: "answered_other_field" } as AnswerCheckResult;
         }
-        return { status: "duplicate" } as AnswerCheckResult;
+        const booked = input.answer === "yes" ? await silentBookingOf(tx, check) : undefined;
+        return { status: "duplicate", ...(booked ? { booked } : {}) } as AnswerCheckResult;
       }
       return { status: "stale", reason: check.status.toLowerCase() } as AnswerCheckResult;
     }
@@ -285,7 +328,7 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
       return { status: "applied", needsField: await needsFieldOf(tx, check, pool) } as AnswerCheckResult;
     }
 
-    await resolveYes(c, check, chosen, by, input.reason ?? null);
-    return { status: "applied" } as AnswerCheckResult;
+    const booked = await resolveYes(c, check, chosen, by, input.reason ?? null, inConversation);
+    return { status: "applied", ...(booked ? { booked } : {}) } as AnswerCheckResult;
   });
 }

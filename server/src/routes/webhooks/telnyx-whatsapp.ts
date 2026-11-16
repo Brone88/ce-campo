@@ -12,6 +12,7 @@ import { onInboundText } from "../../channels/inbound";
 import { completeWhatsAppLink, findUserByWhatsApp, normalizeWhatsAppCode } from "../../channels/linking";
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { normalizePhone } from "../../channels/phone";
+import { deliverBookedReply } from "../../channels/booking-notice";
 import { checkFieldChoice, checkFieldChoiceRows, conflictReportReply } from "../../channels/templates";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
 import { answerTypedField } from "./field-reply";
@@ -79,12 +80,24 @@ async function sendFieldChoice(to: string, nf: NeedsField): Promise<void> {
   else await sendWhatsAppText(to, `${text}\nScrivi il nome del campo: ${nf.choices.map((c) => c.name).join(", ")}`);
 }
 
+/**
+ * The reply to a «sì» that booked the slot is the booking notice itself, with «Segnala variazione» (the gestore just
+ * wrote, so the session window is open). Plain «Risposta registrata.» when there is no booking.
+ */
+async function sendRecorded(to: string, booked?: { bookingId: string }): Promise<void> {
+  // a reply that cannot be delivered queues the regular notice instead (the gestore must learn of the booking)
+  if (booked && (await deliverBookedReply(booked.bookingId, (n) => sendWhatsAppButtons(to, n.text, n.buttons)))) return;
+  await sendWhatsAppText(to, "Risposta registrata.").catch((e) => {
+    if (!booked) throw e;
+  });
+}
+
 /** Nome del campo scritto a mano: risolto qui, prima dell'agente. True se il messaggio è stato gestito. */
 async function handleTypedField(from: string, userId: string, messageId: string, text: string): Promise<boolean> {
   const actor: Actor = { userId, role: "gestore", channel: "whatsapp" };
   const r = await answerTypedField(userId, text, actor, `wa:txt:${messageId}`, { channel: "whatsapp", externalKey: from });
   if (r.kind === "none") return false;
-  if (r.kind === "answered") await sendWhatsAppText(from, "Risposta registrata.");
+  if (r.kind === "answered") await sendRecorded(from, r.booked);
   else if (r.kind === "reask") await sendFieldChoice(from, r.needsField);
   else if (r.needsField) {
     await sendWhatsAppText(from, "Quel campo non è più disponibile.");
@@ -101,14 +114,16 @@ async function handleButton(buttonId: string, from: string, userId: string, mess
     if ((m = /^chk:([0-9a-f-]{36}):([yn])$/.exec(buttonId))) {
       const res = await domainCommands.answerCheck({ checkId: m[1]!, answer: m[2] === "y" ? "yes" : "no", actor, idempotencyKey: key });
       if (res.needsField && res.status !== "stale" && res.status !== "rejected") await sendFieldChoice(from, res.needsField);
-      else await sendWhatsAppText(from, res.status === "stale" || res.status === "rejected" ? "Verifica non più attiva." : "Risposta registrata.");
+      else if (res.status === "stale" || res.status === "rejected") await sendWhatsAppText(from, "Verifica non più attiva.");
+      else await sendRecorded(from, res.booked);
     } else if ((m = /^chf:([0-9a-f-]{36}):(\d{1,2})$/.exec(buttonId))) {
       const res = await domainCommands.answerCheck({ checkId: m[1]!, answer: "yes", fieldOrd: Number(m[2]), actor, idempotencyKey: key });
       if (res.needsField && res.status === "stale") {
         await sendWhatsAppText(from, "Quel campo non è più disponibile.");
         await sendFieldChoice(from, res.needsField);
       } else if (res.needsField && res.status === "duplicate") await sendFieldChoice(from, res.needsField);
-      else await sendWhatsAppText(from, res.status === "stale" || res.status === "rejected" ? "Verifica non più attiva." : "Risposta registrata.");
+      else if (res.status === "stale" || res.status === "rejected") await sendWhatsAppText(from, "Verifica non più attiva.");
+      else await sendRecorded(from, res.booked);
     } else if ((m = /^cfl:([0-9a-f-]{36})$/.exec(buttonId))) {
       await sendWhatsAppButtons(from, "Che cosa è cambiato?", [
         { id: `cfr:${m[1]}:a`, title: "Già occupato" },
