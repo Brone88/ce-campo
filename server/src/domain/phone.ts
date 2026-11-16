@@ -74,7 +74,8 @@ export type FallbackResult =
   | { status: "skipped"; reason: "not_found" | "not_checking" | "already_called" | "too_early" | "no_window" };
 
 /**
- * Fires `GESTORE_CHECK_FALLBACK_MINUTES` after a check was requested. If the check is still CHECKING it
+ * Fires `GESTORE_CHECK_FALLBACK_MINUTES` after a check was requested (at once when the gestore's principal channel
+ * is the phone). If the check is still CHECKING it
  * enqueues ONE phone call (same anonymous question) no earlier than the next allowed window; if the check
  * is answered before the window starts the call is withdrawn by answerCheck.
  */

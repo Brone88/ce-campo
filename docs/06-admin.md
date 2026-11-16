@@ -176,7 +176,7 @@ Errori bloccanti e avvisi sono elencati nel Riepilogo e nella Panoramica. L'admi
 
 Non esiste cascata di priorità. Per ogni struttura:
 - **Canale preferito** (uno solo: WhatsApp, Telegram o Email): riceve verifiche di disponibilità e notifiche di prenotazione. Selezionabile solo dopo la verifica del canale.
-- **Telefono verificato**: fallback. Usato **solo** quando una verifica di disponibilità non riceve risposta entro `GESTORE_CHECK_FALLBACK_MINUTES` **e** il momento cade in una fascia consentita (UC34). Genera una chiamata Telnyx.
+- **Telefono verificato**: se il telefono è il canale principale, la chiamata della verifica parte subito, dentro una fascia consentita (UC34). Altrimenti è un fallback, usato **solo** quando una verifica non riceve risposta entro `GESTORE_CHECK_FALLBACK_MINUTES` **e** il momento cade in una fascia consentita. Genera una chiamata Telnyx.
 - Le **notifiche di prenotazione** non fanno cascata per mancata risposta: restano sul solo canale preferito, anche senza risposta o con pulsante non premuto (FO §6.2). Se invece il provider **rifiuta** definitivamente l'invio (messaggio mai consegnato), l'invio (`check.request` e `booking.notice`) è ritentato sugli altri canali attivi e verificati dello stesso gestore (una volta ciascuno, nell'ordine WhatsApp → Telegram → Email); il telefono non è mai destinazione del ripiego. Se il canale preferito è il telefono, vale il retry di 6.2; il telefono come "canale preferito" non è però offerto nel selettore (vedi contraddizioni, punto 2).
 - Gli errori tecnici di invio sono registrati e segnalati all'operatività, senza duplicare né annullare la prenotazione.
 - Il silenzio del gestore non è un rifiuto; lo stato di consegna/lettura non conferma né annulla nulla.
@@ -328,6 +328,7 @@ Contatti
 - [ ] Nessun ordine di priorità né cascata; un solo canale preferito, selezionabile solo se verificato.
 - [ ] Una notifica di prenotazione parte solo sul canale preferito e non genera chiamate o altri canali.
 - [ ] Il telefono fallback chiama solo dopo `GESTORE_CHECK_FALLBACK_MINUTES` senza risposta e dentro le fasce; fuori fascia nessuna chiamata.
+- [ ] Con il telefono come canale principale la chiamata della verifica parte subito se si è in fascia; fuori fascia all'apertura della successiva.
 - [ ] Retry solo per mancata risposta, con `PHONE_RETRY_INTERVAL_MIN` e `PHONE_RETRY_MAX`.
 - [ ] Fasce valutate in `Europe/Rome` (test su cambio ora solare/legale, bordi inizio e fine).
 

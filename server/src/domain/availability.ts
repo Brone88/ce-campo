@@ -11,6 +11,7 @@ import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { domainConfig } from "./config";
 import { arbitrateSlot } from "./arbitration";
+import { resolvePreferredChannel } from "./channels";
 import { enqueueNotification } from "./ports";
 import { openOp } from "./metering";
 import { scheduler } from "./scheduler";
@@ -75,7 +76,10 @@ export async function ensureCheck(
 
   const [st] = await tx.select({ name: structures.name }).from(structures).where(eq(structures.id, structureId));
   const id = randomUUID();
-  const fallbackAt = new Date(Date.now() + domainConfig.gestoreCheckFallbackMinutes * 60_000);
+  // Telefono come canale principale del gestore: la chiamata parte subito (runCheckFallback la porta comunque dentro
+  // la prossima fascia consentita). Altrimenti e' il ripiego dopo GESTORE_CHECK_FALLBACK_MINUTES senza risposta (D2).
+  const phonePrimary = (await resolvePreferredChannel({ structureId }, tx as unknown as typeof db)).channel === "phone";
+  const fallbackAt = new Date(Date.now() + (phonePrimary ? 0 : domainConfig.gestoreCheckFallbackMinutes * 60_000));
   const ins = await tx.execute(
     sql`insert into availability_checks (id, structure_id, football_type, start_at, end_at, status, fallback_at)
         values (${id}, ${structureId}, ${footballType}, ${start}, ${end}, 'CHECKING', ${fallbackAt})

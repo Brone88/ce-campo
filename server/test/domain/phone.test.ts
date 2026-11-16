@@ -84,6 +84,11 @@ describe.skipIf(!hasDb)("gestore phone policy and channel resolution", () => {
     expect((await resolvePreferredChannel({ structureId: "00000000-0000-0000-0000-000000000000" })).channel).toBe("pwa");
   });
 
+  /** The gestore picks Telegram as principal channel: the phone becomes the fallback. */
+  async function telegramPrimary(s: { gestoreId: string }) {
+    await db.insert(schema.channelLinks).values({ userId: s.gestoreId, provider: "telegram", chatId: s.gestoreId, externalUserId: s.gestoreId, isPrimary: true });
+  }
+
   it("a new check schedules the fallback job at now + GESTORE_CHECK_FALLBACK_MINUTES", async () => {
     setDomainConfig({ gestoreCheckFallbackMinutes: 7 });
     const calls: Array<{ id: string; at: Date }> = [];
@@ -94,6 +99,7 @@ describe.skipIf(!hasDb)("gestore phone policy and channel resolution", () => {
     });
     const w = world();
     const s = await w.structure();
+    await telegramPrimary(s);
     const { check } = await pendingCheck(w, s);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.id).toBe(check.id);
@@ -103,9 +109,35 @@ describe.skipIf(!hasDb)("gestore phone policy and channel resolution", () => {
     installScheduler({ async scheduleCheckFallback() {} });
   });
 
+  it("phone as principal channel: the call is scheduled at once, still inside the allowed windows", async () => {
+    setDomainConfig({ gestoreCheckFallbackMinutes: 7 });
+    const calls: Array<{ id: string; at: Date }> = [];
+    installScheduler({
+      async scheduleCheckFallback(id, at) {
+        calls.push({ id, at });
+      },
+    });
+    const w = world();
+    const s = await w.structure(); // no message channel: the phone is the principal channel
+    await windows(s.id);
+    const before = Date.now();
+    const { check } = await pendingCheck(w, s);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.at.getTime()).toBeGreaterThanOrEqual(before);
+    expect(calls[0]!.at.getTime() - Date.now()).toBeLessThan(5_000);
+    expect(check.fallbackAt!.getTime()).toBe(calls[0]!.at.getTime());
+    installScheduler({ async scheduleCheckFallback() {} });
+
+    // inside a window the call is due now; outside it waits for the next window
+    expect(await runCheckFallback(check.id, rome(3, 10))).toEqual({ status: "enqueued", notBefore: rome(3, 10) });
+    const late = await pendingCheck(w, s, 1);
+    expect(await runCheckFallback(late.check.id, rome(3, 19))).toEqual({ status: "enqueued", notBefore: rome(4, 9) });
+  });
+
   it("fallback: unanswered check -> ONE phone call, only inside the allowed windows (Europe/Rome)", async () => {
     const w = world();
     const s = await w.structure();
+    await telegramPrimary(s);
     await windows(s.id);
     expect(await isWithinCallWindow(s.id, rome(3, 10))).toBe(true); // Wednesday 10:00
     expect(await isWithinCallWindow(s.id, rome(3, 13))).toBe(false);
