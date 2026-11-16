@@ -16,6 +16,13 @@ export interface SentWhatsApp {
   /** Testo del bottone di una lista (messaggio `list`). */
   list?: string;
 }
+export interface SentWhatsAppTemplate {
+  to: string;
+  name: string;
+  language: string;
+  params: string[];
+  payloads: string[];
+}
 export interface SentTelegram {
   chatId: string;
   text: string;
@@ -32,6 +39,7 @@ export type FailableTransport = "email" | "whatsapp" | "telegram" | "call" | "ve
 export const sent = {
   emails: [] as SentEmail[],
   whatsapp: [] as SentWhatsApp[],
+  whatsappTemplates: [] as SentWhatsAppTemplate[],
   telegram: [] as SentTelegram[],
   calls: [] as PlacedCall[],
   verifications: [] as { phone: string; code: string }[],
@@ -102,6 +110,7 @@ export const fakeId = (prefix: string) => `fake_${prefix}_${++counter}`;
 export function resetSent(): void {
   sent.emails.length = 0;
   sent.whatsapp.length = 0;
+  sent.whatsappTemplates.length = 0;
   sent.telegram.length = 0;
   sent.calls.length = 0;
   sent.verifications.length = 0;

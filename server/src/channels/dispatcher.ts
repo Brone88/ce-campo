@@ -16,14 +16,14 @@
  * un secondo polling dello stesso outbox.
  */
 import { and, eq, lte } from "drizzle-orm";
-import { brand } from "../config/env";
+import { brand, env } from "../config/env";
 import { db, schema } from "../db/client";
 import type { NotificationKind } from "../domain/ports";
 import { domainCommands } from "../domain/commands";
 import { runInOperation, type OperationContext } from "../metering";
 import { sendMessage as telegramSend } from "../metering/providers/telegram";
 import { sendEmail } from "../metering/providers/resend";
-import { dialCall, sendWhatsAppButtons, sendWhatsAppText } from "../metering/providers/telnyx";
+import { dialCall, sendWhatsAppButtons, sendWhatsAppTemplate, sendWhatsAppText } from "../metering/providers/telnyx";
 import { ProviderError } from "../metering/providers/errors";
 import { sendPush } from "./push";
 import { fallbackChannelsFor, resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
@@ -125,6 +125,19 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
 
   switch (target.channel) {
     case "whatsapp": {
+      // Messaggio avviato da noi: di norma fuori dalle 24h, dove WhatsApp accetta solo template approvati. Con il template
+      // configurato parte sempre quello (dentro la finestra Meta non lo addebita e la finestra non la teniamo traccia).
+      const tpl = r.waTemplate;
+      const tplName = tpl && (tpl.key === "check" ? env.TELNYX_WA_TEMPLATE_CHECK : env.TELNYX_WA_TEMPLATE_NOTICE);
+      if (tpl && tplName) {
+        const res = await sendWhatsAppTemplate(target.address, {
+          name: tplName,
+          language: env.TELNYX_WA_TEMPLATE_LANG,
+          bodyParams: tpl.bodyParams,
+          quickReplies: tpl.quickReplies,
+        });
+        return { status: "sent", providerRef: res.providerRef };
+      }
       const res = r.buttons.length
         ? await sendWhatsAppButtons(target.address, r.text, r.buttons)
         : await sendWhatsAppText(target.address, r.text);

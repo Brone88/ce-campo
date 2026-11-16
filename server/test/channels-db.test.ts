@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { failNext, lastEmailCode, sent } from "./fakes/providers";
 import { ProviderError } from "../src/metering/providers/errors";
 import { domainCommands } from "../src/domain/commands";
@@ -19,6 +19,7 @@ describe.skipIf(!url)("channels with a real database", () => {
     await runMigrations(client.db);
     return {
       ...client,
+      env: (await import("../src/config/env")).env,
       linking: await import("../src/channels/linking"),
       otp: await import("../src/channels/verify/otp"),
       dispatcher: await import("../src/channels/dispatcher"),
@@ -329,6 +330,60 @@ describe.skipIf(!url)("channels with a real database", () => {
       } finally {
         spy.mockRestore();
       }
+    });
+
+    describe("template WhatsApp (Trello #46)", () => {
+      const setEnv = (check?: string, notice?: string) => {
+        M.env.TELNYX_WA_TEMPLATE_CHECK = check;
+        M.env.TELNYX_WA_TEMPLATE_NOTICE = notice;
+      };
+      afterEach(() => setEnv(undefined, undefined));
+
+      it("check.request con template configurato: parte il template, nessun messaggio di sessione", async () => {
+        setEnv("verifica_disponibilita", "prenotazione_effettuata");
+        const { row } = await setup("check.request");
+        await M.dispatcher.processRow(row);
+        expect((await reload(row.id)).status).toBe("sent");
+        expect(sent.whatsapp).toHaveLength(0);
+        expect(sent.whatsappTemplates).toHaveLength(1);
+        const t = sent.whatsappTemplates[0]!;
+        const checkId = (row.payload as { checkId: string }).checkId;
+        expect(t.name).toBe("verifica_disponibilita");
+        expect(t.language).toBe("it");
+        expect(t.params).toHaveLength(4);
+        expect(t.params.every((x) => x.length > 0)).toBe(true);
+        expect(t.payloads).toEqual([`chk:${checkId}:y`, `chk:${checkId}:n`]);
+      });
+
+      it("booking.notice con template configurato: parte il template del notice", async () => {
+        setEnv("verifica_disponibilita", "prenotazione_effettuata");
+        const { row } = await setup("booking.notice");
+        await M.dispatcher.processRow(row);
+        expect(sent.whatsapp).toHaveLength(0);
+        expect(sent.whatsappTemplates.map((t) => t.name)).toEqual(["prenotazione_effettuata"]);
+        expect(sent.whatsappTemplates[0]!.params).toHaveLength(5);
+        expect(sent.whatsappTemplates[0]!.params[3]).toBe("—");
+      });
+
+      it("template non configurato: messaggio di sessione come prima", async () => {
+        const { row } = await setup("check.request");
+        await M.dispatcher.processRow(row);
+        expect(sent.whatsappTemplates).toHaveLength(0);
+        expect(sent.whatsapp).toHaveLength(1);
+        expect(sent.whatsapp[0]!.text).toMatch(/^Ciao, sono /);
+      });
+
+      it("template rifiutato da Meta: il ripiego su Telegram parte comunque", async () => {
+        setEnv("verifica_disponibilita", "prenotazione_effettuata");
+        const { row } = await setup("check.request", { telegram: true });
+        rejectWa();
+        await M.dispatcher.processRow(row);
+        const after = await reload(row.id);
+        expect(after.status).toBe("sent");
+        expect(after.lastError).toContain("fallback whatsapp->telegram");
+        expect(sent.whatsappTemplates).toHaveLength(0);
+        expect(sent.telegram).toHaveLength(1);
+      });
     });
 
     it("retryable WhatsApp error below the attempt cap stays pending, no fallback", async () => {

@@ -58,6 +58,11 @@ vi.mock("../../src/metering/providers/telnyx", async (importOriginal) => ({
     sent.whatsapp.push({ to, text, buttons });
     return { providerRef: fakeId("wa") };
   },
+  async sendWhatsAppTemplate(to: string, t: { name: string; language: string; bodyParams: string[]; quickReplies: string[] }) {
+    takeFailure("whatsapp");
+    sent.whatsappTemplates.push({ to, name: t.name, language: t.language, params: t.bodyParams, payloads: t.quickReplies });
+    return { providerRef: fakeId("wa") };
+  },
   async sendWhatsAppList(to: string, text: string, buttonText: string, rows: { id: string; title: string }[]) {
     takeFailure("whatsapp");
     sent.whatsapp.push({ to, text, buttons: rows, list: buttonText });

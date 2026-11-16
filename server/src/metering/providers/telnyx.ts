@@ -86,6 +86,29 @@ export function sendWhatsAppButtons(to: string, body: string, buttons: WhatsAppB
   return sendWhatsApp(to, msg, "session");
 }
 
+/** Parametro di testo di un template: Meta rifiuta vuoti, a-capo, tab e piu' di 4 spazi consecutivi. */
+export const templateParam = (v: string): string => v.replace(/\s+/g, " ").trim() || "—";
+
+export interface WhatsAppTemplate {
+  name: string;
+  language: string;
+  bodyParams: string[];
+  /** Payload dei bottoni di risposta rapida, per indice. */
+  quickReplies: string[];
+}
+
+/** Template approvato (messaggio avviato dall'azienda, valido anche fuori dalle 24h): registrato con `model: "template"`. */
+export function sendWhatsAppTemplate(to: string, t: WhatsAppTemplate) {
+  const components: Record<string, unknown>[] = [];
+  if (t.bodyParams.length) {
+    components.push({ type: "body", parameters: t.bodyParams.map((x) => ({ type: "text", text: templateParam(x) })) });
+  }
+  t.quickReplies.forEach((payload, i) =>
+    components.push({ type: "button", sub_type: "quick_reply", index: i, parameters: [{ type: "payload", payload }] }),
+  );
+  return sendWhatsApp(to, { type: "template", template: { name: t.name, language: { policy: "deterministic", code: t.language }, components } }, "template");
+}
+
 /** Messaggio di sessione con lista di scelta (oltre 3 opzioni; max 10 righe, titolo riga max 24 caratteri). */
 export function sendWhatsAppList(to: string, body: string, buttonText: string, rows: WhatsAppButton[]) {
   const msg = {

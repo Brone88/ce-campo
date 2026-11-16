@@ -42,6 +42,9 @@ export default defineConfig({
       SPID_IDENTITY_SECRET: "spid-identity-test",
       // Facoltativi: spenti nei test (la UI nasconde i canali senza configurazione)
       TELNYX_WHATSAPP_NUMBER: "",
+      TELNYX_WA_TEMPLATE_CHECK: "",
+      TELNYX_WA_TEMPLATE_NOTICE: "",
+      TELNYX_WA_TEMPLATE_LANG: "",
       TELNYX_INBOUND_WHITELIST: "",
       SPID_IDP_ENTITY_ID: "",
       TELEGRAM_BOT_TOKEN: "",

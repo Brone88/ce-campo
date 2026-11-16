@@ -28,6 +28,17 @@ export interface Rendered {
   buttons: TemplateButton[];
   /** Variabili dinamiche per l'assistente vocale (solo canale telefono). */
   voiceVariables: Record<string, string>;
+  /**
+   * Template WhatsApp approvato da Meta (solo check.request e booking.notice): gli stessi valori del testo di sessione,
+   * nell'ordine dei segnaposto {{1}}.. del template; `quickReplies` sono i payload dei bottoni, per indice.
+   */
+  waTemplate?: WaTemplate;
+}
+
+export interface WaTemplate {
+  key: "check" | "notice";
+  bodyParams: string[];
+  quickReplies: string[];
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
@@ -66,6 +77,9 @@ const formatArticle = (p: Payload): string => {
   const f = formatLabel(p);
   return f ? `un campo da ${f}` : "un campo";
 };
+
+/** Parametro di template: mai vuoto (Meta lo rifiuta). */
+const param = (v: string | undefined): string => v?.replace(/\s+/g, " ").trim() || "—";
 
 const where = (p: Payload) => [str(p.structureName), str(p.fieldName)].filter(Boolean).join(" · ");
 const codeOf = (p: Payload) => {
@@ -183,7 +197,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
   switch (kind) {
     case "check.request": {
       const text = [
-        `${b.agentName} · verifica disponibilità`,
+        `Ciao, sono ${b.agentName}.`,
         str(p.structureName) && `Struttura: ${str(p.structureName)}`,
         formatLabel(p) && `Campo: ${formatLabel(p)}`,
         slot && `Quando: ${slot}`,
@@ -199,6 +213,11 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           { id: `chk:${checkId}:n`, title: "No, occupato" },
         ],
         voiceVariables: {},
+        waTemplate: {
+          key: "check",
+          bodyParams: [b.agentName, str(p.structureName), formatLabel(p), slot].map(param),
+          quickReplies: [`chk:${checkId}:y`, `chk:${checkId}:n`],
+        },
       };
     }
     case "check.fallback_call":
@@ -242,6 +261,11 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           slot,
           player_name: pl.name,
           player_phone: pl.phone,
+        },
+        waTemplate: {
+          key: "notice",
+          bodyParams: [code, place, slot, pl.name && `${pl.name}${pl.phone ? ` · ${pl.phone}` : ""}`, b.serviceName].map(param),
+          quickReplies: [`cfl:${bookingId}`],
         },
       };
     }

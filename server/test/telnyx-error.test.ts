@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProviderError } from "../src/metering/providers/errors";
 
 // test/setup/providers.ts sostituisce gli invii: qui serve la telnyxPost vera.
-const { telnyxPost } = await vi.importActual<typeof import("../src/metering/providers/telnyx")>("../src/metering/providers/telnyx");
+const { telnyxPost, sendWhatsAppTemplate, templateParam } = await vi.importActual<typeof import("../src/metering/providers/telnyx")>("../src/metering/providers/telnyx");
 
 const reply = (status: number, body: unknown) =>
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })));
@@ -29,5 +29,38 @@ describe("telnyxPost: motivo completo dell'errore", () => {
     const e = (await telnyxPost("/x", {}).catch((x) => x)) as ProviderError;
     expect(e.retryable).toBe(true);
     expect(e.message).toBe("Telnyx /x 503: 99 - Down");
+  });
+});
+
+describe("sendWhatsAppTemplate: corpo della richiesta", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("componenti body e quick_reply, parametri ripuliti", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data: { id: "m1" } }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await sendWhatsAppTemplate("+393331234567", {
+      name: "verifica_disponibilita",
+      language: "it",
+      bodyParams: ["Gaia", "Sporting\nClub", "", "lunedì    alle   20:30"],
+      quickReplies: ["chk:1:y", "chk:1:n"],
+    });
+    expect(r.providerRef).toBe("m1");
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body);
+    expect(body.whatsapp_message).toEqual({
+      type: "template",
+      template: {
+        name: "verifica_disponibilita",
+        language: { policy: "deterministic", code: "it" },
+        components: [
+          { type: "body", parameters: ["Gaia", "Sporting Club", "—", "lunedì alle 20:30"].map((text) => ({ type: "text", text })) },
+          { type: "button", sub_type: "quick_reply", index: 0, parameters: [{ type: "payload", payload: "chk:1:y" }] },
+          { type: "button", sub_type: "quick_reply", index: 1, parameters: [{ type: "payload", payload: "chk:1:n" }] },
+        ],
+      },
+    });
+  });
+
+  it("templateParam: vuoto o solo spazi diventa «—»", () => {
+    expect(templateParam("  \t\n")).toBe("—");
   });
 });

@@ -15,6 +15,26 @@ describe("templates", () => {
     expect(Buffer.byteLength(r.buttons[0]!.id)).toBeLessThanOrEqual(64);
     expect(r.text).not.toMatch(/Orietta/);
   });
+  it("check.request: apre con «Ciao, sono …» e prepara il template WhatsApp", () => {
+    const r = renderNotification("check.request", { checkId: CHECK, structureName: "Sporting", footballType: 5, startAt: "2026-11-06T19:30:00Z", endAt: "2026-11-06T21:00:00Z" }, brand);
+    expect(r.text.split("\n")[0]).toBe("Ciao, sono Gaia.");
+    expect(r.waTemplate).toEqual({
+      key: "check",
+      bodyParams: ["Gaia", "Sporting", "calcio a 5", expect.stringContaining("20:30")],
+      quickReplies: [`chk:${CHECK}:y`, `chk:${CHECK}:n`],
+    });
+  });
+  it("booking.notice: parametri del template WhatsApp, giocatore vuoto = «—»", () => {
+    const base = { bookingId: CHECK, code: "CC-1042", structureName: "Sporting", fieldName: "Campo 2", startAt: "2026-11-06T19:30:00Z", endAt: "2026-11-06T21:00:00Z" };
+    const full = renderNotification("booking.notice", { ...base, player: { firstName: "Luca", lastName: "Rossi", phone: "+393331234567" } }, brand).waTemplate!;
+    expect(full.key).toBe("notice");
+    expect(full.bodyParams[0]).toBe("#CC-1042");
+    expect(full.bodyParams[1]).toBe("Sporting · Campo 2");
+    expect(full.bodyParams[3]).toBe("Luca Rossi · +393331234567");
+    expect(full.bodyParams[4]).toBe("Campo Test");
+    expect(full.quickReplies).toEqual([`cfl:${CHECK}`]);
+    expect(renderNotification("booking.notice", base, brand).waTemplate!.bodyParams[3]).toBe("—");
+  });
   it("renders the booking notice with code, field, slot, player and a single action", () => {
     const r = renderNotification(
       "booking.notice",

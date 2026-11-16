@@ -45,6 +45,13 @@ const wa = (from: string, id: string) =>
       }),
     );
 
+/** Tap su un bottone di template (formato `button.payload`, non `interactive.button_reply`). */
+const waTemplateTap = (from: string, payload: string, text: string) =>
+  request(app)
+    .post("/webhooks/telnyx-whatsapp")
+    .set("Content-Type", "application/json")
+    .send(JSON.stringify({ data: { event_type: "whatsapp.messages", id: randomUUID(), payload: { messages: [{ id: randomUUID(), from, type: "button", button: { payload, text } }] } } }));
+
 const tg = (from: string, data: string) =>
   request(app)
     .post("/webhooks/telegram")
@@ -57,6 +64,11 @@ const tg = (from: string, data: string) =>
 env.TELEGRAM_WEBHOOK_SECRET = "tg-secret-test";
 
 describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
+  it("WhatsApp: il quick reply di un template risponde alla verifica", async () => {
+    const x = await scenario(2, 40);
+    expect((await waTemplateTap(x.phone, `chk:${x.check.id}:y`, "Sì, libero")).status).toBe(200);
+    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Quale campo è libero?"))).toBe(true));
+  });
   it("WhatsApp: sì con 2 campi manda i bottoni, la scelta registra, la scelta ripetuta non scade", async () => {
     const x = await scenario(2, 40);
     expect((await wa(x.phone, `chk:${x.check.id}:y`)).status).toBe(200);

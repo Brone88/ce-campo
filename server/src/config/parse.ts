@@ -82,6 +82,10 @@ export const EnvSchema = z.object({
   TELNYX_VERIFY_PROFILE_ID: str(),
   TELNYX_WHATSAPP_MESSAGING_PROFILE_ID: str(),
   TELNYX_WHATSAPP_NUMBER: str(),
+  // Template WhatsApp approvati da Meta per i messaggi al gestore fuori dalle 24h; non impostati = messaggio di sessione
+  TELNYX_WA_TEMPLATE_CHECK: str(),
+  TELNYX_WA_TEMPLATE_NOTICE: str(),
+  TELNYX_WA_TEMPLATE_LANG: strDefault("it"),
   TELNYX_ASSISTANT_ID: str(),
   TELNYX_VOICE_APP_ID: str(),
   TELNYX_INBOUND_NUMBER: str(),
