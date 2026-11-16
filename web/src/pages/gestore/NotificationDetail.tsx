@@ -15,12 +15,12 @@ export type DetailTarget = { id: string; fieldId: string; startAt: string };
 
 type Item = { structureName: string; fieldName: string; startAt: string; endAt: string };
 
-function Card({ eyebrow, item, body, children }: { eyebrow: string; item: Item; body: string; children: ReactNode }) {
+function Card({ eyebrow, item, title, body, children }: { eyebrow: string; item: Item; title: string; body: string; children: ReactNode }) {
   const id = useId();
   return (
     <article className={g.card} aria-labelledby={id}>
       <p className={g.eyebrow}>{eyebrow}</p>
-      <h2 id={id} className={g.cardTitle}>{`${item.fieldName} · ${item.structureName}`}</h2>
+      <h2 id={id} className={g.cardTitle}>{title}</h2>
       <p className={g.muted}>{`${dateOf(item.startAt)} · ${rangeOf(item.startAt, item.endAt)}`}</p>
       <p className={g.cardText}>{body}</p>
       {children}
@@ -38,7 +38,7 @@ function CheckDetail({ id, onTarget }: { id: string; onTarget: (t: DetailTarget)
   }, [check?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (check) {
     return (
-      <Card eyebrow={t("gestore.calendar.verifica-disponibilita")} item={check} body={t("gestore.calendar.il-campo-e-libero")}>
+      <Card eyebrow={t("gestore.calendar.verifica-disponibilita")} item={check} title={`${check.structureName} · ${check.fieldName}`} body={t("gestore.calendar.il-campo-e-libero")}>
         <CheckAnswer check={check} />
       </Card>
     );
@@ -72,7 +72,7 @@ function BookingCard({ id, onTarget }: { id: string; onTarget: (t: DetailTarget)
   const first = b.player?.name.trim().split(/\s+/)[0];
   const body = first ? t("gestore.calendar.prenotazione-confermata", { name: first }) : t("history.prenotazione-confermata");
   return (
-    <Card eyebrow={t("gestore.booking.prenotazione-effettuata")} item={b} body={body}>
+    <Card eyebrow={t("gestore.booking.prenotazione-effettuata")} item={b} title={`${b.fieldName} · ${b.structureName}`} body={body}>
       <div className={g.actions}>
         <ActionButton to={`/gestore/prenotazioni/${b.id}/variazione`}>{t("action.segnala-variazione")}</ActionButton>
       </div>

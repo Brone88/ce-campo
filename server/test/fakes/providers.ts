@@ -13,10 +13,13 @@ export interface SentWhatsApp {
   to: string;
   text: string;
   buttons?: { id: string; title: string }[];
+  /** Testo del bottone di una lista (messaggio `list`). */
+  list?: string;
 }
 export interface SentTelegram {
   chatId: string;
   text: string;
+  keyboard?: { text: string; callback_data: string }[][];
 }
 export interface PlacedCall {
   to: string;

@@ -36,9 +36,9 @@ vi.mock("../../src/metering/providers/openai", async (importOriginal) => ({
 
 vi.mock("../../src/metering/providers/telegram", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/metering/providers/telegram")>()),
-  async sendMessage(chatId: string, text: string) {
+  async sendMessage(chatId: string, text: string, opts: { keyboard?: { text: string; callback_data: string }[][] } = {}) {
     takeFailure("telegram");
-    sent.telegram.push({ chatId, text });
+    sent.telegram.push({ chatId, text, keyboard: opts.keyboard });
     return { providerRef: fakeId("tg") };
   },
   sendChatAction: async () => undefined,
@@ -56,6 +56,11 @@ vi.mock("../../src/metering/providers/telnyx", async (importOriginal) => ({
   async sendWhatsAppButtons(to: string, text: string, buttons: { id: string; title: string }[]) {
     takeFailure("whatsapp");
     sent.whatsapp.push({ to, text, buttons });
+    return { providerRef: fakeId("wa") };
+  },
+  async sendWhatsAppList(to: string, text: string, buttonText: string, rows: { id: string; title: string }[]) {
+    takeFailure("whatsapp");
+    sent.whatsapp.push({ to, text, buttons: rows, list: buttonText });
     return { providerRef: fakeId("wa") };
   },
   async dialCall(to: string, clientState: Record<string, unknown>) {

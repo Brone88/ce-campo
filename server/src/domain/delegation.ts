@@ -7,13 +7,13 @@ import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
 import type { Actor, CommandResult } from "./commands";
-import { arbitrateSlotTx } from "./arbitration";
+import { arbitrateSlotTx, closeCheckOps } from "./arbitration";
 import { evaluateOptionTx } from "./availability";
 import { gridForDay } from "./calendar";
 import { SLOT_MS } from "./config";
 import { closeOp, openOp } from "./metering";
 import { markReopened } from "./searchState";
-import { ACTIVE_SEARCH, cancelChecks, overlappingBooking, setSlotRowState, slotInfo, upsertSlot } from "./slots";
+import { ACTIVE_SEARCH, cancelChecks, cancelOrphanChecks, overlappingBooking, setSlotRowState, slotInfo, upsertSlot } from "./slots";
 import { addDays, isoWeekday, localToUtc, parseHHMM, parseYMD, utcToLocal, ymd } from "./time";
 import { audit, claimKey, lockFields, runTx, type Tx } from "./tx";
 
@@ -220,7 +220,10 @@ export async function createDelegation(
       for (const s of preview.slots.filter((x) => x.status === "included")) {
         // an open verification of exactly this slot is moot: the slot is already free for the agent
         // the field leaves the check (a check left with no candidate is cancelled and its waiting legs re-evaluated)
-        await cancelChecks(c, s.fieldId, s.startAt, s.endAt, "delegated", { exact: true });
+        const gone = await cancelChecks(c, s.fieldId, s.startAt, s.endAt, "delegated", { exact: true });
+        // a check that only waited for this field's legs is moot
+        gone.push(...(await cancelOrphanChecks(c, s.fieldId, s.startAt, s.endAt)));
+        if (gone.length > 0) c.after.push(() => closeCheckOps(gone.map((x) => x.id)));
         await upsertSlot(tx, s.fieldId, s.startAt, s.endAt, {
           state: "DELEGATED_FREE",
           source: "delegation",

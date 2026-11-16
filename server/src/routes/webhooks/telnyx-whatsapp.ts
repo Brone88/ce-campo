@@ -5,17 +5,17 @@
  */
 import express, { Router } from "express";
 import { eq } from "drizzle-orm";
-import { brand } from "../../config/env";
+import { brand, env } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { claimEvent } from "../../channels/events";
 import { onInboundText } from "../../channels/inbound";
 import { completeWhatsAppLink, findUserByWhatsApp, normalizeWhatsAppCode } from "../../channels/linking";
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { normalizePhone } from "../../channels/phone";
-import { conflictReportReply } from "../../channels/templates";
+import { checkFieldChoice, checkFieldChoiceRows, conflictReportReply } from "../../channels/templates";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
-import { domainCommands, type Actor } from "../../domain/commands";
-import { recordWhatsAppInbound, sendWhatsAppButtons, sendWhatsAppText, whatsappFromNumber } from "../../metering/providers/telnyx";
+import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
+import { recordWhatsAppInbound, sendWhatsAppButtons, sendWhatsAppList, sendWhatsAppText, whatsappFromNumber } from "../../metering/providers/telnyx";
 
 export const telnyxWhatsappRouter: Router = Router();
 
@@ -64,6 +64,20 @@ async function roleOf(userId: string): Promise<"player" | "gestore"> {
 
 const CONFLICT: Record<string, "already_busy" | "closure" | "other"> = { a: "already_busy", c: "closure", o: "other" };
 
+/** Righe massime di una lista WhatsApp. */
+const LIST_MAX_ROWS = 10;
+
+/** «Quale campo è libero?» dopo il sì del gestore: bottoni fino a 3 campi, lista fino a 10, oltre si rimanda all'app. */
+async function sendFieldChoice(to: string, nf: NeedsField): Promise<void> {
+  const { text, buttons } = checkFieldChoice(nf);
+  if (buttons.length <= 3) await sendWhatsAppButtons(to, text, buttons);
+  else if (buttons.length <= LIST_MAX_ROWS) await sendWhatsAppList(to, text, "Scegli il campo", checkFieldChoiceRows(nf));
+  else {
+    console.warn(`[whatsapp] check ${nf.checkId}: ${buttons.length} fields exceed the list limit, sent the app link`);
+    await sendWhatsAppText(to, `${text}\nSono troppi campi per sceglierli qui: scegli dall'app ${new URL(`/gestore/calendario?verifica=${nf.checkId}`, env.WEB_BASE_URL).toString()}`);
+  }
+}
+
 async function handleButton(buttonId: string, from: string, userId: string, messageId: string): Promise<void> {
   const actor: Actor = { userId, role: await roleOf(userId), channel: "whatsapp" };
   const key = `wa:btn:${messageId}`;
@@ -71,7 +85,15 @@ async function handleButton(buttonId: string, from: string, userId: string, mess
   try {
     if ((m = /^chk:([0-9a-f-]{36}):([yn])$/.exec(buttonId))) {
       const res = await domainCommands.answerCheck({ checkId: m[1]!, answer: m[2] === "y" ? "yes" : "no", actor, idempotencyKey: key });
-      await sendWhatsAppText(from, res.status === "stale" || res.status === "rejected" ? "Verifica non più attiva." : "Risposta registrata.");
+      if (res.needsField && res.status !== "stale" && res.status !== "rejected") await sendFieldChoice(from, res.needsField);
+      else await sendWhatsAppText(from, res.status === "stale" || res.status === "rejected" ? "Verifica non più attiva." : "Risposta registrata.");
+    } else if ((m = /^chf:([0-9a-f-]{36}):(\d{1,2})$/.exec(buttonId))) {
+      const res = await domainCommands.answerCheck({ checkId: m[1]!, answer: "yes", fieldOrd: Number(m[2]), actor, idempotencyKey: key });
+      if (res.needsField && res.status === "stale") {
+        await sendWhatsAppText(from, "Quel campo non è più disponibile.");
+        await sendFieldChoice(from, res.needsField);
+      } else if (res.needsField && res.status === "duplicate") await sendFieldChoice(from, res.needsField);
+      else await sendWhatsAppText(from, res.status === "stale" || res.status === "rejected" ? "Verifica non più attiva." : "Risposta registrata.");
     } else if ((m = /^cfl:([0-9a-f-]{36})$/.exec(buttonId))) {
       await sendWhatsAppButtons(from, "Che cosa è cambiato?", [
         { id: `cfr:${m[1]}:a`, title: "Già occupato" },

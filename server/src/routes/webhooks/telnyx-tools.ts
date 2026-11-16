@@ -15,6 +15,7 @@ import { formatSlot } from "../../channels/templates";
 import { getCallToken, getVoiceContext, setVoiceContext, type CallToken } from "../../channels/voice-context";
 import { domainCommands, type Actor } from "../../domain/commands";
 import { recordExternalEvent } from "../../domain/external";
+import { liveCandidates, wantedCandidates } from "../../domain/slots";
 import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { runInOperation, type OperationContext } from "../../metering";
 
@@ -110,6 +111,29 @@ async function auditTool(c: ToolCall, type: string, entityType: string, entityId
 
 /* ───────────────────────── Variabili dinamiche ───────────────────────── */
 
+/** Nome detto a voce -> elementi della lista: prima il nome esatto, poi la corrispondenza parziale (in entrambi i versi). */
+export function matchByName<T extends { name: string }>(list: T[], spoken: string): T[] {
+  const wanted = spoken.trim().toLowerCase();
+  if (!wanted) return [];
+  const exact = list.filter((f) => f.name.toLowerCase() === wanted);
+  if (exact.length > 0) return exact;
+  return list.filter((f) => f.name.toLowerCase().includes(wanted) || wanted.includes(f.name.toLowerCase()));
+}
+
+/**
+ * The fields a check call is about: the wanted candidates, or the live ones when nobody wants any (the same pool
+ * `answerCheck` uses). Null when the check is not open.
+ */
+export async function checkPoolOf(checkId: string) {
+  const [check] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, checkId)).limit(1);
+  if (!check || check.status !== "CHECKING") return null;
+  return db.transaction(async (tx) => {
+    const live = await liveCandidates(tx, check);
+    const wanted = await wantedCandidates(tx, check, live);
+    return { check, live, pool: wanted.length > 0 ? wanted : live };
+  });
+}
+
 /** Campi (solo nomi) della struttura della chiamata, per il match dei nomi. Nessun dato di giocatori. */
 export async function structureVariables(callControlId: string, existing: Record<string, string>): Promise<Record<string, string>> {
   const ctx = await getVoiceContext(callControlId);
@@ -124,7 +148,14 @@ export async function structureVariables(callControlId: string, existing: Record
     .select({ name: schema.fields.name })
     .from(schema.fields)
     .where(and(inArray(schema.fields.structureId, ids), eq(schema.fields.status, "active")));
-  const out: Record<string, string> = { fields_list: fields.map((f) => f.name).join(", ") };
+  // a check call lists the wanted candidates of its check only (wanted, else live): never every field of every format
+  let checkPool: string[] | undefined;
+  if (ctx?.outboxId) {
+    const [ob] = await db.select({ p: schema.notificationsOutbox.payload }).from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.id, ctx.outboxId)).limit(1);
+    const checkId = (ob?.p as { checkId?: string } | null)?.checkId;
+    if (checkId) checkPool = (await checkPoolOf(checkId))?.pool.map((c) => c.name) ?? [];
+  }
+  const out: Record<string, string> = { fields_list: (checkPool ?? fields.map((f) => f.name)).join(", ") };
   if (!existing.structure_name && structures.length === 1) out.structure_name = structures[0]!.name;
   return out;
 }
@@ -209,9 +240,7 @@ async function recordExternalEventTool(req: Request, res: Response) {
   if (typeof field_id === "string" && field_id) {
     match = fields.find((f) => f.id === field_id);
   } else if (typeof field_name === "string" && field_name.trim()) {
-    const wanted = field_name.trim().toLowerCase();
-    let hits = fields.filter((f) => f.name.toLowerCase() === wanted);
-    if (hits.length === 0) hits = fields.filter((f) => f.name.toLowerCase().includes(wanted) || wanted.includes(f.name.toLowerCase()));
+    const hits = matchByName(fields, field_name);
     if (hits.length > 1) {
       return speak(res, false, `Quale campo intendi? ${hits.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: hits.map((f) => f.name) });
     }

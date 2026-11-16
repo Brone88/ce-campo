@@ -320,6 +320,7 @@ export async function cancelSearch(
   const dropped: string[] = [];
   const r = await runTx(async (c) => {
     const { tx } = c;
+    dropped.length = 0; // the transaction may be retried
     const [s] = await tx.select().from(searches).where(eq(searches.id, searchId)).for("update");
     if (!s) return { status: "not_found" as const };
     if (s.userId !== userId) return { status: "forbidden" as const };

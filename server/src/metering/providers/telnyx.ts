@@ -86,6 +86,22 @@ export function sendWhatsAppButtons(to: string, body: string, buttons: WhatsAppB
   return sendWhatsApp(to, msg, "session");
 }
 
+/** Messaggio di sessione con lista di scelta (oltre 3 opzioni; max 10 righe, titolo riga max 24 caratteri). */
+export function sendWhatsAppList(to: string, body: string, buttonText: string, rows: WhatsAppButton[]) {
+  const msg = {
+    type: "interactive",
+    interactive: {
+      type: "list",
+      body: { text: body },
+      action: {
+        button: buttonText.slice(0, 20),
+        sections: [{ title: "Campi", rows: rows.slice(0, 10).map((r) => ({ id: r.id, title: r.title.slice(0, 24) })) }],
+      },
+    },
+  };
+  return sendWhatsApp(to, msg, "session");
+}
+
 export async function recordWhatsAppInbound(messageId: string, kind: string): Promise<void> {
   await recordUsage({ provider: "telnyx_whatsapp", metric: "message_in", quantity: 1, unit: "message", model: kind, providerRef: `in:${messageId}`, zeroCostIfNoPrice: true });
 }

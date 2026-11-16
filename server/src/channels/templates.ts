@@ -73,6 +73,56 @@ const codeOf = (p: Payload) => {
   return c.startsWith("#") || !c ? c : `#${c}`;
 };
 
+export interface FieldChoiceInput {
+  checkId: string;
+  structureName?: string;
+  footballType?: number;
+  startAt?: string;
+  endAt?: string;
+  choices: { ord: number; name: string }[];
+}
+
+/**
+ * Titoli dei bottoni (WhatsApp: max 20 caratteri, righe lista 24). Un nome troppo lungo si taglia in coda; se i tagli
+ * di più nomi coincidono si tiene la parte finale («…campo numero 1» / «…campo numero 2»), e solo se anche quella
+ * coincide si aggiunge l'ordinale.
+ */
+function uniqueTitles(names: { ord: number; name: string }[], max: number): string[] {
+  const clean = names.map((n) => n.name.trim());
+  const head = clean.map((n) => (n.length > max ? n.slice(0, max) : n));
+  const collides = (list: string[], t: string) => list.filter((x) => x.toLowerCase() === t.toLowerCase()).length > 1;
+  const tail = clean.map((n, i) => (head[i] !== n && collides(head, head[i]!) ? `…${n.slice(-(max - 1)).trimStart()}` : head[i]!));
+  return tail.map((t, i) => {
+    if (!collides(tail, t)) return t;
+    const suffix = ` ${names[i]!.ord}`;
+    return `${t.slice(0, max - suffix.length).trimEnd()}${suffix}`;
+  });
+}
+
+/** «Quale campo è libero?» dopo il sì del gestore, con struttura, formato e orario; un bottone `chf:<checkId>:<ord>` per campo. */
+export function checkFieldChoice(n: FieldChoiceInput): { text: string; buttons: TemplateButton[] } {
+  const titles = uniqueTitles(n.choices, 20);
+  const start = date(n.startAt);
+  const end = date(n.endAt);
+  const context = [
+    str(n.structureName),
+    n.footballType ? `calcio a ${n.footballType}` : undefined,
+    start ? formatSlot(start, end) : undefined,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return {
+    text: ["Quale campo è libero?", context].filter(Boolean).join("\n"),
+    buttons: n.choices.map((c, i) => ({ id: `chf:${n.checkId}:${c.ord}`, title: titles[i]! })),
+  };
+}
+
+/** Come `checkFieldChoice` ma con titoli di riga lista WhatsApp (max 24 caratteri). */
+export function checkFieldChoiceRows(n: FieldChoiceInput): TemplateButton[] {
+  const titles = uniqueTitles(n.choices, 24);
+  return n.choices.map((c, i) => ({ id: `chf:${n.checkId}:${c.ord}`, title: titles[i]! }));
+}
+
 /** Risposta chat dopo la segnalazione di un problema sulla prenotazione (bottone `cfr:`). */
 export function conflictReportReply(r: { status: string; reason?: string }, b: Brand = defaultBrand): string {
   if (r.status === "applied") return `Segnalazione inviata. ${b.agentName} avvisa il giocatore.`;

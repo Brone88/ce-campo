@@ -26,7 +26,11 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
     for (const job of jobs) await runCheckFallback(job.data.checkId);
   });
   await b.work(QUEUE_SWEEP, async () => {
-    await sweepDueFallbacks();
+    try {
+      await sweepDueFallbacks();
+    } catch (err) {
+      console.error("[jobs] fallback sweep failed", err);
+    }
     await sweepOrphanLegs();
   });
   // restart safety net: a delayed job lost with a crashed process is still honoured within a minute

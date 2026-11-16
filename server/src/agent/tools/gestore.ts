@@ -73,7 +73,7 @@ export const gestoreTools = [
     name: "answer_check",
     roles: ["gestore"],
     description:
-      "Registra la risposta del gestore a una verifica: yes = libero, no = occupato. Per 'no' servono l'intervallo realmente occupato e il motivo; se mancano, mostra il selettore all'utente.",
+      "Registra la risposta del gestore a una verifica (per struttura e formato): yes = c'è un campo libero, no = occupato. Se con 'yes' la struttura ha più campi di quel formato, il sistema chiede quale: mostra le scelte all'utente (non indovinare il campo). Per 'no' servono l'intervallo realmente occupato e il motivo; se mancano, mostra il selettore all'utente.",
     parameters: obj(
       {
         check_id: str("Identificativo della verifica (da list_pending_checks)"),
@@ -81,11 +81,12 @@ export const gestoreTools = [
         busy_from_time: str("Inizio occupazione HH:MM (stesso giorno della verifica)"),
         busy_to_time: str("Fine occupazione HH:MM"),
         reason: oneOf(["external", "maintenance", "closure"], "Motivo"),
+        field_id: str("Campo libero (id), solo con 'yes' quando la struttura ha più campi di quel formato e il gestore ha già indicato quale"),
       },
       ["check_id", "answer"],
     ),
     schema: z
-      .object({ check_id: UUID, answer: z.enum(["yes", "no"]), busy_from_time: HM.optional(), busy_to_time: HM.optional(), reason: z.enum(["external", "maintenance", "closure"]).optional() })
+      .object({ check_id: UUID, answer: z.enum(["yes", "no"]), busy_from_time: HM.optional(), busy_to_time: HM.optional(), reason: z.enum(["external", "maintenance", "closure"]).optional(), field_id: UUID.optional() })
       .strict(),
     async run(t, a) {
       const checks = await pendingChecks(t.user.structureIds);
@@ -103,7 +104,7 @@ export const gestoreTools = [
         busyTo = localInstant(day, a.busy_to_time!) ?? undefined;
         if (!busyFrom || !busyTo) return { status: "invalid_interval" };
       }
-      const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, busyFrom, busyTo, reason: a.reason ?? "external" });
+      const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, fieldId: a.answer === "yes" ? a.field_id : undefined, busyFrom, busyTo, reason: a.reason ?? "external" });
       return r;
     },
   }),

@@ -21,7 +21,7 @@ import { baseVoiceVariables, todayForVoice } from "../../channels/templates";
 import { identifyGestoreCaller } from "../../channels/voice-identity";
 import { clearActiveCall, getCallToken, getVoiceContext, markActiveCall, saveCallToken, setVoiceContext, storeCallResult } from "../../channels/voice-context";
 import { domainCommands } from "../../domain/commands";
-import { registerAssistantTools, structureVariables } from "./telnyx-tools";
+import { checkPoolOf, matchByName, registerAssistantTools, structureVariables } from "./telnyx-tools";
 import { runInOperation } from "../../metering";
 import { answerCallWithAssistant, recordCallHangup, rejectCall, startAssistant, decodeClientState } from "../../metering/providers/telnyx";
 
@@ -182,6 +182,9 @@ registerAssistantTools(telnyxAssistantRouter);
 
 const AVAILABILITY = ["available", "unavailable", "unknown"] as const;
 
+const clarifyField = (res: express.Response, options: string[]) =>
+  res.json({ ok: false, needs_clarification: true, message: `Quale campo è libero? ${options.join(", ")}.`, options });
+
 telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ type: "application/json", limit: "64kb" }), async (req, res) => {
   if (!bearerMatches(req.get("authorization"), env.TELNYX_TOOLS_SECRET)) return res.sendStatus(401);
   const token = req.get("x-call-token");
@@ -196,8 +199,9 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
   } catch {
     return res.status(400).json({ ok: false, error: "INVALID_JSON" });
   }
-  const { availability, price_eur, alternative, notes } = input;
+  const { availability, price_eur, alternative, notes, field_name } = input;
   const valid =
+    (field_name == null || (typeof field_name === "string" && field_name.length <= 200)) &&
     AVAILABILITY.includes(availability as (typeof AVAILABILITY)[number]) &&
     (price_eur == null || (typeof price_eur === "number" && Number.isFinite(price_eur) && price_eur >= 0 && price_eur <= 1000)) &&
     (alternative == null || (typeof alternative === "string" && alternative.length <= 500)) &&
@@ -210,15 +214,38 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
       const [row] = await db.select({ payload: schema.notificationsOutbox.payload }).from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.id, call.outboxId)).limit(1);
       const checkId = (row?.payload as { checkId?: string } | null)?.checkId;
       if (checkId) {
+        // a «sì» on a structure with several wanted fields of the format needs the field: resolved here, BEFORE
+        // answerCheck. An unclear name still records the bare yes (the check waits for the field), then asks again
+        // WITHOUT storing the call result, so the retry with the name is not blocked
+        let fieldId: string | undefined;
+        let ambiguous: string[] | undefined;
+        if (availability === "available") {
+          const open = await checkPoolOf(checkId);
+          if (open && open.pool.length >= 2) {
+            const hits = typeof field_name === "string" ? matchByName(open.pool, field_name) : [];
+            if (hits.length === 1) fieldId = hits[0]!.fieldId;
+            else if (hits.length > 1) ambiguous = hits.map((h) => h.name);
+          } else if (open && open.pool.length === 1) {
+            const only = open.pool[0]!;
+            // a name that is a live field nobody asked about: do not record the wanted one as free
+            const named = typeof field_name === "string" ? matchByName(open.live, field_name) : [];
+            if (named.length > 0 && !named.some((n) => n.fieldId === only.fieldId)) return clarifyField(res, [only.name]);
+            if (open.check.yesAt) fieldId = only.fieldId;
+          }
+        }
         const op = await ensureOperationFor({ outboxId: call.outboxId, channel: "voice", actorRole: "system" });
-        await runInOperation(op, () =>
+        const result = await runInOperation(op, () =>
           domainCommands.answerCheck({
             checkId,
             answer: availability === "available" ? "yes" : "no",
+            ...(fieldId ? { fieldId } : {}),
             actor: { userId: null, role: "system", channel: "voice" },
-            idempotencyKey: `voice:${call.callControlId}`,
+            // a retraction after a bare «sì» in the same call is a different command than the «sì»
+            idempotencyKey: availability === "available" ? `voice:${call.callControlId}` : `voice:${call.callControlId}:no`,
           }),
         );
+        // the pool changed between the lookup and the command: ask again with the current choices
+        if (result.needsField) return clarifyField(res, ambiguous ?? result.needsField.choices.map((c) => c.name));
       }
     } catch (e) {
       console.error("[assistant] answerCheck failed:", (e as Error).message);

@@ -12,8 +12,8 @@ import { onInboundText } from "../../channels/inbound";
 import { claimTelegramLink, findUserByTelegramId } from "../../channels/linking";
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { safeEqual } from "../../channels/secrets";
-import { conflictReportReply } from "../../channels/templates";
-import { domainCommands, type Actor } from "../../domain/commands";
+import { checkFieldChoice, conflictReportReply } from "../../channels/templates";
+import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
 import {
   answerCallbackQuery,
   clearKeyboard,
@@ -59,6 +59,12 @@ const CONFLICT_REASONS: Record<string, { reason: "already_busy" | "closure" | "o
   o: { reason: "other", label: "Altro" },
 };
 
+/** «Quale campo?»: un bottone per riga (i nomi dei campi si leggono meglio così). */
+async function sendFieldChoice(chatId: string, nf: NeedsField): Promise<void> {
+  const { text, buttons } = checkFieldChoice(nf);
+  await sendMessage(chatId, text, { keyboard: buttons.map((b) => [{ text: b.title, callback_data: b.id }]) });
+}
+
 async function handleCallback(update: TgUpdate): Promise<void> {
   const cb = update.callback_query!;
   const chatId = String(cb.message?.chat.id ?? cb.from.id);
@@ -82,7 +88,16 @@ async function handleCallback(update: TgUpdate): Promise<void> {
     if ((m = /^chk:([0-9a-f-]{36}):([yn])$/.exec(data))) {
       const res = await domainCommands.answerCheck({ checkId: m[1]!, answer: m[2] === "y" ? "yes" : "no", actor, idempotencyKey: key });
       await done();
-      await sendMessage(chatId, res.status === "stale" || res.status === "rejected" ? "Verifica non più attiva." : MSG.recorded());
+      if (res.needsField && res.status !== "stale" && res.status !== "rejected") await sendFieldChoice(chatId, res.needsField);
+      else await sendMessage(chatId, res.status === "stale" || res.status === "rejected" ? "Verifica non più attiva." : MSG.recorded());
+    } else if ((m = /^chf:([0-9a-f-]{36}):(\d{1,2})$/.exec(data))) {
+      const res = await domainCommands.answerCheck({ checkId: m[1]!, answer: "yes", fieldOrd: Number(m[2]), actor, idempotencyKey: key });
+      await done();
+      if (res.needsField && res.status === "stale") {
+        await sendMessage(chatId, "Quel campo non è più disponibile.");
+        await sendFieldChoice(chatId, res.needsField);
+      } else if (res.needsField && res.status === "duplicate") await sendFieldChoice(chatId, res.needsField);
+      else await sendMessage(chatId, res.status === "stale" || res.status === "rejected" ? "Verifica non più attiva." : MSG.recorded());
     } else if ((m = /^cfl:([0-9a-f-]{36})$/.exec(data))) {
       await done();
       await sendMessage(chatId, MSG.whatChanged(), {

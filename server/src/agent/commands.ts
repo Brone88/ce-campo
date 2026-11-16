@@ -321,12 +321,13 @@ const REASON_MAP = { external: "external", maintenance: "maintenance", closure: 
 
 export async function answerCheckCmd(
   t: TurnCtx,
-  p: { checkId: string; answer: "yes" | "no"; busyFrom?: Date; busyTo?: Date; reason?: keyof typeof REASON_MAP; idempotencyKey?: string },
-): Promise<{ status: string; ok: boolean; text: string }> {
+  p: { checkId: string; answer: "yes" | "no"; fieldId?: string; busyFrom?: Date; busyTo?: Date; reason?: keyof typeof REASON_MAP; idempotencyKey?: string },
+): Promise<{ status: string; ok: boolean; text: string; done?: boolean; choices?: Array<{ field_id: string; name: string }> }> {
   const res = await t.meter.domain(() =>
     domainCommands.answerCheck({
       checkId: p.checkId,
       answer: p.answer,
+      fieldId: p.fieldId,
       busyFrom: p.busyFrom,
       busyTo: p.busyTo,
       reason: p.reason ? REASON_MAP[p.reason] : undefined,
@@ -334,6 +335,24 @@ export async function answerCheckCmd(
       idempotencyKey: p.idempotencyKey,
     }),
   );
+  // «sì» with several fields of the format wanted (or a stale choice): ask which one, one action per field
+  if (res.needsField && res.status !== "rejected" && res.needsField.choices.length > 0) {
+    const nf = res.needsField;
+    t.widgets.push({
+      type: "actions",
+      actions: nf.choices.map((c) => t.act(c.name, "secondary", "check_field", { checkId: nf.checkId, fieldId: c.fieldId })),
+    });
+    if (res.status === "applied") await attachGestoreOp(t, { checkId: p.checkId });
+    const context = [nf.structureName, `calcio a ${nf.footballType}`, slotLabel(new Date(nf.startAt), new Date(nf.endAt))].join(" · ");
+    return {
+      status: res.status,
+      ok: res.status !== "stale",
+      text: `${res.status === "stale" ? `${t.c.text.fieldTaken}\n` : ""}${t.c.text.chooseField}\n${context}`,
+      done: false,
+      choices: nf.choices.map((c) => ({ field_id: c.fieldId, name: c.name })),
+    };
+  }
+  if (res.status === "rejected" && res.reason === "invalid_field") return { status: res.status, ok: false, text: t.c.text.invalidField };
   if (res.status === "applied" || res.status === "duplicate") {
     await attachGestoreOp(t, { checkId: p.checkId });
     if (p.answer === "yes") {
@@ -582,7 +601,20 @@ export async function executeCommand(
         return { text: "Capito, aggiorniamo." };
       }
       const r = await answerCheckCmd(t, { checkId: s("checkId"), answer, idempotencyKey: extra.actionId ? `chat:${extra.actionId}` : undefined });
-      return { text: r.text, done: r.ok };
+      return { text: r.text, done: r.done ?? r.ok };
+    }
+    case "check_field": {
+      const r = await answerCheckCmd(t, {
+        checkId: s("checkId"),
+        answer: "yes",
+        fieldId: s("fieldId"),
+        idempotencyKey: extra.actionId ? `chat:${extra.actionId}` : undefined,
+      });
+      // the check is settled: its «sì / no» buttons must not answer it again
+      if (r.ok && r.done !== false) {
+        for (const [id, a] of Object.entries(t.conv.scope.pending)) if (a.command === "check_answer" && a.args.checkId === s("checkId")) delete t.conv.scope.pending[id];
+      }
+      return { text: r.text, done: r.done ?? r.ok };
     }
     case "check_busy_confirm": {
       const checks = await pendingChecks(t.user.structureIds);

@@ -45,6 +45,7 @@ function stubFetch(handler: Handler) {
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const out = handler(String(input), init);
     if (out === undefined) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+    if (out instanceof Response) return out;
     return new Response(JSON.stringify(out), { status: 200 });
   });
   vi.stubGlobal("fetch", fn);
@@ -65,7 +66,7 @@ const me = (role: "player" | "gestore") => ({
   structures: role === "gestore" ? [{ id: uuid(2), name: "Circolo", status: "active", serviceState: "trial" }] : [],
 });
 
-const check = { id: uuid(5), status: "CHECKING", structureId: uuid(2), structureName: "Circolo", fieldId: uuid(3), fieldName: "Campo 1", footballType: 5, candidates: [{ fieldId: uuid(3), name: "Campo 1", ord: 1, dropped: false }], yesAt: null, startAt: "2026-11-10T19:00:00.000Z", endAt: "2026-11-10T20:30:00.000Z", requestedAt: "2026-11-01T10:00:00.000Z", answer: null };
+const check = { id: uuid(5), status: "CHECKING", structureId: uuid(2), structureName: "Circolo", fieldId: uuid(3), fieldName: "Campo 1", footballType: 5, candidates: [{ fieldId: uuid(3), name: "Campo 1", ord: 1, dropped: false, wanted: true }], yesAt: null, startAt: "2026-11-10T19:00:00.000Z", endAt: "2026-11-10T20:30:00.000Z", requestedAt: "2026-11-01T10:00:00.000Z", answer: null };
 
 describe("verifica di disponibilità", () => {
   test("«Sì, libero» risponde yes", async () => {
@@ -76,6 +77,49 @@ describe("verifica di disponibilità", () => {
     expect(bodyOf(calls(f, "/answer")[0]!)).toEqual({ answer: "yes" });
     expect(await screen.findByText("Disponibilità registrata")).toBeInTheDocument();
     expect(screen.getByText("PAGINA NOTIFICHE")).toBeInTheDocument();
+  });
+
+  const twoFields = [
+    { fieldId: uuid(3), name: "Campo 1", ord: 1, dropped: false, wanted: true },
+    { fieldId: uuid(4), name: "Campo 2", ord: 2, dropped: false, wanted: true },
+  ];
+
+  test("titolo della verifica: struttura e formato finché il campo non è assegnato", async () => {
+    const open = { ...check, fieldId: null, fieldName: "calcio a 5", candidates: twoFields };
+    stubFetch((url) => (url.includes("/api/me") ? me("gestore") : url.includes("/api/gestore/checks") ? { checks: [open] } : undefined));
+    renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}` });
+    expect(await screen.findByRole("heading", { name: "Circolo · calcio a 5" })).toBeInTheDocument();
+  });
+
+  test("«Sì, libero» con più campi chiede quale campo è libero, poi conferma con il campo scelto", async () => {
+    const needsField = { checkId: check.id, structureName: "Circolo", footballType: 5, startAt: check.startAt, endAt: check.endAt, choices: [{ ord: 1, fieldId: uuid(3), name: "Campo 1" }, { ord: 2, fieldId: uuid(4), name: "Campo 2" }] };
+    let n = 0;
+    const f = stubFetch((url) => (url.includes("/answer") ? (n++ === 0 ? { status: "applied", needsField } : { status: "applied" }) : url.includes("/api/gestore/checks") ? { checks: [] } : undefined));
+    renderApp(<CheckAnswer check={{ ...check, fieldId: null, fieldName: "calcio a 5", candidates: twoFields }} />, { notifiche: true });
+    fireEvent.click(screen.getByText("Sì, libero"));
+    expect(await screen.findByText("Quale campo è libero?")).toBeInTheDocument();
+    expect(bodyOf(calls(f, "/answer")[0]!)).toEqual({ answer: "yes" });
+    expect(screen.getByText("Conferma").closest("button")).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: "Campo 2" }));
+    fireEvent.click(screen.getByText("Conferma"));
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(2));
+    expect(bodyOf(calls(f, "/answer")[1]!)).toEqual({ answer: "yes", fieldId: uuid(4) });
+    expect(await screen.findByText("Disponibilità registrata")).toBeInTheDocument();
+    const keys = calls(f, "/answer").map((c) => new Headers((c[1] as RequestInit).headers).get("idempotency-key"));
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  test("verifica con il sì già ricevuto mostra subito i campi; un campo non più disponibile riporta le scelte rimaste", async () => {
+    const stale = { error: "stale", needsField: { checkId: check.id, structureName: "Circolo", footballType: 5, startAt: check.startAt, endAt: check.endAt, choices: [{ ord: 1, fieldId: uuid(3), name: "Campo 1" }] } };
+    const f = stubFetch((url) => (url.includes("/answer") ? new Response(JSON.stringify(stale), { status: 409, headers: { "content-type": "application/json" } }) : undefined));
+    renderApp(<CheckAnswer check={{ ...check, fieldId: null, fieldName: "calcio a 5", yesAt: "2026-11-01T10:05:00.000Z", candidates: twoFields }} />);
+    expect(screen.queryByText("Sì, libero")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Campo 2" }));
+    fireEvent.click(screen.getByText("Conferma"));
+    expect(await screen.findByText("Quel campo non è più disponibile.")).toBeInTheDocument();
+    expect(calls(f, "/answer")).toHaveLength(1);
+    expect(screen.queryByRole("radio", { name: "Campo 2" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "Campo 1" })).toBeInTheDocument();
   });
 
   test("«No, occupato» chiede intervallo e motivo, poi «Registra indisponibilità»", async () => {
@@ -109,7 +153,7 @@ describe("calendario: dettaglio notifica", () => {
     const f = stubFetch(feed([check]));
     renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}`, notifiche: true });
     expect(await screen.findByText("Il campo è libero? Il sì non lo riserva.")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Campo 1 · Circolo" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Circolo · Campo 1" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Calendario" })).toBeInTheDocument();
     expect(screen.getByText("Disponibilità e deleghe dei tuoi campi.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Torna alle notifiche" })).toHaveAttribute("href", "/gestore/notifiche");

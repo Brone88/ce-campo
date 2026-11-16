@@ -24,6 +24,7 @@ import {
 } from "./helpers";
 import {
   answerCheck,
+  cancelSearch,
   declineOption,
   domainCommands,
   evaluateGroupTx,
@@ -147,7 +148,6 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
 
     // a repeated yes without a field is a duplicate, a no after the yes is stale, an unknown ord is rejected
     expect(await answerCheck({ checkId: check.id, answer: "yes", actor: gestoreActor(s.gestoreId) })).toMatchObject({ status: "duplicate" });
-    expect(await answerCheck({ checkId: check.id, answer: "no", actor: gestoreActor(s.gestoreId) })).toMatchObject({ status: "stale", reason: "yes_received" });
     expect(await answerCheck({ checkId: check.id, answer: "yes", fieldOrd: 9, actor: gestoreActor(s.gestoreId) })).toMatchObject({ status: "rejected", reason: "invalid_field" });
 
     // the second field is chosen by its ord: the first preference is not the one booked
@@ -157,6 +157,24 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     expect((await slotRow(a.id, start))?.state).toBe("UNKNOWN");
     // the same choice again: duplicate
     expect(await answerCheck({ checkId: check.id, answer: "yes", fieldOrd: 2, actor: gestoreActor(s.gestoreId) })).toMatchObject({ status: "duplicate" });
+  });
+
+  it("a no after a yes that still waits for its field retracts it: a real NO on every live candidate", async () => {
+    const w = world();
+    const { s, a, b } = await twoFields(w);
+    const p = await w.player({ order: [a.id, b.id] });
+    const start = slot(31);
+    const sr = await search(p.id, start);
+    const check = (await checkFor(a.id, start))!;
+    const actor = gestoreActor(s.gestoreId);
+    const first = await answerCheck({ checkId: check.id, answer: "yes", actor });
+    expect(first.needsField).toMatchObject({ startAt: start.toISOString(), endAt: plus(start, 90).toISOString() });
+    expect(await answerCheck({ checkId: check.id, answer: "no", actor })).toEqual({ status: "applied" });
+    expect(await checkFor(a.id, start)).toMatchObject({ status: "ANSWERED", answer: "no" });
+    for (const f of [a, b]) {
+      expect((await slotRow(f.id, start))?.state).toBe("EXTERNAL_BUSY");
+      expect((await optionState(sr.id, f.id))?.state).toBe("unavailable");
+    }
   });
 
   it("a field dropped while the gestore was choosing: its ord is stale and the remaining choices come back", async () => {
@@ -532,5 +550,97 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     await db.update(schema.searchOptions).set({ checkId: null, slotVersion: null, updatedAt: old }).where(eq(schema.searchOptions.searchId, sr.id));
     expect(await sweepOrphanLegs()).toBeGreaterThan(0);
     for (const f of [a, b]) expect((await optionState(sr.id, f.id))?.checkId).toBe(check.id);
+  });
+
+  // ───────── second review round ─────────
+
+  it("a search leaving shrinks the wanted pool to one: that field is settled; a repeated yes and an expiry settle it too", async () => {
+    const w = world();
+    const { s, a, b } = await twoFields(w);
+    const p1 = await w.player({ order: [a.id], excluded: [b.id], auto: true });
+    const p2 = await w.player({ order: [b.id], excluded: [a.id], auto: true });
+    const start = slot(25);
+    const s1 = await search(p1.id, start);
+    const s2 = await search(p2.id, start);
+    const check = (await checkFor(a.id, start))!;
+    const actor = gestoreActor(s.gestoreId);
+    expect(await answerCheck({ checkId: check.id, answer: "yes", actor })).toMatchObject({ needsField: { choices: [{ fieldId: a.id }, { fieldId: b.id }] } });
+    expect(await cancelSearch(p2.id, s2.id)).toEqual({ status: "cancelled" });
+    expect(await checkFor(a.id, start)).toMatchObject({ status: "ANSWERED", answer: "yes", fieldId: a.id });
+    expect((await bookingOfSearch(s1.id))?.fieldId).toBe(a.id);
+  });
+
+  it("a repeated yes resolves when the wanted pool is already down to one", async () => {
+    const w = world();
+    const { s, a, b } = await twoFields(w);
+    const p1 = await w.player({ order: [a.id], excluded: [b.id], auto: true });
+    const p2 = await w.player({ order: [b.id], excluded: [a.id], auto: true });
+    const start = slot(26);
+    const s1 = await search(p1.id, start);
+    const s2 = await search(p2.id, start);
+    const check = (await checkFor(a.id, start))!;
+    const actor = gestoreActor(s.gestoreId);
+    await answerCheck({ checkId: check.id, answer: "yes", actor });
+    // the second search's leg is closed behind the domain's back (no hook ran)
+    await db.update(schema.searchOptions).set({ state: "unavailable" }).where(eq(schema.searchOptions.searchId, s2.id));
+    expect(await answerCheck({ checkId: check.id, answer: "yes", actor })).toEqual({ status: "applied" });
+    expect((await bookingOfSearch(s1.id))?.fieldId).toBe(a.id);
+  });
+
+  it("giving up on a yes settles a single wanted field instead of expiring", async () => {
+    const w = world();
+    const { s, a, b } = await twoFields(w);
+    const p1 = await w.player({ order: [a.id], excluded: [b.id] });
+    const p2 = await w.player({ order: [b.id], excluded: [a.id] });
+    const start = slot(27);
+    await search(p1.id, start);
+    const s2 = await search(p2.id, start);
+    const check = (await checkFor(a.id, start))!;
+    await answerCheck({ checkId: check.id, answer: "yes", actor: gestoreActor(s.gestoreId) });
+    await runCheckFallback(check.id, new Date(Date.now() + 20 * 60_000));
+    const [call] = await pendingCall(s.id, check.id);
+    await db.update(schema.searchOptions).set({ state: "unavailable" }).where(eq(schema.searchOptions.searchId, s2.id));
+    await domainCommands.expireFallbackNoWindow({ outboxId: call!.id });
+    expect(await checkFor(a.id, start)).toMatchObject({ status: "ANSWERED", fieldId: a.id });
+  });
+
+  it("a yes with no enabled call window still expires through the sweep", async () => {
+    const w = world();
+    const { s, a, b } = await twoFields(w);
+    await db.insert(schema.callWindows).values({ structureId: s.id, dayOfWeek: 1, startMinute: 540, endMinute: 1140, enabled: false });
+    const p = await w.player({ order: [a.id, b.id] });
+    const start = slot(28);
+    await search(p.id, start);
+    const check = (await checkFor(a.id, start))!;
+    await answerCheck({ checkId: check.id, answer: "yes", actor: gestoreActor(s.gestoreId) });
+    expect(await runCheckFallback(check.id, new Date(Date.now() + 20 * 60_000))).toEqual({ status: "skipped", reason: "no_window" });
+    await db.update(schema.availabilityChecks).set({ yesAt: new Date(Date.now() - 3 * 60 * 60_000) }).where(eq(schema.availabilityChecks.id, check.id));
+    await sweepDueFallbacks(new Date());
+    expect(await checkFor(a.id, start)).toMatchObject({ status: "EXPIRED" });
+  });
+
+  it("a delegation that drops the only wanted field cancels the check nobody waits for any more", async () => {
+    const w = world();
+    const { s, a, b } = await twoFields(w);
+    const p = await w.player({ order: [a.id], excluded: [b.id], auto: true });
+    const start = slot(29);
+    await search(p.id, start);
+    const check = (await checkFor(a.id, start))!;
+    await delegate(s, a.id, start);
+    expect(await checkFor(a.id, start)).toMatchObject({ id: check.id, status: "CANCELLED" });
+    expect((await slotRow(b.id, start))?.state).toBe("UNKNOWN");
+  });
+
+  it("the orphan-leg sweep leaves a group that already has an offer alone", async () => {
+    const w = world();
+    const { s, a, b } = await twoFields(w);
+    const p = await w.player({ order: [b.id, a.id], auto: false });
+    const start = slot(30);
+    const sr = await search(p.id, start);
+    await delegate(s, a.id, start); // A offered, B pending
+    const old = new Date(Date.now() - 10 * 60_000);
+    await db.update(schema.searchOptions).set({ checkId: null, updatedAt: old }).where(eq(schema.searchOptions.searchId, sr.id));
+    await sweepOrphanLegs();
+    expect((await optionState(sr.id, b.id))?.checkId).toBeNull();
   });
 });

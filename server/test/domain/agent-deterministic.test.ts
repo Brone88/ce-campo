@@ -166,8 +166,8 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const f1 = await w.field(s.id, { name: `Campo 1 ${w.tag}` });
     const f2 = await w.field(s.id, { name: `Campo 2 ${w.tag}` });
     const { createSearch } = await import("../../src/domain");
-    const p1 = await w.player({ order: [f1.id] });
-    const p2 = await w.player({ order: [f2.id] });
+    const p1 = await w.player({ order: [f1.id], excluded: [f2.id] });
+    const p2 = await w.player({ order: [f2.id], excluded: [f1.id] });
     expect((await createSearch(p1.id, { startAt: new Date("2037-06-10T18:00:00.000Z"), footballType: 5 })).ok).toBe(true);
     expect((await createSearch(p2.id, { startAt: new Date("2037-06-11T18:00:00.000Z"), footballType: 5 })).ok).toBe(true);
     fakeOpenAI([() => ({ calls: [{ name: "list_pending_checks", args: {} }] }), () => ({ text: "Hai due verifiche." })]);

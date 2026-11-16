@@ -307,7 +307,7 @@ export async function evaluateSearch(searchId: string): Promise<void> {
 export async function sweepOrphanLegs(now = new Date(), limit = 200): Promise<number> {
   const settledBefore = new Date(now.getTime() - 2 * 60_000); // legs just written are still being evaluated by their creator
   const rows = await db
-    .selectDistinct({ searchId: searchOptions.searchId, structureId: searchOptions.structureId })
+    .select({ searchId: searchOptions.searchId, structureId: searchOptions.structureId, oldest: sql<Date>`min(${searchOptions.updatedAt})` })
     .from(searchOptions)
     .innerJoin(searches, eq(searches.id, searchOptions.searchId))
     .leftJoin(availabilityChecks, eq(availabilityChecks.id, searchOptions.checkId))
@@ -317,8 +317,13 @@ export async function sweepOrphanLegs(now = new Date(), limit = 200): Promise<nu
         inArray(searches.status, [...ACTIVE_SEARCH]),
         sql`${searchOptions.updatedAt} < ${settledBefore}`,
         sql`(${searchOptions.checkId} is null or ${availabilityChecks.status} <> 'CHECKING')`,
+        // a group that already has an offer or a booking has nothing left to ask
+        sql`not exists (select 1 from search_options s2 where s2.search_id = ${searchOptions.searchId}
+              and s2.structure_id = ${searchOptions.structureId} and s2.state in ('available', 'booked'))`,
       ),
     )
+    .groupBy(searchOptions.searchId, searchOptions.structureId)
+    .orderBy(sql`min(${searchOptions.updatedAt})`)
     .limit(limit);
   let n = 0;
   for (const r of rows) {

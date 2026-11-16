@@ -24,6 +24,7 @@ export const CHAT_COMMANDS = [
   "alt_accept",
   "alt_keep",
   "check_answer",
+  "check_field",
   "check_busy_confirm",
   "external_confirm",
   "external_change_duration",

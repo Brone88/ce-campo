@@ -382,7 +382,11 @@ export async function cancelOrphanChecks(c: Ctx, fieldId: string, start: Date, e
         ),
       )
       .limit(1);
-    if (waiting.length > 0) continue;
+    if (waiting.length > 0) {
+      // a search left: with a yes pending, the wanted fields may have shrunk to one
+      if (locked.yesAt) queueSettle(c, id);
+      continue;
+    }
     const [done] = await tx
       .update(availabilityChecks)
       .set({ status: "CANCELLED", reason: "no_waiting_search" })

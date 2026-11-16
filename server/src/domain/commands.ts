@@ -33,6 +33,8 @@ export interface NeedsField {
   checkId: string;
   structureName: string;
   footballType: number;
+  startAt: string;
+  endAt: string;
   choices: Array<{ ord: number; fieldId: string; name: string }>;
 }
 export type AnswerCheckResult = CommandResult & { needsField?: NeedsField };

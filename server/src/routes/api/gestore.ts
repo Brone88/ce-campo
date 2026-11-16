@@ -36,6 +36,7 @@ import {
   type Actor,
   type DelegationSpec,
 } from "../../domain";
+import { liveCandidates, wantedCandidates } from "../../domain/slots";
 import { requireRole } from "../../http/auth";
 import { buildChannels, buildMe, setPrimaryChannel } from "../../http/me";
 import type { AppOptions } from "../../http/options";
@@ -279,6 +280,16 @@ export function gestoreRouter(opts: AppOptions): Router {
           .where(inArray(availabilityCheckFields.checkId, rows.map((x) => x.c.id)))
           .orderBy(asc(availabilityCheckFields.ord))
       : [];
+    // «yes» received, field to choose: the candidates somebody still wants (else the live ones, like answerCheck)
+    const poolOf = new Map<string, Set<string>>();
+    for (const x of rows.filter((r) => r.c.status === "CHECKING" && r.c.yesAt)) {
+      const pool = await db.transaction(async (tx) => {
+        const live = await liveCandidates(tx, x.c);
+        const wanted = await wantedCandidates(tx, x.c, live);
+        return wanted.length > 0 ? wanted : live;
+      });
+      poolOf.set(x.c.id, new Set(pool.map((p) => p.fieldId)));
+    }
     // Domanda anonima: nessun dato del giocatore (docs/03 §2).
     res.json({
       checks: rows.map((x) => ({
@@ -289,7 +300,7 @@ export function gestoreRouter(opts: AppOptions): Router {
         fieldId: x.c.fieldId,
         fieldName: cands.find((k) => k.checkId === x.c.id && k.fieldId === x.c.fieldId)?.name ?? `calcio a ${x.c.footballType}`,
         footballType: x.c.footballType,
-        candidates: cands.filter((k) => k.checkId === x.c.id).map((k) => ({ fieldId: k.fieldId, name: k.name, ord: k.ord, dropped: k.droppedAt != null })),
+        candidates: cands.filter((k) => k.checkId === x.c.id).map((k) => ({ fieldId: k.fieldId, name: k.name, ord: k.ord, dropped: k.droppedAt != null, wanted: poolOf.get(x.c.id)?.has(k.fieldId) ?? k.droppedAt == null })),
         yesAt: x.c.yesAt ? x.c.yesAt.toISOString() : null,
         startAt: x.c.startAt.toISOString(),
         endAt: x.c.endAt.toISOString(),

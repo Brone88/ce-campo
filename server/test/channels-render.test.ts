@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pickChannel, type ResolveInput } from "../src/domain/channels";
-import { baseVoiceVariables, openingLine, renderNotification, todayForVoice } from "../src/channels/templates";
+import { baseVoiceVariables, checkFieldChoice, checkFieldChoiceRows, openingLine, renderNotification, todayForVoice } from "../src/channels/templates";
 import { generateWhatsAppCode, normalizeWhatsAppCode } from "../src/channels/linking/whatsapp-link";
 
 const brand = { agentName: "Gaia", serviceName: "Campo Test", companyName: "X", tagline: "t", poweredBy: "" };
@@ -112,6 +112,40 @@ const link = (provider: "telegram" | "whatsapp" | "email", isPrimary = false) =>
   externalUserId: `${provider}-ext`,
 });
 const base = (o: Partial<ResolveInput>): ResolveInput => ({ role: "gestore", user, links: [], structure: null, ...o });
+
+describe("checkFieldChoice", () => {
+  const id = "11111111-2222-3333-4444-555555555555";
+  it("un bottone per campo con id chf:<check>:<ord>, sotto i 64 byte", () => {
+    const r = checkFieldChoice({ checkId: id, choices: [{ ord: 1, name: "Campo 1" }, { ord: 2, name: "Campo 2" }] });
+    expect(r.text).toBe("Quale campo è libero?");
+    expect(r.buttons).toEqual([
+      { id: `chf:${id}:1`, title: "Campo 1" },
+      { id: `chf:${id}:2`, title: "Campo 2" },
+    ]);
+    expect(Buffer.byteLength(r.buttons[0]!.id)).toBeLessThanOrEqual(64);
+  });
+  it("taglia a 20 caratteri e disambigua le collisioni con l'ordinale", () => {
+    const long = "Campo centrale coperto";
+    const r = checkFieldChoice({ checkId: id, choices: [{ ord: 1, name: `${long} A` }, { ord: 2, name: `${long} B` }, { ord: 3, name: "Altro" }] });
+    expect(r.buttons.map((b) => b.title)).toEqual(["…centrale coperto A", "…centrale coperto B", "Altro"]);
+    expect(r.buttons.every((b) => b.title.length <= 20)).toBe(true);
+    expect(checkFieldChoiceRows({ checkId: id, choices: [{ ord: 1, name: `${long} A` }] })[0]!.title).toBe("Campo centrale coperto A");
+  });
+});
+
+describe("checkFieldChoice: titoli e contesto", () => {
+  const id = "11111111-2222-3333-4444-555555555555";
+  it("la seconda riga porta struttura, formato e orario", () => {
+    const r = checkFieldChoice({ checkId: id, structureName: "Antistadio", footballType: 5, startAt: "2026-11-20T19:00:00.000Z", endAt: "2026-11-20T20:30:00.000Z", choices: [{ ord: 1, name: "A" }] });
+    expect(r.text.split("\n")).toEqual(["Quale campo è libero?", expect.stringMatching(/^Antistadio · calcio a 5 · .+ alle 20:00/)]);
+  });
+  it("nomi lunghi che differiscono solo in coda restano distinguibili", () => {
+    const r = checkFieldChoice({ checkId: id, choices: [{ ord: 1, name: "Campo coperto sul retro numero 1" }, { ord: 2, name: "Campo coperto sul retro numero 2" }] });
+    const t = r.buttons.map((b) => b.title);
+    expect(new Set(t).size).toBe(2);
+    expect(t.every((x) => x.length <= 20 && x.endsWith("numero 1") || x.endsWith("numero 2"))).toBe(true);
+  });
+});
 
 describe("channel resolution (D2 bis)", () => {
   it("gestore with no verified channel falls back to the verified phone", () => {

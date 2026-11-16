@@ -250,7 +250,7 @@ export const GestoreChecksResponseSchema = z.object({
       fieldName: z.string(),
       footballType: z.number().int(),
       /** Fields asked about (`ord` is the stable index of the choice buttons). */
-      candidates: z.array(z.object({ fieldId: z.string(), name: z.string(), ord: z.number().int(), dropped: z.boolean() })),
+      candidates: z.array(z.object({ fieldId: z.string(), name: z.string(), ord: z.number().int(), dropped: z.boolean(), wanted: z.boolean() })),
       /** «Yes» received, field still to choose. */
       yesAt: iso.nullable(),
       startAt: iso,
@@ -269,11 +269,14 @@ export const CheckAnswerResponseSchema = z.object({
       checkId: z.string(),
       structureName: z.string(),
       footballType: z.number().int(),
+      startAt: iso,
+      endAt: iso,
       choices: z.array(z.object({ ord: z.number().int(), fieldId: z.string(), name: z.string() })),
     })
     .optional(),
 });
 
+export type CheckAnswerResponse = z.infer<typeof CheckAnswerResponseSchema>;
 export const CalendarResponseSchema = z.object({
   fieldId: z.string(),
   structureId: z.string(),

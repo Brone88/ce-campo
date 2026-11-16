@@ -118,6 +118,9 @@ export function copy(b: AgentBrand = runtimeBrand) {
       registerNow: "Registra subito la variazione per mantenere aggiornate le ricerche.",
       noNeedReinsert: "Non serve reinserire l’evento nel calendario.",
       calendarAlreadyUpdated: "Il calendario è già aggiornato.",
+      chooseField: "Quale campo è libero?",
+      invalidField: "Quel campo non è tra quelli della verifica.",
+      fieldTaken: "Quel campo non è più disponibile.",
       canStillReceive: "Puoi ancora ricevere prenotazioni esterne: comunicamelo subito.",
       // UC17
       findAlternativeQuestion: "Vuoi che cerchi un’alternativa con gli stessi vincoli?",

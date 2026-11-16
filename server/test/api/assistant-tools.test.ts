@@ -6,7 +6,8 @@ import { env } from "../../src/config/env";
 import { schema } from "../../src/db/client";
 import { saveCallToken, setVoiceContext } from "../../src/channels/voice-context";
 import { app, bookingOfSearch, closeDb, db, slot, World } from "./helpers";
-import { delegate } from "../domain/helpers";
+import { candidatesOf, checkFor, delegate, search } from "../domain/helpers";
+import { getCallToken } from "../../src/channels/voice-context";
 
 const SECRET = `test-secret-${randomUUID()}`;
 const base = "/webhooks/telnyx/assistant/tools";
@@ -189,5 +190,95 @@ describe("record-external-event", () => {
     const r = await post("record-external-event", call.token, { date: "2037-07-17", from: "21:00", to: "22:30" });
     expect(r.body.ok).toBe(true);
     expect(await eventsOf(f.id)).toHaveLength(1);
+  });
+});
+
+describe("record-structure-response: campo da scegliere (Trello #47)", () => {
+  it("più campi voluti: senza nome o con nome ambiguo chiede chiarimento senza consumare il risultato; col nome registra il campo", async () => {
+    const s = await world.structure();
+    const a = await world.field(s.id, { name: `Alfa ${randomUUID().slice(0, 4)}` });
+    const b = await world.field(s.id, { name: `Beta ${randomUUID().slice(0, 4)}` });
+    const p = await world.player({ order: [a.id, b.id] });
+    const t = slot(30 + Math.floor(Math.random() * 200), 20);
+    await search(p.id, t);
+    const check = (await checkFor(a.id, t))!;
+    const [row] = await db
+      .insert(schema.notificationsOutbox)
+      .values({ kind: "check.fallback_call", userId: s.gestoreId, structureId: s.id, payload: { checkId: check.id } })
+      .returning();
+    const call = await callOf({ outboxId: row!.id, kind: "check.fallback_call", structureIds: [s.id] });
+    const state = async () => (await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, check.id)))[0]!;
+
+    for (const body of [{ availability: "available" }, { availability: "available", field_name: "Gamma" }]) {
+      const r = await post("record-structure-response", call.token, body);
+      expect(r.status).toBe(200);
+      expect(r.body).toMatchObject({ ok: false, needs_clarification: true, options: [a.name, b.name] });
+      expect((await getCallToken(call.token))?.result).toBeNull();
+      // the bare «sì» is recorded: the check waits for the field
+      expect(await state()).toMatchObject({ status: "CHECKING", yesAt: expect.any(Date) });
+    }
+
+    const ok = await post("record-structure-response", call.token, { availability: "available", field_name: b.name.toLowerCase() });
+    expect(ok.body).toMatchObject({ ok: true });
+    expect(await state()).toMatchObject({ status: "ANSWERED", answer: "yes", fieldId: b.id });
+    expect((await candidatesOf(check.id)).length).toBe(2);
+  });
+
+  it("un solo campo voluto: nessun field_name richiesto", async () => {
+    const s = await world.structure();
+    const a = await world.field(s.id, { name: `Solo ${randomUUID().slice(0, 4)}` });
+    const b = await world.field(s.id, { name: `Altro ${randomUUID().slice(0, 4)}` });
+    const p = await world.player({ order: [a.id], excluded: [b.id] });
+    const t = slot(240 + Math.floor(Math.random() * 100), 20);
+    await search(p.id, t);
+    const check = (await checkFor(a.id, t))!;
+    const [row] = await db
+      .insert(schema.notificationsOutbox)
+      .values({ kind: "check.fallback_call", userId: s.gestoreId, structureId: s.id, payload: { checkId: check.id } })
+      .returning();
+    const call = await callOf({ outboxId: row!.id, kind: "check.fallback_call", structureIds: [s.id] });
+    const r = await post("record-structure-response", call.token, { availability: "available" });
+    expect(r.body.ok).toBe(true);
+    expect((await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, check.id)))[0]).toMatchObject({ status: "ANSWERED", fieldId: a.id });
+  });
+
+  it("un solo campo voluto: un nome di un campo che nessuno ha chiesto non registra quello voluto; il nome giusto sì", async () => {
+    const s = await world.structure();
+    const a = await world.field(s.id, { name: `Solo ${randomUUID().slice(0, 4)}` });
+    const b = await world.field(s.id, { name: `Altro ${randomUUID().slice(0, 4)}` });
+    const p = await world.player({ order: [a.id], excluded: [b.id] });
+    const t = slot(350 + Math.floor(Math.random() * 100), 20);
+    await search(p.id, t);
+    const check = (await checkFor(a.id, t))!;
+    const [row] = await db
+      .insert(schema.notificationsOutbox)
+      .values({ kind: "check.fallback_call", userId: s.gestoreId, structureId: s.id, payload: { checkId: check.id } })
+      .returning();
+    const call = await callOf({ outboxId: row!.id, kind: "check.fallback_call", structureIds: [s.id] });
+    const r = await post("record-structure-response", call.token, { availability: "available", field_name: b.name });
+    expect(r.body).toMatchObject({ ok: false, needs_clarification: true, options: [a.name] });
+    expect((await getCallToken(call.token))?.result).toBeNull();
+    expect((await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, check.id)))[0]).toMatchObject({ status: "CHECKING" });
+    const ok = await post("record-structure-response", call.token, { availability: "available", field_name: a.name });
+    expect(ok.body.ok).toBe(true);
+  });
+
+  it("fase choose_field: «non è più libero» ritira il sì (NO) e la chiamata registra", async () => {
+    const s = await world.structure();
+    const a = await world.field(s.id, { name: `Alfa ${randomUUID().slice(0, 4)}` });
+    const b = await world.field(s.id, { name: `Beta ${randomUUID().slice(0, 4)}` });
+    const p = await world.player({ order: [a.id, b.id] });
+    const t = slot(460 + Math.floor(Math.random() * 100), 20);
+    await search(p.id, t);
+    const check = (await checkFor(a.id, t))!;
+    const [row] = await db
+      .insert(schema.notificationsOutbox)
+      .values({ kind: "check.fallback_call", userId: s.gestoreId, structureId: s.id, payload: { checkId: check.id } })
+      .returning();
+    const call = await callOf({ outboxId: row!.id, kind: "check.fallback_call", structureIds: [s.id] });
+    expect((await post("record-structure-response", call.token, { availability: "available" })).body.needs_clarification).toBe(true);
+    const no = await post("record-structure-response", call.token, { availability: "unavailable" });
+    expect(no.body).toMatchObject({ ok: true, message: expect.stringContaining("registrata") });
+    expect((await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, check.id)))[0]).toMatchObject({ status: "ANSWERED", answer: "no" });
   });
 });

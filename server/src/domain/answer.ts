@@ -26,7 +26,14 @@ const choicesOf = (cands: LiveCandidate[]) => cands.map((x) => ({ ord: x.ord, fi
 
 async function needsFieldOf(tx: Tx, check: CheckRow, cands: LiveCandidate[]): Promise<NeedsField> {
   const [st] = await tx.select({ name: structures.name }).from(structures).where(eq(structures.id, check.structureId));
-  return { checkId: check.id, structureName: st?.name ?? "", footballType: check.footballType, choices: choicesOf(cands) };
+  return {
+    checkId: check.id,
+    structureName: st?.name ?? "",
+    footballType: check.footballType,
+    startAt: check.startAt.toISOString(),
+    endAt: check.endAt.toISOString(),
+    choices: choicesOf(cands),
+  };
 }
 
 /** Every field a check may touch: its candidates and the active fields of its format at the structure (same set as evaluation). */
@@ -133,7 +140,18 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
       if (check.status === "CHECKING" && check.yesAt) {
         const live = await liveCandidates(tx, check);
         const pool = await wantedCandidates(tx, check, live);
-        return { status: "duplicate", needsField: await needsFieldOf(tx, check, pool.length ? pool : live) };
+        if (pool.length === 1) {
+          // the wanted fields shrank to one since the yes: that field is the answer, no need to ask again
+          const [fresh] = await tx.select().from(availabilityChecks).where(eq(availabilityChecks.id, check.id)).for("update");
+          if (fresh && fresh.status === "CHECKING") {
+            await resolveYes(c, fresh, pool[0]!, { userId: input.actor.userId, role: input.actor.role, channel: input.actor.channel }, null);
+            return { status: "applied" };
+          }
+        }
+        const choices = pool.length ? pool : live;
+        // never an empty picker: nothing left to choose among means the yes no longer holds
+        if (choices.length === 0) return { status: "stale", reason: "field_unavailable" };
+        return { status: "duplicate", needsField: await needsFieldOf(tx, check, choices) };
       }
       return { status: "duplicate" };
     };
@@ -147,13 +165,20 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
     if (!check) return { status: "rejected", reason: "not_found" } as AnswerCheckResult;
     if (check.status !== "CHECKING") {
       // repeated callback with the same answer = duplicate; anything else arrives after newer events = stale
-      if (check.status === "ANSWERED" && check.answer === input.answer) return { status: "duplicate" } as AnswerCheckResult;
+      if (check.status === "ANSWERED" && check.answer === input.answer) {
+        // a choice tapped on an old prompt after the check was answered with ANOTHER field is not the same answer
+        if (choosing && input.answer === "yes" && check.fieldId) {
+          const row = input.fieldId ? candidateRows.find((r) => r.fieldId === input.fieldId) : candidateRows.find((r) => r.ord === input.fieldOrd);
+          if (row && row.fieldId !== check.fieldId) return { status: "stale", reason: "answered_other_field" } as AnswerCheckResult;
+        }
+        return { status: "duplicate" } as AnswerCheckResult;
+      }
       return { status: "stale", reason: check.status.toLowerCase() } as AnswerCheckResult;
     }
     if (check.yesAt) {
-      // the gestore already said yes and is choosing the field: a «no» is stale, a repeated «yes» a duplicate
-      if (input.answer === "no") return { status: "stale", reason: "yes_received" } as AnswerCheckResult;
-      if (!choosing) return duplicate(check);
+      // the gestore already said yes and is choosing the field: a repeated «yes» is a duplicate; a «no» retracts
+      // the yes and is a real NO (below)
+      if (input.answer === "yes" && !choosing) return duplicate(check);
     }
     if (input.answer === "no" && choosing) return { status: "rejected", reason: "field_not_allowed" } as AnswerCheckResult;
 
@@ -244,7 +269,7 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
       if (inFlight.rows.length > 0) {
         await tx.execute(
           sql`update notifications_outbox
-              set payload = payload || ${JSON.stringify({ phase: "choose_field", fieldsList: pool.map((p) => p.name).join(", ") })}::jsonb
+              set payload = payload || ${JSON.stringify({ phase: "choose_field", phoneAttempt: 1, fieldsList: pool.map((p) => p.name).join(", ") })}::jsonb
               where kind = 'check.fallback_call' and status = 'pending' and payload->>'checkId' = ${check.id}`,
         );
       }

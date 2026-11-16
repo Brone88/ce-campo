@@ -29,7 +29,7 @@ Ogni tool gira nell'operazione della chiamata (docs/07) e scrive un evento di au
 
 ## Tool 1: `record-structure-response`
 
-Chiamata di verifica (`call_purpose = check`): la struttura risponde se il campo e libero. L'endpoint non rifiuta gli altri tipi di chiamata (registra il risultato senza effetti di dominio): è il prompt a vietarlo fuori dalle verifiche.
+Chiamata di verifica (`call_purpose = check`): la struttura risponde se ha un campo libero del formato richiesto (la verifica è per struttura e formato, non per campo; Trello #47). L'endpoint non rifiuta gli altri tipi di chiamata (registra il risultato senza effetti di dominio): è il prompt a vietarlo fuori dalle verifiche.
 
 - **URL**: `POST <BASE_URL>/webhooks/telnyx/assistant/tools/record-structure-response`
 - **Schema parametri (body JSON)**:
@@ -41,13 +41,15 @@ Chiamata di verifica (`call_purpose = check`): la struttura risponde se il campo
     "availability": { "type": "string", "enum": ["available", "unavailable", "unknown"] },
     "price_eur": { "type": "number", "minimum": 0, "maximum": 1000 },
     "alternative": { "type": "string", "maxLength": 500 },
-    "notes": { "type": "string", "maxLength": 1000 }
+    "notes": { "type": "string", "maxLength": 1000 },
+    "field_name": { "type": "string", "maxLength": 200, "description": "Obbligatorio solo se la struttura ha più campi di quel formato e il gestore risponde sì; uno dei nomi in {{fields_list}}." }
   },
   "required": ["availability"]
 }
 ```
 
-- **Descrizione per il portale** (come nel portale al 2026-11-13): "Registra il risultato di una chiamata a una struttura sportiva. Utilizza questo strumento una sola volta, quando il gestore ha comunicato disponibilità, eventuale prezzo e alternative. Non utilizzare il tool per confermare una prenotazione."
+- **Descrizione per il portale** (come nel portale al 2026-11-13): "Registra il risultato di una chiamata a una struttura sportiva. Utilizza questo strumento una sola volta per risposta, quando il gestore ha comunicato disponibilità, eventuale prezzo e alternative; richiamalo solo se risponde con needs_clarification (poi con il nome del campo) o se il gestore ritira un sì già dato. Non utilizzare il tool per confermare una prenotazione." (proposta #47: aggiungere «Se il gestore dice che c'è un campo libero e la struttura ne ha più di uno, indica quale in field_name.»)
+- **Scelta del campo** (Trello #47): con `availability = available` e due o più campi voluti, `field_name` è risolto nella route PRIMA di `answerCheck` (stessa corrispondenza di `record-external-event`: nome esatto, poi parziale). Se manca, non corrisponde o è ambiguo la route registra comunque il «sì» semplice (la verifica resta in attesa del campo, chiave `voice:<call_control_id>`) e risponde `{ "ok": false, "needs_clarification": true, "message": "Quale campo è libero? Campo A, Campo B.", "options": [...] }` con HTTP 200, senza registrare il risultato della chiamata: l'assistente richiama il tool con il nome (chiave derivata `voice:<id>:f<campo>`). Con un solo campo voluto `field_name` non serve; se nomina un campo della struttura che nessuno ha chiesto la risposta è `needs_clarification` con l'unica opzione valida e non registra nulla. `availability = unavailable` dopo un sì già dato (fase choose_field) ritira il sì: è un NO (chiave `voice:<id>:no`).
 - **Risposta**: `{ "ok": true, "message": "Risposta registrata. Nessuna prenotazione confermata." }`; una seconda chiamata restituisce `duplicate: true`.
 
 ## Tool 2: `report-conflict`
@@ -115,11 +117,12 @@ In qualsiasi chiamata con un gestore: il gestore detta un'occupazione esterna (U
 | `opening_line` | sempre | frase di apertura, al tu e diversa per tipo: inbound «… Come posso aiutarti?», verifica «… Ti chiamo per sapere se un campo è libero.», avviso «… Ti chiamo per avvisarti di una nuova prenotazione.» |
 | `today` | sempre | data di oggi in Europe/Rome, calcolata a `/init`: «venerdì 13 novembre 2026 (2026-11-13)»; serve a convertire «domani» nei parametri dei tool |
 | `call_token` | sempre | token da passare nell'header `x-call-token` dei tool |
-| `fields_list` | sempre (vuota se la struttura non è nota) | nomi dei campi attivi separati da virgola, per riconoscere i nomi dettati |
+| `fields_list` | sempre (vuota se la struttura non è nota) | nomi dei campi attivi separati da virgola, per riconoscere i nomi dettati. Nelle chiamate di verifica: solo i campi ancora voluti dai giocatori per quel formato (candidati), non tutti i campi della struttura |
+| `football_type` | sempre (vuota fuori dalle verifiche) | formato della verifica, «calcio a 5» |
 | `structure_name` | sempre (vuota se la struttura non è nota o il chiamante ne ha più di una) | nome della struttura |
-| `field_name` | sempre (vuota in inbound) | campo interessato |
+| `field_name` | sempre (vuota in inbound e nelle verifiche) | campo interessato (avvisi di prenotazione). Le verifiche sono per struttura e formato: il campo si sceglie dopo il sì |
 | `slot` | sempre (vuota in inbound) | giorno e ora in italiano |
-| `question` | sempre (vuota fuori dalle verifiche) | domanda da porre: «È libero <campo> <slot>?» |
+| `question` | sempre (vuota fuori dalle verifiche) | domanda da porre. Fase `ask`: «Hai un campo da calcio a 5 libero <slot>?». Fase `choose_field` (il gestore aveva già detto sì ma non ha scelto il campo): «Mi avevi detto che un campo da calcio a 5 è libero <slot>: quale?» |
 | `booking_code` | sempre (vuota fuori dagli avvisi) | codice `#CC-xxxx` |
 | `player_name`, `player_phone` | sempre (vuote fuori dagli avvisi) | dati del giocatore, solo dopo la conferma della prenotazione; mai nelle chiamate di verifica |
 
@@ -131,7 +134,7 @@ Nelle chiamate di verifica non viene passato nessun dato personale del giocatore
 
 ## Istruzioni dell'assistente (copia versionata)
 
-Le istruzioni vivono nel portale Telnyx (assistente `TELNYX_ASSISTANT_ID`, modello `moonshotai/Kimi-K2.6`, condiviso da staging). Questa è la copia allineata al 2026-11-13 (Trello #39: un ramo per ciascun `call_mode` con le variabili reali, tool citati per nome, nomi di agente e servizio solo come variabili, registro al tu; il blocco «Ambito della chiamata» è quello di #38). Se si modificano nel portale, aggiornare anche qui; per applicarle via API: `POST /v2/ai/assistants/{id}` con `{"instructions": "..."}`.
+Le istruzioni vivono nel portale Telnyx (assistente `TELNYX_ASSISTANT_ID`, modello `moonshotai/Kimi-K2.6`, condiviso da staging). **Il ramo availability_check qui sotto è la PROPOSTA di Trello #47 (verifiche per struttura e formato): NON ancora applicata su Telnyx, in attesa dell'OK dell'utente; fino ad allora il portale ha ancora il testo per campo.** Questa è la copia allineata al 2026-11-13 (Trello #39: un ramo per ciascun `call_mode` con le variabili reali, tool citati per nome, nomi di agente e servizio solo come variabili, registro al tu; il blocco «Ambito della chiamata» è quello di #38). Se si modificano nel portale, aggiornare anche qui; per applicarle via API: `POST /v2/ai/assistants/{id}` con `{"instructions": "..."}`.
 
 ```text
 Sei {{agent_name}}, l'assistente vocale AI di {{service_name}}, un servizio italiano per la prenotazione di campi sportivi. Parli con i gestori delle strutture sportive e dai sempre del tu.
@@ -139,7 +142,7 @@ Sei {{agent_name}}, l'assistente vocale AI di {{service_name}}, un servizio ital
 Tipo di chiamata: {{call_mode}}.
 Oggi è {{today}}.
 Struttura: {{structure_name}}.
-Campi della struttura: {{fields_list}}.
+Campi della struttura (nelle verifiche, quelli tra cui scegliere): {{fields_list}}.
 
 Se uno di questi valori, o un altro più sotto, è vuoto, quel dato non lo conosci: non inventarlo e non nominarlo. Se te lo chiedono, di' che non ce l'hai.
 
@@ -155,9 +158,12 @@ Se il tipo di chiamata è inbound:
 - Non fingere di conoscere disponibilità o prenotazioni.
 
 Se il tipo di chiamata è availability_check:
-- Hai chiamato tu la struttura per sapere se {{field_name}} è libero {{slot}}. La verifica è anonima: non hai dati del giocatore, non chiederli e non inventarli.
-- Fai la domanda: «{{question}}». Chiedi anche il prezzo per 90 minuti. Se il campo non è libero, chiedi se c'è un orario o un campo alternativo.
-- Solo dopo aver chiesto anche il prezzo e, se il campo non è libero, l'alternativa, usa record_structure_response, una sola volta: availability available, unavailable, oppure unknown se il gestore non lo sa. Usalo anche quando il campo non è libero o il gestore non sa rispondere. Metti price_eur solo se il gestore ha detto un prezzo, alternative e notes solo se indicate.
+- Hai chiamato tu la struttura per sapere se ha un campo da {{football_type}} libero {{slot}}. La verifica riguarda la struttura e il formato, non un campo preciso. La verifica è anonima: non hai dati del giocatore, non chiederli e non inventarli.
+- Fai la domanda: «{{question}}».
+- Se la domanda chiede già quale campo è libero (il gestore ti aveva detto sì), appena il gestore dice il nome del campo chiama subito record_structure_response con availability available e field_name con quel nome (uno di quelli dell'elenco), senza chiedere il prezzo né altro. Se invece dice che non è più libero, chiamalo con availability unavailable.
+- Se il gestore dice che un campo è libero e l'elenco dei campi qui sopra ha più di un nome, chiedi quale e usa quel nome (uno di quelli dell'elenco) come field_name. Se l'elenco ha un solo nome o è vuoto, non chiederlo. Se il tool risponde con needs_clarification, leggi le opzioni, chiedi quale intende e richiamalo con il nome giusto: la risposta non è ancora completa.
+- Nella prima domanda (non nella fase «quale?») chiedi anche il prezzo per 90 minuti. Se non c'è un campo libero, chiedi se c'è un orario o un formato alternativo.
+- Solo dopo aver chiesto anche il prezzo e, se non c'è un campo libero, l'alternativa, usa record_structure_response una sola volta (richiamalo solo dopo un needs_clarification, o per ritirare un sì): availability available, unavailable, oppure unknown se il gestore non lo sa. Usalo anche quando non c'è un campo libero o il gestore non sa rispondere. Metti price_eur solo se il gestore ha detto un prezzo, field_name solo con available e più campi, alternative e notes solo se indicate.
 - Non dire mai che una prenotazione è confermata: questa è solo una verifica.
 - Se il gestore, oltre a rispondere, ti dice che un campo è occupato in un'altra fascia, puoi usare anche record_external_event.
 - Poi ringrazia, saluta e usa Hang Up.

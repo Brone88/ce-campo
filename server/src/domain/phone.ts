@@ -12,7 +12,7 @@ import { refreshSearch } from "./searchState";
 import { enqueueNotification } from "./ports";
 import { finishCheckOp } from "./metering";
 import { settleYesPool } from "./answer";
-import { cancelCheckOutbox, queueGroupsAt, resetCandidateSlots, wantedCandidates } from "./slots";
+import { cancelCheckOutbox, liveCandidates, queueGroupsAt, resetCandidateSlots, wantedCandidates } from "./slots";
 import { addDays, isoWeekday, localToUtc, utcToLocal } from "./time";
 import { audit, runTx } from "./tx";
 
@@ -109,7 +109,8 @@ export async function runCheckFallback(checkId: string, now = new Date()): Promi
     if (claimed.length === 0) return false;
     // the question is about the format; after a «sì» without a field it only asks which one among the wanted fields
     // (the phase comes from the claimed row: a yes may have arrived since the first read)
-    const wanted = await wantedCandidates(c.tx, check);
+    const wantedNow = await wantedCandidates(c.tx, check);
+    const wanted = wantedNow.length > 0 ? wantedNow : await liveCandidates(c.tx, check);
     const phase = claimed[0]!.yesAt ? "choose_field" : "ask";
     const send = () =>
       enqueueNotification(c.tx, {
@@ -157,21 +158,37 @@ export async function sweepDueFallbacks(now = new Date()): Promise<number> {
     );
   let n = 0;
   for (const d of due) {
-    const r = await runCheckFallback(d.id, now);
-    if (r.status === "enqueued") n++;
+    try {
+      const r = await runCheckFallback(d.id, now);
+      if (r.status === "enqueued") n++;
+    } catch (err) {
+      console.error("[phone] fallback sweep failed for check", d.id, err);
+    }
   }
   // a «sì» whose field never came: the phone path is exhausted (nothing queued, nothing recent) -> the check expires
   const cutoff = new Date(now.getTime() - 60 * 60_000);
   const stuck = await db.execute(
     sql`select c.id from availability_checks c
-        where c.status = 'CHECKING' and c.yes_at is not null and c.phone_attempts > 0 and c.yes_at < ${cutoff}
+        where c.status = 'CHECKING' and c.yes_at is not null and c.yes_at < ${cutoff}
           and not exists (
             select 1 from notifications_outbox o
             where o.kind = 'check.fallback_call' and o.payload->>'checkId' = c.id::text
               and (o.status = 'pending' or coalesce(o.sent_at, o.created_at) > ${cutoff}))`,
   );
-  for (const row of stuck.rows as Array<{ id: string }>) await expireCheck(row.id);
+  for (const row of stuck.rows as Array<{ id: string }>) {
+    try {
+      await settleThenExpire(row.id);
+    } catch (err) {
+      console.error("[phone] expiry sweep failed for check", row.id, err);
+    }
+  }
   return n;
+}
+
+/** A check that gave up: if its wanted fields shrank to one after the yes, that one is the answer; otherwise it expires. */
+async function settleThenExpire(checkId: string) {
+  await settleYesPool(checkId);
+  await expireCheck(checkId);
 }
 
 /** The fallback call found nobody: the check expires, waiting options are dropped (op not_completed). */
@@ -216,7 +233,7 @@ export async function expireFallbackNoWindow(input: { outboxId: string }): Promi
     payload: { attempts: typeof payload.phoneAttempt === "number" ? payload.phoneAttempt : 1, reason: "no_window" },
     operationId: typeof payload.operationId === "string" ? payload.operationId : null,
   });
-  await expireCheck(checkId);
+  await settleThenExpire(checkId);
 }
 
 /**
@@ -301,14 +318,24 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
 
   const checkId = typeof payload.checkId === "string" ? payload.checkId : undefined;
   let retryPhase: unknown = payload.phase;
+  let budget = attempt; // attempts counted against PHONE_RETRY_MAX
+  let retryFields: string | undefined;
   if (isFallback && checkId) {
     const [ch] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, checkId));
     if (!ch || ch.status !== "CHECKING") return; // answered meanwhile: no more calls
-    await db.update(availabilityChecks).set({ phoneAttempts: attempt }).where(eq(availabilityChecks.id, checkId));
-    if (ch.yesAt) retryPhase = "choose_field"; // the yes came in meanwhile: the retry asks only which field
+    if (ch.yesAt) {
+      // the yes came in meanwhile: the retry asks only which field, and the field question has its own retry budget
+      if (payload.phase !== "choose_field") budget = 1;
+      retryPhase = "choose_field";
+      retryFields = await runTx(async (c) => {
+        const w = await wantedCandidates(c.tx, ch);
+        return (w.length > 0 ? w : await liveCandidates(c.tx, ch)).map((x) => x.name).join(", ");
+      });
+    }
+    await db.update(availabilityChecks).set({ phoneAttempts: budget }).where(eq(availabilityChecks.id, checkId));
   }
 
-  const retriesDone = attempt - 1;
+  const retriesDone = budget - 1;
   if (retriesDone >= domainConfig.phoneRetryMax) {
     await db.insert(schema.eventsAudit).values({
       type: isNotice ? "booking.notice.call.escalated" : `${prefix}.escalated`,
@@ -318,7 +345,7 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
       operationId: operationId ?? null,
     });
     if (isNotice && operationId) await completeOperation(operationId, "not_completed");
-    if (isFallback && checkId) await expireCheck(checkId);
+    if (isFallback && checkId) await settleThenExpire(checkId);
     return; // the booking stays BOOKED
   }
 
@@ -335,7 +362,7 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
         payload: { attempts: attempt, reason: "no_window" },
         operationId: operationId ?? null,
       });
-      if (checkId) await expireCheck(checkId);
+      if (checkId) await settleThenExpire(checkId);
       return;
     }
     notBefore = inWindow;
@@ -348,7 +375,12 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
     structureId: row.structureId,
     bookingId: row.bookingId,
     channel: "phone",
-    payload: { ...rest, ...(retryPhase !== undefined ? { phase: retryPhase } : {}), phoneAttempt: attempt + 1 },
+    payload: {
+      ...rest,
+      ...(retryPhase !== undefined ? { phase: retryPhase } : {}),
+      ...(retryFields !== undefined ? { fieldsList: retryFields } : {}),
+      phoneAttempt: budget + 1,
+    },
     nextAttemptAt: notBefore,
   });
 }

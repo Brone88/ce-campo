@@ -404,6 +404,27 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
       const r3 = await click(intruder.s.gestoreId, yes.id, "gestore");
       expect(assistant(r3).text).toBe("Questa azione non è più disponibile.");
     });
+
+    it("a yes with two wanted fields asks which one (check_field actions, no model); the choice books it", async () => {
+      const { s, f1, f2 } = await gestoreSetup();
+      const player = await w.player({ order: [f1.id, f2.id] });
+      const { createSearch } = await import("../../src/domain");
+      const created = await createSearch(player.id, { startAt: new Date("2037-06-11T18:00:00.000Z"), footballType: 5 });
+      expect(created.ok).toBe(true);
+      fakeOpenAI([() => ({ calls: [{ name: "list_pending_checks", args: {} }] }), () => ({ text: "Hai una verifica in attesa." })]);
+      const r1 = await say(s.gestoreId, "ci sono verifiche?", "gestore");
+      expect(JSON.stringify(r1)).toContain(`${s.name} · calcio a 5`);
+      const fake = fakeOpenAI([]);
+      const r2 = await click(s.gestoreId, find(r1, "Sì, libero").id, "gestore");
+      expect(fake.calls.length).toBe(0);
+      expect(assistant(r2).text).toMatch(/^Quale campo è libero\?\n.+ · calcio a 5 · /);
+      const second = find(r2, f2.name);
+      expect(find(r2, f1.name)).toBeTruthy();
+      const r3 = await click(s.gestoreId, second.id, "gestore");
+      expect(assistant(r3).text).toBe("Disponibilità registrata");
+      const [c] = await db.select().from(schema.availabilityChecks).where(and(eq(schema.availabilityChecks.structureId, s.id), eq(schema.availabilityChecks.status, "ANSWERED")));
+      expect(c).toMatchObject({ answer: "yes", fieldId: f2.id });
+    });
   });
 });
 
