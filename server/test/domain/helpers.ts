@@ -66,7 +66,13 @@ export class World {
   readonly lng = randomInt(-17000, 17000) / 100 + 0.0456;
   readonly tag = randomUUID().slice(0, 8);
   private structureIds: string[] = [];
+  private fieldStructure = new Map<string, string>();
   private n = 0;
+
+  /** Preferences are per structure: a field id of this world stands for its structure (first position wins). */
+  private structuresOf(ids: string[]): string[] {
+    return [...new Set(ids.map((id) => this.fieldStructure.get(id) ?? id))];
+  }
 
   async structure(opts: { status?: "active" | "draft" } = {}): Promise<StructureFx> {
     const name = `S${++this.n}-${this.tag}`;
@@ -111,10 +117,11 @@ export class World {
         price90Cents: opts.priceCents ?? 8000,
       })
       .returning();
+    this.fieldStructure.set(f!.id, structureId);
     return { id: f!.id, structureId, name };
   }
 
-  /** Verified player with prefs; `order` is the global preference order (field ids). */
+  /** Verified player with prefs; `order` is the global preference order and `excluded` the excluded set: structure ids, or ids of this world's fields (mapped to their structure). */
   async player(
     opts: {
       order?: string[];
@@ -123,6 +130,9 @@ export class World {
       verified?: boolean;
       radiusKm?: number;
       maxPriceCents?: number | null;
+      /** The profile's format (searches need one); null leaves it unset. Default 5. */
+      footballType?: number | null;
+      environment?: "indoor" | "outdoor" | null;
       at?: { lat: number; lng: number };
     } = {},
   ) {
@@ -143,9 +153,11 @@ export class World {
     const home = opts.at ?? { lat: this.lat, lng: this.lng };
     await db.insert(schema.playerPrefs).values({
       userId: u!.id,
-      orderedFieldIds: opts.order ?? [],
-      excludedFieldIds: opts.excluded ?? [],
+      orderedStructureIds: this.structuresOf(opts.order ?? []),
+      excludedStructureIds: this.structuresOf(opts.excluded ?? []),
       automaticBookingDefault: opts.auto ?? false,
+      footballType: opts.footballType === undefined ? 5 : opts.footballType,
+      environment: opts.environment ?? null,
       radiusKm: opts.radiusKm ?? 5,
       maxPriceCents: opts.maxPriceCents ?? null,
       homeLat: home.lat,

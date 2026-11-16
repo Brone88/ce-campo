@@ -5,7 +5,7 @@
 import type { ChatAction, ChatResultState, ChatWidget } from "@cecampo/shared";
 import { ChatWidgetSchema } from "@cecampo/shared";
 import type { SearchPreview, SearchView } from "../domain";
-import { dayLabel, euro, hhmm, slotLabel } from "./format";
+import { dayLabel, euro, fieldCountLabel, hhmm, priceRange, slotLabel } from "./format";
 import type { NumberedOption, PendingAction, RecapState } from "./state";
 import type { TurnCtx } from "./turn";
 
@@ -47,8 +47,8 @@ export function recapWidget(t: TurnCtx, p: SearchPreview, recap: RecapState): Ch
     },
     rows: p.list.map((f, i) => ({
       indicator: String(i + 1).padStart(2, "0"),
-      title: `${f.structureName} · ${f.fieldName}`,
-      subtitle: i === 0 ? c.text.firstChoice : c.text.alternative,
+      title: f.structureName,
+      subtitle: [i === 0 ? c.text.firstChoice : c.text.alternative, fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
     })),
     infoNote: mode === "auto" ? c.text.infoAuto : c.text.infoExcluded,
     actions,
@@ -81,19 +81,23 @@ export function searchWidgets(t: TurnCtx, s: SearchView): ChatWidget[] {
   for (const o of s.options) {
     const state = optionState(o.state);
     const actions: ChatAction[] = [];
-    if (state === "available" && s.status === "OPTIONS_AVAILABLE") {
+    if (state === "available" && o.optionId && s.status === "OPTIONS_AVAILABLE") {
       actions.push(
-        t.act(t.c.label.yesBook, "primary", "option_accept", { searchId: s.id, optionId: o.id }, { yes: true }),
-        t.act(t.c.label.noContinue, "ghost", "option_decline", { searchId: s.id, optionId: o.id }, { no: true }),
+        t.act(t.c.label.yesBook, "primary", "option_accept", { searchId: s.id, optionId: o.optionId! }, { yes: true }),
+        t.act(t.c.label.noContinue, "ghost", "option_decline", { searchId: s.id, optionId: o.optionId! }, { no: true }),
       );
     }
     out.push({
       type: "result_card",
       state,
-      title: o.fieldName,
-      subtitle: state === "available" ? t.c.text.notReserved : undefined,
-      priceCents: o.priceCents,
-      refs: { searchId: s.id, optionId: o.id, fieldId: o.fieldId },
+      title: o.structureName,
+      // until a field is assigned the card shows the format, then the field
+      subtitle: [o.fieldName ?? sportLabel(o.footballType), state === "available" ? t.c.text.notReserved : undefined].filter(Boolean).join(" · "),
+      // a range while no field is assigned: the single price only when it is known
+      ...(o.priceCents != null
+        ? { priceCents: o.priceCents }
+        : { details: [priceRange(o.priceMinCents, o.priceMaxCents)] }),
+      refs: { searchId: s.id, structureId: o.structureId, ...(o.optionId ? { optionId: o.optionId } : {}), ...(o.fieldId ? { fieldId: o.fieldId } : {}) },
       ...(actions.length ? { actions } : {}),
     });
   }

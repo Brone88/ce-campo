@@ -115,11 +115,11 @@ const searchView = (over: object = {}) => ({
   startAt: "2026-10-30T19:00:00.000Z",
   endAt: "2026-10-30T20:30:00.000Z",
   createdAt: "2026-10-29T10:00:00.000Z",
-  effectiveFirstChoiceFieldId: uuid(21),
+  effectiveFirstChoiceStructureId: uuid(40),
   snapshot: {},
   exhausted: false,
   bookingId: null,
-  options: [{ id: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: "2026-10-30T19:00:00.000Z", endAt: "2026-10-30T20:30:00.000Z", rank: 1, state: "available", priceCents: 10000 }],
+  options: [{ optionId: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", fieldCount: 2, structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: "2026-10-30T19:00:00.000Z", endAt: "2026-10-30T20:30:00.000Z", rank: 1, state: "available", priceCents: 10000, priceMinCents: 8000, priceMaxCents: 10000 }],
   ...over,
 });
 
@@ -156,6 +156,24 @@ describe("Ricerca in corso", () => {
     expect(await screen.findByText("Il tuo preferito è tuo.")).toBeInTheDocument();
   });
 
+  test("una scheda per struttura: formato e intervallo finché il campo non è assegnato, poi campo e prezzo", async () => {
+    const pending = searchView({
+      status: "SEARCHING",
+      options: [{ ...searchView().options[0], state: "pending", optionId: null, fieldId: null, fieldName: null, priceCents: null }],
+    });
+    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: pending }));
+    const { unmount } = renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
+    expect(await screen.findByText("Sporting Club")).toBeInTheDocument();
+    expect(screen.getByText("Calcetto 7")).toBeInTheDocument();
+    expect(screen.getByText("€ 80–€ 100")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sì, prenota" })).toBeNull();
+    unmount();
+    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: searchView() }));
+    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
+    expect(await screen.findByText("Campo 5")).toBeInTheDocument();
+    expect(screen.getByText("€ 100")).toBeInTheDocument();
+  });
+
   test("ricerca esaurita: «Per ora nessun campo» e «Crea una nuova richiesta»", async () => {
     const none = searchView({ status: "COMPLETED", exhausted: true, options: [] });
     stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: none }));
@@ -171,10 +189,10 @@ const preview = {
   mode: "auto",
   recapEditable: true,
   criteria: { footballType: 5, radiusKm: 10 },
-  effectiveFirstChoiceFieldId: uuid(21),
-  orderedFieldIds: [uuid(21)],
-  excludedFieldIds: [],
-  list: [{ fieldId: uuid(21), structureId: uuid(40), fieldName: "Campo 5", structureName: "Sporting Club", footballType: 5, environment: "outdoor", priceCents: 10000, rank: 1, distanceKm: 2 }],
+  effectiveFirstChoiceStructureId: uuid(40),
+  orderedStructureIds: [uuid(40)],
+  excludedStructureIds: [],
+  list: [{ structureId: uuid(40), structureName: "Sporting Club", rank: 1, fieldIds: [uuid(21), uuid(22)], fieldNames: ["Campo 5", "Campo 6"], minPriceCents: 8000, maxPriceCents: 10000, environments: ["outdoor"], distanceKm: 2 }],
   verification: { ok: true, missing: [] },
 };
 
@@ -198,6 +216,8 @@ describe("Riepilogo (D3) e permesso push (D4)", () => {
   test("con searchRecap: scelta della modalità e «Salva come predefinito»", async () => {
     renderApp(<SearchRecap />, { config: testConfig({ features: { ...testConfig().features, searchRecap: true } }) });
     expect(await screen.findByText("Sporting Club")).toBeInTheDocument();
+    // una riga per struttura: i campi e l'intervallo di prezzo
+    expect(screen.getByText(/2 campi · € 80–€ 100/)).toBeInTheDocument();
     expect(screen.getAllByRole("radio")).toHaveLength(2);
     expect(screen.getByText("Salva come predefinito")).toBeInTheDocument();
     expect(screen.getByText("Autorizza e avvia la ricerca")).toBeInTheDocument();
@@ -326,8 +346,8 @@ describe("Nuova chat", () => {
 
 describe("La tua posizione", () => {
   const prefs = (home: { lat: number; lng: number; label: string | null } | null) => ({
-    orderedFieldIds: [],
-    excludedFieldIds: [],
+    orderedStructureIds: [],
+    excludedStructureIds: [],
     automaticBookingDefault: false,
     footballType: null,
     radiusKm: 10,

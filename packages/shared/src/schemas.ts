@@ -46,22 +46,5 @@ export const FootballTypeSchema = z.custom<FootballType>(
   { message: `Formato non valido: ammessi ${FOOTBALL_TYPES.join(", ")}` },
 );
 
-/** Snapshot immutabile dei parametri di una ricerca (docs/01 §2.2). */
-export const SearchSnapshotSchema = z.object({
-  startAt: z.string().datetime(),
-  endAt: z.string().datetime(),
-  footballType: FootballTypeSchema,
-  environment: z.enum(ENVIRONMENTS).nullable(),
-  maxPriceCents: z.number().int().nonnegative().nullable(),
-  radiusKm: z.number().min(0).max(48),
-  home: z.object({ lat: z.number(), lng: z.number(), label: z.string().nullable() }).nullable(),
-  mode: z.enum(SEARCH_MODES),
-  /** Campi nell'ordine di preferenza già filtrato dall'esclusione. */
-  orderedFieldIds: z.array(z.string().uuid()),
-  effectiveFirstChoiceFieldId: z.string().uuid().nullable(),
-  authorizedPrices: z.record(z.string().uuid(), z.number().int().nonnegative()),
-});
-export type SearchSnapshot = z.infer<typeof SearchSnapshotSchema>;
-
 export const SlotStateSchema = z.enum(SLOT_STATES);
 export const OptionStateSchema = z.enum(OPTION_STATES);

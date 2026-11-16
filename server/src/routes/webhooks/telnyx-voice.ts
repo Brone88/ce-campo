@@ -21,7 +21,7 @@ import { baseVoiceVariables, todayForVoice } from "../../channels/templates";
 import { identifyGestoreCaller } from "../../channels/voice-identity";
 import { clearActiveCall, getCallToken, getVoiceContext, markActiveCall, saveCallToken, setVoiceContext, storeCallResult } from "../../channels/voice-context";
 import { domainCommands } from "../../domain/commands";
-import { checkPoolOf, matchByName, registerAssistantTools, structureVariables } from "./telnyx-tools";
+import { checkPoolOf, matchByName, registerAssistantTools, resolveNamedField, structureVariables } from "./telnyx-tools";
 import { runInOperation } from "../../metering";
 import { answerCallWithAssistant, recordCallHangup, rejectCall, startAssistant, decodeClientState } from "../../metering/providers/telnyx";
 
@@ -191,8 +191,6 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
   if (!token) return res.sendStatus(400);
   const call = await getCallToken(token);
   if (!call) return res.status(404).json({ ok: false, error: "CALL_NOT_FOUND" });
-  if (call.result) return res.json({ ok: true, duplicate: true, message: "Risultato già registrato" });
-
   let input: Record<string, unknown>;
   try {
     input = JSON.parse((req.body as Buffer).toString("utf8")) ?? {};
@@ -208,6 +206,18 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
     (notes == null || (typeof notes === "string" && notes.length <= 1000));
   if (!valid) return res.status(422).json({ ok: false, error: "INVALID_PARAMETERS" });
 
+  if (call.result) {
+    // a repeated call is absorbed; a different answer (or another field) after the result is recorded cannot change it
+    const recorded = call.result as { availability?: string; fieldName?: string };
+    const sameField =
+      !(typeof field_name === "string" && field_name.trim() && recorded.fieldName) || matchByName([{ name: recorded.fieldName }], field_name).length === 1;
+    if ((recorded.availability !== undefined && recorded.availability !== availability) || !sameField) {
+      return res.json({ ok: false, message: "La risposta è già registrata: per cambiarla usa l'app." });
+    }
+    return res.json({ ok: true, duplicate: true, message: "Risultato già registrato" });
+  }
+
+  let recordedField: string | undefined;
   // Chiamata di verifica: la risposta passa dallo stesso servizio di dominio delle API.
   if (call.outboxId && availability !== "unknown") {
     try {
@@ -218,19 +228,23 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
         // answerCheck. An unclear name still records the bare yes (the check waits for the field), then asks again
         // WITHOUT storing the call result, so the retry with the name is not blocked
         let fieldId: string | undefined;
-        let ambiguous: string[] | undefined;
+        let clarify: string[] | undefined;
         if (availability === "available") {
           const open = await checkPoolOf(checkId);
-          if (open && open.pool.length >= 2) {
-            const hits = typeof field_name === "string" ? matchByName(open.pool, field_name) : [];
-            if (hits.length === 1) fieldId = hits[0]!.fieldId;
-            else if (hits.length > 1) ambiguous = hits.map((h) => h.name);
-          } else if (open && open.pool.length === 1) {
-            const only = open.pool[0]!;
-            // a name that is a live field nobody asked about: do not record the wanted one as free
-            const named = typeof field_name === "string" ? matchByName(open.live, field_name) : [];
-            if (named.length > 0 && !named.some((n) => n.fieldId === only.fieldId)) return clarifyField(res, [only.name]);
-            if (open.check.yesAt) fieldId = only.fieldId;
+          if (open) {
+            const r = await resolveNamedField(open.check.structureId, open.pool, typeof field_name === "string" ? field_name : undefined);
+            if (r.hit) recordedField = r.hit.name;
+            if (open.pool.length >= 2) {
+              // a real field nobody asked about: ask again BEFORE anything is recorded
+              if (r.outsider) return clarifyField(res, open.pool.map((p) => p.name));
+              if (r.hit) fieldId = r.hit.fieldId;
+              else clarify = open.pool.map((p) => p.name);
+            } else if (open.pool.length === 1) {
+              // nothing is recorded as free for a wanted field the gestore did not name
+              if (r.named.length > 0 && !r.hit) return clarifyField(res, [open.pool[0]!.name]);
+              recordedField = open.pool[0]!.name;
+              if (open.check.yesAt) fieldId = open.pool[0]!.fieldId;
+            }
           }
         }
         const op = await ensureOperationFor({ outboxId: call.outboxId, channel: "voice", actorRole: "system" });
@@ -244,8 +258,10 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
             idempotencyKey: availability === "available" ? `voice:${call.callControlId}` : `voice:${call.callControlId}:no`,
           }),
         );
-        // the pool changed between the lookup and the command: ask again with the current choices
-        if (result.needsField) return clarifyField(res, ambiguous ?? result.needsField.choices.map((c) => c.name));
+        // the yes waits for the field (also if the pool changed since the lookup): ask again with the choices
+        if (result.needsField) return clarifyField(res, clarify ?? result.needsField.choices.map((c) => c.name));
+        // expired, answered elsewhere or nobody left to choose among: never claim the answer was recorded
+        if (result.status === "stale" || result.status === "rejected") return res.json({ ok: false, message: "Verifica non più attiva." });
       }
     } catch (e) {
       console.error("[assistant] answerCheck failed:", (e as Error).message);
@@ -254,7 +270,7 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
   }
   // The result is stored only after the command succeeded: a failed attempt can be retried, a replay
   // is absorbed by answerCheck's own idempotency key.
-  const stored = await storeCallResult(token, { availability, price_eur: price_eur ?? null, alternative: alternative ?? "", notes: notes ?? "", recordedAt: new Date().toISOString() });
+  const stored = await storeCallResult(token, { availability, price_eur: price_eur ?? null, alternative: alternative ?? "", notes: notes ?? "", ...(recordedField ? { fieldName: recordedField } : {}), recordedAt: new Date().toISOString() });
   if (!stored) return res.json({ ok: true, duplicate: true, message: "Risultato già registrato" });
   return res.json({ ok: true, message: "Risposta registrata. Nessuna prenotazione confermata." });
 });

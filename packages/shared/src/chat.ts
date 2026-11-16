@@ -75,6 +75,7 @@ const RefsSchema = z
     checkId: z.string().uuid().optional(),
     eventId: z.string().uuid().optional(),
     fieldId: z.string().uuid().optional(),
+    structureId: z.string().uuid().optional(),
   })
   .strict();
 

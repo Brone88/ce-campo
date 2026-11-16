@@ -30,6 +30,7 @@ import {
   cancelSearch,
   createSearch,
   declineOption,
+  getSearch,
   recordExternalEvent,
 } from "../../src/domain";
 import { runInOperation, startOperation } from "../../src/metering";
@@ -77,19 +78,21 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
 
   it("auto OFF: a YES on the first field of the FILTERED list books automatically", async () => {
     const w = world();
+    const sb = await w.structure();
     const s = await w.structure();
     const far = await w.structure();
     await db.update(schema.structures).set({ lat: w.lat + 2 }).where(eq(schema.structures.id, far.id)); // ~220 km away
     const fa = await w.field(far.id, { name: `A-${w.tag}` });
-    const fb = await w.field(s.id, { name: `B-${w.tag}` });
+    const fb = await w.field(sb.id, { name: `B-${w.tag}` });
     const fc = await w.field(s.id, { name: `C-${w.tag}` });
     const fd = await w.field(s.id, { name: `D-${w.tag}` });
-    // global A,B,C,D: A out of radius, B excluded -> C is the effective first choice (UC29 state 3)
-    const p = await w.player({ order: [fa.id, fb.id, fc.id, fd.id], excluded: [fb.id], auto: false });
+    // global A,B,C: A out of radius, B excluded -> C (two fields) is the effective first choice (UC29 state 3)
+    const p = await w.player({ order: [fa.id, fb.id, fc.id], excluded: [fb.id], auto: false });
     const start = slot(1);
     const sr = await search(p.id, start);
-    expect(sr.options.map((o) => o.fieldId)).toEqual([fc.id, fd.id]);
-    expect(sr.effectiveFirstChoiceFieldId).toBe(fc.id);
+    expect(sr.options.map((o) => o.structureId)).toEqual([s.id]);
+    expect(sr.legs.map((o) => o.fieldId).sort()).toEqual([fc.id, fd.id].sort());
+    expect(sr.effectiveFirstChoiceStructureId).toBe(s.id);
 
     // C and D are both wanted: a plain yes asks which field, the choice books the first one
     expect(await answer(s, fc.id, start, "yes")).toMatchObject({ status: "applied", needsField: { choices: [{ fieldId: fc.id }, { fieldId: fd.id }] } });
@@ -98,6 +101,27 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     const b = await bookingOfSearch(sr.id);
     expect(b?.fieldId).toBe(fc.id);
     expect(p.id).toBe(b?.userId);
+  });
+
+  it("tier 1 is the structure: any field of the first-choice structure auto-books (trigger auto_first_choice, snapshot carries the rank)", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    await w.field(s1.id, { name: `A-${w.tag}` });
+    const f1b = await w.field(s1.id, { name: `B-${w.tag}` });
+    await w.field(s2.id);
+    const p = await w.player({ order: [s1.id, s2.id], auto: false });
+    const start = slot(1, 18);
+    const sr = await search(p.id, start);
+    expect(sr.effectiveFirstChoiceStructureId).toBe(s1.id);
+    // the manager picks the second field: the search books it without asking, because the structure is the first choice
+    await answer(s1, f1b.id, start, "yes", { fieldId: f1b.id });
+    const b = await bookingOfSearch(sr.id);
+    expect(b?.fieldId).toBe(f1b.id);
+    expect(b?.snapshot).toMatchObject({ trigger: "auto_first_choice", optionRank: 1 });
+    const done = await getSearch(sr.id);
+    expect(done!.options.find((o) => o.structureId === s1.id)).toMatchObject({ state: "booked", fieldId: f1b.id, fieldName: f1b.name, optionId: null });
+    expect(done!.options.find((o) => o.structureId === s2.id)!.state).toBe("unavailable");
   });
 
   it("auto OFF: an alternative answers YES -> «Vuoi prenotare?»; NO occupies nothing and the slot stays open for others", async () => {
@@ -224,7 +248,7 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
 
     for (const r of results) {
       if (!r.ok) continue;
-      const o = r.search.options.find((x) => x.fieldId === shared.id);
+      const o = r.search.legs.find((x) => x.fieldId === shared.id);
       expect(o?.checkId).toBe(checks[0]!.id);
     }
 

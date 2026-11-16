@@ -13,6 +13,7 @@ import { claimTelegramLink, findUserByTelegramId } from "../../channels/linking"
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { safeEqual } from "../../channels/secrets";
 import { checkFieldChoice, conflictReportReply } from "../../channels/templates";
+import { answerTypedField } from "./field-reply";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
 import {
   answerCallbackQuery,
@@ -149,6 +150,19 @@ async function handleMessage(update: TgUpdate): Promise<void> {
   const role = await roleOf(userId);
   await inConversation({ userId, actorRole: role, channel: "telegram" }, async () => {
     await recordInbound(update.update_id);
+    if (role === "gestore") {
+      // a field name typed by hand after the «sì»: resolved before the chat agent
+      const r = await answerTypedField(userId, text, { userId, role, channel: "telegram" }, `tg:msg:${update.update_id}`, { channel: "telegram", externalKey: chatId });
+      if (r.kind !== "none") {
+        if (r.kind === "answered") await sendMessage(chatId, MSG.recorded());
+        else if (r.kind === "reask") await sendFieldChoice(chatId, r.needsField);
+        else if (r.needsField) {
+          await sendMessage(chatId, "Quel campo non è più disponibile.");
+          await sendFieldChoice(chatId, r.needsField);
+        } else await sendMessage(chatId, "Verifica non più attiva.");
+        return;
+      }
+    }
     await sendChatAction(chatId, "typing").catch(() => undefined);
     const reply = await onInboundText({ channel: "telegram", user: { id: userId, role }, externalKey: chatId, text });
     const out = reply && "text" in reply ? reply.text : null;

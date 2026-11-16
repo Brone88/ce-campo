@@ -8,7 +8,7 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { useToast } from "../../components/Toast/Toast";
 import { api, errorCode, newIdempotencyKey } from "../../core/api";
-import { dayOf, euro, rangeOf, shortWhen } from "../../core/format";
+import { dayOf, euro, priceRange, rangeOf, shortWhen } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
@@ -88,19 +88,20 @@ export function SearchProgress() {
   const cardFor = (o: SearchView["options"][number], withActions: boolean) => {
     return (
       <ResultCard
-        key={o.id}
+        key={o.structureId}
         state={o.state}
         title={o.structureName}
-        field={[o.fieldName, t("form.sportOption", { n: o.footballType })].join(" · ")}
+        // il formato finché il gestore non ha scelto il campo, poi il campo
+        field={o.fieldName ?? t("form.sportOption", { n: o.footballType })}
         dateTime={`${dayOf(o.startAt)} · ${rangeOf(o.startAt, o.endAt)}`}
-        price={euro(o.priceCents)}
+        price={o.priceCents != null ? euro(o.priceCents) : priceRange(o.priceMinCents, o.priceMaxCents)}
       >
-        {withActions && o.state === "available" && (
+        {withActions && o.state === "available" && o.optionId && (
           <>
-            <ActionButton disabled={accept.isPending} onClick={() => accept.mutate(o.id)}>
+            <ActionButton disabled={accept.isPending} onClick={() => accept.mutate(o.optionId!)}>
               {t("action.si-prenota")}
             </ActionButton>
-            <ActionButton variant="secondary" disabled={decline.isPending} onClick={() => decline.mutate(o.id)}>
+            <ActionButton variant="secondary" disabled={decline.isPending} onClick={() => decline.mutate(o.optionId!)}>
               {t("action.no-continua")}
             </ActionButton>
           </>
@@ -110,7 +111,7 @@ export function SearchProgress() {
   };
 
   if (booked || s.bookingId) {
-    const first = booked && s.effectiveFirstChoiceFieldId === booked.fieldId;
+    const first = booked && s.effectiveFirstChoiceStructureId === booked.structureId;
     return (
       <PlayerFrame>
         <section>

@@ -25,6 +25,8 @@ export type {
   SearchOverrides,
   SearchPreview,
   SearchView,
+  SearchStructureOption,
+  SearchLeg,
   CreateSearchResult,
   CreateSearchOptions,
 } from "./search";

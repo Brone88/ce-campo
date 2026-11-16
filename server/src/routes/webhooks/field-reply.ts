@@ -1,0 +1,91 @@
+/**
+ * A gestore who said «sì» and has to name the field may type the name instead of tapping a button (WhatsApp and
+ * Telegram). Resolved here, deterministically, BEFORE the chat agent sees the message.
+ */
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { db, schema } from "../../db/client";
+import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
+import { loadConversation } from "../../agent/state";
+import { checkPoolOf, norm, resolveNamedField } from "./telnyx-tools";
+
+export type TypedFieldResult =
+  | { kind: "none" }
+  | { kind: "answered" }
+  | { kind: "stale"; needsField?: NeedsField }
+  | { kind: "reask"; needsField: NeedsField };
+
+const FILLER = new Set(["il", "lo", "la", "quello", "quella", "grazie", "per", "favore", "prego", "ok", "allora", "e"]);
+
+/** The typed text without the politeness around the name: «il campo 1», «campo 1 grazie» -> «campo 1». */
+const stripFiller = (text: string) =>
+  norm(text)
+    .split(" ")
+    .filter((w) => w && !FILLER.has(w))
+    .join(" ");
+
+export async function answerTypedField(
+  userId: string,
+  text: string,
+  actor: Actor,
+  key: string,
+  conv: { channel: "telegram" | "whatsapp"; externalKey: string },
+): Promise<TypedFieldResult> {
+  const mine = await db.select({ id: schema.structures.id, name: schema.structures.name }).from(schema.structures).where(eq(schema.structures.managerUserId, userId));
+  if (mine.length === 0) return { kind: "none" };
+  const checks = await db
+    .select({ id: schema.availabilityChecks.id, structureId: schema.availabilityChecks.structureId })
+    .from(schema.availabilityChecks)
+    .where(
+      and(
+        inArray(schema.availabilityChecks.structureId, mine.map((s) => s.id)),
+        eq(schema.availabilityChecks.status, "CHECKING"),
+        isNotNull(schema.availabilityChecks.yesAt),
+      ),
+    );
+  const open: NonNullable<Awaited<ReturnType<typeof checkPoolOf>>>[] = [];
+  for (const c of checks) {
+    const o = await checkPoolOf(c.id);
+    if (o && o.pool.length > 0) open.push(o);
+  }
+  if (open.length === 0) return { kind: "none" };
+
+  const needsFieldOf = (o: (typeof open)[number]): NeedsField => ({
+    checkId: o.check.id,
+    structureName: mine.find((s) => s.id === o.check.structureId)?.name ?? "",
+    footballType: o.check.footballType,
+    startAt: o.check.startAt.toISOString(),
+    endAt: o.check.endAt.toISOString(),
+    choices: o.pool.map((p) => ({ ord: p.ord, fieldId: p.fieldId, name: p.name })),
+  });
+
+  const spoken = stripFiller(text);
+  if (!spoken) return { kind: "none" };
+  // a bare number or letter is a pick from the agent's numbered options, unless it is the whole name of a field
+  const bare = /^\d{1,2}$/.test(spoken) || /^[a-z]$/.test(spoken);
+  if (bare) {
+    const last = (await loadConversation(conv.channel, conv.externalKey, { id: userId, role: "gestore" })).scope.last;
+    if (last?.options.length) return { kind: "none" };
+  }
+
+  const resolved: Array<{ o: (typeof open)[number]; hit?: { fieldId: string }; named: number; outsider: boolean }> = [];
+  for (const o of open) {
+    const r = await resolveNamedField(o.check.structureId, o.pool, spoken);
+    // a bare token only counts as the field's full name
+    const full = !bare || r.named.some((n) => norm(n.name) === spoken);
+    resolved.push({ o, hit: full ? r.hit : undefined, named: full ? r.named.length : 0, outsider: full && r.outsider });
+  }
+  const typedSomeField = resolved.some((r) => r.named > 0);
+  if (!typedSomeField) return { kind: "none" }; // not a field name: «no scusa è occupato», «ok grazie», an emoji…
+  const hits = resolved.filter((r) => r.hit);
+  if (open.length === 1) {
+    // several fields match, or a real field nobody wants: the choices again
+    if (hits.length !== 1) return { kind: "reask", needsField: needsFieldOf(open[0]!) };
+  } else if (hits.length !== 1) {
+    return { kind: "none" }; // several checks wait: the chat agent knows how to ask which one
+  }
+  const o = hits[0]!.o;
+  const fieldId = hits[0]!.hit!.fieldId;
+  const res = await domainCommands.answerCheck({ checkId: o.check.id, answer: "yes", fieldId, actor, idempotencyKey: key });
+  if (res.status === "applied" || res.status === "duplicate") return res.needsField ? { kind: "reask", needsField: res.needsField } : { kind: "answered" };
+  return { kind: "stale", needsField: res.needsField?.choices.length ? res.needsField : undefined };
+}

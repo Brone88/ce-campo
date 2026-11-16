@@ -5,7 +5,7 @@
  */
 import express, { Router } from "express";
 import { eq } from "drizzle-orm";
-import { brand, env } from "../../config/env";
+import { brand } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { claimEvent } from "../../channels/events";
 import { onInboundText } from "../../channels/inbound";
@@ -14,6 +14,7 @@ import { inConversation, inShortOperation } from "../../channels/ops";
 import { normalizePhone } from "../../channels/phone";
 import { checkFieldChoice, checkFieldChoiceRows, conflictReportReply } from "../../channels/templates";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
+import { answerTypedField } from "./field-reply";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
 import { recordWhatsAppInbound, sendWhatsAppButtons, sendWhatsAppList, sendWhatsAppText, whatsappFromNumber } from "../../metering/providers/telnyx";
 
@@ -67,15 +68,29 @@ const CONFLICT: Record<string, "already_busy" | "closure" | "other"> = { a: "alr
 /** Righe massime di una lista WhatsApp. */
 const LIST_MAX_ROWS = 10;
 
-/** «Quale campo è libero?» dopo il sì del gestore: bottoni fino a 3 campi, lista fino a 10, oltre si rimanda all'app. */
+/**
+ * «Quale campo è libero?» dopo il sì del gestore: bottoni fino a 3 campi, lista fino a 10, oltre una domanda aperta
+ * (testo di sessione, siamo dentro le 24 ore) a cui il gestore risponde scrivendo il nome.
+ */
 async function sendFieldChoice(to: string, nf: NeedsField): Promise<void> {
   const { text, buttons } = checkFieldChoice(nf);
   if (buttons.length <= 3) await sendWhatsAppButtons(to, text, buttons);
   else if (buttons.length <= LIST_MAX_ROWS) await sendWhatsAppList(to, text, "Scegli il campo", checkFieldChoiceRows(nf));
-  else {
-    console.warn(`[whatsapp] check ${nf.checkId}: ${buttons.length} fields exceed the list limit, sent the app link`);
-    await sendWhatsAppText(to, `${text}\nSono troppi campi per sceglierli qui: scegli dall'app ${new URL(`/gestore/calendario?verifica=${nf.checkId}`, env.WEB_BASE_URL).toString()}`);
-  }
+  else await sendWhatsAppText(to, `${text}\nScrivi il nome del campo: ${nf.choices.map((c) => c.name).join(", ")}`);
+}
+
+/** Nome del campo scritto a mano: risolto qui, prima dell'agente. True se il messaggio è stato gestito. */
+async function handleTypedField(from: string, userId: string, messageId: string, text: string): Promise<boolean> {
+  const actor: Actor = { userId, role: "gestore", channel: "whatsapp" };
+  const r = await answerTypedField(userId, text, actor, `wa:txt:${messageId}`, { channel: "whatsapp", externalKey: from });
+  if (r.kind === "none") return false;
+  if (r.kind === "answered") await sendWhatsAppText(from, "Risposta registrata.");
+  else if (r.kind === "reask") await sendFieldChoice(from, r.needsField);
+  else if (r.needsField) {
+    await sendWhatsAppText(from, "Quel campo non è più disponibile.");
+    await sendFieldChoice(from, r.needsField);
+  } else await sendWhatsAppText(from, "Verifica non più attiva.");
+  return true;
 }
 
 async function handleButton(buttonId: string, from: string, userId: string, messageId: string): Promise<void> {
@@ -144,6 +159,7 @@ async function processMessage(message: WaMessage): Promise<void> {
     await recordWhatsAppInbound(messageId, buttonId ? "button" : "session");
     if (buttonId) return handleButton(buttonId, from, userId, messageId);
     if (!text) return;
+    if (role === "gestore" && (await handleTypedField(from, userId, messageId, text))) return;
     const reply = await onInboundText({ channel: "whatsapp", user: { id: userId, role }, externalKey: from, text });
     const out = reply && "text" in reply ? reply.text : null;
     if (out?.trim()) await sendWhatsAppText(from, out.trim());

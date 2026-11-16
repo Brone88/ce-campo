@@ -1,6 +1,6 @@
 # 01 · Flusso di ricerca, verifica e prenotazione
 
-**Versione:** 2026-11-01 (deriva da «Specifica operativa» del 2026-10-25, in `archivio/`)
+**Versione:** 2026-11-16 (verifiche e ricerca per struttura, Trello #45/#47; deriva da «Specifica operativa» del 2026-10-25, in `archivio/`)
 **Fonti:** il Figma `29:223` (UC01–UC17, UC23, UC28–UC36) prevale. Le decisioni in `00-decisioni.md` prevalgono su questo testo.
 **Nomi:** «Orietta» e «C'è Campo» sono i valori attuali di `AGENT_NAME` e `BRAND_SERVICE_NAME`.
 
@@ -12,6 +12,7 @@
 - **Canale telefonico del giocatore:** non è un canale d'accesso. Il giocatore usa PWA, WhatsApp, Telegram, Email e Web Push (D4, D14).
 - **Verifica senza risposta:** dopo `GESTORE_CHECK_FALLBACK_MINUTES` parte una chiamata di fallback al gestore, nelle fasce consentite (D2, UC34).
 - **Gestore:** dettagli in `03-gestore.md`.
+- **Struttura e formato (Trello #45/#47):** il giocatore vede una riga per struttura per il formato richiesto; il gestore riceve **una sola** domanda per (struttura, formato, orario) e, dopo il «Sì», dice quale campo è libero (D22).
 
 ### Componenti e stati nel Figma
 
@@ -29,11 +30,11 @@
 
 1. **Due fonti di disponibilità:** (A) slot affidati esplicitamente a Orietta, già liberi e prenotabili senza verifica; (B) slot ordinari la cui disponibilità è certificata dal gestore con un SÌ anonimo.
 2. La verifica di uno slot ordinario **non è una prenotazione**, non lo riserva al giocatore e non impegna lo slot verso la struttura. Il gestore conserva la facoltà di ricevere prenotazioni esterne, ma **deve comunicarle immediatamente** a Orietta.
-3. La stessa risposta positiva viene condivisa con **tutte le ricerche attive** che includono il medesimo campo e intervallo. Non inviare richieste duplicate per lo stesso slot mentre una verifica identica è già in corso.
-4. **Profilo giocatore:** elenco completo dei campi ordinato per preferenza; esclusioni categoriche; preferenza predefinita per prenotazione automatica oppure scelta manuale. La singola ricerca può sovrascrivere i valori del profilo senza modificarlo.
-5. **Ricerca parallela:** verificare tutte le strutture/campi eleggibili nella ricerca, per i quali non esiste un'informazione sufficiente. Le risposte positive arrivano progressivamente. Non tornare alla sequenza rigida campo-per-campo.
-6. **Prenotazione automatica ON:** il *primo slot positivamente disponibile e concretamente assegnabile* fra i campi ammessi viene prenotato automaticamente, anche se non è il preferito. È un vantaggio competitivo con lo svantaggio esplicitamente accettato dall'utente.
-7. **Prenotazione automatica OFF / manuale:** se arriva una disponibilità sul **primo campo effettivamente presente nella lista filtrata** per quella ricerca, Orietta prenota automaticamente. Per gli altri propone **«Vuoi prenotare? Sì / No»**: il primo giocatore che conferma ottiene il campo.
+3. La stessa risposta positiva viene condivisa con **tutte le ricerche attive** che includono lo stesso campo e intervallo. Una verifica riguarda una **struttura e un formato** («hai un campo da calcio a 5 libero?»): non inviare richieste duplicate per la stessa chiave mentre una verifica identica è già in corso.
+4. **Profilo giocatore:** elenco completo delle **strutture** ordinato per preferenza; esclusioni categoriche per struttura; preferenza predefinita per prenotazione automatica oppure scelta manuale. La singola ricerca può sovrascrivere i valori del profilo senza modificarlo.
+5. **Ricerca parallela:** verificare tutte le strutture eleggibili nella ricerca, per le quali non esiste un'informazione sufficiente. Le risposte positive arrivano progressivamente. Non tornare alla sequenza rigida struttura-per-struttura.
+6. **Prenotazione automatica ON:** il *primo slot positivamente disponibile e concretamente assegnabile* fra le strutture ammesse viene prenotato automaticamente, anche se non è la preferita. È un vantaggio competitivo con lo svantaggio esplicitamente accettato dall'utente.
+7. **Prenotazione automatica OFF / manuale:** se arriva una disponibilità sulla **prima struttura effettivamente presente nella lista filtrata** per quella ricerca, Orietta prenota automaticamente: va bene **uno qualunque dei campi di quel formato** di quella struttura. Per le altre propone **«Vuoi prenotare? Sì / No»**, **una sola proposta per struttura**: il primo giocatore che conferma ottiene il campo.
 8. Se diversi giocatori hanno lo stesso slot come prima preferenza, la priorità di assegnazione automatica è **FIFO per data/ordine di creazione della richiesta**, purché ciascuna sia ancora eleggibile. A parità di evento, processare i candidati automatici di prima scelta prima di esporre la disponibilità ai click manuali.
 9. **Niente timer di scelta, hold o opzioni esclusive:** un SÌ è un'informazione condivisa; finché non viene perfezionata una prenotazione, lo slot può essere assegnato da un'altra ricerca o occupato esternamente. Non reintrodurre countdown di selezione, prenotazioni provvisorie o scadenze arbitrarie per costringere il giocatore a scegliere.
 10. **Prenotazione atomica e unica:** dopo il commit uno slot/intervallo non può essere prenotato due volte e una ricerca non può generare due prenotazioni.
@@ -42,12 +43,13 @@
 13. Una segnalazione di conflitto dopo la prenotazione comporta apertura di incidente, blocco di nuove assegnazioni incompatibili, avviso tempestivo al giocatore e proposta di soluzione; **mai cancellazione silenziosa**.
 14. **Slot delegati a Orietta:** dopo esplicito passaggio di consegne di disponibilità *effettivamente libera*, Orietta prenota senza chiedere il SÌ al gestore; la notifica di avvenuta prenotazione è informativa. Il gestore non deve assegnare dall'esterno slot delegati senza aggiornare prima il calendario.
 15. Non sostituire queste regole con vecchie «modalità assistito/controllato/autonomo» di struttura, ACK via spunte blu WhatsApp, cascata obbligatoria di canali, o conferma del gestore per ogni prenotazione.
+16. **Il formato è obbligatorio** in ogni ricerca (`football_type_required`): il giocatore vede le strutture con almeno un campo di quel formato e il gestore viene interpellato su quel formato (D22).
 
 ## 1. Attori, dati e canali
 
 **Giocatore:** account verificato secondo `02-giocatore-identita-canali.md`; profilo, lista ordinata, esclusioni, scelta automatico/manuale; può scrivere o dettare all'agente o usare form e widget interattivi. Canali: PWA (con Web Push), WhatsApp, Telegram, Email. **Nessuna telefonia per il giocatore.** Identità unificata tra canali. Senza verifiche complete può chiedere informazioni ma non inviare una ricerca (UC01 «Completa il tuo accesso»).
 
-**Gestore:** account autorizzato per una o più strutture; può usare calendario, chat/app, WhatsApp, Telegram, telefono. Configura il **canale preferito per le notifiche di booking** e i dati di recapito verificati/collegati. Può indicare contatti/orari di reperibilità per il canale; fuori orario mostrare eventuale rischio di non risposta. Le richieste di disponibilità sono **anonime**: niente dati del giocatore prima dell'effettiva assegnazione.
+**Gestore:** account autorizzato per una o più strutture (gestore e struttura sono 1:1: la verifica va al gestore della struttura); può usare calendario, chat/app, WhatsApp, Telegram, telefono. Configura il **canale preferito per le notifiche di booking** e i dati di recapito verificati/collegati. Può indicare contatti/orari di reperibilità per il canale; fuori orario mostrare eventuale rischio di non risposta. Le richieste di disponibilità sono **anonime**: niente dati del giocatore prima dell'effettiva assegnazione.
 
 **Struttura/campo:** identificativi stabili, sport e capienza (es. 5/7/8/9/11), indoor/outdoor, ubicazione, prezzo per 90 minuti, eventuali chiusure, occupazioni, disponibilità verificate, deleghe AI. Orario esatto e durata **90 minuti fissi**, salvo esplicito cambiamento futuro dei requisiti.
 
@@ -57,16 +59,19 @@
 
 ### 2.1 Preferenze persistenti
 
-- Mostrare nel profilo **tutti i campi censiti** e pertinenti al catalogo, con ordine stabile personalizzato (trascinamento, controlli accessibili, comandi in chat), e **esclusione assoluta** del singolo campo/struttura.
-- Conservare l'ordine globale anche se alcuni campi non sono temporaneamente eleggibili; l'applicazione dei filtri **nasconde** ma non riordina il catalogo globale.
+- Mostrare nel profilo **tutte le strutture censite** e pertinenti al catalogo, con ordine stabile personalizzato (trascinamento, controlli accessibili, comandi in chat), e **esclusione assoluta** della singola struttura. Le preferenze sono per **struttura** (`orderedStructureIds`, `excludedStructureIds`): un campo non si ordina né si esclude da solo. Le strutture mai ordinate dal giocatore seguono quelle ordinate, per nome.
+- Conservare l'ordine globale anche se alcune strutture non sono temporaneamente eleggibili; l'applicazione dei filtri **nasconde** ma non riordina il catalogo globale.
+- **Migrazione dalle preferenze per campo** (`0010_structure_search.sql`): una struttura prende la posizione del suo **primo campo** nell'ordine precedente; è esclusa **solo se erano esclusi tutti i suoi campi attivi**. Le ricerche in corso al momento della migrazione sono annullate (su staging).
 - Preferenza `automaticBookingDefault` (boolean): ON = primo SÌ utile tra le strutture filtrate; OFF = automatica soltanto la prima preferenza filtrata, le altre richiedono click SÌ.
 - Preferenze ulteriori (raggio 0–48 km, indoor/outdoor, prezzo massimo, posizione) forniscono i default (UC29 «Filtri predefiniti»). **Non retroagiscono sulle ricerche già inviate.**
-- Lista globale A, B, C, D con A fuori raggio e B escluso: la ricerca contiene C, D e C è `effectiveFirstChoice` (UC29 Stato 3).
+- Lista globale A, B, C, D di strutture con A fuori raggio e B esclusa: la ricerca contiene C, D e C è `effectiveFirstChoice` (UC29 Stato 3).
 
 ### 2.2 Snapshot della richiesta
 
 - Al momento dell'invio creare una **fotografia immutabile** di parametri, ordinamento filtrato, esclusioni, prezzo massimo/condizioni e modalità automatica/manuale.
-- Filtrare **prima** per criteri correnti ed esclusioni; mantenere l'ordine relativo della lista globale. Il primo campo della **lista risultante** è `effectiveFirstChoice`.
+- Lo snapshot è alla **versione 2**: `orderedStructures[]` (per ogni struttura: id, nome, posizione, campi ammessi, prezzo minimo e massimo, distanza), `globalOrder` e `excludedStructureIds` per struttura, `effectiveFirstChoiceStructureId`, più `orderedFields[]` con un elemento per campo delle strutture elencate (le alternative dei conflitti restano per campo).
+- Filtrare **prima** per criteri correnti ed esclusioni; mantenere l'ordine relativo della lista globale. Una struttura entra nella lista se **almeno uno dei suoi campi** supera i filtri (formato, ambiente, prezzo per campo, raggio); il suo prezzo è l'intervallo di quei campi. La prima struttura della **lista risultante** è `effectiveFirstChoice`.
+- Internamente la ricerca conserva **una opzione («gamba») per campo**, tutte con la posizione della loro struttura; giocatore, verifiche e arbitraggio ragionano sul gruppo (ricerca, struttura).
 - Se il giocatore cambia prezzo, ora, data, sport o lista dopo aver inviato la ricerca, creare una nuova ricerca (o nuova versione esplicita), non mutare silenziosamente una richiesta già inoltrata; non alterare prenotazioni concluse.
 - Le richieste vaghe espresse in linguaggio naturale sono consentite; Orietta chiede solo i dettagli davvero mancanti **prima** di chiedere disponibilità/prenotare. Orari/prezzi alternativi richiedono autorizzazione specifica.
 - La ricerca può essere avviata da form (UC04) oppure chat o dettatura (UC02), e l'agente può rispondere con **widget interattivi** equivalenti agli input strutturati.
@@ -90,18 +95,31 @@ Separare almeno questi concetti (nomi indicativi):
 | Prenotazione | `CONFLICT_REPORTED` | Gestore segnala occupazione esterna incompatibile: richiede gestione incidente |
 | Ricerca | `SEARCHING`, `OPTIONS_AVAILABLE`, `COMPLETED`, `CANCELLED` | Stato del percorso del giocatore |
 
+**Stato aggregato per struttura.** Il giocatore vede una riga per struttura. Lo stato della riga è il primo che compare tra le sue gambe, in questo ordine: `booked` > `available` > `pending` > `lost` > `external` > `unavailable`. Finché nessun campo è assegnato la riga mostra il formato e il **prezzo come intervallo** «€ X–€ Y» (un solo prezzo se tutti i campi costano uguale); con un campo assegnato (`available` o `booked`) mostra quel campo e il suo prezzo esatto. Le azioni «Sì» / «No» sono sulla gamba `available`; il «No» chiude **tutte** le gambe della struttura per quella ricerca.
+
 **Nessuna `HELD` o `TEMP_RESERVED`.** Il SÌ non crea una prenotazione. Registrare orario e origine della verifica per trasparenza/audit. Non impostare un countdown UI di validità del SÌ; la fonte può essere invalidata da booking/occupazione/chiusura/revoca. Se vengono introdotte in futuro politiche di freschezza del dato, devono essere una decisione di prodotto separata e non un timer di scelta del giocatore.
 
 ## 4. Verifiche parallele e condivisione delle risposte
 
-1. Alla ricerca, per tutti i campi filtrati, controllare calendario centrale. Escludere occupati/chiusi e rispettare deleghe AI.
+1. Alla ricerca, per ogni struttura e per tutti i suoi campi filtrati, controllare calendario centrale. Escludere occupati/chiusi e rispettare deleghe AI. La valutazione lavora sul gruppo (ricerca, struttura): se una gamba è già `available` o `booked` il giocatore ha già un'offerta su quella struttura e non si chiede altro.
 2. Per `DELEGATED_FREE`, produrre immediatamente disponibilità positiva senza interpellare il gestore.
 3. Per uno slot con `VERIFIED_FREE` ancora non invalidato, riutilizzare l'informazione disponibile senza un'altra domanda per ogni giocatore.
-4. Per `UNKNOWN`, inviare **una sola** verifica anonima per chiave canonica `(structureId, fieldId, startAt, endAt)` con canale di verifica configurato; se già `CHECKING`, far aderire la nuova ricerca alla richiesta in corso (`single-flight`).
-5. Gestore risponde **SÌ** → segnare `VERIFIED_FREE`, aggiornare tutte le ricerche compatibili, lanciare la logica di assegnazione automatica e poi, se ancora libero, pubblicare la scheda SÌ/NO a quelli manuali.
-6. Gestore risponde **NO** → non proporre lo slot. Se utile, chiedere il motivo e l'intervallo effettivamente occupato per aggiornare il calendario; nessuna divulgazione del giocatore.
+4. Per `UNKNOWN`, inviare **una sola** verifica anonima per chiave canonica `(structureId, footballType, startAt, endAt)` con canale di verifica configurato («hai un campo di questo formato libero?»); se già `CHECKING`, far aderire la nuova ricerca alla richiesta in corso (`single-flight`, garantito da un indice univoco parziale sulle verifiche `CHECKING`).
+   - **Candidati:** tutti i campi **attivi** di quel formato della struttura il cui slot è `UNKNOWN`. Ognuno passa a `CHECKING` e ha un numero d'ordine stabile (`ord`) nella verifica. La richiesta non porta alcun campo né dato del giocatore.
+   - **Candidati tardivi:** un campo che diventa `UNKNOWN` dopo l'apertura (per esempio una ricerca con un sottoinsieme di campi, o uno slot liberato) si aggiunge alla verifica in corso con un `ord` nuovo; se il gestore aveva già detto sì, la scelta gli viene riproposta con le opzioni aggiornate.
+   - Un campo che esce dalla verifica (prenotato o occupato per altra via, ricerca chiusa) viene **scartato** (`dropped_at`); la verifica si annulla solo quando non resta alcun candidato. Le scritture sugli slot degli altri candidati sono aggiornamenti condizionati (`state = CHECKING` e verifica proprietaria), mai nuovi lock.
+   - Dopo ogni commit che cambia lo stato di un campo (prenotazione, occupazione, risposta, annullo) i gruppi interessati sono **rivalutati** (`reevaluate`), così «sì al campo A, poi A prenotato da altri» porta a una nuova verifica sul campo B. Una sweep periodica rivaluta le gambe `pending` rimaste senza verifica viva (commit perso o crash).
+5. Gestore risponde **SÌ**:
+   - se il campo è **univoco** (un solo candidato voluto da qualche ricerca attiva) la verifica si chiude subito: quel campo diventa `VERIFIED_FREE`, gli altri candidati tornano `UNKNOWN`;
+   - se i campi voluti sono **più di uno** la verifica resta `CHECKING` con `yes_at` valorizzato («sì ricevuto, campo da scegliere») e al gestore si chiede **quale campo è libero**, su tutti i canali (§2 di `03-gestore.md`). La scelta (per `fieldId` o per `ord`) chiude la verifica: il campo scelto diventa `VERIFIED_FREE`, gli altri tornano `UNKNOWN` e le gambe sugli altri campi si rivalutano (nuova domanda se il campo scelto è già preso);
+   - se i campi voluti scendono a uno dopo il sì, quello è la risposta (non si indovina mai fra più campi);
+   - poi: aggiornare tutte le ricerche compatibili, lanciare la logica di assegnazione automatica sul campo scelto e poi, se ancora libero, pubblicare la scheda SÌ/NO a quelli manuali;
+   - **ritiro del sì:** finché il campo non è stato scelto il gestore può ritirare il sì; un NO dopo `yes_at` è un NO vero (punto 6). Una scelta già registrata non si cambia: la risposta è `stale`;
+   - un sì ripetuto mentre il campo è da scegliere è un `duplicate` che ripropone le scelte; una scelta su un campo non più voluto è `stale` e ripropone le scelte rimaste.
+6. Gestore risponde **NO** → ogni candidato ancora vivo (versione dello slot coerente) diventa occupato **solo per l'orario richiesto**. L'intervallo più largo indicato dal gestore si applica soltanto quando il candidato vivo è **uno solo** (la domanda è di fatto su quel campo). Non proporre lo slot. Se utile, chiedere il motivo e l'intervallo effettivamente occupato per aggiornare il calendario; nessuna divulgazione del giocatore.
 7. Se arriva una prenotazione esterna comunicata tramite uno qualunque dei canali, invalidare immediatamente tutte le disponibilità incompatibili, aggiornare le ricerche e rimuovere pulsanti non più validi.
 8. Risposte di verifiche obsolete, duplicate o arrivate dopo variazioni più recenti non devono riaprire campi già occupati: controllare versione/ordine eventi.
+9. **Telefonata di riserva** (D2): dopo `GESTORE_CHECK_FALLBACK_MINUTES` senza risposta parte una chiamata nelle fasce consentite, con `phase = ask` (la domanda sul formato). Dopo un sì senza scelta del campo la chiamata riparte dopo `GESTORE_FIELD_CHOICE_MINUTES` (default 10) con `phase = choose_field` e l'elenco dei campi voluti: chiede **solo quale campo**. Se la chiamata non ha esito (retry esauriti o nessuna fascia) la verifica **scade** (`EXPIRED`, `no_answer`): ogni candidato torna `UNKNOWN`, le gambe in attesa diventano `unavailable`. Una sweep fa scadere i sì rimasti senza scelta da più di un'ora e senza chiamate in coda.
 
 Il gestore è tenuto a notificare a Orietta le **prenotazioni esterne** anche dopo un SÌ, fino alla prenotazione conclusa. Può farlo via app/calendario, chat, WhatsApp, Telegram o voce.
 
@@ -109,11 +127,11 @@ Il gestore è tenuto a notificare a Orietta le **prenotazioni esterne** anche do
 
 ### 5.1 Risposta positiva: chi può prenotare
 
-Ogni SÌ riguarda un solo campo/intervallo, ma viene **condiviso con tutte le ricerche attive compatibili**. Il server applica questo ordine al momento della disponibilità:
+Ogni SÌ, una volta risolto il campo, riguarda un solo campo/intervallo, ma viene **condiviso con tutte le ricerche attive compatibili**. Il server applica questo ordine al momento della disponibilità; i livelli si decidono **per struttura**:
 
-1. **Priorità prima scelta:** ricerche ancora attive per le quali il campo è `effectiveFirstChoice`; prenotazione automatica in ordine FIFO di creazione della ricerca, se tutte le condizioni sono valide.
+1. **Priorità prima scelta:** ricerche ancora attive per le quali la **struttura del campo** è `effectiveFirstChoiceStructureId`; prenotazione automatica in ordine FIFO di creazione della ricerca, se tutte le condizioni sono valide. Qualunque campo del formato vale: prenota quello che il gestore indica.
 2. **Altre richieste con auto ON:** se non si è conclusa la prenotazione al punto 1, scegliere il candidato automaticamente eleggibile in base all'ordine deterministico degli eventi/ricerche. L'auto ON accetta il primo SÌ utile, anche se si tratta di una scelta inferiore.
-3. **Altre richieste con auto OFF:** mostrare disponibilità con «Vuoi prenotare? SÌ / NO». Chi conferma per primo *e supera la transazione atomica* vince. Il NO rifiuta quella proposta per quella ricerca, senza bloccare lo slot per gli altri.
+3. **Altre richieste con auto OFF:** mostrare disponibilità con «Vuoi prenotare? SÌ / NO». **Una sola offerta per struttura:** se la ricerca ha già una gamba `available` su quella struttura non se ne aggiunge un'altra. Chi conferma per primo *e supera la transazione atomica* vince. Il NO rifiuta **la struttura** per quella ricerca (tutte le sue gambe si chiudono), senza bloccare lo slot per gli altri.
 
 **Attenzione ai casi simultanei:** l'arbitraggio deve essere serializzato su campo/intervallo; il gestore può generare un SÌ mentre arrivano click manuali. Il commit di un booking è il solo evento che occupa il campo. Non promettere FIFO assoluto tra click manuali né permettere che una transazione eseguita dopo una prenotazione conclusa la sovrascriva.
 
@@ -201,7 +219,7 @@ Esempio: «Orietta, domani affidati il campo 7 dalle 18 alle 22:30». L'agente r
 
 - Richiesta: ID, utente, snapshot parametri e prezzi autorizzati, ordine filtrato e prima scelta effettiva, scelta automatica/manuale, data creazione, stato.
 - Slot/intervallo: struttura, campo, `[startAt,endAt)`, versione e stato noto, origine aggiornamento, istante della dichiarazione e identificativo verifica/delega.
-- Verifica: ID, chiave canonica slot, canale gestore, stato, timestamp, SÌ/NO, eventuale intervallo di occupazione/causale.
+- Verifica: ID, chiave canonica `(struttura, formato, orario)`, campi candidati (con `ord`, scarto e motivo), canale gestore, stato, timestamp, SÌ/NO, `yes_at` (sì ricevuto, campo da scegliere), campo scelto, eventuale intervallo di occupazione/causale.
 - Prenotazione: ID, richiesta, campo/intervallo, prezzo, autore/contesto, timestamp commit, stato/incidente.
 - Notifica: booking ID, canale preferito al momento dell'invio, destinatario autorizzato, provider message/call ID, numero tentativi telefonici, esito consegna e callback contestazione.
 - Audit: comandi gestore via chat/voce/app, modifiche calendario, revoche delega, eventi concorrenti e timestamp; minimizzazione dei dati personali e politiche di retention.
@@ -237,20 +255,37 @@ Ogni evento con costo di provider è collegato a un'operazione (`07-reportistica
 - [ ] `FEATURE_SEARCH_RECAP=false`: riepilogo non modificabile; lo snapshot coincide con le preferenze del profilo.
 - [ ] Verifica senza risposta oltre `GESTORE_CHECK_FALLBACK_MINUTES` → chiamata solo dentro le fasce consentite; fuori fascia rimandata alla prossima fascia.
 - [ ] Richiesta 21:30–23:00 su un campo con assegnazione 21:00–22:30 → non disponibile (UC23).
+- [ ] Ricerca con formato assente → `football_type_required`; la lista contiene una riga per struttura con almeno un campo di quel formato, ordinata per preferenze di struttura.
+- [ ] Struttura con due campi dello stesso formato → una sola riga per il giocatore e **una sola richiesta** al gestore; con un formato diverso la verifica è separata.
+- [ ] Due ricerche sulla stessa struttura, formato e orario → una verifica condivisa (single-flight); formati diversi → verifiche distinte.
+- [ ] Sì con un solo candidato voluto → si prenota subito, senza chiedere il campo.
+- [ ] Sì con più candidati → la verifica resta aperta con `yes_at`, il gestore sceglie il campo; solo dopo la scelta si prenota; `ord` non valido o campo non voluto → `invalid_field` / `stale` con le scelte rimaste.
+- [ ] Sì al campo A, poi A prenotato da altri prima della scelta → A esce dalle scelte; se ne resta uno è lui la risposta. Sì risolto su A e poi A preso da altri → le altre ricerche che volevano B ricevono una nuova verifica sul campo B.
+- [ ] Il gestore ritira il sì prima della scelta del campo → NO vero: tutti i candidati vivi occupati sull'orario richiesto; dopo la scelta una risposta diversa è `stale`.
+- [ ] No → ogni candidato vivo occupato **solo** sull'orario richiesto; l'intervallo più largo vale solo con un candidato vivo.
+- [ ] Campo che diventa `UNKNOWN` dopo l'apertura della verifica → si aggiunge come candidato tardivo con `ord` nuovo, senza una seconda domanda.
+- [ ] Campo delegato o già verificato in una struttura → nessuna verifica per quel campo, arbitraggio diretto; gli altri campi del formato si chiedono se `UNKNOWN`.
+- [ ] Prima scelta per struttura: la prima struttura filtrata prenota in automatico con uno qualunque dei suoi campi; per le altre una sola offerta per struttura; il «No» chiude tutta la struttura.
+- [ ] Sì senza scelta del campo dopo `GESTORE_FIELD_CHOICE_MINUTES` → chiamata `choose_field` che chiede solo quale; senza esito la verifica scade e ogni candidato torna `UNKNOWN`.
+- [ ] Scelta del campo su WhatsApp/Telegram (`chf:<checkId>:<ord>`), lista WhatsApp oltre 3 campi, domanda aperta oltre 10, nome scritto a mano risolto prima dell'agente; voce: `field_name` risolto prima di registrare, senza consumare la chiave di idempotenza quando manca o è ambiguo.
+- [ ] Preferenze: migrazione per struttura (posizione del primo campo, esclusa solo se esclusi tutti i campi attivi); l'esclusione di una struttura la toglie dalla lista senza riordinarla; lo snapshot v2 non cambia dopo l'invio.
 
 ## 11. Diagramma logico sintetico
 
 ```mermaid
 flowchart TD
     A[Giocatore invia ricerca e snapshot preferenze] --> B[Filtri ed esclusioni, lista ordinata]
-    B --> C[Verifica parallela dei campi eleggibili]
+    B --> C[Verifica parallela delle strutture eleggibili per il formato]
     C --> D{Slot affidato a Orietta?}
     D -- Sì --> F[Disponibilità immediata]
     D -- No --> E{Disponibilità già nota?}
     E -- No --> V[Verifica anonima condivisa col gestore]
     E -- Sì libero --> F
     E -- Occupato --> X[Non proporre]
-    V -- Sì --> F
+    V -- Sì --> W{Più campi liberi possibili?}
+    W -- No --> F
+    W -- Sì --> Y[Il gestore indica quale campo è libero]
+    Y --> F
     V -- No --> X
     F --> G{Prima scelta filtrata?}
     G -- Sì --> H[Booking automatico con priorità FIFO]

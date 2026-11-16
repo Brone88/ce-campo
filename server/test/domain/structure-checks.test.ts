@@ -64,8 +64,9 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
 
   async function twoFields(w: World) {
     const s = await w.structure();
-    const a = await w.field(s.id, { name: `A-${w.tag}` });
-    const b = await w.field(s.id, { name: `B-${w.tag}` });
+    // a player "wants" only A with a price cap of 8000 and only B with the indoor filter: preferences are per structure
+    const a = await w.field(s.id, { name: `A-${w.tag}`, priceCents: 7000 });
+    const b = await w.field(s.id, { name: `B-${w.tag}`, env: "indoor", priceCents: 9000 });
     return { s, a, b };
   }
 
@@ -102,9 +103,13 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     const s = await w.structure();
     const f5 = await w.field(s.id, { type: 5 });
     const f7 = await w.field(s.id, { type: 7 });
-    const p = await w.player({ order: [f5.id, f7.id] });
+    const p5 = await w.player({ order: [s.id] });
+    const p7 = await w.player({ order: [s.id], footballType: 7 });
     const start = slot(1);
-    await search(p.id, start);
+    await search(p5.id, start);
+    await search(p7.id, start);
+    void f5;
+    void f7;
     const checks = await live(s.id, start);
     expect(checks.map((c) => c.footballType).sort()).toEqual([5, 7]);
     for (const c of checks) expect(await candidatesOf(c.id)).toHaveLength(1);
@@ -113,7 +118,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
   it("yes while only one candidate is wanted books it straight away; the other candidate goes back to UNKNOWN", async () => {
     const w = world();
     const { s, a, b } = await twoFields(w);
-    const p = await w.player({ order: [a.id], excluded: [b.id], auto: true });
+    const p = await w.player({ order: [s.id], maxPriceCents: 8000, auto: true });
     const start = slot(2);
     const sr = await search(p.id, start);
     expect(await live(s.id, start)).toHaveLength(1);
@@ -222,8 +227,9 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
   it("yes on A, then A taken: the hook asks again, with a new check that has only B as candidate", async () => {
     const w = world();
     const { s, a, b } = await twoFields(w);
-    // B is the first choice, so a yes on A is only offered to the player (tier 3), not booked
-    const p = await w.player({ order: [b.id, a.id], auto: false });
+    // another structure is the first choice, so a yes on A is only offered to the player (tier 3), not booked
+    const x = await decoy(w);
+    const p = await w.player({ order: [x.id, s.id], auto: false });
     const start = slot(6);
     const sr = await search(p.id, start);
     const check = (await checkFor(a.id, start))!;
@@ -248,7 +254,8 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     const w = world();
     const { s, a, b } = await twoFields(w);
     await delegate(s, a.id, slot(7));
-    const p = await w.player({ order: [b.id, a.id], auto: false });
+    const x = await decoy(w);
+    const p = await w.player({ order: [x.id, s.id], auto: false });
     const sr = await search(p.id, slot(7));
     expect((await optionState(sr.id, a.id))?.state).toBe("available");
     expect(await checksFor(b.id, slot(7))).toHaveLength(0);
@@ -343,8 +350,9 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     const w = world();
     const { s, a, b } = await twoFields(w);
     // p1 only wants A and books it by delegation-free means: auto, first choice
-    const p1 = await w.player({ order: [a.id], excluded: [b.id], auto: true });
-    const p2 = await w.player({ order: [b.id, a.id], auto: false });
+    const p1 = await w.player({ order: [s.id], maxPriceCents: 8000, auto: true });
+    const x = await decoy(w);
+    const p2 = await w.player({ order: [x.id, s.id], auto: false });
     const start = slot(10);
     const s2 = await search(p2.id, start);
     const s1 = await search(p1.id, start);
@@ -362,9 +370,16 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
 
   // ───────── review round: stuck states, idempotency, widening, pool rules ─────────
 
+  /** A structure ranked first: the player's first choice, so that the structure under test is only an alternative (tier 3). */
+  async function decoy(w: World) {
+    const x = await w.structure();
+    await w.field(x.id);
+    return x;
+  }
+
   async function threeFields(w: World) {
     const { s, a, b } = await twoFields(w);
-    const c = await w.field(s.id, { name: `C-${w.tag}` });
+    const c = await w.field(s.id, { name: `C-${w.tag}`, priceCents: 11000 });
     return { s, a, b, c };
   }
   const pendingCall = async (structureId: string, checkId: string) =>
@@ -474,7 +489,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
   it("a choice of a live field nobody wants is stale and the wanted ones come back; a direct yes with a field needs no prior yes", async () => {
     const w = world();
     const { s, a, b, c } = await threeFields(w);
-    const p = await w.player({ order: [a.id, b.id], excluded: [c.id], auto: false });
+    const p = await w.player({ order: [s.id], maxPriceCents: 10000, auto: false });
     const start = slot(20);
     await search(p.id, start);
     const check = (await checkFor(a.id, start))!;
@@ -508,7 +523,8 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
   it("«No» on a proposal closes every leg of the structure and cancels the check nobody waits for any more", async () => {
     const w = world();
     const { s, a, b } = await twoFields(w);
-    const p = await w.player({ order: [b.id, a.id], auto: false });
+    const x = await decoy(w);
+    const p = await w.player({ order: [x.id, s.id], auto: false });
     const start = slot(22);
     const sr = await search(p.id, start);
     const check = (await checkFor(a.id, start))!;
@@ -557,8 +573,8 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
   it("a search leaving shrinks the wanted pool to one: that field is settled; a repeated yes and an expiry settle it too", async () => {
     const w = world();
     const { s, a, b } = await twoFields(w);
-    const p1 = await w.player({ order: [a.id], excluded: [b.id], auto: true });
-    const p2 = await w.player({ order: [b.id], excluded: [a.id], auto: true });
+    const p1 = await w.player({ order: [s.id], maxPriceCents: 8000, auto: true });
+    const p2 = await w.player({ order: [s.id], environment: "indoor", auto: true });
     const start = slot(25);
     const s1 = await search(p1.id, start);
     const s2 = await search(p2.id, start);
@@ -573,8 +589,8 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
   it("a repeated yes resolves when the wanted pool is already down to one", async () => {
     const w = world();
     const { s, a, b } = await twoFields(w);
-    const p1 = await w.player({ order: [a.id], excluded: [b.id], auto: true });
-    const p2 = await w.player({ order: [b.id], excluded: [a.id], auto: true });
+    const p1 = await w.player({ order: [s.id], maxPriceCents: 8000, auto: true });
+    const p2 = await w.player({ order: [s.id], environment: "indoor", auto: true });
     const start = slot(26);
     const s1 = await search(p1.id, start);
     const s2 = await search(p2.id, start);
@@ -590,8 +606,8 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
   it("giving up on a yes settles a single wanted field instead of expiring", async () => {
     const w = world();
     const { s, a, b } = await twoFields(w);
-    const p1 = await w.player({ order: [a.id], excluded: [b.id] });
-    const p2 = await w.player({ order: [b.id], excluded: [a.id] });
+    const p1 = await w.player({ order: [s.id], maxPriceCents: 8000 });
+    const p2 = await w.player({ order: [s.id], environment: "indoor" });
     const start = slot(27);
     await search(p1.id, start);
     const s2 = await search(p2.id, start);
@@ -622,7 +638,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
   it("a delegation that drops the only wanted field cancels the check nobody waits for any more", async () => {
     const w = world();
     const { s, a, b } = await twoFields(w);
-    const p = await w.player({ order: [a.id], excluded: [b.id], auto: true });
+    const p = await w.player({ order: [s.id], maxPriceCents: 8000, auto: true });
     const start = slot(29);
     await search(p.id, start);
     const check = (await checkFor(a.id, start))!;

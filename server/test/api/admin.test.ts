@@ -389,7 +389,7 @@ describe("admin: eliminazione struttura e gestore", () => {
     const s = await w.structure();
     const f = await w.field(s.id);
     const player = await w.player({ order: [f.id] });
-    const [search] = await db.insert(searches).values({ userId: player.id, snapshot: {}, effectiveFirstChoiceFieldId: f.id, mode: "manual", startAt: bookingAt, endAt: plus(bookingAt, 90) }).returning();
+    const [search] = await db.insert(searches).values({ userId: player.id, snapshot: {}, effectiveFirstChoiceStructureId: f.structureId, mode: "manual", startAt: bookingAt, endAt: plus(bookingAt, 90) }).returning();
     const [b] = await db
       .insert(bookings)
       .values({ code: `CC-${randomUUID().slice(0, 6)}`, searchId: search!.id, userId: player.id, structureId: s.id, fieldId: f.id, startAt: bookingAt, endAt: plus(bookingAt, 90), status, priceCents: 8000 })
@@ -438,7 +438,7 @@ describe("admin: eliminazione struttura e gestore", () => {
     expect(await db.select().from(channelLinks).where(eq(channelLinks.userId, x.s.gestoreId))).toHaveLength(0);
     // il giocatore e la sua ricerca restano, senza riferimento al campo
     const [kept] = await db.select().from(searches).where(eq(searches.id, x.search.id));
-    expect(kept?.effectiveFirstChoiceFieldId).toBeNull();
+    expect(kept?.effectiveFirstChoiceStructureId).toBeNull();
     expect(await db.select().from(users).where(eq(users.id, x.player.id))).toHaveLength(1);
     // i costi restano, scollegati
     const [op] = await db.select().from(operations).where(eq(operations.id, x.op.id));

@@ -163,8 +163,10 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
 
   it("siblings: answering one verification row drops its yes/no but keeps the other row's", async () => {
     const s = await w.structure();
+    const s2 = await w.structure();
+    await db.update(schema.structures).set({ managerUserId: s.gestoreId }).where(eq(schema.structures.id, s2.id));
     const f1 = await w.field(s.id, { name: `Campo 1 ${w.tag}` });
-    const f2 = await w.field(s.id, { name: `Campo 2 ${w.tag}` });
+    const f2 = await w.field(s2.id, { name: `Campo 2 ${w.tag}` });
     const { createSearch } = await import("../../src/domain");
     const p1 = await w.player({ order: [f1.id], excluded: [f2.id] });
     const p2 = await w.player({ order: [f2.id], excluded: [f1.id] });

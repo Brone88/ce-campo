@@ -17,7 +17,7 @@ export const playerTools = [
   defineTool({
     name: "get_preferences",
     roles: ["player"],
-    description: "Preferenze del giocatore: sport predefinito, raggio, ambiente, budget, modalità automatica/manuale, posizione e campi preferiti.",
+    description: "Preferenze del giocatore: sport predefinito, raggio, ambiente, budget, modalità automatica/manuale, posizione e strutture preferite.",
     parameters: obj({}),
     schema: z.object({}).strict(),
     async run(t) {
@@ -32,8 +32,8 @@ export const playerTools = [
         automaticBookingDefault: prefs.automaticBookingDefault,
         hasHomeLocation: prefs.homeLat != null && prefs.homeLng != null,
         homeLabel: prefs.homeLabel,
-        rankedFieldsCount: prefs.orderedFieldIds.length,
-        excludedFieldsCount: prefs.excludedFieldIds.length,
+        rankedStructuresCount: prefs.orderedStructureIds.length,
+        excludedStructuresCount: prefs.excludedStructureIds.length,
       };
     },
   }),
@@ -174,7 +174,14 @@ export const playerTools = [
         mode: a.mode,
         startsAt: a.startAt.toISOString(),
         exhausted: a.exhausted,
-        options: a.options.map((o) => ({ field: o.fieldName, state: o.state })),
+        options: a.options.map((o) => ({
+          option_id: o.optionId,
+          structure: o.structureName,
+          structure_id: o.structureId,
+          field: o.fieldName,
+          fields: o.fieldCount,
+          state: o.state,
+        })),
       };
     },
   }),
@@ -184,13 +191,13 @@ export const playerTools = [
     roles: ["player"],
     description:
       "Risponde a una disponibilità proposta ('Vuoi prenotare?'). 'decline' = No, continua. 'accept' prenota solo se l'utente ha appena confermato con il pulsante o un 'sì' riferito a quell'unica proposta.",
-    parameters: obj({ option_id: str("Identificativo dell'opzione (dai risultati di get_active_search)"), answer: oneOf(["accept", "decline"], "Risposta") }, ["option_id", "answer"]),
+    parameters: obj({ option_id: str("Identificativo option_id della struttura disponibile (dai risultati di get_active_search)"), answer: oneOf(["accept", "decline"], "Risposta") }, ["option_id", "answer"]),
     schema: z.object({ option_id: z.string().uuid(), answer: z.enum(["accept", "decline"]) }).strict(),
     async run(t, a) {
       const s = await getActiveSearch(t.user.id);
-      const o = s?.options.find((x) => x.id === a.option_id);
-      if (!s || !o) return { status: "not_found" };
-      const r = await optionAnswer(t, a.answer, s.id, o.id);
+      const o = s?.options.find((x) => x.optionId === a.option_id);
+      if (!s || !o?.optionId) return { status: "not_found" };
+      const r = await optionAnswer(t, a.answer, s.id, o.optionId);
       return { status: r.ok ? "done" : "refused", message: r.text };
     },
   }),

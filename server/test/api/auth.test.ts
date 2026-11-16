@@ -77,7 +77,7 @@ describe("auth: register / login / me / logout", () => {
     expect(evil.status).toBe(403);
     expect(evil.body.error).toBe("csrf_origin_not_allowed");
     expect((await agent.put("/api/me/prefs").set("Sec-Fetch-Site", "cross-site").send({})).status).toBe(403);
-    const prefs = { orderedFieldIds: [], excludedFieldIds: [], automaticBookingDefault: false, footballType: null, radiusKm: 10, environment: null, maxPriceCents: null, home: null };
+    const prefs = { orderedStructureIds: [], excludedStructureIds: [], automaticBookingDefault: false, footballType: null, radiusKm: 10, environment: null, maxPriceCents: null, home: null };
     expect((await agent.put("/api/me/prefs").set("Origin", "http://localhost:5173").send(prefs)).status).toBe(200);
     // le GET non sono soggette
     expect((await agent.get("/api/me").set("Origin", "https://evil.example")).status).toBe(200);

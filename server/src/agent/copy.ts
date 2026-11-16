@@ -127,6 +127,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       // Assistenza
       supportNote: "Ho segnalato la richiesta: ti contatterà l’assistenza.",
       stale: "Questa azione non è più disponibile.",
+      needFormat: "Che formato vuoi giocare?",
       newSession: (role: "player" | "gestore") => (role === "player" ? "Ok, ripartiamo da zero. Cosa vuoi prenotare?" : "Ok, ripartiamo da zero."),
       error: "Si è verificato un problema. Riprova tra poco.",
       // TODO(copy:app) tetto di turni per account superato: non è nel Figma

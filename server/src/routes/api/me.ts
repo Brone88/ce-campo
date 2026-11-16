@@ -26,12 +26,12 @@ import { limiter } from "../../http/ratelimit";
 import { clearSessionCookie } from "../../http/session";
 import { httpError, parse, requireUserId } from "../../http/util";
 
-const { users, authMethods, playerPrefs, fields, channelLinks, pushSubscriptions } = schema;
+const { users, authMethods, playerPrefs, structures, channelLinks, pushSubscriptions } = schema;
 
 export function prefsView(p: typeof playerPrefs.$inferSelect | undefined) {
   return {
-    orderedFieldIds: p?.orderedFieldIds ?? [],
-    excludedFieldIds: p?.excludedFieldIds ?? [],
+    orderedStructureIds: p?.orderedStructureIds ?? [],
+    excludedStructureIds: p?.excludedStructureIds ?? [],
     automaticBookingDefault: p?.automaticBookingDefault ?? false,
     footballType: (p?.footballType ?? null) as FootballType | null,
     radiusKm: p?.radiusKm ?? 10,
@@ -92,14 +92,14 @@ export function meRouter(opts: AppOptions): Router {
   r.put("/prefs", async (req, res) => {
     const userId = requireUserId(req);
     const body = parse(PrefsSchema, req.body);
-    const ids = [...new Set([...body.orderedFieldIds, ...body.excludedFieldIds])];
+    const ids = [...new Set([...body.orderedStructureIds, ...body.excludedStructureIds])];
     if (ids.length) {
-      const found = await db.select({ id: fields.id }).from(fields).where(inArray(fields.id, ids));
-      if (found.length !== ids.length) throw httpError(422, "unknown_field");
+      const found = await db.select({ id: structures.id }).from(structures).where(inArray(structures.id, ids));
+      if (found.length !== ids.length) throw httpError(422, "unknown_structure");
     }
     const values = {
-      orderedFieldIds: body.orderedFieldIds,
-      excludedFieldIds: body.excludedFieldIds,
+      orderedStructureIds: body.orderedStructureIds,
+      excludedStructureIds: body.excludedStructureIds,
       automaticBookingDefault: body.automaticBookingDefault,
       footballType: body.footballType,
       radiusKm: body.radiusKm,

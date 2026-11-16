@@ -120,6 +120,31 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     expect(await getActiveSearch(p.id)).toBeUndefined();
   });
 
+  it("recap and search cards are one per structure: fields and price range until a field is assigned (Trello #47 phase 3)", async () => {
+    const w2 = new World();
+    cleanups.push(() => w2.cleanup());
+    const s = await w2.structure();
+    const other = await w2.structure();
+    await w2.field(s.id, { priceCents: 7000 });
+    await w2.field(s.id, { priceCents: 9000 });
+    await w2.field(other.id, { priceCents: 8000 });
+    const p = await w2.player({ order: [s.id, other.id] });
+    fakeOpenAI([...draftAndPreview]);
+    const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
+    const recap = assistant(r1).widgets.find((x) => x.type === "recap") as Extract<ChatWidget, { type: "recap" }>;
+    expect(recap.rows.map((r) => r.title)).toEqual([s.name, other.name]);
+    expect(recap.rows[0]!.subtitle).toBe("Prima preferenza effettiva · 2 campi · € 70–€ 90");
+    expect(recap.rows[1]!.subtitle).toBe("Alternativa · 1 campo · € 80");
+
+    const r2 = await click(p.id, find(r1, "Autorizza e avvia la ricerca").id);
+    const cards = assistant(r2).widgets.filter((x): x is Extract<ChatWidget, { type: "result_card" }> => x.type === "result_card");
+    expect(cards.map((c) => c.title)).toEqual([s.name, other.name]);
+    expect(cards[0]).toMatchObject({ state: "pending", subtitle: "Calcetto 5", details: ["€ 70–€ 90"], refs: { structureId: s.id } });
+    expect(cards[0]!.refs).not.toHaveProperty("optionId");
+    expect(cards[0]!.priceCents).toBeUndefined();
+    for (const x of assistant(r2).widgets) expect(ChatWidgetSchema.safeParse(x).success).toBe(true);
+  });
+
   it("widget click runs deterministically (no model call), starts the search and attaches to its operation", async () => {
     const { p } = await setup();
     const fake = fakeOpenAI([...draftAndPreview]);
@@ -383,8 +408,10 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
 
     it("answers a pending check with the button (no model) and rejects another structure's check", async () => {
       const { s, f1, f2 } = await gestoreSetup();
-      // only Campo 1 is wanted: a «sì» resolves the field without asking which one
-      const player = await w.player({ order: [f1.id], excluded: [f2.id] });
+      // only Campo 1 is wanted (preferences are per structure: the price cap keeps Campo 2 out): a «sì» resolves the field without asking which one
+      await db.update(schema.fields).set({ price90Cents: 12000 }).where(eq(schema.fields.id, f2.id));
+      const player = await w.player({ order: [s.id], maxPriceCents: 10000 });
+      void f1;
       const { createSearch } = await import("../../src/domain");
       const created = await createSearch(player.id, { startAt: new Date("2037-06-10T18:00:00.000Z"), footballType: 5 });
       expect(created.ok).toBe(true);

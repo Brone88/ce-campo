@@ -10,7 +10,7 @@ import { Row } from "../../components/Row/Row";
 import { useFeatures } from "../../config/ConfigProvider";
 import { api } from "../../core/api";
 import { clearResume, saveDraft } from "../../core/draft";
-import { isoToLocal, localToIso, nextFridayAt21 } from "../../core/format";
+import { isoToLocal, localToIso, nextFridayAt21, priceRange } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
@@ -132,10 +132,10 @@ export function SearchForm() {
       <div className={form.form}>
         {list.map((o, i) => (
           <Row
-            key={o.fieldId}
+            key={o.structureId}
             indicator={String(i + 1).padStart(2, "0")}
             title={o.structureName}
-            subtitle={i === 0 ? t("search.form.prima-preferenza-effettiva") : t("search.form.alternativa-ammessa")}
+            subtitle={[i === 0 ? t("search.form.prima-preferenza-effettiva") : t("search.form.alternativa-ammessa"), o.fieldIds.length === 1 ? t("structure.fields.one") : t("structure.fields.many", { n: o.fieldIds.length }), priceRange(o.minPriceCents, o.maxPriceCents)].join(" · ")}
           />
         ))}
         {preview.data && list.length === 0 && <InfoNote>{t("form.noFields")}</InfoNote>}

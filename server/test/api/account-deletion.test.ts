@@ -89,7 +89,7 @@ describe("DELETE /api/me: grazia 0 (cancellazione immediata)", () => {
     const f = await w.field(s.id);
     const p = await w.player({ order: [f.id] });
     const startAt = new Date(Date.now() + 5 * 86400_000);
-    const [search] = await db.insert(searches).values({ userId: p.id, snapshot: {}, effectiveFirstChoiceFieldId: f.id, mode: "manual", startAt, endAt: plus(startAt, 90) }).returning();
+    const [search] = await db.insert(searches).values({ userId: p.id, snapshot: {}, effectiveFirstChoiceStructureId: f.structureId, mode: "manual", startAt, endAt: plus(startAt, 90) }).returning();
     const [b] = await db
       .insert(bookings)
       .values({ code: `CC-${randomUUID().slice(0, 6)}`, searchId: search!.id, userId: p.id, structureId: s.id, fieldId: f.id, startAt, endAt: plus(startAt, 90), status: "BOOKED", priceCents: 8000 })

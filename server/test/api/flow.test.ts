@@ -42,18 +42,20 @@ describe("player API", () => {
   });
 
   it("preferences round-trip (UC29) and the catalog", async () => {
-    const { p, f1, f2 } = await scenario();
+    const { p, s1, s2, f1, f2 } = await scenario();
     const cat = await as(p.id).get("/api/catalog");
     expect(cat.status).toBe(200);
     expect(cat.body.fields.map((f: { fieldId: string }) => f.fieldId)).toEqual(expect.arrayContaining([f1.id, f2.id]));
 
-    const prefs = { orderedFieldIds: [f2.id, f1.id], excludedFieldIds: [f1.id], automaticBookingDefault: true, footballType: 5, radiusKm: 20, environment: null, maxPriceCents: 9000, home: { lat: 41.9, lng: 12.5, label: "Roma" } };
+    const prefs = { orderedStructureIds: [s2.id, s1.id], excludedStructureIds: [s1.id], automaticBookingDefault: true, footballType: 5, radiusKm: 20, environment: null, maxPriceCents: 9000, home: { lat: 41.9, lng: 12.5, label: "Roma" } };
     const put = await as(p.id).put("/api/me/prefs").send(prefs);
     expect(put.status).toBe(200);
     expect(put.body).toEqual(prefs);
     expect((await as(p.id).get("/api/me/prefs")).body).toEqual(prefs);
     expect((await as(p.id).put("/api/me/prefs").send({ ...prefs, radiusKm: 49 })).status).toBe(400); // 0-48 km
-    expect((await as(p.id).put("/api/me/prefs").send({ ...prefs, excludedFieldIds: ["00000000-0000-4000-8000-000000000000"] })).status).toBe(422);
+    expect((await as(p.id).put("/api/me/prefs").send({ ...prefs, excludedStructureIds: ["00000000-0000-4000-8000-000000000000"] })).status).toBe(422);
+    // un id di campo non e' una struttura: le preferenze sono per struttura
+    expect((await as(p.id).put("/api/me/prefs").send({ ...prefs, orderedStructureIds: [f1.id] })).status).toBe(422);
   });
 
   it("one active search per player: the second create is a typed 409 with the existing id", async () => {
@@ -85,12 +87,12 @@ describe("player API", () => {
   });
 
   it("FEATURE_SEARCH_RECAP: overrides are honoured by the recap and ignored without it (D3)", async () => {
-    const { p, f1, f2 } = await scenario();
-    const r = await as(p.id).post("/api/searches/preview").send(searchBody(slot(14), { overrides: { mode: "auto", orderedFieldIds: [f2.id, f1.id] } }));
+    const { p, s1, s2 } = await scenario();
+    const r = await as(p.id).post("/api/searches/preview").send(searchBody(slot(14), { overrides: { mode: "auto", orderedStructureIds: [s2.id, s1.id] } }));
     expect(r.status).toBe(200);
     expect(r.body.recapEditable).toBe(true);
     expect(r.body.mode).toBe("auto");
-    expect(r.body.list.map((x: { fieldId: string }) => x.fieldId)).toEqual([f2.id, f1.id]);
+    expect(r.body.list.map((x: { structureId: string }) => x.structureId)).toEqual([s2.id, s1.id]);
   });
 
   it("option accept: Idempotency-Key makes the HTTP click idempotent; a late click without key is a duplicate, not a second booking", async () => {
@@ -104,18 +106,18 @@ describe("player API", () => {
     const ans = await as(s2.gestoreId).post(`/api/gestore/checks/${check.id}/answer`).send({ answer: "yes" });
     expect(ans.status).toBe(200);
     const search = (await as(p.id).get(`/api/searches/${sid}`)).body.search;
-    const opt = search.options.find((o: { fieldId: string }) => o.fieldId === f2.id);
+    const opt = search.options.find((o: { structureId: string }) => o.structureId === s2.id);
     expect(opt.state).toBe("available");
     expect(search.status).toBe("OPTIONS_AVAILABLE");
 
     const key = `idem-${Math.random().toString(36).slice(2)}`;
-    const a1 = await as(p.id).post(`/api/searches/${sid}/options/${opt.id}/accept`).set("Idempotency-Key", key);
+    const a1 = await as(p.id).post(`/api/searches/${sid}/options/${opt.optionId}/accept`).set("Idempotency-Key", key);
     expect(a1.status).toBe(200);
     expect(a1.body).toMatchObject({ status: "booked", duplicate: false });
-    const a2 = await as(p.id).post(`/api/searches/${sid}/options/${opt.id}/accept`).set("Idempotency-Key", key);
+    const a2 = await as(p.id).post(`/api/searches/${sid}/options/${opt.optionId}/accept`).set("Idempotency-Key", key);
     expect(a2.status).toBe(200);
     expect(a2.body).toMatchObject({ status: "booked", bookingId: a1.body.bookingId, code: a1.body.code, duplicate: true });
-    const a3 = await as(p.id).post(`/api/searches/${sid}/options/${opt.id}/accept`);
+    const a3 = await as(p.id).post(`/api/searches/${sid}/options/${opt.optionId}/accept`);
     expect(a3.body).toMatchObject({ bookingId: a1.body.bookingId, duplicate: true });
 
     const b = await bookingOfSearch(sid);
@@ -139,9 +141,9 @@ describe("player API", () => {
     const sid = (await as(p.id).post("/api/searches").send(searchBody(start))).body.search.id as string;
     const check = (await checkFor(f2.id, start))!;
     await as(s2.gestoreId).post(`/api/gestore/checks/${check.id}/answer`).send({ answer: "yes" });
-    const opt = (await as(p.id).get(`/api/searches/${sid}`)).body.search.options.find((o: { fieldId: string }) => o.fieldId === f2.id);
-    expect((await as(p.id).post(`/api/searches/${sid}/options/${opt.id}/decline`)).status).toBe(200);
-    expect((await as(p.id).post(`/api/searches/${sid}/options/${opt.id}/decline`)).status).toBe(409);
+    const opt = (await as(p.id).get(`/api/searches/${sid}`)).body.search.options.find((o: { structureId: string }) => o.structureId === s2.id);
+    expect((await as(p.id).post(`/api/searches/${sid}/options/${opt.optionId}/decline`)).status).toBe(200);
+    expect((await as(p.id).post(`/api/searches/${sid}/options/${opt.optionId}/decline`)).status).toBe(409);
     expect(await bookingOfSearch(sid)).toBeUndefined();
   });
 });

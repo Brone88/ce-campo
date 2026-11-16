@@ -87,18 +87,25 @@ export const CatalogResponseSchema = z.object({
 });
 export type CatalogResponse = z.infer<typeof CatalogResponseSchema>;
 
+/** One row per structure (the legs of its fields, aggregated): the player chooses structures, not fields. */
 export const SearchOptionSchema = z.object({
-  id: z.string().uuid(),
-  fieldId: z.string().uuid(),
-  fieldName: z.string(),
   structureId: z.string().uuid(),
   structureName: z.string(),
+  rank: z.number(),
+  state: z.enum(OPTION_STATES),
+  /** The leg to accept or decline (state `available`); null otherwise. */
+  optionId: z.string().uuid().nullable(),
+  /** The assigned field (available or booked); null until the manager has chosen. */
+  fieldId: z.string().uuid().nullable(),
+  fieldName: z.string().nullable(),
+  fieldCount: z.number(),
+  /** Price of the assigned field; null while a range applies. */
+  priceCents: z.number().nullable(),
+  priceMinCents: z.number(),
+  priceMaxCents: z.number(),
   footballType: z.number(),
   startAt: iso,
   endAt: iso,
-  rank: z.number(),
-  state: z.enum(OPTION_STATES),
-  priceCents: z.number(),
 });
 export const SearchViewSchema = z.object({
   id: z.string().uuid(),
@@ -107,7 +114,7 @@ export const SearchViewSchema = z.object({
   startAt: iso,
   endAt: iso,
   createdAt: iso,
-  effectiveFirstChoiceFieldId: z.string().nullable(),
+  effectiveFirstChoiceStructureId: z.string().nullable(),
   snapshot: z.unknown(),
   exhausted: z.boolean(),
   bookingId: z.string().nullable(),
@@ -129,10 +136,22 @@ export const SearchPreviewResponseSchema = z.object({
     radiusKm: z.number(),
     location: z.object({ lat: z.number(), lng: z.number() }).nullable().optional(),
   }),
-  effectiveFirstChoiceFieldId: z.string().nullable(),
-  orderedFieldIds: z.array(z.string()),
-  excludedFieldIds: z.array(z.string()),
-  list: z.array(z.object({ fieldId: z.string(), structureId: z.string(), fieldName: z.string(), structureName: z.string(), footballType: z.number(), environment: z.enum(ENVIRONMENTS), priceCents: z.number(), rank: z.number(), distanceKm: z.number().nullable() })),
+  effectiveFirstChoiceStructureId: z.string().nullable(),
+  orderedStructureIds: z.array(z.string()),
+  excludedStructureIds: z.array(z.string()),
+  list: z.array(
+    z.object({
+      structureId: z.string(),
+      structureName: z.string(),
+      rank: z.number(),
+      fieldIds: z.array(z.string()),
+      fieldNames: z.array(z.string()),
+      minPriceCents: z.number(),
+      maxPriceCents: z.number(),
+      environments: z.array(z.enum(ENVIRONMENTS)),
+      distanceKm: z.number().nullable(),
+    }),
+  ),
   verification: z.object({ ok: z.boolean(), missing }),
 });
 export type SearchPreviewResponse = z.infer<typeof SearchPreviewResponseSchema>;

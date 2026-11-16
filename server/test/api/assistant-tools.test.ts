@@ -224,14 +224,25 @@ describe("record-structure-response: campo da scegliere (Trello #47)", () => {
     expect((await candidatesOf(check.id)).length).toBe(2);
   });
 
+  /** Search over every field of the structure, then the unwanted candidates leave the check (the field stays active). */
+  async function dropCandidates(checkId: string, fieldIds: string[]) {
+    for (const f of fieldIds) {
+      await db
+        .update(schema.availabilityCheckFields)
+        .set({ droppedAt: new Date(), droppedReason: "test" })
+        .where(and(eq(schema.availabilityCheckFields.checkId, checkId), eq(schema.availabilityCheckFields.fieldId, f)));
+    }
+  }
+
   it("un solo campo voluto: nessun field_name richiesto", async () => {
     const s = await world.structure();
     const a = await world.field(s.id, { name: `Solo ${randomUUID().slice(0, 4)}` });
     const b = await world.field(s.id, { name: `Altro ${randomUUID().slice(0, 4)}` });
-    const p = await world.player({ order: [a.id], excluded: [b.id] });
+    const p = await world.player({ order: [a.id, b.id] });
     const t = slot(240 + Math.floor(Math.random() * 100), 20);
     await search(p.id, t);
     const check = (await checkFor(a.id, t))!;
+    await dropCandidates(check.id, [b.id]);
     const [row] = await db
       .insert(schema.notificationsOutbox)
       .values({ kind: "check.fallback_call", userId: s.gestoreId, structureId: s.id, payload: { checkId: check.id } })
@@ -246,10 +257,11 @@ describe("record-structure-response: campo da scegliere (Trello #47)", () => {
     const s = await world.structure();
     const a = await world.field(s.id, { name: `Solo ${randomUUID().slice(0, 4)}` });
     const b = await world.field(s.id, { name: `Altro ${randomUUID().slice(0, 4)}` });
-    const p = await world.player({ order: [a.id], excluded: [b.id] });
+    const p = await world.player({ order: [a.id, b.id] });
     const t = slot(350 + Math.floor(Math.random() * 100), 20);
     await search(p.id, t);
     const check = (await checkFor(a.id, t))!;
+    await dropCandidates(check.id, [b.id]);
     const [row] = await db
       .insert(schema.notificationsOutbox)
       .values({ kind: "check.fallback_call", userId: s.gestoreId, structureId: s.id, payload: { checkId: check.id } })
@@ -280,5 +292,69 @@ describe("record-structure-response: campo da scegliere (Trello #47)", () => {
     const no = await post("record-structure-response", call.token, { availability: "unavailable" });
     expect(no.body).toMatchObject({ ok: true, message: expect.stringContaining("registrata") });
     expect((await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, check.id)))[0]).toMatchObject({ status: "ANSWERED", answer: "no" });
+  });
+
+  async function checkCall(names: string[], wantedIdx: number[], day: number) {
+    const s = await world.structure();
+    const fs: Awaited<ReturnType<typeof world.field>>[] = [];
+    for (const n of names) fs.push(await world.field(s.id, { name: n }));
+    const p = await world.player({ order: fs.map((f) => f.id) });
+    const t = slot(day + Math.floor(Math.random() * 40), 20);
+    await search(p.id, t);
+    const check = (await checkFor(fs[wantedIdx[0]!]!.id, t))!;
+    await dropCandidates(check.id, fs.filter((_, i) => !wantedIdx.includes(i)).map((f) => f.id));
+    const [row] = await db.insert(schema.notificationsOutbox).values({ kind: "check.fallback_call", userId: s.gestoreId, structureId: s.id, payload: { checkId: check.id } }).returning();
+    const call = await callOf({ outboxId: row!.id, kind: "check.fallback_call", structureIds: [s.id] });
+    const state = async () => (await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, check.id)))[0]!;
+    return { s, fs, check, call, state };
+  }
+
+  it("nome tra tutti i campi: «Campo 10» non è «Campo 1»; un campo che nessuno ha chiesto non si registra", async () => {
+    const tag = randomUUID().slice(0, 4);
+    const x = await checkCall([`Campo ${tag} 1`, `Campo ${tag} 10`, `Campo ${tag} 2`], [0, 1], 560);
+    // third field exists but nobody wants it
+    const other = await post("record-structure-response", x.call.token, { availability: "available", field_name: `Campo ${tag} 2` });
+    expect(other.body).toMatchObject({ ok: false, needs_clarification: true, options: [`Campo ${tag} 1`, `Campo ${tag} 10`] });
+    expect((await x.state()).status).toBe("CHECKING");
+    const ok = await post("record-structure-response", x.call.token, { availability: "available", field_name: `campo ${tag} 10` });
+    expect(ok.body.ok).toBe(true);
+    expect(await x.state()).toMatchObject({ status: "ANSWERED", fieldId: x.fs[1]!.id });
+  });
+
+  it("risposta già registrata: un'altra disponibilità non cambia nulla e lo dice", async () => {
+    const x = await checkCall([`A ${randomUUID().slice(0, 4)}`, `B ${randomUUID().slice(0, 4)}`], [0, 1], 620);
+    expect((await post("record-structure-response", x.call.token, { availability: "available", field_name: x.fs[0]!.name })).body.ok).toBe(true);
+    const again = await post("record-structure-response", x.call.token, { availability: "unavailable" });
+    expect(again.body).toEqual({ ok: false, message: "La risposta è già registrata: per cambiarla usa l'app." });
+    expect(await x.state()).toMatchObject({ status: "ANSWERED", answer: "yes" });
+    expect((await post("record-structure-response", x.call.token, { availability: "available" })).body.duplicate).toBe(true);
+  });
+
+  it("verifica già chiusa altrove: nessun successo dichiarato", async () => {
+    const x = await checkCall([`A ${randomUUID().slice(0, 4)}`, `B ${randomUUID().slice(0, 4)}`], [0, 1], 680);
+    const { answerCheck } = await import("../../src/domain");
+    await answerCheck({ checkId: x.check.id, answer: "no", actor: { userId: x.s.gestoreId, role: "gestore", channel: "pwa" } });
+    const r = await post("record-structure-response", x.call.token, { availability: "available", field_name: x.fs[0]!.name });
+    expect(r.body).toEqual({ ok: false, message: "Verifica non più attiva." });
+    expect((await getCallToken(x.call.token))?.result).toBeNull();
+  });
+
+  it("più campi voluti e un nome che è un campo vero ma non voluto: chiarimento PRIMA di registrare il sì", async () => {
+    const tag = randomUUID().slice(0, 4);
+    const x = await checkCall([`Uno ${tag}`, `Due ${tag}`, `Tre ${tag}`], [0, 1], 740);
+    const r = await post("record-structure-response", x.call.token, { availability: "available", field_name: `Tre ${tag}` });
+    expect(r.body).toMatchObject({ ok: false, needs_clarification: true });
+    expect([...r.body.options].sort()).toEqual([`Due ${tag}`, `Uno ${tag}`]);
+    expect(await x.state()).toMatchObject({ status: "CHECKING", yesAt: null });
+  });
+
+  it("chiamata ripetuta con un altro campo dopo il risultato: non cambia nulla e lo dice; lo stesso campo è un duplicato", async () => {
+    const tag = randomUUID().slice(0, 4);
+    const x = await checkCall([`Uno ${tag}`, `Due ${tag}`], [0, 1], 800);
+    expect((await post("record-structure-response", x.call.token, { availability: "available", field_name: `Uno ${tag}` })).body.ok).toBe(true);
+    const other = await post("record-structure-response", x.call.token, { availability: "available", field_name: `Due ${tag}` });
+    expect(other.body).toEqual({ ok: false, message: "La risposta è già registrata: per cambiarla usa l'app." });
+    expect((await post("record-structure-response", x.call.token, { availability: "available", field_name: `uno ${tag}` })).body.duplicate).toBe(true);
+    expect(await x.state()).toMatchObject({ fieldId: x.fs[0]!.id });
   });
 });

@@ -5,7 +5,7 @@ import { db, schema } from "../db/client";
 import { runInOperation, startOperation } from "../metering";
 import { evaluateSearch } from "./availability";
 import { closeCheckOps } from "./arbitration";
-import { buildList, loadCatalog, type Criteria, type ListedField } from "./catalog";
+import { buildStructureList, loadCatalog, type Criteria, type ListedStructure } from "./catalog";
 import { domainConfig, SLOT_MS } from "./config";
 import { finishSearchOp } from "./metering";
 import { ACTIVE_SEARCH, cancelOrphanChecks } from "./slots";
@@ -27,8 +27,8 @@ export interface SearchDraft {
 /** Per-search overrides of the profile (only honoured with FEATURE_SEARCH_RECAP=true, D3). */
 export interface SearchOverrides {
   mode?: "auto" | "manual";
-  orderedFieldIds?: string[];
-  excludedFieldIds?: string[];
+  orderedStructureIds?: string[];
+  excludedStructureIds?: string[];
 }
 
 export type VerificationMissing = Array<"email" | "phone" | "identity">;
@@ -38,15 +38,15 @@ export interface SearchPlan {
   endAt: Date;
   mode: "auto" | "manual";
   criteria: Criteria;
-  list: ListedField[];
-  effectiveFirstChoiceFieldId: string | null;
-  orderedFieldIds: string[];
-  excludedFieldIds: string[];
+  list: ListedStructure[];
+  effectiveFirstChoiceStructureId: string | null;
+  orderedStructureIds: string[];
+  excludedStructureIds: string[];
   /** false when FEATURE_SEARCH_RECAP=false: the recap is read-only. */
   recapEditable: boolean;
 }
 
-export type PlanError = { error: "invalid_start" | "start_in_past" | "user_not_found" };
+export type PlanError = { error: "invalid_start" | "start_in_past" | "user_not_found" | "football_type_required" };
 
 export async function verificationMissing(userId: string): Promise<VerificationMissing | "user_not_found"> {
   const [u] = await db.select().from(users).where(eq(users.id, userId));
@@ -72,8 +72,8 @@ export async function buildPlan(
 
   const recap = domainConfig.featureSearchRecap;
   const ov = recap ? (overrides ?? {}) : {};
-  const orderedFieldIds = ov.orderedFieldIds ?? prefs?.orderedFieldIds ?? [];
-  const excludedFieldIds = ov.excludedFieldIds ?? prefs?.excludedFieldIds ?? [];
+  const orderedStructureIds = ov.orderedStructureIds ?? prefs?.orderedStructureIds ?? [];
+  const excludedStructureIds = ov.excludedStructureIds ?? prefs?.excludedStructureIds ?? [];
   const mode = ov.mode ?? (prefs?.automaticBookingDefault ? "auto" : "manual");
 
   const home = prefs?.homeLat != null && prefs.homeLng != null ? { lat: prefs.homeLat, lng: prefs.homeLng } : null;
@@ -84,17 +84,19 @@ export async function buildPlan(
     radiusKm: draft.radiusKm ?? prefs?.radiusKm ?? 10,
     location: draft.location !== undefined ? draft.location : home,
   };
+  // the format is part of every search: the structures offer it, the manager is asked about it
+  if (criteria.footballType == null) return { error: "football_type_required" };
   const catalog = await loadCatalog();
-  const list = buildList(catalog, orderedFieldIds, excludedFieldIds, criteria);
+  const list = buildStructureList(catalog, orderedStructureIds, excludedStructureIds, criteria);
   return {
     startAt,
     endAt: new Date(startAt.getTime() + SLOT_MS),
     mode,
     criteria,
     list,
-    effectiveFirstChoiceFieldId: list[0]?.fieldId ?? null,
-    orderedFieldIds,
-    excludedFieldIds,
+    effectiveFirstChoiceStructureId: list[0]?.structureId ?? null,
+    orderedStructureIds,
+    excludedStructureIds,
     recapEditable: recap,
   };
 }
@@ -116,6 +118,29 @@ export async function previewSearch(
   return { ...plan, verification: { ok: m.length === 0, missing: m } };
 }
 
+/** One row per structure: the legs (one per field) of a (search, structure) group, aggregated. */
+export interface SearchStructureOption {
+  structureId: string;
+  structureName: string;
+  rank: number;
+  state: (typeof searchOptions.$inferSelect)["state"];
+  /** The leg the player can accept or decline (`available`), otherwise null. */
+  optionId: string | null;
+  /** The field of the available or booked leg, otherwise null (the manager has not chosen yet). */
+  fieldId: string | null;
+  fieldName: string | null;
+  fieldCount: number;
+  /** Price of the assigned field, otherwise null. */
+  priceCents: number | null;
+  priceMinCents: number;
+  priceMaxCents: number;
+  footballType: number;
+  startAt: Date;
+  endAt: Date;
+}
+
+export type SearchLeg = typeof searchOptions.$inferSelect & { fieldName: string; structureName: string; footballType: number };
+
 export interface SearchView {
   id: string;
   userId: string;
@@ -124,12 +149,47 @@ export interface SearchView {
   startAt: Date;
   endAt: Date;
   createdAt: Date;
-  effectiveFirstChoiceFieldId: string | null;
+  effectiveFirstChoiceStructureId: string | null;
   snapshot: unknown;
   /** All options resolved to a dead end: the search stays SEARCHING and can resume (UC10). */
   exhausted: boolean;
-  options: Array<typeof searchOptions.$inferSelect & { fieldName: string; structureName: string; footballType: number }>;
+  /** Grouped by structure, in the player's order. */
+  options: SearchStructureOption[];
+  /** The underlying rows, one per field. */
+  legs: SearchLeg[];
   bookingId: string | null;
+}
+
+const STATE_PRIORITY = ["booked", "available", "pending", "lost", "external", "unavailable"] as const;
+
+export function groupLegs(legs: SearchLeg[]): SearchStructureOption[] {
+  const groups = new Map<string, SearchLeg[]>();
+  for (const l of legs) groups.set(l.structureId, [...(groups.get(l.structureId) ?? []), l]);
+  const out: SearchStructureOption[] = [];
+  for (const [structureId, ls] of groups) {
+    const state = STATE_PRIORITY.find((st) => ls.some((l) => l.state === st)) ?? "unavailable";
+    const assigned = ls.find((l) => l.state === "booked") ?? ls.find((l) => l.state === "available");
+    const live = ls.filter((l) => ["pending", "available", "booked"].includes(l.state));
+    const prices = (live.length > 0 ? live : ls).map((l) => l.priceCents);
+    const first = ls[0]!;
+    out.push({
+      structureId,
+      structureName: first.structureName,
+      rank: first.rank,
+      state,
+      optionId: ls.find((l) => l.state === "available")?.id ?? null,
+      fieldId: assigned?.fieldId ?? null,
+      fieldName: assigned?.fieldName ?? null,
+      fieldCount: ls.length,
+      priceCents: assigned?.priceCents ?? null,
+      priceMinCents: Math.min(...prices),
+      priceMaxCents: Math.max(...prices),
+      footballType: first.footballType,
+      startAt: first.startAt,
+      endAt: first.endAt,
+    });
+  }
+  return out.sort((a, b) => a.rank - b.rank || a.structureName.localeCompare(b.structureName));
 }
 
 export async function getSearch(searchId: string): Promise<SearchView | undefined> {
@@ -141,10 +201,11 @@ export async function getSearch(searchId: string): Promise<SearchView | undefine
     .innerJoin(fields, eq(fields.id, searchOptions.fieldId))
     .innerJoin(structures, eq(structures.id, fields.structureId))
     .where(eq(searchOptions.searchId, searchId))
-    .orderBy(asc(searchOptions.rank));
+    .orderBy(asc(searchOptions.rank), asc(fields.name));
   const [b] = await db.select({ id: bookings.id }).from(bookings).where(eq(bookings.searchId, searchId));
   const active = (ACTIVE_SEARCH as readonly string[]).includes(s.status);
   const exhausted = active && opts.length > 0 && opts.every((x) => !["pending", "available"].includes(x.o.state));
+  const legs: SearchLeg[] = opts.map((x) => ({ ...x.o, fieldName: x.fieldName, structureName: x.structureName, footballType: x.footballType }));
   return {
     id: s.id,
     userId: s.userId,
@@ -153,10 +214,11 @@ export async function getSearch(searchId: string): Promise<SearchView | undefine
     startAt: s.startAt,
     endAt: s.endAt,
     createdAt: s.createdAt,
-    effectiveFirstChoiceFieldId: s.effectiveFirstChoiceFieldId,
+    effectiveFirstChoiceStructureId: s.effectiveFirstChoiceStructureId,
     snapshot: s.snapshot,
     exhausted,
-    options: opts.map((x) => ({ ...x.o, fieldName: x.fieldName, structureName: x.structureName, footballType: x.footballType })),
+    options: groupLegs(legs),
+    legs,
     bookingId: b?.id ?? null,
   };
 }
@@ -173,7 +235,7 @@ export type CreateSearchResult =
   | { ok: true; search: SearchView }
   | { ok: false; error: "active_search_exists"; searchId: string }
   | { ok: false; error: "verification_required"; missing: VerificationMissing }
-  | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "user_not_found" };
+  | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "user_not_found" | "football_type_required" };
 
 export interface CreateSearchOptions {
   /** «Salva come predefinito» (UC03): the only explicit way to update the profile. Needs the recap enabled. */
@@ -198,8 +260,9 @@ export async function createSearch(
   if ("error" in plan) return { ok: false, error: plan.error };
   if (plan.list.length === 0) return { ok: false, error: "no_eligible_fields" };
 
+  const legsOf = plan.list.flatMap((st) => st.fields.map((f) => ({ ...f, rank: st.rank, distanceKm: st.distanceKm })));
   const snapshot = {
-    version: 1,
+    version: 2,
     createdFrom: plan.recapEditable ? "recap" : "profile",
     mode: plan.mode,
     startAt: plan.startAt.toISOString(),
@@ -209,10 +272,20 @@ export async function createSearch(
     maxPriceCents: plan.criteria.maxPriceCents ?? null,
     radiusKm: plan.criteria.radiusKm,
     location: plan.criteria.location ?? null,
-    globalOrder: plan.orderedFieldIds,
-    excludedFieldIds: plan.excludedFieldIds,
-    effectiveFirstChoiceFieldId: plan.effectiveFirstChoiceFieldId,
-    orderedFields: plan.list.map((f) => ({
+    globalOrder: plan.orderedStructureIds,
+    excludedStructureIds: plan.excludedStructureIds,
+    effectiveFirstChoiceStructureId: plan.effectiveFirstChoiceStructureId,
+    orderedStructures: plan.list.map((st) => ({
+      structureId: st.structureId,
+      structureName: st.structureName,
+      rank: st.rank,
+      fieldIds: st.fieldIds,
+      minPriceCents: st.minPriceCents,
+      maxPriceCents: st.maxPriceCents,
+      distanceKm: st.distanceKm,
+    })),
+    // one entry per field of the listed structures: conflict alternatives stay per field
+    orderedFields: legsOf.map((f) => ({
       fieldId: f.fieldId,
       structureId: f.structureId,
       fieldName: f.fieldName,
@@ -233,7 +306,7 @@ export async function createSearch(
           .values({
             userId,
             snapshot,
-            effectiveFirstChoiceFieldId: plan.effectiveFirstChoiceFieldId,
+            effectiveFirstChoiceStructureId: plan.effectiveFirstChoiceStructureId,
             mode: plan.mode,
             status: "SEARCHING",
             startAt: plan.startAt,
@@ -243,7 +316,7 @@ export async function createSearch(
         return r!;
       });
       await tx.insert(searchOptions).values(
-        plan.list.map((f) => ({
+        legsOf.map((f) => ({
           searchId: row.id,
           fieldId: f.fieldId,
           structureId: f.structureId,
@@ -257,8 +330,8 @@ export async function createSearch(
       if (opts.saveAsDefault && plan.recapEditable) {
         const patch = {
           automaticBookingDefault: plan.mode === "auto",
-          orderedFieldIds: plan.orderedFieldIds,
-          excludedFieldIds: plan.excludedFieldIds,
+          orderedStructureIds: plan.orderedStructureIds,
+          excludedStructureIds: plan.excludedStructureIds,
           updatedAt: new Date(),
         };
         await tx
@@ -284,7 +357,7 @@ export async function createSearch(
           entityId: row.id,
           actorUserId: userId,
           actorRole: "player",
-          payload: { mode: plan.mode, options: plan.list.length, startAt: plan.startAt, savedAsDefault: Boolean(opts.saveAsDefault && plan.recapEditable) },
+          payload: { mode: plan.mode, options: plan.list.length, fields: legsOf.length, startAt: plan.startAt, savedAsDefault: Boolean(opts.saveAsDefault && plan.recapEditable) },
         }),
       );
       c.events.push({ type: "search.updated", userId, searchId: row.id });

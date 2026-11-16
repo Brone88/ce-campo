@@ -309,8 +309,8 @@ export function adminStructuresRouter(): Router {
       await tx.delete(bookings).where(eq(bookings.structureId, id));
       await tx.delete(searchOptions).where(eq(searchOptions.structureId, id));
       await tx.delete(availabilityChecks).where(eq(availabilityChecks.structureId, id));
-      // la ricerca e' del giocatore e resta: perde solo il riferimento al campo
-      await tx.update(searches).set({ effectiveFirstChoiceFieldId: null }).where(inArray(searches.effectiveFirstChoiceFieldId, structureFields));
+      // la ricerca e' del giocatore e resta: perde solo il riferimento alla struttura
+      await tx.update(searches).set({ effectiveFirstChoiceStructureId: null }).where(eq(searches.effectiveFirstChoiceStructureId, id));
       await tx.delete(slotStates).where(inArray(slotStates.fieldId, structureFields));
       await tx.delete(delegationSlots).where(or(inArray(delegationSlots.delegationId, structureDelegations), inArray(delegationSlots.fieldId, structureFields)));
       await tx.delete(externalEvents).where(eq(externalEvents.structureId, id));

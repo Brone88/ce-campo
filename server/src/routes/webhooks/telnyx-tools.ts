@@ -111,13 +111,38 @@ async function auditTool(c: ToolCall, type: string, entityType: string, entityId
 
 /* ───────────────────────── Variabili dinamiche ───────────────────────── */
 
-/** Nome detto a voce -> elementi della lista: prima il nome esatto, poi la corrispondenza parziale (in entrambi i versi). */
+export const norm = (v: string) => v.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * Nome detto a voce -> elementi della lista: prima il nome uguale (senza maiuscole, accenti e punteggiatura), poi quelli
+ * che contengono quanto detto. Mai il verso opposto: «Campo 10» non è «Campo 1». Più di un risultato = ambiguo.
+ */
 export function matchByName<T extends { name: string }>(list: T[], spoken: string): T[] {
-  const wanted = spoken.trim().toLowerCase();
+  const wanted = norm(spoken);
   if (!wanted) return [];
-  const exact = list.filter((f) => f.name.toLowerCase() === wanted);
+  const exact = list.filter((f) => norm(f.name) === wanted);
   if (exact.length > 0) return exact;
-  return list.filter((f) => f.name.toLowerCase().includes(wanted) || wanted.includes(f.name.toLowerCase()));
+  return list.filter((f) => ` ${norm(f.name)} `.includes(` ${wanted} `));
+}
+
+/**
+ * ONE resolution for a field named by voice or typed: the name is looked up among ALL the active fields of the
+ * structure first; it counts only if the unique hit is inside `pool` (the fields somebody still wants). A unique hit
+ * outside the pool is an `outsider`: a real field nobody asked about, never to be recorded as free.
+ */
+export async function resolveNamedField<T extends { fieldId: string }>(
+  structureId: string,
+  pool: T[],
+  spoken: string | undefined,
+): Promise<{ named: Array<{ id: string; name: string }>; hit?: T; outsider: boolean }> {
+  if (!spoken?.trim()) return { named: [], outsider: false };
+  const active = await db
+    .select({ id: schema.fields.id, name: schema.fields.name })
+    .from(schema.fields)
+    .where(and(eq(schema.fields.structureId, structureId), eq(schema.fields.status, "active")));
+  const named = matchByName(active, spoken);
+  const hit = named.length === 1 ? pool.find((p) => p.fieldId === named[0]!.id) : undefined;
+  return { named, hit, outsider: named.length === 1 && !hit };
 }
 
 /**

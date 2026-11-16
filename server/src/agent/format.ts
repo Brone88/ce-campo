@@ -25,6 +25,14 @@ export function euro(cents: number): string {
   return `€ ${Number.isInteger(v) ? v : v.toFixed(2).replace(".", ",")}`;
 }
 
+/** «€ 30» quando il minimo e il massimo coincidono, altrimenti «€ 30–€ 40». */
+export function priceRange(minCents: number, maxCents: number): string {
+  return minCents === maxCents ? euro(minCents) : `${euro(minCents)}–${euro(maxCents)}`;
+}
+
+/** «1 campo» / «3 campi». */
+export const fieldCountLabel = (n: number): string => (n === 1 ? "1 campo" : `${n} campi`);
+
 /** Data/ora locale per il prompt: «domenica 1 novembre 2026, 18:42». */
 export function nowLabel(now: Date): string {
   return new Intl.DateTimeFormat("it-IT", {

@@ -162,7 +162,8 @@ async function groupLegs(c: Ctx, searchId: string, structureId: string): Promise
     .innerJoin(fields, eq(fields.id, searchOptions.fieldId))
     .innerJoin(structures, eq(structures.id, searchOptions.structureId))
     .where(and(eq(searchOptions.searchId, searchId), eq(searchOptions.structureId, structureId)))
-    .orderBy(asc(searchOptions.rank), asc(searchOptions.id));
+    // stable order among the fields of one structure: cheapest first, then name, then id
+    .orderBy(asc(searchOptions.rank), asc(searchOptions.priceCents), asc(fields.name), asc(searchOptions.fieldId));
   return rows.map((r) => ({ o: r.o, footballType: r.footballType, active: r.fieldStatus === "active" && r.structureStatus === "active" }));
 }
 

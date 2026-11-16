@@ -117,12 +117,35 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     expect(sent.telegram.some((m) => m.text === "Risposta registrata.")).toBe(false);
   });
 
-  it("WhatsApp: oltre 10 campi niente lista, un testo col link all'app; il tap su una riga della lista (list_reply) arriva al handler", async () => {
+  const waText = (from: string, text: string) =>
+    request(app)
+      .post("/webhooks/telnyx-whatsapp")
+      .set("Content-Type", "application/json")
+      .send(JSON.stringify({ data: { event_type: "whatsapp.messages", id: randomUUID(), payload: { messages: [{ id: randomUUID(), from, type: "text", text: { body: text } }] } } }));
+
+  it("WhatsApp: oltre 10 campi è una domanda aperta con i nomi; il nome scritto prenota il campo giusto; un errore di battitura richiede", async () => {
     const x = await scenario(11, 46);
     await wa(x.phone, `chk:${x.check.id}:y`);
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text.includes(`/gestore/calendario?verifica=${x.check.id}`))).toBe(true));
-    expect(sent.whatsapp.some((m) => m.list)).toBe(false);
+    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text.includes("Scrivi il nome del campo: "))).toBe(true));
+    const q = sent.whatsapp.find((m) => m.text.includes("Scrivi il nome del campo: "))!;
+    expect(q.list).toBeUndefined();
+    expect(q.buttons).toBeUndefined();
+    expect(q.text.startsWith("Quale campo è libero?\n")).toBe(true);
+    expect(q.text).toContain("Campo 3");
 
+    await waText(x.phone, "campo"); // matches every field: the choices again
+    await vi.waitFor(() => expect(sent.whatsapp.filter((m) => m.text.includes("Scrivi il nome del campo: ")).length).toBe(2));
+    expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "CHECKING" });
+
+    await waText(x.phone, "il campo 3, grazie");
+    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text === "Risposta registrata.")).toBe(true));
+    expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "ANSWERED", fieldId: x.fields[2]!.id });
+  });
+
+  it("WhatsApp: il tap su una riga della lista (list_reply) arriva al handler", async () => {
+    const x = await scenario(4, 48);
+    await wa(x.phone, `chk:${x.check.id}:y`);
+    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.list)).toBe(true));
     await request(app)
       .post("/webhooks/telnyx-whatsapp")
       .set("Content-Type", "application/json")
@@ -131,10 +154,94 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "ANSWERED", fieldId: (await candidatesOf(x.check.id)).find((c) => c.ord === 3)!.fieldId });
   });
 
+  it("Telegram: il nome scritto prenota il campo", async () => {
+    const x = await scenario(2, 49);
+    await tg(x.tgId, `chk:${x.check.id}:y`);
+    await vi.waitFor(() => expect(sent.telegram.some((m) => m.text.startsWith("Quale campo è libero?"))).toBe(true));
+    await request(app)
+      .post("/webhooks/telegram")
+      .set("X-Telegram-Bot-Api-Secret-Token", env.TELEGRAM_WEBHOOK_SECRET!)
+      .send({ update_id: Math.floor(Math.random() * 2e9), message: { text: "campo 2", chat: { id: Number(x.tgId), type: "private" }, from: { id: Number(x.tgId) } } });
+    await vi.waitFor(() => expect(sent.telegram.some((m) => m.text === "Risposta registrata.")).toBe(true));
+    expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "ANSWERED", fieldId: x.fields[1]!.id });
+  });
+
+  it("due verifiche in attesa del campo: il nome vale solo se è di una sola; altrimenti passa all'agente", async () => {
+    const s = await world.structure();
+    const a = await world.field(s.id, { name: `Alfa ${randomUUID().slice(0, 4)}` });
+    const b = await world.field(s.id, { name: `Beta ${randomUUID().slice(0, 4)}` });
+    const p = await world.player({ order: [a.id, b.id] });
+    const p2 = await world.player({ order: [a.id, b.id] });
+    const start1 = slot(50);
+    const start2 = slot(51);
+    await search(p.id, start1);
+    await search(p2.id, start2);
+    const actor = { userId: s.gestoreId, role: "gestore" as const, channel: "whatsapp" as const };
+    for (const st of [start1, start2]) await answerCheck({ checkId: (await checkFor(a.id, st))!.id, answer: "yes", actor: { ...actor, channel: "pwa" } });
+    // drop Beta from the second check only
+    const second = (await checkFor(a.id, start2))!;
+    await db.update(schema.availabilityCheckFields).set({ droppedAt: new Date(), droppedReason: "test" }).where(and(eq(schema.availabilityCheckFields.checkId, second.id), eq(schema.availabilityCheckFields.fieldId, b.id)));
+
+    const { answerTypedField } = await import("../../src/routes/webhooks/field-reply");
+    expect((await answerTypedField(s.gestoreId, a.name, actor, `wa:txt:${randomUUID()}`, { channel: "whatsapp", externalKey: "x" })).kind).toBe("none"); // Alfa is in both
+    expect((await answerTypedField(s.gestoreId, "qualcosa", actor, `wa:txt:${randomUUID()}`, { channel: "whatsapp", externalKey: "x" })).kind).toBe("none");
+    expect((await answerTypedField(s.gestoreId, b.name, actor, `wa:txt:${randomUUID()}`, { channel: "whatsapp", externalKey: "x" })).kind).toBe("answered"); // Beta only in the first
+    expect(await checkFor(a.id, start1)).toMatchObject({ status: "ANSWERED", fieldId: b.id });
+  });
+
   it("verifica non più attiva: risposta dedicata", async () => {
     const x = await scenario(2, 44);
     await answerCheck({ checkId: x.check.id, answer: "no", actor: { userId: x.s.gestoreId, role: "gestore", channel: "pwa" } });
     await tg(x.tgId, `chf:${x.check.id}:1`);
     await vi.waitFor(() => expect(sent.telegram.some((m) => m.text === "Verifica non più attiva.")).toBe(true));
+  });
+
+  describe("testo scritto dal gestore (answerTypedField)", () => {
+    const actorOf = (id: string) => ({ userId: id, role: "gestore" as const, channel: "whatsapp" as const });
+    const conv = (externalKey: string) => ({ channel: "whatsapp" as const, externalKey });
+
+    it("un testo che non è un nome di campo va all'agente; un nome con convenevoli vale", async () => {
+      const x = await scenario(2, 52);
+      await answerCheck({ checkId: x.check.id, answer: "yes", actor: { ...actorOf(x.s.gestoreId), channel: "pwa" } });
+      const { answerTypedField } = await import("../../src/routes/webhooks/field-reply");
+      for (const t of ["no scusa è occupato", "ok grazie", "👍", ""]) {
+        expect((await answerTypedField(x.s.gestoreId, t, actorOf(x.s.gestoreId), `wa:txt:${randomUUID()}`, conv(x.phone))).kind).toBe("none");
+      }
+      expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "CHECKING" });
+      const r = await answerTypedField(x.s.gestoreId, "Il campo 2 grazie", actorOf(x.s.gestoreId), `wa:txt:${randomUUID()}`, conv(x.phone));
+      expect(r.kind).toBe("answered");
+      expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "ANSWERED", fieldId: x.fields[1]!.id });
+    });
+
+    it("un campo vero ma che nessuno vuole non si prenota: richiede le scelte", async () => {
+      const x = await scenario(3, 53);
+      const { answerTypedField } = await import("../../src/routes/webhooks/field-reply");
+      const cands = await candidatesOf(x.check.id);
+      await db.update(schema.availabilityCheckFields).set({ droppedAt: new Date(), droppedReason: "test" }).where(and(eq(schema.availabilityCheckFields.checkId, x.check.id), eq(schema.availabilityCheckFields.fieldId, cands[2]!.fieldId)));
+      await answerCheck({ checkId: x.check.id, answer: "yes", actor: { ...actorOf(x.s.gestoreId), channel: "pwa" } });
+      const name = x.fields.find((f) => f.id === cands[2]!.fieldId)!.name;
+      const r = await answerTypedField(x.s.gestoreId, name, actorOf(x.s.gestoreId), `wa:txt:${randomUUID()}`, conv(x.phone));
+      expect(r.kind).toBe("reask");
+      expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "CHECKING" });
+    });
+
+    it("un numero o una lettera sola non è un nome di campo se l'agente ha appena mostrato opzioni numerate", async () => {
+      const w2 = new World();
+      const s = await w2.structure();
+      const f1 = await w2.field(s.id, { name: "1" });
+      const f2 = await w2.field(s.id, { name: "2" });
+      const p = await w2.player({ order: [f1.id, f2.id] });
+      const start = slot(54);
+      await search(p.id, start);
+      const check = (await checkFor(f1.id, start))!;
+      await answerCheck({ checkId: check.id, answer: "yes", actor: { userId: s.gestoreId, role: "gestore", channel: "pwa" } });
+      const key = `+39333${Math.floor(1000000 + Math.random() * 8999999)}`;
+      const { answerTypedField } = await import("../../src/routes/webhooks/field-reply");
+      await db.insert(schema.conversations).values({ channel: "whatsapp", externalKey: key, userId: s.gestoreId, role: "gestore", scope: { agent: { last: { options: [{ n: 1, actionId: "a", label: "x" }, { n: 2, actionId: "b", label: "y" }] } } } });
+      expect((await answerTypedField(s.gestoreId, "2", actorOf(s.gestoreId), `wa:txt:${randomUUID()}`, conv(key))).kind).toBe("none");
+      await db.update(schema.conversations).set({ scope: null }).where(eq(schema.conversations.externalKey, key));
+      expect((await answerTypedField(s.gestoreId, "2", actorOf(s.gestoreId), `wa:txt:${randomUUID()}`, conv(key))).kind).toBe("answered");
+      await w2.cleanup();
+    });
   });
 });

@@ -54,7 +54,7 @@ describe("typed client against the real API", () => {
       const me = await api.me.get();
       expect(me).toMatchObject({ canBook: true, missing: [], user: { id: p.id } });
       const prefs = await api.me.prefs();
-      expect(prefs.orderedFieldIds).toEqual([f1.id, f2.id]);
+      expect(prefs.orderedStructureIds).toEqual([s1.id, s2.id]);
       await g.gestore.updateStructure({ street: "Via Roma", streetNumber: "1", postalCode: "00100", city: "Roma", lat: 41.9, lng: 12.5 }, s2.id);
       // L'API accetta solo coordinate italiane; il test world sta altrove: si rimette la struttura accanto al giocatore.
       const [orig] = await db.select({ lat: schema.structures.lat, lng: schema.structures.lng }).from(schema.structures).where(eq(schema.structures.id, s1.id));
@@ -64,7 +64,9 @@ describe("typed client against the real API", () => {
 
       const start = slot(60).toISOString();
       const prev = await api.player.previewSearch({ startAt: start });
-      expect(prev.list.map((x) => x.fieldId)).toEqual([f1.id, f2.id]);
+      expect(prev.list.map((x) => x.structureId)).toEqual([s1.id, s2.id]);
+      expect(prev.list[0]).toMatchObject({ fieldIds: [f1.id], minPriceCents: 8000, maxPriceCents: 8000 });
+      expect(prev.effectiveFirstChoiceStructureId).toBe(s1.id);
       const created = await api.player.createSearch({ startAt: start });
       expect(created.search.options).toHaveLength(2);
       // l'opzione porta struttura e tipo di campo: le pagine non consultano piu' il catalogo
@@ -80,11 +82,12 @@ describe("typed client against the real API", () => {
       const c2 = (await checkFor(f2.id, slot(60)))!;
       expect(checks.checks[0]!.id).toBe(c2.id);
       expect(await g.gestore.answerCheck(c2.id, { answer: "yes" })).toEqual({ status: "applied" });
-      const opt = (await api.player.search(created.search.id)).search.options.find((o) => o.fieldId === f2.id)!;
+      const opt = (await api.player.search(created.search.id)).search.options.find((o) => o.structureId === s2.id)!;
       expect(opt.state).toBe("available");
+      expect(opt).toMatchObject({ fieldId: f2.id, priceCents: 8000, fieldCount: 1 });
 
-      const a1 = await api.player.acceptOption(created.search.id, opt.id, "k-1");
-      const a2 = await api.player.acceptOption(created.search.id, opt.id, "k-1");
+      const a1 = await api.player.acceptOption(created.search.id, opt.optionId!, "k-1");
+      const a2 = await api.player.acceptOption(created.search.id, opt.optionId!, "k-1");
       expect(a2.bookingId).toBe(a1.bookingId);
       expect(a2.duplicate).toBe(true);
       expect((await api.player.bookings()).bookings[0]).toMatchObject({ id: a1.bookingId, status: "BOOKED" });

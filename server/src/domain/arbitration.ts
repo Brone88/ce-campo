@@ -336,12 +336,12 @@ export async function arbitrateSlot(c: Ctx, fieldId: string, start: Date, end: D
   const byFifo = (a: (typeof cands)[number], b: (typeof cands)[number]) =>
     a.search.createdAt.getTime() - b.search.createdAt.getTime() || a.search.id.localeCompare(b.search.id);
 
-  const tier1 = cands.filter((r) => r.search.effectiveFirstChoiceFieldId === fieldId).sort(byFifo);
+  const tier1 = cands.filter((r) => r.search.effectiveFirstChoiceStructureId === r.option.structureId).sort(byFifo);
   const tier2 = cands
-    .filter((r) => r.search.effectiveFirstChoiceFieldId !== fieldId && r.search.mode === "auto")
+    .filter((r) => r.search.effectiveFirstChoiceStructureId !== r.option.structureId && r.search.mode === "auto")
     .sort(byFifo);
   const tier3 = cands
-    .filter((r) => r.search.effectiveFirstChoiceFieldId !== fieldId && r.search.mode !== "auto")
+    .filter((r) => r.search.effectiveFirstChoiceStructureId !== r.option.structureId && r.search.mode !== "auto")
     .sort(byFifo);
 
   for (const r of tier1) {

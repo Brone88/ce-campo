@@ -21,7 +21,7 @@ import {
   type Actor,
   type SearchDraft,
 } from "../domain";
-import { buildList, loadCatalog } from "../domain/catalog";
+import { buildStructureList, loadCatalog } from "../domain/catalog";
 import { dayLabel, euro, hhmm, slotLabel } from "./format";
 import { draftToSearch } from "./draft";
 import { gestoreFields, pendingChecks, playerBooking, structureBooking } from "./queries";
@@ -132,17 +132,19 @@ export async function showRecap(
     return { status: "active_search_exists", searchId: active.id, activeSearchStart: active.startAt.toISOString() };
   }
   const p = await previewSearch(t.user.id, draft, mode ? { mode } : undefined);
-  if ("error" in p) return { status: "error", error: p.error };
+  if ("error" in p) {
+    if (p.error === "football_type_required") t.widgets.push({ type: "info", text: t.c.text.needFormat });
+    return { status: "error", error: p.error };
+  }
   if (!p.verification.ok) {
     t.widgets.push(...completeAccessWidgets(t, p.verification.missing));
     return { status: "verification_required", missing: p.verification.missing };
   }
   if (p.list.length === 0) {
     t.widgets.push({ type: "result_card", state: "unavailable", title: t.c.title.noFields });
-    const requested = p.criteria.footballType;
-    if (requested == null) return { status: "no_eligible_fields", reason: "filters" };
-    const others = buildList(await loadCatalog(), p.orderedFieldIds, p.excludedFieldIds, { ...p.criteria, footballType: null });
-    const availableFootballTypes = [...new Set(others.map((f) => f.footballType))].sort((a, b) => a - b);
+    const requested = p.criteria.footballType!; // the format is required: the plan has one
+    const others = buildStructureList(await loadCatalog(), p.orderedStructureIds, p.excludedStructureIds, { ...p.criteria, footballType: null });
+    const availableFootballTypes = [...new Set(others.flatMap((st) => st.fields.map((f) => f.footballType)))].sort((a, b) => a - b);
     if (availableFootballTypes.length === 0) return { status: "no_eligible_fields", reason: "filters" };
     return { status: "no_eligible_fields", reason: "format", requestedFootballType: requested, availableFootballTypes };
   }
@@ -156,7 +158,7 @@ export async function showRecap(
   });
   t.conv.scope.recap = recap;
   t.widgets.push(recapWidget(t, p, recap));
-  return { status: "recap_shown", mode: p.mode, fields: p.list.length, startAt: p.startAt.toISOString(), recapEditable: p.recapEditable };
+  return { status: "recap_shown", mode: p.mode, structures: p.list.length, fields: p.list.reduce((n, st) => n + st.fieldIds.length, 0), startAt: p.startAt.toISOString(), recapEditable: p.recapEditable };
 }
 
 export async function startSearch(t: TurnCtx, recapId: string, actionId?: string): Promise<{ ok: boolean; text: string; code?: string }> {
@@ -174,6 +176,10 @@ export async function startSearch(t: TurnCtx, recapId: string, actionId?: string
     if (r.error === "verification_required") {
       t.widgets.push(...completeAccessWidgets(t, r.missing));
       return { ok: false, code: r.error, text: t.c.text.completeAccessBody };
+    }
+    if (r.error === "football_type_required") {
+      t.widgets.push({ type: "info", text: t.c.text.needFormat });
+      return { ok: false, code: r.error, text: t.c.text.needFormat };
     }
     if (r.error === "no_eligible_fields") {
       t.widgets.push({ type: "result_card", state: "unavailable", title: t.c.title.noFields });

@@ -1,10 +1,10 @@
 # 03 · Gestore: account, verifica, calendario, deleghe, canali
 
-**Versione:** 2026-11-01
+**Versione:** 2026-11-16 (verifica per struttura e formato, Trello #45/#47)
 **Fonti:**
 - Figma UC13–UC22, UC27, UC28, UC31–UC36;
 - `01-flusso-prenotazione.md` §4, §6, §7, §8;
-- decisioni D1, D2, D7, D12 in `00-decisioni.md`.
+- decisioni D1, D2, D7, D12, D22 in `00-decisioni.md`.
 
 Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'interfaccia è la stessa PWA, con navigazione **Chat · Calendario · Account**. Nella vista gestore l'header mostra «GESTORE». Il contatore consumi e crediti del Figma **non** c'è (D19): i costi si vedono solo nel report admin.
 
@@ -24,13 +24,28 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 
 ## 2. Verifica anonima di disponibilità (UC13–UC15, UC23)
 
-- Per ogni slot `(structureId, fieldId, startAt, endAt)` in stato `UNKNOWN` parte **una sola** domanda, condivisa da tutte le ricerche interessate (single-flight). Non contiene **nessun dato del giocatore**.
+- **Una domanda per struttura e formato.** Per ogni `(structureId, footballType, startAt, endAt)` con almeno un campo in stato `UNKNOWN` parte **una sola** domanda, condivisa da tutte le ricerche interessate (single-flight). Anche se la struttura ha più campi di quel formato (Antistadio con due campi di calcio a 5) il gestore riceve una richiesta sola. Gestore e struttura sono 1:1. Non contiene **nessun dato del giocatore** e non nomina nessun campo: i campi che possono rispondere sono tutti i campi attivi di quel formato con lo slot `UNKNOWN` (i «candidati»).
+- **Messaggio** (WhatsApp, Telegram, PWA, chat): «{agentName} · verifica disponibilità», poi «Struttura: …», «Campo: calcio a N», «Quando: …» e la domanda **«Hai un campo libero?»**. Bottoni «Sì, libero» / «No, occupato». L'email è solo informativa: contiene il testo della domanda, senza bottoni né link; il gestore risponde dalla PWA (o da un altro canale), non dalla mail.
 - **Canale della domanda:**
   - nella chat della PWA del gestore sempre, con le card «Sì, libero» / «No, occupato»;
-  - sul canale preferito: bottoni WhatsApp, inline keyboard Telegram, link nella mail;
+  - sul canale preferito: bottoni WhatsApp, inline keyboard Telegram; l'email porta solo il testo (si risponde dalla PWA);
   - a voce, solo in fallback (§5).
-- **SÌ** (UC14): lo slot diventa `VERIFIED_FREE`, **non riservato**. «Puoi ancora ricevere prenotazioni esterne: comunicamele subito.»
-- **NO** (UC15): lo slot non viene proposto. {agentName} chiede l'intervallo occupato e il motivo («Prenotazione esterna», «Manutenzione», «Chiusura»), poi «Registra indisponibilità». Risultato: «Calendario aggiornato».
+- **SÌ** (UC14):
+  - con **un solo campo possibile** (un solo candidato voluto da una ricerca attiva) la verifica si chiude subito: il campo diventa `VERIFIED_FREE`, **non riservato**. «Puoi ancora ricevere prenotazioni esterne: comunicamele subito.»
+  - con **più campi possibili** il sì non basta: la verifica resta aperta e {agentName} chiede **«Quale campo è libero?»**. Il messaggio ripete in una riga di contesto struttura, formato e orario («Antistadio · calcio a 5 · sabato 21 novembre alle 21:00 (fino alle 22:30)»). Solo dopo la scelta il campo è `VERIFIED_FREE` e parte la prenotazione di chi lo aspetta; gli altri campi tornano da verificare.
+  - Il seguito arriva sempre dentro la finestra di 24 ore di WhatsApp, perché è la risposta a un messaggio del gestore.
+- **Come si sceglie il campo:**
+  - **WhatsApp:** fino a 3 campi bottoni (titolo di massimo 20 caratteri); da 4 a 10 una **lista** («Scegli il campo», righe di massimo 24 caratteri); oltre 10 una **domanda aperta** («Scrivi il nome del campo: …») a cui il gestore risponde scrivendo il nome.
+  - **Telegram:** un bottone inline per campo, uno per riga. Anche qui si può scrivere il nome.
+  - **Nome scritto a mano** (WhatsApp e Telegram): il messaggio è risolto dal server **prima** dell'agente, con corrispondenza esatta e poi parziale; se è ambiguo o non corrisponde, la domanda viene ripetuta con le scelte.
+  - I bottoni portano `chf:<checkId>:<ord>`: `ord` è il numero d'ordine stabile del campo nella verifica. Un id di campo (UUID) non entrerebbe nei 64 byte che Telegram concede ai `callback_data`.
+  - **PWA:** nella card della verifica, dopo il sì, compare l'elenco dei campi da scegliere (`POST /api/gestore/checks/:id/answer` con `fieldId`); titoli «Struttura · calcio a N» nelle Notifiche e nel Calendario.
+  - **Chat:** l'agente mostra un'azione per campo (`check_field`) e accetta il nome scritto.
+  - **Voce:** la risposta passa da `record-structure-response` con `field_name` opzionale, risolto nella route **prima** di registrare. Se il nome manca o è ambiguo la route risponde `needs_clarification` con le opzioni e **non consuma** la chiave di idempotenza, così l'assistente può richiamare con il nome giusto.
+- **Scelta non più valida e riproposta.** Se tra il sì e la scelta un campo è stato prenotato da altri o occupato, esce dall'elenco. Se il gestore tocca un campo non più disponibile riceve «Quel campo non è più disponibile.» e le scelte rimaste; se ne resta uno solo, quello è la risposta. Se il campo scelto viene prenotato da un'altra ricerca subito dopo la scelta, le ricerche che aspettavano un altro campo ricevono una nuova verifica su quello («sì al campo A, A già preso»: nuova domanda sul campo B).
+- **Ritiro del sì:** finché il campo non è stato scelto il gestore può dire «No» al posto del campo, e vale come NO. Una scelta già registrata non si cambia: la risposta tardiva è `stale` (a voce: «La risposta è già registrata: per cambiarla usa l'app.»).
+- **NO** (UC15): la struttura non ha **nessun campo libero** di quel formato in quell'orario. Tutti i candidati ancora vivi risultano occupati **per l'orario richiesto**; l'intervallo più largo che il gestore indica si applica solo se la domanda riguardava di fatto un campo solo. {agentName} chiede l'intervallo occupato e il motivo («Prenotazione esterna», «Manutenzione», «Chiusura»), poi «Registra indisponibilità». Risultato: «Calendario aggiornato».
+- **Senza scelta:** se il sì resta senza campo, dopo circa 10 minuti (`GESTORE_FIELD_CHOICE_MINUTES`) la telefonata di riserva (§5) chiede **solo quale campo**; se anche questa non ha esito la verifica scade e i campi tornano da verificare.
 - Risposte tardive, duplicate o superate da eventi più recenti non riaprono slot occupati (versione dello slot).
 
 ## 3. Occupazioni esterne e liberazione (UC16, UC19, UC20)
@@ -76,7 +91,7 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 
 **Regola di fallback**
 - Il fallback scatta solo se una **verifica di disponibilità** resta senza risposta per `GESTORE_CHECK_FALLBACK_MINUTES`. In quel caso parte una chiamata Telnyx con l'assistente vocale, dentro la prossima fascia consentita.
-- La chiamata pone la stessa domanda anonima. La risposta passa dal tool `record-structure-response`.
+- La chiamata pone la stessa domanda anonima, sul formato: «Hai un campo da calcio a N libero …?». Se il gestore aveva già detto sì ma non ha scelto il campo, la chiamata ha fase `choose_field` e chiede solo «quale?» tra i campi voluti. La risposta passa dal tool `record-structure-response` (con `field_name` quando i campi sono più d'uno).
 - Se la verifica riceve risposta prima dell'inizio della fascia, la chiamata si annulla.
 - La **notifica di prenotazione** non usa mai il fallback.
 
@@ -146,7 +161,7 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 |---|---|
 | `POST /api/gestore/register`, `POST /api/gestore/phone/otp/*` | UC27 |
 | `GET/PUT /api/gestore/structure`, `GET/POST/PUT /api/gestore/fields[/:id]` | struttura e campi |
-| `GET /api/gestore/checks`, `POST /api/gestore/checks/:id/answer` `{answer: yes|no, busyFrom?, busyTo?, reason?}` | verifiche |
+| `GET /api/gestore/checks`, `POST /api/gestore/checks/:id/answer` `{answer: yes|no, fieldId?, busyFrom?, busyTo?, reason?}` | verifiche per struttura e formato (`footballType`, `candidates`, `yesAt`); `fieldId` sceglie il campo dopo il sì |
 | `POST /api/gestore/external-events`, `PATCH/DELETE /api/gestore/external-events/:id` | occupazioni esterne |
 | `GET /api/gestore/calendar?fieldId&from&to` | calendario |
 | `POST /api/gestore/delegations` `{kind: single|multi|recurring, …}`, `POST /api/gestore/delegations/preview`, `POST /api/gestore/delegations/:id/revoke` | deleghe |

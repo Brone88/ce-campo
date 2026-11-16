@@ -6,6 +6,10 @@ export const euro = (cents: number): string => {
   return `€ ${Number.isInteger(v) ? v : v.toFixed(2).replace(".", ",")}`;
 };
 
+/** «€ 30» se il minimo e il massimo coincidono, altrimenti «€ 30–€ 40». */
+export const priceRange = (minCents: number, maxCents: number): string =>
+  minCents === maxCents ? euro(minCents) : `${euro(minCents)}–${euro(maxCents)}`;
+
 const timeFmt = new Intl.DateTimeFormat(LOCALE, { hour: "2-digit", minute: "2-digit" });
 const dayFmt = new Intl.DateTimeFormat(LOCALE, { weekday: "long", day: "numeric", month: "long" });
 const shortFmt = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "long" });

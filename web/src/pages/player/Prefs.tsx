@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FOOTBALL_TYPES, type Environment, type FootballType, type Prefs as PrefsData, type SearchMode } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
@@ -27,6 +27,17 @@ export function Prefs() {
   const prefs = useQuery({ queryKey: ["me", "prefs"], queryFn: () => api.me.prefs() });
   const catalog = useQuery({ queryKey: ["catalog"], queryFn: () => api.player.catalog(), staleTime: 5 * 60_000 });
   const fields = catalog.data?.fields ?? [];
+  // una riga per struttura: il giocatore ordina ed esclude strutture, non campi
+  const structures = useMemo(() => {
+    const m = new Map<string, { structureId: string; structureName: string; lat: number | null; lng: number | null; types: number[] }>();
+    for (const f of fields) {
+      const s = m.get(f.structureId) ?? { structureId: f.structureId, structureName: f.structureName, lat: f.lat, lng: f.lng, types: [] };
+      if (!s.types.includes(f.footballType)) s.types.push(f.footballType);
+      m.set(f.structureId, s);
+    }
+    for (const s of m.values()) s.types.sort((a, b) => a - b);
+    return m;
+  }, [fields]);
 
   const [order, setOrder] = useState<string[]>([]);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
@@ -43,11 +54,11 @@ export function Prefs() {
     const p = prefs.data;
     if (!p || !catalog.data || seeded) return;
     setSeeded(true);
-    const known = new Set(catalog.data.fields.map((f) => f.fieldId));
-    const listed = p.orderedFieldIds.filter((id) => known.has(id));
-    const rest = catalog.data.fields.map((f) => f.fieldId).filter((id) => !listed.includes(id));
+    const known = new Set(catalog.data.fields.map((f) => f.structureId));
+    const listed = p.orderedStructureIds.filter((id) => known.has(id));
+    const rest = [...known].filter((id) => !listed.includes(id));
     setOrder([...listed, ...rest]);
-    setExcluded(new Set(p.excludedFieldIds));
+    setExcluded(new Set(p.excludedStructureIds));
     setType(p.footballType);
     setRadius(p.radiusKm);
     setEnv(p.environment ?? "");
@@ -86,8 +97,8 @@ export function Prefs() {
     server &&
     save.mutate({
       ...withoutHome(server),
-      orderedFieldIds: order,
-      excludedFieldIds: [...excluded],
+      orderedStructureIds: order,
+      excludedStructureIds: [...excluded],
       footballType: type,
       radiusKm: radius,
       environment: env === "" ? null : env,
@@ -95,7 +106,6 @@ export function Prefs() {
     });
   const saveMode = () => server && save.mutate({ ...withoutHome(server), automaticBookingDefault: mode === "auto" });
 
-  const byId = new Map(fields.map((f) => [f.fieldId, f]));
   const home = server?.home;
 
   return (
@@ -107,11 +117,12 @@ export function Prefs() {
 
       <ol className={form.form}>
         {order.map((id, i) => {
-          const f = byId.get(id);
+          const f = structures.get(id);
           if (!f) return null;
           const off = excluded.has(id);
           const dist = home && f.lat != null && f.lng != null ? km(distanceKm(home, { lat: f.lat, lng: f.lng })) : null;
-          const state = off ? t("prefs.excluded") : t("prefs.included");
+          const types = f.types.map((n) => t("form.sportOption", { n })).join(", ");
+          const state = off ? t("prefs.structureExcluded") : t("prefs.structureIncluded");
           return (
             <li
               key={id}
@@ -127,8 +138,12 @@ export function Prefs() {
             >
               <Row
                 indicator={String(i + 1).padStart(2, "0")}
-                title={`${f.structureName} · ${f.footballType}`}
-                subtitle={dist ? t("prefs.rowMeta", { state, km: dist }) : state}
+                title={f.structureName}
+                subtitle={
+                  dist
+                    ? t("prefs.structureMetaKm", { types, state, km: dist })
+                    : t("prefs.structureMeta", { types, state })
+                }
                 muted={off}
                 controls={
                   <>
@@ -148,7 +163,7 @@ export function Prefs() {
           );
         })}
       </ol>
-      <InfoNote>{t("prefs.un-campo-escluso-non-verra-contattat")}</InfoNote>
+      <InfoNote>{t("prefs.structureExcludedNote")}</InfoNote>
 
       <section className={form.form}>
         <h2 className={styles.heading}>{t("prefs.filtri-predefiniti")}</h2>

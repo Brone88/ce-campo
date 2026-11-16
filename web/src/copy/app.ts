@@ -75,6 +75,16 @@ export const app = {
   "form.noFields": "Nessun campo ammesso con questi filtri.", // TODO(copy:app)
   "form.invalidDate": "Scegli una data e un’ora future.", // TODO(copy:app)
 
+  // Righe per struttura (ricerca, riepilogo, preferenze): testi che il design non scrive
+  "structure.fields.one": "1 campo", // TODO(copy:app)
+  "structure.fields.many": "{n} campi", // TODO(copy:app)
+  "prefs.structureExcludedNote": "Una struttura esclusa non verrà contattata né prenotata, anche se è libera.", // TODO(copy:app): il Figma parla di campo, le preferenze ora sono per struttura
+  "search.recap.excludedStructuresNote": "Sono escluse le strutture che hai disattivato nel profilo. I prezzi sono quelli autorizzati.", // TODO(copy:app): il Figma parla di campi
+  "prefs.structureIncluded": "Inclusa", // TODO(copy:app)
+  "prefs.structureExcluded": "Esclusa", // TODO(copy:app)
+  "prefs.structureMeta": "{types} · {state}", // TODO(copy:app)
+  "prefs.structureMetaKm": "{types} · {state} · {km} km", // TODO(copy:app)
+
   // Riepilogo (UC03)
   "recap.summary": "{when} · Calcetto {n} · {min} minuti · raggio {km} km", // TODO(copy:app)
 
@@ -141,7 +151,6 @@ export const app = {
   "prefs.excluded": "Escluso", // TODO(copy:app)
   "prefs.exclude": "Escludi", // TODO(copy:app)
   "prefs.reactivate": "Riattiva", // TODO(copy:app)
-  "prefs.rowMeta": "{state} · {km} km", // TODO(copy:app)
 
   // Canali (UC24)
   "channels.linkWhatsapp": "Collega WhatsApp", // TODO(copy:app)

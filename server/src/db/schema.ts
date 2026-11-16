@@ -334,12 +334,12 @@ export const playerPrefs = pgTable(
     userId: uuid("user_id")
       .primaryKey()
       .references(() => users.id, { onDelete: "cascade" }),
-    /** Array ordinato di fieldId (preferenza persistente). */
-    orderedFieldIds: jsonb("ordered_field_ids")
+    /** Array ordinato di structureId (preferenza persistente). */
+    orderedStructureIds: jsonb("ordered_structure_ids")
       .$type<string[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
-    excludedFieldIds: jsonb("excluded_field_ids")
+    excludedStructureIds: jsonb("excluded_structure_ids")
       .$type<string[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
@@ -364,7 +364,7 @@ export const searches = pgTable(
       .notNull()
       .references(() => users.id),
     snapshot: jsonb("snapshot").notNull(),
-    effectiveFirstChoiceFieldId: uuid("effective_first_choice_field_id").references(() => fields.id),
+    effectiveFirstChoiceStructureId: uuid("effective_first_choice_structure_id").references(() => structures.id),
     mode: text("mode", { enum: SEARCH_MODES }).notNull(),
     status: text("status", { enum: SEARCH_STATUSES }).notNull().default("SEARCHING"),
     startAt: ts("start_at").notNull(),

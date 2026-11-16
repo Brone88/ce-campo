@@ -26,8 +26,18 @@ export interface Criteria {
   location?: { lat: number; lng: number } | null;
 }
 
-export interface ListedField extends CatalogField {
+export interface ListedStructure {
+  structureId: string;
+  structureName: string;
+  /** 1-based position in the player's order; every field of the structure shares it. */
   rank: number;
+  /** The fields of the structure that pass the filters (ordered by name). */
+  fieldIds: string[];
+  fieldNames: string[];
+  fields: CatalogField[];
+  minPriceCents: number;
+  maxPriceCents: number;
+  environments: Array<"indoor" | "outdoor">;
   distanceKm: number | null;
 }
 
@@ -63,53 +73,74 @@ export async function loadCatalog(): Promise<CatalogField[]> {
 }
 
 /**
- * The global preference order, completed with catalog fields the player never ranked (stable by names).
+ * The structure preference order, completed with the structures the player never ranked (stable by name).
  * Filters never reorder it: they only hide (docs/01 §2.1).
  */
-export function globalOrder(catalog: CatalogField[], orderedFieldIds: string[]): CatalogField[] {
-  const byId = new Map(catalog.map((f) => [f.fieldId, f]));
+export function structureOrder(catalog: CatalogField[], orderedStructureIds: string[]): string[] {
+  const names = new Map<string, string>();
+  for (const f of catalog) names.set(f.structureId, f.structureName);
   const seen = new Set<string>();
-  const out: CatalogField[] = [];
-  for (const id of orderedFieldIds) {
-    const f = byId.get(id);
-    if (f && !seen.has(id)) {
-      out.push(f);
+  const out: string[] = [];
+  for (const id of orderedStructureIds) {
+    if (names.has(id) && !seen.has(id)) {
+      out.push(id);
       seen.add(id);
     }
   }
-  const rest = catalog
-    .filter((f) => !seen.has(f.fieldId))
-    .sort(
-      (a, b) =>
-        a.structureName.localeCompare(b.structureName) ||
-        a.fieldName.localeCompare(b.fieldName) ||
-        a.fieldId.localeCompare(b.fieldId),
-    );
+  const rest = [...names.keys()]
+    .filter((id) => !seen.has(id))
+    .sort((a, b) => names.get(a)!.localeCompare(names.get(b)!) || a.localeCompare(b));
   return [...out, ...rest];
 }
 
-/** Filtered list in global relative order; rank is 1-based; `list[0]` is the effective first choice. */
-export function buildList(
+/**
+ * Filtered list of structures in preference order; rank is 1-based; `list[0]` is the effective first choice.
+ * A structure is listed when at least one of its fields passes the filters (format, environment, price per field,
+ * radius); its price is the range of those fields.
+ */
+export function buildStructureList(
   catalog: CatalogField[],
-  orderedFieldIds: string[],
-  excludedFieldIds: string[],
+  orderedStructureIds: string[],
+  excludedStructureIds: string[],
   criteria: Criteria,
-): ListedField[] {
-  const excluded = new Set(excludedFieldIds);
-  const result: ListedField[] = [];
-  for (const f of globalOrder(catalog, orderedFieldIds)) {
-    if (excluded.has(f.fieldId)) continue;
+): ListedStructure[] {
+  const excluded = new Set(excludedStructureIds);
+  const byStructure = new Map<string, CatalogField[]>();
+  for (const f of catalog) {
+    if (excluded.has(f.structureId)) continue;
     if (criteria.footballType != null && f.footballType !== criteria.footballType) continue;
     if (criteria.environment && f.environment !== criteria.environment) continue;
     if (criteria.maxPriceCents != null && f.priceCents > criteria.maxPriceCents) continue;
+    const list = byStructure.get(f.structureId) ?? [];
+    list.push(f);
+    byStructure.set(f.structureId, list);
+  }
+  const result: ListedStructure[] = [];
+  for (const structureId of structureOrder(catalog, orderedStructureIds)) {
+    const fs = byStructure.get(structureId);
+    if (!fs) continue;
+    const first = fs[0]!;
     let distanceKm: number | null = null;
     if (criteria.location) {
       // structures without coordinates do not enter distance filters (docs/03 §1)
-      if (f.lat == null || f.lng == null) continue;
-      distanceKm = haversineKm(criteria.location, { lat: f.lat, lng: f.lng });
+      if (first.lat == null || first.lng == null) continue;
+      distanceKm = haversineKm(criteria.location, { lat: first.lat, lng: first.lng });
       if (distanceKm > criteria.radiusKm) continue;
     }
-    result.push({ ...f, rank: result.length + 1, distanceKm });
+    const sorted = [...fs].sort((a, b) => a.fieldName.localeCompare(b.fieldName) || a.fieldId.localeCompare(b.fieldId));
+    const prices = sorted.map((f) => f.priceCents);
+    result.push({
+      structureId,
+      structureName: first.structureName,
+      rank: result.length + 1,
+      fieldIds: sorted.map((f) => f.fieldId),
+      fieldNames: sorted.map((f) => f.fieldName),
+      fields: sorted,
+      minPriceCents: Math.min(...prices),
+      maxPriceCents: Math.max(...prices),
+      environments: [...new Set(sorted.map((f) => f.environment))].sort(),
+      distanceKm,
+    });
   }
   return result;
 }

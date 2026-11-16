@@ -71,6 +71,13 @@
       "when": 1794826199118,
       "tag": "0009_structure_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794830662053,
+      "tag": "0010_structure_search",
+      "breakpoints": true
     }
   ]
 }

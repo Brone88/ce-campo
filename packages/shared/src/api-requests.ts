@@ -52,8 +52,8 @@ export type PasswordReset = z.infer<typeof PasswordResetSchema>;
 /* ───────────── Giocatore ───────────── */
 
 export const PrefsSchema = z.object({
-  orderedFieldIds: z.array(uuid).max(500),
-  excludedFieldIds: z.array(uuid).max(500),
+  orderedStructureIds: z.array(uuid).max(500),
+  excludedStructureIds: z.array(uuid).max(500),
   automaticBookingDefault: z.boolean(),
   footballType: footballType.nullable(),
   radiusKm: z.number().int().min(0).max(48),
@@ -74,8 +74,8 @@ export type HomeInput = z.infer<typeof HomeSchema>;
 
 export const SearchOverridesSchema = z.object({
   mode: z.enum(["auto", "manual"]).optional(),
-  orderedFieldIds: z.array(uuid).max(500).optional(),
-  excludedFieldIds: z.array(uuid).max(500).optional(),
+  orderedStructureIds: z.array(uuid).max(500).optional(),
+  excludedStructureIds: z.array(uuid).max(500).optional(),
 });
 
 export const SearchRequestSchema = z.object({

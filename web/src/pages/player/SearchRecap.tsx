@@ -12,7 +12,7 @@ import { useToast } from "../../components/Toast/Toast";
 import { useFeatures, useVapidPublicKey } from "../../config/ConfigProvider";
 import { api, ApiError, errorBody } from "../../core/api";
 import { clearDraft, loadDraft, markResume } from "../../core/draft";
-import { dayOf, minutesBetween, rangeOf } from "../../core/format";
+import { dayOf, minutesBetween, priceRange, rangeOf } from "../../core/format";
 import { ensurePushSubscription } from "../../core/push";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
@@ -107,15 +107,15 @@ function RecapBody({ base, initialMode }: { base: SearchRequest; initialMode: Se
       <div className={form.form}>
         {(p?.list ?? []).map((o, i) => (
           <Row
-            key={o.fieldId}
+            key={o.structureId}
             indicator={String(i + 1).padStart(2, "0")}
             title={o.structureName}
-            subtitle={i === 0 ? t("search.recap.prima-preferenza-effettiva") : t("search.recap.alternativa")}
+            subtitle={[i === 0 ? t("search.recap.prima-preferenza-effettiva") : t("search.recap.alternativa"), o.fieldIds.length === 1 ? t("structure.fields.one") : t("structure.fields.many", { n: o.fieldIds.length }), priceRange(o.minPriceCents, o.maxPriceCents)].join(" · ")}
           />
         ))}
         {p && p.list.length === 0 && <InfoNote>{t("form.noFields")}</InfoNote>}
       </div>
-      {p && p.excludedFieldIds.length > 0 && <InfoNote>{t("search.recap.sono-esclusi-i-campi-che-hai-disatti")}</InfoNote>}
+      {p && p.excludedStructureIds.length > 0 && <InfoNote>{t("search.recap.excludedStructuresNote")}</InfoNote>}
 
       <div className={form.form}>
         {p && !p.verification.ok ? (

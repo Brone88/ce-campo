@@ -1,16 +1,18 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { World, closeDb, db, hasDb, migrateOnce, resetConfig, schema, search, slot, bookingsOf } from "./helpers";
-import { buildList, haversineKm, type CatalogField } from "../../src/domain/catalog";
+import { buildStructureList, haversineKm, type CatalogField } from "../../src/domain/catalog";
 import { setDomainConfig } from "../../src/domain/config";
 import { cancelSearch, createSearch, getActiveSearch, previewSearch } from "../../src/domain";
+import { groupLegs } from "../../src/domain/search";
 
 describe("catalog filters (pure)", () => {
+  // fields of the same structure share the id prefix: "A1", "A2" belong to structure "A"
   const mk = (id: string, over: Partial<CatalogField> = {}): CatalogField => ({
     fieldId: id,
-    structureId: `s-${id}`,
+    structureId: id.slice(0, 1),
     fieldName: id,
-    structureName: `S ${id}`,
+    structureName: `S ${id.slice(0, 1)}`,
     footballType: 5,
     environment: "outdoor",
     priceCents: 8000,
@@ -18,39 +20,52 @@ describe("catalog filters (pure)", () => {
     lng: 9,
     ...over,
   });
+  const ids = (l: ReturnType<typeof buildStructureList>) => l.map((s) => s.structureId);
 
-  it("keeps the global relative order and hides, never reorders (UC29: A,B,C,D -> C,D)", () => {
-    const cat = [mk("A", { lat: 46 }), mk("B"), mk("C"), mk("D")];
-    const list = buildList(cat, ["A", "B", "C", "D"], ["B"], { radiusKm: 10, location: { lat: 45, lng: 9 } });
-    expect(list.map((f) => f.fieldId)).toEqual(["C", "D"]);
+  it("keeps the structure relative order and hides, never reorders (UC29: A,B,C,D -> C,D)", () => {
+    const cat = [mk("A1", { lat: 46 }), mk("B1"), mk("C1"), mk("D1")];
+    const list = buildStructureList(cat, ["A", "B", "C", "D"], ["B"], { radiusKm: 10, location: { lat: 45, lng: 9 } });
+    expect(ids(list)).toEqual(["C", "D"]);
     expect(list[0]!.rank).toBe(1);
   });
 
-  it("filters by environment, football type and max price; unranked fields follow the ranked ones", () => {
+  it("one entry per structure: its fields, price range and environments", () => {
+    const cat = [mk("A1", { priceCents: 9000 }), mk("A2", { priceCents: 7000, environment: "indoor" }), mk("B1")];
+    const list = buildStructureList(cat, [], [], { radiusKm: 48, footballType: 5 });
+    expect(list).toHaveLength(2);
+    expect(list[0]).toMatchObject({ structureId: "A", fieldIds: ["A1", "A2"], minPriceCents: 7000, maxPriceCents: 9000, environments: ["indoor", "outdoor"], rank: 1 });
+    expect(list[1]).toMatchObject({ structureId: "B", fieldIds: ["B1"], minPriceCents: 8000, maxPriceCents: 8000, rank: 2 });
+  });
+
+  it("filters by environment, football type and max price per field; unranked structures follow the ranked ones by name", () => {
     const cat = [
-      mk("A", { environment: "indoor" }),
-      mk("B", { footballType: 7 }),
-      mk("C", { priceCents: 12000 }),
-      mk("D"),
-      mk("E"),
+      mk("A1", { environment: "indoor" }),
+      mk("B1", { footballType: 7 }),
+      mk("C1", { priceCents: 12000 }),
+      mk("D1"),
+      mk("E1"),
+      mk("F1"),
+      mk("F2", { priceCents: 12000 }),
     ];
-    const list = buildList(cat, ["D"], [], {
+    const list = buildStructureList(cat, ["E"], [], {
       radiusKm: 48,
       environment: "outdoor",
       footballType: 5,
       maxPriceCents: 10000,
     });
-    expect(list.map((f) => f.fieldId)).toEqual(["D", "E"]);
+    expect(ids(list)).toEqual(["E", "D", "F"]);
+    // F2 is over budget: the structure stays with the field that fits
+    expect(list[2]!.fieldIds).toEqual(["F1"]);
   });
 
   it("radius is applied with haversine; structures without coordinates leave distance-filtered lists", () => {
-    const cat = [mk("near", { lat: 45.05 }), mk("far", { lat: 45.3 }), mk("nogeo", { lat: null, lng: null })];
+    const cat = [mk("n1", { lat: 45.05 }), mk("f1", { lat: 45.3 }), mk("g1", { lat: null, lng: null })];
     const here = { lat: 45, lng: 9 };
     expect(haversineKm(here, { lat: 45.05, lng: 9 })).toBeGreaterThan(5);
     expect(haversineKm(here, { lat: 45.05, lng: 9 })).toBeLessThan(6);
-    expect(buildList(cat, [], [], { radiusKm: 10, location: here }).map((f) => f.fieldId)).toEqual(["near"]);
-    expect(buildList(cat, [], [], { radiusKm: 48, location: here }).map((f) => f.fieldId).sort()).toEqual(["far", "near"]);
-    expect(buildList(cat, [], [], { radiusKm: 10, location: null }).map((f) => f.fieldId).sort()).toEqual(["far", "near", "nogeo"]);
+    expect(ids(buildStructureList(cat, [], [], { radiusKm: 10, location: here }))).toEqual(["n"]);
+    expect(ids(buildStructureList(cat, [], [], { radiusKm: 48, location: here })).sort()).toEqual(["f", "n"]);
+    expect(ids(buildStructureList(cat, [], [], { radiusKm: 10, location: null })).sort()).toEqual(["f", "g", "n"]);
   });
 });
 
@@ -72,19 +87,86 @@ describe.skipIf(!hasDb)("search lifecycle", () => {
 
   it("previewSearch returns the inherited mode and the filtered list with the effective first choice", async () => {
     const w = world();
-    const s = await w.structure();
-    const a = await w.field(s.id, { name: `A-${w.tag}`, env: "indoor" });
-    const b = await w.field(s.id, { name: `B-${w.tag}` });
-    const c = await w.field(s.id, { name: `C-${w.tag}` });
-    const p = await w.player({ order: [a.id, b.id, c.id], auto: true });
-    const prev = await previewSearch(p.id, { startAt: slot(0), environment: "outdoor" });
+    const sa = await w.structure();
+    const sb = await w.structure();
+    const sc = await w.structure();
+    const a = await w.field(sa.id, { env: "indoor" });
+    const b = await w.field(sb.id);
+    const b2 = await w.field(sb.id);
+    const c = await w.field(sc.id);
+    const p = await w.player({ order: [sa.id, sb.id, sc.id], auto: true });
+    const prev = await previewSearch(p.id, { startAt: slot(0), footballType: 5, environment: "outdoor" });
     if ("error" in prev) throw new Error(prev.error);
     expect(prev.mode).toBe("auto");
-    expect(prev.list.map((f) => f.fieldId)).toEqual([b.id, c.id]);
-    expect(prev.effectiveFirstChoiceFieldId).toBe(b.id);
+    expect(prev.list.map((st) => st.structureId)).toEqual([sb.id, sc.id]);
+    expect(prev.list[0]!.fieldIds.sort()).toEqual([b.id, b2.id].sort());
+    expect(prev.effectiveFirstChoiceStructureId).toBe(sb.id);
+    void a;
+    void c;
     expect(prev.recapEditable).toBe(true);
     expect(prev.verification).toEqual({ ok: true, missing: [] });
     expect(prev.endAt.getTime() - prev.startAt.getTime()).toBe(90 * 60_000);
+  });
+
+  it("the format is required: neither the draft nor the preferences give one", async () => {
+    const w = world();
+    const s = await w.structure();
+    await w.field(s.id);
+    const p = await w.player({ order: [s.id], footballType: null });
+    expect(await previewSearch(p.id, { startAt: slot(0) })).toEqual({ error: "football_type_required" });
+    expect(await createSearch(p.id, { startAt: slot(0) })).toEqual({ ok: false, error: "football_type_required" });
+    // the profile's format is enough
+    await db.update(schema.playerPrefs).set({ footballType: 5 }).where(eq(schema.playerPrefs.userId, p.id));
+    expect((await createSearch(p.id, { startAt: slot(0) })).ok).toBe(true);
+  });
+
+  it("a search is grouped by structure: one leg per field sharing the rank, one row per structure, first choice = structure", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const s3 = await w.structure();
+    const a1 = await w.field(s1.id, { priceCents: 7000 });
+    const a2 = await w.field(s1.id, { priceCents: 9000 });
+    const b1 = await w.field(s2.id);
+    await w.field(s3.id, { type: 7 }); // another format: never listed
+    const p = await w.player({ order: [s2.id, s1.id] });
+    const sr = await search(p.id, slot(11), undefined);
+    expect(sr.effectiveFirstChoiceStructureId).toBe(s2.id);
+    expect(sr.legs).toHaveLength(3);
+    expect(sr.legs.filter((l) => l.structureId === s1.id).map((l) => l.rank)).toEqual([2, 2]);
+    expect(sr.options.map((o) => o.structureId)).toEqual([s2.id, s1.id]);
+    const g1 = sr.options.find((o) => o.structureId === s1.id)!;
+    expect(g1).toMatchObject({ rank: 2, fieldCount: 2, optionId: null, fieldId: null, fieldName: null, priceCents: null, priceMinCents: 7000, priceMaxCents: 9000, footballType: 5 });
+    expect(["pending", "available"]).toContain(g1.state);
+    const snap = sr.snapshot as { version: number; orderedStructures: Array<{ structureId: string; fieldIds: string[] }> };
+    expect(snap.version).toBe(2);
+    expect(snap.orderedStructures.map((x) => x.structureId)).toEqual([s2.id, s1.id]);
+    expect(snap.orderedStructures[1]!.fieldIds.sort()).toEqual([a1.id, a2.id].sort());
+    void b1;
+    const [row] = await db.select().from(schema.searches).where(eq(schema.searches.id, sr.id));
+    expect(row!.effectiveFirstChoiceStructureId).toBe(s2.id);
+  });
+
+  it("excluded structures are not searched; the aggregate state follows booked > available > pending > lost > external > unavailable", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    await w.field(s1.id);
+    await w.field(s2.id);
+    const p = await w.player({ order: [s1.id, s2.id], excluded: [s1.id] });
+    const sr = await search(p.id, slot(12), undefined);
+    expect(sr.options.map((o) => o.structureId)).toEqual([s2.id]);
+    const mk = (state: string) => ({ state, rank: 1, structureId: "x", structureName: "x", priceCents: 1, footballType: 5, id: state, fieldId: state, fieldName: state, startAt: new Date(), endAt: new Date() }) as never;
+    for (const [states, want] of [
+      [["unavailable", "lost", "pending"], "pending"],
+      [["unavailable", "external"], "external"],
+      [["lost", "external", "unavailable"], "lost"],
+      [["pending", "available", "lost"], "available"],
+      [["booked", "available"], "booked"],
+      [["unavailable", "unavailable"], "unavailable"],
+    ] as const) {
+      expect(groupLegs(states.map(mk))[0]!.state).toBe(want);
+    }
   });
 
   it("one active search per player: the second returns active_search_exists with the existing id", async () => {
@@ -134,43 +216,45 @@ describe.skipIf(!hasDb)("search lifecycle", () => {
 
   it("FEATURE_SEARCH_RECAP=true: overrides apply to this search only; saveAsDefault is the only way to change the profile", async () => {
     const w = world();
-    const s = await w.structure();
-    const f1 = await w.field(s.id, { name: `A-${w.tag}` });
-    const f2 = await w.field(s.id, { name: `B-${w.tag}` });
-    const p = await w.player({ order: [f1.id, f2.id], auto: false });
-    const sr = await search(p.id, slot(7), { mode: "auto", orderedFieldIds: [f2.id, f1.id] });
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    await w.field(s1.id);
+    await w.field(s2.id);
+    const p = await w.player({ order: [s1.id, s2.id], auto: false });
+    const sr = await search(p.id, slot(7), { mode: "auto", orderedStructureIds: [s2.id, s1.id] });
     expect(sr.mode).toBe("auto");
-    expect(sr.effectiveFirstChoiceFieldId).toBe(f2.id);
+    expect(sr.effectiveFirstChoiceStructureId).toBe(s2.id);
     let [prefs] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
     expect(prefs!.automaticBookingDefault).toBe(false);
-    expect(prefs!.orderedFieldIds).toEqual([f1.id, f2.id]);
+    expect(prefs!.orderedStructureIds).toEqual([s1.id, s2.id]);
     await cancelSearch(p.id, sr.id);
 
-    await search(p.id, slot(8), { mode: "auto", orderedFieldIds: [f2.id, f1.id] }, { saveAsDefault: true });
+    await search(p.id, slot(8), { mode: "auto", orderedStructureIds: [s2.id, s1.id] }, { saveAsDefault: true });
     [prefs] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
     expect(prefs!.automaticBookingDefault).toBe(true);
-    expect(prefs!.orderedFieldIds).toEqual([f2.id, f1.id]);
+    expect(prefs!.orderedStructureIds).toEqual([s2.id, s1.id]);
   });
 
   it("FEATURE_SEARCH_RECAP=false: the recap is read-only, overrides are ignored and the snapshot equals the profile", async () => {
     setDomainConfig({ featureSearchRecap: false });
     const w = world();
-    const s = await w.structure();
-    const f1 = await w.field(s.id, { name: `A-${w.tag}` });
-    const f2 = await w.field(s.id, { name: `B-${w.tag}` });
-    const p = await w.player({ order: [f1.id, f2.id], excluded: [], auto: false });
-    const prev = await previewSearch(p.id, { startAt: slot(9) }, { mode: "auto", orderedFieldIds: [f2.id], excludedFieldIds: [f1.id] });
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    await w.field(s1.id);
+    await w.field(s2.id);
+    const p = await w.player({ order: [s1.id, s2.id], excluded: [], auto: false });
+    const prev = await previewSearch(p.id, { startAt: slot(9) }, { mode: "auto", orderedStructureIds: [s2.id], excludedStructureIds: [s1.id] });
     if ("error" in prev) throw new Error(prev.error);
     expect(prev.recapEditable).toBe(false);
     expect(prev.mode).toBe("manual");
-    expect(prev.list.map((f) => f.fieldId)).toEqual([f1.id, f2.id]);
+    expect(prev.list.map((st) => st.structureId)).toEqual([s1.id, s2.id]);
 
-    const sr = await search(p.id, slot(9), { mode: "auto", orderedFieldIds: [f2.id], excludedFieldIds: [f1.id] }, { saveAsDefault: true });
+    const sr = await search(p.id, slot(9), { mode: "auto", orderedStructureIds: [s2.id], excludedStructureIds: [s1.id] }, { saveAsDefault: true });
     expect(sr.mode).toBe("manual");
-    expect(sr.options.map((o) => o.fieldId)).toEqual([f1.id, f2.id]);
+    expect(sr.options.map((o) => o.structureId)).toEqual([s1.id, s2.id]);
     const [prefs] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
     expect(prefs!.automaticBookingDefault).toBe(false);
-    expect(prefs!.orderedFieldIds).toEqual([f1.id, f2.id]);
+    expect(prefs!.orderedStructureIds).toEqual([s1.id, s2.id]);
   });
 
   it("the snapshot is immutable: changing the profile after sending does not touch it", async () => {
@@ -184,14 +268,14 @@ describe.skipIf(!hasDb)("search lifecycle", () => {
 
     await db
       .update(schema.playerPrefs)
-      .set({ orderedFieldIds: [f2.id, f1.id], excludedFieldIds: [f1.id], automaticBookingDefault: true, maxPriceCents: 5000 })
+      .set({ orderedStructureIds: [s.id], excludedStructureIds: [s.id], automaticBookingDefault: true, maxPriceCents: 5000 })
       .where(eq(schema.playerPrefs.userId, p.id));
     await db.update(schema.fields).set({ price90Cents: 99999 }).where(eq(schema.fields.id, f1.id));
 
     const [after] = await db.select().from(schema.searches).where(eq(schema.searches.id, sr.id));
     expect(after!.snapshot).toEqual(before!.snapshot);
     expect(after!.mode).toBe("manual");
-    expect(after!.effectiveFirstChoiceFieldId).toBe(f1.id);
+    expect(after!.effectiveFirstChoiceStructureId).toBe(s.id);
     const opts = await db.select().from(schema.searchOptions).where(eq(schema.searchOptions.searchId, sr.id));
     expect(opts.find((o) => o.fieldId === f1.id)!.priceCents).toBe(9000);
     expect(await bookingsOf(f1.id)).toHaveLength(0);
