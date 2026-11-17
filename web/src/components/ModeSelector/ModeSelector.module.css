@@ -10,16 +10,8 @@
   font-weight: 700;
 }
 
-.options {
-  margin-top: var(--space-3);
-}
-
-.options > * + * {
-  margin-top: var(--space-2);
-}
-
+/* Le voci portano già il loro padding verticale (area di tocco): nessun margine in più sopra e sotto il gruppo. */
 .help {
-  margin-top: var(--space-3);
   color: var(--color-muted);
   font-size: var(--font-size-sm);
 }

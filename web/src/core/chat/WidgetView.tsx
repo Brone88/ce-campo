@@ -6,6 +6,7 @@ import { useState } from "react";
 import type { ChatAction, ChatActionInput, ChatWidget } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox } from "../../components/FieldBox/FieldBox";
+import { RadioChoice, RadioChoiceGroup } from "../../components/RadioChoice/RadioChoice";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { Row } from "../../components/Row/Row";
@@ -95,13 +96,13 @@ export function WidgetView({ widget, onAction, disabled }: WidgetViewProps) {
           <p className={styles.subtitle}>{widget.subtitle}</p>
           <div className={styles.mode}>
             <h4 className={styles.question}>{widget.mode.question}</h4>
-            <div className={styles.actions} role="radiogroup">
+            <RadioChoiceGroup>
               {widget.mode.options.map((o) => (
-                <ActionButton key={o.id} variant="radio" selected={o.selected ?? false} disabled={disabled || !widget.mode.editable || o.disabled} onClick={() => onAction(o)}>
+                <RadioChoice key={o.id} selected={o.selected ?? false} disabled={disabled || !widget.mode.editable || o.disabled} onClick={() => onAction(o)}>
                   {o.label}
-                </ActionButton>
+                </RadioChoice>
               ))}
-            </div>
+            </RadioChoiceGroup>
             <p className={styles.subtitle}>{widget.mode.description}</p>
             <p className={styles.subtitle}>{widget.mode.scopeNote}</p>
           </div>

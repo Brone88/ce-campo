@@ -77,7 +77,7 @@
   background: var(--color-section);
 }
 
-/* radio-like: «○ Automatica / ● Scelta manuale». Il pallino è un'icona (Circle vuoto / pieno), non testo. */
+/* radio-like, per i gruppi a più voci (le scelte a due voci usano RadioChoice). Il pallino è un'icona (Circle vuoto / pieno), non testo. */
 .radio {
   font-weight: 400;
 }

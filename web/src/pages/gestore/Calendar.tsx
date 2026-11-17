@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CalendarResponse, DelegationSpecInput } from "@cecampo/shared";
+import { RadioChoice, RadioChoiceGroup } from "../../components/RadioChoice/RadioChoice";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { CalendarGrid, cellKey, SLOT_CELL_STATE, type CellState } from "../../components/CalendarGrid/CalendarGrid";
 import { Dialog } from "../../components/Dialog/Dialog";
@@ -199,14 +200,14 @@ export function GestoreCalendar() {
             )}
           </FieldBox>
         )}
-        <div className={page.group} role="radiogroup">
-          <ActionButton variant="radio" selected={!week} onClick={() => update({ vista: null })}>
+        <RadioChoiceGroup>
+          <RadioChoice selected={!week} onClick={() => update({ vista: null })}>
             {t("calendar.view.day")}
-          </ActionButton>
-          <ActionButton variant="radio" selected={week} onClick={() => update({ vista: "settimana" })}>
+          </RadioChoice>
+          <RadioChoice selected={week} onClick={() => update({ vista: "settimana" })}>
             {t("calendar.view.week")}
-          </ActionButton>
-        </div>
+          </RadioChoice>
+        </RadioChoiceGroup>
         <div className={g.nav}>
           <ActionButton variant="secondary" aria-label={t("gestore.prevLabel")} onClick={() => update({ giorno: addDays(anchor, -step) })}>
             <span className={g.navIcon}><Icon name="chevron-left" /></span>

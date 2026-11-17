@@ -92,7 +92,7 @@ lo stesso calendario di «Calendario»). Vanno rinominati per forma:
 | `map-pin` | `MapPin` | riga «La tua posizione» |
 | `card` | `CreditCard` | riga «Abbonamento» |
 | `chart` | `ChartColumn` | sidebar admin «Report consumi» |
-| `radio-off` | `Circle` | pallino vuoto di `ActionButton` variante `radio` |
+| `radio-off` | `Circle` | pallino vuoto di `ActionButton` variante `radio` e di `RadioChoice` |
 | `radio-on` | `Circle` | stesso cerchio, pieno (`fill="currentColor"`) |
 
 ## 3. Tabella: un uso per riga
@@ -154,7 +154,7 @@ si toglie e non si sostituisce.
 | `position.useLocation` «⌖ Usa la mia posizione» | `106:2955`–`106:2956` | deciso dall'utente: resta copy, la stringa non si tocca |
 | `position.storedNote` «Preferenza salvata sul dispositivo  ⓘ» | TEXT unico `106:2968` | un solo nodo; caso limite (sezione 5) |
 | `alt.line`, `conflict.*` «… → …», prompt «… ↗» della chat gestore, «Apri {agentName} lato gestore ↗» | TEXT unici (`51:880`, `70:545`, `70:547`, `71:1236`) | la freccia è punteggiatura della frase |
-| ~~`ActionButton.module.css` `content: "\25CB"` / `"\25CF"` (radio ○ / ●)~~ | TEXT «● Automatica» / «○ Scelta manuale», «● Giorno ○ Settimana» | **Spostato su Lucide (2026-11-17, richiesta utente):** i glifi del font erano disallineati. Ora `ActionButton` variante `radio` rende `Icon` `radio-off` = `Circle` e `radio-on` = `Circle` pieno (`fill: currentColor`), 14px, stroke def. Il disegno ● / ○ del Figma resta |
+| ~~`ActionButton.module.css` `content: "\25CB"` / `"\25CF"` (radio ○ / ●)~~ | TEXT «● Automatica» / «○ Scelta manuale», «● Giorno ○ Settimana» | **Spostato su Lucide (2026-11-17, richiesta utente):** i glifi del font erano disallineati. Ora `ActionButton` variante `radio` rende `Icon` `radio-off` = `Circle` e `radio-on` = `Circle` pieno (`fill: currentColor`), 14px, stroke def. Il disegno ● / ○ del Figma resta. Le scelte a due voci usano `RadioChoice` (stesse icone, senza pulsante): caso 13 |
 | `ResultCard.module.css:32` « · » | — | separatore, non icona |
 | `<svg>` in `admin/ui.tsx` | — | grafico a barre, non icona |
 | `select` nativi (`FieldSelect` è un `<select>` senza `appearance: none`), checkbox e radio admin (`accent-color`) | admin: `Frame` 10×6 (chevron, stroke 1,5), 15/18/20 (spunta bianca) | sono il disegno dei controlli nativi del browser catturato nel mockup: restano nativi. Se un giorno si ridisegnano: `ChevronDown` e `Check` |
@@ -384,6 +384,17 @@ Nota sull'edificio: nel Figma è il vecchio disegno a due volumi affiancati. In 
 12. **«⌖ Usa la mia posizione» e «… ⓘ» restano copy** (deciso).
 13. **Radio ○ / ●** → Lucide `Circle` vuoto / pieno (14px) dentro `ActionButton` variante `radio` (2026-11-17, richiesta utente: i glifi del font erano disallineati).
     Nelle schermate Sites i due pulsanti «Giorno / Settimana» non hanno alcun glifo: è materia del ticket #17.
+    **Scelte a due voci → in riga, fuori dai pulsanti** (2026-11-17, richiesta utente: «sono solo 2 opzioni, mettile in
+    orizzontale fuori dai bottoni»). Componente `RadioChoice` + `RadioChoiceGroup` (`web/src/components/RadioChoice`):
+    pallino 14px + parola a `--font-size-md`, peso 400 e stesso colore per entrambe le voci (lo stato lo porta il
+    pallino, così la riga non si sposta al cambio), 8px tra pallino e parola, 20px tra le voci, a capo se non entrano.
+    Nessun bordo né riempimento; area di tocco 45px dal padding verticale (12 + riga 21 + 12), nessuna altezza.
+    Disabilitato: solo `--color-disabled-text`. Convertiti: «Giorno / Settimana» del calendario gestore — è il disegno
+    delle Tavole, testo `52:1027` / `54:569` «● Giorno ○ Settimana» —, «Automatica / Scelta manuale» di `ModeSelector`
+    e del riepilogo in chat: questi due nelle Tavole sono istanze `Action / ○ Automatica` 310×48 impilate (`51:492`,
+    `51:494`), quindi qui la richiesta dell'utente prevale sul Figma. Restano pulsanti `ActionButton` `radio` i gruppi
+    a tre voci (motivi di occupazione e di conflitto) e la scelta del campo in `CheckAnswer`, che ha un numero di voci
+    variabile e nomi liberi.
 14. **Campanella a 20px** (oggi 22): il Figma dà 20 nell'header e 22 solo nella nav. Quella del giocatore è
     decorativa, senza pallino.
 
