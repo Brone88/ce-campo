@@ -41,7 +41,7 @@ describe("sendWhatsAppTemplate: corpo della richiesta", () => {
     const r = await sendWhatsAppTemplate("+393331234567", {
       name: "richiesta_disponibilita",
       language: "it",
-      bodyParams: ["Gaia", "Sporting\nClub", "", "lunedì    alle   20:30"],
+      bodyParams: ["Sporting\nClub", "", "lunedì    alle   20:30"],
       quickReplies: ["chk:1:y", "chk:1:n"],
     });
     expect(r.providerRef).toBe("m1");
