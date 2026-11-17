@@ -196,6 +196,7 @@ describe("errori di registrazione", () => {
     await submitInvited();
     const alert = await screen.findByRole("alert");
     expect(boxOf("Email invitata")).toContainElement(alert);
+    expect(screen.getByRole("link", { name: "Accedi" })).toHaveAttribute("href", "/accedi");
     fireEvent.click(screen.getByRole("checkbox"));
     expect(screen.queryByRole("alert")).toBeNull();
   });

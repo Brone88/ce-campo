@@ -207,6 +207,9 @@ export function GestoreRegister() {
           {t("gestore.structure.continua-con-la-verifica-otp")}
         </ActionButton>
       </form>
+      <ActionButton variant="secondary" to="/accedi">
+        {t("action.accedi")}
+      </ActionButton>
     </PlainFrame>
   );
 }
