@@ -55,11 +55,12 @@ describe("scope rule in the system prompt", () => {
     for (const role of ["player", "gestore"] as const) {
       const p = systemPrompt(BRAND, role, { nowLabel: "domenica", calendarHint: "", userBlock: "", confirmationBlock: "" });
       expect(p).toContain("Ambito: ti occupi di tutto ciò che riguarda ServiceY");
-      for (const topic of ["campi", "prenotazioni", "registrazione", "verifiche", "conflitti", "WhatsApp", "Telegram", "costi del servizio", "organizzare una partita", "saluti, ringraziamenti", "occupazioni esterne", "deleghe", "sempre in ambito", "Valuta l’ambito sull’intera conversazione", "programmazione", "impersonare"]) {
+      for (const topic of ["campi", "prenotazioni", "registrazione", "verifiche", "conflitti", "WhatsApp", "Telegram", "costi del servizio", "organizzare una partita", "saluti, ringraziamenti e convenevoli", "mi hanno promosso", "abbiamo vinto 5-3", "rispondi solo a quella","occupazioni esterne", "deleghe", "sempre in ambito", "Valuta l’ambito sull’intera conversazione", "programmazione", "impersonare", "affermazioni, racconti", "sto andando a Milano", "arrivo tra 10 minuti"]) {
         expect(p, topic).toContain(topic);
       }
+      expect(p).not.toContain("scambi di cortesia");
       expect(p).toContain("Nel dubbio rispondi normalmente");
-      expect(p).toContain(`ESATTAMENTE «${OUT_OF_SCOPE}»`);
+      expect(p).toContain(`ESATTAMENTE e solo «${OUT_OF_SCOPE}»`);
     }
   });
 
