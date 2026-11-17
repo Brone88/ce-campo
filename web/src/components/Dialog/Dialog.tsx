@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type MouseEvent, type ReactNode } from "react";
+import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
 import { Icon } from "../Icon/Icon";
 import styles from "./Dialog.module.css";
@@ -18,10 +19,20 @@ interface DialogProps {
   eyebrow?: string;
   /** Esc non chiude (es. richiesta in corso). */
   locked?: boolean;
+  /** `sheet`: foglio ancorato al fondo (info touch); il click sul fondale lo chiude. */
+  variant?: "sheet";
+}
+
+/** Il padding del <dialog> ha target === dialog: il fondale si riconosce dalle coordinate, non dal target. */
+function clickOnBackdrop(e: MouseEvent<HTMLDialogElement>, onClose: () => void) {
+  if (e.target !== e.currentTarget) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  if (outside) onClose();
 }
 
 /** Dialog modale su <dialog>: focus intrappolato, Esc chiude, il focus torna all'origine. */
-export function Dialog({ open, title, onClose, children, actions, icon, hideClose, eyebrow, locked }: DialogProps) {
+export function Dialog({ open, title, onClose, children, actions, icon, hideClose, eyebrow, locked, variant }: DialogProps) {
   const t = useCopy();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -39,7 +50,19 @@ export function Dialog({ open, title, onClose, children, actions, icon, hideClos
   }, [open]);
 
   return (
-    <dialog ref={ref} className={styles.dialog} aria-labelledby={titleId} onClose={onClose} onCancel={(e) => locked && e.preventDefault()}>
+    <dialog
+      ref={ref}
+      className={cx(styles.dialog, variant === "sheet" && styles.sheet)}
+      aria-labelledby={titleId}
+      // React propaga close/cancel lungo l'albero anche se gli eventi nativi non risalgono: un dialog annidato non deve far agire il padre.
+      onClose={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      onCancel={(e) => {
+        if (e.target === e.currentTarget && locked) e.preventDefault();
+      }}
+      onClick={variant === "sheet" ? (e) => clickOnBackdrop(e, onClose) : undefined}
+    >
       {icon && <div className={styles.icon}>{icon}</div>}
       {eyebrow && <p className={styles.eyebrow}>{eyebrow}</p>}
       <div className={styles.head}>

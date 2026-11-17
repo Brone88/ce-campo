@@ -152,6 +152,8 @@ export const SearchPreviewResponseSchema = z.object({
       maxPriceCents: z.number(),
       environments: z.array(z.enum(ENVIRONMENTS)),
       distanceKm: z.number().nullable(),
+      /** Foto del campo preferito (o primo attivo) per il formato cercato; null senza foto. */
+      photoUrl: z.string().nullable(),
     }),
   ),
   verification: z.object({ ok: z.boolean(), missing }),

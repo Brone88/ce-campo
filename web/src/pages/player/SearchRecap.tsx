@@ -18,6 +18,7 @@ import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
 import form from "./Form.module.css";
+import { rowLead } from "./rowLead";
 
 /** UC03: «Prima di partire». Con searchRecap (D3) la modalità si può cambiare per questa sola ricerca; senza, il riepilogo è in sola lettura. */
 export function SearchRecap() {
@@ -108,7 +109,7 @@ function RecapBody({ base, initialMode }: { base: SearchRequest; initialMode: Se
         {(p?.list ?? []).map((o, i) => (
           <Row
             key={o.structureId}
-            indicator={String(i + 1).padStart(2, "0")}
+            {...rowLead(p?.criteria.footballType, o.photoUrl, i)}
             title={o.structureName}
             subtitle={[i === 0 ? t("search.recap.prima-preferenza-effettiva") : t("search.recap.alternativa"), o.fieldIds.length === 1 ? t("structure.fields.one") : t("structure.fields.many", { n: o.fieldIds.length }), priceRange(o.minPriceCents, o.maxPriceCents)].join(" · ")}
           />

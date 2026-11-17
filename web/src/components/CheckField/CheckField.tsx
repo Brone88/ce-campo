@@ -1,10 +1,12 @@
 import { useId } from "react";
+import { InfoTip } from "../InfoTip/InfoTip";
 import styles from "./CheckField.module.css";
 
 interface CheckFieldProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
   label: string;
+  /** Istruzione: dietro un'icona info accanto all'etichetta (tooltip o bottom sheet). */
   hint?: string;
   disabled?: boolean;
 }
@@ -20,9 +22,9 @@ export function CheckField({ checked, onChange, label, hint, disabled }: CheckFi
           {label}
         </label>
         {hint && (
-          <span id={hintId} className={styles.hint}>
+          <InfoTip title={label} id={hintId}>
             {hint}
-          </span>
+          </InfoTip>
         )}
       </div>
     </div>

@@ -12,13 +12,6 @@
 }
 
 .label {
-  display: block;
+  display: inline;
   font-size: var(--font-size-md);
-}
-
-.hint {
-  display: block;
-  margin-top: 2px;
-  color: var(--color-muted);
-  font-size: var(--font-size-xs);
 }

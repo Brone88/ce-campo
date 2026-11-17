@@ -269,6 +269,25 @@ describe("foto lato giocatore: regola stretta", () => {
     expect(await groupPhotoUrl(s.id, 11)).toBeNull();
   });
 
+  it("anteprima: ogni struttura della lista porta la foto del preferito del formato cercato, null senza foto", async () => {
+    const w = newWorld();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id, { name: "Alfa" });
+    const f2 = await w.field(s1.id, { name: "Beta" });
+    await w.field(s2.id, { name: "Unico" });
+    await withPhoto(f1.id);
+    const u2 = await withPhoto(f2.id);
+    await db.update(fields).set({ preferred: true }).where(eq(fields.id, f2.id));
+    const p = await w.player({ order: [s1.id, s2.id] });
+
+    const prev = await as(p.id).post("/api/searches/preview").send({ startAt: slot(41).toISOString() });
+    expect(prev.status).toBe(200);
+    const byId = new Map<string, { photoUrl: string | null }>(prev.body.list.map((x: { structureId: string; photoUrl: string | null }) => [x.structureId, x]));
+    expect(byId.get(s1.id)!.photoUrl).toBe(u2);
+    expect(byId.get(s2.id)!.photoUrl).toBeNull();
+  });
+
   it("ricerca: l'opzione porta photoUrl (gruppo senza campo assegnato, campo assegnato altrimenti); widget con visual; widget vecchi senza visual si leggono ancora", async () => {
     const w = newWorld();
     const s = await w.structure();

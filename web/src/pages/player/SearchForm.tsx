@@ -15,6 +15,7 @@ import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
 import form from "./Form.module.css";
+import { rowLead } from "./rowLead";
 
 
 /** UC04: modulo di ricerca. Il server calcola la lista ordinata (preview) a ogni modifica. */
@@ -133,7 +134,7 @@ export function SearchForm() {
         {list.map((o, i) => (
           <Row
             key={o.structureId}
-            indicator={String(i + 1).padStart(2, "0")}
+            {...rowLead(preview.data?.criteria.footballType, o.photoUrl, i)}
             title={o.structureName}
             subtitle={[i === 0 ? t("search.form.prima-preferenza-effettiva") : t("search.form.alternativa-ammessa"), o.fieldIds.length === 1 ? t("structure.fields.one") : t("structure.fields.many", { n: o.fieldIds.length }), priceRange(o.minPriceCents, o.maxPriceCents)].join(" · ")}
           />

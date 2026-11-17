@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Circle,
   CreditCard,
+  Info,
   MapPin,
   MessageCircle,
   Pencil,
@@ -44,7 +45,8 @@ export type IconName =
   | "chart"
   | "radio-off"
   | "radio-on"
-  | "star";
+  | "star"
+  | "info";
 
 const ICONS: Record<IconName, LucideIcon> = {
   plus: Plus,
@@ -68,6 +70,7 @@ const ICONS: Record<IconName, LucideIcon> = {
   "radio-off": Circle,
   "radio-on": Circle,
   star: Star,
+  info: Info,
 };
 
 /** Stroke in unità viewBox (24): il Figma lo dà come box × 1,5 / 24; solo invio e matita sono a 1,7. */

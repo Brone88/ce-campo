@@ -12,6 +12,11 @@
   min-height: 140px;
 }
 
+/* liste di ricerca: l'altezza resta sulla riga, mai sul visual */
+.withVisual.dense {
+  min-height: 88px;
+}
+
 a.row:hover,
 button.row:hover {
   background: var(--color-section);

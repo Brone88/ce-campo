@@ -1,0 +1,71 @@
+.trigger {
+  position: relative;
+  display: inline-block;
+  width: 16px;
+  margin-left: var(--space-2);
+  border-radius: 50%;
+  color: var(--color-muted);
+  vertical-align: middle;
+}
+
+/* area di tocco 44px senza ingrandire glifo né riga */
+.trigger::before {
+  position: absolute;
+  inset: -14px;
+  content: "";
+}
+
+.trigger:hover,
+.trigger[aria-expanded="true"] {
+  color: var(--color-primary);
+}
+
+.tip {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  max-width: 260px;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  text-align: left;
+  overflow: visible;
+}
+
+/* senza Popover API (Safari < 17, Firefox < 125) il div resta nascosto e si usa il bottom sheet:
+   i browser vecchi scartano la seconda regola come selettore sconosciuto */
+.tip {
+  display: none;
+}
+
+.tip:popover-open {
+  display: block;
+}
+
+/* nascosto finché non è posizionato */
+.tip:popover-open:not([data-ready]) {
+  visibility: hidden;
+}
+
+.tip::before {
+  position: absolute;
+  left: var(--arrow-x);
+  width: 10px;
+  aspect-ratio: 1;
+  background: inherit;
+  content: "";
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.tip[data-side="bottom"]::before {
+  top: -5px;
+}
+
+.tip[data-side="top"]::before {
+  bottom: -5px;
+}

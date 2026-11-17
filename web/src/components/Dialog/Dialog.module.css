@@ -62,3 +62,64 @@
 .icon {
   margin-bottom: var(--space-4);
 }
+
+/* Bottom sheet: attaccato al fondo, a tutta larghezza fino a --screen-max. Fondo, colore e scroll restano quelli di .dialog. */
+.sheet {
+  width: 100%;
+  max-width: var(--screen-max);
+  max-height: 80dvh;
+  margin: auto auto 0;
+  padding: var(--space-3) var(--gutter) calc(var(--space-6) + env(safe-area-inset-bottom));
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.sheet[open] {
+  animation: sheet-in 200ms ease-out;
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+
+  to {
+    transform: translateY(0);
+  }
+}
+
+/* maniglia decorativa, non trascinabile */
+.sheet::before {
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 0 auto var(--space-3);
+  border-radius: 2px;
+  background: var(--color-rule);
+  content: "";
+}
+
+/* sheet sopra un altro dialog: due fondali impilati scurirebbero due volte */
+.dialog .sheet::backdrop {
+  background: rgb(21 53 43 / 25%);
+}
+
+.sheet .title {
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.sheet .body {
+  margin-top: var(--space-2);
+}
+
+/* area di tocco 44px intorno alla X da 32px */
+.sheet .close {
+  position: relative;
+}
+
+.sheet .close::before {
+  position: absolute;
+  inset: -6px;
+  content: "";
+}

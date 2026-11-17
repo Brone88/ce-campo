@@ -9,6 +9,8 @@ interface RowProps {
   indicator?: string;
   /** Colonna di testa a tutta altezza (es. visual del campo) al posto dell'indicatore: senza bordo né padding, non nascosta ai lettori di schermo. */
   visual?: ReactNode;
+  /** Con `visual`: riga compatta (88px) per le liste di ricerca. */
+  dense?: boolean;
   /** Icona di testa al posto dell'indicatore di testo (colonna «Indicatore»). */
   icon?: IconName;
   /** Freccia decorativa a fine riga. */
@@ -25,7 +27,7 @@ interface RowProps {
   controls?: ReactNode;
 }
 
-export function Row({ indicator, icon, visual, arrow, title, subtitle, muted, to, onSelect, controls }: RowProps) {
+export function Row({ indicator, icon, visual, dense, arrow, title, subtitle, muted, to, onSelect, controls }: RowProps) {
   const body = (
     <>
       {visual ?? (
@@ -50,7 +52,7 @@ export function Row({ indicator, icon, visual, arrow, title, subtitle, muted, to
       )}
     </>
   );
-  const cls = cx(styles.row, !!visual && styles.withVisual, muted && styles.muted);
+  const cls = cx(styles.row, !!visual && styles.withVisual, !!visual && dense && styles.dense, muted && styles.muted);
   if (onSelect && !to) {
     return (
       <button type="button" className={cls} onClick={onSelect}>

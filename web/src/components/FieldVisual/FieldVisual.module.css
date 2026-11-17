@@ -29,12 +29,14 @@
 
 /* colonna a sinistra: altezza della riga (la riga ha min-height) */
 .row,
-.card {
+.card,
+.list {
   align-self: stretch;
   flex-shrink: 0;
 }
 
-.row {
+.row,
+.list {
   width: 65px;
 }
 
@@ -43,7 +45,8 @@
 }
 
 .row .pitch,
-.card .pitch {
+.card .pitch,
+.list .pitch {
   position: absolute;
   top: 50%;
   left: 50%;
@@ -56,8 +59,14 @@
   width: 80px;
 }
 
+/* nella colonna 65 x 86 il campo si vede intero */
+.list .pitch {
+  width: 64px;
+}
+
 .row .label,
-.card .label {
+.card .label,
+.list .label {
   position: absolute;
   bottom: 10px;
   left: 10px;
@@ -115,8 +124,33 @@
   border-radius: 50%;
   background: var(--color-surface);
   color: var(--color-primary);
+  box-shadow: 0 0 0 1px rgb(21 53 43 / 16%);
 }
 
 .badgeIcon {
   width: 12px;
+}
+
+/* numero di preferenza: stesso dischetto del preferito; testo solo, centrato con lo strut */
+.order {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 22px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px rgb(21 53 43 / 16%);
+  color: var(--color-primary);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  text-align: center;
+}
+
+.order::after {
+  display: inline-block;
+  height: 100%;
+  content: "";
+  vertical-align: middle;
 }

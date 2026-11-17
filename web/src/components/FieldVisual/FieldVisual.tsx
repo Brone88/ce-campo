@@ -10,16 +10,18 @@ interface FieldVisualProps {
   footballType: number;
   /** Percorso del server (`/api/fields/…`), URL assoluto o `blob:` dell'anteprima. */
   photoUrl?: string | null;
-  variant: "row" | "preview" | "card";
+  variant: "row" | "preview" | "card" | "list";
   /** Solo `row`: marca il campo preferito per il suo formato. */
   preferred?: boolean;
+  /** Solo `list`: posizione di preferenza, come badge sul visual. */
+  order?: number;
   className?: string;
 }
 
 const resolve = (url: string): string => (url.startsWith("/") ? apiUrl(url) : url);
 
 /** Visual del campo: la foto, o il segnaposto colorato per formato con «N vs N». */
-export function FieldVisual({ footballType, photoUrl, variant, preferred, className }: FieldVisualProps) {
+export function FieldVisual({ footballType, photoUrl, variant, preferred, order, className }: FieldVisualProps) {
   const t = useCopy();
   const [failed, setFailed] = useState<string | null>(null);
   const showPhoto = !!photoUrl && failed !== photoUrl;
@@ -42,6 +44,11 @@ export function FieldVisual({ footballType, photoUrl, variant, preferred, classN
             {label}
           </span>
         </>
+      )}
+      {order != null && variant === "list" && (
+        <span className={styles.order} aria-hidden="true">
+          {String(order).padStart(2, "0")}
+        </span>
       )}
       {preferred && variant === "row" && (
         <span className={styles.badge} role="img" aria-label={t("gestore.fields.preferredBadge")} title={t("gestore.fields.preferredBadge")}>

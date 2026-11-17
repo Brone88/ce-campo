@@ -58,6 +58,7 @@ export const core = {
 
   // Dialog / Toast
   "ui.closeLabel": "Chiudi", // etichetta accessibile
+  "ui.infoLabel": "Informazioni", // TODO(copy:core): non presente in copy.json, testo proposto
   "ui.dismiss": "Chiudi", // etichetta accessibile
 
   // Stati di caricamento della configurazione (non presenti nel design)

@@ -14,6 +14,7 @@ File Figma `7K9SRPcHIBd1wB2kBSV2gw`. La REST `/v1/images` ha dato 429: i render 
 I frame sono mockup «Sites mobile» (pill MOCKUP, `digital mop®`): si prendono struttura, ordine e testi; colori, raggi e bottoni restano quelli dei token e dei componenti esistenti, salvo dove indicato sotto.
 
 Sezioni 1–5: spec approvata (dal piano). Sezioni 6–7: **progettate fuori Figma**, copy **proposto** (`TODO(copy:app)` / `TODO(copy:adm)`).
+Sezioni 8–9: **progettate fuori Figma** (richieste dell'utente dopo #12/#13). Nel Figma non c'è nessun pattern di icona info, tooltip o bottom sheet: l'outline offline (`docs/figma/outline-29-223.txt`) ha solo «Informazione contestuale» (= `InfoNote`) e il frame `dialog` `71:1595`; `copy.json` non contiene «Informazioni». L'MCP Figma ha esaurito la quota: verifica fatta solo sulle fonti offline.
 
 ## 1. Token (`web/src/styles/tokens.css`)
 
@@ -154,3 +155,163 @@ Sul visual, non tra i controlli (accanto alla matita sembrerebbe un bottone): è
 | `adm.fld.preferredBadge` | «Preferito» |
 
 I gestori non vedono mai la parola «formato» (vedono «Giocatori per squadra», l'admin «Tipologia»): gli hint la evitano. Nessuna collisione: in `copy/app.ts` e `copy/admin.ts` non ci sono chiavi `preferred*` (le «preferenze» del giocatore sono `prefs.*`).
+
+## 8. `InfoTip` — le istruzioni dietro un'icona info — fuori Figma, copy proposto
+
+Richiesta: «le istruzioni mettile in una info icon che apre una tooltip o un bottomsheet mobile». L'hint visibile sotto l'etichetta di `CheckField` sparisce; accanto all'etichetta c'è un'icona che lo apre.
+
+### 8.1 Componente
+
+`web/src/components/InfoTip/` `{ title: string; children: ReactNode; id?: string }`. `title` = l'etichetta del controllo (titolo del sheet), `children` = il testo dell'hint, invariato, `id` = id del testo (per l'`aria-describedby` del controllo).
+
+```
+InfoTip
+  button.trigger[type=button aria-label aria-expanded aria-describedby]
+    Icon name="info"
+  div.tip[popover="auto" role="tooltip" id]        (sempre nel DOM: è la descrizione accessibile)
+  Dialog variant="sheet" title={title}             (solo modalità sheet)
+```
+
+- `Icon.tsx`: aggiungere `"info"` → lucide `Info` (cerchio con «i»; verificato in `lucide-react.d.ts` 1.74.0). `CircleHelp` in 1.74.0 è solo un alias di `CircleQuestionMark`: il punto di domanda dice «aiuto», qui serve «informazione». Stroke 1.5 di default.
+
+### 8.2 Trigger
+
+- `.trigger { position: relative; display: inline-block; width: 16px; margin-left: var(--space-2); border-radius: 50%; color: var(--color-muted); vertical-align: middle; }` — solo `width`: l'altezza la dà l'icona (`aspect-ratio: 1` di `Icon`). Nessun flex: un solo figlio.
+- Area di tocco 44px senza ingrandire il glifo né la riga: `.trigger::before { position: absolute; inset: -14px; content: ""; }` (16 + 14 + 14 = 44). Sborda 6px sull'ultima lettera dell'etichetta e 2px sui `FieldBox` sopra e sotto (stack 12px): accettato, casella ed etichetta restano cliccabili.
+- Colori: riposo `--color-muted` (#52665d su bianco 6,1:1); hover e aperto (`[aria-expanded="true"]`) `--color-primary`. Focus: l'anello globale `:focus-visible` (2px `--color-focus`, offset 2px), tondo grazie al `border-radius` del trigger.
+- In `CheckField`: il bottone è **fratello** del `<label>`, mai dentro (dentro, il tap spunterebbe la casella). `.label` passa a `display: inline` così l'icona segue l'ultima parola quando l'etichetta va a capo (a 320px «Campo preferito per il calcio a 11» va su due righe; a 390px sta su una: 230 + 8 + 16 = 254 ≤ 262px).
+
+```
+div.check
+  input[type=checkbox aria-describedby={tipId}]
+  div
+    label.label
+    InfoTip title={label} id={tipId}
+```
+`.hint` di `CheckField.module.css` si elimina. API di `CheckField` invariata (`hint` resta la prop).
+
+### 8.3 Quale dei due
+
+Scelta **per puntatore, non per larghezza**: giocatore e gestore sono limitati a `--screen-max: 480px` anche su desktop, la larghezza non distingue nulla.
+
+- `window.matchMedia("(hover: hover) and (pointer: fine)")` vero → **tooltip**.
+- Altrimenti (telefono, tablet) → **bottom sheet**.
+- Si decide in JS, non in CSS (sono due meccanismi DOM diversi), **al mount** e a ogni `change` della media query: `popovertarget`, `aria-controls` e `aria-haspopup` sono attributi di render. `popovertarget` si mette **solo** in modalità tooltip (in modalità sheet aprirebbe anche il popover). Senza `HTMLElement.prototype.showPopover` (browser vecchi, jsdom) → sempre sheet.
+
+### 8.4 Tooltip (puntatore fine)
+
+`div[popover="auto"]`: sta nel top layer, quindi sopra il `<dialog>` modale «Modifica campo» senza essere tagliato dal suo `overflow-y: auto` (un tooltip in `position: absolute` verrebbe tagliato, uno portato su `body` finirebbe sotto il dialog e inerte). Esc e click fuori li gestisce il browser, ed Esc chiude **solo il tooltip**, non il dialog sotto. Popover API: Chrome 114, Safari 17, Firefox 125.
+
+- `.tip { position: fixed; inset: auto; margin: 0; overflow: visible; width: max-content; max-width: 260px; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: var(--color-primary); color: var(--color-on-primary); font-size: var(--font-size-sm); line-height: 1.5; text-align: left; }` (bianco su #123c2e: 12,3:1). Nessuna ombra né bordo: stile piatto, il fondo scuro stacca già dal bianco. `line-height` qui è interlinea di un paragrafo, non centratura.
+- Freccia: `.tip::before { position: absolute; left: var(--arrow-x); width: 10px; aspect-ratio: 1; background: inherit; content: ""; transform: translateX(-50%) rotate(45deg); }`; `top: -5px` quando il tooltip è sotto, `bottom: -5px` quando è sopra (`data-side="bottom" | "top"`).
+- Posizione (calcolata all'apertura con `getBoundingClientRect` del trigger; niente CSS anchor positioning): **sotto** il trigger a 8px, centrato sul trigger; se sotto non ci sta → sopra a 8px. Orizzontale: bloccato a 12px dai bordi del viewport; `--arrow-x` resta sul centro del trigger. A `scroll` (in cattura, anche quello del dialog) e `resize` si chiude, non si riposiziona.
+- Apertura/chiusura:
+  - click → alterna (`popovertarget` sul bottone: il browser gestisce anche il click sul trigger a tooltip aperto). Eccezione: il click su un tooltip aperto **da hover** non lo chiude, lo fissa (`preventDefault` sul click, stato «fissato»); il click successivo lo chiude;
+  - hover sul trigger → apre dopo 150ms; uscita da trigger **e** tooltip → chiude dopo 100ms (il puntatore può passare sul tooltip: WCAG 1.4.13). Un tooltip aperto con click resta finché non si chiude esplicitamente;
+  - focus da tastiera (`:focus-visible`) → apre; blur → chiude;
+  - Esc, click fuori → chiude (light dismiss nativo).
+- Nessuna animazione.
+
+### 8.5 Bottom sheet (touch)
+
+Variante di `Dialog` (`variant?: "sheet"`), non un componente nuovo: il `<dialog>` nativo dà già top layer, focus intrappolato, Esc/tasto indietro e ritorno del focus al trigger; un secondo `showModal` sopra «Modifica campo» si impila correttamente ed Esc chiude solo quello in cima.
+
+```
+dialog.dialog.sheet[aria-labelledby]
+  (maniglia: ::before, decorativa)
+  div.head
+    h2.title          = etichetta del controllo
+    button.close      ui.closeLabel «Chiudi»
+  div.body            = testo dell'hint
+```
+
+- `.sheet { width: 100%; max-width: var(--screen-max); max-height: 80dvh; margin: auto auto 0; padding: var(--space-3) var(--gutter) calc(var(--space-6) + env(safe-area-inset-bottom)); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }` — attaccato al fondo, a tutta larghezza fino a 480px. Fondo, colore e scroll restano quelli di `.dialog`.
+- Maniglia: `.sheet::before { display: block; width: 36px; height: 4px; margin: 0 auto var(--space-3); border-radius: 2px; background: var(--color-rule); content: ""; }`. Solo segno visivo: **niente trascinamento**.
+- `.sheet .title { font-size: var(--font-size-lg); font-weight: 600; letter-spacing: 0; }` (16px: i 21px del dialog manderebbero l'etichetta su tre righe a 320px).
+- `.sheet .body`: `--font-size-md` (14px) come oggi, `--color-text`, `margin-top: var(--space-2)`.
+- Chiusura: la X esistente (box 32px, glifo 22px) con l'area di tocco estesa come il trigger, `.sheet .close { position: relative; }` + `::before { position: absolute; inset: -6px; content: ""; }` (44px); tap sul fondale; Esc/indietro. Nessun bottone d'azione in fondo: non c'è niente da confermare e non serve copy nuovo.
+- **Dialog annidati**: il sheet resta figlio di «Modifica campo» nel DOM (serve alla regola del fondale qui sotto), ma React propaga `onClose`/`onCancel` lungo l'albero anche se gli eventi nativi non risalgono: la chiusura del sheet chiamerebbe l'`onClose` del dialog padre (form perso) e il suo `locked` bloccherebbe l'Esc del sheet. In `Dialog.tsx` i due handler agiscono solo se `e.target === e.currentTarget`. Da coprire con un test.
+- Fondale: `Dialog` oggi non chiude al click sul fondale → aggiungerlo **solo** per `sheet`. Il padding del `<dialog>` ha `target === dialog`: confrontare le coordinate del click con il `getBoundingClientRect()` del dialog, non il target.
+- Due fondali impilati (sheet sopra «Modifica campo») scurirebbero due volte: `.dialog .sheet::backdrop { background: rgb(21 53 43 / 25%); }`; sheet aperto da una pagina: il 55% di `.dialog::backdrop`.
+- Entrata: `translateY(100%)` → `0` in 200ms `ease-out` (`@starting-style` o keyframe). Uscita immediata. `prefers-reduced-motion` è già coperto da `base.css`.
+
+### 8.6 Accessibilità
+
+- Bottone: `aria-label` = `ui.infoLabel`; `aria-expanded` vero/falso; `aria-controls` = id del tooltip in modalità tooltip, `aria-haspopup="dialog"` in modalità sheet; `aria-describedby` = id del tooltip, così a fuoco legge «Informazioni, pulsante, {hint}» senza doverlo aprire.
+- Il testo dell'hint resta **sempre nel DOM** in `div.tip` (un popover chiuso è `display: none` ma `aria-describedby` lo legge comunque): la casella conserva `aria-describedby` verso lo stesso id, come oggi.
+- Ritorno del focus: tooltip → il focus non lascia mai il trigger; sheet → lo restituisce il `<dialog>` nativo alla chiusura.
+- Test: `components.test.tsx:179` oggi rende `CheckField` con `hint="Nota"` visibile: va adeguato alla descrizione accessibile e all'apertura.
+
+### 8.7 Copy
+
+| Chiave | Testo | Stato |
+|---|---|---|
+| `ui.infoLabel` (`copy/core.ts`) | «Informazioni» | **proposto**, `TODO(copy:core)`: non c'è in `copy.json` |
+| `ui.closeLabel` | «Chiudi» | esistente, riusato per la X del sheet |
+| titolo del sheet | l'etichetta del controllo (`gestore.fields.preferred` / `adm.fld.preferred`) | esistente, verbatim |
+| corpo di tooltip e sheet | `gestore.fields.preferredHint` / `adm.fld.preferredHint` | esistenti, verbatim |
+
+### 8.8 Altri punti dove un `InfoTip` starebbe meglio (solo elenco, non riprogettati)
+
+Criterio: nota esplicativa legata a **un solo controllo o a un solo titolo**. Restano visibili stati, esiti, liste vuote, avvertenze e vincoli da conoscere prima di agire. Contesto verificato nel codice per ogni voce.
+
+Candidati forti (la nota sta sotto il suo controllo o il suo titolo):
+- `pages/player/SearchForm.tsx:82` e `SearchRecap.tsx:101` «Solo per questa ricerca · il profilo non cambia» (sotto `ModeSelector`)
+- `pages/player/Prefs.tsx:212` `prefs.questa-scelta-vale-per-le-prossime-r` (sotto `ModeSelector`)
+- `pages/player/SearchRecap.tsx:136` «La seconda azione è esplicita…» (sotto il solo bottone «Salva come predefinito»)
+- `pages/admin/AdminReport.tsx:206` `adm.rp.poolNote` e `pages/admin/ReportCycles.tsx:31` `adm.rp.cyclesNote` (prima riga della `Card`: definiscono il titolo → icona accanto al titolo)
+
+Candidati deboli (note di sezione, in coda a una tabella o dopo il bottone di salvataggio: l'icona andrebbe accanto al titolo della sezione, da valutare caso per caso):
+- `pages/player/Prefs.tsx:167` `prefs.structureExcludedNote` (dopo la lista; spiega «Escludi»)
+- `admin/tabs/Fields.tsx:165` `adm.fld.note`; `admin/tabs/Contacts.tsx:93` `adm.ct.note`; `admin/tabs/Cancellation.tsx:57` `adm.cn.note`; `admin/tabs/CallWindows.tsx:187–188` `adm.cw.note`, `adm.cw.noteFallback`
+- `pages/gestore/Channels.tsx:147` (fasce di fallback, dopo «Salva disponibilità»), `:211` (canali opzionali, dopo la lista dei canali)
+
+Attenzione: le note dei file `generated.ts` (giocatore, `gestore/Channels`) sono «Informazione contestuale» **disegnate nel Figma**: spostarle in un `InfoTip` è una deroga al design, da far approvare una per una.
+
+Non candidati: `FieldPhotoInput` «JPG, PNG o WebP · massimo 5 MB» (vincolo da leggere prima di scegliere il file, e gli errori ne prendono il posto); `SearchProgress.tsx:157` «Disponibile non significa riservato…»; `verify.skipNote` / `gestore.verifiche.skipNote` (conseguenze di un'azione); `position.hint` (istruzione su schermata vuota); `form.noFields`, `alt.none` e tutte le note di stato/esito.
+
+## 9. Liste del giocatore: visual al posto del numero — fuori Figma
+
+`pages/player/SearchForm.tsx:134` e `SearchRecap.tsx:109`: ogni struttura è una `Row` con `indicator` «01», «02»… Al posto del numero va il `FieldVisual` del formato cercato (foto del campo preferito o segnaposto); il numero resta come badge sul visual, perché è l'ordine di preferenza.
+
+### 9.1 Dati (blocca l'implementazione)
+
+L'elemento di `list` della risposta di anteprima (`packages/shared/src/api-responses.ts` ≈144, `server/src/routes/api/player.ts:165`) oggi **non ha la foto**. Aggiungere `photoUrl: string | null` per elemento, calcolato con `groupPhotoUrls` (`server/src/domain/field-photo.ts`) su `(structureId, criteria.footballType)`: è la regola del §7 (primo campo attivo per preferito, nome, id), indipendente dai filtri ambiente/prezzo.
+
+- `SearchForm` e `SearchRecap` leggono la stessa rotta (`api.player.previewSearch`, `POST /searches/preview`, `SearchPreviewResponseSchema`): una sola aggiunta copre entrambi.
+- Formato: `SearchForm` → lo stato `type`; `SearchRecap` → `p.criteria.footballType`.
+- `criteria.footballType` nullo (recap senza formato): **nessun visual**, la lista resta com'è oggi con `indicator`. Mai mescolare righe con visual e righe con numero nella stessa lista.
+
+### 9.2 Riga
+
+`Row` nuova prop `dense?: boolean`, usata insieme a `visual`:
+
+- `.withVisual.dense { min-height: 88px; }` — l'altezza resta sulla `Row`, mai su `FieldVisual`.
+- Perché 88 e non 140: a 390px la colonna testo è 342 − 2 − 65 − 32 = 243px; titolo 16px (24) + 2 + sottotitolo a tre parti («Prima preferenza effettiva · 2 campi · 60–70 €», 12px) su due righe (36) + padding 24 + bordo 2 = **88px** (`box-sizing: border-box`: interno 86): è l'altezza che la riga ha già oggi quando il sottotitolo va a capo (stima sulle metriche di Arial, da verificare a schermo). Con 140 dieci strutture farebbero 1400px + spazi contro ≈880: la lista spingerebbe «Rivedi la richiesta» oltre mezzo schermo più in basso per ogni dieci righe. A 320px (colonna 173px, titolo su due righe, sottotitolo su tre) la riga cresce da sola a ≈130px: `min-height`, non `height`.
+- Riga gestore: **resta 140px**. È il frame Figma `71:1320` (142 con il bordo), lì il campo è il soggetto della riga e le righe sono poche.
+
+`FieldVisual` nuova variante `list` (colonna come `row`, campo ridotto):
+
+- `.list { align-self: stretch; flex-shrink: 0; width: 65px; }` — stessa larghezza di `row` e, a 1px, dell'indicatore di oggi (64px): il testo va a capo come oggi.
+- `.list .pitch`: come `.row .pitch` ma `width: 64px` (alto 78,9px): nella colonna 65 × 86 il campo si vede **intero**, con ≈3,5px di margine sopra e sotto. Gli 88,44px della riga gestore verrebbero tagliati su tutti e quattro i lati.
+- Etichetta «N vs N»: identica a `row` (8px, `left: 10px; bottom: 10px`). Tra badge (y 8–30) ed etichetta (y 68–76) restano 38px: non si toccano.
+- Foto: §4, invariato. Nessun divisore, come nella riga gestore (§3).
+
+### 9.3 Badge del numero
+
+Stesso linguaggio del badge del preferito (§7.2): dischetto bianco da 22px in alto a sinistra. Stella e numero non coesistono mai (la stella è solo del gestore).
+
+- `FieldVisual` prop `order?: number` (solo `list`) → `span.order` con `aria-hidden="true"`, testo `String(order).padStart(2, "0")` («01», «02»… come oggi).
+- `.order { position: absolute; top: 8px; left: 8px; width: 22px; aspect-ratio: 1; border-radius: 50%; background: var(--color-surface); color: var(--color-primary); font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; }`
+- Centratura verticale con lo strut, non con flex (il contenuto è solo testo) né con `line-height`: `.order::after { display: inline-block; height: 100%; content: ""; vertical-align: middle; }`. Da verificare nel browser che il 100% dello strut si risolva sull'altezza data da `aspect-ratio`.
+- Contrasto: cifre #123c2e su bianco **12,3:1**, e non dipende da cosa c'è sotto (foto o segnaposto): il dischetto porta il proprio fondo. Il dischetto contro i fondi chiari è debole (bianco su `--color-pitch-5` 1,28:1) e su una foto chiara può sparire: aggiungere **a entrambi i badge** (`.badge` e `.order`) `box-shadow: 0 0 0 1px rgb(21 53 43 / 16%);`. È l'unica modifica al §7.2.
+- `aria-hidden`: l'ordine è già detto dal sottotitolo («Prima preferenza effettiva» / «Alternativa ammessa») e l'indicatore di oggi è già nascosto.
+
+### 9.4 `Prefs.tsx:140` — resta il numero
+
+Non cambiare:
+
+1. Le strutture lì coprono **più formati** (`f.types`): non c'è un formato cercato, quindi nessuna foto è «quella giusta»; sceglierne una direbbe il falso.
+2. La riga ha già tre controlli a destra (↑, ↓, «Escludi»): a 390px il testo ha già poco spazio, e un visual non aggiunge informazione.
+3. È una lista da riordinare: lì il numero **è** il contenuto della colonna e deve restare grande e leggibile mentre le righe si spostano; nelle liste di ricerca è un attributo secondario dell'opzione.
+4. Le righe escluse sono `muted`: una foto dentro una riga spenta richiederebbe un altro stato da disegnare.

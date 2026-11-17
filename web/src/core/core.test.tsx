@@ -192,7 +192,7 @@ const preview = {
   effectiveFirstChoiceStructureId: uuid(40),
   orderedStructureIds: [uuid(40)],
   excludedStructureIds: [],
-  list: [{ structureId: uuid(40), structureName: "Sporting Club", rank: 1, fieldIds: [uuid(21), uuid(22)], fieldNames: ["Campo 5", "Campo 6"], minPriceCents: 8000, maxPriceCents: 10000, environments: ["outdoor"], distanceKm: 2 }],
+  list: [{ structureId: uuid(40), structureName: "Sporting Club", rank: 1, fieldIds: [uuid(21), uuid(22)], fieldNames: ["Campo 5", "Campo 6"], minPriceCents: 8000, maxPriceCents: 10000, environments: ["outdoor"], distanceKm: 2, photoUrl: null }],
   verification: { ok: true, missing: [] },
 };
 

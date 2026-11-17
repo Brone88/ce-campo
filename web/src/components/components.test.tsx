@@ -173,13 +173,39 @@ describe("FieldVisual", () => {
   });
 });
 
+describe("FieldVisual list", () => {
+  test("campo ed etichetta del formato, numero d'ordine a due cifre nascosto ai lettori di schermo", () => {
+    const { container } = renderWithApp(<FieldVisual variant="list" footballType={8} order={3} />);
+    expect(screen.getByText("8 vs 8")).toBeInTheDocument();
+    const order = screen.getByText("03");
+    expect(order).toHaveAttribute("aria-hidden", "true");
+    expect((container.firstElementChild as HTMLElement).className).toContain("list");
+    expect((container.firstElementChild as HTMLElement).className).toContain("f8");
+  });
+
+  test("con foto: l'immagine e il numero sopra; senza order nessun badge", () => {
+    const { container } = renderWithApp(<FieldVisual variant="list" footballType={8} photoUrl="/api/fields/a/photo?v=1" order={12} />);
+    expect(container.querySelector("img")).not.toBeNull();
+    expect(screen.getByText("12")).toBeInTheDocument();
+    const other = renderWithApp(<FieldVisual variant="list" footballType={8} />);
+    expect(other.container.querySelector("[data-football-type='8']")).not.toHaveTextContent(/\d\d$/); // nessun badge
+  });
+
+  test("order è solo della variante list", () => {
+    renderWithApp(<FieldVisual variant="row" footballType={8} order={3} />);
+    expect(screen.queryByText("03")).toBeNull();
+  });
+});
+
 describe("CheckField", () => {
   test("etichetta, nota e cambio di stato", () => {
     const fn = vi.fn();
     renderWithApp(<CheckField checked={false} onChange={fn} label="Etichetta" hint="Nota" />);
     expect(screen.getByLabelText("Etichetta")).not.toBeChecked();
     expect(screen.getByRole("checkbox")).toHaveAccessibleDescription("Nota");
-    expect(screen.getByText("Nota")).toBeInTheDocument();
+    // la nota sta dietro l'icona info: non è visibile
+    expect(screen.getByRole("button", { name: "Informazioni" })).toBeInTheDocument();
+    expect(screen.getByText("Nota")).not.toBeVisible();
     fireEvent.click(screen.getByRole("checkbox"));
     expect(fn).toHaveBeenCalledWith(true);
   });

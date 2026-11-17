@@ -7,7 +7,7 @@ import { evaluateSearch } from "./availability";
 import { closeCheckOps } from "./arbitration";
 import { buildStructureList, loadCatalog, type Criteria, type ListedStructure } from "./catalog";
 import { domainConfig, SLOT_MS } from "./config";
-import { optionPhotoUrls } from "./field-photo";
+import { groupPhotoUrls, optionPhotoUrls } from "./field-photo";
 import { finishSearchOp } from "./metering";
 import { ACTIVE_SEARCH, cancelOrphanChecks } from "./slots";
 import { audit, pgCode, runTx } from "./tx";
@@ -102,7 +102,9 @@ export async function buildPlan(
   };
 }
 
-export interface SearchPreview extends SearchPlan {
+export interface SearchPreview extends Omit<SearchPlan, "list"> {
+  /** Each structure carries the photo the player sees for the searched format (preferred active field, else first). */
+  list: Array<ListedStructure & { photoUrl: string | null }>;
   verification: { ok: boolean; missing: VerificationMissing };
 }
 
@@ -116,7 +118,10 @@ export async function previewSearch(
   if ("error" in plan) return plan;
   const missing = await verificationMissing(userId);
   const m = missing === "user_not_found" ? [] : missing;
-  return { ...plan, verification: { ok: m.length === 0, missing: m } };
+  const footballType = plan.criteria.footballType;
+  const photos = footballType == null ? new Map<string, string | null>() : await groupPhotoUrls(plan.list.map((st) => ({ structureId: st.structureId, footballType })));
+  const list = plan.list.map((st) => ({ ...st, photoUrl: footballType == null ? null : (photos.get(`${st.structureId}:${footballType}`) ?? null) }));
+  return { ...plan, list, verification: { ok: m.length === 0, missing: m } };
 }
 
 /** One row per structure: the legs (one per field) of a (search, structure) group, aggregated. */
