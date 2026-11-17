@@ -340,7 +340,7 @@ describe.skipIf(!url)("channels with a real database", () => {
       afterEach(() => setEnv(undefined, undefined));
 
       it("check.request con template configurato: parte il template, nessun messaggio di sessione", async () => {
-        setEnv("verifica_disponibilita", "prenotazione_effettuata");
+        setEnv("richiesta_disponibilita", "prenotazione_effettuata");
         const { row } = await setup("check.request");
         await M.dispatcher.processRow(row);
         expect((await reload(row.id)).status).toBe("sent");
@@ -348,15 +348,15 @@ describe.skipIf(!url)("channels with a real database", () => {
         expect(sent.whatsappTemplates).toHaveLength(1);
         const t = sent.whatsappTemplates[0]!;
         const checkId = (row.payload as { checkId: string }).checkId;
-        expect(t.name).toBe("verifica_disponibilita");
+        expect(t.name).toBe("richiesta_disponibilita");
         expect(t.language).toBe("it");
-        expect(t.params).toHaveLength(4);
+        expect(t.params).toHaveLength(3);
         expect(t.params.every((x) => x.length > 0)).toBe(true);
         expect(t.payloads).toEqual([`chk:${checkId}:y`, `chk:${checkId}:n`]);
       });
 
       it("booking.notice con template configurato: parte il template del notice", async () => {
-        setEnv("verifica_disponibilita", "prenotazione_effettuata");
+        setEnv("richiesta_disponibilita", "prenotazione_effettuata");
         const { row } = await setup("booking.notice");
         await M.dispatcher.processRow(row);
         expect(sent.whatsapp).toHaveLength(0);
@@ -370,11 +370,11 @@ describe.skipIf(!url)("channels with a real database", () => {
         await M.dispatcher.processRow(row);
         expect(sent.whatsappTemplates).toHaveLength(0);
         expect(sent.whatsapp).toHaveLength(1);
-        expect(sent.whatsapp[0]!.text).toMatch(/^Ciao, sono /);
+        expect(sent.whatsapp[0]!.text).toMatch(/^Nuova richiesta di prenotazione/);
       });
 
       it("template rifiutato da Meta: il ripiego su Telegram parte comunque", async () => {
-        setEnv("verifica_disponibilita", "prenotazione_effettuata");
+        setEnv("richiesta_disponibilita", "prenotazione_effettuata");
         const { row } = await setup("check.request", { telegram: true });
         rejectWa();
         await M.dispatcher.processRow(row);

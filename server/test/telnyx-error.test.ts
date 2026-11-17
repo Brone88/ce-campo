@@ -39,7 +39,7 @@ describe("sendWhatsAppTemplate: corpo della richiesta", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data: { id: "m1" } }), { status: 200, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
     const r = await sendWhatsAppTemplate("+393331234567", {
-      name: "verifica_disponibilita",
+      name: "richiesta_disponibilita",
       language: "it",
       bodyParams: ["Gaia", "Sporting\nClub", "", "lunedì    alle   20:30"],
       quickReplies: ["chk:1:y", "chk:1:n"],
@@ -49,10 +49,10 @@ describe("sendWhatsAppTemplate: corpo della richiesta", () => {
     expect(body.whatsapp_message).toEqual({
       type: "template",
       template: {
-        name: "verifica_disponibilita",
+        name: "richiesta_disponibilita",
         language: { policy: "deterministic", code: "it" },
         components: [
-          { type: "body", parameters: ["Gaia", "Sporting Club", "—", "lunedì alle 20:30"].map((text) => ({ type: "text", text })) },
+          { type: "body", parameters: ["Sporting Club", "—", "lunedì alle 20:30"].map((text) => ({ type: "text", text })) },
           { type: "button", sub_type: "quick_reply", index: 0, parameters: [{ type: "payload", payload: "chk:1:y" }] },
           { type: "button", sub_type: "quick_reply", index: 1, parameters: [{ type: "payload", payload: "chk:1:n" }] },
         ],

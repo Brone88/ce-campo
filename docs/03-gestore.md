@@ -25,7 +25,7 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 ## 2. Verifica anonima di disponibilità (UC13–UC15, UC23)
 
 - **Una domanda per struttura e formato.** Per ogni `(structureId, footballType, startAt, endAt)` con almeno un campo in stato `UNKNOWN` parte **una sola** domanda, condivisa da tutte le ricerche interessate (single-flight). Anche se la struttura ha più campi di quel formato (Antistadio con due campi di calcio a 5) il gestore riceve una richiesta sola. Gestore e struttura sono 1:1. Non contiene **nessun dato del giocatore** e non nomina nessun campo: i campi che possono rispondere sono tutti i campi attivi di quel formato con lo slot `UNKNOWN` (i «candidati»).
-- **Messaggio** (WhatsApp, Telegram, PWA, chat): «Ciao, sono {agentName}.», poi «Struttura: …», «Campo: calcio a N», «Quando: …» e la domanda **«Hai un campo libero?»**. Bottoni «Sì, libero» / «No, occupato». L'email è solo informativa: contiene il testo della domanda, senza bottoni né link; il gestore risponde dalla PWA (o da un altro canale), non dalla mail.
+- **Messaggio** (WhatsApp, Telegram, PWA, chat): «Nuova richiesta di prenotazione per {struttura}.», poi «Campo: calcio a N», «Quando: …» e la domanda **«Hai un campo libero?»**. Bottoni «Sì, libero» / «No, occupato». L'email è solo informativa: contiene il testo della domanda, senza bottoni né link; il gestore risponde dalla PWA (o da un altro canale), non dalla mail.
 - **Canale della domanda:**
   - nella chat della PWA del gestore sempre, con le card «Sì, libero» / «No, occupato»;
   - sul canale preferito: bottoni WhatsApp, inline keyboard Telegram; l'email porta solo il testo (si risponde dalla PWA);
@@ -58,7 +58,7 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 
 ## 4. Prenotazione effettuata (UC06 Stato 2, UC14 Stato 2, UC20, UC21)
 
-> WhatsApp: la verifica (§2) e questo avviso, avviati da noi e quindi di norma fuori dalle 24h, partono come template Meta approvati (`verifica_disponibilita`, `prenotazione_effettuata`: stessi dati del messaggio di sessione, bottoni a risposta rapida) quando `TELNYX_WA_TEMPLATE_CHECK` / `TELNYX_WA_TEMPLATE_NOTICE` sono impostate; senza, come messaggio di sessione. Se Telnyx rifiuta subito l'invio vale il ripiego su Telegram / email; un rifiuto che arriva dopo (webhook di consegna) non è gestito.
+> WhatsApp: la verifica (§2) e questo avviso, avviati da noi e quindi di norma fuori dalle 24h, partono come template Meta approvati (`richiesta_disponibilita`, `prenotazione_effettuata`: stessi dati del messaggio di sessione, bottoni a risposta rapida) quando `TELNYX_WA_TEMPLATE_CHECK` / `TELNYX_WA_TEMPLATE_NOTICE` sono impostate; senza, come messaggio di sessione. Se Telnyx rifiuta subito l'invio vale il ripiego su Telegram / email; un rifiuto che arriva dopo (webhook di consegna) non è gestito.
 
 - La notifica parte **solo dopo il commit**, alla struttura assegnataria e **solo sul canale preferito**. In più compare sempre nella chat della PWA del gestore.
 - **Quando la prenotazione nasce dal «Sì» del gestore** (primo campo preferito del giocatore o ricerca automatica) non parte nessuna notifica a parte, né chiamata né push: la **risposta al «Sì» è l'avviso**, con lo stesso testo e il pulsante «Segnala variazione» (WhatsApp, Telegram, app, chat); a voce la risposta dice «Prenotazione effettuata: campo, quando, a nome di giocatore». La notifica resta per le prenotazioni manuali, gli slot già verificati o delegati e i «sì» dati da un admin.

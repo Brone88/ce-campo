@@ -197,8 +197,8 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
   switch (kind) {
     case "check.request": {
       const text = [
-        `Ciao, sono ${b.agentName}.`,
-        str(p.structureName) && `Struttura: ${str(p.structureName)}`,
+        // stessa apertura del template WhatsApp approvato `richiesta_disponibilita` (Utility)
+        str(p.structureName) ? `Nuova richiesta di prenotazione per ${str(p.structureName)}.` : "Nuova richiesta di prenotazione.",
         formatLabel(p) && `Campo: ${formatLabel(p)}`,
         slot && `Quando: ${slot}`,
         "Hai un campo libero?",
@@ -215,7 +215,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         voiceVariables: {},
         waTemplate: {
           key: "check",
-          bodyParams: [b.agentName, str(p.structureName), formatLabel(p), slot].map(param),
+          bodyParams: [str(p.structureName), formatLabel(p), slot].map(param),
           quickReplies: [`chk:${checkId}:y`, `chk:${checkId}:n`],
         },
       };

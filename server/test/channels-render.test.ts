@@ -7,20 +7,20 @@ const brand = { agentName: "Gaia", serviceName: "Campo Test", companyName: "X", 
 const CHECK = "11111111-1111-4111-8111-111111111111";
 
 describe("templates", () => {
-  it("renders the check request with the brand and yes/no buttons carrying the id", () => {
+  it("renders the check request with yes/no buttons carrying the id", () => {
     const r = renderNotification("check.request", { checkId: CHECK, structureName: "S", fieldName: "Campo 1", startAt: "2026-11-06T19:30:00Z" }, brand);
-    expect(r.text).toContain("Gaia");
+    expect(r.text).toContain("Nuova richiesta di prenotazione per S.");
     expect(r.buttons.map((b) => b.title)).toEqual(["Sì, libero", "No, occupato"]);
     expect(r.buttons[0]!.id).toBe(`chk:${CHECK}:y`);
     expect(Buffer.byteLength(r.buttons[0]!.id)).toBeLessThanOrEqual(64);
     expect(r.text).not.toMatch(/Orietta/);
   });
-  it("check.request: apre con «Ciao, sono …» e prepara il template WhatsApp", () => {
+  it("check.request: apre come il template «richiesta_disponibilita» e ne prepara i parametri", () => {
     const r = renderNotification("check.request", { checkId: CHECK, structureName: "Sporting", footballType: 5, startAt: "2026-11-06T19:30:00Z", endAt: "2026-11-06T21:00:00Z" }, brand);
-    expect(r.text.split("\n")[0]).toBe("Ciao, sono Gaia.");
+    expect(r.text.split("\n")[0]).toBe("Nuova richiesta di prenotazione per Sporting.");
     expect(r.waTemplate).toEqual({
       key: "check",
-      bodyParams: ["Gaia", "Sporting", "calcio a 5", expect.stringContaining("20:30")],
+      bodyParams: ["Sporting", "calcio a 5", expect.stringContaining("20:30")],
       quickReplies: [`chk:${CHECK}:y`, `chk:${CHECK}:n`],
     });
   });
@@ -100,7 +100,7 @@ describe("templates", () => {
   });
   it("check.request is about the structure and the format, never a field", () => {
     const r = renderNotification("check.request", { checkId: CHECK, structureName: "Antistadio", footballType: 5, startAt: "2026-11-06T19:30:00Z", endAt: "2026-11-06T21:00:00Z" }, brand);
-    expect(r.text).toContain("Struttura: Antistadio");
+    expect(r.text).toContain("Nuova richiesta di prenotazione per Antistadio.");
     expect(r.text).toContain("Campo: calcio a 5");
     expect(r.text).toContain("Hai un campo libero?");
     expect(r.buttons.map((b) => b.title)).toEqual(["Sì, libero", "No, occupato"]);
