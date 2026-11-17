@@ -9,7 +9,7 @@
 }
 
 /* Campo in sola lettura: il riempimento sta sul contenitore, l'input resta trasparente. */
-.box:has(.control[readonly]) {
+.box:has(.control[readonly]):not(.invalid) {
   background: var(--color-field-readonly);
 }
 

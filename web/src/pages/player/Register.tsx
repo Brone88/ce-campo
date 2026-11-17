@@ -1,11 +1,13 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
+import { TermsConsent } from "../../components/TermsConsent/TermsConsent";
 import { useToast } from "../../components/Toast/Toast";
 import { api, ApiError } from "../../core/api";
 import { useSetSession } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
+import { useRevealError } from "../../lib/useRevealError";
 import { PlainFrame } from "../frames";
 import styles from "../Page.module.css";
 import form from "./Form.module.css";
@@ -20,8 +22,15 @@ export function Register() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [terms, setTerms] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ field: "email" | "password"; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  useRevealError(formRef, error);
+
+  const edit = <T,>(set: (v: T) => void) => (v: T) => {
+    set(v);
+    setError(null);
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -32,8 +41,8 @@ export function Register() {
       setSession(await api.auth.register({ name, email, password, terms: true }));
       navigate("/verifiche", { replace: true });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) setError(t("register.exists"));
-      else if (err instanceof ApiError && err.status < 500) setError(t("register.invalid"));
+      if (err instanceof ApiError && err.code === "email_in_use") setError({ field: "email", message: t("register.exists") });
+      else if (err instanceof ApiError && err.status < 500) setError({ field: "password", message: t("register.invalid") });
       else toast(t("err.network"));
     } finally {
       setBusy(false);
@@ -43,20 +52,17 @@ export function Register() {
   return (
     <PlainFrame>
       <h1 className={styles.title}>{t("register.la-tua-prossima-partita")}</h1>
-      <form className={form.form} onSubmit={submit}>
+      <form ref={formRef} className={form.form} onSubmit={submit}>
         <FieldBox label={t("register.nome")}>
-          {(id) => <FieldInput id={id} autoComplete="name" required value={name} onChange={(e) => setName(e.target.value)} placeholder={t("register.luca-rossi")} />}
+          {(id) => <FieldInput id={id} autoComplete="name" required value={name} onChange={(e) => edit(setName)(e.target.value)} placeholder={t("register.luca-rossi")} />}
         </FieldBox>
-        <FieldBox label={t("register.email")}>
-          {(id) => <FieldInput id={id} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t("register.luca-example-com")} />}
+        <FieldBox label={t("register.email")} error={error?.field === "email" ? error.message : undefined}>
+          {(id) => <FieldInput id={id} type="email" autoComplete="email" required value={email} onChange={(e) => edit(setEmail)(e.target.value)} placeholder={t("register.luca-example-com")} />}
         </FieldBox>
-        <FieldBox label={t("register.password")} error={error ?? undefined}>
-          {(id) => <FieldInput id={id} type="password" autoComplete="new-password" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t("register.scegli-una-password")} />}
+        <FieldBox label={t("register.password")} error={error?.field === "password" ? error.message : undefined}>
+          {(id) => <FieldInput id={id} type="password" autoComplete="new-password" minLength={8} required value={password} onChange={(e) => edit(setPassword)(e.target.value)} placeholder={t("register.scegli-una-password")} />}
         </FieldBox>
-        <label className={form.check}>
-          <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} />
-          <span>{t("register.accetta-termini-e-informativa-privac")}</span>
-        </label>
+        <TermsConsent checked={terms} onChange={edit(setTerms)} />
         <ActionButton type="submit" disabled={busy || !terms}>
           {t("action.crea-account")}
         </ActionButton>

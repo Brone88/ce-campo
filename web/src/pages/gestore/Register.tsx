@@ -4,10 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { StructureAddress, addressParts, emptyAddress, needsPick, savedAddress, type AddressValue } from "../../components/AddressCombobox/AddressCombobox";
 import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
+import { TermsConsent } from "../../components/TermsConsent/TermsConsent";
 import { useToast } from "../../components/Toast/Toast";
 import { api, ApiError } from "../../core/api";
 import { useSetSession } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
+import { useRevealError } from "../../lib/useRevealError";
 import { PlainFrame } from "../frames";
 import page from "../Page.module.css";
 import form from "../player/Form.module.css";
@@ -28,15 +30,20 @@ export function GestoreRegister() {
     retry: false,
   });
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  type Field = "structure" | "email" | "password";
+  const [error, setError] = useState<{ field: Field; message: string } | null>(null);
+  const errorOf = (f: Field) => (error?.field === f ? error.message : undefined);
   const [v, setV] = useState({ structure: "", notes: "", name: "", email: "", password: "", passwordRepeat: "" });
   const [address, setAddress] = useState<AddressValue>(emptyAddress);
   const [triedSubmit, setTriedSubmit] = useState(false);
   const [mismatch, setMismatch] = useState(false);
   const [inviteGone, setInviteGone] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  useRevealError(formRef, error);
   const [terms, setTerms] = useState(false);
   const set = (k: keyof typeof v) => (e: { target: { value: string } }) => {
     setV((cur) => ({ ...cur, [k]: e.target.value }));
+    setError(null);
     if (k === "password" || k === "passwordRepeat") setMismatch(false);
   };
 
@@ -109,9 +116,9 @@ export function GestoreRegister() {
     } catch (err) {
       const c = err instanceof ApiError ? err.code : undefined;
       if (c === "invalid_invite" || c === "structure_has_manager") setInviteGone(true);
-      else if (c === "email_in_use") setError(t("register.exists"));
-      else if (c === "structure_name_taken") setError(t("gestore.register.nameTaken"));
-      else if (err instanceof ApiError && err.status < 500) setError(t("gestore.register.invalid"));
+      else if (c === "email_in_use") setError({ field: "email", message: t("register.exists") });
+      else if (c === "structure_name_taken") setError({ field: "structure", message: t("gestore.register.nameTaken") });
+      else if (err instanceof ApiError && err.status < 500) setError({ field: "password", message: t("gestore.register.invalid") });
       else toast(t("err.network"));
     } finally {
       setBusy(false);
@@ -145,13 +152,13 @@ export function GestoreRegister() {
         <h1 className={page.title}>{t("gestore.structure.configura-la-tua-struttura")}</h1>
         <p className={page.lede}>{t("gestore.structure.telefono-verificato-obbligatorio-nes")}</p>
       </section>
-      <form className={form.form} onSubmit={submit}>
+      <form ref={formRef} className={form.form} onSubmit={submit}>
         {inviteOk ? (
           <FieldBox label={t("gestore.structure.nome-della-struttura")}>
             {(id) => <FieldInput id={id} readOnly value={invite.data!.structureName} />}
           </FieldBox>
         ) : (
-          <FieldBox label={t("gestore.structure.nome-della-struttura")}>
+          <FieldBox label={t("gestore.structure.nome-della-struttura")} error={errorOf("structure")}>
             {(id) => <FieldInput id={id} required maxLength={160} value={v.structure} onChange={set("structure")} />}
           </FieldBox>
         )}
@@ -160,11 +167,14 @@ export function GestoreRegister() {
           labels={{ address: t("gestore.structure.address"), civico: t("gestore.structure.civico"), cap: t("gestore.structure.cap") }}
           required
           value={address}
-          onChange={setAddress}
+          onChange={(a) => {
+            setAddress(a);
+            setError(null);
+          }}
           error={triedSubmit && needsPick(address) ? t("address.pick-from-list") : undefined}
         />
         {inviteOk ? (
-          <FieldBox label={t("gestore.register.invitedEmail")}>
+          <FieldBox label={t("gestore.register.invitedEmail")} error={errorOf("email")}>
             {(id) => <FieldInput id={id} readOnly type="email" autoComplete="email" value={email} />}
           </FieldBox>
         ) : (
@@ -176,20 +186,23 @@ export function GestoreRegister() {
           {(id) => <FieldInput id={id} autoComplete="nickname" maxLength={120} value={v.name} onChange={set("name")} />}
         </FieldBox>
         {inviteOk ? null : (
-          <FieldBox label={t("register.email")}>
+          <FieldBox label={t("register.email")} error={errorOf("email")}>
             {(id) => <FieldInput id={id} required type="email" autoComplete="email" value={v.email} onChange={set("email")} />}
           </FieldBox>
         )}
-        <FieldBox label={t("register.password")} error={error ?? undefined}>
+        <FieldBox label={t("register.password")} error={errorOf("password")}>
           {(id) => <FieldInput id={id} required type="password" autoComplete="new-password" minLength={8} value={v.password} onChange={set("password")} />}
         </FieldBox>
         <FieldBox label={t("gestore.register.passwordRepeat")} error={mismatch ? t("gestore.register.passwordMismatch") : undefined}>
           {(id) => <FieldInput id={id} required type="password" autoComplete="new-password" minLength={8} value={v.passwordRepeat} onChange={set("passwordRepeat")} />}
         </FieldBox>
-        <label className={form.check}>
-          <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} />
-          <span>{t("register.accetta-termini-e-informativa-privac")}</span>
-        </label>
+        <TermsConsent
+          checked={terms}
+          onChange={(c) => {
+            setTerms(c);
+            setError(null);
+          }}
+        />
         <ActionButton type="submit" disabled={busy || !terms}>
           {t("gestore.structure.continua-con-la-verifica-otp")}
         </ActionButton>

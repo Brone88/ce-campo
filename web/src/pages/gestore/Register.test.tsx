@@ -46,6 +46,18 @@ function stubFetch(handler: Handler) {
   vi.stubGlobal("fetch", fn);
   return fn;
 }
+function stubFetchError(status: number, error: string) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const u = String(input);
+      if (u.includes("/api/gestore/register")) return new Response(JSON.stringify({ error }), { status });
+      if (u.includes("/api/gestore/invite")) return new Response(JSON.stringify(invite), { status: 200 });
+      if (u.includes("/api/geo/suggest")) return new Response(JSON.stringify({ results: [pick] }), { status: 200 });
+      return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+    }),
+  );
+}
 const calls = (fn: ReturnType<typeof stubFetch>, path: string) => fn.mock.calls.filter(([u]) => String(u).includes(path));
 const bodyOf = (call: unknown[]) => JSON.parse(String((call[1] as RequestInit).body));
 
@@ -143,6 +155,68 @@ describe("registrazione da invito", () => {
     fireEvent.click(screen.getByText("Continua con la verifica OTP"));
     await waitFor(() => expect(calls(f, "/api/gestore/register")).toHaveLength(1));
     expect(bodyOf(calls(f, "/api/gestore/register")[0]!).name).toBe("Mario");
+  });
+});
+
+describe("errori di registrazione", () => {
+  const boxOf = (label: string) => screen.getByLabelText(label).parentElement as HTMLElement;
+  const submitInvited = async () => {
+    renderRoutes("/gestore/registrazione?invite=tok123");
+    await screen.findByLabelText("Email invitata");
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Indirizzo" })).toHaveValue("Via degli Ulivi, Roma (RM)"));
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "password123" } });
+    fireEvent.change(screen.getByLabelText("Ripeti password"), { target: { value: "password123" } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByText("Continua con la verifica OTP"));
+  };
+  const submitNew = async () => {
+    renderRoutes("/gestore/registrazione");
+    fireEvent.change(await screen.findByLabelText("Nome della struttura"), { target: { value: "Circolo Nuovo" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "g@example.com" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Indirizzo" }), { target: { value: "Via Roma" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Via Roma, Napoli (NA)" }));
+    fireEvent.change(screen.getByLabelText("CAP"), { target: { value: "80132" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "password123" } });
+    fireEvent.change(screen.getByLabelText("Ripeti password"), { target: { value: "password123" } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByText("Continua con la verifica OTP"));
+  };
+
+  test("email_in_use senza invito: errore sull'email, sparisce modificando un campo", async () => {
+    stubFetchError(409, "email_in_use");
+    await submitNew();
+    const alert = await screen.findByRole("alert");
+    expect(boxOf("Email")).toContainElement(alert);
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "altra@example.com" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("email_in_use con invito: errore sull'email invitata", async () => {
+    stubFetchError(409, "email_in_use");
+    await submitInvited();
+    const alert = await screen.findByRole("alert");
+    expect(boxOf("Email invitata")).toContainElement(alert);
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("structure_name_taken: errore sul nome della struttura; sparisce cambiando l'indirizzo", async () => {
+    stubFetchError(409, "structure_name_taken");
+    await submitNew();
+    const alert = await screen.findByRole("alert");
+    expect(boxOf("Nome della struttura")).toContainElement(alert);
+    expect(boxOf("Password")).not.toContainElement(alert);
+    fireEvent.change(screen.getByLabelText("Civico"), { target: { value: "9" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("errore generico 400: sulla password; sparisce modificandola", async () => {
+    stubFetchError(400, "invalid_body");
+    await submitNew();
+    const alert = await screen.findByRole("alert");
+    expect(boxOf("Password")).toContainElement(alert);
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "password456" } });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

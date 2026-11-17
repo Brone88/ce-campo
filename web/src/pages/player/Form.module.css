@@ -37,19 +37,6 @@
   font-size: var(--font-size-sm);
 }
 
-.check {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  font-size: var(--font-size-md);
-}
-
-.check input {
-  flex-shrink: 0;
-  width: 20px;
-  aspect-ratio: 1;
-}
-
 .range {
   width: 100%;
   margin-top: var(--space-2);

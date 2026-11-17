@@ -1,0 +1,17 @@
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  font-size: var(--font-size-md);
+}
+
+.check input {
+  flex-shrink: 0;
+  width: 20px;
+  aspect-ratio: 1;
+}
+
+.check a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

@@ -17,6 +17,7 @@ import { Register } from "./pages/player/Register";
 import { Verify } from "./pages/player/Verify";
 import { AccountDeleted } from "./pages/AccountDeleted";
 import { Landing } from "./pages/Landing";
+import { Privacy, Terms } from "./pages/Legal";
 import type { Access } from "./core/session";
 import { GestoreHome } from "./pages/gestore/Home";
 import { GestoreNotifications } from "./pages/gestore/Notifications";
@@ -53,6 +54,8 @@ export interface AppRoute {
 /** Tutte le route della PWA (docs/05-figma-map.md) e dell'admin (docs/06-admin.md). */
 export const routes: AppRoute[] = [
   { path: "/", element: <Landing /> },
+  { path: "/termini", element: <Terms /> },
+  { path: "/privacy", element: <Privacy /> },
 
   // Giocatore
   { path: "/prenota", element: <PlayerHome />, access: "player" },
