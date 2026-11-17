@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
+import { Icon } from "../Icon/Icon";
 import styles from "./Composer.module.css";
 
 interface ComposerProps {
@@ -41,7 +42,7 @@ export function Composer({ onSubmit, variant = "default", disabled, placeholder:
           autoComplete="off"
         />
         <button type="submit" className={cx(styles.round, styles.send)} aria-label={t("composer.sendLabel")} disabled={disabled}>
-          <span className={styles.glyph}>{t("composer.send")}</span>
+          <span className={styles.glyph}><Icon name="send" /></span>
         </button>
       </form>
     </div>

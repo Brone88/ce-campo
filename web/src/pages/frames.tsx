@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { chatApi } from "../core/api";
-import { AppHeader } from "../components/AppHeader/AppHeader";
+import { AppHeader, HeaderBell } from "../components/AppHeader/AppHeader";
 import { BottomNav } from "../components/BottomNav/BottomNav";
 import { Composer } from "../components/Composer/Composer";
 import { Screen } from "../components/Screen/Screen";
@@ -24,7 +24,7 @@ function Bottom({ variant, composer, onSubmit }: { variant: "player" | "gestore"
 
 export function PlayerFrame({ composer = false, children }: FrameProps) {
   return (
-    <Screen header={<AppHeader />} bottom={<Bottom variant="player" composer={composer} />}>
+    <Screen header={<AppHeader bell={<HeaderBell />} />} bottom={<Bottom variant="player" composer={composer} />}>
       {children}
     </Screen>
   );

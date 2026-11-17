@@ -50,8 +50,7 @@
 }
 
 .glyph {
-  font-size: 22px;
-  line-height: 1;
+  width: 21px;
 }
 
 .disabled {

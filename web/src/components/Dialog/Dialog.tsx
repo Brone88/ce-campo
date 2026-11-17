@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useCopy } from "../../lib/useCopy";
+import { Icon } from "../Icon/Icon";
 import styles from "./Dialog.module.css";
 
 interface DialogProps {
@@ -47,7 +48,7 @@ export function Dialog({ open, title, onClose, children, actions, icon, hideClos
         </h2>
         {!hideClose && (
           <button type="button" className={styles.close} onClick={onClose} aria-label={t("ui.closeLabel")}>
-            <span className={styles.glyph}>{t("ui.close")}</span>
+            <span className={styles.glyph}><Icon name="close" /></span>
           </button>
         )}
       </div>

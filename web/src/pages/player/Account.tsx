@@ -29,7 +29,6 @@ export function Account() {
   const prefs = useQuery({ queryKey: ["me", "prefs"], queryFn: () => api.me.prefs() });
   if (!me) return null;
 
-  const arrow = t("gestore.home.x-3");
   const identity = me.verification.identity ? t("account.identityLine", { name: me.user.name }) : t("account.identityPending", { name: me.user.name });
   const channel = t("account.primaryLine", { channel: t(CHANNEL_LABEL[me.primaryChannel] ?? "account.email") });
 
@@ -40,10 +39,10 @@ export function Account() {
         <p className={styles.lede}>{identity}</p>
       </section>
       <div className={form.form}>
-        <Row indicator={arrow} title={t("account.preferenze-campi")} subtitle={t("account.ordine-esclusioni-e-modalita-di-pren")} to="/account/preferenze" />
-        <Row indicator={arrow} title={t("account.la-tua-posizione")} subtitle={prefs.data?.home?.label ?? t("account.positionNone")} to="/account/posizione" />
-        <Row indicator={arrow} title={t("account.come-ti-contattiamo")} subtitle={channel} to="/account/canali" />
-        <Row indicator={arrow} title={t("account.dati-e-sicurezza")} subtitle={t("account.profilo-e-verifiche")} to="/account/verifiche" />
+        <Row icon="calendar" arrow title={t("account.preferenze-campi")} subtitle={t("account.ordine-esclusioni-e-modalita-di-pren")} to="/account/preferenze" />
+        <Row icon="map-pin" arrow title={t("account.la-tua-posizione")} subtitle={prefs.data?.home?.label ?? t("account.positionNone")} to="/account/posizione" />
+        <Row icon="chat" arrow title={t("account.come-ti-contattiamo")} subtitle={channel} to="/account/canali" />
+        <Row icon="account" arrow title={t("account.dati-e-sicurezza")} subtitle={t("account.profilo-e-verifiche")} to="/account/verifiche" />
       </div>
       <AccountDeletion role="giocatore" />
       <ActionButton variant="secondary" onClick={() => void logout()}>

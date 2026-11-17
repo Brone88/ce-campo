@@ -15,6 +15,7 @@ import { DelegationDialog } from "./Delegations";
 import { Bell } from "./Bell";
 import { GestoreCalendar } from "./Calendar";
 import { CheckAnswer } from "./CheckAnswer";
+import { GestoreFields } from "./Fields";
 import { GestoreHome } from "./Home";
 import { GestoreNotifications } from "./Notifications";
 import { GestoreSubscription } from "./Subscription";
@@ -432,5 +433,22 @@ describe("notifiche: pagina e campanella", () => {
     renderApp(<Bell />);
     await waitFor(() => expect(calls(g, "/api/gestore/checks")).toHaveLength(1));
     expect(screen.queryByTestId("bell-dot")).toBeNull();
+  });
+});
+
+describe("campi della struttura", () => {
+  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, geocoded: false };
+  const field = { id: uuid(3), structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 6000, status: "active" };
+
+  test("la matita «Modifica campo» sostituisce il pulsante di testo e apre il dialog", async () => {
+    stubFetch((url) => (url.includes("/api/me") ? me("gestore") : url.includes("/api/gestore/structure") ? { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } } : url.includes("/api/gestore/checks") ? { checks: [] } : undefined));
+    renderApp(<GestoreFields />, { route: "/gestore/account/campi" });
+    const pencil = await screen.findByRole("button", { name: "Modifica campo" });
+    expect(pencil).toHaveTextContent("");
+    expect(pencil.querySelector("svg.lucide-pencil")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.queryByRole("button", { name: "Modifica" })).toBeNull();
+    fireEvent.click(pencil);
+    expect(await screen.findByRole("heading", { name: "Modifica campo" })).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Campo 1")).toBeInTheDocument();
   });
 });

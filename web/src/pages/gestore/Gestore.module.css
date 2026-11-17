@@ -125,7 +125,8 @@
 
 .nav {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  /* le due colonne dei pulsanti-icona sono larghe quanto l'altezza del pulsante: il pulsante le riempie */
+  grid-template-columns: var(--height-action) 1fr var(--height-action);
   align-items: center;
   gap: var(--space-2);
 }
@@ -174,12 +175,6 @@
   margin-top: var(--space-4);
 }
 
-.back::before {
-  display: inline-block;
-  margin-right: var(--space-2);
-  content: "\2039";
-}
-
 .link {
   color: var(--color-primary);
   font-size: var(--font-size-sm);
@@ -210,4 +205,39 @@
 .small {
   color: var(--color-muted);
   font-size: var(--font-size-sm);
+}
+
+.navIcon {
+  display: inline-block;
+  width: 16px;
+  vertical-align: middle;
+}
+
+.iconBtn {
+  display: flex; /* ha un nodo figlio da centrare: l'icona */
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  aspect-ratio: 1;
+  flex-shrink: 0;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.iconBtn:hover {
+  background: var(--color-section);
+}
+
+.iconBtnIcon {
+  width: 20px;
+}
+
+/* chevron accanto alla parola: niente flex, il contenuto è testo */
+.backIcon {
+  display: inline-block;
+  width: 14px;
+  margin-right: var(--space-2);
+  vertical-align: middle;
 }

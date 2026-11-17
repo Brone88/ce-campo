@@ -4,6 +4,7 @@ import { FOOTBALL_TYPES, type FieldInput, type GestoreStructureResponse } from "
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox, FieldInput as TextInput, FieldSelect } from "../../components/FieldBox/FieldBox";
+import { Icon } from "../../components/Icon/Icon";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
 import { api, errorCode } from "../../core/api";
@@ -124,9 +125,11 @@ export function GestoreFields() {
               t("gestore.fields.price", { price: euros(f.price90Cents) }),
             ].join(" · ")}
             controls={
-              <ActionButton variant="secondary" onClick={() => setEditing(f)}>
-                {t("action.modifica")}
-              </ActionButton>
+              <button type="button" className={g.iconBtn} aria-label={t("gestore.structure.modifica-campo")} onClick={() => setEditing(f)}>
+                <span className={g.iconBtnIcon}>
+                  <Icon name="edit" />
+                </span>
+              </button>
             }
           />
         ))}

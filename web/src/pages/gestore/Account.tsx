@@ -47,7 +47,6 @@ export function GestoreAccount() {
   const { active } = useActiveStructure();
 
   if (!me) return null;
-  const arrow = t("gestore.home.x-3");
   const primary = t("account.primaryLine", { channel: t(CHANNEL_LABEL[me.primaryChannel] ?? "account.email") });
 
   return (
@@ -62,10 +61,10 @@ export function GestoreAccount() {
 
       <div className={g.stack}>
         <StructurePicker />
-        <Row indicator={arrow} title={t("gestore.home.dati-struttura")} subtitle={t("gestore.home.nome-indirizzo-e-indicazioni-per-rag")} to="/gestore/account/struttura" />
-        <Row indicator={arrow} title={t("gestore.home.campi")} subtitle={t("gestore.home.aggiungi-e-modifica-i-campi-della-st")} to="/gestore/account/campi" />
-        <Row indicator={arrow} title={t("gestore.home.abbonamento")} subtitle={t("gestore.home.prova-piano-e-rinnovo")} to="/gestore/account/abbonamento" />
-        <Row indicator={arrow} title={t("gestore.home.notifiche")} subtitle={t("gestore.home.canale-preferito-e-orari")} to="/gestore/account/canali" />
+        <Row icon="building" arrow title={t("gestore.home.dati-struttura")} subtitle={t("gestore.home.nome-indirizzo-e-indicazioni-per-rag")} to="/gestore/account/struttura" />
+        <Row icon="calendar" arrow title={t("gestore.home.campi")} subtitle={t("gestore.home.aggiungi-e-modifica-i-campi-della-st")} to="/gestore/account/campi" />
+        <Row icon="card" arrow title={t("gestore.home.abbonamento")} subtitle={t("gestore.home.prova-piano-e-rinnovo")} to="/gestore/account/abbonamento" />
+        <Row icon="bell" arrow title={t("gestore.home.notifiche")} subtitle={t("gestore.home.canale-preferito-e-orari")} to="/gestore/account/canali" />
       </div>
 
       <section className={`${g.card} ${g.section}`}>

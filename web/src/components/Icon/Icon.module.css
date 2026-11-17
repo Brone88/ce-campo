@@ -1,5 +1,7 @@
+/* Lucide scrive sempre height="24" sull'<svg>: `height: auto` annulla l'attributo, aspect-ratio dà il quadrato. */
 .icon {
   display: block;
   width: 100%;
+  height: auto;
   aspect-ratio: 1;
 }

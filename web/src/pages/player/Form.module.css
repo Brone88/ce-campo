@@ -110,14 +110,15 @@
 }
 
 .controlsBtn {
+  display: flex; /* ha un nodo figlio da centrare: l'icona */
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   width: 32px;
   aspect-ratio: 1;
   border: 1px solid var(--color-rule);
   border-radius: 50%;
   background: var(--color-surface);
-  font-size: var(--font-size-md);
-  line-height: 1;
 }
 
 .controlsBtn:disabled {
@@ -160,4 +161,8 @@
 .status {
   color: var(--color-muted);
   font-size: var(--font-size-sm);
+}
+
+.controlsIcon {
+  width: 16px;
 }

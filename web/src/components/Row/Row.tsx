@@ -1,11 +1,16 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { cx } from "../../lib/cx";
+import { Icon, type IconName } from "../Icon/Icon";
 import styles from "./Row.module.css";
 
 interface RowProps {
   /** «Indicatore»: posizione, data o simbolo. */
-  indicator: string;
+  indicator?: string;
+  /** Icona di testa al posto dell'indicatore di testo (colonna «Indicatore»). */
+  icon?: IconName;
+  /** Freccia decorativa a fine riga. */
+  arrow?: boolean;
   /** «Dettagli»: titolo e sottotitolo. */
   title: string;
   subtitle?: string;
@@ -18,14 +23,27 @@ interface RowProps {
   controls?: ReactNode;
 }
 
-export function Row({ indicator, title, subtitle, muted, to, onSelect, controls }: RowProps) {
+export function Row({ indicator, icon, arrow, title, subtitle, muted, to, onSelect, controls }: RowProps) {
   const body = (
     <>
-      <span className={styles.indicator} aria-hidden="true">{indicator}</span>
+      <span className={styles.indicator} aria-hidden="true">
+        {icon ? (
+          <span className={styles.indicatorIcon}>
+            <Icon name={icon} />
+          </span>
+        ) : (
+          indicator
+        )}
+      </span>
       <span className={styles.details}>
         <span className={styles.title}>{title}</span>
         {subtitle && <span className={styles.subtitle}>{subtitle}</span>}
       </span>
+      {arrow && (
+        <span className={styles.arrow} aria-hidden="true">
+          <Icon name="arrow-right" />
+        </span>
+      )}
     </>
   );
   const cls = cx(styles.row, muted && styles.muted);

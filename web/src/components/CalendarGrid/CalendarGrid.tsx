@@ -2,6 +2,7 @@ import { useCallback, useRef, useState, type KeyboardEvent } from "react";
 import type { CalendarResponse } from "@cecampo/shared";
 import type { CopyKey } from "../../copy/it";
 import { cx } from "../../lib/cx";
+import { Icon } from "../Icon/Icon";
 import { useCopy } from "../../lib/useCopy";
 import styles from "./CalendarGrid.module.css";
 
@@ -143,7 +144,6 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
                 const isSelected = selected.has(key);
                 const legend = t(LEGEND_KEY[state]);
                 const [glyph = "", ...rest] = legend.split(" ");
-                const glyphShown = isSelected ? t("calendar.selectedGlyph") : glyph;
                 const name = `${col.label} ${row.label} ${rest.join(" ")}`;
                 if (readOnly) {
                   return (
@@ -170,7 +170,13 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
                       onClick={() => toggle(key, state)}
                       onKeyDown={(e) => onKeyDown(e, c, r)}
                     >
-                      {glyphShown}
+                      {isSelected ? (
+                        <span className={styles.selectedIcon}>
+                          <Icon name="selected" />
+                        </span>
+                      ) : (
+                        glyph
+                      )}
                     </button>
                   </div>
                 );

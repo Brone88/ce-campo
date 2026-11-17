@@ -22,8 +22,7 @@ export const core = {
   // Composer
   "composer.placeholder": "Scrivi a {agentName}…",
   "composer.placeholderInfo": "Chiedi informazioni a {agentName}…",
-  "composer.send": "↑",
-  "composer.sendLabel": "Scrivi a {agentName}", // etichetta accessibile del pulsante ↑
+  "composer.sendLabel": "Scrivi a {agentName}", // etichetta accessibile del pulsante di invio
 
   // Modalità prenotazione (UC03, UC29)
   "mode.title": "Come vuoi prenotare?",
@@ -56,10 +55,8 @@ export const core = {
   "calendar.hint": "Seleziona uno o più slot. Puoi anche descrivere una fascia nella chat.",
   "calendar.label": "Calendario della struttura",
   "calendar.hours": "Ore",
-  "calendar.selectedGlyph": "☑",
 
   // Dialog / Toast
-  "ui.close": "×",
   "ui.closeLabel": "Chiudi", // etichetta accessibile
   "ui.dismiss": "Chiudi", // etichetta accessibile
 

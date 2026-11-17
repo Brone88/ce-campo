@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FOOTBALL_TYPES, type Environment, type FootballType, type Prefs as PrefsData, type SearchMode } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
+import { Icon } from "../../components/Icon/Icon";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ModeSelector } from "../../components/ModeSelector/ModeSelector";
 import { Row } from "../../components/Row/Row";
@@ -148,10 +149,10 @@ export function Prefs() {
                 controls={
                   <>
                     <button type="button" className={form.controlsBtn} onClick={() => move(i, i - 1)} disabled={i === 0} aria-label={t("prefs.up")}>
-                      {t("prefs.upGlyph")}
+                      <span className={form.controlsIcon}><Icon name="arrow-up" /></span>
                     </button>
                     <button type="button" className={form.controlsBtn} onClick={() => move(i, i + 1)} disabled={i === order.length - 1} aria-label={t("prefs.down")}>
-                      {t("prefs.downGlyph")}
+                      <span className={form.controlsIcon}><Icon name="arrow-down" /></span>
                     </button>
                     <button type="button" className={form.textBtn} onClick={() => toggle(id)}>
                       {off ? t("prefs.reactivate") : t("prefs.exclude")}

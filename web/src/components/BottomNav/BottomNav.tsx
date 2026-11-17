@@ -16,8 +16,8 @@ interface NavItem {
 
 const ITEMS: Record<"player" | "gestore", NavItem[]> = {
   player: [
-    { to: "/prenota", label: "nav.player.book", icon: "book" },
-    { to: "/storico", label: "nav.player.history", icon: "history" },
+    { to: "/prenota", label: "nav.player.book", icon: "plus" },
+    { to: "/storico", label: "nav.player.history", icon: "calendar" },
     { to: "/account", label: "nav.player.account", icon: "account" },
   ],
   gestore: [

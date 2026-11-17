@@ -34,14 +34,16 @@
 }
 
 .close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 32px;
   aspect-ratio: 1;
   flex-shrink: 0;
 }
 
 .glyph {
-  font-size: 24px;
-  line-height: 1;
+  width: 22px;
 }
 
 .body {

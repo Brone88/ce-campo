@@ -6,6 +6,7 @@ import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { CalendarGrid, cellKey, SLOT_CELL_STATE, type CellState } from "../../components/CalendarGrid/CalendarGrid";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox, FieldSelect } from "../../components/FieldBox/FieldBox";
+import { Icon } from "../../components/Icon/Icon";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
 import { api } from "../../core/api";
@@ -208,11 +209,11 @@ export function GestoreCalendar() {
         </div>
         <div className={g.nav}>
           <ActionButton variant="secondary" aria-label={t("gestore.prevLabel")} onClick={() => update({ giorno: addDays(anchor, -step) })}>
-            {t("gestore.prev")}
+            <span className={g.navIcon}><Icon name="chevron-left" /></span>
           </ActionButton>
           <p className={g.navLabel}>{rangeLabel}</p>
           <ActionButton variant="secondary" aria-label={t("gestore.nextLabel")} onClick={() => update({ giorno: addDays(anchor, step) })}>
-            {t("gestore.next")}
+            <span className={g.navIcon}><Icon name="chevron-right" /></span>
           </ActionButton>
         </div>
         <ActionButton variant="secondary" onClick={() => update({ giorno: null })}>

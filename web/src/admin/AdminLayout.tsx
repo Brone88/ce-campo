@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link, NavLink, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { Icon } from "../components/Icon/Icon";
 import { useBrand } from "../config/ConfigProvider";
 import { cx } from "../lib/cx";
 import { useCopy } from "../lib/useCopy";
@@ -71,9 +72,15 @@ export function AdminLayout({ children }: { children: ReactNode }) {
         </span>
         <nav className={styles.nav} aria-label={t("adm.nav.label")}>
           <NavLink to="/admin" end className={link}>
+            <span className={styles.linkIcon}>
+              <Icon name="building" />
+            </span>
             {t("adm.nav.structures")}
           </NavLink>
           <NavLink to="/admin/report" className={link}>
+            <span className={styles.linkIcon}>
+              <Icon name="chart" />
+            </span>
             {t("adm.nav.report")}
           </NavLink>
         </nav>

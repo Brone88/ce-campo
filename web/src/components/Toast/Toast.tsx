@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../lib/useCopy";
+import { Icon } from "../Icon/Icon";
 import styles from "./Toast.module.css";
 
 interface ToastItem {
@@ -49,7 +50,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div key={item.id} className={styles.toast}>
             <span className={styles.message}>{item.message}</span>
             <button type="button" className={styles.close} onClick={() => dismiss(item.id)} aria-label={t("ui.dismiss")}>
-              <span className={styles.glyph}>{t("ui.close")}</span>
+              <span className={styles.glyph}><Icon name="close" /></span>
             </button>
           </div>
         ))}

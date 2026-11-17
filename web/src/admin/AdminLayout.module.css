@@ -26,7 +26,10 @@
 }
 
 .link {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-muted);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
 }
@@ -37,7 +40,13 @@
 
 .current {
   background: var(--color-section);
+  color: var(--color-primary);
   font-weight: 700;
+}
+
+.linkIcon {
+  width: 18px;
+  flex-shrink: 0;
 }
 
 .logout {

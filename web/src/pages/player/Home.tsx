@@ -7,6 +7,7 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { api } from "../../core/api";
 import { clearResume } from "../../core/draft";
+import { HeaderBell } from "../../components/AppHeader/AppHeader";
 import { ChatView } from "../../core/chat/ChatView";
 import { useMe } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
@@ -26,6 +27,7 @@ export function PlayerHome() {
   return (
     <ChatView
       composerVariant={canBook ? "default" : "info"}
+      bell={<HeaderBell />}
       intro={({ send, empty }) => (
         <>
           <section>

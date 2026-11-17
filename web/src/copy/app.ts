@@ -143,8 +143,6 @@ export const app = {
   "position.removed": "Posizione rimossa.", // TODO(copy:app)
 
   // Preferenze (UC29)
-  "prefs.upGlyph": "↑", // TODO(copy:app)
-  "prefs.downGlyph": "↓", // TODO(copy:app)
   "prefs.up": "Sposta su", // TODO(copy:app)
   "prefs.down": "Sposta giù", // TODO(copy:app)
   "prefs.included": "Incluso", // TODO(copy:app)
@@ -164,8 +162,6 @@ export const app = {
   "channels.unavailable": "Non disponibile", // TODO(copy:app)
   // Gestore: calendario e deleghe (UC18, UC31–UC33, UC28)
   "gestore.today": "Oggi", // TODO(copy:app): nel design «‹ Oggi ›» è un'unica stringa
-  "gestore.prev": "‹", // TODO(copy:app)
-  "gestore.next": "›", // TODO(copy:app)
   "gestore.prevLabel": "Precedente", // TODO(copy:app)
   "gestore.nextLabel": "Successivo", // TODO(copy:app)
   "gestore.noFields": "Nessun campo configurato per questa struttura.", // TODO(copy:app)
