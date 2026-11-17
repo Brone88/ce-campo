@@ -77,17 +77,15 @@
   background: var(--color-section);
 }
 
-/* radio-like: «○ Automatica / ● Scelta manuale». Il glifo è decorazione, non testo. */
+/* radio-like: «○ Automatica / ● Scelta manuale». Il pallino è un'icona (Circle vuoto / pieno), non testo. */
 .radio {
   font-weight: 400;
 }
 
-.radio::before {
+.radioIcon {
   display: inline-block;
+  width: 14px;
   margin-right: var(--space-2);
-  content: "\25CB";
-  font-size: 15px;
-  line-height: 1;
   vertical-align: middle;
 }
 
@@ -95,10 +93,6 @@
   border-color: var(--color-primary);
   background: var(--color-section);
   font-weight: 700;
-}
-
-.selected::before {
-  content: "\25CF";
 }
 
 /* Stato disabilitato: riempimento una sola volta, sul contenitore. */

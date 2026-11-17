@@ -8,6 +8,7 @@ import {
   ChartColumn,
   ChevronLeft,
   ChevronRight,
+  Circle,
   CreditCard,
   MapPin,
   MessageCircle,
@@ -39,7 +40,9 @@ export type IconName =
   | "building"
   | "map-pin"
   | "card"
-  | "chart";
+  | "chart"
+  | "radio-off"
+  | "radio-on";
 
 const ICONS: Record<IconName, LucideIcon> = {
   plus: Plus,
@@ -60,13 +63,18 @@ const ICONS: Record<IconName, LucideIcon> = {
   "map-pin": MapPin,
   card: CreditCard,
   chart: ChartColumn,
+  "radio-off": Circle,
+  "radio-on": Circle,
 };
 
 /** Stroke in unità viewBox (24): il Figma lo dà come box × 1,5 / 24; solo invio e matita sono a 1,7. */
 const STROKE: Partial<Record<IconName, number>> = { send: 1.7, edit: 1.7 };
 
+/** Icone piene: il radio scelto è lo stesso cerchio del vuoto, riempito (● / ○ del Figma). */
+const FILLED: ReadonlySet<IconName> = new Set<IconName>(["radio-on"]);
+
 /** Icona decorativa: la larghezza viene dal contesto, l'altezza da aspect-ratio. Colore = currentColor. */
 export function Icon({ name }: { name: IconName }) {
   const Glyph = ICONS[name];
-  return <Glyph className={styles.icon} strokeWidth={STROKE[name] ?? 1.5} aria-hidden="true" focusable="false" />;
+  return <Glyph className={styles.icon} strokeWidth={STROKE[name] ?? 1.5} fill={FILLED.has(name) ? "currentColor" : "none"} aria-hidden="true" focusable="false" />;
 }

@@ -1,6 +1,7 @@
 import type { ButtonHTMLAttributes } from "react";
 import { Link } from "react-router-dom";
 import { cx } from "../../lib/cx";
+import { Icon } from "../Icon/Icon";
 import styles from "./ActionButton.module.css";
 
 type Variant = "primary" | "secondary" | "radio" | "danger" | "danger-secondary" | "tertiary";
@@ -35,6 +36,11 @@ export function ActionButton({ variant = "primary", selected, to, href, classNam
   const radioProps = variant === "radio" ? { role: "radio" as const, "aria-checked": !!selected } : {};
   return (
     <button type={type} className={cls} disabled={disabled} {...radioProps} {...rest}>
+      {variant === "radio" && (
+        <span className={styles.radioIcon}>
+          <Icon name={selected ? "radio-on" : "radio-off"} />
+        </span>
+      )}
       {children}
     </button>
   );

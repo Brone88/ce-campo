@@ -59,6 +59,14 @@ describe("ModeSelector", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Scelta manuale" }));
     expect(fn).toHaveBeenCalledWith("manual");
   });
+
+  test("radio: il pallino è un cerchio Lucide, pieno sulla voce scelta e vuoto sulle altre", () => {
+    renderWithApp(<ModeSelector value="auto" onChange={vi.fn()} />);
+    const dot = (name: string) => screen.getByRole("radio", { name }).querySelector("svg");
+    expect(dot("Automatica")).toHaveAttribute("fill", "currentColor");
+    expect(dot("Scelta manuale")).toHaveAttribute("fill", "none");
+    expect(dot("Automatica")).toHaveAttribute("aria-hidden", "true");
+  });
 });
 
 describe("Composer", () => {
