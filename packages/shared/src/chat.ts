@@ -4,6 +4,7 @@
  * ({agentName}/{serviceName} interpolati), il client li mostra senza ulteriore sostituzione.
  */
 import { z } from "zod";
+import { FootballTypeSchema } from "./schemas";
 
 export const CHAT_ACTION_VARIANTS = ["primary", "secondary", "ghost", "danger"] as const;
 export type ChatActionVariant = (typeof CHAT_ACTION_VARIANTS)[number];
@@ -96,6 +97,8 @@ export const ResultCardWidgetSchema = z.object({
   details: z.array(z.string()).optional(),
   priceCents: z.number().int().nonnegative().optional(),
   refs: RefsSchema.optional(),
+  /** Visual del campo (placeholder per formato o foto). Opzionale: i widget salvati prima non lo hanno. */
+  visual: z.object({ footballType: FootballTypeSchema, photoUrl: z.string().nullable().optional() }).optional(),
   actions: z.array(ChatActionSchema).optional(),
 });
 

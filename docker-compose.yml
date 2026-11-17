@@ -29,6 +29,10 @@ services:
     environment:
       PORT: ${PORT:-3000}
       DATABASE_URL: postgres://cecampo:${POSTGRES_PASSWORD:-cecampo}@postgres:5432/cecampo
+      # Foto dei campi: nel volume `uploads`, sopravvivono ai redeploy.
+      UPLOADS_DIR: /app/data/uploads
+    volumes:
+      - uploads:/app/data/uploads
     ports:
       - "${PORT:-3000}:${PORT:-3000}"
     depends_on:
@@ -166,6 +170,7 @@ services:
 
 volumes:
   pgdata:
+  uploads:
   spid-certs:
   spid-idp-conf:
 

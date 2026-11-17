@@ -1,7 +1,9 @@
 /* Il riempimento di stato sta solo sul contenitore: i figli restano trasparenti. */
 .card {
+  --card-rule: var(--color-rule);
+
   padding: var(--space-4);
-  border: 1px solid var(--color-rule);
+  border: 1px solid var(--card-rule);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
@@ -40,18 +42,56 @@
   margin-top: var(--space-4);
 }
 
+/* Con il visual: testa a due colonne, azioni come piede a tutta larghezza. */
+.withVisual {
+  padding: 0;
+  overflow: hidden;
+}
+
+.head {
+  display: flex;
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+.withVisual .title {
+  overflow-wrap: anywhere;
+}
+
+.withVisual .actions {
+  margin-top: 0;
+  padding: var(--space-4);
+  border-top: 1px solid var(--card-rule);
+}
+
+.visual {
+  border-right: 1px solid var(--card-rule);
+}
+
+.unavailable .visual,
+.lost .visual {
+  opacity: 0.5;
+}
+
 .pending {
   border-style: dashed;
   background: var(--color-bg);
 }
 
 .available {
-  border-color: var(--color-available-rule);
+  --card-rule: var(--color-available-rule);
+
   background: var(--color-available-bg);
 }
 
 .booked {
-  border: 2px solid var(--color-booked-rule);
+  --card-rule: var(--color-booked-rule);
+
+  border-width: 2px;
   background: var(--color-booked-bg);
 }
 
@@ -79,7 +119,8 @@
 }
 
 .external {
-  border-color: var(--color-external-text);
+  --card-rule: var(--color-external-text);
+
   background: repeating-linear-gradient(135deg, var(--color-external-bg), var(--color-external-bg) 6px, var(--color-bg) 6px, var(--color-bg) 12px);
   color: var(--color-external-text);
 }
@@ -91,7 +132,8 @@
 }
 
 .conflict {
-  border-color: var(--color-conflict-rule);
+  --card-rule: var(--color-conflict-rule);
+
   background: var(--color-conflict-bg);
   color: var(--color-conflict-text);
 }

@@ -47,8 +47,9 @@ async function call<T>(method: string, path: string, parser: Parser<T> | null, b
   const res = await fetch(`${baseUrl}${prefix}${path}`, {
     method,
     credentials: "include",
-    headers: body !== undefined ? { "content-type": "application/json" } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    // FormData: il browser imposta da solo content-type e boundary
+    headers: body !== undefined && !(body instanceof FormData) ? { "content-type": "application/json" } : undefined,
+    body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
   });
   const text = await res.text();
   let json: unknown = null;
@@ -179,6 +180,13 @@ export const adminApi = {
 
   addField: (id: string, b: FieldInput) => call<{ field: StructureField }>("POST", `/structures/${id}/fields`, null, b),
   updateField: (fieldId: string, b: Partial<FieldInput>) => call<{ field: StructureField }>("PATCH", `/fields/${fieldId}`, null, b),
+  /** Foto del campo: multipart con il campo `photo` (jpeg, png o webp, max 5 MB). */
+  uploadFieldPhoto: (id: string, fieldId: string, file: Blob) => {
+    const form = new FormData();
+    form.append("photo", file);
+    return call<{ field: StructureField }>("PUT", `/structures/${id}/fields/${fieldId}/photo`, null, form);
+  },
+  deleteFieldPhoto: (id: string, fieldId: string) => call<{ field: StructureField }>("DELETE", `/structures/${id}/fields/${fieldId}/photo`, null),
   deactivateField: (fieldId: string) => call<{ field: StructureField }>("POST", `/fields/${fieldId}/deactivate`, null, {}),
 
   contacts: (id: string) => get<Contacts>(`/structures/${id}/contacts`, null),

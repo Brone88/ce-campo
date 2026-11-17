@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import type { ReactElement } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -438,7 +438,7 @@ describe("notifiche: pagina e campanella", () => {
 
 describe("campi della struttura", () => {
   const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, geocoded: false };
-  const field = { id: uuid(3), structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 6000, status: "active" };
+  const field = { id: uuid(3), structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 6000, status: "active", photoUrl: null, preferred: false };
 
   test("la matita «Modifica campo» sostituisce il pulsante di testo e apre il dialog", async () => {
     stubFetch((url) => (url.includes("/api/me") ? me("gestore") : url.includes("/api/gestore/structure") ? { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } } : url.includes("/api/gestore/checks") ? { checks: [] } : undefined));
@@ -450,5 +450,129 @@ describe("campi della struttura", () => {
     fireEvent.click(pencil);
     expect(await screen.findByRole("heading", { name: "Modifica campo" })).toBeInTheDocument();
     expect(screen.getByDisplayValue("Campo 1")).toBeInTheDocument();
+  });
+
+
+  const fieldsApi = (opts: { fields?: unknown[]; uploadStatus?: number } = {}) =>
+    stubFetch((url, init) => {
+      const method = init?.method ?? "GET";
+      if (url.includes("/api/me")) return me("gestore");
+      if (url.includes("/api/gestore/checks")) return { checks: [] };
+      if (url.includes("/api/gestore/structure")) return { structure, fields: opts.fields ?? [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
+      if (url.includes("/photo")) {
+        if (method === "PUT" && opts.uploadStatus && opts.uploadStatus >= 400) return new Response(JSON.stringify({ error: "invalid_photo" }), { status: opts.uploadStatus });
+        return { field: { ...field, id: uuid(9), photoUrl: method === "DELETE" ? null : "/api/fields/x/photo?v=1" } };
+      }
+      if (method === "POST" && url.includes("/api/gestore/fields")) return { field: { ...field, id: uuid(9), name: "Nuovo", preferred: true } };
+      if (method === "PUT" && url.includes("/api/gestore/fields/")) return { field };
+      return undefined;
+    });
+  const methodOf = (call: unknown[]) => (call[1] as RequestInit | undefined)?.method;
+  const stubBlobUrls = () => {
+    URL.createObjectURL = vi.fn(() => "blob:anteprima");
+    URL.revokeObjectURL = vi.fn();
+  };
+  const photoFile = (type = "image/png", size = 10) => new File([new Uint8Array(size)], "campo", { type });
+  const openNew = async () => {
+    const add = await screen.findByRole("button", { name: "+ Aggiungi campo" });
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.click(add);
+  };
+  const fillNew = async () => {
+    await openNew();
+    fireEvent.change(await screen.findByLabelText("Nome del campo"), { target: { value: "Nuovo" } });
+    fireEvent.change(screen.getByLabelText("Prezzo per 90 minuti (€)"), { target: { value: "60" } });
+  };
+
+  test("la riga mostra il visual del formato, la foto se c'è e il segno del preferito", async () => {
+    fieldsApi({ fields: [{ ...field, preferred: true }, { ...field, id: uuid(4), name: "Campo 2", footballType: 7, photoUrl: "/api/fields/b/photo?v=1" }] });
+    const { container } = renderApp(<GestoreFields />, { route: "/gestore/account/campi" });
+    expect(await screen.findByText("5 vs 5")).toBeInTheDocument();
+    expect(screen.queryByText("7 vs 7")).toBeNull();
+    expect(screen.getAllByRole("img", { name: "Campo preferito" })).toHaveLength(1);
+    expect(container.querySelector("img[src$='/api/fields/b/photo?v=1']")).not.toBeNull();
+  });
+
+  test("«Aggiungi campo»: titolo, «Annulla», foto: tipo e peso controllati, anteprima dal file", async () => {
+    fieldsApi();
+    stubBlobUrls();
+    const { container } = renderApp(<GestoreFields />, { route: "/gestore/account/campi" });
+    await openNew();
+    expect(await screen.findByRole("heading", { name: "Aggiungi campo" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Annulla" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Salva campo" })).toBeInTheDocument();
+    expect(screen.getByText("JPG, PNG o WebP · massimo 5 MB")).toBeInTheDocument();
+    const input = screen.getByLabelText("Foto del campo");
+
+    fireEvent.change(input, { target: { files: [photoFile("image/gif")] } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Formato non supportato. Usa JPG, PNG o WebP.");
+    fireEvent.change(input, { target: { files: [photoFile("image/png", 5 * 1024 * 1024 + 1)] } });
+    expect(screen.getByRole("alert")).toHaveTextContent("La foto supera i 5 MB.");
+    expect(container.querySelector("dialog img")).toBeNull();
+
+    fireEvent.change(input, { target: { files: [photoFile()] } });
+    expect(container.querySelector("dialog img")).toHaveAttribute("src", "blob:anteprima");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Sostituisci foto" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Rimuovi foto" }));
+    expect(container.querySelector("dialog img")).toBeNull();
+    expect(screen.getByRole("button", { name: "Carica foto" })).toBeInTheDocument();
+  });
+
+  test("il segnaposto dell'anteprima segue «Giocatori per squadra»", async () => {
+    fieldsApi();
+    renderApp(<GestoreFields />, { route: "/gestore/account/campi" });
+    await openNew();
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    expect(within(dialog).getByText("5 vs 5")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Giocatori per squadra"), { target: { value: "8" } });
+    expect(within(dialog).getByText("8 vs 8")).toBeInTheDocument();
+    expect(screen.getByText("Campo preferito per il calcio a 8")).toBeInTheDocument();
+  });
+
+  test("salva: prima crea il campo (con «preferred»), poi carica la foto", async () => {
+    const f = fieldsApi();
+    stubBlobUrls();
+    renderApp(<GestoreFields />, { route: "/gestore/account/campi" });
+    await fillNew();
+    fireEvent.click(screen.getByLabelText(/Campo preferito per il calcio a 5/));
+    fireEvent.change(screen.getByLabelText("Foto del campo"), { target: { files: [photoFile()] } });
+    fireEvent.click(screen.getByRole("button", { name: "Salva campo" }));
+    await waitFor(() => expect(calls(f, "/photo")).toHaveLength(1));
+    const post = f.mock.calls.find((c) => methodOf(c) === "POST")!;
+    expect(bodyOf(post)).toMatchObject({ name: "Nuovo", price90Cents: 6000, preferred: true });
+    expect(String(calls(f, "/photo")[0]![0])).toContain(`/api/gestore/fields/${uuid(9)}/photo`);
+    expect((calls(f, "/photo")[0]![1] as RequestInit).body).toBeInstanceOf(FormData);
+    expect(f.mock.calls.indexOf(post)).toBeLessThan(f.mock.calls.indexOf(calls(f, "/photo")[0]!));
+  });
+
+  test("upload fallito dopo la creazione: passa in modifica e il nuovo salvataggio non ricrea il campo", async () => {
+    const f = fieldsApi({ uploadStatus: 400 });
+    stubBlobUrls();
+    renderApp(<GestoreFields />, { route: "/gestore/account/campi" });
+    await fillNew();
+    fireEvent.change(screen.getByLabelText("Foto del campo"), { target: { files: [photoFile()] } });
+    fireEvent.click(screen.getByRole("button", { name: "Salva campo" }));
+    expect(await screen.findByText("Formato non supportato. Usa JPG, PNG o WebP.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Modifica campo" })).toBeInTheDocument();
+    const posts = () => f.mock.calls.filter((c) => methodOf(c) === "POST");
+    expect(posts()).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Salva campo" }));
+    await waitFor(() => expect(calls(f, "/photo")).toHaveLength(2));
+    expect(posts()).toHaveLength(1);
+    expect(f.mock.calls.some((c) => String(c[0]).endsWith(`/api/gestore/fields/${uuid(9)}`) && methodOf(c) === "PUT")).toBe(true);
+  });
+
+  test("«Rimuovi foto» su un campo con foto: segnaposto e DELETE al salvataggio", async () => {
+    const withPhoto = { ...field, photoUrl: "/api/fields/a/photo?v=1" };
+    const f = fieldsApi({ fields: [withPhoto] });
+    const { container } = renderApp(<GestoreFields />, { route: "/gestore/account/campi" });
+    fireEvent.click(await screen.findByRole("button", { name: "Modifica campo" }));
+    expect(container.querySelector("dialog img")).toHaveAttribute("src", expect.stringContaining("/api/fields/a/photo?v=1"));
+    fireEvent.click(screen.getByRole("button", { name: "Rimuovi foto" }));
+    expect(container.querySelector("dialog img")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Salva campo" }));
+    await waitFor(() => expect(f.mock.calls.some((c) => String(c[0]).includes("/photo") && methodOf(c) === "DELETE")).toBe(true));
   });
 });

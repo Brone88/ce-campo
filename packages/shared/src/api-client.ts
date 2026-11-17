@@ -122,8 +122,9 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     const res = await doFetch(`${base}${path}`, {
       method,
       credentials: "include",
-      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      // FormData: il browser imposta da solo content-type e boundary
+      headers: { ...(body !== undefined && !(body instanceof FormData) ? { "content-type": "application/json" } : {}), ...headers },
+      body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
     });
     const text = await res.text();
     const json: unknown = text ? JSON.parse(text) : null;
@@ -205,6 +206,13 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     fields: (structureId?: string) => get("/api/gestore/fields", GestoreStructureResponseSchema.pick({ fields: true }), sid(structureId)),
     createField: (b: FieldInput, structureId?: string) => call("POST", `/api/gestore/fields${qs(sid(structureId))}`, GestoreFieldResponse, b),
     updateField: (id: string, b: Partial<FieldInput>) => put(`/api/gestore/fields/${id}`, GestoreFieldResponse, b),
+    /** Foto del campo: multipart con il campo `photo` (jpeg, png o webp, max 5 MB). */
+    uploadFieldPhoto: (id: string, file: Blob) => {
+      const form = new FormData();
+      form.append("photo", file);
+      return put(`/api/gestore/fields/${id}/photo`, GestoreFieldResponse, form);
+    },
+    deleteFieldPhoto: (id: string) => del(`/api/gestore/fields/${id}/photo`, GestoreFieldResponse),
     checks: (status?: "pending" | "answered" | "all") => get("/api/gestore/checks", GestoreChecksResponseSchema, { status }),
     answerCheck: (id: string, b: CheckAnswer, idempotencyKey?: string) => post(`/api/gestore/checks/${id}/answer`, CheckAnswerResponseSchema, b, idem(idempotencyKey)),
     createExternalEvent: (b: ExternalEventInput) => post("/api/gestore/external-events", ExternalEventResponseSchema, b),

@@ -21,10 +21,16 @@ import { createTelegramLinkRequest, createWhatsAppLinkRequest, findActiveLink, i
 import { sendEmail } from "../../metering/providers/resend";
 import { resolvePreferredChannel } from "../../domain/channels";
 import { completeAccountDeletion, deleteUserAccount, type DeletedAccount } from "../../domain/account";
+import { createField, patchField } from "../../domain/field-write";
 import { lockFields } from "../../domain/tx";
+import { deleteFieldPhoto, putFieldPhoto } from "../../http/field-photo";
+import { photoUrlOf, removePhotos } from "../../storage/field-photos";
 import { getCalendar, localToUtc, parseYMD, addDays } from "../../domain";
 import { activationChecklist, loadStructure, managerUserIds, readCallWindows, writeCallWindows } from "../../http/structures";
 import { HttpError, parse } from "../../http/util";
+import { FIELD_NAME_UQ, isUniqueViolationOn } from "../../db/errors";
+import type { AppOptions } from "../../http/options";
+import { limiter } from "../../http/ratelimit";
 import { adminError } from "./auth";
 
 const {
@@ -96,6 +102,8 @@ const fieldJson = (f: typeof fields.$inferSelect) => ({
   surface: f.surface,
   price90Cents: f.price90Cents,
   status: f.status,
+  photoUrl: photoUrlOf(f),
+  preferred: f.preferred,
 });
 
 const isUniqueViolation = (e: unknown) => ((e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code) === "23505";
@@ -135,8 +143,9 @@ async function updateStructure(id: string, patch: Update, version?: number) {
   return updated;
 }
 
-export function adminStructuresRouter(): Router {
+export function adminStructuresRouter(opts: AppOptions): Router {
   const r = Router();
+  const photoLimit = limiter(opts.rateLimit, 10 * 60_000, 30);
 
   /* ───────── Elenco e statistiche ───────── */
 
@@ -216,7 +225,17 @@ export function adminStructuresRouter(): Router {
     try {
       const created = await db.transaction(async (tx) => {
         const [s] = await tx.insert(structures).values({ ...cols, name: b.name, status: "draft", serviceState: "setup" }).returning();
-        if (initialFields?.length) await tx.insert(fields).values(initialFields.map((f) => ({ ...f, structureId: s!.id })));
+        if (initialFields?.length) {
+          // un solo preferito per formato: se il wizard ne segna piu' di uno vale il primo
+          const seen = new Set<number>();
+          await tx.insert(fields).values(
+            initialFields.map((f) => {
+              const preferred = Boolean(f.preferred) && !seen.has(f.footballType);
+              if (preferred) seen.add(f.footballType);
+              return { ...f, preferred, structureId: s!.id };
+            }),
+          );
+        }
         return s!;
       });
       res.status(201).json({ structure: structureJson(created), checklist: await activationChecklist(created.id) });
@@ -288,6 +307,7 @@ export function adminStructuresRouter(): Router {
       throw adminError(404, "not_found");
     });
     const managerUserId = before.managerUserId;
+    let photoKeys: string[] = [];
     const deletedManager = await db.transaction(async (tx) => {
       // stessa serializzazione dei commit di prenotazione: nessuna prenotazione nasce tra il controllo e la cancellazione
       const lockedFields = await tx.select({ id: fields.id }).from(fields).where(eq(fields.structureId, id));
@@ -318,6 +338,8 @@ export function adminStructuresRouter(): Router {
       await tx.update(operations).set({ structureId: null }).where(eq(operations.structureId, id));
       // gli inviti pendenti stanno in idempotency_keys (vedi manager-invites)
       await tx.delete(idempotencyKeys).where(and(eq(idempotencyKeys.scope, "manager_invite"), sql`${idempotencyKeys.response}->>'structureId' = ${id}`));
+      // le foto si tolgono dal disco solo dopo il commit
+      photoKeys = (await tx.select({ k: fields.photoKey }).from(fields).where(eq(fields.structureId, id))).flatMap((x) => (x.k ? [x.k] : []));
       await tx.delete(fields).where(eq(fields.structureId, id));
       await tx.delete(structures).where(eq(structures.id, id)); // a cascata: structure_members, call_windows
 
@@ -333,6 +355,7 @@ export function adminStructuresRouter(): Router {
       }
       return deletedManager;
     });
+    await removePhotos(photoKeys);
     // solo le chat OpenAI: l'email «Account eliminato» e il suo testo valgono per l'eliminazione chiesta dall'utente
     if (deletedManager) await completeAccountDeletion({ ...deletedManager, email: null });
     res.status(204).end();
@@ -406,31 +429,46 @@ export function adminStructuresRouter(): Router {
     });
     const b = parse(FieldInputSchema, req.body);
     try {
-      const [f] = await db.insert(fields).values({ ...b, structureId: id }).returning();
-      res.status(201).json({ field: fieldJson(f!) });
+      const f = await createField({ ...b, structureId: id });
+      res.status(201).json({ field: fieldJson(f) });
     } catch (e) {
-      if (isUniqueViolation(e)) throw adminError(409, "field_name_taken", "Esiste già un campo con questo nome.");
+      if (isUniqueViolationOn(e, FIELD_NAME_UQ)) throw adminError(409, "field_name_taken", "Esiste già un campo con questo nome.");
       throw e;
     }
   });
 
   async function changeField(fieldId: string, patch: Partial<typeof fields.$inferInsert>) {
-    const [before] = await db.select().from(fields).where(eq(fields.id, fieldId));
-    if (!before) throw adminError(404, "not_found");
     // il structureId di un campo non e' modificabile
     delete (patch as Record<string, unknown>).structureId;
     let after;
     try {
-      [after] = await db.update(fields).set({ ...patch, updatedAt: new Date() }).where(eq(fields.id, fieldId)).returning();
+      after = await patchField(fieldId, patch);
     } catch (e) {
-      if (isUniqueViolation(e)) throw adminError(409, "field_name_taken");
+      if (isUniqueViolationOn(e, FIELD_NAME_UQ)) throw adminError(409, "field_name_taken");
       throw e;
     }
-    return after!;
+    if (!after) throw adminError(404, "not_found");
+    return after;
   }
   r.patch("/fields/:fieldId", async (req, res) => {
     const f = await changeField(idParam(req, "fieldId"), parse(FieldPatchSchema, req.body));
     res.json({ field: fieldJson(f) });
+  });
+  /** Foto del campo (multipart, campo `photo`); il campo deve appartenere alla struttura dell'URL. */
+  const photoField = async (req: Request) => {
+    const structureId = idParam(req);
+    const fieldId = idParam(req, "fieldId");
+    const [f] = await db.select({ s: fields.structureId }).from(fields).where(eq(fields.id, fieldId));
+    if (!f || f.s !== structureId) throw adminError(404, "not_found");
+    return fieldId;
+  };
+  r.put("/structures/:id/fields/:fieldId/photo", photoLimit, async (req, res) => {
+    const fieldId = await photoField(req);
+    res.json({ field: fieldJson(await putFieldPhoto(req, fieldId, (status, code) => adminError(status, code))) });
+  });
+  r.delete("/structures/:id/fields/:fieldId/photo", async (req, res) => {
+    const fieldId = await photoField(req);
+    res.json({ field: fieldJson(await deleteFieldPhoto(fieldId, (status, code) => adminError(status, code))) });
   });
   r.post("/fields/:fieldId/deactivate", async (req, res) => {
     const f = await changeField(idParam(req, "fieldId"), { status: "disabled" });

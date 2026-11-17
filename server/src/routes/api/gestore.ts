@@ -37,13 +37,17 @@ import {
   type Actor,
   type DelegationSpec,
 } from "../../domain";
+import { createField, patchField } from "../../domain/field-write";
+import { photoUrlOf } from "../../storage/field-photos";
 import { liveCandidates, wantedCandidates } from "../../domain/slots";
 import { requireRole } from "../../http/auth";
 import { buildChannels, buildMe, setPrimaryChannel } from "../../http/me";
 import type { AppOptions } from "../../http/options";
 import { limiter } from "../../http/ratelimit";
+import { FIELD_NAME_UQ, isUniqueViolationOn } from "../../db/errors";
 import { createSession, structureIdsOf } from "../../http/session";
 import { activateReadyDrafts, loadStructure, readCallWindows, writeCallWindows } from "../../http/structures";
+import { deleteFieldPhoto, putFieldPhoto } from "../../http/field-photo";
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 import { TERMS_VERSION } from "./auth";
 
@@ -101,6 +105,7 @@ function domainResult(res: import("express").Response, r: { status: string; reas
 export function gestoreRouter(opts: AppOptions): Router {
   const r = Router();
   const strict = limiter(opts.rateLimit, 10 * 60_000, 30);
+  const photoLimit = limiter(opts.rateLimit, 10 * 60_000, 30);
 
   /* ───────── Registrazione (UC27) ───────── */
 
@@ -238,10 +243,10 @@ export function gestoreRouter(opts: AppOptions): Router {
     const id = ownedStructure(req, queryStr(req, "structureId"));
     const b = parse(FieldInputSchema, req.body);
     try {
-      const [f] = await db.insert(fields).values({ ...b, structureId: id }).returning();
-      res.status(201).json({ field: fieldJson(f!) });
+      const f = await createField({ ...b, structureId: id });
+      res.status(201).json({ field: fieldJson(f) });
     } catch (e) {
-      if (((e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code) === "23505") throw httpError(409, "field_name_taken");
+      if (isUniqueViolationOn(e, FIELD_NAME_UQ)) throw httpError(409, "field_name_taken");
       throw e;
     }
   });
@@ -251,8 +256,27 @@ export function gestoreRouter(opts: AppOptions): Router {
     assertOwned(req, await fieldStructure(fieldId));
     const b = parse(FieldPatchSchema, req.body);
     // Le ricerche gia' inviate conservano il proprio snapshot: la modifica vale per le nuove.
-    const [f] = await db.update(fields).set({ ...b, updatedAt: new Date() }).where(eq(fields.id, fieldId)).returning();
-    res.json({ field: fieldJson(f!) });
+    let f;
+    try {
+      f = await patchField(fieldId, b);
+    } catch (e) {
+      if (isUniqueViolationOn(e, FIELD_NAME_UQ)) throw httpError(409, "field_name_taken");
+      throw e;
+    }
+    if (!f) throw httpError(404, "not_found");
+    res.json({ field: fieldJson(f) });
+  });
+
+  /** Foto del campo (multipart, campo `photo`): sostituisce la precedente. */
+  r.put("/fields/:id/photo", photoLimit, async (req, res) => {
+    const fieldId = uuidParam(req, "id");
+    assertOwned(req, await fieldStructure(fieldId));
+    res.json({ field: fieldJson(await putFieldPhoto(req, fieldId, httpError)) });
+  });
+  r.delete("/fields/:id/photo", async (req, res) => {
+    const fieldId = uuidParam(req, "id");
+    assertOwned(req, await fieldStructure(fieldId));
+    res.json({ field: fieldJson(await deleteFieldPhoto(fieldId, httpError)) });
   });
 
   /* ───────── Verifiche di disponibilita' ───────── */
@@ -663,7 +687,7 @@ function structureJson(s: typeof structures.$inferSelect) {
   };
 }
 function fieldJson(f: typeof fields.$inferSelect) {
-  return { id: f.id, structureId: f.structureId, name: f.name, footballType: f.footballType, environment: f.environment, surface: f.surface, price90Cents: f.price90Cents, status: f.status };
+  return { id: f.id, structureId: f.structureId, name: f.name, footballType: f.footballType, environment: f.environment, surface: f.surface, price90Cents: f.price90Cents, status: f.status, photoUrl: photoUrlOf(f), preferred: f.preferred };
 }
 
 void lt;

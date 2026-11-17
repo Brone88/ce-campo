@@ -11,6 +11,7 @@ import type { StoredMessage } from "../../agent/state";
 import { copy } from "../../agent/copy";
 import { newId } from "../../agent/state";
 import { requireUser } from "../../http/auth";
+import { readMultipart } from "../../http/multipart";
 import { transcribeAudio } from "../../metering/providers/openai";
 
 registerAgentChannels();
@@ -80,37 +81,15 @@ chatRouter.post("/reset", async (req, res, next) => {
   }
 });
 
-async function readBody(req: Request, max: number): Promise<Buffer | null> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const buf = chunk as Buffer;
-    size += buf.length;
-    if (size > max) return null;
-    chunks.push(buf);
-  }
-  return Buffer.concat(chunks);
-}
-
 /** multipart/form-data con un campo `audio` (webm/ogg/mp4/wav...). Restituisce la trascrizione, non la usa. */
 chatRouter.post("/transcribe", async (req, res, next) => {
-  const type = req.headers["content-type"] ?? "";
-  if (!/^multipart\/form-data/i.test(type)) {
-    res.status(415).json({ error: "multipart_required" });
-    return;
-  }
-  const declared = Number(req.headers["content-length"] ?? 0);
-  if (declared > MAX_AUDIO_BYTES + 64 * 1024) {
-    res.status(413).json({ error: "audio_too_large" });
-    return;
-  }
   try {
-    const raw = await readBody(req, MAX_AUDIO_BYTES + 64 * 1024);
-    if (!raw) {
-      res.status(413).json({ error: "audio_too_large" });
+    const mp = await readMultipart(req, MAX_AUDIO_BYTES);
+    if (!mp.ok) {
+      res.status(mp.status).json({ error: mp.error === "too_large" ? "audio_too_large" : mp.error });
       return;
     }
-    const form = await new Response(new Uint8Array(raw), { headers: { "content-type": type } }).formData();
+    const form = mp.form;
     const file = form.get("audio");
     if (!(file instanceof File) || file.size === 0) {
       res.status(400).json({ error: "audio_required" });

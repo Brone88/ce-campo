@@ -28,6 +28,15 @@
   --color-danger: #992626;
   --color-danger-hover: #7d1f1f;
 
+  /* visual del campo: fondo per formato e tratti del campo */
+  --color-pitch-5: #dce7ce;
+  --color-pitch-7: #cfe3d2;
+  --color-pitch-8: #cfe0e0;
+  --color-pitch-9: #e6e3c8;
+  --color-pitch-11: #c5d9b4;
+  --color-pitch-line: #8fae73;
+  --color-pitch-label: #72945b;
+
   /* tipografia (stack della landing) */
   --font-family: Arial, Helvetica, sans-serif;
   --font-size-xs: 11px;

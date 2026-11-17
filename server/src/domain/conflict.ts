@@ -15,6 +15,7 @@ import { enqueueNotification } from "./ports";
 import { slotInfo, isBookable, type BookingRow } from "./slots";
 import { audit, claimKey, lockFields, pgCode, randomBookingCode, runTx, type Ctx, type Tx } from "./tx";
 import { domainConfig } from "./config";
+import { photoUrlOf } from "../storage/field-photos";
 
 const { bookings, conflicts, searchOptions, fields, structures, users, operations } = schema;
 
@@ -177,6 +178,9 @@ export interface AlternativeOption {
   priceCents: number;
   /** newPrice - oldPrice, for «€100 -> €90» (docs/03 §7). */
   priceDiffCents: number;
+  footballType: number;
+  /** Foto del campo alternativo, null = nessuna. */
+  photoUrl: string | null;
   availability: "available" | "needs_verification";
 }
 
@@ -231,6 +235,8 @@ async function computeAlternatives(tx: Tx, booking: BookingRow): Promise<Alterna
         endAt: booking.endAt,
         priceCents: row.f.price90Cents,
         priceDiffCents: row.f.price90Cents - booking.priceCents,
+        footballType: row.f.footballType,
+        photoUrl: photoUrlOf(row.f),
         availability: isBookable(info) ? "available" : "needs_verification",
       });
     }

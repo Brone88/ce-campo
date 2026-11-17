@@ -7,6 +7,7 @@ import { evaluateSearch } from "./availability";
 import { closeCheckOps } from "./arbitration";
 import { buildStructureList, loadCatalog, type Criteria, type ListedStructure } from "./catalog";
 import { domainConfig, SLOT_MS } from "./config";
+import { optionPhotoUrls } from "./field-photo";
 import { finishSearchOp } from "./metering";
 import { ACTIVE_SEARCH, cancelOrphanChecks } from "./slots";
 import { audit, pgCode, runTx } from "./tx";
@@ -135,6 +136,8 @@ export interface SearchStructureOption {
   priceMinCents: number;
   priceMaxCents: number;
   footballType: number;
+  /** Foto del campo assegnato, o del campo che rappresenta il formato nella struttura; null = nessuna foto. */
+  photoUrl: string | null;
   startAt: Date;
   endAt: Date;
 }
@@ -185,6 +188,7 @@ export function groupLegs(legs: SearchLeg[]): SearchStructureOption[] {
       priceMinCents: Math.min(...prices),
       priceMaxCents: Math.max(...prices),
       footballType: first.footballType,
+      photoUrl: null, // valorizzata da getSearch (serve il db)
       startAt: first.startAt,
       endAt: first.endAt,
     });
@@ -206,6 +210,9 @@ export async function getSearch(searchId: string): Promise<SearchView | undefine
   const active = (ACTIVE_SEARCH as readonly string[]).includes(s.status);
   const exhausted = active && opts.length > 0 && opts.every((x) => !["pending", "available"].includes(x.o.state));
   const legs: SearchLeg[] = opts.map((x) => ({ ...x.o, fieldName: x.fieldName, structureName: x.structureName, footballType: x.footballType }));
+  const grouped = groupLegs(legs);
+  const photos = await optionPhotoUrls(grouped);
+  const options = grouped.map((o, i) => ({ ...o, photoUrl: photos[i] ?? null }));
   return {
     id: s.id,
     userId: s.userId,
@@ -217,7 +224,7 @@ export async function getSearch(searchId: string): Promise<SearchView | undefine
     effectiveFirstChoiceStructureId: s.effectiveFirstChoiceStructureId,
     snapshot: s.snapshot,
     exhausted,
-    options: groupLegs(legs),
+    options,
     legs,
     bookingId: b?.id ?? null,
   };

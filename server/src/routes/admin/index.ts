@@ -16,7 +16,7 @@ export function mountAdmin(app: Express, opts: AppOptions): Router {
   r.get("/auth/config", (_req, res) => void res.json({ configured: adminConfigured() }));
   r.use("/auth", adminAuthRouter(opts));
   r.use(adminGuard);
-  r.use(adminStructuresRouter());
+  r.use(adminStructuresRouter(opts));
   r.use(adminReportRouter());
   app.use("/admin/api", r);
   return r;

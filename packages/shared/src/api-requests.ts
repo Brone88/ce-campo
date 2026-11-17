@@ -165,6 +165,8 @@ export const FieldInputSchema = z.object({
   surface: z.string().trim().max(60).nullable().optional(),
   price90Cents: z.number().int().nonnegative().max(1_000_000),
   status: z.enum(FIELD_STATUSES).optional(),
+  /** Campo preferito del formato (uno solo per struttura e formato): dà la foto mostrata al giocatore. Default false. */
+  preferred: z.boolean().optional(),
 });
 export type FieldInput = z.infer<typeof FieldInputSchema>;
 export const FieldPatchSchema = FieldInputSchema.partial();

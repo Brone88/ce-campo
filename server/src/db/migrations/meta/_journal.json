@@ -78,6 +78,13 @@
       "when": 1794830662053,
       "tag": "0010_structure_search",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1794934042384,
+      "tag": "0011_field_photo_preferred",
+      "breakpoints": true
     }
   ]
 }

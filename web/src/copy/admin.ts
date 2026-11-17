@@ -202,6 +202,9 @@ export const adminCopy = {
   "adm.fld.saved": "Campo salvato.",
   "adm.fld.taken": "Esiste già un campo con questo nome.", // TODO(copy:adm)
   "adm.fld.empty": "Nessun campo configurato.", // TODO(copy:adm)
+  "adm.fld.preferred": "Campo preferito per il calcio a {n}", // TODO(copy:adm)
+  "adm.fld.preferredHint": "I giocatori vedono la foto di questo campo per il calcio a {n}. Uno solo per tipologia: sostituisce il precedente.", // TODO(copy:adm)
+  "adm.fld.preferredBadge": "Preferito", // TODO(copy:adm)
 
   // Contatti (6.3)
   "adm.ct.title": "Canali di contatto",

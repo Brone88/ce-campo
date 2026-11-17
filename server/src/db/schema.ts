@@ -289,11 +289,16 @@ export const fields = pgTable(
     price90Cents: integer("price90_cents").notNull(),
     currency: text("currency").notNull().default("EUR"),
     status: text("status", { enum: FIELD_STATUSES }).notNull().default("active"),
+    /** Chiave del file in UPLOADS_DIR (`<uuid>.webp`); null = nessuna foto. */
+    photoKey: text("photo_key"),
+    /** Campo preferito del formato nella struttura: dà la foto mostrata al giocatore. Uno solo per (struttura, formato). */
+    preferred: boolean("preferred").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("fields_structure_name_uq").on(t.structureId, t.name),
+    uniqueIndex("fields_preferred_uq").on(t.structureId, t.footballType).where(sql`${t.preferred}`),
     // deve coincidere con FOOTBALL_TYPES (packages/shared/src/domain.ts): cambiarlo richiede una migrazione
     check("fields_football_type", sql`${t.footballType} in (5,7,8,9,11)`),
     check("fields_price_nonneg", sql`${t.price90Cents} >= 0`),

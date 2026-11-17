@@ -2,7 +2,7 @@
  * Costruttori di widget e degradazione a testo per i canali che non li mostrano (Telegram/WhatsApp).
  * I testi sono quelli del Figma (copy.ts); nessun widget esce senza passare dallo schema condiviso.
  */
-import type { ChatAction, ChatResultState, ChatWidget } from "@cecampo/shared";
+import type { ChatAction, ChatResultState, ChatWidget, FootballType } from "@cecampo/shared";
 import { ChatWidgetSchema } from "@cecampo/shared";
 import type { SearchPreview, SearchView } from "../domain";
 import { dayLabel, euro, fieldCountLabel, hhmm, priceRange, slotLabel } from "./format";
@@ -97,6 +97,7 @@ export function searchWidgets(t: TurnCtx, s: SearchView): ChatWidget[] {
       ...(o.priceCents != null
         ? { priceCents: o.priceCents }
         : { details: [priceRange(o.priceMinCents, o.priceMaxCents)] }),
+      visual: { footballType: o.footballType as FootballType, photoUrl: o.photoUrl },
       refs: { searchId: s.id, structureId: o.structureId, ...(o.optionId ? { optionId: o.optionId } : {}), ...(o.fieldId ? { fieldId: o.fieldId } : {}) },
       ...(actions.length ? { actions } : {}),
     });

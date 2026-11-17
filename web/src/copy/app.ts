@@ -210,12 +210,25 @@ export const app = {
   "gestore.structure.noGeocode": "Senza geocodifica la struttura non entra nei filtri per distanza.", // TODO(copy:app)
   "gestore.structure.saved": "Dati salvati.", // TODO(copy:app)
   "gestore.structure.nameTaken": "Esiste già una struttura con questo nome.", // TODO(copy:app)
-  "gestore.fields.versus": "{n} vs {n}", // TODO(copy:app): nel design è «5 vs 5» fisso
+  "gestore.fields.versus": "{n} vs {n}",
   "gestore.fields.versusLong": "{n} contro {n}", // TODO(copy:app)
   "gestore.fields.meta": "Calcio a {n} · {env} · {surface}", // TODO(copy:app)
   "gestore.fields.price": "€ {price} / 90 minuti", // TODO(copy:app)
   "gestore.fields.saved": "Campo salvato.", // TODO(copy:app)
   "gestore.fields.nameTaken": "Esiste già un campo con questo nome.", // TODO(copy:app)
+  "gestore.fields.addTitle": "Aggiungi campo", // TODO(copy:app): titolo del dialog Figma 124:2955, non ancora in generated.ts
+  "gestore.fields.photoLabel": "Foto del campo", // TODO(copy:app): testo Figma 71:1536, non ancora in generated.ts
+  "gestore.fields.photoUpload": "Carica foto", // TODO(copy:app): testo Figma 71:1536, non ancora in generated.ts
+  "gestore.fields.photoHint": "JPG, PNG o WebP · massimo 5 MB", // TODO(copy:app): testo Figma 71:1536, non ancora in generated.ts
+  "gestore.fields.photoReplace": "Sostituisci foto", // TODO(copy:app)
+  "gestore.fields.photoRemove": "Rimuovi foto", // TODO(copy:app)
+  "gestore.fields.photoUploading": "Caricamento…", // TODO(copy:app)
+  "gestore.fields.photoBadType": "Formato non supportato. Usa JPG, PNG o WebP.", // TODO(copy:app)
+  "gestore.fields.photoTooBig": "La foto supera i 5 MB.", // TODO(copy:app)
+  "gestore.fields.photoFailed": "Caricamento non riuscito. Riprova.", // TODO(copy:app)
+  "gestore.fields.preferred": "Campo preferito per il calcio a {n}", // TODO(copy:app)
+  "gestore.fields.preferredHint": "I giocatori vedono la foto di questo campo per il calcio a {n}. Ne puoi scegliere uno solo: sostituisce il precedente.", // TODO(copy:app)
+  "gestore.fields.preferredBadge": "Campo preferito", // TODO(copy:app)
 
   // Gestore: canali e fasce (UC34)
   "gestore.channels.removeRange": "Rimuovi fascia", // TODO(copy:app)

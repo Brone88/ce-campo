@@ -84,6 +84,7 @@ export function WidgetView({ widget, onAction, disabled }: WidgetViewProps) {
           field={widget.subtitle}
           dateTime={widget.details?.join(" · ")}
           price={widget.priceCents !== undefined ? euro(widget.priceCents) : undefined}
+          visual={widget.visual}
         >
           {widget.actions && widget.actions.length > 0 && <ActionList actions={widget.actions} onAction={onAction} disabled={disabled} />}
         </ResultCard>

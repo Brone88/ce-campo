@@ -1,0 +1,24 @@
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.check input {
+  flex-shrink: 0;
+  width: 20px;
+  aspect-ratio: 1;
+  accent-color: var(--color-primary);
+}
+
+.label {
+  display: block;
+  font-size: var(--font-size-md);
+}
+
+.hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--color-muted);
+  font-size: var(--font-size-xs);
+}

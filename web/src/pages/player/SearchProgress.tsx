@@ -95,6 +95,7 @@ export function SearchProgress() {
         field={o.fieldName ?? t("form.sportOption", { n: o.footballType })}
         dateTime={`${dayOf(o.startAt)} · ${rangeOf(o.startAt, o.endAt)}`}
         price={o.priceCents != null ? euro(o.priceCents) : priceRange(o.priceMinCents, o.priceMaxCents)}
+        visual={{ footballType: o.footballType, photoUrl: o.photoUrl }}
       >
         {withActions && o.state === "available" && o.optionId && (
           <>

@@ -30,6 +30,8 @@ COPY --from=prod-deps /app/server/node_modules ./server/node_modules
 COPY package.json pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/shared packages/shared
 COPY --from=build /app/server server
+# Foto dei campi: il volume nuovo eredita proprietario e permessi di questa cartella.
+RUN mkdir -p /app/data/uploads && chown node:node /app/data/uploads
 USER node
 WORKDIR /app/server
 EXPOSE 3000

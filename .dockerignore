@@ -13,3 +13,4 @@ spid-adapter
 server/legacy
 pgdata
 **/*.log
+server/data

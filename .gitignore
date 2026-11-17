@@ -8,3 +8,4 @@ pgdata/
 !.env.staging.example
 !.env.production.example
 .idea/
+server/data/

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { Checklist } from "./Checklist";
 import { mockFetch, err, renderAdmin, type Call } from "./testing";
 import { readFilters, toParams } from "./report";
+import { Fields } from "./tabs/Fields";
 import { untilParts } from "./tabs/Cancellation";
 import { AdminLogin } from "../pages/admin/AdminLogin";
 import { AdminCycle } from "../pages/admin/AdminCycle";
@@ -493,5 +494,26 @@ describe("report: ciclo di prenotazione (docs/07 §11)", () => {
     expect(screen.getAllByText("Conversazione libera").length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "Verifiche riusate" })).toBeInTheDocument();
     expect(screen.getAllByText("verifica riusata").length).toBeGreaterThan(0);
+  });
+});
+
+describe("campi della struttura (admin)", () => {
+  const sid = "11111111-1111-4111-8111-111111111111";
+  const fid = "22222222-2222-4222-8222-222222222222";
+  const field = { id: fid, structureId: sid, name: "Campo 1", footballType: 7, environment: "outdoor", surface: null, price90Cents: 6000, status: "active", photoUrl: null, preferred: true } as const;
+
+  test("il preferito ha il badge in tabella e il dialog invia «preferred»", async () => {
+    const calls = mockFetch({ ...ME, [`PATCH /admin/api/fields/${fid}`]: { field } });
+    const user = userEvent.setup();
+    renderAdmin(<Fields structureId={sid} fields={[field, { ...field, id: "x", name: "Campo 2", preferred: false }]} />, { path: "/", route: "/" });
+    expect(screen.getAllByText("Preferito")).toHaveLength(1);
+
+    await user.click(screen.getAllByRole("button", { name: "Modifica" })[0]!);
+    const dialog = await screen.findByRole("dialog", { name: "Modifica Campo 1" });
+    expect(within(dialog).getByLabelText(/Campo preferito per il calcio a 7/)).toBeChecked();
+    expect(within(dialog).getByLabelText("Foto del campo")).toBeInTheDocument();
+    await user.click(within(dialog).getByLabelText(/Campo preferito per il calcio a 7/));
+    await user.click(within(dialog).getByRole("button", { name: "Salva campo" }));
+    await waitFor(() => expect(last(calls, "PATCH", `/admin/api/fields/${fid}`)?.body).toMatchObject({ preferred: false }));
   });
 });

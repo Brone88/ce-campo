@@ -104,6 +104,8 @@ export const SearchOptionSchema = z.object({
   priceMinCents: z.number(),
   priceMaxCents: z.number(),
   footballType: z.number(),
+  /** Foto del campo assegnato, o del campo che rappresenta il formato nella struttura; null = nessuna foto. */
+  photoUrl: z.string().nullable(),
   startAt: iso,
   endAt: iso,
 });
@@ -194,7 +196,7 @@ export const BookingResponseSchema = z.object({ booking: BookingSchema });
 
 export const AlternativesResponseSchema = z.object({
   conflictId: z.string(),
-  options: z.array(z.object({ fieldId: z.string(), structureId: z.string(), structureName: z.string(), fieldName: z.string(), startAt: iso, endAt: iso, priceCents: z.number(), priceDiffCents: z.number(), availability: z.enum(["available", "needs_verification"]) })),
+  options: z.array(z.object({ fieldId: z.string(), structureId: z.string(), structureName: z.string(), fieldName: z.string(), startAt: iso, endAt: iso, priceCents: z.number(), priceDiffCents: z.number(), footballType: z.number(), photoUrl: z.string().nullable(), availability: z.enum(["available", "needs_verification"]) })),
 });
 export type AlternativesResponse = z.infer<typeof AlternativesResponseSchema>;
 export const ReplacedResponseSchema = z.object({ status: z.literal("replaced"), newBookingId: z.string(), code: z.string() });
@@ -233,6 +235,8 @@ export const GestoreFieldSchema = z.object({
   surface: z.string().nullable(),
   price90Cents: z.number(),
   status: z.enum(FIELD_STATUSES),
+  photoUrl: z.string().nullable(),
+  preferred: z.boolean(),
 });
 export const CallWindowsViewSchema = z.object({
   timezone: z.string(),

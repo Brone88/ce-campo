@@ -7,6 +7,11 @@
   overflow: hidden;
 }
 
+/* con il visual del campo la riga e' piu' alta: il campo (109px) si vede per intero, come nel Figma (142px con il bordo) */
+.withVisual {
+  min-height: 140px;
+}
+
 a.row:hover,
 button.row:hover {
   background: var(--color-section);

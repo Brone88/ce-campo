@@ -79,6 +79,7 @@ export function BookingDetail() {
               field={o.fieldName}
               dateTime={`${dayOf(o.startAt)} · ${rangeOf(o.startAt, o.endAt)}`}
               price={euro(o.priceCents)}
+              visual={{ footballType: o.footballType, photoUrl: o.photoUrl }}
             >
               <InfoNote>{t("alt.line", { from: `${b.structureName}`, old: euro(b.priceCents), to: o.structureName, new: euro(o.priceCents) })}</InfoNote>
               <ActionButton disabled={accept.isPending} onClick={() => accept.mutate(o.fieldId)}>

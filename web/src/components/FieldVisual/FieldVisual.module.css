@@ -1,0 +1,122 @@
+/* Il fondo per formato sta sul contenitore; nessun raggio: lo clippa il genitore con overflow hidden. */
+.visual {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: var(--color-pitch-5);
+  color: var(--color-pitch-line);
+}
+
+.f5 {
+  background: var(--color-pitch-5);
+}
+
+.f7 {
+  background: var(--color-pitch-7);
+}
+
+.f8 {
+  background: var(--color-pitch-8);
+}
+
+.f9 {
+  background: var(--color-pitch-9);
+}
+
+.f11 {
+  background: var(--color-pitch-11);
+}
+
+/* colonna a sinistra: altezza della riga (la riga ha min-height) */
+.row,
+.card {
+  align-self: stretch;
+  flex-shrink: 0;
+}
+
+.row {
+  width: 65px;
+}
+
+.card {
+  width: 72px;
+}
+
+.row .pitch,
+.card .pitch {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 88.44px;
+  aspect-ratio: 88.44 / 109;
+  transform: translate(-50%, -50%);
+}
+
+.card .pitch {
+  width: 80px;
+}
+
+.row .label,
+.card .label {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  color: var(--color-pitch-label);
+  font-size: 8px;
+  letter-spacing: 1.44px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* anteprima del dialog: l'unica altezza è questa */
+.preview {
+  height: 148px;
+  border-radius: 12px;
+}
+
+.pair {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  color: var(--color-pitch-line);
+}
+
+.preview .pitch {
+  width: 88px;
+  flex-shrink: 0;
+  aspect-ratio: 88.44 / 109;
+}
+
+.preview .label {
+  color: var(--color-text);
+  font-size: var(--font-size-md);
+}
+
+.photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-primary);
+}
+
+.badgeIcon {
+  width: 12px;
+}

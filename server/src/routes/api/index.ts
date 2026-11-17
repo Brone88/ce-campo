@@ -7,6 +7,7 @@ import { eventsHandler } from "../../http/events";
 import type { AppOptions } from "../../http/options";
 import { authRouter } from "./auth";
 import { chatRouter } from "./chat";
+import { fieldPhotosRouter } from "./field-photos";
 import { geoRouter } from "./geo";
 import { conflictHandler, gestoreRouter } from "./gestore";
 import { meRouter } from "./me";
@@ -18,6 +19,7 @@ export function mountApi(app: Express, opts: AppOptions): Router {
   // SSE fuori dai limitatori; richiede la sessione (401 altrimenti).
   api.get("/events", eventsHandler());
 
+  api.use(fieldPhotosRouter()); // pubblico: foto dei campi
   api.use("/auth", authRouter(opts));
   api.use("/geo", geoRouter(opts)); // pubblico: autocompletamento indirizzi
   api.use("/me", meRouter(opts));

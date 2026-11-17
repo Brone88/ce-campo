@@ -8,6 +8,8 @@ import { AppHeader } from "./AppHeader/AppHeader";
 import { CalendarGrid, cellKey, type CellState } from "./CalendarGrid/CalendarGrid";
 import { Composer } from "./Composer/Composer";
 import { ModeSelector } from "./ModeSelector/ModeSelector";
+import { CheckField } from "./CheckField/CheckField";
+import { FieldVisual } from "./FieldVisual/FieldVisual";
 import { ResultCard } from "./ResultCard/ResultCard";
 
 describe("AppHeader", () => {
@@ -141,5 +143,63 @@ describe("CalendarGrid", () => {
     renderWithApp(<CalendarGrid columns={columns} rows={rows} states={states} selected={new Set()} onSelectionChange={vi.fn()} onOpen={onOpen} />);
     fireEvent.click(screen.getAllByRole("button")[1]!);
     expect(onOpen).toHaveBeenCalledWith(cellKey("b", "1"), "external");
+  });
+});
+
+describe("FieldVisual", () => {
+  test("senza foto: «7 vs 7» e fondo del formato", () => {
+    const { container } = renderWithApp(<FieldVisual variant="row" footballType={7} />);
+    expect(screen.getByText("7 vs 7")).toBeInTheDocument();
+    expect(container.querySelector("img")).toBeNull();
+    expect((container.firstElementChild as HTMLElement).className).toContain("f7");
+  });
+
+  test("con foto: l'immagine, senza etichetta; se non si carica torna il segnaposto", () => {
+    const { container } = renderWithApp(<FieldVisual variant="row" footballType={7} photoUrl="/api/fields/a/photo?v=1" />);
+    const img = container.querySelector("img")!;
+    expect(img.getAttribute("src")).toContain("/api/fields/a/photo?v=1");
+    expect(screen.queryByText("7 vs 7")).toBeNull();
+    fireEvent.error(img);
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText("7 vs 7")).toBeInTheDocument();
+  });
+
+  test("il segno del preferito c'è solo nella riga ed è leggibile", () => {
+    const first = renderWithApp(<FieldVisual variant="row" footballType={5} preferred />);
+    expect(screen.getByRole("img", { name: "Campo preferito" })).toBeInTheDocument();
+    first.unmount();
+    renderWithApp(<FieldVisual variant="preview" footballType={5} preferred />);
+    expect(screen.queryByRole("img", { name: "Campo preferito" })).toBeNull();
+  });
+});
+
+describe("CheckField", () => {
+  test("etichetta, nota e cambio di stato", () => {
+    const fn = vi.fn();
+    renderWithApp(<CheckField checked={false} onChange={fn} label="Etichetta" hint="Nota" />);
+    expect(screen.getByLabelText("Etichetta")).not.toBeChecked();
+    expect(screen.getByRole("checkbox")).toHaveAccessibleDescription("Nota");
+    expect(screen.getByText("Nota")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(fn).toHaveBeenCalledWith(true);
+  });
+});
+
+describe("ResultCard con visual", () => {
+  test("mostra il visual del formato accanto ai testi e tiene le azioni nel piede", () => {
+    renderWithApp(
+      <ResultCard state="available" title="Circolo" visual={{ footballType: 8, photoUrl: null }}>
+        <button type="button">Sì</button>
+      </ResultCard>,
+    );
+    expect(screen.getByRole("article")).toHaveTextContent("8 vs 8");
+    expect(screen.getByRole("heading", { name: "Circolo" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sì" })).toBeInTheDocument();
+  });
+
+  test("senza visual il markup resta quello di sempre", () => {
+    renderWithApp(<ResultCard state="available" title="Circolo" />);
+    expect(screen.getByRole("article")).not.toHaveTextContent("vs");
+    expect(screen.getByRole("article").firstElementChild?.tagName).toBe("P");
   });
 });

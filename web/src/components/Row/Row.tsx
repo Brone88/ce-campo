@@ -7,6 +7,8 @@ import styles from "./Row.module.css";
 interface RowProps {
   /** «Indicatore»: posizione, data o simbolo. */
   indicator?: string;
+  /** Colonna di testa a tutta altezza (es. visual del campo) al posto dell'indicatore: senza bordo né padding, non nascosta ai lettori di schermo. */
+  visual?: ReactNode;
   /** Icona di testa al posto dell'indicatore di testo (colonna «Indicatore»). */
   icon?: IconName;
   /** Freccia decorativa a fine riga. */
@@ -23,18 +25,20 @@ interface RowProps {
   controls?: ReactNode;
 }
 
-export function Row({ indicator, icon, arrow, title, subtitle, muted, to, onSelect, controls }: RowProps) {
+export function Row({ indicator, icon, visual, arrow, title, subtitle, muted, to, onSelect, controls }: RowProps) {
   const body = (
     <>
-      <span className={styles.indicator} aria-hidden="true">
-        {icon ? (
-          <span className={styles.indicatorIcon}>
-            <Icon name={icon} />
-          </span>
-        ) : (
-          indicator
-        )}
-      </span>
+      {visual ?? (
+        <span className={styles.indicator} aria-hidden="true">
+          {icon ? (
+            <span className={styles.indicatorIcon}>
+              <Icon name={icon} />
+            </span>
+          ) : (
+            indicator
+          )}
+        </span>
+      )}
       <span className={styles.details}>
         <span className={styles.title}>{title}</span>
         {subtitle && <span className={styles.subtitle}>{subtitle}</span>}
@@ -46,7 +50,7 @@ export function Row({ indicator, icon, arrow, title, subtitle, muted, to, onSele
       )}
     </>
   );
-  const cls = cx(styles.row, muted && styles.muted);
+  const cls = cx(styles.row, !!visual && styles.withVisual, muted && styles.muted);
   if (onSelect && !to) {
     return (
       <button type="button" className={cls} onClick={onSelect}>
