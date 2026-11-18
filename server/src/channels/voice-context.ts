@@ -20,6 +20,10 @@ export interface VoiceContext {
   operationType?: string;
   /** Numero E.164 dell'altro capo della chiamata (chiamante o chiamato): serve a liberare la linea occupata. */
   peerPhone?: string;
+  /** Riaggancio di sicurezza (Trello #68): il job `outcome` non chiude prima di questo istante. */
+  hangupNotBefore?: string;
+  /** Impostato da `call.hangup`: la chiamata è finita, i job di riaggancio non fanno nulla. */
+  endedAt?: string;
 }
 
 const ctxKey = (callControlId: string) => `voice-ctx:${callControlId}`;
@@ -93,6 +97,13 @@ export async function clearActiveCall(phone: string, callControlId: string): Pro
   await db
     .delete(schema.idempotencyKeys)
     .where(and(eq(schema.idempotencyKeys.key, activeKey(phone)), sql`${schema.idempotencyKeys.response}->>'callControlId' = ${callControlId}`));
+}
+
+/** True se la riga `voice-active` di `phone` è di un'altra chiamata (la linea è passata a una chiamata nuova). */
+export async function isLineHeldByOtherCall(phone: string, callControlId: string): Promise<boolean> {
+  const [row] = await db.select().from(schema.idempotencyKeys).where(eq(schema.idempotencyKeys.key, activeKey(phone))).limit(1);
+  const holder = (row?.response as { callControlId?: string } | null)?.callControlId;
+  return !!holder && holder !== callControlId;
 }
 
 export async function isOnActiveCall(phone: string, now: Date = new Date()): Promise<boolean> {

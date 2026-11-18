@@ -4,14 +4,19 @@
  */
 export interface Scheduler {
   scheduleCheckFallback(checkId: string, at: Date): Promise<void>;
+  /** Riaggancio di sicurezza di una chiamata vocale: `reason` distingue le scadenze (esito registrato, durata massima). */
+  scheduleVoiceHangup(callControlId: string, peerPhone: string | undefined, at: Date, reason: string): Promise<void>;
 }
 
 export const scheduler: Scheduler = {
   async scheduleCheckFallback() {
     /* replaced by src/jobs/index.ts */
   },
+  async scheduleVoiceHangup() {
+    /* replaced by src/jobs/index.ts */
+  },
 };
 
-export function installScheduler(impl: Scheduler): void {
+export function installScheduler(impl: Partial<Scheduler>): void {
   Object.assign(scheduler, impl);
 }

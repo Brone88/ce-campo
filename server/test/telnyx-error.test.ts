@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProviderError } from "../src/metering/providers/errors";
 
 // test/setup/providers.ts sostituisce gli invii: qui serve la telnyxPost vera.
-const { telnyxPost, sendWhatsAppTemplate, templateParam } = await vi.importActual<typeof import("../src/metering/providers/telnyx")>("../src/metering/providers/telnyx");
+const { telnyxPost, sendWhatsAppTemplate, templateParam, hangupCall } = await vi.importActual<typeof import("../src/metering/providers/telnyx")>("../src/metering/providers/telnyx");
 
 const reply = (status: number, body: unknown) =>
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })));
@@ -62,5 +62,23 @@ describe("sendWhatsAppTemplate: corpo della richiesta", () => {
 
   it("templateParam: vuoto o solo spazi diventa «—»", () => {
     expect(templateParam("  \t\n")).toBe("—");
+  });
+});
+
+describe("hangupCall: chiamata già chiusa vs errore transitorio (Trello #68)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("422 90018 e 404 con codice Telnyx: nessun errore", async () => {
+    reply(422, { errors: [{ code: "90018", title: "Call has already ended" }] });
+    await expect(hangupCall("v3:x")).resolves.toBeUndefined();
+    reply(404, { errors: [{ code: "10005", title: "Resource not found" }] });
+    await expect(hangupCall("v3:x")).resolves.toBeUndefined();
+  });
+
+  it("5xx risale come ritentabile, così il job viene ritentato", async () => {
+    reply(503, { errors: [{ code: "99", title: "Down" }] });
+    const e = (await hangupCall("v3:x").catch((x) => x)) as ProviderError;
+    expect(e).toBeInstanceOf(ProviderError);
+    expect(e.retryable).toBe(true);
   });
 });

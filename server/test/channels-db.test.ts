@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { failNext, lastEmailCode, sent } from "./fakes/providers";
 import { ProviderError } from "../src/metering/providers/errors";
 import { domainCommands } from "../src/domain/commands";
@@ -694,6 +694,87 @@ describe.skipIf(!url)("channels with a real database", () => {
       expect(await M.voice.isOnActiveCall(phone)).toBe(true);
       await M.webhook.onHangup({ call_control_id: "cc-x", from: phone });
       expect(await M.voice.isOnActiveCall(phone)).toBe(false);
+    });
+
+    describe("riaggancio di sicurezza (Trello #68)", () => {
+      const hangups: { id: string; peer?: string; at: Date; reason: string }[] = [];
+      beforeEach(() => {
+        hangups.length = 0;
+        M.installScheduler({
+          async scheduleVoiceHangup(id: string, peer: string | undefined, at: Date, reason: string) {
+            hangups.push({ id, peer, at, reason });
+          },
+        });
+      });
+      afterEach(() => M.installScheduler({ async scheduleVoiceHangup() {} }));
+
+      it("onAnswered of an outbound call schedules the max duration of its call_mode", async () => {
+        for (const [kind, ms] of [["booking.notice", 150_000], ["check.fallback_call", 170_000]] as const) {
+          hangups.length = 0;
+          const { phone, row } = await setup(kind);
+          await M.dispatcher.processRow(row);
+          const id = sent.calls.at(-1)!.callControlId;
+          const before = Date.now();
+          await M.webhook.onAnswered({ call_control_id: id, client_state: Buffer.from(JSON.stringify({ outboxId: row.id })).toString("base64") });
+          expect(hangups).toHaveLength(1);
+          expect(hangups[0]).toMatchObject({ id, peer: phone, reason: "max_duration" });
+          expect(hangups[0]!.at.getTime() - before).toBeGreaterThanOrEqual(ms - 1000);
+          expect(hangups[0]!.at.getTime() - before).toBeLessThan(ms + 10_000);
+        }
+      });
+
+      it("onAnswered of an inbound call schedules nothing", async () => {
+        await M.webhook.onAnswered({ call_control_id: `in-${randomUUID()}` });
+        expect(hangups).toHaveLength(0);
+      });
+
+      it("onAnswered without a voice context takes the max duration from the client_state kind", async () => {
+        const id = `cc-${randomUUID()}`;
+        const before = Date.now();
+        await M.webhook.onAnswered({ call_control_id: id, client_state: Buffer.from(JSON.stringify({ outboxId: randomUUID(), kind: "booking.notice" })).toString("base64") });
+        expect(hangups[0]).toMatchObject({ id, reason: "max_duration" });
+        expect(hangups[0]!.at.getTime() - before).toBeGreaterThanOrEqual(149_000);
+        expect(hangups[0]!.at.getTime() - before).toBeLessThan(160_000);
+      });
+
+      it("the worker hangs up unless the call ended or the line passed to another call", async () => {
+        const { runVoiceHangup } = await import("../src/channels/voice-hangup");
+        const phone = newPhone();
+        const live = `cc-${randomUUID()}`;
+        await M.voice.markActiveCall(phone, live);
+        expect(await runVoiceHangup(live, phone)).toBe(true);
+        expect(sent.hangups).toEqual([live]);
+        // another call took the line over: the old one is not touched
+        expect(await runVoiceHangup(`cc-${randomUUID()}`, phone)).toBe(false);
+        // the voice-active row is missing (e.g. markActiveCall failed): still hung up, the POST targets the call id
+        const noRow = `cc-${randomUUID()}`;
+        expect(await runVoiceHangup(noRow, newPhone())).toBe(true);
+        // call.hangup already arrived: nothing to do
+        await M.webhook.onHangup({ call_control_id: live, from: phone });
+        expect(await runVoiceHangup(live, phone)).toBe(false);
+        expect(sent.hangups).toEqual([live, noRow]);
+      });
+
+      it("a tool after the outcome pushes the outcome hangup forward; the older job does nothing", async () => {
+        const { runVoiceHangup, scheduleHangup, extendHangupGrace, HANGUP_GRACE_MS } = await import("../src/channels/voice-hangup");
+        const id = `cc-${randomUUID()}`;
+        const phone = newPhone();
+        await M.voice.setVoiceContext(id, { peerPhone: phone });
+        // no outcome yet: nothing to extend
+        await extendHangupGrace(id);
+        expect(hangups).toHaveLength(0);
+        await scheduleHangup(id, "outcome", HANGUP_GRACE_MS);
+        const first = hangups[0]!.at;
+        await new Promise((r) => setTimeout(r, 1100));
+        await extendHangupGrace(id);
+        expect(hangups).toHaveLength(2);
+        expect(hangups[1]!.at.getTime()).toBeGreaterThan(first.getTime());
+        // the first job fires at its own time: the renewed deadline is later, so it skips
+        expect(await runVoiceHangup(id, phone, "outcome", first)).toBe(false);
+        // the renewed job hangs up; max_duration ignores the outcome deadline
+        expect(await runVoiceHangup(id, phone, "outcome", hangups[1]!.at)).toBe(true);
+        expect(await runVoiceHangup(id, phone, "max_duration", first)).toBe(true);
+      });
     });
 
     it("active-call helpers: mark, clear only on a matching id, expire", async () => {

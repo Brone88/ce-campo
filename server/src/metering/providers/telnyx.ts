@@ -184,6 +184,23 @@ export async function startAssistant(callControlId: string): Promise<void> {
 }
 
 /**
+ * Chiude la chiamata (rete di sicurezza se l'assistente non riaggancia da solo). Un errore non ritentabile
+ * (chiamata già terminata o sconosciuta: 404 / 422 / 90018, con o senza codice Telnyx) non è un errore:
+ * si registra e basta. Rete e 429/5xx risalgono, così il job viene ritentato.
+ */
+export async function hangupCall(callControlId: string): Promise<void> {
+  try {
+    await telnyxPost(`/calls/${encodeURIComponent(callControlId)}/actions/hangup`, { command_id: randomUUID() }, 8000);
+  } catch (e) {
+    if (e instanceof ProviderError && !e.retryable) {
+      console.log("[voice] hangup: call already ended", { code: e.code });
+      return;
+    }
+    throw e;
+  }
+}
+
+/**
  * Durata connessa dall'evento call.hangup. Tentativo senza risposta = 0 secondi (evento, non assenza).
  * Il costo dell'AI assistant non e' esposto nei webhook: `missing`, mai 0 (docs/07 §3).
  */

@@ -155,8 +155,18 @@ export function conflictReportReply(r: { status: string; reason?: string }, b: B
   return "Non riesco a registrare la segnalazione per questa prenotazione.";
 }
 
+/** Saluto iniziale dell'assistente vocale, uguale in tutte le modalità. */
+function introLine(b: Brand): string {
+  return `Buongiorno, sono ${b.agentName}, l'assistente virtuale di ${b.serviceName}.`;
+}
+
+/** Codice prenotazione detto lettera per lettera: `#CC-7K4M` -> `C, C, 7, K, 4, M` (senza `#` e `-`). */
+export function spellCode(code: string): string {
+  return [...code.replace(/[#\-\s]/g, "")].join(", ");
+}
+
 export function openingLine(b: Brand = defaultBrand, callMode: string = "inbound"): string {
-  const intro = `Buongiorno, sono ${b.agentName}, l'assistente virtuale di ${b.serviceName}.`;
+  const intro = introLine(b);
   if (callMode === "availability_check") return `${intro} Ti chiamo per sapere se un campo è libero.`;
   if (callMode === "booking_notice") return `${intro} Ti chiamo per avvisarti di una nuova prenotazione.`;
   return `${intro} Come posso aiutarti?`;
@@ -228,7 +238,11 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         },
       };
     }
-    case "check.fallback_call":
+    case "check.fallback_call": {
+      const question = (p.phase === "choose_field"
+        ? `Mi avevi detto che ${formatArticle(p)} è libero ${slot}: quale?`
+        : `Hai ${formatArticle(p)} libero ${slot}?`
+      ).replace(/\s+/g, " ");
       return {
         title: "Verifica disponibilità",
         text: `Chiamata di verifica: ${[str(p.structureName), formatLabel(p)].filter(Boolean).join(" · ")} ${slot}`.trim(),
@@ -239,15 +253,21 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           football_type: formatLabel(p) ?? "",
           fields_list: str(p.fieldsList) ?? "",
           slot: slot,
-          question: (p.phase === "choose_field"
-            ? `Mi avevi detto che ${formatArticle(p)} è libero ${slot}: quale?`
-            : `Hai ${formatArticle(p)} libero ${slot}?`
-          ).replace(/\s+/g, " "),
+          question,
+          // apertura diretta: la domanda segue subito il saluto, senza preambolo
+          opening_line: `${introLine(b)} ${question}`,
         },
       };
+    }
     case "booking.notice": {
       const pl = playerOf(p);
       const code = codeOf(p);
+      const fieldName = str(p.fieldName) ?? "";
+      const spelled = spellCode(code);
+      // apertura diretta con i dati della prenotazione; le parti vuote saltano senza lasciare punteggiatura
+      const what = [fieldName, slot].filter(Boolean).join(", ");
+      const detail = pl.name && what ? `: ${pl.name} ha prenotato ${what}` : pl.name || what ? `: ${pl.name || what}` : "";
+      const opening = `${introLine(b)} Ti avviso di una nuova prenotazione${detail}.${spelled ? ` Codice ${spelled}.` : ""} È tutto a posto?`;
       const lines = [
         "Prenotazione effettuata",
         code,
@@ -263,8 +283,10 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         buttons: [{ id: `cfl:${bookingId}`, title: "Segnala variazione" }],
         voiceVariables: {
           ...baseVoiceVariables("booking_notice", b),
-          booking_code: code,
-          field_name: str(p.fieldName) ?? "",
+          opening_line: opening,
+          // letto a voce lettera per lettera; testo WhatsApp e parametri template restano `code`
+          booking_code: spelled,
+          field_name: fieldName,
           structure_name: str(p.structureName) ?? "",
           slot,
           player_name: pl.name,

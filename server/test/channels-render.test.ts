@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pickChannel, type ResolveInput } from "../src/domain/channels";
-import { baseVoiceVariables, checkFieldChoice, checkFieldChoiceRows, openingLine, renderNotification, todayForVoice } from "../src/channels/templates";
+import { baseVoiceVariables, checkFieldChoice, checkFieldChoiceRows, openingLine, renderNotification, spellCode, todayForVoice } from "../src/channels/templates";
 import { generateWhatsAppCode, normalizeWhatsAppCode } from "../src/channels/linking/whatsapp-link";
 
 const brand = { agentName: "Gaia", serviceName: "Campo Test", companyName: "X", tagline: "t", poweredBy: "" };
@@ -128,7 +128,8 @@ describe("templates", () => {
     const r = renderNotification("check.fallback_call", { structureName: "S", footballType: 5, startAt: "2026-11-06T19:30:00Z" }, brand);
     expect(r.voiceVariables.slot).not.toBe("");
     expect(r.voiceVariables.question).not.toBe("");
-    expect(r.voiceVariables.opening_line).toContain("libero");
+    // apertura diretta: saluto + domanda, nessun preambolo
+    expect(r.voiceVariables.opening_line).toBe(`Buongiorno, sono Gaia, l'assistente virtuale di Campo Test. ${r.voiceVariables.question}`);
     expect(r.voiceVariables.football_type).toBe("calcio a 5");
     expect(r.voiceVariables.question).toMatch(/^Hai un campo da calcio a 5 libero /);
   });
@@ -140,6 +141,7 @@ describe("templates", () => {
     );
     expect(r.voiceVariables.fields_list).toBe("Campo 1, Campo 2");
     expect(r.voiceVariables.question).toMatch(/^Mi avevi detto che un campo da calcio a 5 è libero .*: quale\?$/);
+    expect(r.voiceVariables.opening_line).toBe(`Buongiorno, sono Gaia, l'assistente virtuale di Campo Test. ${r.voiceVariables.question}`);
   });
   it("check.request is about the structure and the format, never a field", () => {
     const r = renderNotification("check.request", { checkId: CHECK, structureName: "Antistadio", footballType: 5, startAt: "2026-11-06T19:30:00Z", endAt: "2026-11-06T21:00:00Z" }, brand);
@@ -155,11 +157,28 @@ describe("templates", () => {
       brand,
     ).voiceVariables;
     expect(v.call_mode).toBe("booking_notice");
-    expect(v.booking_code).toBe("#CC-1042");
+    expect(v.booking_code).toBe("C, C, 1, 0, 4, 2");
     expect(v.player_name).toBe("Luca Rossi");
     expect(v.player_phone).toBe("+393331234567");
     expect(v.question).toBe("");
-    expect(v.opening_line).toBe(openingLine(brand, "booking_notice"));
+    expect(v.opening_line).toBe(
+      `Buongiorno, sono Gaia, l'assistente virtuale di Campo Test. Ti avviso di una nuova prenotazione: Luca Rossi ha prenotato Campo 2, ${v.slot}. Codice C, C, 1, 0, 4, 2. È tutto a posto?`,
+    );
+    // il testo WhatsApp conserva il codice com'è
+    expect(renderNotification("booking.notice", { bookingId: CHECK, code: "CC-1042" }, brand).text).toContain("#CC-1042");
+  });
+  it("booking.notice: le parti vuote dell'apertura saltano senza punteggiatura o spazi doppi", () => {
+    const open = (p: Record<string, unknown>) => renderNotification("booking.notice", { bookingId: CHECK, ...p }, brand).voiceVariables.opening_line!;
+    const hi = "Buongiorno, sono Gaia, l'assistente virtuale di Campo Test.";
+    expect(open({ code: "CC-1042", fieldName: "Campo 2", startAt: "2026-11-06T19:30:00Z" })).toMatch(/^Buongiorno.* Ti avviso di una nuova prenotazione: Campo 2, .+\. Codice C, C, 1, 0, 4, 2\. È tutto a posto\?$/);
+    expect(open({ code: "CC-1042", player: { firstName: "Luca" } })).toBe(`${hi} Ti avviso di una nuova prenotazione: Luca. Codice C, C, 1, 0, 4, 2. È tutto a posto?`);
+    expect(open({})).toBe(`${hi} Ti avviso di una nuova prenotazione. È tutto a posto?`);
+    for (const p of [{}, { code: "CC-1" }, { fieldName: "Campo 2" }]) expect(open(p)).not.toMatch(/\s{2}|,\.|:\./);
+  });
+  it("spellCode: lettera per lettera, senza # e -", () => {
+    expect(spellCode("CC-7K4M")).toBe("C, C, 7, K, 4, M");
+    expect(spellCode("#CC-7K4M")).toBe("C, C, 7, K, 4, M");
+    expect(spellCode("")).toBe("");
   });
   it("todayForVoice uses the Europe/Rome day", () => {
     expect(todayForVoice(new Date("2026-11-13T23:30:00Z"))).toBe("sabato 14 novembre 2026 (2026-11-14)");

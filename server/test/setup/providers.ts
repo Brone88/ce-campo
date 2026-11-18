@@ -77,6 +77,9 @@ vi.mock("../../src/metering/providers/telnyx", async (importOriginal) => ({
   answerCallWithAssistant: async () => undefined,
   rejectCall: async () => undefined,
   startAssistant: async () => undefined,
+  async hangupCall(callControlId: string) {
+    sent.hangups.push(callControlId);
+  },
 }));
 
 vi.mock("../../src/metering/providers/telnyx-verify", () => ({

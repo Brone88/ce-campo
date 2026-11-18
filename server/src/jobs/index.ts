@@ -4,9 +4,12 @@
  */
 import { PgBoss } from "pg-boss";
 import { env } from "../config/env";
+import { runVoiceHangup } from "../channels/voice-hangup";
+import { ProviderError } from "../metering/providers/errors";
 import { installScheduler, runCheckFallback, sweepDueAccountDeletions, sweepDueFallbacks, sweepOrphanLegs } from "../domain";
 
 export const QUEUE_CHECK_FALLBACK = "check-fallback";
+export const QUEUE_VOICE_HANGUP = "voice-hangup";
 export const QUEUE_SWEEP = "check-fallback-sweep";
 export const QUEUE_ACCOUNT_DELETION = "account-deletion-sweep";
 
@@ -19,11 +22,23 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   b.on("error", (e) => console.error("[jobs] pg-boss error", e));
   await b.start();
   await b.createQueue(QUEUE_CHECK_FALLBACK);
+  await b.createQueue(QUEUE_VOICE_HANGUP);
   await b.createQueue(QUEUE_SWEEP);
   await b.createQueue(QUEUE_ACCOUNT_DELETION);
 
   await b.work<{ checkId: string }>(QUEUE_CHECK_FALLBACK, async (jobs) => {
     for (const job of jobs) await runCheckFallback(job.data.checkId);
+  });
+  await b.work<{ callControlId: string; peerPhone?: string; reason?: string }>(QUEUE_VOICE_HANGUP, async (jobs) => {
+    for (const job of jobs) {
+      try {
+        await runVoiceHangup(job.data.callControlId, job.data.peerPhone, job.data.reason);
+      } catch (err) {
+        console.error("[jobs] voice hangup failed", (err as Error).message);
+        // errore transitorio di Telnyx (rete, 429, 5xx): pg-boss ritenta il job
+        if (err instanceof ProviderError && err.retryable) throw err;
+      }
+    }
   });
   await b.work(QUEUE_SWEEP, async () => {
     try {
@@ -44,6 +59,9 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   installScheduler({
     async scheduleCheckFallback(checkId, at) {
       await b.sendAfter(QUEUE_CHECK_FALLBACK, { checkId }, { singletonKey: `fallback:${checkId}` }, at);
+    },
+    async scheduleVoiceHangup(callControlId, peerPhone, at, reason) {
+      await b.sendAfter(QUEUE_VOICE_HANGUP, { callControlId, peerPhone, reason }, { retryLimit: 3, retryDelay: 5 }, at);
     },
   });
   boss = b;

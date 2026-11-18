@@ -42,6 +42,7 @@ export const sent = {
   whatsappTemplates: [] as SentWhatsAppTemplate[],
   telegram: [] as SentTelegram[],
   calls: [] as PlacedCall[],
+  hangups: [] as string[],
   verifications: [] as { phone: string; code: string }[],
   deletedConversations: [] as string[],
   geocodes: [] as { q: string; kind: "address" | "place"; bias?: { lat: number; lng: number } }[],
@@ -113,6 +114,7 @@ export function resetSent(): void {
   sent.whatsappTemplates.length = 0;
   sent.telegram.length = 0;
   sent.calls.length = 0;
+  sent.hangups.length = 0;
   sent.verifications.length = 0;
   sent.geocodes.length = 0;
   sent.reverseGeocodes.length = 0;

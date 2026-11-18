@@ -12,6 +12,7 @@ import { db, schema } from "../../db/client";
 import { ensureOperationFor } from "../../channels/call-ops";
 import { bearerMatches } from "../../channels/secrets";
 import { formatSlot } from "../../channels/templates";
+import { extendHangupGrace, HANGUP_GRACE_MS, scheduleHangup } from "../../channels/voice-hangup";
 import { getCallToken, getVoiceContext, setVoiceContext, type CallToken } from "../../channels/voice-context";
 import { domainCommands, type Actor } from "../../domain/commands";
 import { recordExternalEvent } from "../../domain/external";
@@ -90,6 +91,8 @@ async function begin(req: Request, res: Response): Promise<{ call: ToolCall; inp
     res.status(422).json({ ok: false, error: "INVALID_PARAMETERS" });
     return null;
   }
+  // un tool dopo l'esito (es. un'occupazione dettata a fine chiamata) rinvia il riaggancio di sicurezza
+  await extendHangupGrace(stored.callControlId);
   return { call: await resolveCall(stored), input: input as Obj };
 }
 
@@ -216,6 +219,7 @@ async function reportConflictTool(req: Request, res: Response) {
     return r;
   });
 
+  if (result.status === "applied") await scheduleHangup(call.callControlId, "outcome", HANGUP_GRACE_MS);
   if (result.status === "applied" || result.status === "duplicate") {
     return speak(res, true, `Segnalazione ricevuta. ${brand.agentName} avvisa il giocatore.`, { duplicate: result.status === "duplicate" });
   }

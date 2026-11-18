@@ -20,6 +20,7 @@ import { normalizePhone } from "../../channels/phone";
 import { bearerMatches } from "../../channels/secrets";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
 import { baseVoiceVariables, todayForVoice } from "../../channels/templates";
+import { HANGUP_GRACE_MS, maxCallMs, scheduleHangup } from "../../channels/voice-hangup";
 import { identifyGestoreCaller } from "../../channels/voice-identity";
 import { clearActiveCall, getCallToken, getVoiceContext, markActiveCall, saveCallToken, setVoiceContext, storeCallResult } from "../../channels/voice-context";
 import { domainCommands } from "../../domain/commands";
@@ -96,11 +97,20 @@ export function outboxIdOfCall(p: Pick<CallPayload, "client_state">): string | u
   return id ? String(id) : undefined;
 }
 
-async function onAnswered(p: CallPayload): Promise<void> {
+/** Tipo di notifica della chiamata in uscita (`check.fallback_call`, `booking.notice`) dal client_state. */
+function kindOfCall(p: Pick<CallPayload, "client_state">): string | undefined {
+  const kind = decodeClientState(p.client_state)?.kind;
+  return kind ? String(kind) : undefined;
+}
+
+export async function onAnswered(p: CallPayload): Promise<void> {
   const callId = p.call_control_id!;
-  const outboxId = outboxIdOfCall(p) ?? (await getVoiceContext(callId))?.outboxId;
+  const ctx = await getVoiceContext(callId);
+  const outboxId = outboxIdOfCall(p) ?? ctx?.outboxId;
   await setVoiceContext(callId, { answeredAt: new Date().toISOString(), direction: outboxId ? "outgoing" : "incoming" });
   if (outboxId) {
+    // durata massima per modalità: copre anche l'avviso «tutto ok», che non chiama nessun tool
+    await scheduleHangup(callId, "max_duration", maxCallMs(ctx?.variables?.call_mode, ctx?.kind ?? kindOfCall(p)), ctx?.peerPhone);
     const op = await ensureOperationFor({ outboxId, channel: "voice", actorRole: "system" });
     await runInOperation(op, () => startAssistant(callId));
   }
@@ -117,6 +127,7 @@ export async function onHangup(p: CallPayload): Promise<void> {
   // Senza contesto: l'altro capo e' `to` se l'abbiamo chiamato noi, `from` altrimenti. clearActiveCall tocca solo la riga di questa chiamata.
   const peer = ctx?.peerPhone ?? normalizePhone(outboxId ? p.to : p.from);
   if (peer) await clearActiveCall(peer, callId).catch((e) => console.error("[voice] clearActiveCall failed:", (e as Error).message));
+  await setVoiceContext(callId, { endedAt: new Date(end).toISOString() }).catch((e) => console.error("[voice] endedAt failed:", (e as Error).message));
 
   const op = await ensureOperationFor({ outboxId, channel: "voice", actorRole: outboxId ? "system" : "gestore" });
   await runInOperation(op, () => recordCallHangup(callId, seconds, direction));
@@ -287,5 +298,8 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
   // is absorbed by answerCheck's own idempotency key.
   const stored = await storeCallResult(token, { availability, price_eur: price_eur ?? null, alternative: alternative ?? "", notes: notes ?? "", ...(recordedField ? { fieldName: recordedField } : {}), ...(bookedMessage ? { bookedMessage } : {}), recordedAt: new Date().toISOString() });
   if (!stored) return res.json({ ok: true, duplicate: true, message: bookedMessage ?? "Risultato già registrato" });
+  // esito definitivo registrato: se l'assistente non riaggancia da solo, lo fa il job dopo il saluto
+  // solo chiamate in uscita: una chiamata in ingresso non va mai chiusa da noi per un tool usato per sbaglio
+  if (call.outboxId) await scheduleHangup(call.callControlId, "outcome", HANGUP_GRACE_MS);
   return res.json({ ok: true, message: bookedMessage ?? "Risposta registrata. Nessuna prenotazione confermata." });
 });

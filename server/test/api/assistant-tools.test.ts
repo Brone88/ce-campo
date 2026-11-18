@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { and, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { installScheduler } from "../../src/domain";
 import { env } from "../../src/config/env";
 import { schema } from "../../src/db/client";
 import { formatSlot } from "../../src/channels/templates";
@@ -21,6 +22,17 @@ afterAll(async () => {
   await world.cleanup();
   await closeDb();
 });
+
+const hangups: { id: string; reason: string; at: Date }[] = [];
+beforeEach(() => {
+  hangups.length = 0;
+  installScheduler({
+    async scheduleVoiceHangup(id, _peer, at, reason) {
+      hangups.push({ id, reason, at });
+    },
+  });
+});
+afterEach(() => installScheduler({ async scheduleVoiceHangup() {} }));
 
 const post = (path: string, token: string | null, body: unknown, bearer: string | null = SECRET) => {
   let r = request(app).post(`${base}/${path}`).set("Content-Type", "application/json");
@@ -80,8 +92,13 @@ describe("report-conflict", () => {
 
     expect((await post("report-conflict", call.token, { reason: "boh" })).status).toBe(422);
 
+    expect(hangups).toHaveLength(0);
     const ok = await post("report-conflict", call.token, { reason: "already_busy", details: "occupato da Stefano" });
     expect(ok.status).toBe(200);
+    // segnalazione applicata: riaggancio di sicurezza tra ~30 s
+    expect(hangups).toHaveLength(1);
+    expect(hangups[0]).toMatchObject({ id: call.callControlId, reason: "outcome" });
+    expect(hangups[0]!.at.getTime() - Date.now()).toBeGreaterThan(25_000);
     expect(ok.body.ok).toBe(true);
     expect(ok.body.message).toMatch(/^Segnalazione ricevuta\./);
     const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, sc.booking.id));
@@ -90,6 +107,9 @@ describe("report-conflict", () => {
     const again = await post("report-conflict", call.token, { reason: "already_busy" });
     expect(again.status).toBe(200);
     expect(again.body).toMatchObject({ ok: true, duplicate: true });
+    // la ripetizione è un altro tool dopo l'esito: rinvia soltanto il riaggancio, sempre per "outcome"
+    expect(hangups).toHaveLength(2);
+    expect(hangups[1]).toMatchObject({ id: call.callControlId, reason: "outcome" });
 
     // audit del tool nell'operazione della chiamata
     const audits = await db.select().from(schema.eventsAudit).where(and(eq(schema.eventsAudit.entityId, sc.booking.id), eq(schema.eventsAudit.type, "voice.tool.report_conflict")));
@@ -212,6 +232,7 @@ describe("record-structure-response: campo da scegliere (Trello #47)", () => {
 
     for (const body of [{ availability: "available" }, { availability: "available", field_name: "Gamma" }]) {
       const r = await post("record-structure-response", call.token, body);
+      expect(hangups).toHaveLength(0); // needs_clarification: la chiamata continua
       expect(r.status).toBe(200);
       expect(r.body).toMatchObject({ ok: false, needs_clarification: true, options: [a.name, b.name] });
       expect((await getCallToken(call.token))?.result).toBeNull();
@@ -221,6 +242,7 @@ describe("record-structure-response: campo da scegliere (Trello #47)", () => {
 
     const ok = await post("record-structure-response", call.token, { availability: "available", field_name: b.name.toLowerCase() });
     expect(ok.body).toMatchObject({ ok: true });
+    expect(hangups).toEqual([{ id: call.callControlId, reason: "outcome", at: expect.any(Date) }]);
     expect(await state()).toMatchObject({ status: "ANSWERED", answer: "yes", fieldId: b.id });
     expect((await candidatesOf(check.id)).length).toBe(2);
     // the yes booked the first choice and no notice call follows: the answer says so, in one sentence
