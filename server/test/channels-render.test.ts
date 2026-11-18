@@ -143,6 +143,22 @@ describe("templates", () => {
     expect(r.voiceVariables.question).toMatch(/^Mi avevi detto che un campo da calcio a 5 è libero .*: quale\?$/);
     expect(r.voiceVariables.opening_line).toBe(`Buongiorno, sono Gaia, l'assistente virtuale di Campo Test. ${r.voiceVariables.question}`);
   });
+  it("check.fallback_call names the only possible field in the ask phase, so a bare yes needs no follow-up", () => {
+    const base = { structureName: "S", footballType: 5, startAt: "2026-11-06T19:30:00Z", endAt: "2026-11-06T21:00:00Z" };
+    const r = renderNotification("check.fallback_call", { ...base, singleField: "Campo B" }, brand);
+    const slot = r.voiceVariables.slot;
+    expect(r.voiceVariables.question).toBe(`Hai libero il Campo B ${slot}?`);
+    expect(r.voiceVariables.opening_line).toBe(`Buongiorno, sono Gaia, l'assistente virtuale di Campo Test. ${r.voiceVariables.question}`);
+    expect(renderNotification("check.fallback_call", { ...base, singleField: "Arena 1" }, brand).voiceVariables.question).toBe(`Hai libero il campo Arena 1 ${slot}?`);
+  });
+  it("check.fallback_call in the choose_field phase names the only wanted field", () => {
+    const r = renderNotification(
+      "check.fallback_call",
+      { structureName: "S", footballType: 5, phase: "choose_field", singleField: "Campo B", startAt: "2026-11-06T19:30:00Z" },
+      brand,
+    );
+    expect(r.voiceVariables.question).toMatch(/^Mi avevi detto che un campo da calcio a 5 è libero .*: è il Campo B\?$/);
+  });
   it("check.request is about the structure and the format, never a field", () => {
     const r = renderNotification("check.request", { checkId: CHECK, structureName: "Antistadio", footballType: 5, startAt: "2026-11-06T19:30:00Z", endAt: "2026-11-06T21:00:00Z" }, brand);
     expect(r.text).toContain("Nuova richiesta di prenotazione per Antistadio.");

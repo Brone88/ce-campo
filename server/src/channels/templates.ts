@@ -4,7 +4,7 @@
  *
  * Chiavi di payload attese dal dominio (lette in modo difensivo, tutte opzionali):
  *   check.request / check.fallback_call: checkId, structureName, footballType, startAt, endAt (ISO)
- *                                        (fallback: fieldsList, phase 'ask' | 'choose_field')
+ *                                        (fallback: fieldsList, phase 'ask' | 'choose_field', singleField)
  *   booking.notice: bookingId, code (#CC-xxxx), structureName, fieldName, startAt, endAt, bookedAt,
  *                   player: { firstName, lastName, phone } | playerName/playerFirstName/playerLastName/playerPhone
  *   player.*:      bookingId, optionId, searchId, structureName, fieldName, startAt, endAt, priceCents
@@ -77,6 +77,9 @@ const formatArticle = (p: Payload): string => {
   const f = formatLabel(p);
   return f ? `un campo da ${f}` : "un campo";
 };
+
+/** Come si dice un campo a voce: «il Campo B» (il nome inizia già con «campo»), «il campo Arena 1» altrimenti. */
+const spokenField = (name: string): string => (/^campo\b/i.test(name) ? `il ${name}` : `il campo ${name}`);
 
 /** Parametro di template: mai vuoto (Meta lo rifiuta). */
 const param = (v: string | undefined): string => v?.replace(/\s+/g, " ").trim() || "—";
@@ -239,9 +242,17 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       };
     }
     case "check.fallback_call": {
-      const question = (p.phase === "choose_field"
-        ? `Mi avevi detto che ${formatArticle(p)} è libero ${slot}: quale?`
-        : `Hai ${formatArticle(p)} libero ${slot}?`
+      // un solo campo possibile: la domanda lo nomina, così un «sì» non richiede altro (Trello #74)
+      const single = str(p.singleField);
+      const ref = single ? spokenField(single) : "";
+      const question = (
+        p.phase === "choose_field"
+          ? single
+            ? `Mi avevi detto che ${formatArticle(p)} è libero ${slot}: è ${ref}?`
+            : `Mi avevi detto che ${formatArticle(p)} è libero ${slot}: quale?`
+          : single
+            ? `Hai libero ${ref} ${slot}?`
+            : `Hai ${formatArticle(p)} libero ${slot}?`
       ).replace(/\s+/g, " ");
       return {
         title: "Verifica disponibilità",

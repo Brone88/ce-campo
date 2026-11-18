@@ -36,6 +36,7 @@ import {
 } from "../../src/domain";
 import { cancelChecks } from "../../src/domain/slots";
 import { runTx } from "../../src/domain/tx";
+import { buildAssistantVariables } from "../../src/channels/voice-variables";
 
 /** A check is per (structure, format, slot): the gestore is asked once and then, if needed, which field. */
 describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", () => {
@@ -69,6 +70,36 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     const b = await w.field(s.id, { name: `B-${w.tag}`, env: "indoor", priceCents: 9000 });
     return { s, a, b };
   }
+
+  it("the call variables name the only live field and stay generic with two (Trello #74)", async () => {
+    const w = world();
+    const { s, a, b } = await twoFields(w);
+    const variablesOf = async (start: Date) => {
+      const check = (await checkFor(a.id, start))!;
+      const [row] = await db
+        .insert(schema.notificationsOutbox)
+        .values({ kind: "check.fallback_call", userId: s.gestoreId, structureId: s.id, payload: { checkId: check.id, structureName: "S", footballType: 5, startAt: start.toISOString() } })
+        .returning();
+      return buildAssistantVariables({ structure_name: "S", question: "stale", opening_line: "stale" }, { outboxId: row!.id });
+    };
+    const p1 = await w.player({ order: [a.id, b.id] });
+    await search(p1.id, slot(30));
+    expect((await variablesOf(slot(30))).question).toMatch(/^Hai un campo da calcio a 5 libero /);
+    // one live candidate (a structure with a single field): the question names it
+    const s1 = await w.structure();
+    const only = await w.field(s1.id, { name: `Campo Solo ${w.tag}` });
+    const p2 = await w.player({ order: [only.id] });
+    await search(p2.id, slot(31));
+    const check = (await checkFor(only.id, slot(31)))!;
+    const [row] = await db
+      .insert(schema.notificationsOutbox)
+      .values({ kind: "check.fallback_call", userId: s1.gestoreId, structureId: s1.id, payload: { checkId: check.id, structureName: "S", footballType: 5, startAt: slot(31).toISOString() } })
+      .returning();
+    const v = await buildAssistantVariables({}, { outboxId: row!.id });
+    expect(v.question).toMatch(new RegExp(`^Hai libero il Campo Solo ${w.tag} `));
+    expect(v.opening_line).toContain(v.question);
+    expect(v.fields_list).toBe(`Campo Solo ${w.tag}`);
+  });
 
   it("two searches on the same structure and format share ONE check with every field as candidate and one request", async () => {
     const w = world();

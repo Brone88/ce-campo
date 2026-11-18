@@ -6,7 +6,8 @@ import { randomBytes } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { liveCandidates, wantedCandidates } from "../domain/slots";
-import { baseVoiceVariables, todayForVoice } from "./templates";
+import { brand } from "../config/env";
+import { baseVoiceVariables, renderNotification, todayForVoice } from "./templates";
 import { getVoiceContext, saveCallToken, setVoiceContext } from "./voice-context";
 
 /**
@@ -29,10 +30,17 @@ export interface VoiceSource {
   structureIds?: string[];
 }
 
-/** Campi (solo nomi) della struttura della chiamata, per il match dei nomi. Nessun dato di giocatori. */
+/**
+ * Campi (solo nomi) della struttura della chiamata, per il match dei nomi. Nessun dato di giocatori.
+ * Chiamata di verifica con verifica aperta: `fields_list`, `question` e `opening_line` si ricalcolano qui dal pool fresco
+ * (il payload dell'outbox può essere vecchio: la chiamata può attendere ore la sua finestra). Con un solo campo possibile
+ * la domanda lo nomina, così un «sì» non richiede altro (Trello #74): in `ask` solo con un solo candidato libero (un «no»
+ * segna occupati tutti i liberi, quindi con più campi non se ne nomina nessuno), in `choose_field` con un solo campo voluto.
+ */
 export async function structureVariables(src: VoiceSource, existing: Record<string, string>): Promise<Record<string, string>> {
   let ids = src.structureIds ?? [];
   let checkId: string | undefined;
+  let payload: Record<string, unknown> = {};
   if (src.outboxId) {
     const [row] = await db
       .select({ s: schema.notificationsOutbox.structureId, p: schema.notificationsOutbox.payload })
@@ -40,7 +48,8 @@ export async function structureVariables(src: VoiceSource, existing: Record<stri
       .where(eq(schema.notificationsOutbox.id, src.outboxId))
       .limit(1);
     if (row?.s) ids = [row.s];
-    checkId = (row?.p as { checkId?: string } | null)?.checkId;
+    payload = (row?.p as Record<string, unknown> | null) ?? {};
+    checkId = typeof payload.checkId === "string" ? payload.checkId : undefined;
   }
   if (ids.length === 0) return {};
   const structures = await db.select({ id: schema.structures.id, name: schema.structures.name }).from(schema.structures).where(inArray(schema.structures.id, ids));
@@ -49,8 +58,20 @@ export async function structureVariables(src: VoiceSource, existing: Record<stri
     .from(schema.fields)
     .where(and(inArray(schema.fields.structureId, ids), eq(schema.fields.status, "active")));
   // a check call lists the wanted candidates of its check only (wanted, else live): never every field of every format
-  const checkPool = checkId ? ((await checkPoolOf(checkId))?.pool.map((c) => c.name) ?? []) : undefined;
+  const open = checkId ? await checkPoolOf(checkId) : null;
+  const checkPool = checkId ? (open?.pool.map((c) => c.name) ?? []) : undefined;
   const out: Record<string, string> = { fields_list: (checkPool ?? fields.map((f) => f.name)).join(", ") };
+  if (open) {
+    const phase = open.check.yesAt ? "choose_field" : "ask";
+    const only = phase === "ask" ? (open.live.length === 1 ? open.live[0] : undefined) : open.pool.length === 1 ? open.pool[0] : undefined;
+    const v = renderNotification(
+      "check.fallback_call",
+      { ...payload, fieldsList: out.fields_list, phase, ...(only ? { singleField: only.name } : {}) },
+      brand,
+    ).voiceVariables;
+    out.question = v.question!;
+    out.opening_line = v.opening_line!;
+  }
   if (!existing.structure_name && structures.length === 1) out.structure_name = structures[0]!.name;
   return out;
 }
