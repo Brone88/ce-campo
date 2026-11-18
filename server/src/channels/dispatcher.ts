@@ -31,7 +31,7 @@ import { nextCallTime } from "../domain/phone";
 import { audit } from "../domain/tx";
 import { renderNotification, type WaTemplate } from "./templates";
 import { isOnActiveCall, markActiveCall, setVoiceContext } from "./voice-context";
-import { prepareAssistantVariables } from "./voice-variables";
+import { bindAssistantVariables, buildAssistantVariables } from "./voice-variables";
 
 const { notificationsOutbox: outbox, operations } = schema;
 type OutboxRow = typeof outbox.$inferSelect;
@@ -185,11 +185,13 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
       if (kind !== "check.fallback_call" && kind !== "booking.notice") {
         return { status: "sent", note: "phone_primary_pwa_only" };
       }
+      // variabili dell'assistente calcolate PRIMA di comporre il numero (Trello #68): alla risposta parte subito, coi dati giusti
+      const prepared = await buildAssistantVariables(r.voiceVariables, { outboxId: row.id });
       const res = await dialCall(target.address, { outboxId: row.id, kind });
       await setVoiceContext(res.callControlId, { outboxId: row.id, kind, variables: r.voiceVariables, peerPhone: target.address });
+      // dopo la composizione resta solo da legarle alla chiamata (token + contesto)
+      await bindAssistantVariables(res.callControlId, row.id, prepared).catch((e) => console.error("[dispatcher] bindAssistantVariables failed:", (e as Error).message));
       await markActiveCall(target.address, res.callControlId).catch((e) => console.error("[dispatcher] markActiveCall failed:", (e as Error).message));
-      // variabili dell'assistente calcolate mentre squilla: alla risposta parte subito, coi dati giusti (Trello #68)
-      await prepareAssistantVariables(res.callControlId, row.id).catch((e) => console.error("[dispatcher] prepareAssistantVariables failed:", (e as Error).message));
       return { status: "sent", providerRef: res.callControlId };
     }
     case "pwa":
