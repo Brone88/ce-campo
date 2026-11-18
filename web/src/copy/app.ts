@@ -233,6 +233,8 @@ export const app = {
   // Gestore: canali e fasce (UC34)
   "gestore.channels.removeRange": "Rimuovi fascia", // TODO(copy:app)
   "gestore.channels.saved": "Disponibilità salvata.", // TODO(copy:app)
+  // Il Figma aggiunge «Nessuna chiamata reale nella demo.»: tolta su richiesta dell'utente (2026-11-18), la demo non c'è più.
+  "gestore.channels.queste-fasce-riguardano-solo-le-chia": "Queste fasce riguardano solo le chiamate di fallback al gestore. Gli aggiornamenti sul canale principale continuano ad arrivare.",
   "gestore.channels.summaryLine": "{days} · {range}", // TODO(copy:app)
   "gestore.channels.invalidRange": "Controlla gli orari: le fasce devono avere inizio prima della fine e non sovrapporsi.", // TODO(copy:app)
   "gestore.channels.noDays": "Scegli almeno un giorno.", // TODO(copy:app)
