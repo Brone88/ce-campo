@@ -6,6 +6,7 @@ import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
+import { InfoTip } from "../../components/InfoTip/InfoTip";
 import { ModeSelector } from "../../components/ModeSelector/ModeSelector";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
@@ -97,10 +98,7 @@ function RecapBody({ base, initialMode }: { base: SearchRequest; initialMode: Se
       <p className={styles.lede}>{summary}</p>
 
       {searchRecap && p?.recapEditable ? (
-        <>
-          <ModeSelector value={effectiveMode} onChange={setMode} disabled={busy} />
-          <InfoNote>{t("search.recap.solo-per-questa-ricerca-il-profilo-n")}</InfoNote>
-        </>
+        <ModeSelector value={effectiveMode} onChange={setMode} disabled={busy} info={t("search.recap.solo-per-questa-ricerca-il-profilo-n")} />
       ) : (
         <FieldBox label={t("mode.title")} value={modeLabel} />
       )}
@@ -130,12 +128,12 @@ function RecapBody({ base, initialMode }: { base: SearchRequest; initialMode: Se
           {t("action.modifica")}
         </ActionButton>
         {searchRecap && p?.recapEditable && effectiveMode === "auto" && p.verification.ok && (
-          <>
+          <div className={form.actionTip}>
             <ActionButton variant="secondary" disabled={busy || p.list.length === 0} onClick={() => authorize(true)}>
               {t("action.salva-come-predefinito")}
             </ActionButton>
-            <InfoNote>{t("search.recap.la-seconda-azione-e-esplicita-solo-c")}</InfoNote>
-          </>
+            <InfoTip title={t("action.salva-come-predefinito")}>{t("search.recap.la-seconda-azione-e-esplicita-solo-c")}</InfoTip>
+          </div>
         )}
       </div>
 

@@ -1,6 +1,7 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import type { SearchMode } from "@cecampo/shared";
 import { useCopy } from "../../lib/useCopy";
+import { InfoTip } from "../InfoTip/InfoTip";
 import { RadioChoice, RadioChoiceGroup } from "../RadioChoice/RadioChoice";
 import styles from "./ModeSelector.module.css";
 
@@ -10,16 +11,19 @@ interface ModeSelectorProps {
   /** Mostra la spiegazione sotto la scelta (UC03). */
   showHelp?: boolean;
   disabled?: boolean;
+  /** Nota esplicativa dietro l'icona info accanto al titolo. */
+  info?: ReactNode;
 }
 
 /** Figma «Modalità prenotazione»: titolo, scelta Automatica / Scelta manuale, spiegazione. */
-export function ModeSelector({ value, onChange, showHelp = true, disabled }: ModeSelectorProps) {
+export function ModeSelector({ value, onChange, showHelp = true, disabled, info }: ModeSelectorProps) {
   const t = useCopy();
   const titleId = useId();
   return (
     <section className={styles.block} aria-labelledby={titleId}>
-      <h3 id={titleId} className={styles.title}>
-        {t("mode.title")}
+      <h3 className={styles.title}>
+        <span id={titleId}>{t("mode.title")}</span>
+        {info && <InfoTip title={t("mode.title")}>{info}</InfoTip>}
       </h3>
       <RadioChoiceGroup aria-labelledby={titleId}>
         <RadioChoice selected={value === "auto"} disabled={disabled} onClick={() => onChange("auto")}>

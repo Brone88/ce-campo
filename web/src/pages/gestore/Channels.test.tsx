@@ -91,5 +91,7 @@ describe("canali del gestore: telefono come principale", () => {
     expect(await card.findByText("✓ Canale principale")).toBeInTheDocument();
     expect(card.queryByText("Fallback · verificato")).toBeNull();
     expect(card.getByRole("button", { name: "Usa come principale" })).toBeDisabled();
+    expect(screen.getByText(/Queste fasce riguardano solo le chiamate/)).not.toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Informazioni" }).length).toBeGreaterThan(0);
   });
 });

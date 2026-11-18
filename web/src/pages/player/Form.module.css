@@ -153,3 +153,14 @@
 .controlsIcon {
   width: 16px;
 }
+
+/* bottone a tutta riga con l'icona info a destra: il bottone prende lo spazio, l'icona resta 16px */
+.actionTip {
+  display: flex;
+  align-items: center;
+}
+
+.actionTip > :first-child {
+  flex: 1;
+  min-width: 0;
+}

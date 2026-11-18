@@ -78,10 +78,7 @@ export function SearchForm() {
     <PlayerFrame>
       <h1 className={styles.title}>{t("search.form.scegli-la-tua-partita")}</h1>
       {searchRecap && mode && (
-        <>
-          <ModeSelector value={mode} onChange={setMode} />
-          <InfoNote>{t("search.form.solo-per-questa-ricerca-il-profilo-n")}</InfoNote>
-        </>
+        <ModeSelector value={mode} onChange={setMode} info={t("search.form.solo-per-questa-ricerca-il-profilo-n")} />
       )}
       <div className={form.form}>
         <FieldBox label={t("search.form.sport-e-capienza")}>

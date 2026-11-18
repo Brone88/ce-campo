@@ -253,6 +253,15 @@ dialog.dialog.sheet[aria-labelledby]
 
 ### 8.8 Altri punti dove un `InfoTip` starebbe meglio (solo elenco, non riprogettati)
 
+**Fatto (Trello #66, 2026-11-18):** l'utente ha approvato tutti i candidati qui sotto, forti e deboli. Le icone stanno così:
+- nel titolo «Modalità prenotazione» (`ModeSelector` prop `info`);
+- nel titolo della `Card` admin (prop `info`; le due note di CallWindows in un solo tip);
+- in «Fasce consentite per il fallback»;
+- accanto a «Salva come predefinito» (`.actionTip`);
+- in fondo al lede di Preferenze (title «Escludi») e di Canali e notifiche.
+
+Il sheet touch è montato con un portal nel `body`.
+
 Criterio: nota esplicativa legata a **un solo controllo o a un solo titolo**. Restano visibili stati, esiti, liste vuote, avvertenze e vincoli da conoscere prima di agire. Contesto verificato nel codice per ogni voce.
 
 Candidati forti (la nota sta sotto il suo controllo o il suo titolo):

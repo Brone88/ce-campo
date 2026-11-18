@@ -507,6 +507,8 @@ describe("campi della struttura (admin)", () => {
     const user = userEvent.setup();
     renderAdmin(<Fields structureId={sid} fields={[field, { ...field, id: "x", name: "Campo 2", preferred: false }]} />, { path: "/", route: "/" });
     expect(screen.getAllByText("Preferito")).toHaveLength(1);
+    expect(screen.getByText(/Ambiente e prezzo appartengono al singolo campo/)).not.toBeVisible();
+    expect(within(screen.getByRole("heading", { level: 2 })).getByRole("button", { name: "Informazioni" })).toBeInTheDocument();
 
     await user.click(screen.getAllByRole("button", { name: "Modifica" })[0]!);
     const dialog = await screen.findByRole("dialog", { name: "Modifica Campo 1" });

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { InfoTip } from "../components/InfoTip/InfoTip";
 import { cx } from "../lib/cx";
 import { useCopy } from "../lib/useCopy";
 import styles from "./ui.module.css";
@@ -18,10 +19,15 @@ export function Heading({ eyebrow, title, lede, badge, actions }: { eyebrow?: st
   );
 }
 
-export function Card({ title, children }: { title?: string; children: ReactNode }) {
+export function Card({ title, info, children }: { title?: string; info?: ReactNode; children: ReactNode }) {
   return (
     <section className={styles.card}>
-      {title && <h2 className={styles.cardTitle}>{title}</h2>}
+      {title && (
+        <h2 className={styles.cardTitle}>
+          {title}
+          {info && <InfoTip title={title}>{info}</InfoTip>}
+        </h2>
+      )}
       {children}
     </section>
   );

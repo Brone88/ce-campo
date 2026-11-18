@@ -2,7 +2,6 @@ import { Link } from "react-router-dom";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { CYCLE_ITEMS, CYCLE_OUTCOMES, OUT_OF_CYCLE_KINDS, type CycleOutcome } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
-import { InfoNote } from "../../components/InfoNote/InfoNote";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
 import { adminApi, type ReportParams } from "../../admin/api";
@@ -27,8 +26,7 @@ export function CyclesView({ params }: { params: ReportParams }) {
   const totals = cycles.data?.pages[0]?.totals;
 
   return (
-    <Card title={t("adm.rp.cyclesTitle")}>
-      <InfoNote>{t("adm.rp.cyclesNote")}</InfoNote>
+    <Card title={t("adm.rp.cyclesTitle")} info={t("adm.rp.cyclesNote")}>
       {cycles.isPending && <Loading />}
       {cycles.isError && <LoadError onRetry={() => void cycles.refetch()} />}
       {cycles.data &&

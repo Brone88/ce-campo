@@ -38,7 +38,7 @@ export function Contacts({ structure }: { structure: Structure }) {
   const err = prefer.isError ? errorInfo(prefer.error) : link.isError ? errorInfo(link.error) : null;
 
   return (
-    <Card title={t("adm.ct.title")}>
+    <Card title={t("adm.ct.title")} info={t("adm.ct.note")}>
       {c.dryRun && <p className={ui.small}>{t("adm.ct.dryRun")}</p>}
       {noManager && <InfoNote>{t("adm.ct.noManager")}</InfoNote>}
       <div className={ui.tableWrap}>
@@ -90,7 +90,6 @@ export function Contacts({ structure }: { structure: Structure }) {
       </div>
       {started && <p role="status">{started}</p>}
       {err && <ErrorBox>{err.message ?? t("adm.loadError")}</ErrorBox>}
-      <InfoNote>{t("adm.ct.note")}</InfoNote>
     </Card>
   );
 }

@@ -2,7 +2,6 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
-import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
@@ -42,7 +41,7 @@ export function Cancellation({ structure }: { structure: Structure }) {
   const u = valid ? untilParts(n) : null;
 
   return (
-    <Card title={t("adm.cn.title")}>
+    <Card title={t("adm.cn.title")} info={t("adm.cn.note")}>
       <p>{t("adm.cn.lede")}</p>
       <form onSubmit={onSubmit} className={ui.stack}>
         <FieldBox label={t("adm.cn.hours")}>{(id) => <FieldInput id={id} type="number" min="0" step="1" required value={hours} onChange={(e) => setHours(e.target.value)} />}</FieldBox>
@@ -54,7 +53,6 @@ export function Cancellation({ structure }: { structure: Structure }) {
           </ActionButton>
         </div>
       </form>
-      <InfoNote>{t("adm.cn.note")}</InfoNote>
     </Card>
   );
 }

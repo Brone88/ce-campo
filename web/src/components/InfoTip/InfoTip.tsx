@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useCopy } from "../../lib/useCopy";
 import { Dialog } from "../Dialog/Dialog";
 import { Icon } from "../Icon/Icon";
@@ -40,7 +41,7 @@ export function InfoTip({ title, children, id }: InfoTipProps) {
   const [tooltip, setTooltip] = useState(wantsTooltip);
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const tipRef = useRef<HTMLDivElement>(null);
+  const tipRef = useRef<HTMLSpanElement>(null);
   /** Aperto da hover o da focus: si chiude da solo. Un click lo fissa. */
   const transient = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -170,14 +171,18 @@ export function InfoTip({ title, children, id }: InfoTipProps) {
       <button ref={triggerRef} type="button" className={styles.trigger} aria-label={t("ui.infoLabel")} aria-expanded={open} aria-describedby={tipId} {...triggerProps}>
         <Icon name="info" />
       </button>
-      <div ref={tipRef} id={tipId} className={styles.tip} role="tooltip" popover="auto" onToggle={onToggle} onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={leave}>
+      <span ref={tipRef} id={tipId} className={styles.tip} role="tooltip" popover="auto" onToggle={onToggle} onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={leave}>
         {children}
-      </div>
-      {!tooltip && open && (
-        <Dialog variant="sheet" open={open} title={title} onClose={() => setOpen(false)}>
-          {children}
-        </Dialog>
-      )}
+      </span>
+      {/* nel body: l'icona sta dentro titoli e paragrafi, dove un <dialog> non è ammesso */}
+      {!tooltip &&
+        open &&
+        createPortal(
+          <Dialog variant="sheet" open={open} title={title} onClose={() => setOpen(false)}>
+            {children}
+          </Dialog>,
+          document.body,
+        )}
     </>
   );
 }

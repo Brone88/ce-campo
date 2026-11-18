@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { GestoreChannelsResponse } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
-import { InfoNote } from "../../components/InfoNote/InfoNote";
+import { InfoTip } from "../../components/InfoTip/InfoTip";
 import { useToast } from "../../components/Toast/Toast";
 import { api } from "../../core/api";
 import type { CopyKey } from "../../copy/it";
@@ -135,16 +135,20 @@ export function CallWindowsEditor({ structureId, callWindows }: { structureId?: 
         </ActionButton>
       )}
 
-      <div className={g.summary} aria-live="polite">
-        <p className={g.heading}>{t("gestore.channels.fasce-consentite-per-il-fallback")}</p>
-        {valid ? <p>{t("gestore.channels.summaryLine", { days: dayLabel, range: rangeLabel })}</p> : <p role="alert">{days.length === 0 ? t("gestore.channels.noDays") : t("gestore.channels.invalidRange")}</p>}
+      <div className={g.summary}>
+        <p className={g.heading}>
+          {t("gestore.channels.fasce-consentite-per-il-fallback")}
+          <InfoTip title={t("gestore.channels.fasce-consentite-per-il-fallback")}>{t("gestore.channels.queste-fasce-riguardano-solo-le-chia")}</InfoTip>
+        </p>
+        <div aria-live="polite">
+          {valid ? <p>{t("gestore.channels.summaryLine", { days: dayLabel, range: rangeLabel })}</p> : <p role="alert">{days.length === 0 ? t("gestore.channels.noDays") : t("gestore.channels.invalidRange")}</p>}
+        </div>
         <p className={g.muted}>{t("gestore.channels.ora-italiana-europe-rome")}</p>
       </div>
 
       <ActionButton disabled={!valid || save.isPending} onClick={() => save.mutate()}>
         {t("gestore.channels.salva-disponibilita")}
       </ActionButton>
-      <InfoNote>{t("gestore.channels.queste-fasce-riguardano-solo-le-chia")}</InfoNote>
     </section>
   );
 }
@@ -184,7 +188,10 @@ export function GestoreChannels() {
     <GestoreFrame>
       <section>
         <h1 className={page.title}>{t("gestore.channels.canali-e-notifiche")}</h1>
-        <p className={page.lede}>{t("gestore.channels.scegli-dove-ricevere-gli-aggiornamen")}</p>
+        <p className={page.lede}>
+          {t("gestore.channels.scegli-dove-ricevere-gli-aggiornamen")}
+          <InfoTip title={t("gestore.channels.canali-e-notifiche")}>{t("gestore.channels.i-canali-opzionali-sono-selezionabil")}</InfoTip>
+        </p>
       </section>
       <div className={g.stack}>
         <StructurePicker />
@@ -208,7 +215,6 @@ export function GestoreChannels() {
             </ActionButton>
           </section>
         ))}
-        <InfoNote>{t("gestore.channels.i-canali-opzionali-sono-selezionabil")}</InfoNote>
 
         {data && (
           <section className={g.card} data-provider="phone">

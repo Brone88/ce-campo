@@ -4,7 +4,6 @@ import type { CallWindowsInput } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
-import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
@@ -117,7 +116,17 @@ export function CallWindows({ structureId, view }: { structureId: string; view: 
   };
 
   return (
-    <Card title={t("adm.cw.title")}>
+    <Card
+      title={t("adm.cw.title")}
+      info={
+        <>
+          {t("adm.cw.note")}
+          <br />
+          <br />
+          {t("adm.cw.noteFallback")}
+        </>
+      }
+    >
       <p>
         <Badge>{t("adm.cw.badge")}</Badge>
       </p>
@@ -184,8 +193,6 @@ export function CallWindows({ structureId, view }: { structureId: string; view: 
           {t("adm.cw.save")}
         </ActionButton>
       </div>
-      <InfoNote>{t("adm.cw.note")}</InfoNote>
-      <InfoNote>{t("adm.cw.noteFallback")}</InfoNote>
 
       <Dialog
         open={editing !== null}

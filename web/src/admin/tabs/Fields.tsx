@@ -6,7 +6,6 @@ import { CheckField } from "../../components/CheckField/CheckField";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { FieldPhotoInput, type PhotoChange } from "../../components/FieldPhotoInput/FieldPhotoInput";
-import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
 import type { CopyKey } from "../../copy/it";
 import { cx } from "../../lib/cx";
@@ -110,7 +109,7 @@ export function Fields({ structureId, fields }: { structureId: string; fields: S
   const taken = save.isError && !(save.error instanceof PhotoUploadError) && errorInfo(save.error).code === "field_name_taken";
 
   return (
-    <Card title={t("adm.fld.title")}>
+    <Card title={t("adm.fld.title")} info={t("adm.fld.note")}>
       <div className={ui.actions}>
         <ActionButton className={ui.compact} onClick={() => open("new")}>
           {t("adm.fld.add")}
@@ -162,7 +161,6 @@ export function Fields({ structureId, fields }: { structureId: string; fields: S
           </table>
         </div>
       )}
-      <InfoNote>{t("adm.fld.note")}</InfoNote>
 
       <Dialog
         open={editing !== null}

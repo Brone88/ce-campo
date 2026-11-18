@@ -4,7 +4,7 @@ import { FOOTBALL_TYPES, type Environment, type FootballType, type Prefs as Pref
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { Icon } from "../../components/Icon/Icon";
-import { InfoNote } from "../../components/InfoNote/InfoNote";
+import { InfoTip } from "../../components/InfoTip/InfoTip";
 import { ModeSelector } from "../../components/ModeSelector/ModeSelector";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
@@ -113,7 +113,10 @@ export function Prefs() {
     <PlayerFrame>
       <section>
         <h1 className={styles.title}>{t("prefs.le-mie-preferenze")}</h1>
-        <p className={styles.lede}>{t("prefs.drag-and-drop-o-pulsanti-sposta-su-s")}</p>
+        <p className={styles.lede}>
+          {t("prefs.drag-and-drop-o-pulsanti-sposta-su-s")}
+          <InfoTip title={t("prefs.exclude")}>{t("prefs.structureExcludedNote")}</InfoTip>
+        </p>
       </section>
 
       <ol className={form.form}>
@@ -164,7 +167,6 @@ export function Prefs() {
           );
         })}
       </ol>
-      <InfoNote>{t("prefs.structureExcludedNote")}</InfoNote>
 
       <section className={form.form}>
         <h2 className={styles.heading}>{t("prefs.filtri-predefiniti")}</h2>
@@ -207,9 +209,8 @@ export function Prefs() {
 
       <section className={form.form}>
         <h2 className={styles.heading}>{t("prefs.come-vuoi-prenotare-di-solito")}</h2>
-        <ModeSelector value={mode} onChange={setMode} />
+        <ModeSelector value={mode} onChange={setMode} info={t("prefs.questa-scelta-vale-per-le-prossime-r")} />
         <p className={form.hint}>{t("prefs.predefinito-per-le-prossime-ricerche")}</p>
-        <InfoNote>{t("prefs.questa-scelta-vale-per-le-prossime-r")}</InfoNote>
         <ActionButton variant="secondary" disabled={save.isPending || !server} onClick={saveMode}>
           {t("action.salva-modalita")}
         </ActionButton>
