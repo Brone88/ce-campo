@@ -84,6 +84,8 @@ export const ChatRowSchema = z.object({
   indicator: z.string().optional(),
   title: z.string(),
   subtitle: z.string().optional(),
+  /** Visual del campo (foto del preferito o segnaposto del formato): facoltativo, i widget salvati prima non ce l'hanno. */
+  visual: z.object({ footballType: FootballTypeSchema, photoUrl: z.string().nullable().optional() }).optional(),
 });
 export type ChatRow = z.infer<typeof ChatRowSchema>;
 

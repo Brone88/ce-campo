@@ -1,4 +1,4 @@
-import { FieldVisual } from "../../components/FieldVisual/FieldVisual";
+import { FieldVisual } from "./FieldVisual";
 
 /** Testa della riga di una struttura nelle liste di ricerca: il visual del formato cercato con il numero d'ordine; senza formato, il numero di sempre. */
 export function rowLead(footballType: number | null | undefined, photoUrl: string | null, index: number) {

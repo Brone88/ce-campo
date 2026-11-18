@@ -15,7 +15,7 @@ import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
 import form from "./Form.module.css";
-import { rowLead } from "./rowLead";
+import { rowLead } from "../../components/FieldVisual/rowLead";
 
 
 /** UC04: modulo di ricerca. Il server calcola la lista ordinata (preview) a ogni modifica. */

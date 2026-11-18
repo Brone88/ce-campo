@@ -98,6 +98,26 @@ describe("WidgetView: ogni tipo di widget", () => {
     expect(screen.getByText(text)).toBeInTheDocument();
   });
 
+  test("recap in chat: con visual mostra foto o segnaposto e il numero; senza, il numero di sempre", () => {
+    const base = widgets.find(([x]) => x.type === "recap")![0] as Extract<ChatWidget, { type: "recap" }>;
+    const w: ChatWidget = {
+      ...base,
+      rows: [
+        { indicator: "01", title: "Con foto", visual: { footballType: 7, photoUrl: "/api/fields/a/photo?v=1" } },
+        { indicator: "02", title: "Segnaposto", visual: { footballType: 7, photoUrl: null } },
+        { indicator: "03", title: "Vecchio widget" },
+      ],
+    };
+    const { container } = renderApp(<WidgetView widget={w} onAction={vi.fn()} />);
+    const visuals = container.querySelectorAll("[data-football-type]");
+    expect(visuals).toHaveLength(2);
+    expect(visuals[0]!.querySelector("img")!.getAttribute("src")).toContain("/api/fields/a/photo?v=1");
+    expect(visuals[0]).toHaveTextContent("01");
+    expect(visuals[1]).toHaveTextContent("7 vs 7");
+    expect(visuals[1]).toHaveTextContent("02");
+    expect(screen.getByText("03")).toBeInTheDocument();
+  });
+
   test("le azioni risalgono con l'azione e, per l'intervallo, con from/to/reason", () => {
     const onAction = vi.fn();
     const w = widgets.find(([x]) => x.type === "interval_picker")![0];

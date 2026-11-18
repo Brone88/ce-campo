@@ -10,6 +10,7 @@ import { RadioChoice, RadioChoiceGroup } from "../../components/RadioChoice/Radi
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { Row } from "../../components/Row/Row";
+import { rowLead } from "../../components/FieldVisual/rowLead";
 import { euro } from "../format";
 import styles from "./Chat.module.css";
 
@@ -109,7 +110,7 @@ export function WidgetView({ widget, onAction, disabled }: WidgetViewProps) {
           </div>
           <div className={styles.rows}>
             {widget.rows.map((r, i) => (
-              <Row key={i} indicator={r.indicator ?? ""} title={r.title} subtitle={r.subtitle} />
+              <Row key={i} {...(r.visual ? rowLead(r.visual.footballType, r.visual.photoUrl ?? null, i) : { indicator: r.indicator ?? "" })} title={r.title} subtitle={r.subtitle} />
             ))}
           </div>
           {widget.infoNote && <InfoNote>{widget.infoNote}</InfoNote>}

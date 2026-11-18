@@ -47,6 +47,7 @@ export function recapWidget(t: TurnCtx, p: SearchPreview, recap: RecapState): Ch
     },
     rows: p.list.map((f, i) => ({
       indicator: String(i + 1).padStart(2, "0"),
+      ...(p.criteria.footballType ? { visual: { footballType: p.criteria.footballType as FootballType, photoUrl: f.photoUrl } } : {}),
       title: f.structureName,
       subtitle: [i === 0 ? c.text.firstChoice : c.text.alternative, fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
     })),

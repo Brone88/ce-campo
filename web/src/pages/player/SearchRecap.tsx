@@ -18,7 +18,7 @@ import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
 import form from "./Form.module.css";
-import { rowLead } from "./rowLead";
+import { rowLead } from "../../components/FieldVisual/rowLead";
 
 /** UC03: «Prima di partire». Con searchRecap (D3) la modalità si può cambiare per questa sola ricerca; senza, il riepilogo è in sola lettura. */
 export function SearchRecap() {
