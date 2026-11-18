@@ -386,6 +386,128 @@ describe.skipIf(!url)("channels with a real database", () => {
       });
     });
 
+    describe("template WhatsApp del giocatore", () => {
+      type Kind = "player.booked" | "player.option_available" | "player.conflict" | "player.search_exhausted";
+      const ENV = {
+        "player.booked": "TELNYX_WA_TEMPLATE_BOOKED",
+        "player.option_available": "TELNYX_WA_TEMPLATE_OPTION",
+        "player.conflict": "TELNYX_WA_TEMPLATE_CONFLICT",
+        "player.search_exhausted": "TELNYX_WA_TEMPLATE_EXHAUSTED",
+      } as const;
+      const NAME = {
+        "player.booked": "prenotazione_confermata",
+        "player.option_available": "campo_disponibile",
+        "player.conflict": "problema_prenotazione",
+        "player.search_exhausted": "nessuna_disponibilita",
+      } as const;
+      const clear = () => {
+        for (const k of Object.values(ENV)) M.env[k] = undefined;
+        M.env.TELNYX_WA_TEMPLATE_CHECK = undefined;
+        M.env.TELNYX_WA_TEMPLATE_NOTICE = undefined;
+      };
+      afterEach(clear);
+      const ids = { optionId: randomUUID(), bookingId: randomUUID(), searchId: randomUUID() };
+      const slotFields = { structureName: "Sporting", fieldName: "Campo 2", startAt: new Date().toISOString(), endAt: new Date().toISOString() };
+      const payloadOf: Record<Kind, Record<string, unknown>> = {
+        "player.booked": { code: "CC-1", ...slotFields },
+        "player.option_available": { ...ids, ...slotFields },
+        "player.conflict": { ...ids, code: "CC-1", reason: "closure", ...slotFields },
+        "player.search_exhausted": { searchId: ids.searchId, startAt: slotFields.startAt },
+      };
+      const setup = async (kind: Kind, payload: Record<string, unknown> = payloadOf[kind]) => {
+        const p = await newUser("player");
+        await M.db.insert(M.schema.channelLinks).values({ userId: p.id, provider: "whatsapp", chatId: `+39333${String(Math.floor(Math.random() * 1e7)).padStart(7, "0")}`, isPrimary: true });
+        const [row] = await M.db.insert(M.schema.notificationsOutbox).values({ kind, userId: p.id, payload }).returning();
+        return { ...row!, attempts: 1 };
+      };
+      const expected: Record<Kind, { params: number; payloads: string[] }> = {
+        "player.booked": { params: 2, payloads: [] },
+        "player.option_available": { params: 2, payloads: [`pop:${ids.optionId}:y`, `pop:${ids.optionId}:n`] },
+        "player.conflict": { params: 4, payloads: [`pcf:${ids.bookingId}:y`, `pcf:${ids.bookingId}:n`] },
+        "player.search_exhausted": { params: 1, payloads: [`pex:${ids.searchId}`] },
+      };
+
+      for (const kind of Object.keys(ENV) as Kind[]) {
+        it(`${kind} con template configurato: parte il template ${NAME[kind]}, nessun messaggio di sessione`, async () => {
+          M.env[ENV[kind]] = NAME[kind];
+          await M.dispatcher.processRow(await setup(kind));
+          expect(sent.whatsapp).toHaveLength(0);
+          expect(sent.whatsappTemplates).toHaveLength(1);
+          const t = sent.whatsappTemplates[0]!;
+          expect(t.name).toBe(NAME[kind]);
+          expect(t.language).toBe("it");
+          expect(t.params).toHaveLength(expected[kind].params);
+          expect(t.params.every((x) => x.length > 0)).toBe(true);
+          expect(t.payloads).toEqual(expected[kind].payloads);
+        });
+        it(`${kind} senza template: messaggio di sessione come prima`, async () => {
+          await M.dispatcher.processRow(await setup(kind));
+          expect(sent.whatsappTemplates).toHaveLength(0);
+          expect(sent.whatsapp).toHaveLength(1);
+        });
+      }
+
+      it("un template del gestore non parte mai per un avviso del giocatore", async () => {
+        M.env.TELNYX_WA_TEMPLATE_CHECK = "richiesta_disponibilita";
+        M.env.TELNYX_WA_TEMPLATE_NOTICE = "prenotazione_effettuata";
+        await M.dispatcher.processRow(await setup("player.booked"));
+        expect(sent.whatsappTemplates).toHaveLength(0);
+        expect(sent.whatsapp).toHaveLength(1);
+      });
+
+      it("template rifiutato da Meta: per il giocatore parte una volta il messaggio di sessione", async () => {
+        M.env.TELNYX_WA_TEMPLATE_OPTION = "campo_disponibile";
+        const row = await setup("player.option_available");
+        rejectWa();
+        await M.dispatcher.processRow(row);
+        const [after] = await M.db.select().from(M.schema.notificationsOutbox).where(eq(M.schema.notificationsOutbox.id, row.id));
+        expect(after!.status).toBe("sent");
+        expect(sent.whatsappTemplates).toHaveLength(0);
+        expect(sent.whatsapp).toHaveLength(1);
+        expect(sent.whatsapp[0]!.text).toContain("ha trovato un campo libero");
+      });
+
+      it("template rifiutato e anche la sessione fallisce: l'errore sale come prima (riga in ritentativo o fallita)", async () => {
+        M.env.TELNYX_WA_TEMPLATE_OPTION = "campo_disponibile";
+        const row = await setup("player.option_available");
+        rejectWa();
+        const spy = vi.spyOn(await import("../src/metering/providers/telnyx"), "sendWhatsAppText").mockRejectedValueOnce(new ProviderError("down", "telnyx", true, "503"));
+        try {
+          await M.dispatcher.processRow(row);
+        } finally {
+          spy.mockRestore();
+        }
+        const [after] = await M.db.select().from(M.schema.notificationsOutbox).where(eq(M.schema.notificationsOutbox.id, row.id));
+        expect(after!.status).toBe("pending");
+      });
+
+      it("il push al giocatore parte anche se il canale fallisce, e una volta sola (non sui ritentativi)", async () => {
+        const pushed: string[] = [];
+        M.push.setWebPushTransport(async (_sub, body) => void pushed.push(body));
+        M.push.setupWebPush();
+        try {
+          const row = await setup("player.option_available");
+          await M.db.insert(M.schema.pushSubscriptions).values({ userId: row.userId!, endpoint: `https://push.test.invalid/${randomUUID()}`, p256dh: "k", auth: "a" });
+          failNext.whatsapp = new ProviderError("Telnyx /messages/whatsapp 503: unavailable", "telnyx", true, "503");
+          await M.dispatcher.processRow(row);
+          expect(pushed).toHaveLength(1);
+          failNext.whatsapp = new ProviderError("Telnyx /messages/whatsapp 503: unavailable", "telnyx", true, "503");
+          await M.dispatcher.processRow({ ...row, attempts: 2 });
+          expect(pushed).toHaveLength(1);
+        } finally {
+          M.push.teardownWebPush();
+          M.push.setWebPushTransport(null);
+        }
+      });
+
+      it("player.conflict: {{4}} è il testo del gestore, altrimenti l'etichetta del motivo", async () => {
+        M.env.TELNYX_WA_TEMPLATE_CONFLICT = "problema_prenotazione";
+        await M.dispatcher.processRow(await setup("player.conflict", { ...payloadOf["player.conflict"], details: "Campo allagato" }));
+        await M.dispatcher.processRow(await setup("player.conflict"));
+        expect(sent.whatsappTemplates.map((t) => t.params[3])).toEqual(["Campo allagato", "Chiusura"]);
+      });
+    });
+
     it("retryable WhatsApp error below the attempt cap stays pending, no fallback", async () => {
       const { row } = await setup("check.request", { telegram: true });
       failNext.whatsapp = new ProviderError("Telnyx /messages/whatsapp 503: unavailable", "telnyx", true, "503");

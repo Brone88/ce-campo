@@ -29,14 +29,14 @@ export interface Rendered {
   /** Variabili dinamiche per l'assistente vocale (solo canale telefono). */
   voiceVariables: Record<string, string>;
   /**
-   * Template WhatsApp approvato da Meta (solo check.request e booking.notice): gli stessi valori del testo di sessione,
+   * Template WhatsApp approvato da Meta (check.request, booking.notice e le quattro notifiche al giocatore): gli stessi valori del testo di sessione,
    * nell'ordine dei segnaposto {{1}}.. del template; `quickReplies` sono i payload dei bottoni, per indice.
    */
   waTemplate?: WaTemplate;
 }
 
 export interface WaTemplate {
-  key: "check" | "notice";
+  key: "check" | "notice" | "booked" | "option" | "conflict" | "exhausted";
   bodyParams: string[];
   quickReplies: string[];
 }
@@ -80,6 +80,14 @@ const formatArticle = (p: Payload): string => {
 
 /** Parametro di template: mai vuoto (Meta lo rifiuta). */
 const param = (v: string | undefined): string => v?.replace(/\s+/g, " ").trim() || "—";
+
+/** Motivo di un problema sulla prenotazione, in parole: mai il codice dell'enum. */
+const CONFLICT_REASON: Record<string, string> = { already_busy: "Già occupato", closure: "Chiusura", other: "Altro" };
+/** Massimo di caratteri del motivo scritto dal gestore nel template (Meta limita la lunghezza dei parametri). */
+const CONFLICT_DETAILS_MAX = 300;
+
+/** Spazi compattati e taglio per punti di codice (mai a metà di una coppia surrogata). */
+const cut = (v: string | undefined): string | undefined => (v === undefined ? v : Array.from(v.replace(/\s+/g, " ").trim()).slice(0, CONFLICT_DETAILS_MAX).join(""));
 
 const where = (p: Payload) => [str(p.structureName), str(p.fieldName)].filter(Boolean).join(" · ");
 const codeOf = (p: Payload) => {
@@ -275,6 +283,8 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         text: [`Prenotazione effettuata ${codeOf(p)}`.trim(), place && `Campo: ${place}`, slot && `Quando: ${slot}`].filter(Boolean).join("\n"),
         buttons: [],
         voiceVariables: {},
+        // template `prenotazione_confermata` (Utility, senza bottoni)
+        waTemplate: { key: "booked", bodyParams: [codeOf(p), [place, slot].filter(Boolean).join(", ")].map(param), quickReplies: [] },
       };
     case "player.option_available":
       return {
@@ -284,6 +294,12 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           .join("\n"),
         buttons: [],
         voiceVariables: {},
+        // template `campo_disponibile`: «Sì, prenota» / «No, continua»
+        waTemplate: {
+          key: "option",
+          bodyParams: [place, slot].map(param),
+          quickReplies: [`pop:${str(p.optionId) ?? ""}:y`, `pop:${str(p.optionId) ?? ""}:n`],
+        },
       };
     case "player.option_lost":
       return {
@@ -298,6 +314,8 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         text: `${b.agentName} non ha trovato campi disponibili per la tua ricerca. Apri l'app per modificarla.`,
         buttons: [],
         voiceVariables: {},
+        // template `nessuna_disponibilita`: «Sì, riproviamo»
+        waTemplate: { key: "exhausted", bodyParams: [formatSlot(start)].map(param), quickReplies: [`pex:${str(p.searchId) ?? ""}`] },
       };
     case "player.conflict":
       return {
@@ -305,6 +323,17 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         text: [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), "Vuoi che cerchi un'alternativa con gli stessi vincoli?", "Apri l'app per decidere."].join("\n"),
         buttons: [],
         voiceVariables: {},
+        // template `problema_prenotazione`: «Sì, cerca» / «No, grazie»; il motivo è il testo del gestore, altrimenti l'etichetta
+        waTemplate: {
+          key: "conflict",
+          bodyParams: [
+            codeOf(p),
+            place,
+            slot,
+            cut(str(p.details) ?? CONFLICT_REASON[str(p.reason) ?? ""]),
+          ].map(param),
+          quickReplies: [`pcf:${bookingId}:y`, `pcf:${bookingId}:n`],
+        },
       };
     case "gestore.conflict_ack":
       return {

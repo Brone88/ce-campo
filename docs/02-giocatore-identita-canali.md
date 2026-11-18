@@ -343,6 +343,7 @@ Codice da riusare e persistere: `server/services/whatsapp-link.js` (`createLink`
   non resta bloccata in attesa. Nessun invio libero forzato fuori finestra.
 - Disconnessione: `DELETE /api/me/channels/whatsapp`, stessa semantica di Telegram. Un provider disconnesso
   (trasporto) è uno stato diverso da un link revocato.
+- Template dei giocatori: gli avvisi avviati da noi partono come template Meta approvati (Utility, `it`) quando la variabile è impostata, con gli stessi dati del messaggio di sessione; senza variabile parte il messaggio di sessione. `prenotazione_confermata` (`TELNYX_WA_TEMPLATE_BOOKED`, `player.booked`, nessun bottone); `campo_disponibile` (`TELNYX_WA_TEMPLATE_OPTION`, `player.option_available`): «Sì, prenota» prenota quella proposta, «No, continua» la rifiuta; `problema_prenotazione` (`TELNYX_WA_TEMPLATE_CONFLICT`, `player.conflict`, motivo = testo scritto dal gestore, altrimenti «Già occupato» / «Chiusura» / «Altro»): «Sì, cerca» chiede le alternative, «No, grazie» prosegue la conversazione con l'agente; `nessuna_disponibilita` (`TELNYX_WA_TEMPLATE_EXHAUSTED`, `player.search_exhausted`): «Sì, riproviamo» riparte con l'agente. Il tocco di un bottone è una risposta dell'utente all'agente (stesso turno di un messaggio scritto, con controllo che la proposta sia sua) e, dove c'è un comando, lo esegue in modo deterministico con chiave di idempotenza `wa:btn:<messageId>`.
 
 ---
 

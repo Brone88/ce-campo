@@ -35,6 +35,49 @@ describe("templates", () => {
     expect(full.quickReplies).toEqual([`cfl:${CHECK}`]);
     expect(renderNotification("booking.notice", base, brand).waTemplate!.bodyParams[3]).toBe("—");
   });
+  describe("template WhatsApp del giocatore", () => {
+    const base = { structureName: "Sporting", fieldName: "Campo 2", startAt: "2026-11-21T17:00:00Z", endAt: "2026-11-21T18:30:00Z" };
+    const OPT = "22222222-2222-4222-8222-222222222222";
+    it("player.booked: codice e «struttura · campo, quando», nessun bottone", () => {
+      const t = renderNotification("player.booked", { ...base, code: "CC-1042" }, brand).waTemplate!;
+      expect(t.key).toBe("booked");
+      expect(t.bodyParams).toEqual(["#CC-1042", "Sporting · Campo 2, sabato 21 novembre alle 18:00 (fino alle 19:30)"]);
+      expect(t.quickReplies).toEqual([]);
+      expect(renderNotification("player.booked", {}, brand).waTemplate!.bodyParams).toEqual(["—", "—"]);
+    });
+    it("player.option_available: campo, quando e payload pop:", () => {
+      const t = renderNotification("player.option_available", { ...base, optionId: OPT }, brand).waTemplate!;
+      expect(t.key).toBe("option");
+      expect(t.bodyParams).toEqual(["Sporting · Campo 2", "sabato 21 novembre alle 18:00 (fino alle 19:30)"]);
+      expect(t.quickReplies).toEqual([`pop:${OPT}:y`, `pop:${OPT}:n`]);
+    });
+    it("player.conflict: motivo = testo del gestore, altrimenti l'etichetta (mai l'enum), tagliato a 300", () => {
+      const p = { ...base, bookingId: CHECK, code: "CC-7", reason: "already_busy" };
+      const withText = renderNotification("player.conflict", { ...p, details: "  Campo   allagato " }, brand).waTemplate!;
+      expect(withText.key).toBe("conflict");
+      expect(withText.bodyParams).toEqual(["#CC-7", "Sporting · Campo 2", "sabato 21 novembre alle 18:00 (fino alle 19:30)", "Campo allagato"]);
+      expect(withText.quickReplies).toEqual([`pcf:${CHECK}:y`, `pcf:${CHECK}:n`]);
+      expect(renderNotification("player.conflict", p, brand).waTemplate!.bodyParams[3]).toBe("Già occupato");
+      expect(renderNotification("player.conflict", { ...p, reason: "closure" }, brand).waTemplate!.bodyParams[3]).toBe("Chiusura");
+      expect(renderNotification("player.conflict", { ...p, reason: "other", details: null }, brand).waTemplate!.bodyParams[3]).toBe("Altro");
+      expect(renderNotification("player.conflict", { ...p, details: "x".repeat(500) }, brand).waTemplate!.bodyParams[3]).toHaveLength(300);
+    });
+    it("player.conflict: il taglio a 300 è per punti di codice, mai a metà di una coppia surrogata", () => {
+      const p = { ...base, bookingId: CHECK, code: "CC-7", reason: "other", details: `${"x ".repeat(100)}${"😀".repeat(200)}` };
+      const motivo = renderNotification("player.conflict", p, brand).waTemplate!.bodyParams[3]!;
+      expect(Array.from(motivo)).toHaveLength(300);
+      expect(motivo).not.toMatch(/\s{2}/);
+      expect(motivo.endsWith("😀")).toBe(true);
+    });
+    it("player.search_exhausted: data e ora dell'inizio ricerca, payload pex:", () => {
+      const t = renderNotification("player.search_exhausted", { searchId: OPT, startAt: "2026-11-21T17:00:00Z" }, brand).waTemplate!;
+      expect(t).toEqual({ key: "exhausted", bodyParams: ["sabato 21 novembre alle 18:00"], quickReplies: [`pex:${OPT}`] });
+    });
+    it("i testi di sessione e i bottoni di sessione non cambiano", () => {
+      expect(renderNotification("player.option_available", base, brand).buttons).toEqual([]);
+      expect(renderNotification("player.conflict", base, brand).text).toContain("Apri l'app per decidere.");
+    });
+  });
   it("renders the booking notice with code, field, slot, player and a single action", () => {
     const r = renderNotification(
       "booking.notice",

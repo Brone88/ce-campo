@@ -29,7 +29,7 @@ import { sendPush } from "./push";
 import { fallbackChannelsFor, resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
 import { nextCallTime } from "../domain/phone";
 import { audit } from "../domain/tx";
-import { renderNotification } from "./templates";
+import { renderNotification, type WaTemplate } from "./templates";
 import { isOnActiveCall, markActiveCall, setVoiceContext } from "./voice-context";
 
 const { notificationsOutbox: outbox, operations } = schema;
@@ -119,24 +119,46 @@ interface Outcome {
   note?: string;
 }
 
-async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: ResolvedChannel): Promise<Outcome> {
+/** Nome del template Meta configurato per ciascuna chiave (letto a ogni invio); vuoto = messaggio di sessione. */
+const WA_TEMPLATE_ENV: Record<WaTemplate["key"], () => string | undefined> = {
+  check: () => env.TELNYX_WA_TEMPLATE_CHECK,
+  notice: () => env.TELNYX_WA_TEMPLATE_NOTICE,
+  booked: () => env.TELNYX_WA_TEMPLATE_BOOKED,
+  option: () => env.TELNYX_WA_TEMPLATE_OPTION,
+  conflict: () => env.TELNYX_WA_TEMPLATE_CONFLICT,
+  exhausted: () => env.TELNYX_WA_TEMPLATE_EXHAUSTED,
+};
+
+/** Payload per il rendering: `bookingId` è anche una colonna dell'outbox, e i bottoni dei template lo usano. */
+function renderPayload(row: OutboxRow): Record<string, unknown> {
   const payload = (row.payload ?? {}) as Record<string, unknown>;
-  const r = renderNotification(kind, payload, brand);
+  return !payload.bookingId && row.bookingId ? { ...payload, bookingId: row.bookingId } : payload;
+}
+
+async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: ResolvedChannel): Promise<Outcome> {
+  const r = renderNotification(kind, renderPayload(row), brand);
 
   switch (target.channel) {
     case "whatsapp": {
       // Messaggio avviato da noi: di norma fuori dalle 24h, dove WhatsApp accetta solo template approvati. Con il template
       // configurato parte sempre quello (dentro la finestra Meta non lo addebita e la finestra non la teniamo traccia).
       const tpl = r.waTemplate;
-      const tplName = tpl && (tpl.key === "check" ? env.TELNYX_WA_TEMPLATE_CHECK : env.TELNYX_WA_TEMPLATE_NOTICE);
+      const tplName = tpl && WA_TEMPLATE_ENV[tpl.key]();
       if (tpl && tplName) {
-        const res = await sendWhatsAppTemplate(target.address, {
-          name: tplName,
-          language: env.TELNYX_WA_TEMPLATE_LANG,
-          bodyParams: tpl.bodyParams,
-          quickReplies: tpl.quickReplies,
-        });
-        return { status: "sent", providerRef: res.providerRef };
+        try {
+          const res = await sendWhatsAppTemplate(target.address, {
+            name: tplName,
+            language: env.TELNYX_WA_TEMPLATE_LANG,
+            bodyParams: tpl.bodyParams,
+            quickReplies: tpl.quickReplies,
+          });
+          return { status: "sent", providerRef: res.providerRef };
+        } catch (e) {
+          // Template rifiutato (non approvato, parametri…): al giocatore non c'è altro canale di ripiego, quindi una volta
+          // il messaggio di sessione. Se anche questo fallisce l'errore sale come sempre.
+          if (!PLAYER_KINDS.has(kind) || !(e instanceof ProviderError) || e.retryable) throw e;
+          console.warn(`[dispatcher] ${kind} ${row.id}: template ${tplName} rifiutato, invio il messaggio di sessione: ${e.message}`);
+        }
       }
       const res = r.buttons.length
         ? await sendWhatsAppButtons(target.address, r.text, r.buttons)
@@ -225,14 +247,18 @@ export async function processRow(row: OutboxRow): Promise<void> {
 
     const chosen: ResolvedChannel = target;
     const outcome = await run(async () => {
-      const o = await sendOnChannel(row, kind, chosen);
-      if (userId && PLAYER_KINDS.has(kind)) {
-        const r = renderNotification(kind, payload, brand);
-        await sendPush(userId, { title: r.title, body: r.text.split("\n")[0] ?? r.title, tag: kind }).catch((e) =>
-          console.error("[dispatcher] push failed:", (e as Error).message),
-        );
+      // Il push al giocatore non dipende dal canale: parte anche se l'invio fallisce, ma una volta sola per riga
+      // (solo al primo tentativo; i ritentativi dello stesso invio non lo ripetono).
+      try {
+        return await sendOnChannel(row, kind, chosen);
+      } finally {
+        if (userId && PLAYER_KINDS.has(kind) && row.attempts <= 1) {
+          const r = renderNotification(kind, renderPayload(row), brand);
+          await sendPush(userId, { title: r.title, body: r.text.split("\n")[0] ?? r.title, tag: kind }).catch((e) =>
+            console.error("[dispatcher] push failed:", (e as Error).message),
+          );
+        }
       }
-      return o;
     });
     await db
       .update(outbox)

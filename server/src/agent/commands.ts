@@ -222,10 +222,10 @@ export async function stopSearch(t: TurnCtx, searchId: string): Promise<{ ok: bo
   return { ok: true, text: lines.join(" ") };
 }
 
-export async function optionAnswer(t: TurnCtx, kind: "accept" | "decline", searchId: string, optionId: string, actionId?: string): Promise<{ ok: boolean; text: string }> {
+export async function optionAnswer(t: TurnCtx, kind: "accept" | "decline", searchId: string, optionId: string, actionId?: string, idempotencyKey?: string): Promise<{ ok: boolean; text: string }> {
   if (kind === "accept") {
     if (requireAuth(t, `option:${optionId}`)) return { ok: false, text: t.c.text.stale };
-    const r = await acceptOption(searchId, optionId, { userId: t.user.id, idempotencyKey: actionId ? `chat:${actionId}` : undefined });
+    const r = await acceptOption(searchId, optionId, { userId: t.user.id, idempotencyKey: idempotencyKey ?? (actionId ? `chat:${actionId}` : undefined) });
     if (r.status === "booked") {
       const b = await playerBooking(t.user.id, r.bookingId);
       if (b) t.widgets.push(bookingCard(t, b));
@@ -549,7 +549,8 @@ export async function executeCommand(
   t: TurnCtx,
   command: ChatCommand,
   args: Record<string, unknown>,
-  extra: { actionId?: string; input?: ChatActionInput } = {},
+  /** `idempotencyKey`: chiave stabile del tocco su un bottone di template (`wa:btn:<messageId>`), al posto di `chat:<actionId>`. */
+  extra: { actionId?: string; input?: ChatActionInput; idempotencyKey?: string } = {},
 ): Promise<Executed> {
   const s = (k: string) => String(args[k] ?? "");
   const role = t.user.role;
@@ -606,7 +607,7 @@ export async function executeCommand(
       return { text: t.c.label.chooseAlternative };
     }
     case "option_accept":
-      return optionAnswer(t, "accept", s("searchId"), s("optionId"), extra.actionId).then((r) => ({ text: r.text, done: r.ok }));
+      return optionAnswer(t, "accept", s("searchId"), s("optionId"), extra.actionId, extra.idempotencyKey).then((r) => ({ text: r.text, done: r.ok }));
     case "option_decline":
       return optionAnswer(t, "decline", s("searchId"), s("optionId"), extra.actionId).then((r) => ({ text: r.text, done: r.ok }));
     case "search_stop":

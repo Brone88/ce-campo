@@ -85,6 +85,7 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
         bookingId: booking.id,
         payload: {
           conflictId,
+          bookingId: booking.id,
           stage: "reported",
           code: booking.code,
           structureName: label.structureName,
@@ -92,6 +93,8 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
           startAt: booking.startAt.toISOString(),
           endAt: booking.endAt.toISOString(),
           reason: p.reason,
+          // testo libero scritto dal gestore (null se non c'è): è il «motivo» del template WhatsApp
+          details: p.details ?? null,
         },
       });
     }
@@ -421,7 +424,15 @@ export async function acceptAlternative(input: {
       kind: "player.booked",
       userId: input.userId,
       bookingId: created.id,
-      payload: { bookingId: created.id, code: created.code, replacementFor: old.code, fieldName: f.name, structureName: label.structureName },
+      payload: {
+        bookingId: created.id,
+        code: created.code,
+        replacementFor: old.code,
+        fieldName: f.name,
+        structureName: label.structureName,
+        startAt: old.startAt.toISOString(),
+        endAt: old.endAt.toISOString(),
+      },
     });
     const sendAck = () =>
       enqueueNotification(tx, {

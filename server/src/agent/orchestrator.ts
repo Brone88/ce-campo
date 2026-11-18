@@ -5,12 +5,12 @@
  * I turni della stessa conversazione sono serializzati. Tutto passa da src/metering/providers/openai.ts.
  */
 import { and, count, desc, eq, gte, lt, sql } from "drizzle-orm";
-import type { ChatActionInput, ChatWidget } from "@cecampo/shared";
+import type { ChatActionInput, ChatCommand, ChatWidget } from "@cecampo/shared";
 import { env } from "../config/env";
 import { db, schema } from "../db/client";
 import { bus } from "../domain";
 import { addConversationItems, createConversation, deleteConversation } from "../metering/providers/openai";
-import { authKeyOf, executeCommand } from "./commands";
+import { authKeyOf, dropConsumed, executeCommand } from "./commands";
 import { buildInstructions } from "./prompt";
 import { loadAgentUser } from "./queries";
 import { addMessage, listMessages, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
@@ -20,7 +20,21 @@ import { renderForText, validateWidgets } from "./widgets";
 
 export const MAX_ROUNDS = 6;
 
-export type TurnInput = { text: string } | { actionId: string; input?: ChatActionInput };
+/**
+ * Tocco su un bottone di un template WhatsApp (avviso non rispecchiato in chat: nessuna azione salvata). Lo costruisce il
+ * server, mai l'utente: `label` è il testo del bottone (messaggio utente salvato); con `command` il tocco è la conferma
+ * esplicita ed esegue il comando in modo deterministico, con `idempotencyKey` stabile per messaggio; senza `command` è
+ * un normale turno col modello, a cui `context` spiega a quale avviso si risponde.
+ */
+export interface TapInput {
+  label: string;
+  command?: ChatCommand;
+  args?: Record<string, unknown>;
+  context?: string;
+  idempotencyKey?: string;
+}
+
+export type TurnInput = { text: string } | { actionId: string; input?: ChatActionInput } | { tap: TapInput };
 
 export interface TurnResult {
   /** Messaggio dell'utente (solo testo/azione registrata) e dell'assistente. */
@@ -184,6 +198,19 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
       assistantText = r.text;
       removed = r.removed;
     }
+  } else if ("tap" in p.input) {
+    const tap = p.input.tap;
+    userText = tap.label;
+    out.push(await addMessage(conv.id, "user", userText));
+    if (tap.command) {
+      deterministic = true;
+      executedLabel = tap.label;
+      const r = await runTap(t, tap.command, tap.args ?? {}, tap.idempotencyKey);
+      assistantText = r.text;
+      removed = r.removed;
+    } else {
+      assistantText = await guardedModelTurn(t, tap.context ? `${tap.context} ${tap.label}` : tap.label);
+    }
   } else {
     userText = p.input.text;
     out.push(await addMessage(conv.id, "user", userText));
@@ -248,6 +275,28 @@ async function runPending(
     console.error("[agent] command failed:", pending.command, (e as Error).message);
     // il comando puo aver gia consumato azioni prima di fallire
     return { text: t.c.text.error, removed: new Set(before.filter((id) => !t.conv.scope.pending[id])) };
+  }
+}
+
+/** Esegue il comando di un tocco su un bottone di template: il tocco è la conferma esplicita (nessuna azione salvata). */
+async function runTap(
+  t: TurnCtx,
+  command: ChatCommand,
+  args: Record<string, unknown>,
+  idempotencyKey?: string,
+): Promise<{ text: string; removed: Set<string> }> {
+  const key = authKeyOf(command, args);
+  if (key) t.authorized.add(key);
+  const before = Object.keys(t.conv.scope.pending);
+  const gone = () => new Set(before.filter((id) => !t.conv.scope.pending[id]));
+  try {
+    const r = await executeCommand(t, command, args, { idempotencyKey });
+    // la proposta rifiutata non va più confermata da un «sì» o da un numero in chat
+    if (command === "option_decline" && r.done) dropConsumed(t, `option:${String(args.optionId ?? "")}`);
+    return { text: r.text, removed: gone() };
+  } catch (e) {
+    console.error("[agent] tap command failed:", command, (e as Error).message);
+    return { text: t.c.text.error, removed: gone() };
   }
 }
 

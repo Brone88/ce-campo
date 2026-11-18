@@ -2,6 +2,7 @@
  * Punto di ingresso del testo libero ricevuto da Telegram/WhatsApp. Il task agente (4) installa il
  * suo handler con setInboundTextHandler; fino ad allora risponde l'adattatore legacy (legacy-agent.ts).
  */
+import type { TapInput } from "../agent/orchestrator";
 import { legacyAgentReply } from "./legacy-agent";
 
 export interface InboundText {
@@ -9,7 +10,10 @@ export interface InboundText {
   user: { id: string; role: "player" | "gestore" };
   /** Chiave esterna della conversazione (chat id Telegram, numero WhatsApp). */
   externalKey: string;
+  /** Testo del messaggio; per un tocco su un bottone di template è l'etichetta del bottone. */
   text: string;
+  /** Tocco su un bottone di template, già risolto dal canale: l'agente lo esegue/legge come un turno proprio. */
+  tap?: TapInput;
 }
 export type InboundTextResult = { text: string | null } | void;
 export type InboundTextHandler = (m: InboundText) => Promise<InboundTextResult>;

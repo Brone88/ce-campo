@@ -14,7 +14,7 @@ export async function agentInboundText(m: InboundText): Promise<InboundTextResul
       role: m.user.role,
       channel: m.channel,
       externalKey: m.externalKey,
-      input: { text: m.text },
+      input: m.tap ? { tap: m.tap } : { text: m.text },
     });
     return { text: r.plainText || null };
   } catch (e) {

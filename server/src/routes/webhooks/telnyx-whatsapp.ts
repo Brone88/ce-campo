@@ -14,6 +14,7 @@ import { inConversation, inShortOperation } from "../../channels/ops";
 import { normalizePhone } from "../../channels/phone";
 import { deliverBookedReply } from "../../channels/booking-notice";
 import { checkFieldChoice, checkFieldChoiceRows, conflictReportReply } from "../../channels/templates";
+import { resolvePlayerTap, STALE_TAP_TEXT } from "../../channels/template-taps";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
 import { answerTypedField } from "./field-reply";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
@@ -106,6 +107,31 @@ async function handleTypedField(from: string, userId: string, messageId: string,
   return true;
 }
 
+/**
+ * Bottone di un template del giocatore (`pop:`, `pcf:`, `pex:`): riparte la conversazione con l'agente, che esegue il
+ * comando (dove c'è) o risponde. True se il payload era uno di questi.
+ */
+/** Payload dei template del giocatore: se non si risolvono (ruolo sbagliato, id malformato) la risposta è «non più attiva». */
+const PLAYER_TAP_PAYLOAD = /^p(op|cf|ex):/;
+
+async function handlePlayerTap(buttonId: string, from: string, userId: string, messageId: string, role: "player" | "gestore"): Promise<boolean> {
+  try {
+    const r = role === "player" ? await resolvePlayerTap(buttonId, userId, messageId) : null;
+    if (!r && !PLAYER_TAP_PAYLOAD.test(buttonId)) return false;
+    if (!r || r.kind === "stale") {
+      await sendWhatsAppText(from, STALE_TAP_TEXT);
+      return true;
+    }
+    const reply = await onInboundText({ channel: "whatsapp", user: { id: userId, role: "player" }, externalKey: from, text: r.tap.label, tap: r.tap });
+    const out = reply && "text" in reply ? reply.text : null;
+    if (out?.trim()) await sendWhatsAppText(from, out.trim());
+  } catch (e) {
+    console.error("[whatsapp] player tap failed:", (e as Error).message);
+    await sendWhatsAppText(from, "Si è verificato un problema. Riprova tra poco.").catch(() => undefined);
+  }
+  return true;
+}
+
 async function handleButton(buttonId: string, from: string, userId: string, messageId: string): Promise<void> {
   const actor: Actor = { userId, role: await roleOf(userId), channel: "whatsapp" };
   const key = `wa:btn:${messageId}`;
@@ -172,7 +198,10 @@ async function processMessage(message: WaMessage): Promise<void> {
   const role = await roleOf(userId);
   await inConversation({ userId, actorRole: role, channel: "whatsapp" }, async () => {
     await recordWhatsAppInbound(messageId, buttonId ? "button" : "session");
-    if (buttonId) return handleButton(buttonId, from, userId, messageId);
+    if (buttonId) {
+      if ((role === "player" || PLAYER_TAP_PAYLOAD.test(buttonId)) && (await handlePlayerTap(buttonId, from, userId, messageId, role))) return;
+      return handleButton(buttonId, from, userId, messageId);
+    }
     if (!text) return;
     if (role === "gestore" && (await handleTypedField(from, userId, messageId, text))) return;
     const reply = await onInboundText({ channel: "whatsapp", user: { id: userId, role }, externalKey: from, text });
