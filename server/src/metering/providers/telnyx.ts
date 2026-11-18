@@ -175,10 +175,14 @@ export async function rejectCall(callControlId: string): Promise<void> {
   await telnyxPost(`/calls/${encodeURIComponent(callControlId)}/actions/reject`, { cause: "CALL_REJECTED", command_id: randomUUID() }, 8000);
 }
 
-/** Chiamata in uscita risposta: avvia l'assistente (ai_assistant_start). */
-export async function startAssistant(callControlId: string): Promise<void> {
+/**
+ * Chiamata in uscita risposta: avvia l'assistente (ai_assistant_start). Le variabili dinamiche viaggiano nel comando
+ * (secondo l'API reference «request values taking precedence» sui default del portale; da confermare su staging):
+ * la chiamata non dipende più solo dal webhook `/init` e dal suo timeout di 1500 ms (Trello #68: un `/init` lento ha fatto partire una verifica con «Come posso aiutarti?» e dati inventati).
+ */
+export async function startAssistant(callControlId: string, dynamicVariables?: Record<string, string>): Promise<void> {
   await telnyxPost(`/calls/${encodeURIComponent(callControlId)}/actions/ai_assistant_start`, {
-    assistant: { id: env.TELNYX_ASSISTANT_ID },
+    assistant: { id: env.TELNYX_ASSISTANT_ID, ...(dynamicVariables ? { dynamic_variables: dynamicVariables } : {}) },
     command_id: randomUUID(),
   }, 8000);
 }

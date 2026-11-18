@@ -7,7 +7,6 @@
  *  - POST /webhooks/telnyx/assistant/init: variabili dinamiche del Telnyx AI Assistant (brand da env).
  *  - POST /webhooks/telnyx/assistant/tools/record-structure-response: risposta della struttura -> answerCheck.
  */
-import { randomBytes } from "node:crypto";
 import express, { Router } from "express";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { env } from "../../config/env";
@@ -19,14 +18,16 @@ import { ensureOperationFor } from "../../channels/call-ops";
 import { normalizePhone } from "../../channels/phone";
 import { bearerMatches } from "../../channels/secrets";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
-import { baseVoiceVariables, todayForVoice } from "../../channels/templates";
 import { HANGUP_GRACE_MS, maxCallMs, scheduleHangup } from "../../channels/voice-hangup";
 import { identifyGestoreCaller } from "../../channels/voice-identity";
-import { clearActiveCall, getCallToken, getVoiceContext, markActiveCall, saveCallToken, setVoiceContext, storeCallResult } from "../../channels/voice-context";
+import { clearActiveCall, getCallToken, getVoiceContext, markActiveCall, setVoiceContext, storeCallResult } from "../../channels/voice-context";
 import { domainCommands } from "../../domain/commands";
-import { checkPoolOf, matchByName, registerAssistantTools, resolveNamedField, structureVariables } from "./telnyx-tools";
+import { checkPoolOf, matchByName, registerAssistantTools, resolveNamedField } from "./telnyx-tools";
+import { prepareAssistantVariables } from "../../channels/voice-variables";
+export { prepareAssistantVariables };
 import { runInOperation } from "../../metering";
-import { answerCallWithAssistant, recordCallHangup, rejectCall, startAssistant, decodeClientState } from "../../metering/providers/telnyx";
+import { answerCallWithAssistant, hangupCall, recordCallHangup, rejectCall, startAssistant, decodeClientState } from "../../metering/providers/telnyx";
+import { ProviderError } from "../../metering/providers/errors";
 
 export const telnyxVoiceRouter: Router = Router();
 export const telnyxAssistantRouter: Router = Router();
@@ -84,7 +85,11 @@ export async function onInitiated(p: CallPayload): Promise<void> {
   const op = await ensureOperationFor({ channel: "voice", actorRole: "gestore" });
   const who = authorized && caller ? await identifyGestoreCaller(caller) : { userId: null, structureIds: [] };
   await setVoiceContext(callId, { direction: "incoming", operationId: op.operationId, operationType: op.type, gestoreUserId: who.userId, structureIds: who.structureIds, peerPhone: authorized && caller ? caller : undefined });
-  if (authorized && caller) await markActiveCall(caller, callId);
+  if (authorized && caller) {
+    await markActiveCall(caller, callId);
+    // variabili pronte prima di rispondere: /init diventa una sola lettura, ben dentro i 1500 ms
+    await prepareAssistantVariables(callId).catch((e) => console.error("[voice] prepareAssistantVariables (inbound) failed:", (e as Error).message));
+  }
   await runInOperation(op, () => (authorized ? answerCallWithAssistant(callId) : rejectCall(callId)));
 }
 
@@ -104,15 +109,46 @@ function kindOfCall(p: Pick<CallPayload, "client_state">): string | undefined {
 }
 
 export async function onAnswered(p: CallPayload): Promise<void> {
+  const t0 = Date.now();
   const callId = p.call_control_id!;
   const ctx = await getVoiceContext(callId);
   const outboxId = outboxIdOfCall(p) ?? ctx?.outboxId;
   await setVoiceContext(callId, { answeredAt: new Date().toISOString(), direction: outboxId ? "outgoing" : "incoming" });
-  if (outboxId) {
-    // durata massima per modalità: copre anche l'avviso «tutto ok», che non chiama nessun tool
-    await scheduleHangup(callId, "max_duration", maxCallMs(ctx?.variables?.call_mode, ctx?.kind ?? kindOfCall(p)), ctx?.peerPhone);
-    const op = await ensureOperationFor({ outboxId, channel: "voice", actorRole: "system" });
-    await runInOperation(op, () => startAssistant(callId));
+  if (!outboxId) return;
+  // durata massima per modalità (copre anche l'avviso «tutto ok», che non chiama tool): pianificata subito, in
+  // parallelo all'avvio, così vale anche se l'avvio fallisce
+  const maxDuration = scheduleHangup(callId, "max_duration", maxCallMs(ctx?.variables?.call_mode, ctx?.kind ?? kindOfCall(p)), ctx?.peerPhone);
+  const op = await ensureOperationFor({ outboxId, channel: "voice", actorRole: "system" });
+  /** Chiusura nostra: l'esito resta «senza risposta», così la verifica può ripartire. */
+  const abort = async (why: string, e: unknown) => {
+    console.error(`[voice] ${why}, hanging up:`, (e as Error).message);
+    await setVoiceContext(callId, { startFailed: true }).catch(() => undefined);
+    await runInOperation(op, () => hangupCall(callId)).catch((err) => console.error("[voice] hangup after failed start:", (err as Error).message));
+  };
+  try {
+    // variabili preparate dal dispatcher mentre squillava: qui di norma è una sola lettura
+    let variables: Record<string, string>;
+    try {
+      variables = await prepareAssistantVariables(callId, outboxId);
+    } catch (e) {
+      // senza i dati della chiamata l'assistente partirebbe coi default («Come posso aiutarti?»): meglio chiudere
+      return await abort("outbound call without variables", e);
+    }
+    try {
+      await runInOperation(op, () => startAssistant(callId, variables));
+    } catch (e) {
+      // errore transitorio: si ripete uguale; comando rifiutato: si riprova senza variabili (le prende /init)
+      const transient = e instanceof ProviderError && e.retryable;
+      console.error(`[voice] ai_assistant_start failed (${transient ? "transient" : "rejected"}), retrying:`, (e as Error).message);
+      try {
+        await runInOperation(op, () => startAssistant(callId, transient ? variables : undefined));
+      } catch (e2) {
+        return await abort("ai_assistant_start failed twice", e2);
+      }
+    }
+    console.log("[voice] assistant started", { ms: Date.now() - t0 });
+  } finally {
+    await maxDuration;
   }
 }
 
@@ -134,7 +170,9 @@ export async function onHangup(p: CallPayload): Promise<void> {
 
   if (outboxId) {
     try {
-      await domainCommands.recordCallOutcome({ outboxId, outcome: seconds > 0 ? "answered" : "no_answer", providerRef: callId });
+      // chiusa da noi perché l'assistente non è partito: per il dominio è una chiamata senza risposta (si riprova)
+      const answered = seconds > 0 && !ctx?.startFailed;
+      await domainCommands.recordCallOutcome({ outboxId, outcome: answered ? "answered" : "no_answer", providerRef: callId });
     } catch (e) {
       console.error("[voice] recordCallOutcome failed:", (e as Error).message);
     }
@@ -178,13 +216,11 @@ telnyxAssistantRouter.post("/init", express.raw({ type: "application/json", limi
   if (p?.assistant_id !== env.TELNYX_ASSISTANT_ID || p.telnyx_conversation_channel !== "phone_call" || !p.call_control_id) {
     return res.sendStatus(403);
   }
+  const t0 = Date.now();
   try {
-    const ctx = await getVoiceContext(p.call_control_id);
-    const callToken = randomBytes(32).toString("hex");
-    await saveCallToken(callToken, { callControlId: p.call_control_id, outboxId: ctx?.outboxId, result: null });
-    const variables = ctx?.variables ?? baseVoiceVariables("inbound");
-    const extra = await structureVariables(p.call_control_id, variables);
-    return res.json({ dynamic_variables: { ...variables, ...extra, today: todayForVoice(), call_token: callToken } });
+    const dynamic_variables = await prepareAssistantVariables(p.call_control_id);
+    console.log("[assistant] init", { ms: Date.now() - t0 });
+    return res.json({ dynamic_variables });
   } catch (e) {
     console.error("[assistant] init failed:", (e as Error).message);
     return res.sendStatus(500);

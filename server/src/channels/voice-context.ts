@@ -24,6 +24,10 @@ export interface VoiceContext {
   hangupNotBefore?: string;
   /** Impostato da `call.hangup`: la chiamata è finita, i job di riaggancio non fanno nulla. */
   endedAt?: string;
+  /** Variabili dinamiche complete (con `call_token` e `today`), calcolate una volta: le usano sia `ai_assistant_start` sia `/init`. */
+  assistantVariables?: Record<string, string>;
+  /** L'assistente non è partito e la chiamata l'abbiamo chiusa noi: l'esito è «senza risposta». */
+  startFailed?: boolean;
 }
 
 const ctxKey = (callControlId: string) => `voice-ctx:${callControlId}`;
@@ -36,11 +40,11 @@ export async function getVoiceContext(callControlId: string): Promise<VoiceConte
 
 /** Unisce `patch` al contesto esistente (crea se manca). */
 export async function setVoiceContext(callControlId: string, patch: VoiceContext): Promise<void> {
-  const merged = { ...((await getVoiceContext(callControlId)) ?? {}), ...patch };
+  // merge atomico in Postgres: due webhook concorrenti (es. /init e call.answered) non si cancellano a vicenda i campi
   await db
     .insert(schema.idempotencyKeys)
-    .values({ key: ctxKey(callControlId), scope: "voice", response: merged, expiresAt: new Date(Date.now() + TTL_MS) })
-    .onConflictDoUpdate({ target: schema.idempotencyKeys.key, set: { response: merged } });
+    .values({ key: ctxKey(callControlId), scope: "voice", response: patch, expiresAt: new Date(Date.now() + TTL_MS) })
+    .onConflictDoUpdate({ target: schema.idempotencyKeys.key, set: { response: sql`coalesce(${schema.idempotencyKeys.response}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb` } });
 }
 
 /** Token del tool `record-structure-response`: una risposta sola per chiamata. */

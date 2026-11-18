@@ -43,6 +43,7 @@ export const sent = {
   telegram: [] as SentTelegram[],
   calls: [] as PlacedCall[],
   hangups: [] as string[],
+  assistantStarts: [] as { callControlId: string; dynamicVariables?: Record<string, string> }[],
   verifications: [] as { phone: string; code: string }[],
   deletedConversations: [] as string[],
   geocodes: [] as { q: string; kind: "address" | "place"; bias?: { lat: number; lng: number } }[],
@@ -105,6 +106,9 @@ export function takeFailure(t: FailableTransport): void {
   }
 }
 
+/** Errori da lanciare ai prossimi `ai_assistant_start`, uno per chiamata (Trello #68: avvio fallito). */
+export const assistantStartFailures: Error[] = [];
+
 let counter = 0;
 export const fakeId = (prefix: string) => `fake_${prefix}_${++counter}`;
 
@@ -115,11 +119,13 @@ export function resetSent(): void {
   sent.telegram.length = 0;
   sent.calls.length = 0;
   sent.hangups.length = 0;
+  sent.assistantStarts.length = 0;
   sent.verifications.length = 0;
   sent.geocodes.length = 0;
   sent.reverseGeocodes.length = 0;
   sent.deletedConversations.length = 0;
   for (const k of Object.keys(failNext)) delete failNext[k as FailableTransport];
+  assistantStartFailures.length = 0;
 }
 
 /** Ultima email inviata a un indirizzo (o l'ultima in assoluto). */

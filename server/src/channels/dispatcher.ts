@@ -31,6 +31,7 @@ import { nextCallTime } from "../domain/phone";
 import { audit } from "../domain/tx";
 import { renderNotification, type WaTemplate } from "./templates";
 import { isOnActiveCall, markActiveCall, setVoiceContext } from "./voice-context";
+import { prepareAssistantVariables } from "./voice-variables";
 
 const { notificationsOutbox: outbox, operations } = schema;
 type OutboxRow = typeof outbox.$inferSelect;
@@ -187,6 +188,8 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
       const res = await dialCall(target.address, { outboxId: row.id, kind });
       await setVoiceContext(res.callControlId, { outboxId: row.id, kind, variables: r.voiceVariables, peerPhone: target.address });
       await markActiveCall(target.address, res.callControlId).catch((e) => console.error("[dispatcher] markActiveCall failed:", (e as Error).message));
+      // variabili dell'assistente calcolate mentre squilla: alla risposta parte subito, coi dati giusti (Trello #68)
+      await prepareAssistantVariables(res.callControlId, row.id).catch((e) => console.error("[dispatcher] prepareAssistantVariables failed:", (e as Error).message));
       return { status: "sent", providerRef: res.callControlId };
     }
     case "pwa":

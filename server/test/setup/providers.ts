@@ -4,7 +4,7 @@
  */
 import { randomInt } from "node:crypto";
 import { beforeEach, vi } from "vitest";
-import { fakeGeocode, fakeReverseGeocode, fakeId, resetSent, sent, takeFailure } from "../fakes/providers";
+import { assistantStartFailures, fakeGeocode, fakeReverseGeocode, fakeId, resetSent, sent, takeFailure } from "../fakes/providers";
 
 vi.mock("../../src/metering/providers/resend", () => ({
   setResendClient: () => undefined,
@@ -76,7 +76,11 @@ vi.mock("../../src/metering/providers/telnyx", async (importOriginal) => ({
   },
   answerCallWithAssistant: async () => undefined,
   rejectCall: async () => undefined,
-  startAssistant: async () => undefined,
+  async startAssistant(callControlId: string, dynamicVariables?: Record<string, string>) {
+    const failure = assistantStartFailures.shift();
+    if (failure) throw failure;
+    sent.assistantStarts.push({ callControlId, dynamicVariables });
+  },
   async hangupCall(callControlId: string) {
     sent.hangups.push(callControlId);
   },

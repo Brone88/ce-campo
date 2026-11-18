@@ -16,7 +16,6 @@ import { extendHangupGrace, HANGUP_GRACE_MS, scheduleHangup } from "../../channe
 import { getCallToken, getVoiceContext, setVoiceContext, type CallToken } from "../../channels/voice-context";
 import { domainCommands, type Actor } from "../../domain/commands";
 import { recordExternalEvent } from "../../domain/external";
-import { liveCandidates, wantedCandidates } from "../../domain/slots";
 import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { runInOperation, type OperationContext } from "../../metering";
 
@@ -148,45 +147,7 @@ export async function resolveNamedField<T extends { fieldId: string }>(
   return { named, hit, outsider: named.length === 1 && !hit };
 }
 
-/**
- * The fields a check call is about: the wanted candidates, or the live ones when nobody wants any (the same pool
- * `answerCheck` uses). Null when the check is not open.
- */
-export async function checkPoolOf(checkId: string) {
-  const [check] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, checkId)).limit(1);
-  if (!check || check.status !== "CHECKING") return null;
-  return db.transaction(async (tx) => {
-    const live = await liveCandidates(tx, check);
-    const wanted = await wantedCandidates(tx, check, live);
-    return { check, live, pool: wanted.length > 0 ? wanted : live };
-  });
-}
-
-/** Campi (solo nomi) della struttura della chiamata, per il match dei nomi. Nessun dato di giocatori. */
-export async function structureVariables(callControlId: string, existing: Record<string, string>): Promise<Record<string, string>> {
-  const ctx = await getVoiceContext(callControlId);
-  let ids = ctx?.structureIds ?? [];
-  if (ctx?.outboxId) {
-    const [row] = await db.select({ s: schema.notificationsOutbox.structureId }).from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.id, ctx.outboxId)).limit(1);
-    if (row?.s) ids = [row.s];
-  }
-  if (ids.length === 0) return {};
-  const structures = await db.select({ id: schema.structures.id, name: schema.structures.name }).from(schema.structures).where(inArray(schema.structures.id, ids));
-  const fields = await db
-    .select({ name: schema.fields.name })
-    .from(schema.fields)
-    .where(and(inArray(schema.fields.structureId, ids), eq(schema.fields.status, "active")));
-  // a check call lists the wanted candidates of its check only (wanted, else live): never every field of every format
-  let checkPool: string[] | undefined;
-  if (ctx?.outboxId) {
-    const [ob] = await db.select({ p: schema.notificationsOutbox.payload }).from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.id, ctx.outboxId)).limit(1);
-    const checkId = (ob?.p as { checkId?: string } | null)?.checkId;
-    if (checkId) checkPool = (await checkPoolOf(checkId))?.pool.map((c) => c.name) ?? [];
-  }
-  const out: Record<string, string> = { fields_list: (checkPool ?? fields.map((f) => f.name)).join(", ") };
-  if (!existing.structure_name && structures.length === 1) out.structure_name = structures[0]!.name;
-  return out;
-}
+export { checkPoolOf, structureVariables } from "../../channels/voice-variables";
 
 /* ───────────────────────── report-conflict ───────────────────────── */
 

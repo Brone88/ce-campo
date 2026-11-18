@@ -18,7 +18,7 @@ Sono tool separati perché è l'assistente Telnyx a scegliere quale chiamare in 
 | Header | Valore |
 |---|---|
 | `Authorization` | `Bearer <TELNYX_TOOLS_SECRET>` (confronto a tempo costante) |
-| `x-call-token` | `{{call_token}}` (variabile dinamica restituita da `/init`; lega la richiesta alla chiamata) |
+| `x-call-token` | `{{call_token}}` (variabile dinamica preparata dal backend prima della risposta e passata in `ai_assistant_start` o restituita da `/init`; lega la richiesta alla chiamata) |
 | `Content-Type` | `application/json` |
 
 Nel portale Telnyx configurare `x-call-token` con il valore `{{call_token}}`.
@@ -118,7 +118,7 @@ Non è un webhook nostro: è il tool built-in dell'assistente (`type: hangup`; n
 | `call_mode` | sempre | `inbound`, `availability_check`, `booking_notice` |
 | `call_purpose` | sempre | `inbound` (il gestore ha chiamato), `check` (verifica disponibilita), `booking_notice` (avviso di prenotazione) |
 | `opening_line` | sempre | frase di apertura, al tu e diversa per tipo. Inbound: «Buongiorno, sono {agent}, l'assistente virtuale di {servizio}. Come posso aiutarti?». Verifica (apertura diretta, Trello #68): saluto + `question`, es. «… Hai un campo da calcio a 5 libero <slot>?». Avviso: «… Ti avviso di una nuova prenotazione: {giocatore} ha prenotato {campo}, {slot}. Codice C, C, 7, K, 4, M. È tutto a posto?» (le parti vuote saltano senza lasciare punteggiatura) |
-| `today` | sempre | data di oggi in Europe/Rome, calcolata a `/init`: «venerdì 13 novembre 2026 (2026-11-13)»; serve a convertire «domani» nei parametri dei tool |
+| `today` | sempre | data di oggi in Europe/Rome, calcolata dal backend quando prepara le variabili: «venerdì 13 novembre 2026 (2026-11-13)»; serve a convertire «domani» nei parametri dei tool |
 | `call_token` | sempre | token da passare nell'header `x-call-token` dei tool |
 | `fields_list` | sempre (vuota se la struttura non è nota) | nomi dei campi attivi separati da virgola, per riconoscere i nomi dettati. Nelle chiamate di verifica: solo i campi ancora voluti dai giocatori per quel formato (candidati), non tutti i campi della struttura |
 | `football_type` | sempre (vuota fuori dalle verifiche) | formato della verifica, «calcio a 5» |
@@ -133,7 +133,9 @@ Le variabili facoltative (`structure_name`, `fields_list`, `field_name`, `slot`,
 
 Nelle chiamate di verifica non viene passato nessun dato personale del giocatore (verifiche anonime).
 
-**Default nel portale** (`dynamic_variables` dell'assistente, usati se `/init` non risponde entro 1500 ms): `agent_name` e `service_name` = brand, `call_mode` = `inbound`, `opening_line` = apertura inbound al tu, tutte le altre variabili sopra vuote. Con `/init` scaduto i tool falliscono (manca `call_token`): il prompt in quel caso chiude la chiamata. `call_context` non esiste più.
+**Da dove arrivano le variabili** (Trello #68). Il 2026-11-18 alle 17:22 UTC un `/init` arrivato dopo i 1500 ms ha fatto partire una verifica con i default del portale («Come posso aiutarti?»); l'assistente ha poi inventato giorno e formato. Da allora il backend calcola le variabili complete (con `call_token` e `today`) una sola volta e le salva nel contesto della chiamata (`assistantVariables`): per le chiamate in uscita subito dopo la composizione, mentre squilla (dispatcher); per quelle in ingresso in `call.initiated`, prima di rispondere. Alla risposta di una chiamata in uscita le passa in `ai_assistant_start` (`assistant.dynamic_variables`; secondo l'API reference i valori del comando hanno la precedenza sui default). `/init` le rilegge con una sola query e restituisce le stesse, con lo stesso token. Una chiamata in uscita senza variabili viene chiusa subito. Se l'avvio fallisce si riprova una volta (uguale per un errore transitorio, senza variabili se Telnyx rifiuta il comando), poi si chiude; queste chiamate chiuse da noi risultano «senza risposta» (`startFailed`), così la verifica può ripartire. La durata massima si pianifica prima dell'avvio, quindi vale anche se l'avvio fallisce. Durate nei log: `[assistant] init` e `[voice] assistant started`.
+
+**Default nel portale** (`dynamic_variables` dell'assistente, usati solo se nessuna delle due strade porta le variabili): `agent_name` e `service_name` = brand, `call_mode` = `inbound`, `opening_line` = apertura inbound al tu, tutte le altre variabili sopra vuote, compresa `today`. Il prompt riconosce questo caso da `today` vuota: non usa tool, non inventa, si scusa e chiude. `call_context` non esiste più.
 
 ## Istruzioni dell'assistente (copia versionata)
 
@@ -144,6 +146,7 @@ Sei {{agent_name}}, l'assistente vocale AI di {{service_name}}, un servizio ital
 
 Tipo di chiamata: {{call_mode}}.
 Oggi è {{today}}.
+Se qui sopra la data di oggi è vuota, i dati della chiamata non ti sono arrivati: non usare tool, non inventare motivi, giorni o orari; scusati, di' che c'è stato un problema tecnico, saluta e usa il tool hangup.
 Struttura: {{structure_name}}.
 Campi della struttura (nelle verifiche, quelli tra cui scegliere): {{fields_list}}.
 

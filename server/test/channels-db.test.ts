@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { failNext, lastEmailCode, sent } from "./fakes/providers";
+import { assistantStartFailures, failNext, lastEmailCode, sent } from "./fakes/providers";
 import { ProviderError } from "../src/metering/providers/errors";
 import { domainCommands } from "../src/domain/commands";
 
@@ -723,18 +723,77 @@ describe.skipIf(!url)("channels with a real database", () => {
         }
       });
 
+      it("onAnswered of an outbound call passes the full variables to ai_assistant_start; /init returns the same ones", async () => {
+        const { phone, row } = await setup("check.fallback_call");
+        await M.dispatcher.processRow(row);
+        const id = sent.calls.at(-1)!.callControlId;
+        await M.webhook.onAnswered({ call_control_id: id, client_state: Buffer.from(JSON.stringify({ outboxId: row.id })).toString("base64") });
+        const start = sent.assistantStarts.find((s) => s.callControlId === id)!;
+        const dv = start.dynamicVariables!;
+        expect(dv.call_mode).toBe("availability_check");
+        expect(dv.opening_line).not.toMatch(/Come posso aiutarti/);
+        expect(dv.opening_line).toContain(dv.question!);
+        expect(dv.today).toBeTruthy();
+        expect((await M.voice.getCallToken(dv.call_token!))?.callControlId).toBe(id);
+        // /init (Telnyx può chiamarlo comunque): stesse variabili, stesso token, nessun nuovo token
+        const { prepareAssistantVariables } = await import("../src/routes/webhooks/telnyx-voice");
+        expect(await prepareAssistantVariables(id)).toEqual(dv);
+        expect(phone).toBeTruthy();
+      });
+
       it("onAnswered of an inbound call schedules nothing", async () => {
         await M.webhook.onAnswered({ call_control_id: `in-${randomUUID()}` });
         expect(hangups).toHaveLength(0);
       });
 
-      it("onAnswered without a voice context takes the max duration from the client_state kind", async () => {
+      it("an outbound call without its voice variables is hung up at once, never started with the portal defaults", async () => {
         const id = `cc-${randomUUID()}`;
-        const before = Date.now();
         await M.webhook.onAnswered({ call_control_id: id, client_state: Buffer.from(JSON.stringify({ outboxId: randomUUID(), kind: "booking.notice" })).toString("base64") });
-        expect(hangups[0]).toMatchObject({ id, reason: "max_duration" });
-        expect(hangups[0]!.at.getTime() - before).toBeGreaterThanOrEqual(149_000);
-        expect(hangups[0]!.at.getTime() - before).toBeLessThan(160_000);
+        expect(sent.assistantStarts.find((s) => s.callControlId === id)).toBeUndefined();
+        expect(sent.hangups).toContain(id);
+      });
+
+      it("the dispatcher prepares the variables while the phone rings; onAnswered reuses them", async () => {
+        const { row } = await setup("booking.notice");
+        await M.dispatcher.processRow(row);
+        const id = sent.calls.at(-1)!.callControlId;
+        const ready = (await M.voice.getVoiceContext(id))?.assistantVariables;
+        expect(ready?.call_mode).toBe("booking_notice");
+        expect(ready?.call_token).toBeTruthy();
+        await M.webhook.onAnswered({ call_control_id: id, client_state: Buffer.from(JSON.stringify({ outboxId: row.id })).toString("base64") });
+        expect(sent.assistantStarts.find((s) => s.callControlId === id)?.dynamicVariables).toEqual(ready);
+      });
+
+      it("ai_assistant_start rejected with the variables: retried once without them", async () => {
+        const { row } = await setup("check.fallback_call");
+        await M.dispatcher.processRow(row);
+        const id = sent.calls.at(-1)!.callControlId;
+        assistantStartFailures.push(new ProviderError("Telnyx 422: invalid", "telnyx", false, "10015"));
+        await M.webhook.onAnswered({ call_control_id: id, client_state: Buffer.from(JSON.stringify({ outboxId: row.id })).toString("base64") });
+        const start = sent.assistantStarts.find((s) => s.callControlId === id);
+        expect(start).toBeDefined();
+        expect(start!.dynamicVariables).toBeUndefined();
+        expect(sent.hangups).not.toContain(id);
+        expect(hangups.some((h) => h.id === id && h.reason === "max_duration")).toBe(true);
+      });
+
+      it("ai_assistant_start failing twice: hung up, max duration still scheduled, outcome no_answer", async () => {
+        const { row } = await setup("check.fallback_call");
+        await M.dispatcher.processRow(row);
+        const id = sent.calls.at(-1)!.callControlId;
+        assistantStartFailures.push(new ProviderError("Telnyx 503", "telnyx", true, "99"), new ProviderError("Telnyx 503", "telnyx", true, "99"));
+        await M.webhook.onAnswered({ call_control_id: id, client_state: Buffer.from(JSON.stringify({ outboxId: row.id })).toString("base64") });
+        expect(sent.assistantStarts.find((s) => s.callControlId === id)).toBeUndefined();
+        expect(sent.hangups).toContain(id);
+        expect(hangups.some((h) => h.id === id && h.reason === "max_duration")).toBe(true);
+        expect((await M.voice.getVoiceContext(id))?.startFailed).toBe(true);
+      });
+
+      it("concurrent context writes keep both fields (atomic merge)", async () => {
+        const id = `cc-${randomUUID()}`;
+        await Promise.all([M.voice.setVoiceContext(id, { answeredAt: "2026-11-18T17:00:00.000Z" }), M.voice.setVoiceContext(id, { endedAt: "2026-11-18T17:01:00.000Z" })]);
+        const ctx = await M.voice.getVoiceContext(id);
+        expect(ctx).toMatchObject({ answeredAt: "2026-11-18T17:00:00.000Z", endedAt: "2026-11-18T17:01:00.000Z" });
       });
 
       it("the worker hangs up unless the call ended or the line passed to another call", async () => {
