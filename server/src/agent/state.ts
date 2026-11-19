@@ -87,9 +87,21 @@ export interface AgentScope {
   last?: { options: NumberedOption[] };
   /** Esiti di azioni deterministiche non ancora viste dal modello. */
   notes: string[];
+  /** Avvisi del giocatore gia presenti in questa chat (`booked:<id>`, `exhausted:<id>`): non si ripetono come messaggio. */
+  noticeKeys?: string[];
   /** Indirizzi proposti da `set_home_location` quando il geocoder ne trova piu di uno (scelta per etichetta esatta). */
   addressCandidates?: { items: Array<{ label: string; lat: number; lng: number }>; createdAt: string };
 }
+
+const MAX_NOTICE_KEYS = 50;
+
+/** Registra che la chat ha gia mostrato l'esito `key` (tetto come le `notes`: restano i piu recenti). */
+export function markNotice(scope: AgentScope, key: string): void {
+  if (scope.noticeKeys?.includes(key)) return;
+  scope.noticeKeys = [...(scope.noticeKeys ?? []), key].slice(-MAX_NOTICE_KEYS);
+}
+
+export const hasNotice = (scope: AgentScope, key: string): boolean => scope.noticeKeys?.includes(key) ?? false;
 
 export const emptyScope = (): AgentScope => ({ proposals: {}, pending: {}, notes: [] });
 

@@ -33,7 +33,7 @@ import { dayLabel, euro, hhmm, slotLabel } from "./format";
 import { draftToSearch } from "./draft";
 import { gestoreFields, pendingChecks, playerBooking, structureBooking } from "./queries";
 import { buildDelegationSpec } from "./tools/delegation-spec";
-import { newId, type DraftState, type ProposalState, type RecapState } from "./state";
+import { markNotice, newId, type DraftState, type ProposalState, type RecapState } from "./state";
 import { operationOfCheck, type TurnCtx } from "./turn";
 import { bookingCard, completeAccessWidgets, searchConfirmWidget, searchWidgets, structurePickerWidget } from "./widgets";
 
@@ -96,7 +96,8 @@ async function retireExhaustedNotice(t: TurnCtx, searchId: string): Promise<void
 
 /** A refusal or a failed «Sì» in this turn closed the search without availability: cards, note and the proposal as reply. */
 async function closedInTurn(t: TurnCtx, searchId: string, what: string): Promise<{ ok: boolean; text: string; code: string }> {
-  // TODO(#60): dedupe key for the no-availability reply goes here
+  // the chat already carries the closure: the outbox notice is not repeated as a message (#60)
+  markNotice(t.conv.scope, `exhausted:${searchId}`);
   const closed = await getSearch(searchId);
   if (closed) t.widgets.push(...searchWidgets(t, closed));
   await retireExhaustedNotice(t, searchId);
@@ -279,7 +280,7 @@ export async function startSearch(t: TurnCtx, recapId: string, actionId?: string
   // player can retry with other structures or another time.
   if (r.search.status === "NO_AVAILABILITY") {
     // the cards of the closed search are already pushed above
-    // TODO(#60): dedupe key for the no-availability reply goes here
+    markNotice(t.conv.scope, `exhausted:${r.search.id}`);
     await retireExhaustedNotice(t, r.search.id);
     note(t, "La ricerca è partita ma si è chiusa subito senza disponibilità: proponi altre strutture o un altro orario.");
     return { ok: true, text: t.c.text.noAvailabilityProposal, code: "no_availability" };
@@ -321,6 +322,7 @@ export async function optionAnswer(t: TurnCtx, kind: "accept" | "decline", searc
       const b = await playerBooking(t.user.id, r.bookingId);
       if (b) t.widgets.push(bookingCard(t, b));
       note(t, `L'utente ha accettato un campo: prenotazione ${r.code}.`);
+      markNotice(t.conv.scope, `booked:${r.bookingId}`);
       dropConsumed(t, `option:${optionId}`);
       return { ok: true, text: t.c.text.meetOnField };
     }
@@ -386,6 +388,7 @@ export async function acceptAlt(t: TurnCtx, bookingId: string, fieldId: string):
   dropConsumed(t, `alt:${bookingId}:${fieldId}`);
   const nb = await playerBooking(t.user.id, r.newBookingId);
   if (nb) t.widgets.push(bookingCard(t, nb));
+  markNotice(t.conv.scope, `booked:${r.newBookingId}`);
   note(t, `L'utente ha autorizzato l'alternativa: nuova prenotazione ${r.code}.`);
   return { ok: true, text: t.c.text.meetOnField };
 }
@@ -727,7 +730,8 @@ export async function executeCommand(
       return { text: "Va bene, tengo la ricerca attuale.", done: true };
     case "alt_request": {
       const r = await requestAlternatives(t, s("bookingId"));
-      return { text: r.text };
+      // alternatives proposed: the conflict card's buttons are spent
+      return { text: r.text, done: r.status === "ok" };
     }
     case "alt_accept":
       return acceptAlt(t, s("bookingId"), s("fieldId")).then((r) => ({ text: r.text, done: r.ok }));

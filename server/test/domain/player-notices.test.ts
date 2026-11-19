@@ -1,0 +1,382 @@
+import { randomUUID } from "node:crypto";
+import { and, eq, like } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { ChatWidget } from "@cecampo/shared";
+import { World, answer, bookingOfSearch, closeDb, db, delegate, gestoreActor, hasDb, migrateOnce, optionState, outbox, resetConfig, schema, search, slot } from "./helpers";
+import { declineOption, reportConflict } from "../../src/domain";
+import { recordPlayerNotice } from "../../src/agent/orchestrator";
+import { handleTurn } from "../../src/agent";
+import { loadConversation } from "../../src/agent/state";
+import { flushPlayerNotices, processRow } from "../../src/channels/dispatcher";
+import { setOpenAIClient } from "../../src/metering/providers/openai";
+import { sent } from "../fakes/providers";
+
+type Step = (params: { input: unknown }) => { text?: string; calls?: Array<{ name: string; args: unknown }> };
+interface Item {
+  role: string;
+  content: string;
+}
+
+/** Client OpenAI finto al confine del provider: registra le chiamate di `conversations.items.create` e consuma lo script dei giri. */
+function fakeOpenAI(script: Step[] = []) {
+  const itemCalls: Array<{ conversationId: string; items: Item[]; firstId: string }> = [];
+  let n = 0;
+  setOpenAIClient({
+    conversations: {
+      create: async () => ({ id: `conv_fake_${Math.random().toString(36).slice(2, 8)}` }),
+      items: {
+        create: async (conversationId: string, params: { items: Item[] }) => {
+          const firstId = `item_${Math.random().toString(36).slice(2, 10)}`;
+          itemCalls.push({ conversationId, items: params.items, firstId });
+          return { data: [], first_id: firstId };
+        },
+      },
+    },
+    responses: {
+      create: async (params: { input: unknown }) => {
+        const step = script.shift();
+        if (!step) throw new Error("fake model: script exhausted");
+        const r = step(params);
+        return {
+          id: `resp_fake_${Math.random().toString(36).slice(2, 10)}`,
+          output: (r.calls ?? []).map((c, i) => ({ type: "function_call", call_id: `call_${++n}_${i}`, name: c.name, arguments: JSON.stringify(c.args) })),
+          output_text: r.text ?? "",
+          usage: { input_tokens: 10, output_tokens: 5, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } },
+        };
+      },
+    },
+  } as never);
+  return { itemCalls };
+}
+
+const cards = (widgets: ChatWidget[]) => widgets.filter((w): w is Extract<ChatWidget, { type: "result_card" }> => w.type === "result_card");
+
+describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trello #60)", () => {
+  const w = new World();
+  beforeAll(async () => {
+    await migrateOnce();
+    resetConfig();
+  });
+  afterAll(async () => {
+    setOpenAIClient(null);
+    await w.cleanup();
+    await closeDb();
+  });
+
+  /** Il giocatore ha anche una chat WhatsApp già avviata (e il numero collegato, dove l'avviso parte dal dispatcher). */
+  async function withWhatsApp(userId: string) {
+    const phone = `+39333${Math.floor(1000000 + Math.random() * 8999999)}`;
+    await db.insert(schema.channelLinks).values({ userId, provider: "whatsapp", externalUserId: phone, chatId: phone, isPrimary: true });
+    const conv = await loadConversation("whatsapp", phone, { id: userId, role: "player" });
+    return { phone, convId: conv.id };
+  }
+  const messagesOf = (convId: string) => db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, convId)).orderBy(schema.chatMessages.createdAt);
+  const pwaOf = async (userId: string) => {
+    const [c] = await db.select().from(schema.conversations).where(and(eq(schema.conversations.channel, "pwa"), eq(schema.conversations.externalKey, userId)));
+    return c;
+  };
+  const scopeOf = (c: { scope: unknown } | undefined) => (c!.scope as { agent: { pending: Record<string, { command: string }>; notes: string[]; noticeKeys?: string[]; last?: { options: Array<{ yes?: boolean }> } } }).agent;
+  const dispatch = async (kind: string, userId: string, attempts = 1) => {
+    const [row] = await outbox({ kind, userId });
+    expect(row).toBeTruthy();
+    await processRow({ ...row!, attempts });
+    await flushPlayerNotices();
+  };
+
+  async function offer(day: number) {
+    const w2 = new World();
+    afterAllCleanups.push(() => w2.cleanup());
+    const s1 = await w2.structure();
+    const f1 = await w2.field(s1.id);
+    const s2 = await w2.structure();
+    const f2 = await w2.field(s2.id);
+    const p = await w2.player({ order: [f1.id, f2.id] });
+    const start = slot(day);
+    const sr = await search(p.id, start);
+    await answer(s2, f2.id, start, "yes");
+    const opt = (await optionState(sr.id, f2.id))!;
+    expect(opt.state).toBe("available");
+    return { p, sr, opt, s2, f2, wa: await withWhatsApp(p.id) };
+  }
+  const afterAllCleanups: Array<() => Promise<void>> = [];
+  afterAll(async () => {
+    for (const c of afterAllCleanups) await c();
+  });
+
+  async function booked(day: number) {
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const start = slot(day, 20);
+    await delegate(s, f.id, start);
+    const p = await w.player({ order: [f.id], auto: true });
+    const b = (await bookingOfSearch((await search(p.id, start)).id))!;
+    return { s, f, p, b, wa: await withWhatsApp(p.id) };
+  }
+
+  it("player.option_available: un solo messaggio nella PWA con la sola scheda e i pulsanti Sì/No; «sì» scritto lo accetta", async () => {
+    const x = await offer(80);
+    fakeOpenAI([() => ({ calls: [{ name: "answer_option", args: { option_id: x.opt.id, answer: "accept" } }] }), () => ({ text: "Fatto." })]);
+    await dispatch("player.option_available", x.p.id);
+    const pwa = await pwaOf(x.p.id);
+    const [msg] = await messagesOf(pwa!.id);
+    expect(msg).toMatchObject({ role: "assistant", text: "Vuoi prenotare?" });
+    const ws = msg!.widgets as ChatWidget[];
+    expect(cards(ws)).toHaveLength(1);
+    expect(cards(ws)[0]).toMatchObject({ state: "available", title: x.s2.name, refs: { optionId: x.opt.id } });
+    expect(cards(ws)[0]!.actions!.map((a) => a.label)).toEqual(["Sì, prenota", "No, continua"]);
+    expect(Object.values(scopeOf(pwa).pending).map((p) => p.command).sort()).toEqual(["option_accept", "option_decline"]);
+    // un «sì» dopo l'avviso conferma l'unica azione «sì»
+    expect(scopeOf(pwa).last!.options.filter((o) => o.yes)).toHaveLength(1);
+    await handleTurn({ userId: x.p.id, role: "player", channel: "pwa", externalKey: x.p.id, input: { text: "sì" } });
+    expect(await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, x.f2.id))).toHaveLength(1);
+  });
+
+  it("player.option_available: anche nella chat WhatsApp esistente, solo testo, e il dispatcher non invia un secondo messaggio", async () => {
+    const x = await offer(81);
+    fakeOpenAI();
+    await dispatch("player.option_available", x.p.id);
+    const msgs = await messagesOf(x.wa.convId);
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]).toMatchObject({ role: "assistant", widgets: [] });
+    expect(msgs[0]!.text).toContain("ha trovato un campo libero");
+    expect(sent.whatsapp.filter((m) => m.to === x.wa.phone)).toHaveLength(1);
+    // la chat WhatsApp non ha azioni salvate né opzioni numerate
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, x.wa.convId));
+    expect(scopeOf(c).last).toBeUndefined();
+  });
+
+  it("player.booked: scheda «prenotato» nella PWA e testo in WhatsApp; un nuovo tentativo non duplica", async () => {
+    const x = await booked(82);
+    fakeOpenAI();
+    await dispatch("player.booked", x.p.id);
+    const pwa = (await pwaOf(x.p.id))!;
+    const [msg] = await messagesOf(pwa.id);
+    expect(msg).toMatchObject({ role: "assistant", text: "Prenotazione effettuata" });
+    expect(cards(msg!.widgets as ChatWidget[])[0]).toMatchObject({ state: "booked", refs: { bookingId: x.b.id } });
+    const wa = await messagesOf(x.wa.convId);
+    expect(wa).toHaveLength(1);
+    expect(wa[0]!.text).toContain("Prenotazione effettuata");
+    expect(wa[0]!.widgets).toEqual([]);
+    // secondo tentativo della stessa riga: nessuna riscrittura (push e cronologia solo al primo)
+    await dispatch("player.booked", x.p.id, 2);
+    expect(await messagesOf(pwa.id)).toHaveLength(1);
+    expect(await messagesOf(x.wa.convId)).toHaveLength(1);
+    // anche una consegna ripetuta al primo tentativo è assorbita dalla chiave booked:<id>
+    await dispatch("player.booked", x.p.id, 1);
+    expect(await messagesOf(pwa.id)).toHaveLength(1);
+    expect(scopeOf(await pwaOf(x.p.id)).noticeKeys).toEqual([`booked:${x.b.id}`]);
+  });
+
+  it("una prenotazione già mostrata in chat (chiave presente) non si ripete; l'altra chat la riceve", async () => {
+    const x = await offer(83);
+    fakeOpenAI();
+    await dispatch("player.option_available", x.p.id);
+    const pwa = (await pwaOf(x.p.id))!;
+    const msgs = await messagesOf(pwa.id);
+    const yes = cards(msgs[0]!.widgets as ChatWidget[])[0]!.actions![0]!;
+    await handleTurn({ userId: x.p.id, role: "player", channel: "pwa", externalKey: x.p.id, input: { actionId: yes.id } });
+    const before = (await messagesOf(pwa.id)).length;
+    expect(scopeOf(await pwaOf(x.p.id)).noticeKeys?.[0]).toMatch(/^booked:/);
+    await dispatch("player.booked", x.p.id);
+    expect(await messagesOf(pwa.id)).toHaveLength(before);
+    // la chat WhatsApp non l'aveva vista: la riceve (solo testo)
+    const wa = await messagesOf(x.wa.convId);
+    expect(wa.some((m) => m.text?.includes("Prenotazione effettuata"))).toBe(true);
+  });
+
+  it("player.search_exhausted: le schede della ricerca chiusa e la proposta; la chiave exhausted:<id> è registrata", async () => {
+    const w2 = new World();
+    afterAllCleanups.push(() => w2.cleanup());
+    const s = await w2.structure();
+    const f = await w2.field(s.id);
+    const p = await w2.player({ order: [f.id] });
+    const wa = await withWhatsApp(p.id);
+    const start = slot(84);
+    const sr = await search(p.id, start);
+    await answer(s, f.id, start, "no");
+    fakeOpenAI();
+    await dispatch("player.search_exhausted", p.id);
+    const pwa = (await pwaOf(p.id))!;
+    const [msg] = await messagesOf(pwa.id);
+    expect(msg!.text).toMatch(/^.*Vuoi riprovare con altre strutture o un altro orario\?$/);
+    expect(msg!.text).not.toContain("Nessuna disponibilità");
+    expect(cards(msg!.widgets as ChatWidget[])[0]).toMatchObject({ state: "unavailable", title: s.name });
+    expect(scopeOf(pwa).noticeKeys).toEqual([`exhausted:${sr.id}`]);
+    expect(await messagesOf(wa.convId)).toHaveLength(1);
+    expect(sent.whatsapp.filter((m) => m.to === wa.phone)).toHaveLength(1);
+  });
+
+  it("player.conflict: il testo porta il motivo, la scheda è in conflitto con «Sì, cerca» e «No, grazie»", async () => {
+    const x = await booked(85);
+    await reportConflict({ bookingId: x.b.id, reason: "other", details: "Campo allagato", actor: gestoreActor(x.s.gestoreId) });
+    fakeOpenAI();
+    await dispatch("player.conflict", x.p.id);
+    const pwa = (await pwaOf(x.p.id))!;
+    const [msg] = await messagesOf(pwa.id);
+    expect(msg!.text).toContain("Problema segnalato dalla struttura");
+    expect(msg!.text).toContain("Campo allagato");
+    expect(msg!.text).not.toContain("Apri l'app");
+    const card = cards(msg!.widgets as ChatWidget[])[0]!;
+    expect(card.state).toBe("conflict");
+    expect(card.actions!.map((a) => [a.label, a.action.type])).toEqual([["Sì, cerca", "command"], ["No, grazie", "text"]]);
+    expect(Object.values(scopeOf(pwa).pending).map((p) => p.command)).toContain("alt_request");
+    const wa = await messagesOf(x.wa.convId);
+    expect(wa).toHaveLength(1);
+    expect(wa[0]!.text).toContain("Problema segnalato dalla struttura");
+  });
+
+  it("la memoria del modello: addConversationItems nell'operazione del dispatcher, col testo completo; senza conversazione OpenAI finisce nelle note", async () => {
+    const x = await booked(86);
+    await reportConflict({ bookingId: x.b.id, reason: "closure", actor: gestoreActor(x.s.gestoreId) });
+    const fake = fakeOpenAI();
+    // la chat PWA ha già una conversazione OpenAI; quella WhatsApp no
+    const pwaConv = await loadConversation("pwa", x.p.id, { id: x.p.id, role: "player" });
+    await db.update(schema.conversations).set({ openaiConversationId: "conv_existing_pwa" }).where(eq(schema.conversations.id, pwaConv.id));
+    const [row] = await outbox({ kind: "player.conflict", userId: x.p.id });
+    await processRow({ ...row!, attempts: 1 });
+    await flushPlayerNotices();
+    expect(fake.itemCalls).toHaveLength(1);
+    expect(fake.itemCalls[0]!.conversationId).toBe("conv_existing_pwa");
+    const text = fake.itemCalls[0]!.items[0]!.content;
+    expect(fake.itemCalls[0]!.items[0]!.role).toBe("assistant");
+    expect(text).toContain(x.s.name);
+    expect(text).toContain(x.f.name);
+    expect(text).toContain(`#${x.b.code.replace(/^#/, "")}`);
+    expect(text).toContain("Chiusura");
+    // misurata sull'operazione dell'invio del dispatcher (quella del payload), mai su una conversation_free
+    const opId = (row!.payload as { operationId?: string }).operationId;
+    expect(opId).toBeTruthy();
+    const usage = await db.select().from(schema.usageEvents).where(like(schema.usageEvents.providerRef, `items:conv_existing_pwa:${fake.itemCalls[0]!.firstId}`));
+    expect(usage).toHaveLength(1);
+    expect(usage[0]!.operationId).toBe(opId);
+    const free = await db.select().from(schema.operations).where(and(eq(schema.operations.userId, x.p.id), eq(schema.operations.type, "conversation_free")));
+    expect(free).toHaveLength(0);
+    const [wa] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, x.wa.convId));
+    expect(scopeOf(wa).notes.some((n) => n.includes("Chiusura") && n.includes(x.s.name))).toBe(true);
+  });
+
+  it("una chat PWA con altro ruolo non viene toccata né azzerata", async () => {
+    const x = await booked(87);
+    fakeOpenAI();
+    // la riga PWA di questo utente risulta di un gestore (stato anomalo): si salta, senza azzerare
+    const conv = await loadConversation("pwa", x.p.id, { id: x.p.id, role: "player" });
+    await db.update(schema.conversations).set({ role: "gestore", scope: { agent: { proposals: {}, pending: {}, notes: ["keep"] } } }).where(eq(schema.conversations.id, conv.id));
+    await dispatch("player.booked", x.p.id);
+    const row = (await pwaOf(x.p.id))!;
+    expect(row.role).toBe("gestore");
+    expect(scopeOf(row).notes).toEqual(["keep"]);
+    expect(await messagesOf(row.id)).toHaveLength(0);
+  });
+
+  it("un utente gestore (ruolo vero nel DB) non produce nulla: nessuna chat creata", async () => {
+    const s = await w.structure();
+    fakeOpenAI();
+    await recordPlayerNotice({ userId: s.gestoreId, kind: "player.booked", payload: { code: "CC-9", structureName: "X", bookingId: randomUUID() } });
+    expect(await pwaOf(s.gestoreId)).toBeUndefined();
+  });
+
+  it("option_available già decisa (rifiutata prima dell'avviso): nessun messaggio, nota o memoria", async () => {
+    const x = await offer(88);
+    const fake = fakeOpenAI();
+    await declineOption(x.sr.id, x.opt.id, { userId: x.p.id });
+    await dispatch("player.option_available", x.p.id);
+    const pwa = await pwaOf(x.p.id);
+    if (pwa) {
+      expect(await messagesOf(pwa.id)).toHaveLength(0);
+      expect(pwa.scope).toBeNull();
+    }
+    expect(await messagesOf(x.wa.convId)).toHaveLength(0);
+    expect(fake.itemCalls).toHaveLength(0);
+  });
+
+  it("un avviso senza azioni azzera le opzioni numerate: un «sì» non conferma più una proposta più vecchia", async () => {
+    const x = await offer(89);
+    fakeOpenAI();
+    await dispatch("player.option_available", x.p.id);
+    expect(scopeOf(await pwaOf(x.p.id)).last!.options.some((o) => o.yes)).toBe(true);
+    await recordPlayerNotice({ userId: x.p.id, kind: "player.booked", payload: { code: "CC-9", structureName: "X", bookingId: randomUUID() } });
+    expect(scopeOf(await pwaOf(x.p.id)).last!.options).toEqual([]);
+  });
+
+  it("conversazione OpenAI ma nessuna operazione del dispatcher: niente scrittura in OpenAI, il testo va nelle note", async () => {
+    const x = await booked(90);
+    const fake = fakeOpenAI();
+    const conv = await loadConversation("pwa", x.p.id, { id: x.p.id, role: "player" });
+    await db.update(schema.conversations).set({ openaiConversationId: "conv_no_ctx" }).where(eq(schema.conversations.id, conv.id));
+    await recordPlayerNotice({ userId: x.p.id, kind: "player.booked", payload: { code: x.b.code, structureName: x.s.name, bookingId: x.b.id } });
+    expect(fake.itemCalls).toHaveLength(0);
+    expect(scopeOf(await pwaOf(x.p.id)).notes.some((n) => n.includes(x.s.name))).toBe(true);
+  });
+
+  it("scrittura in memoria fallita: il testo finisce comunque nelle note", async () => {
+    const x = await booked(91);
+    fakeOpenAI();
+    setOpenAIClient({ conversations: { items: { create: async () => { throw new Error("items down"); } } } } as never);
+    const conv = await loadConversation("pwa", x.p.id, { id: x.p.id, role: "player" });
+    await db.update(schema.conversations).set({ openaiConversationId: "conv_down" }).where(eq(schema.conversations.id, conv.id));
+    await dispatch("player.booked", x.p.id);
+    expect(scopeOf(await pwaOf(x.p.id)).notes.some((n) => n.includes(x.s.name))).toBe(true);
+  });
+
+  it("exhausted: l'ultimo rifiuto in chat chiude la ricerca e l'avviso non si ripete nella stessa chat PWA", async () => {
+    const w2 = new World();
+    afterAllCleanups.push(() => w2.cleanup());
+    const s1 = await w2.structure();
+    const f1 = await w2.field(s1.id);
+    const s2 = await w2.structure();
+    const f2 = await w2.field(s2.id);
+    const p = await w2.player({ order: [f1.id, f2.id] });
+    const start = slot(92);
+    const sr = await search(p.id, start);
+    await answer(s1, f1.id, start, "no");
+    await answer(s2, f2.id, start, "yes");
+    const opt = (await optionState(sr.id, f2.id))!;
+    fakeOpenAI();
+    await dispatch("player.option_available", p.id);
+    const pwa = (await pwaOf(p.id))!;
+    const msgs = await messagesOf(pwa.id);
+    const no = cards(msgs[0]!.widgets as ChatWidget[])[0]!.actions!.find((a) => a.label === "No, continua")!;
+    await handleTurn({ userId: p.id, role: "player", channel: "pwa", externalKey: p.id, input: { actionId: no.id } });
+    expect(scopeOf(await pwaOf(p.id)).noticeKeys).toEqual([`exhausted:${sr.id}`]);
+    expect(opt.id).toBeTruthy();
+    const before = (await messagesOf(pwa.id)).length;
+    await dispatch("player.search_exhausted", p.id);
+    expect(await messagesOf(pwa.id)).toHaveLength(before);
+  });
+
+  it("alternativa accettata in chat: booked:<nuova> è registrata, l'avviso non si ripete e i pulsanti del conflitto escono", async () => {
+    const w2 = new World();
+    afterAllCleanups.push(() => w2.cleanup());
+    const s1 = await w2.structure();
+    const s2 = await w2.structure();
+    const f1 = await w2.field(s1.id, { priceCents: 10000 });
+    const f2 = await w2.field(s2.id, { priceCents: 9000 });
+    const start = slot(93, 20);
+    await delegate(s1, f1.id, start);
+    await delegate(s2, f2.id, start);
+    const p = await w2.player({ order: [f1.id, f2.id], auto: true });
+    const b = (await bookingOfSearch((await search(p.id, start)).id))!;
+    await reportConflict({ bookingId: b.id, reason: "already_busy", actor: gestoreActor(s1.gestoreId) });
+    fakeOpenAI();
+    await dispatch("player.conflict", p.id);
+    const pwa = (await pwaOf(p.id))!;
+    const yes = cards((await messagesOf(pwa.id))[0]!.widgets as ChatWidget[])[0]!.actions!.find((a) => a.label === "Sì, cerca")!;
+    await handleTurn({ userId: p.id, role: "player", channel: "pwa", externalKey: p.id, input: { actionId: yes.id } });
+    // «Sì, cerca» è fatta: i pulsanti dell'avviso escono da pending
+    expect(Object.values(scopeOf(await pwaOf(p.id)).pending).some((a) => a.command === "alt_request")).toBe(false);
+    const pend = scopeOf(await pwaOf(p.id)).pending;
+    const accept = Object.entries(pend).find(([, a]) => a.command === "alt_accept");
+    expect(accept).toBeTruthy();
+    await handleTurn({ userId: p.id, role: "player", channel: "pwa", externalKey: p.id, input: { actionId: accept![0] } });
+    const [nb] = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, f2.id));
+    expect(scopeOf(await pwaOf(p.id)).noticeKeys).toContain(`booked:${nb!.id}`);
+    const before = (await messagesOf(pwa.id)).length;
+    await dispatch("player.booked", p.id);
+    const rows = await outbox({ kind: "player.booked", userId: p.id, bookingId: nb!.id });
+    await processRow({ ...rows[0]!, attempts: 1 });
+    await flushPlayerNotices();
+    const after = await messagesOf(pwa.id);
+    expect(after.filter((m) => m.text === "Prenotazione effettuata" && JSON.stringify(m.widgets).includes(nb!.id))).toHaveLength(0);
+    expect(after.length).toBeGreaterThanOrEqual(before);
+  });
+});

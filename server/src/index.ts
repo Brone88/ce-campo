@@ -1,5 +1,5 @@
 import { createApp } from "./app";
-import { startOutboxDispatcher } from "./channels/dispatcher";
+import { flushPlayerNotices, startOutboxDispatcher } from "./channels/dispatcher";
 import { env, features } from "./config/env";
 import { db, pool } from "./db/client";
 import { runMigrations } from "./db/migrate";
@@ -44,6 +44,8 @@ const shutdown = async () => {
   server.closeAllConnections?.();
   await new Promise<void>((r) => server.close(() => r()));
   await stopJobs().catch((e) => console.error("[jobs] stop failed", e));
+  // le scritture in cronologia degli avvisi in corso (al massimo 3 s)
+  await Promise.race([flushPlayerNotices(), new Promise((r) => setTimeout(r, 3000))]).catch(() => undefined);
   await pool.end().catch(() => undefined);
   process.exit(0);
 };

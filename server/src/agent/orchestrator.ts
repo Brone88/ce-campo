@@ -4,19 +4,21 @@
  *  - un TESTO: ciclo Responses con strumenti (max MAX_ROUNDS giri), dove le conferme sono gate lato server.
  * I turni della stessa conversazione sono serializzati. Tutto passa da src/metering/providers/openai.ts.
  */
-import { and, count, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { ChatActionInput, ChatCommand, ChatWidget } from "@cecampo/shared";
-import { env } from "../config/env";
+import { brand, env } from "../config/env";
+import { CONFLICT_NO_LABEL, CONFLICT_QUESTION, CONFLICT_YES_LABEL, conflictReasonOf, formatSlot, renderNotification } from "../channels/templates";
 import { db, schema } from "../db/client";
-import { bus } from "../domain";
+import { bus, getSearch } from "../domain";
+import { runInOperation, type OperationContext } from "../metering";
 import { addConversationItems, createConversation, deleteConversation } from "../metering/providers/openai";
 import { authKeyOf, dropConsumed, executeCommand } from "./commands";
 import { buildInstructions } from "./prompt";
-import { loadAgentUser } from "./queries";
-import { addMessage, listMessages, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
+import { loadAgentUser, playerBooking } from "./queries";
+import { addMessage, hasNotice, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
 import { openaiTools, callTool } from "./tools";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
-import { renderForText, validateWidgets } from "./widgets";
+import { bookingCard, renderForText, searchWidgets, validateWidgets } from "./widgets";
 
 export const MAX_ROUNDS = 6;
 
@@ -318,6 +320,194 @@ async function tellModel(t: TurnCtx, label: string, renderedText: string, assist
     await t.meter.run(() => addConversationItems(conversation, items, SIDE_CALL));
   } catch (e) {
     console.error("[agent] conversation items failed:", (e as Error).message);
+  }
+}
+
+/** Avvisi del giocatore che entrano nella cronologia delle chat (non `player.option_lost`). */
+export type PlayerNoticeKind = "player.booked" | "player.option_available" | "player.search_exhausted" | "player.conflict";
+export const PLAYER_NOTICE_KINDS: ReadonlySet<string> = new Set<PlayerNoticeKind>(["player.booked", "player.option_available", "player.search_exhausted", "player.conflict"]);
+
+export interface PlayerNoticeInput {
+  userId: string;
+  kind: PlayerNoticeKind;
+  /** Payload dell'outbox. */
+  payload: Record<string, unknown>;
+  bookingId?: string | null;
+  /** Operazione del dispatcher: la scrittura in memoria del modello è attribuita a lei, mai a una `conversation_free`. */
+  ctx?: OperationContext;
+}
+
+const asStr = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+
+/** Chiave di dedupe dell'avviso (assente: l'avviso non si deduplica). */
+function noticeKeyOf(kind: PlayerNoticeKind, payload: Record<string, unknown>, bookingId?: string | null): string | null {
+  if (kind === "player.booked") {
+    const id = bookingId ?? asStr(payload.bookingId);
+    return id ? `booked:${id}` : null;
+  }
+  if (kind === "player.search_exhausted") {
+    const id = asStr(payload.searchId);
+    return id ? `exhausted:${id}` : null;
+  }
+  return null;
+}
+
+/** Testo per il modello: tutto cio che serve a rispondere a «perché è saltata?» (struttura, campo, orario, codice, motivo). */
+function noticeModelText(kind: PlayerNoticeKind, p: Record<string, unknown>): string {
+  const place = [asStr(p.structureName), asStr(p.fieldName)].filter(Boolean).join(" · ");
+  const start = asStr(p.startAt) ? new Date(asStr(p.startAt)!) : undefined;
+  const end = asStr(p.endAt) ? new Date(asStr(p.endAt)!) : undefined;
+  const slot = start && !Number.isNaN(start.getTime()) ? formatSlot(start, end && !Number.isNaN(end.getTime()) ? end : undefined) : "";
+  const rawCode = asStr(p.code) ?? "";
+  const code = rawCode && !rawCode.startsWith("#") ? `#${rawCode}` : rawCode;
+  const what = [place, slot].filter(Boolean).join(", ");
+  switch (kind) {
+    case "player.booked":
+      return `Avviso al giocatore: prenotazione confermata ${code}${what ? ` (${what})` : ""}.`.replace(/\s+/g, " ");
+    case "player.option_available":
+      return `Avviso al giocatore: è disponibile un campo${what ? ` (${what})` : ""}. Attende che il giocatore autorizzi la prenotazione.`;
+    case "player.search_exhausted":
+      return `Avviso al giocatore: la ricerca${slot ? ` per ${slot}` : ""} si è chiusa senza disponibilità. Si possono proporre altre strutture o un altro orario.`;
+    case "player.conflict": {
+      const reason = conflictReasonOf(p);
+      return `Avviso al giocatore: la struttura ha segnalato un problema sulla prenotazione ${code}${what ? ` (${what})` : ""}${reason ? `: ${reason}` : ""}. Il giocatore può chiedere un'alternativa con gli stessi vincoli.`.replace(/\s+/g, " ");
+    }
+  }
+}
+
+/**
+ * Registra un avviso del giocatore nella cronologia delle sue chat (Trello #60): il messaggio dell'assistente in fondo alla
+ * chat della PWA (con la scheda aggiornata), il solo testo in quelle di WhatsApp/Telegram, già esistenti, dove l'avviso è
+ * già partito dal dispatcher (qui non si invia nulla). Il modello lo vede in ogni caso (conversazione OpenAI o `notes`).
+ *
+ * Passa dalla coda dei turni (`enqueue`, chiave `canale:chiave`) così non si intreccia con un turno in corso. È valido perché
+ * il dispatcher gira nel processo del server, senza repliche: con più istanze servirebbe un lock condiviso.
+ * Una chat che ha già l'esito (chiave in `scope.noticeKeys`) non lo ripete. Gli errori di una chat non fermano le altre.
+ */
+export async function recordPlayerNotice(p: PlayerNoticeInput): Promise<void> {
+  // il ruolo vero è quello del DB: un avviso del giocatore non entra nelle chat di un gestore
+  const [account] = await db.select({ role: schema.users.role }).from(schema.users).where(eq(schema.users.id, p.userId)).limit(1);
+  if (account?.role !== "player") return;
+  const user = await loadAgentUser(p.userId, "player");
+  if (!user) return;
+  const key = noticeKeyOf(p.kind, p.payload, p.bookingId);
+  const others = await db
+    .select({ channel: schema.conversations.channel, externalKey: schema.conversations.externalKey })
+    .from(schema.conversations)
+    .where(and(eq(schema.conversations.userId, user.id), eq(schema.conversations.role, "player"), inArray(schema.conversations.channel, ["telegram", "whatsapp"])));
+  const targets: Array<{ channel: AgentChannel; externalKey: string; create: boolean }> = [
+    { channel: "pwa", externalKey: user.id, create: true },
+    ...others.map((r) => ({ channel: r.channel as AgentChannel, externalKey: r.externalKey, create: false })),
+  ];
+  const results = await Promise.allSettled(targets.map((tg) => enqueue(`${tg.channel}:${tg.externalKey}`, () => recordInConversation(user, tg, p, key))));
+  for (const r of results) if (r.status === "rejected") console.error("[agent] player notice failed:", (r.reason as Error)?.message);
+}
+
+async function recordInConversation(
+  user: AgentUser,
+  tg: { channel: AgentChannel; externalKey: string; create: boolean },
+  p: PlayerNoticeInput,
+  key: string | null,
+): Promise<void> {
+  const [row] = await db
+    .select({ role: schema.conversations.role, userId: schema.conversations.userId })
+    .from(schema.conversations)
+    .where(and(eq(schema.conversations.channel, tg.channel), eq(schema.conversations.externalKey, tg.externalKey)))
+    .limit(1);
+  // loadConversation azzererebbe lo stato di una chat con altro ruolo/utente; una chat testuale mancante non si crea
+  if (row ? row.role !== "player" || row.userId !== user.id : !tg.create) return;
+  const conv = await loadConversation(tg.channel, tg.externalKey, user);
+  if (key && hasNotice(conv.scope, key)) return;
+
+  // la proposta non è più da decidere (accettata, rifiutata, persa, ricerca chiusa): in nessuna chat messaggio, nota o memoria
+  if (p.kind === "player.option_available") {
+    const sid = asStr(p.payload.searchId);
+    const live = sid ? await getSearch(sid) : undefined;
+    if (!live || live.userId !== user.id || live.status !== "OPTIONS_AVAILABLE" || !live.options.some((o) => o.optionId === asStr(p.payload.optionId))) return;
+  }
+
+  const payload = !p.payload.bookingId && p.bookingId ? { ...p.payload, bookingId: p.bookingId } : p.payload;
+  const rendered = renderNotification(p.kind, payload, brand);
+  const modelText = noticeModelText(p.kind, payload);
+  // senza operazione del dispatcher non si scrive in OpenAI (TurnMeter aprirebbe una `conversation_free`): restano le note
+  const remote = conv.openaiConversationId && p.ctx ? conv.openaiConversationId : null;
+  // senza conversazione OpenAI il modello lo legge dalle note al prossimo turno col modello
+  if (!remote) conv.scope.notes = [...conv.scope.notes, modelText];
+
+  if (tg.channel === "pwa") {
+    const t = makeTurn({ user, channel: "pwa", conv });
+    const searchOf = async () => {
+      const id = asStr(payload.searchId);
+      const s = id ? await getSearch(id) : undefined;
+      return s && s.userId === user.id ? s : undefined;
+    };
+    const bookingOf = () => (asStr(payload.bookingId) ? playerBooking(user.id, asStr(payload.bookingId)!) : Promise.resolve(undefined));
+    let text = rendered.title;
+    let widgets: ChatWidget[] = [];
+    try {
+      switch (p.kind) {
+        case "player.option_available": {
+          const s = await searchOf();
+          if (s && asStr(payload.optionId)) widgets = searchWidgets(t, s, { only: asStr(payload.optionId) });
+          break;
+        }
+        case "player.search_exhausted": {
+          const s = await searchOf();
+          if (s) widgets = searchWidgets(t, s);
+          text = t.c.text.noAvailabilityProposal;
+          break;
+        }
+        case "player.booked": {
+          const b = await bookingOf();
+          if (b) widgets = [bookingCard(t, b)];
+          break;
+        }
+        case "player.conflict": {
+          const b = await bookingOf();
+          // la domanda è quella del template, senza l'invito ad aprire l'app (qui si risponde coi pulsanti)
+          const question = CONFLICT_QUESTION;
+          const reason = conflictReasonOf(payload)?.replace(/[.!?\s]+$/, "");
+          text = [reason ? `${rendered.title}: ${reason}.` : `${rendered.title}.`, question].filter(Boolean).join(" ");
+          if (b) {
+            const card = bookingCard(t, b);
+            if (card.type === "result_card") {
+              // come i pulsanti del template WhatsApp (`pcf:`): «Sì, cerca» esegue la richiesta di alternative; «No, grazie»
+              // è un messaggio di testo al modello, che ha l'avviso in memoria
+              card.actions = [t.act(CONFLICT_YES_LABEL, "primary", "alt_request", { bookingId: b.id }, { yes: true }), t.textAction(CONFLICT_NO_LABEL, CONFLICT_NO_LABEL)];
+            }
+            widgets = [card];
+          }
+          break;
+        }
+      }
+    } catch (e) {
+      console.error("[agent] player notice widgets failed:", (e as Error).message);
+      widgets = [];
+    }
+    widgets = validateWidgets(widgets);
+    tagGroups(widgets, conv.scope.pending);
+    await addMessage(conv.id, "assistant", text, widgets);
+    const options = renderForText(text, widgets, conv.scope.pending).options;
+    // un «sì» scritto dopo l'avviso conferma la sua unica azione «sì», mai una più vecchia: anche senza azioni si azzera
+    conv.scope.last = { options };
+  } else {
+    await addMessage(conv.id, "assistant", rendered.text);
+  }
+  if (key) markNotice(conv.scope, key);
+  await saveScope(conv);
+  bus.publish({ type: "chat.message", userId: user.id, conversationId: conv.id });
+
+  if (remote) {
+    // direttamente nell'operazione del dispatcher: TurnMeter aprirebbe una `conversation_free` per ogni avviso
+    const add = () => addConversationItems(remote, [{ role: "assistant", text: modelText }], SIDE_CALL);
+    try {
+      await runInOperation(p.ctx!, add);
+    } catch (e) {
+      console.error("[agent] notice conversation items failed:", (e as Error).message);
+      // la memoria non è partita: il modello lo leggerà dalle note (ancora dentro la coda del turno)
+      conv.scope.notes = [...conv.scope.notes, modelText];
+      await saveScope(conv);
+    }
   }
 }
 

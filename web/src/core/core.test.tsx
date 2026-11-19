@@ -209,6 +209,79 @@ const searchView = (over: object = {}) => ({
   ...over,
 });
 
+describe("Scheda di ricerca in chat: viva", () => {
+  const act = (id: string, label: string) => ({ id, label, variant: "primary" as const, action: { type: "command" as const, command: "option_accept" as const } });
+  const stored = (): ChatWidget => ({
+    type: "result_card",
+    state: "available",
+    title: "Sporting Club",
+    subtitle: "Campo 5 · Il campo è disponibile, ma non riservato.",
+    priceCents: 10000,
+    refs: { searchId: uuid(10), structureId: uuid(40), optionId: uuid(30), fieldId: uuid(21) },
+    actions: [act("y", "Sì, prenota"), act("n", "No, continua")],
+  });
+  const stateOf = (c: HTMLElement) => c.querySelector("[data-state]")?.getAttribute("data-state");
+
+  test("lo stato vivo prevale su quello salvato e i pulsanti vecchi spariscono", async () => {
+    const live = searchView({ status: "COMPLETED", options: [{ ...searchView().options[0], state: "booked", optionId: null, priceCents: 9000 }] });
+    const fn = stubFetch((url) => (url.includes("/api/searches/") ? { search: live } : undefined));
+    const { container } = renderApp(<WidgetView widget={stored()} onAction={vi.fn()} />);
+    await waitFor(() => expect(stateOf(container)).toBe("booked"));
+    expect(screen.getByText("€ 90")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sì, prenota" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "No, continua" })).toBeNull();
+    expect(String(fn.mock.calls[0]![0])).toContain(`/api/searches/${uuid(10)}`);
+  });
+
+  test("con lo stesso stato i pulsanti restano; il campo e il prezzo sono quelli vivi", async () => {
+    const live = searchView({ options: [{ ...searchView().options[0], fieldName: "Campo 9", priceCents: 12000 }] });
+    stubFetch((url) => (url.includes("/api/searches/") ? { search: live } : undefined));
+    const { container } = renderApp(<WidgetView widget={stored()} onAction={vi.fn()} />);
+    expect(await screen.findByText(/Campo 9/)).toBeInTheDocument();
+    expect(screen.getByText("€ 120")).toBeInTheDocument();
+    expect(stateOf(container)).toBe("available");
+    expect(screen.getByRole("button", { name: "Sì, prenota" })).toBeInTheDocument();
+  });
+
+  test("ricerca chiusa senza disponibilità: una scheda in attesa diventa non disponibile", async () => {
+    const w: ChatWidget = { ...(stored() as Extract<ChatWidget, { type: "result_card" }>), state: "pending", actions: undefined };
+    const live = searchView({ status: "NO_AVAILABILITY", options: [{ ...searchView().options[0], state: "pending", optionId: null, fieldName: null, priceCents: null }] });
+    stubFetch((url) => (url.includes("/api/searches/") ? { search: live } : undefined));
+    const { container } = renderApp(<WidgetView widget={w} onAction={vi.fn()} />);
+    await waitFor(() => expect(stateOf(container)).toBe("unavailable"));
+    expect(screen.getByText("Calcetto 7")).toBeInTheDocument();
+  });
+
+  test("un aggiornamento in background fallito non toglie i dati vivi già arrivati", async () => {
+    const live = searchView({ status: "COMPLETED", options: [{ ...searchView().options[0], state: "booked", optionId: null }] });
+    let fail = false;
+    stubFetch((url) => (url.includes("/api/searches/") ? (fail ? new Response("{}", { status: 500 }) : { search: live }) : undefined));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <StaticConfigProvider config={testConfig()}>
+          <WidgetView widget={stored()} onAction={vi.fn()} />
+        </StaticConfigProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(stateOf(container)).toBe("booked"));
+    fail = true;
+    await qc.invalidateQueries({ queryKey: ["search"] });
+    await waitFor(() => expect(qc.getQueryState(["search", uuid(10)])?.status).toBe("error"));
+    expect(stateOf(container)).toBe("booked");
+  });
+
+  test("errore o ricerca assente: resta la scheda salvata, con i suoi pulsanti", async () => {
+    const fn = stubFetch(() => undefined);
+    const { container } = renderApp(<WidgetView widget={stored()} onAction={vi.fn()} />);
+    await waitFor(() => expect(fn).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(stateOf(container)).toBe("available");
+    expect(screen.getByRole("button", { name: "Sì, prenota" })).toBeInTheDocument();
+    expect(screen.getByText(/Il campo è disponibile, ma non riservato/)).toBeInTheDocument();
+  });
+});
+
 describe("Ricerca in corso", () => {
   test("«Sì, prenota» manda una Idempotency-Key e la riusa se il tentativo si ripete", async () => {
     const accept: Array<Record<string, string>> = [];

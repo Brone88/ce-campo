@@ -92,6 +92,15 @@ const CONFLICT_DETAILS_MAX = 300;
 /** Spazi compattati e taglio per punti di codice (mai a metà di una coppia surrogata). */
 const cut = (v: string | undefined): string | undefined => (v === undefined ? v : Array.from(v.replace(/\s+/g, " ").trim()).slice(0, CONFLICT_DETAILS_MAX).join(""));
 
+/** Domanda dell'avviso di problema sulla prenotazione (template e chat). */
+export const CONFLICT_QUESTION = "Vuoi che cerchi un'alternativa con gli stessi vincoli?";
+/** Etichette dei due bottoni dell'avviso di problema (template WhatsApp `pcf:` e chat della PWA). */
+export const CONFLICT_YES_LABEL = "Sì, cerca";
+export const CONFLICT_NO_LABEL = "No, grazie";
+
+/** Il motivo di un problema in parole: il testo del gestore se c'è, altrimenti l'etichetta (mai il codice dell'enum). */
+export const conflictReasonOf = (p: Payload): string | undefined => cut(str(p.details) ?? CONFLICT_REASON[str(p.reason) ?? ""]);
+
 const where = (p: Payload) => [str(p.structureName), str(p.fieldName)].filter(Boolean).join(" · ");
 const codeOf = (p: Payload) => {
   const c = str(p.code) ?? "";
@@ -353,7 +362,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "player.conflict":
       return {
         title: "Problema segnalato dalla struttura",
-        text: [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), "Vuoi che cerchi un'alternativa con gli stessi vincoli?", "Apri l'app per decidere."].join("\n"),
+        text: [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), CONFLICT_QUESTION, "Apri l'app per decidere."].join("\n"),
         buttons: [],
         voiceVariables: {},
         // template `problema_prenotazione`: «Sì, cerca» / «No, grazie»; il motivo è il testo del gestore, altrimenti l'etichetta
@@ -363,7 +372,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
             codeOf(p),
             place,
             slot,
-            cut(str(p.details) ?? CONFLICT_REASON[str(p.reason) ?? ""]),
+            conflictReasonOf(p),
           ].map(param),
           quickReplies: [`pcf:${bookingId}:y`, `pcf:${bookingId}:n`],
         },

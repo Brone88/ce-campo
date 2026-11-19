@@ -6,7 +6,7 @@
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import type { TapInput } from "../agent/orchestrator";
-import { formatSlot } from "./templates";
+import { CONFLICT_NO_LABEL, CONFLICT_YES_LABEL, formatSlot } from "./templates";
 
 const UUID = "[0-9a-f-]{36}";
 
@@ -40,11 +40,11 @@ export async function resolvePlayerTap(buttonId: string, userId: string, message
       .where(and(eq(schema.bookings.id, m[1]!), eq(schema.bookings.userId, userId)))
       .limit(1);
     if (!b) return { kind: "stale" };
-    if (m[2] === "y") return { kind: "tap", tap: { label: "Sì, cerca", command: "alt_request", args: { bookingId: b.id }, idempotencyKey } };
+    if (m[2] === "y") return { kind: "tap", tap: { label: CONFLICT_YES_LABEL, command: "alt_request", args: { bookingId: b.id }, idempotencyKey } };
     return {
       kind: "tap",
       tap: {
-        label: "No, grazie",
+        label: CONFLICT_NO_LABEL,
         context: `(Risposta all'avviso «Problema sulla prenotazione» #${b.code.replace(/^#/, "")}: la struttura ha segnalato un problema e il giocatore non vuole un'alternativa.)`,
         idempotencyKey,
       },

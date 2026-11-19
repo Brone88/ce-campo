@@ -15,7 +15,9 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { Row } from "../../components/Row/Row";
 import { rowLead } from "../../components/FieldVisual/rowLead";
-import { euro } from "../format";
+import { euro, priceRange } from "../format";
+import { chatStateOf, optionFieldLabel } from "../searchOption";
+import { useLiveSearchOption } from "./useLiveSearchOption";
 import styles from "./Chat.module.css";
 
 export type ActionHandler = (action: ChatAction, input?: ChatActionInput) => void;
@@ -171,24 +173,53 @@ function SearchConfirm({ widget, onAction, disabled }: WidgetViewProps & { widge
   );
 }
 
+type ResultCardWidget = Extract<ChatWidget, { type: "result_card" }>;
+
+/**
+ * Scheda di risultato. Quelle di una ricerca (`refs.searchId`) si ridisegnano dallo stato attuale: stato, campo e prezzo
+ * vengono dalla ricerca viva. I pulsanti salvati restano solo finché lo stato è quello in cui sono stati offerti: dopo
+ * sono vecchi (i nuovi arrivano col messaggio dell'avviso). Senza dati vivi si mostra la scheda salvata.
+ */
+function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widget: ResultCardWidget }) {
+  const t = useCopy();
+  const live = useLiveSearchOption(widget.refs);
+  let card = widget;
+  let showActions = true;
+  if (live) {
+    const { option, status } = live;
+    const state = chatStateOf(option, status);
+    // il testo dopo il campo («Il campo è disponibile, ma non riservato…») resta finché la scheda è «disponibile»
+    const tail = state === "available" && widget.state === "available" ? widget.subtitle?.split(" · ").slice(1) ?? [] : [];
+    card = {
+      ...widget,
+      state,
+      subtitle: [optionFieldLabel(option, t("form.sportOption", { n: option.footballType })), ...tail].join(" · "),
+      priceCents: option.priceCents ?? undefined,
+      details: option.priceCents != null ? undefined : [priceRange(option.priceMinCents, option.priceMaxCents)],
+    };
+    showActions = state === widget.state && (!widget.refs?.optionId || option.optionId === widget.refs.optionId);
+  }
+  return (
+    <ResultCard
+      state={card.state}
+      title={card.title}
+      field={card.subtitle}
+      dateTime={card.details?.join(" · ")}
+      price={card.priceCents !== undefined ? euro(card.priceCents) : undefined}
+      visual={card.visual}
+    >
+      {showActions && card.actions && card.actions.length > 0 && <ActionList actions={card.actions} onAction={onAction} disabled={disabled} />}
+    </ResultCard>
+  );
+}
+
 export function WidgetView({ widget, onAction, disabled }: WidgetViewProps) {
   switch (widget.type) {
     case "actions":
       return <ActionList actions={widget.actions} onAction={onAction} disabled={disabled} />;
 
     case "result_card":
-      return (
-        <ResultCard
-          state={widget.state}
-          title={widget.title}
-          field={widget.subtitle}
-          dateTime={widget.details?.join(" · ")}
-          price={widget.priceCents !== undefined ? euro(widget.priceCents) : undefined}
-          visual={widget.visual}
-        >
-          {widget.actions && widget.actions.length > 0 && <ActionList actions={widget.actions} onAction={onAction} disabled={disabled} />}
-        </ResultCard>
-      );
+      return <ResultCardView widget={widget} onAction={onAction} disabled={disabled} />;
 
     case "recap":
       return (

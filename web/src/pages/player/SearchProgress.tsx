@@ -8,7 +8,8 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { useToast } from "../../components/Toast/Toast";
 import { api, errorCode, newIdempotencyKey } from "../../core/api";
-import { dayOf, euro, priceRange, rangeOf, shortWhen } from "../../core/format";
+import { dayOf, rangeOf, shortWhen } from "../../core/format";
+import { optionFieldLabel, optionPriceLabel } from "../../core/searchOption";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
@@ -92,9 +93,9 @@ export function SearchProgress() {
         state={o.state}
         title={o.structureName}
         // il formato finché il gestore non ha scelto il campo, poi il campo
-        field={o.fieldName ?? t("form.sportOption", { n: o.footballType })}
+        field={optionFieldLabel(o, t("form.sportOption", { n: o.footballType }))}
         dateTime={`${dayOf(o.startAt)} · ${rangeOf(o.startAt, o.endAt)}`}
-        price={o.priceCents != null ? euro(o.priceCents) : priceRange(o.priceMinCents, o.priceMaxCents)}
+        price={optionPriceLabel(o)}
         visual={{ footballType: o.footballType, photoUrl: o.photoUrl }}
       >
         {withActions && o.state === "available" && o.optionId && (

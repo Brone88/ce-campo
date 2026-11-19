@@ -77,13 +77,15 @@ const optionState = (s: string): ChatResultState =>
   s === "available" || s === "booked" || s === "unavailable" || s === "lost" || s === "external" || s === "pending" ? s : "unavailable";
 
 /** UC05 «Risultati progressivi»: una scheda per opzione. */
-export function searchWidgets(t: TurnCtx, s: SearchView): ChatWidget[] {
+export function searchWidgets(t: TurnCtx, s: SearchView, opts: { only?: string } = {}): ChatWidget[] {
   const out: ChatWidget[] = [];
   const manual = s.mode === "manual";
   // a search closed without availability says so instead of the mode and day
   const head = s.status === "NO_AVAILABILITY" ? t.c.title.noAvailability : `${manual ? t.c.label.manual : t.c.label.automatic} · ${dayLabel(s.startAt)} · ${hhmm(s.startAt)}`;
-  out.push({ type: "info", text: head });
+  // `only` (optionId): the single card of a notice, without the search header
+  if (!opts.only) out.push({ type: "info", text: head });
   for (const o of s.options) {
+    if (opts.only && o.optionId !== opts.only) continue;
     const state = optionState(o.state);
     const actions: ChatAction[] = [];
     if (state === "available" && o.optionId && s.status === "OPTIONS_AVAILABLE") {

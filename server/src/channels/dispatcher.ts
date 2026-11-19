@@ -29,6 +29,7 @@ import { sendPush } from "./push";
 import { fallbackChannelsFor, resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
 import { nextCallTime } from "../domain/phone";
 import { audit } from "../domain/tx";
+import { PLAYER_NOTICE_KINDS, recordPlayerNotice, type PlayerNoticeKind } from "../agent/orchestrator";
 import { renderNotification, type WaTemplate } from "./templates";
 import { isOnActiveCall, markActiveCall, setVoiceContext } from "./voice-context";
 import { bindAssistantVariables, buildAssistantVariables } from "./voice-variables";
@@ -59,6 +60,14 @@ const PLAYER_KINDS = new Set<NotificationKind>([
   "player.search_exhausted",
   "player.conflict",
 ]);
+
+/** Scritture di avvisi in cronologia ancora in corso (non attese da `processRow`: un turno lungo non ferma il lotto). */
+const pendingNotices = new Set<Promise<unknown>>();
+
+/** Attende le scritture in cronologia degli avvisi avviate finora (per i test e per uno spegnimento ordinato). */
+export async function flushPlayerNotices(): Promise<void> {
+  while (pendingNotices.size > 0) await Promise.allSettled([...pendingNotices]);
+}
 
 /** Prende un lotto di righe dovute e le "affitta" (nextAttemptAt in avanti) prima di inviare. */
 export async function claimDue(limit = 10): Promise<OutboxRow[]> {
@@ -262,6 +271,13 @@ export async function processRow(row: OutboxRow): Promise<void> {
           await sendPush(userId, { title: r.title, body: r.text.split("\n")[0] ?? r.title, tag: kind }).catch((e) =>
             console.error("[dispatcher] push failed:", (e as Error).message),
           );
+          // lo stesso avviso entra nella cronologia delle chat (Trello #60): senza attendere, e senza inviare nulla
+          if (PLAYER_NOTICE_KINDS.has(kind)) {
+            const job: Promise<unknown> = recordPlayerNotice({ userId, kind: kind as PlayerNoticeKind, payload: renderPayload(row), bookingId: row.bookingId, ctx })
+              .catch((e) => console.error("[dispatcher] player notice failed:", (e as Error).message))
+              .finally(() => pendingNotices.delete(job));
+            pendingNotices.add(job);
+          }
         }
       }
     });
