@@ -12,7 +12,7 @@ tree = ET.fromstring((ROOT / "docs/figma/metadata-29-223.xml").read_text(encodin
 M = {
  "01": ("/prenota (chat home); gate «Completa il tuo accesso»", "02 §3 gate; 01 §1", "GET /api/me, GET /api/config"),
  "02": ("/prenota chat + dettatura", "01 §2.2", "POST /api/chat, POST /api/chat/transcribe"),
- "03": ("/prenota/riepilogo (FEATURE_SEARCH_RECAP)", "01 §2.2; D3", "POST /api/searches/preview, POST /api/searches, PUT /api/me/prefs"),
+ "03": ("/prenota/riepilogo", "01 §2.2; D3", "POST /api/searches/preview, POST /api/searches"),
  "04": ("/prenota/modulo", "01 §2", "GET /api/catalog, POST /api/searches/preview"),
  "05": ("/prenota/ricerca/:id", "01 §4–5", "GET /api/searches/:id, SSE /api/events"),
  "06": ("/prenota/ricerca/:id · /gestore (notifica)", "01 §5.1 punto 1, §6", "arbitraggio dominio"),

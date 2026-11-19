@@ -157,7 +157,6 @@ export function playerRouter(): Router {
       startAt: p.startAt.toISOString(),
       endAt: p.endAt.toISOString(),
       mode: p.mode,
-      recapEditable: p.recapEditable,
       criteria: p.criteria,
       effectiveFirstChoiceStructureId: p.effectiveFirstChoiceStructureId,
       orderedStructureIds: p.orderedStructureIds,
@@ -170,7 +169,7 @@ export function playerRouter(): Router {
   r.post("/searches", async (req, res) => {
     const userId = requireUserId(req);
     const b = parse(SearchRequestSchema, req.body);
-    const out = await createSearch(userId, draftOf(b), overridesOf(b), { saveAsDefault: b.saveAsDefault, channel: "pwa" });
+    const out = await createSearch(userId, draftOf(b), overridesOf(b), { channel: "pwa" });
     if (out.ok) return void res.status(201).json({ search: searchJson(out.search) });
     switch (out.error) {
       case "active_search_exists":

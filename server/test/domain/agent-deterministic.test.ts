@@ -191,7 +191,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect(fake.itemCalls[0]!.items[0]!.content).toBe("Sì, libero");
   });
 
-  it("non terminal commands keep their siblings: «Salva come predefinito» leaves «Autorizza» pending", async () => {
+  it("an old «Salva come predefinito» action replies stale, saves nothing and leaves «Autorizza» pending", async () => {
     const s = await w.structure();
     const f = await w.field(s.id);
     const p = await w.player({ order: [f.id], auto: true });
@@ -202,16 +202,23 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     ]);
     const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me", "player");
     const authorize = find(r1, "Autorizza e avvia la ricerca");
-    const save = find(r1, "Salva come predefinito");
+    // il nuovo riepilogo non offre più l'azione: ne resta una vecchia nei messaggi salvati
+    expect(allActions(r1).map((a) => a.label)).not.toContain("Salva come predefinito");
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, p.id));
+    const scope = (c!.scope as { agent: { pending: Record<string, Record<string, unknown>> } }).agent;
+    const old = scope.pending[authorize.id]!;
+    await db
+      .update(schema.conversations)
+      .set({ scope: { agent: { ...scope, pending: { ...scope.pending, "legacy-save": { ...old, command: "save_search_default", label: "Salva come predefinito", yes: false } } } } })
+      .where(eq(schema.conversations.id, c!.id));
     const fake = fakeOpenAI([]);
-    const r2 = await click(p.id, save.id, "player");
-    expect(assistant(r2).text).toContain("salvo queste preferenze");
+    const r2 = await click(p.id, "legacy-save", "player");
+    expect(assistant(r2).text).toBe("Questa azione non è più disponibile.");
     const pending = await pendingOf(p.id);
     expect(pending[authorize.id]?.command).toBe("authorize_search");
-    expect(pending[save.id]).toBeTruthy(); // non terminale: resta toccabile
-    // anche un esito non terminale viene raccontato al modello
     expect(fake.itemCalls).toHaveLength(1);
-    expect(fake.itemCalls[0]!.items[0]!.content).toBe("Salva come predefinito");
+    const [prefs] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
+    expect(prefs!.automaticBookingDefault).toBe(true); // il predefinito non si tocca da qui
   });
 
   it("a refused command (stale) keeps the action pending and tells the model", async () => {
@@ -361,7 +368,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     for (const id of ids) expect(sc.agent.pending[id]).toBeUndefined();
   });
 
-  it("text channel: after a non terminal command («2» = save default) «1» still authorizes the search", async () => {
+  it("text channel: after a non terminal command («2» = modify) «1» still authorizes the search", async () => {
     const s = await w.structure();
     const f = await w.field(s.id);
     const p = await w.player({ order: [f.id], auto: true });
@@ -373,10 +380,11 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     ]);
     const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me", "player", "telegram", key);
     expect(r1.plainText).toMatch(/1\) Autorizza e avvia la ricerca/);
-    expect(r1.plainText).toMatch(/2\) Salva come predefinito/);
+    expect(r1.plainText).not.toContain("Salva come predefinito");
+    expect(r1.plainText).toMatch(/2\) Modifica/);
     const fake = fakeOpenAI([]);
     const r2 = await say(p.id, "2", "player", "telegram", key);
-    expect(r2.plainText).toContain("salvo queste preferenze");
+    expect(r2.plainText).toContain("cosa vuoi cambiare");
     expect((await scopeOf(key)).agent.last!.options.map((o) => o.n).slice(0, 3)).toEqual([1, 2, 3]);
     await say(p.id, "1", "player", "telegram", key);
     expect(fake.remaining()).toBe(0);

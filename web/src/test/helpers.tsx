@@ -8,7 +8,6 @@ export const testConfig = (over: Partial<AppConfig> = {}): AppConfig => ({
   brand: { agentName: "AgenteProva", serviceName: "ServizioProva", companyName: "Azienda", tagline: "", poweredBy: "" },
   appMode: "dev",
   features: {
-    searchRecap: true,
     providers: {} as AppConfig["features"]["providers"],
   },
   vapidPublicKey: null,

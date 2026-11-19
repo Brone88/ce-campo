@@ -79,6 +79,8 @@ export const app = {
   "structure.fields.one": "1 campo", // TODO(copy:app)
   "structure.fields.many": "{n} campi", // TODO(copy:app)
   "prefs.structureExcludedNote": "Una struttura esclusa non verrà contattata né prenotata, anche se è libera.", // TODO(copy:app): il Figma parla di campo, le preferenze ora sono per struttura
+  "search.form.autoBooking": "Prenotazione automatica", // TODO(copy:app)
+  "search.recap.start": "Avvia ricerca disponibilità", // TODO(copy:app)
   "search.recap.excludedStructuresNote": "Sono escluse le strutture che hai disattivato nel profilo. I prezzi sono quelli autorizzati.", // TODO(copy:app): il Figma parla di campi
   "prefs.structureIncluded": "Inclusa", // TODO(copy:app)
   "prefs.structureExcluded": "Esclusa", // TODO(copy:app)

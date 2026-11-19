@@ -13,15 +13,6 @@ const empty = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefi
 const str = () => z.preprocess(empty, z.string().optional());
 const strDefault = (d: string) => z.preprocess(empty, z.string().default(d));
 const num = (d: number) => z.preprocess(empty, z.coerce.number().default(d));
-const toBool = (v: unknown) => {
-  v = empty(v);
-  if (typeof v !== "string") return v;
-  const s = v.trim().toLowerCase();
-  if (s === "true" || s === "1") return true;
-  if (s === "false" || s === "0") return false;
-  return v; // fallisce la validazione boolean
-};
-const bool = (d: boolean) => z.preprocess(toBool, z.boolean().default(d));
 
 export const EnvSchema = z.object({
   // App
@@ -42,9 +33,6 @@ export const EnvSchema = z.object({
   BRAND_COMPANY_NAME: strDefault(BRAND_DEFAULTS.BRAND_COMPANY_NAME),
   BRAND_TAGLINE: strDefault(BRAND_DEFAULTS.BRAND_TAGLINE),
   BRAND_POWERED_BY: strDefault(BRAND_DEFAULTS.BRAND_POWERED_BY),
-
-  // Feature
-  FEATURE_SEARCH_RECAP: bool(true),
 
   // Gestore
   GESTORE_CHECK_FALLBACK_MINUTES: num(15),
@@ -255,7 +243,6 @@ export function computeBrand(e: Env): AppConfig["brand"] {
 
 export function computeFeatures(e: Env): AppConfig["features"] {
   return {
-    searchRecap: e.FEATURE_SEARCH_RECAP,
     providers: computeProviders(e),
   };
 }

@@ -29,9 +29,9 @@ Le schermate «Sites mobile» vanno rese in stile Tavole (D7). L'admin è su un'
 
 ## UC 03 · Giocatore · Riepilogo e modalità · `33:292`
 
-- **Route PWA:** /prenota/riepilogo (FEATURE_SEARCH_RECAP)
+- **Route PWA:** /prenota/riepilogo
 - **Regola:** 01 §2.2; D3
-- **Backend:** POST /api/searches/preview, POST /api/searches, PUT /api/me/prefs
+- **Backend:** POST /api/searches/preview, POST /api/searches
 
 | Nodo | Schermata | Tipo |
 |---|---|---|

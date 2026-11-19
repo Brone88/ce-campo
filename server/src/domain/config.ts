@@ -8,7 +8,6 @@ export const SLOT_MINUTES = 90;
 export const SLOT_MS = SLOT_MINUTES * 60_000;
 
 export interface DomainConfig {
-  featureSearchRecap: boolean;
   gestoreCheckFallbackMinutes: number;
   /** After a «sì» without a field, minutes before the fallback call asks which field. */
   gestoreFieldChoiceMinutes: number;
@@ -21,7 +20,6 @@ export interface DomainConfig {
 }
 
 export const domainConfig: DomainConfig = {
-  featureSearchRecap: env.FEATURE_SEARCH_RECAP,
   gestoreCheckFallbackMinutes: env.GESTORE_CHECK_FALLBACK_MINUTES,
   gestoreFieldChoiceMinutes: env.GESTORE_FIELD_CHOICE_MINUTES,
   phoneRetryIntervalMin: env.PHONE_RETRY_INTERVAL_MIN,

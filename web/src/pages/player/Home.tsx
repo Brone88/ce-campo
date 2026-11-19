@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { DeletionCancelledNote } from "../../components/AccountDeletion/AccountDeletion";
-import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { api } from "../../core/api";
 import { clearResume } from "../../core/draft";
@@ -56,7 +55,6 @@ export function PlayerHome() {
                 </div>
               )}
               <ActionButton to="/prenota/modulo">{t("action.usa-il-modulo")}</ActionButton>
-              {empty && <InfoNote>{t("player.home.abilitato-a-prenotare")}</InfoNote>}
             </>
           ) : (
             <ResultCard state="pending" title={t("player.home.completa-il-tuo-accesso")} field={t("player.home.puoi-parlare-con-agentname-per-invia")}>

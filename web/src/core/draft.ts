@@ -3,12 +3,11 @@
  * Sta in sessionStorage solo per sopravvivere a un ricaricamento: se non è disponibile (finestra privata,
  * dati bloccati) l'app funziona comunque, la bozza vive in memoria.
  */
-import type { SearchMode, SearchRequest } from "@cecampo/shared";
+import type { SearchRequest } from "@cecampo/shared";
 
 export interface SearchDraft {
+  /** Porta con sé la modalità scelta nel modulo (`overrides.mode`, valida per la sola ricerca). */
   request: SearchRequest;
-  /** Modalità scelta nel modulo (override della sola ricerca); null = quella del profilo. */
-  mode: SearchMode | null;
 }
 
 const KEY = "cecampo.searchDraft";

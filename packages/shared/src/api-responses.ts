@@ -130,7 +130,6 @@ export const SearchPreviewResponseSchema = z.object({
   startAt: iso,
   endAt: iso,
   mode: z.enum(SEARCH_MODES),
-  recapEditable: z.boolean(),
   criteria: z.object({
     footballType: z.number().nullable().optional(),
     environment: z.enum(ENVIRONMENTS).nullable().optional(),

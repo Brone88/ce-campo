@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { FOOTBALL_TYPES, type Environment, type FootballType, type SearchMode, type SearchRequest } from "@cecampo/shared";
+import { FOOTBALL_TYPES, type Environment, type FootballType, type SearchRequest } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
-import { ModeSelector } from "../../components/ModeSelector/ModeSelector";
+import { CheckField } from "../../components/CheckField/CheckField";
 import { Row } from "../../components/Row/Row";
-import { useFeatures } from "../../config/ConfigProvider";
 import { api } from "../../core/api";
-import { clearResume, saveDraft } from "../../core/draft";
+import { clearResume, loadDraft, saveDraft } from "../../core/draft";
 import { isoToLocal, localToIso, nextFridayAt21, priceRange } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
@@ -22,17 +21,21 @@ import { rowLead } from "../../components/FieldVisual/rowLead";
 export function SearchForm() {
   const t = useCopy();
   const navigate = useNavigate();
-  const { searchRecap } = useFeatures();
   useEffect(() => clearResume(), []);
   const prefs = useQuery({ queryKey: ["me", "prefs"], queryFn: () => api.me.prefs() });
 
-  const [startLocal, setStartLocal] = useState(() => isoToLocal(nextFridayAt21().toISOString()));
-  const [type, setType] = useState<FootballType>(5);
-  const [radius, setRadius] = useState(10);
-  const [env, setEnv] = useState<Environment | "">("");
-  const [price, setPrice] = useState("");
-  const [mode, setMode] = useState<SearchMode | null>(null);
-  const [seeded, setSeeded] = useState(false);
+  /** «Modifica» dal riepilogo: il modulo riparte dalla bozza, modalità compresa, non dai valori del profilo. */
+  const fromRecap = (useLocation().state as { fromRecap?: boolean } | null)?.fromRecap === true;
+  const [draft] = useState(() => (fromRecap ? loadDraft()?.request ?? null : null));
+
+  const [startLocal, setStartLocal] = useState(() => isoToLocal(draft?.startAt ?? nextFridayAt21().toISOString()));
+  const [type, setType] = useState<FootballType>((draft?.footballType as FootballType | undefined) ?? 5);
+  const [radius, setRadius] = useState(draft?.radiusKm ?? 10);
+  const [env, setEnv] = useState<Environment | "">(draft?.environment ?? "");
+  const [price, setPrice] = useState(draft?.maxPriceCents != null ? String(draft.maxPriceCents / 100) : "");
+  /** «Prenotazione automatica»: vale solo per questa ricerca; null finché le preferenze non sono arrivate. */
+  const [auto, setAuto] = useState<boolean | null>(draft?.overrides?.mode ? draft.overrides.mode === "auto" : null);
+  const [seeded, setSeeded] = useState(draft !== null);
   const [dateError, setDateError] = useState(false);
 
   useEffect(() => {
@@ -43,8 +46,13 @@ export function SearchForm() {
     setRadius(p.radiusKm);
     setEnv(p.environment ?? "");
     setPrice(p.maxPriceCents != null ? String(p.maxPriceCents / 100) : "");
-    setMode(p.automaticBookingDefault ? "auto" : "manual");
+    setAuto((a) => a ?? p.automaticBookingDefault);
   }, [prefs.data, seeded]);
+
+  // preferenze non leggibili: la casella vale quello che mostra (spenta), mai il predefinito nascosto del server
+  useEffect(() => {
+    if (prefs.isError) setAuto((a) => a ?? false);
+  }, [prefs.isError]);
 
   const valid = startLocal !== "" && new Date(startLocal).getTime() > Date.now();
   const request = useMemo<SearchRequest | null>(() => {
@@ -56,9 +64,9 @@ export function SearchForm() {
       radiusKm: radius,
       environment: env === "" ? null : env,
       maxPriceCents: price !== "" && Number.isFinite(euros) ? Math.round(euros * 100) : null,
-      ...(searchRecap && mode ? { overrides: { mode } } : {}),
+      ...(auto === null ? {} : { overrides: { mode: auto ? ("auto" as const) : ("manual" as const) } }),
     };
-  }, [startLocal, type, radius, env, price, mode, searchRecap]);
+  }, [startLocal, type, radius, env, price, auto]);
 
   const preview = useQuery({
     queryKey: ["preview", request],
@@ -69,7 +77,8 @@ export function SearchForm() {
 
   const review = () => {
     if (!request || !valid) return setDateError(true);
-    saveDraft({ request, mode: searchRecap ? mode : null });
+    if (auto === null) return; // la casella non ha ancora un valore: niente modalità decisa di nascosto
+    saveDraft({ request });
     navigate("/prenota/riepilogo");
   };
 
@@ -77,9 +86,7 @@ export function SearchForm() {
   return (
     <PlayerFrame>
       <h1 className={styles.title}>{t("search.form.scegli-la-tua-partita")}</h1>
-      {searchRecap && mode && (
-        <ModeSelector value={mode} onChange={setMode} info={t("search.form.solo-per-questa-ricerca-il-profilo-n")} />
-      )}
+      <CheckField checked={auto ?? false} onChange={setAuto} label={t("search.form.autoBooking")} disabled={auto === null} />
       <div className={form.form}>
         <FieldBox label={t("search.form.sport-e-capienza")}>
           {(id) => (
@@ -138,7 +145,7 @@ export function SearchForm() {
         ))}
         {preview.data && list.length === 0 && <InfoNote>{t("form.noFields")}</InfoNote>}
       </div>
-      <ActionButton onClick={review}>{t("action.rivedi-la-richiesta")}</ActionButton>
+      <ActionButton onClick={review} disabled={auto === null}>{t("action.rivedi-la-richiesta")}</ActionButton>
     </PlayerFrame>
   );
 }

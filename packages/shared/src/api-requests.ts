@@ -85,10 +85,8 @@ export const SearchRequestSchema = z.object({
   maxPriceCents: z.number().int().nonnegative().nullable().optional(),
   radiusKm: z.number().min(0).max(48).optional(),
   location: latLng.nullable().optional(),
-  /** Solo con FEATURE_SEARCH_RECAP=true (D3); altrimenti ignorati dal dominio. */
+  /** Modalità (e ordine/esclusioni) valide solo per questa ricerca. */
   overrides: SearchOverridesSchema.optional(),
-  /** «Salva come predefinito» (UC03). */
-  saveAsDefault: z.boolean().optional(),
 });
 export type SearchRequest = z.infer<typeof SearchRequestSchema>;
 

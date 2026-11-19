@@ -49,7 +49,7 @@ describe("env parsing", () => {
     expect(() => AppConfigSchema.parse(config)).not.toThrow();
     expect(config.appMode).toBe("dev");
     expect(config.brand.agentName).toBe("Orietta");
-    expect(Object.keys(config.features).sort()).toEqual(["providers", "searchRecap"]);
+    expect(Object.keys(config.features).sort()).toEqual(["providers"]);
     expect(config.features.providers).toMatchObject({
       openai: true,
       email: true,
@@ -95,9 +95,8 @@ describe("env parsing", () => {
     expect(() => parseEnv({ ...base, APP_MODE: "demo" })).toThrow();
   });
 
-  it("treats empty strings as unset and parses booleans", () => {
-    const env = parseEnv({ ...base, FEATURE_SEARCH_RECAP: "0", AGENT_NAME: "" });
-    expect(env.FEATURE_SEARCH_RECAP).toBe(false);
+  it("treats empty strings as unset", () => {
+    const env = parseEnv({ ...base, AGENT_NAME: "" });
     expect(env.AGENT_NAME).toBe("Orietta");
   });
 

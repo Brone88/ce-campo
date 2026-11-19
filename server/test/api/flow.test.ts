@@ -86,11 +86,11 @@ describe("player API", () => {
     expect((await as(b.p.id).post(`/api/searches/${s.body.search.id}/cancel`)).status).toBe(404);
   });
 
-  it("FEATURE_SEARCH_RECAP: overrides are honoured by the recap and ignored without it (D3)", async () => {
+  it("overrides (mode, order) are honoured by the preview", async () => {
     const { p, s1, s2 } = await scenario();
     const r = await as(p.id).post("/api/searches/preview").send(searchBody(slot(14), { overrides: { mode: "auto", orderedStructureIds: [s2.id, s1.id] } }));
     expect(r.status).toBe(200);
-    expect(r.body.recapEditable).toBe(true);
+    expect(r.body).not.toHaveProperty("recapEditable");
     expect(r.body.mode).toBe("auto");
     expect(r.body.list.map((x: { structureId: string }) => x.structureId)).toEqual([s2.id, s1.id]);
   });
@@ -324,7 +324,7 @@ describe("production surface", () => {
     expect((await request(app).get("/api/me").set("X-Dev-User-Id", p.id)).status).toBe(401);
     expect((await as(p.id).get("/api/me")).status).toBe(200);
     const config = (await request(app).get("/api/config")).body;
-    expect(Object.keys(config.features).sort()).toEqual(["providers", "searchRecap"]);
+    expect(Object.keys(config.features).sort()).toEqual(["providers"]);
     // lo stato dell'abbonamento non si cambia piu' dal lato gestore
     expect((await as(p.id).put("/api/gestore/service-state").send({ serviceState: "active" })).status).toBeGreaterThanOrEqual(400);
   });

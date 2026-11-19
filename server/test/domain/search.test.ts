@@ -2,7 +2,6 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { World, closeDb, db, hasDb, migrateOnce, resetConfig, schema, search, slot, bookingsOf } from "./helpers";
 import { buildStructureList, haversineKm, type CatalogField } from "../../src/domain/catalog";
-import { setDomainConfig } from "../../src/domain/config";
 import { cancelSearch, createSearch, getActiveSearch, previewSearch } from "../../src/domain";
 import { groupLegs } from "../../src/domain/search";
 
@@ -103,7 +102,6 @@ describe.skipIf(!hasDb)("search lifecycle", () => {
     expect(prev.effectiveFirstChoiceStructureId).toBe(sb.id);
     void a;
     void c;
-    expect(prev.recapEditable).toBe(true);
     expect(prev.verification).toEqual({ ok: true, missing: [] });
     expect(prev.endAt.getTime() - prev.startAt.getTime()).toBe(90 * 60_000);
   });
@@ -214,44 +212,20 @@ describe.skipIf(!hasDb)("search lifecycle", () => {
     expect(await createSearch(lonely.id, { startAt: slot(6) })).toEqual({ ok: false, error: "no_eligible_fields" });
   });
 
-  it("FEATURE_SEARCH_RECAP=true: overrides apply to this search only; saveAsDefault is the only way to change the profile", async () => {
+  it("overrides apply to this search only and never change the profile", async () => {
     const w = world();
     const s1 = await w.structure();
     const s2 = await w.structure();
     await w.field(s1.id);
     await w.field(s2.id);
     const p = await w.player({ order: [s1.id, s2.id], auto: false });
-    const sr = await search(p.id, slot(7), { mode: "auto", orderedStructureIds: [s2.id, s1.id] });
+    const prev = await previewSearch(p.id, { startAt: slot(7) }, { mode: "auto", orderedStructureIds: [s2.id, s1.id] });
+    if ("error" in prev) throw new Error(prev.error);
+    expect(prev.mode).toBe("auto");
+    expect(prev.list.map((st) => st.structureId)).toEqual([s2.id, s1.id]);
+    const sr = await search(p.id, slot(7), { mode: "auto", orderedStructureIds: [s2.id, s1.id], excludedStructureIds: [] });
     expect(sr.mode).toBe("auto");
     expect(sr.effectiveFirstChoiceStructureId).toBe(s2.id);
-    let [prefs] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
-    expect(prefs!.automaticBookingDefault).toBe(false);
-    expect(prefs!.orderedStructureIds).toEqual([s1.id, s2.id]);
-    await cancelSearch(p.id, sr.id);
-
-    await search(p.id, slot(8), { mode: "auto", orderedStructureIds: [s2.id, s1.id] }, { saveAsDefault: true });
-    [prefs] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
-    expect(prefs!.automaticBookingDefault).toBe(true);
-    expect(prefs!.orderedStructureIds).toEqual([s2.id, s1.id]);
-  });
-
-  it("FEATURE_SEARCH_RECAP=false: the recap is read-only, overrides are ignored and the snapshot equals the profile", async () => {
-    setDomainConfig({ featureSearchRecap: false });
-    const w = world();
-    const s1 = await w.structure();
-    const s2 = await w.structure();
-    await w.field(s1.id);
-    await w.field(s2.id);
-    const p = await w.player({ order: [s1.id, s2.id], excluded: [], auto: false });
-    const prev = await previewSearch(p.id, { startAt: slot(9) }, { mode: "auto", orderedStructureIds: [s2.id], excludedStructureIds: [s1.id] });
-    if ("error" in prev) throw new Error(prev.error);
-    expect(prev.recapEditable).toBe(false);
-    expect(prev.mode).toBe("manual");
-    expect(prev.list.map((st) => st.structureId)).toEqual([s1.id, s2.id]);
-
-    const sr = await search(p.id, slot(9), { mode: "auto", orderedStructureIds: [s2.id], excludedStructureIds: [s1.id] }, { saveAsDefault: true });
-    expect(sr.mode).toBe("manual");
-    expect(sr.options.map((o) => o.structureId)).toEqual([s1.id, s2.id]);
     const [prefs] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
     expect(prefs!.automaticBookingDefault).toBe(false);
     expect(prefs!.orderedStructureIds).toEqual([s1.id, s2.id]);

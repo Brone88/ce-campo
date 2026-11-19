@@ -18,19 +18,16 @@ const sportLabel = (t: number | null | undefined) => (t ? `Calcetto ${t}` : "Cal
 /** UC03 «Prima di partire». */
 export function recapWidget(t: TurnCtx, p: SearchPreview, recap: RecapState): ChatWidget {
   const c = t.c;
-  const editable = p.recapEditable;
   const mode = recap.mode;
-  const modeOptions: ChatAction[] = editable
-    ? [
-        t.act(c.label.automatic, "secondary", "set_search_mode", { recapId: recap.id, mode: "auto" }, { selected: mode === "auto" }),
-        t.act(c.label.manual, "secondary", "set_search_mode", { recapId: recap.id, mode: "manual" }, { selected: mode === "manual" }),
-      ]
-    : [];
-  const actions: ChatAction[] = [t.act(c.label.authorize, "primary", "authorize_search", { recapId: recap.id }, { yes: true })];
-  if (editable) {
-    if (mode === "auto") actions.push(t.act(c.label.saveDefault, "secondary", "save_search_default", { recapId: recap.id }));
-    actions.push(t.act(c.label.edit, "ghost", "edit_search", { recapId: recap.id }));
-  }
+  // la chat tiene la scelta della modalità finché il widget non viene rifatto
+  const modeOptions: ChatAction[] = [
+    t.act(c.label.automatic, "secondary", "set_search_mode", { recapId: recap.id, mode: "auto" }, { selected: mode === "auto" }),
+    t.act(c.label.manual, "secondary", "set_search_mode", { recapId: recap.id, mode: "manual" }, { selected: mode === "manual" }),
+  ];
+  const actions: ChatAction[] = [
+    t.act(c.label.authorize, "primary", "authorize_search", { recapId: recap.id }, { yes: true }),
+    t.act(c.label.edit, "ghost", "edit_search", { recapId: recap.id }),
+  ];
   const end = p.endAt;
   return {
     type: "recap",
@@ -40,7 +37,7 @@ export function recapWidget(t: TurnCtx, p: SearchPreview, recap: RecapState): Ch
     mode: {
       question: c.title.modeQuestion,
       value: mode,
-      editable,
+      editable: true,
       options: modeOptions,
       description: mode === "auto" ? c.text.modeAuto : c.text.modeManual,
       scopeNote: c.text.scopeNote,

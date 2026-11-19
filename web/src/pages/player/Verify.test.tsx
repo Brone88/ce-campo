@@ -177,7 +177,7 @@ describe("Verify: ritorno da SPID", () => {
 });
 
 describe("Verify: ripresa della prenotazione", () => {
-  const draft = { request: { startAt: "2030-01-01T20:00:00.000Z", footballType: 5, radiusKm: 10, environment: null, maxPriceCents: null }, mode: null } as Parameters<typeof saveDraft>[0];
+  const draft = { request: { startAt: "2030-01-01T20:00:00.000Z", footballType: 5, radiusKm: 10, environment: null, maxPriceCents: null } } as Parameters<typeof saveDraft>[0];
 
   test("canBook, segno di ripresa e bozza portano al riepilogo", () => {
     me = meWith({ email: true, phone: true, identity: true });

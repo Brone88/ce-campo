@@ -207,7 +207,6 @@ const preview = {
   startAt: "2026-10-30T19:00:00.000Z",
   endAt: "2026-10-30T20:30:00.000Z",
   mode: "auto",
-  recapEditable: true,
   criteria: { footballType: 5, radiusKm: 10 },
   effectiveFirstChoiceStructureId: uuid(40),
   orderedStructureIds: [uuid(40)],
@@ -226,29 +225,39 @@ function notificationStub() {
 
 describe("Riepilogo (D3) e permesso push (D4)", () => {
   beforeEach(() => {
-    saveDraft({ request: { startAt: "2026-10-30T19:00:00.000Z", footballType: 5 }, mode: "auto" });
+    saveDraft({ request: { startAt: "2026-10-30T19:00:00.000Z", footballType: 5, overrides: { mode: "auto" } } });
     stubFetch((url) => {
       if (url.includes("/searches/preview")) return preview;
       if (url.endsWith("/api/searches")) return new Response(JSON.stringify({ search: searchView({ status: "SEARCHING" }) }), { status: 201 });
     });
   });
 
-  test("con searchRecap: scelta della modalità e «Salva come predefinito»", async () => {
-    renderApp(<SearchRecap />, { config: testConfig({ features: { ...testConfig().features, searchRecap: true } }) });
+  test("sola lettura: niente scelta della modalità né «Salva come predefinito», «Avvia ricerca disponibilità»", async () => {
+    renderApp(<SearchRecap />);
     expect(await screen.findByText("Sporting Club")).toBeInTheDocument();
     // una riga per struttura: i campi e l'intervallo di prezzo
     expect(screen.getByText(/2 campi · € 80–€ 100/)).toBeInTheDocument();
-    expect(screen.getAllByRole("radio")).toHaveLength(2);
-    expect(screen.getByText("Salva come predefinito")).toBeInTheDocument();
-    expect(screen.getByText("Autorizza e avvia la ricerca")).toBeInTheDocument();
-  });
-
-  test("senza searchRecap: sola lettura, solo «Autorizza e avvia la ricerca»", async () => {
-    renderApp(<SearchRecap />, { config: testConfig({ features: { ...testConfig().features, searchRecap: false } }) });
-    expect(await screen.findByText("Sporting Club")).toBeInTheDocument();
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
     expect(screen.queryByText("Salva come predefinito")).toBeNull();
-    expect(screen.getByText("Autorizza e avvia la ricerca")).toBeInTheDocument();
+    expect(screen.queryByText("Autorizza e avvia la ricerca")).toBeNull();
+    expect(screen.getByText("Modifica")).toBeInTheDocument();
+    expect(screen.getByText("Avvia ricerca disponibilità")).toBeInTheDocument();
+  });
+
+  test("la modalità scelta sul modulo parte con l'anteprima e con la creazione", async () => {
+    const fetchFn = stubFetch((url) => {
+      if (url.includes("/searches/preview")) return preview;
+      if (url.endsWith("/api/searches")) return new Response(JSON.stringify({ search: searchView({ status: "SEARCHING" }) }), { status: 201 });
+    });
+    renderApp(<SearchRecap />);
+    await screen.findByText("Sporting Club");
+    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
+    await waitFor(() => expect(fetchFn.mock.calls.some(([u]) => String(u).endsWith("/api/searches"))).toBe(true));
+    const bodyOf = (match: (u: string) => boolean) => JSON.parse(String(fetchFn.mock.calls.find(([u]) => match(String(u)))![1]!.body));
+    expect(bodyOf((u) => u.includes("/searches/preview")).overrides).toEqual({ mode: "auto" });
+    const created = bodyOf((u) => u.endsWith("/api/searches"));
+    expect(created.overrides).toEqual({ mode: "auto" });
+    expect(created).not.toHaveProperty("saveAsDefault");
   });
 
   test("il permesso push si chiede all'avvio della ricerca, non al caricamento", async () => {
@@ -256,7 +265,7 @@ describe("Riepilogo (D3) e permesso push (D4)", () => {
     renderApp(<SearchRecap />, { config: testConfig({ vapidPublicKey: "BPublicKeyDiProvaPublicKeyDiProvaPublicKeyDiProvaPublicKeyDiProva" }) });
     await screen.findByText("Sporting Club");
     expect(requestPermission).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText("Autorizza e avvia la ricerca"));
+    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
     await waitFor(() => expect(requestPermission).toHaveBeenCalledTimes(1));
   });
 

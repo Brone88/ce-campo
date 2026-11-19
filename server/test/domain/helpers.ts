@@ -41,7 +41,6 @@ export const systemActor: Actor = { userId: null, role: "system", channel: "syst
 
 export function resetConfig() {
   setDomainConfig({
-    featureSearchRecap: true,
     gestoreCheckFallbackMinutes: 15,
     gestoreFieldChoiceMinutes: 10,
     phoneRetryIntervalMin: 10,

@@ -6,7 +6,7 @@ import { runInOperation, startOperation } from "../metering";
 import { evaluateSearch } from "./availability";
 import { closeCheckOps } from "./arbitration";
 import { buildStructureList, loadCatalog, type Criteria, type ListedStructure } from "./catalog";
-import { domainConfig, SLOT_MS } from "./config";
+import { SLOT_MS } from "./config";
 import { groupPhotoUrls, optionPhotoUrls } from "./field-photo";
 import { finishSearchOp } from "./metering";
 import { ACTIVE_SEARCH, cancelOrphanChecks } from "./slots";
@@ -25,7 +25,7 @@ export interface SearchDraft {
   location?: { lat: number; lng: number } | null;
 }
 
-/** Per-search overrides of the profile (only honoured with FEATURE_SEARCH_RECAP=true, D3). */
+/** Per-search overrides of the profile (mode chosen on the form or in chat). */
 export interface SearchOverrides {
   mode?: "auto" | "manual";
   orderedStructureIds?: string[];
@@ -43,8 +43,6 @@ export interface SearchPlan {
   effectiveFirstChoiceStructureId: string | null;
   orderedStructureIds: string[];
   excludedStructureIds: string[];
-  /** false when FEATURE_SEARCH_RECAP=false: the recap is read-only. */
-  recapEditable: boolean;
 }
 
 export type PlanError = { error: "invalid_start" | "start_in_past" | "user_not_found" | "football_type_required" };
@@ -71,8 +69,7 @@ export async function buildPlan(
   if (!u) return { error: "user_not_found" };
   const [prefs] = await db.select().from(playerPrefs).where(eq(playerPrefs.userId, userId));
 
-  const recap = domainConfig.featureSearchRecap;
-  const ov = recap ? (overrides ?? {}) : {};
+  const ov = overrides ?? {};
   const orderedStructureIds = ov.orderedStructureIds ?? prefs?.orderedStructureIds ?? [];
   const excludedStructureIds = ov.excludedStructureIds ?? prefs?.excludedStructureIds ?? [];
   const mode = ov.mode ?? (prefs?.automaticBookingDefault ? "auto" : "manual");
@@ -98,7 +95,6 @@ export async function buildPlan(
     effectiveFirstChoiceStructureId: list[0]?.structureId ?? null,
     orderedStructureIds,
     excludedStructureIds,
-    recapEditable: recap,
   };
 }
 
@@ -250,8 +246,6 @@ export type CreateSearchResult =
   | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "user_not_found" | "football_type_required" };
 
 export interface CreateSearchOptions {
-  /** «Salva come predefinito» (UC03): the only explicit way to update the profile. Needs the recap enabled. */
-  saveAsDefault?: boolean;
   channel?: OperationChannel;
 }
 
@@ -275,7 +269,7 @@ export async function createSearch(
   const legsOf = plan.list.flatMap((st) => st.fields.map((f) => ({ ...f, rank: st.rank, distanceKm: st.distanceKm })));
   const snapshot = {
     version: 2,
-    createdFrom: plan.recapEditable ? "recap" : "profile",
+    createdFrom: "recap",
     mode: plan.mode,
     startAt: plan.startAt.toISOString(),
     endAt: plan.endAt.toISOString(),
@@ -339,18 +333,6 @@ export async function createSearch(
           priceCents: f.priceCents,
         })),
       );
-      if (opts.saveAsDefault && plan.recapEditable) {
-        const patch = {
-          automaticBookingDefault: plan.mode === "auto",
-          orderedStructureIds: plan.orderedStructureIds,
-          excludedStructureIds: plan.excludedStructureIds,
-          updatedAt: new Date(),
-        };
-        await tx
-          .insert(playerPrefs)
-          .values({ userId, ...patch })
-          .onConflictDoUpdate({ target: playerPrefs.userId, set: patch });
-      }
       // written through the transaction: a rollback/retry leaves no orphan `search` operation
       const op = await startOperation(
         {
@@ -369,7 +351,7 @@ export async function createSearch(
           entityId: row.id,
           actorUserId: userId,
           actorRole: "player",
-          payload: { mode: plan.mode, options: plan.list.length, fields: legsOf.length, startAt: plan.startAt, savedAsDefault: Boolean(opts.saveAsDefault && plan.recapEditable) },
+          payload: { mode: plan.mode, options: plan.list.length, fields: legsOf.length, startAt: plan.startAt },
         }),
       );
       c.events.push({ type: "search.updated", userId, searchId: row.id });

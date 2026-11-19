@@ -92,7 +92,6 @@ export function newRecap(p: { startAt: Date; footballType: number | null; enviro
     maxPriceCents: p.maxPriceCents,
     radiusKm: p.radiusKm,
     mode: p.mode,
-    saveAsDefault: false,
     shownAt: new Date().toISOString(),
   };
 }
@@ -160,7 +159,7 @@ export async function showRecap(
   });
   t.conv.scope.recap = recap;
   t.widgets.push(recapWidget(t, p, recap));
-  return { status: "recap_shown", mode: p.mode, structures: p.list.length, fields: p.list.reduce((n, st) => n + st.fieldIds.length, 0), startAt: p.startAt.toISOString(), recapEditable: p.recapEditable };
+  return { status: "recap_shown", mode: p.mode, structures: p.list.length, fields: p.list.reduce((n, st) => n + st.fieldIds.length, 0), startAt: p.startAt.toISOString() };
 }
 
 export async function startSearch(t: TurnCtx, recapId: string, actionId?: string): Promise<{ ok: boolean; text: string; code?: string }> {
@@ -169,7 +168,7 @@ export async function startSearch(t: TurnCtx, recapId: string, actionId?: string
   const denied = requireAuth(t, `search:${recapId}`);
   if (denied) return { ok: false, text: t.c.text.stale, code: denied };
   void actionId;
-  const r = await createSearch(t.user.id, draftOf(recap), { mode: recap.mode }, { saveAsDefault: recap.saveAsDefault, channel: t.channel });
+  const r = await createSearch(t.user.id, draftOf(recap), { mode: recap.mode }, { channel: t.channel });
   if (!r.ok) {
     if (r.error === "active_search_exists") {
       const a = await getActiveSearch(t.user.id);
@@ -581,16 +580,12 @@ export async function executeCommand(
       const recap = t.conv.scope.recap;
       if (!recap || recap.id !== s("recapId")) return { text: t.c.text.stale };
       const mode = s("mode") === "auto" ? "auto" : "manual";
-      const res = await showRecap(t, draftOf(recap), mode);
-      if (res.status === "recap_shown" && t.conv.scope.recap) t.conv.scope.recap.saveAsDefault = false;
+      await showRecap(t, draftOf(recap), mode);
       return { text: "" };
     }
-    case "save_search_default": {
-      const recap = t.conv.scope.recap;
-      if (!recap || recap.id !== s("recapId")) return { text: t.c.text.stale };
-      recap.saveAsDefault = true;
-      return { text: "Ok: quando avvii la ricerca salvo queste preferenze come predefinite." };
-    }
+    // rimosso dal prodotto (il predefinito si cambia solo da Account → Preferenze campi): resta nell'elenco per i messaggi già salvati
+    case "save_search_default":
+      return { text: t.c.text.stale };
     case "edit_search":
       return { text: "Dimmi cosa vuoi cambiare e aggiorno il riepilogo." };
     case "review_search": {

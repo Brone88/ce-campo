@@ -30,7 +30,6 @@ export interface RecapState {
   maxPriceCents: number | null;
   radiusKm: number;
   mode: "auto" | "manual";
-  saveAsDefault: boolean;
   shownAt: string;
 }
 

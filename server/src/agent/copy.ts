@@ -30,7 +30,6 @@ export function copy(b: AgentBrand = runtimeBrand) {
       // UC03
       authorize: "Autorizza e avvia la ricerca",
       edit: "Modifica",
-      saveDefault: "Salva come predefinito",
       automatic: "Automatica",
       manual: "Scelta manuale",
       // UC05

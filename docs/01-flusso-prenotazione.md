@@ -7,7 +7,7 @@
 ### Modifiche rispetto alla versione del 25/10
 
 - **Raggio:** 0–48 km, da UC04 (D11).
-- **Riepilogo prima dell'invio:** sempre presente; con `FEATURE_SEARCH_RECAP` è modificabile oppure in sola lettura (D3, UC03).
+- **Riepilogo prima dell'invio:** sempre presente e in sola lettura (D3, UC03).
 - **Ricerche attive:** una sola per giocatore (D6, UC11).
 - **Canale telefonico del giocatore:** non è un canale d'accesso. Il giocatore usa PWA, WhatsApp, Telegram, Email e Web Push (D4, D14).
 - **Verifica senza risposta:** dopo `GESTORE_CHECK_FALLBACK_MINUTES` parte una chiamata di fallback al gestore, nelle fasce consentite (D2, UC34).
@@ -75,9 +75,8 @@
 - Se il giocatore cambia prezzo, ora, data, sport o lista dopo aver inviato la ricerca, creare una nuova ricerca (o nuova versione esplicita), non mutare silenziosamente una richiesta già inoltrata; non alterare prenotazioni concluse.
 - Le richieste vaghe espresse in linguaggio naturale sono consentite; Orietta chiede solo i dettagli davvero mancanti **prima** di chiedere disponibilità/prenotare. Orari/prezzi alternativi richiedono autorizzazione specifica.
 - La ricerca può essere avviata da form (UC04) oppure chat o dettatura (UC02), e l'agente può rispondere con **widget interattivi** equivalenti agli input strutturati.
-- **Riepilogo e autorizzazione (UC03):** prima dell'invio il giocatore vede la modalità ereditata dal profilo, la lista filtrata con «Prima preferenza effettiva» e le alternative, e autorizza con «Autorizza e avvia la ricerca».
-  - `FEATURE_SEARCH_RECAP=true`: la modalità può cambiare solo per questa ricerca («Solo per questa ricerca · il profilo non cambia»); «Salva come predefinito» è l'unico modo esplicito per aggiornare il profilo; «Modifica» riapre il modulo.
-  - `FEATURE_SEARCH_RECAP=false`: lo stesso riepilogo, in sola lettura e costruito dalle preferenze, con il solo comando di autorizzazione.
+- **Riepilogo e autorizzazione (UC03):** prima dell'invio il giocatore vede, in sola lettura, la modalità scelta sul modulo, la lista filtrata con «Prima preferenza effettiva» e le alternative, e avvia con «Avvia ricerca disponibilità»; «Modifica» riapre il modulo.
+  - La modalità si sceglie sul modulo con la casella «Prenotazione automatica» (valore iniziale: il predefinito delle preferenze) e vale solo per questa ricerca; il predefinito si cambia solo da Account → Preferenze campi.
 - **Una sola ricerca attiva per giocatore.** Per cambiare orario o vincoli: «Interrompi e prepara nuova richiesta» oppure «Mantieni la ricerca attuale» (UC11). La ricerca interrotta non può più generare prenotazioni.
 
 ## 3. Stati e disponibilità
@@ -253,7 +252,7 @@ Ogni evento con costo di provider è collegato a un'operazione (`07-reportistica
 - [ ] Webhook/callback duplicati, risposte tardive e riconnessioni non producono doppie prenotazioni o notifica incoerente.
 - [ ] Transazioni riuscite con notifiche fallite rimangono `BOOKED`; il problema di consegna viene registrato separatamente.
 - [ ] Una sola ricerca attiva per giocatore; una seconda richiesta richiede di interrompere la prima (UC11).
-- [ ] `FEATURE_SEARCH_RECAP=false`: riepilogo non modificabile; lo snapshot coincide con le preferenze del profilo.
+- [ ] Riepilogo in sola lettura; la modalità scelta sul modulo arriva allo snapshot senza cambiare le preferenze del profilo.
 - [ ] Verifica senza risposta oltre `GESTORE_CHECK_FALLBACK_MINUTES` → chiamata solo dentro le fasce consentite; fuori fascia rimandata alla prossima fascia.
 - [ ] Richiesta 21:30–23:00 su un campo con assegnazione 21:00–22:30 → non disponibile (UC23).
 - [ ] Ricerca con formato assente → `football_type_required`; la lista contiene una riga per struttura con almeno un campo di quel formato, ordinata per preferenze di struttura.

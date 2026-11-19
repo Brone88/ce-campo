@@ -33,7 +33,6 @@ export const AppConfigSchema = z.object({
   }),
   appMode: z.enum(APP_MODES),
   features: z.object({
-    searchRecap: z.boolean(),
     providers: ProviderFlagsSchema,
   }),
   vapidPublicKey: z.string().nullable(),
