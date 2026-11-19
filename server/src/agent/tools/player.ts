@@ -1,17 +1,28 @@
 /** Strumenti del giocatore. Il dominio autorizza; qui si passa sempre l'attore reale. */
 import { z } from "zod";
 import { FOOTBALL_TYPES, FootballTypeSchema } from "@cecampo/shared";
-import { getActiveSearch } from "../../domain";
+import { getActiveSearch, loadCatalog, previewSearch, structureOrder } from "../../domain";
+import { matchByName, stripLeadingArticles } from "../../domain/names";
 import { setPlayerHome } from "../../domain/prefs";
 import { dedupeByLabel } from "../../routes/api/geo";
 import { geocode } from "../../metering/providers/photon";
-import { acceptAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, showRecap, startSearch } from "../commands";
-import { draftToSearch } from "../draft";
+import { acceptAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, startSearch, proposeSearch } from "../commands";
+import { draftToSearch, publicDraft } from "../draft";
 import { euro, slotLabel } from "../format";
 import { playerBooking, playerBookings, playerContext } from "../queries";
 import type { DraftState } from "../state";
 import { bookingCard, searchWidgets } from "../widgets";
 import { bool, defineTool, num, obj, oneOf, str } from "./types";
+
+/** Nomi delle strutture nell'ordine del profilo, senza quelle escluse. */
+async function rankedStructureNames(prefs: { orderedStructureIds: string[]; excludedStructureIds: string[] }): Promise<string[]> {
+  const catalog = await loadCatalog();
+  const names = new Map(catalog.map((f) => [f.structureId, f.structureName]));
+  const excluded = new Set(prefs.excludedStructureIds);
+  return structureOrder(catalog, prefs.orderedStructureIds)
+    .filter((id) => !excluded.has(id))
+    .map((id) => names.get(id)!);
+}
 
 export const playerTools = [
   defineTool({
@@ -32,6 +43,7 @@ export const playerTools = [
         automaticBookingDefault: prefs.automaticBookingDefault,
         hasHomeLocation: prefs.homeLat != null && prefs.homeLng != null,
         homeLabel: prefs.homeLabel,
+        rankedStructures: await rankedStructureNames(prefs),
         rankedStructuresCount: prefs.orderedStructureIds.length,
         excludedStructuresCount: prefs.excludedStructureIds.length,
       };
@@ -52,6 +64,8 @@ export const playerTools = [
       radius_km: num("Raggio in km (0-48)"),
       near_me: bool("L'utente ha detto 'vicino a me'"),
       reset: bool("Ricomincia la bozza da zero"),
+      structures: { type: "array", items: { type: "string" }, description: "Elenco COMPLETO e ordinato dei nomi delle strutture che l'utente ha nominato o vuole per questa ricerca: solo il nome della struttura, senza articoli o preposizioni («all'Antistadio» → «Antistadio»). Elenco vuoto = torna alla lista del profilo." },
+      alternatives: oneOf(["all", "none"], "Risposta dell'utente a «Vuoi valutare anche queste alternative?»: all = sì, anche le altre del profilo; none = no, solo quelle scelte"),
     }),
     schema: z
       .object({
@@ -63,6 +77,8 @@ export const playerTools = [
         radius_km: z.number().min(0).max(48).optional(),
         near_me: z.boolean().optional(),
         reset: z.boolean().optional(),
+        structures: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+        alternatives: z.enum(["all", "none"]).optional(),
       })
       .strict(),
     async run(t, a) {
@@ -74,16 +90,80 @@ export const playerTools = [
       if (a.max_price_eur != null) d.maxPriceCents = Math.round(a.max_price_eur * 100);
       if (a.radius_km != null) d.radiusKm = a.radius_km;
       if (a.near_me) d.nearMe = true;
+
+      // structures named by the player: each name must match exactly one structure of the catalog
+      const unknownStructures: string[] = [];
+      const ambiguousStructures: Array<{ said: string; candidates: string[] }> = [];
+      if (a.structures) {
+        const catalog = await loadCatalog();
+        const pool = [...new Map(catalog.map((f) => [f.structureId, { id: f.structureId, name: f.structureName }])).values()];
+        const found: Array<{ id: string; name: string }> = [];
+        for (const said of a.structures) {
+          let hits = matchByName(pool, said);
+          if (hits.length === 0) hits = matchByName(pool, stripLeadingArticles(said));
+          if (hits.length === 0) unknownStructures.push(said);
+          else if (hits.length > 1) ambiguousStructures.push({ said, candidates: hits.map((h) => h.name) });
+          else if (!found.some((x) => x.id === hits[0]!.id)) found.push(hits[0]!);
+        }
+        if (a.structures.length === 0) {
+          delete d.structures;
+          delete d.alternatives;
+          delete d.offered;
+          delete d.askId;
+        } else if (found.length > 0) {
+          const same = d.structures?.length === found.length && d.structures.every((x, i) => x.id === found[i]!.id);
+          if (same) {
+            // the same list while the picker is open = «only those»
+            if (d.alternatives === "asked") {
+              d.alternatives = "done";
+              delete d.askId;
+              delete d.offered;
+            }
+          } else {
+            const answeredPicker = d.alternatives === "asked";
+            d.structures = found;
+            delete d.offered;
+            delete d.askId;
+            // a list sent while the picker is open is the answer to it; otherwise a different set asks again
+            if (answeredPicker) d.alternatives = "done";
+            else delete d.alternatives;
+          }
+        }
+      }
+      let notReady = false;
+      if (a.alternatives) {
+        if (a.alternatives === "all" && d.structures) {
+          // the chosen ones first, then the profile order (profile exclusions and draft filters applied) without repeating them
+          const sd = await draftToSearch(t, d);
+          if ("missing" in sd) notReady = true;
+          else {
+            const profile = await previewSearch(t.user.id, sd.draft);
+            if ("error" in profile) notReady = true;
+            else {
+              const have = new Set(d.structures.map((x) => x.id));
+              d.structures = [...d.structures, ...profile.list.filter((st) => !have.has(st.structureId)).map((st) => ({ id: st.structureId, name: st.structureName }))];
+            }
+          }
+        }
+        if (!notReady) {
+          d.alternatives = "done";
+          delete d.askId;
+        }
+      }
       t.conv.scope.draft = d;
+      t.conv.scope.recap = undefined; // the draft changed: a recap shown before is no longer the one to authorize
       const r = await draftToSearch(t, d);
       const { prefs } = await playerContext(t.user.id);
       const hasHome = prefs?.homeLat != null && prefs?.homeLng != null;
       return {
-        draft: d,
+        draft: publicDraft(d),
         missing: "missing" in r ? r.missing : [],
         ready: !("missing" in r),
         starts: "startAt" in r ? slotLabel(r.startAt, new Date(r.startAt.getTime() + 90 * 60_000)) : null,
         locationNote: d.nearMe && !hasHome ? "posizione non impostata: chiedi l’indirizzo e usa set_home_location" : undefined,
+        ...(unknownStructures.length ? { unknownStructures } : {}),
+        ...(ambiguousStructures.length ? { ambiguousStructures } : {}),
+        ...(notReady ? { alternativesNotApplied: "mancano dati della bozza o la ricerca non è valida: completa i dati e riprova" } : {}),
       };
     },
   }),
@@ -128,7 +208,7 @@ export const playerTools = [
     name: "preview_search",
     roles: ["player"],
     description:
-      "Mostra al giocatore il riepilogo (modalità, lista dei campi) della bozza e chiede l'autorizzazione. Obbligatorio prima di start_search. Non avvia nulla.",
+      "Se il giocatore ha nominato strutture, prima gli propone le alternative del profilo (status alternatives_offered: aspetta la sua risposta); poi mostra modalità e lista dei campi e chiede conferma (status confirm_shown). Obbligatorio prima di start_search. Non avvia nulla.",
     parameters: obj({ mode: oneOf(["auto", "manual"], "Modalità solo per questa ricerca (se l'utente la chiede)") }),
     schema: z.object({ mode: z.enum(["auto", "manual"]).optional() }).strict(),
     async run(t, a) {
@@ -136,7 +216,7 @@ export const playerTools = [
       if (!d) return { status: "no_draft", hint: "chiama prima draft_search" };
       const r = await draftToSearch(t, d);
       if ("missing" in r) return { status: "missing_details", missing: r.missing };
-      return showRecap(t, r.draft, a.mode);
+      return proposeSearch(t, r.draft, a.mode);
     },
   }),
 
@@ -144,14 +224,14 @@ export const playerTools = [
     name: "start_search",
     roles: ["player"],
     description:
-      "Avvia la ricerca del riepilogo mostrato. Funziona SOLO se in questo stesso messaggio l'utente ha autorizzato esplicitamente (pulsante o 'sì'). Usa il riepilogo salvato: non servono argomenti.",
+      "Avvia la ricerca confermata al giocatore. Funziona SOLO se in questo stesso messaggio l'utente ha confermato esplicitamente (pulsante, 'sì', «fai manuale» / «automatica»). Usa la conferma salvata: non servono argomenti.",
     parameters: obj({}),
     schema: z.object({}).strict(),
     async run(t) {
       const recap = t.conv.scope.recap;
-      if (!recap) return { status: "recap_required", hint: "mostra prima il riepilogo con preview_search" };
+      if (!recap) return { status: "recap_required", hint: "mostra prima la conferma con preview_search" };
       if (requireAuth(t, `search:${recap.id}`)) {
-        return { status: "authorization_required", hint: "l'utente non ha ancora autorizzato il riepilogo in questo messaggio" };
+        return { status: "authorization_required", hint: "l'utente non ha ancora confermato in questo messaggio: se ha chiesto una modalità, chiama preview_search con mode e attendi la sua conferma" };
       }
       const r = await startSearch(t, recap.id);
       return r.ok ? { status: "started" } : { status: "not_started", reason: r.code };

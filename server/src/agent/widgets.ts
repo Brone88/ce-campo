@@ -15,41 +15,47 @@ export function validateWidgets(w: unknown[]): ChatWidget[] {
 
 const sportLabel = (t: number | null | undefined) => (t ? `Calcetto ${t}` : "Calcetto");
 
-/** UC03 «Prima di partire». */
-export function recapWidget(t: TurnCtx, p: SearchPreview, recap: RecapState): ChatWidget {
-  const c = t.c;
-  const mode = recap.mode;
-  // la chat tiene la scelta della modalità finché il widget non viene rifatto
-  const modeOptions: ChatAction[] = [
-    t.act(c.label.automatic, "secondary", "set_search_mode", { recapId: recap.id, mode: "auto" }, { selected: mode === "auto" }),
-    t.act(c.label.manual, "secondary", "set_search_mode", { recapId: recap.id, mode: "manual" }, { selected: mode === "manual" }),
-  ];
-  const actions: ChatAction[] = [
-    t.act(c.label.authorize, "primary", "authorize_search", { recapId: recap.id }, { yes: true }),
-    t.act(c.label.edit, "ghost", "edit_search", { recapId: recap.id }),
-  ];
-  const end = p.endAt;
+type PreviewRow = SearchPreview["list"][number];
+
+const listRow = (footballType: number | null | undefined, f: PreviewRow, i: number, tag: string) => ({
+  indicator: String(i + 1).padStart(2, "0"),
+  ...(footballType ? { visual: { footballType: footballType as FootballType, photoUrl: f.photoUrl } } : {}),
+  title: f.structureName,
+  subtitle: [tag, fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
+});
+
+/** Step (a): le strutture del giocatore e le alternative del profilo, da includere o meno e da riordinare. */
+export function structurePickerWidget(t: TurnCtx, p: SearchPreview, chosen: PreviewRow[], alternatives: PreviewRow[], askId: string): ChatWidget {
+  const ft = p.criteria.footballType;
+  const item = (f: PreviewRow, locked: boolean) => ({
+    structureId: f.structureId,
+    title: f.structureName,
+    subtitle: [fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
+    ...(ft ? { visual: { footballType: ft as FootballType, photoUrl: f.photoUrl } } : {}),
+    checked: true,
+    ...(locked ? { locked: true } : {}),
+  });
   return {
-    type: "recap",
-    title: c.title.beforeLeaving,
-    subtitle: `${slotLabel(p.startAt, end)} · ${sportLabel(p.criteria.footballType)} · 90 minuti`,
+    type: "structure_picker",
+    title: t.c.text.alternativesQuestion,
+    items: [...chosen.map((f, i) => item(f, i === 0)), ...alternatives.map((f) => item(f, false))],
+    action: t.act(t.c.label.evaluateAlternatives, "primary", "alternatives_set", { askId }),
+  };
+}
+
+/** Step (b): modalità (casella «Prenotazione automatica») e conferma. */
+export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapState): ChatWidget {
+  const c = t.c;
+  const auto = recap.mode === "auto";
+  return {
+    type: "search_confirm",
     recapId: recap.id,
-    mode: {
-      question: c.title.modeQuestion,
-      value: mode,
-      editable: true,
-      options: modeOptions,
-      description: mode === "auto" ? c.text.modeAuto : c.text.modeManual,
-      scopeNote: c.text.scopeNote,
-    },
-    rows: p.list.map((f, i) => ({
-      indicator: String(i + 1).padStart(2, "0"),
-      ...(p.criteria.footballType ? { visual: { footballType: p.criteria.footballType as FootballType, photoUrl: f.photoUrl } } : {}),
-      title: f.structureName,
-      subtitle: [i === 0 ? c.text.firstChoice : c.text.alternative, fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
-    })),
-    infoNote: mode === "auto" ? c.text.infoAuto : c.text.infoExcluded,
-    actions,
+    title: c.title.beforeLeaving,
+    subtitle: `${slotLabel(p.startAt, p.endAt)} · ${sportLabel(p.criteria.footballType)} · 90 minuti`,
+    rows: p.list.map((f, i) => listRow(p.criteria.footballType, f, i, i === 0 ? c.text.firstChoice : c.text.alternative)),
+    checkbox: { label: c.label.automaticBooking, checked: auto, editable: true },
+    statement: `${auto ? c.text.bookingAuto : c.text.bookingManual} ${c.text.isOk}`,
+    action: t.act(c.label.startSearch, "primary", "authorize_search", { recapId: recap.id }, { yes: true }),
   };
 }
 
@@ -127,13 +133,16 @@ export function renderForText(
 ): { text: string; options: NumberedOption[] } {
   const lines: string[] = [];
   const options: NumberedOption[] = [];
-  const push = (acts: ChatAction[] | undefined) => {
+  const numbered = () => options.filter((o) => !o.silent).length;
+  /** `silent`: l'azione si conferma con «sì» ma non e stampata ne numerata. */
+  const push = (acts: ChatAction[] | undefined, silent = false) => {
     for (const a of acts ?? []) {
       if (a.action.type === "navigate" || a.action.type === "client") continue;
       const p = pending[a.id];
-      const n = options.length + 1;
+      const n = silent ? 0 : numbered() + 1;
       options.push({
         n,
+        ...(silent ? { silent: true as const } : {}),
         actionId: a.id,
         label: a.label,
         ...(p?.yes ? { yes: true } : {}),
@@ -158,6 +167,16 @@ export function renderForText(
         if (w.infoNote) lines.push(w.infoNote);
         push(w.actions);
         push(w.mode.options.filter((o) => !o.selected).map((o) => ({ ...o, label: `${w.mode.question} ${o.label}` })));
+        break;
+      case "structure_picker":
+        lines.push(w.title);
+        w.items.forEach((it, i) => lines.push(`${String(i + 1).padStart(2, "0")} ${it.title}${it.subtitle ? ` (${it.subtitle})` : ""}`));
+        break;
+      case "search_confirm":
+        if (w.title || w.subtitle) lines.push([w.title, w.subtitle].filter(Boolean).join(": "));
+        for (const r of w.rows) lines.push(`${r.indicator ?? "-"} ${r.title}${r.subtitle ? ` (${r.subtitle})` : ""}`);
+        lines.push(w.statement);
+        push([w.action], true);
         break;
       case "rows":
         if (w.title) lines.push(w.title);
@@ -186,9 +205,10 @@ export function renderForText(
         break;
     }
   }
-  if (options.length > 0) {
+  const shown = options.filter((o) => !o.silent);
+  if (shown.length > 0) {
     lines.push("");
-    for (const o of options) lines.push(`${o.n}) ${o.label}`);
+    for (const o of shown) lines.push(`${o.n}) ${o.label}`);
     lines.push("Rispondi con il numero.");
   }
   return { text: lines.join("\n").trim(), options };

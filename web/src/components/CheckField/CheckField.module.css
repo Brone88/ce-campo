@@ -4,7 +4,8 @@
   gap: var(--space-3);
 }
 
-.check input {
+.check input,
+.bare {
   flex-shrink: 0;
   width: 20px;
   aspect-ratio: 1;

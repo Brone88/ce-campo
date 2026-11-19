@@ -24,6 +24,7 @@ export const CHAT_COMMANDS = [
   "alt_request",
   "alt_accept",
   "alt_keep",
+  "alternatives_set",
   "check_answer",
   "check_field",
   "check_busy_confirm",
@@ -123,6 +124,36 @@ export const RecapWidgetSchema = z.object({
   actions: z.array(ChatActionSchema),
 });
 
+/** Step (a) della ricerca: le strutture proposte come alternative (casella per includerle, ordine modificabile). */
+export const StructurePickerWidgetSchema = z.object({
+  type: z.literal("structure_picker"),
+  title: z.string(),
+  items: z.array(
+    z.object({
+      structureId: z.string().uuid(),
+      title: z.string(),
+      subtitle: z.string().optional(),
+      visual: z.object({ footballType: FootballTypeSchema, photoUrl: z.string().nullable().optional() }).optional(),
+      checked: z.boolean(),
+      /** Non si può togliere (la struttura nominata dal giocatore). */
+      locked: z.boolean().optional(),
+    }),
+  ),
+  action: ChatActionSchema,
+});
+
+/** Step (b): modalità e conferma. `statement` è per i canali testuali (la PWA non lo mostra). */
+export const SearchConfirmWidgetSchema = z.object({
+  type: z.literal("search_confirm"),
+  recapId: z.string().min(1),
+  title: z.string().optional(),
+  subtitle: z.string().optional(),
+  rows: z.array(ChatRowSchema),
+  checkbox: z.object({ label: z.string(), checked: z.boolean(), editable: z.boolean() }),
+  statement: z.string(),
+  action: ChatActionSchema,
+});
+
 export const RowsWidgetSchema = z.object({ type: z.literal("rows"), title: z.string().optional(), rows: z.array(ChatRowSchema) });
 
 export const FieldsWidgetSchema = z.object({
@@ -163,6 +194,8 @@ export const ChatWidgetSchema = z.discriminatedUnion("type", [
   ActionsWidgetSchema,
   ResultCardWidgetSchema,
   RecapWidgetSchema,
+  StructurePickerWidgetSchema,
+  SearchConfirmWidgetSchema,
   RowsWidgetSchema,
   FieldsWidgetSchema,
   InfoWidgetSchema,
@@ -187,6 +220,10 @@ export const ChatActionInputSchema = z
     from: z.string().datetime().optional(),
     to: z.string().datetime().optional(),
     reason: z.enum(["external", "maintenance", "closure"]).optional(),
+    /** `search_confirm`: casella «Prenotazione automatica». */
+    automatic: z.boolean().optional(),
+    /** `structure_picker`: le strutture spuntate, nell'ordine mostrato. */
+    structureIds: z.array(z.string().uuid()).optional(),
   })
   .strict();
 export type ChatActionInput = z.infer<typeof ChatActionInputSchema>;

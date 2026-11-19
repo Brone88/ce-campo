@@ -64,8 +64,9 @@ const actionsOf = (w: ChatWidget): ChatAction[] => {
       return w.actions;
     case "result_card":
       return w.actions ?? [];
-    case "recap":
-      return [...w.mode.options, ...w.actions];
+    case "structure_picker":
+    case "search_confirm":
+      return [w.action];
     default:
       return [];
   }
@@ -201,7 +202,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
       () => ({ text: "Ecco il riepilogo." }),
     ]);
     const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me", "player");
-    const authorize = find(r1, "Autorizza e avvia la ricerca");
+    const authorize = find(r1, "Avvia ricerca disponibilità");
     // il nuovo riepilogo non offre più l'azione: ne resta una vecchia nei messaggi salvati
     expect(allActions(r1).map((a) => a.label)).not.toContain("Salva come predefinito");
     const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, p.id));
@@ -231,7 +232,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
       () => ({ text: "Ecco il riepilogo." }),
     ]);
     const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me", "player");
-    const authorize = find(r1, "Autorizza e avvia la ricerca");
+    const authorize = find(r1, "Avvia ricerca disponibilità");
     // il riepilogo salvato non corrisponde piu: il comando e rifiutato (stale)
     const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, p.id));
     const scope = (c!.scope as { agent: Record<string, unknown> }).agent;
@@ -368,7 +369,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     for (const id of ids) expect(sc.agent.pending[id]).toBeUndefined();
   });
 
-  it("text channel: after a non terminal command («2» = modify) «1» still authorizes the search", async () => {
+  it("text channel: the confirm action is silent; the old «Modifica» (edit_search) and mode commands reply stale (Trello #58)", async () => {
     const s = await w.structure();
     const f = await w.field(s.id);
     const p = await w.player({ order: [f.id], auto: true });
@@ -379,16 +380,37 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
       () => ({ text: "Ecco il riepilogo." }),
     ]);
     const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me", "player", "telegram", key);
-    expect(r1.plainText).toMatch(/1\) Autorizza e avvia la ricerca/);
+    expect(r1.plainText).toContain("La prenotazione avverrà in automatico. Va bene?");
+    expect(r1.plainText).not.toContain("Avvia ricerca disponibilità");
     expect(r1.plainText).not.toContain("Salva come predefinito");
-    expect(r1.plainText).toMatch(/2\) Modifica/);
-    const fake = fakeOpenAI([]);
-    const r2 = await say(p.id, "2", "player", "telegram", key);
-    expect(r2.plainText).toContain("cosa vuoi cambiare");
-    expect((await scopeOf(key)).agent.last!.options.map((o) => o.n).slice(0, 3)).toEqual([1, 2, 3]);
-    await say(p.id, "1", "player", "telegram", key);
-    expect(fake.remaining()).toBe(0);
-    expect(await getActiveSearch(p.id)).toBeTruthy();
+    const opts = (await scopeOf(key)).agent.last!.options as Array<{ n: number; silent?: boolean }>;
+    expect(opts).toHaveLength(1);
+    expect(opts[0]!.silent).toBe(true);
+    const sc = await scopeOf(key);
+    const recapId = (sc.agent.pending[opts[0] ? sc.agent.last!.options[0]!.actionId : ""] as unknown as { args: { recapId: string } }).args.recapId;
+    const [row] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, sc.id));
+    const agent = (row!.scope as { agent: { pending: Record<string, unknown> } }).agent;
+    const at = new Date().toISOString();
+    await db
+      .update(schema.conversations)
+      .set({
+        scope: {
+          agent: {
+            ...agent,
+            pending: {
+              ...agent.pending,
+              old1: { command: "edit_search", args: { recapId }, createdAt: at, label: "Modifica" },
+              old2: { command: "set_search_mode", args: { recapId, mode: "manual" }, createdAt: at, label: "Scelta manuale" },
+            },
+          },
+        },
+      })
+      .where(eq(schema.conversations.id, sc.id));
+    for (const id of ["old1", "old2"]) {
+      const r = await handleTurn({ userId: p.id, role: "player", channel: "telegram", externalKey: key, input: { actionId: id } });
+      expect(assistant(r).text).toBe("Questa azione non è più disponibile.");
+    }
+    expect(await getActiveSearch(p.id)).toBeUndefined();
   });
 
   it("a refused review_search stays pending (no draft to review)", async () => {

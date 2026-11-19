@@ -95,3 +95,16 @@
   font-weight: 700;
   text-decoration: underline;
 }
+
+/* stessi controlli delle preferenze (↑ ↓ e drag-and-drop): le regole stanno in Form.module.css */
+.dragging {
+  composes: dragging from "../../pages/player/Form.module.css";
+}
+
+.controlsBtn {
+  composes: controlsBtn from "../../pages/player/Form.module.css";
+}
+
+.controlsIcon {
+  composes: controlsIcon from "../../pages/player/Form.module.css";
+}

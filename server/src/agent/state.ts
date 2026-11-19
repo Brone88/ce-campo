@@ -19,6 +19,16 @@ export interface DraftState {
   maxPriceCents?: number;
   radiusKm?: number;
   nearMe?: boolean;
+  /** Strutture scelte per QUESTA ricerca, in ordine; assente = la lista del profilo. */
+  structures?: Array<{ id: string; name: string }>;
+  /** «asked»: l'elenco delle alternative e stato proposto; «done»: il giocatore ha risposto. */
+  alternatives?: "asked" | "done";
+  /** Id delle strutture proposte nel selettore: servono a ricontrollare l'input del client. */
+  offered?: string[];
+  /** Identifica il selettore mostrato: un selettore piu vecchio risponde «non piu disponibile». */
+  askId?: string;
+  /** Modalita chiesta dal giocatore prima del selettore: vale anche per la conferma successiva. */
+  mode?: "auto" | "manual";
 }
 
 /** Riepilogo mostrato (UC03). `start_search` usa SOLO questo, mai argomenti del modello. */
@@ -31,6 +41,8 @@ export interface RecapState {
   radiusKm: number;
   mode: "auto" | "manual";
   shownAt: string;
+  /** Lista di strutture congelata per anteprima e avvio; assente = la lista del profilo. */
+  structureIds?: string[];
 }
 
 export type ProposalState =
@@ -62,6 +74,8 @@ export interface NumberedOption {
   no?: boolean;
   /** Per i suggerimenti testuali: il testo da rimandare come messaggio. */
   text?: string;
+  /** Azione registrata ma non stampata ne numerata (il «sì» la conferma, un numero no). */
+  silent?: true;
 }
 
 export interface AgentScope {

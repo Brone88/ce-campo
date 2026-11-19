@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ChatPostBodySchema, ChatWidgetSchema, type ChatWidget } from "@cecampo/shared";
 import { copy, OUT_OF_SCOPE, systemPrompt } from "../src/agent/copy";
+import { matchByName, stripLeadingArticles } from "../src/domain/names";
 import { isAffirmative } from "../src/agent/orchestrator";
 import { callTool, openaiTools, toolsForRole } from "../src/agent/tools";
 import { buildDelegationSpec } from "../src/agent/tools/delegation-spec";
@@ -124,6 +125,24 @@ describe("widgets", () => {
       rows: [{ indicator: "01", title: "Sporting", subtitle: "Prima preferenza effettiva" }],
       actions: [act("a6", "Autorizza e avvia la ricerca")],
     },
+    {
+      type: "structure_picker",
+      title: "Vuoi valutare anche queste alternative?",
+      items: [
+        { structureId: "11111111-1111-4111-8111-111111111111", title: "Antistadio", subtitle: "2 campi", checked: true, locked: true },
+        { structureId: "22222222-2222-4222-8222-222222222222", title: "Sporting", visual: { footballType: 7, photoUrl: null }, checked: true },
+      ],
+      action: act("a7", "Sì, valutale"),
+    },
+    {
+      type: "search_confirm",
+      recapId: "r",
+      title: "Prima di partire",
+      rows: [{ indicator: "01", title: "Antistadio" }],
+      checkbox: { label: "Prenotazione automatica", checked: false, editable: true },
+      statement: "La prenotazione avverrà in manuale. Va bene?",
+      action: act("a8", "Avvia ricerca disponibilità"),
+    },
   ];
 
   it("every widget type validates against the shared schema and unknown shapes do not", () => {
@@ -136,6 +155,9 @@ describe("widgets", () => {
     expect(ChatPostBodySchema.safeParse({ text: "ciao" }).success).toBe(true);
     expect(ChatPostBodySchema.safeParse({ type: "action", actionId: "abc" }).success).toBe(true);
     expect(ChatPostBodySchema.safeParse({ type: "action", actionId: "abc", input: { reason: "closure" } }).success).toBe(true);
+    expect(ChatPostBodySchema.safeParse({ type: "action", actionId: "abc", input: { automatic: false } }).success).toBe(true);
+    expect(ChatPostBodySchema.safeParse({ type: "action", actionId: "abc", input: { structureIds: ["11111111-1111-4111-8111-111111111111"] } }).success).toBe(true);
+    expect(ChatPostBodySchema.safeParse({ type: "action", actionId: "abc", input: { structureIds: ["x"] } }).success).toBe(false);
     expect(ChatPostBodySchema.safeParse({ type: "action", actionId: "abc", input: { fieldId: "x" } }).success).toBe(false);
     expect(ChatPostBodySchema.safeParse({ text: "" }).success).toBe(false);
   });
@@ -153,6 +175,18 @@ describe("widgets", () => {
       [1, "a1", true, false],
       [2, "a2", false, true],
     ]);
+  });
+
+  it("text channels: the picker is a read-only list and the confirm action is silent (printed nowhere, never numbered)", () => {
+    const pending: Record<string, PendingAction> = { a8: { command: "authorize_search", args: { recapId: "r" }, createdAt: "", yes: true } };
+    const r = renderForText("", widgets.slice(-2), pending);
+    expect(r.text).toContain("Vuoi valutare anche queste alternative?");
+    expect(r.text).toContain("01 Antistadio (2 campi)");
+    expect(r.text).toContain("02 Sporting");
+    expect(r.text).toContain("La prenotazione avverrà in manuale. Va bene?");
+    expect(r.text).not.toContain("Avvia ricerca disponibilità");
+    expect(r.text).not.toContain("Rispondi con il numero");
+    expect(r.options).toEqual([{ n: 0, silent: true, actionId: "a8", label: "Avvia ricerca disponibilità", yes: true }]);
   });
 
   it("a message without actions has no numbered footer", () => {
@@ -175,5 +209,16 @@ describe("delegation spec builder", () => {
     expect(buildDelegationSpec({ kind: "recurring", fieldId: f, weekdays: [2, 4], from_time: "20:00", to_time: "21:30", period_from: "2037-06-01", period_to: "2037-07-01" })).toMatchObject({ spec: { kind: "recurring" } });
     expect(buildDelegationSpec({ kind: "single", fieldId: f })).toHaveProperty("error");
     expect(buildDelegationSpec({ kind: "recurring", fieldId: f, weekdays: [9], from_time: "20:00", to_time: "21:30", period_from: "a", period_to: "b" })).toHaveProperty("error");
+  });
+});
+
+describe("structure names said with articles", () => {
+  it("strips leading articles and prepositions, but a name that starts with one still matches raw", () => {
+    const list = [{ name: "La Pineta" }, { name: "Antistadio" }];
+    expect(matchByName(list, "La Pineta")).toHaveLength(1);
+    expect(matchByName(list, stripLeadingArticles("alla Pineta"))).toEqual([{ name: "La Pineta" }]);
+    expect(stripLeadingArticles("dall'Antistadio")).toBe("Antistadio");
+    expect(stripLeadingArticles("all'Antistadio")).toBe("Antistadio");
+    expect(stripLeadingArticles("nell’Antistadio")).toBe("Antistadio");
   });
 });

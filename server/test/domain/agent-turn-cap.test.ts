@@ -5,7 +5,7 @@ import { handleTurn } from "../../src/agent";
 import { reserveModelTurn } from "../../src/agent/orchestrator";
 import { agentInboundText } from "../../src/agent/channels";
 import { env } from "../../src/config/env";
-import { getActiveSearch } from "../../src/domain";
+import { createSearch, getActiveSearch } from "../../src/domain";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
 
 const BLOCKED = "Hai mandato tanti messaggi in poco tempo. Riprova tra un po'!";
@@ -133,7 +133,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
     { text: "Ecco il riepilogo, controlla e autorizza." },
   ];
   const actionLabels = (r: Awaited<ReturnType<typeof say>>) =>
-    r.messages.flatMap((m) => m.widgets.flatMap((w) => ("actions" in w && w.actions ? w.actions : []) as Array<{ id: string; label: string }>));
+    r.messages.flatMap((m) => m.widgets.flatMap((w) => ("action" in w ? [w.action] : "actions" in w && w.actions ? w.actions : []) as Array<{ id: string; label: string }>));
 
   it("at cap, a real pending widget action still runs and adds no row", async () => {
     const p = await newPlayer();
@@ -141,7 +141,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
     env.AGENT_TURNS_PER_HOUR = 1;
     const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
     expect(await rows(p.id)).toBe(1);
-    const go = actionLabels(r1).find((a) => a.label === "Autorizza e avvia la ricerca")!;
+    const go = actionLabels(r1).find((a) => a.label === "Avvia ricerca disponibilità")!;
     const calls = fake.calls;
     const r2 = await handleTurn({ userId: p.id, role: "player", channel: "pwa", externalKey: p.id, input: { actionId: go.id } });
     expect(reply(r2)).not.toBe(BLOCKED);
@@ -152,18 +152,25 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
 
   it("at cap, a numbered reply to a pending option works, also right after a blocked turn", async () => {
     const p = await newPlayer();
-    const fake = fakeOpenAI(draftAndPreview());
+    // a search is already running: a new request offers the numbered «Interrompi e prepara nuova richiesta»
+    const created = await createSearch(p.id, { startAt: new Date("2037-06-03T19:00:00.000Z"), footballType: 5 });
+    expect(created.ok).toBe(true);
+    const fake = fakeOpenAI([
+      { calls: [{ name: "draft_search", args: { date: DAY, time: "20:00", football_type: 5, near_me: true } }] },
+      { calls: [{ name: "preview_search", args: {} }] },
+      { text: "Hai già una ricerca attiva." },
+    ]);
     env.AGENT_TURNS_PER_HOUR = 1;
     const key = `tg-${p.id}`;
-    const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me", "telegram", key);
-    expect(r1.plainText).toMatch(/1\) Autorizza e avvia la ricerca/);
+    const r1 = await say(p.id, "meglio alle 20", "telegram", key);
+    expect(r1.plainText).toMatch(/1\) Interrompi e prepara nuova richiesta/);
     const blocked = await say(p.id, "e un'altra cosa", "telegram", key);
     expect(reply(blocked)).toBe(BLOCKED);
     expect((await say(p.id, "ancora", "telegram", key)).messages).toHaveLength(1); // secondo blocco: silenzioso
     const calls = fake.calls;
     const r3 = await say(p.id, "1", "telegram", key);
     expect(reply(r3)).not.toBe(BLOCKED);
-    expect(await getActiveSearch(p.id)).toBeTruthy();
+    expect(await getActiveSearch(p.id)).toBeUndefined();
     expect(fake.calls).toBe(calls);
     expect(await rows(p.id)).toBe(1);
   });

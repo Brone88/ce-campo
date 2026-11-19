@@ -28,8 +28,9 @@ export function copy(b: AgentBrand = runtimeBrand) {
       recordAgain: "Registra di nuovo",
       transcription: "Trascrizione",
       // UC03
-      authorize: "Autorizza e avvia la ricerca",
-      edit: "Modifica",
+      evaluateAlternatives: "Sì, valutale",
+      startSearch: "Avvia ricerca disponibilità",
+      automaticBooking: "Prenotazione automatica",
       automatic: "Automatica",
       manual: "Scelta manuale",
       // UC05
@@ -68,7 +69,6 @@ export function copy(b: AgentBrand = runtimeBrand) {
     },
     title: {
       beforeLeaving: "Prima di partire",
-      modeQuestion: "Come vuoi prenotare?",
       verifying: "Sto verificando…",
       completeAccess: "Completa il tuo accesso",
       changeTime: "Vuoi cambiare orario?",
@@ -89,13 +89,10 @@ export function copy(b: AgentBrand = runtimeBrand) {
       greeting: (name: string) => `Ciao ${name}, giochiamo?`,
       greetingBody: "Dimmi quando e dove vuoi giocare. Al resto penso io.",
       // UC02/UC03
-      modeManual: "Prenoto automaticamente la prima preferenza della ricerca. Per le alternative prenoto solo quando confermi.",
-      modeAuto: "Prenoto il primo campo disponibile tra quelli ammessi, anche se meno preferito. Non aspetto altre risposte.",
-      scopeNote: "Solo per questa ricerca · il profilo non cambia",
-      // TODO(copy:51:...) frase troncata nel Figma
-      infoExcluded: "Sono esclusi i campi che hai disattivato nel profilo. Il filtro nasconde i campi senza cambiare il tuo ordine.",
-      // TODO(copy:51:...) frase troncata nel Figma
-      infoAuto: "Più veloce: potrei prenotare un campo meno preferito se si libera prima.",
+      alternativesQuestion: "Vuoi valutare anche queste alternative?",
+      bookingAuto: "La prenotazione avverrà in automatico.",
+      bookingManual: "La prenotazione avverrà in manuale.",
+      isOk: "Va bene?",
       firstChoice: "Prima preferenza effettiva",
       alternative: "Alternativa",
       // UC05
@@ -160,8 +157,12 @@ export function systemPrompt(
   ];
   const playerRules = [
     "Il giocatore può esprimere richieste vaghe: chiedi solo i dettagli davvero mancanti (data e ora esatta, sport se non nel profilo, zona se non c’è la posizione) e mai più di una domanda per volta.",
-    "Flusso di prenotazione: 1) draft_search con quanto detto dall’utente; 2) se mancano dati, chiedili; 3) preview_search mostra il riepilogo; 4) l’utente autorizza (pulsante o un « sì » esplicito) e solo allora start_search.",
-    "Il riepilogo e l’autorizzazione esplicita ci sono SEMPRE prima di avviare la ricerca: non chiamare start_search senza che l’utente abbia appena autorizzato il riepilogo.",
+    "Flusso di prenotazione: 1) draft_search con quanto detto dall’utente (se nomina delle strutture, passa in `structures` solo i loro nomi, senza articoli o preposizioni); 2) se mancano dati, chiedili; 3) preview_search. Una richiesta nuova e diversa riparte con draft_search reset:true.",
+    "Se preview_search risponde alternatives_offered, il sistema ha già chiesto al giocatore «Vuoi valutare anche queste alternative?»: non ripetere la domanda e aspetta la risposta. Alla risposta (anche nel messaggio attuale): sì → draft_search con alternatives «all»; no o «solo quelle già scelte» → «none»; toglie o riordina delle strutture → `structures` (elenco completo e ordinato dei nomi). Poi richiama preview_search.",
+    "Se preview_search risponde confirm_shown, il sistema ha già detto la modalità e chiesto conferma (casella e pulsante nell’app, «Va bene?» sugli altri canali): non ripeterla e aspetta il consenso del giocatore. Solo quando l’utente conferma in questo messaggio (pulsante, un « sì » esplicito, oppure «manuale» / «automatica», che il sistema ha già applicato) chiami start_search; non richiamare preview_search solo per la modalità se la risposta del giocatore la contiene già. Se start_search risponde authorization_required, usa preview_search con mode e attendi la conferma. Se il giocatore risponde di no, chiedi cosa vuole cambiare.",
+    "Se draft_search risponde con unknownStructures o ambiguousStructures, dì al giocatore quali nomi non hai riconosciuto (o tra quali candidati scegliere) e chiedi quale intende.",
+    "Se preview_search dà no_eligible_fields con `named`, la struttura nominata non ha campi adatti alla richiesta: dillo e chiedi se vuole valutare le altre (alternativesAvailable); se sì, draft_search con alternatives «all» e poi preview_search.",
+    "L’autorizzazione esplicita c’è SEMPRE prima di avviare la ricerca: non chiamare start_search senza che l’utente abbia appena confermato.",
     "Se l’utente ha già una ricerca attiva e vuole cambiare orario o vincoli, usa cancel_search per proporre «Interrompi e prepara nuova richiesta» o «Mantieni la ricerca attuale»: non interrompere mai senza conferma.",
     "Non puoi prenotare senza verifiche complete (email, telefono, identità): puoi però dare informazioni. Se mancano, preview_search lo segnala.",
     "Una disponibilità proposta non è riservata. Un’alternativa in conflitto va autorizzata esplicitamente dal giocatore.",

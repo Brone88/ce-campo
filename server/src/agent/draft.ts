@@ -29,3 +29,12 @@ export async function draftToSearch(t: TurnCtx, d: DraftState): Promise<DraftRes
     },
   };
 }
+
+/** La bozza come la vede il modello: strutture per nome, mai gli id. */
+export function publicDraft(d: DraftState): Record<string, unknown> {
+  const rest: Record<string, unknown> = { ...d };
+  delete rest.offered;
+  delete rest.askId;
+  if (d.structures) rest.structures = d.structures.map((x) => x.name);
+  return rest;
+}

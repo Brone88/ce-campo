@@ -48,8 +48,9 @@ const actionsOf = (w: ChatWidget): ChatAction[] => {
       return w.actions;
     case "result_card":
       return w.actions ?? [];
-    case "recap":
-      return [...w.mode.options, ...w.actions];
+    case "structure_picker":
+    case "search_confirm":
+      return [w.action];
     default:
       return [];
   }
@@ -104,9 +105,9 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     // 2) recap shown, then a NON affirmative message makes the model call start_search: refused
     fake = fakeOpenAI([...draftAndPreview]);
     const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
-    const recap = assistant(r1).widgets.find((x) => x.type === "recap");
+    const recap = assistant(r1).widgets.find((x) => x.type === "search_confirm");
     expect(recap).toBeTruthy();
-    expect(find(r1, "Autorizza e avvia la ricerca").variant).toBe("primary");
+    expect(find(r1, "Avvia ricerca disponibilità").variant).toBe("primary");
     const outputs: unknown[] = [];
     fake = fakeOpenAI([
       () => ({ calls: [{ name: "start_search", args: {} }] }),
@@ -131,12 +132,12 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     const p = await w2.player({ order: [s.id, other.id] });
     fakeOpenAI([...draftAndPreview]);
     const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
-    const recap = assistant(r1).widgets.find((x) => x.type === "recap") as Extract<ChatWidget, { type: "recap" }>;
+    const recap = assistant(r1).widgets.find((x) => x.type === "search_confirm") as Extract<ChatWidget, { type: "search_confirm" }>;
     expect(recap.rows.map((r) => r.title)).toEqual([s.name, other.name]);
     expect(recap.rows[0]!.subtitle).toBe("Prima preferenza effettiva · 2 campi · € 70–€ 90");
     expect(recap.rows[1]!.subtitle).toBe("Alternativa · 1 campo · € 80");
 
-    const r2 = await click(p.id, find(r1, "Autorizza e avvia la ricerca").id);
+    const r2 = await click(p.id, find(r1, "Avvia ricerca disponibilità").id);
     const cards = assistant(r2).widgets.filter((x): x is Extract<ChatWidget, { type: "result_card" }> => x.type === "result_card");
     expect(cards.map((c) => c.title)).toEqual([s.name, other.name]);
     expect(cards[0]).toMatchObject({ state: "pending", subtitle: "Calcetto 5", details: ["€ 70–€ 90"], refs: { structureId: s.id } });
@@ -153,7 +154,7 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     expect(fake.calls.length).toBe(3);
 
     const before = fake.calls.length;
-    const r2 = await click(p.id, find(r1, "Autorizza e avvia la ricerca").id);
+    const r2 = await click(p.id, find(r1, "Avvia ricerca disponibilità").id);
     expect(fake.calls.length).toBe(before); // nessuna chiamata al modello
     const s = await getActiveSearch(p.id);
     expect(s).toBeTruthy();
@@ -173,7 +174,7 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     expect(ev.some((e) => e.metric === "input_tokens" && e.quantity === 100)).toBe(true);
 
     // stale click: la stessa azione una seconda volta non crea una seconda ricerca
-    const r3 = await click(p.id, find(r1, "Autorizza e avvia la ricerca").id);
+    const r3 = await click(p.id, find(r1, "Avvia ricerca disponibilità").id);
     expect(assistant(r3).text).toBe("Questa azione non è più disponibile.");
   });
 
@@ -209,7 +210,7 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     const { p } = await setup();
     fakeOpenAI([...draftAndPreview]);
     const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
-    await click(p.id, find(r1, "Autorizza e avvia la ricerca").id);
+    await click(p.id, find(r1, "Avvia ricerca disponibilità").id);
     const s = (await getActiveSearch(p.id))!;
     const fake = fakeOpenAI([() => ({ text: "Sto ancora verificando." })]);
     await say(p.id, "come va?");
@@ -218,15 +219,18 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     expect(op).toMatchObject({ type: "search", searchId: s.id });
   });
 
-  it("text channels: widgets degrade to numbered options and a bare number runs the action without the model", async () => {
+  it("text channels: the confirm widget degrades to the statement and «sì» starts the search, no «1) …» menu (Trello #58)", async () => {
     const { p } = await setup();
     fakeOpenAI([...draftAndPreview]);
     const key = `chat-${p.id}`;
     const reply = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "Mercoledì alle 21, calcetto, vicino a me" });
-    expect(reply && "text" in reply ? reply.text : "").toMatch(/1\) Autorizza e avvia la ricerca/);
-    const fake = fakeOpenAI([]);
-    const reply2 = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "1" });
-    expect(fake.calls.length).toBe(0);
+    const text1 = reply && "text" in reply ? reply.text : "";
+    expect(text1).toContain("La prenotazione avverrà in manuale. Va bene?");
+    expect(text1).not.toMatch(/1\) /);
+    expect(text1).not.toContain("Rispondi con il numero");
+    const fake = fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Sto verificando." })]);
+    const reply2 = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "sì" });
+    expect(fake.calls.length).toBe(2);
     expect(await getActiveSearch(p.id)).toBeTruthy();
     expect(reply2 && "text" in reply2 ? reply2.text : "").toContain("Sto verificando");
     // la conversazione dei canali testuali e separata da quella della PWA
@@ -235,11 +239,35 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     expect(rows[0]!.openaiConversationId).toMatch(/^conv_fake_/);
   });
 
+  it("text channels: a bare «1» after the confirm statement does not start the search (it is a normal model turn)", async () => {
+    const { p } = await setup();
+    fakeOpenAI([...draftAndPreview]);
+    const key = `chat-${p.id}`;
+    await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "Mercoledì alle 21, calcetto, vicino a me" });
+    const fake = fakeOpenAI([() => ({ text: "Scrivimi sì per avviare." })]);
+    await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "1" });
+    expect(fake.calls.length).toBe(1);
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+  });
+
+  it("text channels: «fai manuale» starts the search in manual mode even when the profile is automatic", async () => {
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const p = await w.player({ order: [f.id], auto: true });
+    fakeOpenAI([...draftAndPreview]);
+    const key = `chat-${p.id}`;
+    const r1 = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "Mercoledì alle 21, calcetto, vicino a me" });
+    expect(r1 && "text" in r1 ? r1.text : "").toContain("La prenotazione avverrà in automatico. Va bene?");
+    fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Sto verificando." })]);
+    await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "fai manuale" });
+    expect((await getActiveSearch(p.id))?.mode).toBe("manual");
+  });
+
   it("UC11: a new request while a search is active asks for confirmation; stopping needs the explicit action", async () => {
     const { p } = await setup();
     fakeOpenAI([...draftAndPreview]);
     const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
-    await click(p.id, find(r1, "Autorizza e avvia la ricerca").id);
+    await click(p.id, find(r1, "Avvia ricerca disponibilità").id);
     const active = (await getActiveSearch(p.id))!;
     fakeOpenAI([
       () => ({ calls: [{ name: "draft_search", args: { reset: true, date: DAY, time: "20:00", football_type: 5 } }] }),
@@ -508,7 +536,7 @@ describe.skipIf(!hasDb)("POST/GET /api/chat (express router, OpenAI mocked)", ()
     const body = (await res.json()) as { messages: Array<{ role: string; text: string; widgets: ChatWidget[] }> };
     expect(body.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
     for (const x of body.messages[1]!.widgets) expect(ChatWidgetSchema.safeParse(x).success).toBe(true);
-    const recap = body.messages[1]!.widgets.find((x) => x.type === "recap");
+    const recap = body.messages[1]!.widgets.find((x) => x.type === "search_confirm");
     expect(recap).toBeTruthy();
 
     const h1 = (await (await fetch(`${base}/history?limit=1`)).json()) as { messages: unknown[]; nextBefore: string | null };
@@ -517,7 +545,7 @@ describe.skipIf(!hasDb)("POST/GET /api/chat (express router, OpenAI mocked)", ()
     const h2 = (await (await fetch(`${base}/history?limit=5&before=${encodeURIComponent(h1.nextBefore!)}`)).json()) as { messages: Array<{ role: string }> };
     expect(h2.messages.map((m) => m.role)).toEqual(["user"]);
 
-    const authorize = (recap as Extract<ChatWidget, { type: "recap" }>).actions[0]!;
+    const authorize = (recap as Extract<ChatWidget, { type: "search_confirm" }>).action;
     // un payload forgiato dal client non conta: l'azione e quella salvata dal server
     const act = await post("/messages", { type: "action", actionId: authorize.id, payload: { type: "command", command: "alt_accept" } });
     expect(act.status).toBe(200);

@@ -1,6 +1,7 @@
 /** Istruzioni di sistema del turno: ruolo, data/ora, contesto utente e conferme appena date. */
 import { getActiveSearch, verificationMissing } from "../domain";
 import { systemPrompt } from "./copy";
+import { publicDraft } from "./draft";
 import { calendarHint, euro, nowLabel, slotLabel } from "./format";
 import { gestoreFields, pendingChecks, playerContext } from "./queries";
 import type { TurnCtx } from "./turn";
@@ -24,8 +25,9 @@ async function playerBlock(t: TurnCtx): Promise<string> {
     lines.push("Nessuna ricerca attiva.");
   }
   const s = t.conv.scope;
-  if (s.draft) lines.push(`Bozza di ricerca: ${JSON.stringify(s.draft)}.`);
-  if (s.recap) lines.push("Riepilogo già mostrato e in attesa di autorizzazione.");
+  if (s.draft) lines.push(`Bozza di ricerca: ${JSON.stringify(publicDraft(s.draft))}.`);
+  if (s.draft?.alternatives === "asked") lines.push("Hai appena chiesto «Vuoi valutare anche queste alternative?»: il messaggio attuale può essere la risposta (sì → draft_search alternatives «all»; no → «none»; un elenco → structures), poi preview_search.");
+  if (s.recap) lines.push("Conferma già mostrata e in attesa della risposta del giocatore.");
   return lines.join("\n");
 }
 

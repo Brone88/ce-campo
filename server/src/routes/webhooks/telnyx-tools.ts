@@ -16,8 +16,11 @@ import { extendHangupGrace, HANGUP_GRACE_MS, scheduleHangup } from "../../channe
 import { getCallToken, getVoiceContext, setVoiceContext, type CallToken } from "../../channels/voice-context";
 import { domainCommands, type Actor } from "../../domain/commands";
 import { recordExternalEvent } from "../../domain/external";
+import { matchByName, norm } from "../../domain/names";
 import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { runInOperation, type OperationContext } from "../../metering";
+
+export { matchByName, norm };
 
 type Obj = Record<string, unknown>;
 
@@ -112,20 +115,6 @@ async function auditTool(c: ToolCall, type: string, entityType: string, entityId
 }
 
 /* ───────────────────────── Variabili dinamiche ───────────────────────── */
-
-export const norm = (v: string) => v.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-
-/**
- * Nome detto a voce -> elementi della lista: prima il nome uguale (senza maiuscole, accenti e punteggiatura), poi quelli
- * che contengono quanto detto. Mai il verso opposto: «Campo 10» non è «Campo 1». Più di un risultato = ambiguo.
- */
-export function matchByName<T extends { name: string }>(list: T[], spoken: string): T[] {
-  const wanted = norm(spoken);
-  if (!wanted) return [];
-  const exact = list.filter((f) => norm(f.name) === wanted);
-  if (exact.length > 0) return exact;
-  return list.filter((f) => ` ${norm(f.name)} `.includes(` ${wanted} `));
-}
 
 /**
  * ONE resolution for a field named by voice or typed: the name is looked up among ALL the active fields of the

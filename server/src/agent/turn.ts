@@ -89,7 +89,7 @@ export class TurnMeter {
     if (!opId) return;
     await this.moveTurnUsage(opId);
     // docs/07 §4: la conversazione prosegue come `search`, la precedente si chiude `no_booking`
-    // (anche se in questo turno non c'e stato nessun giro del modello, es. clic su «Autorizza e avvia la ricerca»)
+    // (anche se in questo turno non c'e stato nessun giro del modello, es. clic su «Avvia ricerca disponibilità»)
     const open = await db
       .select({ id: schema.operations.id })
       .from(schema.operations)

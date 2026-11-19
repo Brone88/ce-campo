@@ -1,0 +1,417 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { World, closeDb, db, hasDb, migrateOnce, resetConfig, schema } from "./helpers";
+import { getActiveSearch } from "../../src/domain";
+import { handleTurn, type TurnResult } from "../../src/agent";
+import { agentInboundText } from "../../src/agent/channels";
+import { setOpenAIClient } from "../../src/metering/providers/openai";
+import { ChatActionInputSchema, ChatMessageSchema, ChatWidgetSchema, type ChatAction, type ChatWidget } from "@cecampo/shared";
+
+type Step = () => { text?: string; calls?: Array<{ name: string; args: unknown }> };
+
+/** Fake OpenAI at the provider boundary; keeps the tool outputs the model saw. */
+function fakeOpenAI(script: Step[]) {
+  const outputs: string[] = [];
+  let n = 0;
+  setOpenAIClient({
+    conversations: { create: async () => ({ id: `conv_fake_${Math.random().toString(36).slice(2, 8)}` }), items: { create: async () => ({ data: [] }) } },
+    responses: {
+      create: async (params: { input: unknown }) => {
+        outputs.push(JSON.stringify(params.input));
+        const step = script.shift();
+        if (!step) throw new Error("fake model: script exhausted");
+        const r = step();
+        return {
+          id: `resp_fake_${++n}_${Math.random().toString(36).slice(2, 6)}`,
+          output: (r.calls ?? []).map((c, i) => ({ type: "function_call", call_id: `call_${n}_${i}`, name: c.name, arguments: JSON.stringify(c.args) })),
+          output_text: r.text ?? "",
+          usage: { input_tokens: 10, output_tokens: 5, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } },
+        };
+      },
+    },
+  } as never);
+  return { outputs };
+}
+
+const DAY = "2037-06-03";
+const assistant = (r: TurnResult) => r.messages.find((m) => m.role === "assistant")!;
+const widget = <T extends ChatWidget["type"]>(r: TurnResult, type: T) => assistant(r).widgets.find((x) => x.type === type) as Extract<ChatWidget, { type: T }> | undefined;
+const asAction = (a: ChatAction) => a;
+
+describe.skipIf(!hasDb)("search structures: named structure, alternatives, confirm (Trello #58)", () => {
+  const worlds: World[] = [];
+  beforeAll(async () => {
+    await migrateOnce();
+    resetConfig();
+  });
+  afterAll(async () => {
+    setOpenAIClient(null);
+    for (const w of worlds) await w.cleanup();
+    await closeDb();
+  });
+
+  /** Four structures A..D, profile order B, C, D, A: the player names A. */
+  async function setup(auto = false) {
+    const w = new World();
+    worlds.push(w);
+    const A = await w.structure();
+    const B = await w.structure();
+    const C = await w.structure();
+    const D = await w.structure();
+    for (const s of [A, B, C, D]) await w.field(s.id);
+    const p = await w.player({ order: [B.id, C.id, D.id, A.id], auto });
+    return { w, A, B, C, D, p };
+  }
+  const say = (userId: string, text: string) => handleTurn({ userId, role: "player", channel: "pwa", externalKey: userId, input: { text } });
+  const click = (userId: string, actionId: string, input?: unknown) =>
+    handleTurn({ userId, role: "player", channel: "pwa", externalKey: userId, input: { actionId, input: input as never } });
+  const draftNamed = (name: string): Step[] => [
+    () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true, structures: [name] } }] }),
+    () => ({ calls: [{ name: "preview_search", args: {} }] }),
+    () => ({ text: "Vuoi valutare anche le altre?" }),
+  ];
+  const searchRanks = async (userId: string) => [...(await getActiveSearch(userId))!.options].sort((a, b) => a.rank - b.rank).map((o) => o.structureId);
+
+  it("a named structure shows the picker (named first and locked, then the profile order without it); «none» confirms with only that one and the search covers only it", async () => {
+    const { A, B, C, D, p } = await setup();
+    const fake = fakeOpenAI(draftNamed(A.name));
+    const r1 = await say(p.id, "Voglio giocare domani alle 21 a 5 all'Antistadio");
+    const picker = widget(r1, "structure_picker")!;
+    expect(picker.title).toBe("Vuoi valutare anche queste alternative?");
+    expect(picker.items.map((i) => [i.title, i.checked, !!i.locked])).toEqual([
+      [A.name, true, true],
+      [B.name, true, false],
+      [C.name, true, false],
+      [D.name, true, false],
+    ]);
+    expect(asAction(picker.action).label).toBe("Sì, valutale");
+    expect(widget(r1, "search_confirm")).toBeUndefined();
+    expect(fake.outputs[2]).toContain("alternatives_offered");
+    expect(fake.outputs[2]).not.toContain(A.id); // names only, never ids
+
+    const fake2 = fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { alternatives: "none" } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "Ok." }),
+    ]);
+    const r2 = await say(p.id, "no");
+    const confirm = widget(r2, "search_confirm")!;
+    expect(confirm.rows.map((r) => r.title)).toEqual([A.name]);
+    expect(confirm.action.label).toBe("Avvia ricerca disponibilità");
+    expect(confirm.checkbox).toEqual({ label: "Prenotazione automatica", checked: false, editable: true });
+    expect(confirm.statement).toBe("La prenotazione avverrà in manuale. Va bene?");
+    expect(fake2.outputs[2]).toContain("confirm_shown");
+
+    await click(p.id, confirm.action.id);
+    expect(await searchRanks(p.id)).toEqual([A.id]);
+  });
+
+  it("the picker: one structure unchecked and one moved (alternatives_set input) gives that order in the confirm and in the search", async () => {
+    const { A, B, D, p } = await setup();
+    fakeOpenAI(draftNamed(A.name));
+    const r1 = await say(p.id, "Antistadio domani alle 21");
+    const picker = widget(r1, "structure_picker")!;
+    const id = (name: string) => picker.items.find((i) => i.title === name)!.structureId;
+    fakeOpenAI([]);
+    // C removed, D moved before B; a foreign id is dropped
+    const r2 = await click(p.id, picker.action.id, { structureIds: [id(A.name), id(D.name), id(B.name), "99999999-9999-4999-8999-999999999999"] });
+    const confirm = widget(r2, "search_confirm")!;
+    expect(confirm.rows.map((r) => r.title)).toEqual([A.name, D.name, B.name]);
+    expect(widget(r2, "structure_picker")).toBeUndefined();
+    await click(p.id, confirm.action.id);
+    expect(await searchRanks(p.id)).toEqual([A.id, D.id, B.id]);
+  });
+
+  it("the named structure stays first and present whatever the client sends; an answered picker is stale", async () => {
+    const { A, B, p } = await setup();
+    fakeOpenAI(draftNamed(A.name));
+    const r1 = await say(p.id, "Antistadio domani alle 21");
+    const picker = widget(r1, "structure_picker")!;
+    const id = (name: string) => picker.items.find((i) => i.title === name)!.structureId;
+    const r2 = await click(p.id, picker.action.id, { structureIds: [id(B.name)] });
+    expect(widget(r2, "search_confirm")!.rows.map((r) => r.title)).toEqual([A.name, B.name]);
+    const r3 = await click(p.id, picker.action.id, { structureIds: [id(A.name)] });
+    expect(assistant(r3).text).toBe("Questa azione non è più disponibile.");
+  });
+
+  it("«all» = the named structure + the profile order, without repeating it", async () => {
+    const { A, B, C, D, p } = await setup();
+    fakeOpenAI(draftNamed(A.name));
+    await say(p.id, "Antistadio domani alle 21");
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { alternatives: "all" } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "Ok." }),
+    ]);
+    const r2 = await say(p.id, "sì");
+    expect(widget(r2, "search_confirm")!.rows.map((r) => r.title)).toEqual([A.name, B.name, C.name, D.name]);
+  });
+
+  it("a new list sent while the picker is open (structures) closes the question and goes to the confirm", async () => {
+    const { A, B, D, p } = await setup();
+    fakeOpenAI(draftNamed(A.name));
+    await say(p.id, "Antistadio domani alle 21");
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { structures: [A.name, D.name, B.name] } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "Ok." }),
+    ]);
+    const r2 = await say(p.id, "solo Antistadio, poi la D e la B");
+    expect(widget(r2, "search_confirm")!.rows.map((r) => r.title)).toEqual([A.name, D.name, B.name]);
+  });
+
+  it("an ambiguous or unknown name is not applied and is reported by name", async () => {
+    const { w, p } = await setup();
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, structures: [w.tag, "Nessuna Struttura"] } }] }),
+      () => ({ text: "Quale intendi?" }),
+    ]);
+    await say(p.id, "voglio giocare al campo");
+    expect(fake.outputs[1]).toContain("ambiguousStructures");
+    expect(fake.outputs[1]).toContain("unknownStructures");
+    expect(fake.outputs[1]).toContain("Nessuna Struttura");
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.userId, p.id));
+    const draft = (c!.scope as { agent: { draft: { structures?: unknown } } }).agent.draft;
+    expect(draft.structures).toBeUndefined();
+  });
+
+  it("no structure named: straight to the confirm with the profile list (no picker)", async () => {
+    const { p } = await setup();
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "Ok." }),
+    ]);
+    const r = await say(p.id, "domani alle 21");
+    expect(widget(r, "structure_picker")).toBeUndefined();
+    expect(widget(r, "search_confirm")).toBeTruthy();
+  });
+
+  it("the checkbox travels with the authorize action: automatic:false starts a manual search on an automatic profile", async () => {
+    const { p } = await setup(true);
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "Ok." }),
+    ]);
+    const r1 = await say(p.id, "domani alle 21");
+    const confirm = widget(r1, "search_confirm")!;
+    expect(confirm.checkbox.checked).toBe(true);
+    expect(confirm.statement).toBe("La prenotazione avverrà in automatico. Va bene?");
+    await click(p.id, confirm.action.id, { automatic: false });
+    expect((await getActiveSearch(p.id))!.mode).toBe("manual");
+  });
+
+  it("text channel: the picker is a read-only list and the statement follows; a plain «sì» starts the search with the chosen structure only", async () => {
+    const { A, B, p } = await setup();
+    const key = `tg-${p.id}`;
+    fakeOpenAI(draftNamed(A.name));
+    const r1 = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "Antistadio domani alle 21" });
+    const t1 = r1 && "text" in r1 ? r1.text : "";
+    expect(t1).toContain("Vuoi valutare anche queste alternative?");
+    expect(t1).toContain(`01 ${A.name}`);
+    expect(t1).toContain(`02 ${B.name}`);
+    expect(t1).not.toContain("Sì, valutale");
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { alternatives: "none" } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "" }),
+    ]);
+    const r2 = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "no" });
+    expect(r2 && "text" in r2 ? r2.text : "").toContain("La prenotazione avverrà in manuale. Va bene?");
+    fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Sto verificando." })]);
+    await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "sì" });
+    expect(await searchRanks(p.id)).toEqual([A.id]);
+  });
+
+  const tg = (p: { id: string }, key: string, text: string) => agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text });
+  const previewScript = (): Step[] => [
+    () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true } }] }),
+    () => ({ calls: [{ name: "preview_search", args: {} }] }),
+    () => ({ text: "" }),
+  ];
+  const startScript = (): Step[] => [() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Ok." })];
+
+  it("«sì, manuale» / «ok automatica» choose the mode and authorize; «no, manuale» authorizes nothing", async () => {
+    const a = await setup(true);
+    fakeOpenAI(previewScript());
+    await tg(a.p, `tg-${a.p.id}`, "domani alle 21");
+    fakeOpenAI(startScript());
+    await tg(a.p, `tg-${a.p.id}`, "sì, manuale");
+    expect((await getActiveSearch(a.p.id))!.mode).toBe("manual");
+
+    const b = await setup(false);
+    fakeOpenAI(previewScript());
+    await tg(b.p, `tg-${b.p.id}`, "domani alle 21");
+    fakeOpenAI(startScript());
+    await tg(b.p, `tg-${b.p.id}`, "ok automatica");
+    expect((await getActiveSearch(b.p.id))!.mode).toBe("auto");
+
+    const c = await setup(false);
+    fakeOpenAI(previewScript());
+    await tg(c.p, `tg-${c.p.id}`, "domani alle 21");
+    fakeOpenAI(startScript());
+    await tg(c.p, `tg-${c.p.id}`, "no, manuale");
+    expect(await getActiveSearch(c.p.id)).toBeUndefined();
+  });
+
+  it("replies that mention a mode without being just the mode authorize nothing, not even as a plain yes", async () => {
+    for (const text of ["sì, niente automatica", "sì, senza automatica", "ok, mai in automatico", "sì, togli l'automatica", "sì, automatica disattivata", "sì, manualmente", "sì, a mano", "sì automaticamente", "sì auto"]) {
+      const { p } = await setup(false);
+      fakeOpenAI(previewScript());
+      await tg(p, `tg-${p.id}`, "domani alle 21");
+      fakeOpenAI(startScript());
+      await tg(p, `tg-${p.id}`, text);
+      expect(await getActiveSearch(p.id), text).toBeUndefined();
+    }
+  });
+
+  it("a mode reply with a single pending «yes» that is not the search authorization authorizes nothing", async () => {
+    const { p } = await setup(false);
+    const key = `tg-${p.id}`;
+    fakeOpenAI(previewScript());
+    await tg(p, key, "domani alle 21");
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.userId, p.id));
+    const agent = (c!.scope as { agent: { pending: Record<string, { command: string }>; last: { options: Array<{ actionId: string }> } } }).agent;
+    const authId = agent.last.options[0]!.actionId;
+    delete agent.pending[authId];
+    agent.pending.x2 = { command: "option_accept", args: { searchId: "s", optionId: "o" }, createdAt: new Date().toISOString(), yes: true, label: "Altro" } as never;
+    agent.last.options = [{ n: 1, actionId: "x2", label: "Altro", yes: true } as never];
+    await db.update(schema.conversations).set({ scope: { agent } }).where(eq(schema.conversations.id, c!.id));
+    fakeOpenAI(startScript());
+    await tg(p, key, "sì, manuale");
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+  });
+
+  it("the same list sent while the picker is open means «only those»: no second picker", async () => {
+    const { A, p } = await setup();
+    fakeOpenAI(draftNamed(A.name));
+    await say(p.id, "Antistadio domani alle 21");
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { structures: [A.name] } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "" }),
+    ]);
+    const r2 = await say(p.id, "solo l'Antistadio");
+    expect(widget(r2, "structure_picker")).toBeUndefined();
+    expect(widget(r2, "search_confirm")!.rows.map((r) => r.title)).toEqual([A.name]);
+  });
+
+  it("a mode reply with more than one «yes» option pending authorizes nothing", async () => {
+    const { p } = await setup(false);
+    const key = `tg-${p.id}`;
+    fakeOpenAI(previewScript());
+    await tg(p, key, "domani alle 21");
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.userId, p.id));
+    const agent = (c!.scope as { agent: { pending: Record<string, unknown>; last: { options: unknown[] } } }).agent;
+    agent.pending.x2 = { command: "option_accept", args: { searchId: "s", optionId: "o" }, createdAt: new Date().toISOString(), yes: true, label: "Altro" };
+    agent.last.options.push({ n: 1, actionId: "x2", label: "Altro", yes: true });
+    await db.update(schema.conversations).set({ scope: { agent } }).where(eq(schema.conversations.id, c!.id));
+    fakeOpenAI(startScript());
+    await tg(p, key, "manuale");
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+  });
+
+  it("the mode asked before the picker is kept for the confirm", async () => {
+    const { A, p } = await setup(false);
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true, structures: [A.name] } }] }),
+      () => ({ calls: [{ name: "preview_search", args: { mode: "auto" } }] }),
+      () => ({ text: "" }),
+    ]);
+    const r1 = await say(p.id, "Antistadio, in automatico");
+    fakeOpenAI([]);
+    const r2 = await click(p.id, widget(r1, "structure_picker")!.action.id, { structureIds: widget(r1, "structure_picker")!.items.map((i) => i.structureId) });
+    expect(widget(r2, "search_confirm")!.checkbox.checked).toBe(true);
+  });
+
+  it("a named structure with no eligible field reports it with the number of alternatives", async () => {
+    const w = new World();
+    worlds.push(w);
+    const A = await w.structure();
+    const B = await w.structure();
+    await w.field(A.id, { type: 7 });
+    await w.field(B.id);
+    const p = await w.player({ order: [B.id, A.id] });
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true, structures: [A.name] } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "Nessun campo." }),
+    ]);
+    await say(p.id, "voglio la struttura A");
+    const out = JSON.parse((JSON.parse(fake.outputs[2]!) as Array<{ output: string }>)[0]!.output);
+    expect(out).toMatchObject({ status: "no_eligible_fields", named: [A.name], alternativesAvailable: 1 });
+    expect(out.availableFootballTypes ?? []).not.toContain(5);
+  });
+
+  it("«all'Antistadio» resolves to the structure (articles and prepositions are stripped)", async () => {
+    const { A, p } = await setup();
+    const named = `Antistadio ${A.id.slice(0, 6)}`.replace(/[0-9]/g, "x");
+    await db.update(schema.structures).set({ name: named }).where(eq(schema.structures.id, A.id));
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true, structures: ["all'Antistadio"] } }] }),
+      () => ({ text: "Ok." }),
+    ]);
+    await say(p.id, "all'Antistadio domani alle 21");
+    expect(fake.outputs[1]).not.toContain("unknownStructures");
+    expect(fake.outputs[1]).toContain(named);
+  });
+
+  it("an older picker is stale once a newer one is shown", async () => {
+    const { A, B, p } = await setup();
+    fakeOpenAI(draftNamed(A.name));
+    const r1 = await say(p.id, "Antistadio domani alle 21");
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { reset: true, date: DAY, time: "21:00", football_type: 5, near_me: true, structures: [B.name] } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "" }),
+    ]);
+    const r2 = await say(p.id, "meglio la B");
+    expect(widget(r2, "structure_picker")).toBeTruthy();
+    const r3 = await click(p.id, widget(r1, "structure_picker")!.action.id, { structureIds: [A.id] });
+    expect(assistant(r3).text).toBe("Questa azione non è più disponibile.");
+  });
+
+  it("two named structures are searched in that order; a named structure excluded in the profile is still searched; the profile is untouched", async () => {
+    const { A, B, C, p } = await setup();
+    await db.update(schema.playerPrefs).set({ excludedStructureIds: [C.id] }).where(eq(schema.playerPrefs.userId, p.id));
+    const [before] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true, structures: [C.name, A.name] } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "" }),
+    ]);
+    const r1 = await say(p.id, "C e A");
+    expect(widget(r1, "structure_picker")!.items.slice(0, 2).map((i) => i.title)).toEqual([C.name, A.name]);
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { alternatives: "none" } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "" }),
+    ]);
+    const r2 = await say(p.id, "no");
+    await click(p.id, widget(r2, "search_confirm")!.action.id);
+    expect(await searchRanks(p.id)).toEqual([C.id, A.id]);
+    const [after] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
+    expect([after!.orderedStructureIds, after!.excludedStructureIds, after!.automaticBookingDefault]).toEqual([before!.orderedStructureIds, before!.excludedStructureIds, before!.automaticBookingDefault]);
+    void B;
+  });
+
+  it("a stored message with the old «recap» widget still parses, and the new input keys validate", () => {
+    const act = { id: "a", label: "Autorizza e avvia la ricerca", variant: "primary", action: { type: "command", command: "authorize_search" } };
+    const recap = {
+      type: "recap",
+      title: "Prima di partire",
+      subtitle: "s",
+      recapId: "r",
+      mode: { question: "Come vuoi prenotare?", value: "manual", editable: true, options: [{ ...act, id: "m", label: "Automatica", action: { type: "command", command: "set_search_mode" } }], description: "d", scopeNote: "n" },
+      rows: [],
+      actions: [act, { ...act, id: "b", label: "Modifica", action: { type: "command", command: "edit_search" } }, { ...act, id: "c", label: "Salva come predefinito", action: { type: "command", command: "save_search_default" } }],
+    };
+    expect(ChatWidgetSchema.safeParse(recap).success).toBe(true);
+    const msg = { id: "11111111-1111-4111-8111-111111111111", role: "assistant", text: null, widgets: [recap], createdAt: "2037-01-01T00:00:00.000Z" };
+    expect(ChatMessageSchema.safeParse(msg).success).toBe(true);
+    expect(ChatActionInputSchema.safeParse({ automatic: true, structureIds: ["11111111-1111-4111-8111-111111111111"] }).success).toBe(true);
+    expect(ChatActionInputSchema.safeParse({ automatic: "si" }).success).toBe(false);
+    expect(ChatActionInputSchema.safeParse({ other: 1 }).success).toBe(false);
+  });
+});

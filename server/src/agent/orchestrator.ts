@@ -117,6 +117,9 @@ function collectActions(w: ChatWidget) {
       return w.actions ?? [];
     case "recap":
       return [...w.mode.options, ...w.actions];
+    case "structure_picker":
+    case "search_confirm":
+      return [w.action];
     case "interval_picker":
       return w.actions;
     default:
@@ -215,7 +218,7 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
     userText = p.input.text;
     out.push(await addMessage(conv.id, "user", userText));
     const numbered = NUMBER_ONLY.exec(userText);
-    const opt = numbered ? conv.scope.last?.options.find((o) => o.n === Number(numbered[1])) : undefined;
+    const opt = numbered ? conv.scope.last?.options.find((o) => !o.silent && o.n === Number(numbered[1])) : undefined;
     if (opt?.text) {
       // suggerimento testuale numerato: equivale a scrivere quel testo
       assistantText = await guardedModelTurn(t, opt.text);
@@ -318,13 +321,36 @@ async function tellModel(t: TurnCtx, label: string, renderedText: string, assist
   }
 }
 
+const MODE_STEM = /manual|automatic|(?<![\p{L}])auto(?![\p{L}])|a mano/iu;
+/** La risposta intera e solo (un sì e) la scelta della modalita: l'unica forma che la imposta. */
+const MODE_REPLY = /^(?:(?:s[iì]|ok|okay|va bene|certo|perfetto|d['’]accordo)\s*,?\s*)?(?:(?:fai|in|la modalit[aà]|modalit[aà])\s+)*(manuale|automatic[ao])\s*[.!]?$/iu;
+
 /**
  * «sì» in chat: conferma l'unica azione "yes" dell'ultimo messaggio. Con piu azioni "yes" (es. piu proposte
  * disponibili) non conferma nulla: l'utente deve toccare o rispondere col numero.
+ * Una risposta che e solo la scelta della modalita («manuale», «sì, in manuale», «ok automatica») con una sola
+ * autorizzazione della ricerca in attesa sceglie la modalita di quella ricerca e la autorizza (il modello poi chiama
+ * start_search). Ogni altra frase che nomina una modalita («sì, niente automatica», «sì, a mano») non autorizza nulla.
  */
 function markConfirmation(t: TurnCtx, text: string): void {
-  if (!isAffirmative(text)) return;
   const yes = (t.conv.scope.last?.options ?? []).filter((o: NumberedOption) => o.yes && t.conv.scope.pending[o.actionId]);
+  const reply = text.trim();
+  if (MODE_STEM.test(reply)) {
+    const m = MODE_REPLY.exec(reply);
+    if (!m) return;
+    const recap = t.conv.scope.recap;
+    const starts = yes.filter((o) => {
+      const p = t.conv.scope.pending[o.actionId]!;
+      return p.command === "authorize_search" && recap != null && p.args.recapId === recap.id;
+    });
+    if (starts.length !== 1 || yes.length !== 1 || !recap) return;
+    recap.mode = m[1]!.toLowerCase().startsWith("manual") ? "manual" : "auto";
+    if (t.conv.scope.draft) t.conv.scope.draft.mode = recap.mode;
+    const p = t.conv.scope.pending[starts[0]!.actionId]!;
+    t.authorized.add(authKeyOf(p.command, p.args)!);
+    return;
+  }
+  if (!isAffirmative(text)) return;
   if (yes.length !== 1) return;
   const p = t.conv.scope.pending[yes[0]!.actionId]!;
   const key = authKeyOf(p.command, p.args);

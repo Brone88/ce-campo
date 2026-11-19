@@ -20,6 +20,7 @@ import {
   revokeDelegation,
   type Actor,
   type SearchDraft,
+  type SearchOverrides,
 } from "../domain";
 import { bookingNoticeFor } from "../channels/booking-notice";
 import { requestBookingNotice } from "../domain/arbitration";
@@ -28,9 +29,9 @@ import { dayLabel, euro, hhmm, slotLabel } from "./format";
 import { draftToSearch } from "./draft";
 import { gestoreFields, pendingChecks, playerBooking, structureBooking } from "./queries";
 import { buildDelegationSpec } from "./tools/delegation-spec";
-import { newId, type ProposalState, type RecapState } from "./state";
+import { newId, type DraftState, type ProposalState, type RecapState } from "./state";
 import { operationOfCheck, type TurnCtx } from "./turn";
-import { bookingCard, completeAccessWidgets, recapWidget, searchWidgets } from "./widgets";
+import { bookingCard, completeAccessWidgets, searchConfirmWidget, searchWidgets, structurePickerWidget } from "./widgets";
 
 export const actorOf = (t: TurnCtx): Actor => ({ userId: t.user.id, role: t.user.role, channel: t.channel });
 
@@ -121,8 +122,29 @@ export async function proposeStop(t: TurnCtx, searchId: string, startAt: Date): 
   return `${t.c.title.changeTime} (ricerca attiva delle ${hhmm(startAt)})`;
 }
 
-/** Riepilogo UC03 dalla bozza: usato da preview_search e da «Rivedi nuova richiesta». */
-export async function showRecap(
+/**
+ * Override del profilo per questa ricerca: con una lista di strutture scelta, quella e l'ordine e tutte le altre del
+ * catalogo sono escluse; senza lista nessun override di strutture (vale il profilo).
+ */
+export async function searchOverrides(structureIds: string[] | undefined, mode?: "auto" | "manual"): Promise<SearchOverrides | undefined> {
+  const o: SearchOverrides = {};
+  if (mode) o.mode = mode;
+  if (structureIds) {
+    const keep = new Set(structureIds);
+    const all = [...new Set((await loadCatalog()).map((f) => f.structureId))];
+    o.orderedStructureIds = structureIds;
+    o.excludedStructureIds = all.filter((id) => !keep.has(id));
+  }
+  return Object.keys(o).length > 0 ? o : undefined;
+}
+
+const ASKED_HINT = "domanda già mostrata al giocatore: non ripeterla";
+
+/**
+ * Proposta di ricerca dalla bozza (preview_search, «Rivedi nuova richiesta», «Sì, valutale»): prima, se il giocatore ha
+ * nominato delle strutture, chiede delle alternative (step a); poi mostra modalita e conferma (step b).
+ */
+export async function proposeSearch(
   t: TurnCtx,
   draft: SearchDraft,
   mode?: "auto" | "manual",
@@ -132,7 +154,11 @@ export async function showRecap(
     await proposeStop(t, active.id, active.startAt);
     return { status: "active_search_exists", searchId: active.id, activeSearchStart: active.startAt.toISOString() };
   }
-  const p = await previewSearch(t.user.id, draft, mode ? { mode } : undefined);
+  const state: DraftState | undefined = t.conv.scope.draft;
+  const chosenIds = state?.structures?.map((x) => x.id);
+  if (state && mode) state.mode = mode;
+  const effectiveMode = mode ?? state?.mode;
+  const p = await previewSearch(t.user.id, draft, await searchOverrides(chosenIds, effectiveMode));
   if ("error" in p) {
     if (p.error === "football_type_required") t.widgets.push({ type: "info", text: t.c.text.needFormat });
     return { status: "error", error: p.error };
@@ -144,10 +170,28 @@ export async function showRecap(
   if (p.list.length === 0) {
     t.widgets.push({ type: "result_card", state: "unavailable", title: t.c.title.noFields });
     const requested = p.criteria.footballType!; // the format is required: the plan has one
+    // formats come from the structures of this search (the named ones); the alternatives count from the profile list
     const others = buildStructureList(await loadCatalog(), p.orderedStructureIds, p.excludedStructureIds, { ...p.criteria, footballType: null });
-    const availableFootballTypes = [...new Set(others.flatMap((st) => st.fields.map((f) => f.footballType)))].sort((a, b) => a - b);
-    if (availableFootballTypes.length === 0) return { status: "no_eligible_fields", reason: "filters" };
-    return { status: "no_eligible_fields", reason: "format", requestedFootballType: requested, availableFootballTypes };
+    const availableFootballTypes = [...new Set(others.flatMap((st) => st.fields.map((f) => f.footballType)))].filter((n) => n !== requested).sort((a, b) => a - b);
+    const profile = chosenIds ? await previewSearch(t.user.id, draft) : null;
+    const alternativesAvailable = profile && !("error" in profile) ? profile.list.filter((st) => !chosenIds!.includes(st.structureId)).length : 0;
+    const named = chosenIds ? { named: state!.structures!.map((x) => x.name), alternativesAvailable } : {};
+    if (availableFootballTypes.length === 0) return { status: "no_eligible_fields", reason: "filters", ...named };
+    return { status: "no_eligible_fields", reason: "format", requestedFootballType: requested, availableFootballTypes, ...named };
+  }
+  // step (a): the player named structures; the profile ones left (after the filters) are offered as alternatives
+  if (state && chosenIds && state.alternatives !== "done") {
+    const profile = await previewSearch(t.user.id, draft);
+    if (!("error" in profile)) {
+      const alternatives = profile.list.filter((st) => !chosenIds.includes(st.structureId));
+      if (alternatives.length > 0) {
+        state.alternatives = "asked";
+        state.askId = newId();
+        state.offered = [...p.list, ...alternatives].map((st) => st.structureId);
+        t.widgets.push(structurePickerWidget(t, p, p.list, alternatives, state.askId));
+        return { status: "alternatives_offered", hint: ASKED_HINT, chosen: p.list.map((st) => st.structureName), alternatives: alternatives.map((st) => st.structureName) };
+      }
+    }
   }
   const recap = newRecap({
     startAt: p.startAt,
@@ -157,9 +201,10 @@ export async function showRecap(
     radiusKm: p.criteria.radiusKm,
     mode: p.mode,
   });
+  if (chosenIds) recap.structureIds = chosenIds;
   t.conv.scope.recap = recap;
-  t.widgets.push(recapWidget(t, p, recap));
-  return { status: "recap_shown", mode: p.mode, structures: p.list.length, fields: p.list.reduce((n, st) => n + st.fieldIds.length, 0), startAt: p.startAt.toISOString() };
+  t.widgets.push(searchConfirmWidget(t, p, recap));
+  return { status: "confirm_shown", hint: ASKED_HINT, mode: p.mode, structures: p.list.map((st) => st.structureName), startAt: p.startAt.toISOString() };
 }
 
 export async function startSearch(t: TurnCtx, recapId: string, actionId?: string): Promise<{ ok: boolean; text: string; code?: string }> {
@@ -168,7 +213,7 @@ export async function startSearch(t: TurnCtx, recapId: string, actionId?: string
   const denied = requireAuth(t, `search:${recapId}`);
   if (denied) return { ok: false, text: t.c.text.stale, code: denied };
   void actionId;
-  const r = await createSearch(t.user.id, draftOf(recap), { mode: recap.mode }, { channel: t.channel });
+  const r = await createSearch(t.user.id, draftOf(recap), await searchOverrides(recap.structureIds, recap.mode), { channel: t.channel });
   if (!r.ok) {
     if (r.error === "active_search_exists") {
       const a = await getActiveSearch(t.user.id);
@@ -555,6 +600,7 @@ export async function executeCommand(
   const role = t.user.role;
   const playerOnly: ChatCommand[] = [
     "authorize_search",
+    "alternatives_set",
     "set_search_mode",
     "save_search_default",
     "edit_search",
@@ -573,27 +619,42 @@ export async function executeCommand(
 
   switch (command) {
     case "authorize_search": {
+      // la casella «Prenotazione automatica» del widget decide la modalita di questa ricerca
+      const recap = t.conv.scope.recap;
+      if (recap && recap.id === s("recapId") && typeof extra.input?.automatic === "boolean") recap.mode = extra.input.automatic ? "auto" : "manual";
       const r = await startSearch(t, s("recapId"), extra.actionId);
       return { text: r.text, done: r.ok };
     }
-    case "set_search_mode": {
-      const recap = t.conv.scope.recap;
-      if (!recap || recap.id !== s("recapId")) return { text: t.c.text.stale };
-      const mode = s("mode") === "auto" ? "auto" : "manual";
-      await showRecap(t, draftOf(recap), mode);
-      return { text: "" };
+    case "alternatives_set": {
+      const d = t.conv.scope.draft;
+      if (!d || d.alternatives !== "asked" || !d.offered || !d.askId || s("askId") !== d.askId) return { text: t.c.text.stale };
+      const offered = new Set(d.offered);
+      // the one the widget locked: the first of the player's structures that was offered
+      const first = d.structures?.find((x) => offered.has(x.id));
+      if (!first) return { text: t.c.text.stale };
+      const names = new Map((await loadCatalog()).map((f) => [f.structureId, f.structureName]));
+      const sent = extra.input?.structureIds ?? d.offered;
+      // only what was offered, once each; the structure the player named is always there and first
+      const ids = [first.id, ...new Set(sent.filter((id) => offered.has(id) && id !== first.id))];
+      const structures = ids.map((id) => ({ id, name: names.get(id) ?? "" })).filter((x) => x.name);
+      const sd = await draftToSearch(t, d);
+      if ("missing" in sd) return { text: t.c.text.stale };
+      d.structures = structures;
+      d.alternatives = "done";
+      const shown = await proposeSearch(t, sd.draft);
+      return { text: "", done: shown.status === "confirm_shown" };
     }
-    // rimosso dal prodotto (il predefinito si cambia solo da Account → Preferenze campi): resta nell'elenco per i messaggi già salvati
+    // sostituiti dalla casella «Prenotazione automatica» del widget: restano nell'elenco per i messaggi già salvati
+    case "set_search_mode":
     case "save_search_default":
-      return { text: t.c.text.stale };
     case "edit_search":
-      return { text: "Dimmi cosa vuoi cambiare e aggiorno il riepilogo." };
+      return { text: t.c.text.stale };
     case "review_search": {
       const d = t.conv.scope.draft;
       const sd = d ? await draftToSearch(t, d) : null;
       if (!sd || "missing" in sd) return { text: "Dimmi quando vuoi giocare." };
-      const shown = await showRecap(t, sd.draft);
-      return { text: "", done: shown.status === "recap_shown" };
+      const shown = await proposeSearch(t, sd.draft);
+      return { text: "", done: shown.status === "confirm_shown" };
     }
     case "show_options": {
       const a = await getActiveSearch(t.user.id);

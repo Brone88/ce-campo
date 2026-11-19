@@ -72,6 +72,30 @@ describe("WidgetView: ogni tipo di widget", () => {
       },
       "Riga recap",
     ],
+    [
+      {
+        type: "structure_picker",
+        title: "Vuoi valutare anche queste alternative?",
+        items: [
+          { structureId: uuid(1), title: "Antistadio", checked: true, locked: true },
+          { structureId: uuid(2), title: "Sporting", checked: true },
+        ],
+        action: { ...act, id: "p1", label: "Sì, valutale" },
+      },
+      "Vuoi valutare anche queste alternative?",
+    ],
+    [
+      {
+        type: "search_confirm",
+        recapId: "r1",
+        title: "Prima di partire",
+        rows: [{ indicator: "01", title: "Riga conferma" }],
+        checkbox: { label: "Prenotazione automatica", checked: false, editable: true },
+        statement: "La prenotazione avverrà in manuale. Va bene?",
+        action: { ...act, id: "c1", label: "Avvia ricerca disponibilità" },
+      },
+      "Riga conferma",
+    ],
     [{ type: "rows", title: "Titolo righe", rows: [{ indicator: "01", title: "Riga uno" }] }, "Riga uno"],
     [{ type: "fields", items: [{ label: "Campo", value: "Valore campo" }] }, "Valore campo"],
     [{ type: "info", text: "Testo informativo" }, "Testo informativo"],
@@ -116,6 +140,48 @@ describe("WidgetView: ogni tipo di widget", () => {
     expect(visuals[1]).toHaveTextContent("7 vs 7");
     expect(visuals[1]).toHaveTextContent("02");
     expect(screen.getByText("03")).toBeInTheDocument();
+  });
+
+  test("StructurePicker: togliere una struttura e riordinarne un'altra manda gli id spuntati nell'ordine mostrato", () => {
+    const onAction = vi.fn();
+    const w: ChatWidget = {
+      type: "structure_picker",
+      title: "Vuoi valutare anche queste alternative?",
+      items: [
+        { structureId: uuid(1), title: "Antistadio", checked: true, locked: true },
+        { structureId: uuid(2), title: "Sporting", checked: true },
+        { structureId: uuid(3), title: "Olimpia", checked: true },
+        { structureId: uuid(4), title: "Roma Nord", checked: true },
+      ],
+      action: { id: "p1", label: "Sì, valutale", variant: "primary", action: { type: "command", command: "alternatives_set" } },
+    };
+    renderApp(<WidgetView widget={w} onAction={onAction} />);
+    expect(screen.getByRole("checkbox", { name: "Antistadio" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Antistadio" })).toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Sporting" })); // tolta
+    const down = screen.getAllByRole("button", { name: "Sposta giù" });
+    fireEvent.click(down[2]!); // «Olimpia» scende sotto «Roma Nord»
+    fireEvent.click(screen.getByText("Sì, valutale"));
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "p1" }), { structureIds: [uuid(1), uuid(4), uuid(3)] });
+  });
+
+  test("SearchConfirm: la casella parte dal valore del widget e togliendola l'azione porta automatic:false", () => {
+    const onAction = vi.fn();
+    const w: ChatWidget = {
+      type: "search_confirm",
+      recapId: "r1",
+      rows: [{ indicator: "01", title: "Antistadio" }],
+      checkbox: { label: "Prenotazione automatica", checked: true, editable: true },
+      statement: "La prenotazione avverrà in automatico. Va bene?",
+      action: { id: "c1", label: "Avvia ricerca disponibilità", variant: "primary", action: { type: "command", command: "authorize_search" } },
+    };
+    renderApp(<WidgetView widget={w} onAction={onAction} />);
+    expect(screen.queryByText(/Va bene\?/)).not.toBeInTheDocument(); // la frase è per i canali testuali
+    const box = screen.getByRole("checkbox", { name: "Prenotazione automatica" });
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { automatic: false });
   });
 
   test("le azioni risalgono con l'azione e, per l'intervallo, con from/to/reason", () => {
