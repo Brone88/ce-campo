@@ -179,14 +179,18 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     expect(await bookingOfSearch(sr.id)).toBeUndefined();
     expect((await optionState(sr.id, f.id))?.state).toBe("external");
 
-    // UC19: release -> previous known state (delegated) and active searches are re-run
-    expect(await removeExternalEvent(ev.eventId, actor)).toMatchObject({ status: "applied", reopenedOptions: 1 });
-    const b = await bookingOfSearch(sr.id);
-    expect(b?.fieldId).toBe(f.id);
+    // the search closed at creation (its only option was external): releasing the event does not reopen it
+    expect((await stateOf(sr.id)).status).toBe("NO_AVAILABILITY");
+    // UC19: release -> previous known state (delegated); closed searches are left alone
+    expect(await removeExternalEvent(ev.eventId, actor)).toMatchObject({ status: "applied", reopenedOptions: 0 });
+    expect(await bookingOfSearch(sr.id)).toBeUndefined();
+    expect((await optionState(sr.id, f.id))?.state).toBe("external");
+    const [row] = await db.select().from(schema.delegationSlots).where(eq(schema.delegationSlots.fieldId, f.id));
+    expect(row).toMatchObject({ status: "included" });
     expect(await removeExternalEvent(ev.eventId, actor)).toMatchObject({ status: "duplicate" });
   });
 
-  it("releasing an external event re-opens availability: UNKNOWN again, the search asks the gestore anew", async () => {
+  it("releasing an external event does not reopen a search already closed for no availability", async () => {
     const w = world();
     const s = await w.structure();
     const f = await w.field(s.id);
@@ -195,17 +199,16 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     const start = slot(4, 20);
     const sr = await search(p.id, start);
     await answer(s, f.id, start, "no");
-    expect((await stateOf(sr.id)).exhausted).toBe(true);
+    expect(await stateOf(sr.id)).toMatchObject({ exhausted: true, status: "NO_AVAILABILITY" });
     const [ev] = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id));
 
-    expect(await removeExternalEvent(ev!.id, actor)).toMatchObject({ status: "applied", reopenedOptions: 1 });
+    expect(await removeExternalEvent(ev!.id, actor)).toMatchObject({ status: "applied", reopenedOptions: 0 });
     const view = await stateOf(sr.id);
-    expect(view.exhausted).toBe(false);
-    expect((await optionState(sr.id, f.id))?.state).toBe("pending");
+    expect(view).toMatchObject({ exhausted: true, status: "NO_AVAILABILITY" });
+    expect((await optionState(sr.id, f.id))?.state).toBe("unavailable");
     const checks = await checksFor(f.id, start);
-    expect(checks.filter((c) => c.status === "CHECKING")).toHaveLength(1); // a fresh single-flight check
-    await answer(s, f.id, start, "yes");
-    expect((await bookingOfSearch(sr.id))?.fieldId).toBe(f.id);
+    expect(checks.filter((c) => c.status === "CHECKING")).toHaveLength(0); // no new check
+    expect(await bookingOfSearch(sr.id)).toBeUndefined();
   });
 
   it("conflict report: booking CONFLICT_REPORTED, player told, duplicates and foreign gestori rejected", async () => {

@@ -344,7 +344,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "player.search_exhausted":
       return {
         title: "Nessuna disponibilità",
-        text: `${b.agentName} non ha trovato campi disponibili per la tua ricerca. Apri l'app per modificarla.`,
+        text: `${b.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con altre strutture o un altro orario?`,
         buttons: [],
         voiceVariables: {},
         // template `nessuna_disponibilita`: «Sì, riproviamo»

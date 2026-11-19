@@ -260,11 +260,23 @@ describe("Ricerca in corso", () => {
     expect(screen.getByText("€ 100")).toBeInTheDocument();
   });
 
-  test("ricerca esaurita: «Per ora nessun campo» e «Crea una nuova richiesta»", async () => {
-    const none = searchView({ status: "COMPLETED", exhausted: true, options: [] });
+  test("ricerca esaurita: «Nessuna disponibilità» e «Crea una nuova richiesta»", async () => {
+    const none = searchView({ status: "NO_AVAILABILITY", exhausted: true, options: [] });
     stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: none }));
     renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
-    expect(await screen.findByText("Per ora nessun campo")).toBeInTheDocument();
+    expect(await screen.findByText("Nessuna disponibilità")).toBeInTheDocument();
+    expect(screen.getByText("Crea una nuova richiesta")).toBeInTheDocument();
+  });
+});
+
+describe("Ricerca chiusa senza disponibilità", () => {
+  test("con le schede delle opzioni: titolo «Nessuna disponibilità», schede senza azioni e «Crea una nuova richiesta»", async () => {
+    const closed = searchView({ status: "NO_AVAILABILITY", exhausted: true, options: [{ ...searchView().options[0], state: "unavailable", optionId: null }] });
+    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: closed }));
+    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
+    expect(await screen.findByText("Nessuna disponibilità")).toBeInTheDocument();
+    expect(screen.getByText("Sporting Club")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sì, prenota" })).toBeNull();
     expect(screen.getByText("Crea una nuova richiesta")).toBeInTheDocument();
   });
 });

@@ -6,7 +6,7 @@ import { PgBoss } from "pg-boss";
 import { env } from "../config/env";
 import { runVoiceHangup } from "../channels/voice-hangup";
 import { ProviderError } from "../metering/providers/errors";
-import { installScheduler, runCheckFallback, sweepDueAccountDeletions, sweepDueFallbacks, sweepOrphanLegs } from "../domain";
+import { installScheduler, runCheckFallback, sweepDueAccountDeletions, sweepDueFallbacks, sweepExhaustedSearches, sweepOrphanLegs } from "../domain";
 
 export const QUEUE_CHECK_FALLBACK = "check-fallback";
 export const QUEUE_VOICE_HANGUP = "voice-hangup";
@@ -46,7 +46,8 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
     } catch (err) {
       console.error("[jobs] fallback sweep failed", err);
     }
-    await sweepOrphanLegs();
+    await sweepOrphanLegs().catch((err) => console.error("[jobs] orphan-legs sweep failed", err));
+    await sweepExhaustedSearches().catch((err) => console.error("[jobs] exhausted-search sweep failed", err));
   });
   // restart safety net: a delayed job lost with a crashed process is still honoured within a minute
   await b.schedule(QUEUE_SWEEP, "* * * * *");

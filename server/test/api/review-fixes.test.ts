@@ -110,7 +110,10 @@ describe("7. removing an event only reopens options nothing else still occupies"
     const actor = gestoreActor(s.gestoreId);
     const e1 = await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: t, to: plus(t, 90), actor });
     const e2 = await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: plus(t, 30), to: plus(t, 120), actor });
-    const p = await w.player({ order: [f.id] });
+    // a second structure keeps the search open (a search with nothing pending would be closed already)
+    const s2 = await w.structure();
+    const f2 = await w.field(s2.id);
+    const p = await w.player({ order: [f.id, f2.id] });
     const sr = await search(p.id, t);
     const before = await optionState(sr.id, f.id);
     expect(before?.state).toBe("external");

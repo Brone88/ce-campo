@@ -94,6 +94,7 @@ export const app = {
   "progress.meta": "{mode} · {when}", // TODO(copy:app)
   "progress.stopped": "Questa ricerca non può più generare prenotazioni.", // TODO(copy:app)
   "progress.notAvailable": "Il campo non è più disponibile.", // TODO(copy:app)
+  "search.progress.noAvailability": "Nessuna disponibilità",
 
   // Storico
   "history.confirmed": "Confermata", // TODO(copy:app)

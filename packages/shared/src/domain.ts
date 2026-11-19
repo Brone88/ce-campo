@@ -13,7 +13,7 @@ export type SlotState = (typeof SLOT_STATES)[number];
 export const BOOKING_STATUSES = ["BOOKED", "CONFLICT_REPORTED", "CANCELLED"] as const;
 export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 
-export const SEARCH_STATUSES = ["SEARCHING", "OPTIONS_AVAILABLE", "COMPLETED", "CANCELLED"] as const;
+export const SEARCH_STATUSES = ["SEARCHING", "OPTIONS_AVAILABLE", "NO_AVAILABILITY", "COMPLETED", "CANCELLED"] as const;
 export type SearchStatus = (typeof SEARCH_STATUSES)[number];
 
 export const OPTION_STATES = [

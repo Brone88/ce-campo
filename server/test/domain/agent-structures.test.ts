@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { World, closeDb, db, hasDb, migrateOnce, resetConfig, schema } from "./helpers";
-import { getActiveSearch } from "../../src/domain";
+import { World, answer, closeDb, db, gestoreActor, hasDb, migrateOnce, optionState, resetConfig, schema, search, slot, stateOf } from "./helpers";
+import { getActiveSearch, recordExternalEvent } from "../../src/domain";
 import { handleTurn, type TurnResult } from "../../src/agent";
 import { agentInboundText } from "../../src/agent/channels";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
@@ -222,6 +222,59 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Sto verificando." })]);
     await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "sì" });
     expect(await searchRanks(p.id)).toEqual([A.id]);
+  });
+
+  it("a search that is born closed (its only structure is occupied) answers «Nessuna disponibilità» with the proposal and keeps the draft", async () => {
+    const { A, p } = await setup();
+    const at = new Date(`${DAY}T19:00:00.000Z`);
+    await recordExternalEvent({ structureId: A.id, fieldId: (await db.select().from(schema.fields).where(eq(schema.fields.structureId, A.id)))[0]!.id, from: at, to: new Date(at.getTime() + 90 * 60_000), actor: gestoreActor(A.gestoreId) });
+    fakeOpenAI(draftNamed(A.name));
+    await say(p.id, "Antistadio domani alle 21");
+    fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { alternatives: "none" } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "" }),
+    ]);
+    const r2 = await say(p.id, "no");
+    const confirm = widget(r2, "search_confirm")!;
+    const r3 = await click(p.id, confirm.action.id);
+    const reply = assistant(r3);
+    expect(reply.text).toContain("non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con altre strutture o un altro orario?");
+    const info = reply.widgets.find((x) => x.type === "info") as { text: string } | undefined;
+    expect(info?.text).toBe("Nessuna disponibilità");
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+    const [last] = await db.select().from(schema.searches).where(eq(schema.searches.userId, p.id));
+    expect(last!.status).toBe("NO_AVAILABILITY");
+    // the draft is kept: get_active_search exposes the closed search and the player can retry
+
+    const outputs = fakeOpenAI([() => ({ calls: [{ name: "get_active_search", args: {} }] }), () => ({ text: "Riproviamo?" })]).outputs;
+    await say(p.id, "e adesso?");
+    const seen = outputs.join("");
+    expect(seen).toContain("no_availability");
+    expect(seen).toContain(A.name);
+  });
+
+  it("«No, continua» on the last live proposal closes the search: the reply is the proposal and the cards say «Nessuna disponibilità»", async () => {
+    const w = new World();
+    worlds.push(w);
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const p = await w.player({ order: [f1.id, f2.id], auto: false });
+    const start = slot(40);
+    const sr = await search(p.id, start);
+    await answer(s1, f1.id, start, "no");
+    await answer(s2, f2.id, start, "yes");
+    fakeOpenAI([() => ({ calls: [{ name: "get_active_search", args: {} }] }), () => ({ text: "Ecco." })]);
+    const r1 = await say(p.id, "a che punto siamo?");
+    const decline = assistant(r1).widgets.flatMap((x) => (x.type === "result_card" ? (x.actions ?? []) : [])).find((a) => a.label === "No, continua");
+    expect(decline).toBeTruthy();
+    const r2 = await click(p.id, decline!.id);
+    const reply = assistant(r2);
+    expect(reply.text).toContain("Vuoi riprovare con altre strutture o un altro orario?");
+    expect(reply.widgets.some((x) => x.type === "info" && x.text === "Nessuna disponibilità")).toBe(true);
+    expect((await stateOf(sr.id)).status).toBe("NO_AVAILABILITY");
   });
 
   const tg = (p: { id: string }, key: string, text: string) => agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text });

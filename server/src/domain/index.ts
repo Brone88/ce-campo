@@ -19,7 +19,7 @@ export * from "./ports";
 export { domainConfig, setDomainConfig, SLOT_MINUTES } from "./config";
 export * from "./time";
 export * from "./catalog";
-export { previewSearch, createSearch, cancelSearch, getSearch, getActiveSearch, verificationMissing } from "./search";
+export { previewSearch, createSearch, cancelSearch, getSearch, getActiveSearch, getLastSearch, getRecentNoAvailability, verificationMissing } from "./search";
 export type {
   SearchDraft,
   SearchOverrides,
@@ -30,7 +30,7 @@ export type {
   CreateSearchResult,
   CreateSearchOptions,
 } from "./search";
-export { evaluateSearch, evaluateOptionTx, evaluateGroupTx, ensureCheck, sweepOrphanLegs } from "./availability";
+export { evaluateSearch, evaluateOptionTx, evaluateGroupTx, ensureCheck, sweepOrphanLegs, sweepExhaustedSearches } from "./availability";
 export { answerCheck } from "./answer";
 export { arbitrateSlotTx, acceptOption, declineOption } from "./arbitration";
 export type { AcceptResult } from "./arbitration";

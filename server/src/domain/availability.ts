@@ -341,3 +341,31 @@ export async function sweepOrphanLegs(now = new Date(), limit = 200): Promise<nu
   }
   return n;
 }
+
+/**
+ * Safety net (runs with the fallback sweep): an active search that has options but none pending or available is
+ * exhausted whatever happened before (a lost race, a crash between the last answer and the refresh): close it.
+ */
+export async function sweepExhaustedSearches(limit = 200): Promise<number> {
+  const rows = await db
+    .select({ id: searches.id })
+    .from(searches)
+    .where(
+      and(
+        inArray(searches.status, [...ACTIVE_SEARCH]),
+        sql`exists (select 1 from search_options o where o.search_id = ${searches.id})`,
+        sql`not exists (select 1 from search_options o where o.search_id = ${searches.id} and o.state in ('pending', 'available'))`,
+      ),
+    )
+    .limit(limit);
+  let n = 0;
+  for (const r of rows) {
+    try {
+      await runTx((c) => refreshSearch(c, r.id));
+      n++;
+    } catch (err) {
+      console.error("[domain] exhausted-search sweep failed for", r.id, err);
+    }
+  }
+  return n;
+}

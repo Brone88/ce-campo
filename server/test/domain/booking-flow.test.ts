@@ -35,6 +35,9 @@ import {
 } from "../../src/domain";
 import { runInOperation, startOperation } from "../../src/metering";
 import { requestBookingNotice } from "../../src/domain/arbitration";
+import { refreshSearch } from "../../src/domain/searchState";
+import { sweepExhaustedSearches } from "../../src/domain";
+import { runTx } from "../../src/domain/tx";
 
 describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => {
   const worlds: World[] = [];
@@ -144,7 +147,7 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     expect(notes[0]!.payload).toMatchObject({ optionId: opt!.id, notReserved: true });
     expect(await bookingsOf(f2.id)).toHaveLength(0);
 
-    expect(await declineOption(sr.id, opt!.id, { userId: p.id })).toEqual({ status: "declined" });
+    expect(await declineOption(sr.id, opt!.id, { userId: p.id })).toEqual({ status: "declined", exhausted: false });
     expect(await bookingsOf(f2.id)).toHaveLength(0);
     const after = await stateOf(sr.id);
     expect(after.status).toBe("SEARCHING"); // the search continues (f1 still pending)
@@ -550,6 +553,7 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     expect((await optionState(sr2.id, f.id))?.state).toBe("unavailable");
     expect(await bookingOfSearch(sr2.id)).toBeUndefined();
     expect(sr2.exhausted).toBe(true);
+    expect(sr2.status).toBe("NO_AVAILABILITY");
     expect(await checksFor(f.id, t2130)).toHaveLength(0);
   });
 
@@ -617,7 +621,7 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     expect(await bookingsOf(shared.id)).toHaveLength(1);
   });
 
-  it("all options answered NO -> exhausted flag + «nessuna disponibilità» notice; the search stays SEARCHING", async () => {
+  it("all options answered NO -> the search closes as NO_AVAILABILITY with one «nessuna disponibilità» notice", async () => {
     const w = world();
     const s1 = await w.structure();
     const s2 = await w.structure();
@@ -631,12 +635,107 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     await answer(s2, f2.id, start, "no");
     const view = await stateOf(sr.id);
     expect(view.exhausted).toBe(true);
-    expect(view.status).toBe("SEARCHING");
+    expect(view.status).toBe("NO_AVAILABILITY");
     expect(await outbox({ kind: "player.search_exhausted", userId: p.id })).toHaveLength(1);
+    // closed: the one-active-search slot is free and a second refresh does not notify again
+    await runTx((c) => refreshSearch(c, sr.id));
+    expect(await outbox({ kind: "player.search_exhausted", userId: p.id })).toHaveLength(1);
+    expect((await search(p.id, slot(21))).status).toBe("SEARCHING");
     // a NO registered an external occupation the gestore can later release
     const evs = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f1.id));
     expect(evs).toHaveLength(1);
     expect(evs[0]!.source).toBe("check_no");
+  });
+
+  it("single alternative says no -> NO_AVAILABILITY, one notice, a new search can start right away", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f = await w.field(s2.id);
+    const p = await w.player({ order: [f1.id, f.id], auto: false });
+    const start = slot(22);
+    await recordExternalEvent({ structureId: s1.id, fieldId: f1.id, from: start, to: plus(start, 90), actor: gestoreActor(s1.gestoreId) });
+    await delegate(s2, f.id, start);
+    const sr = await search(p.id, start);
+    const opt = await optionState(sr.id, f.id);
+    expect(opt?.state).toBe("available");
+    expect(await declineOption(sr.id, opt!.id, { userId: p.id })).toEqual({ status: "declined", exhausted: true });
+    const view = await stateOf(sr.id);
+    expect(view).toMatchObject({ status: "NO_AVAILABILITY", exhausted: true });
+    expect(await outbox({ kind: "player.search_exhausted", userId: p.id })).toHaveLength(1);
+    // the one-active-search slot is free again
+    const again = await createSearch(p.id, { startAt: slot(23) });
+    expect(again.ok).toBe(true);
+  });
+
+  it("two refusals racing on the last live options of two structures close the search exactly once", async () => {
+    for (let i = 0; i < 4; i++) {
+      const w = world();
+      const s1 = await w.structure();
+      const s2 = await w.structure();
+      const f1 = await w.field(s1.id);
+      const f2 = await w.field(s2.id);
+      const p = await w.player({ order: [f1.id, f2.id] });
+      const start = slot(30 + i);
+      const sr = await search(p.id, start);
+      await Promise.all([answer(s1, f1.id, start, "no"), answer(s2, f2.id, start, "no")]);
+      expect((await stateOf(sr.id)).status).toBe("NO_AVAILABILITY");
+      expect(await outbox({ kind: "player.search_exhausted", userId: p.id })).toHaveLength(1);
+    }
+  });
+
+  it("the sweep closes an active search left with all options dead (lost race, crash)", async () => {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const p = await w.player({ order: [f.id] });
+    const sr = await search(p.id, slot(35));
+    // simulate the lost close: options dead while the search is still SEARCHING
+    await db.update(schema.searchOptions).set({ state: "unavailable" }).where(eq(schema.searchOptions.searchId, sr.id));
+    expect((await stateOf(sr.id)).status).toBe("SEARCHING");
+    expect(await sweepExhaustedSearches()).toBeGreaterThanOrEqual(1);
+    expect((await stateOf(sr.id)).status).toBe("NO_AVAILABILITY");
+    expect(await outbox({ kind: "player.search_exhausted", userId: p.id })).toHaveLength(1);
+    await sweepExhaustedSearches();
+    expect(await outbox({ kind: "player.search_exhausted", userId: p.id })).toHaveLength(1);
+  });
+
+  it("a failed «Sì» that kills the last live option closes the search and says so", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const p = await w.player({ order: [f1.id, f2.id] });
+    const other = await w.player({});
+    const start = slot(36);
+    const sr = await search(p.id, start);
+    await answer(s1, f1.id, start, "no");
+    await answer(s2, f2.id, start, "yes");
+    const opt = (await optionState(sr.id, f2.id))!;
+    expect(opt.state).toBe("available");
+    // the slot is taken behind the system's back: the click loses the race at the commit
+    await db.insert(schema.bookings).values({ code: `CC-X${Date.now() % 100000}`, userId: other.id, structureId: s2.id, fieldId: f2.id, startAt: start, endAt: plus(start, 90), priceCents: 1000, origin: "cecampo", status: "BOOKED" });
+    const r = await acceptOption(sr.id, opt.id, { userId: p.id });
+    expect(r).toMatchObject({ status: "not_available", exhausted: true });
+    expect((await stateOf(sr.id)).status).toBe("NO_AVAILABILITY");
+    expect(await outbox({ kind: "player.search_exhausted", userId: p.id })).toHaveLength(1);
+  });
+
+  it("every option unavailable at creation -> the search is born closed with one notice", async () => {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const actor = gestoreActor(s.gestoreId);
+    const start = slot(24);
+    await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: start, to: plus(start, 90), actor });
+    const p = await w.player({ order: [f.id], auto: false });
+    const sr = await search(p.id, start);
+    expect(sr).toMatchObject({ status: "NO_AVAILABILITY", exhausted: true });
+    expect(await outbox({ kind: "player.search_exhausted", userId: p.id })).toHaveLength(1);
+    const [op] = await db.select().from(schema.operations).where(and(eq(schema.operations.searchId, sr.id), eq(schema.operations.type, "search")));
+    expect(op?.outcome).toBe("not_completed");
   });
 
   it("cancelled search (UC11) can no longer produce a booking", async () => {

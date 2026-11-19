@@ -212,7 +212,7 @@ async function expireCheck(checkId: string) {
       .where(and(eq(searchOptions.checkId, checkId), eq(searchOptions.state, "pending")))
       .returning();
     await audit(tx, { type: "availability.check.expired", entityType: "check", entityId: checkId });
-    for (const sid of new Set(waiting.map((w) => w.searchId))) await refreshSearch(c, sid);
+    for (const sid of [...new Set(waiting.map((w) => w.searchId))].sort()) await refreshSearch(c, sid); // fixed order: search rows are locked
     c.after.push(() => finishCheckOp(checkId, "not_completed"));
   });
 }

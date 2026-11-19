@@ -92,7 +92,7 @@ Separare almeno questi concetti (nomi indicativi):
 | Slot | `DELEGATED_FREE` | Gestore ha affidato a Orietta un intervallo verificato libero |
 | Prenotazione | `BOOKED` | Unica assegnazione conclusa nel sistema |
 | Prenotazione | `CONFLICT_REPORTED` | Gestore segnala occupazione esterna incompatibile: richiede gestione incidente |
-| Ricerca | `SEARCHING`, `OPTIONS_AVAILABLE`, `COMPLETED`, `CANCELLED` | Stato del percorso del giocatore |
+| Ricerca | `SEARCHING`, `OPTIONS_AVAILABLE`, `NO_AVAILABILITY`, `COMPLETED`, `CANCELLED` | Stato del percorso del giocatore. `NO_AVAILABILITY` («Nessuna disponibilità») è terminale: la ricerca si chiude quando nessuna opzione è in attesa o disponibile, il giocatore riceve un solo avviso e può avviarne una nuova; le liberazioni successive non la riaprono |
 
 **Stato aggregato per struttura.** Il giocatore vede una riga per struttura. Lo stato della riga è il primo che compare tra le sue gambe, in questo ordine: `booked` > `available` > `pending` > `lost` > `external` > `unavailable`. Finché nessun campo è assegnato la riga mostra il formato e il **prezzo come intervallo** «€ X–€ Y» (un solo prezzo se tutti i campi costano uguale); con un campo assegnato (`available` o `booked`) mostra quel campo e il suo prezzo esatto. Le azioni «Sì» / «No» sono sulla gamba `available`; il «No» chiude **tutte** le gambe della struttura per quella ricerca.
 

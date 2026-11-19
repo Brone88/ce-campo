@@ -1,5 +1,5 @@
 /** Search lifecycle: recap preview, immutable snapshot, cancellation (docs/01 §2, UC03/04/11). */
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { OperationChannel } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { runInOperation, startOperation } from "../metering";
@@ -155,7 +155,7 @@ export interface SearchView {
   createdAt: Date;
   effectiveFirstChoiceStructureId: string | null;
   snapshot: unknown;
-  /** All options resolved to a dead end: the search stays SEARCHING and can resume (UC10). */
+  /** All options resolved to a dead end: the search is closed as NO_AVAILABILITY (UC10). Kept for API compatibility. */
   exhausted: boolean;
   /** Grouped by structure, in the player's order. */
   options: SearchStructureOption[];
@@ -208,8 +208,7 @@ export async function getSearch(searchId: string): Promise<SearchView | undefine
     .where(eq(searchOptions.searchId, searchId))
     .orderBy(asc(searchOptions.rank), asc(fields.name));
   const [b] = await db.select({ id: bookings.id }).from(bookings).where(eq(bookings.searchId, searchId));
-  const active = (ACTIVE_SEARCH as readonly string[]).includes(s.status);
-  const exhausted = active && opts.length > 0 && opts.every((x) => !["pending", "available"].includes(x.o.state));
+  const exhausted = s.status === "NO_AVAILABILITY";
   const legs: SearchLeg[] = opts.map((x) => ({ ...x.o, fieldName: x.fieldName, structureName: x.structureName, footballType: x.footballType }));
   const grouped = groupLegs(legs);
   const photos = await optionPhotoUrls(grouped);
@@ -237,6 +236,33 @@ export async function getActiveSearch(userId: string): Promise<SearchView | unde
     .from(searches)
     .where(and(eq(searches.userId, userId), inArray(searches.status, [...ACTIVE_SEARCH])));
   return s ? getSearch(s.id) : undefined;
+}
+
+/** The player's most recent search, whatever its status, with the names of the structures it covered. */
+export async function getLastSearch(
+  userId: string,
+): Promise<{ id: string; status: SearchView["status"]; startAt: Date; endAt: Date; updatedAt: Date; footballType: number | null; structures: string[] } | undefined> {
+  const [s] = await db.select().from(searches).where(eq(searches.userId, userId)).orderBy(desc(searches.createdAt)).limit(1);
+  if (!s) return undefined;
+  const snap = s.snapshot as { orderedStructures?: Array<{ structureName?: string }>; footballType?: number | null } | null;
+  const listed = snap?.orderedStructures ?? [];
+  return {
+    id: s.id,
+    status: s.status,
+    startAt: s.startAt,
+    endAt: s.endAt,
+    updatedAt: s.updatedAt,
+    footballType: snap?.footballType ?? null,
+    structures: listed.map((x) => x.structureName).filter((n): n is string => !!n),
+  };
+}
+
+/** The last search when it closed without availability a short while ago and its start is still ahead; else undefined. */
+export async function getRecentNoAvailability(userId: string, now = new Date()) {
+  const last = await getLastSearch(userId);
+  if (!last || last.status !== "NO_AVAILABILITY") return undefined;
+  if (last.startAt.getTime() <= now.getTime() || now.getTime() - last.updatedAt.getTime() > 24 * 3_600_000) return undefined;
+  return last;
 }
 
 export type CreateSearchResult =

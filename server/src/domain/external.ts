@@ -15,7 +15,7 @@ import { openConflict } from "./conflict";
 import { closeCheckOps } from "./arbitration";
 import { closeOp, openOp } from "./metering";
 import { enqueueNotification } from "./ports";
-import { markReopened, refreshSearch } from "./searchState";
+import { refreshSearch } from "./searchState";
 import {
   ACTIVE_BOOKING,
   ACTIVE_SEARCH,
@@ -172,7 +172,7 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
     conflictBookingIds.push(b.id);
   }
 
-  for (const sid of touched) await refreshSearch(c, sid);
+  for (const sid of [...touched].sort()) await refreshSearch(c, sid); // fixed order: search rows are locked
   c.events.push({ type: "calendar.updated", structureId: p.structureId, fieldId: p.fieldId });
   return { eventId, conflictBookingIds, invalidatedOptions: hit.length };
 }
@@ -308,7 +308,6 @@ async function releaseInTx(c: Ctx, ev: ExternalEventRow, actor: Actor): Promise<
           blocked.map((b) => b.option.id),
         ),
       );
-    for (const sid of new Set(blocked.map((b) => b.search.id))) await markReopened(c, sid);
   }
 
   await audit(tx, {

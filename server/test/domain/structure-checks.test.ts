@@ -251,7 +251,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
       expect((await slotRow(f.id, start))?.state).toBe("EXTERNAL_BUSY");
       expect((await optionState(sr.id, f.id))?.state).toBe("unavailable");
     }
-    expect((await stateOf(sr.id)).exhausted).toBe(true);
+    expect(await stateOf(sr.id)).toMatchObject({ exhausted: true, status: "NO_AVAILABILITY" });
     expect(await live(s.id, start)).toHaveLength(0);
   });
 
@@ -565,7 +565,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     expect(offered.state).toBe("available");
     expect((await checkFor(a.id, start))!.status).toBe("CHECKING");
 
-    expect(await declineOption(sr.id, offered.id, { userId: p.id })).toEqual({ status: "declined" });
+    expect(await declineOption(sr.id, offered.id, { userId: p.id })).toEqual({ status: "declined", exhausted: false });
     for (const f of [a, b]) expect((await optionState(sr.id, f.id))).toMatchObject({ state: "unavailable" });
     expect((await optionState(sr.id, b.id))!.declinedAt).not.toBeNull();
     expect(await checkFor(a.id, start)).toMatchObject({ status: "CANCELLED" });

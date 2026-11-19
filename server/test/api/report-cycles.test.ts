@@ -477,6 +477,8 @@ describe("review fixes", () => {
     expect((await cycleOf(sr1.id)).outcome).toBe("in_progress");
     expect((await cycleOf(sr1.id)).lostInArbitration).toBe(false);
     await db.update(schema.searchOptions).set({ state: "lost" }).where(eq(schema.searchOptions.searchId, sr1.id));
+    // the domain closes an exhausted search; the fixture does it by hand
+    await db.update(schema.searches).set({ status: "NO_AVAILABILITY" }).where(eq(schema.searches.id, sr1.id));
     const c = await cycleOf(sr1.id);
     expect(c.lostInArbitration).toBe(true);
     expect(c.outcome).toBe("no_availability");

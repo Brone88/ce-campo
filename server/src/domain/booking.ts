@@ -4,7 +4,6 @@ import { db, schema } from "../db/client";
 import { canActOnStructure } from "./access";
 import type { Actor, CommandResult } from "./commands";
 import { evaluateOptionTx } from "./availability";
-import { markReopened } from "./searchState";
 import { ACTIVE_SEARCH } from "./slots";
 import { audit, lockField, runTx } from "./tx";
 
@@ -46,7 +45,6 @@ export async function releaseBooking(bookingId: string, actor: Actor, reason = "
         .update(searchOptions)
         .set({ state: "pending", checkId: null, slotVersion: null, updatedAt: new Date() })
         .where(inArray(searchOptions.id, lost.map((l) => l.option.id)));
-      for (const sid of new Set(lost.map((l) => l.search.id))) await markReopened(c, sid);
       reopen.push(...lost.map((l) => l.option.id));
     }
     await audit(tx, {

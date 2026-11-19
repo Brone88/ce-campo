@@ -1,5 +1,5 @@
 /** Istruzioni di sistema del turno: ruolo, data/ora, contesto utente e conferme appena date. */
-import { getActiveSearch, verificationMissing } from "../domain";
+import { getActiveSearch, getRecentNoAvailability, verificationMissing } from "../domain";
 import { systemPrompt } from "./copy";
 import { publicDraft } from "./draft";
 import { calendarHint, euro, nowLabel, slotLabel } from "./format";
@@ -23,6 +23,10 @@ async function playerBlock(t: TurnCtx): Promise<string> {
     lines.push(`Ricerca attiva: ${slotLabel(active.startAt, active.endAt)}, modalità ${active.mode}, stato ${active.status}, ${active.options.length} strutture.`);
   } else {
     lines.push("Nessuna ricerca attiva.");
+    const last = await getRecentNoAvailability(t.user.id);
+    if (last) {
+      lines.push(`L'ultima ricerca (${slotLabel(last.startAt, last.endAt)}, ${last.footballType ? `calcio a ${last.footballType}, ` : ""}strutture: ${last.structures.join(", ") || "nessuna"}) si è chiusa senza disponibilità; se il giocatore vuole riprovare, proponi altre strutture o un altro orario.`);
+    }
   }
   const s = t.conv.scope;
   if (s.draft) lines.push(`Bozza di ricerca: ${JSON.stringify(publicDraft(s.draft))}.`);

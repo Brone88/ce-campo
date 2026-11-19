@@ -13,6 +13,7 @@ import {
   declineOption,
   domainCommands,
   getActiveSearch,
+  getSearch,
   previewSearch,
   proposeAlternatives,
   removeExternalEvent,
@@ -22,6 +23,9 @@ import {
   type SearchDraft,
   type SearchOverrides,
 } from "../domain";
+import { and, eq, sql } from "drizzle-orm";
+import { db, schema } from "../db/client";
+import { resolvePreferredChannel } from "../domain/channels";
 import { bookingNoticeFor } from "../channels/booking-notice";
 import { requestBookingNotice } from "../domain/arbitration";
 import { buildStructureList, loadCatalog } from "../domain/catalog";
@@ -65,6 +69,40 @@ export function requireAuth(t: TurnCtx, key: string): string | null {
 }
 
 const note = (t: TurnCtx, s: string) => t.notes.push(s);
+
+/**
+ * The chat reply already carries the «Nessuna disponibilità» proposal: when the player's preferred channel is the one
+ * of this turn (WhatsApp/Telegram), the outbox notice with the same sentence is retired so it is not sent twice.
+ * The PWA keeps it (push). Best effort: a notice the dispatcher already took is not recalled.
+ */
+async function retireExhaustedNotice(t: TurnCtx, searchId: string): Promise<void> {
+  if (t.channel === "pwa") return;
+  const preferred = await resolvePreferredChannel({ userId: t.user.id });
+  if (preferred.channel !== t.channel) return;
+  await db
+    .update(schema.notificationsOutbox)
+    .set({ status: "sent", lastError: "answered_in_chat", sentAt: new Date() })
+    .where(
+      and(
+        eq(schema.notificationsOutbox.kind, "player.search_exhausted"),
+        eq(schema.notificationsOutbox.userId, t.user.id),
+        eq(schema.notificationsOutbox.status, "pending"),
+        // never claimed by the dispatcher (claimDue bumps attempts): a row already in flight is not recalled
+        eq(schema.notificationsOutbox.attempts, 0),
+        sql`${schema.notificationsOutbox.payload}->>'searchId' = ${searchId}`,
+      ),
+    );
+}
+
+/** A refusal or a failed «Sì» in this turn closed the search without availability: cards, note and the proposal as reply. */
+async function closedInTurn(t: TurnCtx, searchId: string, what: string): Promise<{ ok: boolean; text: string; code: string }> {
+  // TODO(#60): dedupe key for the no-availability reply goes here
+  const closed = await getSearch(searchId);
+  if (closed) t.widgets.push(...searchWidgets(t, closed));
+  await retireExhaustedNotice(t, searchId);
+  note(t, `${what}: la ricerca si è chiusa senza disponibilità, proponi altre strutture o un altro orario.`);
+  return { ok: true, text: t.c.text.noAvailabilityProposal, code: "no_availability" };
+}
 
 /**
  * Una conferma e riuscita (bottone o «sì» col modello): escono da `pending` e dalle opzioni numerate le azioni con la
@@ -234,11 +272,20 @@ export async function startSearch(t: TurnCtx, recapId: string, actionId?: string
     return { ok: false, code: r.error, text: t.c.text.stale };
   }
   t.conv.scope.recap = undefined;
-  t.conv.scope.draft = undefined;
-  t.searchStarted = r.search.id;
   dropConsumed(t, `search:${recapId}`);
   await t.meter.attachToSearch(r.search.id);
   t.widgets.push(...searchWidgets(t, r.search));
+  // every option was unavailable already at creation: the search is closed, not progressing. The draft stays so the
+  // player can retry with other structures or another time.
+  if (r.search.status === "NO_AVAILABILITY") {
+    // the cards of the closed search are already pushed above
+    // TODO(#60): dedupe key for the no-availability reply goes here
+    await retireExhaustedNotice(t, r.search.id);
+    note(t, "La ricerca è partita ma si è chiusa subito senza disponibilità: proponi altre strutture o un altro orario.");
+    return { ok: true, text: t.c.text.noAvailabilityProposal, code: "no_availability" };
+  }
+  t.conv.scope.draft = undefined;
+  t.searchStarted = r.search.id;
   note(t, "L'utente ha autorizzato il riepilogo e la ricerca è partita (i risultati arrivano progressivamente).");
   return { ok: true, text: t.c.title.verifying };
 }
@@ -266,7 +313,7 @@ export async function stopSearch(t: TurnCtx, searchId: string): Promise<{ ok: bo
   return { ok: true, text: lines.join(" ") };
 }
 
-export async function optionAnswer(t: TurnCtx, kind: "accept" | "decline", searchId: string, optionId: string, actionId?: string, idempotencyKey?: string): Promise<{ ok: boolean; text: string }> {
+export async function optionAnswer(t: TurnCtx, kind: "accept" | "decline", searchId: string, optionId: string, actionId?: string, idempotencyKey?: string): Promise<{ ok: boolean; text: string; code?: string }> {
   if (kind === "accept") {
     if (requireAuth(t, `option:${optionId}`)) return { ok: false, text: t.c.text.stale };
     const r = await acceptOption(searchId, optionId, { userId: t.user.id, idempotencyKey: idempotencyKey ?? (actionId ? `chat:${actionId}` : undefined) });
@@ -282,11 +329,19 @@ export async function optionAnswer(t: TurnCtx, kind: "accept" | "decline", searc
       dropConsumed(t, `option:${optionId}`);
       return { ok: true, text: t.c.text.stale };
     }
+    // the failed «Sì» was the last live option: the search closed
+    // (status read after commit: the post-commit re-evaluation may have closed it too)
+    if (r.status === "not_available" && (r.exhausted || (await getSearch(searchId))?.status === "NO_AVAILABILITY")) {
+      dropConsumed(t, `option:${optionId}`);
+      return closedInTurn(t, searchId, "Il «Sì» dell'utente non è andato a buon fine (campo non più disponibile)");
+    }
     const a = await getActiveSearch(t.user.id);
     if (a) t.widgets.push(...searchWidgets(t, a));
     return { ok: false, text: r.status === "not_available" ? t.c.text.availabilityChanged : t.c.text.stale };
   }
   const r = await declineOption(searchId, optionId, { userId: t.user.id });
+  // the refusal left nothing pending or available: the search closed as NO_AVAILABILITY
+  if (r.status === "declined" && r.exhausted) return closedInTurn(t, searchId, "L'utente ha rifiutato l'ultima proposta");
   note(t, "L'utente ha rifiutato una proposta, la ricerca continua.");
   return r.status === "declined" ? { ok: true, text: t.c.text.continueSearching } : { ok: false, text: t.c.text.stale };
 }

@@ -12,7 +12,6 @@ import { evaluateOptionTx } from "./availability";
 import { gridForDay } from "./calendar";
 import { SLOT_MS } from "./config";
 import { closeOp, openOp } from "./metering";
-import { markReopened } from "./searchState";
 import { ACTIVE_SEARCH, cancelChecks, cancelOrphanChecks, overlappingBooking, setSlotRowState, slotInfo, upsertSlot } from "./slots";
 import { addDays, isoWeekday, localToUtc, parseHHMM, parseYMD, utcToLocal, ymd } from "./time";
 import { audit, claimKey, lockFields, runTx, type Tx } from "./tx";
@@ -316,7 +315,6 @@ export async function revokeDelegation(delegationId: string, actor: Actor, opts:
           .update(searchOptions)
           .set({ state: "pending", updatedAt: new Date() })
           .where(inArray(searchOptions.id, live.map((l) => l.id)));
-        for (const l of live) await markReopened(c, l.searchId);
         reopen.push(...live.map((l) => l.id));
       }
     }

@@ -19,6 +19,7 @@
 import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { CYCLE_ITEMS, type CycleItem, type CycleOutcome, type DataMode, type OutOfCycleKind } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
+import { ACTIVE_SEARCH } from "../../domain/slots";
 
 const { operations, usageEvents, searches, searchOptions, bookings, availabilityChecks, structures } = schema;
 
@@ -266,7 +267,6 @@ export async function buildCycleReport(f: CycleFilters, opts: { outOfCycle?: boo
     const opts = options.filter((x) => x.searchId === s.id);
     const lost = opts.some((x) => x.state === "lost");
     const booking = bookingBySearch.get(s.id);
-    const active = s.status === "SEARCHING" || s.status === "OPTIONS_AVAILABLE";
     let outcome: CycleOutcome;
     if (replaced) outcome = "replaced";
     else if (booking) {
@@ -277,8 +277,8 @@ export async function buildCycleReport(f: CycleFilters, opts: { outOfCycle?: boo
         outcome = "booked_unknown";
       }
     } else if (s.status === "CANCELLED") outcome = "cancelled";
-    else if (active) outcome = opts.length > 0 && !opts.some((x) => x.state === "pending" || x.state === "available") ? "no_availability" : "in_progress";
-    else outcome = "no_availability";
+    else if ((ACTIVE_SEARCH as readonly string[]).includes(s.status)) outcome = "in_progress";
+    else outcome = "no_availability"; // NO_AVAILABILITY, or COMPLETED without a booking as before
 
     // struttura finale: quella dell'ultimo booking_commit del ciclo (dopo una sostituzione e' la nuova)
     const lastCommit = [...ops].reverse().find((o) => o.type === "booking_commit" && o.bookingId);

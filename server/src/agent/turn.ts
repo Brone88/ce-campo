@@ -6,6 +6,7 @@ import type { ChatAction, ChatActionVariant, ChatCommand, ChatWidget } from "@ce
 import { brand as runtimeBrand } from "../config/env";
 import { db, schema } from "../db/client";
 import { searchOperationId } from "../domain/metering";
+import { ACTIVE_SEARCH } from "../domain/slots";
 import {
   completeOperation,
   ensureConversationOperation,
@@ -47,7 +48,7 @@ export class TurnMeter {
       const [active] = await db
         .select({ id: schema.searches.id })
         .from(schema.searches)
-        .where(and(eq(schema.searches.userId, this.user.id), inArray(schema.searches.status, ["SEARCHING", "OPTIONS_AVAILABLE"])))
+        .where(and(eq(schema.searches.userId, this.user.id), inArray(schema.searches.status, [...ACTIVE_SEARCH])))
         .limit(1);
       const opId = active ? await searchOperationId(active.id) : undefined;
       if (opId) {

@@ -1,7 +1,7 @@
 /** Strumenti del giocatore. Il dominio autorizza; qui si passa sempre l'attore reale. */
 import { z } from "zod";
 import { FOOTBALL_TYPES, FootballTypeSchema } from "@cecampo/shared";
-import { getActiveSearch, loadCatalog, previewSearch, structureOrder } from "../../domain";
+import { getActiveSearch, getRecentNoAvailability, loadCatalog, previewSearch, structureOrder } from "../../domain";
 import { matchByName, stripLeadingArticles } from "../../domain/names";
 import { setPlayerHome } from "../../domain/prefs";
 import { dedupeByLabel } from "../../routes/api/geo";
@@ -234,6 +234,7 @@ export const playerTools = [
         return { status: "authorization_required", hint: "l'utente non ha ancora confermato in questo messaggio: se ha chiesto una modalità, chiama preview_search con mode e attendi la sua conferma" };
       }
       const r = await startSearch(t, recap.id);
+      if (r.ok && r.code === "no_availability") return { status: "no_availability", hint: "ricerca chiusa subito senza disponibilità: il sistema ha già risposto, la bozza resta per riprovare" };
       return r.ok ? { status: "started" } : { status: "not_started", reason: r.code };
     },
   }),
@@ -246,7 +247,14 @@ export const playerTools = [
     schema: z.object({}).strict(),
     async run(t) {
       const a = await getActiveSearch(t.user.id);
-      if (!a) return { active: false };
+      if (!a) {
+        // a search just closed without availability: let the model propose other structures or another time
+        const last = await getRecentNoAvailability(t.user.id);
+        if (last) {
+          return { active: false, lastSearch: { status: "no_availability", startAt: last.startAt.toISOString(), footballType: last.footballType, structures: last.structures } };
+        }
+        return { active: false };
+      }
       t.widgets.push(...searchWidgets(t, a));
       return {
         active: true,
@@ -278,6 +286,7 @@ export const playerTools = [
       const o = s?.options.find((x) => x.optionId === a.option_id);
       if (!s || !o?.optionId) return { status: "not_found" };
       const r = await optionAnswer(t, a.answer, s.id, o.optionId);
+      if (r.code === "no_availability") return { status: "no_availability", message: r.text };
       return { status: r.ok ? "done" : "refused", message: r.text };
     },
   }),

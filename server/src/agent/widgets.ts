@@ -80,7 +80,8 @@ const optionState = (s: string): ChatResultState =>
 export function searchWidgets(t: TurnCtx, s: SearchView): ChatWidget[] {
   const out: ChatWidget[] = [];
   const manual = s.mode === "manual";
-  const head = `${manual ? t.c.label.manual : t.c.label.automatic} · ${dayLabel(s.startAt)} · ${hhmm(s.startAt)}`;
+  // a search closed without availability says so instead of the mode and day
+  const head = s.status === "NO_AVAILABILITY" ? t.c.title.noAvailability : `${manual ? t.c.label.manual : t.c.label.automatic} · ${dayLabel(s.startAt)} · ${hhmm(s.startAt)}`;
   out.push({ type: "info", text: head });
   for (const o of s.options) {
     const state = optionState(o.state);

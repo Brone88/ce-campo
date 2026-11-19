@@ -290,7 +290,7 @@ describe.skipIf(!hasDb)("gestore phone policy and channel resolution", () => {
     const [check] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, a.check.id));
     expect(check!.status).toBe("EXPIRED");
     expect((await optionState(a.sr.id, a.f.id))?.state).toBe("unavailable");
-    expect((await stateOf(a.sr.id)).exhausted).toBe(true);
+    expect(await stateOf(a.sr.id)).toMatchObject({ exhausted: true, status: "NO_AVAILABILITY" });
     const [op] = await db.select().from(schema.operations).where(eq(schema.operations.checkId, a.check.id));
     expect(op!.outcome).toBe("not_completed");
     expect((await outbox({ kind: "check.fallback_call", structureId: s.id })).filter((x) => (x.payload as { checkId: string }).checkId === a.check.id)).toHaveLength(2);

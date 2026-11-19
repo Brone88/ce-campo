@@ -1,28 +1,29 @@
 /** Search status derivation shared by search, availability and arbitration. docs/01 §3, UC10. */
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { schema } from "../db/client";
 import { enqueueNotification } from "./ports";
 import { finishSearchOp } from "./metering";
 import { ACTIVE_SEARCH } from "./slots";
 import { audit, type Ctx } from "./tx";
 
-const { searches, searchOptions, eventsAudit } = schema;
+const { searches, searchOptions } = schema;
 
 export interface SearchSummary {
-  status: "SEARCHING" | "OPTIONS_AVAILABLE" | "COMPLETED" | "CANCELLED";
+  status: "SEARCHING" | "OPTIONS_AVAILABLE" | "NO_AVAILABILITY" | "COMPLETED" | "CANCELLED";
   exhausted: boolean;
 }
 
 /**
  * Recompute SEARCHING / OPTIONS_AVAILABLE from the options and detect exhaustion.
- * An exhausted search stays SEARCHING (it can resume if a slot is freed) and carries `exhausted`.
+ * An exhausted search (options exist, none pending or available) closes as NO_AVAILABILITY: it is
+ * outside ACTIVE_SEARCH, so nothing reopens it and the player's one-active-search slot is free again.
  */
 export async function refreshSearch(c: Ctx, searchId: string): Promise<SearchSummary> {
   const { tx } = c;
-  const [s] = await tx.select().from(searches).where(eq(searches.id, searchId));
+  const [s] = await tx.select().from(searches).where(eq(searches.id, searchId)).for("update");
   if (!s) throw new Error(`search ${searchId} not found`);
   if (!(ACTIVE_SEARCH as readonly string[]).includes(s.status)) {
-    return { status: s.status, exhausted: false };
+    return { status: s.status, exhausted: s.status === "NO_AVAILABILITY" };
   }
   const opts = await tx
     .select({ state: searchOptions.state })
@@ -31,23 +32,14 @@ export async function refreshSearch(c: Ctx, searchId: string): Promise<SearchSum
   const hasAvailable = opts.some((o) => o.state === "available");
   const hasPending = opts.some((o) => o.state === "pending");
   const exhausted = opts.length > 0 && !hasAvailable && !hasPending;
-  const status = hasAvailable ? "OPTIONS_AVAILABLE" : "SEARCHING";
-
-  if (status !== s.status) {
-    await tx.update(searches).set({ status, updatedAt: new Date() }).where(eq(searches.id, searchId));
-    c.events.push({ type: "search.updated", userId: s.userId, searchId });
-  }
 
   if (exhausted) {
-    const [ex] = await tx
-      .select({ n: sql<number>`count(*)::int` })
-      .from(eventsAudit)
-      .where(and(eq(eventsAudit.type, "search.exhausted"), eq(eventsAudit.entityId, searchId)));
-    const [re] = await tx
-      .select({ n: sql<number>`count(*)::int` })
-      .from(eventsAudit)
-      .where(and(eq(eventsAudit.type, "search.reopened"), eq(eventsAudit.entityId, searchId)));
-    if ((ex?.n ?? 0) <= (re?.n ?? 0)) {
+    const closed = await tx
+      .update(searches)
+      .set({ status: "NO_AVAILABILITY", updatedAt: new Date() })
+      .where(and(eq(searches.id, searchId), inArray(searches.status, [...ACTIVE_SEARCH])))
+      .returning({ id: searches.id });
+    if (closed.length > 0) {
       await audit(tx, { type: "search.exhausted", entityType: "search", entityId: searchId, actorRole: "system" });
       await enqueueNotification(tx, {
         kind: "player.search_exhausted",
@@ -57,13 +49,15 @@ export async function refreshSearch(c: Ctx, searchId: string): Promise<SearchSum
       c.after.push(() => finishSearchOp(searchId, "not_completed"));
       c.events.push({ type: "search.updated", userId: s.userId, searchId });
     }
+    return { status: "NO_AVAILABILITY", exhausted: true };
   }
-  return { status, exhausted };
-}
 
-/** Mark that options were reactivated after an exhaustion (so a new exhaustion notifies again). */
-export async function markReopened(c: Ctx, searchId: string) {
-  await audit(c.tx, { type: "search.reopened", entityType: "search", entityId: searchId, actorRole: "system" });
+  const status = hasAvailable ? "OPTIONS_AVAILABLE" : "SEARCHING";
+  if (status !== s.status) {
+    await tx.update(searches).set({ status, updatedAt: new Date() }).where(eq(searches.id, searchId));
+    c.events.push({ type: "search.updated", userId: s.userId, searchId });
+  }
+  return { status, exhausted: false };
 }
 
 /** Active searches that have an option on exactly this slot in one of `states`. */

@@ -348,9 +348,9 @@ Restano visibili come righe «fuori ciclo» nella vista per caso d'uso.
 | Prenotata · automatica | trigger `auto_mode` | UC 30 · Automatica e disponibilità immediata |
 | Prenotata · alternativa in scelta manuale | trigger `manual` | UC 08 · Caso C |
 | Sostituita dopo conflitto | esiste un `conflict` con sostituzione | UC 17 · Conflitto |
-| Nessuna disponibilità | ricerca senza booking le cui opzioni sono tutte esaurite: la ricerca può essere ancora attiva (`SEARCHING`) ma senza opzioni pendenti o disponibili, come la vede il giocatore | UC 10 |
+| Nessuna disponibilità | ricerca senza booking chiusa con stato `NO_AVAILABILITY`: tutte le opzioni sono esaurite (nessuna in attesa o disponibile) e la ricerca non si riapre | UC 10 |
 | Cambiata o interrotta | ricerca `CANCELLED` | UC 11 |
-| In corso | `SEARCHING` / `OPTIONS_AVAILABLE` con almeno un'opzione pendente o disponibile, o ancora senza opzioni (complemento esatto di «Nessuna disponibilità») | UC 05 |
+| In corso | `SEARCHING` / `OPTIONS_AVAILABLE` (ricerca attiva: almeno un'opzione pendente o disponibile, o ancora senza opzioni) | UC 05 |
 
 Indicatore aggiuntivo, non un esito: **«persa in arbitraggio»** (UC 07 · Caso B FIFO, UC 09 · Caso D conferme
 simultanee). Vale quando almeno un'opzione del ciclo è finita `lost`.

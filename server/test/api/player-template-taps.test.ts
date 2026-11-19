@@ -74,6 +74,30 @@ describe("bottoni dei template del giocatore", () => {
     expect(await bookingsOn(x.f2.id)).toHaveLength(0);
   });
 
+  it("pop:n sull'ultima proposta chiude la ricerca: risposta con la proposta e avviso già dato in chat non reinviato", async () => {
+    const world = isolated();
+    const s1 = await world.structure();
+    const f1 = await world.field(s1.id);
+    const s2 = await world.structure();
+    const f2 = await world.field(s2.id);
+    const p = await world.player({ order: [f1.id, f2.id] });
+    const start = slot(67);
+    const sr = await search(p.id, start);
+    await answer(s1, f1.id, start, "no");
+    await answer(s2, f2.id, start, "yes");
+    const opt = (await optionState(sr.id, f2.id))!;
+    const phone = `+39333${Math.floor(1000000 + Math.random() * 8999999)}`;
+    await db.insert(schema.channelLinks).values({ userId: p.id, provider: "whatsapp", externalUserId: phone, chatId: phone, isPrimary: true });
+    await tapWith(phone, `pop:${opt.id}:n`, "No, continua");
+    await vi.waitFor(async () => {
+      const [s] = await db.select().from(schema.searches).where(eq(schema.searches.id, sr.id));
+      expect(s!.status).toBe("NO_AVAILABILITY");
+    });
+    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.to === phone && JSON.stringify(m).includes("Vuoi riprovare con altre strutture o un altro orario?"))).toBe(true));
+    const [row] = await outbox({ kind: "player.search_exhausted", userId: p.id });
+    expect(row).toMatchObject({ status: "sent", lastError: "answered_in_chat" });
+  });
+
   it("l'optionId di un altro giocatore è respinto: nessuna prenotazione, risposta di proposta non più attiva", async () => {
     const x = await offerScenario(62);
     const intruder = await world.player({});

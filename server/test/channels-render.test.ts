@@ -73,6 +73,11 @@ describe("templates", () => {
       const t = renderNotification("player.search_exhausted", { searchId: OPT, startAt: "2026-11-21T17:00:00Z" }, brand).waTemplate!;
       expect(t).toEqual({ key: "exhausted", bodyParams: ["sabato 21 novembre alle 18:00"], quickReplies: [`pex:${OPT}`] });
     });
+    it("player.search_exhausted: il testo di sessione propone altre strutture o un altro orario", () => {
+      const n = renderNotification("player.search_exhausted", { searchId: OPT, startAt: "2026-11-21T17:00:00Z" }, brand);
+      expect(n.title).toBe("Nessuna disponibilità");
+      expect(n.text).toBe(`${brand.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con altre strutture o un altro orario?`);
+    });
     it("i testi di sessione e i bottoni di sessione non cambiano", () => {
       expect(renderNotification("player.option_available", base, brand).buttons).toEqual([]);
       expect(renderNotification("player.conflict", base, brand).text).toContain("Apri l'app per decidere.");

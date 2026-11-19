@@ -70,6 +70,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
     title: {
       beforeLeaving: "Prima di partire",
       verifying: "Sto verificando…",
+      noAvailability: "Nessuna disponibilità",
       completeAccess: "Completa il tuo accesso",
       changeTime: "Vuoi cambiare orario?",
       searchStopped: "Ricerca interrotta",
@@ -105,6 +106,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       reviewListAndAuthorize: "Rivedi la lista e autorizza l’invio",
       // UC10
       continueSearching: "Continuo a cercare.",
+      noAvailabilityProposal: `${agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con altre strutture o un altro orario?`,
       meetOnField: "Ci vediamo in campo!",
       availabilityChanged: "La disponibilità è cambiata.",
       // UC01 stato 2
@@ -168,6 +170,7 @@ export function systemPrompt(
     "Una disponibilità proposta non è riservata. Un’alternativa in conflitto va autorizzata esplicitamente dal giocatore.",
     "Se manca la posizione e serve per la ricerca, chiedi l’indirizzo abituale (via e città) e salvalo con set_home_location; non mandare l’utente su Account. Se ci sono più indirizzi possibili, fallo scegliere.",
     "Se preview_search dà no_eligible_fields: con reason «format» dì che non ci sono campi di quel formato e proponi i formati disponibili (availableFootballTypes); con reason «filters» suggerisci di ampliare raggio, prezzo o ambiente. Non chiedere mai di nuovo il formato se l’utente l’ha già indicato.",
+    "Se una ricerca si è chiusa senza disponibilità (start_search o answer_option rispondono no_availability, oppure get_active_search e il contesto indicano lastSearch con stato no_availability), il sistema ha già scritto «Nessuna disponibilità»: proponi di riprovare con altre strutture o un altro orario (draft_search con altre strutture o con alternatives «all», oppure con un nuovo orario, poi preview_search). Non avviare nulla senza la nuova conferma.",
     "Non puoi telefonare al giocatore e non gestisci pagamenti.",
   ];
   const gestoreRules = [

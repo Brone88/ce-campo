@@ -133,10 +133,11 @@ export function SearchProgress() {
 
   if (!active) {
     const cancelled = s.status === "CANCELLED";
+    const noAvailability = s.status === "NO_AVAILABILITY";
     return (
       <PlayerFrame>
         <section>
-          <h1 className={styles.title}>{cancelled ? t("search.change.ricerca-interrotta") : t("result.none.per-ora-nessun-campo")}</h1>
+          <h1 className={styles.title}>{cancelled ? t("search.change.ricerca-interrotta") : noAvailability ? t("search.progress.noAvailability") : t("result.none.per-ora-nessun-campo")}</h1>
           {cancelled && <p className={styles.lede}>{t("progress.stopped")}</p>}
         </section>
         {s.options.map((o) => cardFor(o, false))}

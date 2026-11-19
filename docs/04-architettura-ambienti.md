@@ -170,7 +170,7 @@ Variabili del frontend (build): solo `VITE_API_BASE_URL` (vuota significa stessa
 
 - `bookings.period tstzrange` con `EXCLUDE USING gist (field_id WITH =, period WITH &&) WHERE (status IN ('BOOKED','CONFLICT_REPORTED'))`. Richiede l'estensione `btree_gist`.
 - `bookings.search_id UNIQUE`: al massimo un booking per ricerca.
-- `searches`: indice unico parziale su `(user_id) WHERE status IN ('SEARCHING','OPTIONS_AVAILABLE')`, per avere una sola ricerca attiva.
+- `searches`: indice unico parziale su `(user_id) WHERE status IN ('SEARCHING','OPTIONS_AVAILABLE')`, per avere una sola ricerca attiva (`NO_AVAILABILITY`, `COMPLETED` e `CANCELLED` sono fuori dall'indice: liberano il posto).
 - `availability_checks`: indice unico parziale su `(field_id, start_at) WHERE status = 'CHECKING'`, per il single-flight.
 - Arbitraggio dentro una transazione con `pg_advisory_xact_lock(hashtext(field_id || start_at))`.
 - `slot_states.version` incrementata a ogni evento. Le risposte con versione superata vengono ignorate.

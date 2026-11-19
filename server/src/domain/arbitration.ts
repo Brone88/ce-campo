@@ -121,7 +121,7 @@ export async function settleAfterBooking(
     // the other legs of the structure may now need a check of their own (yes on A, A taken -> ask again for B)
     queueReevaluate(c, r.search.id, r.option.structureId);
   }
-  for (const sid of touched) await refreshSearch(c, sid);
+  for (const sid of [...touched].sort()) await refreshSearch(c, sid); // fixed order: search rows are locked
   return dropped;
 }
 
@@ -522,7 +522,7 @@ export function arbitrateSlotTx(fieldId: string, start: Date, end: Date): Promis
 
 export type AcceptResult =
   | { status: "booked"; bookingId: string; code: string; duplicate?: boolean }
-  | { status: "not_available"; reason?: CommitFailure }
+  | { status: "not_available"; reason?: CommitFailure; /** the failed «Sì» killed the last live option and closed the search */ exhausted?: boolean }
   | { status: "duplicate" }
   | { status: "forbidden" | "not_found" };
 
@@ -569,12 +569,13 @@ export async function acceptOption(
       payload: { optionId, reason: res.reason },
     });
     c.events.push({ type: "option.updated", userId: probe.userId, searchId, optionId });
+    let exhausted = false;
     if (res.reason !== "search_closed") {
-      await refreshSearch(c, searchId);
+      exhausted = (await refreshSearch(c, searchId)).status === "NO_AVAILABILITY";
       // the other legs of the structure get a chance of their own
       queueReevaluate(c, searchId, option.structureId);
     }
-    return { status: "not_available", reason: res.reason } as AcceptResult;
+    return { status: "not_available", reason: res.reason, exhausted } as AcceptResult;
   });
 }
 
@@ -591,7 +592,7 @@ export async function declineOption(
   searchId: string,
   optionId: string,
   opts: { userId?: string } = {},
-): Promise<{ status: "declined" | "not_available" | "forbidden" | "not_found" }> {
+): Promise<{ status: "declined" | "not_available" | "forbidden" | "not_found"; exhausted?: boolean }> {
   const [probe] = await schema_db_select(optionId, searchId);
   if (!probe) return { status: "not_found" };
   if (opts.userId && probe.userId !== opts.userId) return { status: "forbidden" };
@@ -625,8 +626,9 @@ export async function declineOption(
       payload: { optionId },
     });
     for (const o of closed) c.events.push({ type: "option.updated", userId: probe.userId, searchId, optionId: o.id });
-    await refreshSearch(c, searchId);
+    const after = await refreshSearch(c, searchId);
     if (dropped.length) c.after.push(() => closeCheckOps(dropped));
-    return { status: "declined" as const };
+    // the refusal may have closed the search (nothing pending or available left)
+    return { status: "declined" as const, exhausted: after.status === "NO_AVAILABILITY" };
   });
 }
