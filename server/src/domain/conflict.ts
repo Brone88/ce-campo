@@ -1,9 +1,10 @@
 /**
- * Conflicts after a concluded booking (docs/01 §8, docs/03 §7, UC17). Never a silent cancellation:
- * the booking becomes CONFLICT_REPORTED (still blocking its slot), the player is told, an alternative
- * must be explicitly authorized by the player.
+ * Conflicts after a concluded booking (docs/01 §8, docs/03 §7, UC17). The booking becomes CONFLICT_REPORTED (still blocking its slot) and the player is told.
+ * Either an alternative is explicitly authorized by the player or the booking closes (CANCELLED, conflict `declined`):
+ * chosen by the player, or at once when there is no alternative. Never silent, with one exception: with no reply, the booking
+ * cancels itself at the start time of the game (sweepExpiredConflicts).
  */
-import { and, eq, inArray, notInArray } from "drizzle-orm";
+import { and, eq, inArray, lte, notInArray } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
@@ -77,6 +78,7 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
     actor: p.actor,
   }, tx);
   const label = await slotLabels(c, booking.fieldId);
+  const alternativesCount = (await computeAlternatives(tx, booking)).length;
   const notify = async () => {
     if (booking.userId) {
       await enqueueNotification(tx, {
@@ -96,7 +98,7 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
           // testo libero scritto dal gestore (null se non c'è): è il «motivo» del template WhatsApp
           details: p.details ?? null,
           // alternative con gli stessi vincoli (stessa ricerca, stessa ora): 0 = «Sì, cerca» non ha nulla da offrire
-          alternatives: (await computeAlternatives(tx, booking)).length,
+          alternatives: alternativesCount,
           // strutture della ricerca d'origine: senza alternative si riprova con le stesse a un altro orario
           searchStructures: ((booking.snapshot as { searchSnapshot?: { orderedStructures?: Array<{ structureName?: string }> } } | null)?.searchSnapshot?.orderedStructures ?? [])
             .map((x) => x.structureName)
@@ -133,6 +135,8 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
     c.events.push({ type: "search.updated", userId: booking.userId, searchId: booking.searchId });
   }
   c.events.push({ type: "calendar.updated", structureId: booking.structureId, fieldId: booking.fieldId });
+  // nessuna alternativa: non c'e' nulla da autorizzare, la prenotazione si chiude subito (dopo l'apertura dell'operazione di conflitto)
+  if (alternativesCount === 0) await declineInTx(c, { ...booking, status: "CONFLICT_REPORTED" }, { userId: null, role: "system", channel: "system" });
   return conflictId;
 }
 
@@ -474,26 +478,90 @@ export async function acceptAlternative(input: {
   });
 }
 
-/** Close a conflict without a replacement (player keeps the booking and contacts support). */
-export async function resolveConflict(bookingId: string, actor: Actor): Promise<CommandResult> {
-  const [cf] = await db
+export type DeclineConflictResult = { status: "declined" | "already_declined" } | { status: "not_found" | "forbidden" | "not_in_conflict" };
+
+/**
+ * Core of «Annulla la prenotazione» (and of a conflict opened with no alternatives): CONFLICT_REPORTED -> CANCELLED,
+ * conflict `declined`, conflict op `not_completed`. The booking row is locked by the caller. The search is not touched
+ * (as in acceptAlternative); the gestore is not notified, nothing is charged.
+ */
+async function declineInTx(c: Ctx, booking: BookingRow, actor: Actor): Promise<boolean> {
+  const { tx } = c;
+  const [cf] = await tx
     .select()
     .from(conflicts)
-    .where(and(eq(conflicts.bookingId, bookingId), inArray(conflicts.status, ["open", "replacement_offered"])));
-  if (!cf) return { status: "rejected", reason: "not_found" };
-  await db.update(conflicts).set({ status: "resolved", resolvedAt: new Date() }).where(eq(conflicts.id, cf.id));
-  await db.insert(schema.eventsAudit).values({
-    type: "booking.conflict.resolved",
+    .where(and(eq(conflicts.bookingId, booking.id), inArray(conflicts.status, ["open", "replacement_offered"])));
+  if (!cf) return false;
+  await tx.update(bookings).set({ status: "CANCELLED", updatedAt: new Date() }).where(eq(bookings.id, booking.id));
+  await tx.update(conflicts).set({ status: "declined", resolvedAt: new Date() }).where(eq(conflicts.id, cf.id));
+  await audit(tx, {
+    type: "booking.conflict.declined",
     entityType: "booking",
-    entityId: bookingId,
+    entityId: booking.id,
     actorUserId: actor.userId,
     actorRole: actor.role,
     payload: { conflictId: cf.id },
   });
-  await db
-    .update(schema.operations)
-    .set({ outcome: "not_completed", endedAt: new Date() })
-    .where(and(eq(schema.operations.type, "conflict"), eq(schema.operations.bookingId, bookingId), eq(schema.operations.outcome, "open")));
-  return { status: "applied" };
+  c.events.push({ type: "calendar.updated", structureId: booking.structureId, fieldId: booking.fieldId });
+  if (booking.userId && booking.searchId) {
+    c.events.push({ type: "search.updated", userId: booking.userId, searchId: booking.searchId });
+  }
+  c.after.push(async () => {
+    await db
+      .update(schema.operations)
+      .set({ outcome: "not_completed", endedAt: new Date() })
+      .where(and(eq(schema.operations.type, "conflict"), eq(schema.operations.bookingId, booking.id), eq(schema.operations.outcome, "open")));
+  });
+  return true;
 }
 
+/** The player authorizes no alternative: the booking closes (CANCELLED) and the conflict becomes `declined`. Idempotent. */
+export async function declineConflict(
+  bookingId: string,
+  actor: Actor,
+  opts: { userId?: string } = {},
+): Promise<DeclineConflictResult> {
+  const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId));
+  if (!booking) return { status: "not_found" };
+  if (opts.userId && booking.userId !== opts.userId) return { status: "forbidden" };
+  return runTx(async (c) => {
+    const { tx } = c;
+    await lockFields(tx, [booking.fieldId]);
+    const [fresh] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).for("update");
+    if (!fresh) return { status: "not_found" as const };
+    if (fresh.status === "CANCELLED") {
+      const [done] = await tx
+        .select({ id: conflicts.id })
+        .from(conflicts)
+        .where(and(eq(conflicts.bookingId, bookingId), eq(conflicts.status, "declined")));
+      return done ? { status: "already_declined" as const } : { status: "not_in_conflict" as const };
+    }
+    if (fresh.status !== "CONFLICT_REPORTED") return { status: "not_in_conflict" as const };
+    if (!(await declineInTx(c, fresh, actor))) return { status: "not_in_conflict" as const };
+    return { status: "declined" as const };
+  });
+}
+
+/**
+ * A booking still CONFLICT_REPORTED when its start is reached closes like a decline (nobody answered): CANCELLED,
+ * conflict `declined`. No notice to the player or to the gestore. Idempotent: declineConflict locks the booking row and
+ * does nothing on one already closed, so concurrent sweeps close it once.
+ */
+export async function sweepExpiredConflicts(limit = 200, now = new Date()): Promise<Array<{ bookingId: string; userId: string | null }>> {
+  const rows = await db
+    .select({ id: bookings.id, userId: bookings.userId })
+    .from(bookings)
+    .innerJoin(conflicts, eq(conflicts.bookingId, bookings.id))
+    .where(and(eq(bookings.status, "CONFLICT_REPORTED"), lte(bookings.startAt, now), inArray(conflicts.status, ["open", "replacement_offered"])))
+    .limit(limit);
+  const closed: Array<{ bookingId: string; userId: string | null }> = [];
+  for (const r of rows) {
+    try {
+      const out = await declineConflict(r.id, { userId: null, role: "system", channel: "system" });
+      if (out.status === "declined") closed.push({ bookingId: r.id, userId: r.userId });
+    } catch (err) {
+      console.error("[domain] expired-conflict sweep failed for", r.id, err);
+    }
+  }
+  return closed;
+}

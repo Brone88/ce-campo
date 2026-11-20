@@ -60,7 +60,11 @@ async function noticeScenario() {
   const f = await world.field(s.id, { name: `Campo ${randomUUID().slice(0, 4)}` });
   const start = slot(10 + Math.floor(Math.random() * 300), 20);
   await delegate(s, f.id, start);
-  const p = await world.player({ order: [f.id], auto: true });
+  // un'alternativa in un'altra struttura: senza, un problema segnalato chiude subito la prenotazione
+  const s2 = await world.structure();
+  const f2 = await world.field(s2.id);
+  await delegate(s2, f2.id, start);
+  const p = await world.player({ order: [f.id, f2.id], auto: true });
   const { createSearch } = await import("../../src/domain");
   const r = await createSearch(p.id, { startAt: start });
   if (!r.ok) throw new Error("search failed");

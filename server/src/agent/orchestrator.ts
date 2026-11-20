@@ -7,7 +7,7 @@
 import { and, count, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { ChatActionInput, ChatCommand, ChatWidget } from "@cecampo/shared";
 import { brand, env } from "../config/env";
-import { CONFLICT_NO_LABEL, CONFLICT_QUESTION, CONFLICT_YES_LABEL, conflictReasonOf, formatSlot, renderNotification } from "../channels/templates";
+import { CONFLICT_CANCELLED, CONFLICT_NO_LABEL, CONFLICT_QUESTION, CONFLICT_YES_LABEL, conflictReasonOf, formatSlot, renderNotification } from "../channels/templates";
 import { db, schema } from "../db/client";
 import { bus, getSearch } from "../domain";
 import { runInOperation, type OperationContext } from "../metering";
@@ -15,7 +15,7 @@ import { addConversationItems, createConversation, deleteConversation } from "..
 import { authKeyOf, dropConsumed, executeCommand } from "./commands";
 import { buildInstructions } from "./prompt";
 import { loadAgentUser, playerBooking } from "./queries";
-import { addMessage, hasNotice, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
+import { addMessage, hasNotice, retireConflictActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
 import { openaiTools, callTool } from "./tools";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
 import { bookingCard, renderForText, searchWidgets, validateWidgets } from "./widgets";
@@ -372,7 +372,7 @@ function noticeModelText(kind: PlayerNoticeKind, p: Record<string, unknown>): st
       const reason = conflictReasonOf(p);
       const next =
         p.alternatives === 0
-          ? `Non ci sono alternative con gli stessi vincoli: si può proporre una nuova ricerca a un altro orario con le stesse strutture${Array.isArray(p.searchStructures) && p.searchStructures.length ? ` (${(p.searchStructures as string[]).join(", ")})` : ""}, alternatives «none».`
+          ? `Non ci sono alternative con gli stessi vincoli: la prenotazione è già annullata e si può proporre una nuova ricerca a un altro orario con le stesse strutture${Array.isArray(p.searchStructures) && p.searchStructures.length ? ` (${(p.searchStructures as string[]).join(", ")})` : ""}, alternatives «none».`
           : "Il giocatore può chiedere un'alternativa con gli stessi vincoli.";
       return `Avviso al giocatore: la struttura ha segnalato un problema sulla prenotazione ${code}${what ? ` (${what})` : ""}${reason ? `: ${reason}` : ""}. ${next}`.replace(/\s+/g, " ");
     }
@@ -407,6 +407,33 @@ export async function recordPlayerNotice(p: PlayerNoticeInput): Promise<void> {
   for (const r of results) if (r.status === "rejected") console.error("[agent] player notice failed:", (r.reason as Error)?.message);
 }
 
+/**
+ * Una prenotazione in conflitto si è chiusa fuori dalla chat (pagina della prenotazione, o da sola all'orario di inizio):
+ * in ogni chat del giocatore escono avviso, proposte e azioni in sospeso, e il modello ne trova la nota. Nessun messaggio.
+ */
+export async function recordConflictClosed(userId: string, bookingId: string, how: "page" | "auto"): Promise<void> {
+  const user = await loadAgentUser(userId, "player");
+  if (!user) return;
+  const rows = await db
+    .select({ channel: schema.conversations.channel, externalKey: schema.conversations.externalKey, role: schema.conversations.role })
+    .from(schema.conversations)
+    .where(and(eq(schema.conversations.userId, userId), eq(schema.conversations.role, "player")));
+  const modelNote =
+    how === "page"
+      ? `La prenotazione ${bookingId} è stata annullata dalla pagina della prenotazione (il giocatore non ha autorizzato nessuna alternativa). Se risponde sì a riprovare, proponi un altro orario con le stesse strutture, alternatives «none».`
+      : `La prenotazione ${bookingId} è stata annullata in automatico all'orario di inizio: il giocatore non ha risposto al problema segnalato. Se ne parla, proponi di riprovare con un altro orario, con le stesse strutture, alternatives «none».`;
+  await Promise.allSettled(
+    rows.map((r) =>
+      enqueue(`${r.channel}:${r.externalKey}`, async () => {
+        const conv = await loadConversation(r.channel as AgentChannel, r.externalKey, user);
+        retireConflictActions(conv.scope, bookingId);
+        conv.scope.notes = [...conv.scope.notes, modelNote];
+        await saveScope(conv);
+      }).catch((e) => console.error("[agent] conflict closure note failed:", (e as Error).message)),
+    ),
+  );
+}
+
 async function recordInConversation(
   user: AgentUser,
   tg: { channel: AgentChannel; externalKey: string; create: boolean },
@@ -431,6 +458,11 @@ async function recordInConversation(
   }
 
   const payload = !p.payload.bookingId && p.bookingId ? { ...p.payload, bookingId: p.bookingId } : p.payload;
+  // l'avviso con alternative è in chat: un «no» scritto può ancora annullare la prenotazione (gate di decline_alternatives)
+  if (p.kind === "player.conflict" && payload.alternatives !== 0 && asStr(payload.bookingId)) {
+    const id = newId();
+    conv.scope.proposals[id] = { kind: "conflict", id, bookingId: asStr(payload.bookingId)!, createdAt: new Date().toISOString() };
+  }
   const rendered = renderNotification(p.kind, payload, brand);
   const modelText = noticeModelText(p.kind, payload);
   // senza operazione del dispatcher non si scrive in OpenAI (TurnMeter aprirebbe una `conversation_free`): restano le note
@@ -472,14 +504,14 @@ async function recordInConversation(
           const question = CONFLICT_QUESTION;
           const reason = conflictReasonOf(payload)?.replace(/[.!?\s]+$/, "");
           const noAlternatives = payload.alternatives === 0;
-          text = [reason ? `${rendered.title}: ${reason}.` : `${rendered.title}.`, noAlternatives ? t.c.text.noAvailabilityProposal : question].join(" ");
+          text = [reason ? `${rendered.title}: ${reason}.` : `${rendered.title}.`, ...(noAlternatives ? [CONFLICT_CANCELLED, t.c.text.noAvailabilityProposal] : [question])].join(" ");
           if (b && noAlternatives) widgets = [bookingCard(t, b)];
           else if (b) {
             const card = bookingCard(t, b);
             if (card.type === "result_card") {
               // come i pulsanti del template WhatsApp (`pcf:`): «Sì, cerca» esegue la richiesta di alternative; «No, grazie»
-              // è un messaggio di testo al modello, che ha l'avviso in memoria
-              card.actions = [t.act(CONFLICT_YES_LABEL, "primary", "alt_request", { bookingId: b.id }, { yes: true }), t.textAction(CONFLICT_NO_LABEL, CONFLICT_NO_LABEL)];
+              // annulla la prenotazione
+              card.actions = [t.act(CONFLICT_YES_LABEL, "primary", "alt_request", { bookingId: b.id }, { yes: true }), t.act(CONFLICT_NO_LABEL, "ghost", "alt_decline", { bookingId: b.id }, { no: true })];
             }
             widgets = [card];
           }

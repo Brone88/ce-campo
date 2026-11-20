@@ -17,6 +17,7 @@ import {
   updateExternalEvent,
 } from "../../src/domain";
 import { runTx } from "../../src/domain/tx";
+import { loadConversation, saveScope } from "../../src/agent/state";
 import { migrateOnce, checkFor, delegate, gestoreActor, optionState, search, bookingOfSearch, answer, slot, plus } from "../domain/helpers";
 import { app, as, closeDb, db, lastEmailCode, World } from "./helpers";
 
@@ -160,9 +161,13 @@ describe("3. acceptAlternative only accepts what proposeAlternatives offers", ()
     const s2 = await w.structure();
     const f1 = await w.field(s1.id);
     const f2 = await w.field(s2.id);
+    // un'alternativa vera nella ricerca (senza, il conflitto si chiude subito); f2 non e' tra quelle offerte
+    const s3 = await w.structure();
+    const f3 = await w.field(s3.id);
     const start = slot(15, 20);
     await delegate(s1, f1.id, start);
-    const p = await w.player({ order: [f1.id], excluded: [f2.id], auto: true });
+    await delegate(s3, f3.id, start);
+    const p = await w.player({ order: [f1.id, f3.id], excluded: [f2.id], auto: true });
     const b = await bookingOfSearch((await search(p.id, start)).id);
     await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
     const r = await as(p.id).post(`/api/bookings/${b!.id}/alternatives/accept`).send({ fieldId: f2.id, authorized: true });
@@ -383,5 +388,76 @@ describe("2. record-structure-response stores the result only after answerCheck 
     const again = await post();
     expect(again.status).toBe(200);
     expect(again.body.duplicate).toBe(true);
+  });
+});
+
+describe("REST «Annulla la prenotazione» (POST /bookings/:id/alternatives/decline)", () => {
+  async function conflicted(day: number) {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const start = slot(day, 20);
+    await delegate(s1, f1.id, start);
+    await delegate(s2, f2.id, start);
+    const p = await w.player({ order: [f1.id, f2.id], auto: true });
+    const b = (await bookingOfSearch((await search(p.id, start)).id))!;
+    return { w, s1, p, b };
+  }
+
+  it("200 and the booking is CANCELLED; idempotent; cancelledAfterConflict in both booking responses; the chat loses the notice and gets a note", async () => {
+    const x = await conflicted(40);
+    await reportConflict({ bookingId: x.b.id, reason: "other", actor: gestoreActor(x.s1.gestoreId) });
+    // the chat holds the notice of the problem
+    const conv = await loadConversation("pwa", x.p.id, { id: x.p.id, role: "player" });
+    conv.scope.proposals.c1 = { kind: "conflict", id: "c1", bookingId: x.b.id, createdAt: new Date().toISOString() };
+    await saveScope(conv);
+
+    const r1 = await as(x.p.id).post(`/api/bookings/${x.b.id}/alternatives/decline`).send({});
+    expect(r1.status).toBe(200);
+    expect(r1.body).toEqual({ status: "declined" });
+    expect((await db.select().from(bookings).where(eq(bookings.id, x.b.id)))[0]!.status).toBe("CANCELLED");
+    const r2 = await as(x.p.id).post(`/api/bookings/${x.b.id}/alternatives/decline`).send({});
+    expect(r2.status).toBe(200);
+
+    const one = await as(x.p.id).get(`/api/bookings/${x.b.id}`);
+    expect(one.body.booking).toMatchObject({ status: "CANCELLED", cancelledAfterConflict: true });
+    const list = await as(x.p.id).get("/api/bookings");
+    expect(list.body.bookings.find((b: { id: string }) => b.id === x.b.id)).toMatchObject({ cancelledAfterConflict: true });
+
+    const [row] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conv.id));
+    const scope = (row!.scope as { agent: { proposals: Record<string, unknown>; notes: string[] } }).agent;
+    expect(Object.keys(scope.proposals)).toEqual([]);
+    expect(scope.notes.join(" ")).toContain("pagina della prenotazione");
+  });
+
+  it("409 when the booking is not in conflict, 404 for another player's booking", async () => {
+    const x = await conflicted(41);
+    expect((await as(x.p.id).post(`/api/bookings/${x.b.id}/alternatives/decline`).send({})).status).toBe(409);
+    await reportConflict({ bookingId: x.b.id, reason: "other", actor: gestoreActor(x.s1.gestoreId) });
+    const other = await x.w.player({});
+    expect((await as(other.id).post(`/api/bookings/${x.b.id}/alternatives/decline`).send({})).status).toBe(404);
+    expect((await as(x.p.id).get(`/api/bookings/${x.b.id}`)).body.booking.cancelledAfterConflict).toBe(false);
+  });
+});
+
+describe("markBusy -> openConflict with no alternative", () => {
+  it("an external occupation over a booking with no alternative cancels it at once (conflict declined, player told)", async () => {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const start = slot(42, 20);
+    await delegate(s, f.id, start);
+    const p = await w.player({ order: [f.id], excluded: (await db.select({ id: schema.fields.id }).from(schema.fields)).map((r) => r.id).filter((id) => id !== f.id), auto: true });
+    const b = (await bookingOfSearch((await search(p.id, start)).id))!;
+    const ev = await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: start, to: plus(start, 90), actor: gestoreActor(s.gestoreId) });
+    expect(ev).toMatchObject({ status: "applied", conflictBookingIds: [b.id] });
+    expect((await db.select().from(bookings).where(eq(bookings.id, b.id)))[0]!.status).toBe("CANCELLED");
+    const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b.id));
+    expect(cf!.status).toBe("declined");
+    const notes = await db.select().from(schema.notificationsOutbox).where(and(eq(schema.notificationsOutbox.kind, "player.conflict"), eq(schema.notificationsOutbox.bookingId, b.id)));
+    expect(notes).toHaveLength(1);
+    expect((notes[0]!.payload as { alternatives: number }).alternatives).toBe(0);
   });
 });

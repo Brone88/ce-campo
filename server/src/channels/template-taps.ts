@@ -41,14 +41,7 @@ export async function resolvePlayerTap(buttonId: string, userId: string, message
       .limit(1);
     if (!b) return { kind: "stale" };
     if (m[2] === "y") return { kind: "tap", tap: { label: CONFLICT_YES_LABEL, command: "alt_request", args: { bookingId: b.id }, idempotencyKey } };
-    return {
-      kind: "tap",
-      tap: {
-        label: CONFLICT_NO_LABEL,
-        context: `(Risposta all'avviso «Problema sulla prenotazione» #${b.code.replace(/^#/, "")}: la struttura ha segnalato un problema e il giocatore non vuole un'alternativa.)`,
-        idempotencyKey,
-      },
-    };
+    return { kind: "tap", tap: { label: CONFLICT_NO_LABEL, command: "alt_decline", args: { bookingId: b.id }, idempotencyKey } };
   }
 
   if ((m = new RegExp(`^pex:(${UUID})$`).exec(buttonId))) {

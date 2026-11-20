@@ -1,6 +1,5 @@
 /**
- * Template delle notifiche (italiano) per NotificationKind. Il testo viene da docs/03 §2/§4 e
- * docs/figma/copy.json; i nomi di agente e servizio vengono SEMPRE da `brand`.
+ * Template delle notifiche (italiano) per NotificationKind. Il testo viene da docs/03 §2/§4; i nomi di agente e servizio vengono SEMPRE da `brand`.
  *
  * Chiavi di payload attese dal dominio (lette in modo difensivo, tutte opzionali):
  *   check.request / check.fallback_call: checkId, structureName, footballType, startAt, endAt (ISO)
@@ -36,7 +35,7 @@ export interface Rendered {
 }
 
 export interface WaTemplate {
-  key: "check" | "notice" | "booked" | "option" | "conflict" | "exhausted";
+  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "exhausted";
   bodyParams: string[];
   quickReplies: string[];
 }
@@ -93,10 +92,14 @@ const CONFLICT_DETAILS_MAX = 300;
 const cut = (v: string | undefined): string | undefined => (v === undefined ? v : Array.from(v.replace(/\s+/g, " ").trim()).slice(0, CONFLICT_DETAILS_MAX).join(""));
 
 /** Domanda dell'avviso di problema sulla prenotazione (template e chat). */
-export const CONFLICT_QUESTION = "Vuoi che cerchi un'alternativa con gli stessi vincoli?";
+export const CONFLICT_QUESTION = "Vuoi che cerchi un'alternativa con gli stessi vincoli? Se rispondi no, la prenotazione viene annullata.";
+/** Avviso di un problema senza alternative: la prenotazione si è già chiusa. */
+export const CONFLICT_CANCELLED = "Prenotazione annullata.";
 /** Proposta di riprovare (ricerca chiusa senza disponibilità, problema senza alternative): stessa frase della chat. */
 export const retryProposal = (b: { agentName: string }) =>
   `${b.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con un altro orario?`;
+/** Conferma dopo «Annulla la prenotazione» (il giocatore ha rifiutato ogni alternativa) e proposta di riprovare. */
+export const declineProposal = () => "Prenotazione annullata. Vuoi riprovare con un altro orario?";
 
 /** Etichette dei due bottoni dell'avviso di problema (template WhatsApp `pcf:` e chat della PWA). */
 export const CONFLICT_YES_LABEL = "Sì, cerca";
@@ -368,21 +371,22 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         title: "Problema segnalato dalla struttura",
         // senza alternative con gli stessi vincoli non si chiede «cerco un'alternativa?»: si propone una nuova ricerca
         text: (p.alternatives === 0
-          ? [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), conflictReasonOf(p), retryProposal(b)].filter(Boolean)
+          ? [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), conflictReasonOf(p), CONFLICT_CANCELLED, retryProposal(b)].filter(Boolean)
           : [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), CONFLICT_QUESTION, "Apri l'app per decidere."]
         ).join("\n"),
         buttons: [],
         voiceVariables: {},
         // template `problema_prenotazione`: «Sì, cerca» / «No, grazie»; il motivo è il testo del gestore, altrimenti l'etichetta
+        // senza alternative la prenotazione è già annullata: template `prenotazione_annullata`, stessi parametri, nessun bottone
         waTemplate: {
-          key: "conflict",
+          key: p.alternatives === 0 ? "conflictCancelled" : "conflict",
           bodyParams: [
             codeOf(p),
             place,
             slot,
             conflictReasonOf(p),
           ].map(param),
-          quickReplies: [`pcf:${bookingId}:y`, `pcf:${bookingId}:n`],
+          quickReplies: p.alternatives === 0 ? [] : [`pcf:${bookingId}:y`, `pcf:${bookingId}:n`],
         },
       };
     case "gestore.conflict_ack":

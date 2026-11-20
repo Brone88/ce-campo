@@ -21,7 +21,7 @@ import { CYCLE_ITEMS, type CycleItem, type CycleOutcome, type DataMode, type Out
 import { db, schema } from "../../db/client";
 import { ACTIVE_SEARCH } from "../../domain/slots";
 
-const { operations, usageEvents, searches, searchOptions, bookings, availabilityChecks, structures } = schema;
+const { operations, usageEvents, searches, searchOptions, bookings, availabilityChecks, structures, conflicts } = schema;
 
 export interface CycleFilters {
   dataMode?: DataMode;
@@ -193,6 +193,11 @@ export async function buildCycleReport(f: CycleFilters, opts: { outOfCycle?: boo
   const bookingBySearch = new Map(bks.filter((b) => b.searchId).map((b) => [b.searchId!, b]));
   const commitBookingIds = [...members.values()].flat().filter((o) => o.type === "booking_commit" && o.bookingId).map((o) => o.bookingId!);
   const commitBookings = new Map((await chunked(commitBookingIds, (p) => db.select().from(bookings).where(inArray(bookings.id, p)))).map((b) => [b.id, b]));
+  // prenotazioni chiuse con «Annulla la prenotazione» (conflitto `declined`), una sola query per tutti i cicli:
+  // quelle delle ricerche e quelle dei commit (una sostituzione poi rifiutata a un secondo conflitto)
+  const declinedBookings = new Set(
+    (await chunked([...new Set([...bks.map((b) => b.id), ...commitBookingIds])], (p) => db.select({ bookingId: conflicts.bookingId }).from(conflicts).where(and(inArray(conflicts.bookingId, p), eq(conflicts.status, "declined"))))).map((x) => x.bookingId),
+  );
   const names = new Map((await db.select({ id: structures.id, name: structures.name }).from(structures)).map((s) => [s.id, s.name]));
   // verifiche riusate: referenziate dalle opzioni della ricerca ma aperte da un altro ciclo
   const refIds = [...new Set(options.map((o) => o.checkId).filter((x): x is string => !!x))];
@@ -267,8 +272,14 @@ export async function buildCycleReport(f: CycleFilters, opts: { outOfCycle?: boo
     const opts = options.filter((x) => x.searchId === s.id);
     const lost = opts.some((x) => x.state === "lost");
     const booking = bookingBySearch.get(s.id);
+    // struttura finale: quella dell'ultimo booking_commit del ciclo (dopo una sostituzione e' la nuova)
+    const lastCommit = [...ops].reverse().find((o) => o.type === "booking_commit" && o.bookingId);
+    const finalStructureId = (lastCommit?.bookingId ? commitBookings.get(lastCommit.bookingId)?.structureId : undefined) ?? booking?.structureId ?? null;
     let outcome: CycleOutcome;
-    if (replaced) outcome = "replaced";
+    // la prenotazione finale e' stata annullata dopo un conflitto (anche dopo una sostituzione): ciclo non concluso con una prenotazione
+    const finalBookingId = lastCommit?.bookingId ?? booking?.id;
+    if (finalBookingId && declinedBookings.has(finalBookingId)) outcome = "cancelled";
+    else if (replaced) outcome = "replaced";
     else if (booking) {
       const trig = (booking.snapshot as { trigger?: string } | null)?.trigger;
       if (trig === "auto_first_choice" || trig === "auto_mode" || trig === "manual") outcome = trig;
@@ -279,10 +290,6 @@ export async function buildCycleReport(f: CycleFilters, opts: { outOfCycle?: boo
     } else if (s.status === "CANCELLED") outcome = "cancelled";
     else if ((ACTIVE_SEARCH as readonly string[]).includes(s.status)) outcome = "in_progress";
     else outcome = "no_availability"; // NO_AVAILABILITY, or COMPLETED without a booking as before
-
-    // struttura finale: quella dell'ultimo booking_commit del ciclo (dopo una sostituzione e' la nuova)
-    const lastCommit = [...ops].reverse().find((o) => o.type === "booking_commit" && o.bookingId);
-    const finalStructureId = (lastCommit?.bookingId ? commitBookings.get(lastCommit.bookingId)?.structureId : undefined) ?? booking?.structureId ?? null;
 
     const opened = ops.filter((o) => o.type === "availability_check");
     const reused = [...new Set(opts.map((x) => x.checkId).filter((x): x is string => !!x))]

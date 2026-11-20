@@ -24,6 +24,7 @@ export const CHAT_COMMANDS = [
   "alt_request",
   "alt_accept",
   "alt_keep",
+  "alt_decline",
   "alternatives_set",
   "check_answer",
   "check_field",
@@ -99,6 +100,8 @@ export const ResultCardWidgetSchema = z.object({
   subtitle: z.string().optional(),
   details: z.array(z.string()).optional(),
   priceCents: z.number().int().nonnegative().optional(),
+  /** Etichetta di stato al posto di quella dello stato (es. «Annullata»). */
+  statusLabel: z.string().optional(),
   refs: RefsSchema.optional(),
   /** Visual del campo (placeholder per formato o foto). Opzionale: i widget salvati prima non lo hanno. */
   visual: z.object({ footballType: FootballTypeSchema, photoUrl: z.string().nullable().optional() }).optional(),

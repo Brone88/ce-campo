@@ -1,6 +1,6 @@
 /**
  * Costruttori di widget e degradazione a testo per i canali che non li mostrano (Telegram/WhatsApp).
- * I testi sono quelli del Figma (copy.ts); nessun widget esce senza passare dallo schema condiviso.
+ * I testi sono quelli di copy.ts; nessun widget esce senza passare dallo schema condiviso.
  */
 import type { ChatAction, ChatResultState, ChatWidget, FootballType, StructureItem } from "@cecampo/shared";
 import { ChatWidgetSchema } from "@cecampo/shared";
@@ -137,6 +137,7 @@ export function bookingCard(
     subtitle: slotLabel(b.startAt, b.endAt),
     details: [`#${b.code}`, euro(b.priceCents)],
     priceCents: b.priceCents,
+    ...(b.status === "CANCELLED" ? { statusLabel: t.c.label.statusCancelled } : {}),
     refs: { bookingId: b.id },
   };
 }
@@ -171,7 +172,7 @@ export function renderForText(
   for (const w of widgets) {
     switch (w.type) {
       case "result_card": {
-        const bits = [w.title, w.subtitle, ...(w.details ?? []), w.priceCents != null ? euro(w.priceCents) : undefined].filter(Boolean);
+        const bits = [w.title, w.subtitle, ...(w.details ?? []), w.priceCents != null ? euro(w.priceCents) : undefined, w.statusLabel].filter(Boolean);
         lines.push(`• ${bits.join(" · ")}`);
         push(w.actions);
         break;

@@ -207,6 +207,8 @@ export const BookingSchema = z.object({
   searchId: z.string().nullable(),
   cancellationFreeWindowMinutes: z.number().nullable(),
   conflict: z.object({ id: z.string(), status: z.string(), reason: z.string().nullable() }).nullable(),
+  /** Annullata perché nessuna alternativa è stata autorizzata dopo il problema della struttura. */
+  cancelledAfterConflict: z.boolean(),
   createdAt: iso,
 });
 export type Booking = z.infer<typeof BookingSchema>;
@@ -218,6 +220,7 @@ export const AlternativesResponseSchema = z.object({
   options: z.array(z.object({ fieldId: z.string(), structureId: z.string(), structureName: z.string(), fieldName: z.string(), startAt: iso, endAt: iso, priceCents: z.number(), priceDiffCents: z.number(), footballType: z.number(), photoUrl: z.string().nullable(), availability: z.enum(["available", "needs_verification"]) })),
 });
 export type AlternativesResponse = z.infer<typeof AlternativesResponseSchema>;
+export const DeclinedResponseSchema = z.object({ status: z.literal("declined") });
 export const ReplacedResponseSchema = z.object({ status: z.literal("replaced"), newBookingId: z.string(), code: z.string() });
 
 /* ───────────── Gestore ───────────── */

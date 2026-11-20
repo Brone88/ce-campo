@@ -37,6 +37,16 @@ export function BookingDetail() {
     onError: () => toast(t("err.generic")),
   });
 
+  const decline = useMutation({
+    mutationFn: () => api.player.declineAlternatives(bookingId),
+    onSuccess: () => {
+      // la prenotazione non è più in conflitto: le alternative non si rileggono (sarebbe un 409)
+      qc.removeQueries({ queryKey: ["bookings", bookingId, "alternatives"] });
+      void qc.invalidateQueries({ queryKey: ["bookings"] });
+    },
+    onError: () => toast(t("err.generic")),
+  });
+
   if (!b) {
     return (
       <PlayerFrame>
@@ -50,13 +60,15 @@ export function BookingDetail() {
   const a = b.structureAddress;
   const where = [[a.street, a.streetNumber].filter(Boolean).join(" "), a.city].filter(Boolean).join(", ");
   const directions = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([b.structureName, where].filter(Boolean).join(", "))}`;
+  const cancelled = b.status === "CANCELLED";
   const alts = alternatives.data?.options ?? [];
 
   return (
     <PlayerFrame>
       <section>
-        <h1 className={styles.title}>{conflict ? t("conflict.problema-segnalato-dalla-struttura") : t("history.prenotazione-confermata")}</h1>
+        <h1 className={styles.title}>{conflict ? t("conflict.problema-segnalato-dalla-struttura") : cancelled ? t("history.bookingCancelled") : t("history.prenotazione-confermata")}</h1>
         <p className={styles.lede}>{b.code}</p>
+        {cancelled && b.cancelledAfterConflict && <p className={styles.lede}>{t("history.cancelledAfterConflict")}</p>}
       </section>
 
       <div className={form.form}>
@@ -87,13 +99,19 @@ export function BookingDetail() {
               </ActionButton>
             </ResultCard>
           ))}
-          <ActionButton variant="secondary" to="/prenota">
-            {t("action.mantieni-e-contatta-assistenza")}
+          <ActionButton variant="secondary" disabled={decline.isPending} onClick={() => decline.mutate()}>
+            {t("conflict.cancelBooking")}
           </ActionButton>
         </section>
       )}
 
-      {!conflict && (
+      {cancelled && (
+        <div className={form.form}>
+          <ActionButton to="/prenota/modulo">{t("action.organizza-un-altra-partita")}</ActionButton>
+        </div>
+      )}
+
+      {!conflict && !cancelled && (
         <div className={form.form}>
           <ActionButton href={directions}>{t("action.apri-indicazioni")}</ActionButton>
           <InfoNote>{t("history.comunicazioni-sulla-partita-disponib")}</InfoNote>

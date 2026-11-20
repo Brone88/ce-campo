@@ -112,7 +112,11 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const f = await w.field(s.id);
     const start = slot(5, 20);
     await delegate(s, f.id, start);
-    const p = await w.player({ order: [f.id], auto: true });
+    // un'alternativa in un'altra struttura: la segnalazione lascia il conflitto aperto (senza, la prenotazione si chiude)
+    const s2 = await w.structure();
+    const f2 = await w.field(s2.id);
+    await delegate(s2, f2.id, start);
+    const p = await w.player({ order: [f.id, f2.id], auto: true });
     const b = await bookingOfSearch((await search(p.id, start)).id);
     return { s, b: b! };
   }

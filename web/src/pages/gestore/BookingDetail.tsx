@@ -24,6 +24,7 @@ const TIMELINE: Record<string, CopyKey> = {
   "booking.committed": "conflict.prenotazione-registrata",
   "external.booking.recorded": "conflict.occupazione-esterna",
   "booking.conflict.reported": "conflict.segnalazione-da-verificare",
+  "booking.conflict.declined": "conflict.declinedTimeline",
 };
 
 export function useGestoreBooking(id: string) {

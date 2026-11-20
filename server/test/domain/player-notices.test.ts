@@ -3,7 +3,8 @@ import { and, eq, like } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ChatWidget } from "@cecampo/shared";
 import { World, answer, bookingOfSearch, closeDb, db, delegate, gestoreActor, hasDb, migrateOnce, optionState, outbox, resetConfig, schema, search, slot } from "./helpers";
-import { declineOption, reportConflict } from "../../src/domain";
+import { acceptAlternative, declineOption, recordExternalEvent, reportConflict, sweepExpiredConflicts } from "../../src/domain";
+import { recordConflictClosed } from "../../src/agent/orchestrator";
 import { recordPlayerNotice } from "../../src/agent/orchestrator";
 import { handleTurn } from "../../src/agent";
 import { loadConversation } from "../../src/agent/state";
@@ -231,23 +232,28 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const [msg] = await messagesOf(pwa.id);
     expect(msg!.text).toContain("Problema segnalato dalla struttura");
     expect(msg!.text).toContain("Campo allagato");
+    // niente da autorizzare: la prenotazione si è già chiusa e l'avviso lo dice prima di proporre di riprovare
+    expect(msg!.text).toContain("Campo allagato. Prenotazione annullata. ");
     expect(msg!.text).toContain("Vuoi riprovare con un altro orario?");
     expect(msg!.text).not.toContain("Vuoi che cerchi");
     expect(msg!.text).not.toContain("Apri l'app");
     const card = cards(msg!.widgets as ChatWidget[])[0]!;
-    expect(card.state).toBe("conflict");
+    expect(card).toMatchObject({ state: "unavailable", statusLabel: "Annullata" });
     expect(card.actions ?? []).toEqual([]);
+    const [closed] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, x.b.id));
+    expect(closed!.status).toBe("CANCELLED");
     expect(Object.values(scopeOf(pwa).pending).map((p) => p.command)).not.toContain("alt_request");
     // WhatsApp/Telegram: la cronologia ha il testo di sessione senza la domanda sull'alternativa
     const wa = await messagesOf(x.wa.convId);
     expect(wa).toHaveLength(1);
     expect(wa[0]!.text).toContain("Problema segnalato dalla struttura");
     expect(wa[0]!.text).toContain("Campo allagato");
+    expect(wa[0]!.text).toContain("Prenotazione annullata.");
     expect(wa[0]!.text).toContain("Vuoi riprovare con un altro orario?");
     expect(wa[0]!.text).not.toContain("Vuoi che cerchi");
   });
 
-  it("«Sì, cerca» dal template WhatsApp senza alternative: Orietta propone una nuova ricerca", async () => {
+  it("«Sì, cerca» su un vecchio avviso di una prenotazione già annullata: l'esito è già dato, Orietta propone una nuova ricerca", async () => {
     const x = await bookedOnlyHere(86);
     await reportConflict({ bookingId: x.b.id, reason: "already_busy", actor: gestoreActor(x.s.gestoreId) });
     fakeOpenAI();
@@ -258,7 +264,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
       externalKey: x.wa.phone,
       input: { tap: { label: "Sì, cerca", command: "alt_request", args: { bookingId: x.b.id }, idempotencyKey: "pcf-none-1" } },
     });
-    expect(r.plainText).toContain("Vuoi riprovare con un altro orario?");
+    expect(r.plainText).toContain("Prenotazione annullata. Vuoi riprovare con un altro orario?");
     expect(r.plainText).not.toContain("Per ora nessun campo");
   });
 
@@ -397,14 +403,18 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     fakeOpenAI();
     await dispatch("player.conflict", p.id);
     const pwa = (await pwaOf(p.id))!;
-    // con un'altra struttura nella ricerca l'avviso chiede «cerco un'alternativa?» con «Sì, cerca» / «No, grazie»
+    // con un'altra struttura nella ricerca l'avviso chiede «cerco un'alternativa?» con «Sì, cerca» / «No»
     const conflictMsg = (await messagesOf(pwa.id))[0]!;
-    expect(conflictMsg.text).toContain("Vuoi che cerchi");
-    expect(cards(conflictMsg.widgets as ChatWidget[])[0]!.actions!.map((a) => [a.label, a.action.type])).toEqual([["Sì, cerca", "command"], ["No, grazie", "text"]]);
+    expect(conflictMsg.text).toContain("Vuoi che cerchi un'alternativa con gli stessi vincoli? Se rispondi no, la prenotazione viene annullata.");
+    expect(cards(conflictMsg.widgets as ChatWidget[])[0]!.actions!.map((a) => [a.label, a.action.type])).toEqual([["Sì, cerca", "command"], ["No, grazie", "command"]]);
     const yes = cards((await messagesOf(pwa.id))[0]!.widgets as ChatWidget[])[0]!.actions!.find((a) => a.label === "Sì, cerca")!;
     await handleTurn({ userId: p.id, role: "player", channel: "pwa", externalKey: p.id, input: { actionId: yes.id } });
     // «Sì, cerca» è fatta: i pulsanti dell'avviso escono da pending
     expect(Object.values(scopeOf(await pwaOf(p.id)).pending).some((a) => a.command === "alt_request")).toBe(false);
+    // nessuna scheda offre «Mantieni e contatta assistenza»; sotto l'elenco c'è «Annulla la prenotazione»
+    const shown = (await messagesOf(pwa.id)).map((m) => JSON.stringify(m.widgets)).join("");
+    expect(shown).not.toContain("Mantieni e contatta assistenza");
+    expect(shown).toContain("Annulla la prenotazione");
     const pend = scopeOf(await pwaOf(p.id)).pending;
     const accept = Object.entries(pend).find(([, a]) => a.command === "alt_accept");
     expect(accept).toBeTruthy();
@@ -419,5 +429,163 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const after = await messagesOf(pwa.id);
     expect(after.filter((m) => m.text === "Prenotazione effettuata" && JSON.stringify(m.widgets).includes(nb!.id))).toHaveLength(0);
     expect(after.length).toBeGreaterThanOrEqual(before);
+  });
+
+  /** Problema segnalato con un'alternativa vera (due strutture delegate), avviso già in chat PWA. */
+  async function conflictWithAlternative(day: number) {
+    const w2 = new World();
+    afterAllCleanups.push(() => w2.cleanup());
+    const s1 = await w2.structure();
+    const s2 = await w2.structure();
+    const f1 = await w2.field(s1.id, { priceCents: 10000 });
+    const f2 = await w2.field(s2.id, { priceCents: 9000 });
+    const start = slot(day, 20);
+    await delegate(s1, f1.id, start);
+    await delegate(s2, f2.id, start);
+    const p = await w2.player({ order: [f1.id, f2.id], auto: true });
+    const b = (await bookingOfSearch((await search(p.id, start)).id))!;
+    await reportConflict({ bookingId: b.id, reason: "already_busy", actor: gestoreActor(s1.gestoreId) });
+    return { p, b, s1, s2, f1, f2 };
+  }
+  const closedState = async (bookingId: string) => {
+    const [bk] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, bookingId));
+    const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, bookingId));
+    return { booking: bk!.status, conflict: cf!.status };
+  };
+  const RETRY = "Prenotazione annullata. Vuoi riprovare con un altro orario?";
+  const turn = (userId: string, input: Parameters<typeof handleTurn>[0]["input"], channel: "pwa" | "whatsapp" = "pwa", externalKey = userId) =>
+    handleTurn({ userId, role: "player", channel, externalKey, input });
+
+  it("«Sì, cerca» → schede con la sola autorizzazione e «Annulla la prenotazione» sotto l'elenco; il pulsante chiude la prenotazione", async () => {
+    const x = await conflictWithAlternative(94);
+    fakeOpenAI();
+    await dispatch("player.conflict", x.p.id);
+    const pwa = (await pwaOf(x.p.id))!;
+    const yes = cards((await messagesOf(pwa.id))[0]!.widgets as ChatWidget[])[0]!.actions!.find((a) => a.label === "Sì, cerca")!;
+    const r1 = await turn(x.p.id, { actionId: yes.id });
+    const alt = r1.messages.flatMap((m) => m.widgets ?? []);
+    const altCard = cards(alt).find((c) => c.refs?.fieldId === x.f2.id)!;
+    expect(altCard.actions!.map((a) => a.label)).toEqual(["Autorizza questa alternativa"]);
+    const decline = alt.flatMap((wd) => (wd.type === "actions" ? wd.actions : [])).find((a) => a.label === "Annulla la prenotazione")!;
+    expect(decline).toMatchObject({ variant: "ghost" });
+    expect(JSON.stringify(alt)).not.toContain("Mantieni e contatta assistenza");
+    // WhatsApp/Telegram: l'ultima opzione numerata è l'annullamento
+    expect(Object.values(scopeOf(await pwaOf(x.p.id)).pending).map((a) => a.command)).toContain("alt_decline");
+
+    const r2 = await turn(x.p.id, { actionId: decline.id });
+    expect(r2.plainText).toContain(RETRY);
+    expect(await closedState(x.b.id)).toEqual({ booking: "CANCELLED", conflict: "declined" });
+    const pending = Object.values(scopeOf(await pwaOf(x.p.id)).pending).map((a) => a.command);
+    expect(pending.filter((c) => c.startsWith("alt_"))).toEqual([]);
+    expect(JSON.stringify(r2.messages)).toContain("Annullata");
+    // il comando ripetuto è idempotente e un vecchio «Mantieni» non fa nulla
+    const [kept] = await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.userId, x.p.id)).limit(1);
+    expect(kept).toBeTruthy();
+    const keep = await turn(x.p.id, { tap: { label: "Mantieni e contatta assistenza", command: "alt_keep", args: { bookingId: x.b.id }, idempotencyKey: "keep-1" } });
+    expect(keep.plainText).toContain("Questa azione non è più disponibile.");
+    expect(await closedState(x.b.id)).toEqual({ booking: "CANCELLED", conflict: "declined" });
+  });
+
+  it("«No» sull'avviso della PWA chiude la prenotazione e propone di riprovare", async () => {
+    const x = await conflictWithAlternative(95);
+    fakeOpenAI();
+    await dispatch("player.conflict", x.p.id);
+    const pwa = (await pwaOf(x.p.id))!;
+    const no = cards((await messagesOf(pwa.id))[0]!.widgets as ChatWidget[])[0]!.actions!.find((a) => a.label === "No, grazie")!;
+    const r = await turn(x.p.id, { actionId: no.id });
+    expect(r.plainText).toContain(RETRY);
+    expect(await closedState(x.b.id)).toEqual({ booking: "CANCELLED", conflict: "declined" });
+  });
+
+  it("il tocco pcf:<id>:n del template WhatsApp chiude la prenotazione: la risposta finisce con «Vuoi riprovare con un altro orario?»", async () => {
+    const x = await conflictWithAlternative(96);
+    const wa = await withWhatsApp(x.p.id);
+    fakeOpenAI();
+    const r = await turn(x.p.id, { tap: { label: "No, grazie", command: "alt_decline", args: { bookingId: x.b.id }, idempotencyKey: "pcf-n-1" } }, "whatsapp", wa.phone);
+    expect(r.plainText.split("\n")[0]).toMatch(/Vuoi riprovare con un altro orario[?]$/);
+    expect(await closedState(x.b.id)).toEqual({ booking: "CANCELLED", conflict: "declined" });
+  });
+
+  it("un «no» scritto: il modello chiama decline_alternatives e la prenotazione si chiude (l'avviso è in chat)", async () => {
+    const x = await conflictWithAlternative(97);
+    fakeOpenAI();
+    await dispatch("player.conflict", x.p.id);
+    fakeOpenAI([() => ({ calls: [{ name: "decline_alternatives", args: { booking: x.b.id } }] }), () => ({ text: "Va bene, ho annullato." })]);
+    await turn(x.p.id, { text: "no, lascia stare" });
+    expect(await closedState(x.b.id)).toEqual({ booking: "CANCELLED", conflict: "declined" });
+  });
+
+  it("decline_alternatives senza avviso né alternative in chat per quella prenotazione: non annulla", async () => {
+    const x = await conflictWithAlternative(98);
+    fakeOpenAI([() => ({ calls: [{ name: "decline_alternatives", args: { booking: x.b.id } }] }), () => ({ text: "Non posso." })]);
+    await turn(x.p.id, { text: "no" });
+    expect(await closedState(x.b.id)).toEqual({ booking: "CONFLICT_REPORTED", conflict: "open" });
+  });
+
+  it("un vecchio «Sì, cerca» su una prenotazione sostituita da un'alternativa risponde «non più disponibile»", async () => {
+    const x = await conflictWithAlternative(99);
+    const done = await acceptAlternative({ bookingId: x.b.id, fieldId: x.f2.id, userId: x.p.id, authorized: true });
+    expect(done.status).toBe("replaced");
+    fakeOpenAI();
+    const r = await turn(x.p.id, { tap: { label: "Sì, cerca", command: "alt_request", args: { bookingId: x.b.id }, idempotencyKey: "late-yes-1" } });
+    expect(r.plainText).toContain("Questa azione non è più disponibile.");
+    expect(r.plainText).not.toContain("Prenotazione annullata");
+  });
+
+  it("«Sì, cerca» quando le alternative sono sparite: la prenotazione si annulla da sola (attore di sistema), nota al modello", async () => {
+    const w2 = new World();
+    afterAllCleanups.push(() => w2.cleanup());
+    const s1 = await w2.structure();
+    const s2 = await w2.structure();
+    const f1 = await w2.field(s1.id);
+    const f2 = await w2.field(s2.id);
+    const start = slot(100, 20);
+    await delegate(s1, f1.id, start);
+    await delegate(s2, f2.id, start);
+    const others = (await db.select({ id: schema.structures.id }).from(schema.structures)).map((r) => r.id).filter((id) => id !== s1.id && id !== s2.id);
+    const p = await w2.player({ order: [f1.id, f2.id], auto: true });
+    const b = (await bookingOfSearch((await search(p.id, start, { orderedStructureIds: [s1.id, s2.id], excludedStructureIds: others })).id))!;
+    await reportConflict({ bookingId: b.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    // l'alternativa si occupa dopo l'avviso
+    await recordExternalEvent({ structureId: s2.id, fieldId: f2.id, from: start, to: new Date(start.getTime() + 90 * 60_000), actor: gestoreActor(s2.gestoreId) });
+    fakeOpenAI();
+    const r = await turn(p.id, { tap: { label: "Sì, cerca", command: "alt_request", args: { bookingId: b.id }, idempotencyKey: "none-yes-1" } });
+    expect(r.plainText).toContain("Prenotazione annullata. ");
+    expect(r.plainText).toContain("Vuoi riprovare con un altro orario?");
+    expect(await closedState(b.id)).toEqual({ booking: "CANCELLED", conflict: "declined" });
+    const [aud] = await db.select().from(schema.eventsAudit).where(and(eq(schema.eventsAudit.entityId, b.id), eq(schema.eventsAudit.type, "booking.conflict.declined")));
+    expect(aud?.actorRole).toBe("system");
+  });
+
+  it("chiusura fuori dalla chat (pagina o sweep all'orario): la chat perde avviso e pulsanti, il modello trova la nota, nessun messaggio", async () => {
+    const x = await conflictWithAlternative(101);
+    fakeOpenAI();
+    await dispatch("player.conflict", x.p.id);
+    const pwa = (await pwaOf(x.p.id))!;
+    const before = (await messagesOf(pwa.id)).length;
+    expect(Object.values(scopeOf(pwa).pending).map((a) => a.command)).toContain("alt_decline");
+
+    // all'orario di inizio senza risposta: lo sweep chiude, il job aggiorna le chat
+    const start = x.b.startAt;
+    expect((await sweepExpiredConflicts(5000, new Date(start.getTime() - 60_000))).map((c) => c.bookingId)).not.toContain(x.b.id);
+    const closed = await sweepExpiredConflicts(5000, new Date(start.getTime() + 60_000));
+    expect(closed.map((c) => c.bookingId)).toContain(x.b.id);
+    for (const c of closed.filter((c) => c.bookingId === x.b.id)) await recordConflictClosed(c.userId!, c.bookingId, "auto");
+    expect(await closedState(x.b.id)).toEqual({ booking: "CANCELLED", conflict: "declined" });
+    const after = scopeOf((await pwaOf(x.p.id))!);
+    expect(Object.values(after.pending).filter((a) => a.command.startsWith("alt_"))).toEqual([]);
+    expect(after.notes.join(" ")).toContain("in automatico all'orario di inizio");
+    expect(await messagesOf(pwa.id)).toHaveLength(before);
+    // nessun avviso al giocatore né al gestore per la chiusura
+    expect(await outbox({ kind: "player.conflict", userId: x.p.id })).toHaveLength(1);
+
+    // dalla pagina della prenotazione: stessa pulizia, nota diversa
+    const y = await conflictWithAlternative(102);
+    fakeOpenAI();
+    await dispatch("player.conflict", y.p.id);
+    await recordConflictClosed(y.p.id, y.b.id, "page");
+    const afterY = scopeOf((await pwaOf(y.p.id))!);
+    expect(Object.values(afterY.pending).filter((a) => a.command.startsWith("alt_"))).toEqual([]);
+    expect(afterY.notes.join(" ")).toContain("dalla pagina della prenotazione");
   });
 });

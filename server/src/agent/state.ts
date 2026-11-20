@@ -52,6 +52,8 @@ export type ProposalState =
   | { kind: "delegation"; id: string; structureId: string; spec: unknown; createdAt: string }
   | { kind: "revoke"; id: string; delegationId: string; createdAt: string }
   | { kind: "alternative"; id: string; bookingId: string; fieldId: string; createdAt: string }
+  /** L'avviso «Problema segnalato» è in chat: il giocatore può ancora decidere (alternative o annullamento). */
+  | { kind: "conflict"; id: string; bookingId: string; createdAt: string }
   | { kind: "stop"; id: string; searchId: string; createdAt: string };
 
 export interface PendingAction {
@@ -104,6 +106,29 @@ export function markNotice(scope: AgentScope, key: string): void {
 }
 
 export const hasNotice = (scope: AgentScope, key: string): boolean => scope.noticeKeys?.includes(key) ?? false;
+
+const CONFLICT_COMMANDS = ["alt_request", "alt_accept", "alt_decline", "alt_keep"];
+
+/** La chat tiene ancora, per la prenotazione, un avviso di problema, una proposta di alternativa o un'azione in sospeso. */
+export function hasLiveConflict(scope: AgentScope, bookingId: string): boolean {
+  return (
+    Object.values(scope.proposals).some((p) => (p.kind === "alternative" || p.kind === "conflict") && p.bookingId === bookingId) ||
+    Object.values(scope.pending).some((p) => CONFLICT_COMMANDS.includes(p.command) && String(p.args.bookingId ?? "") === bookingId)
+  );
+}
+
+/** La prenotazione si è chiusa: via proposte, avviso e azioni in sospeso su di essa (e dalle opzioni numerate). */
+export function retireConflictActions(scope: AgentScope, bookingId: string): void {
+  for (const [k, p] of Object.entries(scope.proposals)) if ((p.kind === "alternative" || p.kind === "conflict") && p.bookingId === bookingId) delete scope.proposals[k];
+  const gone = new Set<string>();
+  for (const [id, p] of Object.entries(scope.pending)) {
+    if (CONFLICT_COMMANDS.includes(p.command) && String(p.args.bookingId ?? "") === bookingId) {
+      gone.add(id);
+      delete scope.pending[id];
+    }
+  }
+  if (scope.last && gone.size) scope.last = { options: scope.last.options.filter((o) => !gone.has(o.actionId)) };
+}
 
 export const emptyScope = (): AgentScope => ({ proposals: {}, pending: {}, notes: [] });
 

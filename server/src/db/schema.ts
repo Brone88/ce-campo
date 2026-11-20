@@ -597,7 +597,7 @@ export const conflicts = pgTable("conflicts", {
   occupiedTo: ts("occupied_to"),
   reason: text("reason"),
   status: text("status", {
-    enum: ["open", "replacement_offered", "replaced", "resolved"] as const,
+    enum: ["open", "replacement_offered", "replaced", "declined"] as const,
   })
     .notNull()
     .default("open"),

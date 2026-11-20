@@ -10,6 +10,7 @@ import {
   cancelSearch,
   createDelegation,
   createSearch,
+  declineConflict,
   declineOption,
   domainCommands,
   getActiveSearch,
@@ -34,7 +35,7 @@ import { dayLabel, euro, hhmm, slotLabel } from "./format";
 import { draftToSearch } from "./draft";
 import { gestoreFields, pendingChecks, playerBooking, structureBooking, bookingSearchStructures } from "./queries";
 import { buildDelegationSpec } from "./tools/delegation-spec";
-import { markNotice, newId, type DraftState, type ProposalState, type RecapState } from "./state";
+import { hasLiveConflict, markNotice, newId, retireConflictActions, type DraftState, type ProposalState, type RecapState } from "./state";
 import { operationOfCheck, type TurnCtx } from "./turn";
 import { bookingCard, completeAccessWidgets, searchConfirmWidget, searchWidgets, structureItem, structurePickerWidget } from "./widgets";
 
@@ -385,11 +386,25 @@ export async function requestAlternatives(t: TurnCtx, bookingRef: string): Promi
   const b = await playerBooking(t.user.id, bookingRef);
   if (!b) return { status: "not_found", text: t.c.text.stale };
   const r = await proposeAlternatives(b.id, { userId: t.user.id });
+  // un vecchio «Sì, cerca» su una prenotazione annullata perché il conflitto è stato rifiutato (o chiuso senza alternative):
+  // l'esito è già dato. Se invece è stata sostituita da un'alternativa, l'azione non è più disponibile.
+  if (r.status === "not_in_conflict" && b.status === "CANCELLED") {
+    const [declined] = await db.select({ id: schema.conflicts.id }).from(schema.conflicts).where(and(eq(schema.conflicts.bookingId, b.id), eq(schema.conflicts.status, "declined"))).limit(1);
+    if (!declined) return { status: "not_in_conflict", text: t.c.text.stale };
+    closeBookingConflict(t, b.id);
+    const names = await bookingSearchStructures(b.id);
+    note(t, `La prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}) è già annullata senza alternative: se risponde sì a riprovare, proponi una nuova ricerca a un altro orario con le stesse strutture${names.length ? ` (${names.join(", ")})` : ""}, alternatives «none».`);
+    return { status: "none", text: t.c.text.bookingCancelledProposal };
+  }
   if (r.status !== "ok") return { status: r.status, text: t.c.text.stale };
   if (r.options.length === 0) {
+    // nulla da autorizzare: la prenotazione si chiude (come un problema aperto senza alternative)
+    const d = await declineConflict(b.id, { userId: null, role: "system", channel: "system" }, { userId: t.user.id });
+    if (d.status !== "declined" && d.status !== "already_declined") return { status: d.status, text: t.c.text.stale };
     const names = await bookingSearchStructures(b.id);
-    note(t, `Nessuna alternativa con gli stessi vincoli per la prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}): proponi una nuova ricerca a un altro orario con le stesse strutture${names.length ? ` (${names.join(", ")})` : ""}, alternatives «none».`);
-    return { status: "none", text: t.c.text.noAvailabilityProposal };
+    closeBookingConflict(t, b.id);
+    note(t, `Nessuna alternativa con gli stessi vincoli per la prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}): la prenotazione è stata annullata. Proponi una nuova ricerca a un altro orario con le stesse strutture${names.length ? ` (${names.join(", ")})` : ""}, alternatives «none».`);
+    return { status: "none", text: t.c.text.bookingCancelledNoAlternatives };
   }
   for (const o of r.options) {
     const proposalId = newId();
@@ -403,14 +418,30 @@ export async function requestAlternatives(t: TurnCtx, bookingRef: string): Promi
       refs: { bookingId: b.id, fieldId: o.fieldId },
       actions:
         o.availability === "available"
-          ? [
-              t.act(t.c.label.authorizeAlternative, "primary", "alt_accept", { bookingId: b.id, fieldId: o.fieldId }, { yes: r.options.length === 1 }),
-              t.act(t.c.label.keepAndContact, "ghost", "alt_keep", { bookingId: b.id }, { no: r.options.length === 1 }),
-            ]
-          : [t.act(t.c.label.keepAndContact, "ghost", "alt_keep", { bookingId: b.id })],
+          ? [t.act(t.c.label.authorizeAlternative, "primary", "alt_accept", { bookingId: b.id, fieldId: o.fieldId }, { yes: r.options.filter((x) => x.availability === "available").length === 1 })]
+          : undefined,
     });
   }
+  // niente da autorizzare = la prenotazione si chiude: l'azione c'è sempre, sotto l'elenco
+  t.widgets.push({ type: "actions", actions: [t.act(t.c.label.cancelBooking, "ghost", "alt_decline", { bookingId: b.id }, { no: true })] });
   return { status: "ok", text: t.c.title.evaluateAlternative };
+}
+
+/** La prenotazione si è chiusa: via le proposte di alternativa e le azioni ancora in sospeso su di essa (schede, avviso). */
+const closeBookingConflict = (t: TurnCtx, bookingId: string): void => retireConflictActions(t.conv.scope, bookingId);
+
+/** «Annulla la prenotazione» / un «no» all'avviso o alle alternative: nessuna alternativa autorizzata, la prenotazione si chiude. */
+export async function declineAlt(t: TurnCtx, bookingRef: string): Promise<{ ok: boolean; text: string }> {
+  const b = await playerBooking(t.user.id, bookingRef);
+  if (!b) return { ok: false, text: t.c.text.stale };
+  const r = await declineConflict(b.id, actorOf(t), { userId: t.user.id });
+  if (r.status !== "declined" && r.status !== "already_declined") return { ok: false, text: t.c.text.stale };
+  closeBookingConflict(t, b.id);
+  const names = await bookingSearchStructures(b.id);
+  const nb = await playerBooking(t.user.id, b.id);
+  if (nb) t.widgets.push(bookingCard(t, nb));
+  note(t, `Il giocatore non ha autorizzato nessuna alternativa: la prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}) è stata annullata. Se risponde sì a riprovare, proponi una nuova ricerca a un altro orario con le stesse strutture${names.length ? ` (${names.join(", ")})` : ""}, alternatives «none».`);
+  return { ok: true, text: t.c.text.bookingCancelledProposal };
 }
 
 export async function acceptAlt(t: TurnCtx, bookingId: string, fieldId: string): Promise<{ ok: boolean; text: string }> {
@@ -705,6 +736,7 @@ export async function executeCommand(
     "alt_request",
     "alt_accept",
     "alt_keep",
+    "alt_decline",
   ];
   if (playerOnly.includes(command) && role !== "player") return { text: t.c.text.stale };
   if (!playerOnly.includes(command) && role !== "gestore") return { text: t.c.text.stale };
@@ -791,9 +823,11 @@ export async function executeCommand(
     }
     case "alt_accept":
       return acceptAlt(t, s("bookingId"), s("fieldId")).then((r) => ({ text: r.text, done: r.ok }));
+    case "alt_decline":
+      return declineAlt(t, s("bookingId")).then((r) => ({ text: r.text, done: r.ok }));
     case "alt_keep":
-      note(t, "Il giocatore ha tenuto la prenotazione e chiede assistenza.");
-      return { text: t.c.text.supportNote, done: true };
+      // il pulsante «Mantieni…» non esiste più: un vecchio tocco non ha effetto
+      return { text: t.c.text.stale, done: true };
     case "check_answer": {
       const answer = s("answer") === "yes" ? "yes" : "no";
       if (answer === "no") {

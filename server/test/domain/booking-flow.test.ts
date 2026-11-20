@@ -318,9 +318,13 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     const w = world();
     const s = await w.structure();
     const f = await w.field(s.id);
+    // con un'alternativa il conflitto resta aperto (senza, si chiude subito: gestore.test.ts)
+    const s2 = await w.structure();
+    const f2 = await w.field(s2.id);
     const start = slot(12);
     await delegate(s, f.id, start);
-    const p = await w.player({ order: [f.id], auto: true });
+    await delegate(s2, f2.id, start);
+    const p = await w.player({ order: [f.id, f2.id], auto: true });
     const sr = await search(p.id, start);
     const b = await bookingOfSearch(sr.id);
     expect(b?.status).toBe("BOOKED");
@@ -342,7 +346,7 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     expect((await optionState(sr.id, f.id))?.state).toBe("conflict");
 
     // incompatible assignments are blocked: another player cannot get the slot
-    const p2 = await w.player({ order: [f.id], auto: true });
+    const p2 = await w.player({ order: [f.id], excluded: [f2.id], auto: true });
     const sr2 = await search(p2.id, start);
     expect(await bookingOfSearch(sr2.id)).toBeUndefined();
     expect((await optionState(sr2.id, f.id))?.state).toBe("unavailable");

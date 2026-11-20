@@ -146,9 +146,13 @@ describe("payload veri del dominio -> bottoni dei template", () => {
   it("player.conflict (reportConflict): pcf:<bookingId>:y/n e alt_request con il bookingId giusto", async () => {
     const s = await world.structure();
     const f = await world.field(s.id);
+    // un'alternativa nella ricerca: senza, la prenotazione si chiude subito e il template non ha bottoni
+    const s2 = await world.structure();
+    const f2 = await world.field(s2.id);
     const start = slot(64, 20);
     await delegate(s, f.id, start);
-    const p = await world.player({ order: [f.id], auto: true });
+    await delegate(s2, f2.id, start);
+    const p = await world.player({ order: [f.id, f2.id], auto: true });
     await linkWa(p.id);
     const b = (await bookingOfSearch((await search(p.id, start)).id))!;
     await reportConflict({ bookingId: b.id, reason: "other", details: "Campo allagato", actor: gestoreActor(s.gestoreId) });
@@ -156,6 +160,11 @@ describe("payload veri del dominio -> bottoni dei template", () => {
     expect(t.payloads).toEqual([`pcf:${b.id}:y`, `pcf:${b.id}:n`]);
     expect(t.params[3]).toBe("Campo allagato");
     expect(await resolvePlayerTap(t.payloads[0]!, p.id, "mc")).toMatchObject({ kind: "tap", tap: { command: "alt_request", args: { bookingId: b.id } } });
+    // «No»: annulla la prenotazione (comando deterministico, non un messaggio al modello)
+    expect(await resolvePlayerTap(t.payloads[1]!, p.id, "mn")).toEqual({
+      kind: "tap",
+      tap: { label: "No, grazie", command: "alt_decline", args: { bookingId: b.id }, idempotencyKey: "wa:btn:mn" },
+    });
   });
 
   it("player.option_available (arbitraggio): pop:<optionId> si risolve in option_accept", async () => {

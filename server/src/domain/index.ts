@@ -37,7 +37,7 @@ export type { AcceptResult } from "./arbitration";
 export { recordExternalEvent, removeExternalEvent, updateExternalEvent } from "./external";
 export { previewDelegation, createDelegation, revokeDelegation } from "./delegation";
 export type { DelegationSpec, DelegationPreview, PreviewSlot } from "./delegation";
-export { reportConflict, proposeAlternatives, acceptAlternative, resolveConflict } from "./conflict";
+export { reportConflict, proposeAlternatives, acceptAlternative, declineConflict, sweepExpiredConflicts } from "./conflict";
 export { releaseBooking } from "./booking";
 export { getCalendar, gridForDay } from "./calendar";
 export { resolvePreferredChannel, pickChannel } from "./channels";

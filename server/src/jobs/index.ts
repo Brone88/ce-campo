@@ -6,7 +6,8 @@ import { PgBoss } from "pg-boss";
 import { env } from "../config/env";
 import { runVoiceHangup } from "../channels/voice-hangup";
 import { ProviderError } from "../metering/providers/errors";
-import { installScheduler, runCheckFallback, sweepDueAccountDeletions, sweepDueFallbacks, sweepExhaustedSearches, sweepOrphanLegs } from "../domain";
+import { recordConflictClosed } from "../agent/orchestrator";
+import { installScheduler, runCheckFallback, sweepDueAccountDeletions, sweepDueFallbacks, sweepExhaustedSearches, sweepExpiredConflicts, sweepOrphanLegs } from "../domain";
 
 export const QUEUE_CHECK_FALLBACK = "check-fallback";
 export const QUEUE_VOICE_HANGUP = "voice-hangup";
@@ -48,6 +49,12 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
     }
     await sweepOrphanLegs().catch((err) => console.error("[jobs] orphan-legs sweep failed", err));
     await sweepExhaustedSearches().catch((err) => console.error("[jobs] exhausted-search sweep failed", err));
+    await sweepExpiredConflicts()
+      .then(async (closed) => {
+        // niente messaggio al giocatore: le sue chat perdono solo i pulsanti e il modello trova la nota
+        for (const c of closed) if (c.userId) await recordConflictClosed(c.userId, c.bookingId, "auto").catch(console.error);
+      })
+      .catch((err) => console.error("[jobs] expired-conflict sweep failed", err));
   });
   // restart safety net: a delayed job lost with a crashed process is still honoured within a minute
   await b.schedule(QUEUE_SWEEP, "* * * * *");

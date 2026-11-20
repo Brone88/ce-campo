@@ -28,7 +28,9 @@ import {
   acceptAlternative,
   acceptOption,
   createDelegation,
+  declineConflict,
   getCalendar,
+  sweepExpiredConflicts,
   previewDelegation,
   proposeAlternatives,
   recordExternalEvent,
@@ -216,9 +218,12 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     const s1 = await w.structure();
     const s2 = await w.structure();
     const f1 = await w.field(s1.id);
+    // un'alternativa nella ricerca: senza, il conflitto si chiude subito (0 alternative)
+    const f2 = await w.field(s2.id);
     const start = slot(5, 20);
     await delegate(s1, f1.id, start);
-    const p = await w.player({ order: [f1.id], auto: true });
+    await delegate(s2, f2.id, start);
+    const p = await w.player({ order: [f1.id, f2.id], auto: true });
     const sr = await search(p.id, start);
     const b = await bookingOfSearch(sr.id);
 
@@ -308,6 +313,103 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     for (const n of alt) expect(opIdOf(n)).toBe(conflictOp!.id);
     expect(await bookingsOf(f1.id)).toHaveLength(1); // the record is kept
     expect(await acceptAlternative({ bookingId: b!.id, fieldId: f2.id, userId: p.id, authorized: true })).toEqual({ status: "not_in_conflict" });
+  });
+
+  it("declineConflict: the booking is CANCELLED, the conflict `declined`, audit and op closed, the slot free; idempotent; rejected outside a conflict", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const start = slot(8, 20);
+    await delegate(s1, f1.id, start);
+    await delegate(s2, f2.id, start);
+    const p = await w.player({ order: [f1.id, f2.id], auto: true });
+    const sr = await search(p.id, start);
+    const b = await bookingOfSearch(sr.id);
+    const actor = { userId: p.id, role: "player" as const, channel: "pwa" as const };
+
+    // not in conflict yet, and somebody else's booking
+    expect(await declineConflict(b!.id, actor, { userId: p.id })).toEqual({ status: "not_in_conflict" });
+    await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    const stranger = await w.player({ order: [f1.id] });
+    expect(await declineConflict(b!.id, { userId: stranger.id, role: "player", channel: "pwa" }, { userId: stranger.id })).toEqual({ status: "forbidden" });
+
+    expect(await declineConflict(b!.id, actor, { userId: p.id })).toEqual({ status: "declined" });
+    const [after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b!.id));
+    expect(after!.status).toBe("CANCELLED");
+    const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b!.id));
+    expect(cf!.status).toBe("declined");
+    expect(cf!.resolvedAt).not.toBeNull();
+    expect((await auditOf(b!.id, "booking.conflict.declined")).length).toBe(1);
+    const [op] = await db.select().from(schema.operations).where(and(eq(schema.operations.type, "conflict"), eq(schema.operations.bookingId, b!.id)));
+    expect(op?.outcome).toBe("not_completed");
+    // the gestore is not told, nothing is charged
+    expect(await outbox({ kind: "gestore.conflict_ack", structureId: s1.id })).toHaveLength(1); // only the «reported» one
+
+    // idempotent
+    expect(await declineConflict(b!.id, actor, { userId: p.id })).toEqual({ status: "already_declined" });
+    expect((await auditOf(b!.id, "booking.conflict.declined")).length).toBe(1);
+
+    // the slot is free again: someone else books it
+    const p2 = await w.player({ order: [f1.id], auto: true });
+    const sr2 = await search(p2.id, start);
+    expect((await bookingOfSearch(sr2.id))?.fieldId).toBe(f1.id);
+  });
+
+  it("sweepExpiredConflicts: a conflict past its start closes like a decline, silently; a future one is left alone; idempotent", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const start = slot(10, 20);
+    await delegate(s1, f1.id, start);
+    await delegate(s2, f2.id, start);
+    const p = await w.player({ order: [f1.id, f2.id], auto: true });
+    const b = await bookingOfSearch((await search(p.id, start)).id);
+    await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    const notices = async () => (await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.bookingId, b!.id))).length;
+    const before = await notices();
+
+    // future: left alone (the sweep looks at this moment, before the slot)
+    await sweepExpiredConflicts(5000, new Date(start.getTime() - 60_000));
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b!.id)))[0]!.status).toBe("CONFLICT_REPORTED");
+
+    // start reached: closed
+    expect((await sweepExpiredConflicts(5000, new Date(start.getTime() + 60_000))).map((c) => c.bookingId)).toContain(b!.id);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b!.id)))[0]!.status).toBe("CANCELLED");
+    const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b!.id));
+    expect(cf!.status).toBe("declined");
+    expect((await auditOf(b!.id, "booking.conflict.declined")).length).toBe(1);
+    const [op] = await db.select().from(schema.operations).where(and(eq(schema.operations.type, "conflict"), eq(schema.operations.bookingId, b!.id)));
+    expect(op?.outcome).toBe("not_completed");
+    expect(await notices()).toBe(before);
+    // idempotent
+    await sweepExpiredConflicts(5000, new Date(start.getTime() + 120_000));
+    expect((await auditOf(b!.id, "booking.conflict.declined")).length).toBe(1);
+  });
+
+  it("a conflict opened with no alternative closes at once: CANCELLED, `declined`, the player is still told", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const start = slot(9, 20);
+    await delegate(s1, f1.id, start);
+    const p = await w.player({ order: [f1.id], auto: true });
+    const sr = await search(p.id, start);
+    const b = await bookingOfSearch(sr.id);
+    await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    const [after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b!.id));
+    expect(after!.status).toBe("CANCELLED");
+    const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b!.id));
+    expect(cf!.status).toBe("declined");
+    expect((await auditOf(b!.id, "booking.conflict.declined")).length).toBe(1);
+    const [op] = await db.select().from(schema.operations).where(and(eq(schema.operations.type, "conflict"), eq(schema.operations.bookingId, b!.id)));
+    expect(op?.outcome).toBe("not_completed");
+    const notes = await outbox({ kind: "player.conflict", userId: p.id });
+    expect(notes).toHaveLength(1);
+    expect((notes[0]!.payload as { alternatives: number }).alternatives).toBe(0);
   });
 
   it("calendar read model: 90-minute grid with the seven display states and overlays", async () => {

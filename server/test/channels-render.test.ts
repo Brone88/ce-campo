@@ -82,14 +82,18 @@ describe("templates", () => {
       expect(renderNotification("player.option_available", base, brand).buttons).toEqual([]);
       expect(renderNotification("player.conflict", base, brand).text).toContain("Apri l'app per decidere.");
     });
-    it("player.conflict senza alternative: niente domanda sull'alternativa, la proposta di una nuova ricerca; template Meta invariato", () => {
+    it("player.conflict senza alternative: niente domanda sull'alternativa, la proposta di una nuova ricerca; template prenotazione_annullata senza bottoni", () => {
       const withAlt = renderNotification("player.conflict", { ...base, alternatives: 2 }, brand);
       const none = renderNotification("player.conflict", { ...base, alternatives: 0 }, brand);
       expect(withAlt.text).toContain("Vuoi che cerchi un'alternativa con gli stessi vincoli?");
       expect(none.text).not.toContain("Vuoi che cerchi");
       expect(none.text).not.toContain("Apri l'app");
       expect(none.text).toContain(`${brand.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con un altro orario?`);
-      expect(none.waTemplate).toEqual(withAlt.waTemplate);
+      expect(none.text).toContain("Prenotazione annullata.");
+      expect(withAlt.text).toContain("Se rispondi no, la prenotazione viene annullata.");
+      expect(withAlt.waTemplate?.key).toBe("conflict");
+      expect(none.waTemplate).toMatchObject({ key: "conflictCancelled", quickReplies: [] });
+      expect(none.waTemplate!.bodyParams).toEqual(withAlt.waTemplate!.bodyParams);
     });
   });
   it("renders the booking notice with code, field, slot, player and a single action", () => {

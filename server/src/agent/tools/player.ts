@@ -6,11 +6,11 @@ import { matchByName, stripLeadingArticles } from "../../domain/names";
 import { setPlayerHome } from "../../domain/prefs";
 import { dedupeByLabel } from "../../routes/api/geo";
 import { geocode } from "../../metering/providers/photon";
-import { acceptAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, startSearch, proposeSearch } from "../commands";
+import { acceptAlt, declineAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, startSearch, proposeSearch } from "../commands";
 import { draftToSearch, publicDraft } from "../draft";
 import { euro, slotLabel } from "../format";
 import { playerBooking, playerBookings, playerContext } from "../queries";
-import type { DraftState } from "../state";
+import { hasLiveConflict, type DraftState } from "../state";
 import { bookingCard, searchWidgets } from "../widgets";
 import { bool, defineTool, num, obj, oneOf, str } from "./types";
 
@@ -342,6 +342,22 @@ export const playerTools = [
     schema: z.object({ booking: z.string().min(3).max(64) }).strict(),
     async run(t, a) {
       return requestAlternatives(t, a.booking);
+    },
+  }),
+
+  defineTool({
+    name: "decline_alternatives",
+    roles: ["player"],
+    description:
+      "Dopo un problema segnalato dalla struttura: il giocatore non vuole nessuna alternativa (risponde «no» all'avviso o alle alternative, «annulla»). Annulla la prenotazione in conflitto e propone di riprovare con un altro orario.",
+    parameters: obj({ booking: str("Codice della prenotazione in conflitto") }, ["booking"]),
+    schema: z.object({ booking: z.string().min(3).max(64) }).strict(),
+    async run(t, a) {
+      // gate deterministico: si annulla solo se la chat tiene ancora l'avviso o le alternative di quella prenotazione
+      const b = await playerBooking(t.user.id, a.booking);
+      if (!b || !hasLiveConflict(t.conv.scope, b.id)) return { status: "refused", message: t.c.text.stale };
+      const r = await declineAlt(t, b.id);
+      return { status: r.ok ? "cancelled" : "refused", message: r.text };
     },
   }),
 

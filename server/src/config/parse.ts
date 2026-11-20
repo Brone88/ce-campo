@@ -86,10 +86,11 @@ export const EnvSchema = z.object({
   // Template WhatsApp approvati da Meta per i messaggi al gestore fuori dalle 24h; non impostati = messaggio di sessione
   TELNYX_WA_TEMPLATE_CHECK: str(),
   TELNYX_WA_TEMPLATE_NOTICE: str(),
-  // Template per le notifiche al giocatore: prenotazione_confermata, campo_disponibile, problema_prenotazione, nessuna_disponibilita
+  // Template per le notifiche al giocatore: prenotazione_confermata, campo_disponibile, problema_prenotazione, prenotazione_annullata, nessuna_disponibilita
   TELNYX_WA_TEMPLATE_BOOKED: str(),
   TELNYX_WA_TEMPLATE_OPTION: str(),
   TELNYX_WA_TEMPLATE_CONFLICT: str(),
+  TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED: str(),
   TELNYX_WA_TEMPLATE_EXHAUSTED: str(),
   TELNYX_WA_TEMPLATE_LANG: strDefault("it"),
   TELNYX_ASSISTANT_ID: str(),

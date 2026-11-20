@@ -151,7 +151,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 - **Route PWA:** /gestore/prenotazioni/:id/variazione · /storico/:id
 - **Regola:** 03 §7; 01 §8
-- **Backend:** POST /api/bookings/:id/conflict, POST /api/bookings/:id/alternatives/:optionId/accept
+- **Backend:** POST /api/bookings/:id/conflict, POST /api/bookings/:id/alternatives/:optionId/accept, POST /api/bookings/:id/alternatives/decline
 
 - 01 / Che cosa è cambiato?
 - 02 / Problema segnalato

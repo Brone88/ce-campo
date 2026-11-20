@@ -676,7 +676,6 @@ export const generated = {
   "action.si-cerca-alternative": "Sì, cerca alternative",
   "action.contatta-agentname": "Contatta {agentName}",
   "action.autorizza-questa-alternativa": "Autorizza questa alternativa",
-  "action.mantieni-e-contatta-assistenza": "Mantieni e contatta assistenza",
   "action.libera-questo-evento": "Libera questo evento",
   "action.e-un-altro-evento": "È un altro evento",
   "action.modifica-evento": "Modifica evento",

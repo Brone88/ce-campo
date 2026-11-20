@@ -8,6 +8,7 @@ import {
   acceptOption,
   cancelSearch,
   createSearch,
+  declineConflict,
   declineOption,
   getActiveSearch,
   getSearch,
@@ -19,6 +20,7 @@ import {
   type SearchView,
 } from "../../domain";
 import { domainConfig } from "../../domain/config";
+import { recordConflictClosed } from "../../agent/orchestrator";
 import { requireUser } from "../../http/auth";
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 
@@ -82,7 +84,7 @@ const addressOf = (s: StructureRow) => ({
   province: s.province,
   entranceNotes: s.entranceNotes,
 });
-function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflict?: { id: string; status: string; reason: string | null } | null) {
+function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflict?: { id: string; status: string; reason: string | null } | null, cancelledAfterConflict = false) {
   return {
     id: b.id,
     code: b.code,
@@ -99,8 +101,20 @@ function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflic
     searchId: b.searchId,
     cancellationFreeWindowMinutes: b.cancellationFreeWindowMinutes,
     conflict: conflict ?? null,
+    // annullata perché la giocatrice non ha autorizzato nessuna alternativa dopo il problema della struttura
+    cancelledAfterConflict,
     createdAt: b.createdAt.toISOString(),
   };
+}
+
+/** Prenotazioni il cui conflitto si è chiuso con «Annulla la prenotazione» (esito `declined`). */
+async function declinedBookingIds(ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await db
+    .select({ bookingId: conflicts.bookingId })
+    .from(conflicts)
+    .where(and(inArray(conflicts.bookingId, ids), eq(conflicts.status, "declined")));
+  return new Set(rows.map((x) => x.bookingId));
 }
 
 export async function loadBookingView(bookingId: string) {
@@ -117,7 +131,8 @@ export async function loadBookingView(bookingId: string) {
     .where(and(eq(conflicts.bookingId, bookingId), inArray(conflicts.status, ["open", "replacement_offered"])))
     .orderBy(desc(conflicts.reportedAt))
     .limit(1);
-  return { row, view: bookingJson(row.b, row.s, row.fName, cf ? { id: cf.id, status: cf.status, reason: cf.reason } : null) };
+  const declined = row.b.status === "CANCELLED" && (await declinedBookingIds([bookingId])).has(bookingId);
+  return { row, view: bookingJson(row.b, row.s, row.fName, cf ? { id: cf.id, status: cf.status, reason: cf.reason } : null, declined) };
 }
 
 const idemKey = (req: Request, userId: string): string | undefined => {
@@ -250,7 +265,8 @@ export function playerRouter(): Router {
       .where(eq(bookings.userId, userId))
       .orderBy(desc(bookings.startAt))
       .limit(200);
-    res.json({ bookings: rows.map((x) => bookingJson(x.b, x.s, x.fName)) });
+    const declined = await declinedBookingIds(rows.filter((x) => x.b.status === "CANCELLED").map((x) => x.b.id));
+    res.json({ bookings: rows.map((x) => bookingJson(x.b, x.s, x.fName, null, declined.has(x.b.id))) });
   });
 
   async function ownBooking(req: Request) {
@@ -271,6 +287,18 @@ export function playerRouter(): Router {
       conflictId: out.conflictId,
       options: out.options.map((o) => ({ ...o, startAt: o.startAt.toISOString(), endAt: o.endAt.toISOString() })),
     });
+  });
+
+  // «Annulla la prenotazione»: nessuna alternativa autorizzata, la prenotazione si chiude (idempotente)
+  r.post("/bookings/:id/alternatives/decline", async (req, res) => {
+    const userId = requireUserId(req);
+    const out = await declineConflict(uuidParam(req, "id"), { userId, role: "player", channel: "pwa" }, { userId });
+    if (out.status === "declined" || out.status === "already_declined") {
+      // le chat del giocatore perdono l'avviso e i pulsanti di questa prenotazione; il modello trova la nota
+      if (out.status === "declined") await recordConflictClosed(userId, uuidParam(req, "id"), "page").catch(console.error);
+      return void res.json({ status: "declined" });
+    }
+    throw httpError(out.status === "not_in_conflict" ? 409 : 404, out.status);
   });
 
   const acceptAlt = async (req: Request, res: import("express").Response, fieldId: string) => {

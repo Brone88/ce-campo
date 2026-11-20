@@ -12,7 +12,7 @@ import { TurnMeter } from "../../src/agent/turn";
 import { resetAdminLockouts } from "../../src/routes/admin/auth";
 import { buildCycleReport } from "../../src/routes/admin/cycles";
 import { startOperation } from "../../src/metering";
-import { acceptAlternative, cancelSearch, proposeAlternatives, reportConflict } from "../../src/domain";
+import { acceptAlternative, cancelSearch, declineConflict, proposeAlternatives, reportConflict } from "../../src/domain";
 import { totp } from "../../src/http/totp";
 import { World, answer, bookingOfSearch, checkFor, delegate, gestoreActor, resetConfig, search, slot } from "../domain/helpers";
 import { app, closeDb, db } from "./helpers";
@@ -603,5 +603,52 @@ describe("review fixes", () => {
     expect(c.structureName).toBe(s3.name);
     expect(c.items).toMatchObject({ confirmation: 100, conflict: 12 });
     expect(c.costMicros).toBe(112);
+  });
+});
+
+describe("conflitto rifiutato («Annulla la prenotazione»)", () => {
+  const player = (id: string) => ({ userId: id, role: "player" as const, channel: "pwa" as const });
+
+  it("a declined conflict is a 'cancelled' cycle, never 'in_progress' or a booked outcome", async () => {
+    const w = new World();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const start = slot(34, 20);
+    await delegate(s1, f1.id, start);
+    await delegate(s2, f2.id, start);
+    const p = await w.player({ order: [f1.id, f2.id], auto: true });
+    const sr = await search(p.id, start);
+    const b = await bookingOfSearch(sr.id);
+    await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    expect(await declineConflict(b!.id, player(p.id), { userId: p.id })).toMatchObject({ status: "declined" });
+    const all = await buildCycleReport({ searchIds: [sr.id] });
+    expect(all.cycles).toHaveLength(1);
+    expect(all.cycles[0]!.outcome).toBe("cancelled");
+  });
+
+  it("replaced and then declined on the second conflict: the cycle reports 'cancelled', not 'replaced'", async () => {
+    const w = new World();
+    const [s1, s2, s3] = [await w.structure(), await w.structure(), await w.structure()];
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const f3 = await w.field(s3.id);
+    const start = slot(35, 20);
+    for (const [s, f] of [[s1, f1], [s2, f2], [s3, f3]] as const) await delegate(s, f.id, start);
+    const p = await w.player({ order: [f1.id, f2.id, f3.id], auto: true });
+    const sr = await search(p.id, start);
+    const b1 = await bookingOfSearch(sr.id);
+    await reportConflict({ bookingId: b1!.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    await proposeAlternatives(b1!.id, { userId: p.id });
+    const d1 = await acceptAlternative({ bookingId: b1!.id, fieldId: f2.id, userId: p.id, authorized: true });
+    if (d1.status !== "replaced") throw new Error(d1.status);
+    // the first cycle is 'replaced' until the replacement itself is declined
+    expect((await buildCycleReport({ searchIds: [sr.id] })).cycles[0]!.outcome).toBe("replaced");
+    await reportConflict({ bookingId: d1.newBookingId, reason: "other", actor: gestoreActor(s2.gestoreId) });
+    await declineConflict(d1.newBookingId, player(p.id), { userId: p.id });
+    const all = await buildCycleReport({ searchIds: [sr.id] });
+    expect(all.cycles).toHaveLength(1);
+    expect(all.cycles[0]!.outcome).toBe("cancelled");
   });
 });

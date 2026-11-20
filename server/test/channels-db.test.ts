@@ -404,6 +404,7 @@ describe.skipIf(!url)("channels with a real database", () => {
         for (const k of Object.values(ENV)) M.env[k] = undefined;
         M.env.TELNYX_WA_TEMPLATE_CHECK = undefined;
         M.env.TELNYX_WA_TEMPLATE_NOTICE = undefined;
+        M.env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED = undefined;
       };
       afterEach(clear);
       const ids = { optionId: randomUUID(), bookingId: randomUUID(), searchId: randomUUID() };
@@ -505,6 +506,26 @@ describe.skipIf(!url)("channels with a real database", () => {
         await M.dispatcher.processRow(await setup("player.conflict", { ...payloadOf["player.conflict"], details: "Campo allagato" }));
         await M.dispatcher.processRow(await setup("player.conflict"));
         expect(sent.whatsappTemplates.map((t) => t.params[3])).toEqual(["Campo allagato", "Chiusura"]);
+      });
+
+      it("player.conflict senza alternative: template prenotazione_annullata (stessi 4 parametri, nessun bottone); senza variabile, messaggio di sessione", async () => {
+        M.env.TELNYX_WA_TEMPLATE_CONFLICT = "problema_prenotazione";
+        M.env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED = "prenotazione_annullata";
+        const before = sent.whatsappTemplates.length;
+        await M.dispatcher.processRow(await setup("player.conflict", { ...payloadOf["player.conflict"], alternatives: 0 }));
+        const t = sent.whatsappTemplates.slice(before);
+        expect(t).toHaveLength(1);
+        expect(t[0]).toMatchObject({ name: "prenotazione_annullata", payloads: [] });
+        expect(t[0]!.params).toHaveLength(4);
+        // con alternative resta problema_prenotazione coi due bottoni
+        await M.dispatcher.processRow(await setup("player.conflict", { ...payloadOf["player.conflict"], alternatives: 2 }));
+        expect(sent.whatsappTemplates[sent.whatsappTemplates.length - 1]).toMatchObject({ name: "problema_prenotazione", payloads: [`pcf:${ids.bookingId}:y`, `pcf:${ids.bookingId}:n`] });
+        // senza la variabile del template annullato parte il messaggio di sessione
+        M.env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED = undefined;
+        const count = sent.whatsappTemplates.length;
+        await M.dispatcher.processRow(await setup("player.conflict", { ...payloadOf["player.conflict"], alternatives: 0 }));
+        expect(sent.whatsappTemplates).toHaveLength(count);
+        expect(sent.whatsapp[sent.whatsapp.length - 1]!.text).toContain("Prenotazione annullata.");
       });
     });
 

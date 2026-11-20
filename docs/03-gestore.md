@@ -134,9 +134,9 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 
 1. Il gestore apre «Segnala variazione» e risponde a «Che cosa è cambiato?» per `#CC-xxxx`. Opzioni: «Già occupato», «Chiusura», «Altro». Il dettaglio è libero; il comando è «Invia segnalazione».
 2. Il booking passa a `CONFLICT_REPORTED`, le nuove assegnazioni incompatibili vengono bloccate e la timeline si registra: Disponibilità verificata, Prenotazione registrata, Occupazione esterna.
-3. Il giocatore riceve «Problema segnalato dalla struttura» con «Vuoi che cerchi un'alternativa con gli stessi vincoli?». I comandi sono «Sì, cerca alternative» / «Contatta {agentName}».
-4. L'alternativa va **autorizzata** dal giocatore («Autorizza questa alternativa» / «Mantieni e contatta assistenza») e mostra le differenze di prezzo. Esempio: «Sporting Club · €100 → Olimpia · €90».
-5. Nessuna cancellazione silenziosa.
+3. Il giocatore riceve «Problema segnalato dalla struttura» con «Vuoi che cerchi un'alternativa con gli stessi vincoli? Se rispondi no, la prenotazione viene annullata.». I comandi sono «Sì, cerca» / «No, grazie».
+4. L'alternativa va **autorizzata** dal giocatore («Autorizza questa alternativa») e mostra le differenze di prezzo. Esempio: «Sporting Club · €100 → Olimpia · €90». Sotto l'elenco c'è sempre «Annulla la prenotazione»: o si autorizza un'alternativa, o la prenotazione si chiude senza nulla di fatto (`CANCELLED`, conflitto `declined`; il gestore non viene avvisato e non c'è addebito). Poi {agentName} propone di riprovare con un altro orario. Se il giocatore non risponde, all'orario di inizio la prenotazione si chiude allo stesso modo, senza avvisi.
+5. Nessuna cancellazione silenziosa: la chiusura la sceglie il giocatore o gli viene comunicata. Unica eccezione: senza risposta, all'orario della partita la prenotazione si annulla da sola. Con **0 alternative** il conflitto si chiude subito allo stesso modo e l'avviso dice «Prenotazione annullata.».
 
 ## 8. Prova e abbonamento (UC22, simulati) — decisione D1
 

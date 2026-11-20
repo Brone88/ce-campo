@@ -1,12 +1,12 @@
 /**
- * Testi dell'agente: etichette dei widget (copy del Figma 29:223) e narrazioni deterministiche.
+ * Testi dell'agente: etichette dei widget e narrazioni deterministiche.
  * Nomi di agente e servizio arrivano sempre da `brand` a runtime (D9): mai letterali.
- * TODO(copy) = frase che il Figma restituisce troncata, completata in modo minimale.
- * Stringhe non presenti nel Figma (narrazioni): «Delega attiva», «Controllo ripreso», «Segnalazione registrata», «Da verificare: …» e i testi fissi di `text`: TODO(copy) da rivedere.
+ * TODO(copy) = frase completata in modo minimale.
+ * Narrazioni: «Delega attiva», «Controllo ripreso», «Segnalazione registrata», «Da verificare: …» e i testi fissi di `text`: TODO(copy) da rivedere.
  */
 import { FOOTBALL_TYPES } from "@cecampo/shared";
 import { brand as runtimeBrand } from "../config/env";
-import { retryProposal } from "../channels/templates";
+import { CONFLICT_CANCELLED, declineProposal, retryProposal } from "../channels/templates";
 
 export type AgentBrand = Pick<typeof runtimeBrand, "agentName" | "serviceName">;
 
@@ -60,7 +60,8 @@ export function copy(b: AgentBrand = runtimeBrand) {
       searchAlternatives: "Sì, cerca alternative",
       contactAgent: `Contatta ${agentName}`,
       authorizeAlternative: "Autorizza questa alternativa",
-      keepAndContact: "Mantieni e contatta assistenza",
+      cancelBooking: "Annulla la prenotazione",
+      statusCancelled: "Annullata",
       // UC31-33, UC28
       confirmDelegation: "Conferma delega",
       resumeControl: "Riprendi controllo",
@@ -98,7 +99,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       firstChoice: "Prima preferenza effettiva",
       alternative: "Alternativa",
       // UC05
-      // TODO(copy:51:...) frase troncata nel Figma
+      // TODO(copy:51:...) frase completata a mano
       availableNotReserved: "Disponibile non significa riservato. Le schede si aggiornano man mano che arrivano le risposte.",
       notReserved: "Il campo è disponibile, ma non riservato: un’altra persona può prenotarlo prima di te.",
       // UC11
@@ -111,7 +112,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       meetOnField: "Ci vediamo in campo!",
       availabilityChanged: "La disponibilità è cambiata.",
       // UC01 stato 2
-      // TODO(copy:31:...) frase troncata nel Figma
+      // TODO(copy:31:...) frase completata a mano
       completeAccessBody: "Puoi parlare con " + agentName + ". Per inviare una prenotazione completa le verifiche: email, telefono e identità.",
       // UC15/UC16
       registerNow: "Registra subito la variazione per mantenere aggiornate le ricerche.",
@@ -122,9 +123,9 @@ export function copy(b: AgentBrand = runtimeBrand) {
       fieldTaken: "Quel campo non è più disponibile.",
       canStillReceive: "Puoi ancora ricevere prenotazioni esterne: comunicamelo subito.",
       // UC17
-      findAlternativeQuestion: "Vuoi che cerchi un’alternativa con gli stessi vincoli?",
-      // Assistenza
-      supportNote: "Ho segnalato la richiesta: ti contatterà l’assistenza.",
+      // Conflitto rifiutato: la prenotazione si è chiusa
+      bookingCancelledProposal: declineProposal(),
+      bookingCancelledNoAlternatives: `${CONFLICT_CANCELLED} ${retryProposal({ agentName })}`,
       stale: "Questa azione non è più disponibile.",
       noStructures: "Seleziona almeno una struttura per avviare la ricerca.",
       excluded: "Esclusa",
@@ -132,7 +133,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       needFormat: "Che formato vuoi giocare?",
       newSession: (role: "player" | "gestore") => (role === "player" ? "Ok, ripartiamo da zero. Cosa vuoi prenotare?" : "Ok, ripartiamo da zero."),
       error: "Si è verificato un problema. Riprova tra poco.",
-      // TODO(copy:app) tetto di turni per account superato: non è nel Figma
+      // TODO(copy:app) tetto di turni per account superato
       rateLimited: "Hai mandato tanti messaggi in poco tempo. Riprova tra un po'!",
       notEnabled: `${agentName} non è al momento disponibile. Riprova più tardi.`,
       serviceName,
@@ -177,7 +178,8 @@ export function systemPrompt(
     "Una disponibilità proposta non è riservata. Un’alternativa in conflitto va autorizzata esplicitamente dal giocatore.",
     "Se manca la posizione e serve per la ricerca, chiedi l’indirizzo abituale (via e città) e salvalo con set_home_location; non mandare l’utente su Account. Se ci sono più indirizzi possibili, fallo scegliere.",
     "Se preview_search dà no_eligible_fields: con reason «format» dì che non ci sono campi di quel formato e proponi i formati disponibili (availableFootballTypes); con reason «filters» suggerisci di ampliare raggio, prezzo o ambiente. Non chiedere mai di nuovo il formato se l’utente l’ha già indicato.",
-    "Se una ricerca si è chiusa senza disponibilità (start_search o answer_option rispondono no_availability, oppure get_active_search e il contesto indicano lastSearch con stato no_availability), oppure un problema segnalato dalla struttura non ha alternative (request_alternatives risponde none, o l'avviso lo dice), il sistema ha già mostrato l'esito e la domanda: proponi di riprovare solo con un altro orario, con le stesse strutture (draft_search col nuovo orario, le stesse strutture dell'ultima ricerca e alternatives «none», poi preview_search). Non proporre altre strutture: il giocatore le abilita dal profilo. Non avviare nulla senza la nuova conferma.",
+    "Se una ricerca si è chiusa senza disponibilità (start_search o answer_option rispondono no_availability, oppure get_active_search e il contesto indicano lastSearch con stato no_availability), oppure un problema segnalato dalla struttura non ha alternative (request_alternatives risponde none, o l'avviso lo dice: in quel caso la prenotazione è già annullata), il sistema ha già mostrato l'esito e la domanda: proponi di riprovare solo con un altro orario, con le stesse strutture (draft_search col nuovo orario, le stesse strutture dell'ultima ricerca e alternatives «none», poi preview_search). Non proporre altre strutture: il giocatore le abilita dal profilo. Non avviare nulla senza la nuova conferma.",
+    "Dopo un problema segnalato dalla struttura, se il giocatore risponde di no all'avviso o rifiuta le alternative (scrive «no», «annulla»), chiama decline_alternatives: la prenotazione viene annullata e il sistema propone di riprovare con un altro orario. Non dire mai che l'assistenza lo contatterà.",
     "Non puoi telefonare al giocatore e non gestisci pagamenti.",
   ];
   const gestoreRules = [

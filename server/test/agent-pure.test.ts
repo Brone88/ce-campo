@@ -76,7 +76,7 @@ describe("tool authorization by role", () => {
   it("exposes disjoint tool sets and the documented tools", () => {
     const p = toolsForRole("player").map((t) => t.name);
     const g = toolsForRole("gestore").map((t) => t.name);
-    for (const n of ["get_preferences", "set_home_location", "draft_search", "preview_search", "start_search", "get_active_search", "answer_option", "cancel_search", "list_bookings", "booking_details", "request_alternatives", "accept_alternative"]) expect(p).toContain(n);
+    for (const n of ["get_preferences", "set_home_location", "draft_search", "preview_search", "start_search", "get_active_search", "answer_option", "cancel_search", "list_bookings", "booking_details", "request_alternatives", "decline_alternatives", "accept_alternative"]) expect(p).toContain(n);
     for (const n of ["list_pending_checks", "answer_check", "record_external_event", "remove_external_event", "free_slots_query", "preview_delegation", "create_delegation", "revoke_delegation", "report_conflict"]) expect(g).toContain(n);
     expect(p.filter((n) => g.includes(n))).toEqual([]);
     expect(openaiTools("player").map((t) => t.name)).toEqual(p);
@@ -175,6 +175,23 @@ describe("widgets", () => {
       [1, "a1", true, false],
       [2, "a2", false, true],
     ]);
+  });
+
+  it("text channels: alternatives list ends with «Annulla la prenotazione» as the last numbered option (the «no»), and the card shows its status label", () => {
+    const pending: Record<string, PendingAction> = {
+      c1: { command: "alt_accept", args: {}, createdAt: "" },
+      c2: { command: "alt_decline", args: {}, createdAt: "", no: true },
+    };
+    const ws: ChatWidget[] = [
+      { type: "result_card", state: "available", title: "Sporting · € 100 → Olimpia · € 90", actions: [act("c1", "Autorizza questa alternativa")] },
+      { type: "actions", actions: [act("c2", "Annulla la prenotazione")] },
+      { type: "result_card", state: "unavailable", title: "Sporting", statusLabel: "Annullata" },
+    ];
+    const r = renderForText("Valuta l’alternativa", ws, pending);
+    expect(r.options.map((o) => o.label)).toEqual(["Autorizza questa alternativa", "Annulla la prenotazione"]);
+    expect(r.options[r.options.length - 1]).toMatchObject({ no: true });
+    expect(r.text).toContain("2) Annulla la prenotazione");
+    expect(r.text).toContain("Sporting · Annullata");
   });
 
   it("text channels: the picker is a read-only list and the confirm action is silent (printed nowhere, never numbered)", () => {

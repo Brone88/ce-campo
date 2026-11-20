@@ -59,6 +59,7 @@ import {
   MeResponseSchema,
   OkSchema,
   OtpRequestResponseSchema,
+  DeclinedResponseSchema,
   ReplacedResponseSchema,
   ReportCycleDetailSchema,
   ReportCyclesSchema,
@@ -193,6 +194,7 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     booking: (id: string) => get(`/api/bookings/${id}`, BookingResponseSchema),
     alternatives: (bookingId: string) => get(`/api/bookings/${bookingId}/alternatives`, AlternativesResponseSchema),
     acceptAlternative: (bookingId: string, b: AcceptAlternative) => post(`/api/bookings/${bookingId}/alternatives/accept`, ReplacedResponseSchema, b),
+    declineAlternatives: (bookingId: string) => post(`/api/bookings/${bookingId}/alternatives/decline`, DeclinedResponseSchema),
   };
 
   const sid = (structureId?: string) => ({ structureId });

@@ -136,6 +136,7 @@ const WA_TEMPLATE_ENV: Record<WaTemplate["key"], () => string | undefined> = {
   booked: () => env.TELNYX_WA_TEMPLATE_BOOKED,
   option: () => env.TELNYX_WA_TEMPLATE_OPTION,
   conflict: () => env.TELNYX_WA_TEMPLATE_CONFLICT,
+  conflictCancelled: () => env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED,
   exhausted: () => env.TELNYX_WA_TEMPLATE_EXHAUSTED,
 };
 

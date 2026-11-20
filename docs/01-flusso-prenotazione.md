@@ -40,7 +40,7 @@
 10. **Prenotazione atomica e unica:** dopo il commit uno slot/intervallo non può essere prenotato due volte e una ricerca non può generare due prenotazioni.
 11. **Dopo il commit**, notificare il gestore attraverso **il solo canale preferito configurato** (WhatsApp, Telegram o telefonata). Notifica con dettagli della prenotazione e dati essenziali dell'intestatario. **Nessuna approvazione preventiva e nessuna presa visione obbligatoria.**
 12. La notifica testuale ha **una sola azione**: «Segnala variazione/intervenuta occupazione esterna». Il silenzio del gestore non è un rifiuto; il booking resta valido. Per il canale telefonico, fare un primo tentativo e **riprovare a intervalli regolari solo se nessuno risponde**, con limite operativo ed escalation di errore (niente chiamate infinite).
-13. Una segnalazione di conflitto dopo la prenotazione comporta apertura di incidente, blocco di nuove assegnazioni incompatibili, avviso tempestivo al giocatore e proposta di soluzione; **mai cancellazione silenziosa**.
+13. Una segnalazione di conflitto dopo la prenotazione comporta apertura di incidente, blocco di nuove assegnazioni incompatibili, avviso tempestivo al giocatore e proposta di soluzione; **mai cancellazione silenziosa** (unica eccezione: senza risposta, all'orario della partita la prenotazione si annulla da sola): o il giocatore autorizza un'alternativa, o la prenotazione si annulla (la sceglie il giocatore con «Annulla la prenotazione», oppure si chiude subito e gli viene detto quando non ci sono alternative).
 14. **Slot delegati a Orietta:** dopo esplicito passaggio di consegne di disponibilità *effettivamente libera*, Orietta prenota senza chiedere il SÌ al gestore; la notifica di avvenuta prenotazione è informativa. Il gestore non deve assegnare dall'esterno slot delegati senza aggiornare prima il calendario.
 15. Non sostituire queste regole con vecchie «modalità assistito/controllato/autonomo» di struttura, ACK via spunte blu WhatsApp, cascata obbligatoria di canali, o conferma del gestore per ogni prenotazione.
 16. **Il formato è obbligatorio** in ogni ricerca (`football_type_required`): il giocatore vede le strutture con almeno un campo di quel formato e il gestore viene interpellato su quel formato (D22).
@@ -92,6 +92,7 @@ Separare almeno questi concetti (nomi indicativi):
 | Slot | `DELEGATED_FREE` | Gestore ha affidato a Orietta un intervallo verificato libero |
 | Prenotazione | `BOOKED` | Unica assegnazione conclusa nel sistema |
 | Prenotazione | `CONFLICT_REPORTED` | Gestore segnala occupazione esterna incompatibile: richiede gestione incidente |
+| Prenotazione | `CANCELLED` | Chiusa: sostituita da un'alternativa autorizzata, oppure annullata dopo un conflitto senza alternative autorizzate (conflitto `declined`) |
 | Ricerca | `SEARCHING`, `OPTIONS_AVAILABLE`, `NO_AVAILABILITY`, `COMPLETED`, `CANCELLED` | Stato del percorso del giocatore. `NO_AVAILABILITY` («Nessuna disponibilità») è terminale: la ricerca si chiude quando nessuna opzione è in attesa o disponibile, il giocatore riceve un solo avviso e può avviarne una nuova; le liberazioni successive non la riaprono |
 
 **Stato aggregato per struttura.** Il giocatore vede una riga per struttura. Lo stato della riga è il primo che compare tra le sue gambe, in questo ordine: `booked` > `available` > `pending` > `lost` > `external` > `unavailable`. Finché nessun campo è assegnato la riga mostra il formato e il **prezzo come intervallo** «€ X–€ Y» (un solo prezzo se tutti i campi costano uguale); con un campo assegnato (`available` o `booked`) mostra quel campo e il suo prezzo esatto. Le azioni «Sì» / «No» sono sulla gamba `available`; il «No» chiude **tutte** le gambe della struttura per quella ricerca.
@@ -201,9 +202,9 @@ Esempio: «Orietta, domani affidati il campo 7 dalle 18 alle 22:30». L'agente r
 **Conflitto segnalato dopo il booking:**
 
 1. Registrare segnalazione con booking ID, mittente autorizzato, motivo e orario/eventuale intervallo esterno.
-2. Segnalare `CONFLICT_REPORTED`, impedire nuove assegnazioni incompatibili, non cancellare autonomamente la prenotazione già comunicata.
+2. Segnalare `CONFLICT_REPORTED`, impedire nuove assegnazioni incompatibili, non cancellare autonomamente la prenotazione già comunicata senza dirlo al giocatore.
 3. Avvisare **immediatamente** il giocatore con messaggio trasparente: il gestore segnala una variazione non registrata prima della conferma.
-4. Proporre alternative disponibili con nuova autorizzazione del giocatore; l'eventuale sostituzione **non è automatica**.
+4. Proporre alternative disponibili con nuova autorizzazione del giocatore; l'eventuale sostituzione **non è automatica**. Il giocatore autorizza un'alternativa oppure «Annulla la prenotazione»: la prenotazione diventa `CANCELLED`, il conflitto `declined`, nessun addebito e nessun avviso al gestore. Senza alternative con gli stessi vincoli la prenotazione si annulla subito e l'avviso lo dice. Se il giocatore non risponde, alla scadenza dell'orario di inizio (job al minuto) la prenotazione ancora `CONFLICT_REPORTED` si chiude come un rifiuto, senza avvisi né al giocatore né al gestore.
 5. Tracciare l'esito, le notifiche, l'origine dell'errore e gli obblighi operativi della struttura.
 
 **Scenario di risposta ritardata del giocatore:** gestore dice SÌ alle 15:00; l'utente manuale accetta alle 15:30. Non c'è alcuna riserva nello scarto temporale; prima del commit rivalidare il calendario interno. Se la struttura ha informato di una prenotazione esterna, impedire il booking. Se non lo ha fatto, il conflitto potrebbe emergere successivamente: gestirlo e comunicare la rettifica, senza attribuire automaticamente colpa al giocatore.
@@ -212,7 +213,7 @@ Esempio: «Orietta, domani affidati il campo 7 dalle 18 alle 22:30». L'agente r
 
 ## 9. Eventi, dati e audit suggeriti (non nomi API vincolanti)
 
-**Eventi logici:** `search.created`, `availability.check.requested`, `availability.check.answered`, `availability.invalidated`, `delegation.created`, `delegation.revoked`, `external.booking.recorded`, `booking.committed`, `booking.notice.requested`, `booking.notice.sent`, `booking.notice.failed`, `booking.notice.call.no_answer`, `booking.conflict.reported`, `booking.replacement.offered`, `booking.replaced`.
+**Eventi logici:** `search.created`, `availability.check.requested`, `availability.check.answered`, `availability.invalidated`, `delegation.created`, `delegation.revoked`, `external.booking.recorded`, `booking.committed`, `booking.notice.requested`, `booking.notice.sent`, `booking.notice.failed`, `booking.notice.call.no_answer`, `booking.conflict.reported`, `booking.replacement.offered`, `booking.replaced`, `booking.conflict.declined`.
 
 **Informazioni minime:**
 
@@ -300,7 +301,10 @@ flowchart TD
     L -- Sì --> M[Notifica giocatore e struttura]
     M --> P{Conflitto esterno segnalato?}
     P -- No --> Q[Booking concluso]
-    P -- Sì --> T[Incidente, avviso e ricerca alternativa autorizzata]
+    P -- Sì --> T[Incidente, avviso e ricerca alternativa]
+    T --> U{Il giocatore autorizza un'alternativa?}
+    U -- Sì --> V[Sostituzione]
+    U -- No o nessuna alternativa --> W[Prenotazione annullata]
 ```
 
 ## 12. Confini del lavoro

@@ -62,7 +62,7 @@ Il nome dell'agente e il brand sono variabili d'ambiente (`AGENT_NAME`, `BRAND_*
 | 19 | Stati UX vecchi (FUN §16) | Si usano gli stati di FO §3 più gli stati delle card `Risultato / pending|available|booked|unavailable|lost|external|conflict`. |
 | 20 | Prezzo massimo | Filtro predefinito nel profilo e override per ricerca (UC04 «massimo € 100», UC29). |
 | 21 | «Sport» generico (FO) | Solo calcio (D15) |
-| 22 | Compensazione con chiamata alla struttura (FUN §13.5) | Incidente `CONFLICT_REPORTED`, avviso, alternativa con consenso (UC17, FO §8). |
+| 22 | Compensazione con chiamata alla struttura (FUN §13.5) | Incidente `CONFLICT_REPORTED`, avviso, alternativa con consenso oppure «Annulla la prenotazione»: senza alternativa autorizzata la prenotazione si chiude (UC17, FO §8). |
 | 23 | Crediti assenti in FO | Fuori dalla demo per il giocatore (D1) |
 | 24 | Avvio da chat senza riepilogo esplicito (FO §2.2) contro riepilogo obbligatorio (FUN §6.5, REG §13) | Il riepilogo e l'autorizzazione sono sempre presenti (D3). |
 
