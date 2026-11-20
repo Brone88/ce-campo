@@ -354,8 +354,8 @@ export async function requestAlternatives(t: TurnCtx, bookingRef: string): Promi
   const r = await proposeAlternatives(b.id, { userId: t.user.id });
   if (r.status !== "ok") return { status: r.status, text: t.c.text.stale };
   if (r.options.length === 0) {
-    t.widgets.push({ type: "result_card", state: "unavailable", title: t.c.title.noFields });
-    return { status: "none", text: t.c.title.noFields };
+    note(t, `Nessuna alternativa con gli stessi vincoli per la prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}): proponi una nuova ricerca con altre strutture o un altro orario.`);
+    return { status: "none", text: t.c.text.noAvailabilityProposal };
   }
   for (const o of r.options) {
     const proposalId = newId();
@@ -730,8 +730,8 @@ export async function executeCommand(
       return { text: "Va bene, tengo la ricerca attuale.", done: true };
     case "alt_request": {
       const r = await requestAlternatives(t, s("bookingId"));
-      // alternatives proposed: the conflict card's buttons are spent
-      return { text: r.text, done: r.status === "ok" };
+      // alternatives proposed (or none to propose): the conflict card's buttons are spent
+      return { text: r.text, done: r.status === "ok" || r.status === "none" };
     }
     case "alt_accept":
       return acceptAlt(t, s("bookingId"), s("fieldId")).then((r) => ({ text: r.text, done: r.ok }));

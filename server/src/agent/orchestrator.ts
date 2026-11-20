@@ -370,7 +370,11 @@ function noticeModelText(kind: PlayerNoticeKind, p: Record<string, unknown>): st
       return `Avviso al giocatore: la ricerca${slot ? ` per ${slot}` : ""} si è chiusa senza disponibilità. Si possono proporre altre strutture o un altro orario.`;
     case "player.conflict": {
       const reason = conflictReasonOf(p);
-      return `Avviso al giocatore: la struttura ha segnalato un problema sulla prenotazione ${code}${what ? ` (${what})` : ""}${reason ? `: ${reason}` : ""}. Il giocatore può chiedere un'alternativa con gli stessi vincoli.`.replace(/\s+/g, " ");
+      const next =
+        p.alternatives === 0
+          ? "Non ci sono alternative con gli stessi vincoli: si possono proporre altre strutture o un altro orario."
+          : "Il giocatore può chiedere un'alternativa con gli stessi vincoli.";
+      return `Avviso al giocatore: la struttura ha segnalato un problema sulla prenotazione ${code}${what ? ` (${what})` : ""}${reason ? `: ${reason}` : ""}. ${next}`.replace(/\s+/g, " ");
     }
   }
 }
@@ -467,8 +471,10 @@ async function recordInConversation(
           // la domanda è quella del template, senza l'invito ad aprire l'app (qui si risponde coi pulsanti)
           const question = CONFLICT_QUESTION;
           const reason = conflictReasonOf(payload)?.replace(/[.!?\s]+$/, "");
-          text = [reason ? `${rendered.title}: ${reason}.` : `${rendered.title}.`, question].filter(Boolean).join(" ");
-          if (b) {
+          const noAlternatives = payload.alternatives === 0;
+          text = [reason ? `${rendered.title}: ${reason}.` : `${rendered.title}.`, noAlternatives ? t.c.text.noAvailabilityProposal : question].join(" ");
+          if (b && noAlternatives) widgets = [bookingCard(t, b)];
+          else if (b) {
             const card = bookingCard(t, b);
             if (card.type === "result_card") {
               // come i pulsanti del template WhatsApp (`pcf:`): «Sì, cerca» esegue la richiesta di alternative; «No, grazie»

@@ -95,6 +95,8 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
           reason: p.reason,
           // testo libero scritto dal gestore (null se non c'è): è il «motivo» del template WhatsApp
           details: p.details ?? null,
+          // alternative con gli stessi vincoli (stessa ricerca, stessa ora): 0 = «Sì, cerca» non ha nulla da offrire
+          alternatives: (await computeAlternatives(tx, booking)).length,
         },
       });
     }

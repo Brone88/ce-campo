@@ -82,6 +82,15 @@ describe("templates", () => {
       expect(renderNotification("player.option_available", base, brand).buttons).toEqual([]);
       expect(renderNotification("player.conflict", base, brand).text).toContain("Apri l'app per decidere.");
     });
+    it("player.conflict senza alternative: niente domanda sull'alternativa, la proposta di una nuova ricerca; template Meta invariato", () => {
+      const withAlt = renderNotification("player.conflict", { ...base, alternatives: 2 }, brand);
+      const none = renderNotification("player.conflict", { ...base, alternatives: 0 }, brand);
+      expect(withAlt.text).toContain("Vuoi che cerchi un'alternativa con gli stessi vincoli?");
+      expect(none.text).not.toContain("Vuoi che cerchi");
+      expect(none.text).not.toContain("Apri l'app");
+      expect(none.text).toContain(`${brand.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con altre strutture o un altro orario?`);
+      expect(none.waTemplate).toEqual(withAlt.waTemplate);
+    });
   });
   it("renders the booking notice with code, field, slot, player and a single action", () => {
     const r = renderNotification(

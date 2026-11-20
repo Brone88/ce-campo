@@ -103,6 +103,18 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     for (const c of afterAllCleanups) await c();
   });
 
+  /** Ricerca su una sola struttura, come la crea la chat quando il giocatore la nomina (Trello #58): il resto del catalogo è escluso. */
+  async function bookedOnlyHere(day: number) {
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const start = slot(day, 20);
+    await delegate(s, f.id, start);
+    const p = await w.player({ order: [f.id], auto: true });
+    const others = (await db.select({ id: schema.structures.id }).from(schema.structures)).map((r) => r.id).filter((id) => id !== s.id);
+    const b = (await bookingOfSearch((await search(p.id, start, { orderedStructureIds: [s.id], excludedStructureIds: others })).id))!;
+    return { s, f, p, b, wa: await withWhatsApp(p.id) };
+  }
+
   async function booked(day: number) {
     const s = await w.structure();
     const f = await w.field(s.id);
@@ -206,23 +218,46 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     expect(sent.whatsapp.filter((m) => m.to === wa.phone)).toHaveLength(1);
   });
 
-  it("player.conflict: il testo porta il motivo, la scheda è in conflitto con «Sì, cerca» e «No, grazie»", async () => {
-    const x = await booked(85);
+  it("player.conflict senza alternative (ricerca su una sola struttura): motivo e proposta di una nuova ricerca, nessun «Sì, cerca»", async () => {
+    const x = await bookedOnlyHere(85);
     await reportConflict({ bookingId: x.b.id, reason: "other", details: "Campo allagato", actor: gestoreActor(x.s.gestoreId) });
+    const [row] = await outbox({ kind: "player.conflict", userId: x.p.id });
+    expect((row!.payload as { alternatives?: number }).alternatives).toBe(0);
     fakeOpenAI();
     await dispatch("player.conflict", x.p.id);
     const pwa = (await pwaOf(x.p.id))!;
     const [msg] = await messagesOf(pwa.id);
     expect(msg!.text).toContain("Problema segnalato dalla struttura");
     expect(msg!.text).toContain("Campo allagato");
+    expect(msg!.text).toContain("Vuoi riprovare con altre strutture o un altro orario?");
+    expect(msg!.text).not.toContain("Vuoi che cerchi");
     expect(msg!.text).not.toContain("Apri l'app");
     const card = cards(msg!.widgets as ChatWidget[])[0]!;
     expect(card.state).toBe("conflict");
-    expect(card.actions!.map((a) => [a.label, a.action.type])).toEqual([["Sì, cerca", "command"], ["No, grazie", "text"]]);
-    expect(Object.values(scopeOf(pwa).pending).map((p) => p.command)).toContain("alt_request");
+    expect(card.actions ?? []).toEqual([]);
+    expect(Object.values(scopeOf(pwa).pending).map((p) => p.command)).not.toContain("alt_request");
+    // WhatsApp/Telegram: la cronologia ha il testo di sessione senza la domanda sull'alternativa
     const wa = await messagesOf(x.wa.convId);
     expect(wa).toHaveLength(1);
     expect(wa[0]!.text).toContain("Problema segnalato dalla struttura");
+    expect(wa[0]!.text).toContain("Campo allagato");
+    expect(wa[0]!.text).toContain("Vuoi riprovare con altre strutture o un altro orario?");
+    expect(wa[0]!.text).not.toContain("Vuoi che cerchi");
+  });
+
+  it("«Sì, cerca» dal template WhatsApp senza alternative: Orietta propone una nuova ricerca", async () => {
+    const x = await bookedOnlyHere(86);
+    await reportConflict({ bookingId: x.b.id, reason: "already_busy", actor: gestoreActor(x.s.gestoreId) });
+    fakeOpenAI();
+    const r = await handleTurn({
+      userId: x.p.id,
+      role: "player",
+      channel: "whatsapp",
+      externalKey: x.wa.phone,
+      input: { tap: { label: "Sì, cerca", command: "alt_request", args: { bookingId: x.b.id }, idempotencyKey: "pcf-none-1" } },
+    });
+    expect(r.plainText).toContain("Vuoi riprovare con altre strutture o un altro orario?");
+    expect(r.plainText).not.toContain("Per ora nessun campo");
   });
 
   it("la memoria del modello: addConversationItems nell'operazione del dispatcher, col testo completo; senza conversazione OpenAI finisce nelle note", async () => {
@@ -360,6 +395,10 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     fakeOpenAI();
     await dispatch("player.conflict", p.id);
     const pwa = (await pwaOf(p.id))!;
+    // con un'altra struttura nella ricerca l'avviso chiede «cerco un'alternativa?» con «Sì, cerca» / «No, grazie»
+    const conflictMsg = (await messagesOf(pwa.id))[0]!;
+    expect(conflictMsg.text).toContain("Vuoi che cerchi");
+    expect(cards(conflictMsg.widgets as ChatWidget[])[0]!.actions!.map((a) => [a.label, a.action.type])).toEqual([["Sì, cerca", "command"], ["No, grazie", "text"]]);
     const yes = cards((await messagesOf(pwa.id))[0]!.widgets as ChatWidget[])[0]!.actions!.find((a) => a.label === "Sì, cerca")!;
     await handleTurn({ userId: p.id, role: "player", channel: "pwa", externalKey: p.id, input: { actionId: yes.id } });
     // «Sì, cerca» è fatta: i pulsanti dell'avviso escono da pending

@@ -6,6 +6,7 @@
  */
 import { FOOTBALL_TYPES } from "@cecampo/shared";
 import { brand as runtimeBrand } from "../config/env";
+import { retryProposal } from "../channels/templates";
 
 export type AgentBrand = Pick<typeof runtimeBrand, "agentName" | "serviceName">;
 
@@ -106,7 +107,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       reviewListAndAuthorize: "Rivedi la lista e autorizza l’invio",
       // UC10
       continueSearching: "Continuo a cercare.",
-      noAvailabilityProposal: `${agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con altre strutture o un altro orario?`,
+      noAvailabilityProposal: retryProposal({ agentName }),
       meetOnField: "Ci vediamo in campo!",
       availabilityChanged: "La disponibilità è cambiata.",
       // UC01 stato 2

@@ -94,6 +94,10 @@ const cut = (v: string | undefined): string | undefined => (v === undefined ? v 
 
 /** Domanda dell'avviso di problema sulla prenotazione (template e chat). */
 export const CONFLICT_QUESTION = "Vuoi che cerchi un'alternativa con gli stessi vincoli?";
+/** Proposta di riprovare (ricerca chiusa senza disponibilità, problema senza alternative): stessa frase della chat. */
+export const retryProposal = (b: { agentName: string }) =>
+  `${b.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con altre strutture o un altro orario?`;
+
 /** Etichette dei due bottoni dell'avviso di problema (template WhatsApp `pcf:` e chat della PWA). */
 export const CONFLICT_YES_LABEL = "Sì, cerca";
 export const CONFLICT_NO_LABEL = "No, grazie";
@@ -353,7 +357,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "player.search_exhausted":
       return {
         title: "Nessuna disponibilità",
-        text: `${b.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con altre strutture o un altro orario?`,
+        text: retryProposal(b),
         buttons: [],
         voiceVariables: {},
         // template `nessuna_disponibilita`: «Sì, riproviamo»
@@ -362,7 +366,11 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "player.conflict":
       return {
         title: "Problema segnalato dalla struttura",
-        text: [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), CONFLICT_QUESTION, "Apri l'app per decidere."].join("\n"),
+        // senza alternative con gli stessi vincoli non si chiede «cerco un'alternativa?»: si propone una nuova ricerca
+        text: (p.alternatives === 0
+          ? [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), conflictReasonOf(p), retryProposal(b)].filter(Boolean)
+          : [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), CONFLICT_QUESTION, "Apri l'app per decidere."]
+        ).join("\n"),
         buttons: [],
         voiceVariables: {},
         // template `problema_prenotazione`: «Sì, cerca» / «No, grazie»; il motivo è il testo del gestore, altrimenti l'etichetta
