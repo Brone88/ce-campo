@@ -106,6 +106,56 @@ describe.skipIf(!hasDb)("search lifecycle", () => {
     expect(prev.endAt.getTime() - prev.startAt.getTime()).toBe(90 * 60_000);
   });
 
+  it("previewSearch candidates: the profile-excluded structures appear with included:false, the filters still apply, fullOrder is complete; the profile is untouched (Trello #77)", async () => {
+    const w = world();
+    const sa = await w.structure();
+    const sb = await w.structure();
+    const sc = await w.structure();
+    const sd = await w.structure(); // too far
+    const se = await w.structure(); // only format 7
+    await w.field(sa.id);
+    await w.field(sb.id, { priceCents: 5000 });
+    await w.field(sb.id, { priceCents: 9000 });
+    await w.field(sc.id, { priceCents: 20000 }); // over the budget
+    await w.field(sd.id);
+    await w.field(se.id, { type: 7 });
+    await db.update(schema.structures).set({ lat: w.lat + 1 }).where(eq(schema.structures.id, sd.id));
+    const p = await w.player({ order: [sb.id, sa.id, sc.id, sd.id, se.id] });
+    await db.update(schema.playerPrefs).set({ excludedStructureIds: [sb.id] }).where(eq(schema.playerPrefs.userId, p.id));
+    const [before] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
+    const prev = await previewSearch(p.id, { startAt: slot(0), footballType: 5, maxPriceCents: 10000 });
+    if ("error" in prev) throw new Error(prev.error);
+    // the plan list is unchanged: B is excluded by the profile
+    expect(prev.list.map((st) => st.structureId)).toEqual([sa.id]);
+    // candidates: same filters (format, price, radius), B kept and flagged, in preference order
+    expect(prev.candidates.map((c) => [c.structureId, c.included])).toEqual([
+      [sb.id, false],
+      [sa.id, true],
+    ]);
+    const cb = prev.candidates[0]!;
+    expect(cb).toMatchObject({ structureName: sb.name, minPriceCents: 5000, maxPriceCents: 9000, distanceKm: expect.any(Number) });
+    expect(cb.fieldIds).toHaveLength(2);
+    expect(cb).not.toHaveProperty("rank");
+    expect(cb).not.toHaveProperty("fields");
+    expect(cb).toHaveProperty("photoUrl");
+    // fullOrder: every structure of the catalog, ranked first, then by name
+    expect(prev.fullOrder.filter((id) => [sa, sb, sc, sd, se].some((s) => s.id === id)).slice(0, 5)).toEqual([sb.id, sa.id, sc.id, sd.id, se.id]);
+    expect(new Set(prev.fullOrder).size).toBe(prev.fullOrder.length);
+    // the format of the search is the filter: a draft for 7 sees only E
+    const seven = await previewSearch(p.id, { startAt: slot(0), footballType: 7 });
+    if ("error" in seven) throw new Error(seven.error);
+    expect(seven.candidates.map((c) => c.structureId)).toEqual([se.id]);
+    // an override that excludes more does not remove candidates, only flags them
+    const ov = await previewSearch(p.id, { startAt: slot(0), footballType: 5, maxPriceCents: 10000 }, { excludedStructureIds: [sa.id] });
+    if ("error" in ov) throw new Error(ov.error);
+    expect(ov.candidates.map((c) => [c.structureId, c.included])).toEqual([
+      [sb.id, true],
+      [sa.id, false],
+    ]);
+    const [after] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
+    expect([after!.orderedStructureIds, after!.excludedStructureIds]).toEqual([before!.orderedStructureIds, before!.excludedStructureIds]);
+  });
+
   it("the format is required: neither the draft nor the preferences give one", async () => {
     const w = world();
     const s = await w.structure();

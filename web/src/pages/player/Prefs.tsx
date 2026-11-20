@@ -3,14 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FOOTBALL_TYPES, type Environment, type FootballType, type Prefs as PrefsData, type SearchMode } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
-import { Icon } from "../../components/Icon/Icon";
 import { InfoTip } from "../../components/InfoTip/InfoTip";
 import { ModeSelector } from "../../components/ModeSelector/ModeSelector";
-import { Row } from "../../components/Row/Row";
+import { StructureList } from "../../components/StructureList/StructureList";
 import { useToast } from "../../components/Toast/Toast";
 import { api } from "../../core/api";
 import { distanceKm, km } from "../../core/format";
-import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
@@ -47,7 +45,6 @@ export function Prefs() {
   const [env, setEnv] = useState<Environment | "">("");
   const [price, setPrice] = useState("");
   const [mode, setMode] = useState<SearchMode>("manual");
-  const [dragging, setDragging] = useState<number | null>(null);
   const [synced, setSynced] = useState(false);
   const [seeded, setSeeded] = useState(false);
 
@@ -76,22 +73,6 @@ export function Prefs() {
     onError: () => toast(t("err.generic")),
   });
 
-  const move = (from: number, to: number) => {
-    if (to < 0 || to >= order.length || from === to) return;
-    const next = [...order];
-    const [item] = next.splice(from, 1);
-    next.splice(to, 0, item!);
-    setOrder(next);
-    setSynced(false);
-  };
-  const toggle = (id: string) => {
-    const next = new Set(excluded);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setExcluded(next);
-    setSynced(false);
-  };
-
   const server = prefs.data;
   const euros = Number(price);
   const saveAll = () =>
@@ -119,54 +100,27 @@ export function Prefs() {
         </p>
       </section>
 
-      <ol className={form.form}>
-        {order.map((id, i) => {
-          const f = structures.get(id);
-          if (!f) return null;
-          const off = excluded.has(id);
-          const dist = home && f.lat != null && f.lng != null ? km(distanceKm(home, { lat: f.lat, lng: f.lng })) : null;
-          const types = f.types.map((n) => t("form.sportOption", { n })).join(", ");
-          const state = off ? t("prefs.structureExcluded") : t("prefs.structureIncluded");
-          return (
-            <li
-              key={id}
-              draggable
-              className={cx(dragging === i && form.dragging)}
-              onDragStart={() => setDragging(i)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => {
-                if (dragging !== null) move(dragging, i);
-                setDragging(null);
-              }}
-              onDragEnd={() => setDragging(null)}
-            >
-              <Row
-                indicator={String(i + 1).padStart(2, "0")}
-                title={f.structureName}
-                subtitle={
-                  dist
-                    ? t("prefs.structureMetaKm", { types, state, km: dist })
-                    : t("prefs.structureMeta", { types, state })
-                }
-                muted={off}
-                controls={
-                  <>
-                    <button type="button" className={form.controlsBtn} onClick={() => move(i, i - 1)} disabled={i === 0} aria-label={t("prefs.up")}>
-                      <span className={form.controlsIcon}><Icon name="arrow-up" /></span>
-                    </button>
-                    <button type="button" className={form.controlsBtn} onClick={() => move(i, i + 1)} disabled={i === order.length - 1} aria-label={t("prefs.down")}>
-                      <span className={form.controlsIcon}><Icon name="arrow-down" /></span>
-                    </button>
-                    <button type="button" className={form.textBtn} onClick={() => toggle(id)}>
-                      {off ? t("prefs.reactivate") : t("prefs.exclude")}
-                    </button>
-                  </>
-                }
-              />
-            </li>
-          );
-        })}
-      </ol>
+      <div className={form.form}>
+        <StructureList
+          numbering="all"
+          items={order.flatMap((id) => {
+            const f = structures.get(id);
+            if (!f) return [];
+            const off = excluded.has(id);
+            const dist = home && f.lat != null && f.lng != null ? km(distanceKm(home, { lat: f.lat, lng: f.lng })) : null;
+            const types = f.types.map((n) => t("form.sportOption", { n })).join(", ");
+            const state = off ? t("prefs.structureExcluded") : t("prefs.structureIncluded");
+            return [{ id, title: f.structureName, meta: dist ? t("prefs.structureMetaKm", { types, state, km: dist }) : t("prefs.structureMeta", { types, state }), checked: !off }];
+          })}
+          onChange={(next) => {
+            setOrder(next.map((x) => x.id));
+            // le esclusioni di strutture ora fuori dal catalogo (non in lista) restano, come prima
+            const shown = new Set(next.map((x) => x.id));
+            setExcluded((prev) => new Set([...[...prev].filter((id) => !shown.has(id)), ...next.filter((x) => !x.checked).map((x) => x.id)]));
+            setSynced(false);
+          }}
+        />
+      </div>
 
       <section className={form.form}>
         <h2 className={styles.heading}>{t("prefs.filtri-predefiniti")}</h2>

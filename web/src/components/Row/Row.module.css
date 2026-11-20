@@ -7,7 +7,7 @@
   overflow: hidden;
 }
 
-/* con il visual del campo la riga e' piu' alta: il campo (109px) si vede per intero, come nel Figma (142px con il bordo) */
+/* con il visual del campo la riga e' piu' alta: il campo (109px) si vede per intero (142px con il bordo) */
 .withVisual {
   min-height: 140px;
 }
@@ -15,6 +15,11 @@
 /* liste di ricerca: l'altezza resta sulla riga, mai sul visual */
 .withVisual.dense {
   min-height: 88px;
+}
+
+/* controlli a tutta altezza (due bersagli da 44px + bordo): dopo .withVisual.dense, per superarlo */
+.row.withControls {
+  min-height: 90px;
 }
 
 a.row:hover,
@@ -84,6 +89,13 @@ button.row {
   align-items: center;
   gap: var(--space-1);
   padding: 0 var(--space-3);
+}
+
+.controlsFlush {
+  align-self: stretch;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
 }
 
 /* dentro .indicator il centraggio lo fa già lo strut ::after: niente flex */

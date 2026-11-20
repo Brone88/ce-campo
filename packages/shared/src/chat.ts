@@ -124,17 +124,22 @@ export const RecapWidgetSchema = z.object({
   actions: z.array(ChatActionSchema),
 });
 
+/** Una struttura della lista per singola ricerca: scheda con casella (condivisa da selettore e conferma). */
+export const StructureItemSchema = z.object({
+  structureId: z.string().uuid(),
+  title: z.string(),
+  subtitle: z.string().optional(),
+  visual: z.object({ footballType: FootballTypeSchema, photoUrl: z.string().nullable().optional() }).optional(),
+  checked: z.boolean(),
+});
+export type StructureItem = z.infer<typeof StructureItemSchema>;
+
 /** Step (a) della ricerca: le strutture proposte come alternative (casella per includerle, ordine modificabile). */
 export const StructurePickerWidgetSchema = z.object({
   type: z.literal("structure_picker"),
   title: z.string(),
   items: z.array(
-    z.object({
-      structureId: z.string().uuid(),
-      title: z.string(),
-      subtitle: z.string().optional(),
-      visual: z.object({ footballType: FootballTypeSchema, photoUrl: z.string().nullable().optional() }).optional(),
-      checked: z.boolean(),
+    StructureItemSchema.extend({
       /** Non si può togliere (la struttura nominata dal giocatore). */
       locked: z.boolean().optional(),
     }),
@@ -142,13 +147,23 @@ export const StructurePickerWidgetSchema = z.object({
   action: ChatActionSchema,
 });
 
-/** Step (b): modalità e conferma. `statement` è per i canali testuali (la PWA non lo mostra). */
+/**
+ * Step (b): modalità e conferma. `statement` è per i canali testuali (la PWA non lo mostra).
+ * Con `items` (PWA) la lista è modificabile: casella e ordine per questa ricerca, `labels` dà il sottotitolo
+ * «prima preferenza» / «alternativa» in base alla posizione tra le spuntate. I messaggi salvati prima hanno solo `rows`.
+ */
 export const SearchConfirmWidgetSchema = z.object({
   type: z.literal("search_confirm"),
   recapId: z.string().min(1),
   title: z.string().optional(),
   subtitle: z.string().optional(),
   rows: z.array(ChatRowSchema),
+  items: z.array(StructureItemSchema).optional(),
+  labels: z.object({ first: z.string(), other: z.string(), excluded: z.string().optional() }).optional(),
+  /** Spiegazione della lista (nell'app, il corpo di un suggerimento accanto al titolo). */
+  hint: z.string().optional(),
+  /** false = lista in sola lettura (assente = modificabile). */
+  editable: z.boolean().optional(),
   checkbox: z.object({ label: z.string(), checked: z.boolean(), editable: z.boolean() }),
   statement: z.string(),
   action: ChatActionSchema,

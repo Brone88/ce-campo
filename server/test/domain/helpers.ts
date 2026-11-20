@@ -45,6 +45,7 @@ export function resetConfig() {
     gestoreFieldChoiceMinutes: 10,
     phoneRetryIntervalMin: 10,
     phoneRetryMax: 3,
+    perSearchStructures: true,
   });
 }
 

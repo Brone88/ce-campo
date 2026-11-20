@@ -96,36 +96,6 @@
   font-size: var(--font-size-sm);
 }
 
-.controlsBtn {
-  display: flex; /* ha un nodo figlio da centrare: l'icona */
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 32px;
-  aspect-ratio: 1;
-  border: 1px solid var(--color-rule);
-  border-radius: 50%;
-  background: var(--color-surface);
-}
-
-.controlsBtn:disabled {
-  background: var(--color-disabled-bg);
-  color: var(--color-disabled-text);
-  cursor: default;
-}
-
-.textBtn {
-  padding: var(--space-1) var(--space-2);
-  color: var(--color-primary);
-  font-size: var(--font-size-sm);
-  font-weight: 700;
-  text-decoration: underline;
-}
-
-.dragging {
-  opacity: 0.5;
-}
-
 .channel > * + * {
   margin-top: var(--space-2);
 }
@@ -148,8 +118,4 @@
 .status {
   color: var(--color-muted);
   font-size: var(--font-size-sm);
-}
-
-.controlsIcon {
-  width: 16px;
 }

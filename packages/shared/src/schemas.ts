@@ -34,6 +34,8 @@ export const AppConfigSchema = z.object({
   appMode: z.enum(APP_MODES),
   features: z.object({
     providers: ProviderFlagsSchema,
+    /** Strutture per singola ricerca: ordine e spunte modificabili durante la prenotazione (false = sola lettura). */
+    perSearchStructures: z.boolean(),
   }),
   vapidPublicKey: z.string().nullable(),
 });

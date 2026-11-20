@@ -65,5 +65,6 @@ export async function buildInstructions(t: TurnCtx): Promise<string> {
     calendarHint: calendarHint(t.now),
     userBlock: t.user.role === "player" ? await playerBlock(t) : await gestoreBlock(t),
     confirmationBlock: confirmationBlock(t),
+    channel: t.channel,
   });
 }

@@ -43,6 +43,8 @@ export interface RecapState {
   shownAt: string;
   /** Lista di strutture congelata per anteprima e avvio; assente = la lista del profilo. */
   structureIds?: string[];
+  /** PWA: id delle strutture mostrate nella conferma modificabile; `authorize_search` accetta solo queste. Assente nei riepiloghi vecchi. */
+  offered?: string[];
 }
 
 export type ProposalState =

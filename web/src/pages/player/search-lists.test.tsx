@@ -23,6 +23,10 @@ const item = (n: number, photoUrl: string | null) => ({
   distanceKm: 1,
   photoUrl,
 });
+const candidate = (n: number, photoUrl: string | null, included = true) => {
+  const { rank: _rank, ...rest } = item(n, photoUrl);
+  return { ...rest, included };
+};
 const preview = (footballType: number | null) => ({
   startAt: "2026-10-30T19:00:00.000Z",
   endAt: "2026-10-30T20:30:00.000Z",
@@ -32,14 +36,17 @@ const preview = (footballType: number | null) => ({
   orderedStructureIds: [uuid(41), uuid(42)],
   excludedStructureIds: [],
   list: [item(1, "/api/fields/a/photo?v=1"), item(2, null)],
+  candidates: [candidate(1, "/api/fields/a/photo?v=1"), candidate(2, null)],
+  fullOrder: [uuid(41), uuid(42)],
   verification: { ok: true, missing: [] },
 });
 
-function renderApp(ui: ReactElement, routerState?: unknown) {
+function renderApp(ui: ReactElement, routerState?: unknown, perSearchStructures = true) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const config = testConfig({ features: { ...testConfig().features, perSearchStructures } });
   return render(
     <QueryClientProvider client={qc}>
-      <StaticConfigProvider config={testConfig()}>
+      <StaticConfigProvider config={config}>
         <ToastProvider>
           <MemoryRouter initialEntries={[{ pathname: "/prenota/modulo", state: routerState }]}>{ui}</MemoryRouter>
         </ToastProvider>
@@ -157,5 +164,116 @@ describe("SearchForm: «Prenotazione automatica»", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
     renderApp(<SearchForm />);
     expect(await screen.findByLabelText("Prenotazione automatica")).toBeDisabled();
+  });
+});
+
+/** Tre strutture nel catalogo: la terza è esclusa dal profilo (compare, non spuntata). */
+const withExcluded = () => ({
+  ...preview(5),
+  excludedStructureIds: [uuid(43)],
+  fullOrder: [uuid(41), uuid(42), uuid(43)],
+  list: [item(1, null), item(2, null)],
+  candidates: [candidate(1, null), candidate(2, null), candidate(3, null, false)],
+});
+
+function stubWith(body: unknown) {
+  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    void init;
+    const url = String(input);
+    if (url.includes("/searches/preview")) return new Response(JSON.stringify(body), { status: 200 });
+    if (url.endsWith("/api/searches")) return new Response(JSON.stringify({ search: { id: uuid(9), status: "SEARCHING", options: [] } }), { status: 201 });
+    return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+  });
+  vi.stubGlobal("fetch", fn);
+  return fn;
+}
+const bodies = (fn: ReturnType<typeof stubWith>, match: (u: string) => boolean) =>
+  fn.mock.calls.filter(([u]) => match(String(u))).map(([, init]) => JSON.parse(String(init!.body)));
+
+describe("strutture per singola ricerca (Trello #77)", () => {
+  beforeEach(() => saveDraft({ request: { startAt: "2030-10-30T19:00:00.000Z", footballType: 5, overrides: { mode: "manual" } } }));
+
+  test("modulo: la struttura esclusa dal profilo compare spenta; riattivata finisce nella bozza; l'anteprima non rifà la richiesta", async () => {
+    const fn = stubWith(withExcluded());
+    renderApp(<SearchForm />, { fromRecap: true });
+    expect(await screen.findByText("Esclusa · 1 campo · € 80")).toBeInTheDocument();
+    expect(screen.getByText("Prima preferenza effettiva · 1 campo · € 80")).toBeInTheDocument();
+    const calls = bodies(fn, (u) => u.includes("/searches/preview")).length;
+    fireEvent.click(screen.getByRole("checkbox", { name: "Struttura 3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sposta su Struttura 3" }));
+    expect(screen.getAllByText(/Alternativa ammessa/)).toHaveLength(2);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(bodies(fn, (u) => u.includes("/searches/preview"))).toHaveLength(calls); // nessuna nuova anteprima
+    for (const b of bodies(fn, (u) => u.includes("/searches/preview"))) expect(b.overrides).toEqual({ mode: "manual" });
+    fireEvent.click(screen.getByText("Rivedi la richiesta"));
+    expect(loadDraft()!.request.overrides).toEqual({ mode: "manual", orderedStructureIds: [uuid(41), uuid(43), uuid(42)], excludedStructureIds: [] });
+  });
+
+  test("modulo: senza nessuna spunta «Rivedi la richiesta» è spento e compare l'avviso", async () => {
+    stubWith(withExcluded());
+    renderApp(<SearchForm />, { fromRecap: true });
+    await screen.findByText("Esclusa · 1 campo · € 80");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Struttura 1" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Struttura 2" }));
+    expect(screen.getByText("Seleziona almeno una struttura per avviare la ricerca.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rivedi la richiesta" })).toBeDisabled();
+  });
+
+  test("«Modifica» dal riepilogo: ordine e spunte della bozza tornano nel modulo", async () => {
+    stubWith(withExcluded());
+    const overrides = { mode: "manual" as const, orderedStructureIds: [uuid(43), uuid(42), uuid(41)], excludedStructureIds: [uuid(42)] };
+    saveDraft({ request: { startAt: "2030-10-30T19:00:00.000Z", footballType: 5, overrides } });
+    renderApp(<SearchForm />, { fromRecap: true });
+    await screen.findByText("Struttura 3");
+    const boxes = screen.getAllByRole("checkbox").filter((c) => c.getAttribute("aria-label")?.startsWith("Struttura"));
+    expect(boxes.map((c) => [c.getAttribute("aria-label"), (c as HTMLInputElement).checked])).toEqual([
+      ["Struttura 3", true],
+      ["Struttura 2", false],
+      ["Struttura 1", true],
+    ]);
+    fireEvent.click(screen.getByText("Rivedi la richiesta"));
+    expect(loadDraft()!.request.overrides).toEqual(overrides);
+  });
+
+  test("«Prima di partire» è modificabile: la scelta va nella bozza e nella creazione della ricerca", async () => {
+    const fn = stubWith(withExcluded());
+    renderApp(<SearchRecap />);
+    await screen.findByText("Struttura 3");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Struttura 3" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Struttura 1" }));
+    const expected = { mode: "manual", orderedStructureIds: [uuid(41), uuid(42), uuid(43)], excludedStructureIds: [uuid(41)] };
+    expect(loadDraft()!.request.overrides).toEqual(expected);
+    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
+    await waitFor(() => expect(bodies(fn, (u) => u.endsWith("/api/searches"))).toHaveLength(1));
+    expect(bodies(fn, (u) => u.endsWith("/api/searches"))[0].overrides).toEqual(expected);
+  });
+
+  test("«Prima di partire»: senza nessuna spunta «Avvia ricerca disponibilità» è spento", async () => {
+    stubWith(withExcluded());
+    renderApp(<SearchRecap />);
+    await screen.findByText("Struttura 3");
+    for (const n of [1, 2]) fireEvent.click(screen.getByRole("checkbox", { name: `Struttura ${n}` }));
+    expect(screen.getByText("Seleziona almeno una struttura per avviare la ricerca.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Avvia ricerca disponibilità" })).toBeDisabled();
+  });
+
+  test("con l'interruttore spento le liste sono in sola lettura: solo le strutture del profilo, nessuna scelta nella richiesta", async () => {
+    const fn = stubWith(withExcluded());
+    renderApp(<SearchRecap />, undefined, false);
+    await screen.findByText("Struttura 1");
+    expect(screen.queryByText("Struttura 3")).toBeNull();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: /Sposta/ })).toBeNull();
+    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
+    await waitFor(() => expect(bodies(fn, (u) => u.endsWith("/api/searches"))).toHaveLength(1));
+    expect(bodies(fn, (u) => u.endsWith("/api/searches"))[0].overrides).toEqual({ mode: "manual" });
+  });
+
+  test("modulo con l'interruttore spento: sola lettura", async () => {
+    stubWith(withExcluded());
+    renderApp(<SearchForm />, undefined, false);
+    await screen.findByText("Struttura 1");
+    expect(screen.queryAllByRole("checkbox", { name: /Struttura/ })).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: /Sposta/ })).toBeNull();
   });
 });

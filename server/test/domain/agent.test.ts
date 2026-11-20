@@ -133,9 +133,12 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     fakeOpenAI([...draftAndPreview]);
     const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
     const recap = assistant(r1).widgets.find((x) => x.type === "search_confirm") as Extract<ChatWidget, { type: "search_confirm" }>;
-    expect(recap.rows.map((r) => r.title)).toEqual([s.name, other.name]);
-    expect(recap.rows[0]!.subtitle).toBe("Prima preferenza effettiva · 2 campi · € 70–€ 90");
-    expect(recap.rows[1]!.subtitle).toBe("Alternativa · 1 campo · € 80");
+    // PWA (Trello #77): editable items; the first/alternative tag is the widget's `labels`, picked by position
+    expect(recap.items!.map((i) => i.title)).toEqual([s.name, other.name]);
+    expect(recap.items!.map((i) => i.checked)).toEqual([true, true]);
+    expect(recap.items![0]!.subtitle).toBe("2 campi · € 70–€ 90");
+    expect(recap.items![1]!.subtitle).toBe("1 campo · € 80");
+    expect(recap.labels).toEqual({ first: "Prima preferenza effettiva", other: "Alternativa", excluded: "Esclusa" });
 
     const r2 = await click(p.id, find(r1, "Avvia ricerca disponibilità").id);
     const cards = assistant(r2).widgets.filter((x): x is Extract<ChatWidget, { type: "result_card" }> => x.type === "result_card");

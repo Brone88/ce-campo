@@ -12,6 +12,16 @@ const empty = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefi
 
 const str = () => z.preprocess(empty, z.string().optional());
 const strDefault = (d: string) => z.preprocess(empty, z.string().default(d));
+/** Interruttore on/off: accetta on/off, true/false, 1/0 (qualsiasi maiuscola). */
+const flag = (d: boolean) =>
+  z.preprocess((v) => {
+    const x = empty(v);
+    if (typeof x !== "string") return x;
+    const s = x.trim().toLowerCase();
+    if (["on", "true", "1"].includes(s)) return true;
+    if (["off", "false", "0"].includes(s)) return false;
+    return x;
+  }, z.boolean().default(d));
 const num = (d: number) => z.preprocess(empty, z.coerce.number().default(d));
 
 export const EnvSchema = z.object({
@@ -47,6 +57,9 @@ export const EnvSchema = z.object({
   REPORT_MARKUP: num(1),
   REPORT_CONVERSATION_IDLE_MIN: num(30),
   REPORT_RETENTION_DAYS: num(90),
+
+  // Strutture per singola ricerca: off = ordine e spunte non si cambiano durante la prenotazione (Trello #77, poi #71)
+  PER_SEARCH_STRUCTURES: flag(true),
 
   // Account
   ACCOUNT_DELETION_GRACE_DAYS: z.preprocess(empty, z.coerce.number().int().min(0).default(30)),
@@ -244,6 +257,7 @@ export function computeBrand(e: Env): AppConfig["brand"] {
 export function computeFeatures(e: Env): AppConfig["features"] {
   return {
     providers: computeProviders(e),
+    perSearchStructures: e.PER_SEARCH_STRUCTURES,
   };
 }
 

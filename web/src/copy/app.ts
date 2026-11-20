@@ -78,10 +78,18 @@ export const app = {
   // Righe per struttura (ricerca, riepilogo, preferenze): testi che il design non scrive
   "structure.fields.one": "1 campo", // TODO(copy:app)
   "structure.fields.many": "{n} campi", // TODO(copy:app)
-  "prefs.structureExcludedNote": "Una struttura esclusa non verrà contattata né prenotata, anche se è libera.", // TODO(copy:app): il Figma parla di campo, le preferenze ora sono per struttura
+  "prefs.structureExcludedNote": "Una struttura esclusa non verrà contattata né prenotata, anche se è libera.", // TODO(copy:app): le preferenze sono per struttura
   "search.form.autoBooking": "Prenotazione automatica", // TODO(copy:app)
   "search.recap.start": "Avvia ricerca disponibilità", // TODO(copy:app)
-  "search.recap.excludedStructuresNote": "Sono escluse le strutture che hai disattivato nel profilo. I prezzi sono quelli autorizzati.", // TODO(copy:app): il Figma parla di campi
+  "search.recap.excludedStructuresNote": "Sono escluse le strutture che hai disattivato. I prezzi sono quelli autorizzati.", // TODO(copy:app): il Figma parla di campi
+  // Lista delle strutture per singola ricerca (Trello #77): testi approvati dall'utente il 20/11
+  "search.structures.title": "Strutture", // TODO(copy:app)
+  "search.structures.excluded": "Esclusa", // TODO(copy:app)
+  "search.structures.noneSelected": "Seleziona almeno una struttura per avviare la ricerca.", // TODO(copy:app)
+  "search.structures.hint": "Scegli con la spunta le strutture da contattare e mettile in ordine.", // TODO(copy:app)
+  "structures.moveUp": "Sposta su {name}", // TODO(copy:app)
+  "structures.moveDown": "Sposta giù {name}", // TODO(copy:app)
+  "structures.moved": "{name}: posizione {n} di {total}", // TODO(copy:app)
   "prefs.structureIncluded": "Inclusa", // TODO(copy:app)
   "prefs.structureExcluded": "Esclusa", // TODO(copy:app)
   "prefs.structureMeta": "{types} · {state}", // TODO(copy:app)
@@ -146,12 +154,9 @@ export const app = {
   "position.removed": "Posizione rimossa.", // TODO(copy:app)
 
   // Preferenze (UC29)
-  "prefs.up": "Sposta su", // TODO(copy:app)
-  "prefs.down": "Sposta giù", // TODO(copy:app)
   "prefs.included": "Incluso", // TODO(copy:app)
   "prefs.excluded": "Escluso", // TODO(copy:app)
   "prefs.exclude": "Escludi", // TODO(copy:app)
-  "prefs.reactivate": "Riattiva", // TODO(copy:app)
 
   // Canali (UC24)
   "channels.linkWhatsapp": "Collega WhatsApp", // TODO(copy:app)
@@ -219,10 +224,10 @@ export const app = {
   "gestore.fields.price": "€ {price} / 90 minuti", // TODO(copy:app)
   "gestore.fields.saved": "Campo salvato.", // TODO(copy:app)
   "gestore.fields.nameTaken": "Esiste già un campo con questo nome.", // TODO(copy:app)
-  "gestore.fields.addTitle": "Aggiungi campo", // TODO(copy:app): titolo del dialog Figma 124:2955, non ancora in generated.ts
-  "gestore.fields.photoLabel": "Foto del campo", // TODO(copy:app): testo Figma 71:1536, non ancora in generated.ts
-  "gestore.fields.photoUpload": "Carica foto", // TODO(copy:app): testo Figma 71:1536, non ancora in generated.ts
-  "gestore.fields.photoHint": "JPG, PNG o WebP · massimo 5 MB", // TODO(copy:app): testo Figma 71:1536, non ancora in generated.ts
+  "gestore.fields.addTitle": "Aggiungi campo", // TODO(copy:app): titolo del dialog
+  "gestore.fields.photoLabel": "Foto del campo", // TODO(copy:app)
+  "gestore.fields.photoUpload": "Carica foto", // TODO(copy:app)
+  "gestore.fields.photoHint": "JPG, PNG o WebP · massimo 5 MB", // TODO(copy:app)
   "gestore.fields.photoReplace": "Sostituisci foto", // TODO(copy:app)
   "gestore.fields.photoRemove": "Rimuovi foto", // TODO(copy:app)
   "gestore.fields.photoUploading": "Caricamento…", // TODO(copy:app)
@@ -258,7 +263,7 @@ export const app = {
   "gestore.otp.phoneInUse": "Questo telefono è già collegato a un altro account.", // TODO(copy:app)
   "gestore.otp.sendFailed": "Invio del codice non riuscito. Riprova.", // TODO(copy:app)
 
-  // Eliminazione account (Figma 126:2641)
+  // Eliminazione account
   "account.delete.title": "Gestione account", // TODO(copy:app)
   "account.delete.text": "Puoi richiedere l’eliminazione del tuo account.", // TODO(copy:app)
   "account.delete.open": "Elimina account", // TODO(copy:app)

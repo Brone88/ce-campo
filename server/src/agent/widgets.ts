@@ -2,7 +2,7 @@
  * Costruttori di widget e degradazione a testo per i canali che non li mostrano (Telegram/WhatsApp).
  * I testi sono quelli del Figma (copy.ts); nessun widget esce senza passare dallo schema condiviso.
  */
-import type { ChatAction, ChatResultState, ChatWidget, FootballType } from "@cecampo/shared";
+import type { ChatAction, ChatResultState, ChatWidget, FootballType, StructureItem } from "@cecampo/shared";
 import { ChatWidgetSchema } from "@cecampo/shared";
 import type { SearchPreview, SearchView } from "../domain";
 import { dayLabel, euro, fieldCountLabel, hhmm, priceRange, slotLabel } from "./format";
@@ -24,17 +24,19 @@ const listRow = (footballType: number | null | undefined, f: PreviewRow, i: numb
   subtitle: [tag, fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
 });
 
+/** One structure card: «N campi · prezzo» (the first/alternative tag is the widget's `labels`, chosen live by position). */
+export const structureItem = (footballType: number | null | undefined, f: { structureId: string; structureName: string; fieldIds: string[]; minPriceCents: number; maxPriceCents: number; photoUrl: string | null }, checked: boolean): StructureItem => ({
+  structureId: f.structureId,
+  title: f.structureName,
+  subtitle: [fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
+  ...(footballType ? { visual: { footballType: footballType as FootballType, photoUrl: f.photoUrl } } : {}),
+  checked,
+});
+
 /** Step (a): le strutture del giocatore e le alternative del profilo, da includere o meno e da riordinare. */
 export function structurePickerWidget(t: TurnCtx, p: SearchPreview, chosen: PreviewRow[], alternatives: PreviewRow[], askId: string): ChatWidget {
   const ft = p.criteria.footballType;
-  const item = (f: PreviewRow, locked: boolean) => ({
-    structureId: f.structureId,
-    title: f.structureName,
-    subtitle: [fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
-    ...(ft ? { visual: { footballType: ft as FootballType, photoUrl: f.photoUrl } } : {}),
-    checked: true,
-    ...(locked ? { locked: true } : {}),
-  });
+  const item = (f: PreviewRow, locked: boolean) => ({ ...structureItem(ft, f, true), ...(locked ? { locked: true } : {}) });
   return {
     type: "structure_picker",
     title: t.c.text.alternativesQuestion,
@@ -43,8 +45,11 @@ export function structurePickerWidget(t: TurnCtx, p: SearchPreview, chosen: Prev
   };
 }
 
-/** Step (b): modalità (casella «Prenotazione automatica») e conferma. */
-export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapState): ChatWidget {
+/**
+ * Step (b): modalità (casella «Prenotazione automatica») e conferma. Con `items` (PWA) la lista delle strutture e
+ * modificabile sullo schermo; senza, `rows` e una lista in sola lettura.
+ */
+export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapState, items?: StructureItem[], editable = true): ChatWidget {
   const c = t.c;
   const auto = recap.mode === "auto";
   return {
@@ -52,7 +57,15 @@ export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapSt
     recapId: recap.id,
     title: c.title.beforeLeaving,
     subtitle: `${slotLabel(p.startAt, p.endAt)} · ${sportLabel(p.criteria.footballType)} · 90 minuti`,
-    rows: p.list.map((f, i) => listRow(p.criteria.footballType, f, i, i === 0 ? c.text.firstChoice : c.text.alternative)),
+    rows: items ? [] : p.list.map((f, i) => listRow(p.criteria.footballType, f, i, i === 0 ? c.text.firstChoice : c.text.alternative)),
+    ...(items
+      ? {
+          items,
+          labels: { first: c.text.firstChoice, other: c.text.alternative, excluded: c.text.excluded },
+          hint: c.text.structuresHint,
+          ...(editable ? {} : { editable: false }),
+        }
+      : {}),
     checkbox: { label: c.label.automaticBooking, checked: auto, editable: true },
     statement: `${auto ? c.text.bookingAuto : c.text.bookingManual} ${c.text.isOk}`,
     action: t.act(c.label.startSearch, "primary", "authorize_search", { recapId: recap.id }, { yes: true }),
@@ -177,6 +190,16 @@ export function renderForText(
         break;
       case "search_confirm":
         if (w.title || w.subtitle) lines.push([w.title, w.subtitle].filter(Boolean).join(": "));
+        if (w.items) {
+          // only what will be searched, in order: the first checked is the effective first choice
+          w.items
+            .filter((it) => it.checked)
+            .forEach((it, i) => {
+              const tag = w.labels ? (i === 0 ? w.labels.first : w.labels.other) : undefined;
+              const sub = [tag, it.subtitle].filter(Boolean).join(" · ");
+              lines.push(`${String(i + 1).padStart(2, "0")} ${it.title}${sub ? ` (${sub})` : ""}`);
+            });
+        }
         for (const r of w.rows) lines.push(`${r.indicator ?? "-"} ${r.title}${r.subtitle ? ` (${r.subtitle})` : ""}`);
         lines.push(w.statement);
         push([w.action], true);

@@ -25,9 +25,11 @@ interface RowProps {
   onSelect?: () => void;
   /** Controlli a destra dei dettagli (es. ↑ ↓ delle preferenze). Con `to` non vanno usati: un link non contiene pulsanti. */
   controls?: ReactNode;
+  /** I controlli riempiono l'altezza della riga (colonne a tutta altezza, senza margini): la riga ha l'altezza minima per due bersagli da 44px. */
+  withControls?: boolean;
 }
 
-export function Row({ indicator, icon, visual, dense, arrow, title, subtitle, muted, to, onSelect, controls }: RowProps) {
+export function Row({ indicator, icon, visual, dense, arrow, title, subtitle, muted, to, onSelect, controls, withControls }: RowProps) {
   const body = (
     <>
       {visual ?? (
@@ -52,7 +54,7 @@ export function Row({ indicator, icon, visual, dense, arrow, title, subtitle, mu
       )}
     </>
   );
-  const cls = cx(styles.row, !!visual && styles.withVisual, !!visual && dense && styles.dense, muted && styles.muted);
+  const cls = cx(styles.row, !!visual && styles.withVisual, !!visual && dense && styles.dense, muted && styles.muted, !!controls && withControls && styles.withControls);
   if (onSelect && !to) {
     return (
       <button type="button" className={cls} onClick={onSelect}>
@@ -67,7 +69,7 @@ export function Row({ indicator, icon, visual, dense, arrow, title, subtitle, mu
   ) : (
     <div className={cls}>
       {body}
-      {controls && <span className={styles.controls}>{controls}</span>}
+      {controls && <span className={cx(styles.controls, withControls && styles.controlsFlush)}>{controls}</span>}
     </div>
   );
 }

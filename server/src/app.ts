@@ -3,6 +3,7 @@ import cors from "cors";
 import { sql } from "drizzle-orm";
 import express, { type ErrorRequestHandler, type Express } from "express";
 import { brand, env } from "./config/env";
+import { domainConfig } from "./domain/config";
 import { corsAllowList, buildAppConfig } from "./config/parse";
 import type { Db } from "./db/client";
 import { resolveOptions, type AppOptions } from "./http/options";
@@ -40,7 +41,9 @@ export function createApp(db: Db, options: Partial<AppOptions> = {}): Express {
   });
 
   app.get("/api/config", (_req, res) => {
-    res.json(buildAppConfig(env));
+    const config = buildAppConfig(env);
+    // the runtime value (tests, later the admin settings) wins over the env default
+    res.json({ ...config, features: { ...config.features, perSearchStructures: domainConfig.perSearchStructures } });
   });
 
   // Il manifest descrive la PWA, che vive sull'origine web (WEB_BASE_URL): start_url, scope e icone sono URL assoluti.

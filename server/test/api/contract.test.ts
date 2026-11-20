@@ -49,7 +49,7 @@ describe("typed client against the real API", () => {
       const g = createApiClient(srv.base, { fetch: jarFetch(s2.gestoreId) });
 
       const config = await api.getConfig();
-      expect(config.features).toEqual({ providers: expect.any(Object) });
+      expect(config.features).toEqual({ providers: expect.any(Object), perSearchStructures: expect.any(Boolean) });
       expect(config.appMode).toBe("dev");
       const me = await api.me.get();
       expect(me).toMatchObject({ canBook: true, missing: [], user: { id: p.id } });

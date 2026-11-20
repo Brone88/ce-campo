@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { World, answer, closeDb, db, gestoreActor, hasDb, migrateOnce, optionState, resetConfig, schema, search, slot, stateOf } from "./helpers";
+import { setDomainConfig } from "../../src/domain/config";
 import { getActiveSearch, recordExternalEvent } from "../../src/domain";
 import { handleTurn, type TurnResult } from "../../src/agent";
 import { agentInboundText } from "../../src/agent/channels";
@@ -38,7 +39,7 @@ const assistant = (r: TurnResult) => r.messages.find((m) => m.role === "assistan
 const widget = <T extends ChatWidget["type"]>(r: TurnResult, type: T) => assistant(r).widgets.find((x) => x.type === type) as Extract<ChatWidget, { type: T }> | undefined;
 const asAction = (a: ChatAction) => a;
 
-describe.skipIf(!hasDb)("search structures: named structure, alternatives, confirm (Trello #58)", () => {
+describe.skipIf(!hasDb)("search structures: named structure, alternatives, confirm (Trello #58, #77)", () => {
   const worlds: World[] = [];
   beforeAll(async () => {
     await migrateOnce();
@@ -62,8 +63,13 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     const p = await w.player({ order: [B.id, C.id, D.id, A.id], auto });
     return { w, A, B, C, D, p };
   }
-  const say = (userId: string, text: string) => handleTurn({ userId, role: "player", channel: "pwa", externalKey: userId, input: { text } });
+  // the #58 flow (picker, then read-only confirm) is the one of the text channels: these helpers run on Telegram.
+  // The PWA has its own editable confirm (Trello #77): see pwaSay / pwaClick below.
+  const say = (userId: string, text: string) => handleTurn({ userId, role: "player", channel: "telegram", externalKey: userId, input: { text } });
   const click = (userId: string, actionId: string, input?: unknown) =>
+    handleTurn({ userId, role: "player", channel: "telegram", externalKey: userId, input: { actionId, input: input as never } });
+  const pwaSay = (userId: string, text: string) => handleTurn({ userId, role: "player", channel: "pwa", externalKey: userId, input: { text } });
+  const pwaClick = (userId: string, actionId: string, input?: unknown) =>
     handleTurn({ userId, role: "player", channel: "pwa", externalKey: userId, input: { actionId, input: input as never } });
   const draftNamed = (name: string): Step[] => [
     () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true, structures: [name] } }] }),
@@ -447,6 +453,175 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     const [after] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
     expect([after!.orderedStructureIds, after!.excludedStructureIds, after!.automaticBookingDefault]).toEqual([before!.orderedStructureIds, before!.excludedStructureIds, before!.automaticBookingDefault]);
     void B;
+  });
+
+  /* ───────── PWA: the editable confirm (Trello #77) ───────── */
+
+  const plainScript = (structures?: string[]): Step[] => [
+    () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true, ...(structures ? { structures } : {}) } }] }),
+    () => ({ calls: [{ name: "preview_search", args: {} }] }),
+    () => ({ text: "Ok." }),
+  ];
+  const itemsOf = (r: TurnResult) => widget(r, "search_confirm")!.items!;
+  const agentScope = async (userId: string) => {
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.userId, userId));
+    return (c!.scope as { agent: { draft?: { structures?: Array<{ id: string; name: string }>; alternatives?: string }; recap?: { structureIds?: string[]; offered?: string[] } } }).agent;
+  };
+  const idOf = (items: Array<{ structureId: string; title: string }>, name: string) => items.find((i) => i.title === name)!.structureId;
+  const FOREIGN = "99999999-9999-4999-8999-999999999999";
+  const NONE = "Seleziona almeno una struttura per avviare la ricerca.";
+
+  it("pwa: a named structure goes straight to the editable confirm (no picker): named first and checked, the profile ones after it unchecked", async () => {
+    const { A, B, C, D, p } = await setup();
+    const fake = fakeOpenAI(plainScript([A.name]));
+    const r = await pwaSay(p.id, "Antistadio domani alle 21");
+    expect(widget(r, "structure_picker")).toBeUndefined();
+    const confirm = widget(r, "search_confirm")!;
+    expect(confirm.rows).toEqual([]);
+    expect(confirm.labels).toEqual({ first: "Prima preferenza effettiva", other: "Alternativa", excluded: "Esclusa" });
+    expect(confirm.items!.map((i) => [i.title, i.checked])).toEqual([
+      [A.name, true],
+      [B.name, false],
+      [C.name, false],
+      [D.name, false],
+    ]);
+    expect(confirm.items![0]!.subtitle).toMatch(/^1 campo · /); // no first/alternative tag in the subtitle
+    expect(fake.outputs[2]).toContain("confirm_shown");
+    expect(fake.outputs[2]).toContain("unchecked");
+    expect(fake.outputs[2]).not.toContain(A.id);
+    const scope = await agentScope(p.id);
+    expect(scope.recap!.structureIds).toEqual([A.id]);
+    expect(scope.recap!.offered).toEqual([B.id, C.id, D.id, A.id]); // candidates, profile order
+  });
+
+  it("pwa: no names: the profile order, the profile-excluded structures shown unchecked; the profile is never written", async () => {
+    const { A, B, C, D, p } = await setup();
+    await db.update(schema.playerPrefs).set({ excludedStructureIds: [C.id] }).where(eq(schema.playerPrefs.userId, p.id));
+    const [before] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
+    fakeOpenAI(plainScript());
+    const r = await pwaSay(p.id, "domani alle 21");
+    expect(itemsOf(r).map((i) => [i.title, i.checked])).toEqual([
+      [B.name, true],
+      [C.name, false],
+      [D.name, true],
+      [A.name, true],
+    ]);
+    await pwaClick(p.id, widget(r, "search_confirm")!.action.id, { structureIds: [idOf(itemsOf(r), C.name), idOf(itemsOf(r), B.name)] });
+    expect(await searchRanks(p.id)).toEqual([C.id, B.id]);
+    const [after] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
+    expect([after!.orderedStructureIds, after!.excludedStructureIds]).toEqual([before!.orderedStructureIds, before!.excludedStructureIds]);
+  });
+
+  it("pwa: authorize with a reordered and reduced list; the named structure can be unchecked; a foreign id and duplicates are dropped", async () => {
+    const { A, B, D, p } = await setup();
+    fakeOpenAI(plainScript([A.name]));
+    const r = await pwaSay(p.id, "Antistadio domani alle 21");
+    const items = itemsOf(r);
+    await pwaClick(p.id, widget(r, "search_confirm")!.action.id, {
+      structureIds: [idOf(items, D.name), idOf(items, B.name), idOf(items, D.name), FOREIGN],
+      automatic: true,
+    });
+    // A (named) was unchecked: it is not searched
+    expect(await searchRanks(p.id)).toEqual([D.id, B.id]);
+    expect((await getActiveSearch(p.id))!.mode).toBe("auto");
+  });
+
+  it("pwa: an empty list is refused and starts nothing; the confirm stays usable", async () => {
+    const { A, p } = await setup();
+    fakeOpenAI(plainScript([A.name]));
+    const r = await pwaSay(p.id, "Antistadio domani alle 21");
+    const confirm = widget(r, "search_confirm")!;
+    const r2 = await pwaClick(p.id, confirm.action.id, { structureIds: [] });
+    expect(assistant(r2).text).toBe(NONE);
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+    // only foreign ids is the same as nothing
+    const r3 = await pwaClick(p.id, confirm.action.id, { structureIds: [FOREIGN] });
+    expect(assistant(r3).text).toBe(NONE);
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+    await pwaClick(p.id, confirm.action.id, { structureIds: [A.id] });
+    expect(await searchRanks(p.id)).toEqual([A.id]);
+  });
+
+  it("pwa: an old confirm (no structureIds in the input) starts the initial checked list", async () => {
+    const { A, p } = await setup();
+    fakeOpenAI(plainScript([A.name]));
+    const r = await pwaSay(p.id, "Antistadio domani alle 21");
+    await pwaClick(p.id, widget(r, "search_confirm")!.action.id, { automatic: false });
+    expect(await searchRanks(p.id)).toEqual([A.id]);
+  });
+
+  it("pwa: a typed yes starts exactly what the widget showed checked by default", async () => {
+    const { A, p } = await setup();
+    fakeOpenAI(plainScript([A.name]));
+    await pwaSay(p.id, "Antistadio domani alle 21");
+    fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Sto verificando." })]);
+    await pwaSay(p.id, "sì");
+    expect(await searchRanks(p.id)).toEqual([A.id]);
+  });
+
+  it("pwa: the chosen list is written back to the draft: after Nessuna disponibilità the next confirm keeps it", async () => {
+    const { A, p } = await setup();
+    const at = new Date(`${DAY}T19:00:00.000Z`);
+    await recordExternalEvent({ structureId: A.id, fieldId: (await db.select().from(schema.fields).where(eq(schema.fields.structureId, A.id)))[0]!.id, from: at, to: new Date(at.getTime() + 90 * 60_000), actor: gestoreActor(A.gestoreId) });
+    fakeOpenAI(plainScript());
+    const r = await pwaSay(p.id, "domani alle 21");
+    // only A (occupied): the search is born closed
+    await pwaClick(p.id, widget(r, "search_confirm")!.action.id, { structureIds: [idOf(itemsOf(r), A.name)] });
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+    const scope = await agentScope(p.id);
+    expect(scope.draft!.structures).toEqual([{ id: A.id, name: A.name }]);
+    expect(scope.draft!.alternatives).toBe("done");
+    fakeOpenAI([() => ({ calls: [{ name: "preview_search", args: {} }] }), () => ({ text: "Ok." })]);
+    const r2 = await pwaSay(p.id, "riproviamo");
+    const again = itemsOf(r2);
+    expect(again[0]!.title).toBe(A.name);
+    expect(again.filter((i) => i.checked).map((i) => i.title)).toEqual([A.name]);
+  });
+
+  it("pwa: the profile excludes everything: the confirm still shows every structure, all unchecked, and cannot start until one is checked", async () => {
+    const { A, B, C, D, p } = await setup();
+    await db.update(schema.playerPrefs).set({ excludedStructureIds: [A.id, B.id, C.id, D.id] }).where(eq(schema.playerPrefs.userId, p.id));
+    fakeOpenAI(plainScript());
+    const r = await pwaSay(p.id, "domani alle 21");
+    const confirm = widget(r, "search_confirm")!;
+    expect(confirm.items!.map((i) => i.checked)).toEqual([false, false, false, false]);
+    expect((await agentScope(p.id)).recap!.structureIds).toEqual([]);
+    // a typed yes with nothing checked starts nothing
+    fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Non posso." })]);
+    await pwaSay(p.id, "sì");
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+    await pwaClick(p.id, confirm.action.id, { structureIds: [idOf(confirm.items!, B.name)] });
+    expect(await searchRanks(p.id)).toEqual([B.id]);
+  });
+
+  it("pwa: the editable confirm carries the excluded label and the hint", async () => {
+    const { p } = await setup();
+    fakeOpenAI(plainScript());
+    const confirm = widget(await pwaSay(p.id, "domani alle 21"), "search_confirm")!;
+    expect(confirm.labels?.excluded).toBe("Esclusa");
+    expect(confirm.hint).toBe("Scegli con la spunta le strutture da contattare e mettile in ordine.");
+    expect(confirm.editable).toBeUndefined();
+  });
+
+  it("pwa with PER_SEARCH_STRUCTURES off: read-only confirm with only the profile-included structures; the structures sent by the client are ignored", async () => {
+    const { A, B, C, D, p } = await setup();
+    await db.update(schema.playerPrefs).set({ excludedStructureIds: [C.id] }).where(eq(schema.playerPrefs.userId, p.id));
+    setDomainConfig({ perSearchStructures: false });
+    try {
+      fakeOpenAI(plainScript());
+      const r = await pwaSay(p.id, "domani alle 21");
+      const confirm = widget(r, "search_confirm")!;
+      expect(confirm.editable).toBe(false);
+      expect(confirm.items!.map((i) => [i.title, i.checked])).toEqual([
+        [B.name, true],
+        [D.name, true],
+        [A.name, true],
+      ]);
+      await pwaClick(p.id, confirm.action.id, { structureIds: [C.id] });
+      expect(await searchRanks(p.id)).toEqual([B.id, D.id, A.id]);
+    } finally {
+      resetConfig();
+    }
   });
 
   it("a stored message with the old «recap» widget still parses, and the new input keys validate", () => {

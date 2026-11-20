@@ -4,13 +4,13 @@
  */
 import { useState } from "react";
 import type { ChatAction, ChatActionInput, ChatWidget } from "@cecampo/shared";
-import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { CheckField } from "../../components/CheckField/CheckField";
 import { FieldBox } from "../../components/FieldBox/FieldBox";
 import { RadioChoice, RadioChoiceGroup } from "../../components/RadioChoice/RadioChoice";
-import { Icon } from "../../components/Icon/Icon";
+import { InfoTip } from "../../components/InfoTip/InfoTip";
+import { StructureList, type StructureListItem } from "../../components/StructureList/StructureList";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { Row } from "../../components/Row/Row";
@@ -81,94 +81,73 @@ function IntervalPicker({ widget, onAction, disabled }: WidgetViewProps & { widg
 type PickerWidget = Extract<ChatWidget, { type: "structure_picker" }>;
 type ConfirmWidget = Extract<ChatWidget, { type: "search_confirm" }>;
 
+type ChatStructure = { structureId: string; title: string; subtitle?: string; visual?: { footballType: number; photoUrl?: string | null | undefined } | undefined; checked: boolean };
+const listItem = (it: ChatStructure & { locked?: boolean | undefined }): StructureListItem => ({
+  id: it.structureId,
+  title: it.title,
+  ...(it.subtitle ? { meta: it.subtitle } : {}),
+  ...(it.visual ? { visual: it.visual } : {}),
+  checked: it.checked || !!it.locked,
+  ...(it.locked ? { locked: true } : {}),
+});
+
 /** Step (a): le strutture da valutare, spuntate di default, con ordine modificabile (↑ ↓ e drag-and-drop come nelle preferenze). */
 function StructurePicker({ widget, onAction, disabled }: WidgetViewProps & { widget: PickerWidget }) {
-  const t = useCopy();
-  const [order, setOrder] = useState(() => widget.items.map((it) => it.structureId));
-  const [checked, setChecked] = useState(() => new Set(widget.items.filter((it) => it.checked || it.locked).map((it) => it.structureId)));
-  const [dragging, setDragging] = useState<number | null>(null);
-  const byId = new Map(widget.items.map((it) => [it.structureId, it]));
-  const locked = (i: number) => !!byId.get(order[i]!)?.locked;
-
-  const move = (from: number, to: number) => {
-    if (to < 0 || to >= order.length || from === to || locked(from) || locked(to)) return;
-    const next = [...order];
-    const [item] = next.splice(from, 1);
-    next.splice(to, 0, item!);
-    setOrder(next);
-  };
-  const toggle = (id: string) => {
-    const next = new Set(checked);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setChecked(next);
-  };
-  const input: ChatActionInput = { structureIds: order.filter((id) => checked.has(id)) };
+  const [items, setItems] = useState(() => widget.items.map(listItem));
+  const input: ChatActionInput = { structureIds: items.filter((it) => it.checked).map((it) => it.id) };
 
   return (
     <section className={styles.block}>
       <h3 className={styles.title}>{widget.title}</h3>
-      <ol className={styles.rows}>
-        {order.map((id, i) => {
-          const it = byId.get(id)!;
-          const on = checked.has(id);
-          return (
-            <li
-              key={id}
-              draggable={!disabled && !it.locked}
-              className={cx(dragging === i && styles.dragging)}
-              onDragStart={() => setDragging(i)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => {
-                if (dragging !== null) move(dragging, i);
-                setDragging(null);
-              }}
-              onDragEnd={() => setDragging(null)}
-            >
-              <Row
-                {...(it.visual ? rowLead(it.visual.footballType, it.visual.photoUrl ?? null, i) : { indicator: String(i + 1).padStart(2, "0") })}
-                title={it.title}
-                subtitle={it.subtitle}
-                muted={!on}
-                controls={
-                  <>
-                    <button type="button" className={styles.controlsBtn} onClick={() => move(i, i - 1)} disabled={disabled || it.locked || i === 0 || locked(i - 1)} aria-label={t("prefs.up")}>
-                      <span className={styles.controlsIcon}>
-                        <Icon name="arrow-up" />
-                      </span>
-                    </button>
-                    <button type="button" className={styles.controlsBtn} onClick={() => move(i, i + 1)} disabled={disabled || it.locked || i === order.length - 1} aria-label={t("prefs.down")}>
-                      <span className={styles.controlsIcon}>
-                        <Icon name="arrow-down" />
-                      </span>
-                    </button>
-                    <CheckField checked={on} disabled={disabled || it.locked} label={it.title} hideLabel onChange={() => toggle(id)} />
-                  </>
-                }
-              />
-            </li>
-          );
-        })}
-      </ol>
+      <StructureList items={items} onChange={setItems} numbering="all" disabled={disabled} />
       <ActionList actions={[widget.action]} onAction={onAction} input={input} disabled={disabled} />
     </section>
   );
 }
 
-/** Step (b): lista delle strutture, casella «Prenotazione automatica» e avvio. */
+/**
+ * Step (b): lista delle strutture, casella «Prenotazione automatica» e avvio. Con `items` la lista si modifica qui
+ * (spunte e ordine di questa ricerca) e parte con l'azione; senza (messaggi vecchi) è in sola lettura.
+ */
 function SearchConfirm({ widget, onAction, disabled }: WidgetViewProps & { widget: ConfirmWidget }) {
+  const t = useCopy();
   const [automatic, setAutomatic] = useState(widget.checkbox.checked);
+  const [items, setItems] = useState(() => (widget.items ?? []).map(listItem));
+  const hasItems = widget.items !== undefined;
+  const none = hasItems && items.length > 0 && !items.some((it) => it.checked);
+  const hint = widget.hint ? <InfoTip title={widget.title ?? ""}>{widget.hint}</InfoTip> : null;
+  const input: ChatActionInput = hasItems ? { automatic, structureIds: items.filter((it) => it.checked).map((it) => it.id) } : { automatic };
+  const action = none ? { ...widget.action, disabled: true } : widget.action;
   return (
     <section className={styles.block}>
-      {widget.title && <h3 className={styles.title}>{widget.title}</h3>}
+      {widget.title && (
+        <h3 className={styles.title}>
+          {widget.title}
+          {hint}
+        </h3>
+      )}
+      {!widget.title && hint}
       {widget.subtitle && <p className={styles.subtitle}>{widget.subtitle}</p>}
-      <div className={styles.rows}>
-        {widget.rows.map((r, i) => (
-          <Row key={i} {...(r.visual ? rowLead(r.visual.footballType, r.visual.photoUrl ?? null, i) : { indicator: r.indicator ?? "" })} title={r.title} subtitle={r.subtitle} />
-        ))}
-      </div>
+      {hasItems ? (
+        <>
+          <StructureList
+            items={items}
+            onChange={setItems}
+            labels={widget.labels ? { first: widget.labels.first, other: widget.labels.other, excluded: widget.labels.excluded ?? "" } : undefined}
+            readOnly={widget.editable === false}
+            disabled={disabled}
+          />
+          {none && <InfoNote>{t("search.structures.noneSelected")}</InfoNote>}
+        </>
+      ) : (
+        <div className={styles.rows}>
+          {widget.rows.map((r, i) => (
+            <Row key={i} {...(r.visual ? rowLead(r.visual.footballType, r.visual.photoUrl ?? null, i) : { indicator: r.indicator ?? "" })} title={r.title} subtitle={r.subtitle} />
+          ))}
+        </div>
+      )}
       <CheckField checked={automatic} onChange={setAutomatic} label={widget.checkbox.label} disabled={disabled || !widget.checkbox.editable} />
-      <ActionList actions={[widget.action]} onAction={onAction} input={{ automatic }} disabled={disabled} />
+      <ActionList actions={[action]} onAction={onAction} input={input} disabled={disabled} />
     </section>
   );
 }

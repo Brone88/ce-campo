@@ -3,7 +3,7 @@
  * condivise con gli strumenti gated del modello. Ogni mutazione richiede una conferma esplicita registrata in
  * `t.authorized`: e l'unico punto in cui si decide se l'utente ha autorizzato (mai il modello).
  */
-import type { ChatActionInput, ChatCommand, ChatWidget } from "@cecampo/shared";
+import type { ChatActionInput, ChatCommand, ChatWidget, StructureItem } from "@cecampo/shared";
 import {
   acceptAlternative,
   acceptOption,
@@ -25,6 +25,7 @@ import {
 } from "../domain";
 import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
+import { domainConfig } from "../domain/config";
 import { resolvePreferredChannel } from "../domain/channels";
 import { bookingNoticeFor } from "../channels/booking-notice";
 import { requestBookingNotice } from "../domain/arbitration";
@@ -35,7 +36,7 @@ import { gestoreFields, pendingChecks, playerBooking, structureBooking, bookingS
 import { buildDelegationSpec } from "./tools/delegation-spec";
 import { markNotice, newId, type DraftState, type ProposalState, type RecapState } from "./state";
 import { operationOfCheck, type TurnCtx } from "./turn";
-import { bookingCard, completeAccessWidgets, searchConfirmWidget, searchWidgets, structurePickerWidget } from "./widgets";
+import { bookingCard, completeAccessWidgets, searchConfirmWidget, searchWidgets, structureItem, structurePickerWidget } from "./widgets";
 
 export const actorOf = (t: TurnCtx): Actor => ({ userId: t.user.id, role: t.user.role, channel: t.channel });
 
@@ -206,20 +207,26 @@ export async function proposeSearch(
     t.widgets.push(...completeAccessWidgets(t, p.verification.missing));
     return { status: "verification_required", missing: p.verification.missing };
   }
-  if (p.list.length === 0) {
+  const pwa = t.channel === "pwa";
+  const editable = domainConfig.perSearchStructures;
+  // PWA: the confirm list is editable and also shows the structures the profile excludes: the profile list alone may be
+  // empty (all excluded) and the player can still re-enable some. Named structures with no field keep their own message.
+  const profile = pwa ? (chosenIds ? await previewSearch(t.user.id, draft, await searchOverrides(undefined, effectiveMode)) : p) : null;
+  const candidates = profile && !("error" in profile) ? profile.candidates : [];
+  if (p.list.length === 0 && !(pwa && editable && !chosenIds && candidates.length > 0)) {
     t.widgets.push({ type: "result_card", state: "unavailable", title: t.c.title.noFields });
     const requested = p.criteria.footballType!; // the format is required: the plan has one
     // formats come from the structures of this search (the named ones); the alternatives count from the profile list
     const others = buildStructureList(await loadCatalog(), p.orderedStructureIds, p.excludedStructureIds, { ...p.criteria, footballType: null });
     const availableFootballTypes = [...new Set(others.flatMap((st) => st.fields.map((f) => f.footballType)))].filter((n) => n !== requested).sort((a, b) => a - b);
-    const profile = chosenIds ? await previewSearch(t.user.id, draft) : null;
-    const alternativesAvailable = profile && !("error" in profile) ? profile.list.filter((st) => !chosenIds!.includes(st.structureId)).length : 0;
+    const profileList = chosenIds ? await previewSearch(t.user.id, draft) : null;
+    const alternativesAvailable = profileList && !("error" in profileList) ? profileList.list.filter((st) => !chosenIds!.includes(st.structureId)).length : 0;
     const named = chosenIds ? { named: state!.structures!.map((x) => x.name), alternativesAvailable } : {};
     if (availableFootballTypes.length === 0) return { status: "no_eligible_fields", reason: "filters", ...named };
     return { status: "no_eligible_fields", reason: "format", requestedFootballType: requested, availableFootballTypes, ...named };
   }
-  // step (a): the player named structures; the profile ones left (after the filters) are offered as alternatives
-  if (state && chosenIds && state.alternatives !== "done") {
+  // step (a), text channels only: the player named structures; the profile ones left (after the filters) are offered as alternatives
+  if (!pwa && state && chosenIds && state.alternatives !== "done") {
     const profile = await previewSearch(t.user.id, draft);
     if (!("error" in profile)) {
       const alternatives = profile.list.filter((st) => !chosenIds.includes(st.structureId));
@@ -240,6 +247,30 @@ export async function proposeSearch(
     radiusKm: p.criteria.radiusKm,
     mode: p.mode,
   });
+  if (pwa) {
+    // editable confirm: named structures first and checked, then the other candidates of the profile (unchecked once the
+    // player named some); with no names the profile decides (its excluded ones unchecked)
+    const named = (chosenIds ?? []).filter((id) => candidates.some((c) => c.structureId === id));
+    const namedRows = named.map((id) => ({ c: candidates.find((c) => c.structureId === id)!, checked: true }));
+    // flag off: nothing to choose, only what will be searched (read-only)
+    const rows = chosenIds
+      ? [...namedRows, ...(editable ? candidates.filter((c) => !named.includes(c.structureId)).map((c) => ({ c, checked: false })) : [])]
+      : candidates.filter((c) => editable || c.included).map((c) => ({ c, checked: c.included }));
+    const items: StructureItem[] = rows.map((r) => structureItem(p.criteria.footballType, r.c, r.checked));
+    recap.offered = candidates.map((c) => c.structureId);
+    // what the widget shows checked by default: a typed «sì» starts exactly that
+    recap.structureIds = rows.filter((r) => r.checked).map((r) => r.c.structureId);
+    t.conv.scope.recap = recap;
+    t.widgets.push(searchConfirmWidget(t, p, recap, items, editable));
+    return {
+      status: "confirm_shown",
+      hint: ASKED_HINT,
+      mode: p.mode,
+      checked: rows.filter((r) => r.checked).map((r) => r.c.structureName),
+      unchecked: rows.filter((r) => !r.checked).map((r) => r.c.structureName),
+      startAt: p.startAt.toISOString(),
+    };
+  }
   if (chosenIds) recap.structureIds = chosenIds;
   t.conv.scope.recap = recap;
   t.widgets.push(searchConfirmWidget(t, p, recap));
@@ -252,6 +283,8 @@ export async function startSearch(t: TurnCtx, recapId: string, actionId?: string
   const denied = requireAuth(t, `search:${recapId}`);
   if (denied) return { ok: false, text: t.c.text.stale, code: denied };
   void actionId;
+  // an editable confirm with nothing checked cannot start (typed «sì» included)
+  if (recap.structureIds?.length === 0) return { ok: false, text: t.c.text.noStructures, code: "no_structures" };
   const r = await createSearch(t.user.id, draftOf(recap), await searchOverrides(recap.structureIds, recap.mode), { channel: t.channel });
   if (!r.ok) {
     if (r.error === "active_search_exists") {
@@ -681,7 +714,29 @@ export async function executeCommand(
       // la casella «Prenotazione automatica» del widget decide la modalita di questa ricerca
       const recap = t.conv.scope.recap;
       if (recap && recap.id === s("recapId") && typeof extra.input?.automatic === "boolean") recap.mode = extra.input.automatic ? "auto" : "manual";
+      // the list edited on screen (PWA): only what the confirm offered, once each, in the order sent
+      const sent = domainConfig.perSearchStructures ? extra.input?.structureIds : undefined;
+      let chosen: string[] | undefined;
+      if (recap && recap.id === s("recapId") && sent !== undefined) {
+        const allowed = new Set(recap.offered ?? recap.structureIds ?? []);
+        if (recap.offered || recap.structureIds) {
+          const ids = [...new Set(sent)].filter((id) => allowed.has(id));
+          if (ids.length === 0) return { text: t.c.text.noStructures };
+          const before = recap.structureIds ?? [];
+          const changed = ids.length !== before.length || ids.some((id, i) => id !== before[i]);
+          // only a list the player edited (or named) becomes the draft's; an untouched profile list stays the profile's
+          if (changed || t.conv.scope.draft?.structures) chosen = ids;
+          recap.structureIds = ids;
+        }
+      }
       const r = await startSearch(t, s("recapId"), extra.actionId);
+      // the draft survives only a search closed at once («Nessuna disponibilità»): the retry keeps the chosen list
+      const d = t.conv.scope.draft;
+      if (chosen && d && r.code === "no_availability") {
+        const names = new Map((await loadCatalog()).map((f) => [f.structureId, f.structureName]));
+        d.structures = chosen.map((id) => ({ id, name: names.get(id) ?? "" })).filter((x) => x.name);
+        d.alternatives = "done";
+      }
       return { text: r.text, done: r.ok };
     }
     case "alternatives_set": {

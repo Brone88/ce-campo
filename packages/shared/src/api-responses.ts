@@ -155,6 +155,24 @@ export const SearchPreviewResponseSchema = z.object({
       photoUrl: z.string().nullable(),
     }),
   ),
+  /** Le strutture che passano i filtri (formato, ambiente, prezzo, raggio), anche quelle escluse dal profilo, in ordine di preferenza. */
+  candidates: z.array(
+    z.object({
+      structureId: z.string(),
+      structureName: z.string(),
+      fieldIds: z.array(z.string()),
+      fieldNames: z.array(z.string()),
+      minPriceCents: z.number(),
+      maxPriceCents: z.number(),
+      environments: z.array(z.enum(ENVIRONMENTS)),
+      distanceKm: z.number().nullable(),
+      photoUrl: z.string().nullable(),
+      /** false = esclusa dal profilo (o dalla scelta di questa ricerca). */
+      included: z.boolean(),
+    }),
+  ),
+  /** Tutte le strutture del catalogo nell'ordine di preferenza completato (prima le ordinate, poi per nome). */
+  fullOrder: z.array(z.string()),
   verification: z.object({ ok: z.boolean(), missing }),
 });
 export type SearchPreviewResponse = z.infer<typeof SearchPreviewResponseSchema>;

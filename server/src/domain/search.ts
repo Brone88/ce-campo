@@ -5,7 +5,7 @@ import { db, schema } from "../db/client";
 import { runInOperation, startOperation } from "../metering";
 import { evaluateSearch } from "./availability";
 import { closeCheckOps } from "./arbitration";
-import { buildStructureList, loadCatalog, type Criteria, type ListedStructure } from "./catalog";
+import { buildStructureList, loadCatalog, structureOrder, type Criteria, type ListedStructure } from "./catalog";
 import { SLOT_MS } from "./config";
 import { groupPhotoUrls, optionPhotoUrls } from "./field-photo";
 import { finishSearchOp } from "./metering";
@@ -98,9 +98,16 @@ export async function buildPlan(
   };
 }
 
+/** A structure that passes the filters, whether or not the plan includes it (profile exclusions, per-search choice). */
+export type PreviewCandidate = Omit<ListedStructure, "rank" | "fields"> & { photoUrl: string | null; included: boolean };
+
 export interface SearchPreview extends Omit<SearchPlan, "list"> {
   /** Each structure carries the photo the player sees for the searched format (preferred active field, else first). */
   list: Array<ListedStructure & { photoUrl: string | null }>;
+  /** Every structure passing the filters in preference order, the excluded ones too (`included: false`): the per-search list can re-enable them. */
+  candidates: PreviewCandidate[];
+  /** The whole catalog in the completed preference order (ranked first, then by name). */
+  fullOrder: string[];
   verification: { ok: boolean; missing: VerificationMissing };
 }
 
@@ -115,9 +122,17 @@ export async function previewSearch(
   const missing = await verificationMissing(userId);
   const m = missing === "user_not_found" ? [] : missing;
   const footballType = plan.criteria.footballType;
-  const photos = footballType == null ? new Map<string, string | null>() : await groupPhotoUrls(plan.list.map((st) => ({ structureId: st.structureId, footballType })));
-  const list = plan.list.map((st) => ({ ...st, photoUrl: footballType == null ? null : (photos.get(`${st.structureId}:${footballType}`) ?? null) }));
-  return { ...plan, list, verification: { ok: m.length === 0, missing: m } };
+  const catalog = await loadCatalog();
+  const excluded = new Set(plan.excludedStructureIds);
+  const everyone = buildStructureList(catalog, plan.orderedStructureIds, [], plan.criteria);
+  const photos =
+    footballType == null
+      ? new Map<string, string | null>()
+      : await groupPhotoUrls(everyone.map((st) => ({ structureId: st.structureId, footballType })));
+  const photoOf = (id: string) => (footballType == null ? null : (photos.get(`${id}:${footballType}`) ?? null));
+  const list = plan.list.map((st) => ({ ...st, photoUrl: photoOf(st.structureId) }));
+  const candidates = everyone.map(({ rank: _rank, fields: _fields, ...st }) => ({ ...st, photoUrl: photoOf(st.structureId), included: !excluded.has(st.structureId) }));
+  return { ...plan, list, candidates, fullOrder: structureOrder(catalog, plan.orderedStructureIds), verification: { ok: m.length === 0, missing: m } };
 }
 
 /** One row per structure: the legs (one per field) of a (search, structure) group, aggregated. */

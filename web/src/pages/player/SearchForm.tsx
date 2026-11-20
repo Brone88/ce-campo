@@ -6,21 +6,24 @@ import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { CheckField } from "../../components/CheckField/CheckField";
-import { Row } from "../../components/Row/Row";
+import { InfoTip } from "../../components/InfoTip/InfoTip";
+import { StructureList, type StructureListItem } from "../../components/StructureList/StructureList";
+import { useFeatures } from "../../config/ConfigProvider";
 import { api } from "../../core/api";
 import { clearResume, loadDraft, saveDraft } from "../../core/draft";
 import { isoToLocal, localToIso, nextFridayAt21, priceRange } from "../../core/format";
+import { applyVisible, choiceFromOverrides, reconcile, seedChoice, visibleStructures, withChoice, withoutStructures, type StructureChoice } from "../../core/structureChoice";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
 import form from "./Form.module.css";
-import { rowLead } from "../../components/FieldVisual/rowLead";
 
 
 /** UC04: modulo di ricerca. Il server calcola la lista ordinata (preview) a ogni modifica. */
 export function SearchForm() {
   const t = useCopy();
   const navigate = useNavigate();
+  const editableStructures = useFeatures().perSearchStructures;
   useEffect(() => clearResume(), []);
   const prefs = useQuery({ queryKey: ["me", "prefs"], queryFn: () => api.me.prefs() });
 
@@ -35,6 +38,8 @@ export function SearchForm() {
   const [price, setPrice] = useState(draft?.maxPriceCents != null ? String(draft.maxPriceCents / 100) : "");
   /** «Prenotazione automatica»: vale solo per questa ricerca; null finché le preferenze non sono arrivate. */
   const [auto, setAuto] = useState<boolean | null>(draft?.overrides?.mode ? draft.overrides.mode === "auto" : null);
+  /** Ordine e spunte delle strutture di questa ricerca; null = quelle del profilo. Restano fuori dalla chiave dell'anteprima. */
+  const [choice, setChoice] = useState<StructureChoice | null>(() => (editableStructures ? choiceFromOverrides(draft?.overrides) : null));
   const [seeded, setSeeded] = useState(draft !== null);
   const [dateError, setDateError] = useState(false);
 
@@ -55,7 +60,7 @@ export function SearchForm() {
   }, [prefs.isError]);
 
   const valid = startLocal !== "" && new Date(startLocal).getTime() > Date.now();
-  const request = useMemo<SearchRequest | null>(() => {
+  const base = useMemo<SearchRequest | null>(() => {
     if (!startLocal || Number.isNaN(new Date(startLocal).getTime())) return null;
     const euros = Number(price);
     return {
@@ -67,22 +72,48 @@ export function SearchForm() {
       ...(auto === null ? {} : { overrides: { mode: auto ? ("auto" as const) : ("manual" as const) } }),
     };
   }, [startLocal, type, radius, env, price, auto]);
+  /** Anteprima: solo criteri e profilo (e modalità), così le scelte sulle strutture non la rifanno ripartire. */
+  const previewRequest = useMemo(() => (base ? withoutStructures(base) : null), [base]);
+  /** Richiesta vera: con ordine e spunte di questa ricerca. */
+  const request = useMemo(() => (base ? withChoice(base, editableStructures ? choice : null) : null), [base, choice, editableStructures]);
 
   const preview = useQuery({
-    queryKey: ["preview", request],
-    queryFn: () => api.player.previewSearch(request as SearchRequest),
-    enabled: request !== null && valid,
+    queryKey: ["preview", previewRequest],
+    queryFn: () => api.player.previewSearch(previewRequest as SearchRequest),
+    enabled: previewRequest !== null && valid,
     placeholderData: keepPreviousData,
   });
+
+  const candidates = preview.data?.candidates;
+  const current = useMemo(() => {
+    if (!preview.data) return null;
+    return reconcile(choice ?? seedChoice(preview.data.fullOrder, preview.data.excludedStructureIds), preview.data.fullOrder);
+  }, [preview.data, choice]);
+  const items = useMemo<StructureListItem[]>(() => {
+    if (!candidates || !current) return [];
+    const byId = new Map(candidates.map((c) => [c.structureId, c]));
+    const shown = visibleStructures(current, candidates.map((c) => c.structureId)).filter((v) => editableStructures || v.checked);
+    return shown.map((v) => {
+      const c = byId.get(v.id)!;
+      const ft = preview.data?.criteria.footballType;
+      return {
+        id: c.structureId,
+        title: c.structureName,
+        meta: [c.fieldIds.length === 1 ? t("structure.fields.one") : t("structure.fields.many", { n: c.fieldIds.length }), priceRange(c.minPriceCents, c.maxPriceCents)].join(" · "),
+        ...(ft != null ? { visual: { footballType: ft, photoUrl: c.photoUrl } } : {}),
+        checked: v.checked,
+      };
+    });
+  }, [candidates, current, editableStructures, preview.data?.criteria.footballType, t]);
+  const noneSelected = items.length > 0 && !items.some((it) => it.checked);
 
   const review = () => {
     if (!request || !valid) return setDateError(true);
     if (auto === null) return; // la casella non ha ancora un valore: niente modalità decisa di nascosto
+    if (noneSelected) return;
     saveDraft({ request });
     navigate("/prenota/riepilogo");
   };
-
-  const list = preview.data?.list ?? [];
   return (
     <PlayerFrame>
       <h1 className={styles.title}>{t("search.form.scegli-la-tua-partita")}</h1>
@@ -135,17 +166,22 @@ export function SearchForm() {
         </FieldBox>
       </div>
       <div className={form.form}>
-        {list.map((o, i) => (
-          <Row
-            key={o.structureId}
-            {...rowLead(preview.data?.criteria.footballType, o.photoUrl, i)}
-            title={o.structureName}
-            subtitle={[i === 0 ? t("search.form.prima-preferenza-effettiva") : t("search.form.alternativa-ammessa"), o.fieldIds.length === 1 ? t("structure.fields.one") : t("structure.fields.many", { n: o.fieldIds.length }), priceRange(o.minPriceCents, o.maxPriceCents)].join(" · ")}
-          />
-        ))}
-        {preview.data && list.length === 0 && <InfoNote>{t("form.noFields")}</InfoNote>}
+        {preview.data && items.length > 0 && (
+          <h2 className={styles.listTitle}>
+            {t("search.structures.title")}
+            {editableStructures && <InfoTip title={t("search.structures.title")}>{t("search.structures.hint")}</InfoTip>}
+          </h2>
+        )}
+        <StructureList
+          items={items}
+          onChange={(next) => current && setChoice(applyVisible(current, next.map((x) => ({ id: x.id, checked: x.checked }))))}
+          labels={{ first: t("search.form.prima-preferenza-effettiva"), other: t("search.form.alternativa-ammessa"), excluded: t("search.structures.excluded") }}
+          readOnly={!editableStructures}
+        />
+        {preview.data && items.length === 0 && <InfoNote>{t("form.noFields")}</InfoNote>}
+        {noneSelected && <InfoNote>{t("search.structures.noneSelected")}</InfoNote>}
       </div>
-      <ActionButton onClick={review} disabled={auto === null}>{t("action.rivedi-la-richiesta")}</ActionButton>
+      <ActionButton onClick={review} disabled={auto === null || noneSelected}>{t("action.rivedi-la-richiesta")}</ActionButton>
     </PlayerFrame>
   );
 }

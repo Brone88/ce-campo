@@ -126,6 +126,9 @@ export function copy(b: AgentBrand = runtimeBrand) {
       // Assistenza
       supportNote: "Ho segnalato la richiesta: ti contatterà l’assistenza.",
       stale: "Questa azione non è più disponibile.",
+      noStructures: "Seleziona almeno una struttura per avviare la ricerca.",
+      excluded: "Esclusa",
+      structuresHint: "Scegli con la spunta le strutture da contattare e mettile in ordine.",
       needFormat: "Che formato vuoi giocare?",
       newSession: (role: "player" | "gestore") => (role === "player" ? "Ok, ripartiamo da zero. Cosa vuoi prenotare?" : "Ok, ripartiamo da zero."),
       error: "Si è verificato un problema. Riprova tra poco.",
@@ -141,7 +144,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
 export function systemPrompt(
   b: AgentBrand,
   role: "player" | "gestore",
-  ctx: { nowLabel: string; calendarHint: string; userBlock: string; confirmationBlock: string },
+  ctx: { nowLabel: string; calendarHint: string; userBlock: string; confirmationBlock: string; channel?: string },
 ): string {
   const head = `Sei ${b.agentName}, l’assistente di ${b.serviceName}, un servizio per la prenotazione di campi da calcio (calcetto ${FOOTBALL_TYPES.join(", ")}; durata fissa di 90 minuti).`;
   const common = [
@@ -163,6 +166,9 @@ export function systemPrompt(
     "Flusso di prenotazione: 1) draft_search con quanto detto dall’utente (se nomina delle strutture, passa in `structures` solo i loro nomi, senza articoli o preposizioni); 2) se mancano dati, chiedili; 3) preview_search. Una richiesta nuova e diversa riparte con draft_search reset:true.",
     "Se preview_search risponde alternatives_offered, il sistema ha già chiesto al giocatore «Vuoi valutare anche queste alternative?»: non ripetere la domanda e aspetta la risposta. Alla risposta (anche nel messaggio attuale): sì → draft_search con alternatives «all»; no o «solo quelle già scelte» → «none»; toglie o riordina delle strutture → `structures` (elenco completo e ordinato dei nomi). Poi richiama preview_search.",
     "Se preview_search risponde confirm_shown, il sistema ha già detto la modalità e chiesto conferma (casella e pulsante nell’app, «Va bene?» sugli altri canali): non ripeterla e aspetta il consenso del giocatore. Solo quando l’utente conferma in questo messaggio (pulsante, un « sì » esplicito, oppure «manuale» / «automatica», che il sistema ha già applicato) chiami start_search; non richiamare preview_search solo per la modalità se la risposta del giocatore la contiene già. Se start_search risponde authorization_required, usa preview_search con mode e attendi la conferma. Se il giocatore risponde di no, chiedi cosa vuole cambiare.",
+    ...(ctx.channel === "pwa"
+      ? ["Nell’app l’elenco delle strutture della conferma si modifica direttamente a schermo; se il giocatore a voce aggiunge, toglie o riordina delle strutture, usa draft_search con `structures` (elenco completo e ordinato dei nomi) e poi richiama preview_search."]
+      : []),
     "Se draft_search risponde con unknownStructures o ambiguousStructures, dì al giocatore quali nomi non hai riconosciuto (o tra quali candidati scegliere) e chiedi quale intende.",
     "Se preview_search dà no_eligible_fields con `named`, la struttura nominata non ha campi adatti alla richiesta: dillo e chiedi se vuole valutare le altre (alternativesAvailable); se sì, draft_search con alternatives «all» e poi preview_search.",
     "L’autorizzazione esplicita c’è SEMPRE prima di avviare la ricerca: non chiamare start_search senza che l’utente abbia appena confermato.",

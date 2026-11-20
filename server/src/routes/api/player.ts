@@ -18,6 +18,7 @@ import {
   type SearchOverrides,
   type SearchView,
 } from "../../domain";
+import { domainConfig } from "../../domain/config";
 import { requireUser } from "../../http/auth";
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 
@@ -32,7 +33,12 @@ const draftOf = (b: SearchRequest): SearchDraft => {
   if (b.location !== undefined) d.location = b.location;
   return d;
 };
-const overridesOf = (b: SearchRequest): SearchOverrides | undefined => b.overrides;
+// flag off: the per-search structure choice is ignored (the profile list applies); `mode` is still honoured
+const overridesOf = (b: SearchRequest): SearchOverrides | undefined => {
+  if (!b.overrides || domainConfig.perSearchStructures) return b.overrides;
+  const { orderedStructureIds: _o, excludedStructureIds: _e, ...rest } = b.overrides;
+  return Object.keys(rest).length > 0 ? rest : undefined;
+};
 
 export function searchJson(s: SearchView) {
   return {
@@ -162,6 +168,8 @@ export function playerRouter(): Router {
       orderedStructureIds: p.orderedStructureIds,
       excludedStructureIds: p.excludedStructureIds,
       list: p.list.map(({ fields: _fields, ...st }) => st),
+      candidates: p.candidates,
+      fullOrder: p.fullOrder,
       verification: p.verification,
     });
   });

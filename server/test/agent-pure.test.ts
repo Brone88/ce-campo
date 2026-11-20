@@ -189,6 +189,54 @@ describe("widgets", () => {
     expect(r.options).toEqual([{ n: 0, silent: true, actionId: "a8", label: "Avvia ricerca disponibilità", yes: true }]);
   });
 
+  it("text fallback of an editable confirm (items): only the checked ones, in order, the first tagged first and the rest alternative", () => {
+    const pending: Record<string, PendingAction> = { a8: { command: "authorize_search", args: { recapId: "r" }, createdAt: "", yes: true } };
+    const id = (n: number) => `${n}${n}${n}${n}${n}${n}${n}${n}-1111-4111-8111-111111111111`;
+    const confirm: ChatWidget = {
+      type: "search_confirm",
+      recapId: "r",
+      title: "Prima di partire",
+      rows: [],
+      items: [
+        { structureId: id(1), title: "Antistadio", subtitle: "2 campi · 60–80 €", checked: false },
+        { structureId: id(2), title: "Sporting", subtitle: "1 campo · 70 €", checked: true },
+        { structureId: id(3), title: "Pineta", checked: true },
+      ],
+      labels: { first: "Prima preferenza effettiva", other: "Alternativa" },
+      checkbox: { label: "Prenotazione automatica", checked: false, editable: true },
+      statement: "La prenotazione avverrà in manuale. Va bene?",
+      action: { id: "a8", label: "Avvia ricerca disponibilità", variant: "primary", action: { type: "command", command: "authorize_search" } },
+    };
+    expect(ChatWidgetSchema.safeParse(confirm).success).toBe(true);
+    const r = renderForText("", [confirm], pending);
+    expect(r.text).not.toContain("Antistadio");
+    expect(r.text).toContain("01 Sporting (Prima preferenza effettiva · 1 campo · 70 €)");
+    expect(r.text).toContain("02 Pineta (Alternativa)");
+    expect(r.text).toContain("La prenotazione avverrà in manuale. Va bene?");
+  });
+
+  it("an old search_confirm with only `rows` still parses and renders as before", () => {
+    const old = {
+      type: "search_confirm",
+      recapId: "r",
+      rows: [{ indicator: "01", title: "Antistadio", subtitle: "Prima preferenza effettiva · 2 campi" }],
+      checkbox: { label: "Prenotazione automatica", checked: false, editable: true },
+      statement: "La prenotazione avverrà in manuale. Va bene?",
+      action: { id: "a8", label: "Avvia ricerca disponibilità", variant: "primary", action: { type: "command", command: "authorize_search" } },
+    };
+    const parsed = ChatWidgetSchema.safeParse(old);
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect(renderForText("", [parsed.data], {}).text).toContain("01 Antistadio (Prima preferenza effettiva · 2 campi)");
+  });
+
+  it("the PWA prompt carries the editable-confirm hint; the other channels do not", () => {
+    const ctx = { nowLabel: "domenica", calendarHint: "", userBlock: "", confirmationBlock: "" };
+    expect(systemPrompt(BRAND, "player", { ...ctx, channel: "pwa" })).toContain("si modifica direttamente a schermo");
+    expect(systemPrompt(BRAND, "player", { ...ctx, channel: "telegram" })).not.toContain("si modifica direttamente a schermo");
+    expect(systemPrompt(BRAND, "player", ctx)).not.toContain("si modifica direttamente a schermo");
+  });
+
   it("a message without actions has no numbered footer", () => {
     expect(renderForText("ciao", [{ type: "info", text: "x" }], {}).text).not.toContain("Rispondi con il numero");
   });
