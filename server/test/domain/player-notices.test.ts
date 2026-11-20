@@ -210,7 +210,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     await dispatch("player.search_exhausted", p.id);
     const pwa = (await pwaOf(p.id))!;
     const [msg] = await messagesOf(pwa.id);
-    expect(msg!.text).toMatch(/^.*Vuoi riprovare con altre strutture o un altro orario\?$/);
+    expect(msg!.text).toMatch(/^.*Vuoi riprovare con un altro orario\?$/);
     expect(msg!.text).not.toContain("Nessuna disponibilità");
     expect(cards(msg!.widgets as ChatWidget[])[0]).toMatchObject({ state: "unavailable", title: s.name });
     expect(scopeOf(pwa).noticeKeys).toEqual([`exhausted:${sr.id}`]);
@@ -223,13 +223,15 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     await reportConflict({ bookingId: x.b.id, reason: "other", details: "Campo allagato", actor: gestoreActor(x.s.gestoreId) });
     const [row] = await outbox({ kind: "player.conflict", userId: x.p.id });
     expect((row!.payload as { alternatives?: number }).alternatives).toBe(0);
+    // le strutture della ricerca d'origine arrivano al modello per riprovare con le stesse a un altro orario
+    expect((row!.payload as { searchStructures?: string[] }).searchStructures).toEqual([x.s.name]);
     fakeOpenAI();
     await dispatch("player.conflict", x.p.id);
     const pwa = (await pwaOf(x.p.id))!;
     const [msg] = await messagesOf(pwa.id);
     expect(msg!.text).toContain("Problema segnalato dalla struttura");
     expect(msg!.text).toContain("Campo allagato");
-    expect(msg!.text).toContain("Vuoi riprovare con altre strutture o un altro orario?");
+    expect(msg!.text).toContain("Vuoi riprovare con un altro orario?");
     expect(msg!.text).not.toContain("Vuoi che cerchi");
     expect(msg!.text).not.toContain("Apri l'app");
     const card = cards(msg!.widgets as ChatWidget[])[0]!;
@@ -241,7 +243,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     expect(wa).toHaveLength(1);
     expect(wa[0]!.text).toContain("Problema segnalato dalla struttura");
     expect(wa[0]!.text).toContain("Campo allagato");
-    expect(wa[0]!.text).toContain("Vuoi riprovare con altre strutture o un altro orario?");
+    expect(wa[0]!.text).toContain("Vuoi riprovare con un altro orario?");
     expect(wa[0]!.text).not.toContain("Vuoi che cerchi");
   });
 
@@ -256,7 +258,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
       externalKey: x.wa.phone,
       input: { tap: { label: "Sì, cerca", command: "alt_request", args: { bookingId: x.b.id }, idempotencyKey: "pcf-none-1" } },
     });
-    expect(r.plainText).toContain("Vuoi riprovare con altre strutture o un altro orario?");
+    expect(r.plainText).toContain("Vuoi riprovare con un altro orario?");
     expect(r.plainText).not.toContain("Per ora nessun campo");
   });
 

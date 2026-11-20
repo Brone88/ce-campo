@@ -239,7 +239,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     const confirm = widget(r2, "search_confirm")!;
     const r3 = await click(p.id, confirm.action.id);
     const reply = assistant(r3);
-    expect(reply.text).toContain("non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con altre strutture o un altro orario?");
+    expect(reply.text).toContain("non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con un altro orario?");
     const info = reply.widgets.find((x) => x.type === "info") as { text: string } | undefined;
     expect(info?.text).toBe("Nessuna disponibilità");
     expect(await getActiveSearch(p.id)).toBeUndefined();
@@ -272,7 +272,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     expect(decline).toBeTruthy();
     const r2 = await click(p.id, decline!.id);
     const reply = assistant(r2);
-    expect(reply.text).toContain("Vuoi riprovare con altre strutture o un altro orario?");
+    expect(reply.text).toContain("Vuoi riprovare con un altro orario?");
     expect(reply.widgets.some((x) => x.type === "info" && x.text === "Nessuna disponibilità")).toBe(true);
     expect((await stateOf(sr.id)).status).toBe("NO_AVAILABILITY");
   });

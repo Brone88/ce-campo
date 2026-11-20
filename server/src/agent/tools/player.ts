@@ -248,7 +248,7 @@ export const playerTools = [
     async run(t) {
       const a = await getActiveSearch(t.user.id);
       if (!a) {
-        // a search just closed without availability: let the model propose other structures or another time
+        // a search just closed without availability: let the model propose another time with the same structures
         const last = await getRecentNoAvailability(t.user.id);
         if (last) {
           return { active: false, lastSearch: { status: "no_availability", startAt: last.startAt.toISOString(), footballType: last.footballType, structures: last.structures } };

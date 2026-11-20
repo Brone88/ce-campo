@@ -73,10 +73,10 @@ describe("templates", () => {
       const t = renderNotification("player.search_exhausted", { searchId: OPT, startAt: "2026-11-21T17:00:00Z" }, brand).waTemplate!;
       expect(t).toEqual({ key: "exhausted", bodyParams: ["sabato 21 novembre alle 18:00"], quickReplies: [`pex:${OPT}`] });
     });
-    it("player.search_exhausted: il testo di sessione propone altre strutture o un altro orario", () => {
+    it("player.search_exhausted: il testo di sessione propone un altro orario", () => {
       const n = renderNotification("player.search_exhausted", { searchId: OPT, startAt: "2026-11-21T17:00:00Z" }, brand);
       expect(n.title).toBe("Nessuna disponibilità");
-      expect(n.text).toBe(`${brand.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con altre strutture o un altro orario?`);
+      expect(n.text).toBe(`${brand.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con un altro orario?`);
     });
     it("i testi di sessione e i bottoni di sessione non cambiano", () => {
       expect(renderNotification("player.option_available", base, brand).buttons).toEqual([]);
@@ -88,7 +88,7 @@ describe("templates", () => {
       expect(withAlt.text).toContain("Vuoi che cerchi un'alternativa con gli stessi vincoli?");
       expect(none.text).not.toContain("Vuoi che cerchi");
       expect(none.text).not.toContain("Apri l'app");
-      expect(none.text).toContain(`${brand.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con altre strutture o un altro orario?`);
+      expect(none.text).toContain(`${brand.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con un altro orario?`);
       expect(none.waTemplate).toEqual(withAlt.waTemplate);
     });
   });

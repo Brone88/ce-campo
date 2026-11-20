@@ -62,7 +62,7 @@ export async function resolvePlayerTap(buttonId: string, userId: string, message
       kind: "tap",
       tap: {
         label: "Sì, riproviamo",
-        context: `(Risposta all'avviso «Nessuna disponibilità»: la ricerca per ${formatSlot(s.startAt)} si è chiusa senza disponibilità e il giocatore vuole riprovare con altre strutture o un altro orario.)`,
+        context: `(Risposta all'avviso «Nessuna disponibilità»: la ricerca per ${formatSlot(s.startAt)} si è chiusa senza disponibilità e il giocatore vuole riprovare con un altro orario, con le stesse strutture: draft_search con alternatives «none».)`,
         idempotencyKey,
       },
     };

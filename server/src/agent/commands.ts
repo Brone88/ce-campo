@@ -31,7 +31,7 @@ import { requestBookingNotice } from "../domain/arbitration";
 import { buildStructureList, loadCatalog } from "../domain/catalog";
 import { dayLabel, euro, hhmm, slotLabel } from "./format";
 import { draftToSearch } from "./draft";
-import { gestoreFields, pendingChecks, playerBooking, structureBooking } from "./queries";
+import { gestoreFields, pendingChecks, playerBooking, structureBooking, bookingSearchStructures } from "./queries";
 import { buildDelegationSpec } from "./tools/delegation-spec";
 import { markNotice, newId, type DraftState, type ProposalState, type RecapState } from "./state";
 import { operationOfCheck, type TurnCtx } from "./turn";
@@ -101,7 +101,7 @@ async function closedInTurn(t: TurnCtx, searchId: string, what: string): Promise
   const closed = await getSearch(searchId);
   if (closed) t.widgets.push(...searchWidgets(t, closed));
   await retireExhaustedNotice(t, searchId);
-  note(t, `${what}: la ricerca si è chiusa senza disponibilità, proponi altre strutture o un altro orario.`);
+  note(t, `${what}: la ricerca si è chiusa senza disponibilità, proponi di riprovare con un altro orario (stesse strutture).`);
   return { ok: true, text: t.c.text.noAvailabilityProposal, code: "no_availability" };
 }
 
@@ -277,12 +277,12 @@ export async function startSearch(t: TurnCtx, recapId: string, actionId?: string
   await t.meter.attachToSearch(r.search.id);
   t.widgets.push(...searchWidgets(t, r.search));
   // every option was unavailable already at creation: the search is closed, not progressing. The draft stays so the
-  // player can retry with other structures or another time.
+  // player can retry at another time with the same structures.
   if (r.search.status === "NO_AVAILABILITY") {
     // the cards of the closed search are already pushed above
     markNotice(t.conv.scope, `exhausted:${r.search.id}`);
     await retireExhaustedNotice(t, r.search.id);
-    note(t, "La ricerca è partita ma si è chiusa subito senza disponibilità: proponi altre strutture o un altro orario.");
+    note(t, "La ricerca è partita ma si è chiusa subito senza disponibilità: proponi di riprovare con un altro orario (stesse strutture).");
     return { ok: true, text: t.c.text.noAvailabilityProposal, code: "no_availability" };
   }
   t.conv.scope.draft = undefined;
@@ -354,7 +354,8 @@ export async function requestAlternatives(t: TurnCtx, bookingRef: string): Promi
   const r = await proposeAlternatives(b.id, { userId: t.user.id });
   if (r.status !== "ok") return { status: r.status, text: t.c.text.stale };
   if (r.options.length === 0) {
-    note(t, `Nessuna alternativa con gli stessi vincoli per la prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}): proponi una nuova ricerca con altre strutture o un altro orario.`);
+    const names = await bookingSearchStructures(b.id);
+    note(t, `Nessuna alternativa con gli stessi vincoli per la prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}): proponi una nuova ricerca a un altro orario con le stesse strutture${names.length ? ` (${names.join(", ")})` : ""}, alternatives «none».`);
     return { status: "none", text: t.c.text.noAvailabilityProposal };
   }
   for (const o of r.options) {

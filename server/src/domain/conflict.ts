@@ -97,6 +97,10 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
           details: p.details ?? null,
           // alternative con gli stessi vincoli (stessa ricerca, stessa ora): 0 = «Sì, cerca» non ha nulla da offrire
           alternatives: (await computeAlternatives(tx, booking)).length,
+          // strutture della ricerca d'origine: senza alternative si riprova con le stesse a un altro orario
+          searchStructures: ((booking.snapshot as { searchSnapshot?: { orderedStructures?: Array<{ structureName?: string }> } } | null)?.searchSnapshot?.orderedStructures ?? [])
+            .map((x) => x.structureName)
+            .filter((n): n is string => !!n),
         },
       });
     }

@@ -96,7 +96,7 @@ const cut = (v: string | undefined): string | undefined => (v === undefined ? v 
 export const CONFLICT_QUESTION = "Vuoi che cerchi un'alternativa con gli stessi vincoli?";
 /** Proposta di riprovare (ricerca chiusa senza disponibilità, problema senza alternative): stessa frase della chat. */
 export const retryProposal = (b: { agentName: string }) =>
-  `${b.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con altre strutture o un altro orario?`;
+  `${b.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con un altro orario?`;
 
 /** Etichette dei due bottoni dell'avviso di problema (template WhatsApp `pcf:` e chat della PWA). */
 export const CONFLICT_YES_LABEL = "Sì, cerca";

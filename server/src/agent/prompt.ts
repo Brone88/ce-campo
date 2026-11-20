@@ -25,7 +25,7 @@ async function playerBlock(t: TurnCtx): Promise<string> {
     lines.push("Nessuna ricerca attiva.");
     const last = await getRecentNoAvailability(t.user.id);
     if (last) {
-      lines.push(`L'ultima ricerca (${slotLabel(last.startAt, last.endAt)}, ${last.footballType ? `calcio a ${last.footballType}, ` : ""}strutture: ${last.structures.join(", ") || "nessuna"}) si è chiusa senza disponibilità; se il giocatore vuole riprovare, proponi altre strutture o un altro orario.`);
+      lines.push(`L'ultima ricerca (${slotLabel(last.startAt, last.endAt)}, ${last.footballType ? `calcio a ${last.footballType}, ` : ""}strutture: ${last.structures.join(", ") || "nessuna"}) si è chiusa senza disponibilità; se il giocatore vuole riprovare, proponi un altro orario con le stesse strutture.`);
     }
   }
   const s = t.conv.scope;

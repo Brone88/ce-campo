@@ -367,12 +367,12 @@ function noticeModelText(kind: PlayerNoticeKind, p: Record<string, unknown>): st
     case "player.option_available":
       return `Avviso al giocatore: è disponibile un campo${what ? ` (${what})` : ""}. Attende che il giocatore autorizzi la prenotazione.`;
     case "player.search_exhausted":
-      return `Avviso al giocatore: la ricerca${slot ? ` per ${slot}` : ""} si è chiusa senza disponibilità. Si possono proporre altre strutture o un altro orario.`;
+      return `Avviso al giocatore: la ricerca${slot ? ` per ${slot}` : ""} si è chiusa senza disponibilità. Si può proporre di riprovare con un altro orario.`;
     case "player.conflict": {
       const reason = conflictReasonOf(p);
       const next =
         p.alternatives === 0
-          ? "Non ci sono alternative con gli stessi vincoli: si possono proporre altre strutture o un altro orario."
+          ? `Non ci sono alternative con gli stessi vincoli: si può proporre una nuova ricerca a un altro orario con le stesse strutture${Array.isArray(p.searchStructures) && p.searchStructures.length ? ` (${(p.searchStructures as string[]).join(", ")})` : ""}, alternatives «none».`
           : "Il giocatore può chiedere un'alternativa con gli stessi vincoli.";
       return `Avviso al giocatore: la struttura ha segnalato un problema sulla prenotazione ${code}${what ? ` (${what})` : ""}${reason ? `: ${reason}` : ""}. ${next}`.replace(/\s+/g, " ");
     }

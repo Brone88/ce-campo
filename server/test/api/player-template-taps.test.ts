@@ -93,7 +93,7 @@ describe("bottoni dei template del giocatore", () => {
       const [s] = await db.select().from(schema.searches).where(eq(schema.searches.id, sr.id));
       expect(s!.status).toBe("NO_AVAILABILITY");
     });
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.to === phone && JSON.stringify(m).includes("Vuoi riprovare con altre strutture o un altro orario?"))).toBe(true));
+    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.to === phone && JSON.stringify(m).includes("Vuoi riprovare con un altro orario?"))).toBe(true));
     const [row] = await outbox({ kind: "player.search_exhausted", userId: p.id });
     expect(row).toMatchObject({ status: "sent", lastError: "answered_in_chat" });
   });

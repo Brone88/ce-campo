@@ -177,3 +177,10 @@ export async function structureBooking(structureIds: string[], ref: string) {
     .where(and(inArray(bookings.structureId, structureIds), isUuid ? eq(bookings.id, ref) : eq(bookings.code, code)));
   return row;
 }
+
+/** Strutture della ricerca da cui è nata la prenotazione (snapshot), per riprovare con le stesse a un altro orario. */
+export async function bookingSearchStructures(bookingId: string): Promise<string[]> {
+  const [row] = await db.select({ snapshot: schema.bookings.snapshot }).from(schema.bookings).where(eq(schema.bookings.id, bookingId)).limit(1);
+  const snap = (row?.snapshot as { searchSnapshot?: { orderedStructures?: Array<{ structureName?: string }> } } | null)?.searchSnapshot;
+  return (snap?.orderedStructures ?? []).map((x) => x.structureName).filter((n): n is string => !!n);
+}
