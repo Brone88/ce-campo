@@ -15,7 +15,7 @@ interface ModeSelectorProps {
   info?: ReactNode;
 }
 
-/** Figma «Modalità prenotazione»: titolo, scelta Automatica / Scelta manuale, spiegazione. */
+/** «Modalità prenotazione»: titolo, scelta Automatica / Scelta manuale, spiegazione. */
 export function ModeSelector({ value, onChange, showHelp = true, disabled, info }: ModeSelectorProps) {
   const t = useCopy();
   const titleId = useId();

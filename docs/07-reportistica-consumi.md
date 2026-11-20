@@ -11,7 +11,7 @@ ambito: resta in `futuro/`. Il nome dell'agente è sempre `{agentName}` (env `AG
 > operazione, non a fatturare. La fatturazione vera avverrà con l'abbonamento della struttura a fine prova.
 > - **Unità di analisi principale:** il **ciclo di prenotazione** (sez. 11), cioè tutto quello che nasce da una
 >   ricerca. I costi sono legati alla prenotazione qualunque struttura la concluda, quindi anche dopo una sostituzione.
-> - **Vista per caso d'uso:** il dettaglio segue la granularità del Figma.
+> - **Vista per caso d'uso:** il dettaglio segue la granularità del design.
 > - **Vista per struttura** (sez. 7) e **crediti** (sez. 6): restano solo nel report admin, a scopo informativo.
 >   Il gestore **non** vede alcun contatore (D19).
 
@@ -342,7 +342,7 @@ Restano visibili come righe «fuori ciclo» nella vista per caso d'uso.
 
 ### 11.2 Esito del ciclo
 
-| Esito | Regola | Caso Figma |
+| Esito | Regola | Caso d'uso |
 |---|---|---|
 | Prenotata · prima scelta automatica | booking con trigger `auto_first_choice` | UC 06 · Caso A |
 | Prenotata · automatica | trigger `auto_mode` | UC 30 · Automatica e disponibilità immediata |
@@ -359,7 +359,7 @@ simultanee). Vale quando almeno un'opzione del ciclo è finita `lost`.
 
 Ogni `usage_event` di un ciclo cade in **una sola** voce:
 
-| Voce | Regola sull'evento | UC Figma |
+| Voce | Regola sull'evento | UC |
 |---|---|---|
 | Richiesta e riepilogo | eventi della conversazione legata, più gli eventi della `search` con `occurredAt <= searches.createdAt` (turni spostati all'avvio, trascrizioni) | UC 02, 03, 04 |
 | Ricerca in corso | altri eventi della `search` (turni durante la ricerca, risposte Sì/No del giocatore alle alternative, notifiche di opzione disponibile o persa, ricerca esaurita) | UC 05, 08, 10, 11 |

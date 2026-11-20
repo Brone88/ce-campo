@@ -38,6 +38,4 @@ corepack pnpm -r test          # i test del server usano il database separato ce
 
 ## Strumenti
 
-- `python -I tools/figma/build_copy.py`: rigenera `docs/figma/copy.json`.
-- `python -I tools/figma/build_map.py`: rigenera `docs/05-figma-map.md`.
 - `python tools/brand/gen_app_icon.py --png`: rigenera l'icona master (`docs/brand/app-icon.svg` + `-1024.png`); con `--pwa` anche icone PWA, favicon, badge push, logo email e `docs/brand/bimi.svg`.

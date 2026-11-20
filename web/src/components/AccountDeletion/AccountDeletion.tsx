@@ -11,7 +11,7 @@ import styles from "./AccountDeletion.module.css";
 
 export type DeletionRole = "giocatore" | "gestore";
 
-/** «Gestione account»: richiesta di eliminazione con conferma (Figma 126:2641). */
+/** «Gestione account»: richiesta di eliminazione con conferma. */
 export function AccountDeletion({ role, structureName = "" }: { role: DeletionRole; structureName?: string }) {
   const t = useCopy();
   const navigate = useNavigate();

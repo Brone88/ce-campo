@@ -1,4 +1,4 @@
-// GENERATO da tools/web/gen-copy.cjs a partire da docs/figma/copy.json. Non modificare a mano.
+// Testi dell'app (catalogo base). Mantenuto a mano.
 export const generated = {
   "player.home.ciao-luca-giochiamo": "Ciao Luca, giochiamo?",
   "player.home.dimmi-quando-e-dove-vuoi-giocare-al": "Dimmi quando e dove vuoi giocare. Al resto penso io.",
@@ -708,7 +708,7 @@ export const generated = {
   "action.annulla-selezione": "Annulla selezione",
 } as const;
 
-/** Chiavi completate a mano (voci troncate nel metadata Figma). */
+/** Chiavi il cui testo è stato completato a mano e va riletto. */
 export const generatedPending = [
   "player.home.puoi-parlare-con-agentname-per-invia",
   "chat.venerdi-23-ottobre-alle-21-prima-spo",

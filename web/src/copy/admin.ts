@@ -568,7 +568,7 @@ export const adminCopy = {
 
 export type AdminCopyKey = keyof typeof adminCopy;
 
-/** Voci di cui Figma e mockup non scrivono il testo (marcate TODO(copy:adm) nel sorgente). */
+/** Voci di cui il mockup non scrive il testo (marcate TODO(copy:adm) nel sorgente). */
 export const adminPending: readonly AdminCopyKey[] = [
   "adm.login.notConfigured",
   "adm.login.errInvalid",

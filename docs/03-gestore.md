@@ -2,11 +2,11 @@
 
 **Versione:** 2026-11-16 (verifica per struttura e formato, Trello #45/#47)
 **Fonti:**
-- Figma UC13–UC22, UC27, UC28, UC31–UC36;
+- casi d'uso UC13–UC22, UC27, UC28, UC31–UC36 (`05-mappa-schermate.md`);
 - `01-flusso-prenotazione.md` §4, §6, §7, §8;
 - decisioni D1, D2, D7, D12, D22 in `00-decisioni.md`.
 
-Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'interfaccia è la stessa PWA, con navigazione **Chat · Calendario · Account**. Nella vista gestore l'header mostra «GESTORE». Il contatore consumi e crediti del Figma **non** c'è (D19): i costi si vedono solo nel report admin.
+Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'interfaccia è la stessa PWA, con navigazione **Chat · Calendario · Account**. Nella vista gestore l'header mostra «GESTORE». Il contatore consumi e crediti del design **non** c'è (D19): i costi si vedono solo nel report admin.
 
 ## 1. Registrazione, struttura e campi (UC27)
 

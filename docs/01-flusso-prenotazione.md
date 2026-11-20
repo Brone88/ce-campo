@@ -1,7 +1,7 @@
 # 01 · Flusso di ricerca, verifica e prenotazione
 
 **Versione:** 2026-11-16 (verifiche e ricerca per struttura, Trello #45/#47; deriva da «Specifica operativa» del 2026-10-25, in `archivio/`)
-**Fonti:** il Figma `29:223` (UC01–UC17, UC23, UC28–UC36) prevale. Le decisioni in `00-decisioni.md` prevalgono su questo testo.
+**Fonti:** casi d'uso UC01–UC17, UC23, UC28–UC36 (`05-mappa-schermate.md`). Le decisioni in `00-decisioni.md` prevalgono su questo testo.
 **Nomi:** «Orietta» e «C'è Campo» sono i valori attuali di `AGENT_NAME` e `BRAND_SERVICE_NAME`.
 
 ### Modifiche rispetto alla versione del 25/10
@@ -14,7 +14,7 @@
 - **Gestore:** dettagli in `03-gestore.md`.
 - **Struttura e formato (Trello #45/#47):** il giocatore vede una riga per struttura per il formato richiesto; il gestore riceve **una sola** domanda per (struttura, formato, orario) e, dopo il «Sì», dice quale campo è libero (D22).
 
-### Componenti e stati nel Figma
+### Componenti e stati
 
 | Stato logico | Card `Risultato / …` |
 |---|---|

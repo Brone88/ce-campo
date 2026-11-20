@@ -1,7 +1,0 @@
-# Admin · Uscire senza salvare? [132:2863]
-# Fonte: Figma 7K9SRPcHIBd1wB2kBSV2gw section 132:2862 «CR 14 · Uscita, invito e registrazione da invito», REST 2026-11-08 (depth=2: la fetch completa è andata in 429)
-FRAME Admin · Uscire senza salvare? [132:2863] 510x274 fill=#ffffff r=22.0
-  T 'Uscire senza salvare?' 462x28 Inter 600 23.0px fill=#214a3b
-  T 'I dati inseriti per questa struttura andranno persi. Puoi restare nel wizard per completare la registrazione.' 462x36 Inter 400 15.0px fill=#214a3b
-  FRAME Continua la registrazione [132:2866] 220x46 fill=#214a3b r=9.0
-  FRAME Esci senza salvare [132:2868] 228x46 fill=#f6f8f2 r=9.0

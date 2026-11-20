@@ -27,7 +27,6 @@ ce-campo/
   landing/              la landing statica originale (ex fe/)
   spid-adapter/         italia/spid-express @59d20f0 vendorizzato, configurato da env (modifiche locali in LOCAL-CHANGES.patch)
   docker-compose.yml · docker-compose.dev.yml
-  tools/figma/          script che generano docs/figma/copy.json e docs/05-figma-map.md
 ```
 
 ## 2. Ambienti
@@ -152,7 +151,7 @@ Variabili del frontend (build): solo `VITE_API_BASE_URL` (vuota significa stessa
 
 ## 5. Convenzioni per tutti i task
 
-1. **Testi:** il testo visibile è quello di `docs/figma/copy.json` e sta in un catalogo `web/src/copy/it.ts`. Nessuna stringa visibile scritta direttamente nei componenti. I nomi diventano `{agentName}`/`{serviceName}`. Per le voci `TODO(copy:<id>)` vedi `00-decisioni.md` §3.
+1. **Testi:** il testo visibile sta in un catalogo `web/src/copy/it.ts`. Nessuna stringa visibile scritta direttamente nei componenti. I nomi diventano `{agentName}`/`{serviceName}`. Per le voci `TODO(copy:<id>)` vedi `00-decisioni.md` §3.
 2. **Nessun letterale** «Orietta» o «C'è Campo» in `server/src` e `web/src`: testi, prompt, template dei messaggi e frase di apertura vocale usano `env.brand`.
 3. **CSS:** si applicano le regole di `~/.claude/CLAUDE.md`.
    - Altezza fissa solo sul contenitore; i figli usano `height:100%` o `align-self:stretch`.
@@ -161,7 +160,7 @@ Variabili del frontend (build): solo `VITE_API_BASE_URL` (vuota significa stessa
    - Riempimenti di stato (disabled, error, hover) solo sul contenitore.
    - Niente radius ripetuto dentro `overflow:hidden`.
    - Centratura verticale del testo con lo strut `::after`, non con `line-height`.
-   - I valori del metadata Figma sono un input, non vanno trascritti così come sono.
+   - Le misure di un design sono un input, non vanno trascritte così come sono.
 4. **Token visivi:** variabili CSS su `:root` in `web/src/styles/tokens.css`, ricavate da `landing/styles.css` (`#f6f6ef`, `#15352b`, `#123c2e`, `#d4ef7c`, `#718b3e`, `#e9edde`, …) e da `docs/riferimenti/mockup-site/revision25.css`/`flow.css`.
 5. **Provider:** ogni chiamata esterna passa dal wrapper in `src/metering/` (vedi 07) e richiede un `OperationContext`.
 6. **Segreti:** confronti con `crypto.timingSafeEqual`; firma Ed25519 di Telnyx verificata in un solo modulo `channels/telnyx-signature.ts`.

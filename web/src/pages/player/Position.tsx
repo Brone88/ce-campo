@@ -13,7 +13,7 @@ import own from "./Position.module.css";
 
 const RADIUS_MAX = 48;
 
-/** «Dove ti trovi di solito?» (Figma 106:2863): indirizzo (Photon via server) o posizione del dispositivo, più il raggio massimo. */
+/** «Dove ti trovi di solito?»: indirizzo (Photon via server) o posizione del dispositivo, più il raggio massimo. */
 export function Position() {
   const t = useCopy();
   const toast = useToast();

@@ -424,7 +424,7 @@
   gap: var(--space-2);
 }
 
-/* Passo corrente del wizard: pieno (il Figma lo disegna scuro, diversamente dalle tab della scheda). */
+/* Passo corrente del wizard: pieno (diversamente dalle tab della scheda). */
 .stepOn {
   border-color: var(--color-primary);
   background: var(--color-primary);

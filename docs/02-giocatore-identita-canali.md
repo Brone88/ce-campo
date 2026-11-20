@@ -11,15 +11,15 @@ account e canali (UC24), collegamento WhatsApp e Telegram.
 - REG: registrazione, verifica identità, canali (UX-01…UX-10, §7-§8, §20, §23);
 - TG: Telegram account linking, production hardening;
 - WAZ: linking WhatsApp (il contenuto è Telnyx; Wazzup non esiste più);
-- Figma `29:223`, via `docs/figma/outline-29-223.txt`: UC 01, UC 24, UC 25, UC 26.
+- Casi d'uso: UC 01, UC 24, UC 25, UC 26 (`05-mappa-schermate.md`).
 
-**Precedenza.** Figma > `docs/00-decisioni.md` > questo documento > documenti archiviati.
+**Precedenza.** `docs/00-decisioni.md` > questo documento > documenti archiviati.
 
 **Fuori ambito** (non sono descritti qui): Pass, prova, abbonamento, wallet, crediti, budget, Wazzup.
 
 **Nome dell'agente e del servizio.** Nel prodotto sono due variabili d'ambiente, `AGENT_NAME` (oggi «Orietta»)
 e `BRAND_SERVICE_NAME` (oggi «C'è Campo»), lette dal FE a runtime da `GET /api/config`. Nel copy si scrivono
-`{agentName}` e `{serviceName}`; nessuna occorrenza letterale nel codice o nei template. Il testo Figma resta
+`{agentName}` e `{serviceName}`; nessuna occorrenza letterale nel codice o nei template. Il testo del catalogo resta
 parola per parola, con il solo nome sostituito dal placeholder.
 
 ---
@@ -59,7 +59,7 @@ Regole comuni (REG UX-01, UX-01B, UX-01C):
 - Per chi nasce con Google non si mostra una password inesistente.
 - Gli accessi successivi non ripetono OTP o SPID/CIE.
 
-### 1.2 Schermate (copy Figma verbatim)
+### 1.2 Schermate (copy del design verbatim)
 
 **UC25 · Stato 1 · «Bentornato in campo.»**
 Campi: «Email» (`luca@example.com`), «Password» (`••••••••••`). Link secondario:
@@ -70,13 +70,13 @@ Testo: «Ti invieremo un link per scegliere una nuova password.» Campo «Email�
 Conferma: «Controlla la tua email. Se il link non è più valido, ric…» (testo troncato nell'outline;
 `TODO(copy:38:496)`, da completare con il mockup, senza inventare).
 Errore sotto «Email» se l'email non è registrata: «Nessun account con questa email.» (decisione dell'utente,
-non nel Figma; `TODO(copy:app)`).
+non previsto dal design; `TODO(copy:app)`).
 
 **UC25 · Stato 3 · «Controlla i dati»**
 Testo: «Email o password non corrette. Riprova oppure recupera l'a…» (troncato; `TODO(copy:38:510)`).
 Il messaggio è generico: non rivela se l'email esiste.
 
-Errori di «Continua con Google» (il backend rimanda a `/accedi?error=<codice>`; non nel Figma, `TODO(copy:app)`),
+Errori di «Continua con Google» (il backend rimanda a `/accedi?error=<codice>`; non previsti dal design, `TODO(copy:app)`),
 mostrati nel riquadro d'errore sopra il modulo: «Esiste già un account con questa email. Accedi con email e
 password.» (`google_email_exists`); «Accesso con Google non riuscito. Riprova o accedi con email e password.»
 (ogni altro `google_*`).
@@ -87,7 +87,7 @@ password.» (`google_email_exists`); «Accesso con Google non riuscito. Riprova 
 
 ### 1.3 Recupero password: link, non OTP
 
-Il recupero password usa un **link via email** (Figma UC25). È una funzione diversa dalla verifica email, che
+Il recupero password usa un **link via email** (UC25). È una funzione diversa dalla verifica email, che
 resta OTP (§2.1). Non c'è conflitto.
 
 - `POST /api/auth/password/forgot` risponde 404 `email_not_found` se l'email non è registrata, altrimenti invia il link. Motivo: la registrazione rivela già le email esistenti (409 `email_in_use`); il rate limit `strict` resta.
@@ -111,14 +111,14 @@ resta OTP (§2.1). Non c'è conflitto.
 Campi: «Nome» (`Luca Rossi`), «Email» (`luca@example.com`), «Password» (placeholder «Scegli una password»).
 Consenso: «Accetta termini e informativa privacy per creare l'accou…» (troncato; `TODO(copy:38:548)`).
 
-Il Figma usa «Nome»; lo «username» di REG è superato. Il consenso a termini e informativa è obbligatorio e
+Il campo è «Nome»; lo «username» di REG è superato. Il consenso a termini e informativa è obbligatorio e
 `consentAt` + versione dei testi si salvano sull'utente.
 
 ### 2.2 Le tre verifiche
 
 **UC26 · Stato 2 · «Verifica il tuo profilo»**: un elenco di tre passi numerati.
 
-| # | Titolo Figma | Sottotitolo Figma | Meccanismo |
+| # | Titolo | Sottotitolo | Meccanismo |
 |---|---|---|---|
 | 1 | «Email verificata» | l'indirizzo (`luca@example.com`) | OTP via Resend |
 | 2 | «Conferma il telefono» | «Inserisci il codice ricevuto» | OTP via Telnyx Verify |
@@ -198,7 +198,7 @@ Il giocatore **può sempre parlare** con l'agente: chiedere informazioni, prepar
 
 **UC24 · «Il tuo account»**, sottotitolo `Nome · Identità verificata` (es. «Bruno Aquino · Identità verificata»).
 
-| Voce | Sottotitolo Figma | Contenuto |
+| Voce | Sottotitolo | Contenuto |
 |---|---|---|
 | Preferenze campi | «Ordine, esclusioni e modalità di prenotazione» | ordine globale, esclusioni, modalità auto (rimando a `01-flusso-prenotazione.md`, raggio 0-48 km) |
 | La tua posizione | «Roma, Monteverde» | indirizzo abituale e raggio massimo: la schermata salva posizione e raggio insieme («Salva posizione predefinita») |
@@ -224,7 +224,7 @@ iniziale (REG §7.3) non esiste. Il progetto futuro è in `docs/futuro/` (WAL, B
 **Schermata «LE TUE COMUNICAZIONI»**: titolo «Il tuo agente, dove vuoi tu.» e sottotitolo «Scegli il tuo canale
 preferito per gli aggiornamenti.» Tre card:
 
-| Canale | Stato | Azione Figma |
+| Canale | Stato | Azione |
 |---|---|---|
 | WhatsApp | «Collegato», badge «✓ Canale principale» | (è già il principale) |
 | Telegram | «Da collegare» | «Collega Telegram» |
@@ -447,7 +447,7 @@ canale o il pulsante non compare. Nessun provider è simulato.
 - [ ] Il wizard non ripete i passi completati.
 
 **Account**
-- [ ] Le quattro voci di UC24 con i testi del Figma; nessun wallet, credito o bonus; «Note di progetto» assente.
+- [ ] Le quattro voci di UC24 con i testi del design; nessun wallet, credito o bonus; «Note di progetto» assente.
 - [ ] Email, telefono e identità visibili come tre stati distinti.
 
 **Canali**

@@ -2,7 +2,7 @@
 
 Fonti, in ordine di precedenza: decisioni di progetto (piano "Decisioni prese") > flusso operativo 25/10 (FO) > mockup HTML in `docs/riferimenti/mockup-site/` (copy e struttura delle schermate) > vecchio piano ADM in `docs/archivio/` (solo regole di dominio ancora valide).
 
-Il Figma ha l'admin su una pagina non leggibile: per testi e layout fa fede il mockup. Il mockup è un prototipo misto: si ignorano wallet, abbonamenti giocatore, link email e la pagina "Note di progetto" (rimossa).
+Per testi e layout fa fede l'admin implementato (D5); il mockup è un prototipo misto: si ignorano wallet, abbonamenti giocatore, link email e la pagina "Note di progetto" (rimossa).
 
 Segnaposto per il copy: `{agentName}` (env `AGENT_NAME`) e `{serviceName}` (env `BRAND_SERVICE_NAME`). Nel mockup compaiono come «Orietta» e «Digital Mop»; vanno sempre sostituiti dal segnaposto, mai scritti letterali.
 
@@ -118,24 +118,24 @@ Tab (segmenti): «Panoramica», «Anagrafica», «Campi», «Contatti», «Reper
 
 Intestazione: eyebrow «NUOVA STRUTTURA», titolo «Una nuova possibilità di gioco.», sottotitolo «Configura la struttura in sei passaggi o conserva una bozza.»
 
-> **Fonte del wizard.** Figma admin, nodo 90:512, scaricato offline in `docs/figma/admin/` (frame `wizard-0`…`wizard-5`, `wizard-success`; PNG in `docs/figma/admin/png/`). Il mockup `docs/riferimenti/mockup-site/` non è più la fonte (D5).
+> **Fonte del wizard.** Il wizard implementato (passi 0–5 e conferma finale). Il mockup `docs/riferimenti/mockup-site/` non è più la fonte (D5).
 
 Indicatore passi: «1. Anagrafica», «2. Campi», «3. Contatti», «4. Reperibilità», «5. Disdette», «6. Riepilogo» (il passo corrente è pieno, gli altri chiari); nella scheda: contatore «n / 6» e titolo del passo. Pulsanti: «← Indietro» (dal passo 2), «Salva bozza», «Continua →»; al passo 6 il primario è «Attiva struttura».
 
-| Passo | Contenuto (testi del Figma) |
+| Passo | Contenuto (testi del design) |
 |---|---|
 | 1 Anagrafica | «Nome struttura», «Indirizzo» (autocompletamento Photon), «Civico» (facoltativo), «CAP» (scritto dall'admin, 5 cifre); Comune e Provincia dalla scelta (griglia a due colonne) |
-| 2 Campi | «Nome primo campo» e «Tipologia» (Calcio a 5/7/8/9/11) affiancati; «Ambiente del campo» come due schede radio: **Outdoor** «All'aperto», **Indoor** «Al coperto» (obbligatorio, nessun predefinito); «Prezzo per 90 minuti (€)». Il Figma mostra un solo campo; il wizard permette di aggiungerne altri («+ Aggiungi un altro campo») perché una struttura reale ne ha più d'uno |
-| 3 Contatti | Select «Canale prioritario» (valore «Telefonata»: il telefono è il canale principale predefinito, D2 bis; WhatsApp, Telegram, Email compaiono disabilitati «Da verificare» finché il gestore non li verifica), «Recapito» (telefono E.164), checkbox «Autorizzazione operativa registrata». In più rispetto al Figma, per il modello di produzione: «Nome del referente», nota sul fallback telefonico e invito del gestore via email (la verifica del telefono la completa il gestore: senza di essa la struttura non è attivabile, 5.3) |
+| 2 Campi | «Nome primo campo» e «Tipologia» (Calcio a 5/7/8/9/11) affiancati; «Ambiente del campo» come due schede radio: **Outdoor** «All'aperto», **Indoor** «Al coperto» (obbligatorio, nessun predefinito); «Prezzo per 90 minuti (€)». Il design mostra un solo campo; il wizard permette di aggiungerne altri («+ Aggiungi un altro campo») perché una struttura reale ne ha più d'uno |
+| 3 Contatti | Select «Canale prioritario» (valore «Telefonata»: il telefono è il canale principale predefinito, D2 bis; WhatsApp, Telegram, Email compaiono disabilitati «Da verificare» finché il gestore non li verifica), «Recapito» (telefono E.164), checkbox «Autorizzazione operativa registrata». In più rispetto al design, per il modello di produzione: «Nome del referente», nota sul fallback telefonico e invito del gestore via email (la verifica del telefono la completa il gestore: senza di essa la struttura non è attivabile, 5.3) |
 | 4 Reperibilità | Testo «Fascia feriale del canale prioritario. Potrai aggiungere altre fasce ed eccezioni nella scheda.»; «Dalle», «Alle» (predefiniti 09:00 / 19:00, applicati da lunedì a venerdì); nota «Sabato e domenica: non contattare. Fuso Europe/Rome.» |
 | 5 Disdette | «Preavviso minimo per disdetta gratuita (ore)» (predefinito 24); testo «Applicato a tutti i campi. Nessuna penale economica viene configurata nella scheda.» |
-| 6 Riepilogo | Tabella «Configurazione» / «Valore»: Struttura, Indirizzo, Comune, CAP, (per ogni campo: Campo, Tipologia, Ambiente in minuscolo come nel Figma, «Prezzo 90 min (€)»), Canale, Recapito, Dalle, Alle, «Preavviso (ore)». Nota «Controlli completati» + «Anagrafica, campo, prezzo, recapito, fascia, autorizzazione e termine di disdetta sono presenti.» (se mancano requisiti, al suo posto l'elenco di 5.3); avviso «Coordinate non verificate: nessuna distanza viene calcolata.» |
+| 6 Riepilogo | Tabella «Configurazione» / «Valore»: Struttura, Indirizzo, Comune, CAP, (per ogni campo: Campo, Tipologia, Ambiente in minuscolo come nel design, «Prezzo 90 min (€)»), Canale, Recapito, Dalle, Alle, «Preavviso (ore)». Nota «Controlli completati» + «Anagrafica, campo, prezzo, recapito, fascia, autorizzazione e termine di disdetta sono presenti.» (se mancano requisiti, al suo posto l'elenco di 5.3); avviso «Coordinate non verificate: nessuna distanza viene calcolata.» |
 
-Parti del Figma **non** implementate (D20): badge «MOCKUP · DATI DEMO», sezione sidebar «ESPLORA IL MOCKUP», «Note di progetto», footer «Proposta UX/UI · Ottobre 2026». Parole demo nei testi dei controlli, tolte: «Salva bozza demo» → «Salva bozza»; «Recapito dimostrativo» → «Recapito»; «Autorizzazione operativa registrata (simulazione)» → «Autorizzazione operativa registrata»; «Attiva struttura demo» → «Attiva struttura»; «Controlli completati nel percorso demo» → «Controlli completati».
+Parti del design **non** implementate (D20): badge «MOCKUP · DATI DEMO», sezione sidebar «ESPLORA IL MOCKUP», «Note di progetto», footer «Proposta UX/UI · Ottobre 2026». Parole demo nei testi dei controlli, tolte: «Salva bozza demo» → «Salva bozza»; «Recapito dimostrativo» → «Recapito»; «Autorizzazione operativa registrata (simulazione)» → «Autorizzazione operativa registrata»; «Attiva struttura demo» → «Attiva struttura»; «Controlli completati nel percorso demo» → «Controlli completati».
 
 Bozza: «Salva bozza» persiste server-side una `structure` in stato Bozza con i passi compilati (anche solo il nome); toast «Bozza conservata. Puoi riprendere dalla scheda della struttura.» La bozza compare nell'elenco con badge «Bozza» e si riprende con `/admin/strutture/nuova?bozza={id}`: il wizard ricarica anagrafica, campi, fascia e preavviso; il recapito salvato è mascherato dal server, quindi viene mostrato come segnaposto e **non** viene riscritto finché non lo si modifica. «Attiva struttura» è una transizione distinta (5.3).
 
-Conferma finale (frame `wizard-success`): modale sopra il riepilogo con ✓, titolo «Struttura configurata.», testo «{nome} è pronta.» (il Figma dice «… è pronta nel percorso dimostrativo. Nessun dato viene inviato a un backend.», non vero in produzione), pulsante «Torna alle strutture» (anche ✕ riporta all'elenco).
+Conferma finale: modale sopra il riepilogo con ✓, titolo «Struttura configurata.», testo «{nome} è pronta.» (il design dice «… è pronta nel percorso dimostrativo. Nessun dato viene inviato a un backend.», non vero in produzione), pulsante «Torna alle strutture» (anche ✕ riporta all'elenco).
 
 ## 5. Stati
 
@@ -198,12 +198,12 @@ Copy dal mockup adattato:
 
 Si applica al **telefono fallback** (le notifiche sul canale preferito non hanno fasce di chiamata). Due modi equivalenti sullo stesso dato:
 
-Editor settimanale (Figma, frame `tab-Reperibilità`, `second-slot`, `exception`):
+Editor settimanale (tab «Reperibilità», seconda fascia, eccezione):
 - Card «Orari di contatto» con badge «EUROPE/ROME».
 - Select «Canale da configurare» (qui solo «Telefonata»; in passato elencava più canali).
 - Sette righe lunedì-domenica: checkbox giorno, «Inizio fascia {giorno}», «Fine fascia {giorno}», pulsante «+ Fascia». Domenica disabilitata di default.
 - Pulsanti «Copia lunedì sui feriali», «+ Eccezione per data», «Salva orari».
-- «+ Eccezione per data» apre il modale «Eccezione di reperibilità»: «Data», «Tipo» (select: «Chiusura straordinaria» = giorno non contattabile; «Apertura straordinaria» = fascia aggiuntiva con «Dalle»/«Alle», voce non presente nel Figma, che mostra solo la prima), «Nota interna» (testo libero fino a 200 caratteri, salvato in `call_windows.note`, mai mostrato al gestore) e «Salva eccezione». Le eccezioni compaiono sotto le righe dei giorni con «Modifica» e «Rimuovi eccezione» e si salvano con «Salva orari».
+- «+ Eccezione per data» apre il modale «Eccezione di reperibilità»: «Data», «Tipo» (select: «Chiusura straordinaria» = giorno non contattabile; «Apertura straordinaria» = fascia aggiuntiva con «Dalle»/«Alle», voce non presente nel design, che mostra solo la prima), «Nota interna» (testo libero fino a 200 caratteri, salvato in `call_windows.note`, mai mostrato al gestore) e «Salva eccezione». Le eccezioni compaiono sotto le righe dei giorni con «Modifica» e «Rimuovi eccezione» e si salvano con «Salva orari».
 - Nota: «Sono orari di contatto, non orari di apertura o disponibilità di gioco. Un giorno disabilitato non consente contatti.»
 
 Widget fasce di chiamata (stesso widget di UC34 lato gestore, `PUT /admin/api/structures/:id/call-windows`):
@@ -223,7 +223,7 @@ Regole: fuso `Europe/Rome` con ora legale; timestamp in UTC; senza fascia valida
 - Contatti della struttura = canali del gestore (`channel_links`: telegram/whatsapp/email, principale) + `call_windows`; non c'è una tabella separata di priorità.
 - Un campo preesistente senza ambiente richiede classificazione dall'admin: nessun valore inventato.
 - Le prenotazioni confermate conservano snapshot di struttura, campo, inizio, durata (90'), prezzo e `cancellationFreeWindowMinutes`. Modifiche successive non agiscono retroattivamente.
-- Il seed demo usa i nomi del Figma (Circolo degli Ulivi con Campo 1/2/3 di 5/7/11 a €65/100/180, ecc.).
+- Il seed demo usa i nomi del design (Circolo degli Ulivi con Campo 1/2/3 di 5/7/11 a €65/100/180, ecc.).
 
 ## 8. Disponibilità (sola lettura)
 

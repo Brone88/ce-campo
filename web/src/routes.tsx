@@ -51,7 +51,7 @@ export interface AppRoute {
   access?: Access;
 }
 
-/** Tutte le route della PWA (docs/05-figma-map.md) e dell'admin (docs/06-admin.md). */
+/** Tutte le route della PWA (docs/05-mappa-schermate.md) e dell'admin (docs/06-admin.md). */
 export const routes: AppRoute[] = [
   { path: "/", element: <Landing /> },
   { path: "/termini", element: <Terms /> },

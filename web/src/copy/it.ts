@@ -3,11 +3,11 @@ import { generated, generatedPending } from "./generated";
 import { app, appPending } from "./app";
 import { adminCopy, adminPending } from "./admin";
 
-/** Catalogo italiano completo: `core` (componenti condivisi) + `generated` (docs/figma/copy.json). */
+/** Catalogo italiano completo: `core` (componenti condivisi) + `generated` (catalogo base). */
 export const it = { ...generated, ...core, ...app, ...adminCopy } as const;
 export type CopyKey = keyof typeof it;
 
-/** Chiavi il cui testo è completato a mano e va riletto sul Figma (TODO(copy:<id>)). */
+/** Chiavi il cui testo è completato a mano, da riguardare (TODO(copy:<id>)). */
 export const pendingCopy: readonly CopyKey[] = [...generatedPending, ...corePending, ...appPending, ...adminPending];
 
 export type CopyVars = Record<string, string | number>;

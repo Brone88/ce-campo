@@ -1,4 +1,4 @@
-/* «Dove ti trovi di solito?» (Figma 106:2863). Solo il contenitore dichiara l'altezza; gli altri blocchi si dispongono con le spaziature. */
+/* «Dove ti trovi di solito?». Solo il contenitore dichiara l'altezza; gli altri blocchi si dispongono con le spaziature. */
 .eyebrow {
   margin-bottom: var(--space-2);
   color: var(--color-muted);

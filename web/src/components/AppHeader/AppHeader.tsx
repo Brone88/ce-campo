@@ -12,7 +12,7 @@ interface AppHeaderProps {
   bell?: ReactNode;
 }
 
-/** Campanella decorativa del giocatore: nessun link, nessun pallino (Figma 71:1274). */
+/** Campanella decorativa del giocatore: nessun link, nessun pallino. */
 export function HeaderBell() {
   return (
     <span className={styles.bell} aria-hidden="true">

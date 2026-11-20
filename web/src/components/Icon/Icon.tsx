@@ -73,10 +73,10 @@ const ICONS: Record<IconName, LucideIcon> = {
   info: Info,
 };
 
-/** Stroke in unità viewBox (24): il Figma lo dà come box × 1,5 / 24; solo invio e matita sono a 1,7. */
+/** Stroke in unità viewBox (24): box × 1,5 / 24; solo invio e matita sono a 1,7. */
 const STROKE: Partial<Record<IconName, number>> = { send: 1.7, edit: 1.7 };
 
-/** Icone piene: il radio scelto è lo stesso cerchio del vuoto, riempito (● / ○ del Figma). */
+/** Icone piene: il radio scelto è lo stesso cerchio del vuoto, riempito (● / ○). */
 const FILLED: ReadonlySet<IconName> = new Set<IconName>(["radio-on", "star"]);
 
 /** Icona decorativa: la larghezza viene dal contesto, l'altezza da aspect-ratio. Colore = currentColor. */

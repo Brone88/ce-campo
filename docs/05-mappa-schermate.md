@@ -1,0 +1,373 @@
+# 05 · Mappa schermate ↔ regole ↔ implementazione
+
+Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-decisioni.md`) e API. L'admin è descritto in `06-admin.md`.
+
+## UC 01 · Giocatore · Accesso alla prenotazione
+
+- **Route PWA:** /prenota (chat home); gate «Completa il tuo accesso»
+- **Regola:** 02 §3 gate; 01 §1
+- **Backend:** GET /api/me, GET /api/config
+
+- 01 / Ciao Luca, giochiamo?
+- 02 / Completa il tuo accesso
+
+## UC 02 · Giocatore · Richiesta in chat e voce
+
+- **Route PWA:** /prenota chat + dettatura
+- **Regola:** 01 §2.2
+- **Backend:** POST /api/chat, POST /api/chat/transcribe
+
+- 01 / Una partita, due parole.
+- 02 / Detta a Orietta
+- Chat giocatore
+
+## UC 03 · Giocatore · Riepilogo e modalità
+
+- **Route PWA:** /prenota/riepilogo
+- **Regola:** 01 §2.2; D3
+- **Backend:** POST /api/searches/preview, POST /api/searches
+
+- 01 / Prima di partire
+- 02 / Vuoi fare prima?
+
+## UC 04 · Giocatore · Ricerca con modulo
+
+- **Route PWA:** /prenota/modulo
+- **Regola:** 01 §2
+- **Backend:** GET /api/catalog, POST /api/searches/preview
+
+- 01 / Scegli la tua partita
+
+## UC 05 · Giocatore · Risultati progressivi
+
+- **Route PWA:** /prenota/ricerca/:id
+- **Regola:** 01 §4–5
+- **Backend:** GET /api/searches/:id, SSE /api/events
+
+- 01 / Sto verificando…
+- 02 / Un’alternativa è libera
+
+## UC 06 · Caso A · Prima scelta automatica
+
+- **Route PWA:** /prenota/ricerca/:id · /gestore (notifica)
+- **Regola:** 01 §5.1 punto 1, §6
+- **Backend:** arbitraggio dominio
+
+- 01 / Il tuo preferito è tuo.
+- 02 / Prenotazione effettuata
+
+## UC 07 · Caso B · Stessa prima scelta e FIFO
+
+- **Route PWA:** /prenota/ricerca/:id
+- **Regola:** 01 §5.1 FIFO
+- **Backend:** arbitraggio dominio
+
+- 01 / Luca · richiesta 14:58
+- 02 / Marco · richiesta 15:01
+
+## UC 08 · Caso C · Alternative in scelta manuale
+
+- **Route PWA:** /prenota/ricerca/:id
+- **Regola:** 01 §5.1 punto 3, §5.3
+- **Backend:** POST /api/searches/:id/options/:optionId/accept|decline
+
+- 01 / Andrea · 3ª scelta
+- 02 / Marco · 2ª scelta
+- 03 / Continuo a cercare
+
+## UC 09 · Caso D · Conferme simultanee
+
+- **Route PWA:** /prenota/ricerca/:id
+- **Regola:** 01 §5.2
+- **Backend:** commit atomico (EXCLUDE gist)
+
+- 01 / Andrea · conferma riuscita
+- 02 / Marco · disponibilità cambiata
+
+## UC 10 · Giocatore · Nessuna disponibilità
+
+- **Route PWA:** /prenota/ricerca/:id
+- **Regola:** 01 §4.6
+- **Backend:** —
+
+- 01 / Per ora nessun campo
+
+## UC 11 · Giocatore · Cambiare una ricerca
+
+- **Route PWA:** /prenota (chat)
+- **Regola:** 01 §2.2; D6
+- **Backend:** POST /api/searches/:id/cancel
+
+- 01 / Vuoi cambiare orario?
+- 02 / Ricerca interrotta
+
+## UC 12 · Giocatore · Dettaglio e storico
+
+- **Route PWA:** /storico, /storico/:bookingId
+- **Regola:** 01 §5.3
+- **Backend:** GET /api/bookings, GET /api/bookings/:id
+
+- 01 / Prenotazione confermata
+- 02 / Le tue partite
+- Storico
+
+## UC 13 · Gestore · Verifica anonima
+
+- **Route PWA:** /gestore (chat)
+- **Regola:** 03 §2
+- **Backend:** GET /api/gestore/checks
+
+- 01 / Il tuo segretario digitale
+
+## UC 14 · Gestore · Sì alla disponibilità
+
+- **Route PWA:** /gestore (chat)
+- **Regola:** 03 §2
+- **Backend:** POST /api/gestore/checks/:id/answer
+
+- 01 / Disponibilità registrata
+- 02 / Dalla verifica alla prenotazione
+
+## UC 15 · Gestore · No e intervallo occupato
+
+- **Route PWA:** /gestore (chat)
+- **Regola:** 03 §2
+- **Backend:** POST /api/gestore/checks/:id/answer {no, busyFrom, busyTo, reason}
+
+- 01 / Capito, aggiorniamo.
+- 02 / Calendario aggiornato
+
+## UC 16 · Caso E1 · Occupazione esterna tempestiva
+
+- **Route PWA:** /gestore (chat) + giocatore
+- **Regola:** 03 §3; 01 §4.7
+- **Backend:** POST /api/gestore/external-events
+
+- 01 / Una telefonata, aggiornato.
+- 02 / Registrato e condiviso
+- 03 / Giocatore · risultato aggiornato
+
+## UC 17 · Conflitto · Segnalazione e consenso
+
+- **Route PWA:** /gestore/prenotazioni/:id/variazione · /storico/:id
+- **Regola:** 03 §7; 01 §8
+- **Backend:** POST /api/bookings/:id/conflict, POST /api/bookings/:id/alternatives/:optionId/accept
+
+- 01 / Che cosa è cambiato?
+- 02 / Problema segnalato
+- 03 / Problema segnalato dalla struttura
+- 04 / Valuta l’alternativa
+
+## UC 18 · Gestore · Chat, Calendario, Account
+
+- **Route PWA:** /gestore, /gestore/calendario, /gestore/account
+- **Regola:** 03 §6, §9
+- **Backend:** GET /api/gestore/calendar
+
+- Chat gestore
+- Calendario
+- Account gestore
+
+## UC 19 · Gestore · Liberare un campo esterno
+
+- **Route PWA:** /gestore (chat)
+- **Regola:** 03 §3
+- **Backend:** DELETE /api/gestore/external-events/:id
+
+- 01 / Una disdetta, un nuovo spazio.
+- 02 / Campo di nuovo libero
+
+## UC 20 · Gestore · Prenotazione e origine
+
+- **Route PWA:** /gestore/prenotazioni/:id, /gestore/eventi/:id
+- **Regola:** 03 §3–4
+- **Backend:** GET /api/gestore/bookings/:id
+
+- 01 / Prenotazione effettuata
+- 02 / Evento esterno
+
+## UC 21 · Gestore · Notifiche sul canale scelto
+
+- **Route PWA:** template WhatsApp/Telegram
+- **Regola:** 03 §4
+- **Backend:** outbox notifiche
+
+- 01 / Prenotazione effettuata
+- 02 / Prenotazione effettuata
+
+## UC 22 · Gestore · Prova e abbonamento
+
+- **Route PWA:** /gestore/account/abbonamento
+- **Regola:** 03 §8; D1
+- **Backend:** GET/PUT /api/gestore/service-state (contatore consumi rimosso: D19)
+
+- setup
+- trial
+- ending
+- active
+- expired
+
+## UC 23 · Sistema · Deduplica e sovrapposizioni
+
+- **Route PWA:** —
+- **Regola:** 01 §4.4, §5.2
+- **Backend:** single-flight + EXCLUDE gist
+
+- 01 / Una verifica per tutti
+- 02 / Orario sovrapposto
+
+## UC 24 · Giocatore · Account e canali
+
+- **Route PWA:** /account, /account/canali
+- **Regola:** 02 §4–6
+- **Backend:** /api/me/channels/*
+
+- Account giocatore
+- Canali giocatore
+
+### La tua posizione
+
+- La tua posizione — `web/src/pages/player/Position.tsx` (`/account/posizione`); testi in `web/src/copy/app.ts`
+
+### Elimina account
+
+Aggiunge anche la sezione «Gestione account» in fondo all'Account giocatore e gestore.
+
+- Elimina account · giocatore (sezione «Gestione account» + dialog «Conferma eliminazione») — `web/src/components/AccountDeletion/` in `pages/player/Account.tsx`
+- Richiesta inviata · giocatore — pagina pubblica `/account/eliminato?ruolo=giocatore`
+- Elimina account · gestore — `web/src/components/AccountDeletion/` in `pages/gestore/Account.tsx`
+- Richiesta inviata · gestore — `/account/eliminato?ruolo=gestore`
+
+Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
+
+### Notifiche gestore
+
+- Notifiche · Calendario con dettaglio verifica · Calendario con dettaglio prenotazione — `web/src/pages/gestore/Notifications.tsx` (`/gestore/notifiche`), `Bell.tsx` (campanella in `AppHeader`), `NotificationDetail.tsx` e `CheckAnswer.tsx` in `Calendar.tsx` (`/gestore/calendario?verifica=` / `?prenotazione=`); testi in `web/src/copy/app.ts` (`gestore.notifiche.*`, `gestore.calendar.*`)
+
+## UC 25 · Giocatore · Accesso e recupero
+
+- **Route PWA:** /accedi, /recupera
+- **Regola:** 02 §1
+- **Backend:** /api/auth/login, /api/auth/password/*, /api/auth/passkey/*, /api/auth/google/*
+
+- 01 / Bentornato in campo.
+- 02 / Recupera l’accesso
+- 03 / Controlla i dati
+
+## UC 26 · Giocatore · Registrazione e verifiche
+
+- **Route PWA:** /registrati, /verifiche (wizard, senza menu, con «Salta»), /account/verifiche (con menu, senza «Salta»; F10)
+- **Regola:** 02 §2
+- **Backend:** /api/auth/register, /api/auth/email/otp/*, /api/auth/phone/otp/*, /identity/spid/*
+
+- 01 / La tua prossima partita.
+- 02 / Verifica il tuo profilo
+- 03 / Sei pronto a prenotare.
+
+## UC 27 · Gestore · Registrazione, indirizzo e campi
+
+- **Route PWA:** /gestore/registrazione, /gestore/account/struttura, /gestore/account/campi
+- **Regola:** 03 §1
+- **Backend:** /api/gestore/register, /api/gestore/structure, /api/gestore/fields
+
+- Campi
+- Dati struttura
+- Registrazione
+- OTP
+- Modifica campo
+
+## UC 28 · Gestore · Revoca delega
+
+- **Route PWA:** /gestore (chat), /gestore/calendario
+- **Regola:** 03 §6
+- **Backend:** POST /api/gestore/delegations/:id/revoke
+
+- 01 / Riprendi controllo
+- 02 / Controllo ripreso
+
+## UC 29 · Giocatore · Preferenze globali
+
+- **Route PWA:** /account/preferenze
+- **Regola:** 01 §2.1
+- **Backend:** GET/PUT /api/me/prefs
+
+- 01 / Le mie preferenze
+- 02 / Come vuoi prenotare di solito?
+- 03 / La prima scelta effettiva
+
+## UC 30 · Giocatore · Automatica e disponibilità immediata
+
+- **Route PWA:** /prenota/ricerca/:id
+- **Regola:** 01 §0.6, §0.14
+- **Backend:** arbitraggio dominio
+
+- 01 / Prenotato: Arena Sport
+- 02 / Il primo della tua ricerca
+- 03 / Disponibile subito
+
+## UC 31 · Gestore · Delega singolo slot
+
+- **Route PWA:** /gestore/calendario
+- **Regola:** 03 §6
+- **Backend:** POST /api/gestore/delegations {single}
+
+- 01 / Slot selezionato
+- 02 / Stai affidando a Orietta
+- 03 / Delega attiva
+
+## UC 32 · Gestore · Delega multipla e collisioni
+
+- **Route PWA:** /gestore/calendario
+- **Regola:** 03 §6
+- **Backend:** POST /api/gestore/delegations/preview|{multi}
+
+- 01 / Affida una fascia
+- 02 / Selezione salvata
+
+## UC 33 · Gestore · Deleghe ricorrenti
+
+- **Route PWA:** /gestore/calendario/ricorrenza
+- **Regola:** 03 §6
+- **Backend:** POST /api/gestore/delegations/preview|{recurring}
+
+- 01 / Affida una ricorrenza
+- 02 / Riepilogo ricorrenza
+
+## UC 34 · Gestore · Canali verificati e fallback
+
+- **Route PWA:** /gestore/account/canali
+- **Regola:** 03 §5; D2, D2 bis
+- **Backend:** GET/PUT /api/gestore/channels, PUT /api/gestore/call-windows
+
+- Canali
+- Orari chiamate
+
+## UC 35 · Gestore · Telefonata e mancata risposta
+
+- **Route PWA:** — (telefonata)
+- **Regola:** 03 §4–5
+- **Backend:** job retry chiamata Telnyx
+
+- 01 / Orietta ti informa
+- 02 / Nessuna risposta
+
+## UC 36 · Calendario · Settimana e selezione
+
+- **Route PWA:** /gestore/calendario?vista=settimana
+- **Regola:** 03 §6
+- **Backend:** GET /api/gestore/calendar
+
+- 01 / Una settimana in campo
+- 02 / Selezione da tastiera
+
+## Componenti
+
+- Chat / Orietta
+- Chat / Giocatore
+- Risultato / pending
+- Risultato / available
+- Risultato / booked
+- Risultato / unavailable
+- Risultato / lost
+- Risultato / external
+- Risultato / conflict

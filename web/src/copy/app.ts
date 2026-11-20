@@ -61,9 +61,9 @@ export const app = {
   "verify.codeSent": "Codice inviato.", // TODO(copy:app)
   "verify.spid": "Verifica con SPID", // TODO(copy:app)
   "verify.identityError": "Verifica dell’identità non riuscita. Riprova.", // TODO(copy:app)
-  "verify.continue": "Continua", // TODO(copy:app): non nel Figma, scelto dall'utente
-  "verify.skip": "Salta", // TODO(copy:app): non nel Figma, approvato
-  "verify.skipNote": "Senza email e identità verificate non potrai prenotare. Puoi completarle anche più tardi dal tuo account.", // TODO(copy:app): non nel Figma, approvato
+  "verify.continue": "Continua", // TODO(copy:app): scelto dall'utente
+  "verify.skip": "Salta", // TODO(copy:app): approvato
+  "verify.skipNote": "Senza email e identità verificate non potrai prenotare. Puoi completarle anche più tardi dal tuo account.", // TODO(copy:app): approvato
 
   // Modulo di ricerca (UC04)
   "form.sportOption": "Calcetto {n}", // TODO(copy:app)
@@ -81,7 +81,7 @@ export const app = {
   "prefs.structureExcludedNote": "Una struttura esclusa non verrà contattata né prenotata, anche se è libera.", // TODO(copy:app): le preferenze sono per struttura
   "search.form.autoBooking": "Prenotazione automatica", // TODO(copy:app)
   "search.recap.start": "Avvia ricerca disponibilità", // TODO(copy:app)
-  "search.recap.excludedStructuresNote": "Sono escluse le strutture che hai disattivato. I prezzi sono quelli autorizzati.", // TODO(copy:app): il Figma parla di campi
+  "search.recap.excludedStructuresNote": "Sono escluse le strutture che hai disattivato. I prezzi sono quelli autorizzati.", // TODO(copy:app): le preferenze sono per struttura
   // Lista delle strutture per singola ricerca (Trello #77): testi approvati dall'utente il 20/11
   "search.structures.title": "Strutture", // TODO(copy:app)
   "search.structures.excluded": "Esclusa", // TODO(copy:app)
@@ -124,8 +124,7 @@ export const app = {
   "account.phone": "Telefono", // TODO(copy:app)
   "account.positionNone": "Non impostata", // TODO(copy:app)
 
-  // La tua posizione. Le prime voci sono il testo del frame Figma 106:2863 (docs/figma/player/position-106-2863.txt):
-  // non sta in copy.json (dump 29:223), quindi e scritto qui senza TODO. Le ultime sono stati che il frame non disegna.
+  // La tua posizione. Le prime voci sono il testo della schermata; le ultime sono stati che non disegna.
   "position.eyebrow": "IL TUO PUNTO DI PARTENZA",
   "position.title": "Dove ti trovi di solito?",
   "position.lede": "La nuova ricerca parte da qui. Puoi cambiare zona per una singola partita.",
@@ -138,7 +137,7 @@ export const app = {
   "position.radiusMax": "48 km", // il frame scrive «100 km»
   "position.hint": "Cerca un indirizzo oppure usa la posizione del dispositivo.",
   "position.save": "Salva posizione predefinita",
-  "position.storedNote": "Preferenza salvata sul dispositivo  ⓘ", // il salvataggio e sul server: da correggere in Figma
+  "position.storedNote": "Preferenza salvata sul dispositivo  ⓘ", // il salvataggio e sul server: da correggere
   "position.searching": "Cerco indirizzi…", // TODO(copy:app)
   "position.none": "Nessun indirizzo trovato. Aggiungi la città.", // TODO(copy:app)
   "position.unavailable": "Ricerca indirizzi non disponibile. Riprova.", // TODO(copy:app)
@@ -241,7 +240,7 @@ export const app = {
   // Gestore: canali e fasce (UC34)
   "gestore.channels.removeRange": "Rimuovi fascia", // TODO(copy:app)
   "gestore.channels.saved": "Disponibilità salvata.", // TODO(copy:app)
-  // Il Figma aggiunge «Nessuna chiamata reale nella demo.»: tolta su richiesta dell'utente (2026-11-18), la demo non c'è più.
+  // «Nessuna chiamata reale nella demo.» non c'è: tolta su richiesta dell'utente (2026-11-18), la demo non c'è più.
   "gestore.channels.queste-fasce-riguardano-solo-le-chia": "Queste fasce riguardano solo le chiamate di fallback al gestore. Gli aggiornamenti sul canale principale continuano ad arrivare.",
   "gestore.channels.summaryLine": "{days} · {range}", // TODO(copy:app)
   "gestore.channels.invalidRange": "Controlla gli orari: le fasce devono avere inizio prima della fine e non sovrapporsi.", // TODO(copy:app)
@@ -255,8 +254,8 @@ export const app = {
   "gestore.register.username": "Username (facoltativo)", // Richiesta utente 2026-11-08
   "gestore.register.passwordRepeat": "Ripeti password", // Richiesta utente 2026-11-08
   "gestore.register.passwordMismatch": "Le password non coincidono.", // Richiesta utente 2026-11-08
-  "gestore.register.invitedEmail": "Email invitata", // Figma «Gestore · Registrazione da invito»
-  "gestore.verifiche.skipNote": "Puoi collegare i canali anche più tardi da «Canali e notifiche».", // TODO(copy:app): non nel Figma
+  "gestore.register.invitedEmail": "Email invitata",
+  "gestore.verifiche.skipNote": "Puoi collegare i canali anche più tardi da «Canali e notifiche».", // TODO(copy:app)
   "gestore.otp.invalid": "Codice non valido. Riprova.", // TODO(copy:app)
   "gestore.otp.expired": "Il codice è scaduto. Invia di nuovo.", // TODO(copy:app)
   "gestore.otp.cooldown": "Attendi qualche istante prima di richiedere un nuovo codice.", // TODO(copy:app)

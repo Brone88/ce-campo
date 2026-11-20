@@ -41,7 +41,7 @@
   background: var(--color-section);
 }
 
-/* Azioni distruttive (Figma 126:2641): raggio e testo come nel dialog di conferma. */
+/* Azioni distruttive: raggio e testo come nel dialog di conferma. */
 .danger,
 .dangerSecondary,
 .tertiary {

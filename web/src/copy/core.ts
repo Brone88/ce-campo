@@ -1,7 +1,6 @@
 /**
- * Chiavi semantiche usate dai componenti condivisi. I valori sono il testo del design
- * (docs/figma/copy.json, outline-29-223.txt); `{agentName}` e `{serviceName}` si
- * interpolano a runtime da GET /api/config.
+ * Chiavi semantiche usate dai componenti condivisi. I valori sono il testo dell'app.
+ * `{agentName}` e `{serviceName}` si interpolano a runtime da GET /api/config.
  */
 export const core = {
   // Intestazione (UC01 «Intestazione»). Il design scrive il wordmark in minuscolo e
@@ -31,7 +30,7 @@ export const core = {
   "mode.autoHelp":
     "Prenoto automaticamente la prima preferenza della ricerca. Per le alternative prenoto solo quando confermi.",
 
-  // Stati della card Risultato (docs/01 «Componenti e stati nel Figma»).
+  // Stati della card Risultato (docs/01 «Componenti e stati»).
   // Le etichette di stato non sono nel metadata dei symbol 29:252–29:276.
   "result.status.pending": "Verifica in corso", // TODO(copy:29:252)
   "result.status.available": "Disponibile, non riservato", // TODO(copy:29:256)
@@ -58,7 +57,7 @@ export const core = {
 
   // Dialog / Toast
   "ui.closeLabel": "Chiudi", // etichetta accessibile
-  "ui.infoLabel": "Informazioni", // TODO(copy:core): non presente in copy.json, testo proposto
+  "ui.infoLabel": "Informazioni", // TODO(copy:core): testo proposto
   "ui.dismiss": "Chiudi", // etichetta accessibile
 
   // Stati di caricamento della configurazione (non presenti nel design)
@@ -68,7 +67,7 @@ export const core = {
   // Pagine segnaposto: titoli delle route che non hanno un frame dedicato
   "page.soon": "In arrivo", // TODO(copy:page.soon)
 
-  // Admin: titoli delle route (frame non presenti nel Figma «Flusso 2026»; vedi docs/06-admin.md)
+  // Admin: titoli delle route (vedi docs/06-admin.md)
   "admin.login": "Accesso amministratore", // TODO(copy:admin)
   "admin.structures": "Gestione strutture", // TODO(copy:admin)
   "admin.structure": "Scheda struttura", // TODO(copy:admin)
