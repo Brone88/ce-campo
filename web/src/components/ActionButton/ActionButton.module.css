@@ -1,10 +1,10 @@
 /* Il contenitore porta l'unica altezza; il testo si centra con lo strut. */
 .action {
   display: inline-block;
-  width: 100%;
   height: var(--height-action);
+  padding: 0 var(--space-4);
   border: 1px solid transparent;
-  border-radius: calc(var(--height-action) / 2);
+  border-radius: var(--radius-sm);
   font-size: 13px;
   font-weight: 700;
   text-align: center;
@@ -20,64 +20,71 @@
   vertical-align: middle;
 }
 
+/* taglie */
+.sm {
+  height: var(--height-action-sm);
+  border-radius: var(--radius-xs);
+  font-size: var(--font-size-sm);
+}
+
+.xs {
+  height: var(--height-action-xs);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-xs);
+  font-size: var(--font-size-xs);
+}
+
+/* A tutta larghezza il padding non serve: la larghezza la dà il genitore. Dopo .xs, perché vinca. */
+.block {
+  width: 100%;
+  padding: 0;
+}
+
+/* varianti */
 .primary {
   background: var(--color-primary);
   color: var(--color-on-primary);
 }
 
-.primary:hover:not(:disabled) {
-  background: #0c2e23;
+.secondary {
+  background: var(--color-section);
+  color: var(--color-text);
 }
 
-.secondary,
+.tertiary,
 .radio {
   border-color: var(--color-rule);
   background: var(--color-surface);
   color: var(--color-text);
 }
 
-.secondary:hover:not(:disabled),
+.primary.danger {
+  background: var(--color-danger);
+}
+
+.secondary.danger {
+  color: var(--color-danger);
+}
+
+/* hover */
+.primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+.primary.danger:hover:not(:disabled) {
+  background: var(--color-danger-hover);
+}
+
+.secondary:hover:not(:disabled) {
+  background: var(--color-section-hover);
+}
+
+.tertiary:hover:not(:disabled),
 .radio:hover:not(:disabled) {
   background: var(--color-section);
 }
 
-/* Azioni distruttive: raggio e testo come nel dialog di conferma. */
-.danger,
-.dangerSecondary,
-.tertiary {
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-md);
-  font-weight: 600;
-}
-
-.danger {
-  background: var(--color-danger);
-  color: var(--color-on-primary);
-}
-
-.danger:hover:not(:disabled) {
-  background: var(--color-danger-hover);
-}
-
-.dangerSecondary,
-.tertiary {
-  background: var(--color-bg);
-}
-
-.dangerSecondary {
-  color: var(--color-danger);
-}
-
-.tertiary {
-  color: var(--color-text);
-}
-
-.dangerSecondary:hover:not(:disabled),
-.tertiary:hover:not(:disabled) {
-  background: var(--color-section);
-}
-
-/* radio-like, per i gruppi a più voci (le scelte a due voci usano RadioChoice). Il pallino è un'icona (Circle vuoto / pieno), non testo. */
+/* radio-like, per i gruppi a più voci (le scelte a due voci usano RadioChoice). Il pallino è un'icona, non testo. */
 .radio {
   font-weight: 400;
 }

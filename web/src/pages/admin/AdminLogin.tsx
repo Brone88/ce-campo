@@ -86,7 +86,7 @@ export function AdminLogin() {
             <FieldBox label={t("adm.login.password")}>
               {(id) => <FieldInput id={id} type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={notConfigured} />}
             </FieldBox>
-            <ActionButton type="submit" disabled={busy || notConfigured || config.isPending}>
+            <ActionButton size="sm" block type="submit" disabled={busy || notConfigured || config.isPending}>
               {t("adm.login.continue")}
             </ActionButton>
           </form>
@@ -98,7 +98,7 @@ export function AdminLogin() {
                 <FieldInput id={id} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required placeholder={t("adm.login.codeHint")} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
               )}
             </FieldBox>
-            <ActionButton type="submit" disabled={busy || code.length !== 6}>
+            <ActionButton size="sm" block type="submit" disabled={busy || code.length !== 6}>
               {t("adm.login.submit")}
             </ActionButton>
           </form>

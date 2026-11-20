@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Dialog } from "../../components/Dialog/Dialog";
@@ -117,28 +117,28 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
           <p>{t("adm.ov.statusBody")}</p>
           <div className={ui.actions}>
             {status === "draft" && (
-              <ActionButton className={ui.compact} onClick={() => open("activate")}>
+              <ActionButton size="sm" onClick={() => open("activate")}>
                 {t("adm.ov.activate")}
               </ActionButton>
             )}
             {status === "active" && (
-              <ActionButton variant="secondary" className={ui.compact} onClick={() => open("suspend")}>
+              <ActionButton variant="tertiary" size="sm" onClick={() => open("suspend")}>
                 {t("adm.ov.suspend")}
               </ActionButton>
             )}
             {status === "suspended" && (
-              <ActionButton variant="secondary" className={ui.compact} onClick={() => open("reactivate")}>
+              <ActionButton variant="tertiary" size="sm" onClick={() => open("reactivate")}>
                 {t("adm.ov.reactivate")}
               </ActionButton>
             )}
             {(status === "active" || status === "suspended") && (
-              <ActionButton variant="secondary" className={ui.compact} onClick={() => open("archive")}>
+              <ActionButton variant="tertiary" size="sm" onClick={() => open("archive")}>
                 {t("adm.ov.archive")}
               </ActionButton>
             )}
             <ActionButton
-              variant="secondary"
-              className={ui.compact}
+              variant="tertiary"
+              size="sm"
               onClick={() => {
                 remove.reset();
                 setDialog("delete");
@@ -151,14 +151,14 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
         <Card title={t("adm.ov.manager")}>
           <p>{manager ? [manager.name, manager.email].filter(Boolean).join(" · ") : t("adm.ov.noManager")}</p>
           <div className={ui.actions}>
-            <ActionButton variant="secondary" className={ui.compact} onClick={() => setDialog("assign")}>
+            <ActionButton variant="tertiary" size="sm" onClick={() => setDialog("assign")}>
               {t("adm.ov.assign")}
             </ActionButton>
-            <ActionButton variant="secondary" className={ui.compact} onClick={() => setDialog("invite")}>
+            <ActionButton variant="tertiary" size="sm" onClick={() => setDialog("invite")}>
               {t("adm.ov.invite")}
             </ActionButton>
             {manager && (
-              <ActionButton variant="secondary" className={ui.compact} onClick={() => assign.mutate(null)}>
+              <ActionButton variant="tertiary" size="sm" onClick={() => assign.mutate(null)}>
                 {t("adm.ov.remove")}
               </ActionButton>
             )}
@@ -175,9 +175,9 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
             )}
           </FieldBox>
         </Card>
-        <Link to={`/admin/report?structureId=${s.id}`} className={ui.segment}>
+        <ActionButton variant="tertiary" size="xs" to={`/admin/report?structureId=${s.id}`}>
           {t("adm.ov.report")}
-        </Link>
+        </ActionButton>
       </div>
 
       <Dialog
@@ -186,10 +186,10 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
         onClose={() => setConfirm(null)}
         actions={
           <>
-            <ActionButton variant="secondary" onClick={() => setConfirm(null)}>
+            <ActionButton variant="tertiary" size="sm" block onClick={() => setConfirm(null)}>
               {t("adm.cancel")}
             </ActionButton>
-            <ActionButton disabled={change.isPending} onClick={() => confirm && change.mutate(confirm)}>
+            <ActionButton size="sm" block disabled={change.isPending} onClick={() => confirm && change.mutate(confirm)}>
               {confirm ? t("adm.ov.confirmAction", { name: t(TARGET[confirm]) }) : ""}
             </ActionButton>
           </>
@@ -209,10 +209,10 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
         onClose={() => setDialog(null)}
         actions={
           <>
-            <ActionButton variant="secondary" onClick={() => setDialog(null)}>
+            <ActionButton variant="tertiary" size="sm" block onClick={() => setDialog(null)}>
               {t("adm.cancel")}
             </ActionButton>
-            <ActionButton disabled={remove.isPending} onClick={() => remove.mutate()}>
+            <ActionButton size="sm" block disabled={remove.isPending} onClick={() => remove.mutate()}>
               {t("adm.ov.delete")}
             </ActionButton>
           </>
@@ -232,7 +232,7 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
         title={t("adm.ov.assign")}
         onClose={() => setDialog(null)}
         actions={
-          <ActionButton disabled={assign.isPending || !userId} onClick={() => assign.mutate(userId.trim())}>
+          <ActionButton size="sm" block disabled={assign.isPending || !userId} onClick={() => assign.mutate(userId.trim())}>
             {t("adm.ov.assign")}
           </ActionButton>
         }
@@ -249,7 +249,7 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
           setInviteUrl(null);
         }}
         actions={
-          <ActionButton disabled={invite.isPending || !email} onClick={() => invite.mutate()}>
+          <ActionButton size="sm" block disabled={invite.isPending || !email} onClick={() => invite.mutate()}>
             {t("adm.ov.inviteSend")}
           </ActionButton>
         }

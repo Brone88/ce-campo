@@ -226,14 +226,9 @@
 .actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
   margin-top: var(--space-4);
-}
-
-.compact {
-  --height-action: 36px;
-  width: auto;
-  padding: 0 var(--space-4);
 }
 
 .small {

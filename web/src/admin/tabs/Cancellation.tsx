@@ -48,7 +48,7 @@ export function Cancellation({ structure }: { structure: Structure }) {
         {u && <p>{t("adm.cn.example", { n, until: t("adm.cn.until", { name: t(`adm.day.${u.day}` as CopyKey), when: u.time }) })}</p>}
         {save.isError && <ErrorBox>{errorInfo(save.error).code === "version_conflict" ? t("adm.reg.conflict") : t("adm.reg.invalid")}</ErrorBox>}
         <div className={ui.actions}>
-          <ActionButton type="submit" className={ui.compact} disabled={!valid || save.isPending}>
+          <ActionButton size="sm" type="submit" disabled={!valid || save.isPending}>
             {t("adm.cn.save")}
           </ActionButton>
         </div>

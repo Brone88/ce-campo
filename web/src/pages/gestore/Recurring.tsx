@@ -164,7 +164,7 @@ export function GestoreRecurring() {
         <FieldBox label={t("delegation.recurring.eccezioni")}>
           {(id) => <FieldInput id={id} type="date" value={draft} onChange={(e) => setDraft(e.target.value)} />}
         </FieldBox>
-        <ActionButton variant="secondary" disabled={!draft} onClick={addException}>
+        <ActionButton variant="tertiary" disabled={!draft} onClick={addException}>
           {t("delegation.addException")}
         </ActionButton>
         {exceptions.length > 0 && (

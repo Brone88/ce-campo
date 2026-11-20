@@ -123,14 +123,14 @@ export function CallWindowsEditor({ structureId, callWindows }: { structureId?: 
             {(id) => <FieldInput id={id} type="time" value={formatMinutes(r.end)} onChange={(e) => e.target.value && setRange(i, { end: parseTime(e.target.value) })} />}
           </FieldBox>
           {i === 1 && (
-            <ActionButton variant="secondary" onClick={() => setRanges((cur) => cur.slice(0, 1))}>
+            <ActionButton variant="tertiary" onClick={() => setRanges((cur) => cur.slice(0, 1))}>
               {t("gestore.channels.removeRange")}
             </ActionButton>
           )}
         </div>
       ))}
       {ranges.length < 2 && (
-        <ActionButton variant="secondary" onClick={() => setRanges((cur) => [...cur, { start: Math.min(1380, (cur[0]?.end ?? 1260) + 60), end: 1440 }])}>
+        <ActionButton variant="tertiary" onClick={() => setRanges((cur) => [...cur, { start: Math.min(1380, (cur[0]?.end ?? 1260) + 60), end: 1440 }])}>
           {t("gestore.channels.aggiungi-una-seconda-fascia")}
         </ActionButton>
       )}
@@ -210,7 +210,7 @@ export function GestoreChannels() {
                 {link}
               </ActionButton>
             )}
-            <ActionButton variant="secondary" disabled={!c.linked || c.isPrimary || primary.isPending} onClick={() => primary.mutate(c.provider)}>
+            <ActionButton variant="tertiary" disabled={!c.linked || c.isPrimary || primary.isPending} onClick={() => primary.mutate(c.provider)}>
               {t("gestore.channels.usa-come-principale")}
             </ActionButton>
           </section>
@@ -225,7 +225,7 @@ export function GestoreChannels() {
             </div>
             {data.contactPhone && <p className={g.muted}>{data.contactPhone}</p>}
             {!data.phone?.isPrimary && <p className={g.muted}>{t("gestore.channels.agentname-puo-chiamarti-come-alterna")}</p>}
-            <ActionButton variant="secondary" disabled={!data.phone?.verified || data.phone?.isPrimary || primary.isPending} onClick={() => primary.mutate("phone")}>
+            <ActionButton variant="tertiary" disabled={!data.phone?.verified || data.phone?.isPrimary || primary.isPending} onClick={() => primary.mutate("phone")}>
               {t("gestore.channels.usa-come-principale")}
             </ActionButton>
           </section>
@@ -233,7 +233,7 @@ export function GestoreChannels() {
 
         {data && <CallWindowsEditor key={`${active?.id}:${data.callWindows.windows.map((w) => `${w.dayOfWeek}${w.startMinute}${w.endMinute}`).join()}`} structureId={active?.id} callWindows={data.callWindows} />}
 
-        <ActionButton variant="secondary" to="/gestore/account">
+        <ActionButton variant="tertiary" to="/gestore/account">
           {t("gestore.subscription.torna-all-account")}
         </ActionButton>
       </div>

@@ -6,10 +6,12 @@
   --color-text: #15352b;
   --color-muted: #52665d;
   --color-primary: #123c2e;
+  --color-primary-hover: #0c2e23; /* oggi scritto a mano in ActionButton.module.css */
   --color-on-primary: #ffffff;
   --color-lime: #d4ef7c;
   --color-accent: #718b3e;
   --color-section: #e9edde;
+  --color-section-hover: #dde3cf; /* hover del secondario: un passo sotto --color-section */
   --color-bubble: #f8faef;
   --color-rule: #d4dbcb;
   --color-available-bg: #f1f7e7;
@@ -57,12 +59,15 @@
   --gutter: 24px;
 
   /* raggi */
+  --radius-xs: 7px;
   --radius-sm: 10px;
   --radius-md: 16px;
   --radius-lg: 20px;
 
   /* altezze dei contenitori */
   --height-action: 48px;
+  --height-action-sm: 40px;
+  --height-action-xs: 32px;
   --height-composer: 60px;
   --height-nav: 69px;
   --height-field-input: 56px;

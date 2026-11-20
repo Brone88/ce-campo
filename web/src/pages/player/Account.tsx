@@ -45,7 +45,7 @@ export function Account() {
         <Row icon="account" arrow title={t("account.dati-e-sicurezza")} subtitle={t("account.profilo-e-verifiche")} to="/account/verifiche" />
       </div>
       <AccountDeletion role="giocatore" />
-      <ActionButton variant="secondary" onClick={() => void logout()}>
+      <ActionButton variant="tertiary" onClick={() => void logout()}>
         {t("account.logout")}
       </ActionButton>
     </PlayerFrame>

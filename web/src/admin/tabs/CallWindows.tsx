@@ -148,9 +148,9 @@ export function CallWindows({ structureId, view }: { structureId: string; view: 
               {day.ranges.map((r, i) => (
                 <span key={i} className={ui.dayRange}>
                   {i > 0 && (
-                    <button type="button" className={ui.segment} onClick={() => patchDay(d, { ranges: day.ranges.filter((_, j) => j !== i) })}>
+                    <ActionButton variant="tertiary" size="xs" onClick={() => patchDay(d, { ranges: day.ranges.filter((_, j) => j !== i) })}>
                       {t("adm.cw.removeRange")}
-                    </button>
+                    </ActionButton>
                   )}
                   <FieldInput type="time" aria-label={t("adm.cw.start", { name: t(dayKey(d)) })} value={r.start} disabled={!day.enabled} onChange={(e) => setRange(d, i, { start: e.target.value })} />
                   <span aria-hidden="true">—</span>
@@ -158,9 +158,9 @@ export function CallWindows({ structureId, view }: { structureId: string; view: 
                 </span>
               ))}
               {day.enabled && day.ranges.length < 2 && (
-                <button type="button" className={ui.segment} onClick={() => patchDay(d, { ranges: [...day.ranges, { start: "16:00", end: "19:00" }] })}>
+                <ActionButton variant="tertiary" size="xs" onClick={() => patchDay(d, { ranges: [...day.ranges, { start: "16:00", end: "19:00" }] })}>
                   {t("adm.cw.addRange")}
-                </button>
+                </ActionButton>
               )}
             </div>
           );
@@ -171,25 +171,25 @@ export function CallWindows({ structureId, view }: { structureId: string; view: 
           {exceptions.map((e, i) => (
             <li key={`${e.date}-${i}`}>
               {[e.date, e.enabled ? `${t("adm.cw.exOpen")} ${e.start}–${e.end}` : t("adm.cw.exClosed"), e.note].filter((v) => v !== "").join(" · ")}{" "}
-              <button type="button" className={ui.segment} onClick={() => openException(i)}>
+              <ActionButton variant="tertiary" size="xs" onClick={() => openException(i)}>
                 {t("adm.edit")}
-              </button>{" "}
-              <button type="button" className={ui.segment} onClick={() => setExceptions(exceptions.filter((_, j) => j !== i))}>
+              </ActionButton>{" "}
+              <ActionButton variant="tertiary" size="xs" onClick={() => setExceptions(exceptions.filter((_, j) => j !== i))}>
                 {t("adm.cw.removeException")}
-              </button>
+              </ActionButton>
             </li>
           ))}
         </ul>
       )}
       {error && <ErrorBox>{error === "days" ? t("adm.cw.errDays") : t("adm.cw.errHours")}</ErrorBox>}
       <div className={ui.actions}>
-        <button type="button" className={ui.segment} onClick={copyMonday}>
+        <ActionButton variant="tertiary" size="xs" onClick={copyMonday}>
           {t("adm.cw.copyMonday")}
-        </button>
-        <button type="button" className={ui.segment} onClick={() => openException("new")}>
+        </ActionButton>
+        <ActionButton variant="tertiary" size="xs" onClick={() => openException("new")}>
           {t("adm.cw.addException")}
-        </button>
-        <ActionButton className={ui.compact} onClick={submit} disabled={save.isPending}>
+        </ActionButton>
+        <ActionButton size="sm" onClick={submit} disabled={save.isPending}>
           {t("adm.cw.save")}
         </ActionButton>
       </div>
@@ -199,7 +199,7 @@ export function CallWindows({ structureId, view }: { structureId: string; view: 
         title={t("adm.cw.exTitle")}
         onClose={() => setEditing(null)}
         actions={
-          <ActionButton type="submit" form="admin-exception-form" disabled={!draftValid}>
+          <ActionButton size="sm" block type="submit" form="admin-exception-form" disabled={!draftValid}>
             {t("adm.cw.exSave")}
           </ActionButton>
         }

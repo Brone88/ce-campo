@@ -34,7 +34,7 @@ export function AccountDeletion({ role, structureName = "" }: { role: DeletionRo
     <section className={styles.card}>
       <h2 className={styles.cardTitle}>{t("account.delete.title")}</h2>
       <p className={styles.text}>{t("account.delete.text")}</p>
-      <ActionButton variant="danger-secondary" onClick={() => setOpen(true)}>
+      <ActionButton variant="secondary" danger onClick={() => setOpen(true)}>
         {t("account.delete.open")}
       </ActionButton>
       <Dialog
@@ -46,10 +46,10 @@ export function AccountDeletion({ role, structureName = "" }: { role: DeletionRo
         locked={remove.isPending}
         actions={
           <>
-            <ActionButton variant="tertiary" disabled={remove.isPending} onClick={close}>
+            <ActionButton variant="secondary" disabled={remove.isPending} onClick={close}>
               {t("account.delete.keep")}
             </ActionButton>
-            <ActionButton variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+            <ActionButton danger disabled={remove.isPending} onClick={() => remove.mutate()}>
               {t("account.delete.confirm")}
             </ActionButton>
           </>

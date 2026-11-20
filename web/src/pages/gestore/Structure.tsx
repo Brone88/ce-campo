@@ -85,7 +85,7 @@ export function GestoreStructure() {
       <div className={g.stack}>
         <StructurePicker />
         {q.data ? <StructureForm key={`${q.data.structure.id}`} data={q.data.structure} /> : <p className={page.lede}>{t("common.loading")}</p>}
-        <ActionButton variant="secondary" to="/gestore/account">
+        <ActionButton variant="tertiary" to="/gestore/account">
           {t("gestore.structure.torna-all-account")}
         </ActionButton>
       </div>

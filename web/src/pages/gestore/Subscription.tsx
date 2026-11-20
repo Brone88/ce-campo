@@ -81,7 +81,7 @@ export function GestoreSubscription() {
               </>
             ) : (
               <>
-                <ActionButton variant="secondary" disabled={purchase} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+                <ActionButton variant="tertiary" disabled={purchase} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
                   {t(SERVICE_ACTION[state])}
                 </ActionButton>
                 {purchase && <p className={g.muted}>{t("gestore.subscription.acquisto-disponibile-dopo-la-definiz")}</p>}
@@ -91,7 +91,7 @@ export function GestoreSubscription() {
           </section>
         )}
 
-        <ActionButton variant="secondary" to="/gestore/account">
+        <ActionButton variant="tertiary" to="/gestore/account">
           {t("gestore.subscription.torna-all-account")}
         </ActionButton>
       </div>

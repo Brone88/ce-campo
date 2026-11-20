@@ -1,3 +1,4 @@
+import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
@@ -57,19 +58,19 @@ export function Contacts({ structure }: { structure: Structure }) {
                 </td>
                 <td>
                   {!ch.linked && (
-                    <button type="button" className={ui.segment} disabled={noManager} onClick={() => link.mutate(ch.provider)}>
+                    <ActionButton variant="tertiary" size="xs" disabled={noManager} onClick={() => link.mutate(ch.provider)}>
                       {t("adm.ct.link")}
-                    </button>
+                    </ActionButton>
                   )}
                   {ch.linked && !ch.verified && (
-                    <button type="button" className={ui.segment} onClick={() => link.mutate(ch.provider)}>
+                    <ActionButton variant="tertiary" size="xs" onClick={() => link.mutate(ch.provider)}>
                       {t("adm.ct.relink")}
-                    </button>
+                    </ActionButton>
                   )}
                   {ch.verified && !ch.isPreferred && (
-                    <button type="button" className={ui.segment} onClick={() => prefer.mutate(ch.provider)}>
+                    <ActionButton variant="tertiary" size="xs" onClick={() => prefer.mutate(ch.provider)}>
                       {t("adm.ct.makeMain")}
-                    </button>
+                    </ActionButton>
                   )}
                 </td>
               </tr>

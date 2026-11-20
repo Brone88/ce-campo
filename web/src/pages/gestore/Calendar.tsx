@@ -209,15 +209,15 @@ export function GestoreCalendar() {
           </RadioChoice>
         </RadioChoiceGroup>
         <div className={g.nav}>
-          <ActionButton variant="secondary" aria-label={t("gestore.prevLabel")} onClick={() => update({ giorno: addDays(anchor, -step) })}>
+          <ActionButton variant="tertiary" aria-label={t("gestore.prevLabel")} onClick={() => update({ giorno: addDays(anchor, -step) })}>
             <span className={g.navIcon}><Icon name="chevron-left" /></span>
           </ActionButton>
           <p className={g.navLabel}>{rangeLabel}</p>
-          <ActionButton variant="secondary" aria-label={t("gestore.nextLabel")} onClick={() => update({ giorno: addDays(anchor, step) })}>
+          <ActionButton variant="tertiary" aria-label={t("gestore.nextLabel")} onClick={() => update({ giorno: addDays(anchor, step) })}>
             <span className={g.navIcon}><Icon name="chevron-right" /></span>
           </ActionButton>
         </div>
-        <ActionButton variant="secondary" onClick={() => update({ giorno: null })}>
+        <ActionButton variant="tertiary" onClick={() => update({ giorno: null })}>
           {t("gestore.today")}
         </ActionButton>
       </div>
@@ -243,10 +243,10 @@ export function GestoreCalendar() {
         <ActionButton variant="secondary" disabled={selectedSlots.length === 0} onClick={() => setExternal(true)}>
           {t("action.registra-occupazione-esterna")}
         </ActionButton>
-        <ActionButton variant="secondary" disabled={selected.size === 0} onClick={() => setSelected(new Set())}>
+        <ActionButton variant="tertiary" disabled={selected.size === 0} onClick={() => setSelected(new Set())}>
           {t("action.annulla-selezione")}
         </ActionButton>
-        <ActionButton variant="secondary" to="/gestore/calendario/ricorrenza">
+        <ActionButton variant="tertiary" to="/gestore/calendario/ricorrenza">
           {t("gestore.home.delega-una-fascia")}
         </ActionButton>
       </div>
@@ -261,7 +261,7 @@ export function GestoreCalendar() {
               title={t(kindLabel[d.kind])}
               subtitle={t("gestore.slots", { n: d.includedSlots })}
               controls={
-                <ActionButton variant="secondary" onClick={() => setRevoking({ id: d.id, slots: d.includedSlots })}>
+                <ActionButton variant="tertiary" onClick={() => setRevoking({ id: d.id, slots: d.includedSlots })}>
                   {t("action.riprendi-controllo")}
                 </ActionButton>
               }

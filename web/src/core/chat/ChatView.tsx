@@ -162,7 +162,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
         onClose={() => setConfirmReset(false)}
         actions={
           <>
-            <ActionButton variant="secondary" onClick={() => setConfirmReset(false)}>
+            <ActionButton variant="tertiary" onClick={() => setConfirmReset(false)}>
               {t("chat.newChatCancel")}
             </ActionButton>
             <ActionButton disabled={reset.isPending} onClick={() => reset.mutate()}>

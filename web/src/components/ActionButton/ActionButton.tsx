@@ -4,24 +4,40 @@ import { cx } from "../../lib/cx";
 import { Icon } from "../Icon/Icon";
 import styles from "./ActionButton.module.css";
 
-type Variant = "primary" | "secondary" | "radio" | "danger" | "danger-secondary" | "tertiary";
+type Variant = "primary" | "secondary" | "tertiary" | "radio";
+type Size = "md" | "sm" | "xs";
 
 interface ActionButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> {
   variant?: Variant;
+  size?: Size;
+  /** Solo con primary e secondary: il rosso. */
+  danger?: boolean;
+  /** A tutta larghezza: predefinito true con size "md", false con "sm" e "xs". */
+  block?: boolean;
   /** Solo `radio`: la voce scelta (pallino pieno) rispetto alle altre (pallino vuoto). */
   selected?: boolean;
   /** Se presente il pulsante è un collegamento interno. */
   to?: string;
   /** Se presente il pulsante è un normale collegamento (navigazione completa, es. /identity/spid/start). */
   href?: string;
+  /** Solo con href: passato all'<a>. */
+  download?: boolean | string;
   type?: "button" | "submit";
 }
 
-export function ActionButton({ variant = "primary", selected, to, href, className, children, disabled, type = "button", ...rest }: ActionButtonProps) {
-  const cls = cx(styles.action, styles[variant === "danger-secondary" ? "dangerSecondary" : variant], variant === "radio" && selected && styles.selected, className);
+export function ActionButton({ variant = "primary", size = "md", danger = false, block, selected, to, href, download, className, children, disabled, type = "button", ...rest }: ActionButtonProps) {
+  const cls = cx(
+    styles.action,
+    styles[variant],
+    size !== "md" && styles[size],
+    danger && styles.danger,
+    (block ?? size === "md") && styles.block,
+    variant === "radio" && selected && styles.selected,
+    className,
+  );
   if (href && !disabled) {
     return (
-      <a href={href} className={cls}>
+      <a href={href} className={cls} download={download}>
         {children}
       </a>
     );

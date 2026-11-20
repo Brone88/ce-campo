@@ -74,7 +74,7 @@ export function Recover() {
           </ActionButton>
         </form>
         {invalid && (
-          <ActionButton variant="secondary" to="/recupera">
+          <ActionButton variant="tertiary" to="/recupera">
             {t("action.recupera-l-accesso")}
           </ActionButton>
         )}
@@ -102,7 +102,7 @@ export function Recover() {
           </ActionButton>
         </form>
       )}
-      <ActionButton variant="secondary" to="/accedi">
+      <ActionButton variant="tertiary" to="/accedi">
         {t("action.accedi")}
       </ActionButton>
     </PlainFrame>

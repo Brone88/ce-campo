@@ -142,7 +142,7 @@ export function RevokeDialog({ delegationId, slots, onClose }: RevokeDialogProps
             <ActionButton disabled={revoke.isPending} onClick={() => revoke.mutate()}>
               {t("action.conferma-revoca")}
             </ActionButton>
-            <ActionButton variant="secondary" onClick={onClose}>
+            <ActionButton variant="tertiary" onClick={onClose}>
               {t("action.annulla")}
             </ActionButton>
           </>

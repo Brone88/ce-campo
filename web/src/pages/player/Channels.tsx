@@ -73,7 +73,7 @@ export function TelegramFlow({ onDone, label }: { onDone: () => void; label?: st
       ) : (
         <InfoNote>{t("channels.telegramWaiting")}</InfoNote>
       )}
-      <ActionButton variant="secondary" onClick={() => cancel.mutate()}>
+      <ActionButton variant="tertiary" onClick={() => cancel.mutate()}>
         {t("action.annulla")}
       </ActionButton>
     </div>
@@ -115,7 +115,7 @@ export function WhatsAppFlow({ onDone, label }: { onDone: () => void; label?: st
     <div className={form.form}>
       <InfoNote>{t("channels.whatsappCode", { agentName, code: link.code })}</InfoNote>
       <ActionButton href={link.linkUrl}>{t("channels.openWhatsapp")}</ActionButton>
-      <ActionButton variant="secondary" onClick={() => setLink(null)}>
+      <ActionButton variant="tertiary" onClick={() => setLink(null)}>
         {t("action.annulla")}
       </ActionButton>
     </div>
@@ -157,7 +157,7 @@ export function Channels() {
             <p className={form.status}>{c.linked ? t("account.collegato") : t("account.da-collegare")}</p>
             {c.isPrimary && <p className={form.status}>{t("account.canale-principale")}</p>}
             {c.linked && !c.isPrimary && (
-              <ActionButton variant="secondary" disabled={primary.isPending} onClick={() => primary.mutate(c.provider)}>
+              <ActionButton variant="tertiary" disabled={primary.isPending} onClick={() => primary.mutate(c.provider)}>
                 {t("account.usa-come-principale")}
               </ActionButton>
             )}

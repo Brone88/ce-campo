@@ -98,7 +98,7 @@ function ChannelsStep() {
         <ActionButton onClick={() => navigate("/gestore", { replace: true })}>{t("verify.continue")}</ActionButton>
       ) : (
         <>
-          <ActionButton variant="secondary" onClick={() => navigate("/gestore", { replace: true })}>
+          <ActionButton variant="tertiary" onClick={() => navigate("/gestore", { replace: true })}>
             {t("verify.skip")}
           </ActionButton>
           <InfoNote>{t("gestore.verifiche.skipNote")}</InfoNote>

@@ -61,10 +61,10 @@ export function Login() {
           <h2 className={form.errorTitle}>{t("auth.controlla-i-dati")}</h2>
           <p>{t("auth.email-o-password-non-corrette-riprov")}</p>
           <div className={form.pair}>
-            <ActionButton variant="secondary" onClick={() => setFailed(false)}>
+            <ActionButton variant="tertiary" onClick={() => setFailed(false)}>
               {t("action.riprova")}
             </ActionButton>
-            <ActionButton variant="secondary" to="/recupera">
+            <ActionButton variant="tertiary" to="/recupera">
               {t("action.recupera-l-accesso")}
             </ActionButton>
           </div>
@@ -95,7 +95,7 @@ export function Login() {
             {t("action.continua-con-google")}
           </ActionButton>
         )}
-        <ActionButton variant="secondary" to="/registrati">
+        <ActionButton variant="tertiary" to="/registrati">
           {t("action.crea-account")}
         </ActionButton>
       </div>

@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
@@ -40,7 +39,7 @@ export function AdminStructures() {
         title={t("adm.list.title")}
         lede={t("adm.list.lede")}
         actions={
-          <ActionButton to="/admin/strutture/nuova" className={ui.compact}>
+          <ActionButton size="sm" to="/admin/strutture/nuova">
             {t("adm.list.new")}
           </ActionButton>
         }
@@ -133,9 +132,9 @@ export function AdminStructures() {
                           <Badge tone={statusTone(s.status)}>{t(statusKey(s.status))}</Badge>
                         </td>
                         <td>
-                          <Link to={`/admin/strutture/${s.id}`} className={ui.segment}>
+                          <ActionButton variant="tertiary" size="xs" to={`/admin/strutture/${s.id}`}>
                             {t("adm.open")}
-                          </Link>
+                          </ActionButton>
                         </td>
                       </tr>
                     ))}
@@ -145,10 +144,10 @@ export function AdminStructures() {
             )}
             {pages > 1 && (
               <div className={ui.actions}>
-                <ActionButton variant="secondary" className={ui.compact} disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                <ActionButton variant="tertiary" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
                   {t("adm.pagePrev")}
                 </ActionButton>
-                <ActionButton variant="secondary" className={ui.compact} disabled={page >= pages} onClick={() => setPage(page + 1)}>
+                <ActionButton variant="tertiary" size="sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>
                   {t("adm.pageNext")}
                 </ActionButton>
               </div>

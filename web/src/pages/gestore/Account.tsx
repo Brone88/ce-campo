@@ -54,7 +54,7 @@ export function GestoreAccount() {
       <section>
         <h1 className={page.title}>{t("gestore.home.account-gestore-2")}</h1>
         <p className={page.lede}>{t("gestore.home.impostazioni-di-agentname")}</p>
-        <ActionButton variant="secondary" to="/gestore">
+        <ActionButton variant="tertiary" to="/gestore">
           {t("gestore.home.torna-a-agentname")}
         </ActionButton>
       </section>
@@ -74,7 +74,7 @@ export function GestoreAccount() {
         <div className={g.badges}>
           <span className={`${g.badge} ${g.primary}`}>{primary}</span>
         </div>
-        <ActionButton variant="secondary" to="/gestore/account/canali">
+        <ActionButton variant="tertiary" to="/gestore/account/canali">
           {t("gestore.home.gestisci-canali")}
         </ActionButton>
       </section>
@@ -84,7 +84,7 @@ export function GestoreAccount() {
       </section>
 
       <section className={g.section}>
-        <ActionButton variant="secondary" onClick={() => void logout()}>
+        <ActionButton variant="tertiary" onClick={() => void logout()}>
           {t("account.logout")}
         </ActionButton>
       </section>

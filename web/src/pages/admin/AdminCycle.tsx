@@ -1,4 +1,5 @@
-import { Link, useParams } from "react-router-dom";
+import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
@@ -18,9 +19,9 @@ export function AdminCycle() {
   return (
     <AdminLayout>
       <p>
-        <Link to="/admin/report?vista=cycles" className={ui.segment}>
+        <ActionButton variant="tertiary" size="xs" to="/admin/report?vista=cycles">
           {t("adm.rp.opBack")}
-        </Link>
+        </ActionButton>
       </p>
       {q.isPending && <Loading />}
       {q.isError && <LoadError onRetry={() => void q.refetch()} />}
@@ -60,9 +61,9 @@ export function AdminCycle() {
                       <td className={ui.num}>{o.events}</td>
                       <td className={ui.num}>{formatMicros(o.costMicros)}</td>
                       <td>
-                        <Link className={ui.segment} to={`/admin/report/operazioni/${o.id}`}>
+                        <ActionButton variant="tertiary" size="xs" to={`/admin/report/operazioni/${o.id}`}>
                           {t("adm.rp.detail")}
-                        </Link>
+                        </ActionButton>
                       </td>
                     </tr>
                   ))}
@@ -128,9 +129,9 @@ export function AdminCycle() {
                       <td className={ui.num}>{formatMicros(0)}</td>
                       <td>
                         {r.openedBySearchId && (
-                          <Link className={ui.segment} to={`/admin/report/cicli/${r.openedBySearchId}`}>
+                          <ActionButton variant="tertiary" size="xs" to={`/admin/report/cicli/${r.openedBySearchId}`}>
                             {t("adm.rp.detail")}
-                          </Link>
+                          </ActionButton>
                         )}
                       </td>
                     </tr>

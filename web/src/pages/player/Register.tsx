@@ -67,7 +67,7 @@ export function Register() {
           {t("action.crea-account")}
         </ActionButton>
       </form>
-      <ActionButton variant="secondary" to="/accedi">
+      <ActionButton variant="tertiary" to="/accedi">
         {t("action.accedi")}
       </ActionButton>
     </PlainFrame>

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { ActionButton } from "../components/ActionButton/ActionButton";
 import { InfoTip } from "../components/InfoTip/InfoTip";
 import { cx } from "../lib/cx";
 import { useCopy } from "../lib/useCopy";
@@ -93,9 +94,9 @@ export function LoadError({ onRetry }: { onRetry?: () => void }) {
     <div className={styles.errorBox} role="alert">
       <p>{t("adm.loadError")}</p>
       {onRetry && (
-        <button type="button" className={styles.segment} onClick={onRetry}>
+        <ActionButton variant="tertiary" size="xs" onClick={onRetry}>
           {t("adm.retry")}
-        </button>
+        </ActionButton>
       )}
     </div>
   );

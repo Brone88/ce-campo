@@ -94,7 +94,7 @@ function OtpForm({ withPhone, onRequest, onVerify, onVerified }: OtpFormProps) {
           <ActionButton disabled={busy || code.length < 4} onClick={() => void verify()}>
             {t("action.verifica-codice")}
           </ActionButton>
-          <ActionButton variant="secondary" disabled={busy} onClick={() => void request()}>
+          <ActionButton variant="tertiary" disabled={busy} onClick={() => void request()}>
             {t("action.invia-un-nuovo-codice")}
           </ActionButton>
         </>
@@ -173,7 +173,7 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
   const identityStep = (index: number) => (
     <Step index={index} done={v.identity} title={v.identity ? t("verify.identityVerified") : t("register.verifica-identita")} sub={t("register.completa-spid-o-cie")}>
       <ActionButton
-        variant="secondary"
+        variant="tertiary"
         onClick={() => {
           // nel wizard un segno rimasto da un giro SPID abbandonato dall'account non deve dirottarlo
           if (account) setVerifyContext();
@@ -223,7 +223,7 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
       )}
       {second && (
         <>
-          <ActionButton variant="secondary" onClick={() => navigate("/prenota")}>
+          <ActionButton variant="tertiary" onClick={() => navigate("/prenota")}>
             {t("verify.skip")}
           </ActionButton>
           <InfoNote>{t("verify.skipNote")}</InfoNote>

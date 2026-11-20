@@ -23,7 +23,7 @@ export function GestoreNotifications() {
         <h1 className={page.title}>{t("gestore.notifiche.title")}</h1>
         <p className={page.lede}>{t("gestore.notifiche.lede")}</p>
       </section>
-      <ActionButton variant="secondary" to="/gestore">
+      <ActionButton variant="tertiary" to="/gestore">
         {t("action.torna-alla-chat")}
       </ActionButton>
 

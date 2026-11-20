@@ -1,5 +1,6 @@
+import { ActionButton } from "../components/ActionButton/ActionButton";
 import type { ReactNode } from "react";
-import { Link, NavLink, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "../components/Icon/Icon";
 import { useBrand } from "../config/ConfigProvider";
@@ -38,9 +39,9 @@ export function AdminLayout({ children }: { children: ReactNode }) {
         <Card title={t("adm.forbidden")}>
           <p>{t("adm.forbiddenBody")}</p>
           <div className={ui.actions}>
-            <Link to="/admin/accesso" className={ui.segment}>
+            <ActionButton variant="tertiary" size="xs" to="/admin/accesso">
               {t("adm.toLogin")}
-            </Link>
+            </ActionButton>
           </div>
         </Card>
       </AdminCentered>

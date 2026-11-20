@@ -157,7 +157,7 @@ export function SearchProgress() {
       </section>
       <div className={form.form}>{s.options.map((o) => cardFor(o, true))}</div>
       <InfoNote>{t("search.progress.disponibile-non-significa-riservato")}</InfoNote>
-      <ActionButton variant="secondary" onClick={() => setConfirmStop(true)}>
+      <ActionButton variant="tertiary" onClick={() => setConfirmStop(true)}>
         {t("action.interrompi-e-prepara-nuova-richiesta")}
       </ActionButton>
       <Dialog

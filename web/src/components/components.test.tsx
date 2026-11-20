@@ -51,6 +51,60 @@ describe("ActionButton", () => {
     fireEvent.click(screen.getByRole("button"));
     expect(fn).not.toHaveBeenCalled();
   });
+
+  const has = (el: HTMLElement, name: string) => new RegExp(`(^|[\\s_])${name}([\\s_]|$)`).test(el.className);
+
+  test("danger applica la classe con primary e con secondary", () => {
+    renderWithApp(
+      <>
+        <ActionButton danger>uno</ActionButton>
+        <ActionButton variant="secondary" danger>
+          due
+        </ActionButton>
+      </>,
+    );
+    expect(has(screen.getByRole("button", { name: "uno" }), "danger")).toBe(true);
+    expect(has(screen.getByRole("button", { name: "due" }), "danger")).toBe(true);
+    expect(has(screen.getByRole("button", { name: "due" }), "secondary")).toBe(true);
+  });
+
+  test("md è a tutta larghezza di suo; sm solo con block", () => {
+    renderWithApp(
+      <>
+        <ActionButton>md</ActionButton>
+        <ActionButton size="sm">sm</ActionButton>
+        <ActionButton size="sm" block>
+          smblock
+        </ActionButton>
+        <ActionButton size="xs">xs</ActionButton>
+      </>,
+    );
+    expect(has(screen.getByRole("button", { name: "md" }), "block")).toBe(true);
+    expect(has(screen.getByRole("button", { name: "sm" }), "block")).toBe(false);
+    expect(has(screen.getByRole("button", { name: "sm" }), "sm")).toBe(true);
+    expect(has(screen.getByRole("button", { name: "smblock" }), "block")).toBe(true);
+    expect(has(screen.getByRole("button", { name: "xs" }), "block")).toBe(false);
+  });
+
+  test("href con download rende un <a download>", () => {
+    renderWithApp(
+      <ActionButton href="/file.csv" download>
+        scarica
+      </ActionButton>,
+    );
+    const a = screen.getByRole("link", { name: "scarica" });
+    expect(a).toHaveAttribute("href", "/file.csv");
+    expect(a).toHaveAttribute("download");
+  });
+
+  test("radio espone role e aria-checked", () => {
+    renderWithApp(
+      <ActionButton variant="radio" selected>
+        scelta
+      </ActionButton>,
+    );
+    expect(screen.getByRole("radio", { name: "scelta" })).toHaveAttribute("aria-checked", "true");
+  });
 });
 
 describe("ModeSelector", () => {

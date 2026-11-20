@@ -89,7 +89,7 @@ function FieldDialog({ structureId, field, onClose }: FieldDialogProps) {
           <ActionButton disabled={!valid || save.isPending} onClick={() => save.mutate()}>
             {t("gestore.structure.salva-campo")}
           </ActionButton>
-          <ActionButton variant="secondary" disabled={save.isPending} onClick={onClose}>
+          <ActionButton variant="tertiary" disabled={save.isPending} onClick={onClose}>
             {t("gestore.structure.annulla")}
           </ActionButton>
         </>
@@ -147,7 +147,7 @@ export function GestoreFields() {
       </section>
       <div className={g.stack}>
         <StructurePicker />
-        <ActionButton variant="secondary" disabled={!active} onClick={() => setEditing("new")}>
+        <ActionButton disabled={!active} onClick={() => setEditing("new")}>
           {t("gestore.structure.aggiungi-campo")}
         </ActionButton>
         {fields.map((f) => (
@@ -168,7 +168,7 @@ export function GestoreFields() {
             }
           />
         ))}
-        <ActionButton variant="secondary" to="/gestore/account">
+        <ActionButton variant="tertiary" to="/gestore/account">
           {t("gestore.structure.torna-all-account")}
         </ActionButton>
       </div>

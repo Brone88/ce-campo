@@ -165,7 +165,7 @@ export function Prefs() {
         <h2 className={styles.heading}>{t("prefs.come-vuoi-prenotare-di-solito")}</h2>
         <ModeSelector value={mode} onChange={setMode} info={t("prefs.questa-scelta-vale-per-le-prossime-r")} />
         <p className={form.hint}>{t("prefs.predefinito-per-le-prossime-ricerche")}</p>
-        <ActionButton variant="secondary" disabled={save.isPending || !server} onClick={saveMode}>
+        <ActionButton variant="tertiary" disabled={save.isPending || !server} onClick={saveMode}>
           {t("action.salva-modalita")}
         </ActionButton>
       </section>

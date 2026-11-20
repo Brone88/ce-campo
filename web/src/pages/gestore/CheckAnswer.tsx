@@ -89,7 +89,7 @@ export function CheckAnswer({ check }: { check: Check }) {
         <p className={g.cardTitle}>{t("gestore.checks.whichField")}</p>
         <div role="radiogroup" className={g.stack}>
           {choices.map((c) => (
-            <ActionButton key={c.fieldId} variant="radio" selected={fieldId === c.fieldId} onClick={() => setFieldId(c.fieldId)}>
+            <ActionButton variant="radio" key={c.fieldId} selected={fieldId === c.fieldId} onClick={() => setFieldId(c.fieldId)}>
               {c.name}
             </ActionButton>
           ))}
@@ -123,7 +123,7 @@ export function CheckAnswer({ check }: { check: Check }) {
       </FieldBox>
       <div role="radiogroup" className={g.stack}>
         {REASONS.map((r) => (
-          <ActionButton key={r.value} variant="radio" selected={reason === r.value} onClick={() => setReason(r.value)}>
+          <ActionButton variant="radio" key={r.value} selected={reason === r.value} onClick={() => setReason(r.value)}>
             {t(r.label)}
           </ActionButton>
         ))}
@@ -131,7 +131,7 @@ export function CheckAnswer({ check }: { check: Check }) {
       <ActionButton disabled={answer.isPending || invalid} onClick={() => answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason })}>
         {t("action.registra-indisponibilita")}
       </ActionButton>
-      <ActionButton variant="secondary" disabled={answer.isPending} onClick={() => setBusy(false)}>
+      <ActionButton variant="tertiary" disabled={answer.isPending} onClick={() => setBusy(false)}>
         {t("action.annulla")}
       </ActionButton>
     </div>

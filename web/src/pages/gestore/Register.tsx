@@ -135,7 +135,7 @@ export function GestoreRegister() {
             <p className={g.heading}>{t("gestore.structure.registrazione-gestore")}</p>
             <p className={page.lede}>{inviteInvalid ? t("gestore.register.inviteInvalid") : t("err.network")}</p>
             {inviteInvalid ? null : (
-              <ActionButton variant="secondary" disabled={invite.isFetching} onClick={() => void invite.refetch()}>
+              <ActionButton variant="tertiary" disabled={invite.isFetching} onClick={() => void invite.refetch()}>
                 {t("action.riprova")}
               </ActionButton>
             )}
@@ -207,7 +207,7 @@ export function GestoreRegister() {
           {t("gestore.structure.continua-con-la-verifica-otp")}
         </ActionButton>
       </form>
-      <ActionButton variant="secondary" to="/accedi">
+      <ActionButton variant="tertiary" to="/accedi">
         {t("action.accedi")}
       </ActionButton>
     </PlainFrame>

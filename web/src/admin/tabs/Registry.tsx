@@ -89,7 +89,7 @@ export function Registry({ structure }: { structure: Structure }) {
         <p className={ui.small}>{t("adm.reg.notesHint")}</p>
         {message && <ErrorBox>{message}</ErrorBox>}
         <div className={ui.actions}>
-          <ActionButton type="submit" className={ui.compact} disabled={save.isPending}>
+          <ActionButton size="sm" type="submit" disabled={save.isPending}>
             {t("adm.reg.save")}
           </ActionButton>
         </div>

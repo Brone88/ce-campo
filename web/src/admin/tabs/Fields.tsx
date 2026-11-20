@@ -111,7 +111,7 @@ export function Fields({ structureId, fields }: { structureId: string; fields: S
   return (
     <Card title={t("adm.fld.title")} info={t("adm.fld.note")}>
       <div className={ui.actions}>
-        <ActionButton className={ui.compact} onClick={() => open("new")}>
+        <ActionButton size="sm" onClick={() => open("new")}>
           {t("adm.fld.add")}
         </ActionButton>
       </div>
@@ -151,9 +151,9 @@ export function Fields({ structureId, fields }: { structureId: string; fields: S
                     <Badge tone={f.status === "active" ? "ok" : "muted"}>{t(FIELD_STATE_KEY[f.status])}</Badge>
                   </td>
                   <td>
-                    <button type="button" className={ui.segment} onClick={() => open(f)}>
+                    <ActionButton variant="tertiary" size="xs" onClick={() => open(f)}>
                       {t("adm.edit")}
-                    </button>
+                    </ActionButton>
                   </td>
                 </tr>
               ))}
@@ -167,7 +167,7 @@ export function Fields({ structureId, fields }: { structureId: string; fields: S
         title={editing === "new" || editing === null ? t("adm.fld.addTitle") : t("adm.fld.editTitle", { name: editing.name })}
         onClose={() => setEditing(null)}
         actions={
-          <ActionButton type="submit" form="admin-field-form" disabled={!valid || save.isPending}>
+          <ActionButton size="sm" block type="submit" form="admin-field-form" disabled={!valid || save.isPending}>
             {t("adm.fld.saveField")}
           </ActionButton>
         }

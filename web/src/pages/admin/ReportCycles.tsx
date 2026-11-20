@@ -1,4 +1,3 @@
-import { Link } from "react-router-dom";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { CYCLE_ITEMS, CYCLE_OUTCOMES, OUT_OF_CYCLE_KINDS, type CycleOutcome } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
@@ -86,9 +85,9 @@ export function CyclesView({ params }: { params: ReportParams }) {
                         <td className={ui.num}>{c.checksReused}</td>
                         <td className={ui.num}>{formatPercent(c.coverage)}</td>
                         <td>
-                          <Link className={ui.segment} to={`/admin/report/cicli/${c.searchId}`}>
+                          <ActionButton variant="tertiary" size="xs" to={`/admin/report/cicli/${c.searchId}`}>
                             {t("adm.rp.detail")}
-                          </Link>
+                          </ActionButton>
                         </td>
                       </tr>
                     )),
@@ -100,7 +99,7 @@ export function CyclesView({ params }: { params: ReportParams }) {
         ))}
       {cycles.hasNextPage && (
         <div className={ui.actions}>
-          <ActionButton variant="secondary" className={ui.compact} disabled={cycles.isFetchingNextPage} onClick={() => void cycles.fetchNextPage()}>
+          <ActionButton variant="tertiary" size="sm" disabled={cycles.isFetchingNextPage} onClick={() => void cycles.fetchNextPage()}>
             {t("adm.rp.moreCycles")}
           </ActionButton>
         </div>

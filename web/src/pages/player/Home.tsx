@@ -37,19 +37,19 @@ export function PlayerHome() {
           {canBook ? (
             <>
               {activeId && (
-                <ActionButton variant="secondary" to={`/prenota/ricerca/${activeId}`}>
+                <ActionButton variant="tertiary" to={`/prenota/ricerca/${activeId}`}>
                   {t("history.activeSearch")}
                 </ActionButton>
               )}
               {empty && (
                 <div className={styles.group}>
-                  <ActionButton variant="secondary" onClick={() => send(t("action.venerdi-alle-21"))}>
+                  <ActionButton variant="tertiary" onClick={() => send(t("action.venerdi-alle-21"))}>
                     {t("action.venerdi-alle-21")}
                   </ActionButton>
-                  <ActionButton variant="secondary" onClick={() => send(t("action.ripeti-l-ultima-partita"))}>
+                  <ActionButton variant="tertiary" onClick={() => send(t("action.ripeti-l-ultima-partita"))}>
                     {t("action.ripeti-l-ultima-partita")}
                   </ActionButton>
-                  <ActionButton variant="secondary" onClick={() => navigate("/account/preferenze")}>
+                  <ActionButton variant="tertiary" onClick={() => navigate("/account/preferenze")}>
                     {t("action.scegli-i-campi")}
                   </ActionButton>
                 </div>

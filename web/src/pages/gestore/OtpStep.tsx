@@ -66,7 +66,7 @@ export function OtpStep({ phone, onResend, onVerified }: OtpStepProps) {
         <ActionButton type="submit" disabled={busy || !/^\d{4,8}$/.test(code)}>
           {t("gestore.structure.verifica-e-collega")}
         </ActionButton>
-        <ActionButton variant="secondary" disabled={busy} onClick={() => void resend()}>
+        <ActionButton variant="tertiary" disabled={busy} onClick={() => void resend()}>
           {t("gestore.structure.invia-di-nuovo")}
         </ActionButton>
       </form>

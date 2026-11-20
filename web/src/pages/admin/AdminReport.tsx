@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
@@ -100,17 +100,17 @@ export function AdminReport() {
         </div>
         <div className={ui.actions}>
           {cycleView ? (
-            <a className={ui.segment} href={adminApi.reportCsvUrl(cq, "cycle")} download>
+            <ActionButton variant="tertiary" size="xs" href={adminApi.reportCsvUrl(cq, "cycle")} download>
               {t("adm.rp.csvCycles")}
-            </a>
+            </ActionButton>
           ) : (
             <>
-              <a className={ui.segment} href={adminApi.reportCsvUrl(q)} download>
+              <ActionButton variant="tertiary" size="xs" href={adminApi.reportCsvUrl(q)} download>
                 {t("adm.rp.csv")}
-              </a>
-              <a className={ui.segment} href={adminApi.reportCsvUrl(q, "event")} download>
+              </ActionButton>
+              <ActionButton variant="tertiary" size="xs" href={adminApi.reportCsvUrl(q, "event")} download>
                 {t("adm.rp.csvEvents")}
-              </a>
+              </ActionButton>
             </>
           )}
         </div>
@@ -179,9 +179,9 @@ export function AdminReport() {
                           <td className={ui.num}>{formatMicros(o.costMicros)}</td>
                           <td className={ui.num}>{o.credits}</td>
                           <td>
-                            <Link className={ui.segment} to={`/admin/report/operazioni/${o.id}${f.markup ? `?markup=${encodeURIComponent(f.markup)}` : ""}`}>
+                            <ActionButton variant="tertiary" size="xs" to={`/admin/report/operazioni/${o.id}${f.markup ? `?markup=${encodeURIComponent(f.markup)}` : ""}`}>
                               {t("adm.rp.detail")}
-                            </Link>
+                            </ActionButton>
                           </td>
                         </tr>
                       )),
@@ -192,7 +192,7 @@ export function AdminReport() {
             ))}
           {ops.hasNextPage && (
             <div className={ui.actions}>
-              <ActionButton variant="secondary" className={ui.compact} disabled={ops.isFetchingNextPage} onClick={() => void ops.fetchNextPage()}>
+              <ActionButton variant="tertiary" size="sm" disabled={ops.isFetchingNextPage} onClick={() => void ops.fetchNextPage()}>
                 {t("adm.rp.more")}
               </ActionButton>
             </div>

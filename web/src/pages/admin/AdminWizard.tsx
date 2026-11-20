@@ -124,19 +124,19 @@ export function AdminWizard() {
                   <FieldBox label={t("adm.fld.price")}>{(id) => <FieldInput id={id} type="number" min="0" step="0.01" required value={f.price} onChange={(e) => setField(i, { price: e.target.value })} />}</FieldBox>
                 </div>
                 {state.fields.length > 1 && (
-                  <button
-                    type="button"
-                    className={ui.segment}
+                  <ActionButton
+                    variant="tertiary"
+                    size="xs"
                     onClick={() => setState((s) => ({ ...s, fields: s.fields.filter((_, j) => j !== i), removed: f.id ? [...s.removed, f.id] : s.removed }))}
                   >
                     {t("adm.wz.removeField")}
-                  </button>
+                  </ActionButton>
                 )}
               </div>
             ))}
-            <button type="button" className={ui.segment} onClick={() => setState((s) => ({ ...s, fields: [...s.fields, { name: "", footballType: 7, environment: "", price: "" }] }))}>
+            <ActionButton variant="tertiary" size="xs" onClick={() => setState((s) => ({ ...s, fields: [...s.fields, { name: "", footballType: 7, environment: "", price: "" }] }))}>
               {t("adm.wz.addField")}
-            </button>
+            </ActionButton>
           </div>
         )}
 
@@ -209,13 +209,13 @@ export function AdminWizard() {
         {error && <ErrorBox>{error}</ErrorBox>}
         <div className={ui.actions}>
           {step > 1 && (
-            <ActionButton variant="secondary" className={ui.compact} onClick={() => setStep(step - 1)}>
+            <ActionButton variant="tertiary" size="sm" onClick={() => setStep(step - 1)}>
               {t("adm.prev")}
             </ActionButton>
           )}
           <ActionButton
+            size="sm"
             type="submit"
-            className={ui.compact}
             disabled={busy || done || (step === 2 && !state.fields.every(fieldIsValid)) || (step === 3 && windowInvalid)}
           >
             {step === LAST ? t("adm.ov.inviteSend") : t("adm.next")}
@@ -229,7 +229,7 @@ export function AdminWizard() {
         title={t("adm.wz.inviteTitle")}
         hideClose
         onClose={() => navigate("/admin")}
-        actions={<ActionButton to="/admin">{t("adm.wz.inviteBack")}</ActionButton>}
+        actions={<ActionButton size="sm" block to="/admin">{t("adm.wz.inviteBack")}</ActionButton>}
       >
         <p className={ui.stepNote}>{t("adm.wz.inviteFor", { name: state.name, email: inviteEmail.trim() })}</p>
         <p className={ui.stepNote}>{t("adm.wz.inviteBody")}</p>
@@ -241,8 +241,8 @@ export function AdminWizard() {
         onClose={() => blocker.state === "blocked" && blocker.reset()}
         actions={
           <>
-            <ActionButton onClick={() => blocker.state === "blocked" && blocker.reset()}>{t("adm.wz.leaveStay")}</ActionButton>
-            <ActionButton variant="secondary" onClick={() => blocker.state === "blocked" && blocker.proceed()}>
+            <ActionButton size="sm" block onClick={() => blocker.state === "blocked" && blocker.reset()}>{t("adm.wz.leaveStay")}</ActionButton>
+            <ActionButton variant="tertiary" size="sm" block onClick={() => blocker.state === "blocked" && blocker.proceed()}>
               {t("adm.wz.leaveGo")}
             </ActionButton>
           </>

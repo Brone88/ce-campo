@@ -20,6 +20,7 @@
 | [05-mappa-schermate](05-mappa-schermate.md) | Mappa puntuale: caso d'uso → route → regola → API |
 | [06-admin](06-admin.md) | Area amministrativa, wizard delle strutture |
 | [07-reportistica-consumi](07-reportistica-consumi.md) | Costi per operazione e per struttura, base della monetizzazione |
+| [09-bottoni](09-bottoni.md) | `ActionButton`: varianti primary / secondary / tertiary, taglie, stati e mappa di migrazione (Trello #17) |
 | [futuro/](futuro/README.md) | Temi fuori dal perimetro attuale (wallet del giocatore, disdette) |
 
 ## Materiale di riferimento

@@ -134,7 +134,7 @@ export function GestoreConflictForm() {
       >
         <div role="radiogroup" className={g.stack}>
           {CONFLICT_REASONS.map((r) => (
-            <ActionButton key={r.value} variant="radio" selected={reason === r.value} onClick={() => setReason(r.value)}>
+            <ActionButton variant="radio" key={r.value} selected={reason === r.value} onClick={() => setReason(r.value)}>
               {t(r.label)}
             </ActionButton>
           ))}

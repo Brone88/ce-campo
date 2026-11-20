@@ -1,4 +1,5 @@
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
@@ -20,9 +21,9 @@ export function AdminOperation() {
   return (
     <AdminLayout>
       <p>
-        <Link to="/admin/report?vista=ops" className={ui.segment}>
+        <ActionButton variant="tertiary" size="xs" to="/admin/report?vista=ops">
           {t("adm.rp.opBack")}
-        </Link>
+        </ActionButton>
       </p>
       {q.isPending && <Loading />}
       {q.isError && <LoadError onRetry={() => void q.refetch()} />}
