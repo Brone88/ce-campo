@@ -201,7 +201,7 @@ Esempio: «Orietta, domani affidati il campo 7 dalle 18 alle 22:30». L'agente r
 
 **Conflitto segnalato dopo il booking:**
 
-1. Registrare segnalazione con booking ID, mittente autorizzato, motivo e orario/eventuale intervallo esterno.
+1. Registrare segnalazione con booking ID, mittente autorizzato, motivo (codice `closure|already_busy|other` più testo libero; con `other` il testo è obbligatorio, il dominio risponde `details_required`) e orario/eventuale intervallo esterno. Il giocatore vede sempre il motivo, anche a prenotazione annullata: l'audit sta in `bookings.cancelled_at/cancelled_by/cancel_reason` e `conflicts.reason_code/details`.
 2. Segnalare `CONFLICT_REPORTED`, impedire nuove assegnazioni incompatibili, non cancellare autonomamente la prenotazione già comunicata senza dirlo al giocatore.
 3. Avvisare **immediatamente** il giocatore con messaggio trasparente: il gestore segnala una variazione non registrata prima della conferma.
 4. Proporre alternative disponibili con nuova autorizzazione del giocatore; l'eventuale sostituzione **non è automatica**. Il giocatore autorizza un'alternativa oppure «Annulla la prenotazione»: la prenotazione diventa `CANCELLED`, il conflitto `declined`, nessun addebito e nessun avviso al gestore. Senza alternative con gli stessi vincoli la prenotazione si annulla subito e l'avviso lo dice. Se il giocatore non risponde, alla scadenza dell'orario di inizio (job al minuto) la prenotazione ancora `CONFLICT_REPORTED` si chiude come un rifiuto, senza avvisi né al giocatore né al gestore.

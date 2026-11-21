@@ -15,6 +15,7 @@ import { formatSlot } from "../../channels/templates";
 import { extendHangupGrace, HANGUP_GRACE_MS, scheduleHangup } from "../../channels/voice-hangup";
 import { getCallToken, getVoiceContext, setVoiceContext, type CallToken } from "../../channels/voice-context";
 import { domainCommands, type Actor } from "../../domain/commands";
+import { otherDetailsMissing } from "../../domain/conflict";
 import { recordExternalEvent } from "../../domain/external";
 import { matchByName, norm } from "../../domain/names";
 import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
@@ -151,6 +152,10 @@ async function reportConflictTool(req: Request, res: Response) {
 
   if (call.kind !== "booking.notice" || !call.bookingId) {
     return res.status(409).json({ ok: false, error: "NOT_A_BOOKING_NOTICE_CALL", message: "Questa chiamata non riguarda una prenotazione da segnalare." });
+  }
+  // «Altro» senza motivo: il giocatore lo leggerà, quindi l'assistente lo chiede a voce e non si chiama il dominio
+  if (otherDetailsMissing(reason as string, typeof details === "string" ? details : undefined)) {
+    return speak(res, false, "Qual è il motivo? Lo riporto al giocatore.", { needs_clarification: true });
   }
   const [booking] = await db.select({ id: schema.bookings.id, code: schema.bookings.code, structureId: schema.bookings.structureId }).from(schema.bookings).where(eq(schema.bookings.id, call.bookingId)).limit(1);
   if (!booking || (call.structureIds.length > 0 && !call.structureIds.includes(booking.structureId))) {

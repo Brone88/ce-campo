@@ -6,7 +6,7 @@
  */
 import { FOOTBALL_TYPES } from "@cecampo/shared";
 import { brand as runtimeBrand } from "../config/env";
-import { CONFLICT_CANCELLED, declineProposal, retryProposal } from "../channels/templates";
+import { ASK_CANCEL_REASON, CONFLICT_CANCELLED, declineProposal, retryProposal } from "../channels/templates";
 
 export type AgentBrand = Pick<typeof runtimeBrand, "agentName" | "serviceName">;
 
@@ -127,6 +127,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       bookingCancelledProposal: declineProposal(),
       bookingCancelledNoAlternatives: `${CONFLICT_CANCELLED} ${retryProposal({ agentName })}`,
       stale: "Questa azione non è più disponibile.",
+      askCancelReason: ASK_CANCEL_REASON,
       noStructures: "Seleziona almeno una struttura per avviare la ricerca.",
       excluded: "Esclusa",
       structuresHint: "Scegli con la spunta le strutture da contattare e mettile in ordine.",
@@ -188,6 +189,7 @@ export function systemPrompt(
     "Deleghe e revoche: mostra sempre l’anteprima (preview_delegation) e attendi la conferma esplicita. Non confermare mai al posto del gestore.",
     "Per rispondere a una verifica (answer_check) usa solo quello che il gestore ha detto; per un NO chiedi l’intervallo realmente occupato se non lo ha indicato.",
     "Le verifiche sono anonime: non esistono dati del giocatore prima dell’assegnazione.",
+    "Per annullare una prenotazione (cancel_booking) i motivi sono chiusura, prenotazione esterna e altro. Se il gestore dice «altro» chiedi sempre il motivo a parole prima di procedere: il giocatore lo leggerà. Con «altro» passa quel testo in details; senza, il sistema risponde details_required e devi chiederlo.",
     "Riferisciti ai campi per nome (es. «campo 2») e usa gli identificativi solo negli strumenti.",
   ];
   return [head, ...common, ...(role === "player" ? playerRules : gestoreRules), ctx.userBlock, ctx.confirmationBlock]

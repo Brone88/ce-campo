@@ -217,6 +217,38 @@ describe("gestore API: authorization and workflow", () => {
     expect((await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking.status).toBe("CONFLICT_REPORTED");
   });
 
+  it("«Altro» needs a written reason (422 details_required); the player always sees the reason, also once the booking is cancelled", async () => {
+    const { p, s1, f1 } = await scenario({ auto: true });
+    const start = slot(21);
+    await as(p.id).post("/api/searches").send(searchBody(start));
+    const c1 = (await checkFor(f1.id, start))!;
+    expect((await as(s1.gestoreId).post(`/api/gestore/checks/${c1.id}/answer`).send({ answer: "yes" })).status).toBe(200);
+    const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, f1.id));
+    const url = `/api/gestore/bookings/${b!.id}/conflict`;
+    for (const body of [{ reason: "other" }, { reason: "other", details: "  " }, { reason: "other", details: "no" }]) {
+      const r = await as(s1.gestoreId).post(url).send(body);
+      expect(r.status).toBe(422);
+      expect(r.body).toEqual({ error: "details_required" });
+    }
+    expect((await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking.status).toBe("BOOKED");
+
+    expect((await as(s1.gestoreId).post(url).send({ reason: "other", details: "Campo allagato" })).status).toBe(200);
+    const open = (await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking;
+    expect(open.conflict).toMatchObject({ status: expect.stringMatching(/open|replacement_offered/), reasonCode: "other", details: "Campo allagato" });
+    expect(open.cancellation).toBeNull();
+
+    // the player declines: the cancelled booking still carries the structure's reason
+    expect((await as(p.id).post(`/api/bookings/${b!.id}/alternatives/decline`).send({})).status).toBe(200);
+    const closed = (await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking;
+    expect(closed.status).toBe("CANCELLED");
+    expect(closed.cancellation).toEqual({ by: "player", reason: "conflict", structureReason: { code: "other", details: "Campo allagato" } });
+    const list = (await as(p.id).get("/api/bookings")).body.bookings.find((x: { id: string }) => x.id === b!.id);
+    expect(list.cancellation).toMatchObject({ reason: "conflict", structureReason: { details: "Campo allagato" } });
+    const gdetail = (await as(s1.gestoreId).get(`/api/gestore/bookings/${b!.id}`)).body.booking;
+    expect(gdetail.cancellation).toMatchObject({ reason: "conflict", structureReason: { code: "other", details: "Campo allagato" } });
+    expect(gdetail.conflicts[0]).toMatchObject({ reasonCode: "other", details: "Campo allagato" });
+  });
+
   it("calendar, external events, delegations preview, channels, call windows and service state", async () => {
     const w = newWorld();
     const s = await w.structure();

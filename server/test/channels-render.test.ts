@@ -62,6 +62,20 @@ describe("templates", () => {
       expect(renderNotification("player.conflict", { ...p, reason: "other", details: null }, brand).waTemplate!.bodyParams[3]).toBe("Altro");
       expect(renderNotification("player.conflict", { ...p, details: "x".repeat(500) }, brand).waTemplate!.bodyParams[3]).toHaveLength(300);
     });
+    it("player.conflict: «Altro» con motivo mostra solo il motivo scritto; conflictReportReply chiede il motivo se manca", async () => {
+      const p = { ...base, bookingId: CHECK, code: "CC-7", reason: "other", details: "Torneo aziendale" };
+      expect(renderNotification("player.conflict", p, brand).waTemplate!.bodyParams[3]).toBe("Torneo aziendale");
+      const { conflictReportReply, ASK_CANCEL_REASON, otherReasonContext } = await import("../src/channels/templates");
+      expect(conflictReportReply({ status: "rejected", reason: "details_required" })).toBe("Qual è il motivo? Scrivimelo: lo riporto al giocatore.");
+      expect(ASK_CANCEL_REASON).toBe("Qual è il motivo? Scrivimelo: lo riporto al giocatore.");
+      expect(otherReasonContext("CC-7")).toBe('(Il gestore ha scelto "Altro" per la prenotazione #CC-7 e gli è già stato chiesto il motivo: il suo prossimo messaggio è il motivo. Usa cancel_booking con reason other e quel testo in details.)');
+    });
+    it("player.conflict con alternative: il testo libero porta anche il motivo", () => {
+      const p = { ...base, bookingId: CHECK, code: "CC-7", reason: "other", details: "Torneo aziendale", alternatives: 2 };
+      const text = renderNotification("player.conflict", p, brand).text;
+      expect(text).toContain("Motivo: Torneo aziendale");
+      expect(renderNotification("player.conflict", { ...p, details: null, reason: "closure" }, brand).text).toContain("Motivo: Chiusura");
+    });
     it("player.conflict: il taglio a 300 è per punti di codice, mai a metà di una coppia surrogata", () => {
       const p = { ...base, bookingId: CHECK, code: "CC-7", reason: "other", details: `${"x ".repeat(100)}${"😀".repeat(200)}` };
       const motivo = renderNotification("player.conflict", p, brand).waTemplate!.bodyParams[3]!;

@@ -545,7 +545,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const others = (await db.select({ id: schema.structures.id }).from(schema.structures)).map((r) => r.id).filter((id) => id !== s1.id && id !== s2.id);
     const p = await w2.player({ order: [f1.id, f2.id], auto: true });
     const b = (await bookingOfSearch((await search(p.id, start, { orderedStructureIds: [s1.id, s2.id], excludedStructureIds: others })).id))!;
-    await reportConflict({ bookingId: b.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    await reportConflict({ bookingId: b.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) });
     // l'alternativa si occupa dopo l'avviso
     await recordExternalEvent({ structureId: s2.id, fieldId: f2.id, from: start, to: new Date(start.getTime() + 90 * 60_000), actor: gestoreActor(s2.gestoreId) });
     fakeOpenAI();

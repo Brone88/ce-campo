@@ -27,6 +27,8 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { domainConfig } from "../domain/config";
+import { otherDetailsMissing } from "../domain/conflict";
+import { otherReasonContext } from "../channels/templates";
 import { resolvePreferredChannel } from "../domain/channels";
 import { bookingNoticeFor } from "../channels/booking-notice";
 import { requestBookingNotice } from "../domain/arbitration";
@@ -544,7 +546,7 @@ export async function answerCheckCmd(
         t.widgets.push({
           type: "actions",
           actions: [
-            t.act("Già occupato", "secondary", "conflict_report", { bookingId: bookedId, reason: "already_busy" }),
+            t.act(t.c.label.reasonExternal, "secondary", "conflict_report", { bookingId: bookedId, reason: "already_busy" }),
             t.act(t.c.label.reasonClosure, "secondary", "conflict_report", { bookingId: bookedId, reason: "closure" }),
             t.act("Altro", "secondary", "conflict_report", { bookingId: bookedId, reason: "other" }),
           ],
@@ -677,10 +679,15 @@ export async function confirmRevoke(t: TurnCtx, proposalId: string): Promise<{ o
 
 export async function sendConflict(t: TurnCtx, bookingId: string, reason: "already_busy" | "closure" | "other", details?: string, actionId?: string): Promise<{ ok: boolean; text: string }> {
   const stale = { ok: false, text: t.c.text.stale };
-  const denied = requireAuth(t, `conflict:${bookingId}:${reason}`);
-  if (denied) return stale;
   const b = await structureBooking(t.user.structureIds, bookingId);
   if (!b) return stale;
+  // «Altro» senza motivo non parte: il giocatore lo leggerà, quindi si chiede a parole (prima di consumare la conferma)
+  if (otherDetailsMissing(reason, details)) {
+    note(t, otherReasonContext(b.code));
+    return { ok: false, text: t.c.text.askCancelReason };
+  }
+  const denied = requireAuth(t, `conflict:${bookingId}:${reason}`);
+  if (denied) return stale;
   const r = await t.meter.domain(() =>
     domainCommands.reportConflict({ bookingId: b.id, reason, details, actor: actorOf(t), idempotencyKey: actionId ? `chat:${actionId}` : undefined }),
   );
@@ -689,6 +696,7 @@ export async function sendConflict(t: TurnCtx, bookingId: string, reason: "alrea
     dropConsumed(t, `conflict:${bookingId}:${reason}`);
     return { ok: true, text: t.c.text.stale };
   }
+  if (r.status === "rejected" && r.reason === "details_required") return { ok: false, text: t.c.text.askCancelReason };
   if (r.status !== "applied") return stale;
   dropConsumed(t, `conflict:${bookingId}:${reason}`);
   t.widgets.push({

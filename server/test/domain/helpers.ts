@@ -9,7 +9,7 @@ import { setDomainConfig } from "../../src/domain/config";
 import { answerCheck, createDelegation, createSearch, getSearch } from "../../src/domain";
 import type { FootballType } from "@cecampo/shared";
 
-export { db, schema };
+export { db, pool, schema };
 
 export const hasDb = true;
 

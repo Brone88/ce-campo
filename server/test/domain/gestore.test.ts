@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -10,6 +12,7 @@ import {
   checksFor,
   closeDb,
   db,
+  pool,
   delegate,
   gestoreActor,
   hasDb,
@@ -241,7 +244,7 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     expect(ok.status).toBe("applied");
     expect(ok.conflictId).toBeDefined();
     expect(await reportConflict({ bookingId: b!.id, reason: "already_busy", actor: gestoreActor(s1.gestoreId), idempotencyKey: rc })).toMatchObject({ status: "duplicate" });
-    expect(await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s1.gestoreId) })).toMatchObject({ status: "duplicate" });
+    expect(await reportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) })).toMatchObject({ status: "duplicate" });
     const [after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b!.id));
     expect(after!.status).toBe("CONFLICT_REPORTED");
     const notes = await outbox({ kind: "player.conflict", userId: p.id });
@@ -291,6 +294,8 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     const [old] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b!.id));
     const [neu] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, done.newBookingId));
     expect(old!.status).toBe("CANCELLED");
+    expect(old).toMatchObject({ cancelledBy: "player", cancelReason: "replaced" });
+    expect(old!.cancelledAt).toBeInstanceOf(Date);
     expect(neu).toMatchObject({ status: "BOOKED", fieldId: f2.id, priceCents: 9000, userId: p.id });
     const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b!.id));
     expect(cf).toMatchObject({ status: "replaced", replacementBookingId: done.newBookingId });
@@ -331,7 +336,7 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
 
     // not in conflict yet, and somebody else's booking
     expect(await declineConflict(b!.id, actor, { userId: p.id })).toEqual({ status: "not_in_conflict" });
-    await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    await reportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) });
     const stranger = await w.player({ order: [f1.id] });
     expect(await declineConflict(b!.id, { userId: stranger.id, role: "player", channel: "pwa" }, { userId: stranger.id })).toEqual({ status: "forbidden" });
 
@@ -368,7 +373,7 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     await delegate(s2, f2.id, start);
     const p = await w.player({ order: [f1.id, f2.id], auto: true });
     const b = await bookingOfSearch((await search(p.id, start)).id);
-    await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    await reportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) });
     const notices = async () => (await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.bookingId, b!.id))).length;
     const before = await notices();
 
@@ -399,17 +404,87 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     const p = await w.player({ order: [f1.id], auto: true });
     const sr = await search(p.id, start);
     const b = await bookingOfSearch(sr.id);
-    await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    await reportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) });
     const [after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b!.id));
     expect(after!.status).toBe("CANCELLED");
+    // audit: the written reason travels with the conflict even when the booking closes in the same transaction
+    expect(after).toMatchObject({ cancelledBy: "gestore", cancelReason: "conflict" });
+    expect(after!.cancelledAt).toBeInstanceOf(Date);
     const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b!.id));
     expect(cf!.status).toBe("declined");
+    expect(cf).toMatchObject({ reasonCode: "other", details: "Campo non disponibile", reason: "other: Campo non disponibile" });
     expect((await auditOf(b!.id, "booking.conflict.declined")).length).toBe(1);
     const [op] = await db.select().from(schema.operations).where(and(eq(schema.operations.type, "conflict"), eq(schema.operations.bookingId, b!.id)));
     expect(op?.outcome).toBe("not_completed");
     const notes = await outbox({ kind: "player.conflict", userId: p.id });
     expect(notes).toHaveLength(1);
     expect((notes[0]!.payload as { alternatives: number }).alternatives).toBe(0);
+  });
+
+  it("migration 0014 backfill: legacy rows get reason_code/details (first «: » only) and the cancel audit", async () => {
+    // one dedicated connection with TEMP copies of the tables: the unqualified UPDATEs of the migration resolve to them
+    // (pg_temp comes first in search_path) and never touch the shared test database
+    const client = await pool.connect();
+    try {
+      await client.query("CREATE TEMP TABLE conflicts (LIKE public.conflicts INCLUDING DEFAULTS)");
+      await client.query("CREATE TEMP TABLE bookings (LIKE public.bookings INCLUDING DEFAULTS)");
+      const mk = async (status: string, code: string) =>
+        (await client.query(
+          `INSERT INTO pg_temp.bookings (id, code, structure_id, field_id, start_at, end_at, price_cents, status, updated_at)
+           VALUES (gen_random_uuid(), $1, gen_random_uuid(), gen_random_uuid(), now(), now() + interval '90 minutes', 1000, $2, '2026-01-02T10:00:00Z') RETURNING id`,
+          [code, status],
+        )).rows[0].id as string;
+      const cf = (bookingId: string, reason: string | null, status: string) =>
+        client.query("INSERT INTO pg_temp.conflicts (id, booking_id, reason, status) VALUES (gen_random_uuid(), $1, $2, $3)", [bookingId, reason, status]);
+      const declined = await mk("CANCELLED", "CC-D1");
+      const replaced = await mk("CANCELLED", "CC-R1");
+      const plain = await mk("CANCELLED", "CC-P1");
+      const active = await mk("CONFLICT_REPORTED", "CC-A1");
+      await cf(declined, "other: Torneo: finale", "declined");
+      await cf(replaced, "closure", "replaced");
+      await cf(active, "already_busy: ", "open");
+
+      const sqlText = readFileSync(join(__dirname, "../../src/db/migrations/0014_cancel_audit.sql"), "utf8");
+      const backfill = sqlText.split("--> statement-breakpoint").filter((x) => /UPDATE/.test(x));
+      expect(backfill.length).toBeGreaterThanOrEqual(3);
+      for (const stmt of backfill) await client.query(stmt);
+
+      const conflictOf = async (b: string) => (await client.query("SELECT reason_code, details FROM pg_temp.conflicts WHERE booking_id = $1", [b])).rows[0];
+      expect(await conflictOf(declined)).toEqual({ reason_code: "other", details: "Torneo: finale" });
+      expect(await conflictOf(replaced)).toEqual({ reason_code: "closure", details: null });
+      expect(await conflictOf(active)).toEqual({ reason_code: "already_busy", details: null });
+      const bookingOf = async (b: string) => (await client.query("SELECT cancelled_by, cancel_reason, cancelled_at, updated_at FROM pg_temp.bookings WHERE id = $1", [b])).rows[0];
+      expect(await bookingOf(declined)).toMatchObject({ cancelled_by: "system", cancel_reason: "conflict" });
+      expect(await bookingOf(replaced)).toMatchObject({ cancelled_by: "player", cancel_reason: "replaced" });
+      expect(await bookingOf(plain)).toMatchObject({ cancelled_by: "system", cancel_reason: null });
+      const d = await bookingOf(declined);
+      expect(d.cancelled_at.getTime()).toBe(d.updated_at.getTime());
+      expect(await bookingOf(active)).toMatchObject({ cancelled_by: null, cancel_reason: null, cancelled_at: null });
+    } finally {
+      await client.query("DROP TABLE IF EXISTS pg_temp.conflicts; DROP TABLE IF EXISTS pg_temp.bookings").catch(() => undefined);
+      client.release();
+    }
+  });
+
+  it("«Altro» without a written reason is rejected before any write; with one it goes through", async () => {
+    const w = world();
+    const s1 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const start = slot(9, 21);
+    await delegate(s1, f1.id, start);
+    const p = await w.player({ order: [f1.id], auto: true });
+    const b = await bookingOfSearch((await search(p.id, start)).id);
+    const actor = gestoreActor(s1.gestoreId);
+    for (const details of [undefined, "", "  ", "ab", "  a ", "Altro", " ALTRO. ", "altro motivo", "Nessun motivo!", "motivo non specificato"]) {
+      expect(await reportConflict({ bookingId: b!.id, reason: "other", details, actor })).toEqual({ status: "rejected", reason: "details_required" });
+    }
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b!.id)))[0]!.status).toBe("BOOKED");
+    expect(await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b!.id))).toHaveLength(0);
+    expect(await outbox({ kind: "player.conflict", userId: p.id })).toHaveLength(0);
+    // closure / already_busy keep the optional details
+    expect(await reportConflict({ bookingId: b!.id, reason: "closure", actor })).toMatchObject({ status: "applied" });
+    const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b!.id));
+    expect(cf).toMatchObject({ reasonCode: "closure", details: null });
   });
 
   it("calendar read model: 90-minute grid with the seven display states and overlays", async () => {
@@ -436,7 +511,7 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     const pc = await w.player({ order: [f.id], auto: true });
     const src = await search(pc.id, t(21, 30));
     const bc = await bookingOfSearch(src.id);
-    await reportConflict({ bookingId: bc!.id, reason: "other", actor });
+    await reportConflict({ bookingId: bc!.id, reason: "other", details: "Campo non disponibile", actor });
 
     const cal = await getCalendar(s.id, f.id, t(0), t(23, 59));
     expect(cal.slots).toHaveLength(6);

@@ -169,7 +169,7 @@ describe("3. acceptAlternative only accepts what proposeAlternatives offers", ()
     await delegate(s3, f3.id, start);
     const p = await w.player({ order: [f1.id, f3.id], excluded: [f2.id], auto: true });
     const b = await bookingOfSearch((await search(p.id, start)).id);
-    await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    await reportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) });
     const r = await as(p.id).post(`/api/bookings/${b!.id}/alternatives/accept`).send({ fieldId: f2.id, authorized: true });
     expect(r.status).toBe(409);
     expect(r.body.error).toBe("not_offered");
@@ -305,14 +305,14 @@ describe("9. conflict callback replies depend on the reportConflict result", () 
     const b = await bookingOfSearch((await search(p.id, t)).id);
 
     const key = `k-${randomUUID()}`;
-    const forbidden = await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(other.gestoreId) });
+    const forbidden = await reportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(other.gestoreId) });
     expect(forbidden).toMatchObject({ status: "rejected", reason: "forbidden" });
-    const applied = await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s.gestoreId), idempotencyKey: key });
+    const applied = await reportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s.gestoreId), idempotencyKey: key });
     expect(applied.status).toBe("applied");
-    const dup = await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s.gestoreId), idempotencyKey: key });
+    const dup = await reportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s.gestoreId), idempotencyKey: key });
     expect(dup.status).toBe("duplicate");
     await db.update(bookings).set({ status: "CANCELLED" }).where(eq(bookings.id, b!.id));
-    const inactive = await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s.gestoreId) });
+    const inactive = await reportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s.gestoreId) });
     expect(inactive).toMatchObject({ status: "rejected", reason: "booking_not_active" });
 
     const brand = { agentName: "Agentina" } as never;
@@ -408,7 +408,7 @@ describe("REST «Annulla la prenotazione» (POST /bookings/:id/alternatives/decl
 
   it("200 and the booking is CANCELLED; idempotent; cancelledAfterConflict in both booking responses; the chat loses the notice and gets a note", async () => {
     const x = await conflicted(40);
-    await reportConflict({ bookingId: x.b.id, reason: "other", actor: gestoreActor(x.s1.gestoreId) });
+    await reportConflict({ bookingId: x.b.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(x.s1.gestoreId) });
     // the chat holds the notice of the problem
     const conv = await loadConversation("pwa", x.p.id, { id: x.p.id, role: "player" });
     conv.scope.proposals.c1 = { kind: "conflict", id: "c1", bookingId: x.b.id, createdAt: new Date().toISOString() };
@@ -435,7 +435,7 @@ describe("REST «Annulla la prenotazione» (POST /bookings/:id/alternatives/decl
   it("409 when the booking is not in conflict, 404 for another player's booking", async () => {
     const x = await conflicted(41);
     expect((await as(x.p.id).post(`/api/bookings/${x.b.id}/alternatives/decline`).send({})).status).toBe(409);
-    await reportConflict({ bookingId: x.b.id, reason: "other", actor: gestoreActor(x.s1.gestoreId) });
+    await reportConflict({ bookingId: x.b.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(x.s1.gestoreId) });
     const other = await x.w.player({});
     expect((await as(other.id).post(`/api/bookings/${x.b.id}/alternatives/decline`).send({})).status).toBe(404);
     expect((await as(x.p.id).get(`/api/bookings/${x.b.id}`)).body.booking.cancelledAfterConflict).toBe(false);

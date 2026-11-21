@@ -1,5 +1,5 @@
 /** Giocatore: catalogo, ricerche, opzioni, prenotazioni, alternative di conflitto (docs/01, 02 §7.2). */
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { Router, type Request } from "express";
 import { AcceptAlternativeSchema, SearchRequestSchema, type SearchRequest } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
@@ -84,7 +84,17 @@ const addressOf = (s: StructureRow) => ({
   province: s.province,
   entranceNotes: s.entranceNotes,
 });
-function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflict?: { id: string; status: string; reason: string | null } | null, cancelledAfterConflict = false) {
+type ConflictRow = typeof conflicts.$inferSelect;
+/** Blocco «annullamento» delle viste prenotazione: chi, perche', e il motivo scritto dalla struttura (null se non annullata). */
+export function cancellationOf(b: BookingRow, cf: ConflictRow | null) {
+  if (b.status !== "CANCELLED") return null;
+  return {
+    by: b.cancelledBy,
+    reason: b.cancelReason,
+    structureReason: cf && (b.cancelReason === "conflict" || b.cancelReason === "replaced") && cf.reasonCode ? { code: cf.reasonCode, details: cf.details } : null,
+  };
+}
+function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflict?: ConflictRow | null, cancelledAfterConflict = false) {
   return {
     id: b.id,
     code: b.code,
@@ -100,9 +110,10 @@ function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflic
     fieldName,
     searchId: b.searchId,
     cancellationFreeWindowMinutes: b.cancellationFreeWindowMinutes,
-    conflict: conflict ?? null,
+    conflict: conflict ? { id: conflict.id, status: conflict.status, reason: conflict.reason, reasonCode: conflict.reasonCode, details: conflict.details } : null,
     // annullata perché la giocatrice non ha autorizzato nessuna alternativa dopo il problema della struttura
     cancelledAfterConflict,
+    cancellation: cancellationOf(b, conflict ?? null),
     createdAt: b.createdAt.toISOString(),
   };
 }
@@ -125,14 +136,10 @@ export async function loadBookingView(bookingId: string) {
     .innerJoin(fields, eq(fields.id, bookings.fieldId))
     .where(eq(bookings.id, bookingId));
   if (!row) return null;
-  const [cf] = await db
-    .select()
-    .from(conflicts)
-    .where(and(eq(conflicts.bookingId, bookingId), inArray(conflicts.status, ["open", "replacement_offered"])))
-    .orderBy(desc(conflicts.reportedAt))
-    .limit(1);
+  // l'ultimo conflitto in qualsiasi stato: serve anche a prenotazioni annullate, per mostrare il motivo
+  const [cf] = await db.select().from(conflicts).where(eq(conflicts.bookingId, bookingId)).orderBy(desc(conflicts.reportedAt)).limit(1);
   const declined = row.b.status === "CANCELLED" && (await declinedBookingIds([bookingId])).has(bookingId);
-  return { row, view: bookingJson(row.b, row.s, row.fName, cf ? { id: cf.id, status: cf.status, reason: cf.reason } : null, declined) };
+  return { row, view: bookingJson(row.b, row.s, row.fName, cf ?? null, declined) };
 }
 
 const idemKey = (req: Request, userId: string): string | undefined => {
@@ -265,8 +272,20 @@ export function playerRouter(): Router {
       .where(eq(bookings.userId, userId))
       .orderBy(desc(bookings.startAt))
       .limit(200);
-    const declined = await declinedBookingIds(rows.filter((x) => x.b.status === "CANCELLED").map((x) => x.b.id));
-    res.json({ bookings: rows.map((x) => bookingJson(x.b, x.s, x.fName, null, declined.has(x.b.id))) });
+    const cancelledIds = rows.filter((x) => x.b.status === "CANCELLED").map((x) => x.b.id);
+    const declined = await declinedBookingIds(cancelledIds);
+    // l'elenco non porta il conflitto, ma per le annullate serve il motivo (blocco `cancellation`): conflitto piu' recente per prenotazione
+    const latest = new Map<string, ConflictRow>();
+    if (cancelledIds.length) {
+      const cfs = await db.select().from(conflicts).where(inArray(conflicts.bookingId, cancelledIds)).orderBy(asc(conflicts.reportedAt));
+      for (const cf of cfs) latest.set(cf.bookingId, cf);
+    }
+    res.json({
+      bookings: rows.map((x) => {
+        const cf = latest.get(x.b.id) ?? null;
+        return { ...bookingJson(x.b, x.s, x.fName, null, declined.has(x.b.id)), cancellation: cancellationOf(x.b, cf) };
+      }),
+    });
   });
 
   async function ownBooking(req: Request) {

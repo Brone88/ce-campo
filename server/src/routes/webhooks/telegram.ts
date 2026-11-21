@@ -13,7 +13,8 @@ import { claimTelegramLink, findUserByTelegramId } from "../../channels/linking"
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { safeEqual } from "../../channels/secrets";
 import { deliverBookedReply } from "../../channels/booking-notice";
-import { checkFieldChoice, conflictReportReply } from "../../channels/templates";
+import { ASK_CANCEL_REASON, checkFieldChoice, conflictReportReply, GESTORE_REASON_EXTERNAL } from "../../channels/templates";
+import { resolveGestoreOtherTap } from "../../channels/template-taps";
 import { answerTypedField } from "./field-reply";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
 import {
@@ -56,7 +57,7 @@ const MSG = {
 };
 
 const CONFLICT_REASONS: Record<string, { reason: "already_busy" | "closure" | "other"; label: string }> = {
-  a: { reason: "already_busy", label: "Già occupato" },
+  a: { reason: "already_busy", label: GESTORE_REASON_EXTERNAL },
   c: { reason: "closure", label: "Chiusura" },
   o: { reason: "other", label: "Altro" },
 };
@@ -116,7 +117,16 @@ async function handleCallback(update: TgUpdate): Promise<void> {
       await sendMessage(chatId, MSG.whatChanged(), {
         keyboard: [Object.entries(CONFLICT_REASONS).map(([k, v]) => ({ text: v.label, callback_data: `cfr:${m![1]}:${k}` }))],
       });
-    } else if ((m = /^cfr:([0-9a-f-]{36}):([aco])$/.exec(data))) {
+    } else if ((m = /^cfr:([0-9a-f-]{36}):o$/.exec(data))) {
+      // «Altro»: niente segnalazione senza motivo. Domanda fissa al gestore e nota per il modello: il suo prossimo messaggio la trova
+      const r = await resolveGestoreOtherTap(m[1]!, userId, role, "telegram");
+      await done();
+      if (r.kind === "ask") {
+        const { recordGestoreNote } = await import("../../agent");
+        await recordGestoreNote(userId, "telegram", chatId, r.note);
+        await sendMessage(chatId, ASK_CANCEL_REASON);
+      } else await sendMessage(chatId, conflictReportReply({ status: r.kind === "duplicate" ? "duplicate" : "rejected", reason: "booking_not_active" }));
+    } else if ((m = /^cfr:([0-9a-f-]{36}):([ac])$/.exec(data))) {
       const reason = CONFLICT_REASONS[m[2]!]!.reason;
       const res = await domainCommands.reportConflict({ bookingId: m[1]!, reason, actor, idempotencyKey: key });
       await done();

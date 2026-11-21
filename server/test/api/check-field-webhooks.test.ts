@@ -312,3 +312,77 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     });
   });
 });
+
+describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazione senza motivo (Trello #79)", () => {
+  async function booked(day: number) {
+    const x = await scenario(1, day);
+    await wa(x.phone, `chk:${x.check.id}:y`);
+    const [b] = await vi.waitFor(async () => {
+      const rows = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, x.fields[0]!.id));
+      expect(rows).toHaveLength(1);
+      return rows;
+    }, { timeout: 8000 });
+    return { ...x, b: b! };
+  }
+  const state = async (bookingId: string) => ({
+    booking: (await db.select().from(schema.bookings).where(eq(schema.bookings.id, bookingId)))[0]!.status,
+    conflicts: (await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, bookingId))).length,
+  });
+
+  const lastSent = (list: Array<{ to?: string; chatId?: string; text: string }>, to: string) => list.filter((m) => (m.to ?? m.chatId) === to).map((m) => m.text);
+  const notesOf = async (externalKey: string) => {
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, externalKey));
+    return ((c?.scope as { agent?: { notes?: string[] } } | undefined)?.agent?.notes ?? []) as string[];
+  };
+  const OTHER_NOTE = (code: string) => `(Il gestore ha scelto "Altro" per la prenotazione #${code} e gli è già stato chiesto il motivo: il suo prossimo messaggio è il motivo. Usa cancel_booking con reason other e quel testo in details.)`;
+
+  it("WhatsApp: cfr:o non segnala: risposta fissa «Qual è il motivo?» e nota per il modello nella chat; cfr:c segnala come prima", async () => {
+    const x = await booked(74);
+    expect((await wa(x.phone, `cfr:${x.b.id}:o`)).status).toBe(200);
+    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain("Qual è il motivo? Scrivimelo: lo riporto al giocatore."), { timeout: 8000 });
+    await vi.waitFor(async () => expect(await notesOf(x.phone)).toContain(OTHER_NOTE(x.b.code)), { timeout: 8000 });
+    expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
+
+    await wa(x.phone, `cfr:${x.b.id}:c`);
+    await vi.waitFor(async () => expect((await state(x.b.id)).conflicts).toBe(1), { timeout: 8000 });
+    // già in conflitto: «Segnalazione già registrata.», non lo stale
+    await wa(x.phone, `cfr:${x.b.id}:o`);
+    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain("Segnalazione già registrata."), { timeout: 8000 });
+  });
+
+  it("WhatsApp: cfr:o di un altro gestore o su una prenotazione inesistente: non più attiva, nessuna nota", async () => {
+    const x = await booked(75);
+    const y = await scenario(1, 76);
+    await wa(y.phone, `cfr:${x.b.id}:o`);
+    await vi.waitFor(() => expect(lastSent(sent.whatsapp, y.phone).some((t) => t.includes("non è più attiva"))).toBe(true), { timeout: 8000 });
+    expect(await notesOf(y.phone)).toEqual([]);
+    expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
+  });
+
+  it("Telegram: cfr:o invia la domanda fissa, registra la nota e non segnala; cfr:a segnala; altro gestore: non più attiva", async () => {
+    const x = await booked(77);
+    expect((await tg(x.tgId, `cfr:${x.b.id}:o`)).status).toBe(200);
+    await vi.waitFor(() => expect(lastSent(sent.telegram, x.tgId)).toContain("Qual è il motivo? Scrivimelo: lo riporto al giocatore."), { timeout: 8000 });
+    await vi.waitFor(async () => expect(await notesOf(x.tgId)).toContain(OTHER_NOTE(x.b.code)), { timeout: 8000 });
+    expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
+
+    const y = await scenario(1, 78);
+    await tg(y.tgId, `cfr:${x.b.id}:o`);
+    await vi.waitFor(() => expect(lastSent(sent.telegram, y.tgId).some((t) => t.includes("non è più attiva"))).toBe(true), { timeout: 8000 });
+    expect(await notesOf(y.tgId)).toEqual([]);
+
+    await tg(x.tgId, `cfr:${x.b.id}:a`);
+    await vi.waitFor(async () => expect((await state(x.b.id)).conflicts).toBe(1), { timeout: 8000 });
+  });
+
+  it("resolveGestoreOtherTap: ask con nota col codice; duplicate se già in conflitto; stale per altra struttura o ruolo giocatore", async () => {
+    const x = await booked(79);
+    const { resolveGestoreOtherTap } = await import("../../src/channels/template-taps");
+    expect(await resolveGestoreOtherTap(x.b.id, x.s.gestoreId, "gestore", "whatsapp")).toEqual({ kind: "ask", note: OTHER_NOTE(x.b.code) });
+    const other = await world.structure();
+    expect(await resolveGestoreOtherTap(x.b.id, other.gestoreId, "gestore", "whatsapp")).toEqual({ kind: "stale" });
+    expect(await resolveGestoreOtherTap(x.b.id, x.s.gestoreId, "player", "whatsapp")).toEqual({ kind: "stale" });
+    await db.update(schema.bookings).set({ status: "CONFLICT_REPORTED" }).where(eq(schema.bookings.id, x.b.id));
+    expect(await resolveGestoreOtherTap(x.b.id, x.s.gestoreId, "gestore", "whatsapp")).toEqual({ kind: "duplicate" });
+  });
+});

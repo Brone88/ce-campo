@@ -20,6 +20,21 @@ import { photoUrlOf } from "../storage/field-photos";
 
 const { bookings, conflicts, searchOptions, fields, structures, users, operations } = schema;
 
+/** Lunghezza minima del motivo scritto quando la ragione e' «Altro». */
+export const MIN_OTHER_DETAILS = 3;
+
+/** Segnaposto che non dicono nulla al giocatore («altro», «nessun motivo»…): valgono come motivo mancante. */
+const PLACEHOLDER_REASONS = new Set(["altro", "altro motivo", "nessun motivo", "motivo non specificato"]);
+
+/** «Altro» senza un motivo vero: vuoto, troppo corto o un segnaposto. Unica regola per dominio, agente, tool vocale. */
+export function otherDetailsMissing(reason: string, details: string | undefined | null): boolean {
+  if (reason !== "other") return false;
+  const d = (details ?? "").trim();
+  if (d.length < MIN_OTHER_DETAILS) return true;
+  const plain = d.toLowerCase().replace(/[\p{P}\p{S}]/gu, " ").replace(/\s+/g, " ").trim();
+  return PLACEHOLDER_REASONS.has(plain);
+}
+
 export interface OpenConflictParams {
   reason: "already_busy" | "closure" | "other";
   details?: string;
@@ -59,6 +74,8 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
       occupiedFrom: p.occupiedFrom ?? booking.startAt,
       occupiedTo: p.occupiedTo ?? booking.endAt,
       reason: p.reason + (p.details ? `: ${p.details}` : ""),
+      reasonCode: p.reason,
+      details: p.details || null,
       status: "open",
     })
     .returning();
@@ -136,7 +153,11 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
   }
   c.events.push({ type: "calendar.updated", structureId: booking.structureId, fieldId: booking.fieldId });
   // nessuna alternativa: non c'e' nulla da autorizzare, la prenotazione si chiude subito (dopo l'apertura dell'operazione di conflitto)
-  if (alternativesCount === 0) await declineInTx(c, { ...booking, status: "CONFLICT_REPORTED" }, { userId: null, role: "system", channel: "system" });
+  // (a chiudere e' il sistema, ma se e' il gestore ad aver segnalato lo si registra come autore dell'annullamento; le occupazioni esterne restano «system»)
+  if (alternativesCount === 0) {
+    const by = p.actor.role === "gestore" && !p.externalEventId ? "gestore" : "system";
+    await declineInTx(c, { ...booking, status: "CONFLICT_REPORTED" }, { userId: null, role: "system", channel: "system" }, by);
+  }
   return conflictId;
 }
 
@@ -146,6 +167,10 @@ export async function reportConflict(
   const [booking] = await db.select().from(bookings).where(eq(bookings.id, input.bookingId));
   if (!booking) return { status: "rejected", reason: "not_found" };
   if (!(await canActOnStructure(input.actor, booking.structureId))) return { status: "rejected", reason: "forbidden" };
+  // «Altro» senza motivo non parte da nessun canale: il giocatore deve leggere perche' (nessuna scrittura prima di questo controllo)
+  if (otherDetailsMissing(input.reason, input.details)) {
+    return { status: "rejected", reason: "details_required" };
+  }
 
   return runTx(async (c) => {
     const { tx } = c;
@@ -174,7 +199,7 @@ export async function reportConflict(
     }
     const conflictId = await openConflict(c, fresh, {
       reason: input.reason,
-      details: input.details,
+      details: input.details?.trim() || undefined,
       actor: input.actor,
     });
     return { status: "applied" as const, conflictId };
@@ -370,7 +395,10 @@ export async function acceptAlternative(input: {
     }
     if (!created) throw new Error("could not allocate a booking code");
 
-    await tx.update(bookings).set({ status: "CANCELLED", updatedAt: new Date() }).where(eq(bookings.id, old.id));
+    await tx
+      .update(bookings)
+      .set({ status: "CANCELLED", cancelledAt: new Date(), cancelledBy: "player", cancelReason: "replaced", updatedAt: new Date() })
+      .where(eq(bookings.id, old.id));
     await tx
       .update(conflicts)
       .set({ status: "replaced", replacementBookingId: created.id, resolvedAt: new Date() })
@@ -485,14 +513,18 @@ export type DeclineConflictResult = { status: "declined" | "already_declined" } 
  * conflict `declined`, conflict op `not_completed`. The booking row is locked by the caller. The search is not touched
  * (as in acceptAlternative); the gestore is not notified, nothing is charged.
  */
-async function declineInTx(c: Ctx, booking: BookingRow, actor: Actor): Promise<boolean> {
+async function declineInTx(c: Ctx, booking: BookingRow, actor: Actor, by: "gestore" | "system" = "system"): Promise<boolean> {
   const { tx } = c;
   const [cf] = await tx
     .select()
     .from(conflicts)
     .where(and(eq(conflicts.bookingId, booking.id), inArray(conflicts.status, ["open", "replacement_offered"])));
   if (!cf) return false;
-  await tx.update(bookings).set({ status: "CANCELLED", updatedAt: new Date() }).where(eq(bookings.id, booking.id));
+  const now = new Date();
+  await tx
+    .update(bookings)
+    .set({ status: "CANCELLED", cancelledAt: now, cancelledBy: actor.role === "player" ? "player" : by, cancelReason: "conflict", updatedAt: now })
+    .where(eq(bookings.id, booking.id));
   await tx.update(conflicts).set({ status: "declined", resolvedAt: new Date() }).where(eq(conflicts.id, cf.id));
   await audit(tx, {
     type: "booking.conflict.declined",

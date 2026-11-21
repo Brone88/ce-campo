@@ -541,11 +541,11 @@ describe("review fixes", () => {
     const p = await w.player({ order: [f1.id, f2.id, f3.id], auto: true });
     const sr = await search(p.id, start);
     const b1 = await bookingOfSearch(sr.id);
-    await reportConflict({ bookingId: b1!.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    await reportConflict({ bookingId: b1!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) });
     const d1 = await acceptAlternative({ bookingId: b1!.id, fieldId: f2.id, userId: p.id, authorized: true });
     if (d1.status !== "replaced") throw new Error(d1.status);
     // s1 is delegated and free again after the conflict, but it already failed this player
-    await reportConflict({ bookingId: d1.newBookingId, reason: "other", actor: gestoreActor(s2.gestoreId) });
+    await reportConflict({ bookingId: d1.newBookingId, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s2.gestoreId) });
     const prop = await proposeAlternatives(d1.newBookingId, { userId: p.id });
     if (prop.status !== "ok") throw new Error(prop.status);
     expect(prop.options.map((o) => o.fieldId)).toEqual([f3.id]);
@@ -621,7 +621,7 @@ describe("conflitto rifiutato («Annulla la prenotazione»)", () => {
     const p = await w.player({ order: [f1.id, f2.id], auto: true });
     const sr = await search(p.id, start);
     const b = await bookingOfSearch(sr.id);
-    await reportConflict({ bookingId: b!.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    await reportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) });
     expect(await declineConflict(b!.id, player(p.id), { userId: p.id })).toMatchObject({ status: "declined" });
     const all = await buildCycleReport({ searchIds: [sr.id] });
     expect(all.cycles).toHaveLength(1);
@@ -639,13 +639,13 @@ describe("conflitto rifiutato («Annulla la prenotazione»)", () => {
     const p = await w.player({ order: [f1.id, f2.id, f3.id], auto: true });
     const sr = await search(p.id, start);
     const b1 = await bookingOfSearch(sr.id);
-    await reportConflict({ bookingId: b1!.id, reason: "other", actor: gestoreActor(s1.gestoreId) });
+    await reportConflict({ bookingId: b1!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) });
     await proposeAlternatives(b1!.id, { userId: p.id });
     const d1 = await acceptAlternative({ bookingId: b1!.id, fieldId: f2.id, userId: p.id, authorized: true });
     if (d1.status !== "replaced") throw new Error(d1.status);
     // the first cycle is 'replaced' until the replacement itself is declined
     expect((await buildCycleReport({ searchIds: [sr.id] })).cycles[0]!.outcome).toBe("replaced");
-    await reportConflict({ bookingId: d1.newBookingId, reason: "other", actor: gestoreActor(s2.gestoreId) });
+    await reportConflict({ bookingId: d1.newBookingId, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s2.gestoreId) });
     await declineConflict(d1.newBookingId, player(p.id), { userId: p.id });
     const all = await buildCycleReport({ searchIds: [sr.id] });
     expect(all.cycles).toHaveLength(1);

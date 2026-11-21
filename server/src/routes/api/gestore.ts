@@ -50,6 +50,7 @@ import { activateReadyDrafts, loadStructure, readCallWindows, writeCallWindows }
 import { deleteFieldPhoto, putFieldPhoto } from "../../http/field-photo";
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 import { TERMS_VERSION } from "./auth";
+import { cancellationOf } from "./player";
 
 const { users, authMethods, structures, structureMembers, fields, availabilityChecks, availabilityCheckFields, externalEvents, delegations, delegationSlots, bookings, conflicts, eventsAudit, idempotencyKeys } = schema;
 
@@ -587,7 +588,8 @@ export function gestoreRouter(opts: AppOptions): Router {
         priceCents: row.b.priceCents,
         createdAt: row.b.createdAt.toISOString(),
         player: p ? { name: p.name, phone: p.phone } : null,
-        conflicts: cfs.map((c) => ({ id: c.id, status: c.status, reason: c.reason, reportedAt: c.reportedAt.toISOString() })),
+        conflicts: cfs.map((c) => ({ id: c.id, status: c.status, reason: c.reason, reasonCode: c.reasonCode, details: c.details, reportedAt: c.reportedAt.toISOString() })),
+        cancellation: cancellationOf(row.b, cfs[0] ?? null),
         timeline: timeline.map((t) => ({ type: t.type, at: t.at.toISOString() })),
       },
     });
@@ -650,6 +652,9 @@ export async function conflictHandler(req: Request, res: import("express").Respo
   const [b] = await db.select({ s: bookings.structureId }).from(bookings).where(eq(bookings.id, id));
   if (!b) throw httpError(404, "not_found");
   assertOwnedExport(req, b.s);
+  // «Altro» senza motivo: 422 con codice stabile (il web mostra l'errore inline), non il 400 generico dello schema
+  const checked = ConflictReportSchema.safeParse(req.body);
+  if (!checked.success && checked.error.issues.every((i) => i.message === "details_required")) throw httpError(422, "details_required");
   const body = parse(ConflictReportSchema, req.body);
   const out = await domainCommands.reportConflict({
     bookingId: id,

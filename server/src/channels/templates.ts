@@ -105,6 +105,14 @@ export const declineProposal = () => "Prenotazione annullata. Vuoi riprovare con
 export const CONFLICT_YES_LABEL = "Sì, cerca";
 export const CONFLICT_NO_LABEL = "No, grazie";
 
+/** Etichetta del motivo «già occupato» lato gestore (al giocatore resta «Già occupato», vedi CONFLICT_REASON). */
+export const GESTORE_REASON_EXTERNAL = "Prenotazione esterna";
+/** «Altro» senza motivo: il gestore lo scrive, il giocatore lo legge. */
+export const ASK_CANCEL_REASON = "Qual è il motivo? Scrivimelo: lo riporto al giocatore.";
+/** Contesto per il modello quando il gestore sceglie «Altro» su un bottone: va chiesto il motivo. */
+export const otherReasonContext = (code: string) =>
+  `(Il gestore ha scelto "Altro" per la prenotazione #${code.replace(/^#/, "")} e gli è già stato chiesto il motivo: il suo prossimo messaggio è il motivo. Usa cancel_booking con reason other e quel testo in details.)`;
+
 /** Il motivo di un problema in parole: il testo del gestore se c'è, altrimenti l'etichetta (mai il codice dell'enum). */
 export const conflictReasonOf = (p: Payload): string | undefined => cut(str(p.details) ?? CONFLICT_REASON[str(p.reason) ?? ""]);
 
@@ -168,6 +176,7 @@ export function checkFieldChoiceRows(n: FieldChoiceInput): TemplateButton[] {
 export function conflictReportReply(r: { status: string; reason?: string }, b: Brand = defaultBrand): string {
   if (r.status === "applied") return `Segnalazione inviata. ${b.agentName} avvisa il giocatore.`;
   if (r.status === "duplicate") return "Segnalazione già registrata.";
+  if (r.reason === "details_required") return ASK_CANCEL_REASON;
   if (r.reason === "booking_not_active") return "Questa prenotazione non è più attiva: non c'è nulla da segnalare.";
   if (r.reason === "forbidden") return "Non puoi segnalare un problema su questa prenotazione.";
   if (r.reason === "not_found") return "Non trovo la prenotazione.";
@@ -372,7 +381,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         // senza alternative con gli stessi vincoli non si chiede «cerco un'alternativa?»: si propone una nuova ricerca
         text: (p.alternatives === 0
           ? [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), conflictReasonOf(p), CONFLICT_CANCELLED, retryProposal(b)].filter(Boolean)
-          : [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), CONFLICT_QUESTION, "Apri l'app per decidere."]
+          : [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), conflictReasonOf(p) && `Motivo: ${conflictReasonOf(p)}`, CONFLICT_QUESTION, "Apri l'app per decidere."].filter(Boolean)
         ).join("\n"),
         buttons: [],
         voiceVariables: {},

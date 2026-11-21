@@ -6,7 +6,8 @@
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import type { TapInput } from "../agent/orchestrator";
-import { CONFLICT_NO_LABEL, CONFLICT_YES_LABEL, formatSlot } from "./templates";
+import { canActOnStructure } from "../domain/access";
+import { CONFLICT_NO_LABEL, CONFLICT_YES_LABEL, formatSlot, otherReasonContext } from "./templates";
 
 const UUID = "[0-9a-f-]{36}";
 
@@ -61,4 +62,25 @@ export async function resolvePlayerTap(buttonId: string, userId: string, message
     };
   }
   return null;
+}
+
+/**
+ * «Altro» su «Che cosa è cambiato?» (`cfr:<id>:o`, gestore): non segnala nulla, il motivo lo scrive il gestore e lo legge il
+ * giocatore. Risposta fissa (`ASK_CANCEL_REASON`) e `note` per il modello, da registrare nella chat del gestore: il prossimo
+ * messaggio scritto la trova e usa cancel_booking con details. `duplicate` se la prenotazione è già in conflitto, `stale`
+ * se non è della struttura del gestore, non è più attiva o chi tocca non è un gestore.
+ */
+export type OtherReasonTap = { kind: "ask"; note: string } | { kind: "duplicate" } | { kind: "stale" };
+
+export async function resolveGestoreOtherTap(bookingId: string, userId: string, role: "player" | "gestore", channel: "whatsapp" | "telegram"): Promise<OtherReasonTap> {
+  if (role !== "gestore") return { kind: "stale" };
+  const [b] = await db
+    .select({ code: schema.bookings.code, structureId: schema.bookings.structureId, status: schema.bookings.status })
+    .from(schema.bookings)
+    .where(eq(schema.bookings.id, bookingId))
+    .limit(1);
+  if (!b || !(await canActOnStructure({ userId, role: "gestore", channel }, b.structureId))) return { kind: "stale" };
+  if (b.status === "CONFLICT_REPORTED") return { kind: "duplicate" };
+  if (b.status !== "BOOKED") return { kind: "stale" };
+  return { kind: "ask", note: otherReasonContext(b.code) };
 }

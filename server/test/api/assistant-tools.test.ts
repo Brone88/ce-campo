@@ -96,6 +96,14 @@ describe("report-conflict", () => {
 
     expect((await post("report-conflict", call.token, { reason: "boh" })).status).toBe(422);
 
+    // «Altro» senza motivo: l'assistente lo chiede, nessuna segnalazione e nessun riaggancio
+    for (const body of [{ reason: "other" }, { reason: "other", details: "  " }]) {
+      const ask = await post("report-conflict", call.token, body);
+      expect(ask.status).toBe(200);
+      expect(ask.body).toMatchObject({ ok: false, needs_clarification: true, message: "Qual è il motivo? Lo riporto al giocatore." });
+    }
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, sc.booking.id)))[0]!.status).toBe("BOOKED");
+
     expect(hangups).toHaveLength(0);
     const ok = await post("report-conflict", call.token, { reason: "already_busy", details: "occupato da Stefano" });
     expect(ok.status).toBe(200);

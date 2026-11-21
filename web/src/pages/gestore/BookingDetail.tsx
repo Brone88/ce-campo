@@ -8,6 +8,7 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
 import { api, errorCode } from "../../core/api";
+import { conflictReasonText } from "../../core/conflictReason";
 import { dayOf, rangeOf, shortWhen, timeOf } from "../../core/format";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
@@ -59,13 +60,24 @@ export function GestoreBookingDetail() {
   }
 
   const conflict = b.status === "CONFLICT_REPORTED";
+  const cancelled = b.status === "CANCELLED";
+  const structureReason = conflictReasonText(t, b.cancellation?.structureReason ? { code: b.cancellation.structureReason.code, details: b.cancellation.structureReason.details } : null, "gestore");
+  const cancelledLine =
+    b.cancellation?.reason === "conflict"
+      ? structureReason && t("gestore.booking.cancelledAfterReport", { reason: structureReason })
+      : b.cancellation?.reason === "replaced"
+        ? t("gestore.booking.cancelledReplaced")
+        : b.cancellation?.reason === "player"
+          ? t("gestore.booking.cancelledByPlayer")
+          : null;
   const phone = b.player?.phone ?? null;
   const timeline = b.timeline.flatMap((x) => (TIMELINE[x.type] ? [{ ...x, label: TIMELINE[x.type]! }] : []));
   return (
     <GestoreFrame>
       <section>
-        <h1 className={page.title}>{conflict ? t("conflict.problema-segnalato") : t("gestore.booking.prenotazione-effettuata")}</h1>
+        <h1 className={page.title}>{conflict ? t("conflict.problema-segnalato") : cancelled ? t("gestore.booking.cancelled") : t("gestore.booking.prenotazione-effettuata")}</h1>
         <p className={page.lede}>{withHash(b.code)}</p>
+        {cancelledLine && <p className={page.lede}>{cancelledLine}</p>}
       </section>
       <div className={g.stack}>
         <FieldBox label={t("gestore.booking.dove")} value={lines(`${b.structureName} · ${b.fieldName}`, `${dayOf(b.startAt)} · ${rangeOf(b.startAt, b.endAt)}`)} />
@@ -92,8 +104,8 @@ export function GestoreBookingDetail() {
 }
 
 const CONFLICT_REASONS: Array<{ value: ConflictReport["reason"]; label: CopyKey }> = [
-  { value: "already_busy", label: "action.gia-occupato" },
   { value: "closure", label: "action.chiusura" },
+  { value: "already_busy", label: "conflict.reasonExternal" },
   { value: "other", label: "action.altro" },
 ];
 
@@ -105,18 +117,27 @@ export function GestoreConflictForm() {
   const qc = useQueryClient();
   const { id = "" } = useParams();
   const q = useGestoreBooking(id);
-  const [reason, setReason] = useState<ConflictReport["reason"]>("already_busy");
+  // nessuna scelta di partenza: il gestore deve decidere, e con «Altro» il motivo è obbligatorio (lo legge il giocatore)
+  const [reason, setReason] = useState<ConflictReport["reason"] | null>(null);
   const [details, setDetails] = useState("");
+  const [tried, setTried] = useState(false);
+  // il server ha rifiutato il testo (422 details_required, es. un segnaposto): l'errore resta finché il testo cambia
+  const [serverRejected, setServerRejected] = useState(false);
   const b = q.data;
+  const missingReason = reason === "other" && details.trim().length < 3;
 
   const send = useMutation({
-    mutationFn: () => api.gestore.reportConflict(id, { reason, ...(details.trim() ? { details: details.trim() } : {}) }),
+    mutationFn: () => api.gestore.reportConflict(id, { reason: reason!, ...(details.trim() ? { details: details.trim() } : {}) }),
     onSuccess: () => {
       toast(t("conflict.sent"));
       void qc.invalidateQueries({ queryKey: ["gestore"] });
       navigate(`/gestore/prenotazioni/${id}`, { replace: true });
     },
-    onError: (e) => toast(errorCode(e) === "booking_not_active" ? t("gestore.checks.stale") : t("err.generic")),
+    onError: (e) => {
+      const code = errorCode(e);
+      if (code === "details_required") setServerRejected(true);
+      else toast(code === "booking_not_active" ? t("gestore.checks.stale") : t("err.generic"));
+    },
   });
 
   return (
@@ -129,6 +150,8 @@ export function GestoreConflictForm() {
         className={g.stack}
         onSubmit={(e) => {
           e.preventDefault();
+          if (!reason) return;
+          if (missingReason) return setTried(true);
           send.mutate();
         }}
       >
@@ -139,11 +162,11 @@ export function GestoreConflictForm() {
             </ActionButton>
           ))}
         </div>
-        <FieldBox label={t("conflict.dettagli")}>
-          {(fid) => <FieldTextarea id={fid} maxLength={1000} value={details} onChange={(e) => setDetails(e.target.value)} placeholder={t("conflict.campo-occupato-da-stefano-prenotato")} />}
+        <FieldBox label={reason === "other" ? t("conflict.reasonLabel") : t("conflict.dettagli")} error={(tried && missingReason) || serverRejected ? t("conflict.reasonRequired") : undefined}>
+          {(fid) => <FieldTextarea id={fid} maxLength={1000} aria-required={reason === "other"} value={details} onChange={(e) => (setDetails(e.target.value), setServerRejected(false))} placeholder={reason === "other" ? t("conflict.reasonPlaceholder") : t("conflict.campo-occupato-da-stefano-prenotato")} />}
         </FieldBox>
-        <InfoNote>{t("conflict.registrero-la-segnalazione-e-impedir")}</InfoNote>
-        <ActionButton type="submit" disabled={!b || send.isPending}>
+        <InfoNote>{t("conflict.formNote")}</InfoNote>
+        <ActionButton type="submit" disabled={!b || !reason || send.isPending}>
           {t("action.invia-segnalazione")}
         </ActionButton>
       </form>

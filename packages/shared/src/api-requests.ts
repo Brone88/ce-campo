@@ -90,10 +90,17 @@ export const SearchRequestSchema = z.object({
 });
 export type SearchRequest = z.infer<typeof SearchRequestSchema>;
 
-export const ConflictReportSchema = z.object({
-  reason: z.enum(["already_busy", "closure", "other"]),
-  details: z.string().trim().max(1000).optional(),
-});
+export const ConflictReportSchema = z
+  .object({
+    reason: z.enum(["already_busy", "closure", "other"]),
+    details: z.string().trim().max(1000).optional(),
+  })
+  .superRefine((v, ctx) => {
+    // «Altro» senza motivo scritto non parte: il giocatore deve leggerlo (la chiave serve al web per l'errore inline)
+    if (v.reason === "other" && (v.details?.length ?? 0) < 3) {
+      ctx.addIssue({ code: "custom", path: ["details"], message: "details_required" });
+    }
+  });
 export type ConflictReport = z.infer<typeof ConflictReportSchema>;
 
 export const AcceptAlternativeSchema = z.object({ fieldId: uuid, authorized: z.literal(true) });

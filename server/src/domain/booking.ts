@@ -23,7 +23,12 @@ export async function releaseBooking(bookingId: string, actor: Actor, reason = "
     await lockField(tx, b.fieldId);
     const upd = await tx
       .update(bookings)
-      .set({ status: "CANCELLED", updatedAt: new Date() })
+      .set({
+        status: "CANCELLED",
+        cancelledAt: new Date(),
+        cancelledBy: actor.role === "player" ? "player" : actor.role === "gestore" ? "gestore" : "system",
+        updatedAt: new Date(),
+      })
       .where(and(eq(bookings.id, bookingId), inArray(bookings.status, ["BOOKED", "CONFLICT_REPORTED"])))
       .returning();
     if (upd.length === 0) return { status: "duplicate" } as CommandResult;

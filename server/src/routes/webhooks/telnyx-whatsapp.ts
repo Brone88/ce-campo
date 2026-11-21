@@ -13,8 +13,8 @@ import { completeWhatsAppLink, findUserByWhatsApp, normalizeWhatsAppCode } from 
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { normalizePhone } from "../../channels/phone";
 import { deliverBookedReply } from "../../channels/booking-notice";
-import { checkFieldChoice, checkFieldChoiceRows, conflictReportReply } from "../../channels/templates";
-import { resolvePlayerTap, STALE_TAP_TEXT } from "../../channels/template-taps";
+import { checkFieldChoice, checkFieldChoiceRows, ASK_CANCEL_REASON, conflictReportReply, GESTORE_REASON_EXTERNAL } from "../../channels/templates";
+import { resolveGestoreOtherTap, resolvePlayerTap, STALE_TAP_TEXT } from "../../channels/template-taps";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
 import { answerTypedField } from "./field-reply";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
@@ -152,11 +152,19 @@ async function handleButton(buttonId: string, from: string, userId: string, mess
       else await sendRecorded(from, res.booked);
     } else if ((m = /^cfl:([0-9a-f-]{36})$/.exec(buttonId))) {
       await sendWhatsAppButtons(from, "Che cosa è cambiato?", [
-        { id: `cfr:${m[1]}:a`, title: "Già occupato" },
+        { id: `cfr:${m[1]}:a`, title: GESTORE_REASON_EXTERNAL },
         { id: `cfr:${m[1]}:c`, title: "Chiusura" },
         { id: `cfr:${m[1]}:o`, title: "Altro" },
       ]);
-    } else if ((m = /^cfr:([0-9a-f-]{36}):([aco])$/.exec(buttonId))) {
+    } else if ((m = /^cfr:([0-9a-f-]{36}):o$/.exec(buttonId))) {
+      // «Altro»: niente segnalazione senza motivo. Domanda fissa al gestore e nota per il modello: il suo prossimo messaggio la trova
+      const r = await resolveGestoreOtherTap(m[1]!, userId, actor.role === "gestore" ? "gestore" : "player", "whatsapp");
+      if (r.kind === "ask") {
+        const { recordGestoreNote } = await import("../../agent");
+        await recordGestoreNote(userId, "whatsapp", from, r.note);
+        await sendWhatsAppText(from, ASK_CANCEL_REASON);
+      } else await sendWhatsAppText(from, conflictReportReply({ status: r.kind === "duplicate" ? "duplicate" : "rejected", reason: "booking_not_active" }));
+    } else if ((m = /^cfr:([0-9a-f-]{36}):([ac])$/.exec(buttonId))) {
       const res = await domainCommands.reportConflict({ bookingId: m[1]!, reason: CONFLICT[m[2]!]!, actor, idempotencyKey: key });
       await sendWhatsAppText(from, conflictReportReply(res));
     }

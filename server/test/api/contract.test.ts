@@ -96,6 +96,11 @@ describe("typed client against the real API", () => {
       expect(detail.structureName).toBe(s2.name);
       expect(detail.structureAddress).toMatchObject({ street: "Via Roma", streetNumber: "1", postalCode: "00100", city: "Roma" });
       expect((await g.gestore.booking(a1.bookingId)).booking.structureAddress.city).toBe(detail.structureAddress.city);
+      // audit dell'annullamento: nessuno finché la prenotazione è attiva; «Altro» senza motivo è un 422 tipizzato
+      expect(detail.conflict).toBeNull();
+      expect(detail.cancellation).toBeNull();
+      expect((await g.gestore.booking(a1.bookingId)).booking.cancellation).toBeNull();
+      await expect(g.gestore.reportConflict(a1.bookingId, { reason: "other" })).rejects.toMatchObject({ status: 422, body: { error: "details_required" } });
 
       // il gestore vede la prenotazione con i dati autorizzati
       expect((await g.gestore.booking(a1.bookingId)).booking.player?.name).toBe(p.name);

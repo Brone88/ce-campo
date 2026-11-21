@@ -510,6 +510,10 @@ export const bookings = pgTable(
     /** Snapshot alla conferma: modifiche successive non agiscono retroattivamente. */
     snapshot: jsonb("snapshot"),
     cancellationFreeWindowMinutes: integer("cancellation_free_window_minutes"),
+    /** Audit dell'annullamento (migrazione 0014): quando, da chi, perche'. */
+    cancelledAt: ts("cancelled_at"),
+    cancelledBy: text("cancelled_by", { enum: ["player", "gestore", "system"] as const }),
+    cancelReason: text("cancel_reason", { enum: ["player", "conflict", "replaced"] as const }),
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
@@ -596,6 +600,9 @@ export const conflicts = pgTable("conflicts", {
   occupiedFrom: ts("occupied_from"),
   occupiedTo: ts("occupied_to"),
   reason: text("reason"),
+  /** Motivo strutturato (closure | already_busy | other) e testo libero del gestore; `reason` resta scritta per compatibilita'. */
+  reasonCode: text("reason_code"),
+  details: text("details"),
   status: text("status", {
     enum: ["open", "replacement_offered", "replaced", "declined"] as const,
   })

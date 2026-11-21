@@ -1,5 +1,6 @@
 /** Strumenti del gestore. Ogni scrittura e preceduta da una proposta e da una conferma esplicita. */
 import { z } from "zod";
+import { otherDetailsMissing } from "../../domain/conflict";
 import { getCalendar, previewDelegation, type DelegationPreview } from "../../domain";
 import { answerCheckCmd, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict } from "../commands";
 import { hhmm, localInstant, slotLabel } from "../format";
@@ -329,11 +330,11 @@ export const gestoreTools = [
   }),
 
   defineTool({
-    name: "report_conflict",
+    name: "cancel_booking",
     roles: ["gestore"],
     description:
-      "Segnala una variazione su una prenotazione già effettuata (es. il campo risulta occupato). Senza reason mostra le opzioni 'Già occupato' / 'Chiusura' / 'Altro'; con reason chiede conferma 'Invia segnalazione'. L'invio avviene solo dopo conferma esplicita.",
-    parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)"), reason: oneOf(["already_busy", "closure", "other"], "Che cosa è cambiato"), details: str("Dettagli liberi"), confirmed: bool("Il gestore ha appena confermato l'invio") }, ["booking"]),
+      "Annulla una prenotazione già effettuata perché la struttura non può più ospitarla: il giocatore viene avvisato e può scegliere un'alternativa (senza alternative la prenotazione si annulla). Motivi: 'closure' (chiusura), 'already_busy' (prenotazione esterna), 'other' (altro: details OBBLIGATORI, il giocatore leggerà il motivo). Senza reason mostra le opzioni; con reason chiede conferma 'Invia segnalazione'. L'invio avviene solo dopo conferma esplicita.",
+    parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)"), reason: oneOf(["closure", "already_busy", "other"], "Chiusura, prenotazione esterna o altro"), details: str("Motivo a parole (obbligatorio con 'other')"), confirmed: bool("Il gestore ha appena confermato l'invio") }, ["booking"]),
     schema: z.object({ booking: z.string().min(3).max(64), reason: z.enum(["already_busy", "closure", "other"]).optional(), details: z.string().max(500).optional(), confirmed: z.boolean().optional() }).strict(),
     async run(t, a) {
       const b = await structureBooking(t.user.structureIds, a.booking);
@@ -342,14 +343,18 @@ export const gestoreTools = [
         t.widgets.push({
           type: "actions",
           actions: [
-            t.act("Già occupato", "secondary", "conflict_report", { bookingId: b.id, reason: "already_busy", details: a.details }),
+            t.act(t.c.label.reasonExternal, "secondary", "conflict_report", { bookingId: b.id, reason: "already_busy", details: a.details }),
             t.act(t.c.label.reasonClosure, "secondary", "conflict_report", { bookingId: b.id, reason: "closure", details: a.details }),
             t.act("Altro", "secondary", "conflict_report", { bookingId: b.id, reason: "other", details: a.details }),
           ],
         });
         return { status: "reason_requested", booking: b.code };
       }
+      // «Altro» senza motivo: il modello lo chiede a parole, nessuna conferma e nessuna scrittura
+      if (otherDetailsMissing(a.reason, a.details)) return { status: "details_required", booking: b.code };
       if (requireAuth(t, `conflict:${b.id}:${a.reason}`)) {
+        // il testo che il giocatore leggerà, prima del bottone di invio
+        if (a.details?.trim()) t.widgets.push({ type: "info", text: `Motivo per il giocatore: «${a.details.trim()}»` });
         t.widgets.push({
           type: "actions",
           actions: [t.act("Invia segnalazione", "primary", "conflict_report", { bookingId: b.id, reason: a.reason, details: a.details }, { yes: true })],

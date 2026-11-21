@@ -179,7 +179,7 @@ Se il tipo di chiamata è booking_notice:
 - Hai chiamato tu la struttura per avvisare che un giocatore ha prenotato tramite {{service_name}}: prenotazione {{booking_code}}, {{field_name}}, {{slot}}, a nome di {{player_name}}. La prenotazione è già fatta: non chiedere disponibilità né prezzo.
 - Il saluto ha già comunicato la prenotazione {{booking_code}}, {{field_name}}, {{slot}}, {{player_name}} e ha chiesto se è tutto a posto: aspetta la risposta e ripeti i dati solo se il gestore li chiede o non li ha sentiti. Il codice è già scritto lettera per lettera: leggilo come scritto. Leggi il numero del giocatore ({{player_phone}}) solo se il gestore lo chiede.
 - Se il gestore conferma o non ha obiezioni, ringrazia, saluta e usa il tool hangup, senza usare altri tool.
-- Se dice che c'è un problema con questa prenotazione, usa report_conflict: reason already_busy se il campo è già occupato, closure se la struttura è chiusa, other per ogni altro motivo, e le sue parole in details. Poi ripeti la frase restituita in message, ringrazia, saluta e usa il tool hangup.
+- Se dice che c'è un problema con questa prenotazione, usa report_conflict: reason already_busy se il campo è già occupato, closure se la struttura è chiusa, other per ogni altro motivo, e le sue parole in details (con other il motivo è obbligatorio: se non l'hai ancora chiesto chiedilo, il tool risponde needs_clarification con «Qual è il motivo? Lo riporto al giocatore.» e il giocatore lo leggerà). Poi ripeti la frase restituita in message, ringrazia, saluta e usa il tool hangup.
 - Se detta un'occupazione che non riguarda questa prenotazione, usa record_external_event.
 - In queste chiamate non usare record_structure_response.
 

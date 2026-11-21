@@ -13,6 +13,7 @@ import { ALL_DAYS, WEEKDAYS, fromWindows, rangesValid, toWindows } from "./callW
 import { CallWindowsEditor } from "./Channels";
 import { DelegationDialog } from "./Delegations";
 import { Bell } from "./Bell";
+import { GestoreConflictForm, GestoreBookingDetail } from "./BookingDetail";
 import { GestoreCalendar } from "./Calendar";
 import { CheckAnswer } from "./CheckAnswer";
 import { GestoreFields } from "./Fields";
@@ -141,7 +142,7 @@ describe("verifica di disponibilità", () => {
 });
 
 describe("calendario: dettaglio notifica", () => {
-  const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], timeline: [] };
+  const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, timeline: [] };
   const feed = (checks: unknown[], b?: unknown): Handler => (url) => {
     if (url.includes("/api/me")) return me("gestore");
     if (url.includes("/answer")) return { status: "applied" };
@@ -574,5 +575,96 @@ describe("campi della struttura", () => {
     expect(container.querySelector("dialog img")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Salva campo" }));
     await waitFor(() => expect(f.mock.calls.some((c) => String(c[0]).includes("/photo") && methodOf(c) === "DELETE")).toBe(true));
+  });
+});
+
+
+describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello #79)", () => {
+  const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, timeline: [] };
+  const route = `/gestore/prenotazioni/${booking.id}/variazione`;
+  const handler = (b: unknown = booking, post?: Response): Handler => (url, init) => {
+    if (url.includes("/api/me")) return me("gestore");
+    if (init?.method === "POST" && url.includes("/conflict")) return post ?? { status: "applied", conflictId: uuid(9) };
+    if (url.includes(`/api/gestore/bookings/${booking.id}`)) return { booking: b };
+    return undefined;
+  };
+
+  test("nessuna scelta di partenza, ordine «Chiusura», «Prenotazione esterna», «Altro»; invio disabilitato finché non si sceglie", async () => {
+    stubFetch(handler());
+    renderApp(<GestoreConflictForm />, { route, path: "/gestore/prenotazioni/:id/variazione" });
+    const radios = await screen.findAllByRole("radio");
+    expect(radios.map((r) => r.textContent)).toEqual(["Chiusura", "Prenotazione esterna", "Altro"]);
+    for (const r of radios) expect(r).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText("Il giocatore viene avvisato e può scegliere un'alternativa. Senza alternative la prenotazione si annulla.")).toBeInTheDocument();
+    expect(screen.getByText("Dettagli")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Invia segnalazione" })).toBeDisabled());
+    fireEvent.click(screen.getByRole("radio", { name: "Prenotazione esterna" }));
+    expect(screen.getByRole("button", { name: "Invia segnalazione" })).toBeEnabled();
+  });
+
+  test("«Altro»: il campo diventa «Motivo», senza testo (o sotto i 3 caratteri) l'errore è inline e nulla parte", async () => {
+    const f = stubFetch(handler());
+    renderApp(<GestoreConflictForm />, { route, path: "/gestore/prenotazioni/:id/variazione" });
+    fireEvent.click(await screen.findByRole("radio", { name: "Altro" }));
+    expect(screen.getByText("Motivo")).toBeInTheDocument();
+    expect(screen.queryByText("Dettagli")).toBeNull();
+    const send = screen.getByRole("button", { name: "Invia segnalazione" });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    expect(await screen.findByText("Scrivi il motivo: lo leggerà il giocatore.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "ab" } });
+    fireEvent.click(send);
+    expect(screen.getByText("Scrivi il motivo: lo leggerà il giocatore.")).toBeInTheDocument();
+    expect(calls(f, "/conflict")).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: " Campo allagato " } });
+    expect(screen.queryByText("Scrivi il motivo: lo leggerà il giocatore.")).toBeNull();
+    fireEvent.click(send);
+    await waitFor(() => expect(calls(f, "/conflict")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/conflict")[0]!)).toEqual({ reason: "other", details: "Campo allagato" });
+  });
+
+  test("«Chiusura»: il dettaglio resta facoltativo", async () => {
+    const f = stubFetch(handler());
+    renderApp(<GestoreConflictForm />, { route, path: "/gestore/prenotazioni/:id/variazione" });
+    fireEvent.click(await screen.findByRole("radio", { name: "Chiusura" }));
+    const send = screen.getByRole("button", { name: "Invia segnalazione" });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(() => expect(calls(f, "/conflict")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/conflict")[0]!)).toEqual({ reason: "closure" });
+  });
+
+  test("«Altro»: placeholder «Spiega cosa è successo»; 422 details_required dal server mostra l'errore inline finché il testo cambia", async () => {
+    const f = stubFetch(handler(booking, new Response(JSON.stringify({ error: "details_required" }), { status: 422 })));
+    renderApp(<GestoreConflictForm />, { route, path: "/gestore/prenotazioni/:id/variazione" });
+    fireEvent.click(await screen.findByRole("radio", { name: "Altro" }));
+    expect(screen.getByPlaceholderText("Spiega cosa è successo")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "Altro motivo" } });
+    const send = screen.getByRole("button", { name: "Invia segnalazione" });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(() => expect(calls(f, "/conflict")).toHaveLength(1));
+    expect(await screen.findByText("Scrivi il motivo: lo leggerà il giocatore.")).toBeInTheDocument();
+    expect(screen.queryByText("Qualcosa non ha funzionato. Riprova.")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "Torneo aziendale" } });
+    expect(screen.queryByText("Scrivi il motivo: lo leggerà il giocatore.")).toBeNull();
+  });
+
+  test("prenotazione annullata: titolo «Prenotazione annullata» e riga del motivo", async () => {
+    const cancelled = (cancellation: unknown) => ({ ...booking, status: "CANCELLED", cancellation });
+    for (const [c, line] of [
+      [{ by: "system", reason: "conflict", structureReason: { code: "other", details: "Campo allagato" } }, "Annullata dopo la tua segnalazione: Campo allagato"],
+      [{ by: "system", reason: "conflict", structureReason: { code: "already_busy", details: null } }, "Annullata dopo la tua segnalazione: Prenotazione esterna"],
+      [{ by: "player", reason: "replaced", structureReason: { code: "closure", details: null } }, "Sostituita con un'altra struttura"],
+      [{ by: "player", reason: "player", structureReason: null }, "Annullata dal giocatore"],
+    ] as const) {
+      stubFetch(handler(cancelled(c)));
+      const { unmount } = renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id" });
+      expect(await screen.findByRole("heading", { name: "Prenotazione annullata" })).toBeInTheDocument();
+      expect(screen.getByText(line)).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Segnala variazione" })).toBeNull();
+      unmount();
+    }
   });
 });

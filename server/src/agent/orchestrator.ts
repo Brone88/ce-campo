@@ -434,6 +434,21 @@ export async function recordConflictClosed(userId: string, bookingId: string, ho
   );
 }
 
+/**
+ * Nota per il modello nella chat di un gestore (nessun messaggio, nessun turno): il prossimo messaggio scritto la trova.
+ * Passa dalla coda dei turni della chat, come gli avvisi del giocatore.
+ */
+export async function recordGestoreNote(userId: string, channel: AgentChannel, externalKey: string, note: string): Promise<void> {
+  const user = await loadAgentUser(userId, "gestore");
+  if (!user) return;
+  await enqueue(`${channel}:${externalKey}`, async () => {
+    const conv = await loadConversation(channel, externalKey, user);
+    if (conv.scope.notes.includes(note)) return;
+    conv.scope.notes = [...conv.scope.notes, note];
+    await saveScope(conv);
+  });
+}
+
 async function recordInConversation(
   user: AgentUser,
   tg: { channel: AgentChannel; externalKey: string; create: boolean },

@@ -125,7 +125,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const { s, b } = await bookedGestore();
     const key = `wa-${s.gestoreId}`;
     const fake = fakeOpenAI([
-      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "already_busy" } }] }),
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b.id, reason: "already_busy" } }] }),
       () => ({ text: "Ho preparato la segnalazione: confermi?" }),
     ]);
     const r1 = await say(s.gestoreId, "il campo risulta occupato", "gestore", "whatsapp", key);
@@ -153,7 +153,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
 
     // un «sì» successivo non riesegue nulla: il modello vede la richiesta di conferma, non «done»
     const fake2 = fakeOpenAI([
-      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "already_busy" } }] }),
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b.id, reason: "already_busy" } }] }),
       () => ({ text: "Serve la tua conferma." }),
     ]);
     const r3 = await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
@@ -264,7 +264,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const { s, b } = await bookedGestore();
     const key = `wa-${s.gestoreId}`;
     fakeOpenAI([
-      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "closure" } }] }),
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b.id, reason: "closure" } }] }),
       () => ({ text: "Confermi?" }),
     ]);
     await say(s.gestoreId, "il campo e chiuso", "gestore", "whatsapp", key);
@@ -288,8 +288,8 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const b2 = (await bookingOfSearch((await search(p2.id, start2)).id))!;
     const key = `wa-${s.gestoreId}`;
     fakeOpenAI([
-      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "already_busy" } }] }),
-      () => ({ calls: [{ name: "report_conflict", args: { booking: b2.id, reason: "already_busy" } }] }),
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b.id, reason: "already_busy" } }] }),
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b2.id, reason: "already_busy" } }] }),
       () => ({ text: "Due segnalazioni pronte." }),
     ]);
     const r1 = await say(s.gestoreId, "due campi occupati", "gestore", "whatsapp", key);
@@ -306,7 +306,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect(after.agent.last!.options.map((o) => o.actionId)).toEqual([second!.id]); // il turno non azzera le opzioni
 
     // un «sì» conferma al massimo la seconda, mai la prima gia eseguita
-    const fake = fakeOpenAI([() => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "already_busy" } }] }), () => ({ text: "ok" })]);
+    const fake = fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: { booking: b.id, reason: "already_busy" } }] }), () => ({ text: "ok" })]);
     await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
     expect(JSON.stringify(fake.modelInputs[1])).toContain("confirmation_requested");
   });
@@ -314,14 +314,14 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
   it("«sì» through the model: a successful gated tool drops the executed action from pending and from scope.last", async () => {
     const { s, b } = await bookedGestore();
     fakeOpenAI([
-      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "other" } }] }),
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b.id, reason: "other", details: "Campo allagato" } }] }),
       () => ({ text: "Confermi l'invio?" }),
     ]);
     const r1 = await say(s.gestoreId, "segnala", "gestore");
     const send = find(r1, "Invia segnalazione");
     expect((await scopeOf(s.gestoreId)).agent.pending[send.id]).toBeTruthy();
     const fake = fakeOpenAI([
-      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "other" } }] }),
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b.id, reason: "other", details: "Campo allagato" } }] }),
       () => ({ text: "Inviata." }),
     ]);
     await say(s.gestoreId, "sì", "gestore");
@@ -333,11 +333,66 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect((sc.agent.last?.options ?? []).some((o) => o.actionId === send.id)).toBe(false);
   });
 
+  it("«Altro» without a reason: the tool answers details_required (no gate, no write); the chat button asks the reason and stays pending", async () => {
+    const { s, b } = await bookedGestore();
+    // tool: the model must ask; nothing to confirm yet
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b.id, reason: "other" } }] }),
+      () => ({ text: "Qual è il motivo?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "annulla, altro", "gestore");
+    expect(JSON.stringify(fake.modelInputs[1])).toContain("details_required");
+    expect(allActions(r1).some((a) => a.label === "Invia segnalazione")).toBe(false);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status).toBe("BOOKED");
+
+    // button «Altro» of the reason picker: fixed question, done:false (the action stays), note for the model
+    fakeOpenAI([
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b.id } }] }),
+      () => ({ text: "Scegli." }),
+    ]);
+    const r2 = await say(s.gestoreId, "segnala", "gestore");
+    const other = find(r2, "Altro");
+    fakeOpenAI([]);
+    const r3 = await click(s.gestoreId, other.id, "gestore");
+    expect(r3.plainText).toContain("Qual è il motivo? Scrivimelo: lo riporto al giocatore.");
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status).toBe("BOOKED");
+    expect(await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b.id))).toHaveLength(0);
+    expect((await pendingOf(s.gestoreId))[other.id]?.command).toBe("conflict_report");
+    // the picker labels the external reason as the gestore reads it
+    expect(find(r2, "Prenotazione esterna")).toBeTruthy();
+  });
+
+  it("«Altro» end to end: button asks, the note reaches the model, the written reason is confirmed and ends in the conflict", async () => {
+    const { s, b } = await bookedGestore();
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: { booking: b.id } }] }), () => ({ text: "Scegli." })]);
+    const other = find(await say(s.gestoreId, "segnala", "gestore"), "Altro");
+    fakeOpenAI([]);
+    const r1 = await click(s.gestoreId, other.id, "gestore");
+    expect(r1.plainText).toContain("Qual è il motivo?");
+    expect(((await scopeOf(s.gestoreId)).agent as unknown as { notes: string[] }).notes.join(" ")).toContain(`prenotazione #${b.code} e gli è già stato chiesto il motivo`);
+
+    // the gestore writes the reason: the model sees the note with the booking code and proposes the confirmation
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b.id, reason: "other", details: "Campo allagato" } }] }),
+      () => ({ text: "Confermi?" }),
+    ]);
+    const r2 = await say(s.gestoreId, "Campo allagato", "gestore");
+    expect(fake.remaining()).toBe(0);
+    expect(JSON.stringify(r2.messages.flatMap((m) => m.widgets))).toContain("Motivo per il giocatore: «Campo allagato»");
+    const send = find(r2, "Invia segnalazione");
+    expect(await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b.id))).toHaveLength(0);
+
+    fakeOpenAI([]);
+    await click(s.gestoreId, send.id, "gestore");
+    const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b.id));
+    expect(cf).toMatchObject({ reasonCode: "other", details: "Campo allagato" });
+  });
+
   it("an exception during the command leaves the action pending", async () => {
     const { s, b } = await bookedGestore();
     const key = `wa-${s.gestoreId}`;
     fakeOpenAI([
-      () => ({ calls: [{ name: "report_conflict", args: { booking: b.id, reason: "closure" } }] }),
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b.id, reason: "closure" } }] }),
       () => ({ text: "Confermi?" }),
     ]);
     const r1 = await say(s.gestoreId, "chiuso", "gestore", "whatsapp", key);

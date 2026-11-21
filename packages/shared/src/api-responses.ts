@@ -191,6 +191,16 @@ export const StructureAddressSchema = z.object({
 });
 export type StructureAddress = z.infer<typeof StructureAddressSchema>;
 
+/** Audit dell'annullamento (null = prenotazione non annullata). `structureReason` e' il motivo scritto dal gestore, se c'e' stato un problema. */
+export const CancellationSchema = z
+  .object({
+    by: z.enum(["player", "gestore", "system"]).nullable(),
+    reason: z.enum(["player", "conflict", "replaced"]).nullable(),
+    structureReason: z.object({ code: z.string(), details: z.string().nullable() }).nullable(),
+  })
+  .nullable();
+export type Cancellation = z.infer<typeof CancellationSchema>;
+
 export const BookingSchema = z.object({
   id: z.string().uuid(),
   code: z.string(),
@@ -206,9 +216,12 @@ export const BookingSchema = z.object({
   fieldName: z.string(),
   searchId: z.string().nullable(),
   cancellationFreeWindowMinutes: z.number().nullable(),
-  conflict: z.object({ id: z.string(), status: z.string(), reason: z.string().nullable() }).nullable(),
+  conflict: z
+    .object({ id: z.string(), status: z.string(), reason: z.string().nullable(), reasonCode: z.string().nullable(), details: z.string().nullable() })
+    .nullable(),
   /** Annullata perché nessuna alternativa è stata autorizzata dopo il problema della struttura. */
   cancelledAfterConflict: z.boolean(),
+  cancellation: CancellationSchema,
   createdAt: iso,
 });
 export type Booking = z.infer<typeof BookingSchema>;
@@ -377,7 +390,8 @@ export const GestoreBookingDetailSchema = z.object({
     createdAt: iso,
     /** Dati autorizzati: disponibili solo dopo il commit. */
     player: z.object({ name: z.string(), phone: z.string().nullable() }).nullable(),
-    conflicts: z.array(z.object({ id: z.string(), status: z.string(), reason: z.string().nullable(), reportedAt: iso })),
+    conflicts: z.array(z.object({ id: z.string(), status: z.string(), reason: z.string().nullable(), reasonCode: z.string().nullable(), details: z.string().nullable(), reportedAt: iso })),
+    cancellation: CancellationSchema,
     timeline: z.array(z.object({ type: z.string(), at: iso })),
   }),
 });

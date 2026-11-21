@@ -457,7 +457,7 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
       expect(assistant(r2).text).toMatch(/^Prenotazione effettuata\n#CC-/);
       expect(assistant(r2).text).toContain("Se è tutto corretto non devi fare nulla.");
       // «Segnala variazione» in chat: the conflict-report actions
-      expect(find(r2, "Già occupato")).toBeTruthy();
+      expect(find(r2, "Prenotazione esterna")).toBeTruthy();
       const [c] = await db.select().from(schema.availabilityChecks).where(and(eq(schema.availabilityChecks.structureId, s.id), eq(schema.availabilityChecks.status, "ANSWERED")));
       expect(c?.answer).toBe("yes");
 

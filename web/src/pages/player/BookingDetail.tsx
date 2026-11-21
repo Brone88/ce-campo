@@ -6,6 +6,7 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { useToast } from "../../components/Toast/Toast";
 import { api } from "../../core/api";
+import { conflictReasonText } from "../../core/conflictReason";
 import { dayOf, euro, minutesBetween, rangeOf } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
@@ -62,13 +63,22 @@ export function BookingDetail() {
   const directions = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([b.structureName, where].filter(Boolean).join(", "))}`;
   const cancelled = b.status === "CANCELLED";
   const alts = alternatives.data?.options ?? [];
+  const reasonText = conflictReasonText(t, b.conflict ? { code: b.conflict.reasonCode, details: b.conflict.details } : null, "player");
+  // niente punto doppio: «Campo chiuso.» + «.» -> «Campo chiuso.»
+  const structureReasonText = conflictReasonText(t, b.cancellation?.structureReason ?? null, "player")?.replace(/[.!?\s]+$/, "") || null;
 
   return (
     <PlayerFrame>
       <section>
         <h1 className={styles.title}>{conflict ? t("conflict.problema-segnalato-dalla-struttura") : cancelled ? t("history.bookingCancelled") : t("history.prenotazione-confermata")}</h1>
         <p className={styles.lede}>{b.code}</p>
-        {cancelled && b.cancelledAfterConflict && <p className={styles.lede}>{t("history.cancelledAfterConflict")}</p>}
+        {conflict && reasonText && <p className={styles.lede}>{t("conflict.reasonLine", { reason: reasonText })}</p>}
+        {cancelled && b.cancellation?.reason === "replaced" && (
+          <p className={styles.lede}>{structureReasonText ? t("history.replacedAfterConflictReason", { reason: structureReasonText }) : t("history.replacedAfterConflict")}</p>
+        )}
+        {cancelled && b.cancellation?.reason !== "replaced" && (b.cancellation?.reason === "conflict" || b.cancelledAfterConflict) && (
+          <p className={styles.lede}>{structureReasonText ? t("history.cancelledAfterConflictReason", { reason: structureReasonText }) : t("history.cancelledAfterConflict")}</p>
+        )}
       </section>
 
       <div className={form.form}>
