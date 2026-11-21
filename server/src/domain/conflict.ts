@@ -515,16 +515,32 @@ export type DeclineConflictResult = { status: "declined" | "already_declined" } 
  */
 async function declineInTx(c: Ctx, booking: BookingRow, actor: Actor, by: "gestore" | "system" = "system"): Promise<boolean> {
   const { tx } = c;
+  const now = new Date();
+  // prima il conflitto aperto (senza, non c'è nulla da chiudere), poi la prenotazione, nella stessa transazione
+  if (!(await closeOpenConflictInTx(c, booking, actor))) return false;
+  await tx
+    .update(bookings)
+    .set({ status: "CANCELLED", cancelledAt: now, cancelledBy: actor.role === "player" ? "player" : by, cancelReason: "conflict", updatedAt: now })
+    .where(eq(bookings.id, booking.id));
+  c.events.push({ type: "calendar.updated", structureId: booking.structureId, fieldId: booking.fieldId });
+  if (booking.userId && booking.searchId) {
+    c.events.push({ type: "search.updated", userId: booking.userId, searchId: booking.searchId });
+  }
+  return true;
+}
+
+/**
+ * The open conflict of a booking closes as `declined` (resolvedAt, audit, conflict op `not_completed`). Shared by the
+ * player's decline and by the player's own cancellation of a CONFLICT_REPORTED booking. The booking row is locked by the caller.
+ * Returns false when there is no open conflict.
+ */
+export async function closeOpenConflictInTx(c: Ctx, booking: BookingRow, actor: Actor): Promise<boolean> {
+  const { tx } = c;
   const [cf] = await tx
     .select()
     .from(conflicts)
     .where(and(eq(conflicts.bookingId, booking.id), inArray(conflicts.status, ["open", "replacement_offered"])));
   if (!cf) return false;
-  const now = new Date();
-  await tx
-    .update(bookings)
-    .set({ status: "CANCELLED", cancelledAt: now, cancelledBy: actor.role === "player" ? "player" : by, cancelReason: "conflict", updatedAt: now })
-    .where(eq(bookings.id, booking.id));
   await tx.update(conflicts).set({ status: "declined", resolvedAt: new Date() }).where(eq(conflicts.id, cf.id));
   await audit(tx, {
     type: "booking.conflict.declined",
@@ -534,10 +550,6 @@ async function declineInTx(c: Ctx, booking: BookingRow, actor: Actor, by: "gesto
     actorRole: actor.role,
     payload: { conflictId: cf.id },
   });
-  c.events.push({ type: "calendar.updated", structureId: booking.structureId, fieldId: booking.fieldId });
-  if (booking.userId && booking.searchId) {
-    c.events.push({ type: "search.updated", userId: booking.userId, searchId: booking.searchId });
-  }
   c.after.push(async () => {
     await db
       .update(schema.operations)

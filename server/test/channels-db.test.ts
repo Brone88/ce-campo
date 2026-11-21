@@ -207,7 +207,7 @@ describe.skipIf(!url)("channels with a real database", () => {
     const rejectWa = () => {
       failNext.whatsapp = new ProviderError(REJECT, "telnyx", false, "10015");
     };
-    const setup = async (kind: "check.request" | "booking.notice", opts: { telegram?: boolean; email?: boolean } = {}) => {
+    const setup = async (kind: "check.request" | "booking.notice" | "gestore.booking_cancelled", opts: { telegram?: boolean; email?: boolean } = {}) => {
       const g = await newUser("gestore", opts.email ? { emailVerifiedAt: new Date() } : {});
       const [s] = await M.db.insert(M.schema.structures).values({ name: `S ${suffix} ${randomUUID().slice(0, 6)}`, managerUserId: g.id }).returning();
       const links: (typeof M.schema.channelLinks.$inferInsert)[] = [
@@ -223,7 +223,7 @@ describe.skipIf(!url)("channels with a real database", () => {
           kind,
           userId: g.id,
           structureId: s!.id,
-          payload: { operationId: op.operationId, checkId: randomUUID(), code: "CC-1", fieldName: "Campo 1", startAt: new Date().toISOString(), endAt: new Date().toISOString() },
+          payload: { operationId: op.operationId, checkId: randomUUID(), code: "CC-1", fieldName: "Campo 1", startAt: new Date().toISOString(), endAt: new Date().toISOString(), ...(kind === "gestore.booking_cancelled" ? { playerName: "Luca Rossi" } : {}) },
         })
         .returning();
       return { g, row: { ...row!, attempts: 1 }, op };
@@ -330,6 +330,63 @@ describe.skipIf(!url)("channels with a real database", () => {
       } finally {
         spy.mockRestore();
       }
+    });
+
+    describe("gestore.booking_cancelled (Trello #79 S3)", () => {
+      afterEach(() => {
+        M.env.TELNYX_WA_TEMPLATE_BOOKING_CANCELLED = undefined;
+      });
+
+      it("con template configurato: parte annullamento_prenotazione con 4 parametri e nessun bottone", async () => {
+        M.env.TELNYX_WA_TEMPLATE_BOOKING_CANCELLED = "annullamento_prenotazione";
+        const { row } = await setup("gestore.booking_cancelled");
+        await M.dispatcher.processRow(row);
+        expect((await reload(row.id)).status).toBe("sent");
+        expect(sent.whatsapp).toHaveLength(0);
+        expect(sent.whatsappTemplates).toHaveLength(1);
+        const t = sent.whatsappTemplates[0]!;
+        expect(t.name).toBe("annullamento_prenotazione");
+        expect(t.params).toHaveLength(4);
+        expect(t.params[0]).toBe("#CC-1");
+        expect(t.params[3]).toBe("Luca Rossi");
+        expect(t.payloads).toEqual([]);
+      });
+
+      it("template non configurato: messaggio di sessione senza bottoni", async () => {
+        const { row } = await setup("gestore.booking_cancelled");
+        await M.dispatcher.processRow(row);
+        expect(sent.whatsappTemplates).toHaveLength(0);
+        expect(sent.whatsapp).toHaveLength(1);
+        expect(sent.whatsapp[0]!.text).toMatch(/^Prenotazione annullata dal giocatore #CC-1/);
+      });
+
+      it("template rifiutato da Meta: una volta il messaggio di sessione, senza passare dagli altri canali", async () => {
+        M.env.TELNYX_WA_TEMPLATE_BOOKING_CANCELLED = "annullamento_prenotazione";
+        const { row } = await setup("gestore.booking_cancelled", { telegram: true });
+        rejectWa();
+        await M.dispatcher.processRow(row);
+        expect((await reload(row.id)).status).toBe("sent");
+        expect(sent.whatsappTemplates).toHaveLength(0);
+        expect(sent.whatsapp).toHaveLength(1);
+        expect(sent.whatsapp[0]!.text).toContain("Giocatore: Luca Rossi");
+        expect(sent.telegram).toHaveLength(0);
+      });
+
+      it("anche il messaggio di sessione rifiutato: cascata WhatsApp -> Telegram, recordCallOutcome non chiamato", async () => {
+        const { row } = await setup("gestore.booking_cancelled", { telegram: true });
+        rejectWa();
+        const spy = vi.spyOn(domainCommands, "recordCallOutcome").mockResolvedValue();
+        try {
+          await M.dispatcher.processRow(row);
+          const after = await reload(row.id);
+          expect(after.status).toBe("sent");
+          expect(after.lastError).toContain("fallback whatsapp->telegram");
+          expect(sent.telegram).toHaveLength(1);
+          expect(spy).not.toHaveBeenCalled();
+        } finally {
+          spy.mockRestore();
+        }
+      });
     });
 
     describe("template WhatsApp (Trello #46)", () => {
@@ -571,7 +628,7 @@ describe.skipIf(!url)("channels with a real database", () => {
 
   describe("phone: one line at a time with the same gestore (Trello #43)", () => {
     const newPhone = () => "+39333" + String(Math.floor(Math.random() * 1e7)).padStart(7, "0");
-    const setup = async (kind: "booking.notice" | "check.fallback_call", opts: { ageMs?: number; payload?: Record<string, unknown> } = {}) => {
+    const setup = async (kind: "booking.notice" | "check.fallback_call" | "gestore.booking_cancelled", opts: { ageMs?: number; payload?: Record<string, unknown> } = {}) => {
       const phone = newPhone();
       const g = await newUser("gestore", { phoneE164: phone, phoneVerifiedAt: new Date() });
       const [s] = await M.db.insert(M.schema.structures).values({ name: `S ${suffix} ${randomUUID().slice(0, 6)}`, managerUserId: g.id }).returning();
@@ -606,6 +663,26 @@ describe.skipIf(!url)("channels with a real database", () => {
       } finally {
         spy.mockRestore();
       }
+    });
+
+    it("gestore.booking_cancelled to a phone-primary gestore: informational call after the notice delay, with its own call_mode", async () => {
+      const young = await setup("gestore.booking_cancelled", { ageMs: 5_000, payload: { playerName: "Luca Rossi", structureName: "Sporting", startAt: new Date(Date.now() + 3600_000).toISOString(), endAt: new Date(Date.now() + 7200_000).toISOString() } });
+      await M.dispatcher.processRow(young.row);
+      const deferred = await reload(young.row.id);
+      expect(deferred.status).toBe("pending");
+      expect(deferred.attempts).toBe(2);
+      expect(deferred.nextAttemptAt.getTime()).toBe(young.row.createdAt.getTime() + M.dispatcher.PHONE_NOTICE_MIN_DELAY_MS);
+      expect(sent.calls).toHaveLength(0);
+
+      const { phone, row } = await setup("gestore.booking_cancelled", { payload: { playerName: "Luca Rossi", structureName: "Sporting", startAt: new Date(Date.now() + 3600_000).toISOString(), endAt: new Date(Date.now() + 7200_000).toISOString() } });
+      await M.dispatcher.processRow(row);
+      expect(sent.calls).toHaveLength(1);
+      expect(sent.calls[0]).toMatchObject({ to: phone, clientState: { outboxId: row.id, kind: "gestore.booking_cancelled" } });
+      expect((await reload(row.id)).status).toBe("sent");
+      const vars = (await M.voice.getVoiceContext(sent.calls[0]!.callControlId))?.variables;
+      expect(vars).toMatchObject({ call_mode: "booking_cancelled", call_purpose: "booking_cancelled", booking_code: "C, C, 1", player_name: "Luca Rossi" });
+      expect(vars!.opening_line).toContain("è stata annullata dal giocatore");
+      expect(vars!.opening_line).toContain("L'orario è di nuovo libero in calendario. Buona giornata.");
     });
 
     it("a gestore already on a call with us is deferred 60 s, not dialed", async () => {

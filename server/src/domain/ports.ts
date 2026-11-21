@@ -23,7 +23,8 @@ export type NotificationKind =
   | "player.search_exhausted" // UC10
   | "player.conflict" // UC17: problem reported by the structure
   | "player.booking_note" // Trello #79: notice from the structure on a booking (does not cancel it)
-  | "gestore.conflict_ack"; // UC17 confirmation to the gestore
+  | "gestore.conflict_ack" // UC17 confirmation to the gestore
+  | "gestore.booking_cancelled"; // Trello #79: the player cancelled their booking (message, or an informational call when the phone is the primary channel)
 
 export interface NotificationInput {
   kind: NotificationKind;

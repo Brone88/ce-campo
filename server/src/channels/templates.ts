@@ -35,7 +35,7 @@ export interface Rendered {
 }
 
 export interface WaTemplate {
-  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "exhausted" | "note";
+  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "exhausted" | "note" | "cancelled";
   bodyParams: string[];
   quickReplies: string[];
 }
@@ -197,6 +197,7 @@ export function openingLine(b: Brand = defaultBrand, callMode: string = "inbound
   const intro = introLine(b);
   if (callMode === "availability_check") return `${intro} Ti chiamo per sapere se un campo è libero.`;
   if (callMode === "booking_notice") return `${intro} Ti chiamo per avvisarti di una nuova prenotazione.`;
+  if (callMode === "booking_cancelled") return `${intro} Ti chiamo per avvisarti che una prenotazione è stata annullata dal giocatore.`;
   return `${intro} Come posso aiutarti?`;
 }
 
@@ -218,7 +219,7 @@ export function baseVoiceVariables(callMode: string, b: Brand = defaultBrand): R
     service_name: b.serviceName,
     agent_name: b.agentName,
     call_mode: callMode,
-    call_purpose: callMode === "availability_check" ? "check" : callMode === "booking_notice" ? "booking_notice" : "inbound",
+    call_purpose: callMode === "availability_check" ? "check" : callMode === "booking_notice" || callMode === "booking_cancelled" ? callMode : "inbound",
     opening_line: openingLine(b, callMode),
     structure_name: "",
     fields_list: "",
@@ -415,6 +416,40 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         // template `comunicazione_prenotazione` (Utility, senza bottoni): codice, luogo, slot, messaggio
         waTemplate: { key: "note", bodyParams: [codeOf(p), place, slot, str(p.text)].map(param), quickReplies: [] },
       };
+    case "gestore.booking_cancelled": {
+      const pl = playerOf(p);
+      const code = codeOf(p);
+      const fieldName = str(p.fieldName) ?? "";
+      const spelled = spellCode(code);
+      // chiamata informativa (gestore con il telefono come canale principale): la apertura dice già tutto, senza tool
+      const what = [fieldName, slot].filter(Boolean).join(", ");
+      const subject = [spelled && `La prenotazione ${spelled}`, pl.name && `di ${pl.name}`].filter(Boolean).join(" ");
+      const opening = `${introLine(b)} ${[subject || "Una prenotazione", what].filter(Boolean).join(", ")}${what ? "," : ""} è stata annullata dal giocatore. L'orario è di nuovo libero in calendario. Buona giornata.`;
+      return {
+        title: "Prenotazione annullata",
+        text: [
+          `Prenotazione annullata dal giocatore ${code}`.trim(),
+          place && `Campo: ${place}`,
+          slot && `Quando: ${slot}`,
+          pl.name && `Giocatore: ${pl.name}`,
+          "L'orario è di nuovo libero in calendario.",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        buttons: [],
+        voiceVariables: {
+          ...baseVoiceVariables("booking_cancelled", b),
+          opening_line: opening,
+          booking_code: spelled,
+          field_name: fieldName,
+          structure_name: str(p.structureName) ?? "",
+          slot,
+          player_name: pl.name,
+        },
+        // template `annullamento_prenotazione` (Utility, senza bottoni): codice, luogo, slot, giocatore
+        waTemplate: { key: "cancelled", bodyParams: [code, place, slot, pl.name].map(param), quickReplies: [] },
+      };
+    }
     case "gestore.conflict_ack":
       return {
         title: "Segnalazione ricevuta",

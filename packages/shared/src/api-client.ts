@@ -61,6 +61,7 @@ import {
   BookingNoteResponseSchema,
   OkSchema,
   OtpRequestResponseSchema,
+  BookingCancelResponseSchema,
   DeclinedResponseSchema,
   ReplacedResponseSchema,
   ReportCycleDetailSchema,
@@ -196,6 +197,8 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     booking: (id: string) => get(`/api/bookings/${id}`, BookingResponseSchema),
     alternatives: (bookingId: string) => get(`/api/bookings/${bookingId}/alternatives`, AlternativesResponseSchema),
     acceptAlternative: (bookingId: string, b: AcceptAlternative) => post(`/api/bookings/${bookingId}/alternatives/accept`, ReplacedResponseSchema, b),
+    /** «Annulla la prenotazione» prima dell'inizio (in qualsiasi momento, senza finestra); la struttura viene avvisata. */
+    cancelBooking: (bookingId: string, idempotencyKey?: string) => post(`/api/bookings/${bookingId}/cancel`, BookingCancelResponseSchema, {}, idem(idempotencyKey)),
     declineAlternatives: (bookingId: string) => post(`/api/bookings/${bookingId}/alternatives/decline`, DeclinedResponseSchema),
   };
 

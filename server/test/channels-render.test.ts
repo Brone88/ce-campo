@@ -103,6 +103,34 @@ describe("templates", () => {
         quickReplies: [],
       });
     });
+    it("gestore.booking_cancelled: testo di sessione senza bottoni, template `cancelled` e variabili vocali (Trello #79 S3)", () => {
+      const p = { ...base, bookingId: CHECK, code: "CC-7", playerName: "Luca Rossi" };
+      const r = renderNotification("gestore.booking_cancelled", p, brand);
+      expect(r.title).toBe("Prenotazione annullata");
+      expect(r.text).toBe(
+        [
+          "Prenotazione annullata dal giocatore #CC-7",
+          "Campo: Sporting · Campo 2",
+          "Quando: sabato 21 novembre alle 18:00 (fino alle 19:30)",
+          "Giocatore: Luca Rossi",
+          "L'orario è di nuovo libero in calendario.",
+        ].join("\n"),
+      );
+      expect(r.buttons).toEqual([]);
+      expect(r.waTemplate).toEqual({
+        key: "cancelled",
+        bodyParams: ["#CC-7", "Sporting · Campo 2", "sabato 21 novembre alle 18:00 (fino alle 19:30)", "Luca Rossi"],
+        quickReplies: [],
+      });
+      expect(r.voiceVariables).toMatchObject({ call_mode: "booking_cancelled", call_purpose: "booking_cancelled", booking_code: "C, C, 7", player_name: "Luca Rossi", field_name: "Campo 2" });
+      expect(r.voiceVariables.opening_line).toBe(
+        "Buongiorno, sono Gaia, l'assistente virtuale di Campo Test. La prenotazione C, C, 7 di Luca Rossi, Campo 2, sabato 21 novembre alle 18:00 (fino alle 19:30), è stata annullata dal giocatore. L'orario è di nuovo libero in calendario. Buona giornata.",
+      );
+    });
+    it("gestore.booking_cancelled: apertura vocale senza virgola vuota quando mancano campo e orario", () => {
+      const r = renderNotification("gestore.booking_cancelled", { bookingId: CHECK, code: "CC-7", playerName: "Luca Rossi" }, brand);
+      expect(r.voiceVariables.opening_line).toBe("Buongiorno, sono Gaia, l'assistente virtuale di Campo Test. La prenotazione C, C, 7 di Luca Rossi è stata annullata dal giocatore. L'orario è di nuovo libero in calendario. Buona giornata.");
+    });
     it("player.search_exhausted: data e ora dell'inizio ricerca, payload pex:", () => {
       const t = renderNotification("player.search_exhausted", { searchId: OPT, startAt: "2026-11-21T17:00:00Z" }, brand).waTemplate!;
       expect(t).toEqual({ key: "exhausted", bodyParams: ["sabato 21 novembre alle 18:00"], quickReplies: [`pex:${OPT}`] });

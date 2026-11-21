@@ -118,6 +118,8 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     await delegate(s2, f2.id, start);
     const p = await w.player({ order: [f.id, f2.id], auto: true });
     const b = await bookingOfSearch((await search(p.id, start)).id);
+    // il gestore ha già ricevuto l'avviso di prenotazione
+    await db.update(schema.notificationsOutbox).set({ status: "sent" }).where(eq(schema.notificationsOutbox.bookingId, b!.id));
     return { s, b: b! };
   }
 
@@ -566,5 +568,157 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect((outputs[1] as { bookings: Array<{ code: string }> }).bookings.map((x) => x.code)).toEqual([b2.code]); // solo quel giorno
     expect(outputs[2]).toMatchObject({ code: b2.code, status: "BOOKED", notes: [{ text: "Spogliatoi chiusi" }], conflict: null });
     expect(outputs[3]).toEqual({ status: "not_found" });
+  });
+  it("cancel_booking (giocatore): scheda con «Annulla la prenotazione» / «No, la tengo», nulla annullato senza conferma; il tap annulla e avvisa la struttura", async () => {
+    const { s, b } = await bookedGestore();
+    fakeOpenAI([
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b.code } }] }),
+      () => ({ text: "Vuoi annullarla?" }),
+    ]);
+    const r1 = await say(b.userId!, "annulla la mia prenotazione", "player");
+    const cancel = find(r1, "Annulla la prenotazione");
+    find(r1, "No, la tengo");
+    const [mid] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    expect(mid!.status).toBe("BOOKED"); // senza conferma nessuna scrittura
+    expect(await outbox({ kind: "gestore.booking_cancelled", bookingId: b.id })).toHaveLength(0);
+    expect((await pendingOf(b.userId!))[cancel.id]?.command).toBe("p_booking_cancel");
+
+    const r2 = await click(b.userId!, cancel.id, "player");
+    expect(assistant(r2).text).toBe("Prenotazione annullata. Ho avvisato la struttura.");
+    const [after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    expect(after).toMatchObject({ status: "CANCELLED", cancelledBy: "player", cancelReason: "player" });
+    expect(await outbox({ kind: "gestore.booking_cancelled", structureId: s.id, bookingId: b.id })).toHaveLength(1);
+    // l'azione è consumata: un secondo tocco non rimanda l'avviso
+    expect((await pendingOf(b.userId!))[cancel.id]).toBeUndefined();
+    expect(await outbox({ kind: "gestore.booking_cancelled", bookingId: b.id })).toHaveLength(1);
+  });
+
+  it("cancel_booking (giocatore) su WhatsApp: un «sì» scritto conferma; senza codice usa l'unica prenotazione attiva", async () => {
+    const { b } = await bookedGestore();
+    const key = `wa-${b.userId}`;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "cancel_booking", args: {} }] }),
+      () => ({ text: "Vuoi annullarla?" }),
+    ]);
+    await say(b.userId!, "annulla la prenotazione", "player", "whatsapp", key);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status).toBe("BOOKED");
+    // il «sì» è un turno col modello, che richiama lo strumento: la conferma registrata lo autorizza
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: {} }] }), () => ({ text: "Fatto." })]);
+    await say(b.userId!, "sì", "player", "whatsapp", key);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status).toBe("CANCELLED");
+  });
+
+  it("cancel_booking: «No, la tengo» chiude senza annullare; con più prenotazioni e nessun codice chiede quale (which_booking)", async () => {
+    const { s, b } = await bookedGestore();
+    fakeOpenAI([
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b.code } }] }),
+      () => ({ text: "Vuoi annullarla?" }),
+    ]);
+    const r1 = await say(b.userId!, "annulla", "player");
+    const r2 = await click(b.userId!, find(r1, "No, la tengo").id, "player");
+    expect(assistant(r2).text).toBe("Va bene, la prenotazione resta com'è.");
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status).toBe("BOOKED");
+    expect(await outbox({ kind: "gestore.booking_cancelled", bookingId: b.id })).toHaveLength(0);
+
+    // una seconda prenotazione futura: senza codice non si sceglie da soli
+    const [row] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    const start2 = slot(7, 20);
+    await delegate(s, row!.fieldId, start2);
+    const b2 = (await bookingOfSearch((await search(b.userId!, start2)).id))!;
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "cancel_booking", args: {} }] }),
+      () => ({ text: "Di quale prenotazione parli?" }),
+    ]);
+    const r3 = await say(b.userId!, "annulla la prenotazione", "player");
+    const second = JSON.stringify(fake.modelInputs[1]);
+    expect(second).toContain("which_booking");
+    expect(second).toContain(b.code);
+    expect(second).toContain(b2.code);
+    expect(allActions(r3).filter((a) => a.label === "Annulla la prenotazione")).toHaveLength(0);
+  });
+  it("«No, la tengo» su una prenotazione in conflitto non toglie l'avviso di conflitto della chat: si può ancora rispondere", async () => {
+    const { s, b } = await bookedGestore();
+    expect((await domainCommands.reportConflict({ bookingId: b.id, reason: "closure", actor: { userId: s.gestoreId, role: "gestore", channel: "pwa" } })).status).toBe("applied");
+    fakeOpenAI([() => ({ text: "Ciao" })]);
+    await say(b.userId!, "ciao", "player");
+    // l'avviso di conflitto è vivo in questa chat
+    const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, b.userId!));
+    const scope = conv!.scope as { agent: { proposals: Record<string, unknown> } };
+    scope.agent.proposals.cf1 = { kind: "conflict", id: "cf1", bookingId: b.id, createdAt: new Date().toISOString() };
+    await db.update(schema.conversations).set({ scope }).where(eq(schema.conversations.id, conv!.id));
+
+    fakeOpenAI([
+      () => ({ calls: [{ name: "cancel_booking", args: { booking: b.code } }] }),
+      () => ({ text: "Vuoi annullarla?" }),
+    ]);
+    const r1 = await say(b.userId!, "annulla la prenotazione", "player");
+    const r2 = await click(b.userId!, find(r1, "No, la tengo").id, "player");
+    expect(assistant(r2).text).toBe("Va bene, la prenotazione resta com'è.");
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status).toBe("CONFLICT_REPORTED");
+    expect((await scopeOf(b.userId!)).agent.proposals.cf1).toBeDefined();
+  });
+  it.each(["sì, annulla", "ok annulla", "confermo, annulla"])("WhatsApp: «%s» conferma l'annullamento (con una sola conferma in attesa «annulla» non è una correzione)", async (reply) => {
+    const { b } = await bookedGestore();
+    const key = `wa-${b.userId}-${reply}`;
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: { booking: b.code } }] }), () => ({ text: "Vuoi annullarla?" })]);
+    await say(b.userId!, "annulla la prenotazione", "player", "whatsapp", key);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status).toBe("BOOKED");
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: {} }] }), () => ({ text: "Fatto." })]);
+    await say(b.userId!, reply, "player", "whatsapp", key);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status).toBe("CANCELLED");
+  });
+
+  it.each(["no", "no, la tengo", "no annulla"])("WhatsApp: «%s» non conferma l'annullamento", async (reply) => {
+    const { b } = await bookedGestore();
+    const key = `wa-${b.userId}-${reply}`;
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: { booking: b.code } }] }), () => ({ text: "Vuoi annullarla?" })]);
+    await say(b.userId!, "annulla la prenotazione", "player", "whatsapp", key);
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: {} }] }), () => ({ text: "Ok." })]);
+    await say(b.userId!, reply, "player", "whatsapp", key);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status).toBe("BOOKED");
+  });
+
+  it("cancel_booking senza codice dopo la conferma: con due prenotazioni future annulla quella confermata, non chiede quale", async () => {
+    const { s, b } = await bookedGestore();
+    const [row] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    const start2 = slot(8, 20);
+    const [owner] = await db.select().from(schema.structures).where(eq(schema.structures.id, row!.structureId));
+    await delegate({ id: owner!.id, gestoreId: owner!.managerUserId!, name: owner!.name }, row!.fieldId, start2);
+    void s;
+    const b2 = (await bookingOfSearch((await search(b.userId!, start2)).id))!;
+    const key = `wa-two-${b.userId}`;
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: { booking: b2.code } }] }), () => ({ text: "Vuoi annullarla?" })]);
+    await say(b.userId!, "annulla la seconda", "player", "whatsapp", key);
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: {} }] }), () => ({ text: "Fatto." })]);
+    await say(b.userId!, "sì", "player", "whatsapp", key);
+    const status = async (id: string) => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, id)))[0]!.status;
+    expect(await status(b2.id)).toBe("CANCELLED");
+    expect(await status(b.id)).toBe("BOOKED");
+  });
+  it.each(["sì, annulla quella di domani", "ok annulla l'altra", "annulla l'altra", "sì annulla la prima"])("WhatsApp: «%s» non conferma l'annullamento (resta una frase con altro contenuto)", async (reply) => {
+    const { b } = await bookedGestore();
+    const key = `wa-strict-${b.userId}-${reply}`;
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: { booking: b.code } }] }), () => ({ text: "Vuoi annullarla?" })]);
+    await say(b.userId!, "annulla la prenotazione", "player", "whatsapp", key);
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: {} }] }), () => ({ text: "Quale?" })]);
+    await say(b.userId!, reply, "player", "whatsapp", key);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status).toBe("BOOKED");
+  });
+
+  it("cancel_booking su una prenotazione in conflitto: passa dal rifiuto delle alternative, nessun testo dice che la struttura è stata avvisata", async () => {
+    const { s, b } = await bookedGestore();
+    const [owner] = await db.select().from(schema.structures).where(eq(schema.structures.id, b.structureId));
+    const rc = await domainCommands.reportConflict({ bookingId: b.id, reason: "closure", actor: { userId: owner!.managerUserId, role: "gestore", channel: "pwa" } });
+    expect(rc).toMatchObject({ status: "applied" });
+    void s;
+    const key = `wa-cf-${b.userId}`;
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: { booking: b.code } }] }), () => ({ text: "Vuoi annullarla?" })]);
+    await say(b.userId!, "annulla la prenotazione", "player", "whatsapp", key);
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: {} }] }), () => ({ text: "Fatto." })]);
+    const r = await say(b.userId!, "sì", "player", "whatsapp", key);
+    const [after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    expect(after!.status).toBe("CANCELLED");
+    expect(await outbox({ kind: "gestore.booking_cancelled", bookingId: b.id })).toHaveLength(0);
+    expect(JSON.stringify(r)).not.toContain("Ho avvisato la struttura");
   });
 });

@@ -105,6 +105,36 @@ export async function playerBooking(userId: string, ref: string): Promise<Bookin
   return row;
 }
 
+/** Prenotazioni attive del giocatore non ancora iniziate, dalla piu' vicina (max `limit`). */
+export async function upcomingPlayerBookings(userId: string, now = new Date(), limit = 5): Promise<BookingRowView[]> {
+  return db
+    .select(bookingSelect)
+    .from(bookings)
+    .innerJoin(fields, eq(fields.id, bookings.fieldId))
+    .innerJoin(structures, eq(structures.id, bookings.structureId))
+    .where(and(eq(bookings.userId, userId), inArray(bookings.status, ["BOOKED", "CONFLICT_REPORTED"]), gt(bookings.startAt, now)))
+    .orderBy(asc(bookings.startAt))
+    .limit(limit);
+}
+
+/**
+ * Prenotazione a cui il giocatore si riferisce: il codice se c'e', altrimenti l'unica prenotazione attiva non ancora iniziata,
+ * altrimenti `which_booking` con le candidate. (Variante giocatore di resolveGestoreBooking.)
+ */
+export async function resolvePlayerBooking(
+  userId: string,
+  ref?: string,
+): Promise<{ status: "ok"; booking: BookingRowView } | { status: "not_found" } | { status: "no_upcoming_bookings" } | { status: "which_booking"; candidates: BookingRowView[] }> {
+  if (ref && ref.trim()) {
+    const found = await playerBooking(userId, ref.trim());
+    return found ? { status: "ok", booking: found } : { status: "not_found" };
+  }
+  const candidates = await upcomingPlayerBookings(userId);
+  if (candidates.length === 0) return { status: "no_upcoming_bookings" };
+  if (candidates.length === 1) return { status: "ok", booking: candidates[0]! };
+  return { status: "which_booking", candidates };
+}
+
 export async function pendingChecks(structureIds: string[]) {
   if (structureIds.length === 0) return [];
   // La verifica e' per struttura e formato: nessun campo finche' il gestore non risponde.

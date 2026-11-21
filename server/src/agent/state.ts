@@ -119,12 +119,15 @@ export function hasLiveConflict(scope: AgentScope, bookingId: string): boolean {
   );
 }
 
+/** Azioni del giocatore sulla propria prenotazione (annulla / «No, la tengo»): non sono un conflitto, ma si ritirano insieme. */
+const BOOKING_COMMANDS = ["p_booking_cancel", "p_booking_keep"];
+
 /** La prenotazione si è chiusa: via proposte, avviso e azioni in sospeso su di essa (e dalle opzioni numerate). */
 export function retireConflictActions(scope: AgentScope, bookingId: string): void {
   for (const [k, p] of Object.entries(scope.proposals)) if ((p.kind === "alternative" || p.kind === "conflict") && p.bookingId === bookingId) delete scope.proposals[k];
   const gone = new Set<string>();
   for (const [id, p] of Object.entries(scope.pending)) {
-    if (CONFLICT_COMMANDS.includes(p.command) && String(p.args.bookingId ?? "") === bookingId) {
+    if ((CONFLICT_COMMANDS.includes(p.command) || BOOKING_COMMANDS.includes(p.command)) && String(p.args.bookingId ?? "") === bookingId) {
       gone.add(id);
       delete scope.pending[id];
     }

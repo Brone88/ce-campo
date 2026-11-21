@@ -7,6 +7,7 @@ import {
   acceptAlternative,
   acceptOption,
   activeNotesOf,
+  cancelBookingByPlayer,
   cancelSearch,
   createSearch,
   declineConflict,
@@ -21,7 +22,7 @@ import {
   type SearchView,
 } from "../../domain";
 import { domainConfig } from "../../domain/config";
-import { recordConflictClosed } from "../../agent/orchestrator";
+import { recordBookingCancelledByPlayer, recordConflictClosed } from "../../agent/orchestrator";
 import { requireUser } from "../../http/auth";
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 
@@ -113,7 +114,7 @@ function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflic
     cancellationFreeWindowMinutes: b.cancellationFreeWindowMinutes,
     conflict: conflict ? { id: conflict.id, status: conflict.status, reason: conflict.reason, reasonCode: conflict.reasonCode, details: conflict.details } : null,
     // annullata perché la giocatrice non ha autorizzato nessuna alternativa dopo il problema della struttura
-    cancelledAfterConflict,
+    cancelledAfterConflict: cancelledAfterConflict && b.cancelReason !== "player",
     cancellation: cancellationOf(b, conflict ?? null),
     notes,
     createdAt: b.createdAt.toISOString(),
@@ -328,6 +329,25 @@ export function playerRouter(): Router {
       return void res.json({ status: "declined" });
     }
     throw httpError(out.status === "not_in_conflict" ? 409 : 404, out.status);
+  });
+
+  // «Annulla la prenotazione» del giocatore, in qualsiasi momento prima dell'inizio: libera lo slot e avvisa la struttura
+  r.post("/bookings/:id/cancel", async (req, res) => {
+    const userId = requireUserId(req);
+    const bookingId = uuidParam(req, "id");
+    const key = req.get("idempotency-key");
+    const out = await cancelBookingByPlayer({
+      bookingId,
+      userId,
+      actor: { userId, role: "player", channel: "pwa" },
+      idempotencyKey: key ? `${userId}:${key}` : undefined,
+    });
+    if (out.status === "cancelled" || out.status === "duplicate") {
+      // le chat del giocatore perdono le azioni su questa prenotazione; il modello trova la nota
+      if (out.status === "cancelled") await recordBookingCancelledByPlayer(userId, bookingId, "page").catch(console.error);
+      return void res.json({ status: out.status });
+    }
+    throw httpError(out.status === "not_found" ? 404 : out.status === "forbidden" ? 403 : 409, out.status);
   });
 
   const acceptAlt = async (req: Request, res: import("express").Response, fieldId: string) => {

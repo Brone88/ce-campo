@@ -121,6 +121,12 @@ describe("typed client against the real API", () => {
       await expect(api.me.setPrimaryChannel({ provider: "telegram" })).rejects.toBeInstanceOf(ApiError);
       const gw = createApiClient(srv.base, { fetch: jarFetch(gest2.id) });
       await expect(gw.player.booking(a1.bookingId)).rejects.toMatchObject({ status: 404 });
+      // annullamento del giocatore (Trello #79 S3): chi non è il proprietario 403, il proprietario annulla (idempotente), le viste lo mostrano
+      await expect(gw.player.cancelBooking(a1.bookingId)).rejects.toMatchObject({ status: 403, code: "forbidden" });
+      expect(await api.player.cancelBooking(a1.bookingId, "cancel-k1")).toEqual({ status: "cancelled" });
+      expect(await api.player.cancelBooking(a1.bookingId, "cancel-k1")).toEqual({ status: "duplicate" });
+      expect((await api.player.booking(a1.bookingId)).booking).toMatchObject({ status: "CANCELLED", cancellation: { by: "player", reason: "player", structureReason: null } });
+      expect((await g.gestore.booking(a1.bookingId)).booking.cancellation).toMatchObject({ by: "player", reason: "player" });
     } finally {
       await srv.close();
     }

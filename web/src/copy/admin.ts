@@ -547,6 +547,7 @@ export const adminCopy = {
   "adm.rp.cyc.replaced": "Sostituita dopo conflitto",
   "adm.rp.cyc.no_availability": "Nessuna disponibilità",
   "adm.rp.cyc.cancelled": "Cambiata o interrotta",
+  "adm.rp.cyc.player_cancelled": "Annullata dal giocatore", // TODO(copy:adm)
   "adm.rp.cyc.in_progress": "In corso",
   "adm.rp.oc.conversation_player": "Conversazioni libere del giocatore", // TODO(copy:adm)
   "adm.rp.oc.conversation_gestore": "Conversazioni libere del gestore", // TODO(copy:adm)

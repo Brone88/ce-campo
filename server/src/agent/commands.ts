@@ -8,6 +8,7 @@ import {
   acceptAlternative,
   acceptOption,
   addBookingNote,
+  cancelBookingByPlayer,
   cancelSearch,
   createDelegation,
   createSearch,
@@ -66,6 +67,8 @@ export function authKeyOf(command: ChatCommand, args: Record<string, unknown>): 
       return `conflict:${s("bookingId")}:${s("reason")}`;
     case "g_note_send":
       return `note:${s("proposalId")}`;
+    case "p_booking_cancel":
+      return `cancel:${s("bookingId")}`;
     default:
       return null;
   }
@@ -449,6 +452,49 @@ export async function declineAlt(t: TurnCtx, bookingRef: string): Promise<{ ok: 
   return { ok: true, text: t.c.text.bookingCancelledProposal };
 }
 
+/**
+ * «Annulla la prenotazione» (giocatore, in qualsiasi momento prima dell'inizio): solo dopo la conferma esplicita registrata in
+ * `t.authorized` (`cancel:<bookingId>`). Il dominio avvisa la struttura; qui si ritirano le azioni sulla prenotazione.
+ */
+export async function cancelOwnBooking(t: TurnCtx, bookingRef: string, extra: { actionId?: string; idempotencyKey?: string } = {}): Promise<{ ok: boolean; text: string }> {
+  const stale = { ok: false, text: t.c.text.stale };
+  const b = await playerBooking(t.user.id, bookingRef);
+  if (!b) return stale;
+  if (requireAuth(t, `cancel:${b.id}`)) return stale;
+  // prenotazione sospesa dalla struttura (CONFLICT_REPORTED): è un rifiuto, non un annullamento che avvisa la struttura
+  if (b.status === "CONFLICT_REPORTED") {
+    dropConsumed(t, `cancel:${b.id}`);
+    return declineAlt(t, b.id);
+  }
+  // fuori da `meter.domain`: l'avviso alla struttura si addebita alla prenotazione, non alla conversazione del giocatore
+  const r = await cancelBookingByPlayer({
+    bookingId: b.id,
+    userId: t.user.id,
+    actor: actorOf(t),
+    idempotencyKey: extra.idempotencyKey ?? (extra.actionId ? `chat:${extra.actionId}` : undefined),
+  });
+  if (r.status === "already_started") {
+    closeBookingConflict(t, b.id);
+    return { ok: false, text: t.c.text.alreadyStarted };
+  }
+  if (r.status === "not_active") {
+    closeBookingConflict(t, b.id);
+    return stale;
+  }
+  if (r.status !== "cancelled" && r.status !== "duplicate") return stale;
+  closeBookingConflict(t, b.id);
+  dropConsumed(t, `cancel:${b.id}`);
+  const nb = await playerBooking(t.user.id, b.id);
+  if (nb) t.widgets.push(bookingCard(t, nb));
+  if (r.status === "cancelled") {
+    note(t, `Il giocatore ha annullato la prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}) e la struttura è stata avvisata.`);
+    // le altre chat del giocatore perdono le azioni su questa prenotazione (questa è già pulita e si salva col turno)
+    const { recordBookingCancelledByPlayer } = await import("./orchestrator");
+    await recordBookingCancelledByPlayer(t.user.id, b.id, "chat", `${t.conv.channel}:${t.conv.externalKey}`).catch((e) => console.error("[agent] cancel cleanup failed:", (e as Error).message));
+  }
+  return { ok: true, text: t.c.text.bookingCancelledByPlayer };
+}
+
 export async function acceptAlt(t: TurnCtx, bookingId: string, fieldId: string): Promise<{ ok: boolean; text: string }> {
   const denied = requireAuth(t, `alt:${bookingId}:${fieldId}`);
   if (denied) return { ok: false, text: t.c.text.stale };
@@ -777,6 +823,8 @@ export async function executeCommand(
     "alt_accept",
     "alt_keep",
     "alt_decline",
+    "p_booking_cancel",
+    "p_booking_keep",
   ];
   if (playerOnly.includes(command) && role !== "player") return { text: t.c.text.stale };
   if (!playerOnly.includes(command) && role !== "gestore") return { text: t.c.text.stale };
@@ -865,6 +913,11 @@ export async function executeCommand(
       return acceptAlt(t, s("bookingId"), s("fieldId")).then((r) => ({ text: r.text, done: r.ok }));
     case "alt_decline":
       return declineAlt(t, s("bookingId")).then((r) => ({ text: r.text, done: r.ok }));
+    case "p_booking_cancel":
+      return cancelOwnBooking(t, s("bookingId"), extra).then((r) => ({ text: r.text, done: r.ok }));
+    case "p_booking_keep":
+      // `done` toglie le due azioni della scheda; un eventuale avviso di conflitto della stessa prenotazione resta vivo
+      return { text: t.c.text.bookingKept, done: true };
     case "alt_keep":
       // il pulsante «Mantieni…» non esiste più: un vecchio tocco non ha effetto
       return { text: t.c.text.stale, done: true };

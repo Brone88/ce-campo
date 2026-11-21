@@ -3,11 +3,11 @@
  * FOR UPDATE SKIP LOCKED, risolve il canale, renderizza il template e invia dentro l'operazione
  * indicata da payload.operationId. Retry con backoff solo sugli errori tecnici.
  *
- * Rifiuto definitivo del provider (check.request / booking.notice su un canale messaggio): l'invio e' ritentato UNA volta
+ * Rifiuto definitivo del provider (check.request / booking.notice / gestore.booking_cancelled su un canale messaggio): l'invio e' ritentato UNA volta
  * su ciascun canale messaggio restante dello stesso destinatario (WhatsApp -> Telegram -> Email), mai sul telefono;
  * l'esito e' tracciato con l'audit `notification.channel_fallback`. Non c'e' cascata per le risposte mancanti.
  *
- * Telefono (booking.notice / check.fallback_call): una sola linea per volta con lo stesso gestore. L'avviso di
+ * Telefono (booking.notice / gestore.booking_cancelled / check.fallback_call): una sola linea per volta con lo stesso gestore. L'avviso di
  * prenotazione aspetta PHONE_NOTICE_MIN_DELAY_MS dalla creazione (il gestore e' ancora nella chiamata di verifica),
  * non parte se il numero e' gia' in chiamata con noi, e il limite di chiamate simultanee di Telnyx (90042) rimanda
  * la riga senza consumare tentativi; oltre MAX_BUSY_DEFERRALS passa alla policy di richiamata (no_answer).
@@ -149,7 +149,17 @@ const WA_TEMPLATE_ENV: Record<WaTemplate["key"], () => string | undefined> = {
   conflictCancelled: () => env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED,
   exhausted: () => env.TELNYX_WA_TEMPLATE_EXHAUSTED,
   note: () => env.TELNYX_WA_TEMPLATE_BOOKING_NOTE,
+  cancelled: () => env.TELNYX_WA_TEMPLATE_BOOKING_CANCELLED,
 };
+
+/** Template rifiutato -> messaggio di sessione: i kind del giocatore (nessun altro canale) e l'avviso di annullamento al gestore. */
+const FREEFORM_FALLBACK_KINDS = new Set<NotificationKind>([...PLAYER_KINDS, "gestore.booking_cancelled"]);
+
+/** Kind che squillano sul canale telefono. `INFO_CALL_KINDS`: chiamata solo informativa, senza tool, con il ritardo minimo dell'avviso. */
+const INFO_CALL_KINDS = new Set<NotificationKind>(["booking.notice", "gestore.booking_cancelled"]);
+const PHONE_CALL_KINDS = new Set<NotificationKind>(["check.fallback_call", ...INFO_CALL_KINDS]);
+/** Chiamate che restano dentro le fasce di chiamata della struttura: la verifica e l'annullamento del giocatore (l'avviso di prenotazione no, come prima). */
+const WINDOWED_CALL_KINDS = new Set<NotificationKind>(["check.fallback_call", "gestore.booking_cancelled"]);
 
 /** Payload per il rendering: `bookingId` è anche una colonna dell'outbox, e i bottoni dei template lo usano. */
 function renderPayload(row: OutboxRow): Record<string, unknown> {
@@ -178,7 +188,7 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
         } catch (e) {
           // Template rifiutato (non approvato, parametri…): al giocatore non c'è altro canale di ripiego, quindi una volta
           // il messaggio di sessione. Se anche questo fallisce l'errore sale come sempre.
-          if (!PLAYER_KINDS.has(kind) || !(e instanceof ProviderError) || e.retryable) throw e;
+          if (!FREEFORM_FALLBACK_KINDS.has(kind) || !(e instanceof ProviderError) || e.retryable) throw e;
           console.warn(`[dispatcher] ${kind} ${row.id}: template ${tplName} rifiutato, invio il messaggio di sessione: ${e.message}`);
         }
       }
@@ -202,8 +212,8 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
       return { status: "sent", providerRef: res.providerRef };
     }
     case "phone": {
-      // Il telefono parte solo per la chiamata di fallback e per l'avviso di prenotazione (D2).
-      if (kind !== "check.fallback_call" && kind !== "booking.notice") {
+      // Il telefono parte solo per la chiamata di fallback, l'avviso di prenotazione (D2) e l'annullamento del giocatore.
+      if (!PHONE_CALL_KINDS.has(kind)) {
         return { status: "sent", note: "phone_primary_pwa_only" };
       }
       // variabili dell'assistente calcolate PRIMA di comporre il numero (Trello #68): alla risposta parte subito, coi dati giusti
@@ -240,8 +250,14 @@ export async function processRow(row: OutboxRow): Promise<void> {
       target = resolved;
     }
 
-    if (target.channel === "phone" && (kind === "booking.notice" || kind === "check.fallback_call")) {
-      if (kind === "check.fallback_call" && row.structureId) {
+    if (target.channel === "phone" && PHONE_CALL_KINDS.has(kind)) {
+      // «annullata dal giocatore»: dopo l'inizio della partita la chiamata non ha più senso
+      if (kind === "gestore.booking_cancelled" && Date.now() >= Date.parse(String(payload.startAt ?? ""))) {
+        await db.update(outbox).set({ status: "failed", lastError: "expired_after_start" }).where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+        await audit(db, { type: "booking.cancelled.call.expired", entityType: "booking", entityId: row.bookingId ?? undefined, actorRole: "system", payload: { reason: "game_started" } });
+        return;
+      }
+      if (WINDOWED_CALL_KINDS.has(kind) && row.structureId) {
         // La finestra si controlla al momento della chiamata: copre backoff e righe dovute in ritardo.
         const open = await nextCallTime(row.structureId, new Date());
         if (!open) return retireNoWindow(row);
@@ -254,7 +270,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
         }
       }
       let until: number | null = null;
-      if (kind === "booking.notice" && Date.now() < row.createdAt.getTime() + PHONE_NOTICE_MIN_DELAY_MS) {
+      if (INFO_CALL_KINDS.has(kind) && Date.now() < row.createdAt.getTime() + PHONE_NOTICE_MIN_DELAY_MS) {
         until = row.createdAt.getTime() + PHONE_NOTICE_MIN_DELAY_MS;
       } else if (await isOnActiveCall(target.address)) {
         until = Date.now() + ACTIVE_CALL_DEFER_MS;
@@ -346,7 +362,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
         nextAttemptAt: new Date(Date.now() + backoffMs(row.attempts)),
       })
       .where(eq(outbox.id, row.id));
-    if (giveUp && (kind === "check.fallback_call" || kind === "booking.notice") && row.channel !== "pwa") {
+    if (giveUp && PHONE_CALL_KINDS.has(kind) && row.channel !== "pwa") {
       try {
         await domainCommands.recordCallOutcome({ outboxId: row.id, outcome: "failed", reason: lastError, channel: target?.channel });
       } catch (e2) {
@@ -358,7 +374,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
 
 /** Il ripiego vale per i soli avvisi al gestore, su un canale messaggio e mai se il canale era forzato al telefono. */
 function isFallbackEligible(kind: NotificationKind, row: OutboxRow, target: ResolvedChannel): boolean {
-  if (kind !== "check.request" && kind !== "booking.notice") return false;
+  if (kind !== "check.request" && !INFO_CALL_KINDS.has(kind)) return false;
   if (row.channel === "phone") return false;
   return target.channel === "whatsapp" || target.channel === "telegram" || target.channel === "email";
 }
@@ -428,7 +444,7 @@ async function tryFallback(
 
 /** Le domande di verifica non squillano fuori dalle finestre di chiamata della struttura. */
 async function withinCallWindow(row: OutboxRow, kind: NotificationKind, at: Date): Promise<Date | null> {
-  if (kind !== "check.fallback_call" || !row.structureId) return at;
+  if (!WINDOWED_CALL_KINDS.has(kind) || !row.structureId) return at;
   return nextCallTime(row.structureId, at); // null: nessuna finestra abilitata
 }
 
@@ -449,7 +465,7 @@ async function retireNoWindow(row: OutboxRow): Promise<void> {
 /** Errore Telnyx di limite chiamate simultanee su un invio telefonico. */
 function isPhoneBusy(e: unknown, row: OutboxRow, kind: NotificationKind): boolean {
   if (!(e instanceof ProviderError) || e.provider !== "telnyx") return false;
-  if (kind !== "check.fallback_call" && kind !== "booking.notice") return false;
+  if (!PHONE_CALL_KINDS.has(kind)) return false;
   return row.channel !== "pwa" && TELNYX_BUSY_CODES.has(String(e.code));
 }
 

@@ -72,6 +72,9 @@ export function isAffirmative(text: string): boolean {
   return t.length <= 40 && AFFIRMATIVE.test(t) && !NEGATION.test(t);
 }
 
+/** Parole ammesse accanto ad «annulla» perché la frase confermi l'annullamento («sì, annulla la prenotazione pure»). */
+const CANCEL_CONFIRM_WORDS = new Set(["sì", "si", "ok", "okay", "certo", "confermo", "conferma", "procedi", "vai", "pure", "la", "prenotazione", "yes", "perfetto", "esatto", "va", "bene", "d'accordo", "autorizzo"]);
+
 const NUMBER_ONLY = /^\s*(\d{1,2})\s*[.)]?\s*$/;
 
 /**
@@ -437,6 +440,33 @@ export async function recordConflictClosed(userId: string, bookingId: string, ho
 }
 
 /**
+ * Il giocatore ha annullato la prenotazione (pagina o chat): in ogni sua chat (salvo `exceptKey`, la chat del turno in corso,
+ * che si ripulisce da sola) escono proposte e azioni in sospeso su di essa e il modello ne trova la nota. Nessun messaggio.
+ */
+export async function recordBookingCancelledByPlayer(userId: string, bookingId: string, how: "page" | "chat", exceptKey?: string): Promise<void> {
+  const user = await loadAgentUser(userId, "player");
+  if (!user) return;
+  const rows = await db
+    .select({ channel: schema.conversations.channel, externalKey: schema.conversations.externalKey })
+    .from(schema.conversations)
+    .where(and(eq(schema.conversations.userId, userId), eq(schema.conversations.role, "player")));
+  const [bk] = await db.select({ code: schema.bookings.code }).from(schema.bookings).where(eq(schema.bookings.id, bookingId));
+  const modelNote = `La prenotazione ${bk?.code ?? ""} è stata annullata dal giocatore${how === "page" ? " dalla pagina della prenotazione" : ""}: la struttura è stata avvisata e non c'è altro da fare. Non proporre di annullarla di nuovo.`;
+  await Promise.allSettled(
+    rows
+      .filter((r) => `${r.channel}:${r.externalKey}` !== exceptKey)
+      .map((r) =>
+        enqueue(`${r.channel}:${r.externalKey}`, async () => {
+          const conv = await loadConversation(r.channel as AgentChannel, r.externalKey, user);
+          retireConflictActions(conv.scope, bookingId);
+          conv.scope.notes = [...conv.scope.notes, modelNote];
+          await saveScope(conv);
+        }).catch((e) => console.error("[agent] booking cancellation note failed:", (e as Error).message)),
+      ),
+  );
+}
+
+/**
  * Nota per il modello nella chat di un gestore (nessun messaggio, nessun turno): il prossimo messaggio scritto la trova.
  * Passa dalla coda dei turni della chat, come gli avvisi del giocatore.
  */
@@ -601,9 +631,17 @@ function markConfirmation(t: TurnCtx, text: string): void {
     t.authorized.add(authKeyOf(p.command, p.args)!);
     return;
   }
-  if (!isAffirmative(text)) return;
   if (yes.length !== 1) return;
   const p = t.conv.scope.pending[yes[0]!.actionId]!;
+  // «sì, annulla»: con l'unica conferma in attesa che è proprio l'annullamento, «annulla» è la conferma e non una correzione
+  let forCancel = reply;
+  if (p.command === "p_booking_cancel" && /(?<![\p{L}])annulla(?![\p{L}])/iu.test(reply)) {
+    forCancel = reply.replace(/(?<![\p{L}])annulla(?![\p{L}])/giu, " ").replace(/\s+/g, " ").trim();
+    // il resto può avere solo parole di conferma: «l'altra», «quella di domani» non confermano nulla
+    const words = forCancel.toLowerCase().replace(/[^\p{L}'’ ]/gu, " ").split(/\s+/).filter(Boolean);
+    if (words.length === 0 || !words.every((w) => CANCEL_CONFIRM_WORDS.has(w.replace("’", "'")))) return;
+  }
+  if (!isAffirmative(forCancel)) return;
   const key = authKeyOf(p.command, p.args);
   if (key) t.authorized.add(key);
 }

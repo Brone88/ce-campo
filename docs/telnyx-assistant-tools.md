@@ -53,7 +53,7 @@ Chiamata di verifica (`call_purpose = check`): la struttura risponde se ha un ca
 
 ## Tool 2: `report-conflict`
 
-Solo per le chiamate di avviso di prenotazione (`call_purpose = booking_notice`): il gestore dice che lo slot non e piu libero. Su una chiamata di altro tipo risponde `409 NOT_A_BOOKING_NOTICE_CALL`.
+Solo per le chiamate di avviso di prenotazione (`call_purpose = booking_notice`; non per `booking_cancelled`, che non porta tool): il gestore dice che lo slot non e piu libero. Su una chiamata di altro tipo risponde `409 NOT_A_BOOKING_NOTICE_CALL`.
 
 - **URL**: `POST <BASE_URL>/webhooks/telnyx/assistant/tools/report-conflict`
 - **Schema parametri (body JSON)**:
@@ -105,7 +105,7 @@ In qualsiasi chiamata con un gestore: il gestore detta un'occupazione esterna (U
 
 ## Tool integrato: hangup
 
-Non è un webhook nostro: è il tool built-in dell'assistente (`type: hangup`; nel portale l'etichetta è «Default hangup», ma il nome di funzione che il modello vede e invoca è `hangup`) con cui l'assistente chiude la chiamata. Il prompt lo cita con il nome di funzione («usa il tool hangup»). Se l'assistente non lo chiama la chiamata resta aperta, quindi il backend ha una rete di sicurezza (Trello #68): un job pg-boss `voice-hangup` chiama Call Control `POST /calls/{id}/actions/hangup` se la linea (`voice-active:*`) risulta ancora occupata da quella chiamata. Si pianifica 30 s dopo l'esito definitivo (`record-structure-response` registrato, non `needs_clarification`; `report-conflict` applicato) e alla risposta della chiamata in uscita come durata massima (verifica 170 s, avviso 150 s, copre anche l'avviso «tutto ok» che non chiama tool). Una chiamata già chiusa (404/422/90018) non è un errore.
+Non è un webhook nostro: è il tool built-in dell'assistente (`type: hangup`; nel portale l'etichetta è «Default hangup», ma il nome di funzione che il modello vede e invoca è `hangup`) con cui l'assistente chiude la chiamata. Il prompt lo cita con il nome di funzione («usa il tool hangup»). Se l'assistente non lo chiama la chiamata resta aperta, quindi il backend ha una rete di sicurezza (Trello #68): un job pg-boss `voice-hangup` chiama Call Control `POST /calls/{id}/actions/hangup` se la linea (`voice-active:*`) risulta ancora occupata da quella chiamata. Si pianifica 30 s dopo l'esito definitivo (`record-structure-response` registrato, non `needs_clarification`; `report-conflict` applicato) e alla risposta della chiamata in uscita come durata massima (verifica 170 s, avviso 150 s, annullamento del giocatore 90 s, copre anche l'avviso «tutto ok» che non chiama tool). Una chiamata già chiusa (404/422/90018) non è un errore.
 
 ## Variabili dinamiche restituite da `/init`
 
@@ -115,9 +115,9 @@ Non è un webhook nostro: è il tool built-in dell'assistente (`type: hangup`; n
 |---|---|---|
 | `service_name` | sempre | nome del servizio (brand) |
 | `agent_name` | sempre | nome dell'agente (brand) |
-| `call_mode` | sempre | `inbound`, `availability_check`, `booking_notice` |
-| `call_purpose` | sempre | `inbound` (il gestore ha chiamato), `check` (verifica disponibilita), `booking_notice` (avviso di prenotazione) |
-| `opening_line` | sempre | frase di apertura, al tu e diversa per tipo. Inbound: «Buongiorno, sono {agent}, l'assistente virtuale di {servizio}. Come posso aiutarti?». Verifica (apertura diretta, Trello #68): saluto + `question`, es. «… Hai un campo da calcio a 5 libero <slot>?» (con un solo campo possibile: «… Hai libero il Campo B <slot>?»). Avviso: «… Ti avviso di una nuova prenotazione: {giocatore} ha prenotato {campo}, {slot}. Codice C, C, 7, K, 4, M. È tutto a posto?» (le parti vuote saltano senza lasciare punteggiatura) |
+| `call_mode` | sempre | `inbound`, `availability_check`, `booking_notice`, `booking_cancelled` |
+| `call_purpose` | sempre | `inbound` (il gestore ha chiamato), `check` (verifica disponibilita), `booking_notice` (avviso di prenotazione), `booking_cancelled` (il giocatore ha annullato: chiamata solo informativa) |
+| `opening_line` | sempre | frase di apertura, al tu e diversa per tipo. Inbound: «Buongiorno, sono {agent}, l'assistente virtuale di {servizio}. Come posso aiutarti?». Verifica (apertura diretta, Trello #68): saluto + `question`, es. «… Hai un campo da calcio a 5 libero <slot>?» (con un solo campo possibile: «… Hai libero il Campo B <slot>?»). Avviso: «… Ti avviso di una nuova prenotazione: {giocatore} ha prenotato {campo}, {slot}. Codice C, C, 7, K, 4, M. È tutto a posto?» (le parti vuote saltano senza lasciare punteggiatura). Annullamento del giocatore (`booking_cancelled`, Trello #79): «… La prenotazione C, C, 7, K, 4, M di {giocatore}, {campo}, {slot}, è stata annullata dal giocatore. L'orario è di nuovo libero in calendario. Buona giornata.» |
 | `today` | sempre | data di oggi in Europe/Rome, calcolata dal backend quando prepara le variabili: «venerdì 13 novembre 2026 (2026-11-13)»; serve a convertire «domani» nei parametri dei tool |
 | `call_token` | sempre | token da passare nell'header `x-call-token` dei tool |
 | `fields_list` | sempre (vuota se la struttura non è nota) | nomi dei campi attivi separati da virgola, per riconoscere i nomi dettati. Nelle chiamate di verifica: solo i campi ancora voluti dai giocatori per quel formato (candidati), non tutti i campi della struttura |
@@ -182,6 +182,12 @@ Se il tipo di chiamata è booking_notice:
 - Se dice che c'è un problema con questa prenotazione, usa report_conflict: reason already_busy se il campo è già occupato, closure se la struttura è chiusa, other per ogni altro motivo, e le sue parole in details (con other il motivo è obbligatorio: se non l'hai ancora chiesto chiedilo, il tool risponde needs_clarification con «Qual è il motivo? Lo riporto al giocatore.» e il giocatore lo leggerà). Poi ripeti la frase restituita in message, ringrazia, saluta e usa il tool hangup.
 - Se detta un'occupazione che non riguarda questa prenotazione, usa record_external_event.
 - In queste chiamate non usare record_structure_response.
+
+Se il tipo di chiamata è booking_cancelled:
+- Hai chiamato tu la struttura solo per informarla: il giocatore {{player_name}} ha annullato la prenotazione {{booking_code}}, {{field_name}}, {{slot}}. L'orario è di nuovo libero in calendario. Il saluto ha già detto tutto, compreso «Buona giornata».
+- Non fare domande e non usare tool, tranne hangup: se il gestore risponde o ringrazia, saluta in una frase e usa subito il tool hangup. Se chiede di ripetere, ripeti i dati. Il codice è già scritto lettera per lettera: leggilo come scritto.
+- Se il gestore vuole fare altro (segnalare un problema, registrare un'occupazione), digli di farlo dall'app di {{service_name}}.
+- In queste chiamate non usare report_conflict, record_structure_response né record_external_event.
 
 Regole generali:
 - Parla solo in italiano, con frasi brevi e naturali.

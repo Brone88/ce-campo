@@ -241,6 +241,7 @@ export const AlternativesResponseSchema = z.object({
 export type AlternativesResponse = z.infer<typeof AlternativesResponseSchema>;
 export const DeclinedResponseSchema = z.object({ status: z.literal("declined") });
 export const BookingNoteResponseSchema = z.object({ status: z.enum(["applied", "duplicate"]), noteId: z.string().optional() });
+export const BookingCancelResponseSchema = z.object({ status: z.enum(["cancelled", "duplicate"]) });
 export const ReplacedResponseSchema = z.object({ status: z.literal("replaced"), newBookingId: z.string(), code: z.string() });
 
 /* ───────────── Gestore ───────────── */
@@ -531,7 +532,7 @@ export const ReportPriceListSchema = z.object({
 export const CYCLE_ITEMS = ["request", "searching", "check_unanswered", "check_yes", "check_no", "fallback_call", "confirmation", "notice", "conflict"] as const;
 export type CycleItem = (typeof CYCLE_ITEMS)[number];
 /** Esiti del ciclo (docs/07 §11.2). */
-export const CYCLE_OUTCOMES = ["auto_first_choice", "auto_mode", "manual", "booked_unknown", "replaced", "no_availability", "cancelled", "in_progress"] as const;
+export const CYCLE_OUTCOMES = ["auto_first_choice", "auto_mode", "manual", "booked_unknown", "replaced", "no_availability", "cancelled", "player_cancelled", "in_progress"] as const;
 export type CycleOutcome = (typeof CYCLE_OUTCOMES)[number];
 /** Righe «fuori ciclo» (docs/07 §11.1). */
 export const OUT_OF_CYCLE_KINDS = ["conversation_player", "conversation_gestore", "gestore_work", "account", "other_cycles", "other"] as const;

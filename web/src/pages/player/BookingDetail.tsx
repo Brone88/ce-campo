@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
@@ -6,7 +7,7 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
-import { api } from "../../core/api";
+import { api, errorCode, newIdempotencyKey } from "../../core/api";
 import { conflictReasonText } from "../../core/conflictReason";
 import { dayOf, euro, minutesBetween, rangeOf, timeOf } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
@@ -49,6 +50,26 @@ export function BookingDetail() {
     onError: () => toast(t("err.generic")),
   });
 
+  // «Annulla la prenotazione» (prima dell'inizio): conferma in pagina; una chiave per tentativo, riusata nei retry
+  const [confirming, setConfirming] = useState(false);
+  const cancelKey = useRef(newIdempotencyKey());
+  const cancel = useMutation({
+    mutationFn: () => api.player.cancelBooking(bookingId, cancelKey.current),
+    onSuccess: () => {
+      toast(t("player.cancel.done"));
+      setConfirming(false);
+      void qc.invalidateQueries({ queryKey: ["bookings"] });
+    },
+    onError: (e) => {
+      const code = errorCode(e);
+      if (code === "already_started") toast(t("player.cancel.started"));
+      else if (code === "not_active") toast(t("player.cancel.notActive"));
+      else toast(t("err.generic"));
+      setConfirming(false);
+      void qc.invalidateQueries({ queryKey: ["bookings"] });
+    },
+  });
+
   if (!b) {
     return (
       <PlayerFrame>
@@ -63,6 +84,8 @@ export function BookingDetail() {
   const where = [[a.street, a.streetNumber].filter(Boolean).join(" "), a.city].filter(Boolean).join(", ");
   const directions = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([b.structureName, where].filter(Boolean).join(", "))}`;
   const cancelled = b.status === "CANCELLED";
+  // iniziata: non si annulla più (il server risponde già_iniziata comunque)
+  const started = new Date(b.startAt).getTime() <= Date.now();
   const alts = alternatives.data?.options ?? [];
   const reasonText = conflictReasonText(t, b.conflict ? { code: b.conflict.reasonCode, details: b.conflict.details } : null, "player");
   // niente punto doppio: «Campo chiuso.» + «.» -> «Campo chiuso.»
@@ -77,7 +100,8 @@ export function BookingDetail() {
         {cancelled && b.cancellation?.reason === "replaced" && (
           <p className={styles.lede}>{structureReasonText ? t("history.replacedAfterConflictReason", { reason: structureReasonText }) : t("history.replacedAfterConflict")}</p>
         )}
-        {cancelled && b.cancellation?.reason !== "replaced" && (b.cancellation?.reason === "conflict" || b.cancelledAfterConflict) && (
+        {cancelled && b.cancellation?.by === "player" && b.cancellation.reason === "player" && <p className={styles.lede}>{t("history.cancelledByPlayer")}</p>}
+        {cancelled && b.cancellation?.reason !== "replaced" && b.cancellation?.reason !== "player" && (b.cancellation?.reason === "conflict" || b.cancelledAfterConflict) && (
           <p className={styles.lede}>{structureReasonText ? t("history.cancelledAfterConflictReason", { reason: structureReasonText }) : t("history.cancelledAfterConflict")}</p>
         )}
       </section>
@@ -140,6 +164,22 @@ export function BookingDetail() {
           <ActionButton variant="secondary" to="/prenota/modulo">
             {t("action.organizza-un-altra-partita")}
           </ActionButton>
+          {!started && !confirming && (
+            <ActionButton variant="tertiary" onClick={() => setConfirming(true)}>
+              {t("player.cancel.action")}
+            </ActionButton>
+          )}
+          {!started && confirming && (
+            <>
+              <InfoNote>{t("player.cancel.note")}</InfoNote>
+              <ActionButton disabled={cancel.isPending} onClick={() => cancel.mutate()}>
+                {t("player.cancel.confirm")}
+              </ActionButton>
+              <ActionButton variant="tertiary" disabled={cancel.isPending} onClick={() => setConfirming(false)}>
+                {t("player.cancel.back")}
+              </ActionButton>
+            </>
+          )}
         </div>
       )}
     </PlayerFrame>

@@ -76,10 +76,10 @@ describe("tool authorization by role", () => {
   it("exposes disjoint tool sets and the documented tools", () => {
     const p = toolsForRole("player").map((t) => t.name);
     const g = toolsForRole("gestore").map((t) => t.name);
-    for (const n of ["get_preferences", "set_home_location", "draft_search", "preview_search", "start_search", "get_active_search", "answer_option", "cancel_search", "list_bookings", "booking_details", "request_alternatives", "decline_alternatives", "accept_alternative"]) expect(p).toContain(n);
+    for (const n of ["get_preferences", "set_home_location", "draft_search", "preview_search", "start_search", "get_active_search", "answer_option", "cancel_search", "list_bookings", "booking_details", "request_alternatives", "decline_alternatives", "accept_alternative", "cancel_booking"]) expect(p).toContain(n);
     for (const n of ["list_pending_checks", "answer_check", "record_external_event", "remove_external_event", "free_slots_query", "preview_delegation", "create_delegation", "revoke_delegation", "cancel_booking", "list_bookings", "booking_details", "add_booking_note"]) expect(g).toContain(n);
-    // gli unici nomi condivisi sono le due letture sulle prenotazioni: ogni ruolo ha la propria implementazione (il dispatcher sceglie per ruolo)
-    expect(p.filter((n) => g.includes(n)).sort()).toEqual(["booking_details", "list_bookings"]);
+    // gli unici nomi condivisi sono le letture sulle prenotazioni e cancel_booking: ogni ruolo ha la propria implementazione (il dispatcher sceglie per ruolo)
+    expect(p.filter((n) => g.includes(n)).sort()).toEqual(["booking_details", "cancel_booking", "list_bookings"]);
     expect(toolsForRole("player").find((t) => t.name === "add_booking_note")).toBeUndefined();
     expect(openaiTools("player").map((t) => t.name)).toEqual(p);
   });

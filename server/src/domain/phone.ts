@@ -220,6 +220,17 @@ async function expireCheck(checkId: string) {
 /** A fallback call row retired by the dispatcher (no enabled call window): audited escalation, then the check expires. */
 export async function expireFallbackNoWindow(input: { outboxId: string }): Promise<void> {
   const [row] = await db.select().from(notificationsOutbox).where(eq(notificationsOutbox.id, input.outboxId));
+  if (row?.kind === "gestore.booking_cancelled") {
+    // informational call with no enabled window: nothing to expire, only the audited escalation
+    await db.insert(schema.eventsAudit).values({
+      type: "booking.cancelled.call.escalated",
+      entityType: "booking",
+      entityId: row.bookingId ?? undefined,
+      actorRole: "system",
+      payload: { attempts: 1, reason: "no_window" },
+    });
+    return;
+  }
   if (!row || row.kind !== "check.fallback_call") return;
   const payload = (row.payload ?? {}) as Record<string, unknown>;
   const checkId = typeof payload.checkId === "string" ? payload.checkId : undefined;
@@ -245,7 +256,9 @@ export async function expireFallbackNoWindow(input: { outboxId: string }): Promi
 export async function recordCallOutcome(input: CallOutcomeInput, now = new Date()): Promise<void> {
   const [row] = await db.select().from(notificationsOutbox).where(eq(notificationsOutbox.id, input.outboxId));
   if (!row) return;
-  const isNotice = row.kind === "booking.notice";
+  const isBookingNotice = row.kind === "booking.notice";
+  // informational calls (no tools): the booking notice and «annullata dal giocatore» share the retry policy; only the audit names differ
+  const isNotice = isBookingNotice || row.kind === "gestore.booking_cancelled";
   const isFallback = row.kind === "check.fallback_call";
   if (!isNotice && !isFallback) return;
   const payload = (row.payload ?? {}) as Record<string, unknown>;
@@ -254,7 +267,7 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
   const entity = isNotice
     ? { entityType: "booking", entityId: row.bookingId ?? undefined }
     : { entityType: "check", entityId: typeof payload.checkId === "string" ? payload.checkId : undefined };
-  const prefix = isNotice ? "booking.notice" : "availability.check.fallback_call";
+  const prefix = isBookingNotice ? "booking.notice" : isNotice ? "booking.cancelled.call" : "availability.check.fallback_call";
 
   // the field question was answered without naming a field: the gestore is still choosing, so it counts as unanswered
   // (bounded retry inside the call windows, then the check expires); a bare yes is never turned into a guess
@@ -270,13 +283,13 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
       .set({ status: "sent", sentAt: now, providerRef: input.providerRef ?? row.providerRef, attempts: attempt })
       .where(eq(notificationsOutbox.id, row.id));
     await db.insert(schema.eventsAudit).values({
-      type: isNotice ? "booking.notice.sent" : `${prefix}.answered`,
+      type: isNotice ? `${prefix}.sent` : `${prefix}.answered`,
       ...entity,
       actorRole: "system",
       payload: { attempt, channel: "phone", providerRef: input.providerRef ?? null },
       operationId: operationId ?? null,
     });
-    if (isNotice && operationId) await completeOperation(operationId, "completed");
+    if (isBookingNotice && operationId) await completeOperation(operationId, "completed");
     if (isFallback && typeof payload.checkId === "string" && payload.phase !== "choose_field") {
       // a «sì» arrived while this «is a field free?» call was going on, without a field: the next call asks which one
       await db
@@ -294,13 +307,13 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
       .set({ status: "failed", lastError: input.reason?.slice(0, 500) ?? "provider_failure", providerRef: input.providerRef ?? row.providerRef, attempts: attempt })
       .where(eq(notificationsOutbox.id, row.id));
     await db.insert(schema.eventsAudit).values({
-      type: isNotice ? "booking.notice.failed" : `${prefix}.failed`,
+      type: `${prefix}.failed`,
       ...entity,
       actorRole: "system",
       payload: { attempt, channel: input.channel ?? "phone", ...(input.reason ? { reason: input.reason.slice(0, 500) } : {}) },
       operationId: operationId ?? null,
     });
-    if (isNotice && operationId) await completeOperation(operationId, "not_completed");
+    if (isBookingNotice && operationId) await completeOperation(operationId, "not_completed");
     return;
   }
 
@@ -310,7 +323,7 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
     .set({ status: "failed", lastError: "no_answer", providerRef: input.providerRef ?? row.providerRef, attempts: attempt })
     .where(eq(notificationsOutbox.id, row.id));
   await db.insert(schema.eventsAudit).values({
-    type: isNotice ? "booking.notice.call.no_answer" : `${prefix}.no_answer`,
+    type: isNotice ? `${prefix}${isBookingNotice ? ".call" : ""}.no_answer` : `${prefix}.no_answer`,
     ...entity,
     actorRole: "system",
     payload: { attempt, channel: "phone" },
@@ -339,20 +352,20 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
   const retriesDone = budget - 1;
   if (retriesDone >= domainConfig.phoneRetryMax) {
     await db.insert(schema.eventsAudit).values({
-      type: isNotice ? "booking.notice.call.escalated" : `${prefix}.escalated`,
+      type: isNotice ? `${prefix}${isBookingNotice ? ".call" : ""}.escalated` : `${prefix}.escalated`,
       ...entity,
       actorRole: "system",
       payload: { attempts: attempt, reason: "unreachable" },
       operationId: operationId ?? null,
     });
-    if (isNotice && operationId) await completeOperation(operationId, "not_completed");
+    if (isBookingNotice && operationId) await completeOperation(operationId, "not_completed");
     if (isFallback && checkId) await settleThenExpire(checkId);
     return; // the booking stays BOOKED
   }
 
   let notBefore = new Date(now.getTime() + domainConfig.phoneRetryIntervalMin * 60_000);
-  if (isFallback && row.structureId) {
-    // retries of a fallback question stay inside the allowed call windows
+  if ((isFallback || row.kind === "gestore.booking_cancelled") && row.structureId) {
+    // retries of a fallback question (and of the «annullata dal giocatore» call) stay inside the allowed call windows
     const inWindow = await nextCallTime(row.structureId, notBefore);
     if (!inWindow) {
       // no enabled window: no retry can be placed, so the check expires like when the retries run out
@@ -367,6 +380,20 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
       return;
     }
     notBefore = inWindow;
+  }
+  // «annullata dal giocatore»: a call after the game's start time is pointless
+  if (row.kind === "gestore.booking_cancelled") {
+    const startAt = typeof payload.startAt === "string" ? Date.parse(payload.startAt) : NaN;
+    if (Number.isFinite(startAt) && notBefore.getTime() >= startAt) {
+      await db.insert(schema.eventsAudit).values({
+        type: "booking.cancelled.call.expired",
+        ...entity,
+        actorRole: "system",
+        payload: { attempts: attempt, reason: "game_started" },
+        operationId: operationId ?? null,
+      });
+      return;
+    }
   }
   // the busy-deferral counter belongs to the row that was deferred, not to its retries
   const { deferrals: _deferrals, ...rest } = payload;

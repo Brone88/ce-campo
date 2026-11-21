@@ -71,11 +71,13 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 - **Avvisi inviati:** nel dettaglio, in qualsiasi stato, la sezione «Avvisi inviati» elenca gli avvisi attivi (ora, testo); «Rimuovi» c'è solo finché la prenotazione è `BOOKED`. Il giocatore li vede sotto «Comunicazioni dalla struttura» in ogni stato.
 - **Una sola azione:** «Segnala variazione». Note: «Se è tutto corretto non devi fare nulla.» e «Nessuna risposta necessaria se tutto è corretto.»
 - Lettura e consegna si registrano per il monitoraggio, ma **non** confermano né annullano nulla.
+- **Annullamento del giocatore (Trello #79, D26):** quando il giocatore annulla (prima dell'inizio, in qualsiasi momento) il gestore riceve `gestore.booking_cancelled` sul canale preferito: «Prenotazione annullata dal giocatore {code} / Campo / Quando / Giocatore / L'orario è di nuovo libero in calendario.», senza bottoni; su WhatsApp template `annullamento_prenotazione` (con ripiego sul messaggio di sessione), cascata WA → TG → email come per l'avviso. Con il **telefono** come canale principale parte una **chiamata informativa** (`booking_cancelled`, senza tool, stesso ritardo minimo e stesse richiamate del punto seguente, ma dentro le fasce di chiamata, §5). Il calendario si aggiorna dal vivo (`calendar.updated`) e il dettaglio mostra «Annullata dal giocatore».
 - **Canale telefonico come preferito (UC35):**
   - un tentativo iniziale;
   - se il gestore risponde, la comunicazione è avvenuta;
   - se non risponde, retry ogni `PHONE_RETRY_INTERVAL_MIN` fino a `PHONE_RETRY_MAX`, poi escalation operativa;
-  - il booking resta sempre `BOOKED` («Non dipende dall'esito della chiamata»).
+  - il booking resta sempre `BOOKED` («Non dipende dall'esito della chiamata»);
+  - la stessa regola vale per l'avviso di annullamento del giocatore (chiamata informativa).
 
 ## 5. Canali e fallback (UC34) — decisione D2
 
@@ -98,6 +100,7 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 - La chiamata pone la stessa domanda anonima, sul formato: «Hai un campo da calcio a N libero …?». Se il gestore aveva già detto sì ma non ha scelto il campo, la chiamata ha fase `choose_field` e chiede solo «quale?» tra i campi voluti. La risposta passa dal tool `record-structure-response` (con `field_name` quando i campi sono più d'uno).
 - Se la verifica riceve risposta prima dell'inizio della fascia, la chiamata si annulla.
 - La **notifica di prenotazione** non usa mai il fallback.
+- La **chiamata informativa** per l'annullamento del giocatore (gestore con il telefono come canale principale, §4) non è un fallback, ma a differenza dell'avviso di prenotazione resta dentro le fasce di chiamata: fuori fascia slitta all'apertura successiva, senza fasce abilitate non parte (escalation registrata `booking.cancelled.call.escalated`; dopo l'inizio della partita la chiamata non parte più: `booking.cancelled.call.expired`).
 
 ## 6. Calendario e deleghe (UC18, UC28, UC31–UC33, UC36)
 
@@ -138,6 +141,7 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 2. Il booking passa a `CONFLICT_REPORTED`, le nuove assegnazioni incompatibili vengono bloccate e la timeline si registra: Disponibilità verificata, Prenotazione registrata, Occupazione esterna.
 3. Il giocatore riceve «Problema segnalato dalla struttura» con il motivo scritto dal gestore (o l'etichetta, mai solo «Altro» senza testo) e con «Vuoi che cerchi un'alternativa con gli stessi vincoli? Se rispondi no, la prenotazione viene annullata.». I comandi sono «Sì, cerca» / «No, grazie».
 4. L'alternativa va **autorizzata** dal giocatore («Autorizza questa alternativa») e mostra le differenze di prezzo. Esempio: «Sporting Club · €100 → Olimpia · €90». Sotto l'elenco c'è sempre «Annulla la prenotazione»: o si autorizza un'alternativa, o la prenotazione si chiude senza nulla di fatto (`CANCELLED`, conflitto `declined`; il gestore non viene avvisato e non c'è addebito). Poi {agentName} propone di riprovare con un altro orario. Se il giocatore non risponde, all'orario di inizio la prenotazione si chiude allo stesso modo, senza avvisi.
+4 bis. **Annullamento del giocatore:** da `CONFLICT_REPORTED` il giocatore può annullare anche con il pulsante «Annulla la prenotazione» della pagina di dettaglio o con Orietta (D26): il conflitto si chiude `declined` e la prenotazione `CANCELLED` con `cancelled_by = player`, `cancel_reason = player`. Come un rifiuto, **il gestore non riceve `gestore.booking_cancelled`** (la sospensione l'ha decisa lui) e lo slot non si riapre; il calendario si aggiorna comunque (`calendar.updated`, `booking.updated`).
 5. Nessuna cancellazione silenziosa: la chiusura la sceglie il giocatore o gli viene comunicata. Unica eccezione: senza risposta, all'orario della partita la prenotazione si annulla da sola. Con **0 alternative** il conflitto si chiude subito allo stesso modo e l'avviso dice «Prenotazione annullata.».
 
 ## 8. Prova e abbonamento (UC22, simulati) — decisione D1

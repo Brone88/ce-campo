@@ -281,6 +281,64 @@ describe("gestore API: authorization and workflow", () => {
     expect((await as(s1.gestoreId).get(`/api/gestore/bookings/${b!.id}`)).body.booking.notes).toEqual([]);
   });
 
+  it("player cancellation: owner only, idempotent, calendar freed, gestore told; 409 already_started and not_active; no 24h window", async () => {
+    const { p, s1, f1, f2 } = await scenario({ auto: true });
+    const start = slot(24);
+    await as(p.id).post("/api/searches").send(searchBody(start));
+    const c1 = (await checkFor(f1.id, start))!;
+    expect((await as(s1.gestoreId).post(`/api/gestore/checks/${c1.id}/answer`).send({ answer: "yes" })).status).toBe(200);
+    const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, f1.id));
+    const url = `/api/bookings/${b!.id}/cancel`;
+    await db.update(schema.notificationsOutbox).set({ status: "sent" }).where(eq(schema.notificationsOutbox.bookingId, b!.id));
+    const w = newWorld();
+    const other = await w.player();
+    const foreign = await as(other.id).post(url).send({});
+    expect(foreign.status).toBe(403);
+    expect(foreign.body).toEqual({ error: "forbidden" });
+    expect((await as(s1.gestoreId).post(url).send({})).status).toBe(403);
+    expect((await as(p.id).post(`/api/bookings/00000000-0000-4000-8000-000000000000/cancel`).send({})).status).toBe(404);
+
+    // a 10 minuti dall'inizio si può ancora annullare (nessuna finestra)
+    const soon = new Date(Date.now() + 10 * 60_000);
+    await db.update(schema.bookings).set({ startAt: soon, endAt: new Date(soon.getTime() + 5400_000) }).where(eq(schema.bookings.id, b!.id));
+    const ok = await as(p.id).post(url).set("idempotency-key", "cancel-1").send({});
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ status: "cancelled" });
+    expect((await as(p.id).post(url).set("idempotency-key", "cancel-1").send({})).body).toEqual({ status: "duplicate" });
+    const view = (await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking;
+    expect(view).toMatchObject({ status: "CANCELLED", cancellation: { by: "player", reason: "player", structureReason: null } });
+    expect((await as(s1.gestoreId).get(`/api/gestore/bookings/${b!.id}`)).body.booking.cancellation).toMatchObject({ by: "player", reason: "player" });
+    const rows = await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.kind, "gestore.booking_cancelled"));
+    expect(rows.filter((r) => r.bookingId === b!.id)).toHaveLength(1);
+
+    // già annullata da altro (non dal giocatore): 409 not_active; partita iniziata: 409 already_started
+    await db.update(schema.bookings).set({ status: "CANCELLED", cancelledBy: "gestore", cancelReason: "conflict" }).where(eq(schema.bookings.id, b!.id));
+    const na = await as(p.id).post(url).send({});
+    expect(na.status).toBe(409);
+    expect(na.body).toEqual({ error: "not_active" });
+    const past = new Date(Date.now() - 600_000);
+    await db.update(schema.bookings).set({ status: "BOOKED", cancelledBy: null, cancelReason: null, cancelledAt: null, startAt: past, endAt: new Date(past.getTime() + 5400_000) }).where(eq(schema.bookings.id, b!.id));
+    const st = await as(p.id).post(url).send({});
+    expect(st.status).toBe(409);
+    expect(st.body).toEqual({ error: "already_started" });
+    void f2;
+  });
+
+  it("player cancellation from a reported conflict: closed by the player, not «after the conflict» (cancelledAfterConflict false), conflict declined", async () => {
+    const { p, s1, f1 } = await scenario({ auto: true });
+    const start = slot(25);
+    await as(p.id).post("/api/searches").send(searchBody(start));
+    const c1 = (await checkFor(f1.id, start))!;
+    expect((await as(s1.gestoreId).post(`/api/gestore/checks/${c1.id}/answer`).send({ answer: "yes" })).status).toBe(200);
+    const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, f1.id));
+    expect((await as(s1.gestoreId).post(`/api/bookings/${b!.id}/conflict`).send({ reason: "other", details: "Campo allagato" })).status).toBe(200);
+    expect((await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking.status).toBe("CONFLICT_REPORTED");
+    expect((await as(p.id).post(`/api/bookings/${b!.id}/cancel`).send({})).body).toEqual({ status: "cancelled" });
+    const view = (await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking;
+    expect(view).toMatchObject({ status: "CANCELLED", cancelledAfterConflict: false, conflict: { status: "declined" } });
+    expect(view.cancellation).toEqual({ by: "player", reason: "player", structureReason: null });
+  });
+
   it("calendar, external events, delegations preview, channels, call windows and service state", async () => {
     const w = newWorld();
     const s = await w.structure();

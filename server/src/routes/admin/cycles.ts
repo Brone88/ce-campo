@@ -198,6 +198,10 @@ export async function buildCycleReport(f: CycleFilters, opts: { outOfCycle?: boo
   const declinedBookings = new Set(
     (await chunked([...new Set([...bks.map((b) => b.id), ...commitBookingIds])], (p) => db.select({ bookingId: conflicts.bookingId }).from(conflicts).where(and(inArray(conflicts.bookingId, p), eq(conflicts.status, "declined"))))).map((x) => x.bookingId),
   );
+  // prenotazioni annullate dal giocatore (Trello #79): esito proprio, la prenotazione non e' piu' attiva
+  const playerCancelled = new Set(
+    (await chunked([...new Set([...bks.map((b) => b.id), ...commitBookingIds])], (p) => db.select({ id: bookings.id }).from(bookings).where(and(inArray(bookings.id, p), eq(bookings.status, "CANCELLED"), eq(bookings.cancelledBy, "player"), eq(bookings.cancelReason, "player"))))).map((x) => x.id),
+  );
   const names = new Map((await db.select({ id: structures.id, name: structures.name }).from(structures)).map((s) => [s.id, s.name]));
   // verifiche riusate: referenziate dalle opzioni della ricerca ma aperte da un altro ciclo
   const refIds = [...new Set(options.map((o) => o.checkId).filter((x): x is string => !!x))];
@@ -279,6 +283,7 @@ export async function buildCycleReport(f: CycleFilters, opts: { outOfCycle?: boo
     // la prenotazione finale e' stata annullata dopo un conflitto (anche dopo una sostituzione): ciclo non concluso con una prenotazione
     const finalBookingId = lastCommit?.bookingId ?? booking?.id;
     if (finalBookingId && declinedBookings.has(finalBookingId)) outcome = "cancelled";
+    else if (finalBookingId && playerCancelled.has(finalBookingId)) outcome = "player_cancelled";
     else if (replaced) outcome = "replaced";
     else if (booking) {
       const trig = (booking.snapshot as { trigger?: string } | null)?.trigger;

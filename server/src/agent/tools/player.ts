@@ -6,10 +6,10 @@ import { matchByName, stripLeadingArticles } from "../../domain/names";
 import { setPlayerHome } from "../../domain/prefs";
 import { dedupeByLabel } from "../../routes/api/geo";
 import { geocode } from "../../metering/providers/photon";
-import { acceptAlt, declineAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, startSearch, proposeSearch } from "../commands";
+import { acceptAlt, cancelOwnBooking, declineAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, startSearch, proposeSearch } from "../commands";
 import { draftToSearch, publicDraft } from "../draft";
 import { euro, slotLabel } from "../format";
-import { playerBooking, playerBookings, playerContext } from "../queries";
+import { playerBooking, playerBookings, playerContext, resolvePlayerBooking, type BookingRowView } from "../queries";
 import { hasLiveConflict, type DraftState } from "../state";
 import { bookingCard, searchWidgets } from "../widgets";
 import { bool, defineTool, num, obj, oneOf, str } from "./types";
@@ -23,6 +23,8 @@ async function rankedStructureNames(prefs: { orderedStructureIds: string[]; excl
     .filter((id) => !excluded.has(id))
     .map((id) => names.get(id)!);
 }
+
+const bookingBrief = (b: BookingRowView) => ({ code: b.code, field: `${b.structureName} ${b.fieldName}`, when: slotLabel(b.startAt, b.endAt), status: b.status });
 
 export const playerTools = [
   defineTool({
@@ -358,6 +360,44 @@ export const playerTools = [
       if (!b || !hasLiveConflict(t.conv.scope, b.id)) return { status: "refused", message: t.c.text.stale };
       const r = await declineAlt(t, b.id);
       return { status: r.ok ? "cancelled" : "refused", message: r.text };
+    },
+  }),
+
+  defineTool({
+    name: "cancel_booking",
+    roles: ["player"],
+    description:
+      "Il giocatore vuole annullare una sua prenotazione (in qualsiasi momento prima dell'inizio). Mostra la prenotazione e chiede conferma «Annulla la prenotazione» / «No, la tengo»: annulla SOLO dopo la conferma esplicita del giocatore in questo messaggio. Senza booking usa l'unica prenotazione attiva non ancora iniziata (nessuna: no_upcoming_bookings; più d'una: which_booking, non inventare il codice). La struttura viene avvisata (se la prenotazione era già sospesa dalla struttura, si chiude come un rifiuto delle alternative: nessun avviso alla struttura).",
+    parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)") }),
+    schema: z.object({ booking: z.string().min(3).max(64).optional() }).strict(),
+    async run(t, a) {
+      // «sì» a una conferma già mostrata: la prenotazione è quella autorizzata (una sola `cancel:<id>` registrata)
+      const confirmed = [...t.authorized].filter((k) => k.startsWith("cancel:"));
+      const ref = a.booking ?? (confirmed.length === 1 ? confirmed[0]!.slice("cancel:".length) : undefined);
+      const r = await resolvePlayerBooking(t.user.id, ref);
+      if (r.status === "not_found" || r.status === "no_upcoming_bookings") return { status: r.status };
+      if (r.status === "which_booking") {
+        t.widgets.push({ type: "rows", title: t.c.text.whichBooking, rows: r.candidates.map((b) => ({ indicator: b.code, title: `${b.structureName} · ${b.fieldName}`, subtitle: slotLabel(b.startAt, b.endAt) })) });
+        return { status: "which_booking", candidates: r.candidates.map(bookingBrief) };
+      }
+      const b = r.booking;
+      if ((b.status !== "BOOKED" && b.status !== "CONFLICT_REPORTED") || b.startAt.getTime() <= Date.now()) {
+        return { status: b.status === "CANCELLED" ? "booking_not_active" : "already_started", booking: b.code };
+      }
+      // gate deterministico: si annulla solo con la conferma registrata (pulsante, «sì» in chat); altrimenti si chiede
+      if (requireAuth(t, `cancel:${b.id}`)) {
+        t.widgets.push(bookingCard(t, b));
+        t.widgets.push({
+          type: "actions",
+          actions: [
+            t.act(t.c.label.cancelBooking, "primary", "p_booking_cancel", { bookingId: b.id }, { yes: true }),
+            t.act(t.c.label.keepBooking, "ghost", "p_booking_keep", { bookingId: b.id }, { no: true }),
+          ],
+        });
+        return { status: "confirmation_requested", booking: b.code };
+      }
+      const done = await cancelOwnBooking(t, b.id);
+      return { status: done.ok ? "cancelled" : "refused", message: done.text };
     },
   }),
 

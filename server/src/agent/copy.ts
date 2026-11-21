@@ -61,6 +61,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       contactAgent: `Contatta ${agentName}`,
       authorizeAlternative: "Autorizza questa alternativa",
       cancelBooking: "Annulla la prenotazione",
+      keepBooking: "No, la tengo",
       statusCancelled: "Annullata",
       // UC31-33, UC28
       confirmDelegation: "Conferma delega",
@@ -129,6 +130,9 @@ export function copy(b: AgentBrand = runtimeBrand) {
       stale: "Questa azione non è più disponibile.",
       askCancelReason: ASK_CANCEL_REASON,
       noteSent: "Avviso inviato al giocatore.",
+      bookingCancelledByPlayer: "Prenotazione annullata. Ho avvisato la struttura.",
+      bookingKept: "Va bene, la prenotazione resta com'è.",
+      alreadyStarted: "La partita è già iniziata: non posso annullarla.",
       whichBooking: "Di quale prenotazione parli?",
       noStructures: "Seleziona almeno una struttura per avviare la ricerca.",
       excluded: "Esclusa",
@@ -183,6 +187,7 @@ export function systemPrompt(
     "Se preview_search dà no_eligible_fields: con reason «format» dì che non ci sono campi di quel formato e proponi i formati disponibili (availableFootballTypes); con reason «filters» suggerisci di ampliare raggio, prezzo o ambiente. Non chiedere mai di nuovo il formato se l’utente l’ha già indicato.",
     "Se una ricerca si è chiusa senza disponibilità (start_search o answer_option rispondono no_availability, oppure get_active_search e il contesto indicano lastSearch con stato no_availability), oppure un problema segnalato dalla struttura non ha alternative (request_alternatives risponde none, o l'avviso lo dice: in quel caso la prenotazione è già annullata), il sistema ha già mostrato l'esito e la domanda: proponi di riprovare solo con un altro orario, con le stesse strutture (draft_search col nuovo orario, le stesse strutture dell'ultima ricerca e alternatives «none», poi preview_search). Non proporre altre strutture: il giocatore le abilita dal profilo. Non avviare nulla senza la nuova conferma.",
     "Dopo un problema segnalato dalla struttura, se il giocatore risponde di no all'avviso o rifiuta le alternative (scrive «no», «annulla»), chiama decline_alternatives: la prenotazione viene annullata e il sistema propone di riprovare con un altro orario. Non dire mai che l'assistenza lo contatterà.",
+    "Il giocatore può annullare una sua prenotazione in qualsiasi momento prima dell'inizio: usa cancel_booking, che mostra la prenotazione e chiede conferma. Annulla solo dopo la conferma esplicita.",
     "Non puoi telefonare al giocatore e non gestisci pagamenti.",
   ];
   const gestoreRules = [

@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -20,15 +20,14 @@ const me = {
 };
 const base = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 1000, structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", searchId: null, cancellationFreeWindowMinutes: null, conflict: null, cancelledAfterConflict: false, cancellation: null, notes: [], createdAt: "2026-11-01T10:00:00.000Z" };
 
-function show(booking: unknown) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
+function show(booking: unknown, opts: { cancel?: () => Response } = {}) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (opts.cancel && init?.method === "POST" && url.endsWith("/cancel")) return opts.cancel();
       const body = url.includes("/api/me") ? me : url.includes("/alternatives") ? { conflictId: uuid(9), options: [] } : url.includes("/api/bookings/") ? { booking } : undefined;
       return new Response(JSON.stringify(body ?? { error: "not_found" }), { status: body ? 200 : 404 });
-    }),
-  );
+  });
+  vi.stubGlobal("fetch", fetchMock);
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <StaticConfigProvider config={testConfig()}>
@@ -42,6 +41,7 @@ function show(booking: unknown) {
       </StaticConfigProvider>
     </QueryClientProvider>,
   );
+  return fetchMock;
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -103,5 +103,67 @@ describe("giocatore: comunicazioni dalla struttura (Trello #79 S2)", () => {
   test("prenotazione annullata: gli avvisi restano", async () => {
     show({ ...base, status: "CANCELLED", cancellation: { by: "player", reason: "player", structureReason: null }, notes: [{ id: uuid(9), text: "Le docce non funzionano", createdAt: "2026-11-10T10:00:00.000Z" }] });
     expect(await screen.findByText("Comunicazioni dalla struttura")).toBeInTheDocument();
+  });
+});
+
+describe("giocatore: annullare la prenotazione prima dell'inizio (Trello #79 S3)", () => {
+  const future = { ...base, startAt: "2037-06-11T17:00:00.000Z", endAt: "2037-06-11T18:30:00.000Z" };
+  const ok = () => new Response(JSON.stringify({ status: "cancelled" }), { status: 200 });
+
+  test("azioni in ordine; «Annulla la prenotazione» apre la conferma in pagina e «Indietro» la chiude", async () => {
+    show(future);
+    const cancel = await screen.findByRole("button", { name: "Annulla la prenotazione" });
+    const directions = screen.getByText("Apri indicazioni");
+    const another = screen.getByText("Organizza un’altra partita");
+    const before = (x: Node, y: Node) => Boolean(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(directions, another)).toBe(true);
+    expect(before(another, cancel)).toBe(true);
+    fireEvent.click(cancel);
+    expect(screen.getByText("Annullando liberi il campo e la struttura viene avvisata.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Conferma annullamento" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Annulla la prenotazione" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Indietro" }));
+    expect(screen.queryByText("Annullando liberi il campo e la struttura viene avvisata.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Annulla la prenotazione" })).toBeInTheDocument();
+  });
+
+  test("conferma: POST /cancel con chiave di idempotenza, toast «Prenotazione annullata.»", async () => {
+    const fetchMock = show(future, { cancel: ok });
+    fireEvent.click(await screen.findByRole("button", { name: "Annulla la prenotazione" }));
+    fireEvent.click(screen.getByRole("button", { name: "Conferma annullamento" }));
+    expect(await screen.findByText("Prenotazione annullata.")).toBeInTheDocument();
+    const call = fetchMock.mock.calls.find(([u, i]) => String(u).endsWith(`/api/bookings/${base.id}/cancel`) && i?.method === "POST");
+    expect(call).toBeDefined();
+    expect(new Headers(call![1]!.headers).get("idempotency-key")).toBeTruthy();
+  });
+
+  test.each([
+    ["already_started", "La partita è già iniziata."],
+    ["not_active", "Questa prenotazione non è più attiva."],
+  ])("errore %s: toast dedicato", async (code, message) => {
+    show(future, { cancel: () => new Response(JSON.stringify({ error: code }), { status: 409 }) });
+    fireEvent.click(await screen.findByRole("button", { name: "Annulla la prenotazione" }));
+    fireEvent.click(screen.getByRole("button", { name: "Conferma annullamento" }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Conferma annullamento" })).toBeNull());
+  });
+
+  test("partita già iniziata: l'azione di annullamento non c'è", async () => {
+    show({ ...base, startAt: "2020-06-11T17:00:00.000Z", endAt: "2020-06-11T18:30:00.000Z" });
+    expect(await screen.findByRole("link", { name: "Apri indicazioni" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Annulla la prenotazione" })).toBeNull();
+  });
+
+  test("annullata dal giocatore da un conflitto: solo «Hai annullato questa prenotazione.», mai «dopo il problema segnalato»", async () => {
+    show({ ...future, status: "CANCELLED", cancelledAfterConflict: true, conflict: { id: uuid(9), status: "declined", reason: "closure", reasonCode: "closure", details: null }, cancellation: { by: "player", reason: "player", structureReason: null } });
+    expect(await screen.findByText("Hai annullato questa prenotazione.")).toBeInTheDocument();
+    expect(screen.queryByText(/dopo il problema segnalato/)).toBeNull();
+  });
+
+  test("annullata dal giocatore: «Hai annullato questa prenotazione.», niente azione di annullamento", async () => {
+    show({ ...future, status: "CANCELLED", cancellation: { by: "player", reason: "player", structureReason: null } });
+    expect(await screen.findByRole("heading", { name: "Prenotazione annullata" })).toBeInTheDocument();
+    expect(screen.getByText("Hai annullato questa prenotazione.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Annulla la prenotazione" })).toBeNull();
   });
 });

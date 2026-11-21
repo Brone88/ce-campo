@@ -104,12 +104,20 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 ## UC 12 · Giocatore · Dettaglio e storico
 
 - **Route PWA:** /storico, /storico/:bookingId
-- **Regola:** 01 §5.3
-- **Backend:** GET /api/bookings, GET /api/bookings/:id
+- **Regola:** 01 §5.3; 01 §8 (annullamento del giocatore, D26)
+- **Backend:** GET /api/bookings, GET /api/bookings/:id, POST /api/bookings/:id/cancel (header `idempotency-key`; 404 `not_found`, 403 `forbidden` se non è sua, 409 `not_active` / `already_started`)
+- **Azioni su `BOOKED` non ancora iniziata**, in ordine: «Apri indicazioni» (primary), «Organizza un'altra partita» (secondary), «Annulla la prenotazione» (tertiary). L'ultima apre in pagina «Annullando liberi il campo e la struttura viene avvisata.» con «Conferma annullamento» (primary) e «Indietro» (tertiary); a fine corsa toast «Prenotazione annullata.» e la pagina mostra `CANCELLED` con «Hai annullato questa prenotazione.». Errori: «La partita è già iniziata.», «Questa prenotazione non è più attiva.». Iniziata la partita l'azione sparisce. Realtime: `booking.updated`.
 
 - 01 / Prenotazione confermata
 - 02 / Le tue partite
 - Storico
+
+## UC 12 bis · Giocatore · Annullare la prenotazione con Orietta
+
+- **Canale:** chat (PWA, WhatsApp, Telegram)
+- **Regola:** 01 §8 (annullamento del giocatore); D26
+- **Comandi:** strumento `cancel_booking` (codice, oppure l'unica prenotazione attiva non ancora iniziata, altrimenti `which_booking`), azioni `p_booking_cancel` («Annulla la prenotazione», chiave di autorizzazione `cancel:<bookingId>`) e `p_booking_keep` («No, la tengo»)
+- Orietta mostra la scheda della prenotazione e chiede conferma; annulla solo dopo il tocco o un «sì» esplicito e risponde «Prenotazione annullata. Ho avvisato la struttura.». Le azioni e le proposte su quella prenotazione escono da tutte le chat del giocatore.
 
 ## UC 13 · Gestore · Verifica anonima
 

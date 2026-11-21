@@ -255,6 +255,28 @@ describe.skipIf(!hasDb)("gestore phone policy and channel resolution", () => {
     expect((await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, b.fieldId))).length).toBe(1);
   });
 
+  it("gestore.booking_cancelled by phone: answered -> sent; no answer -> same retry policy, own audit names (Trello #79 S3)", async () => {
+    setDomainConfig({ phoneRetryMax: 1, phoneRetryIntervalMin: 10 });
+    const w = world();
+    const { s, b } = await bookedViaDelegation(w, 3);
+    const [row] = await db
+      .insert(schema.notificationsOutbox)
+      .values({ kind: "gestore.booking_cancelled", structureId: s.id, bookingId: b.id, channel: "phone", payload: { bookingId: b.id, code: b.code, phoneAttempt: 1 } })
+      .returning();
+    await domainCommands.recordCallOutcome({ outboxId: row!.id, outcome: "no_answer" });
+    let rows = await outbox({ kind: "gestore.booking_cancelled", bookingId: b.id });
+    expect(rows).toHaveLength(2);
+    const retry = rows.find((r) => r.id !== row!.id)!;
+    expect(retry.channel).toBe("phone");
+    expect((retry.payload as { phoneAttempt: number }).phoneAttempt).toBe(2);
+    expect((await auditOf(b.id, "booking.cancelled.call.no_answer")).length).toBe(1);
+
+    await domainCommands.recordCallOutcome({ outboxId: retry.id, outcome: "answered", providerRef: "call-9" });
+    rows = await outbox({ kind: "gestore.booking_cancelled", bookingId: b.id });
+    expect(rows.find((r) => r.id === retry.id)).toMatchObject({ status: "sent", providerRef: "call-9" });
+    expect((await auditOf(b.id, "booking.cancelled.call.sent")).length).toBe(1);
+  });
+
   it("notice delivery failures are recorded separately and the booking stays BOOKED", async () => {
     const w = world();
     const { b, notice } = await bookedViaDelegation(w, 2);

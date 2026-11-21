@@ -12,7 +12,7 @@ import { TurnMeter } from "../../src/agent/turn";
 import { resetAdminLockouts } from "../../src/routes/admin/auth";
 import { buildCycleReport } from "../../src/routes/admin/cycles";
 import { startOperation } from "../../src/metering";
-import { acceptAlternative, cancelSearch, declineConflict, proposeAlternatives, reportConflict } from "../../src/domain";
+import { acceptAlternative, cancelBookingByPlayer, cancelSearch, declineConflict, proposeAlternatives, reportConflict } from "../../src/domain";
 import { totp } from "../../src/http/totp";
 import { World, answer, bookingOfSearch, checkFor, delegate, gestoreActor, resetConfig, search, slot } from "../domain/helpers";
 import { app, closeDb, db } from "./helpers";
@@ -626,6 +626,33 @@ describe("conflitto rifiutato («Annulla la prenotazione»)", () => {
     const all = await buildCycleReport({ searchIds: [sr.id] });
     expect(all.cycles).toHaveLength(1);
     expect(all.cycles[0]!.outcome).toBe("cancelled");
+  });
+
+  it("a booking the player cancelled (from BOOKED and from a conflict) is a 'player_cancelled' cycle, from a conflict 'cancelled' (Trello #79 S3)", async () => {
+    const w = new World();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const f2 = await w.field(s2.id);
+    const start = slot(36, 20);
+    const start2 = slot(37, 20);
+    for (const st of [start, start2]) {
+      await delegate(s1, f1.id, st);
+      await delegate(s2, f2.id, st);
+    }
+    const p = await w.player({ order: [f1.id, f2.id], auto: true });
+    const sr = await search(p.id, start);
+    const b = await bookingOfSearch(sr.id);
+    expect((await buildCycleReport({ searchIds: [sr.id] })).cycles[0]!.outcome).toBe("auto_first_choice");
+    expect(await cancelBookingByPlayer({ bookingId: b!.id, userId: p.id, actor: player(p.id) })).toEqual({ status: "cancelled" });
+    expect((await buildCycleReport({ searchIds: [sr.id] })).cycles[0]!.outcome).toBe("player_cancelled");
+
+    const sr2 = await search(p.id, start2);
+    const b2 = await bookingOfSearch(sr2.id);
+    await reportConflict({ bookingId: b2!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) });
+    expect(await cancelBookingByPlayer({ bookingId: b2!.id, userId: p.id, actor: player(p.id) })).toEqual({ status: "cancelled" });
+    // from a conflict it is a decline: «cancelled», not «player_cancelled»
+    expect((await buildCycleReport({ searchIds: [sr2.id] })).cycles[0]!.outcome).toBe("cancelled");
   });
 
   it("replaced and then declined on the second conflict: the cycle reports 'cancelled', not 'replaced'", async () => {
