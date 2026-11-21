@@ -201,6 +201,10 @@ export const CancellationSchema = z
   .nullable();
 export type Cancellation = z.infer<typeof CancellationSchema>;
 
+/** Avviso attivo della struttura su una prenotazione (i rimossi non compaiono). */
+export const BookingNoteViewSchema = z.object({ id: z.string(), text: z.string(), createdAt: iso });
+export type BookingNoteView = z.infer<typeof BookingNoteViewSchema>;
+
 export const BookingSchema = z.object({
   id: z.string().uuid(),
   code: z.string(),
@@ -222,6 +226,8 @@ export const BookingSchema = z.object({
   /** Annullata perché nessuna alternativa è stata autorizzata dopo il problema della struttura. */
   cancelledAfterConflict: z.boolean(),
   cancellation: CancellationSchema,
+  /** Avvisi attivi della struttura, dal piu' vecchio. */
+  notes: z.array(BookingNoteViewSchema),
   createdAt: iso,
 });
 export type Booking = z.infer<typeof BookingSchema>;
@@ -234,6 +240,7 @@ export const AlternativesResponseSchema = z.object({
 });
 export type AlternativesResponse = z.infer<typeof AlternativesResponseSchema>;
 export const DeclinedResponseSchema = z.object({ status: z.literal("declined") });
+export const BookingNoteResponseSchema = z.object({ status: z.enum(["applied", "duplicate"]), noteId: z.string().optional() });
 export const ReplacedResponseSchema = z.object({ status: z.literal("replaced"), newBookingId: z.string(), code: z.string() });
 
 /* ───────────── Gestore ───────────── */
@@ -392,6 +399,8 @@ export const GestoreBookingDetailSchema = z.object({
     player: z.object({ name: z.string(), phone: z.string().nullable() }).nullable(),
     conflicts: z.array(z.object({ id: z.string(), status: z.string(), reason: z.string().nullable(), reasonCode: z.string().nullable(), details: z.string().nullable(), reportedAt: iso })),
     cancellation: CancellationSchema,
+    /** Avvisi attivi inviati al giocatore, dal piu' vecchio. */
+    notes: z.array(BookingNoteViewSchema),
     timeline: z.array(z.object({ type: z.string(), at: iso })),
   }),
 });

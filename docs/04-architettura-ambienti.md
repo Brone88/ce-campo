@@ -124,7 +124,7 @@ Le variabili si leggono una sola volta in `config/env.ts`.
 | Admin | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` |
 | OpenAI | `OPENAI_API_KEY` |
 | Email | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` |
-| Telnyx | `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY`, `TELNYX_CALLER_NUMBER`, `TELNYX_VERIFY_PROFILE_ID`, `TELNYX_WHATSAPP_MESSAGING_PROFILE_ID`, `TELNYX_WHATSAPP_NUMBER`, `TELNYX_WA_TEMPLATE_CHECK`, `TELNYX_WA_TEMPLATE_NOTICE`, `TELNYX_WA_TEMPLATE_LANG`, `TELNYX_VOICE_APP_ID`, `TELNYX_ASSISTANT_ID`, `TELNYX_INBOUND_NUMBER` |
+| Telnyx | `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY`, `TELNYX_CALLER_NUMBER`, `TELNYX_VERIFY_PROFILE_ID`, `TELNYX_WHATSAPP_MESSAGING_PROFILE_ID`, `TELNYX_WHATSAPP_NUMBER`, `TELNYX_WA_TEMPLATE_CHECK`, `TELNYX_WA_TEMPLATE_NOTICE`, `TELNYX_WA_TEMPLATE_BOOKING_NOTE` (template `comunicazione_prenotazione`, avviso del gestore sulla prenotazione; vuoto = messaggio di sessione), `TELNYX_WA_TEMPLATE_LANG`, `TELNYX_VOICE_APP_ID`, `TELNYX_ASSISTANT_ID`, `TELNYX_INBOUND_NUMBER` |
 | Push | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` |
 | Identità | `SPID_INTERNAL_SECRET`, `SPID_IDENTITY_SECRET` |
 | Tool Telnyx | `TELNYX_TOOLS_SECRET` (Bearer dei tre tool dell'assistente) |
@@ -178,7 +178,7 @@ Variabili del frontend (build): solo `VITE_API_BASE_URL` (vuota significa stessa
 
 ## 7. Realtime
 
-- `GET /api/events`: SSE per sessione. Eventi `search.updated`, `option.updated`, `booking.committed`, `check.created`, `calendar.updated`, `chat.message`. Il client invalida le query di TanStack Query.
+- `GET /api/events`: SSE per sessione. Eventi `search.updated`, `option.updated`, `booking.committed`, `check.created`, `calendar.updated`, `chat.message`, `booking.updated` (`{bookingId, structureId, userId|null}`: una prenotazione è cambiata, per ora per un avviso; arriva al giocatore della prenotazione e alla struttura, nessun push). Il client invalida le query di TanStack Query.
 - Web Push (`web-push`) per gli stessi eventi quando non c'è una connessione SSE attiva per l'utente, più sempre per `booking.committed` e per le opzioni «Vuoi prenotare?».
 
 ## 8. Cloudflare

@@ -229,6 +229,18 @@ export const app = {
   "gestore.booking.cancelledAfterReport": "Annullata dopo la tua segnalazione: {reason}", // TODO(copy:app)
   "gestore.booking.cancelledReplaced": "Sostituita con un'altra struttura", // TODO(copy:app)
   "gestore.booking.cancelledByPlayer": "Annullata dal giocatore", // TODO(copy:app)
+  // Gestore: avviso sulla prenotazione (non la annulla)
+  "gestore.variation.notify": "Avvisa il giocatore", // TODO(copy:app)
+  "gestore.note.label": "Messaggio", // TODO(copy:app)
+  "gestore.note.placeholder": "Le docce oggi non funzionano, il campo è regolarmente disponibile.", // TODO(copy:app)
+  "gestore.note.info": "La prenotazione resta valida. Il giocatore riceve il messaggio.", // TODO(copy:app)
+  "gestore.note.submit": "Invia avviso", // TODO(copy:app)
+  "gestore.note.sent": "Avviso inviato.", // TODO(copy:app)
+  "gestore.note.sectionTitle": "Avvisi inviati", // TODO(copy:app)
+  "gestore.note.remove": "Rimuovi", // TODO(copy:app)
+  "gestore.note.notActive": "Questa prenotazione non è più attiva.", // TODO(copy:app)
+  "gestore.note.noPlayer": "Il giocatore non ha più un account: non è possibile avvisarlo.", // TODO(copy:app)
+  "player.notes.title": "Comunicazioni dalla struttura", // TODO(copy:app)
 
   // Gestore: struttura e campi
   "gestore.structure.noGeocode": "Senza geocodifica la struttura non entra nei filtri per distanza.", // TODO(copy:app)

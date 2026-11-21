@@ -1,10 +1,11 @@
 /** Strumenti del gestore. Ogni scrittura e preceduta da una proposta e da una conferma esplicita. */
 import { z } from "zod";
 import { otherDetailsMissing } from "../../domain/conflict";
-import { getCalendar, previewDelegation, type DelegationPreview } from "../../domain";
-import { answerCheckCmd, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict } from "../commands";
-import { hhmm, localInstant, slotLabel } from "../format";
-import { activeDelegations, activeExternalEvents, gestoreFields, pendingChecks, structureBooking } from "../queries";
+import { activeNotesOf, getCalendar, NOTE_MAX, NOTE_MIN, previewDelegation, type DelegationPreview } from "../../domain";
+import { addDays, localToUtc, parseYMD } from "../../domain/time";
+import { answerCheckCmd, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict, sendNote } from "../commands";
+import { dayLabel, hhmm, localInstant, slotLabel } from "../format";
+import { activeDelegations, activeExternalEvents, gestoreFields, latestConflictOf, pendingChecks, resolveGestoreBooking, structureBooking, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
 import { newId } from "../state";
 import type { TurnCtx } from "../turn";
 import { buildDelegationSpec } from "./delegation-spec";
@@ -42,6 +43,16 @@ const delegationShape = {
   period_from: str("Inizio periodo YYYY-MM-DD (recurring)"),
   period_to: str("Fine periodo YYYY-MM-DD (recurring)"),
   exceptions: { type: "array", items: { type: "string" }, description: "Date escluse YYYY-MM-DD" },
+};
+
+const STATUS_LABEL: Record<GestoreBookingRow["status"], string> = { BOOKED: "prenotata", CONFLICT_REPORTED: "problema segnalato", CANCELLED: "annullata" };
+const bookingBrief = (b: GestoreBookingRow) => ({ code: b.code, field: b.fieldName, slot: slotLabel(b.startAt, b.endAt), player: b.playerName, status: b.status });
+/** Risposta del modello quando la prenotazione non e' chiara: le candidate, mai un codice inventato. */
+const whichBooking = (t: TurnCtx, candidates: GestoreBookingRow[]) => {
+  if (candidates.length) {
+    t.widgets.push({ type: "rows", title: t.c.text.whichBooking, rows: candidates.map((b) => ({ indicator: b.code, title: `${b.fieldName} · ${slotLabel(b.startAt, b.endAt)}`, ...(b.playerName ? { subtitle: b.playerName } : {}) })) });
+  }
+  return { status: "which_booking", candidates: candidates.map(bookingBrief) };
 };
 
 export const gestoreTools = [
@@ -326,6 +337,88 @@ export const gestoreTools = [
         ],
       });
       return { status: "confirmation_requested", proposal_id: id };
+    },
+  }),
+
+  defineTool({
+    name: "list_bookings",
+    roles: ["gestore"],
+    description: "Elenca le prenotazioni delle strutture del gestore (lettura): senza date i prossimi 7 giorni, con date quel giorno. Massimo 15: codice, campo, orario, giocatore, stato.",
+    parameters: obj({ date: str("Data YYYY-MM-DD (opzionale)") }),
+    schema: z.object({ date: YMD.optional() }).strict(),
+    async run(t, a) {
+      let from = new Date();
+      let to = new Date(from.getTime() + 7 * 24 * 3600_000);
+      if (a.date) {
+        const p = parseYMD(a.date);
+        const n = addDays(p, 1);
+        from = localToUtc(p.year, p.month, p.day, 0, 0);
+        to = localToUtc(n.year, n.month, n.day, 0, 0);
+      }
+      const rows = await upcomingStructureBookings(t.user.structureIds, from, to, 15);
+      if (rows.length) {
+        t.widgets.push({
+          type: "rows",
+          title: a.date ? `Prenotazioni · ${dayLabel(from)}` : "Prenotazioni dei prossimi 7 giorni",
+          rows: rows.map((b) => ({ indicator: b.code, title: `${b.fieldName} · ${slotLabel(b.startAt, b.endAt)}`, subtitle: [b.playerName, STATUS_LABEL[b.status]].filter(Boolean).join(" · ") })),
+        });
+      }
+      return { bookings: rows.map(bookingBrief) };
+    },
+  }),
+
+  defineTool({
+    name: "booking_details",
+    roles: ["gestore"],
+    description: "Dettagli di una prenotazione (lettura): stato, giocatore, avvisi inviati e problema segnalato. Senza codice usa l'unica prenotazione dei prossimi 7 giorni (nessuna: no_upcoming_bookings; più d'una: which_booking). Il codice raggiunge anche prenotazioni oltre i 7 giorni.",
+    parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)") }),
+    schema: z.object({ booking: z.string().min(3).max(64).optional() }).strict(),
+    async run(t, a) {
+      const r = await resolveGestoreBooking(t.user.structureIds, a.booking);
+      if (r.status === "not_found" || r.status === "no_upcoming_bookings") return { status: r.status };
+      if (r.status === "which_booking") return whichBooking(t, r.candidates);
+      const b = r.booking;
+      const [notes, cf] = await Promise.all([activeNotesOf(b.id), latestConflictOf(b.id)]);
+      return {
+        ...bookingBrief(b),
+        notes: notes.map((n) => ({ text: n.text, sent_at: n.createdAt })),
+        conflict: cf ? { status: cf.status, reason: cf.reasonCode, details: cf.details } : null,
+      };
+    },
+  }),
+
+  defineTool({
+    name: "add_booking_note",
+    roles: ["gestore"],
+    description:
+      "Invia al giocatore un avviso su una prenotazione che NON la annulla (es. «le docce non funzionano»). Con text (e booking) propone l'avviso e chiede conferma 'Invia avviso'; con proposal_id e conferma esplicita nel messaggio lo invia. Senza booking usa l'unica prenotazione dei prossimi 7 giorni (nessuna: no_upcoming_bookings; più d'una: which_booking). Il codice raggiunge anche prenotazioni oltre i 7 giorni. Testo 3-300 caratteri, riportato al giocatore così com'è.",
+    parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)"), text: str("Testo dell'avviso per il giocatore"), proposal_id: str("Per confermare una proposta già mostrata") }),
+    schema: z.object({ booking: z.string().min(3).max(64).optional(), text: z.string().max(1000).optional(), proposal_id: z.string().optional() }).strict(),
+    async run(t, a) {
+      if (a.proposal_id) {
+        if (requireAuth(t, `note:${a.proposal_id}`)) return { status: "authorization_required", hint: "mostra prima la proposta e attendi la conferma" };
+        const r = await sendNote(t, a.proposal_id);
+        return { status: r.ok ? "done" : "refused", message: r.text };
+      }
+      const text = (a.text ?? "").trim();
+      if (text.length < NOTE_MIN) return { status: "text_required", hint: "chiedi al gestore che cosa scrivere al giocatore" };
+      if (text.length > NOTE_MAX) return { status: "text_too_long", max: NOTE_MAX };
+      const r = await resolveGestoreBooking(t.user.structureIds, a.booking);
+      if (r.status === "not_found" || r.status === "no_upcoming_bookings") return { status: r.status };
+      if (r.status === "which_booking") return whichBooking(t, r.candidates);
+      const b = r.booking;
+      if (b.status !== "BOOKED" || b.endAt.getTime() <= Date.now()) return { status: "booking_not_active", booking: b.code };
+      const id = newId();
+      t.conv.scope.proposals[id] = { kind: "note", id, bookingId: b.id, text, createdAt: new Date().toISOString() };
+      t.widgets.push({ type: "info", text: `Avviso per il giocatore (#${b.code}): «${text}»` });
+      t.widgets.push({
+        type: "actions",
+        actions: [
+          t.act("Invia avviso", "primary", "g_note_send", { proposalId: id }, { yes: true }),
+          t.act(t.c.label.cancel, "ghost", "proposal_cancel", { proposalId: id }, { no: true }),
+        ],
+      });
+      return { status: "confirmation_requested", proposal_id: id, booking: b.code };
     },
   }),
 

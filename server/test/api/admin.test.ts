@@ -400,6 +400,7 @@ describe("admin: eliminazione struttura e gestore", () => {
     await db.insert(slotStates).values({ fieldId: f.id, startAt: plus(bookingAt, 1500), endAt: plus(bookingAt, 1590) });
     await db.insert(notificationsOutbox).values({ kind: "test", bookingId: b!.id, structureId: s.id, userId: s.gestoreId });
     await db.insert(conflicts).values({ bookingId: b!.id, reportedByUserId: s.gestoreId });
+    await db.insert(schema.notices).values({ structureId: s.id, bookingId: b!.id, text: "Docce guaste", createdByUserId: s.gestoreId });
     const [chk] = await db.insert(availabilityChecks).values({ structureId: s.id, footballType: 5, startAt: bookingAt, endAt: plus(bookingAt, 90) }).returning();
     await db.insert(schema.availabilityCheckFields).values({ checkId: chk!.id, fieldId: f.id, ord: 1, slotVersion: 1 });
     await db.insert(searchOptions).values({ searchId: search!.id, fieldId: f.id, structureId: s.id, startAt: bookingAt, endAt: plus(bookingAt, 90), rank: 1, priceCents: 8000, checkId: chk!.id });
@@ -425,6 +426,7 @@ describe("admin: eliminazione struttura e gestore", () => {
     expect(await db.select().from(bookings).where(eq(bookings.id, x.booking.id))).toHaveLength(0);
     expect(await db.select().from(users).where(eq(users.id, x.s.gestoreId))).toHaveLength(0);
     expect(await db.select().from(conflicts).where(eq(conflicts.bookingId, x.booking.id))).toHaveLength(0);
+    expect(await db.select().from(schema.notices).where(eq(schema.notices.structureId, x.s.id))).toHaveLength(0);
     expect(await db.select().from(externalEvents).where(eq(externalEvents.structureId, x.s.id))).toHaveLength(0);
     expect(await db.select().from(delegations).where(eq(delegations.structureId, x.s.id))).toHaveLength(0);
     expect(await db.select().from(notificationsOutbox).where(eq(notificationsOutbox.structureId, x.s.id))).toHaveLength(0);

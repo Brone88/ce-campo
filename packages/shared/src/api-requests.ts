@@ -103,6 +103,10 @@ export const ConflictReportSchema = z
   });
 export type ConflictReport = z.infer<typeof ConflictReportSchema>;
 
+/** Avviso della struttura su una prenotazione (Trello #79): non la annulla. */
+export const BookingNoteSchema = z.object({ text: z.string().trim().min(3).max(300) });
+export type BookingNoteInput = z.infer<typeof BookingNoteSchema>;
+
 export const AcceptAlternativeSchema = z.object({ fieldId: uuid, authorized: z.literal(true) });
 export type AcceptAlternative = z.infer<typeof AcceptAlternativeSchema>;
 

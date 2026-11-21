@@ -35,7 +35,7 @@ export interface Rendered {
 }
 
 export interface WaTemplate {
-  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "exhausted";
+  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "exhausted" | "note";
   bodyParams: string[];
   quickReplies: string[];
 }
@@ -397,6 +397,23 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           ].map(param),
           quickReplies: p.alternatives === 0 ? [] : [`pcf:${bookingId}:y`, `pcf:${bookingId}:n`],
         },
+      };
+    case "player.booking_note":
+      return {
+        title: "Comunicazione dalla struttura",
+        text: [
+          `Comunicazione dalla struttura ${codeOf(p)}`.trim(),
+          place && `Campo: ${place}`,
+          slot && `Quando: ${slot}`,
+          str(p.text) && `«${str(p.text)}»`,
+          "La prenotazione resta valida. Se devi fare variazioni scrivimelo.",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        buttons: [],
+        voiceVariables: {},
+        // template `comunicazione_prenotazione` (Utility, senza bottoni): codice, luogo, slot, messaggio
+        waTemplate: { key: "note", bodyParams: [codeOf(p), place, slot, str(p.text)].map(param), quickReplies: [] },
       };
     case "gestore.conflict_ack":
       return {

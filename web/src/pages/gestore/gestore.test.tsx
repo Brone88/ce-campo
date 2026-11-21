@@ -13,7 +13,7 @@ import { ALL_DAYS, WEEKDAYS, fromWindows, rangesValid, toWindows } from "./callW
 import { CallWindowsEditor } from "./Channels";
 import { DelegationDialog } from "./Delegations";
 import { Bell } from "./Bell";
-import { GestoreConflictForm, GestoreBookingDetail } from "./BookingDetail";
+import { GestoreConflictForm, GestoreBookingDetail, GestoreNoteForm, GestoreVariationChoice } from "./BookingDetail";
 import { GestoreCalendar } from "./Calendar";
 import { CheckAnswer } from "./CheckAnswer";
 import { GestoreFields } from "./Fields";
@@ -142,7 +142,7 @@ describe("verifica di disponibilità", () => {
 });
 
 describe("calendario: dettaglio notifica", () => {
-  const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, timeline: [] };
+  const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, notes: [], timeline: [] };
   const feed = (checks: unknown[], b?: unknown): Handler => (url) => {
     if (url.includes("/api/me")) return me("gestore");
     if (url.includes("/answer")) return { status: "applied" };
@@ -580,8 +580,8 @@ describe("campi della struttura", () => {
 
 
 describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello #79)", () => {
-  const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, timeline: [] };
-  const route = `/gestore/prenotazioni/${booking.id}/variazione`;
+  const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, notes: [], timeline: [] };
+  const route = `/gestore/prenotazioni/${booking.id}/variazione/annulla`;
   const handler = (b: unknown = booking, post?: Response): Handler => (url, init) => {
     if (url.includes("/api/me")) return me("gestore");
     if (init?.method === "POST" && url.includes("/conflict")) return post ?? { status: "applied", conflictId: uuid(9) };
@@ -591,7 +591,7 @@ describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello 
 
   test("nessuna scelta di partenza, ordine «Chiusura», «Prenotazione esterna», «Altro»; invio disabilitato finché non si sceglie", async () => {
     stubFetch(handler());
-    renderApp(<GestoreConflictForm />, { route, path: "/gestore/prenotazioni/:id/variazione" });
+    renderApp(<GestoreConflictForm />, { route, path: "/gestore/prenotazioni/:id/variazione/annulla" });
     const radios = await screen.findAllByRole("radio");
     expect(radios.map((r) => r.textContent)).toEqual(["Chiusura", "Prenotazione esterna", "Altro"]);
     for (const r of radios) expect(r).toHaveAttribute("aria-checked", "false");
@@ -604,7 +604,7 @@ describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello 
 
   test("«Altro»: il campo diventa «Motivo», senza testo (o sotto i 3 caratteri) l'errore è inline e nulla parte", async () => {
     const f = stubFetch(handler());
-    renderApp(<GestoreConflictForm />, { route, path: "/gestore/prenotazioni/:id/variazione" });
+    renderApp(<GestoreConflictForm />, { route, path: "/gestore/prenotazioni/:id/variazione/annulla" });
     fireEvent.click(await screen.findByRole("radio", { name: "Altro" }));
     expect(screen.getByText("Motivo")).toBeInTheDocument();
     expect(screen.queryByText("Dettagli")).toBeNull();
@@ -626,7 +626,7 @@ describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello 
 
   test("«Chiusura»: il dettaglio resta facoltativo", async () => {
     const f = stubFetch(handler());
-    renderApp(<GestoreConflictForm />, { route, path: "/gestore/prenotazioni/:id/variazione" });
+    renderApp(<GestoreConflictForm />, { route, path: "/gestore/prenotazioni/:id/variazione/annulla" });
     fireEvent.click(await screen.findByRole("radio", { name: "Chiusura" }));
     const send = screen.getByRole("button", { name: "Invia segnalazione" });
     await waitFor(() => expect(send).toBeEnabled());
@@ -637,7 +637,7 @@ describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello 
 
   test("«Altro»: placeholder «Spiega cosa è successo»; 422 details_required dal server mostra l'errore inline finché il testo cambia", async () => {
     const f = stubFetch(handler(booking, new Response(JSON.stringify({ error: "details_required" }), { status: 422 })));
-    renderApp(<GestoreConflictForm />, { route, path: "/gestore/prenotazioni/:id/variazione" });
+    renderApp(<GestoreConflictForm />, { route, path: "/gestore/prenotazioni/:id/variazione/annulla" });
     fireEvent.click(await screen.findByRole("radio", { name: "Altro" }));
     expect(screen.getByPlaceholderText("Spiega cosa è successo")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "Altro motivo" } });
@@ -664,6 +664,98 @@ describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello 
       expect(await screen.findByRole("heading", { name: "Prenotazione annullata" })).toBeInTheDocument();
       expect(screen.getByText(line)).toBeInTheDocument();
       expect(screen.queryByRole("link", { name: "Segnala variazione" })).toBeNull();
+      unmount();
+    }
+  });
+});
+
+describe("avviso sulla prenotazione (Trello #79 S2)", () => {
+  const methodOf = (call: unknown[]) => (call[1] as RequestInit | undefined)?.method;
+  const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, notes: [] as unknown[], timeline: [] };
+  const handler = (b: unknown = booking): Handler => (url, init) => {
+    if (url.includes("/api/me")) return me("gestore");
+    if (init?.method === "POST" && url.includes("/notes")) return { status: "applied", noteId: uuid(9) };
+    if (init?.method === "DELETE" && url.includes("/notes/")) return { status: "applied" };
+    if (url.includes(`/api/gestore/bookings/${booking.id}`)) return { booking: b };
+    return undefined;
+  };
+
+  test("selettore «Che cosa è cambiato?»: due azioni secondary verso avviso e annullamento", async () => {
+    stubFetch(handler());
+    renderApp(<GestoreVariationChoice />, { route: `/gestore/prenotazioni/${booking.id}/variazione`, path: "/gestore/prenotazioni/:id/variazione" });
+    expect(await screen.findByRole("heading", { name: "Che cosa è cambiato?" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Avvisa il giocatore" })).toHaveAttribute("href", `/gestore/prenotazioni/${booking.id}/variazione/avviso`);
+    expect(screen.getByRole("link", { name: "Annulla la prenotazione" })).toHaveAttribute("href", `/gestore/prenotazioni/${booking.id}/variazione/annulla`);
+    expect(screen.getAllByRole("link").filter((l) => l.getAttribute("href")?.includes("/variazione/"))).toHaveLength(2);
+  });
+
+  test("modulo avviso: invio disabilitato sotto i 3 caratteri, poi POST con il testo e toast", async () => {
+    const f = stubFetch(handler());
+    renderApp(<GestoreNoteForm />, { route: `/gestore/prenotazioni/${booking.id}/variazione/avviso`, path: "/gestore/prenotazioni/:id/variazione/avviso" });
+    expect(await screen.findByRole("heading", { name: "Avvisa il giocatore" })).toBeInTheDocument();
+    expect(screen.getByText("La prenotazione resta valida. Il giocatore riceve il messaggio.")).toBeInTheDocument();
+    const area = screen.getByLabelText("Messaggio");
+    expect(area).toHaveAttribute("maxlength", "300");
+    expect(screen.getByPlaceholderText("Le docce oggi non funzionano, il campo è regolarmente disponibile.")).toBeInTheDocument();
+    const send = screen.getByRole("button", { name: "Invia avviso" });
+    expect(send).toBeDisabled();
+    fireEvent.change(area, { target: { value: "ab" } });
+    expect(send).toBeDisabled();
+    fireEvent.change(area, { target: { value: " Docce guaste " } });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(() => expect(calls(f, "/notes")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/notes")[0]!)).toEqual({ text: "Docce guaste" });
+    expect(await screen.findByText("Avviso inviato.")).toBeInTheDocument();
+  });
+
+  test("dettaglio BOOKED: sezione «Avvisi inviati» con «Rimuovi»; senza avvisi la sezione non c'è", async () => {
+    const notes = [{ id: uuid(9), text: "Le docce non funzionano", createdAt: "2026-11-10T10:00:00.000Z" }];
+    const f = stubFetch(handler({ ...booking, notes }));
+    renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id" });
+    expect(await screen.findByText("Avvisi inviati")).toBeInTheDocument();
+    expect(screen.getByText("Le docce non funzionano")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Segnala variazione" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Rimuovi" }));
+    await waitFor(() => expect(f.mock.calls.some((c) => String(c[0]).includes(`/notes/${uuid(9)}`) && methodOf(c) === "DELETE")).toBe(true));
+  });
+
+  test("dettaglio senza avvisi: nessuna sezione", async () => {
+    stubFetch(handler());
+    renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id" });
+    expect(await screen.findByRole("link", { name: "Segnala variazione" })).toBeInTheDocument();
+    expect(screen.queryByText("Avvisi inviati")).toBeNull();
+  });
+  test("409 booking_not_active: toast dedicato; il nuovo invio riusa la stessa chiave e finisce con «Avviso inviato.», nessun falso errore", async () => {
+    let n = 0;
+    const keys: string[] = [];
+    const f = stubFetch((url, init) => {
+      if (init?.method === "POST" && url.includes("/notes")) {
+        keys.push(String((init.headers as Record<string, string>)["Idempotency-Key"]));
+        return ++n === 1 ? new Response(JSON.stringify({ error: "booking_not_active" }), { status: 409 }) : { status: "applied", noteId: uuid(9) };
+      }
+      return handler()(url, init);
+    });
+    renderApp(<GestoreNoteForm />, { route: `/gestore/prenotazioni/${booking.id}/variazione/avviso`, path: "/gestore/prenotazioni/:id/variazione/avviso" });
+    fireEvent.change(await screen.findByLabelText("Messaggio"), { target: { value: "Docce guaste" } });
+    const send = screen.getByRole("button", { name: "Invia avviso" });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    expect(await screen.findByText("Questa prenotazione non è più attiva.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Invia avviso" }));
+    await waitFor(() => expect(calls(f, "/notes")).toHaveLength(2));
+    expect(keys[0]).toBe(keys[1]);
+    expect(await screen.findByText("Avviso inviato.")).toBeInTheDocument();
+  });
+
+  test("avvisi visibili in ogni stato, «Rimuovi» solo con prenotazione BOOKED", async () => {
+    const notes = [{ id: uuid(9), text: "Le docce non funzionano", createdAt: "2026-11-10T10:00:00.000Z" }];
+    for (const status of ["CONFLICT_REPORTED", "CANCELLED"]) {
+      stubFetch(handler({ ...booking, status, notes }));
+      const { unmount } = renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id" });
+      expect(await screen.findByText("Avvisi inviati")).toBeInTheDocument();
+      expect(screen.getByText("Le docce non funzionano")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Rimuovi" })).toBeNull();
       unmount();
     }
   });

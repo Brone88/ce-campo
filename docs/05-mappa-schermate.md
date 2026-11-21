@@ -149,7 +149,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 ## UC 17 · Conflitto · Segnalazione e consenso
 
-- **Route PWA:** /gestore/prenotazioni/:id/variazione · /storico/:id
+- **Route PWA:** /gestore/prenotazioni/:id/variazione · /gestore/prenotazioni/:id/variazione/annulla · /storico/:id
 - **Regola:** 03 §7; 01 §8
 - **Backend:** POST /api/bookings/:id/conflict, POST /api/bookings/:id/alternatives/:optionId/accept, POST /api/bookings/:id/alternatives/decline
 
@@ -243,6 +243,16 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 ### Notifiche gestore
 
 - Notifiche · Calendario con dettaglio verifica · Calendario con dettaglio prenotazione — `web/src/pages/gestore/Notifications.tsx` (`/gestore/notifiche`), `Bell.tsx` (campanella in `AppHeader`), `NotificationDetail.tsx` e `CheckAnswer.tsx` in `Calendar.tsx` (`/gestore/calendario?verifica=` / `?prenotazione=`); testi in `web/src/copy/app.ts` (`gestore.notifiche.*`, `gestore.calendar.*`)
+
+## UC 17 bis · Variazione · Selettore e avviso al giocatore
+
+- **Route PWA:** /gestore/prenotazioni/:id/variazione (selettore «Che cosa è cambiato?», due azioni secondary: «Avvisa il giocatore» e «Annulla la prenotazione») · /gestore/prenotazioni/:id/variazione/avviso · dettaglio gestore (sezione «Avvisi inviati») · /storico/:id (sezione «Comunicazioni dalla struttura»)
+- **Regola:** 03 §7; 01 §8; D25
+- **Backend:** POST /api/gestore/bookings/:id/notes, DELETE /api/gestore/bookings/:id/notes/:noteId; evento `booking.updated`
+
+- 01 / Che cosa è cambiato?
+- 02 / Avvisa il giocatore (Messaggio · «Invia avviso» · «Avviso inviato.»)
+- 03 / Avvisi inviati (gestore) e Comunicazioni dalla struttura (giocatore)
 
 ## UC 25 · Giocatore · Accesso e recupero
 

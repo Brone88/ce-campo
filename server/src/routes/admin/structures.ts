@@ -43,6 +43,7 @@ const {
   idempotencyKeys,
   bookings,
   conflicts,
+  notices,
   notificationsOutbox,
   searchOptions,
   availabilityChecks,
@@ -326,6 +327,7 @@ export function adminStructuresRouter(opts: AppOptions): Router {
       await tx.update(conflicts).set({ replacementBookingId: null }).where(inArray(conflicts.replacementBookingId, structureBookings));
       await tx.delete(conflicts).where(inArray(conflicts.bookingId, structureBookings));
       await tx.delete(notificationsOutbox).where(or(inArray(notificationsOutbox.bookingId, structureBookings), eq(notificationsOutbox.structureId, id)));
+      await tx.delete(notices).where(eq(notices.structureId, id));
       await tx.delete(bookings).where(eq(bookings.structureId, id));
       await tx.delete(searchOptions).where(eq(searchOptions.structureId, id));
       await tx.delete(availabilityChecks).where(eq(availabilityChecks.structureId, id));

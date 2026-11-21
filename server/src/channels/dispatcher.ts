@@ -53,12 +53,22 @@ export const TELNYX_BUSY_CODES: ReadonlySet<string> = new Set(["90042"]);
 
 export const backoffMs = (attempts: number) => BACKOFF_BASE_MS * 2 ** Math.max(0, attempts - 1);
 
+const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** Corpo del push: la prima riga del testo; per l'avviso della struttura il messaggio stesso, tagliato come gli altri corpi. */
+function pushBodyOf(kind: NotificationKind, r: { title: string; text: string }, p: Record<string, unknown>): string {
+  const note = kind === "player.booking_note" && typeof p.text === "string" ? p.text.replace(/\s+/g, " ").trim() : "";
+  if (note) return Array.from(note).slice(0, 120).join("");
+  return r.text.split("\n")[0] ?? r.title;
+}
+
 const PLAYER_KINDS = new Set<NotificationKind>([
   "player.booked",
   "player.option_available",
   "player.option_lost",
   "player.search_exhausted",
   "player.conflict",
+  "player.booking_note",
 ]);
 
 /** Scritture di avvisi in cronologia ancora in corso (non attese da `processRow`: un turno lungo non ferma il lotto). */
@@ -138,6 +148,7 @@ const WA_TEMPLATE_ENV: Record<WaTemplate["key"], () => string | undefined> = {
   conflict: () => env.TELNYX_WA_TEMPLATE_CONFLICT,
   conflictCancelled: () => env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED,
   exhausted: () => env.TELNYX_WA_TEMPLATE_EXHAUSTED,
+  note: () => env.TELNYX_WA_TEMPLATE_BOOKING_NOTE,
 };
 
 /** Payload per il rendering: `bookingId` è anche una colonna dell'outbox, e i bottoni dei template lo usano. */
@@ -186,7 +197,7 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
       const res = await sendEmail({
         to: target.address,
         subject: `${brand.serviceName} - ${r.title}`,
-        html: `<p>${r.text.replace(/\n/g, "<br>")}</p>`,
+        html: `<p>${escapeHtml(r.text).replace(/\n/g, "<br>")}</p>`,
       });
       return { status: "sent", providerRef: res.providerRef };
     }
@@ -269,7 +280,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
       } finally {
         if (userId && PLAYER_KINDS.has(kind) && row.attempts <= 1) {
           const r = renderNotification(kind, renderPayload(row), brand);
-          await sendPush(userId, { title: r.title, body: r.text.split("\n")[0] ?? r.title, tag: kind }).catch((e) =>
+          await sendPush(userId, { title: r.title, body: pushBodyOf(kind, r, renderPayload(row)), tag: kind }).catch((e) =>
             console.error("[dispatcher] push failed:", (e as Error).message),
           );
           // lo stesso avviso entra nella cronologia delle chat (Trello #60): senza attendere, e senza inviare nulla

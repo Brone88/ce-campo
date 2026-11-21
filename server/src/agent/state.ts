@@ -54,7 +54,9 @@ export type ProposalState =
   | { kind: "alternative"; id: string; bookingId: string; fieldId: string; createdAt: string }
   /** L'avviso «Problema segnalato» è in chat: il giocatore può ancora decidere (alternative o annullamento). */
   | { kind: "conflict"; id: string; bookingId: string; createdAt: string }
-  | { kind: "stop"; id: string; searchId: string; createdAt: string };
+  | { kind: "stop"; id: string; searchId: string; createdAt: string }
+  /** Avviso del gestore su una prenotazione, in attesa di «Invia avviso» (Trello #79). */
+  | { kind: "note"; id: string; bookingId: string; text: string; createdAt: string };
 
 export interface PendingAction {
   command: ChatCommand;

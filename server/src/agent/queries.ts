@@ -1,5 +1,5 @@
 /** Letture usate da prompt, strumenti e comandi (nessuna scrittura). */
-import { and, asc, desc, eq, gt, inArray, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import type { AgentUser } from "./turn";
 
@@ -183,4 +183,93 @@ export async function bookingSearchStructures(bookingId: string): Promise<string
   const [row] = await db.select({ snapshot: schema.bookings.snapshot }).from(schema.bookings).where(eq(schema.bookings.id, bookingId)).limit(1);
   const snap = (row?.snapshot as { searchSnapshot?: { orderedStructures?: Array<{ structureName?: string }> } } | null)?.searchSnapshot;
   return (snap?.orderedStructures ?? []).map((x) => x.structureName).filter((n): n is string => !!n);
+}
+
+/* ───────────────────────── Prenotazioni del gestore (elenco, dettaglio, risoluzione) ───────────────────────── */
+
+export interface GestoreBookingRow {
+  id: string;
+  code: string;
+  status: "BOOKED" | "CONFLICT_REPORTED" | "CANCELLED";
+  fieldName: string;
+  structureName: string;
+  startAt: Date;
+  endAt: Date;
+  playerName: string | null;
+}
+
+/** Prenotazioni non annullate e non finite delle strutture del gestore in [from, to), dalla piu' vicina (max `limit`). */
+export async function upcomingStructureBookings(structureIds: string[], from: Date, to: Date, limit = 15): Promise<GestoreBookingRow[]> {
+  if (structureIds.length === 0) return [];
+  return db
+    .select({
+      id: bookings.id,
+      code: bookings.code,
+      status: bookings.status,
+      fieldName: fields.name,
+      structureName: structures.name,
+      startAt: bookings.startAt,
+      endAt: bookings.endAt,
+      playerName: users.name,
+    })
+    .from(bookings)
+    .innerJoin(fields, eq(fields.id, bookings.fieldId))
+    .innerJoin(structures, eq(structures.id, bookings.structureId))
+    .leftJoin(users, eq(users.id, bookings.userId))
+    .where(
+      and(
+        inArray(bookings.structureId, structureIds),
+        inArray(bookings.status, ["BOOKED", "CONFLICT_REPORTED"]),
+        gt(bookings.endAt, from),
+        lt(bookings.startAt, to),
+      ),
+    )
+    .orderBy(asc(bookings.startAt))
+    .limit(limit);
+}
+
+/**
+ * Prenotazione a cui il gestore si riferisce: il codice se c'e', altrimenti l'unica prenotazione dei prossimi 7 giorni,
+ * altrimenti `which_booking` con le candidate. (S4 la estende: ultimo avviso della chat, ecc.)
+ */
+export async function resolveGestoreBooking(
+  structureIds: string[],
+  ref?: string,
+): Promise<{ status: "ok"; booking: GestoreBookingRow } | { status: "not_found" } | { status: "no_upcoming_bookings" } | { status: "which_booking"; candidates: GestoreBookingRow[] }> {
+  if (ref && ref.trim()) {
+    const found = await structureBooking(structureIds, ref.trim());
+    if (!found) return { status: "not_found" };
+    const [row] = await upcomingFromIds([found.id]);
+    return row ? { status: "ok", booking: row } : { status: "not_found" };
+  }
+  const now = new Date();
+  const candidates = await upcomingStructureBookings(structureIds, now, new Date(now.getTime() + 7 * 24 * 3600_000));
+  if (candidates.length === 0) return { status: "no_upcoming_bookings" };
+  if (candidates.length === 1) return { status: "ok", booking: candidates[0]! };
+  return { status: "which_booking", candidates };
+}
+
+async function upcomingFromIds(ids: string[]): Promise<GestoreBookingRow[]> {
+  return db
+    .select({
+      id: bookings.id,
+      code: bookings.code,
+      status: bookings.status,
+      fieldName: fields.name,
+      structureName: structures.name,
+      startAt: bookings.startAt,
+      endAt: bookings.endAt,
+      playerName: users.name,
+    })
+    .from(bookings)
+    .innerJoin(fields, eq(fields.id, bookings.fieldId))
+    .innerJoin(structures, eq(structures.id, bookings.structureId))
+    .leftJoin(users, eq(users.id, bookings.userId))
+    .where(inArray(bookings.id, ids));
+}
+
+/** Ultimo conflitto (qualsiasi stato) di una prenotazione, per `booking_details`. */
+export async function latestConflictOf(bookingId: string) {
+  const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, bookingId)).orderBy(desc(schema.conflicts.reportedAt)).limit(1);
+  return cf;
 }

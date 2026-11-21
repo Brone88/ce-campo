@@ -613,6 +613,28 @@ export const conflicts = pgTable("conflicts", {
   resolvedAt: ts("resolved_at"),
 });
 
+/**
+ * Avvisi della struttura (Trello #79, pensati anche per #63): testo libero che non annulla nulla.
+ * Oggi solo con `booking_id` (avviso sulla prenotazione); `field_id` NULL = tutta la struttura. Rimozione logica con `removed_at`.
+ */
+export const notices = pgTable(
+  "notices",
+  {
+    id: id(),
+    structureId: uuid("structure_id")
+      .notNull()
+      .references(() => structures.id),
+    fieldId: uuid("field_id").references(() => fields.id),
+    bookingId: uuid("booking_id").references(() => bookings.id),
+    text: text("text").notNull(),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id),
+    createdAt: createdAt(),
+    removedAt: ts("removed_at"),
+    removedByUserId: uuid("removed_by_user_id").references(() => users.id),
+  },
+  (t) => [index("notices_booking_active_idx").on(t.bookingId).where(sql`${t.removedAt} IS NULL`)],
+);
+
 /* ───────────────────────── Notifiche, audit, idempotenza ───────────────────────── */
 
 export const notificationsOutbox = pgTable(

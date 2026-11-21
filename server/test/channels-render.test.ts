@@ -83,6 +83,26 @@ describe("templates", () => {
       expect(motivo).not.toMatch(/\s{2}/);
       expect(motivo.endsWith("😀")).toBe(true);
     });
+    it("player.booking_note: testo di sessione senza bottoni e template `note` con codice, luogo, slot e messaggio", () => {
+      const p = { ...base, bookingId: CHECK, code: "CC-7", text: "  Le docce   oggi non funzionano " };
+      const r = renderNotification("player.booking_note", p, brand);
+      expect(r.title).toBe("Comunicazione dalla struttura");
+      expect(r.text).toBe(
+        [
+          "Comunicazione dalla struttura #CC-7",
+          "Campo: Sporting · Campo 2",
+          "Quando: sabato 21 novembre alle 18:00 (fino alle 19:30)",
+          "«Le docce   oggi non funzionano»",
+          "La prenotazione resta valida. Se devi fare variazioni scrivimelo.",
+        ].join("\n"),
+      );
+      expect(r.buttons).toEqual([]);
+      expect(r.waTemplate).toEqual({
+        key: "note",
+        bodyParams: ["#CC-7", "Sporting · Campo 2", "sabato 21 novembre alle 18:00 (fino alle 19:30)", "Le docce oggi non funzionano"],
+        quickReplies: [],
+      });
+    });
     it("player.search_exhausted: data e ora dell'inizio ricerca, payload pex:", () => {
       const t = renderNotification("player.search_exhausted", { searchId: OPT, startAt: "2026-11-21T17:00:00Z" }, brand).waTemplate!;
       expect(t).toEqual({ key: "exhausted", bodyParams: ["sabato 21 novembre alle 18:00"], quickReplies: [`pex:${OPT}`] });

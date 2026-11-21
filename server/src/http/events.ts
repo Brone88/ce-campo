@@ -30,6 +30,7 @@ export function deliversTo(user: SessionUser, e: RealtimeEvent): boolean {
     case "chat.message":
       return e.userId === user.id;
     case "booking.committed":
+    case "booking.updated":
       return e.userId === user.id || mine(e.structureId);
     case "check.created":
     case "calendar.updated":

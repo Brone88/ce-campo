@@ -68,6 +68,7 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
   - struttura e campo, data e ora (90 minuti);
   - giocatore: nome, cognome e telefono («dati autorizzati»);
   - origine «C'è Campo» con l'ora dell'assegnazione.
+- **Avvisi inviati:** nel dettaglio, in qualsiasi stato, la sezione «Avvisi inviati» elenca gli avvisi attivi (ora, testo); «Rimuovi» c'è solo finché la prenotazione è `BOOKED`. Il giocatore li vede sotto «Comunicazioni dalla struttura» in ogni stato.
 - **Una sola azione:** «Segnala variazione». Note: «Se è tutto corretto non devi fare nulla.» e «Nessuna risposta necessaria se tutto è corretto.»
 - Lettura e consegna si registrano per il monitoraggio, ma **non** confermano né annullano nulla.
 - **Canale telefonico come preferito (UC35):**
@@ -132,7 +133,8 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 
 ## 7. Conflitto (UC17)
 
-1. Il gestore apre «Segnala variazione» e risponde a «Che cosa è cambiato?» per `#CC-xxxx`. Opzioni, senza una scelta di partenza: «Chiusura», «Prenotazione esterna» (al giocatore resta «Già occupato») e «Altro». Con «Altro» il campo «Motivo» è **obbligatorio** (almeno 3 caratteri): senza motivo la segnalazione non parte da nessun canale (web, WhatsApp, Telegram, chat, assistente, telefono), perché il giocatore lo legge. Con «Chiusura» e «Prenotazione esterna» il dettaglio è libero; il comando è «Invia segnalazione». In chat, prima di «Invia segnalazione» Orietta mostra «Motivo per il giocatore: «…»» e attende la conferma esplicita; testi segnaposto come «altro» o «nessun motivo» valgono come motivo mancante. Sui bottoni di WhatsApp e Telegram «Altro» non segnala: Orietta chiede il motivo a parole e poi annulla.
+0. «Segnala variazione» apre il selettore «Che cosa è cambiato?» con due azioni: «Avvisa il giocatore» (`/gestore/prenotazioni/:id/variazione/avviso`) e «Annulla la prenotazione» (`/gestore/prenotazioni/:id/variazione/annulla`, il flusso qui sotto). **Avviso:** campo «Messaggio» (massimo 300 caratteri), nota «La prenotazione resta valida. Il giocatore riceve il messaggio.», comando «Invia avviso», conferma «Avviso inviato.». Nel dettaglio di una prenotazione `BOOKED` gli avvisi inviati stanno nella sezione «Avvisi inviati», ognuno con «Rimuovi» (non avvisa il giocatore). In chat Orietta propone l'avviso («Invia avviso») e lo manda solo dopo la conferma esplicita; con più prenotazioni e nessun codice chiede «Di quale prenotazione parli?». Un problema che non impedisce di giocare è un avviso, non un annullamento (D25).
+1. Il gestore sceglie «Annulla la prenotazione» e risponde per `#CC-xxxx`. Opzioni, senza una scelta di partenza: «Chiusura», «Prenotazione esterna» (al giocatore resta «Già occupato») e «Altro». Con «Altro» il campo «Motivo» è **obbligatorio** (almeno 3 caratteri): senza motivo la segnalazione non parte da nessun canale (web, WhatsApp, Telegram, chat, assistente, telefono), perché il giocatore lo legge. Con «Chiusura» e «Prenotazione esterna» il dettaglio è libero; il comando è «Invia segnalazione». In chat, prima di «Invia segnalazione» Orietta mostra «Motivo per il giocatore: «…»» e attende la conferma esplicita; testi segnaposto come «altro» o «nessun motivo» valgono come motivo mancante. Sui bottoni di WhatsApp e Telegram «Altro» non segnala: Orietta chiede il motivo a parole e poi annulla.
 2. Il booking passa a `CONFLICT_REPORTED`, le nuove assegnazioni incompatibili vengono bloccate e la timeline si registra: Disponibilità verificata, Prenotazione registrata, Occupazione esterna.
 3. Il giocatore riceve «Problema segnalato dalla struttura» con il motivo scritto dal gestore (o l'etichetta, mai solo «Altro» senza testo) e con «Vuoi che cerchi un'alternativa con gli stessi vincoli? Se rispondi no, la prenotazione viene annullata.». I comandi sono «Sì, cerca» / «No, grazie».
 4. L'alternativa va **autorizzata** dal giocatore («Autorizza questa alternativa») e mostra le differenze di prezzo. Esempio: «Sporting Club · €100 → Olimpia · €90». Sotto l'elenco c'è sempre «Annulla la prenotazione»: o si autorizza un'alternativa, o la prenotazione si chiude senza nulla di fatto (`CANCELLED`, conflitto `declined`; il gestore non viene avvisato e non c'è addebito). Poi {agentName} propone di riprovare con un altro orario. Se il giocatore non risponde, all'orario di inizio la prenotazione si chiude allo stesso modo, senza avvisi.
@@ -157,6 +159,7 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 - «Il tuo segretario digitale»: card del servizio (prova) e chat. Verifiche e prenotazioni non stanno più qui: sono nella pagina **Notifiche** (`/gestore/notifiche`), raggiunta dalla campanella in intestazione (pallino acceso con almeno una verifica in attesa; solo in app, decisione D21).
 - Ogni riga delle Notifiche apre il Calendario con una card di dettaglio sopra: «Sì, libero» / «No, occupato» per la verifica, «Segnala variazione» per la prenotazione. Le push puntano allo stesso dettaglio (`/gestore/calendario?verifica=<id>` o `?prenotazione=<id>`).
 - Il composer usa «Comunica una variazione…».
+- Strumenti di lettura e scrittura sulle prenotazioni: `list_bookings` (prossimi 7 giorni o un giorno, al massimo 15), `booking_details` (stato, avvisi inviati, problema segnalato) e `add_booking_note` (proposta «Invia avviso», comando `g_note_send`, conferma esplicita).
 
 ## 10. API (contratto)
 
@@ -168,7 +171,8 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 | `POST /api/gestore/external-events`, `PATCH/DELETE /api/gestore/external-events/:id` | occupazioni esterne |
 | `GET /api/gestore/calendar?fieldId&from&to` | calendario |
 | `POST /api/gestore/delegations` `{kind: single|multi|recurring, …}`, `POST /api/gestore/delegations/preview`, `POST /api/gestore/delegations/:id/revoke` | deleghe |
-| `GET /api/gestore/bookings/:id`, `POST /api/bookings/:id/conflict` | dettaglio e conflitto |
+| `GET /api/gestore/bookings/:id`, `POST /api/bookings/:id/conflict` | dettaglio (con `notes[]`, gli avvisi attivi) e conflitto |
+| `POST /api/gestore/bookings/:id/notes` `{text}` (header `idempotency-key`), `DELETE /api/gestore/bookings/:id/notes/:noteId` | avviso sulla prenotazione e sua rimozione |
 | `GET/PUT /api/gestore/channels`, `PUT /api/gestore/call-windows` | canali e fasce |
 | `GET/PUT /api/gestore/service-state` | abbonamento (stato simulato) |
 

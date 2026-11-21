@@ -324,8 +324,8 @@ async function tellModel(t: TurnCtx, label: string, renderedText: string, assist
 }
 
 /** Avvisi del giocatore che entrano nella cronologia delle chat (non `player.option_lost`). */
-export type PlayerNoticeKind = "player.booked" | "player.option_available" | "player.search_exhausted" | "player.conflict";
-export const PLAYER_NOTICE_KINDS: ReadonlySet<string> = new Set<PlayerNoticeKind>(["player.booked", "player.option_available", "player.search_exhausted", "player.conflict"]);
+export type PlayerNoticeKind = "player.booked" | "player.option_available" | "player.search_exhausted" | "player.conflict" | "player.booking_note";
+export const PLAYER_NOTICE_KINDS: ReadonlySet<string> = new Set<PlayerNoticeKind>(["player.booked", "player.option_available", "player.search_exhausted", "player.conflict", "player.booking_note"]);
 
 export interface PlayerNoticeInput {
   userId: string;
@@ -368,6 +368,8 @@ function noticeModelText(kind: PlayerNoticeKind, p: Record<string, unknown>): st
       return `Avviso al giocatore: è disponibile un campo${what ? ` (${what})` : ""}. Attende che il giocatore autorizzi la prenotazione.`;
     case "player.search_exhausted":
       return `Avviso al giocatore: la ricerca${slot ? ` per ${slot}` : ""} si è chiusa senza disponibilità. Si può proporre di riprovare con un altro orario.`;
+    case "player.booking_note":
+      return `Avviso della struttura per ${code}${what ? ` (${what})` : ""}: «${asStr(p.text) ?? ""}». La prenotazione resta valida.`.replace(/\s+/g, " ");
     case "player.conflict": {
       const reason = conflictReasonOf(p);
       const next =
@@ -511,6 +513,12 @@ async function recordInConversation(
         case "player.booked": {
           const b = await bookingOf();
           if (b) widgets = [bookingCard(t, b)];
+          break;
+        }
+        case "player.booking_note": {
+          const b = await bookingOf();
+          if (b) widgets = [bookingCard(t, b)];
+          text = [`${rendered.title}${asStr(payload.text) ? `: «${asStr(payload.text)}»` : ""}.`, "La prenotazione resta valida."].join(" ");
           break;
         }
         case "player.conflict": {

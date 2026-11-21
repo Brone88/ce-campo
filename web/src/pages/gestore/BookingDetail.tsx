@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ConflictReport } from "@cecampo/shared";
@@ -7,7 +7,7 @@ import { FieldBox, FieldTextarea } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
-import { api, errorCode } from "../../core/api";
+import { api, errorCode, newIdempotencyKey } from "../../core/api";
 import { conflictReasonText } from "../../core/conflictReason";
 import { dayOf, rangeOf, shortWhen, timeOf } from "../../core/format";
 import type { CopyKey } from "../../copy/it";
@@ -45,9 +45,16 @@ const lines = (...nodes: ReactNode[]) => (
 /** UC20 Stato 1 e UC14 Stato 2: «Prenotazione effettuata» con una sola azione, «Segnala variazione». */
 export function GestoreBookingDetail() {
   const t = useCopy();
+  const toast = useToast();
+  const qc = useQueryClient();
   const { id = "" } = useParams();
   const q = useGestoreBooking(id);
   const b = q.data;
+  const removeNote = useMutation({
+    mutationFn: (noteId: string) => api.gestore.removeBookingNote(id, noteId),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: GK.bookings }),
+    onError: () => toast(t("err.generic")),
+  });
 
   if (!b) {
     return (
@@ -71,6 +78,7 @@ export function GestoreBookingDetail() {
           ? t("gestore.booking.cancelledByPlayer")
           : null;
   const phone = b.player?.phone ?? null;
+  const notes = b.notes;
   const timeline = b.timeline.flatMap((x) => (TIMELINE[x.type] ? [{ ...x, label: TIMELINE[x.type]! }] : []));
   return (
     <GestoreFrame>
@@ -92,6 +100,26 @@ export function GestoreBookingDetail() {
             ))}
           </div>
         )}
+        {notes.length > 0 && (
+          <section className={g.stack}>
+            <h2 className={g.heading}>{t("gestore.note.sectionTitle")}</h2>
+            {notes.map((n) => (
+              <Row
+                key={n.id}
+                indicator={timeOf(n.createdAt)}
+                title={n.text}
+                subtitle={dayOf(n.createdAt)}
+                controls={
+                  b.status === "BOOKED" ? (
+                    <ActionButton variant="tertiary" size="xs" disabled={removeNote.isPending} onClick={() => removeNote.mutate(n.id)}>
+                      {t("gestore.note.remove")}
+                    </ActionButton>
+                  ) : undefined
+                }
+              />
+            ))}
+          </section>
+        )}
         {!conflict && b.status === "BOOKED" && (
           <>
             <InfoNote>{t("gestore.booking.se-e-tutto-corretto-non-devi-fare-nu")}</InfoNote>
@@ -99,6 +127,79 @@ export function GestoreBookingDetail() {
           </>
         )}
       </div>
+    </GestoreFrame>
+  );
+}
+
+/** «Che cosa è cambiato?»: avviso al giocatore (la prenotazione resta valida) o annullamento. */
+export function GestoreVariationChoice() {
+  const t = useCopy();
+  const { id = "" } = useParams();
+  const q = useGestoreBooking(id);
+  const b = q.data;
+  return (
+    <GestoreFrame>
+      <section>
+        <h1 className={page.title}>{t("conflict.che-cosa-e-cambiato")}</h1>
+        {b && <p className={page.lede}>{t("conflict.header", { code: b.code, field: b.fieldName, when: shortWhen(b.startAt).split(" · ")[0] ?? "" })}</p>}
+      </section>
+      <div className={g.stack}>
+        <ActionButton variant="secondary" to={`/gestore/prenotazioni/${id}/variazione/avviso`}>
+          {t("gestore.variation.notify")}
+        </ActionButton>
+        <ActionButton variant="secondary" to={`/gestore/prenotazioni/${id}/variazione/annulla`}>
+          {t("conflict.cancelBooking")}
+        </ActionButton>
+      </div>
+    </GestoreFrame>
+  );
+}
+
+/** Avviso sulla prenotazione: un messaggio al giocatore, la prenotazione resta valida. */
+export function GestoreNoteForm() {
+  const t = useCopy();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const { id = "" } = useParams();
+  const q = useGestoreBooking(id);
+  const [text, setText] = useState("");
+  // una chiave per tentativo, riusata nei retry: un doppio tocco non manda due avvisi
+  const key = useRef(newIdempotencyKey());
+  const b = q.data;
+  const send = useMutation({
+    mutationFn: () => api.gestore.addBookingNote(id, { text: text.trim() }, key.current),
+    onSuccess: () => {
+      toast(t("gestore.note.sent"));
+      void qc.invalidateQueries({ queryKey: ["gestore"] });
+      navigate(`/gestore/prenotazioni/${id}`, { replace: true });
+    },
+    onError: (e) => {
+      const code = errorCode(e);
+      toast(code === "booking_not_active" ? t("gestore.note.notActive") : code === "no_player" ? t("gestore.note.noPlayer") : t("err.generic"));
+    },
+  });
+  return (
+    <GestoreFrame>
+      <section>
+        <h1 className={page.title}>{t("gestore.variation.notify")}</h1>
+        {b && <p className={page.lede}>{t("conflict.header", { code: b.code, field: b.fieldName, when: shortWhen(b.startAt).split(" · ")[0] ?? "" })}</p>}
+      </section>
+      <form
+        className={g.stack}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim().length >= 3) send.mutate();
+        }}
+      >
+        <FieldBox label={t("gestore.note.label")}>
+          {(fid) => <FieldTextarea id={fid} maxLength={300} aria-required value={text} onChange={(e) => (setText(e.target.value), (key.current = newIdempotencyKey()))} placeholder={t("gestore.note.placeholder")} />}
+        </FieldBox>
+        <InfoNote>{t("gestore.note.info")}</InfoNote>
+        <ActionButton type="submit" disabled={!b || text.trim().length < 3 || send.isPending}>
+          {t("gestore.note.submit")}
+        </ActionButton>
+      </form>
     </GestoreFrame>
   );
 }

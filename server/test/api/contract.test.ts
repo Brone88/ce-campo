@@ -101,6 +101,16 @@ describe("typed client against the real API", () => {
       expect(detail.cancellation).toBeNull();
       expect((await g.gestore.booking(a1.bookingId)).booking.cancellation).toBeNull();
       await expect(g.gestore.reportConflict(a1.bookingId, { reason: "other" })).rejects.toMatchObject({ status: 422, body: { error: "details_required" } });
+      // avviso sulla prenotazione (Trello #79 S2): compare nelle due viste, la prenotazione resta BOOKED, la rimozione lo toglie
+      expect(detail.notes).toEqual([]);
+      const note = await g.gestore.addBookingNote(a1.bookingId, { text: "Le docce oggi non funzionano" }, "note-k1");
+      expect(note).toMatchObject({ status: "applied", noteId: expect.any(String) });
+      expect((await g.gestore.addBookingNote(a1.bookingId, { text: "Le docce oggi non funzionano" }, "note-k1")).status).toBe("duplicate");
+      expect((await api.player.booking(a1.bookingId)).booking).toMatchObject({ status: "BOOKED", notes: [{ id: note.noteId, text: "Le docce oggi non funzionano" }] });
+      expect((await g.gestore.booking(a1.bookingId)).booking.notes).toHaveLength(1);
+      await expect(g.gestore.addBookingNote(a1.bookingId, { text: "ab" })).rejects.toMatchObject({ status: 400 });
+      expect((await g.gestore.removeBookingNote(a1.bookingId, note.noteId!)).status).toBe("applied");
+      expect((await api.player.booking(a1.bookingId)).booking.notes).toEqual([]);
 
       // il gestore vede la prenotazione con i dati autorizzati
       expect((await g.gestore.booking(a1.bookingId)).booking.player?.name).toBe(p.name);

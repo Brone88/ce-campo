@@ -19,6 +19,7 @@ const {
   externalEvents,
   delegations,
   conflicts,
+  notices,
   operations,
   bookings,
   notificationsOutbox,
@@ -69,6 +70,8 @@ export async function deleteUserAccount(tx: Tx, userId: string): Promise<Deleted
   await tx.update(externalEvents).set({ createdByUserId: null }).where(eq(externalEvents.createdByUserId, userId));
   await tx.update(delegations).set({ createdByUserId: null }).where(eq(delegations.createdByUserId, userId));
   await tx.update(conflicts).set({ reportedByUserId: null }).where(eq(conflicts.reportedByUserId, userId));
+  await tx.update(notices).set({ createdByUserId: null }).where(eq(notices.createdByUserId, userId));
+  await tx.update(notices).set({ removedByUserId: null }).where(eq(notices.removedByUserId, userId));
   await tx.update(operations).set({ userId: null }).where(eq(operations.userId, userId));
   await tx.update(bookings).set({ userId: null }).where(eq(bookings.userId, userId));
   await tx.delete(notificationsOutbox).where(eq(notificationsOutbox.userId, userId));

@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { World, bookingOfSearch, closeDb, db, delegate, hasDb, migrateOnce, resetConfig, schema, search, slot } from "./helpers";
+import { World, bookingOfSearch, closeDb, db, delegate, hasDb, migrateOnce, outbox, resetConfig, schema, search, slot } from "./helpers";
 import { domainCommands, getActiveSearch } from "../../src/domain";
 import { handleTurn, type TurnResult } from "../../src/agent";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
@@ -485,5 +485,86 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const r = await click(p.id, "rv1", "player");
     expect(assistant(r).text).toBe("Dimmi quando vuoi giocare.");
     expect((await scopeOf(p.id)).agent.pending.rv1?.command).toBe("review_search");
+  });
+  it("add_booking_note: proposta con «Invia avviso», nulla scritto finché non si conferma; il tap crea l'avviso, avvisa il giocatore e la prenotazione resta BOOKED", async () => {
+    const { s, b } = await bookedGestore();
+    const key = `wa-${s.gestoreId}`;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "add_booking_note", args: { booking: b.code, text: "Le docce oggi non funzionano" } }] }),
+      () => ({ text: "Ecco l'avviso: lo invio?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "avvisa che le docce non vanno", "gestore", "whatsapp", key);
+    const send = find(r1, "Invia avviso");
+    expect((await pendingOf(s.gestoreId, key, "whatsapp"))[send.id]?.command).toBe("g_note_send");
+    expect((await db.select().from(schema.notices).where(eq(schema.notices.bookingId, b.id)))).toHaveLength(0); // nessuna scrittura prima della conferma
+    expect(await outbox({ kind: "player.booking_note", bookingId: b.id })).toHaveLength(0);
+
+    const r2 = await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    expect(r2.plainText).toContain("Avviso inviato al giocatore.");
+    const rows = await db.select().from(schema.notices).where(eq(schema.notices.bookingId, b.id));
+    expect(rows.map((n) => n.text)).toEqual(["Le docce oggi non funzionano"]);
+    expect(await outbox({ kind: "player.booking_note", bookingId: b.id })).toHaveLength(1);
+    const [booking] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    expect(booking!.status).toBe("BOOKED");
+    expect((await pendingOf(s.gestoreId, key, "whatsapp"))[send.id]).toBeUndefined();
+
+    // un secondo «1»/«sì» non rimanda l'avviso
+    fakeOpenAI([() => ({ text: "ok" })]);
+    await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    expect(await outbox({ kind: "player.booking_note", bookingId: b.id })).toHaveLength(1);
+  });
+
+  /** I test usano date nel 2037: per le liste «prossimi 7 giorni» la prenotazione si porta a qualche ora da ora. */
+  const soon = (bookingId: string, hours: number) =>
+    db
+      .update(schema.bookings)
+      .set({ startAt: new Date(Date.now() + hours * 3600_000), endAt: new Date(Date.now() + (hours + 1.5) * 3600_000) })
+      .where(eq(schema.bookings.id, bookingId));
+
+  it("add_booking_note senza codice: l'unica prenotazione viene usata; il bottone del widget (PWA) invia", async () => {
+    const { s, b } = await bookedGestore();
+    await soon(b.id, 30);
+    fakeOpenAI([
+      () => ({ calls: [{ name: "add_booking_note", args: { text: "Parcheggio chiuso" } }] }),
+      () => ({ text: "Lo invio?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "avvisa: parcheggio chiuso", "gestore");
+    const send = find(r1, "Invia avviso");
+    const r2 = await click(s.gestoreId, send.id, "gestore");
+    expect(assistant(r2).text).toBe("Avviso inviato al giocatore.");
+    expect((await db.select().from(schema.notices).where(eq(schema.notices.bookingId, b.id))).map((n) => n.text)).toEqual(["Parcheggio chiuso"]);
+  });
+
+  it("add_booking_note con più prenotazioni e nessun codice: which_booking con le candidate, nessuna proposta; list_bookings e booking_details leggono", async () => {
+    const { s, b } = await bookedGestore();
+    const [row] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    const start2 = slot(6, 20);
+    await delegate(s, row!.fieldId, start2);
+    const p2 = await w.player({ order: [row!.fieldId], auto: true });
+    const b2 = (await bookingOfSearch((await search(p2.id, start2)).id))!;
+    await soon(b.id, 30);
+    await soon(b2.id, 80);
+    await db.insert(schema.notices).values({ structureId: s.id, bookingId: b2.id, text: "Spogliatoi chiusi", createdByUserId: s.gestoreId });
+    const { utcToLocal, ymd } = await import("../../src/domain/time");
+    const [b2row] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b2.id));
+    const day2 = ymd(utcToLocal(b2row!.startAt));
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "add_booking_note", args: { text: "Le docce non vanno" } }] }),
+      () => ({ calls: [{ name: "list_bookings", args: {} }, { name: "list_bookings", args: { date: day2 } }, { name: "booking_details", args: { booking: b2.code } }, { name: "booking_details", args: { booking: "CC-ZZZZ" } }] }),
+      () => ({ text: "Di quale prenotazione parli?" }),
+    ]);
+    const r = await say(s.gestoreId, "avvisa che le docce non vanno", "gestore");
+    const second = JSON.stringify(fake.modelInputs[1]);
+    expect(second).toContain("which_booking");
+    expect(second).toContain(b.code);
+    expect(second).toContain(b2.code);
+    expect(allActions(r).filter((a) => a.label === "Invia avviso")).toHaveLength(0);
+    expect((await scopeOf(s.gestoreId)).agent.proposals).toEqual({});
+    const third = JSON.stringify(fake.modelInputs[2]);
+    const outputs = (fake.modelInputs[2] as Array<{ output: string }>).map((o) => JSON.parse(o.output) as Record<string, unknown>);
+    expect((outputs[0] as { bookings: Array<{ code: string }> }).bookings.map((x) => x.code).sort()).toEqual([b.code, b2.code].sort());
+    expect((outputs[1] as { bookings: Array<{ code: string }> }).bookings.map((x) => x.code)).toEqual([b2.code]); // solo quel giorno
+    expect(outputs[2]).toMatchObject({ code: b2.code, status: "BOOKED", notes: [{ text: "Spogliatoi chiusi" }], conflict: null });
+    expect(outputs[3]).toEqual({ status: "not_found" });
   });
 });

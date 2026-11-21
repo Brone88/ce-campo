@@ -207,13 +207,15 @@ Esempio: «Orietta, domani affidati il campo 7 dalle 18 alle 22:30». L'agente r
 4. Proporre alternative disponibili con nuova autorizzazione del giocatore; l'eventuale sostituzione **non è automatica**. Il giocatore autorizza un'alternativa oppure «Annulla la prenotazione»: la prenotazione diventa `CANCELLED`, il conflitto `declined`, nessun addebito e nessun avviso al gestore. Senza alternative con gli stessi vincoli la prenotazione si annulla subito e l'avviso lo dice. Se il giocatore non risponde, alla scadenza dell'orario di inizio (job al minuto) la prenotazione ancora `CONFLICT_REPORTED` si chiude come un rifiuto, senza avvisi né al giocatore né al gestore.
 5. Tracciare l'esito, le notifiche, l'origine dell'errore e gli obblighi operativi della struttura.
 
+**Avviso senza annullamento (Trello #79, D25):** se il problema non impedisce di giocare, il gestore manda un avviso sulla prenotazione invece di segnalare un conflitto. La prenotazione resta `BOOKED` e valida; il giocatore riceve il testo (`player.booking_note`), che compare anche nel dettaglio. Solo su prenotazioni `BOOKED` con fine nel futuro, testo di 3-300 caratteri. L'avviso si può rimuovere senza avvisare il giocatore. Audit `booking.note.added` / `booking.note.removed`.
+
 **Scenario di risposta ritardata del giocatore:** gestore dice SÌ alle 15:00; l'utente manuale accetta alle 15:30. Non c'è alcuna riserva nello scarto temporale; prima del commit rivalidare il calendario interno. Se la struttura ha informato di una prenotazione esterna, impedire il booking. Se non lo ha fatto, il conflitto potrebbe emergere successivamente: gestirlo e comunicare la rettifica, senza attribuire automaticamente colpa al giocatore.
 
 **Condizioni d'uso:** esplicitare obbligo del gestore di comunicare subito le prenotazioni esterne e, per slot delegati, di non accettarne senza aggiornamento preventivo. Spiegare al giocatore che una disponibilità non prenotata non è riservata e che l'assegnazione avviene al commit. Non dichiarare che una clausola esonera completamente C'è Campo da ogni responsabilità: sottoporre i termini a verifica legale/privacy prima del rilascio.
 
 ## 9. Eventi, dati e audit suggeriti (non nomi API vincolanti)
 
-**Eventi logici:** `search.created`, `availability.check.requested`, `availability.check.answered`, `availability.invalidated`, `delegation.created`, `delegation.revoked`, `external.booking.recorded`, `booking.committed`, `booking.notice.requested`, `booking.notice.sent`, `booking.notice.failed`, `booking.notice.call.no_answer`, `booking.conflict.reported`, `booking.replacement.offered`, `booking.replaced`, `booking.conflict.declined`.
+**Eventi logici:** `search.created`, `availability.check.requested`, `availability.check.answered`, `availability.invalidated`, `delegation.created`, `delegation.revoked`, `external.booking.recorded`, `booking.committed`, `booking.notice.requested`, `booking.notice.sent`, `booking.notice.failed`, `booking.notice.call.no_answer`, `booking.conflict.reported`, `booking.replacement.offered`, `booking.replaced`, `booking.conflict.declined`, `booking.note.added`, `booking.note.removed`.
 
 **Informazioni minime:**
 
@@ -237,6 +239,7 @@ Ogni evento con costo di provider è collegato a un'operazione (`07-reportistica
 - [ ] Più prime scelte concorrenti → FIFO tra ricerche attive ed eleggibili.
 - [ ] Uno slot positivo serve tre ricerche attive → una sola verifica al gestore; propagazione dello stato a tutte.
 - [ ] Il gestore segnala occupazione esterna dopo SÌ ma **prima** del commit → lo slot non è più selezionabile.
+- [ ] Il gestore manda un avviso su una prenotazione `BOOKED` → il giocatore lo riceve, la prenotazione resta `BOOKED`; non su prenotazioni annullate, in conflitto o già finite; testo fuori da 3-300 caratteri rifiutato; la rimozione non avvisa; chiave di idempotenza.
 - [ ] Il gestore segnala occupazione esterna **dopo** il commit → apertura conflitto, comunicazione tempestiva, niente annullamento silenzioso.
 - [ ] Click SÌ tardivo dopo trenta minuti → nessun timer di scelta; verifica solo calendario aggiornato; possibile successo o messaggio non disponibile.
 - [ ] Slot delegato realmente libero → booking senza contatto al gestore; notifica informativa.

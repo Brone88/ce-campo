@@ -387,18 +387,20 @@ describe.skipIf(!url)("channels with a real database", () => {
     });
 
     describe("template WhatsApp del giocatore", () => {
-      type Kind = "player.booked" | "player.option_available" | "player.conflict" | "player.search_exhausted";
+      type Kind = "player.booked" | "player.option_available" | "player.conflict" | "player.search_exhausted" | "player.booking_note";
       const ENV = {
         "player.booked": "TELNYX_WA_TEMPLATE_BOOKED",
         "player.option_available": "TELNYX_WA_TEMPLATE_OPTION",
         "player.conflict": "TELNYX_WA_TEMPLATE_CONFLICT",
         "player.search_exhausted": "TELNYX_WA_TEMPLATE_EXHAUSTED",
+        "player.booking_note": "TELNYX_WA_TEMPLATE_BOOKING_NOTE",
       } as const;
       const NAME = {
         "player.booked": "prenotazione_confermata",
         "player.option_available": "campo_disponibile",
         "player.conflict": "problema_prenotazione",
         "player.search_exhausted": "nessuna_disponibilita",
+        "player.booking_note": "comunicazione_prenotazione",
       } as const;
       const clear = () => {
         for (const k of Object.values(ENV)) M.env[k] = undefined;
@@ -414,6 +416,7 @@ describe.skipIf(!url)("channels with a real database", () => {
         "player.option_available": { ...ids, ...slotFields },
         "player.conflict": { ...ids, code: "CC-1", reason: "closure", ...slotFields },
         "player.search_exhausted": { searchId: ids.searchId, startAt: slotFields.startAt },
+        "player.booking_note": { ...ids, code: "CC-1", text: "Le docce oggi non funzionano", ...slotFields },
       };
       const setup = async (kind: Kind, payload: Record<string, unknown> = payloadOf[kind]) => {
         const p = await newUser("player");
@@ -426,6 +429,7 @@ describe.skipIf(!url)("channels with a real database", () => {
         "player.option_available": { params: 2, payloads: [`pop:${ids.optionId}:y`, `pop:${ids.optionId}:n`] },
         "player.conflict": { params: 4, payloads: [`pcf:${ids.bookingId}:y`, `pcf:${ids.bookingId}:n`] },
         "player.search_exhausted": { params: 1, payloads: [`pex:${ids.searchId}`] },
+        "player.booking_note": { params: 4, payloads: [] },
       };
 
       for (const kind of Object.keys(ENV) as Kind[]) {
@@ -447,6 +451,31 @@ describe.skipIf(!url)("channels with a real database", () => {
           expect(sent.whatsapp).toHaveLength(1);
         });
       }
+
+      it("player.booking_note: template rifiutato da Meta, una volta il messaggio di sessione con il testo dell'avviso", async () => {
+        M.env.TELNYX_WA_TEMPLATE_BOOKING_NOTE = "comunicazione_prenotazione";
+        const row = await setup("player.booking_note");
+        rejectWa();
+        await M.dispatcher.processRow(row);
+        const [after] = await M.db.select().from(M.schema.notificationsOutbox).where(eq(M.schema.notificationsOutbox.id, row.id));
+        expect(after!.status).toBe("sent");
+        expect(sent.whatsappTemplates).toHaveLength(0);
+        expect(sent.whatsapp[0]!.text).toContain("«Le docce oggi non funzionano»");
+      });
+
+      it("player.booking_note via email: il testo dell'avviso è escapato (nessun HTML del gestore nel messaggio)", async () => {
+        const p = await newUser("player", { emailVerifiedAt: new Date() });
+        await M.db.insert(M.schema.channelLinks).values({ userId: p.id, provider: "email", externalUserId: `e-${randomUUID()}`, isPrimary: true });
+        const [row] = await M.db
+          .insert(M.schema.notificationsOutbox)
+          .values({ kind: "player.booking_note", userId: p.id, payload: { ...payloadOf["player.booking_note"], text: '<b>Docce</b> & "spogliatoi"' } })
+          .returning();
+        await M.dispatcher.processRow({ ...row!, attempts: 1 });
+        const mail = sent.emails.find((e) => e.to.toLowerCase() === p.email!.toLowerCase());
+        expect(mail).toBeDefined();
+        expect(mail!.html).toContain("&lt;b&gt;Docce&lt;/b&gt; &amp; &quot;spogliatoi&quot;");
+        expect(mail!.html).not.toContain("<b>");
+      });
 
       it("un template del gestore non parte mai per un avviso del giocatore", async () => {
         M.env.TELNYX_WA_TEMPLATE_CHECK = "richiesta_disponibilita";

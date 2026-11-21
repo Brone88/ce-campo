@@ -18,7 +18,7 @@ const me = {
   authMethods: [],
   structures: [],
 };
-const base = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 1000, structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", searchId: null, cancellationFreeWindowMinutes: null, conflict: null, cancelledAfterConflict: false, cancellation: null, createdAt: "2026-11-01T10:00:00.000Z" };
+const base = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 1000, structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", searchId: null, cancellationFreeWindowMinutes: null, conflict: null, cancelledAfterConflict: false, cancellation: null, notes: [], createdAt: "2026-11-01T10:00:00.000Z" };
 
 function show(booking: unknown) {
   vi.stubGlobal(
@@ -77,5 +77,31 @@ describe("giocatore: dettaglio prenotazione, il motivo si vede sempre (Trello #7
     show({ ...base, status: "CONFLICT_REPORTED", conflict: { id: uuid(9), status: "open", reason: "other", reasonCode: "other", details: null } });
     expect(await screen.findByRole("heading", { name: "Problema segnalato dalla struttura" })).toBeInTheDocument();
     expect(screen.queryByText(/^Motivo:/)).toBeNull();
+  });
+});
+
+describe("giocatore: comunicazioni dalla struttura (Trello #79 S2)", () => {
+  test("con avvisi: sezione «Comunicazioni dalla struttura» e niente nota generica", async () => {
+    show({ ...base, notes: [{ id: uuid(9), text: "Le docce non funzionano", createdAt: "2026-11-10T10:00:00.000Z" }] });
+    expect(await screen.findByText("Comunicazioni dalla struttura")).toBeInTheDocument();
+    expect(screen.getByText("Le docce non funzionano")).toBeInTheDocument();
+    expect(screen.queryByText("Comunicazioni sulla partita disponibili qui.")).toBeNull();
+  });
+
+  test("senza avvisi: resta la nota «Comunicazioni sulla partita disponibili qui.»", async () => {
+    show(base);
+    expect(await screen.findByText("Comunicazioni sulla partita disponibili qui.")).toBeInTheDocument();
+    expect(screen.queryByText("Comunicazioni dalla struttura")).toBeNull();
+  });
+  test("avvisi visibili anche con problema segnalato o prenotazione annullata", async () => {
+    const notes = [{ id: uuid(9), text: "Le docce non funzionano", createdAt: "2026-11-10T10:00:00.000Z" }];
+    show({ ...base, status: "CONFLICT_REPORTED", conflict: { id: uuid(9), status: "open", reason: "closure", reasonCode: "closure", details: null }, notes });
+    expect(await screen.findByText("Comunicazioni dalla struttura")).toBeInTheDocument();
+    expect(screen.getByText("Le docce non funzionano")).toBeInTheDocument();
+  });
+
+  test("prenotazione annullata: gli avvisi restano", async () => {
+    show({ ...base, status: "CANCELLED", cancellation: { by: "player", reason: "player", structureReason: null }, notes: [{ id: uuid(9), text: "Le docce non funzionano", createdAt: "2026-11-10T10:00:00.000Z" }] });
+    expect(await screen.findByText("Comunicazioni dalla struttura")).toBeInTheDocument();
   });
 });

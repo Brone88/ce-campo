@@ -249,6 +249,38 @@ describe("gestore API: authorization and workflow", () => {
     expect(gdetail.conflicts[0]).toMatchObject({ reasonCode: "other", details: "Campo allagato" });
   });
 
+  it("booking notes: gestore adds (201-less 200, validated, idempotent) and removes; player and gestore views list the active ones; foreign gestore 403; no cancellation", async () => {
+    const { p, s1, s2, f1 } = await scenario({ auto: true });
+    const start = slot(23);
+    await as(p.id).post("/api/searches").send(searchBody(start));
+    const c1 = (await checkFor(f1.id, start))!;
+    expect((await as(s1.gestoreId).post(`/api/gestore/checks/${c1.id}/answer`).send({ answer: "yes" })).status).toBe(200);
+    const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, f1.id));
+    const url = `/api/gestore/bookings/${b!.id}/notes`;
+    expect((await as(s2.gestoreId).post(url).send({ text: "Le docce non funzionano" })).status).toBe(403);
+    expect((await as(p.id).post(url).send({ text: "Le docce non funzionano" })).status).toBe(403);
+    for (const text of ["", "ab", "x".repeat(301)]) expect((await as(s1.gestoreId).post(url).send({ text })).status).toBe(400);
+
+    const ok = await as(s1.gestoreId).post(url).set("idempotency-key", "note-1").send({ text: "  Le docce non funzionano " });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ status: "applied", noteId: expect.any(String) });
+    const again = await as(s1.gestoreId).post(url).set("idempotency-key", "note-1").send({ text: "Le docce non funzionano" });
+    expect(again.body.status).toBe("duplicate");
+
+    const gdetail = (await as(s1.gestoreId).get(`/api/gestore/bookings/${b!.id}`)).body.booking;
+    expect(gdetail.status).toBe("BOOKED");
+    expect(gdetail.notes).toEqual([{ id: ok.body.noteId, text: "Le docce non funzionano", createdAt: expect.any(String) }]);
+    expect((await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking.notes).toEqual(gdetail.notes);
+    const list = (await as(p.id).get("/api/bookings")).body.bookings.find((x: { id: string }) => x.id === b!.id);
+    expect(list.notes).toHaveLength(1);
+
+    expect((await as(s2.gestoreId).delete(`${url}/${ok.body.noteId}`)).status).toBe(403);
+    expect((await as(s1.gestoreId).delete(`${url}/00000000-0000-4000-8000-000000000000`)).status).toBe(404);
+    expect((await as(s1.gestoreId).delete(`${url}/${ok.body.noteId}`)).status).toBe(200);
+    expect((await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking.notes).toEqual([]);
+    expect((await as(s1.gestoreId).get(`/api/gestore/bookings/${b!.id}`)).body.booking.notes).toEqual([]);
+  });
+
   it("calendar, external events, delegations preview, channels, call windows and service state", async () => {
     const w = newWorld();
     const s = await w.structure();

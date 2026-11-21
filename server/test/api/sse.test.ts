@@ -81,6 +81,34 @@ describe("SSE /api/events", () => {
     }
   });
 
+  it("booking.updated reaches the booking's player and the structure's gestore, nobody else", async () => {
+    const w = new World();
+    const s = await w.structure();
+    const other = await w.structure();
+    const f = await w.field(s.id);
+    const player = await w.player({ order: [f.id] });
+    const stranger = await w.player();
+    const srv = await listen();
+    try {
+      const a = await openSse(srv.base, player.id);
+      const g = await openSse(srv.base, s.gestoreId);
+      const go = await openSse(srv.base, other.gestoreId);
+      const b = await openSse(srv.base, stranger.id);
+      await waitFor(() => (liveConnectionCount() >= 4 ? true : undefined));
+      bus.publish({ type: "booking.updated", bookingId: "00000000-0000-4000-8000-000000000001", structureId: s.id, userId: player.id });
+      await waitFor(() => (a.events.length >= 1 && g.events.length >= 1 ? true : undefined));
+      await sleep(100);
+      expect(a.events.map((e) => e.event)).toEqual(["booking.updated"]);
+      expect(g.events.map((e) => e.event)).toEqual(["booking.updated"]);
+      expect(b.events).toEqual([]);
+      expect(go.events).toEqual([]);
+      for (const x of [a, g, go, b]) x.close();
+      await waitFor(() => (liveConnectionCount() === 0 ? true : undefined));
+    } finally {
+      await srv.close();
+    }
+  });
+
   it("deliversTo: each event reaches only its recipient", () => {
     const me = { id: "u1", role: "player" as const, structureIds: [] };
     const gest = { id: "g1", role: "gestore" as const, structureIds: ["s1"] };
@@ -88,6 +116,10 @@ describe("SSE /api/events", () => {
     expect(deliversTo({ ...me, id: "u2" }, { type: "chat.message", userId: "u1", conversationId: "c" })).toBe(false);
     expect(deliversTo(gest, { type: "calendar.updated", structureId: "s1", fieldId: "f" })).toBe(true);
     expect(deliversTo(gest, { type: "calendar.updated", structureId: "s2", fieldId: "f" })).toBe(false);
+    expect(deliversTo(me, { type: "booking.updated", bookingId: "b", structureId: "s1", userId: "u1" })).toBe(true);
+    expect(deliversTo({ ...me, id: "u2" }, { type: "booking.updated", bookingId: "b", structureId: "s1", userId: "u1" })).toBe(false);
+    expect(deliversTo(gest, { type: "booking.updated", bookingId: "b", structureId: "s1", userId: null })).toBe(true);
+    expect(deliversTo(gest, { type: "booking.updated", bookingId: "b", structureId: "s2", userId: "u1" })).toBe(false);
   });
 
   it("sends a heartbeat comment so proxies keep the stream open", async () => {

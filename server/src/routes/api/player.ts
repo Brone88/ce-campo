@@ -1,11 +1,12 @@
 /** Giocatore: catalogo, ricerche, opzioni, prenotazioni, alternative di conflitto (docs/01, 02 §7.2). */
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { Router, type Request } from "express";
 import { AcceptAlternativeSchema, SearchRequestSchema, type SearchRequest } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
 import {
   acceptAlternative,
   acceptOption,
+  activeNotesOf,
   cancelSearch,
   createSearch,
   declineConflict,
@@ -24,7 +25,7 @@ import { recordConflictClosed } from "../../agent/orchestrator";
 import { requireUser } from "../../http/auth";
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 
-const { bookings, structures, fields, conflicts } = schema;
+const { bookings, structures, fields, conflicts, notices } = schema;
 
 const draftOf = (b: SearchRequest): SearchDraft => {
   const d: SearchDraft = { startAt: b.startAt };
@@ -94,7 +95,7 @@ export function cancellationOf(b: BookingRow, cf: ConflictRow | null) {
     structureReason: cf && (b.cancelReason === "conflict" || b.cancelReason === "replaced") && cf.reasonCode ? { code: cf.reasonCode, details: cf.details } : null,
   };
 }
-function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflict?: ConflictRow | null, cancelledAfterConflict = false) {
+function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflict: ConflictRow | null | undefined, cancelledAfterConflict: boolean, notes: Array<{ id: string; text: string; createdAt: string }>) {
   return {
     id: b.id,
     code: b.code,
@@ -114,6 +115,7 @@ function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflic
     // annullata perché la giocatrice non ha autorizzato nessuna alternativa dopo il problema della struttura
     cancelledAfterConflict,
     cancellation: cancellationOf(b, conflict ?? null),
+    notes,
     createdAt: b.createdAt.toISOString(),
   };
 }
@@ -139,7 +141,7 @@ export async function loadBookingView(bookingId: string) {
   // l'ultimo conflitto in qualsiasi stato: serve anche a prenotazioni annullate, per mostrare il motivo
   const [cf] = await db.select().from(conflicts).where(eq(conflicts.bookingId, bookingId)).orderBy(desc(conflicts.reportedAt)).limit(1);
   const declined = row.b.status === "CANCELLED" && (await declinedBookingIds([bookingId])).has(bookingId);
-  return { row, view: bookingJson(row.b, row.s, row.fName, cf ?? null, declined) };
+  return { row, view: bookingJson(row.b, row.s, row.fName, cf ?? null, declined, await activeNotesOf(bookingId)) };
 }
 
 const idemKey = (req: Request, userId: string): string | undefined => {
@@ -280,10 +282,18 @@ export function playerRouter(): Router {
       const cfs = await db.select().from(conflicts).where(inArray(conflicts.bookingId, cancelledIds)).orderBy(asc(conflicts.reportedAt));
       for (const cf of cfs) latest.set(cf.bookingId, cf);
     }
+    const noteRows = rows.length
+      ? await db
+          .select({ id: notices.id, bookingId: notices.bookingId, text: notices.text, createdAt: notices.createdAt })
+          .from(notices)
+          .where(and(inArray(notices.bookingId, rows.map((x) => x.b.id)), isNull(notices.removedAt)))
+          .orderBy(asc(notices.createdAt), asc(notices.id))
+      : [];
+    const notesOf = (bookingId: string) => noteRows.filter((n) => n.bookingId === bookingId).map((n) => ({ id: n.id, text: n.text, createdAt: n.createdAt.toISOString() }));
     res.json({
       bookings: rows.map((x) => {
         const cf = latest.get(x.b.id) ?? null;
-        return { ...bookingJson(x.b, x.s, x.fName, null, declined.has(x.b.id)), cancellation: cancellationOf(x.b, cf) };
+        return { ...bookingJson(x.b, x.s, x.fName, null, declined.has(x.b.id), notesOf(x.b.id)), cancellation: cancellationOf(x.b, cf) };
       }),
     });
   });

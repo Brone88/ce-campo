@@ -128,6 +128,8 @@ export function copy(b: AgentBrand = runtimeBrand) {
       bookingCancelledNoAlternatives: `${CONFLICT_CANCELLED} ${retryProposal({ agentName })}`,
       stale: "Questa azione non è più disponibile.",
       askCancelReason: ASK_CANCEL_REASON,
+      noteSent: "Avviso inviato al giocatore.",
+      whichBooking: "Di quale prenotazione parli?",
       noStructures: "Seleziona almeno una struttura per avviare la ricerca.",
       excluded: "Esclusa",
       structuresHint: "Scegli con la spunta le strutture da contattare e mettile in ordine.",
@@ -190,6 +192,8 @@ export function systemPrompt(
     "Per rispondere a una verifica (answer_check) usa solo quello che il gestore ha detto; per un NO chiedi l’intervallo realmente occupato se non lo ha indicato.",
     "Le verifiche sono anonime: non esistono dati del giocatore prima dell’assegnazione.",
     "Per annullare una prenotazione (cancel_booking) i motivi sono chiusura, prenotazione esterna e altro. Se il gestore dice «altro» chiedi sempre il motivo a parole prima di procedere: il giocatore lo leggerà. Con «altro» passa quel testo in details; senza, il sistema risponde details_required e devi chiederlo.",
+    "Un problema che non impedisce di giocare (docce, spogliatoi, parcheggio) è un avviso, non un annullamento: usa add_booking_note.",
+    "Per sapere quali prenotazioni ci sono usa list_bookings, per i dettagli di una (stato, avvisi inviati, problema segnalato) booking_details. Se non sai a quale prenotazione si riferisce il gestore, chiedigliela (which_booking): non inventare il codice.",
     "Riferisciti ai campi per nome (es. «campo 2») e usa gli identificativi solo negli strumenti.",
   ];
   return [head, ...common, ...(role === "player" ? playerRules : gestoreRules), ctx.userBlock, ctx.confirmationBlock]

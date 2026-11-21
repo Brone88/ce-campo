@@ -4,10 +4,11 @@ import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
+import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
 import { api } from "../../core/api";
 import { conflictReasonText } from "../../core/conflictReason";
-import { dayOf, euro, minutesBetween, rangeOf } from "../../core/format";
+import { dayOf, euro, minutesBetween, rangeOf, timeOf } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
@@ -88,6 +89,17 @@ export function BookingDetail() {
         {where && <FieldBox label={t("history.dove")} value={where} />}
       </div>
 
+      {b.notes.length > 0 && (
+        <section>
+          <h2 className={styles.heading}>{t("player.notes.title")}</h2>
+          <div className={form.form}>
+            {b.notes.map((n) => (
+              <Row key={n.id} indicator={timeOf(n.createdAt)} title={n.text} subtitle={dayOf(n.createdAt)} />
+            ))}
+          </div>
+        </section>
+      )}
+
       {conflict && (
         <section className={form.form}>
           <InfoNote>{t("conflict.vuoi-che-cerchi-un-alternativa-con-g")}</InfoNote>
@@ -124,7 +136,7 @@ export function BookingDetail() {
       {!conflict && !cancelled && (
         <div className={form.form}>
           <ActionButton href={directions}>{t("action.apri-indicazioni")}</ActionButton>
-          <InfoNote>{t("history.comunicazioni-sulla-partita-disponib")}</InfoNote>
+          {b.notes.length === 0 && <InfoNote>{t("history.comunicazioni-sulla-partita-disponib")}</InfoNote>}
           <ActionButton variant="secondary" to="/prenota/modulo">
             {t("action.organizza-un-altra-partita")}
           </ActionButton>

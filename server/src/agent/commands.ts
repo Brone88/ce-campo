@@ -7,6 +7,7 @@ import type { ChatActionInput, ChatCommand, ChatWidget, StructureItem } from "@c
 import {
   acceptAlternative,
   acceptOption,
+  addBookingNote,
   cancelSearch,
   createDelegation,
   createSearch,
@@ -63,6 +64,8 @@ export function authKeyOf(command: ChatCommand, args: Record<string, unknown>): 
       return `revoke:${s("proposalId")}`;
     case "conflict_report":
       return `conflict:${s("bookingId")}:${s("reason")}`;
+    case "g_note_send":
+      return `note:${s("proposalId")}`;
     default:
       return null;
   }
@@ -709,6 +712,35 @@ export async function sendConflict(t: TurnCtx, bookingId: string, reason: "alrea
   return { ok: true, text: "Segnalazione inviata." };
 }
 
+/** «Invia avviso»: scrive l'avviso proposto sulla prenotazione e lo manda al giocatore (la prenotazione resta valida). */
+export async function sendNote(t: TurnCtx, proposalId: string): Promise<{ ok: boolean; text: string }> {
+  const stale = { ok: false, text: t.c.text.stale };
+  const p = t.conv.scope.proposals[proposalId];
+  if (!p || p.kind !== "note") return stale;
+  const denied = requireAuth(t, `note:${proposalId}`);
+  if (denied) return stale;
+  const b = await structureBooking(t.user.structureIds, p.bookingId);
+  if (!b) return stale;
+  const r = await t.meter.domain(() => addBookingNote({ bookingId: b.id, text: p.text, actor: actorOf(t), idempotencyKey: `note:${proposalId}` }));
+  if (r.status === "duplicate") {
+    delete t.conv.scope.proposals[proposalId];
+    dropConsumed(t, `note:${proposalId}`);
+    return { ok: true, text: t.c.text.noteSent };
+  }
+  if (r.status === "rejected" && (r.reason === "booking_not_active" || r.reason === "no_player")) {
+    // la prenotazione non puo piu ricevere l'avviso: la proposta e esaurita
+    delete t.conv.scope.proposals[proposalId];
+    dropConsumed(t, `note:${proposalId}`);
+    return stale;
+  }
+  if (r.status !== "applied") return stale;
+  delete t.conv.scope.proposals[proposalId];
+  dropConsumed(t, `note:${proposalId}`);
+  await attachGestoreOp(t, {});
+  note(t, `Il gestore ha inviato un avviso al giocatore sulla prenotazione ${b.code}: «${p.text}». La prenotazione resta valida.`);
+  return { ok: true, text: t.c.text.noteSent };
+}
+
 /* ───────────────────────── Dispatcher dei comandi ───────────────────────── */
 
 export interface Executed {
@@ -886,11 +918,14 @@ export async function executeCommand(
       return { text: "Dimmi quale evento vuoi liberare." };
     case "delegation_confirm":
       return confirmDelegation(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
+    case "proposal_cancel":
     case "delegation_cancel":
       delete t.conv.scope.proposals[s("proposalId")];
       return { text: "Va bene, non cambio nulla.", done: true };
     case "delegation_revoke_confirm":
       return confirmRevoke(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
+    case "g_note_send":
+      return sendNote(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
     case "conflict_report": {
       const reason = (["already_busy", "closure", "other"] as const).find((x) => x === s("reason")) ?? "other";
       const r = await sendConflict(t, s("bookingId"), reason, typeof args.details === "string" ? args.details : undefined, extra.actionId);

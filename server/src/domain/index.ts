@@ -39,6 +39,7 @@ export { previewDelegation, createDelegation, revokeDelegation } from "./delegat
 export type { DelegationSpec, DelegationPreview, PreviewSlot } from "./delegation";
 export { reportConflict, proposeAlternatives, acceptAlternative, declineConflict, sweepExpiredConflicts } from "./conflict";
 export { releaseBooking } from "./booking";
+export { addBookingNote, removeBookingNote, activeNotesOf, NOTE_MIN, NOTE_MAX } from "./notes";
 export { getCalendar, gridForDay } from "./calendar";
 export { resolvePreferredChannel, pickChannel } from "./channels";
 export type { ResolvedChannel, PreferredChannel } from "./channels";

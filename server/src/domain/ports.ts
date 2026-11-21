@@ -22,6 +22,7 @@ export type NotificationKind =
   | "player.option_lost" // option no longer available
   | "player.search_exhausted" // UC10
   | "player.conflict" // UC17: problem reported by the structure
+  | "player.booking_note" // Trello #79: notice from the structure on a booking (does not cancel it)
   | "gestore.conflict_ack"; // UC17 confirmation to the gestore
 
 export interface NotificationInput {
@@ -90,7 +91,9 @@ export type RealtimeEvent =
   | { type: "booking.committed"; userId: string; bookingId: string; structureId: string; silent?: boolean }
   | { type: "check.created"; structureId: string; checkId: string }
   | { type: "calendar.updated"; structureId: string; fieldId: string }
-  | { type: "chat.message"; userId: string; conversationId: string };
+  | { type: "chat.message"; userId: string; conversationId: string }
+  /** A booking changed (notes today; cancellations and moves later): player and structure refetch. */
+  | { type: "booking.updated"; bookingId: string; structureId: string; userId: string | null };
 
 class Bus extends EventEmitter {
   publish(e: RealtimeEvent) {

@@ -4,6 +4,7 @@ import { hash } from "@node-rs/argon2";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { Router, type Request } from "express";
 import {
+  BookingNoteSchema,
   CallWindowsSchema,
   CheckAnswerSchema,
   ConflictReportSchema,
@@ -23,6 +24,8 @@ import { bookingNoticeFor } from "../../channels/booking-notice";
 import { findOwnerOfExternal, insertActiveLink } from "../../channels/linking/links";
 import { requestPhoneOtp, verifyPhoneOtp } from "../../channels/verify/otp";
 import {
+  activeNotesOf,
+  addBookingNote,
   addDays,
   createDelegation,
   domainCommands,
@@ -30,6 +33,7 @@ import {
   localToUtc,
   previewDelegation,
   recordExternalEvent,
+  removeBookingNote,
   updateExternalEvent,
   removeExternalEvent,
   revokeDelegation,
@@ -52,7 +56,7 @@ import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 import { TERMS_VERSION } from "./auth";
 import { cancellationOf } from "./player";
 
-const { users, authMethods, structures, structureMembers, fields, availabilityChecks, availabilityCheckFields, externalEvents, delegations, delegationSlots, bookings, conflicts, eventsAudit, idempotencyKeys } = schema;
+const { users, authMethods, structures, structureMembers, fields, availabilityChecks, availabilityCheckFields, externalEvents, delegations, delegationSlots, bookings, conflicts, notices, eventsAudit, idempotencyKeys } = schema;
 
 const actorOf = (req: Request): Actor => ({ userId: requireUserId(req), role: "gestore", channel: "pwa" });
 const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
@@ -590,12 +594,38 @@ export function gestoreRouter(opts: AppOptions): Router {
         player: p ? { name: p.name, phone: p.phone } : null,
         conflicts: cfs.map((c) => ({ id: c.id, status: c.status, reason: c.reason, reasonCode: c.reasonCode, details: c.details, reportedAt: c.reportedAt.toISOString() })),
         cancellation: cancellationOf(row.b, cfs[0] ?? null),
+        notes: await activeNotesOf(id),
         timeline: timeline.map((t) => ({ type: t.type, at: t.at.toISOString() })),
       },
     });
   });
 
   r.post("/bookings/:id/conflict", conflictHandler);
+
+  // Avviso sulla prenotazione (Trello #79): non la annulla, il giocatore riceve il messaggio
+  r.post("/bookings/:id/notes", async (req, res) => {
+    const id = uuidParam(req, "id");
+    const [b] = await db.select({ s: bookings.structureId }).from(bookings).where(eq(bookings.id, id));
+    if (!b) throw httpError(404, "not_found");
+    assertOwned(req, b.s);
+    const body = parse(BookingNoteSchema, req.body);
+    const out = await addBookingNote({
+      bookingId: id,
+      text: body.text,
+      actor: actorOf(req),
+      idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
+    });
+    domainResult(res, out, { noteId: out.noteId });
+  });
+
+  r.delete("/bookings/:id/notes/:noteId", async (req, res) => {
+    const id = uuidParam(req, "id");
+    const noteId = uuidParam(req, "noteId");
+    const [n] = await db.select({ s: notices.structureId, bookingId: notices.bookingId }).from(notices).where(eq(notices.id, noteId));
+    if (!n || n.bookingId !== id) throw httpError(404, "not_found");
+    assertOwned(req, n.s);
+    domainResult(res, await removeBookingNote({ noteId, actor: actorOf(req) }));
+  });
 
   /* ───────── Canali e fasce (UC34) ───────── */
 
