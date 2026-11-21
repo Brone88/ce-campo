@@ -66,6 +66,7 @@ export interface BookingRowView {
   fieldName: string;
   structureName: string;
   userId: string | null;
+  cancelReason: string | null;
 }
 
 const bookingSelect = {
@@ -79,6 +80,7 @@ const bookingSelect = {
   fieldName: fields.name,
   structureName: structures.name,
   userId: bookings.userId,
+  cancelReason: bookings.cancelReason,
 };
 
 export async function playerBookings(userId: string, limit = 10): Promise<BookingRowView[]> {

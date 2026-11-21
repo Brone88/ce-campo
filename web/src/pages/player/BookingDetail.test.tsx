@@ -20,10 +20,11 @@ const me = {
 };
 const base = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 1000, structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", searchId: null, cancellationFreeWindowMinutes: null, conflict: null, cancelledAfterConflict: false, cancellation: null, notes: [], createdAt: "2026-11-01T10:00:00.000Z" };
 
-function show(booking: unknown, opts: { cancel?: () => Response } = {}) {
+function show(booking: unknown, opts: { cancel?: () => Response; retry?: () => Response } = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (opts.cancel && init?.method === "POST" && url.endsWith("/cancel")) return opts.cancel();
+      if (opts.retry && init?.method === "POST" && url.endsWith("/retry-search")) return opts.retry();
       const body = url.includes("/api/me") ? me : url.includes("/alternatives") ? { conflictId: uuid(9), options: [] } : url.includes("/api/bookings/") ? { booking } : undefined;
       return new Response(JSON.stringify(body ?? { error: "not_found" }), { status: body ? 200 : 404 });
   });
@@ -35,6 +36,7 @@ function show(booking: unknown, opts: { cancel?: () => Response } = {}) {
           <MemoryRouter initialEntries={[`/storico/${base.id}`]}>
             <Routes>
               <Route path="/storico/:bookingId" element={<BookingDetail />} />
+              <Route path="/prenota/ricerca/:id" element={<p>Pagina ricerca</p>} />
             </Routes>
           </MemoryRouter>
         </ToastProvider>
@@ -158,6 +160,38 @@ describe("giocatore: annullare la prenotazione prima dell'inizio (Trello #79 S3)
     show({ ...future, status: "CANCELLED", cancelledAfterConflict: true, conflict: { id: uuid(9), status: "declined", reason: "closure", reasonCode: "closure", details: null }, cancellation: { by: "player", reason: "player", structureReason: null } });
     expect(await screen.findByText("Hai annullato questa prenotazione.")).toBeInTheDocument();
     expect(screen.queryByText(/dopo il problema segnalato/)).toBeNull();
+  });
+
+  test("annullata dalla struttura (S3b): «Annullata dalla struttura: {motivo}.» e «Cerca un altro campo» solo se offerto", async () => {
+    const cancelled = { ...future, status: "CANCELLED", cancelledAfterConflict: true, conflict: { id: uuid(9), status: "declined", reason: "other: Campo allagato", reasonCode: "other", details: "Campo allagato" }, cancellation: { by: "gestore", reason: "structure", structureReason: { code: "other", details: "Campo allagato" } } };
+    show({ ...cancelled, retrySearchAvailable: false });
+    expect(await screen.findByText("Annullata dalla struttura: Campo allagato.")).toBeInTheDocument();
+    expect(screen.queryByText(/dopo il problema segnalato/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cerca un altro campo" })).toBeNull();
+  });
+
+  test("«Cerca un altro campo»: avvia la nuova ricerca e porta alla sua pagina", async () => {
+    const searchId = uuid(55);
+    const fetchMock = show(
+      { ...future, status: "CANCELLED", cancellation: { by: "gestore", reason: "structure", structureReason: { code: "closure", details: null } }, retrySearchAvailable: true },
+      { retry: () => new Response(JSON.stringify({ status: "started", searchId }), { status: 200 }) },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Cerca un altro campo" }));
+    expect(await screen.findByText("Pagina ricerca")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([u, i]) => String(u).endsWith(`/api/bookings/${base.id}/retry-search`) && i?.method === "POST")).toBe(true);
+  });
+
+  test.each([
+    [409, "in_progress", "Sto già cercando un altro campo."],
+    [422, "no_eligible_fields", "Non trovo altri campi per quell'orario."],
+    [409, "active_search_exists", "Hai già una ricerca in corso."],
+  ])("«Cerca un altro campo» rifiutato (%i %s): toast «%s»", async (status, error, message) => {
+    show(
+      { ...future, status: "CANCELLED", cancellation: { by: "gestore", reason: "structure", structureReason: { code: "closure", details: null } }, retrySearchAvailable: true },
+      { retry: () => new Response(JSON.stringify({ error }), { status }) },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Cerca un altro campo" }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
   test("annullata dal giocatore: «Hai annullato questa prenotazione.», niente azione di annullamento", async () => {

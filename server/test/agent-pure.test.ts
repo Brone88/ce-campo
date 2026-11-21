@@ -70,6 +70,22 @@ describe("scope rule in the system prompt", () => {
   });
 });
 
+describe("«altro» e annullamento immediato (S3b): regole del prompt", () => {
+  const ctx = { nowLabel: "domenica", calendarHint: "", userBlock: "", confirmationBlock: "" };
+  const g = systemPrompt(BRAND, "gestore", ctx);
+  it("il gestore: chiede il motivo e se impedisce di giocare; bloccante = cancel_booking, non bloccante = add_booking_note", () => {
+    expect(g).toContain("chiedi il motivo E se impedisce di giocare");
+    expect(g).toContain("usa cancel_booking (reason other, details = motivo)");
+    expect(g).toContain("usa add_booking_note con il motivo");
+    expect(g).toContain("annullano subito la prenotazione e l'orario resta bloccato in calendario");
+  });
+  it("il giocatore: un sì all'offerta chiama retry_search; le alternative valgono solo per le righe sospese esistenti", () => {
+    const p = systemPrompt(BRAND, "player", ctx);
+    expect(p).toContain("un «sì» chiama retry_search");
+    expect(p).toContain("Solo per una prenotazione sospesa dalla struttura");
+  });
+});
+
 describe("tool authorization by role", () => {
   const fakeCtx = (role: "player" | "gestore") => ({ user: { id: "u", role, name: "n", structureIds: [] } }) as unknown as TurnCtx;
 

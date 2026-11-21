@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { World, auditOf, bookingOfSearch, closeDb, db, delegate, gestoreActor, hasDb, migrateOnce, optionState, outbox, resetConfig, schema, search, slot } from "./helpers";
 import { acceptOption, cancelBookingByPlayer, reportConflict } from "../../src/domain";
+import { legacyReportConflict } from "./legacy-conflict";
 import { PHONE_NOTICE_MIN_DELAY_MS, processRow } from "../../src/channels/dispatcher";
 import { ensureOperationFor } from "../../src/channels/call-ops";
 import { prepareAssistantVariables } from "../../src/channels/voice-variables";
@@ -99,6 +100,13 @@ describe.skipIf(!hasDb)("annullamento del giocatore (Trello #79 S3)", () => {
     expect(await cancel(p.id, b.id)).toEqual({ status: "cancelled" });
   });
 
+  it("già annullata dalla struttura con una segnalazione (S3b): not_active, nessun avviso al gestore", async () => {
+    const { s, p, b } = await booked();
+    expect((await reportConflict({ bookingId: b.id, reason: "closure", actor: gestoreActor(s.gestoreId) })).status).toBe("applied");
+    expect(await cancel(p.id, b.id)).toEqual({ status: "not_active" });
+    expect(await outbox({ kind: "gestore.booking_cancelled", structureId: s.id })).toHaveLength(0);
+  });
+
   it("prenotazione già annullata dal gestore o dal conflitto: not_active", async () => {
     const { p, b } = await booked();
     await db.update(schema.bookings).set({ status: "CANCELLED", cancelledBy: "gestore", cancelReason: "conflict" }).where(eq(schema.bookings.id, b.id));
@@ -107,7 +115,7 @@ describe.skipIf(!hasDb)("annullamento del giocatore (Trello #79 S3)", () => {
 
   it("da CONFLICT_REPORTED: chiude anche il conflitto (declined) e l'operazione di conflitto", async () => {
     const { s, p, b } = await booked();
-    expect((await reportConflict({ bookingId: b.id, reason: "closure", actor: gestoreActor(s.gestoreId) })).status).toBe("applied");
+    expect((await legacyReportConflict({ bookingId: b.id, reason: "closure", actor: gestoreActor(s.gestoreId) })).status).toBe("applied");
     const [mid] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
     expect(mid!.status).toBe("CONFLICT_REPORTED");
 
@@ -128,7 +136,7 @@ describe.skipIf(!hasDb)("annullamento del giocatore (Trello #79 S3)", () => {
     const pb = await w.player({ order: [f.id] });
     const sb = await search(pb.id, b.startAt);
     await db.update(schema.searchOptions).set({ state: "lost" }).where(and(eq(schema.searchOptions.searchId, sb.id), eq(schema.searchOptions.fieldId, f.id)));
-    expect((await reportConflict({ bookingId: b.id, reason: "other", details: "Campo allagato", actor: gestoreActor(s.gestoreId) })).status).toBe("applied");
+    expect((await legacyReportConflict({ bookingId: b.id, reason: "other", details: "Campo allagato", actor: gestoreActor(s.gestoreId) })).status).toBe("applied");
     expect(await cancel(p.id, b.id)).toEqual({ status: "cancelled" });
     expect((await optionState(sb.id, f.id))?.state).toBe("lost");
   });

@@ -22,7 +22,8 @@ import {
   type SearchView,
 } from "../../domain";
 import { domainConfig } from "../../domain/config";
-import { recordBookingCancelledByPlayer, recordConflictClosed } from "../../agent/orchestrator";
+import { retryOfferFor, retrySearchForBooking } from "../../domain/retry-search";
+import { recordBookingCancelledByPlayer, recordBookingRetried, recordConflictClosed } from "../../agent/orchestrator";
 import { requireUser } from "../../http/auth";
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 
@@ -93,10 +94,10 @@ export function cancellationOf(b: BookingRow, cf: ConflictRow | null) {
   return {
     by: b.cancelledBy,
     reason: b.cancelReason,
-    structureReason: cf && (b.cancelReason === "conflict" || b.cancelReason === "replaced") && cf.reasonCode ? { code: cf.reasonCode, details: cf.details } : null,
+    structureReason: cf && (b.cancelReason === "conflict" || b.cancelReason === "replaced" || b.cancelReason === "structure") && cf.reasonCode ? { code: cf.reasonCode, details: cf.details } : null,
   };
 }
-function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflict: ConflictRow | null | undefined, cancelledAfterConflict: boolean, notes: Array<{ id: string; text: string; createdAt: string }>) {
+function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflict: ConflictRow | null | undefined, cancelledAfterConflict: boolean, notes: Array<{ id: string; text: string; createdAt: string }>, retrySearchAvailable = false) {
   return {
     id: b.id,
     code: b.code,
@@ -117,6 +118,8 @@ function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflic
     cancelledAfterConflict: cancelledAfterConflict && b.cancelReason !== "player",
     cancellation: cancellationOf(b, conflict ?? null),
     notes,
+    // «Cerca un altro campo» (S3b): annullata dalla struttura, prima dell'inizio, una sola volta, con altre strutture da provare
+    retrySearchAvailable,
     createdAt: b.createdAt.toISOString(),
   };
 }
@@ -142,7 +145,7 @@ export async function loadBookingView(bookingId: string) {
   // l'ultimo conflitto in qualsiasi stato: serve anche a prenotazioni annullate, per mostrare il motivo
   const [cf] = await db.select().from(conflicts).where(eq(conflicts.bookingId, bookingId)).orderBy(desc(conflicts.reportedAt)).limit(1);
   const declined = row.b.status === "CANCELLED" && (await declinedBookingIds([bookingId])).has(bookingId);
-  return { row, view: bookingJson(row.b, row.s, row.fName, cf ?? null, declined, await activeNotesOf(bookingId)) };
+  return { row, view: bookingJson(row.b, row.s, row.fName, cf ?? null, declined, await activeNotesOf(bookingId), (await retryOfferFor(row.b)).length > 0) };
 }
 
 const idemKey = (req: Request, userId: string): string | undefined => {
@@ -292,10 +295,13 @@ export function playerRouter(): Router {
       : [];
     const notesOf = (bookingId: string) => noteRows.filter((n) => n.bookingId === bookingId).map((n) => ({ id: n.id, text: n.text, createdAt: n.createdAt.toISOString() }));
     res.json({
-      bookings: rows.map((x) => {
-        const cf = latest.get(x.b.id) ?? null;
-        return { ...bookingJson(x.b, x.s, x.fName, null, declined.has(x.b.id), notesOf(x.b.id)), cancellation: cancellationOf(x.b, cf) };
-      }),
+      bookings: await Promise.all(
+        rows.map(async (x) => {
+          const cf = latest.get(x.b.id) ?? null;
+          const retry = x.b.cancelReason === "structure" ? (await retryOfferFor(x.b)).length > 0 : false;
+          return { ...bookingJson(x.b, x.s, x.fName, null, declined.has(x.b.id), notesOf(x.b.id), retry), cancellation: cancellationOf(x.b, cf) };
+        }),
+      ),
     });
   });
 
@@ -346,6 +352,23 @@ export function playerRouter(): Router {
       // le chat del giocatore perdono le azioni su questa prenotazione; il modello trova la nota
       if (out.status === "cancelled") await recordBookingCancelledByPlayer(userId, bookingId, "page").catch(console.error);
       return void res.json({ status: out.status });
+    }
+    throw httpError(out.status === "not_found" ? 404 : out.status === "forbidden" ? 403 : 409, out.status);
+  });
+
+  // «Cerca un altro campo» dopo l'annullamento della struttura: nuova ricerca, stesso orario, strutture d'origine meno questa
+  r.post("/bookings/:id/retry-search", async (req, res) => {
+    const userId = requireUserId(req);
+    const out = await retrySearchForBooking({ bookingId: uuidParam(req, "id"), userId, channel: "pwa" });
+    if (out.status === "started" || out.status === "already_started") {
+      if (out.status === "started") await recordBookingRetried(userId, uuidParam(req, "id")).catch(console.error);
+      return void res.json({ status: out.status, searchId: out.searchId });
+    }
+    if (out.status === "failed") {
+      const e = out.error;
+      if (e.error === "active_search_exists") throw httpError(409, "active_search_exists");
+      if (e.error === "verification_required") throw httpError(422, "verification_required");
+      throw httpError(422, e.error);
     }
     throw httpError(out.status === "not_found" ? 404 : out.status === "forbidden" ? 403 : 409, out.status);
   });

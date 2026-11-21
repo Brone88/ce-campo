@@ -108,10 +108,24 @@ export const CONFLICT_NO_LABEL = "No, grazie";
 /** Etichetta del motivo «già occupato» lato gestore (al giocatore resta «Già occupato», vedi CONFLICT_REASON). */
 export const GESTORE_REASON_EXTERNAL = "Prenotazione esterna";
 /** «Altro» senza motivo: il gestore lo scrive, il giocatore lo legge. */
-export const ASK_CANCEL_REASON = "Qual è il motivo? Scrivimelo: lo riporto al giocatore.";
+export const ASK_CANCEL_REASON = "Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore.";
+/** Offerta dopo l'annullamento della struttura (S3b): nuova ricerca per lo stesso orario con le altre strutture della ricerca d'origine. */
+export const RETRY_OFFER_QUESTION = "Vuoi che cerchi un altro campo alla stessa ora?";
+/** In testo libero (WhatsApp, Telegram) si risponde scrivendo. */
+export const RETRY_REPLY = "Rispondimi sì.";
+/** Nell'email non si risponde scrivendo: via «Rispondimi sì.». */
+export const emailTextOf = (text: string): string => text.replace(` ${RETRY_REPLY}`, "");
+export const RETRY_OFFER_TEXT = `${RETRY_OFFER_QUESTION} ${RETRY_REPLY}`;
+/** Pulsante della scheda in chat e della pagina della prenotazione. */
+export const RETRY_YES_LABEL = "Cerca un altro campo";
+/** Conferma prima dell'annullamento (irreversibile): il motivo è quello che legge il giocatore («Già occupato», «Chiusura» o il testo del gestore). */
+export const conflictConfirmText = (code: string, p: { reason: string; details?: string | null }) =>
+  `Annullo la prenotazione #${code.replace(/^#/, "")}. Motivo per il giocatore: «${conflictReasonOf({ reason: p.reason, details: p.details ?? null }) ?? ""}»`;
+/** Sui canali testuali (WhatsApp, Telegram) la conferma è un «sì» scritto. */
+export const CONFIRM_BY_REPLY = "Rispondimi sì per confermare.";
 /** Contesto per il modello quando il gestore sceglie «Altro» su un bottone: va chiesto il motivo. */
 export const otherReasonContext = (code: string) =>
-  `(Il gestore ha scelto "Altro" per la prenotazione #${code.replace(/^#/, "")} e gli è già stato chiesto il motivo: il suo prossimo messaggio è il motivo. Usa cancel_booking con reason other e quel testo in details.)`;
+  `(Il gestore ha scelto "Altro" per la prenotazione #${code.replace(/^#/, "")} e gli è stato chiesto il motivo e se si può giocare lo stesso: il suo prossimo messaggio risponde. Se non si può giocare usa cancel_booking con reason other e il motivo in details; se si può giocare usa add_booking_note con il motivo. Se non è chiaro, chiediglielo.)`;
 
 /** Il motivo di un problema in parole: il testo del gestore se c'è, altrimenti l'etichetta (mai il codice dell'enum). */
 export const conflictReasonOf = (p: Payload): string | undefined => cut(str(p.details) ?? CONFLICT_REASON[str(p.reason) ?? ""]);
@@ -174,8 +188,8 @@ export function checkFieldChoiceRows(n: FieldChoiceInput): TemplateButton[] {
 
 /** Risposta chat dopo la segnalazione di un problema sulla prenotazione (bottone `cfr:`). */
 export function conflictReportReply(r: { status: string; reason?: string }, b: Brand = defaultBrand): string {
-  if (r.status === "applied") return `Segnalazione inviata. ${b.agentName} avvisa il giocatore.`;
-  if (r.status === "duplicate") return "Segnalazione già registrata.";
+  if (r.status === "applied") return `Prenotazione annullata. ${b.agentName} avvisa il giocatore.`;
+  if (r.status === "duplicate") return "Prenotazione già annullata.";
   if (r.reason === "details_required") return ASK_CANCEL_REASON;
   if (r.reason === "booking_not_active") return "Questa prenotazione non è più attiva: non c'è nulla da segnalare.";
   if (r.reason === "forbidden") return "Non puoi segnalare un problema su questa prenotazione.";
@@ -377,6 +391,17 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         waTemplate: { key: "exhausted", bodyParams: [formatSlot(start)].map(param), quickReplies: [`pex:${str(p.searchId) ?? ""}`] },
       };
     case "player.conflict":
+      // la struttura ha annullato la prenotazione (S3b): motivo e, se c'è altro da provare, l'offerta di una nuova ricerca
+      if (p.stage === "cancelled") {
+        return {
+          title: "Prenotazione annullata",
+          text: [`Prenotazione annullata ${codeOf(p)}`.trim(), conflictReasonOf(p), p.retryOffer === true ? RETRY_OFFER_TEXT : ""].filter(Boolean).join("\n"),
+          buttons: [],
+          voiceVariables: {},
+          // template `prenotazione_annullata` (body fisso, nessun bottone): l'offerta resta nel testo di sessione e nella chat
+          waTemplate: { key: "conflictCancelled", bodyParams: [codeOf(p), place, slot, conflictReasonOf(p)].map(param), quickReplies: [] },
+        };
+      }
       return {
         title: "Problema segnalato dalla struttura",
         // senza alternative con gli stessi vincoli non si chiede «cerco un'alternativa?»: si propone una nuova ricerca
@@ -453,7 +478,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "gestore.conflict_ack":
       return {
         title: "Segnalazione ricevuta",
-        text: `Segnalazione ricevuta ${codeOf(p)}. ${b.agentName} avvisa il giocatore.`.replace(/\s+/g, " "),
+        text: (p.stage === "cancelled" ? `Prenotazione annullata ${codeOf(p)}. ${b.agentName} avvisa il giocatore.` : `Segnalazione ricevuta ${codeOf(p)}. ${b.agentName} avvisa il giocatore.`).replace(/\s+/g, " "),
         buttons: [],
         voiceVariables: {},
       };

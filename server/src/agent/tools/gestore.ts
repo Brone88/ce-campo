@@ -3,6 +3,7 @@ import { z } from "zod";
 import { otherDetailsMissing } from "../../domain/conflict";
 import { activeNotesOf, getCalendar, NOTE_MAX, NOTE_MIN, previewDelegation, type DelegationPreview } from "../../domain";
 import { addDays, localToUtc, parseYMD } from "../../domain/time";
+import { conflictConfirmText } from "../../channels/templates";
 import { answerCheckCmd, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict, sendNote } from "../commands";
 import { dayLabel, hhmm, localInstant, slotLabel } from "../format";
 import { activeDelegations, activeExternalEvents, gestoreFields, latestConflictOf, pendingChecks, resolveGestoreBooking, structureBooking, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
@@ -426,7 +427,7 @@ export const gestoreTools = [
     name: "cancel_booking",
     roles: ["gestore"],
     description:
-      "Annulla una prenotazione già effettuata perché la struttura non può più ospitarla: il giocatore viene avvisato e può scegliere un'alternativa (senza alternative la prenotazione si annulla). Motivi: 'closure' (chiusura), 'already_busy' (prenotazione esterna), 'other' (altro: details OBBLIGATORI, il giocatore leggerà il motivo). Senza reason mostra le opzioni; con reason chiede conferma 'Invia segnalazione'. L'invio avviene solo dopo conferma esplicita.",
+      "Annulla SUBITO una prenotazione già effettuata perché la struttura non può più ospitarla: il giocatore riceve «Prenotazione annullata» con il motivo (e gli si offre di cercare un altro campo alla stessa ora) e l'orario resta bloccato in calendario. Motivi: 'closure' (chiusura), 'already_busy' (prenotazione esterna), 'other' (altro BLOCCANTE: details OBBLIGATORI, il giocatore leggerà il motivo). Se il gestore segnala «altro», chiedi il motivo e se impedisce di giocare: se impedisce di giocare usa questo tool, se si può giocare lo stesso usa add_booking_note (la prenotazione resta valida, decide il giocatore). Senza reason mostra le opzioni; con reason chiede conferma 'Annulla la prenotazione'. L'annullamento avviene solo dopo conferma esplicita.",
     parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)"), reason: oneOf(["closure", "already_busy", "other"], "Chiusura, prenotazione esterna o altro"), details: str("Motivo a parole (obbligatorio con 'other')"), confirmed: bool("Il gestore ha appena confermato l'invio") }, ["booking"]),
     schema: z.object({ booking: z.string().min(3).max(64), reason: z.enum(["already_busy", "closure", "other"]).optional(), details: z.string().max(500).optional(), confirmed: z.boolean().optional() }).strict(),
     async run(t, a) {
@@ -438,7 +439,8 @@ export const gestoreTools = [
           actions: [
             t.act(t.c.label.reasonExternal, "secondary", "conflict_report", { bookingId: b.id, reason: "already_busy", details: a.details }),
             t.act(t.c.label.reasonClosure, "secondary", "conflict_report", { bookingId: b.id, reason: "closure", details: a.details }),
-            t.act("Altro", "secondary", "conflict_report", { bookingId: b.id, reason: "other", details: a.details }),
+            // «Altro» passa sempre dalla domanda (motivo e se impedisce di giocare): mai un testo già pronto
+            t.act("Altro", "secondary", "conflict_report", { bookingId: b.id, reason: "other" }),
           ],
         });
         return { status: "reason_requested", booking: b.code };
@@ -447,10 +449,10 @@ export const gestoreTools = [
       if (otherDetailsMissing(a.reason, a.details)) return { status: "details_required", booking: b.code };
       if (requireAuth(t, `conflict:${b.id}:${a.reason}`)) {
         // il testo che il giocatore leggerà, prima del bottone di invio
-        if (a.details?.trim()) t.widgets.push({ type: "info", text: `Motivo per il giocatore: «${a.details.trim()}»` });
+        t.widgets.push({ type: "info", text: conflictConfirmText(b.code, { reason: a.reason, details: a.details?.trim() }) });
         t.widgets.push({
           type: "actions",
-          actions: [t.act("Invia segnalazione", "primary", "conflict_report", { bookingId: b.id, reason: a.reason, details: a.details }, { yes: true })],
+          actions: [t.act("Annulla la prenotazione", "primary", "conflict_report", { bookingId: b.id, reason: a.reason, details: a.details, confirm: true }, { yes: true })],
         });
         return { status: "confirmation_requested", booking: b.code };
       }

@@ -6,7 +6,7 @@ import { matchByName, stripLeadingArticles } from "../../domain/names";
 import { setPlayerHome } from "../../domain/prefs";
 import { dedupeByLabel } from "../../routes/api/geo";
 import { geocode } from "../../metering/providers/photon";
-import { acceptAlt, cancelOwnBooking, declineAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, startSearch, proposeSearch } from "../commands";
+import { acceptAlt, cancelOwnBooking, declineAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, retrySearch, startSearch, proposeSearch } from "../commands";
 import { draftToSearch, publicDraft } from "../draft";
 import { euro, slotLabel } from "../format";
 import { playerBooking, playerBookings, playerContext, resolvePlayerBooking, type BookingRowView } from "../queries";
@@ -339,7 +339,7 @@ export const playerTools = [
     name: "request_alternatives",
     roles: ["player"],
     description:
-      "Dopo un problema segnalato dalla struttura su una prenotazione, cerca alternative con gli stessi vincoli. Usalo solo se il giocatore l'ha chiesto ('Sì, cerca alternative').",
+      "SOLO per una prenotazione sospesa dalla struttura (avviso «Problema segnalato dalla struttura» con alternative; non per una prenotazione già annullata, vedi retry_search): cerca alternative con gli stessi vincoli. Usalo solo se il giocatore l'ha chiesto ('Sì, cerca alternative').",
     parameters: obj({ booking: str("Codice della prenotazione in conflitto") }, ["booking"]),
     schema: z.object({ booking: z.string().min(3).max(64) }).strict(),
     async run(t, a) {
@@ -351,7 +351,7 @@ export const playerTools = [
     name: "decline_alternatives",
     roles: ["player"],
     description:
-      "Dopo un problema segnalato dalla struttura: il giocatore non vuole nessuna alternativa (risponde «no» all'avviso o alle alternative, «annulla»). Annulla la prenotazione in conflitto e propone di riprovare con un altro orario.",
+      "SOLO per una prenotazione sospesa dalla struttura (avviso con alternative): il giocatore non vuole nessuna alternativa (risponde «no» all'avviso o alle alternative, «annulla»). Annulla la prenotazione in conflitto e propone di riprovare con un altro orario.",
     parameters: obj({ booking: str("Codice della prenotazione in conflitto") }, ["booking"]),
     schema: z.object({ booking: z.string().min(3).max(64) }).strict(),
     async run(t, a) {
@@ -398,6 +398,23 @@ export const playerTools = [
       }
       const done = await cancelOwnBooking(t, b.id);
       return { status: done.ok ? "cancelled" : "refused", message: done.text };
+    },
+  }),
+
+  defineTool({
+    name: "retry_search",
+    roles: ["player"],
+    description:
+      "Dopo che la struttura ha annullato una prenotazione, il giocatore ha risposto sì a «Vuoi che cerchi un altro campo alla stessa ora?»: avvia una NUOVA ricerca per lo stesso orario con le strutture della ricerca d'origine meno quella che ha annullato. Usalo solo dopo quel sì (altrimenti authorization_required): non cambia orario né strutture.",
+    parameters: obj({ booking: str("Codice della prenotazione annullata (CC-xxxx)") }),
+    schema: z.object({ booking: z.string().min(3).max(64).optional() }).strict(),
+    async run(t, a) {
+      const confirmed = [...t.authorized].filter((k) => k.startsWith("retry:"));
+      const ref = a.booking ?? (confirmed.length === 1 ? confirmed[0]!.slice("retry:".length) : undefined);
+      if (!ref) return { status: "which_booking", hint: "indica il codice della prenotazione annullata" };
+      const r = await retrySearch(t, ref);
+      if (r.code === "authorization_required") return { status: "authorization_required", hint: "chiedi «Vuoi che cerchi un altro campo alla stessa ora?» e attendi il sì" };
+      return { status: r.ok ? "done" : "refused", message: r.text, ...(r.code ? { code: r.code } : {}) };
     },
   }),
 

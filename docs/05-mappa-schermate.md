@@ -159,7 +159,8 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 - **Route PWA:** /gestore/prenotazioni/:id/variazione · /gestore/prenotazioni/:id/variazione/annulla · /storico/:id
 - **Regola:** 03 §7; 01 §8
-- **Backend:** POST /api/bookings/:id/conflict, POST /api/bookings/:id/alternatives/:optionId/accept, POST /api/bookings/:id/alternatives/decline
+- **Backend:** POST /api/bookings/:id/conflict (annulla subito, D27), POST /api/bookings/:id/retry-search («Cerca un altro campo»: `{ status: started | already_started, searchId }`; 403 non proprietario, 409 `not_offered` / `booking_started` / `active_search_exists`, 422 verifiche o formato), per le righe esistenti POST /api/bookings/:id/alternatives/:optionId/accept e POST /api/bookings/:id/alternatives/decline
+- **Pagina del giocatore (prenotazione annullata dalla struttura):** «Annullata dalla struttura: {motivo}.» e, se offerto (`retrySearchAvailable`), il pulsante secondario «Cerca un altro campo» che porta alla pagina della nuova ricerca.
 
 - 01 / Che cosa è cambiato?
 - 02 / Problema segnalato

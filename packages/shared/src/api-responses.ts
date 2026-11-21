@@ -195,7 +195,7 @@ export type StructureAddress = z.infer<typeof StructureAddressSchema>;
 export const CancellationSchema = z
   .object({
     by: z.enum(["player", "gestore", "system"]).nullable(),
-    reason: z.enum(["player", "conflict", "replaced"]).nullable(),
+    reason: z.enum(["player", "conflict", "replaced", "structure"]).nullable(),
     structureReason: z.object({ code: z.string(), details: z.string().nullable() }).nullable(),
   })
   .nullable();
@@ -226,6 +226,8 @@ export const BookingSchema = z.object({
   /** Annullata perché nessuna alternativa è stata autorizzata dopo il problema della struttura. */
   cancelledAfterConflict: z.boolean(),
   cancellation: CancellationSchema,
+  /** «Cerca un altro campo» offerto: annullata dalla struttura, prima dell'inizio, una sola volta. */
+  retrySearchAvailable: z.boolean().optional(),
   /** Avvisi attivi della struttura, dal piu' vecchio. */
   notes: z.array(BookingNoteViewSchema),
   createdAt: iso,
@@ -242,6 +244,7 @@ export type AlternativesResponse = z.infer<typeof AlternativesResponseSchema>;
 export const DeclinedResponseSchema = z.object({ status: z.literal("declined") });
 export const BookingNoteResponseSchema = z.object({ status: z.enum(["applied", "duplicate"]), noteId: z.string().optional() });
 export const BookingCancelResponseSchema = z.object({ status: z.enum(["cancelled", "duplicate"]) });
+export const RetrySearchResponseSchema = z.object({ status: z.enum(["started", "already_started"]), searchId: z.string().uuid() });
 export const ReplacedResponseSchema = z.object({ status: z.literal("replaced"), newBookingId: z.string(), code: z.string() });
 
 /* ───────────── Gestore ───────────── */

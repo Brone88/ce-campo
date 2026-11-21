@@ -314,7 +314,7 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     expect((await optionState(sr.id, f.id))?.state).toBe("external");
   });
 
-  it("external occupation reported AFTER the commit -> conflict opened, player told, booking never silently cancelled", async () => {
+  it("external occupation reported AFTER the commit -> booking cancelled at once (S3b), player told with the reason and a new-search offer", async () => {
     const w = world();
     const s = await w.structure();
     const f = await w.field(s.id);
@@ -338,10 +338,12 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     });
     expect(ev).toMatchObject({ status: "applied", conflictBookingIds: [b!.id] });
     const [after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b!.id));
-    expect(after!.status).toBe("CONFLICT_REPORTED");
+    expect(after).toMatchObject({ status: "CANCELLED", cancelledBy: "gestore", cancelReason: "structure" });
     const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b!.id));
-    expect(cf?.status).toBe("open");
-    expect(await outbox({ kind: "player.conflict", userId: p.id })).toHaveLength(1);
+    expect(cf?.status).toBe("declined");
+    const told = await outbox({ kind: "player.conflict", userId: p.id });
+    expect(told).toHaveLength(1);
+    expect(told[0]!.payload).toMatchObject({ stage: "cancelled", reason: "already_busy", alternatives: 0, retryOffer: true });
     expect((await auditOf(b!.id, "booking.conflict.reported")).length).toBe(1);
     expect((await optionState(sr.id, f.id))?.state).toBe("conflict");
 
@@ -349,7 +351,7 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     const p2 = await w.player({ order: [f.id], excluded: [f2.id], auto: true });
     const sr2 = await search(p2.id, start);
     expect(await bookingOfSearch(sr2.id)).toBeUndefined();
-    expect((await optionState(sr2.id, f.id))?.state).toBe("unavailable");
+    expect((await optionState(sr2.id, f.id))?.state).toBe("external");
   });
 
   it("late click after thirty minutes -> no choice timer: it books if the calendar still allows it", async () => {

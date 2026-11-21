@@ -11,6 +11,7 @@ import { loadConversation } from "../../src/agent/state";
 import { flushPlayerNotices, processRow } from "../../src/channels/dispatcher";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
 import { sent } from "../fakes/providers";
+import { legacyReportConflict } from "./legacy-conflict";
 
 type Step = (params: { input: unknown }) => { text?: string; calls?: Array<{ name: string; args: unknown }> };
 interface Item {
@@ -155,7 +156,8 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     expect(sent.whatsapp.filter((m) => m.to === x.wa.phone)).toHaveLength(1);
     // la chat WhatsApp non ha azioni salvate né opzioni numerate
     const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, x.wa.convId));
-    expect(scopeOf(c).last).toBeUndefined();
+    // come nella PWA le opzioni numerate precedenti sono azzerate
+    expect(scopeOf(c).last).toEqual({ options: [] });
   });
 
   it("player.booked: scheda «prenotato» nella PWA e testo in WhatsApp; un nuovo tentativo non duplica", async () => {
@@ -219,41 +221,83 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     expect(sent.whatsapp.filter((m) => m.to === wa.phone)).toHaveLength(1);
   });
 
-  it("player.conflict senza alternative (ricerca su una sola struttura): motivo e proposta di una nuova ricerca, nessun «Sì, cerca»", async () => {
+  it("player.conflict (S3b) su una sola struttura: annullata subito, motivo e nessuna offerta di un altro campo", async () => {
     const x = await bookedOnlyHere(85);
     await reportConflict({ bookingId: x.b.id, reason: "other", details: "Campo allagato", actor: gestoreActor(x.s.gestoreId) });
     const [row] = await outbox({ kind: "player.conflict", userId: x.p.id });
-    expect((row!.payload as { alternatives?: number }).alternatives).toBe(0);
-    // le strutture della ricerca d'origine arrivano al modello per riprovare con le stesse a un altro orario
-    expect((row!.payload as { searchStructures?: string[] }).searchStructures).toEqual([x.s.name]);
+    expect(row!.payload).toMatchObject({ stage: "cancelled", alternatives: 0, retryOffer: false, searchStructures: [] });
     fakeOpenAI();
     await dispatch("player.conflict", x.p.id);
     const pwa = (await pwaOf(x.p.id))!;
     const [msg] = await messagesOf(pwa.id);
-    expect(msg!.text).toContain("Problema segnalato dalla struttura");
-    expect(msg!.text).toContain("Campo allagato");
-    // niente da autorizzare: la prenotazione si è già chiusa e l'avviso lo dice prima di proporre di riprovare
-    expect(msg!.text).toContain("Campo allagato. Prenotazione annullata. ");
-    expect(msg!.text).toContain("Vuoi riprovare con un altro orario?");
-    expect(msg!.text).not.toContain("Vuoi che cerchi");
-    expect(msg!.text).not.toContain("Apri l'app");
+    expect(msg!.text).toBe("Prenotazione annullata: Campo allagato.");
     const card = cards(msg!.widgets as ChatWidget[])[0]!;
     expect(card).toMatchObject({ state: "unavailable", statusLabel: "Annullata" });
     expect(card.actions ?? []).toEqual([]);
+    expect(Object.values(scopeOf(pwa).pending)).toEqual([]);
     const [closed] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, x.b.id));
-    expect(closed!.status).toBe("CANCELLED");
-    expect(Object.values(scopeOf(pwa).pending).map((p) => p.command)).not.toContain("alt_request");
-    // WhatsApp/Telegram: la cronologia ha il testo di sessione senza la domanda sull'alternativa
+    expect(closed).toMatchObject({ status: "CANCELLED", cancelReason: "structure" });
     const wa = await messagesOf(x.wa.convId);
     expect(wa).toHaveLength(1);
-    expect(wa[0]!.text).toContain("Problema segnalato dalla struttura");
-    expect(wa[0]!.text).toContain("Campo allagato");
-    expect(wa[0]!.text).toContain("Prenotazione annullata.");
-    expect(wa[0]!.text).toContain("Vuoi riprovare con un altro orario?");
-    expect(wa[0]!.text).not.toContain("Vuoi che cerchi");
+    expect(wa[0]!.text).toBe("Prenotazione annullata #" + x.b.code.replace(/^#/, "") + "\nCampo allagato");
   });
 
-  it("«Sì, cerca» su un vecchio avviso di una prenotazione già annullata: l'esito è già dato, Orietta propone una nuova ricerca", async () => {
+  /** Segnalazione vera (S3b) su una prenotazione la cui ricerca aveva altre strutture: annullata, con l'offerta «cerca un altro campo». */
+  async function cancelledWithOffer(day: number) {
+    const x = await conflictWithAlternative(day, true);
+    return x;
+  }
+
+  it("player.conflict (S3b) con altre strutture: offerta «Vuoi che cerchi un altro campo alla stessa ora?» con pulsanti in PWA e «sì» silenzioso in WhatsApp", async () => {
+    const x = await cancelledWithOffer(103);
+    const wa = await withWhatsApp(x.p.id);
+    fakeOpenAI();
+    await dispatch("player.conflict", x.p.id);
+    const pwa = (await pwaOf(x.p.id))!;
+    const [msg] = await messagesOf(pwa.id);
+    expect(msg!.text).toBe("Prenotazione annullata: Già occupato. Vuoi che cerchi un altro campo alla stessa ora?");
+    const acts = (msg!.widgets as ChatWidget[]).flatMap((wd) => (wd.type === "actions" ? wd.actions : []));
+    expect(acts.map((a) => [a.label, a.action.type === "command" ? a.action.command : ""])).toEqual([["Cerca un altro campo", "retry_search"], ["No, grazie", "retry_skip"]]);
+    expect((await messagesOf(wa.convId))[0]!.text).toContain("Vuoi che cerchi un altro campo alla stessa ora? Rispondimi sì.");
+  });
+
+  it("«Cerca un altro campo» (PWA): nuova ricerca per lo stesso orario con le altre strutture, una sola volta", async () => {
+    const x = await cancelledWithOffer(104);
+    fakeOpenAI();
+    await dispatch("player.conflict", x.p.id);
+    const pwa = (await pwaOf(x.p.id))!;
+    const acts = (await messagesOf(pwa.id))[0]!.widgets as ChatWidget[];
+    const yes = acts.flatMap((wd) => (wd.type === "actions" ? wd.actions : [])).find((a) => a.label === "Cerca un altro campo")!;
+    const r = await turn(x.p.id, { actionId: yes.id });
+    expect(r.messages.length).toBeGreaterThan(0);
+    const started = (await db.select().from(schema.searches).where(and(eq(schema.searches.userId, x.p.id), eq(schema.searches.startAt, x.b.startAt)))).find((r) => r.id !== x.b.searchId);
+    expect(started).toBeTruthy();
+    const opts = await db.select().from(schema.searchOptions).where(eq(schema.searchOptions.searchId, started!.id));
+    expect([...new Set(opts.map((o) => o.structureId))]).toEqual([x.s2.id]);
+    expect(Object.values(scopeOf(await pwaOf(x.p.id)).pending).filter((a) => a.command.startsWith("retry_"))).toEqual([]);
+  });
+
+  it("«sì» scritto su WhatsApp dopo l'annullamento: il modello chiama retry_search e parte la ricerca", async () => {
+    const x = await cancelledWithOffer(105);
+    const wa = await withWhatsApp(x.p.id);
+    fakeOpenAI();
+    await dispatch("player.conflict", x.p.id);
+    const sc = scopeOf((await db.select().from(schema.conversations).where(eq(schema.conversations.id, wa.convId)).then((r) => r[0])) as { scope: unknown });
+    expect(sc.last?.options).toEqual([expect.objectContaining({ yes: true, silent: true, label: "Cerca un altro campo" })]);
+    expect((await messagesOf(wa.convId))[0]!.text).toContain("Vuoi che cerchi un altro campo alla stessa ora? Rispondimi sì.");
+    fakeOpenAI([() => ({ calls: [{ name: "retry_search", args: { booking: x.b.id } }] }), () => ({ text: "Cerco." })]);
+    await turn(x.p.id, { text: "sì" }, "whatsapp", wa.phone);
+    const found = await db.select().from(schema.searches).where(and(eq(schema.searches.userId, x.p.id), eq(schema.searches.startAt, x.b.startAt)));
+    expect(found.length).toBe(2);
+    // senza il sì il tool non parte
+    const y = await cancelledWithOffer(106);
+    const wb = await withWhatsApp(y.p.id);
+    fakeOpenAI([() => ({ calls: [{ name: "retry_search", args: { booking: y.b.id } }] }), () => ({ text: "Mi serve il sì." })]);
+    await turn(y.p.id, { text: "boh" }, "whatsapp", wb.phone);
+    expect((await db.select().from(schema.searches).where(and(eq(schema.searches.userId, y.p.id), eq(schema.searches.startAt, y.b.startAt)))).length).toBe(1);
+  });
+
+  it("«Sì, cerca» su un vecchio avviso di una prenotazione annullata dalla struttura: non più disponibile (l'offerta è «cerca un altro campo»)", async () => {
     const x = await bookedOnlyHere(86);
     await reportConflict({ bookingId: x.b.id, reason: "already_busy", actor: gestoreActor(x.s.gestoreId) });
     fakeOpenAI();
@@ -264,8 +308,9 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
       externalKey: x.wa.phone,
       input: { tap: { label: "Sì, cerca", command: "alt_request", args: { bookingId: x.b.id }, idempotencyKey: "pcf-none-1" } },
     });
-    expect(r.plainText).toContain("Prenotazione annullata. Vuoi riprovare con un altro orario?");
-    expect(r.plainText).not.toContain("Per ora nessun campo");
+    // annullata subito dalla struttura (D27): l'azione è quella dell'offerta «cerca un altro campo», non il vecchio «Sì, cerca»
+    expect(r.plainText).toContain("Questa azione non è più disponibile.");
+    expect(r.plainText).not.toContain("Vuoi riprovare con un altro orario?");
   });
 
   it("la memoria del modello: addConversationItems nell'operazione del dispatcher, col testo completo; senza conversazione OpenAI finisce nelle note", async () => {
@@ -399,7 +444,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     await delegate(s2, f2.id, start);
     const p = await w2.player({ order: [f1.id, f2.id], auto: true });
     const b = (await bookingOfSearch((await search(p.id, start)).id))!;
-    await reportConflict({ bookingId: b.id, reason: "already_busy", actor: gestoreActor(s1.gestoreId) });
+    await legacyReportConflict({ bookingId: b.id, reason: "already_busy", actor: gestoreActor(s1.gestoreId) });
     fakeOpenAI();
     await dispatch("player.conflict", p.id);
     const pwa = (await pwaOf(p.id))!;
@@ -432,7 +477,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
   });
 
   /** Problema segnalato con un'alternativa vera (due strutture delegate), avviso già in chat PWA. */
-  async function conflictWithAlternative(day: number) {
+  async function conflictWithAlternative(day: number, fresh = false) {
     const w2 = new World();
     afterAllCleanups.push(() => w2.cleanup());
     const s1 = await w2.structure();
@@ -444,7 +489,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     await delegate(s2, f2.id, start);
     const p = await w2.player({ order: [f1.id, f2.id], auto: true });
     const b = (await bookingOfSearch((await search(p.id, start)).id))!;
-    await reportConflict({ bookingId: b.id, reason: "already_busy", actor: gestoreActor(s1.gestoreId) });
+    await (fresh ? reportConflict : legacyReportConflict)({ bookingId: b.id, reason: "already_busy", actor: gestoreActor(s1.gestoreId) });
     return { p, b, s1, s2, f1, f2 };
   }
   const closedState = async (bookingId: string) => {
@@ -545,7 +590,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const others = (await db.select({ id: schema.structures.id }).from(schema.structures)).map((r) => r.id).filter((id) => id !== s1.id && id !== s2.id);
     const p = await w2.player({ order: [f1.id, f2.id], auto: true });
     const b = (await bookingOfSearch((await search(p.id, start, { orderedStructureIds: [s1.id, s2.id], excludedStructureIds: others })).id))!;
-    await reportConflict({ bookingId: b.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) });
+    await legacyReportConflict({ bookingId: b.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) });
     // l'alternativa si occupa dopo l'avviso
     await recordExternalEvent({ structureId: s2.id, fieldId: f2.id, from: start, to: new Date(start.getTime() + 90 * 60_000), actor: gestoreActor(s2.gestoreId) });
     fakeOpenAI();

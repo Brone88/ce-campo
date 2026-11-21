@@ -66,9 +66,33 @@ describe("templates", () => {
       const p = { ...base, bookingId: CHECK, code: "CC-7", reason: "other", details: "Torneo aziendale" };
       expect(renderNotification("player.conflict", p, brand).waTemplate!.bodyParams[3]).toBe("Torneo aziendale");
       const { conflictReportReply, ASK_CANCEL_REASON, otherReasonContext } = await import("../src/channels/templates");
-      expect(conflictReportReply({ status: "rejected", reason: "details_required" })).toBe("Qual è il motivo? Scrivimelo: lo riporto al giocatore.");
-      expect(ASK_CANCEL_REASON).toBe("Qual è il motivo? Scrivimelo: lo riporto al giocatore.");
-      expect(otherReasonContext("CC-7")).toBe('(Il gestore ha scelto "Altro" per la prenotazione #CC-7 e gli è già stato chiesto il motivo: il suo prossimo messaggio è il motivo. Usa cancel_booking con reason other e quel testo in details.)');
+      expect(conflictReportReply({ status: "rejected", reason: "details_required" })).toBe("Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore.");
+      expect(ASK_CANCEL_REASON).toBe("Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore.");
+      expect(otherReasonContext("CC-7")).toBe('(Il gestore ha scelto "Altro" per la prenotazione #CC-7 e gli è stato chiesto il motivo e se si può giocare lo stesso: il suo prossimo messaggio risponde. Se non si può giocare usa cancel_booking con reason other e il motivo in details; se si può giocare usa add_booking_note con il motivo. Se non è chiaro, chiediglielo.)');
+    });
+    it("player.conflict annullata dalla struttura (S3b): titolo, motivo e offerta «cerca un altro campo»; il template resta prenotazione_annullata senza bottoni", () => {
+      const p = { ...base, bookingId: CHECK, code: "CC-7", stage: "cancelled", alternatives: 0, reason: "other", details: "Campo allagato", retryOffer: true };
+      const r = renderNotification("player.conflict", p, brand);
+      expect(r.title).toBe("Prenotazione annullata");
+      expect(r.text).toBe("Prenotazione annullata #CC-7\nCampo allagato\nVuoi che cerchi un altro campo alla stessa ora? Rispondimi sì.");
+      expect(r.waTemplate).toMatchObject({ key: "conflictCancelled", quickReplies: [] });
+      expect(r.waTemplate!.bodyParams[3]).toBe("Campo allagato");
+      // senza altre strutture da provare l'offerta non c'è
+      expect(renderNotification("player.conflict", { ...p, retryOffer: false }, brand).text).toBe("Prenotazione annullata #CC-7\nCampo allagato");
+      expect(renderNotification("player.conflict", { ...p, retryOffer: false, details: null, reason: "closure" }, brand).text).toBe("Prenotazione annullata #CC-7\nChiusura");
+    });
+    it("email: l'offerta resta ma senza «Rispondimi sì.»", async () => {
+      const { emailTextOf } = await import("../src/channels/templates");
+      const p = { ...base, bookingId: CHECK, code: "CC-7", stage: "cancelled", alternatives: 0, reason: "closure", retryOffer: true };
+      const text = renderNotification("player.conflict", p, brand).text;
+      expect(text).toContain("Rispondimi sì.");
+      expect(emailTextOf(text)).toBe("Prenotazione annullata #CC-7\nChiusura\nVuoi che cerchi un altro campo alla stessa ora?");
+    });
+    it("gestore.conflict_ack: annullata; conferma prima dell'annullamento", async () => {
+      const { conflictConfirmText } = await import("../src/channels/templates");
+      expect(renderNotification("gestore.conflict_ack", { code: "CC-7", stage: "cancelled" }, brand).text).toBe("Prenotazione annullata #CC-7. " + brand.agentName + " avvisa il giocatore.");
+      expect(conflictConfirmText("CC-7", { reason: "already_busy" })).toBe("Annullo la prenotazione #CC-7. Motivo per il giocatore: «Già occupato»");
+      expect(conflictConfirmText("#CC-7", { reason: "other", details: "Campo allagato" })).toBe("Annullo la prenotazione #CC-7. Motivo per il giocatore: «Campo allagato»");
     });
     it("player.conflict con alternative: il testo libero porta anche il motivo", () => {
       const p = { ...base, bookingId: CHECK, code: "CC-7", reason: "other", details: "Torneo aziendale", alternatives: 2 };

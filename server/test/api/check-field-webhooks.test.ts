@@ -334,20 +334,117 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
     const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, externalKey));
     return ((c?.scope as { agent?: { notes?: string[] } } | undefined)?.agent?.notes ?? []) as string[];
   };
-  const OTHER_NOTE = (code: string) => `(Il gestore ha scelto "Altro" per la prenotazione #${code} e gli è già stato chiesto il motivo: il suo prossimo messaggio è il motivo. Usa cancel_booking con reason other e quel testo in details.)`;
+  const OTHER_NOTE = (code: string) => `(Il gestore ha scelto "Altro" per la prenotazione #${code} e gli è stato chiesto il motivo e se si può giocare lo stesso: il suo prossimo messaggio risponde. Se non si può giocare usa cancel_booking con reason other e il motivo in details; se si può giocare usa add_booking_note con il motivo. Se non è chiaro, chiediglielo.)`;
 
   it("WhatsApp: cfr:o non segnala: risposta fissa «Qual è il motivo?» e nota per il modello nella chat; cfr:c segnala come prima", async () => {
     const x = await booked(74);
     expect((await wa(x.phone, `cfr:${x.b.id}:o`)).status).toBe(200);
-    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain("Qual è il motivo? Scrivimelo: lo riporto al giocatore."), { timeout: 8000 });
+    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain("Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore."), { timeout: 8000 });
     await vi.waitFor(async () => expect(await notesOf(x.phone)).toContain(OTHER_NOTE(x.b.code)), { timeout: 8000 });
     expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
 
+    // cfr:c non annulla al tocco: conferma con un «sì» scritto, azione silenziosa nella chat del gestore
     await wa(x.phone, `cfr:${x.b.id}:c`);
+    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain(`Annullo la prenotazione #${x.b.code}. Motivo per il giocatore: «Chiusura». Rispondimi sì per confermare.`), { timeout: 8000 });
+    expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
+    const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, x.phone));
+    const agent = (conv!.scope as { agent: { pending: Record<string, { command: string; args: Record<string, unknown> }>; last?: { options: Array<{ yes?: boolean; silent?: boolean }> } } }).agent;
+    expect(Object.values(agent.pending).some((p) => p.command === "conflict_report" && p.args.reason === "closure" && p.args.confirm === true)).toBe(true);
+    expect(agent.last?.options).toEqual([expect.objectContaining({ yes: true, silent: true })]);
+    // la conferma esplicita (l'azione silenziosa eseguita) annulla
+    const { handleTurn } = await import("../../src/agent");
+    const actionId = Object.entries(agent.pending).find(([, p]) => p.command === "conflict_report")![0];
+    await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "whatsapp", externalKey: x.phone, input: { actionId } });
     await vi.waitFor(async () => expect((await state(x.b.id)).conflicts).toBe(1), { timeout: 8000 });
-    // già in conflitto: «Segnalazione già registrata.», non lo stale
+    expect((await state(x.b.id)).booking).toBe("CANCELLED");
+    // già annullata: «Prenotazione già annullata.», non lo stale
     await wa(x.phone, `cfr:${x.b.id}:o`);
-    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain("Segnalazione già registrata."), { timeout: 8000 });
+    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain("Prenotazione già annullata."), { timeout: 8000 });
+  });
+
+  /** Messaggio scritto dal gestore (non un tocco). */
+  const waText = (from: string, body: string) =>
+    request(app)
+      .post("/webhooks/telnyx-whatsapp")
+      .set("Content-Type", "application/json")
+      .send(JSON.stringify({ data: { event_type: "whatsapp.messages", id: randomUUID(), payload: { messages: [{ id: randomUUID(), from, type: "text", text: { body } }] } } }));
+  const tgText = (from: string, text: string) =>
+    request(app)
+      .post("/webhooks/telegram")
+      .set("X-Telegram-Bot-Api-Secret-Token", env.TELEGRAM_WEBHOOK_SECRET!)
+      .send({ update_id: Math.floor(Math.random() * 2e9), message: { message_id: 7, from: { id: Number(from) }, chat: { id: Number(from), type: "private" }, text } });
+  const armedPending = async (key: string) => {
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, key));
+    return { conv: c!, pending: ((c!.scope as { agent: { pending: Record<string, { command: string; createdAt: string; args: Record<string, unknown> }> } }).agent.pending ?? {}) };
+  };
+  const armedOn = async (key: string) => Object.entries((await armedPending(key)).pending).find(([, p]) => p.command === "conflict_report" && p.args.confirm === true);
+
+  it("WhatsApp: «sì» scritto dopo cfr:c annulla (nessun modello); oltre 10 minuti scade; un altro avviso al gestore la disarma", async () => {
+    const x = await booked(81);
+    await wa(x.phone, `cfr:${x.b.id}:c`);
+    await vi.waitFor(async () => expect(await armedOn(x.phone)).toBeTruthy(), { timeout: 8000 });
+    expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
+    await waText(x.phone, "sì");
+    await vi.waitFor(async () => expect((await state(x.b.id)).booking).toBe("CANCELLED"), { timeout: 8000 });
+    await vi.waitFor(async () => expect(await armedOn(x.phone)).toBeUndefined(), { timeout: 8000 });
+
+    // scaduta: dopo 10 minuti il «sì» non annulla e lo dice
+    const y = await booked(82);
+    await wa(y.phone, `cfr:${y.b.id}:a`);
+    await vi.waitFor(async () => expect(await armedOn(y.phone)).toBeTruthy(), { timeout: 8000 });
+    const { conv, pending } = await armedPending(y.phone);
+    const [id, p] = Object.entries(pending).find(([, q]) => q.command === "conflict_report")!;
+    const scope = conv.scope as { agent: { pending: Record<string, unknown> } };
+    scope.agent.pending[id] = { ...p, createdAt: new Date(Date.now() - 11 * 60_000).toISOString() };
+    await db.update(schema.conversations).set({ scope }).where(eq(schema.conversations.id, conv.id));
+    await waText(y.phone, "sì");
+    await vi.waitFor(() => expect(lastSent(sent.whatsapp, y.phone)).toContain(`La conferma è scaduta: se vuoi ancora annullare la prenotazione #${y.b.code} scrivimelo.`), { timeout: 8000 });
+    expect(await state(y.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
+
+    // un altro avviso arrivato nella chat del gestore: la conferma non vale più
+    const z = await booked(83);
+    await wa(z.phone, `cfr:${z.b.id}:c`);
+    await vi.waitFor(async () => expect(await armedOn(z.phone)).toBeTruthy(), { timeout: 8000 });
+    await db.update(schema.structures).set({ preferredChannel: "whatsapp" }).where(eq(schema.structures.id, z.s.id));
+    const [row] = await db.insert(schema.notificationsOutbox).values({ kind: "gestore.conflict_ack", structureId: z.s.id, userId: z.s.gestoreId, bookingId: z.b.id, payload: { code: z.b.code, stage: "reported" } }).returning();
+    const { processRow } = await import("../../src/channels/dispatcher");
+    await processRow({ ...row!, attempts: 1 });
+    expect(await armedOn(z.phone)).toBeUndefined();
+    await waText(z.phone, "sì");
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await state(z.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
+  });
+
+  it("Telegram: «sì» scritto dopo cfr:a annulla; scaduta non annulla; un altro avviso la disarma", async () => {
+    const x = await booked(84);
+    await tg(x.tgId, `cfr:${x.b.id}:a`);
+    await vi.waitFor(async () => expect(await armedOn(x.tgId)).toBeTruthy(), { timeout: 8000 });
+    await tgText(x.tgId, "sì");
+    await vi.waitFor(async () => expect((await state(x.b.id)).booking).toBe("CANCELLED"), { timeout: 8000 });
+
+    const y = await booked(85);
+    await tg(y.tgId, `cfr:${y.b.id}:c`);
+    await vi.waitFor(async () => expect(await armedOn(y.tgId)).toBeTruthy(), { timeout: 8000 });
+    const { conv, pending } = await armedPending(y.tgId);
+    const [id, p] = Object.entries(pending).find(([, q]) => q.command === "conflict_report")!;
+    const scope = conv.scope as { agent: { pending: Record<string, unknown> } };
+    scope.agent.pending[id] = { ...p, createdAt: new Date(Date.now() - 11 * 60_000).toISOString() };
+    await db.update(schema.conversations).set({ scope }).where(eq(schema.conversations.id, conv.id));
+    await tgText(y.tgId, "sì");
+    await vi.waitFor(() => expect(lastSent(sent.telegram, y.tgId)).toContain(`La conferma è scaduta: se vuoi ancora annullare la prenotazione #${y.b.code} scrivimelo.`), { timeout: 8000 });
+    expect(await state(y.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
+
+    const z = await booked(86);
+    await tg(z.tgId, `cfr:${z.b.id}:c`);
+    await vi.waitFor(async () => expect(await armedOn(z.tgId)).toBeTruthy(), { timeout: 8000 });
+    await db.update(schema.structures).set({ preferredChannel: "telegram" }).where(eq(schema.structures.id, z.s.id));
+    const [row] = await db.insert(schema.notificationsOutbox).values({ kind: "gestore.conflict_ack", structureId: z.s.id, userId: z.s.gestoreId, bookingId: z.b.id, payload: { code: z.b.code, stage: "reported" } }).returning();
+    const { processRow } = await import("../../src/channels/dispatcher");
+    await processRow({ ...row!, attempts: 1 });
+    expect(await armedOn(z.tgId)).toBeUndefined();
+    await tgText(z.tgId, "sì");
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await state(z.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
   });
 
   it("WhatsApp: cfr:o di un altro gestore o su una prenotazione inesistente: non più attiva, nessuna nota", async () => {
@@ -362,7 +459,7 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
   it("Telegram: cfr:o invia la domanda fissa, registra la nota e non segnala; cfr:a segnala; altro gestore: non più attiva", async () => {
     const x = await booked(77);
     expect((await tg(x.tgId, `cfr:${x.b.id}:o`)).status).toBe(200);
-    await vi.waitFor(() => expect(lastSent(sent.telegram, x.tgId)).toContain("Qual è il motivo? Scrivimelo: lo riporto al giocatore."), { timeout: 8000 });
+    await vi.waitFor(() => expect(lastSent(sent.telegram, x.tgId)).toContain("Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore."), { timeout: 8000 });
     await vi.waitFor(async () => expect(await notesOf(x.tgId)).toContain(OTHER_NOTE(x.b.code)), { timeout: 8000 });
     expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
 
@@ -372,7 +469,8 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
     expect(await notesOf(y.tgId)).toEqual([]);
 
     await tg(x.tgId, `cfr:${x.b.id}:a`);
-    await vi.waitFor(async () => expect((await state(x.b.id)).conflicts).toBe(1), { timeout: 8000 });
+    await vi.waitFor(() => expect(lastSent(sent.telegram, x.tgId)).toContain(`Annullo la prenotazione #${x.b.code}. Motivo per il giocatore: «Già occupato». Rispondimi sì per confermare.`), { timeout: 8000 });
+    expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
   });
 
   it("resolveGestoreOtherTap: ask con nota col codice; duplicate se già in conflitto; stale per altra struttura o ruolo giocatore", async () => {

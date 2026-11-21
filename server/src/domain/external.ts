@@ -156,6 +156,8 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
         eq(bookings.status, "BOOKED"),
         lt(bookings.startAt, p.to),
         gt(bookings.endAt, p.from),
+        // a finished booking is not cancelled by a later calendar event
+        gt(bookings.endAt, new Date()),
         p.skipBookingId ? ne(bookings.id, p.skipBookingId) : sql`true`,
       ),
     );

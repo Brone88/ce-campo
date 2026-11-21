@@ -29,8 +29,8 @@ import { sendPush } from "./push";
 import { fallbackChannelsFor, resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
 import { nextCallTime } from "../domain/phone";
 import { audit } from "../domain/tx";
-import { PLAYER_NOTICE_KINDS, recordPlayerNotice, type PlayerNoticeKind } from "../agent/orchestrator";
-import { renderNotification, type WaTemplate } from "./templates";
+import { PLAYER_NOTICE_KINDS, disarmGestoreConfirmation, recordPlayerNotice, type PlayerNoticeKind } from "../agent/orchestrator";
+import { renderNotification, RETRY_OFFER_TEXT, emailTextOf, type WaTemplate } from "./templates";
 import { isOnActiveCall, markActiveCall, setVoiceContext } from "./voice-context";
 import { bindAssistantVariables, buildAssistantVariables } from "./voice-variables";
 
@@ -184,6 +184,12 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
             bodyParams: tpl.bodyParams,
             quickReplies: tpl.quickReplies,
           });
+          // il template `prenotazione_annullata` ha il corpo fisso: l'offerta «Vuoi che cerchi un altro campo…» segue come messaggio
+          // di sessione, solo se la finestra di 24h è aperta (altrimenti WhatsApp lo rifiuta: si ignora, l'offerta resta in chat e in pagina)
+          const offer = renderPayload(row);
+          if (kind === "player.conflict" && offer.stage === "cancelled" && offer.retryOffer === true) {
+            await sendWhatsAppText(target.address, RETRY_OFFER_TEXT).catch((e2) => console.warn(`[dispatcher] ${kind} ${row.id}: offerta di ricerca non inviata: ${(e2 as Error).message}`));
+          }
           return { status: "sent", providerRef: res.providerRef };
         } catch (e) {
           // Template rifiutato (non approvato, parametri…): al giocatore non c'è altro canale di ripiego, quindi una volta
@@ -207,7 +213,7 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
       const res = await sendEmail({
         to: target.address,
         subject: `${brand.serviceName} - ${r.title}`,
-        html: `<p>${escapeHtml(r.text).replace(/\n/g, "<br>")}</p>`,
+        html: `<p>${escapeHtml(emailTextOf(r.text)).replace(/\n/g, "<br>")}</p>`,
       });
       return { status: "sent", providerRef: res.providerRef };
     }
@@ -309,6 +315,10 @@ export async function processRow(row: OutboxRow): Promise<void> {
         }
       }
     });
+    // un avviso al gestore su WhatsApp/Telegram: una conferma di annullamento armata prima non vale più
+    if (!PLAYER_KINDS.has(kind) && (chosen.channel === "whatsapp" || chosen.channel === "telegram")) {
+      await disarmGestoreConfirmation(chosen.channel, chosen.address).catch((e) => console.error("[dispatcher] disarm failed:", (e as Error).message));
+    }
     await db
       .update(outbox)
       .set({ status: outcome.status, providerRef: outcome.providerRef ?? null, sentAt: new Date(), lastError: outcome.note ?? null })

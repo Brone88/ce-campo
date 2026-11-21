@@ -7,7 +7,7 @@
 import { and, count, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { ChatActionInput, ChatCommand, ChatWidget } from "@cecampo/shared";
 import { brand, env } from "../config/env";
-import { CONFLICT_CANCELLED, CONFLICT_NO_LABEL, CONFLICT_QUESTION, CONFLICT_YES_LABEL, conflictReasonOf, formatSlot, renderNotification } from "../channels/templates";
+import { CONFLICT_CANCELLED, CONFLICT_NO_LABEL, CONFLICT_QUESTION, CONFLICT_YES_LABEL, RETRY_OFFER_QUESTION, RETRY_YES_LABEL, conflictReasonOf, formatSlot, renderNotification } from "../channels/templates";
 import { db, schema } from "../db/client";
 import { bus, getSearch } from "../domain";
 import { runInOperation, type OperationContext } from "../metering";
@@ -233,6 +233,21 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
       const r = await runPending(t, opt.actionId, undefined, (await findAction(conv.id, conv.scope, opt.actionId))?.siblingIds ?? []);
       assistantText = r.text;
       removed = r.removed;
+    } else if (armedConflictOf(conv.scope) && confirmsReply(userText, true)) {
+      // «sì» scritto dopo il tocco su «Chiusura» / «Prenotazione esterna»: esegue la conferma armata, senza il modello
+      const armed = armedConflictOf(conv.scope)!;
+      if (Date.now() - armed.createdAt > ARMED_CONFIRM_TTL_MS) {
+        delete conv.scope.pending[armed.id];
+        conv.scope.last = { options: [] };
+        const [bk] = await db.select({ code: schema.bookings.code }).from(schema.bookings).where(eq(schema.bookings.id, armed.bookingId));
+        assistantText = `La conferma è scaduta: se vuoi ancora annullare la prenotazione #${(bk?.code ?? "").replace(/^#/, "")} scrivimelo.`;
+      } else {
+        deterministic = true;
+        executedLabel = "Annulla la prenotazione";
+        const r = await runPending(t, armed.id, undefined, []);
+        assistantText = r.text;
+        removed = r.removed;
+      }
     } else {
       markConfirmation(t, userText);
       assistantText = await guardedModelTurn(t, userText);
@@ -356,7 +371,7 @@ function noticeKeyOf(kind: PlayerNoticeKind, payload: Record<string, unknown>, b
 }
 
 /** Testo per il modello: tutto cio che serve a rispondere a «perché è saltata?» (struttura, campo, orario, codice, motivo). */
-function noticeModelText(kind: PlayerNoticeKind, p: Record<string, unknown>): string {
+function noticeModelText(kind: PlayerNoticeKind, p: Record<string, unknown>, textChannel = false): string {
   const place = [asStr(p.structureName), asStr(p.fieldName)].filter(Boolean).join(" · ");
   const start = asStr(p.startAt) ? new Date(asStr(p.startAt)!) : undefined;
   const end = asStr(p.endAt) ? new Date(asStr(p.endAt)!) : undefined;
@@ -375,6 +390,15 @@ function noticeModelText(kind: PlayerNoticeKind, p: Record<string, unknown>): st
       return `Avviso della struttura per ${code}${what ? ` (${what})` : ""}: «${asStr(p.text) ?? ""}». La prenotazione resta valida.`.replace(/\s+/g, " ");
     case "player.conflict": {
       const reason = conflictReasonOf(p);
+      if (p.stage === "cancelled") {
+        const names = Array.isArray(p.searchStructures) && p.searchStructures.length ? ` (${(p.searchStructures as string[]).join(", ")})` : "";
+        const offer = p.retryOffer === true
+          ? textChannel
+            ? ` Offerta forse non recapitata: «Vuoi che cerchi un altro campo alla stessa ora?» con le altre strutture della ricerca${names}. Se il giocatore scrive, riproponila; se risponde sì chiama retry_search, se risponde no non fare nulla.`
+            : ` Al giocatore è stato chiesto se vuole cercare un altro campo alla stessa ora con le altre strutture della ricerca${names}: se risponde sì chiama retry_search, se risponde no non fare nulla.`
+          : "";
+        return `Avviso al giocatore: la struttura ha annullato la prenotazione ${code}${what ? ` (${what})` : ""}${reason ? `: ${reason}` : ""}.${offer}`.replace(/\s+/g, " ");
+      }
       const next =
         p.alternatives === 0
           ? `Non ci sono alternative con gli stessi vincoli: la prenotazione è già annullata e si può proporre una nuova ricerca a un altro orario con le stesse strutture${Array.isArray(p.searchStructures) && p.searchStructures.length ? ` (${(p.searchStructures as string[]).join(", ")})` : ""}, alternatives «none».`
@@ -467,9 +491,49 @@ export async function recordBookingCancelledByPlayer(userId: string, bookingId: 
 }
 
 /**
+ * Il giocatore ha fatto partire «Cerca un altro campo» dalla pagina: nelle sue chat l'offerta non c'è più e il modello ne trova la nota.
+ */
+export async function recordBookingRetried(userId: string, bookingId: string): Promise<void> {
+  const user = await loadAgentUser(userId, "player");
+  if (!user) return;
+  const rows = await db
+    .select({ channel: schema.conversations.channel, externalKey: schema.conversations.externalKey })
+    .from(schema.conversations)
+    .where(and(eq(schema.conversations.userId, userId), eq(schema.conversations.role, "player")));
+  const [bk] = await db.select({ code: schema.bookings.code }).from(schema.bookings).where(eq(schema.bookings.id, bookingId));
+  await Promise.allSettled(
+    rows.map((r) =>
+      enqueue(`${r.channel}:${r.externalKey}`, async () => {
+        const conv = await loadConversation(r.channel as AgentChannel, r.externalKey, user);
+        retireConflictActions(conv.scope, bookingId);
+        conv.scope.notes = [...conv.scope.notes, `Dalla pagina della prenotazione il giocatore ha già avviato la ricerca di un altro campo alla stessa ora (prenotazione ${bk?.code ?? bookingId}): non rifarla.`];
+        await saveScope(conv);
+      }).catch((e) => console.error("[agent] retry note failed:", (e as Error).message)),
+    ),
+  );
+}
+
+/**
  * Nota per il modello nella chat di un gestore (nessun messaggio, nessun turno): il prossimo messaggio scritto la trova.
  * Passa dalla coda dei turni della chat, come gli avvisi del giocatore.
  */
+/**
+ * Conferma dell'annullamento sui canali testuali (WhatsApp, Telegram): nella chat del gestore una azione «sì» silenziosa e una nota per
+ * il modello. Il tocco sul pulsante non annulla: solo un «sì» scritto autorizza `cancel_booking`.
+ */
+export async function armGestoreConflictConfirmation(userId: string, channel: AgentChannel, externalKey: string, p: { bookingId: string; code: string; reason: "already_busy" | "closure" | "other"; details?: string }): Promise<void> {
+  const user = await loadAgentUser(userId, "gestore");
+  if (!user) return;
+  await enqueue(`${channel}:${externalKey}`, async () => {
+    const conv = await loadConversation(channel, externalKey, user);
+    const t = makeTurn({ user, channel, conv });
+    const yes = t.act("Annulla la prenotazione", "primary", "conflict_report", { bookingId: p.bookingId, reason: p.reason, ...(p.details ? { details: p.details } : {}), confirm: true }, { yes: true });
+    conv.scope.last = { options: [{ n: 0, silent: true, actionId: yes.id, label: "Annulla la prenotazione", yes: true }] };
+    conv.scope.notes = [...conv.scope.notes, `(Il gestore ha chiesto di annullare la prenotazione #${p.code.replace(/^#/, "")} (motivo ${p.reason}${p.details ? `: ${p.details}` : ""}) ed è in attesa di conferma. Se risponde sì chiama cancel_booking con booking ${p.code} e reason ${p.reason}; altrimenti non annullare nulla.)`];
+    await saveScope(conv);
+  });
+}
+
 export async function recordGestoreNote(userId: string, channel: AgentChannel, externalKey: string, note: string): Promise<void> {
   const user = await loadAgentUser(userId, "gestore");
   if (!user) return;
@@ -511,7 +575,7 @@ async function recordInConversation(
     conv.scope.proposals[id] = { kind: "conflict", id, bookingId: asStr(payload.bookingId)!, createdAt: new Date().toISOString() };
   }
   const rendered = renderNotification(p.kind, payload, brand);
-  const modelText = noticeModelText(p.kind, payload);
+  const modelText = noticeModelText(p.kind, payload, tg.channel !== "pwa");
   // senza operazione del dispatcher non si scrive in OpenAI (TurnMeter aprirebbe una `conversation_free`): restano le note
   const remote = conv.openaiConversationId && p.ctx ? conv.openaiConversationId : null;
   // senza conversazione OpenAI il modello lo legge dalle note al prossimo turno col modello
@@ -553,6 +617,14 @@ async function recordInConversation(
         }
         case "player.conflict": {
           const b = await bookingOf();
+          if (payload.stage === "cancelled") {
+            const why = conflictReasonOf(payload)?.replace(/[.!?\s]+$/, "");
+            const offer = payload.retryOffer === true && !!b;
+            text = [why ? `${rendered.title}: ${why}.` : `${rendered.title}.`, ...(offer ? [RETRY_OFFER_QUESTION] : [])].join(" ");
+            if (b) widgets = [bookingCard(t, b)];
+            if (offer && b) widgets.push({ type: "actions", actions: [t.act(RETRY_YES_LABEL, "primary", "retry_search", { bookingId: b.id }, { yes: true }), t.act(CONFLICT_NO_LABEL, "ghost", "retry_skip", { bookingId: b.id }, { no: true })] });
+            break;
+          }
           // la domanda è quella del template, senza l'invito ad aprire l'app (qui si risponde coi pulsanti)
           const question = CONFLICT_QUESTION;
           const reason = conflictReasonOf(payload)?.replace(/[.!?\s]+$/, "");
@@ -583,6 +655,14 @@ async function recordInConversation(
     conv.scope.last = { options };
   } else {
     await addMessage(conv.id, "assistant", rendered.text);
+    // come nella PWA: le opzioni numerate precedenti non valgono più dopo un nuovo avviso
+    conv.scope.last = { options: [] };
+    // «Vuoi che cerchi un altro campo alla stessa ora? Rispondimi sì.»: un «sì» scritto dopo l'avviso lo avvia (azione silenziosa)
+    if (p.kind === "player.conflict" && payload.stage === "cancelled" && payload.retryOffer === true && asStr(payload.bookingId)) {
+      const t = makeTurn({ user, channel: tg.channel, conv });
+      const yes = t.act(RETRY_YES_LABEL, "primary", "retry_search", { bookingId: asStr(payload.bookingId)! }, { yes: true });
+      conv.scope.last = { options: [{ n: 0, silent: true, actionId: yes.id, label: RETRY_YES_LABEL, yes: true }] };
+    }
   }
   if (key) markNotice(conv.scope, key);
   await saveScope(conv);
@@ -634,16 +714,55 @@ function markConfirmation(t: TurnCtx, text: string): void {
   if (yes.length !== 1) return;
   const p = t.conv.scope.pending[yes[0]!.actionId]!;
   // «sì, annulla»: con l'unica conferma in attesa che è proprio l'annullamento, «annulla» è la conferma e non una correzione
-  let forCancel = reply;
-  if (p.command === "p_booking_cancel" && /(?<![\p{L}])annulla(?![\p{L}])/iu.test(reply)) {
-    forCancel = reply.replace(/(?<![\p{L}])annulla(?![\p{L}])/giu, " ").replace(/\s+/g, " ").trim();
-    // il resto può avere solo parole di conferma: «l'altra», «quella di domani» non confermano nulla
-    const words = forCancel.toLowerCase().replace(/[^\p{L}'’ ]/gu, " ").split(/\s+/).filter(Boolean);
-    if (words.length === 0 || !words.every((w) => CANCEL_CONFIRM_WORDS.has(w.replace("’", "'")))) return;
-  }
-  if (!isAffirmative(forCancel)) return;
+  if (!confirmsReply(reply, p.command === "p_booking_cancel")) return;
   const key = authKeyOf(p.command, p.args);
   if (key) t.authorized.add(key);
+}
+
+/** Conferma scritta: un «sì»; per un annullamento anche «sì, annulla» (il resto solo parole di conferma: «l'altra», «quella di domani» non confermano). */
+function confirmsReply(reply: string, cancel: boolean): boolean {
+  let forCancel = reply.trim();
+  if (cancel && /(?<![\p{L}])annulla(?![\p{L}])/iu.test(forCancel)) {
+    forCancel = forCancel.replace(/(?<![\p{L}])annulla(?![\p{L}])/giu, " ").replace(/\s+/g, " ").trim();
+    const words = forCancel.toLowerCase().replace(/[^\p{L}'’ ]/gu, " ").split(/\s+/).filter(Boolean);
+    if (words.length === 0 || !words.every((w) => CANCEL_CONFIRM_WORDS.has(w.replace("’", "'")))) return false;
+  }
+  return isAffirmative(forCancel);
+}
+
+/** Scadenza della conferma armata dopo un tocco su «Chiusura» / «Prenotazione esterna» (WhatsApp, Telegram). */
+const ARMED_CONFIRM_TTL_MS = 10 * 60_000;
+
+/** L'unica azione «sì» è la conferma silenziosa di un annullamento del gestore (`conflict_report` con `confirm: true`). */
+function armedConflictOf(scope: AgentScope): { id: string; createdAt: number; bookingId: string } | null {
+  const yes = (scope.last?.options ?? []).filter((o) => o.yes && scope.pending[o.actionId]);
+  if (yes.length !== 1 || !yes[0]!.silent) return null;
+  const p = scope.pending[yes[0]!.actionId]!;
+  if (p.command !== "conflict_report" || p.args.confirm !== true) return null;
+  return { id: yes[0]!.actionId, createdAt: Date.parse(p.createdAt), bookingId: String(p.args.bookingId ?? "") };
+}
+
+/**
+ * Un altro avviso è arrivato nella chat del gestore (verifica, prenotazione…): la conferma armata non vale più, un «sì» che segue
+ * risponde all'ultimo avviso. Nessuna chat viene creata.
+ */
+export async function disarmGestoreConfirmation(channel: AgentChannel, externalKey: string): Promise<void> {
+  const [row] = await db
+    .select({ role: schema.conversations.role, userId: schema.conversations.userId })
+    .from(schema.conversations)
+    .where(and(eq(schema.conversations.channel, channel), eq(schema.conversations.externalKey, externalKey)))
+    .limit(1);
+  if (row?.role !== "gestore" || !row.userId) return;
+  const user = await loadAgentUser(row.userId, "gestore");
+  if (!user) return;
+  await enqueue(`${channel}:${externalKey}`, async () => {
+    const conv = await loadConversation(channel, externalKey, user);
+    const armed = armedConflictOf(conv.scope);
+    if (!armed) return;
+    delete conv.scope.pending[armed.id];
+    conv.scope.last = { options: [] };
+    await saveScope(conv);
+  });
 }
 
 /** Chiamate accessorie dei turni deterministici: poco tempo e nessun retry, il turno non deve aspettare. */

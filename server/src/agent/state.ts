@@ -110,6 +110,8 @@ export function markNotice(scope: AgentScope, key: string): void {
 export const hasNotice = (scope: AgentScope, key: string): boolean => scope.noticeKeys?.includes(key) ?? false;
 
 const CONFLICT_COMMANDS = ["alt_request", "alt_accept", "alt_decline", "alt_keep"];
+/** «Cerca un altro campo» dopo l'annullamento della struttura: si ritira con la prenotazione, ma non vale come conflitto vivo. */
+const RETRY_COMMANDS = ["retry_search", "retry_skip"];
 
 /** La chat tiene ancora, per la prenotazione, un avviso di problema, una proposta di alternativa o un'azione in sospeso. */
 export function hasLiveConflict(scope: AgentScope, bookingId: string): boolean {
@@ -127,7 +129,7 @@ export function retireConflictActions(scope: AgentScope, bookingId: string): voi
   for (const [k, p] of Object.entries(scope.proposals)) if ((p.kind === "alternative" || p.kind === "conflict") && p.bookingId === bookingId) delete scope.proposals[k];
   const gone = new Set<string>();
   for (const [id, p] of Object.entries(scope.pending)) {
-    if ((CONFLICT_COMMANDS.includes(p.command) || BOOKING_COMMANDS.includes(p.command)) && String(p.args.bookingId ?? "") === bookingId) {
+    if ((CONFLICT_COMMANDS.includes(p.command) || BOOKING_COMMANDS.includes(p.command) || RETRY_COMMANDS.includes(p.command)) && String(p.args.bookingId ?? "") === bookingId) {
       gone.add(id);
       delete scope.pending[id];
     }

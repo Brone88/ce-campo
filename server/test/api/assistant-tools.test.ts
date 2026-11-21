@@ -90,7 +90,7 @@ describe("assistant tools: autenticazione", () => {
 });
 
 describe("report-conflict", () => {
-  it("booking.notice: la prenotazione diventa CONFLICT_REPORTED, la ripetizione e idempotente", async () => {
+  it("booking.notice: la prenotazione si annulla subito (S3b), la ripetizione e idempotente", async () => {
     const sc = await noticeScenario();
     const call = await callOf({ outboxId: sc.outboxId, kind: "booking.notice" });
 
@@ -100,7 +100,7 @@ describe("report-conflict", () => {
     for (const body of [{ reason: "other" }, { reason: "other", details: "  " }]) {
       const ask = await post("report-conflict", call.token, body);
       expect(ask.status).toBe(200);
-      expect(ask.body).toMatchObject({ ok: false, needs_clarification: true, message: "Qual è il motivo? Lo riporto al giocatore." });
+      expect(ask.body).toMatchObject({ ok: false, needs_clarification: true, message: "Qual è il motivo? E si può giocare lo stesso?" });
     }
     expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, sc.booking.id)))[0]!.status).toBe("BOOKED");
 
@@ -112,9 +112,10 @@ describe("report-conflict", () => {
     expect(hangups[0]).toMatchObject({ id: call.callControlId, reason: "outcome" });
     expect(hangups[0]!.at.getTime() - Date.now()).toBeGreaterThan(25_000);
     expect(ok.body.ok).toBe(true);
-    expect(ok.body.message).toMatch(/^Segnalazione ricevuta\./);
+    expect(ok.body.message).toBe("Fatto: la prenotazione è annullata e il giocatore riceve il motivo.");
     const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, sc.booking.id));
-    expect(b!.status).toBe("CONFLICT_REPORTED");
+    expect(b!.status).toBe("CANCELLED");
+    expect(b!.cancelReason).toBe("structure");
 
     const again = await post("report-conflict", call.token, { reason: "already_busy" });
     expect(again.status).toBe(200);
@@ -128,6 +129,51 @@ describe("report-conflict", () => {
     expect(audits.length).toBeGreaterThanOrEqual(1);
     expect(audits[0]!.operationId).not.toBeNull();
     expect(audits[0]!.actorRole).toBe("gestore");
+  });
+
+  it("«altro» a voce: chiede se impedisce di giocare; non bloccante = avviso e prenotazione valida, bloccante = annullamento", async () => {
+    const sc = await noticeScenario();
+    const call = await callOf({ outboxId: sc.outboxId, kind: "booking.notice" });
+    const ask = await post("report-conflict", call.token, { reason: "other", details: "le docce non funzionano" });
+    expect(ask.body).toMatchObject({ ok: false, needs_clarification: true, message: "Si può giocare lo stesso, oppure impedisce di giocare?" });
+    expect((await post("report-conflict", call.token, { reason: "other", details: "docce", blocking: "no" })).status).toBe(422);
+
+    const note = await post("report-conflict", call.token, { reason: "other", details: "le docce non funzionano", blocking: false });
+    expect(note.body).toMatchObject({ ok: true, message: "Va bene, avviso il giocatore. La prenotazione resta valida." });
+    const [b1] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, sc.booking.id));
+    expect(b1!.status).toBe("BOOKED");
+    const notes = await db.select().from(schema.notices).where(eq(schema.notices.bookingId, sc.booking.id));
+    expect(notes.map((n) => n.text)).toEqual(["le docce non funzionano"]);
+
+    const cancel = await post("report-conflict", call.token, { reason: "other", details: "campo allagato", blocking: true });
+    expect(cancel.body).toMatchObject({ ok: true });
+    const [b2] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, sc.booking.id));
+    expect(b2!.status).toBe("CANCELLED");
+  });
+
+  it("«altro» a voce senza `blocking` due volte: avviso (testo ≤ 300), mai annullamento; «true»/«false» come testo sono accettati", async () => {
+    const sc = await noticeScenario();
+    const call = await callOf({ outboxId: sc.outboxId, kind: "booking.notice" });
+    const long = "docce rotte ".repeat(40);
+    const first = await post("report-conflict", call.token, { reason: "other", details: long });
+    expect(first.body).toMatchObject({ ok: false, needs_clarification: true });
+    const second = await post("report-conflict", call.token, { reason: "other", details: long });
+    expect(second.body).toMatchObject({ ok: true, message: "Ho avvisato il giocatore, la prenotazione resta valida. Se impedisce di giocare puoi annullarla dalla chat o dall'app." });
+    const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, sc.booking.id));
+    expect(b!.status).toBe("BOOKED");
+    const notes = await db.select().from(schema.notices).where(eq(schema.notices.bookingId, sc.booking.id));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.text.length).toBeLessThanOrEqual(300);
+    expect(notes[0]!.text.length).toBeGreaterThan(290);
+
+    const sc2 = await noticeScenario();
+    const call2 = await callOf({ outboxId: sc2.outboxId, kind: "booking.notice" });
+    expect((await post("report-conflict", call2.token, { reason: "other", details: "campo allagato", blocking: "false" })).body).toMatchObject({ ok: true, message: "Va bene, avviso il giocatore. La prenotazione resta valida." });
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, sc2.booking.id)))[0]!.status).toBe("BOOKED");
+    const sc3 = await noticeScenario();
+    const call3 = await callOf({ outboxId: sc3.outboxId, kind: "booking.notice" });
+    expect((await post("report-conflict", call3.token, { reason: "other", details: "campo allagato", blocking: "true" })).body.ok).toBe(true);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, sc3.booking.id)))[0]!.status).toBe("CANCELLED");
   });
 
   it("rifiuta una chiamata di verifica", async () => {

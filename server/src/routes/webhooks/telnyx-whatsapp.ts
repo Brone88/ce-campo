@@ -13,8 +13,8 @@ import { completeWhatsAppLink, findUserByWhatsApp, normalizeWhatsAppCode } from 
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { normalizePhone } from "../../channels/phone";
 import { deliverBookedReply } from "../../channels/booking-notice";
-import { checkFieldChoice, checkFieldChoiceRows, ASK_CANCEL_REASON, conflictReportReply, GESTORE_REASON_EXTERNAL } from "../../channels/templates";
-import { resolveGestoreOtherTap, resolvePlayerTap, STALE_TAP_TEXT } from "../../channels/template-taps";
+import { checkFieldChoice, checkFieldChoiceRows, ASK_CANCEL_REASON, CONFIRM_BY_REPLY, conflictConfirmText, conflictReportReply, GESTORE_REASON_EXTERNAL } from "../../channels/templates";
+import { resolveGestoreConfirmTap, resolveGestoreOtherTap, resolvePlayerTap, STALE_TAP_TEXT } from "../../channels/template-taps";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
 import { answerTypedField } from "./field-reply";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
@@ -165,8 +165,14 @@ async function handleButton(buttonId: string, from: string, userId: string, mess
         await sendWhatsAppText(from, ASK_CANCEL_REASON);
       } else await sendWhatsAppText(from, conflictReportReply({ status: r.kind === "duplicate" ? "duplicate" : "rejected", reason: "booking_not_active" }));
     } else if ((m = /^cfr:([0-9a-f-]{36}):([ac])$/.exec(buttonId))) {
-      const res = await domainCommands.reportConflict({ bookingId: m[1]!, reason: CONFLICT[m[2]!]!, actor, idempotencyKey: key });
-      await sendWhatsAppText(from, conflictReportReply(res));
+      // il tocco non annulla (irreversibile): conferma con un «sì» scritto
+      const reason = CONFLICT[m[2]!]!;
+      const r = await resolveGestoreConfirmTap(m[1]!, userId, actor.role === "gestore" ? "gestore" : "player", "whatsapp");
+      if (r.kind === "confirm") {
+        const { armGestoreConflictConfirmation } = await import("../../agent");
+        await armGestoreConflictConfirmation(userId, "whatsapp", from, { bookingId: m[1]!, code: r.code, reason });
+        await sendWhatsAppText(from, `${conflictConfirmText(r.code, { reason })}. ${CONFIRM_BY_REPLY}`);
+      } else await sendWhatsAppText(from, conflictReportReply({ status: r.kind === "duplicate" ? "duplicate" : "rejected", reason: "booking_not_active" }));
     }
   } catch (e) {
     console.error("[whatsapp] button failed:", (e as Error).message);

@@ -13,8 +13,8 @@ import { claimTelegramLink, findUserByTelegramId } from "../../channels/linking"
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { safeEqual } from "../../channels/secrets";
 import { deliverBookedReply } from "../../channels/booking-notice";
-import { ASK_CANCEL_REASON, checkFieldChoice, conflictReportReply, GESTORE_REASON_EXTERNAL } from "../../channels/templates";
-import { resolveGestoreOtherTap } from "../../channels/template-taps";
+import { ASK_CANCEL_REASON, CONFIRM_BY_REPLY, checkFieldChoice, conflictConfirmText, conflictReportReply, GESTORE_REASON_EXTERNAL } from "../../channels/templates";
+import { resolveGestoreConfirmTap, resolveGestoreOtherTap } from "../../channels/template-taps";
 import { answerTypedField } from "./field-reply";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
 import {
@@ -127,10 +127,15 @@ async function handleCallback(update: TgUpdate): Promise<void> {
         await sendMessage(chatId, ASK_CANCEL_REASON);
       } else await sendMessage(chatId, conflictReportReply({ status: r.kind === "duplicate" ? "duplicate" : "rejected", reason: "booking_not_active" }));
     } else if ((m = /^cfr:([0-9a-f-]{36}):([ac])$/.exec(data))) {
+      // il tocco non annulla (irreversibile): conferma con un «sì» scritto
       const reason = CONFLICT_REASONS[m[2]!]!.reason;
-      const res = await domainCommands.reportConflict({ bookingId: m[1]!, reason, actor, idempotencyKey: key });
+      const r = await resolveGestoreConfirmTap(m[1]!, userId, role, "telegram");
       await done();
-      await sendMessage(chatId, conflictReportReply(res));
+      if (r.kind === "confirm") {
+        const { armGestoreConflictConfirmation } = await import("../../agent");
+        await armGestoreConflictConfirmation(userId, "telegram", chatId, { bookingId: m[1]!, code: r.code, reason });
+        await sendMessage(chatId, `${conflictConfirmText(r.code, { reason })}. ${CONFIRM_BY_REPLY}`);
+      } else await sendMessage(chatId, conflictReportReply({ status: r.kind === "duplicate" ? "duplicate" : "rejected", reason: "booking_not_active" }));
     } else {
       await done();
     }

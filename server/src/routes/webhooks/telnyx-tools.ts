@@ -16,6 +16,7 @@ import { extendHangupGrace, HANGUP_GRACE_MS, scheduleHangup } from "../../channe
 import { getCallToken, getVoiceContext, setVoiceContext, type CallToken } from "../../channels/voice-context";
 import { domainCommands, type Actor } from "../../domain/commands";
 import { otherDetailsMissing } from "../../domain/conflict";
+import { addBookingNote } from "../../domain/notes";
 import { recordExternalEvent } from "../../domain/external";
 import { matchByName, norm } from "../../domain/names";
 import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
@@ -148,18 +149,44 @@ async function reportConflictTool(req: Request, res: Response) {
   if (!ctx) return;
   const { call, input } = ctx;
   const { reason, details } = input;
-  if (!REASONS.includes(reason as (typeof REASONS)[number]) || (details != null && (typeof details !== "string" || details.length > 1000))) return invalid(res);
+  // `blocking` arriva anche come testo («true»/«false»): mai annullare senza un true esplicito
+  const rawBlocking = input.blocking;
+  const blocking: boolean | undefined = typeof rawBlocking === "boolean" ? rawBlocking : rawBlocking === "true" ? true : rawBlocking === "false" ? false : undefined;
+  if (!REASONS.includes(reason as (typeof REASONS)[number]) || (details != null && (typeof details !== "string" || details.length > 1000)) || (rawBlocking != null && blocking === undefined)) return invalid(res);
 
   if (call.kind !== "booking.notice" || !call.bookingId) {
     return res.status(409).json({ ok: false, error: "NOT_A_BOOKING_NOTICE_CALL", message: "Questa chiamata non riguarda una prenotazione da segnalare." });
   }
   // «Altro» senza motivo: il giocatore lo leggerà, quindi l'assistente lo chiede a voce e non si chiama il dominio
   if (otherDetailsMissing(reason as string, typeof details === "string" ? details : undefined)) {
-    return speak(res, false, "Qual è il motivo? Lo riporto al giocatore.", { needs_clarification: true });
+    return speak(res, false, "Qual è il motivo? E si può giocare lo stesso?", { needs_clarification: true });
+  }
+  // «Altro»: bloccante annulla subito, non bloccante è un avviso sulla prenotazione. Se non si sa, si chiede (nessuna scrittura)
+  // Alla seconda risposta mancante non si insiste: avviso (la prenotazione resta valida), mai un annullamento senza `blocking: true`.
+  let askedTwice = false;
+  if (reason === "other" && blocking === undefined) {
+    const asks = ((await getVoiceContext(call.callControlId))?.blockingAsks ?? 0) + 1;
+    await setVoiceContext(call.callControlId, { blockingAsks: asks });
+    if (asks < 2) return speak(res, false, "Si può giocare lo stesso, oppure impedisce di giocare?", { needs_clarification: true });
+    askedTwice = true;
   }
   const [booking] = await db.select({ id: schema.bookings.id, code: schema.bookings.code, structureId: schema.bookings.structureId }).from(schema.bookings).where(eq(schema.bookings.id, call.bookingId)).limit(1);
   if (!booking || (call.structureIds.length > 0 && !call.structureIds.includes(booking.structureId))) {
     return res.status(404).json({ ok: false, error: "BOOKING_NOT_FOUND", message: "Non trovo la prenotazione." });
+  }
+
+  if (reason === "other" && (blocking === false || askedTwice)) {
+    // non impedisce di giocare: avviso sulla prenotazione, la prenotazione resta valida e decide il giocatore
+    const noted = await runInOperation(call.operation, async () => {
+      const r = await addBookingNote({ bookingId: booking.id, text: Array.from(String(details).trim()).slice(0, 300).join(""), actor: actorOf(call), idempotencyKey: `voice:${call.callControlId}:note` });
+      await auditTool(call, "voice.tool.report_conflict", "booking", booking.id, { reason, blocking: blocking ?? null, fallback: askedTwice, status: r.status });
+      return r;
+    });
+    if (noted.status === "applied") await scheduleHangup(call.callControlId, "outcome", HANGUP_GRACE_MS);
+    if (noted.status === "applied" || noted.status === "duplicate") {
+      return speak(res, true, askedTwice ? "Ho avvisato il giocatore, la prenotazione resta valida. Se impedisce di giocare puoi annullarla dalla chat o dall'app." : "Va bene, avviso il giocatore. La prenotazione resta valida.", { duplicate: noted.status === "duplicate" });
+    }
+    return speak(res, false, "Non riesco a registrare l'avviso per questa prenotazione.", { error: String((noted as { reason?: string }).reason ?? noted.status).toUpperCase() });
   }
 
   const result = await runInOperation(call.operation, async () => {
@@ -176,7 +203,7 @@ async function reportConflictTool(req: Request, res: Response) {
 
   if (result.status === "applied") await scheduleHangup(call.callControlId, "outcome", HANGUP_GRACE_MS);
   if (result.status === "applied" || result.status === "duplicate") {
-    return speak(res, true, `Segnalazione ricevuta. ${brand.agentName} avvisa il giocatore.`, { duplicate: result.status === "duplicate" });
+    return speak(res, true, "Fatto: la prenotazione è annullata e il giocatore riceve il motivo.", { duplicate: result.status === "duplicate" });
   }
   return speak(res, false, "Non riesco a registrare la segnalazione per questa prenotazione.", { error: String((result as { reason?: string }).reason ?? result.status).toUpperCase() });
 }

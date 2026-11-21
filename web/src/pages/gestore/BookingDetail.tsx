@@ -70,7 +70,7 @@ export function GestoreBookingDetail() {
   const cancelled = b.status === "CANCELLED";
   const structureReason = conflictReasonText(t, b.cancellation?.structureReason ? { code: b.cancellation.structureReason.code, details: b.cancellation.structureReason.details } : null, "gestore");
   const cancelledLine =
-    b.cancellation?.reason === "conflict"
+    b.cancellation?.reason === "conflict" || b.cancellation?.reason === "structure"
       ? structureReason && t("gestore.booking.cancelledAfterReport", { reason: structureReason })
       : b.cancellation?.reason === "replaced"
         ? t("gestore.booking.cancelledReplaced")
@@ -268,7 +268,7 @@ export function GestoreConflictForm() {
         </FieldBox>
         <InfoNote>{t("conflict.formNote")}</InfoNote>
         <ActionButton type="submit" disabled={!b || !reason || send.isPending}>
-          {t("action.invia-segnalazione")}
+          {t("conflict.submit")}
         </ActionButton>
       </form>
     </GestoreFrame>

@@ -70,6 +70,21 @@ export function BookingDetail() {
     },
   });
 
+  // «Cerca un altro campo» (S3b): nuova ricerca per lo stesso orario con le altre strutture della ricerca d'origine
+  const retry = useMutation({
+    mutationFn: () => api.player.retrySearch(bookingId),
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ["bookings"] });
+      void qc.invalidateQueries({ queryKey: ["searches"] });
+      navigate(`/prenota/ricerca/${r.searchId}`);
+    },
+    onError: (e) => {
+      const code = errorCode(e);
+      toast(code === "active_search_exists" ? t("history.retryActiveSearch") : code === "in_progress" ? t("history.retryInProgress") : code === "no_eligible_fields" ? t("history.retryNoFields") : t("err.generic"));
+      void qc.invalidateQueries({ queryKey: ["bookings"] });
+    },
+  });
+
   if (!b) {
     return (
       <PlayerFrame>
@@ -101,7 +116,8 @@ export function BookingDetail() {
           <p className={styles.lede}>{structureReasonText ? t("history.replacedAfterConflictReason", { reason: structureReasonText }) : t("history.replacedAfterConflict")}</p>
         )}
         {cancelled && b.cancellation?.by === "player" && b.cancellation.reason === "player" && <p className={styles.lede}>{t("history.cancelledByPlayer")}</p>}
-        {cancelled && b.cancellation?.reason !== "replaced" && b.cancellation?.reason !== "player" && (b.cancellation?.reason === "conflict" || b.cancelledAfterConflict) && (
+        {cancelled && b.cancellation?.reason === "structure" && <p className={styles.lede}>{structureReasonText ? t("history.cancelledByStructureReason", { reason: structureReasonText }) : t("history.cancelledByStructure")}</p>}
+        {cancelled && b.cancellation?.reason !== "replaced" && b.cancellation?.reason !== "player" && b.cancellation?.reason !== "structure" && (b.cancellation?.reason === "conflict" || b.cancelledAfterConflict) && (
           <p className={styles.lede}>{structureReasonText ? t("history.cancelledAfterConflictReason", { reason: structureReasonText }) : t("history.cancelledAfterConflict")}</p>
         )}
       </section>
@@ -153,6 +169,11 @@ export function BookingDetail() {
 
       {cancelled && (
         <div className={form.form}>
+          {b.retrySearchAvailable && (
+            <ActionButton variant="secondary" disabled={retry.isPending} onClick={() => retry.mutate()}>
+              {t("history.retrySearch")}
+            </ActionButton>
+          )}
           <ActionButton to="/prenota/modulo">{t("action.organizza-un-altra-partita")}</ActionButton>
         </div>
       )}

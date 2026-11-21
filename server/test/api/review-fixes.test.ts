@@ -19,6 +19,7 @@ import {
 import { runTx } from "../../src/domain/tx";
 import { loadConversation, saveScope } from "../../src/agent/state";
 import { migrateOnce, checkFor, delegate, gestoreActor, optionState, search, bookingOfSearch, answer, slot, plus } from "../domain/helpers";
+import { legacyReportConflict } from "../domain/legacy-conflict";
 import { app, as, closeDb, db, lastEmailCode, World } from "./helpers";
 
 const worlds: World[] = [];
@@ -145,7 +146,7 @@ describe("3. acceptAlternative only accepts what proposeAlternatives offers", ()
     const sr = await search(p.id, start);
     const b = await bookingOfSearch(sr.id);
     expect(b?.fieldId).toBe(f1.id);
-    await reportConflict({ bookingId: b!.id, reason: "already_busy", actor: gestoreActor(s1.gestoreId) });
+    await legacyReportConflict({ bookingId: b!.id, reason: "already_busy", actor: gestoreActor(s1.gestoreId) });
 
     expect(await acceptAlternative({ bookingId: b!.id, fieldId: f3.id, userId: p.id, authorized: true })).toEqual({ status: "not_offered" });
     expect(await acceptAlternative({ bookingId: b!.id, fieldId: f1.id, userId: p.id, authorized: true })).toEqual({ status: "not_offered" });
@@ -169,7 +170,7 @@ describe("3. acceptAlternative only accepts what proposeAlternatives offers", ()
     await delegate(s3, f3.id, start);
     const p = await w.player({ order: [f1.id, f3.id], excluded: [f2.id], auto: true });
     const b = await bookingOfSearch((await search(p.id, start)).id);
-    await reportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) });
+    await legacyReportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s1.gestoreId) });
     const r = await as(p.id).post(`/api/bookings/${b!.id}/alternatives/accept`).send({ fieldId: f2.id, authorized: true });
     expect(r.status).toBe(409);
     expect(r.body.error).toBe("not_offered");
@@ -311,7 +312,7 @@ describe("9. conflict callback replies depend on the reportConflict result", () 
     expect(applied.status).toBe("applied");
     const dup = await reportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s.gestoreId), idempotencyKey: key });
     expect(dup.status).toBe("duplicate");
-    await db.update(bookings).set({ status: "CANCELLED" }).where(eq(bookings.id, b!.id));
+    await db.update(bookings).set({ status: "CANCELLED", cancelReason: "player" }).where(eq(bookings.id, b!.id));
     const inactive = await reportConflict({ bookingId: b!.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(s.gestoreId) });
     expect(inactive).toMatchObject({ status: "rejected", reason: "booking_not_active" });
 
@@ -408,7 +409,7 @@ describe("REST «Annulla la prenotazione» (POST /bookings/:id/alternatives/decl
 
   it("200 and the booking is CANCELLED; idempotent; cancelledAfterConflict in both booking responses; the chat loses the notice and gets a note", async () => {
     const x = await conflicted(40);
-    await reportConflict({ bookingId: x.b.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(x.s1.gestoreId) });
+    await legacyReportConflict({ bookingId: x.b.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(x.s1.gestoreId) });
     // the chat holds the notice of the problem
     const conv = await loadConversation("pwa", x.p.id, { id: x.p.id, role: "player" });
     conv.scope.proposals.c1 = { kind: "conflict", id: "c1", bookingId: x.b.id, createdAt: new Date().toISOString() };
@@ -435,7 +436,7 @@ describe("REST «Annulla la prenotazione» (POST /bookings/:id/alternatives/decl
   it("409 when the booking is not in conflict, 404 for another player's booking", async () => {
     const x = await conflicted(41);
     expect((await as(x.p.id).post(`/api/bookings/${x.b.id}/alternatives/decline`).send({})).status).toBe(409);
-    await reportConflict({ bookingId: x.b.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(x.s1.gestoreId) });
+    await legacyReportConflict({ bookingId: x.b.id, reason: "other", details: "Campo non disponibile", actor: gestoreActor(x.s1.gestoreId) });
     const other = await x.w.player({});
     expect((await as(other.id).post(`/api/bookings/${x.b.id}/alternatives/decline`).send({})).status).toBe(404);
     expect((await as(x.p.id).get(`/api/bookings/${x.b.id}`)).body.booking.cancelledAfterConflict).toBe(false);

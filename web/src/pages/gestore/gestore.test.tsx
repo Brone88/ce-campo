@@ -595,11 +595,12 @@ describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello 
     const radios = await screen.findAllByRole("radio");
     expect(radios.map((r) => r.textContent)).toEqual(["Chiusura", "Prenotazione esterna", "Altro"]);
     for (const r of radios) expect(r).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByText("Il giocatore viene avvisato e può scegliere un'alternativa. Senza alternative la prenotazione si annulla.")).toBeInTheDocument();
+    expect(screen.getByText("La prenotazione viene annullata e il giocatore riceve il motivo. L'orario resta bloccato in calendario.")).toBeInTheDocument();
     expect(screen.getByText("Dettagli")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Invia segnalazione" })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Annulla la prenotazione" })).toBeDisabled());
     fireEvent.click(screen.getByRole("radio", { name: "Prenotazione esterna" }));
-    expect(screen.getByRole("button", { name: "Invia segnalazione" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Annulla la prenotazione" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Invia segnalazione" })).toBeNull();
   });
 
   test("«Altro»: il campo diventa «Motivo», senza testo (o sotto i 3 caratteri) l'errore è inline e nulla parte", async () => {
@@ -608,7 +609,7 @@ describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello 
     fireEvent.click(await screen.findByRole("radio", { name: "Altro" }));
     expect(screen.getByText("Motivo")).toBeInTheDocument();
     expect(screen.queryByText("Dettagli")).toBeNull();
-    const send = screen.getByRole("button", { name: "Invia segnalazione" });
+    const send = screen.getByRole("button", { name: "Annulla la prenotazione" });
     await waitFor(() => expect(send).toBeEnabled());
     fireEvent.click(send);
     expect(await screen.findByText("Scrivi il motivo: lo leggerà il giocatore.")).toBeInTheDocument();
@@ -628,7 +629,7 @@ describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello 
     const f = stubFetch(handler());
     renderApp(<GestoreConflictForm />, { route, path: "/gestore/prenotazioni/:id/variazione/annulla" });
     fireEvent.click(await screen.findByRole("radio", { name: "Chiusura" }));
-    const send = screen.getByRole("button", { name: "Invia segnalazione" });
+    const send = screen.getByRole("button", { name: "Annulla la prenotazione" });
     await waitFor(() => expect(send).toBeEnabled());
     fireEvent.click(send);
     await waitFor(() => expect(calls(f, "/conflict")).toHaveLength(1));
@@ -641,7 +642,7 @@ describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello 
     fireEvent.click(await screen.findByRole("radio", { name: "Altro" }));
     expect(screen.getByPlaceholderText("Spiega cosa è successo")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "Altro motivo" } });
-    const send = screen.getByRole("button", { name: "Invia segnalazione" });
+    const send = screen.getByRole("button", { name: "Annulla la prenotazione" });
     await waitFor(() => expect(send).toBeEnabled());
     fireEvent.click(send);
     await waitFor(() => expect(calls(f, "/conflict")).toHaveLength(1));

@@ -28,6 +28,8 @@ export interface VoiceContext {
   assistantVariables?: Record<string, string>;
   /** L'assistente non è partito e la chiamata l'abbiamo chiusa noi: l'esito è «senza risposta». */
   startFailed?: boolean;
+  /** Domande «impedisce di giocare?» già fatte dal tool report-conflict: alla seconda senza risposta si scrive un avviso. */
+  blockingAsks?: number;
 }
 
 const ctxKey = (callControlId: string) => `voice-ctx:${callControlId}`;

@@ -1,8 +1,8 @@
 /**
- * Conflicts after a concluded booking (docs/01 §8, docs/03 §7, UC17). The booking becomes CONFLICT_REPORTED (still blocking its slot) and the player is told.
- * Either an alternative is explicitly authorized by the player or the booking closes (CANCELLED, conflict `declined`):
- * chosen by the player, or at once when there is no alternative. Never silent, with one exception: with no reply, the booking
- * cancels itself at the start time of the game (sweepExpiredConflicts).
+ * Conflicts after a concluded booking (docs/01 §8, docs/03 §7, UC17). A new report (closure, external booking, blocking «other»)
+ * cancels the booking AT ONCE (S3b): the player is told with the reason and offered a new search; the slot stays blocked.
+ * The suspended state CONFLICT_REPORTED with alternatives (#76) only survives for rows created before: they still close with an
+ * explicit authorization of an alternative, a decline, or by themselves at the start time of the game (sweepExpiredConflicts).
  */
 import { and, eq, inArray, lte, notInArray } from "drizzle-orm";
 import { db, schema } from "../db/client";
@@ -59,12 +59,32 @@ async function cycleSearchId(tx: Ctx["tx"], booking: BookingRow): Promise<string
   return row?.searchId ?? null;
 }
 
-/** Core: BOOKED -> CONFLICT_REPORTED, conflict row, player notice, timeline. Field lock held by the caller. */
+/**
+ * Strutture della ricerca d'origine che si possono ancora offrire per «cerca un altro campo»: quelle dello snapshot della
+ * prenotazione meno la sua (e quelle dei conflitti precedenti della catena di sostituzioni), nell'ordine della ricerca.
+ */
+export async function retryOfferStructures(tx: Tx, booking: BookingRow): Promise<Array<{ id: string; name: string }>> {
+  const snap = (booking.snapshot as { searchSnapshot?: { orderedStructures?: Array<{ structureId?: string; structureName?: string }> } } | null)?.searchSnapshot;
+  const excluded = new Set(await conflictedStructures(tx, booking));
+  return (snap?.orderedStructures ?? [])
+    .filter((x): x is { structureId: string; structureName?: string } => !!x.structureId && !excluded.has(x.structureId))
+    .map((x) => ({ id: x.structureId, name: x.structureName ?? "" }));
+}
+
+/**
+ * Core: BOOKED -> CANCELLED at once (decisione S3b), cancelled_by `gestore` (or `system` with no gestore actor), cancel_reason
+ * `structure`. The conflict row is kept as the structured record of the report, already `declined` (terminal: the legacy
+ * readers of the cancellation reason and of the cycle report keep working). The slot stays blocked by the external
+ * event the caller wrote; nothing is reopened. The player is told with the reason and, when the original search had other
+ * structures, offered a new search at the same time. Field lock held by the caller.
+ */
 export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictParams): Promise<string> {
   const { tx } = c;
+  const now = new Date();
+  const by = p.actor.role === "gestore" ? "gestore" : "system";
   await tx
     .update(bookings)
-    .set({ status: "CONFLICT_REPORTED", updatedAt: new Date() })
+    .set({ status: "CANCELLED", cancelledAt: now, cancelledBy: by, cancelReason: "structure", updatedAt: now })
     .where(and(eq(bookings.id, booking.id), eq(bookings.status, "BOOKED")));
   const [cf] = await tx
     .insert(conflicts)
@@ -76,15 +96,21 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
       reason: p.reason + (p.details ? `: ${p.details}` : ""),
       reasonCode: p.reason,
       details: p.details || null,
-      status: "open",
+      status: "declined",
+      resolvedAt: now,
     })
     .returning();
   const conflictId = cf!.id;
 
+  // a «nuova prenotazione» notice not yet delivered is pointless now (as on the player's cancellation)
+  await tx
+    .update(schema.notificationsOutbox)
+    .set({ status: "failed", lastError: "cancelled:booking_cancelled_by_structure" })
+    .where(and(eq(schema.notificationsOutbox.kind, "booking.notice"), eq(schema.notificationsOutbox.bookingId, booking.id), eq(schema.notificationsOutbox.status, "pending"), eq(schema.notificationsOutbox.attempts, 0)));
   if (booking.searchId) {
     await tx
       .update(searchOptions)
-      .set({ state: "conflict", updatedAt: new Date() })
+      .set({ state: "conflict", updatedAt: now })
       .where(and(eq(searchOptions.searchId, booking.searchId), eq(searchOptions.state, "booked")));
   }
 
@@ -94,8 +120,15 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
     searchId: await cycleSearchId(tx, booking),
     actor: p.actor,
   }, tx);
+  // nothing to authorize: the conflict operation closes as not completed, like a decline
+  c.after.push(async () => {
+    await db
+      .update(schema.operations)
+      .set({ outcome: "not_completed", endedAt: new Date() })
+      .where(and(eq(schema.operations.type, "conflict"), eq(schema.operations.bookingId, booking.id), eq(schema.operations.outcome, "open")));
+  });
   const label = await slotLabels(c, booking.fieldId);
-  const alternativesCount = (await computeAlternatives(tx, booking)).length;
+  const retry = booking.startAt.getTime() > Date.now() ? await retryOfferStructures(tx, booking) : [];
   const notify = async () => {
     if (booking.userId) {
       await enqueueNotification(tx, {
@@ -105,7 +138,7 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
         payload: {
           conflictId,
           bookingId: booking.id,
-          stage: "reported",
+          stage: "cancelled",
           code: booking.code,
           structureName: label.structureName,
           fieldName: label.fieldName,
@@ -114,12 +147,11 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
           reason: p.reason,
           // testo libero scritto dal gestore (null se non c'è): è il «motivo» del template WhatsApp
           details: p.details ?? null,
-          // alternative con gli stessi vincoli (stessa ricerca, stessa ora): 0 = «Sì, cerca» non ha nulla da offrire
-          alternatives: alternativesCount,
-          // strutture della ricerca d'origine: senza alternative si riprova con le stesse a un altro orario
-          searchStructures: ((booking.snapshot as { searchSnapshot?: { orderedStructures?: Array<{ structureName?: string }> } } | null)?.searchSnapshot?.orderedStructures ?? [])
-            .map((x) => x.structureName)
-            .filter((n): n is string => !!n),
+          // la prenotazione è già annullata: nessuna alternativa da autorizzare (template `prenotazione_annullata`)
+          alternatives: 0,
+          // «Vuoi che cerchi un altro campo alla stessa ora?»: solo con altre strutture nella ricerca d'origine
+          retryOffer: retry.length > 0,
+          searchStructures: retry.map((x) => x.name).filter(Boolean),
         },
       });
     }
@@ -127,7 +159,7 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
       kind: "gestore.conflict_ack",
       structureId: booking.structureId,
       bookingId: booking.id,
-      payload: { conflictId, code: booking.code, stage: "reported" },
+      payload: { conflictId, code: booking.code, stage: "cancelled" },
     });
   };
   if (op) await runInOperation(op, notify);
@@ -144,6 +176,8 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
       reason: p.reason,
       details: p.details ?? null,
       externalEventId: p.externalEventId ?? null,
+      outcome: "cancelled",
+      cancelledBy: by,
       // timeline (docs/03 §7): verified availability, booking recorded, external occupation
       timeline: ["availability.verified", "booking.committed", "external.occupation"],
     },
@@ -151,13 +185,10 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
   if (booking.userId && booking.searchId) {
     c.events.push({ type: "search.updated", userId: booking.userId, searchId: booking.searchId });
   }
-  c.events.push({ type: "calendar.updated", structureId: booking.structureId, fieldId: booking.fieldId });
-  // nessuna alternativa: non c'e' nulla da autorizzare, la prenotazione si chiude subito (dopo l'apertura dell'operazione di conflitto)
-  // (a chiudere e' il sistema, ma se e' il gestore ad aver segnalato lo si registra come autore dell'annullamento; le occupazioni esterne restano «system»)
-  if (alternativesCount === 0) {
-    const by = p.actor.role === "gestore" && !p.externalEventId ? "gestore" : "system";
-    await declineInTx(c, { ...booking, status: "CONFLICT_REPORTED" }, { userId: null, role: "system", channel: "system" }, by);
-  }
+  c.events.push(
+    { type: "calendar.updated", structureId: booking.structureId, fieldId: booking.fieldId },
+    { type: "booking.updated", bookingId: booking.id, structureId: booking.structureId, userId: booking.userId },
+  );
   return conflictId;
 }
 
@@ -178,25 +209,24 @@ export async function reportConflict(
     if (!(await claimKey(tx, input.idempotencyKey, "reportConflict"))) return { status: "duplicate" as const };
     const [fresh] = await tx.select().from(bookings).where(eq(bookings.id, booking.id)).for("update");
     if (!fresh) return { status: "rejected" as const, reason: "not_found" };
-    if (fresh.status === "CONFLICT_REPORTED") return { status: "duplicate" as const };
-    if (fresh.status !== "BOOKED") return { status: "rejected" as const, reason: "booking_not_active" };
+    if (fresh.status === "CONFLICT_REPORTED" || (fresh.status === "CANCELLED" && fresh.cancelReason === "structure")) return { status: "duplicate" as const };
+    if (fresh.status !== "BOOKED" || fresh.endAt.getTime() <= Date.now()) return { status: "rejected" as const, reason: "booking_not_active" };
 
-    // block incompatible assignments: the interval becomes an external occupation (unless "other")
-    if (input.reason === "already_busy" || input.reason === "closure") {
-      await markBusy(c, {
-        fieldId: fresh.fieldId,
-        structureId: fresh.structureId,
-        from: fresh.startAt,
-        to: fresh.endAt,
-        kind: input.reason === "closure" ? "closed" : "busy",
-        source: "conflict_report",
-        note: input.details,
-        createdByUserId: input.actor.userId,
-        optionState: input.reason === "closure" ? "unavailable" : "external",
-        skipBookingId: fresh.id,
-        actor: input.actor,
-      });
-    }
+    // the slot stays blocked after the cancellation: closure -> `closed`, already_busy -> `busy`, blocking «other» -> `closed`
+    // with the reason as note. The booking itself is cancelled by openConflict, so markBusy skips it.
+    await markBusy(c, {
+      fieldId: fresh.fieldId,
+      structureId: fresh.structureId,
+      from: fresh.startAt,
+      to: fresh.endAt,
+      kind: input.reason === "already_busy" ? "busy" : "closed",
+      source: "conflict_report",
+      note: input.details,
+      createdByUserId: input.actor.userId,
+      optionState: input.reason === "already_busy" ? "external" : "unavailable",
+      skipBookingId: fresh.id,
+      actor: input.actor,
+    });
     const conflictId = await openConflict(c, fresh, {
       reason: input.reason,
       details: input.details?.trim() || undefined,
@@ -227,7 +257,7 @@ export interface AlternativeOption {
  * Structures that already had a conflict in this cycle: the booking's own and, walking the replacement chain
  * backwards (conflicts.replacementBookingId), the ones of every previous booking.
  */
-async function conflictedStructures(tx: Tx, booking: BookingRow): Promise<string[]> {
+export async function conflictedStructures(tx: Tx, booking: BookingRow): Promise<string[]> {
   const out = new Set([booking.structureId]);
   let current = booking.id;
   for (let i = 0; i < 20; i++) {
@@ -244,7 +274,7 @@ async function conflictedStructures(tx: Tx, booking: BookingRow): Promise<string
   return [...out];
 }
 
-async function computeAlternatives(tx: Tx, booking: BookingRow): Promise<AlternativeOption[]> {
+export async function computeAlternatives(tx: Tx, booking: BookingRow): Promise<AlternativeOption[]> {
   const snap = (booking.snapshot as { searchSnapshot?: { orderedFields?: Array<{ fieldId: string }>; maxPriceCents?: number | null } } | null)?.searchSnapshot;
   const orderedIds = snap?.orderedFields?.map((f) => f.fieldId) ?? [];
   const maxPrice = snap?.maxPriceCents ?? null;
@@ -578,7 +608,8 @@ export async function declineConflict(
         .select({ id: conflicts.id })
         .from(conflicts)
         .where(and(eq(conflicts.bookingId, bookingId), eq(conflicts.status, "declined")));
-      return done ? { status: "already_declined" as const } : { status: "not_in_conflict" as const };
+      // annullata subito dalla struttura (D27) non è un rifiuto delle alternative: nulla da rifiutare
+      return done && fresh.cancelReason !== "structure" ? { status: "already_declined" as const } : { status: "not_in_conflict" as const };
     }
     if (fresh.status !== "CONFLICT_REPORTED") return { status: "not_in_conflict" as const };
     if (!(await declineInTx(c, fresh, actor))) return { status: "not_in_conflict" as const };

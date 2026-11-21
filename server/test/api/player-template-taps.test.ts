@@ -8,6 +8,7 @@ import { env } from "../../src/config/env";
 import { processRow } from "../../src/channels/dispatcher";
 import { reportConflict } from "../../src/domain";
 import { app, closeDb, db, sent, slot, World, answer } from "./helpers";
+import { legacyReportConflict } from "../domain/legacy-conflict";
 import { bookingOfSearch, delegate, gestoreActor, optionState, outbox, search } from "../domain/helpers";
 
 vi.mock("../../src/channels/telnyx-signature", () => ({ verifyTelnyxRequest: () => true }));
@@ -131,7 +132,7 @@ describe("payload veri del dominio -> bottoni dei template", () => {
     await db.insert(schema.channelLinks).values({ userId, provider: "whatsapp", externalUserId: phone, chatId: phone, isPrimary: true });
     return phone;
   };
-  const dispatch = async (kind: string, userId: string, envKey: "OPTION" | "CONFLICT" | "EXHAUSTED") => {
+  const dispatch = async (kind: string, userId: string, envKey: "OPTION" | "CONFLICT" | "CONFLICT_CANCELLED" | "EXHAUSTED") => {
     const [row] = await outbox({ kind, userId });
     expect(row).toBeTruthy();
     (env as Record<string, unknown>)[`TELNYX_WA_TEMPLATE_${envKey}`] = "tpl";
@@ -143,7 +144,7 @@ describe("payload veri del dominio -> bottoni dei template", () => {
     return sent.whatsappTemplates[sent.whatsappTemplates.length - 1]!;
   };
 
-  it("player.conflict (reportConflict): pcf:<bookingId>:y/n e alt_request con il bookingId giusto", async () => {
+  it("player.conflict (legacy, prenotazione sospesa): pcf:<bookingId>:y/n e alt_request con il bookingId giusto", async () => {
     const s = await world.structure();
     const f = await world.field(s.id);
     // un'alternativa nella ricerca: senza, la prenotazione si chiude subito e il template non ha bottoni
@@ -155,7 +156,7 @@ describe("payload veri del dominio -> bottoni dei template", () => {
     const p = await world.player({ order: [f.id, f2.id], auto: true });
     await linkWa(p.id);
     const b = (await bookingOfSearch((await search(p.id, start)).id))!;
-    await reportConflict({ bookingId: b.id, reason: "other", details: "Campo allagato", actor: gestoreActor(s.gestoreId) });
+    await legacyReportConflict({ bookingId: b.id, reason: "other", details: "Campo allagato", actor: gestoreActor(s.gestoreId) });
     const t = await dispatch("player.conflict", p.id, "CONFLICT");
     expect(t.payloads).toEqual([`pcf:${b.id}:y`, `pcf:${b.id}:n`]);
     expect(t.params[3]).toBe("Campo allagato");
@@ -165,6 +166,55 @@ describe("payload veri del dominio -> bottoni dei template", () => {
       kind: "tap",
       tap: { label: "No, grazie", command: "alt_decline", args: { bookingId: b.id }, idempotencyKey: "wa:btn:mn" },
     });
+  });
+
+  it("player.conflict (S3b, annullata subito): template prenotazione_annullata senza bottoni; l'offerta «cerca un altro campo» segue come testo di sessione", async () => {
+    const s = await world.structure();
+    const f = await world.field(s.id);
+    const s2 = await world.structure();
+    const f2 = await world.field(s2.id);
+    const start = slot(67, 20);
+    await delegate(s, f.id, start);
+    await delegate(s2, f2.id, start);
+    const p = await world.player({ order: [f.id, f2.id], auto: true });
+    const phone = await linkWa(p.id);
+    const b = (await bookingOfSearch((await search(p.id, start)).id))!;
+    await reportConflict({ bookingId: b.id, reason: "other", details: "Campo allagato", actor: gestoreActor(s.gestoreId) });
+    sent.whatsapp.length = 0;
+    const t = await dispatch("player.conflict", p.id, "CONFLICT_CANCELLED");
+    expect(t.payloads).toEqual([]);
+    expect(t.params[3]).toBe("Campo allagato");
+    expect(sent.whatsapp.some((m) => m.to === phone && m.text === "Vuoi che cerchi un altro campo alla stessa ora? Rispondimi sì.")).toBe(true);
+  });
+
+  it("offerta WhatsApp rifiutata (fuori finestra): nessun errore, nota per il modello «forse non recapitata»", async () => {
+    const s = await world.structure();
+    const f = await world.field(s.id);
+    const s2 = await world.structure();
+    const f2 = await world.field(s2.id);
+    const start = slot(68, 20);
+    await delegate(s, f.id, start);
+    await delegate(s2, f2.id, start);
+    const p = await world.player({ order: [f.id, f2.id], auto: true });
+    const phone = await linkWa(p.id);
+    const { loadConversation } = await import("../../src/agent/state");
+    await loadConversation("whatsapp", phone, { id: p.id, role: "player" });
+    const b = (await bookingOfSearch((await search(p.id, start)).id))!;
+    await reportConflict({ bookingId: b.id, reason: "other", details: "Campo allagato", actor: gestoreActor(s.gestoreId) });
+    const telnyx = await import("../../src/metering/providers/telnyx");
+    const spy = vi.spyOn(telnyx, "sendWhatsAppText").mockRejectedValue(new Error("fuori finestra"));
+    try {
+      const t = await dispatch("player.conflict", p.id, "CONFLICT_CANCELLED");
+      expect(t.payloads).toEqual([]);
+      expect(spy).toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+    const { flushPlayerNotices } = await import("../../src/channels/dispatcher");
+    await flushPlayerNotices();
+    const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, phone));
+    const notes = (conv!.scope as { agent: { notes: string[] } }).agent.notes;
+    expect(notes.some((n) => n.includes("Offerta forse non recapitata") && n.includes("riproponila"))).toBe(true);
   });
 
   it("player.option_available (arbitraggio): pop:<optionId> si risolve in option_accept", async () => {

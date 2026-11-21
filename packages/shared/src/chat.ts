@@ -40,6 +40,8 @@ export const CHAT_COMMANDS = [
   "g_note_send",
   "p_booking_cancel",
   "p_booking_keep",
+  "retry_search",
+  "retry_skip",
   "proposal_cancel",
 ] as const;
 export type ChatCommand = (typeof CHAT_COMMANDS)[number];

@@ -72,15 +72,28 @@ export async function resolvePlayerTap(buttonId: string, userId: string, message
  */
 export type OtherReasonTap = { kind: "ask"; note: string } | { kind: "duplicate" } | { kind: "stale" };
 
+/**
+ * «Prenotazione esterna» / «Chiusura» su «Che cosa è cambiato?» (`cfr:<id>:a|c`): non annulla al tocco, chiede la conferma.
+ * `confirm` col codice della prenotazione, `duplicate` se è già annullata dalla struttura o sospesa, `stale` altrimenti.
+ */
+export type ConfirmTap = { kind: "confirm"; code: string } | { kind: "duplicate" } | { kind: "stale" };
+
+export async function resolveGestoreConfirmTap(bookingId: string, userId: string, role: "player" | "gestore", channel: "whatsapp" | "telegram"): Promise<ConfirmTap> {
+  const r = await resolveGestoreOtherTap(bookingId, userId, role, channel);
+  if (r.kind !== "ask") return r;
+  const [b] = await db.select({ code: schema.bookings.code }).from(schema.bookings).where(eq(schema.bookings.id, bookingId)).limit(1);
+  return b ? { kind: "confirm", code: b.code } : { kind: "stale" };
+}
+
 export async function resolveGestoreOtherTap(bookingId: string, userId: string, role: "player" | "gestore", channel: "whatsapp" | "telegram"): Promise<OtherReasonTap> {
   if (role !== "gestore") return { kind: "stale" };
   const [b] = await db
-    .select({ code: schema.bookings.code, structureId: schema.bookings.structureId, status: schema.bookings.status })
+    .select({ code: schema.bookings.code, structureId: schema.bookings.structureId, status: schema.bookings.status, cancelReason: schema.bookings.cancelReason })
     .from(schema.bookings)
     .where(eq(schema.bookings.id, bookingId))
     .limit(1);
   if (!b || !(await canActOnStructure({ userId, role: "gestore", channel }, b.structureId))) return { kind: "stale" };
-  if (b.status === "CONFLICT_REPORTED") return { kind: "duplicate" };
+  if (b.status === "CONFLICT_REPORTED" || (b.status === "CANCELLED" && b.cancelReason === "structure")) return { kind: "duplicate" };
   if (b.status !== "BOOKED") return { kind: "stale" };
   return { kind: "ask", note: otherReasonContext(b.code) };
 }

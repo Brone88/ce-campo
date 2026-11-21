@@ -67,15 +67,16 @@ Solo per le chiamate di avviso di prenotazione (`call_purpose = booking_notice`;
       "enum": ["already_busy", "closure", "other"],
       "description": "already_busy: il campo e gia occupato; closure: la struttura e chiusa; other: altro motivo"
     },
-    "details": { "type": "string", "maxLength": 1000, "description": "Spiegazione a parole del gestore, facoltativa" }
+    "details": { "type": "string", "maxLength": 1000, "description": "Spiegazione a parole del gestore. Obbligatoria con other: il giocatore la legge" },
+    "blocking": { "type": "boolean", "description": "Solo con other: true se il problema impedisce di giocare (la prenotazione si annulla subito), false se si può giocare lo stesso (il giocatore riceve solo un avviso)" }
   },
   "required": ["reason"]
 }
 ```
 
-- **Descrizione per il portale**: "Segnala che la prenotazione di cui stai dando notizia non e piu valida perche il campo non e libero. Usalo solo se il gestore dice esplicitamente che c'e un problema con la prenotazione: reason e already_busy se il campo e gia occupato, closure se la struttura e chiusa in quell'orario, other per ogni altro motivo. Se il gestore conferma che e tutto a posto non chiamare questo tool. Dopo la chiamata ripeti al gestore la frase restituita in message."
-- **Effetto**: `domainCommands.reportConflict` con actor `{ userId: <gestore o null>, role: "gestore", channel: "voice" }` e `idempotencyKey = voice:<call_control_id>:conflict` (la ripetizione restituisce `duplicate: true`). La prenotazione passa a `CONFLICT_REPORTED` e il giocatore viene avvisato.
-- **Risposta**: `{ "ok": true, "message": "Segnalazione ricevuta. {agent_name} avvisa il giocatore." }` (il nome agente viene dal brand a runtime).
+- **Descrizione per il portale**: "Segnala che la prenotazione di cui stai dando notizia non e piu valida perche il campo non e libero. Usalo solo se il gestore dice esplicitamente che c'e un problema con la prenotazione: reason e already_busy se il campo e gia occupato, closure se la struttura e chiusa in quell'orario, other per ogni altro motivo. Con other chiedi sempre il motivo (details) e se impedisce di giocare: blocking true se impedisce di giocare (la prenotazione si annulla subito), blocking false se si puo giocare lo stesso (il giocatore riceve solo un avviso). Con already_busy e closure la prenotazione si annulla subito. Se il gestore conferma che e tutto a posto non chiamare questo tool. Dopo la chiamata ripeti al gestore la frase restituita in message."
+- **Effetto** (D27): `reason` `closure` e `already_busy`, o `other` con `blocking: true`, chiamano `domainCommands.reportConflict` (actor `{ userId: <gestore o null>, role: "gestore", channel: "voice" }`, `idempotencyKey = voice:<call_control_id>:conflict`, la ripetizione restituisce `duplicate: true`): la prenotazione passa **subito** a `CANCELLED`, l'orario resta bloccato in calendario e il giocatore riceve «Prenotazione annullata» con il motivo. `other` con `blocking: false` crea un avviso sulla prenotazione (`addBookingNote`, chiave `voice:<id>:note`): la prenotazione resta valida. `other` senza `details` risponde `needs_clarification` con «Qual è il motivo? E si può giocare lo stesso?»; `other` senza `blocking` con «Si può giocare lo stesso, oppure impedisce di giocare?» (nessuna scrittura).
+- **Risposta**: annullamento `{ "ok": true, "message": "Fatto: la prenotazione è annullata e il giocatore riceve il motivo." }`; avviso `{ "ok": true, "message": "Va bene, avviso il giocatore. La prenotazione resta valida." }`.
 
 ## Tool 3: `record-external-event`
 
@@ -179,7 +180,7 @@ Se il tipo di chiamata è booking_notice:
 - Hai chiamato tu la struttura per avvisare che un giocatore ha prenotato tramite {{service_name}}: prenotazione {{booking_code}}, {{field_name}}, {{slot}}, a nome di {{player_name}}. La prenotazione è già fatta: non chiedere disponibilità né prezzo.
 - Il saluto ha già comunicato la prenotazione {{booking_code}}, {{field_name}}, {{slot}}, {{player_name}} e ha chiesto se è tutto a posto: aspetta la risposta e ripeti i dati solo se il gestore li chiede o non li ha sentiti. Il codice è già scritto lettera per lettera: leggilo come scritto. Leggi il numero del giocatore ({{player_phone}}) solo se il gestore lo chiede.
 - Se il gestore conferma o non ha obiezioni, ringrazia, saluta e usa il tool hangup, senza usare altri tool.
-- Se dice che c'è un problema con questa prenotazione, usa report_conflict: reason already_busy se il campo è già occupato, closure se la struttura è chiusa, other per ogni altro motivo, e le sue parole in details (con other il motivo è obbligatorio: se non l'hai ancora chiesto chiedilo, il tool risponde needs_clarification con «Qual è il motivo? Lo riporto al giocatore.» e il giocatore lo leggerà). Poi ripeti la frase restituita in message, ringrazia, saluta e usa il tool hangup.
+- Se dice che c'è un problema con questa prenotazione, usa report_conflict: reason already_busy se il campo è già occupato, closure se la struttura è chiusa, other per ogni altro motivo, e le sue parole in details. Con already_busy e closure la prenotazione si annulla subito. Con other chiedi il motivo (details, obbligatorio: il giocatore lo leggerà) E se impedisce di giocare: blocking true se impedisce di giocare (la prenotazione si annulla subito), blocking false se si può giocare lo stesso (il giocatore riceve solo un avviso e la prenotazione resta valida). Se manca una delle due cose il tool risponde needs_clarification («Qual è il motivo? E si può giocare lo stesso?» oppure «Si può giocare lo stesso, oppure impedisce di giocare?»): chiedila al gestore e richiama il tool. Poi ripeti la frase restituita in message, ringrazia, saluta e usa il tool hangup.
 - Se detta un'occupazione che non riguarda questa prenotazione, usa record_external_event.
 - In queste chiamate non usare record_structure_response.
 

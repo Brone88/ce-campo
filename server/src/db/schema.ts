@@ -513,7 +513,7 @@ export const bookings = pgTable(
     /** Audit dell'annullamento (migrazione 0014): quando, da chi, perche'. */
     cancelledAt: ts("cancelled_at"),
     cancelledBy: text("cancelled_by", { enum: ["player", "gestore", "system"] as const }),
-    cancelReason: text("cancel_reason", { enum: ["player", "conflict", "replaced"] as const }),
+    cancelReason: text("cancel_reason", { enum: ["player", "conflict", "replaced", "structure"] as const }),
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },

@@ -30,7 +30,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { domainConfig } from "../domain/config";
 import { otherDetailsMissing } from "../domain/conflict";
-import { otherReasonContext } from "../channels/templates";
+import { retrySearchForBooking } from "../domain/retry-search";
+import { conflictConfirmText, otherReasonContext } from "../channels/templates";
 import { resolvePreferredChannel } from "../domain/channels";
 import { bookingNoticeFor } from "../channels/booking-notice";
 import { requestBookingNotice } from "../domain/arbitration";
@@ -69,6 +70,8 @@ export function authKeyOf(command: ChatCommand, args: Record<string, unknown>): 
       return `note:${s("proposalId")}`;
     case "p_booking_cancel":
       return `cancel:${s("bookingId")}`;
+    case "retry_search":
+      return `retry:${s("bookingId")}`;
     default:
       return null;
   }
@@ -396,7 +399,7 @@ export async function requestAlternatives(t: TurnCtx, bookingRef: string): Promi
   const r = await proposeAlternatives(b.id, { userId: t.user.id });
   // un vecchio «Sì, cerca» su una prenotazione annullata perché il conflitto è stato rifiutato (o chiuso senza alternative):
   // l'esito è già dato. Se invece è stata sostituita da un'alternativa, l'azione non è più disponibile.
-  if (r.status === "not_in_conflict" && b.status === "CANCELLED") {
+  if (r.status === "not_in_conflict" && b.status === "CANCELLED" && b.cancelReason !== "structure") {
     const [declined] = await db.select({ id: schema.conflicts.id }).from(schema.conflicts).where(and(eq(schema.conflicts.bookingId, b.id), eq(schema.conflicts.status, "declined"))).limit(1);
     if (!declined) return { status: "not_in_conflict", text: t.c.text.stale };
     closeBookingConflict(t, b.id);
@@ -450,6 +453,53 @@ export async function declineAlt(t: TurnCtx, bookingRef: string): Promise<{ ok: 
   if (nb) t.widgets.push(bookingCard(t, nb));
   note(t, `Il giocatore non ha autorizzato nessuna alternativa: la prenotazione ${b.code} (${slotLabel(b.startAt, b.endAt)}) è stata annullata. Se risponde sì a riprovare, proponi una nuova ricerca a un altro orario con le stesse strutture${names.length ? ` (${names.join(", ")})` : ""}, alternatives «none».`);
   return { ok: true, text: t.c.text.bookingCancelledProposal };
+}
+
+/**
+ * «Cerca un altro campo» dopo l'annullamento della struttura (S3b): una nuova ricerca per lo stesso orario con le strutture della
+ * ricerca d'origine meno quella che ha annullato. Solo dopo il sì del giocatore (`retry:<bookingId>` in `t.authorized`).
+ */
+export async function retrySearch(t: TurnCtx, bookingRef: string): Promise<{ ok: boolean; text: string; code?: string }> {
+  const stale = { ok: false, text: t.c.text.stale };
+  const b = await playerBooking(t.user.id, bookingRef);
+  if (!b) return stale;
+  if (requireAuth(t, `retry:${b.id}`)) return { ...stale, code: "authorization_required" };
+  const r = await retrySearchForBooking({ bookingId: b.id, userId: t.user.id, channel: t.channel });
+  if (r.status === "in_progress") return { ok: false, text: t.c.text.retryAlreadyStarted, code: "in_progress" };
+  if (r.status === "already_started") {
+    closeBookingConflict(t, b.id);
+    return { ok: true, text: t.c.text.retryAlreadyStarted, code: "already_started" };
+  }
+  if (r.status === "failed") {
+    const e = r.error;
+    if (e.error === "active_search_exists") {
+      const a = await getActiveSearch(t.user.id);
+      if (a) return { ok: false, code: e.error, text: await proposeStop(t, a.id, a.startAt) };
+    }
+    if (e.error === "verification_required") {
+      t.widgets.push(...completeAccessWidgets(t, e.missing));
+      return { ok: false, code: e.error, text: t.c.text.completeAccessBody };
+    }
+    if (e.error === "no_eligible_fields") {
+      closeBookingConflict(t, b.id);
+      return { ok: false, code: e.error, text: t.c.text.retryNoFields };
+    }
+    return { ok: false, code: e.error, text: t.c.text.retryNotAvailable };
+  }
+  if (r.status !== "started") return { ok: false, code: r.status, text: t.c.text.retryNotAvailable };
+  closeBookingConflict(t, b.id);
+  dropConsumed(t, `retry:${b.id}`);
+  await t.meter.attachToSearch(r.search.id);
+  t.widgets.push(...searchWidgets(t, r.search));
+  if (r.search.status === "NO_AVAILABILITY") {
+    markNotice(t.conv.scope, `exhausted:${r.search.id}`);
+    await retireExhaustedNotice(t, r.search.id);
+    note(t, "La nuova ricerca per lo stesso orario si è chiusa subito senza disponibilità: proponi di riprovare con un altro orario (stesse strutture).");
+    return { ok: true, text: t.c.text.noAvailabilityProposal, code: "no_availability" };
+  }
+  t.searchStarted = r.search.id;
+  note(t, `Il giocatore ha chiesto un altro campo alla stessa ora dopo l'annullamento della prenotazione ${b.code}: la nuova ricerca è partita.`);
+  return { ok: true, text: t.c.title.verifying, code: "started" };
 }
 
 /**
@@ -726,6 +776,15 @@ export async function confirmRevoke(t: TurnCtx, proposalId: string): Promise<{ o
   return { ok: true, text: "Controllo ripreso" };
 }
 
+/** Conferma prima di annullare: «Annullo la prenotazione #X. Motivo per il giocatore: «…»» e il pulsante «Annulla la prenotazione». */
+export async function proposeConflictConfirmation(t: TurnCtx, bookingRef: string, reason: "already_busy" | "closure" | "other", details?: string): Promise<{ text: string; done: boolean }> {
+  const b = await structureBooking(t.user.structureIds, bookingRef);
+  if (!b) return { text: t.c.text.stale, done: false };
+  const text = conflictConfirmText(b.code, { reason, details });
+  t.widgets.push({ type: "actions", actions: [t.act("Annulla la prenotazione", "primary", "conflict_report", { bookingId: b.id, reason, ...(details ? { details } : {}), confirm: true }, { yes: true })] });
+  return { text, done: false };
+}
+
 export async function sendConflict(t: TurnCtx, bookingId: string, reason: "already_busy" | "closure" | "other", details?: string, actionId?: string): Promise<{ ok: boolean; text: string }> {
   const stale = { ok: false, text: t.c.text.stale };
   const b = await structureBooking(t.user.structureIds, bookingId);
@@ -751,11 +810,11 @@ export async function sendConflict(t: TurnCtx, bookingId: string, reason: "alrea
   t.widgets.push({
     type: "timeline",
     title: t.c.title.problemReported,
-    items: [{ time: hhmm(new Date()), title: "Segnalazione registrata", subtitle: `#${b.code} · ${dayLabel(b.startAt)}` }],
+    items: [{ time: hhmm(new Date()), title: "Annullata dalla struttura", subtitle: `#${b.code} · ${dayLabel(b.startAt)}` }],
   });
   await attachGestoreOp(t, {});
-  note(t, `Il gestore ha segnalato una variazione sulla prenotazione ${b.code}.`);
-  return { ok: true, text: "Segnalazione inviata." };
+  note(t, `Il gestore ha annullato la prenotazione ${b.code} (motivo: ${reason}): il giocatore è stato avvisato e l'orario resta bloccato in calendario.`);
+  return { ok: true, text: "Prenotazione annullata. Il giocatore riceve il motivo." };
 }
 
 /** «Invia avviso»: scrive l'avviso proposto sulla prenotazione e lo manda al giocatore (la prenotazione resta valida). */
@@ -825,6 +884,8 @@ export async function executeCommand(
     "alt_decline",
     "p_booking_cancel",
     "p_booking_keep",
+    "retry_search",
+    "retry_skip",
   ];
   if (playerOnly.includes(command) && role !== "player") return { text: t.c.text.stale };
   if (!playerOnly.includes(command) && role !== "gestore") return { text: t.c.text.stale };
@@ -915,6 +976,11 @@ export async function executeCommand(
       return declineAlt(t, s("bookingId")).then((r) => ({ text: r.text, done: r.ok }));
     case "p_booking_cancel":
       return cancelOwnBooking(t, s("bookingId"), extra).then((r) => ({ text: r.text, done: r.ok }));
+    case "retry_search":
+      return retrySearch(t, s("bookingId")).then((r) => ({ text: r.text, done: r.ok }));
+    case "retry_skip":
+      closeBookingConflict(t, s("bookingId"));
+      return { text: t.c.text.retrySkipped, done: true };
     case "p_booking_keep":
       // `done` toglie le due azioni della scheda; un eventuale avviso di conflitto della stessa prenotazione resta vivo
       return { text: t.c.text.bookingKept, done: true };
@@ -981,7 +1047,10 @@ export async function executeCommand(
       return sendNote(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
     case "conflict_report": {
       const reason = (["already_busy", "closure", "other"] as const).find((x) => x === s("reason")) ?? "other";
-      const r = await sendConflict(t, s("bookingId"), reason, typeof args.details === "string" ? args.details : undefined, extra.actionId);
+      const details = typeof args.details === "string" ? args.details : undefined;
+      // un tocco sui pulsanti dei motivi non annulla (irreversibile): mostra la conferma; annulla solo il pulsante di conferma
+      if (args.confirm !== true && !otherDetailsMissing(reason, details)) return proposeConflictConfirmation(t, s("bookingId"), reason, details);
+      const r = await sendConflict(t, s("bookingId"), reason, details, extra.actionId);
       return { text: r.text, done: r.ok };
     }
   }

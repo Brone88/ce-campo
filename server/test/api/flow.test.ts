@@ -4,6 +4,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { schema } from "../../src/db/client";
 import { dispatchOnce, processRow } from "../../src/channels/dispatcher";
 import { setDomainConfig } from "../../src/domain/config";
+import { legacyReportConflict } from "../domain/legacy-conflict";
+import { gestoreActor } from "../domain/helpers";
 import { as, app, bookingOfSearch, checkFor, closeDb, db, slot, World } from "./helpers";
 
 afterAll(closeDb);
@@ -214,7 +216,9 @@ describe("gestore API: authorization and workflow", () => {
     expect((await as(s2.gestoreId).post(`/api/gestore/bookings/${b!.id}/conflict`).send({ reason: "other" })).status).toBe(403);
     const cf = await as(s1.gestoreId).post(`/api/bookings/${b!.id}/conflict`).send({ reason: "already_busy", details: "Doppia prenotazione" });
     expect(cf.status).toBe(200);
-    expect((await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking.status).toBe("CONFLICT_REPORTED");
+    // S3b: la segnalazione annulla subito la prenotazione
+    const seen = (await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking;
+    expect(seen).toMatchObject({ status: "CANCELLED", cancellation: { by: "gestore", reason: "structure", structureReason: { code: "already_busy", details: "Doppia prenotazione" } } });
   });
 
   it("«Altro» needs a written reason (422 details_required); the player always sees the reason, also once the booking is cancelled", async () => {
@@ -234,19 +238,32 @@ describe("gestore API: authorization and workflow", () => {
 
     expect((await as(s1.gestoreId).post(url).send({ reason: "other", details: "Campo allagato" })).status).toBe(200);
     const open = (await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking;
+    // S3b: cancelled at once, the booking carries the structure's reason
+    expect(open.status).toBe("CANCELLED");
+    expect(open.conflict).toMatchObject({ status: "declined", reasonCode: "other", details: "Campo allagato" });
+    expect(open.cancellation).toEqual({ by: "gestore", reason: "structure", structureReason: { code: "other", details: "Campo allagato" } });
+    const list = (await as(p.id).get("/api/bookings")).body.bookings.find((x: { id: string }) => x.id === b!.id);
+    expect(list.cancellation).toMatchObject({ reason: "structure", structureReason: { details: "Campo allagato" } });
+    const gdetail = (await as(s1.gestoreId).get(`/api/gestore/bookings/${b!.id}`)).body.booking;
+    expect(gdetail.cancellation).toMatchObject({ reason: "structure", structureReason: { code: "other", details: "Campo allagato" } });
+    expect(gdetail.conflicts[0]).toMatchObject({ reasonCode: "other", details: "Campo allagato" });
+  });
+
+  it("legacy suspended conflict (rows created before S3b): the player declines, the cancelled booking still carries the structure's reason", async () => {
+    const { p, s1, f1 } = await scenario({ auto: true });
+    const start = slot(22);
+    await as(p.id).post("/api/searches").send(searchBody(start));
+    const c1 = (await checkFor(f1.id, start))!;
+    expect((await as(s1.gestoreId).post(`/api/gestore/checks/${c1.id}/answer`).send({ answer: "yes" })).status).toBe(200);
+    const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, f1.id));
+    await legacyReportConflict({ bookingId: b!.id, reason: "other", details: "Campo allagato", actor: gestoreActor(s1.gestoreId) });
+    const open = (await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking;
     expect(open.conflict).toMatchObject({ status: expect.stringMatching(/open|replacement_offered/), reasonCode: "other", details: "Campo allagato" });
     expect(open.cancellation).toBeNull();
-
-    // the player declines: the cancelled booking still carries the structure's reason
     expect((await as(p.id).post(`/api/bookings/${b!.id}/alternatives/decline`).send({})).status).toBe(200);
     const closed = (await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking;
     expect(closed.status).toBe("CANCELLED");
     expect(closed.cancellation).toEqual({ by: "player", reason: "conflict", structureReason: { code: "other", details: "Campo allagato" } });
-    const list = (await as(p.id).get("/api/bookings")).body.bookings.find((x: { id: string }) => x.id === b!.id);
-    expect(list.cancellation).toMatchObject({ reason: "conflict", structureReason: { details: "Campo allagato" } });
-    const gdetail = (await as(s1.gestoreId).get(`/api/gestore/bookings/${b!.id}`)).body.booking;
-    expect(gdetail.cancellation).toMatchObject({ reason: "conflict", structureReason: { code: "other", details: "Campo allagato" } });
-    expect(gdetail.conflicts[0]).toMatchObject({ reasonCode: "other", details: "Campo allagato" });
   });
 
   it("booking notes: gestore adds (201-less 200, validated, idempotent) and removes; player and gestore views list the active ones; foreign gestore 403; no cancellation", async () => {
@@ -331,7 +348,7 @@ describe("gestore API: authorization and workflow", () => {
     const c1 = (await checkFor(f1.id, start))!;
     expect((await as(s1.gestoreId).post(`/api/gestore/checks/${c1.id}/answer`).send({ answer: "yes" })).status).toBe(200);
     const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, f1.id));
-    expect((await as(s1.gestoreId).post(`/api/bookings/${b!.id}/conflict`).send({ reason: "other", details: "Campo allagato" })).status).toBe(200);
+    await legacyReportConflict({ bookingId: b!.id, reason: "other", details: "Campo allagato", actor: gestoreActor(s1.gestoreId) });
     expect((await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking.status).toBe("CONFLICT_REPORTED");
     expect((await as(p.id).post(`/api/bookings/${b!.id}/cancel`).send({})).body).toEqual({ status: "cancelled" });
     const view = (await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking;
