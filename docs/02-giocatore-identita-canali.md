@@ -349,6 +349,12 @@ Codice da riusare e persistere: `server/services/whatsapp-link.js` (`createLink`
 
 ---
 
+### 6.4 Contesto della chat del giocatore (S4)
+
+- Ogni avviso al giocatore (`player.booked`, `option_available`, `search_exhausted`, `conflict`, `booking_note`) entra nella cronologia della **PWA** e della chat **WhatsApp/Telegram su cui è davvero arrivato** (la chat si crea se manca). Anche `player.option_lost` si registra: nota per il modello e `lastNotice`, ritiro delle azioni «sì»/«no» di quella proposta, nessun nuovo messaggio nella PWA. Il modello lo vede come memoria della conversazione OpenAI (solo dentro l'operazione del dispatcher) oppure come nota.
+- `scope.lastNotice` dice a cosa risponde il prossimo messaggio. Sui canali testuali le azioni silenziose rendono valido un «sì»/«no» scritto senza bottoni: `option_available` → `option_accept` / `option_decline` (il «sì» è la conferma esplicita), `conflict` con alternative (righe esistenti) → `alt_request` / `alt_decline`, offerta «cerca un altro campo» → `retry_search`.
+- Il prompt elenca le prenotazioni attive o appena iniziate (max 5: codice, luogo, orario, stato, avvisi della struttura, offerta di un altro campo) e la riga «Ultimo avviso in questa chat». Gli strumenti sulle prenotazioni senza codice usano la prenotazione dell'ultimo avviso (meno di 48 ore), poi l'unica candidata, poi chiedono quale.
+
 ## 7. Modello dati e API (contratto)
 
 ### 7.1 Tabelle (Postgres, Drizzle)

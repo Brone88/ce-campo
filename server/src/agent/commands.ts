@@ -83,6 +83,9 @@ export function requireAuth(t: TurnCtx, key: string): string | null {
 
 const note = (t: TurnCtx, s: string) => t.notes.push(s);
 
+/** Risposta al «no» scritto a una verifica: registrato, l'intervallo è facoltativo. */
+const NO_RECORDED = "Ricevuto, l'orario non è disponibile. Se vuoi, scrivimi l'intervallo realmente occupato e il motivo.";
+
 /**
  * The chat reply already carries the «Nessuna disponibilità» proposal: when the player's preferred channel is the one
  * of this turn (WhatsApp/Telegram), the outbox notice with the same sentence is retired so it is not sent twice.
@@ -597,7 +600,7 @@ const REASON_MAP = { external: "external", maintenance: "maintenance", closure: 
 
 export async function answerCheckCmd(
   t: TurnCtx,
-  p: { checkId: string; answer: "yes" | "no"; fieldId?: string; busyFrom?: Date; busyTo?: Date; reason?: keyof typeof REASON_MAP; idempotencyKey?: string },
+  p: { checkId: string; answer: "yes" | "no"; fieldId?: string; busyFrom?: Date; busyTo?: Date; reason?: keyof typeof REASON_MAP; idempotencyKey?: string; noInterval?: boolean },
 ): Promise<{ status: string; ok: boolean; text: string; done?: boolean; choices?: Array<{ field_id: string; name: string }> }> {
   const res = await t.meter.domain(() =>
     domainCommands.answerCheck({
@@ -651,6 +654,8 @@ export async function answerCheckCmd(
           ],
         });
         note(t, "Il gestore ha risposto Sì a una verifica e la prenotazione è stata effettuata.");
+        // la risposta è l'avviso della prenotazione: «annullala» che segue si riferisce a questa
+        t.conv.scope.lastNotice = { kind: "booking.notice", bookingId: bookedId, at: new Date().toISOString() };
         return { status: res.status, ok: true, text: notice.text };
       }
     }
@@ -658,6 +663,10 @@ export async function answerCheckCmd(
       t.widgets.push({ type: "info", text: t.c.text.canStillReceive });
       note(t, "Il gestore ha risposto Sì a una verifica.");
       return { status: res.status, ok: true, text: t.c.title.availabilityRegistered };
+    }
+    if (p.noInterval) {
+      note(t, "Il gestore ha risposto No a una verifica scrivendo «no»: registrato senza intervallo occupato; se lo scrive, usa record_external_event.");
+      return { status: res.status, ok: true, text: NO_RECORDED };
     }
     t.widgets.push({ type: "result_card", state: "external", title: t.c.title.calendarUpdated, subtitle: t.c.text.noNeedReinsert });
     note(t, "Il gestore ha risposto No a una verifica e ha registrato l'intervallo occupato.");
@@ -989,6 +998,11 @@ export async function executeCommand(
       return { text: t.c.text.stale, done: true };
     case "check_answer": {
       const answer = s("answer") === "yes" ? "yes" : "no";
+      if (answer === "no" && args.immediate === true) {
+        // «no» scritto: si registra subito (come il tocco su «No, occupato»), l'intervallo si dà dopo se si vuole
+        const r = await answerCheckCmd(t, { checkId: s("checkId"), answer: "no", noInterval: true, idempotencyKey: extra.actionId ? `chat:${extra.actionId}` : undefined });
+        return { text: r.text, done: r.done ?? r.ok };
+      }
       if (answer === "no") {
         const checks = await pendingChecks(t.user.structureIds);
         const c = checks.find((x) => x.id === s("checkId"));

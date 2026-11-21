@@ -74,3 +74,9 @@ export function localInstant(date: string, time: string): Date | null {
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
   return localToUtc(Number(d[1]), month, day, hour, minute, tz());
 }
+
+/** «sab 22/11 18:00»: data e ora brevi per riconoscere una prenotazione scelta senza codice. */
+export function shortSlot(d: Date): string {
+  const day = new Intl.DateTimeFormat("it-IT", { timeZone: tz(), weekday: "short", day: "2-digit", month: "2-digit" }).format(d).replace(/\./g, "");
+  return `${day} ${hhmm(d)}`;
+}

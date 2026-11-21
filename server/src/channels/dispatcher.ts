@@ -29,7 +29,8 @@ import { sendPush } from "./push";
 import { fallbackChannelsFor, resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
 import { nextCallTime } from "../domain/phone";
 import { audit } from "../domain/tx";
-import { PLAYER_NOTICE_KINDS, disarmGestoreConfirmation, recordPlayerNotice, type PlayerNoticeKind } from "../agent/orchestrator";
+import { disarmGestoreConfirmation, isRecordedNoticeKind, recordNotice } from "../agent/orchestrator";
+import type { AgentChannel } from "../agent/state";
 import { renderNotification, RETRY_OFFER_TEXT, emailTextOf, type WaTemplate } from "./templates";
 import { isOnActiveCall, markActiveCall, setVoiceContext } from "./voice-context";
 import { bindAssistantVariables, buildAssistantVariables } from "./voice-variables";
@@ -75,8 +76,35 @@ const PLAYER_KINDS = new Set<NotificationKind>([
 const pendingNotices = new Set<Promise<unknown>>();
 
 /** Attende le scritture in cronologia degli avvisi avviate finora (per i test e per uno spegnimento ordinato). */
-export async function flushPlayerNotices(): Promise<void> {
+export async function flushNotices(): Promise<void> {
   while (pendingNotices.size > 0) await Promise.allSettled([...pendingNotices]);
+}
+/** Nome storico di `flushNotices` (gli avvisi in cronologia ora sono anche quelli del gestore). */
+export const flushPlayerNotices = flushNotices;
+
+/** Registra l'avviso nella cronologia di una chat del destinatario, senza attendere e senza inviare nulla. */
+function recordInChat(row: OutboxRow, kind: NotificationKind, userId: string, deliveredOn: { channel: AgentChannel; externalKey?: string }, ctx: OperationContext | undefined): Promise<unknown> | undefined {
+  if (!isRecordedNoticeKind(kind)) return undefined;
+  const job: Promise<unknown> = recordNotice({
+    userId,
+    role: PLAYER_KINDS.has(kind) ? "player" : "gestore",
+    kind,
+    payload: renderPayload(row),
+    bookingId: row.bookingId,
+    ctx,
+    deliveredOn,
+    outboxId: row.id,
+  })
+    .catch((e) => console.error("[dispatcher] notice failed:", (e as Error).message))
+    .finally(() => pendingNotices.delete(job));
+  pendingNotices.add(job);
+  return job;
+}
+
+/** Il canale su cui il messaggio è stato davvero consegnato ha una chat testuale (WhatsApp, Telegram): la sua cronologia riceve l'avviso. */
+function recordDelivered(row: OutboxRow, kind: NotificationKind, userId: string | null, channel: ResolvedChannel, ctx: OperationContext | undefined): Promise<unknown> | undefined {
+  if (!userId || !channel.address || (channel.channel !== "whatsapp" && channel.channel !== "telegram")) return undefined;
+  return recordInChat(row, kind, userId, { channel: channel.channel, externalKey: channel.address }, ctx);
 }
 
 /** Prende un lotto di righe dovute e le "affitta" (nextAttemptAt in avanti) prima di inviare. */
@@ -300,29 +328,31 @@ export async function processRow(row: OutboxRow): Promise<void> {
       try {
         return await sendOnChannel(row, kind, chosen);
       } finally {
-        if (userId && PLAYER_KINDS.has(kind) && row.attempts <= 1) {
-          const r = renderNotification(kind, renderPayload(row), brand);
-          await sendPush(userId, { title: r.title, body: pushBodyOf(kind, r, renderPayload(row)), tag: kind }).catch((e) =>
-            console.error("[dispatcher] push failed:", (e as Error).message),
-          );
-          // lo stesso avviso entra nella cronologia delle chat (Trello #60): senza attendere, e senza inviare nulla
-          if (PLAYER_NOTICE_KINDS.has(kind)) {
-            const job: Promise<unknown> = recordPlayerNotice({ userId, kind: kind as PlayerNoticeKind, payload: renderPayload(row), bookingId: row.bookingId, ctx })
-              .catch((e) => console.error("[dispatcher] player notice failed:", (e as Error).message))
-              .finally(() => pendingNotices.delete(job));
-            pendingNotices.add(job);
+        if (userId && row.attempts <= 1) {
+          if (PLAYER_KINDS.has(kind)) {
+            const r = renderNotification(kind, renderPayload(row), brand);
+            await sendPush(userId, { title: r.title, body: pushBodyOf(kind, r, renderPayload(row)), tag: kind }).catch((e) =>
+              console.error("[dispatcher] push failed:", (e as Error).message),
+            );
           }
+          // lo stesso avviso entra nella cronologia della PWA (Trello #60; S4: anche del gestore): senza attendere, e senza inviare nulla
+          recordInChat(row, kind, userId, { channel: "pwa" }, ctx);
         }
       }
     });
-    // un avviso al gestore su WhatsApp/Telegram: una conferma di annullamento armata prima non vale più
-    if (!PLAYER_KINDS.has(kind) && (chosen.channel === "whatsapp" || chosen.channel === "telegram")) {
-      await disarmGestoreConfirmation(chosen.channel, chosen.address).catch((e) => console.error("[dispatcher] disarm failed:", (e as Error).message));
-    }
+    // lo stato si scrive subito dopo l'invio: un riavvio durante le attese qui sotto non deve far ripartire il messaggio
     await db
       .update(outbox)
       .set({ status: outcome.status, providerRef: outcome.providerRef ?? null, sentAt: new Date(), lastError: outcome.note ?? null })
       .where(eq(outbox.id, row.id));
+    // e in quella del canale testuale su cui è stato davvero consegnato (la chat si crea se manca)
+    // per il gestore si attende: la registrazione vede la conferma armata prima che il disarmo qui sotto la tolga
+    const delivered = outcome.status === "sent" ? recordDelivered(row, kind, userId, chosen, ctx) : undefined;
+    if (delivered && !PLAYER_KINDS.has(kind)) await delivered;
+    // un avviso al gestore su WhatsApp/Telegram: una conferma di annullamento armata prima non vale più
+    if (!PLAYER_KINDS.has(kind) && (chosen.channel === "whatsapp" || chosen.channel === "telegram")) {
+      await disarmGestoreConfirmation(chosen.channel, chosen.address).catch((e) => console.error("[dispatcher] disarm failed:", (e as Error).message));
+    }
   } catch (e) {
     const err = e as Error;
     if (isPhoneBusy(e, row, kind)) {
@@ -360,7 +390,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
     // ripetuto, potrebbe essere un messaggio gia' consegnato e il ripiego lo duplicherebbe.
     const rejected = e instanceof ProviderError && !e.retryable;
     if (rejected && target && userId && isFallbackEligible(kind, row, target)) {
-      const fb = await tryFallback(row, kind, target.channel, userId, err.message, run);
+      const fb = await tryFallback(row, kind, target.channel, userId, err.message, run, ctx);
       if (fb.sent) return;
       lastError = fb.note ? `${err.message.slice(0, 500 - fb.note.length - 1)} ${fb.note}` : lastError;
     }
@@ -401,6 +431,7 @@ async function tryFallback(
   userId: string,
   reason: string,
   run: <T>(fn: () => Promise<T>) => Promise<T>,
+  ctx: OperationContext | undefined,
 ): Promise<{ sent: boolean; note?: string }> {
   let alternates: ResolvedChannel[] = [];
   try {
@@ -432,6 +463,8 @@ async function tryFallback(
     }
     if (outcome) {
       console.warn(`[dispatcher] ${row.kind} ${row.id}: ${from} rejected, sent on ${alt.channel}`);
+      // l'avviso è nella chat del canale su cui è arrivato davvero
+      recordDelivered(row, kind, userId, alt, ctx);
       try {
         await db
           .update(outbox)

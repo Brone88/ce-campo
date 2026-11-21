@@ -13,7 +13,7 @@ import { completeWhatsAppLink, findUserByWhatsApp, normalizeWhatsAppCode } from 
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { normalizePhone } from "../../channels/phone";
 import { deliverBookedReply } from "../../channels/booking-notice";
-import { checkFieldChoice, checkFieldChoiceRows, ASK_CANCEL_REASON, CONFIRM_BY_REPLY, conflictConfirmText, conflictReportReply, GESTORE_REASON_EXTERNAL } from "../../channels/templates";
+import { checkFieldChoice, checkFieldChoiceRows, ASK_CANCEL_REASON, CONFIRM_BY_REPLY, conflictConfirmText, conflictReportReply, WHAT_CHANGED } from "../../channels/templates";
 import { resolveGestoreConfirmTap, resolveGestoreOtherTap, resolvePlayerTap, STALE_TAP_TEXT } from "../../channels/template-taps";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
 import { answerTypedField } from "./field-reply";
@@ -85,9 +85,14 @@ async function sendFieldChoice(to: string, nf: NeedsField): Promise<void> {
  * The reply to a «sì» that booked the slot is the booking notice itself, with «Segnala variazione» (the gestore just
  * wrote, so the session window is open). Plain «Risposta registrata.» when there is no booking.
  */
-async function sendRecorded(to: string, booked?: { bookingId: string }): Promise<void> {
+async function sendRecorded(to: string, userId: string, booked?: { bookingId: string }): Promise<void> {
   // a reply that cannot be delivered queues the regular notice instead (the gestore must learn of the booking)
-  if (booked && (await deliverBookedReply(booked.bookingId, (n) => sendWhatsAppButtons(to, n.text, n.buttons)))) return;
+  if (booked && (await deliverBookedReply(booked.bookingId, (n) => sendWhatsAppButtons(to, n.text, n.buttons)))) {
+    // la risposta è l'avviso della prenotazione: la chat lo registra, un «annullala» che segue sa di quale si parla
+    const { recordNotice } = await import("../../agent");
+    await recordNotice({ userId, role: "gestore", kind: "booking.notice", payload: { bookingId: booked.bookingId }, bookingId: booked.bookingId, deliveredOn: { channel: "whatsapp", externalKey: to } });
+    return;
+  }
   await sendWhatsAppText(to, "Risposta registrata.").catch((e) => {
     if (!booked) throw e;
   });
@@ -98,7 +103,7 @@ async function handleTypedField(from: string, userId: string, messageId: string,
   const actor: Actor = { userId, role: "gestore", channel: "whatsapp" };
   const r = await answerTypedField(userId, text, actor, `wa:txt:${messageId}`, { channel: "whatsapp", externalKey: from });
   if (r.kind === "none") return false;
-  if (r.kind === "answered") await sendRecorded(from, r.booked);
+  if (r.kind === "answered") await sendRecorded(from, userId, r.booked);
   else if (r.kind === "reask") await sendFieldChoice(from, r.needsField);
   else if (r.needsField) {
     await sendWhatsAppText(from, "Quel campo non è più disponibile.");
@@ -141,7 +146,7 @@ async function handleButton(buttonId: string, from: string, userId: string, mess
       const res = await domainCommands.answerCheck({ checkId: m[1]!, answer: m[2] === "y" ? "yes" : "no", actor, idempotencyKey: key });
       if (res.needsField && res.status !== "stale" && res.status !== "rejected") await sendFieldChoice(from, res.needsField);
       else if (res.status === "stale" || res.status === "rejected") await sendWhatsAppText(from, "Verifica non più attiva.");
-      else await sendRecorded(from, res.booked);
+      else await sendRecorded(from, userId, res.booked);
     } else if ((m = /^chf:([0-9a-f-]{36}):(\d{1,2})$/.exec(buttonId))) {
       const res = await domainCommands.answerCheck({ checkId: m[1]!, answer: "yes", fieldOrd: Number(m[2]), actor, idempotencyKey: key });
       if (res.needsField && res.status === "stale") {
@@ -149,13 +154,15 @@ async function handleButton(buttonId: string, from: string, userId: string, mess
         await sendFieldChoice(from, res.needsField);
       } else if (res.needsField && res.status === "duplicate") await sendFieldChoice(from, res.needsField);
       else if (res.status === "stale" || res.status === "rejected") await sendWhatsAppText(from, "Verifica non più attiva.");
-      else await sendRecorded(from, res.booked);
+      else await sendRecorded(from, userId, res.booked);
     } else if ((m = /^cfl:([0-9a-f-]{36})$/.exec(buttonId))) {
-      await sendWhatsAppButtons(from, "Che cosa è cambiato?", [
-        { id: `cfr:${m[1]}:a`, title: GESTORE_REASON_EXTERNAL },
-        { id: `cfr:${m[1]}:c`, title: "Chiusura" },
-        { id: `cfr:${m[1]}:o`, title: "Altro" },
-      ]);
+      // niente bottoni dei motivi: si scrive a Orietta, che sa di quale prenotazione si parla (`lastNotice`)
+      const r = await resolveGestoreConfirmTap(m[1]!, userId, actor.role === "gestore" ? "gestore" : "player", "whatsapp");
+      if (r.kind === "confirm") {
+        const { recordGestoreVariationPrompt } = await import("../../agent");
+        await recordGestoreVariationPrompt(userId, "whatsapp", from, { bookingId: m[1]!, code: r.code });
+        await sendWhatsAppText(from, WHAT_CHANGED);
+      } else await sendWhatsAppText(from, conflictReportReply({ status: r.kind === "duplicate" ? "duplicate" : "rejected", reason: "booking_not_active" }));
     } else if ((m = /^cfr:([0-9a-f-]{36}):o$/.exec(buttonId))) {
       // «Altro»: niente segnalazione senza motivo. Domanda fissa al gestore e nota per il modello: il suo prossimo messaggio la trova
       const r = await resolveGestoreOtherTap(m[1]!, userId, actor.role === "gestore" ? "gestore" : "player", "whatsapp");

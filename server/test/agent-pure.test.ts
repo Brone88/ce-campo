@@ -5,6 +5,7 @@ import { ChatPostBodySchema, ChatWidgetSchema, type ChatWidget } from "@cecampo/
 import { copy, OUT_OF_SCOPE, systemPrompt } from "../src/agent/copy";
 import { matchByName, stripLeadingArticles } from "../src/domain/names";
 import { isAffirmative } from "../src/agent/orchestrator";
+import { formatGestoreBookings, formatGestoreChecks, formatLastNotice, formatPlayerBookings } from "../src/agent/prompt";
 import { callTool, openaiTools, toolsForRole } from "../src/agent/tools";
 import { buildDelegationSpec } from "../src/agent/tools/delegation-spec";
 import { renderForText } from "../src/agent/widgets";
@@ -303,5 +304,60 @@ describe("structure names said with articles", () => {
     expect(stripLeadingArticles("dall'Antistadio")).toBe("Antistadio");
     expect(stripLeadingArticles("all'Antistadio")).toBe("Antistadio");
     expect(stripLeadingArticles("nell’Antistadio")).toBe("Antistadio");
+  });
+});
+
+describe("contesto del prompt dal DB (S4): formattatori puri, snapshot", () => {
+  const at = (iso: string) => new Date(iso);
+  const NOW = at("2037-06-01T10:00:00Z");
+
+  it("giocatore: prenotazioni, avvisi, offerta di un altro campo, ultimo avviso", () => {
+    const rows = formatPlayerBookings([
+      { code: "CC-1042", structureName: "Sporting", fieldName: "Campo 2", startAt: at("2037-06-02T18:00:00Z"), endAt: at("2037-06-02T19:30:00Z"), status: "BOOKED", notes: 2, retryOffer: false, pendingMove: null },
+      { code: "CC-1043", structureName: "Antistadio", fieldName: "Campo 1", startAt: at("2037-06-03T18:00:00Z"), endAt: at("2037-06-03T19:30:00Z"), status: "CANCELLED", notes: 0, retryOffer: true, pendingMove: null },
+    ]);
+    const last = formatLastNotice(
+      { kind: "player.booking_note", bookingId: "x", at: "2037-06-01T09:40:00Z" },
+      { booking: { code: "CC-1042", fieldName: "Campo 2", structureName: "Sporting", startAt: at("2037-06-02T18:00:00Z"), endAt: at("2037-06-02T19:30:00Z"), playerName: null, status: "BOOKED" } },
+      NOW,
+    );
+    expect([...rows, last].join("\n")).toMatchInlineSnapshot(`
+      "Prenotazioni attive o appena iniziate (negli strumenti riferisciti ad esse col codice):
+      - #CC-1042 · Sporting · Campo 2 · Martedì 2 giugno · 20:00–21:30 · prenotata · 2 avvisi della struttura
+      - #CC-1043 · Antistadio · Campo 1 · Mercoledì 3 giugno · 20:00–21:30 · annullata dalla struttura · offerta «cerca un altro campo alla stessa ora» ancora disponibile (retry_search dopo il sì)
+      Ultimo avviso in questa chat: avviso della struttura sulla prenotazione: #CC-1042 (Sporting · Campo 2 · Martedì 2 giugno · 20:00–21:30), ora prenotata (20 minuti fa). Un «sì», «no», «annullala» o «avvisa che…» senza altro contesto si riferisce a questo."
+    `);
+    expect(formatPlayerBookings([])).toEqual(["Nessuna prenotazione attiva o appena iniziata."]);
+  });
+
+  it("gestore: verifiche in dettaglio (max 8), prenotazioni dei 7 giorni, ultimo avviso", () => {
+    const checks = Array.from({ length: 10 }, (_, i) => ({ id: `00000000-0000-4000-8000-00000000000${i}`, structureName: "Sporting", footballType: i % 2 ? 5 : 8, startAt: at(`2037-06-0${(i % 5) + 2}T18:00:00Z`), endAt: at(`2037-06-0${(i % 5) + 2}T19:30:00Z`), yesAt: i === 1 ? at("2037-06-01T09:00:00Z") : null }));
+    const lines = [
+      ...formatGestoreChecks(checks),
+      ...formatGestoreBookings([
+        { id: "b1", code: "CC-1042", status: "BOOKED", fieldName: "Campo 2", structureName: "Sporting", startAt: at("2037-06-02T18:00:00Z"), endAt: at("2037-06-02T19:30:00Z"), playerName: "Luca Rossi", notes: 1 },
+        { id: "b2", code: "CC-1043", status: "CONFLICT_REPORTED", fieldName: "Campo 1", structureName: "Sporting", startAt: at("2037-06-03T18:00:00Z"), endAt: at("2037-06-03T19:30:00Z"), playerName: null, notes: 0 },
+      ]),
+      formatLastNotice({ kind: "booking.notice", bookingId: "b1", at: "2037-06-01T08:00:00Z" }, { booking: { code: "CC-1042", fieldName: "Campo 2", structureName: "Sporting", startAt: at("2037-06-02T18:00:00Z"), endAt: at("2037-06-02T19:30:00Z"), playerName: "Luca Rossi", status: "BOOKED" } }, NOW),
+    ];
+    expect(lines.join("\n")).toMatchInlineSnapshot(`
+      "Verifiche in attesa: 10 (anonime, senza dati del giocatore; usa check_id negli strumenti):
+      - check_id=00000000-0000-4000-8000-000000000000 · Sporting · campo da calcio a 8 · Martedì 2 giugno · 20:00–21:30 · attende sì o no
+      - check_id=00000000-0000-4000-8000-000000000001 · Sporting · campo da calcio a 5 · Mercoledì 3 giugno · 20:00–21:30 · ha già risposto sì, manca il campo
+      - check_id=00000000-0000-4000-8000-000000000002 · Sporting · campo da calcio a 8 · Giovedì 4 giugno · 20:00–21:30 · attende sì o no
+      - check_id=00000000-0000-4000-8000-000000000003 · Sporting · campo da calcio a 5 · Venerdì 5 giugno · 20:00–21:30 · attende sì o no
+      - check_id=00000000-0000-4000-8000-000000000004 · Sporting · campo da calcio a 8 · Sabato 6 giugno · 20:00–21:30 · attende sì o no
+      - check_id=00000000-0000-4000-8000-000000000005 · Sporting · campo da calcio a 5 · Martedì 2 giugno · 20:00–21:30 · attende sì o no
+      - check_id=00000000-0000-4000-8000-000000000006 · Sporting · campo da calcio a 8 · Mercoledì 3 giugno · 20:00–21:30 · attende sì o no
+      - check_id=00000000-0000-4000-8000-000000000007 · Sporting · campo da calcio a 5 · Giovedì 4 giugno · 20:00–21:30 · attende sì o no
+      (altre 2 non elencate: list_pending_checks)
+      Prenotazioni dei prossimi 7 giorni (negli strumenti riferisciti ad esse col codice):
+      - #CC-1042 · Sporting · Campo 2 · Martedì 2 giugno · 20:00–21:30 · Luca Rossi · 1 avviso inviato
+      - #CC-1043 · Sporting · Campo 1 · Mercoledì 3 giugno · 20:00–21:30 · problema segnalato
+      Ultimo avviso in questa chat: prenotazione effettuata, comunicata al gestore: #CC-1042 (Sporting · Campo 2 · Martedì 2 giugno · 20:00–21:30 · Luca Rossi), ora prenotata (2 ore fa). Un «sì», «no», «annullala» o «avvisa che…» senza altro contesto si riferisce a questo."
+    `);
+    expect(formatGestoreChecks([])).toEqual(["Nessuna verifica in attesa."]);
+    expect(formatGestoreBookings([])).toEqual(["Nessuna prenotazione nei prossimi 7 giorni."]);
+    expect(formatLastNotice(undefined, {}, NOW)).toBeNull();
   });
 });

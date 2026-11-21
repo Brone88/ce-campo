@@ -280,6 +280,64 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
       expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "ANSWERED", fieldId: x.fields[1]!.id });
     });
 
+    it("una frase di comando non è una risposta sul campo: «sposta la prenotazione sul campo 2», «annulla la prenotazione delle 18» passano all'agente", async () => {
+      const x = await scenario(2, 56);
+      await answerCheck({ checkId: x.check.id, answer: "yes", actor: { ...actorOf(x.s.gestoreId), channel: "pwa" } });
+      const { answerTypedField, looksLikeFieldReply } = await import("../../src/routes/webhooks/field-reply");
+      const sentences = ["sposta la prenotazione sul campo 2", "annulla la prenotazione delle 18", "sposta sul campo 2", "annullala, è chiusa", "avvisa il giocatore che il campo 2 è chiuso", "campo 2 domani alle 20", "il campo 2 ma domani"];
+      for (const t of sentences) {
+        expect(looksLikeFieldReply(t), t).toBe(false);
+        expect((await answerTypedField(x.s.gestoreId, t, actorOf(x.s.gestoreId), `wa:txt:${randomUUID()}`, conv(x.phone))).kind, t).toBe("none");
+      }
+      expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "CHECKING" });
+      // solo il nome (o il numero), con al più dei convenevoli, è una risposta
+      for (const t of ["campo 2", "Il campo 2 grazie", "campo 2, grazie", "2 per favore"]) expect(looksLikeFieldReply(t), t).toBe(true);
+      expect(looksLikeFieldReply("")).toBe(false);
+      expect(looksLikeFieldReply("campo 2 ".repeat(8))).toBe(false);
+      expect(looksLikeFieldReply("campo 2?")).toBe(false);
+      const r = await answerTypedField(x.s.gestoreId, "campo 2", actorOf(x.s.gestoreId), `wa:txt:${randomUUID()}`, conv(x.phone));
+      expect(r.kind).toBe("answered");
+    });
+
+    it("un nome di campo con parole «da frase» vale: «Campo delle Rose»; la frase di comando con quel nome no", async () => {
+      const w2 = new World();
+      const s = await w2.structure();
+      const f1 = await w2.field(s.id, { name: "Campo delle Rose" });
+      const f2 = await w2.field(s.id, { name: "Campo Cancello Nord Est Ovest" });
+      const p = await w2.player({ order: [f1.id, f2.id] });
+      const start = slot(58);
+      await search(p.id, start);
+      const check = (await checkFor(f1.id, start))!;
+      await answerCheck({ checkId: check.id, answer: "yes", actor: { userId: s.gestoreId, role: "gestore", channel: "pwa" } });
+      const { answerTypedField, looksLikeFieldReply } = await import("../../src/routes/webhooks/field-reply");
+      expect(looksLikeFieldReply("Campo delle Rose")).toBe(false); // senza i nomi «delle» è una parola da frase
+      expect(looksLikeFieldReply("Campo delle Rose", ["Campo delle Rose"])).toBe(true);
+      expect(looksLikeFieldReply("il campo Cancello Nord Est Ovest grazie", ["Campo Cancello Nord Est Ovest"])).toBe(true);
+      const key = `+39333${Math.floor(1000000 + Math.random() * 8999999)}`;
+      expect((await answerTypedField(s.gestoreId, "sposta la prenotazione sul Campo delle Rose", actorOf(s.gestoreId), `wa:txt:${randomUUID()}`, conv(key))).kind).toBe("none");
+      expect(await checkFor(f1.id, start)).toMatchObject({ status: "CHECKING" });
+      expect((await answerTypedField(s.gestoreId, "Campo delle Rose", actorOf(s.gestoreId), `wa:txt:${randomUUID()}`, conv(key))).kind).toBe("answered");
+      expect(await checkFor(f1.id, start)).toMatchObject({ status: "ANSWERED", fieldId: f1.id });
+      await w2.cleanup();
+    });
+
+    it("le azioni silenziose (sì/no a un avviso) non sono opzioni numerate: «2» resta la scelta del campo", async () => {
+      const w2 = new World();
+      const s = await w2.structure();
+      const f1 = await w2.field(s.id, { name: "1" });
+      const f2 = await w2.field(s.id, { name: "2" });
+      const p = await w2.player({ order: [f1.id, f2.id] });
+      const start = slot(57);
+      await search(p.id, start);
+      const check = (await checkFor(f1.id, start))!;
+      await answerCheck({ checkId: check.id, answer: "yes", actor: { userId: s.gestoreId, role: "gestore", channel: "pwa" } });
+      const key = `+39333${Math.floor(1000000 + Math.random() * 8999999)}`;
+      const { answerTypedField } = await import("../../src/routes/webhooks/field-reply");
+      await db.insert(schema.conversations).values({ channel: "whatsapp", externalKey: key, userId: s.gestoreId, role: "gestore", scope: { agent: { last: { options: [{ n: 0, silent: true, yes: true, actionId: "a", label: "Sì, libero" }, { n: 0, silent: true, no: true, actionId: "b", label: "No, occupato" }] } } } });
+      expect((await answerTypedField(s.gestoreId, "2", actorOf(s.gestoreId), `wa:txt:${randomUUID()}`, conv(key))).kind).toBe("answered");
+      await w2.cleanup();
+    });
+
     it("un campo vero ma che nessuno vuole non si prenota: richiede le scelte", async () => {
       const x = await scenario(3, 53);
       const { answerTypedField } = await import("../../src/routes/webhooks/field-reply");
@@ -413,6 +471,44 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
     await waText(z.phone, "sì");
     await new Promise((r) => setTimeout(r, 1500));
     expect(await state(z.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
+  });
+
+  const WHAT_CHANGED = "Che cosa è cambiato? Puoi avvisare il giocatore di un problema o annullare la prenotazione. Scrivimelo.";
+  const lastNoticeOf = async (key: string) => {
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, key));
+    return (c?.scope as { agent?: { lastNotice?: { kind: string; bookingId?: string }; notes?: string[]; last?: { options: unknown[] } } } | undefined)?.agent;
+  };
+
+  it("WhatsApp: la risposta a una verifica registra l'avviso della prenotazione; cfl: risponde con la domanda fissa (nessun bottone), lastNotice sulla prenotazione e nota; cfr:o resta vivo", async () => {
+    const x = await booked(86);
+    // la risposta al «sì» È l'avviso della prenotazione: la chat sa di quale si parla
+    await vi.waitFor(async () => expect((await lastNoticeOf(x.phone))?.lastNotice).toMatchObject({ kind: "booking.notice", bookingId: x.b.id }), { timeout: 8000 });
+    expect((await wa(x.phone, `cfl:${x.b.id}`)).status).toBe(200);
+    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain(WHAT_CHANGED), { timeout: 8000 });
+    const reply = sent.whatsapp.filter((m) => m.to === x.phone).find((m) => m.text === WHAT_CHANGED)!;
+    expect(reply.buttons).toBeUndefined();
+    expect(reply.list).toBeUndefined();
+    const agent = (await lastNoticeOf(x.phone))!;
+    expect(agent.lastNotice).toMatchObject({ kind: "booking.notice", bookingId: x.b.id });
+    expect(agent.last?.options).toEqual([]);
+    expect(agent.notes!.some((n) => n.includes("Segnala variazione") && n.includes(`#${x.b.code}`))).toBe(true);
+    expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
+    // i vecchi messaggi hanno ancora i bottoni dei motivi: gli handler restano
+    await wa(x.phone, `cfr:${x.b.id}:o`);
+    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain("Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore."), { timeout: 8000 });
+    // prenotazione di un'altra struttura / già annullata: nessuna domanda
+    await db.update(schema.bookings).set({ status: "CANCELLED", cancelReason: "structure" }).where(eq(schema.bookings.id, x.b.id));
+    await wa(x.phone, `cfl:${x.b.id}`);
+    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone).filter((t) => t === WHAT_CHANGED)).toHaveLength(1), { timeout: 8000 });
+    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone).slice(-1)[0]).toContain("Prenotazione già annullata."), { timeout: 8000 });
+  });
+
+  it("Telegram: cfl: risponde con la stessa domanda fissa, senza i bottoni dei motivi, e registra lastNotice", async () => {
+    const x = await booked(87);
+    await tg(x.tgId, `cfl:${x.b.id}`);
+    await vi.waitFor(() => expect(sent.telegram.some((m) => m.chatId === x.tgId && m.text === WHAT_CHANGED)).toBe(true), { timeout: 8000 });
+    expect(sent.telegram.find((m) => m.chatId === x.tgId && m.text === WHAT_CHANGED)!.keyboard).toBeUndefined();
+    await vi.waitFor(async () => expect((await lastNoticeOf(x.tgId))?.lastNotice).toMatchObject({ kind: "booking.notice", bookingId: x.b.id }), { timeout: 8000 });
   });
 
   it("Telegram: «sì» scritto dopo cfr:a annulla; scaduta non annulla; un altro avviso la disarma", async () => {

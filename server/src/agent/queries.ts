@@ -1,6 +1,7 @@
 /** Letture usate da prompt, strumenti e comandi (nessuna scrittura). */
-import { and, asc, desc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
+import { retryOfferFor } from "../domain/retry-search";
 import type { AgentUser } from "./turn";
 
 const { users, structures, structureMembers, fields, playerPrefs, bookings, availabilityChecks, externalEvents, delegations } = schema;
@@ -119,22 +120,109 @@ export async function upcomingPlayerBookings(userId: string, now = new Date(), l
     .limit(limit);
 }
 
-/**
- * Prenotazione a cui il giocatore si riferisce: il codice se c'e', altrimenti l'unica prenotazione attiva non ancora iniziata,
- * altrimenti `which_booking` con le candidate. (Variante giocatore di resolveGestoreBooking.)
- */
-export async function resolvePlayerBooking(
-  userId: string,
-  ref?: string,
-): Promise<{ status: "ok"; booking: BookingRowView } | { status: "not_found" } | { status: "no_upcoming_bookings" } | { status: "which_booking"; candidates: BookingRowView[] }> {
+/* ───────────────────────── Risoluzione della prenotazione a cui ci si riferisce (S4) ───────────────────────── */
+
+/** Oltre queste ore l'ultimo avviso non dice più a quale prenotazione ci si riferisce. */
+export const LAST_NOTICE_TTL_MS = 48 * 3600_000;
+/** Con più prenotazioni in arrivo il gestore ha un avviso «recente» solo entro questo tempo. */
+export const RECENT_NOTICE_MS = 30 * 60_000;
+
+/** Come si è risolta la prenotazione: il codice scritto, l'ultimo avviso della chat, l'unica candidata. */
+export type ResolvedBy = "code" | "last_notice" | "single";
+export type Resolved<T> = { status: "ok"; booking: T; resolvedBy: ResolvedBy } | { status: "not_found" } | { status: "no_upcoming_bookings" } | { status: "which_booking"; candidates: T[] };
+
+interface RefSubject {
+  user: { id: string; role: "player" | "gestore"; structureIds: string[] };
+  conv: { scope: { lastNotice?: { bookingId?: string; at: string } } };
+  now?: Date;
+}
+
+export interface BookingRefOpts {
+  /** Quale prenotazione e' ancora pertinente per lo strumento (default: attiva, non finita). Vale per l'ultimo avviso e per le candidate. */
+  relevant?: (b: { status: string; startAt: Date; endAt: Date; cancelReason?: string | null }) => boolean;
+  /** `retry`: le candidate sono le prenotazioni annullate dalla struttura che si possono ancora riproporre (giocatore). */
+  candidates?: "active" | "retry";
+}
+
+const activeBooking = (now: Date) => (b: { status: string; endAt: Date }) => (b.status === "BOOKED" || b.status === "CONFLICT_REPORTED") && b.endAt > now;
+
+async function resolveRef<T extends { id: string; status: string; startAt: Date; endAt: Date; cancelReason?: string | null }>(
+  t: RefSubject,
+  ref: string | undefined,
+  io: { byRef(ref: string): Promise<T | undefined>; byId(id: string): Promise<T | undefined>; candidates(now: Date): Promise<T[]> },
+  opts: BookingRefOpts,
+  /** Il gestore con più prenotazioni in arrivo preferisce chiedere, salvo un avviso recente (meno di 30 minuti). */
+  preferAsking = false,
+): Promise<Resolved<T>> {
+  const now = t.now ?? new Date();
+  // 1. il codice esplicito
   if (ref && ref.trim()) {
-    const found = await playerBooking(userId, ref.trim());
-    return found ? { status: "ok", booking: found } : { status: "not_found" };
+    const found = await io.byRef(ref.trim());
+    return found ? { status: "ok", booking: found, resolvedBy: "code" } : { status: "not_found" };
   }
-  const candidates = await upcomingPlayerBookings(userId);
-  if (candidates.length === 0) return { status: "no_upcoming_bookings" };
-  if (candidates.length === 1) return { status: "ok", booking: candidates[0]! };
-  return { status: "which_booking", candidates };
+  const relevant = opts.relevant ?? activeBooking(now);
+  let candidates: T[] | undefined;
+  const candidatesOf = async () => (candidates ??= (await io.candidates(now)).filter(relevant));
+  // 2. la prenotazione dell'ultimo avviso della chat (meno di 48 ore, ancora pertinente)
+  const ln = t.conv.scope.lastNotice;
+  const age = ln ? now.getTime() - Date.parse(ln.at) : Infinity;
+  if (ln?.bookingId && age < LAST_NOTICE_TTL_MS) {
+    const b = await io.byId(ln.bookingId);
+    if (b && relevant(b) && !(preferAsking && age >= RECENT_NOTICE_MS && (await candidatesOf()).length > 1)) return { status: "ok", booking: b, resolvedBy: "last_notice" };
+  }
+  // 3. l'unica candidata, 4. altrimenti quali
+  const rest = await candidatesOf();
+  if (rest.length === 0) return { status: "no_upcoming_bookings" };
+  if (rest.length === 1) return { status: "ok", booking: rest[0]!, resolvedBy: "single" };
+  return { status: "which_booking", candidates: rest };
+}
+
+/** Prenotazioni del giocatore annullate dalla struttura, non ancora iniziate (candidate per «cerca un altro campo»). */
+async function retryCandidates(userId: string, now: Date): Promise<BookingRowView[]> {
+  return db
+    .select(bookingSelect)
+    .from(bookings)
+    .innerJoin(fields, eq(fields.id, bookings.fieldId))
+    .innerJoin(structures, eq(structures.id, bookings.structureId))
+    .where(and(eq(bookings.userId, userId), eq(bookings.status, "CANCELLED"), eq(bookings.cancelReason, "structure"), gt(bookings.startAt, now)))
+    .orderBy(asc(bookings.startAt))
+    .limit(5);
+}
+
+/** Prenotazione del giocatore: codice, ultimo avviso della chat, unica candidata, oppure `which_booking`. */
+export function resolvePlayerBooking(t: RefSubject, ref?: string, opts: BookingRefOpts = {}): Promise<Resolved<BookingRowView>> {
+  return resolveRef<BookingRowView>(
+    t,
+    ref,
+    {
+      byRef: (r) => playerBooking(t.user.id, r),
+      byId: (id) => playerBooking(t.user.id, id),
+      candidates: (now) => (opts.candidates === "retry" ? retryCandidates(t.user.id, now) : upcomingPlayerBookings(t.user.id, now)),
+    },
+    opts,
+  );
+}
+
+/** Prenotazione del gestore: codice, ultimo avviso della chat, unica prenotazione dei prossimi 7 giorni, oppure `which_booking`. */
+export function resolveGestoreBooking(t: RefSubject, ref?: string, opts: BookingRefOpts = {}): Promise<Resolved<GestoreBookingRow>> {
+  const ids = t.user.structureIds;
+  const one = async (found: { id: string } | undefined) => (found ? (await upcomingFromIds([found.id]))[0] : undefined);
+  return resolveRef<GestoreBookingRow>(
+    t,
+    ref,
+    {
+      byRef: async (r) => one(await structureBooking(ids, r)),
+      byId: async (id) => one(await structureBooking(ids, id)),
+      candidates: (now) => upcomingStructureBookings(ids, now, new Date(now.getTime() + 7 * 24 * 3600_000)),
+    },
+    opts,
+    true,
+  );
+}
+
+/** Per ruolo: l'unico punto d'ingresso degli strumenti che agiscono su una prenotazione (codice → ultimo avviso → unica candidata → quale). */
+export function resolveBookingRef(t: RefSubject, ref?: string, opts: BookingRefOpts = {}): Promise<Resolved<BookingRowView | GestoreBookingRow>> {
+  return t.user.role === "gestore" ? resolveGestoreBooking(t, ref, opts) : resolvePlayerBooking(t, ref, opts);
 }
 
 export async function pendingChecks(structureIds: string[]) {
@@ -260,27 +348,6 @@ export async function upcomingStructureBookings(structureIds: string[], from: Da
     .limit(limit);
 }
 
-/**
- * Prenotazione a cui il gestore si riferisce: il codice se c'e', altrimenti l'unica prenotazione dei prossimi 7 giorni,
- * altrimenti `which_booking` con le candidate. (S4 la estende: ultimo avviso della chat, ecc.)
- */
-export async function resolveGestoreBooking(
-  structureIds: string[],
-  ref?: string,
-): Promise<{ status: "ok"; booking: GestoreBookingRow } | { status: "not_found" } | { status: "no_upcoming_bookings" } | { status: "which_booking"; candidates: GestoreBookingRow[] }> {
-  if (ref && ref.trim()) {
-    const found = await structureBooking(structureIds, ref.trim());
-    if (!found) return { status: "not_found" };
-    const [row] = await upcomingFromIds([found.id]);
-    return row ? { status: "ok", booking: row } : { status: "not_found" };
-  }
-  const now = new Date();
-  const candidates = await upcomingStructureBookings(structureIds, now, new Date(now.getTime() + 7 * 24 * 3600_000));
-  if (candidates.length === 0) return { status: "no_upcoming_bookings" };
-  if (candidates.length === 1) return { status: "ok", booking: candidates[0]! };
-  return { status: "which_booking", candidates };
-}
-
 async function upcomingFromIds(ids: string[]): Promise<GestoreBookingRow[]> {
   return db
     .select({
@@ -304,4 +371,87 @@ async function upcomingFromIds(ids: string[]): Promise<GestoreBookingRow[]> {
 export async function latestConflictOf(bookingId: string) {
   const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, bookingId)).orderBy(desc(schema.conflicts.reportedAt)).limit(1);
   return cf;
+}
+
+/* ───────────────────────── Contesto del prompt (S4) ───────────────────────── */
+
+const noteCounts = async (bookingIds: string[]): Promise<Map<string, number>> => {
+  if (bookingIds.length === 0) return new Map();
+  const rows = await db
+    .select({ bookingId: schema.notices.bookingId, n: sql<number>`count(*)`.mapWith(Number) })
+    .from(schema.notices)
+    .where(and(inArray(schema.notices.bookingId, bookingIds), isNull(schema.notices.removedAt)))
+    .groupBy(schema.notices.bookingId);
+  return new Map(rows.map((r) => [r.bookingId!, r.n]));
+};
+
+export interface PlayerBookingContext {
+  code: string;
+  structureName: string;
+  fieldName: string;
+  startAt: Date;
+  endAt: Date;
+  status: string;
+  notes: number;
+  /** Il giocatore puo ancora chiedere «cerca un altro campo» (annullata dalla struttura). */
+  retryOffer: boolean;
+  /** Spostamento chiesto e in attesa (S6/S7: oggi sempre assente). */
+  pendingMove: null;
+}
+
+/** Prenotazioni attive o appena iniziate del giocatore (fine entro 2 ore fa), piu le annullate dalla struttura con l'offerta ancora aperta: max 5. */
+export async function playerBookingsContext(userId: string, now: Date, limit = 5): Promise<PlayerBookingContext[]> {
+  const rows = await db
+    .select({ b: bookings, fieldName: fields.name, structureName: structures.name })
+    .from(bookings)
+    .innerJoin(fields, eq(fields.id, bookings.fieldId))
+    .innerJoin(structures, eq(structures.id, bookings.structureId))
+    .where(
+      and(
+        eq(bookings.userId, userId),
+        gt(bookings.endAt, new Date(now.getTime() - 2 * 3600_000)),
+        or(inArray(bookings.status, ["BOOKED", "CONFLICT_REPORTED"]), and(eq(bookings.status, "CANCELLED"), eq(bookings.cancelReason, "structure"), gt(bookings.startAt, now))),
+      ),
+    )
+    .orderBy(asc(bookings.startAt))
+    .limit(limit);
+  const counts = await noteCounts(rows.map((r) => r.b.id));
+  const out: PlayerBookingContext[] = [];
+  for (const r of rows) {
+    out.push({
+      code: r.b.code,
+      structureName: r.structureName,
+      fieldName: r.fieldName,
+      startAt: r.b.startAt,
+      endAt: r.b.endAt,
+      status: r.b.status,
+      notes: counts.get(r.b.id) ?? 0,
+      retryOffer: r.b.status === "CANCELLED" ? (await retryOfferFor(r.b)).length > 0 : false,
+      pendingMove: null,
+    });
+  }
+  return out;
+}
+
+export interface GestoreBookingContext extends GestoreBookingRow {
+  notes: number;
+}
+
+/** Prenotazioni dei prossimi 7 giorni delle strutture del gestore (max 15) con il numero di avvisi inviati. */
+export async function gestoreBookingsContext(structureIds: string[], now: Date, limit = 15): Promise<GestoreBookingContext[]> {
+  const rows = await upcomingStructureBookings(structureIds, now, new Date(now.getTime() + 7 * 24 * 3600_000), limit);
+  const counts = await noteCounts(rows.map((r) => r.id));
+  return rows.map((r) => ({ ...r, notes: counts.get(r.id) ?? 0 }));
+}
+
+/** Dati minimi di una prenotazione, per descrivere l'ultimo avviso (nessuna verifica di proprieta': lo ha gia la chat che lo ha ricevuto). */
+export async function bookingBriefById(id: string) {
+  const [r] = await db
+    .select({ code: bookings.code, status: bookings.status, startAt: bookings.startAt, endAt: bookings.endAt, fieldName: fields.name, structureName: structures.name, playerName: users.name, cancelReason: bookings.cancelReason })
+    .from(bookings)
+    .innerJoin(fields, eq(fields.id, bookings.fieldId))
+    .innerJoin(structures, eq(structures.id, bookings.structureId))
+    .leftJoin(users, eq(users.id, bookings.userId))
+    .where(eq(bookings.id, id));
+  return r;
 }

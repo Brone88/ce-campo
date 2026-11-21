@@ -119,8 +119,10 @@ export const RETRY_OFFER_TEXT = `${RETRY_OFFER_QUESTION} ${RETRY_REPLY}`;
 /** Pulsante della scheda in chat e della pagina della prenotazione. */
 export const RETRY_YES_LABEL = "Cerca un altro campo";
 /** Conferma prima dell'annullamento (irreversibile): il motivo è quello che legge il giocatore («Già occupato», «Chiusura» o il testo del gestore). */
-export const conflictConfirmText = (code: string, p: { reason: string; details?: string | null }) =>
-  `Annullo la prenotazione #${code.replace(/^#/, "")}. Motivo per il giocatore: «${conflictReasonOf({ reason: p.reason, details: p.details ?? null }) ?? ""}»`;
+export const conflictConfirmText = (code: string, p: { reason: string; details?: string | null; where?: string }) =>
+  `Annullo la prenotazione #${code.replace(/^#/, "")}${p.where ? ` (${p.where})` : ""}. Motivo per il giocatore: «${conflictReasonOf({ reason: p.reason, details: p.details ?? null }) ?? ""}»`;
+/** Risposta al tocco su «Segnala variazione» (`cfl:`): si scrive a Orietta (avviso al giocatore o annullamento). */
+export const WHAT_CHANGED = "Che cosa è cambiato? Puoi avvisare il giocatore di un problema o annullare la prenotazione. Scrivimelo.";
 /** Sui canali testuali (WhatsApp, Telegram) la conferma è un «sì» scritto. */
 export const CONFIRM_BY_REPLY = "Rispondimi sì per confermare.";
 /** Contesto per il modello quando il gestore sceglie «Altro» su un bottone: va chiesto il motivo. */

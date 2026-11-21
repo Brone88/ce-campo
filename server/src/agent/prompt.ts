@@ -1,10 +1,141 @@
 /** Istruzioni di sistema del turno: ruolo, data/ora, contesto utente e conferme appena date. */
-import { getActiveSearch, getRecentNoAvailability, verificationMissing } from "../domain";
+import { getActiveSearch, getRecentNoAvailability, getSearch, verificationMissing } from "../domain";
 import { systemPrompt } from "./copy";
 import { publicDraft } from "./draft";
 import { calendarHint, euro, nowLabel, slotLabel } from "./format";
-import { gestoreFields, pendingChecks, playerContext } from "./queries";
+import {
+  bookingBriefById,
+  gestoreBookingsContext,
+  gestoreFields,
+  LAST_NOTICE_TTL_MS,
+  pendingChecks,
+  playerBookingsContext,
+  playerContext,
+  type GestoreBookingContext,
+  type PlayerBookingContext,
+} from "./queries";
+import type { LastNotice } from "./state";
 import type { TurnCtx } from "./turn";
+
+/* ───────── Formattatori puri del contesto (testabili con righe fisse e `now`) ───────── */
+
+const codeOf = (code: string): string => `#${code.replace(/^#/, "")}`;
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+const PLAYER_STATUS: Record<string, string> = { BOOKED: "prenotata", CONFLICT_REPORTED: "problema segnalato dalla struttura", CANCELLED: "annullata dalla struttura" };
+const GESTORE_STATUS: Record<string, string> = { BOOKED: "prenotata", CONFLICT_REPORTED: "problema segnalato", CANCELLED: "annullata" };
+
+/** Prenotazioni del giocatore: codice, luogo, orario, stato, avvisi della struttura, offerta di un altro campo. */
+export function formatPlayerBookings(rows: PlayerBookingContext[]): string[] {
+  if (rows.length === 0) return ["Nessuna prenotazione attiva o appena iniziata."];
+  return [
+    "Prenotazioni attive o appena iniziate (negli strumenti riferisciti ad esse col codice):",
+    ...rows.map((b) =>
+      [
+        `- ${codeOf(b.code)} · ${b.structureName} · ${b.fieldName} · ${slotLabel(b.startAt, b.endAt)} · ${PLAYER_STATUS[b.status] ?? b.status}`,
+        b.notes ? ` · ${plural(b.notes, "avviso della struttura", "avvisi della struttura")}` : "",
+        b.retryOffer ? " · offerta «cerca un altro campo alla stessa ora» ancora disponibile (retry_search dopo il sì)" : "",
+        b.pendingMove ? " · richiesta di spostamento in attesa" : "",
+      ].join(""),
+    ),
+  ];
+}
+
+export interface CheckContext {
+  id: string;
+  structureName: string;
+  footballType: number;
+  startAt: Date;
+  endAt: Date;
+  yesAt: Date | null;
+}
+
+/** Verifiche in attesa in dettaglio (max 8): struttura, formato del campo, orario; anonime, nessun dato del giocatore. */
+export function formatGestoreChecks(rows: CheckContext[], max = 8): string[] {
+  if (rows.length === 0) return ["Nessuna verifica in attesa."];
+  const shown = rows.slice(0, max);
+  return [
+    `Verifiche in attesa: ${rows.length} (anonime, senza dati del giocatore; usa check_id negli strumenti):`,
+    ...shown.map((c) => `- check_id=${c.id} · ${c.structureName} · campo da calcio a ${c.footballType} · ${slotLabel(c.startAt, c.endAt)} · ${c.yesAt ? "ha già risposto sì, manca il campo" : "attende sì o no"}`),
+    ...(rows.length > shown.length ? [`(altre ${rows.length - shown.length} non elencate: list_pending_checks)`] : []),
+  ];
+}
+
+/** Prenotazioni dei prossimi 7 giorni (max 15): codice, campo, orario, giocatore, stato, avvisi inviati. */
+export function formatGestoreBookings(rows: GestoreBookingContext[]): string[] {
+  if (rows.length === 0) return ["Nessuna prenotazione nei prossimi 7 giorni."];
+  return [
+    "Prenotazioni dei prossimi 7 giorni (negli strumenti riferisciti ad esse col codice):",
+    ...rows.map((b) =>
+      [
+        `- ${codeOf(b.code)} · ${b.structureName} · ${b.fieldName} · ${slotLabel(b.startAt, b.endAt)}`,
+        b.playerName ? ` · ${b.playerName}` : "",
+        b.status !== "BOOKED" ? ` · ${GESTORE_STATUS[b.status] ?? b.status}` : "",
+        b.notes ? ` · ${plural(b.notes, "avviso inviato", "avvisi inviati")}` : "",
+      ].join(""),
+    ),
+  ];
+}
+
+/** «10 minuti fa», «3 ore fa»: da quanto è arrivato l'ultimo avviso. */
+export function agoLabel(now: Date, at: Date): string {
+  const min = Math.max(0, Math.round((now.getTime() - at.getTime()) / 60_000));
+  if (min < 1) return "adesso";
+  if (min < 60) return `${plural(min, "minuto", "minuti")} fa`;
+  const h = Math.round(min / 60);
+  return h < 48 ? `${plural(h, "ora", "ore")} fa` : `${Math.round(h / 24)} giorni fa`;
+}
+
+export interface LastNoticeFacts {
+  booking?: { code: string; fieldName: string; structureName: string; startAt: Date; endAt: Date; playerName: string | null; status: string };
+  check?: CheckContext;
+}
+
+const NOTICE_LABEL: Record<string, string> = {
+  "check.request": "richiesta di verifica di disponibilità",
+  "check.fallback_call": "chiamata di verifica di disponibilità",
+  "booking.notice": "prenotazione effettuata, comunicata al gestore",
+  "gestore.conflict_ack": "conferma dell'annullamento al gestore",
+  "gestore.booking_cancelled": "prenotazione annullata dal giocatore",
+  "player.booked": "prenotazione confermata",
+  "player.option_available": "campo disponibile: il giocatore deve rispondere sì (prenota) o no (continua la ricerca)",
+  "player.option_lost": "opzione non più disponibile",
+  "player.search_exhausted": "ricerca chiusa senza disponibilità",
+  "player.conflict": "problema o annullamento della struttura",
+  "player.booking_note": "avviso della struttura sulla prenotazione",
+};
+
+/** Riga «Ultimo avviso in questa chat: …»; null senza avviso. Nessun identificativo tecnico, solo codice, luogo, orario. */
+export function formatLastNotice(ln: LastNotice | undefined, facts: LastNoticeFacts, now: Date): string | null {
+  if (!ln) return null;
+  const parts = [NOTICE_LABEL[ln.kind] ?? ln.kind];
+  const b = facts.booking;
+  if (b) parts.push(`${codeOf(b.code)} (${[b.structureName, b.fieldName, slotLabel(b.startAt, b.endAt), b.playerName].filter(Boolean).join(" · ")}), ora ${GESTORE_STATUS[b.status] ?? b.status}`);
+  if (facts.check) parts.push(`${facts.check.structureName} · campo da calcio a ${facts.check.footballType} · ${slotLabel(facts.check.startAt, facts.check.endAt)}`);
+  const tail = ln.kind === "player.option_lost" ? "" : " Un «sì», «no», «annullala» o «avvisa che…» senza altro contesto si riferisce a questo.";
+  return `Ultimo avviso in questa chat: ${parts.join(": ")} (${agoLabel(now, new Date(ln.at))}).${tail}`;
+}
+
+/** Avvisi su una prenotazione che restano pertinenti anche con la prenotazione annullata (è proprio l'annullamento). */
+const CANCEL_KINDS = new Set(["player.conflict", "gestore.booking_cancelled", "gestore.conflict_ack"]);
+
+/** La riga dell'ultimo avviso, solo se è ancora vivo: entro 48 ore, verifica ancora in attesa, proposta ancora da decidere, prenotazione ancora attiva. */
+async function lastNoticeLine(t: TurnCtx, checks: CheckContext[]): Promise<string | null> {
+  const ln = t.conv.scope.lastNotice;
+  if (!ln || t.now.getTime() - Date.parse(ln.at) >= LAST_NOTICE_TTL_MS) return null;
+  if (ln.checkId && !checks.some((c) => c.id === ln.checkId && !c.yesAt)) return null;
+  if (ln.kind === "player.option_available") {
+    const sr = ln.searchId ? await getSearch(ln.searchId) : undefined;
+    if (!sr || sr.status !== "OPTIONS_AVAILABLE" || !sr.options.some((o) => o.optionId === ln.optionId)) return null;
+  }
+  const booking = ln.bookingId ? await bookingBriefById(ln.bookingId) : undefined;
+  if (ln.bookingId) {
+    if (!booking || booking.endAt <= t.now) return null;
+    if (booking.status === "CANCELLED" && !CANCEL_KINDS.has(ln.kind)) return null;
+  }
+  const check = ln.checkId ? checks.find((c) => c.id === ln.checkId) : undefined;
+  return formatLastNotice(ln, { booking, check }, t.now);
+}
 
 async function playerBlock(t: TurnCtx): Promise<string> {
   const { user, prefs } = await playerContext(t.user.id);
@@ -28,7 +159,10 @@ async function playerBlock(t: TurnCtx): Promise<string> {
       lines.push(`L'ultima ricerca (${slotLabel(last.startAt, last.endAt)}, ${last.footballType ? `calcio a ${last.footballType}, ` : ""}strutture: ${last.structures.join(", ") || "nessuna"}) si è chiusa senza disponibilità; se il giocatore vuole riprovare, proponi un altro orario con le stesse strutture.`);
     }
   }
+  lines.push(...formatPlayerBookings(await playerBookingsContext(t.user.id, t.now)));
   const s = t.conv.scope;
+  const noticeLine = await lastNoticeLine(t, []);
+  if (noticeLine) lines.push(noticeLine);
   if (s.draft) lines.push(`Bozza di ricerca: ${JSON.stringify(publicDraft(s.draft))}.`);
   if (s.draft?.alternatives === "asked") lines.push("Hai appena chiesto «Vuoi valutare anche queste alternative?»: il messaggio attuale può essere la risposta (sì → draft_search alternatives «all»; no → «none»; un elenco → structures), poi preview_search.");
   if (s.recap) lines.push("Conferma già mostrata e in attesa della risposta del giocatore.");
@@ -40,7 +174,10 @@ async function gestoreBlock(t: TurnCtx): Promise<string> {
   const checks = await pendingChecks(t.user.structureIds);
   const lines = [t.user.name ? `Gestore: ${t.user.name}.` : "Gestore: il nome non è stato dato (non inventarne uno).", "Campi (usa questi identificativi negli strumenti):"];
   for (const f of fs) lines.push(`- ${f.structureName} / ${f.name} (calcio a ${f.footballType}, ${f.environment}) id=${f.id}`);
-  lines.push(checks.length ? `Verifiche in attesa: ${checks.length}.` : "Nessuna verifica in attesa.");
+  lines.push(...formatGestoreChecks(checks));
+  lines.push(...formatGestoreBookings(await gestoreBookingsContext(t.user.structureIds, t.now)));
+  const noticeLine = await lastNoticeLine(t, checks);
+  if (noticeLine) lines.push(noticeLine);
   const proposals = Object.values(t.conv.scope.proposals);
   if (proposals.length) lines.push(`Proposte in attesa di conferma: ${proposals.map((p) => `${p.kind} id=${p.id}`).join("; ")}.`);
   return lines.join("\n");

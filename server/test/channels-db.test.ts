@@ -628,7 +628,7 @@ describe.skipIf(!url)("channels with a real database", () => {
 
   describe("phone: one line at a time with the same gestore (Trello #43)", () => {
     const newPhone = () => "+39333" + String(Math.floor(Math.random() * 1e7)).padStart(7, "0");
-    const setup = async (kind: "booking.notice" | "check.fallback_call" | "gestore.booking_cancelled", opts: { ageMs?: number; payload?: Record<string, unknown> } = {}) => {
+    const setup = async (kind: "booking.notice" | "check.fallback_call" | "gestore.booking_cancelled", opts: { ageMs?: number; payload?: Record<string, unknown>; allDay?: boolean } = {}) => {
       const phone = newPhone();
       const g = await newUser("gestore", { phoneE164: phone, phoneVerifiedAt: new Date() });
       const [s] = await M.db.insert(M.schema.structures).values({ name: `S ${suffix} ${randomUUID().slice(0, 6)}`, managerUserId: g.id }).returning();
@@ -643,6 +643,10 @@ describe.skipIf(!url)("channels with a real database", () => {
           payload: { operationId: op.operationId, code: "CC-1", fieldName: "Campo 1", startAt: new Date().toISOString(), ...opts.payload },
         })
         .returning();
+      // finestre di chiamata aperte tutto il giorno: il test non dipende dall'ora in cui gira (la finestra predefinita è 09-21)
+      if (opts.allDay) {
+        await M.db.insert(M.schema.callWindows).values([1, 2, 3, 4, 5, 6, 7].map((d) => ({ structureId: s!.id, dayOfWeek: d, startMinute: 0, endMinute: 1440 })));
+      }
       return { phone, row: { ...row!, attempts: 3 } };
     };
     const romeHm = (d: Date) =>
@@ -666,7 +670,7 @@ describe.skipIf(!url)("channels with a real database", () => {
     });
 
     it("gestore.booking_cancelled to a phone-primary gestore: informational call after the notice delay, with its own call_mode", async () => {
-      const young = await setup("gestore.booking_cancelled", { ageMs: 5_000, payload: { playerName: "Luca Rossi", structureName: "Sporting", startAt: new Date(Date.now() + 3600_000).toISOString(), endAt: new Date(Date.now() + 7200_000).toISOString() } });
+      const young = await setup("gestore.booking_cancelled", { allDay: true, ageMs: 5_000, payload: { playerName: "Luca Rossi", structureName: "Sporting", startAt: new Date(Date.now() + 3600_000).toISOString(), endAt: new Date(Date.now() + 7200_000).toISOString() } });
       await M.dispatcher.processRow(young.row);
       const deferred = await reload(young.row.id);
       expect(deferred.status).toBe("pending");
@@ -674,7 +678,7 @@ describe.skipIf(!url)("channels with a real database", () => {
       expect(deferred.nextAttemptAt.getTime()).toBe(young.row.createdAt.getTime() + M.dispatcher.PHONE_NOTICE_MIN_DELAY_MS);
       expect(sent.calls).toHaveLength(0);
 
-      const { phone, row } = await setup("gestore.booking_cancelled", { payload: { playerName: "Luca Rossi", structureName: "Sporting", startAt: new Date(Date.now() + 3600_000).toISOString(), endAt: new Date(Date.now() + 7200_000).toISOString() } });
+      const { phone, row } = await setup("gestore.booking_cancelled", { allDay: true, payload: { playerName: "Luca Rossi", structureName: "Sporting", startAt: new Date(Date.now() + 3600_000).toISOString(), endAt: new Date(Date.now() + 7200_000).toISOString() } });
       await M.dispatcher.processRow(row);
       expect(sent.calls).toHaveLength(1);
       expect(sent.calls[0]).toMatchObject({ to: phone, clientState: { outboxId: row.id, kind: "gestore.booking_cancelled" } });
@@ -838,7 +842,7 @@ describe.skipIf(!url)("channels with a real database", () => {
       it("onAnswered of an outbound call schedules the max duration of its call_mode", async () => {
         for (const [kind, ms] of [["booking.notice", 150_000], ["check.fallback_call", 170_000]] as const) {
           hangups.length = 0;
-          const { phone, row } = await setup(kind);
+          const { phone, row } = await setup(kind, { allDay: true });
           await M.dispatcher.processRow(row);
           const id = sent.calls.at(-1)!.callControlId;
           const before = Date.now();
@@ -851,7 +855,7 @@ describe.skipIf(!url)("channels with a real database", () => {
       });
 
       it("onAnswered of an outbound call passes the full variables to ai_assistant_start; /init returns the same ones", async () => {
-        const { phone, row } = await setup("check.fallback_call");
+        const { phone, row } = await setup("check.fallback_call", { allDay: true });
         await M.dispatcher.processRow(row);
         const id = sent.calls.at(-1)!.callControlId;
         await M.webhook.onAnswered({ call_control_id: id, client_state: Buffer.from(JSON.stringify({ outboxId: row.id })).toString("base64") });
@@ -892,7 +896,7 @@ describe.skipIf(!url)("channels with a real database", () => {
       });
 
       it("ai_assistant_start rejected with the variables: retried once without them", async () => {
-        const { row } = await setup("check.fallback_call");
+        const { row } = await setup("check.fallback_call", { allDay: true });
         await M.dispatcher.processRow(row);
         const id = sent.calls.at(-1)!.callControlId;
         assistantStartFailures.push(new ProviderError("Telnyx 422: invalid", "telnyx", false, "10015"));
@@ -905,7 +909,7 @@ describe.skipIf(!url)("channels with a real database", () => {
       });
 
       it("ai_assistant_start failing twice: hung up, max duration still scheduled, outcome no_answer", async () => {
-        const { row } = await setup("check.fallback_call");
+        const { row } = await setup("check.fallback_call", { allDay: true });
         await M.dispatcher.processRow(row);
         const id = sent.calls.at(-1)!.callControlId;
         assistantStartFailures.push(new ProviderError("Telnyx 503", "telnyx", true, "99"), new ProviderError("Telnyx 503", "telnyx", true, "99"));

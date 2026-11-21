@@ -168,6 +168,7 @@ export function systemPrompt(
     ctx.calendarHint,
     `Ambito: ti occupi di tutto ciò che riguarda ${b.serviceName}: campi, disponibilità, prenotazioni, ricerche e cancellazioni; registrazione, account e verifiche (telefono, email, identità); problemi con una struttura, conflitti e segnalazioni; funzionamento dell’app e dei canali (app, WhatsApp, Telegram) e costi del servizio; organizzare una partita; per i gestori calendario, occupazioni esterne, liberazioni, deleghe e risposte alle verifiche; saluti, ringraziamenti e convenevoli (es. «ciao, come stai?»), a cui rispondi in una frase.`,
     "Tutto ciò che è descritto nelle regole del tuo ruolo è sempre in ambito.",
+    "Nel contesto trovi la riga «Ultimo avviso in questa chat»: una risposta breve senza altro riferimento («sì», «no», «annullala», «avvisa che le docce non vanno») riguarda quell'avviso e la sua prenotazione. Se più prenotazioni sono possibili e non è chiaro quale, chiedi quale: non inventare il codice.",
     "Valuta l’ambito sull’intera conversazione: una risposta breve a una tua domanda (es. «E alle 22?», «sì», «il secondo») è sempre in ambito.",
     "Sono in ambito anche le affermazioni legate al servizio (es. «sono arrivato e il campo è chiuso», «siamo in 8», «arrivo tra 10 minuti», «abbiamo vinto 5-3», per il gestore «il campo 2 è allagato»).",
     "Se un messaggio contiene anche una richiesta sul servizio, rispondi solo a quella.",

@@ -10,12 +10,13 @@ import { brand, env } from "../config/env";
 import { CONFLICT_CANCELLED, CONFLICT_NO_LABEL, CONFLICT_QUESTION, CONFLICT_YES_LABEL, RETRY_OFFER_QUESTION, RETRY_YES_LABEL, conflictReasonOf, formatSlot, renderNotification } from "../channels/templates";
 import { db, schema } from "../db/client";
 import { bus, getSearch } from "../domain";
+import type { NotificationKind } from "../domain/ports";
 import { runInOperation, type OperationContext } from "../metering";
 import { addConversationItems, createConversation, deleteConversation } from "../metering/providers/openai";
 import { authKeyOf, dropConsumed, executeCommand } from "./commands";
 import { buildInstructions } from "./prompt";
-import { loadAgentUser, playerBooking } from "./queries";
-import { addMessage, hasNotice, retireConflictActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
+import { bookingBriefById, loadAgentUser, pendingChecks, playerBooking } from "./queries";
+import { MAX_NOTES, addMessage, hasNotice, retireConflictActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
 import { openaiTools, callTool } from "./tools";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
 import { bookingCard, renderForText, searchWidgets, validateWidgets } from "./widgets";
@@ -222,6 +223,7 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
   } else {
     userText = p.input.text;
     out.push(await addMessage(conv.id, "user", userText));
+    let silentCheck: { actionId: string; label: string } | null = null;
     const numbered = NUMBER_ONLY.exec(userText);
     const opt = numbered ? conv.scope.last?.options.find((o) => !o.silent && o.n === Number(numbered[1])) : undefined;
     if (opt?.text) {
@@ -248,6 +250,13 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
         assistantText = r.text;
         removed = r.removed;
       }
+    } else if (t.user.role === "gestore" && (silentCheck = await silentCheckAnswer(conv.scope, t.user.structureIds, userText))) {
+      // «sì» / «no» scritto dopo «Hai un campo libero?» con UNA sola verifica in attesa: risponde a quella verifica, senza il modello
+      deterministic = true;
+      executedLabel = silentCheck.label;
+      const r = await runPending(t, silentCheck.actionId, undefined, (await findAction(conv.id, conv.scope, silentCheck.actionId))?.siblingIds ?? []);
+      assistantText = r.text;
+      removed = r.removed;
     } else {
       markConfirmation(t, userText);
       assistantText = await guardedModelTurn(t, userText);
@@ -341,37 +350,72 @@ async function tellModel(t: TurnCtx, label: string, renderedText: string, assist
   }
 }
 
-/** Avvisi del giocatore che entrano nella cronologia delle chat (non `player.option_lost`). */
-export type PlayerNoticeKind = "player.booked" | "player.option_available" | "player.search_exhausted" | "player.conflict" | "player.booking_note";
-export const PLAYER_NOTICE_KINDS: ReadonlySet<string> = new Set<PlayerNoticeKind>(["player.booked", "player.option_available", "player.search_exhausted", "player.conflict", "player.booking_note"]);
+/**
+ * Avvisi in uscita che entrano nella cronologia delle chat (giocatore e gestore). Restano fuori la chiamata di verifica (solo
+ * telefono: nessuna chat). `player.option_lost` non scrive messaggi nella PWA: nota, `lastNotice` e le azioni silenziose della proposta ritirate.
+ */
+const UNRECORDED_KINDS: ReadonlySet<string> = new Set<NotificationKind>(["check.fallback_call"]);
+export const isRecordedNoticeKind = (kind: string): boolean => !UNRECORDED_KINDS.has(kind);
+/** Il ruolo del destinatario di un avviso, dal prefisso del kind. */
+const roleOfKind = (kind: string): "player" | "gestore" => (kind.startsWith("player.") ? "player" : "gestore");
 
-export interface PlayerNoticeInput {
+export interface NoticeInput {
   userId: string;
-  kind: PlayerNoticeKind;
+  role: "player" | "gestore";
+  kind: NotificationKind;
   /** Payload dell'outbox. */
   payload: Record<string, unknown>;
   bookingId?: string | null;
   /** Operazione del dispatcher: la scrittura in memoria del modello è attribuita a lei, mai a una `conversation_free`. */
   ctx?: OperationContext;
+  /**
+   * Dove registrare: la PWA dell'utente, oppure la chat del canale testuale su cui l'avviso è stato davvero consegnato
+   * (`externalKey` = indirizzo: telefono WhatsApp o chat Telegram). Una chat mancante si crea.
+   */
+  deliveredOn: { channel: AgentChannel; externalKey?: string };
+  /** Riga dell'outbox: chiave di dedupe degli avvisi senza chiave propria. */
+  outboxId?: string | null;
 }
 
 const asStr = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
 
-/** Chiave di dedupe dell'avviso (assente: l'avviso non si deduplica). */
-function noticeKeyOf(kind: PlayerNoticeKind, payload: Record<string, unknown>, bookingId?: string | null): string | null {
-  if (kind === "player.booked") {
-    const id = bookingId ?? asStr(payload.bookingId);
-    return id ? `booked:${id}` : null;
+/** Chiavi di dedupe dell'avviso in `scope.noticeKeys` (vuote: l'avviso non si deduplica). */
+function noticeKeysOf(p: NoticeInput, payload: Record<string, unknown>): string[] {
+  const bookingId = p.bookingId ?? asStr(payload.bookingId);
+  switch (p.kind) {
+    case "player.booked":
+      return bookingId ? [`booked:${bookingId}`] : [];
+    case "player.search_exhausted":
+      return asStr(payload.searchId) ? [`exhausted:${asStr(payload.searchId)}`] : [];
+    case "check.request":
+      return asStr(payload.checkId) ? [`check:${asStr(payload.checkId)}`] : [];
+    case "booking.notice":
+      return bookingId ? [`notice:${bookingId}`] : [];
+    default:
+      return p.outboxId ? [`ob:${p.outboxId}`] : [];
   }
-  if (kind === "player.search_exhausted") {
-    const id = asStr(payload.searchId);
-    return id ? `exhausted:${id}` : null;
-  }
-  return null;
 }
 
-/** Testo per il modello: tutto cio che serve a rispondere a «perché è saltata?» (struttura, campo, orario, codice, motivo). */
-function noticeModelText(kind: PlayerNoticeKind, p: Record<string, unknown>, textChannel = false): string {
+/** Il payload dell'outbox completato coi dati della prenotazione dove mancano (codice, luogo, orario, giocatore): niente UUID, solo ciò che si dice a parole. */
+async function withBookingFacts(payload: Record<string, unknown>, bookingId: string | null | undefined): Promise<Record<string, unknown>> {
+  const id = bookingId ?? asStr(payload.bookingId);
+  if (!id || (asStr(payload.code) && asStr(payload.startAt) && asStr(payload.fieldName))) return payload;
+  const b = await bookingBriefById(id);
+  if (!b) return payload;
+  return {
+    ...(b.playerName ? { player: { name: b.playerName } } : {}),
+    structureName: b.structureName,
+    fieldName: b.fieldName,
+    code: b.code,
+    startAt: b.startAt.toISOString(),
+    endAt: b.endAt.toISOString(),
+    ...payload,
+    bookingId: id,
+  };
+}
+
+/** Testo per il modello: tutto cio che serve a rispondere a «perché è saltata?» (struttura, campo, orario, codice, motivo). Mai UUID. */
+function noticeModelText(kind: NotificationKind, p: Record<string, unknown>, textChannel = false): string {
   const place = [asStr(p.structureName), asStr(p.fieldName)].filter(Boolean).join(" · ");
   const start = asStr(p.startAt) ? new Date(asStr(p.startAt)!) : undefined;
   const end = asStr(p.endAt) ? new Date(asStr(p.endAt)!) : undefined;
@@ -379,11 +423,27 @@ function noticeModelText(kind: PlayerNoticeKind, p: Record<string, unknown>, tex
   const rawCode = asStr(p.code) ?? "";
   const code = rawCode && !rawCode.startsWith("#") ? `#${rawCode}` : rawCode;
   const what = [place, slot].filter(Boolean).join(", ");
+  const pl = (p.player ?? {}) as Record<string, unknown>;
+  const playerName = asStr(pl.name) ?? asStr(p.playerName) ?? "";
+  const format = typeof p.footballType === "number" ? `calcio a ${p.footballType}` : "";
+  const checkWhat = [asStr(p.structureName), format, slot].filter(Boolean).join(", ");
   switch (kind) {
+    case "check.request":
+      return `Avviso al gestore: richiesta di verifica${checkWhat ? ` (${checkWhat})` : ""}: «Hai un campo libero?». Attende un sì (c'è un campo libero) o un no (occupato).${textChannel ? " Un «sì» o un «no» scritto risponde a questa verifica." : ""}`;
+    case "check.fallback_call":
+      return `Chiamata di verifica al gestore${slot ? ` per ${slot}` : ""}.`;
+    case "booking.notice":
+      return `Avviso al gestore: prenotazione effettuata ${code}${what ? ` (${what}${playerName ? `, giocatore ${playerName}` : ""})` : ""}. Per variazioni il gestore può scriverti: avvisare il giocatore di un problema o annullare la prenotazione.`.replace(/\s+/g, " ");
+    case "gestore.conflict_ack":
+      return `Avviso al gestore: ${p.stage === "cancelled" ? "prenotazione annullata" : "segnalazione ricevuta"} ${code}${what ? ` (${what})` : ""}; il giocatore è stato avvisato.`.replace(/\s+/g, " ");
+    case "gestore.booking_cancelled":
+      return `Avviso al gestore: il giocatore${playerName ? ` ${playerName}` : ""} ha annullato la prenotazione ${code}${what ? ` (${what})` : ""}; l'orario è di nuovo libero.`.replace(/\s+/g, " ");
     case "player.booked":
       return `Avviso al giocatore: prenotazione confermata ${code}${what ? ` (${what})` : ""}.`.replace(/\s+/g, " ");
     case "player.option_available":
-      return `Avviso al giocatore: è disponibile un campo${what ? ` (${what})` : ""}. Attende che il giocatore autorizzi la prenotazione.`;
+      return `Avviso al giocatore: è disponibile un campo${what ? ` (${what})` : ""}. Attende che il giocatore autorizzi la prenotazione.${textChannel ? " Un «sì» scritto autorizza questa proposta, un «no» la rifiuta." : ""}`;
+    case "player.option_lost":
+      return `Avviso al giocatore: la proposta${what ? ` (${what})` : ""} non è più disponibile.`;
     case "player.search_exhausted":
       return `Avviso al giocatore: la ricerca${slot ? ` per ${slot}` : ""} si è chiusa senza disponibilità. Si può proporre di riprovare con un altro orario.`;
     case "player.booking_note":
@@ -409,31 +469,34 @@ function noticeModelText(kind: PlayerNoticeKind, p: Record<string, unknown>, tex
 }
 
 /**
- * Registra un avviso del giocatore nella cronologia delle sue chat (Trello #60): il messaggio dell'assistente in fondo alla
- * chat della PWA (con la scheda aggiornata), il solo testo in quelle di WhatsApp/Telegram, già esistenti, dove l'avviso è
- * già partito dal dispatcher (qui non si invia nulla). Il modello lo vede in ogni caso (conversazione OpenAI o `notes`).
+ * Registra un avviso in uscita nella cronologia di UNA chat del destinatario (Trello #60, S4): il dispatcher la chiama per
+ * ogni avviso, giocatore e gestore, nella PWA e nel canale testuale su cui è stato davvero consegnato (anche dopo un ripiego).
+ * - PWA del giocatore: messaggio dell'assistente con la scheda aggiornata; PWA del gestore: solo nota e `lastNotice`, nessun messaggio.
+ * - WhatsApp/Telegram: il solo testo (l'avviso è già partito dal dispatcher: qui non si invia nulla). La chat si crea se manca.
+ * - `scope.lastNotice` dice a cosa risponde il prossimo messaggio; sui canali testuali le opzioni numerate precedenti decadono e,
+ *   dove un «sì»/«no» scritto ha un significato (campo disponibile, verifica, alternative), si registrano azioni silenziose.
+ * - Il modello lo vede in ogni caso: conversazione OpenAI (solo dentro un'operazione del dispatcher) o `notes`.
  *
  * Passa dalla coda dei turni (`enqueue`, chiave `canale:chiave`) così non si intreccia con un turno in corso. È valido perché
  * il dispatcher gira nel processo del server, senza repliche: con più istanze servirebbe un lock condiviso.
- * Una chat che ha già l'esito (chiave in `scope.noticeKeys`) non lo ripete. Gli errori di una chat non fermano le altre.
+ * Una chat che ha già l'esito (chiavi in `scope.noticeKeys`) non lo ripete. Gli errori non fermano il dispatcher.
  */
-export async function recordPlayerNotice(p: PlayerNoticeInput): Promise<void> {
-  // il ruolo vero è quello del DB: un avviso del giocatore non entra nelle chat di un gestore
-  const [account] = await db.select({ role: schema.users.role }).from(schema.users).where(eq(schema.users.id, p.userId)).limit(1);
-  if (account?.role !== "player") return;
-  const user = await loadAgentUser(p.userId, "player");
-  if (!user) return;
-  const key = noticeKeyOf(p.kind, p.payload, p.bookingId);
-  const others = await db
-    .select({ channel: schema.conversations.channel, externalKey: schema.conversations.externalKey })
-    .from(schema.conversations)
-    .where(and(eq(schema.conversations.userId, user.id), eq(schema.conversations.role, "player"), inArray(schema.conversations.channel, ["telegram", "whatsapp"])));
-  const targets: Array<{ channel: AgentChannel; externalKey: string; create: boolean }> = [
-    { channel: "pwa", externalKey: user.id, create: true },
-    ...others.map((r) => ({ channel: r.channel as AgentChannel, externalKey: r.externalKey, create: false })),
-  ];
-  const results = await Promise.allSettled(targets.map((tg) => enqueue(`${tg.channel}:${tg.externalKey}`, () => recordInConversation(user, tg, p, key))));
-  for (const r of results) if (r.status === "rejected") console.error("[agent] player notice failed:", (r.reason as Error)?.message);
+export async function recordNotice(p: NoticeInput): Promise<void> {
+  try {
+    if (!isRecordedNoticeKind(p.kind) || p.role !== roleOfKind(p.kind)) return;
+    // il ruolo vero è quello del DB: un avviso del giocatore non entra nelle chat di un gestore, e viceversa
+    const [account] = await db.select({ role: schema.users.role }).from(schema.users).where(eq(schema.users.id, p.userId)).limit(1);
+    if (!account || (account.role === "gestore") !== (p.role === "gestore")) return;
+    const user = await loadAgentUser(p.userId, p.role);
+    if (!user || user.role !== p.role) return;
+    const externalKey = p.deliveredOn.channel === "pwa" ? user.id : p.deliveredOn.externalKey;
+    if (!externalKey) return;
+    const payload = await withBookingFacts(!p.payload.bookingId && p.bookingId ? { ...p.payload, bookingId: p.bookingId } : p.payload, p.bookingId);
+    const keys = noticeKeysOf(p, payload);
+    await enqueue(`${p.deliveredOn.channel}:${externalKey}`, () => recordInConversation(user, { channel: p.deliveredOn.channel, externalKey }, { ...p, payload }, keys));
+  } catch (e) {
+    console.error("[agent] notice failed:", (e as Error)?.message);
+  }
 }
 
 /**
@@ -534,6 +597,23 @@ export async function armGestoreConflictConfirmation(userId: string, channel: Ag
   });
 }
 
+/**
+ * Il gestore ha toccato «Segnala variazione» (`cfl:`) sull'avviso di una prenotazione: la prenotazione di cui parla è quella
+ * (`lastNotice`), il suo prossimo messaggio la trova insieme alle due azioni possibili. Nessun turno col modello.
+ */
+export async function recordGestoreVariationPrompt(userId: string, channel: AgentChannel, externalKey: string, p: { bookingId: string; code: string }): Promise<void> {
+  const user = await loadAgentUser(userId, "gestore");
+  if (!user) return;
+  await enqueue(`${channel}:${externalKey}`, async () => {
+    const conv = await loadConversation(channel, externalKey, user);
+    conv.scope.lastNotice = { kind: "booking.notice", bookingId: p.bookingId, at: new Date().toISOString() };
+    // niente azioni silenziose né conferme armate prima: il prossimo messaggio descrive la variazione
+    conv.scope.last = { options: [] };
+    conv.scope.notes = [...conv.scope.notes, `(Il gestore ha toccato «Segnala variazione» sulla prenotazione #${p.code.replace(/^#/, "")} e ha ricevuto la domanda «Che cosa è cambiato?»: il suo prossimo messaggio parla di quella prenotazione. Può avvisare il giocatore di un problema che non impedisce di giocare (add_booking_note) o annullare la prenotazione (cancel_booking); con «altro» chiedi il motivo e se impedisce di giocare.)`].slice(-MAX_NOTES);
+    await saveScope(conv);
+  });
+}
+
 export async function recordGestoreNote(userId: string, channel: AgentChannel, externalKey: string, note: string): Promise<void> {
   const user = await loadAgentUser(userId, "gestore");
   if (!user) return;
@@ -545,43 +625,73 @@ export async function recordGestoreNote(userId: string, channel: AgentChannel, e
   });
 }
 
-async function recordInConversation(
-  user: AgentUser,
-  tg: { channel: AgentChannel; externalKey: string; create: boolean },
-  p: PlayerNoticeInput,
-  key: string | null,
-): Promise<void> {
+/** La verifica è ancora in attesa del sì/no del gestore (non già risposta, non scaduta). */
+async function checkStillAsking(checkId: string): Promise<boolean> {
+  const [c] = await db
+    .select({ status: schema.availabilityChecks.status, yesAt: schema.availabilityChecks.yesAt })
+    .from(schema.availabilityChecks)
+    .where(eq(schema.availabilityChecks.id, checkId))
+    .limit(1);
+  return c?.status === "CHECKING" && !c.yesAt;
+}
+
+async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel; externalKey: string }, p: NoticeInput, keys: string[]): Promise<void> {
   const [row] = await db
     .select({ role: schema.conversations.role, userId: schema.conversations.userId })
     .from(schema.conversations)
     .where(and(eq(schema.conversations.channel, tg.channel), eq(schema.conversations.externalKey, tg.externalKey)))
     .limit(1);
-  // loadConversation azzererebbe lo stato di una chat con altro ruolo/utente; una chat testuale mancante non si crea
-  if (row ? row.role !== "player" || row.userId !== user.id : !tg.create) return;
+  // loadConversation azzererebbe lo stato di una chat con altro ruolo/utente; una chat mancante si crea
+  if (row && (row.role !== user.role || row.userId !== user.id)) return;
   const conv = await loadConversation(tg.channel, tg.externalKey, user);
-  if (key && hasNotice(conv.scope, key)) return;
+  if (keys.some((k) => hasNotice(conv.scope, k))) return;
+  const payload = p.payload;
+  const isGestore = user.role === "gestore";
 
   // la proposta non è più da decidere (accettata, rifiutata, persa, ricerca chiusa): in nessuna chat messaggio, nota o memoria
   if (p.kind === "player.option_available") {
-    const sid = asStr(p.payload.searchId);
+    const sid = asStr(payload.searchId);
     const live = sid ? await getSearch(sid) : undefined;
-    if (!live || live.userId !== user.id || live.status !== "OPTIONS_AVAILABLE" || !live.options.some((o) => o.optionId === asStr(p.payload.optionId))) return;
+    if (!live || live.userId !== user.id || live.status !== "OPTIONS_AVAILABLE" || !live.options.some((o) => o.optionId === asStr(payload.optionId))) return;
   }
 
-  const payload = !p.payload.bookingId && p.bookingId ? { ...p.payload, bookingId: p.bookingId } : p.payload;
   // l'avviso con alternative è in chat: un «no» scritto può ancora annullare la prenotazione (gate di decline_alternatives)
-  if (p.kind === "player.conflict" && payload.alternatives !== 0 && asStr(payload.bookingId)) {
+  if (p.kind === "player.conflict" && payload.alternatives !== 0 && payload.stage !== "cancelled" && asStr(payload.bookingId)) {
     const id = newId();
     conv.scope.proposals[id] = { kind: "conflict", id, bookingId: asStr(payload.bookingId)!, createdAt: new Date().toISOString() };
   }
   const rendered = renderNotification(p.kind, payload, brand);
   const modelText = noticeModelText(p.kind, payload, tg.channel !== "pwa");
+  // un avviso che arma un «sì» silenzioso non lo fa se in chat c'è già qualcosa in attesa di conferma: sceglie il modello, chiedendo
+  // (solo ciò che è stato creato negli ultimi 10 minuti: una proposta dimenticata non blocca nulla)
+  const fresh = (iso: string) => Date.now() - Date.parse(iso) < ARMED_CONFIRM_TTL_MS;
+  const armedNow = armedConflictOf(conv.scope);
+  const waiting = [
+    ...(conv.scope.last?.options ?? []).filter((o) => o.yes && !o.silent && conv.scope.pending[o.actionId] && fresh(conv.scope.pending[o.actionId]!.createdAt)).map((o) => o.label),
+    ...Object.values(conv.scope.proposals).filter((q) => q.kind !== "conflict" && fresh(q.createdAt)).map((q) => `proposta «${q.kind}»`),
+    ...(armedNow && Date.now() - armedNow.createdAt < ARMED_CONFIRM_TTL_MS ? ["annullamento di una prenotazione (conferma armata)"] : []),
+  ];
+  if (p.kind === "player.option_lost") {
+    // la proposta non c'è più: via le sue azioni «sì»/«no» da `pending` e dalle opzioni
+    const optionId = asStr(payload.optionId);
+    const gone = new Set<string>();
+    for (const [id, a] of Object.entries(conv.scope.pending)) if ((a.command === "option_accept" || a.command === "option_decline") && optionId && String(a.args.optionId ?? "") === optionId) gone.add(id);
+    for (const id of gone) delete conv.scope.pending[id];
+    if (conv.scope.last && gone.size) conv.scope.last = { options: conv.scope.last.options.filter((o) => !gone.has(o.actionId)) };
+    if (tg.channel !== "pwa") await addMessage(conv.id, "assistant", rendered.text);
+    conv.scope.notes = [...conv.scope.notes, `${modelText} Non è più prenotabile: un «sì» del giocatore non lo riguarda.`].slice(-MAX_NOTES);
+    for (const k of keys) markNotice(conv.scope, k);
+    conv.scope.lastNotice = { kind: p.kind, ...(asStr(payload.searchId) ? { searchId: asStr(payload.searchId) } : {}), ...(optionId ? { optionId } : {}), at: new Date().toISOString() };
+    await saveScope(conv);
+    if (tg.channel !== "pwa") bus.publish({ type: "chat.message", userId: user.id, conversationId: conv.id });
+    return;
+  }
   // senza operazione del dispatcher non si scrive in OpenAI (TurnMeter aprirebbe una `conversation_free`): restano le note
   const remote = conv.openaiConversationId && p.ctx ? conv.openaiConversationId : null;
   // senza conversazione OpenAI il modello lo legge dalle note al prossimo turno col modello
-  if (!remote) conv.scope.notes = [...conv.scope.notes, modelText];
+  if (!remote) conv.scope.notes = [...conv.scope.notes, modelText].slice(-MAX_NOTES);
 
-  if (tg.channel === "pwa") {
+  if (tg.channel === "pwa" && !isGestore) {
     const t = makeTurn({ user, channel: "pwa", conv });
     const searchOf = async () => {
       const id = asStr(payload.searchId);
@@ -653,18 +763,51 @@ async function recordInConversation(
     const options = renderForText(text, widgets, conv.scope.pending).options;
     // un «sì» scritto dopo l'avviso conferma la sua unica azione «sì», mai una più vecchia: anche senza azioni si azzera
     conv.scope.last = { options };
-  } else {
+  } else if (tg.channel !== "pwa") {
     await addMessage(conv.id, "assistant", rendered.text);
+    // un altro avviso al gestore: la conferma di annullamento armata prima non vale più (un «sì» che segue risponde a questo avviso)
+    const armed = armedConflictOf(conv.scope);
+    if (armed) delete conv.scope.pending[armed.id];
     // come nella PWA: le opzioni numerate precedenti non valgono più dopo un nuovo avviso
     conv.scope.last = { options: [] };
-    // «Vuoi che cerchi un altro campo alla stessa ora? Rispondimi sì.»: un «sì» scritto dopo l'avviso lo avvia (azione silenziosa)
-    if (p.kind === "player.conflict" && payload.stage === "cancelled" && payload.retryOffer === true && asStr(payload.bookingId)) {
-      const t = makeTurn({ user, channel: tg.channel, conv });
-      const yes = t.act(RETRY_YES_LABEL, "primary", "retry_search", { bookingId: asStr(payload.bookingId)! }, { yes: true });
-      conv.scope.last = { options: [{ n: 0, silent: true, actionId: yes.id, label: RETRY_YES_LABEL, yes: true }] };
+    // un «sì»/«no» scritto dopo l'avviso risponde ad esso (azioni silenziose, senza i pulsanti)
+    const t = makeTurn({ user, channel: tg.channel, conv });
+    const silent = (a: { id: string }, label: string, flag: "yes" | "no"): NumberedOption => ({ n: 0, silent: true, actionId: a.id, label, [flag]: true });
+    const options: NumberedOption[] = [];
+    const bookingId = asStr(payload.bookingId);
+    const arms = ["player.option_available", "player.conflict", "check.request"].includes(p.kind);
+    if (arms && waiting.length) {
+      conv.scope.notes = [...conv.scope.notes, `(c'era in sospeso: ${waiting.join(", ")}. Poi è arrivato un nuovo avviso: se risponde solo «sì» o «no» non sai a quale si riferisce, chiedi quale intende.)`].slice(-MAX_NOTES);
+    } else if (p.kind === "player.option_available" && asStr(payload.searchId) && asStr(payload.optionId)) {
+      // «Vuoi prenotare?»: «sì» autorizza questa proposta (conferma esplicita per option_accept), «no» continua la ricerca
+      const args = { searchId: asStr(payload.searchId)!, optionId: asStr(payload.optionId)! };
+      options.push(silent(t.act(t.c.label.yesBook, "primary", "option_accept", args, { yes: true }), t.c.label.yesBook, "yes"));
+      options.push(silent(t.act(t.c.label.noContinue, "ghost", "option_decline", args, { no: true }), t.c.label.noContinue, "no"));
+    } else if (p.kind === "player.conflict" && payload.stage === "cancelled" && payload.retryOffer === true && bookingId) {
+      // «Vuoi che cerchi un altro campo alla stessa ora? Rispondimi sì.»: un «sì» scritto lo avvia
+      options.push(silent(t.act(RETRY_YES_LABEL, "primary", "retry_search", { bookingId }, { yes: true }), RETRY_YES_LABEL, "yes"));
+    } else if (p.kind === "player.conflict" && payload.stage !== "cancelled" && payload.alternatives !== 0 && bookingId) {
+      // righe esistenti: problema segnalato con alternative
+      options.push(silent(t.act(CONFLICT_YES_LABEL, "primary", "alt_request", { bookingId }, { yes: true }), CONFLICT_YES_LABEL, "yes"));
+      options.push(silent(t.act(CONFLICT_NO_LABEL, "ghost", "alt_decline", { bookingId }, { no: true }), CONFLICT_NO_LABEL, "no"));
+    } else if (p.kind === "check.request" && asStr(payload.checkId) && (await checkStillAsking(asStr(payload.checkId)!))) {
+      // «Hai un campo libero?»: «sì» / «no» scritto rispondono a QUESTA verifica (ci si ferma al modello se ne restano più d'una)
+      const args = { checkId: asStr(payload.checkId)! };
+      options.push(silent(t.act(t.c.label.yesFree, "primary", "check_answer", { ...args, answer: "yes" }, { yes: true }), t.c.label.yesFree, "yes"));
+      options.push(silent(t.act(t.c.label.noBusy, "secondary", "check_answer", { ...args, answer: "no", immediate: true }, { no: true }), t.c.label.noBusy, "no"));
     }
+    conv.scope.last = { options };
   }
-  if (key) markNotice(conv.scope, key);
+  for (const k of keys) markNotice(conv.scope, k);
+  conv.scope.lastNotice = {
+    kind: p.kind,
+    ...(asStr(payload.bookingId) ? { bookingId: asStr(payload.bookingId) } : {}),
+    ...(asStr(payload.checkId) ? { checkId: asStr(payload.checkId) } : {}),
+    ...(asStr(payload.requestId) ? { requestId: asStr(payload.requestId) } : {}),
+    ...(asStr(payload.searchId) ? { searchId: asStr(payload.searchId) } : {}),
+    ...(asStr(payload.optionId) ? { optionId: asStr(payload.optionId) } : {}),
+    at: new Date().toISOString(),
+  };
   await saveScope(conv);
   bus.publish({ type: "chat.message", userId: user.id, conversationId: conv.id });
 
@@ -676,7 +819,7 @@ async function recordInConversation(
     } catch (e) {
       console.error("[agent] notice conversation items failed:", (e as Error).message);
       // la memoria non è partita: il modello lo leggerà dalle note (ancora dentro la coda del turno)
-      conv.scope.notes = [...conv.scope.notes, modelText];
+      conv.scope.notes = [...conv.scope.notes, modelText].slice(-MAX_NOTES);
       await saveScope(conv);
     }
   }
@@ -728,6 +871,27 @@ function confirmsReply(reply: string, cancel: boolean): boolean {
     if (words.length === 0 || !words.every((w) => CANCEL_CONFIRM_WORDS.has(w.replace("’", "'")))) return false;
   }
   return isAffirmative(forCancel);
+}
+
+/** «no» secco alla verifica: solo il no (e «occupato»), niente correzioni o altro («no scusa è domani» va al modello). */
+/** «sì» secco alla verifica: solo il sì (e «libero»), niente altro: «sì, alle 21», «sì dalle 19», «ok vediamo» vanno al modello. */
+const PLAIN_YES = /^\s*(s[iì]|s[iì],? libero|s[iì],? certo|libero|è libero|e libero|ok|certo|va bene)\s*[.!]*\s*$/iu;
+const PLAIN_NO = /^\s*(no|occupato|è occupato|e occupato|no,? occupato|no grazie|purtroppo no)\s*[.!]*\s*$/iu;
+
+/**
+ * «sì» o «no» scritto dopo l'avviso di una verifica: l'azione silenziosa di quella verifica, ma solo se è l'unica verifica in
+ * attesa del gestore (nel DB, adesso) e se è proprio quella dell'ultimo avviso della chat; altrimenti null e decide il modello,
+ * che nel prompt vede le verifiche in dettaglio e chiede quale. I pulsanti `chk:` restano e non passano di qui.
+ */
+async function silentCheckAnswer(scope: AgentScope, structureIds: string[], text: string): Promise<{ actionId: string; label: string } | null> {
+  const wantYes = PLAIN_YES.test(text);
+  const wantNo = !wantYes && PLAIN_NO.test(text);
+  if (!wantYes && !wantNo) return null;
+  const hits = (scope.last?.options ?? []).filter((o) => o.silent && scope.pending[o.actionId]?.command === "check_answer" && (wantYes ? o.yes : o.no));
+  if (hits.length !== 1) return null;
+  const checks = await pendingChecks(structureIds);
+  if (checks.length !== 1 || checks[0]!.yesAt || checks[0]!.id !== String(scope.pending[hits[0]!.actionId]!.args.checkId ?? "")) return null;
+  return { actionId: hits[0]!.actionId, label: hits[0]!.label };
 }
 
 /** Scadenza della conferma armata dopo un tocco su «Chiusura» / «Prenotazione esterna» (WhatsApp, Telegram). */

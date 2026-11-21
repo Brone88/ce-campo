@@ -5,7 +5,7 @@
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { db, schema } from "../../db/client";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
-import { loadConversation } from "../../agent/state";
+import { peekScope } from "../../agent/state";
 import { checkPoolOf, norm, resolveNamedField } from "./telnyx-tools";
 
 export type TypedFieldResult =
@@ -22,6 +22,27 @@ const stripFiller = (text: string) =>
     .split(" ")
     .filter((w) => w && !FILLER.has(w))
     .join(" ");
+
+/** Parole di un comando o di una frase (non di un nome di campo): «sposta la prenotazione sul campo 2», «annulla quella delle 18». */
+const COMMAND_STEM = /^(sposta|spost|annull|cancell|elimin|avvis|comunic|cambia|modific|prenotaz|giocator|orari|ore$|alle$|delle$|dalle$|domani|oggi|invece|pero|però|ma$|non$|no$|scusa)/;
+
+/**
+ * Il testo è «solo» il nome di un campo (o il suo numero), con al più dei convenevoli: breve, senza punteggiatura di frase e
+ * senza parole di comando o di orario. Una frase come «sposta la prenotazione sul campo 2» o «annulla quella delle 18» non è mai
+ * una risposta alla domanda sul campo: passa all'agente. `names` = i nomi dei campi della verifica: le loro parole non sono mai
+ * parole di comando («Campo delle Rose») e fissano il tetto di lunghezza (il più lungo, più i convenevoli).
+ */
+export function looksLikeFieldReply(text: string, names: string[] = []): boolean {
+  const raw = text.trim();
+  if (!raw) return false;
+  const nameWords = new Set(names.flatMap((n) => norm(n).split(" ")).filter(Boolean));
+  const longest = names.reduce((m, n) => Math.max(m, n.trim().length), 0);
+  const longestWords = names.reduce((m, n) => Math.max(m, norm(n).split(" ").filter(Boolean).length), 0);
+  if (raw.length > Math.max(40, longest + 24) || /[?;:]/.test(raw.replace(/[.!]+$/, ""))) return false;
+  const words = stripFiller(raw).split(" ").filter(Boolean);
+  if (words.length === 0 || words.length > Math.max(4, longestWords)) return false;
+  return !words.some((w) => COMMAND_STEM.test(w) && !nameWords.has(w));
+}
 
 export async function answerTypedField(
   userId: string,
@@ -59,12 +80,13 @@ export async function answerTypedField(
   });
 
   const spoken = stripFiller(text);
-  if (!spoken) return { kind: "none" };
+  if (!spoken || !looksLikeFieldReply(text, open.flatMap((o) => o.pool.map((p) => p.name)))) return { kind: "none" };
   // a bare number or letter is a pick from the agent's numbered options, unless it is the whole name of a field
   const bare = /^\d{1,2}$/.test(spoken) || /^[a-z]$/.test(spoken);
   if (bare) {
-    const last = (await loadConversation(conv.channel, conv.externalKey, { id: userId, role: "gestore" })).scope.last;
-    if (last?.options.length) return { kind: "none" };
+    const last = (await peekScope(conv.channel, conv.externalKey, userId))?.last;
+    // le azioni silenziose (sì/no a un avviso) non sono opzioni numerate: non fanno di «2» una scelta dell'agente
+    if (last?.options.some((o) => !o.silent)) return { kind: "none" };
   }
 
   const resolved: Array<{ o: (typeof open)[number]; hit?: { fieldId: string }; named: number; outsider: boolean }> = [];

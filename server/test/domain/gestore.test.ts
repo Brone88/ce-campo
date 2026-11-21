@@ -384,11 +384,11 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     const before = await notices();
 
     // future: left alone (the sweep looks at this moment, before the slot)
-    await sweepExpiredConflicts(5000, new Date(start.getTime() - 60_000));
+    await sweepExpiredConflicts(5000, new Date(start.getTime() - 60_000), { bookingIds: [b!.id] });
     expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b!.id)))[0]!.status).toBe("CONFLICT_REPORTED");
 
     // start reached: closed
-    expect((await sweepExpiredConflicts(5000, new Date(start.getTime() + 60_000))).map((c) => c.bookingId)).toContain(b!.id);
+    expect((await sweepExpiredConflicts(5000, new Date(start.getTime() + 60_000), { bookingIds: [b!.id] })).map((c) => c.bookingId)).toContain(b!.id);
     expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b!.id)))[0]!.status).toBe("CANCELLED");
     const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, b!.id));
     expect(cf!.status).toBe("declined");
@@ -397,7 +397,7 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     expect(op?.outcome).toBe("not_completed");
     expect(await notices()).toBe(before);
     // idempotent
-    await sweepExpiredConflicts(5000, new Date(start.getTime() + 120_000));
+    await sweepExpiredConflicts(5000, new Date(start.getTime() + 120_000), { bookingIds: [b!.id] });
     expect((await auditOf(b!.id, "booking.conflict.declined")).length).toBe(1);
   });
 

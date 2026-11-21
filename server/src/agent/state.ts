@@ -84,6 +84,21 @@ export interface NumberedOption {
   silent?: true;
 }
 
+/** Ultimo avviso uscito verso questa chat: a cosa risponde il prossimo «sì», «annullala», «avvisa che…» (strutturato, resta finché non ne arriva un altro). */
+export interface LastNotice {
+  kind: string;
+  bookingId?: string;
+  checkId?: string;
+  requestId?: string;
+  searchId?: string;
+  optionId?: string;
+  /** ISO. */
+  at: string;
+}
+
+/** Tetto delle note per il modello (le piu recenti). */
+export const MAX_NOTES = 8;
+
 export interface AgentScope {
   draft?: DraftState;
   recap?: RecapState;
@@ -93,6 +108,8 @@ export interface AgentScope {
   last?: { options: NumberedOption[] };
   /** Esiti di azioni deterministiche non ancora viste dal modello. */
   notes: string[];
+  /** Ultimo avviso registrato in questa chat (vedi `recordNotice`). */
+  lastNotice?: LastNotice;
   /** Avvisi del giocatore gia presenti in questa chat (`booked:<id>`, `exhausted:<id>`): non si ripetono come messaggio. */
   noticeKeys?: string[];
   /** Indirizzi proposti da `set_home_location` quando il geocoder ne trova piu di uno (scelta per etichetta esatta). */
@@ -192,6 +209,16 @@ export async function loadConversation(
   };
 }
 
+/** Lo stato di una chat, in sola lettura: non crea la riga e non azzera nulla (a differenza di `loadConversation`). */
+export async function peekScope(channel: AgentChannel, externalKey: string, userId: string): Promise<AgentScope | null> {
+  const [row] = await db
+    .select({ scope: schema.conversations.scope, userId: schema.conversations.userId })
+    .from(schema.conversations)
+    .where(and(eq(schema.conversations.channel, channel), eq(schema.conversations.externalKey, externalKey)))
+    .limit(1);
+  return row && row.userId === userId ? parseScope(row.scope) : null;
+}
+
 export async function saveScope(conv: Conv): Promise<void> {
   const now = Date.now();
   const entries = Object.entries(conv.scope.pending)
@@ -202,7 +229,7 @@ export async function saveScope(conv: Conv): Promise<void> {
   for (const [k, p] of Object.entries(conv.scope.proposals)) {
     if (now - Date.parse(p.createdAt) > TTL_MS) delete conv.scope.proposals[k];
   }
-  conv.scope.notes = conv.scope.notes.slice(-8);
+  conv.scope.notes = conv.scope.notes.slice(-MAX_NOTES);
   const cand = conv.scope.addressCandidates;
   if (cand && now - Date.parse(cand.createdAt) > TTL_MS) delete conv.scope.addressCandidates;
   await db

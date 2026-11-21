@@ -13,7 +13,7 @@ import { claimTelegramLink, findUserByTelegramId } from "../../channels/linking"
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { safeEqual } from "../../channels/secrets";
 import { deliverBookedReply } from "../../channels/booking-notice";
-import { ASK_CANCEL_REASON, CONFIRM_BY_REPLY, checkFieldChoice, conflictConfirmText, conflictReportReply, GESTORE_REASON_EXTERNAL } from "../../channels/templates";
+import { ASK_CANCEL_REASON, CONFIRM_BY_REPLY, WHAT_CHANGED, checkFieldChoice, conflictConfirmText, conflictReportReply, GESTORE_REASON_EXTERNAL } from "../../channels/templates";
 import { resolveGestoreConfirmTap, resolveGestoreOtherTap } from "../../channels/template-taps";
 import { answerTypedField } from "./field-reply";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
@@ -53,7 +53,6 @@ const MSG = {
   hello: () => `Ciao! Sono ${brand.agentName}. Come posso aiutarti?`,
   problem: () => "Si è verificato un problema. Riprova tra poco.",
   recorded: () => "Risposta registrata.",
-  whatChanged: () => "Che cosa è cambiato?",
 };
 
 const CONFLICT_REASONS: Record<string, { reason: "already_busy" | "closure" | "other"; label: string }> = {
@@ -63,9 +62,14 @@ const CONFLICT_REASONS: Record<string, { reason: "already_busy" | "closure" | "o
 };
 
 /** The reply to a «sì» that booked the slot is the booking notice itself, with the «Segnala variazione» button. */
-async function sendRecorded(chatId: string, booked?: { bookingId: string }): Promise<void> {
+async function sendRecorded(chatId: string, userId: string, booked?: { bookingId: string }): Promise<void> {
   // a reply that cannot be delivered queues the regular notice instead (the gestore must learn of the booking)
-  if (booked && (await deliverBookedReply(booked.bookingId, async (n) => void (await sendMessage(chatId, n.text, { keyboard: [n.buttons.map((b) => ({ text: b.title, callback_data: b.id }))] }))))) return;
+  if (booked && (await deliverBookedReply(booked.bookingId, async (n) => void (await sendMessage(chatId, n.text, { keyboard: [n.buttons.map((b) => ({ text: b.title, callback_data: b.id }))] }))))) {
+    // la risposta è l'avviso della prenotazione: la chat lo registra, un «annullala» che segue sa di quale si parla
+    const { recordNotice } = await import("../../agent");
+    await recordNotice({ userId, role: "gestore", kind: "booking.notice", payload: { bookingId: booked.bookingId }, bookingId: booked.bookingId, deliveredOn: { channel: "telegram", externalKey: chatId } });
+    return;
+  }
   await sendMessage(chatId, MSG.recorded()).catch((e) => {
     if (!booked) throw e;
   });
@@ -102,7 +106,7 @@ async function handleCallback(update: TgUpdate): Promise<void> {
       await done();
       if (res.needsField && res.status !== "stale" && res.status !== "rejected") await sendFieldChoice(chatId, res.needsField);
       else if (res.status === "stale" || res.status === "rejected") await sendMessage(chatId, "Verifica non più attiva.");
-      else await sendRecorded(chatId, res.booked);
+      else await sendRecorded(chatId, userId, res.booked);
     } else if ((m = /^chf:([0-9a-f-]{36}):(\d{1,2})$/.exec(data))) {
       const res = await domainCommands.answerCheck({ checkId: m[1]!, answer: "yes", fieldOrd: Number(m[2]), actor, idempotencyKey: key });
       await done();
@@ -111,12 +115,16 @@ async function handleCallback(update: TgUpdate): Promise<void> {
         await sendFieldChoice(chatId, res.needsField);
       } else if (res.needsField && res.status === "duplicate") await sendFieldChoice(chatId, res.needsField);
       else if (res.status === "stale" || res.status === "rejected") await sendMessage(chatId, "Verifica non più attiva.");
-      else await sendRecorded(chatId, res.booked);
+      else await sendRecorded(chatId, userId, res.booked);
     } else if ((m = /^cfl:([0-9a-f-]{36})$/.exec(data))) {
+      // niente bottoni dei motivi: si scrive a Orietta, che sa di quale prenotazione si parla (`lastNotice`)
+      const r = await resolveGestoreConfirmTap(m[1]!, userId, role, "telegram");
       await done();
-      await sendMessage(chatId, MSG.whatChanged(), {
-        keyboard: [Object.entries(CONFLICT_REASONS).map(([k, v]) => ({ text: v.label, callback_data: `cfr:${m![1]}:${k}` }))],
-      });
+      if (r.kind === "confirm") {
+        const { recordGestoreVariationPrompt } = await import("../../agent");
+        await recordGestoreVariationPrompt(userId, "telegram", chatId, { bookingId: m[1]!, code: r.code });
+        await sendMessage(chatId, WHAT_CHANGED);
+      } else await sendMessage(chatId, conflictReportReply({ status: r.kind === "duplicate" ? "duplicate" : "rejected", reason: "booking_not_active" }));
     } else if ((m = /^cfr:([0-9a-f-]{36}):o$/.exec(data))) {
       // «Altro»: niente segnalazione senza motivo. Domanda fissa al gestore e nota per il modello: il suo prossimo messaggio la trova
       const r = await resolveGestoreOtherTap(m[1]!, userId, role, "telegram");
@@ -181,7 +189,7 @@ async function handleMessage(update: TgUpdate): Promise<void> {
       // a field name typed by hand after the «sì»: resolved before the chat agent
       const r = await answerTypedField(userId, text, { userId, role, channel: "telegram" }, `tg:msg:${update.update_id}`, { channel: "telegram", externalKey: chatId });
       if (r.kind !== "none") {
-        if (r.kind === "answered") await sendRecorded(chatId, r.booked);
+        if (r.kind === "answered") await sendRecorded(chatId, userId, r.booked);
         else if (r.kind === "reask") await sendFieldChoice(chatId, r.needsField);
         else if (r.needsField) {
           await sendMessage(chatId, "Quel campo non è più disponibile.");

@@ -5,8 +5,8 @@ import { activeNotesOf, getCalendar, NOTE_MAX, NOTE_MIN, previewDelegation, type
 import { addDays, localToUtc, parseYMD } from "../../domain/time";
 import { conflictConfirmText } from "../../channels/templates";
 import { answerCheckCmd, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict, sendNote } from "../commands";
-import { dayLabel, hhmm, localInstant, slotLabel } from "../format";
-import { activeDelegations, activeExternalEvents, gestoreFields, latestConflictOf, pendingChecks, resolveGestoreBooking, structureBooking, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
+import { dayLabel, hhmm, localInstant, shortSlot, slotLabel } from "../format";
+import { activeDelegations, activeExternalEvents, gestoreFields, latestConflictOf, pendingChecks, resolveGestoreBooking, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
 import { newId } from "../state";
 import type { TurnCtx } from "../turn";
 import { buildDelegationSpec } from "./delegation-spec";
@@ -45,6 +45,9 @@ const delegationShape = {
   period_to: str("Fine periodo YYYY-MM-DD (recurring)"),
   exceptions: { type: "array", items: { type: "string" }, description: "Date escluse YYYY-MM-DD" },
 };
+
+/** Prenotazione su cui si può ancora agire (avviso, annullamento): effettuata e non finita. */
+const bookable = (t: TurnCtx) => (b: { status: string; endAt: Date }) => b.status === "BOOKED" && b.endAt.getTime() > t.now.getTime();
 
 const STATUS_LABEL: Record<GestoreBookingRow["status"], string> = { BOOKED: "prenotata", CONFLICT_REPORTED: "problema segnalato", CANCELLED: "annullata" };
 const bookingBrief = (b: GestoreBookingRow) => ({ code: b.code, field: b.fieldName, slot: slotLabel(b.startAt, b.endAt), player: b.playerName, status: b.status });
@@ -371,11 +374,12 @@ export const gestoreTools = [
   defineTool({
     name: "booking_details",
     roles: ["gestore"],
-    description: "Dettagli di una prenotazione (lettura): stato, giocatore, avvisi inviati e problema segnalato. Senza codice usa l'unica prenotazione dei prossimi 7 giorni (nessuna: no_upcoming_bookings; più d'una: which_booking). Il codice raggiunge anche prenotazioni oltre i 7 giorni.",
+    description: "Dettagli di una prenotazione (lettura): stato, giocatore, avvisi inviati e problema segnalato. Senza codice usa la prenotazione dell'ultimo avviso della chat o l'unica dei prossimi 7 giorni (nessuna: no_upcoming_bookings; più d'una: which_booking). Il codice raggiunge anche prenotazioni oltre i 7 giorni.",
     parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)") }),
     schema: z.object({ booking: z.string().min(3).max(64).optional() }).strict(),
     async run(t, a) {
-      const r = await resolveGestoreBooking(t.user.structureIds, a.booking);
+      // anche una prenotazione annullata: «com'è andata?» dopo un avviso
+      const r = await resolveGestoreBooking(t, a.booking, { relevant: () => true });
       if (r.status === "not_found" || r.status === "no_upcoming_bookings") return { status: r.status };
       if (r.status === "which_booking") return whichBooking(t, r.candidates);
       const b = r.booking;
@@ -392,7 +396,7 @@ export const gestoreTools = [
     name: "add_booking_note",
     roles: ["gestore"],
     description:
-      "Invia al giocatore un avviso su una prenotazione che NON la annulla (es. «le docce non funzionano»). Con text (e booking) propone l'avviso e chiede conferma 'Invia avviso'; con proposal_id e conferma esplicita nel messaggio lo invia. Senza booking usa l'unica prenotazione dei prossimi 7 giorni (nessuna: no_upcoming_bookings; più d'una: which_booking). Il codice raggiunge anche prenotazioni oltre i 7 giorni. Testo 3-300 caratteri, riportato al giocatore così com'è.",
+      "Invia al giocatore un avviso su una prenotazione che NON la annulla (es. «le docce non funzionano»). Con text (e booking) propone l'avviso e chiede conferma 'Invia avviso'; con proposal_id e conferma esplicita nel messaggio lo invia. Senza booking usa la prenotazione dell'ultimo avviso della chat (meno di 48 ore) o l'unica dei prossimi 7 giorni (nessuna: no_upcoming_bookings; più d'una: which_booking). Il codice raggiunge anche prenotazioni oltre i 7 giorni. Testo 3-300 caratteri, riportato al giocatore così com'è.",
     parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)"), text: str("Testo dell'avviso per il giocatore"), proposal_id: str("Per confermare una proposta già mostrata") }),
     schema: z.object({ booking: z.string().min(3).max(64).optional(), text: z.string().max(1000).optional(), proposal_id: z.string().optional() }).strict(),
     async run(t, a) {
@@ -404,14 +408,15 @@ export const gestoreTools = [
       const text = (a.text ?? "").trim();
       if (text.length < NOTE_MIN) return { status: "text_required", hint: "chiedi al gestore che cosa scrivere al giocatore" };
       if (text.length > NOTE_MAX) return { status: "text_too_long", max: NOTE_MAX };
-      const r = await resolveGestoreBooking(t.user.structureIds, a.booking);
+      const r = await resolveGestoreBooking(t, a.booking, { relevant: bookable(t) });
       if (r.status === "not_found" || r.status === "no_upcoming_bookings") return { status: r.status };
       if (r.status === "which_booking") return whichBooking(t, r.candidates);
       const b = r.booking;
       if (b.status !== "BOOKED" || b.endAt.getTime() <= Date.now()) return { status: "booking_not_active", booking: b.code };
       const id = newId();
       t.conv.scope.proposals[id] = { kind: "note", id, bookingId: b.id, text, createdAt: new Date().toISOString() };
-      t.widgets.push({ type: "info", text: `Avviso per il giocatore (#${b.code}): «${text}»` });
+      const where = r.resolvedBy === "code" ? "" : ` (${b.fieldName} · ${shortSlot(b.startAt)})`;
+      t.widgets.push({ type: "info", text: `Avviso per il giocatore (#${b.code})${where}: «${text}»` });
       t.widgets.push({
         type: "actions",
         actions: [
@@ -419,7 +424,7 @@ export const gestoreTools = [
           t.act(t.c.label.cancel, "ghost", "proposal_cancel", { proposalId: id }, { no: true }),
         ],
       });
-      return { status: "confirmation_requested", proposal_id: id, booking: b.code };
+      return { status: "confirmation_requested", proposal_id: id, booking: b.code, resolved_by: r.resolvedBy };
     },
   }),
 
@@ -427,12 +432,17 @@ export const gestoreTools = [
     name: "cancel_booking",
     roles: ["gestore"],
     description:
-      "Annulla SUBITO una prenotazione già effettuata perché la struttura non può più ospitarla: il giocatore riceve «Prenotazione annullata» con il motivo (e gli si offre di cercare un altro campo alla stessa ora) e l'orario resta bloccato in calendario. Motivi: 'closure' (chiusura), 'already_busy' (prenotazione esterna), 'other' (altro BLOCCANTE: details OBBLIGATORI, il giocatore leggerà il motivo). Se il gestore segnala «altro», chiedi il motivo e se impedisce di giocare: se impedisce di giocare usa questo tool, se si può giocare lo stesso usa add_booking_note (la prenotazione resta valida, decide il giocatore). Senza reason mostra le opzioni; con reason chiede conferma 'Annulla la prenotazione'. L'annullamento avviene solo dopo conferma esplicita.",
-    parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)"), reason: oneOf(["closure", "already_busy", "other"], "Chiusura, prenotazione esterna o altro"), details: str("Motivo a parole (obbligatorio con 'other')"), confirmed: bool("Il gestore ha appena confermato l'invio") }, ["booking"]),
-    schema: z.object({ booking: z.string().min(3).max(64), reason: z.enum(["already_busy", "closure", "other"]).optional(), details: z.string().max(500).optional(), confirmed: z.boolean().optional() }).strict(),
+      "Annulla SUBITO una prenotazione già effettuata perché la struttura non può più ospitarla: il giocatore riceve «Prenotazione annullata» con il motivo (e gli si offre di cercare un altro campo alla stessa ora) e l'orario resta bloccato in calendario. Motivi: 'closure' (chiusura), 'already_busy' (prenotazione esterna), 'other' (altro BLOCCANTE: details OBBLIGATORI, il giocatore leggerà il motivo). Se il gestore segnala «altro», chiedi il motivo e se impedisce di giocare: se impedisce di giocare usa questo tool, se si può giocare lo stesso usa add_booking_note (la prenotazione resta valida, decide il giocatore). Senza booking usa la prenotazione dell'ultimo avviso della chat (meno di 48 ore) o l'unica dei prossimi 7 giorni (più d'una: which_booking, non inventare il codice). Senza reason mostra le opzioni; con reason chiede conferma 'Annulla la prenotazione'. L'annullamento avviene solo dopo conferma esplicita.",
+    parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx); omesso: quella dell'ultimo avviso della chat o l'unica dei prossimi 7 giorni"), reason: oneOf(["closure", "already_busy", "other"], "Chiusura, prenotazione esterna o altro"), details: str("Motivo a parole (obbligatorio con 'other')"), confirmed: bool("Il gestore ha appena confermato l'invio") }),
+    schema: z.object({ booking: z.string().min(3).max(64).optional(), reason: z.enum(["already_busy", "closure", "other"]).optional(), details: z.string().max(500).optional(), confirmed: z.boolean().optional() }).strict(),
     async run(t, a) {
-      const b = await structureBooking(t.user.structureIds, a.booking);
-      if (!b) return { status: "not_found" };
+      const r = await resolveGestoreBooking(t, a.booking, { relevant: bookable(t) });
+      if (r.status === "not_found" || r.status === "no_upcoming_bookings") return { status: r.status };
+      if (r.status === "which_booking") return whichBooking(t, r.candidates);
+      const b = r.booking;
+      const by = { resolved_by: r.resolvedBy };
+      // scelta senza codice: la conferma dice quale (campo e orario), così un errore si vede
+      const where = r.resolvedBy === "code" ? undefined : `${b.fieldName} · ${shortSlot(b.startAt)}`;
       if (!a.reason) {
         t.widgets.push({
           type: "actions",
@@ -443,18 +453,18 @@ export const gestoreTools = [
             t.act("Altro", "secondary", "conflict_report", { bookingId: b.id, reason: "other" }),
           ],
         });
-        return { status: "reason_requested", booking: b.code };
+        return { status: "reason_requested", booking: b.code, ...by };
       }
       // «Altro» senza motivo: il modello lo chiede a parole, nessuna conferma e nessuna scrittura
-      if (otherDetailsMissing(a.reason, a.details)) return { status: "details_required", booking: b.code };
+      if (otherDetailsMissing(a.reason, a.details)) return { status: "details_required", booking: b.code, ...by };
       if (requireAuth(t, `conflict:${b.id}:${a.reason}`)) {
         // il testo che il giocatore leggerà, prima del bottone di invio
-        t.widgets.push({ type: "info", text: conflictConfirmText(b.code, { reason: a.reason, details: a.details?.trim() }) });
+        t.widgets.push({ type: "info", text: conflictConfirmText(b.code, { reason: a.reason, details: a.details?.trim(), where }) });
         t.widgets.push({
           type: "actions",
           actions: [t.act("Annulla la prenotazione", "primary", "conflict_report", { bookingId: b.id, reason: a.reason, details: a.details, confirm: true }, { yes: true })],
         });
-        return { status: "confirmation_requested", booking: b.code };
+        return { status: "confirmation_requested", booking: b.code, ...by };
       }
       {
         const r = await sendConflict(t, b.id, a.reason, a.details);

@@ -620,14 +620,14 @@ export async function declineConflict(
 /**
  * A booking still CONFLICT_REPORTED when its start is reached closes like a decline (nobody answered): CANCELLED,
  * conflict `declined`. No notice to the player or to the gestore. Idempotent: declineConflict locks the booking row and
- * does nothing on one already closed, so concurrent sweeps close it once.
+ * does nothing on one already closed, so concurrent sweeps close it once. `only` (tests): limit the sweep to those bookings.
  */
-export async function sweepExpiredConflicts(limit = 200, now = new Date()): Promise<Array<{ bookingId: string; userId: string | null }>> {
+export async function sweepExpiredConflicts(limit = 200, now = new Date(), only?: { bookingIds: string[] }): Promise<Array<{ bookingId: string; userId: string | null }>> {
   const rows = await db
     .select({ id: bookings.id, userId: bookings.userId })
     .from(bookings)
     .innerJoin(conflicts, eq(conflicts.bookingId, bookings.id))
-    .where(and(eq(bookings.status, "CONFLICT_REPORTED"), lte(bookings.startAt, now), inArray(conflicts.status, ["open", "replacement_offered"])))
+    .where(and(eq(bookings.status, "CONFLICT_REPORTED"), lte(bookings.startAt, now), inArray(conflicts.status, ["open", "replacement_offered"]), only ? inArray(bookings.id, only.bookingIds) : undefined))
     .limit(limit);
   const closed: Array<{ bookingId: string; userId: string | null }> = [];
   for (const r of rows) {

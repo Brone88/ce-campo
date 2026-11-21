@@ -5,7 +5,7 @@ import type { ChatWidget } from "@cecampo/shared";
 import { World, answer, bookingOfSearch, closeDb, db, delegate, gestoreActor, hasDb, migrateOnce, optionState, outbox, resetConfig, schema, search, slot } from "./helpers";
 import { acceptAlternative, declineOption, recordExternalEvent, reportConflict, sweepExpiredConflicts } from "../../src/domain";
 import { recordConflictClosed } from "../../src/agent/orchestrator";
-import { recordPlayerNotice } from "../../src/agent/orchestrator";
+import { recordNotice } from "../../src/agent/orchestrator";
 import { handleTurn } from "../../src/agent";
 import { loadConversation } from "../../src/agent/state";
 import { flushPlayerNotices, processRow } from "../../src/channels/dispatcher";
@@ -154,10 +154,11 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     expect(msgs[0]).toMatchObject({ role: "assistant", widgets: [] });
     expect(msgs[0]!.text).toContain("ha trovato un campo libero");
     expect(sent.whatsapp.filter((m) => m.to === x.wa.phone)).toHaveLength(1);
-    // la chat WhatsApp non ha azioni salvate né opzioni numerate
+    // la chat WhatsApp non ha opzioni numerate: solo le azioni silenziose «sì» (prenota) / «no» (continua), mai stampate
     const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, x.wa.convId));
-    // come nella PWA le opzioni numerate precedenti sono azzerate
-    expect(scopeOf(c).last).toEqual({ options: [] });
+    expect(scopeOf(c).last).toEqual({ options: [expect.objectContaining({ n: 0, silent: true, yes: true, label: "Sì, prenota" }), expect.objectContaining({ n: 0, silent: true, no: true, label: "No, continua" })] });
+    expect(Object.values(scopeOf(c).pending).map((p) => p.command).sort()).toEqual(["option_accept", "option_decline"]);
+    expect((c!.scope as { agent: { lastNotice: unknown } }).agent.lastNotice).toMatchObject({ kind: "player.option_available", searchId: x.sr.id, optionId: x.opt.id });
   });
 
   it("player.booked: scheda «prenotato» nella PWA e testo in WhatsApp; un nuovo tentativo non duplica", async () => {
@@ -191,7 +192,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const yes = cards(msgs[0]!.widgets as ChatWidget[])[0]!.actions![0]!;
     await handleTurn({ userId: x.p.id, role: "player", channel: "pwa", externalKey: x.p.id, input: { actionId: yes.id } });
     const before = (await messagesOf(pwa.id)).length;
-    expect(scopeOf(await pwaOf(x.p.id)).noticeKeys?.[0]).toMatch(/^booked:/);
+    expect(scopeOf(await pwaOf(x.p.id)).noticeKeys?.some((k) => k.startsWith("booked:"))).toBe(true);
     await dispatch("player.booked", x.p.id);
     expect(await messagesOf(pwa.id)).toHaveLength(before);
     // la chat WhatsApp non l'aveva vista: la riceve (solo testo)
@@ -297,6 +298,20 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     expect((await db.select().from(schema.searches).where(and(eq(schema.searches.userId, y.p.id), eq(schema.searches.startAt, y.b.startAt)))).length).toBe(1);
   });
 
+  it("player.conflict (righe esistenti, con alternative) su WhatsApp: azioni silenziose «sì»/«no»; un «no» scritto passa dal modello e annulla senza codice (decline_alternatives)", async () => {
+    const x = await conflictWithAlternative(107);
+    const wa = await withWhatsApp(x.p.id);
+    fakeOpenAI();
+    await dispatch("player.conflict", x.p.id);
+    const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, wa.convId));
+    expect(scopeOf(conv).last!.options).toEqual([expect.objectContaining({ silent: true, yes: true, label: "Sì, cerca" }), expect.objectContaining({ silent: true, no: true, label: "No, grazie" })]);
+    expect(Object.values(scopeOf(conv).pending).map((a) => a.command).sort()).toEqual(["alt_decline", "alt_request"]);
+    expect((conv!.scope as { agent: { lastNotice: unknown } }).agent.lastNotice).toMatchObject({ kind: "player.conflict", bookingId: x.b.id });
+    fakeOpenAI([() => ({ calls: [{ name: "decline_alternatives", args: {} }] }), () => ({ text: "Ok." })]);
+    await turn(x.p.id, { text: "no" }, "whatsapp", wa.phone);
+    expect(await closedState(x.b.id)).toEqual({ booking: "CANCELLED", conflict: "declined" });
+  });
+
   it("«Sì, cerca» su un vecchio avviso di una prenotazione annullata dalla struttura: non più disponibile (l'offerta è «cerca un altro campo»)", async () => {
     const x = await bookedOnlyHere(86);
     await reportConflict({ bookingId: x.b.id, reason: "already_busy", actor: gestoreActor(x.s.gestoreId) });
@@ -359,7 +374,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
   it("un utente gestore (ruolo vero nel DB) non produce nulla: nessuna chat creata", async () => {
     const s = await w.structure();
     fakeOpenAI();
-    await recordPlayerNotice({ userId: s.gestoreId, kind: "player.booked", payload: { code: "CC-9", structureName: "X", bookingId: randomUUID() } });
+    await recordNotice({ userId: s.gestoreId, role: "player", kind: "player.booked", payload: { code: "CC-9", structureName: "X", bookingId: randomUUID() }, deliveredOn: { channel: "pwa" } });
     expect(await pwaOf(s.gestoreId)).toBeUndefined();
   });
 
@@ -382,7 +397,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     fakeOpenAI();
     await dispatch("player.option_available", x.p.id);
     expect(scopeOf(await pwaOf(x.p.id)).last!.options.some((o) => o.yes)).toBe(true);
-    await recordPlayerNotice({ userId: x.p.id, kind: "player.booked", payload: { code: "CC-9", structureName: "X", bookingId: randomUUID() } });
+    await recordNotice({ userId: x.p.id, role: "player", kind: "player.booked", payload: { code: "CC-9", structureName: "X", bookingId: randomUUID() }, deliveredOn: { channel: "pwa" } });
     expect(scopeOf(await pwaOf(x.p.id)).last!.options).toEqual([]);
   });
 
@@ -391,7 +406,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const fake = fakeOpenAI();
     const conv = await loadConversation("pwa", x.p.id, { id: x.p.id, role: "player" });
     await db.update(schema.conversations).set({ openaiConversationId: "conv_no_ctx" }).where(eq(schema.conversations.id, conv.id));
-    await recordPlayerNotice({ userId: x.p.id, kind: "player.booked", payload: { code: x.b.code, structureName: x.s.name, bookingId: x.b.id } });
+    await recordNotice({ userId: x.p.id, role: "player", kind: "player.booked", payload: { code: x.b.code, structureName: x.s.name, bookingId: x.b.id }, deliveredOn: { channel: "pwa" } });
     expect(fake.itemCalls).toHaveLength(0);
     expect(scopeOf(await pwaOf(x.p.id)).notes.some((n) => n.includes(x.s.name))).toBe(true);
   });
@@ -425,7 +440,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const msgs = await messagesOf(pwa.id);
     const no = cards(msgs[0]!.widgets as ChatWidget[])[0]!.actions!.find((a) => a.label === "No, continua")!;
     await handleTurn({ userId: p.id, role: "player", channel: "pwa", externalKey: p.id, input: { actionId: no.id } });
-    expect(scopeOf(await pwaOf(p.id)).noticeKeys).toEqual([`exhausted:${sr.id}`]);
+    expect(scopeOf(await pwaOf(p.id)).noticeKeys).toContain(`exhausted:${sr.id}`);
     expect(opt.id).toBeTruthy();
     const before = (await messagesOf(pwa.id)).length;
     await dispatch("player.search_exhausted", p.id);
@@ -612,8 +627,8 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
 
     // all'orario di inizio senza risposta: lo sweep chiude, il job aggiorna le chat
     const start = x.b.startAt;
-    expect((await sweepExpiredConflicts(5000, new Date(start.getTime() - 60_000))).map((c) => c.bookingId)).not.toContain(x.b.id);
-    const closed = await sweepExpiredConflicts(5000, new Date(start.getTime() + 60_000));
+    expect((await sweepExpiredConflicts(5000, new Date(start.getTime() - 60_000), { bookingIds: [x.b.id] })).map((c) => c.bookingId)).not.toContain(x.b.id);
+    const closed = await sweepExpiredConflicts(5000, new Date(start.getTime() + 60_000), { bookingIds: [x.b.id] });
     expect(closed.map((c) => c.bookingId)).toContain(x.b.id);
     for (const c of closed.filter((c) => c.bookingId === x.b.id)) await recordConflictClosed(c.userId!, c.bookingId, "auto");
     expect(await closedState(x.b.id)).toEqual({ booking: "CANCELLED", conflict: "declined" });

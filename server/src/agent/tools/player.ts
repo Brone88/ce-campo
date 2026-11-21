@@ -1,5 +1,6 @@
 /** Strumenti del giocatore. Il dominio autorizza; qui si passa sempre l'attore reale. */
 import { z } from "zod";
+import type { TurnCtx } from "../turn";
 import { FOOTBALL_TYPES, FootballTypeSchema } from "@cecampo/shared";
 import { getActiveSearch, getRecentNoAvailability, loadCatalog, previewSearch, structureOrder } from "../../domain";
 import { matchByName, stripLeadingArticles } from "../../domain/names";
@@ -25,6 +26,12 @@ async function rankedStructureNames(prefs: { orderedStructureIds: string[]; excl
 }
 
 const bookingBrief = (b: BookingRowView) => ({ code: b.code, field: `${b.structureName} ${b.fieldName}`, when: slotLabel(b.startAt, b.endAt), status: b.status });
+
+/** Quale prenotazione: le candidate come righe, mai un codice inventato. */
+const whichBooking = (t: TurnCtx, candidates: BookingRowView[]) => {
+  t.widgets.push({ type: "rows", title: t.c.text.whichBooking, rows: candidates.map((b) => ({ indicator: b.code, title: `${b.structureName} · ${b.fieldName}`, subtitle: slotLabel(b.startAt, b.endAt) })) });
+  return { status: "which_booking", candidates: candidates.map(bookingBrief) };
+};
 
 export const playerTools = [
   defineTool({
@@ -324,12 +331,14 @@ export const playerTools = [
   defineTool({
     name: "booking_details",
     roles: ["player"],
-    description: "Dettaglio di una prenotazione del giocatore, per codice (es. CC-1042).",
-    parameters: obj({ booking: str("Codice della prenotazione") }, ["booking"]),
-    schema: z.object({ booking: z.string().min(3).max(64) }).strict(),
+    description: "Dettaglio di una prenotazione del giocatore, per codice (es. CC-1042). Senza codice usa la prenotazione dell'ultimo avviso della chat o l'unica attiva non ancora iniziata (nessuna: no_upcoming_bookings; più d'una: which_booking).",
+    parameters: obj({ booking: str("Codice della prenotazione") }),
+    schema: z.object({ booking: z.string().min(3).max(64).optional() }).strict(),
     async run(t, a) {
-      const b = await playerBooking(t.user.id, a.booking);
-      if (!b) return { status: "not_found" };
+      const r = await resolvePlayerBooking(t, a.booking, { relevant: () => true });
+      if (r.status === "not_found" || r.status === "no_upcoming_bookings") return { status: r.status };
+      if (r.status === "which_booking") return whichBooking(t, r.candidates);
+      const b = r.booking;
       t.widgets.push(bookingCard(t, b));
       return { code: b.code, status: b.status, field: `${b.structureName} ${b.fieldName}`, when: slotLabel(b.startAt, b.endAt), price: euro(b.priceCents) };
     },
@@ -340,10 +349,13 @@ export const playerTools = [
     roles: ["player"],
     description:
       "SOLO per una prenotazione sospesa dalla struttura (avviso «Problema segnalato dalla struttura» con alternative; non per una prenotazione già annullata, vedi retry_search): cerca alternative con gli stessi vincoli. Usalo solo se il giocatore l'ha chiesto ('Sì, cerca alternative').",
-    parameters: obj({ booking: str("Codice della prenotazione in conflitto") }, ["booking"]),
-    schema: z.object({ booking: z.string().min(3).max(64) }).strict(),
+    parameters: obj({ booking: str("Codice della prenotazione in conflitto; omesso: quella dell'ultimo avviso della chat") }),
+    schema: z.object({ booking: z.string().min(3).max(64).optional() }).strict(),
     async run(t, a) {
-      return requestAlternatives(t, a.booking);
+      const r = await resolvePlayerBooking(t, a.booking, { relevant: (b) => b.status === "CONFLICT_REPORTED" });
+      if (r.status === "not_found" || r.status === "no_upcoming_bookings") return { status: r.status };
+      if (r.status === "which_booking") return whichBooking(t, r.candidates);
+      return requestAlternatives(t, r.booking.id);
     },
   }),
 
@@ -352,12 +364,15 @@ export const playerTools = [
     roles: ["player"],
     description:
       "SOLO per una prenotazione sospesa dalla struttura (avviso con alternative): il giocatore non vuole nessuna alternativa (risponde «no» all'avviso o alle alternative, «annulla»). Annulla la prenotazione in conflitto e propone di riprovare con un altro orario.",
-    parameters: obj({ booking: str("Codice della prenotazione in conflitto") }, ["booking"]),
-    schema: z.object({ booking: z.string().min(3).max(64) }).strict(),
+    parameters: obj({ booking: str("Codice della prenotazione in conflitto; omesso: quella dell'ultimo avviso della chat") }),
+    schema: z.object({ booking: z.string().min(3).max(64).optional() }).strict(),
     async run(t, a) {
       // gate deterministico: si annulla solo se la chat tiene ancora l'avviso o le alternative di quella prenotazione
-      const b = await playerBooking(t.user.id, a.booking);
-      if (!b || !hasLiveConflict(t.conv.scope, b.id)) return { status: "refused", message: t.c.text.stale };
+      const found = await resolvePlayerBooking(t, a.booking, { relevant: (b) => b.status === "CONFLICT_REPORTED" });
+      if (found.status === "not_found" || found.status === "no_upcoming_bookings") return { status: found.status };
+      if (found.status === "which_booking") return whichBooking(t, found.candidates);
+      const b = found.booking;
+      if (!hasLiveConflict(t.conv.scope, b.id)) return { status: "refused", message: t.c.text.stale };
       const r = await declineAlt(t, b.id);
       return { status: r.ok ? "cancelled" : "refused", message: r.text };
     },
@@ -367,19 +382,16 @@ export const playerTools = [
     name: "cancel_booking",
     roles: ["player"],
     description:
-      "Il giocatore vuole annullare una sua prenotazione (in qualsiasi momento prima dell'inizio). Mostra la prenotazione e chiede conferma «Annulla la prenotazione» / «No, la tengo»: annulla SOLO dopo la conferma esplicita del giocatore in questo messaggio. Senza booking usa l'unica prenotazione attiva non ancora iniziata (nessuna: no_upcoming_bookings; più d'una: which_booking, non inventare il codice). La struttura viene avvisata (se la prenotazione era già sospesa dalla struttura, si chiude come un rifiuto delle alternative: nessun avviso alla struttura).",
+      "Il giocatore vuole annullare una sua prenotazione (in qualsiasi momento prima dell'inizio). Mostra la prenotazione e chiede conferma «Annulla la prenotazione» / «No, la tengo»: annulla SOLO dopo la conferma esplicita del giocatore in questo messaggio. Senza booking usa la prenotazione dell'ultimo avviso della chat (meno di 48 ore) o l'unica attiva non ancora iniziata (nessuna: no_upcoming_bookings; più d'una: which_booking, non inventare il codice). La struttura viene avvisata (se la prenotazione era già sospesa dalla struttura, si chiude come un rifiuto delle alternative: nessun avviso alla struttura).",
     parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)") }),
     schema: z.object({ booking: z.string().min(3).max(64).optional() }).strict(),
     async run(t, a) {
       // «sì» a una conferma già mostrata: la prenotazione è quella autorizzata (una sola `cancel:<id>` registrata)
       const confirmed = [...t.authorized].filter((k) => k.startsWith("cancel:"));
       const ref = a.booking ?? (confirmed.length === 1 ? confirmed[0]!.slice("cancel:".length) : undefined);
-      const r = await resolvePlayerBooking(t.user.id, ref);
+      const r = await resolvePlayerBooking(t, ref);
       if (r.status === "not_found" || r.status === "no_upcoming_bookings") return { status: r.status };
-      if (r.status === "which_booking") {
-        t.widgets.push({ type: "rows", title: t.c.text.whichBooking, rows: r.candidates.map((b) => ({ indicator: b.code, title: `${b.structureName} · ${b.fieldName}`, subtitle: slotLabel(b.startAt, b.endAt) })) });
-        return { status: "which_booking", candidates: r.candidates.map(bookingBrief) };
-      }
+      if (r.status === "which_booking") return whichBooking(t, r.candidates);
       const b = r.booking;
       if ((b.status !== "BOOKED" && b.status !== "CONFLICT_REPORTED") || b.startAt.getTime() <= Date.now()) {
         return { status: b.status === "CANCELLED" ? "booking_not_active" : "already_started", booking: b.code };
@@ -394,7 +406,7 @@ export const playerTools = [
             t.act(t.c.label.keepBooking, "ghost", "p_booking_keep", { bookingId: b.id }, { no: true }),
           ],
         });
-        return { status: "confirmation_requested", booking: b.code };
+        return { status: "confirmation_requested", booking: b.code, resolved_by: r.resolvedBy };
       }
       const done = await cancelOwnBooking(t, b.id);
       return { status: done.ok ? "cancelled" : "refused", message: done.text };
@@ -411,8 +423,10 @@ export const playerTools = [
     async run(t, a) {
       const confirmed = [...t.authorized].filter((k) => k.startsWith("retry:"));
       const ref = a.booking ?? (confirmed.length === 1 ? confirmed[0]!.slice("retry:".length) : undefined);
-      if (!ref) return { status: "which_booking", hint: "indica il codice della prenotazione annullata" };
-      const r = await retrySearch(t, ref);
+      const found = await resolvePlayerBooking(t, ref, { candidates: "retry", relevant: (b) => b.status === "CANCELLED" && b.cancelReason === "structure" });
+      if (found.status === "not_found" || found.status === "no_upcoming_bookings") return { status: found.status };
+      if (found.status === "which_booking") return whichBooking(t, found.candidates);
+      const r = await retrySearch(t, found.booking.id);
       if (r.code === "authorization_required") return { status: "authorization_required", hint: "chiedi «Vuoi che cerchi un altro campo alla stessa ora?» e attendi il sì" };
       return { status: r.ok ? "done" : "refused", message: r.text, ...(r.code ? { code: r.code } : {}) };
     },
