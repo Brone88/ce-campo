@@ -19,7 +19,7 @@ ce-campo/
     src/metering/       OperationContext, wrapper dei provider, listino (vedi 07)
     src/routes/         api/* · gestore/* · admin/* · webhooks/* · identity/*
     src/agent/          orchestratore OpenAI (testo: PWA, WhatsApp, Telegram), tool di dominio, widget — D17
-    src/jobs/           pg-boss: timeout delle verifiche → fallback, retry chiamate (l'outbox la consuma channels/dispatcher)
+    src/jobs/           pg-boss: timeout delle verifiche → fallback, retry chiamate (l'outbox la consuma channels/dispatcher), sweep al minuto con conflitti scaduti, più una coda a parte per la pulizia della sessione all'orario della partita (`agent/cleanup.ts`, `01` §8.1)
     src/scripts/        script da riga di comando (telegram-set-webhook)
     Dockerfile
   web/                  @cecampo/web — Vite, React 19, TS, React Router, TanStack Query, vite-plugin-pwa (injectManifest)

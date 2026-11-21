@@ -370,6 +370,8 @@ export const searches = pgTable(
       .references(() => users.id),
     snapshot: jsonb("snapshot").notNull(),
     effectiveFirstChoiceStructureId: uuid("effective_first_choice_structure_id").references(() => structures.id),
+    /** Quando le chat sono state ripulite all'orario della partita (migrazione 0016); null = non ancora. */
+    sessionCleanedAt: ts("session_cleaned_at"),
     mode: text("mode", { enum: SEARCH_MODES }).notNull(),
     status: text("status", { enum: SEARCH_STATUSES }).notNull().default("SEARCHING"),
     startAt: ts("start_at").notNull(),
@@ -514,6 +516,8 @@ export const bookings = pgTable(
     cancelledAt: ts("cancelled_at"),
     cancelledBy: text("cancelled_by", { enum: ["player", "gestore", "system"] as const }),
     cancelReason: text("cancel_reason", { enum: ["player", "conflict", "replaced", "structure"] as const }),
+    /** Quando le chat sono state ripulite all'orario della partita (migrazione 0016); null = non ancora. */
+    sessionCleanedAt: ts("session_cleaned_at"),
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },

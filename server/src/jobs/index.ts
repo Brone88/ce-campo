@@ -7,11 +7,13 @@ import { env } from "../config/env";
 import { runVoiceHangup } from "../channels/voice-hangup";
 import { ProviderError } from "../metering/providers/errors";
 import { recordConflictClosed } from "../agent/orchestrator";
+import { sweepSessionCleanups } from "../agent/cleanup";
 import { installScheduler, runCheckFallback, sweepDueAccountDeletions, sweepDueFallbacks, sweepExhaustedSearches, sweepExpiredConflicts, sweepOrphanLegs } from "../domain";
 
 export const QUEUE_CHECK_FALLBACK = "check-fallback";
 export const QUEUE_VOICE_HANGUP = "voice-hangup";
 export const QUEUE_SWEEP = "check-fallback-sweep";
+export const QUEUE_SESSION_CLEANUP = "session-cleanup-sweep";
 export const QUEUE_ACCOUNT_DELETION = "account-deletion-sweep";
 
 let boss: PgBoss | undefined;
@@ -25,6 +27,7 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   await b.createQueue(QUEUE_CHECK_FALLBACK);
   await b.createQueue(QUEUE_VOICE_HANGUP);
   await b.createQueue(QUEUE_SWEEP);
+  await b.createQueue(QUEUE_SESSION_CLEANUP);
   await b.createQueue(QUEUE_ACCOUNT_DELETION);
 
   await b.work<{ checkId: string }>(QUEUE_CHECK_FALLBACK, async (jobs) => {
@@ -58,6 +61,13 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   });
   // restart safety net: a delayed job lost with a crashed process is still honoured within a minute
   await b.schedule(QUEUE_SWEEP, "* * * * *");
+
+  // coda a parte: un giro lento (cancellazioni OpenAI) non ritarda i fallback e la chiusura dei conflitti. Se la pulizia arriva
+  // prima della chiusura di un conflitto scaduto, `recordConflictClosed` aggiunge solo una nota a una chat già pulita (innocuo).
+  await b.work(QUEUE_SESSION_CLEANUP, async () => {
+    await sweepSessionCleanups().catch((err) => console.error("[jobs] session-cleanup sweep failed", err));
+  });
+  await b.schedule(QUEUE_SESSION_CLEANUP, "* * * * *");
 
   await b.work(QUEUE_ACCOUNT_DELETION, async () => {
     await sweepDueAccountDeletions();

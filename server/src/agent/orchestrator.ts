@@ -50,7 +50,7 @@ export interface TurnResult {
 const tails = new Map<string, Promise<unknown>>();
 
 /** Serializza i turni della stessa conversazione (coda per canale+chiave). */
-function enqueue<T>(key: string, run: () => Promise<T>): Promise<T> {
+export function enqueue<T>(key: string, run: () => Promise<T>): Promise<T> {
   const prev = tails.get(key) ?? Promise.resolve();
   const current = prev.catch(() => undefined).then(run);
   const settled = current.then(

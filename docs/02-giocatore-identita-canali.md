@@ -355,6 +355,10 @@ Codice da riusare e persistere: `server/services/whatsapp-link.js` (`createLink`
 - `scope.lastNotice` dice a cosa risponde il prossimo messaggio. Sui canali testuali le azioni silenziose rendono valido un «sì»/«no» scritto senza bottoni: `option_available` → `option_accept` / `option_decline` (il «sì» è la conferma esplicita), `conflict` con alternative (righe esistenti) → `alt_request` / `alt_decline`, offerta «cerca un altro campo» → `retry_search`.
 - Il prompt elenca le prenotazioni attive o appena iniziate (max 5: codice, luogo, orario, stato, avvisi della struttura, offerta di un altro campo) e la riga «Ultimo avviso in questa chat». Gli strumenti sulle prenotazioni senza codice usano la prenotazione dell'ultimo avviso (meno di 48 ore), poi l'unica candidata, poi chiedono quale.
 
+### 6.5 Pulizia della chat all'orario della partita (S5)
+
+All'orario di una partita (prenotazione o ricerca finita senza prenotazione) Orietta dimentica quella sessione: le azioni in sospeso e le proposte di quella partita escono sempre dalle chat del giocatore; memoria e note si azzerano quando la chat è quieta (15 minuti senza attività), altrimenti al primo sweep utile. La cronologia della PWA si svuota come con `/nuova` solo se il giocatore non ha altro di attivo (nessuna ricerca in corso, nessuna prenotazione futura attiva). Su WhatsApp/Telegram i messaggi nel telefono restano: si cancellano la nostra copia e la memoria. Dettaglio in `01-flusso-prenotazione.md` §8.1.
+
 ## 7. Modello dati e API (contratto)
 
 ### 7.1 Tabelle (Postgres, Drizzle)

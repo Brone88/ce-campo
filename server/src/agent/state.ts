@@ -112,6 +112,8 @@ export interface AgentScope {
   lastNotice?: LastNotice;
   /** Avvisi del giocatore gia presenti in questa chat (`booked:<id>`, `exhausted:<id>`): non si ripetono come messaggio. */
   noticeKeys?: string[];
+  /** Pulizia di fine partita rimandata (chat non quieta): lo sweep la riprende finché non è fatta (vedi `cleanup.ts`). */
+  cleanupDue?: boolean;
   /** Indirizzi proposti da `set_home_location` quando il geocoder ne trova piu di uno (scelta per etichetta esatta). */
   addressCandidates?: { items: Array<{ label: string; lat: number; lng: number }>; createdAt: string };
 }
@@ -154,6 +156,92 @@ export function retireConflictActions(scope: AgentScope, bookingId: string): voi
   if (scope.last && gone.size) scope.last = { options: scope.last.options.filter((o) => !gone.has(o.actionId)) };
 }
 
+/** Di che cosa si parla in una partita (prenotazione o ricerca) che è iniziata: gli id con cui si riconoscono le sue tracce nello scope. */
+export interface MatchRefs {
+  bookingId?: string;
+  searchId?: string;
+  /** Opzioni della ricerca (le azioni «sì»/«no» di una proposta portano `optionId`). */
+  optionIds?: string[];
+  /** Codice leggibile `CC-xxxx`: le note per il modello lo citano. */
+  code?: string;
+  /** Verifiche di disponibilità collegate alla ricerca (le azioni del gestore portano `checkId`). */
+  checkIds?: string[];
+}
+
+/** Via le proposte scadute (stessa soglia di `saveScope`, ma rispetto a `now`). Ritorna true se ne ha tolta qualcuna. */
+export function pruneExpiredProposals(scope: AgentScope, now: Date): boolean {
+  let changed = false;
+  for (const [k, p] of Object.entries(scope.proposals)) {
+    if (now.getTime() - Date.parse(p.createdAt) > TTL_MS) {
+      delete scope.proposals[k];
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/**
+ * Pulizia mirata di fine partita: via da questo scope tutto ciò che riguarda QUELLA prenotazione/ricerca (azioni in sospeso, proposte,
+ * ultimo avviso, chiavi degli avvisi, opzioni numerate, note che la citano). Le tracce di altre partite restano. Bozza e riepilogo non
+ * hanno un id di partita: non si toccano qui (la rotazione della memoria li aspetta). Ritorna true se qualcosa è cambiato.
+ */
+export function purgeScopeFor(scope: AgentScope, m: MatchRefs): boolean {
+  const checks = new Set(m.checkIds ?? []);
+  const ids = new Set([m.bookingId, m.searchId, ...(m.optionIds ?? [])].filter((x): x is string => !!x));
+  if (ids.size === 0) return false;
+  const removedProposals = new Set<string>();
+  const argHit = (args: Record<string, unknown>) =>
+    [args.bookingId, args.searchId, args.optionId].some((v) => typeof v === "string" && ids.has(v)) ||
+    (typeof args.checkId === "string" && checks.has(args.checkId)) ||
+    (typeof args.proposalId === "string" && removedProposals.has(args.proposalId));
+  let changed = false;
+  for (const [k, p] of Object.entries(scope.proposals)) {
+    const hit = "bookingId" in p ? ids.has(p.bookingId) : "searchId" in p ? ids.has(p.searchId) : false;
+    if (hit) {
+      removedProposals.add(k).add(p.id);
+      delete scope.proposals[k];
+      changed = true;
+    }
+  }
+  const gone = new Set<string>();
+  for (const [id, p] of Object.entries(scope.pending)) {
+    if (argHit(p.args)) {
+      gone.add(id);
+      delete scope.pending[id];
+      changed = true;
+    }
+  }
+  if (scope.last) {
+    const options = scope.last.options.filter((o) => !gone.has(o.actionId));
+    if (options.length !== scope.last.options.length) {
+      scope.last = { options };
+      changed = true;
+    }
+  }
+  const ln = scope.lastNotice;
+  if (ln && ([ln.bookingId, ln.searchId, ln.optionId].some((v) => v && ids.has(v)) || (ln.checkId && checks.has(ln.checkId)))) {
+    delete scope.lastNotice;
+    changed = true;
+  }
+  if (scope.noticeKeys) {
+    const keys = scope.noticeKeys.filter((k) => {
+      const id = k.slice(k.indexOf(":") + 1);
+      return !((/^(booked|notice|exhausted):/.test(k) && ids.has(id)) || (k.startsWith("check:") && checks.has(id)));
+    });
+    if (keys.length !== scope.noticeKeys.length) {
+      scope.noticeKeys = keys;
+      changed = true;
+    }
+  }
+  const code = m.code?.replace(/^#/, "");
+  const notes = scope.notes.filter((n) => ![...ids, ...checks].some((id) => n.includes(id)) && !(code && n.includes(code)));
+  if (notes.length !== scope.notes.length) {
+    scope.notes = notes;
+    changed = true;
+  }
+  return changed;
+}
+
 export const emptyScope = (): AgentScope => ({ proposals: {}, pending: {}, notes: [] });
 
 export interface Conv {
@@ -167,7 +255,7 @@ export interface Conv {
 }
 
 const MAX_PENDING = 200;
-const TTL_MS = 3 * 24 * 3600_000;
+export const TTL_MS = 3 * 24 * 3600_000;
 
 export const newId = () => randomBytes(9).toString("base64url");
 
@@ -219,7 +307,15 @@ export async function peekScope(channel: AgentChannel, externalKey: string, user
   return row && row.userId === userId ? parseScope(row.scope) : null;
 }
 
-export async function saveScope(conv: Conv): Promise<void> {
+/** Una conversazione per id, con lo stato com'è (nessun azzeramento per cambio di utente: chi chiama ha già scelto la riga giusta). */
+export async function loadConversationById(id: string): Promise<(Conv & { lastActivityAt: Date }) | null> {
+  const [r] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, id)).limit(1);
+  if (!r) return null;
+  return { id: r.id, channel: r.channel, externalKey: r.externalKey, openaiConversationId: r.openaiConversationId, userId: r.userId, role: r.role, scope: parseScope(r.scope), lastActivityAt: r.lastActivityAt };
+}
+
+/** `touch: false`: lavoro di manutenzione, non attività della chat (non sposta `lastActivityAt`, da cui dipende il «quieta»). */
+export async function saveScope(conv: Conv, opts: { touch?: boolean } = {}): Promise<void> {
   const now = Date.now();
   const entries = Object.entries(conv.scope.pending)
     .filter(([, p]) => now - Date.parse(p.createdAt) < TTL_MS)
@@ -234,7 +330,7 @@ export async function saveScope(conv: Conv): Promise<void> {
   if (cand && now - Date.parse(cand.createdAt) > TTL_MS) delete conv.scope.addressCandidates;
   await db
     .update(schema.conversations)
-    .set({ scope: { agent: conv.scope }, lastActivityAt: new Date() })
+    .set(opts.touch === false ? { scope: { agent: conv.scope } } : { scope: { agent: conv.scope }, lastActivityAt: new Date() })
     .where(eq(schema.conversations.id, conv.id));
 }
 

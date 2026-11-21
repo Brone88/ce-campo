@@ -455,3 +455,29 @@ export async function bookingBriefById(id: string) {
     .where(eq(bookings.id, id));
   return r;
 }
+
+/**
+ * C'è ancora qualcosa in programma per questa persona (pulizia di fine partita, S5): una qualunque sua ricerca o prenotazione, in
+ * qualsiasi stato, che deve ancora iniziare (anche annullata con l'offerta di un altro campo, o una ricerca senza disponibilità:
+ * ognuna si pulisce al proprio orario e l'ultima a finire svuota la cronologia). Gestore: una prenotazione futura nelle sue strutture
+ * o una verifica in attesa. (Le richieste di spostamento, S6, si aggiungono qui.)
+ */
+export async function hasLiveItems(userId: string, role: "player" | "gestore", now: Date): Promise<boolean> {
+  if (role === "player") {
+    const [s] = await db.select({ id: schema.searches.id }).from(schema.searches).where(and(eq(schema.searches.userId, userId), gt(schema.searches.startAt, now))).limit(1);
+    if (s) return true;
+    const [b] = await db.select({ id: bookings.id }).from(bookings).where(and(eq(bookings.userId, userId), gt(bookings.startAt, now))).limit(1);
+    return !!b;
+  }
+  const user = await loadAgentUser(userId, "gestore");
+  const ids = user?.structureIds ?? [];
+  if (ids.length === 0) return false;
+  const [b] = await db.select({ id: bookings.id }).from(bookings).where(and(inArray(bookings.structureId, ids), gt(bookings.startAt, now))).limit(1);
+  if (b) return true;
+  const [c] = await db
+    .select({ id: availabilityChecks.id })
+    .from(availabilityChecks)
+    .where(and(inArray(availabilityChecks.structureId, ids), eq(availabilityChecks.status, "CHECKING")))
+    .limit(1);
+  return !!c;
+}

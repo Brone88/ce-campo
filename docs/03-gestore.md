@@ -170,6 +170,8 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 - **«Sì»/«no» scritto su WhatsApp/Telegram.** Dopo una verifica un «sì» **secco** («sì», «sì libero», «libero», «ok», «certo», «va bene»; «sì, alle 21» no) risponde a **quella** verifica senza il modello solo se è l'unica in attesa (controllo sul DB al momento della risposta), è l'ultimo avviso della chat e in chat non c'è già una conferma in attesa; un «no» secco registra subito il no (come il tocco) e chiede l'intervallo come facoltativo. Con più verifiche in attesa decide il modello, che le vede in dettaglio. I pulsanti `chk:`/`chf:` restano. Il nome del campo scritto dopo il «sì» (`answerTypedField`) vale solo se la frase è **solo** il nome o il numero (max 40 caratteri, 4 parole, nessuna parola di comando o di orario): «sposta la prenotazione sul campo 2» o «annulla quella delle 18» vanno all'agente.
 - **«Segnala variazione» (`cfl:`)** su WhatsApp/Telegram non mostra più i bottoni dei motivi: risponde «Che cosa è cambiato? Puoi avvisare il giocatore di un problema o annullare la prenotazione. Scrivimelo.» e imposta `lastNotice` su quella prenotazione (nessun turno col modello). Gli handler `cfr:` restano per i messaggi già consegnati.
 
+- **Pulizia all'orario della partita (S5).** All'orario di inizio di una prenotazione le azioni in sospeso, le proposte e gli avvisi su quella prenotazione escono dalle chat dei gestori della struttura (responsabile e membri); la memoria riparte pulita a chat quieta. La cronologia si svuota solo se il gestore non ha altre prenotazioni future attive né verifiche in attesa: con molte prenotazioni la sua cronologia resta. Vedi `01-flusso-prenotazione.md` §8.1.
+
 ## 10. API (contratto)
 
 | Metodo e percorso | Uso |
