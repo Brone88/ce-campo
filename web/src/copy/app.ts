@@ -13,6 +13,7 @@ export const app = {
   // Chat
   "chat.loadError": "Impossibile caricare la conversazione.", // TODO(copy:app)
   "chat.sendError": "Messaggio non inviato. Riprova.", // TODO(copy:app)
+  "chat.heading": "Chat con {agentName}", // TODO(copy:app)
   "chat.thinking": "{agentName} sta scrivendo…", // TODO(copy:app)
   "dictation.recording": "Sto ascoltando… tocca di nuovo il microfono per terminare.", // TODO(copy:app)
   "dictation.transcribing": "Sto trascrivendo…", // TODO(copy:app)

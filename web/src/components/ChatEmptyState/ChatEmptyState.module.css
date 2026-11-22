@@ -1,0 +1,45 @@
+/* Stato vuoto delle chat (Trello #83, #84): misure dal frame «Sites mobile · Chat giocatore». */
+.empty {
+  text-align: center;
+}
+
+/* Il genitore centra già il testo: l'immagine resta inline e prende solo larghezza e proporzione. */
+.illustration {
+  width: 180px;
+  aspect-ratio: 3 / 2;
+  vertical-align: top;
+}
+
+.eyebrow {
+  margin-top: var(--space-1);
+  margin-bottom: var(--space-3);
+  color: var(--color-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 3px;
+}
+
+/* Nel frame il titolo è più grande del titolo di pagina e va su due righe.
+   Il selettore composto vince su Page.module.css qualunque sia l'ordine di caricamento. */
+.empty .title {
+  font-size: 32px;
+}
+
+.empty .lede {
+  margin-top: var(--space-4);
+  letter-spacing: 0.3px;
+  line-height: 1.8;
+}
+
+/* Titolo di pagina letto solo dagli screen reader quando lo stato vuoto non c'è. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

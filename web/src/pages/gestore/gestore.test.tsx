@@ -320,6 +320,7 @@ describe("home: avviso di prova", () => {
     if (url.includes("/api/gestore/service-state")) return { structureId: uuid(2), serviceState, changedAt: null, trialStartedAt: null, trialDays: 30, daysRemaining };
     if (url.includes("/api/gestore/checks")) return { checks: [] };
     if (url.includes("/api/gestore/bookings")) return { bookings: [] };
+    if (url.includes("/api/chat/history")) return { messages: [], nextBefore: null };
     return undefined;
   };
 
@@ -345,7 +346,7 @@ describe("home: avviso di prova", () => {
   test("la chat non mostra più le sezioni di verifiche e prenotazioni né i suggerimenti", async () => {
     stubFetch(home("trial", 24));
     renderApp(<GestoreHome />);
-    expect(await screen.findByText("Il tuo segretario digitale")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Che variazione segniamo?" })).toBeInTheDocument();
     expect(screen.queryByText("Verifiche disponibilità")).toBeNull();
     expect(screen.queryByText("Prenotazioni effettuate")).toBeNull();
     expect(screen.queryByTestId("checks-count")).toBeNull();
@@ -356,12 +357,62 @@ describe("home: avviso di prova", () => {
   test.each([["setup", null], ["active", null]] as const)("in stato %s non c'è nessun avviso", async (stato, days) => {
     const fetchMock = stubFetch(home(stato, days));
     renderApp(<GestoreHome />);
-    expect(await screen.findByText("Il tuo segretario digitale")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Che variazione segniamo?" })).toBeInTheDocument();
     await waitFor(() => expect(calls(fetchMock, "/api/gestore/service-state").length).toBeGreaterThan(0));
     await waitFor(() => expect(screen.queryByText(/giorni rimanenti/)).toBeNull());
     expect(screen.queryByLabelText("Tempo di prova trascorso")).toBeNull();
     expect(screen.queryByText(/Configura/)).toBeNull();
     expect(screen.queryByText("Account gestore ↗")).toBeNull();
+  });
+});
+
+describe("home: stato vuoto della chat", () => {
+  const title = "Che variazione segniamo?";
+  const message = { id: uuid(9), role: "user", text: "Il campo 2 è occupato", widgets: [], createdAt: "2026-01-01T10:00:00.000Z" };
+  const handler = (history: unknown[], extra?: Handler): Handler => (url, init) => {
+    const custom = extra?.(url, init);
+    if (custom !== undefined) return custom;
+    if (url.includes("/api/me")) return me("gestore");
+    if (url.includes("/api/chat/history")) return { messages: history, nextBefore: null };
+    if (url.includes("/api/gestore/service-state")) return { structureId: uuid(2), serviceState: "active", changedAt: null, trialStartedAt: null, trialDays: 30, daysRemaining: null };
+    if (url.includes("/api/gestore/checks")) return { checks: [] };
+    return undefined;
+  };
+
+  test("chat vuota: occhiello, titolo e sottotitolo; niente «Il tuo segretario digitale»", async () => {
+    stubFetch(handler([]));
+    renderApp(<GestoreHome />);
+    expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+    expect(screen.getByText("AL CALENDARIO PENSO IO")).toBeInTheDocument();
+    expect(screen.getByText("Dimmi cosa è occupato o cosa mi affidi. Ti chiedo conferma e aggiorno il calendario.")).toBeInTheDocument();
+    expect(screen.queryByText("Il tuo segretario digitale")).toBeNull();
+  });
+
+  test("sparisce appena il gestore invia un messaggio", async () => {
+    stubFetch(handler([], (url, init) => (url.includes("/api/chat/messages") && init?.method === "POST" ? new Promise<Response>(() => {}) : undefined)));
+    renderApp(<GestoreHome />);
+    await screen.findByRole("heading", { name: title });
+    const box = screen.getByRole("textbox");
+    fireEvent.change(box, { target: { value: "Campo 2 occupato" } });
+    fireEvent.submit(box.closest("form")!);
+    await waitFor(() => expect(screen.queryByRole("heading", { name: title })).toBeNull());
+  });
+
+  test("con messaggi in cronologia non c'è e resta l'h1 nascosto", async () => {
+    stubFetch(handler([message]));
+    renderApp(<GestoreHome />);
+    expect(await screen.findByText("Il campo 2 è occupato")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: title })).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([`Chat con ${testConfig().brand.agentName}`]);
+  });
+
+  test("a chat vuota c'è un solo h1, il titolo dello stato vuoto", async () => {
+    stubFetch(handler([]));
+    renderApp(<GestoreHome />);
+    await screen.findByRole("heading", { name: title });
+    const h1 = screen.getAllByRole("heading", { level: 1 });
+    expect(h1).toHaveLength(1);
+    expect(h1[0]).toHaveTextContent(title);
   });
 });
 

@@ -125,7 +125,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 - **Regola:** 03 §2
 - **Backend:** GET /api/gestore/checks
 
-- 01 / Il tuo segretario digitale
+- 01 / Che variazione segniamo?
 
 ## UC 14 · Gestore · Sì alla disponibilità
 

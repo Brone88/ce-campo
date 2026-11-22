@@ -85,7 +85,11 @@ describe("PlayerHome: stato vuoto", () => {
     });
     await screen.findByRole("heading", { name: title });
     await user.type(screen.getByRole("textbox"), "Venerdì sera{Enter}");
-    await waitFor(() => expect(screen.queryByRole("heading", { name: title })).toBeNull());
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByRole("heading", { name: title })).toBeNull();
+    const h1 = screen.getAllByRole("heading", { level: 1 });
+    expect(h1).toHaveLength(1);
+    expect(h1[0]).toHaveTextContent(`Chat con ${testConfig().brand.agentName}`);
   });
 
   test("con messaggi in cronologia non c'è, e torna dopo «Nuova chat»", async () => {
@@ -105,6 +109,20 @@ describe("PlayerHome: stato vuoto", () => {
     await user.click(screen.getByRole("button", { name: "Nuova chat" }));
     await user.click(await screen.findByRole("button", { name: "Conferma" }));
     expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+  });
+
+  test("con messaggi in cronologia c'è l'h1 nascosto; a chat vuota un solo h1", async () => {
+    const message = { id: "00000000-0000-4000-8000-0000000000bb", role: "user", text: "Ciao a tutti", widgets: [], createdAt: "2026-01-01T10:00:00.000Z" };
+    const first = renderHome(true, (url) => (url.includes("/api/chat/history") ? new Response(JSON.stringify({ messages: [message], nextBefore: null }), { status: 200 }) : undefined));
+    expect(await screen.findByText("Ciao a tutti")).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([`Chat con ${testConfig().brand.agentName}`]);
+    expect(screen.queryByRole("heading", { name: title })).toBeNull();
+    first.unmount();
+    renderHome(true);
+    await screen.findByRole("heading", { name: title });
+    const h1 = screen.getAllByRole("heading", { level: 1 });
+    expect(h1).toHaveLength(1);
+    expect(h1[0]).toHaveTextContent(title);
   });
 
   test("senza canBook c'è solo la scheda «Completa il tuo accesso»", async () => {

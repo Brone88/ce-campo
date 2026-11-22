@@ -180,8 +180,8 @@ Il giocatore **può sempre parlare** con l'agente: chiedere informazioni, prepar
 - **UC01 · Stato 1**, giocatore pronto: menu «Chat / Modulo» (#30); a chat vuota lo stato vuoto (#83) con
   l'illustrazione del libro mastro, occhiello «TU PENSA A GIOCARE», titolo «Che partita organizziamo?» e
   «Dimmi quando e dove. Ordiniamo i tuoi campi preferiti e li verifichiamo tutti insieme.», che sparisce
-  appena il giocatore invia un messaggio e torna dopo «Nuova chat»; niente azioni rapide; composer «Scrivi a
-  {agentName}…».
+  appena il giocatore invia un messaggio e torna dopo «Nuova chat»; senza stato vuoto resta un h1 visibile solo
+  agli screen reader, «Chat con {agentName}»; niente azioni rapide; composer «Scrivi a {agentName}…».
 - **UC01 · Stato 2**, giocatore non verificato: titolo «Completa il tuo accesso»; testo «Puoi parlare con
   {agentName}. Per inviare una prenotazione c…» (troncato; `TODO(copy:31:281)`); card di stato `Risultato /
   pending`; azione «Completa le verifiche»; composer «Chiedi informazioni a {agentName}…».

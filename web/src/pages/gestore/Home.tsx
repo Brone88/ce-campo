@@ -1,12 +1,12 @@
 import { useId } from "react";
 import { Navigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { ChatEmptyState } from "../../components/ChatEmptyState/ChatEmptyState";
 import { DeletionCancelledNote } from "../../components/AccountDeletion/AccountDeletion";
 import { api } from "../../core/api";
 import { useMe } from "../../core/session";
 import { ChatView } from "../../core/chat/ChatView";
 import { useCopy } from "../../lib/useCopy";
-import page from "../Page.module.css";
 import g from "./Gestore.module.css";
 import { Bell } from "./Bell";
 import { GK, useActiveStructure } from "./hooks";
@@ -30,14 +30,22 @@ function TrialNotice() {
   );
 }
 
-function Intro() {
+function Intro({ empty }: { empty: boolean }) {
   const t = useCopy();
   return (
-    <div className={g.stack}>
-      <h1 className={page.title}>{t("gestore.check.il-tuo-segretario-digitale")}</h1>
-      <DeletionCancelledNote />
-      <TrialNotice />
-    </div>
+    <>
+      <ChatEmptyState
+        visible={empty}
+        className={g.emptyState}
+        eyebrow={t("gestore.home.emptyEyebrow")}
+        title={t("gestore.home.emptyTitle")}
+        lede={t("gestore.home.emptyLede")}
+      />
+      <div className={g.stack}>
+        <DeletionCancelledNote />
+        <TrialNotice />
+      </div>
+    </>
   );
 }
 
@@ -52,7 +60,7 @@ export function GestoreHome() {
       variant="gestore"
       bell={<Bell />}
       composerPlaceholder={t("gestore.home.comunica-una-variazione")}
-      intro={() => <Intro />}
+      intro={({ empty }) => <Intro empty={empty} />}
     />
   );
 }
