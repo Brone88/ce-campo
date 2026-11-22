@@ -404,6 +404,21 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 - 01 / Banner con «Accetta lo spostamento» e «Rifiuta»
 - 02 / Calendario con il blocco «Spostamento in attesa»
 
+## UC 39 · Gestore · Propone un altro orario
+
+- **Route PWA:** /gestore/prenotazioni/:id/variazione/sposta (con `MOVE_REQUESTS`; terza voce del selettore, tra «Avvisa il giocatore» e «Annulla la prenotazione»)
+- **Regola:** 01 §8 (S7); D29
+- **Backend:** POST /api/gestore/bookings/:id/move-requests `{startAt, fieldId?, note?}`, POST /api/move-requests/:id/cancel
+- Titolo «Proponi un altro orario»; «Giorno», «Ora», «Campo» (radio, solo con più campi dello stesso formato), «Messaggio per il giocatore» (facoltativo, 300); nota «Il nuovo orario resta bloccato finché il giocatore risponde. Se rifiuta, la prenotazione resta com'è.»; «Invia richiesta». Dettaglio: «Hai proposto {slot}. In attesa della risposta del giocatore.» e «Ritira la proposta».
+- Con Orietta: `request_move` (data, ora, campo), proposta «Invia richiesta» (`move:<proposalId>`).
+
+## UC 40 · Giocatore · Risponde alla richiesta della struttura
+
+- **Route PWA:** /storico/:bookingId (banner)
+- **Regola:** 01 §8 (S7); D29, D14 (eccezione: chiamata)
+- **Backend:** POST /api/move-requests/:id/answer `{answer, reason?}`; tool vocale `answer-move-request` (attore giocatore)
+- Banner «La struttura chiede di spostare la partita a {slot}[ · {campo}][ · {prezzo}].» con messaggio, «Accetta lo spostamento» (primario) e «Rifiuta». Con Orietta: «sì»/«no» all'avviso, strumento `answer_move_request` (accettare solo dopo il «sì», `moveans:<requestId>:accept`). Se non risponde: chiamata sul suo telefono (09-21).
+
 ## Componenti
 
 - Chat / Orietta

@@ -92,7 +92,7 @@ export function MoveRequest() {
           <FieldBox label={t("player.move.day")}>
             {(id) => <FieldInput id={id} type="date" value={dayValue} onChange={(e) => (setDay(e.target.value), touch())} />}
           </FieldBox>
-          <FieldBox label={t("player.move.time")} error={error ?? (sameSlot ? t("player.move.sameSlot") : when !== "" && !valid ? t("form.invalidDate") : undefined)}>
+          <FieldBox label={t("player.move.time")} error={error ?? (sameSlot && (day !== null || time !== null) ? t("player.move.sameSlot") : when !== "" && !valid ? t("form.invalidDate") : undefined)}>
             {(id) => <FieldInput id={id} type="time" step={900} value={timeValue} onChange={(e) => (setTime(e.target.value), touch())} />}
           </FieldBox>
         </div>

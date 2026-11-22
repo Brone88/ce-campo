@@ -18,6 +18,7 @@ import {
   PhoneOtpRequestSchema,
   PhoneOtpVerifySchema,
   StructureUpdateSchema,
+  GestoreMoveRequestSchema,
 } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
 import { bookingNoticeFor } from "../../channels/booking-notice";
@@ -35,6 +36,7 @@ import {
   previewDelegation,
   recordExternalEvent,
   removeBookingNote,
+  requestMove,
   updateExternalEvent,
   removeExternalEvent,
   revokeDelegation,
@@ -56,6 +58,7 @@ import { deleteFieldPhoto, putFieldPhoto } from "../../http/field-photo";
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 import { TERMS_VERSION } from "./auth";
 import { cancellationOf } from "./player";
+import { moveFailure } from "./changes";
 
 const { users, authMethods, structures, structureMembers, fields, availabilityChecks, availabilityCheckFields, externalEvents, delegations, delegationSlots, bookings, conflicts, notices, eventsAudit, idempotencyKeys } = schema;
 
@@ -618,6 +621,26 @@ export function gestoreRouter(opts: AppOptions): Router {
       idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
     });
     domainResult(res, out, { noteId: out.noteId });
+  });
+
+  // «Proponi un altro orario»: il gestore chiede al giocatore di spostare la partita (anche su un altro campo); risponde il giocatore
+  r.post("/bookings/:id/move-requests", async (req, res) => {
+    const id = uuidParam(req, "id");
+    const [b] = await db.select({ s: bookings.structureId }).from(bookings).where(eq(bookings.id, id));
+    if (!b) throw httpError(404, "not_found");
+    assertOwned(req, b.s);
+    const body = parse(GestoreMoveRequestSchema, req.body);
+    const out = await requestMove({
+      bookingId: id,
+      startAt: new Date(body.startAt),
+      fieldId: body.fieldId,
+      note: body.note,
+      actor: actorOf(req),
+      idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
+    });
+    if (out.status === "requested") return void res.json({ status: "requested", requestId: out.requestId });
+    if (out.status === "duplicate") return void res.json({ status: "duplicate" });
+    throw moveFailure(out.status);
   });
 
   r.delete("/bookings/:id/notes/:noteId", async (req, res) => {

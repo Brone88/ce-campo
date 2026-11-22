@@ -195,3 +195,132 @@ describe("API: richieste di spostamento", () => {
     }
   });
 });
+
+describe("API: richieste di spostamento del gestore (S7)", () => {
+  /** Come `scenario`, con un secondo campo dello stesso formato (€ 95) e un campo di un altro formato. */
+  async function scenario2(day: number) {
+    const x = await scenario(day);
+    const f2 = await w.field(x.s.id, { priceCents: 9500 });
+    const f9 = await w.field(x.s.id, { type: 7 });
+    return { ...x, f2, f9 };
+  }
+  const post = (x: { b: { id: string } }, userId: string, b: object, key?: string) => {
+    const r = as(userId).post(`/api/gestore/bookings/${x.b.id}/move-requests`);
+    return (key ? r.set("Idempotency-Key", key) : r).send(b);
+  };
+
+  it("autenticazione e validazione: 401, 403 al giocatore e a un'altra struttura, 400, 404", async () => {
+    const x = await scenario2(210);
+    const to = slot(210, 22);
+    expect((await request(app).post(`/api/gestore/bookings/${x.b.id}/move-requests`).send(body(to))).status).toBe(401);
+    expect((await post(x, x.p.id, body(to))).status).toBe(403);
+    const outsider = await w.structure();
+    expect((await post(x, outsider.gestoreId, body(to))).status).toBe(403);
+    expect((await post(x, x.s.gestoreId, {})).status).toBe(400);
+    expect((await post(x, x.s.gestoreId, body(to, { fieldId: "non-un-uuid" }))).status).toBe(400);
+    expect((await post(x, x.s.gestoreId, body(to, { note: "x".repeat(301) }))).status).toBe(400);
+    expect((await as(x.s.gestoreId).post(`/api/gestore/bookings/${randomUUID()}/move-requests`).send(body(to))).status).toBe(404);
+  });
+
+  it("errori del dominio con codici stabili: campo non valido (altro formato, altra struttura, inesistente), stesso orario, orario passato, orario occupato, gia' in attesa", async () => {
+    const x = await scenario2(211);
+    const to = slot(211, 22);
+    const other = await scenario(212);
+    for (const fieldId of [x.f9.id, other.f.id, randomUUID()]) {
+      const r = await post(x, x.s.gestoreId, body(to, { fieldId }));
+      expect([r.status, r.body.error]).toEqual([422, "invalid_field"]);
+    }
+    const same = await post(x, x.s.gestoreId, body(x.start));
+    expect([same.status, same.body.error]).toEqual([422, "same_slot"]);
+    const past = await post(x, x.s.gestoreId, body(new Date(Date.now() - 3600_000)));
+    expect([past.status, past.body.error]).toEqual([422, "start_in_past"]);
+    // il campo 2 e' occupato alle 22:00 da un'altra prenotazione
+    const late = slot(211, 22);
+    await delegate(x.s, x.f2.id, late);
+    const p2 = await w.player({ order: [x.f2.id], auto: true });
+    await bookingOfSearch((await search(p2.id, late)).id);
+    const busy = await post(x, x.s.gestoreId, body(late, { fieldId: x.f2.id }));
+    expect([busy.status, busy.body.error]).toEqual([409, "slot_not_free"]);
+    expect((await post(x, x.s.gestoreId, body(slot(211, 23)))).status).toBe(200);
+    const pending = await post(x, x.s.gestoreId, body(slot(211, 21)));
+    expect([pending.status, pending.body.error]).toEqual([409, "request_pending"]);
+  });
+
+  it("richiesta su un altro campo: le viste di giocatore e gestore la mostrano (campo e prezzo nuovi); il giocatore accetta e la prenotazione si sposta; il gestore non puo' rispondere", async () => {
+    const x = await scenario2(213);
+    const to = slot(213, 22);
+    const key = `g-${randomUUID()}`;
+    const r = await post(x, x.s.gestoreId, body(to, { fieldId: x.f2.id, note: "Serve il campo" }), key);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ status: "requested", requestId: expect.any(String) });
+    expect((await post(x, x.s.gestoreId, body(to, { fieldId: x.f2.id }), key)).body).toEqual({ status: "duplicate" });
+    const requestId = r.body.requestId as string;
+    for (const view of [(await as(x.p.id).get(`/api/bookings/${x.b.id}`)).body.booking, (await as(x.s.gestoreId).get(`/api/gestore/bookings/${x.b.id}`)).body.booking]) {
+      expect(view.moveRequest).toMatchObject({ id: requestId, requestedBy: "gestore", status: "pending", toStartAt: to.toISOString(), toFieldName: x.f2.name, toPriceCents: 9500, note: "Serve il campo" });
+      expect(view.startAt).toBe(x.start.toISOString());
+    }
+    // chi risponde e' il giocatore: il gestore e un altro giocatore no
+    expect((await as(x.s.gestoreId).post(`/api/move-requests/${requestId}/answer`).send({ answer: "accept" })).status).toBe(403);
+    const other = await w.player();
+    expect((await as(other.id).post(`/api/move-requests/${requestId}/answer`).send({ answer: "accept" })).status).toBe(403);
+    expect((await as(x.p.id).post(`/api/move-requests/${requestId}/cancel`).send({})).status).toBe(403);
+    const ok = await as(x.p.id).post(`/api/move-requests/${requestId}/answer`).set("Idempotency-Key", `p-${randomUUID()}`).send({ answer: "accept" });
+    expect([ok.status, ok.body]).toEqual([200, { status: "accepted" }]);
+    const view = (await as(x.p.id).get(`/api/bookings/${x.b.id}`)).body.booking;
+    expect(view).toMatchObject({ code: x.b.code, startAt: to.toISOString(), fieldName: x.f2.name, priceCents: 9500, moveRequest: null });
+    expect((await as(x.s.gestoreId).get(`/api/gestore/bookings/${x.b.id}`)).body.booking).toMatchObject({ fieldId: x.f2.id, priceCents: 9500, moveRequest: null });
+  });
+
+  it("rifiuto del giocatore: tutto com'e'; ritiro del gestore: solo lui, poi duplicate", async () => {
+    const x = await scenario2(214);
+    const a = (await post(x, x.s.gestoreId, body(slot(214, 22), { fieldId: x.f2.id }))).body.requestId as string;
+    const dec = await as(x.p.id).post(`/api/move-requests/${a}/answer`).send({ answer: "decline", reason: "Non posso" });
+    expect([dec.status, dec.body]).toEqual([200, { status: "declined" }]);
+    const view = (await as(x.p.id).get(`/api/bookings/${x.b.id}`)).body.booking;
+    expect(view).toMatchObject({ startAt: x.start.toISOString(), fieldName: x.f.name, moveRequest: null });
+
+    const b = (await post(x, x.s.gestoreId, body(slot(214, 23)))).body.requestId as string;
+    expect((await as(x.p.id).post(`/api/move-requests/${b}/cancel`).send({})).status).toBe(403);
+    expect((await as(x.s.gestoreId).post(`/api/move-requests/${b}/cancel`).send({})).body).toEqual({ status: "cancelled" });
+    expect((await as(x.s.gestoreId).post(`/api/move-requests/${b}/cancel`).send({})).body).toEqual({ status: "duplicate" });
+    expect((await as(x.s.gestoreId).get(`/api/gestore/bookings/${x.b.id}`)).body.booking.moveRequest).toBeNull();
+  });
+
+  it("flag spento: la richiesta del gestore risponde 409 disabled", async () => {
+    const x = await scenario2(215);
+    setDomainConfig({ moveRequests: false });
+    const r = await post(x, x.s.gestoreId, body(slot(215, 22)));
+    expect([r.status, r.body.error]).toEqual([409, "disabled"]);
+  });
+
+  it("client tipizzato (contratto): gestore.requestMove, risposta del giocatore e ritiro del gestore", async () => {
+    const x = await scenario2(216);
+    const srv = await listen();
+    try {
+      const jar = (userId: string): typeof fetch => {
+        let ready: Promise<string> | undefined;
+        return (async (input: string | URL | Request, init: RequestInit = {}) => {
+          ready ??= createTestSession(userId);
+          const headers = new Headers(init.headers);
+          headers.set("cookie", `cc_session=${await ready}`);
+          return fetch(input as string, { ...init, headers });
+        }) as typeof fetch;
+      };
+      const api = createApiClient(srv.base, { fetch: jar(x.p.id) });
+      const g = createApiClient(srv.base, { fetch: jar(x.s.gestoreId) });
+      const to = slot(216, 22);
+      const r = await g.gestore.requestMove(x.b.id, { startAt: to.toISOString(), fieldId: x.f2.id, note: "ok?" }, "gmv-k1");
+      expect(r).toMatchObject({ status: "requested", requestId: expect.any(String) });
+      expect((await api.player.booking(x.b.id)).booking.moveRequest).toMatchObject({ id: r.requestId, requestedBy: "gestore", toFieldName: x.f2.name, toPriceCents: 9500, note: "ok?" });
+      await expect(g.gestore.requestMove(x.b.id, { startAt: slot(216, 23).toISOString() })).rejects.toMatchObject({ status: 409, body: { error: "request_pending" } });
+      await expect(g.moveRequests.answer(r.requestId!, { answer: "accept" })).rejects.toBeInstanceOf(ApiError);
+      expect(await g.moveRequests.cancel(r.requestId!)).toEqual({ status: "cancelled" });
+      const r2 = await g.gestore.requestMove(x.b.id, { startAt: to.toISOString(), fieldId: x.f2.id });
+      expect(await api.moveRequests.answer(r2.requestId!, { answer: "accept" }, "gmv-a1")).toEqual({ status: "accepted" });
+      expect((await g.gestore.booking(x.b.id)).booking).toMatchObject({ startAt: to.toISOString(), priceCents: 9500, moveRequest: null });
+    } finally {
+      await srv.close();
+    }
+  });
+});
+

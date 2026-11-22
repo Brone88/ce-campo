@@ -1,13 +1,13 @@
 /** Strumenti del gestore. Ogni scrittura e preceduta da una proposta e da una conferma esplicita. */
 import { z } from "zod";
 import { otherDetailsMissing } from "../../domain/conflict";
-import { activeNotesOf, getCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, previewDelegation, type DelegationPreview } from "../../domain";
-import { addDays, localToUtc, parseYMD } from "../../domain/time";
+import { activeNotesOf, getCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewDelegation, type DelegationPreview } from "../../domain";
+import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { conflictConfirmText } from "../../channels/templates";
-import { answerCheckCmd, answerMoveCmd, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict, sendNote } from "../commands";
-import { domainConfig } from "../../domain/config";
-import { dayLabel, hhmm, localInstant, shortSlot, slotLabel } from "../format";
-import { activeDelegations, activeExternalEvents, gestoreFields, latestConflictOf, pendingChecks, pendingMoveRequestsForStructures, resolveGestoreBooking, upcomingFromIds, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
+import { answerCheckCmd, answerMoveCmd, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
+import { domainConfig, SLOT_MS } from "../../domain/config";
+import { dayLabel, euro, hhmm, localInstant, shortSlot, slotLabel } from "../format";
+import { activeDelegations, activeExternalEvents, gestoreFields, latestConflictOf, moveTargetsOf, pendingChecks, pendingMoveRequestsForStructures, resolveGestoreBooking, upcomingFromIds, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
 import { newId } from "../state";
 import type { TurnCtx } from "../turn";
 import { buildDelegationSpec } from "./delegation-spec";
@@ -466,6 +466,77 @@ export const gestoreTools = [
       }
       const done = await answerMoveCmd(t, req.id, a.answer, a.reason?.trim() || undefined);
       return { status: done.ok ? "done" : "refused", ...(done.status ? { result: done.status } : {}), message: done.text };
+    },
+  }),
+
+  defineTool({
+    name: "request_move",
+    roles: ["gestore"],
+    enabled: () => domainConfig.moveRequests,
+    description:
+      "Il gestore chiede al GIOCATORE di spostare la partita di una prenotazione a un altro giorno/ora, ed eventualmente a un altro campo della stessa struttura con lo stesso formato (field_id; default lo stesso campo). Con date e time propone la richiesta e chiede conferma «Invia richiesta»; con proposal_id e conferma esplicita nel messaggio la invia al giocatore. La prenotazione NON cambia finché il giocatore non risponde (l'esito arriva come avviso; se tace viene chiamato): non dire mai che è spostata. Se il giocatore rifiuta tutto resta com'è. Senza booking usa la prenotazione dell'ultimo avviso della chat o l'unica dei prossimi 7 giorni (più d'una: which_booking, non inventare il codice). Risposte: confirmation_requested, request_pending, same_slot, start_in_past, booking_not_active, invalid_field, no_player.",
+    parameters: obj({
+      booking: str("Codice della prenotazione (CC-xxxx)"),
+      date: str("Nuova data YYYY-MM-DD (risolvi 'venerdi', 'domani' dalla data odierna)"),
+      time: str("Nuova ora di inizio HH:MM (24h)"),
+      field_id: str("Identificativo del campo di arrivo (solo se cambia campo)"),
+      note: str("Messaggio facoltativo per il giocatore (max 300 caratteri)"),
+      proposal_id: str("Per confermare una proposta già mostrata"),
+    }),
+    schema: z
+      .object({
+        booking: z.string().min(3).max(64).optional(),
+        date: YMD.optional(),
+        time: HM.optional(),
+        field_id: UUID.optional(),
+        note: z.string().max(300).optional(),
+        proposal_id: z.string().optional(),
+      })
+      .strict(),
+    async run(t, a) {
+      if (a.proposal_id) {
+        if (requireAuth(t, `move:${a.proposal_id}`)) return { status: "authorization_required", hint: "mostra prima la proposta e attendi la conferma" };
+        const r = await sendMoveRequest(t, a.proposal_id);
+        return { status: r.ok ? "sent" : "refused", message: r.text };
+      }
+      if (!a.date || !a.time) return { status: "date_time_required", hint: "chiedi a che giorno e a che ora vuole spostare la partita" };
+      const r = await resolveGestoreBooking(t, a.booking, { relevant: bookable(t) });
+      if (r.status === "not_found" || r.status === "no_upcoming_bookings") return { status: r.status };
+      if (r.status === "which_booking") return whichBooking(t, r.candidates);
+      const b = r.booking;
+      if (b.status !== "BOOKED" || b.startAt.getTime() <= Date.now()) return { status: "booking_not_active", booking: b.code };
+      const ymd = parseYMD(a.date);
+      const hm = parseHHMM(a.time);
+      // niente normalizzazione («31 febbraio», «25:00»): una data o un'ora impossibili si rifiutano
+      const daysIn = new Date(Date.UTC(ymd.year, ymd.month, 0)).getUTCDate();
+      if (ymd.month < 1 || ymd.month > 12 || ymd.day < 1 || ymd.day > daysIn || hm.hour > 23 || hm.minute > 59) return { status: "invalid_date_time", hint: "chiedi di nuovo giorno e ora" };
+      const start = localToUtc(ymd.year, ymd.month, ymd.day, hm.hour, hm.minute);
+      if (start.getTime() <= Date.now()) return { status: "start_in_past" };
+      const info = await moveTargetsOf(b.id);
+      if (!info) return { status: "not_found" };
+      if (!info.userId) return { status: "no_player", booking: b.code };
+      const toFieldId = a.field_id ?? info.fieldId;
+      const target = info.targets.find((f) => f.id === toFieldId);
+      if (!target) return { status: "invalid_field", hint: "il campo deve essere attivo, della stessa struttura e con lo stesso formato", fields: info.targets.map((f) => ({ id: f.id, name: f.name })) };
+      if (start.getTime() === b.startAt.getTime() && toFieldId === info.fieldId) return { status: "same_slot" };
+      if (await pendingRequestRow(b.id)) return { status: "request_pending", booking: b.code };
+      const id = newId();
+      t.conv.scope.proposals[id] = { kind: "move", id, bookingId: b.id, startAt: start.toISOString(), fieldId: toFieldId, ...(a.note?.trim() ? { note: a.note.trim() } : {}), createdAt: new Date().toISOString() };
+      const end = new Date(start.getTime() + SLOT_MS);
+      const newField = toFieldId !== info.fieldId ? ` · ${target.name}` : "";
+      const price = toFieldId !== info.fieldId && target.price90Cents !== info.priceCents ? ` · ${euro(target.price90Cents)}` : "";
+      t.widgets.push({
+        type: "info",
+        text: `Chiedo al giocatore di spostare la prenotazione #${b.code} (${b.fieldName} · ${shortSlot(b.startAt)}) a ${slotLabel(start, end)}${newField}${price}.${a.note?.trim() ? ` Messaggio: «${a.note.trim()}»` : ""}`,
+      });
+      t.widgets.push({
+        type: "actions",
+        actions: [
+          t.act(t.c.label.sendMoveRequest, "primary", "g_move_send", { proposalId: id, bookingId: b.id }, { yes: true }),
+          t.act(t.c.label.cancel, "ghost", "proposal_cancel", { proposalId: id }, { no: true }),
+        ],
+      });
+      return { status: "confirmation_requested", proposal_id: id, booking: b.code, resolved_by: r.resolvedBy, ...(price ? { new_price: euro(target.price90Cents) } : {}) };
     },
   }),
 

@@ -32,9 +32,12 @@ const FAILURE: Record<string, number> = {
   same_slot: 422,
   invalid_field: 422,
   note_too_long: 400,
+  no_player: 422,
   reason_too_long: 400,
 };
-const fail = (status: string) => httpError(FAILURE[status] ?? 422, status);
+/** Errore HTTP di un esito del dominio (anche per la richiesta del gestore, in gestore.ts). */
+export const moveFailure = (status: string) => httpError(FAILURE[status] ?? 422, status);
+const fail = moveFailure;
 
 export function changesRouter(): Router {
   const r = Router();
@@ -42,6 +45,8 @@ export function changesRouter(): Router {
 
   // «Sposta la partita» del giocatore: nuovo inizio sullo stesso campo
   r.post("/bookings/:id/move-requests", async (req, res) => {
+    // la richiesta del gestore e' un'altra rotta (/api/gestore/bookings/:id/move-requests): qui chiede il giocatore
+    if (req.user!.role === "gestore") throw httpError(403, "forbidden");
     const body = parse(MoveRequestSchema, req.body);
     const out = await requestMove({
       bookingId: uuidParam(req, "id"),

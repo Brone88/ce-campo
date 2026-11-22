@@ -26,6 +26,8 @@ export type NotificationKind =
   | "gestore.conflict_ack" // UC17 confirmation to the gestore
   | "gestore.booking_cancelled" // Trello #79: the player cancelled their booking (message, or an informational call when the phone is the primary channel)
   | "gestore.move_request" // Trello #79/#80: the player asks to move the game (the booking stays as it is until the gestore answers)
+  | "player.move_request" // Trello #79/#80 S7: the gestore asks the player to move the game (the booking stays as it is until the player answers)
+  | "gestore.move_result" // Trello #79/#80 S7: outcome of a move request of the gestore (message, or an informational call when the phone is the primary channel)
   | "player.move_result" // Trello #79/#80: outcome of a move request to the requester (accepted / declined / expired)
   | "move.fallback_call"; // Trello #79/#80 S6b: phone fallback to the counterpart of an unanswered move request (phone channel only)
 

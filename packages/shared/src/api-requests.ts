@@ -110,6 +110,9 @@ export type BookingNoteInput = z.infer<typeof BookingNoteSchema>;
 /** Richiesta di spostamento del giocatore (Trello #79/#80): nuovo inizio sullo stesso campo, messaggio facoltativo per la struttura. */
 export const MoveRequestSchema = z.object({ startAt: iso, note: z.string().trim().max(300).optional() });
 export type MoveRequestInput = z.infer<typeof MoveRequestSchema>;
+/** Richiesta di spostamento del gestore: nuovo inizio ed eventualmente un altro campo (attivo, stessa struttura e stesso formato; default lo stesso campo). */
+export const GestoreMoveRequestSchema = z.object({ startAt: iso, fieldId: uuid.optional(), note: z.string().trim().max(300).optional() });
+export type GestoreMoveRequestInput = z.infer<typeof GestoreMoveRequestSchema>;
 /** Risposta alla richiesta: il rifiuto puo' avere un motivo. */
 export const MoveAnswerSchema = z.object({ answer: z.enum(["accept", "decline"]), reason: z.string().trim().max(300).optional() });
 export type MoveAnswerInput = z.infer<typeof MoveAnswerSchema>;

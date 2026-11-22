@@ -22,7 +22,7 @@ import { sendEmail } from "../../metering/providers/resend";
 import { resolvePreferredChannel } from "../../domain/channels";
 import { completeAccountDeletion, deleteUserAccount, type DeletedAccount } from "../../domain/account";
 import { createField, patchField } from "../../domain/field-write";
-import { lockFields } from "../../domain/tx";
+import { lockFields, runTx } from "../../domain/tx";
 import { deleteFieldPhoto, putFieldPhoto } from "../../http/field-photo";
 import { photoUrlOf, removePhotos } from "../../storage/field-photos";
 import { getCalendar, localToUtc, parseYMD, addDays } from "../../domain";
@@ -310,7 +310,8 @@ export function adminStructuresRouter(opts: AppOptions): Router {
     });
     const managerUserId = before.managerUserId;
     let photoKeys: string[] = [];
-    const deletedManager = await db.transaction(async (tx) => {
+    // runTx: deadlock retry; every field of the structure is locked (a request's target field is always in the same structure)
+    const deletedManager = await runTx(async ({ tx }) => {
       // stessa serializzazione dei commit di prenotazione: nessuna prenotazione nasce tra il controllo e la cancellazione
       const lockedFields = await tx.select({ id: fields.id }).from(fields).where(eq(fields.structureId, id));
       await lockFields(tx, lockedFields.map((f) => f.id));

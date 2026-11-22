@@ -13,7 +13,7 @@ import { ALL_DAYS, WEEKDAYS, fromWindows, rangesValid, toWindows } from "./callW
 import { CallWindowsEditor } from "./Channels";
 import { DelegationDialog } from "./Delegations";
 import { Bell } from "./Bell";
-import { GestoreConflictForm, GestoreBookingDetail, GestoreNoteForm, GestoreVariationChoice } from "./BookingDetail";
+import { GestoreConflictForm, GestoreBookingDetail, GestoreMoveForm, GestoreNoteForm, GestoreVariationChoice } from "./BookingDetail";
 import { GestoreCalendar } from "./Calendar";
 import { CheckAnswer } from "./CheckAnswer";
 import { GestoreFields } from "./Fields";
@@ -764,7 +764,7 @@ describe("avviso sulla prenotazione (Trello #79 S2)", () => {
 
 describe("richiesta di spostamento del giocatore (Trello #79/#80 S6a)", () => {
   const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 1000, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, notes: [] as unknown[], timeline: [] };
-  const request = { id: uuid(20), requestedBy: "player", status: "pending", toStartAt: "2026-11-11T19:00:00.000Z", toEndAt: "2026-11-11T20:30:00.000Z", toFieldName: "Campo 2", toPriceCents: 1000, note: null as string | null };
+  const request = { id: uuid(20), requestedBy: "player", status: "pending", toStartAt: "2026-11-11T19:00:00.000Z", toEndAt: "2026-11-11T20:30:00.000Z", toFieldId: uuid(3), toFieldName: "Campo 2", toPriceCents: 1000, note: null as string | null };
   const handler = (b: unknown, answer?: (init?: RequestInit) => unknown): Handler => (url, init) => {
     if (url.includes("/api/me")) return me("gestore");
     if (init?.method === "POST" && url.includes("/move-requests/")) return answer ? answer(init) : { status: "accepted" };
@@ -849,5 +849,164 @@ describe("calendario: il blocco di una richiesta di spostamento non si libera (T
     expect(screen.getByText("Spostamento in attesa · #CC-1")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Modifica evento" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Gestisci disdetta" })).toBeNull();
+  });
+});
+
+describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
+  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, geocoded: false };
+  const field = (n: number, over: Record<string, unknown> = {}) => ({ id: uuid(n), structureId: uuid(2), name: `Campo ${n}`, footballType: 5, environment: "outdoor", surface: null, price90Cents: 6000, status: "active", photoUrl: null, preferred: false, ...over });
+  const FUTURE = new Date(Date.now() + 10 * 86_400_000);
+  const startAt = new Date(FUTURE.getFullYear(), FUTURE.getMonth(), FUTURE.getDate(), 20, 0).toISOString();
+  const endAt = new Date(new Date(startAt).getTime() + 90 * 60_000).toISOString();
+  const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 3", startAt, endAt, priceCents: 6000, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, notes: [] as unknown[], moveRequest: null as unknown, timeline: [] };
+  const mine = { id: uuid(20), requestedBy: "gestore", status: "pending", toStartAt: new Date(new Date(startAt).getTime() + 2 * 3600_000).toISOString(), toEndAt: new Date(new Date(startAt).getTime() + 3.5 * 3600_000).toISOString(), toFieldId: uuid(4), toFieldName: "Campo 4", toPriceCents: 7000, note: null };
+  const config = (on = true) => ({ ...testConfig(), features: { ...testConfig().features, moveRequests: on } });
+  const handler = (opts: { fields?: unknown[]; b?: unknown; post?: (init?: RequestInit) => unknown } = {}): Handler => (url, init) => {
+    if (url.includes("/api/me")) return me("gestore");
+    if (url.includes("/api/gestore/structure")) return { structure, fields: opts.fields ?? [field(3), field(4)], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
+    if (init?.method === "POST" && url.includes("/move-requests")) return opts.post ? opts.post(init) : { status: "requested", requestId: uuid(20) };
+    if (url.includes(`/api/gestore/bookings/${booking.id}`)) return { booking: opts.b ?? booking };
+    return undefined;
+  };
+  const route = `/gestore/prenotazioni/${booking.id}/variazione/sposta`;
+  const showForm = (c = config()) => renderApp(<GestoreMoveForm />, { route, path: "/gestore/prenotazioni/:id/variazione/sposta", config: c });
+  const setWhen = (day: string, time: string) => {
+    fireEvent.change(screen.getByLabelText("Giorno"), { target: { value: day } });
+    fireEvent.change(screen.getByLabelText("Ora"), { target: { value: time } });
+  };
+  const later = () => {
+    const d = new Date(new Date(startAt).getTime() + 86_400_000);
+    const p = (n: number) => String(n).padStart(2, "0");
+    const day = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    return { day, time: "18:30", iso: new Date(`${day}T18:30`).toISOString() };
+  };
+
+  test("selettore con il flag acceso: tre azioni nell'ordine avviso, sposta, annulla", async () => {
+    stubFetch(handler());
+    renderApp(<GestoreVariationChoice />, { route: `/gestore/prenotazioni/${booking.id}/variazione`, path: "/gestore/prenotazioni/:id/variazione", config: config() });
+    expect(await screen.findByRole("heading", { name: "Che cosa è cambiato?" })).toBeInTheDocument();
+    const hrefs = screen.getAllByRole("link").map((l) => l.getAttribute("href")).filter((h) => h?.includes("/variazione/"));
+    expect(hrefs).toEqual([`/gestore/prenotazioni/${booking.id}/variazione/avviso`, `/gestore/prenotazioni/${booking.id}/variazione/sposta`, `/gestore/prenotazioni/${booking.id}/variazione/annulla`]);
+    expect(screen.getByRole("link", { name: "Proponi un altro orario" })).toBeInTheDocument();
+  });
+
+  test("selettore con il flag spento: nessuna voce «Proponi un altro orario»", async () => {
+    stubFetch(handler());
+    renderApp(<GestoreVariationChoice />, { route: `/gestore/prenotazioni/${booking.id}/variazione`, path: "/gestore/prenotazioni/:id/variazione", config: config(false) });
+    expect(await screen.findByRole("link", { name: "Avvisa il giocatore" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Proponi un altro orario" })).toBeNull();
+  });
+
+  test("pagina: titolo, Giorno, Ora, Campo (solo campi attivi dello stesso formato), messaggio max 300, nota e «Invia richiesta»", async () => {
+    stubFetch(handler({ fields: [field(3), field(4), field(5, { footballType: 7 }), field(6, { status: "disabled" })] }));
+    showForm();
+    expect(await screen.findByRole("heading", { name: "Proponi un altro orario" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Giorno")).toBeInTheDocument();
+    expect(screen.getByLabelText("Ora")).toBeInTheDocument();
+    expect(screen.getByLabelText("Messaggio per il giocatore")).toHaveAttribute("maxlength", "300");
+    expect(screen.getByText("Il nuovo orario resta bloccato finché il giocatore risponde. Se rifiuta, la prenotazione resta com'è.")).toBeInTheDocument();
+    const group = await screen.findByRole("radiogroup", { name: "Campo" });
+    expect(group.textContent).toContain("Campo 3");
+    expect(group.textContent).toContain("Campo 4");
+    expect(group.textContent).not.toContain("Campo 5");
+    expect(group.textContent).not.toContain("Campo 6");
+    expect(screen.getByRole("button", { name: "Invia richiesta" })).toBeDisabled();
+  });
+
+  test("un solo campo dello stesso formato: nessuna scelta del campo", async () => {
+    const f = stubFetch(handler({ fields: [field(3), field(5, { footballType: 7 })] }));
+    showForm();
+    await screen.findByRole("heading", { name: "Proponi un altro orario" });
+    await waitFor(() => expect(calls(f, "/api/gestore/structure").length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("radiogroup", { name: "Campo" })).toBeNull();
+  });
+
+  test("invio: POST con startAt, campo scelto e messaggio, chiave di idempotenza, toast", async () => {
+    const f = stubFetch(handler());
+    showForm();
+    const w = later();
+    await screen.findByRole("radiogroup", { name: "Campo" });
+    setWhen(w.day, w.time);
+    fireEvent.click(screen.getByRole("radio", { name: "Campo 4" }));
+    fireEvent.change(screen.getByLabelText("Messaggio per il giocatore"), { target: { value: " Il campo serve alla scuola calcio " } });
+    const send = screen.getByRole("button", { name: "Invia richiesta" });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(() => expect(calls(f, "/move-requests")).toHaveLength(1));
+    const call = calls(f, "/move-requests")[0]!;
+    expect(String(call[0])).toContain(`/api/gestore/bookings/${booking.id}/move-requests`);
+    expect(bodyOf(call)).toEqual({ startAt: w.iso, fieldId: uuid(4), note: "Il campo serve alla scuola calcio" });
+    expect((call[1] as RequestInit).headers).toMatchObject({ "Idempotency-Key": expect.any(String) });
+    expect(await screen.findByText("Richiesta inviata.")).toBeInTheDocument();
+  });
+
+  test("senza cambiare campo il corpo non porta fieldId", async () => {
+    const f = stubFetch(handler());
+    showForm();
+    const w = later();
+    await screen.findByRole("radiogroup", { name: "Campo" });
+    setWhen(w.day, w.time);
+    const send = screen.getByRole("button", { name: "Invia richiesta" });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(() => expect(calls(f, "/move-requests")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso });
+  });
+
+  test("errori inline: orario non libero, richiesta già in attesa, stesso orario", async () => {
+    for (const [code, text] of [
+      ["slot_not_free", "Quell'orario non è libero."],
+      ["request_pending", "C'è già una richiesta in attesa."],
+      ["same_slot", "È già l'orario della prenotazione."],
+    ] as const) {
+      stubFetch(handler({ post: () => new Response(JSON.stringify({ error: code }), { status: code === "same_slot" ? 422 : 409 }) }));
+      const { unmount } = showForm();
+      const w = later();
+      await screen.findByRole("radiogroup", { name: "Campo" });
+      setWhen(w.day, w.time);
+      const send = screen.getByRole("button", { name: "Invia richiesta" });
+      await waitFor(() => expect(send).toBeEnabled());
+      fireEvent.click(send);
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  test("stesso orario e stesso campo: nessun errore all'apertura, errore dopo una modifica; invio sempre disabilitato", async () => {
+    stubFetch(handler());
+    showForm();
+    await screen.findByRole("radiogroup", { name: "Campo" });
+    expect(screen.getByText("Campo", { selector: "label" })).toBeInTheDocument();
+    expect(screen.queryByText("È già l'orario della prenotazione.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Invia richiesta" })).toBeDisabled();
+    const original = (screen.getByLabelText("Ora") as HTMLInputElement).value;
+    fireEvent.change(screen.getByLabelText("Ora"), { target: { value: "23:00" } });
+    fireEvent.change(screen.getByLabelText("Ora"), { target: { value: original } });
+    expect(await screen.findByText("È già l'orario della prenotazione.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Invia richiesta" })).toBeDisabled();
+  });
+
+  test("flag spento: la pagina rimanda alla prenotazione", async () => {
+    stubFetch(handler());
+    showForm(config(false));
+    expect(await screen.findByText("PAGINA PRENOTAZIONE")).toBeInTheDocument();
+  });
+
+  test("dettaglio: banner «Hai proposto … In attesa della risposta del giocatore.» e «Ritira la proposta» (POST cancel)", async () => {
+    const f = stubFetch((url, init) => (init?.method === "POST" && url.includes("/move-requests/") ? { status: "cancelled" } : handler({ b: { ...booking, moveRequest: mine } })(url, init)));
+    renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id", config: config() });
+    expect(await screen.findByText(/^Hai proposto .+\. In attesa della risposta del giocatore\.$/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accetta lo spostamento" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ritira la proposta" }));
+    await waitFor(() => expect(calls(f, `/api/move-requests/${mine.id}/cancel`)).toHaveLength(1));
+    expect(await screen.findByText("Proposta ritirata.")).toBeInTheDocument();
+  });
+
+  test("dettaglio col flag spento: nessun banner della proposta", async () => {
+    stubFetch(handler({ b: { ...booking, moveRequest: mine } }));
+    renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id", config: config(false) });
+    expect(await screen.findByRole("link", { name: "Segnala variazione" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ritira la proposta" })).toBeNull();
   });
 });

@@ -27,7 +27,7 @@ import { dialCall, sendWhatsAppButtons, sendWhatsAppTemplate, sendWhatsAppText }
 import { ProviderError } from "../metering/providers/errors";
 import { sendPush } from "./push";
 import { fallbackChannelsFor, resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
-import { nextCallTime } from "../domain/phone";
+import { nextCallTime, nextDefaultCallTime } from "../domain/phone";
 import { audit } from "../domain/tx";
 import { disarmGestoreConfirmation, isRecordedNoticeKind, recordNotice } from "../agent/orchestrator";
 import type { AgentChannel } from "../agent/state";
@@ -70,6 +70,7 @@ const PLAYER_KINDS = new Set<NotificationKind>([
   "player.search_exhausted",
   "player.conflict",
   "player.booking_note",
+  "player.move_request",
   "player.move_result",
 ]);
 
@@ -184,13 +185,13 @@ const WA_TEMPLATE_ENV: Record<WaTemplate["key"], () => string | undefined> = {
 };
 
 /** Template rifiutato -> messaggio di sessione: i kind del giocatore (nessun altro canale) e l'avviso di annullamento al gestore. */
-const FREEFORM_FALLBACK_KINDS = new Set<NotificationKind>([...PLAYER_KINDS, "gestore.booking_cancelled", "gestore.move_request"]);
+const FREEFORM_FALLBACK_KINDS = new Set<NotificationKind>([...PLAYER_KINDS, "gestore.booking_cancelled", "gestore.move_request", "gestore.move_result"]);
 
 /** Kind che squillano sul canale telefono. `INFO_CALL_KINDS`: chiamata solo informativa, senza tool, con il ritardo minimo dell'avviso. */
-const INFO_CALL_KINDS = new Set<NotificationKind>(["booking.notice", "gestore.booking_cancelled"]);
+const INFO_CALL_KINDS = new Set<NotificationKind>(["booking.notice", "gestore.booking_cancelled", "gestore.move_result"]);
 const PHONE_CALL_KINDS = new Set<NotificationKind>(["check.fallback_call", "move.fallback_call", ...INFO_CALL_KINDS]);
 /** Chiamate che restano dentro le fasce di chiamata della struttura: verifica, annullamento del giocatore e richiesta di spostamento (l'avviso di prenotazione no, come prima). */
-const WINDOWED_CALL_KINDS = new Set<NotificationKind>(["check.fallback_call", "gestore.booking_cancelled", "move.fallback_call"]);
+const WINDOWED_CALL_KINDS = new Set<NotificationKind>(["check.fallback_call", "gestore.booking_cancelled", "gestore.move_result", "move.fallback_call"]);
 
 /**
  * Oltre questo istante la chiamata non ha piu' senso: l'inizio della partita («annullata dal giocatore») o la scadenza della
@@ -198,15 +199,30 @@ const WINDOWED_CALL_KINDS = new Set<NotificationKind>(["check.fallback_call", "g
  */
 function callCutoff(kind: NotificationKind, payload: Record<string, unknown>): { at: number; lastError: string; audit: { type: string; reason: string } } | null {
   const ms = (v: unknown) => Date.parse(String(v ?? ""));
-  if (kind === "gestore.booking_cancelled") {
+  if (kind === "gestore.booking_cancelled" || kind === "gestore.move_result") {
     const at = ms(payload.startAt);
-    return Number.isFinite(at) ? { at, lastError: "expired_after_start", audit: { type: "booking.cancelled.call.expired", reason: "game_started" } } : null;
+    const type = kind === "gestore.move_result" ? "booking.move_result.call.expired" : "booking.cancelled.call.expired";
+    return Number.isFinite(at) ? { at, lastError: "expired_after_start", audit: { type, reason: "game_started" } } : null;
   }
   if (kind === "move.fallback_call") {
     const times = [payload.expiresAt, payload.startAt, payload.toStartAt].map(ms).filter(Number.isFinite);
     return times.length > 0 ? { at: Math.min(...times), lastError: "request_expired", audit: { type: "booking.move.fallback_call.expired", reason: "request_expired" } } : null;
   }
   return null;
+}
+
+/**
+ * Chiamata di spostamento AL GIOCATORE (richiesta del gestore): riga con solo `userId`, nessun `structureId`. Si compone il suo telefono e
+ * mai quello della struttura; le finestre sono quelle predefinite (09-21).
+ */
+function isPlayerMoveCall(row: OutboxRow): boolean {
+  return row.kind === "move.fallback_call" && ((row.payload ?? {}) as Record<string, unknown>).recipientRole === "player";
+}
+
+/** Finestra di chiamata del destinatario: della struttura (gestore) o predefinita (giocatore). null = nessuna finestra abilitata. */
+async function callWindowAt(row: OutboxRow, at: Date): Promise<Date | null> {
+  if (isPlayerMoveCall(row)) return nextDefaultCallTime(at);
+  return row.structureId ? nextCallTime(row.structureId, at) : at;
 }
 
 /** Payload per il rendering: `bookingId` è anche una colonna dell'outbox, e i bottoni dei template lo usano. */
@@ -321,9 +337,9 @@ export async function processRow(row: OutboxRow): Promise<void> {
         });
         return;
       }
-      if (WINDOWED_CALL_KINDS.has(kind) && row.structureId) {
+      if (WINDOWED_CALL_KINDS.has(kind) && (row.structureId || isPlayerMoveCall(row))) {
         // La finestra si controlla al momento della chiamata: copre backoff e righe dovute in ritardo.
-        const open = await nextCallTime(row.structureId, new Date());
+        const open = await callWindowAt(row, new Date());
         if (!open) return retireNoWindow(row);
         if (open.getTime() > Date.now() + 1000) {
           await db
@@ -544,8 +560,8 @@ async function tryFallback(
 
 /** Le domande di verifica non squillano fuori dalle finestre di chiamata della struttura. */
 async function withinCallWindow(row: OutboxRow, kind: NotificationKind, at: Date): Promise<Date | null> {
-  if (!WINDOWED_CALL_KINDS.has(kind) || !row.structureId) return at;
-  return nextCallTime(row.structureId, at); // null: nessuna finestra abilitata
+  if (!WINDOWED_CALL_KINDS.has(kind) || (!row.structureId && !isPlayerMoveCall(row))) return at;
+  return callWindowAt(row, at); // null: nessuna finestra abilitata
 }
 
 /** Nessuna finestra abilitata: la chiamata non parte, la riga si ritira e la verifica scade (come a richiamate esaurite). */
@@ -571,6 +587,12 @@ function isPhoneBusy(e: unknown, row: OutboxRow, kind: NotificationKind): boolea
 
 async function forcedTarget(channel: string, resolved: ResolvedChannel, row: OutboxRow): Promise<ResolvedChannel> {
   if (channel === "phone") {
+    // the player of a move call is dialed on their own number, whatever else resolves (never the structure's phone)
+    if (isPlayerMoveCall(row)) {
+      const [u] = row.userId ? await db.select({ p: schema.users.phoneE164, v: schema.users.phoneVerifiedAt }).from(schema.users).where(eq(schema.users.id, row.userId)).limit(1) : [];
+      if (u?.p && u.v) return { channel: "phone", address: u.p };
+      throw new ProviderError("no phone number for recipient", "phone", false, "no_phone");
+    }
     if (resolved.channel === "phone") return resolved;
     const [s] = row.structureId
       ? await db.select({ p: schema.structures.contactPhoneE164 }).from(schema.structures).where(eq(schema.structures.id, row.structureId)).limit(1)

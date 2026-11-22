@@ -356,8 +356,15 @@ async function answerMoveRequestTool(req: Request, res: Response) {
   if (status === "not_available") await storeCallResult(token, { moveStatus: "not_available" });
   const duplicate = result.status === "duplicate";
   switch (status) {
-    case "accepted":
-      return speak(res, true, `Perfetto, la prenotazione è spostata a ${newSlot}.`, { duplicate });
+    case "accepted": {
+      // a move to another field says which one (only the gestore proposes that, so it is the player who hears it)
+      let where = "";
+      if (cr.toFieldId !== cr.fromFieldId) {
+        const [tf] = await db.select({ name: schema.fields.name }).from(schema.fields).where(eq(schema.fields.id, cr.toFieldId)).limit(1);
+        if (tf?.name) where = `, ${/^campo\b/i.test(tf.name) ? `sul ${tf.name}` : `sul campo ${tf.name}`}`;
+      }
+      return speak(res, true, `Perfetto, la prenotazione è spostata a ${newSlot}${where}.`, { duplicate });
+    }
     case "declined":
       return speak(res, true, `Va bene, la prenotazione resta ${slot}.`, { duplicate });
     case "not_available":

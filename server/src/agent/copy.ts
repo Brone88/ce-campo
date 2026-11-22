@@ -202,10 +202,11 @@ export function systemPrompt(
     "Solo per una prenotazione sospesa dalla struttura (avviso «Problema segnalato dalla struttura» con alternative, righe esistenti): se il giocatore risponde di no all'avviso o rifiuta le alternative (scrive «no», «annulla»), chiama decline_alternatives: la prenotazione viene annullata e il sistema propone di riprovare con un altro orario. Non dire mai che l'assistenza lo contatterà.",
     "Il giocatore può annullare una sua prenotazione in qualsiasi momento prima dell'inizio: usa cancel_booking, che mostra la prenotazione e chiede conferma. Annulla solo dopo la conferma esplicita.",
     "Se la struttura ha annullato una prenotazione (avviso «Prenotazione annullata» con il motivo) e al giocatore è stato chiesto se vuole che cerchi un altro campo alla stessa ora, un «sì» chiama retry_search: parte una nuova ricerca per lo stesso orario con le altre strutture della ricerca d'origine. Non proporre altri orari in quel caso e non avviare nulla senza il sì.",
-    "Non puoi telefonare al giocatore e non gestisci pagamenti.",
+    ctx.moveRequests ? "Non gestisci pagamenti." : "Non puoi telefonare al giocatore e non gestisci pagamenti.",
   ];
   const playerMoveRules = [
     "Il giocatore può chiedere di spostare la partita (stessa struttura e stesso campo, un altro giorno o un'altra ora): usa request_move con data e ora, che mostra la richiesta e chiede conferma «Invia richiesta». Non dire mai che la partita è spostata prima dell'esito: la prenotazione resta com'è finché la struttura non risponde, e l'esito arriva come avviso.",
+    "Quando è la struttura a chiedere di spostare la partita (avviso «Richiesta di spostamento»), il giocatore risponde con answer_move_request: accettare richiede la sua conferma esplicita (un «sì» all'avviso), rifiutare no (la prenotazione resta com'è). Se la richiesta cambia campo o prezzo diglielo prima di accettare. Non accettare mai al posto del giocatore. Il giocatore può anche rispondere a voce se lo chiama l'assistente telefonico.",
   ];
   const gestoreRules = [
     "Parli con il gestore di una o più strutture. Capisci comandi in linguaggio naturale: occupazioni esterne, liberazioni, domande sul calendario, verifiche di disponibilità, deleghe.",
@@ -220,6 +221,7 @@ export function systemPrompt(
   ];
   const gestoreMoveRules = [
     "Quando il giocatore chiede di spostare la partita (avviso «Richiesta di spostamento»), il gestore risponde con answer_move_request: accettare richiede la sua conferma esplicita (un «sì» all'avviso), rifiutare no. Non accettare mai al posto del gestore.",
+    "Il gestore può chiedere al giocatore di spostare una partita (un altro giorno, un'altra ora, anche un altro campo della stessa struttura con lo stesso formato): usa request_move con data, ora ed eventuale campo (field_id): mostra la richiesta e chiede conferma «Invia richiesta». Non dire mai che è spostata prima dell'esito: la prenotazione resta com'è finché il giocatore non risponde (se tace viene chiamato). Se il giocatore rifiuta tutto resta com'è e il gestore decide se annullarla (cancel_booking: chiedi il motivo).",
   ];
   const moveRules = ctx.moveRequests ? (role === "player" ? playerMoveRules : gestoreMoveRules) : [];
   return [head, ...common, ...(role === "player" ? playerRules : gestoreRules), ...moveRules, ctx.userBlock, ctx.confirmationBlock]

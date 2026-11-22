@@ -207,7 +207,7 @@ describe.skipIf(!url)("channels with a real database", () => {
     const rejectWa = () => {
       failNext.whatsapp = new ProviderError(REJECT, "telnyx", false, "10015");
     };
-    const setup = async (kind: "check.request" | "booking.notice" | "gestore.booking_cancelled" | "gestore.move_request", opts: { telegram?: boolean; email?: boolean } = {}) => {
+    const setup = async (kind: "check.request" | "booking.notice" | "gestore.booking_cancelled" | "gestore.move_request" | "gestore.move_result", opts: { telegram?: boolean; email?: boolean } = {}) => {
       const g = await newUser("gestore", opts.email ? { emailVerifiedAt: new Date() } : {});
       const [s] = await M.db.insert(M.schema.structures).values({ name: `S ${suffix} ${randomUUID().slice(0, 6)}`, managerUserId: g.id }).returning();
       const links: (typeof M.schema.channelLinks.$inferInsert)[] = [
@@ -223,7 +223,7 @@ describe.skipIf(!url)("channels with a real database", () => {
           kind,
           userId: g.id,
           structureId: s!.id,
-          payload: { operationId: op.operationId, checkId: randomUUID(), code: "CC-1", fieldName: "Campo 1", startAt: new Date().toISOString(), endAt: new Date().toISOString(), ...(kind === "gestore.booking_cancelled" ? { playerName: "Luca Rossi" } : {}), ...(kind === "gestore.move_request" ? { requestId: randomUUID(), counterpartName: "Luca Rossi", toStartAt: new Date(Date.now() + 7200_000).toISOString(), toEndAt: new Date(Date.now() + 12600_000).toISOString() } : {}) },
+          payload: { operationId: op.operationId, checkId: randomUUID(), code: "CC-1", fieldName: "Campo 1", startAt: new Date().toISOString(), endAt: new Date().toISOString(), ...(kind === "gestore.booking_cancelled" || kind === "gestore.move_result" ? { playerName: "Luca Rossi" } : {}), ...(kind === "gestore.move_result" ? { outcome: "declined" } : {}), ...(kind === "gestore.move_request" ? { requestId: randomUUID(), counterpartName: "Luca Rossi", toStartAt: new Date(Date.now() + 7200_000).toISOString(), toEndAt: new Date(Date.now() + 12600_000).toISOString() } : {}) },
         })
         .returning();
       return { g, row: { ...row!, attempts: 1 }, op };
@@ -386,6 +386,89 @@ describe.skipIf(!url)("channels with a real database", () => {
         } finally {
           spy.mockRestore();
         }
+      });
+    });
+
+    describe("gestore.move_result (Trello #79/#80 S7)", () => {
+      afterEach(() => {
+        M.env.TELNYX_WA_TEMPLATE_MOVE_RESULT = undefined;
+      });
+
+      it("con template configurato: parte esito_spostamento con 4 parametri e nessun bottone", async () => {
+        M.env.TELNYX_WA_TEMPLATE_MOVE_RESULT = "esito_spostamento";
+        const { row } = await setup("gestore.move_result");
+        await M.dispatcher.processRow(row);
+        expect((await reload(row.id)).status).toBe("sent");
+        const t = sent.whatsappTemplates[0]!;
+        expect(t.name).toBe("esito_spostamento");
+        expect(t.params).toHaveLength(4);
+        expect(t.params[1]).toBe("rifiutata");
+        expect(t.payloads).toEqual([]);
+      });
+
+      it("template rifiutato da Meta: una volta il messaggio di sessione; anche quello rifiutato: cascata WhatsApp -> Telegram, mai il telefono", async () => {
+        M.env.TELNYX_WA_TEMPLATE_MOVE_RESULT = "esito_spostamento";
+        const a = await setup("gestore.move_result", { telegram: true });
+        rejectWa();
+        await M.dispatcher.processRow(a.row);
+        expect((await reload(a.row.id)).status).toBe("sent");
+        expect(sent.whatsapp).toHaveLength(1);
+        expect(sent.whatsapp[0]!.text).toMatch(/^Il giocatore non ha accettato lo spostamento #CC-1/);
+        expect(sent.telegram).toHaveLength(0);
+
+        M.env.TELNYX_WA_TEMPLATE_MOVE_RESULT = undefined;
+        const b = await setup("gestore.move_result", { telegram: true });
+        rejectWa();
+        const spy = vi.spyOn(domainCommands, "recordCallOutcome").mockResolvedValue();
+        try {
+          await M.dispatcher.processRow(b.row);
+          const after = await reload(b.row.id);
+          expect(after.status).toBe("sent");
+          expect(after.lastError).toContain("fallback whatsapp->telegram");
+          expect(sent.telegram).toHaveLength(1);
+          expect(spy).not.toHaveBeenCalled();
+        } finally {
+          spy.mockRestore();
+        }
+      });
+    });
+
+    describe("player.move_request (Trello #79/#80 S7)", () => {
+      afterEach(() => {
+        M.env.TELNYX_WA_TEMPLATE_MOVE_REQUEST = undefined;
+      });
+
+      it("al giocatore su WhatsApp: richiesta_spostamento con 5 parametri («Richiesta da» la struttura); template rifiutato -> messaggio di sessione", async () => {
+        const mk = async () => {
+          const p = await newUser("player");
+          await M.db.insert(M.schema.channelLinks).values({ userId: p.id, provider: "whatsapp", chatId: `+39320${String(Math.floor(Math.random() * 1e7)).padStart(7, "0")}`, isPrimary: true });
+          const [row] = await M.db
+            .insert(M.schema.notificationsOutbox)
+            .values({
+              kind: "player.move_request",
+              userId: p.id,
+              payload: { requestId: randomUUID(), code: "CC-1", structureName: "Sporting", counterpartName: "Sporting", fieldName: "Campo 1", toFieldName: "Arena", startAt: new Date().toISOString(), endAt: new Date().toISOString(), toStartAt: new Date(Date.now() + 7200_000).toISOString(), toEndAt: new Date(Date.now() + 12600_000).toISOString(), fromPriceCents: 8000, toPriceCents: 9500 },
+            })
+            .returning();
+          return { ...row!, attempts: 1 };
+        };
+        M.env.TELNYX_WA_TEMPLATE_MOVE_REQUEST = "richiesta_spostamento";
+        const a = await mk();
+        await M.dispatcher.processRow(a);
+        expect((await reload(a.id)).status).toBe("sent");
+        const t = sent.whatsappTemplates.at(-1)!;
+        expect(t.name).toBe("richiesta_spostamento");
+        expect(t.params).toHaveLength(5);
+        expect(t.params[1]).toBe("Sporting");
+        expect(t.params[4]).toMatch(/ · Arena · prezzo € 95$/);
+        expect(t.payloads).toEqual([]);
+        // template rifiutato: l'unico canale e' la sessione WhatsApp, con la riga del prezzo
+        const b = await mk();
+        rejectWa();
+        await M.dispatcher.processRow(b);
+        expect((await reload(b.id)).status).toBe("sent");
+        expect(sent.whatsapp.at(-1)!.text).toContain("Prezzo: € 95");
+        expect(sent.whatsapp.at(-1)!.text).toContain("Da: Sporting");
       });
     });
 
@@ -693,7 +776,7 @@ describe.skipIf(!url)("channels with a real database", () => {
 
   describe("phone: one line at a time with the same gestore (Trello #43)", () => {
     const newPhone = () => "+39333" + String(Math.floor(Math.random() * 1e7)).padStart(7, "0");
-    const setup = async (kind: "booking.notice" | "check.fallback_call" | "gestore.booking_cancelled" | "move.fallback_call", opts: { ageMs?: number; payload?: Record<string, unknown>; allDay?: boolean } = {}) => {
+    const setup = async (kind: "booking.notice" | "check.fallback_call" | "gestore.booking_cancelled" | "gestore.move_result" | "move.fallback_call", opts: { ageMs?: number; payload?: Record<string, unknown>; allDay?: boolean } = {}) => {
       const phone = newPhone();
       const g = await newUser("gestore", { phoneE164: phone, phoneVerifiedAt: new Date() });
       const [s] = await M.db.insert(M.schema.structures).values({ name: `S ${suffix} ${randomUUID().slice(0, 6)}`, managerUserId: g.id }).returning();
@@ -752,6 +835,45 @@ describe.skipIf(!url)("channels with a real database", () => {
       expect(vars).toMatchObject({ call_mode: "booking_cancelled", call_purpose: "booking_cancelled", booking_code: "C, C, 1", player_name: "Luca Rossi" });
       expect(vars!.opening_line).toContain("è stata annullata dal giocatore");
       expect(vars!.opening_line).toContain("L'orario è di nuovo libero in calendario. Buona giornata.");
+    });
+
+    describe("gestore.move_result a un gestore con il telefono come canale principale (Trello #79/#80 S7)", () => {
+      const payload = (outcome: string, startInMs = 3600_000) => ({ outcome, playerName: "Luca Rossi", structureName: "Sporting", startAt: new Date(Date.now() + startInMs).toISOString(), endAt: new Date(Date.now() + startInMs + 5400_000).toISOString() });
+
+      it("chiamata informativa dopo il ritardo d'avviso, con call_mode move_result e l'esito nell'apertura (nessun tool)", async () => {
+        const young = await setup("gestore.move_result", { allDay: true, ageMs: 5_000, payload: payload("declined") });
+        await M.dispatcher.processRow(young.row);
+        const deferred = await reload(young.row.id);
+        expect(deferred.status).toBe("pending");
+        expect(deferred.attempts).toBe(2);
+        expect(deferred.nextAttemptAt.getTime()).toBe(young.row.createdAt.getTime() + M.dispatcher.PHONE_NOTICE_MIN_DELAY_MS);
+        expect(sent.calls).toHaveLength(0);
+
+        const { phone, row } = await setup("gestore.move_result", { allDay: true, payload: payload("declined") });
+        await M.dispatcher.processRow(row);
+        expect(sent.calls).toHaveLength(1);
+        expect(sent.calls[0]).toMatchObject({ to: phone, clientState: { outboxId: row.id, kind: "gestore.move_result" } });
+        expect((await reload(row.id)).status).toBe("sent");
+        const vars = (await M.voice.getVoiceContext(sent.calls[0]!.callControlId))?.variables;
+        expect(vars).toMatchObject({ call_mode: "move_result", call_purpose: "move_result", booking_code: "C, C, 1", player_name: "Luca Rossi" });
+        expect(vars!.opening_line).toContain("Il giocatore non ha accettato lo spostamento");
+        expect(vars!.opening_line).toMatch(/Buona giornata\.$/);
+      });
+
+      it("resta dentro le fasce della struttura e non chiama dopo l'inizio della partita", async () => {
+        const out = await setup("gestore.move_result", { payload: payload("accepted") });
+        // nessuna fascia configurata: la predefinita 09-21; fuori fascia la riga slitta, dentro chiama (l'ora del test non conta: si guarda solo il rinvio)
+        await M.dispatcher.processRow(out.row);
+        const after = await reload(out.row.id);
+        if (after.status === "pending") expect(romeHm(after.nextAttemptAt)).toBe("09:00");
+        else expect(sent.calls).toHaveLength(1);
+        sent.calls.length = 0;
+        const late = await setup("gestore.move_result", { allDay: true, payload: payload("accepted", -1000) });
+        await M.dispatcher.processRow(late.row);
+        expect(sent.calls).toHaveLength(0);
+        expect(await reload(late.row.id)).toMatchObject({ status: "failed", lastError: "expired_after_start" });
+        expect((await M.db.select().from(M.schema.eventsAudit).where(eq(M.schema.eventsAudit.type, "booking.move_result.call.expired"))).length).toBeGreaterThan(0);
+      });
     });
 
     describe("move.fallback_call (Trello #79/#80 S6b)", () => {

@@ -159,7 +159,9 @@ describe.skipIf(!hasDb)("richieste di spostamento del giocatore (Trello #79/#80 
     const x = await booked(13);
     const other = await x.w.player();
     expect(await requestMove({ bookingId: x.b.id, startAt: slot(13, 22), actor: playerActor(other.id) })).toEqual({ status: "forbidden" });
-    expect(await requestMove({ bookingId: x.b.id, startAt: slot(13, 22), actor: gestoreActor(x.s.gestoreId) })).toEqual({ status: "forbidden" });
+    // il gestore di un'altra struttura non puo' chiedere (il gestore della struttura si’: S7)
+    const elsewhere = await x.w.structure();
+    expect(await requestMove({ bookingId: x.b.id, startAt: slot(13, 22), actor: gestoreActor(elsewhere.gestoreId) })).toEqual({ status: "forbidden" });
     expect(await requestMove({ bookingId: randomUUID(), startAt: slot(13, 22), actor: playerActor(x.p.id) })).toEqual({ status: "not_found" });
     expect(await ask(x, new Date(Date.now() - 3600_000))).toEqual({ status: "start_in_past" });
     expect(await ask(x, new Date("not a date"))).toEqual({ status: "invalid_start" });

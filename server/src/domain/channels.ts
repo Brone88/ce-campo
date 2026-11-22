@@ -3,7 +3,9 @@
  *
  * Fonte unica della preferenza: `channel_links.is_primary` dei link ATTIVI e verificati (docs/02 §4, 03 §5).
  * Gestore (D2 bis): link primario verificato, altrimenti telefono verificato (poi telefono di contatto della struttura).
- * Giocatore (D14): link primario verificato, altrimenti solo PWA/push; mai telefono.
+ * Giocatore (D14): link primario verificato, altrimenti solo PWA/push; mai telefono come canale PRINCIPALE. Unica eccezione: la chiamata
+ * di ripiego di una richiesta di spostamento del gestore rimasta senza risposta (riga `move.fallback_call` col solo `userId`, composta dal
+ * dispatcher sul suo `users.phone_e164`, finestra 09-21): non passa da `pickChannel`, che resta invariata.
  *
  * `structures.preferred_channel` NON e' la fonte: resta una colonna "specchio" scritta dall'admin quando imposta il
  * canale preferito (che imposta `is_primary`). Si legge solo come ripiego, dopo il primario e prima del telefono, per i

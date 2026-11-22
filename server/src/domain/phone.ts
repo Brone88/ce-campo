@@ -18,32 +18,28 @@ import { audit, runTx } from "./tx";
 
 const { callWindows, structures, availabilityChecks, notificationsOutbox, searchOptions, operations, changeRequests, bookings, fields, users } = schema;
 
+/** Chiamate solo informative al gestore (nessun tool, nessuna risposta attesa): prefisso degli audit. */
+const INFO_CALL_AUDIT: Record<string, string> = { "gestore.booking_cancelled": "booking.cancelled.call", "gestore.move_result": "booking.move_result.call" };
+
 /** «Durante il giorno 09:00-21:00»: used when the gestore has not configured any window yet. */
 const DEFAULT_WINDOW = { startMinute: 9 * 60, endMinute: 21 * 60 };
 
+type CallWin = { startMinute: number; endMinute: number };
+
 /**
- * First instant >= `from` at which a phone call is allowed (the later of `from` and the window start,
- * strictly before the window end). Exceptions by date replace that day's weekly windows. Europe/Rome.
+ * Pure core of the call windows: the first instant >= `from` inside a window (the later of `from` and the window start, strictly
+ * before the window end), looking up to 15 days ahead. `winsOf(day, dateKey)` gives the day's windows in order (`dateKey` is YYYY-MM-DD).
  */
-export async function nextCallTime(structureId: string, from: Date): Promise<Date | null> {
-  const [st] = await db.select({ tz: structures.timezone }).from(structures).where(eq(structures.id, structureId));
-  const tz = st?.tz ?? domainConfig.timezone;
-  const rows = await db.select().from(callWindows).where(eq(callWindows.structureId, structureId));
-  const configured = rows.length > 0;
+export function nextWindowTime(
+  from: Date,
+  tz: string,
+  winsOf: (day: { year: number; month: number; day: number }, dateKey: string) => CallWin[],
+): Date | null {
   const startLocal = utcToLocal(from, tz);
   let day = { year: startLocal.year, month: startLocal.month, day: startLocal.day };
-
   for (let i = 0; i < 15; i++, day = addDays(day, 1)) {
     const dateKey = `${String(day.year).padStart(4, "0")}-${String(day.month).padStart(2, "0")}-${String(day.day).padStart(2, "0")}`;
-    let wins: Array<{ startMinute: number; endMinute: number }>;
-    if (!configured) {
-      wins = [DEFAULT_WINDOW];
-    } else {
-      const exc = rows.filter((r) => r.exceptionDate === dateKey);
-      const source = exc.length > 0 ? exc : rows.filter((r) => r.exceptionDate == null && r.dayOfWeek === isoWeekday(day));
-      wins = source.filter((r) => r.enabled).sort((a, b) => a.startMinute - b.startMinute);
-    }
-    for (const w of wins) {
+    for (const w of winsOf(day, dateKey)) {
       const startUtc = localToUtc(day.year, day.month, day.day, Math.floor(w.startMinute / 60), w.startMinute % 60, tz);
       const endUtc =
         w.endMinute >= 1440
@@ -53,6 +49,27 @@ export async function nextCallTime(structureId: string, from: Date): Promise<Dat
     }
   }
   return null;
+}
+
+/** First instant >= `from` inside the default window 09:00-21:00 (Europe/Rome): the players, who have no windows of their own. */
+export function nextDefaultCallTime(from: Date, tz: string = domainConfig.timezone): Date | null {
+  return nextWindowTime(from, tz, () => [DEFAULT_WINDOW]);
+}
+
+/**
+ * First instant >= `from` at which a phone call to the structure is allowed (its windows, else the default one). Exceptions by date
+ * replace that day's weekly windows. Europe/Rome.
+ */
+export async function nextCallTime(structureId: string, from: Date): Promise<Date | null> {
+  const [st] = await db.select({ tz: structures.timezone }).from(structures).where(eq(structures.id, structureId));
+  const tz = st?.tz ?? domainConfig.timezone;
+  const rows = await db.select().from(callWindows).where(eq(callWindows.structureId, structureId));
+  if (rows.length === 0) return nextDefaultCallTime(from, tz);
+  return nextWindowTime(from, tz, (day, dateKey) => {
+    const exc = rows.filter((r) => r.exceptionDate === dateKey);
+    const source = exc.length > 0 ? exc : rows.filter((r) => r.exceptionDate == null && r.dayOfWeek === isoWeekday(day));
+    return source.filter((r) => r.enabled).sort((x, y) => x.startMinute - y.startMinute);
+  });
 }
 
 export async function isWithinCallWindow(structureId: string, at: Date): Promise<boolean> {
@@ -188,14 +205,16 @@ export async function sweepDueFallbacks(now = new Date()): Promise<number> {
 
 export type ChangeRequestFallbackResult =
   | { status: "enqueued"; notBefore: Date; recipientRole: "gestore" | "player" }
-  | { status: "skipped"; reason: "not_found" | "not_pending" | "already_called" | "too_early" | "no_window" | "too_late" | "recipient_not_supported" | "disabled" };
+  | { status: "skipped"; reason: "not_found" | "not_pending" | "already_called" | "too_early" | "no_window" | "too_late" | "no_phone" | "disabled" };
 
 /**
  * Chiamata di ripiego di una richiesta di spostamento senza risposta (Trello #79/#80 S6b), sul modello di `runCheckFallback`.
  * Scatta a `fallbackAt` (subito se il telefono e' il canale principale del gestore, GESTORE_CHECK_FALLBACK_MINUTES dopo altrimenti):
  * se la richiesta e' ancora `pending` accoda UNA chiamata `move.fallback_call` alla controparte, non prima della prossima finestra
  * di chiamata e solo se parte prima della scadenza. Se la richiesta si chiude prima, `retireRequestOutbox` ritira la riga.
- * Destinatario: chi non ha chiesto. S6b: solo il gestore (richiesta del giocatore); la chiamata al giocatore e' di S7.
+ * Destinatario: chi non ha chiesto. Il gestore (richiesta del giocatore): finestre della struttura, telefono del gestore. Il giocatore (richiesta
+ * del gestore, S7): finestra 09-21 Europe/Rome, il SUO telefono (`users.phone_e164`); la riga ha solo `userId`, `structureId` NULL, cosi' il
+ * dispatcher non compone mai il numero della struttura e i tool vocali sono quelli del giocatore.
  */
 export async function runChangeRequestFallback(requestId: string, now = new Date()): Promise<ChangeRequestFallbackResult> {
   if (!domainConfig.moveRequests) return { status: "skipped", reason: "disabled" }; // flag off: no call, even for a request created before
@@ -205,9 +224,8 @@ export async function runChangeRequestFallback(requestId: string, now = new Date
   if (req.phoneAttempts > 0) return { status: "skipped", reason: "already_called" };
   if (req.fallbackAt && now < req.fallbackAt) return { status: "skipped", reason: "too_early" };
   const recipientRole = req.requestedBy === "player" ? ("gestore" as const) : ("player" as const);
-  if (recipientRole !== "gestore") return { status: "skipped", reason: "recipient_not_supported" }; // S7: il giocatore, finestra 09-21
   if (now >= req.expiresAt) return { status: "skipped", reason: "too_late" };
-  const notBefore = await nextCallTime(req.structureId, now);
+  const notBefore = recipientRole === "gestore" ? await nextCallTime(req.structureId, now) : nextDefaultCallTime(now);
   if (!notBefore) return { status: "skipped", reason: "no_window" };
   if (notBefore >= req.expiresAt) return { status: "skipped", reason: "too_late" };
 
@@ -218,6 +236,20 @@ export async function runChangeRequestFallback(requestId: string, now = new Date
     (await db.select({ id: fields.id, name: fields.name }).from(fields).where(inArray(fields.id, [req.fromFieldId, req.toFieldId]))).map((f) => [f.id, f.name]),
   );
   const [requester] = req.requestedByUserId ? await db.select({ name: users.name }).from(users).where(eq(users.id, req.requestedByUserId)) : [];
+  // the player is called on their own number: no number, no call (nothing claimed, the request stays pending until it expires)
+  const [callee] = recipientRole === "player" && b.userId ? await db.select({ name: users.name, phone: users.phoneE164, verifiedAt: users.phoneVerifiedAt }).from(users).where(eq(users.id, b.userId)) : [];
+  if (recipientRole === "player" && (!callee?.phone || !callee.verifiedAt)) {
+    // claimed once (phone_attempts = 1) with an audit: the sweep and the queue stop re-running it, the request stays pending until it expires
+    const claimed = await db
+      .update(changeRequests)
+      .set({ phoneAttempts: 1 })
+      .where(and(eq(changeRequests.id, requestId), eq(changeRequests.status, "pending"), eq(changeRequests.phoneAttempts, 0)))
+      .returning({ id: changeRequests.id });
+    if (claimed.length > 0) {
+      await audit(db, { type: "booking.move.fallback_call.escalated", entityType: "booking", entityId: b.id, payload: { requestId, attempts: 0, reason: "no_phone" } });
+    }
+    return { status: "skipped", reason: "no_phone" };
+  }
   const [commitOp] = await db
     .select({ id: operations.id })
     .from(operations)
@@ -241,7 +273,8 @@ export async function runChangeRequestFallback(requestId: string, now = new Date
     const send = () =>
       enqueueNotification(c.tx, {
         kind: "move.fallback_call",
-        structureId: req.structureId,
+        // the player's row has NO structureId: with it the dispatcher would dial the structure's phone and the tools would be the gestore's
+        ...(recipientRole === "gestore" ? { structureId: req.structureId } : { userId: b.userId }),
         bookingId: b.id,
         channel: "phone",
         notBefore,
@@ -253,12 +286,18 @@ export async function runChangeRequestFallback(requestId: string, now = new Date
           structureName: structureRow?.name,
           fieldName: fieldNames.get(req.fromFieldId),
           newFieldName: fieldNames.get(req.toFieldId),
+          fromFieldId: req.fromFieldId,
+          toFieldId: req.toFieldId,
           startAt: req.fromStartAt.toISOString(),
           endAt: req.fromEndAt.toISOString(),
           toStartAt: req.toStartAt.toISOString(),
           toEndAt: req.toEndAt.toISOString(),
           expiresAt: req.expiresAt.toISOString(),
-          counterpartName: requester?.name ?? null,
+          // who is asked, and who asks: the gestore is told the player's name; the player hears the structure's
+          calleeName: recipientRole === "player" ? (callee?.name ?? "").trim().split(/\s+/)[0] || null : null,
+          counterpartName: recipientRole === "player" ? (structureRow?.name ?? null) : (requester?.name ?? null),
+          priceCents: b.priceCents,
+          toPriceCents: req.toPriceCents,
           phoneAttempt: 1,
         },
       });
@@ -336,10 +375,10 @@ async function expireCheck(checkId: string) {
 /** A fallback call row retired by the dispatcher (no enabled call window): audited escalation, then the check expires. */
 export async function expireFallbackNoWindow(input: { outboxId: string }): Promise<void> {
   const [row] = await db.select().from(notificationsOutbox).where(eq(notificationsOutbox.id, input.outboxId));
-  if (row?.kind === "gestore.booking_cancelled") {
+  if (row && INFO_CALL_AUDIT[row.kind]) {
     // informational call with no enabled window: nothing to expire, only the audited escalation
     await db.insert(schema.eventsAudit).values({
-      type: "booking.cancelled.call.escalated",
+      type: `${INFO_CALL_AUDIT[row.kind]}.escalated`,
       entityType: "booking",
       entityId: row.bookingId ?? undefined,
       actorRole: "system",
@@ -390,8 +429,8 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
   const [row] = await db.select().from(notificationsOutbox).where(eq(notificationsOutbox.id, input.outboxId));
   if (!row) return;
   const isBookingNotice = row.kind === "booking.notice";
-  // informational calls (no tools): the booking notice and «annullata dal giocatore» share the retry policy; only the audit names differ
-  const isNotice = isBookingNotice || row.kind === "gestore.booking_cancelled";
+  // informational calls (no tools): the booking notice, «annullata dal giocatore» and the outcome of a move request share the retry policy; only the audit names differ
+  const isNotice = isBookingNotice || row.kind in INFO_CALL_AUDIT;
   const isFallback = row.kind === "check.fallback_call";
   const isMove = row.kind === "move.fallback_call";
   if (!isNotice && !isFallback && !isMove) return;
@@ -401,7 +440,7 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
   const entity = isNotice || isMove
     ? { entityType: "booking", entityId: row.bookingId ?? undefined }
     : { entityType: "check", entityId: typeof payload.checkId === "string" ? payload.checkId : undefined };
-  const prefix = isBookingNotice ? "booking.notice" : isNotice ? "booking.cancelled.call" : isMove ? "booking.move.fallback_call" : "availability.check.fallback_call";
+  const prefix = isBookingNotice ? "booking.notice" : isNotice ? INFO_CALL_AUDIT[row.kind]! : isMove ? "booking.move.fallback_call" : "availability.check.fallback_call";
   const requestId = isMove && typeof payload.requestId === "string" ? payload.requestId : undefined;
   if (isMove && !requestId) return; // a move call row always names its request
   const withRequest = (p: Record<string, unknown>) => (requestId ? { requestId, ...p } : p);
@@ -517,9 +556,11 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
   }
 
   let notBefore = new Date(now.getTime() + domainConfig.phoneRetryIntervalMin * 60_000);
-  if ((isFallback || isMove || row.kind === "gestore.booking_cancelled") && row.structureId) {
-    // retries of a fallback question (and of the «annullata dal giocatore» call) stay inside the allowed call windows
-    const inWindow = await nextCallTime(row.structureId, notBefore);
+  // the player's call row has no structureId: its windows are the default ones
+  const playerCall = isMove && payload.recipientRole === "player";
+  if ((isFallback || isMove || (row.kind in INFO_CALL_AUDIT)) && (row.structureId || playerCall)) {
+    // retries of a fallback question (and of the informational calls to the gestore) stay inside the allowed call windows
+    const inWindow = playerCall ? nextDefaultCallTime(notBefore) : await nextCallTime(row.structureId!, notBefore);
     if (!inWindow) {
       // no enabled window: no retry can be placed, so the check expires like when the retries run out
       await db.insert(schema.eventsAudit).values({
@@ -545,12 +586,12 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
     });
     return;
   }
-  // «annullata dal giocatore»: a call after the game's start time is pointless
-  if (row.kind === "gestore.booking_cancelled") {
+  // «annullata dal giocatore» / esito dello spostamento: a call after the game's start time is pointless
+  if (row.kind in INFO_CALL_AUDIT) {
     const startAt = typeof payload.startAt === "string" ? Date.parse(payload.startAt) : NaN;
     if (Number.isFinite(startAt) && notBefore.getTime() >= startAt) {
       await db.insert(schema.eventsAudit).values({
-        type: "booking.cancelled.call.expired",
+        type: `${INFO_CALL_AUDIT[row.kind]}.expired`,
         ...entity,
         actorRole: "system",
         payload: { attempts: attempt, reason: "game_started" },

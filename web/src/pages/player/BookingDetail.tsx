@@ -86,6 +86,21 @@ export function BookingDetail() {
     },
   });
 
+  // risposta alla richiesta della struttura: una chiave per tentativo e risposta
+  const answerKey = useRef(newIdempotencyKey());
+  const answer = useMutation({
+    mutationFn: (a: { requestId: string; answer: "accept" | "decline" }) => api.moveRequests.answer(a.requestId, { answer: a.answer }, `${answerKey.current}:${a.answer}`),
+    onSuccess: (r, a) => {
+      toast(r.status === "declined" || a.answer === "decline" ? t("player.move.declined") : t("player.move.accepted"));
+      void qc.invalidateQueries({ queryKey: ["bookings"] });
+    },
+    onError: (e) => {
+      const code = errorCode(e);
+      toast(code === "not_available" ? t("player.move.notAvailable") : code === "not_pending" || code === "expired" ? t("player.move.stale") : t("err.generic"));
+      void qc.invalidateQueries({ queryKey: ["bookings"] });
+    },
+  });
+
   // «Cerca un altro campo» (S3b): nuova ricerca per lo stesso orario con le altre strutture della ricerca d'origine
   const retry = useMutation({
     mutationFn: () => api.player.retrySearch(bookingId),
@@ -207,6 +222,32 @@ export function BookingDetail() {
               <InfoNote>{t("player.move.pending", { slot: `${dayOf(b.moveRequest.toStartAt)} · ${rangeOf(b.moveRequest.toStartAt, b.moveRequest.toEndAt)}` })}</InfoNote>
               <ActionButton variant="tertiary" disabled={withdraw.isPending} onClick={() => withdraw.mutate(b.moveRequest!.id)}>
                 {t("player.move.withdraw")}
+              </ActionButton>
+            </>
+          )}
+          {moveRequests && b.moveRequest?.requestedBy === "gestore" && (
+            <>
+              <InfoNote>
+                {[
+                  t("player.move.fromStructure", {
+                    slot: [
+                      `${dayOf(b.moveRequest.toStartAt)} · ${rangeOf(b.moveRequest.toStartAt, b.moveRequest.toEndAt)}`,
+                      b.moveRequest.toFieldId !== b.fieldId ? b.moveRequest.toFieldName : "",
+                      b.moveRequest.toPriceCents !== b.priceCents ? euro(b.moveRequest.toPriceCents) : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  }),
+                  b.moveRequest.note ? t("player.move.note", { note: b.moveRequest.note }) : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              </InfoNote>
+              <ActionButton disabled={answer.isPending} onClick={() => answer.mutate({ requestId: b.moveRequest!.id, answer: "accept" })}>
+                {t("player.move.accept")}
+              </ActionButton>
+              <ActionButton variant="secondary" disabled={answer.isPending} onClick={() => answer.mutate({ requestId: b.moveRequest!.id, answer: "decline" })}>
+                {t("player.move.decline")}
               </ActionButton>
             </>
           )}

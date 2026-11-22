@@ -1,0 +1,322 @@
+/**
+ * S7 (Trello #79/#80): Orietta e lo spostamento chiesto dal GESTORE. Il gestore propone («Invia richiesta», `move:<proposalId>`, anche un
+ * altro campo con il suo prezzo), il giocatore risponde con `answer_move_request` (accettare solo con la conferma `moveans:<id>:accept`,
+ * rifiutare no): un «sì» scritto dopo l'avviso passa dall'azione silenziosa di S4 e dalla regola «waiting».
+ */
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { ChatAction, ChatWidget } from "@cecampo/shared";
+import { World, bookingOfSearch, closeDb, db, delegate, hasDb, migrateOnce, outbox, resetConfig, schema, search, slot } from "./helpers";
+import { handleTurn, type TurnResult } from "../../src/agent";
+import { toolsForRole, openaiTools } from "../../src/agent/tools";
+import { buildInstructions } from "../../src/agent/prompt";
+import { flushNotices, processRow } from "../../src/channels/dispatcher";
+import { requestMove, setDomainConfig } from "../../src/domain";
+import { setOpenAIClient } from "../../src/metering/providers/openai";
+import type { AgentScope } from "../../src/agent/state";
+
+type Step = (params: { input: unknown; instructions?: string }) => { text?: string; calls?: Array<{ name: string; args: unknown }> };
+
+function fakeOpenAI(script: Step[] = []) {
+  const instructions: string[] = [];
+  let n = 0;
+  setOpenAIClient({
+    conversations: {
+      create: async () => ({ id: `conv_fake_${Math.random().toString(36).slice(2, 8)}` }),
+      items: { create: async () => ({ data: [], first_id: `item_${++n}` }) },
+    },
+    responses: {
+      create: async (params: { input: unknown; instructions?: string }) => {
+        instructions.push(params.instructions ?? "");
+        const step = script.shift();
+        if (!step) throw new Error("fake model: script exhausted");
+        const r = step(params);
+        return {
+          id: `resp_fake_${Math.random().toString(36).slice(2, 10)}`,
+          output: (r.calls ?? []).map((c, i) => ({ type: "function_call", call_id: `call_${++n}_${i}`, name: c.name, arguments: JSON.stringify(c.args) })),
+          output_text: r.text ?? "",
+          usage: { input_tokens: 10, output_tokens: 5, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } },
+        };
+      },
+    },
+  } as never);
+  return { instructions, remaining: () => script.length };
+}
+
+const actionsOf = (w: ChatWidget): ChatAction[] => (w.type === "actions" ? w.actions : w.type === "result_card" ? (w.actions ?? []) : []);
+const allActions = (r: TurnResult) => r.messages.flatMap((m) => m.widgets.flatMap(actionsOf));
+const find = (r: TurnResult, label: string) => {
+  const a = allActions(r).find((x) => x.label === label);
+  if (!a) throw new Error(`action "${label}" not found in ${JSON.stringify(allActions(r).map((x) => x.label))}`);
+  return a;
+};
+const phoneNo = () => `+39333${Math.floor(1000000 + Math.random() * 8999999)}`;
+const ymd = (d: Date) => d.toISOString().slice(0, 10);
+const hhmm = (d: Date) => new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", hour: "2-digit", minute: "2-digit" }).format(d);
+const romeYmd = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+
+describe.skipIf(!hasDb)("S7: Orietta e lo spostamento chiesto dal gestore", () => {
+  const worlds: World[] = [];
+  const world = () => {
+    const w = new World();
+    worlds.push(w);
+    return w;
+  };
+  beforeAll(async () => {
+    await migrateOnce();
+  });
+  beforeEach(() => {
+    resetConfig();
+    setDomainConfig({ moveRequests: true });
+  });
+  afterAll(async () => {
+    await flushNotices();
+    setDomainConfig({ moveRequests: false });
+    setOpenAIClient(null);
+    for (const w of worlds) await w.cleanup();
+    await closeDb();
+  });
+
+  const gestoreActor = (id: string) => ({ userId: id, role: "gestore" as const, channel: "pwa" as const });
+  const requestOf = async (bookingId: string) => (await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.bookingId, bookingId)))[0];
+  const convOf = async (channel: string, key: string) => (await db.select().from(schema.conversations).where(and(eq(schema.conversations.channel, channel), eq(schema.conversations.externalKey, key))))[0];
+  const scopeOf = (c: { scope: unknown } | undefined) => (c!.scope as { agent: AgentScope }).agent;
+  const bookingRow = async (id: string) => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, id)))[0]!;
+
+  async function booked(day: number) {
+    const w = world();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const f2 = await w.field(s.id, { priceCents: 9500, name: `Arena-${w.tag}` });
+    const start = slot(day, 20);
+    await delegate(s, f.id, start);
+    const p = await w.player({ order: [f.id], auto: true });
+    const b = (await bookingOfSearch((await search(p.id, start)).id))!;
+    await db.update(schema.notificationsOutbox).set({ status: "sent" }).where(eq(schema.notificationsOutbox.bookingId, b.id));
+    return { w, s, f, f2, p, b, start };
+  }
+  type X = Awaited<ReturnType<typeof booked>>;
+
+  /** Il gestore ha proposto lo spostamento (campo 2 alle 22:00) e l'avviso e' arrivato al giocatore su WhatsApp. */
+  async function askedByGestore(day: number, opts: { whatsapp?: boolean } = {}) {
+    const x = await booked(day);
+    const phone = phoneNo();
+    if (opts.whatsapp !== false) await db.insert(schema.channelLinks).values({ userId: x.p.id, provider: "whatsapp", externalUserId: phone, chatId: phone, isPrimary: true });
+    const to = slot(day, 22);
+    const r = await requestMove({ bookingId: x.b.id, startAt: to, fieldId: x.f2.id, note: "Serve il campo", actor: gestoreActor(x.s.gestoreId) });
+    expect(r.status).toBe("requested");
+    const [row] = await outbox({ kind: "player.move_request", userId: x.p.id });
+    fakeOpenAI();
+    await processRow({ ...row!, attempts: 1 });
+    await flushNotices();
+    return { ...x, phone, to, requestId: (r as { requestId: string }).requestId };
+  }
+
+  it("flag spento: request_move (gestore) e answer_move_request (giocatore) non sono esposti; acceso, ci sono", () => {
+    const names = (role: "player" | "gestore") => toolsForRole(role).map((t) => t.name);
+    expect(names("gestore")).toContain("request_move");
+    expect(names("player")).toContain("answer_move_request");
+    setDomainConfig({ moveRequests: false });
+    expect(names("gestore")).not.toContain("request_move");
+    expect(names("player")).not.toContain("answer_move_request");
+    expect(openaiTools("gestore").map((t) => t.name)).not.toContain("request_move");
+  });
+
+  it("gestore: request_move propone «Invia richiesta» con codice, campo, orari e prezzo (nessuna scrittura); il tocco manda la richiesta al giocatore", async () => {
+    const x = await booked(190);
+    const to = slot(190, 22);
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "request_move", args: { booking: x.b.code, date: romeYmd(to), time: hhmm(to), field_id: x.f2.id, note: "Serve il campo" } }] }),
+      () => ({ text: "Confermi?" }),
+    ]);
+    const r1 = await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "pwa", externalKey: x.s.gestoreId, input: { text: "sposta la partita sull'altro campo alle 22" } });
+    expect(fake.remaining()).toBe(0);
+    expect(await requestOf(x.b.id)).toBeUndefined();
+    const info = r1.messages.flatMap((m) => m.widgets).find((w) => w.type === "info") as { text: string };
+    expect(info.text).toContain(`#${x.b.code}`);
+    expect(info.text).toContain(x.f2.name);
+    expect(info.text).toContain("€ 95");
+    expect(info.text).toContain("Serve il campo");
+    const send = find(r1, "Invia richiesta");
+    const sc1 = scopeOf(await convOf("pwa", x.s.gestoreId));
+    expect(Object.values(sc1.proposals).map((p) => [(p as { kind: string }).kind, (p as { fieldId?: string }).fieldId])).toEqual([["move", x.f2.id]]);
+    expect(Object.values(sc1.pending).map((p) => p.command).sort()).toEqual(["g_move_send", "proposal_cancel"]);
+    const r2 = await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "pwa", externalKey: x.s.gestoreId, input: { actionId: send.id } });
+    expect(r2.plainText).toContain("Richiesta inviata. Ti avviso appena risponde.");
+    const req = (await requestOf(x.b.id))!;
+    expect(req).toMatchObject({ status: "pending", requestedBy: "gestore", requestedByUserId: x.s.gestoreId, toFieldId: x.f2.id, toPriceCents: 9500 });
+    expect((await bookingRow(x.b.id)).fieldId).toBe(x.f.id);
+    expect(await outbox({ kind: "player.move_request", userId: x.p.id })).toHaveLength(1);
+    // la proposta e' consumata
+    const r3 = await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "pwa", externalKey: x.s.gestoreId, input: { actionId: send.id } });
+    expect(r3.plainText).toContain("non è più disponibile");
+    expect(await outbox({ kind: "player.move_request", userId: x.p.id })).toHaveLength(1);
+  });
+
+  it("gestore: stati del tool (campo non valido, stesso orario, già in attesa, orario passato) senza proposte", async () => {
+    const x = await booked(191);
+    const other = await booked(192);
+    const seen: string[] = [];
+    const run = async (args: Record<string, unknown>) => {
+      fakeOpenAI([() => ({ calls: [{ name: "request_move", args }] }), (p) => (seen.push(JSON.stringify(p.input)), { text: "ok" })]);
+      await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "pwa", externalKey: x.s.gestoreId, input: { text: "sposta" } });
+    };
+    await run({ booking: x.b.code, date: romeYmd(slot(191, 22)), time: "22:00", field_id: other.f.id }); // campo di un'altra struttura
+    expect(seen.pop()).toContain("invalid_field");
+    await run({ booking: x.b.code, date: romeYmd(x.start), time: hhmm(x.start) }); // stesso orario e campo
+    expect(seen.pop()).toContain("same_slot");
+    await run({ booking: x.b.code, date: "2020-01-01", time: "20:00" });
+    expect(seen.pop()).toContain("start_in_past");
+    await run({ booking: x.b.code, date: romeYmd(slot(191, 22)), time: "22:00" }); // una proposta valida, poi una richiesta gia' in attesa
+    expect(seen.pop()).toContain("confirmation_requested");
+    expect((await requestMove({ bookingId: x.b.id, startAt: slot(191, 23), actor: gestoreActor(x.s.gestoreId) })).status).toBe("requested");
+    await run({ booking: x.b.code, date: romeYmd(slot(191, 21)), time: "21:00" });
+    expect(seen.pop()).toContain("request_pending");
+    expect(Object.values(scopeOf(await convOf("pwa", x.s.gestoreId)).proposals).length).toBe(1); // solo la proposta valida di prima
+  });
+
+  it("giocatore su WhatsApp: l'avviso arma un «sì»/«no» silenzioso (p_move_answer), lastNotice con la richiesta, testo con il prezzo e nota per il modello", async () => {
+    const x = await askedByGestore(193);
+    const conv = (await convOf("whatsapp", x.phone))!;
+    const sc = scopeOf(conv);
+    expect(sc.lastNotice).toMatchObject({ kind: "player.move_request", bookingId: x.b.id, requestId: x.requestId });
+    expect(Object.values(sc.pending).map((p) => [p.command, p.args.answer]).sort()).toEqual([["p_move_answer", "accept"], ["p_move_answer", "decline"]]);
+    expect(sc.last!.options.map((o) => [o.silent, o.yes, o.no])).toEqual([[true, true, undefined], [true, undefined, true]]);
+    const msgs = await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, conv.id));
+    expect(msgs[0]!.text).toContain("Richiesta di spostamento");
+    expect(msgs[0]!.text).toContain("Prezzo: € 95");
+    expect(msgs[0]!.text).toContain("Rispondimi sì o no");
+    expect(sc.notes.join(" ")).toContain("chiede di spostare la prenotazione");
+    expect(sc.notes.join(" ")).toContain("Il prezzo diventa");
+    expect(sc.notes.join(" ")).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+  });
+
+  it("giocatore: «sì» scritto autorizza SOLO l'accettazione di quella richiesta; il modello chiama answer_move_request e la prenotazione passa al campo nuovo con il prezzo nuovo", async () => {
+    const x = await askedByGestore(194);
+    let instructions = "";
+    fakeOpenAI([
+      (p) => ((instructions = String(p.instructions)), { calls: [{ name: "answer_move_request", args: { answer: "accept" } }] }),
+      () => ({ text: "Fatto." }),
+    ]);
+    await handleTurn({ userId: x.p.id, role: "player", channel: "whatsapp", externalKey: x.phone, input: { text: "sì" } });
+    expect(instructions).toContain(`moveans:${x.requestId}:accept`);
+    expect(instructions).toContain("richiesta della struttura di spostare la partita");
+    expect((await requestOf(x.b.id))!.status).toBe("accepted");
+    const b = await bookingRow(x.b.id);
+    expect(b).toMatchObject({ fieldId: x.f2.id, priceCents: 9500, code: x.b.code });
+    expect(b.startAt.getTime()).toBe(x.to.getTime());
+    // il gestore riceve l'esito
+    const res = await outbox({ kind: "gestore.move_result", structureId: x.s.id });
+    expect(res.map((o) => (o.payload as { outcome: string }).outcome)).toEqual(["accepted"]);
+    expect(Object.values(scopeOf(await convOf("whatsapp", x.phone)).pending).filter((p) => p.command === "p_move_answer")).toHaveLength(0);
+  });
+
+  it("giocatore: senza il «sì» il modello non accetta (conferma «Accetta lo spostamento» col campo e il prezzo); un «no» rifiuta e il gestore e' avvisato", async () => {
+    const x = await askedByGestore(195);
+    const seen: string[] = [];
+    fakeOpenAI([() => ({ calls: [{ name: "answer_move_request", args: { answer: "accept", booking: x.b.code } }] }), (p) => (seen.push(JSON.stringify(p.input)), { text: "Confermi?" })]);
+    const r = await handleTurn({ userId: x.p.id, role: "player", channel: "whatsapp", externalKey: x.phone, input: { text: "forse sì, ma con calma" } });
+    expect(seen[0]).toContain("confirmation_requested");
+    expect(seen[0]).toContain("€ 95");
+    expect(find(r, "Accetta lo spostamento")).toBeTruthy();
+    const info = r.messages.flatMap((m) => m.widgets).find((w) => w.type === "info") as { text: string };
+    expect(info.text).toContain(x.f2.name);
+    expect(info.text).toContain("€ 95");
+    expect((await requestOf(x.b.id))!.status).toBe("pending");
+    fakeOpenAI([() => ({ calls: [{ name: "answer_move_request", args: { answer: "decline", reason: "Non posso" } }] }), () => ({ text: "Va bene." })]);
+    await handleTurn({ userId: x.p.id, role: "player", channel: "whatsapp", externalKey: x.phone, input: { text: "no" } });
+    expect(await requestOf(x.b.id)).toMatchObject({ status: "declined", declineReason: "Non posso" });
+    expect(await bookingRow(x.b.id)).toMatchObject({ fieldId: x.f.id, priceCents: 8000, status: "BOOKED" });
+    const res = await outbox({ kind: "gestore.move_result", structureId: x.s.id });
+    expect(res.map((o) => (o.payload as { outcome: string }).outcome)).toEqual(["declined"]);
+  });
+
+  it("giocatore: il tocco sulle azioni salvate (accetta / rifiuta) esegue e risponde col testo fisso; poi il tocco non vale piu'", async () => {
+    const x = await askedByGestore(196);
+    const conv = (await convOf("whatsapp", x.phone))!;
+    const accept = Object.entries(scopeOf(conv).pending).find(([, p]) => p.args.answer === "accept")![0];
+    const r = await handleTurn({ userId: x.p.id, role: "player", channel: "whatsapp", externalKey: x.phone, input: { actionId: accept } });
+    expect(r.plainText).toContain("Fatto: la prenotazione è spostata.");
+    expect((await requestOf(x.b.id))!.status).toBe("accepted");
+    const again = await handleTurn({ userId: x.p.id, role: "player", channel: "whatsapp", externalKey: x.phone, input: { actionId: accept } });
+    expect(again.plainText).toContain("non è più disponibile");
+
+    const y = await askedByGestore(197);
+    const dec = Object.entries(scopeOf((await convOf("whatsapp", y.phone))!).pending).find(([, p]) => p.args.answer === "decline")![0];
+    const r2 = await handleTurn({ userId: y.p.id, role: "player", channel: "whatsapp", externalKey: y.phone, input: { actionId: dec } });
+    expect(r2.plainText).toContain("Va bene, la prenotazione resta com'è.");
+    expect((await requestOf(y.b.id))!.status).toBe("declined");
+  });
+
+  it("giocatore nella PWA: l'avviso porta la scheda e i pulsanti «Accetta lo spostamento» / «Rifiuta»; il pulsante accetta", async () => {
+    const x = await askedByGestore(198, { whatsapp: false });
+    const conv = (await convOf("pwa", x.p.id))!;
+    const msgs = await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, conv.id));
+    const actions = (msgs.at(-1)!.widgets as ChatWidget[]).flatMap(actionsOf);
+    expect(actions.map((a) => a.label)).toEqual(expect.arrayContaining(["Accetta lo spostamento", "Rifiuta"]));
+    const accept = actions.find((a) => a.label === "Accetta lo spostamento")!;
+    const r = await handleTurn({ userId: x.p.id, role: "player", channel: "pwa", externalKey: x.p.id, input: { actionId: accept.id } });
+    expect(r.plainText).toContain("Fatto: la prenotazione è spostata.");
+    expect((await requestOf(x.b.id))!.status).toBe("accepted");
+  });
+
+  it("S4 «waiting»: con una proposta fresca in attesa l'avviso non arma il «sì» silenzioso e lo dice al modello", async () => {
+    const x = await booked(199);
+    const phone = phoneNo();
+    await db.insert(schema.channelLinks).values({ userId: x.p.id, provider: "whatsapp", externalUserId: phone, chatId: phone, isPrimary: true });
+    // una conferma gia' mostrata e ancora fresca nella chat del giocatore
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: { booking: x.b.code } }] }), () => ({ text: "Confermi di annullare?" })]);
+    await handleTurn({ userId: x.p.id, role: "player", channel: "whatsapp", externalKey: phone, input: { text: "annulla la partita" } });
+    const r = await requestMove({ bookingId: x.b.id, startAt: slot(199, 22), actor: gestoreActor(x.s.gestoreId) });
+    expect(r.status).toBe("requested");
+    const [row] = await outbox({ kind: "player.move_request", userId: x.p.id });
+    fakeOpenAI();
+    await processRow({ ...row!, attempts: 1 });
+    await flushNotices();
+    const sc = scopeOf(await convOf("whatsapp", phone));
+    expect(Object.values(sc.pending).filter((p) => p.command === "p_move_answer")).toHaveLength(0);
+    expect(sc.notes.join(" ")).toContain("c'era in sospeso");
+  });
+
+  it("prompt: giocatore e gestore vedono la richiesta in attesa; l'ultimo avviso sparisce quando non e' piu' in attesa; le regole ci sono solo col flag", async () => {
+    const x = await askedByGestore(200);
+    const tp = { user: { id: x.p.id, role: "player", structureIds: [], name: "x" }, conv: { scope: scopeOf((await convOf("whatsapp", x.phone))!) }, now: new Date(), brand: { agentName: "Gaia", serviceName: "Campo Test" }, authorized: new Set<string>(), channel: "whatsapp" } as never;
+    const pText = await buildInstructions(tp);
+    expect(pText).toContain("la struttura chiede di spostare a");
+    expect(pText).toContain("answer_move_request");
+    expect(pText).toContain("Ultimo avviso in questa chat: richiesta della struttura di spostare la partita");
+    expect(pText).not.toContain("Non puoi telefonare al giocatore");
+    const gConv = { scope: { agent: { proposals: {}, pending: {}, notes: [], noticeKeys: [] } } };
+    const tg = { user: { id: x.s.gestoreId, role: "gestore", structureIds: [x.s.id], name: "G" }, conv: { scope: (gConv.scope as { agent: AgentScope }).agent }, now: new Date(), brand: { agentName: "Gaia", serviceName: "Campo Test" }, authorized: new Set<string>(), channel: "pwa" } as never;
+    const gText = await buildInstructions(tg);
+    expect(gText).toContain("Spostamenti proposti dal gestore, in attesa della risposta del giocatore");
+    expect(gText).toContain("request_move");
+    setDomainConfig({ moveRequests: false });
+    expect(await buildInstructions(tg)).not.toContain("Il gestore può chiedere al giocatore di spostare una partita");
+    setDomainConfig({ moveRequests: true });
+    // richiesta chiusa: l'ultimo avviso non e' piu' nel contesto del giocatore
+    await handleTurn({ userId: x.p.id, role: "player", channel: "whatsapp", externalKey: x.phone, input: { actionId: Object.entries(scopeOf((await convOf("whatsapp", x.phone))!).pending).find(([, p]) => p.args.answer === "decline")![0] } });
+    expect(await buildInstructions(tp)).not.toContain("Ultimo avviso in questa chat: richiesta della struttura");
+  });
+
+  it("gestore.move_result: nella chat WhatsApp del gestore il testo registrato e la nota per il modello (rifiutato: puo' annullare scrivendolo)", async () => {
+    const x = await booked(201);
+    const phone = phoneNo();
+    await db.insert(schema.channelLinks).values({ userId: x.s.gestoreId, provider: "whatsapp", externalUserId: phone, chatId: phone, isPrimary: true });
+    const r = await requestMove({ bookingId: x.b.id, startAt: slot(201, 22), actor: gestoreActor(x.s.gestoreId) });
+    const { answerMoveRequest } = await import("../../src/domain");
+    await answerMoveRequest({ requestId: (r as { requestId: string }).requestId, answer: "decline", actor: { userId: x.p.id, role: "player", channel: "pwa" } });
+    const [row] = await outbox({ kind: "gestore.move_result", structureId: x.s.id });
+    fakeOpenAI();
+    await processRow({ ...row!, attempts: 1 });
+    await flushNotices();
+    const conv = (await convOf("whatsapp", phone))!;
+    const msgs = await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, conv.id));
+    expect(msgs[0]!.text).toMatch(/^Il giocatore non ha accettato lo spostamento #/);
+    expect(msgs[0]!.text).toContain("Se devi annullarla scrivimelo.");
+    const sc = scopeOf(conv);
+    expect(sc.lastNotice).toMatchObject({ kind: "gestore.move_result", bookingId: x.b.id });
+    expect(sc.notes.join(" ")).toContain("rifiutato dal giocatore");
+    expect(sc.notes.join(" ")).toContain("cancel_booking");
+  });
+});

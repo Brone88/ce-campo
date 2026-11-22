@@ -1,11 +1,13 @@
 /** Letture usate da prompt, strumenti e comandi (nessuna scrittura). */
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "../db/client";
 import { pendingMoveRequestsOf, type MoveRequestView } from "../domain/change-requests";
 import { retryOfferFor } from "../domain/retry-search";
 import type { AgentUser } from "./turn";
 
 const { users, structures, structureMembers, fields, playerPrefs, bookings, availabilityChecks, externalEvents, delegations, changeRequests } = schema;
+const toField = alias(schema.fields, "to_field");
 
 export async function loadAgentUser(userId: string, role: "player" | "gestore"): Promise<AgentUser | null> {
   const [u] = await db.select({ id: users.id, name: users.name, role: users.role }).from(users).where(eq(users.id, userId));
@@ -461,12 +463,41 @@ export async function pendingMoveRequestsForStructures(structureIds: string[]): 
   return new Map(rows.map((r) => [r.bookingId, r]));
 }
 
+/** Prenotazioni del giocatore con una richiesta di spostamento della struttura in attesa della sua risposta (id prenotazione -> richiesta). */
+export async function pendingMoveRequestsForPlayer(userId: string): Promise<Map<string, { id: string; bookingId: string }>> {
+  const rows = await db
+    .select({ id: changeRequests.id, bookingId: changeRequests.bookingId })
+    .from(changeRequests)
+    .innerJoin(bookings, eq(bookings.id, changeRequests.bookingId))
+    .where(and(eq(bookings.userId, userId), eq(changeRequests.status, "pending"), eq(changeRequests.requestedBy, "gestore")));
+  return new Map(rows.map((r) => [r.bookingId, r]));
+}
+
+/** Per la richiesta del gestore: il campo della prenotazione, il giocatore e i campi dove si puo' spostare (attivi, stessa struttura e formato). */
+export async function moveTargetsOf(bookingId: string) {
+  const [b] = await db.select({ fieldId: bookings.fieldId, structureId: bookings.structureId, userId: bookings.userId, priceCents: bookings.priceCents, startAt: bookings.startAt }).from(bookings).where(eq(bookings.id, bookingId));
+  if (!b) return undefined;
+  const [from] = await db.select({ footballType: fields.footballType, name: fields.name }).from(fields).where(eq(fields.id, b.fieldId));
+  const targets = from
+    ? await db
+        .select({ id: fields.id, name: fields.name, price90Cents: fields.price90Cents })
+        .from(fields)
+        .where(and(eq(fields.structureId, b.structureId), eq(fields.footballType, from.footballType), eq(fields.status, "active")))
+        .orderBy(asc(fields.name))
+    : [];
+  return { ...b, fromFieldName: from?.name ?? "", targets };
+}
+
 export interface GestoreMoveContext {
+  requestedBy: "player" | "gestore";
   code: string;
   structureName: string;
   fieldName: string;
   startAt: Date;
   endAt: Date;
+  toFieldId: string;
+  fromFieldId: string;
+  toFieldName: string;
   toStartAt: Date;
   toEndAt: Date;
   toPriceCents: number;
@@ -479,21 +510,26 @@ export interface GestoreMoveContext {
 export async function gestoreMoveRequestsContext(structureIds: string[], limit = 8): Promise<GestoreMoveContext[]> {
   if (structureIds.length === 0) return [];
   const rows = await db
-    .select({ r: changeRequests, b: bookings, fieldName: fields.name, structureName: structures.name, playerName: users.name })
+    .select({ r: changeRequests, b: bookings, fieldName: fields.name, toFieldName: toField.name, structureName: structures.name, playerName: users.name })
     .from(changeRequests)
     .innerJoin(bookings, eq(bookings.id, changeRequests.bookingId))
     .innerJoin(fields, eq(fields.id, bookings.fieldId))
+    .innerJoin(toField, eq(toField.id, changeRequests.toFieldId))
     .innerJoin(structures, eq(structures.id, changeRequests.structureId))
     .leftJoin(users, eq(users.id, bookings.userId))
-    .where(and(inArray(changeRequests.structureId, structureIds), eq(changeRequests.status, "pending"), eq(changeRequests.requestedBy, "player")))
+    .where(and(inArray(changeRequests.structureId, structureIds), eq(changeRequests.status, "pending")))
     .orderBy(asc(bookings.startAt))
     .limit(limit);
   return rows.map((x) => ({
+    requestedBy: x.r.requestedBy,
+    toFieldId: x.r.toFieldId,
+    toFieldName: x.toFieldName,
     code: x.b.code,
     structureName: x.structureName,
     fieldName: x.fieldName,
     startAt: x.b.startAt,
     endAt: x.b.endAt,
+    fromFieldId: x.r.fromFieldId,
     toStartAt: x.r.toStartAt,
     toEndAt: x.r.toEndAt,
     toPriceCents: x.r.toPriceCents,

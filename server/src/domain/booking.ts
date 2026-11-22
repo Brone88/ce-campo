@@ -6,11 +6,11 @@ import { canActOnStructure } from "./access";
 import { slotLabels } from "./arbitration";
 import type { Actor, CommandResult } from "./commands";
 import { evaluateOptionTx } from "./availability";
-import { closePendingRequestInTx } from "./change-requests";
+import { closePendingRequestInTx, pendingTargetFields } from "./change-requests";
 import { closeOpenConflictInTx } from "./conflict";
 import { enqueueNotification } from "./ports";
 import { ACTIVE_SEARCH, type BookingRow } from "./slots";
-import { audit, claimKey, lockField, lockFields, runTx, type Ctx } from "./tx";
+import { audit, claimKey, lockFields, runTx, type Ctx } from "./tx";
 
 const { bookings, searchOptions, searches, users, operations } = schema;
 
@@ -58,9 +58,10 @@ export async function releaseBooking(bookingId: string, actor: Actor, reason = "
   if (!b) return { status: "rejected", reason: "not_found" };
   if (!(await canActOnStructure(actor, b.structureId))) return { status: "rejected", reason: "forbidden" };
   const reopen: string[] = [];
+  // a pending move request of this booking can hold another field: both are locked together, in order
   const res = await runTx(async (c) => {
     const { tx } = c;
-    await lockField(tx, b.fieldId);
+    await lockFields(tx, [b.fieldId, ...(await pendingTargetFields({ bookingId: b.id }))]);
     const upd = await tx
       .update(bookings)
       .set({
@@ -108,9 +109,10 @@ export async function cancelBookingByPlayer(input: {
   const [b] = await db.select().from(bookings).where(eq(bookings.id, input.bookingId));
   if (!b) return { status: "not_found" };
   if (b.userId !== input.userId) return { status: "forbidden" };
+  // a pending move request of this booking (asked by the gestore) can hold another field: both are locked together, in order
   return runTx(async (c) => {
     const { tx } = c;
-    await lockFields(tx, [b.fieldId]);
+    await lockFields(tx, [b.fieldId, ...(await pendingTargetFields({ bookingId: b.id }))]);
     const [fresh] = await tx.select().from(bookings).where(eq(bookings.id, b.id)).for("update");
     if (!fresh) return { status: "not_found" as const };
     if (fresh.userId !== input.userId) return { status: "forbidden" as const };

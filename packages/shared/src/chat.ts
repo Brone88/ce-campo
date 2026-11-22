@@ -41,6 +41,8 @@ export const CHAT_COMMANDS = [
   "p_booking_cancel",
   "p_booking_keep",
   "p_move_send",
+  "p_move_answer",
+  "g_move_send",
   "g_move_answer",
   "retry_search",
   "retry_skip",

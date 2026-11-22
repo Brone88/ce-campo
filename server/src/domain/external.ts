@@ -13,7 +13,7 @@ import type { Actor, CommandResult } from "./commands";
 import { evaluateOptionTx } from "./availability";
 import { openConflict } from "./conflict";
 import { closeCheckOps } from "./arbitration";
-import { declineRequestsOnSlotInTx } from "./change-requests";
+import { declineRequestsOnSlotInTx, pendingTargetFields } from "./change-requests";
 import { closeOp, openOp } from "./metering";
 import { enqueueNotification } from "./ports";
 import { refreshSearch } from "./searchState";
@@ -28,7 +28,7 @@ import {
   slotInfo,
   upsertSlot,
 } from "./slots";
-import { audit, claimKey, lockField, queueReevaluate, runTx, type Ctx } from "./tx";
+import { audit, claimKey, lockField, lockFields, queueReevaluate, runTx, type Ctx } from "./tx";
 
 const { externalEvents, bookings, searchOptions, searches, delegationSlots, fields } = schema;
 
@@ -75,7 +75,7 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
   const eventId = ev!.id;
 
   // a real occupation over the slot of a pending move request: the request cannot be accepted any more
-  if (p.source !== MOVE_HOLD_SOURCE) await declineRequestsOnSlotInTx(c, p.fieldId, p.from, p.to, p.skipBookingId);
+  if (p.source !== MOVE_HOLD_SOURCE) await declineRequestsOnSlotInTx(c, p.fieldId, p.from, p.to, p.skipBookingId, p.actor);
 
   // 1. open verifications on overlapping slots are moot
   const cancelled = await cancelChecks(c, p.fieldId, p.from, p.to, "external_busy");
@@ -215,9 +215,10 @@ export async function recordExternalEvent(input: RecordExternalEventInput): Prom
   if (!(await canActOnStructure(input.actor, input.structureId))) return { status: "rejected", reason: "forbidden" };
 
   const op = await openOp("external_event", { structureId: input.structureId, actor: input.actor });
+  // an event over a booking closes its pending move request, whose block can be on another field: locked together, in order
   const run = () =>
     runTx(async (c) => {
-      await lockField(c.tx, input.fieldId);
+      await lockFields(c.tx, [input.fieldId, ...(await pendingTargetFields({ fromFieldId: input.fieldId }))]);
       if (!(await claimKey(c.tx, input.idempotencyKey, "recordExternalEvent"))) return { status: "duplicate" } as RecordExternalEventResult;
       const r = await markBusy(c, {
         fieldId: input.fieldId,
@@ -400,7 +401,7 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
   let reopened: string[] = [];
   const run = () =>
     runTx(async (c) => {
-      await lockField(c.tx, ev.fieldId);
+      await lockFields(c.tx, [ev.fieldId, ...(await pendingTargetFields({ fromFieldId: ev.fieldId }))]);
       const [fresh] = await c.tx.select().from(externalEvents).where(eq(externalEvents.id, ev.id)).for("update");
       if (!fresh || fresh.releasedAt) return { status: "duplicate" } as UpdateExternalEventResult;
       const r = await markBusy(c, {

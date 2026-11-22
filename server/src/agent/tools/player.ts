@@ -2,17 +2,17 @@
 import { z } from "zod";
 import type { TurnCtx } from "../turn";
 import { FOOTBALL_TYPES, FootballTypeSchema } from "@cecampo/shared";
-import { getActiveSearch, getRecentNoAvailability, loadCatalog, pendingRequestRow, previewSearch, structureOrder } from "../../domain";
+import { getActiveSearch, getRecentNoAvailability, loadCatalog, pendingMoveRequestsOf, pendingRequestRow, previewSearch, structureOrder } from "../../domain";
 import { domainConfig, SLOT_MS } from "../../domain/config";
 import { localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { matchByName, stripLeadingArticles } from "../../domain/names";
 import { setPlayerHome } from "../../domain/prefs";
 import { dedupeByLabel } from "../../routes/api/geo";
 import { geocode } from "../../metering/providers/photon";
-import { acceptAlt, cancelOwnBooking, declineAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, retrySearch, sendMoveRequest, startSearch, proposeSearch } from "../commands";
+import { acceptAlt, answerMoveCmd, cancelOwnBooking, declineAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, retrySearch, sendMoveRequest, startSearch, proposeSearch } from "../commands";
 import { draftToSearch, publicDraft } from "../draft";
 import { euro, slotLabel } from "../format";
-import { playerBooking, playerBookings, playerContext, resolvePlayerBooking, type BookingRowView } from "../queries";
+import { pendingMoveRequestsForPlayer, playerBooking, playerBookings, playerContext, resolvePlayerBooking, type BookingRowView } from "../queries";
 import { hasLiveConflict, newId, type DraftState } from "../state";
 import { bookingCard, searchWidgets } from "../widgets";
 import { bool, defineTool, num, obj, oneOf, str } from "./types";
@@ -471,6 +471,49 @@ export const playerTools = [
         ],
       });
       return { status: "confirmation_requested", proposal_id: id, booking: b.code, resolved_by: found.resolvedBy };
+    },
+  }),
+
+  defineTool({
+    name: "answer_move_request",
+    roles: ["player"],
+    enabled: () => domainConfig.moveRequests,
+    description:
+      "Risponde alla richiesta della STRUTTURA di spostare la partita del giocatore (avviso «Richiesta di spostamento»). answer 'accept' sposta la prenotazione al nuovo orario (e al nuovo campo, con il nuovo prezzo se cambia): mostra la conferma «Accetta lo spostamento» e accetta SOLO dopo la conferma esplicita del giocatore in questo messaggio (un «sì» all'avviso). answer 'decline' rifiuta (reason facoltativo): la prenotazione resta com'è. Senza booking usa la prenotazione dell'ultimo avviso della chat o l'unica con una richiesta in attesa (nessuna: no_pending_request; più d'una: which_booking, non inventare il codice). La struttura viene avvisata dell'esito.",
+    parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)"), answer: oneOf(["accept", "decline"], "accept = accetta lo spostamento, decline = rifiuta"), reason: str("Motivo del rifiuto (facoltativo)") }, ["answer"]),
+    schema: z.object({ booking: z.string().min(3).max(64).optional(), answer: z.enum(["accept", "decline"]), reason: z.string().max(300).optional() }).strict(),
+    async run(t, a) {
+      const pending = await pendingMoveRequestsForPlayer(t.user.id);
+      if (pending.size === 0) return { status: "no_pending_request" };
+      // senza codice: l'ultimo avviso se e' una richiesta ancora in attesa, altrimenti l'unica richiesta in attesa, altrimenti quale
+      const fromNotice = !a.booking && t.conv.scope.lastNotice?.kind === "player.move_request" ? t.conv.scope.lastNotice.bookingId : undefined;
+      const ref = a.booking ?? (fromNotice && pending.has(fromNotice) ? fromNotice : pending.size === 1 ? [...pending.keys()][0] : undefined);
+      if (!ref) {
+        const all = await playerBookings(t.user.id);
+        return whichBooking(t, all.filter((b) => pending.has(b.id)));
+      }
+      const r = await resolvePlayerBooking(t, ref, { relevant: () => true });
+      if (r.status !== "ok") return { status: r.status === "not_found" ? "not_found" : "no_pending_request" };
+      const b = r.booking;
+      const req = pending.get(b.id);
+      if (!req) return { status: "no_pending_request", booking: b.code };
+      if (a.answer === "accept" && requireAuth(t, `moveans:${req.id}:accept`)) {
+        const move = (await pendingMoveRequestsOf([b.id])).get(b.id);
+        const to = move ? slotLabel(new Date(move.toStartAt), new Date(move.toEndAt)) : "";
+        const newField = move && move.toFieldId !== b.fieldId ? ` · ${move.toFieldName}` : "";
+        const price = move && move.toPriceCents !== b.priceCents ? ` · ${euro(move.toPriceCents)}` : "";
+        t.widgets.push({ type: "info", text: `La struttura chiede di spostare la tua partita #${b.code} (${b.fieldName} · ${slotLabel(b.startAt, b.endAt)})${to ? ` a ${to}${newField}${price}` : ""}.` });
+        t.widgets.push({
+          type: "actions",
+          actions: [
+            t.act(t.c.label.acceptMove, "primary", "p_move_answer", { requestId: req.id, bookingId: b.id, answer: "accept" }, { yes: true }),
+            t.act(t.c.label.declineMove, "secondary", "p_move_answer", { requestId: req.id, bookingId: b.id, answer: "decline" }, { no: true }),
+          ],
+        });
+        return { status: "confirmation_requested", booking: b.code, resolved_by: r.resolvedBy, ...(move && move.toPriceCents !== b.priceCents ? { new_price: euro(move.toPriceCents) } : {}) };
+      }
+      const done = await answerMoveCmd(t, req.id, a.answer, a.reason?.trim() || undefined);
+      return { status: done.ok ? "done" : "refused", ...(done.status ? { result: done.status } : {}), message: done.text };
     },
   }),
 

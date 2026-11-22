@@ -467,4 +467,69 @@ describe("spostamento della partita (Trello #79/#80 S6a)", () => {
       expect(r.waTemplate!.bodyParams.every((x) => x.length > 0)).toBe(true);
     }
   });
+  it("player.move_request: stesso campo senza prezzo; altro campo con «Prezzo» e il campo nel nuovo orario; template con 5 parametri (Trello #79/#80 S7)", () => {
+    const p = { ...base, counterpartName: "Sporting", toStartAt: "2026-11-06T21:00:00Z", toEndAt: "2026-11-06T22:30:00Z", fromPriceCents: 8000, toPriceCents: 8000, toFieldName: "Campo 1", note: "Serve il campo" };
+    const same = renderNotification("player.move_request", p, brand);
+    expect(same.title).toBe("Richiesta di spostamento");
+    expect(same.buttons).toEqual([]);
+    const lines = same.text.split("\n");
+    expect(lines[0]).toBe("Richiesta di spostamento #CC-7K4M");
+    expect(lines).toContain("Da: Sporting");
+    expect(lines).toContain("Campo: Sporting · Campo 1");
+    expect(lines.some((l) => l.startsWith("Prezzo:"))).toBe(false);
+    expect(lines).toContain("Messaggio: «Serve il campo»");
+    expect(lines.at(-1)).toBe("Rispondimi sì o no. Finché non rispondi la prenotazione resta com'è.");
+    expect(same.waTemplate).toMatchObject({ key: "moveRequest", quickReplies: [] });
+    expect(same.waTemplate!.bodyParams).toHaveLength(5);
+    expect(same.waTemplate!.bodyParams[1]).toBe("Sporting");
+    expect(same.waTemplate!.bodyParams[4]).not.toContain("prezzo");
+    const other = renderNotification("player.move_request", { ...p, toFieldName: "Arena", toPriceCents: 9500 }, brand);
+    const ol = other.text.split("\n");
+    expect(ol.find((l) => l.startsWith("Nuovo orario proposto: "))).toMatch(/, Arena$/);
+    expect(ol).toContain("Prezzo: € 95");
+    expect(other.waTemplate!.bodyParams[4]).toMatch(/ · Arena · prezzo € 95$/);
+    expect(other.waTemplate!.bodyParams.every((x) => x.length > 0)).toBe(true);
+  });
+
+  it("gestore.move_result: accettata, rifiutata (con l'invito a scrivere), scaduta, non piu' possibile; template esito_spostamento e apertura vocale", () => {
+    const p = { ...base, playerName: "Luca Rossi" };
+    const dec = renderNotification("gestore.move_result", { ...p, outcome: "declined" }, brand);
+    expect(dec.title).toBe("Esito dello spostamento");
+    expect(dec.text).toMatch(/^Il giocatore non ha accettato lo spostamento #CC-7K4M\. La prenotazione resta .+\. Se devi annullarla scrivimelo\.$/);
+    expect(dec.waTemplate!.bodyParams[1]).toBe("rifiutata");
+    const acc = renderNotification("gestore.move_result", { ...p, outcome: "accepted" }, brand);
+    expect(acc.text).toMatch(/^Spostamento accettato #CC-7K4M\. La prenotazione ora è .+, Sporting · Campo 1\.$/);
+    expect(acc.waTemplate!.bodyParams[1]).toBe("accettata");
+    const exp = renderNotification("gestore.move_result", { ...p, outcome: "expired" }, brand);
+    expect(exp.text).toMatch(/^Nessuna risposta alla richiesta di spostamento #CC-7K4M\. La prenotazione resta .+\.$/);
+    expect(exp.waTemplate!.bodyParams[1]).toBe("scaduta senza risposta");
+    const un = renderNotification("gestore.move_result", { ...p, outcome: "unavailable" }, brand);
+    expect(un.text).toMatch(/^Lo spostamento #CC-7K4M non è più possibile: il nuovo orario non è più libero\. La prenotazione resta .+\.$/);
+    for (const r of [dec, acc, exp, un]) {
+      expect(r.buttons).toEqual([]);
+      expect(r.waTemplate).toMatchObject({ key: "moveResult", quickReplies: [] });
+      expect(r.waTemplate!.bodyParams).toHaveLength(4);
+      expect(r.voiceVariables).toMatchObject({ call_mode: "move_result", call_purpose: "move_result", booking_code: "C, C, 7, K, 4, M", player_name: "Luca Rossi" });
+      expect(r.voiceVariables.opening_line).toMatch(/^Buongiorno, sono Gaia, l'assistente virtuale di Campo Test\. .+ Buona giornata\.$/);
+    }
+    expect(dec.voiceVariables.opening_line).toContain("Il giocatore non ha accettato lo spostamento della prenotazione C, C, 7, K, 4, M di Luca Rossi");
+    expect(dec.voiceVariables.opening_line).toContain("Se devi annullarla puoi farlo dall'app o scrivendomi.");
+    expect(acc.voiceVariables.opening_line).toContain("Il giocatore ha accettato lo spostamento della prenotazione C, C, 7, K, 4, M di Luca Rossi: ora è Campo 1, ");
+    expect(baseVoiceVariables("move_result", brand).call_purpose).toBe("move_result");
+  });
+
+  it("move.fallback_call al giocatore: apertura «Buongiorno {nome}…» con struttura, orari, campo nuovo e prezzo solo se cambiano", () => {
+    const p = { ...base, recipientRole: "player", calleeName: "Luca", counterpartName: "Sporting", toStartAt: "2026-11-06T21:00:00Z", toEndAt: "2026-11-06T22:30:00Z", newFieldName: "Campo 1", priceCents: 8000, toPriceCents: 8000 };
+    const same = renderNotification("move.fallback_call", p, brand);
+    expect(same.voiceVariables).toMatchObject({ call_mode: "move_request", callee_role: "player", callee_name: "Luca", counterpart_name: "Sporting", player_name: "", new_field_name: "" });
+    expect(same.voiceVariables.opening_line).toMatch(/^Buongiorno Luca, sono Gaia, l'assistente virtuale di Campo Test\. Sporting chiede di spostare la tua partita da .+ a .+\. Ti va bene\?$/);
+    expect(same.voiceVariables.opening_line).not.toContain("prezzo");
+    const campo2 = renderNotification("move.fallback_call", { ...p, newFieldName: "Campo 2" }, brand);
+    expect(campo2.voiceVariables.opening_line).toMatch(/ a .+, sul Campo 2\. Ti va bene\?$/);
+    const other = renderNotification("move.fallback_call", { ...p, newFieldName: "Arena", toPriceCents: 9500 }, brand);
+    expect(other.voiceVariables.new_field_name).toBe("Arena");
+    expect(other.voiceVariables.opening_line).toMatch(/ a .+, sul campo Arena\. Il prezzo diventa 95 euro\. Ti va bene\?$/);
+    // senza nome: nessuna virgola vuota
+    expect(renderNotification("move.fallback_call", { ...p, calleeName: undefined }, brand).voiceVariables.opening_line).toMatch(/^Buongiorno, sono Gaia/);
+  });
 });

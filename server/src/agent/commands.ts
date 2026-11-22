@@ -71,8 +71,10 @@ export function authKeyOf(command: ChatCommand, args: Record<string, unknown>): 
     case "g_note_send":
       return `note:${s("proposalId")}`;
     case "p_move_send":
+    case "g_move_send":
       return `move:${s("proposalId")}`;
     // accettare sposta la prenotazione: serve la conferma; rifiutare non cambia nulla (verificato dal dominio)
+    case "p_move_answer":
     case "g_move_answer":
       return s("answer") === "accept" ? `moveans:${s("requestId")}:accept` : null;
     case "p_booking_cancel":
@@ -871,10 +873,12 @@ export async function sendMoveRequest(t: TurnCtx, proposalId: string, extra: { a
   const p = t.conv.scope.proposals[proposalId];
   if (!p || p.kind !== "move") return stale;
   if (requireAuth(t, `move:${proposalId}`)) return stale;
-  const b = await playerBooking(t.user.id, p.bookingId);
+  const gestore = t.user.role === "gestore";
+  // la prenotazione e' del giocatore (richiesta del giocatore) o di una struttura del gestore (richiesta del gestore)
+  const b = gestore ? await structureBooking(t.user.structureIds, p.bookingId) : await playerBooking(t.user.id, p.bookingId);
   if (!b) return stale;
-  // fuori da `meter.domain`: l'avviso alla struttura si addebita alla prenotazione, non alla conversazione del giocatore
-  const r = await requestMove({ bookingId: b.id, startAt: new Date(p.startAt), note: p.note, actor: actorOf(t), idempotencyKey: extra.idempotencyKey ?? `move:${proposalId}` });
+  // fuori da `meter.domain`: l'avviso alla controparte si addebita alla prenotazione, non alla conversazione di chi chiede
+  const r = await requestMove({ bookingId: b.id, startAt: new Date(p.startAt), fieldId: gestore ? p.fieldId : undefined, note: p.note, actor: actorOf(t), idempotencyKey: extra.idempotencyKey ?? `move:${proposalId}` });
   const spent = () => {
     delete t.conv.scope.proposals[proposalId];
     dropConsumed(t, `move:${proposalId}`);
@@ -892,11 +896,19 @@ export async function sendMoveRequest(t: TurnCtx, proposalId: string, extra: { a
     return stale;
   }
   spent();
-  const nb = await playerBooking(t.user.id, b.id);
-  if (nb) t.widgets.push(bookingCard(t, nb));
+  if (!gestore) {
+    const nb = await playerBooking(t.user.id, b.id);
+    if (nb) t.widgets.push(bookingCard(t, nb));
+  }
   if (r.status === "requested") {
     const from = new Date(p.startAt);
-    note(t, `Il giocatore ha chiesto di spostare la prenotazione ${b.code} a ${slotLabel(from, new Date(from.getTime() + (b.endAt.getTime() - b.startAt.getTime())))}: la richiesta è alla struttura, la prenotazione resta com'è finché non risponde (l'esito arriva come avviso). Non dire che è spostata.`);
+    const when = slotLabel(from, new Date(from.getTime() + (b.endAt.getTime() - b.startAt.getTime())));
+    note(
+      t,
+      gestore
+        ? `Il gestore ha proposto al giocatore di spostare la prenotazione ${b.code} a ${when}: la richiesta è al giocatore, la prenotazione resta com'è finché non risponde (l'esito arriva come avviso; se tace viene chiamato). Non dire che è spostata.`
+        : `Il giocatore ha chiesto di spostare la prenotazione ${b.code} a ${when}: la richiesta è alla struttura, la prenotazione resta com'è finché non risponde (l'esito arriva come avviso). Non dire che è spostata.`,
+    );
   }
   return { ok: true, text: t.c.text.moveSent };
 }
@@ -907,7 +919,7 @@ function dropMoveActions(t: TurnCtx, requestId: string): void {
   const groups = new Set<string>();
   const gone = new Set<string>();
   for (const [id, a] of Object.entries(pend)) {
-    if (a.command === "g_move_answer" && String(a.args.requestId ?? "") === requestId) {
+    if ((a.command === "g_move_answer" || a.command === "p_move_answer") && String(a.args.requestId ?? "") === requestId) {
       gone.add(id);
       if (a.group) groups.add(a.group);
     }
@@ -918,8 +930,8 @@ function dropMoveActions(t: TurnCtx, requestId: string): void {
 }
 
 /**
- * Il gestore risponde alla richiesta di spostamento del giocatore. Accettare richiede la conferma registrata (`moveans:<id>:accept`);
- * rifiutare no (il dominio verifica che la richiesta sia della sua struttura e ancora in attesa).
+ * La controparte risponde alla richiesta di spostamento: il gestore a quella del giocatore, il giocatore a quella del gestore. Accettare
+ * richiede la conferma registrata (`moveans:<id>:accept`); rifiutare no (il dominio verifica che la richiesta sia sua e ancora in attesa).
  */
 export async function answerMoveCmd(
   t: TurnCtx,
@@ -936,15 +948,17 @@ export async function answerMoveCmd(
   if (r.status === "not_available") {
     dropConsumed(t, `moveans:${requestId}:accept`);
     dropMoveActions(t, requestId);
-    note(t, "Il gestore ha provato ad accettare lo spostamento ma l'orario non era più libero: la richiesta è chiusa e la prenotazione resta com'è.");
+    note(t, `${t.user.role === "gestore" ? "Il gestore" : "Il giocatore"} ha provato ad accettare lo spostamento ma l'orario non era più libero: la richiesta è chiusa e la prenotazione resta com'è.`);
     return { ok: false, text: t.c.text.availabilityChanged, status: r.status };
   }
   if (r.status === "accepted" || r.status === "declined" || r.status === "duplicate") {
     dropConsumed(t, `moveans:${requestId}:accept`);
     dropMoveActions(t, requestId);
     if (r.status === "duplicate") return { ok: true, text: answer === "accept" ? t.c.text.moveAccepted : t.c.text.moveDeclined, status: r.status };
-    await attachGestoreOp(t, {});
-    note(t, r.status === "accepted" ? "Il gestore ha accettato lo spostamento: la prenotazione è spostata e il giocatore è stato avvisato." : "Il gestore ha rifiutato lo spostamento: la prenotazione resta com'è e il giocatore è stato avvisato.");
+    if (t.user.role === "gestore") await attachGestoreOp(t, {});
+    const who = t.user.role === "gestore" ? "Il gestore" : "Il giocatore";
+    const other = t.user.role === "gestore" ? "il giocatore" : "la struttura";
+    note(t, r.status === "accepted" ? `${who} ha accettato lo spostamento: la prenotazione è spostata e ${other} è stato avvisato.` : `${who} ha rifiutato lo spostamento: la prenotazione resta com'è e ${other} è stato avvisato.`);
     return { ok: true, text: r.status === "accepted" ? t.c.text.moveAccepted : t.c.text.moveDeclined, status: r.status };
   }
   // scaduta, già chiusa, non sua: l'azione non vale più
@@ -991,6 +1005,7 @@ export async function executeCommand(
     "p_booking_cancel",
     "p_booking_keep",
     "p_move_send",
+    "p_move_answer",
     "retry_search",
     "retry_skip",
   ];
@@ -1163,6 +1178,9 @@ export async function executeCommand(
       return sendNote(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
     case "p_move_send":
       return sendMoveRequest(t, s("proposalId"), extra).then((r) => ({ text: r.text, done: r.ok }));
+    case "g_move_send":
+      return sendMoveRequest(t, s("proposalId"), extra).then((r) => ({ text: r.text, done: r.ok }));
+    case "p_move_answer":
     case "g_move_answer":
       return answerMoveCmd(t, s("requestId"), s("answer") === "accept" ? "accept" : "decline", undefined, extra).then((r) => ({ text: r.text, done: r.ok }));
     case "conflict_report": {

@@ -31,7 +31,7 @@ import { GestoreChannels } from "./pages/gestore/Channels";
 import { GestoreSubscription } from "./pages/gestore/Subscription";
 import { GestoreRegister } from "./pages/gestore/Register";
 import { GestoreVerifiche } from "./pages/gestore/Verifiche";
-import { GestoreBookingDetail, GestoreConflictForm, GestoreNoteForm, GestoreVariationChoice } from "./pages/gestore/BookingDetail";
+import { GestoreBookingDetail, GestoreConflictForm, GestoreMoveForm, GestoreNoteForm, GestoreVariationChoice } from "./pages/gestore/BookingDetail";
 import { GestoreEventDetail } from "./pages/gestore/EventDetail";
 
 const lazyAdmin = <K extends string>(load: () => Promise<Record<K, React.ComponentType>>, name: K) => lazy(() => load().then((m) => ({ default: m[name] })));
@@ -93,6 +93,7 @@ export const routes: AppRoute[] = [
   { path: "/gestore/prenotazioni/:id", element: <GestoreBookingDetail />, access: "gestore" },
   { path: "/gestore/prenotazioni/:id/variazione", element: <GestoreVariationChoice />, access: "gestore" },
   { path: "/gestore/prenotazioni/:id/variazione/avviso", element: <GestoreNoteForm />, access: "gestore" },
+  { path: "/gestore/prenotazioni/:id/variazione/sposta", element: <GestoreMoveForm />, access: "gestore" },
   { path: "/gestore/prenotazioni/:id/variazione/annulla", element: <GestoreConflictForm />, access: "gestore" },
   { path: "/gestore/eventi/:id", element: <GestoreEventDetail />, access: "gestore" },
 

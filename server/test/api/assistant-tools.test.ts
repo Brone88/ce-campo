@@ -604,3 +604,73 @@ describe("answer-move-request (Trello #79/#80 S6b)", () => {
     expect(hangups).toHaveLength(1);
   });
 });
+
+describe("chiamata di spostamento AL GIOCATORE (Trello #79/#80 S7)", () => {
+  beforeAll(() => setDomainConfig({ moveRequests: true }));
+  afterAll(() => setDomainConfig({ moveRequests: false }));
+
+  /** Prenotazione con la richiesta del gestore (campo 2 a € 95) in attesa e la riga `move.fallback_call` del giocatore. */
+  async function playerScenario(day: number) {
+    const s = await world.structure();
+    const f = await world.field(s.id, { name: `Campo ${randomUUID().slice(0, 4)}` });
+    const f2 = await world.field(s.id, { name: `Arena ${randomUUID().slice(0, 4)}`, priceCents: 9500 });
+    const start = slot(day, 20);
+    await delegate(s, f.id, start);
+    const p = await world.player({ order: [f.id], auto: true });
+    const booking = (await bookingOfSearch((await search(p.id, start)).id))!;
+    const to = slot(day, 22);
+    const r = await requestMove({ bookingId: booking.id, startAt: to, fieldId: f2.id, actor: { userId: s.gestoreId, role: "gestore", channel: "pwa" } });
+    if (r.status !== "requested") throw new Error(`request failed: ${r.status}`);
+    const fb = await runChangeRequestFallback(r.requestId, new Date(Date.now() + 20 * 60_000));
+    if (fb.status !== "enqueued") throw new Error(`fallback failed: ${JSON.stringify(fb)}`);
+    const row = (await outbox({ kind: "move.fallback_call", userId: p.id })).find((o) => (o.payload as { requestId: string }).requestId === r.requestId)!;
+    // come dopo /init di una chiamata composta dal dispatcher: contesto dell'outbox, nessuna struttura
+    const call = await callOf({ outboxId: row.id, kind: "move.fallback_call" });
+    const requestRow = async () => (await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.id, r.requestId)))[0]!;
+    const bookingRow = async () => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, booking.id)))[0]!;
+    return { s, f, f2, p, booking, start, to, requestId: r.requestId, row, call, requestRow, bookingRow };
+  }
+
+  it("la riga del giocatore non ha struttura: il ruolo e' player e i tool del gestore rispondono 409", async () => {
+    const x = await playerScenario(320);
+    expect(x.row.structureId).toBeNull();
+    expect((await post("record-external-event", x.call.token, { field_name: x.f.name, date: "2037-06-05", from: "10:00", to: "11:00" })).body).toMatchObject({ ok: false, error: "NOT_A_GESTORE_CALL" });
+    expect((await post("record-external-event", x.call.token, { field_name: x.f.name, date: "2037-06-05", from: "10:00", to: "11:00" })).status).toBe(409);
+    expect((await post("report-conflict", x.call.token, { reason: "closure" })).status).toBe(409);
+    expect((await post("record-structure-response", x.call.token, { availability: "available" })).status).toBe(409);
+    expect(await x.requestRow()).toMatchObject({ status: "pending" });
+    expect(await db.select().from(schema.externalEvents).where(and(eq(schema.externalEvents.fieldId, x.f.id), eq(schema.externalEvents.source, "gestore")))).toHaveLength(0);
+  });
+
+  it("accept: attore player, la prenotazione si sposta sul campo nuovo con il prezzo nuovo; esito al gestore; audit con ruolo player", async () => {
+    const x = await playerScenario(321);
+    const r = await post("answer-move-request", x.call.token, { answer: "accept" });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: true });
+    expect(r.body.message).toContain(formatSlot(x.to, new Date(x.to.getTime() + 90 * 60_000)));
+    expect(r.body.message).toMatch(/, sul campo Arena /);
+    const b = await x.bookingRow();
+    expect(b).toMatchObject({ status: "BOOKED", code: x.booking.code, fieldId: x.f2.id, priceCents: 9500 });
+    expect(b.startAt.getTime()).toBe(x.to.getTime());
+    expect(await x.requestRow()).toMatchObject({ status: "accepted", resolvedByUserId: x.p.id, resolvedChannel: "voice" });
+    expect(hangups).toHaveLength(1);
+    const audit = await db.select().from(schema.eventsAudit).where(and(eq(schema.eventsAudit.entityId, x.booking.id), eq(schema.eventsAudit.type, "voice.tool.answer_move_request")));
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ actorRole: "player", actorUserId: x.p.id });
+    const res = (await outbox({ kind: "gestore.move_result", structureId: x.s.id })).filter((o) => (o.payload as { requestId?: string }).requestId === x.requestId);
+    expect(res.map((o) => (o.payload as { outcome: string }).outcome)).toEqual(["accepted"]);
+    expect((await post("answer-move-request", x.call.token, { answer: "accept" })).body).toMatchObject({ ok: true, duplicate: true });
+  });
+
+  it("decline: la prenotazione resta com'e', il gestore riceve l'esito; richiesta e ruolo dall'outbox, mai dall'input", async () => {
+    const x = await playerScenario(322);
+    const other = await playerScenario(323);
+    const r = await post("answer-move-request", x.call.token, { answer: "decline", reason: " non posso ", requestId: other.requestId, recipientRole: "gestore" });
+    expect(r.body).toMatchObject({ ok: true, message: `Va bene, la prenotazione resta ${formatSlot(x.booking.startAt, x.booking.endAt)}.` });
+    expect(await x.requestRow()).toMatchObject({ status: "declined", declineReason: "non posso", resolvedByUserId: x.p.id });
+    expect((await x.bookingRow()).startAt.getTime()).toBe(x.booking.startAt.getTime());
+    expect((await other.requestRow()).status).toBe("pending");
+    const res = (await outbox({ kind: "gestore.move_result", structureId: x.s.id })).filter((o) => (o.payload as { requestId?: string }).requestId === x.requestId);
+    expect(res.map((o) => (o.payload as { outcome: string }).outcome)).toEqual(["declined"]);
+  });
+});

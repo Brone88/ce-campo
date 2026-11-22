@@ -58,7 +58,7 @@ export type ProposalState =
   /** Avviso del gestore su una prenotazione, in attesa di «Invia avviso» (Trello #79). */
   | { kind: "note"; id: string; bookingId: string; text: string; createdAt: string }
   /** Richiesta di spostamento del giocatore in attesa di «Invia richiesta» (Trello #79/#80): `startAt` e' ISO. */
-  | { kind: "move"; id: string; bookingId: string; startAt: string; note?: string; createdAt: string };
+  | { kind: "move"; id: string; bookingId: string; startAt: string; /** Solo la richiesta del gestore: un altro campo della struttura. */ fieldId?: string; note?: string; createdAt: string };
 
 export interface PendingAction {
   command: ChatCommand;
@@ -143,7 +143,7 @@ export function hasLiveConflict(scope: AgentScope, bookingId: string): boolean {
 }
 
 /** Azioni del giocatore sulla propria prenotazione (annulla / «No, la tengo»): non sono un conflitto, ma si ritirano insieme. */
-const BOOKING_COMMANDS = ["p_booking_cancel", "p_booking_keep", "p_move_send", "g_move_answer"];
+const BOOKING_COMMANDS = ["p_booking_cancel", "p_booking_keep", "p_move_send", "p_move_answer", "g_move_send", "g_move_answer"];
 
 /** La prenotazione si è chiusa: via proposte, avviso e azioni in sospeso su di essa (e dalle opzioni numerate). */
 export function retireConflictActions(scope: AgentScope, bookingId: string): void {

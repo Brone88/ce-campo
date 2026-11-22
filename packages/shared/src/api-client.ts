@@ -7,6 +7,7 @@ import type {
   AdminStructurePatch,
   BookingNoteInput,
   MoveRequestInput,
+  GestoreMoveRequestInput,
   MoveAnswerInput,
   CallWindowsInput,
   CheckAnswer,
@@ -248,6 +249,8 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     booking: (id: string) => get(`/api/gestore/bookings/${id}`, GestoreBookingDetailSchema),
     reportConflict: (bookingId: string, b: ConflictReport) => post(`/api/gestore/bookings/${bookingId}/conflict`, CONFLICT_RESPONSE, b),
     addBookingNote: (bookingId: string, b: BookingNoteInput, idempotencyKey?: string) => post(`/api/gestore/bookings/${bookingId}/notes`, BookingNoteResponseSchema, b, idem(idempotencyKey)),
+    /** «Proponi un altro orario»: richiesta al giocatore (anche un altro campo); la prenotazione resta com'e' finche' non risponde. */
+    requestMove: (bookingId: string, b: GestoreMoveRequestInput, idempotencyKey?: string) => post(`/api/gestore/bookings/${bookingId}/move-requests`, MoveRequestResponseSchema, b, idem(idempotencyKey)),
     removeBookingNote: (bookingId: string, noteId: string) => del(`/api/gestore/bookings/${bookingId}/notes/${noteId}`, BookingNoteResponseSchema),
     channels: (structureId?: string) => get("/api/gestore/channels", GestoreChannelsResponseSchema, sid(structureId)),
     setPrimaryChannel: (primary: PrimaryChannel["provider"], structureId?: string) => put("/api/gestore/channels", ChannelsResponseSchema, { primary, structureId }),

@@ -1,22 +1,22 @@
 import { useRef, useState, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ConflictReport } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
-import { FieldBox, FieldTextarea } from "../../components/FieldBox/FieldBox";
+import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
 import { api, errorCode, newIdempotencyKey } from "../../core/api";
 import { conflictReasonText } from "../../core/conflictReason";
 import { useFeatures } from "../../config/ConfigProvider";
-import { dayOf, rangeOf, shortWhen, timeOf } from "../../core/format";
+import { dayOf, euro, isoToLocal, localToIso, rangeOf, shortWhen, timeOf } from "../../core/format";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
 import g from "./Gestore.module.css";
-import { GK } from "./hooks";
+import { GK, useStructureData } from "./hooks";
 
 const withHash = (code: string) => (code.startsWith("#") ? code : `#${code}`);
 
@@ -69,6 +69,20 @@ export function GestoreBookingDetail() {
     onError: (e) => {
       const code = errorCode(e);
       toast(code === "not_available" ? t("gestore.move.notAvailable") : code === "not_pending" || code === "expired" ? t("gestore.move.stale") : t("err.generic"));
+      void qc.invalidateQueries({ queryKey: ["gestore"] });
+    },
+  });
+
+  // «Ritira la proposta»: una chiave per tentativo
+  const withdrawKey = useRef(newIdempotencyKey());
+  const withdraw = useMutation({
+    mutationFn: (requestId: string) => api.moveRequests.cancel(requestId, withdrawKey.current),
+    onSuccess: () => {
+      toast(t("gestore.move.withdrawn"));
+      void qc.invalidateQueries({ queryKey: ["gestore"] });
+    },
+    onError: () => {
+      toast(t("err.generic"));
       void qc.invalidateQueries({ queryKey: ["gestore"] });
     },
   });
@@ -155,6 +169,14 @@ export function GestoreBookingDetail() {
             </ActionButton>
           </section>
         )}
+        {moveRequests && b.status === "BOOKED" && b.moveRequest?.requestedBy === "gestore" && (
+          <section className={g.stack}>
+            <InfoNote>{t("gestore.move.proposed", { slot: `${dayOf(b.moveRequest.toStartAt)} · ${rangeOf(b.moveRequest.toStartAt, b.moveRequest.toEndAt)}${b.moveRequest.toFieldId !== b.fieldId ? ` · ${b.moveRequest.toFieldName}` : ""}` })}</InfoNote>
+            <ActionButton variant="tertiary" disabled={withdraw.isPending} onClick={() => withdraw.mutate(b.moveRequest!.id)}>
+              {t("gestore.move.withdraw")}
+            </ActionButton>
+          </section>
+        )}
         {!conflict && b.status === "BOOKED" && (
           <>
             <InfoNote>{t("gestore.booking.se-e-tutto-corretto-non-devi-fare-nu")}</InfoNote>
@@ -172,6 +194,7 @@ export function GestoreVariationChoice() {
   const { id = "" } = useParams();
   const q = useGestoreBooking(id);
   const b = q.data;
+  const moveRequests = useFeatures().moveRequests;
   return (
     <GestoreFrame>
       <section>
@@ -182,6 +205,11 @@ export function GestoreVariationChoice() {
         <ActionButton variant="secondary" to={`/gestore/prenotazioni/${id}/variazione/avviso`}>
           {t("gestore.variation.notify")}
         </ActionButton>
+        {moveRequests && (
+          <ActionButton variant="secondary" to={`/gestore/prenotazioni/${id}/variazione/sposta`}>
+            {t("gestore.variation.move")}
+          </ActionButton>
+        )}
         <ActionButton variant="secondary" to={`/gestore/prenotazioni/${id}/variazione/annulla`}>
           {t("conflict.cancelBooking")}
         </ActionButton>
@@ -233,6 +261,106 @@ export function GestoreNoteForm() {
         <InfoNote>{t("gestore.note.info")}</InfoNote>
         <ActionButton type="submit" disabled={!b || text.trim().length < 3 || send.isPending}>
           {t("gestore.note.submit")}
+        </ActionButton>
+      </form>
+    </GestoreFrame>
+  );
+}
+
+/** «Proponi un altro orario»: nuovo giorno e ora (ed eventuale altro campo dello stesso formato); la richiesta va al giocatore. */
+export function GestoreMoveForm() {
+  const t = useCopy();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const { id = "" } = useParams();
+  const enabled = useFeatures().moveRequests;
+  const q = useGestoreBooking(id);
+  const b = q.data;
+  const structure = useStructureData(b?.structureId);
+  const [day, setDay] = useState<string | null>(null);
+  const [time, setTime] = useState<string | null>(null);
+  const [fieldId, setFieldId] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  // una chiave per tentativo, riusata nei retry: un doppio tocco non manda due richieste
+  const key = useRef(newIdempotencyKey());
+  const touch = () => {
+    key.current = newIdempotencyKey();
+    setError(null);
+  };
+
+  const [startDay = "", startTime = ""] = b ? isoToLocal(b.startAt).split("T") : [];
+  const dayValue = day ?? startDay;
+  const timeValue = time ?? startTime;
+  const when = dayValue && timeValue ? `${dayValue}T${timeValue}` : "";
+  const chosen = when !== "" ? new Date(when).getTime() : NaN;
+  const toField = fieldId ?? b?.fieldId ?? "";
+  // campi attivi con lo stesso formato del campo della prenotazione
+  const current = structure.data?.fields.find((f) => f.id === b?.fieldId);
+  const options = (structure.data?.fields ?? []).filter((f) => f.status === "active" && current !== undefined && f.footballType === current.footballType);
+  // lo stesso minuto sullo stesso campo non e' uno spostamento
+  const sameSlot = b !== undefined && !Number.isNaN(chosen) && toField === b.fieldId && Math.floor(chosen / 60_000) === Math.floor(new Date(b.startAt).getTime() / 60_000);
+  // «È già l'orario della prenotazione.» solo dopo che l'utente ha cambiato qualcosa (all'apertura i campi partono dall'orario attuale)
+  const touched = day !== null || time !== null || fieldId !== null;
+  const valid = !Number.isNaN(chosen) && chosen > Date.now() && !sameSlot;
+
+  const send = useMutation({
+    mutationFn: () => api.gestore.requestMove(id, { startAt: localToIso(when), ...(fieldId && fieldId !== b?.fieldId ? { fieldId } : {}), ...(note.trim() ? { note: note.trim() } : {}) }, key.current),
+    onSuccess: () => {
+      toast(t("gestore.move.sent"));
+      void qc.invalidateQueries({ queryKey: ["gestore"] });
+      navigate(`/gestore/prenotazioni/${id}`, { replace: true });
+    },
+    onError: (e) => {
+      const code = errorCode(e);
+      if (code === "slot_not_free") setError(t("gestore.move.slotTaken"));
+      else if (code === "request_pending") setError(t("gestore.move.alreadyPending"));
+      else if (code === "same_slot") setError(t("gestore.move.sameSlot"));
+      else if (code === "start_in_past" || code === "invalid_start") setError(t("form.invalidDate"));
+      else if (code === "booking_not_active") toast(t("gestore.note.notActive"));
+      else if (code === "no_player") toast(t("gestore.note.noPlayer"));
+      else toast(t("err.generic"));
+      if (code === "request_pending" || code === "booking_not_active") void qc.invalidateQueries({ queryKey: ["gestore"] });
+    },
+  });
+
+  // funzione spenta: nessuna pagina da mostrare
+  if (!enabled) return <Navigate to={`/gestore/prenotazioni/${id}`} replace />;
+  return (
+    <GestoreFrame>
+      <section>
+        <h1 className={page.title}>{t("gestore.variation.move")}</h1>
+        {b && <p className={page.lede}>{t("conflict.header", { code: b.code, field: b.fieldName, when: shortWhen(b.startAt).split(" · ")[0] ?? "" })}</p>}
+      </section>
+      <form
+        className={g.stack}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid && !send.isPending) send.mutate();
+        }}
+      >
+        <FieldBox label={t("gestore.move.day")}>{(fid) => <FieldInput id={fid} type="date" value={dayValue} onChange={(e) => (setDay(e.target.value), touch())} />}</FieldBox>
+        <FieldBox label={t("gestore.move.time")} error={error ?? (sameSlot && touched ? t("gestore.move.sameSlot") : when !== "" && !valid ? t("form.invalidDate") : undefined)}>
+          {(fid) => <FieldInput id={fid} type="time" step={900} value={timeValue} onChange={(e) => (setTime(e.target.value), touch())} />}
+        </FieldBox>
+        {options.length > 1 && (
+          <FieldBox label={t("gestore.move.field")}>
+            {(fid) => (
+              <div id={fid} role="radiogroup" aria-label={t("gestore.move.field")} className={g.stack}>
+                {options.map((f) => (
+                  <ActionButton variant="radio" key={f.id} selected={toField === f.id} onClick={() => (setFieldId(f.id), touch())}>
+                    {f.price90Cents !== b?.priceCents ? `${f.name} · ${euro(f.price90Cents)}` : f.name}
+                  </ActionButton>
+                ))}
+              </div>
+            )}
+          </FieldBox>
+        )}
+        <FieldBox label={t("gestore.move.noteLabel")}>{(fid) => <FieldTextarea id={fid} maxLength={300} value={note} onChange={(e) => (setNote(e.target.value), touch())} />}</FieldBox>
+        <InfoNote>{t("gestore.move.formInfo")}</InfoNote>
+        <ActionButton type="submit" disabled={!b || !valid || send.isPending}>
+          {t("gestore.move.submit")}
         </ActionButton>
       </form>
     </GestoreFrame>

@@ -212,6 +212,7 @@ export const MoveRequestViewSchema = z.object({
   status: z.enum(["pending", "accepted", "declined", "expired", "cancelled"]),
   toStartAt: iso,
   toEndAt: iso,
+  toFieldId: z.string().uuid(),
   toFieldName: z.string(),
   toPriceCents: z.number(),
   note: z.string().nullable(),

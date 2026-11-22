@@ -11,6 +11,7 @@
  */
 import type { NotificationKind } from "../domain/ports";
 import { brand as defaultBrand } from "../config/env";
+import { euro } from "../agent/format";
 
 type Brand = typeof defaultBrand;
 type Payload = Record<string, unknown>;
@@ -215,6 +216,7 @@ export function openingLine(b: Brand = defaultBrand, callMode: string = "inbound
   if (callMode === "booking_notice") return `${intro} Ti chiamo per avvisarti di una nuova prenotazione.`;
   if (callMode === "booking_cancelled") return `${intro} Ti chiamo per avvisarti che una prenotazione è stata annullata dal giocatore.`;
   if (callMode === "move_request") return `${intro} Ti chiamo per una richiesta di spostamento di una prenotazione.`;
+  if (callMode === "move_result") return `${intro} Ti chiamo per comunicarti l'esito di una richiesta di spostamento.`;
   return `${intro} Come posso aiutarti?`;
 }
 
@@ -236,7 +238,7 @@ export function baseVoiceVariables(callMode: string, b: Brand = defaultBrand): R
     service_name: b.serviceName,
     agent_name: b.agentName,
     call_mode: callMode,
-    call_purpose: callMode === "availability_check" ? "check" : callMode === "booking_notice" || callMode === "booking_cancelled" || callMode === "move_request" ? callMode : "inbound",
+    call_purpose: callMode === "availability_check" ? "check" : callMode === "booking_notice" || callMode === "booking_cancelled" || callMode === "move_request" || callMode === "move_result" ? callMode : "inbound",
     opening_line: openingLine(b, callMode),
     structure_name: "",
     fields_list: "",
@@ -255,6 +257,25 @@ export function baseVoiceVariables(callMode: string, b: Brand = defaultBrand): R
     new_field_name: "",
   };
 }
+
+/** Il campo di arrivo, solo se e' diverso da quello della prenotazione. */
+const movedField = (p: Payload): string | undefined => {
+  const to = str(p.toFieldName) ?? str(p.newFieldName);
+  // by id when the payload carries both ids, by name otherwise
+  const fromId = str(p.fieldId) ?? str(p.fromFieldId);
+  const toId = str(p.toFieldId);
+  if (fromId && toId) return fromId !== toId ? to : undefined;
+  return to && to !== str(p.fieldName) ? to : undefined;
+};
+
+/** Il prezzo nuovo («€ 90»), solo se la richiesta lo cambia (un altro campo ha un altro prezzo). */
+const priceChange = (p: Payload, spoken = false): string | undefined => {
+  const from = Number(p.fromPriceCents ?? p.priceCents);
+  const to = Number(p.toPriceCents);
+  if (p.toPriceCents == null || !Number.isFinite(from) || !Number.isFinite(to) || to === from) return undefined;
+  // spoken: «95 euro» (a text-to-speech reads «€ 95» badly)
+  return spoken ? `${Number.isInteger(to / 100) ? to / 100 : (to / 100).toFixed(2).replace(".", ",")} euro` : euro(to);
+};
 
 export function renderNotification(kind: NotificationKind, p: Payload, b: Brand = defaultBrand): Rendered {
   const start = date(p.startAt);
@@ -509,17 +530,101 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         waTemplate: { key: "moveRequest", bodyParams: [code, who, place, slot, toSlot].map(param), quickReplies: [] },
       };
     }
+    case "player.move_request": {
+      const code = codeOf(p);
+      const who = str(p.counterpartName) ?? str(p.structureName) ?? "";
+      const toSlot = formatSlot(date(p.toStartAt), date(p.toEndAt));
+      const newField = movedField(p);
+      const priceLine = priceChange(p);
+      const note = str(p.note);
+      return {
+        title: "Richiesta di spostamento",
+        text: [
+          `Richiesta di spostamento ${code}`.trim(),
+          who && `Da: ${who}`,
+          place && `Campo: ${place}`,
+          slot && `Orario attuale: ${slot}`,
+          toSlot && `Nuovo orario proposto: ${[toSlot, newField].filter(Boolean).join(", ")}`,
+          priceLine && `Prezzo: ${priceLine}`,
+          note && `Messaggio: «${note}»`,
+          "Rispondimi sì o no. Finché non rispondi la prenotazione resta com'è.",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        buttons: [],
+        voiceVariables: {},
+        // template `richiesta_spostamento` (Utility, senza bottoni): codice, richiedente, campo, orario attuale, nuovo orario.
+        // Il corpo e' fisso: il nuovo campo e il nuovo prezzo viaggiano nel parametro del nuovo orario
+        waTemplate: { key: "moveRequest", bodyParams: [code, who, place, slot, [toSlot, newField, priceLine && `prezzo ${priceLine}`].filter(Boolean).join(" · ")].map(param), quickReplies: [] },
+      };
+    }
+    case "gestore.move_result": {
+      const code = codeOf(p);
+      const outcome = str(p.outcome);
+      const pl = playerOf(p);
+      const text =
+        outcome === "accepted"
+          ? `Spostamento accettato ${code}. La prenotazione ora è ${slot}, ${place}.`
+          : outcome === "expired"
+            ? `Nessuna risposta alla richiesta di spostamento ${code}. La prenotazione resta ${slot}.`
+            : outcome === "unavailable"
+              ? `Lo spostamento ${code} non è più possibile: il nuovo orario non è più libero. La prenotazione resta ${slot}.`
+              : `Il giocatore non ha accettato lo spostamento ${code}. La prenotazione resta ${slot}. Se devi annullarla scrivimelo.`;
+      const esito = outcome === "accepted" ? "accettata" : outcome === "expired" ? "scaduta senza risposta" : outcome === "unavailable" ? "non più possibile" : "rifiutata";
+      // chiamata informativa (gestore con il telefono come canale principale): l'apertura dice tutto, senza tool
+      const spelled = spellCode(code);
+      const fieldName = str(p.fieldName) ?? "";
+      const subject = [spelled && `prenotazione ${spelled}`, pl.name && `di ${pl.name}`].filter(Boolean).join(" ") || "prenotazione";
+      const verdict =
+        outcome === "accepted"
+          ? `Il giocatore ha accettato lo spostamento della ${subject}: ora è ${[fieldName, slot].filter(Boolean).join(", ")}.`
+          : outcome === "expired"
+            ? `Il giocatore non ha risposto alla richiesta di spostamento della ${subject}: resta ${slot}.`
+            : outcome === "unavailable"
+              ? `Lo spostamento della ${subject} non è più possibile perché il nuovo orario non è più libero: resta ${slot}.`
+              : `Il giocatore non ha accettato lo spostamento della ${subject}: resta ${slot}. Se devi annullarla puoi farlo dall'app o scrivendomi.`;
+      return {
+        title: "Esito dello spostamento",
+        text: text.replace(/\s+/g, " "),
+        buttons: [],
+        voiceVariables: {
+          ...baseVoiceVariables("move_result", b),
+          opening_line: `${introLine(b)} ${verdict} Buona giornata.`.replace(/\s+/g, " "),
+          booking_code: spelled,
+          field_name: fieldName,
+          structure_name: str(p.structureName) ?? "",
+          slot,
+          player_name: pl.name,
+        },
+        // template `esito_spostamento` (Utility, senza bottoni): codice, esito, campo, orario della prenotazione
+        waTemplate: { key: "moveResult", bodyParams: [code, esito, place, slot].map(param), quickReplies: [] },
+      };
+    }
     case "move.fallback_call": {
-      // chiamata di ripiego: la richiesta di spostamento e' ancora senza risposta. S6b: destinatario il gestore (chiede il giocatore);
-      // la variante al giocatore (chiede la struttura) e' di S7.
+      // chiamata di ripiego: la richiesta di spostamento e' ancora senza risposta. Al gestore (chiede il giocatore) o al giocatore (chiede la struttura).
       const who = str(p.counterpartName) ?? "";
       const spelled = spellCode(codeOf(p));
       const fieldName = str(p.fieldName) ?? "";
-      const newField = str(p.newFieldName);
+      const newField = movedField(p);
       const toSlot = formatSlot(date(p.toStartAt), date(p.toEndAt));
-      const what = [spelled ? `la prenotazione ${spelled}` : "la prenotazione", fieldName].filter(Boolean).join(", ");
-      const move = [slot && `da ${slot}`, toSlot && `a ${toSlot}`].filter(Boolean).join(" ");
-      const opening = `${introLine(b)} ${who || "Un giocatore"} chiede di spostare ${what}${move ? `, ${move}` : ""}. Va bene?`;
+      const recipientRole = str(p.recipientRole) === "player" ? "player" : "gestore";
+      let opening: string;
+      if (recipientRole === "player") {
+        const callee = str(p.calleeName);
+        const price = priceChange(p, true);
+        const sentence = [
+          `${who || "La struttura"} chiede di spostare la tua partita${slot ? ` da ${slot}` : ""}${toSlot ? ` a ${toSlot}` : ""}${newField ? `, ${/^campo\b/i.test(newField) ? `sul ${newField}` : `sul campo ${newField}`}` : ""}.`,
+          price ? `Il prezzo diventa ${price}.` : "",
+          "Ti va bene?",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        opening = `Buongiorno${callee ? ` ${callee}` : ""}, sono ${b.agentName}, l'assistente virtuale di ${b.serviceName}. ${sentence}`;
+      } else {
+        const what = [spelled ? `la prenotazione ${spelled}` : "la prenotazione", fieldName].filter(Boolean).join(", ");
+        const move = [slot && `da ${slot}`, toSlot && `a ${toSlot}`].filter(Boolean).join(" ");
+        opening = `${introLine(b)} ${who || "Un giocatore"} chiede di spostare ${what}${move ? `, ${move}` : ""}. Va bene?`;
+      }
       return {
         title: "Richiesta di spostamento",
         text: `Chiamata per una richiesta di spostamento: ${[codeOf(p), place, toSlot].filter(Boolean).join(" · ")}`.trim(),
@@ -531,12 +636,12 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           field_name: fieldName,
           structure_name: str(p.structureName) ?? "",
           slot,
-          player_name: who,
-          callee_role: str(p.recipientRole) ?? "gestore",
+          player_name: recipientRole === "player" ? "" : who,
+          callee_role: recipientRole,
           callee_name: str(p.calleeName) ?? "",
           counterpart_name: who,
           new_slot: toSlot,
-          new_field_name: newField && newField !== fieldName ? newField : "",
+          new_field_name: newField ?? "",
         },
       };
     }

@@ -6,8 +6,10 @@
  *
  * Con il flag `MOVE_REQUESTS` spento richiesta, risposta e ritiro rispondono `disabled`; scadenza (sweep) e chiusura con la prenotazione
  * restano attive, cosi' un blocco gia' creato si rilascia sempre.
- * S6a: solo il ramo del giocatore (stesso campo, nuova data e ora); risponde il gestore. S6b: se il gestore non risponde entro
+ * S6a: il ramo del giocatore (stesso campo, nuova data e ora); risponde il gestore. S6b: se il gestore non risponde entro
  * `fallbackAt` parte la chiamata di ripiego (`runChangeRequestFallback` in phone.ts, riga `move.fallback_call`).
+ * S7: il ramo del gestore (qualsiasi campo attivo della struttura con lo stesso formato, prezzo del campo nuovo); risponde il giocatore,
+ * che se tace dopo GESTORE_CHECK_FALLBACK_MINUTES viene chiamato (riga senza `structureId`, mai il telefono della struttura).
  */
 import { and, asc, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
@@ -24,7 +26,7 @@ import { enqueueNotification } from "./ports";
 import { scheduler } from "./scheduler";
 import { otherActiveBooking, overlappingEvent, type BookingRow } from "./slots";
 import { ACTIVE_SEARCH } from "./slots";
-import { audit, claimKey, lockFields, pgCode, queueReevaluate, runTx, type Ctx } from "./tx";
+import { audit, claimKey, lockField, lockFields, pgCode, queueReevaluate, runTx, type Ctx } from "./tx";
 
 const { bookings, changeRequests, externalEvents, fields, users, notificationsOutbox, searchOptions, searches } = schema;
 export type ChangeRequestRow = typeof changeRequests.$inferSelect;
@@ -44,6 +46,7 @@ export interface MoveRequestView {
   status: ChangeRequestRow["status"];
   toStartAt: string;
   toEndAt: string;
+  toFieldId: string;
   toFieldName: string;
   toPriceCents: number;
   note: string | null;
@@ -65,6 +68,7 @@ export async function pendingMoveRequestsOf(bookingIds: string[]): Promise<Map<s
       status: r.status,
       toStartAt: r.toStartAt.toISOString(),
       toEndAt: r.toEndAt.toISOString(),
+      toFieldId: r.toFieldId,
       toFieldName: fieldName,
       toPriceCents: r.toPriceCents,
       note: r.note,
@@ -81,6 +85,21 @@ export async function pendingMoveRequestOf(bookingId: string): Promise<MoveReque
 export async function pendingRequestRow(bookingId: string): Promise<ChangeRequestRow | undefined> {
   const [r] = await db.select().from(changeRequests).where(and(eq(changeRequests.bookingId, bookingId), eq(changeRequests.status, "pending")));
   return r;
+}
+
+/**
+ * Campi su cui una prenotazione ha una richiesta `pending` e che non sono quello della prenotazione (richiesta del gestore su un altro
+ * campo): chi chiude una prenotazione li blocca insieme al suo, TUTTI in una volta e in ordine (`lockFields`), prima di toccare la
+ * richiesta. Si legge fuori dalla transazione; `closePendingRequestInTx` ricontrolla dentro.
+ */
+export async function pendingTargetFields(by: { bookingId?: string; fromFieldId?: string }): Promise<string[]> {
+  const where = by.bookingId ? eq(changeRequests.bookingId, by.bookingId) : by.fromFieldId ? eq(changeRequests.fromFieldId, by.fromFieldId) : undefined;
+  if (!where) return [];
+  const rows = await db
+    .select({ toFieldId: changeRequests.toFieldId, fromFieldId: changeRequests.fromFieldId })
+    .from(changeRequests)
+    .where(and(where, eq(changeRequests.status, "pending")));
+  return [...new Set(rows.filter((r) => r.toFieldId !== r.fromFieldId).map((r) => r.toFieldId))];
 }
 
 /* ───────────────────────── Parti comuni ───────────────────────── */
@@ -103,7 +122,7 @@ async function retireRequestOutbox(tx: Ctx["tx"], requestId: string, why: string
     .where(
       and(
         eq(notificationsOutbox.status, "pending"),
-        inArray(notificationsOutbox.kind, ["gestore.move_request", "move.fallback_call"]),
+        inArray(notificationsOutbox.kind, ["gestore.move_request", "player.move_request", "move.fallback_call"]),
         sql`${notificationsOutbox.payload}->>'requestId' = ${requestId}`,
       ),
     );
@@ -138,7 +157,7 @@ async function releaseHold(c: Ctx, req: ChangeRequestRow, actor: Actor): Promise
  * as `declined` (`slot_not_free`) with the block released and the requester told. The booking handled by the caller (`skipBookingId`) is left
  * to `closePendingRequestInTx`. Field lock held by the caller.
  */
-export async function declineRequestsOnSlotInTx(c: Ctx, fieldId: string, from: Date, to: Date, skipBookingId?: string): Promise<void> {
+export async function declineRequestsOnSlotInTx(c: Ctx, fieldId: string, from: Date, to: Date, skipBookingId?: string, cause?: Actor): Promise<void> {
   const rows = await c.tx
     .select()
     .from(changeRequests)
@@ -153,7 +172,9 @@ export async function declineRequestsOnSlotInTx(c: Ctx, fieldId: string, from: D
     const reopened = await releaseHold(c, req, SYSTEM);
     if (!(await closeRow(c, req, { status: "declined", declineReason: "slot_not_free", actor: SYSTEM }))) continue;
     await retireRequestOutbox(c.tx, req.id, "move_request_slot_taken");
-    await notifyResult(c, req, booking, "declined");
+    // the gestore of the same structure who caused it (the event) already knows: no «non più possibile» to himself
+    const selfCaused = req.requestedBy === "gestore" && cause?.role === "gestore" && (await canActOnStructure(cause, req.structureId));
+    if (!selfCaused) await notifyResult(c, req, booking, "unavailable");
     await audit(c.tx, { type: "booking.move.declined", entityType: "booking", entityId: booking.id, actorUserId: null, actorRole: "system", payload: { requestId: req.id, reason: "slot_not_free" } });
     reevaluateAfter(c, reopened);
     bookingEvent(c, booking);
@@ -188,10 +209,37 @@ async function closeRow(
   return upd.length > 0;
 }
 
-/** Notifica al richiedente l'esito; qui solo il giocatore (S7 aggiungera' `gestore.move_result`). */
-async function notifyResult(c: Ctx, req: ChangeRequestRow, booking: BookingRow, outcome: MoveOutcome): Promise<void> {
-  if (req.requestedBy !== "player" || !booking.userId) return;
+/**
+ * Notifica al richiedente l'esito: `player.move_result` se ha chiesto il giocatore, `gestore.move_result` se ha chiesto il gestore.
+ * `unavailable` (il nuovo orario non e' piu' libero) e' un esito a parte solo per il gestore; al giocatore resta «rifiutata».
+ */
+async function notifyResult(c: Ctx, req: ChangeRequestRow, booking: BookingRow, outcome: MoveOutcome | "unavailable"): Promise<void> {
   const label = await slotLabels(c, booking.fieldId);
+  if (req.requestedBy === "gestore") {
+    const [player] = booking.userId ? await c.tx.select({ name: users.name }).from(users).where(eq(users.id, booking.userId)) : [];
+    await inCommitOp(c.tx, booking.id, () =>
+      enqueueNotification(c.tx, {
+        kind: "gestore.move_result",
+        structureId: req.structureId,
+        bookingId: booking.id,
+        payload: {
+          requestId: req.id,
+          bookingId: booking.id,
+          outcome,
+          recipientRole: "gestore",
+          code: booking.code,
+          structureName: label.structureName,
+          fieldName: label.fieldName,
+          startAt: booking.startAt.toISOString(),
+          endAt: booking.endAt.toISOString(),
+          playerName: player?.name ?? null,
+          phoneAttempt: 1,
+        },
+      }),
+    );
+    return;
+  }
+  if (!booking.userId) return;
   await enqueueNotification(c.tx, {
     kind: "player.move_result",
     userId: booking.userId,
@@ -199,7 +247,7 @@ async function notifyResult(c: Ctx, req: ChangeRequestRow, booking: BookingRow, 
     payload: {
       requestId: req.id,
       bookingId: booking.id,
-      outcome,
+      outcome: outcome === "unavailable" ? "declined" : outcome,
       recipientRole: "player",
       code: booking.code,
       structureName: label.structureName,
@@ -217,8 +265,10 @@ const bookingEvent = (c: Ctx, b: Pick<BookingRow, "id" | "structureId" | "userId
 
 export interface RequestMoveInput {
   bookingId: string;
-  /** Nuovo inizio. Il giocatore cambia solo giorno e ora: lo stesso campo, durata fissa. */
+  /** Nuovo inizio. Durata fissa. */
   startAt: Date;
+  /** Solo il gestore: un altro campo attivo della stessa struttura con lo stesso formato (default il campo della prenotazione). Il giocatore resta sul suo campo. */
+  fieldId?: string;
   note?: string | null;
   actor: Actor;
   idempotencyKey?: string;
@@ -237,6 +287,7 @@ export type RequestMoveResult =
         | "invalid_start"
         | "same_slot"
         | "invalid_field"
+        | "no_player"
         | "slot_not_free"
         | "request_pending"
         | "note_too_long";
@@ -244,8 +295,8 @@ export type RequestMoveResult =
 
 export async function requestMove(input: RequestMoveInput): Promise<RequestMoveResult> {
   if (!domainConfig.moveRequests) return { status: "disabled" };
-  // S6a: solo il giocatore (stesso campo); la richiesta del gestore, con campo e formato, e' di S7
-  if (input.actor.role !== "player" || !input.actor.userId) return { status: "forbidden" };
+  const byGestore = input.actor.role === "gestore";
+  if (!byGestore && (input.actor.role !== "player" || !input.actor.userId)) return { status: "forbidden" };
   const note = input.note?.trim() || null;
   if (note && Array.from(note).length > MOVE_NOTE_MAX) return { status: "note_too_long" };
   const toStart = new Date(input.startAt);
@@ -254,24 +305,34 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
 
   const [b] = await db.select().from(bookings).where(eq(bookings.id, input.bookingId));
   if (!b) return { status: "not_found" };
-  if (b.userId !== input.actor.userId) return { status: "forbidden" };
+  if (byGestore ? !(await canActOnStructure(input.actor, b.structureId)) : b.userId !== input.actor.userId) return { status: "forbidden" };
+  // il gestore chiede a un giocatore: una prenotazione senza giocatore (esterna) non ha nessuno a cui chiedere
+  if (byGestore && !b.userId) return { status: "no_player" };
   const toEnd = new Date(toStart.getTime() + SLOT_MS);
-  const toFieldId = b.fieldId;
-  const userId = input.actor.userId;
+  // il campo di arrivo si legge PRIMA della transazione: i due campi si bloccano insieme e in ordine (lockFields), mai uno dopo l'altro
+  const toFieldId = byGestore ? (input.fieldId ?? b.fieldId) : b.fieldId;
+  if (!byGestore && input.fieldId && input.fieldId !== b.fieldId) return { status: "invalid_field" };
+  const [[fromField], [toField]] = await Promise.all([
+    db.select({ footballType: fields.footballType }).from(fields).where(eq(fields.id, b.fieldId)),
+    db.select({ structureId: fields.structureId, status: fields.status, footballType: fields.footballType, price90Cents: fields.price90Cents }).from(fields).where(eq(fields.id, toFieldId)),
+  ]);
+  if (!toField || toField.structureId !== b.structureId || toField.status !== "active" || toField.footballType !== fromField?.footballType) return { status: "invalid_field" };
+  const requesterId = input.actor.userId;
+  const requestedBy = byGestore ? ("gestore" as const) : ("player" as const);
 
   return runTx<RequestMoveResult>(async (c) => {
     const { tx } = c;
     await lockFields(tx, [b.fieldId, toFieldId]);
     const [fresh] = await tx.select().from(bookings).where(eq(bookings.id, b.id)).for("update");
     if (!fresh) return { status: "not_found" };
-    if (fresh.userId !== userId) return { status: "forbidden" };
+    if (byGestore ? fresh.structureId !== b.structureId || !fresh.userId : fresh.userId !== requesterId) return { status: byGestore ? "no_player" : "forbidden" };
     // lo stato si controlla PRIMA di consumare la chiave: un rifiuto non la brucia
-    if (fresh.status !== "BOOKED" || fresh.startAt.getTime() <= Date.now()) return { status: "booking_not_active" };
-    if (toStart.getTime() === fresh.startAt.getTime()) return { status: "same_slot" };
+    if (fresh.status !== "BOOKED" || fresh.startAt.getTime() <= Date.now() || fresh.fieldId !== b.fieldId) return { status: "booking_not_active" };
+    if (toStart.getTime() === fresh.startAt.getTime() && toFieldId === fresh.fieldId) return { status: "same_slot" };
     const [pending] = await tx.select().from(changeRequests).where(and(eq(changeRequests.bookingId, fresh.id), eq(changeRequests.status, "pending")));
     if (pending) {
       // the same attempt again (a retry with the same key, or the same requester asking for the same time): already done
-      if (pending.requestedByUserId === userId && pending.toStartAt.getTime() === toStart.getTime()) return { status: "duplicate" };
+      if (pending.requestedBy === requestedBy && pending.requestedByUserId === requesterId && pending.toStartAt.getTime() === toStart.getTime() && pending.toFieldId === toFieldId) return { status: "duplicate" };
       if (input.idempotencyKey) {
         const used = await tx.execute(sql`select 1 from idempotency_keys where key = ${input.idempotencyKey} and scope = 'requestMove'`);
         if (used.rows.length > 0) return { status: "duplicate" };
@@ -294,7 +355,8 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
           eq(searchOptions.fieldId, toFieldId),
           lt(searchOptions.startAt, toEnd),
           gt(searchOptions.endAt, toStart),
-          sql`${searches.userId} <> ${userId}`,
+          // the booking player's own searches do not block the move of their own booking
+          sql`${searches.userId} <> ${fresh.userId!}`,
           inArray(searches.status, [...ACTIVE_SEARCH]),
           sql`(${searchOptions.state} = 'available' or (${searchOptions.state} = 'pending' and ${schema.availabilityChecks.status} = 'CHECKING'))`,
         ),
@@ -303,8 +365,10 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
     if (promised.length > 0) return { status: "slot_not_free" };
     if (!(await claimKey(tx, input.idempotencyKey, "requestMove"))) return { status: "duplicate" };
 
-    // stesso campo chiesto dal giocatore: il prezzo della prenotazione non cambia (il prezzo di un altro campo e' di S7)
-    const toPriceCents = fresh.priceCents;
+    // stesso campo: il prezzo della prenotazione non cambia. Un altro campo (solo il gestore lo propone): il prezzo del campo nuovo,
+    // che il giocatore vede nella richiesta prima di decidere
+    const toPriceCents = toFieldId === fresh.fieldId ? fresh.priceCents : toField.price90Cents;
+    const fromLabel = toFieldId === fresh.fieldId ? label : await slotLabels(c, fresh.fieldId);
     const now = new Date();
     const hold = await markBusy(c, {
       fieldId: toFieldId,
@@ -314,21 +378,22 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
       kind: "busy",
       source: MOVE_HOLD_SOURCE,
       note: moveHoldNote(fresh.code),
-      createdByUserId: userId,
+      createdByUserId: requesterId,
       optionState: "external",
       skipBookingId: fresh.id,
       actor: input.actor,
     });
-    // come `ensureCheck`: telefono come canale principale del gestore = subito; altrimenti dopo GESTORE_CHECK_FALLBACK_MINUTES
-    const phonePrimary = (await resolvePreferredChannel({ structureId: fresh.structureId }, tx as unknown as typeof db)).channel === "phone";
+    // come `ensureCheck`: telefono come canale principale del gestore = subito; altrimenti dopo GESTORE_CHECK_FALLBACK_MINUTES.
+    // Il giocatore (richiesta del gestore) non ha il telefono come canale: sempre dopo GESTORE_CHECK_FALLBACK_MINUTES
+    const phonePrimary = !byGestore && (await resolvePreferredChannel({ structureId: fresh.structureId }, tx as unknown as typeof db)).channel === "phone";
     const fallbackAt = new Date(now.getTime() + (phonePrimary ? 0 : domainConfig.gestoreCheckFallbackMinutes * 60_000));
     const [req] = await tx
       .insert(changeRequests)
       .values({
         bookingId: fresh.id,
         structureId: fresh.structureId,
-        requestedBy: "player",
-        requestedByUserId: userId,
+        requestedBy,
+        requestedByUserId: requesterId,
         fromFieldId: fresh.fieldId,
         fromStartAt: fresh.startAt,
         fromEndAt: fresh.endAt,
@@ -344,43 +409,57 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
       .returning();
     const requestId = req!.id;
 
-    const [player] = await tx.select({ name: users.name }).from(users).where(eq(users.id, userId));
-    await inCommitOp(tx, fresh.id, () =>
-      enqueueNotification(tx, {
-        kind: "gestore.move_request",
-        structureId: fresh.structureId,
-        bookingId: fresh.id,
-        payload: {
-          requestId,
+    const common = {
+      requestId,
+      bookingId: fresh.id,
+      code: fresh.code,
+      requestedBy,
+      structureName: label.structureName,
+      fieldName: fromLabel.fieldName,
+      fromFieldId: fresh.fieldId,
+      toFieldId,
+      startAt: fresh.startAt.toISOString(),
+      endAt: fresh.endAt.toISOString(),
+      toFieldName: label.fieldName,
+      toStartAt: toStart.toISOString(),
+      toEndAt: toEnd.toISOString(),
+      fromPriceCents: fresh.priceCents,
+      toPriceCents,
+      note,
+    };
+    if (byGestore) {
+      // al giocatore: «Richiesta da: {struttura}»; risponde lui (a voce, se tace, dopo GESTORE_CHECK_FALLBACK_MINUTES)
+      await inCommitOp(tx, fresh.id, () =>
+        enqueueNotification(tx, {
+          kind: "player.move_request",
+          userId: fresh.userId!,
           bookingId: fresh.id,
-          code: fresh.code,
-          requestedBy: "player",
-          structureName: label.structureName,
-          fieldName: label.fieldName,
-          startAt: fresh.startAt.toISOString(),
-          endAt: fresh.endAt.toISOString(),
-          toFieldName: label.fieldName,
-          toStartAt: toStart.toISOString(),
-          toEndAt: toEnd.toISOString(),
-          fromPriceCents: fresh.priceCents,
-          toPriceCents,
-          counterpartName: player?.name ?? null,
-          note,
-          phoneAttempt: 1,
-        },
-      }),
-    );
+          payload: { ...common, recipientRole: "player", counterpartName: label.structureName },
+        }),
+      );
+    } else {
+      const [player] = await tx.select({ name: users.name }).from(users).where(eq(users.id, requesterId!));
+      await inCommitOp(tx, fresh.id, () =>
+        enqueueNotification(tx, {
+          kind: "gestore.move_request",
+          structureId: fresh.structureId,
+          bookingId: fresh.id,
+          payload: { ...common, counterpartName: player?.name ?? null, phoneAttempt: 1 },
+        }),
+      );
+    }
     c.after.push(() => scheduler.scheduleChangeRequestFallback(requestId, fallbackAt));
     await audit(tx, {
       type: "booking.move.requested",
       entityType: "booking",
       entityId: fresh.id,
-      actorUserId: userId,
+      actorUserId: requesterId,
       actorRole: input.actor.role,
-      payload: { requestId, toFieldId, toStartAt: toStart, toEndAt: toEnd, toPriceCents },
+      payload: { requestId, requestedBy, toFieldId, toStartAt: toStart, toEndAt: toEnd, toPriceCents },
     });
     bookingEvent(c, fresh);
-    c.events.push({ type: "move.requested", structureId: fresh.structureId, requestId });
+    // the push of «move.requested» is for the gestore who has to answer: a request made by the gestore does not ring his own devices
+    if (!byGestore) c.events.push({ type: "move.requested", structureId: fresh.structureId, requestId });
     return { status: "requested", requestId };
   });
 }
@@ -443,7 +522,7 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
     const declined = async (why: string | null, status: "declined" | "not_available"): Promise<AnswerMoveResult> => {
       await closeRow(c, req, { status: "declined", declineReason: why, actor: input.actor });
       await retireRequestOutbox(tx, req.id, "move_request_answered");
-      await notifyResult(c, req, booking, "declined");
+      await notifyResult(c, req, booking, why === "slot_not_free" ? "unavailable" : "declined");
       await audit(tx, {
         type: "booking.move.declined",
         entityType: "booking",
@@ -462,7 +541,11 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
 
     // accetta: lo slot si ricontrolla (il blocco e' stato appena rilasciato, quindi non ci si blocca da soli)
     let toLabelName = "";
+    // the target field (or its structure) may have been switched off meanwhile: the move cannot happen
+    const target = await slotLabels(c, req.toFieldId);
     let moved =
+      target.fieldStatus === "active" &&
+      target.structureStatus === "active" &&
       !(await otherActiveBooking(tx, req.toFieldId, req.toStartAt, req.toEndAt, booking.id)) &&
       !(await overlappingEvent(tx, req.toFieldId, req.toStartAt, req.toEndAt));
     if (moved) {
@@ -579,6 +662,14 @@ export async function cancelMoveRequest(input: { requestId: string; actor: Actor
  * Nessun avviso: chi ha causato la chiusura la conosce, l'altro la legge nell'esito della prenotazione.
  */
 export async function closePendingRequestInTx(c: Ctx, booking: Pick<BookingRow, "id" | "structureId" | "userId">, actor: Actor, why = "booking_closed"): Promise<boolean> {
+  // the block lives on the request's TARGET field, which can be another field than the booking's (request of the gestore): the callers lock
+  // it up front together with their own (sorted); here it is only re-checked, so a request created in between is still covered
+  const [peek] = await c.tx
+    .select({ toFieldId: changeRequests.toFieldId })
+    .from(changeRequests)
+    .where(and(eq(changeRequests.bookingId, booking.id), eq(changeRequests.status, "pending")));
+  if (!peek) return false;
+  await lockField(c.tx, peek.toFieldId);
   const [req] = await c.tx
     .select()
     .from(changeRequests)

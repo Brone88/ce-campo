@@ -23,7 +23,7 @@ const FUTURE = new Date(Date.now() + 10 * 86_400_000);
 const startAt = new Date(FUTURE.getFullYear(), FUTURE.getMonth(), FUTURE.getDate(), 20, 0).toISOString();
 const endAt = new Date(new Date(startAt).getTime() + 90 * 60_000).toISOString();
 const base = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", startAt, endAt, priceCents: 1000, structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", searchId: null, cancellationFreeWindowMinutes: null, conflict: null, cancelledAfterConflict: false, cancellation: null, notes: [], moveRequest: null, createdAt: "2026-11-01T10:00:00.000Z" };
-const pending = { id: uuid(20), requestedBy: "player", status: "pending", toStartAt: new Date(new Date(startAt).getTime() + 2 * 3600_000).toISOString(), toEndAt: new Date(new Date(startAt).getTime() + 3.5 * 3600_000).toISOString(), toFieldName: "Campo 2", toPriceCents: 1000, note: null };
+const pending = { id: uuid(20), requestedBy: "player", status: "pending", toStartAt: new Date(new Date(startAt).getTime() + 2 * 3600_000).toISOString(), toEndAt: new Date(new Date(startAt).getTime() + 3.5 * 3600_000).toISOString(), toFieldId: uuid(3), toFieldName: "Campo 2", toPriceCents: 1000, note: null };
 
 type Handler = (url: string, init?: RequestInit) => unknown;
 function show(path: "dettaglio" | "sposta", booking: unknown, opts: { moveRequests?: boolean; post?: Handler } = {}) {
@@ -113,9 +113,14 @@ describe("giocatore: «Sposta la partita» (Trello #79/#80 S6a)", () => {
   test("lo stesso orario della prenotazione non si invia: pulsante disabilitato e «È già l'orario della prenotazione.»", async () => {
     show("sposta", base);
     expect(await screen.findByRole("button", { name: "Invia richiesta" })).toBeDisabled();
-    expect(screen.getByText("È già l'orario della prenotazione.")).toBeInTheDocument();
+    // all'apertura i campi partono dall'orario attuale: nessun errore finche' non si cambia qualcosa
+    expect(screen.queryByText("È già l'orario della prenotazione.")).toBeNull();
+    const original = (screen.getByLabelText("Ora") as HTMLInputElement).value;
     fireEvent.change(screen.getByLabelText("Ora"), { target: { value: "22:00" } });
     expect(screen.getByRole("button", { name: "Invia richiesta" })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Ora"), { target: { value: original } });
+    expect(screen.getByText("È già l'orario della prenotazione.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Invia richiesta" })).toBeDisabled();
   });
 
   test("invio: POST con startAt (ISO) e nota, una chiave per tentativo; poi toast e ritorno al dettaglio", async () => {
@@ -151,5 +156,51 @@ describe("giocatore: «Sposta la partita» (Trello #79/#80 S6a)", () => {
     show("sposta", base, { moveRequests: false });
     expect(await screen.findByRole("link", { name: "Apri indicazioni" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Sposta la partita" })).toBeNull();
+  });
+});
+
+describe("giocatore: richiesta di spostamento della struttura (Trello #79/#80 S7)", () => {
+  const asked = { ...pending, requestedBy: "gestore" };
+  const post = (u: string) => (u.endsWith("/answer") ? { status: "accepted" } : {});
+  const answerCalls = (f: ReturnType<typeof show>) => f.mock.calls.filter(([u, i]) => String(u).endsWith(`/api/move-requests/${asked.id}/answer`) && (i as RequestInit | undefined)?.method === "POST");
+
+  test("banner con solo l'orario quando campo e prezzo non cambiano; «Accetta lo spostamento» e «Rifiuta»; nessun «Ritira»", async () => {
+    show("dettaglio", { ...base, moveRequest: asked });
+    const banner = await screen.findByText(/^La struttura chiede di spostare la partita a .+\.$/);
+    expect(banner.textContent).not.toContain("Campo 2");
+    expect(banner.textContent).not.toMatch(/€/);
+    expect(screen.getByRole("button", { name: "Accetta lo spostamento" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rifiuta" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ritira la richiesta" })).toBeNull();
+  });
+
+  test("campo diverso e prezzo diverso compaiono nel banner, con il messaggio", async () => {
+    show("dettaglio", { ...base, moveRequest: { ...asked, toFieldId: uuid(9), toFieldName: "Campo 5", toPriceCents: 1500, note: "Serve il campo" } });
+    const banner = await screen.findByText(/^La struttura chiede di spostare la partita a /);
+    expect(banner.textContent).toContain(" · Campo 5 · ");
+    expect(banner.textContent).toMatch(/€\s?15\./);
+    expect(banner.textContent).toContain("Messaggio: Serve il campo");
+  });
+
+  test("«Accetta lo spostamento»: POST answer accept e toast", async () => {
+    const f = show("dettaglio", { ...base, moveRequest: asked }, { post });
+    fireEvent.click(await screen.findByRole("button", { name: "Accetta lo spostamento" }));
+    await waitFor(() => expect(answerCalls(f)).toHaveLength(1));
+    expect(JSON.parse(String((answerCalls(f)[0]![1] as RequestInit).body))).toEqual({ answer: "accept" });
+    expect(await screen.findByText("Spostamento accettato.")).toBeInTheDocument();
+  });
+
+  test("«Rifiuta» manda decline", async () => {
+    const f = show("dettaglio", { ...base, moveRequest: asked }, { post: () => ({ status: "declined" }) });
+    fireEvent.click(await screen.findByRole("button", { name: "Rifiuta" }));
+    await waitFor(() => expect(answerCalls(f)).toHaveLength(1));
+    expect(JSON.parse(String((answerCalls(f)[0]![1] as RequestInit).body))).toEqual({ answer: "decline" });
+    expect(await screen.findByText("Richiesta rifiutata.")).toBeInTheDocument();
+  });
+
+  test("flag spento: nessun banner", async () => {
+    show("dettaglio", { ...base, moveRequest: asked }, { moveRequests: false });
+    expect(await screen.findByRole("link", { name: "Apri indicazioni" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accetta lo spostamento" })).toBeNull();
   });
 });

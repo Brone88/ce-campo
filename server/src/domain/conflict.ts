@@ -11,7 +11,7 @@ import { canActOnStructure } from "./access";
 import type { Actor, CommandResult, ReportConflictInput } from "./commands";
 import { settleAfterBooking, slotLabels } from "./arbitration";
 import { closeOp, openOp } from "./metering";
-import { closePendingRequestInTx } from "./change-requests";
+import { closePendingRequestInTx, pendingTargetFields } from "./change-requests";
 import { markBusy } from "./external";
 import { enqueueNotification } from "./ports";
 import { slotInfo, isBookable, type BookingRow } from "./slots";
@@ -206,9 +206,10 @@ export async function reportConflict(
     return { status: "rejected", reason: "details_required" };
   }
 
+  // a pending move request of this booking can hold another field: both are locked together, in order
   return runTx(async (c) => {
     const { tx } = c;
-    await lockFields(tx, [booking.fieldId]);
+    await lockFields(tx, [booking.fieldId, ...(await pendingTargetFields({ bookingId: booking.id }))]);
     if (!(await claimKey(tx, input.idempotencyKey, "reportConflict"))) return { status: "duplicate" as const };
     const [fresh] = await tx.select().from(bookings).where(eq(bookings.id, booking.id)).for("update");
     if (!fresh) return { status: "rejected" as const, reason: "not_found" };
