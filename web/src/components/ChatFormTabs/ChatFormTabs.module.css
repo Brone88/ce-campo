@@ -1,0 +1,33 @@
+/* Altezza fissa sulla traccia; le voci la riempiono. Le due voci sono inline-block senza spazi tra loro. */
+.track {
+  height: var(--height-action);
+  margin-top: var(--space-6);
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  background: var(--color-segment-bg);
+}
+
+.item {
+  display: inline-block;
+  width: 50%;
+  height: 100%;
+  color: var(--color-segment-text);
+  font-size: var(--font-size-md);
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+  vertical-align: top;
+}
+
+.item::after {
+  display: inline-block;
+  height: 100%;
+  content: "";
+  vertical-align: middle;
+}
+
+.item[aria-current="page"] {
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}

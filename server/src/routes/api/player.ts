@@ -22,7 +22,7 @@ import {
 } from "../../domain";
 import { pendingMoveRequestOf, pendingMoveRequestsOf, type MoveRequestView } from "../../domain/change-requests";
 import { retryOfferFor, retrySearchForBooking } from "../../domain/retry-search";
-import { recordBookingCancelledByPlayer, recordBookingRetried, recordConflictClosed } from "../../agent/orchestrator";
+import { recordBookingCancelledByPlayer, recordBookingRetried, recordConflictClosed, recordFormSearch } from "../../agent/orchestrator";
 import { requireUser } from "../../http/auth";
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 
@@ -201,7 +201,10 @@ export function playerRouter(): Router {
     const userId = requireUserId(req);
     const b = parse(SearchRequestSchema, req.body);
     const out = await createSearch(userId, draftOf(b), b.overrides, { channel: "pwa" });
-    if (out.ok) return void res.status(201).json({ search: searchJson(out.search) });
+    if (out.ok) {
+      await recordFormSearch(userId, { startAt: new Date(b.startAt), status: out.search.status });
+      return void res.status(201).json({ search: searchJson(out.search) });
+    }
     switch (out.error) {
       case "active_search_exists":
         throw httpError(409, out.error, { searchId: out.searchId });

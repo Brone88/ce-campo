@@ -282,6 +282,18 @@ export const ChatHistoryResponseSchema = z.object({
 });
 export type ChatHistoryResponse = z.infer<typeof ChatHistoryResponseSchema>;
 
+/** Risposta di GET /api/chat/draft: i campi della bozza che il modulo sa usare (data e ora locali). Vuota = niente bozza. */
+export const ChatDraftSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  time: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  footballType: z.number().int().optional(),
+  environment: z.enum(["indoor", "outdoor"]).optional(),
+  maxPriceCents: z.number().int().optional(),
+  radiusKm: z.number().optional(),
+  mode: z.enum(["auto", "manual"]).optional(),
+});
+export type ChatDraft = z.infer<typeof ChatDraftSchema>;
+
 /** Risposta di POST /api/chat/transcribe. */
 export const ChatTranscribeResponseSchema = z.object({ transcript: TranscriptWidgetSchema });
 export type ChatTranscribeResponse = z.infer<typeof ChatTranscribeResponseSchema>;

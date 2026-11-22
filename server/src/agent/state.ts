@@ -313,6 +313,17 @@ export async function peekScope(channel: AgentChannel, externalKey: string, user
   return row && row.userId === userId ? parseScope(row.scope) : null;
 }
 
+/** La conversazione di un canale, se esiste e appartiene a `userId`: non crea la riga (a differenza di `loadConversation`). */
+export async function findConversation(channel: AgentChannel, externalKey: string, userId: string): Promise<Conv | null> {
+  const [r] = await db
+    .select()
+    .from(schema.conversations)
+    .where(and(eq(schema.conversations.channel, channel), eq(schema.conversations.externalKey, externalKey)))
+    .limit(1);
+  if (!r || r.userId !== userId) return null;
+  return { id: r.id, channel: r.channel, externalKey: r.externalKey, openaiConversationId: r.openaiConversationId, userId: r.userId, role: r.role, scope: parseScope(r.scope) };
+}
+
 /** Una conversazione per id, con lo stato com'è (nessun azzeramento per cambio di utente: chi chiama ha già scelto la riga giusta). */
 export async function loadConversationById(id: string): Promise<(Conv & { lastActivityAt: Date }) | null> {
   const [r] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, id)).limit(1);

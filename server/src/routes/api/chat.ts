@@ -5,11 +5,11 @@
  */
 import express, { Router, type Request } from "express";
 import { ChatPostBodySchema } from "@cecampo/shared";
-import type { ChatMessage } from "@cecampo/shared";
+import type { ChatDraft, ChatMessage } from "@cecampo/shared";
 import { chatHistory, handleTurn, registerAgentChannels, resetChat, transcribeForUser } from "../../agent";
 import type { StoredMessage } from "../../agent/state";
 import { copy } from "../../agent/copy";
-import { newId } from "../../agent/state";
+import { newId, peekScope } from "../../agent/state";
 import { requireUser } from "../../http/auth";
 import { readMultipart } from "../../http/multipart";
 import { transcribeAudio } from "../../metering/providers/openai";
@@ -65,6 +65,27 @@ chatRouter.post("/messages", async (req, res, next) => {
       input: "text" in b ? { text: b.text } : { actionId: b.actionId, input: b.input },
     });
     res.json({ messages: result.messages.map(toDto) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+/** La bozza di ricerca della chat, per precompilare il modulo (sola lettura: non crea la conversazione). */
+chatRouter.get("/draft", async (req, res, next) => {
+  try {
+    const u = who(req);
+    const d = (await peekScope("pwa", u.id, u.id))?.draft;
+    const out: ChatDraft = {};
+    if (d) {
+      if (d.date) out.date = d.date;
+      if (d.time) out.time = d.time;
+      if (d.footballType !== undefined) out.footballType = d.footballType;
+      if (d.environment) out.environment = d.environment;
+      if (d.maxPriceCents !== undefined) out.maxPriceCents = d.maxPriceCents;
+      if (d.radiusKm !== undefined) out.radiusKm = d.radiusKm;
+      if (d.mode) out.mode = d.mode;
+    }
+    res.json(out);
   } catch (e) {
     next(e);
   }

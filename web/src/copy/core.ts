@@ -3,17 +3,19 @@
  * `{agentName}` e `{serviceName}` si interpolano a runtime da GET /api/config.
  */
 export const core = {
-  // Intestazione (UC01 «Intestazione»). Il design scrive il wordmark in minuscolo e
-  // «CON …» in maiuscolo: la resa è affidata a text-transform nel CSS.
+  // Intestazione (UC01 «Intestazione»). Il design scrive il wordmark in minuscolo:
+  // la resa è affidata a text-transform nel CSS.
   "app.title": "{serviceName}",
   "app.wordmark": "{serviceName}",
-  "app.withAgent": "CON {agentName}",
   "header.gestore": "GESTORE",
 
   // Navigazione mobile persistente
   "nav.player.book": "Prenota",
   "nav.player.history": "Storico",
   "nav.player.account": "Account",
+  "nav.player.modeLabel": "Modalità di prenotazione",
+  "nav.player.modeChat": "Chat",
+  "nav.player.modeForm": "Modulo",
   "nav.gestore.chat": "Chat",
   "nav.gestore.calendar": "Calendario",
   "nav.gestore.account": "Account",

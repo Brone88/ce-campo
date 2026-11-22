@@ -1,8 +1,8 @@
 import { useEffect } from "react";
-import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { DeletionCancelledNote } from "../../components/AccountDeletion/AccountDeletion";
+import { ChatFormTabs } from "../../components/ChatFormTabs/ChatFormTabs";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { api } from "../../core/api";
 import { clearResume } from "../../core/draft";
@@ -15,7 +15,6 @@ import styles from "../Page.module.css";
 /** UC01 / UC02: la chat è l'ingresso principale. Senza verifiche complete resta solo la conversazione informativa (D13 bis). */
 export function PlayerHome() {
   const t = useCopy();
-  const navigate = useNavigate();
   useEffect(() => clearResume(), []);
   const me = useMe().data;
   const canBook = me?.canBook ?? false;
@@ -27,6 +26,7 @@ export function PlayerHome() {
     <ChatView
       composerVariant={canBook ? "default" : "info"}
       bell={<HeaderBell />}
+      tabs={canBook ? <ChatFormTabs /> : undefined}
       intro={({ send, empty }) => (
         <>
           <section>
@@ -49,12 +49,8 @@ export function PlayerHome() {
                   <ActionButton variant="tertiary" onClick={() => send(t("action.ripeti-l-ultima-partita"))}>
                     {t("action.ripeti-l-ultima-partita")}
                   </ActionButton>
-                  <ActionButton variant="tertiary" onClick={() => navigate("/account/preferenze")}>
-                    {t("action.scegli-i-campi")}
-                  </ActionButton>
                 </div>
               )}
-              <ActionButton to="/prenota/modulo">{t("action.usa-il-modulo")}</ActionButton>
             </>
           ) : (
             <ResultCard state="pending" title={t("player.home.completa-il-tuo-accesso")} field={t("player.home.puoi-parlare-con-agentname-per-invia")}>

@@ -36,6 +36,8 @@ interface ChatViewProps {
   composerPlaceholder?: string;
   /** Campanella nell'intestazione (la passa la chat del gestore). */
   bell?: ReactNode;
+  /** Menu «Chat / Modulo» sotto l'intestazione. */
+  tabs?: ReactNode;
   /** Mostrato in cima alla conversazione (saluto, azioni rapide, gate). */
   intro?: ReactNode | ((api: { send: (text: string) => void; empty: boolean }) => ReactNode);
 }
@@ -57,7 +59,7 @@ function MessageView({ message, onAction, disabled }: { message: ChatMessage; on
   );
 }
 
-export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, bell, intro }: ChatViewProps) {
+export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, bell, tabs, intro }: ChatViewProps) {
   const t = useCopy();
   const toast = useToast();
   const navigate = useNavigate();
@@ -101,6 +103,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
       setConfirmReset(false);
       qc.setQueryData(CHAT_KEY, { messages: [], nextBefore: null });
       void qc.invalidateQueries({ queryKey: CHAT_KEY });
+      void qc.invalidateQueries({ queryKey: ["chat", "draft"] });
     },
     onError: () => toast(t("chat.newChatError")),
   });
@@ -138,6 +141,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
         <AppHeader
           variant={variant}
           bell={bell}
+          tabs={tabs}
           action={
             <button type="button" className={styles.newChat} onClick={() => setConfirmReset(true)} disabled={busy}>
               {t("chat.newChat")}

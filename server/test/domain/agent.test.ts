@@ -529,6 +529,37 @@ describe.skipIf(!hasDb)("POST/GET /api/chat (express router, OpenAI mocked)", ()
     role = "player";
   });
 
+  it("GET /draft: {} senza conversazione, la bozza dello scope quando c'e, {} dopo /reset", async () => {
+    const get = async () => (await fetch(`${base}/draft`)).json();
+    const state = await import("../../src/agent/state");
+    const empty = (await w.player()).id;
+    const saved = userId;
+    userId = empty;
+    expect(await get()).toEqual({});
+    userId = saved;
+
+    const conv = await state.loadConversation("pwa", userId, { id: userId, role: "player" });
+    conv.scope.draft = { date: "2037-06-03", time: "21:00", footballType: 7, environment: "indoor", maxPriceCents: 1500, radiusKm: 12, mode: "auto", nearMe: true, structures: [{ id: "x", name: "Y" }] };
+    await state.saveScope(conv);
+    expect(await get()).toEqual({ date: "2037-06-03", time: "21:00", footballType: 7, environment: "indoor", maxPriceCents: 1500, radiusKm: 12, mode: "auto" });
+
+    expect((await post("/reset", {})).status).toBe(204);
+    expect(await get()).toEqual({});
+  });
+
+  it("GET /draft: {} se la riga della conversazione appartiene a un altro utente", async () => {
+    const other = (await w.player()).id;
+    const mine = (await w.player()).id;
+    await db.insert(schema.conversations).values({ channel: "pwa", externalKey: mine, userId: other, role: "player", scope: { draft: { date: "2037-06-03", footballType: 7 }, notes: [] } });
+    const saved = userId;
+    userId = mine;
+    try {
+      expect(await (await fetch(`${base}/draft`)).json()).toEqual({});
+    } finally {
+      userId = saved;
+    }
+  });
+
   it("text message -> user + assistant messages with valid widgets, then paginated history; action by id; garbage rejected", async () => {
     fakeOpenAI([
       () => ({ calls: [{ name: "draft_search", args: { date: "2037-06-03", time: "21:00", football_type: 5 } }] }),

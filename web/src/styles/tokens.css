@@ -25,6 +25,8 @@
   --color-conflict-text: #8e341e;
   --color-disabled-bg: #e4e8dc;
   --color-disabled-text: #7d8a82;
+  --color-segment-bg: #eef3e9;
+  --color-segment-text: #40513b;
   --color-field-readonly: #e3ebe0;
   --color-focus: #123c2e;
   --color-danger: #992626;
@@ -56,7 +58,7 @@
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
-  --gutter: 24px;
+  --gutter: 17px;
 
   /* raggi */
   --radius-xs: 7px;

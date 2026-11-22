@@ -10,6 +10,8 @@ interface AppHeaderProps {
   action?: ReactNode;
   /** Campanella delle notifiche (gestore): sempre l'ultimo elemento a destra. */
   bell?: ReactNode;
+  /** Menu «Chat / Modulo» sotto la riga (solo giocatore che può prenotare). */
+  tabs?: ReactNode;
 }
 
 /** Campanella decorativa del giocatore: nessun link, nessun pallino. */
@@ -21,17 +23,17 @@ export function HeaderBell() {
   );
 }
 
-export function AppHeader({ variant = "player", action, bell }: AppHeaderProps) {
+export function AppHeader({ variant = "player", action, bell, tabs }: AppHeaderProps) {
   const t = useCopy();
   const { serviceName } = useBrand();
 
   return (
-    <header className={styles.header}>
+    <header className={tabs ? `${styles.header} ${styles.withTabs}` : styles.header}>
       <div className={styles.line}>
         <span className={styles.wordmark} title={serviceName}>
           {t("app.wordmark")}
         </span>
-        <span className={styles.context}>{variant === "gestore" ? t("header.gestore") : t("app.withAgent")}</span>
+        {variant === "gestore" && <span className={styles.context}>{t("header.gestore")}</span>}
         {(action || bell) && (
           <span className={styles.actions}>
             {action}
@@ -39,6 +41,7 @@ export function AppHeader({ variant = "player", action, bell }: AppHeaderProps) 
           </span>
         )}
       </div>
+      {tabs}
     </header>
   );
 }

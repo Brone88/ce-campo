@@ -6,6 +6,7 @@
  */
 import {
   ApiError,
+  ChatDraftSchema,
   ChatHistoryResponseSchema,
   ChatPostResponseSchema,
   ChatTranscribeResponseSchema,
@@ -33,6 +34,7 @@ async function request(method: string, path: string, init: { json?: unknown; for
 export const chatApi = {
   history: async (opts: { limit?: number } = {}) =>
     ChatHistoryResponseSchema.parse(await request("GET", `/api/chat/history${opts.limit ? `?limit=${opts.limit}` : ""}`)),
+  draft: async () => ChatDraftSchema.parse(await request("GET", "/api/chat/draft")),
   post: async (body: ChatPostBody) => ChatPostResponseSchema.parse(await request("POST", "/api/chat/messages", { json: body })),
   reset: async () => {
     await request("POST", "/api/chat/reset");

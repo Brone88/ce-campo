@@ -13,10 +13,15 @@ import { FieldVisual } from "./FieldVisual/FieldVisual";
 import { ResultCard } from "./ResultCard/ResultCard";
 
 describe("AppHeader", () => {
-  test("wordmark e agente vengono dal brand a runtime", () => {
+  test("wordmark dal brand a runtime; nessun «CON …» per il giocatore", () => {
     renderWithApp(<AppHeader />);
     expect(screen.getByText("ServizioProva")).toBeInTheDocument();
-    expect(screen.getByText("CON AgenteProva")).toBeInTheDocument();
+    expect(screen.queryByText(/CON /)).toBeNull();
+  });
+
+  test("lo slot tabs è reso sotto la riga", () => {
+    renderWithApp(<AppHeader tabs={<nav aria-label="Menu prova">voci</nav>} />);
+    expect(screen.getByRole("navigation", { name: "Menu prova" })).toBeInTheDocument();
   });
 
   test("nessun badge demo nell'header", () => {

@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { schema } from "../../src/db/client";
 import { dispatchOnce, processRow } from "../../src/channels/dispatcher";
 import { legacyReportConflict } from "../domain/legacy-conflict";
-import { gestoreActor } from "../domain/helpers";
+import { delegate, gestoreActor } from "../domain/helpers";
 import { as, app, bookingOfSearch, checkFor, closeDb, db, slot, World } from "./helpers";
 
 afterAll(closeDb);
@@ -58,6 +58,54 @@ describe("player API", () => {
     expect((await as(p.id).put("/api/me/prefs").send({ ...prefs, excludedStructureIds: ["00000000-0000-4000-8000-000000000000"] })).status).toBe(422);
     // un id di campo non e' una struttura: le preferenze sono per struttura
     expect((await as(p.id).put("/api/me/prefs").send({ ...prefs, orderedStructureIds: [f1.id] })).status).toBe(422);
+  });
+
+  it("POST /searches dal modulo: bozza e riepilogo della chat si azzerano e resta una nota (Trello #30)", async () => {
+    const { p } = await scenario();
+    const state = await import("../../src/agent/state");
+    const user = { id: p.id, role: "player" as const };
+    const conv = await state.loadConversation("pwa", p.id, user);
+    conv.scope.draft = { date: "2037-06-03", time: "21:00", footballType: 5 };
+    conv.scope.recap = { id: "r1", startAt: slot(10).toISOString(), footballType: 5, environment: null, maxPriceCents: null, radiusKm: 10, mode: "manual", shownAt: new Date().toISOString() };
+    await state.saveScope(conv);
+
+    const r = await as(p.id).post("/api/searches").send(searchBody(slot(10)));
+    expect(r.status).toBe(201);
+    const after = await state.peekScope("pwa", p.id, p.id);
+    expect(after?.draft).toBeUndefined();
+    expect(after?.recap).toBeUndefined();
+    expect(after?.notes.at(-1)).toMatch(/^Il giocatore ha avviato dal modulo una ricerca per il .+ alle \d{2}:\d{2}\.$/);
+  });
+
+  it("POST /searches chiusa subito senza disponibilità: il riepilogo si azzera, la bozza resta e la nota lo dice", async () => {
+    const w = newWorld();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const first = await w.player({ order: [f.id], auto: true });
+    const p = await w.player({ order: [f.id] });
+    await delegate(s, f.id, slot(20, 21, 0));
+    expect((await as(first.id).post("/api/searches").send(searchBody(slot(20, 21, 0)))).status).toBe(201);
+
+    const state = await import("../../src/agent/state");
+    const conv = await state.loadConversation("pwa", p.id, { id: p.id, role: "player" });
+    conv.scope.draft = { date: "2037-06-21", time: "21:30", footballType: 5 };
+    conv.scope.recap = { id: "r1", startAt: slot(20, 21, 30).toISOString(), footballType: 5, environment: null, maxPriceCents: null, radiusKm: 10, mode: "manual", shownAt: new Date().toISOString() };
+    await state.saveScope(conv);
+
+    const r = await as(p.id).post("/api/searches").send(searchBody(slot(20, 21, 30)));
+    expect(r.status).toBe(201);
+    expect(r.body.search.status).toBe("NO_AVAILABILITY");
+    const after = await state.peekScope("pwa", p.id, p.id);
+    expect(after?.draft).toBeTruthy();
+    expect(after?.recap).toBeUndefined();
+    expect(after?.notes.at(-1)).toMatch(/^Il giocatore ha avviato dal modulo una ricerca per il .+ alle \d{2}:\d{2}, chiusa subito senza disponibilità\.$/);
+  });
+
+  it("POST /searches senza conversazione della chat: nessuna riga creata, 201 lo stesso", async () => {
+    const { p } = await scenario();
+    const state = await import("../../src/agent/state");
+    expect((await as(p.id).post("/api/searches").send(searchBody(slot(10)))).status).toBe(201);
+    expect(await state.findConversation("pwa", p.id, p.id)).toBeNull();
   });
 
   it("one active search per player: the second create is a typed 409 with the existing id", async () => {

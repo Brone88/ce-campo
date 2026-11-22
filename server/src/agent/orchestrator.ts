@@ -16,9 +16,9 @@ import { runInOperation, type OperationContext } from "../metering";
 import { addConversationItems, createConversation, deleteConversation } from "../metering/providers/openai";
 import { authKeyOf, dropConsumed, executeCommand } from "./commands";
 import { buildInstructions } from "./prompt";
-import { euro } from "./format";
+import { dayLabel, euro, hhmm } from "./format";
 import { bookingBriefById, loadAgentUser, moveRequestStillPending, pendingChecks, playerBooking } from "./queries";
-import { MAX_NOTES, addMessage, hasNotice, retireConflictActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
+import { MAX_NOTES, addMessage, findConversation, hasNotice, retireConflictActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
 import { openaiTools, callTool } from "./tools";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
 import { bookingCard, renderForText, searchWidgets, validateWidgets } from "./widgets";
@@ -600,6 +600,27 @@ export async function recordBookingRetried(userId: string, bookingId: string): P
       }).catch((e) => console.error("[agent] retry note failed:", (e as Error).message)),
     ),
   );
+}
+
+/**
+ * Il giocatore ha avviato una ricerca dal modulo: nella chat della PWA il riepilogo non vale più e la bozza nemmeno, salvo che la ricerca
+ * si sia chiusa subito senza disponibilità (come in chat: la bozza resta per riprovare). Non crea la conversazione, non la «tocca».
+ * Passa dalla coda dei turni, non deve mai far fallire chi la chiama.
+ */
+export async function recordFormSearch(userId: string, search: { startAt: Date; status: string }): Promise<void> {
+  await enqueue(`pwa:${userId}`, async () => {
+    const conv = await findConversation("pwa", userId, userId);
+    if (!conv) return;
+    const when = `${dayLabel(search.startAt)} alle ${hhmm(search.startAt)}`;
+    conv.scope.recap = undefined;
+    if (search.status === "NO_AVAILABILITY") {
+      conv.scope.notes.push(`Il giocatore ha avviato dal modulo una ricerca per il ${when}, chiusa subito senza disponibilità.`);
+    } else {
+      conv.scope.draft = undefined;
+      conv.scope.notes.push(`Il giocatore ha avviato dal modulo una ricerca per il ${when}.`);
+    }
+    await saveScope(conv, { touch: false });
+  }).catch((e) => console.error("[agent] form search note failed:", (e as Error).message));
 }
 
 /**

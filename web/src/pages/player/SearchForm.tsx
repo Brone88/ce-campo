@@ -3,15 +3,17 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { FOOTBALL_TYPES, type Environment, type FootballType, type SearchRequest } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { ChatFormTabs } from "../../components/ChatFormTabs/ChatFormTabs";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { CheckField } from "../../components/CheckField/CheckField";
 import { InfoTip } from "../../components/InfoTip/InfoTip";
 import { StructureList, type StructureListItem } from "../../components/StructureList/StructureList";
-import { api } from "../../core/api";
+import { api, chatApi } from "../../core/api";
 import { clearResume, loadDraft, saveDraft } from "../../core/draft";
 import { isoToLocal, localToIso, nextFridayAt21, priceRange } from "../../core/format";
 import { applyVisible, choiceFromOverrides, reconcile, seedChoice, visibleStructures, withChoice, withoutStructures, type StructureChoice } from "../../core/structureChoice";
+import { useMe } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
@@ -22,6 +24,7 @@ import form from "./Form.module.css";
 export function SearchForm() {
   const t = useCopy();
   const navigate = useNavigate();
+  const canBook = useMe().data?.canBook ?? false;
   useEffect(() => clearResume(), []);
   const prefs = useQuery({ queryKey: ["me", "prefs"], queryFn: () => api.me.prefs() });
 
@@ -41,16 +44,31 @@ export function SearchForm() {
   const [seeded, setSeeded] = useState(draft !== null);
   const [dateError, setDateError] = useState(false);
 
+  /** Bozza della chat (sola lettura): si rilegge a ogni ingresso; un errore vale come bozza vuota. Con «Modifica» dal riepilogo non serve. */
+  const chatDraft = useQuery({ queryKey: ["chat", "draft"], queryFn: () => chatApi.draft(), staleTime: 0, gcTime: 0, enabled: !fromRecap, retry: false });
+  // solo una lettura fatta in questo ingresso: una copia rimasta in cache può essere una bozza già consumata
+  const draftReady = fromRecap || chatDraft.isFetchedAfterMount;
+
+  // una sola semina per montaggio, quando sono arrivate sia le preferenze sia la bozza: per ogni campo bozza, poi preferenze, poi predefinito
   useEffect(() => {
     const p = prefs.data;
-    if (!p || seeded) return;
+    if (seeded || !(p || prefs.isError) || !draftReady) return;
     setSeeded(true);
-    if (p.footballType) setType(p.footballType);
-    setRadius(p.radiusKm);
-    setEnv(p.environment ?? "");
-    setPrice(p.maxPriceCents != null ? String(p.maxPriceCents / 100) : "");
-    setAuto((a) => a ?? p.automaticBookingDefault);
-  }, [prefs.data, seeded]);
+    const d = (chatDraft.isSuccess && !fromRecap ? chatDraft.data : undefined) ?? {};
+    const ft = d.footballType ?? p?.footballType;
+    if (ft) setType(ft as FootballType);
+    const km = d.radiusKm ?? p?.radiusKm;
+    if (km !== undefined) setRadius(km);
+    setEnv(d.environment ?? p?.environment ?? "");
+    const cents = d.maxPriceCents ?? p?.maxPriceCents;
+    setPrice(cents != null ? String(cents / 100) : "");
+    setAuto((a) => a ?? (d.mode ? d.mode === "auto" : p?.automaticBookingDefault ?? false));
+    if (d.date) {
+      const time = d.time ?? isoToLocal(nextFridayAt21().toISOString()).slice(11);
+      const local = `${d.date}T${time}`;
+      if (new Date(local).getTime() > Date.now()) setStartLocal(local);
+    }
+  }, [prefs.data, prefs.isError, draftReady,chatDraft.isSuccess, chatDraft.data, fromRecap, seeded]);
 
   // preferenze non leggibili: la casella vale quello che mostra (spenta), mai il predefinito nascosto del server
   useEffect(() => {
@@ -78,7 +96,7 @@ export function SearchForm() {
   const preview = useQuery({
     queryKey: ["preview", previewRequest],
     queryFn: () => api.player.previewSearch(previewRequest as SearchRequest),
-    enabled: previewRequest !== null && valid,
+    enabled: seeded && previewRequest !== null && valid,
     placeholderData: keepPreviousData,
   });
 
@@ -113,7 +131,7 @@ export function SearchForm() {
     navigate("/prenota/riepilogo");
   };
   return (
-    <PlayerFrame>
+    <PlayerFrame tabs={canBook ? <ChatFormTabs /> : undefined}>
       <h1 className={styles.title}>{t("search.form.scegli-la-tua-partita")}</h1>
       <CheckField checked={auto ?? false} onChange={setAuto} label={t("search.form.autoBooking")} disabled={auto === null} />
       <div className={form.form}>

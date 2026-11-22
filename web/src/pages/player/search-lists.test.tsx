@@ -41,8 +41,8 @@ const preview = (footballType: number | null) => ({
   verification: { ok: true, missing: [] },
 });
 
-function renderApp(ui: ReactElement, routerState?: unknown) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderApp(ui: ReactElement, routerState?: unknown, client?: QueryClient) {
+  const qc = client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const config = testConfig();
   return render(
     <QueryClientProvider client={qc}>
@@ -164,6 +164,124 @@ describe("SearchForm: «Prenotazione automatica»", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
     renderApp(<SearchForm />);
     expect(await screen.findByLabelText("Prenotazione automatica")).toBeDisabled();
+  });
+});
+
+describe("SearchForm: precompilato dalla bozza della chat", () => {
+  const prefs = {
+    orderedStructureIds: [],
+    excludedStructureIds: [],
+    automaticBookingDefault: false,
+    footballType: 5,
+    radiusKm: 10,
+    environment: null,
+    maxPriceCents: null,
+    home: null,
+  };
+  function stubChat(draft: unknown | null, prefsFail = false, canBook?: boolean) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/searches/preview")) return new Response(JSON.stringify(preview(5)), { status: 200 });
+        if (url.includes("/api/me/prefs")) return prefsFail ? new Response("{}", { status: 500 }) : new Response(JSON.stringify(prefs), { status: 200 });
+        if (url.endsWith("/api/me") && canBook !== undefined) return new Response(JSON.stringify({ user: { id: uuid(1), name: "Luca", email: "l@example.it", role: "player", phone: null }, verification: { email: true, phone: canBook, identity: canBook, identityMethod: null }, missing: [], canBook, primaryChannel: "pwa", authMethods: [], structures: [] }), { status: 200 });
+        if (url.includes("/api/chat/draft")) return draft === null ? new Response("{}", { status: 500 }) : new Response(JSON.stringify(draft), { status: 200 });
+        return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+      }),
+    );
+  }
+  const future = () => {
+    const d = new Date(Date.now() + 10 * 24 * 3600_000);
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  };
+
+  test("la bozza vince sulle preferenze, campo per campo; data e ora diventano l'inizio", async () => {
+    const date = future();
+    stubChat({ date, time: "19:00", footballType: 7, radiusKm: 22, environment: "indoor", maxPriceCents: 1500, mode: "auto" });
+    renderApp(<SearchForm />);
+    const box = await screen.findByLabelText("Prenotazione automatica");
+    await waitFor(() => expect(box).toBeChecked());
+    expect(screen.getByDisplayValue(`${date}T19:00`)).toBeInTheDocument();
+    expect(screen.getByDisplayValue("15")).toBeInTheDocument();
+    expect(screen.getByText("22 km · intervallo 0–48 km")).toBeTruthy();
+    expect((screen.getByDisplayValue("Calcetto 7") as HTMLSelectElement).value).toBe("7");
+  });
+
+  test("data senza ora: resta l'ora del predefinito (21:00); ora senza data: ignorata", async () => {
+    const date = future();
+    stubChat({ date });
+    const first = renderApp(<SearchForm />);
+    expect(await screen.findByDisplayValue(`${date}T21:00`)).toBeInTheDocument();
+    first.unmount();
+
+    stubChat({ time: "10:00" });
+    renderApp(<SearchForm />);
+    await screen.findByLabelText("Prenotazione automatica");
+    await waitFor(() => expect(screen.getByLabelText("Prenotazione automatica")).toBeEnabled());
+    expect(screen.queryByDisplayValue(/T10:00$/)).toBeNull();
+  });
+
+  test("data passata: resta il predefinito", async () => {
+    stubChat({ date: "2020-01-01", time: "19:00" });
+    renderApp(<SearchForm />);
+    await waitFor(() => expect(screen.getByLabelText("Prenotazione automatica")).toBeEnabled());
+    expect(screen.queryByDisplayValue("2020-01-01T19:00")).toBeNull();
+  });
+
+  test("bozza non leggibile o vuota: valgono le preferenze", async () => {
+    stubChat(null);
+    renderApp(<SearchForm />);
+    const box = await screen.findByLabelText("Prenotazione automatica");
+    await waitFor(() => expect(box).toBeEnabled());
+    expect(box).not.toBeChecked();
+    expect(screen.getByText("10 km · intervallo 0–48 km")).toBeTruthy();
+  });
+
+  test("preferenze non leggibili: la bozza della chat precompila lo stesso il modulo", async () => {
+    stubChat({ footballType: 7, radiusKm: 22, mode: "auto" }, true);
+    renderApp(<SearchForm />);
+    const box = await screen.findByLabelText("Prenotazione automatica");
+    await waitFor(() => expect(box).toBeChecked());
+    expect(screen.getByText("22 km · intervallo 0–48 km")).toBeTruthy();
+    expect((screen.getByDisplayValue("Calcetto 7") as HTMLSelectElement).value).toBe("7");
+  });
+
+  test("rientro con lo stesso QueryClient: vale la bozza nuova del server, non quella in cache", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    stubChat({ radiusKm: 22 });
+    const first = renderApp(<SearchForm />, undefined, qc);
+    expect(await screen.findByText("22 km · intervallo 0–48 km")).toBeTruthy();
+    first.unmount();
+
+    stubChat({ radiusKm: 30 });
+    renderApp(<SearchForm />, undefined, qc);
+    expect(await screen.findByText("30 km · intervallo 0–48 km")).toBeTruthy();
+    expect(screen.queryByText("22 km · intervallo 0–48 km")).toBeNull();
+  });
+
+  test("il menu «Chat / Modulo» c'è con canBook e manca senza", async () => {
+    stubChat({}, false, true);
+    const first = renderApp(<SearchForm />);
+    expect(await screen.findByRole("navigation", { name: "Modalità di prenotazione" })).toBeInTheDocument();
+    first.unmount();
+
+    stubChat({}, false, false);
+    renderApp(<SearchForm />);
+    await waitFor(() => expect(screen.getByLabelText("Prenotazione automatica")).toBeEnabled());
+    expect(screen.queryByRole("navigation", { name: "Modalità di prenotazione" })).toBeNull();
+  });
+
+  test("«Modifica» dal riepilogo: vince la bozza del riepilogo e la chat non viene letta", async () => {
+    stubChat({ footballType: 7, radiusKm: 30, mode: "auto" });
+    saveDraft({ request: { startAt: "2030-10-30T19:00:00.000Z", footballType: 5, radiusKm: 22, environment: null, maxPriceCents: null, overrides: { mode: "manual" } } });
+    renderApp(<SearchForm />, { fromRecap: true });
+    const box = await screen.findByLabelText("Prenotazione automatica");
+    expect(box).not.toBeChecked();
+    expect(screen.getByText("22 km · intervallo 0–48 km")).toBeTruthy();
+    const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls.some(([u]) => String(u).includes("/api/chat/draft"))).toBe(false);
   });
 });
 

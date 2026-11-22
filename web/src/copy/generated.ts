@@ -16,7 +16,6 @@ export const generated = {
   "chat.agentname": "{agentName}",
   "chat.servicename-il-tuo-agente": "{serviceName} · il tuo agente",
   "chat.preferenze": "Preferenze",
-  "chat.usa-il-modulo": "Usa il modulo",
   "chat.tu-pensa-a-giocare": "TU PENSA A GIOCARE",
   "chat.che-partita-organizziamo": "Che partita organizziamo?",
   "chat.dimmi-quando-e-dove-ordiniamo-i-tuoi": "Dimmi quando e dove. Ordiniamo i tuoi campipreferitie li verifichiamo tutti insieme.",
@@ -630,8 +629,6 @@ export const generated = {
   "gestore.calendar.focus-visibile-sul-comando-attivo-an": "Focus visibile sul comando attivo. Anche frecce e pulsanti funzionano.", // TODO(copy:54:699)
   "action.venerdi-alle-21": "Venerdì alle 21",
   "action.ripeti-l-ultima-partita": "Ripeti l’ultima partita",
-  "action.scegli-i-campi": "Scegli i campi",
-  "action.usa-il-modulo": "Usa il modulo",
   "action.completa-le-verifiche": "Completa le verifiche",
   "action.vicino-a-me": "Vicino a me",
   "action.scegli-una-zona": "Scegli una zona",

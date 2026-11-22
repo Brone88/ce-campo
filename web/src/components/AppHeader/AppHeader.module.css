@@ -3,6 +3,10 @@
   background: var(--color-bg);
 }
 
+.withTabs {
+  padding-bottom: 0;
+}
+
 .line {
   display: flex;
   align-items: baseline;

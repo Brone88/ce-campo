@@ -22,9 +22,9 @@ function Bottom({ variant, composer, onSubmit }: { variant: "player" | "gestore"
   );
 }
 
-export function PlayerFrame({ composer = false, children }: FrameProps) {
+export function PlayerFrame({ composer = false, tabs, children }: FrameProps & { tabs?: ReactNode }) {
   return (
-    <Screen header={<AppHeader bell={<HeaderBell />} />} bottom={<Bottom variant="player" composer={composer} />}>
+    <Screen header={<AppHeader bell={<HeaderBell />} tabs={tabs} />} bottom={<Bottom variant="player" composer={composer} />}>
       {children}
     </Screen>
   );
