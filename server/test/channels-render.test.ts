@@ -155,6 +155,39 @@ describe("templates", () => {
       const r = renderNotification("gestore.booking_cancelled", { bookingId: CHECK, code: "CC-7", playerName: "Luca Rossi" }, brand);
       expect(r.voiceVariables.opening_line).toBe("Buongiorno, sono Gaia, l'assistente virtuale di Campo Test. La prenotazione C, C, 7 di Luca Rossi è stata annullata dal giocatore. L'orario è di nuovo libero in calendario. Buona giornata.");
     });
+    it("move.fallback_call: variabili vocali e apertura al gestore (Trello #79/#80 S6b)", () => {
+      const p = { ...base, bookingId: CHECK, code: "CC-7", recipientRole: "gestore", counterpartName: "Luca Rossi", newFieldName: "Campo 2", toStartAt: "2026-11-21T19:00:00Z", toEndAt: "2026-11-21T20:30:00Z" };
+      const r = renderNotification("move.fallback_call", p, brand);
+      expect(r.buttons).toEqual([]);
+      expect(r.voiceVariables).toMatchObject({
+        call_mode: "move_request",
+        call_purpose: "move_request",
+        callee_role: "gestore",
+        callee_name: "",
+        counterpart_name: "Luca Rossi",
+        player_name: "Luca Rossi",
+        booking_code: "C, C, 7",
+        field_name: "Campo 2",
+        slot: "sabato 21 novembre alle 18:00 (fino alle 19:30)",
+        new_slot: "sabato 21 novembre alle 20:00 (fino alle 21:30)",
+        // stesso campo: nessun nuovo campo
+        new_field_name: "",
+      });
+      expect(r.voiceVariables.opening_line).toBe(
+        "Buongiorno, sono Gaia, l'assistente virtuale di Campo Test. Luca Rossi chiede di spostare la prenotazione C, C, 7, Campo 2, da sabato 21 novembre alle 18:00 (fino alle 19:30) a sabato 21 novembre alle 20:00 (fino alle 21:30). Va bene?",
+      );
+      // un altro campo proposto si dice
+      expect(renderNotification("move.fallback_call", { ...p, newFieldName: "Campo 3" }, brand).voiceVariables.new_field_name).toBe("Campo 3");
+    });
+    it("variabili base: le nuove variabili dello spostamento ci sono sempre, vuote fuori dalla richiesta", () => {
+      for (const mode of ["inbound", "availability_check", "booking_notice", "booking_cancelled"]) {
+        expect(baseVoiceVariables(mode, brand)).toMatchObject({ callee_role: "", callee_name: "", counterpart_name: "", new_slot: "", new_field_name: "" });
+      }
+      const move = baseVoiceVariables("move_request", brand);
+      expect(move.call_purpose).toBe("move_request");
+      expect(move.opening_line).toBe(openingLine(brand, "move_request"));
+      expect(move.opening_line).toContain("richiesta di spostamento");
+    });
     it("player.search_exhausted: data e ora dell'inizio ricerca, payload pex:", () => {
       const t = renderNotification("player.search_exhausted", { searchId: OPT, startAt: "2026-11-21T17:00:00Z" }, brand).waTemplate!;
       expect(t).toEqual({ key: "exhausted", bodyParams: ["sabato 21 novembre alle 18:00"], quickReplies: [`pex:${OPT}`] });

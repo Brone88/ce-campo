@@ -3,7 +3,7 @@
  * retry of unanswered calls with a limit, escalation. Booking notices never fall back and never
  * change the booking status.
  */
-import { and, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { completeOperation, runInOperation } from "../metering";
 import type { CallOutcomeInput } from "./commands";
@@ -16,7 +16,7 @@ import { cancelCheckOutbox, liveCandidates, queueGroupsAt, resetCandidateSlots, 
 import { addDays, isoWeekday, localToUtc, utcToLocal } from "./time";
 import { audit, runTx } from "./tx";
 
-const { callWindows, structures, availabilityChecks, notificationsOutbox, searchOptions, operations } = schema;
+const { callWindows, structures, availabilityChecks, notificationsOutbox, searchOptions, operations, changeRequests, bookings, fields, users } = schema;
 
 /** «Durante il giorno 09:00-21:00»: used when the gestore has not configured any window yet. */
 const DEFAULT_WINDOW = { startMinute: 9 * 60, endMinute: 21 * 60 };
@@ -186,6 +186,122 @@ export async function sweepDueFallbacks(now = new Date()): Promise<number> {
   return n;
 }
 
+export type ChangeRequestFallbackResult =
+  | { status: "enqueued"; notBefore: Date; recipientRole: "gestore" | "player" }
+  | { status: "skipped"; reason: "not_found" | "not_pending" | "already_called" | "too_early" | "no_window" | "too_late" | "recipient_not_supported" | "disabled" };
+
+/**
+ * Chiamata di ripiego di una richiesta di spostamento senza risposta (Trello #79/#80 S6b), sul modello di `runCheckFallback`.
+ * Scatta a `fallbackAt` (subito se il telefono e' il canale principale del gestore, GESTORE_CHECK_FALLBACK_MINUTES dopo altrimenti):
+ * se la richiesta e' ancora `pending` accoda UNA chiamata `move.fallback_call` alla controparte, non prima della prossima finestra
+ * di chiamata e solo se parte prima della scadenza. Se la richiesta si chiude prima, `retireRequestOutbox` ritira la riga.
+ * Destinatario: chi non ha chiesto. S6b: solo il gestore (richiesta del giocatore); la chiamata al giocatore e' di S7.
+ */
+export async function runChangeRequestFallback(requestId: string, now = new Date()): Promise<ChangeRequestFallbackResult> {
+  if (!domainConfig.moveRequests) return { status: "skipped", reason: "disabled" }; // flag off: no call, even for a request created before
+  const [req] = await db.select().from(changeRequests).where(eq(changeRequests.id, requestId));
+  if (!req) return { status: "skipped", reason: "not_found" };
+  if (req.status !== "pending") return { status: "skipped", reason: "not_pending" };
+  if (req.phoneAttempts > 0) return { status: "skipped", reason: "already_called" };
+  if (req.fallbackAt && now < req.fallbackAt) return { status: "skipped", reason: "too_early" };
+  const recipientRole = req.requestedBy === "player" ? ("gestore" as const) : ("player" as const);
+  if (recipientRole !== "gestore") return { status: "skipped", reason: "recipient_not_supported" }; // S7: il giocatore, finestra 09-21
+  if (now >= req.expiresAt) return { status: "skipped", reason: "too_late" };
+  const notBefore = await nextCallTime(req.structureId, now);
+  if (!notBefore) return { status: "skipped", reason: "no_window" };
+  if (notBefore >= req.expiresAt) return { status: "skipped", reason: "too_late" };
+
+  const [b] = await db.select().from(bookings).where(eq(bookings.id, req.bookingId));
+  if (!b) return { status: "skipped", reason: "not_found" };
+  const [structureRow] = await db.select({ name: structures.name }).from(structures).where(eq(structures.id, req.structureId));
+  const fieldNames = new Map(
+    (await db.select({ id: fields.id, name: fields.name }).from(fields).where(inArray(fields.id, [req.fromFieldId, req.toFieldId]))).map((f) => [f.id, f.name]),
+  );
+  const [requester] = req.requestedByUserId ? await db.select({ name: users.name }).from(users).where(eq(users.id, req.requestedByUserId)) : [];
+  const [commitOp] = await db
+    .select({ id: operations.id })
+    .from(operations)
+    .where(and(eq(operations.type, "booking_commit"), eq(operations.bookingId, b.id)))
+    .limit(1);
+
+  const res = await runTx(async (c) => {
+    const claimed = await c.tx
+      .update(changeRequests)
+      .set({ phoneAttempts: 1 })
+      .where(
+        and(
+          eq(changeRequests.id, requestId),
+          eq(changeRequests.status, "pending"),
+          eq(changeRequests.phoneAttempts, 0),
+          or(isNull(changeRequests.fallbackAt), lte(changeRequests.fallbackAt, now)),
+        ),
+      )
+      .returning({ id: changeRequests.id });
+    if (claimed.length === 0) return false;
+    const send = () =>
+      enqueueNotification(c.tx, {
+        kind: "move.fallback_call",
+        structureId: req.structureId,
+        bookingId: b.id,
+        channel: "phone",
+        notBefore,
+        payload: {
+          requestId,
+          recipientRole,
+          bookingId: b.id,
+          code: b.code,
+          structureName: structureRow?.name,
+          fieldName: fieldNames.get(req.fromFieldId),
+          newFieldName: fieldNames.get(req.toFieldId),
+          startAt: req.fromStartAt.toISOString(),
+          endAt: req.fromEndAt.toISOString(),
+          toStartAt: req.toStartAt.toISOString(),
+          toEndAt: req.toEndAt.toISOString(),
+          expiresAt: req.expiresAt.toISOString(),
+          counterpartName: requester?.name ?? null,
+          phoneAttempt: 1,
+        },
+      });
+    if (commitOp) await runInOperation({ operationId: commitOp.id, type: "booking_commit" }, send);
+    else await send();
+    await audit(c.tx, {
+      type: "booking.move.fallback_call.requested",
+      entityType: "booking",
+      entityId: b.id,
+      payload: { requestId, recipientRole, notBefore, deferred: notBefore.getTime() > now.getTime() },
+    });
+    return true;
+  });
+  if (!res) return { status: "skipped", reason: "already_called" };
+  return { status: "enqueued", notBefore, recipientRole };
+}
+
+/** Safety net for restarts: fire the fallback of every pending move request whose time has come. `only` (test) limits the sweep. */
+export async function sweepDueChangeRequestFallbacks(now = new Date(), only?: { requestIds?: string[] }): Promise<number> {
+  const due = await db
+    .select({ id: changeRequests.id })
+    .from(changeRequests)
+    .where(
+      and(
+        eq(changeRequests.status, "pending"),
+        eq(changeRequests.phoneAttempts, 0),
+        lte(changeRequests.fallbackAt, now),
+        gt(changeRequests.expiresAt, now),
+        only?.requestIds ? inArray(changeRequests.id, only.requestIds) : undefined,
+      ),
+    );
+  let n = 0;
+  for (const d of due) {
+    try {
+      const r = await runChangeRequestFallback(d.id, now);
+      if (r.status === "enqueued") n++;
+    } catch (err) {
+      console.error("[phone] move-request fallback sweep failed for", d.id, err);
+    }
+  }
+  return n;
+}
+
 /** A check that gave up: if its wanted fields shrank to one after the yes, that one is the answer; otherwise it expires. */
 async function settleThenExpire(checkId: string) {
   await settleYesPool(checkId);
@@ -231,6 +347,23 @@ export async function expireFallbackNoWindow(input: { outboxId: string }): Promi
     });
     return;
   }
+  if (row?.kind === "move.fallback_call") {
+    // no enabled window: no call can be placed, the request stays pending until it expires (audited only while it is still pending)
+    const mp = (row.payload ?? {}) as Record<string, unknown>;
+    const rid = typeof mp.requestId === "string" ? mp.requestId : undefined;
+    if (!rid) return;
+    const [rq] = await db.select({ status: changeRequests.status }).from(changeRequests).where(eq(changeRequests.id, rid));
+    if (rq?.status !== "pending") return;
+    await db.insert(schema.eventsAudit).values({
+      type: "booking.move.fallback_call.escalated",
+      entityType: "booking",
+      entityId: row.bookingId ?? undefined,
+      actorRole: "system",
+      payload: { requestId: rid, attempts: typeof mp.phoneAttempt === "number" ? mp.phoneAttempt : 1, reason: "no_window" },
+      operationId: typeof mp.operationId === "string" ? mp.operationId : null,
+    });
+    return;
+  }
   if (!row || row.kind !== "check.fallback_call") return;
   const payload = (row.payload ?? {}) as Record<string, unknown>;
   const checkId = typeof payload.checkId === "string" ? payload.checkId : undefined;
@@ -260,14 +393,18 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
   // informational calls (no tools): the booking notice and «annullata dal giocatore» share the retry policy; only the audit names differ
   const isNotice = isBookingNotice || row.kind === "gestore.booking_cancelled";
   const isFallback = row.kind === "check.fallback_call";
-  if (!isNotice && !isFallback) return;
+  const isMove = row.kind === "move.fallback_call";
+  if (!isNotice && !isFallback && !isMove) return;
   const payload = (row.payload ?? {}) as Record<string, unknown>;
   const attempt = typeof payload.phoneAttempt === "number" ? payload.phoneAttempt : 1;
   const operationId = typeof payload.operationId === "string" ? payload.operationId : undefined;
-  const entity = isNotice
+  const entity = isNotice || isMove
     ? { entityType: "booking", entityId: row.bookingId ?? undefined }
     : { entityType: "check", entityId: typeof payload.checkId === "string" ? payload.checkId : undefined };
-  const prefix = isBookingNotice ? "booking.notice" : isNotice ? "booking.cancelled.call" : "availability.check.fallback_call";
+  const prefix = isBookingNotice ? "booking.notice" : isNotice ? "booking.cancelled.call" : isMove ? "booking.move.fallback_call" : "availability.check.fallback_call";
+  const requestId = isMove && typeof payload.requestId === "string" ? payload.requestId : undefined;
+  if (isMove && !requestId) return; // a move call row always names its request
+  const withRequest = (p: Record<string, unknown>) => (requestId ? { requestId, ...p } : p);
 
   // the field question was answered without naming a field: the gestore is still choosing, so it counts as unanswered
   // (bounded retry inside the call windows, then the check expires); a bare yes is never turned into a guess
@@ -275,6 +412,13 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
   if (outcome === "answered" && isFallback && typeof payload.checkId === "string" && payload.phase === "choose_field") {
     const [ch] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, payload.checkId));
     if (ch && ch.status === "CHECKING" && ch.yesAt) outcome = "no_answer";
+  }
+
+  // the move request is still pending after the call: the counterpart did not decide (no tool answer), so it counts as unanswered
+  // (bounded retry inside the call windows until the request expires); a spoken «va bene» without the tool is never turned into an answer
+  if (outcome === "answered" && isMove && requestId) {
+    const [rq] = await db.select({ status: changeRequests.status }).from(changeRequests).where(eq(changeRequests.id, requestId));
+    if (rq?.status === "pending") outcome = "no_answer";
   }
 
   if (outcome === "answered") {
@@ -286,7 +430,7 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
       type: isNotice ? `${prefix}.sent` : `${prefix}.answered`,
       ...entity,
       actorRole: "system",
-      payload: { attempt, channel: "phone", providerRef: input.providerRef ?? null },
+      payload: withRequest({ attempt, channel: "phone", providerRef: input.providerRef ?? null }),
       operationId: operationId ?? null,
     });
     if (isBookingNotice && operationId) await completeOperation(operationId, "completed");
@@ -326,7 +470,7 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
     type: isNotice ? `${prefix}${isBookingNotice ? ".call" : ""}.no_answer` : `${prefix}.no_answer`,
     ...entity,
     actorRole: "system",
-    payload: { attempt, channel: "phone" },
+    payload: withRequest({ attempt, channel: "phone" }),
     operationId: operationId ?? null,
   });
 
@@ -349,22 +493,31 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
     await db.update(availabilityChecks).set({ phoneAttempts: budget }).where(eq(availabilityChecks.id, checkId));
   }
 
+  let moveExpiresAt: number | undefined;
+  if (isMove && requestId) {
+    const [rq] = await db.select().from(changeRequests).where(eq(changeRequests.id, requestId));
+    if (!rq || rq.status !== "pending") return; // decided meanwhile: no more calls
+    if (!domainConfig.moveRequests) return; // flag off: no retry
+    moveExpiresAt = rq.expiresAt.getTime();
+    await db.update(changeRequests).set({ phoneAttempts: budget }).where(eq(changeRequests.id, requestId));
+  }
+
   const retriesDone = budget - 1;
   if (retriesDone >= domainConfig.phoneRetryMax) {
     await db.insert(schema.eventsAudit).values({
       type: isNotice ? `${prefix}${isBookingNotice ? ".call" : ""}.escalated` : `${prefix}.escalated`,
       ...entity,
       actorRole: "system",
-      payload: { attempts: attempt, reason: "unreachable" },
+      payload: withRequest({ attempts: attempt, reason: "unreachable" }),
       operationId: operationId ?? null,
     });
     if (isBookingNotice && operationId) await completeOperation(operationId, "not_completed");
     if (isFallback && checkId) await settleThenExpire(checkId);
-    return; // the booking stays BOOKED
+    return; // the booking stays BOOKED; a move request stays pending until it expires
   }
 
   let notBefore = new Date(now.getTime() + domainConfig.phoneRetryIntervalMin * 60_000);
-  if ((isFallback || row.kind === "gestore.booking_cancelled") && row.structureId) {
+  if ((isFallback || isMove || row.kind === "gestore.booking_cancelled") && row.structureId) {
     // retries of a fallback question (and of the «annullata dal giocatore» call) stay inside the allowed call windows
     const inWindow = await nextCallTime(row.structureId, notBefore);
     if (!inWindow) {
@@ -373,13 +526,24 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
         type: `${prefix}.escalated`,
         ...entity,
         actorRole: "system",
-        payload: { attempts: attempt, reason: "no_window" },
+        payload: withRequest({ attempts: attempt, reason: "no_window" }),
         operationId: operationId ?? null,
       });
       if (checkId) await settleThenExpire(checkId);
       return;
     }
     notBefore = inWindow;
+  }
+  // move request: a call at or after the request's expiry is pointless
+  if (isMove && moveExpiresAt !== undefined && notBefore.getTime() >= moveExpiresAt) {
+    await db.insert(schema.eventsAudit).values({
+      type: "booking.move.fallback_call.expired",
+      ...entity,
+      actorRole: "system",
+      payload: withRequest({ attempts: attempt, reason: "request_expired" }),
+      operationId: operationId ?? null,
+    });
+    return;
   }
   // «annullata dal giocatore»: a call after the game's start time is pointless
   if (row.kind === "gestore.booking_cancelled") {
@@ -397,7 +561,7 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
   }
   // the busy-deferral counter belongs to the row that was deferred, not to its retries
   const { deferrals: _deferrals, ...rest } = payload;
-  await db.insert(notificationsOutbox).values({
+  const insertRetry = (tx: Pick<typeof db, "insert">) => tx.insert(notificationsOutbox).values({
     kind: row.kind,
     userId: row.userId,
     structureId: row.structureId,
@@ -411,4 +575,16 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
     },
     nextAttemptAt: notBefore,
   });
+  if (!isMove || !requestId) {
+    await insertRetry(db);
+    return;
+  }
+  // a move retry is inserted under the request's row lock: an answer committed meanwhile leaves no orphan call row
+  // (answerMoveRequest locks the same row before it retires the pending rows)
+  await db.transaction(async (tx) => {
+    const [rq] = await tx.select({ status: changeRequests.status }).from(changeRequests).where(eq(changeRequests.id, requestId)).for("update");
+    if (rq?.status !== "pending") return;
+    await insertRetry(tx as unknown as typeof db);
+  });
 }
+

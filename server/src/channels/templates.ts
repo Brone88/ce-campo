@@ -214,6 +214,7 @@ export function openingLine(b: Brand = defaultBrand, callMode: string = "inbound
   if (callMode === "availability_check") return `${intro} Ti chiamo per sapere se un campo è libero.`;
   if (callMode === "booking_notice") return `${intro} Ti chiamo per avvisarti di una nuova prenotazione.`;
   if (callMode === "booking_cancelled") return `${intro} Ti chiamo per avvisarti che una prenotazione è stata annullata dal giocatore.`;
+  if (callMode === "move_request") return `${intro} Ti chiamo per una richiesta di spostamento di una prenotazione.`;
   return `${intro} Come posso aiutarti?`;
 }
 
@@ -235,7 +236,7 @@ export function baseVoiceVariables(callMode: string, b: Brand = defaultBrand): R
     service_name: b.serviceName,
     agent_name: b.agentName,
     call_mode: callMode,
-    call_purpose: callMode === "availability_check" ? "check" : callMode === "booking_notice" || callMode === "booking_cancelled" ? callMode : "inbound",
+    call_purpose: callMode === "availability_check" ? "check" : callMode === "booking_notice" || callMode === "booking_cancelled" || callMode === "move_request" ? callMode : "inbound",
     opening_line: openingLine(b, callMode),
     structure_name: "",
     fields_list: "",
@@ -246,6 +247,12 @@ export function baseVoiceVariables(callMode: string, b: Brand = defaultBrand): R
     booking_code: "",
     player_name: "",
     player_phone: "",
+    // richiesta di spostamento (call_mode move_request): a chi si parla, chi chiede, nuovo orario ed eventuale nuovo campo
+    callee_role: "",
+    callee_name: "",
+    counterpart_name: "",
+    new_slot: "",
+    new_field_name: "",
   };
 }
 
@@ -496,10 +503,41 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           .filter(Boolean)
           .join("\n"),
         buttons: [],
-        // TODO(S6b): chiamata di ripiego (call_mode move_request): variabili e apertura dell'assistente vocale
+        // nessuna variabile vocale: la chiamata e' la riga `move.fallback_call` (S6b)
         voiceVariables: {},
         // template `richiesta_spostamento` (Utility, senza bottoni): codice, richiedente, campo, orario attuale, nuovo orario
         waTemplate: { key: "moveRequest", bodyParams: [code, who, place, slot, toSlot].map(param), quickReplies: [] },
+      };
+    }
+    case "move.fallback_call": {
+      // chiamata di ripiego: la richiesta di spostamento e' ancora senza risposta. S6b: destinatario il gestore (chiede il giocatore);
+      // la variante al giocatore (chiede la struttura) e' di S7.
+      const who = str(p.counterpartName) ?? "";
+      const spelled = spellCode(codeOf(p));
+      const fieldName = str(p.fieldName) ?? "";
+      const newField = str(p.newFieldName);
+      const toSlot = formatSlot(date(p.toStartAt), date(p.toEndAt));
+      const what = [spelled ? `la prenotazione ${spelled}` : "la prenotazione", fieldName].filter(Boolean).join(", ");
+      const move = [slot && `da ${slot}`, toSlot && `a ${toSlot}`].filter(Boolean).join(" ");
+      const opening = `${introLine(b)} ${who || "Un giocatore"} chiede di spostare ${what}${move ? `, ${move}` : ""}. Va bene?`;
+      return {
+        title: "Richiesta di spostamento",
+        text: `Chiamata per una richiesta di spostamento: ${[codeOf(p), place, toSlot].filter(Boolean).join(" · ")}`.trim(),
+        buttons: [],
+        voiceVariables: {
+          ...baseVoiceVariables("move_request", b),
+          opening_line: opening,
+          booking_code: spelled,
+          field_name: fieldName,
+          structure_name: str(p.structureName) ?? "",
+          slot,
+          player_name: who,
+          callee_role: str(p.recipientRole) ?? "gestore",
+          callee_name: str(p.calleeName) ?? "",
+          counterpart_name: who,
+          new_slot: toSlot,
+          new_field_name: newField && newField !== fieldName ? newField : "",
+        },
       };
     }
     case "player.move_result": {

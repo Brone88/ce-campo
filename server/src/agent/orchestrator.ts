@@ -354,7 +354,7 @@ async function tellModel(t: TurnCtx, label: string, renderedText: string, assist
  * Avvisi in uscita che entrano nella cronologia delle chat (giocatore e gestore). Restano fuori la chiamata di verifica (solo
  * telefono: nessuna chat). `player.option_lost` non scrive messaggi nella PWA: nota, `lastNotice` e le azioni silenziose della proposta ritirate.
  */
-const UNRECORDED_KINDS: ReadonlySet<string> = new Set<NotificationKind>(["check.fallback_call"]);
+const UNRECORDED_KINDS: ReadonlySet<string> = new Set<NotificationKind>(["check.fallback_call", "move.fallback_call"]);
 export const isRecordedNoticeKind = (kind: string): boolean => !UNRECORDED_KINDS.has(kind);
 /** Il ruolo del destinatario di un avviso, dal prefisso del kind. */
 const roleOfKind = (kind: string): "player" | "gestore" => (kind.startsWith("player.") ? "player" : "gestore");
@@ -415,7 +415,7 @@ async function withBookingFacts(payload: Record<string, unknown>, bookingId: str
 }
 
 /** Testo per il modello: tutto cio che serve a rispondere a «perché è saltata?» (struttura, campo, orario, codice, motivo). Mai UUID. */
-function noticeModelText(kind: NotificationKind, p: Record<string, unknown>, textChannel = false): string {
+function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, p: Record<string, unknown>, textChannel = false): string {
   const place = [asStr(p.structureName), asStr(p.fieldName)].filter(Boolean).join(" · ");
   const start = asStr(p.startAt) ? new Date(asStr(p.startAt)!) : undefined;
   const end = asStr(p.endAt) ? new Date(asStr(p.endAt)!) : undefined;
@@ -493,7 +493,7 @@ function noticeModelText(kind: NotificationKind, p: Record<string, unknown>, tex
  */
 export async function recordNotice(p: NoticeInput): Promise<void> {
   try {
-    if (!isRecordedNoticeKind(p.kind) || p.role !== roleOfKind(p.kind)) return;
+    if (p.kind === "move.fallback_call" || !isRecordedNoticeKind(p.kind) || p.role !== roleOfKind(p.kind)) return; // calls never enter a chat
     // il ruolo vero è quello del DB: un avviso del giocatore non entra nelle chat di un gestore, e viceversa
     const [account] = await db.select({ role: schema.users.role }).from(schema.users).where(eq(schema.users.id, p.userId)).limit(1);
     if (!account || (account.role === "gestore") !== (p.role === "gestore")) return;
@@ -671,7 +671,7 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
     conv.scope.proposals[id] = { kind: "conflict", id, bookingId: asStr(payload.bookingId)!, createdAt: new Date().toISOString() };
   }
   const rendered = renderNotification(p.kind, payload, brand);
-  const modelText = noticeModelText(p.kind, payload, tg.channel !== "pwa");
+  const modelText = noticeModelText(p.kind as Exclude<NotificationKind, "move.fallback_call">, payload, tg.channel !== "pwa");
   // un avviso che arma un «sì» silenzioso non lo fa se in chat c'è già qualcosa in attesa di conferma: sceglie il modello, chiedendo
   // (solo ciò che è stato creato negli ultimi 10 minuti: una proposta dimenticata non blocca nulla)
   const fresh = (iso: string) => Date.now() - Date.parse(iso) < ARMED_CONFIRM_TTL_MS;

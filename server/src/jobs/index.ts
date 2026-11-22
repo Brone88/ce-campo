@@ -8,9 +8,10 @@ import { runVoiceHangup } from "../channels/voice-hangup";
 import { ProviderError } from "../metering/providers/errors";
 import { recordConflictClosed } from "../agent/orchestrator";
 import { sweepSessionCleanups } from "../agent/cleanup";
-import { installScheduler, runCheckFallback, sweepDueAccountDeletions, sweepDueFallbacks, sweepExhaustedSearches, sweepExpiredChangeRequests, sweepExpiredConflicts, sweepOrphanLegs } from "../domain";
+import { installScheduler, runChangeRequestFallback, runCheckFallback, sweepDueAccountDeletions, sweepDueChangeRequestFallbacks, sweepDueFallbacks, sweepExhaustedSearches, sweepExpiredChangeRequests, sweepExpiredConflicts, sweepOrphanLegs } from "../domain";
 
 export const QUEUE_CHECK_FALLBACK = "check-fallback";
+export const QUEUE_CHANGE_REQUEST_FALLBACK = "change-request-fallback";
 export const QUEUE_VOICE_HANGUP = "voice-hangup";
 export const QUEUE_SWEEP = "check-fallback-sweep";
 export const QUEUE_SESSION_CLEANUP = "session-cleanup-sweep";
@@ -25,6 +26,7 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   b.on("error", (e) => console.error("[jobs] pg-boss error", e));
   await b.start();
   await b.createQueue(QUEUE_CHECK_FALLBACK);
+  await b.createQueue(QUEUE_CHANGE_REQUEST_FALLBACK);
   await b.createQueue(QUEUE_VOICE_HANGUP);
   await b.createQueue(QUEUE_SWEEP);
   await b.createQueue(QUEUE_SESSION_CLEANUP);
@@ -32,6 +34,9 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
 
   await b.work<{ checkId: string }>(QUEUE_CHECK_FALLBACK, async (jobs) => {
     for (const job of jobs) await runCheckFallback(job.data.checkId);
+  });
+  await b.work<{ requestId: string }>(QUEUE_CHANGE_REQUEST_FALLBACK, async (jobs) => {
+    for (const job of jobs) await runChangeRequestFallback(job.data.requestId);
   });
   await b.work<{ callControlId: string; peerPhone?: string; reason?: string }>(QUEUE_VOICE_HANGUP, async (jobs) => {
     for (const job of jobs) {
@@ -50,6 +55,7 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
     } catch (err) {
       console.error("[jobs] fallback sweep failed", err);
     }
+    await sweepDueChangeRequestFallbacks().catch((err) => console.error("[jobs] move-request fallback sweep failed", err));
     await sweepOrphanLegs().catch((err) => console.error("[jobs] orphan-legs sweep failed", err));
     await sweepExhaustedSearches().catch((err) => console.error("[jobs] exhausted-search sweep failed", err));
     // richieste di spostamento senza risposta: blocco rilasciato, esito al richiedente (prima dei conflitti e della pulizia delle sessioni)
@@ -79,6 +85,9 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   installScheduler({
     async scheduleCheckFallback(checkId, at) {
       await b.sendAfter(QUEUE_CHECK_FALLBACK, { checkId }, { singletonKey: `fallback:${checkId}` }, at);
+    },
+    async scheduleChangeRequestFallback(requestId, at) {
+      await b.sendAfter(QUEUE_CHANGE_REQUEST_FALLBACK, { requestId }, { singletonKey: `cr-fallback:${requestId}` }, at);
     },
     async scheduleVoiceHangup(callControlId, peerPhone, at, reason) {
       await b.sendAfter(QUEUE_VOICE_HANGUP, { callControlId, peerPhone, reason }, { retryLimit: 3, retryDelay: 5 }, at);

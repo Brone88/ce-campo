@@ -9,8 +9,8 @@ import { getVoiceContext, isLineHeldByOtherCall, setVoiceContext } from "./voice
 /** Dopo l'esito registrato: tempo per far finire il saluto di chiusura. Ogni tool successivo lo rinnova. */
 export const HANGUP_GRACE_MS = 30_000;
 /** Durata massima di una chiamata in uscita, per modalità: oltre, la chiamata viene chiusa (Telnyx taglia a 180 s). */
-export const MAX_CALL_MS: Record<string, number> = { availability_check: 170_000, booking_notice: 150_000, booking_cancelled: 90_000 };
-const MAX_CALL_BY_KIND: Record<string, number> = { "check.fallback_call": 170_000, "booking.notice": 150_000, "gestore.booking_cancelled": 90_000 };
+export const MAX_CALL_MS: Record<string, number> = { availability_check: 170_000, booking_notice: 150_000, booking_cancelled: 90_000, move_request: 150_000 };
+const MAX_CALL_BY_KIND: Record<string, number> = { "check.fallback_call": 170_000, "booking.notice": 150_000, "gestore.booking_cancelled": 90_000, "move.fallback_call": 150_000 };
 const DEFAULT_MAX_CALL_MS = 170_000;
 
 /** Durata massima di una chiamata in uscita: dalla modalità, poi dal tipo di notifica, altrimenti il default. */

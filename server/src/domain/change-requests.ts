@@ -6,8 +6,8 @@
  *
  * Con il flag `MOVE_REQUESTS` spento richiesta, risposta e ritiro rispondono `disabled`; scadenza (sweep) e chiusura con la prenotazione
  * restano attive, cosi' un blocco gia' creato si rilascia sempre.
- * S6a: solo il ramo del giocatore (stesso campo, nuova data e ora); risponde il gestore. Il ripiego telefonico e' di S6b
- * (`fallbackAt`/`phoneAttempts` sono gia' scritti, nulla chiama ancora).
+ * S6a: solo il ramo del giocatore (stesso campo, nuova data e ora); risponde il gestore. S6b: se il gestore non risponde entro
+ * `fallbackAt` parte la chiamata di ripiego (`runChangeRequestFallback` in phone.ts, riga `move.fallback_call`).
  */
 import { and, asc, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
@@ -21,6 +21,7 @@ import { resolvePreferredChannel } from "./channels";
 import { SLOT_MS, domainConfig } from "./config";
 import { markBusy, MOVE_HOLD_SOURCE, releaseInTx } from "./external";
 import { enqueueNotification } from "./ports";
+import { scheduler } from "./scheduler";
 import { otherActiveBooking, overlappingEvent, type BookingRow } from "./slots";
 import { ACTIVE_SEARCH } from "./slots";
 import { audit, claimKey, lockFields, pgCode, queueReevaluate, runTx, type Ctx } from "./tx";
@@ -318,7 +319,7 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
       skipBookingId: fresh.id,
       actor: input.actor,
     });
-    // come `ensureCheck`: telefono come canale principale del gestore = subito; altrimenti dopo GESTORE_CHECK_FALLBACK_MINUTES (S6b)
+    // come `ensureCheck`: telefono come canale principale del gestore = subito; altrimenti dopo GESTORE_CHECK_FALLBACK_MINUTES
     const phonePrimary = (await resolvePreferredChannel({ structureId: fresh.structureId }, tx as unknown as typeof db)).channel === "phone";
     const fallbackAt = new Date(now.getTime() + (phonePrimary ? 0 : domainConfig.gestoreCheckFallbackMinutes * 60_000));
     const [req] = await tx
@@ -369,7 +370,7 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
         },
       }),
     );
-    // TODO(S6b): schedulare il ripiego telefonico a `fallbackAt` (coda change-request-fallback + sweepDueChangeRequestFallbacks)
+    c.after.push(() => scheduler.scheduleChangeRequestFallback(requestId, fallbackAt));
     await audit(tx, {
       type: "booking.move.requested",
       entityType: "booking",

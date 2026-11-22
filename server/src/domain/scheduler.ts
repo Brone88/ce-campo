@@ -4,12 +4,17 @@
  */
 export interface Scheduler {
   scheduleCheckFallback(checkId: string, at: Date): Promise<void>;
+  /** Chiamata di ripiego di una richiesta di spostamento senza risposta (S6b). */
+  scheduleChangeRequestFallback(requestId: string, at: Date): Promise<void>;
   /** Riaggancio di sicurezza di una chiamata vocale: `reason` distingue le scadenze (esito registrato, durata massima). */
   scheduleVoiceHangup(callControlId: string, peerPhone: string | undefined, at: Date, reason: string): Promise<void>;
 }
 
 export const scheduler: Scheduler = {
   async scheduleCheckFallback() {
+    /* replaced by src/jobs/index.ts */
+  },
+  async scheduleChangeRequestFallback() {
     /* replaced by src/jobs/index.ts */
   },
   async scheduleVoiceHangup() {

@@ -1,10 +1,10 @@
 # Telnyx AI Assistant: tool webhook e variabili dinamiche
 
-Decisione D17 (`docs/00-decisioni.md`): la conversazione telefonica la conduce l'assistente Telnyx; il backend fornisce le variabili dinamiche all'avvio (`/init`) e tre tool webhook che chiamano gli stessi comandi di dominio delle API. Codice: `server/src/routes/webhooks/telnyx-voice.ts` (init e `record-structure-response`) e `server/src/routes/webhooks/telnyx-tools.ts` (`report-conflict`, `record-external-event`).
+Decisione D17 (`docs/00-decisioni.md`): la conversazione telefonica la conduce l'assistente Telnyx; il backend fornisce le variabili dinamiche all'avvio (`/init`) e quattro tool webhook che chiamano gli stessi comandi di dominio delle API. Codice: `server/src/routes/webhooks/telnyx-voice.ts` (init e `record-structure-response`) e `server/src/routes/webhooks/telnyx-tools.ts` (`report-conflict`, `record-external-event`, `answer-move-request`).
 
 `<BASE_URL>` e il dominio pubblico del server (es. `https://api.example.it`).
 
-## Perché tre tool
+## Perché quattro tool
 
 Il vecchio server aveva solo `/init` e il tool `record-structure-response`. La decisione D17 ne ha aggiunti due:
 
@@ -104,9 +104,32 @@ In qualsiasi chiamata con un gestore: il gestore detta un'occupazione esterna (U
 - **Effetto**: `recordExternalEvent` con lo stesso actor del tool 2; orari interpretati nel fuso della struttura (Europe/Rome), corretti anche per l'ora legale; `idempotencyKey = voice:<call_control_id>:ext:<date>T<from>-<to>:<fieldId>`.
 - **Risposte** (HTTP 200): successo `{ "ok": true, "message": "Perfetto, ho segnato <campo> occupato <slot>." }` (con avviso se sovrapposta a una prenotazione, che apre un conflitto). Campo ambiguo o non trovato: `{ "ok": false, "needs_clarification": true, "message": "Quale campo intendi? Campo A, Campo B.", "options": [...] }` e non scrive nulla. Chiamata senza struttura riconosciuta: `403 STRUCTURE_NOT_RECOGNIZED`.
 
+## Tool 4: `answer-move-request`
+
+Solo per le chiamate di ripiego di una richiesta di spostamento (`call_purpose = move_request`, riga outbox `move.fallback_call`, Trello #79/#80 S6b): il gestore accetta o rifiuta lo spostamento chiesto dal giocatore. Su una chiamata di altro tipo risponde `409 NOT_A_MOVE_REQUEST_CALL`. La richiesta e chi risponde (`recipientRole`) vengono dalla riga outbox della chiamata, **mai dall'input**.
+
+- **URL**: `POST <BASE_URL>/webhooks/telnyx/assistant/tools/answer-move-request`
+- **Schema parametri (body JSON)**:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "answer": { "type": "string", "enum": ["accept", "decline"], "description": "accept se il gestore accetta lo spostamento, decline se lo rifiuta" },
+    "reason": { "type": "string", "maxLength": 300, "description": "Motivo del rifiuto, solo se il gestore lo dice (facoltativo)" }
+  },
+  "required": ["answer"]
+}
+```
+
+- **Descrizione per il portale**: "Registra la risposta alla richiesta di spostamento della partita di cui stai parlando: accept se il gestore accetta, decline se rifiuta. Chiamalo una sola volta, appena il gestore ha risposto in modo chiaro (un «va bene» alla tua domanda è un accept, un «no» è un decline); se la risposta non è chiara chiedi di nuovo. Dopo il successo ripeti la frase restituita in message."
+- **Effetto**: `answerMoveRequest` con actor `{ userId: <gestore o null>, role: <recipientRole>, channel: "voice" }` e `idempotencyKey = voice:<call_control_id>:move`; la ripetizione dello stesso tool ripete la stessa frase (`duplicate: true`). Accettando la prenotazione si sposta (stesso codice), rifiutando resta com'è. Dopo un esito definitivo parte il riaggancio di sicurezza (30 s).
+- **Risposte** (HTTP 200): accept `{ "ok": true, "message": "Perfetto, la prenotazione è spostata a <nuovo slot>." }`; decline `{ "ok": true, "message": "Va bene, la prenotazione resta <slot>." }`; l'orario non è più libero `{ "ok": false, "error": "NOT_AVAILABLE", "message": "Quell'orario non è più libero: la prenotazione resta <slot>." }`; richiesta già chiusa o scaduta `{ "ok": false, "error": "NOT_PENDING", "message": "Questa richiesta non è più in attesa." }`.
+- Gli altri tool su una chiamata di spostamento: `report-conflict` risponde `409` (solo `booking_notice`), `record-external-event` non è previsto dal prompt (e con `recipientRole = player`, S7, risponde `409 NOT_A_GESTORE_CALL`).
+
 ## Tool integrato: hangup
 
-Non è un webhook nostro: è il tool built-in dell'assistente (`type: hangup`; nel portale l'etichetta è «Default hangup», ma il nome di funzione che il modello vede e invoca è `hangup`) con cui l'assistente chiude la chiamata. Il prompt lo cita con il nome di funzione («usa il tool hangup»). Se l'assistente non lo chiama la chiamata resta aperta, quindi il backend ha una rete di sicurezza (Trello #68): un job pg-boss `voice-hangup` chiama Call Control `POST /calls/{id}/actions/hangup` se la linea (`voice-active:*`) risulta ancora occupata da quella chiamata. Si pianifica 30 s dopo l'esito definitivo (`record-structure-response` registrato, non `needs_clarification`; `report-conflict` applicato) e alla risposta della chiamata in uscita come durata massima (verifica 170 s, avviso 150 s, annullamento del giocatore 90 s, copre anche l'avviso «tutto ok» che non chiama tool). Una chiamata già chiusa (404/422/90018) non è un errore.
+Non è un webhook nostro: è il tool built-in dell'assistente (`type: hangup`; nel portale l'etichetta è «Default hangup», ma il nome di funzione che il modello vede e invoca è `hangup`) con cui l'assistente chiude la chiamata. Il prompt lo cita con il nome di funzione («usa il tool hangup»). Se l'assistente non lo chiama la chiamata resta aperta, quindi il backend ha una rete di sicurezza (Trello #68): un job pg-boss `voice-hangup` chiama Call Control `POST /calls/{id}/actions/hangup` se la linea (`voice-active:*`) risulta ancora occupata da quella chiamata. Si pianifica 30 s dopo l'esito definitivo (`record-structure-response` registrato, non `needs_clarification`; `report-conflict` applicato; `answer-move-request` con esito definitivo) e alla risposta della chiamata in uscita come durata massima (verifica 170 s, avviso 150 s, annullamento del giocatore 90 s, richiesta di spostamento 150 s, copre anche l'avviso «tutto ok» che non chiama tool). Una chiamata già chiusa (404/422/90018) non è un errore.
 
 ## Variabili dinamiche restituite da `/init`
 
@@ -116,9 +139,9 @@ Non è un webhook nostro: è il tool built-in dell'assistente (`type: hangup`; n
 |---|---|---|
 | `service_name` | sempre | nome del servizio (brand) |
 | `agent_name` | sempre | nome dell'agente (brand) |
-| `call_mode` | sempre | `inbound`, `availability_check`, `booking_notice`, `booking_cancelled` |
-| `call_purpose` | sempre | `inbound` (il gestore ha chiamato), `check` (verifica disponibilita), `booking_notice` (avviso di prenotazione), `booking_cancelled` (il giocatore ha annullato: chiamata solo informativa) |
-| `opening_line` | sempre | frase di apertura, al tu e diversa per tipo. Inbound: «Buongiorno, sono {agent}, l'assistente virtuale di {servizio}. Come posso aiutarti?». Verifica (apertura diretta, Trello #68): saluto + `question`, es. «… Hai un campo da calcio a 5 libero <slot>?» (con un solo campo possibile: «… Hai libero il Campo B <slot>?»). Avviso: «… Ti avviso di una nuova prenotazione: {giocatore} ha prenotato {campo}, {slot}. Codice C, C, 7, K, 4, M. È tutto a posto?» (le parti vuote saltano senza lasciare punteggiatura). Annullamento del giocatore (`booking_cancelled`, Trello #79): «… La prenotazione C, C, 7, K, 4, M di {giocatore}, {campo}, {slot}, è stata annullata dal giocatore. L'orario è di nuovo libero in calendario. Buona giornata.» |
+| `call_mode` | sempre | `inbound`, `availability_check`, `booking_notice`, `booking_cancelled`, `move_request` |
+| `call_purpose` | sempre | `inbound` (il gestore ha chiamato), `check` (verifica disponibilita), `booking_notice` (avviso di prenotazione), `booking_cancelled` (il giocatore ha annullato: chiamata solo informativa), `move_request` (richiesta di spostamento senza risposta: chiamata con il tool `answer_move_request`) |
+| `opening_line` | sempre | frase di apertura, al tu e diversa per tipo. Inbound: «Buongiorno, sono {agent}, l'assistente virtuale di {servizio}. Come posso aiutarti?». Verifica (apertura diretta, Trello #68): saluto + `question`, es. «… Hai un campo da calcio a 5 libero <slot>?» (con un solo campo possibile: «… Hai libero il Campo B <slot>?»). Avviso: «… Ti avviso di una nuova prenotazione: {giocatore} ha prenotato {campo}, {slot}. Codice C, C, 7, K, 4, M. È tutto a posto?» (le parti vuote saltano senza lasciare punteggiatura). Annullamento del giocatore (`booking_cancelled`, Trello #79): «… La prenotazione C, C, 7, K, 4, M di {giocatore}, {campo}, {slot}, è stata annullata dal giocatore. L'orario è di nuovo libero in calendario. Buona giornata.» Richiesta di spostamento (`move_request`, S6b, al gestore): «… {Giocatore} chiede di spostare la prenotazione C, C, 7, K, 4, M, {campo}, da {slot} a {nuovo slot}. Va bene?» |
 | `today` | sempre | data di oggi in Europe/Rome, calcolata dal backend quando prepara le variabili: «venerdì 13 novembre 2026 (2026-11-13)»; serve a convertire «domani» nei parametri dei tool |
 | `call_token` | sempre | token da passare nell'header `x-call-token` dei tool |
 | `fields_list` | sempre (vuota se la struttura non è nota) | nomi dei campi attivi separati da virgola, per riconoscere i nomi dettati. Nelle chiamate di verifica: solo i campi ancora voluti dai giocatori per quel formato (candidati), non tutti i campi della struttura |
@@ -129,8 +152,13 @@ Non è un webhook nostro: è il tool built-in dell'assistente (`type: hangup`; n
 | `question` | sempre (vuota fuori dalle verifiche) | domanda da porre. Fase `ask`: «Hai un campo da calcio a 5 libero <slot>?»; con un solo campo possibile (un solo candidato libero) la domanda lo nomina: «Hai libero il Campo B <slot>?». Fase `choose_field` (il gestore aveva già detto sì ma non ha scelto il campo): «Mi avevi detto che un campo da calcio a 5 è libero <slot>: quale?»; con un solo campo voluto: «…: è il Campo B?». Si calcola quando la chiamata viene preparata, dallo stesso pool fresco di `fields_list` (non dal payload scritto all'accodamento), così un «sì» non richiede un'altra domanda (Trello #74) |
 | `booking_code` | sempre (vuota fuori dagli avvisi) | codice detto lettera per lettera, senza `#` e `-`: «C, C, 7, K, 4, M» (Trello #68). Solo la variabile vocale: il testo WhatsApp e i parametri dei template restano `#CC-xxxx` |
 | `player_name`, `player_phone` | sempre (vuote fuori dagli avvisi) | dati del giocatore, solo dopo la conferma della prenotazione; mai nelle chiamate di verifica |
+| `callee_role` | sempre (vuota fuori dalle richieste di spostamento) | con chi si parla: `gestore` (S6b); la variante `player` arriva con S7 |
+| `callee_name` | sempre (vuota se non nota) | nome di chi risponde, se noto (oggi vuota per il gestore) |
+| `counterpart_name` | sempre (vuota fuori dalle richieste di spostamento) | chi ha chiesto lo spostamento (il giocatore) |
+| `new_slot` | sempre (vuota fuori dalle richieste di spostamento) | giorno e ora proposti, nello stesso formato di `slot` |
+| `new_field_name` | sempre (vuota se il campo non cambia) | nuovo campo proposto, solo se diverso da `field_name` |
 
-Le variabili facoltative (`structure_name`, `fields_list`, `field_name`, `slot`, `question`, `booking_code`, `player_name`, `player_phone`) sono sempre presenti e restano vuote quando non si applicano, così nel prompt non resta mai un `{{…}}` letterale. Le istruzioni dicono all'assistente che un valore vuoto è un dato che non conosce.
+Le variabili facoltative (`structure_name`, `fields_list`, `field_name`, `slot`, `question`, `booking_code`, `player_name`, `player_phone`, `callee_role`, `callee_name`, `counterpart_name`, `new_slot`, `new_field_name`) sono sempre presenti e restano vuote quando non si applicano, così nel prompt non resta mai un `{{…}}` letterale. Le istruzioni dicono all'assistente che un valore vuoto è un dato che non conosce.
 
 Nelle chiamate di verifica non viene passato nessun dato personale del giocatore (verifiche anonime).
 
@@ -188,6 +216,14 @@ Se il tipo di chiamata è booking_cancelled:
 - Hai chiamato tu la struttura solo per informarla: il giocatore {{player_name}} ha annullato la prenotazione {{booking_code}}, {{field_name}}, {{slot}}. L'orario è di nuovo libero in calendario. Il saluto ha già detto tutto, compreso «Buona giornata».
 - Non fare domande e non usare tool, tranne hangup: se il gestore risponde o ringrazia, saluta in una frase e usa subito il tool hangup. Se chiede di ripetere, ripeti i dati. Il codice è già scritto lettera per lettera: leggilo come scritto.
 - Se il gestore vuole fare altro (segnalare un problema, registrare un'occupazione), digli di farlo dall'app di {{service_name}}.
+- In queste chiamate non usare report_conflict, record_structure_response né record_external_event.
+
+Se il tipo di chiamata è move_request:
+- Hai chiamato tu la struttura perché una richiesta di spostamento è rimasta senza risposta: {{counterpart_name}} chiede di spostare la prenotazione {{booking_code}}, {{field_name}}, da {{slot}} a {{new_slot}}. Se {{new_field_name}} non è vuoto, il nuovo orario è su quel campo. Il saluto ha già detto tutto e ha chiesto «Va bene?»: aspetta la risposta; se il gestore chiede di ripetere, ripeti i dati. Il codice è già scritto lettera per lettera: leggilo come scritto.
+- Parli con il {{callee_role}} (gestore: è la struttura che decide). Se dice sì, va bene, ok, accetta: usa answer_move_request con answer accept. Se dice no o rifiuta: answer_move_request con answer decline, e il motivo in reason solo se lo dice. Se la risposta non è chiara, chiedi «Va bene lo spostamento?» e aspetta. Non registrare la risposta finché non è chiara.
+- Dopo il tool ripeti la frase restituita in message, ringrazia, saluta e usa il tool hangup. Se il tool risponde ok false (l'orario non è più libero, la richiesta non è più in attesa) ripeti comunque la frase e chiudi: non riprovare.
+- Se il gestore dice che non può decidere adesso o vuole rispondere dopo, digli che può rispondere dall'app di {{service_name}}, saluta e usa il tool hangup, senza usare answer_move_request.
+- (La variante al giocatore, chiamato perché è la struttura a chiedere lo spostamento, arriva con S7: callee_role sarà player.)
 - In queste chiamate non usare report_conflict, record_structure_response né record_external_event.
 
 Regole generali:

@@ -254,6 +254,11 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
     (alternative == null || (typeof alternative === "string" && alternative.length <= 500)) &&
     (notes == null || (typeof notes === "string" && notes.length <= 1000));
   if (!valid) return res.status(422).json({ ok: false, error: "INVALID_PARAMETERS" });
+  // la chiamata di una richiesta di spostamento non e' una verifica: nulla da registrare (il tool giusto e' answer-move-request)
+  if (call.outboxId) {
+    const [o] = await db.select({ kind: schema.notificationsOutbox.kind }).from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.id, call.outboxId)).limit(1);
+    if (o?.kind === "move.fallback_call") return res.status(409).json({ ok: false, error: "NOT_A_CHECK_CALL", message: "Questa chiamata non riguarda una verifica di disponibilità." });
+  }
 
   if (call.result) {
     // a repeated call is absorbed; a different answer (or another field) after the result is recorded cannot change it

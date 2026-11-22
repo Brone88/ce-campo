@@ -2,6 +2,7 @@
  * Tool webhook del Telnyx AI Assistant (D17), sotto /webhooks/telnyx/assistant/tools/:
  *  - report-conflict: il gestore dice che lo slot prenotato non e' piu libero (UC35/UC21, booking.notice).
  *  - record-external-event: il gestore detta un'occupazione esterna (UC16, qualunque chiamata gestore).
+ *  - answer-move-request: la controparte accetta o rifiuta lo spostamento (solo chiamate `move.fallback_call`; richiesta e ruolo dall'outbox).
  * Auth come record-structure-response: Bearer TELNYX_TOOLS_SECRET + header x-call-token. Ogni tool gira
  * nell'operazione della chiamata e chiama lo stesso comando di dominio delle API.
  */
@@ -13,8 +14,9 @@ import { ensureOperationFor } from "../../channels/call-ops";
 import { bearerMatches } from "../../channels/secrets";
 import { formatSlot } from "../../channels/templates";
 import { extendHangupGrace, HANGUP_GRACE_MS, scheduleHangup } from "../../channels/voice-hangup";
-import { getCallToken, getVoiceContext, setVoiceContext, type CallToken } from "../../channels/voice-context";
+import { getCallToken, getVoiceContext, setVoiceContext, storeCallResult, type CallToken } from "../../channels/voice-context";
 import { domainCommands, type Actor } from "../../domain/commands";
+import { answerMoveRequest, MOVE_NOTE_MAX } from "../../domain/change-requests";
 import { otherDetailsMissing } from "../../domain/conflict";
 import { addBookingNote } from "../../domain/notes";
 import { recordExternalEvent } from "../../domain/external";
@@ -34,6 +36,9 @@ export interface ToolCall {
   userId: string | null;
   structureIds: string[];
   operation: OperationContext;
+  /** Chiamata `move.fallback_call`: la richiesta e chi risponde, letti dall'outbox (mai dall'input del tool). */
+  requestId: string | null;
+  recipientRole: "gestore" | "player" | null;
 }
 
 const raw = express.raw({ type: "application/json", limit: "64kb" });
@@ -46,6 +51,8 @@ async function resolveCall(call: CallToken): Promise<ToolCall> {
   let bookingId: string | null = null;
   let userId: string | null = ctx.gestoreUserId ?? null;
   let structureIds: string[] = ctx.structureIds ?? [];
+  let requestId: string | null = null;
+  let recipientRole: ToolCall["recipientRole"] = null;
 
   if (outboxId) {
     const [row] = await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.id, outboxId)).limit(1);
@@ -55,6 +62,11 @@ async function resolveCall(call: CallToken): Promise<ToolCall> {
       bookingId = row.bookingId ?? (typeof payloadBooking === "string" ? payloadBooking : null);
       userId = row.userId ?? userId;
       if (row.structureId) structureIds = [row.structureId];
+      if (row.kind === "move.fallback_call") {
+        const p = (row.payload ?? {}) as Obj;
+        requestId = typeof p.requestId === "string" ? p.requestId : null;
+        recipientRole = p.recipientRole === "player" ? "player" : p.recipientRole === "gestore" ? "gestore" : null;
+      }
     }
   }
 
@@ -62,10 +74,10 @@ async function resolveCall(call: CallToken): Promise<ToolCall> {
   if (ctx.operationId && ctx.operationType) {
     operation = { operationId: ctx.operationId, type: ctx.operationType as OperationContext["type"] };
   } else {
-    operation = await ensureOperationFor({ outboxId, channel: "voice", actorRole: "gestore" });
+    operation = await ensureOperationFor({ outboxId, channel: "voice", actorRole: recipientRole ?? "gestore" });
     await setVoiceContext(call.callControlId, { operationId: operation.operationId, operationType: operation.type });
   }
-  return { callControlId: call.callControlId, kind, bookingId, userId, structureIds, operation };
+  return { callControlId: call.callControlId, kind, bookingId, userId, structureIds, operation, requestId, recipientRole };
 }
 
 /** Auth + token + corpo JSON. Risponde da solo in caso di errore e ritorna null. */
@@ -102,7 +114,8 @@ async function begin(req: Request, res: Response): Promise<{ call: ToolCall; inp
 
 const invalid = (res: Response) => res.status(422).json({ ok: false, error: "INVALID_PARAMETERS" });
 const speak = (res: Response, ok: boolean, message: string, extra: Obj = {}) => res.json({ ok, message, ...extra });
-const actorOf = (c: ToolCall): Actor => ({ userId: c.userId, role: "gestore", channel: "voice" });
+/** Chi parla: il destinatario della chiamata di spostamento (gestore o giocatore, S7), altrimenti il gestore. */
+const actorOf = (c: ToolCall): Actor => ({ userId: c.userId, role: c.recipientRole ?? "gestore", channel: "voice" });
 
 async function auditTool(c: ToolCall, type: string, entityType: string, entityId: string | null, payload: Obj): Promise<void> {
   await db.insert(schema.eventsAudit).values({
@@ -110,7 +123,7 @@ async function auditTool(c: ToolCall, type: string, entityType: string, entityId
     entityType,
     entityId,
     actorUserId: c.userId,
-    actorRole: "gestore",
+    actorRole: c.recipientRole ?? "gestore",
     payload: { callControlId: c.callControlId, ...payload },
     operationId: c.operation.operationId,
   });
@@ -237,6 +250,10 @@ async function recordExternalEventTool(req: Request, res: Response) {
   const { field_name, field_id, date, from, to, note } = input;
   const optStr = (v: unknown, max: number) => v == null || (typeof v === "string" && v.length <= max);
   if (typeof date !== "string" || typeof from !== "string" || typeof to !== "string" || !optStr(field_name, 200) || !optStr(field_id, 64) || !optStr(note, 1000)) return invalid(res);
+  // la chiamata di spostamento al giocatore (S7) non porta gli strumenti del gestore
+  if (call.recipientRole === "player") {
+    return res.status(409).json({ ok: false, error: "NOT_A_GESTORE_CALL", message: "Questa chiamata non riguarda la struttura." });
+  }
   if (call.structureIds.length === 0) {
     return res.status(403).json({ ok: false, error: "STRUCTURE_NOT_RECOGNIZED", message: "Non riesco a collegare questa chiamata a una struttura." });
   }
@@ -290,6 +307,69 @@ async function recordExternalEventTool(req: Request, res: Response) {
   return speak(res, false, "Non riesco a registrare questa occupazione.", { error: String((result as { reason?: string }).reason ?? result.status).toUpperCase() });
 }
 
+/* ───────────────────────── answer-move-request ───────────────────────── */
+
+async function answerMoveRequestTool(req: Request, res: Response) {
+  const ctx = await begin(req, res);
+  if (!ctx) return;
+  const { call, input } = ctx;
+  const { answer, reason } = input;
+  if ((answer !== "accept" && answer !== "decline") || (reason != null && typeof reason !== "string")) return invalid(res);
+  // solo la chiamata di ripiego di una richiesta di spostamento: la richiesta e chi risponde vengono dall'outbox, mai dall'input
+  if (call.kind !== "move.fallback_call" || !call.requestId || !call.recipientRole) {
+    return res.status(409).json({ ok: false, error: "NOT_A_MOVE_REQUEST_CALL", message: "Questa chiamata non riguarda una richiesta di spostamento." });
+  }
+  const requestId = call.requestId;
+  const [cr] = await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.id, requestId)).limit(1);
+  if (!cr) return res.status(404).json({ ok: false, error: "REQUEST_NOT_FOUND", message: "Non trovo la richiesta." });
+  const slot = formatSlot(cr.fromStartAt, cr.fromEndAt);
+  const newSlot = formatSlot(cr.toStartAt, cr.toEndAt);
+  const token = req.get("x-call-token")!;
+  const notAvailable = () => speak(res, false, `Quell'orario non è più libero: la prenotazione resta ${slot}.`, { error: "NOT_AVAILABLE" });
+  // the request is closed after a not_available accept, so a repeat would read «not pending»: the outcome kept on the call token is replayed
+  if (((await getCallToken(token))?.result as { moveStatus?: string } | null)?.moveStatus === "not_available") {
+    await scheduleHangup(call.callControlId, "outcome", HANGUP_GRACE_MS);
+    return notAvailable();
+  }
+
+  const result = await runInOperation(call.operation, async () => {
+    const r = await answerMoveRequest({
+      requestId,
+      answer,
+      // il motivo lo legge il richiedente: tagliato al massimo, mai un rifiuto per lunghezza
+      reason: typeof reason === "string" ? Array.from(reason.trim()).slice(0, MOVE_NOTE_MAX).join("") : undefined,
+      actor: actorOf(call),
+      idempotencyKey: `voice:${call.callControlId}:move`,
+    });
+    await auditTool(call, "voice.tool.answer_move_request", "booking", cr.bookingId, { requestId, answer, status: r.status });
+    return r;
+  });
+
+  // la ripetizione dello stesso tool ripete la stessa risposta: l'esito vero e' sulla richiesta
+  let status: string = result.status;
+  if (status === "duplicate") {
+    const [now] = await db.select({ status: schema.changeRequests.status }).from(schema.changeRequests).where(eq(schema.changeRequests.id, requestId)).limit(1);
+    status = now?.status === "accepted" ? "accepted" : now?.status === "declined" ? "declined" : "not_pending";
+  }
+  // whatever the outcome the call has nothing left to do: safety hangup in every case
+  await scheduleHangup(call.callControlId, "outcome", HANGUP_GRACE_MS);
+  if (status === "not_available") await storeCallResult(token, { moveStatus: "not_available" });
+  const duplicate = result.status === "duplicate";
+  switch (status) {
+    case "accepted":
+      return speak(res, true, `Perfetto, la prenotazione è spostata a ${newSlot}.`, { duplicate });
+    case "declined":
+      return speak(res, true, `Va bene, la prenotazione resta ${slot}.`, { duplicate });
+    case "not_available":
+      return notAvailable();
+    case "not_pending":
+    case "expired":
+      return speak(res, false, "Questa richiesta non è più in attesa.", { error: "NOT_PENDING" });
+    default:
+      return speak(res, false, "Non riesco a registrare la risposta.", { error: status.toUpperCase() });
+  }
+}
+
 export function registerAssistantTools(router: Router): void {
   const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response) => {
     fn(req, res).catch((e) => {
@@ -299,4 +379,5 @@ export function registerAssistantTools(router: Router): void {
   };
   router.post("/tools/report-conflict", raw, wrap(reportConflictTool));
   router.post("/tools/record-external-event", raw, wrap(recordExternalEventTool));
+  router.post("/tools/answer-move-request", raw, wrap(answerMoveRequestTool));
 }

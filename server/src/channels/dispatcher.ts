@@ -7,7 +7,7 @@
  * su ciascun canale messaggio restante dello stesso destinatario (WhatsApp -> Telegram -> Email), mai sul telefono;
  * l'esito e' tracciato con l'audit `notification.channel_fallback`. Non c'e' cascata per le risposte mancanti.
  *
- * Telefono (booking.notice / gestore.booking_cancelled / check.fallback_call): una sola linea per volta con lo stesso gestore. L'avviso di
+ * Telefono (booking.notice / gestore.booking_cancelled / check.fallback_call / move.fallback_call): una sola linea per volta con lo stesso gestore. L'avviso di
  * prenotazione aspetta PHONE_NOTICE_MIN_DELAY_MS dalla creazione (il gestore e' ancora nella chiamata di verifica),
  * non parte se il numero e' gia' in chiamata con noi, e il limite di chiamate simultanee di Telnyx (90042) rimanda
  * la riga senza consumare tentativi; oltre MAX_BUSY_DEFERRALS passa alla policy di richiamata (no_answer).
@@ -15,7 +15,7 @@
  * Avvio: `startOutboxDispatcher()` (una riga in src/index.ts). I job del task 3 NON devono fare
  * un secondo polling dello stesso outbox.
  */
-import { and, eq, lte } from "drizzle-orm";
+import { and, eq, lte, sql } from "drizzle-orm";
 import { brand, env } from "../config/env";
 import { db, schema } from "../db/client";
 import type { NotificationKind } from "../domain/ports";
@@ -188,9 +188,26 @@ const FREEFORM_FALLBACK_KINDS = new Set<NotificationKind>([...PLAYER_KINDS, "ges
 
 /** Kind che squillano sul canale telefono. `INFO_CALL_KINDS`: chiamata solo informativa, senza tool, con il ritardo minimo dell'avviso. */
 const INFO_CALL_KINDS = new Set<NotificationKind>(["booking.notice", "gestore.booking_cancelled"]);
-const PHONE_CALL_KINDS = new Set<NotificationKind>(["check.fallback_call", ...INFO_CALL_KINDS]);
-/** Chiamate che restano dentro le fasce di chiamata della struttura: la verifica e l'annullamento del giocatore (l'avviso di prenotazione no, come prima). */
-const WINDOWED_CALL_KINDS = new Set<NotificationKind>(["check.fallback_call", "gestore.booking_cancelled"]);
+const PHONE_CALL_KINDS = new Set<NotificationKind>(["check.fallback_call", "move.fallback_call", ...INFO_CALL_KINDS]);
+/** Chiamate che restano dentro le fasce di chiamata della struttura: verifica, annullamento del giocatore e richiesta di spostamento (l'avviso di prenotazione no, come prima). */
+const WINDOWED_CALL_KINDS = new Set<NotificationKind>(["check.fallback_call", "gestore.booking_cancelled", "move.fallback_call"]);
+
+/**
+ * Oltre questo istante la chiamata non ha piu' senso: l'inizio della partita («annullata dal giocatore») o la scadenza della
+ * richiesta di spostamento. `audit`: traccia della riga ritirata. null = nessun limite.
+ */
+function callCutoff(kind: NotificationKind, payload: Record<string, unknown>): { at: number; lastError: string; audit: { type: string; reason: string } } | null {
+  const ms = (v: unknown) => Date.parse(String(v ?? ""));
+  if (kind === "gestore.booking_cancelled") {
+    const at = ms(payload.startAt);
+    return Number.isFinite(at) ? { at, lastError: "expired_after_start", audit: { type: "booking.cancelled.call.expired", reason: "game_started" } } : null;
+  }
+  if (kind === "move.fallback_call") {
+    const times = [payload.expiresAt, payload.startAt, payload.toStartAt].map(ms).filter(Number.isFinite);
+    return times.length > 0 ? { at: Math.min(...times), lastError: "request_expired", audit: { type: "booking.move.fallback_call.expired", reason: "request_expired" } } : null;
+  }
+  return null;
+}
 
 /** Payload per il rendering: `bookingId` è anche una colonna dell'outbox, e i bottoni dei template lo usano. */
 function renderPayload(row: OutboxRow): Record<string, unknown> {
@@ -249,10 +266,10 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
       return { status: "sent", providerRef: res.providerRef };
     }
     case "phone": {
-      // Il telefono parte solo per la chiamata di fallback, l'avviso di prenotazione (D2) e l'annullamento del giocatore.
+      // Il telefono parte solo per le chiamate di PHONE_CALL_KINDS (fallback, avviso di prenotazione D2, annullamento, spostamento).
       if (!PHONE_CALL_KINDS.has(kind)) {
-        // TODO(S6b): `gestore.move_request` a un gestore con il telefono come canale principale non e' solo PWA: la chiamata di
-        // ripiego (`fallbackAt` = subito) la fa partire; fino ad allora restano push (`move.requested`), pagina e chat PWA.
+        // `gestore.move_request` a un gestore con il telefono come canale principale resta PWA: l'avviso e' push (`move.requested`), pagina e
+        // chat; la chiamata e' la riga `move.fallback_call` (`fallbackAt` = subito), accodata da `runChangeRequestFallback`.
         return { status: "sent", note: "phone_primary_pwa_only" };
       }
       // variabili dell'assistente calcolate PRIMA di comporre il numero (Trello #68): alla risposta parte subito, coi dati giusti
@@ -290,10 +307,18 @@ export async function processRow(row: OutboxRow): Promise<void> {
     }
 
     if (target.channel === "phone" && PHONE_CALL_KINDS.has(kind)) {
-      // «annullata dal giocatore»: dopo l'inizio della partita la chiamata non ha più senso
-      if (kind === "gestore.booking_cancelled" && Date.now() >= Date.parse(String(payload.startAt ?? ""))) {
-        await db.update(outbox).set({ status: "failed", lastError: "expired_after_start" }).where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
-        await audit(db, { type: "booking.cancelled.call.expired", entityType: "booking", entityId: row.bookingId ?? undefined, actorRole: "system", payload: { reason: "game_started" } });
+      // dopo l'inizio della partita (annullamento) o la scadenza della richiesta (spostamento) la chiamata non ha più senso
+      const cutoff = callCutoff(kind, payload);
+      if (cutoff && Date.now() >= cutoff.at) {
+        await db.update(outbox).set({ status: "failed", lastError: cutoff.lastError }).where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+        await db.insert(schema.eventsAudit).values({
+          type: cutoff.audit.type,
+          entityType: "booking",
+          entityId: row.bookingId ?? undefined,
+          actorRole: "system",
+          payload: { reason: cutoff.audit.reason, ...(str(payload.requestId) ? { requestId: str(payload.requestId) } : {}) },
+          operationId: str(payload.operationId) ?? null,
+        });
         return;
       }
       if (WINDOWED_CALL_KINDS.has(kind) && row.structureId) {
@@ -326,6 +351,24 @@ export async function processRow(row: OutboxRow): Promise<void> {
       }
     }
 
+    // a move call is only worth dialing while its request is still pending (an answer may have come while the row was leased)
+    if (kind === "move.fallback_call" && target.channel === "phone") {
+      const requestId = str(payload.requestId);
+      const [rq] = requestId ? await db.select({ status: schema.changeRequests.status }).from(schema.changeRequests).where(eq(schema.changeRequests.id, requestId)) : [];
+      if (rq?.status !== "pending") {
+        await db.update(outbox).set({ status: "failed", lastError: "cancelled:move_request_not_pending" }).where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+        await db.insert(schema.eventsAudit).values({
+          type: "booking.move.fallback_call.cancelled",
+          entityType: "booking",
+          entityId: row.bookingId ?? undefined,
+          actorRole: "system",
+          payload: { requestId: requestId ?? null, reason: "request_not_pending" },
+          operationId: str(payload.operationId) ?? null,
+        });
+        return;
+      }
+    }
+
     const chosen: ResolvedChannel = target;
     const outcome = await run(async () => {
       // Il push al giocatore non dipende dal canale: parte anche se l'invio fallisce, ma una volta sola per riga
@@ -349,7 +392,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
     await db
       .update(outbox)
       .set({ status: outcome.status, providerRef: outcome.providerRef ?? null, sentAt: new Date(), lastError: outcome.note ?? null })
-      .where(eq(outbox.id, row.id));
+      .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending"))); // a row retired meanwhile stays retired
     // e in quella del canale testuale su cui è stato davvero consegnato (la chat si crea se manca)
     // per il gestore si attende: la registrazione vede la conferma armata prima che il disarmo qui sotto la tolga
     const delivered = outcome.status === "sent" ? recordDelivered(row, kind, userId, chosen, ctx) : undefined;
@@ -372,14 +415,21 @@ export async function processRow(row: OutboxRow): Promise<void> {
             attempts: row.attempts - 1,
             nextAttemptAt: at,
             lastError: err.message.slice(0, 500),
-            payload: { ...payload, deferrals },
+            // merge in SQL: una modifica del payload arrivata durante il lease (nuovo orario, scelta del campo) non si perde
+            payload: sql`${outbox.payload} || ${JSON.stringify({ deferrals })}::jsonb`,
           })
           .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
         return;
       }
       // Troppi rinvii: la normale policy di richiamata (PHONE_RETRY_INTERVAL_MIN) prende il posto.
       console.error(`[dispatcher] ${row.kind} ${row.id}: phone busy beyond ${MAX_BUSY_DEFERRALS} deferrals -> no_answer`);
-      await db.update(outbox).set({ status: "failed", lastError: err.message.slice(0, 500) }).where(eq(outbox.id, row.id));
+      // una riga ritirata durante il lease resta ritirata e non genera richiamate
+      const busyRetired = await db
+        .update(outbox)
+        .set({ status: "failed", lastError: err.message.slice(0, 500) })
+        .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")))
+        .returning({ id: outbox.id });
+      if (busyRetired.length === 0) return;
       try {
         await domainCommands.recordCallOutcome({ outboxId: row.id, outcome: "no_answer" });
       } catch (e2) {
@@ -399,15 +449,17 @@ export async function processRow(row: OutboxRow): Promise<void> {
       if (fb.sent) return;
       lastError = fb.note ? `${err.message.slice(0, 500 - fb.note.length - 1)} ${fb.note}` : lastError;
     }
-    await db
+    // solo se la riga è ancora in coda: una riga ritirata durante il lease (verifica chiusa, prenotazione annullata) non torna pending
+    const stillQueued = await db
       .update(outbox)
       .set({
         status: giveUp ? "failed" : "pending",
         lastError,
         nextAttemptAt: new Date(Date.now() + backoffMs(row.attempts)),
       })
-      .where(eq(outbox.id, row.id));
-    if (giveUp && PHONE_CALL_KINDS.has(kind) && row.channel !== "pwa") {
+      .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")))
+      .returning({ id: outbox.id });
+    if (stillQueued.length > 0 && giveUp && PHONE_CALL_KINDS.has(kind) && row.channel !== "pwa") {
       try {
         await domainCommands.recordCallOutcome({ outboxId: row.id, outcome: "failed", reason: lastError, channel: target?.channel });
       } catch (e2) {

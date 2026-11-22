@@ -693,7 +693,7 @@ describe.skipIf(!url)("channels with a real database", () => {
 
   describe("phone: one line at a time with the same gestore (Trello #43)", () => {
     const newPhone = () => "+39333" + String(Math.floor(Math.random() * 1e7)).padStart(7, "0");
-    const setup = async (kind: "booking.notice" | "check.fallback_call" | "gestore.booking_cancelled", opts: { ageMs?: number; payload?: Record<string, unknown>; allDay?: boolean } = {}) => {
+    const setup = async (kind: "booking.notice" | "check.fallback_call" | "gestore.booking_cancelled" | "move.fallback_call", opts: { ageMs?: number; payload?: Record<string, unknown>; allDay?: boolean } = {}) => {
       const phone = newPhone();
       const g = await newUser("gestore", { phoneE164: phone, phoneVerifiedAt: new Date() });
       const [s] = await M.db.insert(M.schema.structures).values({ name: `S ${suffix} ${randomUUID().slice(0, 6)}`, managerUserId: g.id }).returning();
@@ -752,6 +752,70 @@ describe.skipIf(!url)("channels with a real database", () => {
       expect(vars).toMatchObject({ call_mode: "booking_cancelled", call_purpose: "booking_cancelled", booking_code: "C, C, 1", player_name: "Luca Rossi" });
       expect(vars!.opening_line).toContain("è stata annullata dal giocatore");
       expect(vars!.opening_line).toContain("L'orario è di nuovo libero in calendario. Buona giornata.");
+    });
+
+    describe("move.fallback_call (Trello #79/#80 S6b)", () => {
+      const movePayload = () => ({
+        requestId: randomUUID(),
+        recipientRole: "gestore",
+        structureName: "Sporting",
+        counterpartName: "Luca Rossi",
+        newFieldName: "Campo 1",
+        startAt: new Date(Date.now() + 3 * 3600_000).toISOString(),
+        endAt: new Date(Date.now() + 4.5 * 3600_000).toISOString(),
+        toStartAt: new Date(Date.now() + 5 * 3600_000).toISOString(),
+        toEndAt: new Date(Date.now() + 6.5 * 3600_000).toISOString(),
+        expiresAt: new Date(Date.now() + 3 * 3600_000).toISOString(),
+      });
+
+      it("a gestore already on a call with us is deferred 60 s, not dialed", async () => {
+        const { phone, row } = await setup("move.fallback_call", { allDay: true, payload: movePayload() });
+        await M.voice.markActiveCall(phone, "cc-busy-move");
+        const before = Date.now();
+        await M.dispatcher.processRow(row);
+        const after = await reload(row.id);
+        expect(after.status).toBe("pending");
+        expect(after.attempts).toBe(2);
+        expect(after.nextAttemptAt.getTime()).toBeGreaterThanOrEqual(before + M.dispatcher.ACTIVE_CALL_DEFER_MS);
+        expect(sent.calls).toHaveLength(0);
+      });
+
+      it("outside the call window it waits for the opening; past the request's expiry the row is retired, not dialed", async () => {
+        const out = await setup("move.fallback_call", { payload: movePayload() });
+        await M.db
+          .insert(M.schema.callWindows)
+          .values([1, 2, 3, 4, 5, 6, 7].map((d) => ({ structureId: out.row.structureId!, dayOfWeek: d, startMinute: 180, endMinute: 181 })));
+        await M.dispatcher.processRow(out.row);
+        const deferred = await reload(out.row.id);
+        expect(deferred.status).toBe("pending");
+        expect(deferred.attempts).toBe(2);
+        expect(romeHm(deferred.nextAttemptAt)).toBe("03:00");
+
+        const late = await setup("move.fallback_call", { allDay: true, payload: { ...movePayload(), expiresAt: new Date(Date.now() - 1000).toISOString() } });
+        await M.dispatcher.processRow(late.row);
+        expect(await reload(late.row.id)).toMatchObject({ status: "failed", lastError: "request_expired" });
+        expect(sent.calls).toHaveLength(0);
+      });
+
+      it("no enabled window: the row is retired and expireFallbackNoWindow (escalated audit) runs; no recordCallOutcome", async () => {
+        const { row } = await setup("move.fallback_call", { payload: movePayload() });
+        await M.db
+          .insert(M.schema.callWindows)
+          .values([1, 2, 3, 4, 5, 6, 7].map((d) => ({ structureId: row.structureId!, dayOfWeek: d, startMinute: 0, endMinute: 1440, enabled: false })));
+        const outcome = vi.spyOn(domainCommands, "recordCallOutcome").mockResolvedValue();
+        const expire = vi.spyOn(domainCommands, "expireFallbackNoWindow").mockResolvedValue();
+        try {
+          await M.dispatcher.processRow(row);
+          expect(await reload(row.id)).toMatchObject({ status: "failed", lastError: "no_window" });
+          expect(sent.calls).toHaveLength(0);
+          expect(outcome).not.toHaveBeenCalled();
+          expect(expire).toHaveBeenCalledWith({ outboxId: row.id });
+        } finally {
+          outcome.mockRestore();
+          expire.mockRestore();
+        }
+      });
+
     });
 
     it("a gestore already on a call with us is deferred 60 s, not dialed", async () => {

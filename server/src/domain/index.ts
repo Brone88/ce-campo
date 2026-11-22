@@ -56,6 +56,6 @@ export { addBookingNote, removeBookingNote, activeNotesOf, NOTE_MIN, NOTE_MAX } 
 export { getCalendar, gridForDay } from "./calendar";
 export { resolvePreferredChannel, pickChannel } from "./channels";
 export type { ResolvedChannel, PreferredChannel } from "./channels";
-export { nextCallTime, isWithinCallWindow, runCheckFallback, sweepDueFallbacks, recordCallOutcome } from "./phone";
+export { nextCallTime, isWithinCallWindow, runCheckFallback, sweepDueFallbacks, runChangeRequestFallback, sweepDueChangeRequestFallbacks, recordCallOutcome } from "./phone";
 export { deleteUserAccount, requestAccountDeletion, sweepDueAccountDeletions, cancelPendingDeletion, completeAccountDeletion } from "./account";
 export { installScheduler } from "./scheduler";
