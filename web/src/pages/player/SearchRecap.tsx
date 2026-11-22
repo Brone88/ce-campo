@@ -9,7 +9,7 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { InfoTip } from "../../components/InfoTip/InfoTip";
 import { StructureList, type StructureListItem } from "../../components/StructureList/StructureList";
 import { useToast } from "../../components/Toast/Toast";
-import { useFeatures, useVapidPublicKey } from "../../config/ConfigProvider";
+import { useVapidPublicKey } from "../../config/ConfigProvider";
 import { api, ApiError, errorBody } from "../../core/api";
 import { clearDraft, loadDraft, markResume, saveDraft } from "../../core/draft";
 import { dayOf, minutesBetween, priceRange, rangeOf } from "../../core/format";
@@ -36,10 +36,9 @@ function RecapBody({ request }: { request: SearchRequest }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const vapid = useVapidPublicKey();
-  const editableStructures = useFeatures().perSearchStructures;
   const [busy, setBusy] = useState(false);
   /** Ordine e spunte di questa ricerca, dalla bozza; null = quelle del profilo. */
-  const [choice, setChoice] = useState<StructureChoice | null>(() => (editableStructures ? choiceFromOverrides(request.overrides) : null));
+  const [choice, setChoice] = useState<StructureChoice | null>(() => choiceFromOverrides(request.overrides));
   const [conflictId, setConflictId] = useState<string | null>(null);
 
   // l'anteprima dipende solo da criteri e profilo: la scelta delle strutture sta fuori dalla chiave
@@ -52,7 +51,6 @@ function RecapBody({ request }: { request: SearchRequest }) {
     const byId = new Map(p.candidates.map((c) => [c.structureId, c]));
     const ft = p.criteria.footballType;
     return visibleStructures(current, p.candidates.map((c) => c.structureId))
-      .filter((v) => editableStructures || v.checked)
       .map((v) => {
         const c = byId.get(v.id)!;
         return {
@@ -63,11 +61,11 @@ function RecapBody({ request }: { request: SearchRequest }) {
           checked: v.checked,
         };
       });
-  }, [p, current, editableStructures, t]);
+  }, [p, current, t]);
   const noneSelected = items.length > 0 && !items.some((it) => it.checked);
   const someOff = items.some((it) => !it.checked);
   // la richiesta vera: con ordine e spunte scelti qui o sul modulo (la bozza torna al modulo con «Modifica»)
-  const finalRequest = useMemo(() => withChoice(request, editableStructures ? choice : null), [request, choice, editableStructures]);
+  const finalRequest = useMemo(() => withChoice(request, choice), [request, choice]);
   const onChoose = (next: StructureListItem[]) => {
     if (!current) return;
     const nextChoice = applyVisible(current, next.map((x) => ({ id: x.id, checked: x.checked })));
@@ -135,19 +133,16 @@ function RecapBody({ request }: { request: SearchRequest }) {
         {items.length > 0 && (
           <h2 className={styles.listTitle}>
             {t("search.structures.title")}
-            {editableStructures && (
-              <InfoTip title={t("search.structures.title")}>
-                {t("search.structures.hint")}
-                {someOff && ` ${t("search.recap.excludedStructuresNote")}`}
-              </InfoTip>
-            )}
+            <InfoTip title={t("search.structures.title")}>
+              {t("search.structures.hint")}
+              {someOff && ` ${t("search.recap.excludedStructuresNote")}`}
+            </InfoTip>
           </h2>
         )}
         <StructureList
           items={items}
           onChange={onChoose}
           labels={{ first: t("search.recap.prima-preferenza-effettiva"), other: t("search.recap.alternativa"), excluded: t("search.structures.excluded") }}
-          readOnly={!editableStructures}
         />
         {p && items.length === 0 && <InfoNote>{t("form.noFields")}</InfoNote>}
         {noneSelected && <InfoNote>{t("search.structures.noneSelected")}</InfoNote>}

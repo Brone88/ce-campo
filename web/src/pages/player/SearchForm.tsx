@@ -8,7 +8,6 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { CheckField } from "../../components/CheckField/CheckField";
 import { InfoTip } from "../../components/InfoTip/InfoTip";
 import { StructureList, type StructureListItem } from "../../components/StructureList/StructureList";
-import { useFeatures } from "../../config/ConfigProvider";
 import { api } from "../../core/api";
 import { clearResume, loadDraft, saveDraft } from "../../core/draft";
 import { isoToLocal, localToIso, nextFridayAt21, priceRange } from "../../core/format";
@@ -23,7 +22,6 @@ import form from "./Form.module.css";
 export function SearchForm() {
   const t = useCopy();
   const navigate = useNavigate();
-  const editableStructures = useFeatures().perSearchStructures;
   useEffect(() => clearResume(), []);
   const prefs = useQuery({ queryKey: ["me", "prefs"], queryFn: () => api.me.prefs() });
 
@@ -39,7 +37,7 @@ export function SearchForm() {
   /** «Prenotazione automatica»: vale solo per questa ricerca; null finché le preferenze non sono arrivate. */
   const [auto, setAuto] = useState<boolean | null>(draft?.overrides?.mode ? draft.overrides.mode === "auto" : null);
   /** Ordine e spunte delle strutture di questa ricerca; null = quelle del profilo. Restano fuori dalla chiave dell'anteprima. */
-  const [choice, setChoice] = useState<StructureChoice | null>(() => (editableStructures ? choiceFromOverrides(draft?.overrides) : null));
+  const [choice, setChoice] = useState<StructureChoice | null>(() => choiceFromOverrides(draft?.overrides));
   const [seeded, setSeeded] = useState(draft !== null);
   const [dateError, setDateError] = useState(false);
 
@@ -75,7 +73,7 @@ export function SearchForm() {
   /** Anteprima: solo criteri e profilo (e modalità), così le scelte sulle strutture non la rifanno ripartire. */
   const previewRequest = useMemo(() => (base ? withoutStructures(base) : null), [base]);
   /** Richiesta vera: con ordine e spunte di questa ricerca. */
-  const request = useMemo(() => (base ? withChoice(base, editableStructures ? choice : null) : null), [base, choice, editableStructures]);
+  const request = useMemo(() => (base ? withChoice(base, choice) : null), [base, choice]);
 
   const preview = useQuery({
     queryKey: ["preview", previewRequest],
@@ -92,7 +90,7 @@ export function SearchForm() {
   const items = useMemo<StructureListItem[]>(() => {
     if (!candidates || !current) return [];
     const byId = new Map(candidates.map((c) => [c.structureId, c]));
-    const shown = visibleStructures(current, candidates.map((c) => c.structureId)).filter((v) => editableStructures || v.checked);
+    const shown = visibleStructures(current, candidates.map((c) => c.structureId));
     return shown.map((v) => {
       const c = byId.get(v.id)!;
       const ft = preview.data?.criteria.footballType;
@@ -104,7 +102,7 @@ export function SearchForm() {
         checked: v.checked,
       };
     });
-  }, [candidates, current, editableStructures, preview.data?.criteria.footballType, t]);
+  }, [candidates, current, preview.data?.criteria.footballType, t]);
   const noneSelected = items.length > 0 && !items.some((it) => it.checked);
 
   const review = () => {
@@ -169,14 +167,13 @@ export function SearchForm() {
         {preview.data && items.length > 0 && (
           <h2 className={styles.listTitle}>
             {t("search.structures.title")}
-            {editableStructures && <InfoTip title={t("search.structures.title")}>{t("search.structures.hint")}</InfoTip>}
+            <InfoTip title={t("search.structures.title")}>{t("search.structures.hint")}</InfoTip>
           </h2>
         )}
         <StructureList
           items={items}
           onChange={(next) => current && setChoice(applyVisible(current, next.map((x) => ({ id: x.id, checked: x.checked }))))}
           labels={{ first: t("search.form.prima-preferenza-effettiva"), other: t("search.form.alternativa-ammessa"), excluded: t("search.structures.excluded") }}
-          readOnly={!editableStructures}
         />
         {preview.data && items.length === 0 && <InfoNote>{t("form.noFields")}</InfoNote>}
         {noneSelected && <InfoNote>{t("search.structures.noneSelected")}</InfoNote>}

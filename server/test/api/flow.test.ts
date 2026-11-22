@@ -3,7 +3,6 @@ import request from "supertest";
 import { afterAll, describe, expect, it } from "vitest";
 import { schema } from "../../src/db/client";
 import { dispatchOnce, processRow } from "../../src/channels/dispatcher";
-import { setDomainConfig } from "../../src/domain/config";
 import { legacyReportConflict } from "../domain/legacy-conflict";
 import { gestoreActor } from "../domain/helpers";
 import { as, app, bookingOfSearch, checkFor, closeDb, db, slot, World } from "./helpers";
@@ -96,35 +95,6 @@ describe("player API", () => {
     expect(r.body).not.toHaveProperty("recapEditable");
     expect(r.body.mode).toBe("auto");
     expect(r.body.list.map((x: { structureId: string }) => x.structureId)).toEqual([s2.id, s1.id]);
-  });
-
-  it("PER_SEARCH_STRUCTURES off: the preview and the search ignore the structure overrides (mode still honoured)", async () => {
-    const { p, s1, s2 } = await scenario();
-    setDomainConfig({ perSearchStructures: false });
-    try {
-      const overrides = { mode: "auto", orderedStructureIds: [s2.id, s1.id], excludedStructureIds: [s1.id] };
-      const r = await as(p.id).post("/api/searches/preview").send(searchBody(slot(14), { overrides }));
-      expect(r.status).toBe(200);
-      expect(r.body.mode).toBe("auto");
-      expect(r.body.list.map((x: { structureId: string }) => x.structureId)).toEqual([s1.id, s2.id]);
-      expect(r.body.candidates.every((c: { included: boolean }) => c.included)).toBe(true);
-      const created = await as(p.id).post("/api/searches").send(searchBody(slot(14), { overrides }));
-      expect(created.status).toBe(201);
-      const got = await as(p.id).get(`/api/searches/${created.body.search.id}`);
-      expect(got.body.search.mode).toBe("auto");
-    } finally {
-      setDomainConfig({ perSearchStructures: true });
-    }
-  });
-
-  it("GET /api/config exposes the runtime perSearchStructures flag", async () => {
-    expect((await request(app).get("/api/config")).body.features.perSearchStructures).toBe(true);
-    setDomainConfig({ perSearchStructures: false });
-    try {
-      expect((await request(app).get("/api/config")).body.features.perSearchStructures).toBe(false);
-    } finally {
-      setDomainConfig({ perSearchStructures: true });
-    }
   });
 
   it("option accept: Idempotency-Key makes the HTTP click idempotent; a late click without key is a duplicate, not a second booking", async () => {
@@ -493,7 +463,7 @@ describe("production surface", () => {
     expect((await request(app).get("/api/me").set("X-Dev-User-Id", p.id)).status).toBe(401);
     expect((await as(p.id).get("/api/me")).status).toBe(200);
     const config = (await request(app).get("/api/config")).body;
-    expect(Object.keys(config.features).sort()).toEqual(["moveRequests", "perSearchStructures", "providers"]);
+    expect(Object.keys(config.features).sort()).toEqual(["moveRequests", "providers"]);
     // lo stato dell'abbonamento non si cambia piu' dal lato gestore
     expect((await as(p.id).put("/api/gestore/service-state").send({ serviceState: "active" })).status).toBeGreaterThanOrEqual(400);
   });

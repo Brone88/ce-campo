@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { World, answer, closeDb, db, gestoreActor, hasDb, migrateOnce, optionState, resetConfig, schema, search, slot, stateOf } from "./helpers";
-import { setDomainConfig } from "../../src/domain/config";
 import { getActiveSearch, recordExternalEvent } from "../../src/domain";
 import { handleTurn, type TurnResult } from "../../src/agent";
 import { agentInboundText } from "../../src/agent/channels";
@@ -601,27 +600,6 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     expect(confirm.labels?.excluded).toBe("Esclusa");
     expect(confirm.hint).toBe("Scegli con la spunta le strutture da contattare e mettile in ordine.");
     expect(confirm.editable).toBeUndefined();
-  });
-
-  it("pwa with PER_SEARCH_STRUCTURES off: read-only confirm with only the profile-included structures; the structures sent by the client are ignored", async () => {
-    const { A, B, C, D, p } = await setup();
-    await db.update(schema.playerPrefs).set({ excludedStructureIds: [C.id] }).where(eq(schema.playerPrefs.userId, p.id));
-    setDomainConfig({ perSearchStructures: false });
-    try {
-      fakeOpenAI(plainScript());
-      const r = await pwaSay(p.id, "domani alle 21");
-      const confirm = widget(r, "search_confirm")!;
-      expect(confirm.editable).toBe(false);
-      expect(confirm.items!.map((i) => [i.title, i.checked])).toEqual([
-        [B.name, true],
-        [D.name, true],
-        [A.name, true],
-      ]);
-      await pwaClick(p.id, confirm.action.id, { structureIds: [C.id] });
-      expect(await searchRanks(p.id)).toEqual([B.id, D.id, A.id]);
-    } finally {
-      resetConfig();
-    }
   });
 
   it("a stored message with the old «recap» widget still parses, and the new input keys validate", () => {

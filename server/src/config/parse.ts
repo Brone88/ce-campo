@@ -58,8 +58,6 @@ export const EnvSchema = z.object({
   REPORT_CONVERSATION_IDLE_MIN: num(30),
   REPORT_RETENTION_DAYS: num(90),
 
-  // Strutture per singola ricerca: off = ordine e spunte non si cambiano durante la prenotazione (Trello #77, poi #71)
-  PER_SEARCH_STRUCTURES: flag(true),
 
   // Richieste di spostamento della partita (Trello #79/#80): dipendono da template e assistente vocale, spente di default
   MOVE_REQUESTS: flag(false),
@@ -268,7 +266,6 @@ export function computeBrand(e: Env): AppConfig["brand"] {
 export function computeFeatures(e: Env): AppConfig["features"] {
   return {
     providers: computeProviders(e),
-    perSearchStructures: e.PER_SEARCH_STRUCTURES,
     moveRequests: e.MOVE_REQUESTS,
   };
 }

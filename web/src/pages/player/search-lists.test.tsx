@@ -41,9 +41,9 @@ const preview = (footballType: number | null) => ({
   verification: { ok: true, missing: [] },
 });
 
-function renderApp(ui: ReactElement, routerState?: unknown, perSearchStructures = true) {
+function renderApp(ui: ReactElement, routerState?: unknown) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const config = testConfig({ features: { ...testConfig().features, perSearchStructures } });
+  const config = testConfig();
   return render(
     <QueryClientProvider client={qc}>
       <StaticConfigProvider config={config}>
@@ -255,25 +255,5 @@ describe("strutture per singola ricerca (Trello #77)", () => {
     for (const n of [1, 2]) fireEvent.click(screen.getByRole("checkbox", { name: `Struttura ${n}` }));
     expect(screen.getByText("Seleziona almeno una struttura per avviare la ricerca.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Avvia ricerca disponibilità" })).toBeDisabled();
-  });
-
-  test("con l'interruttore spento le liste sono in sola lettura: solo le strutture del profilo, nessuna scelta nella richiesta", async () => {
-    const fn = stubWith(withExcluded());
-    renderApp(<SearchRecap />, undefined, false);
-    await screen.findByText("Struttura 1");
-    expect(screen.queryByText("Struttura 3")).toBeNull();
-    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: /Sposta/ })).toBeNull();
-    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
-    await waitFor(() => expect(bodies(fn, (u) => u.endsWith("/api/searches"))).toHaveLength(1));
-    expect(bodies(fn, (u) => u.endsWith("/api/searches"))[0].overrides).toEqual({ mode: "manual" });
-  });
-
-  test("modulo con l'interruttore spento: sola lettura", async () => {
-    stubWith(withExcluded());
-    renderApp(<SearchForm />, undefined, false);
-    await screen.findByText("Struttura 1");
-    expect(screen.queryAllByRole("checkbox", { name: /Struttura/ })).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: /Sposta/ })).toBeNull();
   });
 });

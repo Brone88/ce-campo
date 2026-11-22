@@ -49,7 +49,7 @@ describe("env parsing", () => {
     expect(() => AppConfigSchema.parse(config)).not.toThrow();
     expect(config.appMode).toBe("dev");
     expect(config.brand.agentName).toBe("Orietta");
-    expect(Object.keys(config.features).sort()).toEqual(["moveRequests", "perSearchStructures", "providers"]);
+    expect(Object.keys(config.features).sort()).toEqual(["moveRequests", "providers"]);
     expect(config.features.providers).toMatchObject({
       openai: true,
       email: true,
@@ -105,14 +105,6 @@ describe("env parsing", () => {
     expect(
       buildAppConfig(parseEnv({ ...base, TELEGRAM_BOT_TOKEN: "1:abc", TELEGRAM_WEBHOOK_SECRET: "s", TELEGRAM_BOT_USERNAME: "bot" })).features.providers.telegram,
     ).toBe(true);
-  });
-
-  it("PER_SEARCH_STRUCTURES defaults on and accepts on/off/true/false/1/0", () => {
-    expect(buildAppConfig(parseEnv(base)).features.perSearchStructures).toBe(true);
-    expect(buildAppConfig(parseEnv({ ...base, PER_SEARCH_STRUCTURES: "" })).features.perSearchStructures).toBe(true);
-    for (const v of ["off", "OFF", "false", "0"]) expect(buildAppConfig(parseEnv({ ...base, PER_SEARCH_STRUCTURES: v })).features.perSearchStructures).toBe(false);
-    for (const v of ["on", "true", "1"]) expect(buildAppConfig(parseEnv({ ...base, PER_SEARCH_STRUCTURES: v })).features.perSearchStructures).toBe(true);
-    expect(() => parseEnv({ ...base, PER_SEARCH_STRUCTURES: "maybe" })).toThrow();
   });
 
   it("MOVE_REQUESTS defaults off and accepts on/off", () => {

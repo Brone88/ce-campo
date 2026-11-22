@@ -15,8 +15,6 @@ export interface DomainConfig {
   phoneRetryMax: number;
   /** Giorni di grazia tra la richiesta di eliminazione account e la cancellazione (0 = subito). */
   accountDeletionGraceDays: number;
-  /** Per-search structure list editable (order + checks); off = profile list only, client overrides ignored. */
-  perSearchStructures: boolean;
   /** Richieste di spostamento (Trello #79/#80): off = endpoint «disabled», strumenti dell'agente e azioni web nascosti. */
   moveRequests: boolean;
   /** Fallback timezone when a structure does not define one. */
@@ -29,7 +27,6 @@ export const domainConfig: DomainConfig = {
   phoneRetryIntervalMin: env.PHONE_RETRY_INTERVAL_MIN,
   phoneRetryMax: env.PHONE_RETRY_MAX,
   accountDeletionGraceDays: env.ACCOUNT_DELETION_GRACE_DAYS,
-  perSearchStructures: env.PER_SEARCH_STRUCTURES,
   moveRequests: env.MOVE_REQUESTS,
   timezone: "Europe/Rome",
 };

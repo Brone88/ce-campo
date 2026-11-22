@@ -18,10 +18,8 @@ import {
   previewSearch,
   proposeAlternatives,
   type SearchDraft,
-  type SearchOverrides,
   type SearchView,
 } from "../../domain";
-import { domainConfig } from "../../domain/config";
 import { pendingMoveRequestOf, pendingMoveRequestsOf, type MoveRequestView } from "../../domain/change-requests";
 import { retryOfferFor, retrySearchForBooking } from "../../domain/retry-search";
 import { recordBookingCancelledByPlayer, recordBookingRetried, recordConflictClosed } from "../../agent/orchestrator";
@@ -38,12 +36,6 @@ const draftOf = (b: SearchRequest): SearchDraft => {
   if (b.radiusKm !== undefined) d.radiusKm = b.radiusKm;
   if (b.location !== undefined) d.location = b.location;
   return d;
-};
-// flag off: the per-search structure choice is ignored (the profile list applies); `mode` is still honoured
-const overridesOf = (b: SearchRequest): SearchOverrides | undefined => {
-  if (!b.overrides || domainConfig.perSearchStructures) return b.overrides;
-  const { orderedStructureIds: _o, excludedStructureIds: _e, ...rest } = b.overrides;
-  return Object.keys(rest).length > 0 ? rest : undefined;
 };
 
 export function searchJson(s: SearchView) {
@@ -188,7 +180,7 @@ export function playerRouter(): Router {
 
   r.post("/searches/preview", async (req, res) => {
     const b = parse(SearchRequestSchema, req.body);
-    const p = await previewSearch(requireUserId(req), draftOf(b), overridesOf(b));
+    const p = await previewSearch(requireUserId(req), draftOf(b), b.overrides);
     if ("error" in p) throw httpError(p.error === "user_not_found" ? 401 : 422, p.error);
     res.json({
       startAt: p.startAt.toISOString(),
@@ -208,7 +200,7 @@ export function playerRouter(): Router {
   r.post("/searches", async (req, res) => {
     const userId = requireUserId(req);
     const b = parse(SearchRequestSchema, req.body);
-    const out = await createSearch(userId, draftOf(b), overridesOf(b), { channel: "pwa" });
+    const out = await createSearch(userId, draftOf(b), b.overrides, { channel: "pwa" });
     if (out.ok) return void res.status(201).json({ search: searchJson(out.search) });
     switch (out.error) {
       case "active_search_exists":

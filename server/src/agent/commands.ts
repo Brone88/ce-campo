@@ -30,7 +30,6 @@ import {
 } from "../domain";
 import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
-import { domainConfig } from "../domain/config";
 import { otherDetailsMissing } from "../domain/conflict";
 import { retrySearchForBooking } from "../domain/retry-search";
 import { conflictConfirmText, otherReasonContext } from "../channels/templates";
@@ -232,12 +231,11 @@ export async function proposeSearch(
     return { status: "verification_required", missing: p.verification.missing };
   }
   const pwa = t.channel === "pwa";
-  const editable = domainConfig.perSearchStructures;
   // PWA: the confirm list is editable and also shows the structures the profile excludes: the profile list alone may be
   // empty (all excluded) and the player can still re-enable some. Named structures with no field keep their own message.
   const profile = pwa ? (chosenIds ? await previewSearch(t.user.id, draft, await searchOverrides(undefined, effectiveMode)) : p) : null;
   const candidates = profile && !("error" in profile) ? profile.candidates : [];
-  if (p.list.length === 0 && !(pwa && editable && !chosenIds && candidates.length > 0)) {
+  if (p.list.length === 0 && !(pwa && !chosenIds && candidates.length > 0)) {
     t.widgets.push({ type: "result_card", state: "unavailable", title: t.c.title.noFields });
     const requested = p.criteria.footballType!; // the format is required: the plan has one
     // formats come from the structures of this search (the named ones); the alternatives count from the profile list
@@ -276,16 +274,15 @@ export async function proposeSearch(
     // player named some); with no names the profile decides (its excluded ones unchecked)
     const named = (chosenIds ?? []).filter((id) => candidates.some((c) => c.structureId === id));
     const namedRows = named.map((id) => ({ c: candidates.find((c) => c.structureId === id)!, checked: true }));
-    // flag off: nothing to choose, only what will be searched (read-only)
     const rows = chosenIds
-      ? [...namedRows, ...(editable ? candidates.filter((c) => !named.includes(c.structureId)).map((c) => ({ c, checked: false })) : [])]
-      : candidates.filter((c) => editable || c.included).map((c) => ({ c, checked: c.included }));
+      ? [...namedRows, ...candidates.filter((c) => !named.includes(c.structureId)).map((c) => ({ c, checked: false }))]
+      : candidates.map((c) => ({ c, checked: c.included }));
     const items: StructureItem[] = rows.map((r) => structureItem(p.criteria.footballType, r.c, r.checked));
     recap.offered = candidates.map((c) => c.structureId);
     // what the widget shows checked by default: a typed «sì» starts exactly that
     recap.structureIds = rows.filter((r) => r.checked).map((r) => r.c.structureId);
     t.conv.scope.recap = recap;
-    t.widgets.push(searchConfirmWidget(t, p, recap, items, editable));
+    t.widgets.push(searchConfirmWidget(t, p, recap, items));
     return {
       status: "confirm_shown",
       hint: ASKED_HINT,
@@ -1013,7 +1010,7 @@ export async function executeCommand(
       const recap = t.conv.scope.recap;
       if (recap && recap.id === s("recapId") && typeof extra.input?.automatic === "boolean") recap.mode = extra.input.automatic ? "auto" : "manual";
       // the list edited on screen (PWA): only what the confirm offered, once each, in the order sent
-      const sent = domainConfig.perSearchStructures ? extra.input?.structureIds : undefined;
+      const sent = extra.input?.structureIds;
       let chosen: string[] | undefined;
       if (recap && recap.id === s("recapId") && sent !== undefined) {
         const allowed = new Set(recap.offered ?? recap.structureIds ?? []);

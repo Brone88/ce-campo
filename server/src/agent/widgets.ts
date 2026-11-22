@@ -49,7 +49,7 @@ export function structurePickerWidget(t: TurnCtx, p: SearchPreview, chosen: Prev
  * Step (b): modalità (casella «Prenotazione automatica») e conferma. Con `items` (PWA) la lista delle strutture e
  * modificabile sullo schermo; senza, `rows` e una lista in sola lettura.
  */
-export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapState, items?: StructureItem[], editable = true): ChatWidget {
+export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapState, items?: StructureItem[]): ChatWidget {
   const c = t.c;
   const auto = recap.mode === "auto";
   return {
@@ -63,7 +63,6 @@ export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapSt
           items,
           labels: { first: c.text.firstChoice, other: c.text.alternative, excluded: c.text.excluded },
           hint: c.text.structuresHint,
-          ...(editable ? {} : { editable: false }),
         }
       : {}),
     checkbox: { label: c.label.automaticBooking, checked: auto, editable: true },
