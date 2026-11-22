@@ -84,6 +84,12 @@ export function AdminLayout({ children }: { children: ReactNode }) {
             </span>
             {t("adm.nav.report")}
           </NavLink>
+          <NavLink to="/admin/impostazioni" className={link}>
+            <span className={styles.linkIcon}>
+              <Icon name="settings" />
+            </span>
+            {t("adm.nav.settings")}
+          </NavLink>
         </nav>
         <button type="button" className={styles.logout} onClick={logout}>
           {t("adm.nav.logout")}

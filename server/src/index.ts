@@ -6,11 +6,16 @@ import { runMigrations } from "./db/migrate";
 import { seedPriceList } from "./db/seed";
 // Importare il dominio installa le implementazioni dietro `domainCommands`.
 import "./domain";
+import { loadSettings } from "./domain/settings";
 import { setupWebPush, teardownWebPush } from "./http/push";
 import { startJobs, stopJobs } from "./jobs";
 
 await runMigrations(db);
 console.log("[db] migrations applied");
+
+// Impostazioni admin: gli override salvati sovrascrivono i predefiniti dell'env in domainConfig.
+await loadSettings();
+console.log("[settings] loaded");
 console.log(`[db] price list ${await seedPriceList()} seeded`);
 
 // Job (pg-boss): fallback telefonico delle verifiche senza risposta; installa lo scheduler nel dominio.

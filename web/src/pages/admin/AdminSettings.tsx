@@ -1,0 +1,109 @@
+import { Fragment, useState, type FormEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ADMIN_SETTINGS_BOUNDS, type AdminSettingKey } from "@cecampo/shared";
+import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
+import { InfoNote } from "../../components/InfoNote/InfoNote";
+import { useToast } from "../../components/Toast/Toast";
+import type { CopyKey } from "../../copy/it";
+import { useCopy } from "../../lib/useCopy";
+import { adminApi, errorInfo, type AdminSettings } from "../../admin/api";
+import { AdminLayout } from "../../admin/AdminLayout";
+import { Card, ErrorBox, Heading, LoadError, Loading, ui } from "../../admin/ui";
+
+type Draft = Record<AdminSettingKey, string>;
+
+/** Per ogni impostazione: etichetta e aiuto. */
+const LABELS: Record<AdminSettingKey, { label: CopyKey; help: CopyKey }> = {
+  gestoreCheckFallbackMinutes: { label: "adm.st.replyWait", help: "adm.st.replyWaitHelp" },
+  gestoreFieldChoiceMinutes: { label: "adm.st.fieldWait", help: "adm.st.fieldWaitHelp" },
+  phoneRetryIntervalMin: { label: "adm.st.retryInterval", help: "adm.st.retryIntervalHelp" },
+  phoneRetryMax: { label: "adm.st.retries", help: "adm.st.retriesHelp" },
+  accountDeletionGraceDays: { label: "adm.st.delDays", help: "adm.st.delDaysHelp" },
+  agentTurnsPerHour: { label: "adm.st.capHour", help: "adm.st.capHourHelp" },
+  agentTurnsPerDay: { label: "adm.st.capDay", help: "adm.st.capDayHelp" },
+};
+
+const CARDS: Array<{ title: CopyKey; info: CopyKey; lede?: CopyKey; keys: AdminSettingKey[] }> = [
+  { title: "adm.st.waitTitle", info: "adm.st.waitInfo", keys: ["gestoreCheckFallbackMinutes", "gestoreFieldChoiceMinutes"] },
+  { title: "adm.st.retryTitle", info: "adm.st.retryInfo", keys: ["phoneRetryIntervalMin", "phoneRetryMax"] },
+  { title: "adm.st.capTitle", info: "adm.st.capInfo", lede: "adm.st.capLede", keys: ["agentTurnsPerHour", "agentTurnsPerDay"] },
+  { title: "adm.st.delTitle", info: "adm.st.delInfo", keys: ["accountDeletionGraceDays"] },
+];
+
+const KEYS = Object.keys(ADMIN_SETTINGS_BOUNDS) as AdminSettingKey[];
+
+const isValid = (key: AdminSettingKey, raw: string) => {
+  const n = Number(raw);
+  const { min, max } = ADMIN_SETTINGS_BOUNDS[key];
+  return /^\d+$/.test(raw) && n >= min && n <= max;
+};
+
+function SettingsForm({ data }: { data: AdminSettings }) {
+  const t = useCopy();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [draft, setDraft] = useState<Draft>(() => Object.fromEntries(KEYS.map((k) => [k, String(data.settings[k])])) as Draft);
+  const allValid = KEYS.every((k) => isValid(k, draft[k]));
+
+  const save = useMutation({
+    mutationFn: () => adminApi.saveSettings(Object.fromEntries(KEYS.map((k) => [k, Number(draft[k])])) as AdminSettings["settings"], data.version),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["admin", "settings"] });
+      toast(t("adm.st.saved"));
+    },
+  });
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (allValid) save.mutate();
+  };
+
+  const field = (key: AdminSettingKey) => {
+    const { min, max } = ADMIN_SETTINGS_BOUNDS[key];
+    const valid = isValid(key, draft[key]);
+    const n = Number(draft[key]);
+    const help = key === "phoneRetryMax" ? (valid ? t(LABELS[key].help, { n, total: n + 1 }) : "") : t(LABELS[key].help);
+    return (
+      <Fragment key={key}>
+        <FieldBox label={t(LABELS[key].label)} error={valid ? undefined : t("adm.st.range", { min, max })}>
+          {(id) => <FieldInput id={id} type="number" step="1" required value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />}
+        </FieldBox>
+        <p className={ui.small}>{[help, t("adm.st.default", { n: data.defaults[key] })].filter(Boolean).join(" ")}</p>
+      </Fragment>
+    );
+  };
+
+  return (
+    <form onSubmit={onSubmit} className={ui.stack} noValidate>
+      {CARDS.map((c) => (
+        <Card key={c.title} title={t(c.title)} info={t(c.info)}>
+          <div className={ui.stack}>
+            {c.lede && <p>{t(c.lede)}</p>}
+            {c.keys.map(field)}
+          </div>
+        </Card>
+      ))}
+      {save.isError && <ErrorBox>{errorInfo(save.error).code === "version_conflict" ? t("adm.st.conflict") : t("adm.st.invalid")}</ErrorBox>}
+      <InfoNote>{t("adm.st.note")}</InfoNote>
+      <div className={ui.actions}>
+        <ActionButton size="sm" type="submit" disabled={!allValid || save.isPending}>
+          {t("adm.st.save")}
+        </ActionButton>
+      </div>
+    </form>
+  );
+}
+
+/** /admin/impostazioni — impostazioni globali modificabili senza deploy (docs/06 «Impostazioni»). */
+export function AdminSettings() {
+  const t = useCopy();
+  const q = useQuery({ queryKey: ["admin", "settings"], queryFn: () => adminApi.getSettings(), retry: false });
+  return (
+    <AdminLayout>
+      <Heading eyebrow={t("adm.st.eyebrow")} title={t("adm.st.title")} lede={t("adm.st.lede")} />
+      {q.isPending && <Loading />}
+      {q.isError && <LoadError onRetry={() => void q.refetch()} />}
+      {q.data && <SettingsForm key={q.data.version} data={q.data} />}
+    </AdminLayout>
+  );
+}

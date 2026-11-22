@@ -87,6 +87,7 @@ lo stesso calendario di «Calendario»). Vanno rinominati per forma:
 | `map-pin` | `MapPin` | riga «La tua posizione» |
 | `card` | `CreditCard` | riga «Abbonamento» |
 | `chart` | `ChartColumn` | sidebar admin «Report consumi» |
+| `settings` | `Settings` | sidebar admin «Impostazioni» |
 | `radio-off` | `Circle` | pallino vuoto di `ActionButton` variante `radio` e di `RadioChoice` |
 | `radio-on` | `Circle` | stesso cerchio, pieno (`fill="currentColor"`) |
 
@@ -285,6 +286,7 @@ Design: `nav`. Ogni voce è 199×44, raggio 8; icona 18px a 15px dal bordo sinis
   |---|---|---|---|
   | `adm.nav.structures` «Strutture» | `building` | `BuildingComplex` | design |
   | `adm.nav.report` «Report consumi» | `chart` | `ChartColumn` | nessuna voce nel design: scelta qui (la pagina è fatta di grafici a barre) |
+  | `adm.nav.settings` «Impostazioni» | `settings` | `Settings` | nessuna voce nel design: scelta qui |
 
 - **Markup.** Dentro ogni `NavLink`:
   `<span className={styles.linkIcon}><Icon name="building" /></span>{t("adm.nav.structures")}`.
@@ -366,7 +368,7 @@ Nota sull'edificio: nel design è il vecchio disegno a due volumi affiancati. In
    riuso del mockup. «Abbonamento» → `CreditCard` e «Notifiche» → `Bell`: il design non dà icone a quelle due righe.
 7. **Matita quadrata 44, non 44×46**, e al posto del pulsante «Modifica» esistente, non in aggiunta.
 8. **Sidebar admin: cambia anche il colore del testo** (muted / primary), perché nel design icona ed etichetta
-   condividono il colore e l'icona usa `currentColor`. «Report consumi» → `ChartColumn`, scelta senza riscontro
+   condividono il colore e l'icona usa `currentColor`. «Report consumi» → `ChartColumn` e «Impostazioni» → `Settings`, scelte senza riscontro
    nel design.
 9. **Legenda e marcatori di cella del calendario → restano copy**, in blocco (motivo in 3.2). Unica eccezione la
    cella selezionata «☑», che nel design è un nodo di solo glifo e nel codice ha già una chiave sua.
@@ -412,4 +414,4 @@ Rimasti aperti:
 1. **Larghezze *stimate*** (righe 8–13, 15, 17): da confermare a vista su staging; non esiste un vettore da
    cui misurarle.
 2. **Tre icone senza riscontro nel design**, scelte qui: `CreditCard` («Abbonamento»), `Bell` («Notifiche» nelle
-   righe account), `ChartColumn` («Report consumi»). Da guardare su staging.
+   righe account), `ChartColumn` («Report consumi»); poi `Settings` («Impostazioni», sidebar admin). Da guardare su staging.

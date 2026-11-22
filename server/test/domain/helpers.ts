@@ -5,6 +5,7 @@ import { db, pool, schema } from "../../src/db/client";
 import { runMigrations } from "../../src/db/migrate";
 import { localToUtc } from "../../src/domain/time";
 import type { Actor } from "../../src/domain/commands";
+import { env } from "../../src/config/env";
 import { setDomainConfig } from "../../src/domain/config";
 import { answerCheck, createDelegation, createSearch, getSearch } from "../../src/domain";
 import type { FootballType } from "@cecampo/shared";
@@ -45,6 +46,9 @@ export function resetConfig() {
     gestoreFieldChoiceMinutes: 10,
     phoneRetryIntervalMin: 10,
     phoneRetryMax: 3,
+    accountDeletionGraceDays: env.ACCOUNT_DELETION_GRACE_DAYS,
+    agentTurnsPerHour: env.AGENT_TURNS_PER_HOUR,
+    agentTurnsPerDay: env.AGENT_TURNS_PER_DAY,
     moveRequests: false,
   });
 }

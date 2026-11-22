@@ -505,6 +505,19 @@ export const AdminStructureDetailSchema = z.object({
 });
 export type AdminStructureDetail = z.infer<typeof AdminStructureDetailSchema>;
 
+/** Senza limiti: un predefinito dell'env fuori intervallo non deve impedire di caricare la pagina (il modulo mostra l'errore). */
+const adminSettingsLoose = z.object({
+  gestoreCheckFallbackMinutes: z.number(),
+  gestoreFieldChoiceMinutes: z.number(),
+  phoneRetryIntervalMin: z.number(),
+  phoneRetryMax: z.number(),
+  accountDeletionGraceDays: z.number(),
+  agentTurnsPerHour: z.number(),
+  agentTurnsPerDay: z.number(),
+});
+export const AdminSettingsSchema = z.object({ settings: adminSettingsLoose, defaults: adminSettingsLoose, version: z.number().int() });
+export type AdminSettings = z.infer<typeof AdminSettingsSchema>;
+
 const reportBucket = z.object({
   operations: z.number(),
   completed: z.number(),

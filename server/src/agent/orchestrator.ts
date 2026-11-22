@@ -10,6 +10,7 @@ import { brand, env } from "../config/env";
 import { CONFLICT_CANCELLED, CONFLICT_NO_LABEL, CONFLICT_QUESTION, CONFLICT_YES_LABEL, RETRY_OFFER_QUESTION, RETRY_YES_LABEL, conflictReasonOf, formatSlot, renderNotification } from "../channels/templates";
 import { db, schema } from "../db/client";
 import { bus, getSearch } from "../domain";
+import { domainConfig } from "../domain/config";
 import type { NotificationKind } from "../domain/ports";
 import { runInOperation, type OperationContext } from "../metering";
 import { addConversationItems, createConversation, deleteConversation } from "../metering/providers/openai";
@@ -1040,7 +1041,7 @@ export async function reserveModelTurn(
       .from(turns)
       .where(and(eq(turns.userId, userId), gte(turns.createdAt, since)));
     // il tetto orario vince nella segnalazione: e la finestra che si libera prima
-    const hit = (row?.hour ?? 0) >= env.AGENT_TURNS_PER_HOUR ? "hour" : (row?.day ?? 0) >= env.AGENT_TURNS_PER_DAY ? "day" : null;
+    const hit = (row?.hour ?? 0) >= domainConfig.agentTurnsPerHour ? "hour" : (row?.day ?? 0) >= domainConfig.agentTurnsPerDay ? "day" : null;
     if (!hit) {
       await tx.insert(turns).values({ userId, createdAt: now });
       // pulizia opportunistica delle righe che non servono piu a nessuna finestra

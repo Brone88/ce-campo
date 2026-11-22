@@ -862,3 +862,15 @@ export const usageEvents = pgTable(
     uniqueIndex("usage_events_dedupe_uq").on(t.provider, t.providerRef, t.metric),
   ],
 );
+
+/** Impostazioni globali modificabili dall'admin senza deploy: riga singleton (id = 1), solo gli override rispetto all'env. */
+export const adminSettings = pgTable(
+  "admin_settings",
+  {
+    id: integer("id").primaryKey().default(1),
+    values: jsonb("values").$type<Record<string, number>>().notNull().default({}),
+    version: integer("version").notNull().default(1),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [check("admin_settings_singleton", sql`${t.id} = 1`)],
+);

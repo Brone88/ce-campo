@@ -41,6 +41,7 @@ const AdminStructures = lazyAdmin(() => import("./pages/admin/AdminStructures"),
 const AdminWizard = lazyAdmin(() => import("./pages/admin/AdminWizard"), "AdminWizard");
 const AdminStructure = lazyAdmin(() => import("./pages/admin/AdminStructure"), "AdminStructure");
 const AdminReport = lazyAdmin(() => import("./pages/admin/AdminReport"), "AdminReport");
+const AdminSettings = lazyAdmin(() => import("./pages/admin/AdminSettings"), "AdminSettings");
 const AdminOperation = lazyAdmin(() => import("./pages/admin/AdminOperation"), "AdminOperation");
 const AdminCycle = lazyAdmin(() => import("./pages/admin/AdminCycle"), "AdminCycle");
 // <<< admin
@@ -104,6 +105,7 @@ export const routes: AppRoute[] = [
   { path: "/admin/strutture/nuova", element: <AdminWizard /> },
   { path: "/admin/strutture/:id", element: <AdminStructure /> },
   { path: "/admin/report", element: <AdminReport /> },
+  { path: "/admin/impostazioni", element: <AdminSettings /> },
   { path: "/admin/report/operazioni/:id", element: <AdminOperation /> },
   { path: "/admin/report/cicli/:searchId", element: <AdminCycle /> },
   // <<< admin

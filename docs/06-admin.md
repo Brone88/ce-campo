@@ -45,6 +45,7 @@ Resta valido da ADM: stati struttura, regole di attivazione, prezzo per campo in
 | `/admin/strutture/nuova` | Wizard in 6 passi | `adminCreate()` |
 | `/admin/strutture/:id?tab=…` | Scheda struttura a tab | `adminDetail()`, `adminContent()` |
 | `/admin/report` | Report consumi (vedi sez. 11) | fuori da questo doc |
+| `/admin/impostazioni` | Impostazioni globali (vedi sez. 16) | nessun mockup |
 
 Valori di `tab`: `panoramica` (default), `anagrafica`, `campi`, `contatti`, `reperibilita`, `disdette`, `disponibilita`. Un valore sconosciuto (anche il vecchio `storico`) ricade su `panoramica`.
 
@@ -183,7 +184,7 @@ Non esiste cascata di priorità. Per ogni struttura:
 
 ### 6.2 Retry telefonico
 
-Solo per mancata risposta: intervallo `PHONE_RETRY_INTERVAL_MIN`, massimo `PHONE_RETRY_MAX` tentativi, sempre dentro le fasce. Risposta al primo tentativo: nessun richiamo. Uno stesso evento non produce mai più di un booking.
+Solo per mancata risposta: intervallo `PHONE_RETRY_INTERVAL_MIN`, massimo `PHONE_RETRY_MAX` richiami, sempre dentro le fasce. Risposta al primo tentativo: nessun richiamo. Uno stesso evento non produce mai più di un booking.
 
 ### 6.3 Tab «Contatti»
 
@@ -297,6 +298,7 @@ Tutte richiedono sessione admin e, per le scritture, token CSRF. Errori standard
 | `PUT /admin/api/structures/:id/cancellation-window` | Imposta `cancellationFreeWindowMinutes` (alias esplicito di PATCH) |
 | `GET /admin/api/structures/:id/availability?date=` | Stati dei `slot_states` per campo e finestra |
 | `GET /admin/api/fields/:fieldId/availability?date=` | Come sopra per un campo |
+| `GET /admin/api/settings`, `PUT /admin/api/settings` | Impostazioni globali (sez. 16) |
 | `GET /admin/api/report/*` | Endpoint del report: contratto in `07-reportistica-consumi.md` |
 
 Nessun endpoint scrive in `slot_states` o crea prenotazioni. L'agente non ha strumenti amministrativi.
@@ -350,3 +352,27 @@ Branding e copy
 3. Il mockup elenca solo 5/7/11; il piano e FO dicono 5/7/8/9/11. Si usa 5/7/8/9/11.
 4. Copy del login: il mockup è esplicitamente "demo/simulazione"; in questo documento sono rimossi i riferimenti a «simulazione» perché l'auth è reale. Con D20 non esiste più un testo «demo» diverso.
 5. Il fallback telefonico dipende dalle fasce del telefono; l'ADM voleva fasce per ogni canale. Qui sono solo per il telefono (UC34). Le eccezioni per data (ADM §9.3) restano in scope.
+
+## 16. Impostazioni
+
+Pagina `/admin/impostazioni` (voce «Impostazioni» nella navigazione laterale, dopo «Report consumi»): sette valori globali, modificabili senza deploy.
+
+| Chiave | Variabile d'ambiente (predefinito) | Limiti | Significato |
+|---|---|---|---|
+| `gestoreCheckFallbackMinutes` | `GESTORE_CHECK_FALLBACK_MINUTES` (15) | 1-120 | Attesa della risposta scritta prima della chiamata (verifiche e richieste di spostamento) |
+| `gestoreFieldChoiceMinutes` | `GESTORE_FIELD_CHOICE_MINUTES` (10) | 1-60 | Attesa della scelta del campo dopo un «sì» senza campo |
+| `phoneRetryIntervalMin` | `PHONE_RETRY_INTERVAL_MIN` (10) | 1-60 | Intervallo tra le chiamate senza risposta |
+| `phoneRetryMax` | `PHONE_RETRY_MAX` (3) | 0-10 | Richiami dopo la prima chiamata |
+| `accountDeletionGraceDays` | `ACCOUNT_DELETION_GRACE_DAYS` (30) | 0-365 | Giorni tra la richiesta di eliminazione e l'eliminazione |
+| `agentTurnsPerHour` | `AGENT_TURNS_PER_HOUR` (60) | 1-1000 | Tetto di messaggi con il modello per account, ultima ora |
+| `agentTurnsPerDay` | `AGENT_TURNS_PER_DAY` (200) | 1-10000 | Idem, ultime 24 ore |
+
+I limiti sono dichiarati una volta in `packages/shared` (`ADMIN_SETTINGS_BOUNDS`) e usati da server e pagina.
+
+**Archiviazione.** Tabella `admin_settings`, riga singleton (`id = 1`, `values` jsonb, `version`, `updated_at`). Contiene solo gli override: un valore uguale al predefinito dell'env non viene salvato, quindi cambiare l'env cambia anche il valore effettivo dei campi mai toccati. La pagina mostra «Predefinito: n.» per ogni campo.
+
+**API.** `GET /admin/api/settings` risponde `{ settings, defaults, version }` (settings = effettivi). `PUT /admin/api/settings` riceve i sette valori e `version`; `version` obsoleta: `409 version_conflict`; valore fuori limiti: `400 invalid_request`. Nessun audit.
+
+**Quando valgono.** All'avvio, dopo le migrazioni, `loadSettings()` applica gli override a `domainConfig` (un override non valido o sconosciuto è scartato con un avviso). Al salvataggio `domainConfig` è aggiornato subito. Valgono subito i richiami (`phoneRetry*`) e i tetti di messaggi (`agentTurns*`). Le attese (`gestore*Minutes`) e i giorni dell'eliminazione valgono per le richieste create da ora in poi: le chiamate già programmate e le eliminazioni già richieste restano alla loro data.
+
+**Limite: istanza unica.** `domainConfig` vive nella memoria del processo. Con più istanze del server il salvataggio aggiorna solo quella che lo riceve; servirebbe un ricaricamento periodico o un segnale tra istanze. Oggi si gira su una sola istanza.

@@ -296,6 +296,31 @@ export type AdminStructureCreate = z.infer<typeof AdminStructureCreateSchema>;
 export type AdminStructurePatch = z.infer<typeof AdminStructurePatchSchema>;
 
 export const AdminCancellationWindowSchema = z.object({ hours: z.number().int().min(0).max(24 * 30), version: z.number().int().positive().optional() });
+/** Impostazioni globali dell'admin (docs/06 «Impostazioni»): limiti dichiarati una volta, usati da server e web. */
+export const ADMIN_SETTINGS_BOUNDS = {
+  gestoreCheckFallbackMinutes: { min: 1, max: 120 },
+  gestoreFieldChoiceMinutes: { min: 1, max: 60 },
+  phoneRetryIntervalMin: { min: 1, max: 60 },
+  phoneRetryMax: { min: 0, max: 10 },
+  accountDeletionGraceDays: { min: 0, max: 365 },
+  agentTurnsPerHour: { min: 1, max: 1000 },
+  agentTurnsPerDay: { min: 1, max: 10000 },
+} as const;
+export type AdminSettingKey = keyof typeof ADMIN_SETTINGS_BOUNDS;
+export const ADMIN_SETTING_KEYS = Object.keys(ADMIN_SETTINGS_BOUNDS) as AdminSettingKey[];
+export const adminSettingSchema = (key: AdminSettingKey) => z.number().int().min(ADMIN_SETTINGS_BOUNDS[key].min).max(ADMIN_SETTINGS_BOUNDS[key].max);
+export const AdminSettingsValuesSchema = z.object({
+  gestoreCheckFallbackMinutes: adminSettingSchema("gestoreCheckFallbackMinutes"),
+  gestoreFieldChoiceMinutes: adminSettingSchema("gestoreFieldChoiceMinutes"),
+  phoneRetryIntervalMin: adminSettingSchema("phoneRetryIntervalMin"),
+  phoneRetryMax: adminSettingSchema("phoneRetryMax"),
+  accountDeletionGraceDays: adminSettingSchema("accountDeletionGraceDays"),
+  agentTurnsPerHour: adminSettingSchema("agentTurnsPerHour"),
+  agentTurnsPerDay: adminSettingSchema("agentTurnsPerDay"),
+});
+export const AdminSettingsUpdateSchema = AdminSettingsValuesSchema.extend({ version: z.number().int().positive() });
+export type AdminSettingsValues = z.infer<typeof AdminSettingsValuesSchema>;
+export type AdminSettingsUpdate = z.infer<typeof AdminSettingsUpdateSchema>;
 export const AdminManagerSchema = z.object({ userId: uuid.nullable() });
 export const AdminManagerInviteSchema = z.object({ email });
 export const AdminPreferredSchema = z.object({ channel: z.enum(["whatsapp", "telegram", "email"]) });

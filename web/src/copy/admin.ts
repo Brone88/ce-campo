@@ -565,6 +565,41 @@ export const adminCopy = {
   "adm.rp.ucReconWarn": "La riconciliazione non torna: la differenza è diversa da zero.", // TODO(copy:adm)
   "adm.rp.ucReconCoverage": "Eventi con costo mancante", // TODO(copy:adm)
   "adm.rp.ucReconCoverageOf": "su {n} eventi del periodo", // TODO(copy:adm)
+  // Impostazioni globali (/admin/impostazioni)
+  "adm.nav.settings": "Impostazioni", // TODO(copy:adm)
+  "adm.st.eyebrow": "IMPOSTAZIONI", // TODO(copy:adm)
+  "adm.st.title": "Le regole, in un posto solo.", // TODO(copy:adm)
+  "adm.st.lede": "Tempi delle chiamate, limite dei messaggi ed eliminazione degli account. Valgono per tutto il servizio.", // TODO(copy:adm)
+  "adm.st.waitTitle": "Attesa prima di chiamare", // TODO(copy:adm)
+  "adm.st.waitInfo": "Se il telefono è il canale principale del gestore, la chiamata parte subito, senza attesa. Le chiamate rispettano sempre gli orari di contatto.", // TODO(copy:adm)
+  "adm.st.replyWait": "Attesa della risposta scritta (minuti)", // TODO(copy:adm)
+  "adm.st.replyWaitHelp": "Vale per le verifiche di disponibilità e per le richieste di spostamento: al gestore, e al giocatore quando lo spostamento lo propone la struttura.", // TODO(copy:adm)
+  "adm.st.fieldWait": "Attesa della scelta del campo (minuti)", // TODO(copy:adm)
+  "adm.st.fieldWaitHelp": "Dopo un «sì» senza campo, il tempo prima della chiamata che chiede quale campo è libero.", // TODO(copy:adm)
+  "adm.st.retryTitle": "Richiami senza risposta", // TODO(copy:adm)
+  "adm.st.retryInfo": "Si richiama solo se nessuno risponde. Finiti i richiami, il caso passa all'operatività.", // TODO(copy:adm)
+  "adm.st.retryInterval": "Intervallo tra le chiamate (minuti)", // TODO(copy:adm)
+  "adm.st.retryIntervalHelp": "Il tempo tra un tentativo e il successivo quando nessuno risponde.", // TODO(copy:adm)
+  "adm.st.retries": "Richiami dopo la prima chiamata", // TODO(copy:adm)
+  "adm.st.retriesHelp": "Con {n} richiami le chiamate sono al massimo {total}. Con 0 si chiama una volta sola.", // TODO(copy:adm)
+  "adm.st.capTitle": "Limite dei messaggi", // TODO(copy:adm)
+  "adm.st.capInfo": "Contano i messaggi a cui {agentName} risponde con il modello, sommati su tutti i canali. Le risposte che non usano il modello non contano.", // TODO(copy:adm)
+  "adm.st.capLede": "Vale per ogni account, giocatori e gestori. Superato il limite, {agentName} avvisa una volta sola e poi non risponde, finché l'account non torna sotto il limite.", // TODO(copy:adm)
+  "adm.st.capHour": "Messaggi in un'ora", // TODO(copy:adm)
+  "adm.st.capHourHelp": "Si contano i messaggi degli ultimi 60 minuti.", // TODO(copy:adm)
+  "adm.st.capDay": "Messaggi in 24 ore", // TODO(copy:adm)
+  "adm.st.capDayHelp": "Si contano i messaggi delle ultime 24 ore, non quelli del giorno di calendario.", // TODO(copy:adm)
+  "adm.st.delTitle": "Eliminazione account", // TODO(copy:adm)
+  "adm.st.delInfo": "Alla richiesta l'utente viene disconnesso da tutti i dispositivi. Se accede di nuovo prima della scadenza, la richiesta è annullata.", // TODO(copy:adm)
+  "adm.st.delDays": "Attesa prima dell'eliminazione (giorni)", // TODO(copy:adm)
+  "adm.st.delDaysHelp": "I giorni tra la richiesta dell'utente e l'eliminazione definitiva. Con 0 l'account è eliminato subito.", // TODO(copy:adm)
+  "adm.st.default": "Predefinito: {n}.", // TODO(copy:adm)
+  "adm.st.range": "Inserisci un numero intero tra {min} e {max}.", // TODO(copy:adm)
+  "adm.st.note": "I richiami e il limite dei messaggi valgono subito. Le attese e i giorni dell'eliminazione valgono per le richieste create da ora in poi: le chiamate già programmate e le eliminazioni già richieste restano alla loro data.", // TODO(copy:adm)
+  "adm.st.save": "Salva impostazioni", // TODO(copy:adm)
+  "adm.st.saved": "Impostazioni salvate.", // TODO(copy:adm)
+  "adm.st.conflict": "Le impostazioni sono state modificate da qualcun altro. Ricarica la pagina.", // TODO(copy:adm)
+  "adm.st.invalid": "Controlla i valori inseriti.", // TODO(copy:adm)
 } as const;
 
 export type AdminCopyKey = keyof typeof adminCopy;
@@ -640,4 +675,38 @@ export const adminPending: readonly AdminCopyKey[] = [
   "adm.wz.saveError",
   "adm.wz.required",
   "adm.wz.activateBlocked",
+  "adm.nav.settings",
+  "adm.st.eyebrow",
+  "adm.st.title",
+  "adm.st.lede",
+  "adm.st.waitTitle",
+  "adm.st.waitInfo",
+  "adm.st.replyWait",
+  "adm.st.replyWaitHelp",
+  "adm.st.fieldWait",
+  "adm.st.fieldWaitHelp",
+  "adm.st.retryTitle",
+  "adm.st.retryInfo",
+  "adm.st.retryInterval",
+  "adm.st.retryIntervalHelp",
+  "adm.st.retries",
+  "adm.st.retriesHelp",
+  "adm.st.capTitle",
+  "adm.st.capInfo",
+  "adm.st.capLede",
+  "adm.st.capHour",
+  "adm.st.capHourHelp",
+  "adm.st.capDay",
+  "adm.st.capDayHelp",
+  "adm.st.delTitle",
+  "adm.st.delInfo",
+  "adm.st.delDays",
+  "adm.st.delDaysHelp",
+  "adm.st.default",
+  "adm.st.range",
+  "adm.st.note",
+  "adm.st.save",
+  "adm.st.saved",
+  "adm.st.conflict",
+  "adm.st.invalid",
 ];

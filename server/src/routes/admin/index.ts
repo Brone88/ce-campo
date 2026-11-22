@@ -3,6 +3,7 @@ import { Router, type Express, type RequestHandler } from "express";
 import type { AppOptions } from "../../http/options";
 import { adminAuthRouter, adminConfigured, adminError } from "./auth";
 import { adminReportRouter } from "./report";
+import { adminSettingsRouter } from "./settings";
 import { adminStructuresRouter } from "./structures";
 
 /** Senza sessione admin: 403 se c'e' un utente giocatore/gestore, 401 altrimenti. */
@@ -18,6 +19,7 @@ export function mountAdmin(app: Express, opts: AppOptions): Router {
   r.use(adminGuard);
   r.use(adminStructuresRouter(opts));
   r.use(adminReportRouter());
+  r.use(adminSettingsRouter());
   app.use("/admin/api", r);
   return r;
 }

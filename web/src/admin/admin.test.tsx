@@ -10,6 +10,7 @@ import { untilParts } from "./tabs/Cancellation";
 import { AdminLogin } from "../pages/admin/AdminLogin";
 import { AdminCycle } from "../pages/admin/AdminCycle";
 import { AdminReport } from "../pages/admin/AdminReport";
+import { AdminSettings } from "../pages/admin/AdminSettings";
 import { AdminStructures } from "../pages/admin/AdminStructures";
 import { AdminStructure } from "../pages/admin/AdminStructure";
 import { AdminWizard } from "../pages/admin/AdminWizard";
@@ -517,5 +518,63 @@ describe("campi della struttura (admin)", () => {
     await user.click(within(dialog).getByLabelText(/Campo preferito per il calcio a 7/));
     await user.click(within(dialog).getByRole("button", { name: "Salva campo" }));
     await waitFor(() => expect(last(calls, "PATCH", `/admin/api/fields/${fid}`)?.body).toMatchObject({ preferred: false }));
+  });
+});
+
+describe("impostazioni", () => {
+  const values = { gestoreCheckFallbackMinutes: 15, gestoreFieldChoiceMinutes: 10, phoneRetryIntervalMin: 10, phoneRetryMax: 3, accountDeletionGraceDays: 30, agentTurnsPerHour: 60, agentTurnsPerDay: 200 };
+  const data = { settings: { ...values, phoneRetryMax: 5 }, defaults: values, version: 4 };
+  const render = () => renderAdmin(<AdminSettings />, { path: "/admin/impostazioni", route: "/admin/impostazioni" });
+
+  test("mostra i valori e il predefinito, il totale delle chiamate segue il campo", async () => {
+    mockFetch({ ...ME, "GET /admin/api/settings": data });
+    render();
+    const retries = await screen.findByLabelText("Richiami dopo la prima chiamata");
+    expect(retries).toHaveValue(5);
+    expect(screen.getByLabelText("Attesa della risposta scritta (minuti)")).toHaveValue(15);
+    expect(screen.getByText(/Con 5 richiami le chiamate sono al massimo 6\. Con 0 si chiama una volta sola\. Predefinito: 3\./)).toBeInTheDocument();
+    expect(screen.getByText(/Predefinito: 200\./)).toBeInTheDocument();
+  });
+
+  test("salva con la versione e mostra il messaggio", async () => {
+    const user = userEvent.setup();
+    const calls = mockFetch({ ...ME, "GET /admin/api/settings": data, "PUT /admin/api/settings": { ...data, version: 5 } });
+    render();
+    const hour = await screen.findByLabelText("Messaggi in un'ora");
+    await user.clear(hour);
+    await user.type(hour, "80");
+    await user.click(screen.getByRole("button", { name: "Salva impostazioni" }));
+    await waitFor(() => expect(last(calls, "PUT", "/admin/api/settings")?.body).toEqual({ ...data.settings, agentTurnsPerHour: 80, version: 4 }));
+    expect(await screen.findByText("Impostazioni salvate.")).toBeInTheDocument();
+  });
+
+  test("versione obsoleta: mostra il conflitto", async () => {
+    const user = userEvent.setup();
+    mockFetch({ ...ME, "GET /admin/api/settings": data, "PUT /admin/api/settings": err(409, "version_conflict") });
+    render();
+    await screen.findByLabelText("Messaggi in un'ora");
+    await user.click(screen.getByRole("button", { name: "Salva impostazioni" }));
+    expect(await screen.findByText("Le impostazioni sono state modificate da qualcun altro. Ricarica la pagina.")).toBeInTheDocument();
+  });
+
+  test("un predefinito fuori intervallo non blocca il caricamento: errore sul campo", async () => {
+    mockFetch({ ...ME, "GET /admin/api/settings": { settings: { ...values, phoneRetryMax: 50 }, defaults: { ...values, phoneRetryMax: 50 }, version: 1 } });
+    render();
+    expect(await screen.findByLabelText("Richiami dopo la prima chiamata")).toHaveValue(50);
+    expect(screen.getByText("Inserisci un numero intero tra 0 e 10.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Salva impostazioni" })).toBeDisabled();
+  });
+
+  test("fuori intervallo: errore sul campo e salvataggio bloccato", async () => {
+    const user = userEvent.setup();
+    const calls = mockFetch({ ...ME, "GET /admin/api/settings": data });
+    render();
+    const retries = await screen.findByLabelText("Richiami dopo la prima chiamata");
+    await user.clear(retries);
+    await user.type(retries, "11");
+    expect(screen.getByText("Inserisci un numero intero tra 0 e 10.")).toBeInTheDocument();
+    expect(screen.queryByText(/le chiamate sono al massimo/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Salva impostazioni" })).toBeDisabled();
+    expect(last(calls, "PUT", "/admin/api/settings")).toBeUndefined();
   });
 });

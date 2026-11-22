@@ -139,11 +139,11 @@ Le variabili si leggono una sola volta in `config/env.ts`.
 | Telnyx | `TELNYX_INBOUND_WHITELIST` | tutti i numeri in ingresso |
 | Server | `PORT`, `CORS_ORIGINS`, `TRUST_PROXY`, `COOKIE_DOMAIN`, `COOKIE_SAMESITE`, `DATABASE_URL`, `WEBAUTHN_RP_ID`, `SPID_BACKEND_URL`, `SPID_COMPLETE_URL`, `SPID_IDP_ENTITY_ID` | default |
 | Brand | `AGENT_NAME`, `BRAND_SERVICE_NAME`, `BRAND_COMPANY_NAME`, `BRAND_TAGLINE`, `BRAND_POWERED_BY` | default |
-| Gestore | `GESTORE_CHECK_FALLBACK_MINUTES`, `PHONE_RETRY_INTERVAL_MIN`, `PHONE_RETRY_MAX` | default |
+| Gestore | `GESTORE_CHECK_FALLBACK_MINUTES`, `GESTORE_FIELD_CHOICE_MINUTES`, `PHONE_RETRY_INTERVAL_MIN`, `PHONE_RETRY_MAX` | default; modificabili da Admin → Impostazioni (`06-admin.md` sez. 16) |
 | Prenotazione | `MOVE_REQUESTS` | `off` (on: richieste di spostamento della partita dal giocatore alla struttura, D29; off: endpoint `disabled`, strumenti dell'agente e azioni web nascosti; `/api/config` espone `features.moveRequests`) |
 | Report | `PRICE_LIST_FILE`, `CREDITS_PER_EUR`, `GESTORE_TRIAL_CREDITS`, `REPORT_MARKUP`, `REPORT_CONVERSATION_IDLE_MIN`, `REPORT_RETENTION_DAYS` | default |
 | OpenAI | `OPENAI_DELEGATION_MODEL`, `OPENAI_TRANSCRIBE_MODEL` | default |
-| Agente | `AGENT_TURNS_PER_HOUR`, `AGENT_TURNS_PER_DAY` | `60`, `200` (turni col modello per account, tutti i canali) |
+| Agente | `AGENT_TURNS_PER_HOUR`, `AGENT_TURNS_PER_DAY` | `60`, `200` (turni col modello per account, tutti i canali); modificabili da Admin → Impostazioni |
 | Compose | `CLOUDFLARE_TUNNEL_TOKEN`, `POSTGRES_PASSWORD`, `WEB_PORT`, `SPID_TESTENV_BASE_URL`, `SPID_TESTENV_HOSTNAME` | |
 | Test | `TEST_DATABASE_URL` | `cecampo_test` locale |
 

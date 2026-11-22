@@ -16,6 +16,7 @@ import {
   Pencil,
   Plus,
   Send,
+  Settings,
   Star,
   SquareCheck,
   UserRound,
@@ -43,6 +44,7 @@ export type IconName =
   | "map-pin"
   | "card"
   | "chart"
+  | "settings"
   | "radio-off"
   | "radio-on"
   | "star"
@@ -67,6 +69,7 @@ const ICONS: Record<IconName, LucideIcon> = {
   "map-pin": MapPin,
   card: CreditCard,
   chart: ChartColumn,
+  settings: Settings,
   "radio-off": Circle,
   "radio-on": Circle,
   star: Star,

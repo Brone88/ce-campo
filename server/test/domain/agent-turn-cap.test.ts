@@ -4,7 +4,7 @@ import { World, closeDb, db, hasDb, migrateOnce, resetConfig, schema } from "./h
 import { handleTurn } from "../../src/agent";
 import { reserveModelTurn } from "../../src/agent/orchestrator";
 import { agentInboundText } from "../../src/agent/channels";
-import { env } from "../../src/config/env";
+import { setDomainConfig } from "../../src/domain/config";
 import { createSearch, getActiveSearch } from "../../src/domain";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
 
@@ -34,14 +34,12 @@ function fakeOpenAI(script: Step[] = []) {
 
 describe.skipIf(!hasDb)("per-account model turn cap", () => {
   const w = new World();
-  const saved = { hour: env.AGENT_TURNS_PER_HOUR, day: env.AGENT_TURNS_PER_DAY };
   beforeAll(async () => {
     await migrateOnce();
     resetConfig();
   });
   afterEach(() => {
-    env.AGENT_TURNS_PER_HOUR = saved.hour;
-    env.AGENT_TURNS_PER_DAY = saved.day;
+    resetConfig();
   });
   afterAll(async () => {
     setOpenAIClient(null);
@@ -64,7 +62,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
   it("blocks over the hourly cap: no model call, fixed reply, user message stored, audit written", async () => {
     const p = await newPlayer();
     const fake = fakeOpenAI();
-    env.AGENT_TURNS_PER_HOUR = 2;
+    setDomainConfig({ agentTurnsPerHour: 2 });
     expect(reply(await say(p.id, "uno"))).toBe("ok");
     expect(reply(await say(p.id, "due"))).toBe("ok");
     const r = await say(p.id, "tre");
@@ -82,7 +80,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
   it("blocks over the daily cap while the hourly one is free", async () => {
     const p = await newPlayer();
     const fake = fakeOpenAI();
-    env.AGENT_TURNS_PER_DAY = 3;
+    setDomainConfig({ agentTurnsPerDay: 3 });
     await seed(p.id, 5 * 3600_000, 3); // 5 ore fa: fuori dalla finestra oraria, dentro quella giornaliera
     const r = await say(p.id, "ciao");
     expect(fake.calls).toBe(0);
@@ -95,7 +93,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
     const p = await newPlayer();
     const other = await newPlayer();
     const fake = fakeOpenAI();
-    env.AGENT_TURNS_PER_HOUR = 2;
+    setDomainConfig({ agentTurnsPerHour: 2 });
     await say(p.id, "uno", "pwa");
     await say(p.id, "due", "telegram", `tg-${p.id}`);
     expect(reply(await say(p.id, "tre", "whatsapp", `wa-${p.id}`))).toBe(BLOCKED);
@@ -106,7 +104,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
   it("does not count or block widget actions and /nuova", async () => {
     const p = await newPlayer();
     const fake = fakeOpenAI();
-    env.AGENT_TURNS_PER_HOUR = 1;
+    setDomainConfig({ agentTurnsPerHour: 1 });
     await seed(p.id, 60_000);
     const stale = await handleTurn({ userId: p.id, role: "player", channel: "pwa", externalKey: p.id, input: { actionId: "nope" } });
     expect(reply(stale)).not.toBe(BLOCKED);
@@ -118,8 +116,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
   it("ignores rows outside the windows and prunes the old ones", async () => {
     const p = await newPlayer();
     const fake = fakeOpenAI();
-    env.AGENT_TURNS_PER_HOUR = 1;
-    env.AGENT_TURNS_PER_DAY = 1;
+    setDomainConfig({ agentTurnsPerHour: 1, agentTurnsPerDay: 1 });
     await seed(p.id, 3 * 24 * 3600_000, 5); // oltre 2 giorni: non contano e vengono potate
     expect(reply(await say(p.id, "ciao"))).toBe("ok");
     expect(fake.calls).toBe(1);
@@ -138,7 +135,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
   it("at cap, a real pending widget action still runs and adds no row", async () => {
     const p = await newPlayer();
     const fake = fakeOpenAI(draftAndPreview());
-    env.AGENT_TURNS_PER_HOUR = 1;
+    setDomainConfig({ agentTurnsPerHour: 1 });
     const r1 = await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
     expect(await rows(p.id)).toBe(1);
     const go = actionLabels(r1).find((a) => a.label === "Avvia ricerca disponibilità")!;
@@ -160,7 +157,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
       { calls: [{ name: "preview_search", args: {} }] },
       { text: "Hai già una ricerca attiva." },
     ]);
-    env.AGENT_TURNS_PER_HOUR = 1;
+    setDomainConfig({ agentTurnsPerHour: 1 });
     const key = `tg-${p.id}`;
     const r1 = await say(p.id, "meglio alle 20", "telegram", key);
     expect(r1.plainText).toMatch(/1\) Interrompi e prepara nuova richiesta/);
@@ -178,7 +175,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
   it("a numbered text suggestion calls the model: counted, and blocked at cap", async () => {
     const p = await newPlayer();
     const fake = fakeOpenAI();
-    env.AGENT_TURNS_PER_HOUR = 2;
+    setDomainConfig({ agentTurnsPerHour: 2 });
     const key = `tg-${p.id}`;
     await say(p.id, "ciao", "telegram", key); // crea la conversazione (1 turno)
     const setSuggestion = async () => {
@@ -199,7 +196,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
   it("the cap applies to the gestore too", async () => {
     const s = await w.structure();
     const fake = fakeOpenAI();
-    env.AGENT_TURNS_PER_HOUR = 1;
+    setDomainConfig({ agentTurnsPerHour: 1 });
     expect(reply(await say(s.gestoreId, "ciao", "pwa", s.gestoreId, "gestore"))).toBe("ok");
     expect(reply(await say(s.gestoreId, "ancora", "pwa", s.gestoreId, "gestore"))).toBe(BLOCKED);
     expect(fake.calls).toBe(1);
@@ -208,7 +205,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
   it("parallel turns on different channels of the same user: exactly one model call at cap 1", async () => {
     const p = await newPlayer();
     const fake = fakeOpenAI();
-    env.AGENT_TURNS_PER_HOUR = 1;
+    setDomainConfig({ agentTurnsPerHour: 1 });
     const out = await Promise.all([say(p.id, "uno", "telegram", `a-${p.id}`), say(p.id, "due", "whatsapp", `b-${p.id}`)]);
     expect(fake.calls).toBe(1);
     expect(out.map(reply).sort()).toEqual([BLOCKED, "ok"].sort());
@@ -227,7 +224,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
   it("a blocked turn creates no operations or usage_events", async () => {
     const p = await newPlayer();
     fakeOpenAI();
-    env.AGENT_TURNS_PER_HOUR = 1;
+    setDomainConfig({ agentTurnsPerHour: 1 });
     await say(p.id, "uno");
     const ops = async () => db.select().from(schema.operations).where(eq(schema.operations.userId, p.id));
     const before = await ops();
@@ -242,7 +239,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
   it("notice only on the first blocked message of a block period; then silence on every channel", async () => {
     const p = await newPlayer();
     const fake = fakeOpenAI();
-    env.AGENT_TURNS_PER_HOUR = 1;
+    setDomainConfig({ agentTurnsPerHour: 1 });
     await say(p.id, "uno");
     expect(reply(await say(p.id, "due"))).toBe(BLOCKED);
     const assistantBefore = await assistantCount(p.id);
@@ -261,11 +258,11 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
   it("a new block period (after a model turn is allowed again) gets a notice again", async () => {
     const p = await newPlayer();
     fakeOpenAI();
-    env.AGENT_TURNS_PER_HOUR = 1;
+    setDomainConfig({ agentTurnsPerHour: 1 });
     await say(p.id, "uno");
     expect(reply(await say(p.id, "due"))).toBe(BLOCKED);
     expect((await say(p.id, "tre")).messages).toHaveLength(1);
-    env.AGENT_TURNS_PER_HOUR = 2;
+    setDomainConfig({ agentTurnsPerHour: 2 });
     await new Promise((r) => setTimeout(r, 10));
     expect(reply(await say(p.id, "quattro"))).toBe("ok"); // nuova riga: il periodo di blocco finisce
     expect(reply(await say(p.id, "cinque"))).toBe(BLOCKED);
@@ -276,7 +273,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
   it("parallel blocked messages on two channels produce exactly one notice", async () => {
     const p = await newPlayer();
     fakeOpenAI();
-    env.AGENT_TURNS_PER_HOUR = 1;
+    setDomainConfig({ agentTurnsPerHour: 1 });
     await say(p.id, "uno");
     const out = await Promise.all([say(p.id, "a", "telegram", `a-${p.id}`), say(p.id, "b", "whatsapp", `b-${p.id}`)]);
     expect(out.filter((r) => r.messages.some((m) => m.role === "assistant"))).toHaveLength(1);
@@ -285,7 +282,7 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
 
   it("notice decision follows the (injected) clock under the lock, also within the same millisecond", async () => {
     const p = await newPlayer();
-    env.AGENT_TURNS_PER_HOUR = 1;
+    setDomainConfig({ agentTurnsPerHour: 1 });
     const T = new Date(Date.now() + 3600_000 * 5);
     const at = (ms: number) => () => new Date(T.getTime() + ms);
     const audit = { role: "player" as const, conversationId: "00000000-0000-0000-0000-000000000000", channel: "pwa" };

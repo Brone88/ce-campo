@@ -1,0 +1,94 @@
+import request from "supertest";
+import { sql } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { env } from "../../src/config/env";
+import { schema } from "../../src/db/client";
+import { domainConfig } from "../../src/domain/config";
+import { envDefaults, loadSettings } from "../../src/domain/settings";
+import { resetAdminLockouts } from "../../src/routes/admin/auth";
+import { totp } from "../../src/http/totp";
+import { resetConfig } from "../domain/helpers";
+import { app, closeDb, db } from "./helpers";
+
+async function adminAgent() {
+  const agent = request.agent(app);
+  const l = await agent.post("/admin/api/auth/login").send({ email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD });
+  expect(l.status).toBe(200);
+  const m = await agent.post("/admin/api/auth/mfa").send({ mfaToken: l.body.mfaToken, code: totp(env.ADMIN_TOTP_SECRET!) });
+  expect(m.status).toBe(200);
+  return agent;
+}
+
+const clean = async () => {
+  await db.execute(sql`update admin_settings set values = '{}'::jsonb, version = 1 where id = 1`);
+  resetConfig();
+};
+const row = async () => (await db.select().from(schema.adminSettings))[0]!;
+
+beforeAll(clean);
+beforeEach(() => resetAdminLockouts());
+afterEach(clean);
+afterAll(async () => {
+  await clean();
+  await closeDb();
+});
+
+describe("admin settings", () => {
+  it("GET returns the env defaults and the version", async () => {
+    const agent = await adminAgent();
+    const r = await agent.get("/admin/api/settings");
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ settings: envDefaults(), defaults: envDefaults(), version: 1 });
+  });
+
+  it("PUT saves, applies to domainConfig, bumps the version and stores only the differences", async () => {
+    const agent = await adminAgent();
+    const next = { ...envDefaults(), phoneRetryMax: 5, agentTurnsPerHour: 7 };
+    const r = await agent.put("/admin/api/settings").send({ ...next, version: 1 });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ settings: next, defaults: envDefaults(), version: 2 });
+    expect(domainConfig.phoneRetryMax).toBe(5);
+    expect(domainConfig.agentTurnsPerHour).toBe(7);
+    const saved = await row();
+    expect(saved.values).toEqual({ phoneRetryMax: 5, agentTurnsPerHour: 7 });
+    expect(saved.version).toBe(2);
+    expect((await agent.get("/admin/api/settings")).body.settings).toEqual(next);
+  });
+
+  it("a stale version is a 409 version_conflict and changes nothing", async () => {
+    const agent = await adminAgent();
+    const body = { ...envDefaults(), phoneRetryMax: 2 };
+    expect((await agent.put("/admin/api/settings").send({ ...body, version: 1 })).status).toBe(200);
+    const r = await agent.put("/admin/api/settings").send({ ...body, phoneRetryMax: 9, version: 1 });
+    expect(r.status).toBe(409);
+    expect(r.body.error.code).toBe("version_conflict");
+    expect((await row()).values).toEqual({ phoneRetryMax: 2 });
+    expect(domainConfig.phoneRetryMax).toBe(2);
+  });
+
+  it("out-of-bounds, non-integer and missing values are a 400", async () => {
+    const agent = await adminAgent();
+    for (const bad of [{ phoneRetryMax: 11 }, { gestoreCheckFallbackMinutes: 0 }, { agentTurnsPerDay: 10001 }, { accountDeletionGraceDays: 1.5 }, { phoneRetryIntervalMin: "5" }]) {
+      const r = await agent.put("/admin/api/settings").send({ ...envDefaults(), ...bad, version: 1 });
+      expect(r.status).toBe(400);
+      expect(r.body.error).toBe("invalid_request");
+    }
+    const { version: _v, ...noVersion } = { ...envDefaults(), version: 1 };
+    expect((await agent.put("/admin/api/settings").send(noVersion)).status).toBe(400);
+    expect((await row()).version).toBe(1);
+  });
+
+  it("requires an admin session", async () => {
+    expect((await request(app).get("/admin/api/settings")).status).toBe(401);
+    expect((await request(app).put("/admin/api/settings").send({ ...envDefaults(), version: 1 })).status).toBe(401);
+  });
+
+  it("loadSettings applies valid overrides and drops invalid or unknown ones", async () => {
+    await db.execute(sql`update admin_settings set values = ${JSON.stringify({ phoneRetryMax: 4, gestoreFieldChoiceMinutes: 999, agentTurnsPerDay: "x", bogus: 1 })}::jsonb, version = 3 where id = 1`);
+    const s = await loadSettings();
+    expect(s.version).toBe(3);
+    expect(s.settings).toEqual({ ...envDefaults(), phoneRetryMax: 4 });
+    expect(domainConfig.phoneRetryMax).toBe(4);
+    expect(domainConfig.gestoreFieldChoiceMinutes).toBe(env.GESTORE_FIELD_CHOICE_MINUTES);
+  });
+});

@@ -1,5 +1,6 @@
 import {
   ActivationChecklistSchema,
+  AdminSettingsSchema,
   AdminStructureDetailSchema,
   AdminStructureListSchema,
   AdminStructureSchema,
@@ -15,6 +16,8 @@ import {
   ReportQualitySchema,
   ReportSummarySchema,
   ReportUseCasesSchema,
+  type AdminSettings,
+  type AdminSettingsValues,
   type AdminStructureCreate,
   type AdminStructureDetail,
   type AdminStructureList,
@@ -80,7 +83,7 @@ export type Structure = Infer<typeof AdminStructureSchema>;
 export type Checklist = Infer<typeof ActivationChecklistSchema>;
 export type StructureField = Infer<typeof GestoreFieldSchema>;
 export type CallWindowsView = Infer<typeof CallWindowsViewSchema>;
-export type { AdminStructureDetail, AdminStructureList };
+export type { AdminSettings, AdminSettingsValues, AdminStructureDetail, AdminStructureList };
 
 export interface StructureWrite {
   structure: Structure;
@@ -164,6 +167,9 @@ export const adminApi = {
       call("GET", `/geo/suggest${toQuery({ q, kind: o.kind, lat: o.lat, lng: o.lng })}`, GeocodeResponseSchema, undefined, "/api"),
     reverse: (lat: number, lng: number) => call("GET", `/geo/reverse${toQuery({ lat, lng })}`, GeocodeResponseSchema, undefined, "/api"),
   },
+
+  getSettings: () => get<AdminSettings>("/settings", AdminSettingsSchema),
+  saveSettings: (values: AdminSettingsValues, version: number) => call<AdminSettings>("PUT", "/settings", AdminSettingsSchema, { ...values, version }),
 
   structures: (q: Query) => get<AdminStructureList>("/structures", AdminStructureListSchema, q),
   structure: (id: string) => get<AdminStructureDetail>(`/structures/${id}`, AdminStructureDetailSchema),
