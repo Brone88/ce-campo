@@ -38,7 +38,7 @@ interface ChatViewProps {
   bell?: ReactNode;
   /** Menu «Chat / Modulo» sotto l'intestazione. */
   tabs?: ReactNode;
-  /** Mostrato in cima alla conversazione (saluto, azioni rapide, gate). */
+  /** Mostrato in cima alla conversazione (stato vuoto, gate). `empty` vale solo a cronologia caricata, così lo stato vuoto non lampeggia. */
   intro?: ReactNode | ((api: { send: (text: string) => void; empty: boolean }) => ReactNode);
 }
 
@@ -133,7 +133,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
   }, [shown, post.isPending]);
 
   const busy = post.isPending;
-  const intro_ = typeof intro === "function" ? intro({ send, empty: messages.length === 0 && pending.length === 0 }) : intro;
+  const intro_ = typeof intro === "function" ? intro({ send, empty: history.isSuccess && messages.length === 0 && pending.length === 0 }) : intro;
 
   return (
     <Screen

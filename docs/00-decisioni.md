@@ -83,7 +83,7 @@ Il nome dell'agente e il brand sono variabili d'ambiente (`AGENT_NAME`, `BRAND_*
 | 28 | Nome «Wazzup» nel file | Solo Telnyx (D16) |
 | 29 | Link email (prototipo) contro OTP (REG) | OTP per verificare l'email, link per il recupero password (D13). |
 | 30 | «Una ricerca attiva» non deliberata | Deliberata: una sola ricerca attiva (D6). |
-| 31 | Precompilazione dall'ultima richiesta (FUN) contro preferenze del profilo (FO) | Preferenze del profilo. «Ripeti l'ultima partita» (UC01) è una scorciatoia esplicita. |
+| 31 | Precompilazione dall'ultima richiesta (FUN) contro preferenze del profilo (FO) | Preferenze del profilo. La scorciatoia «Ripeti l'ultima partita» (UC01) è stata tolta con lo stato vuoto del #83. |
 | 32 | Telegram: demo senza conferma PWA | La conferma PWA è richiesta anche in demo. |
 | 33 | Retry telefonici | Compatibili. Limitati e solo su mancata risposta (D2). |
 | 34 | Finestra di disdetta | Resta un dato anagrafico della struttura (ADM, `cancellationFreeWindowMinutes`): **solo dato, mai applicato**. L'annullamento del giocatore non ha finestra (D26). |

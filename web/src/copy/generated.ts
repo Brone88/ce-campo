@@ -1,7 +1,8 @@
 // Testi dell'app (catalogo base). Mantenuto a mano.
 export const generated = {
-  "player.home.ciao-luca-giochiamo": "Ciao Luca, giochiamo?",
-  "player.home.dimmi-quando-e-dove-vuoi-giocare-al": "Dimmi quando e dove vuoi giocare. Al resto penso io.",
+  "player.home.emptyEyebrow": "TU PENSA A GIOCARE",
+  "player.home.emptyTitle": "Che partita organizziamo?",
+  "player.home.emptyLede": "Dimmi quando e dove. Ordiniamo i tuoi campi preferiti e li verifichiamo tutti insieme.",
   "player.home.abilitato-a-prenotare": "Abilitato a prenotare",
   "player.home.completa-il-tuo-accesso": "Completa il tuo accesso",
   "player.home.puoi-parlare-con-agentname-per-invia": "Puoi parlare con {agentName}. Per inviare una prenotazione completa prima le verifiche.", // TODO(copy:31:281)
@@ -627,8 +628,6 @@ export const generated = {
   "gestore.calendar.21-00-22-30-libero": "21:00–22:30 · libero",
   "gestore.calendar.2-slot-selezionati-la-prenotazione-e": "2 slot selezionati. La prenotazione esterna rimane esclusa.", // TODO(copy:54:694)
   "gestore.calendar.focus-visibile-sul-comando-attivo-an": "Focus visibile sul comando attivo. Anche frecce e pulsanti funzionano.", // TODO(copy:54:699)
-  "action.venerdi-alle-21": "Venerdì alle 21",
-  "action.ripeti-l-ultima-partita": "Ripeti l’ultima partita",
   "action.completa-le-verifiche": "Completa le verifiche",
   "action.vicino-a-me": "Vicino a me",
   "action.scegli-una-zona": "Scegli una zona",

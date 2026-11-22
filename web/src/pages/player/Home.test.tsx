@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ToastProvider } from "../../components/Toast/Toast";
 import { StaticConfigProvider } from "../../config/ConfigProvider";
@@ -17,11 +18,13 @@ const me = (canBook: boolean) => ({
   structures: [],
 });
 
-function renderHome(canBook: boolean) {
+function renderHome(canBook: boolean, extra?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      const custom = extra?.(url, init);
+      if (custom) return custom;
       if (url.endsWith("/api/me")) return new Response(JSON.stringify(me(canBook)), { status: 200 });
       if (url.includes("/api/chat/history")) return new Response(JSON.stringify({ messages: [], nextBefore: null }), { status: 200 });
       if (url.includes("/searches/active")) return new Response(JSON.stringify({ search: null }), { status: 200 });
@@ -58,5 +61,77 @@ describe("PlayerHome: menu «Chat / Modulo»", () => {
     renderHome(false);
     expect(await screen.findByText("Completa il tuo accesso")).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Modalità di prenotazione" })).toBeNull();
+  });
+});
+
+describe("PlayerHome: stato vuoto", () => {
+  const title = "Che partita organizziamo?";
+
+  test("chat vuota con canBook: eyebrow, titolo e sottotitolo, niente saluto né suggerimenti", async () => {
+    renderHome(true);
+    expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+    expect(screen.getByText("TU PENSA A GIOCARE")).toBeInTheDocument();
+    expect(screen.getByText("Dimmi quando e dove. Ordiniamo i tuoi campi preferiti e li verifichiamo tutti insieme.")).toBeInTheDocument();
+    expect(screen.queryByText(/Ciao/)).toBeNull();
+    expect(screen.queryByText("Venerdì alle 21")).toBeNull();
+    expect(screen.queryByText(/Ripeti l/)).toBeNull();
+  });
+
+  test("sparisce appena il giocatore invia un messaggio", async () => {
+    const user = userEvent.setup();
+    renderHome(true, (url, init) => {
+      if (url.includes("/api/chat/messages") && init?.method === "POST") return new Promise<Response>(() => {});
+      return undefined;
+    });
+    await screen.findByRole("heading", { name: title });
+    await user.type(screen.getByRole("textbox"), "Venerdì sera{Enter}");
+    await waitFor(() => expect(screen.queryByRole("heading", { name: title })).toBeNull());
+  });
+
+  test("con messaggi in cronologia non c'è, e torna dopo «Nuova chat»", async () => {
+    const user = userEvent.setup();
+    let reset = false;
+    const message = { id: "00000000-0000-4000-8000-0000000000aa", role: "user", text: "Ciao a tutti", widgets: [], createdAt: "2026-01-01T10:00:00.000Z" };
+    renderHome(true, (url, init) => {
+      if (url.includes("/api/chat/reset") && init?.method === "POST") {
+        reset = true;
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes("/api/chat/history") && !reset) return new Response(JSON.stringify({ messages: [message], nextBefore: null }), { status: 200 });
+      return undefined;
+    });
+    expect(await screen.findByText("Ciao a tutti")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: title })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Nuova chat" }));
+    await user.click(await screen.findByRole("button", { name: "Conferma" }));
+    expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+  });
+
+  test("senza canBook c'è solo la scheda «Completa il tuo accesso»", async () => {
+    renderHome(false);
+    expect(await screen.findByText("Completa il tuo accesso")).toBeInTheDocument();
+    // canBook vale false anche prima di /api/me: si aspetta che profilo e cronologia siano arrivati.
+    const calls = () => vi.mocked(fetch).mock.calls.map(([u]) => String(u));
+    await waitFor(() => expect(calls().some((u) => u.endsWith("/api/me")) && calls().some((u) => u.includes("/api/chat/history"))).toBe(true));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.getByText("Completa il tuo accesso")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: title })).toBeNull();
+  });
+
+  test("mentre la cronologia si carica lo stato vuoto non compare", async () => {
+    renderHome(true, (url) => (url.includes("/api/chat/history") ? new Promise<Response>(() => {}) : undefined));
+    expect(await screen.findByRole("navigation", { name: "Modalità di prenotazione" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: title })).toBeNull();
+  });
+
+  test("l'illustrazione è decorativa (alt vuoto)", async () => {
+    const { container } = renderHome(true);
+    await screen.findByRole("heading", { name: title });
+    expect(container.querySelector('img[alt=""]')).not.toBeNull();
+  });
+
+  test("il segnaposto del composer è «Scrivi a <agente>…»", async () => {
+    renderHome(true);
+    expect(await screen.findByPlaceholderText(`Scrivi a ${testConfig().brand.agentName}…`)).toBeInTheDocument();
   });
 });

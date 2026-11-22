@@ -8,7 +8,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 - **Regola:** 02 §3 gate; 01 §1
 - **Backend:** GET /api/me, GET /api/config
 
-- 01 / Ciao Luca, giochiamo?
+- 01 / Che partita organizziamo?
 - 02 / Completa il tuo accesso
 
 ## UC 02 · Giocatore · Richiesta in chat e voce

@@ -10,9 +10,6 @@ export const app = {
   "err.session": "Sessione scaduta. Accedi di nuovo.", // TODO(copy:app)
   "common.loading": "Caricamento…", // TODO(copy:app)
 
-  // UC01
-  "home.greeting": "Ciao {name}, giochiamo?", // TODO(copy:app): nome dinamico al posto di «Luca»
-
   // Chat
   "chat.loadError": "Impossibile caricare la conversazione.", // TODO(copy:app)
   "chat.sendError": "Messaggio non inviato. Riprova.", // TODO(copy:app)
