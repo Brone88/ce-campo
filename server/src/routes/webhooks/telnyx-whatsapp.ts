@@ -82,12 +82,12 @@ async function sendFieldChoice(to: string, nf: NeedsField): Promise<void> {
 }
 
 /**
- * The reply to a «sì» that booked the slot is the booking notice itself, with «Segnala variazione» (the gestore just
+ * The reply to a «sì» that booked the slot is the booking notice itself, without buttons (the gestore just
  * wrote, so the session window is open). Plain «Risposta registrata.» when there is no booking.
  */
 async function sendRecorded(to: string, userId: string, booked?: { bookingId: string }): Promise<void> {
   // a reply that cannot be delivered queues the regular notice instead (the gestore must learn of the booking)
-  if (booked && (await deliverBookedReply(booked.bookingId, (n) => sendWhatsAppButtons(to, n.text, n.buttons)))) {
+  if (booked && (await deliverBookedReply(booked.bookingId, (n) => sendWhatsAppText(to, n.text)))) {
     // la risposta è l'avviso della prenotazione: la chat lo registra, un «annullala» che segue sa di quale si parla
     const { recordNotice } = await import("../../agent");
     await recordNotice({ userId, role: "gestore", kind: "booking.notice", payload: { bookingId: booked.bookingId }, bookingId: booked.bookingId, deliveredOn: { channel: "whatsapp", externalKey: to } });

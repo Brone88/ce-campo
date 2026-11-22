@@ -39,7 +39,7 @@
 9. **Niente timer di scelta, hold o opzioni esclusive:** un SÌ è un'informazione condivisa; finché non viene perfezionata una prenotazione, lo slot può essere assegnato da un'altra ricerca o occupato esternamente. Non reintrodurre countdown di selezione, prenotazioni provvisorie o scadenze arbitrarie per costringere il giocatore a scegliere.
 10. **Prenotazione atomica e unica:** dopo il commit uno slot/intervallo non può essere prenotato due volte e una ricerca non può generare due prenotazioni.
 11. **Dopo il commit**, notificare il gestore attraverso **il solo canale preferito configurato** (WhatsApp, Telegram o telefonata). Notifica con dettagli della prenotazione e dati essenziali dell'intestatario. **Nessuna approvazione preventiva e nessuna presa visione obbligatoria.**
-12. La notifica testuale ha **una sola azione**: «Segnala variazione/intervenuta occupazione esterna». Il silenzio del gestore non è un rifiuto; il booking resta valido. Per il canale telefonico, fare un primo tentativo e **riprovare a intervalli regolari solo se nessuno risponde**, con limite operativo ed escalation di errore (niente chiamate infinite).
+12. La notifica testuale non ha bottoni su WhatsApp e Telegram: «Se devi segnalare una variazione scrivimelo.» (in app resta l'azione «Segnala variazione/intervenuta occupazione esterna»). Il silenzio del gestore non è un rifiuto; il booking resta valido. Per il canale telefonico, fare un primo tentativo e **riprovare a intervalli regolari solo se nessuno risponde**, con limite operativo ed escalation di errore (niente chiamate infinite).
 13. Una segnalazione di conflitto dopo la prenotazione (chiusura, prenotazione esterna, «altro» che impedisce di giocare) **annulla subito** la prenotazione (D27), blocca l'orario in calendario e avvisa tempestivamente il giocatore con il motivo; **mai cancellazione silenziosa**. Se la ricerca d'origine aveva altre strutture gli si offre di cercare un altro campo alla stessa ora (nuova ricerca). Un problema che non impedisce di giocare è un avviso (D25). Per le sole righe `CONFLICT_REPORTED` esistenti vale ancora il flusso con alternative autorizzate dal giocatore e, senza risposta, la chiusura all'orario della partita.
 14. **Slot delegati a Orietta:** dopo esplicito passaggio di consegne di disponibilità *effettivamente libera*, Orietta prenota senza chiedere il SÌ al gestore; la notifica di avvenuta prenotazione è informativa. Il gestore non deve assegnare dall'esterno slot delegati senza aggiornare prima il calendario.
 15. Non sostituire queste regole con vecchie «modalità assistito/controllato/autonomo» di struttura, ACK via spunte blu WhatsApp, cascata obbligatoria di canali, o conferma del gestore per ogni prenotazione.
@@ -163,14 +163,14 @@ Prima di creare un `BOOKED` il backend rivalida **soltanto lo stato corrente nel
 - struttura e campo;
 - data, inizio/fine esatti (90 minuti);
 - nome, cognome, numero di telefono del giocatore, esclusivamente dopo l'assegnazione e con adeguata informativa/privacy;
-- unico comando eventuale: **«Segnala variazione da canali esterni»** (o «Segnala conflitto»).
+- nessun bottone su WhatsApp e Telegram: «Se devi segnalare una variazione scrivimelo.»; in app l'unico comando è **«Segnala variazione da canali esterni»** (o «Segnala conflitto»).
 
 Se la prenotazione è valida, il gestore **non deve fare nulla**. Non serve pulsante di presa visione, conferma SÌ o spunte blu. Lo stato di consegna/lettura dei messaggi può essere registrato per monitoraggio ma **non sblocca, conferma o annulla** il booking.
 
 ### 6.2 Politica per canale
 
-- **WhatsApp:** messaggio interattivo con un'unica azione di segnalazione; template approvato se richiesto dalle regole della piattaforma, payload collegato al booking ID; webhook autenticato e idempotente.
-- **Telegram:** messaggio con un solo pulsante inline «Segnala variazione»; collegare callback al booking ID; verificare mittente/struttura autorizzati.
+- **WhatsApp:** messaggio senza bottoni (D30); template approvato se richiesto dalle regole della piattaforma; la variazione si scrive a Orietta; webhook autenticato e idempotente. I template storici con il bottone `cfl:` restano gestiti.
+- **Telegram:** messaggio senza pulsanti inline (D30); la variazione si scrive a Orietta; il callback `cfl:` dei messaggi già consegnati resta gestito; verificare mittente/struttura autorizzati.
 - **Telefono:** **un tentativo iniziale** al numero configurato; Orietta legge i dati della prenotazione e chiede solo di segnalare eventuali variazioni (non una conferma di default). **Solo se nessuno risponde**, pianificare altri tentativi distanziati, fino a una soglia operativa configurabile e poi segnalare l'irraggiungibilità. Se il gestore risponde, considerare eseguita la chiamata informativa; una contestazione vocale avvia l'incidente.
 - Nessuna cascata automatica WhatsApp → Telegram → telefono solo perché non si è premuto il pulsante. Errori tecnici di invio vanno loggati e portati all'attenzione operativa senza duplicare booking. Unica eccezione: se il provider **rifiuta** definitivamente un invio (`check.request` o `booking.notice`, messaggio mai consegnato), l'invio viene ritentato sugli altri canali attivi e verificati dello stesso gestore (una volta ciascuno, nell'ordine WhatsApp → Telegram → Email); il telefono non è mai destinazione di questo ripiego. Evento di audit `notification.channel_fallback`.
 - Per slot **delegati a Orietta**, la notifica è **puramente informativa**: non richiede approvazione né presa visione; il gestore può comunque segnalare un'anomalia tramite i normali canali di comunicazione.
@@ -284,8 +284,8 @@ Ogni evento con costo di provider è collegato a un'operazione (`07-reportistica
 - [ ] Slot delegato realmente libero → booking senza contatto al gestore; notifica informativa.
 - [ ] Delega parziale/ricorrente non sovrascrive booking preesistenti; revoca non annulla booking.
 - [ ] Slot delegato poi occupato esternamente e comunicato → non prenotabile; registro modifica e conflitto se già assegnato.
-- [ ] Notifica gestore su canale preferito WhatsApp/Telegram: unico pulsante «Segnala variazione», nessun ACK.
-- [ ] «Sì» del gestore in conversazione che prenota in automatico (tier 1 o 2): nessun `booking.notice`, nessuna push, la risposta al «Sì» porta l'avviso con «Segnala variazione»; un «Sì» ripetuto la riporta; prenotazione manuale, slot già verificato, slot delegato, «sì» risolto dal sistema e «Sì» di un admin mantengono l'avviso.
+- [ ] Notifica gestore su canale preferito WhatsApp/Telegram: nessun bottone («Se devi segnalare una variazione scrivimelo.»), nessun ACK.
+- [ ] «Sì» del gestore in conversazione che prenota in automatico (tier 1 o 2): nessun `booking.notice`, nessuna push, la risposta al «Sì» porta l'avviso (senza bottoni); un «Sì» ripetuto la riporta; prenotazione manuale, slot già verificato, slot delegato, «sì» risolto dal sistema e «Sì» di un admin mantengono l'avviso.
 - [ ] Notifica telefonica: risposta al primo tentativo → nessun richiamo; mancata risposta → retry distanziati e limitati; un booking solo.
 - [ ] Nessuna risposta alle notifiche testuali → booking invariato, nessuna chiamata di sollecito automatica.
 - [ ] Notifica al gestore inviata solo a struttura aggiudicataria e solo dopo commit, con dati personali minimi.

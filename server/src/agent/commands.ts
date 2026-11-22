@@ -653,15 +653,6 @@ export async function answerCheckCmd(
       });
       if (notice) {
         t.widgets.push({ type: "info", text: notice.text });
-        // «Segnala variazione»: the same reasons as the conflict report tool
-        t.widgets.push({
-          type: "actions",
-          actions: [
-            t.act(t.c.label.reasonExternal, "secondary", "conflict_report", { bookingId: bookedId, reason: "already_busy" }),
-            t.act(t.c.label.reasonClosure, "secondary", "conflict_report", { bookingId: bookedId, reason: "closure" }),
-            t.act("Altro", "secondary", "conflict_report", { bookingId: bookedId, reason: "other" }),
-          ],
-        });
         note(t, "Il gestore ha risposto Sì a una verifica e la prenotazione è stata effettuata.");
         // la risposta è l'avviso della prenotazione: «annullala» che segue si riferisce a questa
         t.conv.scope.lastNotice = { kind: "booking.notice", bookingId: bookedId, at: new Date().toISOString() };

@@ -513,7 +513,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     return { booking: bk!.status, conflict: cf!.status };
   };
   const RETRY = "Prenotazione annullata. Vuoi riprovare con un altro orario?";
-  const turn = (userId: string, input: Parameters<typeof handleTurn>[0]["input"], channel: "pwa" | "whatsapp" = "pwa", externalKey = userId) =>
+  const turn = (userId: string, input: Parameters<typeof handleTurn>[0]["input"], channel: "pwa" | "whatsapp" | "telegram" = "pwa", externalKey = userId) =>
     handleTurn({ userId, role: "player", channel, externalKey, input });
 
   it("«Sì, cerca» → schede con la sola autorizzazione e «Annulla la prenotazione» sotto l'elenco; il pulsante chiude la prenotazione", async () => {
@@ -647,5 +647,81 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const afterY = scopeOf((await pwaOf(y.p.id))!);
     expect(Object.values(afterY.pending).filter((a) => a.command.startsWith("alt_"))).toEqual([]);
     expect(afterY.notes.join(" ")).toContain("dalla pagina della prenotazione");
+  });
+  /** S8: il giocatore ha solo Telegram (canale principale): nessun bottone in uscita, si risponde scrivendo. */
+  const withTelegram = async (userId: string) => {
+    const chatId = String(Math.floor(1e9 + Math.random() * 8e9));
+    await db.insert(schema.channelLinks).values({ userId, provider: "telegram", externalUserId: chatId, chatId, isPrimary: true });
+    return chatId;
+  };
+  const lastTg = (chatId: string) => sent.telegram.filter((m) => m.chatId === chatId).at(-1)!;
+
+  it("S8 Telegram: option_available senza tastiera; «sì» scritto prenota", async () => {
+    const w2 = new World();
+    afterAllCleanups.push(() => w2.cleanup());
+    const s1 = await w2.structure();
+    const f1 = await w2.field(s1.id);
+    const s2 = await w2.structure();
+    const f2 = await w2.field(s2.id);
+    const p = await w2.player({ order: [f1.id, f2.id] });
+    const start = slot(120);
+    const sr = await search(p.id, start);
+    await answer(s2, f2.id, start, "yes");
+    const opt = (await optionState(sr.id, f2.id))!;
+    const chat = await withTelegram(p.id);
+    fakeOpenAI();
+    await dispatch("player.option_available", p.id);
+    expect(lastTg(chat).keyboard).toBeUndefined();
+    expect(lastTg(chat).text).toContain("Rispondimi sì per prenotarlo oppure no per continuare la ricerca.");
+    fakeOpenAI([() => ({ calls: [{ name: "answer_option", args: { option_id: opt.id, answer: "accept" } }] }), () => ({ text: "Fatto." })]);
+    await turn(p.id, { text: "sì" }, "telegram", chat);
+    expect(await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, f2.id))).toHaveLength(1);
+  });
+
+  it("S8 Telegram: conflitto con alternative (righe esistenti) senza tastiera; «no» scritto annulla", async () => {
+    const x = await conflictWithAlternative(121);
+    const chat = await withTelegram(x.p.id);
+    fakeOpenAI();
+    await dispatch("player.conflict", x.p.id);
+    expect(lastTg(chat).keyboard).toBeUndefined();
+    expect(lastTg(chat).text).toContain("Rispondimi sì per cercare un'alternativa oppure no per annullare.");
+    fakeOpenAI([() => ({ calls: [{ name: "decline_alternatives", args: {} }] }), () => ({ text: "Ok." })]);
+    await turn(x.p.id, { text: "no" }, "telegram", chat);
+    expect(await closedState(x.b.id)).toEqual({ booking: "CANCELLED", conflict: "declined" });
+  });
+
+  it("S8 Telegram: annullamento della struttura con offerta senza tastiera; «sì» scritto fa partire la nuova ricerca", async () => {
+    const x = await cancelledWithOffer(122);
+    const chat = await withTelegram(x.p.id);
+    fakeOpenAI();
+    await dispatch("player.conflict", x.p.id);
+    expect(lastTg(chat).keyboard).toBeUndefined();
+    expect(lastTg(chat).text).toContain("Rispondimi sì.");
+    fakeOpenAI([() => ({ calls: [{ name: "retry_search", args: { booking: x.b.id } }] }), () => ({ text: "Cerco." })]);
+    await turn(x.p.id, { text: "sì" }, "telegram", chat);
+    expect((await db.select().from(schema.searches).where(and(eq(schema.searches.userId, x.p.id), eq(schema.searches.startAt, x.b.startAt)))).length).toBe(2);
+  });
+
+  it("S8 WhatsApp e Telegram: «riprova alle 21» dopo player.search_exhausted arriva al modello con il contesto della ricerca chiusa", async () => {
+    for (const [i, channel] of (["whatsapp", "telegram"] as const).entries()) {
+      const w2 = new World();
+      afterAllCleanups.push(() => w2.cleanup());
+      const s = await w2.structure();
+      const f = await w2.field(s.id);
+      const p = await w2.player({ order: [f.id] });
+      const key = channel === "whatsapp" ? (await withWhatsApp(p.id)).phone : await withTelegram(p.id);
+      const start = slot(123 + i);
+      await search(p.id, start);
+      await answer(s, f.id, start, "no");
+      fakeOpenAI();
+      await dispatch("player.search_exhausted", p.id);
+      const text = channel === "whatsapp" ? sent.whatsapp.filter((m) => m.to === key).at(-1)!.text : lastTg(key).text;
+      expect(text).toContain("Per riprovare con un altro orario scrivimelo.");
+      const seen: string[] = [];
+      fakeOpenAI([(params) => (seen.push(String((params as { instructions?: string }).instructions)), { text: "Provo alle 21." })]);
+      await turn(p.id, { text: "riprova alle 21" }, channel, key);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toContain("si è chiusa senza disponibilità");
+    }
   });
 });

@@ -85,12 +85,13 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     await waitFor5(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
     const after = await checkFor(x.fields[0]!.id, x.start);
     expect(after).toMatchObject({ status: "ANSWERED", answer: "yes", fieldId: x.fields[1]!.id });
-    // the yes booked the player's first choice: the reply IS the booking notice, with «Segnala variazione»
+    // the yes booked the player's first choice: the reply IS the booking notice, without buttons
     const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, x.fields[1]!.id));
-    const reply = sent.whatsapp.find((m) => m.text.startsWith("Prenotazione effettuata") && m.buttons?.[0]?.id === `cfl:${b!.id}`)!;
+    const reply = sent.whatsapp.find((m) => m.text.startsWith("Prenotazione effettuata") && m.text.includes(`#${b!.code}`))!;
     expect(reply).toBeTruthy();
     expect(reply.text).toContain(`#${b!.code}`);
-    expect(reply.buttons).toEqual([{ id: `cfl:${b!.id}`, title: "Segnala variazione" }]);
+    expect(reply.buttons ?? []).toEqual([]);
+    expect(reply.text).toContain("Se devi segnalare una variazione scrivimelo.");
     expect(await db.select().from(schema.notificationsOutbox).where(and(eq(schema.notificationsOutbox.bookingId, b!.id), eq(schema.notificationsOutbox.kind, "booking.notice")))).toHaveLength(0);
   });
 
@@ -124,7 +125,7 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     });
   });
 
-  it("WhatsApp e Telegram: un sì con un solo campo prenota e risponde con l'avviso e «Segnala variazione»", async () => {
+  it("WhatsApp e Telegram: un sì con un solo campo prenota e risponde con l'avviso senza bottoni", async () => {
     const x = await scenario(1, 49);
     await wa(x.phone, `chk:${x.check.id}:y`);
     const [b] = await waitFor5(async () => {
@@ -132,13 +133,13 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
       expect(rows).toHaveLength(1);
       return rows;
     });
-    await waitFor5(() => expect(sent.whatsapp.some((m) => m.buttons?.[0]?.id === `cfl:${b!.id}`)).toBe(true));
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Prenotazione effettuata") && !m.buttons?.length)).toBe(true));
     // a repeated tap on the old message (new webhook id) gets the confirmation again
     await wa(x.phone, `chk:${x.check.id}:y`);
-    await waitFor5(() => expect(sent.whatsapp.filter((m) => m.buttons?.[0]?.id === `cfl:${b!.id}`)).toHaveLength(2));
-    // Telegram: same text, inline button
+    await waitFor5(() => expect(sent.whatsapp.filter((m) => m.text.startsWith("Prenotazione effettuata") && !m.buttons?.length)).toHaveLength(2));
+    // Telegram: same text, no inline button
     await tg(x.tgId, `chk:${x.check.id}:y`);
-    await waitFor5(() => expect(sent.telegram.some((m) => m.text.startsWith("Prenotazione effettuata") && JSON.stringify(m.keyboard).includes(`cfl:${b!.id}`))).toBe(true));
+    await waitFor5(() => expect(sent.telegram.some((m) => m.text.startsWith("Prenotazione effettuata") && !m.keyboard)).toBe(true));
   });
 
   it("WhatsApp: oltre 3 campi usa la lista", async () => {

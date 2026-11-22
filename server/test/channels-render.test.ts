@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pickChannel, type ResolveInput } from "../src/domain/channels";
-import { baseVoiceVariables, checkFieldChoice, checkFieldChoiceRows, openingLine, renderNotification, spellCode, todayForVoice } from "../src/channels/templates";
+import { baseVoiceVariables, checkFieldChoice, checkFieldChoiceRows, emailTextOf, openingLine, renderNotification, spellCode, todayForVoice } from "../src/channels/templates";
 import { generateWhatsAppCode, normalizeWhatsAppCode } from "../src/channels/linking/whatsapp-link";
 
 const brand = { agentName: "Gaia", serviceName: "Campo Test", companyName: "X", tagline: "t", poweredBy: "" };
@@ -70,12 +70,12 @@ describe("templates", () => {
       expect(ASK_CANCEL_REASON).toBe("Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore.");
       expect(otherReasonContext("CC-7")).toBe('(Il gestore ha scelto "Altro" per la prenotazione #CC-7 e gli è stato chiesto il motivo e se si può giocare lo stesso: il suo prossimo messaggio risponde. Se non si può giocare usa cancel_booking con reason other e il motivo in details; se si può giocare usa add_booking_note con il motivo. Se non è chiaro, chiediglielo.)');
     });
-    it("player.conflict annullata dalla struttura (S3b): titolo, motivo e offerta «cerca un altro campo»; il template resta prenotazione_annullata senza bottoni", () => {
+    it("player.conflict annullata dalla struttura (S3b): titolo, motivo e offerta «cerca un altro campo»; con l'offerta il template è conflictCancelledRetry, senza bottoni", () => {
       const p = { ...base, bookingId: CHECK, code: "CC-7", stage: "cancelled", alternatives: 0, reason: "other", details: "Campo allagato", retryOffer: true };
       const r = renderNotification("player.conflict", p, brand);
       expect(r.title).toBe("Prenotazione annullata");
       expect(r.text).toBe("Prenotazione annullata #CC-7\nCampo allagato\nVuoi che cerchi un altro campo alla stessa ora? Rispondimi sì.");
-      expect(r.waTemplate).toMatchObject({ key: "conflictCancelled", quickReplies: [] });
+      expect(r.waTemplate).toMatchObject({ key: "conflictCancelledRetry", quickReplies: [] });
       expect(r.waTemplate!.bodyParams[3]).toBe("Campo allagato");
       // senza altre strutture da provare l'offerta non c'è
       expect(renderNotification("player.conflict", { ...p, retryOffer: false }, brand).text).toBe("Prenotazione annullata #CC-7\nCampo allagato");
@@ -195,11 +195,41 @@ describe("templates", () => {
     it("player.search_exhausted: il testo di sessione propone un altro orario", () => {
       const n = renderNotification("player.search_exhausted", { searchId: OPT, startAt: "2026-11-21T17:00:00Z" }, brand);
       expect(n.title).toBe("Nessuna disponibilità");
-      expect(n.text).toBe(`${brand.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con un altro orario?`);
+      expect(n.text).toBe(`${brand.agentName} non ha trovato campi disponibili per la tua ricerca. Per riprovare con un altro orario scrivimelo.`);
     });
-    it("i testi di sessione e i bottoni di sessione non cambiano", () => {
-      expect(renderNotification("player.option_available", base, brand).buttons).toEqual([]);
-      expect(renderNotification("player.conflict", base, brand).text).toContain("Apri l'app per decidere.");
+    it("niente bottoni in uscita (S8): l'invito è a rispondere in parole", () => {
+      const opt = renderNotification("player.option_available", base, brand);
+      expect(opt.buttons).toEqual([]);
+      expect(opt.text).toContain("Rispondimi sì per prenotarlo oppure no per continuare la ricerca.");
+      expect(opt.text).not.toContain("Apri l'app");
+      const conflict = renderNotification("player.conflict", base, brand);
+      expect(conflict.text).toContain("Rispondimi sì per cercare un'alternativa oppure no per annullare.");
+      expect(conflict.text).not.toContain("Apri l'app");
+      expect(renderNotification("player.option_lost", base, brand).text).toContain("Per cercare altre disponibilità scrivimelo.");
+      // i payload dei template già approvati restano: li filtra il dispatcher per chiave
+      expect(opt.waTemplate!.quickReplies).toHaveLength(2);
+    });
+    it("email: gli inviti a rispondere diventano «Apri l'app per…»", () => {
+      const email = (k: Parameters<typeof renderNotification>[0], p: Record<string, unknown> = base) => emailTextOf(renderNotification(k, p, brand).text);
+      expect(email("player.option_available")).toContain("Apri l'app per prenotare.");
+      expect(email("player.option_available")).not.toContain("Rispondimi");
+      expect(email("player.conflict")).toContain("Apri l'app per decidere.");
+      expect(email("player.option_lost")).toContain("Apri l'app per vedere altre disponibilità.");
+      expect(email("player.search_exhausted", { searchId: OPT, startAt: "2026-11-21T17:00:00Z" })).toContain("Apri l'app per riprovare con un altro orario.");
+      expect(email("booking.notice", { bookingId: CHECK, code: "CC-1" })).toContain("Per segnalare una variazione apri l'app.");
+      expect(email("booking.notice", { bookingId: CHECK, code: "CC-1" })).not.toContain("scrivimelo");
+    });
+    it("player.conflict annullato: con l'offerta il template è conflictCancelledRetry, senza è conflictCancelled (stessi parametri)", () => {
+      const withOffer = renderNotification("player.conflict", { ...base, stage: "cancelled", retryOffer: true }, brand);
+      const without = renderNotification("player.conflict", { ...base, stage: "cancelled" }, brand);
+      expect(withOffer.waTemplate).toMatchObject({ key: "conflictCancelledRetry", quickReplies: [] });
+      expect(without.waTemplate).toMatchObject({ key: "conflictCancelled", quickReplies: [] });
+      expect(withOffer.waTemplate!.bodyParams).toEqual(without.waTemplate!.bodyParams);
+    });
+    it("nessun avviso in uscita ha bottoni, salvo la verifica Sì/No", () => {
+      const kinds = ["booking.notice", "check.fallback_call", "player.booked", "player.option_available", "player.option_lost", "player.search_exhausted", "player.conflict", "player.booking_note", "gestore.booking_cancelled"] as const;
+      for (const k of kinds) expect(renderNotification(k, { ...base, bookingId: CHECK }, brand).buttons, k).toEqual([]);
+      expect(renderNotification("check.request", { checkId: CHECK }, brand).buttons.map((b) => b.id)).toEqual([`chk:${CHECK}:y`, `chk:${CHECK}:n`]);
     });
     it("player.conflict senza alternative: niente domanda sull'alternativa, la proposta di una nuova ricerca; template prenotazione_annullata senza bottoni", () => {
       const withAlt = renderNotification("player.conflict", { ...base, alternatives: 2 }, brand);
@@ -207,7 +237,7 @@ describe("templates", () => {
       expect(withAlt.text).toContain("Vuoi che cerchi un'alternativa con gli stessi vincoli?");
       expect(none.text).not.toContain("Vuoi che cerchi");
       expect(none.text).not.toContain("Apri l'app");
-      expect(none.text).toContain(`${brand.agentName} non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con un altro orario?`);
+      expect(none.text).toContain(`${brand.agentName} non ha trovato campi disponibili per la tua ricerca. Per riprovare con un altro orario scrivimelo.`);
       expect(none.text).toContain("Prenotazione annullata.");
       expect(withAlt.text).toContain("Se rispondi no, la prenotazione viene annullata.");
       expect(withAlt.waTemplate?.key).toBe("conflict");
@@ -236,7 +266,9 @@ describe("templates", () => {
     expect(r.text).toContain("Luca Rossi");
     expect(r.text).toContain("+393331234567");
     expect(r.text).toContain("Campo Test");
-    expect(r.buttons).toEqual([{ id: `cfl:${CHECK}`, title: "Segnala variazione" }]);
+    expect(r.buttons).toEqual([]);
+    expect(r.text).toContain("Se devi segnalare una variazione scrivimelo.");
+    expect(r.waTemplate!.quickReplies).toEqual([`cfl:${CHECK}`]);
   });
   it("voice variables come from the brand", () => {
     const v = baseVoiceVariables("inbound", brand);

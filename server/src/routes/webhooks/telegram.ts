@@ -61,10 +61,10 @@ const CONFLICT_REASONS: Record<string, { reason: "already_busy" | "closure" | "o
   o: { reason: "other", label: "Altro" },
 };
 
-/** The reply to a «sì» that booked the slot is the booking notice itself, with the «Segnala variazione» button. */
+/** The reply to a «sì» that booked the slot is the booking notice itself, (no buttons: a variation is written to Orietta). */
 async function sendRecorded(chatId: string, userId: string, booked?: { bookingId: string }): Promise<void> {
   // a reply that cannot be delivered queues the regular notice instead (the gestore must learn of the booking)
-  if (booked && (await deliverBookedReply(booked.bookingId, async (n) => void (await sendMessage(chatId, n.text, { keyboard: [n.buttons.map((b) => ({ text: b.title, callback_data: b.id }))] }))))) {
+  if (booked && (await deliverBookedReply(booked.bookingId, async (n) => void (await sendMessage(chatId, n.text))))) {
     // la risposta è l'avviso della prenotazione: la chat lo registra, un «annullala» che segue sa di quale si parla
     const { recordNotice } = await import("../../agent");
     await recordNotice({ userId, role: "gestore", kind: "booking.notice", payload: { bookingId: booked.bookingId }, bookingId: booked.bookingId, deliveredOn: { channel: "telegram", externalKey: chatId } });

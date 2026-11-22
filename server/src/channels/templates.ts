@@ -29,14 +29,15 @@ export interface Rendered {
   /** Variabili dinamiche per l'assistente vocale (solo canale telefono). */
   voiceVariables: Record<string, string>;
   /**
-   * Template WhatsApp approvato da Meta (check.request, booking.notice e le quattro notifiche al giocatore): gli stessi valori del testo di sessione,
-   * nell'ordine dei segnaposto {{1}}.. del template; `quickReplies` sono i payload dei bottoni, per indice.
+   * Template WhatsApp approvato da Meta (verifica, avvisi al gestore e notifiche al giocatore): gli stessi valori del testo di sessione,
+   * nell'ordine dei segnaposto {{1}}.. del template; `quickReplies` sono i payload dei bottoni dei template ancora approvati con bottoni,
+   * per indice (il dispatcher li invia solo per le chiavi di `TELNYX_WA_TEMPLATE_BUTTON_KEYS`, sempre per `check`).
    */
   waTemplate?: WaTemplate;
 }
 
 export interface WaTemplate {
-  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "exhausted" | "note" | "cancelled" | "moveRequest" | "moveResult";
+  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "conflictCancelledRetry" | "exhausted" | "note" | "cancelled" | "moveRequest" | "moveResult";
   bodyParams: string[];
   quickReplies: string[];
 }
@@ -112,10 +113,24 @@ export const GESTORE_REASON_EXTERNAL = "Prenotazione esterna";
 export const ASK_CANCEL_REASON = "Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore.";
 /** Offerta dopo l'annullamento della struttura (S3b): nuova ricerca per lo stesso orario con le altre strutture della ricerca d'origine. */
 export const RETRY_OFFER_QUESTION = "Vuoi che cerchi un altro campo alla stessa ora?";
+/** Avvisi in uscita senza bottoni (S8): si risponde scrivendo a Orietta. */
+export const VARIATION_BY_REPLY = "Se devi segnalare una variazione scrivimelo.";
+export const OPTION_REPLY = "Rispondimi sì per prenotarlo oppure no per continuare la ricerca.";
+export const LOST_REPLY = "Per cercare altre disponibilità scrivimelo.";
+export const CONFLICT_REPLY = "Rispondimi sì per cercare un'alternativa oppure no per annullare.";
+export const EXHAUSTED_REPLY = "Per riprovare con un altro orario scrivimelo.";
+export const exhaustedText = (b: { agentName: string }) => `${b.agentName} non ha trovato campi disponibili per la tua ricerca. ${EXHAUSTED_REPLY}`;
 /** In testo libero (WhatsApp, Telegram) si risponde scrivendo. */
 export const RETRY_REPLY = "Rispondimi sì.";
 /** Nell'email non si risponde scrivendo: via «Rispondimi sì.». */
-export const emailTextOf = (text: string): string => text.replace(` ${RETRY_REPLY}`, "");
+export const emailTextOf = (text: string): string =>
+  text
+    .replace(` ${RETRY_REPLY}`, "")
+    .replace(OPTION_REPLY, "Apri l'app per prenotare.")
+    .replace(CONFLICT_REPLY, "Apri l'app per decidere.")
+    .replace(LOST_REPLY, "Apri l'app per vedere altre disponibilità.")
+    .replace(EXHAUSTED_REPLY, "Apri l'app per riprovare con un altro orario.")
+    .replace(VARIATION_BY_REPLY, "Per segnalare una variazione apri l'app.");
 export const RETRY_OFFER_TEXT = `${RETRY_OFFER_QUESTION} ${RETRY_REPLY}`;
 /** Pulsante della scheda in chat e della pagina della prenotazione. */
 export const RETRY_YES_LABEL = "Cerca un altro campo";
@@ -357,11 +372,12 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         pl.name && `Giocatore: ${pl.name}${pl.phone ? ` · ${pl.phone}` : ""}`,
         `Origine: ${b.serviceName}`,
         "Se è tutto corretto non devi fare nulla.",
+        VARIATION_BY_REPLY,
       ];
       return {
         title: "Prenotazione effettuata",
         text: lines.filter(Boolean).join("\n"),
-        buttons: [{ id: `cfl:${bookingId}`, title: "Segnala variazione" }],
+        buttons: [],
         voiceVariables: {
           ...baseVoiceVariables("booking_notice", b),
           opening_line: opening,
@@ -392,12 +408,12 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "player.option_available":
       return {
         title: "Vuoi prenotare?",
-        text: [`${b.agentName} ha trovato un campo libero.`, place && `Campo: ${place}`, slot && `Quando: ${slot}`, "Apri l'app per prenotare."]
+        text: [`${b.agentName} ha trovato un campo libero.`, place && `Campo: ${place}`, slot && `Quando: ${slot}`, OPTION_REPLY]
           .filter(Boolean)
           .join("\n"),
         buttons: [],
         voiceVariables: {},
-        // template `campo_disponibile`: «Sì, prenota» / «No, continua»
+        // template `campo_disponibile` (bottoni «Sì, prenota» / «No, continua» finché la chiave `option` è in TELNYX_WA_TEMPLATE_BUTTON_KEYS)
         waTemplate: {
           key: "option",
           bodyParams: [place, slot].map(param),
@@ -407,17 +423,17 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "player.option_lost":
       return {
         title: "Opzione non più disponibile",
-        text: [`L'opzione ${place} ${slot} non è più disponibile.`.replace(/\s+/g, " "), "Apri l'app per vedere altre disponibilità."].join("\n"),
+        text: [`L'opzione ${place} ${slot} non è più disponibile.`.replace(/\s+/g, " "), LOST_REPLY].join("\n"),
         buttons: [],
         voiceVariables: {},
       };
     case "player.search_exhausted":
       return {
         title: "Nessuna disponibilità",
-        text: retryProposal(b),
+        text: exhaustedText(b),
         buttons: [],
         voiceVariables: {},
-        // template `nessuna_disponibilita`: «Sì, riproviamo»
+        // template `nessuna_disponibilita` (bottone «Sì, riproviamo» finché la chiave `exhausted` è in TELNYX_WA_TEMPLATE_BUTTON_KEYS)
         waTemplate: { key: "exhausted", bodyParams: [formatSlot(start)].map(param), quickReplies: [`pex:${str(p.searchId) ?? ""}`] },
       };
     case "player.conflict":
@@ -428,20 +444,21 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           text: [`Prenotazione annullata ${codeOf(p)}`.trim(), conflictReasonOf(p), p.retryOffer === true ? RETRY_OFFER_TEXT : ""].filter(Boolean).join("\n"),
           buttons: [],
           voiceVariables: {},
-          // template `prenotazione_annullata` (body fisso, nessun bottone): l'offerta resta nel testo di sessione e nella chat
-          waTemplate: { key: "conflictCancelled", bodyParams: [codeOf(p), place, slot, conflictReasonOf(p)].map(param), quickReplies: [] },
+          // con l'offerta: template `prenotazione_annullata_v2` (la domanda è nel corpo, si risponde «sì»); se la sua env è vuota il dispatcher
+          // ripiega su `prenotazione_annullata` (corpo fisso) e l'offerta segue come messaggio di sessione
+          waTemplate: { key: p.retryOffer === true ? "conflictCancelledRetry" : "conflictCancelled", bodyParams: [codeOf(p), place, slot, conflictReasonOf(p)].map(param), quickReplies: [] },
         };
       }
       return {
         title: "Problema segnalato dalla struttura",
         // senza alternative con gli stessi vincoli non si chiede «cerco un'alternativa?»: si propone una nuova ricerca
         text: (p.alternatives === 0
-          ? [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), conflictReasonOf(p), CONFLICT_CANCELLED, retryProposal(b)].filter(Boolean)
-          : [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), conflictReasonOf(p) && `Motivo: ${conflictReasonOf(p)}`, CONFLICT_QUESTION, "Apri l'app per decidere."].filter(Boolean)
+          ? [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), conflictReasonOf(p), CONFLICT_CANCELLED, exhaustedText(b)].filter(Boolean)
+          : [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), conflictReasonOf(p) && `Motivo: ${conflictReasonOf(p)}`, CONFLICT_QUESTION, CONFLICT_REPLY].filter(Boolean)
         ).join("\n"),
         buttons: [],
         voiceVariables: {},
-        // template `problema_prenotazione`: «Sì, cerca» / «No, grazie»; il motivo è il testo del gestore, altrimenti l'etichetta
+        // template `problema_prenotazione` (bottoni «Sì, cerca» / «No, grazie» finché la chiave `conflict` è elencata); il motivo è il testo del gestore, altrimenti l'etichetta
         // senza alternative la prenotazione è già annullata: template `prenotazione_annullata`, stessi parametri, nessun bottone
         waTemplate: {
           key: p.alternatives === 0 ? "conflictCancelled" : "conflict",

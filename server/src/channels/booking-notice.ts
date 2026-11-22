@@ -1,6 +1,6 @@
 /**
  * The booking notice rendered on demand: the reply to a gestore's «sì» that booked the slot IS the notice
- * (docs/01 §6), same text and «Segnala variazione» button as the `booking.notice` the dispatcher would send.
+ * (docs/01 §6), same text (no buttons) as the `booking.notice` the dispatcher would send.
  */
 import { eq } from "drizzle-orm";
 import { db, schema } from "../db/client";

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { assistantStartFailures, failNext, lastEmailCode, sent } from "./fakes/providers";
 import { ProviderError } from "../src/metering/providers/errors";
@@ -556,6 +556,27 @@ describe.skipIf(!url)("channels with a real database", () => {
         expect(t.payloads).toEqual([`chk:${checkId}:y`, `chk:${checkId}:n`]);
       });
 
+      it("TELNYX_WA_TEMPLATE_BUTTON_KEYS: i payload dei bottoni partono solo per le chiavi elencate", async () => {
+        setEnv("richiesta_disponibilita", "prenotazione_effettuata");
+        const prev = M.env.TELNYX_WA_TEMPLATE_BUTTON_KEYS;
+        try {
+          M.env.TELNYX_WA_TEMPLATE_BUTTON_KEYS = "notice, option";
+          const { row } = await setup("check.request");
+          await M.dispatcher.processRow(row);
+          // la verifica parte sempre con i suoi bottoni, qualunque sia l'elenco
+          expect(sent.whatsappTemplates[0]!.payloads).toHaveLength(2);
+          const n = await setup("booking.notice");
+          await M.dispatcher.processRow(n.row);
+          expect(sent.whatsappTemplates[1]!.payloads).toHaveLength(1);
+          M.env.TELNYX_WA_TEMPLATE_BUTTON_KEYS = ""; // vuoto = nessuna chiave
+          const n2 = await setup("booking.notice");
+          await M.dispatcher.processRow(n2.row);
+          expect(sent.whatsappTemplates[2]!.payloads ?? []).toEqual([]);
+        } finally {
+          M.env.TELNYX_WA_TEMPLATE_BUTTON_KEYS = prev;
+        }
+      });
+
       it("booking.notice con template configurato: parte il template del notice", async () => {
         setEnv("richiesta_disponibilita", "prenotazione_effettuata");
         const { row } = await setup("booking.notice");
@@ -564,6 +585,16 @@ describe.skipIf(!url)("channels with a real database", () => {
         expect(sent.whatsappTemplates.map((t) => t.name)).toEqual(["prenotazione_effettuata"]);
         expect(sent.whatsappTemplates[0]!.params).toHaveLength(5);
         expect(sent.whatsappTemplates[0]!.params[3]).toBe("—");
+      });
+
+      it("booking.notice a un gestore su Telegram: nessuna tastiera inline", async () => {
+        const { g, row } = await setup("booking.notice", { telegram: true });
+        await M.db.delete(M.schema.channelLinks).where(and(eq(M.schema.channelLinks.userId, g.id), eq(M.schema.channelLinks.provider, "whatsapp")));
+        await M.db.update(M.schema.channelLinks).set({ isPrimary: true }).where(eq(M.schema.channelLinks.userId, g.id));
+        await M.dispatcher.processRow(row);
+        expect(sent.telegram).toHaveLength(1);
+        expect(sent.telegram[0]!.text).toContain("Se devi segnalare una variazione scrivimelo.");
+        expect(sent.telegram[0]!.keyboard).toBeUndefined();
       });
 
       it("template non configurato: messaggio di sessione come prima", async () => {
@@ -577,8 +608,13 @@ describe.skipIf(!url)("channels with a real database", () => {
       it("template rifiutato da Meta: il ripiego su Telegram parte comunque", async () => {
         setEnv("richiesta_disponibilita", "prenotazione_effettuata");
         const { row } = await setup("check.request", { telegram: true });
-        rejectWa();
-        await M.dispatcher.processRow(row);
+        // rifiuto definitivo anche del secondo tentativo senza bottoni
+        const spy = vi.spyOn(await import("../src/metering/providers/telnyx"), "sendWhatsAppTemplate").mockRejectedValue(new ProviderError(REJECT, "telnyx", false, "10015"));
+        try {
+          await M.dispatcher.processRow(row);
+        } finally {
+          spy.mockRestore();
+        }
         const after = await reload(row.id);
         expect(after.status).toBe("sent");
         expect(after.lastError).toContain("fallback whatsapp->telegram");
@@ -693,8 +729,12 @@ describe.skipIf(!url)("channels with a real database", () => {
       it("template rifiutato da Meta: per il giocatore parte una volta il messaggio di sessione", async () => {
         M.env.TELNYX_WA_TEMPLATE_OPTION = "campo_disponibile";
         const row = await setup("player.option_available");
-        rejectWa();
-        await M.dispatcher.processRow(row);
+        const spy = vi.spyOn(await import("../src/metering/providers/telnyx"), "sendWhatsAppTemplate").mockRejectedValue(new ProviderError("rejected", "telnyx", false, "10015"));
+        try {
+          await M.dispatcher.processRow(row);
+        } finally {
+          spy.mockRestore();
+        }
         const [after] = await M.db.select().from(M.schema.notificationsOutbox).where(eq(M.schema.notificationsOutbox.id, row.id));
         expect(after!.status).toBe("sent");
         expect(sent.whatsappTemplates).toHaveLength(0);
@@ -702,15 +742,49 @@ describe.skipIf(!url)("channels with a real database", () => {
         expect(sent.whatsapp[0]!.text).toContain("ha trovato un campo libero");
       });
 
-      it("template rifiutato e anche la sessione fallisce: l'errore sale come prima (riga in ritentativo o fallita)", async () => {
+      it("rifiuto non ritentabile con i bottoni: lo stesso template riparte una volta senza payload, prima del messaggio di sessione", async () => {
         M.env.TELNYX_WA_TEMPLATE_OPTION = "campo_disponibile";
         const row = await setup("player.option_available");
         rejectWa();
+        await M.dispatcher.processRow(row);
+        expect(sent.whatsapp).toHaveLength(0);
+        expect(sent.whatsappTemplates).toHaveLength(1);
+        expect(sent.whatsappTemplates[0]!.name).toBe("campo_disponibile");
+        expect(sent.whatsappTemplates[0]!.payloads ?? []).toEqual([]);
+      });
+
+      it("player.conflict annullato con offerta: con TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED_RETRY parte prenotazione_annullata_v2 e nessun messaggio di sessione dopo", async () => {
+        M.env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED = "prenotazione_annullata";
+        M.env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED_RETRY = "prenotazione_annullata_v2";
+        try {
+          await M.dispatcher.processRow(await setup("player.conflict", { ...payloadOf["player.conflict"], stage: "cancelled", retryOffer: true }));
+          expect(sent.whatsappTemplates.map((t) => [t.name, t.params.length, t.payloads ?? []])).toEqual([["prenotazione_annullata_v2", 4, []]]);
+          expect(sent.whatsapp).toHaveLength(0);
+        } finally {
+          M.env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED_RETRY = undefined;
+        }
+      });
+
+      it("player.conflict annullato con offerta, env retry vuota: prenotazione_annullata e l'offerta come messaggio di sessione (come prima); senza offerta niente messaggio", async () => {
+        M.env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED = "prenotazione_annullata";
+        await M.dispatcher.processRow(await setup("player.conflict", { ...payloadOf["player.conflict"], stage: "cancelled", retryOffer: true }));
+        expect(sent.whatsappTemplates.map((t) => t.name)).toEqual(["prenotazione_annullata"]);
+        expect(sent.whatsapp.map((m) => m.text)).toEqual(["Vuoi che cerchi un altro campo alla stessa ora? Rispondimi sì."]);
+        await M.dispatcher.processRow(await setup("player.conflict", { ...payloadOf["player.conflict"], stage: "cancelled", retryOffer: false }));
+        expect(sent.whatsappTemplates.map((t) => t.name)).toEqual(["prenotazione_annullata", "prenotazione_annullata"]);
+        expect(sent.whatsapp).toHaveLength(1);
+      });
+
+      it("template rifiutato e anche la sessione fallisce: l'errore sale come prima (riga in ritentativo o fallita)", async () => {
+        M.env.TELNYX_WA_TEMPLATE_OPTION = "campo_disponibile";
+        const row = await setup("player.option_available");
+        const tplSpy = vi.spyOn(await import("../src/metering/providers/telnyx"), "sendWhatsAppTemplate").mockRejectedValue(new ProviderError("rejected", "telnyx", false, "10015"));
         const spy = vi.spyOn(await import("../src/metering/providers/telnyx"), "sendWhatsAppText").mockRejectedValueOnce(new ProviderError("down", "telnyx", true, "503"));
         try {
           await M.dispatcher.processRow(row);
         } finally {
           spy.mockRestore();
+          tplSpy.mockRestore();
         }
         const [after] = await M.db.select().from(M.schema.notificationsOutbox).where(eq(M.schema.notificationsOutbox.id, row.id));
         expect(after!.status).toBe("pending");

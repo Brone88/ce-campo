@@ -177,11 +177,29 @@ const WA_TEMPLATE_ENV: Record<WaTemplate["key"], () => string | undefined> = {
   option: () => env.TELNYX_WA_TEMPLATE_OPTION,
   conflict: () => env.TELNYX_WA_TEMPLATE_CONFLICT,
   conflictCancelled: () => env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED,
+  conflictCancelledRetry: () => env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED_RETRY,
   exhausted: () => env.TELNYX_WA_TEMPLATE_EXHAUSTED,
   note: () => env.TELNYX_WA_TEMPLATE_BOOKING_NOTE,
   cancelled: () => env.TELNYX_WA_TEMPLATE_BOOKING_CANCELLED,
   moveRequest: () => env.TELNYX_WA_TEMPLATE_MOVE_REQUEST,
   moveResult: () => env.TELNYX_WA_TEMPLATE_MOVE_RESULT,
+};
+
+/** Chiavi dei template approvati con bottoni quick reply: solo per queste i payload vanno inviati (un template senza bottoni li rifiuta). */
+const KNOWN_BUTTON_KEYS = new Set<string>(["check", "notice", "option", "conflict", "exhausted"]);
+const warnedKeys = new Set<string>();
+const buttonKeys = (): Set<string> => {
+  const keys = (env.TELNYX_WA_TEMPLATE_BUTTON_KEYS ?? "")
+    .split(",")
+    .map((k) => k.trim())
+    .filter(Boolean);
+  for (const k of keys) {
+    if (!KNOWN_BUTTON_KEYS.has(k) && !warnedKeys.has(k)) {
+      warnedKeys.add(k);
+      console.warn(`[dispatcher] TELNYX_WA_TEMPLATE_BUTTON_KEYS: chiave sconosciuta «${k}» (valide: ${[...KNOWN_BUTTON_KEYS].join(", ")})`);
+    }
+  }
+  return new Set(keys);
 };
 
 /** Template rifiutato -> messaggio di sessione: i kind del giocatore (nessun altro canale) e l'avviso di annullamento al gestore. */
@@ -238,20 +256,28 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
     case "whatsapp": {
       // Messaggio avviato da noi: di norma fuori dalle 24h, dove WhatsApp accetta solo template approvati. Con il template
       // configurato parte sempre quello (dentro la finestra Meta non lo addebita e la finestra non la teniamo traccia).
-      const tpl = r.waTemplate;
+      let tpl = r.waTemplate;
+      // offerta di nuova ricerca dopo l'annullamento: senza il template con la domanda nel corpo vale quello a corpo fisso + messaggio di sessione
+      if (tpl?.key === "conflictCancelledRetry" && !env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED_RETRY) tpl = { ...tpl, key: "conflictCancelled" };
       const tplName = tpl && WA_TEMPLATE_ENV[tpl.key]();
       if (tpl && tplName) {
         try {
-          const res = await sendWhatsAppTemplate(target.address, {
-            name: tplName,
-            language: env.TELNYX_WA_TEMPLATE_LANG,
-            bodyParams: tpl.bodyParams,
-            quickReplies: tpl.quickReplies,
-          });
+          // i payload dei bottoni solo per i template approvati con bottoni (la verifica li ha sempre)
+          const quickReplies = tpl.key === "check" || buttonKeys().has(tpl.key) ? tpl.quickReplies : [];
+          const sendTpl = (qr: string[]) => sendWhatsAppTemplate(target.address, { name: tplName, language: env.TELNYX_WA_TEMPLATE_LANG, bodyParams: tpl.bodyParams, quickReplies: qr });
+          let res;
+          try {
+            res = await sendTpl(quickReplies);
+          } catch (e0) {
+            // rifiuto non ritentabile con i payload: l'env può puntare a un template senza bottoni ma la chiave essere ancora elencata
+            if (quickReplies.length === 0 || !(e0 instanceof ProviderError) || e0.retryable) throw e0;
+            console.warn(`[dispatcher] ${kind} ${row.id}: template ${tplName} rifiutato con i bottoni, riprovo senza: ${e0.message}`);
+            res = await sendTpl([]);
+          }
           // il template `prenotazione_annullata` ha il corpo fisso: l'offerta «Vuoi che cerchi un altro campo…» segue come messaggio
           // di sessione, solo se la finestra di 24h è aperta (altrimenti WhatsApp lo rifiuta: si ignora, l'offerta resta in chat e in pagina)
           const offer = renderPayload(row);
-          if (kind === "player.conflict" && offer.stage === "cancelled" && offer.retryOffer === true) {
+          if (kind === "player.conflict" && offer.stage === "cancelled" && offer.retryOffer === true && tpl.key !== "conflictCancelledRetry") {
             await sendWhatsAppText(target.address, RETRY_OFFER_TEXT).catch((e2) => console.warn(`[dispatcher] ${kind} ${row.id}: offerta di ricerca non inviata: ${(e2 as Error).message}`));
           }
           return { status: "sent", providerRef: res.providerRef };

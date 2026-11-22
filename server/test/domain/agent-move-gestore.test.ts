@@ -12,6 +12,7 @@ import { toolsForRole, openaiTools } from "../../src/agent/tools";
 import { buildInstructions } from "../../src/agent/prompt";
 import { flushNotices, processRow } from "../../src/channels/dispatcher";
 import { requestMove, setDomainConfig } from "../../src/domain";
+import { sent } from "../fakes/providers";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
 import type { AgentScope } from "../../src/agent/state";
 
@@ -318,5 +319,22 @@ describe.skipIf(!hasDb)("S7: Orietta e lo spostamento chiesto dal gestore", () =
     expect(sc.lastNotice).toMatchObject({ kind: "gestore.move_result", bookingId: x.b.id });
     expect(sc.notes.join(" ")).toContain("rifiutato dal giocatore");
     expect(sc.notes.join(" ")).toContain("cancel_booking");
+  });
+  it("S8 Telegram: la richiesta di spostamento arriva senza tastiera e un «sì» scritto accetta", async () => {
+    const x = await booked(201);
+    const chat = String(Math.floor(1e9 + Math.random() * 8e9));
+    await db.insert(schema.channelLinks).values({ userId: x.p.id, provider: "telegram", externalUserId: chat, chatId: chat, isPrimary: true });
+    const r = await requestMove({ bookingId: x.b.id, startAt: slot(201, 22), fieldId: x.f2.id, actor: gestoreActor(x.s.gestoreId) });
+    expect(r.status).toBe("requested");
+    const [row] = await outbox({ kind: "player.move_request", userId: x.p.id });
+    fakeOpenAI();
+    await processRow({ ...row!, attempts: 1 });
+    await flushNotices();
+    const msg = sent.telegram.filter((m) => m.chatId === chat).at(-1)!;
+    expect(msg.keyboard).toBeUndefined();
+    expect(msg.text).toContain("Rispondimi sì o no");
+    fakeOpenAI([() => ({ calls: [{ name: "answer_move_request", args: { answer: "accept" } }] }), () => ({ text: "Fatto." })]);
+    await handleTurn({ userId: x.p.id, role: "player", channel: "telegram", externalKey: chat, input: { text: "sì" } });
+    expect((await requestOf(x.b.id))!.status).toBe("accepted");
   });
 });

@@ -94,11 +94,14 @@ export const EnvSchema = z.object({
   TELNYX_WA_TEMPLATE_OPTION: str(),
   TELNYX_WA_TEMPLATE_CONFLICT: str(),
   TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED: str(),
+  TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED_RETRY: str(),
   TELNYX_WA_TEMPLATE_EXHAUSTED: str(),
   TELNYX_WA_TEMPLATE_BOOKING_NOTE: str(),
   TELNYX_WA_TEMPLATE_BOOKING_CANCELLED: str(),
   TELNYX_WA_TEMPLATE_MOVE_REQUEST: str(),
   TELNYX_WA_TEMPLATE_MOVE_RESULT: str(),
+  // Chiavi dei template che hanno bottoni quick reply (CSV): solo per queste si inviano i payload. Si toglie la chiave quando l'env punta al template senza bottoni.
+  TELNYX_WA_TEMPLATE_BUTTON_KEYS: z.string().default("check,notice,option,conflict,exhausted"), // vuoto = nessuna chiave (non il predefinito)
   TELNYX_WA_TEMPLATE_LANG: strDefault("it"),
   TELNYX_ASSISTANT_ID: str(),
   TELNYX_VOICE_APP_ID: str(),
