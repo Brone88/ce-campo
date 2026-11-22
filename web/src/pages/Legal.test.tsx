@@ -35,6 +35,12 @@ describe("pagine legali pubbliche", () => {
     expect(screen.getAllByRole("heading", { level: 2 }).length).toBeGreaterThan(2);
   });
 
+  test("l’informativa privacy ha la sezione Cookie dopo i destinatari", () => {
+    renderAt("/privacy");
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(headings.indexOf("Cookie")).toBe(headings.indexOf("Destinatari dei dati") + 1);
+  });
+
   test("il marchio è quello della configurazione", () => {
     renderAt("/termini");
     expect(screen.getByText(/ServizioProva mette in contatto/)).toBeInTheDocument();
