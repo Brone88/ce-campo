@@ -532,7 +532,7 @@ describe("impostazioni", () => {
     const retries = await screen.findByLabelText("Richiami dopo la prima chiamata");
     expect(retries).toHaveValue(5);
     expect(screen.getByLabelText("Attesa della risposta scritta (minuti)")).toHaveValue(15);
-    expect(screen.getByText(/Con 5 richiami le chiamate sono al massimo 6\. Con 0 si chiama una volta sola\. Predefinito: 3\./)).toBeInTheDocument();
+    expect(screen.getByText(/Con 5 richiami i tentativi per ogni domanda sono al massimo 6\. La chiamata che chiede quale campo è libero, dopo un «sì» senza campo, conta a parte\. Con 0 non si richiama\. Predefinito: 3\./)).toBeInTheDocument();
     expect(screen.getByText(/Predefinito: 200\./)).toBeInTheDocument();
   });
 
@@ -573,7 +573,7 @@ describe("impostazioni", () => {
     await user.clear(retries);
     await user.type(retries, "11");
     expect(screen.getByText("Inserisci un numero intero tra 0 e 10.")).toBeInTheDocument();
-    expect(screen.queryByText(/le chiamate sono al massimo/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/i tentativi per ogni domanda/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Salva impostazioni" })).toBeDisabled();
     expect(last(calls, "PUT", "/admin/api/settings")).toBeUndefined();
   });
