@@ -6,6 +6,7 @@ import { Router, type Express } from "express";
 import { eventsHandler } from "../../http/events";
 import type { AppOptions } from "../../http/options";
 import { authRouter } from "./auth";
+import { changesRouter } from "./changes";
 import { chatRouter } from "./chat";
 import { fieldPhotosRouter } from "./field-photos";
 import { geoRouter } from "./geo";
@@ -26,6 +27,7 @@ export function mountApi(app: Express, opts: AppOptions): Router {
   api.use("/gestore", gestoreRouter(opts));
   api.post("/bookings/:id/conflict", conflictHandler);
   api.use(playerRouter());
+  api.use(changesRouter());
   api.use("/chat", chatRouter); // task 4 (PWA chat + transcription)
 
   app.use("/api", api);

@@ -6,6 +6,7 @@ import { canActOnStructure } from "./access";
 import { slotLabels } from "./arbitration";
 import type { Actor, CommandResult } from "./commands";
 import { evaluateOptionTx } from "./availability";
+import { closePendingRequestInTx } from "./change-requests";
 import { closeOpenConflictInTx } from "./conflict";
 import { enqueueNotification } from "./ports";
 import { ACTIVE_SEARCH, type BookingRow } from "./slots";
@@ -71,6 +72,7 @@ export async function releaseBooking(bookingId: string, actor: Actor, reason = "
       .where(and(eq(bookings.id, bookingId), inArray(bookings.status, ["BOOKED", "CONFLICT_REPORTED"])))
       .returning();
     if (upd.length === 0) return { status: "duplicate" } as CommandResult;
+    await closePendingRequestInTx(c, b, actor, "booking_released");
     reopen.push(...(await freeBookedSlotInTx(c, b)));
     await audit(tx, {
       type: "booking.released",
@@ -122,7 +124,8 @@ export async function cancelBookingByPlayer(input: {
 
     const now = new Date();
     if (fresh.status === "CONFLICT_REPORTED") await closeOpenConflictInTx(c, fresh, input.actor);
-    // TODO(S6): closePendingRequestInTx(c, fresh) once change requests exist
+    // a move request still waiting dies with the booking: its block on the new slot is released
+    await closePendingRequestInTx(c, fresh, input.actor, "booking_cancelled_by_player");
     await tx
       .update(bookings)
       .set({ status: "CANCELLED", cancelledAt: now, cancelledBy: "player", cancelReason: "player", updatedAt: now })

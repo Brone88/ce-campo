@@ -322,6 +322,8 @@ export async function sweepOrphanLegs(now = new Date(), limit = 200): Promise<nu
         inArray(searches.status, [...ACTIVE_SEARCH]),
         sql`${searchOptions.updatedAt} < ${settledBefore}`,
         sql`(${searchOptions.checkId} is null or ${availabilityChecks.status} <> 'CHECKING')`,
+        // a slot held by a move request has no check to open until the request resolves: those legs would only hog the limit
+        sql`not exists (select 1 from external_events e where e.field_id = ${searchOptions.fieldId} and e.source = 'move_hold' and e.released_at is null and e.start_at < ${searchOptions.endAt} and e.end_at > ${searchOptions.startAt})`,
         // a group that already has an offer or a booking has nothing left to ask
         sql`not exists (select 1 from search_options s2 where s2.search_id = ${searchOptions.searchId}
               and s2.structure_id = ${searchOptions.structureId} and s2.state in ('available', 'booked'))`,

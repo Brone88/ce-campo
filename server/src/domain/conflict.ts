@@ -11,6 +11,7 @@ import { canActOnStructure } from "./access";
 import type { Actor, CommandResult, ReportConflictInput } from "./commands";
 import { settleAfterBooking, slotLabels } from "./arbitration";
 import { closeOp, openOp } from "./metering";
+import { closePendingRequestInTx } from "./change-requests";
 import { markBusy } from "./external";
 import { enqueueNotification } from "./ports";
 import { slotInfo, isBookable, type BookingRow } from "./slots";
@@ -86,6 +87,8 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
     .update(bookings)
     .set({ status: "CANCELLED", cancelledAt: now, cancelledBy: by, cancelReason: "structure", updatedAt: now })
     .where(and(eq(bookings.id, booking.id), eq(bookings.status, "BOOKED")));
+  // a move request still waiting dies with the booking: its block on the new slot is released
+  await closePendingRequestInTx(c, booking, p.actor, "booking_cancelled_by_structure");
   const [cf] = await tx
     .insert(conflicts)
     .values({

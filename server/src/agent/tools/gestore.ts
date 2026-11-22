@@ -1,12 +1,13 @@
 /** Strumenti del gestore. Ogni scrittura e preceduta da una proposta e da una conferma esplicita. */
 import { z } from "zod";
 import { otherDetailsMissing } from "../../domain/conflict";
-import { activeNotesOf, getCalendar, NOTE_MAX, NOTE_MIN, previewDelegation, type DelegationPreview } from "../../domain";
+import { activeNotesOf, getCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, previewDelegation, type DelegationPreview } from "../../domain";
 import { addDays, localToUtc, parseYMD } from "../../domain/time";
 import { conflictConfirmText } from "../../channels/templates";
-import { answerCheckCmd, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict, sendNote } from "../commands";
+import { answerCheckCmd, answerMoveCmd, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict, sendNote } from "../commands";
+import { domainConfig } from "../../domain/config";
 import { dayLabel, hhmm, localInstant, shortSlot, slotLabel } from "../format";
-import { activeDelegations, activeExternalEvents, gestoreFields, latestConflictOf, pendingChecks, resolveGestoreBooking, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
+import { activeDelegations, activeExternalEvents, gestoreFields, latestConflictOf, pendingChecks, pendingMoveRequestsForStructures, resolveGestoreBooking, upcomingFromIds, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
 import { newId } from "../state";
 import type { TurnCtx } from "../turn";
 import { buildDelegationSpec } from "./delegation-spec";
@@ -425,6 +426,46 @@ export const gestoreTools = [
         ],
       });
       return { status: "confirmation_requested", proposal_id: id, booking: b.code, resolved_by: r.resolvedBy };
+    },
+  }),
+
+  defineTool({
+    name: "answer_move_request",
+    roles: ["gestore"],
+    enabled: () => domainConfig.moveRequests,
+    description:
+      "Risponde alla richiesta del giocatore di spostare la partita (avviso «Richiesta di spostamento»). answer 'accept' sposta la prenotazione al nuovo orario: mostra la conferma «Accetta lo spostamento» e accetta SOLO dopo la conferma esplicita del gestore in questo messaggio (un «sì» all'avviso). answer 'decline' rifiuta (reason facoltativo): la prenotazione resta com'è. Senza booking usa la prenotazione dell'ultimo avviso della chat o l'unica con una richiesta in attesa (nessuna: no_pending_request; più d'una: which_booking, non inventare il codice). Il giocatore viene avvisato dell'esito.",
+    parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)"), answer: oneOf(["accept", "decline"], "accept = accetta lo spostamento, decline = rifiuta"), reason: str("Motivo del rifiuto (facoltativo)") }, ["answer"]),
+    schema: z.object({ booking: z.string().min(3).max(64).optional(), answer: z.enum(["accept", "decline"]), reason: z.string().max(300).optional() }).strict(),
+    async run(t, a) {
+      const pending = await pendingMoveRequestsForStructures(t.user.structureIds);
+      if (pending.size === 0) return { status: "no_pending_request" };
+      // senza codice: l'ultimo avviso se e' una richiesta ancora in attesa, altrimenti l'unica richiesta in attesa (anche oltre i 7 giorni), altrimenti quale
+      const fromNotice = !a.booking && t.conv.scope.lastNotice?.kind === "gestore.move_request" ? t.conv.scope.lastNotice.bookingId : undefined;
+      const ref = a.booking ?? (fromNotice && pending.has(fromNotice) ? fromNotice : pending.size === 1 ? [...pending.keys()][0] : undefined);
+      if (!ref) {
+        return whichBooking(t, await upcomingFromIds([...pending.keys()]));
+      }
+      const r = await resolveGestoreBooking(t, ref, { relevant: () => true });
+      if (r.status !== "ok") return { status: r.status === "not_found" ? "not_found" : "no_pending_request" };
+      const b = r.booking;
+      const req = pending.get(b.id);
+      if (!req) return { status: "no_pending_request", booking: b.code };
+      if (a.answer === "accept" && requireAuth(t, `moveans:${req.id}:accept`)) {
+        const move = (await pendingMoveRequestsOf([b.id])).get(b.id);
+        const to = move ? slotLabel(new Date(move.toStartAt), new Date(move.toEndAt)) : "";
+        t.widgets.push({ type: "info", text: `Il giocatore chiede di spostare la prenotazione #${b.code} (${b.fieldName} · ${shortSlot(b.startAt)})${to ? ` a ${to}` : ""}.` });
+        t.widgets.push({
+          type: "actions",
+          actions: [
+            t.act(t.c.label.acceptMove, "primary", "g_move_answer", { requestId: req.id, bookingId: b.id, answer: "accept" }, { yes: true }),
+            t.act(t.c.label.declineMove, "secondary", "g_move_answer", { requestId: req.id, bookingId: b.id, answer: "decline" }, { no: true }),
+          ],
+        });
+        return { status: "confirmation_requested", booking: b.code, resolved_by: r.resolvedBy };
+      }
+      const done = await answerMoveCmd(t, req.id, a.answer, a.reason?.trim() || undefined);
+      return { status: done.ok ? "done" : "refused", ...(done.status ? { result: done.status } : {}), message: done.text };
     },
   }),
 

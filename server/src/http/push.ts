@@ -85,6 +85,34 @@ async function onEvent(e: RealtimeEvent): Promise<void> {
       if (hasLiveConnection(userId)) continue;
       await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 3).join(" · "), url: `/gestore/calendario?verifica=${e.checkId}`, tag: `check:${e.checkId}` }));
     }
+  } else if (e.type === "move.requested") {
+    // the player asks to move the game: like a check, the gestore is told unless the app is open
+    const { changeRequests, bookings, fields, structures, users } = schema;
+    const [row] = await db
+      .select({ r: changeRequests, code: bookings.code, fieldName: fields.name, structureName: structures.name, playerName: users.name })
+      .from(changeRequests)
+      .innerJoin(bookings, eq(bookings.id, changeRequests.bookingId))
+      .innerJoin(fields, eq(fields.id, changeRequests.fromFieldId))
+      .innerJoin(structures, eq(structures.id, changeRequests.structureId))
+      .leftJoin(users, eq(users.id, changeRequests.requestedByUserId))
+      .where(eq(changeRequests.id, e.requestId));
+    if (!row || row.r.status !== "pending") return;
+    const r = renderNotification("gestore.move_request", {
+      requestId: e.requestId,
+      code: row.code,
+      structureName: row.structureName,
+      fieldName: row.fieldName,
+      startAt: row.r.fromStartAt.toISOString(),
+      endAt: row.r.fromEndAt.toISOString(),
+      toStartAt: row.r.toStartAt.toISOString(),
+      toEndAt: row.r.toEndAt.toISOString(),
+      counterpartName: row.playerName,
+    }, brand);
+    const ctx = await operationFor("bookingId", row.r.bookingId, ["booking_commit"]);
+    for (const userId of await managersOf(e.structureId)) {
+      if (hasLiveConnection(userId)) continue;
+      await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 5).join(" · "), url: `/gestore/prenotazioni/${row.r.bookingId}`, tag: `move:${e.requestId}` }));
+    }
   } else if (e.type === "booking.committed") {
     // born from the gestore's own «sì»: the reply to it already carried the confirmation
     if (e.silent) return;

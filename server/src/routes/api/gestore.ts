@@ -31,6 +31,7 @@ import {
   domainCommands,
   getCalendar,
   localToUtc,
+  pendingMoveRequestOf,
   previewDelegation,
   recordExternalEvent,
   removeBookingNote,
@@ -103,7 +104,7 @@ function domainResult(res: import("express").Response, r: { status: string; reas
   if (r.status === "applied" || r.status === "duplicate") return res.status(200).json({ ...extra, status: r.status });
   if (r.status === "stale") return res.status(409).json({ error: "stale", ...extra });
   const reason = r.reason ?? "rejected";
-  const code = reason === "forbidden" ? 403 : reason === "not_found" ? 404 : reason === "booking_not_active" ? 409 : 422;
+  const code = reason === "forbidden" ? 403 : reason === "not_found" ? 404 : reason === "booking_not_active" || reason === "held_by_move_request" ? 409 : 422;
   return res.status(code).json({ error: reason });
 }
 
@@ -595,6 +596,7 @@ export function gestoreRouter(opts: AppOptions): Router {
         conflicts: cfs.map((c) => ({ id: c.id, status: c.status, reason: c.reason, reasonCode: c.reasonCode, details: c.details, reportedAt: c.reportedAt.toISOString() })),
         cancellation: cancellationOf(row.b, cfs[0] ?? null),
         notes: await activeNotesOf(id),
+        moveRequest: await pendingMoveRequestOf(id),
         timeline: timeline.map((t) => ({ type: t.type, at: t.at.toISOString() })),
       },
     });

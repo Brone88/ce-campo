@@ -8,7 +8,7 @@ import { runVoiceHangup } from "../channels/voice-hangup";
 import { ProviderError } from "../metering/providers/errors";
 import { recordConflictClosed } from "../agent/orchestrator";
 import { sweepSessionCleanups } from "../agent/cleanup";
-import { installScheduler, runCheckFallback, sweepDueAccountDeletions, sweepDueFallbacks, sweepExhaustedSearches, sweepExpiredConflicts, sweepOrphanLegs } from "../domain";
+import { installScheduler, runCheckFallback, sweepDueAccountDeletions, sweepDueFallbacks, sweepExhaustedSearches, sweepExpiredChangeRequests, sweepExpiredConflicts, sweepOrphanLegs } from "../domain";
 
 export const QUEUE_CHECK_FALLBACK = "check-fallback";
 export const QUEUE_VOICE_HANGUP = "voice-hangup";
@@ -52,6 +52,8 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
     }
     await sweepOrphanLegs().catch((err) => console.error("[jobs] orphan-legs sweep failed", err));
     await sweepExhaustedSearches().catch((err) => console.error("[jobs] exhausted-search sweep failed", err));
+    // richieste di spostamento senza risposta: blocco rilasciato, esito al richiedente (prima dei conflitti e della pulizia delle sessioni)
+    await sweepExpiredChangeRequests().catch((err) => console.error("[jobs] expired-move-request sweep failed", err));
     await sweepExpiredConflicts()
       .then(async (closed) => {
         // niente messaggio al giocatore: le sue chat perdono solo i pulsanti e il modello trova la nota

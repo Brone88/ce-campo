@@ -15,7 +15,7 @@ import { runInOperation, type OperationContext } from "../metering";
 import { addConversationItems, createConversation, deleteConversation } from "../metering/providers/openai";
 import { authKeyOf, dropConsumed, executeCommand } from "./commands";
 import { buildInstructions } from "./prompt";
-import { bookingBriefById, loadAgentUser, pendingChecks, playerBooking } from "./queries";
+import { bookingBriefById, loadAgentUser, moveRequestStillPending, pendingChecks, playerBooking } from "./queries";
 import { MAX_NOTES, addMessage, hasNotice, retireConflictActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
 import { openaiTools, callTool } from "./tools";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
@@ -438,6 +438,16 @@ function noticeModelText(kind: NotificationKind, p: Record<string, unknown>, tex
       return `Avviso al gestore: ${p.stage === "cancelled" ? "prenotazione annullata" : "segnalazione ricevuta"} ${code}${what ? ` (${what})` : ""}; il giocatore è stato avvisato.`.replace(/\s+/g, " ");
     case "gestore.booking_cancelled":
       return `Avviso al gestore: il giocatore${playerName ? ` ${playerName}` : ""} ha annullato la prenotazione ${code}${what ? ` (${what})` : ""}; l'orario è di nuovo libero.`.replace(/\s+/g, " ");
+    case "gestore.move_request": {
+      const toSlot = asStr(p.toStartAt) ? formatSlot(new Date(asStr(p.toStartAt)!), asStr(p.toEndAt) ? new Date(asStr(p.toEndAt)!) : undefined) : "";
+      const note = asStr(p.note) ? ` Messaggio del giocatore: «${asStr(p.note)}».` : "";
+      return `Avviso al gestore: il giocatore${asStr(p.counterpartName) ? ` ${asStr(p.counterpartName)}` : ""} chiede di spostare la prenotazione ${code}${what ? ` (${what})` : ""} a ${toSlot}.${note} La prenotazione resta com'è finché il gestore non risponde: può accettare (answer_move_request accept, serve il suo sì) o rifiutare.${textChannel ? " Un «sì» scritto accetta, un «no» rifiuta." : ""}`.replace(/\s+/g, " ");
+    }
+    case "player.move_result": {
+      const esito = p.outcome === "accepted" ? "accettato" : p.outcome === "expired" ? "scaduto senza risposta" : "rifiutato";
+      const tail = p.outcome === "accepted" ? ` La prenotazione ora è ${slot}${place ? `, ${place}` : ""}.` : ` La prenotazione resta ${slot}.`;
+      return `Avviso al giocatore: lo spostamento della prenotazione ${code} è stato ${esito}.${tail}`.replace(/\s+/g, " ");
+    }
     case "player.booked":
       return `Avviso al giocatore: prenotazione confermata ${code}${what ? ` (${what})` : ""}.`.replace(/\s+/g, " ");
     case "player.option_available":
@@ -725,6 +735,12 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
           text = [`${rendered.title}${asStr(payload.text) ? `: «${asStr(payload.text)}»` : ""}.`, "La prenotazione resta valida."].join(" ");
           break;
         }
+        case "player.move_result": {
+          const b = await bookingOf();
+          if (b) widgets = [bookingCard(t, b)];
+          text = rendered.text;
+          break;
+        }
         case "player.conflict": {
           const b = await bookingOf();
           if (payload.stage === "cancelled") {
@@ -775,7 +791,7 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
     const silent = (a: { id: string }, label: string, flag: "yes" | "no"): NumberedOption => ({ n: 0, silent: true, actionId: a.id, label, [flag]: true });
     const options: NumberedOption[] = [];
     const bookingId = asStr(payload.bookingId);
-    const arms = ["player.option_available", "player.conflict", "check.request"].includes(p.kind);
+    const arms = ["player.option_available", "player.conflict", "check.request", "gestore.move_request"].includes(p.kind);
     if (arms && waiting.length) {
       conv.scope.notes = [...conv.scope.notes, `(c'era in sospeso: ${waiting.join(", ")}. Poi è arrivato un nuovo avviso: se risponde solo «sì» o «no» non sai a quale si riferisce, chiedi quale intende.)`].slice(-MAX_NOTES);
     } else if (p.kind === "player.option_available" && asStr(payload.searchId) && asStr(payload.optionId)) {
@@ -790,6 +806,11 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
       // righe esistenti: problema segnalato con alternative
       options.push(silent(t.act(CONFLICT_YES_LABEL, "primary", "alt_request", { bookingId }, { yes: true }), CONFLICT_YES_LABEL, "yes"));
       options.push(silent(t.act(CONFLICT_NO_LABEL, "ghost", "alt_decline", { bookingId }, { no: true }), CONFLICT_NO_LABEL, "no"));
+    } else if (p.kind === "gestore.move_request" && asStr(payload.requestId) && bookingId && (await moveRequestStillPending(asStr(payload.requestId)!))) {
+      // «Rispondimi sì o no»: «sì» (conferma esplicita per `moveans:<id>:accept`) accetta, «no» rifiuta; il modello esegue (answer_move_request)
+      const args = { requestId: asStr(payload.requestId)!, bookingId };
+      options.push(silent(t.act(t.c.label.acceptMove, "primary", "g_move_answer", { ...args, answer: "accept" }, { yes: true }), t.c.label.acceptMove, "yes"));
+      options.push(silent(t.act(t.c.label.declineMove, "secondary", "g_move_answer", { ...args, answer: "decline" }, { no: true }), t.c.label.declineMove, "no"));
     } else if (p.kind === "check.request" && asStr(payload.checkId) && (await checkStillAsking(asStr(payload.checkId)!))) {
       // «Hai un campo libero?»: «sì» / «no» scritto rispondono a QUESTA verifica (ci si ferma al modello se ne restano più d'una)
       const args = { checkId: asStr(payload.checkId)! };

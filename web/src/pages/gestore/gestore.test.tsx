@@ -761,3 +761,93 @@ describe("avviso sulla prenotazione (Trello #79 S2)", () => {
     }
   });
 });
+
+describe("richiesta di spostamento del giocatore (Trello #79/#80 S6a)", () => {
+  const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 1000, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, notes: [] as unknown[], timeline: [] };
+  const request = { id: uuid(20), requestedBy: "player", status: "pending", toStartAt: "2026-11-11T19:00:00.000Z", toEndAt: "2026-11-11T20:30:00.000Z", toFieldName: "Campo 2", toPriceCents: 1000, note: null as string | null };
+  const handler = (b: unknown, answer?: (init?: RequestInit) => unknown): Handler => (url, init) => {
+    if (url.includes("/api/me")) return me("gestore");
+    if (init?.method === "POST" && url.includes("/move-requests/")) return answer ? answer(init) : { status: "accepted" };
+    if (url.includes(`/api/gestore/bookings/${booking.id}`)) return { booking: b };
+    return undefined;
+  };
+  const show = () => renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id", config: { ...testConfig(), features: { ...testConfig().features, moveRequests: true } } });
+
+  test("banner «Il giocatore chiede di spostare a …» con «Accetta lo spostamento» e «Rifiuta»", async () => {
+    stubFetch(handler({ ...booking, moveRequest: request }));
+    show();
+    expect(await screen.findByText(/^Il giocatore chiede di spostare a .+\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Accetta lo spostamento" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rifiuta" })).toBeInTheDocument();
+    expect(screen.queryByText(/Prezzo:/)).toBeNull();
+  });
+
+  test("flag spento: nessun banner né azioni", async () => {
+    stubFetch(handler({ ...booking, moveRequest: request }));
+    renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id", config: { ...testConfig(), features: { ...testConfig().features, moveRequests: false } } });
+    expect(await screen.findByRole("link", { name: "Segnala variazione" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accetta lo spostamento" })).toBeNull();
+  });
+
+  test("senza richiesta: nessun banner", async () => {
+    stubFetch(handler({ ...booking, moveRequest: null }));
+    show();
+    expect(await screen.findByRole("link", { name: "Segnala variazione" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accetta lo spostamento" })).toBeNull();
+  });
+
+  test("messaggio del giocatore nel banner; nessuna riga di prezzo", async () => {
+    stubFetch(handler({ ...booking, moveRequest: { ...request, toPriceCents: 1500, note: "Posso un'ora dopo?" } }));
+    show();
+    const banner = await screen.findByText(/^Il giocatore chiede di spostare a /);
+    expect(banner.textContent).not.toContain("Prezzo");
+    expect(banner.textContent).toContain("Messaggio: Posso un'ora dopo?");
+  });
+
+  test("«Accetta lo spostamento»: POST answer accept con la chiave e toast", async () => {
+    const f = stubFetch(handler({ ...booking, moveRequest: request }));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Accetta lo spostamento" }));
+    await waitFor(() => expect(calls(f, `/api/move-requests/${request.id}/answer`)).toHaveLength(1));
+    const call = calls(f, `/api/move-requests/${request.id}/answer`)[0]!;
+    expect(bodyOf(call)).toEqual({ answer: "accept" });
+    expect((call[1] as RequestInit).headers).toMatchObject({ "Idempotency-Key": expect.any(String) });
+    expect(await screen.findByText("Spostamento accettato.")).toBeInTheDocument();
+  });
+
+  test("«Rifiuta»: POST answer decline e toast", async () => {
+    const f = stubFetch(handler({ ...booking, moveRequest: request }, () => ({ status: "declined" })));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Rifiuta" }));
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/answer")[0]!)).toEqual({ answer: "decline" });
+    expect(await screen.findByText("Richiesta rifiutata.")).toBeInTheDocument();
+  });
+
+  test("accetta con l'orario non più libero: toast dedicato", async () => {
+    stubFetch(handler({ ...booking, moveRequest: request }, () => new Response(JSON.stringify({ error: "not_available" }), { status: 409 })));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Accetta lo spostamento" }));
+    expect(await screen.findByText("Quell'orario non è più libero.")).toBeInTheDocument();
+  });
+});
+
+describe("calendario: il blocco di una richiesta di spostamento non si libera (Trello #79/#80 S6a)", () => {
+  test("EventDetail con source move_hold: titolo «Spostamento in attesa», la nota con il codice, niente «Modifica evento» né «Gestisci disdetta»", async () => {
+    const { GestoreEventDetail } = await import("./EventDetail");
+    const field = { id: uuid(3), structureId: uuid(2), name: "Campo 2", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 8000, status: "active", photoUrl: null, preferred: false };
+    const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: 41, lng: 12, coordinatesVerified: true, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, geocoded: true };
+    const hold = { id: uuid(30), fieldId: uuid(3), startAt: "2026-11-11T19:00:00.000Z", endAt: "2026-11-11T20:30:00.000Z", kind: "busy", note: "Spostamento in attesa · #CC-1", source: "move_hold" };
+    stubFetch((url) => {
+      if (url.includes("/api/me")) return me("gestore");
+      if (url.includes("/api/gestore/structure")) return { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
+      if (url.includes("/api/gestore/calendar")) return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", slots: [], externalEvents: [hold] };
+      return undefined;
+    });
+    renderApp(<GestoreEventDetail />, { route: `/eventi/${hold.id}?campo=${uuid(3)}&giorno=2026-11-11`, path: "/eventi/:id" });
+    expect(await screen.findByRole("heading", { name: "Spostamento in attesa" })).toBeInTheDocument();
+    expect(screen.getByText("Spostamento in attesa · #CC-1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Modifica evento" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Gestisci disdetta" })).toBeNull();
+  });
+});

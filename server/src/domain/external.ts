@@ -13,6 +13,7 @@ import type { Actor, CommandResult } from "./commands";
 import { evaluateOptionTx } from "./availability";
 import { openConflict } from "./conflict";
 import { closeCheckOps } from "./arbitration";
+import { declineRequestsOnSlotInTx } from "./change-requests";
 import { closeOp, openOp } from "./metering";
 import { enqueueNotification } from "./ports";
 import { refreshSearch } from "./searchState";
@@ -30,6 +31,9 @@ import {
 import { audit, claimKey, lockField, queueReevaluate, runTx, type Ctx } from "./tx";
 
 const { externalEvents, bookings, searchOptions, searches, delegationSlots, fields } = schema;
+
+/** `external_events.source` of the block that keeps the new slot of a pending move request (docs/01 §8). */
+export const MOVE_HOLD_SOURCE = "move_hold";
 
 export interface BusyParams {
   fieldId: string;
@@ -70,17 +74,23 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
     .returning();
   const eventId = ev!.id;
 
+  // a real occupation over the slot of a pending move request: the request cannot be accepted any more
+  if (p.source !== MOVE_HOLD_SOURCE) await declineRequestsOnSlotInTx(c, p.fieldId, p.from, p.to, p.skipBookingId);
+
   // 1. open verifications on overlapping slots are moot
   const cancelled = await cancelChecks(c, p.fieldId, p.from, p.to, "external_busy");
   if (cancelled.length > 0) c.after.push(() => closeCheckOps(cancelled.map((x) => x.id)));
 
   // 2. slot rows -> EXTERNAL_BUSY / CLOSED (version++), delegated occurrences are excluded with a reason
+  // the block of a move request touches neither (VERIFIED_FREE and delegations stay: `slotInfo` masks the slot through the event)
+  const isHold = p.source === MOVE_HOLD_SOURCE;
   const newState = p.kind === "closed" ? "CLOSED" : "EXTERNAL_BUSY";
-  const rows = await overlappingSlotRows(tx, p.fieldId, p.from, p.to);
+  const rows = isHold ? [] : await overlappingSlotRows(tx, p.fieldId, p.from, p.to);
   for (const r of rows) {
     if (r.state === "CLOSED" && newState === "EXTERNAL_BUSY") continue;
     await setSlotRowState(tx, r.id, newState, "external_event", eventId);
   }
+  if (!isHold)
   await tx
     .update(delegationSlots)
     .set({ status: "excluded", exclusionReason: `external:${eventId}` })
@@ -94,7 +104,9 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
     );
 
   // 3. options of active searches overlapping the interval
-  const hit = await tx
+  // the block of a move request leaves the legs of other searches alone (a release would not reopen what a search closed):
+  // arbitration cannot commit on the slot (`held` is not bookable), and the accept makes them `lost` (settleAfterBooking)
+  const hit = p.source === MOVE_HOLD_SOURCE ? [] : await tx
     .select({ option: searchOptions, search: searches })
     .from(searchOptions)
     .innerJoin(searches, eq(searches.id, searchOptions.searchId))
@@ -242,7 +254,7 @@ type ExternalEventRow = typeof externalEvents.$inferSelect;
  * closure, NO-answer block or booking are reopened. Returns the reopened option ids, or null when
  * the event was already released.
  */
-async function releaseInTx(c: Ctx, ev: ExternalEventRow, actor: Actor): Promise<string[] | null> {
+export async function releaseInTx(c: Ctx, ev: ExternalEventRow, actor: Actor): Promise<string[] | null> {
   const { tx } = c;
   const upd = await tx
     .update(externalEvents)
@@ -254,7 +266,7 @@ async function releaseInTx(c: Ctx, ev: ExternalEventRow, actor: Actor): Promise<
 
   for (const row of await overlappingSlotRows(tx, ev.fieldId, ev.startAt, ev.endAt)) {
     if (row.state !== "EXTERNAL_BUSY" && row.state !== "CLOSED") continue;
-    const remaining = await overlappingEvents(tx, ev.fieldId, row.startAt, row.endAt);
+    const remaining = (await overlappingEvents(tx, ev.fieldId, row.startAt, row.endAt)).filter((r) => r.source !== MOVE_HOLD_SOURCE);
     if (remaining.length > 0) {
       const kind = remaining.some((r) => r.kind === "closed") ? "CLOSED" : "EXTERNAL_BUSY";
       if (kind !== row.state) await setSlotRowState(tx, row.id, kind, "external_event", remaining[0]!.id);
@@ -297,7 +309,7 @@ async function releaseInTx(c: Ctx, ev: ExternalEventRow, actor: Actor): Promise<
   const blocked: typeof candidates = [];
   for (const cand of candidates) {
     const info = await slotInfo(tx, ev.fieldId, cand.option.startAt, cand.option.endAt);
-    if (info.kind === "booked" || info.kind === "external" || info.kind === "closed") continue;
+    if (info.kind === "booked" || info.kind === "external" || info.kind === "closed" || info.kind === "held") continue;
     blocked.push(cand);
   }
   if (blocked.length > 0) {
@@ -336,6 +348,8 @@ export async function removeExternalEvent(
   if (!ev) return { status: "rejected", reason: "not_found" };
   if (!(await canActOnStructure(actor, ev.structureId))) return { status: "rejected", reason: "forbidden" };
   if (ev.releasedAt) return { status: "duplicate" };
+  // the block of a pending move request is released by the request itself (answer, withdrawal, expiry), never by hand
+  if (ev.source === MOVE_HOLD_SOURCE) return { status: "rejected", reason: "held_by_move_request" };
 
   const op = await openOp("external_event", { structureId: ev.structureId, actor });
   let reopened: string[] = [];
@@ -380,6 +394,7 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
   if (!ev) return { status: "rejected", reason: "not_found" };
   if (!(await canActOnStructure(input.actor, ev.structureId))) return { status: "rejected", reason: "forbidden" };
   if (ev.releasedAt) return { status: "duplicate" };
+  if (ev.source === MOVE_HOLD_SOURCE) return { status: "rejected", reason: "held_by_move_request" };
 
   const op = await openOp("external_event", { structureId: ev.structureId, actor: input.actor });
   let reopened: string[] = [];

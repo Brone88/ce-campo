@@ -379,6 +379,31 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 - 01 / Una settimana in campo
 - 02 / Selezione da tastiera
 
+## UC 37 · Giocatore · Sposta la partita
+
+- **Route PWA:** /storico/:bookingId/sposta (con `MOVE_REQUESTS` acceso)
+- **Regola:** 01 §8 (spostamento con consenso); D29
+- **Backend:** POST /api/bookings/:id/move-requests `{startAt, note?}` (header `idempotency-key`), POST /api/move-requests/:id/cancel; la vista della prenotazione porta `moveRequest`; eventi `booking.updated`, `calendar.updated`
+- Dal dettaglio di una prenotazione `BOOKED` non iniziata: azione secondaria «Sposta la partita» dopo «Apri indicazioni». Titolo «Sposta la partita»; campi «Giorno» e «Ora» (partono dall'orario attuale) e «Messaggio per la struttura» (facoltativo, 300 caratteri); nota «La richiesta va alla struttura. Finché non risponde la prenotazione resta com'è.»; comando «Invia richiesta». Errori: «Quell'orario non è libero.», «C'è già una richiesta in attesa.». Esito: «Richiesta inviata.» e ritorno al dettaglio.
+- Con Orietta: strumento `request_move` (data e ora), proposta «Invia richiesta» (chiave `move:<proposalId>`), risposta «Richiesta inviata. Ti avviso appena risponde.».
+- Richiesta in attesa: «Hai chiesto di spostare a {slot}. In attesa della struttura.» e «Ritira la richiesta» (terziario); l'azione «Sposta la partita» non c'è finché la richiesta è aperta.
+
+- 01 / Dettaglio con «Sposta la partita»
+- 02 / Giorno · Ora · Messaggio per la struttura · «Invia richiesta»
+- 03 / Richiesta in attesa · «Ritira la richiesta»
+
+## UC 38 · Gestore · Risponde alla richiesta di spostamento
+
+- **Route PWA:** /gestore/prenotazioni/:id (banner sopra «Segnala variazione»)
+- **Regola:** 01 §8; 03 §4; D29
+- **Backend:** POST /api/move-requests/:id/answer `{answer: accept|decline, reason?}`; evento `move.requested` (push come per una verifica)
+- Banner: «Il giocatore chiede di spostare a {slot}.» (più «Prezzo: {prezzo}.» se cambia e «Messaggio: {testo}»), «Accetta lo spostamento» (primario) e «Rifiuta» (secondario); toast «Spostamento accettato.» / «Richiesta rifiutata.» / «Quell'orario non è più libero.».
+- Con Orietta (WhatsApp, Telegram, PWA): «Rispondimi sì o no.» sull'avviso; strumento `answer_move_request`, accettare solo dopo il «sì» (chiave `moveans:<requestId>:accept`).
+- Calendario: il nuovo orario compare come evento «Spostamento in attesa · #CODICE», senza «Modifica evento» né «Gestisci disdetta».
+
+- 01 / Banner con «Accetta lo spostamento» e «Rifiuta»
+- 02 / Calendario con il blocco «Spostamento in attesa»
+
 ## Componenti
 
 - Chat / Orietta

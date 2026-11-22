@@ -36,6 +36,8 @@ export const AppConfigSchema = z.object({
     providers: ProviderFlagsSchema,
     /** Strutture per singola ricerca: ordine e spunte modificabili durante la prenotazione (false = sola lettura). */
     perSearchStructures: z.boolean(),
+    /** Richieste di spostamento della partita (Trello #79/#80): false = azioni nascoste e endpoint «disabled». */
+    moveRequests: z.boolean(),
   }),
   vapidPublicKey: z.string().nullable(),
 });

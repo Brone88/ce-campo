@@ -35,7 +35,7 @@ export interface Rendered {
 }
 
 export interface WaTemplate {
-  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "exhausted" | "note" | "cancelled";
+  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "exhausted" | "note" | "cancelled" | "moveRequest" | "moveResult";
   bodyParams: string[];
   quickReplies: string[];
 }
@@ -475,6 +475,50 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         },
         // template `annullamento_prenotazione` (Utility, senza bottoni): codice, luogo, slot, giocatore
         waTemplate: { key: "cancelled", bodyParams: [code, place, slot, pl.name].map(param), quickReplies: [] },
+      };
+    }
+    case "gestore.move_request": {
+      const code = codeOf(p);
+      const who = str(p.counterpartName) ?? "";
+      const toSlot = formatSlot(date(p.toStartAt), date(p.toEndAt));
+      const note = str(p.note);
+      return {
+        title: "Richiesta di spostamento",
+        text: [
+          `Richiesta di spostamento ${code}`.trim(),
+          who && `Da: ${who}`,
+          place && `Campo: ${place}`,
+          slot && `Orario attuale: ${slot}`,
+          toSlot && `Nuovo orario proposto: ${toSlot}`,
+          note && `Messaggio: «${note}»`,
+          "Rispondimi sì o no. Finché non rispondi la prenotazione resta com'è.",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        buttons: [],
+        // TODO(S6b): chiamata di ripiego (call_mode move_request): variabili e apertura dell'assistente vocale
+        voiceVariables: {},
+        // template `richiesta_spostamento` (Utility, senza bottoni): codice, richiedente, campo, orario attuale, nuovo orario
+        waTemplate: { key: "moveRequest", bodyParams: [code, who, place, slot, toSlot].map(param), quickReplies: [] },
+      };
+    }
+    case "player.move_result": {
+      const code = codeOf(p);
+      const outcome = str(p.outcome);
+      const text =
+        outcome === "accepted"
+          ? `Spostamento accettato ${code}. La prenotazione ora è ${slot}, ${place}.`
+          : outcome === "expired"
+            ? `Nessuna risposta alla richiesta di spostamento ${code}. La prenotazione resta ${slot}.`
+            : `La struttura non ha accettato lo spostamento ${code}. La prenotazione resta ${slot}.`;
+      const esito = outcome === "accepted" ? "accettata" : outcome === "expired" ? "scaduta senza risposta" : "rifiutata";
+      return {
+        title: "Esito dello spostamento",
+        text: text.replace(/\s+/g, " "),
+        buttons: [],
+        voiceVariables: {},
+        // template `esito_spostamento` (Utility, senza bottoni): codice, esito, campo, orario della prenotazione
+        waTemplate: { key: "moveResult", bodyParams: [code, esito, place, slot].map(param), quickReplies: [] },
       };
     }
     case "gestore.conflict_ack":

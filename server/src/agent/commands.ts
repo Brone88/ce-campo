@@ -8,6 +8,7 @@ import {
   acceptAlternative,
   acceptOption,
   addBookingNote,
+  answerMoveRequest,
   cancelBookingByPlayer,
   cancelSearch,
   createDelegation,
@@ -20,6 +21,7 @@ import {
   previewSearch,
   proposeAlternatives,
   removeExternalEvent,
+  requestMove,
   recordExternalEvent,
   revokeDelegation,
   type Actor,
@@ -68,6 +70,11 @@ export function authKeyOf(command: ChatCommand, args: Record<string, unknown>): 
       return `conflict:${s("bookingId")}:${s("reason")}`;
     case "g_note_send":
       return `note:${s("proposalId")}`;
+    case "p_move_send":
+      return `move:${s("proposalId")}`;
+    // accettare sposta la prenotazione: serve la conferma; rifiutare non cambia nulla (verificato dal dominio)
+    case "g_move_answer":
+      return s("answer") === "accept" ? `moveans:${s("requestId")}:accept` : null;
     case "p_booking_cancel":
       return `cancel:${s("bookingId")}`;
     case "retry_search":
@@ -855,6 +862,96 @@ export async function sendNote(t: TurnCtx, proposalId: string): Promise<{ ok: bo
   return { ok: true, text: t.c.text.noteSent };
 }
 
+/**
+ * «Invia richiesta» (giocatore): manda alla struttura la richiesta di spostamento proposta da `request_move`. Solo dopo la conferma
+ * esplicita (`move:<proposalId>`). La prenotazione NON cambia: resta com'e' finche' la struttura non risponde (l'esito arriva come avviso).
+ */
+export async function sendMoveRequest(t: TurnCtx, proposalId: string, extra: { actionId?: string; idempotencyKey?: string } = {}): Promise<{ ok: boolean; text: string }> {
+  const stale = { ok: false, text: t.c.text.stale };
+  const p = t.conv.scope.proposals[proposalId];
+  if (!p || p.kind !== "move") return stale;
+  if (requireAuth(t, `move:${proposalId}`)) return stale;
+  const b = await playerBooking(t.user.id, p.bookingId);
+  if (!b) return stale;
+  // fuori da `meter.domain`: l'avviso alla struttura si addebita alla prenotazione, non alla conversazione del giocatore
+  const r = await requestMove({ bookingId: b.id, startAt: new Date(p.startAt), note: p.note, actor: actorOf(t), idempotencyKey: extra.idempotencyKey ?? `move:${proposalId}` });
+  const spent = () => {
+    delete t.conv.scope.proposals[proposalId];
+    dropConsumed(t, `move:${proposalId}`);
+  };
+  if (r.status === "slot_not_free") {
+    spent();
+    return { ok: false, text: t.c.text.moveSlotTaken };
+  }
+  if (r.status === "request_pending") {
+    spent();
+    return { ok: false, text: t.c.text.moveAlreadyPending };
+  }
+  if (r.status !== "requested" && r.status !== "duplicate") {
+    spent();
+    return stale;
+  }
+  spent();
+  const nb = await playerBooking(t.user.id, b.id);
+  if (nb) t.widgets.push(bookingCard(t, nb));
+  if (r.status === "requested") {
+    const from = new Date(p.startAt);
+    note(t, `Il giocatore ha chiesto di spostare la prenotazione ${b.code} a ${slotLabel(from, new Date(from.getTime() + (b.endAt.getTime() - b.startAt.getTime())))}: la richiesta è alla struttura, la prenotazione resta com'è finché non risponde (l'esito arriva come avviso). Non dire che è spostata.`);
+  }
+  return { ok: true, text: t.c.text.moveSent };
+}
+
+/** Via dalla chat le azioni `g_move_answer` (e le sorelle del gruppo) della richiesta: accettare e rifiutare hanno chiave diversa. */
+function dropMoveActions(t: TurnCtx, requestId: string): void {
+  const pend = t.conv.scope.pending;
+  const groups = new Set<string>();
+  const gone = new Set<string>();
+  for (const [id, a] of Object.entries(pend)) {
+    if (a.command === "g_move_answer" && String(a.args.requestId ?? "") === requestId) {
+      gone.add(id);
+      if (a.group) groups.add(a.group);
+    }
+  }
+  for (const [id, a] of Object.entries(pend)) if (a.group && groups.has(a.group)) gone.add(id);
+  for (const id of gone) delete pend[id];
+  if (t.conv.scope.last && gone.size) t.conv.scope.last = { options: t.conv.scope.last.options.filter((o) => !gone.has(o.actionId)) };
+}
+
+/**
+ * Il gestore risponde alla richiesta di spostamento del giocatore. Accettare richiede la conferma registrata (`moveans:<id>:accept`);
+ * rifiutare no (il dominio verifica che la richiesta sia della sua struttura e ancora in attesa).
+ */
+export async function answerMoveCmd(
+  t: TurnCtx,
+  requestId: string,
+  answer: "accept" | "decline",
+  reason?: string,
+  extra: { actionId?: string; idempotencyKey?: string } = {},
+): Promise<{ ok: boolean; text: string; status?: string }> {
+  const stale = { ok: false, text: t.c.text.stale };
+  if (answer === "accept" && requireAuth(t, `moveans:${requestId}:accept`)) return stale;
+  const r = await t.meter.domain(() =>
+    answerMoveRequest({ requestId, answer, reason, actor: actorOf(t), idempotencyKey: extra.idempotencyKey ?? (extra.actionId ? `chat:${extra.actionId}` : undefined) }),
+  );
+  if (r.status === "not_available") {
+    dropConsumed(t, `moveans:${requestId}:accept`);
+    dropMoveActions(t, requestId);
+    note(t, "Il gestore ha provato ad accettare lo spostamento ma l'orario non era più libero: la richiesta è chiusa e la prenotazione resta com'è.");
+    return { ok: false, text: t.c.text.availabilityChanged, status: r.status };
+  }
+  if (r.status === "accepted" || r.status === "declined" || r.status === "duplicate") {
+    dropConsumed(t, `moveans:${requestId}:accept`);
+    dropMoveActions(t, requestId);
+    if (r.status === "duplicate") return { ok: true, text: answer === "accept" ? t.c.text.moveAccepted : t.c.text.moveDeclined, status: r.status };
+    await attachGestoreOp(t, {});
+    note(t, r.status === "accepted" ? "Il gestore ha accettato lo spostamento: la prenotazione è spostata e il giocatore è stato avvisato." : "Il gestore ha rifiutato lo spostamento: la prenotazione resta com'è e il giocatore è stato avvisato.");
+    return { ok: true, text: r.status === "accepted" ? t.c.text.moveAccepted : t.c.text.moveDeclined, status: r.status };
+  }
+  // scaduta, già chiusa, non sua: l'azione non vale più
+  dropMoveActions(t, requestId);
+  return { ...stale, status: r.status };
+}
+
 /* ───────────────────────── Dispatcher dei comandi ───────────────────────── */
 
 export interface Executed {
@@ -893,11 +990,16 @@ export async function executeCommand(
     "alt_decline",
     "p_booking_cancel",
     "p_booking_keep",
+    "p_move_send",
     "retry_search",
     "retry_skip",
   ];
-  if (playerOnly.includes(command) && role !== "player") return { text: t.c.text.stale };
-  if (!playerOnly.includes(command) && role !== "gestore") return { text: t.c.text.stale };
+  // il «No» di una proposta (avviso, spostamento) vale per entrambi i ruoli
+  const bothRoles: ChatCommand[] = ["proposal_cancel"];
+  if (!bothRoles.includes(command)) {
+    if (playerOnly.includes(command) && role !== "player") return { text: t.c.text.stale };
+    if (!playerOnly.includes(command) && role !== "gestore") return { text: t.c.text.stale };
+  }
 
   switch (command) {
     case "authorize_search": {
@@ -1059,6 +1161,10 @@ export async function executeCommand(
       return confirmRevoke(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
     case "g_note_send":
       return sendNote(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
+    case "p_move_send":
+      return sendMoveRequest(t, s("proposalId"), extra).then((r) => ({ text: r.text, done: r.ok }));
+    case "g_move_answer":
+      return answerMoveCmd(t, s("requestId"), s("answer") === "accept" ? "accept" : "decline", undefined, extra).then((r) => ({ text: r.text, done: r.ok }));
     case "conflict_report": {
       const reason = (["already_busy", "closure", "other"] as const).find((x) => x === s("reason")) ?? "other";
       const details = typeof args.details === "string" ? args.details : undefined;

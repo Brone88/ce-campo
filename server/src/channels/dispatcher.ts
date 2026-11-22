@@ -70,6 +70,7 @@ const PLAYER_KINDS = new Set<NotificationKind>([
   "player.search_exhausted",
   "player.conflict",
   "player.booking_note",
+  "player.move_result",
 ]);
 
 /** Scritture di avvisi in cronologia ancora in corso (non attese da `processRow`: un turno lungo non ferma il lotto). */
@@ -178,10 +179,12 @@ const WA_TEMPLATE_ENV: Record<WaTemplate["key"], () => string | undefined> = {
   exhausted: () => env.TELNYX_WA_TEMPLATE_EXHAUSTED,
   note: () => env.TELNYX_WA_TEMPLATE_BOOKING_NOTE,
   cancelled: () => env.TELNYX_WA_TEMPLATE_BOOKING_CANCELLED,
+  moveRequest: () => env.TELNYX_WA_TEMPLATE_MOVE_REQUEST,
+  moveResult: () => env.TELNYX_WA_TEMPLATE_MOVE_RESULT,
 };
 
 /** Template rifiutato -> messaggio di sessione: i kind del giocatore (nessun altro canale) e l'avviso di annullamento al gestore. */
-const FREEFORM_FALLBACK_KINDS = new Set<NotificationKind>([...PLAYER_KINDS, "gestore.booking_cancelled"]);
+const FREEFORM_FALLBACK_KINDS = new Set<NotificationKind>([...PLAYER_KINDS, "gestore.booking_cancelled", "gestore.move_request"]);
 
 /** Kind che squillano sul canale telefono. `INFO_CALL_KINDS`: chiamata solo informativa, senza tool, con il ritardo minimo dell'avviso. */
 const INFO_CALL_KINDS = new Set<NotificationKind>(["booking.notice", "gestore.booking_cancelled"]);
@@ -248,6 +251,8 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
     case "phone": {
       // Il telefono parte solo per la chiamata di fallback, l'avviso di prenotazione (D2) e l'annullamento del giocatore.
       if (!PHONE_CALL_KINDS.has(kind)) {
+        // TODO(S6b): `gestore.move_request` a un gestore con il telefono come canale principale non e' solo PWA: la chiamata di
+        // ripiego (`fallbackAt` = subito) la fa partire; fino ad allora restano push (`move.requested`), pagina e chat PWA.
         return { status: "sent", note: "phone_primary_pwa_only" };
       }
       // variabili dell'assistente calcolate PRIMA di comporre il numero (Trello #68): alla risposta parte subito, coi dati giusti
@@ -414,7 +419,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
 
 /** Il ripiego vale per i soli avvisi al gestore, su un canale messaggio e mai se il canale era forzato al telefono. */
 function isFallbackEligible(kind: NotificationKind, row: OutboxRow, target: ResolvedChannel): boolean {
-  if (kind !== "check.request" && !INFO_CALL_KINDS.has(kind)) return false;
+  if (kind !== "check.request" && kind !== "gestore.move_request" && !INFO_CALL_KINDS.has(kind)) return false;
   if (row.channel === "phone") return false;
   return target.channel === "whatsapp" || target.channel === "telegram" || target.channel === "email";
 }

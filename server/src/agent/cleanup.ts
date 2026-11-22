@@ -155,7 +155,8 @@ export async function sweepSessionCleanups(now = new Date(), only?: CleanupFilte
   for (const b of due) {
     try {
       const options = b.searchId ? await db.select({ id: schema.searchOptions.id }).from(schema.searchOptions).where(eq(schema.searchOptions.searchId, b.searchId)) : [];
-      const refs: MatchRefs = { bookingId: b.id, code: b.code, ...(b.searchId ? { searchId: b.searchId } : {}), optionIds: options.map((o) => o.id), checkIds: await checkIdsOf(b.searchId) };
+      const requests = await db.select({ id: schema.changeRequests.id }).from(schema.changeRequests).where(eq(schema.changeRequests.bookingId, b.id));
+      const refs: MatchRefs = { bookingId: b.id, code: b.code, ...(b.searchId ? { searchId: b.searchId } : {}), optionIds: options.map((o) => o.id), checkIds: await checkIdsOf(b.searchId), requestIds: requests.map((r) => r.id) };
       const ok = await cleanMatch(refs, b.userId ? [b.userId] : [], await gestoriOf(b.structureId), now);
       if (!ok) continue;
       await db.update(schema.bookings).set({ sessionCleanedAt: now }).where(eq(schema.bookings.id, b.id));

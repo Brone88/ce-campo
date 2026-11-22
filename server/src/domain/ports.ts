@@ -24,7 +24,9 @@ export type NotificationKind =
   | "player.conflict" // UC17: problem reported by the structure
   | "player.booking_note" // Trello #79: notice from the structure on a booking (does not cancel it)
   | "gestore.conflict_ack" // UC17 confirmation to the gestore
-  | "gestore.booking_cancelled"; // Trello #79: the player cancelled their booking (message, or an informational call when the phone is the primary channel)
+  | "gestore.booking_cancelled" // Trello #79: the player cancelled their booking (message, or an informational call when the phone is the primary channel)
+  | "gestore.move_request" // Trello #79/#80: the player asks to move the game (the booking stays as it is until the gestore answers)
+  | "player.move_result"; // Trello #79/#80: outcome of a move request to the requester (accepted / declined / expired)
 
 export interface NotificationInput {
   kind: NotificationKind;
@@ -91,6 +93,8 @@ export type RealtimeEvent =
   | { type: "option.updated"; userId: string; searchId: string; optionId: string }
   | { type: "booking.committed"; userId: string; bookingId: string; structureId: string; silent?: boolean }
   | { type: "check.created"; structureId: string; checkId: string }
+  /** A move request was asked of the structure (web push to the gestore, like a check). */
+  | { type: "move.requested"; structureId: string; requestId: string }
   | { type: "calendar.updated"; structureId: string; fieldId: string }
   | { type: "chat.message"; userId: string; conversationId: string }
   /** A booking changed (notes today; cancellations and moves later): player and structure refetch. */

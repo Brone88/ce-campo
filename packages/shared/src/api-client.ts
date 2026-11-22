@@ -6,6 +6,8 @@ import type {
   AdminStructureCreate,
   AdminStructurePatch,
   BookingNoteInput,
+  MoveRequestInput,
+  MoveAnswerInput,
   CallWindowsInput,
   CheckAnswer,
   ConflictReport,
@@ -62,6 +64,9 @@ import {
   OkSchema,
   OtpRequestResponseSchema,
   BookingCancelResponseSchema,
+  MoveRequestResponseSchema,
+  MoveAnswerResponseSchema,
+  MoveCancelResponseSchema,
   RetrySearchResponseSchema,
   DeclinedResponseSchema,
   ReplacedResponseSchema,
@@ -200,10 +205,17 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     acceptAlternative: (bookingId: string, b: AcceptAlternative) => post(`/api/bookings/${bookingId}/alternatives/accept`, ReplacedResponseSchema, b),
     /** «Annulla la prenotazione» prima dell'inizio (in qualsiasi momento, senza finestra); la struttura viene avvisata. */
     cancelBooking: (bookingId: string, idempotencyKey?: string) => post(`/api/bookings/${bookingId}/cancel`, BookingCancelResponseSchema, {}, idem(idempotencyKey)),
+    /** «Sposta la partita»: richiesta alla struttura (stesso campo, nuovo orario); la prenotazione resta com'e' finche' non risponde. */
+    requestMove: (bookingId: string, b: MoveRequestInput, idempotencyKey?: string) => post(`/api/bookings/${bookingId}/move-requests`, MoveRequestResponseSchema, b, idem(idempotencyKey)),
     retrySearch: (bookingId: string) => post(`/api/bookings/${bookingId}/retry-search`, RetrySearchResponseSchema, {}),
     declineAlternatives: (bookingId: string) => post(`/api/bookings/${bookingId}/alternatives/decline`, DeclinedResponseSchema),
   };
 
+  /** Richieste di spostamento: risponde la controparte (gestore), ritira il richiedente. */
+  const moveRequests = {
+    answer: (requestId: string, b: MoveAnswerInput, idempotencyKey?: string) => post(`/api/move-requests/${requestId}/answer`, MoveAnswerResponseSchema, b, idem(idempotencyKey)),
+    cancel: (requestId: string, idempotencyKey?: string) => post(`/api/move-requests/${requestId}/cancel`, MoveCancelResponseSchema, {}, idem(idempotencyKey)),
+  };
   const sid = (structureId?: string) => ({ structureId });
   const gestore = {
     register: (b: GestoreRegister) => post("/api/gestore/register", MeResponseSchema, b),
@@ -275,6 +287,7 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     me,
     geo,
     player,
+    moveRequests,
     gestore,
     admin,
     /** URL dell'SSE `GET /api/events` (EventSource con `withCredentials`). */

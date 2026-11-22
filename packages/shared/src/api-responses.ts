@@ -205,6 +205,19 @@ export type Cancellation = z.infer<typeof CancellationSchema>;
 export const BookingNoteViewSchema = z.object({ id: z.string(), text: z.string(), createdAt: iso });
 export type BookingNoteView = z.infer<typeof BookingNoteViewSchema>;
 
+/** Richiesta di spostamento in attesa (una al massimo per prenotazione; le chiuse non compaiono). */
+export const MoveRequestViewSchema = z.object({
+  id: z.string().uuid(),
+  requestedBy: z.enum(["player", "gestore"]),
+  status: z.enum(["pending", "accepted", "declined", "expired", "cancelled"]),
+  toStartAt: iso,
+  toEndAt: iso,
+  toFieldName: z.string(),
+  toPriceCents: z.number(),
+  note: z.string().nullable(),
+});
+export type MoveRequestView = z.infer<typeof MoveRequestViewSchema>;
+
 export const BookingSchema = z.object({
   id: z.string().uuid(),
   code: z.string(),
@@ -230,6 +243,8 @@ export const BookingSchema = z.object({
   retrySearchAvailable: z.boolean().optional(),
   /** Avvisi attivi della struttura, dal piu' vecchio. */
   notes: z.array(BookingNoteViewSchema),
+  /** Richiesta di spostamento in attesa, altrimenti null. */
+  moveRequest: MoveRequestViewSchema.nullable().optional(),
   createdAt: iso,
 });
 export type Booking = z.infer<typeof BookingSchema>;
@@ -243,6 +258,10 @@ export const AlternativesResponseSchema = z.object({
 export type AlternativesResponse = z.infer<typeof AlternativesResponseSchema>;
 export const DeclinedResponseSchema = z.object({ status: z.literal("declined") });
 export const BookingNoteResponseSchema = z.object({ status: z.enum(["applied", "duplicate"]), noteId: z.string().optional() });
+/** Esito di una richiesta, di una risposta o di un ritiro di spostamento. */
+export const MoveRequestResponseSchema = z.object({ status: z.enum(["requested", "duplicate"]), requestId: z.string().uuid().optional() });
+export const MoveAnswerResponseSchema = z.object({ status: z.enum(["accepted", "declined", "duplicate"]) });
+export const MoveCancelResponseSchema = z.object({ status: z.enum(["cancelled", "duplicate"]) });
 export const BookingCancelResponseSchema = z.object({ status: z.enum(["cancelled", "duplicate"]) });
 export const RetrySearchResponseSchema = z.object({ status: z.enum(["started", "already_started"]), searchId: z.string().uuid() });
 export const ReplacedResponseSchema = z.object({ status: z.literal("replaced"), newBookingId: z.string(), code: z.string() });
@@ -405,6 +424,8 @@ export const GestoreBookingDetailSchema = z.object({
     cancellation: CancellationSchema,
     /** Avvisi attivi inviati al giocatore, dal piu' vecchio. */
     notes: z.array(BookingNoteViewSchema),
+    /** Richiesta di spostamento in attesa, altrimenti null. */
+    moveRequest: MoveRequestViewSchema.nullable().optional(),
     timeline: z.array(z.object({ type: z.string(), at: iso })),
   }),
 });

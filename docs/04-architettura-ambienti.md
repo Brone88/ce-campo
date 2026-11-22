@@ -124,7 +124,7 @@ Le variabili si leggono una sola volta in `config/env.ts`.
 | Admin | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` |
 | OpenAI | `OPENAI_API_KEY` |
 | Email | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` |
-| Telnyx | `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY`, `TELNYX_CALLER_NUMBER`, `TELNYX_VERIFY_PROFILE_ID`, `TELNYX_WHATSAPP_MESSAGING_PROFILE_ID`, `TELNYX_WHATSAPP_NUMBER`, `TELNYX_WA_TEMPLATE_CHECK`, `TELNYX_WA_TEMPLATE_NOTICE`, `TELNYX_WA_TEMPLATE_BOOKING_CANCELLED` (template `annullamento_prenotazione`, il giocatore ha annullato: avviso al gestore; vuoto = messaggio di sessione), `TELNYX_WA_TEMPLATE_BOOKING_NOTE` (template `comunicazione_prenotazione`, avviso del gestore sulla prenotazione; vuoto = messaggio di sessione), `TELNYX_WA_TEMPLATE_LANG`, `TELNYX_VOICE_APP_ID`, `TELNYX_ASSISTANT_ID`, `TELNYX_INBOUND_NUMBER` |
+| Telnyx | `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY`, `TELNYX_CALLER_NUMBER`, `TELNYX_VERIFY_PROFILE_ID`, `TELNYX_WHATSAPP_MESSAGING_PROFILE_ID`, `TELNYX_WHATSAPP_NUMBER`, `TELNYX_WA_TEMPLATE_CHECK`, `TELNYX_WA_TEMPLATE_NOTICE`, `TELNYX_WA_TEMPLATE_BOOKING_CANCELLED` (template `annullamento_prenotazione`, il giocatore ha annullato: avviso al gestore; vuoto = messaggio di sessione), `TELNYX_WA_TEMPLATE_MOVE_REQUEST` (template `richiesta_spostamento`, il giocatore chiede di spostare la partita: avviso al gestore; vuoto = messaggio di sessione), `TELNYX_WA_TEMPLATE_MOVE_RESULT` (template `esito_spostamento`, esito della richiesta al richiedente; vuoto = messaggio di sessione), `TELNYX_WA_TEMPLATE_BOOKING_NOTE` (template `comunicazione_prenotazione`, avviso del gestore sulla prenotazione; vuoto = messaggio di sessione), `TELNYX_WA_TEMPLATE_LANG`, `TELNYX_VOICE_APP_ID`, `TELNYX_ASSISTANT_ID`, `TELNYX_INBOUND_NUMBER` |
 | Push | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` |
 | Identità | `SPID_INTERNAL_SECRET`, `SPID_IDENTITY_SECRET` |
 | Tool Telnyx | `TELNYX_TOOLS_SECRET` (Bearer dei tre tool dell'assistente) |
@@ -141,6 +141,7 @@ Le variabili si leggono una sola volta in `config/env.ts`.
 | Brand | `AGENT_NAME`, `BRAND_SERVICE_NAME`, `BRAND_COMPANY_NAME`, `BRAND_TAGLINE`, `BRAND_POWERED_BY` | default |
 | Gestore | `GESTORE_CHECK_FALLBACK_MINUTES`, `PHONE_RETRY_INTERVAL_MIN`, `PHONE_RETRY_MAX` | default |
 | Prenotazione | `PER_SEARCH_STRUCTURES` | `on` (off: ordine e spunte delle strutture non modificabili per singola ricerca) |
+| Prenotazione | `MOVE_REQUESTS` | `off` (on: richieste di spostamento della partita dal giocatore alla struttura, D29; off: endpoint `disabled`, strumenti dell'agente e azioni web nascosti; `/api/config` espone `features.moveRequests`) |
 | Report | `PRICE_LIST_FILE`, `CREDITS_PER_EUR`, `GESTORE_TRIAL_CREDITS`, `REPORT_MARKUP`, `REPORT_CONVERSATION_IDLE_MIN`, `REPORT_RETENTION_DAYS` | default |
 | OpenAI | `OPENAI_DELEGATION_MODEL`, `OPENAI_TRANSCRIBE_MODEL` | default |
 | Agente | `AGENT_TURNS_PER_HOUR`, `AGENT_TURNS_PER_DAY` | `60`, `200` (turni col modello per account, tutti i canali) |
@@ -178,7 +179,7 @@ Variabili del frontend (build): solo `VITE_API_BASE_URL` (vuota significa stessa
 
 ## 7. Realtime
 
-- `GET /api/events`: SSE per sessione. Eventi `search.updated`, `option.updated`, `booking.committed`, `check.created`, `calendar.updated`, `chat.message`, `booking.updated` (`{bookingId, structureId, userId|null}`: una prenotazione è cambiata, per ora per un avviso; arriva al giocatore della prenotazione e alla struttura, nessun push). Il client invalida le query di TanStack Query.
+- `GET /api/events`: SSE per sessione. Eventi `search.updated`, `option.updated`, `booking.committed`, `check.created`, `calendar.updated`, `chat.message`, `move.requested` (`{structureId, requestId}`: il giocatore ha chiesto di spostare la partita; solo alla struttura, push al gestore come per `check.created` se non ha l'app aperta), `booking.updated` (`{bookingId, structureId, userId|null}`: una prenotazione è cambiata, per ora per un avviso; arriva al giocatore della prenotazione e alla struttura, nessun push). Il client invalida le query di TanStack Query.
 - Web Push (`web-push`) per gli stessi eventi quando non c'è una connessione SSE attiva per l'utente, più sempre per `booking.committed` e per le opzioni «Vuoi prenotare?».
 
 ## 8. Cloudflare

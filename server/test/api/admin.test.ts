@@ -394,7 +394,8 @@ describe("admin: eliminazione struttura e gestore", () => {
       .insert(bookings)
       .values({ code: `CC-${randomUUID().slice(0, 6)}`, searchId: search!.id, userId: player.id, structureId: s.id, fieldId: f.id, startAt: bookingAt, endAt: plus(bookingAt, 90), status, priceCents: 8000 })
       .returning();
-    await db.insert(externalEvents).values({ structureId: s.id, fieldId: f.id, startAt: plus(bookingAt, 600), endAt: plus(bookingAt, 690), createdByUserId: s.gestoreId });
+    const [hold] = await db.insert(externalEvents).values({ structureId: s.id, fieldId: f.id, startAt: plus(bookingAt, 600), endAt: plus(bookingAt, 690), createdByUserId: s.gestoreId, source: "move_hold", releasedAt: new Date() }).returning();
+    await db.insert(schema.changeRequests).values({ bookingId: b!.id, structureId: s.id, requestedBy: "player", requestedByUserId: player.id, fromFieldId: f.id, fromStartAt: bookingAt, fromEndAt: plus(bookingAt, 90), toFieldId: f.id, toStartAt: plus(bookingAt, 600), toEndAt: plus(bookingAt, 690), toPriceCents: 8000, status: "declined", holdEventId: hold!.id, expiresAt: bookingAt });
     const [d] = await db.insert(delegations).values({ structureId: s.id, createdByUserId: s.gestoreId, kind: "single" }).returning();
     await db.insert(delegationSlots).values({ delegationId: d!.id, fieldId: f.id, startAt: plus(bookingAt, 1200), endAt: plus(bookingAt, 1290) });
     await db.insert(slotStates).values({ fieldId: f.id, startAt: plus(bookingAt, 1500), endAt: plus(bookingAt, 1590) });
@@ -427,6 +428,7 @@ describe("admin: eliminazione struttura e gestore", () => {
     expect(await db.select().from(users).where(eq(users.id, x.s.gestoreId))).toHaveLength(0);
     expect(await db.select().from(conflicts).where(eq(conflicts.bookingId, x.booking.id))).toHaveLength(0);
     expect(await db.select().from(schema.notices).where(eq(schema.notices.structureId, x.s.id))).toHaveLength(0);
+    expect(await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.structureId, x.s.id))).toHaveLength(0);
     expect(await db.select().from(externalEvents).where(eq(externalEvents.structureId, x.s.id))).toHaveLength(0);
     expect(await db.select().from(delegations).where(eq(delegations.structureId, x.s.id))).toHaveLength(0);
     expect(await db.select().from(notificationsOutbox).where(eq(notificationsOutbox.structureId, x.s.id))).toHaveLength(0);

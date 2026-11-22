@@ -207,7 +207,7 @@ describe.skipIf(!url)("channels with a real database", () => {
     const rejectWa = () => {
       failNext.whatsapp = new ProviderError(REJECT, "telnyx", false, "10015");
     };
-    const setup = async (kind: "check.request" | "booking.notice" | "gestore.booking_cancelled", opts: { telegram?: boolean; email?: boolean } = {}) => {
+    const setup = async (kind: "check.request" | "booking.notice" | "gestore.booking_cancelled" | "gestore.move_request", opts: { telegram?: boolean; email?: boolean } = {}) => {
       const g = await newUser("gestore", opts.email ? { emailVerifiedAt: new Date() } : {});
       const [s] = await M.db.insert(M.schema.structures).values({ name: `S ${suffix} ${randomUUID().slice(0, 6)}`, managerUserId: g.id }).returning();
       const links: (typeof M.schema.channelLinks.$inferInsert)[] = [
@@ -223,7 +223,7 @@ describe.skipIf(!url)("channels with a real database", () => {
           kind,
           userId: g.id,
           structureId: s!.id,
-          payload: { operationId: op.operationId, checkId: randomUUID(), code: "CC-1", fieldName: "Campo 1", startAt: new Date().toISOString(), endAt: new Date().toISOString(), ...(kind === "gestore.booking_cancelled" ? { playerName: "Luca Rossi" } : {}) },
+          payload: { operationId: op.operationId, checkId: randomUUID(), code: "CC-1", fieldName: "Campo 1", startAt: new Date().toISOString(), endAt: new Date().toISOString(), ...(kind === "gestore.booking_cancelled" ? { playerName: "Luca Rossi" } : {}), ...(kind === "gestore.move_request" ? { requestId: randomUUID(), counterpartName: "Luca Rossi", toStartAt: new Date(Date.now() + 7200_000).toISOString(), toEndAt: new Date(Date.now() + 12600_000).toISOString() } : {}) },
         })
         .returning();
       return { g, row: { ...row!, attempts: 1 }, op };
@@ -389,6 +389,67 @@ describe.skipIf(!url)("channels with a real database", () => {
       });
     });
 
+    describe("gestore.move_request (Trello #79/#80 S6a)", () => {
+      afterEach(() => {
+        M.env.TELNYX_WA_TEMPLATE_MOVE_REQUEST = undefined;
+      });
+
+      it("con template configurato: parte richiesta_spostamento con 5 parametri e nessun bottone", async () => {
+        M.env.TELNYX_WA_TEMPLATE_MOVE_REQUEST = "richiesta_spostamento";
+        const { row } = await setup("gestore.move_request");
+        await M.dispatcher.processRow(row);
+        expect((await reload(row.id)).status).toBe("sent");
+        expect(sent.whatsapp).toHaveLength(0);
+        const t = sent.whatsappTemplates[0]!;
+        expect(t.name).toBe("richiesta_spostamento");
+        expect(t.params).toHaveLength(5);
+        expect(t.params[0]).toBe("#CC-1");
+        expect(t.params[1]).toBe("Luca Rossi");
+        expect(t.params.every((x) => x.length > 0)).toBe(true);
+        expect(t.payloads).toEqual([]);
+      });
+
+      it("template non configurato: messaggio di sessione con il testo del piano, senza bottoni", async () => {
+        const { row } = await setup("gestore.move_request");
+        await M.dispatcher.processRow(row);
+        expect(sent.whatsappTemplates).toHaveLength(0);
+        expect(sent.whatsapp).toHaveLength(1);
+        const text = sent.whatsapp[0]!.text;
+        expect(text).toMatch(/^Richiesta di spostamento #CC-1/);
+        expect(text).toContain("Da: Luca Rossi");
+        expect(text).toContain("Orario attuale:");
+        expect(text).toContain("Nuovo orario proposto:");
+        expect(text).toContain("Rispondimi sì o no. Finché non rispondi la prenotazione resta com'è.");
+      });
+
+      it("template rifiutato da Meta: una volta il messaggio di sessione, senza passare dagli altri canali", async () => {
+        M.env.TELNYX_WA_TEMPLATE_MOVE_REQUEST = "richiesta_spostamento";
+        const { row } = await setup("gestore.move_request", { telegram: true });
+        rejectWa();
+        await M.dispatcher.processRow(row);
+        expect((await reload(row.id)).status).toBe("sent");
+        expect(sent.whatsappTemplates).toHaveLength(0);
+        expect(sent.whatsapp).toHaveLength(1);
+        expect(sent.telegram).toHaveLength(0);
+      });
+
+      it("anche il messaggio di sessione rifiutato: cascata WhatsApp -> Telegram, mai il telefono", async () => {
+        const { row } = await setup("gestore.move_request", { telegram: true });
+        rejectWa();
+        const spy = vi.spyOn(domainCommands, "recordCallOutcome").mockResolvedValue();
+        try {
+          await M.dispatcher.processRow(row);
+          const after = await reload(row.id);
+          expect(after.status).toBe("sent");
+          expect(after.lastError).toContain("fallback whatsapp->telegram");
+          expect(sent.telegram).toHaveLength(1);
+          expect(spy).not.toHaveBeenCalled();
+        } finally {
+          spy.mockRestore();
+        }
+      });
+    });
+
     describe("template WhatsApp (Trello #46)", () => {
       const setEnv = (check?: string, notice?: string) => {
         M.env.TELNYX_WA_TEMPLATE_CHECK = check;
@@ -444,13 +505,14 @@ describe.skipIf(!url)("channels with a real database", () => {
     });
 
     describe("template WhatsApp del giocatore", () => {
-      type Kind = "player.booked" | "player.option_available" | "player.conflict" | "player.search_exhausted" | "player.booking_note";
+      type Kind = "player.booked" | "player.option_available" | "player.conflict" | "player.search_exhausted" | "player.booking_note" | "player.move_result";
       const ENV = {
         "player.booked": "TELNYX_WA_TEMPLATE_BOOKED",
         "player.option_available": "TELNYX_WA_TEMPLATE_OPTION",
         "player.conflict": "TELNYX_WA_TEMPLATE_CONFLICT",
         "player.search_exhausted": "TELNYX_WA_TEMPLATE_EXHAUSTED",
         "player.booking_note": "TELNYX_WA_TEMPLATE_BOOKING_NOTE",
+        "player.move_result": "TELNYX_WA_TEMPLATE_MOVE_RESULT",
       } as const;
       const NAME = {
         "player.booked": "prenotazione_confermata",
@@ -458,6 +520,7 @@ describe.skipIf(!url)("channels with a real database", () => {
         "player.conflict": "problema_prenotazione",
         "player.search_exhausted": "nessuna_disponibilita",
         "player.booking_note": "comunicazione_prenotazione",
+        "player.move_result": "esito_spostamento",
       } as const;
       const clear = () => {
         for (const k of Object.values(ENV)) M.env[k] = undefined;
@@ -474,6 +537,7 @@ describe.skipIf(!url)("channels with a real database", () => {
         "player.conflict": { ...ids, code: "CC-1", reason: "closure", ...slotFields },
         "player.search_exhausted": { searchId: ids.searchId, startAt: slotFields.startAt },
         "player.booking_note": { ...ids, code: "CC-1", text: "Le docce oggi non funzionano", ...slotFields },
+        "player.move_result": { ...ids, code: "CC-1", outcome: "accepted", ...slotFields },
       };
       const setup = async (kind: Kind, payload: Record<string, unknown> = payloadOf[kind]) => {
         const p = await newUser("player");
@@ -487,6 +551,7 @@ describe.skipIf(!url)("channels with a real database", () => {
         "player.conflict": { params: 4, payloads: [`pcf:${ids.bookingId}:y`, `pcf:${ids.bookingId}:n`] },
         "player.search_exhausted": { params: 1, payloads: [`pex:${ids.searchId}`] },
         "player.booking_note": { params: 4, payloads: [] },
+        "player.move_result": { params: 4, payloads: [] },
       };
 
       for (const kind of Object.keys(ENV) as Kind[]) {

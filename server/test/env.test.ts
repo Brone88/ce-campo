@@ -49,7 +49,7 @@ describe("env parsing", () => {
     expect(() => AppConfigSchema.parse(config)).not.toThrow();
     expect(config.appMode).toBe("dev");
     expect(config.brand.agentName).toBe("Orietta");
-    expect(Object.keys(config.features).sort()).toEqual(["perSearchStructures", "providers"]);
+    expect(Object.keys(config.features).sort()).toEqual(["moveRequests", "perSearchStructures", "providers"]);
     expect(config.features.providers).toMatchObject({
       openai: true,
       email: true,
@@ -113,6 +113,13 @@ describe("env parsing", () => {
     for (const v of ["off", "OFF", "false", "0"]) expect(buildAppConfig(parseEnv({ ...base, PER_SEARCH_STRUCTURES: v })).features.perSearchStructures).toBe(false);
     for (const v of ["on", "true", "1"]) expect(buildAppConfig(parseEnv({ ...base, PER_SEARCH_STRUCTURES: v })).features.perSearchStructures).toBe(true);
     expect(() => parseEnv({ ...base, PER_SEARCH_STRUCTURES: "maybe" })).toThrow();
+  });
+
+  it("MOVE_REQUESTS defaults off and accepts on/off", () => {
+    expect(buildAppConfig(parseEnv(base)).features.moveRequests).toBe(false);
+    expect(buildAppConfig(parseEnv({ ...base, MOVE_REQUESTS: "" })).features.moveRequests).toBe(false);
+    for (const v of ["on", "true", "1"]) expect(buildAppConfig(parseEnv({ ...base, MOVE_REQUESTS: v })).features.moveRequests).toBe(true);
+    for (const v of ["off", "false", "0"]) expect(buildAppConfig(parseEnv({ ...base, MOVE_REQUESTS: v })).features.moveRequests).toBe(false);
   });
 
   it("does not leak secrets in the app config", () => {

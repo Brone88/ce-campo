@@ -40,6 +40,18 @@ export type { DelegationSpec, DelegationPreview, PreviewSlot } from "./delegatio
 export { reportConflict, proposeAlternatives, acceptAlternative, declineConflict, sweepExpiredConflicts } from "./conflict";
 export { releaseBooking, cancelBookingByPlayer, freeBookedSlotInTx } from "./booking";
 export type { CancelByPlayerResult } from "./booking";
+export {
+  requestMove,
+  answerMoveRequest,
+  cancelMoveRequest,
+  closePendingRequestInTx,
+  sweepExpiredChangeRequests,
+  pendingMoveRequestOf,
+  pendingMoveRequestsOf,
+  pendingRequestRow,
+  MOVE_NOTE_MAX,
+} from "./change-requests";
+export type { RequestMoveInput, RequestMoveResult, AnswerMoveInput, AnswerMoveResult, CancelMoveResult, MoveRequestView } from "./change-requests";
 export { addBookingNote, removeBookingNote, activeNotesOf, NOTE_MIN, NOTE_MAX } from "./notes";
 export { getCalendar, gridForDay } from "./calendar";
 export { resolvePreferredChannel, pickChannel } from "./channels";

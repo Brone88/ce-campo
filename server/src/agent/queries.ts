@@ -1,10 +1,11 @@
 /** Letture usate da prompt, strumenti e comandi (nessuna scrittura). */
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
+import { pendingMoveRequestsOf, type MoveRequestView } from "../domain/change-requests";
 import { retryOfferFor } from "../domain/retry-search";
 import type { AgentUser } from "./turn";
 
-const { users, structures, structureMembers, fields, playerPrefs, bookings, availabilityChecks, externalEvents, delegations } = schema;
+const { users, structures, structureMembers, fields, playerPrefs, bookings, availabilityChecks, externalEvents, delegations, changeRequests } = schema;
 
 export async function loadAgentUser(userId: string, role: "player" | "gestore"): Promise<AgentUser | null> {
   const [u] = await db.select({ id: users.id, name: users.name, role: users.role }).from(users).where(eq(users.id, userId));
@@ -266,6 +267,8 @@ export async function activeExternalEvents(structureIds: string[], from: Date, t
       and(
         inArray(externalEvents.structureId, structureIds),
         isNull(externalEvents.releasedAt),
+        // il blocco di una richiesta di spostamento non e' un evento del gestore: si libera solo rispondendo alla richiesta
+        sql`coalesce(${externalEvents.source}, '') <> 'move_hold'`,
         gt(externalEvents.endAt, from),
         or(gt(externalEvents.startAt, from), gt(externalEvents.endAt, from)),
       ),
@@ -348,7 +351,7 @@ export async function upcomingStructureBookings(structureIds: string[], from: Da
     .limit(limit);
 }
 
-async function upcomingFromIds(ids: string[]): Promise<GestoreBookingRow[]> {
+export async function upcomingFromIds(ids: string[]): Promise<GestoreBookingRow[]> {
   return db
     .select({
       id: bookings.id,
@@ -395,8 +398,8 @@ export interface PlayerBookingContext {
   notes: number;
   /** Il giocatore puo ancora chiedere «cerca un altro campo» (annullata dalla struttura). */
   retryOffer: boolean;
-  /** Spostamento chiesto e in attesa (S6/S7: oggi sempre assente). */
-  pendingMove: null;
+  /** Spostamento chiesto e in attesa (nuovo orario e chi lo ha chiesto), altrimenti null. */
+  pendingMove: Pick<MoveRequestView, "requestedBy" | "toStartAt" | "toEndAt"> | null;
 }
 
 /** Prenotazioni attive o appena iniziate del giocatore (fine entro 2 ore fa), piu le annullate dalla struttura con l'offerta ancora aperta: max 5. */
@@ -416,6 +419,7 @@ export async function playerBookingsContext(userId: string, now: Date, limit = 5
     .orderBy(asc(bookings.startAt))
     .limit(limit);
   const counts = await noteCounts(rows.map((r) => r.b.id));
+  const moves = await pendingMoveRequestsOf(rows.map((r) => r.b.id));
   const out: PlayerBookingContext[] = [];
   for (const r of rows) {
     out.push({
@@ -427,7 +431,7 @@ export async function playerBookingsContext(userId: string, now: Date, limit = 5
       status: r.b.status,
       notes: counts.get(r.b.id) ?? 0,
       retryOffer: r.b.status === "CANCELLED" ? (await retryOfferFor(r.b)).length > 0 : false,
-      pendingMove: null,
+      pendingMove: moves.get(r.b.id) ?? null,
     });
   }
   return out;
@@ -435,13 +439,74 @@ export async function playerBookingsContext(userId: string, now: Date, limit = 5
 
 export interface GestoreBookingContext extends GestoreBookingRow {
   notes: number;
+  /** Il giocatore chiede di spostare la partita (in attesa della risposta del gestore). */
+  pendingMove?: Pick<MoveRequestView, "requestedBy" | "toStartAt" | "toEndAt"> | null;
 }
 
 /** Prenotazioni dei prossimi 7 giorni delle strutture del gestore (max 15) con il numero di avvisi inviati. */
 export async function gestoreBookingsContext(structureIds: string[], now: Date, limit = 15): Promise<GestoreBookingContext[]> {
   const rows = await upcomingStructureBookings(structureIds, now, new Date(now.getTime() + 7 * 24 * 3600_000), limit);
   const counts = await noteCounts(rows.map((r) => r.id));
-  return rows.map((r) => ({ ...r, notes: counts.get(r.id) ?? 0 }));
+  const moves = await pendingMoveRequestsOf(rows.map((r) => r.id));
+  return rows.map((r) => ({ ...r, notes: counts.get(r.id) ?? 0, pendingMove: moves.get(r.id) ?? null }));
+}
+
+/** Prenotazioni delle strutture con una richiesta di spostamento del giocatore in attesa di risposta (id prenotazione -> richiesta). */
+export async function pendingMoveRequestsForStructures(structureIds: string[]): Promise<Map<string, { id: string; bookingId: string }>> {
+  if (structureIds.length === 0) return new Map();
+  const rows = await db
+    .select({ id: changeRequests.id, bookingId: changeRequests.bookingId })
+    .from(changeRequests)
+    .where(and(inArray(changeRequests.structureId, structureIds), eq(changeRequests.status, "pending"), eq(changeRequests.requestedBy, "player")));
+  return new Map(rows.map((r) => [r.bookingId, r]));
+}
+
+export interface GestoreMoveContext {
+  code: string;
+  structureName: string;
+  fieldName: string;
+  startAt: Date;
+  endAt: Date;
+  toStartAt: Date;
+  toEndAt: Date;
+  toPriceCents: number;
+  priceCents: number;
+  playerName: string | null;
+  note: string | null;
+}
+
+/** Richieste di spostamento del giocatore in attesa di risposta delle strutture del gestore (max 8, le piu' vicine), anche oltre i 7 giorni. */
+export async function gestoreMoveRequestsContext(structureIds: string[], limit = 8): Promise<GestoreMoveContext[]> {
+  if (structureIds.length === 0) return [];
+  const rows = await db
+    .select({ r: changeRequests, b: bookings, fieldName: fields.name, structureName: structures.name, playerName: users.name })
+    .from(changeRequests)
+    .innerJoin(bookings, eq(bookings.id, changeRequests.bookingId))
+    .innerJoin(fields, eq(fields.id, bookings.fieldId))
+    .innerJoin(structures, eq(structures.id, changeRequests.structureId))
+    .leftJoin(users, eq(users.id, bookings.userId))
+    .where(and(inArray(changeRequests.structureId, structureIds), eq(changeRequests.status, "pending"), eq(changeRequests.requestedBy, "player")))
+    .orderBy(asc(bookings.startAt))
+    .limit(limit);
+  return rows.map((x) => ({
+    code: x.b.code,
+    structureName: x.structureName,
+    fieldName: x.fieldName,
+    startAt: x.b.startAt,
+    endAt: x.b.endAt,
+    toStartAt: x.r.toStartAt,
+    toEndAt: x.r.toEndAt,
+    toPriceCents: x.r.toPriceCents,
+    priceCents: x.b.priceCents,
+    playerName: x.playerName,
+    note: x.r.note,
+  }));
+}
+
+/** La richiesta e' ancora in attesa (non risposta, non ritirata, non scaduta). */
+export async function moveRequestStillPending(requestId: string): Promise<boolean> {
+  const [r] = await db.select({ status: changeRequests.status }).from(changeRequests).where(eq(changeRequests.id, requestId)).limit(1);
+  return r?.status === "pending";
 }
 
 /** Dati minimi di una prenotazione, per descrivere l'ultimo avviso (nessuna verifica di proprieta': lo ha gia la chat che lo ha ricevuto). */
@@ -460,20 +525,34 @@ export async function bookingBriefById(id: string) {
  * C'è ancora qualcosa in programma per questa persona (pulizia di fine partita, S5): una qualunque sua ricerca o prenotazione, in
  * qualsiasi stato, che deve ancora iniziare (anche annullata con l'offerta di un altro campo, o una ricerca senza disponibilità:
  * ognuna si pulisce al proprio orario e l'ultima a finire svuota la cronologia). Gestore: una prenotazione futura nelle sue strutture
- * o una verifica in attesa. (Le richieste di spostamento, S6, si aggiungono qui.)
+ * o una verifica in attesa; per entrambi anche una richiesta di spostamento in attesa.
  */
 export async function hasLiveItems(userId: string, role: "player" | "gestore", now: Date): Promise<boolean> {
   if (role === "player") {
-    const [s] = await db.select({ id: schema.searches.id }).from(schema.searches).where(and(eq(schema.searches.userId, userId), gt(schema.searches.startAt, now))).limit(1);
+    // a search that produced a booking is not an item of its own: the booking is (its start time can move earlier, the search's does not)
+    const [s] = await db
+      .select({ id: schema.searches.id })
+      .from(schema.searches)
+      .where(and(eq(schema.searches.userId, userId), gt(schema.searches.startAt, now), sql`not exists (select 1 from bookings b where b.search_id = ${schema.searches.id})`))
+      .limit(1);
     if (s) return true;
     const [b] = await db.select({ id: bookings.id }).from(bookings).where(and(eq(bookings.userId, userId), gt(bookings.startAt, now))).limit(1);
-    return !!b;
+    if (b) return true;
+    const [m] = await db
+      .select({ id: changeRequests.id })
+      .from(changeRequests)
+      .innerJoin(bookings, eq(bookings.id, changeRequests.bookingId))
+      .where(and(eq(bookings.userId, userId), eq(changeRequests.status, "pending")))
+      .limit(1);
+    return !!m;
   }
   const user = await loadAgentUser(userId, "gestore");
   const ids = user?.structureIds ?? [];
   if (ids.length === 0) return false;
   const [b] = await db.select({ id: bookings.id }).from(bookings).where(and(inArray(bookings.structureId, ids), gt(bookings.startAt, now))).limit(1);
   if (b) return true;
+  const [m] = await db.select({ id: changeRequests.id }).from(changeRequests).where(and(inArray(changeRequests.structureId, ids), eq(changeRequests.status, "pending"))).limit(1);
+  if (m) return true;
   const [c] = await db
     .select({ id: availabilityChecks.id })
     .from(availabilityChecks)

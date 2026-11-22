@@ -62,6 +62,9 @@ export function copy(b: AgentBrand = runtimeBrand) {
       authorizeAlternative: "Autorizza questa alternativa",
       cancelBooking: "Annulla la prenotazione",
       keepBooking: "No, la tengo",
+      sendMoveRequest: "Invia richiesta",
+      acceptMove: "Accetta lo spostamento",
+      declineMove: "Rifiuta",
       statusCancelled: "Annullata",
       // UC31-33, UC28
       confirmDelegation: "Conferma delega",
@@ -132,6 +135,11 @@ export function copy(b: AgentBrand = runtimeBrand) {
       noteSent: "Avviso inviato al giocatore.",
       bookingCancelledByPlayer: "Prenotazione annullata. Ho avvisato la struttura.",
       bookingKept: "Va bene, la prenotazione resta com'è.",
+      moveSent: "Richiesta inviata. Ti avviso appena risponde.",
+      moveAccepted: "Fatto: la prenotazione è spostata.",
+      moveDeclined: "Va bene, la prenotazione resta com'è.",
+      moveSlotTaken: "Quell'orario non è libero.",
+      moveAlreadyPending: "C'è già una richiesta in attesa.",
       retrySkipped: "Va bene, non cerco altro.",
       retryAlreadyStarted: "Ho già avviato la ricerca di un altro campo per quell'orario.",
       retryNoFields: "Non trovo altri campi per quell'orario.",
@@ -156,7 +164,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
 export function systemPrompt(
   b: AgentBrand,
   role: "player" | "gestore",
-  ctx: { nowLabel: string; calendarHint: string; userBlock: string; confirmationBlock: string; channel?: string },
+  ctx: { nowLabel: string; calendarHint: string; userBlock: string; confirmationBlock: string; channel?: string; moveRequests?: boolean },
 ): string {
   const head = `Sei ${b.agentName}, l’assistente di ${b.serviceName}, un servizio per la prenotazione di campi da calcio (calcetto ${FOOTBALL_TYPES.join(", ")}; durata fissa di 90 minuti).`;
   const common = [
@@ -196,6 +204,9 @@ export function systemPrompt(
     "Se la struttura ha annullato una prenotazione (avviso «Prenotazione annullata» con il motivo) e al giocatore è stato chiesto se vuole che cerchi un altro campo alla stessa ora, un «sì» chiama retry_search: parte una nuova ricerca per lo stesso orario con le altre strutture della ricerca d'origine. Non proporre altri orari in quel caso e non avviare nulla senza il sì.",
     "Non puoi telefonare al giocatore e non gestisci pagamenti.",
   ];
+  const playerMoveRules = [
+    "Il giocatore può chiedere di spostare la partita (stessa struttura e stesso campo, un altro giorno o un'altra ora): usa request_move con data e ora, che mostra la richiesta e chiede conferma «Invia richiesta». Non dire mai che la partita è spostata prima dell'esito: la prenotazione resta com'è finché la struttura non risponde, e l'esito arriva come avviso.",
+  ];
   const gestoreRules = [
     "Parli con il gestore di una o più strutture. Capisci comandi in linguaggio naturale: occupazioni esterne, liberazioni, domande sul calendario, verifiche di disponibilità, deleghe.",
     "Per un’occupazione esterna proponi prima l’interpretazione (record_external_event), poi attendi la conferma del gestore. Non registrare mai direttamente.",
@@ -207,7 +218,11 @@ export function systemPrompt(
     "Per sapere quali prenotazioni ci sono usa list_bookings, per i dettagli di una (stato, avvisi inviati, problema segnalato) booking_details. Se non sai a quale prenotazione si riferisce il gestore, chiedigliela (which_booking): non inventare il codice.",
     "Riferisciti ai campi per nome (es. «campo 2») e usa gli identificativi solo negli strumenti.",
   ];
-  return [head, ...common, ...(role === "player" ? playerRules : gestoreRules), ctx.userBlock, ctx.confirmationBlock]
+  const gestoreMoveRules = [
+    "Quando il giocatore chiede di spostare la partita (avviso «Richiesta di spostamento»), il gestore risponde con answer_move_request: accettare richiede la sua conferma esplicita (un «sì» all'avviso), rifiutare no. Non accettare mai al posto del gestore.",
+  ];
+  const moveRules = ctx.moveRequests ? (role === "player" ? playerMoveRules : gestoreMoveRules) : [];
+  return [head, ...common, ...(role === "player" ? playerRules : gestoreRules), ...moveRules, ctx.userBlock, ctx.confirmationBlock]
     .filter(Boolean)
     .join("\n");
 }

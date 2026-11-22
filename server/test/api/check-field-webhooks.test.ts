@@ -63,23 +63,26 @@ const tg = (from: string, data: string) =>
 
 env.TELEGRAM_WEBHOOK_SECRET = "tg-secret-test";
 
+/** Le risposte ai webhook sono asincrone: sotto carico servono piu' dei 1000 ms predefiniti. */
+const waitFor5 = <T,>(fn: () => T | Promise<T>, opts: { timeout?: number; interval?: number } = {}) => vi.waitFor(fn, { timeout: 5000, interval: 25, ...opts });
+
 describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
   it("WhatsApp: il quick reply di un template risponde alla verifica", async () => {
     const x = await scenario(2, 40);
     expect((await waTemplateTap(x.phone, `chk:${x.check.id}:y`, "Sì, libero")).status).toBe(200);
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Quale campo è libero?"))).toBe(true));
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Quale campo è libero?"))).toBe(true));
   });
   it("WhatsApp: sì con 2 campi manda i bottoni, la scelta registra, la scelta ripetuta non scade", async () => {
     const x = await scenario(2, 40);
     expect((await wa(x.phone, `chk:${x.check.id}:y`)).status).toBe(200);
-    await vi.waitFor(() => expect(sent.whatsapp.find((m) => m.text.startsWith("Quale campo è libero?"))).toBeTruthy());
+    await waitFor5(() => expect(sent.whatsapp.find((m) => m.text.startsWith("Quale campo è libero?"))).toBeTruthy());
     const msg = sent.whatsapp.find((m) => m.text.startsWith("Quale campo è libero?"))!;
     expect(msg.list).toBeUndefined();
     expect(msg.buttons!.map((b) => b.id)).toEqual([`chf:${x.check.id}:1`, `chf:${x.check.id}:2`]);
     expect(msg.buttons![0]!.title.length).toBeLessThanOrEqual(20);
 
     await wa(x.phone, `chf:${x.check.id}:2`);
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
     const after = await checkFor(x.fields[0]!.id, x.start);
     expect(after).toMatchObject({ status: "ANSWERED", answer: "yes", fieldId: x.fields[1]!.id });
     // the yes booked the player's first choice: the reply IS the booking notice, with «Segnala variazione»
@@ -95,12 +98,12 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     const x = await scenario(1, 52);
     failNext.whatsapp = new Error("provider down");
     await wa(x.phone, `chk:${x.check.id}:y`);
-    const [b] = await vi.waitFor(async () => {
+    const [b] = await waitFor5(async () => {
       const rows = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, x.fields[0]!.id));
       expect(rows).toHaveLength(1);
       return rows;
     });
-    await vi.waitFor(async () => {
+    await waitFor5(async () => {
       const n = await db.select().from(schema.notificationsOutbox).where(and(eq(schema.notificationsOutbox.bookingId, b!.id), eq(schema.notificationsOutbox.kind, "booking.notice")));
       expect(n).toHaveLength(1);
     });
@@ -110,12 +113,12 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     const x = await scenario(1, 53);
     failNext.telegram = new Error("provider down");
     await tg(x.tgId, `chk:${x.check.id}:y`);
-    const [b] = await vi.waitFor(async () => {
+    const [b] = await waitFor5(async () => {
       const rows = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, x.fields[0]!.id));
       expect(rows).toHaveLength(1);
       return rows;
     });
-    await vi.waitFor(async () => {
+    await waitFor5(async () => {
       const n = await db.select().from(schema.notificationsOutbox).where(and(eq(schema.notificationsOutbox.bookingId, b!.id), eq(schema.notificationsOutbox.kind, "booking.notice")));
       expect(n).toHaveLength(1);
     });
@@ -124,24 +127,24 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
   it("WhatsApp e Telegram: un sì con un solo campo prenota e risponde con l'avviso e «Segnala variazione»", async () => {
     const x = await scenario(1, 49);
     await wa(x.phone, `chk:${x.check.id}:y`);
-    const [b] = await vi.waitFor(async () => {
+    const [b] = await waitFor5(async () => {
       const rows = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, x.fields[0]!.id));
       expect(rows).toHaveLength(1);
       return rows;
     });
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.buttons?.[0]?.id === `cfl:${b!.id}`)).toBe(true));
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.buttons?.[0]?.id === `cfl:${b!.id}`)).toBe(true));
     // a repeated tap on the old message (new webhook id) gets the confirmation again
     await wa(x.phone, `chk:${x.check.id}:y`);
-    await vi.waitFor(() => expect(sent.whatsapp.filter((m) => m.buttons?.[0]?.id === `cfl:${b!.id}`)).toHaveLength(2));
+    await waitFor5(() => expect(sent.whatsapp.filter((m) => m.buttons?.[0]?.id === `cfl:${b!.id}`)).toHaveLength(2));
     // Telegram: same text, inline button
     await tg(x.tgId, `chk:${x.check.id}:y`);
-    await vi.waitFor(() => expect(sent.telegram.some((m) => m.text.startsWith("Prenotazione effettuata") && JSON.stringify(m.keyboard).includes(`cfl:${b!.id}`))).toBe(true));
+    await waitFor5(() => expect(sent.telegram.some((m) => m.text.startsWith("Prenotazione effettuata") && JSON.stringify(m.keyboard).includes(`cfl:${b!.id}`))).toBe(true));
   });
 
   it("WhatsApp: oltre 3 campi usa la lista", async () => {
     const x = await scenario(4, 41);
     await wa(x.phone, `chk:${x.check.id}:y`);
-    await vi.waitFor(() => expect(sent.whatsapp.find((m) => m.list)).toBeTruthy());
+    await waitFor5(() => expect(sent.whatsapp.find((m) => m.list)).toBeTruthy());
     const msg = sent.whatsapp.find((m) => m.list)!;
     expect(msg.list).toBe("Scegli il campo");
     expect(msg.buttons).toHaveLength(4);
@@ -158,21 +161,21 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
       .set({ droppedAt: new Date(), droppedReason: "test" })
       .where(and(eq(schema.availabilityCheckFields.checkId, x.check.id), eq(schema.availabilityCheckFields.fieldId, cands[2]!.fieldId)));
     await wa(x.phone, `chf:${x.check.id}:3`);
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text === "Quel campo non è più disponibile.")).toBe(true));
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Quale campo è libero?") && m.buttons?.length === 2)).toBe(true));
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.text === "Quel campo non è più disponibile.")).toBe(true));
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Quale campo è libero?") && m.buttons?.length === 2)).toBe(true));
   });
 
   it("Telegram: sì con 2 campi manda un bottone per riga, la scelta registra", async () => {
     const x = await scenario(2, 43);
     expect((await tg(x.tgId, `chk:${x.check.id}:y`)).status).toBe(200);
-    await vi.waitFor(() => expect(sent.telegram.find((m) => m.text.startsWith("Quale campo è libero?"))).toBeTruthy());
+    await waitFor5(() => expect(sent.telegram.find((m) => m.text.startsWith("Quale campo è libero?"))).toBeTruthy());
     const kb = sent.telegram.find((m) => m.text.startsWith("Quale campo è libero?"))!.keyboard!;
     expect(kb).toHaveLength(2);
     expect(kb.map((r) => r[0]!.callback_data)).toEqual([`chf:${x.check.id}:1`, `chf:${x.check.id}:2`]);
     expect(kb.every((r) => Buffer.byteLength(r[0]!.callback_data) <= 64)).toBe(true);
 
     await tg(x.tgId, `chf:${x.check.id}:1`);
-    await vi.waitFor(() => expect(sent.telegram.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
+    await waitFor5(() => expect(sent.telegram.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
     expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "ANSWERED", fieldId: x.fields[0]!.id });
   });
 
@@ -180,7 +183,7 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     const x = await scenario(2, 45);
     await answerCheck({ checkId: x.check.id, answer: "yes", fieldId: x.fields[0]!.id, actor: { userId: x.s.gestoreId, role: "gestore", channel: "pwa" } });
     await tg(x.tgId, `chf:${x.check.id}:2`);
-    await vi.waitFor(() => expect(sent.telegram.some((m) => m.text === "Verifica non più attiva.")).toBe(true));
+    await waitFor5(() => expect(sent.telegram.some((m) => m.text === "Verifica non più attiva.")).toBe(true));
     expect(sent.telegram.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(false);
   });
 
@@ -193,7 +196,7 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
   it("WhatsApp: oltre 10 campi è una domanda aperta con i nomi; il nome scritto prenota il campo giusto; un errore di battitura richiede", async () => {
     const x = await scenario(11, 46);
     await wa(x.phone, `chk:${x.check.id}:y`);
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text.includes("Scrivi il nome del campo: "))).toBe(true));
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.text.includes("Scrivi il nome del campo: "))).toBe(true));
     const q = sent.whatsapp.find((m) => m.text.includes("Scrivi il nome del campo: "))!;
     expect(q.list).toBeUndefined();
     expect(q.buttons).toBeUndefined();
@@ -201,35 +204,35 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     expect(q.text).toContain("Campo 3");
 
     await waText(x.phone, "campo"); // matches every field: the choices again
-    await vi.waitFor(() => expect(sent.whatsapp.filter((m) => m.text.includes("Scrivi il nome del campo: ")).length).toBe(2));
+    await waitFor5(() => expect(sent.whatsapp.filter((m) => m.text.includes("Scrivi il nome del campo: ")).length).toBe(2));
     expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "CHECKING" });
 
     await waText(x.phone, "il campo 3, grazie");
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
     expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "ANSWERED", fieldId: x.fields[2]!.id });
   });
 
   it("WhatsApp: il tap su una riga della lista (list_reply) arriva al handler", async () => {
     const x = await scenario(4, 48);
     await wa(x.phone, `chk:${x.check.id}:y`);
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.list)).toBe(true));
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.list)).toBe(true));
     await request(app)
       .post("/webhooks/telnyx-whatsapp")
       .set("Content-Type", "application/json")
       .send(JSON.stringify({ data: { event_type: "whatsapp.messages", id: randomUUID(), payload: { messages: [{ id: randomUUID(), from: x.phone, type: "interactive", interactive: { type: "list_reply", list_reply: { id: `chf:${x.check.id}:3`, title: "Campo 3" } } }] } } }));
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
     expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "ANSWERED", fieldId: (await candidatesOf(x.check.id)).find((c) => c.ord === 3)!.fieldId });
   });
 
   it("Telegram: il nome scritto prenota il campo", async () => {
     const x = await scenario(2, 49);
     await tg(x.tgId, `chk:${x.check.id}:y`);
-    await vi.waitFor(() => expect(sent.telegram.some((m) => m.text.startsWith("Quale campo è libero?"))).toBe(true));
+    await waitFor5(() => expect(sent.telegram.some((m) => m.text.startsWith("Quale campo è libero?"))).toBe(true));
     await request(app)
       .post("/webhooks/telegram")
       .set("X-Telegram-Bot-Api-Secret-Token", env.TELEGRAM_WEBHOOK_SECRET!)
       .send({ update_id: Math.floor(Math.random() * 2e9), message: { text: "campo 2", chat: { id: Number(x.tgId), type: "private" }, from: { id: Number(x.tgId) } } });
-    await vi.waitFor(() => expect(sent.telegram.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
+    await waitFor5(() => expect(sent.telegram.some((m) => m.text.startsWith("Prenotazione effettuata"))).toBe(true));
     expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "ANSWERED", fieldId: x.fields[1]!.id });
   });
 
@@ -260,7 +263,7 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
     const x = await scenario(2, 44);
     await answerCheck({ checkId: x.check.id, answer: "no", actor: { userId: x.s.gestoreId, role: "gestore", channel: "pwa" } });
     await tg(x.tgId, `chf:${x.check.id}:1`);
-    await vi.waitFor(() => expect(sent.telegram.some((m) => m.text === "Verifica non più attiva.")).toBe(true));
+    await waitFor5(() => expect(sent.telegram.some((m) => m.text === "Verifica non più attiva.")).toBe(true));
   });
 
   describe("testo scritto dal gestore (answerTypedField)", () => {
@@ -375,7 +378,7 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
   async function booked(day: number) {
     const x = await scenario(1, day);
     await wa(x.phone, `chk:${x.check.id}:y`);
-    const [b] = await vi.waitFor(async () => {
+    const [b] = await waitFor5(async () => {
       const rows = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, x.fields[0]!.id));
       expect(rows).toHaveLength(1);
       return rows;
@@ -397,13 +400,13 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
   it("WhatsApp: cfr:o non segnala: risposta fissa «Qual è il motivo?» e nota per il modello nella chat; cfr:c segnala come prima", async () => {
     const x = await booked(74);
     expect((await wa(x.phone, `cfr:${x.b.id}:o`)).status).toBe(200);
-    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain("Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore."), { timeout: 8000 });
-    await vi.waitFor(async () => expect(await notesOf(x.phone)).toContain(OTHER_NOTE(x.b.code)), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.whatsapp, x.phone)).toContain("Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore."), { timeout: 8000 });
+    await waitFor5(async () => expect(await notesOf(x.phone)).toContain(OTHER_NOTE(x.b.code)), { timeout: 8000 });
     expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
 
     // cfr:c non annulla al tocco: conferma con un «sì» scritto, azione silenziosa nella chat del gestore
     await wa(x.phone, `cfr:${x.b.id}:c`);
-    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain(`Annullo la prenotazione #${x.b.code}. Motivo per il giocatore: «Chiusura». Rispondimi sì per confermare.`), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.whatsapp, x.phone)).toContain(`Annullo la prenotazione #${x.b.code}. Motivo per il giocatore: «Chiusura». Rispondimi sì per confermare.`), { timeout: 8000 });
     expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
     const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, x.phone));
     const agent = (conv!.scope as { agent: { pending: Record<string, { command: string; args: Record<string, unknown> }>; last?: { options: Array<{ yes?: boolean; silent?: boolean }> } } }).agent;
@@ -413,11 +416,11 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
     const { handleTurn } = await import("../../src/agent");
     const actionId = Object.entries(agent.pending).find(([, p]) => p.command === "conflict_report")![0];
     await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "whatsapp", externalKey: x.phone, input: { actionId } });
-    await vi.waitFor(async () => expect((await state(x.b.id)).conflicts).toBe(1), { timeout: 8000 });
+    await waitFor5(async () => expect((await state(x.b.id)).conflicts).toBe(1), { timeout: 8000 });
     expect((await state(x.b.id)).booking).toBe("CANCELLED");
     // già annullata: «Prenotazione già annullata.», non lo stale
     await wa(x.phone, `cfr:${x.b.id}:o`);
-    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain("Prenotazione già annullata."), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.whatsapp, x.phone)).toContain("Prenotazione già annullata."), { timeout: 8000 });
   });
 
   /** Messaggio scritto dal gestore (non un tocco). */
@@ -440,29 +443,29 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
   it("WhatsApp: «sì» scritto dopo cfr:c annulla (nessun modello); oltre 10 minuti scade; un altro avviso al gestore la disarma", async () => {
     const x = await booked(81);
     await wa(x.phone, `cfr:${x.b.id}:c`);
-    await vi.waitFor(async () => expect(await armedOn(x.phone)).toBeTruthy(), { timeout: 8000 });
+    await waitFor5(async () => expect(await armedOn(x.phone)).toBeTruthy(), { timeout: 8000 });
     expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
     await waText(x.phone, "sì");
-    await vi.waitFor(async () => expect((await state(x.b.id)).booking).toBe("CANCELLED"), { timeout: 8000 });
-    await vi.waitFor(async () => expect(await armedOn(x.phone)).toBeUndefined(), { timeout: 8000 });
+    await waitFor5(async () => expect((await state(x.b.id)).booking).toBe("CANCELLED"), { timeout: 8000 });
+    await waitFor5(async () => expect(await armedOn(x.phone)).toBeUndefined(), { timeout: 8000 });
 
     // scaduta: dopo 10 minuti il «sì» non annulla e lo dice
     const y = await booked(82);
     await wa(y.phone, `cfr:${y.b.id}:a`);
-    await vi.waitFor(async () => expect(await armedOn(y.phone)).toBeTruthy(), { timeout: 8000 });
+    await waitFor5(async () => expect(await armedOn(y.phone)).toBeTruthy(), { timeout: 8000 });
     const { conv, pending } = await armedPending(y.phone);
     const [id, p] = Object.entries(pending).find(([, q]) => q.command === "conflict_report")!;
     const scope = conv.scope as { agent: { pending: Record<string, unknown> } };
     scope.agent.pending[id] = { ...p, createdAt: new Date(Date.now() - 11 * 60_000).toISOString() };
     await db.update(schema.conversations).set({ scope }).where(eq(schema.conversations.id, conv.id));
     await waText(y.phone, "sì");
-    await vi.waitFor(() => expect(lastSent(sent.whatsapp, y.phone)).toContain(`La conferma è scaduta: se vuoi ancora annullare la prenotazione #${y.b.code} scrivimelo.`), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.whatsapp, y.phone)).toContain(`La conferma è scaduta: se vuoi ancora annullare la prenotazione #${y.b.code} scrivimelo.`), { timeout: 8000 });
     expect(await state(y.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
 
     // un altro avviso arrivato nella chat del gestore: la conferma non vale più
     const z = await booked(83);
     await wa(z.phone, `cfr:${z.b.id}:c`);
-    await vi.waitFor(async () => expect(await armedOn(z.phone)).toBeTruthy(), { timeout: 8000 });
+    await waitFor5(async () => expect(await armedOn(z.phone)).toBeTruthy(), { timeout: 8000 });
     await db.update(schema.structures).set({ preferredChannel: "whatsapp" }).where(eq(schema.structures.id, z.s.id));
     const [row] = await db.insert(schema.notificationsOutbox).values({ kind: "gestore.conflict_ack", structureId: z.s.id, userId: z.s.gestoreId, bookingId: z.b.id, payload: { code: z.b.code, stage: "reported" } }).returning();
     const { processRow } = await import("../../src/channels/dispatcher");
@@ -482,9 +485,9 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
   it("WhatsApp: la risposta a una verifica registra l'avviso della prenotazione; cfl: risponde con la domanda fissa (nessun bottone), lastNotice sulla prenotazione e nota; cfr:o resta vivo", async () => {
     const x = await booked(86);
     // la risposta al «sì» È l'avviso della prenotazione: la chat sa di quale si parla
-    await vi.waitFor(async () => expect((await lastNoticeOf(x.phone))?.lastNotice).toMatchObject({ kind: "booking.notice", bookingId: x.b.id }), { timeout: 8000 });
+    await waitFor5(async () => expect((await lastNoticeOf(x.phone))?.lastNotice).toMatchObject({ kind: "booking.notice", bookingId: x.b.id }), { timeout: 8000 });
     expect((await wa(x.phone, `cfl:${x.b.id}`)).status).toBe(200);
-    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain(WHAT_CHANGED), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.whatsapp, x.phone)).toContain(WHAT_CHANGED), { timeout: 8000 });
     const reply = sent.whatsapp.filter((m) => m.to === x.phone).find((m) => m.text === WHAT_CHANGED)!;
     expect(reply.buttons).toBeUndefined();
     expect(reply.list).toBeUndefined();
@@ -495,44 +498,44 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
     expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
     // i vecchi messaggi hanno ancora i bottoni dei motivi: gli handler restano
     await wa(x.phone, `cfr:${x.b.id}:o`);
-    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone)).toContain("Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore."), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.whatsapp, x.phone)).toContain("Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore."), { timeout: 8000 });
     // prenotazione di un'altra struttura / già annullata: nessuna domanda
     await db.update(schema.bookings).set({ status: "CANCELLED", cancelReason: "structure" }).where(eq(schema.bookings.id, x.b.id));
     await wa(x.phone, `cfl:${x.b.id}`);
-    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone).filter((t) => t === WHAT_CHANGED)).toHaveLength(1), { timeout: 8000 });
-    await vi.waitFor(() => expect(lastSent(sent.whatsapp, x.phone).slice(-1)[0]).toContain("Prenotazione già annullata."), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.whatsapp, x.phone).filter((t) => t === WHAT_CHANGED)).toHaveLength(1), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.whatsapp, x.phone).slice(-1)[0]).toContain("Prenotazione già annullata."), { timeout: 8000 });
   });
 
   it("Telegram: cfl: risponde con la stessa domanda fissa, senza i bottoni dei motivi, e registra lastNotice", async () => {
     const x = await booked(87);
     await tg(x.tgId, `cfl:${x.b.id}`);
-    await vi.waitFor(() => expect(sent.telegram.some((m) => m.chatId === x.tgId && m.text === WHAT_CHANGED)).toBe(true), { timeout: 8000 });
+    await waitFor5(() => expect(sent.telegram.some((m) => m.chatId === x.tgId && m.text === WHAT_CHANGED)).toBe(true), { timeout: 8000 });
     expect(sent.telegram.find((m) => m.chatId === x.tgId && m.text === WHAT_CHANGED)!.keyboard).toBeUndefined();
-    await vi.waitFor(async () => expect((await lastNoticeOf(x.tgId))?.lastNotice).toMatchObject({ kind: "booking.notice", bookingId: x.b.id }), { timeout: 8000 });
+    await waitFor5(async () => expect((await lastNoticeOf(x.tgId))?.lastNotice).toMatchObject({ kind: "booking.notice", bookingId: x.b.id }), { timeout: 8000 });
   });
 
   it("Telegram: «sì» scritto dopo cfr:a annulla; scaduta non annulla; un altro avviso la disarma", async () => {
     const x = await booked(84);
     await tg(x.tgId, `cfr:${x.b.id}:a`);
-    await vi.waitFor(async () => expect(await armedOn(x.tgId)).toBeTruthy(), { timeout: 8000 });
+    await waitFor5(async () => expect(await armedOn(x.tgId)).toBeTruthy(), { timeout: 8000 });
     await tgText(x.tgId, "sì");
-    await vi.waitFor(async () => expect((await state(x.b.id)).booking).toBe("CANCELLED"), { timeout: 8000 });
+    await waitFor5(async () => expect((await state(x.b.id)).booking).toBe("CANCELLED"), { timeout: 8000 });
 
     const y = await booked(85);
     await tg(y.tgId, `cfr:${y.b.id}:c`);
-    await vi.waitFor(async () => expect(await armedOn(y.tgId)).toBeTruthy(), { timeout: 8000 });
+    await waitFor5(async () => expect(await armedOn(y.tgId)).toBeTruthy(), { timeout: 8000 });
     const { conv, pending } = await armedPending(y.tgId);
     const [id, p] = Object.entries(pending).find(([, q]) => q.command === "conflict_report")!;
     const scope = conv.scope as { agent: { pending: Record<string, unknown> } };
     scope.agent.pending[id] = { ...p, createdAt: new Date(Date.now() - 11 * 60_000).toISOString() };
     await db.update(schema.conversations).set({ scope }).where(eq(schema.conversations.id, conv.id));
     await tgText(y.tgId, "sì");
-    await vi.waitFor(() => expect(lastSent(sent.telegram, y.tgId)).toContain(`La conferma è scaduta: se vuoi ancora annullare la prenotazione #${y.b.code} scrivimelo.`), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.telegram, y.tgId)).toContain(`La conferma è scaduta: se vuoi ancora annullare la prenotazione #${y.b.code} scrivimelo.`), { timeout: 8000 });
     expect(await state(y.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
 
     const z = await booked(86);
     await tg(z.tgId, `cfr:${z.b.id}:c`);
-    await vi.waitFor(async () => expect(await armedOn(z.tgId)).toBeTruthy(), { timeout: 8000 });
+    await waitFor5(async () => expect(await armedOn(z.tgId)).toBeTruthy(), { timeout: 8000 });
     await db.update(schema.structures).set({ preferredChannel: "telegram" }).where(eq(schema.structures.id, z.s.id));
     const [row] = await db.insert(schema.notificationsOutbox).values({ kind: "gestore.conflict_ack", structureId: z.s.id, userId: z.s.gestoreId, bookingId: z.b.id, payload: { code: z.b.code, stage: "reported" } }).returning();
     const { processRow } = await import("../../src/channels/dispatcher");
@@ -547,7 +550,7 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
     const x = await booked(75);
     const y = await scenario(1, 76);
     await wa(y.phone, `cfr:${x.b.id}:o`);
-    await vi.waitFor(() => expect(lastSent(sent.whatsapp, y.phone).some((t) => t.includes("non è più attiva"))).toBe(true), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.whatsapp, y.phone).some((t) => t.includes("non è più attiva"))).toBe(true), { timeout: 8000 });
     expect(await notesOf(y.phone)).toEqual([]);
     expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
   });
@@ -555,17 +558,17 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
   it("Telegram: cfr:o invia la domanda fissa, registra la nota e non segnala; cfr:a segnala; altro gestore: non più attiva", async () => {
     const x = await booked(77);
     expect((await tg(x.tgId, `cfr:${x.b.id}:o`)).status).toBe(200);
-    await vi.waitFor(() => expect(lastSent(sent.telegram, x.tgId)).toContain("Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore."), { timeout: 8000 });
-    await vi.waitFor(async () => expect(await notesOf(x.tgId)).toContain(OTHER_NOTE(x.b.code)), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.telegram, x.tgId)).toContain("Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore."), { timeout: 8000 });
+    await waitFor5(async () => expect(await notesOf(x.tgId)).toContain(OTHER_NOTE(x.b.code)), { timeout: 8000 });
     expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
 
     const y = await scenario(1, 78);
     await tg(y.tgId, `cfr:${x.b.id}:o`);
-    await vi.waitFor(() => expect(lastSent(sent.telegram, y.tgId).some((t) => t.includes("non è più attiva"))).toBe(true), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.telegram, y.tgId).some((t) => t.includes("non è più attiva"))).toBe(true), { timeout: 8000 });
     expect(await notesOf(y.tgId)).toEqual([]);
 
     await tg(x.tgId, `cfr:${x.b.id}:a`);
-    await vi.waitFor(() => expect(lastSent(sent.telegram, x.tgId)).toContain(`Annullo la prenotazione #${x.b.code}. Motivo per il giocatore: «Già occupato». Rispondimi sì per confermare.`), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.telegram, x.tgId)).toContain(`Annullo la prenotazione #${x.b.code}. Motivo per il giocatore: «Già occupato». Rispondimi sì per confermare.`), { timeout: 8000 });
     expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
   });
 

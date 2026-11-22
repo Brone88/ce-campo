@@ -61,6 +61,9 @@ export const EnvSchema = z.object({
   // Strutture per singola ricerca: off = ordine e spunte non si cambiano durante la prenotazione (Trello #77, poi #71)
   PER_SEARCH_STRUCTURES: flag(true),
 
+  // Richieste di spostamento della partita (Trello #79/#80): dipendono da template e assistente vocale, spente di default
+  MOVE_REQUESTS: flag(false),
+
   // Account
   ACCOUNT_DELETION_GRACE_DAYS: z.preprocess(empty, z.coerce.number().int().min(0).default(30)),
 
@@ -94,6 +97,8 @@ export const EnvSchema = z.object({
   TELNYX_WA_TEMPLATE_EXHAUSTED: str(),
   TELNYX_WA_TEMPLATE_BOOKING_NOTE: str(),
   TELNYX_WA_TEMPLATE_BOOKING_CANCELLED: str(),
+  TELNYX_WA_TEMPLATE_MOVE_REQUEST: str(),
+  TELNYX_WA_TEMPLATE_MOVE_RESULT: str(),
   TELNYX_WA_TEMPLATE_LANG: strDefault("it"),
   TELNYX_ASSISTANT_ID: str(),
   TELNYX_VOICE_APP_ID: str(),
@@ -261,6 +266,7 @@ export function computeFeatures(e: Env): AppConfig["features"] {
   return {
     providers: computeProviders(e),
     perSearchStructures: e.PER_SEARCH_STRUCTURES,
+    moveRequests: e.MOVE_REQUESTS,
   };
 }
 

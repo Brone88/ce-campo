@@ -493,7 +493,7 @@ describe("production surface", () => {
     expect((await request(app).get("/api/me").set("X-Dev-User-Id", p.id)).status).toBe(401);
     expect((await as(p.id).get("/api/me")).status).toBe(200);
     const config = (await request(app).get("/api/config")).body;
-    expect(Object.keys(config.features).sort()).toEqual(["perSearchStructures", "providers"]);
+    expect(Object.keys(config.features).sort()).toEqual(["moveRequests", "perSearchStructures", "providers"]);
     // lo stato dell'abbonamento non si cambia piu' dal lato gestore
     expect((await as(p.id).put("/api/gestore/service-state").send({ serviceState: "active" })).status).toBeGreaterThanOrEqual(400);
   });

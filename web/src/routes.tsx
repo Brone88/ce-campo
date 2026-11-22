@@ -7,6 +7,7 @@ import { SearchRecap } from "./pages/player/SearchRecap";
 import { SearchProgress } from "./pages/player/SearchProgress";
 import { History } from "./pages/player/History";
 import { BookingDetail } from "./pages/player/BookingDetail";
+import { MoveRequest } from "./pages/player/MoveRequest";
 import { Account } from "./pages/player/Account";
 import { Position } from "./pages/player/Position";
 import { Prefs } from "./pages/player/Prefs";
@@ -64,6 +65,7 @@ export const routes: AppRoute[] = [
   { path: "/prenota/ricerca/:id", element: <SearchProgress />, access: "player" },
   { path: "/storico", element: <History />, access: "player" },
   { path: "/storico/:bookingId", element: <BookingDetail />, access: "player" },
+  { path: "/storico/:bookingId/sposta", element: <MoveRequest />, access: "player" },
   { path: "/account", element: <Account />, access: "player" },
   { path: "/account/canali", element: <Channels />, access: "player" },
   { path: "/account/preferenze", element: <Prefs />, access: "player" },

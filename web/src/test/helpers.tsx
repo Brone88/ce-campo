@@ -10,6 +10,7 @@ export const testConfig = (over: Partial<AppConfig> = {}): AppConfig => ({
   features: {
     providers: {} as AppConfig["features"]["providers"],
     perSearchStructures: true,
+    moveRequests: false,
   },
   vapidPublicKey: null,
   ...over,

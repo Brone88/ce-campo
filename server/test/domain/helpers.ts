@@ -46,6 +46,7 @@ export function resetConfig() {
     phoneRetryIntervalMin: 10,
     phoneRetryMax: 3,
     perSearchStructures: true,
+    moveRequests: false,
   });
 }
 

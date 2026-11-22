@@ -639,6 +639,54 @@ export const notices = pgTable(
   (t) => [index("notices_booking_active_idx").on(t.bookingId).where(sql`${t.removedAt} IS NULL`)],
 );
 
+/**
+ * Richieste di spostamento (Trello #79/#80, docs/01 §8): una sola `pending` per prenotazione. La prenotazione resta com'e'
+ * finche' la controparte non accetta; il nuovo orario e' bloccato da una riga `external_events` (`source='move_hold'`).
+ */
+export const changeRequests = pgTable(
+  "change_requests",
+  {
+    id: id(),
+    bookingId: uuid("booking_id")
+      .notNull()
+      .references(() => bookings.id),
+    structureId: uuid("structure_id")
+      .notNull()
+      .references(() => structures.id),
+    requestedBy: text("requested_by", { enum: ["player", "gestore"] as const }).notNull(),
+    requestedByUserId: uuid("requested_by_user_id").references(() => users.id),
+    fromFieldId: uuid("from_field_id")
+      .notNull()
+      .references(() => fields.id),
+    fromStartAt: ts("from_start_at").notNull(),
+    fromEndAt: ts("from_end_at").notNull(),
+    toFieldId: uuid("to_field_id")
+      .notNull()
+      .references(() => fields.id),
+    toStartAt: ts("to_start_at").notNull(),
+    toEndAt: ts("to_end_at").notNull(),
+    toPriceCents: integer("to_price_cents").notNull(),
+    note: text("note"),
+    status: text("status", { enum: ["pending", "accepted", "declined", "expired", "cancelled"] as const })
+      .notNull()
+      .default("pending"),
+    declineReason: text("decline_reason"),
+    holdEventId: uuid("hold_event_id").references(() => externalEvents.id),
+    /** Quando parte la chiamata di ripiego alla controparte (S6b); `phoneAttempts` conta i tentativi. */
+    fallbackAt: ts("fallback_at"),
+    phoneAttempts: integer("phone_attempts").notNull().default(0),
+    expiresAt: ts("expires_at").notNull(),
+    createdAt: createdAt(),
+    resolvedAt: ts("resolved_at"),
+    resolvedByUserId: uuid("resolved_by_user_id").references(() => users.id),
+    resolvedChannel: text("resolved_channel"),
+  },
+  (t) => [
+    uniqueIndex("change_requests_pending_uq").on(t.bookingId).where(sql`${t.status} = 'pending'`),
+    index("change_requests_status_idx").on(t.status, t.expiresAt),
+  ],
+);
+
 /* ───────────────────────── Notifiche, audit, idempotenza ───────────────────────── */
 
 export const notificationsOutbox = pgTable(

@@ -395,3 +395,43 @@ describe("email layout", () => {
     expect(html.indexOf("<img")).toBeLessThan(html.indexOf("<p>ciao</p>"));
   });
 });
+
+describe("spostamento della partita (Trello #79/#80 S6a)", () => {
+  const base = { requestId: CHECK, bookingId: CHECK, code: "CC-7K4M", structureName: "Sporting", fieldName: "Campo 1", startAt: "2026-11-06T19:00:00Z", endAt: "2026-11-06T20:30:00Z" };
+
+  it("gestore.move_request: testo del piano, nessun bottone, template richiesta_spostamento con 5 parametri", () => {
+    const r = renderNotification("gestore.move_request", { ...base, counterpartName: "Luca Rossi", toStartAt: "2026-11-06T21:00:00Z", toEndAt: "2026-11-06T22:30:00Z", note: "Posso un'ora dopo?" }, brand);
+    expect(r.title).toBe("Richiesta di spostamento");
+    expect(r.buttons).toEqual([]);
+    const lines = r.text.split("\n");
+    expect(lines[0]).toBe("Richiesta di spostamento #CC-7K4M");
+    expect(lines).toContain("Da: Luca Rossi");
+    expect(lines).toContain("Campo: Sporting · Campo 1");
+    expect(lines.some((l) => l.startsWith("Orario attuale: "))).toBe(true);
+    expect(lines.some((l) => l.startsWith("Nuovo orario proposto: "))).toBe(true);
+    expect(lines).toContain("Messaggio: «Posso un'ora dopo?»");
+    expect(lines.at(-1)).toBe("Rispondimi sì o no. Finché non rispondi la prenotazione resta com'è.");
+    expect(r.waTemplate).toMatchObject({ key: "moveRequest", quickReplies: [] });
+    expect(r.waTemplate!.bodyParams).toHaveLength(5);
+    expect(r.waTemplate!.bodyParams[1]).toBe("Luca Rossi");
+  });
+
+  it("player.move_result: accettata, rifiutata, scaduta; template esito_spostamento con 4 parametri e l'esito in parole", () => {
+    const acc = renderNotification("player.move_result", { ...base, outcome: "accepted" }, brand);
+    expect(acc.title).toBe("Esito dello spostamento");
+    expect(acc.text).toMatch(/^Spostamento accettato #CC-7K4M\. La prenotazione ora è .+, Sporting · Campo 1\.$/);
+    expect(acc.waTemplate).toMatchObject({ key: "moveResult", quickReplies: [] });
+    expect(acc.waTemplate!.bodyParams[1]).toBe("accettata");
+    const dec = renderNotification("player.move_result", { ...base, outcome: "declined" }, brand);
+    expect(dec.text).toMatch(/^La struttura non ha accettato lo spostamento #CC-7K4M\. La prenotazione resta .+\.$/);
+    expect(dec.waTemplate!.bodyParams[1]).toBe("rifiutata");
+    const exp = renderNotification("player.move_result", { ...base, outcome: "expired" }, brand);
+    expect(exp.text).toMatch(/^Nessuna risposta alla richiesta di spostamento #CC-7K4M\. La prenotazione resta .+\.$/);
+    expect(exp.waTemplate!.bodyParams[1]).toBe("scaduta senza risposta");
+    for (const r of [acc, dec, exp]) {
+      expect(r.buttons).toEqual([]);
+      expect(r.waTemplate!.bodyParams).toHaveLength(4);
+      expect(r.waTemplate!.bodyParams.every((x) => x.length > 0)).toBe(true);
+    }
+  });
+});

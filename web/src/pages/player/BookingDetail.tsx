@@ -7,6 +7,7 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
+import { useFeatures } from "../../config/ConfigProvider";
 import { api, errorCode, newIdempotencyKey } from "../../core/api";
 import { conflictReasonText } from "../../core/conflictReason";
 import { dayOf, euro, minutesBetween, rangeOf, timeOf } from "../../core/format";
@@ -22,6 +23,7 @@ export function BookingDetail() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { bookingId = "" } = useParams();
+  const moveRequests = useFeatures().moveRequests;
 
   const query = useQuery({ queryKey: ["bookings", bookingId], queryFn: async () => (await api.player.booking(bookingId)).booking });
   const b = query.data;
@@ -66,6 +68,20 @@ export function BookingDetail() {
       else if (code === "not_active") toast(t("player.cancel.notActive"));
       else toast(t("err.generic"));
       setConfirming(false);
+      void qc.invalidateQueries({ queryKey: ["bookings"] });
+    },
+  });
+
+  // «Ritira la richiesta» di spostamento: una chiave per tentativo
+  const withdrawKey = useRef(newIdempotencyKey());
+  const withdraw = useMutation({
+    mutationFn: (requestId: string) => api.moveRequests.cancel(requestId, withdrawKey.current),
+    onSuccess: () => {
+      toast(t("player.move.withdrawn"));
+      void qc.invalidateQueries({ queryKey: ["bookings"] });
+    },
+    onError: () => {
+      toast(t("err.generic"));
       void qc.invalidateQueries({ queryKey: ["bookings"] });
     },
   });
@@ -181,6 +197,19 @@ export function BookingDetail() {
       {!conflict && !cancelled && (
         <div className={form.form}>
           <ActionButton href={directions}>{t("action.apri-indicazioni")}</ActionButton>
+          {moveRequests && !started && !b.moveRequest && (
+            <ActionButton variant="secondary" to={`/storico/${b.id}/sposta`}>
+              {t("player.move.action")}
+            </ActionButton>
+          )}
+          {moveRequests && b.moveRequest?.requestedBy === "player" && (
+            <>
+              <InfoNote>{t("player.move.pending", { slot: `${dayOf(b.moveRequest.toStartAt)} · ${rangeOf(b.moveRequest.toStartAt, b.moveRequest.toEndAt)}` })}</InfoNote>
+              <ActionButton variant="tertiary" disabled={withdraw.isPending} onClick={() => withdraw.mutate(b.moveRequest!.id)}>
+                {t("player.move.withdraw")}
+              </ActionButton>
+            </>
+          )}
           {b.notes.length === 0 && <InfoNote>{t("history.comunicazioni-sulla-partita-disponib")}</InfoNote>}
           <ActionButton variant="secondary" to="/prenota/modulo">
             {t("action.organizza-un-altra-partita")}

@@ -9,6 +9,7 @@ import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
 import { api, errorCode, newIdempotencyKey } from "../../core/api";
 import { conflictReasonText } from "../../core/conflictReason";
+import { useFeatures } from "../../config/ConfigProvider";
 import { dayOf, rangeOf, shortWhen, timeOf } from "../../core/format";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
@@ -50,10 +51,26 @@ export function GestoreBookingDetail() {
   const { id = "" } = useParams();
   const q = useGestoreBooking(id);
   const b = q.data;
+  const moveRequests = useFeatures().moveRequests;
   const removeNote = useMutation({
     mutationFn: (noteId: string) => api.gestore.removeBookingNote(id, noteId),
     onSuccess: () => void qc.invalidateQueries({ queryKey: GK.bookings }),
     onError: () => toast(t("err.generic")),
+  });
+
+  // risposta alla richiesta di spostamento del giocatore: una chiave per tentativo
+  const answerKey = useRef(newIdempotencyKey());
+  const answer = useMutation({
+    mutationFn: (a: { requestId: string; answer: "accept" | "decline" }) => api.moveRequests.answer(a.requestId, { answer: a.answer }, `${answerKey.current}:${a.answer}`),
+    onSuccess: (r, a) => {
+      toast(r.status === "declined" || a.answer === "decline" ? t("gestore.move.declined") : t("gestore.move.accepted"));
+      void qc.invalidateQueries({ queryKey: ["gestore"] });
+    },
+    onError: (e) => {
+      const code = errorCode(e);
+      toast(code === "not_available" ? t("gestore.move.notAvailable") : code === "not_pending" || code === "expired" ? t("gestore.move.stale") : t("err.generic"));
+      void qc.invalidateQueries({ queryKey: ["gestore"] });
+    },
   });
 
   if (!b) {
@@ -118,6 +135,24 @@ export function GestoreBookingDetail() {
                 }
               />
             ))}
+          </section>
+        )}
+        {moveRequests && b.status === "BOOKED" && b.moveRequest?.requestedBy === "player" && (
+          <section className={g.stack}>
+            <InfoNote>
+              {[
+                t("gestore.move.request", { slot: `${dayOf(b.moveRequest.toStartAt)} · ${rangeOf(b.moveRequest.toStartAt, b.moveRequest.toEndAt)}` }),
+                b.moveRequest.note ? t("gestore.move.note", { note: b.moveRequest.note }) : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            </InfoNote>
+            <ActionButton disabled={answer.isPending} onClick={() => answer.mutate({ requestId: b.moveRequest!.id, answer: "accept" })}>
+              {t("gestore.move.accept")}
+            </ActionButton>
+            <ActionButton variant="secondary" disabled={answer.isPending} onClick={() => answer.mutate({ requestId: b.moveRequest!.id, answer: "decline" })}>
+              {t("gestore.move.decline")}
+            </ActionButton>
           </section>
         )}
         {!conflict && b.status === "BOOKED" && (

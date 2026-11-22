@@ -107,6 +107,13 @@ export type ConflictReport = z.infer<typeof ConflictReportSchema>;
 export const BookingNoteSchema = z.object({ text: z.string().trim().min(3).max(300) });
 export type BookingNoteInput = z.infer<typeof BookingNoteSchema>;
 
+/** Richiesta di spostamento del giocatore (Trello #79/#80): nuovo inizio sullo stesso campo, messaggio facoltativo per la struttura. */
+export const MoveRequestSchema = z.object({ startAt: iso, note: z.string().trim().max(300).optional() });
+export type MoveRequestInput = z.infer<typeof MoveRequestSchema>;
+/** Risposta alla richiesta: il rifiuto puo' avere un motivo. */
+export const MoveAnswerSchema = z.object({ answer: z.enum(["accept", "decline"]), reason: z.string().trim().max(300).optional() });
+export type MoveAnswerInput = z.infer<typeof MoveAnswerSchema>;
+
 export const AcceptAlternativeSchema = z.object({ fieldId: uuid, authorized: z.literal(true) });
 export type AcceptAlternative = z.infer<typeof AcceptAlternativeSchema>;
 

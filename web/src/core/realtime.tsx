@@ -12,7 +12,7 @@ import { syncPushSubscription } from "./push";
 import { useMe } from "./session";
 import { useVapidPublicKey } from "../config/ConfigProvider";
 
-export const REALTIME_EVENTS = ["search.updated", "option.updated", "booking.committed", "check.created", "calendar.updated", "chat.message", "booking.updated"] as const;
+export const REALTIME_EVENTS = ["search.updated", "option.updated", "booking.committed", "check.created", "calendar.updated", "chat.message", "booking.updated", "move.requested"] as const;
 export type RealtimeEventType = (typeof REALTIME_EVENTS)[number];
 
 interface RealtimeEvent {
@@ -50,6 +50,10 @@ export function applyRealtimeEvent(qc: QueryClient, e: RealtimeEvent): void {
       break;
     case "check.created":
       inv("gestore", "checks");
+      break;
+    case "move.requested":
+      inv("gestore", "bookings");
+      inv("gestore", "calendar");
       break;
   }
 }

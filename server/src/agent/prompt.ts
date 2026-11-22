@@ -1,5 +1,6 @@
 /** Istruzioni di sistema del turno: ruolo, data/ora, contesto utente e conferme appena date. */
 import { getActiveSearch, getRecentNoAvailability, getSearch, verificationMissing } from "../domain";
+import { domainConfig } from "../domain/config";
 import { systemPrompt } from "./copy";
 import { publicDraft } from "./draft";
 import { calendarHint, euro, nowLabel, slotLabel } from "./format";
@@ -8,10 +9,13 @@ import {
   gestoreBookingsContext,
   gestoreFields,
   LAST_NOTICE_TTL_MS,
+  gestoreMoveRequestsContext,
+  moveRequestStillPending,
   pendingChecks,
   playerBookingsContext,
   playerContext,
   type GestoreBookingContext,
+  type GestoreMoveContext,
   type PlayerBookingContext,
 } from "./queries";
 import type { LastNotice } from "./state";
@@ -35,7 +39,7 @@ export function formatPlayerBookings(rows: PlayerBookingContext[]): string[] {
         `- ${codeOf(b.code)} · ${b.structureName} · ${b.fieldName} · ${slotLabel(b.startAt, b.endAt)} · ${PLAYER_STATUS[b.status] ?? b.status}`,
         b.notes ? ` · ${plural(b.notes, "avviso della struttura", "avvisi della struttura")}` : "",
         b.retryOffer ? " · offerta «cerca un altro campo alla stessa ora» ancora disponibile (retry_search dopo il sì)" : "",
-        b.pendingMove ? " · richiesta di spostamento in attesa" : "",
+        b.pendingMove ? ` · richiesta di spostamento in attesa della struttura (a ${slotLabel(new Date(b.pendingMove.toStartAt), new Date(b.pendingMove.toEndAt))}): la prenotazione resta com'è finché non risponde` : "",
       ].join(""),
     ),
   ];
@@ -72,6 +76,23 @@ export function formatGestoreBookings(rows: GestoreBookingContext[]): string[] {
         b.playerName ? ` · ${b.playerName}` : "",
         b.status !== "BOOKED" ? ` · ${GESTORE_STATUS[b.status] ?? b.status}` : "",
         b.notes ? ` · ${plural(b.notes, "avviso inviato", "avvisi inviati")}` : "",
+        b.pendingMove ? ` · il giocatore chiede di spostare a ${slotLabel(new Date(b.pendingMove.toStartAt), new Date(b.pendingMove.toEndAt))} (answer_move_request)` : "",
+      ].join(""),
+    ),
+  ];
+}
+
+/** Richieste di spostamento del giocatore in attesa (anche oltre i 7 giorni): da accettare o rifiutare con answer_move_request. */
+export function formatGestoreMoveRequests(rows: GestoreMoveContext[]): string[] {
+  if (rows.length === 0) return [];
+  return [
+    "Richieste di spostamento del giocatore in attesa di risposta (answer_move_request; la prenotazione resta com'è finché il gestore non risponde):",
+    ...rows.map((m) =>
+      [
+        `- ${codeOf(m.code)} · ${m.structureName} · ${m.fieldName} · ${slotLabel(m.startAt, m.endAt)}`,
+        m.playerName ? ` · ${m.playerName}` : "",
+        ` · chiede di spostare a ${slotLabel(m.toStartAt, m.toEndAt)}`,
+        m.note ? ` · messaggio: «${m.note}»` : "",
       ].join(""),
     ),
   ];
@@ -103,6 +124,8 @@ const NOTICE_LABEL: Record<string, string> = {
   "player.search_exhausted": "ricerca chiusa senza disponibilità",
   "player.conflict": "problema o annullamento della struttura",
   "player.booking_note": "avviso della struttura sulla prenotazione",
+  "gestore.move_request": "richiesta del giocatore di spostare la partita: il gestore deve accettare (sì) o rifiutare (no)",
+  "player.move_result": "esito della richiesta di spostamento",
 };
 
 /** Riga «Ultimo avviso in questa chat: …»; null senza avviso. Nessun identificativo tecnico, solo codice, luogo, orario. */
@@ -124,6 +147,8 @@ async function lastNoticeLine(t: TurnCtx, checks: CheckContext[]): Promise<strin
   const ln = t.conv.scope.lastNotice;
   if (!ln || t.now.getTime() - Date.parse(ln.at) >= LAST_NOTICE_TTL_MS) return null;
   if (ln.checkId && !checks.some((c) => c.id === ln.checkId && !c.yesAt)) return null;
+  // la richiesta di spostamento e' ancora da decidere solo se in attesa
+  if (ln.kind === "gestore.move_request" && !(ln.requestId && (await moveRequestStillPending(ln.requestId)))) return null;
   if (ln.kind === "player.option_available") {
     const sr = ln.searchId ? await getSearch(ln.searchId) : undefined;
     if (!sr || sr.status !== "OPTIONS_AVAILABLE" || !sr.options.some((o) => o.optionId === ln.optionId)) return null;
@@ -176,6 +201,7 @@ async function gestoreBlock(t: TurnCtx): Promise<string> {
   for (const f of fs) lines.push(`- ${f.structureName} / ${f.name} (calcio a ${f.footballType}, ${f.environment}) id=${f.id}`);
   lines.push(...formatGestoreChecks(checks));
   lines.push(...formatGestoreBookings(await gestoreBookingsContext(t.user.structureIds, t.now)));
+  if (domainConfig.moveRequests) lines.push(...formatGestoreMoveRequests(await gestoreMoveRequestsContext(t.user.structureIds)));
   const noticeLine = await lastNoticeLine(t, checks);
   if (noticeLine) lines.push(noticeLine);
   const proposals = Object.values(t.conv.scope.proposals);
@@ -203,5 +229,6 @@ export async function buildInstructions(t: TurnCtx): Promise<string> {
     userBlock: t.user.role === "player" ? await playerBlock(t) : await gestoreBlock(t),
     confirmationBlock: confirmationBlock(t),
     channel: t.channel,
+    moveRequests: domainConfig.moveRequests,
   });
 }

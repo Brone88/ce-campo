@@ -6,7 +6,9 @@ import { schema } from "../../src/db/client";
 import { bus, type RealtimeEvent } from "../../src/domain/ports";
 import { deliversTo, eventsHandler, hasLiveConnection, liveConnectionCount } from "../../src/http/events";
 import { setupWebPush, setWebPushTransport, teardownWebPush } from "../../src/http/push";
-import { answer, bookingOfSearch, search } from "../domain/helpers";
+import { cancelMoveRequest, requestMove } from "../../src/domain";
+import { setDomainConfig } from "../../src/domain/config";
+import { answer, bookingOfSearch, delegate, search } from "../domain/helpers";
 import { closeDb, db, listen, sessionCookie, slot, sleep, waitFor, World } from "./helpers";
 
 afterAll(closeDb);
@@ -216,6 +218,56 @@ describe("Web Push for the gestore", () => {
       bus.publish({ type: "booking.committed", userId: p.id, bookingId: b.id, structureId: s.id });
       await waitFor(() => (sent.some((m) => m.title === "Prenotazione effettuata") ? true : undefined));
     } finally {
+      teardownWebPush();
+      setWebPushTransport(null);
+      await srv.close();
+    }
+  });
+
+  it("move.requested (S6a): il gestore e' avvisato con un push solo senza SSE aperto; SSE lo consegna alla sua struttura e non a un altro gestore", async () => {
+    const sent: Array<Record<string, string>> = [];
+    setWebPushTransport(async (_sub, payload) => {
+      sent.push(JSON.parse(payload) as Record<string, string>);
+    });
+    expect(setupWebPush()).toBe(true);
+    setDomainConfig({ moveRequests: true });
+    const srv = await listen();
+    try {
+      const w = new World();
+      const s = await w.structure();
+      const f = await w.field(s.id);
+      const other = await w.structure();
+      const start = slot(80, 20);
+      await delegate(s, f.id, start);
+      const p = await w.player({ order: [f.id], auto: true });
+      const b = (await bookingOfSearch((await search(p.id, start)).id))!;
+      await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://push.example/${s.gestoreId}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
+      // senza SSE aperto: push
+      const r1 = await requestMove({ bookingId: b.id, startAt: slot(80, 22), actor: { userId: p.id, role: "player", channel: "pwa" } });
+      expect(r1.status).toBe("requested");
+      await waitFor(() => (sent.some((m) => m.title === "Richiesta di spostamento") ? true : undefined));
+      expect(sent.find((m) => m.title === "Richiesta di spostamento")).toMatchObject({ url: `/gestore/prenotazioni/${b.id}` });
+      // il consumo dei push dell'altro gestore non c'e', il suo SSE non riceve l'evento
+      await cancelMoveRequest({ requestId: (r1 as { requestId: string }).requestId, actor: { userId: p.id, role: "player", channel: "pwa" } });
+      const live = await openSse(srv.base, s.gestoreId);
+      const foreign = await openSse(srv.base, other.gestoreId);
+      await waitFor(() => (hasLiveConnection(s.gestoreId) && hasLiveConnection(other.gestoreId) ? true : undefined));
+      const before = sent.length;
+      const r2 = await requestMove({ bookingId: b.id, startAt: slot(80, 22), actor: { userId: p.id, role: "player", channel: "pwa" } });
+      expect(r2.status).toBe("requested");
+      const rid = (r2 as { requestId: string }).requestId;
+      await waitFor(() => (live.events.some((e) => e.event === "move.requested") ? true : undefined));
+      expect(live.events.find((e) => e.event === "move.requested")!.data).toMatchObject({ structureId: s.id, requestId: rid });
+      // le altre viste si aggiornano: la prenotazione e il calendario
+      expect(live.events.some((e) => e.event === "booking.updated")).toBe(true);
+      expect(live.events.some((e) => e.event === "calendar.updated")).toBe(true);
+      await sleep(150);
+      expect(foreign.events.some((e) => e.event === "move.requested")).toBe(false);
+      expect(sent.length).toBe(before); // SSE aperto: nessun push in piu'
+      live.close();
+      foreign.close();
+    } finally {
+      setDomainConfig({ moveRequests: false });
       teardownWebPush();
       setWebPushTransport(null);
       await srv.close();

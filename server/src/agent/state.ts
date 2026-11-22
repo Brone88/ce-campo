@@ -56,7 +56,9 @@ export type ProposalState =
   | { kind: "conflict"; id: string; bookingId: string; createdAt: string }
   | { kind: "stop"; id: string; searchId: string; createdAt: string }
   /** Avviso del gestore su una prenotazione, in attesa di «Invia avviso» (Trello #79). */
-  | { kind: "note"; id: string; bookingId: string; text: string; createdAt: string };
+  | { kind: "note"; id: string; bookingId: string; text: string; createdAt: string }
+  /** Richiesta di spostamento del giocatore in attesa di «Invia richiesta» (Trello #79/#80): `startAt` e' ISO. */
+  | { kind: "move"; id: string; bookingId: string; startAt: string; note?: string; createdAt: string };
 
 export interface PendingAction {
   command: ChatCommand;
@@ -141,11 +143,11 @@ export function hasLiveConflict(scope: AgentScope, bookingId: string): boolean {
 }
 
 /** Azioni del giocatore sulla propria prenotazione (annulla / «No, la tengo»): non sono un conflitto, ma si ritirano insieme. */
-const BOOKING_COMMANDS = ["p_booking_cancel", "p_booking_keep"];
+const BOOKING_COMMANDS = ["p_booking_cancel", "p_booking_keep", "p_move_send", "g_move_answer"];
 
 /** La prenotazione si è chiusa: via proposte, avviso e azioni in sospeso su di essa (e dalle opzioni numerate). */
 export function retireConflictActions(scope: AgentScope, bookingId: string): void {
-  for (const [k, p] of Object.entries(scope.proposals)) if ((p.kind === "alternative" || p.kind === "conflict") && p.bookingId === bookingId) delete scope.proposals[k];
+  for (const [k, p] of Object.entries(scope.proposals)) if ((p.kind === "alternative" || p.kind === "conflict" || p.kind === "move") && p.bookingId === bookingId) delete scope.proposals[k];
   const gone = new Set<string>();
   for (const [id, p] of Object.entries(scope.pending)) {
     if ((CONFLICT_COMMANDS.includes(p.command) || BOOKING_COMMANDS.includes(p.command) || RETRY_COMMANDS.includes(p.command)) && String(p.args.bookingId ?? "") === bookingId) {
@@ -166,6 +168,8 @@ export interface MatchRefs {
   code?: string;
   /** Verifiche di disponibilità collegate alla ricerca (le azioni del gestore portano `checkId`). */
   checkIds?: string[];
+  /** Richieste di spostamento della prenotazione (le azioni del gestore portano `requestId`). */
+  requestIds?: string[];
 }
 
 /** Via le proposte scadute (stessa soglia di `saveScope`, ma rispetto a `now`). Ritorna true se ne ha tolta qualcuna. */
@@ -187,12 +191,14 @@ export function pruneExpiredProposals(scope: AgentScope, now: Date): boolean {
  */
 export function purgeScopeFor(scope: AgentScope, m: MatchRefs): boolean {
   const checks = new Set(m.checkIds ?? []);
+  const requests = new Set(m.requestIds ?? []);
   const ids = new Set([m.bookingId, m.searchId, ...(m.optionIds ?? [])].filter((x): x is string => !!x));
   if (ids.size === 0) return false;
   const removedProposals = new Set<string>();
   const argHit = (args: Record<string, unknown>) =>
     [args.bookingId, args.searchId, args.optionId].some((v) => typeof v === "string" && ids.has(v)) ||
     (typeof args.checkId === "string" && checks.has(args.checkId)) ||
+    (typeof args.requestId === "string" && requests.has(args.requestId)) ||
     (typeof args.proposalId === "string" && removedProposals.has(args.proposalId));
   let changed = false;
   for (const [k, p] of Object.entries(scope.proposals)) {
@@ -219,7 +225,7 @@ export function purgeScopeFor(scope: AgentScope, m: MatchRefs): boolean {
     }
   }
   const ln = scope.lastNotice;
-  if (ln && ([ln.bookingId, ln.searchId, ln.optionId].some((v) => v && ids.has(v)) || (ln.checkId && checks.has(ln.checkId)))) {
+  if (ln && ([ln.bookingId, ln.searchId, ln.optionId].some((v) => v && ids.has(v)) || (ln.checkId && checks.has(ln.checkId)) || (ln.requestId && requests.has(ln.requestId)))) {
     delete scope.lastNotice;
     changed = true;
   }

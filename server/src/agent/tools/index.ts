@@ -6,7 +6,7 @@ import type { ToolDef } from "./types";
 
 export const ALL_TOOLS: ToolDef[] = [...playerTools, ...gestoreTools];
 
-export const toolsForRole = (role: "player" | "gestore"): ToolDef[] => ALL_TOOLS.filter((t) => t.roles.includes(role));
+export const toolsForRole = (role: "player" | "gestore"): ToolDef[] => ALL_TOOLS.filter((t) => t.roles.includes(role) && (t.enabled?.() ?? true));
 
 /** Definizioni nel formato Responses API (function tools). */
 export function openaiTools(role: "player" | "gestore") {

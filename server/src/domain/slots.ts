@@ -1,5 +1,5 @@
 /** Calendar primitives: effective slot state, slot_states upserts, check cancellation. docs/01 §3-4. */
-import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import type { SlotState } from "@cecampo/shared";
 import { schema } from "../db/client";
 import { queueReevaluate, queueSettle, type Ctx, type Tx } from "./tx";
@@ -17,7 +17,8 @@ export type SearchRow = typeof searches.$inferSelect;
 export const ACTIVE_BOOKING = ["BOOKED", "CONFLICT_REPORTED"] as const;
 export const ACTIVE_SEARCH = ["SEARCHING", "OPTIONS_AVAILABLE"] as const;
 
-export type SlotKind = "booked" | "external" | "closed" | "delegated" | "verified" | "checking" | "unknown";
+/** `held`: the slot is blocked by a pending move request (`move_hold`): nothing can be committed on it, but searches are not told it is gone. */
+export type SlotKind = "booked" | "external" | "closed" | "delegated" | "verified" | "checking" | "unknown" | "held";
 export interface SlotInfo {
   kind: SlotKind;
   row?: SlotRow;
@@ -36,6 +37,27 @@ export async function overlappingBooking(tx: Tx, fieldId: string, start: Date, e
         inArray(bookings.status, [...ACTIVE_BOOKING]),
         lt(bookings.startAt, end),
         gt(bookings.endAt, start),
+      ),
+    )
+    .limit(1);
+  return b;
+}
+
+/**
+ * A booking OTHER than `exceptBookingId` on the field over [start,end): `overlappingBooking` also sees the booking being
+ * moved itself, which would make a 30-minute shift on the same field look occupied.
+ */
+export async function otherActiveBooking(tx: Tx, fieldId: string, start: Date, end: Date, exceptBookingId: string) {
+  const [b] = await tx
+    .select()
+    .from(bookings)
+    .where(
+      and(
+        eq(bookings.fieldId, fieldId),
+        inArray(bookings.status, [...ACTIVE_BOOKING]),
+        lt(bookings.startAt, end),
+        gt(bookings.endAt, start),
+        ne(bookings.id, exceptBookingId),
       ),
     )
     .limit(1);
@@ -66,8 +88,13 @@ export async function overlappingEvent(tx: Tx, fieldId: string, start: Date, end
 export async function slotInfo(tx: Tx, fieldId: string, start: Date, end: Date): Promise<SlotInfo> {
   const booking = await overlappingBooking(tx, fieldId, start, end);
   if (booking) return { kind: "booked", booking };
-  const event = await overlappingEvent(tx, fieldId, start, end);
-  if (event) return { kind: event.kind === "closed" ? "closed" : "external", event };
+  const events = await overlappingEvents(tx, fieldId, start, end);
+  // a closure wins, then a real external occupation; the block of a move request only holds the slot
+  const closed = events.find((e) => e.kind === "closed");
+  if (closed) return { kind: "closed", event: closed };
+  const real = events.find((e) => e.source !== "move_hold");
+  if (real) return { kind: "external", event: real };
+  if (events[0]) return { kind: "held", event: events[0] };
   const [row] = await tx
     .select()
     .from(slotStates)

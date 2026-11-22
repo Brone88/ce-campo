@@ -43,7 +43,7 @@ export function createApp(db: Db, options: Partial<AppOptions> = {}): Express {
   app.get("/api/config", (_req, res) => {
     const config = buildAppConfig(env);
     // the runtime value (tests, later the admin settings) wins over the env default
-    res.json({ ...config, features: { ...config.features, perSearchStructures: domainConfig.perSearchStructures } });
+    res.json({ ...config, features: { ...config.features, perSearchStructures: domainConfig.perSearchStructures, moveRequests: domainConfig.moveRequests } });
   });
 
   // Il manifest descrive la PWA, che vive sull'origine web (WEB_BASE_URL): start_url, scope e icone sono URL assoluti.

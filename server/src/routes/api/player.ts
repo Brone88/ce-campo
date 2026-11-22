@@ -22,6 +22,7 @@ import {
   type SearchView,
 } from "../../domain";
 import { domainConfig } from "../../domain/config";
+import { pendingMoveRequestOf, pendingMoveRequestsOf, type MoveRequestView } from "../../domain/change-requests";
 import { retryOfferFor, retrySearchForBooking } from "../../domain/retry-search";
 import { recordBookingCancelledByPlayer, recordBookingRetried, recordConflictClosed } from "../../agent/orchestrator";
 import { requireUser } from "../../http/auth";
@@ -97,7 +98,7 @@ export function cancellationOf(b: BookingRow, cf: ConflictRow | null) {
     structureReason: cf && (b.cancelReason === "conflict" || b.cancelReason === "replaced" || b.cancelReason === "structure") && cf.reasonCode ? { code: cf.reasonCode, details: cf.details } : null,
   };
 }
-function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflict: ConflictRow | null | undefined, cancelledAfterConflict: boolean, notes: Array<{ id: string; text: string; createdAt: string }>, retrySearchAvailable = false) {
+function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflict: ConflictRow | null | undefined, cancelledAfterConflict: boolean, notes: Array<{ id: string; text: string; createdAt: string }>, retrySearchAvailable = false, moveRequest: MoveRequestView | null = null) {
   return {
     id: b.id,
     code: b.code,
@@ -120,6 +121,8 @@ function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflic
     notes,
     // «Cerca un altro campo» (S3b): annullata dalla struttura, prima dell'inizio, una sola volta, con altre strutture da provare
     retrySearchAvailable,
+    // richiesta di spostamento in attesa (solo `pending`: le chiuse non compaiono)
+    moveRequest,
     createdAt: b.createdAt.toISOString(),
   };
 }
@@ -145,7 +148,7 @@ export async function loadBookingView(bookingId: string) {
   // l'ultimo conflitto in qualsiasi stato: serve anche a prenotazioni annullate, per mostrare il motivo
   const [cf] = await db.select().from(conflicts).where(eq(conflicts.bookingId, bookingId)).orderBy(desc(conflicts.reportedAt)).limit(1);
   const declined = row.b.status === "CANCELLED" && (await declinedBookingIds([bookingId])).has(bookingId);
-  return { row, view: bookingJson(row.b, row.s, row.fName, cf ?? null, declined, await activeNotesOf(bookingId), (await retryOfferFor(row.b)).length > 0) };
+  return { row, view: bookingJson(row.b, row.s, row.fName, cf ?? null, declined, await activeNotesOf(bookingId), (await retryOfferFor(row.b)).length > 0, await pendingMoveRequestOf(bookingId)) };
 }
 
 const idemKey = (req: Request, userId: string): string | undefined => {
@@ -294,12 +297,13 @@ export function playerRouter(): Router {
           .orderBy(asc(notices.createdAt), asc(notices.id))
       : [];
     const notesOf = (bookingId: string) => noteRows.filter((n) => n.bookingId === bookingId).map((n) => ({ id: n.id, text: n.text, createdAt: n.createdAt.toISOString() }));
+    const moves = await pendingMoveRequestsOf(rows.map((x) => x.b.id));
     res.json({
       bookings: await Promise.all(
         rows.map(async (x) => {
           const cf = latest.get(x.b.id) ?? null;
           const retry = x.b.cancelReason === "structure" ? (await retryOfferFor(x.b)).length > 0 : false;
-          return { ...bookingJson(x.b, x.s, x.fName, null, declined.has(x.b.id), notesOf(x.b.id), retry), cancellation: cancellationOf(x.b, cf) };
+          return { ...bookingJson(x.b, x.s, x.fName, null, declined.has(x.b.id), notesOf(x.b.id), retry, moves.get(x.b.id) ?? null), cancellation: cancellationOf(x.b, cf) };
         }),
       ),
     });

@@ -11,6 +11,8 @@ export interface ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
   parameters: JsonSchema;
   schema: S;
   run(t: TurnCtx, args: z.infer<S>): Promise<unknown>;
+  /** Funzione nascosta dietro un flag: se ritorna false lo strumento non e' esposto al modello e il dispatcher lo rifiuta. */
+  enabled?: () => boolean;
 }
 
 /** Schema JSON di un oggetto, a mano: strict:false per non litigare con i vincoli. */

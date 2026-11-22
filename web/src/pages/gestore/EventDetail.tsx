@@ -103,6 +103,8 @@ export function GestoreEventDetail() {
   }
 
   const { event, field, tz } = found;
+  // il blocco di una richiesta di spostamento si libera solo rispondendo alla richiesta (il server lo rifiuta comunque)
+  const held = event.source === "move_hold";
   const a = localParts(event.startAt, tz);
   const b = localParts(event.endAt, tz);
   const openEdit = () => {
@@ -114,7 +116,7 @@ export function GestoreEventDetail() {
 
   return (
     <GestoreFrame>
-      <h1 className={page.title}>{t("gestore.booking.evento-esterno")}</h1>
+      <h1 className={page.title}>{held ? t("gestore.move.holdTitle") : t("gestore.booking.evento-esterno")}</h1>
       <div className={g.stack}>
         <FieldBox
           label={t("gestore.booking.dove")}
@@ -126,14 +128,20 @@ export function GestoreEventDetail() {
           }
         />
         {event.note && <FieldBox label={t("gestore.booking.chi")} value={event.note} />}
-        <FieldBox label={t("gestore.booking.origine")} value={t("gestore.booking.inserito-dal-gestore")} />
-        <p className={g.badges}>
-          <span className={g.badge}>{t("gestore.booking.prenotato-esterno")}</span>
-        </p>
-        <InfoNote>{t("gestore.booking.calendario-sincronizzato-con-agentna")}</InfoNote>
-        <InfoNote>{t("gestore.booking.le-operazioni-riguardano-solo-questo")}</InfoNote>
+        {held ? (
+          <InfoNote>{t("gestore.move.holdInfo")}</InfoNote>
+        ) : (
+          <>
+            <FieldBox label={t("gestore.booking.origine")} value={t("gestore.booking.inserito-dal-gestore")} />
+            <p className={g.badges}>
+              <span className={g.badge}>{t("gestore.booking.prenotato-esterno")}</span>
+            </p>
+            <InfoNote>{t("gestore.booking.calendario-sincronizzato-con-agentna")}</InfoNote>
+            <InfoNote>{t("gestore.booking.le-operazioni-riguardano-solo-questo")}</InfoNote>
+          </>
+        )}
 
-        {!releasing ? (
+        {held ? null : !releasing ? (
           <>
             <ActionButton onClick={openEdit}>{t("action.modifica-evento")}</ActionButton>
             <ActionButton variant="secondary" onClick={() => setReleasing(true)}>
