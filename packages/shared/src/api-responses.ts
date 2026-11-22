@@ -3,7 +3,7 @@
  * Un test di contratto del server (test/api/contract.test.ts) fa passare risposte reali da questi schemi.
  */
 import { z } from "zod";
-import { ENVIRONMENTS, FIELD_STATUSES, OPTION_STATES, SEARCH_MODES, SEARCH_STATUSES, SERVICE_STATES, SLOT_STATES, STRUCTURE_STATUSES } from "./domain";
+import { ENVIRONMENTS, FIELD_STATUSES, SEARCH_MODES, SEARCH_STATUSES, SERVICE_STATES, SLOT_STATES, STRUCTURE_STATUSES, VIEW_OPTION_STATES } from "./domain";
 import { FootballTypeSchema } from "./schemas";
 
 const iso = z.string();
@@ -92,7 +92,7 @@ export const SearchOptionSchema = z.object({
   structureId: z.string().uuid(),
   structureName: z.string(),
   rank: z.number(),
-  state: z.enum(OPTION_STATES),
+  state: z.enum(VIEW_OPTION_STATES),
   /** The leg to accept or decline (state `available`); null otherwise. */
   optionId: z.string().uuid().nullable(),
   /** The assigned field (available or booked); null until the manager has chosen. */

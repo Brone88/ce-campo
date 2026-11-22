@@ -86,7 +86,7 @@ export function completeAccessWidgets(t: TurnCtx, missing: Array<"email" | "phon
 }
 
 const optionState = (s: string): ChatResultState =>
-  s === "available" || s === "booked" || s === "unavailable" || s === "lost" || s === "external" || s === "pending" ? s : "unavailable";
+  s === "available" || s === "booked" || s === "unavailable" || s === "lost" || s === "external" || s === "pending" || s === "declined" ? s : "unavailable";
 
 /** UC05 «Risultati progressivi»: una scheda per opzione. */
 export function searchWidgets(t: TurnCtx, s: SearchView, opts: { only?: string } = {}): ChatWidget[] {

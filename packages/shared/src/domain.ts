@@ -27,6 +27,10 @@ export const OPTION_STATES = [
 ] as const;
 export type OptionState = (typeof OPTION_STATES)[number];
 
+/** Gli stati come li vede il giocatore: `declined` (rifiutato dal giocatore) esiste solo nella vista, non nel DB. */
+export const VIEW_OPTION_STATES = [...OPTION_STATES, "declined"] as const;
+export type ViewOptionState = (typeof VIEW_OPTION_STATES)[number];
+
 export const FOOTBALL_TYPES = [5, 7, 8, 9, 11] as const;
 export type FootballType = (typeof FOOTBALL_TYPES)[number];
 

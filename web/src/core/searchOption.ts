@@ -12,7 +12,7 @@ export const optionFieldLabel = (o: SearchOption, format: string): string => o.f
 
 /** Stato della scheda in chat (come `optionState` del server); a ricerca chiusa senza disponibilità una scheda in attesa non lo è più. */
 export function chatStateOf(o: SearchOption, searchStatus: SearchView["status"]): ChatResultState {
-  const known: ChatResultState[] = ["available", "booked", "unavailable", "lost", "external", "pending"];
+  const known: ChatResultState[] = ["available", "booked", "unavailable", "lost", "external", "pending", "declined"];
   const s = known.find((k) => k === o.state) ?? "unavailable";
   return s === "pending" && searchStatus === "NO_AVAILABILITY" ? "unavailable" : s;
 }

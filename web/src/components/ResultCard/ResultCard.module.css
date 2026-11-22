@@ -73,7 +73,8 @@
 }
 
 .unavailable .visual,
-.lost .visual {
+.lost .visual,
+.declined .visual {
   opacity: 0.5;
 }
 
@@ -105,7 +106,10 @@
 .unavailable .meta,
 .lost .status,
 .lost .field,
-.lost .meta {
+.lost .meta,
+.declined .status,
+.declined .field,
+.declined .meta {
   color: inherit;
 }
 
@@ -116,6 +120,12 @@
 
 .lost .title {
   text-decoration: line-through;
+}
+
+/* Rifiutato dal giocatore: card svuotata, non spenta dalla struttura. */
+.declined {
+  background: var(--color-bg);
+  color: var(--color-disabled-text);
 }
 
 .external {

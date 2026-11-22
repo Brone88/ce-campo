@@ -395,6 +395,14 @@ describe("Ricerca in corso", () => {
     expect(await screen.findByText("Nessuna disponibilità")).toBeInTheDocument();
     expect(screen.getByText("Crea una nuova richiesta")).toBeInTheDocument();
   });
+
+  test("una scheda rifiutata dal giocatore resta «Rifiutato», non «Non disponibile»", async () => {
+    const closed = searchView({ status: "NO_AVAILABILITY", exhausted: true, options: [{ ...searchView().options[0], state: "declined", optionId: null }] });
+    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: closed }));
+    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
+    expect(await screen.findByText("Rifiutato")).toBeInTheDocument();
+    expect(screen.queryByText("Non disponibile")).toBeNull();
+  });
 });
 
 describe("Ricerca chiusa senza disponibilità", () => {

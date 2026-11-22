@@ -77,7 +77,7 @@ export const ChatActionSchema = z.object({
 });
 export type ChatAction = z.infer<typeof ChatActionSchema>;
 
-export const CHAT_RESULT_STATES = ["pending", "available", "booked", "unavailable", "lost", "external", "conflict"] as const;
+export const CHAT_RESULT_STATES = ["pending", "available", "booked", "unavailable", "lost", "external", "conflict", "declined"] as const;
 export type ChatResultState = (typeof CHAT_RESULT_STATES)[number];
 
 const RefsSchema = z

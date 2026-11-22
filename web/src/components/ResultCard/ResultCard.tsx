@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
-import type { OptionState } from "@cecampo/shared";
+import type { ViewOptionState } from "@cecampo/shared";
 import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
 import { FieldVisual } from "../FieldVisual/FieldVisual";
 import styles from "./ResultCard.module.css";
 
 export interface ResultCardProps {
-  state: OptionState;
+  state: ViewOptionState;
   title: string;
   /** Campo / struttura. */
   field?: string;

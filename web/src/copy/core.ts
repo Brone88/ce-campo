@@ -39,6 +39,7 @@ export const core = {
   "result.status.lost": "Assegnato ad altri", // TODO(copy:29:268)
   "result.status.external": "Occupazione esterna", // TODO(copy:29:272)
   "result.status.conflict": "Conflitto", // TODO(copy:29:276)
+  "result.status.declined": "Rifiutato", // TODO(copy:app)
 
   // Calendario: legenda a 7 stati (UC18 / UC36)
   "calendar.legend.unknown": "… Da verificare",
@@ -84,6 +85,7 @@ export const corePending = [
   "result.status.lost",
   "result.status.external",
   "result.status.conflict",
+  "result.status.declined",
   "app.loading",
   "app.loadError",
   "page.soon",

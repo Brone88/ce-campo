@@ -8,7 +8,7 @@ import { isAffirmative } from "../src/agent/orchestrator";
 import { formatGestoreBookings, formatGestoreChecks, formatLastNotice, formatPlayerBookings } from "../src/agent/prompt";
 import { callTool, openaiTools, toolsForRole } from "../src/agent/tools";
 import { buildDelegationSpec } from "../src/agent/tools/delegation-spec";
-import { renderForText } from "../src/agent/widgets";
+import { renderForText, searchWidgets } from "../src/agent/widgets";
 import type { PendingAction } from "../src/agent/state";
 import type { TurnCtx } from "../src/agent/turn";
 
@@ -275,6 +275,22 @@ describe("widgets", () => {
 
   it("a message without actions has no numbered footer", () => {
     expect(renderForText("ciao", [{ type: "info", text: "x" }], {}).text).not.toContain("Rispondi con il numero");
+  });
+});
+
+describe("schede della ricerca: rifiutato dal giocatore", () => {
+  const t = { c: copy(BRAND), act: () => ({}) } as unknown as TurnCtx;
+  const view = (status: string) =>
+    ({
+      id: "s",
+      mode: "auto",
+      status,
+      startAt: new Date("2037-06-01T18:00:00Z"),
+      options: [{ structureId: "x", structureName: "Sporting", state: "declined", optionId: null, fieldId: null, fieldName: null, priceCents: null, priceMinCents: 1, priceMaxCents: 2, footballType: 5, photoUrl: null }],
+    }) as never;
+  it.each(["SEARCHING", "NO_AVAILABILITY"])("la scheda resta declined con ricerca %s", (status) => {
+    const card = searchWidgets(t, view(status)).find((w) => w.type === "result_card");
+    expect(card).toMatchObject({ state: "declined" });
   });
 });
 

@@ -152,6 +152,7 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     const after = await stateOf(sr.id);
     expect(after.status).toBe("SEARCHING"); // the search continues (f1 still pending)
     expect(after.exhausted).toBe(false);
+    expect(after.options.some((o) => o.state === "declined")).toBe(true);
 
     // someone else with f2 as first choice still gets it: VERIFIED_FREE was not consumed
     const p2 = await w.player({ order: [f2.id], auto: false });

@@ -66,6 +66,19 @@ describe("catalog filters (pure)", () => {
     expect(ids(buildStructureList(cat, [], [], { radiusKm: 48, location: here })).sort()).toEqual(["f", "n"]);
     expect(ids(buildStructureList(cat, [], [], { radiusKm: 10, location: null })).sort()).toEqual(["f", "g", "n"]);
   });
+
+  it("rifiutato dal giocatore: unavailable con declinedAt diventa declined nella vista, solo se nessun'altra gamba è viva", () => {
+    const mk = (state: string, declinedAt: Date | null) =>
+      ({ state, declinedAt, rank: 1, structureId: "x", structureName: "x", priceCents: 1, footballType: 5, id: state + String(declinedAt), fieldId: state, fieldName: state, startAt: new Date(), endAt: new Date() }) as never;
+    const d = new Date();
+    expect(groupLegs([mk("unavailable", d), mk("unavailable", d)])[0]!.state).toBe("declined");
+    expect(groupLegs([mk("unavailable", null), mk("unavailable", null)])[0]!.state).toBe("unavailable");
+    expect(groupLegs([mk("available", null), mk("unavailable", d)])[0]!.state).toBe("available");
+    // un campo già perso o occupato da fuori non copre il rifiuto del giocatore
+    expect(groupLegs([mk("lost", null), mk("unavailable", d)])[0]!.state).toBe("declined");
+    expect(groupLegs([mk("external", null), mk("unavailable", d)])[0]!.state).toBe("declined");
+    expect(groupLegs([mk("lost", null), mk("external", null)])[0]!.state).toBe("lost");
+  });
 });
 
 describe.skipIf(!hasDb)("search lifecycle", () => {

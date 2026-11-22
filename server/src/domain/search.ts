@@ -1,6 +1,6 @@
 /** Search lifecycle: recap preview, immutable snapshot, cancellation (docs/01 §2, UC03/04/11). */
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
-import type { OperationChannel } from "@cecampo/shared";
+import type { OperationChannel, ViewOptionState } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { runInOperation, startOperation } from "../metering";
 import { evaluateSearch } from "./availability";
@@ -140,7 +140,7 @@ export interface SearchStructureOption {
   structureId: string;
   structureName: string;
   rank: number;
-  state: (typeof searchOptions.$inferSelect)["state"];
+  state: ViewOptionState;
   /** The leg the player can accept or decline (`available`), otherwise null. */
   optionId: string | null;
   /** The field of the available or booked leg, otherwise null (the manager has not chosen yet). */
@@ -186,10 +186,14 @@ export function groupLegs(legs: SearchLeg[]): SearchStructureOption[] {
   for (const l of legs) groups.set(l.structureId, [...(groups.get(l.structureId) ?? []), l]);
   const out: SearchStructureOption[] = [];
   for (const [structureId, ls] of groups) {
-    const state = STATE_PRIORITY.find((st) => ls.some((l) => l.state === st)) ?? "unavailable";
+    const dbState = STATE_PRIORITY.find((st) => ls.some((l) => l.state === st)) ?? "unavailable";
+    // «No, continua» del giocatore: nel DB resta `unavailable` con `declinedAt`, la vista lo distingue.
+    // Vince su lost/external delle altre gambe: la struttura l'ha rifiutata il giocatore.
+    const live = ["booked", "available", "pending"].includes(dbState);
+    const state: ViewOptionState = !live && ls.some((l) => l.declinedAt != null) ? "declined" : dbState;
     const assigned = ls.find((l) => l.state === "booked") ?? ls.find((l) => l.state === "available");
-    const live = ls.filter((l) => ["pending", "available", "booked"].includes(l.state));
-    const prices = (live.length > 0 ? live : ls).map((l) => l.priceCents);
+    const liveLegs = ls.filter((l) => ["pending", "available", "booked"].includes(l.state));
+    const prices = (liveLegs.length > 0 ? liveLegs : ls).map((l) => l.priceCents);
     const first = ls[0]!;
     out.push({
       structureId,

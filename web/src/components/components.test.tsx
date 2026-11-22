@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
-import { OPTION_STATES } from "@cecampo/shared";
+import { VIEW_OPTION_STATES } from "@cecampo/shared";
 import { renderWithApp, testConfig } from "../test/helpers";
 import { ActionButton } from "./ActionButton/ActionButton";
 import { AppHeader } from "./AppHeader/AppHeader";
@@ -34,9 +34,14 @@ describe("AppHeader", () => {
 });
 
 describe("ResultCard", () => {
-  test.each(OPTION_STATES)("stato %s", (state) => {
+  test.each(VIEW_OPTION_STATES)("stato %s", (state) => {
     renderWithApp(<ResultCard state={state} title="Titolo" />);
     expect(screen.getByRole("article")).toHaveAttribute("data-state", state);
+  });
+
+  test("rifiutato dal giocatore: etichetta «Rifiutato»", () => {
+    renderWithApp(<ResultCard state="declined" title="Titolo" />);
+    expect(screen.getByText("Rifiutato")).toBeInTheDocument();
   });
 });
 
