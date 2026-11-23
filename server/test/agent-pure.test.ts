@@ -89,6 +89,7 @@ describe("«altro» e annullamento immediato (S3b): regole del prompt", () => {
   });
   it("il giocatore: «ok grazie» non è un consenso (Trello #88)", () => {
     expect(systemPrompt(BRAND, "player", ctx)).toContain("Una risposta che aggiunge altro al sì («ok grazie», «va bene così», «ci penso») non è un consenso");
+    expect(systemPrompt(BRAND, "player", ctx)).toContain("Non chiedere mai la conferma solo a parole");
   });
   it("il giocatore: un sì all'offerta chiama retry_search; le alternative valgono solo per le righe sospese esistenti", () => {
     const p = systemPrompt(BRAND, "player", ctx);
