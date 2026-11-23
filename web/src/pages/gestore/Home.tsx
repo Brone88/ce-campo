@@ -29,19 +29,8 @@ function TrialNotice({ s }: { s: ServiceState | undefined }) {
   );
 }
 
-function Intro({ empty, ready }: { empty: boolean; ready: boolean }) {
+function Intro({ empty, settled, service }: { empty: boolean; settled: boolean; service: ServiceState | undefined }) {
   const t = useCopy();
-  const me = useMe().data;
-  const { active } = useActiveStructure();
-  // Lo stato del servizio (scheda della prova) si aspetta insieme alla cronologia: la scheda non arriva dopo e non sposta il blocco centrato.
-  // Cambiando struttura resta il dato precedente finché arriva il nuovo, senza tornare allo stato di attesa.
-  const service = useQuery({
-    queryKey: GK.service(active?.id),
-    queryFn: () => api.gestore.serviceState(active?.id),
-    enabled: !!active,
-    placeholderData: keepPreviousData,
-  });
-  const settled = ready && !!me && !service.isLoading;
   return (
     <>
       <ChatEmptyState
@@ -54,7 +43,7 @@ function Intro({ empty, ready }: { empty: boolean; ready: boolean }) {
       {settled && (
         <div className={g.stack}>
           <DeletionCancelledNote />
-          <TrialNotice s={service.data} />
+          <TrialNotice s={service} />
         </div>
       )}
     </>
@@ -65,6 +54,16 @@ function Intro({ empty, ready }: { empty: boolean; ready: boolean }) {
 export function GestoreHome() {
   const t = useCopy();
   const me = useMe().data;
+  const { active } = useActiveStructure();
+  // Lo stato del servizio (scheda della prova) arriva insieme a cronologia e intro: la scheda non arriva dopo e non sposta niente.
+  // Cambiando struttura resta il dato precedente finché arriva il nuovo, senza tornare allo stato di attesa.
+  const service = useQuery({
+    queryKey: GK.service(active?.id),
+    queryFn: () => api.gestore.serviceState(active?.id),
+    enabled: !!active,
+    placeholderData: keepPreviousData,
+    retry: 1, // la conversazione la aspetta: un solo nuovo tentativo
+  });
   // senza telefono verificato la struttura non e' attiva: la verifica si fa in /gestore/verifiche (che non rimanda qui)
   if (me && !me.verification.phone) return <Navigate to="/gestore/verifiche" replace />;
   return (
@@ -72,7 +71,8 @@ export function GestoreHome() {
       variant="gestore"
       bell={<Bell />}
       composerPlaceholder={t("gestore.home.comunica-una-variazione")}
-      intro={({ empty, ready }) => <Intro empty={empty} ready={ready} />}
+      pageReady={!!me && !service.isLoading}
+      intro={({ empty, ready }) => <Intro empty={empty} settled={ready} service={service.data} />}
     />
   );
 }

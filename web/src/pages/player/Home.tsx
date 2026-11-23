@@ -19,7 +19,7 @@ export function PlayerHome() {
   useEffect(() => clearResume(), []);
   const me = useMe().data;
   const canBook = me?.canBook ?? false;
-  const active = useQuery({ queryKey: ["search", "active"], queryFn: () => api.player.activeSearch(), enabled: canBook });
+  const active = useQuery({ queryKey: ["search", "active"], queryFn: () => api.player.activeSearch(), enabled: canBook, retry: 1 }); // la conversazione la aspetta: un solo nuovo tentativo
   const activeId = active.data?.search?.id;
 
   return (
@@ -27,9 +27,9 @@ export function PlayerHome() {
       composerVariant={canBook ? "default" : "info"}
       bell={<HeaderBell />}
       tabs={canBook ? <ChatFormTabs /> : undefined}
-      intro={({ empty, ready }) => {
-        // Stato vuoto e schede compaiono insieme, a dati arrivati: nessuna scheda spinge giù (o su) il blocco centrato.
-        const settled = ready && !!me && !(canBook && active.isLoading);
+      pageReady={!!me && !(canBook && active.isLoading)}
+      intro={({ empty, ready: settled }) => {
+        // Stato vuoto, schede e messaggi compaiono insieme, a dati arrivati: nessuna scheda sposta il blocco centrato o la conversazione.
         return (
           <>
             <ChatEmptyState

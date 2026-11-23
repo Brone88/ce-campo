@@ -43,6 +43,11 @@ interface ChatViewProps {
    * `ready` è falso mentre la cronologia si sta caricando (non quando la query è in pausa offline): la pagina aspetta a mostrare le schede, senza salti.
    */
   intro?: ReactNode | ((api: { send: (text: string) => void; empty: boolean; ready: boolean }) => ReactNode);
+  /**
+   * Dati della pagina che l'intro mostra (profilo, ricerca attiva, stato del servizio) ancora in arrivo. Finché è falso
+   * non compaiono né l'intro né i messaggi: arrivano insieme, e una scheda in ritardo non spinge giù la conversazione.
+   */
+  pageReady?: boolean;
 }
 
 interface Pending {
@@ -62,7 +67,7 @@ function MessageView({ message, onAction, disabled }: { message: ChatMessage; on
   );
 }
 
-export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, bell, tabs, intro }: ChatViewProps) {
+export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, bell, tabs, intro, pageReady = true }: ChatViewProps) {
   const t = useCopy();
   const toast = useToast();
   const navigate = useNavigate();
@@ -131,12 +136,14 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
   );
 
   const shown = messages.length + pending.length;
+  // `isLoading`, non `isPending`: offline la query è in pausa e la pagina non resta vuota in attesa.
+  const ready = !history.isLoading && pageReady;
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "end" });
-  }, [shown, post.isPending]);
+  }, [shown, post.isPending, ready]);
 
   const busy = post.isPending;
-  const intro_ = typeof intro === "function" ? intro({ send, empty: history.isSuccess && messages.length === 0 && pending.length === 0, ready: !history.isLoading }) : intro;
+  const intro_ = typeof intro === "function" ? intro({ send, empty: history.isSuccess && messages.length === 0 && pending.length === 0, ready }) : intro;
 
   return (
     <Screen
@@ -182,8 +189,9 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
       </Dialog>
       {intro_}
       <div className={styles.thread} aria-live="polite">
-        {history.isError && <p className={styles.pending}>{t("chat.loadError")}</p>}
-        {messages.map((m) => (
+        {/* La cronologia aspetta `ready`; ciò che il giocatore scrive (bolla in invio, «sta scrivendo») si vede subito. */}
+        {ready && history.isError && <p className={styles.pending}>{t("chat.loadError")}</p>}
+        {ready && messages.map((m) => (
           <MessageView key={m.id} message={m} onAction={onAction} disabled={busy} />
         ))}
         {pending.map((p) => (

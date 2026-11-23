@@ -160,6 +160,21 @@ describe("PlayerHome: stato vuoto", () => {
     expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([`Chat con ${testConfig().brand.agentName}`]);
   });
 
+  test("chat piena: i messaggi aspettano la ricerca attiva, così il suo link non li spinge giù", async () => {
+    const message = { id: "00000000-0000-4000-8000-0000000000cc", role: "user", text: "Ciao a tutti", widgets: [], createdAt: "2026-01-01T10:00:00.000Z" };
+    let release: (r: Response) => void = () => {};
+    renderHome(true, (url) => {
+      if (url.includes("/api/chat/history")) return new Response(JSON.stringify({ messages: [message], nextBefore: null }), { status: 200 });
+      if (url.includes("/searches/active")) return new Promise<Response>((r) => (release = r));
+      return undefined;
+    });
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("/searches/active"))).toBe(true));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByText("Ciao a tutti")).toBeNull();
+    await act(async () => release(new Response(JSON.stringify({ search: null }), { status: 200 })));
+    await waitFor(() => expect(screen.getByText("Ciao a tutti")).toBeVisible());
+  });
+
   test("l'illustrazione è decorativa (alt vuoto)", async () => {
     const { container } = renderHome(true);
     await screen.findByRole("heading", { name: title });
