@@ -5,7 +5,9 @@ import { NavigationRoute, registerRoute } from "workbox-routing";
 declare const self: ServiceWorkerGlobalScope;
 
 cleanupOutdatedCaches();
-precacheAndRoute(self.__WB_MANIFEST);
+// directoryIndex vuoto (disattivato): senza, "/" combacia con index.html in precache e la start_url della PWA
+// verrebbe servita cache-first con la shell vecchia, saltando la NavigationRoute rete-prima.
+precacheAndRoute(self.__WB_MANIFEST, { directoryIndex: "" });
 
 // SPA: ogni navigazione serve l'app shell, tranne le route del server (con l'API su un altro dominio non passano di qui, ma in dev e same-origin sì).
 // Rete prima: dopo un deploy anche la prima visita (es. il link d'invito nella mail) riceve l'index.html nuovo e quindi il bundle
