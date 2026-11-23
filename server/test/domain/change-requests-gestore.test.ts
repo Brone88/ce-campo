@@ -16,6 +16,7 @@ import {
   requestMove,
   setDomainConfig,
   sweepExpiredChangeRequests,
+  updateExternalEvent,
 } from "../../src/domain";
 import { bus, type RealtimeEvent } from "../../src/domain/ports";
 
@@ -248,5 +249,162 @@ describe.skipIf(!hasDb)("richieste di spostamento del gestore (Trello #79/#80 S7
       const bs = await db.select().from(schema.bookings).where(and(eq(schema.bookings.fieldId, x.f2.id), eq(schema.bookings.status, "BOOKED")));
       expect(bs.length).toBeLessThanOrEqual(1);
     }
+  });
+  describe("esito al giocatore quando la proposta della struttura si chiude senza una sua risposta", () => {
+    const playerResults = async (x: X, id: string) =>
+      (await outbox({ kind: "player.move_result" })).filter((o) => o.userId === x.p.id && (o.payload as { requestId?: string }).requestId === id);
+    /** La proposta e' arrivata al giocatore (avviso inviato). */
+    const deliver = async (id: string) => {
+      const rows = (await outbox({ kind: "player.move_request" })).filter((o) => (o.payload as { requestId?: string }).requestId === id);
+      for (const r of rows) await db.update(schema.notificationsOutbox).set({ status: "sent", sentAt: new Date() }).where(eq(schema.notificationsOutbox.id, r.id));
+    };
+
+    it("ritiro del gestore, proposta consegnata: un player.move_result «withdrawn» con requestedBy gestore", async () => {
+      const x = await booked(70);
+      const id = ((await ask(x, slot(70, 22), { fieldId: x.f2.id })) as { requestId: string }).requestId;
+      await deliver(id);
+      expect(await cancelMoveRequest({ requestId: id, actor: gestoreActor(x.s.gestoreId) })).toEqual({ status: "cancelled" });
+      const res = await playerResults(x, id);
+      expect(res).toHaveLength(1);
+      expect(res[0]!.payload).toMatchObject({ outcome: "withdrawn", requestedBy: "gestore", recipientRole: "player", code: x.b.code, startAt: x.start.toISOString(), fieldName: x.f.name });
+      expect(res[0]!.bookingId).toBe(x.b.id);
+      // il gestore che ha ritirato non riceve nulla
+      expect((await outbox({ kind: "gestore.move_result", structureId: x.s.id })).filter((o) => (o.payload as { requestId?: string }).requestId === id)).toHaveLength(0);
+    });
+
+    it("proposta mai consegnata (riga ancora in coda, nessun tentativo): nessun esito, in nessuno dei tre casi", async () => {
+      const a = await booked(71);
+      const ida = ((await ask(a, slot(71, 22), { fieldId: a.f2.id })) as { requestId: string }).requestId;
+      expect(await cancelMoveRequest({ requestId: ida, actor: gestoreActor(a.s.gestoreId) })).toEqual({ status: "cancelled" });
+      expect(await playerResults(a, ida)).toHaveLength(0);
+
+      const b = await booked(72);
+      const idb = ((await ask(b, slot(72, 22), { fieldId: b.f2.id })) as { requestId: string }).requestId;
+      await recordExternalEvent({ structureId: b.s.id, fieldId: b.f2.id, from: slot(72, 22), to: plus(slot(72, 22), 90), actor: gestoreActor(b.s.gestoreId) });
+      expect(await requestRow(idb)).toMatchObject({ status: "declined", declineReason: "slot_not_free" });
+      expect(await playerResults(b, idb)).toHaveLength(0);
+
+      const c = await booked(73);
+      const earlier = slot(73, 18);
+      const idc = ((await ask(c, earlier)) as { requestId: string }).requestId;
+      await sweepExpiredChangeRequests(10, new Date(earlier.getTime() + 60_000), { requestIds: [idc] });
+      expect(await requestRow(idc)).toMatchObject({ status: "expired" });
+      expect(await playerResults(c, idc)).toHaveLength(0);
+    });
+
+    it("una riga con tentativi gia' fatti vale come consegnata", async () => {
+      const x = await booked(74);
+      const id = ((await ask(x, slot(74, 22), { fieldId: x.f2.id })) as { requestId: string }).requestId;
+      const rows = (await outbox({ kind: "player.move_request" })).filter((o) => (o.payload as { requestId?: string }).requestId === id);
+      for (const r of rows) await db.update(schema.notificationsOutbox).set({ attempts: 1 }).where(eq(schema.notificationsOutbox.id, r.id));
+      expect(await cancelMoveRequest({ requestId: id, actor: gestoreActor(x.s.gestoreId) })).toEqual({ status: "cancelled" });
+      expect((await playerResults(x, id)).map((o) => (o.payload as { outcome: string }).outcome)).toEqual(["withdrawn"]);
+    });
+
+    it("nuovo orario preso da un evento, anche causato dal gestore della stessa struttura: «unavailable» al giocatore, niente al gestore", async () => {
+      const x = await booked(75);
+      const to = slot(75, 22);
+      const id = ((await ask(x, to, { fieldId: x.f2.id })) as { requestId: string }).requestId;
+      await deliver(id);
+      expect((await recordExternalEvent({ structureId: x.s.id, fieldId: x.f2.id, from: to, to: plus(to, 90), actor: gestoreActor(x.s.gestoreId) })).status).toBe("applied");
+      const res = await playerResults(x, id);
+      expect(res.map((o) => (o.payload as { outcome: string; requestedBy: string }).outcome)).toEqual(["unavailable"]);
+      expect(res[0]!.payload).toMatchObject({ requestedBy: "gestore" });
+      expect((await outbox({ kind: "gestore.move_result", structureId: x.s.id })).filter((o) => (o.payload as { requestId?: string }).requestId === id)).toHaveLength(0);
+    });
+
+    it("scadenza dallo sweep: «expired» al giocatore e al gestore; la risposta tardiva del giocatore non gli manda nulla", async () => {
+      const x = await booked(76);
+      const earlier = slot(76, 18);
+      const id = ((await ask(x, earlier)) as { requestId: string }).requestId;
+      await deliver(id);
+      expect(await sweepExpiredChangeRequests(10, new Date(earlier.getTime() + 60_000), { requestIds: [id] })).toHaveLength(1);
+      expect((await playerResults(x, id)).map((o) => (o.payload as { outcome: string }).outcome)).toEqual(["expired"]);
+      expect((await outbox({ kind: "gestore.move_result", structureId: x.s.id })).filter((o) => (o.payload as { requestId?: string }).requestId === id)).toHaveLength(1);
+
+      // risposta tardiva: la richiesta e' scaduta ma lo sweep non e' ancora passato
+      const y = await booked(77);
+      const idy = ((await ask(y, slot(77, 22), { fieldId: y.f2.id })) as { requestId: string }).requestId;
+      await deliver(idy);
+      await db.update(schema.changeRequests).set({ expiresAt: new Date(Date.now() - 60_000) }).where(eq(schema.changeRequests.id, idy));
+      expect(await answerAsPlayer(y, idy, "accept")).toEqual({ status: "expired" });
+      expect(await requestRow(idy)).toMatchObject({ status: "expired" });
+      expect(await playerResults(y, idy)).toHaveLength(0);
+    });
+
+    it("il giocatore che accetta ma trova lo slot preso, e la chiusura con la prenotazione: nessun esito al giocatore", async () => {
+      const x = await booked(78);
+      const id = ((await ask(x, slot(78, 22), { fieldId: x.f2.id })) as { requestId: string }).requestId;
+      await deliver(id);
+      await db.update(schema.fields).set({ status: "disabled" }).where(eq(schema.fields.id, x.f2.id));
+      expect(await answerAsPlayer(x, id, "accept")).toEqual({ status: "not_available" });
+      expect(await playerResults(x, id)).toHaveLength(0);
+
+      const y = await booked(79);
+      const idy = ((await ask(y, slot(79, 22), { fieldId: y.f2.id })) as { requestId: string }).requestId;
+      await deliver(idy);
+      expect((await reportConflict({ bookingId: y.b.id, reason: "closure", actor: gestoreActor(y.s.gestoreId) })).status).toBe("applied");
+      expect((await playerResults(y, idy)).filter((o) => (o.payload as { requestedBy?: string }).requestedBy === "gestore")).toHaveLength(0);
+    });
+
+    it("prenotazione non piu' BOOKED o gia' iniziata alla chiusura: nessun esito al giocatore", async () => {
+      const x = await booked(81);
+      const id = ((await ask(x, slot(81, 22), { fieldId: x.f2.id })) as { requestId: string }).requestId;
+      await deliver(id);
+      await db.update(schema.bookings).set({ status: "CANCELLED" }).where(eq(schema.bookings.id, x.b.id));
+      expect(await cancelMoveRequest({ requestId: id, actor: gestoreActor(x.s.gestoreId) })).toEqual({ status: "cancelled" });
+      expect(await playerResults(x, id)).toHaveLength(0);
+
+      const y = await booked(82);
+      const idy = ((await ask(y, slot(82, 22), { fieldId: y.f2.id })) as { requestId: string }).requestId;
+      await deliver(idy);
+      await db.update(schema.bookings).set({ startAt: plus(new Date(), -120), endAt: plus(new Date(), -30) }).where(eq(schema.bookings.id, y.b.id));
+      expect(await cancelMoveRequest({ requestId: idy, actor: gestoreActor(y.s.gestoreId) })).toEqual({ status: "cancelled" });
+      expect(await playerResults(y, idy)).toHaveLength(0);
+    });
+
+    it("un secondo sweep sulla stessa richiesta non duplica l'esito", async () => {
+      const x = await booked(83);
+      const earlier = slot(83, 18);
+      const id = ((await ask(x, earlier)) as { requestId: string }).requestId;
+      await deliver(id);
+      const at = new Date(earlier.getTime() + 60_000);
+      expect(await sweepExpiredChangeRequests(10, at, { requestIds: [id] })).toHaveLength(1);
+      expect(await sweepExpiredChangeRequests(10, at, { requestIds: [id] })).toHaveLength(0);
+      expect(await playerResults(x, id)).toHaveLength(1);
+    });
+
+    it("nuovo orario preso da chi non e' il gestore della struttura (admin): «unavailable» sia al giocatore sia al gestore", async () => {
+      const x = await booked(84);
+      const to = slot(84, 22);
+      const id = ((await ask(x, to, { fieldId: x.f2.id })) as { requestId: string }).requestId;
+      await deliver(id);
+      const admin = { userId: null, role: "admin" as const, channel: "pwa" as const };
+      expect((await recordExternalEvent({ structureId: x.s.id, fieldId: x.f2.id, from: to, to: plus(to, 90), actor: admin })).status).toBe("applied");
+      expect((await playerResults(x, id)).map((o) => (o.payload as { outcome: string }).outcome)).toEqual(["unavailable"]);
+      const g = (await outbox({ kind: "gestore.move_result", structureId: x.s.id })).filter((o) => (o.payload as { requestId?: string }).requestId === id);
+      expect(g.map((o) => (o.payload as { outcome: string }).outcome)).toEqual(["unavailable"]);
+    });
+
+    it("un evento esterno spostato sul nuovo orario (updateExternalEvent) chiude la proposta e avvisa il giocatore", async () => {
+      const x = await booked(85);
+      const to = slot(85, 22);
+      const id = ((await ask(x, to, { fieldId: x.f2.id })) as { requestId: string }).requestId;
+      await deliver(id);
+      const ev = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f2.id, from: slot(85, 10), to: plus(slot(85, 10), 90), actor: gestoreActor(x.s.gestoreId) });
+      expect(ev.status).toBe("applied");
+      expect(await playerResults(x, id)).toHaveLength(0);
+      const up = await updateExternalEvent({ eventId: ev.eventId!, from: to, to: plus(to, 90), kind: "busy", actor: gestoreActor(x.s.gestoreId) });
+      expect(up.status).toBe("applied");
+      expect(await requestRow(id)).toMatchObject({ status: "declined", declineReason: "slot_not_free" });
+      expect((await playerResults(x, id)).map((o) => (o.payload as { outcome: string }).outcome)).toEqual(["unavailable"]);
+    });
+
+    it("richiesta del giocatore ritirata o scaduta: nessun esito di questo tipo", async () => {
+      const x = await booked(80);
+      const id = ((await requestMove({ bookingId: x.b.id, startAt: slot(80, 22), actor: playerActor(x.p.id) })) as { requestId: string }).requestId;
+      expect(await cancelMoveRequest({ requestId: id, actor: playerActor(x.p.id) })).toEqual({ status: "cancelled" });
+      expect(await playerResults(x, id)).toHaveLength(0);
+    });
   });
 });

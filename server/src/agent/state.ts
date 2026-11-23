@@ -145,6 +145,22 @@ export function hasLiveConflict(scope: AgentScope, bookingId: string): boolean {
 /** Azioni del giocatore sulla propria prenotazione (annulla / «No, la tengo»): non sono un conflitto, ma si ritirano insieme. */
 const BOOKING_COMMANDS = ["p_booking_cancel", "p_booking_keep", "p_move_send", "p_move_answer", "g_move_send", "g_move_answer"];
 
+/** Via dalla chat le azioni `g_move_answer` / `p_move_answer` della richiesta (accettare e rifiutare hanno chiave diversa) e le sorelle del loro gruppo, anche dalle opzioni numerate. */
+export function dropMoveRequestActions(scope: AgentScope, requestId: string): void {
+  const pend = scope.pending;
+  const groups = new Set<string>();
+  const gone = new Set<string>();
+  for (const [id, a] of Object.entries(pend)) {
+    if ((a.command === "g_move_answer" || a.command === "p_move_answer") && String(a.args.requestId ?? "") === requestId) {
+      gone.add(id);
+      if (a.group) groups.add(a.group);
+    }
+  }
+  for (const [id, a] of Object.entries(pend)) if (a.group && groups.has(a.group)) gone.add(id);
+  for (const id of gone) delete pend[id];
+  if (scope.last && gone.size) scope.last = { options: scope.last.options.filter((o) => !gone.has(o.actionId)) };
+}
+
 /** La prenotazione si è chiusa: via proposte, avviso e azioni in sospeso su di essa (e dalle opzioni numerate). */
 export function retireConflictActions(scope: AgentScope, bookingId: string): void {
   for (const [k, p] of Object.entries(scope.proposals)) if ((p.kind === "alternative" || p.kind === "conflict" || p.kind === "move") && p.bookingId === bookingId) delete scope.proposals[k];

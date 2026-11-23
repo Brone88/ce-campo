@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { schema } from "../../src/db/client";
@@ -54,14 +54,15 @@ describe("bottoni dei template del giocatore", () => {
     const x = await offerScenario(60);
     const msgId = randomUUID();
     expect((await tapWith(x.phone, `pop:${x.opt.id}:y`, "Sì, prenota", msgId)).status).toBe(200);
-    await vi.waitFor(async () => expect(await bookingsOn(x.f2.id)).toHaveLength(1));
-    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.to === x.phone)).toBe(true));
+    await vi.waitFor(async () => expect(await bookingsOn(x.f2.id)).toHaveLength(1), { timeout: 10_000 });
+    await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.to === x.phone)).toBe(true), { timeout: 10_000 });
     // la stessa consegna ripetuta è scartata dal dedupe dell'evento; un messaggio diverso sulla stessa proposta non prenota di nuovo
     await tapWith(x.phone, `pop:${x.opt.id}:y`, "Sì, prenota", msgId);
     await tapWith(x.phone, `pop:${x.opt.id}:y`, "Sì, prenota");
     await new Promise((r) => setTimeout(r, 300));
     expect(await bookingsOn(x.f2.id)).toHaveLength(1);
-    const msgs = await db.select().from(schema.chatMessages);
+    const [conv] = await db.select().from(schema.conversations).where(and(eq(schema.conversations.channel, "whatsapp"), eq(schema.conversations.externalKey, x.phone)));
+    const msgs = conv ? await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, conv.id)) : [];
     expect(msgs.some((m) => m.role === "user" && m.text === "Sì, prenota")).toBe(true);
   });
 

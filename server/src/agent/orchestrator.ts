@@ -18,7 +18,7 @@ import { authKeyOf, dropConsumed, executeCommand } from "./commands";
 import { buildInstructions } from "./prompt";
 import { dayLabel, euro, hhmm } from "./format";
 import { bookingBriefById, loadAgentUser, moveRequestStillPending, pendingChecks, playerBooking } from "./queries";
-import { MAX_NOTES, addMessage, findConversation, hasNotice, retireConflictActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
+import { MAX_NOTES, addMessage, findConversation, hasNotice, retireConflictActions, dropMoveRequestActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
 import { openaiTools, callTool } from "./tools";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
 import { bookingCard, renderForText, searchWidgets, validateWidgets } from "./widgets";
@@ -460,6 +460,10 @@ function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, 
       return `Avviso al gestore: lo spostamento della prenotazione ${code} è stato ${esito}.${tail}`.replace(/\s+/g, " ");
     }
     case "player.move_result": {
+      if (p.requestedBy === "gestore") {
+        const closed = p.outcome === "withdrawn" ? "è stata ritirata" : p.outcome === "unavailable" ? "non è più possibile (il nuovo orario non è più libero)" : "è scaduta senza risposta";
+        return `Avviso al giocatore: la proposta della struttura di spostare la prenotazione ${code} ${closed}. La prenotazione resta ${slot}.`.replace(/\s+/g, " ");
+      }
       const esito = p.outcome === "accepted" ? "accettato" : p.outcome === "expired" ? "scaduto senza risposta" : "rifiutato";
       const tail = p.outcome === "accepted" ? ` La prenotazione ora è ${slot}${place ? `, ${place}` : ""}.` : ` La prenotazione resta ${slot}.`;
       return `Avviso al giocatore: lo spostamento della prenotazione ${code} è stato ${esito}.${tail}`.replace(/\s+/g, " ");
@@ -718,6 +722,8 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
     ...Object.values(conv.scope.proposals).filter((q) => q.kind !== "conflict" && fresh(q.createdAt)).map((q) => `proposta «${q.kind}»`),
     ...(armedNow && Date.now() - armedNow.createdAt < ARMED_CONFIRM_TTL_MS ? ["annullamento di una prenotazione (conferma armata)"] : []),
   ];
+  // la proposta della struttura è chiusa senza risposta del giocatore: via i suoi pulsanti «Accetta»/«Rifiuta» da `pending` e dalle opzioni
+  if (p.kind === "player.move_result" && payload.requestedBy === "gestore" && asStr(payload.requestId)) dropMoveRequestActions(conv.scope, asStr(payload.requestId)!);
   if (p.kind === "player.option_lost") {
     // la proposta non c'è più: via le sue azioni «sì»/«no» da `pending` e dalle opzioni
     const optionId = asStr(payload.optionId);

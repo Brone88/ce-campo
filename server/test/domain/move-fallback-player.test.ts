@@ -6,7 +6,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { World, auditOf, bookingOfSearch, closeDb, db, delegate, gestoreActor, hasDb, migrateOnce, outbox, plus, resetConfig, schema, search, slot } from "./helpers";
-import { answerMoveRequest, installScheduler, nextDefaultCallTime, nextWindowTime, recordCallOutcome, requestMove, runChangeRequestFallback, setDomainConfig, sweepDueChangeRequestFallbacks } from "../../src/domain";
+import { answerMoveRequest, cancelMoveRequest, installScheduler, nextDefaultCallTime, nextWindowTime, recordCallOutcome, requestMove, runChangeRequestFallback, setDomainConfig, sweepDueChangeRequestFallbacks } from "../../src/domain";
 import { processRow } from "../../src/channels/dispatcher";
 import { sent } from "../fakes/providers";
 import { getVoiceContext } from "../../src/channels/voice-context";
@@ -296,5 +296,23 @@ describe.skipIf(!hasDb)("chiamata al giocatore per lo spostamento del gestore (T
     expect((await x.calls())[0]!.status).toBe("pending");
     expect(await answerMoveRequest({ requestId: x.requestId, answer: "accept", actor: { userId: x.p.id, role: "player", channel: "pwa" } })).toEqual({ status: "accepted" });
     expect((await x.calls())[0]).toMatchObject({ status: "failed", lastError: "cancelled:move_request_answered" });
+  });
+
+  it("proposta arrivata solo con la chiamata di ripiego (avviso mai inviato): il ritiro del gestore avvisa il giocatore; con la chiamata solo in coda no", async () => {
+    const x = await pendingMove({ day: 184 });
+    const sl = utcToLocal(x.b.startAt);
+    await runChangeRequestFallback(x.requestId, localToUtc(sl.year, sl.month, sl.day - 2, 12, 0));
+    const results = async () => (await outbox({ kind: "player.move_result", userId: x.p.id })).filter((o) => (o.payload as { requestId?: string }).requestId === x.requestId);
+    // la chiamata e' ancora in coda: la proposta non e' stata consegnata
+    expect(await cancelMoveRequest({ requestId: x.requestId, actor: gestoreActor(x.s.gestoreId) })).toEqual({ status: "cancelled" });
+    expect(await results()).toHaveLength(0);
+
+    const y = await pendingMove({ day: 185 });
+    const sly = utcToLocal(y.b.startAt);
+    await runChangeRequestFallback(y.requestId, localToUtc(sly.year, sly.month, sly.day - 2, 12, 0));
+    await db.update(schema.notificationsOutbox).set({ status: "sent", sentAt: new Date() }).where(eq(schema.notificationsOutbox.id, (await y.calls())[0]!.id));
+    expect(await cancelMoveRequest({ requestId: y.requestId, actor: gestoreActor(y.s.gestoreId) })).toEqual({ status: "cancelled" });
+    const res = (await outbox({ kind: "player.move_result", userId: y.p.id })).filter((o) => (o.payload as { requestId?: string }).requestId === y.requestId);
+    expect(res.map((o) => (o.payload as { outcome: string }).outcome)).toEqual(["withdrawn"]);
   });
 });

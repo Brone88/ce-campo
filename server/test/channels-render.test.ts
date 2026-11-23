@@ -499,6 +499,26 @@ describe("spostamento della partita (Trello #79/#80 S6a)", () => {
       expect(r.waTemplate!.bodyParams.every((x) => x.length > 0)).toBe(true);
     }
   });
+  it("player.move_result della proposta della struttura (requestedBy gestore): ritirata, non più possibile, scaduta; stesso template con l'esito in parole", () => {
+    const wd = renderNotification("player.move_result", { ...base, outcome: "withdrawn", requestedBy: "gestore" }, brand);
+    expect(wd.title).toBe("Esito dello spostamento");
+    expect(wd.text).toMatch(/^La struttura ha ritirato la proposta di spostamento #CC-7K4M\. La prenotazione resta .+\.$/);
+    expect(wd.waTemplate!.bodyParams[1]).toBe("ritirata dalla struttura");
+    const un = renderNotification("player.move_result", { ...base, outcome: "unavailable", requestedBy: "gestore" }, brand);
+    expect(un.text).toMatch(/^Lo spostamento #CC-7K4M non è più possibile: il nuovo orario non è più libero\. La prenotazione resta .+\.$/);
+    expect(un.waTemplate!.bodyParams[1]).toBe("non più possibile");
+    const ex = renderNotification("player.move_result", { ...base, outcome: "expired", requestedBy: "gestore" }, brand);
+    expect(ex.text).toMatch(/^La proposta di spostamento #CC-7K4M è scaduta senza risposta\. La prenotazione resta .+\.$/);
+    expect(ex.waTemplate!.bodyParams[1]).toBe("scaduta senza risposta");
+    for (const r of [wd, un, ex]) {
+      expect(r.text).not.toContain("\n");
+      expect(r.waTemplate).toMatchObject({ key: "moveResult", quickReplies: [] });
+      expect(r.waTemplate!.bodyParams).toHaveLength(4);
+      expect(r.waTemplate!.bodyParams.every((x) => x.length > 0)).toBe(true);
+    }
+    // senza requestedBy resta il testo di prima
+    expect(renderNotification("player.move_result", { ...base, outcome: "expired" }, brand).text).toMatch(/^Nessuna risposta alla richiesta di spostamento/);
+  });
   it("player.move_request: stesso campo senza prezzo; altro campo con «Prezzo» e il campo nel nuovo orario; template con 5 parametri (Trello #79/#80 S7)", () => {
     const p = { ...base, counterpartName: "Sporting", toStartAt: "2026-11-06T21:00:00Z", toEndAt: "2026-11-06T22:30:00Z", fromPriceCents: 8000, toPriceCents: 8000, toFieldName: "Campo 1", note: "Serve il campo" };
     const same = renderNotification("player.move_request", p, brand);

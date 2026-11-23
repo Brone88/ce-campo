@@ -63,16 +63,35 @@ function pushBodyOf(kind: NotificationKind, r: { title: string; text: string }, 
   return r.text.split("\n")[0] ?? r.title;
 }
 
-const PLAYER_KINDS = new Set<NotificationKind>([
-  "player.booked",
-  "player.option_available",
-  "player.option_lost",
-  "player.search_exhausted",
-  "player.conflict",
-  "player.booking_note",
-  "player.move_request",
-  "player.move_result",
-]);
+/** Ogni kind `player.*` dell'outbox: un kind nuovo senza destinazione fa fallire il typecheck. */
+export type PlayerKind = Extract<NotificationKind, `player.${string}`>;
+
+/** Dove porta il clic sulla Web Push del giocatore: la ricerca (`searchId` nel payload) o la prenotazione (colonna o payload). */
+const PLAYER_PUSH_TARGET: Record<PlayerKind, "search" | "booking"> = {
+  "player.booked": "booking",
+  "player.option_available": "search",
+  "player.option_lost": "search",
+  "player.search_exhausted": "search",
+  "player.conflict": "booking",
+  "player.booking_note": "booking",
+  "player.move_request": "booking",
+  "player.move_result": "booking",
+};
+
+const PLAYER_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(Object.keys(PLAYER_PUSH_TARGET) as PlayerKind[]);
+/** I kind dell'outbox destinati al giocatore (per i test). */
+export const PLAYER_KIND_LIST: readonly PlayerKind[] = Object.keys(PLAYER_PUSH_TARGET) as PlayerKind[];
+
+/** Pagina aperta dal clic sulla push del giocatore; `/storico` se manca l'id (mai un link rotto). */
+export function playerPushUrl(kind: PlayerKind, row: { bookingId?: string | null }, payload: Record<string, unknown>): string {
+  const id = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) ? v : undefined);
+  if (PLAYER_PUSH_TARGET[kind] === "search") {
+    const searchId = id(payload.searchId);
+    return searchId ? `/prenota/ricerca/${searchId}` : "/storico";
+  }
+  const bookingId = id(row.bookingId) ?? id(payload.bookingId);
+  return bookingId ? `/storico/${bookingId}` : "/storico";
+}
 
 /** Scritture di avvisi in cronologia ancora in corso (non attese da `processRow`: un turno lungo non ferma il lotto). */
 const pendingNotices = new Set<Promise<unknown>>();
@@ -421,7 +440,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
         if (userId && row.attempts <= 1) {
           if (PLAYER_KINDS.has(kind)) {
             const r = renderNotification(kind, renderPayload(row), brand);
-            await sendPush(userId, { title: r.title, body: pushBodyOf(kind, r, renderPayload(row)), tag: kind }).catch((e) =>
+            await sendPush(userId, { title: r.title, body: pushBodyOf(kind, r, renderPayload(row)), url: playerPushUrl(kind as PlayerKind, row, renderPayload(row)), tag: kind }).catch((e) =>
               console.error("[dispatcher] push failed:", (e as Error).message),
             );
           }

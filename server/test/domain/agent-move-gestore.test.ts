@@ -11,7 +11,7 @@ import { handleTurn, type TurnResult } from "../../src/agent";
 import { toolsForRole, openaiTools } from "../../src/agent/tools";
 import { buildInstructions } from "../../src/agent/prompt";
 import { flushNotices, processRow } from "../../src/channels/dispatcher";
-import { requestMove, setDomainConfig } from "../../src/domain";
+import { cancelMoveRequest, requestMove, setDomainConfig } from "../../src/domain";
 import { sent } from "../fakes/providers";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
 import type { AgentScope } from "../../src/agent/state";
@@ -259,6 +259,40 @@ describe.skipIf(!hasDb)("S7: Orietta e lo spostamento chiesto dal gestore", () =
     const r = await handleTurn({ userId: x.p.id, role: "player", channel: "pwa", externalKey: x.p.id, input: { actionId: accept.id } });
     expect(r.plainText).toContain("Fatto: la prenotazione è spostata.");
     expect((await requestOf(x.b.id))!.status).toBe("accepted");
+  });
+
+  it("giocatore nella PWA: la proposta ritirata dalla struttura toglie i pulsanti da `pending` e dalle opzioni e lo dice al modello", async () => {
+    const x = await askedByGestore(201, { whatsapp: false });
+    const conv = (await convOf("pwa", x.p.id))!;
+    expect(Object.values(scopeOf(conv).pending).filter((p) => p.command === "p_move_answer")).toHaveLength(2);
+    expect(await cancelMoveRequest({ requestId: x.requestId, actor: gestoreActor(x.s.gestoreId) })).toEqual({ status: "cancelled" });
+    const results = (await outbox({ kind: "player.move_result", userId: x.p.id })).filter((o) => (o.payload as { requestId?: string }).requestId === x.requestId);
+    expect(results).toHaveLength(1);
+    await processRow({ ...results[0]!, attempts: 1 });
+    await flushNotices();
+    const after = scopeOf((await convOf("pwa", x.p.id))!);
+    expect(Object.values(after.pending).filter((p) => p.command === "p_move_answer")).toHaveLength(0);
+    expect(after.last?.options ?? []).toHaveLength(0);
+    expect(after.notes.join(" ")).toContain(`la proposta della struttura di spostare la prenotazione #${x.b.code.replace(/^#/, "")} è stata ritirata`);
+    // l'ultimo messaggio e' l'esito, senza pulsanti
+    const msgs = await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, conv.id));
+    const last = msgs.at(-1)!;
+    expect(last.text).toContain("La struttura ha ritirato la proposta di spostamento");
+    expect(((last.widgets ?? []) as ChatWidget[]).flatMap(actionsOf).filter((a) => a.label === "Accetta lo spostamento")).toHaveLength(0);
+  });
+
+  it("giocatore su WhatsApp: la proposta ritirata dalla struttura toglie le azioni p_move_answer da `pending`", async () => {
+    const x = await askedByGestore(202);
+    expect(Object.values(scopeOf((await convOf("whatsapp", x.phone))!).pending).filter((p) => p.command === "p_move_answer").length).toBeGreaterThan(0);
+    expect(await cancelMoveRequest({ requestId: x.requestId, actor: gestoreActor(x.s.gestoreId) })).toEqual({ status: "cancelled" });
+    const results = (await outbox({ kind: "player.move_result", userId: x.p.id })).filter((o) => (o.payload as { requestId?: string }).requestId === x.requestId);
+    expect(results).toHaveLength(1);
+    fakeOpenAI();
+    await processRow({ ...results[0]!, attempts: 1 });
+    await flushNotices();
+    const after = scopeOf((await convOf("whatsapp", x.phone))!);
+    expect(Object.values(after.pending).filter((p) => p.command === "p_move_answer")).toHaveLength(0);
+    expect(after.last?.options ?? []).toHaveLength(0);
   });
 
   it("S4 «waiting»: con una proposta fresca in attesa l'avviso non arma il «sì» silenzioso e lo dice al modello", async () => {

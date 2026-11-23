@@ -41,7 +41,7 @@ import { dayLabel, euro, hhmm, slotLabel } from "./format";
 import { draftToSearch } from "./draft";
 import { gestoreFields, pendingChecks, playerBooking, structureBooking, bookingSearchStructures } from "./queries";
 import { buildDelegationSpec } from "./tools/delegation-spec";
-import { hasLiveConflict, markNotice, newId, retireConflictActions, type DraftState, type ProposalState, type RecapState } from "./state";
+import { hasLiveConflict, markNotice, newId, retireConflictActions, dropMoveRequestActions, type DraftState, type ProposalState, type RecapState } from "./state";
 import { operationOfCheck, type TurnCtx } from "./turn";
 import { bookingCard, completeAccessWidgets, searchConfirmWidget, searchWidgets, structureItem, structurePickerWidget } from "./widgets";
 
@@ -901,22 +901,6 @@ export async function sendMoveRequest(t: TurnCtx, proposalId: string, extra: { a
   return { ok: true, text: t.c.text.moveSent };
 }
 
-/** Via dalla chat le azioni `g_move_answer` (e le sorelle del gruppo) della richiesta: accettare e rifiutare hanno chiave diversa. */
-function dropMoveActions(t: TurnCtx, requestId: string): void {
-  const pend = t.conv.scope.pending;
-  const groups = new Set<string>();
-  const gone = new Set<string>();
-  for (const [id, a] of Object.entries(pend)) {
-    if ((a.command === "g_move_answer" || a.command === "p_move_answer") && String(a.args.requestId ?? "") === requestId) {
-      gone.add(id);
-      if (a.group) groups.add(a.group);
-    }
-  }
-  for (const [id, a] of Object.entries(pend)) if (a.group && groups.has(a.group)) gone.add(id);
-  for (const id of gone) delete pend[id];
-  if (t.conv.scope.last && gone.size) t.conv.scope.last = { options: t.conv.scope.last.options.filter((o) => !gone.has(o.actionId)) };
-}
-
 /**
  * La controparte risponde alla richiesta di spostamento: il gestore a quella del giocatore, il giocatore a quella del gestore. Accettare
  * richiede la conferma registrata (`moveans:<id>:accept`); rifiutare no (il dominio verifica che la richiesta sia sua e ancora in attesa).
@@ -935,13 +919,13 @@ export async function answerMoveCmd(
   );
   if (r.status === "not_available") {
     dropConsumed(t, `moveans:${requestId}:accept`);
-    dropMoveActions(t, requestId);
+    dropMoveRequestActions(t.conv.scope, requestId);
     note(t, `${t.user.role === "gestore" ? "Il gestore" : "Il giocatore"} ha provato ad accettare lo spostamento ma l'orario non era più libero: la richiesta è chiusa e la prenotazione resta com'è.`);
     return { ok: false, text: t.c.text.availabilityChanged, status: r.status };
   }
   if (r.status === "accepted" || r.status === "declined" || r.status === "duplicate") {
     dropConsumed(t, `moveans:${requestId}:accept`);
-    dropMoveActions(t, requestId);
+    dropMoveRequestActions(t.conv.scope, requestId);
     if (r.status === "duplicate") return { ok: true, text: answer === "accept" ? t.c.text.moveAccepted : t.c.text.moveDeclined, status: r.status };
     if (t.user.role === "gestore") await attachGestoreOp(t, {});
     const who = t.user.role === "gestore" ? "Il gestore" : "Il giocatore";
@@ -950,7 +934,7 @@ export async function answerMoveCmd(
     return { ok: true, text: r.status === "accepted" ? t.c.text.moveAccepted : t.c.text.moveDeclined, status: r.status };
   }
   // scaduta, già chiusa, non sua: l'azione non vale più
-  dropMoveActions(t, requestId);
+  dropMoveRequestActions(t.conv.scope, requestId);
   return { ...stale, status: r.status };
 }
 

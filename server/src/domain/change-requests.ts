@@ -37,6 +37,8 @@ export const MOVE_NOTE_MAX = 300;
 export const moveHoldNote = (code: string) => `Spostamento in attesa · #${code.replace(/^#/, "")}`;
 
 export type MoveOutcome = "accepted" | "declined" | "expired";
+/** Come si chiude la proposta di spostamento della struttura senza che il giocatore abbia risposto (esito `player.move_result` con `requestedBy: "gestore"`). */
+export type ProposalClosure = "withdrawn" | "unavailable" | "expired";
 
 /* ───────────────────────── Lettura ───────────────────────── */
 
@@ -171,6 +173,8 @@ export async function declineRequestsOnSlotInTx(c: Ctx, fieldId: string, from: D
     if (booking.fieldId === fieldId && booking.startAt < to && booking.endAt > from) continue;
     const reopened = await releaseHold(c, req, SYSTEM);
     if (!(await closeRow(c, req, { status: "declined", declineReason: "slot_not_free", actor: SYSTEM }))) continue;
+    // before the outbox is retired: it tells whether the proposal reached the player (who is told even when the gestore caused it)
+    await notifyPlayerProposalClosed(c, req, booking, "unavailable");
     await retireRequestOutbox(c.tx, req.id, "move_request_slot_taken");
     // the gestore of the same structure who caused it (the event) already knows: no «non più possibile» to himself
     const selfCaused = req.requestedBy === "gestore" && cause?.role === "gestore" && (await canActOnStructure(cause, req.structureId));
@@ -212,6 +216,7 @@ async function closeRow(
 /**
  * Notifica al richiedente l'esito: `player.move_result` se ha chiesto il giocatore, `gestore.move_result` se ha chiesto il gestore.
  * `unavailable` (il nuovo orario non e' piu' libero) e' un esito a parte solo per il gestore; al giocatore resta «rifiutata».
+ * Il giocatore che ha ricevuto la proposta della struttura e non ha risposto e' avvisato da `notifyPlayerProposalClosed`, non da qui.
  */
 async function notifyResult(c: Ctx, req: ChangeRequestRow, booking: BookingRow, outcome: MoveOutcome | "unavailable"): Promise<void> {
   const label = await slotLabels(c, booking.fieldId);
@@ -248,6 +253,50 @@ async function notifyResult(c: Ctx, req: ChangeRequestRow, booking: BookingRow, 
       requestId: req.id,
       bookingId: booking.id,
       outcome: outcome === "unavailable" ? "declined" : outcome,
+      recipientRole: "player",
+      code: booking.code,
+      structureName: label.structureName,
+      fieldName: label.fieldName,
+      startAt: booking.startAt.toISOString(),
+      endAt: booking.endAt.toISOString(),
+    },
+  });
+}
+
+/**
+ * La proposta della struttura e' arrivata al giocatore: avviso inviato (o provato) o chiamata di ripiego inviata. Da leggere prima di `retireRequestOutbox`.
+ * Le righe si leggono `FOR UPDATE`: se `claimDue` sta affittando la riga (tentativo contato, commit non ancora fatto) si aspetta il suo commit
+ * invece di leggere `attempts = 0`. `claimDue` blocca solo righe outbox (SKIP LOCKED) e non prende campi o richieste: nessuno stallo con l'ordine campi, richiesta, outbox.
+ */
+async function proposalWasDelivered(tx: Ctx["tx"], requestId: string): Promise<boolean> {
+  const rows = await tx
+    .select({ kind: notificationsOutbox.kind, status: notificationsOutbox.status, attempts: notificationsOutbox.attempts })
+    .from(notificationsOutbox)
+    .where(and(inArray(notificationsOutbox.kind, ["player.move_request", "move.fallback_call"]), sql`${notificationsOutbox.payload}->>'requestId' = ${requestId}`))
+    .for("update");
+  return rows.some((r) => (r.kind === "player.move_request" ? r.status === "sent" || r.attempts > 0 : r.status === "sent"));
+}
+
+/**
+ * La proposta di spostamento della struttura si chiude senza che il giocatore abbia risposto (ritirata, nuovo orario non piu' libero,
+ * scaduta): se gli era arrivata, un `player.move_result` (`requestedBy: "gestore"`) gli dice che la prenotazione resta com'e'.
+ * Da chiamare dopo `closeRow` riuscito e PRIMA di `retireRequestOutbox`, nella stessa transazione. Niente per le richieste del giocatore,
+ * per una prenotazione senza giocatore, chiusa o gia' iniziata, ne' per una proposta mai consegnata.
+ */
+async function notifyPlayerProposalClosed(c: Ctx, req: ChangeRequestRow, booking: BookingRow | undefined, outcome: ProposalClosure, now = new Date()): Promise<void> {
+  if (req.requestedBy !== "gestore" || !booking?.userId) return;
+  if (booking.status !== "BOOKED" || booking.startAt.getTime() <= now.getTime()) return;
+  if (!(await proposalWasDelivered(c.tx, req.id))) return;
+  const label = await slotLabels(c, booking.fieldId);
+  await enqueueNotification(c.tx, {
+    kind: "player.move_result",
+    userId: booking.userId,
+    bookingId: booking.id,
+    payload: {
+      requestId: req.id,
+      bookingId: booking.id,
+      outcome,
+      requestedBy: "gestore",
       recipientRole: "player",
       code: booking.code,
       structureName: label.structureName,
@@ -511,7 +560,8 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
     const now = new Date();
     // scaduta e non ancora ripulita dallo sweep: si chiude qui, nessuno spostamento
     if (req.expiresAt.getTime() <= now.getTime() || booking.status !== "BOOKED" || booking.startAt.getTime() <= now.getTime()) {
-      await expireInTx(c, req, booking, SYSTEM, now);
+      // il giocatore e' l'attore: nessun avviso a lui
+      await expireInTx(c, req, booking, SYSTEM, now, false);
       return { status: "expired" };
     }
     // la chiave vale per questa richiesta: la stessa chiave su un'altra richiesta non e' un duplicato
@@ -620,7 +670,7 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
 
 export type CancelMoveResult = { status: "cancelled" | "duplicate" | "not_found" | "forbidden" | "not_pending" | "disabled" };
 
-/** Il richiedente ritira la richiesta: il blocco si rilascia, nessun avviso (la controparte vede sparire il banner). */
+/** Il richiedente ritira la richiesta: il blocco si rilascia. Alla controparte nessun avviso, salvo il giocatore a cui la proposta della struttura era arrivata. */
 export async function cancelMoveRequest(input: { requestId: string; actor: Actor; idempotencyKey?: string }): Promise<CancelMoveResult> {
   if (!domainConfig.moveRequests) return { status: "disabled" };
   const [r0] = await db.select().from(changeRequests).where(eq(changeRequests.id, input.requestId));
@@ -639,7 +689,8 @@ export async function cancelMoveRequest(input: { requestId: string; actor: Actor
     if (!(await claimKey(tx, input.idempotencyKey && `${req.id}:${input.idempotencyKey}`, "cancelMoveRequest"))) return { status: "duplicate" };
     const [booking] = await tx.select().from(bookings).where(eq(bookings.id, req.bookingId));
     const reopened = await releaseHold(c, req, input.actor);
-    await closeRow(c, req, { status: "cancelled", declineReason: "withdrawn", actor: input.actor });
+    if (!(await closeRow(c, req, { status: "cancelled", declineReason: "withdrawn", actor: input.actor }))) return { status: "not_pending" };
+    await notifyPlayerProposalClosed(c, req, booking, "withdrawn");
     await retireRequestOutbox(tx, req.id, "move_request_withdrawn");
     await audit(tx, {
       type: "booking.move.cancelled",
@@ -692,13 +743,19 @@ export async function closePendingRequestInTx(c: Ctx, booking: Pick<BookingRow, 
   return true;
 }
 
-/** Scade la richiesta (nessuna risposta in tempo): blocco rilasciato, avviso solo al richiedente. Le righe sono bloccate dal chiamante. */
-async function expireInTx(c: Ctx, req: ChangeRequestRow, booking: BookingRow, actor: Actor, now: Date): Promise<void> {
+/**
+ * Scade la richiesta (nessuna risposta in tempo): blocco rilasciato, avviso al richiedente e, per la proposta della struttura
+ * consegnata, anche al giocatore (`tellPlayer`; falso quando e' lui a trovarla scaduta rispondendo). Le righe sono bloccate dal chiamante.
+ */
+async function expireInTx(c: Ctx, req: ChangeRequestRow, booking: BookingRow, actor: Actor, now: Date, tellPlayer = true): Promise<void> {
   const reopened = await releaseHold(c, req, actor);
   if (!(await closeRow(c, req, { status: "expired", actor }))) return;
-  await retireRequestOutbox(c.tx, req.id, "move_request_expired");
   // una prenotazione gia' chiusa o gia' iniziata non ha nulla da raccontare: nessun esito
-  if (booking.status === "BOOKED" && booking.startAt.getTime() > now.getTime()) await notifyResult(c, req, booking, "expired");
+  if (booking.status === "BOOKED" && booking.startAt.getTime() > now.getTime()) {
+    if (tellPlayer) await notifyPlayerProposalClosed(c, req, booking, "expired", now);
+    await notifyResult(c, req, booking, "expired");
+  }
+  await retireRequestOutbox(c.tx, req.id, "move_request_expired");
   await audit(c.tx, {
     type: "booking.move.expired",
     entityType: "booking",

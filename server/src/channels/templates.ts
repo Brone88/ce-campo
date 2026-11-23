@@ -665,6 +665,22 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "player.move_result": {
       const code = codeOf(p);
       const outcome = str(p.outcome);
+      // la proposta della struttura chiusa senza una risposta del giocatore (ritirata, nuovo orario occupato, scaduta)
+      if (p.requestedBy === "gestore") {
+        const [text, esito] =
+          outcome === "withdrawn"
+            ? [`La struttura ha ritirato la proposta di spostamento ${code}. La prenotazione resta ${slot}.`, "ritirata dalla struttura"]
+            : outcome === "unavailable"
+              ? [`Lo spostamento ${code} non è più possibile: il nuovo orario non è più libero. La prenotazione resta ${slot}.`, "non più possibile"]
+              : [`La proposta di spostamento ${code} è scaduta senza risposta. La prenotazione resta ${slot}.`, "scaduta senza risposta"];
+        return {
+          title: "Esito dello spostamento",
+          text: text.replace(/\s+/g, " "),
+          buttons: [],
+          voiceVariables: {},
+          waTemplate: { key: "moveResult", bodyParams: [code, esito, place, slot].map(param), quickReplies: [] },
+        };
+      }
       const text =
         outcome === "accepted"
           ? `Spostamento accettato ${code}. La prenotazione ora è ${slot}, ${place}.`
