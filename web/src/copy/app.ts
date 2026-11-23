@@ -239,6 +239,7 @@ export const app = {
   "conflict.submit": "Annulla la prenotazione", // TODO(copy:app)
   "conflict.formNote": "La prenotazione viene annullata e il giocatore riceve il motivo. L'orario resta bloccato in calendario.", // TODO(copy:app)
   "gestore.booking.cancelled": "Prenotazione annullata", // TODO(copy:app)
+  "gestore.booking.timeline.problemReported": "Problema segnalato · {reason}", // TODO(copy:app)
   "gestore.booking.cancelledAfterReport": "Annullata dopo la tua segnalazione: {reason}", // TODO(copy:app)
   "gestore.booking.cancelledReplaced": "Sostituita con un'altra struttura", // TODO(copy:app)
   "gestore.booking.cancelledByPlayer": "Annullata dal giocatore", // TODO(copy:app)

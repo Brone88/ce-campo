@@ -48,6 +48,38 @@ describe("ResultCard", () => {
     renderWithApp(<ResultCard state="declined" title="Titolo" />);
     expect(screen.getByText("Rifiutato")).toBeInTheDocument();
   });
+
+  test("motivo e domanda stanno nel piede, prima dei pulsanti; la domanda resta senza pulsanti", () => {
+    const { unmount } = renderWithApp(
+      <ResultCard state="unavailable" title="Titolo" note="Motivo: Campo allagato" question="Vuoi che cerchi un altro campo alla stessa ora?">
+        <button type="button">Cerca un altro campo</button>
+      </ResultCard>,
+    );
+    const note = screen.getByText("Motivo: Campo allagato");
+    const question = screen.getByText("Vuoi che cerchi un altro campo alla stessa ora?");
+    expect(note.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(question.compareDocumentPosition(screen.getByRole("button", { name: "Cerca un altro campo" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    unmount();
+    renderWithApp(<ResultCard state="unavailable" title="Titolo" note="Motivo: Campo allagato" question="Vuoi che cerchi un altro campo alla stessa ora?" />);
+    expect(screen.getByText("Vuoi che cerchi un altro campo alla stessa ora?")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  test("una card vecchia, senza motivo né domanda, mostra ancora i pulsanti", () => {
+    renderWithApp(
+      <ResultCard state="available" title="Titolo">
+        <button type="button">Sì</button>
+      </ResultCard>,
+    );
+    expect(screen.getByRole("button", { name: "Sì" })).toBeInTheDocument();
+    expect(screen.getByRole("article").querySelectorAll("p")).toHaveLength(1);
+  });
+
+  test("con il visual il piede porta anche motivo e domanda", () => {
+    renderWithApp(<ResultCard state="unavailable" title="Circolo" note="Motivo: X" question="Domanda?" visual={{ footballType: 8, photoUrl: null }} />);
+    expect(screen.getByText("Motivo: X")).toBeInTheDocument();
+    expect(screen.getByText("Domanda?")).toBeInTheDocument();
+  });
 });
 
 describe("ActionButton", () => {

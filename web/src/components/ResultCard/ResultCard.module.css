@@ -34,12 +34,28 @@
   content: " \00b7 ";
 }
 
+/* Piede: motivo, domanda, azioni. */
+.foot {
+  margin-top: var(--space-4);
+}
+
+.foot > * + * {
+  margin-top: var(--space-3);
+}
+
 .actions > * + * {
   margin-top: var(--space-2);
 }
 
-.actions {
-  margin-top: var(--space-4);
+.note,
+.question {
+  color: var(--color-text);
+  font-size: var(--font-size-md);
+  overflow-wrap: anywhere;
+}
+
+.question {
+  font-weight: 700;
 }
 
 /* Con il visual: testa a due colonne, azioni come piede a tutta larghezza. */
@@ -62,7 +78,7 @@
   overflow-wrap: anywhere;
 }
 
-.withVisual .actions {
+.withVisual .foot {
   margin-top: 0;
   padding: var(--space-4);
   border-top: 1px solid var(--card-rule);
@@ -150,6 +166,8 @@
 
 .conflict .status,
 .conflict .field,
-.conflict .meta {
+.conflict .meta,
+.conflict .note,
+.conflict .question {
   color: inherit;
 }

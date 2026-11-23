@@ -148,8 +148,22 @@ export const otherReasonContext = (code: string) =>
 /** Il motivo di un problema in parole: il testo del gestore se c'è, altrimenti l'etichetta (mai il codice dell'enum). */
 export const conflictReasonOf = (p: Payload): string | undefined => cut(str(p.details) ?? CONFLICT_REASON[str(p.reason) ?? ""]);
 
+/** Il motivo senza prefisso; vuoto senza motivo e per «Altro» senza testo (l'etichetta non dice nulla). */
+export const visibleReasonOf = (p: Payload): string => {
+  if (!str(p.details) && str(p.reason) === "other") return "";
+  return conflictReasonOf(p) ?? "";
+};
+
+/** «Motivo: …» per i corpi brevi (push, scheda in chat); vuota senza motivo e per «Altro» senza testo (l'etichetta non dice nulla). */
+export const reasonLineOf = (p: Payload): string => {
+  const reason = visibleReasonOf(p);
+  return reason ? `Motivo: ${reason}` : "";
+};
+
 const where = (p: Payload) => [str(p.structureName), str(p.fieldName)].filter(Boolean).join(" · ");
-const codeOf = (p: Payload) => {
+/** «Struttura · Campo» del payload. */
+export const placeOf = where;
+export const codeOf = (p: Payload) => {
   const c = str(p.code) ?? "";
   return c.startsWith("#") || !c ? c : `#${c}`;
 };

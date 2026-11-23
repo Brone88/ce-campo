@@ -12,7 +12,8 @@ import { geocode } from "../../metering/providers/photon";
 import { acceptAlt, answerMoveCmd, cancelOwnBooking, declineAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, retrySearch, sendMoveRequest, startSearch, proposeSearch } from "../commands";
 import { draftToSearch, publicDraft } from "../draft";
 import { euro, slotLabel } from "../format";
-import { pendingMoveRequestsForPlayer, playerBooking, playerBookings, playerContext, resolvePlayerBooking, type BookingRowView } from "../queries";
+import { visibleReasonOf } from "../../channels/templates";
+import { latestConflictOf, pendingMoveRequestsForPlayer, playerBooking, playerBookings, playerContext, resolvePlayerBooking, type BookingRowView } from "../queries";
 import { hasLiveConflict, newId, type DraftState } from "../state";
 import { bookingCard, searchWidgets } from "../widgets";
 import { bool, defineTool, num, obj, oneOf, str } from "./types";
@@ -333,7 +334,7 @@ export const playerTools = [
   defineTool({
     name: "booking_details",
     roles: ["player"],
-    description: "Dettaglio di una prenotazione del giocatore, per codice (es. CC-1042). Senza codice usa la prenotazione dell'ultimo avviso della chat o l'unica attiva non ancora iniziata (nessuna: no_upcoming_bookings; più d'una: which_booking).",
+    description: "Dettaglio di una prenotazione del giocatore, per codice (es. CC-1042): stato, campo, orario, prezzo e, se la struttura ha segnalato un problema o annullato, il motivo (conflict e reasonText, da riferire così com'è). Senza codice usa la prenotazione dell'ultimo avviso della chat o l'unica attiva non ancora iniziata (nessuna: no_upcoming_bookings; più d'una: which_booking).",
     parameters: obj({ booking: str("Codice della prenotazione") }),
     schema: z.object({ booking: z.string().min(3).max(64).optional() }).strict(),
     async run(t, a) {
@@ -342,7 +343,18 @@ export const playerTools = [
       if (r.status === "which_booking") return whichBooking(t, r.candidates);
       const b = r.booking;
       t.widgets.push(bookingCard(t, b));
-      return { code: b.code, status: b.status, field: `${b.structureName} ${b.fieldName}`, when: slotLabel(b.startAt, b.endAt), price: euro(b.priceCents) };
+      const cf = await latestConflictOf(b.id);
+      // il motivo del problema o dell'annullamento della struttura, in parole, da riferire al giocatore così com'è
+      const reasonText = (cf ? visibleReasonOf({ reason: cf.reasonCode, details: cf.details }) : "") || null;
+      return {
+        code: b.code,
+        status: b.status,
+        field: `${b.structureName} ${b.fieldName}`,
+        when: slotLabel(b.startAt, b.endAt),
+        price: euro(b.priceCents),
+        conflict: cf ? { status: cf.status, reason: cf.reasonCode, details: cf.details } : null,
+        reasonText,
+      };
     },
   }),
 
@@ -351,7 +363,7 @@ export const playerTools = [
     roles: ["player"],
     description:
       "SOLO per una prenotazione sospesa dalla struttura (avviso «Problema segnalato dalla struttura» con alternative; non per una prenotazione già annullata, vedi retry_search): cerca alternative con gli stessi vincoli. Usalo solo se il giocatore l'ha chiesto ('Sì, cerca alternative').",
-    parameters: obj({ booking: str("Codice della prenotazione in conflitto; omesso: quella dell'ultimo avviso della chat") }),
+    parameters: obj({ booking: str("Codice della prenotazione con un problema segnalato; omesso: quella dell'ultimo avviso della chat") }),
     schema: z.object({ booking: z.string().min(3).max(64).optional() }).strict(),
     async run(t, a) {
       const r = await resolvePlayerBooking(t, a.booking, { relevant: (b) => b.status === "CONFLICT_REPORTED" });
@@ -365,8 +377,8 @@ export const playerTools = [
     name: "decline_alternatives",
     roles: ["player"],
     description:
-      "SOLO per una prenotazione sospesa dalla struttura (avviso con alternative): il giocatore non vuole nessuna alternativa (risponde «no» all'avviso o alle alternative, «annulla»). Annulla la prenotazione in conflitto e propone di riprovare con un altro orario.",
-    parameters: obj({ booking: str("Codice della prenotazione in conflitto; omesso: quella dell'ultimo avviso della chat") }),
+      "SOLO per una prenotazione sospesa dalla struttura (avviso con alternative): il giocatore non vuole nessuna alternativa (risponde «no» all'avviso o alle alternative, «annulla»). Annulla la prenotazione con un problema segnalato e propone di riprovare con un altro orario.",
+    parameters: obj({ booking: str("Codice della prenotazione con un problema segnalato; omesso: quella dell'ultimo avviso della chat") }),
     schema: z.object({ booking: z.string().min(3).max(64).optional() }).strict(),
     async run(t, a) {
       // gate deterministico: si annulla solo se la chat tiene ancora l'avviso o le alternative di quella prenotazione
@@ -540,7 +552,7 @@ export const playerTools = [
     name: "accept_alternative",
     roles: ["player"],
     description:
-      "Autorizza un'alternativa e sostituisce la prenotazione in conflitto. Richiede il consenso esplicito dato in questo messaggio ('Autorizza questa alternativa' o un 'sì' riferito a quell'alternativa).",
+      "Autorizza un'alternativa e sostituisce la prenotazione con un problema segnalato. Richiede il consenso esplicito dato in questo messaggio ('Autorizza questa alternativa' o un 'sì' riferito a quell'alternativa).",
     parameters: obj({ booking: str("Codice della prenotazione"), field_id: str("Identificativo del campo alternativo") }, ["booking", "field_id"]),
     schema: z.object({ booking: z.string().min(3).max(64), field_id: z.string().uuid() }).strict(),
     async run(t, a) {

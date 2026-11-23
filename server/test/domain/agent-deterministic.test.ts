@@ -117,8 +117,9 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const s2 = await w.structure();
     const f2 = await w.field(s2.id);
     await delegate(s2, f2.id, start);
-    const p = await w.player({ order: [s.id, s2.id], auto: true });
+    const p = await w.player({ order: [s.id, s2.id], auto: true, radiusKm: 48 });
     const b = await bookingOfSearch((await search(p.id, start)).id);
+    expect(b!.structureId).toBe(s.id);
     // il gestore ha già ricevuto l'avviso di prenotazione
     await db.update(schema.notificationsOutbox).set({ status: "sent" }).where(eq(schema.notificationsOutbox.bookingId, b!.id));
     return { s, b: b! };
@@ -591,6 +592,17 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect(outputs[2]).toMatchObject({ code: b2.code, status: "BOOKED", notes: [{ text: "Spogliatoi chiusi" }], conflict: null });
     expect(outputs[3]).toEqual({ status: "not_found" });
   });
+  it("booking_details (giocatore): il motivo del problema segnalato (conflict + reasonText), null senza problema", async () => {
+    const { b } = await bookedGestore();
+    await db.insert(schema.conflicts).values({ bookingId: b.id, reason: "closure", reasonCode: "closure", details: null });
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "booking_details", args: { booking: b.code } }] }),
+      () => ({ text: "ok" }),
+    ]);
+    await say(b.userId!, "com'è andata?", "player");
+    const out = JSON.parse((fake.modelInputs[1] as Array<{ output: string }>)[0]!.output) as Record<string, unknown>;
+    expect(out).toMatchObject({ code: b.code, conflict: { status: "open", reason: "closure", details: null }, reasonText: "Chiusura" });
+  });
   it("cancel_booking (giocatore): scheda con «Annulla la prenotazione» / «No, la tengo», nulla annullato senza conferma; il tap annulla e avvisa la struttura", async () => {
     const { s, b } = await bookedGestore();
     fakeOpenAI([
@@ -704,9 +716,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const { s, b } = await bookedGestore();
     const [row] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
     const start2 = slot(8, 20);
-    const [owner] = await db.select().from(schema.structures).where(eq(schema.structures.id, row!.structureId));
-    await delegate({ id: owner!.id, gestoreId: owner!.managerUserId!, name: owner!.name }, row!.fieldId, start2);
-    void s;
+    await delegate(s, row!.fieldId, start2);
     const b2 = (await bookingOfSearch((await search(b.userId!, start2)).id))!;
     const key = `wa-two-${b.userId}`;
     fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: { booking: b2.code } }] }), () => ({ text: "Vuoi annullarla?" })]);
@@ -729,10 +739,8 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
 
   it("cancel_booking su una prenotazione in conflitto: passa dal rifiuto delle alternative, nessun testo dice che la struttura è stata avvisata", async () => {
     const { s, b } = await bookedGestore();
-    const [owner] = await db.select().from(schema.structures).where(eq(schema.structures.id, b.structureId));
-    const rc = await legacyReportConflict({ bookingId: b.id, reason: "closure", actor: { userId: owner!.managerUserId, role: "gestore", channel: "pwa" } });
+    const rc = await legacyReportConflict({ bookingId: b.id, reason: "closure", actor: { userId: s.gestoreId, role: "gestore", channel: "pwa" } });
     expect(rc).toMatchObject({ status: "applied" });
-    void s;
     const key = `wa-cf-${b.userId}`;
     fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: { booking: b.code } }] }), () => ({ text: "Vuoi annullarla?" })]);
     await say(b.userId!, "annulla la prenotazione", "player", "whatsapp", key);

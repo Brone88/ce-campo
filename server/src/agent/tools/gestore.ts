@@ -29,7 +29,7 @@ const STATE_LABEL = (t: TurnCtx) =>
     BOOKED: `● ${t.brand.serviceName}`,
     EXTERNAL_BUSY: "↗ Esterno",
     CLOSED: "× Chiuso",
-    CONFLICT_REPORTED: "! Conflitto",
+    CONFLICT_REPORTED: "! Problema",
   }) as Record<string, string>;
 
 const FREE_STATES = new Set(["UNKNOWN", "VERIFIED_FREE", "DELEGATED_FREE"]);

@@ -288,6 +288,13 @@ describe("Scheda di ricerca in chat: viva", () => {
     expect(String(fn.mock.calls[0]![0])).toContain(`/api/searches/${uuid(10)}`);
   });
 
+  test("motivo e domanda salvati nella scheda arrivano alla card", () => {
+    const w = { ...(stored() as Extract<ChatWidget, { type: "result_card" }>), refs: undefined, note: "Motivo: Campo allagato", question: "Vuoi che cerchi un altro campo alla stessa ora?" };
+    renderApp(<WidgetView widget={w} onAction={vi.fn()} />);
+    expect(screen.getByText("Motivo: Campo allagato")).toBeInTheDocument();
+    expect(screen.getByText("Vuoi che cerchi un altro campo alla stessa ora?")).toBeInTheDocument();
+  });
+
   test("con lo stesso stato i pulsanti restano; il campo e il prezzo sono quelli vivi", async () => {
     const live = searchView({ options: [{ ...searchView().options[0], fieldName: "Campo 9", priceCents: 12000 }] });
     stubFetch((url) => (url.includes("/api/searches/") ? { search: live } : undefined));

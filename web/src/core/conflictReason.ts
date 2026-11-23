@@ -12,8 +12,8 @@ export function conflictReasonText(t: T, reason: { code: string | null; details:
     case "closure":
       return t("action.chiusura");
     case "other":
-      // «Altro» senza testo (righe storiche): al giocatore non dice nulla, meglio nessuna riga
-      return audience === "gestore" ? t("action.altro") : null;
+      // «Altro» senza testo (righe storiche): l'etichetta non dice nulla, meglio nessuna riga
+      return null;
     default:
       return null;
   }

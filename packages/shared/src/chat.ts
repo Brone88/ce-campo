@@ -112,6 +112,10 @@ export const ResultCardWidgetSchema = z.object({
   priceCents: z.number().int().nonnegative().optional(),
   /** Etichetta di stato al posto di quella dello stato (es. «Annullata»). */
   statusLabel: z.string().optional(),
+  /** Motivo («Motivo: …») sotto la scheda. Opzionale: i widget salvati prima non lo hanno. */
+  note: z.string().optional(),
+  /** Domanda sotto la scheda, in grassetto; resta anche dopo che i pulsanti sono ritirati. */
+  question: z.string().optional(),
   refs: RefsSchema.optional(),
   /** Visual del campo (placeholder per formato o foto). Opzionale: i widget salvati prima non lo hanno. */
   visual: z.object({ footballType: FootballTypeSchema, photoUrl: z.string().nullable().optional() }).optional(),

@@ -809,6 +809,23 @@ describe.skipIf(!url)("channels with a real database", () => {
         }
       });
 
+      it("push player.conflict: il corpo è «#codice · Motivo: …»; senza motivo («Altro» vuoto) «#codice · Struttura · Campo»", async () => {
+        const pushed: string[] = [];
+        M.push.setWebPushTransport(async (_sub, body) => void pushed.push(body));
+        M.push.setupWebPush();
+        try {
+          for (const extra of [{ details: "Campo allagato" }, {}, { reason: "other", details: null }]) {
+            const row = await setup("player.conflict", { ...payloadOf["player.conflict"], ...extra });
+            await M.db.insert(M.schema.pushSubscriptions).values({ userId: row.userId!, endpoint: `https://push.test.invalid/${randomUUID()}`, p256dh: "k", auth: "a" });
+            await M.dispatcher.processRow(row);
+          }
+          expect(pushed.map((b) => (JSON.parse(b) as { body: string }).body)).toEqual(["#CC-1 · Motivo: Campo allagato", "#CC-1 · Motivo: Chiusura", `#CC-1 · ${payloadOf["player.conflict"]!.structureName} · ${payloadOf["player.conflict"]!.fieldName}`]);
+        } finally {
+          M.push.teardownWebPush();
+          M.push.setWebPushTransport(null);
+        }
+      });
+
       it("player.conflict: {{4}} è il testo del gestore, altrimenti l'etichetta del motivo", async () => {
         M.env.TELNYX_WA_TEMPLATE_CONFLICT = "problema_prenotazione";
         await M.dispatcher.processRow(await setup("player.conflict", { ...payloadOf["player.conflict"], details: "Campo allagato" }));

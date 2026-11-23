@@ -90,9 +90,10 @@ describe("giocatore: comunicazioni dalla struttura (Trello #79 S2)", () => {
     expect(screen.queryByText("Comunicazioni sulla partita disponibili qui.")).toBeNull();
   });
 
-  test("senza avvisi: resta la nota «Comunicazioni sulla partita disponibili qui.»", async () => {
+  test("senza avvisi: nessuna nota generica né sezione avvisi", async () => {
     show(base);
-    expect(await screen.findByText("Comunicazioni sulla partita disponibili qui.")).toBeInTheDocument();
+    await screen.findByRole("link", { name: "Organizza un’altra partita" });
+    expect(screen.queryByText("Comunicazioni sulla partita disponibili qui.")).toBeNull();
     expect(screen.queryByText("Comunicazioni dalla struttura")).toBeNull();
   });
   test("avvisi visibili anche con problema segnalato o prenotazione annullata", async () => {

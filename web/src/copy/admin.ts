@@ -306,7 +306,7 @@ export const adminCopy = {
   "adm.av.CLOSED": "Chiuso",
   "adm.av.DELEGATED_FREE": "Affidato a {agentName}",
   "adm.av.BOOKED": "Prenotato {serviceName}",
-  "adm.av.CONFLICT_REPORTED": "Conflitto segnalato",
+  "adm.av.CONFLICT_REPORTED": "Problema segnalato",
   "adm.av.sourceBooking": "Prenotazione", // TODO(copy:adm)
   "adm.av.sourceExternal": "Evento esterno", // TODO(copy:adm)
 
@@ -475,7 +475,7 @@ export const adminCopy = {
   "adm.rp.type.availability_check": "Verifica disponibilità",
   "adm.rp.type.booking_commit": "Conferma prenotazione",
   "adm.rp.type.booking_notice": "Notifica prenotazione",
-  "adm.rp.type.conflict": "Conflitto",
+  "adm.rp.type.conflict": "Problema",
   "adm.rp.type.delegation": "Delega",
   "adm.rp.type.external_event": "Evento esterno",
   "adm.rp.type.gestore_command": "Comando del gestore",
@@ -540,11 +540,11 @@ export const adminCopy = {
   "adm.rp.item.fallback_call": "Telefonata di fallback",
   "adm.rp.item.confirmation": "Conferma al giocatore",
   "adm.rp.item.notice": "Avviso al gestore",
-  "adm.rp.item.conflict": "Conflitto e alternative",
+  "adm.rp.item.conflict": "Problema e alternative",
   "adm.rp.cyc.auto_first_choice": "Prenotata · prima scelta automatica",
   "adm.rp.cyc.auto_mode": "Prenotata · automatica",
   "adm.rp.cyc.manual": "Prenotata · alternativa in scelta manuale",
-  "adm.rp.cyc.replaced": "Sostituita dopo conflitto",
+  "adm.rp.cyc.replaced": "Sostituita dopo un problema",
   "adm.rp.cyc.no_availability": "Nessuna disponibilità",
   "adm.rp.cyc.cancelled": "Cambiata o interrotta",
   "adm.rp.cyc.player_cancelled": "Annullata dal giocatore", // TODO(copy:adm)

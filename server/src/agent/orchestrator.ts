@@ -7,7 +7,7 @@
 import { and, count, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { ChatActionInput, ChatCommand, ChatWidget } from "@cecampo/shared";
 import { brand, env } from "../config/env";
-import { CONFLICT_CANCELLED, CONFLICT_NO_LABEL, CONFLICT_QUESTION, CONFLICT_YES_LABEL, RETRY_OFFER_QUESTION, RETRY_YES_LABEL, conflictReasonOf, formatSlot, renderNotification } from "../channels/templates";
+import { CONFLICT_CANCELLED, CONFLICT_NO_LABEL, CONFLICT_QUESTION, CONFLICT_YES_LABEL, RETRY_OFFER_QUESTION, RETRY_YES_LABEL, conflictReasonOf, formatSlot, reasonLineOf, renderNotification } from "../channels/templates";
 import { db, schema } from "../db/client";
 import { bus, getSearch } from "../domain";
 import { domainConfig } from "../domain/config";
@@ -752,8 +752,10 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
       return s && s.userId === user.id ? s : undefined;
     };
     const bookingOf = () => (asStr(payload.bookingId) ? playerBooking(user.id, asStr(payload.bookingId)!) : Promise.resolve(undefined));
-    let text = rendered.title;
+    let text: string | null = rendered.title;
     let widgets: ChatWidget[] = [];
+    // il motivo e la domanda stanno nella scheda: la bolla resta solo se la scheda manca (decisa dopo validateWidgets)
+    let cardCarriesText = false;
     try {
       switch (p.kind) {
         case "player.option_available": {
@@ -804,12 +806,19 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
         }
         case "player.conflict": {
           const b = await bookingOf();
+          const note = reasonLineOf(payload);
+          cardCarriesText = true;
           if (payload.stage === "cancelled") {
             const why = conflictReasonOf(payload)?.replace(/[.!?\s]+$/, "");
             const offer = payload.retryOffer === true && !!b;
+            // testo di riserva, se la scheda non c'è: la bolla dice tutto
             text = [why ? `${rendered.title}: ${why}.` : `${rendered.title}.`, ...(offer ? [RETRY_OFFER_QUESTION] : [])].join(" ");
-            if (b) widgets = [bookingCard(t, b)];
-            if (offer && b) widgets.push({ type: "actions", actions: [t.act(RETRY_YES_LABEL, "primary", "retry_search", { bookingId: b.id }, { yes: true }), t.act(CONFLICT_NO_LABEL, "ghost", "retry_skip", { bookingId: b.id }, { no: true })] });
+            if (b) {
+              // motivo e domanda stanno nella scheda; «Cerca un altro campo» / «No, grazie» sono i suoi pulsanti
+              const card = bookingCard(t, b, { statusLabel: t.c.label.statusCancelledByStructure, ...(note ? { note } : {}), ...(offer ? { question: RETRY_OFFER_QUESTION } : {}) });
+              if (offer && card.type === "result_card") card.actions = [t.act(RETRY_YES_LABEL, "primary", "retry_search", { bookingId: b.id }, { yes: true }), t.act(CONFLICT_NO_LABEL, "ghost", "retry_skip", { bookingId: b.id }, { no: true })];
+              widgets = [card];
+            }
             break;
           }
           // la domanda è quella del template, senza l'invito ad aprire l'app (qui si risponde coi pulsanti)
@@ -817,9 +826,9 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
           const reason = conflictReasonOf(payload)?.replace(/[.!?\s]+$/, "");
           const noAlternatives = payload.alternatives === 0;
           text = [reason ? `${rendered.title}: ${reason}.` : `${rendered.title}.`, ...(noAlternatives ? [CONFLICT_CANCELLED, t.c.text.noAvailabilityProposal] : [question])].join(" ");
-          if (b && noAlternatives) widgets = [bookingCard(t, b)];
+          if (b && noAlternatives) widgets = [bookingCard(t, b, { statusLabel: t.c.label.statusCancelledByStructure, ...(note ? { note } : {}), question: t.c.text.noAvailabilityProposal })];
           else if (b) {
-            const card = bookingCard(t, b);
+            const card = bookingCard(t, b, { ...(note ? { note } : {}), question });
             if (card.type === "result_card") {
               // come i pulsanti del template WhatsApp (`pcf:`): «Sì, cerca» esegue la richiesta di alternative; «No, grazie»
               // annulla la prenotazione
@@ -835,9 +844,11 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
       widgets = [];
     }
     widgets = validateWidgets(widgets);
+    // con la scheda, che porta motivo e domanda, la bolla non serve; senza (prenotazione mancante, errore) resta il testo intero
+    if (cardCarriesText && widgets.some((w) => w.type === "result_card")) text = null;
     tagGroups(widgets, conv.scope.pending);
     await addMessage(conv.id, "assistant", text, widgets);
-    const options = renderForText(text, widgets, conv.scope.pending).options;
+    const options = renderForText(text ?? "", widgets, conv.scope.pending).options;
     // un «sì» scritto dopo l'avviso conferma la sua unica azione «sì», mai una più vecchia: anche senza azioni si azzera
     conv.scope.last = { options };
   } else if (tg.channel !== "pwa") {

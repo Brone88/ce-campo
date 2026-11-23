@@ -127,6 +127,8 @@ export function searchWidgets(t: TurnCtx, s: SearchView, opts: { only?: string }
 export function bookingCard(
   t: TurnCtx,
   b: { id: string; code: string; fieldName: string; structureName: string; startAt: Date; endAt: Date; priceCents: number; status: string },
+  /** Esito dell'avviso: etichetta di stato, motivo e domanda sotto la scheda. */
+  extra: { statusLabel?: string; note?: string; question?: string } = {},
 ): ChatWidget {
   const conflict = b.status === "CONFLICT_REPORTED";
   return {
@@ -137,6 +139,7 @@ export function bookingCard(
     details: [`#${b.code}`, euro(b.priceCents)],
     priceCents: b.priceCents,
     ...(b.status === "CANCELLED" ? { statusLabel: t.c.label.statusCancelled } : {}),
+    ...extra,
     refs: { bookingId: b.id },
   };
 }
@@ -173,6 +176,8 @@ export function renderForText(
       case "result_card": {
         const bits = [w.title, w.subtitle, ...(w.details ?? []), w.priceCents != null ? euro(w.priceCents) : undefined, w.statusLabel].filter(Boolean);
         lines.push(`• ${bits.join(" · ")}`);
+        if (w.note) lines.push(w.note);
+        if (w.question) lines.push(w.question);
         push(w.actions);
         break;
       }

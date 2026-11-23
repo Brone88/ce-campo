@@ -231,9 +231,11 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     await dispatch("player.conflict", x.p.id);
     const pwa = (await pwaOf(x.p.id))!;
     const [msg] = await messagesOf(pwa.id);
-    expect(msg!.text).toBe("Prenotazione annullata: Campo allagato.");
+    // motivo nella scheda, niente bolla, niente domanda né pulsanti
+    expect(msg!.text).toBeNull();
     const card = cards(msg!.widgets as ChatWidget[])[0]!;
-    expect(card).toMatchObject({ state: "unavailable", statusLabel: "Annullata" });
+    expect(card).toMatchObject({ state: "unavailable", statusLabel: "Annullata dalla struttura", note: "Motivo: Campo allagato" });
+    expect(card.question).toBeUndefined();
     expect(card.actions ?? []).toEqual([]);
     expect(Object.values(scopeOf(pwa).pending)).toEqual([]);
     const [closed] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, x.b.id));
@@ -256,8 +258,11 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     await dispatch("player.conflict", x.p.id);
     const pwa = (await pwaOf(x.p.id))!;
     const [msg] = await messagesOf(pwa.id);
-    expect(msg!.text).toBe("Prenotazione annullata: Già occupato. Vuoi che cerchi un altro campo alla stessa ora?");
-    const acts = (msg!.widgets as ChatWidget[]).flatMap((wd) => (wd.type === "actions" ? wd.actions : []));
+    expect(msg!.text).toBeNull();
+    const card = cards(msg!.widgets as ChatWidget[])[0]!;
+    expect(card).toMatchObject({ state: "unavailable", statusLabel: "Annullata dalla struttura", note: "Motivo: Già occupato", question: "Vuoi che cerchi un altro campo alla stessa ora?" });
+    const acts = card.actions ?? [];
+    expect((msg!.widgets as ChatWidget[]).some((wd) => wd.type === "actions")).toBe(false);
     expect(acts.map((a) => [a.label, a.action.type === "command" ? a.action.command : ""])).toEqual([["Cerca un altro campo", "retry_search"], ["No, grazie", "retry_skip"]]);
     expect((await messagesOf(wa.convId))[0]!.text).toContain("Vuoi che cerchi un altro campo alla stessa ora? Rispondimi sì.");
   });
@@ -268,7 +273,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     await dispatch("player.conflict", x.p.id);
     const pwa = (await pwaOf(x.p.id))!;
     const acts = (await messagesOf(pwa.id))[0]!.widgets as ChatWidget[];
-    const yes = acts.flatMap((wd) => (wd.type === "actions" ? wd.actions : [])).find((a) => a.label === "Cerca un altro campo")!;
+    const yes = cards(acts)[0]!.actions!.find((a) => a.label === "Cerca un altro campo")!;
     const r = await turn(x.p.id, { actionId: yes.id });
     expect(r.messages.length).toBeGreaterThan(0);
     const started = (await db.select().from(schema.searches).where(and(eq(schema.searches.userId, x.p.id), eq(schema.searches.startAt, x.b.startAt)))).find((r) => r.id !== x.b.searchId);
@@ -465,7 +470,8 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const pwa = (await pwaOf(p.id))!;
     // con un'altra struttura nella ricerca l'avviso chiede «cerco un'alternativa?» con «Sì, cerca» / «No»
     const conflictMsg = (await messagesOf(pwa.id))[0]!;
-    expect(conflictMsg.text).toContain("Vuoi che cerchi un'alternativa con gli stessi vincoli? Se rispondi no, la prenotazione viene annullata.");
+    expect(conflictMsg.text).toBeNull();
+    expect(cards(conflictMsg.widgets as ChatWidget[])[0]).toMatchObject({ state: "conflict", note: "Motivo: Già occupato", question: expect.stringContaining("Vuoi che cerchi un'alternativa con gli stessi vincoli?") });
     expect(cards(conflictMsg.widgets as ChatWidget[])[0]!.actions!.map((a) => [a.label, a.action.type])).toEqual([["Sì, cerca", "command"], ["No, grazie", "command"]]);
     const yes = cards((await messagesOf(pwa.id))[0]!.widgets as ChatWidget[])[0]!.actions!.find((a) => a.label === "Sì, cerca")!;
     await handleTurn({ userId: p.id, role: "player", channel: "pwa", externalKey: p.id, input: { actionId: yes.id } });

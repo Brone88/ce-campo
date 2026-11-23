@@ -251,7 +251,6 @@ export function BookingDetail() {
               </ActionButton>
             </>
           )}
-          {b.notes.length === 0 && <InfoNote>{t("history.comunicazioni-sulla-partita-disponib")}</InfoNote>}
           <ActionButton variant="secondary" to="/prenota/modulo">
             {t("action.organizza-un-altra-partita")}
           </ActionButton>

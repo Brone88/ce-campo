@@ -437,7 +437,7 @@ describe("report: ciclo di prenotazione (docs/07 §11)", () => {
     expect(await screen.findByText("Prenotata · prima scelta automatica")).toBeInTheDocument();
     expect(screen.getByText("persa in arbitraggio")).toBeInTheDocument();
     expect(screen.getByText("Circolo Prova")).toBeInTheDocument();
-    for (const voce of ["Richiesta e riepilogo", "Verifica · Sì", "Verifica · No e intervallo occupato", "Telefonata di fallback", "Conferma al giocatore", "Avviso al gestore", "Conflitto e alternative"]) {
+    for (const voce of ["Richiesta e riepilogo", "Verifica · Sì", "Verifica · No e intervallo occupato", "Telefonata di fallback", "Conferma al giocatore", "Avviso al gestore", "Problema e alternative"]) {
       expect(screen.getByRole("columnheader", { name: voce })).toBeInTheDocument();
     }
     expect(screen.getByRole("link", { name: "Dettaglio" }).getAttribute("href")).toBe(`/admin/report/cicli/${sid}`);

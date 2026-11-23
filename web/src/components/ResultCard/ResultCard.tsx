@@ -16,12 +16,23 @@ export interface ResultCardProps {
   statusLabel?: string;
   /** Visual del campo: colonna a sinistra della testa. Senza, la card resta quella di sempre. */
   visual?: { footballType: number; photoUrl?: string | null };
+  /** Motivo sotto la card («Motivo: …»). */
+  note?: string;
+  /** Domanda sotto la card, in grassetto. */
+  question?: string;
   /** Azioni sotto la card («Sì, prenota» / «No, continua»…). */
   children?: ReactNode;
 }
 
-export function ResultCard({ state, title, field, dateTime, price, statusLabel, visual, children }: ResultCardProps) {
+export function ResultCard({ state, title, field, dateTime, price, statusLabel, note, question, visual, children }: ResultCardProps) {
   const t = useCopy();
+  const foot = (note || question || children) && (
+    <div className={styles.foot}>
+      {note && <p className={styles.note}>{note}</p>}
+      {question && <p className={styles.question}>{question}</p>}
+      {children && <div className={styles.actions}>{children}</div>}
+    </div>
+  );
   const body = (
     <>
       <p className={styles.status}>{statusLabel ?? t(`result.status.${state}`)}</p>
@@ -39,7 +50,7 @@ export function ResultCard({ state, title, field, dateTime, price, statusLabel, 
     return (
       <article className={cx(styles.card, styles[state])} data-state={state}>
         {body}
-        {children && <div className={styles.actions}>{children}</div>}
+        {foot}
       </article>
     );
   }
@@ -49,7 +60,7 @@ export function ResultCard({ state, title, field, dateTime, price, statusLabel, 
         <FieldVisual variant="card" className={styles.visual} footballType={visual.footballType} photoUrl={visual.photoUrl} />
         <div className={styles.body}>{body}</div>
       </div>
-      {children && <div className={styles.actions}>{children}</div>}
+      {foot}
     </article>
   );
 }

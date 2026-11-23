@@ -706,7 +706,7 @@ export async function confirmExternal(t: TurnCtx, proposalId: string): Promise<{
     title: t.c.title.registeredShared,
     subtitle: `${f?.name ?? ""} · ${slotLabel(new Date(p.from), new Date(p.to))}`.trim(),
     refs: { eventId: r.eventId, fieldId: p.fieldId },
-    ...(r.conflictBookingIds?.length ? { details: ["Conflitto con una prenotazione esistente: ho avvisato il giocatore."] } : {}),
+    ...(r.conflictBookingIds?.length ? { details: [r.conflictBookingIds.length === 1 ? "C'era già una prenotazione in questo orario: l'ho annullata e ho avvisato il giocatore." : `C'erano già ${r.conflictBookingIds.length} prenotazioni in questo orario: le ho annullate e ho avvisato i giocatori.`] } : {}),
     actions: [t.navAction(t.c.label.viewEvent, `calendar:${p.fieldId}:${p.from}`)],
   });
   note(t, `Il gestore ha confermato un'occupazione esterna (${f?.name ?? "campo"}).`);

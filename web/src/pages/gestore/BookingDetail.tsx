@@ -25,7 +25,6 @@ const TIMELINE: Record<string, CopyKey> = {
   "availability.check.answered": "conflict.risposta-della-struttura",
   "booking.committed": "conflict.prenotazione-registrata",
   "external.booking.recorded": "conflict.occupazione-esterna",
-  "booking.conflict.reported": "conflict.segnalazione-da-verificare",
   "booking.conflict.declined": "conflict.declinedTimeline",
 };
 
@@ -110,7 +109,13 @@ export function GestoreBookingDetail() {
           : null;
   const phone = b.player?.phone ?? null;
   const notes = b.notes;
-  const timeline = b.timeline.flatMap((x) => (TIMELINE[x.type] ? [{ ...x, label: TIMELINE[x.type]! }] : []));
+  // «Problema segnalato · <motivo>»: da annullata il motivo è quello della struttura, da sospesa quello dell'ultima segnalazione
+  const reported = b.conflicts[0];
+  const reportedReason = structureReason ?? conflictReasonText(t, reported ? { code: reported.reasonCode, details: reported.details } : null, "gestore");
+  const reportedLabel = reportedReason ? t("gestore.booking.timeline.problemReported", { reason: reportedReason }) : t("conflict.problema-segnalato");
+  const timeline = b.timeline.flatMap((x) => (x.type === "booking.conflict.reported" ? [{ ...x, label: reportedLabel }] : TIMELINE[x.type] ? [{ ...x, label: t(TIMELINE[x.type]!) }] : []));
+  // la cronologia c'è con il problema aperto e dopo l'annullamento della struttura
+  const showTimeline = conflict || (cancelled && (b.cancellation?.reason === "structure" || b.cancellation?.reason === "conflict"));
   return (
     <GestoreFrame>
       <section>
@@ -124,10 +129,10 @@ export function GestoreBookingDetail() {
           <FieldBox label={t("gestore.booking.chi")} value={lines(b.player.name, phone ? t("gestore.booking.phoneAuthorized", { phone }) : undefined)} />
         )}
         <FieldBox label={t("gestore.booking.origine")} value={t("gestore.booking.assignedAt", { time: timeOf(b.createdAt) })} />
-        {conflict && timeline.length > 0 && (
+        {showTimeline && timeline.length > 0 && (
           <div className={g.stack}>
             {timeline.map((x, i) => (
-              <Row key={i} indicator={timeOf(x.at)} title={t(x.label)} />
+              <Row key={i} indicator={timeOf(x.at)} title={x.label} />
             ))}
           </div>
         )}

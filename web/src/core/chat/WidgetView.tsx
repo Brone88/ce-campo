@@ -182,6 +182,8 @@ function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widg
     <ResultCard
       state={card.state}
       statusLabel={card.statusLabel}
+      note={card.note}
+      question={card.question}
       title={card.title}
       field={card.subtitle}
       dateTime={card.details?.join(" · ")}

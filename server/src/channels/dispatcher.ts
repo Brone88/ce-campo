@@ -31,7 +31,7 @@ import { nextCallTime, nextDefaultCallTime } from "../domain/phone";
 import { audit } from "../domain/tx";
 import { disarmGestoreConfirmation, isRecordedNoticeKind, recordNotice } from "../agent/orchestrator";
 import type { AgentChannel } from "../agent/state";
-import { renderNotification, RETRY_OFFER_TEXT, emailTextOf, type WaTemplate } from "./templates";
+import { codeOf, placeOf, reasonLineOf, renderNotification, RETRY_OFFER_TEXT, emailTextOf, type WaTemplate } from "./templates";
 import { isOnActiveCall, markActiveCall, setVoiceContext } from "./voice-context";
 import { bindAssistantVariables, buildAssistantVariables } from "./voice-variables";
 
@@ -60,6 +60,13 @@ const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g,
 function pushBodyOf(kind: NotificationKind, r: { title: string; text: string }, p: Record<string, unknown>): string {
   const note = kind === "player.booking_note" && typeof p.text === "string" ? p.text.replace(/\s+/g, " ").trim() : "";
   if (note) return Array.from(note).slice(0, 120).join("");
+  if (kind === "player.conflict") {
+    // il motivo è alla riga 2 del testo: nel corpo va con il codice; senza motivo, struttura e campo
+    const reason = reasonLineOf(p);
+    const body = [codeOf(p), reason || placeOf(p)].filter(Boolean).join(" · ");
+    if (body) return Array.from(body).slice(0, 120).join("");
+    return r.title;
+  }
   return r.text.split("\n")[0] ?? r.title;
 }
 

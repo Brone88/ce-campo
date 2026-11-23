@@ -40,7 +40,7 @@ export const core = {
   "result.status.unavailable": "Non disponibile", // TODO(copy:29:264)
   "result.status.lost": "Assegnato ad altri", // TODO(copy:29:268)
   "result.status.external": "Occupazione esterna", // TODO(copy:29:272)
-  "result.status.conflict": "Conflitto", // TODO(copy:29:276)
+  "result.status.conflict": "Problema segnalato", // TODO(copy:29:276)
   "result.status.declined": "Rifiutato", // TODO(copy:app)
 
   // Calendario: legenda a 7 stati (UC18 / UC36)
@@ -50,7 +50,7 @@ export const core = {
   "calendar.legend.service": "● {serviceName}",
   "calendar.legend.external": "↗ Esterno",
   "calendar.legend.closed": "× Chiuso",
-  "calendar.legend.conflict": "! Conflitto",
+  "calendar.legend.conflict": "! Problema",
   "calendar.view.day": "Giorno",
   "calendar.view.week": "Settimana",
   "calendar.selected": "{n} slot selezionati",

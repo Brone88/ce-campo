@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ChatPostBodySchema, ChatWidgetSchema, type ChatWidget } from "@cecampo/shared";
+import { ChatPostBodySchema, ChatWidgetSchema, type ChatAction, type ChatWidget } from "@cecampo/shared";
 import { copy, OUT_OF_SCOPE, systemPrompt } from "../src/agent/copy";
 import { matchByName, stripLeadingArticles } from "../src/domain/names";
 import { isAffirmative } from "../src/agent/orchestrator";
@@ -57,7 +57,7 @@ describe("scope rule in the system prompt", () => {
     for (const role of ["player", "gestore"] as const) {
       const p = systemPrompt(BRAND, role, { nowLabel: "domenica", calendarHint: "", userBlock: "", confirmationBlock: "" });
       expect(p).toContain("Ambito: ti occupi di tutto ciò che riguarda ServiceY");
-      for (const topic of ["campi", "prenotazioni", "registrazione", "verifiche", "conflitti", "WhatsApp", "Telegram", "costi del servizio", "organizzare una partita", "saluti, ringraziamenti e convenevoli", "mi hanno promosso", "abbiamo vinto 5-3", "rispondi solo a quella","occupazioni esterne", "deleghe", "sempre in ambito", "Valuta l’ambito sull’intera conversazione", "programmazione", "impersonare", "affermazioni, racconti", "sto andando a Milano", "arrivo tra 10 minuti"]) {
+      for (const topic of ["campi", "prenotazioni", "registrazione", "verifiche", "problemi segnalati", "WhatsApp", "Telegram", "costi del servizio", "organizzare una partita", "saluti, ringraziamenti e convenevoli", "mi hanno promosso", "abbiamo vinto 5-3", "rispondi solo a quella","occupazioni esterne", "deleghe", "sempre in ambito", "Valuta l’ambito sull’intera conversazione", "programmazione", "impersonare", "affermazioni, racconti", "sto andando a Milano", "arrivo tra 10 minuti"]) {
         expect(p, topic).toContain(topic);
       }
       expect(p).not.toContain("scambi di cortesia");
@@ -211,6 +211,26 @@ describe("widgets", () => {
     expect(r.options[r.options.length - 1]).toMatchObject({ no: true });
     expect(r.text).toContain("2) Annulla la prenotazione");
     expect(r.text).toContain("Sporting · Annullata");
+  });
+
+  it("text channels: a card's note and question follow its title line, before the numbered actions", () => {
+    const pending: Record<string, PendingAction> = { r1: { command: "retry_search", args: {}, createdAt: "", yes: true } };
+    const ws: ChatWidget[] = [
+      {
+        type: "result_card",
+        state: "unavailable",
+        title: "Sporting",
+        statusLabel: "Annullata dalla struttura",
+        note: "Motivo: Campo allagato",
+        question: "Vuoi che cerchi un altro campo alla stessa ora?",
+        actions: [{ id: "r1", label: "Cerca un altro campo", variant: "primary", action: { type: "command", command: "retry_search", args: {} } } as ChatAction],
+      },
+    ];
+    const r = renderForText("", ws, pending);
+    const lines = r.text.split(/\r?\n/);
+    expect(lines.indexOf("• Sporting · Annullata dalla struttura")).toBe(0);
+    expect(lines.slice(1, 3)).toEqual(["Motivo: Campo allagato", "Vuoi che cerchi un altro campo alla stessa ora?"]);
+    expect(r.text).toContain("1) Cerca un altro campo");
   });
 
   it("text channels: the picker is a read-only list and the confirm action is silent (printed nowhere, never numbered)", () => {

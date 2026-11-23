@@ -720,6 +720,34 @@ describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello 
     expect(screen.queryByText("Scrivi il motivo: lo leggerà il giocatore.")).toBeNull();
   });
 
+  test("problema segnalato: la cronologia dice «Problema segnalato · <motivo>», senza motivo solo «Problema segnalato»", async () => {
+    const reported = (cf: { reasonCode: string | null; details: string | null }) => ({
+      ...booking,
+      status: "CONFLICT_REPORTED",
+      conflicts: [{ id: uuid(9), status: "open", reason: cf.reasonCode, reportedAt: "2026-11-10T10:00:00.000Z", ...cf }],
+      timeline: [{ type: "booking.conflict.reported", at: "2026-11-10T10:00:00.000Z" }],
+    });
+    for (const [cf, line] of [
+      [{ reasonCode: "other", details: "Campo allagato" }, "Problema segnalato · Campo allagato"],
+      [{ reasonCode: "already_busy", details: null }, "Problema segnalato · Prenotazione esterna"],
+      [{ reasonCode: null, details: null }, "Problema segnalato"],
+      [{ reasonCode: "other", details: null }, "Problema segnalato"],
+    ] as const) {
+      stubFetch(handler(reported(cf)));
+      const { unmount } = renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id" });
+      expect(await screen.findByRole("heading", { name: "Problema segnalato" })).toBeInTheDocument();
+      expect(screen.getAllByText(line)).toHaveLength(line === "Problema segnalato" ? 2 : 1); // senza motivo coincide con il titolo
+      expect(screen.queryByText("Segnalazione da verificare")).toBeNull();
+      unmount();
+    }
+  });
+
+  test("annullata dalla struttura: la cronologia mostra «Problema segnalato · <motivo>»", async () => {
+    stubFetch(handler({ ...booking, status: "CANCELLED", cancellation: { by: "system", reason: "conflict", structureReason: { code: "other", details: "Campo allagato" } }, timeline: [{ type: "booking.conflict.reported", at: "2026-11-10T10:00:00.000Z" }] }));
+    renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id" });
+    expect(await screen.findByText("Problema segnalato · Campo allagato")).toBeInTheDocument();
+  });
+
   test("prenotazione annullata: titolo «Prenotazione annullata» e riga del motivo", async () => {
     const cancelled = (cancellation: unknown) => ({ ...booking, status: "CANCELLED", cancellation });
     for (const [c, line] of [
