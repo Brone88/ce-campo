@@ -20,12 +20,12 @@ const me = {
 };
 const base = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 1000, structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", searchId: null, cancellationFreeWindowMinutes: null, conflict: null, cancelledAfterConflict: false, cancellation: null, notes: [], createdAt: "2026-11-01T10:00:00.000Z" };
 
-function show(booking: unknown, opts: { cancel?: () => Response; retry?: () => Response } = {}) {
+function show(booking: unknown, opts: { cancel?: () => Response; retry?: () => Response; notices?: unknown[] } = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (opts.cancel && init?.method === "POST" && url.endsWith("/cancel")) return opts.cancel();
       if (opts.retry && init?.method === "POST" && url.endsWith("/retry-search")) return opts.retry();
-      const body = url.includes("/api/me") ? me : url.includes("/alternatives") ? { conflictId: uuid(9), options: [] } : url.includes("/api/bookings/") ? { booking } : undefined;
+      const body = url.includes("/api/me") ? me : url.includes("/api/notices") ? { notices: { [base.structureId]: opts.notices ?? [] } } : url.includes("/alternatives") ? { conflictId: uuid(9), options: [] } : url.includes("/api/bookings/") ? { booking } : undefined;
       return new Response(JSON.stringify(body ?? { error: "not_found" }), { status: body ? 200 : 404 });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -200,5 +200,33 @@ describe("giocatore: annullare la prenotazione prima dell'inizio (Trello #79 S3)
     expect(await screen.findByRole("heading", { name: "Prenotazione annullata" })).toBeInTheDocument();
     expect(screen.getByText("Hai annullato questa prenotazione.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Annulla la prenotazione" })).toBeNull();
+  });
+});
+
+describe("giocatore: avvisi attivi nel dettaglio prenotazione (Trello #63)", () => {
+  const notice = (id: string, text: string, fieldId: string | null, fieldName: string | null) => ({ id, text, fieldId, fieldName, createdAt: "2026-11-10T10:00:00.000Z" });
+  const notices = [notice("a", "Parcheggio chiuso", null, null), notice("b", "Docce fredde", base.fieldId, "Campo 2"), notice("c", "Altro campo allagato", uuid(4), "Campo 5")];
+  const future = { endAt: "2099-01-01T18:30:00.000Z", startAt: "2099-01-01T17:00:00.000Z" };
+
+  test("prenotazione BOOKED non finita: sezione con gli avvisi della struttura e del suo campo, senza quelli degli altri campi", async () => {
+    show({ ...base, ...future }, { notices });
+    const list = await screen.findByRole("list", { name: "Avvisi attivi" });
+    expect(screen.getAllByRole("heading", { name: "Avvisi attivi" })).toHaveLength(1);
+    expect(list).toHaveTextContent("Parcheggio chiuso");
+    expect(list).toHaveTextContent("Docce fredde");
+    expect(list).not.toHaveTextContent("Altro campo allagato");
+  });
+
+  test("prenotazione finita: nessuna sezione e nessuna richiesta degli avvisi", async () => {
+    const fetchMock = show({ ...base }, { notices });
+    expect(await screen.findByText("CC-1")).toBeInTheDocument();
+    expect(screen.queryByText("Parcheggio chiuso")).toBeNull();
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/notices"))).toBe(false);
+  });
+
+  test("prenotazione con problema segnalato: nessuna sezione", async () => {
+    show({ ...base, ...future, status: "CONFLICT_REPORTED", conflict: { id: uuid(9), status: "open", reason: "already_busy", reasonCode: "already_busy", details: null } }, { notices });
+    expect(await screen.findByText("Motivo: Già occupato")).toBeInTheDocument();
+    expect(screen.queryByText("Parcheggio chiuso")).toBeNull();
   });
 });

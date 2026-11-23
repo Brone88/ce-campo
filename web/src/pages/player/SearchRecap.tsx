@@ -12,6 +12,7 @@ import { useToast } from "../../components/Toast/Toast";
 import { useVapidPublicKey } from "../../config/ConfigProvider";
 import { api, ApiError, errorBody } from "../../core/api";
 import { clearDraft, loadDraft, markResume, saveDraft } from "../../core/draft";
+import { relevantNotices, useStructureNotices } from "../../core/notices";
 import { dayOf, minutesBetween, priceRange, rangeOf } from "../../core/format";
 import { ensurePushSubscription } from "../../core/push";
 import { applyVisible, choiceFromOverrides, reconcile, seedChoice, visibleStructures, withChoice, withoutStructures, type StructureChoice } from "../../core/structureChoice";
@@ -46,6 +47,7 @@ function RecapBody({ request }: { request: SearchRequest }) {
   const preview = useQuery({ queryKey: ["preview", previewRequest], queryFn: () => api.player.previewSearch(previewRequest), placeholderData: keepPreviousData });
   const p = preview.data;
   const current = useMemo(() => (p ? reconcile(choice ?? seedChoice(p.fullOrder, p.excludedStructureIds), p.fullOrder) : null), [p, choice]);
+  const { byStructure: noticesByStructure } = useStructureNotices((p?.candidates ?? []).map((c) => c.structureId));
   const items = useMemo<StructureListItem[]>(() => {
     if (!p || !current) return [];
     const byId = new Map(p.candidates.map((c) => [c.structureId, c]));
@@ -59,9 +61,10 @@ function RecapBody({ request }: { request: SearchRequest }) {
           meta: [c.fieldIds.length === 1 ? t("structure.fields.one") : t("structure.fields.many", { n: c.fieldIds.length }), priceRange(c.minPriceCents, c.maxPriceCents)].join(" · "),
           ...(ft != null ? { visual: { footballType: ft, photoUrl: c.photoUrl } } : {}),
           checked: v.checked,
+          notices: relevantNotices(noticesByStructure[c.structureId], c.fieldIds),
         };
       });
-  }, [p, current, t]);
+  }, [p, current, t, noticesByStructure]);
   const noneSelected = items.length > 0 && !items.some((it) => it.checked);
   const someOff = items.some((it) => !it.checked);
   // la richiesta vera: con ordine e spunte scelti qui o sul modulo (la bozza torna al modulo con «Modifica»)

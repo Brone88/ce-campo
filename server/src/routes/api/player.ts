@@ -1,12 +1,14 @@
 /** Giocatore: catalogo, ricerche, opzioni, prenotazioni, alternative di conflitto (docs/01, 02 §7.2). */
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { Router, type Request } from "express";
+import { z } from "zod";
 import { AcceptAlternativeSchema, SearchRequestSchema, type SearchRequest } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
 import {
   acceptAlternative,
   acceptOption,
   activeNotesOf,
+  activeStructureNotices,
   cancelBookingByPlayer,
   cancelSearch,
   createSearch,
@@ -59,6 +61,7 @@ export function searchJson(s: SearchView) {
       fieldId: o.fieldId,
       fieldName: o.fieldName,
       fieldCount: o.fieldCount,
+      fieldIds: o.fieldIds,
       priceCents: o.priceCents,
       priceMinCents: o.priceMinCents,
       priceMaxCents: o.priceMaxCents,
@@ -151,7 +154,16 @@ const idemKey = (req: Request, userId: string): string | undefined => {
 export function playerRouter(): Router {
   const r = Router();
   // solo i propri percorsi: il router e' montato su /api e non deve intercettare altro (404 vs 401)
-  r.use(["/catalog", "/searches", "/bookings"], requireUser);
+  r.use(["/catalog", "/searches", "/bookings", "/notices"], requireUser);
+
+  // Avvisi vivi di strutture e campi (Trello #63): letti da ogni utente autenticato, giocatore o gestore
+  r.get("/notices", async (req, res) => {
+    const raw = typeof req.query.structureIds === "string" ? req.query.structureIds : "";
+    const ids = [...new Set(raw.split(",").map((x) => x.trim()).filter(Boolean))];
+    if (ids.length > 20 || !ids.every((x) => z.string().uuid().safeParse(x).success)) throw httpError(400, "invalid_structure_ids");
+    const found = await activeStructureNotices(ids);
+    res.json({ notices: Object.fromEntries(ids.map((id) => [id, found.get(id) ?? []])) });
+  });
 
   r.get("/catalog", async (_req, res) => {
     const catalog = await loadCatalog();

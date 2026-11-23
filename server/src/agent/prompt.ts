@@ -1,7 +1,7 @@
 /** Istruzioni di sistema del turno: ruolo, data/ora, contesto utente e conferme appena date. */
 import { getActiveSearch, getRecentNoAvailability, getSearch, verificationMissing } from "../domain";
 import { domainConfig } from "../domain/config";
-import { systemPrompt } from "./copy";
+import { copy, systemPrompt } from "./copy";
 import { publicDraft } from "./draft";
 import { calendarHint, euro, nowLabel, slotLabel } from "./format";
 import {
@@ -10,12 +10,14 @@ import {
   gestoreFields,
   LAST_NOTICE_TTL_MS,
   gestoreMoveRequestsContext,
+  gestoreNoticesContext,
   moveRequestStillPending,
   pendingChecks,
   playerBookingsContext,
   playerContext,
   type GestoreBookingContext,
   type GestoreMoveContext,
+  type GestoreNoticeContext,
   type PlayerBookingContext,
 } from "./queries";
 import type { LastNotice } from "./state";
@@ -121,6 +123,17 @@ export function formatGestoreMoveRequests(rows: GestoreMoveContext[]): string[] 
     );
   }
   return out;
+}
+
+/** Avvisi attivi delle strutture del gestore (max 12): testo, dove cadono, id da usare con remove_structure_notice. */
+export function formatGestoreNotices(rows: GestoreNoticeContext[], multi: boolean, whole: string, max = 12): string[] {
+  if (rows.length === 0) return ["Nessun avviso attivo sulle strutture (add_structure_notice per pubblicarne uno)."];
+  const shown = rows.slice(0, max);
+  return [
+    `Avvisi attivi delle strutture: ${rows.length} (visibili a chi cerca e a chi ha prenotato; notice_id negli strumenti):`,
+    ...shown.map((n) => `- notice_id=${n.id} · ${multi ? `${n.structureName} · ` : ""}${n.fieldName ?? whole} · «${n.text}»`),
+    ...(rows.length > shown.length ? [`(altri ${rows.length - shown.length} non elencati)`] : []),
+  ];
 }
 
 /** «10 minuti fa», «3 ore fa»: da quanto è arrivato l'ultimo avviso. */
@@ -229,6 +242,7 @@ async function gestoreBlock(t: TurnCtx): Promise<string> {
   lines.push(...formatGestoreChecks(checks));
   lines.push(...formatGestoreBookings(await gestoreBookingsContext(t.user.structureIds, t.now)));
   if (domainConfig.moveRequests) lines.push(...formatGestoreMoveRequests(await gestoreMoveRequestsContext(t.user.structureIds)));
+  lines.push(...formatGestoreNotices(await gestoreNoticesContext(t.user.structureIds), t.user.structureIds.length > 1, copy(t.brand).text.noticeWholeStructure));
   const noticeLine = await lastNoticeLine(t, checks);
   if (noticeLine) lines.push(noticeLine);
   const proposals = Object.values(t.conv.scope.proposals);

@@ -134,6 +134,13 @@
       "when": 1795365753842,
       "tag": "0018_admin_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795444901827,
+      "tag": "0019_structure_notices",
+      "breakpoints": true
     }
   ]
 }

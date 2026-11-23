@@ -8,6 +8,7 @@ import {
   acceptAlternative,
   acceptOption,
   addBookingNote,
+  addStructureNotice,
   answerMoveRequest,
   cancelBookingByPlayer,
   cancelSearch,
@@ -21,6 +22,7 @@ import {
   previewSearch,
   proposeAlternatives,
   removeExternalEvent,
+  removeStructureNotice,
   requestMove,
   recordExternalEvent,
   revokeDelegation,
@@ -39,9 +41,11 @@ import { requestBookingNotice } from "../domain/arbitration";
 import { buildStructureList, loadCatalog } from "../domain/catalog";
 import { dayLabel, euro, hhmm, slotLabel } from "./format";
 import { draftToSearch } from "./draft";
+import { noticeBrief, relevantNotices } from "./notices";
 import { gestoreFields, pendingChecks, playerBooking, structureBooking, bookingSearchStructures } from "./queries";
 import { buildDelegationSpec } from "./tools/delegation-spec";
 import { hasLiveConflict, markNotice, newId, retireConflictActions, dropMoveRequestActions, type DraftState, type ProposalState, type RecapState } from "./state";
+import { activeStructureNotices } from "../domain/notes";
 import { operationOfCheck, type TurnCtx } from "./turn";
 import { bookingCard, completeAccessWidgets, searchConfirmWidget, searchWidgets, structureItem, structurePickerWidget } from "./widgets";
 
@@ -201,6 +205,12 @@ export async function searchOverrides(structureIds: string[] | undefined, mode?:
   return Object.keys(o).length > 0 ? o : undefined;
 }
 
+/** Avvisi attivi pertinenti delle strutture elencate (testo e campo), per i risultati degli strumenti. */
+async function noticesOfStructures(list: Array<{ structureId: string; structureName: string; fieldIds: string[] }>): Promise<Array<{ structure: string; text: string; field: string | null }>> {
+  const m = await activeStructureNotices(list.map((st) => st.structureId));
+  return list.flatMap((st) => relevantNotices(m.get(st.structureId), st.fieldIds).map((n) => ({ structure: st.structureName, ...noticeBrief(n) })));
+}
+
 const ASKED_HINT = "domanda già mostrata al giocatore: non ripeterla";
 
 /**
@@ -257,7 +267,7 @@ export async function proposeSearch(
         state.askId = newId();
         state.offered = [...p.list, ...alternatives].map((st) => st.structureId);
         t.widgets.push(structurePickerWidget(t, p, p.list, alternatives, state.askId));
-        return { status: "alternatives_offered", hint: ASKED_HINT, chosen: p.list.map((st) => st.structureName), alternatives: alternatives.map((st) => st.structureName) };
+        return { status: "alternatives_offered", hint: ASKED_HINT, chosen: p.list.map((st) => st.structureName), alternatives: alternatives.map((st) => st.structureName), notices: await noticesOfStructures([...p.list, ...alternatives]) };
       }
     }
   }
@@ -289,13 +299,14 @@ export async function proposeSearch(
       mode: p.mode,
       checked: rows.filter((r) => r.checked).map((r) => r.c.structureName),
       unchecked: rows.filter((r) => !r.checked).map((r) => r.c.structureName),
+      notices: await noticesOfStructures(rows.map((r) => r.c)),
       startAt: p.startAt.toISOString(),
     };
   }
   if (chosenIds) recap.structureIds = chosenIds;
   t.conv.scope.recap = recap;
   t.widgets.push(searchConfirmWidget(t, p, recap));
-  return { status: "confirm_shown", hint: ASKED_HINT, mode: p.mode, structures: p.list.map((st) => st.structureName), startAt: p.startAt.toISOString() };
+  return { status: "confirm_shown", hint: ASKED_HINT, mode: p.mode, structures: p.list.map((st) => st.structureName), notices: await noticesOfStructures(p.list), startAt: p.startAt.toISOString() };
 }
 
 export async function startSearch(t: TurnCtx, recapId: string, actionId?: string): Promise<{ ok: boolean; text: string; code?: string }> {
@@ -827,6 +838,9 @@ export async function sendConflict(t: TurnCtx, bookingId: string, reason: "alrea
 export async function sendNote(t: TurnCtx, proposalId: string): Promise<{ ok: boolean; text: string }> {
   const stale = { ok: false, text: t.c.text.stale };
   const p = t.conv.scope.proposals[proposalId];
+  // «Pubblica avviso» / «Rimuovi avviso» (Trello #63) condividono il comando e la chiave di conferma dell'avviso sulla prenotazione
+  if (p?.kind === "notice_add") return publishNotice(t, p);
+  if (p?.kind === "notice_remove") return retireNotice(t, p);
   if (!p || p.kind !== "note") return stale;
   const denied = requireAuth(t, `note:${proposalId}`);
   if (denied) return stale;
@@ -850,6 +864,59 @@ export async function sendNote(t: TurnCtx, proposalId: string): Promise<{ ok: bo
   await attachGestoreOp(t, {});
   note(t, `Il gestore ha inviato un avviso al giocatore sulla prenotazione ${b.code}: «${p.text}». La prenotazione resta valida.`);
   return { ok: true, text: t.c.text.noteSent };
+}
+
+/** «Pubblica avviso»: scrive l'avviso di struttura o di campo proposto; notifica chi ha una partita entro i giorni di configurazione. */
+async function publishNotice(t: TurnCtx, p: Extract<ProposalState, { kind: "notice_add" }>): Promise<{ ok: boolean; text: string }> {
+  const stale = { ok: false, text: t.c.text.stale };
+  if (requireAuth(t, `note:${p.id}`)) return stale;
+  const spent = () => {
+    delete t.conv.scope.proposals[p.id];
+    dropConsumed(t, `note:${p.id}`);
+  };
+  // solo una struttura del gestore (il dominio ricontrolla l'accesso)
+  if (!t.user.structureIds.includes(p.structureId)) {
+    spent();
+    return stale;
+  }
+  const r = await t.meter.domain(() => addStructureNotice({ structureId: p.structureId, fieldId: p.fieldId, text: p.text, actor: actorOf(t), idempotencyKey: `notice:${p.id}` }));
+  if (r.status === "duplicate") {
+    spent();
+    return { ok: true, text: t.c.text.noticePublished };
+  }
+  if (r.status === "rejected" && r.reason === "field_not_found") {
+    spent();
+    return { ok: false, text: t.c.text.noticeFieldGone };
+  }
+  if (r.status !== "applied") {
+    if (r.status === "rejected" && (r.reason === "forbidden" || r.reason === "not_found")) spent();
+    return stale;
+  }
+  spent();
+  await attachGestoreOp(t, {});
+  note(t, `Il gestore ha pubblicato un avviso attivo${p.fieldId ? " su un campo" : " sulla struttura"}: «${p.text}». Resta visibile finché non lo rimuove.`);
+  return { ok: true, text: t.c.text.noticePublished };
+}
+
+/** «Rimuovi avviso»: toglie l'avviso attivo proposto (la rimozione non avvisa nessuno). */
+async function retireNotice(t: TurnCtx, p: Extract<ProposalState, { kind: "notice_remove" }>): Promise<{ ok: boolean; text: string }> {
+  const stale = { ok: false, text: t.c.text.stale };
+  if (requireAuth(t, `note:${p.id}`)) return stale;
+  const spent = () => {
+    delete t.conv.scope.proposals[p.id];
+    dropConsumed(t, `note:${p.id}`);
+  };
+  const r = await t.meter.domain(() => removeStructureNotice({ noticeId: p.noticeId, actor: actorOf(t) }));
+  if (r.status === "applied" || r.status === "duplicate") {
+    spent();
+    if (r.status === "applied") {
+      await attachGestoreOp(t, {});
+      note(t, "Il gestore ha rimosso un avviso attivo.");
+    }
+    return { ok: true, text: t.c.text.noticeRemoved };
+  }
+  if (r.status === "rejected" && (r.reason === "forbidden" || r.reason === "not_found")) spent();
+  return stale;
 }
 
 /**

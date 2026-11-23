@@ -111,6 +111,29 @@ describe("SSE /api/events", () => {
     }
   });
 
+  it("notice.updated reaches every authenticated connection, even an unrelated player", async () => {
+    const w = new World();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    const stranger = await w.player();
+    const other = await w.structure();
+    const srv = await listen();
+    try {
+      const a = await openSse(srv.base, stranger.id);
+      const g = await openSse(srv.base, other.gestoreId);
+      await waitFor(() => (liveConnectionCount() >= 2 ? true : undefined));
+      expect(f.id).toBeTruthy();
+      bus.publish({ type: "notice.updated", structureId: s.id });
+      await waitFor(() => (a.events.length >= 1 && g.events.length >= 1 ? true : undefined));
+      expect(a.events[0]).toMatchObject({ event: "notice.updated", data: { structureId: s.id } });
+      expect(g.events[0]!.event).toBe("notice.updated");
+      for (const x of [a, g]) x.close();
+      await waitFor(() => (liveConnectionCount() === 0 ? true : undefined));
+    } finally {
+      await srv.close();
+    }
+  });
+
   it("deliversTo: each event reaches only its recipient", () => {
     const me = { id: "u1", role: "player" as const, structureIds: [] };
     const gest = { id: "g1", role: "gestore" as const, structureIds: ["s1"] };

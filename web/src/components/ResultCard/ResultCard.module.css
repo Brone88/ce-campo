@@ -34,6 +34,17 @@
   content: " \00b7 ";
 }
 
+/* Avvisi attivi: tra la testa e il piede, sul riempimento della card. */
+.notices {
+  margin-top: var(--space-3);
+}
+
+.withVisual .notices {
+  margin-top: 0;
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--card-rule);
+}
+
 /* Piede: motivo, domanda, azioni. */
 .foot {
   margin-top: var(--space-4);

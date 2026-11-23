@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { TurnCtx } from "../turn";
 import { FOOTBALL_TYPES, FootballTypeSchema } from "@cecampo/shared";
-import { getActiveSearch, getRecentNoAvailability, loadCatalog, pendingMoveRequestsOf, pendingRequestRow, previewSearch, structureOrder } from "../../domain";
+import { activeNotesOf, activeStructureNotices, getActiveSearch, getRecentNoAvailability, loadCatalog, pendingMoveRequestsOf, pendingRequestRow, previewSearch, structureOrder } from "../../domain";
 import { domainConfig, SLOT_MS } from "../../domain/config";
 import { localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { matchByName, stripLeadingArticles } from "../../domain/names";
@@ -15,6 +15,7 @@ import { euro, slotLabel } from "../format";
 import { visibleReasonOf } from "../../channels/templates";
 import { latestConflictOf, pendingMoveRequestsForPlayer, playerBooking, playerBookings, playerContext, resolvePlayerBooking, type BookingRowView } from "../queries";
 import { hasLiveConflict, newId, type DraftState } from "../state";
+import { noticeBrief, relevantNotices } from "../notices";
 import { bookingCard, searchWidgets } from "../widgets";
 import { bool, defineTool, num, obj, oneOf, str } from "./types";
 
@@ -268,6 +269,8 @@ export const playerTools = [
         return { active: false };
       }
       t.widgets.push(...searchWidgets(t, a));
+      // avvisi attivi: della struttura, e del campo assegnato (o dei campi candidati finche non c'e)
+      const notices = await activeStructureNotices(a.options.map((o) => o.structureId));
       return {
         active: true,
         status: a.status,
@@ -281,6 +284,7 @@ export const playerTools = [
           field: o.fieldName,
           fields: o.fieldCount,
           state: o.state,
+          notices: relevantNotices(notices.get(o.structureId), o.fieldId ? [o.fieldId] : o.fieldIds).map(noticeBrief),
         })),
       };
     },
@@ -334,7 +338,7 @@ export const playerTools = [
   defineTool({
     name: "booking_details",
     roles: ["player"],
-    description: "Dettaglio di una prenotazione del giocatore, per codice (es. CC-1042): stato, campo, orario, prezzo e, se la struttura ha segnalato un problema o annullato, il motivo (conflict e reasonText, da riferire così com'è). Senza codice usa la prenotazione dell'ultimo avviso della chat o l'unica attiva non ancora iniziata (nessuna: no_upcoming_bookings; più d'una: which_booking).",
+    description: "Dettaglio di una prenotazione del giocatore, per codice (es. CC-1042): stato, campo, orario, prezzo, avvisi inviati dalla struttura su questa prenotazione (notes), avvisi attivi della struttura o del campo (structure_notices, da citare così come sono) e, se la struttura ha segnalato un problema o annullato, il motivo (conflict e reasonText, da riferire così com'è). Senza codice usa la prenotazione dell'ultimo avviso della chat o l'unica attiva non ancora iniziata (nessuna: no_upcoming_bookings; più d'una: which_booking).",
     parameters: obj({ booking: str("Codice della prenotazione") }),
     schema: z.object({ booking: z.string().min(3).max(64).optional() }).strict(),
     async run(t, a) {
@@ -343,7 +347,10 @@ export const playerTools = [
       if (r.status === "which_booking") return whichBooking(t, r.candidates);
       const b = r.booking;
       t.widgets.push(bookingCard(t, b));
-      const cf = await latestConflictOf(b.id);
+      const [cf, notes] = await Promise.all([latestConflictOf(b.id), activeNotesOf(b.id)]);
+      // avvisi attivi di struttura e di campo: solo per una prenotazione valida e non finita
+      const live = b.status === "BOOKED" && b.endAt.getTime() > t.now.getTime();
+      const structureNotices = live ? relevantNotices((await activeStructureNotices([b.structureId])).get(b.structureId), [b.fieldId]).map(noticeBrief) : [];
       // il motivo del problema o dell'annullamento della struttura, in parole, da riferire al giocatore così com'è
       const reasonText = (cf ? visibleReasonOf({ reason: cf.reasonCode, details: cf.details }) : "") || null;
       return {
@@ -354,6 +361,8 @@ export const playerTools = [
         price: euro(b.priceCents),
         conflict: cf ? { status: cf.status, reason: cf.reasonCode, details: cf.details } : null,
         reasonText,
+        notes: notes.map((n) => ({ text: n.text, sent_at: n.createdAt })),
+        structure_notices: structureNotices,
       };
     },
   }),

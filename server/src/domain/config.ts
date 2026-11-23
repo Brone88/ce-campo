@@ -15,6 +15,8 @@ export interface DomainConfig {
   phoneRetryMax: number;
   /** Giorni di grazia tra la richiesta di eliminazione account e la cancellazione (0 = subito). */
   accountDeletionGraceDays: number;
+  /** Alla creazione di un avviso di struttura/campo: giorni entro cui le prenotazioni dei giocatori vengono avvisate (0 = nessuno). */
+  noticeAlertDays: number;
   /** Tetto di turni col modello per account: ultima ora e ultime 24 ore. */
   agentTurnsPerHour: number;
   agentTurnsPerDay: number;
@@ -30,6 +32,7 @@ export const domainConfig: DomainConfig = {
   phoneRetryIntervalMin: env.PHONE_RETRY_INTERVAL_MIN,
   phoneRetryMax: env.PHONE_RETRY_MAX,
   accountDeletionGraceDays: env.ACCOUNT_DELETION_GRACE_DAYS,
+  noticeAlertDays: env.NOTICE_ALERT_DAYS,
   agentTurnsPerHour: env.AGENT_TURNS_PER_HOUR,
   agentTurnsPerDay: env.AGENT_TURNS_PER_DAY,
   moveRequests: env.MOVE_REQUESTS,

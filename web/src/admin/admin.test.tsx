@@ -522,7 +522,7 @@ describe("campi della struttura (admin)", () => {
 });
 
 describe("impostazioni", () => {
-  const values = { gestoreCheckFallbackMinutes: 15, gestoreFieldChoiceMinutes: 10, phoneRetryIntervalMin: 10, phoneRetryMax: 3, accountDeletionGraceDays: 30, agentTurnsPerHour: 60, agentTurnsPerDay: 200 };
+  const values = { gestoreCheckFallbackMinutes: 15, gestoreFieldChoiceMinutes: 10, phoneRetryIntervalMin: 10, phoneRetryMax: 3, accountDeletionGraceDays: 30, agentTurnsPerHour: 60, agentTurnsPerDay: 200, noticeAlertDays: 3 };
   const data = { settings: { ...values, phoneRetryMax: 5 }, defaults: values, version: 4 };
   const render = () => renderAdmin(<AdminSettings />, { path: "/admin/impostazioni", route: "/admin/impostazioni" });
 

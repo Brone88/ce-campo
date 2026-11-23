@@ -63,6 +63,7 @@ export function GestoreAccount() {
         <StructurePicker />
         <Row icon="building" arrow title={t("gestore.home.dati-struttura")} subtitle={t("gestore.home.nome-indirizzo-e-indicazioni-per-rag")} to="/gestore/account/struttura" />
         <Row icon="calendar" arrow title={t("gestore.home.campi")} subtitle={t("gestore.home.aggiungi-e-modifica-i-campi-della-st")} to="/gestore/account/campi" />
+        <Row icon="info" arrow title={t("gestore.notice.accountTitle")} subtitle={t("gestore.notice.accountSubtitle")} to="/gestore/account/avvisi" />
         <Row icon="card" arrow title={t("gestore.home.abbonamento")} subtitle={t("gestore.home.prova-piano-e-rinnovo")} to="/gestore/account/abbonamento" />
         <Row icon="bell" arrow title={t("gestore.home.notifiche")} subtitle={t("gestore.home.canale-preferito-e-orari")} to="/gestore/account/canali" />
       </div>

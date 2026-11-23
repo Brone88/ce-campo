@@ -12,7 +12,7 @@ import { syncPushSubscription } from "./push";
 import { useMe } from "./session";
 import { useVapidPublicKey } from "../config/ConfigProvider";
 
-export const REALTIME_EVENTS = ["search.updated", "option.updated", "booking.committed", "check.created", "calendar.updated", "chat.message", "booking.updated", "move.requested"] as const;
+export const REALTIME_EVENTS = ["search.updated", "option.updated", "booking.committed", "check.created", "calendar.updated", "chat.message", "booking.updated", "move.requested", "notice.updated"] as const;
 export type RealtimeEventType = (typeof REALTIME_EVENTS)[number];
 
 interface RealtimeEvent {
@@ -55,6 +55,11 @@ export function applyRealtimeEvent(qc: QueryClient, e: RealtimeEvent): void {
       inv("gestore", "bookings");
       inv("gestore", "calendar");
       break;
+    case "notice.updated":
+      // only the player queries that hold this structure: the key is ["notices", ...structureIds]
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "notices" && (typeof e.structureId !== "string" || q.queryKey.includes(e.structureId)) });
+      inv("gestore", "notices");
+      break;
   }
 }
 
@@ -75,12 +80,16 @@ export function useRealtime(): RealtimeValue {
     let timer: number | undefined;
     let attempt = 0;
     let stopped = false;
+    let opened = false;
 
     const open = () => {
       const es = new EventSource(api.eventsUrl(), { withCredentials: true });
       source = es;
       es.onopen = () => {
         attempt = 0;
+        // events missed while the stream was down are not replayed: reload the notices
+        if (opened) void qc.invalidateQueries({ queryKey: ["notices"] });
+        opened = true;
         setConnected(true);
       };
       es.onerror = () => {

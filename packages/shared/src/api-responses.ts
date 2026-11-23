@@ -99,6 +99,8 @@ export const SearchOptionSchema = z.object({
   fieldId: z.string().uuid().nullable(),
   fieldName: z.string().nullable(),
   fieldCount: z.number(),
+  /** Ids dei campi della struttura nella ricerca (per mostrare gli avvisi di campo). */
+  fieldIds: z.array(z.string().uuid()),
   /** Price of the assigned field; null while a range applies. */
   priceCents: z.number().nullable(),
   priceMinCents: z.number(),
@@ -204,6 +206,12 @@ export type Cancellation = z.infer<typeof CancellationSchema>;
 /** Avviso attivo della struttura su una prenotazione (i rimossi non compaiono). */
 export const BookingNoteViewSchema = z.object({ id: z.string(), text: z.string(), createdAt: iso });
 export type BookingNoteView = z.infer<typeof BookingNoteViewSchema>;
+/** Avviso vivo di una struttura (fieldId null) o di un campo (Trello #63). */
+export const StructureNoticeViewSchema = z.object({ id: z.string(), text: z.string(), fieldId: z.string().nullable(), fieldName: z.string().nullable(), createdAt: iso });
+export type StructureNoticeView = z.infer<typeof StructureNoticeViewSchema>;
+export const StructureNoticesResponseSchema = z.object({ notices: z.array(StructureNoticeViewSchema), alertDays: z.number().int() });
+export const PlayerNoticesResponseSchema = z.object({ notices: z.record(z.string(), z.array(StructureNoticeViewSchema)) });
+export const StructureNoticeCreatedSchema = z.object({ status: z.enum(["applied", "duplicate"]), noticeId: z.string().optional() });
 
 /** Richiesta di spostamento in attesa (una al massimo per prenotazione; le chiuse non compaiono). */
 export const MoveRequestViewSchema = z.object({
@@ -512,6 +520,7 @@ const adminSettingsLoose = z.object({
   phoneRetryIntervalMin: z.number(),
   phoneRetryMax: z.number(),
   accountDeletionGraceDays: z.number(),
+  noticeAlertDays: z.number(),
   agentTurnsPerHour: z.number(),
   agentTurnsPerDay: z.number(),
 });

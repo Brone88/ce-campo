@@ -11,3 +11,20 @@ describe("realtime: booking.updated", () => {
     expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([["bookings"], ["gestore", "bookings"], ["gestore", "calendar"]]);
   });
 });
+
+describe("realtime: notice.updated", () => {
+  test("invalida solo le query degli avvisi che contengono la struttura, e quelli del gestore", () => {
+    expect(REALTIME_EVENTS).toContain("notice.updated");
+    const qc = new QueryClient();
+    qc.setQueryData(["notices", "a", "s"], {});
+    qc.setQueryData(["notices", "b"], {});
+    qc.setQueryData(["bookings"], {});
+    applyRealtimeEvent(qc, { type: "notice.updated", structureId: "s" });
+    expect(qc.getQueryState(["notices", "a", "s"])?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(["notices", "b"])?.isInvalidated).toBe(false);
+    expect(qc.getQueryState(["bookings"])?.isInvalidated).toBe(false);
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    applyRealtimeEvent(qc, { type: "notice.updated", structureId: "s" });
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([undefined, ["gestore", "notices"]]);
+  });
+});

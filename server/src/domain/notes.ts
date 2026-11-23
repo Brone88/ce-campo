@@ -3,15 +3,16 @@
  * annulla ne' cambia la prenotazione (resta BOOKED). Tabella `notices`, generica per #63 (qui solo con `booking_id`).
  * La rimozione e' logica e non avvisa nessuno.
  */
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { canActOnStructure } from "./access";
 import type { Actor, CommandResult } from "./commands";
 import { slotLabels } from "./arbitration";
+import { domainConfig } from "./config";
 import { enqueueNotification } from "./ports";
 import { audit, claimKey, runTx } from "./tx";
 
-const { bookings, notices } = schema;
+const { bookings, fields, notices, structures } = schema;
 
 export const NOTE_MIN = 3;
 export const NOTE_MAX = 300;
@@ -112,6 +113,152 @@ export async function removeBookingNote(input: RemoveBookingNoteInput): Promise<
       payload: { noteId: note.id },
     });
     if (b) c.events.push({ type: "booking.updated", bookingId: b.id, structureId: b.structureId, userId: b.userId });
+    return { status: "applied" as const };
+  });
+}
+
+/* ───────── Avvisi di struttura e di campo (Trello #63) ───────── */
+
+/** Avviso vivo di una struttura (`fieldId` NULL = tutta la struttura) o di un suo campo. */
+export interface StructureNotice {
+  id: string;
+  text: string;
+  fieldId: string | null;
+  fieldName: string | null;
+  createdAt: string;
+}
+
+export interface AddStructureNoticeInput {
+  structureId: string;
+  /** NULL = tutta la struttura. */
+  fieldId: string | null;
+  text: string;
+  actor: Actor;
+  idempotencyKey?: string;
+}
+export interface RemoveStructureNoticeInput {
+  noticeId: string;
+  actor: Actor;
+}
+
+/** Avvisi vivi (non rimossi, non su una prenotazione) delle strutture date, dal piu' vecchio al piu' recente. Una sola query. */
+export async function activeStructureNotices(structureIds: string[]): Promise<Map<string, StructureNotice[]>> {
+  const out = new Map<string, StructureNotice[]>();
+  if (structureIds.length === 0) return out;
+  const rows = await db
+    .select({ id: notices.id, structureId: notices.structureId, text: notices.text, fieldId: notices.fieldId, fieldName: fields.name, createdAt: notices.createdAt })
+    .from(notices)
+    .leftJoin(fields, eq(fields.id, notices.fieldId))
+    .where(and(inArray(notices.structureId, structureIds), isNull(notices.bookingId), isNull(notices.removedAt)))
+    .orderBy(asc(notices.createdAt), asc(notices.id));
+  for (const r of rows) {
+    const list = out.get(r.structureId) ?? [];
+    list.push({ id: r.id, text: r.text, fieldId: r.fieldId, fieldName: r.fieldName, createdAt: r.createdAt.toISOString() });
+    out.set(r.structureId, list);
+  }
+  return out;
+}
+
+export async function addStructureNotice(input: AddStructureNoticeInput): Promise<CommandResult & { noticeId?: string }> {
+  const text = input.text.trim();
+  if (text.length < NOTE_MIN) return { status: "rejected", reason: "text_too_short" };
+  if (text.length > NOTE_MAX) return { status: "rejected", reason: "text_too_long" };
+  const [structure] = await db.select({ id: structures.id }).from(structures).where(eq(structures.id, input.structureId));
+  if (!structure) return { status: "rejected", reason: "not_found" };
+  if (!(await canActOnStructure(input.actor, structure.id))) return { status: "rejected", reason: "forbidden" };
+  if (input.fieldId) {
+    const [f] = await db.select({ id: fields.id }).from(fields).where(and(eq(fields.id, input.fieldId), eq(fields.structureId, structure.id)));
+    if (!f) return { status: "rejected", reason: "field_not_found" };
+  }
+  const fieldId = input.fieldId;
+
+  return runTx(async (c) => {
+    const { tx } = c;
+    if (!(await claimKey(tx, input.idempotencyKey, "addStructureNotice"))) return { status: "duplicate" as const };
+    const [row] = await tx
+      .insert(notices)
+      .values({ structureId: structure.id, fieldId, bookingId: null, text, createdByUserId: input.actor.userId })
+      .returning({ id: notices.id });
+    const noticeId = row!.id;
+    await audit(tx, {
+      type: "structure.notice.added",
+      entityType: "structure",
+      entityId: structure.id,
+      actorUserId: input.actor.userId,
+      actorRole: input.actor.role,
+      payload: { noticeId, fieldId, length: text.length },
+    });
+    const days = domainConfig.noticeAlertDays;
+    if (days > 0) {
+      const now = new Date();
+      const limit = new Date(now.getTime() + days * 86_400_000);
+      const rows = await tx
+        .select()
+        .from(bookings)
+        .where(
+          and(
+            eq(bookings.structureId, structure.id),
+            eq(bookings.status, "BOOKED"),
+            gt(bookings.startAt, now),
+            lte(bookings.startAt, limit),
+            fieldId ? eq(bookings.fieldId, fieldId) : undefined,
+          ),
+        )
+        .orderBy(asc(bookings.startAt), asc(bookings.id));
+      // the labels depend only on the field: read once per field, not once per booking
+      const labels = new Map<string, Awaited<ReturnType<typeof slotLabels>>>();
+      for (const b of rows) {
+        if (!b.userId) continue;
+        let label = labels.get(b.fieldId);
+        if (!label) {
+          label = await slotLabels(c, b.fieldId);
+          labels.set(b.fieldId, label);
+        }
+        await enqueueNotification(tx, {
+          kind: "player.booking_note",
+          userId: b.userId,
+          bookingId: b.id,
+          payload: {
+            noteId: noticeId,
+            bookingId: b.id,
+            code: b.code,
+            structureName: label.structureName,
+            fieldName: label.fieldName,
+            startAt: b.startAt.toISOString(),
+            endAt: b.endAt.toISOString(),
+            text,
+          },
+        });
+        c.events.push({ type: "booking.updated", bookingId: b.id, structureId: b.structureId, userId: b.userId });
+      }
+    }
+    c.events.push({ type: "notice.updated", structureId: structure.id });
+    return { status: "applied" as const, noticeId };
+  });
+}
+
+export async function removeStructureNotice(input: RemoveStructureNoticeInput): Promise<CommandResult> {
+  const [n] = await db.select().from(notices).where(eq(notices.id, input.noticeId));
+  if (!n || n.bookingId) return { status: "rejected", reason: "not_found" };
+  if (!(await canActOnStructure(input.actor, n.structureId))) return { status: "rejected", reason: "forbidden" };
+  if (n.removedAt) return { status: "duplicate" };
+  return runTx(async (c) => {
+    const { tx } = c;
+    const upd = await tx
+      .update(notices)
+      .set({ removedAt: new Date(), removedByUserId: input.actor.userId })
+      .where(and(eq(notices.id, n.id), isNull(notices.removedAt)))
+      .returning({ id: notices.id });
+    if (upd.length === 0) return { status: "duplicate" as const };
+    await audit(tx, {
+      type: "structure.notice.removed",
+      entityType: "structure",
+      entityId: n.structureId,
+      actorUserId: input.actor.userId,
+      actorRole: input.actor.role,
+      payload: { noticeId: n.id, fieldId: n.fieldId },
+    });
+    c.events.push({ type: "notice.updated", structureId: n.structureId });
     return { status: "applied" as const };
   });
 }

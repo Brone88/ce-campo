@@ -13,6 +13,7 @@ export const GK = {
   bookings: ["gestore", "bookings"] as const,
   delegations: ["gestore", "delegations"] as const,
   calendar: ["gestore", "calendar"] as const,
+  notices: (id: string | undefined) => ["gestore", "notices", id] as const,
   structure: (id: string | undefined) => ["gestore", "structure", id] as const,
   channels: (id: string | undefined) => ["gestore", "channels", id] as const,
   service: (id: string | undefined) => ["gestore", "service-state", id] as const,

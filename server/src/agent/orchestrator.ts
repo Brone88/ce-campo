@@ -21,6 +21,7 @@ import { bookingBriefById, loadAgentUser, moveRequestStillPending, pendingChecks
 import { MAX_NOTES, addMessage, findConversation, hasNotice, retireConflictActions, dropMoveRequestActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
 import { openaiTools, callTool } from "./tools";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
+import { prefetchNotices } from "./notices";
 import { bookingCard, renderForText, searchWidgets, validateWidgets } from "./widgets";
 
 export const MAX_ROUNDS = 6;
@@ -267,7 +268,9 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
 
   const widgets = validateWidgets(t.widgets);
   tagGroups(widgets, conv.scope.pending);
-  const rendered = renderForText(assistantText, widgets, conv.scope.pending);
+  // gli avvisi attivi si leggono al momento (una query per messaggio) e solo dove il testo e davvero quello inviato; l'app li legge dal vivo
+  const notices = t.channel === "pwa" ? undefined : await prefetchNotices(widgets);
+  const rendered = renderForText(assistantText, widgets, conv.scope.pending, notices);
   // un turno bloccato dal tetto non ha proposto nulla: le opzioni numerate precedenti restano valide
   if (!unproposed.has(t)) {
     // un turno deterministico senza nuove opzioni non azzera quelle di prima (tolte solo le azioni uscite da pending)

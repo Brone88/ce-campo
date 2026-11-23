@@ -5,6 +5,7 @@ import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-or
 import { Router, type Request } from "express";
 import {
   BookingNoteSchema,
+  NoticeCreateSchema,
   CallWindowsSchema,
   CheckAnswerSchema,
   ConflictReportSchema,
@@ -24,8 +25,12 @@ import { db, schema } from "../../db/client";
 import { bookingNoticeFor } from "../../channels/booking-notice";
 import { findOwnerOfExternal, insertActiveLink } from "../../channels/linking/links";
 import { requestPhoneOtp, verifyPhoneOtp } from "../../channels/verify/otp";
+import { domainConfig } from "../../domain/config";
 import {
   activeNotesOf,
+  activeStructureNotices,
+  addStructureNotice,
+  removeStructureNotice,
   addBookingNote,
   addDays,
   createDelegation,
@@ -107,7 +112,7 @@ function domainResult(res: import("express").Response, r: { status: string; reas
   if (r.status === "applied" || r.status === "duplicate") return res.status(200).json({ ...extra, status: r.status });
   if (r.status === "stale") return res.status(409).json({ error: "stale", ...extra });
   const reason = r.reason ?? "rejected";
-  const code = reason === "forbidden" ? 403 : reason === "not_found" ? 404 : reason === "booking_not_active" || reason === "held_by_move_request" ? 409 : 422;
+  const code = reason === "forbidden" ? 403 : reason === "not_found" || reason === "field_not_found" ? 404 : reason === "booking_not_active" || reason === "held_by_move_request" ? 409 : 422;
   return res.status(code).json({ error: reason });
 }
 
@@ -650,6 +655,34 @@ export function gestoreRouter(opts: AppOptions): Router {
     if (!n || n.bookingId !== id) throw httpError(404, "not_found");
     assertOwned(req, n.s);
     domainResult(res, await removeBookingNote({ noteId, actor: actorOf(req) }));
+  });
+
+  /* ───────── Avvisi di struttura e di campo (Trello #63) ───────── */
+
+  r.get("/notices", async (req, res) => {
+    const sid = ownedStructure(req, queryStr(req, "structureId"));
+    res.json({ notices: [...((await activeStructureNotices([sid])).get(sid) ?? [])].reverse(), alertDays: domainConfig.noticeAlertDays });
+  });
+
+  r.post("/notices", async (req, res) => {
+    const sid = ownedStructure(req, queryStr(req, "structureId"));
+    const body = parse(NoticeCreateSchema, req.body);
+    const out = await addStructureNotice({
+      structureId: sid,
+      fieldId: body.fieldId,
+      text: body.text,
+      actor: actorOf(req),
+      idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
+    });
+    domainResult(res, out, { noticeId: out.noticeId });
+  });
+
+  r.delete("/notices/:id", async (req, res) => {
+    const id = uuidParam(req, "id");
+    const [n] = await db.select({ s: notices.structureId, bookingId: notices.bookingId }).from(notices).where(eq(notices.id, id));
+    if (!n || n.bookingId) throw httpError(404, "not_found");
+    assertOwned(req, n.s);
+    domainResult(res, await removeStructureNotice({ noticeId: id, actor: actorOf(req) }));
   });
 
   /* ───────── Canali e fasce (UC34) ───────── */

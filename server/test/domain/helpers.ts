@@ -47,6 +47,7 @@ export function resetConfig() {
     phoneRetryIntervalMin: 10,
     phoneRetryMax: 3,
     accountDeletionGraceDays: env.ACCOUNT_DELETION_GRACE_DAYS,
+    noticeAlertDays: 7,
     agentTurnsPerHour: env.AGENT_TURNS_PER_HOUR,
     agentTurnsPerDay: env.AGENT_TURNS_PER_DAY,
     moveRequests: false,

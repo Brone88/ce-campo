@@ -22,12 +22,14 @@ const LABELS: Record<AdminSettingKey, { label: CopyKey; help: CopyKey }> = {
   accountDeletionGraceDays: { label: "adm.st.delDays", help: "adm.st.delDaysHelp" },
   agentTurnsPerHour: { label: "adm.st.capHour", help: "adm.st.capHourHelp" },
   agentTurnsPerDay: { label: "adm.st.capDay", help: "adm.st.capDayHelp" },
+  noticeAlertDays: { label: "adm.st.noticeDays", help: "adm.st.noticeDaysHelp" },
 };
 
 const CARDS: Array<{ title: CopyKey; info: CopyKey; lede?: CopyKey; keys: AdminSettingKey[] }> = [
   { title: "adm.st.waitTitle", info: "adm.st.waitInfo", keys: ["gestoreCheckFallbackMinutes", "gestoreFieldChoiceMinutes"] },
   { title: "adm.st.retryTitle", info: "adm.st.retryInfo", keys: ["phoneRetryIntervalMin", "phoneRetryMax"] },
   { title: "adm.st.capTitle", info: "adm.st.capInfo", lede: "adm.st.capLede", keys: ["agentTurnsPerHour", "agentTurnsPerDay"] },
+  { title: "adm.st.noticeTitle", info: "adm.st.noticeInfo", keys: ["noticeAlertDays"] },
   { title: "adm.st.delTitle", info: "adm.st.delInfo", keys: ["accountDeletionGraceDays"] },
 ];
 

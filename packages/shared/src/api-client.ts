@@ -6,6 +6,7 @@ import type {
   AdminStructureCreate,
   AdminStructurePatch,
   BookingNoteInput,
+  NoticeCreateInput,
   MoveRequestInput,
   GestoreMoveRequestInput,
   MoveAnswerInput,
@@ -62,6 +63,9 @@ import {
   LoginResponseSchema,
   MeResponseSchema,
   BookingNoteResponseSchema,
+  PlayerNoticesResponseSchema,
+  StructureNoticeCreatedSchema,
+  StructureNoticesResponseSchema,
   OkSchema,
   OtpRequestResponseSchema,
   BookingCancelResponseSchema,
@@ -193,6 +197,7 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
 
   const player = {
     catalog: () => get("/api/catalog", CatalogResponseSchema),
+    notices: (structureIds: string[]) => get("/api/notices", PlayerNoticesResponseSchema, { structureIds: structureIds.join(",") }),
     previewSearch: (b: SearchRequest) => post("/api/searches/preview", SearchPreviewResponseSchema, b),
     createSearch: (b: SearchRequest) => post("/api/searches", SearchResponseSchema, b),
     activeSearch: () => get("/api/searches/active", ActiveSearchResponseSchema),
@@ -252,6 +257,9 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     /** «Proponi un altro orario»: richiesta al giocatore (anche un altro campo); la prenotazione resta com'e' finche' non risponde. */
     requestMove: (bookingId: string, b: GestoreMoveRequestInput, idempotencyKey?: string) => post(`/api/gestore/bookings/${bookingId}/move-requests`, MoveRequestResponseSchema, b, idem(idempotencyKey)),
     removeBookingNote: (bookingId: string, noteId: string) => del(`/api/gestore/bookings/${bookingId}/notes/${noteId}`, BookingNoteResponseSchema),
+    notices: (structureId?: string) => get("/api/gestore/notices", StructureNoticesResponseSchema, sid(structureId)),
+    addNotice: (b: NoticeCreateInput, idempotencyKey?: string, structureId?: string) => post(`/api/gestore/notices${qs(sid(structureId))}`, StructureNoticeCreatedSchema, b, idem(idempotencyKey)),
+    removeNotice: (id: string) => del(`/api/gestore/notices/${id}`, StructureNoticeCreatedSchema),
     channels: (structureId?: string) => get("/api/gestore/channels", GestoreChannelsResponseSchema, sid(structureId)),
     setPrimaryChannel: (primary: PrimaryChannel["provider"], structureId?: string) => put("/api/gestore/channels", ChannelsResponseSchema, { primary, structureId }),
     setCallWindows: (b: CallWindowsInput) => put("/api/gestore/call-windows", GestoreStructureResponseSchema.shape.callWindows, b),

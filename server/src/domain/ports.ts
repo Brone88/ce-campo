@@ -101,7 +101,9 @@ export type RealtimeEvent =
   | { type: "calendar.updated"; structureId: string; fieldId: string }
   | { type: "chat.message"; userId: string; conversationId: string }
   /** A booking changed (notes today; cancellations and moves later): player and structure refetch. */
-  | { type: "booking.updated"; bookingId: string; structureId: string; userId: string | null };
+  | { type: "booking.updated"; bookingId: string; structureId: string; userId: string | null }
+  /** A structure/field notice was added or removed: every connected client refetches the active notices. */
+  | { type: "notice.updated"; structureId: string };
 
 class Bus extends EventEmitter {
   publish(e: RealtimeEvent) {

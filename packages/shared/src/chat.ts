@@ -117,6 +117,8 @@ export const ResultCardWidgetSchema = z.object({
   /** Domanda sotto la scheda, in grassetto; resta anche dopo che i pulsanti sono ritirati. */
   question: z.string().optional(),
   refs: RefsSchema.optional(),
+  /** Fine della partita (ISO) sulle schede di prenotazione: dopo, la scheda non mostra piu gli avvisi attivi. */
+  endsAt: z.string().optional(),
   /** Visual del campo (placeholder per formato o foto). Opzionale: i widget salvati prima non lo hanno. */
   visual: z.object({ footballType: FootballTypeSchema, photoUrl: z.string().nullable().optional() }).optional(),
   actions: z.array(ChatActionSchema).optional(),
@@ -148,6 +150,8 @@ export const StructureItemSchema = z.object({
   subtitle: z.string().optional(),
   visual: z.object({ footballType: FootballTypeSchema, photoUrl: z.string().nullable().optional() }).optional(),
   checked: z.boolean(),
+  /** Campi candidati della struttura per questa ricerca: servono a scegliere gli avvisi di campo pertinenti. */
+  fieldIds: z.array(z.string().uuid()).optional(),
 });
 export type StructureItem = z.infer<typeof StructureItemSchema>;
 

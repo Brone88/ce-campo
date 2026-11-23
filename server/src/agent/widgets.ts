@@ -6,6 +6,8 @@ import type { ChatAction, ChatResultState, ChatWidget, FootballType, StructureIt
 import { ChatWidgetSchema } from "@cecampo/shared";
 import type { SearchPreview, SearchView } from "../domain";
 import { dayLabel, euro, fieldCountLabel, hhmm, priceRange, slotLabel } from "./format";
+import { NOTICE_LINE } from "./copy";
+import { relevantNotices, searchFieldsKey, type NoticeContext, type NoticeMap } from "./notices";
 import type { NumberedOption, PendingAction, RecapState } from "./state";
 import type { TurnCtx } from "./turn";
 
@@ -31,6 +33,7 @@ export const structureItem = (footballType: number | null | undefined, f: { stru
   subtitle: [fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
   ...(footballType ? { visual: { footballType: footballType as FootballType, photoUrl: f.photoUrl } } : {}),
   checked,
+  fieldIds: f.fieldIds,
 });
 
 /** Step (a): le strutture del giocatore e le alternative del profilo, da includere o meno e da riordinare. */
@@ -126,7 +129,7 @@ export function searchWidgets(t: TurnCtx, s: SearchView, opts: { only?: string }
 
 export function bookingCard(
   t: TurnCtx,
-  b: { id: string; code: string; fieldName: string; structureName: string; startAt: Date; endAt: Date; priceCents: number; status: string },
+  b: { id: string; code: string; fieldName: string; structureName: string; structureId?: string; fieldId?: string; startAt: Date; endAt: Date; priceCents: number; status: string },
   /** Esito dell'avviso: etichetta di stato, motivo e domanda sotto la scheda. */
   extra: { statusLabel?: string; note?: string; question?: string } = {},
 ): ChatWidget {
@@ -140,15 +143,33 @@ export function bookingCard(
     priceCents: b.priceCents,
     ...(b.status === "CANCELLED" ? { statusLabel: t.c.label.statusCancelled } : {}),
     ...extra,
-    refs: { bookingId: b.id },
+    endsAt: b.endAt.toISOString(),
+    refs: { bookingId: b.id, ...(b.structureId ? { structureId: b.structureId } : {}), ...(b.fieldId ? { fieldId: b.fieldId } : {}) },
   };
 }
 
-/** Degradazione a testo (Telegram/WhatsApp): righe + opzioni numerate. Restituisce il testo da inviare e le opzioni numerate da ricordare. */
+/** Stati della scheda che mostrano gli avvisi attivi (come nell'app: non su non disponibile, persa, rifiutata, esterna). */
+const NOTICE_STATES = new Set<ChatResultState>(["pending", "available", "booked", "conflict"]);
+
+/** Righe degli avvisi di una struttura, al massimo `cap`; il resto in una riga sola. Testo compattato, mai tagliato. */
+function noticeLines(notices: NoticeMap | undefined, structureId: string | undefined, fieldIds: readonly string[] | null, cap: number): string[] {
+  if (!notices || !structureId) return [];
+  const list = relevantNotices(notices.get(structureId), fieldIds);
+  const compact = (s: string) => s.replace(/\s+/g, " ").trim();
+  const lines = list.slice(0, cap).map((n) => (n.fieldName ? NOTICE_LINE.field(n.fieldName, compact(n.text)) : NOTICE_LINE.structure(compact(n.text))));
+  if (list.length > cap) lines.push(NOTICE_LINE.more(list.length - cap));
+  return lines;
+}
+
+/**
+ * Degradazione a testo (Telegram/WhatsApp): righe + opzioni numerate. Restituisce il testo da inviare e le opzioni numerate da ricordare.
+ * `notices`: avvisi attivi delle strutture dei widget (e campi candidati delle ricerche), letti una volta sola dal chiamante (`prefetchNotices`); i widget non li portano.
+ */
 export function renderForText(
   text: string,
   widgets: ChatWidget[],
   pending: Record<string, PendingAction>,
+  notices?: NoticeContext,
 ): { text: string; options: NumberedOption[] } {
   const lines: string[] = [];
   const options: NumberedOption[] = [];
@@ -176,6 +197,12 @@ export function renderForText(
       case "result_card": {
         const bits = [w.title, w.subtitle, ...(w.details ?? []), w.priceCents != null ? euro(w.priceCents) : undefined, w.statusLabel].filter(Boolean);
         lines.push(`• ${bits.join(" · ")}`);
+        const ended = w.endsAt !== undefined && Date.parse(w.endsAt) <= Date.now();
+        if (NOTICE_STATES.has(w.state) && !ended) {
+          const r = w.refs;
+          const fieldIds = r?.fieldId ? [r.fieldId] : r?.searchId && r.structureId ? (notices?.searchFields.get(searchFieldsKey(r.searchId, r.structureId)) ?? null) : null;
+          lines.push(...noticeLines(notices?.byStructure, r?.structureId, fieldIds, 3));
+        }
         if (w.note) lines.push(w.note);
         if (w.question) lines.push(w.question);
         push(w.actions);
@@ -191,7 +218,10 @@ export function renderForText(
         break;
       case "structure_picker":
         lines.push(w.title);
-        w.items.forEach((it, i) => lines.push(`${String(i + 1).padStart(2, "0")} ${it.title}${it.subtitle ? ` (${it.subtitle})` : ""}`));
+        w.items.forEach((it, i) => {
+          lines.push(`${String(i + 1).padStart(2, "0")} ${it.title}${it.subtitle ? ` (${it.subtitle})` : ""}`);
+          lines.push(...noticeLines(notices?.byStructure, it.structureId, it.fieldIds ?? null, 2));
+        });
         break;
       case "search_confirm":
         if (w.title || w.subtitle) lines.push([w.title, w.subtitle].filter(Boolean).join(": "));
@@ -203,6 +233,7 @@ export function renderForText(
               const tag = w.labels ? (i === 0 ? w.labels.first : w.labels.other) : undefined;
               const sub = [tag, it.subtitle].filter(Boolean).join(" · ");
               lines.push(`${String(i + 1).padStart(2, "0")} ${it.title}${sub ? ` (${sub})` : ""}`);
+              lines.push(...noticeLines(notices?.byStructure, it.structureId, it.fieldIds ?? null, 2));
             });
         }
         for (const r of w.rows) lines.push(`${r.indicator ?? "-"} ${r.title}${r.subtitle ? ` (${r.subtitle})` : ""}`);

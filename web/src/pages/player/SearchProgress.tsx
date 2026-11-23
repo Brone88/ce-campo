@@ -9,6 +9,7 @@ import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { useToast } from "../../components/Toast/Toast";
 import { api, errorCode, newIdempotencyKey } from "../../core/api";
 import { dayOf, rangeOf, shortWhen } from "../../core/format";
+import { relevantNotices, useStructureNotices } from "../../core/notices";
 import { optionFieldLabel, optionPriceLabel } from "../../core/searchOption";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
@@ -36,6 +37,8 @@ export function SearchProgress() {
     queryFn: async () => (await api.player.search(id)).search,
     refetchInterval: (q) => (q.state.data && ACTIVE.has(q.state.data.status) ? 10_000 : false),
   });
+
+  const { byStructure: notices } = useStructureNotices((query.data?.options ?? []).map((o) => o.structureId));
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["search"] });
@@ -97,6 +100,7 @@ export function SearchProgress() {
         dateTime={`${dayOf(o.startAt)} · ${rangeOf(o.startAt, o.endAt)}`}
         price={optionPriceLabel(o)}
         visual={{ footballType: o.footballType, photoUrl: o.photoUrl }}
+        notices={relevantNotices(notices[o.structureId], o.fieldId ? [o.fieldId] : o.fieldIds)}
       >
         {withActions && o.state === "available" && o.optionId && (
           <>

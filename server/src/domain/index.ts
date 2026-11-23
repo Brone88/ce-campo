@@ -53,7 +53,8 @@ export {
   MOVE_NOTE_MAX,
 } from "./change-requests";
 export type { RequestMoveInput, RequestMoveResult, AnswerMoveInput, AnswerMoveResult, CancelMoveResult, MoveRequestView } from "./change-requests";
-export { addBookingNote, removeBookingNote, activeNotesOf, NOTE_MIN, NOTE_MAX } from "./notes";
+export { addBookingNote, removeBookingNote, activeNotesOf, addStructureNotice, removeStructureNotice, activeStructureNotices, NOTE_MIN, NOTE_MAX } from "./notes";
+export type { StructureNotice } from "./notes";
 export { getCalendar, gridForDay } from "./calendar";
 export { resolvePreferredChannel, pickChannel } from "./channels";
 export type { ResolvedChannel, PreferredChannel } from "./channels";

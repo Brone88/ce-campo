@@ -106,6 +106,9 @@ export type ConflictReport = z.infer<typeof ConflictReportSchema>;
 /** Avviso della struttura su una prenotazione (Trello #79): non la annulla. */
 export const BookingNoteSchema = z.object({ text: z.string().trim().min(3).max(300) });
 export type BookingNoteInput = z.infer<typeof BookingNoteSchema>;
+/** Avviso di struttura (fieldId null) o di campo (Trello #63). */
+export const NoticeCreateSchema = z.object({ text: z.string().trim().min(3).max(300), fieldId: uuid.nullable() });
+export type NoticeCreateInput = z.infer<typeof NoticeCreateSchema>;
 
 /** Richiesta di spostamento del giocatore (Trello #79/#80): nuovo inizio sullo stesso campo, messaggio facoltativo per la struttura. */
 export const MoveRequestSchema = z.object({ startAt: iso, note: z.string().trim().max(300).optional() });
@@ -303,6 +306,7 @@ export const ADMIN_SETTINGS_BOUNDS = {
   phoneRetryIntervalMin: { min: 1, max: 60 },
   phoneRetryMax: { min: 0, max: 10 },
   accountDeletionGraceDays: { min: 0, max: 365 },
+  noticeAlertDays: { min: 0, max: 60 },
   agentTurnsPerHour: { min: 1, max: 1000 },
   agentTurnsPerDay: { min: 1, max: 10000 },
 } as const;
@@ -315,6 +319,7 @@ export const AdminSettingsValuesSchema = z.object({
   phoneRetryIntervalMin: adminSettingSchema("phoneRetryIntervalMin"),
   phoneRetryMax: adminSettingSchema("phoneRetryMax"),
   accountDeletionGraceDays: adminSettingSchema("accountDeletionGraceDays"),
+  noticeAlertDays: adminSettingSchema("noticeAlertDays"),
   agentTurnsPerHour: adminSettingSchema("agentTurnsPerHour"),
   agentTurnsPerDay: adminSettingSchema("agentTurnsPerDay"),
 });

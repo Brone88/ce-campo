@@ -12,10 +12,11 @@ import { RadioChoice, RadioChoiceGroup } from "../../components/RadioChoice/Radi
 import { InfoTip } from "../../components/InfoTip/InfoTip";
 import { StructureList, type StructureListItem } from "../../components/StructureList/StructureList";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
-import { ResultCard } from "../../components/ResultCard/ResultCard";
+import { NOTICE_STATES, ResultCard } from "../../components/ResultCard/ResultCard";
 import { Row } from "../../components/Row/Row";
 import { rowLead } from "../../components/FieldVisual/rowLead";
 import { euro, priceRange } from "../format";
+import { relevantNotices, useStructureNotices } from "../notices";
 import { chatStateOf, optionFieldLabel } from "../searchOption";
 import { useLiveSearchOption } from "./useLiveSearchOption";
 import styles from "./Chat.module.css";
@@ -91,15 +92,26 @@ const listItem = (it: ChatStructure & { locked?: boolean | undefined }): Structu
   ...(it.locked ? { locked: true } : {}),
 });
 
+/**
+ * Gli avvisi attivi si aggiungono al render, non allo stato della lista: il widget salvato non li porta.
+ * I campi sono quelli candidati del widget (`fieldIds`); nei messaggi vecchi non ci sono: tutti quelli della struttura.
+ */
+function useWithNotices(items: StructureListItem[], saved: ReadonlyArray<{ structureId: string; fieldIds?: string[] | undefined }>): StructureListItem[] {
+  const { byStructure } = useStructureNotices(items.map((it) => it.id));
+  const fieldsOf = new Map(saved.map((s) => [s.structureId, s.fieldIds ?? null]));
+  return items.map((it) => ({ ...it, notices: relevantNotices(byStructure[it.id], fieldsOf.get(it.id) ?? null) }));
+}
+
 /** Step (a): le strutture da valutare, spuntate di default, con ordine modificabile (↑ ↓ e drag-and-drop come nelle preferenze). */
 function StructurePicker({ widget, onAction, disabled }: WidgetViewProps & { widget: PickerWidget }) {
   const [items, setItems] = useState(() => widget.items.map(listItem));
+  const shownItems = useWithNotices(items, widget.items);
   const input: ChatActionInput = { structureIds: items.filter((it) => it.checked).map((it) => it.id) };
 
   return (
     <section className={styles.block}>
       <h3 className={styles.title}>{widget.title}</h3>
-      <StructureList items={items} onChange={setItems} numbering="all" disabled={disabled} />
+      <StructureList items={shownItems} onChange={setItems} numbering="all" disabled={disabled} />
       <ActionList actions={[widget.action]} onAction={onAction} input={input} disabled={disabled} />
     </section>
   );
@@ -113,6 +125,7 @@ function SearchConfirm({ widget, onAction, disabled }: WidgetViewProps & { widge
   const t = useCopy();
   const [automatic, setAutomatic] = useState(widget.checkbox.checked);
   const [items, setItems] = useState(() => (widget.items ?? []).map(listItem));
+  const shownItems = useWithNotices(items, widget.items ?? []);
   const hasItems = widget.items !== undefined;
   const none = hasItems && items.length > 0 && !items.some((it) => it.checked);
   const hint = widget.hint ? <InfoTip title={widget.title ?? ""}>{widget.hint}</InfoTip> : null;
@@ -131,7 +144,7 @@ function SearchConfirm({ widget, onAction, disabled }: WidgetViewProps & { widge
       {hasItems ? (
         <>
           <StructureList
-            items={items}
+            items={shownItems}
             onChange={setItems}
             labels={widget.labels ? { first: widget.labels.first, other: widget.labels.other, excluded: widget.labels.excluded ?? "" } : undefined}
             readOnly={widget.editable === false}
@@ -162,6 +175,13 @@ type ResultCardWidget = Extract<ChatWidget, { type: "result_card" }>;
 function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widget: ResultCardWidget }) {
   const t = useCopy();
   const live = useLiveSearchOption(widget.refs);
+  const structureId = widget.refs?.structureId;
+  // la scheda di una prenotazione finita non mostra più avvisi; le altre dipendono dallo stato (anche quello vivo)
+  const ended = widget.endsAt !== undefined && Date.parse(widget.endsAt) <= Date.now();
+  const showsNotices = NOTICE_STATES.has(live ? chatStateOf(live.option, live.status) : widget.state) && !ended;
+  const { byStructure } = useStructureNotices([structureId], { enabled: showsNotices });
+  const fieldIds = live ? (live.option.fieldId ? [live.option.fieldId] : live.option.fieldIds) : widget.refs?.fieldId ? [widget.refs.fieldId] : null;
+  const notices = structureId && showsNotices ? relevantNotices(byStructure[structureId], fieldIds) : [];
   let card = widget;
   let showActions = true;
   if (live) {
@@ -189,6 +209,7 @@ function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widg
       dateTime={card.details?.join(" · ")}
       price={card.priceCents !== undefined ? euro(card.priceCents) : undefined}
       visual={card.visual}
+      notices={notices}
     >
       {showActions && card.actions && card.actions.length > 0 && <ActionList actions={card.actions} onAction={onAction} disabled={disabled} />}
     </ResultCard>

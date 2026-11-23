@@ -147,6 +147,8 @@ export interface SearchStructureOption {
   fieldId: string | null;
   fieldName: string | null;
   fieldCount: number;
+  /** Ids dei campi delle gambe della struttura (per gli avvisi di campo, Trello #63). */
+  fieldIds: string[];
   /** Price of the assigned field, otherwise null. */
   priceCents: number | null;
   priceMinCents: number;
@@ -204,6 +206,7 @@ export function groupLegs(legs: SearchLeg[]): SearchStructureOption[] {
       fieldId: assigned?.fieldId ?? null,
       fieldName: assigned?.fieldName ?? null,
       fieldCount: ls.length,
+      fieldIds: [...new Set(ls.map((l) => l.fieldId))],
       priceCents: assigned?.priceCents ?? null,
       priceMinCents: Math.min(...prices),
       priceMaxCents: Math.max(...prices),

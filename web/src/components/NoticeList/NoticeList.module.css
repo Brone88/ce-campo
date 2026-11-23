@@ -1,0 +1,40 @@
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list > * + * {
+  margin-top: var(--space-2);
+}
+
+.item,
+.more {
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.icon {
+  display: inline-block;
+  width: 14px;
+  aspect-ratio: 1;
+  margin-right: var(--space-1);
+  vertical-align: middle;
+}
+
+.field {
+  font-weight: 700;
+}
+
+.clamp .item {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.boxed {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-section);
+}

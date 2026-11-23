@@ -4,12 +4,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
+import { NoticeList } from "../../components/NoticeList/NoticeList";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
 import { useFeatures } from "../../config/ConfigProvider";
 import { api, errorCode, newIdempotencyKey } from "../../core/api";
 import { conflictReasonText } from "../../core/conflictReason";
+import { relevantNotices, useStructureNotices } from "../../core/notices";
 import { dayOf, euro, minutesBetween, rangeOf, timeOf } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
@@ -28,6 +30,10 @@ export function BookingDetail() {
   const query = useQuery({ queryKey: ["bookings", bookingId], queryFn: async () => (await api.player.booking(bookingId)).booking });
   const b = query.data;
   const conflict = b?.status === "CONFLICT_REPORTED";
+  // gli avvisi attivi servono a chi deve ancora giocare: prenotazione confermata e non finita
+  const upcoming = b?.status === "BOOKED" && new Date(b.endAt).getTime() > Date.now();
+  const { byStructure: noticesByStructure } = useStructureNotices([upcoming ? b.structureId : null]);
+  const notices = b && upcoming ? relevantNotices(noticesByStructure[b.structureId], [b.fieldId]) : [];
   const alternatives = useQuery({
     queryKey: ["bookings", bookingId, "alternatives"],
     queryFn: () => api.player.alternatives(bookingId),
@@ -159,6 +165,15 @@ export function BookingDetail() {
         <FieldBox label={t("history.prezzo")} value={`${euro(b.priceCents)} · ${t("history.prezzo-del-campo")}`} />
         {where && <FieldBox label={t("history.dove")} value={where} />}
       </div>
+
+      {notices.length > 0 && (
+        <section>
+          <h2 id="booking-notices" className={styles.heading}>
+            {t("player.notice.title")}
+          </h2>
+          <NoticeList notices={notices} boxed labelledBy="booking-notices" />
+        </section>
+      )}
 
       {b.notes.length > 0 && (
         <section>

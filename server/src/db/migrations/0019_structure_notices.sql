@@ -1,0 +1,1 @@
+CREATE INDEX "notices_structure_active_idx" ON "notices" USING btree ("structure_id") WHERE "notices"."removed_at" IS NULL AND "notices"."booking_id" IS NULL;

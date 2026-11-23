@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-or
 import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "../db/client";
 import { pendingMoveRequestsOf, type MoveRequestView } from "../domain/change-requests";
+import { activeStructureNotices } from "../domain/notes";
 import { retryOfferFor } from "../domain/retry-search";
 import type { AgentUser } from "./turn";
 
@@ -53,6 +54,28 @@ export async function gestoreFields(structureIds: string[]): Promise<GestoreFiel
   return rows;
 }
 
+/** Strutture del gestore (id e nome), in ordine di nome. */
+export async function gestoreStructures(structureIds: string[]): Promise<Array<{ id: string; name: string }>> {
+  if (structureIds.length === 0) return [];
+  return db.select({ id: structures.id, name: structures.name }).from(structures).where(inArray(structures.id, structureIds)).orderBy(asc(structures.name));
+}
+
+export interface GestoreNoticeContext {
+  id: string;
+  text: string;
+  structureId: string;
+  structureName: string;
+  fieldId: string | null;
+  fieldName: string | null;
+  createdAt: string;
+}
+
+/** Avvisi attivi delle strutture del gestore (struttura e campo), dal piu' recente. */
+export async function gestoreNoticesContext(structureIds: string[]): Promise<GestoreNoticeContext[]> {
+  const [byStructure, names] = await Promise.all([activeStructureNotices(structureIds), gestoreStructures(structureIds)]);
+  return names.flatMap((s) => (byStructure.get(s.id) ?? []).map((n) => ({ ...n, structureId: s.id, structureName: s.name })).reverse());
+}
+
 export async function playerContext(userId: string) {
   const [u] = await db.select().from(users).where(eq(users.id, userId));
   const [p] = await db.select().from(playerPrefs).where(eq(playerPrefs.userId, userId));
@@ -68,6 +91,7 @@ export interface BookingRowView {
   priceCents: number;
   fieldId: string;
   fieldName: string;
+  structureId: string;
   structureName: string;
   userId: string | null;
   cancelReason: string | null;
@@ -82,6 +106,7 @@ const bookingSelect = {
   priceCents: bookings.priceCents,
   fieldId: bookings.fieldId,
   fieldName: fields.name,
+  structureId: bookings.structureId,
   structureName: structures.name,
   userId: bookings.userId,
   cancelReason: bookings.cancelReason,

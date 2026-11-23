@@ -64,6 +64,8 @@ export const EnvSchema = z.object({
 
   // Account
   ACCOUNT_DELETION_GRACE_DAYS: z.preprocess(empty, z.coerce.number().int().min(0).default(30)),
+  // Avvisi di struttura/campo (Trello #63): avvisa i giocatori con partite nei prossimi N giorni (0 = nessuna notifica)
+  NOTICE_ALERT_DAYS: z.preprocess(empty, z.coerce.number().int().min(0).default(7)),
 
   // Admin
   ADMIN_EMAIL: str(),

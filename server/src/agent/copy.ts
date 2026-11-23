@@ -13,6 +13,13 @@ export type AgentBrand = Pick<typeof runtimeBrand, "agentName" | "serviceName">;
 /** Risposta fissa alle richieste chiaramente fuori ambito (copy approvato, da non alterare). */
 export const OUT_OF_SCOPE = "Posso aiutarti solo con i campi e le prenotazioni!";
 
+/** Avvisi attivi (Trello #63) nel testo dei canali senza widget: una riga per avviso. */
+export const NOTICE_LINE = {
+  structure: (text: string) => `⚠️ Avviso: ${text}`,
+  field: (field: string, text: string) => `⚠️ Avviso (${field}): ${text}`,
+  more: (n: number) => (n === 1 ? "⚠️ Un altro avviso: lo trovi nell'app." : `⚠️ Altri ${n} avvisi: li trovi nell'app.`),
+};
+
 export function copy(b: AgentBrand = runtimeBrand) {
   const { agentName, serviceName } = b;
   return {
@@ -72,6 +79,8 @@ export function copy(b: AgentBrand = runtimeBrand) {
       resumeControl: "Riprendi controllo",
       confirmRevoke: "Conferma revoca",
       cancel: "Annulla",
+      publishNotice: "Pubblica avviso",
+      removeNotice: "Rimuovi avviso",
       viewBooking: "Visualizza prenotazione",
     },
     title: {
@@ -134,6 +143,16 @@ export function copy(b: AgentBrand = runtimeBrand) {
       stale: "Questa azione non è più disponibile.",
       askCancelReason: ASK_CANCEL_REASON,
       noteSent: "Avviso inviato al giocatore.",
+      // Avvisi attivi di struttura e di campo (Trello #63)
+      noticeWholeStructure: "tutta la struttura",
+      noticePublishInfo: (target: string, text: string, days: number) =>
+        `Avviso da pubblicare su ${target}: «${text}»${days > 1 ? ` Lo ricevono anche i giocatori con una partita nei prossimi ${days} giorni.` : days === 1 ? " Lo ricevono anche i giocatori con una partita nelle prossime 24 ore." : ""}`,
+      noticeRemoveInfo: (target: string, text: string) => `Avviso da rimuovere da ${target}: «${text}»`,
+      noticePublished: "Avviso pubblicato. Resta visibile finché non lo rimuovi.",
+      noticeRemoved: "Avviso rimosso.",
+      whichNotice: "Quale avviso vuoi rimuovere?",
+      noNotices: "Non ci sono avvisi attivi.",
+      noticeFieldGone: "Questo campo non esiste più.",
       bookingCancelledByPlayer: "Prenotazione annullata. Ho avvisato la struttura.",
       bookingKept: "Va bene, la prenotazione resta com'è.",
       moveSent: "Richiesta inviata. Ti avviso appena risponde.",
@@ -195,6 +214,7 @@ export function systemPrompt(
     "Se preview_search dà no_eligible_fields con `named`, la struttura nominata non ha campi adatti alla richiesta: dillo e chiedi se vuole valutare le altre (alternativesAvailable); se sì, draft_search con alternatives «all» e poi preview_search.",
     "L’autorizzazione esplicita c’è SEMPRE prima di avviare la ricerca: non chiamare start_search senza che l’utente abbia appena confermato.",
     "Se l’utente ha già una ricerca attiva e vuole cambiare orario o vincoli, usa cancel_search per proporre «Interrompi e prepara nuova richiesta» o «Mantieni la ricerca attuale»: non interrompere mai senza conferma.",
+    "Se una struttura che il giocatore sta valutando o ha prenotato ha avvisi attivi (li trovi negli strumenti: campo `notices` di get_active_search e preview_search, `structure_notices` e `notes` di booking_details), citali brevemente e fedelmente quando proponi o confermi quella struttura; non inventarne e non riscriverne il contenuto.",
     "Non puoi prenotare senza verifiche complete (email, telefono, identità): puoi però dare informazioni. Se mancano, preview_search lo segnala.",
     "Una disponibilità proposta non è riservata. Un’alternativa a una prenotazione con un problema segnalato va autorizzata esplicitamente dal giocatore.",
     "Se manca la posizione e serve per la ricerca, chiedi l’indirizzo abituale (via e città) e salvalo con set_home_location; non mandare l’utente su Account. Se ci sono più indirizzi possibili, fallo scegliere.",
@@ -216,7 +236,7 @@ export function systemPrompt(
     "Per rispondere a una verifica (answer_check) usa solo quello che il gestore ha detto; per un NO chiedi l’intervallo realmente occupato se non lo ha indicato.",
     "Le verifiche sono anonime: non esistono dati del giocatore prima dell’assegnazione.",
     "Per annullare una prenotazione (cancel_booking) i motivi sono chiusura, prenotazione esterna e altro. Chiusura e prenotazione esterna annullano subito la prenotazione e l'orario resta bloccato in calendario. Se il gestore segnala «altro», chiedi il motivo E se impedisce di giocare. Se impedisce di giocare usa cancel_booking (reason other, details = motivo): la prenotazione si annulla subito, il giocatore legge il motivo e l'orario resta bloccato. Se si può giocare lo stesso usa add_booking_note con il motivo: la prenotazione resta valida e decide il giocatore. Senza motivo scritto il sistema risponde details_required e devi chiederlo.",
-    "Un problema che non impedisce di giocare (docce, spogliatoi, parcheggio) è un avviso, non un annullamento: usa add_booking_note.",
+    "Un problema che non impedisce di giocare (docce, spogliatoi, parcheggio) è un avviso, non un annullamento. Se riguarda una prenotazione precisa (un messaggio al giocatore che ha prenotato) usa add_booking_note; se è un problema della struttura o di un campo che deve vedere chiunque cerchi o abbia prenotato lì («3 luci su 4 spente», «parcheggio chiuso fino a venerdì») usa add_structure_notice, e remove_structure_notice per toglierlo quando è risolto. Gli avvisi attivi sono elencati nel contesto.",
     "Per sapere quali prenotazioni ci sono usa list_bookings, per i dettagli di una (stato, avvisi inviati, problema segnalato) booking_details. Se non sai a quale prenotazione si riferisce il gestore, chiedigliela (which_booking): non inventare il codice.",
     "Riferisciti ai campi per nome (es. «campo 2») e usa gli identificativi solo negli strumenti.",
   ];

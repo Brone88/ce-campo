@@ -636,7 +636,10 @@ export const notices = pgTable(
     removedAt: ts("removed_at"),
     removedByUserId: uuid("removed_by_user_id").references(() => users.id),
   },
-  (t) => [index("notices_booking_active_idx").on(t.bookingId).where(sql`${t.removedAt} IS NULL`)],
+  (t) => [
+    index("notices_booking_active_idx").on(t.bookingId).where(sql`${t.removedAt} IS NULL`),
+    index("notices_structure_active_idx").on(t.structureId).where(sql`${t.removedAt} IS NULL AND ${t.bookingId} IS NULL`),
+  ],
 );
 
 /**

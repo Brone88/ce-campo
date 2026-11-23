@@ -260,7 +260,7 @@ const searchView = (over: object = {}) => ({
   snapshot: {},
   exhausted: false,
   bookingId: null,
-  options: [{ optionId: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", fieldCount: 2, structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: "2026-10-30T19:00:00.000Z", endAt: "2026-10-30T20:30:00.000Z", rank: 1, state: "available", priceCents: 10000, priceMinCents: 8000, priceMaxCents: 10000, photoUrl: null }],
+  options: [{ optionId: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", fieldCount: 2, fieldIds: [uuid(21), uuid(22)], structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: "2026-10-30T19:00:00.000Z", endAt: "2026-10-30T20:30:00.000Z", rank: 1, state: "available", priceCents: 10000, priceMinCents: 8000, priceMaxCents: 10000, photoUrl: null }],
   ...over,
 });
 

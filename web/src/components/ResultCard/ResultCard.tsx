@@ -3,6 +3,7 @@ import type { ViewOptionState } from "@cecampo/shared";
 import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
 import { FieldVisual } from "../FieldVisual/FieldVisual";
+import { NoticeList, type Notice } from "../NoticeList/NoticeList";
 import styles from "./ResultCard.module.css";
 
 export interface ResultCardProps {
@@ -20,12 +21,22 @@ export interface ResultCardProps {
   note?: string;
   /** Domanda sotto la card, in grassetto. */
   question?: string;
+  /** Avvisi attivi della struttura o del campo: solo negli stati in cui la card è ancora una proposta o una prenotazione. */
+  notices?: Notice[];
   /** Azioni sotto la card («Sì, prenota» / «No, continua»…). */
   children?: ReactNode;
 }
 
-export function ResultCard({ state, title, field, dateTime, price, statusLabel, note, question, visual, children }: ResultCardProps) {
+/** Stati in cui la card mostra gli avvisi: chi la legge deve ancora decidere o giocare. */
+export const NOTICE_STATES: ReadonlySet<ViewOptionState> = new Set<ViewOptionState>(["pending", "available", "booked", "conflict"]);
+
+export function ResultCard({ state, title, field, dateTime, price, statusLabel, note, question, visual, notices, children }: ResultCardProps) {
   const t = useCopy();
+  const noticeList = notices && notices.length > 0 && NOTICE_STATES.has(state) && (
+    <div className={styles.notices}>
+      <NoticeList notices={notices} max={3} />
+    </div>
+  );
   const foot = (note || question || children) && (
     <div className={styles.foot}>
       {note && <p className={styles.note}>{note}</p>}
@@ -50,6 +61,7 @@ export function ResultCard({ state, title, field, dateTime, price, statusLabel, 
     return (
       <article className={cx(styles.card, styles[state])} data-state={state}>
         {body}
+        {noticeList}
         {foot}
       </article>
     );
@@ -60,6 +72,7 @@ export function ResultCard({ state, title, field, dateTime, price, statusLabel, 
         <FieldVisual variant="card" className={styles.visual} footballType={visual.footballType} photoUrl={visual.photoUrl} />
         <div className={styles.body}>{body}</div>
       </div>
+      {noticeList}
       {foot}
     </article>
   );

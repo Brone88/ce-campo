@@ -19,6 +19,7 @@ import { CheckAnswer } from "./CheckAnswer";
 import { GestoreFields } from "./Fields";
 import { GestoreHome } from "./Home";
 import { GestoreNotifications } from "./Notifications";
+import { GestoreNoticeForm } from "./Notices";
 import { GestoreSubscription } from "./Subscription";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -1104,5 +1105,50 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
     renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id", config: config(false) });
     expect(await screen.findByRole("link", { name: "Segnala variazione" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Ritira la proposta" })).toBeNull();
+  });
+});
+
+describe("nuovo avviso di struttura (Trello #63)", () => {
+  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, geocoded: false };
+  const field = { id: uuid(3), structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 6000, status: "active", photoUrl: null, preferred: false };
+  const api = (alertDays: number, post?: () => unknown): Handler => (url, init) => {
+    if (url.includes("/api/me")) return me("gestore");
+    if (init?.method === "POST" && url.includes("/api/gestore/notices")) return post ? post() : { status: "applied", noticeId: uuid(9) };
+    if (url.includes("/api/gestore/notices")) return { notices: [], alertDays };
+    if (url.includes("/api/gestore/structure")) return { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
+    return undefined;
+  };
+  const open = () => renderApp(<GestoreNoticeForm />, { route: "/gestore/account/avvisi/nuovo" });
+  const info = "Lo vede chi cerca un campo e chi ha già prenotato. Resta visibile finché non lo rimuovi.";
+
+  test("0 giorni: solo la frase base; 1: «prossime 24 ore»; 7: «prossimi 7 giorni»", async () => {
+    for (const [days, extra] of [
+      [0, ""],
+      [1, " I giocatori con una partita nelle prossime 24 ore ricevono anche una notifica."],
+      [7, " I giocatori con una partita nei prossimi 7 giorni ricevono anche una notifica."],
+    ] as const) {
+      stubFetch(api(days));
+      const { unmount } = open();
+      expect(await screen.findByText(info + extra)).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  test("la frase non compare prima che le impostazioni siano arrivate", async () => {
+    stubFetch((url, init) => (url.includes("/api/gestore/notices") && !init?.method ? new Promise<Response>(() => {}) : api(7)(url, init)));
+    open();
+    expect(await screen.findByRole("heading", { name: "Nuovo avviso" })).toBeInTheDocument();
+    expect(screen.queryByText(/Lo vede chi cerca/)).toBeNull();
+  });
+
+  test("campo non più esistente: toast dedicato", async () => {
+    const f = stubFetch(api(0, () => new Response(JSON.stringify({ error: "field_not_found" }), { status: 400 })));
+    open();
+    fireEvent.change(await screen.findByLabelText("Avviso"), { target: { value: "3 luci su 4 spente" } });
+    const send = screen.getByRole("button", { name: "Pubblica avviso" });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    expect(await screen.findByText("Questo campo non esiste più.")).toBeInTheDocument();
+    expect(calls(f, "/api/gestore/notices").filter((c) => (c[1] as RequestInit | undefined)?.method === "POST")).toHaveLength(1);
   });
 });

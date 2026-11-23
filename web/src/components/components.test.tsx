@@ -10,6 +10,7 @@ import { Composer } from "./Composer/Composer";
 import { ModeSelector } from "./ModeSelector/ModeSelector";
 import { CheckField } from "./CheckField/CheckField";
 import { FieldVisual } from "./FieldVisual/FieldVisual";
+import { NoticeList } from "./NoticeList/NoticeList";
 import { ResultCard } from "./ResultCard/ResultCard";
 
 describe("AppHeader", () => {
@@ -323,5 +324,61 @@ describe("ResultCard con visual", () => {
     renderWithApp(<ResultCard state="available" title="Circolo" />);
     expect(screen.getByRole("article")).not.toHaveTextContent("vs");
     expect(screen.getByRole("article").firstElementChild?.tagName).toBe("P");
+  });
+});
+
+describe("NoticeList", () => {
+  const items = [
+    { id: "1", text: "Parcheggio chiuso" },
+    { id: "2", text: "3 luci su 4 spente", fieldName: "Campo 2" },
+    { id: "3", text: "Docce fredde", fieldName: "Campo 1" },
+    { id: "4", text: "Cancello rotto" },
+  ];
+
+  test("senza avvisi non rende nulla", () => {
+    const { container } = renderWithApp(<NoticeList notices={[]} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  test("avviso di campo con il nome in grassetto, avviso di struttura senza prefisso", () => {
+    renderWithApp(<NoticeList notices={items.slice(0, 2)} />);
+    expect(screen.getByRole("list", { name: "Avvisi attivi" })).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByText("Campo 2:").tagName).toBe("STRONG");
+    expect(screen.getByText("Parcheggio chiuso").textContent).toBe("Parcheggio chiuso");
+  });
+
+  test("max: oltre il massimo una riga «+N altri avvisi», «+1 altro avviso» per uno solo", () => {
+    const { unmount } = renderWithApp(<NoticeList notices={items} max={2} />);
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getByText("+2 altri avvisi")).toBeInTheDocument();
+    expect(screen.queryByText("Docce fredde")).toBeNull();
+    unmount();
+    renderWithApp(<NoticeList notices={items} max={3} />);
+    expect(screen.getByText("+1 altro avviso")).toBeInTheDocument();
+  });
+
+  test("labelledBy sostituisce l'etichetta", () => {
+    renderWithApp(
+      <>
+        <h2 id="titolo">Avvisi attivi</h2>
+        <NoticeList notices={items.slice(0, 1)} labelledBy="titolo" />
+      </>,
+    );
+    const list = screen.getByRole("list");
+    expect(list).toHaveAttribute("aria-labelledby", "titolo");
+    expect(list).not.toHaveAttribute("aria-label");
+  });
+});
+
+describe("ResultCard: avvisi attivi per stato", () => {
+  const notices = [{ id: "1", text: "Parcheggio chiuso" }];
+  test.each(["pending", "available", "booked", "conflict"] as const)("stato %s: gli avvisi si vedono", (state) => {
+    renderWithApp(<ResultCard state={state} title="Titolo" notices={notices} />);
+    expect(screen.getByText("Parcheggio chiuso")).toBeInTheDocument();
+  });
+  test.each(["unavailable", "lost", "declined", "external"] as const)("stato %s: nessun avviso", (state) => {
+    renderWithApp(<ResultCard state={state} title="Titolo" notices={notices} />);
+    expect(screen.queryByText("Parcheggio chiuso")).toBeNull();
   });
 });

@@ -1,13 +1,15 @@
 /** Strumenti del gestore. Ogni scrittura e preceduta da una proposta e da una conferma esplicita. */
 import { z } from "zod";
 import { otherDetailsMissing } from "../../domain/conflict";
-import { activeNotesOf, getCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewDelegation, type DelegationPreview } from "../../domain";
+import { activeNotesOf, activeStructureNotices, getCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewDelegation, type DelegationPreview } from "../../domain";
 import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { conflictConfirmText } from "../../channels/templates";
 import { answerCheckCmd, answerMoveCmd, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
 import { domainConfig, SLOT_MS } from "../../domain/config";
 import { dayLabel, euro, hhmm, localInstant, shortSlot, slotLabel } from "../format";
-import { activeDelegations, activeExternalEvents, gestoreFields, latestConflictOf, moveTargetsOf, pendingChecks, pendingMoveRequestsForStructures, resolveGestoreBooking, upcomingFromIds, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
+import { activeDelegations, activeExternalEvents, gestoreFields, gestoreStructures, latestConflictOf, moveTargetsOf, pendingChecks, pendingMoveRequestsForStructures, resolveGestoreBooking, upcomingFromIds, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
+import { matchByName } from "../../domain/names";
+import { relevantNotices } from "../notices";
 import { newId } from "../state";
 import type { TurnCtx } from "../turn";
 import { buildDelegationSpec } from "./delegation-spec";
@@ -59,6 +61,11 @@ const whichBooking = (t: TurnCtx, candidates: GestoreBookingRow[]) => {
   }
   return { status: "which_booking", candidates: candidates.map(bookingBrief) };
 };
+
+/** Dove cade un avviso: «tutta la struttura» o il nome del campo; con piu strutture, prefissato dal nome della struttura. */
+const noticeTarget = (t: TurnCtx, multi: boolean, structureName: string, fieldName: string | null) => `${multi ? `${structureName} · ` : ""}${fieldName ?? t.c.text.noticeWholeStructure}`;
+
+const isUuid = (v: string) => z.string().uuid().safeParse(v).success;
 
 export const gestoreTools = [
   defineTool({
@@ -426,6 +433,102 @@ export const gestoreTools = [
         ],
       });
       return { status: "confirmation_requested", proposal_id: id, booking: b.code, resolved_by: r.resolvedBy };
+    },
+  }),
+
+  defineTool({
+    name: "add_structure_notice",
+    roles: ["gestore"],
+    description:
+      "Pubblica un avviso ATTIVO su un problema della struttura o di un campo (es. «3 luci su 4 spente», «parcheggio chiuso»): lo vede chiunque cerchi un campo lì o abbia già prenotato, finché non viene rimosso (remove_structure_notice). NON è un messaggio su una prenotazione precisa (quello è add_booking_note). Con text propone l'avviso e chiede conferma 'Pubblica avviso'; con proposal_id e conferma esplicita nel messaggio lo pubblica. field = nome o id del campo (omesso = tutta la struttura); structure = nome della struttura, solo se il gestore ne ha più d'una e non è chiaro (altrimenti which_structure). Testo 3-300 caratteri, riportato così com'è.",
+    parameters: obj({ text: str("Testo dell'avviso"), field: str("Nome o identificativo del campo; omesso = tutta la struttura"), structure: str("Nome della struttura (solo con più strutture)"), proposal_id: str("Per confermare una proposta già mostrata") }),
+    schema: z.object({ text: z.string().max(1000).optional(), field: z.string().max(200).optional(), structure: z.string().max(200).optional(), proposal_id: z.string().optional() }).strict(),
+    async run(t, a) {
+      if (a.proposal_id) {
+        if (requireAuth(t, `note:${a.proposal_id}`)) return { status: "authorization_required", hint: "mostra prima la proposta e attendi la conferma" };
+        const r = await sendNote(t, a.proposal_id);
+        return { status: r.ok ? "done" : "refused", message: r.text };
+      }
+      const text = (a.text ?? "").trim();
+      if (text.length < NOTE_MIN) return { status: "text_required", hint: "chiedi al gestore che cosa scrivere nell'avviso" };
+      if (text.length > NOTE_MAX) return { status: "text_too_long", max: NOTE_MAX };
+      const [structs, fs] = await Promise.all([gestoreStructures(t.user.structureIds), gestoreFields(t.user.structureIds)]);
+      if (structs.length === 0) return { status: "no_structure" };
+      // struttura: nome o id, altrimenti l'unica
+      let structure = structs.length === 1 ? structs[0] : undefined;
+      if (a.structure) {
+        const hits = isUuid(a.structure) ? structs.filter((s) => s.id === a.structure) : matchByName(structs, a.structure);
+        if (hits.length !== 1) return { status: "which_structure", structures: structs.map((s) => s.name) };
+        structure = hits[0];
+      }
+      // campo: nome o id, dentro la struttura scelta (o tra tutte, se la struttura si deduce dal campo)
+      let field: (typeof fs)[number] | undefined;
+      if (a.field?.trim()) {
+        const pool = structure ? fs.filter((f) => f.structureId === structure!.id) : fs;
+        const hits = isUuid(a.field) ? pool.filter((f) => f.id === a.field) : matchByName(pool, a.field);
+        if (hits.length === 0) return { status: "field_not_found", fields: pool.map((f) => ({ name: f.name, structure: f.structureName })) };
+        if (hits.length > 1) return { status: "which_field", fields: hits.map((f) => ({ name: f.name, structure: f.structureName })), hint: "specifica la struttura" };
+        field = hits[0];
+        structure = structs.find((s) => s.id === field!.structureId);
+      }
+      if (!structure) return { status: "which_structure", structures: structs.map((s) => s.name) };
+      const id = newId();
+      t.conv.scope.proposals[id] = { kind: "notice_add", id, structureId: structure.id, fieldId: field?.id ?? null, text, createdAt: new Date().toISOString() };
+      t.widgets.push({ type: "info", text: t.c.text.noticePublishInfo(noticeTarget(t, structs.length > 1, structure.name, field?.name ?? null), text, domainConfig.noticeAlertDays) });
+      t.widgets.push({
+        type: "actions",
+        actions: [
+          t.act(t.c.label.publishNotice, "primary", "g_note_send", { proposalId: id }, { yes: true }),
+          t.act(t.c.label.cancel, "ghost", "proposal_cancel", { proposalId: id }, { no: true }),
+        ],
+      });
+      return { status: "confirmation_requested", proposal_id: id, structure: structure.name, field: field?.name ?? null };
+    },
+  }),
+
+  defineTool({
+    name: "remove_structure_notice",
+    roles: ["gestore"],
+    description:
+      "Rimuove un avviso attivo della struttura o di un campo (add_structure_notice), ad esempio quando il problema è risolto. notice_id = identificativo dall'elenco degli avvisi attivi nel contesto; in alternativa hint = parole del testo o nome del campo. Propone la rimozione e chiede conferma 'Rimuovi avviso'; con proposal_id e conferma esplicita nel messaggio la esegue. Nessun avviso attivo: no_notices; più candidati: which_notice (non inventare l'identificativo).",
+    parameters: obj({ notice_id: str("Identificativo dell'avviso"), hint: str("Parole del testo o nome del campo dell'avviso da rimuovere"), proposal_id: str("Per confermare una proposta già mostrata") }),
+    schema: z.object({ notice_id: z.string().max(100).optional(), hint: z.string().max(300).optional(), proposal_id: z.string().optional() }).strict(),
+    async run(t, a) {
+      if (a.proposal_id) {
+        if (requireAuth(t, `note:${a.proposal_id}`)) return { status: "authorization_required", hint: "mostra prima la proposta e attendi la conferma" };
+        const r = await sendNote(t, a.proposal_id);
+        return { status: r.ok ? "done" : "refused", message: r.text };
+      }
+      const [structs, byStructure] = await Promise.all([gestoreStructures(t.user.structureIds), activeStructureNotices(t.user.structureIds)]);
+      const multi = structs.length > 1;
+      const all = structs.flatMap((s) => relevantNotices(byStructure.get(s.id), null).map((n) => ({ ...n, structureName: s.name })));
+      if (all.length === 0) {
+        t.widgets.push({ type: "info", text: t.c.text.noNotices });
+        return { status: "no_notices" };
+      }
+      const which = (list: typeof all) => {
+        t.widgets.push({ type: "rows", title: t.c.text.whichNotice, rows: list.map((n) => ({ title: noticeTarget(t, multi, n.structureName, n.fieldName), subtitle: n.text })) });
+        return { status: "which_notice", candidates: list.map((n) => ({ notice_id: n.id, target: noticeTarget(t, multi, n.structureName, n.fieldName), text: n.text })) };
+      };
+      let found: typeof all;
+      if (a.notice_id && all.some((n) => n.id === a.notice_id)) found = all.filter((n) => n.id === a.notice_id);
+      else if (a.hint?.trim()) {
+        const words = a.hint.toLowerCase().split(/\s+/).filter((w) => w.length > 1);
+        found = all.filter((n) => words.every((w) => `${n.text} ${n.fieldName ?? ""} ${n.structureName}`.toLowerCase().includes(w)));
+      } else found = !a.notice_id && all.length === 1 ? all : [];
+      if (found.length !== 1) return which(found.length > 1 ? found : all);
+      const n = found[0]!;
+      const id = newId();
+      t.conv.scope.proposals[id] = { kind: "notice_remove", id, noticeId: n.id, createdAt: new Date().toISOString() };
+      t.widgets.push({ type: "info", text: t.c.text.noticeRemoveInfo(noticeTarget(t, multi, n.structureName, n.fieldName), n.text) });
+      t.widgets.push({
+        type: "actions",
+        actions: [
+          t.act(t.c.label.removeNotice, "primary", "g_note_send", { proposalId: id }, { yes: true }),
+          t.act(t.c.label.cancel, "ghost", "proposal_cancel", { proposalId: id }, { no: true }),
+        ],
+      });
+      return { status: "confirmation_requested", proposal_id: id };
     },
   }),
 
