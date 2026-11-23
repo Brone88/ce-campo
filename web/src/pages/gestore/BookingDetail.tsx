@@ -107,6 +107,8 @@ export function GestoreBookingDetail() {
         : b.cancellation?.reason === "player"
           ? t("gestore.booking.cancelledByPlayer")
           : null;
+  // si agisce (segnalazione, spostamento, note) solo su una prenotazione confermata e non ancora finita
+  const active = b.status === "BOOKED" && new Date(b.endAt).getTime() > Date.now();
   const phone = b.player?.phone ?? null;
   const notes = b.notes;
   // «Problema segnalato · <motivo>»: da annullata il motivo è quello della struttura, da sospesa quello dell'ultima segnalazione
@@ -146,7 +148,7 @@ export function GestoreBookingDetail() {
                 title={n.text}
                 subtitle={dayOf(n.createdAt)}
                 controls={
-                  b.status === "BOOKED" ? (
+                  active ? (
                     <ActionButton variant="tertiary" size="xs" disabled={removeNote.isPending} onClick={() => removeNote.mutate(n.id)}>
                       {t("gestore.note.remove")}
                     </ActionButton>
@@ -156,7 +158,7 @@ export function GestoreBookingDetail() {
             ))}
           </section>
         )}
-        {moveRequests && b.status === "BOOKED" && b.moveRequest?.requestedBy === "player" && (
+        {moveRequests && active && b.moveRequest?.requestedBy === "player" && (
           <section className={g.stack}>
             <InfoNote>
               {[
@@ -174,7 +176,7 @@ export function GestoreBookingDetail() {
             </ActionButton>
           </section>
         )}
-        {moveRequests && b.status === "BOOKED" && b.moveRequest?.requestedBy === "gestore" && (
+        {moveRequests && active && b.moveRequest?.requestedBy === "gestore" && (
           <section className={g.stack}>
             <InfoNote>{t("gestore.move.proposed", { slot: `${dayOf(b.moveRequest.toStartAt)} · ${rangeOf(b.moveRequest.toStartAt, b.moveRequest.toEndAt)}${b.moveRequest.toFieldId !== b.fieldId ? ` · ${b.moveRequest.toFieldName}` : ""}` })}</InfoNote>
             <ActionButton variant="tertiary" disabled={withdraw.isPending} onClick={() => withdraw.mutate(b.moveRequest!.id)}>
@@ -182,7 +184,7 @@ export function GestoreBookingDetail() {
             </ActionButton>
           </section>
         )}
-        {!conflict && b.status === "BOOKED" && (
+        {!conflict && active && (
           <>
             <InfoNote>{t("gestore.booking.se-e-tutto-corretto-non-devi-fare-nu")}</InfoNote>
             <ActionButton to={`/gestore/prenotazioni/${b.id}/variazione`}>{t("action.segnala-variazione")}</ActionButton>

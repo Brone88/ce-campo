@@ -80,6 +80,16 @@ describe("«altro» e annullamento immediato (S3b): regole del prompt", () => {
     expect(g).toContain("usa add_booking_note con il motivo");
     expect(g).toContain("annullano subito la prenotazione e l'orario resta bloccato in calendario");
   });
+  it("il gestore: un'occupazione detta a parole è un'occupazione esterna (o il NO a una verifica), mai annunciata senza esito (Trello #70)", () => {
+    expect(g).toContain("«hanno prenotato il campo B»");
+    expect(g).toContain("answer_check no con l’intervallo");
+    expect(g).toContain("il campo nominato è l’UNICO campo di quella verifica");
+    expect(g).toContain("non ha confermato l’esito (status done, applied o sent)");
+    expect(g).toContain("«Da verificare» non è «libero»");
+  });
+  it("il giocatore: «ok grazie» non è un consenso (Trello #88)", () => {
+    expect(systemPrompt(BRAND, "player", ctx)).toContain("Una risposta che aggiunge altro al sì («ok grazie», «va bene così», «ci penso») non è un consenso");
+  });
   it("il giocatore: un sì all'offerta chiama retry_search; le alternative valgono solo per le righe sospese esistenti", () => {
     const p = systemPrompt(BRAND, "player", ctx);
     expect(p).toContain("un «sì» chiama retry_search");
@@ -315,9 +325,25 @@ describe("schede della ricerca: rifiutato dal giocatore", () => {
 });
 
 describe("explicit confirmation in chat", () => {
-  it("accepts short affirmatives and refuses corrections", () => {
-    for (const t of ["sì", "Si", "ok", "ok, autorizzo", "sì avvia pure", "va bene", "confermo"]) expect(isAffirmative(t), t).toBe(true);
-    for (const t of ["sì ma alle 22", "no", "non ancora", "cambia orario", "forse", "mi dici i campi?", "sì ".repeat(30)]) expect(isAffirmative(t), t).toBe(false);
+  it("accepts a whole sentence made of confirmation words and refuses everything else", () => {
+    for (const t of ["sì", "Si", "ok", "Ok.", "ok, autorizzo", "sì avvia pure", "va bene", "Va bene.", "va bene, procedi", "confermo", "sì grazie", "sì, grazie mille", "certo che sì", "sì per favore"]) expect(isAffirmative(t), t).toBe(true);
+    for (const t of ["sì ma alle 22", "no", "non ancora", "cambia orario", "forse", "mi dici i campi?", "sì ".repeat(30), "", "la", "va bene così, grazie", "ok grazie", "perfetto, ci penso", "va bene, ne parlo con gli altri", "ok vediamo", "bene", "Bene.", "pure", "va", "ok dai"]) expect(isAffirmative(t), t).toBe(false);
+  });
+  it("the words of the pending action's label count, but a fragment of the label alone does not confirm", () => {
+    expect(isAffirmative("sì, avvia ricerca disponibilità", "Avvia ricerca disponibilità")).toBe(true);
+    expect(isAffirmative("sì, fino alle 18:30", "Sì, fino alle 18:30")).toBe(true);
+    expect(isAffirmative("sì, fino alle 18.30", "Sì, fino alle 18:30")).toBe(true);
+    expect(isAffirmative("sì fino alle 19", "Sì, fino alle 18:30")).toBe(false);
+    expect(isAffirmative("alle 18:30", "Sì, fino alle 18:30")).toBe(false);
+    expect(isAffirmative("sì, annulla la prenotazione", "Annulla la prenotazione")).toBe(true);
+    expect(isAffirmative("annulla la prenotazione", "Annulla la prenotazione")).toBe(true);
+    expect(isAffirmative("sì annulla quella di domani", "Annulla la prenotazione")).toBe(false);
+    expect(isAffirmative("invia richiesta", "Invia richiesta")).toBe(true);
+    expect(isAffirmative("sì, invia l'avviso", "Invia avviso")).toBe(true);
+    expect(isAffirmative("sì, accetto", "Accetta lo spostamento")).toBe(true);
+    // «annulla» da solo può voler dire «lascia stare»; «la prenotazione?» è una domanda: pezzi dell'etichetta senza un sì non confermano
+    for (const [t, l] of [["annulla", "Annulla la prenotazione"], ["Annulla.", "Annulla la prenotazione"], ["la prenotazione?", "Annulla la prenotazione"], ["lo spostamento", "Accetta lo spostamento"], ["la delega", "Conferma delega"], ["un altro campo", "Cerca un altro campo"], ["nuova richiesta", "Interrompi e prepara nuova richiesta"]] as const)
+      expect(isAffirmative(t, l), t).toBe(false);
   });
 });
 

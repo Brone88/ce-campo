@@ -15,7 +15,8 @@ export function GestoreNotifications() {
   const checks = useQuery({ queryKey: GK.checks, queryFn: async () => (await api.gestore.checks()).checks });
   const bookings = useQuery({ queryKey: GK.bookings, queryFn: async () => (await api.gestore.bookings()).bookings });
   const pending = checks.data ?? [];
-  const done = (bookings.data ?? []).filter((b) => b.origin === "cecampo" && b.status !== "CANCELLED");
+  // solo prenotazioni non ancora finite: su una già giocata non c'è più nulla da segnalare (il server include le ultime 24 ore)
+  const done = (bookings.data ?? []).filter((b) => b.origin === "cecampo" && b.status !== "CANCELLED" && new Date(b.endAt).getTime() > Date.now());
 
   return (
     <GestoreFrame composer={false}>

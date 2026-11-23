@@ -67,17 +67,51 @@ export function enqueue<T>(key: string, run: () => Promise<T>): Promise<T> {
   return current;
 }
 
-const NEGATION = /(?<![\p{L}])(no|non|ma|per[oò]|cambia|cambiare|invece|modifica|modificare|aspetta|annulla|stop)(?![\p{L}])/iu;
-const AFFIRMATIVE = /^\s*(s[iì]|certo|ok|okay|va bene|autorizzo|confermo|conferma|procedi|avvia|vai|perfetto|esatto|yes|d'accordo)(?![\p{L}])/iu;
+/** Parole che da sole fanno una conferma scritta («sì», «ok», «va bene», «procedi»…). */
+const CONFIRM_YES = new Set(["sì", "si", "ok", "okay", "certo", "autorizzo", "confermo", "conferma", "procedi", "avvia", "avviala", "vai", "perfetto", "esatto", "yes", "d'accordo", "accetto", "prenota", "prenotalo", "prenotala", "va bene"]);
+/** Il sottoinsieme senza ambiguità: solo accanto a queste valgono le cortesie («sì grazie» sì, «ok grazie» no). */
+const CONFIRM_FIRM = new Set(["sì", "si", "certo", "autorizzo", "confermo", "conferma", "procedi", "avvia", "avviala", "accetto", "prenota", "prenotalo", "prenotala", "d'accordo"]);
+/** Riempitivi ammessi in ogni conferma, che da soli non confermano nulla. */
+const CONFIRM_FILLER = new Set(["la", "il", "lo", "le", "i", "gli", "pure", "allora"]);
+/** Cortesie ammesse solo accanto a un sì forte. */
+const CONFIRM_COURTESY = new Set(["grazie", "dai", "per", "favore", "mille", "che"]);
 
-/** «sì», «ok, autorizzo», «sì avvia pure»: affermativo breve e senza correzioni. */
-export function isAffirmative(text: string): boolean {
-  const t = text.trim();
-  return t.length <= 40 && AFFIRMATIVE.test(t) && !NEGATION.test(t);
+/** Parole minuscole, senza punteggiatura e articoli elisi («l'avviso» → «avviso»); «18.30» → «18:30»; «va bene» è una parola sola. */
+function confirmTokens(text: string): string[] {
+  const words = text
+    .toLowerCase()
+    .replace(/’/g, "'")
+    .replace(/(\d)\.(\d)/g, "$1:$2")
+    .replace(/(?<!\d):|:(?!\d)/g, " ")
+    .replace(/[^\p{L}\p{N}':]+/gu, " ")
+    .split(/\s+/)
+    .map((w) => w.replace(/^(?:l|un|all|dell|nell)'(?=\p{L})/u, "").replace(/^'+|'+$/g, ""))
+    .filter(Boolean);
+  const out: string[] = [];
+  for (const w of words) {
+    if (w === "bene" && out[out.length - 1] === "va") out[out.length - 1] = "va bene";
+    else out.push(w);
+  }
+  return out;
 }
 
-/** Parole ammesse accanto ad «annulla» perché la frase confermi l'annullamento («sì, annulla la prenotazione pure»). */
-const CANCEL_CONFIRM_WORDS = new Set(["sì", "si", "ok", "okay", "certo", "confermo", "conferma", "procedi", "vai", "pure", "la", "prenotazione", "yes", "perfetto", "esatto", "va", "bene", "d'accordo", "autorizzo"]);
+/**
+ * Conferma scritta di un'azione in attesa con etichetta `label`: la frase INTERA è una conferma. Ogni parola è un sì
+ * («sì», «ok», «va bene»…), un riempitivo, una parola dell'etichetta o, accanto a un sì forte, una cortesia
+ * («sì grazie»); e c'è almeno un sì, oppure la frase è l'etichetta stessa («invia richiesta»).
+ * Non confermano: «va bene così, grazie», «ok grazie», «la prenotazione?», «annulla» da solo, «sì fino alle 19» (etichetta 18:30).
+ */
+export function isAffirmative(text: string, label = ""): boolean {
+  const t = text.trim();
+  if (t.length === 0 || t.length > 60) return false;
+  const words = confirmTokens(t);
+  if (words.length === 0) return false;
+  const labelWords = confirmTokens(label);
+  const firm = words.some((w) => CONFIRM_FIRM.has(w));
+  const allowed = (w: string) => CONFIRM_YES.has(w) || CONFIRM_FILLER.has(w) || labelWords.includes(w) || (firm && CONFIRM_COURTESY.has(w));
+  if (!words.every(allowed)) return false;
+  return words.some((w) => CONFIRM_YES.has(w)) || (labelWords.length > 0 && words.join(" ") === labelWords.join(" "));
+}
 
 const NUMBER_ONLY = /^\s*(\d{1,2})\s*[.)]?\s*$/;
 
@@ -238,7 +272,7 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
       const r = await runPending(t, opt.actionId, undefined, (await findAction(conv.id, conv.scope, opt.actionId))?.siblingIds ?? []);
       assistantText = r.text;
       removed = r.removed;
-    } else if (armedConflictOf(conv.scope) && confirmsReply(userText, true)) {
+    } else if (armedConflictOf(conv.scope) && confirmsReply(userText, "Annulla la prenotazione")) {
       // «sì» scritto dopo il tocco su «Chiusura» / «Prenotazione esterna»: esegue la conferma armata, senza il modello
       const armed = armedConflictOf(conv.scope)!;
       if (Date.now() - armed.createdAt > ARMED_CONFIRM_TTL_MS) {
@@ -957,21 +991,14 @@ function markConfirmation(t: TurnCtx, text: string): void {
   }
   if (yes.length !== 1) return;
   const p = t.conv.scope.pending[yes[0]!.actionId]!;
-  // «sì, annulla»: con l'unica conferma in attesa che è proprio l'annullamento, «annulla» è la conferma e non una correzione
-  if (!confirmsReply(reply, p.command === "p_booking_cancel")) return;
+  if (!confirmsReply(reply, yes[0]!.label)) return;
   const key = authKeyOf(p.command, p.args);
   if (key) t.authorized.add(key);
 }
 
-/** Conferma scritta: un «sì»; per un annullamento anche «sì, annulla» (il resto solo parole di conferma: «l'altra», «quella di domani» non confermano). */
-function confirmsReply(reply: string, cancel: boolean): boolean {
-  let forCancel = reply.trim();
-  if (cancel && /(?<![\p{L}])annulla(?![\p{L}])/iu.test(forCancel)) {
-    forCancel = forCancel.replace(/(?<![\p{L}])annulla(?![\p{L}])/giu, " ").replace(/\s+/g, " ").trim();
-    const words = forCancel.toLowerCase().replace(/[^\p{L}'’ ]/gu, " ").split(/\s+/).filter(Boolean);
-    if (words.length === 0 || !words.every((w) => CANCEL_CONFIRM_WORDS.has(w.replace("’", "'")))) return false;
-  }
-  return isAffirmative(forCancel);
+/** Conferma scritta: la frase intera è fatta di parole di conferma e di parole dell'etichetta dell'azione in attesa («sì, annulla la prenotazione»). */
+function confirmsReply(reply: string, label: string): boolean {
+  return isAffirmative(reply, label);
 }
 
 /** «no» secco alla verifica: solo il no (e «occupato»), niente correzioni o altro («no scusa è domani» va al modello). */

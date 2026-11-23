@@ -181,6 +181,23 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     expect(assistant(r3).text).toBe("Questa azione non è più disponibile.");
   });
 
+  it.each(["va bene così, grazie", "ok grazie", "perfetto, ci penso"])("«%s» after the recap is not a consent: start_search is refused and no search starts (Trello #88)", async (text) => {
+    const { p } = await setup();
+    fakeOpenAI([...draftAndPreview]);
+    await say(p.id, "Mercoledì alle 21, calcetto, vicino a me");
+    const outputs: unknown[] = [];
+    fakeOpenAI([
+      () => ({ calls: [{ name: "start_search", args: {} }] }),
+      (params) => {
+        outputs.push(params.input);
+        return { text: "Vuoi che avvii la ricerca?" };
+      },
+    ]);
+    await say(p.id, text);
+    expect(JSON.stringify(outputs[0])).toContain("authorization_required");
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+  });
+
   it("an explicit 'sì' after the recap unlocks start_search; the turn's model usage moves to the search operation", async () => {
     const { p } = await setup();
     fakeOpenAI([...draftAndPreview]);

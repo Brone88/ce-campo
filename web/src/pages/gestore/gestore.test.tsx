@@ -3,7 +3,7 @@ import type { ReactElement } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AppConfig, DelegationSpecInput } from "@cecampo/shared";
 import { ToastProvider } from "../../components/Toast/Toast";
 import { StaticConfigProvider } from "../../config/ConfigProvider";
@@ -59,7 +59,12 @@ function stubFetch(handler: Handler) {
 const calls = (fn: ReturnType<typeof stubFetch>, path: string) => fn.mock.calls.filter(([u]) => String(u).includes(path));
 const bodyOf = (call: unknown[]) => JSON.parse(String((call[1] as RequestInit).body));
 
-afterEach(() => vi.unstubAllGlobals());
+// «adesso» è fissato prima delle prenotazioni dei test (11 novembre): una prenotazione finita non è più attiva
+beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-11T12:00:00.000Z") }));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const me = (role: "player" | "gestore") => ({
   user: { id: uuid(1), name: "Nome", email: "n@example.com", role, phone: null },
@@ -199,6 +204,13 @@ describe("calendario: dettaglio notifica", () => {
     expect(screen.getByRole("link", { name: "Segnala variazione" })).toHaveAttribute("href", `/gestore/prenotazioni/${booking.id}/variazione`);
     expect(screen.getByText(/^\d{1,2} novembre · /)).toBeInTheDocument();
     expect(screen.queryByText(/[a-zì]+ \d{1,2} novembre · /i)).toBeNull();
+  });
+
+  test("?prenotazione= già finita: la card c'è ma senza «Segnala variazione»", async () => {
+    stubFetch(feed([], { ...booking, startAt: "2026-11-10T17:00:00.000Z", endAt: "2026-11-10T18:30:00.000Z" }));
+    renderApp(<GestoreCalendar />, { route: `/gestore/calendario?prenotazione=${booking.id}` });
+    expect(await screen.findByText("Prenotazione confermata · Marco")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Segnala variazione" })).toBeNull();
   });
 
   test("?prenotazione= non BOOKED: rimanda al dettaglio prenotazione, senza card", async () => {
@@ -476,6 +488,13 @@ describe("notifiche: pagina e campanella", () => {
     expect(screen.getByRole("link", { name: /Circolo · Campo 3/ })).toHaveAttribute("href", `/gestore/prenotazioni/${uuid(10)}`);
     expect(screen.getAllByText(/^\d{1,2} novembre · /).length).toBeGreaterThan(0);
     expect(screen.getByRole("link", { name: "Torna alla chat" })).toHaveAttribute("href", "/gestore");
+  });
+
+  test("una prenotazione già finita non compare tra le «Prenotazioni effettuate»", async () => {
+    stubFetch(feed([], [booking, { ...booking, id: uuid(11), fieldName: "Campo 5", startAt: "2026-11-10T17:00:00.000Z", endAt: "2026-11-10T18:30:00.000Z" }]));
+    renderApp(<GestoreNotifications />, { route: "/gestore/notifiche" });
+    expect(await screen.findByRole("link", { name: /Circolo · Campo 2/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Circolo · Campo 5/ })).toBeNull();
   });
 
   test("senza verifiche né prenotazioni mostra i due stati vuoti", async () => {
@@ -805,6 +824,27 @@ describe("avviso sulla prenotazione (Trello #79 S2)", () => {
     await waitFor(() => expect(calls(f, "/notes")).toHaveLength(1));
     expect(bodyOf(calls(f, "/notes")[0]!)).toEqual({ text: "Docce guaste" });
     expect(await screen.findByText("Avviso inviato.")).toBeInTheDocument();
+  });
+
+  test("dettaglio di una prenotazione già finita: niente «Segnala variazione»", async () => {
+    stubFetch(handler({ ...booking, startAt: "2026-11-10T17:00:00.000Z", endAt: "2026-11-10T18:30:00.000Z" }));
+    renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id" });
+    expect(await screen.findByText("Marco Rossi")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Segnala variazione" })).toBeNull();
+  });
+
+  test("dettaglio di una partita in corso (iniziata, non finita): «Segnala variazione» c'è ancora", async () => {
+    stubFetch(handler({ ...booking, startAt: "2026-11-11T11:30:00.000Z", endAt: "2026-11-11T13:00:00.000Z" }));
+    renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id" });
+    expect(await screen.findByRole("link", { name: "Segnala variazione" })).toBeInTheDocument();
+  });
+
+  test("dettaglio di una prenotazione già finita con avvisi: niente «Rimuovi»", async () => {
+    const notes = [{ id: uuid(9), text: "Le docce non funzionano", createdAt: "2026-11-10T10:00:00.000Z" }];
+    stubFetch(handler({ ...booking, notes, startAt: "2026-11-10T17:00:00.000Z", endAt: "2026-11-10T18:30:00.000Z" }));
+    renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id" });
+    expect(await screen.findByText("Le docce non funzionano")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rimuovi" })).toBeNull();
   });
 
   test("dettaglio BOOKED: sezione «Avvisi inviati» con «Rimuovi»; senza avvisi la sezione non c'è", async () => {

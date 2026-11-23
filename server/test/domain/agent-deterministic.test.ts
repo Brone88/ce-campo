@@ -453,6 +453,78 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     for (const id of ids) expect(sc.agent.pending[id]).toBeUndefined();
   });
 
+  const toolOutput = (input: unknown) => {
+    const item = (input as Array<{ type?: string; output?: string }>).find((i) => i.type === "function_call_output");
+    return item?.output ? JSON.parse(item.output) : undefined;
+  };
+
+  it("external_confirm written: «sì, fino alle HH:MM» (the button's words) confirms, «sì, fino alle 23:00» does not (Trello #88)", async () => {
+    const s = await w.structure();
+    const f = await w.field(s.id, { name: `Campo Y ${w.tag}` });
+    const outputs: unknown[] = [];
+    // ogni tentativo parte da una proposta nuova: un turno senza nuove azioni lascia scope.last com'è, ma la proposta di prima è già usata
+    const attempt = async (text: string, key: string) => {
+      fakeOpenAI([
+        () => ({ calls: [{ name: "record_external_event", args: { field_id: f.id, date: "2037-06-04", from_time: "19:00", to_time: "22:00" } }] }),
+        () => ({ text: "Registro?" }),
+      ]);
+      await say(s.gestoreId, "campo occupato", "gestore", "whatsapp", key);
+      const proposalId = Object.keys((await scopeOf(key)).agent.proposals).at(-1)!;
+      fakeOpenAI([
+        () => ({ calls: [{ name: "record_external_event", args: { proposal_id: proposalId } }] }),
+        (params) => {
+          outputs.push(toolOutput(params.input));
+          return { text: "ok" };
+        },
+      ]);
+      await say(s.gestoreId, text, "gestore", "whatsapp", key);
+    };
+    await attempt("sì, fino alle 23:00", `wa-${s.gestoreId}`);
+    expect(outputs[0]).toMatchObject({ status: "authorization_required" });
+    await attempt("sì, fino alle 22:00", `wa2-${s.gestoreId}`);
+    expect(outputs[1]).toMatchObject({ status: "done" });
+  });
+
+  it("cancel_booking (giocatore) su WhatsApp: «sì, annulla la prenotazione» conferma, «sì annulla quella di domani» no (Trello #88)", async () => {
+    const { b } = await bookedGestore();
+    const key = `wa-${b.userId}`;
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: {} }] }), () => ({ text: "Vuoi annullarla?" })]);
+    await say(b.userId!, "annulla la prenotazione", "player", "whatsapp", key);
+    const status = async () => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status;
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: {} }] }), () => ({ text: "Confermi?" })]);
+    await say(b.userId!, "sì annulla quella di domani", "player", "whatsapp", key);
+    expect(await status()).toBe("BOOKED");
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: {} }] }), () => ({ text: "Fatto." })]);
+    await say(b.userId!, "sì, annulla la prenotazione", "player", "whatsapp", key);
+    expect(await status()).toBe("CANCELLED");
+  });
+
+  it("free_slots_query: ogni fascia porta l'etichetta della scheda (senza glifo), niente free/occupied (Trello #70)", async () => {
+    const s = await w.structure();
+    const f = await w.field(s.id, { name: `Campo Z ${w.tag}` });
+    await delegate(s, f.id, slot(0, 20));
+    let out: Array<{ field: string; slots: Array<{ time: string; label: string }>; free?: unknown; occupied?: unknown }> = [];
+    fakeOpenAI([
+      () => ({ calls: [{ name: "free_slots_query", args: { date: "2037-06-01", from_time: "19:00", to_time: "23:00", field_id: f.id } }] }),
+      (params) => {
+        out = toolOutput(params.input);
+        return { text: "Ecco." };
+      },
+    ]);
+    const r = await say(s.gestoreId, "che c'è di libero il primo giugno?", "gestore");
+    expect(out).toHaveLength(1);
+    expect(out[0]).not.toHaveProperty("free");
+    expect(out[0]).not.toHaveProperty("occupied");
+    expect(out[0]!.slots.length).toBeGreaterThan(0);
+    const rows = assistant(r).widgets.find((x) => x.type === "rows") as Extract<ChatWidget, { type: "rows" }>;
+    expect(rows.rows).toHaveLength(out[0]!.slots.length);
+    out[0]!.slots.forEach((sl, i) => {
+      expect(sl.time).toMatch(/^\d{2}:\d{2}-\d{2}:\d{2}$/);
+      expect(rows.rows[i]!.title.replace(/^\S+ /, "")).toBe(sl.label);
+    });
+    expect(out[0]!.slots.map((sl) => sl.label)).toContain(`Affidato a ${"Orietta"}`);
+  });
+
   it("text channel: the confirm action is silent; the old «Modifica» (edit_search) and mode commands reply stale (Trello #58)", async () => {
     const s = await w.structure();
     const f = await w.field(s.id);

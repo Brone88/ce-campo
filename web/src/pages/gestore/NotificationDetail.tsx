@@ -74,9 +74,11 @@ function BookingCard({ id, onTarget }: { id: string; onTarget: (t: DetailTarget)
   const body = first ? t("gestore.calendar.prenotazione-confermata", { name: first }) : t("history.prenotazione-confermata");
   return (
     <Card eyebrow={t("gestore.booking.prenotazione-effettuata")} item={b} title={`${b.fieldName} · ${b.structureName}`} body={body}>
-      <div className={g.actions}>
-        <ActionButton to={`/gestore/prenotazioni/${b.id}/variazione`}>{t("action.segnala-variazione")}</ActionButton>
-      </div>
+      {new Date(b.endAt).getTime() > Date.now() && (
+        <div className={g.actions}>
+          <ActionButton to={`/gestore/prenotazioni/${b.id}/variazione`}>{t("action.segnala-variazione")}</ActionButton>
+        </div>
+      )}
     </Card>
   );
 }

@@ -23,18 +23,17 @@ async function ownField(t: TurnCtx, fieldId: string) {
   return (await gestoreFields(t.user.structureIds)).find((f) => f.id === fieldId);
 }
 
-const STATE_LABEL = (t: TurnCtx) =>
+/** Glifo e testo di ogni stato: la riga della scheda è `${glyph} ${text}`, al modello va solo il testo. */
+const STATE_ROW = (t: TurnCtx) =>
   ({
-    UNKNOWN: "… Da verificare",
-    VERIFIED_FREE: "✓ Verificato",
-    DELEGATED_FREE: `✦ Affidato a ${t.brand.agentName}`,
-    BOOKED: `● ${t.brand.serviceName}`,
-    EXTERNAL_BUSY: "↗ Esterno",
-    CLOSED: "× Chiuso",
-    CONFLICT_REPORTED: "! Problema",
-  }) as Record<string, string>;
-
-const FREE_STATES = new Set(["UNKNOWN", "VERIFIED_FREE", "DELEGATED_FREE"]);
+    UNKNOWN: { glyph: "…", text: "Da verificare" },
+    VERIFIED_FREE: { glyph: "✓", text: "Verificato" },
+    DELEGATED_FREE: { glyph: "✦", text: `Affidato a ${t.brand.agentName}` },
+    BOOKED: { glyph: "●", text: t.brand.serviceName },
+    EXTERNAL_BUSY: { glyph: "↗", text: "Esterno" },
+    CLOSED: { glyph: "×", text: "Chiuso" },
+    CONFLICT_REPORTED: { glyph: "!", text: "Problema" },
+  }) as Record<string, { glyph: string; text: string }>;
 
 const delegationShape = {
   kind: oneOf(["single", "multiple", "recurring"], "Tipo di delega"),
@@ -221,7 +220,8 @@ export const gestoreTools = [
   defineTool({
     name: "free_slots_query",
     roles: ["gestore"],
-    description: "Quanto c'è di libero in una data/fascia (lettura del calendario, non modifica nulla). Default 14:00-23:00, tutti i campi.",
+    description:
+      "Stato del calendario in una data/fascia (lettura, non modifica nulla). Default 14:00-23:00, tutti i campi. Ogni fascia ha la stessa etichetta della scheda: «<nome del servizio>» = prenotato tramite il servizio; «Da verificare» = non ancora confermato dal gestore, né libero né occupato; «Verificato» e «Affidato a …» = liberi; «Esterno», «Chiuso», «Problema» = occupati.",
     parameters: obj({ date: str("Data YYYY-MM-DD"), from_time: str("Inizio fascia HH:MM"), to_time: str("Fine fascia HH:MM"), field_id: str("Campo (opzionale)") }, ["date"]),
     schema: z.object({ date: YMD, from_time: HM.optional(), to_time: HM.optional(), field_id: UUID.optional() }).strict(),
     async run(t, a) {
@@ -229,7 +229,7 @@ export const gestoreTools = [
       const to = localInstant(a.date, a.to_time ?? "23:59");
       if (!from || !to || !(from < to)) return { status: "invalid_range" };
       const fs = (await gestoreFields(t.user.structureIds)).filter((f) => !a.field_id || f.id === a.field_id);
-      const labels = STATE_LABEL(t);
+      const states = STATE_ROW(t);
       const out: unknown[] = [];
       for (const f of fs) {
         const cal = await getCalendar(f.structureId, f.id, from, to);
@@ -237,9 +237,12 @@ export const gestoreTools = [
         t.widgets.push({
           type: "rows",
           title: `${f.name} · ${a.date}`,
-          rows: slots.map((s) => ({ indicator: `${hhmm(s.startAt)}–${hhmm(s.endAt)}`, title: labels[s.state] ?? s.state })),
+          rows: slots.map((s) => {
+            const st = states[s.state];
+            return { indicator: `${hhmm(s.startAt)}–${hhmm(s.endAt)}`, title: st ? `${st.glyph} ${st.text}` : s.state };
+          }),
         });
-        out.push({ field: f.name, free: slots.filter((s) => FREE_STATES.has(s.state)).map((s) => `${hhmm(s.startAt)}-${hhmm(s.endAt)} (${s.state})`), occupied: slots.filter((s) => !FREE_STATES.has(s.state)).map((s) => `${hhmm(s.startAt)}-${hhmm(s.endAt)} (${s.state})`) });
+        out.push({ field: f.name, slots: slots.map((s) => ({ time: `${hhmm(s.startAt)}-${hhmm(s.endAt)}`, label: states[s.state]?.text ?? s.state })) });
       }
       return out;
     },
