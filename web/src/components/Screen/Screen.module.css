@@ -18,3 +18,19 @@
 .content > * + * {
   margin-top: var(--space-4);
 }
+
+/* Un figlio con `data-fill` (lo stato vuoto della chat) sta al centro, in verticale, dello spazio libero;
+   ciò che lo segue scende in fondo. Senza un figlio così il contenuto resta un normale blocco. */
+.content:has(> [data-fill]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.content > [data-fill] {
+  margin-block: auto;
+}
+
+/* Un figlio vuoto (lista senza schede, thread senza messaggi) non porta spazio: lo stato vuoto resta al centro. */
+.content > :empty {
+  margin-top: 0;
+}

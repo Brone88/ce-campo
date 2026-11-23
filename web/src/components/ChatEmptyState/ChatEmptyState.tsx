@@ -19,7 +19,7 @@ export function ChatEmptyState({ visible, eyebrow, title, lede, className }: Cha
   const t = useCopy();
   if (!visible) return <h1 className={styles.srOnly}>{t("chat.heading")}</h1>;
   return (
-    <section className={cx(styles.empty, className)}>
+    <section className={cx(styles.empty, className)} data-fill>
       <img className={styles.illustration} src={ledger} alt="" />
       <p className={styles.eyebrow}>{eyebrow}</p>
       <h1 className={cx(page.title, styles.title)}>{title}</h1>

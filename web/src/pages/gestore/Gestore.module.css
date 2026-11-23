@@ -4,7 +4,7 @@
 }
 
 /* Stato vuoto della chat: più respiro dalle schede sotto (Trello #84). */
-.emptyState + .stack {
+.emptyState + .stack:not(:empty) {
   margin-top: var(--space-6);
 }
 

@@ -1,9 +1,10 @@
 /* Stato vuoto delle chat (Trello #83, #84): misure dal frame «Sites mobile · Chat giocatore». */
+/* La centratura verticale nello spazio libero la fa Screen (`data-fill`, vedi Screen.module.css). */
 .empty {
   text-align: center;
 }
 
-/* Il genitore centra già il testo: l'immagine resta inline e prende solo larghezza e proporzione. */
+/* Il blocco centra già il testo: l'immagine resta inline e prende solo larghezza e proporzione. */
 .illustration {
   width: 180px;
   aspect-ratio: 3 / 2;

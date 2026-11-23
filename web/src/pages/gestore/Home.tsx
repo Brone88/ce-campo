@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { Navigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChatEmptyState } from "../../components/ChatEmptyState/ChatEmptyState";
 import { DeletionCancelledNote } from "../../components/AccountDeletion/AccountDeletion";
 import { api } from "../../core/api";
@@ -13,11 +13,10 @@ import { GK, useActiveStructure } from "./hooks";
 import { SERVICE_BADGE, SHOWS_DAYS } from "./service";
 
 /** Avviso di prova (UC18, UC22): solo negli stati con giorni rimanenti; stato simulato della struttura selezionata. */
-function TrialNotice() {
+type ServiceState = Awaited<ReturnType<typeof api.gestore.serviceState>>;
+
+function TrialNotice({ s }: { s: ServiceState | undefined }) {
   const t = useCopy();
-  const { active } = useActiveStructure();
-  const state = useQuery({ queryKey: GK.service(active?.id), queryFn: () => api.gestore.serviceState(active?.id), enabled: !!active });
-  const s = state.data;
   const id = useId();
   if (!s || !SHOWS_DAYS.has(s.serviceState) || s.daysRemaining === null) return null;
   const label = t("gestore.trial.eyebrow", { state: t(SERVICE_BADGE[s.serviceState]) });
@@ -30,21 +29,34 @@ function TrialNotice() {
   );
 }
 
-function Intro({ empty }: { empty: boolean }) {
+function Intro({ empty, ready }: { empty: boolean; ready: boolean }) {
   const t = useCopy();
+  const me = useMe().data;
+  const { active } = useActiveStructure();
+  // Lo stato del servizio (scheda della prova) si aspetta insieme alla cronologia: la scheda non arriva dopo e non sposta il blocco centrato.
+  // Cambiando struttura resta il dato precedente finché arriva il nuovo, senza tornare allo stato di attesa.
+  const service = useQuery({
+    queryKey: GK.service(active?.id),
+    queryFn: () => api.gestore.serviceState(active?.id),
+    enabled: !!active,
+    placeholderData: keepPreviousData,
+  });
+  const settled = ready && !!me && !service.isLoading;
   return (
     <>
       <ChatEmptyState
-        visible={empty}
+        visible={settled && empty}
         className={g.emptyState}
         eyebrow={t("gestore.home.emptyEyebrow")}
         title={t("gestore.home.emptyTitle")}
         lede={t("gestore.home.emptyLede")}
       />
-      <div className={g.stack}>
-        <DeletionCancelledNote />
-        <TrialNotice />
-      </div>
+      {settled && (
+        <div className={g.stack}>
+          <DeletionCancelledNote />
+          <TrialNotice s={service.data} />
+        </div>
+      )}
     </>
   );
 }
@@ -60,7 +72,7 @@ export function GestoreHome() {
       variant="gestore"
       bell={<Bell />}
       composerPlaceholder={t("gestore.home.comunica-una-variazione")}
-      intro={({ empty }) => <Intro empty={empty} />}
+      intro={({ empty, ready }) => <Intro empty={empty} ready={ready} />}
     />
   );
 }

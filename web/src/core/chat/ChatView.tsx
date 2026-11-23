@@ -38,8 +38,11 @@ interface ChatViewProps {
   bell?: ReactNode;
   /** Menu «Chat / Modulo» sotto l'intestazione. */
   tabs?: ReactNode;
-  /** Mostrato in cima alla conversazione (stato vuoto, gate). `empty` vale solo a cronologia caricata, così lo stato vuoto non lampeggia. */
-  intro?: ReactNode | ((api: { send: (text: string) => void; empty: boolean }) => ReactNode);
+  /**
+   * Mostrato in cima alla conversazione (stato vuoto, gate). `empty` vale solo a cronologia caricata, così lo stato vuoto non lampeggia;
+   * `ready` è falso mentre la cronologia si sta caricando (non quando la query è in pausa offline): la pagina aspetta a mostrare le schede, senza salti.
+   */
+  intro?: ReactNode | ((api: { send: (text: string) => void; empty: boolean; ready: boolean }) => ReactNode);
 }
 
 interface Pending {
@@ -133,7 +136,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
   }, [shown, post.isPending]);
 
   const busy = post.isPending;
-  const intro_ = typeof intro === "function" ? intro({ send, empty: history.isSuccess && messages.length === 0 && pending.length === 0 }) : intro;
+  const intro_ = typeof intro === "function" ? intro({ send, empty: history.isSuccess && messages.length === 0 && pending.length === 0, ready: !history.isLoading }) : intro;
 
   return (
     <Screen
@@ -193,8 +196,9 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
             {t("chat.thinking")}
           </p>
         )}
-        <div ref={endRef} />
       </div>
+      {/* Fuori dal thread: a chat vuota il thread resta vuoto e non aggiunge spazio sotto lo stato vuoto centrato. */}
+      <div ref={endRef} />
     </Screen>
   );
 }

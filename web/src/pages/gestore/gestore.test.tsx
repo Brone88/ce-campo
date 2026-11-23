@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import type { ReactElement } from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -48,6 +48,8 @@ function stubFetch(handler: Handler) {
     const out = handler(String(input), init);
     if (out === undefined) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
     if (out instanceof Response) return out;
+    // una Promise (es. che non si risolve mai) passa così com'è: simula una richiesta ancora in corso
+    if (out instanceof Promise) return out as Promise<Response>;
     return new Response(JSON.stringify(out), { status: 200 });
   });
   vi.stubGlobal("fetch", fn);
@@ -386,6 +388,21 @@ describe("home: stato vuoto della chat", () => {
     expect(screen.getByText("AL CALENDARIO PENSO IO")).toBeInTheDocument();
     expect(screen.getByText("Dimmi cosa è occupato o cosa mi affidi. Ti chiedo conferma e aggiorno il calendario.")).toBeInTheDocument();
     expect(screen.queryByText("Il tuo segretario digitale")).toBeNull();
+  });
+
+  test("mentre la cronologia si carica la scheda della prova aspetta; c'è solo l'h1 nascosto", async () => {
+    const fetchMock = stubFetch(
+      handler([], (url) => {
+        if (url.includes("/api/chat/history")) return new Promise<Response>(() => {});
+        if (url.includes("/api/gestore/service-state")) return { structureId: uuid(2), serviceState: "trial", changedAt: null, trialStartedAt: null, trialDays: 30, daysRemaining: 24 };
+        return undefined;
+      }),
+    );
+    renderApp(<GestoreHome />);
+    await waitFor(() => expect(calls(fetchMock, "/api/gestore/service-state").length).toBeGreaterThan(0));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByText(/giorni rimanenti/)).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([`Chat con ${testConfig().brand.agentName}`]);
   });
 
   test("sparisce appena il gestore invia un messaggio", async () => {

@@ -142,6 +142,24 @@ describe("PlayerHome: stato vuoto", () => {
     expect(screen.queryByRole("heading", { name: title })).toBeNull();
   });
 
+  test("mentre la cronologia si carica non compaiono nemmeno le schede sotto lo stato vuoto (niente salti)", async () => {
+    let release: (r: Response) => void = () => {};
+    renderHome(false, (url) => (url.includes("/api/chat/history") ? new Promise<Response>((r) => (release = r)) : undefined));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).endsWith("/api/me"))).toBe(true));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByText("Completa il tuo accesso")).toBeNull();
+    await act(async () => release(new Response(JSON.stringify({ messages: [], nextBefore: null }), { status: 200 })));
+    expect(await screen.findByText("Completa il tuo accesso")).toBeInTheDocument();
+  });
+
+  test("con canBook lo stato vuoto aspetta anche la ricerca attiva; intanto c'è l'h1 nascosto", async () => {
+    renderHome(true, (url) => (url.includes("/searches/active") ? new Promise<Response>(() => {}) : undefined));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("/searches/active"))).toBe(true));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByRole("heading", { name: title })).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([`Chat con ${testConfig().brand.agentName}`]);
+  });
+
   test("l'illustrazione è decorativa (alt vuoto)", async () => {
     const { container } = renderHome(true);
     await screen.findByRole("heading", { name: title });

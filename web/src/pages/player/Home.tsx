@@ -11,6 +11,7 @@ import { HeaderBell } from "../../components/AppHeader/AppHeader";
 import { ChatView } from "../../core/chat/ChatView";
 import { useMe } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
+import page from "../Page.module.css";
 
 /** UC01 / UC02: la chat è l'ingresso principale. Senza verifiche complete resta solo la conversazione informativa (D13 bis). */
 export function PlayerHome() {
@@ -26,28 +27,36 @@ export function PlayerHome() {
       composerVariant={canBook ? "default" : "info"}
       bell={<HeaderBell />}
       tabs={canBook ? <ChatFormTabs /> : undefined}
-      intro={({ empty }) => (
-        <>
-          <ChatEmptyState
-            visible={canBook && empty}
-            eyebrow={t("player.home.emptyEyebrow")}
-            title={t("player.home.emptyTitle")}
-            lede={t("player.home.emptyLede")}
-          />
-          <DeletionCancelledNote />
-          {canBook ? (
-            activeId && (
-              <ActionButton variant="tertiary" to={`/prenota/ricerca/${activeId}`}>
-                {t("history.activeSearch")}
-              </ActionButton>
-            )
-          ) : (
-            <ResultCard state="pending" title={t("player.home.completa-il-tuo-accesso")} field={t("player.home.puoi-parlare-con-agentname-per-invia")}>
-              <ActionButton to="/account/verifiche">{t("action.completa-le-verifiche")}</ActionButton>
-            </ResultCard>
-          )}
-        </>
-      )}
+      intro={({ empty, ready }) => {
+        // Stato vuoto e schede compaiono insieme, a dati arrivati: nessuna scheda spinge giù (o su) il blocco centrato.
+        const settled = ready && !!me && !(canBook && active.isLoading);
+        return (
+          <>
+            <ChatEmptyState
+              visible={settled && canBook && empty}
+              eyebrow={t("player.home.emptyEyebrow")}
+              title={t("player.home.emptyTitle")}
+              lede={t("player.home.emptyLede")}
+            />
+            {settled && (
+              <div className={page.stack}>
+                <DeletionCancelledNote />
+                {canBook ? (
+                  activeId && (
+                    <ActionButton variant="tertiary" to={`/prenota/ricerca/${activeId}`}>
+                      {t("history.activeSearch")}
+                    </ActionButton>
+                  )
+                ) : (
+                  <ResultCard state="pending" title={t("player.home.completa-il-tuo-accesso")} field={t("player.home.puoi-parlare-con-agentname-per-invia")}>
+                    <ActionButton to="/account/verifiche">{t("action.completa-le-verifiche")}</ActionButton>
+                  </ResultCard>
+                )}
+              </div>
+            )}
+          </>
+        );
+      }}
     />
   );
 }
