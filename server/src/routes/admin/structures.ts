@@ -26,7 +26,7 @@ import { lockFields, runTx } from "../../domain/tx";
 import { deleteFieldPhoto, putFieldPhoto } from "../../http/field-photo";
 import { photoUrlOf, removePhotos } from "../../storage/field-photos";
 import { getCalendar, localToUtc, parseYMD, addDays } from "../../domain";
-import { activationChecklist, loadStructure, managerUserIds, readCallWindows, writeCallWindows } from "../../http/structures";
+import { activationChecklist, activationChecklists, loadStructure, managerUserIds, readCallWindows, writeCallWindows } from "../../http/structures";
 import { HttpError, parse } from "../../http/util";
 import { FIELD_NAME_UQ, isUniqueViolationOn } from "../../db/errors";
 import type { AppOptions } from "../../http/options";
@@ -170,10 +170,7 @@ export function adminStructuresRouter(opts: AppOptions): Router {
     const types = [...new Set(fs.map((f) => f.footballType))].sort((a, b) => a - b);
 
     // "Da completare": bozze (e sospese) con requisiti mancanti; il primo motivo alimenta la riga della statistica.
-    const checklists = new Map<string, Awaited<ReturnType<typeof activationChecklist>>>();
-    for (const s of all.filter((x) => x.status === "draft" || x.status === "suspended" || incomplete)) {
-      checklists.set(s.id, await activationChecklist(s.id));
-    }
+    const checklists = await activationChecklists(all.filter((x) => x.status === "draft" || x.status === "suspended" || incomplete));
     const toComplete = all.filter((s) => (s.status === "draft" || s.status === "suspended") && !checklists.get(s.id)?.canActivate);
 
     const needle = search?.toLowerCase();

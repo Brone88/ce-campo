@@ -39,33 +39,72 @@ export interface ActivationChecklist {
 /** Requisiti di attivazione (docs/06 §5.3). L'admin non puo' forzarli. */
 export async function activationChecklist(structureId: string): Promise<ActivationChecklist> {
   const s = await loadStructure(structureId);
-  const blocking: ActivationCode[] = [];
-  const warnings: ActivationChecklist["warnings"] = [];
+  return (await activationChecklists([s])).get(s.id)!;
+}
 
-  if (!s.name.trim() || !s.street || !s.city || !s.postalCode) blocking.push("address");
-  if (s.lat == null || s.lng == null) warnings.push("coordinates");
+/** Oltre questa soglia gli `IN (...)` si spezzano: node-postgres accetta al piu' 65535 parametri per query. */
+const IN_CHUNK = 10_000;
+async function chunked<T>(ids: string[], run: (part: string[]) => Promise<T[]>): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += IN_CHUNK) out.push(...(await run(ids.slice(i, i + IN_CHUNK))));
+  return out;
+}
 
-  const fs = await db.select().from(fields).where(and(eq(fields.structureId, structureId), eq(fields.status, "active")));
-  if (!fs.some((f) => (FOOTBALL_TYPES as readonly number[]).includes(f.footballType) && f.price90Cents >= 0)) blocking.push("fields");
+/**
+ * Checklist di attivazione di piu' strutture con un numero fisso di query, qualunque sia il loro numero
+ * (l'elenco admin la calcola per tutte le bozze e sospese a ogni richiesta).
+ */
+export async function activationChecklists(rows: StructureRow[]): Promise<Map<string, ActivationChecklist>> {
+  const result = new Map<string, ActivationChecklist>();
+  if (rows.length === 0) return result;
+  const ids = rows.map((s) => s.id);
 
-  const managers = await managerUserIds(structureId);
-  let phoneOk = false;
-  let channelOk = false;
-  if (managers.length) {
-    const us = await db.select().from(users).where(inArray(users.id, managers));
-    phoneOk = us.some((u) => u.phoneVerifiedAt && u.phoneE164);
-    const links = await db.select().from(channelLinks).where(and(inArray(channelLinks.userId, managers), eq(channelLinks.status, "active")));
-    channelOk = links.some((l) => (l.provider === "email" ? us.find((u) => u.id === l.userId)?.emailVerifiedAt : true));
+  const fs = await chunked(ids, (part) =>
+    db.select({ structureId: fields.structureId, footballType: fields.footballType, price90Cents: fields.price90Cents }).from(fields).where(and(inArray(fields.structureId, part), eq(fields.status, "active"))),
+  );
+  const members = await chunked(ids, (part) =>
+    db.select({ structureId: structureMembers.structureId, userId: structureMembers.userId }).from(structureMembers).where(inArray(structureMembers.structureId, part)),
+  );
+  const windows = await chunked(ids, (part) =>
+    db.selectDistinct({ structureId: callWindows.structureId }).from(callWindows).where(and(inArray(callWindows.structureId, part), eq(callWindows.enabled, true))),
+  );
+
+  // Gestori per struttura: manager, poi membri (come managerUserIds).
+  const managersOf = new Map<string, string[]>(rows.map((s) => [s.id, s.managerUserId ? [s.managerUserId] : []]));
+  for (const m of members) {
+    const list = managersOf.get(m.structureId)!;
+    if (!list.includes(m.userId)) list.push(m.userId);
   }
-  // D2 bis: il telefono verificato e' il canale principale predefinito; un canale esterno e' facoltativo.
-  if (!phoneOk) blocking.push("phone");
-  if (!channelOk && !phoneOk) blocking.push("preferred_channel");
+  const userIds = [...new Set([...managersOf.values()].flat())];
+  const us = await chunked(userIds, (part) =>
+    db.select({ id: users.id, phoneE164: users.phoneE164, phoneVerifiedAt: users.phoneVerifiedAt, emailVerifiedAt: users.emailVerifiedAt }).from(users).where(inArray(users.id, part)),
+  );
+  const links = await chunked(userIds, (part) =>
+    db.select({ userId: channelLinks.userId, provider: channelLinks.provider }).from(channelLinks).where(and(inArray(channelLinks.userId, part), eq(channelLinks.status, "active"))),
+  );
+  const userById = new Map(us.map((u) => [u.id, u]));
+  const phoneUsers = new Set(us.filter((u) => u.phoneVerifiedAt && u.phoneE164).map((u) => u.id));
+  const channelUsers = new Set(links.filter((l) => (l.provider === "email" ? userById.get(l.userId)?.emailVerifiedAt : true)).map((l) => l.userId));
+  const withFields = new Set(fs.filter((f) => (FOOTBALL_TYPES as readonly number[]).includes(f.footballType) && f.price90Cents >= 0).map((f) => f.structureId));
+  const withWindows = new Set(windows.map((w) => w.structureId));
 
-  const [win] = await db.select({ id: callWindows.id }).from(callWindows).where(and(eq(callWindows.structureId, structureId), eq(callWindows.enabled, true))).limit(1);
-  if (!win) blocking.push("call_windows");
-  if (s.cancellationFreeWindowMinutes == null) blocking.push("cancellation_window");
-
-  return { canActivate: blocking.length === 0, blocking, warnings };
+  for (const s of rows) {
+    const blocking: ActivationCode[] = [];
+    const warnings: ActivationChecklist["warnings"] = [];
+    if (!s.name.trim() || !s.street || !s.city || !s.postalCode) blocking.push("address");
+    if (s.lat == null || s.lng == null) warnings.push("coordinates");
+    if (!withFields.has(s.id)) blocking.push("fields");
+    const managers = managersOf.get(s.id)!;
+    // D2 bis: il telefono verificato e' il canale principale predefinito; un canale esterno e' facoltativo.
+    const phoneOk = managers.some((u) => phoneUsers.has(u));
+    const channelOk = managers.some((u) => channelUsers.has(u));
+    if (!phoneOk) blocking.push("phone");
+    if (!channelOk && !phoneOk) blocking.push("preferred_channel");
+    if (!withWindows.has(s.id)) blocking.push("call_windows");
+    if (s.cancellationFreeWindowMinutes == null) blocking.push("cancellation_window");
+    result.set(s.id, { canActivate: blocking.length === 0, blocking, warnings });
+  }
+  return result;
 }
 
 /**
