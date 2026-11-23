@@ -27,6 +27,7 @@
   --color-disabled-text: #7d8a82;
   --color-segment-bg: #eef3e9;
   --color-segment-text: #40513b;
+  --color-segment-rule: #d5dfcd; /* bordo della traccia segmentata */
   --color-field-readonly: #e3ebe0;
   --color-focus: #123c2e;
   --color-danger: #992626;

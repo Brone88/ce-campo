@@ -3,6 +3,7 @@
   height: var(--height-action);
   margin-top: var(--space-6);
   padding: var(--space-1);
+  border: 1px solid var(--color-segment-rule);
   border-radius: var(--radius-md);
   background: var(--color-segment-bg);
 }
