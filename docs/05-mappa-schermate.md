@@ -253,6 +253,10 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 
 - Notifiche · Calendario con dettaglio verifica · Calendario con dettaglio prenotazione — `web/src/pages/gestore/Notifications.tsx` (`/gestore/notifiche`), `Bell.tsx` (campanella in `AppHeader`), `NotificationDetail.tsx` e `CheckAnswer.tsx` in `Calendar.tsx` (`/gestore/calendario?verifica=` / `?prenotazione=`); testi in `web/src/copy/app.ts` (`gestore.notifiche.*`, `gestore.calendar.*`)
 
+### Notifiche giocatore
+
+- Notifiche (Da decidere · Annullate dalla struttura) — `web/src/pages/player/Notifications.tsx` (`/notifiche`), `PlayerBell.tsx` (campanella in `AppHeader`), `usePlayerNotices.ts` (stato derivato da `GET /api/bookings` e dalla ricerca attiva, nessuna API nuova; D31). «Da decidere»: campo da autorizzare (→ `/prenota/ricerca/:id`), richiesta di spostamento della struttura con `MOVE_REQUESTS` (→ `/storico/:id`), problema segnalato dalla struttura (→ `/storico/:id`); sezione a parte, senza pallino: prenotazioni annullate con «Cerca un altro campo» disponibile; testi in `web/src/copy/app.ts` (`player.notifiche.*`)
+
 ## UC 17 bis · Variazione · Selettore e avviso al giocatore
 
 - **Route PWA:** /gestore/prenotazioni/:id/variazione (selettore «Che cosa è cambiato?», due azioni secondary: «Avvisa il giocatore» e «Annulla la prenotazione») · /gestore/prenotazioni/:id/variazione/avviso · dettaglio gestore (sezione «Avvisi inviati») · /storico/:id (sezione «Comunicazioni dalla struttura»)

@@ -34,7 +34,7 @@ interface ChatViewProps {
   composerVariant?: "default" | "info";
   /** Segnaposto del composer (gestore: «Comunica una variazione…»). */
   composerPlaceholder?: string;
-  /** Campanella nell'intestazione (la passa la chat del gestore). */
+  /** Campanella nell'intestazione (la passano la chat del giocatore e quella del gestore). */
   bell?: ReactNode;
   /** Menu «Chat / Modulo» sotto l'intestazione. */
   tabs?: ReactNode;

@@ -106,7 +106,7 @@ export function BookingDetail() {
     mutationFn: () => api.player.retrySearch(bookingId),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ["bookings"] });
-      void qc.invalidateQueries({ queryKey: ["searches"] });
+      void qc.invalidateQueries({ queryKey: ["search"] });
       navigate(`/prenota/ricerca/${r.searchId}`);
     },
     onError: (e) => {

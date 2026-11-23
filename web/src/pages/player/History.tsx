@@ -2,12 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import type { Booking } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Row } from "../../components/Row/Row";
-import { api } from "../../core/api";
 import { badgeOf, rangeOf } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
 import form from "./Form.module.css";
+import { activeSearchQuery, bookingsQuery } from "./queries";
 
 export function useBookingStatus() {
   const t = useCopy();
@@ -22,8 +22,8 @@ export function useBookingStatus() {
 export function History() {
   const t = useCopy();
   const status = useBookingStatus();
-  const bookings = useQuery({ queryKey: ["bookings"], queryFn: async () => (await api.player.bookings()).bookings });
-  const active = useQuery({ queryKey: ["search", "active"], queryFn: () => api.player.activeSearch() });
+  const bookings = useQuery(bookingsQuery());
+  const active = useQuery(activeSearchQuery());
   const list = bookings.data ?? [];
   const activeSearch = active.data?.search;
 

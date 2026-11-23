@@ -5,13 +5,13 @@ import { DeletionCancelledNote } from "../../components/AccountDeletion/AccountD
 import { ChatEmptyState } from "../../components/ChatEmptyState/ChatEmptyState";
 import { ChatFormTabs } from "../../components/ChatFormTabs/ChatFormTabs";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
-import { api } from "../../core/api";
 import { clearResume } from "../../core/draft";
-import { HeaderBell } from "../../components/AppHeader/AppHeader";
 import { ChatView } from "../../core/chat/ChatView";
 import { useMe } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
 import page from "../Page.module.css";
+import { PlayerBell } from "./PlayerBell";
+import { activeSearchQuery } from "./queries";
 
 /** UC01 / UC02: la chat è l'ingresso principale. Senza verifiche complete resta solo la conversazione informativa (D13 bis). */
 export function PlayerHome() {
@@ -19,13 +19,13 @@ export function PlayerHome() {
   useEffect(() => clearResume(), []);
   const me = useMe().data;
   const canBook = me?.canBook ?? false;
-  const active = useQuery({ queryKey: ["search", "active"], queryFn: () => api.player.activeSearch(), enabled: canBook, retry: 1 }); // la conversazione la aspetta: un solo nuovo tentativo
+  const active = useQuery(activeSearchQuery(canBook));
   const activeId = active.data?.search?.id;
 
   return (
     <ChatView
       composerVariant={canBook ? "default" : "info"}
-      bell={<HeaderBell />}
+      bell={<PlayerBell />}
       tabs={canBook ? <ChatFormTabs /> : undefined}
       pageReady={!!me && !(canBook && active.isLoading)}
       intro={({ empty, ready: settled }) => {

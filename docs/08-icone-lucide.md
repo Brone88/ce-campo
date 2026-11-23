@@ -106,7 +106,7 @@ restare nel box del controllo attuale e vanno confermate a occhio su staging.
 | 3 | `BottomNav.tsx` gestore «Calendario» | `CalendarDays` | 22 | 1,375 | def. | |
 | 4 | `BottomNav.tsx` «Account» (giocatore e gestore) | `UserRound` | 22 | 1,375 | def. | |
 | 5 | `BottomNav.tsx` gestore «Chat» | `MessageCircle` | 22 | 1,375 | def. | la più vicina: fumetto tondo con coda in basso a sinistra |
-| 6 | `gestore/Bell.tsx` (`Icon name="bell"`) | `Bell` | **20** | 1,25 | def. | oggi `.bell { width: 22px }` → 20; pallino `.dot` 5px (oggi 6) |
+| 6 | `components/Bell/Bell.tsx` (`Icon name="bell"`) | `Bell` | **20** | 1,25 | def. | `.bell { width: 22px }` → 20 (ora in `components/Bell/Bell.module.css`); pallino `.dot` 5px (oggi 6) |
 | 7 | `Composer.tsx` `t("composer.send")` «↑» | `Send` | 21 | 1,4875 | **1.7** | bianco (`--color-on-primary`) su `.send`. **Deciso dall'utente**: aeroplanino, non «↑» |
 | 8 | `Dialog.tsx` `t("ui.close")` «×» | `X` | 22 *stimata* | — (glifo) | def. | la croce del glifo misura ~11px nel render; `X` a 22 dà 11. `.close` resta 32 |
 | 9 | `Toast.tsx` `t("ui.close")` «×» | `X` | 18 *stimata* | — | def. | in proporzione al glifo attuale (20px contro 24 del dialog) |
@@ -315,24 +315,21 @@ Design: `nav`. Ogni voce è 199×44, raggio 8; icona 18px a 15px dal bordo sinis
 
 ### 4.4 Campanella nell'header del giocatore — `AppHeader`, `frames.tsx`, `player/Home.tsx`
 
-Design: icona 20px `#6b786c`, ultimo elemento a destra dell'header (a 26px dal bordo). Il
-pallino **non** si rende.
+Design: icona 20px `#6b786c`, ultimo elemento a destra dell'header (a 26px dal bordo).
 
-- **Solo decorativa** (deciso dall'utente): nessun link, nessun pallino, nessuna etichetta. È uno `<span>` con
-  `aria-hidden="true"`, non un pulsante e non focalizzabile.
-- **Componente.** In `components/AppHeader/` un piccolo export `HeaderBell`:
-  `<span className={styles.bell} aria-hidden="true"><Icon name="bell" /></span>` con, in `AppHeader.module.css`,
-  `.bell { display: block; width: 20px; color: var(--color-muted); }`. Non si riusa `gestore/Bell.tsx`, che è un
-  `NavLink` con una query sulle verifiche.
+- **Non è più decorativa** (D31 in `docs/00-decisioni.md`): è la stessa campanella del gestore, `components/Bell/Bell.tsx`
+  (`NavLink` verso `/notifiche`, pallino `data-testid="bell-dot"`), montata come `PlayerBell`
+  (`pages/player/PlayerBell.tsx`). Il pallino è acceso se c'è almeno una voce «Da decidere»
+  (`pages/player/usePlayerNotices.ts`).
 - **Dove si monta.** `AppHeader` ha già la prop `bell` («sempre l'ultimo elemento a destra»): si passa
-  `bell={<HeaderBell />}` in
-  - `PlayerFrame` (`pages/frames.tsx:27`);
-  - `player/Home.tsx`, nella `ChatView` del giocatore (prop `bell`, come fa `gestore/Home.tsx:53`): lì sta dopo
+  `bell={<PlayerBell />}` in
+  - `PlayerFrame` (`pages/frames.tsx`);
+  - `player/Home.tsx`, nella `ChatView` del giocatore (prop `bell`, come fa `gestore/Home.tsx`): lì sta dopo
     «Nuova chat».
 
   **Non** in `PlainFrame` (accesso, registrazione, admin): quelle schermate usano lo stesso `AppHeader` ma non sono
   l'area del giocatore.
-- La campanella del gestore (riga 6) resta com'è, link e pallino compresi; cambia solo la larghezza a 20.
+- La campanella del gestore (riga 6) usa lo stesso componente con `to="/gestore/notifiche"`; larghezza 20.
 
 ### 4.5 Fuori perimetro (deciso)
 
@@ -391,8 +388,8 @@ Nota sull'edificio: nel design è il vecchio disegno a due volumi affiancati. In
     quindi qui la richiesta dell'utente prevale sul design. Restano pulsanti `ActionButton` `radio` i gruppi
     a tre voci (motivi di occupazione e di conflitto) e la scelta del campo in `CheckAnswer`, che ha un numero di voci
     variabile e nomi liberi.
-14. **Campanella a 20px** (oggi 22): il design dà 20 nell'header e 22 solo nella nav. Quella del giocatore è
-    decorativa, senza pallino.
+14. **Campanella a 20px** (oggi 22): il design dà 20 nell'header e 22 solo nella nav. Quella del giocatore non è
+    più decorativa: vedi 4.4 e D31.
 
 ## 6. Domande: risposte e punti rimasti
 
@@ -406,7 +403,7 @@ Risposte dell'utente (2026-11-17), già applicate sopra:
 | Matita «modifica campo» | nel perimetro (4.1) |
 | Icone di testa delle righe account | nel perimetro (4.2) |
 | Sidebar admin | nel perimetro, solo «Strutture» e «Report» (4.3); la campanella admin resta fuori |
-| Campanella nell'header giocatore | nel perimetro, solo decorativa (4.4) |
+| Campanella nell'header giocatore | nel perimetro, con link e pallino (4.4, D31) |
 | «⌖ Usa la mia posizione», legenda | restano copy |
 
 Rimasti aperti:

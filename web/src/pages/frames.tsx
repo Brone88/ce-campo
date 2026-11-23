@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { chatApi } from "../core/api";
-import { AppHeader, HeaderBell } from "../components/AppHeader/AppHeader";
+import { AppHeader } from "../components/AppHeader/AppHeader";
 import { BottomNav } from "../components/BottomNav/BottomNav";
 import { Composer } from "../components/Composer/Composer";
 import { Screen } from "../components/Screen/Screen";
+import { useMe } from "../core/session";
 import { Bell } from "./gestore/Bell";
+import { PlayerBell } from "./player/PlayerBell";
 
 interface FrameProps {
   /** `false` = niente composer (schermate non conversazionali). */
@@ -23,8 +25,10 @@ function Bottom({ variant, composer, onSubmit }: { variant: "player" | "gestore"
 }
 
 export function PlayerFrame({ composer = false, tabs, children }: FrameProps & { tabs?: ReactNode }) {
+  // la route `*` monta questo frame anche per anonimi e gestori: la campanella è solo del giocatore
+  const isPlayer = useMe().data?.user.role === "player";
   return (
-    <Screen header={<AppHeader bell={<HeaderBell />} tabs={tabs} />} bottom={<Bottom variant="player" composer={composer} />}>
+    <Screen header={<AppHeader bell={isPlayer ? <PlayerBell /> : undefined} tabs={tabs} />} bottom={<Bottom variant="player" composer={composer} />}>
       {children}
     </Screen>
   );

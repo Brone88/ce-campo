@@ -40,9 +40,3 @@
   margin-left: auto;
   white-space: nowrap;
 }
-
-.bell {
-  display: block;
-  width: 20px;
-  color: var(--color-muted);
-}

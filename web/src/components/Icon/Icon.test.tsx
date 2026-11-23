@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, test } from "vitest";
 import { StaticConfigProvider } from "../../config/ConfigProvider";
 import { testConfig } from "../../test/helpers";
-import { HeaderBell } from "../AppHeader/AppHeader";
+import { Bell } from "../Bell/Bell";
 import { Row } from "../Row/Row";
 import { Icon } from "./Icon";
 
@@ -62,16 +62,21 @@ describe("Row con icone", () => {
   });
 });
 
-describe("HeaderBell", () => {
-  test("è decorativa: nascosta all'accessibilità, nessun link né pallino", () => {
-    const { container } = render(
-      <StaticConfigProvider config={testConfig()}>
-        <HeaderBell />
-      </StaticConfigProvider>,
+describe("Bell", () => {
+  test("è un link con nome accessibile; il pallino c'è solo se acceso", () => {
+    const { container, rerender } = render(
+      <MemoryRouter>
+        <Bell to="/notifiche" label="Notifiche" on={false} />
+      </MemoryRouter>,
     );
-    expect(container.firstElementChild).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByRole("link", { name: "Notifiche" })).toHaveAttribute("href", "/notifiche");
     expect(container.querySelector(".lucide-bell")).not.toBeNull();
-    expect(screen.queryByRole("link")).toBeNull();
     expect(screen.queryByTestId("bell-dot")).toBeNull();
+    rerender(
+      <MemoryRouter>
+        <Bell to="/notifiche" label="Notifiche" on />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("bell-dot")).toBeInTheDocument();
   });
 });

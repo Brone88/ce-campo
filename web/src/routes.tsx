@@ -6,6 +6,7 @@ import { SearchForm } from "./pages/player/SearchForm";
 import { SearchRecap } from "./pages/player/SearchRecap";
 import { SearchProgress } from "./pages/player/SearchProgress";
 import { History } from "./pages/player/History";
+import { PlayerNotifications } from "./pages/player/Notifications";
 import { BookingDetail } from "./pages/player/BookingDetail";
 import { MoveRequest } from "./pages/player/MoveRequest";
 import { Account } from "./pages/player/Account";
@@ -64,6 +65,7 @@ export const routes: AppRoute[] = [
   { path: "/prenota/riepilogo", element: <SearchRecap />, access: "player" },
   { path: "/prenota/modulo", element: <SearchForm />, access: "player" },
   { path: "/prenota/ricerca/:id", element: <SearchProgress />, access: "player" },
+  { path: "/notifiche", element: <PlayerNotifications />, access: "player" },
   { path: "/storico", element: <History />, access: "player" },
   { path: "/storico/:bookingId", element: <BookingDetail />, access: "player" },
   { path: "/storico/:bookingId/sposta", element: <MoveRequest />, access: "player" },
