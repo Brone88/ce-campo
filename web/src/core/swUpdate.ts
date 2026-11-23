@@ -54,7 +54,9 @@ async function isStale(): Promise<boolean> {
 
 const isEditing = (): boolean => {
   const el = document.activeElement;
-  return !!el && el.matches("input, textarea, select, [contenteditable]");
+  // Su mobile il tocco su «Invia» porta il focus sul pulsante: dentro un form o con un invio in corso si resta in modifica.
+  if (document.body.dataset.chatBusy) return true;
+  return !!el && (el.matches("input, textarea, select, [contenteditable]") || !!el.closest("form"));
 };
 
 async function onControllerChange(): Promise<void> {
@@ -66,8 +68,10 @@ async function onControllerChange(): Promise<void> {
   // l'utente sta scrivendo: ricarica quando va in sfondo
   const onHide = () => {
     if (document.visibilityState !== "hidden") return;
+    // il listener resta finché il reload parte davvero: uno slot rifiutato non perde l'aggiornamento
+    if (!takeReloadSlot(CONTROLLER_KEY)) return;
     document.removeEventListener("visibilitychange", onHide);
-    if (takeReloadSlot(CONTROLLER_KEY)) reloadOnce();
+    reloadOnce();
   };
   document.addEventListener("visibilitychange", onHide);
 }

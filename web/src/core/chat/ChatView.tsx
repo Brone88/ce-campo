@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ChatAction, ChatActionInput, ChatMessage, ChatPostBody } from "@cecampo/shared";
+import type { ChatAction, ChatActionInput, ChatHistoryResponse, ChatMessage, ChatPostBody } from "@cecampo/shared";
 import { AppHeader } from "../../components/AppHeader/AppHeader";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { BottomNav } from "../../components/BottomNav/BottomNav";
@@ -53,6 +53,8 @@ interface ChatViewProps {
 interface Pending {
   id: number;
   text: string;
+  /** Id dei messaggi già in cronologia all'invio: un messaggio utente nuovo con lo stesso testo è questa bolla, già salvata. */
+  known: Set<string>;
 }
 
 function MessageView({ message, onAction, disabled }: { message: ChatMessage; onAction: (a: ChatAction, i?: ChatActionInput) => void; disabled: boolean }) {
@@ -77,12 +79,28 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
   const nextId = useRef(1);
   const [pending, setPending] = useState<Pending[]>([]);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [historyShown, setHistoryShown] = useState(false);
 
   const history = useQuery({ queryKey: CHAT_KEY, queryFn: () => chatApi.history({ limit: 100 }) });
   const messages = history.data?.messages ?? [];
 
+  // Bolla ottimistica e messaggi salvati si scambiano nello stesso istante: la risposta del POST entra nella cache
+  // prima di togliere la bolla, cosi niente sparisce in attesa della cronologia. Le callback stanno qui (non nel
+  // `mutate`) perche quelle per-chiamata scattano solo per l'ultima: con due invii ravvicinati la prima bolla resterebbe.
   const post = useMutation({
-    mutationFn: (body: ChatPostBody) => chatApi.post(body),
+    mutationFn: ({ body }: { body: ChatPostBody; pendingId?: number }) => chatApi.post(body),
+    onSuccess: (res, vars) => {
+      qc.setQueryData<ChatHistoryResponse>(CHAT_KEY, (cur) => {
+        const known = new Set((cur?.messages ?? []).map((m) => m.id));
+        const added = res.messages.filter((m) => !known.has(m.id));
+        return { messages: [...(cur?.messages ?? []), ...added], nextBefore: cur?.nextBefore ?? null };
+      });
+      if (vars.pendingId !== undefined) setPending((cur) => cur.filter((p) => p.id !== vars.pendingId));
+    },
+    onError: (_err, vars) => {
+      if (vars.pendingId !== undefined) setPending((cur) => cur.filter((p) => p.id !== vars.pendingId));
+      toast(t("chat.sendError"));
+    },
     onSettled: () => void qc.invalidateQueries({ queryKey: CHAT_KEY }),
   });
 
@@ -91,16 +109,11 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
       const value = text.trim();
       if (!value) return;
       const id = nextId.current++;
-      setPending((cur) => [...cur, { id, text: value }]);
-      post.mutate(
-        { text: value },
-        {
-          onError: () => toast(t("chat.sendError")),
-          onSettled: () => setPending((cur) => cur.filter((p) => p.id !== id)),
-        },
-      );
+      const known = new Set((qc.getQueryData<ChatHistoryResponse>(CHAT_KEY)?.messages ?? []).map((m) => m.id));
+      setPending((cur) => [...cur, { id, text: value, known }]);
+      post.mutate({ body: { text: value }, pendingId: id });
     },
-    [post, toast, t],
+    [post, qc],
   );
 
   /** Nuova chat: il server cancella cronologia e stato; qui si svuota anche cio che e solo locale. */
@@ -122,7 +135,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
       switch (p.type) {
         case "command":
           if (p.command === "authorize_search") void ensurePushSubscription(vapid);
-          post.mutate({ type: "action", actionId: a.id, ...(input ? { input } : {}) }, { onError: () => toast(t("chat.sendError")) });
+          post.mutate({ body: { type: "action", actionId: a.id, ...(input ? { input } : {}) } });
           break;
         case "text":
           send(p.text);
@@ -132,18 +145,29 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
           break;
       }
     },
-    [vapid, post, send, navigate, toast, t],
+    [vapid, post, send, navigate],
   );
 
-  const shown = messages.length + pending.length;
+  // Il server salva il messaggio a inizio turno: se la cronologia arriva prima della risposta (SSE, rientro nell'app)
+  // il messaggio è già lì e la bolla in invio non si ripete.
+  const visiblePending = pending.filter((p) => !messages.some((m) => m.role === "user" && m.text === p.text && !p.known.has(m.id)));
+  const shown = messages.length + visiblePending.length;
   // `isLoading`, non `isPending`: offline la query è in pausa e la pagina non resta vuota in attesa.
-  const ready = !history.isLoading && pageReady;
+  // Una volta mostrata la cronologia non si nasconde piu (un `pageReady` o un caricamento che tornano falsi la farebbero sparire).
+  if (!historyShown && !history.isLoading && pageReady) setHistoryShown(true);
+  const ready = historyShown || (!history.isLoading && pageReady);
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "end" });
   }, [shown, post.isPending, ready]);
 
   const busy = post.isPending;
-  const intro_ = typeof intro === "function" ? intro({ send, empty: history.isSuccess && messages.length === 0 && pending.length === 0, ready }) : intro;
+  // Segnale per swUpdate: con un invio in corso il reload per il nuovo bundle aspetta.
+  useEffect(() => {
+    if (!busy) return;
+    document.body.dataset.chatBusy = "1";
+    return () => void delete document.body.dataset.chatBusy;
+  }, [busy]);
+  const intro_ = typeof intro === "function" ? intro({ send, empty: history.isSuccess && messages.length === 0 && visiblePending.length === 0, ready }) : intro;
 
   return (
     <Screen
@@ -194,7 +218,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
         {ready && messages.map((m) => (
           <MessageView key={m.id} message={m} onAction={onAction} disabled={busy} />
         ))}
-        {pending.map((p) => (
+        {visiblePending.map((p) => (
           <ChatBubble key={p.id} from="player">
             {p.text}
           </ChatBubble>

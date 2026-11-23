@@ -70,6 +70,7 @@ beforeEach(() => {
   sessionStorage.clear();
   document.head.innerHTML = '<script type="module" src="/assets/old.js"></script>';
   document.body.innerHTML = '<input id="field" />';
+  delete document.body.dataset.chatBusy;
   setVisibility("visible");
 });
 
@@ -123,6 +124,31 @@ describe("controllerchange", () => {
     stubFetch("new.js");
     const { swListeners, reload } = await start(true);
     document.getElementById("field")!.focus();
+    swListeners.get("controllerchange")!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reload).not.toHaveBeenCalled();
+    setVisibility("hidden");
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("controllerchange durante un invio", () => {
+  test("focus su un pulsante dentro un form: reload rimandato allo sfondo", async () => {
+    stubFetch("new.js");
+    document.body.innerHTML = '<form><button type="submit" id="send">Invia</button></form>';
+    const { swListeners, reload } = await start(true);
+    document.getElementById("send")!.focus();
+    swListeners.get("controllerchange")!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reload).not.toHaveBeenCalled();
+    setVisibility("hidden");
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  test("invio in corso (chatBusy): reload rimandato allo sfondo", async () => {
+    stubFetch("new.js");
+    const { swListeners, reload } = await start(true);
+    document.body.dataset.chatBusy = "1";
     swListeners.get("controllerchange")!();
     await vi.advanceTimersByTimeAsync(0);
     expect(reload).not.toHaveBeenCalled();

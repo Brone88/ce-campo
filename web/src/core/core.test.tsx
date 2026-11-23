@@ -11,8 +11,9 @@ import { Position } from "../pages/player/Position";
 import { SearchProgress } from "../pages/player/SearchProgress";
 import { SearchRecap } from "../pages/player/SearchRecap";
 import { testConfig } from "../test/helpers";
-import { ChatView } from "./chat/ChatView";
+import { CHAT_KEY, ChatView } from "./chat/ChatView";
 import { WidgetView } from "./chat/WidgetView";
+import { Row } from "../components/Row/Row";
 import { saveDraft } from "./draft";
 import { ensurePushSubscription } from "./push";
 import { RequireAccess } from "./session";
@@ -21,7 +22,7 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0
 
 function renderApp(ui: ReactElement, opts: { route?: string; path?: string; config?: AppConfig } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const r = render(
     <QueryClientProvider client={qc}>
       <StaticConfigProvider config={opts.config ?? testConfig()}>
         <ToastProvider>
@@ -34,6 +35,7 @@ function renderApp(ui: ReactElement, opts: { route?: string; path?: string; conf
       </StaticConfigProvider>
     </QueryClientProvider>,
   );
+  return Object.assign(r, { qc });
 }
 
 type Handler = (url: string, init?: RequestInit) => unknown;
@@ -593,6 +595,147 @@ describe("Nuova chat", () => {
     fireEvent.click(screen.getByText("Nuova chat"));
     fireEvent.click(screen.getByText("Annulla"));
     expect(fetchFn.mock.calls.some(([u]) => String(u).endsWith("/api/chat/reset"))).toBe(false);
+  });
+});
+
+describe("Chat: niente messaggi persi dopo l'invio (#69)", () => {
+  const mk = (n: number, role: "user" | "assistant", text: string) => ({ id: uuid(n), role, text, widgets: [], createdAt: `2026-11-01T10:00:0${n}.000Z` });
+  const PH = "Scrivi";
+
+  /** POST controllabile; dopo il primo caricamento la cronologia non risponde mai (rifetch appeso). */
+  function setup(initial: ReturnType<typeof mk>[]) {
+    const posts: Array<{ body: { text: string }; resolve: (m: ReturnType<typeof mk>[]) => void }> = [];
+    let historyCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/api/chat/history")) {
+          if (historyCalls++ === 0) return new Response(JSON.stringify({ messages: initial, nextBefore: null }), { status: 200 });
+          return new Promise<Response>(() => undefined);
+        }
+        if (url.endsWith("/api/chat/messages") && init?.method === "POST") {
+          return new Promise<Response>((resolve) => {
+            posts.push({ body: JSON.parse(String(init.body)), resolve: (messages) => resolve(new Response(JSON.stringify({ messages }), { status: 200 })) });
+          });
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+    return posts;
+  }
+  const type = (text: string) => {
+    fireEvent.change(screen.getByLabelText(PH), { target: { value: text } });
+    fireEvent.submit(screen.getByLabelText(PH).closest("form")!);
+  };
+
+  test("POST in corso: storico e bolla visibili; alla risposta entrambi i messaggi compaiono subito, senza buchi", async () => {
+    const posts = setup([mk(1, "assistant", "Messaggio salvato")]);
+    const emptyStates: boolean[] = [];
+    renderApp(<ChatView composerPlaceholder={PH} intro={({ empty }) => { emptyStates.push(empty); return null; }} />);
+    await screen.findByText("Messaggio salvato");
+    type("Ciao campo");
+    expect(screen.getByText("Messaggio salvato")).toBeInTheDocument();
+    expect(screen.getByText("Ciao campo")).toBeInTheDocument();
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(document.body.dataset.chatBusy).toBe("1");
+
+    const observed: boolean[] = [];
+    const mo = new MutationObserver(() => observed.push(screen.queryByText("Ciao campo") !== null));
+    mo.observe(document.body, { childList: true, subtree: true });
+    await act(async () => posts[0]!.resolve([mk(2, "user", "Ciao campo"), mk(3, "assistant", "Risposta")]));
+    mo.disconnect();
+    expect(screen.getByText("Risposta")).toBeInTheDocument();
+    expect(screen.getAllByText("Ciao campo")).toHaveLength(1);
+    expect(observed.length).toBeGreaterThan(0);
+    expect(observed.every(Boolean)).toBe(true);
+    expect(document.body.dataset.chatBusy).toBeUndefined();
+  });
+
+  test("cronologia arrivata prima della risposta (SSE a turno in corso): il messaggio non compare due volte", async () => {
+    let saved = [mk(1, "assistant", "Messaggio salvato"), mk(2, "user", "Ciao campo")];
+    const posts = setup([mk(1, "assistant", "Messaggio salvato")]);
+    const fetchFn = vi.mocked(fetch);
+    const base = fetchFn.getMockImplementation()!;
+    let calls = 0;
+    fetchFn.mockImplementation(async (input, init) => {
+      if (String(input).includes("/api/chat/history") && calls++ > 0) return new Response(JSON.stringify({ messages: saved, nextBefore: null }), { status: 200 });
+      return base(input, init);
+    });
+    const { qc } = renderApp(<ChatView composerPlaceholder={PH} />);
+    await screen.findByText("Messaggio salvato");
+    type("Ciao campo");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    await act(async () => void (await qc.invalidateQueries({ queryKey: CHAT_KEY })));
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(screen.getAllByText("Ciao campo")).toHaveLength(1);
+    saved = [...saved, mk(3, "assistant", "Risposta")];
+    await act(async () => posts[0]!.resolve([mk(2, "user", "Ciao campo"), mk(3, "assistant", "Risposta")]));
+    expect(screen.getAllByText("Ciao campo")).toHaveLength(1);
+    expect(screen.getByText("Risposta")).toBeInTheDocument();
+  });
+
+  test("chat vuota: l'intro non torna mai vuota dopo l'invio", async () => {
+    const posts = setup([]);
+    const emptyStates: boolean[] = [];
+    renderApp(<ChatView composerPlaceholder={PH} intro={({ empty }) => { emptyStates.push(empty); return null; }} />);
+    await waitFor(() => expect(emptyStates).toContain(true));
+    type("Primo");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    const from = emptyStates.length;
+    await act(async () => posts[0]!.resolve([mk(2, "user", "Primo"), mk(3, "assistant", "Eccomi")]));
+    expect(screen.getByText("Eccomi")).toBeInTheDocument();
+    expect(emptyStates.slice(from - 1).every((e) => e === false)).toBe(true);
+  });
+
+  test("due invii ravvicinati: ogni messaggio una volta sola e nessuna bolla pendente", async () => {
+    const posts = setup([]);
+    renderApp(<ChatView composerPlaceholder={PH} />);
+    await screen.findByLabelText(PH);
+    type("Uno");
+    type("Due");
+    await waitFor(() => expect(posts).toHaveLength(2));
+    await act(async () => posts[0]!.resolve([mk(1, "user", "Uno"), mk(2, "assistant", "R1")]));
+    await act(async () => posts[1]!.resolve([mk(3, "user", "Due"), mk(4, "assistant", "R2")]));
+    expect(screen.getAllByText("Uno")).toHaveLength(1);
+    expect(screen.getAllByText("Due")).toHaveLength(1);
+    expect(screen.getByText("R1")).toBeInTheDocument();
+    expect(screen.getByText("R2")).toBeInTheDocument();
+    expect(screen.queryByText(/sta scrivendo/)).toBeNull();
+  });
+
+  test("pageReady che torna falso: i messaggi gia mostrati restano", async () => {
+    setup([mk(1, "assistant", "Messaggio salvato")]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = (ready: boolean) => (
+      <QueryClientProvider client={qc}>
+        <StaticConfigProvider config={testConfig()}>
+          <ToastProvider>
+            <MemoryRouter>
+              <ChatView pageReady={ready} />
+            </MemoryRouter>
+          </ToastProvider>
+        </StaticConfigProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(tree(true));
+    await screen.findByText("Messaggio salvato");
+    rerender(tree(false));
+    expect(screen.getByText("Messaggio salvato")).toBeInTheDocument();
+  });
+});
+
+describe("Row: indicatore di testo", () => {
+  test("il testo sta nello span interno che si centra come un blocco", () => {
+    render(
+      <MemoryRouter>
+        <Row indicator="17:00–18:30" title="Campo 1" />
+      </MemoryRouter>,
+    );
+    const text = screen.getByText("17:00–18:30");
+    expect(text.tagName).toBe("SPAN");
+    expect(text.className).toMatch(/indicatorText/);
+    expect(text.parentElement?.className).toMatch(/indicator/);
   });
 });
 

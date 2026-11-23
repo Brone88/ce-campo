@@ -51,6 +51,12 @@ button.row {
   vertical-align: middle;
 }
 
+/* testo su due righe (es. «17:00–18:30»): il blocco si centra in verticale come un'unica cosa grazie allo strut del padre, ogni riga si centra col text-align del padre */
+.indicatorText {
+  display: inline-block;
+  vertical-align: middle;
+}
+
 .details {
   flex: 1;
   min-width: 0;

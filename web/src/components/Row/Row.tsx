@@ -39,7 +39,7 @@ export function Row({ indicator, icon, visual, dense, arrow, title, subtitle, mu
               <Icon name={icon} />
             </span>
           ) : (
-            indicator
+            <span className={styles.indicatorText}>{indicator}</span>
           )}
         </span>
       )}
