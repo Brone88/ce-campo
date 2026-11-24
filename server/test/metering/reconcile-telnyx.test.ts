@@ -101,6 +101,46 @@ describe("reconcile Telnyx costs", () => {
     expect(await event("telnyx_verify", "verification", ref("v1"))).toMatchObject({ actualNativeMicros: 30_000, actualCostMicros: 15_000 });
   });
 
+  describe("verify SMS leg", () => {
+    const vrec = (id: string, ch: string, over: Record<string, unknown> = {}) => ({ id, verify_channel_id: ch, verify_usage_fee: "0.03", currency: "USD", created_at: iso(30), ...over });
+    const sms = (id: string, over: Record<string, unknown> = {}) => ({ id, message_type: "SMS", product_name: "alphanumeric_id", direction: "outbound", cost: "0.0826", currency: "USD", created_at: iso(30), ...over });
+    const mkEvent = (v: string) => inOp(() => recordUsage({ provider: "telnyx_verify", metric: "verification", quantity: 1, unit: "verification", providerRef: ref(v) }));
+
+    it("same run: actual cost = fee + SMS, both records linked, rerun idempotent", async () => {
+      await mkEvent("vs1");
+      detailRecords.verify.push(vrec(ref("vs1"), ref("ch1")));
+      detailRecords.messaging.push(sms(ref("ch1")));
+      const r = await reconcileTelnyxCosts();
+      expect(r).toMatchObject({ matched: 2, unmatched: 0 });
+      expect(await event("telnyx_verify", "verification", ref("vs1"))).toMatchObject({ actualNativeMicros: 112_600, actualCostMicros: 56_300 });
+      const again = await reconcileTelnyxCosts();
+      expect(again).toMatchObject({ updated: 0, matched: 2, unmatched: 0, priceVersion: null });
+      const [v] = await db.select().from(providerCostRecords).where(eq(providerCostRecords.recordId, ref("vs1")));
+      expect(v!.channelRef).toBe(ref("ch1"));
+    });
+
+    it("SMS arriving in a later run still completes the cost", async () => {
+      await mkEvent("vs2");
+      detailRecords.verify.push(vrec(ref("vs2"), ref("ch2")));
+      await reconcileTelnyxCosts();
+      expect(await event("telnyx_verify", "verification", ref("vs2"))).toMatchObject({ actualNativeMicros: 30_000 });
+      detailRecords.verify.length = 0;
+      detailRecords.messaging.push(sms(ref("ch2")));
+      const r = await reconcileTelnyxCosts();
+      expect(r).toMatchObject({ matched: 2, unmatched: 0 });
+      expect(await event("telnyx_verify", "verification", ref("vs2"))).toMatchObject({ actualNativeMicros: 112_600, actualCostMicros: 56_300 });
+    });
+
+    it("price list verification = fee + SMS, and an SMS without a verify stays unmatched and unpriced", async () => {
+      detailRecords.verify.push(vrec(ref("vs3"), ref("ch3")));
+      detailRecords.messaging.push(sms(ref("ch3")), sms(ref("lonely")));
+      const r = await reconcileTelnyxCosts();
+      expect(r).toMatchObject({ matched: 0, unmatched: 3 });
+      const rows = await db.select().from(priceList).where(eq(priceList.version, r.priceVersion!));
+      expect(rows.map((x) => `${x.provider}/${x.metric}/${x.model}=${x.unitPriceMicros}`)).toEqual(["telnyx_verify/verification/=112600"]);
+    });
+  });
+
   it("voice: ai-voice-assistant fills ai_assistant_cost (missing -> real, quantity = billed seconds); call-control legs are summed per session via the ai record", async () => {
     const cc = ref("call1");
     await inOp(() => recordCallHangup(cc, 61, "outbound"));

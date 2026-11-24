@@ -64,7 +64,7 @@ export function normalizeRecord(type: DetailRecordType, r: RawRecord): NewRecord
       row = { recordId: text(r.call_control_id) ?? text(r.conversation_id), callControlId: text(r.call_control_id), telnyxSessionId: text(r.telnyx_session_id), nativeMicros: toMicros(r.cost), rateMicros: toMicros(r.rate), billedSec: whole(r.billed_sec), occurredAt: date(r.created_at) };
       break;
     case "verify":
-      row = { recordId: text(r.id), nativeMicros: toMicros(r.verify_usage_fee ?? r.cost), rateMicros: toMicros(r.rate), occurredAt: date(r.created_at) };
+      row = { recordId: text(r.id), nativeMicros: toMicros(r.verify_usage_fee ?? r.cost), rateMicros: toMicros(r.rate), channelRef: text(r.verify_channel_id), occurredAt: date(r.created_at) };
       break;
   }
   if (!row.recordId || row.nativeMicros === null || !row.occurredAt) return null;
@@ -144,20 +144,41 @@ async function matchRecords(since: Date, now: Date): Promise<number> {
     else noEvent.push(...recs.map((r) => r.id));
   };
 
-  // messaggi WhatsApp: in uscita providerRef = id, in ingresso "in:" + id
+  // verifiche: providerRef = id della verifica. Il costo reale e' la quota Verify + l'SMS (record messaging con id = verify_channel_id),
+  // che puo' stare in un altro giro: i due lati si cercano in tutto lo storico.
   const msgs = rows.filter((r) => r.recordType === "messaging");
-  const msgOut = await eventsByRef("telnyx_whatsapp", "message_out", msgs.filter((r) => r.direction !== "inbound").map((r) => r.recordId));
-  const msgIn = await eventsByRef("telnyx_whatsapp", "message_in", msgs.filter((r) => r.direction === "inbound").map((r) => `in:${r.recordId}`));
-  for (const r of msgs) {
-    const event = r.direction === "inbound" ? msgIn.get(`in:${r.recordId}`) : msgOut.get(r.recordId);
-    link(event && { event, nativeMicros: r.nativeMicros, currency: r.currency, recordIds: [r.id] }, [r]);
+  const windowVerifies = rows.filter((r) => r.recordType === "verify");
+  const smsCandidates = msgs.filter((r) => !r.billingType).map((r) => r.recordId);
+  const verifyById = new Map(windowVerifies.map((v) => [v.id, v]));
+  for (const part of chunks(smsCandidates)) {
+    const found = await db.select().from(providerCostRecords).where(and(eq(providerCostRecords.recordType, "verify"), inArray(providerCostRecords.channelRef, part)));
+    for (const v of found) verifyById.set(v.id, v);
   }
-
-  // verifiche: providerRef = id della verifica
-  const verifies = rows.filter((r) => r.recordType === "verify");
+  const verifies = [...verifyById.values()];
+  const smsById = new Map<string, RecordRow>();
+  for (const part of chunks(verifies.map((v) => v.channelRef).filter((x): x is string => !!x))) {
+    const found = await db.select().from(providerCostRecords).where(and(eq(providerCostRecords.recordType, "messaging"), inArray(providerCostRecords.recordId, part)));
+    for (const m of found) if (!m.billingType) smsById.set(m.recordId, m);
+  }
   const verifyEvents = await eventsByRef("telnyx_verify", "verification", verifies.map((r) => r.recordId));
+  const smsHandled = new Set<string>();
   for (const r of verifies) {
     const event = verifyEvents.get(r.recordId);
+    const sms = r.channelRef ? smsById.get(r.channelRef) : undefined;
+    const withSms = sms && sms.currency === r.currency ? sms : undefined;
+    if (sms) smsHandled.add(sms.recordId);
+    link(
+      event && { event, nativeMicros: r.nativeMicros + (withSms?.nativeMicros ?? 0), currency: r.currency, recordIds: [r.id, ...(withSms ? [withSms.id] : [])] },
+      [r, ...(sms ? [sms] : [])],
+    );
+  }
+
+  // messaggi WhatsApp: in uscita providerRef = id, in ingresso "in:" + id (gli SMS delle verifiche sono gia' stati abbinati sopra)
+  const waMsgs = msgs.filter((r) => !smsHandled.has(r.recordId));
+  const msgOut = await eventsByRef("telnyx_whatsapp", "message_out", waMsgs.filter((r) => r.direction !== "inbound").map((r) => r.recordId));
+  const msgIn = await eventsByRef("telnyx_whatsapp", "message_in", waMsgs.filter((r) => r.direction === "inbound").map((r) => `in:${r.recordId}`));
+  for (const r of waMsgs) {
+    const event = r.direction === "inbound" ? msgIn.get(`in:${r.recordId}`) : msgOut.get(r.recordId);
     link(event && { event, nativeMicros: r.nativeMicros, currency: r.currency, recordIds: [r.id] }, [r]);
   }
 
@@ -266,7 +287,23 @@ export function observedEntries(rows: RecordRow[]): Entry[] {
   }
   for (const [dir, o] of calls) add("telnyx_voice", "call_seconds", dir, "minute", typical(o));
   add("telnyx_voice", "ai_assistant_cost", "", "minute", typical(obs(rows.filter((r) => r.recordType === "ai-voice-assistant"), (r) => r.rateMicros)));
-  add("telnyx_verify", "verification", "", "verification", typical(obs(rows.filter((r) => r.recordType === "verify"), (r) => r.nativeMicros)));
+  // verifica: quota Verify + SMS (record messaging con id = verify_channel_id) quando entrambi osservati
+  const smsByChannel = new Map(msgs.filter((r) => !r.billingType).map((r) => [r.recordId, r]));
+  add(
+    "telnyx_verify",
+    "verification",
+    "",
+    "verification",
+    typical(
+      obs(
+        rows.filter((r) => r.recordType === "verify"),
+        (r) => {
+          const sms = r.channelRef ? smsByChannel.get(r.channelRef) : undefined;
+          return r.nativeMicros + (sms && sms.currency === r.currency ? sms.nativeMicros : 0);
+        },
+      ),
+    ),
+  );
   return out;
 }
 
@@ -358,6 +395,7 @@ async function runReconcile(opts: { windowHours?: number; now?: Date }): Promise
               callControlId: sql`excluded.call_control_id`,
               direction: sql`excluded.direction`,
               billingType: sql`excluded.billing_type`,
+              channelRef: sql`excluded.channel_ref`,
               currency: sql`excluded.currency`,
               nativeMicros: sql`excluded.native_micros`,
               rateMicros: sql`excluded.rate_micros`,

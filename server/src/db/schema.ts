@@ -954,6 +954,8 @@ export const providerCostRecords = pgTable(
     callControlId: text("call_control_id"),
     direction: text("direction"),
     billingType: text("billing_type"),
+    /** Solo verify: id del record messaging dell'SMS inviato per la verifica (verify_channel_id). */
+    channelRef: text("channel_ref"),
     currency: text("currency").notNull(),
     nativeMicros: bigint("native_micros", { mode: "number" }).notNull(),
     rateMicros: bigint("rate_micros", { mode: "number" }),
@@ -967,6 +969,7 @@ export const providerCostRecords = pgTable(
     index("provider_cost_records_session_idx").on(t.telnyxSessionId),
     index("provider_cost_records_occurred_idx").on(t.occurredAt),
     index("provider_cost_records_event_idx").on(t.usageEventId),
+    index("provider_cost_records_channel_idx").on(t.channelRef),
   ],
 );
 
