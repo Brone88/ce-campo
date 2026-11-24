@@ -129,7 +129,6 @@ export const adminCopy = {
   "adm.ov.confirmDelete": "Eliminare struttura e gestore?", // TODO(copy:adm)
   "adm.ov.deleteBody": "Verranno eliminati la struttura, i suoi campi, il gestore e tutto lo storico collegato, comprese le prenotazioni passate. L'operazione non si può annullare.", // TODO(copy:adm)
   "adm.ov.deleteBlocked": "Impossibile eliminare: ci sono {n} prenotazioni future attive. Annullale o attendi che siano concluse.", // TODO(copy:adm)
-  "adm.ov.report": "Report consumi",
   "adm.ov.assign": "Assegna gestore",
   "adm.ov.assignLabel": "ID utente del gestore", // TODO(copy:adm)
   "adm.ov.remove": "Rimuovi gestore", // TODO(copy:adm)
@@ -365,11 +364,9 @@ export const adminCopy = {
 
   // Report (07 §7)
   "adm.rp.eyebrow": "REPORT CONSUMI", // TODO(copy:adm)
-  "adm.rp.title": "Quanto lavora {agentName}.", // TODO(copy:adm)
-  "adm.rp.lede": "Consumi per struttura e periodo, calcolati dagli eventi registrati.", // TODO(copy:adm)
+  "adm.rp.title": "Le sessioni con {agentName}.", // TODO(copy:adm)
+  "adm.rp.lede": "Ogni riga è una sessione, con stato e prezzo presunto. Aprila per vedere messaggi e minuti.", // TODO(copy:adm)
   "adm.rp.filters": "Filtri del report", // TODO(copy:adm)
-  "adm.rp.demo": "Demo",
-  "adm.rp.real": "Reali",
   "adm.rp.period": "Periodo",
   "adm.rp.today": "Oggi",
   "adm.rp.days7": "7 giorni",
@@ -377,91 +374,10 @@ export const adminCopy = {
   "adm.rp.range": "Intervallo",
   "adm.rp.from": "Dal",
   "adm.rp.to": "Al",
-  "adm.rp.structure": "Struttura",
-  "adm.rp.allStructures": "Tutte le strutture",
-  "adm.rp.unattributed": "Non attribuiti",
   "adm.rp.channel": "Canale",
   "adm.rp.allChannels": "Tutti i canali",
-  "adm.rp.markup": "Moltiplicatore",
-  "adm.rp.type": "Tipo di operazione",
-  "adm.rp.allTypes": "Tutti i tipi",
-  "adm.rp.outcome": "Esito",
-  "adm.rp.allOutcomes": "Tutti gli esiti",
-  "adm.rp.csv": "Esporta CSV",
-  "adm.rp.csvEvents": "Esporta CSV per evento",
-  "adm.rp.view": "Sezioni del report", // TODO(copy:adm)
-  "adm.rp.vSummary": "Riepilogo",
-  "adm.rp.vOps": "Operazioni",
-  "adm.rp.vUnattr": "Non attribuiti",
-  "adm.rp.vQuality": "Qualità del dato",
   "adm.rp.vPrice": "Listino",
-  "adm.rp.sumTitle": "Riepilogo per struttura e periodo",
-  "adm.rp.colStructure": "Struttura",
-  "adm.rp.colOps": "Operazioni",
-  "adm.rp.colCost": "Costo",
-  "adm.rp.colPrice": "Prezzo al gestore simulato",
-  "adm.rp.colCredits": "Crediti",
-  "adm.rp.gBooking": "Prenotazione",
-  "adm.rp.gGestore": "Gestore",
-  "adm.rp.gOther": "Non legate a prenotazione",
-  "adm.rp.gAccount": "Account",
-  "adm.rp.total": "Totale",
-  "adm.rp.coverage": "Costo completo al {n}%",
-  "adm.rp.barsTitle": "Costo per struttura",
-  "adm.rp.barsLabel": "Costo per struttura, in euro", // TODO(copy:adm)
-  "adm.rp.outcomesTitle": "Completate e non completate",
-  "adm.rp.colCompleted": "Completate",
-  "adm.rp.colNotCompleted": "Non completate",
-  "adm.rp.colNoBooking": "Senza prenotazione",
-  "adm.rp.colOpen": "Aperte",
-  "adm.rp.perBookingTitle": "Costo per prenotazione conclusa",
-  "adm.rp.direct": "Diretto",
-  "adm.rp.full": "Pieno (simulazione)",
-  "adm.rp.bookings": "Prenotazioni concluse",
-  "adm.rp.fullNote": "Il costo pieno aggiunge una quota proporzionale del pool non attribuito ed è solo una simulazione.",
-  "adm.rp.convTitle": "Comunicazioni non legate a prenotazioni",
-  "adm.rp.convGestore": "Gestore",
-  "adm.rp.convPlayer": "Giocatore",
-  "adm.rp.convSystem": "Sistema",
-  "adm.rp.convCostShare": "Quota di costo",
-  "adm.rp.convCountShare": "Quota di operazioni",
-  "adm.rp.poolTitle": "Pool non attribuito",
-  "adm.rp.poolNote": "Ricerche senza esito e conversazioni libere del giocatore. Mai incluso nei totali di struttura.",
-  "adm.rp.byOutcome": "Per motivo di chiusura",
-  "adm.rp.count": "Numero",
-  "adm.rp.opsTitle": "Operazioni",
-  "adm.rp.colStarted": "Inizio",
-  "adm.rp.colType": "Tipo",
-  "adm.rp.colOutcome": "Esito",
-  "adm.rp.colChannel": "Canale",
-  "adm.rp.colData": "Dati",
-  "adm.rp.colEvents": "Eventi",
-  "adm.rp.noOps": "Nessuna operazione per questi filtri.", // TODO(copy:adm)
-  "adm.rp.more": "Carica altre operazioni",
-  "adm.rp.detail": "Dettaglio",
-  "adm.rp.opBack": "← Torna al report",
-  "adm.rp.opTitle": "Dettaglio operazione",
-  "adm.rp.opDuration": "Durata",
-  "adm.rp.opLinks": "Collegamenti",
-  "adm.rp.timeline": "Timeline degli eventi",
-  "adm.rp.tlAt": "Quando",
-  "adm.rp.tlProvider": "Provider",
-  "adm.rp.tlMetric": "Metrica",
-  "adm.rp.tlQty": "Quantità",
-  "adm.rp.tlPrice": "Versione di listino",
-  "adm.rp.tlCost": "Costo",
-  "adm.rp.missing": "Mancante",
-  "adm.rp.noEvents": "Nessun evento registrato.",
-  "adm.rp.qMissing": "Eventi mancanti per provider e motivo",
   "adm.rp.qProvider": "Provider",
-  "adm.rp.qReason": "Motivo",
-  "adm.rp.qCount": "Eventi",
-  "adm.rp.qNoContext": "Eventi senza contesto",
-  "adm.rp.qRecon": "Riconciliazione",
-  "adm.rp.qOpsCost": "Costo delle operazioni",
-  "adm.rp.qEventsCost": "Costo degli eventi",
-  "adm.rp.qDiff": "Differenza",
-  "adm.rp.qNone": "Nessun evento mancante.",
   "adm.rp.pVersion": "Versione",
   "adm.rp.pValidFrom": "Valida dal",
   "adm.rp.pMetric": "Metrica",
@@ -470,103 +386,60 @@ export const adminCopy = {
   "adm.rp.pMarkup": "Moltiplicatore predefinito",
   "adm.rp.pCredits": "Crediti per euro",
   "adm.rp.pTrial": "Plafond di prova",
-  "adm.rp.empty": "Nessun dato per questi filtri.",
-  "adm.rp.type.search": "Ricerca",
-  "adm.rp.type.availability_check": "Verifica disponibilità",
-  "adm.rp.type.booking_commit": "Conferma prenotazione",
-  "adm.rp.type.booking_notice": "Notifica prenotazione",
-  "adm.rp.type.conflict": "Problema",
-  "adm.rp.type.delegation": "Delega",
-  "adm.rp.type.external_event": "Evento esterno",
-  "adm.rp.type.gestore_command": "Comando del gestore",
-  "adm.rp.type.conversation_free": "Conversazione libera",
-  "adm.rp.type.linking": "Collegamento",
-  "adm.rp.type.verification": "Verifica identità",
-  // TODO(copy:adm) nuova etichetta (Trello #72, fase D): la chiamata che valuta la pertinenza di una sessione
-  "adm.rp.type.session_review": "Valutazione della sessione",
-  "adm.rp.outcome.open": "Aperta",
-  "adm.rp.outcome.completed": "Completata",
-  "adm.rp.outcome.not_completed": "Non completata",
-  "adm.rp.outcome.no_booking": "Senza prenotazione",
   "adm.rp.ch.pwa": "App",
   "adm.rp.ch.whatsapp": "WhatsApp",
   "adm.rp.ch.telegram": "Telegram",
-  "adm.rp.ch.voice": "Voce",
-  "adm.rp.ch.email": "Email",
-  "adm.rp.ch.system": "Sistema",
-  "adm.rp.vCycles": "Per prenotazione",
-  "adm.rp.vUseCases": "Per caso d'uso",
-  "adm.rp.cycleOutcome": "Esito",
-  "adm.rp.cyclesTitle": "Per prenotazione",
-  "adm.rp.cyclesNote": "Un ciclo è tutto quello che nasce da una ricerca. Il periodo filtra sulla data della ricerca.", // TODO(copy:adm)
-  "adm.rp.noCycles": "Nessun ciclo per questi filtri.", // TODO(copy:adm)
-  "adm.rp.csvCycles": "Esporta CSV per prenotazione", // TODO(copy:adm)
-  "adm.rp.moreCycles": "Carica altri cicli", // TODO(copy:adm)
-  "adm.rp.cSearchDate": "Data della ricerca", // TODO(copy:adm)
-  "adm.rp.cFinalStructure": "Struttura finale", // TODO(copy:adm)
-  "adm.rp.cTotal": "Costo totale", // TODO(copy:adm)
-  "adm.rp.cOpened": "Verifiche aperte", // TODO(copy:adm)
-  "adm.rp.cReused": "Verifiche riusate", // TODO(copy:adm)
-  "adm.rp.cCoverage": "Copertura", // TODO(copy:adm)
-  "adm.rp.cLost": "persa in arbitraggio",
-  "adm.rp.cReusedCheck": "verifica riusata",
-  "adm.rp.cOutOfCycle": "fuori ciclo",
-  "adm.rp.cDetailTitle": "Dettaglio ciclo",
-  "adm.rp.cTree": "Operazioni del ciclo", // TODO(copy:adm)
-  "adm.rp.cByItem": "Eventi per voce", // TODO(copy:adm)
-  "adm.rp.cReusedTitle": "Verifiche riusate", // TODO(copy:adm)
-  "adm.rp.cReusedOpener": "Costo sul ciclo che l'ha aperta: {n}", // TODO(copy:adm)
-  "adm.rp.cSubtotal": "Totale voce", // TODO(copy:adm)
-  "adm.rp.cChannel": "Canale della verifica", // TODO(copy:adm)
-  "adm.rp.ucItemTitle": "Per voce", // TODO(copy:adm)
-  "adm.rp.ucOutcomeTitle": "Per esito", // TODO(copy:adm)
-  "adm.rp.ucItem": "Voce", // TODO(copy:adm)
-  "adm.rp.ucCycles": "Cicli", // TODO(copy:adm)
-  "adm.rp.ucTotal": "Costo totale", // TODO(copy:adm)
-  "adm.rp.ucAvg": "Medio per ciclo", // TODO(copy:adm)
-  "adm.rp.ucMedian": "Mediano", // TODO(copy:adm)
-  "adm.rp.ucMin": "Minimo", // TODO(copy:adm)
-  "adm.rp.ucMax": "Massimo", // TODO(copy:adm)
-  "adm.rp.ucCoverage": "Copertura", // TODO(copy:adm)
-  "adm.rp.ucOutcomeAvg": "Costo medio del ciclo", // TODO(copy:adm)
-  "adm.rp.ucOutcomeMedian": "Costo mediano del ciclo", // TODO(copy:adm)
-  "adm.rp.ucAvgByItem": "Costo medio per voce", // TODO(copy:adm)
-  "adm.rp.ucOutTitle": "Fuori ciclo",
-  "adm.rp.ucLost": "Cicli con almeno un'opzione persa in arbitraggio", // TODO(copy:adm)
-  "adm.rp.ucReused": "Verifiche riusate", // TODO(copy:adm)
-  "adm.rp.item.request": "Richiesta e riepilogo",
-  "adm.rp.item.searching": "Ricerca in corso",
-  "adm.rp.item.check_unanswered": "Verifica anonima · senza risposta",
-  "adm.rp.item.check_yes": "Verifica · Sì",
-  "adm.rp.item.check_no": "Verifica · No e intervallo occupato",
-  "adm.rp.item.fallback_call": "Telefonata di fallback",
-  "adm.rp.item.confirmation": "Conferma al giocatore",
-  "adm.rp.item.notice": "Avviso al gestore",
-  "adm.rp.item.conflict": "Problema e alternative",
-  "adm.rp.cyc.auto_first_choice": "Prenotata · prima scelta automatica",
-  "adm.rp.cyc.auto_mode": "Prenotata · automatica",
-  "adm.rp.cyc.manual": "Prenotata · alternativa in scelta manuale",
-  "adm.rp.cyc.replaced": "Sostituita dopo un problema",
-  "adm.rp.cyc.no_availability": "Nessuna disponibilità",
-  "adm.rp.cyc.cancelled": "Cambiata o interrotta",
-  "adm.rp.cyc.player_cancelled": "Annullata dal giocatore", // TODO(copy:adm)
-  "adm.rp.cyc.in_progress": "In corso",
-  "adm.rp.oc.conversation_player": "Conversazioni libere del giocatore", // TODO(copy:adm)
-  "adm.rp.oc.conversation_gestore": "Conversazioni libere del gestore", // TODO(copy:adm)
-  "adm.rp.oc.gestore_work": "Lavoro del gestore", // TODO(copy:adm)
-  "adm.rp.oc.account": "Account", // TODO(copy:adm)
-  "adm.rp.oc.other_cycles": "Operazioni di cicli non in questa vista", // TODO(copy:adm)
-  "adm.rp.cyc.booked_unknown": "Prenotata · modalità sconosciuta", // TODO(copy:adm)
-  "adm.rp.oc.other": "Altre operazioni", // TODO(copy:adm)
-  "adm.rp.ucRecon": "Riconciliazione delle operazioni iniziate nel periodo", // TODO(copy:adm)
-  "adm.rp.ucReconPeriod": "Costo degli eventi del periodo", // TODO(copy:adm)
-  "adm.rp.ucReconOut": "Fuori ciclo", // TODO(copy:adm)
-  "adm.rp.ucReconInView": "Operazioni dei cicli in vista iniziate nel periodo", // TODO(copy:adm)
-  "adm.rp.ucReconOther": "Operazioni di cicli non in questa vista", // TODO(copy:adm)
-  "adm.rp.ucReconDiff": "Differenza", // TODO(copy:adm)
-  "adm.rp.ucReconWarn": "La riconciliazione non torna: la differenza è diversa da zero.", // TODO(copy:adm)
-  "adm.rp.ucReconCoverage": "Eventi con costo mancante", // TODO(copy:adm)
-  "adm.rp.ucReconCoverageOf": "su {n} eventi del periodo", // TODO(copy:adm)
+  // Sessioni del report (Trello #72, fase E)
+  "adm.rp.ses.tabsLabel": "Pertinenza delle sessioni", // TODO(copy:adm)
+  "adm.rp.ses.tabRelevant": "Sessioni pertinenti", // TODO(copy:adm)
+  "adm.rp.ses.tabOfftopic": "Sessioni non pertinenti", // TODO(copy:adm)
+  "adm.rp.ses.priceLink": "Listino prezzi", // TODO(copy:adm)
+  "adm.rp.ses.state": "Stato", // TODO(copy:adm)
+  "adm.rp.ses.allStates": "Tutti gli stati", // TODO(copy:adm)
+  "adm.rp.ses.state.blocked": "Bloccata", // TODO(copy:adm)
+  "adm.rp.ses.state.active": "In corso", // TODO(copy:adm)
+  "adm.rp.ses.state.closed": "Chiusa", // TODO(copy:adm)
+  "adm.rp.ses.role.player": "Giocatore", // TODO(copy:adm)
+  "adm.rp.ses.role.gestore": "Gestore", // TODO(copy:adm)
+  "adm.rp.ses.ch.voice": "Telefono", // TODO(copy:adm)
+  "adm.rp.ses.count": "{n} sessioni", // TODO(copy:adm)
+  "adm.rp.ses.countOne": "1 sessione", // TODO(copy:adm)
+  "adm.rp.ses.total": "prezzo presunto totale {amount}", // TODO(copy:adm)
+  "adm.rp.ses.updated": "Costi aggiornati il {date}", // TODO(copy:adm)
+  "adm.rp.ses.price": "Prezzo presunto", // TODO(copy:adm)
+  "adm.rp.ses.partial": "Parziale", // TODO(copy:adm)
+  "adm.rp.ses.partialHint": "Alcuni costi non sono ancora disponibili: il prezzo può salire.", // TODO(copy:adm)
+  "adm.rp.ses.pending": "In valutazione", // TODO(copy:adm)
+  "adm.rp.ses.msgIn": "Messaggi ricevuti", // TODO(copy:adm)
+  "adm.rp.ses.msgOut": "Messaggi inviati", // TODO(copy:adm)
+  "adm.rp.ses.minutes": "Minuti di conversazione", // TODO(copy:adm)
+  "adm.rp.ses.noValue": "—", // TODO(copy:adm)
+  "adm.rp.ses.details": "Dettagli", // TODO(copy:adm)
+  "adm.rp.ses.more": "Mostra altre sessioni", // TODO(copy:adm)
+  "adm.rp.ses.emptyRelevant": "Nessuna sessione pertinente nel periodo scelto.", // TODO(copy:adm)
+  "adm.rp.ses.emptyOfftopic": "Nessuna sessione non pertinente nel periodo scelto.", // TODO(copy:adm)
+  "adm.rp.ses.dlg.eyebrow": "SESSIONE DEL {date}", // TODO(copy:adm)
+  "adm.rp.ses.dlg.title.blocked": "Perché questa sessione è bloccata", // TODO(copy:adm)
+  "adm.rp.ses.dlg.title.active": "Perché questa sessione è in corso", // TODO(copy:adm)
+  "adm.rp.ses.dlg.title.closed": "Perché questa sessione è chiusa", // TODO(copy:adm)
+  "adm.rp.ses.dlg.foot": "Spiegazione generata automaticamente. Il testo dei messaggi non è mostrato.", // TODO(copy:adm)
+  "adm.rp.ses.dlg.fallbackFoot": "Spiegazione ricavata dai dati della sessione. Il testo dei messaggi non è mostrato.", // TODO(copy:adm)
+  "adm.rp.ses.dlg.loading": "Recupero la spiegazione…", // TODO(copy:adm)
+  "adm.rp.ses.dlg.error": "Non riesco a recuperare la spiegazione.", // TODO(copy:adm)
+  "adm.rp.ses.dlg.close": "Chiudi", // TODO(copy:adm)
+  "adm.rp.ses.fb.rate_limit_hour": "L'utente ha superato il limite orario di messaggi: {agentName} ha smesso di rispondere.", // TODO(copy:adm)
+  "adm.rp.ses.fb.rate_limit_day": "L'utente ha superato il limite giornaliero di messaggi: {agentName} ha smesso di rispondere.", // TODO(copy:adm)
+  "adm.rp.ses.fb.agent_error": "{agentName} non è riuscito a rispondere per un errore tecnico.", // TODO(copy:adm)
+  "adm.rp.ses.fb.voice_start_failed": "La chiamata è stata chiusa perché l'assistente vocale non è partito.", // TODO(copy:adm)
+  "adm.rp.ses.fb.voice_max_duration": "La chiamata ha raggiunto la durata massima ed è stata chiusa.", // TODO(copy:adm)
+  "adm.rp.ses.fb.active": "La sessione è in corso: si chiude dopo {min} minuti senza messaggi.", // TODO(copy:adm)
+  "adm.rp.ses.fb.active_voice": "La chiamata è in corso.", // TODO(copy:adm)
+  "adm.rp.ses.fb.closed_idle": "La sessione si è chiusa dopo {min} minuti senza messaggi.", // TODO(copy:adm)
+  "adm.rp.ses.fb.closed_reset": "La sessione si è chiusa perché l'utente ha iniziato una nuova chat.", // TODO(copy:adm)
+  "adm.rp.ses.fb.closed_hangup": "La chiamata è terminata.", // TODO(copy:adm)
+  "adm.rp.ses.fb.closed_cleanup": "La sessione si è chiusa con la pulizia automatica dei messaggi.", // TODO(copy:adm)
+  "adm.rp.ses.unmatched": "{n} costi Telnyx non ancora abbinati", // TODO(copy:adm)
+  "adm.rp.ses.unmatchedOne": "1 costo Telnyx non ancora abbinato", // TODO(copy:adm)
   // Impostazioni globali (/admin/impostazioni)
   "adm.nav.settings": "Impostazioni",
   "adm.st.eyebrow": "IMPOSTAZIONI",
@@ -644,54 +517,57 @@ export const adminPending: readonly AdminCopyKey[] = [
   "adm.rp.title",
   "adm.rp.lede",
   "adm.rp.filters",
-  "adm.rp.cyclesNote",
-  "adm.rp.noCycles",
-  "adm.rp.csvCycles",
-  "adm.rp.moreCycles",
-  "adm.rp.cSearchDate",
-  "adm.rp.cFinalStructure",
-  "adm.rp.cTotal",
-  "adm.rp.cOpened",
-  "adm.rp.cReused",
-  "adm.rp.cCoverage",
-  "adm.rp.cTree",
-  "adm.rp.cByItem",
-  "adm.rp.cReusedTitle",
-  "adm.rp.cReusedOpener",
-  "adm.rp.cSubtotal",
-  "adm.rp.cChannel",
-  "adm.rp.ucItemTitle",
-  "adm.rp.ucOutcomeTitle",
-  "adm.rp.ucItem",
-  "adm.rp.ucCycles",
-  "adm.rp.ucTotal",
-  "adm.rp.ucAvg",
-  "adm.rp.ucMedian",
-  "adm.rp.ucMin",
-  "adm.rp.ucMax",
-  "adm.rp.ucCoverage",
-  "adm.rp.ucOutcomeAvg",
-  "adm.rp.ucOutcomeMedian",
-  "adm.rp.ucAvgByItem",
-  "adm.rp.ucLost",
-  "adm.rp.ucReused",
-  "adm.rp.oc.conversation_player",
-  "adm.rp.oc.conversation_gestore",
-  "adm.rp.oc.gestore_work",
-  "adm.rp.oc.account",
-  "adm.rp.oc.other",
-  "adm.rp.oc.other_cycles",
-  "adm.rp.ucRecon",
-  "adm.rp.ucReconPeriod",
-  "adm.rp.ucReconOut",
-  "adm.rp.ucReconInView",
-  "adm.rp.ucReconOther",
-  "adm.rp.ucReconDiff",
-  "adm.rp.ucReconWarn",
-  "adm.rp.ucReconCoverage",
-  "adm.rp.ucReconCoverageOf",
-  "adm.rp.cyc.booked_unknown",
   "adm.wz.saveError",
   "adm.wz.required",
   "adm.wz.activateBlocked",
+  "adm.rp.ses.tabsLabel",
+  "adm.rp.ses.tabRelevant",
+  "adm.rp.ses.tabOfftopic",
+  "adm.rp.ses.priceLink",
+  "adm.rp.ses.state",
+  "adm.rp.ses.allStates",
+  "adm.rp.ses.state.blocked",
+  "adm.rp.ses.state.active",
+  "adm.rp.ses.state.closed",
+  "adm.rp.ses.role.player",
+  "adm.rp.ses.role.gestore",
+  "adm.rp.ses.ch.voice",
+  "adm.rp.ses.count",
+  "adm.rp.ses.countOne",
+  "adm.rp.ses.total",
+  "adm.rp.ses.updated",
+  "adm.rp.ses.price",
+  "adm.rp.ses.partial",
+  "adm.rp.ses.partialHint",
+  "adm.rp.ses.pending",
+  "adm.rp.ses.msgIn",
+  "adm.rp.ses.msgOut",
+  "adm.rp.ses.minutes",
+  "adm.rp.ses.noValue",
+  "adm.rp.ses.details",
+  "adm.rp.ses.more",
+  "adm.rp.ses.emptyRelevant",
+  "adm.rp.ses.emptyOfftopic",
+  "adm.rp.ses.dlg.eyebrow",
+  "adm.rp.ses.dlg.title.blocked",
+  "adm.rp.ses.dlg.title.active",
+  "adm.rp.ses.dlg.title.closed",
+  "adm.rp.ses.dlg.foot",
+  "adm.rp.ses.dlg.fallbackFoot",
+  "adm.rp.ses.dlg.loading",
+  "adm.rp.ses.dlg.error",
+  "adm.rp.ses.dlg.close",
+  "adm.rp.ses.fb.rate_limit_hour",
+  "adm.rp.ses.fb.rate_limit_day",
+  "adm.rp.ses.fb.agent_error",
+  "adm.rp.ses.fb.voice_start_failed",
+  "adm.rp.ses.fb.voice_max_duration",
+  "adm.rp.ses.fb.active",
+  "adm.rp.ses.fb.active_voice",
+  "adm.rp.ses.fb.closed_idle",
+  "adm.rp.ses.fb.closed_reset",
+  "adm.rp.ses.fb.closed_hangup",
+  "adm.rp.ses.fb.closed_cleanup",
+  "adm.rp.ses.unmatched",
+  "adm.rp.ses.unmatchedOne",
 ];

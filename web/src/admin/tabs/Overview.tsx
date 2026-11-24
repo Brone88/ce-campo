@@ -175,9 +175,6 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
             )}
           </FieldBox>
         </Card>
-        <ActionButton variant="tertiary" size="xs" to={`/admin/report?structureId=${s.id}`}>
-          {t("adm.ov.report")}
-        </ActionButton>
       </div>
 
       <Dialog

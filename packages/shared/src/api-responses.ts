@@ -3,7 +3,7 @@
  * Un test di contratto del server (test/api/contract.test.ts) fa passare risposte reali da questi schemi.
  */
 import { z } from "zod";
-import { ENVIRONMENTS, FIELD_STATUSES, SEARCH_MODES, SEARCH_STATUSES, SERVICE_STATES, SLOT_STATES, STRUCTURE_STATUSES, VIEW_OPTION_STATES } from "./domain";
+import { ENVIRONMENTS, FIELD_STATUSES, SEARCH_MODES, SEARCH_STATUSES, SERVICE_STATES, SESSION_BLOCK_REASONS, SESSION_END_REASONS, SESSION_KINDS, SESSION_PERTINENCES, SLOT_STATES, STRUCTURE_STATUSES, VIEW_OPTION_STATES } from "./domain";
 import { FootballTypeSchema } from "./schemas";
 
 const iso = z.string();
@@ -575,7 +575,54 @@ export const ReportPriceListSchema = z.object({
   markup: z.object({ default: z.number() }),
   creditsPerEur: z.number(),
   trialCredits: z.number(),
+  /** Detail records Telnyx senza evento di consumo abbinato (riconciliazione, docs/07 §3). */
+  unmatchedCostRecords: z.number(),
 });
+
+/* ───────────── Sessioni (docs/07, Trello #72, fase E) ───────────── */
+
+export const ReportSessionItemSchema = z.object({
+  id: z.string(),
+  kind: z.enum(SESSION_KINDS),
+  channel: z.string(),
+  actorRole: z.string().nullable(),
+  direction: z.enum(["inbound", "outbound"]).nullable(),
+  startedAt: iso,
+  lastActivityAt: iso,
+  endedAt: iso.nullable(),
+  state: z.enum(["blocked", "active", "closed"]),
+  blockReason: z.enum(SESSION_BLOCK_REASONS).nullable(),
+  endReason: z.enum(SESSION_END_REASONS).nullable(),
+  pertinence: z.enum(SESSION_PERTINENCES),
+  priceMicros: z.number(),
+  partial: z.boolean(),
+  messagesIn: z.number().nullable(),
+  messagesOut: z.number().nullable(),
+  minutes: z.number().nullable(),
+});
+export type ReportSessionItem = z.infer<typeof ReportSessionItemSchema>;
+export const ReportSessionsSchema = z.object({
+  items: z.array(ReportSessionItemSchema),
+  nextCursor: z.string().nullable(),
+  /** Riepilogo: solo sulla prima pagina (nullo con il cursore). */
+  counts: z.object({ relevant: z.number(), notRelevant: z.number() }).nullable(),
+  totalCostMicros: z.number().nullable(),
+  totalPartial: z.boolean().nullable(),
+  costsUpdatedAt: iso.nullable(),
+  /** Minuti senza messaggi dopo i quali una chat si chiude (`REPORT_CONVERSATION_IDLE_MIN`), per i testi fissi. */
+  idleMinutes: z.number(),
+});
+export type ReportSessions = z.infer<typeof ReportSessionsSchema>;
+export const ReportSessionExplanationSchema = z.object({
+  state: z.enum(["blocked", "active", "closed"]),
+  blockReason: z.enum(SESSION_BLOCK_REASONS).nullable(),
+  endReason: z.enum(SESSION_END_REASONS).nullable(),
+  summary: z.string().nullable(),
+  source: z.enum(["llm", "fallback"]).nullable(),
+  explanationAt: iso.nullable(),
+  idleMinutes: z.number(),
+});
+export type ReportSessionExplanation = z.infer<typeof ReportSessionExplanationSchema>;
 
 /* ───────────── Ciclo di prenotazione (docs/07 §11) ───────────── */
 

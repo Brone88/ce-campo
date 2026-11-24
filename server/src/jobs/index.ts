@@ -4,6 +4,7 @@
  */
 import { PgBoss } from "pg-boss";
 import { env } from "../config/env";
+import { db, schema } from "../db/client";
 import { runVoiceHangup } from "../channels/voice-hangup";
 import { ReconcileBusyError, reconcileTelnyxCosts } from "../metering/reconcile-telnyx";
 import { ProviderError } from "../metering/providers/errors";
@@ -96,6 +97,8 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
     if (!env.TELNYX_API_KEY) return;
     try {
       const r = await reconcileTelnyxCosts();
+      // traccia dell'ultimo giro: «Costi aggiornati il…» del report delle sessioni
+      await db.insert(schema.eventsAudit).values({ type: "report.reconcile", actorRole: "system", entityType: "report", payload: { updated: r.updated, matched: r.matched, unmatched: r.unmatched, priceVersion: r.priceVersion, scheduled: true } });
       console.log("[jobs] telnyx cost reconcile", { updated: r.updated, matched: r.matched, unmatched: r.unmatched, priceVersion: r.priceVersion, errors: r.errors });
     } catch (err) {
       if (err instanceof ReconcileBusyError) console.log("[jobs] telnyx cost reconcile skipped: another run in progress");

@@ -8,7 +8,6 @@ import { readFilters, toParams } from "./report";
 import { Fields } from "./tabs/Fields";
 import { untilParts } from "./tabs/Cancellation";
 import { AdminLogin } from "../pages/admin/AdminLogin";
-import { AdminCycle } from "../pages/admin/AdminCycle";
 import { AdminReport } from "../pages/admin/AdminReport";
 import { AdminSettings } from "../pages/admin/AdminSettings";
 import { AdminStructures } from "../pages/admin/AdminStructures";
@@ -335,72 +334,230 @@ describe("scheda struttura: tab", () => {
   });
 });
 
-describe("report: i filtri diventano parametri di query", () => {
-  const bucket = { operations: 2, completed: 1, notCompleted: 1, noBooking: 0, open: 0, costMicros: 1500, priceMicros: 3000, credits: 1, events: 3, missingEvents: 0, byType: {}, byGroup: { prenotazione: { count: 2, costMicros: 1500 } }, coverage: 1, completeCostPercent: 100 };
-  const perBooking = { bookings: 1, directMicros: 1500, fullMicros: 1500 };
-  const sid = "33333333-3333-4333-8333-333333333333";
-  const routes = {
-    ...ME,
-    "GET /admin/api/structures": { stats: { total: 1, byStatus: { active: 1 }, fields: 1, footballTypes: [5], toComplete: { count: 0, firstReason: null } }, page: 1, pageSize: 100, total: 1, items: [{ id: sid, name: "Circolo Prova", city: "Roma", address: "Via Roma 1", status: "active", serviceState: "trial", fieldCount: 1, footballTypes: [5], incomplete: null, updatedAt: iso }] },
-    "GET /admin/api/report/summary": {
-      filters: { dataMode: "real", from: iso, to: iso, structureId: null, channel: null, markup: 2 },
-      totals: bucket,
-      structures: [{ ...bucket, structureId: sid, name: "Circolo Prova", costPerCompletedBooking: perBooking }],
-      unattributed: { ...bucket, operations: 0, costMicros: 0 },
-      costPerCompletedBooking: perBooking,
-      conversations: {},
-    },
-  };
+describe("report: sessioni pertinenti e non (Trello #72, fase E)", () => {
+  const session = (over: Record<string, unknown> = {}) => ({
+    id: "s1",
+    kind: "chat",
+    channel: "whatsapp",
+    actorRole: "player",
+    direction: null,
+    startedAt: "2026-11-24T17:05:00.000Z",
+    lastActivityAt: "2026-11-24T17:20:00.000Z",
+    endedAt: "2026-11-24T17:20:00.000Z",
+    state: "closed",
+    blockReason: null,
+    endReason: "idle",
+    pertinence: "relevant",
+    priceMicros: 310000,
+    partial: false,
+    messagesIn: 6,
+    messagesOut: 7,
+    minutes: 3,
+    ...over,
+  });
+  const page = (items: unknown[], over: Record<string, unknown> = {}) => ({ items, nextCursor: null, counts: { relevant: 128, notRelevant: 14 }, totalCostMicros: 41_200_000, totalPartial: false, costsUpdatedAt: "2026-11-24T09:17:00.000Z", idleMinutes: 30, ...over });
+  const expl = (over: Record<string, unknown> = {}) => ({ state: "closed", blockReason: null, endReason: "idle", summary: null, source: "fallback", explanationAt: null, idleMinutes: 30, ...over });
+  const render = (route = "/admin/report") => renderAdmin(<AdminReport />, { path: "/admin/report", route });
 
-  test("dati, struttura, non attribuiti, canale, moltiplicatore e periodo", async () => {
-    const calls = mockFetch(routes);
+  test("schede con i conteggi, riepilogo, filtri nell'URL e nessun filtro delle viste rimosse", async () => {
+    const calls = mockFetch({ ...ME, "GET /admin/api/report/sessions": page([session()]) });
     const user = userEvent.setup();
-    renderAdmin(<AdminReport />, { path: "/admin/report", route: "/admin/report" });
+    render();
 
-    expect(await screen.findByRole("heading", { name: "Riepilogo per struttura e periodo" })).toBeInTheDocument();
-    const first = last(calls, "GET", "/admin/api/report/summary");
-    expect(first?.search).toContain("dataMode=real");
-    expect(first?.search).toMatch(/from=\d{4}-\d{2}-\d{2}/);
+    expect(await screen.findByRole("link", { name: "Sessioni pertinenti (128)" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Sessioni non pertinenti (14)" })).toBeInTheDocument();
+    expect(screen.getByText(/^128 sessioni · prezzo presunto totale/)).toBeInTheDocument();
+    expect(screen.getByText(/^Costi aggiornati il 24 nov/)).toBeInTheDocument();
+    const first = new URLSearchParams(last(calls, "GET", "/admin/api/report/sessions")?.search);
+    expect(first.get("pertinenza")).toBe("pertinenti");
+    expect(first.get("dataMode")).toBe("real");
+    expect(first.get("from")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    for (const gone of ["Struttura", "Moltiplicatore", "Tipo di operazione", "Esito"]) expect(screen.queryByLabelText(gone)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Esporta CSV/ })).not.toBeInTheDocument();
+    for (const gone of ["Riepilogo", "Per prenotazione", "Casi d'uso", "Operazioni", "Non attribuiti", "Qualità del dato"]) expect(screen.queryByRole("link", { name: gone })).not.toBeInTheDocument();
 
-    expect(screen.queryByLabelText("Dati")).toBeNull();
-
-    await user.selectOptions(screen.getByLabelText("Struttura"), sid);
-    await waitFor(() => expect(last(calls, "GET", "/admin/api/report/summary")?.search).toContain(`structureId=${sid}`));
-
-    await user.selectOptions(screen.getByLabelText("Struttura"), "unattributed");
-    await waitFor(() => {
-      const s = last(calls, "GET", "/admin/api/report/summary")?.search ?? "";
-      expect(s).toContain("unattributed=1");
-      expect(s).not.toContain("structureId");
-    });
-
-    await user.selectOptions(screen.getByLabelText("Canale"), "whatsapp");
-    await user.type(screen.getByLabelText("Moltiplicatore"), "1.5");
+    await user.selectOptions(screen.getByLabelText("Canale"), "voice");
+    await user.selectOptions(screen.getByLabelText("Stato"), "bloccata");
     await user.selectOptions(screen.getByLabelText("Periodo"), "today");
     await waitFor(() => {
-      const s = new URLSearchParams(last(calls, "GET", "/admin/api/report/summary")?.search);
-      expect(s.get("channel")).toBe("whatsapp");
-      expect(s.get("markup")).toBe("1.5");
+      const s = new URLSearchParams(last(calls, "GET", "/admin/api/report/sessions")?.search);
+      expect(s.get("channel")).toBe("voice");
+      expect(s.get("stato")).toBe("bloccata");
       expect(s.get("from")).toBe(s.get("to"));
     });
-
-    expect(screen.getByRole("link", { name: "Esporta CSV" }).getAttribute("href")).toContain("dataMode=real");
-    expect(screen.getByRole("link", { name: "Esporta CSV per evento" }).getAttribute("href")).toContain("level=event");
+    expect(screen.getByRole("option", { name: "Telefono" })).toBeInTheDocument();
   });
 
-  test("l'elenco operazioni usa filtri tipo ed esito e la query dell'URL", async () => {
-    const calls = mockFetch({ ...routes, "GET /admin/api/report/operations": { items: [], nextCursor: null } });
-    renderAdmin(<AdminReport />, { path: "/admin/report", route: `/admin/report?vista=ops&structureId=${sid}&dataMode=real&type=search&outcome=completed` });
-    expect(await screen.findByText("Nessuna operazione per questi filtri.")).toBeInTheDocument();
-    const s = new URLSearchParams(last(calls, "GET", "/admin/api/report/operations")?.search);
-    expect(Object.fromEntries(["structureId", "dataMode", "type", "outcome"].map((k) => [k, s.get(k)]))).toEqual({ structureId: sid, dataMode: "real", type: "search", outcome: "completed" });
+  test("scheda «non pertinenti» e filtri letti dall'URL", async () => {
+    const calls = mockFetch({ ...ME, "GET /admin/api/report/sessions": page([], { counts: { relevant: 3, notRelevant: 0 } }) });
+    render("/admin/report?vista=non-pertinenti&stato=chiusa&channel=pwa");
+    expect(await screen.findByText("Nessuna sessione non pertinente nel periodo scelto.")).toBeInTheDocument();
+    const s = new URLSearchParams(last(calls, "GET", "/admin/api/report/sessions")?.search);
+    expect(Object.fromEntries(["pertinenza", "stato", "channel"].map((k) => [k, s.get(k)]))).toEqual({ pertinenza: "non-pertinenti", stato: "chiusa", channel: "pwa" });
+    expect(screen.getByRole("link", { name: "Sessioni non pertinenti (0)" })).toHaveAttribute("aria-current", "page");
   });
 
-  test("toParams: preset di periodo e mappatura di «non attribuiti»", () => {
+  test("stato vuoto delle pertinenti", async () => {
+    mockFetch({ ...ME, "GET /admin/api/report/sessions": page([], { counts: { relevant: 0, notRelevant: 0 }, totalCostMicros: 0 }) });
+    render();
+    expect(await screen.findByText("Nessuna sessione pertinente nel periodo scelto.")).toBeInTheDocument();
+  });
+
+  test("riga apribile: ricevuti, inviati e minuti; «—» quando il dato manca; badge Parziale e In valutazione", async () => {
+    mockFetch({
+      ...ME,
+      "GET /admin/api/report/sessions": page([
+        session(),
+        session({ id: "s2", state: "active", endedAt: null, endReason: null, pertinence: "pending", partial: true, messagesIn: null, messagesOut: null, minutes: null, actorRole: "gestore", channel: "voice", kind: "voice" }),
+      ]),
+    });
+    const user = userEvent.setup();
+    render();
+
+    const toggles = await screen.findAllByRole("button", { name: /\d{2}:\d{2}/ });
+    expect(toggles).toHaveLength(2);
+    expect(screen.getByText("Giocatore · WhatsApp")).toBeInTheDocument();
+    expect(screen.getByText("Gestore · Telefono")).toBeInTheDocument();
+    expect(screen.getByText("Chiusa", { selector: "span" })).toBeInTheDocument();
+    expect(screen.getByText("In corso", { selector: "span" })).toBeInTheDocument();
+    expect(screen.getByText("In valutazione")).toBeInTheDocument();
+    expect(screen.getByText("Parziale")).toBeInTheDocument();
+    expect(screen.getAllByText("Prezzo presunto")).toHaveLength(2);
+    expect(screen.getByText("Alcuni costi non sono ancora disponibili: il prezzo può salire.")).toHaveProperty("hidden", false);
+
+    const first = toggles[0]!;
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById(first.getAttribute("aria-controls")!)).toHaveAttribute("hidden");
+    await user.click(first);
+    expect(screen.getByRole("button", { expanded: true })).toHaveAttribute("aria-expanded", "true");
+    const panel = document.getElementById(first.getAttribute("aria-controls")!)!;
+    expect(panel).not.toHaveAttribute("hidden");
+    expect(within(panel).getByText("Messaggi ricevuti").nextElementSibling).toHaveTextContent("6");
+    expect(within(panel).getByText("Messaggi inviati").nextElementSibling).toHaveTextContent("7");
+    expect(within(panel).getByText("Minuti di conversazione").nextElementSibling).toHaveTextContent("3");
+
+    // si apre una riga alla volta
+    await user.click(screen.getByRole("button", { expanded: false }));
+    const second = document.getElementById(screen.getByRole("button", { expanded: true }).getAttribute("aria-controls")!)!;
+    for (const l of ["Messaggi ricevuti", "Messaggi inviati", "Minuti di conversazione"]) expect(within(second).getByText(l).nextElementSibling).toHaveTextContent("—");
+    expect(document.getElementById(first.getAttribute("aria-controls")!)).toHaveAttribute("hidden");
+  });
+
+  test("«Dettagli» con il sommario dell'assistente: motivo fisso, sommario e nota", async () => {
+    const calls = mockFetch({
+      ...ME,
+      "GET /admin/api/report/sessions": page([session({ id: "s7", state: "blocked", blockReason: "rate_limit_hour", endedAt: null, endReason: null, startedAt: "2026-11-24T15:30:00.000Z" })]),
+      "GET /admin/api/report/sessions/s7/explanation": expl({ state: "blocked", blockReason: "rate_limit_hour", endReason: null, summary: "L'utente cercava un campo per una partita.", source: "llm" }),
+    });
+    const user = userEvent.setup();
+    render();
+    await user.click(await screen.findByRole("button", { name: /\d{2}:\d{2}/ }));
+    await user.click(screen.getByRole("button", { name: "Dettagli" }));
+
+    const dlg = await screen.findByRole("dialog", { name: "Perché questa sessione è bloccata" });
+    expect(within(dlg).getByText(/^SESSIONE DEL 24 NOV/)).toBeInTheDocument();
+    expect(await within(dlg).findByText("L'utente ha superato il limite orario di messaggi: AgenteProva ha smesso di rispondere.")).toBeInTheDocument();
+    expect(within(dlg).getByText("L'utente cercava un campo per una partita.")).toBeInTheDocument();
+    expect(within(dlg).getByText("Spiegazione generata automaticamente. Il testo dei messaggi non è mostrato.")).toBeInTheDocument();
+    expect(within(dlg).getByText("Bloccata")).toBeInTheDocument();
+    expect(calls.filter((c) => c.path === "/admin/api/report/sessions/s7/explanation")).toHaveLength(1);
+
+    await user.click(within(dlg).getByRole("button", { name: "Chiudi" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Perché questa sessione è bloccata" })).not.toBeInTheDocument());
+  });
+
+  test("«Dettagli» di ripiego: solo il motivo dai testi fissi, con i minuti di inattività", async () => {
+    mockFetch({
+      ...ME,
+      "GET /admin/api/report/sessions": page([session({ id: "s8" })]),
+      "GET /admin/api/report/sessions/s8/explanation": expl({ idleMinutes: 45 }),
+    });
+    const user = userEvent.setup();
+    render();
+    await user.click(await screen.findByRole("button", { name: /\d{2}:\d{2}/ }));
+    await user.click(screen.getByRole("button", { name: "Dettagli" }));
+    const dlg = await screen.findByRole("dialog", { name: "Perché questa sessione è chiusa" });
+    expect(await within(dlg).findByText("La sessione si è chiusa dopo 45 minuti senza messaggi.")).toBeInTheDocument();
+    expect(within(dlg).getByText("Spiegazione ricavata dai dati della sessione. Il testo dei messaggi non è mostrato.")).toBeInTheDocument();
+    expect(within(dlg).queryByText(/Spiegazione generata/)).not.toBeInTheDocument();
+  });
+
+  test("«Dettagli»: errore con nuovo tentativo", async () => {
+    let n = 0;
+    mockFetch({
+      ...ME,
+      "GET /admin/api/report/sessions": page([session({ id: "s9", state: "active", endedAt: null, endReason: null })]),
+      "GET /admin/api/report/sessions/s9/explanation": () => (++n === 1 ? err(500, "boom") : expl({ state: "active", endReason: null })),
+    });
+    const user = userEvent.setup();
+    render();
+    await user.click(await screen.findByRole("button", { name: /\d{2}:\d{2}/ }));
+    await user.click(screen.getByRole("button", { name: "Dettagli" }));
+    const dlg = await screen.findByRole("dialog", { name: "Perché questa sessione è in corso" });
+    expect(await within(dlg).findByText("Non riesco a recuperare la spiegazione.")).toBeInTheDocument();
+    await user.click(within(dlg).getByRole("button", { name: "Riprova" }));
+    expect(await within(dlg).findByText("La sessione è in corso: si chiude dopo 30 minuti senza messaggi.")).toBeInTheDocument();
+  });
+
+  test("singolari, prezzo sotto il centesimo, «Parziale» accanto al totale, chiamata in corso", async () => {
+    mockFetch({
+      ...ME,
+      "GET /admin/api/report/sessions": page([session({ id: "v1", kind: "voice", channel: "voice", state: "active", endedAt: null, endReason: null, priceMicros: 4000 })], { counts: { relevant: 1, notRelevant: 0 }, totalCostMicros: 41_200_000, totalPartial: true }),
+      "GET /admin/api/report/sessions/v1/explanation": expl({ state: "active", endReason: null }),
+    });
+    const user = userEvent.setup();
+    render();
+    expect(await screen.findByText(/^1 sessione · prezzo presunto totale 41,20/)).toBeInTheDocument();
+    expect(screen.getAllByText("Parziale")).toHaveLength(1);
+    expect(screen.getByText(/< 0,01/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /\d{2}:\d{2}/ }));
+    await user.click(screen.getByRole("button", { name: "Dettagli" }));
+    expect(await screen.findByText("La chiamata è in corso.")).toBeInTheDocument();
+  });
+
+  test("«Mostra altre sessioni» chiede la pagina successiva con il cursore", async () => {
+    const calls = mockFetch({
+      ...ME,
+      "GET /admin/api/report/sessions": (c: Call) =>
+        new URLSearchParams(c.search).get("cursor") ? page([session({ id: "s11", startedAt: "2026-11-20T10:00:00.000Z" })]) : page([session({ id: "s10" })], { nextCursor: "2026-11-24T17:05:00.000Z|s10" }),
+    });
+    const user = userEvent.setup();
+    render();
+    expect((await screen.findAllByRole("button", { name: /\d{2}:\d{2}/ })).length).toBe(1);
+    await user.click(screen.getByRole("button", { name: "Mostra altre sessioni" }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /\d{2}:\d{2}/ })).toHaveLength(2));
+    expect(new URLSearchParams(last(calls, "GET", "/admin/api/report/sessions")?.search).get("cursor")).toBe("2026-11-24T17:05:00.000Z|s10");
+    expect(screen.queryByRole("button", { name: "Mostra altre sessioni" })).not.toBeInTheDocument();
+  });
+
+  test("«Listino prezzi»: collegamento secondario, listino con la valuta e i costi Telnyx non abbinati", async () => {
+    const price = {
+      versions: [{ version: "telnyx-api-2026-11-24", contentHash: "h", validFrom: iso, entries: [{ provider: "telnyx_messaging", metric: "message_out", model: null, unit: "message", unitPriceMicros: 5000, currency: "USD" }] }],
+      markup: { default: 2 },
+      creditsPerEur: 100,
+      trialCredits: 500,
+      unmatchedCostRecords: 4,
+    };
+    const calls = mockFetch({ ...ME, "GET /admin/api/report/sessions": page([session()]), "GET /admin/api/report/price-list": price });
+    const user = userEvent.setup();
+    render();
+    await user.click(await screen.findByRole("link", { name: "Listino prezzi" }));
+    expect(await screen.findByText("4 costi Telnyx non ancora abbinati")).toBeInTheDocument();
+    expect(screen.getByText(/telnyx-api-2026-11-24/)).toBeInTheDocument();
+    expect(screen.getByText("0,0050 USD")).toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent("vista=listino");
+    expect(last(calls, "GET", "/admin/api/report/price-list")).toBeDefined();
+    // dal listino si torna alle schede
+    await user.click(screen.getByRole("link", { name: /^Sessioni non pertinenti/ }));
+    expect(screen.getByTestId("where")).toHaveTextContent("vista=non-pertinenti");
+  });
+
+  test("toParams: preset di periodo, canale e stato", () => {
     const now = new Date(2026, 9, 15);
-    const f = readFilters(new URLSearchParams("periodo=7&structureId=unattributed&markup=2"));
-    expect(toParams(f, now)).toMatchObject({ from: "2026-10-09", to: "2026-10-15", unattributed: true, structureId: undefined, markup: 2, dataMode: "real" });
-    expect(toParams(readFilters(new URLSearchParams("periodo=range&from=2026-01-01&to=2026-01-31")), now)).toMatchObject({ from: "2026-01-01", to: "2026-01-31", dataMode: "real" });
+    const f = readFilters(new URLSearchParams("periodo=7&channel=whatsapp&stato=chiusa"));
+    expect(toParams(f, now)).toEqual({ from: "2026-10-09", to: "2026-10-15", dataMode: "real", channel: "whatsapp", stato: "chiusa" });
+    expect(toParams(readFilters(new URLSearchParams("periodo=range&from=2026-01-01&to=2026-01-31&stato=boh")), now)).toMatchObject({ from: "2026-01-01", to: "2026-01-31", dataMode: "real", stato: undefined });
+    expect(readFilters(new URLSearchParams("vista=ops")).view).toBe("pertinenti");
   });
 });
 
@@ -408,93 +565,6 @@ describe("disdette", () => {
   test("esempio calcolato: sabato 21:00 con 24 ore di preavviso è venerdì 21:00", () => {
     expect(untilParts(24)).toEqual({ day: 5, time: "21:00" });
     expect(untilParts(0)).toEqual({ day: 6, time: "21:00" });
-  });
-});
-
-describe("report: ciclo di prenotazione (docs/07 §11)", () => {
-  const sid = "44444444-4444-4444-8444-444444444444";
-  const items = { request: 400, searching: 70, check_unanswered: 0, check_yes: 1000, check_no: 0, fallback_call: 0, confirmation: 400, notice: 600, conflict: 0 };
-  const cycle = { searchId: sid, searchedAt: iso, channel: "pwa", outcome: "auto_first_choice", lostInArbitration: true, structureName: "Circolo Prova", costMicros: 2470, items, checksOpened: 1, checksReused: 2, events: 6, missingEvents: 1, coverage: 5 / 6 };
-  const routes = {
-    ...ME,
-    "GET /admin/api/report/cycles": { items: [cycle], nextCursor: null, totals: { cycles: 1, costMicros: 2470, events: 6, missingEvents: 1, coverage: 5 / 6 } },
-    "GET /admin/api/report/use-cases": {
-      cycles: 1,
-      byItem: Object.keys(items).map((item) => ({ item, cycles: item === "request" ? 1 : 0, costMicros: 10, avgMicros: 10, medianMicros: 10, minMicros: 10, maxMicros: 10, events: 1, missingEvents: 0, coverage: 1, byChannel: item === "check_yes" ? { whatsapp: 1000 } : {} })),
-      byOutcome: [{ outcome: "auto_first_choice", cycles: 1, costMicros: 2470, avgMicros: 2470, medianMicros: 2470, avgByItem: items }],
-      lostInArbitration: 1,
-      reusedChecks: 2,
-      outOfCycle: [{ kind: "conversation_player", operations: 3, costMicros: 120, events: 3, missingEvents: 0 }],
-      reconciliation: { periodMicros: 150, periodEvents: 5, periodMissingEvents: 0, outOfCycleMicros: 120, cyclesInPeriodMicros: 20, otherCyclesMicros: 10, diffMicros: 0 },
-    },
-  };
-
-  test("«Per prenotazione»: una riga per ciclo con esito, flag, voci, filtro esito e CSV per ciclo", async () => {
-    const calls = mockFetch(routes);
-    const user = userEvent.setup();
-    renderAdmin(<AdminReport />, { path: "/admin/report", route: "/admin/report?vista=cycles&markup=3&structureId=abc" });
-
-    expect(await screen.findByText("Prenotata · prima scelta automatica")).toBeInTheDocument();
-    expect(screen.getByText("persa in arbitraggio")).toBeInTheDocument();
-    expect(screen.getByText("Circolo Prova")).toBeInTheDocument();
-    for (const voce of ["Richiesta e riepilogo", "Verifica · Sì", "Verifica · No e intervallo occupato", "Telefonata di fallback", "Conferma al giocatore", "Avviso al gestore", "Problema e alternative"]) {
-      expect(screen.getByRole("columnheader", { name: voce })).toBeInTheDocument();
-    }
-    expect(screen.getByRole("link", { name: "Dettaglio" }).getAttribute("href")).toBe(`/admin/report/cicli/${sid}`);
-    // le viste per ciclo filtrano solo per dati, periodo e canale
-    const first = new URLSearchParams(last(calls, "GET", "/admin/api/report/cycles")?.search);
-    expect(first.get("dataMode")).toBe("real");
-    expect(first.has("markup")).toBe(false);
-    expect(first.has("structureId")).toBe(false);
-    expect(screen.queryByLabelText("Moltiplicatore")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Esporta CSV per prenotazione" }).getAttribute("href")).toContain("level=cycle");
-
-    await user.selectOptions(screen.getByLabelText("Esito"), "replaced");
-    await waitFor(() => expect(new URLSearchParams(last(calls, "GET", "/admin/api/report/cycles")?.search).get("outcome")).toBe("replaced"));
-    expect(screen.getByRole("link", { name: "Esporta CSV per prenotazione" }).getAttribute("href")).toContain("outcome=replaced");
-  });
-
-  test("«Per caso d'uso»: per voce, per esito e righe «fuori ciclo»", async () => {
-    const calls = mockFetch(routes);
-    renderAdmin(<AdminReport />, { path: "/admin/report", route: "/admin/report?vista=usecases" });
-    expect(await screen.findByRole("heading", { name: "Per voce" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Per esito" })).toBeInTheDocument();
-    expect(screen.getByText(/· WhatsApp/)).toBeInTheDocument();
-    expect(screen.getByText("fuori ciclo · Conversazioni libere del giocatore")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Riconciliazione delle operazioni iniziate nel periodo" })).toBeInTheDocument();
-    expect(screen.getByText("Operazioni di cicli non in questa vista")).toBeInTheDocument();
-    expect(last(calls, "GET", "/admin/api/report/use-cases")).toBeDefined();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
-  test("riconciliazione con differenza diversa da zero: avviso ben visibile e copertura", async () => {
-    mockFetch({ ...routes, "GET /admin/api/report/use-cases": { ...routes["GET /admin/api/report/use-cases"], outOfCycle: [{ kind: "conversation_player", operations: 3, costMicros: 120, events: 3, missingEvents: 0 }, { kind: "other_cycles", operations: 2, costMicros: 10, events: 2, missingEvents: 0 }], reconciliation: { periodMicros: 150, periodEvents: 9, periodMissingEvents: 4, outOfCycleMicros: 100, cyclesInPeriodMicros: 20, otherCyclesMicros: 10, diffMicros: 20 } } });
-    renderAdmin(<AdminReport />, { path: "/admin/report", route: "/admin/report?vista=usecases" });
-    expect(await screen.findByRole("alert")).toHaveTextContent("La riconciliazione non torna");
-    expect(screen.getByText("su 9 eventi del periodo")).toBeInTheDocument();
-    expect(screen.getByText("Eventi con costo mancante").parentElement?.querySelector("strong")?.textContent).toBe("4");
-    // la riga di altri cicli sta a parte, senza il prefisso «fuori ciclo»
-    expect(screen.queryByText(/fuori ciclo · Operazioni di cicli/)).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Operazioni di cicli non in questa vista" })).toBeInTheDocument();
-  });
-
-  test("dettaglio ciclo: albero delle operazioni, eventi per voce e verifiche riusate", async () => {
-    const op = (id: string, type: string, depth: number) => ({ id, type, outcome: "completed", channel: "pwa", structureName: null, startedAt: iso, parentOperationId: null, depth, costMicros: 10, events: 1, missingEvents: 0 });
-    mockFetch({
-      ...ME,
-      [`GET /admin/api/report/cycles/${sid}`]: {
-        cycle,
-        operations: [op("o1", "search", 0), op("o2", "conversation_free", 1)],
-        groups: [{ item: "request", costMicros: 400, missingEvents: 0, events: [{ id: "e1", at: iso, operationId: "o2", operationType: "conversation_free", provider: "openai", metric: "input_tokens", quantity: 12, unit: "token", costMicros: 400, missing: false, missingReason: null, channel: null }] }],
-        reusedChecks: [{ checkId: "c9", openedBySearchId: "55555555-5555-4555-8555-555555555555", structureName: "Altro Circolo", channel: "whatsapp", status: "CHECKING", answer: null }],
-      },
-    });
-    renderAdmin(<AdminCycle />, { path: "/admin/report/cicli/:searchId", route: `/admin/report/cicli/${sid}` });
-    expect(await screen.findByRole("heading", { name: "Prenotata · prima scelta automatica" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /Richiesta e riepilogo · / })).toBeInTheDocument();
-    expect(screen.getAllByText("Conversazione libera").length).toBeGreaterThan(0);
-    expect(screen.getByRole("heading", { name: "Verifiche riusate" })).toBeInTheDocument();
-    expect(screen.getAllByText("verifica riusata").length).toBeGreaterThan(0);
   });
 });
 

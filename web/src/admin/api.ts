@@ -8,14 +8,9 @@ import {
   CallWindowsViewSchema,
   GeocodeResponseSchema,
   GestoreFieldSchema,
-  ReportCycleDetailSchema,
-  ReportCyclesSchema,
-  ReportOperationDetailSchema,
-  ReportOperationsSchema,
   ReportPriceListSchema,
-  ReportQualitySchema,
-  ReportSummarySchema,
-  ReportUseCasesSchema,
+  ReportSessionExplanationSchema,
+  ReportSessionsSchema,
   type AdminSettings,
   type AdminSettingsValues,
   type AdminStructureCreate,
@@ -124,34 +119,20 @@ export interface Availability {
   latestObservations: Array<{ fieldName: string; state: string; source: string; startAt: string; endAt: string; at: string }>;
 }
 
-export type ReportSummary = Infer<typeof ReportSummarySchema>;
-export type ReportOperations = Infer<typeof ReportOperationsSchema>;
-export type ReportOperationDetail = Infer<typeof ReportOperationDetailSchema>;
-export type ReportQuality = Infer<typeof ReportQualitySchema>;
 export type ReportPriceList = Infer<typeof ReportPriceListSchema>;
-export type ReportCycles = Infer<typeof ReportCyclesSchema>;
-export type ReportCycleDetail = Infer<typeof ReportCycleDetailSchema>;
-export type ReportUseCases = Infer<typeof ReportUseCasesSchema>;
+export type ReportSessions = Infer<typeof ReportSessionsSchema>;
+export type ReportSessionItem = ReportSessions["items"][number];
+export type ReportSessionExplanation = Infer<typeof ReportSessionExplanationSchema>;
 
-export interface UnattributedPool {
-  operations: number;
-  costMicros: number;
-  priceMicros: number;
-  credits: number;
-  coverage: number;
-  byOutcome: Record<string, { count: number; costMicros: number }>;
-}
-
-export interface ReportParams extends Query {
+/** Filtri dell'elenco delle sessioni: `pertinenza` e `stato` sono i valori dell'API (`pertinenti`, `bloccata`...). */
+export interface ReportSessionsParams extends Query {
   from?: string;
   to?: string;
-  structureId?: string;
-  unattributed?: boolean;
   dataMode?: "demo" | "real";
   channel?: string;
-  markup?: number | string;
-  type?: string;
-  outcome?: string;
+  stato?: string;
+  pertinenza?: string;
+  cursor?: string;
 }
 
 export const adminApi = {
@@ -202,15 +183,7 @@ export const adminApi = {
 
   availability: (id: string, date?: string) => get<Availability>(`/structures/${id}/availability`, null, { date }),
 
-  reportSummary: (q: ReportParams) => get<ReportSummary>("/report/summary", ReportSummarySchema, q),
-  reportOperations: (q: ReportParams & { cursor?: string; limit?: number }) => get<ReportOperations>("/report/operations", ReportOperationsSchema, q),
-  reportOperation: (id: string, markup?: number | string) => get<ReportOperationDetail>(`/report/operations/${id}`, ReportOperationDetailSchema, { markup }),
-  reportUnattributed: (q: ReportParams) => get<UnattributedPool>("/report/unattributed", null, q),
-  reportQuality: (q: ReportParams) => get<ReportQuality>("/report/quality", ReportQualitySchema, q),
-  reportCycles: (q: ReportParams & { cursor?: string; limit?: number }) => get<ReportCycles>("/report/cycles", ReportCyclesSchema, q),
-  reportCycle: (searchId: string) => get<ReportCycleDetail>(`/report/cycles/${searchId}`, ReportCycleDetailSchema),
-  reportUseCases: (q: ReportParams) => get<ReportUseCases>("/report/use-cases", ReportUseCasesSchema, q),
+  reportSessions: (q: ReportSessionsParams) => get<ReportSessions>("/report/sessions", ReportSessionsSchema, q),
+  reportSessionExplanation: (id: string) => get<ReportSessionExplanation>(`/report/sessions/${id}/explanation`, ReportSessionExplanationSchema),
   reportPriceList: () => get<ReportPriceList>("/report/price-list", ReportPriceListSchema),
-  /** Collegamento diretto (il browser invia il cookie admin). */
-  reportCsvUrl: (q: ReportParams, level: "operation" | "event" | "cycle" = "operation") => `${baseUrl}/admin/api/report/export.csv${toQuery({ ...q, level: level === "operation" ? undefined : level })}`,
 };

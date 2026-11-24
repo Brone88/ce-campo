@@ -25,7 +25,7 @@ describe("catalogo dei testi", () => {
   });
 
   test("segnaposto ammessi", () => {
-    const allowed = new Set(["agentName", "serviceName", "n", "used", "cap", "name", "email", "field", "when", "min", "max", "km", "mode", "range", "status", "from", "to", "old", "new", "state", "channel", "code", "city", "active", "suspended", "draft", "types", "until", "phone", "time", "env", "surface", "price", "days", "total", "reason", "slot", "note", "target", "day", "text"]);
+    const allowed = new Set(["agentName", "serviceName", "n", "used", "cap", "name", "email", "field", "when", "min", "max", "km", "mode", "range", "status", "from", "to", "old", "new", "state", "channel", "code", "city", "active", "suspended", "draft", "types", "until", "phone", "time", "env", "surface", "price", "days", "total", "reason", "slot", "note", "target", "day", "text", "date", "amount"]);
     for (const v of Object.values(it)) for (const m of v.matchAll(/\{(\w+)\}/g)) expect(allowed.has(m[1]!)).toBe(true);
   });
 });

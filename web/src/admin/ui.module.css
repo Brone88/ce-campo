@@ -278,31 +278,6 @@
   font-size: var(--font-size-xs);
 }
 
-/* grafico a barre */
-.bars {
-  display: block;
-  width: 100%;
-  max-width: 720px;
-}
-
-.barLabel {
-  fill: var(--color-text);
-  font-size: 12px;
-}
-
-.barValue {
-  fill: var(--color-muted);
-  font-size: 12px;
-}
-
-.barFill {
-  fill: var(--color-primary);
-}
-
-.barTrack {
-  fill: var(--color-section);
-}
-
 .srOnly {
   position: absolute;
   width: 1px;

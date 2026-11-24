@@ -13,7 +13,7 @@ import { effectiveCost, effectiveCostOrNull, sumEffectiveCostSql } from "../../m
 import { adminError } from "./auth";
 import { buildCycleReport, cycleCoverage, useCaseAggregates, type CycleData } from "./cycles";
 
-const { operations, usageEvents, structures, priceList, eventsAudit } = schema;
+const { operations, usageEvents, structures, priceList, eventsAudit, agentSessions } = schema;
 
 const GROUPS: Record<string, OperationType[]> = {
   prenotazione: ["search", "availability_check", "booking_commit", "booking_notice", "conflict"],
@@ -279,6 +279,137 @@ export function adminReportRouter(): Router {
     });
   });
 
+  /* ───────────── Sessioni (docs/07, Trello #72, fase E) ───────────── */
+
+  type SessionRow = typeof agentSessions.$inferSelect;
+  const sessionState = (x: Pick<SessionRow, "blockedAt" | "endedAt">) => (x.blockedAt ? "blocked" : x.endedAt ? "closed" : "active") as "blocked" | "active" | "closed";
+  const STATE_FILTERS = { bloccata: sql`${agentSessions.blockedAt} is not null`, "in-corso": sql`${agentSessions.blockedAt} is null and ${agentSessions.endedAt} is null`, chiusa: sql`${agentSessions.blockedAt} is null and ${agentSessions.endedAt} is not null` } as const;
+  /** Ordine e cursore al millisecondo: il cursore viaggia come ISO (ms), le chiamate vocali hanno microsecondi. */
+  const startedMs = sql`date_trunc('milliseconds', ${agentSessions.startedAt})`;
+
+  /** Minuti di conversazione: chat = prima-ultima attivita' arrotondata per eccesso (minimo 1); voce = secondi di conversazione. */
+  const sessionMinutes = (x: SessionRow): number | null => {
+    if (x.kind === "voice") return x.talkSeconds == null ? null : Math.ceil(x.talkSeconds / 60);
+    return Math.max(1, Math.ceil((x.lastActivityAt.getTime() - x.startedAt.getTime()) / 60_000));
+  };
+
+  r.get("/report/sessions", async (req, res) => {
+    const f = filtersOf(req);
+    const pertinenza = q(req, "pertinenza") ?? "pertinenti";
+    if (pertinenza !== "pertinenti" && pertinenza !== "non-pertinenti") throw adminError(400, "invalid_pertinence");
+    const stato = q(req, "stato");
+    if (stato && !(stato in STATE_FILTERS)) throw adminError(400, "invalid_state");
+    const cursor = q(req, "cursor");
+    const rawLimit = Number(q(req, "limit") ?? 50);
+    if (!Number.isFinite(rawLimit)) throw adminError(400, "invalid_limit");
+    const limit = Math.min(100, Math.max(1, Math.trunc(rawLimit)));
+
+    const s = agentSessions;
+    const base = and(
+      eq(s.dataMode, f.dataMode),
+      gte(s.startedAt, f.from),
+      lte(s.startedAt, f.to),
+      f.channel ? eq(s.channel, f.channel as never) : undefined,
+      stato ? STATE_FILTERS[stato as keyof typeof STATE_FILTERS] : undefined,
+    );
+    // «pending» e' in valutazione: sta nei pertinenti
+    const inTab = pertinenza === "pertinenti" ? inArray(s.pertinence, ["relevant", "pending"]) : eq(s.pertinence, "not_relevant");
+    let page = and(base, inTab);
+    if (cursor) {
+      const [at, id] = cursor.split("|");
+      const t = new Date(at ?? "");
+      if (Number.isNaN(t.getTime()) || !id || !/^[0-9a-f-]{36}$/i.test(id)) throw adminError(400, "invalid_cursor");
+      page = and(page, sql`(${startedMs}, ${s.id}) < (${t.toISOString()}::timestamptz, ${id}::uuid)`);
+    }
+
+    // riepilogo (conteggi, totale, aggiornamento costi) solo sulla prima pagina: con il cursore non serve e costa
+    let summary: { counts: { relevant: number; notRelevant: number }; totalCostMicros: number; totalPartial: boolean; costsUpdatedAt: string | null } | null = null;
+    if (!cursor) {
+      const [counts] = await db
+        .select({
+          relevant: sql<number>`(count(*) filter (where ${s.pertinence} in ('relevant', 'pending')))::int`,
+          notRelevant: sql<number>`(count(*) filter (where ${s.pertinence} = 'not_relevant'))::int`,
+        })
+        .from(s)
+        .where(base);
+      const [total] = await db
+        .select({ cost: sql<string>`${sumEffectiveCostSql}`, partial: sql<boolean>`coalesce(bool_or(${usageEvents.missing} = true and ${usageEvents.actualCostMicros} is null), false)` })
+        .from(usageEvents)
+        .innerJoin(s, eq(s.id, usageEvents.sessionId))
+        .where(and(base, inTab));
+      // ultimo giro di riconciliazione dei costi (job orario o manuale): indice (type, created_at) di events_audit
+      const [updated] = await db.select({ at: sql<Date | null>`max(${eventsAudit.createdAt})` }).from(eventsAudit).where(eq(eventsAudit.type, "report.reconcile"));
+      summary = {
+        counts: { relevant: counts?.relevant ?? 0, notRelevant: counts?.notRelevant ?? 0 },
+        totalCostMicros: Number(total?.cost ?? 0),
+        totalPartial: total?.partial ?? false,
+        costsUpdatedAt: updated?.at ? new Date(updated.at).toISOString() : null,
+      };
+    }
+
+    const rows = await db.select().from(s).where(page).orderBy(desc(startedMs), desc(s.id)).limit(limit + 1);
+    const pageRows = rows.slice(0, limit);
+    const ids = pageRows.map((x) => x.id);
+    const sums = ids.length
+      ? await db
+          .select({
+            sessionId: usageEvents.sessionId,
+            cost: sql<string>`${sumEffectiveCostSql}`,
+            partial: sql<boolean>`coalesce(bool_or(${usageEvents.missing} = true and ${usageEvents.actualCostMicros} is null), false)`,
+          })
+          .from(usageEvents)
+          .where(inArray(usageEvents.sessionId, ids))
+          .groupBy(usageEvents.sessionId)
+      : [];
+    const bySession = new Map(sums.map((x) => [x.sessionId, x]));
+    const last = pageRows[pageRows.length - 1];
+    res.json({
+      items: pageRows.map((x) => ({
+        id: x.id,
+        kind: x.kind,
+        channel: x.channel,
+        actorRole: x.actorRole,
+        direction: x.direction,
+        startedAt: x.startedAt.toISOString(),
+        lastActivityAt: x.lastActivityAt.toISOString(),
+        endedAt: x.endedAt?.toISOString() ?? null,
+        state: sessionState(x),
+        blockReason: x.blockedAt ? x.blockReason : null,
+        endReason: x.endReason,
+        pertinence: x.pertinence,
+        priceMicros: Number(bySession.get(x.id)?.cost ?? 0),
+        partial: bySession.get(x.id)?.partial ?? false,
+        messagesIn: x.messagesIn,
+        messagesOut: x.messagesOut,
+        minutes: sessionMinutes(x),
+      })),
+      nextCursor: rows.length > limit && last ? `${last.startedAt.toISOString()}|${last.id}` : null,
+      counts: summary?.counts ?? null,
+      totalCostMicros: summary?.totalCostMicros ?? null,
+      totalPartial: summary?.totalPartial ?? null,
+      costsUpdatedAt: summary?.costsUpdatedAt ?? null,
+      idleMinutes: env.REPORT_CONVERSATION_IDLE_MIN,
+    });
+  });
+
+  /** «Dettagli» di una sessione: stato e motivo (dai campi della riga) e sommario generato. Mai il testo dei messaggi; l'apertura e' nell'audit. */
+  r.get("/report/sessions/:id/explanation", async (req, res) => {
+    const id = String(req.params.id);
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw adminError(404, "not_found");
+    const [x] = await db.select().from(agentSessions).where(eq(agentSessions.id, id)).limit(1);
+    if (!x) throw adminError(404, "not_found");
+    await db.insert(eventsAudit).values({ type: "report.session_explanation", actorRole: "admin", entityType: "agent_session", entityId: id, payload: { operator: req.admin?.email ?? null, source: x.explanationSource } });
+    res.json({
+      state: sessionState(x),
+      blockReason: x.blockedAt ? x.blockReason : null,
+      endReason: x.endReason,
+      summary: x.explanation,
+      source: x.explanationSource,
+      explanationAt: x.explanationAt?.toISOString() ?? null,
+      idleMinutes: env.REPORT_CONVERSATION_IDLE_MIN,
+    });
+  });
+
   /* ───────────── Ciclo di prenotazione (docs/07 §11) ───────────── */
 
   const cycleView = (c: CycleData) => ({
@@ -458,7 +589,8 @@ export function adminReportRouter(): Router {
       v.entries.push({ id: p.id, provider: p.provider, metric: p.metric, model: p.model || null, unit: p.unit, unitPriceMicros: p.unitPriceMicros, currency: p.currency, source: p.source });
       versions.set(`${p.version}|${p.contentHash}`, v);
     }
-    res.json({ versions: [...versions.values()], markup: { default: env.REPORT_MARKUP }, creditsPerEur: env.CREDITS_PER_EUR, trialCredits: env.GESTORE_TRIAL_CREDITS });
+    const unmatched = (await unmatchedCostRecords(new Date(0), new Date())).reduce((n, x) => n + x.count, 0);
+    res.json({ versions: [...versions.values()], markup: { default: env.REPORT_MARKUP }, creditsPerEur: env.CREDITS_PER_EUR, trialCredits: env.GESTORE_TRIAL_CREDITS, unmatchedCostRecords: unmatched });
   });
 
   /** CSV: separatore `;`, UTF-8 con BOM, importi in euro con 6 decimali. Nessun dato personale. */
