@@ -7,6 +7,7 @@ import { and, desc, eq, lt } from "drizzle-orm";
 import type { ChatCommand, ChatWidget, FootballType } from "@cecampo/shared";
 import { ChatWidgetSchema } from "@cecampo/shared";
 import { db, schema } from "../db/client";
+import { countMessage } from "./sessions";
 
 export type AgentChannel = "pwa" | "telegram" | "whatsapp";
 
@@ -414,6 +415,8 @@ export async function addMessage(
     .insert(schema.chatMessages)
     .values({ conversationId: convId, role, text, widgets: valid })
     .returning();
+  // contatori della sessione, scritti ora: il testo sparisce con `/nuova` e la pulizia D28. Mai un motivo per perdere il messaggio.
+  await countMessage(convId, role).catch((e) => console.error("[sessions] count failed:", (e as Error).message));
   return toStored(row!);
 }
 

@@ -43,6 +43,26 @@ export interface OperationContext {
 
 const als = new AsyncLocalStorage<OperationContext>();
 
+/** Sessione dell'utente (`agent_sessions`) in cui gira il codice: l'uso registrato qui dentro ne fa parte (docs/07, Trello #72). */
+export interface SessionContext {
+  sessionId: string;
+}
+const sessionAls = new AsyncLocalStorage<SessionContext>();
+
+/** Esegue `fn` dentro la sessione `sessionId`: ogni `recordUsage` chiamato qui dentro la riporta sull'evento. */
+export function runInSession<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+  return sessionAls.run({ sessionId }, fn);
+}
+
+/** Esegue `fn` FUORI da ogni sessione: l'uso registrato qui dentro (es. il classificatore della fase D) non e' mai della sessione. */
+export function runOutsideSession<T>(fn: () => Promise<T>): Promise<T> {
+  return sessionAls.exit(fn);
+}
+
+export function currentSession(): SessionContext | undefined {
+  return sessionAls.getStore();
+}
+
 /** L'uso e' sempre reale: non esistono provider simulati. La colonna `data_mode` resta per i dati storici. */
 export function defaultDataMode(): DataMode {
   return "real";
@@ -156,6 +176,8 @@ export interface UsageInput {
   /** Without a list price the event is `missing` with this reason (quantity kept), not `no_price`: the real cost may arrive by reconciliation. */
   missingIfNoPrice?: string;
   occurredAt?: Date;
+  /** Sessione dell'utente cui attribuire il consumo; senza, quella del contesto (`runInSession`) o, per la voce, quella della chiamata (`providerRef`). */
+  sessionId?: string;
 }
 
 /**
@@ -182,6 +204,7 @@ export async function recordUsage(input: UsageInput, fallback?: Omit<OperationIn
     console.warn(`[metering] usage ${input.provider}/${input.metric} without OperationContext → conversation_free`);
     ctx = await ensureConversationOperation(fallback ?? { actorRole: "system", channel: "system" });
   }
+  const sessionId = input.sessionId ?? currentSession()?.sessionId ?? (await voiceSessionOf(input));
   const price = await lookupPrice(input.provider, input.metric, input.model ?? "");
   const missingNoPrice = !input.missing && !price && input.missingIfNoPrice !== undefined;
   const missing = input.missing || missingNoPrice;
@@ -213,10 +236,18 @@ export async function recordUsage(input: UsageInput, fallback?: Omit<OperationIn
             : "no_price",
       providerRef: input.providerRef ?? null,
       providerSessionRef: input.providerSessionRef ?? null,
+      sessionId: sessionId ?? null,
       occurredAt: input.occurredAt ?? new Date(),
       dataMode: defaultDataMode(),
     })
     .onConflictDoNothing();
+}
+
+/** Consumi di una chiamata (call_attempt, call_seconds, ai_assistant_cost): arrivano da webhook e outbox, fuori da ogni turno; la sessione si trova dall'id Call Control. */
+async function voiceSessionOf(input: UsageInput): Promise<string | undefined> {
+  if (input.provider !== "telnyx_voice" || !input.providerRef) return undefined;
+  const [row] = await db.select({ id: schema.agentSessions.id }).from(schema.agentSessions).where(eq(schema.agentSessions.callControlId, input.providerRef)).limit(1);
+  return row?.id;
 }
 
 /** Prezzo di listino in micro-euro: i listini in USD (Telnyx, OpenAI) passano dal cambio dell'impostazione `usdEurRate`. */

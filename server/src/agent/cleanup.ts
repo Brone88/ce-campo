@@ -13,6 +13,7 @@ import { bus } from "../domain";
 import { deleteConversation } from "../metering/providers/openai";
 import { enqueue } from "./orchestrator";
 import { hasLiveItems } from "./queries";
+import { closeConversationSession } from "./sessions";
 import { loadConversationById, pruneExpiredProposals, purgeScopeFor, resetConversation, saveScope, type MatchRefs } from "./state";
 
 /** Una chat è quieta se nessuno ci ha scritto e nessun turno l'ha toccata negli ultimi 15 minuti. */
@@ -91,6 +92,8 @@ async function cleanConversation(convId: string, refs: MatchRefs | null, now: Da
     const remoteId = conv.openaiConversationId;
     if (!(await hasLiveItems(conv.userId, role, now))) {
       // come /nuova: via messaggi, stato e memoria. Su WhatsApp/Telegram si cancella solo la nostra copia.
+      // la sessione si chiude prima del testo (la fase D la classifica da qui)
+      await closeConversationSession(conv.id, "cleanup");
       await resetConversation(conv.id);
       if (remoteId) await deleteConversation(remoteId);
       bus.publish({ type: "chat.message", userId: conv.userId, conversationId: conv.id });

@@ -9,6 +9,7 @@ import { ReconcileBusyError, reconcileTelnyxCosts } from "../metering/reconcile-
 import { ProviderError } from "../metering/providers/errors";
 import { recordConflictClosed } from "../agent/orchestrator";
 import { sweepSessionCleanups } from "../agent/cleanup";
+import { sweepIdleSessions } from "../agent/sessions";
 import { installScheduler, runChangeRequestFallback, runCheckFallback, sweepDueAccountDeletions, sweepDueChangeRequestFallbacks, sweepDueFallbacks, sweepExhaustedSearches, sweepExpiredChangeRequests, sweepExpiredConflicts, sweepOrphanLegs } from "../domain";
 
 export const QUEUE_CHECK_FALLBACK = "check-fallback";
@@ -77,6 +78,7 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   // prima della chiusura di un conflitto scaduto, `recordConflictClosed` aggiunge solo una nota a una chat già pulita (innocuo).
   await b.work(QUEUE_SESSION_CLEANUP, async () => {
     await sweepSessionCleanups().catch((err) => console.error("[jobs] session-cleanup sweep failed", err));
+    await sweepIdleSessions().catch((err) => console.error("[jobs] idle-session sweep failed", err));
   });
   await b.schedule(QUEUE_SESSION_CLEANUP, "* * * * *");
 

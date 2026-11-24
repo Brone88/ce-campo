@@ -19,7 +19,8 @@ import { copy } from "./copy";
 import { buildInstructions } from "./prompt";
 import { dayLabel, euro, hhmm } from "./format";
 import { bookingBriefById, loadAgentUser, moveRequestStillPending, pendingChecks, playerBooking } from "./queries";
-import { MAX_NOTES, addMessage, findConversation, hasNotice, retireConflictActions, dropMoveRequestActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type NumberedOption, type StoredMessage } from "./state";
+import { clearBlocked, closeConversationSession, currentSession, markBlocked, runInSession, touchSession } from "./sessions";
+import { MAX_NOTES, addMessage, findConversation, hasNotice, retireConflictActions, dropMoveRequestActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type Conv, type NumberedOption, type StoredMessage } from "./state";
 import { openaiTools, callTool } from "./tools";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
 import { prefetchNotices } from "./notices";
@@ -200,6 +201,8 @@ async function runReset(p: { userId: string; role: "player" | "gestore"; channel
   if (!user) throw Object.assign(new Error("user_not_found"), { status: 404 });
   const conv = await loadConversation(p.channel, p.externalKey, user);
   const remoteId = conv.openaiConversationId;
+  // la sessione si chiude PRIMA di cancellare il testo (la fase D la classifica da qui)
+  await closeConversationSession(conv.id, "reset");
   await resetConversation(conv.id);
   if (remoteId) await deleteConversation(remoteId);
   const messages: StoredMessage[] = [];
@@ -218,6 +221,28 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
   const user = await loadAgentUser(p.userId, p.role);
   if (!user) throw Object.assign(new Error("user_not_found"), { status: 404 });
   const conv = await loadConversation(p.channel, p.externalKey, user);
+  // sessione dell'utente (docs/07, #72): aperta o proseguita qui, dentro la coda dei turni; i consumi del turno ne fanno parte
+  let sessionId: string | undefined;
+  try {
+    sessionId = await touchSession(
+      { conversationId: conv.id, userId: user.id, role: user.role, channel: p.channel, structureId: user.role === "gestore" ? (user.structureIds[0] ?? null) : null },
+      p.now,
+    );
+  } catch (e) {
+    console.error("[sessions] touch failed:", (e as Error).message);
+  }
+  if (!sessionId) return runTurnBody(p, user, conv);
+  const sid = sessionId;
+  try {
+    return await runInSession(sid, () => runTurnBody(p, user, conv));
+  } catch (e) {
+    // un turno che esplode senza risposta: per la sessione l'agente non ha risposto
+    await markBlocked(sid, "agent_error").catch(() => undefined);
+    throw e;
+  }
+}
+
+async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Promise<TurnResult> {
   const t = makeTurn({ user, channel: p.channel, conv, now: p.now });
   const out: StoredMessage[] = [];
 
@@ -326,6 +351,8 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
   }
   if (deterministic) conv.scope.notes = [...conv.scope.notes, ...t.notes].slice(-8);
   // oltre il primo messaggio bloccato di un periodo l’agente tace: resta solo il messaggio dell'utente
+  // un turno deterministico che risponde dopo un blocco: l'agente risponde di nuovo (il turno col modello lo azzera in guardedModelTurn)
+  if (deterministic && assistantText && assistantText !== t.c.text.error) await clearBlocked(currentSession()?.sessionId).catch(() => undefined);
   if (!silenced.has(t)) out.push(await addMessage(conv.id, "assistant", assistantText || null, widgets));
   await saveScope(conv);
   bus.publish({ type: "chat.message", userId: user.id, conversationId: conv.id });
@@ -1171,16 +1198,21 @@ async function guardedModelTurn(t: TurnCtx, text: string): Promise<string> {
   } catch (e) {
     console.error("[agent] turn cap check failed:", (e as Error).message);
     unproposed.add(t);
+    await markBlocked(currentSession()?.sessionId, "agent_error").catch(() => undefined);
     return t.c.text.error;
   }
   if (res) {
     unproposed.add(t);
+    // l'audit del tetto e' scritto una volta per periodo: il blocco della sessione si segna a ogni turno respinto
+    await markBlocked(currentSession()?.sessionId, res.hit === "hour" ? "rate_limit_hour" : "rate_limit_day").catch((e) => console.error("[sessions] markBlocked failed:", (e as Error).message));
     if (!res.notify) {
       silenced.add(t);
       return "";
     }
     return t.c.text.rateLimited;
   }
+  // turno ammesso: se prima era bloccata, la sessione torna a rispondere (un errore del turno la blocca di nuovo)
+  await clearBlocked(currentSession()?.sessionId).catch((e) => console.error("[sessions] clearBlocked failed:", (e as Error).message));
   return modelTurn(t, text);
 }
 
@@ -1215,9 +1247,11 @@ async function modelTurn(t: TurnCtx, text: string): Promise<string> {
       }
       input = outputs;
     }
+    await markBlocked(currentSession()?.sessionId, "agent_error").catch(() => undefined);
     return t.c.text.error;
   } catch (e) {
     console.error("[agent] model turn failed:", (e as Error).message);
+    await markBlocked(currentSession()?.sessionId, "agent_error").catch(() => undefined);
     const code = (e as { code?: string }).code;
     return code === "not_configured" ? t.c.text.notEnabled : t.c.text.error;
   }
@@ -1259,6 +1293,15 @@ export async function transcribeForUser(
   const au = await loadAgentUser(user.id, user.role);
   if (!au) throw Object.assign(new Error("user_not_found"), { status: 404 });
   const meter = new TurnMeter(au, "pwa");
-  const r = await meter.run(() => transcribe(file));
+  // la trascrizione di una nota vocale e' consumo della sessione PWA dell'utente
+  let sessionId: string | undefined;
+  try {
+    const conv = await loadConversation("pwa", au.id, au);
+    sessionId = await touchSession({ conversationId: conv.id, userId: au.id, role: au.role, channel: "pwa", structureId: au.role === "gestore" ? (au.structureIds[0] ?? null) : null });
+  } catch (e) {
+    console.error("[sessions] touch failed:", (e as Error).message);
+  }
+  const run = () => meter.run(() => transcribe(file));
+  const r = await (sessionId ? runInSession(sessionId, run) : run());
   return r.text.trim();
 }

@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import request from "supertest";
-import { and, eq, like, or } from "drizzle-orm";
+import { and, eq, inArray, like, or } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "../../src/config/env";
 import { schema } from "../../src/db/client";
@@ -36,11 +36,27 @@ const ai = (cc: string, session: string, over: Record<string, unknown> = {}) => 
 const leg = (id: string, session: string, over: Record<string, unknown> = {}) => ({ id, telnyx_session_id: session, cost: "0.004", rate: "0.002", billed_sec: 60, direction: "outbound", currency: "USD", started_at: iso(30), ...over });
 
 async function clean() {
-  const mine = like(usageEvents.providerRef, `%${P}%`);
+  const mineEvents = like(usageEvents.providerRef, `%${P}%`);
   await db.delete(providerCostRecords).where(like(providerCostRecords.recordId, `${P}%`));
-  await db.delete(usageEvents).where(mine);
+  await db.delete(usageEvents).where(mineEvents);
   // le versioni di listino `telnyx-api` e quelle del test di seed si rifanno a ogni prova
-  await db.delete(priceList).where(or(eq(priceList.source, "telnyx-api"), like(priceList.version, `${P}%`))).catch(() => undefined);
+  // Eventi di ALTRI file (che girano in parallelo sullo stesso DB) possono essere stati prezzati da queste versioni: senza staccarli
+  // la DELETE fallirebbe per la chiave esterna e le versioni resterebbero, falsando «nessun cambio di contenuto» nelle prove dopo.
+  // Un evento altrui puo' agganciarsi tra lo stacco e la DELETE (o due scritture incrociarsi): si riprova.
+  const mine = or(eq(priceList.source, "telnyx-api"), like(priceList.version, `${P}%`));
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await db.transaction(async (tx) => {
+        const versions = tx.select({ id: priceList.id }).from(priceList).where(mine);
+        await tx.update(usageEvents).set({ priceVersionId: null }).where(inArray(usageEvents.priceVersionId, versions));
+        await tx.delete(priceList).where(mine);
+      });
+      break;
+    } catch (e) {
+      if (attempt >= 8) throw e;
+      await new Promise((r) => setTimeout(r, 50 * attempt));
+    }
+  }
   detailRecords.messaging.length = 0;
 }
 

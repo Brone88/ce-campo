@@ -3,6 +3,7 @@
  * `hangup`, ma se non lo fa la chiamata resta aperta. Questi job la chiudono via Call Control.
  */
 import { scheduler } from "../domain/scheduler";
+import { markVoiceBlocked } from "../agent/sessions";
 import { hangupCall } from "../metering/providers/telnyx";
 import { getVoiceContext, isLineHeldByOtherCall, setVoiceContext } from "./voice-context";
 
@@ -58,5 +59,7 @@ export async function runVoiceHangup(callControlId: string, peerPhone?: string, 
   if (peer && (await isLineHeldByOtherCall(peer, callControlId))) return false;
   await hangupCall(callControlId);
   console.log("[voice] backup hangup", { callControlId, reason });
+  // chiusa da noi alla durata massima: per la sessione l'agente ha smesso di rispondere (docs/07, #72)
+  if (reason === "max_duration") await markVoiceBlocked(callControlId, "voice_max_duration").catch((e) => console.error("[voice] markVoiceBlocked failed:", (e as Error).message));
   return true;
 }

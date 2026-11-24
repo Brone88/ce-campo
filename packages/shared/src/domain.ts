@@ -95,6 +95,17 @@ export const USAGE_PROVIDERS = [
 ] as const;
 export type UsageProvider = (typeof USAGE_PROVIDERS)[number];
 
+/** Sessioni dell'utente con l'agente (docs/07, Trello #72). */
+export const SESSION_KINDS = ["chat", "voice"] as const;
+export type SessionKind = (typeof SESSION_KINDS)[number];
+/** Perche' l'agente ha smesso di rispondere: tetto orario/giornaliero, errore del turno, assistente vocale non partito, chiamata chiusa alla durata massima. */
+export const SESSION_BLOCK_REASONS = ["rate_limit_hour", "rate_limit_day", "agent_error", "voice_start_failed", "voice_max_duration"] as const;
+export type SessionBlockReason = (typeof SESSION_BLOCK_REASONS)[number];
+export const SESSION_END_REASONS = ["idle", "reset", "hangup", "cleanup"] as const;
+export type SessionEndReason = (typeof SESSION_END_REASONS)[number];
+export const SESSION_PERTINENCES = ["pending", "relevant", "not_relevant"] as const;
+export type SessionPertinence = (typeof SESSION_PERTINENCES)[number];
+
 export const DATA_MODES = ["demo", "real"] as const;
 export type DataMode = (typeof DATA_MODES)[number];
 

@@ -32,6 +32,7 @@ import { nextCallTime, nextDefaultCallTime } from "../domain/phone";
 import { audit } from "../domain/tx";
 import { disarmGestoreConfirmation, isRecordedNoticeKind, recordNotice } from "../agent/orchestrator";
 import type { AgentChannel } from "../agent/state";
+import { openOutboundSession } from "../agent/sessions";
 import { codeOf, placeOf, reasonLineOf, renderNotification, RETRY_OFFER_TEXT, emailTextOf, type WaTemplate } from "./templates";
 import { isOnActiveCall, markActiveCall, setVoiceContext } from "./voice-context";
 import { bindAssistantVariables, buildAssistantVariables } from "./voice-variables";
@@ -342,6 +343,8 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
       // variabili dell'assistente calcolate PRIMA di comporre il numero (Trello #68): alla risposta parte subito, coi dati giusti
       const prepared = await buildAssistantVariables(r.voiceVariables, { outboxId: row.id });
       const res = await dialCall(target.address, { outboxId: row.id, kind });
+      // sessione vocale della chiamata che facciamo noi (pertinente per definizione); lega anche il `call_attempt` appena registrato
+      await openOutboundSession(res.callControlId, row.id).catch((e) => console.error("[dispatcher] voice session failed:", (e as Error).message));
       await setVoiceContext(res.callControlId, { outboxId: row.id, kind, variables: r.voiceVariables, peerPhone: target.address });
       // dopo la composizione resta solo da legarle alla chiamata (token + contesto)
       await bindAssistantVariables(res.callControlId, row.id, prepared).catch((e) => console.error("[dispatcher] bindAssistantVariables failed:", (e as Error).message));

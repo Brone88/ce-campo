@@ -52,6 +52,9 @@ export const sent = {
 };
 
 /** Detail records di Telnyx (GET /v2/detail_records) per tipo, letti da `listDetailRecords` nei test. */
+/** Trascrizioni delle chiamate vocali per `call_control_id` (messaggi di `GET /ai/conversations/{id}/messages`); assente = nessuna conversazione. */
+export const voiceTranscripts = new Map<string, { role: string; text: string | null }[]>();
+
 export const detailRecords: Record<"messaging" | "call-control" | "ai-voice-assistant" | "verify", Record<string, unknown>[]> = {
   messaging: [],
   "call-control": [],
@@ -134,6 +137,7 @@ export function resetSent(): void {
   sent.reverseGeocodes.length = 0;
   sent.concurrentLimits.length = 0;
   sent.deletedConversations.length = 0;
+  voiceTranscripts.clear();
   for (const k of Object.keys(detailRecords) as (keyof typeof detailRecords)[]) detailRecords[k].length = 0;
   for (const k of Object.keys(failNext)) delete failNext[k as FailableTransport];
   assistantStartFailures.length = 0;

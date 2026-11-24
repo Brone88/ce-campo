@@ -40,6 +40,10 @@ import {
   SERVICE_STATES,
   SLOT_STATES,
   STRUCTURE_STATUSES,
+  SESSION_BLOCK_REASONS,
+  SESSION_END_REASONS,
+  SESSION_KINDS,
+  SESSION_PERTINENCES,
   USAGE_PROVIDERS,
   USER_ROLES,
 } from "@cecampo/shared";
@@ -795,6 +799,55 @@ export const agentModelTurns = pgTable(
 
 /* ───────────────────────── Consumi (docs/07) ───────────────────────── */
 
+/**
+ * Sessione dell'utente con l'agente (docs/07, Trello #72): chat = messaggi di una conversazione senza pause oltre
+ * `REPORT_CONVERSATION_IDLE_MIN`; voce = una chiamata (da `call.initiated` a `call.hangup`). Non e' un'operazione: la
+ * `conversation_free` si chiude quando parte una ricerca e i consumi passano alla `search`, la sessione no.
+ * Nessun testo dei messaggi: solo contatori, tempi e (fase D) pertinenza e spiegazione.
+ */
+export const agentSessions = pgTable(
+  "agent_sessions",
+  {
+    id: id(),
+    kind: text("kind", { enum: SESSION_KINDS }).notNull(),
+    conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    actorRole: text("actor_role", { enum: ACTOR_ROLES }),
+    channel: text("channel", { enum: OPERATION_CHANNELS }).notNull(),
+    structureId: uuid("structure_id").references(() => structures.id, { onDelete: "set null" }),
+    dataMode: text("data_mode", { enum: DATA_MODES }).notNull().default("demo"),
+    /** Voce: id Call Control della chiamata (unico) e id di sessione Telnyx (detail records). */
+    callControlId: text("call_control_id").unique(),
+    telnyxSessionId: text("telnyx_session_id"),
+    direction: text("direction", { enum: ["inbound", "outbound"] as const }),
+    /** Voce: secondi di conversazione (da `answered` a `hangup`). */
+    talkSeconds: integer("talk_seconds"),
+    startedAt: ts("started_at").notNull().defaultNow(),
+    lastActivityAt: ts("last_activity_at").notNull().defaultNow(),
+    endedAt: ts("ended_at"),
+    endReason: text("end_reason", { enum: SESSION_END_REASONS }),
+    /** Contatori scritti al momento dei messaggi (il testo sparisce con `/nuova` e la pulizia D28). Voce: nullo finche' non letti dalla trascrizione. */
+    messagesIn: integer("messages_in"),
+    messagesOut: integer("messages_out"),
+    /** L'agente ha smesso di rispondere: motivo e istante; un turno ammesso successivo li azzera. */
+    blockedAt: ts("blocked_at"),
+    blockReason: text("block_reason", { enum: SESSION_BLOCK_REASONS }),
+    /** Fase D: pertinenza e spiegazione generata (mai citazioni dell'utente). */
+    pertinence: text("pertinence", { enum: SESSION_PERTINENCES }).notNull().default("pending"),
+    classifiedThrough: ts("classified_through"),
+    explanation: text("explanation"),
+    explanationSource: text("explanation_source", { enum: ["llm", "fallback"] as const }),
+    explanationAt: ts("explanation_at"),
+  },
+  (t) => [
+    // una sola sessione chat aperta per conversazione
+    uniqueIndex("agent_sessions_open_conversation_uq").on(t.conversationId).where(sql`${t.endedAt} is null and ${t.conversationId} is not null`),
+    index("agent_sessions_started_idx").on(t.startedAt),
+    index("agent_sessions_user_idx").on(t.userId),
+    index("agent_sessions_open_idx").on(t.lastActivityAt).where(sql`${t.endedAt} is null`),
+  ],
+);
+
 export const operations = pgTable(
   "operations",
   {
@@ -873,9 +926,12 @@ export const usageEvents = pgTable(
     reconciledAt: ts("reconciled_at"),
     /** Identificativo di sessione del fornitore (Telnyx `call_session_id`): lega all'evento le gambe dei detail records. */
     providerSessionRef: text("provider_session_ref"),
+    /** Sessione dell'utente (`agent_sessions`) cui il consumo appartiene: solo l'uso dentro un suo turno o legato alla sua chiamata. */
+    sessionId: uuid("session_id").references(() => agentSessions.id, { onDelete: "set null" }),
   },
   (t) => [
     index("usage_events_operation_idx").on(t.operationId),
+    index("usage_events_session_idx").on(t.sessionId),
     index("usage_events_session_ref_idx").on(t.providerSessionRef),
     uniqueIndex("usage_events_dedupe_uq").on(t.provider, t.providerRef, t.metric),
   ],

@@ -26,6 +26,7 @@ import { checkPoolOf, matchByName, registerAssistantTools, resolveNamedField } f
 import { prepareAssistantVariables } from "../../channels/voice-variables";
 export { prepareAssistantVariables };
 import { runInOperation } from "../../metering";
+import { endVoiceSession, ensureVoiceSession, markVoiceBlocked, openOutboundSession, scheduleVoiceCounts } from "../../agent/sessions";
 import { answerCallWithAssistant, hangupCall, recordCallHangup, rejectCall, startAssistant, decodeClientState } from "../../metering/providers/telnyx";
 import { ProviderError } from "../../metering/providers/errors";
 
@@ -73,7 +74,12 @@ type CallPayload = {
 
 export async function onInitiated(p: CallPayload): Promise<void> {
   const callId = p.call_control_id!;
-  if (p.direction !== "incoming") return; // chiamata in uscita: la gestiamo noi
+  if (p.direction !== "incoming") {
+    // chiamata in uscita: la gestiamo noi; qui si completa solo la sessione (creata alla composizione) con l'id di sessione Telnyx
+    const outboxId = outboxIdOfCall(p);
+    if (outboxId) await openOutboundSession(callId, outboxId, p.call_session_id).catch((e) => console.error("[voice] outbound session failed:", (e as Error).message));
+    return;
+  }
   if (p.connection_id !== env.TELNYX_VOICE_APP_ID) {
     console.warn("[voice] ignored call for another connection");
     return;
@@ -85,13 +91,25 @@ export async function onInitiated(p: CallPayload): Promise<void> {
   console.log("[voice] inbound", { authorized, callerLast4: caller?.slice(-4) ?? "UNKNOWN" });
   const op = await ensureOperationFor({ channel: "voice", actorRole: "gestore" });
   const who = authorized && caller ? await identifyGestoreCaller(caller) : { userId: null, structureIds: [] };
+  // sessione vocale (docs/07, #72): solo le chiamate che rispondiamo (una rifiutata non costa e non e' una sessione)
+  if (authorized) {
+    await ensureVoiceSession({ callControlId: callId, telnyxSessionId: p.call_session_id, direction: "inbound", userId: who.userId, role: "gestore", structureId: who.structureIds[0] ?? null }).catch((e) =>
+      console.error("[voice] session create failed:", (e as Error).message),
+    );
+  }
   await setVoiceContext(callId, { direction: "incoming", operationId: op.operationId, operationType: op.type, gestoreUserId: who.userId, structureIds: who.structureIds, peerPhone: authorized && caller ? caller : undefined });
   if (authorized && caller) {
     await markActiveCall(caller, callId);
     // variabili pronte prima di rispondere: /init diventa una sola lettura, ben dentro i 1500 ms
     await prepareAssistantVariables(callId).catch((e) => console.error("[voice] prepareAssistantVariables (inbound) failed:", (e as Error).message));
   }
-  await runInOperation(op, () => (authorized ? answerCallWithAssistant(callId) : rejectCall(callId)));
+  try {
+    await runInOperation(op, () => (authorized ? answerCallWithAssistant(callId) : rejectCall(callId)));
+  } catch (e) {
+    // l'assistente non e' partito: la chiamata non e' stata risposta da noi
+    if (authorized) await markVoiceBlocked(callId, "voice_start_failed").catch(() => undefined);
+    throw e;
+  }
 }
 
 /**
@@ -124,6 +142,7 @@ export async function onAnswered(p: CallPayload): Promise<void> {
   const abort = async (why: string, e: unknown) => {
     console.error(`[voice] ${why}, hanging up:`, (e as Error).message);
     await setVoiceContext(callId, { startFailed: true }).catch(() => undefined);
+    await markVoiceBlocked(callId, "voice_start_failed").catch(() => undefined);
     await runInOperation(op, () => hangupCall(callId)).catch((err) => console.error("[voice] hangup after failed start:", (err as Error).message));
   };
   try {
@@ -166,9 +185,22 @@ export async function onHangup(p: CallPayload): Promise<void> {
   if (peer) await clearActiveCall(peer, callId).catch((e) => console.error("[voice] clearActiveCall failed:", (e as Error).message));
   await setVoiceContext(callId, { endedAt: new Date(end).toISOString() }).catch((e) => console.error("[voice] endedAt failed:", (e as Error).message));
 
-  const op = await ensureOperationFor({ outboxId, channel: "voice", actorRole: outboxId ? "system" : "gestore" });
-  await runInOperation(op, () => recordCallHangup(callId, seconds, direction, p.call_session_id));
+  // sessione: chiusa con la durata di conversazione; i messaggi si contano dalla trascrizione di Telnyx, dopo la risposta al webhook
+  try {
+    if (await endVoiceSession(callId, { talkSeconds: seconds, endedAt: new Date(end), telnyxSessionId: p.call_session_id })) {
+      if (seconds > 0) scheduleVoiceCounts(callId);
+    }
+  } catch (e) {
+    console.error("[voice] session close failed:", (e as Error).message);
+  }
 
+  const op = await ensureOperationFor({ outboxId, channel: "voice", actorRole: outboxId ? "system" : "gestore" });
+  // la sessione si chiude comunque: un errore dei consumi non deve lasciarla aperta
+  try {
+    await runInOperation(op, () => recordCallHangup(callId, seconds, direction, p.call_session_id));
+  } catch (e) {
+    console.error("[voice] recordCallHangup failed:", (e as Error).message);
+  }
   if (outboxId) {
     try {
       // chiusa da noi perché l'assistente non è partito: per il dominio è una chiamata senza risposta (si riprova)

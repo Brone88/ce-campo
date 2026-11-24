@@ -11,6 +11,7 @@ import { claimEvent } from "../../channels/events";
 import { onInboundText } from "../../channels/inbound";
 import { claimTelegramLink, findUserByTelegramId } from "../../channels/linking";
 import { inConversation, inShortOperation } from "../../channels/ops";
+import { countSessionMessage } from "../../agent/sessions";
 import { safeEqual } from "../../channels/secrets";
 import { deliverBookedReply } from "../../channels/booking-notice";
 import { ASK_CANCEL_REASON, CONFIRM_BY_REPLY, WHAT_CHANGED, checkFieldChoice, conflictConfirmText, conflictReportReply, GESTORE_REASON_EXTERNAL } from "../../channels/templates";
@@ -99,6 +100,9 @@ async function handleCallback(update: TgUpdate): Promise<void> {
     if (cb.message) await clearKeyboard(chatId, cb.message.message_id).catch(() => undefined);
   };
 
+  // il tocco e' un messaggio ricevuto e una risposta nella sessione dell'utente (consumi della risposta inclusi)
+  await inConversation({ userId, actorRole: role, channel: "telegram", externalKey: chatId }, async () => {
+  await countSessionMessage("in");
   try {
     let m: RegExpExecArray | null;
     if ((m = /^chk:([0-9a-f-]{36}):([yn])$/.exec(data))) {
@@ -152,6 +156,8 @@ async function handleCallback(update: TgUpdate): Promise<void> {
     await answerCallbackQuery(cb.id).catch(() => undefined);
     await sendMessage(chatId, MSG.problem()).catch(() => undefined);
   }
+  await countSessionMessage("out");
+  });
 }
 
 async function handleMessage(update: TgUpdate): Promise<void> {
@@ -183,12 +189,14 @@ async function handleMessage(update: TgUpdate): Promise<void> {
     return;
   }
   const role = await roleOf(userId);
-  await inConversation({ userId, actorRole: role, channel: "telegram" }, async () => {
+  await inConversation({ userId, actorRole: role, channel: "telegram", externalKey: chatId, text }, async () => {
     await recordInbound(update.update_id);
     if (role === "gestore") {
       // a field name typed by hand after the «sì»: resolved before the chat agent
       const r = await answerTypedField(userId, text, { userId, role, channel: "telegram" }, `tg:msg:${update.update_id}`, { channel: "telegram", externalKey: chatId });
       if (r.kind !== "none") {
+        await countSessionMessage("in");
+        await countSessionMessage("out");
         if (r.kind === "answered") await sendRecorded(chatId, userId, r.booked);
         else if (r.kind === "reask") await sendFieldChoice(chatId, r.needsField);
         else if (r.needsField) {

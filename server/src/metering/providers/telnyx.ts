@@ -75,6 +75,27 @@ export async function listDetailRecords(recordType: DetailRecordType, since: Dat
   return { records: out, truncated: true };
 }
 
+/**
+ * Messaggi della conversazione dell'assistente vocale di una chiamata (solo ruolo e testo: il chiamante non li conserva).
+ * La conversazione si trova dai metadati (`GET /ai/conversations?metadata->call_control_id=eq.<id>`, verificato su staging);
+ * poi `GET /ai/conversations/{id}/messages`. Null se la conversazione non c'e' ancora o Telnyx non risponde.
+ */
+export async function listAssistantMessages(callControlId: string): Promise<{ role: string; text: string | null }[] | null> {
+  const found = await telnyxRequest("GET", `/ai/conversations?${new URLSearchParams({ "metadata->call_control_id": `eq.${callControlId}` })}`, undefined, 15_000);
+  const conversationId = Array.isArray(found.data) ? found.data[0]?.id : undefined;
+  if (!conversationId) return null;
+  const out: { role: string; text: string | null }[] = [];
+  // `page[size]` / `page[number]` e `meta.total_pages` (verificati su staging)
+  for (let page = 1; page <= 50; page++) {
+    const qs = new URLSearchParams({ "page[size]": "100", "page[number]": String(page) });
+    const json = await telnyxRequest("GET", `/ai/conversations/${encodeURIComponent(String(conversationId))}/messages?${qs}`, undefined, 15_000);
+    if (!Array.isArray(json.data)) return page === 1 ? null : out;
+    for (const m of json.data as { role?: string; text?: string | null }[]) out.push({ role: String(m.role ?? ""), text: typeof m.text === "string" ? m.text : null });
+    if (page >= Number(json.meta?.total_pages ?? 1)) break;
+  }
+  return out;
+}
+
 /** Imposta il limite di chiamate in contemporanea del profilo vocale in uscita (Admin → Impostazioni). */
 export async function setOutboundConcurrentCallLimit(profileId: string, limit: number): Promise<void> {
   await telnyxRequest("PATCH", `/outbound_voice_profiles/${encodeURIComponent(profileId)}`, { concurrent_call_limit: limit }, 15_000);

@@ -11,6 +11,7 @@ import { claimEvent } from "../../channels/events";
 import { onInboundText } from "../../channels/inbound";
 import { completeWhatsAppLink, findUserByWhatsApp, normalizeWhatsAppCode } from "../../channels/linking";
 import { inConversation, inShortOperation } from "../../channels/ops";
+import { countSessionMessage } from "../../agent/sessions";
 import { normalizePhone } from "../../channels/phone";
 import { deliverBookedReply } from "../../channels/booking-notice";
 import { checkFieldChoice, checkFieldChoiceRows, ASK_CANCEL_REASON, CONFIRM_BY_REPLY, conflictConfirmText, conflictReportReply, WHAT_CHANGED } from "../../channels/templates";
@@ -124,7 +125,9 @@ async function handlePlayerTap(buttonId: string, from: string, userId: string, m
     const r = role === "player" ? await resolvePlayerTap(buttonId, userId, messageId) : null;
     if (!r && !PLAYER_TAP_PAYLOAD.test(buttonId)) return false;
     if (!r || r.kind === "stale") {
+      await countSessionMessage("in");
       await sendWhatsAppText(from, STALE_TAP_TEXT);
+      await countSessionMessage("out");
       return true;
     }
     const reply = await onInboundText({ channel: "whatsapp", user: { id: userId, role: "player" }, externalKey: from, text: r.tap.label, tap: r.tap });
@@ -217,14 +220,19 @@ async function processMessage(message: WaMessage): Promise<void> {
     return;
   }
   const role = await roleOf(userId);
-  await inConversation({ userId, actorRole: role, channel: "whatsapp" }, async () => {
+  await inConversation({ userId, actorRole: role, channel: "whatsapp", externalKey: from, text: text ?? undefined }, async () => {
     await recordWhatsAppInbound(messageId, buttonId ? "button" : "session");
     if (buttonId) {
       if ((role === "player" || PLAYER_TAP_PAYLOAD.test(buttonId)) && (await handlePlayerTap(buttonId, from, userId, messageId, role))) return;
-      return handleButton(buttonId, from, userId, messageId);
+      await countSessionMessage("in");
+      await handleButton(buttonId, from, userId, messageId);
+      return countSessionMessage("out");
     }
     if (!text) return;
-    if (role === "gestore" && (await handleTypedField(from, userId, messageId, text))) return;
+    if (role === "gestore" && (await handleTypedField(from, userId, messageId, text))) {
+      await countSessionMessage("in");
+      return countSessionMessage("out");
+    }
     const reply = await onInboundText({ channel: "whatsapp", user: { id: userId, role }, externalKey: from, text });
     const out = reply && "text" in reply ? reply.text : null;
     if (out?.trim()) await sendWhatsAppText(from, out.trim());
