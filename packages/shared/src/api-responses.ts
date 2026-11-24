@@ -525,6 +525,7 @@ const adminSettingsLoose = z.object({
   agentTurnsPerDay: z.number(),
   phoneConcurrentCalls: z.number(),
   phoneBusyDeferSec: z.number(),
+  usdEurRate: z.number(),
 });
 export const AdminSettingsSchema = z.object({ settings: adminSettingsLoose, defaults: adminSettingsLoose, version: z.number().int() });
 export type AdminSettings = z.infer<typeof AdminSettingsSchema>;
@@ -566,6 +567,7 @@ export const ReportOperationDetailSchema = z.object({
 export const ReportQualitySchema = z.object({
   missingByProviderReason: z.array(z.object({ provider: z.string(), reason: z.string(), count: z.number() })),
   eventsWithoutContext: z.number(),
+  unmatchedCostRecords: z.array(z.object({ recordType: z.string(), count: z.number() })),
   reconciliation: z.object({ operationsCostMicros: z.number(), eventsCostMicros: z.number(), diffMicros: z.number(), events: z.number() }),
 });
 export const ReportPriceListSchema = z.object({

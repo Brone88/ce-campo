@@ -28,6 +28,7 @@ export const envDefaults = (): AdminSettingsValues => ({
   agentTurnsPerDay: env.AGENT_TURNS_PER_DAY,
   phoneConcurrentCalls: env.PHONE_CONCURRENT_CALLS,
   phoneBusyDeferSec: env.PHONE_BUSY_DEFER_SEC,
+  usdEurRate: env.REPORT_USD_EUR_RATE,
 });
 
 /** Solo le chiavi note con valore valido; il resto viene scartato (con un avviso). */

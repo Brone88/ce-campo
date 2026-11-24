@@ -522,7 +522,7 @@ describe("campi della struttura (admin)", () => {
 });
 
 describe("impostazioni", () => {
-  const values = { gestoreCheckFallbackMinutes: 15, gestoreFieldChoiceMinutes: 10, phoneRetryIntervalMin: 10, phoneRetryMax: 3, accountDeletionGraceDays: 30, agentTurnsPerHour: 60, agentTurnsPerDay: 200, noticeAlertDays: 3, phoneConcurrentCalls: 3, phoneBusyDeferSec: 90 };
+  const values = { gestoreCheckFallbackMinutes: 15, gestoreFieldChoiceMinutes: 10, phoneRetryIntervalMin: 10, phoneRetryMax: 3, accountDeletionGraceDays: 30, agentTurnsPerHour: 60, agentTurnsPerDay: 200, noticeAlertDays: 3, phoneConcurrentCalls: 3, phoneBusyDeferSec: 90, usdEurRate: 0.92 };
   const data = { settings: { ...values, phoneRetryMax: 5 }, defaults: values, version: 4 };
   const render = () => renderAdmin(<AdminSettings />, { path: "/admin/impostazioni", route: "/admin/impostazioni" });
 
@@ -546,6 +546,22 @@ describe("impostazioni", () => {
     await user.click(screen.getByRole("button", { name: "Salva impostazioni" }));
     await waitFor(() => expect(last(calls, "PUT", "/admin/api/settings")?.body).toEqual({ ...data.settings, agentTurnsPerHour: 80, version: 4 }));
     expect(await screen.findByText("Impostazioni salvate.")).toBeInTheDocument();
+  });
+
+  test("il cambio USD → EUR si scrive con la virgola e parte come numero", async () => {
+    const user = userEvent.setup();
+    const calls = mockFetch({ ...ME, "GET /admin/api/settings": data, "PUT /admin/api/settings": { ...data, version: 5 } });
+    render();
+    const rate = await screen.findByLabelText("Cambio USD → EUR");
+    expect(rate).toHaveValue("0,92");
+    expect(screen.getByText(/Predefinito: 0,92\./)).toBeInTheDocument();
+    await user.clear(rate);
+    await user.type(rate, "0,95");
+    await user.click(screen.getByRole("button", { name: "Salva impostazioni" }));
+    await waitFor(() => expect(last(calls, "PUT", "/admin/api/settings")?.body).toEqual({ ...data.settings, usdEurRate: 0.95, version: 4 }));
+    await user.clear(rate);
+    await user.type(rate, "0,12345");
+    expect(await screen.findByText("Inserisci un numero tra 0,1 e 10, con la virgola per i decimali.")).toBeInTheDocument();
   });
 
   test("versione obsoleta: mostra il conflitto", async () => {

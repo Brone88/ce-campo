@@ -20,6 +20,7 @@ import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { CYCLE_ITEMS, type CycleItem, type CycleOutcome, type DataMode, type OutOfCycleKind } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
 import { ACTIVE_SEARCH } from "../../domain/slots";
+import { effectiveCost, effectiveCostOrNull, effectiveCostRaw, sumEffectiveCostSql } from "../../metering/cost";
 
 const { operations, usageEvents, searches, searchOptions, bookings, availabilityChecks, structures, conflicts } = schema;
 
@@ -83,7 +84,7 @@ export interface OutOfCycleRow {
 const PARENT_TYPES = new Set(["conversation_free", "booking_commit", "booking_notice", "conflict", "availability_check"]);
 
 const zeroItems = <T>(f: () => T) => Object.fromEntries(CYCLE_ITEMS.map((k) => [k, f()])) as Record<CycleItem, T>;
-const evCost = (e: { missing: boolean; costMicros: number | null }) => (e.missing ? 0 : (e.costMicros ?? 0));
+const evCost = effectiveCost;
 
 async function chunked<T, R>(ids: T[], fn: (part: T[]) => Promise<R[]>, size = 5000): Promise<R[]> {
   const out: R[] = [];
@@ -268,7 +269,7 @@ export async function buildCycleReport(f: CycleFilters, opts: { outOfCycle?: boo
         if (e.missing) itemEvents[item].missing += 1;
         const channel = o.type === "availability_check" ? (e.provider === "telnyx_voice" ? "voice" : (chk?.channel ?? "unknown")) : null;
         if (channel) itemChannels[item][channel] = (itemChannels[item][channel] ?? 0) + cost;
-        eventList.push({ id: e.id, at: e.occurredAt, operationId: o.id, operationType: o.type, provider: e.provider, metric: e.metric, quantity: e.quantity, unit: e.unit, costMicros: e.costMicros, missing: e.missing, missingReason: e.missingReason, channel, item });
+        eventList.push({ id: e.id, at: e.occurredAt, operationId: o.id, operationType: o.type, provider: e.provider, metric: e.metric, quantity: e.quantity, unit: e.unit, costMicros: effectiveCostOrNull(e), missing: e.missing, missingReason: e.missingReason, channel, item });
       }
     }
     eventList.sort((a, b) => a.at.getTime() - b.at.getTime() || a.id.localeCompare(b.id));
@@ -358,7 +359,7 @@ async function outOfCycle(f: CycleFilters, resolver: Resolver, shown: Set<string
     db
       .select({
         id: usageEvents.operationId,
-        cost: sql<string>`coalesce(sum(${usageEvents.costMicros}) filter (where ${usageEvents.missing} = false), 0)`,
+        cost: sql<string>`${sumEffectiveCostSql}`,
         n: sql<number>`count(*)::int`,
         miss: sql<number>`(count(*) filter (where ${usageEvents.missing} = true))::int`,
       })
@@ -391,7 +392,7 @@ async function outOfCycle(f: CycleFilters, resolver: Resolver, shown: Set<string
   });
   const [tot] = (
     await db.execute(
-      sql`select coalesce(sum(e.cost_micros) filter (where e.missing = false), 0)::bigint as c,
+      sql`select coalesce(sum(${sql.raw(effectiveCostRaw("e"))}) filter (where e.missing = false or e.actual_cost_micros is not null), 0)::bigint as c,
                  count(*)::int as n, (count(*) filter (where e.missing = true))::int as miss
           from usage_events e join operations on operations.id = e.operation_id
           where ${and(

@@ -24,6 +24,8 @@ export interface DomainConfig {
   phoneConcurrentCalls: number;
   /** Secondi di rinvio di una chiamata rifiutata da Telnyx per limite di chiamate simultanee (90042). */
   phoneBusyDeferSec: number;
+  /** Euro per un dollaro: conversione dei prezzi e dei costi reali in USD dei fornitori (docs/07 §3). */
+  usdEurRate: number;
   /** Richieste di spostamento (Trello #79/#80): off = endpoint «disabled», strumenti dell'agente e azioni web nascosti. */
   moveRequests: boolean;
   /** Fallback timezone when a structure does not define one. */
@@ -41,6 +43,7 @@ export const domainConfig: DomainConfig = {
   agentTurnsPerDay: env.AGENT_TURNS_PER_DAY,
   phoneConcurrentCalls: env.PHONE_CONCURRENT_CALLS,
   phoneBusyDeferSec: env.PHONE_BUSY_DEFER_SEC,
+  usdEurRate: env.REPORT_USD_EUR_RATE,
   moveRequests: env.MOVE_REQUESTS,
   timezone: "Europe/Rome",
 };

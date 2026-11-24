@@ -26,7 +26,7 @@ if (confirm !== dbName) fail(`--confirm "${confirm}" non corrisponde al database
 await runMigrations(db);
 await db.transaction(async (tx) => {
   await tx.execute(sql`truncate table change_requests, notices, conflicts, bookings, search_options, searches, availability_checks, availability_check_fields, slot_states,
-    external_events, delegation_slots, delegations, notifications_outbox, usage_events, operations, chat_messages, conversations restart identity`);
+    external_events, delegation_slots, delegations, notifications_outbox, provider_cost_records, usage_events, operations, chat_messages, conversations restart identity`);
   await tx.execute(sql`delete from idempotency_keys where coalesce(scope, '') not in ('admin_session', 'manager_invite')`);
 });
 const version = await seedPriceList();

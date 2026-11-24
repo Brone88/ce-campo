@@ -5,7 +5,8 @@ const pctFmt = new Intl.NumberFormat("it-IT", { style: "percent", maximumFractio
 /** Prezzo in centesimi (campi). */
 export const formatCents = (cents: number) => eurFmt.format(cents / 100);
 /** Costo in micro-euro (report): precisione fine perché i singoli eventi costano frazioni di centesimo. */
-export const formatMicros = (micros: number) => eurFine.format(micros / 1e6);
+export const formatMicros = (micros: number, currency = "EUR") =>
+  (currency === "EUR" ? eurFine : new Intl.NumberFormat("it-IT", { style: "currency", currency, minimumFractionDigits: 4, maximumFractionDigits: 6 })).format(micros / 1e6);
 export const formatPercent = (ratio: number) => pctFmt.format(ratio);
 
 export const formatDateTime = (iso: string, timeZone = "Europe/Rome") =>

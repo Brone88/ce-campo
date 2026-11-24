@@ -604,8 +604,13 @@ export const adminCopy = {
   "adm.st.delInfo": "Alla richiesta l'utente viene disconnesso da tutti i dispositivi. Se accede di nuovo prima della scadenza, la richiesta è annullata.",
   "adm.st.delDays": "Attesa prima dell'eliminazione (giorni)",
   "adm.st.delDaysHelp": "I giorni tra la richiesta dell'utente e l'eliminazione definitiva. Con 0 l'account è eliminato subito.",
+  "adm.st.costTitle": "Costi in dollari", // TODO(copy:adm)
+  "adm.st.costInfo": "Telnyx fattura in dollari. Il cambio serve a esprimere in euro i prezzi e i costi reali dei report.", // TODO(copy:adm)
+  "adm.st.usdEur": "Cambio USD → EUR", // TODO(copy:adm)
+  "adm.st.usdEurHelp": "Quanti euro vale un dollaro. Il nuovo cambio vale per i costi riconciliati dal prossimo aggiornamento orario: quelli già riconciliati restano al cambio di allora.", // TODO(copy:adm)
   "adm.st.default": "Predefinito: {n}.",
   "adm.st.range": "Inserisci un numero intero tra {min} e {max}.",
+  "adm.st.rangeDecimal": "Inserisci un numero tra {min} e {max}, con la virgola per i decimali.", // TODO(copy:adm)
   "adm.st.note": "I richiami, le chiamate in contemporanea e il limite dei messaggi valgono subito. Le attese, i giorni dell'eliminazione e la notifica degli avvisi valgono per le richieste e gli avvisi creati da ora in poi: le chiamate già programmate e le eliminazioni già richieste restano alla loro data.",
   "adm.st.save": "Salva impostazioni",
   "adm.st.saved": "Impostazioni salvate.",

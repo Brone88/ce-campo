@@ -862,10 +862,53 @@ export const usageEvents = pgTable(
     providerRef: text("provider_ref"),
     occurredAt: ts("occurred_at").notNull().defaultNow(),
     dataMode: text("data_mode", { enum: DATA_MODES }).notNull().default("demo"),
+    /**
+     * Costo reale dal fornitore (riconciliazione, docs/07 §3): `actualCostMicros` in micro-euro (cambio `usdEurRate`),
+     * `actualNativeMicros` + `actualCurrency` il valore grezzo. La stima (`costMicros`, `priceVersionId`) non si sovrascrive mai.
+     */
+    actualCostMicros: bigint("actual_cost_micros", { mode: "number" }),
+    actualNativeMicros: bigint("actual_native_micros", { mode: "number" }),
+    actualCurrency: text("actual_currency"),
+    actualSource: text("actual_source"),
+    reconciledAt: ts("reconciled_at"),
+    /** Identificativo di sessione del fornitore (Telnyx `call_session_id`): lega all'evento le gambe dei detail records. */
+    providerSessionRef: text("provider_session_ref"),
   },
   (t) => [
     index("usage_events_operation_idx").on(t.operationId),
+    index("usage_events_session_ref_idx").on(t.providerSessionRef),
     uniqueIndex("usage_events_dedupe_uq").on(t.provider, t.providerRef, t.metric),
+  ],
+);
+
+/**
+ * Righe dei detail records di Telnyx (docs/07 §3): solo i campi della whitelist, mai numeri di telefono.
+ * `usageEventId` e' nullo finche' la riga non trova il suo evento (non abbinata, contata in /report/quality).
+ */
+export const providerCostRecords = pgTable(
+  "provider_cost_records",
+  {
+    id: id(),
+    /** messaging | call-control | ai-voice-assistant | verify */
+    recordType: text("record_type").notNull(),
+    recordId: text("record_id").notNull(),
+    telnyxSessionId: text("telnyx_session_id"),
+    callControlId: text("call_control_id"),
+    direction: text("direction"),
+    billingType: text("billing_type"),
+    currency: text("currency").notNull(),
+    nativeMicros: bigint("native_micros", { mode: "number" }).notNull(),
+    rateMicros: bigint("rate_micros", { mode: "number" }),
+    billedSec: integer("billed_sec"),
+    occurredAt: ts("occurred_at").notNull(),
+    usageEventId: uuid("usage_event_id").references(() => usageEvents.id, { onDelete: "set null" }),
+    fetchedAt: ts("fetched_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("provider_cost_records_uq").on(t.recordType, t.recordId),
+    index("provider_cost_records_session_idx").on(t.telnyxSessionId),
+    index("provider_cost_records_occurred_idx").on(t.occurredAt),
+    index("provider_cost_records_event_idx").on(t.usageEventId),
   ],
 );
 

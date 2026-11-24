@@ -68,9 +68,17 @@ describe("admin settings", () => {
     expect(domainConfig.phoneRetryMax).toBe(2);
   });
 
+  it("usdEurRate accepts decimals, is stored as an override and reaches domainConfig", async () => {
+    const agent = await adminAgent();
+    const r = await agent.put("/admin/api/settings").send({ ...envDefaults(), usdEurRate: 0.9234, version: 1 });
+    expect(r.status).toBe(200);
+    expect((await row()).values).toEqual({ usdEurRate: 0.9234 });
+    expect(domainConfig.usdEurRate).toBe(0.9234);
+  });
+
   it("out-of-bounds, non-integer and missing values are a 400", async () => {
     const agent = await adminAgent();
-    for (const bad of [{ phoneRetryMax: 11 }, { gestoreCheckFallbackMinutes: 0 }, { agentTurnsPerDay: 10001 }, { accountDeletionGraceDays: 1.5 }, { phoneRetryIntervalMin: "5" }, { phoneBusyDeferSec: 29 }, { phoneBusyDeferSec: 601 }, { phoneConcurrentCalls: 0 }, { phoneConcurrentCalls: 11 }]) {
+    for (const bad of [{ phoneRetryMax: 11 }, { gestoreCheckFallbackMinutes: 0 }, { agentTurnsPerDay: 10001 }, { accountDeletionGraceDays: 1.5 }, { phoneRetryIntervalMin: "5" }, { phoneBusyDeferSec: 29 }, { phoneBusyDeferSec: 601 }, { phoneConcurrentCalls: 0 }, { phoneConcurrentCalls: 11 }, { usdEurRate: 0.05 }, { usdEurRate: 0.12345 }, { usdEurRate: 11 }, { usdEurRate: "0.9" }]) {
       const r = await agent.put("/admin/api/settings").send({ ...envDefaults(), ...bad, version: 1 });
       expect(r.status).toBe(400);
       expect(r.body.error).toBe("invalid_request");

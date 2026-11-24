@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
+import { eq } from "drizzle-orm";
 import { env, SERVER_ROOT } from "../config/env";
 import { db, schema } from "./client";
 
@@ -24,7 +25,13 @@ export async function seedPriceList(): Promise<string> {
     }[];
   };
   const contentHash = createHash("sha256").update(JSON.stringify(json.entries)).digest("hex");
+  // le voci Telnyx osservate dall'API (source `telnyx-api`) battono quelle del file: una versione nuova del JSON,
+  // piu' recente per validFrom, non deve oscurarle (lookupPrice sceglie la voce piu' recente)
+  const observed = new Set(
+    (await db.select().from(priceList).where(eq(priceList.source, "telnyx-api"))).map((p) => `${p.provider}|${p.metric}|${p.model}`),
+  );
   for (const e of json.entries) {
+    if (observed.has(`${e.provider}|${e.metric}|${e.model ?? ""}`)) continue;
     await db
       .insert(priceList)
       .values({

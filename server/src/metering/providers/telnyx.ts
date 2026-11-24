@@ -10,19 +10,19 @@ import { ProviderError } from "./errors";
 const BASE = "https://api.telnyx.com/v2";
 
 /** La richiesta verso Telnyx con l'errore completo. */
-async function telnyxRequest(method: "POST" | "PATCH", path: string, body: unknown, timeoutMs: number): Promise<{ data?: Record<string, any> }> {
+async function telnyxRequest(method: "GET" | "POST" | "PATCH", path: string, body: unknown, timeoutMs: number): Promise<{ data?: any; meta?: Record<string, any> }> {
   let res: Response;
   try {
     res = await fetch(`${BASE}${path}`, {
       method,
       headers: { Authorization: `Bearer ${env.TELNYX_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: method === "GET" ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
     throw new ProviderError(`Telnyx ${path} network error: ${(e as Error).message}`, "telnyx", true);
   }
-  const json = (await res.json().catch(() => ({}))) as { data?: Record<string, any>; errors?: { code?: string; title?: string; detail?: string; meta?: unknown }[] };
+  const json = (await res.json().catch(() => ({}))) as { data?: any; meta?: Record<string, any>; errors?: { code?: string; title?: string; detail?: string; meta?: unknown }[] };
   if (!res.ok) {
     const err = json.errors?.[0];
     // Motivo completo (code, title, detail, poi meta): last_error dell'outbox e' tagliato a 500 caratteri.
@@ -40,6 +40,40 @@ async function telnyxRequest(method: "POST" | "PATCH", path: string, body: unkno
 
 /** Esportata per i test: la POST misurata verso Telnyx con l'errore completo. */
 export const telnyxPost = (path: string, body: unknown, timeoutMs = 15_000) => telnyxRequest("POST", path, body, timeoutMs);
+
+/* ───────────────────────── Detail records (costi reali, docs/07 §3) ───────────────────────── */
+
+export type DetailRecordType = "messaging" | "call-control" | "ai-voice-assistant" | "verify";
+
+/** Il filtro per data cambia da tipo a tipo: il campo sbagliato e' un 400 («Field 'created_at' is not valid for record_type…»). */
+const DATE_FIELD: Record<DetailRecordType, "created_at" | "started_at"> = {
+  messaging: "created_at",
+  "call-control": "started_at",
+  "ai-voice-assistant": "created_at",
+  verify: "created_at",
+};
+/** Telnyx limita la pagina a 50 record (un page[size] maggiore viene ignorato). */
+export const DETAIL_RECORDS_PAGE_SIZE = 50;
+/** Tetto di sicurezza alle pagine lette per tipo in un giro. */
+const DETAIL_RECORDS_MAX_PAGES = 200;
+
+/** Tutti i detail records di un tipo creati da `since`, seguendo `meta.total_pages`. */
+export async function listDetailRecords(recordType: DetailRecordType, since: Date): Promise<{ records: Record<string, any>[]; truncated: boolean }> {
+  const out: Record<string, any>[] = [];
+  for (let page = 1; page <= DETAIL_RECORDS_MAX_PAGES; page++) {
+    const qs = new URLSearchParams({
+      "filter[record_type]": recordType,
+      [`filter[${DATE_FIELD[recordType]}][gte]`]: since.toISOString(),
+      "page[size]": String(DETAIL_RECORDS_PAGE_SIZE),
+      "page[number]": String(page),
+    });
+    const json = await telnyxRequest("GET", `/detail_records?${qs}`, undefined, 30_000);
+    out.push(...(Array.isArray(json.data) ? json.data : []));
+    if (page >= Number(json.meta?.total_pages ?? 0)) return { records: out, truncated: false };
+  }
+  // tetto di pagine raggiunto con altre pagine ancora da leggere: il chiamante lo segnala come errore
+  return { records: out, truncated: true };
+}
 
 /** Imposta il limite di chiamate in contemporanea del profilo vocale in uscita (Admin → Impostazioni). */
 export async function setOutboundConcurrentCallLimit(profileId: string, limit: number): Promise<void> {
@@ -214,19 +248,19 @@ export async function hangupCall(callControlId: string): Promise<void> {
 
 /**
  * Durata connessa dall'evento call.hangup. Tentativo senza risposta = 0 secondi (evento, non assenza).
- * Il costo dell'AI assistant non e' esposto nei webhook: `missing`, mai 0 (docs/07 §3).
+ * Il costo dell'AI assistant non e' esposto nei webhook: stimato a minuto dal listino (voci `telnyx-api`),
+ * `missing` (mai 0) se manca il prezzo; il costo reale arriva dalla riconciliazione (docs/07 §3).
  */
-export async function recordCallHangup(callControlId: string, seconds: number, direction: string): Promise<void> {
-  await recordUsage({ provider: "telnyx_voice", metric: "call_seconds", quantity: Math.max(0, seconds), unit: "second", model: direction, providerRef: callControlId });
+export async function recordCallHangup(callControlId: string, seconds: number, direction: string, sessionId?: string): Promise<void> {
+  await recordUsage({ provider: "telnyx_voice", metric: "call_seconds", quantity: Math.max(0, seconds), unit: "second", model: direction, providerRef: callControlId, providerSessionRef: sessionId });
   if (seconds > 0) {
     await recordUsage({
       provider: "telnyx_voice",
       metric: "ai_assistant_cost",
-      quantity: 0,
+      quantity: seconds,
       unit: "second",
       providerRef: callControlId,
-      missing: true,
-      missingReason: "provider_not_exposed",
+      missingIfNoPrice: "provider_not_exposed",
     });
   }
 }

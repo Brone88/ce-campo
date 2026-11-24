@@ -312,10 +312,19 @@ export const ADMIN_SETTINGS_BOUNDS = {
   agentTurnsPerDay: { min: 1, max: 10000 },
   phoneConcurrentCalls: { min: 1, max: 10 },
   phoneBusyDeferSec: { min: 30, max: 600 },
-} as const;
+  /** Frazionario (decimali ammessi): euro per un dollaro, per i costi in USD dei fornitori (docs/07 §3). */
+  usdEurRate: { min: 0.1, max: 10, decimals: 4 },
+} as const satisfies Record<string, { min: number; max: number; decimals?: number }>;
 export type AdminSettingKey = keyof typeof ADMIN_SETTINGS_BOUNDS;
 export const ADMIN_SETTING_KEYS = Object.keys(ADMIN_SETTINGS_BOUNDS) as AdminSettingKey[];
-export const adminSettingSchema = (key: AdminSettingKey) => z.number().int().min(ADMIN_SETTINGS_BOUNDS[key].min).max(ADMIN_SETTINGS_BOUNDS[key].max);
+/** Cifre decimali ammesse per l'impostazione (0 = solo interi). */
+export const adminSettingDecimals = (key: AdminSettingKey): number => (ADMIN_SETTINGS_BOUNDS[key] as { decimals?: number }).decimals ?? 0;
+export const adminSettingSchema = (key: AdminSettingKey) => {
+  const n = z.number().min(ADMIN_SETTINGS_BOUNDS[key].min).max(ADMIN_SETTINGS_BOUNDS[key].max);
+  const d = adminSettingDecimals(key);
+  // con decimali: al massimo `d` cifre dopo la virgola
+  return d ? n.refine((v) => Math.abs(v * 10 ** d - Math.round(v * 10 ** d)) < 1e-6, `at most ${d} decimals`) : n.int();
+};
 export const AdminSettingsValuesSchema = z.object({
   gestoreCheckFallbackMinutes: adminSettingSchema("gestoreCheckFallbackMinutes"),
   gestoreFieldChoiceMinutes: adminSettingSchema("gestoreFieldChoiceMinutes"),
@@ -327,6 +336,7 @@ export const AdminSettingsValuesSchema = z.object({
   agentTurnsPerDay: adminSettingSchema("agentTurnsPerDay"),
   phoneConcurrentCalls: adminSettingSchema("phoneConcurrentCalls"),
   phoneBusyDeferSec: adminSettingSchema("phoneBusyDeferSec"),
+  usdEurRate: adminSettingSchema("usdEurRate"),
 });
 export const AdminSettingsUpdateSchema = AdminSettingsValuesSchema.extend({ version: z.number().int().positive() });
 export type AdminSettingsValues = z.infer<typeof AdminSettingsValuesSchema>;

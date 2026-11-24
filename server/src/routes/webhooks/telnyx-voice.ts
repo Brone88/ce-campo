@@ -60,6 +60,7 @@ export async function isAuthorizedCaller(caller: string | null): Promise<boolean
 
 type CallPayload = {
   call_control_id?: string;
+  call_session_id?: string;
   connection_id?: string;
   direction?: string;
   from?: string;
@@ -166,7 +167,7 @@ export async function onHangup(p: CallPayload): Promise<void> {
   await setVoiceContext(callId, { endedAt: new Date(end).toISOString() }).catch((e) => console.error("[voice] endedAt failed:", (e as Error).message));
 
   const op = await ensureOperationFor({ outboxId, channel: "voice", actorRole: outboxId ? "system" : "gestore" });
-  await runInOperation(op, () => recordCallHangup(callId, seconds, direction));
+  await runInOperation(op, () => recordCallHangup(callId, seconds, direction, p.call_session_id));
 
   if (outboxId) {
     try {

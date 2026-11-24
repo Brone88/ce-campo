@@ -4,7 +4,7 @@
  */
 import { randomInt } from "node:crypto";
 import { beforeEach, vi } from "vitest";
-import { assistantStartFailures, fakeGeocode, fakeReverseGeocode, fakeId, resetSent, sent, takeFailure } from "../fakes/providers";
+import { assistantStartFailures, detailRecords, fakeGeocode, fakeReverseGeocode, fakeId, resetSent, sent, takeFailure } from "../fakes/providers";
 
 vi.mock("../../src/metering/providers/resend", () => ({
   setResendClient: () => undefined,
@@ -80,6 +80,10 @@ vi.mock("../../src/metering/providers/telnyx", async (importOriginal) => ({
     const failure = assistantStartFailures.shift();
     if (failure) throw failure;
     sent.assistantStarts.push({ callControlId, dynamicVariables });
+  },
+  async listDetailRecords(type: keyof typeof detailRecords) {
+    takeFailure("detail_records");
+    return { records: detailRecords[type], truncated: false };
   },
   async setOutboundConcurrentCallLimit(profileId: string, limit: number) {
     takeFailure("concurrent_limit");

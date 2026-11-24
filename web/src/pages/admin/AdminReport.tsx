@@ -303,7 +303,7 @@ export function AdminReport() {
                             <td>{String(e.provider ?? "")}</td>
                             <td>{[e.metric, e.model].filter(Boolean).join(" · ")}</td>
                             <td>{String(e.unit ?? "")}</td>
-                            <td className={ui.num}>{typeof e.unitPriceMicros === "number" ? formatMicros(e.unitPriceMicros) : ""}</td>
+                            <td className={ui.num}>{typeof e.unitPriceMicros === "number" ? formatMicros(e.unitPriceMicros, typeof e.currency === "string" ? e.currency : "EUR") : ""}</td>
                           </tr>
                         ))}
                       </tbody>

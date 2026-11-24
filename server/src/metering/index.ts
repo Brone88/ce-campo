@@ -17,6 +17,7 @@ import type {
 } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { env } from "../config/env";
+import { domainConfig } from "../domain/config";
 
 export interface OperationLinks {
   structureId?: string | null;
@@ -145,11 +146,15 @@ export interface UsageInput {
   unit: string;
   model?: string;
   providerRef?: string;
+  /** Identificativo di sessione del fornitore (Telnyx call_session_id), per abbinare i costi reali. */
+  providerSessionRef?: string;
   /** Set when the provider does not expose the value: never record it as zero (docs/07). */
   missing?: boolean;
   missingReason?: string;
   /** Count-only metric whose list price may be absent: cost is 0 instead of `no_price` (docs/07 §3). */
   zeroCostIfNoPrice?: boolean;
+  /** Without a list price the event is `missing` with this reason (quantity kept), not `no_price`: the real cost may arrive by reconciliation. */
+  missingIfNoPrice?: string;
   occurredAt?: Date;
 }
 
@@ -178,10 +183,12 @@ export async function recordUsage(input: UsageInput, fallback?: Omit<OperationIn
     ctx = await ensureConversationOperation(fallback ?? { actorRole: "system", channel: "system" });
   }
   const price = await lookupPrice(input.provider, input.metric, input.model ?? "");
-  const costMicros = input.missing
+  const missingNoPrice = !input.missing && !price && input.missingIfNoPrice !== undefined;
+  const missing = input.missing || missingNoPrice;
+  const costMicros = missing
     ? null
     : price
-      ? Math.round((input.quantity * price.unitPriceMicros) / listUnitSize(price.unit, input.unit))
+      ? Math.round((input.quantity * toEurMicros(price.unitPriceMicros, price.currency)) / listUnitSize(price.unit, input.unit))
       : input.zeroCostIfNoPrice
         ? 0
         : null;
@@ -196,17 +203,25 @@ export async function recordUsage(input: UsageInput, fallback?: Omit<OperationIn
       model: input.model ?? null,
       priceVersionId: price?.id ?? null,
       costMicros,
-      missing: input.missing ?? false,
+      missing,
       missingReason: input.missing
         ? (input.missingReason ?? "not_exposed")
-        : price || input.zeroCostIfNoPrice
-          ? null
-          : "no_price",
+        : missingNoPrice
+          ? input.missingIfNoPrice
+          : price || input.zeroCostIfNoPrice
+            ? null
+            : "no_price",
       providerRef: input.providerRef ?? null,
+      providerSessionRef: input.providerSessionRef ?? null,
       occurredAt: input.occurredAt ?? new Date(),
       dataMode: defaultDataMode(),
     })
     .onConflictDoNothing();
+}
+
+/** Prezzo di listino in micro-euro: i listini in USD (Telnyx, OpenAI) passano dal cambio dell'impostazione `usdEurRate`. */
+export function toEurMicros(micros: number, currency: string): number {
+  return currency === "USD" ? micros * domainConfig.usdEurRate : micros;
 }
 
 async function lookupPrice(provider: UsageProvider, metric: string, model: string) {

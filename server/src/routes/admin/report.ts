@@ -8,6 +8,8 @@ import { CYCLE_ITEMS, CYCLE_OUTCOMES, type CycleOutcome, type DataMode, type Ope
 import { env } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { defaultDataMode } from "../../metering";
+import { ReconcileBusyError, reconcileTelnyxCosts, unmatchedCostRecords } from "../../metering/reconcile-telnyx";
+import { effectiveCost, effectiveCostOrNull, sumEffectiveCostSql } from "../../metering/cost";
 import { adminError } from "./auth";
 import { buildCycleReport, cycleCoverage, useCaseAggregates, type CycleData } from "./cycles";
 
@@ -86,7 +88,7 @@ async function loadOps(f: Filters, limit?: number): Promise<OpAgg[]> {
   const base = db
     .select({
       op: operations,
-      cost: sql<string>`coalesce(sum(${usageEvents.costMicros}) filter (where ${usageEvents.missing} = false), 0)`,
+      cost: sql<string>`${sumEffectiveCostSql}`,
       events: sql<number>`count(${usageEvents.id})::int`,
       missingEvents: sql<number>`(count(${usageEvents.id}) filter (where ${usageEvents.missing} = true))::int`,
     })
@@ -241,7 +243,7 @@ export function adminReportRouter(): Router {
       .orderBy(usageEvents.occurredAt);
     const [st] = op.structureId ? await db.select({ name: structures.name }).from(structures).where(eq(structures.id, op.structureId)) : [];
     const markup = q(req, "markup") !== undefined ? Number(q(req, "markup")) : env.REPORT_MARKUP;
-    const cost = events.reduce((s, x) => s + (x.e.missing ? 0 : (x.e.costMicros ?? 0)), 0);
+    const cost = events.reduce((s, x) => s + effectiveCost(x.e), 0);
     res.json({
       operation: {
         id: op.id,
@@ -269,7 +271,7 @@ export function adminReportRouter(): Router {
         unit: x.e.unit,
         model: x.e.model,
         priceVersion: x.version ?? null,
-        costMicros: x.e.costMicros,
+        costMicros: effectiveCostOrNull(x.e),
         missing: x.e.missing,
         missingReason: x.e.missingReason,
         providerRef: x.e.providerRef,
@@ -345,7 +347,7 @@ export function adminReportRouter(): Router {
     const perOp = new Map<string, { cost: number; n: number; miss: number }>();
     for (const e of cycle.eventList) {
       const a = perOp.get(e.operationId) ?? perOp.set(e.operationId, { cost: 0, n: 0, miss: 0 }).get(e.operationId)!;
-      a.cost += e.missing ? 0 : (e.costMicros ?? 0);
+      a.cost += e.costMicros ?? 0; // gia effettivo (reale se riconciliato), null se mancante
       a.n += 1;
       if (e.missing) a.miss += 1;
     }
@@ -421,7 +423,7 @@ export function adminReportRouter(): Router {
       .where(and(whereOf(f), eq(usageEvents.missing, true)))
       .groupBy(usageEvents.provider, usageEvents.missingReason);
     const [evTotal] = await db
-      .select({ cost: sql<string>`coalesce(sum(${usageEvents.costMicros}) filter (where ${usageEvents.missing} = false), 0)`, n: sql<number>`count(*)::int` })
+      .select({ cost: sql<string>`${sumEffectiveCostSql}`, n: sql<number>`count(*)::int` })
       .from(usageEvents)
       .innerJoin(operations, eq(operations.id, usageEvents.operationId))
       .where(whereOf(f));
@@ -432,8 +434,20 @@ export function adminReportRouter(): Router {
     res.json({
       missingByProviderReason: missing.map((m) => ({ provider: m.provider, reason: m.reason ?? "unknown", count: m.n })),
       eventsWithoutContext: noContext,
+      // detail records Telnyx senza evento di consumo (docs/07 §3), nel periodo
+      unmatchedCostRecords: await unmatchedCostRecords(f.from, f.to),
       reconciliation: { operationsCostMicros: opsCost, eventsCostMicros: Number(evTotal?.cost ?? 0), diffMicros: opsCost - Number(evTotal?.cost ?? 0), events: evTotal?.n ?? 0 },
     });
+  });
+
+  /** Giro di riconciliazione dei costi reali Telnyx a mano (lo stesso del job orario). */
+  r.post("/report/reconcile", async (req, res) => {
+    if (!env.TELNYX_API_KEY) throw adminError(503, "telnyx_not_configured", "Telnyx non è configurato.");
+    const result = await reconcileTelnyxCosts().catch((e) => {
+      throw e instanceof ReconcileBusyError ? adminError(409, "reconcile_running", "Un aggiornamento dei costi è già in corso.") : e;
+    });
+    await db.insert(eventsAudit).values({ type: "report.reconcile", actorRole: "admin", entityType: "report", payload: { operator: req.admin?.email ?? null, updated: result.updated, matched: result.matched, unmatched: result.unmatched, priceVersion: result.priceVersion } });
+    res.json(result);
   });
 
   r.get("/report/price-list", async (_req, res) => {
@@ -493,7 +507,7 @@ export function adminReportRouter(): Router {
         : [];
       for (const x of evs) {
         lines.push(
-          [x.e.id, x.e.operationId, x.t, x.e.provider, x.e.metric, x.e.quantity, x.e.unit, x.e.model, x.e.priceVersionId, x.version, x.e.costMicros == null ? "" : eur(x.e.costMicros), x.e.missing, x.e.missingReason, x.e.occurredAt.toISOString(), x.e.dataMode, f.markup]
+          [x.e.id, x.e.operationId, x.t, x.e.provider, x.e.metric, x.e.quantity, x.e.unit, x.e.model, x.e.priceVersionId, x.version, effectiveCostOrNull(x.e) == null ? "" : eur(effectiveCostOrNull(x.e)!), x.e.missing, x.e.missingReason, x.e.occurredAt.toISOString(), x.e.dataMode, f.markup]
             .map(esc)
             .join(";"),
         );

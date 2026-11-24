@@ -1,6 +1,6 @@
 import { Fragment, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ADMIN_SETTINGS_BOUNDS, type AdminSettingKey } from "@cecampo/shared";
+import { ADMIN_SETTINGS_BOUNDS, adminSettingDecimals, type AdminSettingKey } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
@@ -25,6 +25,7 @@ const LABELS: Record<AdminSettingKey, { label: CopyKey; help: CopyKey }> = {
   noticeAlertDays: { label: "adm.st.noticeDays", help: "adm.st.noticeDaysHelp" },
   phoneConcurrentCalls: { label: "adm.st.concurrent", help: "adm.st.concurrentHelp" },
   phoneBusyDeferSec: { label: "adm.st.busyDefer", help: "adm.st.busyDeferHelp" },
+  usdEurRate: { label: "adm.st.usdEur", help: "adm.st.usdEurHelp" },
 };
 
 const CARDS: Array<{ title: CopyKey; info: CopyKey; lede?: CopyKey; keys: AdminSettingKey[] }> = [
@@ -34,6 +35,7 @@ const CARDS: Array<{ title: CopyKey; info: CopyKey; lede?: CopyKey; keys: AdminS
   { title: "adm.st.capTitle", info: "adm.st.capInfo", lede: "adm.st.capLede", keys: ["agentTurnsPerHour", "agentTurnsPerDay"] },
   { title: "adm.st.noticeTitle", info: "adm.st.noticeInfo", keys: ["noticeAlertDays"] },
   { title: "adm.st.delTitle", info: "adm.st.delInfo", keys: ["accountDeletionGraceDays"] },
+  { title: "adm.st.costTitle", info: "adm.st.costInfo", keys: ["usdEurRate"] },
 ];
 
 const errorCopy = (code: string | undefined): CopyKey =>
@@ -41,21 +43,31 @@ const errorCopy = (code: string | undefined): CopyKey =>
 
 const KEYS = Object.keys(ADMIN_SETTINGS_BOUNDS) as AdminSettingKey[];
 
+/** Valore dal campo: l'italiano scrive la virgola. */
+const parseDraft = (raw: string) => Number(raw.replace(",", "."));
+/** Valore da mostrare: con i decimali arrotondato a quelli ammessi, con la virgola. */
+const showValue = (key: AdminSettingKey, n: number) => {
+  const decimals = adminSettingDecimals(key);
+  return decimals ? String(Number(n.toFixed(decimals))).replace(".", ",") : String(n);
+};
+
 const isValid = (key: AdminSettingKey, raw: string) => {
-  const n = Number(raw);
+  const n = parseDraft(raw);
   const { min, max } = ADMIN_SETTINGS_BOUNDS[key];
-  return /^\d+$/.test(raw) && n >= min && n <= max;
+  const decimals = adminSettingDecimals(key);
+  const shape = decimals ? new RegExp(String.raw`^\d+([.,]\d{1,${decimals}})?$`) : /^\d+$/;
+  return shape.test(raw) && n >= min && n <= max;
 };
 
 function SettingsForm({ data }: { data: AdminSettings }) {
   const t = useCopy();
   const toast = useToast();
   const qc = useQueryClient();
-  const [draft, setDraft] = useState<Draft>(() => Object.fromEntries(KEYS.map((k) => [k, String(data.settings[k])])) as Draft);
+  const [draft, setDraft] = useState<Draft>(() => Object.fromEntries(KEYS.map((k) => [k, showValue(k, data.settings[k])])) as Draft);
   const allValid = KEYS.every((k) => isValid(k, draft[k]));
 
   const save = useMutation({
-    mutationFn: () => adminApi.saveSettings(Object.fromEntries(KEYS.map((k) => [k, Number(draft[k])])) as AdminSettings["settings"], data.version),
+    mutationFn: () => adminApi.saveSettings(Object.fromEntries(KEYS.map((k) => [k, parseDraft(draft[k])])) as AdminSettings["settings"], data.version),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["admin", "settings"] });
       toast(t("adm.st.saved"));
@@ -69,14 +81,14 @@ function SettingsForm({ data }: { data: AdminSettings }) {
   const field = (key: AdminSettingKey) => {
     const { min, max } = ADMIN_SETTINGS_BOUNDS[key];
     const valid = isValid(key, draft[key]);
-    const n = Number(draft[key]);
+    const n = parseDraft(draft[key]);
     const help = key === "phoneRetryMax" ? (valid ? t(LABELS[key].help, { n, total: n + 1 }) : "") : t(LABELS[key].help);
     return (
       <Fragment key={key}>
-        <FieldBox label={t(LABELS[key].label)} error={valid ? undefined : t("adm.st.range", { min, max })}>
-          {(id) => <FieldInput id={id} type="number" step="1" required value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />}
+        <FieldBox label={t(LABELS[key].label)} error={valid ? undefined : t(adminSettingDecimals(key) ? "adm.st.rangeDecimal" : "adm.st.range", { min: showValue(key, min), max: showValue(key, max) })}>
+          {(id) => <FieldInput id={id} type={adminSettingDecimals(key) ? "text" : "number"} inputMode={adminSettingDecimals(key) ? "decimal" : undefined} step={adminSettingDecimals(key) ? undefined : "1"} required value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />}
         </FieldBox>
-        <p className={ui.small}>{[help, t("adm.st.default", { n: data.defaults[key] })].filter(Boolean).join(" ")}</p>
+        <p className={ui.small}>{[help, t("adm.st.default", { n: showValue(key, data.defaults[key]) })].filter(Boolean).join(" ")}</p>
       </Fragment>
     );
   };

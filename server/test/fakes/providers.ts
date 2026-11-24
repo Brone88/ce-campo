@@ -34,7 +34,7 @@ export interface PlacedCall {
   callControlId: string;
 }
 
-export type FailableTransport = "email" | "whatsapp" | "telegram" | "call" | "verify" | "verify_check" | "geocode" | "concurrent_limit";
+export type FailableTransport = "email" | "whatsapp" | "telegram" | "call" | "verify" | "verify_check" | "geocode" | "concurrent_limit" | "detail_records";
 
 export const sent = {
   emails: [] as SentEmail[],
@@ -49,6 +49,14 @@ export const sent = {
   geocodes: [] as { q: string; kind: "address" | "place"; bias?: { lat: number; lng: number } }[],
   reverseGeocodes: [] as { lat: number; lng: number }[],
   concurrentLimits: [] as { profileId: string; limit: number }[],
+};
+
+/** Detail records di Telnyx (GET /v2/detail_records) per tipo, letti da `listDetailRecords` nei test. */
+export const detailRecords: Record<"messaging" | "call-control" | "ai-voice-assistant" | "verify", Record<string, unknown>[]> = {
+  messaging: [],
+  "call-control": [],
+  "ai-voice-assistant": [],
+  verify: [],
 };
 
 export interface FakeGeoResult {
@@ -126,6 +134,7 @@ export function resetSent(): void {
   sent.reverseGeocodes.length = 0;
   sent.concurrentLimits.length = 0;
   sent.deletedConversations.length = 0;
+  for (const k of Object.keys(detailRecords) as (keyof typeof detailRecords)[]) detailRecords[k].length = 0;
   for (const k of Object.keys(failNext)) delete failNext[k as FailableTransport];
   assistantStartFailures.length = 0;
 }

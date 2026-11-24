@@ -5,6 +5,7 @@
 import { PgBoss } from "pg-boss";
 import { env } from "../config/env";
 import { runVoiceHangup } from "../channels/voice-hangup";
+import { ReconcileBusyError, reconcileTelnyxCosts } from "../metering/reconcile-telnyx";
 import { ProviderError } from "../metering/providers/errors";
 import { recordConflictClosed } from "../agent/orchestrator";
 import { sweepSessionCleanups } from "../agent/cleanup";
@@ -16,6 +17,7 @@ export const QUEUE_VOICE_HANGUP = "voice-hangup";
 export const QUEUE_SWEEP = "check-fallback-sweep";
 export const QUEUE_SESSION_CLEANUP = "session-cleanup-sweep";
 export const QUEUE_ACCOUNT_DELETION = "account-deletion-sweep";
+export const QUEUE_TELNYX_COST_RECONCILE = "telnyx-cost-reconcile";
 
 let boss: PgBoss | undefined;
 
@@ -31,6 +33,7 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   await b.createQueue(QUEUE_SWEEP);
   await b.createQueue(QUEUE_SESSION_CLEANUP);
   await b.createQueue(QUEUE_ACCOUNT_DELETION);
+  await b.createQueue(QUEUE_TELNYX_COST_RECONCILE);
 
   await b.work<{ checkId: string }>(QUEUE_CHECK_FALLBACK, async (jobs) => {
     for (const job of jobs) await runCheckFallback(job.data.checkId);
@@ -81,6 +84,19 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
     await sweepDueAccountDeletions();
   });
   await b.schedule(QUEUE_ACCOUNT_DELETION, "0 * * * *");
+
+  // costi reali Telnyx (docs/07 §3): ogni ora, finestra di 48 ore; senza chiave Telnyx (dev) non c'e' nulla da leggere
+  await b.work(QUEUE_TELNYX_COST_RECONCILE, async () => {
+    if (!env.TELNYX_API_KEY) return;
+    try {
+      const r = await reconcileTelnyxCosts();
+      console.log("[jobs] telnyx cost reconcile", { updated: r.updated, matched: r.matched, unmatched: r.unmatched, priceVersion: r.priceVersion, errors: r.errors });
+    } catch (err) {
+      if (err instanceof ReconcileBusyError) console.log("[jobs] telnyx cost reconcile skipped: another run in progress");
+      else console.error("[jobs] telnyx cost reconcile failed", err);
+    }
+  });
+  await b.schedule(QUEUE_TELNYX_COST_RECONCILE, "17 * * * *");
 
   installScheduler({
     async scheduleCheckFallback(checkId, at) {

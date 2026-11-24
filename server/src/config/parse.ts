@@ -57,6 +57,8 @@ export const EnvSchema = z.object({
   CREDITS_PER_EUR: num(10),
   GESTORE_TRIAL_CREDITS: num(160),
   REPORT_MARKUP: num(1),
+  // euro per un dollaro: costi dei fornitori in USD (predefinito dell'impostazione «Cambio USD → EUR»)
+  REPORT_USD_EUR_RATE: num(0.92),
   REPORT_CONVERSATION_IDLE_MIN: num(30),
   REPORT_RETENTION_DAYS: num(90),
 
