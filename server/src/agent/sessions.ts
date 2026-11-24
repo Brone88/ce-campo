@@ -16,6 +16,7 @@ import { db, schema } from "../db/client";
 import { getVoiceContext } from "../channels/voice-context";
 import { currentSession, defaultDataMode, runOutsideSession } from "../metering";
 import { listAssistantMessages } from "../metering/providers/telnyx";
+import { classifyVoiceSession, finalizeSession, requestClassification, settlePendingSessions } from "./classify";
 
 export { currentSession, runInSession, runOutsideSession } from "../metering";
 
@@ -37,6 +38,9 @@ const beforeCloseHooks: BeforeSessionClose[] = [];
 export function onBeforeSessionClose(hook: BeforeSessionClose): void {
   beforeCloseHooks.push(hook);
 }
+
+// la finalizzazione della fase D (pertinenza e sommario) gira prima di ogni chiusura, quindi prima che il testo sparisca
+onBeforeSessionClose(finalizeSession);
 
 /* ───────────────────────── Chat ───────────────────────── */
 
@@ -137,17 +141,20 @@ export async function closeConversationSession(conversationId: string, reason: S
  * assistente = inviato). L'attivita' avanza per i messaggi dell'utente e per quelli scritti dentro un turno; un avviso
  * automatico dell'assistente a chat ferma non prolunga la sessione.
  */
-export async function countMessage(conversationId: string, role: "user" | "assistant" | "system"): Promise<void> {
+export async function countMessage(conversationId: string, role: "user" | "assistant" | "system", inputKind?: "tap"): Promise<void> {
   if (role === "system") return;
   const s = schema.agentSessions;
   const bump = role === "user" || !!currentSession();
-  await db
+  const updated = await db
     .update(s)
     .set({
       ...(role === "user" ? { messagesIn: sql`coalesce(${s.messagesIn}, 0) + 1` } : { messagesOut: sql`coalesce(${s.messagesOut}, 0) + 1` }),
       ...(bump ? { lastActivityAt: sql`greatest(${s.lastActivityAt}, now())` } : {}),
     })
-    .where(and(eq(s.conversationId, conversationId), isNull(s.endedAt)));
+    .where(and(eq(s.conversationId, conversationId), isNull(s.endedAt)))
+    .returning({ id: s.id });
+  // testo scritto dall'utente: la classificazione incrementale (fase D) lo riprende tra un minuto
+  if (role === "user" && !inputKind && updated[0]) requestClassification(updated[0].id);
 }
 
 /**
@@ -200,6 +207,8 @@ export async function sweepIdleSessions(now: Date = new Date()): Promise<{ close
       console.error("[sessions] idle close failed:", row.id, (e as Error).message);
     }
   }
+  // rete di sicurezza della fase D: una sessione chiusa da piu' di 35 minuti non resta `pending`
+  await settlePendingSessions(now).catch((e) => console.error("[sessions] settle pending failed:", (e as Error).message));
   await retryVoiceCounts(now).catch((e) => console.error("[sessions] voice counts retry failed:", (e as Error).message));
   return { closed };
 }
@@ -290,6 +299,11 @@ export async function endVoiceSession(callControlId: string, p: { talkSeconds: n
     .where(eq(s.id, row.id));
   if (row.endedAt) await db.update(s).set({ endedAt: p.endedAt, endReason: "hangup" }).where(eq(s.id, row.id));
   else await closeSession(row.id, "hangup", p.endedAt);
+  // chiamata senza conversazione (rifiutata, non risposta): nessuna trascrizione da leggere, pertinente per regola (ripiego)
+  if (p.talkSeconds === 0) {
+    // (le nostre chiamate in uscita nascono gia' pertinenti: si guarda se manca una valutazione, non la pertinenza)
+    await db.update(s).set({ pertinence: "relevant", classifiedThrough: p.endedAt, explanation: null, explanationSource: "fallback", explanationAt: new Date() }).where(and(eq(s.id, row.id), isNull(s.explanationSource)));
+  }
   return row.id;
 }
 
@@ -307,6 +321,11 @@ export async function markVoiceBlocked(callControlId: string, reason: Extract<Se
 export async function fetchVoiceMessageCounts(callControlId: string, opts: { noConversationMeansZero?: boolean } = {}): Promise<boolean> {
   const messages = await listAssistantMessages(callControlId);
   if (!messages && !opts.noConversationMeansZero) return false;
+  if (!opts.noConversationMeansZero && !(messages ?? []).some((m) => m.text?.trim())) {
+    // trascrizione vuota: su una chiamata con conversazione non e' 0/0 ma «non ancora pronta» (la rilegge lo sweep)
+    const [row] = await db.select({ talkSeconds: schema.agentSessions.talkSeconds }).from(schema.agentSessions).where(eq(schema.agentSessions.callControlId, callControlId)).limit(1);
+    if ((row?.talkSeconds ?? 0) > 0) return false;
+  }
   let messagesIn = 0;
   let messagesOut = 0;
   for (const m of messages ?? []) {
@@ -315,6 +334,8 @@ export async function fetchVoiceMessageCounts(callControlId: string, opts: { noC
     else if (m.role === "assistant") messagesOut++;
   }
   await db.update(schema.agentSessions).set({ messagesIn, messagesOut }).where(eq(schema.agentSessions.callControlId, callControlId));
+  // pertinenza e sommario dalla trascrizione, letta in memoria e mai conservata (fase D); un errore non annulla i conteggi
+  await classifyVoiceSession(callControlId, messages ?? []).catch((e) => console.error("[sessions] voice classify failed:", (e as Error).message));
   return true;
 }
 

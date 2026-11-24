@@ -79,8 +79,9 @@ export async function deleteUserAccount(tx: Tx, userId: string): Promise<Deleted
   await tx.update(operations).set({ userId: null }).where(eq(operations.userId, userId));
   // sessioni con l'agente: restano i contatori e i costi, ma niente utente e niente spiegazione (derivata dai suoi messaggi)
   // le sessioni aperte si chiudono e si segnano definitive per la fase D (nessun testo, nessuna spiegazione dopo): senza passare dall'aggancio
-  await tx.update(agentSessions).set({ endedAt: sql`coalesce(${agentSessions.endedAt}, now())`, endReason: sql`coalesce(${agentSessions.endReason}, 'cleanup')`, classifiedThrough: sql`coalesce(${agentSessions.classifiedThrough}, now())` }).where(eq(agentSessions.userId, userId));
-  await tx.update(agentSessions).set({ userId: null, explanation: null, explanationSource: null, explanationAt: null }).where(eq(agentSessions.userId, userId));
+  await tx.update(agentSessions).set({ endedAt: sql`coalesce(${agentSessions.endedAt}, now())`, endReason: sql`coalesce(${agentSessions.endReason}, 'cleanup')`, classifiedThrough: sql`now()` }).where(eq(agentSessions.userId, userId));
+  // niente piu' spiegazione (ripiego); una riga ancora `pending` diventa pertinente per regola: non resta mai in valutazione
+  await tx.update(agentSessions).set({ userId: null, pertinence: sql`case when ${agentSessions.pertinence} = 'pending' then 'relevant' else ${agentSessions.pertinence} end`, explanation: null, explanationSource: "fallback", explanationAt: null }).where(eq(agentSessions.userId, userId));
   await tx.update(bookings).set({ userId: null }).where(eq(bookings.userId, userId));
   await tx.delete(notificationsOutbox).where(eq(notificationsOutbox.userId, userId));
   // le prenotazioni collegate alle sue ricerche restano senza ricerca

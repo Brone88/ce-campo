@@ -1,4 +1,5 @@
 import { createApp } from "./app";
+import { flushClassifications } from "./agent/classify";
 import { flushPlayerNotices, startOutboxDispatcher } from "./channels/dispatcher";
 import { env, features } from "./config/env";
 import { db, pool } from "./db/client";
@@ -51,6 +52,8 @@ const shutdown = async () => {
   server.closeAllConnections?.();
   await new Promise<void>((r) => server.close(() => r()));
   await stopJobs().catch((e) => console.error("[jobs] stop failed", e));
+  // classificazioni di sessione partite con `/nuova` e ancora in corso (al massimo 5 s)
+  await Promise.race([flushClassifications(), new Promise((r) => setTimeout(r, 5000))]).catch(() => undefined);
   // le scritture in cronologia degli avvisi in corso (al massimo 3 s)
   await Promise.race([flushPlayerNotices(), new Promise((r) => setTimeout(r, 3000))]).catch(() => undefined);
   await pool.end().catch(() => undefined);

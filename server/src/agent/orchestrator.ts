@@ -260,7 +260,7 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
     const pending = conv.scope.pending[p.input.actionId];
     const found = await findAction(conv.id, conv.scope, p.input.actionId);
     userText = found?.label ?? "…";
-    out.push(await addMessage(conv.id, "user", userText));
+    out.push(await addMessage(conv.id, "user", userText, [], "tap"));
     if (!pending) {
       assistantText = t.c.text.stale;
     } else {
@@ -273,7 +273,7 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
   } else if ("tap" in p.input) {
     const tap = p.input.tap;
     userText = tap.label;
-    out.push(await addMessage(conv.id, "user", userText));
+    out.push(await addMessage(conv.id, "user", userText, [], "tap"));
     if (tap.command) {
       deterministic = true;
       executedLabel = tap.label;

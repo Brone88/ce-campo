@@ -482,6 +482,8 @@ export const adminCopy = {
   "adm.rp.type.conversation_free": "Conversazione libera",
   "adm.rp.type.linking": "Collegamento",
   "adm.rp.type.verification": "Verifica identità",
+  // TODO(copy:adm) nuova etichetta (Trello #72, fase D): la chiamata che valuta la pertinenza di una sessione
+  "adm.rp.type.session_review": "Valutazione della sessione",
   "adm.rp.outcome.open": "Aperta",
   "adm.rp.outcome.completed": "Completata",
   "adm.rp.outcome.not_completed": "Non completata",

@@ -221,7 +221,7 @@ describe.skipIf(!hasDb)("agent sessions (Trello #72, fase C)", () => {
     setDomainConfig({ accountDeletionGraceDays: 0 });
     expect((await requestAccountDeletion(p.id)).deleted).toBe(true);
     const [after] = await db.select().from(agentSessions).where(eq(agentSessions.id, s!.id));
-    expect(after).toMatchObject({ userId: null, conversationId: null, explanation: null, explanationSource: null, explanationAt: null, messagesIn: 1 });
+    expect(after).toMatchObject({ userId: null, conversationId: null, explanation: null, explanationSource: "fallback", explanationAt: null, pertinence: "relevant", messagesIn: 1 });
   });
 
   it("account deletion closes open sessions, marks them final and does not run the close hook", async () => {
@@ -236,7 +236,7 @@ describe.skipIf(!hasDb)("agent sessions (Trello #72, fase C)", () => {
     setDomainConfig({ accountDeletionGraceDays: 0 });
     await requestAccountDeletion(p.id);
     const [after] = await db.select().from(agentSessions).where(eq(agentSessions.id, s!.id));
-    expect(after).toMatchObject({ endReason: "cleanup", pertinence: "pending" });
+    expect(after).toMatchObject({ endReason: "cleanup", pertinence: "relevant", explanationSource: "fallback" });
     expect(after!.endedAt).toBeTruthy();
     expect(after!.classifiedThrough).toBeTruthy();
     expect(ran).not.toContain(s!.id);

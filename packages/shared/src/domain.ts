@@ -71,6 +71,7 @@ export const OPERATION_TYPES = [
   "conversation_free",
   "linking",
   "verification",
+  "session_review",
 ] as const;
 export type OperationType = (typeof OPERATION_TYPES)[number];
 

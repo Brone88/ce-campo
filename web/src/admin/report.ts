@@ -10,7 +10,7 @@ export const VIEWS = ["summary", "cycles", "usecases", "ops", "unattributed", "q
 export const CYCLE_VIEWS: readonly View[] = ["cycles", "usecases"];
 export type View = (typeof VIEWS)[number];
 
-export const OP_TYPES = ["search", "availability_check", "booking_commit", "booking_notice", "conflict", "delegation", "external_event", "gestore_command", "conversation_free", "linking", "verification"] as const;
+export const OP_TYPES = ["search", "availability_check", "booking_commit", "booking_notice", "conflict", "delegation", "external_event", "gestore_command", "conversation_free", "linking", "verification", "session_review"] as const;
 export const OP_OUTCOMES = ["open", "completed", "not_completed", "no_booking"] as const;
 export const CHANNELS = ["pwa", "whatsapp", "telegram", "voice", "email", "system"] as const;
 /** Gruppi di tipi di operazione del riepilogo (docs/07 §7, schermata 1). */

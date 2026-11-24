@@ -779,6 +779,8 @@ export const chatMessages = pgTable(
     role: text("role", { enum: ["user", "assistant", "system"] as const }).notNull(),
     text: text("text"),
     widgets: jsonb("widgets"),
+    /** Messaggio dell'utente: `tap` = pulsante o azione toccata (l'etichetta, non testo scritto). Nullo = scritto a mano. Serve alla pertinenza delle sessioni. */
+    inputKind: text("input_kind", { enum: ["tap"] as const }),
     createdAt: createdAt(),
   },
   (t) => [index("chat_messages_conversation_idx").on(t.conversationId, t.createdAt)],

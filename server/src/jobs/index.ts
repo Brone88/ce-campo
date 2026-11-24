@@ -9,6 +9,7 @@ import { ReconcileBusyError, reconcileTelnyxCosts } from "../metering/reconcile-
 import { ProviderError } from "../metering/providers/errors";
 import { recordConflictClosed } from "../agent/orchestrator";
 import { sweepSessionCleanups } from "../agent/cleanup";
+import { classifySessionById, installClassifyScheduler } from "../agent/classify";
 import { sweepIdleSessions } from "../agent/sessions";
 import { installScheduler, runChangeRequestFallback, runCheckFallback, sweepDueAccountDeletions, sweepDueChangeRequestFallbacks, sweepDueFallbacks, sweepExhaustedSearches, sweepExpiredChangeRequests, sweepExpiredConflicts, sweepOrphanLegs } from "../domain";
 
@@ -19,6 +20,7 @@ export const QUEUE_SWEEP = "check-fallback-sweep";
 export const QUEUE_SESSION_CLEANUP = "session-cleanup-sweep";
 export const QUEUE_ACCOUNT_DELETION = "account-deletion-sweep";
 export const QUEUE_TELNYX_COST_RECONCILE = "telnyx-cost-reconcile";
+export const QUEUE_SESSION_CLASSIFY = "session-classify";
 
 let boss: PgBoss | undefined;
 
@@ -35,6 +37,8 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   await b.createQueue(QUEUE_SESSION_CLEANUP);
   await b.createQueue(QUEUE_ACCOUNT_DELETION);
   await b.createQueue(QUEUE_TELNYX_COST_RECONCILE);
+  // policy "short": al massimo un job in coda per singletonKey (una sessione, un giro in attesa)
+  await b.createQueue(QUEUE_SESSION_CLASSIFY, { policy: "short" });
 
   await b.work<{ checkId: string }>(QUEUE_CHECK_FALLBACK, async (jobs) => {
     for (const job of jobs) await runCheckFallback(job.data.checkId);
@@ -100,6 +104,14 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   });
   await b.schedule(QUEUE_TELNYX_COST_RECONCILE, "17 * * * *");
 
+  // pertinenza e sommario delle sessioni (docs/07, fase D): un giro per sessione, 60 secondi dopo l'ultimo messaggio scritto
+  await b.work<{ sessionId: string }>(QUEUE_SESSION_CLASSIFY, async (jobs) => {
+    for (const job of jobs) await classifySessionById(job.data.sessionId); // un errore (modello) fa ritentare il job
+  });
+  installClassifyScheduler(async (sessionId) => {
+    await b.send(QUEUE_SESSION_CLASSIFY, { sessionId }, { singletonKey: `classify:${sessionId}`, startAfter: 60, retryLimit: 2, retryDelay: 30 });
+  });
+
   installScheduler({
     async scheduleCheckFallback(checkId, at) {
       await b.sendAfter(QUEUE_CHECK_FALLBACK, { checkId }, { singletonKey: `fallback:${checkId}` }, at);
@@ -117,6 +129,7 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
 
 export async function stopJobs(): Promise<void> {
   if (!boss) return;
+  installClassifyScheduler(undefined);
   await boss.stop();
   boss = undefined;
 }

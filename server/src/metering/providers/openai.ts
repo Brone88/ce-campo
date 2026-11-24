@@ -20,7 +20,7 @@ function getClient(): OpenAI {
 }
 
 /** Opzioni per singola richiesta dell'SDK (timeout, retry). */
-export type RequestOptions = { timeout?: number; maxRetries?: number };
+export type RequestOptions = { timeout?: number; maxRetries?: number; signal?: AbortSignal };
 
 interface ResponseUsageLike {
   input_tokens?: number;
@@ -69,9 +69,9 @@ export async function recordResponseUsage(
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ResponsesParams = Record<string, any> & { model: string };
 
-export async function createResponse(params: ResponsesParams) {
+export async function createResponse(params: ResponsesParams, options?: RequestOptions) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const response = (await getClient().responses.create(params as any)) as any;
+  const response = (await getClient().responses.create(params as any, options)) as any;
   await recordResponseUsage(response, params.model);
   return response as { id: string; output?: any[]; output_text?: string; usage?: ResponseUsageLike };
 }

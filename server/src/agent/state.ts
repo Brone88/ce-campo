@@ -409,14 +409,15 @@ export async function addMessage(
   role: StoredMessage["role"],
   text: string | null,
   widgets: ChatWidget[] = [],
+  inputKind?: "tap",
 ): Promise<StoredMessage> {
   const valid = ChatWidgetSchema.array().parse(widgets);
   const [row] = await db
     .insert(schema.chatMessages)
-    .values({ conversationId: convId, role, text, widgets: valid })
+    .values({ conversationId: convId, role, text, widgets: valid, inputKind: inputKind ?? null })
     .returning();
   // contatori della sessione, scritti ora: il testo sparisce con `/nuova` e la pulizia D28. Mai un motivo per perdere il messaggio.
-  await countMessage(convId, role).catch((e) => console.error("[sessions] count failed:", (e as Error).message));
+  await countMessage(convId, role, inputKind).catch((e) => console.error("[sessions] count failed:", (e as Error).message));
   return toStored(row!);
 }
 
