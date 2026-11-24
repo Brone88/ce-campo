@@ -1,0 +1,1 @@
+CREATE INDEX "notifications_outbox_check_idx" ON "notifications_outbox" USING btree (("payload"->>'checkId'));

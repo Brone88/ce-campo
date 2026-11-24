@@ -105,6 +105,13 @@ export const app = {
   "progress.stopped": "Questa ricerca non può più generare prenotazioni.", // TODO(copy:app)
   "progress.notAvailable": "Il campo non è più disponibile.", // TODO(copy:app)
   "search.progress.noAvailability": "Nessuna disponibilità",
+  // Contatto con la struttura, dentro la card in attesa (impersonale: niente nome dell'agente)
+  "search.progress.contact.sending": "Invio della richiesta alla struttura…", // TODO(copy:app)
+  "search.progress.contact.sent": "Messaggio inviato · in attesa di risposta", // TODO(copy:app)
+  "search.progress.contact.callScheduled": "Chiamata prevista alle {time}", // TODO(copy:app)
+  "search.progress.contact.calling": "Tentativo di chiamata n. {n}", // TODO(copy:app)
+  "search.progress.contact.noAnswerRetry": "Nessuna risposta · nuovo tentativo alle {time}", // TODO(copy:app)
+  "search.progress.contact.choosingField": "Campo libero · in attesa di sapere quale", // TODO(copy:app)
 
   // Storico
   "history.confirmed": "Confermata", // TODO(copy:app)

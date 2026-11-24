@@ -10,7 +10,7 @@ import { useToast } from "../../components/Toast/Toast";
 import { api, errorCode, newIdempotencyKey } from "../../core/api";
 import { dayOf, rangeOf, shortWhen } from "../../core/format";
 import { relevantNotices, useStructureNotices } from "../../core/notices";
-import { optionFieldLabel, optionPriceLabel } from "../../core/searchOption";
+import { optionFieldLabel, optionOutcomeLabel, optionPriceLabel, optionProgressLabel } from "../../core/searchOption";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
@@ -90,6 +90,7 @@ export function SearchProgress() {
   const active = ACTIVE.has(s.status);
   const booked = s.options.find((o) => o.state === "booked");
   const cardFor = (o: SearchView["options"][number], withActions: boolean) => {
+    const progressLabel = optionProgressLabel(o, s.status, t);
     return (
       <ResultCard
         key={o.structureId}
@@ -99,6 +100,8 @@ export function SearchProgress() {
         field={optionFieldLabel(o, t("form.sportOption", { n: o.footballType }))}
         dateTime={`${dayOf(o.startAt)} · ${rangeOf(o.startAt, o.endAt)}`}
         price={optionPriceLabel(o)}
+        statusLabel={optionOutcomeLabel(o, t)}
+        progress={progressLabel ? { label: progressLabel } : undefined}
         visual={{ footballType: o.footballType, photoUrl: o.photoUrl }}
         notices={relevantNotices(notices[o.structureId], o.fieldId ? [o.fieldId] : o.fieldIds)}
       >

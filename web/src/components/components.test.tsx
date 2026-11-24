@@ -45,6 +45,20 @@ describe("ResultCard", () => {
     expect(screen.getByRole("article")).toHaveAttribute("data-state", state);
   });
 
+  test("contatto in corso: etichetta annunciata e barra nascosta alle tecnologie assistive, anche con il visual", () => {
+    const { container, unmount } = renderWithApp(<ResultCard state="pending" title="Titolo" progress={{ label: "Messaggio inviato · in attesa di risposta" }} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Messaggio inviato · in attesa di risposta");
+    expect(container.querySelector("[aria-hidden='true']")).not.toBeNull();
+    unmount();
+    renderWithApp(<ResultCard state="pending" title="Titolo" visual={{ footballType: 5, photoUrl: null }} progress={{ label: "Tentativo di chiamata n. 1" }} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Tentativo di chiamata n. 1");
+  });
+
+  test("senza contatto in corso nessuna etichetta di avanzamento", () => {
+    renderWithApp(<ResultCard state="pending" title="Titolo" />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   test("rifiutato dal giocatore: etichetta «Rifiutato»", () => {
     renderWithApp(<ResultCard state="declined" title="Titolo" />);
     expect(screen.getByText("Rifiutato")).toBeInTheDocument();

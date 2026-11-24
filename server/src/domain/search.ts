@@ -1,6 +1,6 @@
 /** Search lifecycle: recap preview, immutable snapshot, cancellation (docs/01 §2, UC03/04/11). */
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
-import type { OperationChannel, ViewOptionState } from "@cecampo/shared";
+import type { OperationChannel, OptionProgress, ViewOptionState } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { runInOperation, startOperation } from "../metering";
 import { evaluateSearch } from "./availability";
@@ -9,6 +9,7 @@ import { buildStructureList, loadCatalog, structureOrder, type Criteria, type Li
 import { SLOT_MS } from "./config";
 import { groupPhotoUrls, optionPhotoUrls } from "./field-photo";
 import { finishSearchOp } from "./metering";
+import { loadCheckProgress } from "./progress";
 import { ACTIVE_SEARCH, cancelOrphanChecks } from "./slots";
 import { audit, pgCode, runTx } from "./tx";
 
@@ -156,6 +157,10 @@ export interface SearchStructureOption {
   footballType: number;
   /** Foto del campo assegnato, o del campo che rappresenta il formato nella struttura; null = nessuna foto. */
   photoUrl: string | null;
+  /** Dove sta il contatto con la struttura mentre l'opzione e' `pending`; null altrimenti (valorizzato da getSearch). */
+  progress: OptionProgress | null;
+  /** Esito finale «nessuna risposta» (opzione non disponibile perche' la struttura non ha mai risposto); null altrimenti. */
+  outcome: "noAnswer" | null;
   startAt: Date;
   endAt: Date;
 }
@@ -212,6 +217,8 @@ export function groupLegs(legs: SearchLeg[]): SearchStructureOption[] {
       priceMaxCents: Math.max(...prices),
       footballType: first.footballType,
       photoUrl: null, // valorizzata da getSearch (serve il db)
+      progress: null, // idem
+      outcome: null, // idem
       startAt: first.startAt,
       endAt: first.endAt,
     });
@@ -234,7 +241,23 @@ export async function getSearch(searchId: string): Promise<SearchView | undefine
   const legs: SearchLeg[] = opts.map((x) => ({ ...x.o, fieldName: x.fieldName, structureName: x.structureName, footballType: x.footballType }));
   const grouped = groupLegs(legs);
   const photos = await optionPhotoUrls(grouped);
-  const options = grouped.map((o, i) => ({ ...o, photoUrl: photos[i] ?? null }));
+  // avanzamento del contatto: solo per le opzioni in attesa (la verifica e' una per struttura, condivisa dalle sue gambe)
+  const checkOf = (structureId: string, states: string[]) => legs.find((l) => l.structureId === structureId && l.checkId && states.includes(l.state))?.checkId ?? null;
+  const checkIds = grouped.flatMap((o) => {
+    const id = o.state === "pending" ? checkOf(o.structureId, ["pending"]) : o.state === "unavailable" ? checkOf(o.structureId, ["unavailable"]) : null;
+    return id ? [id] : [];
+  });
+  const progress = await loadCheckProgress([...new Set(checkIds)]);
+  const options = grouped.map((o, i) => {
+    const check = o.state === "pending" ? checkOf(o.structureId, ["pending"]) : o.state === "unavailable" ? checkOf(o.structureId, ["unavailable"]) : null;
+    const p = check ? progress.get(check) : undefined;
+    return {
+      ...o,
+      photoUrl: photos[i] ?? null,
+      progress: o.state === "pending" ? (p?.progress ?? null) : null,
+      outcome: o.state === "unavailable" ? (p?.outcome ?? null) : null,
+    };
+  });
   return {
     id: s.id,
     userId: s.userId,

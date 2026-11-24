@@ -87,6 +87,17 @@ export const CatalogResponseSchema = z.object({
 });
 export type CatalogResponse = z.infer<typeof CatalogResponseSchema>;
 
+/** Dove sta il contatto con la struttura per un'opzione in attesa (Trello: stato dinamico nelle card). */
+export const OPTION_PROGRESS_STEPS = ["sending", "sent", "callScheduled", "calling", "noAnswerRetry", "choosingField"] as const;
+export const OptionProgressSchema = z.object({
+  step: z.enum(OPTION_PROGRESS_STEPS),
+  /** Numero del tentativo di chiamata (`calling`). */
+  attempt: z.number().optional(),
+  /** Orario previsto della chiamata o della richiamata (`callScheduled`, `noAnswerRetry`). */
+  at: iso.optional(),
+});
+export type OptionProgress = z.infer<typeof OptionProgressSchema>;
+
 /** One row per structure (the legs of its fields, aggregated): the player chooses structures, not fields. */
 export const SearchOptionSchema = z.object({
   structureId: z.string().uuid(),
@@ -108,6 +119,10 @@ export const SearchOptionSchema = z.object({
   footballType: z.number(),
   /** Foto del campo assegnato, o del campo che rappresenta il formato nella struttura; null = nessuna foto. */
   photoUrl: z.string().nullable(),
+  /** Stato del contatto con la struttura mentre l'opzione e' `pending`; null altrimenti. */
+  progress: OptionProgressSchema.nullable(),
+  /** Esito finale di una struttura che non ha mai risposto (opzione non disponibile); null altrimenti. */
+  outcome: z.literal("noAnswer").nullable(),
   startAt: iso,
   endAt: iso,
 });

@@ -262,7 +262,7 @@ const searchView = (over: object = {}) => ({
   snapshot: {},
   exhausted: false,
   bookingId: null,
-  options: [{ optionId: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", fieldCount: 2, fieldIds: [uuid(21), uuid(22)], structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: "2026-10-30T19:00:00.000Z", endAt: "2026-10-30T20:30:00.000Z", rank: 1, state: "available", priceCents: 10000, priceMinCents: 8000, priceMaxCents: 10000, photoUrl: null }],
+  options: [{ optionId: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", fieldCount: 2, fieldIds: [uuid(21), uuid(22)], structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: "2026-10-30T19:00:00.000Z", endAt: "2026-10-30T20:30:00.000Z", rank: 1, state: "available", priceCents: 10000, priceMinCents: 8000, priceMaxCents: 10000, photoUrl: null, progress: null, outcome: null }],
   ...over,
 });
 
@@ -395,6 +395,20 @@ describe("Ricerca in corso", () => {
     renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
     expect(await screen.findByText("Campo 5")).toBeInTheDocument();
     expect(screen.getByText("€ 100")).toBeInTheDocument();
+  });
+
+  test("contatto con la struttura: l'etichetta sta nella scheda in attesa e sparisce a ricerca chiusa; «nessuna risposta» cambia l'occhiello", async () => {
+    const waiting = { ...searchView().options[0], state: "pending" as const, optionId: null, fieldId: null, fieldName: null, priceCents: null, progress: { step: "calling" as const, attempt: 1 } };
+    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: searchView({ status: "SEARCHING", options: [waiting] }) }));
+    const first = renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
+    expect(await screen.findByText("Tentativo di chiamata n. 1")).toBeInTheDocument();
+    first.unmount();
+
+    const silent = { ...waiting, state: "unavailable" as const, progress: null, outcome: "noAnswer" as const };
+    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: searchView({ status: "SEARCHING", options: [silent, { ...waiting, structureId: uuid(41), structureName: "Altro Club" }] }) }));
+    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
+    expect(await screen.findByText("Nessuna risposta dalla struttura")).toBeInTheDocument();
+    expect(screen.queryByText("Non disponibile")).toBeNull();
   });
 
   test("ricerca esaurita: «Nessuna disponibilità» e «Crea una nuova richiesta»", async () => {

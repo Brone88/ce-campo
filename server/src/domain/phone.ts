@@ -12,6 +12,7 @@ import { domainConfig } from "./config";
 import { refreshSearch } from "./searchState";
 import { enqueueNotification } from "./ports";
 import { finishCheckOp } from "./metering";
+import { publishCheckProgress } from "./progress";
 import { settleYesPool } from "./answer";
 import { cancelCheckOutbox, liveCandidates, queueGroupsAt, resetCandidateSlots, wantedCandidates } from "./slots";
 import { addDays, isoWeekday, localToUtc, utcToLocal } from "./time";
@@ -157,6 +158,7 @@ export async function runCheckFallback(checkId: string, now = new Date()): Promi
       entityId: checkId,
       payload: { notBefore, deferred: notBefore.getTime() > now.getTime(), phase },
     });
+    c.after.push(() => publishCheckProgress(checkId)); // «chiamata prevista alle…»
     return true;
   });
   if (!res) return { status: "skipped", reason: "already_called" };
@@ -369,6 +371,7 @@ async function expireCheck(checkId: string) {
       .returning();
     await audit(tx, { type: "availability.check.expired", entityType: "check", entityId: checkId });
     for (const sid of [...new Set(waiting.map((w) => w.searchId))].sort()) await refreshSearch(c, sid); // fixed order: search rows are locked
+    c.after.push(() => publishCheckProgress(checkId, { anyState: true })); // la card mostra «nessuna risposta» anche se la ricerca resta aperta
     c.after.push(() => finishCheckOp(checkId, "not_completed"));
   });
 }
@@ -498,6 +501,7 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
       operationId: operationId ?? null,
     });
     if (isBookingNotice && operationId) await completeOperation(operationId, "not_completed");
+    if (isFallback && typeof payload.checkId === "string") await publishCheckProgress(payload.checkId);
     return;
   }
 
@@ -619,6 +623,7 @@ export async function recordCallOutcome(input: CallOutcomeInput, now = new Date(
   });
   if (!isMove || !requestId) {
     await insertRetry(db);
+    if (isFallback && checkId) await publishCheckProgress(checkId); // «nessuna risposta · nuovo tentativo alle…»
     return;
   }
   // a move retry is inserted under the request's row lock: an answer committed meanwhile leaves no orphan call row

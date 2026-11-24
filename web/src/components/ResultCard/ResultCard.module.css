@@ -34,6 +34,52 @@
   content: " \00b7 ";
 }
 
+/* Contatto con la struttura: etichetta e barra indeterminata (il contenitore fissa l'altezza, la barra mobile la riempie). */
+.contact {
+  margin-top: var(--space-3);
+}
+
+.contactLabel {
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.contactTrack {
+  height: var(--height-progress);
+  margin-top: var(--space-2);
+  border-radius: 999px;
+  background: var(--color-section);
+  overflow: hidden;
+}
+
+.contactTrack > span {
+  display: block;
+  width: 38%;
+  height: 100%;
+  background: linear-gradient(90deg, var(--color-available-rule), var(--color-booked-rule));
+  animation: contact-slide 1.9s ease-in-out infinite;
+}
+
+@keyframes contact-slide {
+  from {
+    transform: translateX(-110%);
+  }
+
+  to {
+    transform: translateX(280%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .contactTrack > span {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+}
+
 /* Avvisi attivi: tra la testa e il piede, sul riempimento della card. */
 .notices {
   margin-top: var(--space-3);

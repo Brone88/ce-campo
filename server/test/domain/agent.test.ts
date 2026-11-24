@@ -162,6 +162,8 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     const s = await getActiveSearch(p.id);
     expect(s).toBeTruthy();
     expect(assistant(r2).widgets.some((x) => x.type === "result_card" && x.state === "pending")).toBe(true);
+    // PWA: lo stato lo dicono le schede (barra e etichetta), il messaggio non scrive «Sto verificando…»
+    expect(assistant(r2).text).toBeNull();
     for (const x of assistant(r2).widgets) expect(ChatWidgetSchema.safeParse(x).success).toBe(true);
 
     // il turno che ha portato al riepilogo era conversation_free dell'utente; la ricerca ha la propria operazione

@@ -8,6 +8,7 @@ import { domainConfig } from "./config";
 import { markBusy } from "./external";
 import { finishCheckOp } from "./metering";
 import { scheduler } from "./scheduler";
+import { publishCheckProgress } from "./progress";
 import {
   cancelCheckOutbox,
   liveCandidates,
@@ -325,6 +326,7 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
         payload: { channel: input.actor.channel, fieldIds: pool.map((p) => p.fieldId) },
       });
       c.after.push(() => scheduler.scheduleCheckFallback(check.id, fallbackAt));
+      c.after.push(() => publishCheckProgress(check.id)); // «campo libero · in attesa di sapere quale»
       return { status: "applied", needsField: await needsFieldOf(tx, check, pool) } as AnswerCheckResult;
     }
 

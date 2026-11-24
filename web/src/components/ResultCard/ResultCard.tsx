@@ -23,6 +23,8 @@ export interface ResultCardProps {
   question?: string;
   /** Avvisi attivi della struttura o del campo: solo negli stati in cui la card è ancora una proposta o una prenotazione. */
   notices?: Notice[];
+  /** Contatto con la struttura in corso: etichetta sopra una barra indeterminata, in fondo al corpo della card. */
+  progress?: { label: string };
   /** Azioni sotto la card («Sì, prenota» / «No, continua»…). */
   children?: ReactNode;
 }
@@ -30,7 +32,7 @@ export interface ResultCardProps {
 /** Stati in cui la card mostra gli avvisi: chi la legge deve ancora decidere o giocare. */
 export const NOTICE_STATES: ReadonlySet<ViewOptionState> = new Set<ViewOptionState>(["pending", "available", "booked", "conflict"]);
 
-export function ResultCard({ state, title, field, dateTime, price, statusLabel, note, question, visual, notices, children }: ResultCardProps) {
+export function ResultCard({ state, title, field, dateTime, price, statusLabel, note, question, visual, notices, progress, children }: ResultCardProps) {
   const t = useCopy();
   const noticeList = notices && notices.length > 0 && NOTICE_STATES.has(state) && (
     <div className={styles.notices}>
@@ -54,6 +56,16 @@ export function ResultCard({ state, title, field, dateTime, price, statusLabel, 
           {dateTime && <span className={styles.part}>{dateTime}</span>}
           {price && <span className={styles.part}>{price}</span>}
         </p>
+      )}
+      {progress && (
+        <div className={styles.contact}>
+          <p className={styles.contactLabel} role="status">
+            {progress.label}
+          </p>
+          <div className={styles.contactTrack} aria-hidden="true">
+            <span />
+          </div>
+        </div>
       )}
     </>
   );

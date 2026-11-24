@@ -17,7 +17,7 @@ import { Row } from "../../components/Row/Row";
 import { rowLead } from "../../components/FieldVisual/rowLead";
 import { euro, priceRange } from "../format";
 import { relevantNotices, useStructureNotices } from "../notices";
-import { chatStateOf, optionFieldLabel } from "../searchOption";
+import { chatStateOf, optionFieldLabel, optionOutcomeLabel, optionProgressLabel } from "../searchOption";
 import { useLiveSearchOption } from "./useLiveSearchOption";
 import styles from "./Chat.module.css";
 
@@ -184,6 +184,8 @@ function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widg
   const notices = structureId && showsNotices ? relevantNotices(byStructure[structureId], fieldIds) : [];
   let card = widget;
   let showActions = true;
+  let progress: string | undefined;
+  let statusLabel = widget.statusLabel;
   if (live) {
     const { option, status } = live;
     const state = chatStateOf(option, status);
@@ -197,11 +199,14 @@ function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widg
       details: option.priceCents != null ? undefined : [priceRange(option.priceMinCents, option.priceMaxCents)],
     };
     showActions = state === widget.state && (!widget.refs?.optionId || option.optionId === widget.refs.optionId);
+    progress = optionProgressLabel(option, status, t);
+    if (state === "unavailable") statusLabel = optionOutcomeLabel(option, t) ?? statusLabel;
   }
   return (
     <ResultCard
       state={card.state}
-      statusLabel={card.statusLabel}
+      statusLabel={statusLabel}
+      progress={progress ? { label: progress } : undefined}
       note={card.note}
       question={card.question}
       title={card.title}

@@ -309,6 +309,9 @@ export async function proposeSearch(
   return { status: "confirm_shown", hint: ASKED_HINT, mode: p.mode, structures: p.list.map((st) => st.structureName), notices: await noticesOfStructures(p.list), startAt: p.startAt.toISOString() };
 }
 
+/** «Sto verificando…» a parole: nella PWA lo stato lo dicono le schede (barra e etichetta), il messaggio ha solo i widget. */
+const verifyingText = (t: TurnCtx): string => (t.channel === "pwa" ? "" : t.c.title.verifying);
+
 export async function startSearch(t: TurnCtx, recapId: string, actionId?: string): Promise<{ ok: boolean; text: string; code?: string }> {
   const recap = t.conv.scope.recap;
   if (!recap || recap.id !== recapId) return { ok: false, text: t.c.text.stale, code: "no_recap" };
@@ -353,7 +356,7 @@ export async function startSearch(t: TurnCtx, recapId: string, actionId?: string
   t.conv.scope.draft = undefined;
   t.searchStarted = r.search.id;
   note(t, "L'utente ha autorizzato il riepilogo e la ricerca è partita (i risultati arrivano progressivamente).");
-  return { ok: true, text: t.c.title.verifying };
+  return { ok: true, text: verifyingText(t) };
 }
 
 export async function stopSearch(t: TurnCtx, searchId: string): Promise<{ ok: boolean; text: string }> {
@@ -519,7 +522,7 @@ export async function retrySearch(t: TurnCtx, bookingRef: string): Promise<{ ok:
   }
   t.searchStarted = r.search.id;
   note(t, `Il giocatore ha chiesto un altro campo alla stessa ora dopo l'annullamento della prenotazione ${b.code}: la nuova ricerca è partita.`);
-  return { ok: true, text: t.c.title.verifying, code: "started" };
+  return { ok: true, text: verifyingText(t), code: "started" };
 }
 
 /**

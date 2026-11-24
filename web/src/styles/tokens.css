@@ -74,6 +74,7 @@
   --height-composer: 60px;
   --height-nav: 69px;
   --height-field-input: 56px;
+  --height-progress: 4px; /* barra di avanzamento del contatto nelle card */
   --height-session-row: 56px; /* riga dell'elenco sessioni del report admin (minimo: va a capo su schermi stretti) */
 
   /* contenuto */

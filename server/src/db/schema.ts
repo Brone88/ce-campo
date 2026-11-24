@@ -719,7 +719,11 @@ export const notificationsOutbox = pgTable(
     createdAt: createdAt(),
     sentAt: ts("sent_at"),
   },
-  (t) => [index("notifications_outbox_due_idx").on(t.status, t.nextAttemptAt)],
+  (t) => [
+    index("notifications_outbox_due_idx").on(t.status, t.nextAttemptAt),
+    // Avanzamento per scheda (domain/progress.ts): righe di una verifica lette a ogni getSearch.
+    index("notifications_outbox_check_idx").on(sql`(${t.payload}->>'checkId')`),
+  ],
 );
 
 export const eventsAudit = pgTable(

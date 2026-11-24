@@ -352,7 +352,7 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
   if (deterministic) conv.scope.notes = [...conv.scope.notes, ...t.notes].slice(-8);
   // oltre il primo messaggio bloccato di un periodo l’agente tace: resta solo il messaggio dell'utente
   // un turno deterministico che risponde dopo un blocco: l'agente risponde di nuovo (il turno col modello lo azzera in guardedModelTurn)
-  if (deterministic && assistantText && assistantText !== t.c.text.error) await clearBlocked(currentSession()?.sessionId).catch(() => undefined);
+  if (deterministic && (assistantText || widgets.length > 0) && assistantText !== t.c.text.error) await clearBlocked(currentSession()?.sessionId).catch(() => undefined);
   if (!silenced.has(t)) out.push(await addMessage(conv.id, "assistant", assistantText || null, widgets));
   await saveScope(conv);
   bus.publish({ type: "chat.message", userId: user.id, conversationId: conv.id });

@@ -67,6 +67,8 @@ export function searchJson(s: SearchView) {
       priceMaxCents: o.priceMaxCents,
       footballType: o.footballType,
       photoUrl: o.photoUrl,
+      progress: o.progress,
+      outcome: o.outcome,
       startAt: o.startAt.toISOString(),
       endAt: o.endAt.toISOString(),
     })),

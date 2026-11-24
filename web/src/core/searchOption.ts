@@ -1,6 +1,9 @@
 /** Come si legge un'opzione di ricerca (SearchView): condiviso dalla pagina della ricerca e dalle schede della chat. */
 import type { ChatResultState, SearchView } from "@cecampo/shared";
-import { euro, priceRange } from "./format";
+import type { CopyKey, CopyVars } from "../copy/it";
+import { euro, priceRange, timeOf } from "./format";
+
+const ACTIVE_SEARCH = new Set<SearchView["status"]>(["SEARCHING", "OPTIONS_AVAILABLE"]);
 
 export type SearchOption = SearchView["options"][number];
 
@@ -16,3 +19,14 @@ export function chatStateOf(o: SearchOption, searchStatus: SearchView["status"])
   const s = known.find((k) => k === o.state) ?? "unavailable";
   return s === "pending" && searchStatus === "NO_AVAILABILITY" ? "unavailable" : s;
 }
+
+/** Etichetta del contatto con la struttura («Messaggio inviato · in attesa di risposta»…); solo per un'opzione in attesa di una ricerca ancora attiva. */
+export function optionProgressLabel(o: SearchOption, searchStatus: SearchView["status"], t: (key: CopyKey, vars?: CopyVars) => string): string | undefined {
+  const p = o.progress;
+  if (!p || o.state !== "pending" || !ACTIVE_SEARCH.has(searchStatus)) return undefined;
+  return t(`search.progress.contact.${p.step}`, { time: p.at ? timeOf(p.at) : "", n: p.attempt ?? "" });
+}
+
+/** Occhiello della card spenta di una struttura che non ha mai risposto; altrimenti `undefined` (vale quello dello stato). */
+export const optionOutcomeLabel = (o: SearchOption, t: (key: CopyKey) => string): string | undefined =>
+  o.state === "unavailable" && o.outcome === "noAnswer" ? t("result.status.noAnswer") : undefined;

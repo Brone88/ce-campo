@@ -29,6 +29,7 @@ import { ProviderError } from "../metering/providers/errors";
 import { sendPush } from "./push";
 import { fallbackChannelsFor, resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
 import { nextCallTime, nextDefaultCallTime } from "../domain/phone";
+import { publishCheckProgress } from "../domain/progress";
 import { audit } from "../domain/tx";
 import { disarmGestoreConfirmation, isRecordedNoticeKind, recordNotice } from "../agent/orchestrator";
 import type { AgentChannel } from "../agent/state";
@@ -356,6 +357,13 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
   }
 }
 
+/** Una verifica cambia avanzamento (richiesta inviata, chiamata rinviata o composta): le card in attesa si aggiornano. */
+async function notifyCheckProgress(row: OutboxRow): Promise<void> {
+  if (row.kind !== "check.request" && row.kind !== "check.fallback_call") return;
+  const checkId = (row.payload as { checkId?: unknown } | null)?.checkId;
+  if (typeof checkId === "string") await publishCheckProgress(checkId);
+}
+
 export async function processRow(row: OutboxRow): Promise<void> {
   const kind = row.kind as NotificationKind;
   const payload = (row.payload ?? {}) as Record<string, unknown>;
@@ -400,6 +408,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
             .update(outbox)
             .set({ attempts: row.attempts - 1, nextAttemptAt: open })
             .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+          await notifyCheckProgress(row);
           return;
         }
       }
@@ -417,6 +426,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
           .update(outbox)
           .set({ attempts: row.attempts - 1, nextAttemptAt: at })
           .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+        await notifyCheckProgress(row);
         return;
       }
     }
@@ -465,6 +475,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
       .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending"))); // a row retired meanwhile stays retired
     // e in quella del canale testuale su cui è stato davvero consegnato (la chat si crea se manca)
     // per il gestore si attende: la registrazione vede la conferma armata prima che il disarmo qui sotto la tolga
+    await notifyCheckProgress(row);
     const delivered = outcome.status === "sent" ? recordDelivered(row, kind, userId, chosen, ctx) : undefined;
     if (delivered && !PLAYER_KINDS.has(kind)) await delivered;
     // un avviso al gestore su WhatsApp/Telegram: una conferma di annullamento armata prima non vale più
@@ -489,6 +500,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
             payload: sql`${outbox.payload} || ${JSON.stringify({ deferrals })}::jsonb`,
           })
           .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+        await notifyCheckProgress(row);
         return;
       }
       // Troppi rinvii: la normale policy di richiamata (PHONE_RETRY_INTERVAL_MIN) prende il posto.
@@ -516,7 +528,10 @@ export async function processRow(row: OutboxRow): Promise<void> {
     const rejected = e instanceof ProviderError && !e.retryable;
     if (rejected && target && userId && isFallbackEligible(kind, row, target)) {
       const fb = await tryFallback(row, kind, target.channel, userId, err.message, run, ctx);
-      if (fb.sent) return;
+      if (fb.sent) {
+        await notifyCheckProgress(row); // consegnata sul canale di ripiego: la card passa a «messaggio inviato»
+        return;
+      }
       lastError = fb.note ? `${err.message.slice(0, 500 - fb.note.length - 1)} ${fb.note}` : lastError;
     }
     // solo se la riga è ancora in coda: una riga ritirata durante il lease (verifica chiusa, prenotazione annullata) non torna pending
