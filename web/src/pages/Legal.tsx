@@ -42,6 +42,7 @@ const privacy: Section[] = [
   { title: "legal.privacy.s2.title", paragraphs: ["legal.privacy.s2.p1"] },
   { title: "legal.privacy.s3.title", paragraphs: ["legal.privacy.s3.p1", "legal.privacy.s3.p2"] },
   { title: "legal.privacy.s4.title", paragraphs: ["legal.privacy.s4.p1"] },
+  { title: "legal.privacy.s9.title", paragraphs: ["legal.privacy.s9.p1", "legal.privacy.s9.p2"] },
   { title: "legal.privacy.s7.title", paragraphs: ["legal.privacy.s7.p1"] },
   { title: "legal.privacy.s8.title", paragraphs: ["legal.privacy.s8.p1", "legal.privacy.s8.p2", "legal.privacy.s8.p3"] },
   { title: "legal.privacy.s5.title", paragraphs: ["legal.privacy.s5.p1"] },
