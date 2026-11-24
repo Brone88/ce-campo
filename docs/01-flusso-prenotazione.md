@@ -2,7 +2,7 @@
 
 **Versione:** 2026-11-16 (verifiche e ricerca per struttura, Trello #45/#47; deriva da «Specifica operativa» del 2026-10-25, in `archivio/`)
 **Fonti:** casi d'uso UC01–UC17, UC23, UC28–UC36 (`05-mappa-schermate.md`). Le decisioni in `00-decisioni.md` prevalgono su questo testo.
-**Nomi:** «Orietta» e «C'è Campo» sono i valori attuali di `AGENT_NAME` e `BRAND_SERVICE_NAME`.
+**Nomi:** «Il Joker» e «C'è Campo» sono i valori attuali di `AGENT_NAME` e `BRAND_SERVICE_NAME`.
 
 ### Modifiche rispetto alla versione del 25/10
 

@@ -48,7 +48,7 @@ describe("env parsing", () => {
 
     expect(() => AppConfigSchema.parse(config)).not.toThrow();
     expect(config.appMode).toBe("dev");
-    expect(config.brand.agentName).toBe("Orietta");
+    expect(config.brand.agentName).toBe("Il Joker");
     expect(Object.keys(config.features).sort()).toEqual(["moveRequests", "providers"]);
     expect(config.features.providers).toMatchObject({
       openai: true,
@@ -97,7 +97,7 @@ describe("env parsing", () => {
 
   it("treats empty strings as unset", () => {
     const env = parseEnv({ ...base, AGENT_NAME: "" });
-    expect(env.AGENT_NAME).toBe("Orietta");
+    expect(env.AGENT_NAME).toBe("Il Joker");
   });
 
   it("enables Telegram only when all its variables are present", () => {

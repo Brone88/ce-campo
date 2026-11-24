@@ -303,7 +303,7 @@ export const adminCopy = {
   "adm.av.VERIFIED_FREE": "Libero segnalato · da riconfermare",
   "adm.av.EXTERNAL_BUSY": "Occupato rilevato",
   "adm.av.CLOSED": "Chiuso",
-  "adm.av.DELEGATED_FREE": "Affidato a {agentName}",
+  "adm.av.DELEGATED_FREE": "Affidato {alAgent}",
   "adm.av.BOOKED": "Prenotato {serviceName}",
   "adm.av.CONFLICT_REPORTED": "Problema segnalato",
   "adm.av.sourceBooking": "Prenotazione", // TODO(copy:adm)
@@ -364,7 +364,7 @@ export const adminCopy = {
 
   // Report (07 §7)
   "adm.rp.eyebrow": "REPORT CONSUMI", // TODO(copy:adm)
-  "adm.rp.title": "Le sessioni con {agentName}.", // TODO(copy:adm)
+  "adm.rp.title": "Le sessioni {conAgent}.", // TODO(copy:adm)
   "adm.rp.lede": "Ogni riga è una sessione, con stato e prezzo presunto. Aprila per vedere messaggi e minuti.", // TODO(copy:adm)
   "adm.rp.filters": "Filtri del report", // TODO(copy:adm)
   "adm.rp.period": "Periodo",
@@ -427,9 +427,9 @@ export const adminCopy = {
   "adm.rp.ses.dlg.loading": "Recupero la spiegazione…", // TODO(copy:adm)
   "adm.rp.ses.dlg.error": "Non riesco a recuperare la spiegazione.", // TODO(copy:adm)
   "adm.rp.ses.dlg.close": "Chiudi", // TODO(copy:adm)
-  "adm.rp.ses.fb.rate_limit_hour": "L'utente ha superato il limite orario di messaggi: {agentName} ha smesso di rispondere.", // TODO(copy:adm)
-  "adm.rp.ses.fb.rate_limit_day": "L'utente ha superato il limite giornaliero di messaggi: {agentName} ha smesso di rispondere.", // TODO(copy:adm)
-  "adm.rp.ses.fb.agent_error": "{agentName} non è riuscito a rispondere per un errore tecnico.", // TODO(copy:adm)
+  "adm.rp.ses.fb.rate_limit_hour": "L'utente ha superato il limite orario di messaggi: {agentNameMid} ha smesso di rispondere.", // TODO(copy:adm)
+  "adm.rp.ses.fb.rate_limit_day": "L'utente ha superato il limite giornaliero di messaggi: {agentNameMid} ha smesso di rispondere.", // TODO(copy:adm)
+  "adm.rp.ses.fb.agent_error": "{agentName} non è riuscit{agentO} a rispondere per un errore tecnico.", // TODO(copy:adm)
   "adm.rp.ses.fb.voice_start_failed": "La chiamata è stata chiusa perché l'assistente vocale non è partito.", // TODO(copy:adm)
   "adm.rp.ses.fb.voice_max_duration": "La chiamata ha raggiunto la durata massima ed è stata chiusa.", // TODO(copy:adm)
   "adm.rp.ses.fb.active": "La sessione è in corso: si chiude dopo {min} minuti senza messaggi.", // TODO(copy:adm)
@@ -465,8 +465,8 @@ export const adminCopy = {
   "adm.st.busyDefer": "Attesa quando le chiamate sono al massimo (secondi)",
   "adm.st.busyDeferHelp": "Il tempo prima di riprovare una chiamata che non è potuta partire perché le altre erano ancora in corso. Dopo 15 attese di fila si passa ai richiami senza risposta.",
   "adm.st.capTitle": "Limite dei messaggi",
-  "adm.st.capInfo": "Contano i messaggi a cui {agentName} risponde con il modello, sommati su tutti i canali. Le risposte che non usano il modello non contano.",
-  "adm.st.capLede": "Vale per ogni account, giocatori e gestori. Superato il limite, {agentName} avvisa una volta sola e poi non risponde, finché l'account non torna sotto il limite.",
+  "adm.st.capInfo": "Contano i messaggi a cui {agentNameMid} risponde con il modello, sommati su tutti i canali. Le risposte che non usano il modello non contano.",
+  "adm.st.capLede": "Vale per ogni account, giocatori e gestori. Superato il limite, {agentNameMid} avvisa una volta sola e poi non risponde, finché l'account non torna sotto il limite.",
   "adm.st.capHour": "Messaggi in un'ora",
   "adm.st.capHourHelp": "Si contano i messaggi degli ultimi 60 minuti.",
   "adm.st.capDay": "Messaggi in 24 ore",

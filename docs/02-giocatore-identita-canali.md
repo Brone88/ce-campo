@@ -17,10 +17,23 @@ account e canali (UC24), collegamento WhatsApp e Telegram.
 
 **Fuori ambito** (non sono descritti qui): Pass, prova, abbonamento, wallet, crediti, budget, Wazzup.
 
-**Nome dell'agente e del servizio.** Nel prodotto sono due variabili d'ambiente, `AGENT_NAME` (oggi «Orietta»)
+**Nome dell'agente e del servizio.** Nel prodotto sono due variabili d'ambiente, `AGENT_NAME` (oggi «Il Joker»; in questi documenti «Orietta» è il nome precedente, usato come esempio)
 e `BRAND_SERVICE_NAME` (oggi «C'è Campo»), lette dal FE a runtime da `GET /api/config`. Nel copy si scrivono
 `{agentName}` e `{serviceName}`; nessuna occorrenza letterale nel codice o nei template. Il testo del catalogo resta
 parola per parola, con il solo nome sostituito dal placeholder.
+
+**Forme del nome dell'agente.** Il nome può cominciare con un articolo («Il Joker», «La Volpe», «L'Oracolo»), quindi il testo non scrive mai «a {agentName}» o «di {agentName}»: sceglie il placeholder adatto alla posizione. `agentForms(name, gender)` (`packages/shared/src/agent-name.ts`) le ricava dal nome; il genere si legge dall'articolo (Il/Lo/I/Gli maschile, La/Le femminile) e, se manca o è ambiguo (L') o assente (nome proprio), da `AGENT_GENDER` (`m` | `f`, predefinito `f` nel codice, `m` in `brand.defaults.json`). Il server le espone sull'oggetto `brand` (`brand.alAgent`, …) e `GET /api/config` aggiunge `brand.agentGender`; il web le inietta tutte in `useCopy`.
+
+| Segnaposto | «Il Joker» | «Orietta» | Posizione |
+|---|---|---|---|
+| `{agentName}` | Il Joker | Orietta | inizio frase, etichette (anche in maiuscolo: «CONSUMI {agentName}») |
+| `{agentNameMid}` | il Joker | Orietta | a metà frase («sono {agentNameMid}», «Contatta {agentNameMid}») |
+| `{alAgent}` | al Joker | a Orietta | «Scrivi {alAgent}» |
+| `{delAgent}` | del Joker | di Orietta | «Impostazioni {delAgent}» |
+| `{conAgent}` | con il Joker | con Orietta | «Chat {conAgent}» |
+| `{agentO}` | o | a | desinenza: «attiv{agentO}», «riuscit{agentO}» |
+
+La frase vocale e il prompt Telnyx usano `{{agent_name}}` (invariato) e `{{agent_name_mid}}`.
 
 ---
 

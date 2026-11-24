@@ -5,7 +5,7 @@ import type { AppConfig } from "@cecampo/shared";
 import { StaticConfigProvider } from "../config/ConfigProvider";
 
 export const testConfig = (over: Partial<AppConfig> = {}): AppConfig => ({
-  brand: { agentName: "AgenteProva", serviceName: "ServizioProva", companyName: "Azienda", tagline: "", poweredBy: "" },
+  brand: { agentName: "AgenteProva", agentGender: "f", serviceName: "ServizioProva", companyName: "Azienda", tagline: "", poweredBy: "" },
   appMode: "dev",
   features: {
     providers: {} as AppConfig["features"]["providers"],

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 /** Brand fallback values live in config, not in code (docs/00 D9). */
 const BRAND_DEFAULTS = JSON.parse(
   readFileSync(new URL("../../config/brand.defaults.json", import.meta.url), "utf-8"),
-) as Record<"AGENT_NAME" | "BRAND_SERVICE_NAME" | "BRAND_COMPANY_NAME" | "BRAND_TAGLINE" | "BRAND_POWERED_BY", string>;
+) as Record<"AGENT_NAME" | "BRAND_SERVICE_NAME" | "BRAND_COMPANY_NAME" | "BRAND_TAGLINE" | "BRAND_POWERED_BY", string> & { AGENT_GENDER: "m" | "f" };
 
 /** Stringa vuota = non impostata (le env_file di Docker passano `VAR=`). */
 const empty = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
@@ -39,6 +39,7 @@ export const EnvSchema = z.object({
 
   // Brand
   AGENT_NAME: strDefault(BRAND_DEFAULTS.AGENT_NAME),
+  AGENT_GENDER: z.preprocess(empty, z.enum(["m", "f"]).default(BRAND_DEFAULTS.AGENT_GENDER)),
   BRAND_SERVICE_NAME: strDefault(BRAND_DEFAULTS.BRAND_SERVICE_NAME),
   BRAND_COMPANY_NAME: strDefault(BRAND_DEFAULTS.BRAND_COMPANY_NAME),
   BRAND_TAGLINE: strDefault(BRAND_DEFAULTS.BRAND_TAGLINE),
@@ -266,6 +267,7 @@ export function computeProviders(e: Env): ProviderFlags {
 export function computeBrand(e: Env): AppConfig["brand"] {
   return {
     agentName: e.AGENT_NAME,
+    agentGender: e.AGENT_GENDER,
     serviceName: e.BRAND_SERVICE_NAME,
     companyName: e.BRAND_COMPANY_NAME,
     tagline: e.BRAND_TAGLINE,

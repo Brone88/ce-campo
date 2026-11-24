@@ -1,6 +1,6 @@
 # Documentazione C'è Campo
 
-> «C'è Campo» e «Orietta» sono i valori attuali di `BRAND_SERVICE_NAME` e `AGENT_NAME`: possono cambiare.
+> «C'è Campo» e «Il Joker» sono i valori attuali di `BRAND_SERVICE_NAME` e `AGENT_NAME`: possono cambiare.
 
 ## Gerarchia delle fonti
 

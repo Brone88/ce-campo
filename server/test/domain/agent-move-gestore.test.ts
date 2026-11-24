@@ -5,7 +5,7 @@
  */
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { ChatAction, ChatWidget } from "@cecampo/shared";
+import { agentForms, type ChatAction, type ChatWidget } from "@cecampo/shared";
 import { World, bookingOfSearch, closeDb, db, delegate, hasDb, migrateOnce, outbox, resetConfig, schema, search, slot } from "./helpers";
 import { handleTurn, type TurnResult } from "../../src/agent";
 import { toolsForRole, openaiTools } from "../../src/agent/tools";
@@ -315,14 +315,14 @@ describe.skipIf(!hasDb)("S7: Orietta e lo spostamento chiesto dal gestore", () =
 
   it("prompt: giocatore e gestore vedono la richiesta in attesa; l'ultimo avviso sparisce quando non e' piu' in attesa; le regole ci sono solo col flag", async () => {
     const x = await askedByGestore(200);
-    const tp = { user: { id: x.p.id, role: "player", structureIds: [], name: "x" }, conv: { scope: scopeOf((await convOf("whatsapp", x.phone))!) }, now: new Date(), brand: { agentName: "Gaia", serviceName: "Campo Test" }, authorized: new Set<string>(), channel: "whatsapp" } as never;
+    const tp = { user: { id: x.p.id, role: "player", structureIds: [], name: "x" }, conv: { scope: scopeOf((await convOf("whatsapp", x.phone))!) }, now: new Date(), brand: { ...agentForms("Gaia"), serviceName: "Campo Test" }, authorized: new Set<string>(), channel: "whatsapp" } as never;
     const pText = await buildInstructions(tp);
     expect(pText).toContain("la struttura chiede di spostare a");
     expect(pText).toContain("answer_move_request");
     expect(pText).toContain("Ultimo avviso in questa chat: richiesta della struttura di spostare la partita");
     expect(pText).not.toContain("Non puoi telefonare al giocatore");
     const gConv = { scope: { agent: { proposals: {}, pending: {}, notes: [], noticeKeys: [] } } };
-    const tg = { user: { id: x.s.gestoreId, role: "gestore", structureIds: [x.s.id], name: "G" }, conv: { scope: (gConv.scope as { agent: AgentScope }).agent }, now: new Date(), brand: { agentName: "Gaia", serviceName: "Campo Test" }, authorized: new Set<string>(), channel: "pwa" } as never;
+    const tg = { user: { id: x.s.gestoreId, role: "gestore", structureIds: [x.s.id], name: "G" }, conv: { scope: (gConv.scope as { agent: AgentScope }).agent }, now: new Date(), brand: { ...agentForms("Gaia"), serviceName: "Campo Test" }, authorized: new Set<string>(), channel: "pwa" } as never;
     const gText = await buildInstructions(tg);
     expect(gText).toContain("Spostamenti proposti dal gestore, in attesa della risposta del giocatore");
     expect(gText).toContain("request_move");

@@ -28,7 +28,7 @@ const STATE_ROW = (t: TurnCtx) =>
   ({
     UNKNOWN: { glyph: "…", text: "Da verificare" },
     VERIFIED_FREE: { glyph: "✓", text: "Verificato" },
-    DELEGATED_FREE: { glyph: "✦", text: `Affidato a ${t.brand.agentName}` },
+    DELEGATED_FREE: { glyph: "✦", text: `Affidato ${t.brand.alAgent}` },
     BOOKED: { glyph: "●", text: t.brand.serviceName },
     EXTERNAL_BUSY: { glyph: "↗", text: "Esterno" },
     CLOSED: { glyph: "×", text: "Chiuso" },

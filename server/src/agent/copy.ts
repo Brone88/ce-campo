@@ -8,7 +8,7 @@ import { FOOTBALL_TYPES } from "@cecampo/shared";
 import { brand as runtimeBrand } from "../config/env";
 import { ASK_CANCEL_REASON, CONFLICT_CANCELLED, declineProposal, retryProposal } from "../channels/templates";
 
-export type AgentBrand = Pick<typeof runtimeBrand, "agentName" | "serviceName">;
+export type AgentBrand = Pick<typeof runtimeBrand, "agentName" | "agentNameMid" | "alAgent" | "delAgent" | "conAgent" | "serviceName">;
 
 /** Risposta fissa alle richieste chiaramente fuori ambito (copy approvato, da non alterare). */
 export const OUT_OF_SCOPE = "Posso aiutarti solo con i campi e le prenotazioni!";
@@ -21,7 +21,7 @@ export const NOTICE_LINE = {
 };
 
 export function copy(b: AgentBrand = runtimeBrand) {
-  const { agentName, serviceName } = b;
+  const { agentName, agentNameMid, conAgent, serviceName } = b;
   return {
     label: {
       // UC01
@@ -65,7 +65,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       seeOthers: "Vedi altre disponibilità",
       // UC17
       searchAlternatives: "Sì, cerca alternative",
-      contactAgent: `Contatta ${agentName}`,
+      contactAgent: `Contatta ${agentNameMid}`,
       authorizeAlternative: "Autorizza questa alternativa",
       cancelBooking: "Annulla la prenotazione",
       keepBooking: "No, la tengo",
@@ -127,7 +127,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       availabilityChanged: "La disponibilità è cambiata.",
       // UC01 stato 2
       // TODO(copy:31:...) frase completata a mano
-      completeAccessBody: "Puoi parlare con " + agentName + ". Per inviare una prenotazione completa le verifiche: email, telefono e identità.",
+      completeAccessBody: "Puoi parlare " + conAgent + ". Per inviare una prenotazione completa le verifiche: email, telefono e identità.",
       // UC15/UC16
       registerNow: "Registra subito la variazione per mantenere aggiornate le ricerche.",
       noNeedReinsert: "Non serve reinserire l’evento nel calendario.",
@@ -186,7 +186,7 @@ export function systemPrompt(
   role: "player" | "gestore",
   ctx: { nowLabel: string; calendarHint: string; userBlock: string; confirmationBlock: string; channel?: string; moveRequests?: boolean },
 ): string {
-  const head = `Sei ${b.agentName}, l’assistente di ${b.serviceName}, un servizio per la prenotazione di campi da calcio (calcetto ${FOOTBALL_TYPES.join(", ")}; durata fissa di 90 minuti).`;
+  const head = `Sei ${b.agentNameMid}, l’assistente di ${b.serviceName}, un servizio per la prenotazione di campi da calcio (calcetto ${FOOTBALL_TYPES.join(", ")}; durata fissa di 90 minuti).`;
   const common = [
     "Rispondi sempre in italiano, in modo breve e naturale (una o due frasi). Dai del tu.",
     "Non inventare mai disponibilità, prezzi, campi o prenotazioni: usa solo i risultati degli strumenti.",

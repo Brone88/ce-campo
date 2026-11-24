@@ -4,7 +4,6 @@ import type { PrimaryChannel } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
-import { useBrand } from "../../config/ConfigProvider";
 import { api } from "../../core/api";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
@@ -84,7 +83,6 @@ export function TelegramFlow({ onDone, label }: { onDone: () => void; label?: st
 export function WhatsAppFlow({ onDone, label }: { onDone: () => void; label?: string }) {
   const t = useCopy();
   const toast = useToast();
-  const { agentName } = useBrand();
   const [link, setLink] = useState<{ code: string; linkUrl: string } | null>(null);
 
   const start = useMutation({
@@ -113,7 +111,7 @@ export function WhatsAppFlow({ onDone, label }: { onDone: () => void; label?: st
   }
   return (
     <div className={form.form}>
-      <InfoNote>{t("channels.whatsappCode", { agentName, code: link.code })}</InfoNote>
+      <InfoNote>{t("channels.whatsappCode", { code: link.code })}</InfoNote>
       <ActionButton href={link.linkUrl}>{t("channels.openWhatsapp")}</ActionButton>
       <ActionButton variant="tertiary" onClick={() => setLink(null)}>
         {t("action.annulla")}

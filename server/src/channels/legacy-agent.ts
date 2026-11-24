@@ -13,7 +13,7 @@ const tails = new Map<string, Promise<unknown>>();
 
 function instructions(): string {
   return [
-    `Sei ${brand.agentName}, l'assistente di ${brand.serviceName}, un servizio per la prenotazione di campi sportivi.`,
+    `Sei ${brand.agentNameMid}, l'assistente di ${brand.serviceName}, un servizio per la prenotazione di campi sportivi.`,
     "Questa è una demo. Rispondi in italiano, in modo breve e naturale.",
     "Interpreta ciò che vuole l'utente e porta avanti la conversazione facendo una domanda utile per arrivare a una prenotazione.",
     "Per ora NON puoi realmente verificare disponibilità e NON puoi confermare prenotazioni.",

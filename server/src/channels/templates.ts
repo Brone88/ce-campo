@@ -231,7 +231,7 @@ export function conflictReportReply(r: { status: string; reason?: string }, b: B
 
 /** Saluto iniziale dell'assistente vocale, uguale in tutte le modalità. */
 function introLine(b: Brand): string {
-  return `Buongiorno, sono ${b.agentName}, l'assistente virtuale di ${b.serviceName}.`;
+  return `Buongiorno, sono ${b.agentNameMid}, l'assistente virtuale di ${b.serviceName}.`;
 }
 
 /** Codice prenotazione detto lettera per lettera: `#CC-7K4M` -> `C, C, 7, K, 4, M` (senza `#` e `-`). */
@@ -266,6 +266,7 @@ export function baseVoiceVariables(callMode: string, b: Brand = defaultBrand): R
   return {
     service_name: b.serviceName,
     agent_name: b.agentName,
+    agent_name_mid: b.agentNameMid,
     call_mode: callMode,
     call_purpose: callMode === "availability_check" ? "check" : callMode === "booking_notice" || callMode === "booking_cancelled" || callMode === "move_request" || callMode === "move_result" ? callMode : "inbound",
     opening_line: openingLine(b, callMode),
@@ -650,7 +651,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         ]
           .filter(Boolean)
           .join(" ");
-        opening = `Buongiorno${callee ? ` ${callee}` : ""}, sono ${b.agentName}, l'assistente virtuale di ${b.serviceName}. ${sentence}`;
+        opening = `Buongiorno${callee ? ` ${callee}` : ""}, sono ${b.agentNameMid}, l'assistente virtuale di ${b.serviceName}. ${sentence}`;
       } else {
         const what = [spelled ? `la prenotazione ${spelled}` : "la prenotazione", fieldName].filter(Boolean).join(", ");
         const move = [slot && `da ${slot}`, toSlot && `a ${toSlot}`].filter(Boolean).join(" ");

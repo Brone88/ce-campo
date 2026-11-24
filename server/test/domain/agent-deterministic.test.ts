@@ -522,7 +522,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
       expect(sl.time).toMatch(/^\d{2}:\d{2}-\d{2}:\d{2}$/);
       expect(rows.rows[i]!.title.replace(/^\S+ /, "")).toBe(sl.label);
     });
-    expect(out[0]!.slots.map((sl) => sl.label)).toContain(`Affidato a ${"Orietta"}`);
+    expect(out[0]!.slots.map((sl) => sl.label)).toContain("Affidato al Joker");
   });
 
   it("text channel: the confirm action is silent; the old «Modifica» (edit_search) and mode commands reply stale (Trello #58)", async () => {

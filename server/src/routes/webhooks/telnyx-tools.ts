@@ -301,7 +301,7 @@ async function recordExternalEventTool(req: Request, res: Response) {
 
   if (result.status === "applied" || result.status === "duplicate") {
     const base = `Perfetto, ho segnato ${match.name} occupato ${formatSlot(iv.start, iv.end)}.`;
-    const conflicts = result.conflictBookingIds?.length ? ` In quell'orario c'era una prenotazione: ${brand.agentName} avvisa il giocatore.` : "";
+    const conflicts = result.conflictBookingIds?.length ? ` In quell'orario c'era una prenotazione: ${brand.agentNameMid} avvisa il giocatore.` : "";
     return speak(res, true, base + conflicts, { duplicate: result.status === "duplicate", conflicts: result.conflictBookingIds?.length ?? 0 });
   }
   return speak(res, false, "Non riesco a registrare questa occupazione.", { error: String((result as { reason?: string }).reason ?? result.status).toUpperCase() });

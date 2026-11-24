@@ -51,7 +51,7 @@ const MSG = {
   claimed: () => `Richiesta ricevuta! Torna su ${brand.serviceName} per confermare il collegamento.`,
   claimFailed: () => "Collegamento non riuscito. Genera un nuovo link.",
   notLinked: () => `Per utilizzare ${brand.serviceName} devi prima collegare Telegram al tuo account.`,
-  hello: () => `Ciao! Sono ${brand.agentName}. Come posso aiutarti?`,
+  hello: () => `Ciao! Sono ${brand.agentNameMid}. Come posso aiutarti?`,
   problem: () => "Si è verificato un problema. Riprova tra poco.",
   recorded: () => "Risposta registrata.",
 };

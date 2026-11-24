@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { agentForms } from "@cecampo/shared";
 import { pickChannel, type ResolveInput } from "../src/domain/channels";
 import { baseVoiceVariables, checkFieldChoice, checkFieldChoiceRows, emailTextOf, openingLine, renderNotification, spellCode, todayForVoice } from "../src/channels/templates";
 import { generateWhatsAppCode, normalizeWhatsAppCode } from "../src/channels/linking/whatsapp-link";
 
-const brand = { agentName: "Gaia", serviceName: "Campo Test", companyName: "X", tagline: "t", poweredBy: "" };
+const brand = { ...agentForms("Gaia"), agentGender: "f" as const, serviceName: "Campo Test", companyName: "X", tagline: "t", poweredBy: "" };
 const CHECK = "11111111-1111-4111-8111-111111111111";
 
 describe("templates", () => {
@@ -13,7 +14,7 @@ describe("templates", () => {
     expect(r.buttons.map((b) => b.title)).toEqual(["Sì, libero", "No, occupato"]);
     expect(r.buttons[0]!.id).toBe(`chk:${CHECK}:y`);
     expect(Buffer.byteLength(r.buttons[0]!.id)).toBeLessThanOrEqual(64);
-    expect(r.text).not.toMatch(/Orietta/);
+    expect(r.text).not.toMatch(/Orietta|Joker/);
   });
   it("check.request: apre come il template «richiesta_disponibilita» e ne prepara i parametri", () => {
     const r = renderNotification("check.request", { checkId: CHECK, structureName: "Sporting", footballType: 5, startAt: "2026-11-06T19:30:00Z", endAt: "2026-11-06T21:00:00Z" }, brand);

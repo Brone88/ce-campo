@@ -26,6 +26,8 @@ export type ProviderFlags = z.infer<typeof ProviderFlagsSchema>;
 export const AppConfigSchema = z.object({
   brand: z.object({
     agentName: z.string(),
+    /** Genere del nome dell’agente (AGENT_GENDER): vale se il nome non comincia con un articolo. */
+    agentGender: z.enum(["m", "f"]).default("f"),
     serviceName: z.string(),
     companyName: z.string(),
     tagline: z.string(),

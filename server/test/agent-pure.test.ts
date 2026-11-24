@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ChatPostBodySchema, ChatWidgetSchema, type ChatAction, type ChatWidget } from "@cecampo/shared";
+import { agentForms, ChatPostBodySchema, ChatWidgetSchema, type ChatAction, type ChatWidget } from "@cecampo/shared";
 import { copy, OUT_OF_SCOPE, systemPrompt } from "../src/agent/copy";
 import { matchByName, stripLeadingArticles } from "../src/domain/names";
 import { isAffirmative } from "../src/agent/orchestrator";
@@ -12,7 +12,7 @@ import { renderForText, searchWidgets } from "../src/agent/widgets";
 import type { PendingAction } from "../src/agent/state";
 import type { TurnCtx } from "../src/agent/turn";
 
-const BRAND = { agentName: "AgentX", serviceName: "ServiceY" };
+const BRAND = { ...agentForms("AgentX"), serviceName: "ServiceY" };
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const n of readdirSync(dir)) {
@@ -28,7 +28,7 @@ describe("brand at runtime (D9)", () => {
     const defaults = JSON.parse(readFileSync(new URL("../config/brand.defaults.json", import.meta.url), "utf-8")) as Record<string, string>;
     const norm = (s: string) => s.replace(/[’‘`]/g, "'").toLowerCase();
     const values = Object.entries(defaults)
-      .filter(([k, v]) => !k.startsWith("_") && v.trim().length > 0)
+      .filter(([k, v]) => !k.startsWith("_") && k !== "AGENT_GENDER" && v.trim().length > 0)
       .map(([, v]) => norm(v));
     expect(values.length).toBeGreaterThan(0);
     const files = [...walk(new URL("../src/agent", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), new URL("../src/routes/api/chat.ts", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")];

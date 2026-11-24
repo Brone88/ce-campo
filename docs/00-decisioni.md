@@ -3,7 +3,7 @@
 **Aggiornato:** 2026-11-24
 **Gerarchia delle fonti:** questo registro **>** documenti `01`–`07` **>** `archivio/`.
 
-Il nome dell'agente e il brand sono variabili d'ambiente (`AGENT_NAME`, `BRAND_*`). Nei documenti si usa «Orietta» e «C'è Campo» solo come valori attuali di esempio. Nell'interfaccia vanno scritti `{agentName}` e `{serviceName}`.
+Il nome dell'agente e il brand sono variabili d'ambiente (`AGENT_NAME`, `BRAND_*`). Il nome può cominciare con un articolo («Il Joker»): `AGENT_GENDER` dà il genere quando manca. Nei documenti «Orietta» e «C'è Campo» sono solo esempi (valori precedenti); il valore attuale dell'agente è «Il Joker». Nell'interfaccia vanno scritti `{agentName}` (o la forma adatta alla frase: `{agentNameMid}`, `{alAgent}`, `{delAgent}`, `{conAgent}`, `{agentO}`) e `{serviceName}`.
 
 ## 1. Decisioni di prodotto
 

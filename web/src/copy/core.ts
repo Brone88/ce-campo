@@ -1,6 +1,6 @@
 /**
  * Chiavi semantiche usate dai componenti condivisi. I valori sono il testo dell'app.
- * `{agentName}` e `{serviceName}` si interpolano a runtime da GET /api/config.
+ * `{agentName}` (e le sue forme `{agentNameMid}`, `{alAgent}`, `{delAgent}`, `{conAgent}`, `{agentO}`) e `{serviceName}` si interpolano a runtime da GET /api/config.
  */
 export const core = {
   // Intestazione (UC01 «Intestazione»). Il design scrive il wordmark in minuscolo:
@@ -21,9 +21,9 @@ export const core = {
   "nav.gestore.account": "Account",
 
   // Composer
-  "composer.placeholder": "Scrivi a {agentName}…",
-  "composer.placeholderInfo": "Chiedi informazioni a {agentName}…",
-  "composer.sendLabel": "Scrivi a {agentName}", // etichetta accessibile del pulsante di invio
+  "composer.placeholder": "Scrivi {alAgent}…",
+  "composer.placeholderInfo": "Chiedi informazioni {alAgent}…",
+  "composer.sendLabel": "Scrivi {alAgent}", // etichetta accessibile del pulsante di invio
 
   // Modalità prenotazione (UC03, UC29)
   "mode.title": "Come vuoi prenotare?",
@@ -46,7 +46,7 @@ export const core = {
   // Calendario: legenda a 7 stati (UC18 / UC36)
   "calendar.legend.unknown": "… Da verificare",
   "calendar.legend.verified": "✓ Verificato",
-  "calendar.legend.delegated": "✦ Affidato a {agentName}",
+  "calendar.legend.delegated": "✦ Affidato {alAgent}",
   "calendar.legend.service": "● {serviceName}",
   "calendar.legend.external": "↗ Esterno",
   "calendar.legend.closed": "× Chiuso",

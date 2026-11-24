@@ -139,7 +139,7 @@ Le variabili si leggono una sola volta in `config/env.ts`.
 | Telnyx | `TELNYX_INBOUND_WHITELIST` | tutti i numeri in ingresso |
 | Telnyx | `TELNYX_OUTBOUND_VOICE_PROFILE_ID` | il limite di chiamate in contemporanea delle Impostazioni admin non viene impostato su Telnyx |
 | Server | `PORT`, `CORS_ORIGINS`, `TRUST_PROXY`, `COOKIE_DOMAIN`, `COOKIE_SAMESITE`, `DATABASE_URL`, `WEBAUTHN_RP_ID`, `SPID_BACKEND_URL`, `SPID_COMPLETE_URL`, `SPID_IDP_ENTITY_ID` | default |
-| Brand | `AGENT_NAME`, `BRAND_SERVICE_NAME`, `BRAND_COMPANY_NAME`, `BRAND_TAGLINE`, `BRAND_POWERED_BY` | default |
+| Brand | `AGENT_NAME` (può avere l'articolo: «Il Joker»), `AGENT_GENDER` (`m` oppure `f`: genere del nome se non comincia con un articolo; da `AGENT_NAME` si ricavano le forme «al», «del», «con il»… vedi docs/02 §20), `BRAND_SERVICE_NAME`, `BRAND_COMPANY_NAME`, `BRAND_TAGLINE`, `BRAND_POWERED_BY` | default |
 | Gestore | `GESTORE_CHECK_FALLBACK_MINUTES`, `GESTORE_FIELD_CHOICE_MINUTES`, `PHONE_RETRY_INTERVAL_MIN`, `PHONE_RETRY_MAX`, `PHONE_CONCURRENT_CALLS`, `PHONE_BUSY_DEFER_SEC` | default; modificabili da Admin → Impostazioni (`06-admin.md` sez. 16) |
 | Prenotazione | `MOVE_REQUESTS` | `off` (on: richieste di spostamento della partita dal giocatore alla struttura, D29; off: endpoint `disabled`, strumenti dell'agente e azioni web nascosti; `/api/config` espone `features.moveRequests`) |
 | Report | `PRICE_LIST_FILE`, `CREDITS_PER_EUR`, `GESTORE_TRIAL_CREDITS`, `REPORT_MARKUP`, `REPORT_CONVERSATION_IDLE_MIN`, `REPORT_RETENTION_DAYS` | default |
@@ -153,7 +153,7 @@ Variabili del frontend (build): solo `VITE_API_BASE_URL` (vuota significa stessa
 ## 5. Convenzioni per tutti i task
 
 1. **Testi:** il testo visibile sta in un catalogo `web/src/copy/it.ts`. Nessuna stringa visibile scritta direttamente nei componenti. I nomi diventano `{agentName}`/`{serviceName}`. Per le voci `TODO(copy:<id>)` vedi `00-decisioni.md` §3.
-2. **Nessun letterale** «Orietta» o «C'è Campo» in `server/src` e `web/src`: testi, prompt, template dei messaggi e frase di apertura vocale usano `env.brand`.
+2. **Nessun letterale** «Orietta», «Joker» o «C'è Campo» in `server/src` e `web/src`: testi, prompt, template dei messaggi e frase di apertura vocale usano `env.brand`.
 3. **CSS:** si applicano le regole di `~/.claude/CLAUDE.md`.
    - Altezza fissa solo sul contenitore; i figli usano `height:100%` o `align-self:stretch`.
    - Icone con `width` e `aspect-ratio:1`; glifi con `font-size` e `line-height:1`.

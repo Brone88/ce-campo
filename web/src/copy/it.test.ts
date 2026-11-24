@@ -1,16 +1,17 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it as test } from "vitest";
+import { agentForms } from "@cecampo/shared";
 import { it, interpolate, pendingCopy, t } from "./it";
 
 describe("catalogo dei testi", () => {
   test("interpola i segnaposto", () => {
-    expect(t("composer.placeholder", { agentName: "Ada" })).toBe("Scrivi a Ada…");
+    expect(t("composer.placeholder", agentForms("Ada"))).toBe("Scrivi a Ada…");
     expect(interpolate("{x} e {y}", { x: 1 })).toBe("1 e {y}");
   });
 
   test("nessun nome di brand scritto come letterale", () => {
-    const bad = Object.entries(it).filter(([, v]) => /orietta|c.è campo|digital mop/i.test(v));
+    const bad = Object.entries(it).filter(([, v]) => /orietta|joker|c.è campo|digital mop/i.test(v));
     expect(bad).toEqual([]);
   });
 
@@ -25,7 +26,29 @@ describe("catalogo dei testi", () => {
   });
 
   test("segnaposto ammessi", () => {
-    const allowed = new Set(["agentName", "serviceName", "n", "used", "cap", "name", "email", "field", "when", "min", "max", "km", "mode", "range", "status", "from", "to", "old", "new", "state", "channel", "code", "city", "active", "suspended", "draft", "types", "until", "phone", "time", "env", "surface", "price", "days", "total", "reason", "slot", "note", "target", "day", "text", "date", "amount"]);
+    const allowed = new Set(["agentName", "agentNameMid", "alAgent", "delAgent", "conAgent", "agentO", "serviceName", "n", "used", "cap", "name", "email", "field", "when", "min", "max", "km", "mode", "range", "status", "from", "to", "old", "new", "state", "channel", "code", "city", "active", "suspended", "draft", "types", "until", "phone", "time", "env", "surface", "price", "days", "total", "reason", "slot", "note", "target", "day", "text", "date", "amount"]);
     for (const v of Object.values(it)) for (const m of v.matchAll(/\{(\w+)\}/g)) expect(allowed.has(m[1]!)).toBe(true);
+  });
+});
+
+describe("forme del nome dell'agente", () => {
+  const render = (key: Parameters<typeof t>[0], name: string, gender: "m" | "f" = "f") => t(key, agentForms(name, gender));
+
+  test("con «Orietta» le frasi restano quelle di sempre", () => {
+    expect(render("composer.placeholder", "Orietta")).toBe("Scrivi a Orietta…");
+    expect(render("chat.heading", "Orietta")).toBe("Chat con Orietta");
+    expect(render("gestore.home.impostazioni-di-agentname", "Orietta")).toBe("Impostazioni di Orietta");
+    expect(render("gestore.subscription.agentname-e-attiva-per-la-tua-strutt", "Orietta")).toBe("Orietta è attiva per la tua struttura.");
+    expect(render("gestore.channels.quando-puo-chiamarti-agentname", "Orietta")).toBe("Quando può chiamarti Orietta?");
+    expect(render("gestore.call.agentname-ti-informa", "Orietta")).toBe("Orietta ti informa");
+  });
+
+  test("con «Il Joker» articolo e genere concordano", () => {
+    expect(render("composer.placeholder", "Il Joker")).toBe("Scrivi al Joker…");
+    expect(render("chat.heading", "Il Joker")).toBe("Chat con il Joker");
+    expect(render("gestore.home.impostazioni-di-agentname", "Il Joker")).toBe("Impostazioni del Joker");
+    expect(render("gestore.subscription.agentname-e-attiva-per-la-tua-strutt", "Il Joker")).toBe("Il Joker è attivo per la tua struttura.");
+    expect(render("gestore.channels.quando-puo-chiamarti-agentname", "Il Joker")).toBe("Quando può chiamarti il Joker?");
+    expect(render("gestore.call.agentname-ti-informa", "Il Joker")).toBe("Il Joker ti informa");
   });
 });

@@ -758,7 +758,7 @@ export async function confirmDelegation(t: TurnCtx, proposalId: string): Promise
     type: "result_card",
     state: "available",
     title: "Delega attiva",
-    subtitle: `${r.preview.included} slot affidati a ${t.brand.agentName}`,
+    subtitle: `${r.preview.included} slot affidati ${t.brand.alAgent}`,
     details: [`${t.brand.agentName} potrà prenotarli senza chiederti conferma.`],
   });
   note(t, `Il gestore ha confermato una delega (${r.preview.included} slot).`);
