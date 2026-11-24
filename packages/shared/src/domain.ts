@@ -97,3 +97,10 @@ export type UsageProvider = (typeof USAGE_PROVIDERS)[number];
 
 export const DATA_MODES = ["demo", "real"] as const;
 export type DataMode = (typeof DATA_MODES)[number];
+
+/** Il nome con cui ci si rivolge al giocatore: `firstName`, altrimenti la prima parola del nome completo. */
+export function firstNameOf(u: { firstName?: string | null; name?: string | null }): string {
+  const first = u.firstName?.trim();
+  if (first) return first;
+  return (u.name ?? "").trim().split(/\s+/)[0] ?? "";
+}

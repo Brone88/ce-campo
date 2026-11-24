@@ -87,7 +87,7 @@ export function authRouter(opts: AppOptions): Router {
     const userId = await db.transaction(async (tx) => {
       const [u] = await tx
         .insert(users)
-        .values({ role: "player", name: body.name, email: body.email, termsAcceptedAt: now, termsVersion: TERMS_VERSION })
+        .values({ role: "player", name: `${body.firstName} ${body.lastName}`, firstName: body.firstName, lastName: body.lastName, email: body.email, termsAcceptedAt: now, termsVersion: TERMS_VERSION })
         .returning({ id: users.id });
       await tx.insert(authMethods).values({ userId: u!.id, type: "password", passwordHash });
       return u!.id;
@@ -267,7 +267,7 @@ export function authRouter(opts: AppOptions): Router {
       const { id_token } = (await tokenRes.json()) as { id_token?: string };
       // L'id_token arriva direttamente dall'endpoint token su TLS: la firma non va riverificata (OIDC core §3.1.3.7).
       const claims = JSON.parse(Buffer.from((id_token ?? "").split(".")[1] ?? "", "base64url").toString("utf8")) as {
-        iss?: string; aud?: string; exp?: number; sub?: string; email?: string; email_verified?: boolean; name?: string; hd?: string; nonce?: string;
+        iss?: string; aud?: string; exp?: number; sub?: string; email?: string; email_verified?: boolean; name?: string; given_name?: string; family_name?: string; hd?: string; nonce?: string;
       };
       const issOk = claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com";
       if (!issOk || claims.aud !== env.GOOGLE_OAUTH_CLIENT_ID || !claims.exp || claims.exp * 1000 < Date.now() || !claims.sub || claims.nonce !== sha256(state).slice(0, 32)) {
@@ -309,7 +309,7 @@ export function authRouter(opts: AppOptions): Router {
       const userId = await db.transaction(async (tx) => {
         const [u] = await tx
           .insert(users)
-          .values({ role: "player", name: claims.name ?? email.split("@")[0]!, email, emailVerifiedAt: trusted ? new Date() : null })
+          .values({ role: "player", name: claims.name ?? email.split("@")[0]!, firstName: claims.given_name?.trim() || null, lastName: claims.family_name?.trim() || null, email, emailVerifiedAt: trusted ? new Date() : null })
           .returning({ id: users.id });
         await tx.insert(authMethods).values({ userId: u!.id, type: "google", googleSub: claims.sub!, label: "Google" });
         return u!.id;

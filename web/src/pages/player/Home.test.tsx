@@ -186,3 +186,36 @@ describe("PlayerHome: stato vuoto", () => {
     expect(await screen.findByPlaceholderText(`Scrivi a ${testConfig().brand.agentName}…`)).toBeInTheDocument();
   });
 });
+
+describe("PlayerHome: scheda «Completa il tuo accesso» in chat", () => {
+  const accessMessage = {
+    id: "00000000-0000-4000-8000-0000000000a1",
+    role: "assistant",
+    text: "Prima completa le verifiche.",
+    createdAt: "2026-11-24T10:00:00.000Z",
+    widgets: [
+      { type: "result_card", state: "pending", title: "Completa il tuo accesso", subtitle: "Da verificare: email", refs: { access: true } },
+      { type: "actions", access: true, actions: [{ id: "00000000-0000-4000-8000-0000000000b1", label: "Completa le verifiche", variant: "primary", action: { type: "navigate", target: "/account/verifiche" } }] },
+    ],
+  };
+  const withHistory = (url: string) => (url.includes("/api/chat/history") ? new Response(JSON.stringify({ messages: [accessMessage], nextBefore: null }), { status: 200 }) : undefined);
+
+  test("senza canBook e con la scheda già in chat, l'intro non la ripete", async () => {
+    renderHome(false, withHistory);
+    expect(await screen.findByText("Prima completa le verifiche.")).toBeInTheDocument();
+    expect(screen.getAllByText("Completa il tuo accesso")).toHaveLength(1);
+  });
+
+  test("con canBook la scheda in chat sparisce (e il suo pulsante), il testo del messaggio resta", async () => {
+    renderHome(true, withHistory);
+    expect(await screen.findByText("Prima completa le verifiche.")).toBeInTheDocument();
+    expect(screen.queryByText("Completa il tuo accesso")).toBeNull();
+    expect(screen.queryByText("Completa le verifiche")).toBeNull();
+  });
+
+  test("senza canBook e senza scheda in chat, l'intro la mostra anche con messaggi presenti", async () => {
+    renderHome(false, (url) => (url.includes("/api/chat/history") ? new Response(JSON.stringify({ messages: [{ id: "00000000-0000-4000-8000-0000000000a2", role: "assistant", text: "Ciao", createdAt: "2026-11-24T10:00:00.000Z", widgets: [] }], nextBefore: null }), { status: 200 }) : undefined));
+    expect(await screen.findByText("Ciao")).toBeInTheDocument();
+    expect(screen.getAllByText("Completa il tuo accesso")).toHaveLength(1);
+  });
+});

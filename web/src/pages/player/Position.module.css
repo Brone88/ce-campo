@@ -65,8 +65,7 @@
 .status,
 .hint,
 .attribution,
-.note,
-.ends {
+.note {
   color: var(--color-muted);
 }
 
@@ -87,61 +86,6 @@
 
 .card > .attribution {
   font-size: 9px;
-}
-
-.card > .radiusRow {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-top: var(--space-6);
-}
-
-.radiusValue {
-  font-size: 19px;
-  font-weight: 500;
-}
-
-/* Traccia e riempimento in un solo gradiente: `--fill` arriva dal componente. */
-.card > .slider {
-  width: 100%;
-  margin-top: var(--space-4);
-  appearance: none;
-  background: linear-gradient(to right, var(--color-primary) var(--fill, 0%), var(--color-rule) var(--fill, 0%));
-  background-size: 100% 5px;
-  background-position: center;
-  background-repeat: no-repeat;
-  accent-color: var(--color-primary);
-  cursor: pointer;
-}
-
-.slider::-webkit-slider-thumb {
-  width: 22px;
-  aspect-ratio: 1;
-  appearance: none;
-  border: 5px solid var(--color-primary);
-  border-radius: 50%;
-  background: var(--color-surface);
-}
-
-.slider::-moz-range-track {
-  border: 0;
-  background: transparent;
-}
-
-.slider::-moz-range-thumb {
-  width: 22px;
-  height: auto;
-  aspect-ratio: 1;
-  box-sizing: border-box;
-  border: 5px solid var(--color-primary);
-  border-radius: 50%;
-  background: var(--color-surface);
-}
-
-.card > .ends {
-  display: flex;
-  justify-content: space-between;
-  font-size: 10px;
 }
 
 .card > .hint {

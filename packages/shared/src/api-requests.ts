@@ -23,7 +23,8 @@ const pickedCoords = { lat: italyLat, lng: italyLng };
 /* ───────────── Auth ───────────── */
 
 export const RegisterRequestSchema = z.object({
-  name: z.string().trim().min(1).max(120),
+  firstName: z.string().trim().min(1).max(60),
+  lastName: z.string().trim().min(1).max(60),
   email,
   password: z.string().min(8).max(200),
   /** Accetta termini e informativa privacy: obbligatorio. */

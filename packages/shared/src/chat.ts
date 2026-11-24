@@ -89,6 +89,8 @@ const RefsSchema = z
     eventId: z.string().uuid().optional(),
     fieldId: z.string().uuid().optional(),
     structureId: z.string().uuid().optional(),
+    /** Scheda «Completa il tuo accesso»: l'app la nasconde appena il giocatore può prenotare. */
+    access: z.literal(true).optional(),
   })
   .strict();
 
@@ -101,7 +103,12 @@ export const ChatRowSchema = z.object({
 });
 export type ChatRow = z.infer<typeof ChatRowSchema>;
 
-export const ActionsWidgetSchema = z.object({ type: z.literal("actions"), actions: z.array(ChatActionSchema).min(1) });
+export const ActionsWidgetSchema = z.object({
+  type: z.literal("actions"),
+  actions: z.array(ChatActionSchema).min(1),
+  /** Pulsanti della scheda «Completa il tuo accesso» (vedi `refs.access`). */
+  access: z.literal(true).optional(),
+});
 
 export const ResultCardWidgetSchema = z.object({
   type: z.literal("result_card"),

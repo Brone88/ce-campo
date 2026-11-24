@@ -32,6 +32,7 @@ function renderRegister() {
 
 const fillAndSubmit = () => {
   fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Luca" } });
+  fireEvent.change(screen.getByLabelText("Cognome"), { target: { value: "Rossi" } });
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "luca@example.com" } });
   fireEvent.change(screen.getByLabelText("Password"), { target: { value: "password123" } });
   fireEvent.click(screen.getByRole("checkbox"));
@@ -39,7 +40,12 @@ const fillAndSubmit = () => {
 };
 
 /** Il messaggio d'errore sta nello stesso FieldBox del campo: label, controllo e alert hanno lo stesso contenitore. */
-const boxOf = (label: string) => screen.getByLabelText(label).parentElement as HTMLElement;
+const boxOf = (label: string) => {
+  const input = screen.getByLabelText(label);
+  let el = input.parentElement as HTMLElement;
+  while (!el.querySelector(`label[for="${input.id}"]`)) el = el.parentElement as HTMLElement;
+  return el;
+};
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -61,6 +67,17 @@ describe("registrazione giocatore", () => {
     expect(boxOf("Password")).not.toContainElement(alert);
     change();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("invia nome e cognome separati", async () => {
+    const fn = stubFetch(201, {});
+    renderRegister();
+    fillAndSubmit();
+    await vi.waitFor(() => expect(fn).toHaveBeenCalled());
+    const [, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toMatchObject({ firstName: "Luca", lastName: "Rossi", email: "luca@example.com" });
+    expect(screen.getByLabelText("Nome")).toHaveAttribute("autocomplete", "given-name");
+    expect(screen.getByLabelText("Cognome")).toHaveAttribute("autocomplete", "family-name");
   });
 
   test("errore 400: sta sulla password", async () => {

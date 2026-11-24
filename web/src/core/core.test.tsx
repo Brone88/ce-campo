@@ -810,7 +810,7 @@ describe("La tua posizione", () => {
     expect(calls.some((c) => c.startsWith("PUT"))).toBe(false);
     fireEvent.click(screen.getByText("Salva posizione predefinita"));
     await screen.findByText("pagina account");
-    expect(saved).toEqual({ home: { lat: 40.84, lng: 14.25, label: "Via Roma, Napoli" }, radiusKm: 10 });
+    expect(saved).toEqual({ home: { lat: 40.84, lng: 14.25, label: "Via Roma, Napoli" } });
     // una sola ricerca: quella del testo lungo abbastanza
     expect(calls.filter((c) => c.includes("/api/geo/suggest"))).toHaveLength(1);
   });
@@ -846,10 +846,10 @@ describe("La tua posizione", () => {
     fireEvent.change(input, { target: { value: "" } });
     fireEvent.click(screen.getByText("Salva posizione predefinita"));
     await screen.findByText("pagina account");
-    expect(body).toEqual({ home: null, radiusKm: 10 });
+    expect(body).toEqual({ home: null });
   });
 
-  test("lo slider aggiorna «N km» e viaggia nel body", async () => {
+  test("niente raggio: né slider né «Raggio massimo», il body resta la sola posizione", async () => {
     let body: unknown = null;
     stubFetch((url, init) => {
       if (url.endsWith("/api/me/home") && init?.method === "PUT") {
@@ -859,13 +859,13 @@ describe("La tua posizione", () => {
       if (url.includes("/api/me/prefs")) return { ...prefs({ lat: 45.07, lng: 7.68, label: "Via Roma, Torino" }), radiusKm: 15 };
     });
     renderPosition();
-    const slider = await screen.findByLabelText("Raggio massimo");
-    await waitFor(() => expect(screen.getByText("15 km")).toBeInTheDocument());
-    fireEvent.change(slider, { target: { value: "48" } });
-    expect(screen.getByText("48 km", { selector: "output" })).toBeInTheDocument();
+    await screen.findByText("Salva posizione predefinita");
+    expect(screen.queryByRole("slider")).toBeNull();
+    expect(screen.queryByText("Raggio massimo")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Salva posizione predefinita" })).not.toBeDisabled());
     fireEvent.click(screen.getByText("Salva posizione predefinita"));
     await screen.findByText("pagina account");
-    expect(body).toEqual({ home: { lat: 45.07, lng: 7.68, label: "Via Roma, Torino" }, radiusKm: 48 });
+    expect(body).toEqual({ home: { lat: 45.07, lng: 7.68, label: "Via Roma, Torino" } });
   });
 
   test("«Usa la mia posizione»: coordinate del dispositivo, indirizzo inverso, poi salvataggio", async () => {
@@ -888,7 +888,7 @@ describe("La tua posizione", () => {
     expect(urls.some((u) => u.includes("lat=41.88") && u.includes("lng=12.45"))).toBe(true);
     fireEvent.click(screen.getByText("Salva posizione predefinita"));
     await screen.findByText("pagina account");
-    expect(body).toEqual({ home: { lat: 41.88, lng: 12.45, label: "Via di Monteverde, Roma" }, radiusKm: 10 });
+    expect(body).toEqual({ home: { lat: 41.88, lng: 12.45, label: "Via di Monteverde, Roma" } });
   });
 
   test("posizione del dispositivo negata: messaggio e nessuna scelta", async () => {

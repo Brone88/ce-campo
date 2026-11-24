@@ -119,6 +119,19 @@ describe.skipIf(!hasDb)("search lifecycle", () => {
     expect(prev.endAt.getTime() - prev.startAt.getTime()).toBe(90 * 60_000);
   });
 
+  it("previewSearch ignores the legacy player_prefs.environment: the environment comes from the request only (D33)", async () => {
+    const w = world();
+    const sa = await w.structure();
+    const sb = await w.structure();
+    await w.field(sa.id, { env: "indoor" });
+    await w.field(sb.id, { env: "outdoor" });
+    const p = await w.player({ order: [sa.id, sb.id], environment: "indoor" });
+    const prev = await previewSearch(p.id, { startAt: slot(0), footballType: 5 });
+    if ("error" in prev) throw new Error(prev.error);
+    expect(prev.criteria.environment).toBeNull();
+    expect(prev.list.map((st) => st.structureId)).toEqual([sa.id, sb.id]);
+  });
+
   it("previewSearch candidates: the profile-excluded structures appear with included:false, the filters still apply, fullOrder is complete; the profile is untouched (Trello #77)", async () => {
     const w = world();
     const sa = await w.structure();

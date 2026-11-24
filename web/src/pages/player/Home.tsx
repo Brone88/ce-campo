@@ -28,7 +28,7 @@ export function PlayerHome() {
       bell={<PlayerBell />}
       tabs={canBook ? <ChatFormTabs /> : undefined}
       pageReady={!!me && !(canBook && active.isLoading)}
-      intro={({ empty, ready: settled }) => {
+      intro={({ empty, ready: settled, hasAccessCard }) => {
         // Stato vuoto, schede e messaggi compaiono insieme, a dati arrivati: nessuna scheda sposta il blocco centrato o la conversazione.
         return (
           <>
@@ -48,9 +48,11 @@ export function PlayerHome() {
                     </ActionButton>
                   )
                 ) : (
-                  <ResultCard state="pending" title={t("player.home.completa-il-tuo-accesso")} field={t("player.home.puoi-parlare-con-agentname-per-invia")}>
-                    <ActionButton to="/account/verifiche">{t("action.completa-le-verifiche")}</ActionButton>
-                  </ResultCard>
+                  !hasAccessCard && (
+                    <ResultCard state="pending" title={t("player.home.completa-il-tuo-accesso")} field={t("player.home.puoi-parlare-con-agentname-per-invia")}>
+                      <ActionButton to="/account/verifiche">{t("action.completa-le-verifiche")}</ActionButton>
+                    </ResultCard>
+                  )
                 )}
               </div>
             )}

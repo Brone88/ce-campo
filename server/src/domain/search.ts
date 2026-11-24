@@ -77,7 +77,7 @@ export async function buildPlan(
   const home = prefs?.homeLat != null && prefs.homeLng != null ? { lat: prefs.homeLat, lng: prefs.homeLng } : null;
   const criteria: Criteria = {
     footballType: draft.footballType !== undefined ? draft.footballType : (prefs?.footballType ?? null),
-    environment: draft.environment !== undefined ? draft.environment : (prefs?.environment ?? null),
+    environment: draft.environment ?? null,
     maxPriceCents: draft.maxPriceCents !== undefined ? draft.maxPriceCents : (prefs?.maxPriceCents ?? null),
     radiusKm: draft.radiusKm ?? prefs?.radiusKm ?? 10,
     location: draft.location !== undefined ? draft.location : home,

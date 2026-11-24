@@ -38,7 +38,7 @@ export type GeocodeResponse = z.infer<typeof GeocodeResponseSchema>;
 /* ───────────── Sessione e profilo ───────────── */
 
 export const MeResponseSchema = z.object({
-  user: z.object({ id: z.string().uuid(), name: z.string(), email: z.string(), role: z.enum(["player", "gestore"]), phone: z.string().nullable() }),
+  user: z.object({ id: z.string().uuid(), name: z.string(), firstName: z.string().nullable().optional(), lastName: z.string().nullable().optional(), email: z.string(), role: z.enum(["player", "gestore"]), phone: z.string().nullable() }),
   verification: z.object({ email: z.boolean(), phone: z.boolean(), identity: z.boolean(), identityMethod: z.enum(["SPID", "CIE"]).nullable() }),
   missing,
   canBook: z.boolean(),

@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
+import { PasswordInput } from "../../components/PasswordInput/PasswordInput";
 import { TermsConsent } from "../../components/TermsConsent/TermsConsent";
 import { useToast } from "../../components/Toast/Toast";
 import { api, ApiError } from "../../core/api";
@@ -18,7 +19,8 @@ export function Register() {
   const toast = useToast();
   const navigate = useNavigate();
   const setSession = useSetSession();
-  const [name, setName] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [terms, setTerms] = useState(false);
@@ -38,7 +40,7 @@ export function Register() {
     setBusy(true);
     setError(null);
     try {
-      setSession(await api.auth.register({ name, email, password, terms: true }));
+      setSession(await api.auth.register({ firstName, lastName, email, password, terms: true }));
       navigate("/verifiche", { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.code === "email_in_use") setError({ field: "email", message: t("register.exists") });
@@ -53,14 +55,19 @@ export function Register() {
     <PlainFrame>
       <h1 className={styles.title}>{t("register.la-tua-prossima-partita")}</h1>
       <form ref={formRef} className={form.form} onSubmit={submit}>
-        <FieldBox label={t("register.nome")}>
-          {(id) => <FieldInput id={id} autoComplete="name" required value={name} onChange={(e) => edit(setName)(e.target.value)} placeholder={t("register.luca-rossi")} />}
-        </FieldBox>
+        <div className={form.pair}>
+          <FieldBox label={t("register.nome")}>
+            {(id) => <FieldInput id={id} autoComplete="given-name" required maxLength={60} value={firstName} onChange={(e) => edit(setFirstName)(e.target.value)} placeholder={t("register.luca")} />}
+          </FieldBox>
+          <FieldBox label={t("register.cognome")}>
+            {(id) => <FieldInput id={id} autoComplete="family-name" required maxLength={60} value={lastName} onChange={(e) => edit(setLastName)(e.target.value)} placeholder={t("register.rossi")} />}
+          </FieldBox>
+        </div>
         <FieldBox label={t("register.email")} error={error?.field === "email" ? error.message : undefined}>
           {(id) => <FieldInput id={id} type="email" autoComplete="email" required value={email} onChange={(e) => edit(setEmail)(e.target.value)} placeholder={t("register.luca-example-com")} />}
         </FieldBox>
         <FieldBox label={t("register.password")} error={error?.field === "password" ? error.message : undefined}>
-          {(id) => <FieldInput id={id} type="password" autoComplete="new-password" minLength={8} required value={password} onChange={(e) => edit(setPassword)(e.target.value)} placeholder={t("register.scegli-una-password")} />}
+          {(id) => <PasswordInput id={id} autoComplete="new-password" minLength={8} required value={password} onChange={(e) => edit(setPassword)(e.target.value)} placeholder={t("register.scegli-una-password")} />}
         </FieldBox>
         <TermsConsent checked={terms} onChange={edit(setTerms)} />
         <ActionButton type="submit" disabled={busy || !terms}>

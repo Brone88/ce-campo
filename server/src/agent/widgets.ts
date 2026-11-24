@@ -5,6 +5,7 @@
 import type { ChatAction, ChatResultState, ChatWidget, FootballType, StructureItem } from "@cecampo/shared";
 import { ChatWidgetSchema } from "@cecampo/shared";
 import type { SearchPreview, SearchView } from "../domain";
+import { env } from "../config/env";
 import { dayLabel, euro, fieldCountLabel, hhmm, priceRange, slotLabel } from "./format";
 import { NOTICE_LINE } from "./copy";
 import { relevantNotices, searchFieldsKey, type NoticeContext, type NoticeMap } from "./notices";
@@ -83,9 +84,26 @@ export function completeAccessWidgets(t: TurnCtx, missing: Array<"email" | "phon
       state: "pending",
       title: t.c.title.completeAccess,
       subtitle: `Da verificare: ${missing.map((m) => labels[m]).join(", ")}`,
+      refs: { access: true },
     },
-    { type: "actions", actions: [t.navAction(t.c.label.completeAccess, "/account/verifiche", "primary")] },
+    { type: "actions", access: true, actions: [t.navAction(t.c.label.completeAccess, "/account/verifiche", "primary")] },
   ];
+}
+
+/** Titolo e destinazione della scheda di accesso: servono a riconoscere quelle salvate prima del marcatore. */
+const ACCESS_TARGET = "/account/verifiche";
+
+export const hasAccessWidget = (widgets: ChatWidget[]): boolean => widgets.some((w) => (w.type === "result_card" && w.refs?.access === true) || (w.type === "actions" && w.access === true));
+
+/** Marca come «accesso» le schede di completamento accesso salvate prima del marcatore (titolo e azione di navigazione). */
+export function markLegacyAccessWidgets(widgets: ChatWidget[], accessTitle: string): ChatWidget[] {
+  if (hasAccessWidget(widgets)) return widgets;
+  const i = widgets.findIndex((w) => w.type === "result_card" && w.title === accessTitle);
+  if (i < 0) return widgets;
+  const next = widgets[i + 1];
+  const navs = next?.type === "actions" && next.actions.some((a) => a.action.type === "navigate" && a.action.target === ACCESS_TARGET);
+  if (!navs) return widgets;
+  return widgets.map((w, k) => (k === i && w.type === "result_card" ? { ...w, refs: { ...w.refs, access: true as const } } : k === i + 1 && w.type === "actions" ? { ...w, access: true as const } : w));
 }
 
 const optionState = (s: string): ChatResultState =>
@@ -263,6 +281,8 @@ export function renderForText(
         for (const i of w.items) lines.push(`${i.time} · ${i.title}${i.subtitle ? ` — ${i.subtitle}` : ""}`);
         break;
       case "actions":
+        // sui canali di testo il pulsante di navigazione dell'accesso diventa il collegamento
+        if (w.access) for (const a of w.actions) if (a.action.type === "navigate") lines.push(`${a.label}: ${env.WEB_BASE_URL.replace(/\/$/, "")}${a.action.target}`);
         push(w.actions);
         break;
     }

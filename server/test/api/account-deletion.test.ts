@@ -14,7 +14,7 @@ afterAll(closeDb);
 const { searchOptions, availabilityChecks, users, sessions, bookings, searches, conversations, chatMessages, channelLinks, verifications, structures, eventsAudit } = schema;
 
 const uniq = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-const body = (email: string) => ({ name: "Mario Prova", email, password: "password-di-prova", terms: true });
+const body = (email: string) => ({ firstName: "Mario", lastName: "Prova", email, password: "password-di-prova", terms: true });
 const setGrace = (days: number) => setDomainConfig({ accountDeletionGraceDays: days });
 beforeEach(() => setGrace(0));
 afterEach(() => setGrace(30));

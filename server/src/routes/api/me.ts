@@ -103,7 +103,7 @@ export function meRouter(opts: AppOptions): Router {
       automaticBookingDefault: body.automaticBookingDefault,
       footballType: body.footballType,
       radiusKm: body.radiusKm,
-      environment: body.environment,
+      environment: null, // l'ambiente si sceglie a ogni ricerca (D33): lo schema lo accetta per compatibilità ma non si salva
       maxPriceCents: body.maxPriceCents,
       ...(body.home === undefined
         ? {}

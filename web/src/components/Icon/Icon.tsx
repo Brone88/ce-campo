@@ -10,6 +10,8 @@ import {
   ChevronRight,
   Circle,
   CreditCard,
+  Eye,
+  EyeOff,
   Info,
   MapPin,
   MessageCircle,
@@ -48,7 +50,9 @@ export type IconName =
   | "radio-off"
   | "radio-on"
   | "star"
-  | "info";
+  | "info"
+  | "eye"
+  | "eye-off";
 
 const ICONS: Record<IconName, LucideIcon> = {
   plus: Plus,
@@ -74,6 +78,8 @@ const ICONS: Record<IconName, LucideIcon> = {
   "radio-on": Circle,
   star: Star,
   info: Info,
+  eye: Eye,
+  "eye-off": EyeOff,
 };
 
 /** Stroke in unità viewBox (24): box × 1,5 / 24; solo invio e matita sono a 1,7. */

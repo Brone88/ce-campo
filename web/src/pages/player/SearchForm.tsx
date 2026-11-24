@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { FOOTBALL_TYPES, type Environment, type FootballType, type SearchRequest } from "@cecampo/shared";
+import { FOOTBALL_TYPES, type FootballType, type SearchRequest } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { ChatFormTabs } from "../../components/ChatFormTabs/ChatFormTabs";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
@@ -35,7 +35,9 @@ export function SearchForm() {
   const [startLocal, setStartLocal] = useState(() => isoToLocal(draft?.startAt ?? nextFridayAt21().toISOString()));
   const [type, setType] = useState<FootballType>((draft?.footballType as FootballType | undefined) ?? 5);
   const [radius, setRadius] = useState(draft?.radiusKm ?? 10);
-  const [env, setEnv] = useState<Environment | "">(draft?.environment ?? "");
+  /** Indoor e Outdoor: entrambe spuntate = nessun filtro; una sola = quell'ambiente. Mai nessuna. */
+  const [indoor, setIndoor] = useState(draft?.environment !== "outdoor");
+  const [outdoor, setOutdoor] = useState(draft?.environment !== "indoor");
   const [price, setPrice] = useState(draft?.maxPriceCents != null ? String(draft.maxPriceCents / 100) : "");
   /** «Prenotazione automatica»: vale solo per questa ricerca; null finché le preferenze non sono arrivate. */
   const [auto, setAuto] = useState<boolean | null>(draft?.overrides?.mode ? draft.overrides.mode === "auto" : null);
@@ -59,7 +61,9 @@ export function SearchForm() {
     if (ft) setType(ft as FootballType);
     const km = d.radiusKm ?? p?.radiusKm;
     if (km !== undefined) setRadius(km);
-    setEnv(d.environment ?? p?.environment ?? "");
+    const env = d.environment ?? null;
+    setIndoor(env !== "outdoor");
+    setOutdoor(env !== "indoor");
     const cents = d.maxPriceCents ?? p?.maxPriceCents;
     setPrice(cents != null ? String(cents / 100) : "");
     setAuto((a) => a ?? (d.mode ? d.mode === "auto" : p?.automaticBookingDefault ?? false));
@@ -83,11 +87,11 @@ export function SearchForm() {
       startAt: localToIso(startLocal),
       footballType: type,
       radiusKm: radius,
-      environment: env === "" ? null : env,
+      environment: indoor && outdoor ? null : indoor ? ("indoor" as const) : ("outdoor" as const),
       maxPriceCents: price !== "" && Number.isFinite(euros) ? Math.round(euros * 100) : null,
       ...(auto === null ? {} : { overrides: { mode: auto ? ("auto" as const) : ("manual" as const) } }),
     };
-  }, [startLocal, type, radius, env, price, auto]);
+  }, [startLocal, type, radius, indoor, outdoor, price, auto]);
   /** Anteprima: solo criteri e profilo (e modalità), così le scelte sulle strutture non la rifanno ripartire. */
   const previewRequest = useMemo(() => (base ? withoutStructures(base) : null), [base]);
   /** Richiesta vera: con ordine e spunte di questa ricerca. */
@@ -135,7 +139,7 @@ export function SearchForm() {
       <h1 className={styles.title}>{t("search.form.scegli-la-tua-partita")}</h1>
       <CheckField checked={auto ?? false} onChange={setAuto} label={t("search.form.autoBooking")} disabled={auto === null} />
       <div className={form.form}>
-        <FieldBox label={t("search.form.sport-e-capienza")}>
+        <FieldBox label={t("search.form.tipologia-di-campi")}>
           {(id) => (
             <FieldSelect id={id} value={type} onChange={(e) => setType(Number(e.target.value) as FootballType)}>
               {FOOTBALL_TYPES.map((n) => (
@@ -168,17 +172,13 @@ export function SearchForm() {
             </>
           )}
         </FieldBox>
-        <FieldBox label={t("search.form.ambiente-e-budget")}>
-          {(id) => (
-            <>
-              <FieldSelect id={id} value={env} onChange={(e) => setEnv(e.target.value as Environment | "")}>
-                <option value="">{t("form.any")}</option>
-                <option value="indoor">{t("form.indoor")}</option>
-                <option value="outdoor">{t("form.outdoor")}</option>
-              </FieldSelect>
-              <FieldInput type="number" min={0} step={1} inputMode="numeric" value={price} onChange={(e) => setPrice(e.target.value)} aria-label={t("form.maxPrice")} placeholder={t("form.maxPrice")} />
-            </>
-          )}
+        <fieldset className={form.pair}>
+          <legend className={form.srOnly}>{t("form.environment")}</legend>
+          <CheckField checked={indoor} onChange={setIndoor} label={t("form.indoor")} disabled={indoor && !outdoor} />
+          <CheckField checked={outdoor} onChange={setOutdoor} label={t("form.outdoor")} disabled={outdoor && !indoor} />
+        </fieldset>
+        <FieldBox label={t("form.maxPriceLabel")}>
+          {(id) => <FieldInput id={id} type="number" min={0} step={1} inputMode="numeric" value={price} onChange={(e) => setPrice(e.target.value)} placeholder={t("form.maxPricePlaceholder")} />}
         </FieldBox>
       </div>
       <div className={form.form}>

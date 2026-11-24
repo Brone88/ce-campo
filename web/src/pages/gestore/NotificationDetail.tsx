@@ -70,8 +70,8 @@ function BookingCard({ id, onTarget }: { id: string; onTarget: (t: DetailTarget)
       </p>
     );
   }
-  const first = b.player?.name.trim().split(/\s+/)[0];
-  const body = first ? t("gestore.calendar.prenotazione-confermata", { name: first }) : t("history.prenotazione-confermata");
+  const playerName = b.player?.name.trim();
+  const body = playerName ? t("gestore.calendar.prenotazione-confermata", { name: playerName }) : t("history.prenotazione-confermata");
   return (
     <Card eyebrow={t("gestore.booking.prenotazione-effettuata")} item={b} title={`${b.fieldName} · ${b.structureName}`} body={body}>
       {new Date(b.endAt).getTime() > Date.now() && (

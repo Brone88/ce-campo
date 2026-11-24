@@ -120,6 +120,8 @@ export interface AgentScope {
   noticeKeys?: string[];
   /** Pulizia di fine partita rimandata (chat non quieta): lo sweep la riprende finché non è fatta (vedi `cleanup.ts`). */
   cleanupDue?: boolean;
+  /** La scheda «Completa il tuo accesso» è già uscita in questa chat: non si ripete in automatico. */
+  accessShown?: true;
   /** Indirizzi proposti da `set_home_location` quando il geocoder ne trova piu di uno (scelta per etichetta esatta). */
   addressCandidates?: { items: Array<{ label: string; lat: number; lng: number }>; createdAt: string };
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FOOTBALL_TYPES, type Environment, type FootballType, type Prefs as PrefsData, type SearchMode } from "@cecampo/shared";
+import { FOOTBALL_TYPES, type FootballType, type Prefs as PrefsData, type SearchMode } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { InfoTip } from "../../components/InfoTip/InfoTip";
@@ -42,7 +42,6 @@ export function Prefs() {
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [type, setType] = useState<FootballType | null>(null);
   const [radius, setRadius] = useState(10);
-  const [env, setEnv] = useState<Environment | "">("");
   const [price, setPrice] = useState("");
   const [mode, setMode] = useState<SearchMode>("manual");
   const [synced, setSynced] = useState(false);
@@ -59,7 +58,6 @@ export function Prefs() {
     setExcluded(new Set(p.excludedStructureIds));
     setType(p.footballType);
     setRadius(p.radiusKm);
-    setEnv(p.environment ?? "");
     setPrice(p.maxPriceCents != null ? String(p.maxPriceCents / 100) : "");
     setMode(p.automaticBookingDefault ? "auto" : "manual");
   }, [prefs.data, catalog.data, seeded]);
@@ -83,7 +81,7 @@ export function Prefs() {
       excludedStructureIds: [...excluded],
       footballType: type,
       radiusKm: radius,
-      environment: env === "" ? null : env,
+      environment: null,
       maxPriceCents: price !== "" && Number.isFinite(euros) ? Math.round(euros * 100) : null,
     });
   const saveMode = () => server && save.mutate({ ...withoutHome(server), automaticBookingDefault: mode === "auto" });
@@ -124,7 +122,7 @@ export function Prefs() {
 
       <section className={form.form}>
         <h2 className={styles.heading}>{t("prefs.filtri-predefiniti")}</h2>
-        <FieldBox label={t("search.form.sport-e-capienza")}>
+        <FieldBox label={t("search.form.tipologia-di-campi")}>
           {(id) => (
             <FieldSelect id={id} value={type ?? ""} onChange={(e) => setType(e.target.value === "" ? null : (Number(e.target.value) as FootballType))}>
               <option value="">{t("form.any")}</option>
@@ -144,17 +142,8 @@ export function Prefs() {
             </>
           )}
         </FieldBox>
-        <FieldBox label={t("search.form.ambiente-e-budget")}>
-          {(id) => (
-            <>
-              <FieldSelect id={id} value={env} onChange={(e) => setEnv(e.target.value as Environment | "")}>
-                <option value="">{t("form.any")}</option>
-                <option value="indoor">{t("form.indoor")}</option>
-                <option value="outdoor">{t("form.outdoor")}</option>
-              </FieldSelect>
-              <FieldInput type="number" min={0} step={1} inputMode="numeric" value={price} onChange={(e) => setPrice(e.target.value)} aria-label={t("form.maxPrice")} placeholder={t("form.maxPrice")} />
-            </>
-          )}
+        <FieldBox label={t("form.maxPriceLabel")}>
+          {(id) => <FieldInput id={id} type="number" min={0} step={1} inputMode="numeric" value={price} onChange={(e) => setPrice(e.target.value)} placeholder={t("form.maxPricePlaceholder")} />}
         </FieldBox>
         <ActionButton disabled={save.isPending || !server} onClick={saveAll}>
           {t("action.salva-preferenze")}

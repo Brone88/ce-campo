@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
+import { PasswordInput } from "../../components/PasswordInput/PasswordInput";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
 import { api, ApiError } from "../../core/api";
@@ -67,7 +68,7 @@ export function Recover() {
         )}
         <form className={form.form} onSubmit={reset}>
           <FieldBox label={t("auth.newPassword")}>
-            {(id) => <FieldInput id={id} type="password" autoComplete="new-password" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t("register.scegli-una-password")} />}
+            {(id) => <PasswordInput id={id} autoComplete="new-password" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t("register.scegli-una-password")} />}
           </FieldBox>
           <ActionButton type="submit" disabled={busy}>
             {t("auth.savePassword")}

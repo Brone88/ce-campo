@@ -1,8 +1,8 @@
 /** Strumenti del giocatore. Il dominio autorizza; qui si passa sempre l'attore reale. */
 import { z } from "zod";
 import type { TurnCtx } from "../turn";
-import { FOOTBALL_TYPES, FootballTypeSchema } from "@cecampo/shared";
-import { activeNotesOf, activeStructureNotices, getActiveSearch, getRecentNoAvailability, loadCatalog, pendingMoveRequestsOf, pendingRequestRow, previewSearch, structureOrder } from "../../domain";
+import { FOOTBALL_TYPES, FootballTypeSchema, type ChatWidget } from "@cecampo/shared";
+import { activeNotesOf, activeStructureNotices, getActiveSearch, getRecentNoAvailability, loadCatalog, pendingMoveRequestsOf, pendingRequestRow, previewSearch, structureOrder, verificationMissing } from "../../domain";
 import { domainConfig, SLOT_MS } from "../../domain/config";
 import { localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { matchByName, stripLeadingArticles } from "../../domain/names";
@@ -16,7 +16,7 @@ import { visibleReasonOf } from "../../channels/templates";
 import { latestConflictOf, pendingMoveRequestsForPlayer, playerBooking, playerBookings, playerContext, resolvePlayerBooking, type BookingRowView } from "../queries";
 import { hasLiveConflict, newId, type DraftState } from "../state";
 import { noticeBrief, relevantNotices } from "../notices";
-import { bookingCard, searchWidgets } from "../widgets";
+import { bookingCard, completeAccessWidgets, hasAccessWidget, searchWidgets } from "../widgets";
 import { bool, defineTool, num, obj, oneOf, str } from "./types";
 
 /** Nomi delle strutture nell'ordine del profilo, senza quelle escluse. */
@@ -41,7 +41,7 @@ export const playerTools = [
   defineTool({
     name: "get_preferences",
     roles: ["player"],
-    description: "Preferenze del giocatore: sport predefinito, raggio, ambiente, budget, modalità automatica/manuale, posizione e strutture preferite.",
+    description: "Preferenze del giocatore: sport predefinito, raggio, budget, modalità automatica/manuale, posizione e strutture preferite.",
     parameters: obj({}),
     schema: z.object({}).strict(),
     async run(t) {
@@ -51,7 +51,6 @@ export const playerTools = [
         hasPreferences: true,
         footballType: prefs.footballType,
         radiusKm: prefs.radiusKm,
-        environment: prefs.environment,
         maxPrice: prefs.maxPriceCents != null ? euro(prefs.maxPriceCents) : null,
         automaticBookingDefault: prefs.automaticBookingDefault,
         hasHomeLocation: prefs.homeLat != null && prefs.homeLng != null,
@@ -178,6 +177,21 @@ export const playerTools = [
         ...(ambiguousStructures.length ? { ambiguousStructures } : {}),
         ...(notReady ? { alternativesNotApplied: "mancano dati della bozza o la ricerca non è valida: completa i dati e riprova" } : {}),
       };
+    },
+  }),
+
+  defineTool({
+    name: "show_access_card",
+    roles: ["player"],
+    description:
+      "Mostra la scheda «Completa il tuo accesso». Chiamala quando il giocatore non verificato chiede di prenotare e la scheda non è già stata allegata a questa risposta.",
+    parameters: obj({}),
+    schema: z.object({}).strict(),
+    async run(t) {
+      const missing = await verificationMissing(t.user.id);
+      if (!Array.isArray(missing) || missing.length === 0) return { status: "verified" };
+      if (!hasAccessWidget(t.widgets as ChatWidget[])) t.widgets.push(...completeAccessWidgets(t, missing));
+      return { status: "access_card_shown", missing };
     },
   }),
 

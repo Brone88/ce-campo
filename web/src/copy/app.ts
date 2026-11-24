@@ -69,7 +69,11 @@ export const app = {
   "form.any": "Qualsiasi", // TODO(copy:app)
   "form.indoor": "Indoor", // TODO(copy:app)
   "form.outdoor": "Outdoor", // TODO(copy:app)
-  "form.maxPrice": "Prezzo massimo (€)", // TODO(copy:app)
+  "form.maxPriceLabel": "Prezzo massimo",
+  "form.maxPricePlaceholder": "€",
+  "form.environment": "Ambiente",
+  "form.showPassword": "Mostra password",
+  "form.hidePassword": "Nascondi password",
   "form.noFields": "Nessun campo ammesso con questi filtri.", // TODO(copy:app)
   "form.invalidDate": "Scegli una data e un’ora future.", // TODO(copy:app)
 
@@ -149,10 +153,6 @@ export const app = {
   "position.addressLabel": "Dove ti trovi?",
   "position.useLocation": "⌖ Usa la mia posizione",
   "position.attribution": "Indirizzi © OpenStreetMap · Photon",
-  "position.radiusLabel": "Raggio massimo",
-  "position.radiusValue": "{n} km",
-  "position.radiusMin": "0 km", // il frame scrive «1 km»: l'intervallo resta 0-48 (D11)
-  "position.radiusMax": "48 km", // il frame scrive «100 km»
   "position.hint": "Cerca un indirizzo oppure usa la posizione del dispositivo.",
   "position.save": "Salva posizione predefinita",
   "position.storedNote": "Preferenza salvata sul dispositivo  ⓘ", // il salvataggio e sul server: da correggere

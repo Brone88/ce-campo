@@ -38,6 +38,8 @@ export async function buildMe(userId: string) {
     user: {
       id: u.id,
       name: u.name,
+      firstName: u.firstName,
+      lastName: u.lastName,
       email: u.email,
       role: u.role,
       phone: u.phoneVerifiedAt ? u.phoneE164 : null,

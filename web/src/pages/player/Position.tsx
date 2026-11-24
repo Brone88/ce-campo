@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { HomeInput } from "@cecampo/shared";
@@ -11,9 +11,7 @@ import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
 import own from "./Position.module.css";
 
-const RADIUS_MAX = 48;
-
-/** «Dove ti trovi di solito?»: indirizzo (Photon via server) o posizione del dispositivo, più il raggio massimo. */
+/** «Dove ti trovi di solito?»: indirizzo (Photon via server) o posizione del dispositivo. */
 export function Position() {
   const t = useCopy();
   const toast = useToast();
@@ -21,7 +19,6 @@ export function Position() {
   const qc = useQueryClient();
   const prefs = useQuery({ queryKey: ["me", "prefs"], queryFn: () => api.me.prefs() });
   const [address, setAddress] = useState<AddressValue>(emptyAddress);
-  const [radius, setRadius] = useState(10);
   const [seeded, setSeeded] = useState(false);
   const [locating, setLocating] = useState(false);
   const [geoMsg, setGeoMsg] = useState<"geoDenied" | "unavailable" | "none" | null>(null);
@@ -48,7 +45,6 @@ export function Position() {
         ? typedAlready
         : { text: h.label, number: null, postalCode: null, picked: { label: h.label, lat: h.lat, lng: h.lng, street: null, houseNumber: null, postalCode: null, city: null, province: null } },
     );
-    setRadius(p.radiusKm);
   }, [prefs.data, seeded]);
 
   const typed = address.text.trim();
@@ -143,33 +139,9 @@ export function Position() {
         </button>
         <p className={own.attribution}>{t("position.attribution")}</p>
 
-        <div className={own.radiusRow}>
-          <label className={own.label} htmlFor="position-radius">
-            {t("position.radiusLabel")}
-          </label>
-          <output className={own.radiusValue} htmlFor="position-radius">
-            {t("position.radiusValue", { n: radius })}
-          </output>
-        </div>
-        <input
-          id="position-radius"
-          className={own.slider}
-          type="range"
-          min={0}
-          max={RADIUS_MAX}
-          step={1}
-          value={radius}
-          aria-valuetext={`${radius} km`}
-          style={{ "--fill": `${(radius / RADIUS_MAX) * 100}%` } as CSSProperties}
-          onChange={(e) => setRadius(Number(e.target.value))}
-        />
-        <div className={own.ends}>
-          <span>{t("position.radiusMin")}</span>
-          <span>{t("position.radiusMax")}</span>
-        </div>
         <p className={own.hint}>{t("position.hint")}</p>
 
-        <ActionButton disabled={!seeded || save.isPending || target === undefined} onClick={() => target !== undefined && save.mutate({ home: target, radiusKm: radius })}>
+        <ActionButton disabled={!seeded || save.isPending || target === undefined} onClick={() => target !== undefined && save.mutate({ home: target })}>
           {t("position.save")}
         </ActionButton>
         <p className={own.note}>{t("position.storedNote")}</p>

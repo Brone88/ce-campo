@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { DELETION_CANCELLED_STATE } from "../../components/AccountDeletion/AccountDeletion";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
+import { PasswordInput } from "../../components/PasswordInput/PasswordInput";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
 import { useFeatures } from "../../config/ConfigProvider";
@@ -80,7 +81,7 @@ export function Login() {
           {(id) => <FieldInput id={id} type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t("auth.luca-example-com")} />}
         </FieldBox>
         <FieldBox label={t("auth.password")}>
-          {(id) => <FieldInput id={id} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t("auth.x")} />}
+          {(id) => <PasswordInput id={id} autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t("auth.x")} />}
         </FieldBox>
         <ActionButton type="submit" disabled={busy}>
           {t("action.accedi")}

@@ -8,6 +8,22 @@
   margin-top: var(--space-3);
 }
 
+/* Solo nome accessibile: fuori vista, ma letto dagli screen reader. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+fieldset.pair {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .pair {
   display: grid;
   grid-template-columns: 1fr 1fr;

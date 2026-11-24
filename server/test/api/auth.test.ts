@@ -11,9 +11,17 @@ import { app, closeDb, db, lastEmail, lastEmailCode, lastEmailLink, lastPhoneCod
 const uniq = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 afterAll(closeDb);
 
-const body = (email: string) => ({ name: "Mario Prova", email, password: "password-di-prova", terms: true });
+const body = (email: string) => ({ firstName: "Mario", lastName: "Prova", email, password: "password-di-prova", terms: true });
 
 describe("auth: register / login / me / logout", () => {
+  it("register without a last name (or with the old single name) is a 400", async () => {
+    const email = `${uniq()}@test.local`;
+    const { lastName: _l, ...noLast } = body(email);
+    expect((await request(app).post("/api/auth/register").send(noLast)).status).toBe(400);
+    const { firstName: _f, lastName: _l2, ...rest } = body(email);
+    expect((await request(app).post("/api/auth/register").send({ ...rest, name: "Mario Prova" })).status).toBe(400);
+  });
+
   it("register creates a player with a session cookie; /api/me reports the verification flags", async () => {
     const email = `${uniq()}@test.local`;
     const agent = request.agent(app);
@@ -21,7 +29,9 @@ describe("auth: register / login / me / logout", () => {
     expect(reg.status).toBe(201);
     expect(reg.headers["set-cookie"]?.[0]).toMatch(/cc_session=.*HttpOnly/i);
     expect(reg.headers["set-cookie"]?.[0]).toMatch(/SameSite=Lax/i);
-    expect(reg.body.user).toMatchObject({ email, role: "player", name: "Mario Prova" });
+    expect(reg.body.user).toMatchObject({ email, role: "player", name: "Mario Prova", firstName: "Mario", lastName: "Prova" });
+    const [stored] = await db.select().from(schema.users).where(eq(schema.users.email, email));
+    expect(stored).toMatchObject({ name: "Mario Prova", firstName: "Mario", lastName: "Prova" });
 
     const me = await agent.get("/api/me");
     expect(me.status).toBe(200);

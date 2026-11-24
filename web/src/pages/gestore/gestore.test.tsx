@@ -185,7 +185,7 @@ describe("calendario: dettaglio notifica", () => {
     renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}` });
     fireEvent.click(await screen.findByText("Sì, libero"));
     await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
-    expect(await screen.findByText("Prenotazione confermata · Marco")).toBeInTheDocument();
+    expect(await screen.findByText("Prenotazione confermata · Marco Rossi")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Segnala variazione" })).toBeInTheDocument();
     expect(screen.queryByText("La verifica è già stata chiusa.")).toBeNull();
   });
@@ -197,10 +197,10 @@ describe("calendario: dettaglio notifica", () => {
     expect(screen.queryByText("Sì, libero")).toBeNull();
   });
 
-  test("?prenotazione= mostra il nome di battesimo e «Segnala variazione»", async () => {
+  test("?prenotazione= mostra il nome completo e «Segnala variazione»", async () => {
     stubFetch(feed([], booking));
     renderApp(<GestoreCalendar />, { route: `/gestore/calendario?prenotazione=${booking.id}` });
-    expect(await screen.findByText("Prenotazione confermata · Marco")).toBeInTheDocument();
+    expect(await screen.findByText("Prenotazione confermata · Marco Rossi")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Segnala variazione" })).toHaveAttribute("href", `/gestore/prenotazioni/${booking.id}/variazione`);
     expect(screen.getByText(/^\d{1,2} novembre · /)).toBeInTheDocument();
     expect(screen.queryByText(/[a-zì]+ \d{1,2} novembre · /i)).toBeNull();
@@ -209,7 +209,7 @@ describe("calendario: dettaglio notifica", () => {
   test("?prenotazione= già finita: la card c'è ma senza «Segnala variazione»", async () => {
     stubFetch(feed([], { ...booking, startAt: "2026-11-10T17:00:00.000Z", endAt: "2026-11-10T18:30:00.000Z" }));
     renderApp(<GestoreCalendar />, { route: `/gestore/calendario?prenotazione=${booking.id}` });
-    expect(await screen.findByText("Prenotazione confermata · Marco")).toBeInTheDocument();
+    expect(await screen.findByText("Prenotazione confermata · Marco Rossi")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Segnala variazione" })).toBeNull();
   });
 
@@ -217,7 +217,7 @@ describe("calendario: dettaglio notifica", () => {
     stubFetch(feed([], { ...booking, status: "CANCELLED" }));
     renderApp(<GestoreCalendar />, { route: `/gestore/calendario?prenotazione=${booking.id}` });
     expect(await screen.findByText("PAGINA PRENOTAZIONE")).toBeInTheDocument();
-    expect(screen.queryByText("Prenotazione confermata · Marco")).toBeNull();
+    expect(screen.queryByText("Prenotazione confermata · Marco Rossi")).toBeNull();
   });
 
   test("prenotazione inesistente: messaggio di non trovata", async () => {

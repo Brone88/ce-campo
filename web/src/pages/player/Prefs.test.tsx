@@ -68,4 +68,28 @@ describe("Preferenze: lista delle strutture", () => {
     expect(body.orderedStructureIds).toEqual([uuid(42), uuid(41), uuid(43)]);
     expect(body.excludedStructureIds).toEqual([uuid(99)]); // quella di una struttura fuori dal catalogo resta
   });
+
+  test("niente select dell'ambiente: «Prezzo massimo» e «Tipologia di campi», e si salva environment null", async () => {
+    const fn = stub();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <StaticConfigProvider config={testConfig()}>
+          <ToastProvider>
+            <MemoryRouter>
+              <Prefs />
+            </MemoryRouter>
+          </ToastProvider>
+        </StaticConfigProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Alfa")).toBeInTheDocument();
+    expect(screen.getByLabelText("Tipologia di campi")).toBeInTheDocument();
+    expect(screen.getByLabelText("Prezzo massimo")).toBeInTheDocument();
+    expect(screen.queryByText("Ambiente e budget")).toBeNull();
+    expect(screen.queryByRole("option", { name: "Indoor" })).toBeNull();
+    fireEvent.click(screen.getByText("Salva preferenze"));
+    await waitFor(() => expect(fn.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true));
+    const body = JSON.parse(String(fn.mock.calls.find(([, init]) => init?.method === "PUT")![1]!.body));
+    expect(body.environment).toBeNull();
+  });
 });

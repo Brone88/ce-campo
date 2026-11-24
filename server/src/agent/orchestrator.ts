@@ -9,12 +9,13 @@ import type { ChatActionInput, ChatCommand, ChatWidget } from "@cecampo/shared";
 import { brand, env } from "../config/env";
 import { CONFLICT_CANCELLED, CONFLICT_NO_LABEL, CONFLICT_QUESTION, CONFLICT_YES_LABEL, RETRY_OFFER_QUESTION, RETRY_YES_LABEL, conflictReasonOf, formatSlot, reasonLineOf, renderNotification } from "../channels/templates";
 import { db, schema } from "../db/client";
-import { bus, getSearch } from "../domain";
+import { bus, getSearch, verificationMissing } from "../domain";
 import { domainConfig } from "../domain/config";
 import type { NotificationKind } from "../domain/ports";
 import { runInOperation, type OperationContext } from "../metering";
 import { addConversationItems, createConversation, deleteConversation } from "../metering/providers/openai";
 import { authKeyOf, dropConsumed, executeCommand } from "./commands";
+import { copy } from "./copy";
 import { buildInstructions } from "./prompt";
 import { dayLabel, euro, hhmm } from "./format";
 import { bookingBriefById, loadAgentUser, moveRequestStillPending, pendingChecks, playerBooking } from "./queries";
@@ -22,7 +23,7 @@ import { MAX_NOTES, addMessage, findConversation, hasNotice, retireConflictActio
 import { openaiTools, callTool } from "./tools";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
 import { prefetchNotices } from "./notices";
-import { bookingCard, renderForText, searchWidgets, validateWidgets } from "./widgets";
+import { bookingCard, completeAccessWidgets, hasAccessWidget, markLegacyAccessWidgets, renderForText, searchWidgets, validateWidgets } from "./widgets";
 
 export const MAX_ROUNDS = 6;
 
@@ -300,6 +301,17 @@ async function runTurn(p: HandleTurnParams): Promise<TurnResult> {
     }
   }
 
+  // le verifiche mancanti si dicono subito: la scheda di accesso accompagna la prima risposta, una volta sola per chat
+  if (t.user.role === "player" && !silenced.has(t)) {
+    if (hasAccessWidget(t.widgets as ChatWidget[])) conv.scope.accessShown = true;
+    else if (!conv.scope.accessShown) {
+      const missing = await verificationMissing(t.user.id);
+      if (Array.isArray(missing) && missing.length > 0) {
+        t.widgets.push(...completeAccessWidgets(t, missing));
+        conv.scope.accessShown = true;
+      }
+    }
+  }
   const widgets = validateWidgets(t.widgets);
   tagGroups(widgets, conv.scope.pending);
   // gli avvisi attivi si leggono al momento (una query per messaggio) e solo dove il testo e davvero quello inviato; l'app li legge dal vivo
@@ -1221,7 +1233,9 @@ export async function chatHistory(
   const au = await loadAgentUser(user.id, user.role);
   if (!au) throw Object.assign(new Error("user_not_found"), { status: 404 });
   const conv = await loadConversation("pwa", au.id, au);
-  const { messages, hasMore } = await listMessages(conv.id, opts);
+  const { messages: stored, hasMore } = await listMessages(conv.id, opts);
+  const accessTitle = copy().title.completeAccess;
+  const messages = stored.map((m) => (m.widgets.length ? { ...m, widgets: markLegacyAccessWidgets(m.widgets, accessTitle) } : m));
   return { messages, nextBefore: hasMore && messages[0] ? messages[0].createdAt : null };
 }
 

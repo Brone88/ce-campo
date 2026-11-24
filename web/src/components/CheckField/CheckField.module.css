@@ -1,12 +1,13 @@
 .check {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-3);
 }
 
 .check input,
 .bare {
   flex-shrink: 0;
+  margin: 0;
   width: 20px;
   aspect-ratio: 1;
   accent-color: var(--color-primary);

@@ -60,7 +60,10 @@ export const users = pgTable(
   {
     id: id(),
     role: text("role", { enum: USER_ROLES }).notNull().default("player"),
+    /** Nome completo (nome e cognome): serve a identificare il giocatore; per rivolgersi a lui si usa `firstName`. */
     name: text("name").notNull(),
+    firstName: text("first_name"),
+    lastName: text("last_name"),
     email: text("email").notNull(),
     emailVerifiedAt: ts("email_verified_at"),
     phoneE164: text("phone_e164"),

@@ -159,7 +159,7 @@ describe("registrazione da invito", () => {
 });
 
 describe("errori di registrazione", () => {
-  const boxOf = (label: string) => screen.getByLabelText(label).parentElement as HTMLElement;
+  const boxOf = (label: string) => screen.getByLabelText(label).closest("[class*=box]") as HTMLElement;
   const submitInvited = async () => {
     renderRoutes("/gestore/registrazione?invite=tok123");
     await screen.findByLabelText("Email invitata");

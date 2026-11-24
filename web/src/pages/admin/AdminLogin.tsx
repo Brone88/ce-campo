@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
+import { PasswordInput } from "../../components/PasswordInput/PasswordInput";
 import { useCopy } from "../../lib/useCopy";
 import { adminApi, errorInfo } from "../../admin/api";
 import { AdminCentered } from "../../admin/AdminLayout";
@@ -84,7 +85,7 @@ export function AdminLogin() {
               {(id) => <FieldInput id={id} type="email" required autoComplete="username" placeholder={t("adm.login.emailPlaceholder")} value={email} onChange={(e) => setEmail(e.target.value)} disabled={notConfigured} />}
             </FieldBox>
             <FieldBox label={t("adm.login.password")}>
-              {(id) => <FieldInput id={id} type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={notConfigured} />}
+              {(id) => <PasswordInput id={id} required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={notConfigured} />}
             </FieldBox>
             <ActionButton size="sm" block type="submit" disabled={busy || notConfigured || config.isPending}>
               {t("adm.login.continue")}

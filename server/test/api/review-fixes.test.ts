@@ -328,7 +328,8 @@ describe("10. the session cookie slides together with the DB expiry", () => {
   it("re-issues cc_session with the same attributes once the expiry was extended", async () => {
     const agent = request.agent(app);
     const reg = await agent.post("/api/auth/register").send({
-      name: "Sliding Test",
+      firstName: "Sliding",
+      lastName: "Test",
       email: `slide-${randomUUID().slice(0, 8)}@test.local`,
       password: "una-password-lunga-123",
       terms: true,

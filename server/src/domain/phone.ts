@@ -3,6 +3,7 @@
  * retry of unanswered calls with a limit, escalation. Booking notices never fall back and never
  * change the booking status.
  */
+import { firstNameOf } from "@cecampo/shared";
 import { and, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { completeOperation, runInOperation } from "../metering";
@@ -237,7 +238,7 @@ export async function runChangeRequestFallback(requestId: string, now = new Date
   );
   const [requester] = req.requestedByUserId ? await db.select({ name: users.name }).from(users).where(eq(users.id, req.requestedByUserId)) : [];
   // the player is called on their own number: no number, no call (nothing claimed, the request stays pending until it expires)
-  const [callee] = recipientRole === "player" && b.userId ? await db.select({ name: users.name, phone: users.phoneE164, verifiedAt: users.phoneVerifiedAt }).from(users).where(eq(users.id, b.userId)) : [];
+  const [callee] = recipientRole === "player" && b.userId ? await db.select({ name: users.name, firstName: users.firstName, phone: users.phoneE164, verifiedAt: users.phoneVerifiedAt }).from(users).where(eq(users.id, b.userId)) : [];
   if (recipientRole === "player" && (!callee?.phone || !callee.verifiedAt)) {
     // claimed once (phone_attempts = 1) with an audit: the sweep and the queue stop re-running it, the request stays pending until it expires
     const claimed = await db
@@ -294,7 +295,7 @@ export async function runChangeRequestFallback(requestId: string, now = new Date
           toEndAt: req.toEndAt.toISOString(),
           expiresAt: req.expiresAt.toISOString(),
           // who is asked, and who asks: the gestore is told the player's name; the player hears the structure's
-          calleeName: recipientRole === "player" ? (callee?.name ?? "").trim().split(/\s+/)[0] || null : null,
+          calleeName: recipientRole === "player" ? (callee ? firstNameOf(callee) : "") || null : null,
           counterpartName: recipientRole === "player" ? (structureRow?.name ?? null) : (requester?.name ?? null),
           priceCents: b.priceCents,
           toPriceCents: req.toPriceCents,

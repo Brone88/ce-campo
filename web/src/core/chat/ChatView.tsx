@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ChatAction, ChatActionInput, ChatHistoryResponse, ChatMessage, ChatPostBody } from "@cecampo/shared";
+import type { ChatAction, ChatActionInput, ChatHistoryResponse, ChatMessage, ChatPostBody, ChatWidget } from "@cecampo/shared";
 import { AppHeader } from "../../components/AppHeader/AppHeader";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { BottomNav } from "../../components/BottomNav/BottomNav";
@@ -22,6 +22,7 @@ import { useToast } from "../../components/Toast/Toast";
 import { useVapidPublicKey } from "../../config/ConfigProvider";
 import { useCopy } from "../../lib/useCopy";
 import { chatApi } from "../api";
+import { useMe } from "../session";
 import { ensurePushSubscription } from "../push";
 import styles from "./Chat.module.css";
 import { WidgetView } from "./WidgetView";
@@ -40,9 +41,10 @@ interface ChatViewProps {
   tabs?: ReactNode;
   /**
    * Mostrato in cima alla conversazione (stato vuoto, gate). `empty` vale solo a cronologia caricata, così lo stato vuoto non lampeggia;
+   * `hasAccessCard`: la conversazione ha già la scheda «Completa il tuo accesso» (l'intro non la ripete).
    * `ready` è falso mentre la cronologia si sta caricando (non quando la query è in pausa offline): la pagina aspetta a mostrare le schede, senza salti.
    */
-  intro?: ReactNode | ((api: { send: (text: string) => void; empty: boolean; ready: boolean }) => ReactNode);
+  intro?: ReactNode | ((api: { send: (text: string) => void; empty: boolean; ready: boolean; hasAccessCard: boolean }) => ReactNode);
   /**
    * Dati della pagina che l'intro mostra (profilo, ricerca attiva, stato del servizio) ancora in arrivo. Finché è falso
    * non compaiono né l'intro né i messaggi: arrivano insieme, e una scheda in ritardo non spinge giù la conversazione.
@@ -57,12 +59,19 @@ interface Pending {
   known: Set<string>;
 }
 
+/** Scheda (o pulsanti) «Completa il tuo accesso», marcata dal server. */
+const isAccessWidget = (w: ChatWidget): boolean => (w.type === "result_card" && w.refs?.access === true) || (w.type === "actions" && w.access === true);
+
 function MessageView({ message, onAction, disabled }: { message: ChatMessage; onAction: (a: ChatAction, i?: ChatActionInput) => void; disabled: boolean }) {
+  const canBook = useMe().data?.canBook === true;
   if (message.role === "user") return message.text ? <ChatBubble from="player">{message.text}</ChatBubble> : null;
+  // la scheda «Completa il tuo accesso» sparisce appena le verifiche sono complete; il testo del messaggio resta
+  const widgets = canBook ? message.widgets.filter((w) => !isAccessWidget(w)) : message.widgets;
+  if (!message.text && widgets.length === 0) return null;
   return (
     <div className={styles.message}>
       {message.text && <ChatBubble from="agent">{message.text}</ChatBubble>}
-      {message.widgets.map((w, i) => (
+      {widgets.map((w, i) => (
         <WidgetView key={i} widget={w} onAction={onAction} disabled={disabled} />
       ))}
     </div>
@@ -167,7 +176,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
     document.body.dataset.chatBusy = "1";
     return () => void delete document.body.dataset.chatBusy;
   }, [busy]);
-  const intro_ = typeof intro === "function" ? intro({ send, empty: history.isSuccess && messages.length === 0 && visiblePending.length === 0, ready }) : intro;
+  const intro_ = typeof intro === "function" ? intro({ send, empty: history.isSuccess && messages.length === 0 && visiblePending.length === 0, ready, hasAccessCard: messages.some((m) => m.widgets.some(isAccessWidget)) }) : intro;
 
   return (
     <Screen

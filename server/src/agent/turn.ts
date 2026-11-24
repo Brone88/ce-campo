@@ -22,6 +22,7 @@ export interface AgentUser {
   id: string;
   role: "player" | "gestore";
   name: string;
+  firstName?: string | null;
   /** Strutture del gestore, lette dal DB (mai fidarsi della sessione per i canali testuali). */
   structureIds: string[];
 }

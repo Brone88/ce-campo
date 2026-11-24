@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { StructureAddress, addressParts, emptyAddress, needsPick, savedAddress, type AddressValue } from "../../components/AddressCombobox/AddressCombobox";
 import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
+import { PasswordInput } from "../../components/PasswordInput/PasswordInput";
 import { TermsConsent } from "../../components/TermsConsent/TermsConsent";
 import { useToast } from "../../components/Toast/Toast";
 import { api, ApiError } from "../../core/api";
@@ -191,10 +192,10 @@ export function GestoreRegister() {
           </FieldBox>
         )}
         <FieldBox label={t("register.password")} error={errorOf("password")}>
-          {(id) => <FieldInput id={id} required type="password" autoComplete="new-password" minLength={8} value={v.password} onChange={set("password")} />}
+          {(id) => <PasswordInput id={id} required autoComplete="new-password" minLength={8} value={v.password} onChange={set("password")} />}
         </FieldBox>
         <FieldBox label={t("gestore.register.passwordRepeat")} error={mismatch ? t("gestore.register.passwordMismatch") : undefined}>
-          {(id) => <FieldInput id={id} required type="password" autoComplete="new-password" minLength={8} value={v.passwordRepeat} onChange={set("passwordRepeat")} />}
+          {(id) => <PasswordInput id={id} required autoComplete="new-password" minLength={8} value={v.passwordRepeat} onChange={set("passwordRepeat")} />}
         </FieldBox>
         <TermsConsent
           checked={terms}

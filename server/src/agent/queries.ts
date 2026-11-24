@@ -11,7 +11,7 @@ const { users, structures, structureMembers, fields, playerPrefs, bookings, avai
 const toField = alias(schema.fields, "to_field");
 
 export async function loadAgentUser(userId: string, role: "player" | "gestore"): Promise<AgentUser | null> {
-  const [u] = await db.select({ id: users.id, name: users.name, role: users.role }).from(users).where(eq(users.id, userId));
+  const [u] = await db.select({ id: users.id, name: users.name, firstName: users.firstName, role: users.role }).from(users).where(eq(users.id, userId));
   if (!u) return null;
   // il ruolo autoritativo e quello nel DB: una sessione/canale non puo dichiararsi gestore
   const effective: "player" | "gestore" = u.role === "gestore" && role === "gestore" ? "gestore" : "player";
@@ -24,7 +24,7 @@ export async function loadAgentUser(userId: string, role: "player" | "gestore"):
       .where(eq(structureMembers.userId, userId));
     structureIds = [...new Set([...own, ...member].map((r) => r.id))];
   }
-  return { id: u.id, role: effective, name: u.name, structureIds };
+  return { id: u.id, role: effective, name: u.name, firstName: u.firstName, structureIds };
 }
 
 export interface GestoreField {

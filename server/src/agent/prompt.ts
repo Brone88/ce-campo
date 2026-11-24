@@ -1,4 +1,5 @@
 /** Istruzioni di sistema del turno: ruolo, data/ora, contesto utente e conferme appena date. */
+import { firstNameOf } from "@cecampo/shared";
 import { getActiveSearch, getRecentNoAvailability, getSearch, verificationMissing } from "../domain";
 import { domainConfig } from "../domain/config";
 import { copy, systemPrompt } from "./copy";
@@ -206,10 +207,11 @@ async function playerBlock(t: TurnCtx): Promise<string> {
   const { user, prefs } = await playerContext(t.user.id);
   const missing = await verificationMissing(t.user.id);
   const canBook = Array.isArray(missing) && missing.length === 0;
-  const lines = [`Utente: ${user?.name ?? t.user.name}. Può prenotare: ${canBook ? "sì" : `no (mancano: ${Array.isArray(missing) ? missing.join(", ") : "?"})`}.`];
+  const fullName = user?.name ?? t.user.name;
+  const lines = [`Utente: ${firstNameOf({ firstName: user?.firstName, name: fullName })}. Nome completo: ${fullName}. Può prenotare: ${canBook ? "sì" : `no (mancano: ${Array.isArray(missing) ? missing.join(", ") : "?"})`}.`];
   if (prefs) {
     lines.push(
-      `Preferenze: sport ${prefs.footballType ? `calcio a ${prefs.footballType}` : "non impostato"}, raggio ${prefs.radiusKm} km, ambiente ${prefs.environment ?? "qualsiasi"}, budget ${prefs.maxPriceCents != null ? `max ${euro(prefs.maxPriceCents)}` : "nessun limite"}, prenotazione ${prefs.automaticBookingDefault ? "automatica" : "manuale"}, posizione ${prefs.homeLat != null ? (prefs.homeLabel ?? "impostata") : "non impostata"}, ${prefs.orderedStructureIds.length} strutture in ordine di preferenza, ${prefs.excludedStructureIds.length} escluse.`,
+      `Preferenze: sport ${prefs.footballType ? `calcio a ${prefs.footballType}` : "non impostato"}, raggio ${prefs.radiusKm} km, budget ${prefs.maxPriceCents != null ? `max ${euro(prefs.maxPriceCents)}` : "nessun limite"}, prenotazione ${prefs.automaticBookingDefault ? "automatica" : "manuale"}, posizione ${prefs.homeLat != null ? (prefs.homeLabel ?? "impostata") : "non impostata"}, ${prefs.orderedStructureIds.length} strutture in ordine di preferenza, ${prefs.excludedStructureIds.length} escluse.`,
     );
   } else {
     lines.push("Preferenze: nessuna ancora impostata.");
