@@ -50,6 +50,8 @@ export function resetConfig() {
     noticeAlertDays: 7,
     agentTurnsPerHour: env.AGENT_TURNS_PER_HOUR,
     agentTurnsPerDay: env.AGENT_TURNS_PER_DAY,
+    phoneConcurrentCalls: env.PHONE_CONCURRENT_CALLS,
+    phoneBusyDeferSec: env.PHONE_BUSY_DEFER_SEC,
     moveRequests: false,
   });
 }

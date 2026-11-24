@@ -1119,9 +1119,28 @@ describe.skipIf(!url)("channels with a real database", () => {
         expect(after.attempts).toBe(2);
         expect((after.payload as { deferrals: number; code: string }).deferrals).toBe(3);
         expect((after.payload as { code: string }).code).toBe("CC-1");
-        expect(after.nextAttemptAt.getTime()).toBeGreaterThanOrEqual(before + M.dispatcher.BUSY_DEFER_MS);
+        expect(after.nextAttemptAt.getTime()).toBeGreaterThanOrEqual(before + M.domainConfig.phoneBusyDeferSec * 1000);
         expect(spy).not.toHaveBeenCalled();
       } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("the 90042 deferral follows phoneBusyDeferSec read at the moment of use", async () => {
+      const { row } = await setup("booking.notice");
+      const spy = vi.spyOn(domainCommands, "recordCallOutcome").mockResolvedValue();
+      const saved = M.domainConfig.phoneBusyDeferSec;
+      M.domainConfig.phoneBusyDeferSec = 45;
+      failNext.call = new ProviderError("Telnyx /calls 403: 90042 concurrent", "telnyx", false, "90042");
+      try {
+        const before = Date.now();
+        await M.dispatcher.processRow(row);
+        const after = await reload(row.id);
+        expect(after.status).toBe("pending");
+        expect(after.nextAttemptAt.getTime()).toBeGreaterThanOrEqual(before + 45_000);
+        expect(after.nextAttemptAt.getTime()).toBeLessThan(before + 90_000);
+      } finally {
+        M.domainConfig.phoneBusyDeferSec = saved;
         spy.mockRestore();
       }
     });

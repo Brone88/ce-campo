@@ -9,12 +9,12 @@ import { ProviderError } from "./errors";
 
 const BASE = "https://api.telnyx.com/v2";
 
-/** Esportata per i test: la POST misurata verso Telnyx con l'errore completo. */
-export async function telnyxPost(path: string, body: unknown, timeoutMs = 15_000): Promise<{ data?: Record<string, any> }> {
+/** La richiesta verso Telnyx con l'errore completo. */
+async function telnyxRequest(method: "POST" | "PATCH", path: string, body: unknown, timeoutMs: number): Promise<{ data?: Record<string, any> }> {
   let res: Response;
   try {
     res = await fetch(`${BASE}${path}`, {
-      method: "POST",
+      method,
       headers: { Authorization: `Bearer ${env.TELNYX_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
@@ -36,6 +36,14 @@ export async function telnyxPost(path: string, body: unknown, timeoutMs = 15_000
     );
   }
   return json;
+}
+
+/** Esportata per i test: la POST misurata verso Telnyx con l'errore completo. */
+export const telnyxPost = (path: string, body: unknown, timeoutMs = 15_000) => telnyxRequest("POST", path, body, timeoutMs);
+
+/** Imposta il limite di chiamate in contemporanea del profilo vocale in uscita (Admin → Impostazioni). */
+export async function setOutboundConcurrentCallLimit(profileId: string, limit: number): Promise<void> {
+  await telnyxRequest("PATCH", `/outbound_voice_profiles/${encodeURIComponent(profileId)}`, { concurrent_call_limit: limit }, 15_000);
 }
 
 /* ───────────────────────── WhatsApp ───────────────────────── */

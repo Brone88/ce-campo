@@ -523,6 +523,8 @@ const adminSettingsLoose = z.object({
   noticeAlertDays: z.number(),
   agentTurnsPerHour: z.number(),
   agentTurnsPerDay: z.number(),
+  phoneConcurrentCalls: z.number(),
+  phoneBusyDeferSec: z.number(),
 });
 export const AdminSettingsSchema = z.object({ settings: adminSettingsLoose, defaults: adminSettingsLoose, version: z.number().int() });
 export type AdminSettings = z.infer<typeof AdminSettingsSchema>;

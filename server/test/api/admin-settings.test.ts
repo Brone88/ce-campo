@@ -8,6 +8,8 @@ import { envDefaults, loadSettings } from "../../src/domain/settings";
 import { resetAdminLockouts } from "../../src/routes/admin/auth";
 import { totp } from "../../src/http/totp";
 import { resetConfig } from "../domain/helpers";
+import { failNext, sent } from "../fakes/providers";
+import { ProviderError } from "../../src/metering/providers/errors";
 import { app, closeDb, db } from "./helpers";
 
 async function adminAgent() {
@@ -68,7 +70,7 @@ describe("admin settings", () => {
 
   it("out-of-bounds, non-integer and missing values are a 400", async () => {
     const agent = await adminAgent();
-    for (const bad of [{ phoneRetryMax: 11 }, { gestoreCheckFallbackMinutes: 0 }, { agentTurnsPerDay: 10001 }, { accountDeletionGraceDays: 1.5 }, { phoneRetryIntervalMin: "5" }]) {
+    for (const bad of [{ phoneRetryMax: 11 }, { gestoreCheckFallbackMinutes: 0 }, { agentTurnsPerDay: 10001 }, { accountDeletionGraceDays: 1.5 }, { phoneRetryIntervalMin: "5" }, { phoneBusyDeferSec: 29 }, { phoneBusyDeferSec: 601 }, { phoneConcurrentCalls: 0 }, { phoneConcurrentCalls: 11 }]) {
       const r = await agent.put("/admin/api/settings").send({ ...envDefaults(), ...bad, version: 1 });
       expect(r.status).toBe(400);
       expect(r.body.error).toBe("invalid_request");
@@ -76,6 +78,54 @@ describe("admin settings", () => {
     const { version: _v, ...noVersion } = { ...envDefaults(), version: 1 };
     expect((await agent.put("/admin/api/settings").send(noVersion)).status).toBe(400);
     expect((await row()).version).toBe(1);
+  });
+
+  describe("phoneConcurrentCalls sync with Telnyx", () => {
+    const envRec = env as unknown as Record<string, unknown>;
+    const prevProfile = env.TELNYX_OUTBOUND_VOICE_PROFILE_ID;
+    beforeEach(() => {
+      envRec.TELNYX_OUTBOUND_VOICE_PROFILE_ID = "profile-test";
+    });
+    afterEach(() => {
+      envRec.TELNYX_OUTBOUND_VOICE_PROFILE_ID = prevProfile;
+    });
+
+    it("every save sets the limit on Telnyx, even when unchanged (realigns a drifted profile)", async () => {
+      const agent = await adminAgent();
+      const next = { ...envDefaults(), phoneConcurrentCalls: 5 };
+      expect((await agent.put("/admin/api/settings").send({ ...next, version: 1 })).status).toBe(200);
+      expect(sent.concurrentLimits).toEqual([{ profileId: "profile-test", limit: 5 }]);
+      expect(domainConfig.phoneConcurrentCalls).toBe(5);
+      expect((await agent.put("/admin/api/settings").send({ ...next, phoneRetryMax: 4, version: 2 })).status).toBe(200);
+      expect(sent.concurrentLimits).toEqual([
+        { profileId: "profile-test", limit: 5 },
+        { profileId: "profile-test", limit: 5 },
+      ]);
+      expect((await agent.put("/admin/api/settings").send({ ...envDefaults(), phoneRetryMax: 4, version: 3 })).status).toBe(200);
+      expect(sent.concurrentLimits).toHaveLength(3);
+      expect(sent.concurrentLimits[2]!.limit).toBe(envDefaults().phoneConcurrentCalls);
+    });
+
+    it("a Telnyx failure is a 502 provider_rejected and saves nothing", async () => {
+      const agent = await adminAgent();
+      failNext.concurrent_limit = new ProviderError("Telnyx 403", "telnyx", false, "403");
+      const r = await agent.put("/admin/api/settings").send({ ...envDefaults(), phoneConcurrentCalls: 7, phoneRetryMax: 5, version: 1 });
+      expect(r.status).toBe(502);
+      expect(r.body.error.code).toBe("provider_rejected");
+      const saved = await row();
+      expect(saved.version).toBe(1);
+      expect(saved.values).toEqual({});
+      expect(domainConfig.phoneConcurrentCalls).toBe(envDefaults().phoneConcurrentCalls);
+      expect(domainConfig.phoneRetryMax).toBe(envDefaults().phoneRetryMax);
+    });
+
+    it("without the profile id the sync is skipped and the save succeeds", async () => {
+      envRec.TELNYX_OUTBOUND_VOICE_PROFILE_ID = undefined;
+      const agent = await adminAgent();
+      const r = await agent.put("/admin/api/settings").send({ ...envDefaults(), phoneConcurrentCalls: 6, version: 1 });
+      expect(r.status).toBe(200);
+      expect(sent.concurrentLimits).toHaveLength(0);
+    });
   });
 
   it("requires an admin session", async () => {

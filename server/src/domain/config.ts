@@ -20,6 +20,10 @@ export interface DomainConfig {
   /** Tetto di turni col modello per account: ultima ora e ultime 24 ore. */
   agentTurnsPerHour: number;
   agentTurnsPerDay: number;
+  /** Chiamate in uscita in corso contemporaneamente (concurrent_call_limit del profilo Telnyx); applicato a Telnyx al salvataggio. */
+  phoneConcurrentCalls: number;
+  /** Secondi di rinvio di una chiamata rifiutata da Telnyx per limite di chiamate simultanee (90042). */
+  phoneBusyDeferSec: number;
   /** Richieste di spostamento (Trello #79/#80): off = endpoint «disabled», strumenti dell'agente e azioni web nascosti. */
   moveRequests: boolean;
   /** Fallback timezone when a structure does not define one. */
@@ -35,6 +39,8 @@ export const domainConfig: DomainConfig = {
   noticeAlertDays: env.NOTICE_ALERT_DAYS,
   agentTurnsPerHour: env.AGENT_TURNS_PER_HOUR,
   agentTurnsPerDay: env.AGENT_TURNS_PER_DAY,
+  phoneConcurrentCalls: env.PHONE_CONCURRENT_CALLS,
+  phoneBusyDeferSec: env.PHONE_BUSY_DEFER_SEC,
   moveRequests: env.MOVE_REQUESTS,
   timezone: "Europe/Rome",
 };

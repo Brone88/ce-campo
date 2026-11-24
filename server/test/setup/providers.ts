@@ -81,6 +81,10 @@ vi.mock("../../src/metering/providers/telnyx", async (importOriginal) => ({
     if (failure) throw failure;
     sent.assistantStarts.push({ callControlId, dynamicVariables });
   },
+  async setOutboundConcurrentCallLimit(profileId: string, limit: number) {
+    takeFailure("concurrent_limit");
+    sent.concurrentLimits.push({ profileId, limit });
+  },
   async hangupCall(callControlId: string) {
     sent.hangups.push(callControlId);
   },

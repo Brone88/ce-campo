@@ -8,6 +8,7 @@ import { ADMIN_SETTING_KEYS, adminSettingSchema, type AdminSettingKey, type Admi
 import { env } from "../config/env";
 import { db, schema } from "../db/client";
 import { HttpError } from "../http/util";
+import { setOutboundConcurrentCallLimit } from "../metering/providers/telnyx";
 import { setDomainConfig } from "./config";
 
 export interface SettingsState {
@@ -25,6 +26,8 @@ export const envDefaults = (): AdminSettingsValues => ({
   noticeAlertDays: env.NOTICE_ALERT_DAYS,
   agentTurnsPerHour: env.AGENT_TURNS_PER_HOUR,
   agentTurnsPerDay: env.AGENT_TURNS_PER_DAY,
+  phoneConcurrentCalls: env.PHONE_CONCURRENT_CALLS,
+  phoneBusyDeferSec: env.PHONE_BUSY_DEFER_SEC,
 });
 
 /** Solo le chiavi note con valore valido; il resto viene scartato (con un avviso). */
@@ -65,19 +68,46 @@ export async function getSettings(): Promise<SettingsState> {
   return state(validOverrides(row.values), row.version);
 }
 
-/** Salva con concorrenza ottimistica: `version` obsoleta => 409. Nel DB solo i valori diversi dall'env. */
+/**
+ * Salva con concorrenza ottimistica: `version` obsoleta => 409. Nel DB solo i valori diversi dall'env.
+ * A ogni salvataggio `phoneConcurrentCalls` e' impostato sul profilo Telnyx DENTRO la transazione: se Telnyx
+ * rifiuta (502) non si salva nulla. `domainConfig` si aggiorna solo dopo il commit.
+ */
 export async function saveSettings(values: AdminSettingsValues, version: number): Promise<SettingsState> {
   const defaults = envDefaults();
   const overrides: Partial<AdminSettingsValues> = {};
   for (const k of ADMIN_SETTING_KEYS) if (values[k] !== defaults[k]) overrides[k] = values[k];
-  await db.insert(schema.adminSettings).values({ id: 1 }).onConflictDoNothing();
-  const [row] = await db
-    .update(schema.adminSettings)
-    .set({ values: overrides, version: sql`${schema.adminSettings.version} + 1`, updatedAt: new Date() })
-    .where(sql`${schema.adminSettings.id} = 1 and ${schema.adminSettings.version} = ${version}`)
-    .returning();
-  if (!row) throw new HttpError(409, { error: { code: "version_conflict", message: "Le impostazioni sono state modificate da qualcun altro." } });
-  const s = state(overrides, row.version);
+  const s = await db.transaction(async (tx) => {
+    await tx.insert(schema.adminSettings).values({ id: 1 }).onConflictDoNothing();
+    const [current] = await tx.select().from(schema.adminSettings).where(eq(schema.adminSettings.id, 1)).for("update");
+    if (!current || current.version !== version) {
+      throw new HttpError(409, { error: { code: "version_conflict", message: "Le impostazioni sono state modificate da qualcun altro." } });
+    }
+    const [row] = await tx
+      .update(schema.adminSettings)
+      .set({ values: overrides, version: sql`${schema.adminSettings.version} + 1`, updatedAt: new Date() })
+      .where(eq(schema.adminSettings.id, 1))
+      .returning();
+    // a ogni salvataggio, anche senza modifiche: la PATCH e' idempotente e riallinea Telnyx se diverge dal DB
+    // (timeout ambiguo, profilo configurato dopo, predefinito dell'env cambiato con un deploy)
+    await syncConcurrentCalls(values.phoneConcurrentCalls);
+    return state(overrides, row!.version);
+  });
   setDomainConfig(s.settings);
   return s;
+}
+
+/** Imposta il limite sul profilo vocale Telnyx; senza chiave o profilo si salta (dev). Mai all'avvio. */
+async function syncConcurrentCalls(limit: number): Promise<void> {
+  const profileId = env.TELNYX_OUTBOUND_VOICE_PROFILE_ID;
+  if (!env.TELNYX_API_KEY || !profileId) {
+    console.warn("[settings] TELNYX_API_KEY o TELNYX_OUTBOUND_VOICE_PROFILE_ID mancanti: limite di chiamate non sincronizzato con Telnyx");
+    return;
+  }
+  try {
+    await setOutboundConcurrentCallLimit(profileId, limit);
+  } catch (e) {
+    console.error("[settings] sync concurrent_call_limit su Telnyx fallita:", (e as Error).message);
+    throw new HttpError(502, { error: { code: "provider_rejected", message: "Telnyx non ha accettato il nuovo limite di chiamate." } });
+  }
 }

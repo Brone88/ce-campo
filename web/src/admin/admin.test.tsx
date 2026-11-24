@@ -522,7 +522,7 @@ describe("campi della struttura (admin)", () => {
 });
 
 describe("impostazioni", () => {
-  const values = { gestoreCheckFallbackMinutes: 15, gestoreFieldChoiceMinutes: 10, phoneRetryIntervalMin: 10, phoneRetryMax: 3, accountDeletionGraceDays: 30, agentTurnsPerHour: 60, agentTurnsPerDay: 200, noticeAlertDays: 3 };
+  const values = { gestoreCheckFallbackMinutes: 15, gestoreFieldChoiceMinutes: 10, phoneRetryIntervalMin: 10, phoneRetryMax: 3, accountDeletionGraceDays: 30, agentTurnsPerHour: 60, agentTurnsPerDay: 200, noticeAlertDays: 3, phoneConcurrentCalls: 3, phoneBusyDeferSec: 90 };
   const data = { settings: { ...values, phoneRetryMax: 5 }, defaults: values, version: 4 };
   const render = () => renderAdmin(<AdminSettings />, { path: "/admin/impostazioni", route: "/admin/impostazioni" });
 
@@ -555,6 +555,15 @@ describe("impostazioni", () => {
     await screen.findByLabelText("Messaggi in un'ora");
     await user.click(screen.getByRole("button", { name: "Salva impostazioni" }));
     expect(await screen.findByText("Le impostazioni sono state modificate da qualcun altro. Ricarica la pagina.")).toBeInTheDocument();
+  });
+
+  test("Telnyx rifiuta il limite: mostra che nulla è stato salvato", async () => {
+    const user = userEvent.setup();
+    mockFetch({ ...ME, "GET /admin/api/settings": data, "PUT /admin/api/settings": err(502, "provider_rejected") });
+    render();
+    await screen.findByLabelText("Messaggi in un'ora");
+    await user.click(screen.getByRole("button", { name: "Salva impostazioni" }));
+    expect(await screen.findByText("Non è stato possibile impostare il nuovo limite di chiamate sulla linea telefonica. Nessuna impostazione è stata salvata.")).toBeInTheDocument();
   });
 
   test("un predefinito fuori intervallo non blocca il caricamento: errore sul campo", async () => {

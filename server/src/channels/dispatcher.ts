@@ -10,7 +10,7 @@
  * Telefono (booking.notice / gestore.booking_cancelled / check.fallback_call / move.fallback_call): una sola linea per volta con lo stesso gestore. L'avviso di
  * prenotazione aspetta PHONE_NOTICE_MIN_DELAY_MS dalla creazione (il gestore e' ancora nella chiamata di verifica),
  * non parte se il numero e' gia' in chiamata con noi, e il limite di chiamate simultanee di Telnyx (90042) rimanda
- * la riga senza consumare tentativi; oltre MAX_BUSY_DEFERRALS passa alla policy di richiamata (no_answer).
+ * la riga di `phoneBusyDeferSec` secondi (Admin → Impostazioni) senza consumare tentativi; oltre MAX_BUSY_DEFERRALS passa alla policy di richiamata (no_answer).
  *
  * Avvio: `startOutboxDispatcher()` (una riga in src/index.ts). I job del task 3 NON devono fare
  * un secondo polling dello stesso outbox.
@@ -20,6 +20,7 @@ import { brand, env } from "../config/env";
 import { db, schema } from "../db/client";
 import type { NotificationKind } from "../domain/ports";
 import { domainCommands } from "../domain/commands";
+import { domainConfig } from "../domain/config";
 import { runInOperation, type OperationContext } from "../metering";
 import { sendMessage as telegramSend } from "../metering/providers/telegram";
 import { sendEmail } from "../metering/providers/resend";
@@ -46,8 +47,6 @@ const BACKOFF_BASE_MS = 30_000;
 export const PHONE_NOTICE_MIN_DELAY_MS = 120_000;
 /** Rinvio quando il gestore e' gia' in chiamata con noi. */
 export const ACTIVE_CALL_DEFER_MS = 60_000;
-/** Rinvio quando Telnyx rifiuta per limite di chiamate simultanee. */
-export const BUSY_DEFER_MS = 90_000;
 export const MAX_BUSY_DEFERRALS = 15;
 /** Codici Telnyx (confrontati come stringa) che significano "troppe chiamate", non un guasto. */
 export const TELNYX_BUSY_CODES: ReadonlySet<string> = new Set(["90042"]);
@@ -475,7 +474,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
       const deferrals = (Number(payload.deferrals) || 0) + 1;
       if (deferrals <= MAX_BUSY_DEFERRALS) {
         console.warn(`[dispatcher] ${row.kind} ${row.id}: phone busy, deferral ${deferrals}/${MAX_BUSY_DEFERRALS}`);
-        const at = await withinCallWindow(row, kind, new Date(Date.now() + BUSY_DEFER_MS));
+        const at = await withinCallWindow(row, kind, new Date(Date.now() + domainConfig.phoneBusyDeferSec * 1000));
         if (!at) return retireNoWindow(row); // niente recordCallOutcome: nessuna richiamata fuori finestra
         await db
           .update(outbox)

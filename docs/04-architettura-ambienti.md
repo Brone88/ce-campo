@@ -137,9 +137,10 @@ Le variabili si leggono una sola volta in `config/env.ts`.
 | Google | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | il pulsante non compare |
 | Geocoding | `PHOTON_URL` (default `https://photon.komoot.io`) | istanza pubblica di Photon |
 | Telnyx | `TELNYX_INBOUND_WHITELIST` | tutti i numeri in ingresso |
+| Telnyx | `TELNYX_OUTBOUND_VOICE_PROFILE_ID` | il limite di chiamate in contemporanea delle Impostazioni admin non viene impostato su Telnyx |
 | Server | `PORT`, `CORS_ORIGINS`, `TRUST_PROXY`, `COOKIE_DOMAIN`, `COOKIE_SAMESITE`, `DATABASE_URL`, `WEBAUTHN_RP_ID`, `SPID_BACKEND_URL`, `SPID_COMPLETE_URL`, `SPID_IDP_ENTITY_ID` | default |
 | Brand | `AGENT_NAME`, `BRAND_SERVICE_NAME`, `BRAND_COMPANY_NAME`, `BRAND_TAGLINE`, `BRAND_POWERED_BY` | default |
-| Gestore | `GESTORE_CHECK_FALLBACK_MINUTES`, `GESTORE_FIELD_CHOICE_MINUTES`, `PHONE_RETRY_INTERVAL_MIN`, `PHONE_RETRY_MAX` | default; modificabili da Admin → Impostazioni (`06-admin.md` sez. 16) |
+| Gestore | `GESTORE_CHECK_FALLBACK_MINUTES`, `GESTORE_FIELD_CHOICE_MINUTES`, `PHONE_RETRY_INTERVAL_MIN`, `PHONE_RETRY_MAX`, `PHONE_CONCURRENT_CALLS`, `PHONE_BUSY_DEFER_SEC` | default; modificabili da Admin → Impostazioni (`06-admin.md` sez. 16) |
 | Prenotazione | `MOVE_REQUESTS` | `off` (on: richieste di spostamento della partita dal giocatore alla struttura, D29; off: endpoint `disabled`, strumenti dell'agente e azioni web nascosti; `/api/config` espone `features.moveRequests`) |
 | Report | `PRICE_LIST_FILE`, `CREDITS_PER_EUR`, `GESTORE_TRIAL_CREDITS`, `REPORT_MARKUP`, `REPORT_CONVERSATION_IDLE_MIN`, `REPORT_RETENTION_DAYS` | default |
 | OpenAI | `OPENAI_DELEGATION_MODEL`, `OPENAI_TRANSCRIBE_MODEL` | default |

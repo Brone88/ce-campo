@@ -34,7 +34,7 @@ export interface PlacedCall {
   callControlId: string;
 }
 
-export type FailableTransport = "email" | "whatsapp" | "telegram" | "call" | "verify" | "verify_check" | "geocode";
+export type FailableTransport = "email" | "whatsapp" | "telegram" | "call" | "verify" | "verify_check" | "geocode" | "concurrent_limit";
 
 export const sent = {
   emails: [] as SentEmail[],
@@ -48,6 +48,7 @@ export const sent = {
   deletedConversations: [] as string[],
   geocodes: [] as { q: string; kind: "address" | "place"; bias?: { lat: number; lng: number } }[],
   reverseGeocodes: [] as { lat: number; lng: number }[],
+  concurrentLimits: [] as { profileId: string; limit: number }[],
 };
 
 export interface FakeGeoResult {
@@ -123,6 +124,7 @@ export function resetSent(): void {
   sent.verifications.length = 0;
   sent.geocodes.length = 0;
   sent.reverseGeocodes.length = 0;
+  sent.concurrentLimits.length = 0;
   sent.deletedConversations.length = 0;
   for (const k of Object.keys(failNext)) delete failNext[k as FailableTransport];
   assistantStartFailures.length = 0;

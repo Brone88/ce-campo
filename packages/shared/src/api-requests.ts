@@ -309,6 +309,8 @@ export const ADMIN_SETTINGS_BOUNDS = {
   noticeAlertDays: { min: 0, max: 60 },
   agentTurnsPerHour: { min: 1, max: 1000 },
   agentTurnsPerDay: { min: 1, max: 10000 },
+  phoneConcurrentCalls: { min: 1, max: 10 },
+  phoneBusyDeferSec: { min: 30, max: 600 },
 } as const;
 export type AdminSettingKey = keyof typeof ADMIN_SETTINGS_BOUNDS;
 export const ADMIN_SETTING_KEYS = Object.keys(ADMIN_SETTINGS_BOUNDS) as AdminSettingKey[];
@@ -322,6 +324,8 @@ export const AdminSettingsValuesSchema = z.object({
   noticeAlertDays: adminSettingSchema("noticeAlertDays"),
   agentTurnsPerHour: adminSettingSchema("agentTurnsPerHour"),
   agentTurnsPerDay: adminSettingSchema("agentTurnsPerDay"),
+  phoneConcurrentCalls: adminSettingSchema("phoneConcurrentCalls"),
+  phoneBusyDeferSec: adminSettingSchema("phoneBusyDeferSec"),
 });
 export const AdminSettingsUpdateSchema = AdminSettingsValuesSchema.extend({ version: z.number().int().positive() });
 export type AdminSettingsValues = z.infer<typeof AdminSettingsValuesSchema>;

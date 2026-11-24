@@ -23,15 +23,21 @@ const LABELS: Record<AdminSettingKey, { label: CopyKey; help: CopyKey }> = {
   agentTurnsPerHour: { label: "adm.st.capHour", help: "adm.st.capHourHelp" },
   agentTurnsPerDay: { label: "adm.st.capDay", help: "adm.st.capDayHelp" },
   noticeAlertDays: { label: "adm.st.noticeDays", help: "adm.st.noticeDaysHelp" },
+  phoneConcurrentCalls: { label: "adm.st.concurrent", help: "adm.st.concurrentHelp" },
+  phoneBusyDeferSec: { label: "adm.st.busyDefer", help: "adm.st.busyDeferHelp" },
 };
 
 const CARDS: Array<{ title: CopyKey; info: CopyKey; lede?: CopyKey; keys: AdminSettingKey[] }> = [
   { title: "adm.st.waitTitle", info: "adm.st.waitInfo", keys: ["gestoreCheckFallbackMinutes", "gestoreFieldChoiceMinutes"] },
   { title: "adm.st.retryTitle", info: "adm.st.retryInfo", keys: ["phoneRetryIntervalMin", "phoneRetryMax"] },
+  { title: "adm.st.lineTitle", info: "adm.st.lineInfo", lede: "adm.st.lineLede", keys: ["phoneConcurrentCalls", "phoneBusyDeferSec"] },
   { title: "adm.st.capTitle", info: "adm.st.capInfo", lede: "adm.st.capLede", keys: ["agentTurnsPerHour", "agentTurnsPerDay"] },
   { title: "adm.st.noticeTitle", info: "adm.st.noticeInfo", keys: ["noticeAlertDays"] },
   { title: "adm.st.delTitle", info: "adm.st.delInfo", keys: ["accountDeletionGraceDays"] },
 ];
+
+const errorCopy = (code: string | undefined): CopyKey =>
+  code === "version_conflict" ? "adm.st.conflict" : code === "provider_rejected" ? "adm.st.lineRejected" : "adm.st.invalid";
 
 const KEYS = Object.keys(ADMIN_SETTINGS_BOUNDS) as AdminSettingKey[];
 
@@ -85,7 +91,7 @@ function SettingsForm({ data }: { data: AdminSettings }) {
           </div>
         </Card>
       ))}
-      {save.isError && <ErrorBox>{errorInfo(save.error).code === "version_conflict" ? t("adm.st.conflict") : t("adm.st.invalid")}</ErrorBox>}
+      {save.isError && <ErrorBox>{t(errorCopy(errorInfo(save.error).code))}</ErrorBox>}
       <InfoNote>{t("adm.st.note")}</InfoNote>
       <div className={ui.actions}>
         <ActionButton size="sm" type="submit" disabled={!allValid || save.isPending}>

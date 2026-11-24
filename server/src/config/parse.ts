@@ -49,6 +49,8 @@ export const EnvSchema = z.object({
   GESTORE_FIELD_CHOICE_MINUTES: num(10),
   PHONE_RETRY_INTERVAL_MIN: num(10),
   PHONE_RETRY_MAX: num(3),
+  PHONE_CONCURRENT_CALLS: num(3),
+  PHONE_BUSY_DEFER_SEC: num(90),
 
   // Report
   PRICE_LIST_FILE: strDefault("config/price-list.json"),
@@ -105,6 +107,8 @@ export const EnvSchema = z.object({
   TELNYX_WA_TEMPLATE_LANG: strDefault("it"),
   TELNYX_ASSISTANT_ID: str(),
   TELNYX_VOICE_APP_ID: str(),
+  // Profilo vocale in uscita: Admin → Impostazioni vi imposta concurrent_call_limit (facoltativo)
+  TELNYX_OUTBOUND_VOICE_PROFILE_ID: str(),
   TELNYX_INBOUND_NUMBER: str(),
   TELNYX_INBOUND_WHITELIST: str(),
 

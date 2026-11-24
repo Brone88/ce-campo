@@ -355,7 +355,7 @@ Branding e copy
 
 ## 16. Impostazioni
 
-Pagina `/admin/impostazioni` (voce «Impostazioni» nella navigazione laterale, dopo «Report consumi»): sette valori globali, modificabili senza deploy.
+Pagina `/admin/impostazioni` (voce «Impostazioni» nella navigazione laterale, dopo «Report consumi»): dieci valori globali, modificabili senza deploy.
 
 | Chiave | Variabile d'ambiente (predefinito) | Limiti | Significato |
 |---|---|---|---|
@@ -367,13 +367,15 @@ Pagina `/admin/impostazioni` (voce «Impostazioni» nella navigazione laterale, 
 | `noticeAlertDays` | `NOTICE_ALERT_DAYS` (7) | 0-60 | Alla creazione di un avviso di struttura o campo, giorni entro cui i giocatori con una partita ricevono la notifica (0 = nessuna) |
 | `agentTurnsPerHour` | `AGENT_TURNS_PER_HOUR` (60) | 1-1000 | Tetto di messaggi con il modello per account, ultima ora |
 | `agentTurnsPerDay` | `AGENT_TURNS_PER_DAY` (200) | 1-10000 | Idem, ultime 24 ore |
+| `phoneConcurrentCalls` | `PHONE_CONCURRENT_CALLS` (3) | 1-10 | Chiamate in uscita in corso contemporaneamente; al salvataggio è impostato come `concurrent_call_limit` del profilo Telnyx `TELNYX_OUTBOUND_VOICE_PROFILE_ID` |
+| `phoneBusyDeferSec` | `PHONE_BUSY_DEFER_SEC` (90) | 30-600 | Rinvio di una chiamata rifiutata da Telnyx per limite di chiamate simultanee (90042), senza consumare tentativi, al massimo 15 volte |
 
 I limiti sono dichiarati una volta in `packages/shared` (`ADMIN_SETTINGS_BOUNDS`) e usati da server e pagina.
 
 **Archiviazione.** Tabella `admin_settings`, riga singleton (`id = 1`, `values` jsonb, `version`, `updated_at`). Contiene solo gli override: un valore uguale al predefinito dell'env non viene salvato, quindi cambiare l'env cambia anche il valore effettivo dei campi mai toccati. La pagina mostra «Predefinito: n.» per ogni campo.
 
-**API.** `GET /admin/api/settings` risponde `{ settings, defaults, version }` (settings = effettivi). `PUT /admin/api/settings` riceve i sette valori e `version`; `version` obsoleta: `409 version_conflict`; valore fuori limiti: `400 invalid_request`. Nessun audit.
+**API.** `GET /admin/api/settings` risponde `{ settings, defaults, version }` (settings = effettivi). `PUT /admin/api/settings` riceve i dieci valori e `version`; `version` obsoleta: `409 version_conflict`; valore fuori limiti: `400 invalid_request`. A ogni salvataggio, anche se il valore non cambia, `phoneConcurrentCalls` è prima applicato a Telnyx (così un profilo divergente dal DB si riallinea: timeout ambiguo, profilo configurato dopo, predefinito dell'env cambiato) (PATCH `/v2/outbound_voice_profiles/{id}`) dentro la transazione del salvataggio: se Telnyx rifiuta, `502 provider_rejected` e non si salva nulla. Senza `TELNYX_OUTBOUND_VOICE_PROFILE_ID` (o `TELNYX_API_KEY`) la sincronizzazione è saltata con un avviso nel log; mai all'avvio. Nessun audit.
 
-**Quando valgono.** All'avvio, dopo le migrazioni, `loadSettings()` applica gli override a `domainConfig` (un override non valido o sconosciuto è scartato con un avviso). Al salvataggio `domainConfig` è aggiornato subito. Valgono subito i richiami (`phoneRetry*`) e i tetti di messaggi (`agentTurns*`). Le attese (`gestore*Minutes`) e i giorni dell'eliminazione valgono per le richieste create da ora in poi: le chiamate già programmate e le eliminazioni già richieste restano alla loro data.
+**Quando valgono.** All'avvio, dopo le migrazioni, `loadSettings()` applica gli override a `domainConfig` (un override non valido o sconosciuto è scartato con un avviso). Al salvataggio `domainConfig` è aggiornato subito. Valgono subito i richiami (`phoneRetry*`) e i tetti di messaggi (`agentTurns*`), il limite di chiamate in contemporanea e il rinvio per linea occupata (`phoneConcurrentCalls`, `phoneBusyDeferSec`; una chiamata già rinviata mantiene il suo orario). Le attese (`gestore*Minutes`) e i giorni dell'eliminazione valgono per le richieste create da ora in poi: le chiamate già programmate e le eliminazioni già richieste restano alla loro data.
 
 **Limite: istanza unica.** `domainConfig` vive nella memoria del processo. Con più istanze del server il salvataggio aggiorna solo quella che lo riceve; servirebbe un ricaricamento periodico o un segnale tra istanze. Oggi si gira su una sola istanza.
