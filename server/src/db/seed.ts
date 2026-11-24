@@ -21,6 +21,7 @@ export async function seedPriceList(): Promise<string> {
       model?: string;
       unit: string;
       unitPriceMicros: number;
+      currency?: string;
       source?: string;
     }[];
   };
@@ -42,6 +43,7 @@ export async function seedPriceList(): Promise<string> {
         model: e.model ?? "",
         unit: e.unit,
         unitPriceMicros: e.unitPriceMicros,
+        currency: e.currency ?? "EUR",
         source: e.source ?? null,
       })
       .onConflictDoNothing();

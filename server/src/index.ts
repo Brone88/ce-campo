@@ -4,6 +4,7 @@ import { env, features } from "./config/env";
 import { db, pool } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { seedPriceList } from "./db/seed";
+import { warnMissingOpenAIPrices } from "./metering";
 // Importare il dominio installa le implementazioni dietro `domainCommands`.
 import "./domain";
 import { loadSettings } from "./domain/settings";
@@ -17,6 +18,7 @@ console.log("[db] migrations applied");
 await loadSettings();
 console.log("[settings] loaded");
 console.log(`[db] price list ${await seedPriceList()} seeded`);
+await warnMissingOpenAIPrices();
 
 // Job (pg-boss): fallback telefonico delle verifiche senza risposta; installa lo scheduler nel dominio.
 await startJobs();

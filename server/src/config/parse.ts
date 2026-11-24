@@ -80,6 +80,8 @@ export const EnvSchema = z.object({
   OPENAI_API_KEY: str(),
   OPENAI_DELEGATION_MODEL: strDefault("gpt-6-luna"),
   OPENAI_TRANSCRIBE_MODEL: strDefault("gpt-4o-mini-transcribe"),
+  // Classificatore di pertinenza delle sessioni (Trello #72, fase D): chiamata breve a output strutturato
+  OPENAI_CLASSIFIER_MODEL: str(), // assente: si usa OPENAI_DELEGATION_MODEL (vedi classifierModel())
   AGENT_TURNS_PER_HOUR: z.preprocess(empty, z.coerce.number().int().positive().default(60)),
   AGENT_TURNS_PER_DAY: z.preprocess(empty, z.coerce.number().int().positive().default(200)),
 

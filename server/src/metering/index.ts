@@ -6,7 +6,7 @@
  * Extend it; do not change the exported signatures without updating both sides.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, gt, like, or } from "drizzle-orm";
 import type {
   ActorRole,
   DataMode,
@@ -224,11 +224,117 @@ export function toEurMicros(micros: number, currency: string): number {
   return currency === "USD" ? micros * domainConfig.usdEurRate : micros;
 }
 
+type PriceRow = typeof schema.priceList.$inferSelect;
+
+/** `gpt-6-luna-2026-05-01` -> `gpt-6-luna`: l'API puo' restituire (o l'env impostare) lo snapshot datato di un modello a listino. */
+function stripSnapshot(model: string): string {
+  return model.replace(/-\d{4}-\d{2}-\d{2}$/, "");
+}
+
+/** Voce di listino per un modello: esatto, poi senza data di snapshot, poi la voce generica (""). `rows` e' ordinato dal piu' recente. */
+export function pickPrice(rows: PriceRow[], model: string): PriceRow | null {
+  const base = stripSnapshot(model);
+  return rows.find((r) => r.model === model) ?? rows.find((r) => r.model === base) ?? rows.find((r) => r.model === "") ?? null;
+}
+
 async function lookupPrice(provider: UsageProvider, metric: string, model: string) {
   const rows = await db
     .select()
     .from(schema.priceList)
     .where(and(eq(schema.priceList.provider, provider), eq(schema.priceList.metric, metric)))
     .orderBy(desc(schema.priceList.validFrom));
-  return rows.find((r) => r.model === model) ?? rows.find((r) => r.model === "") ?? null;
+  return pickPrice(rows, model);
+}
+
+/** Modello del classificatore di pertinenza: quello dell'env, altrimenti il modello di delegazione. */
+export const classifierModel = (): string => env.OPENAI_CLASSIFIER_MODEL ?? env.OPENAI_DELEGATION_MODEL;
+
+/** Metriche OpenAI che il client misurato registra per un modello di testo (`recordResponseUsage`). */
+const OPENAI_TEXT_METRICS = ["input_tokens", "cached_input_tokens", "output_tokens", "reasoning_tokens"];
+
+/** Avviso all'avvio: un modello OpenAI configurato senza voce di listino produrrebbe eventi `no_price`. Ritorna gli avvisi emessi. */
+export async function warnMissingOpenAIPrices(
+  models: { label: string; model: string; metrics?: string[] }[] = [
+    { label: "OPENAI_DELEGATION_MODEL", model: env.OPENAI_DELEGATION_MODEL },
+    { label: "OPENAI_TRANSCRIBE_MODEL", model: env.OPENAI_TRANSCRIBE_MODEL, metrics: ["audio_seconds", "input_tokens", "output_tokens"] },
+    { label: "OPENAI_CLASSIFIER_MODEL", model: classifierModel() },
+  ],
+): Promise<string[]> {
+  const rows = await db.select().from(schema.priceList).where(eq(schema.priceList.provider, "openai")).orderBy(desc(schema.priceList.validFrom));
+  const warnings: string[] = [];
+  for (const { label, model, metrics = OPENAI_TEXT_METRICS } of models) {
+    const missing = metrics.filter((m) =>
+      !pickPrice(
+        rows.filter((r) => r.metric === m),
+        model,
+      ),
+    );
+    if (missing.length === 0) continue;
+    const msg = `[metering] ${label}=${model}: nessun prezzo a listino per ${missing.join(", ")} (gli eventi saranno no_price)`;
+    console.warn(msg);
+    warnings.push(msg);
+  }
+  return warnings;
+}
+
+/**
+ * Ricalcola costo e versione di listino degli eventi di un fornitore prezzati da una voce PLACEHOLDER
+ * o rimasti `no_price`, con il listino piu' recente e il cambio `usdEurRate` correnti (non quelli della data
+ * dell'evento). Non tocca mai le colonne `actual_*`. Idempotente.
+ * Gli eventi `missing` (quantita' 0, valore non esposto) cambiano solo la versione di listino, mai il costo.
+ * `dryRun` conta senza scrivere; `onlyRefPrefix` limita agli eventi con quel prefisso di `providerRef` (test).
+ */
+export async function repriceUsage(opts: {
+  provider: UsageProvider;
+  dryRun?: boolean;
+  onlyRefPrefix?: string;
+}): Promise<{ examined: number; updated: number }> {
+  const priceRows = await db
+    .select()
+    .from(schema.priceList)
+    .where(eq(schema.priceList.provider, opts.provider))
+    .orderBy(desc(schema.priceList.validFrom));
+  const byMetric = new Map<string, PriceRow[]>();
+  for (const r of priceRows) byMetric.set(r.metric, [...(byMetric.get(r.metric) ?? []), r]);
+
+  let examined = 0;
+  let updated = 0;
+  let cursor: string | null = null;
+  for (;;) {
+    const batch: { e: typeof schema.usageEvents.$inferSelect }[] = await db
+      .select({ e: schema.usageEvents })
+      .from(schema.usageEvents)
+      .leftJoin(schema.priceList, eq(schema.usageEvents.priceVersionId, schema.priceList.id))
+      .where(
+        and(
+          eq(schema.usageEvents.provider, opts.provider),
+          or(eq(schema.priceList.source, "PLACEHOLDER"), and(eq(schema.usageEvents.missing, false), eq(schema.usageEvents.missingReason, "no_price"))),
+          opts.onlyRefPrefix ? like(schema.usageEvents.providerRef, `${opts.onlyRefPrefix}%`) : undefined,
+          cursor ? gt(schema.usageEvents.id, cursor) : undefined,
+        ),
+      )
+      .orderBy(asc(schema.usageEvents.id))
+      .limit(500);
+    if (batch.length === 0) break;
+    for (const { e } of batch) {
+      examined++;
+      const price = pickPrice(byMetric.get(e.metric) ?? [], e.model ?? "");
+      let patch: Partial<typeof schema.usageEvents.$inferInsert> | null = null;
+      if (e.missing) {
+        if (price && price.id !== e.priceVersionId) patch = { priceVersionId: price.id };
+      } else if (price) {
+        if (price.id !== e.priceVersionId) {
+          const costMicros = Math.round((e.quantity * toEurMicros(price.unitPriceMicros, price.currency)) / listUnitSize(price.unit, e.unit));
+          patch = { costMicros, priceVersionId: price.id, missingReason: null };
+        }
+      } else if (e.quantity === 0 && e.missingReason === "no_price") {
+        patch = { costMicros: 0, missingReason: null };
+      }
+      if (!patch) continue;
+      if (!opts.dryRun) await db.update(schema.usageEvents).set(patch).where(eq(schema.usageEvents.id, e.id));
+      updated++;
+    }
+    cursor = batch[batch.length - 1]!.e.id;
+  }
+  return { examined, updated };
 }

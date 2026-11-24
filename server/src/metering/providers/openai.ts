@@ -62,7 +62,7 @@ export async function recordResponseUsage(
     ["reasoning_tokens", reasoning],
   ];
   for (const [metric, quantity] of rows) {
-    await recordUsage({ provider: "openai", metric, quantity, unit: "token", model, providerRef: response.id });
+    await recordUsage({ provider: "openai", metric, quantity, unit: "token", model, providerRef: response.id, zeroCostIfNoPrice: quantity === 0 });
   }
 }
 
