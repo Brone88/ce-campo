@@ -19,7 +19,7 @@
 }
 
 fieldset.pair {
-  margin: 0;
+  margin-inline: 0;
   padding: 0;
   border: 0;
 }

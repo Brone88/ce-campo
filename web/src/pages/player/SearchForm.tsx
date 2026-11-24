@@ -136,7 +136,7 @@ export function SearchForm() {
   };
   return (
     <PlayerFrame tabs={canBook ? <ChatFormTabs /> : undefined}>
-      <h1 className={styles.title}>{t("search.form.scegli-la-tua-partita")}</h1>
+      <h1 className={form.srOnly}>{t("search.form.scegli-la-tua-partita")}</h1>
       <CheckField checked={auto ?? false} onChange={setAuto} label={t("search.form.autoBooking")} disabled={auto === null} />
       <div className={form.form}>
         <FieldBox label={t("search.form.tipologia-di-campi")}>
