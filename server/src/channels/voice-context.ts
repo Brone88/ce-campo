@@ -32,6 +32,13 @@ export interface VoiceContext {
   blockingAsks?: number;
 }
 
+/**
+ * Spike WhatsApp (Trello #93 fase 3): una conversazione chat non ha `call_control_id`; il suo contesto e il suo token
+ * usano questa chiave (`wa:<assistente>:<E.164>`) al posto dell'id di chiamata. Nessuna chiamata da chiudere.
+ */
+export const chatConversationKey = (assistantId: string, e164: string) => `wa:${assistantId}:${e164}`;
+export const isChatConversation = (callControlId: string) => callControlId.startsWith("wa:");
+
 const ctxKey = (callControlId: string) => `voice-ctx:${callControlId}`;
 const TTL_MS = 6 * 3600_000;
 
