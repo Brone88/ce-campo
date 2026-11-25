@@ -27,6 +27,7 @@ import { sendEmail } from "../metering/providers/resend";
 import { dialCall, sendWhatsAppButtons, sendWhatsAppTemplate, sendWhatsAppText } from "../metering/providers/telnyx";
 import { ProviderError } from "../metering/providers/errors";
 import { sendPush } from "./push";
+import { waWindowOpen } from "./wa-window";
 import { fallbackChannelsFor, resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
 import { nextCallTime, nextDefaultCallTime } from "../domain/phone";
 import { publishCheckProgress } from "../domain/progress";
@@ -112,13 +113,14 @@ export async function flushNotices(): Promise<void> {
 export const flushPlayerNotices = flushNotices;
 
 /** Registra l'avviso nella cronologia di una chat del destinatario, senza attendere e senza inviare nulla. */
-function recordInChat(row: OutboxRow, kind: NotificationKind, userId: string, deliveredOn: { channel: AgentChannel; externalKey?: string }, ctx: OperationContext | undefined): Promise<unknown> | undefined {
+function recordInChat(row: OutboxRow, kind: NotificationKind, userId: string, deliveredOn: { channel: AgentChannel; externalKey?: string }, ctx: OperationContext | undefined, offerDelivered = true): Promise<unknown> | undefined {
   if (!isRecordedNoticeKind(kind)) return undefined;
   const job: Promise<unknown> = recordNotice({
     userId,
     role: PLAYER_KINDS.has(kind) ? "player" : "gestore",
     kind,
-    payload: renderPayload(row),
+    // un'offerta di nuova ricerca che non e' partita (template a corpo fisso, finestra chiusa) non entra in cronologia e non arma il «sì» (D36)
+    payload: offerDelivered ? renderPayload(row) : { ...renderPayload(row), retryOffer: false },
     bookingId: row.bookingId,
     ctx,
     deliveredOn,
@@ -131,9 +133,9 @@ function recordInChat(row: OutboxRow, kind: NotificationKind, userId: string, de
 }
 
 /** Il canale su cui il messaggio è stato davvero consegnato ha una chat testuale (WhatsApp, Telegram): la sua cronologia riceve l'avviso. */
-function recordDelivered(row: OutboxRow, kind: NotificationKind, userId: string | null, channel: ResolvedChannel, ctx: OperationContext | undefined): Promise<unknown> | undefined {
+function recordDelivered(row: OutboxRow, kind: NotificationKind, userId: string | null, channel: ResolvedChannel, ctx: OperationContext | undefined, offerDelivered = true): Promise<unknown> | undefined {
   if (!userId || !channel.address || (channel.channel !== "whatsapp" && channel.channel !== "telegram")) return undefined;
-  return recordInChat(row, kind, userId, { channel: channel.channel, externalKey: channel.address }, ctx);
+  return recordInChat(row, kind, userId, { channel: channel.channel, externalKey: channel.address }, ctx, offerDelivered);
 }
 
 /** Prende un lotto di righe dovute e le "affitta" (nextAttemptAt in avanti) prima di inviare. */
@@ -194,6 +196,8 @@ interface Outcome {
   status: "sent";
   providerRef?: string;
   note?: string;
+  /** false: il template a corpo fisso e' partito senza l'offerta di nuova ricerca (finestra chiusa o offerta non recapitata). */
+  offerDelivered?: boolean;
 }
 
 /** Nome del template Meta configurato per ciascuna chiave (letto a ogni invio); vuoto = messaggio di sessione. */
@@ -281,12 +285,28 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
 
   switch (target.channel) {
     case "whatsapp": {
-      // Messaggio avviato da noi: di norma fuori dalle 24h, dove WhatsApp accetta solo template approvati. Con il template
-      // configurato parte sempre quello (dentro la finestra Meta non lo addebita e la finestra non la teniamo traccia).
+      // Finestra di 24h di Meta (D36): dentro (ultimo messaggio del contatto piu' recente di 24h meno il margine) parte il messaggio
+      // libero, che Meta non addebita come template e che porta i bottoni di `r.buttons`; fuori, o senza data nota, il template
+      // approvato (solo i template possono aprire una conversazione). La finestra la apre solo il contatto: `channel_links.last_inbound_at`.
+      const windowOpen = await waWindowOpen(db, target.address, new Date()).catch((e) => {
+        console.warn(`[dispatcher] ${kind} ${row.id}: finestra WhatsApp non leggibile, uso il template: ${(e as Error).message}`);
+        return false;
+      });
       let tpl = r.waTemplate;
       // offerta di nuova ricerca dopo l'annullamento: senza il template con la domanda nel corpo vale quello a corpo fisso + messaggio di sessione
       if (tpl?.key === "conflictCancelledRetry" && !env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED_RETRY) tpl = { ...tpl, key: "conflictCancelled" };
       const tplName = tpl && WA_TEMPLATE_ENV[tpl.key]();
+      const sendFreeform = () => (r.buttons.length ? sendWhatsAppButtons(target.address, r.text, r.buttons) : sendWhatsAppText(target.address, r.text));
+      if (windowOpen) {
+        try {
+          const res = await sendFreeform();
+          return { status: "sent", providerRef: res.providerRef };
+        } catch (e) {
+          // rifiuto non ritentabile (Meta ha chiuso la finestra prima di noi): una volta il template, se c'e'; altrimenti l'errore sale come sempre
+          if (!tpl || !tplName || !(e instanceof ProviderError) || e.retryable) throw e;
+          console.warn(`[dispatcher] ${kind} ${row.id}: messaggio libero rifiutato dentro la finestra, invio il template ${tplName}: ${e.message}`);
+        }
+      }
       if (tpl && tplName) {
         try {
           // i payload dei bottoni solo per i template approvati con bottoni (la verifica li ha sempre)
@@ -302,22 +322,26 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
             res = await sendTpl([]);
           }
           // il template `prenotazione_annullata` ha il corpo fisso: l'offerta «Vuoi che cerchi un altro campo…» segue come messaggio
-          // di sessione, solo se la finestra di 24h è aperta (altrimenti WhatsApp lo rifiuta: si ignora, l'offerta resta in chat e in pagina)
+          // di sessione, solo se la finestra di 24h è aperta (fuori WhatsApp lo rifiuterebbe: l'offerta resta in chat e in pagina)
           const offer = renderPayload(row);
+          // senza finestra aperta l'offerta non parte: niente cronologia e niente «sì» armato. Se il follow-up parte e fallisce resta la nota
+          // «forse non recapitata», che dice al modello di riproporla
+          let offerDelivered = true;
           if (kind === "player.conflict" && offer.stage === "cancelled" && offer.retryOffer === true && tpl.key !== "conflictCancelledRetry") {
-            await sendWhatsAppText(target.address, RETRY_OFFER_TEXT).catch((e2) => console.warn(`[dispatcher] ${kind} ${row.id}: offerta di ricerca non inviata: ${(e2 as Error).message}`));
+            if (windowOpen) {
+              await sendWhatsAppText(target.address, RETRY_OFFER_TEXT).catch((e2) => console.warn(`[dispatcher] ${kind} ${row.id}: offerta di ricerca non inviata: ${(e2 as Error).message}`));
+            } else offerDelivered = false;
           }
-          return { status: "sent", providerRef: res.providerRef };
+          return { status: "sent", providerRef: res.providerRef, ...(offerDelivered ? {} : { offerDelivered }) };
         } catch (e) {
           // Template rifiutato (non approvato, parametri…): al giocatore non c'è altro canale di ripiego, quindi una volta
           // il messaggio di sessione. Se anche questo fallisce l'errore sale come sempre.
-          if (!FREEFORM_FALLBACK_KINDS.has(kind) || !(e instanceof ProviderError) || e.retryable) throw e;
+          // (dentro la finestra il messaggio libero e' gia' stato tentato e rifiutato: non si ripete)
+          if (windowOpen || !FREEFORM_FALLBACK_KINDS.has(kind) || !(e instanceof ProviderError) || e.retryable) throw e;
           console.warn(`[dispatcher] ${kind} ${row.id}: template ${tplName} rifiutato, invio il messaggio di sessione: ${e.message}`);
         }
       }
-      const res = r.buttons.length
-        ? await sendWhatsAppButtons(target.address, r.text, r.buttons)
-        : await sendWhatsAppText(target.address, r.text);
+      const res = await sendFreeform();
       return { status: "sent", providerRef: res.providerRef };
     }
     case "telegram": {
@@ -476,7 +500,7 @@ export async function processRow(row: OutboxRow): Promise<void> {
     // e in quella del canale testuale su cui è stato davvero consegnato (la chat si crea se manca)
     // per il gestore si attende: la registrazione vede la conferma armata prima che il disarmo qui sotto la tolga
     await notifyCheckProgress(row);
-    const delivered = outcome.status === "sent" ? recordDelivered(row, kind, userId, chosen, ctx) : undefined;
+    const delivered = outcome.status === "sent" ? recordDelivered(row, kind, userId, chosen, ctx, outcome.offerDelivered) : undefined;
     if (delivered && !PLAYER_KINDS.has(kind)) await delivered;
     // un avviso al gestore su WhatsApp/Telegram: una conferma di annullamento armata prima non vale più
     if (!PLAYER_KINDS.has(kind) && (chosen.channel === "whatsapp" || chosen.channel === "telegram")) {

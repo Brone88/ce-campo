@@ -183,6 +183,13 @@
       "when": 1795540164233,
       "tag": "0025_outbox_check_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795604786150,
+      "tag": "0026_wa_last_inbound",
+      "breakpoints": true
     }
   ]
 }

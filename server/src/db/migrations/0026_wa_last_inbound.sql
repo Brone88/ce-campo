@@ -1,0 +1,1 @@
+ALTER TABLE "channel_links" ADD COLUMN "last_inbound_at" timestamp with time zone;

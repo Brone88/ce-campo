@@ -10,6 +10,7 @@ import { db, schema } from "../../db/client";
 import { claimEvent } from "../../channels/events";
 import { onInboundText } from "../../channels/inbound";
 import { completeWhatsAppLink, findUserByWhatsApp, normalizeWhatsAppCode } from "../../channels/linking";
+import { touchWaInbound } from "../../channels/wa-window";
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { countSessionMessage } from "../../agent/sessions";
 import { normalizePhone } from "../../channels/phone";
@@ -27,6 +28,8 @@ type WaMessage = {
   id?: string;
   foreign_id?: string;
   from?: string;
+  /** Secondi unix (Meta) o ISO, se il payload li porta. */
+  timestamp?: string | number;
   type?: string;
   text?: string | { body?: string };
   interactive?: { button_reply?: { id?: string; title?: string }; list_reply?: { id?: string } };
@@ -41,6 +44,29 @@ const textOf = (m: WaMessage): string | null => {
 };
 const buttonIdOf = (m: WaMessage): string | null =>
   m.interactive?.button_reply?.id ?? m.interactive?.list_reply?.id ?? m.button?.payload ?? null;
+
+/** Istante del messaggio: il `timestamp` del payload (mai nel futuro), altrimenti ora. */
+let warnedNoTimestamp = false;
+function inboundAt(m: WaMessage): Date {
+  const now = Date.now();
+  const raw = m.timestamp;
+  const ms = typeof raw === "number" || (typeof raw === "string" && /^\d+$/.test(raw)) ? Number(raw) * 1000 : typeof raw === "string" ? Date.parse(raw) : NaN;
+  if (!(Number.isFinite(ms) && ms > 0) && !warnedNoTimestamp) {
+    // una volta per processo, solo i nomi dei campi (mai il contenuto): serve a verificare il campo vero di Telnyx
+    warnedNoTimestamp = true;
+    console.warn(`[whatsapp] message without a usable timestamp, payload keys: ${Object.keys(m).join(",")}`);
+  }
+  return new Date(Number.isFinite(ms) && ms > 0 ? Math.min(ms, now) : now);
+}
+
+/** Un messaggio ricevuto apre la finestra di 24h di Meta (D36). Un errore qui non ferma mai la gestione del messaggio. */
+async function touchWindow(from: string, m: WaMessage): Promise<void> {
+  try {
+    await touchWaInbound(db, from, inboundAt(m));
+  } catch (e) {
+    console.error("[whatsapp] last_inbound_at not updated:", (e as Error).message);
+  }
+}
 
 const LINK_REPLY: Record<string, () => string> = {
   ok: () => `Account WhatsApp collegato correttamente! Ora puoi usare ${brand.serviceName} da questa chat.`,
@@ -206,10 +232,13 @@ async function processMessage(message: WaMessage): Promise<void> {
       await sendWhatsAppText(from, (LINK_REPLY[r.ok ? "ok" : r.reason === "invalid_or_expired" ? "invalid" : r.reason] ?? LINK_REPLY.invalid!)());
       return r;
     }, (r) => r.ok);
+    // il codice e' un messaggio ricevuto: a collegamento riuscito il link esiste e la finestra si apre
+    await touchWindow(from, message);
     return;
   }
 
   const userId = await findUserByWhatsApp(from);
+  if (userId) await touchWindow(from, message);
   if (!userId) {
     if (text || buttonId) {
       await sendWhatsAppText(

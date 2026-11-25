@@ -533,6 +533,127 @@ describe.skipIf(!url)("channels with a real database", () => {
       });
     });
 
+    describe("finestra WhatsApp di 24h (D36)", () => {
+      afterEach(() => {
+        M.env.TELNYX_WA_TEMPLATE_CHECK = undefined;
+      });
+      const HOUR = 3600_000;
+      const waLink = async (userId: string) => (await M.db.select().from(M.schema.channelLinks).where(and(eq(M.schema.channelLinks.userId, userId), eq(M.schema.channelLinks.provider, "whatsapp"))))[0]!;
+      const inboundAgo = async (userId: string, ms: number | null) => {
+        await M.db.update(M.schema.channelLinks).set({ lastInboundAt: ms === null ? null : new Date(Date.now() - ms) }).where(eq(M.schema.channelLinks.id, (await waLink(userId)).id));
+      };
+
+      it("dentro la finestra: messaggio libero con i bottoni (D30), niente template", async () => {
+        M.env.TELNYX_WA_TEMPLATE_CHECK = "richiesta_disponibilita";
+        const { g, row } = await setup("check.request");
+        await inboundAgo(g.id, HOUR);
+        await M.dispatcher.processRow(row);
+        expect((await reload(row.id)).status).toBe("sent");
+        expect(sent.whatsappTemplates).toHaveLength(0);
+        expect(sent.whatsapp).toHaveLength(1);
+        expect(sent.whatsapp[0]!.buttons?.length).toBeGreaterThan(0);
+      });
+
+      it("fuori dalla finestra (25 ore): template", async () => {
+        M.env.TELNYX_WA_TEMPLATE_CHECK = "richiesta_disponibilita";
+        const { g, row } = await setup("check.request");
+        await inboundAgo(g.id, 25 * HOUR);
+        await M.dispatcher.processRow(row);
+        expect(sent.whatsapp).toHaveLength(0);
+        expect(sent.whatsappTemplates).toHaveLength(1);
+      });
+
+      it("dentro il margine (23h50m fa, margine 15 minuti): template", async () => {
+        M.env.TELNYX_WA_TEMPLATE_CHECK = "richiesta_disponibilita";
+        const { g, row } = await setup("check.request");
+        await inboundAgo(g.id, 23 * HOUR + 50 * 60_000);
+        await M.dispatcher.processRow(row);
+        expect(sent.whatsapp).toHaveLength(0);
+        expect(sent.whatsappTemplates).toHaveLength(1);
+      });
+
+      it("ultimo messaggio mai ricevuto (null): template", async () => {
+        M.env.TELNYX_WA_TEMPLATE_CHECK = "richiesta_disponibilita";
+        const { g, row } = await setup("check.request");
+        await inboundAgo(g.id, null);
+        await M.dispatcher.processRow(row);
+        expect(sent.whatsapp).toHaveLength(0);
+        expect(sent.whatsappTemplates).toHaveLength(1);
+      });
+
+      it("messaggio libero rifiutato dentro la finestra: il template parte una volta sola", async () => {
+        M.env.TELNYX_WA_TEMPLATE_CHECK = "richiesta_disponibilita";
+        const { g, row } = await setup("check.request");
+        await inboundAgo(g.id, HOUR);
+        rejectWa();
+        await M.dispatcher.processRow(row);
+        expect((await reload(row.id)).status).toBe("sent");
+        expect(sent.whatsapp).toHaveLength(0);
+        expect(sent.whatsappTemplates).toHaveLength(1);
+      });
+
+      it("messaggio libero rifiutato e nessun template configurato: l'errore sale (fallback agli altri canali)", async () => {
+        const { g, row } = await setup("check.request", { telegram: true });
+        await inboundAgo(g.id, HOUR);
+        rejectWa();
+        await M.dispatcher.processRow(row);
+        expect(sent.whatsappTemplates).toHaveLength(0);
+        expect(sent.telegram).toHaveLength(1);
+      });
+
+      it("finestra aperta, libero e template entrambi rifiutati: ripiego su Telegram", async () => {
+        M.env.TELNYX_WA_TEMPLATE_CHECK = "richiesta_disponibilita";
+        const { g, row } = await setup("check.request", { telegram: true });
+        await inboundAgo(g.id, HOUR);
+        const telnyx = await import("../src/metering/providers/telnyx");
+        const err = () => new ProviderError(REJECT, "telnyx", false, "10015");
+        const a = vi.spyOn(telnyx, "sendWhatsAppButtons").mockRejectedValue(err());
+        const b = vi.spyOn(telnyx, "sendWhatsAppTemplate").mockRejectedValue(err());
+        try {
+          await M.dispatcher.processRow(row);
+        } finally {
+          a.mockRestore();
+          b.mockRestore();
+        }
+        const after = await reload(row.id);
+        expect(after.status).toBe("sent");
+        expect(after.lastError).toContain("fallback whatsapp->telegram");
+        expect(sent.telegram).toHaveLength(1);
+        expect(sent.whatsapp).toHaveLength(0);
+        expect(sent.whatsappTemplates).toHaveLength(0);
+      });
+
+      it("errore ritentabile dentro la finestra: nessun template, la riga resta da ritentare", async () => {
+        M.env.TELNYX_WA_TEMPLATE_CHECK = "richiesta_disponibilita";
+        const { g, row } = await setup("check.request");
+        await inboundAgo(g.id, HOUR);
+        failNext.whatsapp = new ProviderError("Telnyx /messages/whatsapp network error: timeout", "telnyx", true);
+        await M.dispatcher.processRow(row);
+        expect(sent.whatsappTemplates).toHaveLength(0);
+        expect((await reload(row.id)).status).toBe("pending");
+      });
+
+      it("waWindowOpen: aperta, chiusa, nel margine, senza data, link revocato, numero sconosciuto", async () => {
+        const { waWindowOpen, touchWaInbound } = await import("../src/channels/wa-window");
+        const u = await newUser("gestore");
+        const phone = `+39333${String(Math.floor(Math.random() * 1e7)).padStart(7, "0")}`;
+        const [l] = await M.db.insert(M.schema.channelLinks).values({ userId: u.id, provider: "whatsapp", externalUserId: phone, chatId: phone }).returning();
+        const now = new Date();
+        expect(await waWindowOpen(M.db, phone, now)).toBe(false);
+        await touchWaInbound(M.db, phone, new Date(now.getTime() - HOUR));
+        expect(await waWindowOpen(M.db, phone, now)).toBe(true);
+        // la finestra non arretra
+        await touchWaInbound(M.db, phone, new Date(now.getTime() - 10 * HOUR));
+        expect((await waLink(u.id)).lastInboundAt!.getTime()).toBe(now.getTime() - HOUR);
+        expect(await waWindowOpen(M.db, phone, new Date(now.getTime() + 22 * HOUR))).toBe(true);
+        expect(await waWindowOpen(M.db, phone, new Date(now.getTime() + 22 * HOUR + 50 * 60_000))).toBe(false); // 23h50m dopo l'ultimo messaggio
+        expect(await waWindowOpen(M.db, phone, new Date(now.getTime() + 24 * HOUR))).toBe(false);
+        expect(await waWindowOpen(M.db, `${phone}9`, now)).toBe(false);
+        await M.db.update(M.schema.channelLinks).set({ status: "revoked" }).where(eq(M.schema.channelLinks.id, l!.id));
+        expect(await waWindowOpen(M.db, phone, now)).toBe(false);
+      });
+    });
+
     describe("template WhatsApp (Trello #46)", () => {
       const setEnv = (check?: string, notice?: string) => {
         M.env.TELNYX_WA_TEMPLATE_CHECK = check;
@@ -769,10 +890,11 @@ describe.skipIf(!url)("channels with a real database", () => {
         M.env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED = "prenotazione_annullata";
         await M.dispatcher.processRow(await setup("player.conflict", { ...payloadOf["player.conflict"], stage: "cancelled", retryOffer: true }));
         expect(sent.whatsappTemplates.map((t) => t.name)).toEqual(["prenotazione_annullata"]);
-        expect(sent.whatsapp.map((m) => m.text)).toEqual(["Vuoi che cerchi un altro campo alla stessa ora? Rispondimi sì."]);
+        // finestra non aperta (nessun messaggio ricevuto): il template parte da solo, l'offerta seguirebbe solo dentro le 24h (D36)
+        expect(sent.whatsapp).toHaveLength(0);
         await M.dispatcher.processRow(await setup("player.conflict", { ...payloadOf["player.conflict"], stage: "cancelled", retryOffer: false }));
         expect(sent.whatsappTemplates.map((t) => t.name)).toEqual(["prenotazione_annullata", "prenotazione_annullata"]);
-        expect(sent.whatsapp).toHaveLength(1);
+        expect(sent.whatsapp).toHaveLength(0);
       });
 
       it("template rifiutato e anche la sessione fallisce: l'errore sale come prima (riga in ritentativo o fallita)", async () => {

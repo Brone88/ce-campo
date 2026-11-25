@@ -110,6 +110,8 @@ export const EnvSchema = z.object({
   // Chiavi dei template che hanno bottoni quick reply (CSV): solo per queste si inviano i payload. Si toglie la chiave quando l'env punta al template senza bottoni.
   TELNYX_WA_TEMPLATE_BUTTON_KEYS: z.string().default("check,notice,option,conflict,exhausted"), // vuoto = nessuna chiave (non il predefinito)
   TELNYX_WA_TEMPLATE_LANG: strDefault("it"),
+  // Minuti tolti alle 24 ore della finestra di Meta: oltre «24h - margine» dall'ultimo messaggio del contatto si usa il template
+  WA_WINDOW_MARGIN_MINUTES: z.preprocess(empty, z.coerce.number().int().min(0).max(600).default(15)),
   TELNYX_ASSISTANT_ID: str(),
   TELNYX_VOICE_APP_ID: str(),
   // Profilo vocale in uscita: Admin → Impostazioni vi imposta concurrent_call_limit (facoltativo)

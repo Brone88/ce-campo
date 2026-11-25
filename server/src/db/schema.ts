@@ -163,6 +163,8 @@ export const channelLinks = pgTable(
     isPrimary: boolean("is_primary").notNull().default(false),
     linkedAt: ts("linked_at").notNull().defaultNow(),
     revokedAt: ts("revoked_at"),
+    /** Ultimo messaggio ricevuto dal numero (solo WhatsApp): apre la finestra di 24 ore di Meta, D36. */
+    lastInboundAt: ts("last_inbound_at"),
   },
   (t) => [index("channel_links_user_idx").on(t.userId)],
 );

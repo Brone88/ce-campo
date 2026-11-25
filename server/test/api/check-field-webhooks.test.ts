@@ -584,3 +584,58 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
     expect(await resolveGestoreOtherTap(x.b.id, x.s.gestoreId, "gestore", "whatsapp")).toEqual({ kind: "duplicate" });
   });
 });
+
+describe("webhook: finestra WhatsApp di 24h (D36)", () => {
+  const post = (message: Record<string, unknown>) =>
+    request(app)
+      .post("/webhooks/telnyx-whatsapp")
+      .set("Content-Type", "application/json")
+      .send(JSON.stringify({ data: { event_type: "whatsapp.messages", id: randomUUID(), payload: { messages: [{ id: randomUUID(), ...message }] } } }));
+  const lastInbound = async (userId: string) =>
+    (await db.select().from(schema.channelLinks).where(and(eq(schema.channelLinks.userId, userId), eq(schema.channelLinks.provider, "whatsapp"))))[0]!.lastInboundAt;
+  const phoneOf = () => `+39333${Math.floor(1000000 + Math.random() * 8999999)}`;
+
+  it("il primo messaggio usa il timestamp del payload (secondi unix), al secondo", async () => {
+    const x = await scenario(1, 52);
+    expect(await lastInbound(x.s.gestoreId)).toBeNull();
+    const at = Math.floor((Date.now() - 2 * 3600_000) / 1000);
+    await post({ from: x.phone, type: "text", text: { body: "ciao" }, timestamp: String(at) });
+    await waitFor5(async () => expect((await lastInbound(x.s.gestoreId))?.getTime()).toBe(at * 1000));
+  });
+
+  it("senza timestamp vale l'ora di arrivo", async () => {
+    const x = await scenario(1, 55);
+    const before = Date.now();
+    await post({ from: x.phone, type: "text", text: { body: "ciao" } });
+    await waitFor5(async () => expect((await lastInbound(x.s.gestoreId))?.getTime() ?? 0).toBeGreaterThanOrEqual(before - 1000));
+  });
+
+  it("il tocco di un bottone apre la finestra", async () => {
+    const x = await scenario(1, 53);
+    await waTemplateTap(x.phone, `chk:${x.check.id}:n`, "No");
+    await waitFor5(async () => expect(await lastInbound(x.s.gestoreId)).not.toBeNull());
+  });
+
+  it("un messaggio non testuale (immagine) apre la finestra", async () => {
+    const x = await scenario(1, 54);
+    await post({ from: x.phone, type: "image", image: { id: "m1" } });
+    await waitFor5(async () => expect(await lastInbound(x.s.gestoreId)).not.toBeNull());
+  });
+
+  it("il codice di collegamento apre la finestra del link appena creato", async () => {
+    const { createWhatsAppLinkRequest } = await import("../../src/channels/linking");
+    const p = await world.player({});
+    const { code } = await createWhatsAppLinkRequest(p.id);
+    const phone = phoneOf();
+    await post({ from: phone, type: "text", text: { body: code } });
+    await waitFor5(async () => expect(await lastInbound(p.id)).not.toBeNull());
+  });
+
+  it("un numero non collegato: nessun link creato e la risposta e' l'invito a collegare l'account", async () => {
+    const phone = phoneOf();
+    expect((await post({ from: phone, type: "text", text: { body: "ciao" } })).status).toBe(200);
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.to === phone && m.text.includes("collega il tuo account"))).toBe(true));
+    const rows = await db.select().from(schema.channelLinks).where(eq(schema.channelLinks.chatId, phone));
+    expect(rows).toHaveLength(0);
+  });
+});
