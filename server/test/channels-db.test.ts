@@ -467,8 +467,8 @@ describe.skipIf(!url)("channels with a real database", () => {
         rejectWa();
         await M.dispatcher.processRow(b);
         expect((await reload(b.id)).status).toBe("sent");
-        expect(sent.whatsapp.at(-1)!.text).toContain("Prezzo: € 95");
-        expect(sent.whatsapp.at(-1)!.text).toContain("Da: Sporting");
+        expect(sent.whatsapp.at(-1)!.text).toContain("Il prezzo diventa € 95.");
+        expect(sent.whatsapp.at(-1)!.text).toContain("Sporting chiede di spostare la tua partita");
       });
     });
 
@@ -860,7 +860,7 @@ describe.skipIf(!url)("channels with a real database", () => {
         expect(after!.status).toBe("sent");
         expect(sent.whatsappTemplates).toHaveLength(0);
         expect(sent.whatsapp).toHaveLength(1);
-        expect(sent.whatsapp[0]!.text).toContain("ha trovato un campo libero");
+        expect(sent.whatsapp[0]!.text).toContain("Ho trovato un campo libero!");
       });
 
       it("rifiuto non ritentabile con i bottoni: lo stesso template riparte una volta senza payload, prima del messaggio di sessione", async () => {

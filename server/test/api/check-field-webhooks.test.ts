@@ -354,7 +354,7 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
       expect(await checkFor(x.fields[0]!.id, x.start)).toMatchObject({ status: "CHECKING" });
     });
 
-    it("un numero o una lettera sola non è un nome di campo se l'agente ha appena mostrato opzioni numerate", async () => {
+    it("un numero secco e il nome intero di un campo «2» anche se in chat restano opzioni vecchie con i numeri (le scelte non hanno piu numeri, D37)", async () => {
       const w2 = new World();
       const s = await w2.structure();
       const f1 = await w2.field(s.id, { name: "1" });
@@ -367,8 +367,6 @@ describe("webhook: scelta del campo dopo il sì (Trello #47)", () => {
       const key = `+39333${Math.floor(1000000 + Math.random() * 8999999)}`;
       const { answerTypedField } = await import("../../src/routes/webhooks/field-reply");
       await db.insert(schema.conversations).values({ channel: "whatsapp", externalKey: key, userId: s.gestoreId, role: "gestore", scope: { agent: { last: { options: [{ n: 1, actionId: "a", label: "x" }, { n: 2, actionId: "b", label: "y" }] } } } });
-      expect((await answerTypedField(s.gestoreId, "2", actorOf(s.gestoreId), `wa:txt:${randomUUID()}`, conv(key))).kind).toBe("none");
-      await db.update(schema.conversations).set({ scope: null }).where(eq(schema.conversations.externalKey, key));
       expect((await answerTypedField(s.gestoreId, "2", actorOf(s.gestoreId), `wa:txt:${randomUUID()}`, conv(key))).kind).toBe("answered");
       await w2.cleanup();
     });
@@ -407,7 +405,7 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
 
     // cfr:c non annulla al tocco: conferma con un «sì» scritto, azione silenziosa nella chat del gestore
     await wa(x.phone, `cfr:${x.b.id}:c`);
-    await waitFor5(() => expect(lastSent(sent.whatsapp, x.phone)).toContain(`Annullo la prenotazione #${x.b.code}. Motivo per il giocatore: «Chiusura». Rispondimi sì per confermare.`), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.whatsapp, x.phone)).toContain(`Annullo la prenotazione #${x.b.code}. Motivo per il giocatore: «Chiusura». Dimmi sì per confermare.`), { timeout: 8000 });
     expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
     const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, x.phone));
     const agent = (conv!.scope as { agent: { pending: Record<string, { command: string; args: Record<string, unknown> }>; last?: { options: Array<{ yes?: boolean; silent?: boolean }> } } }).agent;
@@ -569,7 +567,7 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
     expect(await notesOf(y.tgId)).toEqual([]);
 
     await tg(x.tgId, `cfr:${x.b.id}:a`);
-    await waitFor5(() => expect(lastSent(sent.telegram, x.tgId)).toContain(`Annullo la prenotazione #${x.b.code}. Motivo per il giocatore: «Già occupato». Rispondimi sì per confermare.`), { timeout: 8000 });
+    await waitFor5(() => expect(lastSent(sent.telegram, x.tgId)).toContain(`Annullo la prenotazione #${x.b.code}. Motivo per il giocatore: «Già occupato». Dimmi sì per confermare.`), { timeout: 8000 });
     expect(await state(x.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
   });
 

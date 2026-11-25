@@ -115,19 +115,22 @@ export const ASK_CANCEL_REASON = "Qual è il motivo? E si può giocare lo stesso
 export const RETRY_OFFER_QUESTION = "Vuoi che cerchi un altro campo alla stessa ora?";
 /** Avvisi in uscita senza bottoni (S8): si risponde scrivendo a Orietta. */
 export const VARIATION_BY_REPLY = "Se devi segnalare una variazione scrivimelo.";
-export const OPTION_REPLY = "Rispondimi sì per prenotarlo oppure no per continuare la ricerca.";
-export const LOST_REPLY = "Per cercare altre disponibilità scrivimelo.";
-export const CONFLICT_REPLY = "Rispondimi sì per cercare un'alternativa oppure no per annullare.";
-export const EXHAUSTED_REPLY = "Per riprovare con un altro orario scrivimelo.";
-export const exhaustedText = (b: { agentName: string }) => `${b.agentName} non ha trovato campi disponibili per la tua ricerca. ${EXHAUSTED_REPLY}`;
+export const OPTION_REPLY = "Lo prenotiamo? Dimmi sì, oppure no e continuo a cercare.";
+export const LOST_REPLY = "Se vuoi che cerchi ancora, scrivimelo.";
+export const CONFLICT_REPLY = "Dimmi sì o no.";
+export const EXHAUSTED_REPLY = "Se vuoi riproviamo con un altro orario: scrivimelo.";
+/** In prima persona: parla l'agente, il nome non serve (`_b` resta per i chiamanti). */
+export const exhaustedText = (_b?: { agentName: string }) => `Non ho trovato campi liberi per la tua ricerca, purtroppo. ${EXHAUSTED_REPLY}`;
 /** In testo libero (WhatsApp, Telegram) si risponde scrivendo. */
-export const RETRY_REPLY = "Rispondimi sì.";
-/** Nell'email non si risponde scrivendo: via «Rispondimi sì.». */
+export const RETRY_REPLY = "Dimmi sì e parto.";
+/** Nell'email non si risponde scrivendo: via «Dimmi sì e parto.». «Dimmi sì o no.» vale solo come riga intera: dentro «Ti va bene? Dimmi sì o no. …» (richiesta di spostamento) resta com'è. */
 export const emailTextOf = (text: string): string =>
   text
     .replace(` ${RETRY_REPLY}`, "")
     .replace(OPTION_REPLY, "Apri l'app per prenotare.")
-    .replace(CONFLICT_REPLY, "Apri l'app per decidere.")
+    .split("\n")
+    .map((l) => (l === CONFLICT_REPLY ? "Apri l'app per decidere." : l))
+    .join("\n")
     .replace(LOST_REPLY, "Apri l'app per vedere altre disponibilità.")
     .replace(EXHAUSTED_REPLY, "Apri l'app per riprovare con un altro orario.")
     .replace(VARIATION_BY_REPLY, "Per segnalare una variazione apri l'app.");
@@ -140,7 +143,7 @@ export const conflictConfirmText = (code: string, p: { reason: string; details?:
 /** Risposta al tocco su «Segnala variazione» (`cfl:`): si scrive a Orietta (avviso al giocatore o annullamento). */
 export const WHAT_CHANGED = "Che cosa è cambiato? Puoi avvisare il giocatore di un problema o annullare la prenotazione. Scrivimelo.";
 /** Sui canali testuali (WhatsApp, Telegram) la conferma è un «sì» scritto. */
-export const CONFIRM_BY_REPLY = "Rispondimi sì per confermare.";
+export const CONFIRM_BY_REPLY = "Dimmi sì per confermare.";
 /** Contesto per il modello quando il gestore sceglie «Altro» su un bottone: va chiesto il motivo. */
 export const otherReasonContext = (code: string) =>
   `(Il gestore ha scelto "Altro" per la prenotazione #${code.replace(/^#/, "")} e gli è stato chiesto il motivo e se si può giocare lo stesso: il suo prossimo messaggio risponde. Se non si può giocare usa cancel_booking con reason other e il motivo in details; se si può giocare usa add_booking_note con il motivo. Se non è chiaro, chiediglielo.)`;
@@ -160,6 +163,7 @@ export const reasonLineOf = (p: Payload): string => {
   return reason ? `Motivo: ${reason}` : "";
 };
 
+const lowerFirst = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
 const where = (p: Payload) => [str(p.structureName), str(p.fieldName)].filter(Boolean).join(" · ");
 /** «Struttura · Campo» del payload. */
 export const placeOf = where;
@@ -414,7 +418,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "player.booked":
       return {
         title: "Prenotazione effettuata",
-        text: [`Prenotazione effettuata ${codeOf(p)}`.trim(), place && `Campo: ${place}`, slot && `Quando: ${slot}`].filter(Boolean).join("\n"),
+        text: [`Campo prenotato! ${codeOf(p)}`.trim(), [place, slot].filter(Boolean).join(", "), "Buona partita!"].filter(Boolean).join("\n"),
         buttons: [],
         voiceVariables: {},
         // template `prenotazione_confermata` (Utility, senza bottoni)
@@ -423,9 +427,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "player.option_available":
       return {
         title: "Vuoi prenotare?",
-        text: [`${b.agentName} ha trovato un campo libero.`, place && `Campo: ${place}`, slot && `Quando: ${slot}`, OPTION_REPLY]
-          .filter(Boolean)
-          .join("\n"),
+        text: ["Ho trovato un campo libero!", [place, slot].filter(Boolean).join(", "), OPTION_REPLY].filter(Boolean).join("\n"),
         buttons: [],
         voiceVariables: {},
         // template `campo_disponibile` (bottoni «Sì, prenota» / «No, continua» finché la chiave `option` è in TELNYX_WA_TEMPLATE_BUTTON_KEYS)
@@ -438,7 +440,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "player.option_lost":
       return {
         title: "Opzione non più disponibile",
-        text: [`L'opzione ${place} ${slot} non è più disponibile.`.replace(/\s+/g, " "), LOST_REPLY].join("\n"),
+        text: [`Peccato, quel campo non è più libero${[place, slot].filter(Boolean).length ? `: ${[place, slot].filter(Boolean).join(", ")}` : ""}.`, LOST_REPLY].join("\n"),
         buttons: [],
         voiceVariables: {},
       };
@@ -456,7 +458,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       if (p.stage === "cancelled") {
         return {
           title: "Prenotazione annullata",
-          text: [`Prenotazione annullata ${codeOf(p)}`.trim(), conflictReasonOf(p), p.retryOffer === true ? RETRY_OFFER_TEXT : ""].filter(Boolean).join("\n"),
+          text: [`${`Mi dispiace, la struttura ha annullato la tua prenotazione ${codeOf(p)}`.trim()}.`, conflictReasonOf(p) && `Motivo: ${conflictReasonOf(p)}`, p.retryOffer === true ? RETRY_OFFER_TEXT : ""].filter(Boolean).join("\n"),
           buttons: [],
           voiceVariables: {},
           // con l'offerta: template `prenotazione_annullata_v2` (la domanda è nel corpo, si risponde «sì»); se la sua env è vuota il dispatcher
@@ -467,10 +469,13 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       return {
         title: "Problema segnalato dalla struttura",
         // senza alternative con gli stessi vincoli non si chiede «cerco un'alternativa?»: si propone una nuova ricerca
-        text: (p.alternatives === 0
-          ? [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), conflictReasonOf(p), CONFLICT_CANCELLED, exhaustedText(b)].filter(Boolean)
-          : [`Problema segnalato dalla struttura ${codeOf(p)}`.trim(), conflictReasonOf(p) && `Motivo: ${conflictReasonOf(p)}`, CONFLICT_QUESTION, CONFLICT_REPLY].filter(Boolean)
-        ).join("\n"),
+        text: [
+          `${`La struttura ha segnalato un problema sulla tua prenotazione ${codeOf(p)}`.trim()}.`,
+          conflictReasonOf(p) && `Motivo: ${conflictReasonOf(p)}`,
+          ...(p.alternatives === 0 ? [CONFLICT_CANCELLED, exhaustedText(b)] : [CONFLICT_QUESTION, CONFLICT_REPLY]),
+        ]
+          .filter(Boolean)
+          .join("\n"),
         buttons: [],
         voiceVariables: {},
         // template `problema_prenotazione` (bottoni «Sì, cerca» / «No, grazie» finché la chiave `conflict` è elencata); il motivo è il testo del gestore, altrimenti l'etichetta
@@ -490,11 +495,10 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       return {
         title: "Comunicazione dalla struttura",
         text: [
-          `Comunicazione dalla struttura ${codeOf(p)}`.trim(),
-          place && `Campo: ${place}`,
-          slot && `Quando: ${slot}`,
+          `${`Messaggio dalla struttura per la tua partita ${codeOf(p)}`.trim()}${str(p.text) ? ":" : "."}`,
           str(p.text) && `«${str(p.text)}»`,
-          "La prenotazione resta valida. Se devi fare variazioni scrivimelo.",
+          [place, slot].filter(Boolean).join(", "),
+          "La prenotazione resta valida. Se vuoi cambiare qualcosa, scrivimelo.",
         ]
           .filter(Boolean)
           .join("\n"),
@@ -572,14 +576,12 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       return {
         title: "Richiesta di spostamento",
         text: [
-          `Richiesta di spostamento ${code}`.trim(),
-          who && `Da: ${who}`,
-          place && `Campo: ${place}`,
-          slot && `Orario attuale: ${slot}`,
-          toSlot && `Nuovo orario proposto: ${[toSlot, newField].filter(Boolean).join(", ")}`,
-          priceLine && `Prezzo: ${priceLine}`,
-          note && `Messaggio: «${note}»`,
-          "Rispondimi sì o no. Finché non rispondi la prenotazione resta com'è.",
+          `${`${who || "La struttura"} chiede di spostare la tua partita ${code}`.trim()}.`,
+          [place, slot].filter(Boolean).length > 0 && `Adesso: ${[place, slot].filter(Boolean).join(", ")}`,
+          (toSlot || newField) && `Nuova proposta: ${[toSlot, newField].filter(Boolean).join(", ")}`,
+          priceLine && `Il prezzo diventa ${priceLine}.`,
+          note && `Ti scrivono: «${note}»`,
+          "Ti va bene? Dimmi sì o no. Finché non rispondi resta tutto com'è.",
         ]
           .filter(Boolean)
           .join("\n"),
@@ -680,14 +682,16 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "player.move_result": {
       const code = codeOf(p);
       const outcome = str(p.outcome);
+      const c = code ? ` ${code}` : "";
+      const stays = slot ? `La partita resta ${slot}.` : "La partita resta com'è.";
       // la proposta della struttura chiusa senza una risposta del giocatore (ritirata, nuovo orario occupato, scaduta)
       if (p.requestedBy === "gestore") {
         const [text, esito] =
           outcome === "withdrawn"
-            ? [`La struttura ha ritirato la proposta di spostamento ${code}. La prenotazione resta ${slot}.`, "ritirata dalla struttura"]
+            ? [`La struttura ha ritirato la proposta di spostamento${c}. Non cambia niente: ${lowerFirst(stays)}`, "ritirata dalla struttura"]
             : outcome === "unavailable"
-              ? [`Lo spostamento ${code} non è più possibile: il nuovo orario non è più libero. La prenotazione resta ${slot}.`, "non più possibile"]
-              : [`La proposta di spostamento ${code} è scaduta senza risposta. La prenotazione resta ${slot}.`, "scaduta senza risposta"];
+              ? [`Lo spostamento${c} è saltato: il nuovo orario non è più libero. ${stays}`, "non più possibile"]
+              : [`La proposta di spostamento${c} è scaduta senza una risposta. ${stays}`, "scaduta senza risposta"];
         return {
           title: "Esito dello spostamento",
           text: text.replace(/\s+/g, " "),
@@ -698,10 +702,10 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       }
       const text =
         outcome === "accepted"
-          ? `Spostamento accettato ${code}. La prenotazione ora è ${slot}, ${place}.`
+          ? `La struttura ha detto sì: partita${c} spostata. Ora giochi ${[slot, place].filter(Boolean).join(", ")}.`
           : outcome === "expired"
-            ? `Nessuna risposta alla richiesta di spostamento ${code}. La prenotazione resta ${slot}.`
-            : `La struttura non ha accettato lo spostamento ${code}. La prenotazione resta ${slot}.`;
+            ? `La struttura non ha risposto alla richiesta di spostamento${c}. ${stays}`
+            : `La struttura ha detto no allo spostamento${c}, mi dispiace. ${stays}`;
       const esito = outcome === "accepted" ? "accettata" : outcome === "expired" ? "scaduta senza risposta" : "rifiutata";
       return {
         title: "Esito dello spostamento",

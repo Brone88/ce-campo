@@ -7,7 +7,8 @@ import { ChatWidgetSchema } from "@cecampo/shared";
 import type { SearchPreview, SearchView } from "../domain";
 import { env } from "../config/env";
 import { dayLabel, euro, fieldCountLabel, hhmm, priceRange, slotLabel } from "./format";
-import { NOTICE_LINE } from "./copy";
+import { CONFIRM_BY_REPLY, OPTION_REPLY } from "../channels/templates";
+import { NOTICE_LINE, copy } from "./copy";
 import { relevantNotices, searchFieldsKey, type NoticeContext, type NoticeMap } from "./notices";
 import type { NumberedOption, PendingAction, RecapState } from "./state";
 import type { TurnCtx } from "./turn";
@@ -179,8 +180,81 @@ function noticeLines(notices: NoticeMap | undefined, structureId: string | undef
   return lines;
 }
 
+/** Chiusure dei messaggi di testo: la domanda e come si risponde, a parole (D37). Nessun numero. */
+const CLOSING = {
+  yesNo: "Dimmi sì o no.",
+  confirm: CONFIRM_BY_REPLY,
+  pair: {
+    option_accept: OPTION_REPLY,
+    search_stop: "Fermo la ricerca e ne preparo una nuova? Dimmi sì, oppure no e tengo quella di adesso.",
+    p_booking_cancel: "La annullo? Dimmi sì, oppure no e resta com'è.",
+    p_move_answer: "Ti va bene? Dimmi sì o no.",
+    g_move_answer: "Ti va bene? Dimmi sì o no.",
+    p_move_send: "La mando? Dimmi sì o no.",
+    g_move_send: "La mando? Dimmi sì o no.",
+    g_note_send: "Confermi? Dimmi sì o no.",
+    delegation_confirm: "Confermi? Dimmi sì o no.",
+    delegation_revoke_confirm: "Confermi? Dimmi sì o no.",
+    check_answer: "È libero? Dimmi sì o no.",
+    external_release: "Lo libero? Dimmi sì, oppure no se è un altro.",
+    external_confirm: "Va bene così? Dimmi sì, oppure scrivimi fino a che ora.",
+    alt_accept: "Ti va bene? Dimmi sì e ti sposto lì, oppure no e annullo la prenotazione.",
+  } as Record<string, string>,
+  several: {
+    option_accept: (h: string) => `Quale prenotiamo? Scrivimi il nome, tipo «${h}». Se non ti va nessuno dimmi no e continuo a cercare.`,
+    alt_accept: (h: string) => `Quale ti va? Scrivimi il nome, tipo «${h}». Se non ti va nessuna dimmi no e annullo la prenotazione.`,
+    check_answer: (h: string) => `Quali sono liberi? Scrivimi il campo, tipo «${h}», e se è libero o occupato.`,
+    external_release: (h: string) => `Quale libero? Scrivimi «sì» e il campo, tipo «sì ${h}».`,
+    conflict_report: (h: string) => `Quale annullo? Scrivimi sì e il codice, tipo «sì ${h}».`,
+    p_booking_cancel: (h: string) => `Quale annullo? Scrivimi sì e il codice, tipo «sì ${h}».`,
+  } as Record<string, (h: string) => string>,
+  which: "Dimmi quale.",
+  reason: "Qual è il motivo? Scrivimelo.",
+  suggestion: "Quale intendi? Scrivimelo, basta la via.",
+  order: "Sono in ordine di preferenza.",
+  picker: "Dimmi sì, no, oppure quali togliere.",
+  whichBooking: "Quale? Scrivimi il codice, oppure il campo e il giorno.",
+  modeManual: "Dimmi sì e parto. Se preferisci che prenoti io appena trovo, scrivimi «automatica».",
+  modeAuto: "Dimmi sì e parto. Se preferisci scegliere tu, scrivimi «manuale».",
+  recap: "Dimmi sì e parto, oppure scrivimi «automatica» o «manuale» per cambiare.",
+};
+
+/** Il «sì» / «no» di un'azione: i flag salvati, oppure quello del comando quando la scheda ne ha piu d'una e l'azione non e marcata (verifiche, eventi, alternative). */
+const polarityOf = (p: PendingAction | undefined): "yes" | "no" | undefined => {
+  if (p?.yes) return "yes";
+  if (p?.no) return "no";
+  if (!p) return undefined;
+  if (p.command === "check_answer") return p.args.answer === "yes" ? "yes" : p.args.answer === "no" ? "no" : undefined;
+  if (p.command === "alt_accept" || p.command === "external_release") return "yes";
+  if (p.command === "external_other") return "no";
+  return undefined;
+};
+
+const lowerFirst = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
+/** Un indicatore numerico («01») diventa un punto elenco; un codice («CC-7K4M») resta. */
+const bulletOf = (indicator: string | undefined, fallback: string): string => (indicator && !/^\d+$/.test(indicator) ? indicator : fallback);
+
+/** Una scheda con azioni: il nome con cui si sceglie e le sue opzioni. */
+interface Card {
+  hint: string;
+  time?: string;
+  opts: NumberedOption[];
+}
+
+const hhmmIn = (s: string | undefined): string | undefined => s?.match(/\b\d{1,2}[:.]\d{2}\b/)?.[0];
+
+/** Il nome con cui si sceglie una scheda: «Struttura · Campo» (il campo solo se e noto), per i gestori il campo; mai prezzo, stato o codici. */
+function cardHintOf(w: Extract<ChatWidget, { type: "result_card" }>, pending: Record<string, PendingAction>): string | undefined {
+  if (w.hint) return w.hint;
+  const cmds = new Set((w.actions ?? []).map((a) => pending[a.id]?.command));
+  if (cmds.has("check_answer") || cmds.has("external_release") || cmds.has("external_other") || w.refs?.checkId || w.refs?.eventId) return w.title;
+  if (cmds.has("option_accept") || cmds.has("option_decline") || w.refs?.searchId) return [w.title, w.refs?.fieldId ? w.subtitle?.split(" · ")[0] : undefined].filter(Boolean).join(" · ");
+  return undefined;
+}
+
 /**
- * Degradazione a testo (Telegram/WhatsApp): righe + opzioni numerate. Restituisce il testo da inviare e le opzioni numerate da ricordare.
+ * Degradazione a testo (Telegram/WhatsApp): righe, un punto elenco per le scelte senza sì/no e una chiusura che dice come rispondere A PAROLE (D37).
+ * Restituisce il testo da inviare e le scelte da ricordare: `n` resta nelle scelte ma non si stampa mai (serve solo ai messaggi gia consegnati con i numeri).
  * `notices`: avvisi attivi delle strutture dei widget (e campi candidati delle ricerche), letti una volta sola dal chiamante (`prefetchNotices`); i widget non li portano.
  */
 export function renderForText(
@@ -191,22 +265,31 @@ export function renderForText(
 ): { text: string; options: NumberedOption[] } {
   const lines: string[] = [];
   const options: NumberedOption[] = [];
+  const cards: Card[] = [];
+  /** Schede stampate (con o senza azioni): gli ordinali contano su queste, nell'ordine in cui si leggono. */
+  const printedCards: Array<{ hint: string; card?: Card }> = [];
+  /** Ultimo testo informativo: porta il codice della prenotazione delle conferme che non hanno una scheda. */
+  let lastInfo = "";
   const numbered = () => options.filter((o) => !o.silent).length;
-  /** `silent`: l'azione si conferma con «sì» ma non e stampata ne numerata. */
-  const push = (acts: ChatAction[] | undefined, silent = false) => {
+  /** `silent`: l'azione si conferma con «sì» ma non e stampata. `card`: la scheda a cui appartiene (si sceglie per nome). */
+  const push = (acts: ChatAction[] | undefined, silent = false, card?: Card, cardIdx?: number) => {
     for (const a of acts ?? []) {
       if (a.action.type === "navigate" || a.action.type === "client") continue;
       const p = pending[a.id];
-      const n = silent ? 0 : numbered() + 1;
-      options.push({
-        n,
+      const pol = polarityOf(p);
+      const o: NumberedOption = {
+        n: silent ? 0 : numbered() + 1,
         ...(silent ? { silent: true as const } : {}),
         actionId: a.id,
         label: a.label,
-        ...(p?.yes ? { yes: true } : {}),
-        ...(p?.no ? { no: true } : {}),
-        ...(a.action.type === "text" ? { text: a.action.text } : {}),
-      });
+        ...(pol === "yes" ? { yes: true } : {}),
+        ...(pol === "no" ? { no: true } : {}),
+        ...(a.action.type === "text" ? { text: a.action.text, command: "text" } : {}),
+        ...(p ? { command: p.command } : {}),
+        ...(cardIdx !== undefined ? { card: cardIdx } : {}),
+      };
+      options.push(o);
+      card?.opts.push(o);
     }
   };
   if (text.trim()) lines.push(text.trim());
@@ -223,26 +306,37 @@ export function renderForText(
         }
         if (w.note) lines.push(w.note);
         if (w.question) lines.push(w.question);
-        push(w.actions);
+        // il codice della prenotazione della scheda: nomina le conferme che le seguono (due «Annulla la prenotazione»)
+        const detailCode = (w.details ?? []).find((d) => /^#[A-Za-z0-9]/.test(d));
+        if (detailCode) lastInfo = detailCode;
+        const hint = w.actions?.length ? cardHintOf(w, pending) : undefined;
+        const card: Card | undefined = hint ? { hint, time: hhmmIn(w.subtitle), opts: [] } : undefined;
+        if (card) cards.push(card);
+        const isPrinted = !!(w.hint || w.refs?.searchId || w.refs?.checkId || w.refs?.eventId);
+        push(w.actions, false, card, isPrinted ? printedCards.length : undefined);
+        if (isPrinted) printedCards.push({ hint: cardHintOf(w, pending) ?? "", ...(card ? { card } : {}) });
         break;
       }
       case "recap":
         lines.push(`${w.title}: ${w.subtitle}`);
-        lines.push(`${w.mode.question} ${w.mode.value === "auto" ? "Automatica" : "Scelta manuale"} — ${w.mode.description}`);
-        for (const r of w.rows) lines.push(`${r.indicator ?? "-"} ${r.title}${r.subtitle ? ` (${r.subtitle})` : ""}`);
+        lines.push(`${w.mode.question} Adesso è ${w.mode.value === "auto" ? "automatica" : "manuale"}: ${w.mode.description}`);
+        for (const r of w.rows) lines.push(`${bulletOf(r.indicator, "•")} ${r.title}${r.subtitle ? ` (${r.subtitle})` : ""}`);
         if (w.infoNote) lines.push(w.infoNote);
-        push(w.actions);
-        push(w.mode.options.filter((o) => !o.selected).map((o) => ({ ...o, label: `${w.mode.question} ${o.label}` })));
+        // il sì conferma, la modalita si cambia scrivendola: le opzioni della modalita non si stampano
+        push(w.actions, true);
+        lines.push(CLOSING.recap);
         break;
       case "structure_picker":
         lines.push(w.title);
-        w.items.forEach((it, i) => {
-          lines.push(`${String(i + 1).padStart(2, "0")} ${it.title}${it.subtitle ? ` (${it.subtitle})` : ""}`);
+        for (const it of w.items) {
+          lines.push(`• ${it.title}${it.subtitle ? ` (${it.subtitle})` : ""}`);
           lines.push(...noticeLines(notices?.byStructure, it.structureId, it.fieldIds ?? null, 2));
-        });
+        }
+        lines.push(CLOSING.order, "", CLOSING.picker);
         break;
-      case "search_confirm":
+      case "search_confirm": {
         if (w.title || w.subtitle) lines.push([w.title, w.subtitle].filter(Boolean).join(": "));
+        let listed = 0;
         if (w.items) {
           // only what will be searched, in order: the first checked is the effective first choice
           w.items
@@ -250,23 +344,31 @@ export function renderForText(
             .forEach((it, i) => {
               const tag = w.labels ? (i === 0 ? w.labels.first : w.labels.other) : undefined;
               const sub = [tag, it.subtitle].filter(Boolean).join(" · ");
-              lines.push(`${String(i + 1).padStart(2, "0")} ${it.title}${sub ? ` (${sub})` : ""}`);
+              lines.push(`• ${it.title}${sub ? ` (${sub})` : ""}`);
+              listed++;
               lines.push(...noticeLines(notices?.byStructure, it.structureId, it.fieldIds ?? null, 2));
             });
         }
-        for (const r of w.rows) lines.push(`${r.indicator ?? "-"} ${r.title}${r.subtitle ? ` (${r.subtitle})` : ""}`);
-        lines.push(w.statement);
+        for (const r of w.rows) {
+          lines.push(`${bulletOf(r.indicator, "•")} ${r.title}${r.subtitle ? ` (${r.subtitle})` : ""}`);
+          listed++;
+        }
+        if (listed >= 3) lines.push(CLOSING.order);
+        lines.push(w.statement, w.checkbox.checked ? CLOSING.modeAuto : CLOSING.modeManual);
         push([w.action], true);
         break;
+      }
       case "rows":
         if (w.title) lines.push(w.title);
-        for (const r of w.rows) lines.push(`${r.indicator ? `${r.indicator} ` : "• "}${r.title}${r.subtitle ? ` — ${r.subtitle}` : ""}`);
+        for (const r of w.rows) lines.push(`${bulletOf(r.indicator, "•")} ${r.title}${r.subtitle ? ` — ${r.subtitle}` : ""}`);
+        if (w.title && w.title === copy().text.whichBooking) lines.push(CLOSING.whichBooking);
         break;
       case "fields":
         for (const i of w.items) lines.push(`${i.label}: ${i.value}`);
         break;
       case "info":
         lines.push(w.text);
+        lastInfo = w.text;
         break;
       case "transcript":
         lines.push(`${w.label}: ${w.text}`);
@@ -283,15 +385,55 @@ export function renderForText(
       case "actions":
         // sui canali di testo il pulsante di navigazione dell'accesso diventa il collegamento
         if (w.access) for (const a of w.actions) if (a.action.type === "navigate") lines.push(`${a.label}: ${env.WEB_BASE_URL.replace(/\/$/, "")}${a.action.target}`);
-        push(w.actions);
+        {
+          // una conferma senza scheda (due «Annulla la prenotazione» nello stesso messaggio): si nomina dal codice della prenotazione che la precede
+          const code = lastInfo.match(/#[A-Za-z0-9][\w-]*/)?.[0];
+          const confirms = w.actions.filter((a) => polarityOf(pending[a.id]) === "yes");
+          const card: Card | undefined = code && confirms.length > 0 ? { hint: code, opts: [] } : undefined;
+          if (card) cards.push(card);
+          push(w.actions, false, card);
+        }
         break;
     }
   }
-  const shown = options.filter((o) => !o.silent);
-  if (shown.length > 0) {
-    lines.push("");
-    for (const o of shown) lines.push(`${o.n}) ${o.label}`);
-    lines.push("Rispondi con il numero.");
+  // due schede con lo stesso nome si distinguono dall'ora
+  for (const c of cards) {
+    const same = cards.filter((x) => x.hint === c.hint).length > 1;
+    const hint = same && c.time ? `${c.hint} delle ${c.time}` : c.hint;
+    for (const o of c.opts) o.hint = hint;
   }
+  // i nomi di tutte le schede stampate, con l'ora dove serve a distinguerle (anche quelle senza azioni: contano per l'unicita di un nome)
+  const printedHints = printedCards.map((pc) => pc.card?.opts[0]?.hint ?? pc.hint);
+  for (const o of options) if (o.card !== undefined) o.printed = printedHints;
+  const closing = closingOf(options.filter((o) => !o.silent));
+  if (closing.length > 0) lines.push("", ...closing);
   return { text: lines.join("\n").trim(), options };
+}
+
+/** Le righe finali: l'elenco puntato delle scelte (se non c'e un sì/no) e la frase che dice come rispondere. */
+function closingOf(shown: NumberedOption[]): string[] {
+  if (shown.length === 0) return [];
+  const yes = shown.filter((o) => o.yes);
+  const no = shown.filter((o) => o.no);
+  const yesCmd = yes[0]?.command ?? "";
+  // un'azione senza sì né no con lo stesso comando del «sì» (es. «Conferma occupazione esterna») lo ripete: non si stampa
+  const rest = shown.filter((o) => !o.yes && !o.no && !(yes.length > 0 && o.command === yesCmd));
+  const texts = shown.filter((o) => o.text !== undefined);
+  if (texts.length > 0) return [...texts.map((o) => `• ${o.label}`), CLOSING.suggestion];
+  if (yes.length >= 2) {
+    const several = CLOSING.several[yesCmd];
+    const hint = yes[0]!.hint ?? "";
+    // senza un nome da mostrare come esempio non si stampa un esempio vuoto
+    if (!hint) return [yesCmd === "conflict_report" || yesCmd === "p_booking_cancel" || yesCmd === "external_release" ? "Quale annullo? Scrivimi «sì» e il codice." : "Quale? Scrivimi il nome."];
+    return [several ? several(hint) : CLOSING.yesNo];
+  }
+  if (yes.length === 1) {
+    const closing = no.length === 0 && rest.length === 0 ? CLOSING.confirm : (CLOSING.pair[yesCmd] ?? CLOSING.yesNo);
+    // altre azioni oltre al sì (e al no): non si nascondono, si elencano perché si possano nominare
+    return [...(no.length === 0 ? rest : []).map((o) => `• ${o.label}`), closing];
+  }
+  if (rest.length === 0) return no.length > 0 ? [`Per andare avanti scrivimi «${lowerFirst(no[0]!.label)}».`] : [];
+  if (rest.length === 1 && no.length === 0) return [`Per andare avanti scrivimi «${lowerFirst(rest[0]!.label)}».`];
+  const reasons = rest.every((o) => o.command === "conflict_report");
+  return [...rest.map((o) => `• ${o.label}`), reasons ? CLOSING.reason : CLOSING.which];
 }

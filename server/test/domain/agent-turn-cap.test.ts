@@ -147,9 +147,9 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
     expect(await rows(p.id)).toBe(1);
   });
 
-  it("at cap, a numbered reply to a pending option works, also right after a blocked turn", async () => {
+  it("at cap, a «sì» to a pending option works in code; after a NOTIFIED block the options are carried and a «sì» goes to the model instead", async () => {
     const p = await newPlayer();
-    // a search is already running: a new request offers the numbered «Interrompi e prepara nuova richiesta»
+    // a search is already running: a new request offers «Interrompi e prepara nuova richiesta»
     const created = await createSearch(p.id, { startAt: new Date("2037-06-03T19:00:00.000Z"), footballType: 5 });
     expect(created.ok).toBe(true);
     const fake = fakeOpenAI([
@@ -160,16 +160,52 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
     setDomainConfig({ agentTurnsPerHour: 1 });
     const key = `tg-${p.id}`;
     const r1 = await say(p.id, "meglio alle 20", "telegram", key);
-    expect(r1.plainText).toMatch(/1\) Interrompi e prepara nuova richiesta/);
-    const blocked = await say(p.id, "e un'altra cosa", "telegram", key);
-    expect(reply(blocked)).toBe(BLOCKED);
-    expect((await say(p.id, "ancora", "telegram", key)).messages).toHaveLength(1); // secondo blocco: silenzioso
+    expect(r1.plainText).toContain("Fermo la ricerca e ne preparo una nuova? Dimmi sì, oppure no e tengo quella di adesso.");
+    expect(r1.plainText).not.toMatch(/^\d+\) /m);
     const calls = fake.calls;
-    const r3 = await say(p.id, "1", "telegram", key);
+    // al tetto, senza altri messaggi in mezzo, il «sì» esegue in codice e non conta come turno del modello
+    const r3 = await say(p.id, "sì", "telegram", key);
     expect(reply(r3)).not.toBe(BLOCKED);
     expect(await getActiveSearch(p.id)).toBeUndefined();
     expect(fake.calls).toBe(calls);
     expect(await rows(p.id)).toBe(1);
+  });
+
+  it("a cancel confirmation, then a NOTIFIED block, then «ok»: the options are carried, nothing is cancelled (not even when the window frees)", async () => {
+    const p = await newPlayer();
+    const fake = fakeOpenAI([]);
+    setDomainConfig({ agentTurnsPerHour: 1 });
+    const key = `tg-${p.id}`;
+    await say(p.id, "ciao", "telegram", key); // 1° turno: apre la chat
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, key));
+    const now = new Date().toISOString();
+    await db
+      .update(schema.conversations)
+      .set({
+        scope: {
+          agent: {
+            proposals: {},
+            pending: { cancel: { command: "p_booking_cancel", args: { bookingId: "00000000-0000-4000-8000-000000000001" }, createdAt: now, yes: true, label: "Annulla la prenotazione", group: "g" } },
+            notes: [],
+            last: { options: [{ n: 1, actionId: "cancel", label: "Annulla la prenotazione", yes: true, command: "p_booking_cancel" }], at: now },
+          },
+        },
+      })
+      .where(eq(schema.conversations.id, c!.id));
+    const blocked = await say(p.id, "e un'altra cosa", "telegram", key);
+    expect(reply(blocked)).toBe(BLOCKED); // blocco notificato
+    const sc = async () => (await db.select().from(schema.conversations).where(eq(schema.conversations.id, c!.id)))[0]!.scope as { agent: { pending: Record<string, unknown>; last: { carried?: boolean } } };
+    expect((await sc()).agent.last.carried).toBe(true);
+    const calls = fake.calls;
+    await say(p.id, "ok", "telegram", key); // ancora al tetto: silenzioso, mai eseguito
+    expect(fake.calls).toBe(calls);
+    expect((await sc()).agent.pending.cancel).toBeTruthy();
+    // la finestra si libera: l'«ok» va al modello, non in codice
+    setDomainConfig({ agentTurnsPerHour: 100 });
+    fake.calls = 0;
+    await say(p.id, "ok", "telegram", key);
+    expect(fake.calls).toBeGreaterThan(0);
+    expect((await sc()).agent.pending.cancel).toBeTruthy();
   });
 
   it("a numbered text suggestion calls the model: counted, and blocked at cap", async () => {

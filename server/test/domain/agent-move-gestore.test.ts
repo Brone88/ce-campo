@@ -154,6 +154,25 @@ describe.skipIf(!hasDb)("S7: Orietta e lo spostamento chiesto dal gestore", () =
     expect(await outbox({ kind: "player.move_request", userId: x.p.id })).toHaveLength(1);
   });
 
+  it("gestore su WhatsApp: una richiesta esplicita va dritta alla scheda («La mando? Dimmi sì o no.») e un solo «sì» la manda, senza il modello", async () => {
+    const x = await booked(197);
+    const to = slot(197, 22);
+    const phone = `+39333${Math.floor(1000000 + Math.random() * 8999999)}`;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "request_move", args: { booking: x.b.code, date: romeYmd(to), time: hhmm(to) } }] }),
+      () => ({ text: "" }),
+    ]);
+    const r1 = await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "whatsapp", externalKey: phone, input: { text: "proponiglielo alle 22" } });
+    expect(r1.plainText).toContain("La mando? Dimmi sì o no.");
+    expect(r1.plainText).not.toMatch(/^\d+\) /m);
+    expect(await requestOf(x.b.id)).toBeUndefined();
+    const noModel = fakeOpenAI([]);
+    const r2 = await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "whatsapp", externalKey: phone, input: { text: "Sì" } });
+    expect(noModel.remaining()).toBe(0);
+    expect(r2.plainText).toContain("Richiesta inviata.");
+    expect((await requestOf(x.b.id))!.status).toBe("pending");
+  });
+
   it("gestore: stati del tool (campo non valido, stesso orario, già in attesa, orario passato) senza proposte", async () => {
     const x = await booked(191);
     const other = await booked(192);
@@ -184,9 +203,9 @@ describe.skipIf(!hasDb)("S7: Orietta e lo spostamento chiesto dal gestore", () =
     expect(Object.values(sc.pending).map((p) => [p.command, p.args.answer]).sort()).toEqual([["p_move_answer", "accept"], ["p_move_answer", "decline"]]);
     expect(sc.last!.options.map((o) => [o.silent, o.yes, o.no])).toEqual([[true, true, undefined], [true, undefined, true]]);
     const msgs = await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, conv.id));
-    expect(msgs[0]!.text).toContain("Richiesta di spostamento");
-    expect(msgs[0]!.text).toContain("Prezzo: € 95");
-    expect(msgs[0]!.text).toContain("Rispondimi sì o no");
+    expect(msgs[0]!.text).toContain("chiede di spostare la tua partita");
+    expect(msgs[0]!.text).toContain("Il prezzo diventa € 95.");
+    expect(msgs[0]!.text).toContain("Ti va bene? Dimmi sì o no.");
     expect(sc.notes.join(" ")).toContain("chiede di spostare la prenotazione");
     expect(sc.notes.join(" ")).toContain("Il prezzo diventa");
     expect(sc.notes.join(" ")).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
@@ -224,8 +243,9 @@ describe.skipIf(!hasDb)("S7: Orietta e lo spostamento chiesto dal gestore", () =
     expect(info.text).toContain(x.f2.name);
     expect(info.text).toContain("€ 95");
     expect((await requestOf(x.b.id))!.status).toBe("pending");
+    // una risposta piu lunga di un «no» secco va al modello, che rifiuta col motivo
     fakeOpenAI([() => ({ calls: [{ name: "answer_move_request", args: { answer: "decline", reason: "Non posso" } }] }), () => ({ text: "Va bene." })]);
-    await handleTurn({ userId: x.p.id, role: "player", channel: "whatsapp", externalKey: x.phone, input: { text: "no" } });
+    await handleTurn({ userId: x.p.id, role: "player", channel: "whatsapp", externalKey: x.phone, input: { text: "no, non posso" } });
     expect(await requestOf(x.b.id)).toMatchObject({ status: "declined", declineReason: "Non posso" });
     expect(await bookingRow(x.b.id)).toMatchObject({ fieldId: x.f.id, priceCents: 8000, status: "BOOKED" });
     const res = await outbox({ kind: "gestore.move_result", structureId: x.s.id });
@@ -366,7 +386,7 @@ describe.skipIf(!hasDb)("S7: Orietta e lo spostamento chiesto dal gestore", () =
     await flushNotices();
     const msg = sent.telegram.filter((m) => m.chatId === chat).at(-1)!;
     expect(msg.keyboard).toBeUndefined();
-    expect(msg.text).toContain("Rispondimi sì o no");
+    expect(msg.text).toContain("Ti va bene? Dimmi sì o no.");
     fakeOpenAI([() => ({ calls: [{ name: "answer_move_request", args: { answer: "accept" } }] }), () => ({ text: "Fatto." })]);
     await handleTurn({ userId: x.p.id, role: "player", channel: "telegram", externalKey: chat, input: { text: "sì" } });
     expect((await requestOf(x.b.id))!.status).toBe("accepted");

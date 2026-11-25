@@ -104,7 +104,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
 
   const scopeOf = async (key: string) => {
     const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, key));
-    type Agent = { pending: Record<string, { command: string }>; proposals: Record<string, unknown>; last?: { options: Array<{ n: number; actionId: string }> } };
+    type Agent = { pending: Record<string, { command: string }>; proposals: Record<string, unknown>; last?: { options: Array<{ n: number; actionId: string }>; carried?: boolean } };
     return { id: c!.id, agent: (c!.scope as { agent: Agent }).agent };
   };
 
@@ -125,7 +125,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     return { s, b: b! };
   }
 
-  it("a numbered «1» on «Annulla la prenotazione» tells the model label+outcome, drops the action and a later «sì» authorizes nothing", async () => {
+  it("a plain «sì» on «Annulla la prenotazione» tells the model label+outcome, drops the action and a later «sì» authorizes nothing", async () => {
     const { s, b } = await bookedGestore();
     const key = `wa-${s.gestoreId}`;
     const fake = fakeOpenAI([
@@ -134,11 +134,12 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     ]);
     const r1 = await say(s.gestoreId, "il campo risulta occupato", "gestore", "whatsapp", key);
     const send = find(r1, "Annulla la prenotazione");
-    expect(r1.plainText).toMatch(/1\) Annulla la prenotazione/);
+    expect(r1.plainText).toContain("Dimmi sì per confermare.");
+    expect(r1.plainText).not.toMatch(/^\d+\) /m);
     expect((await pendingOf(s.gestoreId, key, "whatsapp"))[send.id]?.command).toBe("conflict_report");
     expect(fake.itemCalls).toHaveLength(0);
 
-    const r2 = await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    const r2 = await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
     expect(fake.remaining()).toBe(0);
     expect(r2.plainText).toContain("Prenotazione annullata. Il giocatore riceve il motivo.");
     const [booking] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
@@ -273,7 +274,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     ]);
     await say(s.gestoreId, "il campo e chiuso", "gestore", "whatsapp", key);
     fakeOpenAI([], { items: false });
-    const r = await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    const r = await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
     expect(r.plainText).toContain("Prenotazione annullata. Il giocatore riceve il motivo.");
     const [booking] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
     expect(booking!.status).toBe("CANCELLED");
@@ -282,7 +283,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect(notes.some((n) => n.includes("ha annullato la prenotazione"))).toBe(true);
   });
 
-  it("two «Annulla la prenotazione» in one message: «1» drops the executed option from scope.last, a «sì» authorizes nothing for it", async () => {
+  it("two «Annulla la prenotazione» in one message: «sì <codice>» runs one, the other stays by name only, a later «sì» goes to the model and runs nothing", async () => {
     const { s, b } = await bookedGestore();
     const [fieldRow] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
     const fieldId = fieldRow!.fieldId;
@@ -303,16 +304,22 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect((await scopeOf(key)).agent.last!.options.map((o) => o.actionId)).toEqual([first!.id, second!.id]);
 
     fakeOpenAI([]);
-    await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    await say(s.gestoreId, `sì ${b.code}`, "gestore", "whatsapp", key);
     const after = await scopeOf(key);
     expect(after.agent.pending[first!.id]).toBeUndefined();
     expect(after.agent.pending[second!.id]?.command).toBe("conflict_report"); // altro widget: resta
     expect(after.agent.last!.options.map((o) => o.actionId)).toEqual([second!.id]); // il turno non azzera le opzioni
+    expect(after.agent.last!.carried).toBe(true); // ma restano «portate avanti»: un sì all'esito non le esegue
 
-    // un «sì» conferma al massimo la seconda, mai la prima gia eseguita
-    const fake = fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: { booking: b.id, reason: "already_busy" } }] }), () => ({ text: "ok" })]);
+    // un «sì» (o «ok») all'esito NON annulla la seconda: va al modello, che qui risponde solo a parole
+    const fake = fakeOpenAI([() => ({ text: "ok" })]);
     await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
-    expect(JSON.stringify(fake.modelInputs[1])).toContain("confirmation_requested");
+    expect(fake.remaining()).toBe(0);
+    const [b1] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    const [b2after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b2.id));
+    expect(b1!.status).toBe("CANCELLED"); // la prima, annullata dal «sì <codice>»
+    expect(b2after!.status).toBe("BOOKED"); // la seconda resta
+    expect((await scopeOf(key)).agent.pending[second!.id]?.command).toBe("conflict_report");
   });
 
   it("«sì» through the model: a successful gated tool drops the executed action from pending and from scope.last", async () => {
@@ -425,7 +432,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     fakeOpenAI([]);
     const spy = vi.spyOn(domainCommands, "reportConflict").mockRejectedValueOnce(new Error("boom"));
     try {
-      const r2 = await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+      const r2 = await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
       expect(r2.plainText).not.toContain("Prenotazione annullata. Il giocatore riceve il motivo.");
     } finally {
       spy.mockRestore();
@@ -481,8 +488,30 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     };
     await attempt("sì, fino alle 23:00", `wa-${s.gestoreId}`);
     expect(outputs[0]).toMatchObject({ status: "authorization_required" });
+    // le parole del pulsante sono una risposta chiara: l'azione parte in codice, senza il modello
     await attempt("sì, fino alle 22:00", `wa2-${s.gestoreId}`);
-    expect(outputs[1]).toMatchObject({ status: "done" });
+    expect(outputs).toHaveLength(1);
+    const events = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id));
+    expect(events).toHaveLength(1);
+  });
+
+  it("cancel_booking (giocatore) su WhatsApp: ogni risposta che non e una forma esatta («boh forse», «annulla», «no per ora», «sì?») va al modello e non annulla nulla", async () => {
+    const { b } = await bookedGestore();
+    const key = `wa-${b.userId}`;
+    const status = async () => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status;
+    fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: {} }] }), () => ({ text: "" })]);
+    const r1 = await say(b.userId!, "annulla la prenotazione", "player", "whatsapp", key);
+    expect(r1.plainText).toContain("La annullo? Dimmi sì, oppure no e resta com'è.");
+    expect(r1.plainText).not.toMatch(/^\d+\) /m);
+    for (const text of ["boh forse", "annulla", "no per ora", "sì?", "sì🤔", "ok…", "sì？"]) {
+      // il modello CHIAMA lo strumento di annullamento: se la risposta avesse autorizzato qualcosa, la prenotazione si chiuderebbe
+      const fake = fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: {} }] }), () => ({ text: "Vuoi annullarla?" })]);
+      const r = await say(b.userId!, text, "player", "whatsapp", key);
+      expect(fake.remaining(), text).toBe(0); // il modello e stato interpellato
+      expect(r.plainText, text).toContain("Vuoi annullarla?");
+      expect(await status(), text).toBe("BOOKED");
+    }
+    expect(await status()).toBe("BOOKED");
   });
 
   it("cancel_booking (giocatore) su WhatsApp: «sì, annulla la prenotazione» conferma, «sì annulla quella di domani» no (Trello #88)", async () => {
@@ -596,7 +625,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect((await db.select().from(schema.notices).where(eq(schema.notices.bookingId, b.id)))).toHaveLength(0); // nessuna scrittura prima della conferma
     expect(await outbox({ kind: "player.booking_note", bookingId: b.id })).toHaveLength(0);
 
-    const r2 = await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    const r2 = await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
     expect(r2.plainText).toContain("Avviso inviato al giocatore.");
     const rows = await db.select().from(schema.notices).where(eq(schema.notices.bookingId, b.id));
     expect(rows.map((n) => n.text)).toEqual(["Le docce oggi non funzionano"]);
@@ -607,7 +636,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
 
     // un secondo «1»/«sì» non rimanda l'avviso
     fakeOpenAI([() => ({ text: "ok" })]);
-    await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
     expect(await outbox({ kind: "player.booking_note", bookingId: b.id })).toHaveLength(1);
   });
 

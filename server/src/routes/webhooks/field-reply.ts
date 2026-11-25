@@ -5,7 +5,6 @@
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { db, schema } from "../../db/client";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
-import { peekScope } from "../../agent/state";
 import { checkPoolOf, norm, resolveNamedField } from "./telnyx-tools";
 
 export type TypedFieldResult =
@@ -49,7 +48,7 @@ export async function answerTypedField(
   text: string,
   actor: Actor,
   key: string,
-  conv: { channel: "telegram" | "whatsapp"; externalKey: string },
+  _conv?: { channel: "telegram" | "whatsapp"; externalKey: string },
 ): Promise<TypedFieldResult> {
   const mine = await db.select({ id: schema.structures.id, name: schema.structures.name }).from(schema.structures).where(eq(schema.structures.managerUserId, userId));
   if (mine.length === 0) return { kind: "none" };
@@ -81,13 +80,8 @@ export async function answerTypedField(
 
   const spoken = stripFiller(text);
   if (!spoken || !looksLikeFieldReply(text, open.flatMap((o) => o.pool.map((p) => p.name)))) return { kind: "none" };
-  // a bare number or letter is a pick from the agent's numbered options, unless it is the whole name of a field
+  // a bare number or letter only counts as the field's full name: the agent's choices carry no numbers any more (D37)
   const bare = /^\d{1,2}$/.test(spoken) || /^[a-z]$/.test(spoken);
-  if (bare) {
-    const last = (await peekScope(conv.channel, conv.externalKey, userId))?.last;
-    // le azioni silenziose (sì/no a un avviso) non sono opzioni numerate: non fanno di «2» una scelta dell'agente
-    if (last?.options.some((o) => !o.silent)) return { kind: "none" };
-  }
 
   const resolved: Array<{ o: (typeof open)[number]; hit?: { fieldId: string }; named: number; outsider: boolean }> = [];
   for (const o of open) {

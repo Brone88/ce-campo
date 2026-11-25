@@ -152,7 +152,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const msgs = await messagesOf(x.wa.convId);
     expect(msgs).toHaveLength(1);
     expect(msgs[0]).toMatchObject({ role: "assistant", widgets: [] });
-    expect(msgs[0]!.text).toContain("ha trovato un campo libero");
+    expect(msgs[0]!.text).toContain("Ho trovato un campo libero!");
     expect(sent.whatsapp.filter((m) => m.to === x.wa.phone)).toHaveLength(1);
     // la chat WhatsApp non ha opzioni numerate: solo le azioni silenziose «sì» (prenota) / «no» (continua), mai stampate
     const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, x.wa.convId));
@@ -171,7 +171,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     expect(cards(msg!.widgets as ChatWidget[])[0]).toMatchObject({ state: "booked", refs: { bookingId: x.b.id } });
     const wa = await messagesOf(x.wa.convId);
     expect(wa).toHaveLength(1);
-    expect(wa[0]!.text).toContain("Prenotazione effettuata");
+    expect(wa[0]!.text).toContain("Campo prenotato!");
     expect(wa[0]!.widgets).toEqual([]);
     // secondo tentativo della stessa riga: nessuna riscrittura (push e cronologia solo al primo)
     await dispatch("player.booked", x.p.id, 2);
@@ -197,7 +197,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     expect(await messagesOf(pwa.id)).toHaveLength(before);
     // la chat WhatsApp non l'aveva vista: la riceve (solo testo)
     const wa = await messagesOf(x.wa.convId);
-    expect(wa.some((m) => m.text?.includes("Prenotazione effettuata"))).toBe(true);
+    expect(wa.some((m) => m.text?.includes("Campo prenotato!"))).toBe(true);
   });
 
   it("player.search_exhausted: le schede della ricerca chiusa e la proposta; la chiave exhausted:<id> è registrata", async () => {
@@ -242,7 +242,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     expect(closed).toMatchObject({ status: "CANCELLED", cancelReason: "structure" });
     const wa = await messagesOf(x.wa.convId);
     expect(wa).toHaveLength(1);
-    expect(wa[0]!.text).toBe("Prenotazione annullata #" + x.b.code.replace(/^#/, "") + "\nCampo allagato");
+    expect(wa[0]!.text).toBe("Mi dispiace, la struttura ha annullato la tua prenotazione #" + x.b.code.replace(/^#/, "") + ".\nMotivo: Campo allagato");
   });
 
   /** Segnalazione vera (S3b) su una prenotazione la cui ricerca aveva altre strutture: annullata, con l'offerta «cerca un altro campo». */
@@ -264,7 +264,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     const acts = card.actions ?? [];
     expect((msg!.widgets as ChatWidget[]).some((wd) => wd.type === "actions")).toBe(false);
     expect(acts.map((a) => [a.label, a.action.type === "command" ? a.action.command : ""])).toEqual([["Cerca un altro campo", "retry_search"], ["No, grazie", "retry_skip"]]);
-    expect((await messagesOf(wa.convId))[0]!.text).toContain("Vuoi che cerchi un altro campo alla stessa ora? Rispondimi sì.");
+    expect((await messagesOf(wa.convId))[0]!.text).toContain("Vuoi che cerchi un altro campo alla stessa ora? Dimmi sì e parto.");
   });
 
   it("«Cerca un altro campo» (PWA): nuova ricerca per lo stesso orario con le altre strutture, una sola volta", async () => {
@@ -290,7 +290,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     await dispatch("player.conflict", x.p.id);
     const sc = scopeOf((await db.select().from(schema.conversations).where(eq(schema.conversations.id, wa.convId)).then((r) => r[0])) as { scope: unknown });
     expect(sc.last?.options).toEqual([expect.objectContaining({ yes: true, silent: true, label: "Cerca un altro campo" })]);
-    expect((await messagesOf(wa.convId))[0]!.text).toContain("Vuoi che cerchi un altro campo alla stessa ora? Rispondimi sì.");
+    expect((await messagesOf(wa.convId))[0]!.text).toContain("Vuoi che cerchi un altro campo alla stessa ora? Dimmi sì e parto.");
     fakeOpenAI([() => ({ calls: [{ name: "retry_search", args: { booking: x.b.id } }] }), () => ({ text: "Cerco." })]);
     await turn(x.p.id, { text: "sì" }, "whatsapp", wa.phone);
     const found = await db.select().from(schema.searches).where(and(eq(schema.searches.userId, x.p.id), eq(schema.searches.startAt, x.b.startAt)));
@@ -678,7 +678,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     fakeOpenAI();
     await dispatch("player.option_available", p.id);
     expect(lastTg(chat).keyboard).toBeUndefined();
-    expect(lastTg(chat).text).toContain("Rispondimi sì per prenotarlo oppure no per continuare la ricerca.");
+    expect(lastTg(chat).text).toContain("Lo prenotiamo? Dimmi sì, oppure no e continuo a cercare.");
     fakeOpenAI([() => ({ calls: [{ name: "answer_option", args: { option_id: opt.id, answer: "accept" } }] }), () => ({ text: "Fatto." })]);
     await turn(p.id, { text: "sì" }, "telegram", chat);
     expect(await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, f2.id))).toHaveLength(1);
@@ -690,7 +690,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     fakeOpenAI();
     await dispatch("player.conflict", x.p.id);
     expect(lastTg(chat).keyboard).toBeUndefined();
-    expect(lastTg(chat).text).toContain("Rispondimi sì per cercare un'alternativa oppure no per annullare.");
+    expect(lastTg(chat).text).toContain("Dimmi sì o no.");
     fakeOpenAI([() => ({ calls: [{ name: "decline_alternatives", args: {} }] }), () => ({ text: "Ok." })]);
     await turn(x.p.id, { text: "no" }, "telegram", chat);
     expect(await closedState(x.b.id)).toEqual({ booking: "CANCELLED", conflict: "declined" });
@@ -702,7 +702,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
     fakeOpenAI();
     await dispatch("player.conflict", x.p.id);
     expect(lastTg(chat).keyboard).toBeUndefined();
-    expect(lastTg(chat).text).toContain("Rispondimi sì.");
+    expect(lastTg(chat).text).toContain("Dimmi sì e parto.");
     fakeOpenAI([() => ({ calls: [{ name: "retry_search", args: { booking: x.b.id } }] }), () => ({ text: "Cerco." })]);
     await turn(x.p.id, { text: "sì" }, "telegram", chat);
     expect((await db.select().from(schema.searches).where(and(eq(schema.searches.userId, x.p.id), eq(schema.searches.startAt, x.b.startAt)))).length).toBe(2);
@@ -722,7 +722,7 @@ describe.skipIf(!hasDb)("avvisi del giocatore nella cronologia delle chat (Trell
       fakeOpenAI();
       await dispatch("player.search_exhausted", p.id);
       const text = channel === "whatsapp" ? sent.whatsapp.filter((m) => m.to === key).at(-1)!.text : lastTg(key).text;
-      expect(text).toContain("Per riprovare con un altro orario scrivimelo.");
+      expect(text).toContain("Se vuoi riproviamo con un altro orario: scrivimelo.");
       const seen: string[] = [];
       fakeOpenAI([(params) => (seen.push(String((params as { instructions?: string }).instructions)), { text: "Provo alle 21." })]);
       await turn(p.id, { text: "riprova alle 21" }, channel, key);

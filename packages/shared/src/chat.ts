@@ -129,6 +129,8 @@ export const ResultCardWidgetSchema = z.object({
   /** Visual del campo (placeholder per formato o foto). Opzionale: i widget salvati prima non lo hanno. */
   visual: z.object({ footballType: FootballTypeSchema, photoUrl: z.string().nullable().optional() }).optional(),
   actions: z.array(ChatActionSchema).optional(),
+  /** Come i canali di testo chiamano questa scheda quando ce ne sono piu d'una («Olimpia · Campo 2»): la risposta scritta la sceglie per nome. Non si mostra nell'app. */
+  hint: z.string().optional(),
 });
 
 export const RecapWidgetSchema = z.object({

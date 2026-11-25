@@ -85,10 +85,17 @@ export interface NumberedOption {
   label: string;
   yes?: boolean;
   no?: boolean;
+  /** Scheda stampata a cui appartiene (0 = la prima) e i nomi di TUTTE le schede stampate nel messaggio (vuoto se non ne hanno): gli ordinali e i nomi contano sulle schede viste, con o senza azioni. */
+  card?: number;
+  printed?: string[];
   /** Per i suggerimenti testuali: il testo da rimandare come messaggio. */
   text?: string;
-  /** Azione registrata ma non stampata ne numerata (il «sì» la conferma, un numero no). */
+  /** Azione registrata ma non stampata (il «sì» la conferma, il nome o l'ordinale no). */
   silent?: true;
+  /** Comando dell'azione: serve a riconoscere le scelte pericolose (annullamenti) e il tipo di scheda. Assente nelle opzioni salvate prima. */
+  command?: string;
+  /** Come l'utente chiama la scheda a cui l'opzione appartiene («Olimpia · Campo 2»): la risposta scritta la sceglie per nome. */
+  hint?: string;
 }
 
 /** Ultimo avviso uscito verso questa chat: a cosa risponde il prossimo «sì», «annullala», «avvisa che…» (strutturato, resta finché non ne arriva un altro). */
@@ -106,13 +113,33 @@ export interface LastNotice {
 /** Tetto delle note per il modello (le piu recenti). */
 export const MAX_NOTES = 8;
 
+/** Le scelte dell'ultimo messaggio e il loro stato: `at` quando sono uscite, `carried` se vengono da un messaggio precedente, `reasked` se la domanda e gia stata ripetuta una volta. */
+export interface LastOptions {
+  options: NumberedOption[];
+  carried?: true;
+  at?: string;
+  reasked?: true;
+}
+
+/**
+ * Le `options` rimaste dopo che qualcosa e stato tolto o ritirato fuori da un messaggio nuovo: restano, ma `carried` (non sono appena uscite,
+ * un «sì» o un nome non le esegue piu da solo). `at` e `reasked` restano quelli di prima.
+ */
+export function keepLast(prev: LastOptions | undefined, options: NumberedOption[]): LastOptions {
+  return { options, ...(options.length ? { carried: true as const } : {}), ...(prev?.at ? { at: prev.at } : {}), ...(prev?.reasked ? { reasked: true as const } : {}) };
+}
+
 export interface AgentScope {
   draft?: DraftState;
   recap?: RecapState;
   proposals: Record<string, ProposalState>;
   pending: Record<string, PendingAction>;
-  /** Opzioni numerate dell'ultimo messaggio dell'assistente (risposta «1», «2» sui canali testuali). */
-  last?: { options: NumberedOption[] };
+  /**
+   * Scelte dell'ultimo messaggio dell'assistente sui canali testuali: si risponde a parole (sì/no, il nome, «la prima»);
+   * il numero `n` non e piu stampato e resta solo per i messaggi gia consegnati.
+   * `carried`: le scelte arrivano da un messaggio precedente (un turno senza nuove scelte le porta avanti una volta sola).
+   */
+  last?: LastOptions;
   /** Esiti di azioni deterministiche non ancora viste dal modello. */
   notes: string[];
   /** Ultimo avviso registrato in questa chat (vedi `recordNotice`). */
@@ -165,7 +192,7 @@ export function dropMoveRequestActions(scope: AgentScope, requestId: string): vo
   }
   for (const [id, a] of Object.entries(pend)) if (a.group && groups.has(a.group)) gone.add(id);
   for (const id of gone) delete pend[id];
-  if (scope.last && gone.size) scope.last = { options: scope.last.options.filter((o) => !gone.has(o.actionId)) };
+  if (scope.last && gone.size) scope.last = keepLast(scope.last, scope.last.options.filter((o) => !gone.has(o.actionId)));
 }
 
 /** La prenotazione si è chiusa: via proposte, avviso e azioni in sospeso su di essa (e dalle opzioni numerate). */
@@ -178,7 +205,7 @@ export function retireConflictActions(scope: AgentScope, bookingId: string): voi
       delete scope.pending[id];
     }
   }
-  if (scope.last && gone.size) scope.last = { options: scope.last.options.filter((o) => !gone.has(o.actionId)) };
+  if (scope.last && gone.size) scope.last = keepLast(scope.last, scope.last.options.filter((o) => !gone.has(o.actionId)));
 }
 
 /** Di che cosa si parla in una partita (prenotazione o ricerca) che è iniziata: gli id con cui si riconoscono le sue tracce nello scope. */
@@ -243,7 +270,7 @@ export function purgeScopeFor(scope: AgentScope, m: MatchRefs): boolean {
   if (scope.last) {
     const options = scope.last.options.filter((o) => !gone.has(o.actionId));
     if (options.length !== scope.last.options.length) {
-      scope.last = { options };
+      scope.last = keepLast(scope.last, options);
       changed = true;
     }
   }

@@ -248,8 +248,8 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
     const reply = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "Mercoledì alle 21, calcetto, vicino a me" });
     const text1 = reply && "text" in reply ? reply.text : "";
     expect(text1).toContain("La prenotazione avverrà in manuale. Va bene?");
-    expect(text1).not.toMatch(/1\) /);
-    expect(text1).not.toContain("Rispondi con il numero");
+    expect(text1).not.toMatch(/^\d+\) /m);
+    expect(text1).toContain("Dimmi sì e parto. Se preferisci che prenoti io appena trovo, scrivimi «automatica».");
     const fake = fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Sto verificando." })]);
     const reply2 = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "sì" });
     expect(fake.calls.length).toBe(2);

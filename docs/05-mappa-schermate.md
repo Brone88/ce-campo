@@ -402,7 +402,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 - **Regola:** 01 §8; 03 §4; D29
 - **Backend:** POST /api/move-requests/:id/answer `{answer: accept|decline, reason?}`; evento `move.requested` (push come per una verifica)
 - Banner: «Il giocatore chiede di spostare a {slot}.» (più «Prezzo: {prezzo}.» se cambia e «Messaggio: {testo}»), «Accetta lo spostamento» (primario) e «Rifiuta» (secondario); toast «Spostamento accettato.» / «Richiesta rifiutata.» / «Quell'orario non è più libero.».
-- Con Orietta (WhatsApp, Telegram, PWA): «Rispondimi sì o no.» sull'avviso; strumento `answer_move_request`, accettare solo dopo il «sì» (chiave `moveans:<requestId>:accept`).
+- Con Orietta (WhatsApp, Telegram, PWA): «Rispondimi sì o no.» sull'avviso al gestore, «Ti va bene? Dimmi sì o no.» a quello del giocatore (D37; sui canali di testo le scelte non hanno numeri e si risolvono a parole solo se la risposta è inequivocabile, altrimenti decide il modello); strumento `answer_move_request`, accettare solo dopo il «sì» (chiave `moveans:<requestId>:accept`).
 - Calendario: il nuovo orario compare come evento «Spostamento in attesa · #CODICE», senza «Modifica evento» né «Gestisci disdetta».
 
 - 01 / Banner con «Accetta lo spostamento» e «Rifiuta»

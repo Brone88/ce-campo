@@ -256,7 +256,7 @@ describe.skipIf(!hasDb)("S4: avvisi in memoria, contesto dal DB, risoluzione del
     expect((await checkFor(y.f.id, y.start))!.status).toBe("CHECKING");
   });
 
-  it.each(["sì, alle 21", "sì dalle 19", "ok vediamo", "sì ma solo il campo 2"])("check.request: «%s» non è un sì secco: va al modello, nulla registrato", async (text) => {
+  it.each(["sì, alle 21", "sì dalle 19", "ok vediamo", "sì ma solo il campo 2", "sì...", "ok..", "no...", "sì?", "sì🤔", "sì :)"])("check.request: «%s» non è un sì secco: va al modello, nulla registrato", async (text) => {
     const x = await askedCheck(320 + Math.floor(Math.random() * 400));
     const fake = fakeOpenAI([() => ({ text: "Intendi libero?" })]);
     await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "whatsapp", externalKey: x.phone, input: { text } });
@@ -390,6 +390,126 @@ describe.skipIf(!hasDb)("S4: avvisi in memoria, contesto dal DB, risoluzione del
     expect(scopeOf(after).notes.join(" ")).toContain("Non è più prenotabile");
     const pwa = (await convOf("pwa", p.id))!;
     expect((await messagesOf(pwa.id)).some((m) => m.text?.includes("non più disponibile"))).toBe(false);
+  });
+
+  it("player.option_lost: le altre schede restano solo «portate avanti»: un «sì» dopo «Peccato, quel campo non è più libero» non ne prenota un'altra, un nome sì", async () => {
+    const w2 = new World();
+    cleanups.push(() => w2.cleanup());
+    const s1 = await w2.structure();
+    const f1 = await w2.field(s1.id);
+    const s2 = await w2.structure();
+    const f2 = await w2.field(s2.id);
+    const p = await w2.player({ order: [f1.id, f2.id] });
+    const phone = await link(p.id, "whatsapp", true);
+    const start = slot(333);
+    const sr = await search(p.id, start);
+    await answer(s2, f2.id, start, "yes");
+    const opt = (await optionState(sr.id, f2.id))!;
+    fakeOpenAI();
+    await dispatchRow((await outbox({ kind: "player.option_available", userId: p.id }))[0]!);
+    // in chat c'e anche un'altra scheda prenotabile (un'altra proposta ancora aperta)
+    const conv0 = (await convOf("whatsapp", phone))!;
+    const sc0 = scopeOf(conv0) as unknown as { pending: Record<string, unknown>; last: { options: unknown[] } };
+    sc0.pending.other = { command: "option_accept", args: { searchId: sr.id, optionId: randomUUID() }, createdAt: new Date().toISOString(), yes: true, label: "Sì, prenota" };
+    sc0.last.options.push({ n: 1, actionId: "other", label: "Sì, prenota", yes: true, command: "option_accept", hint: "Olimpia", card: 0, printed: ["Olimpia"] });
+    await db.update(schema.conversations).set({ scope: { agent: sc0 } }).where(eq(schema.conversations.id, conv0.id));
+    await dispatchRow(await pushRow({ kind: "player.option_lost", userId: p.id, payload: { searchId: sr.id, optionId: opt.id, fieldId: f2.id } }));
+    const after = scopeOf((await convOf("whatsapp", phone))!);
+    expect(after.last!.options.map((o) => (o as unknown as { actionId: string }).actionId)).toEqual(["other"]);
+    expect((after.last as { carried?: boolean }).carried).toBe(true);
+    const fake = fakeOpenAI([() => ({ text: "Dimmi pure." })]);
+    await handleTurn({ userId: p.id, role: "player", channel: "whatsapp", externalKey: phone, input: { text: "sì" } });
+    expect(fake.remaining()).toBe(0); // andato al modello, non eseguito in codice
+    expect(scopeOf((await convOf("whatsapp", phone))!).pending.other).toBeTruthy();
+    expect(await db.select().from(schema.bookings).where(eq(schema.bookings.userId, p.id))).toHaveLength(0);
+  });
+
+  /** Due schede prenotabili in chat (WhatsApp), appena uscite: come le lascia il rendering. */
+  async function twoCards(day: number) {
+    const w2 = new World();
+    cleanups.push(() => w2.cleanup());
+    const s1 = await w2.structure();
+    const f1 = await w2.field(s1.id);
+    const s2 = await w2.structure();
+    const f2 = await w2.field(s2.id);
+    const p = await w2.player({ order: [f1.id, f2.id], auto: false });
+    const phone = await link(p.id, "whatsapp", true);
+    const start = slot(day);
+    const sr = await search(p.id, start);
+    // una sola proposta e davvero prenotabile (f2): e la prima scheda, «Sporting»; la seconda, «Olimpia», e solo un'altra scelta in chat
+    await answer(s2, f2.id, start, "yes");
+    const o1 = (await optionState(sr.id, f2.id))!;
+    const o2 = (await optionState(sr.id, f1.id))!;
+    fakeOpenAI([() => ({ text: "ciao" })]);
+    await handleTurn({ userId: p.id, role: "player", channel: "whatsapp", externalKey: phone, input: { text: "ciao" } });
+    const conv = (await convOf("whatsapp", phone))!;
+    const printed = ["Sporting", "Olimpia"];
+    const pending: Record<string, unknown> = {};
+    const options: unknown[] = [];
+    const tag = randomUUID().slice(0, 8); // la chiave di idempotenza della conferma e globale: id nuovi a ogni scenario
+    [[o1, "Sporting", 0], [o2, "Olimpia", 1]].forEach(([o, hint, card], i) => {
+      const opt = o as { id: string };
+      const args = { searchId: sr.id, optionId: opt.id };
+      pending[`y${i}${tag}`] = { command: "option_accept", args, createdAt: new Date().toISOString(), yes: true, label: "Sì, prenota", group: `g${i}` };
+      pending[`n${i}${tag}`] = { command: "option_decline", args, createdAt: new Date().toISOString(), no: true, label: "No, continua", group: `g${i}` };
+      options.push({ n: 2 * i + 1, actionId: `y${i}${tag}`, label: "Sì, prenota", yes: true, command: "option_accept", hint, card, printed });
+      options.push({ n: 2 * i + 2, actionId: `n${i}${tag}`, label: "No, continua", no: true, command: "option_decline", hint, card, printed });
+    });
+    await db.update(schema.conversations).set({ scope: { agent: { proposals: {}, pending, notes: [], last: { options, at: new Date().toISOString() } } } }).where(eq(schema.conversations.id, conv.id));
+    const say = (text: string) => handleTurn({ userId: p.id, role: "player", channel: "whatsapp", externalKey: phone, input: { text } });
+    const booked = async (fieldId: string) => (await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, fieldId))).length;
+    return { say, booked, f1, f2, p, phone, sr };
+  }
+
+  it("WhatsApp con due schede: il nome prenota la scheda giusta, in codice e senza il modello; «la prima» la prima", async () => {
+    const x = await twoCards(340);
+    const fake = fakeOpenAI([]);
+    await x.say("Sporting");
+    expect(fake.remaining()).toBe(0);
+    expect(await x.booked(x.f2.id)).toBe(1); // la proposta di «Sporting»
+    const y = await twoCards(341);
+    await y.say("la prima");
+    expect(await y.booked(y.f2.id)).toBe(1);
+  });
+
+  it("WhatsApp con due schede: «sì» chiede «Sì a quale?» una volta, poi «Sporting» prenota quella; l'esito non cambia le scelte", async () => {
+    const x = await twoCards(342);
+    const fake = fakeOpenAI([]);
+    const r1 = await x.say("sì");
+    expect(r1.plainText).toBe("Sì a quale? Scrivimi il nome: Sporting o Olimpia.");
+    expect(fake.remaining()).toBe(0);
+    expect(await x.booked(x.f2.id)).toBe(0);
+    await x.say("Sporting");
+    expect(await x.booked(x.f2.id)).toBe(1);
+  });
+
+  it("WhatsApp con due schede: un emoji, «sì?» o «olimpia costa troppo» vanno al modello e non eseguono nulla", async () => {
+    const x = await twoCards(343);
+    for (const text of ["sporting👍", "sì🤔", "sì?", "sporting costa troppo", "il 2"]) {
+      const fake = fakeOpenAI([() => ({ text: "Quale preferisci?" })]);
+      const r = await x.say(text);
+      expect(fake.remaining(), text).toBe(0);
+      expect(r.plainText, text).toContain("Quale preferisci?");
+    }
+    expect(await x.booked(x.f2.id)).toBe(0);
+    expect(await x.booked(x.f1.id)).toBe(0);
+  });
+
+  it("player.option_lost estraneo: la conferma di annullamento appena uscita diventa «portata avanti» e un «ok» non annulla nulla", async () => {
+    const x = await twoCards(344);
+    // una conferma di annullamento fresca al posto delle schede
+    const conv = (await convOf("whatsapp", x.phone))!;
+    const sc = scopeOf(conv) as unknown as { pending: Record<string, unknown>; last: { options: unknown[]; at: string; carried?: boolean } };
+    sc.pending = { cancel: { command: "p_booking_cancel", args: { bookingId: randomUUID() }, createdAt: new Date().toISOString(), yes: true, label: "Annulla la prenotazione", group: "gc" } };
+    sc.last = { options: [{ n: 1, actionId: "cancel", label: "Annulla la prenotazione", yes: true, command: "p_booking_cancel" }], at: new Date().toISOString() };
+    await db.update(schema.conversations).set({ scope: { agent: sc } }).where(eq(schema.conversations.id, conv.id));
+    await dispatchRow(await pushRow({ kind: "player.option_lost", userId: x.p.id, payload: { searchId: x.sr.id, optionId: randomUUID(), fieldId: x.f1.id } }));
+    const after = scopeOf((await convOf("whatsapp", x.phone))!);
+    expect((after.last as { carried?: boolean }).carried).toBe(true);
+    const fake = fakeOpenAI([() => ({ text: "Ok, dimmi pure." })]);
+    await x.say("ok");
+    expect(fake.remaining()).toBe(0); // andato al modello, non eseguito in codice
+    expect(scopeOf((await convOf("whatsapp", x.phone))!).pending.cancel).toBeTruthy();
   });
 
   it("check.request: con due verifiche in attesa nella stessa struttura un «sì» scritto non risponde a nessuna: decide il modello, che le vede in dettaglio", async () => {

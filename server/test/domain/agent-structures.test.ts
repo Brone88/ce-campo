@@ -214,8 +214,10 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     const r1 = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: key, text: "Antistadio domani alle 21" });
     const t1 = r1 && "text" in r1 ? r1.text : "";
     expect(t1).toContain("Vuoi valutare anche queste alternative?");
-    expect(t1).toContain(`01 ${A.name}`);
-    expect(t1).toContain(`02 ${B.name}`);
+    expect(t1).toContain(`• ${A.name}`);
+    expect(t1).toContain(`• ${B.name}`);
+    expect(t1).toContain("Sono in ordine di preferenza.");
+    expect(t1).toContain("Dimmi sì, no, oppure quali togliere.");
     expect(t1).not.toContain("Sì, valutale");
     fakeOpenAI([
       () => ({ calls: [{ name: "draft_search", args: { alternatives: "none" } }] }),

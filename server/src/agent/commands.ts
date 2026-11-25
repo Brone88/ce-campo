@@ -44,7 +44,7 @@ import { draftToSearch } from "./draft";
 import { noticeBrief, relevantNotices } from "./notices";
 import { gestoreFields, pendingChecks, playerBooking, structureBooking, bookingSearchStructures } from "./queries";
 import { buildDelegationSpec } from "./tools/delegation-spec";
-import { hasLiveConflict, markNotice, newId, retireConflictActions, dropMoveRequestActions, type DraftState, type ProposalState, type RecapState } from "./state";
+import { hasLiveConflict, keepLast, markNotice, newId, retireConflictActions, dropMoveRequestActions, type DraftState, type ProposalState, type RecapState } from "./state";
 import { activeStructureNotices } from "../domain/notes";
 import { operationOfCheck, type TurnCtx } from "./turn";
 import { bookingCard, completeAccessWidgets, searchConfirmWidget, searchWidgets, structureItem, structurePickerWidget } from "./widgets";
@@ -146,7 +146,7 @@ export function dropConsumed(t: TurnCtx, key: string): void {
   for (const [id, p] of Object.entries(pend)) if (p.group && groups.has(p.group)) gone.add(id);
   for (const id of gone) delete pend[id];
   const last = t.conv.scope.last;
-  if (last) t.conv.scope.last = { options: last.options.filter((o) => !gone.has(o.actionId)) };
+  if (last) t.conv.scope.last = keepLast(last, last.options.filter((o) => !gone.has(o.actionId)));
 }
 
 /* ───────────────────────── Giocatore ───────────────────────── */
@@ -450,6 +450,8 @@ export async function requestAlternatives(t: TurnCtx, bookingRef: string): Promi
       subtitle: `${o.fieldName} · ${slotLabel(o.startAt, o.endAt)}`,
       priceCents: o.priceCents,
       refs: { bookingId: b.id, fieldId: o.fieldId },
+      // sui canali di testo l'alternativa si sceglie per nome: «Olimpia · Campo 2» (la destinazione, mai il prezzo)
+      hint: `${o.structureName} · ${o.fieldName}`,
       actions:
         o.availability === "available"
           ? [t.act(t.c.label.authorizeAlternative, "primary", "alt_accept", { bookingId: b.id, fieldId: o.fieldId }, { yes: r.options.filter((x) => x.availability === "available").length === 1 })]

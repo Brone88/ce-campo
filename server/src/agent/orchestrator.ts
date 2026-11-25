@@ -20,10 +20,11 @@ import { buildInstructions } from "./prompt";
 import { dayLabel, euro, hhmm } from "./format";
 import { bookingBriefById, loadAgentUser, moveRequestStillPending, pendingChecks, playerBooking } from "./queries";
 import { clearBlocked, closeConversationSession, currentSession, markBlocked, runInSession, touchSession } from "./sessions";
-import { MAX_NOTES, addMessage, findConversation, hasNotice, retireConflictActions, dropMoveRequestActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type Conv, type NumberedOption, type StoredMessage } from "./state";
+import { MAX_NOTES, keepLast, addMessage, findConversation, hasNotice, retireConflictActions, dropMoveRequestActions, listMessages, markNotice, newId, loadConversation, resetConversation, saveOpenAIConversationId, saveScope, type AgentChannel, type AgentScope, type Conv, type NumberedOption, type StoredMessage } from "./state";
 import { openaiTools, callTool } from "./tools";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
 import { prefetchNotices } from "./notices";
+import { isAffirmative, isPlainReply, resolveOptionReply } from "./option-reply";
 import { bookingCard, completeAccessWidgets, hasAccessWidget, markLegacyAccessWidgets, renderForText, searchWidgets, validateWidgets } from "./widgets";
 
 export const MAX_ROUNDS = 6;
@@ -69,53 +70,7 @@ export function enqueue<T>(key: string, run: () => Promise<T>): Promise<T> {
   return current;
 }
 
-/** Parole che da sole fanno una conferma scritta («sì», «ok», «va bene», «procedi»…). */
-const CONFIRM_YES = new Set(["sì", "si", "ok", "okay", "certo", "autorizzo", "confermo", "conferma", "procedi", "avvia", "avviala", "vai", "perfetto", "esatto", "yes", "d'accordo", "accetto", "prenota", "prenotalo", "prenotala", "va bene"]);
-/** Il sottoinsieme senza ambiguità: solo accanto a queste valgono le cortesie («sì grazie» sì, «ok grazie» no). */
-const CONFIRM_FIRM = new Set(["sì", "si", "certo", "autorizzo", "confermo", "conferma", "procedi", "avvia", "avviala", "accetto", "prenota", "prenotalo", "prenotala", "d'accordo"]);
-/** Riempitivi ammessi in ogni conferma, che da soli non confermano nulla. */
-const CONFIRM_FILLER = new Set(["la", "il", "lo", "le", "i", "gli", "pure", "allora"]);
-/** Cortesie ammesse solo accanto a un sì forte. */
-const CONFIRM_COURTESY = new Set(["grazie", "dai", "per", "favore", "mille", "che"]);
-
-/** Parole minuscole, senza punteggiatura e articoli elisi («l'avviso» → «avviso»); «18.30» → «18:30»; «va bene» è una parola sola. */
-function confirmTokens(text: string): string[] {
-  const words = text
-    .toLowerCase()
-    .replace(/’/g, "'")
-    .replace(/(\d)\.(\d)/g, "$1:$2")
-    .replace(/(?<!\d):|:(?!\d)/g, " ")
-    .replace(/[^\p{L}\p{N}':]+/gu, " ")
-    .split(/\s+/)
-    .map((w) => w.replace(/^(?:l|un|all|dell|nell)'(?=\p{L})/u, "").replace(/^'+|'+$/g, ""))
-    .filter(Boolean);
-  const out: string[] = [];
-  for (const w of words) {
-    if (w === "bene" && out[out.length - 1] === "va") out[out.length - 1] = "va bene";
-    else out.push(w);
-  }
-  return out;
-}
-
-/**
- * Conferma scritta di un'azione in attesa con etichetta `label`: la frase INTERA è una conferma. Ogni parola è un sì
- * («sì», «ok», «va bene»…), un riempitivo, una parola dell'etichetta o, accanto a un sì forte, una cortesia
- * («sì grazie»); e c'è almeno un sì, oppure la frase è l'etichetta stessa («invia richiesta»).
- * Non confermano: «va bene così, grazie», «ok grazie», «la prenotazione?», «annulla» da solo, «sì fino alle 19» (etichetta 18:30).
- */
-export function isAffirmative(text: string, label = ""): boolean {
-  const t = text.trim();
-  if (t.length === 0 || t.length > 60) return false;
-  const words = confirmTokens(t);
-  if (words.length === 0) return false;
-  const labelWords = confirmTokens(label);
-  const firm = words.some((w) => CONFIRM_FIRM.has(w));
-  const allowed = (w: string) => CONFIRM_YES.has(w) || CONFIRM_FILLER.has(w) || labelWords.includes(w) || (firm && CONFIRM_COURTESY.has(w));
-  if (!words.every(allowed)) return false;
-  return words.some((w) => CONFIRM_YES.has(w)) || (labelWords.length > 0 && words.join(" ") === labelWords.join(" "));
-}
-
-const NUMBER_ONLY = /^\s*(\d{1,2})\s*[.)]?\s*$/;
+export { isAffirmative };
 
 /**
  * Etichetta di un'azione e id delle sorelle: le altre azioni dello STESSO widget (un messaggio puo avere piu gruppi
@@ -254,7 +209,12 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
   let executedLabel: string | null = null;
   /** Azioni uscite da `pending` in questo turno deterministico. */
   let removed = new Set<string>();
+  /** Domanda ripetuta con una frase fissa: nessun turno del modello, le scelte restano. */
+  let reasked = false;
   const prevOptions = conv.scope.last?.options ?? [];
+  const prevLast = conv.scope.last;
+  const prevCarried = prevLast?.carried === true;
+  const nowMs = (p.now ?? new Date()).getTime();
 
   if ("actionId" in p.input) {
     const pending = conv.scope.pending[p.input.actionId];
@@ -287,10 +247,24 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
     userText = p.input.text;
     out.push(await addMessage(conv.id, "user", userText));
     let silentCheck: { actionId: string; label: string } | null = null;
-    const numbered = NUMBER_ONLY.exec(userText);
-    const opt = numbered ? conv.scope.last?.options.find((o) => !o.silent && o.n === Number(numbered[1])) : undefined;
-    if (opt?.text) {
-      // suggerimento testuale numerato: equivale a scrivere quel testo
+    // le scelte ancora aperte (azione viva o suggerimento testuale): si risponde a parole, il numero resta solo per i messaggi vecchi
+    // (solo WhatsApp e Telegram: nell'app si tocca il pulsante, e il testo scritto passa dal modello)
+    const live = t.channel === "pwa" ? [] : (conv.scope.last?.options ?? []).filter((o) => !o.silent && (o.text !== undefined || conv.scope.pending[o.actionId]));
+    const reply = live.length
+      ? resolveOptionReply(userText, live, {
+          carried: prevCarried,
+          reask: true,
+          reasked: prevLast?.reasked === true,
+          ageMs: prevLast?.at ? nowMs - Date.parse(prevLast.at) : undefined, // una data illeggibile (NaN) vale «vecchia» nel resolver
+        })
+      : null;
+    const opt = reply?.kind === "pick" ? reply.option : undefined;
+    if (reply?.kind === "reask") {
+      // risposta breve che non sceglie nulla: la domanda si ripete, senza il modello, e le scelte restano
+      assistantText = reply.text;
+      reasked = true;
+    } else if (opt?.text) {
+      // suggerimento testuale: equivale a scrivere quel testo
       assistantText = await guardedModelTurn(t, opt.text);
     } else if (opt && conv.scope.pending[opt.actionId]) {
       deterministic = true;
@@ -342,12 +316,24 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
   // gli avvisi attivi si leggono al momento (una query per messaggio) e solo dove il testo e davvero quello inviato; l'app li legge dal vivo
   const notices = t.channel === "pwa" ? undefined : await prefetchNotices(widgets);
   const rendered = renderForText(assistantText, widgets, conv.scope.pending, notices);
-  // un turno bloccato dal tetto non ha proposto nulla: le opzioni numerate precedenti restano valide
+  // un turno bloccato dal tetto non ha proposto nulla: le scelte precedenti restano valide
+  // un blocco notificato: le scelte restano, ma un «ok» che segue non le esegue piu in codice
+  if (unproposed.has(t) && notifiedBlock.has(t) && conv.scope.last) conv.scope.last = keepLast(conv.scope.last, conv.scope.last.options);
   if (!unproposed.has(t)) {
-    // un turno deterministico senza nuove opzioni non azzera quelle di prima (tolte solo le azioni uscite da pending)
-    conv.scope.last = {
-      options: deterministic && rendered.options.length === 0 ? prevOptions.filter((o) => !removed.has(o.actionId)) : rendered.options,
-    };
+    if (rendered.options.length > 0) conv.scope.last = { options: rendered.options, at: new Date(nowMs).toISOString() };
+    else if (reasked) {
+      // la domanda ripetuta non cambia le scelte: restano com'erano, ma non si ripete una seconda volta
+      conv.scope.last = { options: prevOptions, ...(prevCarried ? { carried: true as const } : {}), ...(prevLast?.at ? { at: prevLast.at } : {}), reasked: true };
+    } else if (deterministic) {
+      // un turno deterministico senza nuove scelte non azzera quelle di prima (tolte solo le azioni uscite da pending), ma un «ok» o un «sì»
+      // all'esito non deve eseguire quel che resta: restano ma `carried`
+      const keep = prevOptions.filter((o) => !removed.has(o.actionId));
+      conv.scope.last = { ...keepLast(prevLast, keep), ...(keep.length ? { carried: true as const } : {}) };
+    } else {
+      // il modello ha risposto senza proporre nulla di nuovo: le scelte restano per un turno ma `carried`, il resolver non le esegue piu da solo
+      const keep = prevCarried ? [] : prevOptions.filter((o) => !o.silent && (o.text !== undefined || conv.scope.pending[o.actionId]));
+      conv.scope.last = { ...keepLast(prevLast, keep), ...(keep.length ? { carried: true as const } : {}) };
+    }
   }
   if (deterministic) conv.scope.notes = [...conv.scope.notes, ...t.notes].slice(-8);
   // oltre il primo messaggio bloccato di un periodo l’agente tace: resta solo il messaggio dell'utente
@@ -358,6 +344,8 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
   bus.publish({ type: "chat.message", userId: user.id, conversationId: conv.id });
   // dopo salvataggio e messaggi, ancora dentro la coda del turno: un'attesa lunga qui non perde nulla
   if (deterministic && executedLabel) await tellModel(t, executedLabel, rendered.text, assistantText);
+  // la domanda ripetuta senza il modello: il modello la vede al prossimo turno, come ogni altro esito deterministico
+  else if (reasked) await tellModel(t, userText, rendered.text, assistantText);
   return { messages: out, plainText: silenced.has(t) ? "" : rendered.text, conversationId: conv.id };
 }
 
@@ -806,7 +794,11 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
     const gone = new Set<string>();
     for (const [id, a] of Object.entries(conv.scope.pending)) if ((a.command === "option_accept" || a.command === "option_decline") && optionId && String(a.args.optionId ?? "") === optionId) gone.add(id);
     for (const id of gone) delete conv.scope.pending[id];
-    if (conv.scope.last && gone.size) conv.scope.last = { options: conv.scope.last.options.filter((o) => !gone.has(o.actionId)) };
+    // le altre schede restano, ma un «sì» all'avviso «non più libero» non deve prenotarne un'altra: solo per nome
+    if (conv.scope.last) {
+      const left = conv.scope.last.options.filter((o) => !gone.has(o.actionId));
+      conv.scope.last = { ...keepLast(conv.scope.last, left), ...(left.length ? { carried: true as const } : {}) };
+    }
     if (tg.channel !== "pwa") await addMessage(conv.id, "assistant", rendered.text);
     conv.scope.notes = [...conv.scope.notes, `${modelText} Non è più prenotabile: un «sì» del giocatore non lo riguarda.`].slice(-MAX_NOTES);
     for (const k of keys) markNotice(conv.scope, k);
@@ -1004,13 +996,15 @@ const MODE_STEM = /manual|automatic|(?<![\p{L}])auto(?![\p{L}])|a mano/iu;
 const MODE_REPLY = /^(?:(?:s[iì]|ok|okay|va bene|certo|perfetto|d['’]accordo)\s*,?\s*)?(?:(?:fai|in|la modalit[aà]|modalit[aà])\s+)*(manuale|automatic[ao])\s*[.!]?$/iu;
 
 /**
- * «sì» in chat: conferma l'unica azione "yes" dell'ultimo messaggio. Con piu azioni "yes" (es. piu proposte
- * disponibili) non conferma nulla: l'utente deve toccare o rispondere col numero.
+ * «sì» in chat: conferma l'unica azione "yes" dell'ultimo messaggio (anche silenziosa). Con piu azioni "yes" (es. piu proposte
+ * disponibili) non conferma nulla: l'utente deve toccare o scrivere il nome della scheda (vedi `resolveOptionReply`).
+ * Scelte portate avanti da un messaggio precedente (`carried`): il modello ha parlato nel frattempo, un «sì» secco non conferma nulla.
  * Una risposta che e solo la scelta della modalita («manuale», «sì, in manuale», «ok automatica») con una sola
  * autorizzazione della ricerca in attesa sceglie la modalita di quella ricerca e la autorizza (il modello poi chiama
  * start_search). Ogni altra frase che nomina una modalita («sì, niente automatica», «sì, a mano») non autorizza nulla.
  */
 function markConfirmation(t: TurnCtx, text: string): void {
+  if (t.conv.scope.last?.carried) return;
   const yes = (t.conv.scope.last?.options ?? []).filter((o: NumberedOption) => o.yes && t.conv.scope.pending[o.actionId]);
   const reply = text.trim();
   if (MODE_STEM.test(reply)) {
@@ -1051,6 +1045,8 @@ const PLAIN_NO = /^\s*(no|occupato|è occupato|e occupato|no,? occupato|no grazi
  * che nel prompt vede le verifiche in dettaglio e chiede quale. I pulsanti `chk:` restano e non passano di qui.
  */
 async function silentCheckAnswer(scope: AgentScope, structureIds: string[], text: string): Promise<{ actionId: string; label: string } | null> {
+  // «sì...», «sì?», un emoji o una faccina non rispondono alla verifica
+  if (!isPlainReply(text.trim())) return null;
   const wantYes = PLAIN_YES.test(text);
   const wantNo = !wantYes && PLAIN_NO.test(text);
   if (!wantYes && !wantNo) return null;
@@ -1066,6 +1062,8 @@ const ARMED_CONFIRM_TTL_MS = 10 * 60_000;
 
 /** L'unica azione «sì» è la conferma silenziosa di un annullamento del gestore (`conflict_report` con `confirm: true`). */
 function armedConflictOf(scope: AgentScope): { id: string; createdAt: number; bookingId: string } | null {
+  // scelte portate avanti (dopo un'altra azione o un avviso): un sì non vale piu come la conferma armata
+  if (scope.last?.carried) return null;
   const yes = (scope.last?.options ?? []).filter((o) => o.yes && scope.pending[o.actionId]);
   if (yes.length !== 1 || !yes[0]!.silent) return null;
   const p = scope.pending[yes[0]!.actionId]!;
@@ -1187,6 +1185,8 @@ export async function reserveModelTurn(
 
 /** Turni chiusi dal tetto (o da un errore del controllo): non toccano le opzioni numerate dell'ultimo messaggio. */
 const unproposed = new WeakSet<TurnCtx>();
+/** Turno bloccato dal tetto CON il messaggio «Hai mandato tanti messaggi…»: le scelte in sospeso restano ma `carried`. */
+const notifiedBlock = new WeakSet<TurnCtx>();
 /** Turni bloccati oltre il primo del periodo: nessun messaggio dell'assistente. */
 const silenced = new WeakSet<TurnCtx>();
 
@@ -1209,6 +1209,7 @@ async function guardedModelTurn(t: TurnCtx, text: string): Promise<string> {
       silenced.add(t);
       return "";
     }
+    notifiedBlock.add(t);
     return t.c.text.rateLimited;
   }
   // turno ammesso: se prima era bloccata, la sessione torna a rispondere (un errore del turno la blocca di nuovo)

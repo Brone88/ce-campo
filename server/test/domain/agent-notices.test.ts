@@ -49,12 +49,12 @@ describe("avvisi nel testo dei canali (renderForText)", () => {
     expect(renderForText("", [card("available", { searchId: "x" })], {}, ctx(map)).text).not.toContain("⚠️");
   });
 
-  it("elenco strutture (picker e conferma): righe dopo ogni «01 …», massimo 2 per struttura", () => {
+  it("elenco strutture (picker e conferma): righe dopo ogni «• …», massimo 2 per struttura", () => {
     const map = new Map([[S1, [notice("a"), notice("b"), notice("c")]]]);
     const items = [{ structureId: S1, title: "Antistadio", subtitle: "2 campi", checked: true }];
     const picker = renderForText("", [{ type: "structure_picker", title: "Alternative?", items, action: { id: "x", label: "Sì", variant: "primary", action: { type: "text", text: "sì" } } } as ChatWidget], {}, ctx(map));
     const pl = picker.text.split("\n");
-    expect(pl[1]).toBe("01 Antistadio (2 campi)");
+    expect(pl[1]).toBe("• Antistadio (2 campi)");
     expect(pl[2]).toMatch(/^⚠️ Avviso: /);
     expect(pl[3]).toMatch(/^⚠️ Avviso: /);
     expect(pl[4]).toBe("⚠️ Un altro avviso: lo trovi nell'app.");
@@ -64,7 +64,7 @@ describe("avvisi nel testo dei canali (renderForText)", () => {
       {},
       ctx(map),
     );
-    expect(confirm.text).toContain("01 Antistadio (Prima · 2 campi)\n⚠️ Avviso: ");
+    expect(confirm.text).toContain("• Antistadio (Prima · 2 campi)\n⚠️ Avviso: ");
   });
 
   it("campi candidati: scheda di ricerca senza campo assegnato, elenco strutture con fieldIds e scheda di prenotazione usano la stessa regola", () => {
@@ -219,14 +219,14 @@ describe.skipIf(!hasDb)("avvisi attivi: strumenti dell'agente", () => {
     expect(publish.label).toBe("Pubblica avviso");
 
     fakeOpenAI([() => ({ text: "ok" })]);
-    const r2 = await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    const r2 = await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
     expect(r2.plainText).toContain("Avviso pubblicato. Resta visibile finché non lo rimuovi.");
     const rows = await noticeRows(s.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ text: "3 luci su 4 spente", fieldId: f.id, bookingId: null });
 
     fakeOpenAI([() => ({ text: "ok" })]);
-    await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
     expect(await noticeRows(s.id)).toHaveLength(1);
   });
 
@@ -272,12 +272,12 @@ describe.skipIf(!hasDb)("avvisi attivi: strumenti dell'agente", () => {
     expect(infoTexts(r1)).toEqual([`Avviso da rimuovere da ${f.name}: «Luci spente»`]);
     expect((await activeStructureNotices([s.id])).get(s.id)).toHaveLength(2);
     fakeOpenAI([() => ({ text: "ok" })]);
-    const r2 = await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    const r2 = await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
     expect(r2.plainText).toContain("Avviso rimosso.");
     expect((await activeStructureNotices([s.id])).get(s.id)!.map((n) => n.id)).toEqual([a.noticeId]);
     // un secondo «1» non fa altro
     fakeOpenAI([() => ({ text: "ok" })]);
-    await say(s.gestoreId, "1", "gestore", "whatsapp", key);
+    await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
     expect((await activeStructureNotices([s.id])).get(s.id)).toHaveLength(1);
   });
 

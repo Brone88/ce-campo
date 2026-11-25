@@ -192,22 +192,22 @@ describe("widgets", () => {
     expect(ChatPostBodySchema.safeParse({ text: "" }).success).toBe(false);
   });
 
-  it("text channels get numbered options and the yes/no markers survive", () => {
+  it("text channels print no numbers: the yes/no pair closes with one question, the options keep their yes/no markers and n", () => {
     const pending: Record<string, PendingAction> = {
       a1: { command: "option_accept", args: {}, createdAt: "", yes: true },
       a2: { command: "option_decline", args: {}, createdAt: "", no: true },
     };
     const r = renderForText("Un’alternativa è libera", widgets.slice(0, 3), pending);
-    expect(r.text).toContain("1) Sì, prenota");
-    expect(r.text).toContain("2) No, continua");
-    expect(r.text).toContain("Rispondi con il numero");
+    expect(r.text).not.toMatch(/^\d+\) /m);
+    expect(r.text).not.toContain("Sì, prenota");
+    expect(r.text.endsWith("\n\nLo prenotiamo? Dimmi sì, oppure no e continuo a cercare.")).toBe(true);
     expect(r.options.map((o) => [o.n, o.actionId, !!o.yes, !!o.no])).toEqual([
       [1, "a1", true, false],
       [2, "a2", false, true],
     ]);
   });
 
-  it("text channels: alternatives list ends with «Annulla la prenotazione» as the last numbered option (the «no»), and the card shows its status label", () => {
+  it("text channels: an alternative with «Annulla la prenotazione» as the «no» closes with the pair question, and the card shows its status label", () => {
     const pending: Record<string, PendingAction> = {
       c1: { command: "alt_accept", args: {}, createdAt: "" },
       c2: { command: "alt_decline", args: {}, createdAt: "", no: true },
@@ -220,11 +220,12 @@ describe("widgets", () => {
     const r = renderForText("Valuta l’alternativa", ws, pending);
     expect(r.options.map((o) => o.label)).toEqual(["Autorizza questa alternativa", "Annulla la prenotazione"]);
     expect(r.options[r.options.length - 1]).toMatchObject({ no: true });
-    expect(r.text).toContain("2) Annulla la prenotazione");
+    expect(r.text).toContain("Ti va bene? Dimmi sì e ti sposto lì, oppure no e annullo la prenotazione.");
+    expect(r.text).not.toMatch(/^\d+\) /m);
     expect(r.text).toContain("Sporting · Annullata");
   });
 
-  it("text channels: a card's note and question follow its title line, before the numbered actions", () => {
+  it("text channels: a card's note and question follow its title line, before the closing", () => {
     const pending: Record<string, PendingAction> = { r1: { command: "retry_search", args: {}, createdAt: "", yes: true } };
     const ws: ChatWidget[] = [
       {
@@ -241,19 +242,22 @@ describe("widgets", () => {
     const lines = r.text.split(/\r?\n/);
     expect(lines.indexOf("• Sporting · Annullata dalla struttura")).toBe(0);
     expect(lines.slice(1, 3)).toEqual(["Motivo: Campo allagato", "Vuoi che cerchi un altro campo alla stessa ora?"]);
-    expect(r.text).toContain("1) Cerca un altro campo");
+    // one yes and no «no»: «Dimmi sì per confermare.»
+    expect(lines.at(-1)).toBe("Dimmi sì per confermare.");
+    expect(r.text).not.toContain("Cerca un altro campo\n");
   });
 
   it("text channels: the picker is a read-only list and the confirm action is silent (printed nowhere, never numbered)", () => {
     const pending: Record<string, PendingAction> = { a8: { command: "authorize_search", args: { recapId: "r" }, createdAt: "", yes: true } };
     const r = renderForText("", widgets.slice(-2), pending);
     expect(r.text).toContain("Vuoi valutare anche queste alternative?");
-    expect(r.text).toContain("01 Antistadio (2 campi)");
-    expect(r.text).toContain("02 Sporting");
-    expect(r.text).toContain("La prenotazione avverrà in manuale. Va bene?");
+    expect(r.text).toContain("• Antistadio (2 campi)");
+    expect(r.text).toContain("• Sporting");
+    expect(r.text).toContain("Sono in ordine di preferenza.\n\nDimmi sì, no, oppure quali togliere.");
+    expect(r.text).toContain("La prenotazione avverrà in manuale. Va bene?\nDimmi sì e parto. Se preferisci che prenoti io appena trovo, scrivimi «automatica».");
     expect(r.text).not.toContain("Avvia ricerca disponibilità");
-    expect(r.text).not.toContain("Rispondi con il numero");
-    expect(r.options).toEqual([{ n: 0, silent: true, actionId: "a8", label: "Avvia ricerca disponibilità", yes: true }]);
+    expect(r.text).not.toMatch(/^\d+\) /m);
+    expect(r.options).toEqual([{ n: 0, silent: true, actionId: "a8", label: "Avvia ricerca disponibilità", yes: true, command: "authorize_search" }]);
   });
 
   it("text fallback of an editable confirm (items): only the checked ones, in order, the first tagged first and the rest alternative", () => {
@@ -277,8 +281,9 @@ describe("widgets", () => {
     expect(ChatWidgetSchema.safeParse(confirm).success).toBe(true);
     const r = renderForText("", [confirm], pending);
     expect(r.text).not.toContain("Antistadio");
-    expect(r.text).toContain("01 Sporting (Prima preferenza effettiva · 1 campo · 70 €)");
-    expect(r.text).toContain("02 Pineta (Alternativa)");
+    expect(r.text).toContain("• Sporting (Prima preferenza effettiva · 1 campo · 70 €)");
+    expect(r.text).toContain("• Pineta (Alternativa)");
+    expect(r.text).not.toContain("Sono in ordine di preferenza."); // meno di tre righe
     expect(r.text).toContain("La prenotazione avverrà in manuale. Va bene?");
   });
 
@@ -294,7 +299,7 @@ describe("widgets", () => {
     const parsed = ChatWidgetSchema.safeParse(old);
     expect(parsed.success).toBe(true);
     if (!parsed.success) return;
-    expect(renderForText("", [parsed.data], {}).text).toContain("01 Antistadio (Prima preferenza effettiva · 2 campi)");
+    expect(renderForText("", [parsed.data], {}).text).toContain("• Antistadio (Prima preferenza effettiva · 2 campi)");
   });
 
   it("the PWA prompt carries the editable-confirm hint; the other channels do not", () => {
@@ -304,8 +309,8 @@ describe("widgets", () => {
     expect(systemPrompt(BRAND, "player", ctx)).not.toContain("si modifica direttamente a schermo");
   });
 
-  it("a message without actions has no numbered footer", () => {
-    expect(renderForText("ciao", [{ type: "info", text: "x" }], {}).text).not.toContain("Rispondi con il numero");
+  it("a message without actions has no closing", () => {
+    expect(renderForText("ciao", [{ type: "info", text: "x" }], {}).text).toBe("ciao\nx");
   });
 });
 

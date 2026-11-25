@@ -1,7 +1,7 @@
 /**
  * Canali testuali (Telegram / WhatsApp): il testo libero arriva qui con utente e ruolo gia risolti dal canale.
- * I widget si degradano a testo con opzioni numerate («1) Sì, prenota»); il numero della risposta e risolto
- * in modo deterministico dall'orchestratore. Bottoni nativi: vedi docs del report (il webhook accetta solo `{text}`).
+ * I widget si degradano a testo senza numeri: si risponde a parole (sì / no, il nome della scheda, «la prima»), risolte
+ * in modo deterministico dall'orchestratore (`option-reply.ts`, D37). Bottoni nativi: vedi docs del report (il webhook accetta solo `{text}`).
  */
 import { brand } from "../config/env";
 import { setInboundTextHandler, type InboundText, type InboundTextResult } from "../channels/inbound";

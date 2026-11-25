@@ -167,6 +167,35 @@ describe.skipIf(!hasDb)("S6a: Orietta e lo spostamento della partita", () => {
     expect(Object.keys(sc.proposals)).toHaveLength(0);
   });
 
+  it("giocatore: nella PWA e con scelte vecchie (oltre 30 minuti) il «sì» scritto passa dal modello e porta move:<proposalId> nelle istruzioni", async () => {
+    const run = async (channel: "pwa" | "whatsapp", day: number, ageMin: number) => {
+      const x = await booked(day);
+      const to = slot(day, 22);
+      const phone = phoneNo();
+      if (channel === "whatsapp") await db.insert(schema.channelLinks).values({ userId: x.p.id, provider: "whatsapp", externalUserId: phone, chatId: phone, isPrimary: true });
+      const key = channel === "pwa" ? x.p.id : phone;
+      fakeOpenAI([() => ({ calls: [{ name: "request_move", args: { booking: x.b.code, date: ymd(to), time: "22:00" } }] }), () => ({ text: "Confermi?" })]);
+      await handleTurn({ userId: x.p.id, role: "player", channel, externalKey: key, input: { text: "sposta alle 22" } });
+      const conv = (await convOf(channel, key))!;
+      const proposalId = Object.keys(scopeOf(conv).proposals)[0]!;
+      if (ageMin > 0) {
+        const sc = conv.scope as { agent: { last?: { at?: string } } };
+        sc.agent.last!.at = new Date(Date.now() - ageMin * 60_000).toISOString();
+        await db.update(schema.conversations).set({ scope: sc }).where(eq(schema.conversations.id, conv.id));
+      }
+      let instructions = "";
+      fakeOpenAI([
+        (p) => ((instructions = String(p.instructions)), { calls: [{ name: "request_move", args: { proposal_id: proposalId } }] }),
+        () => ({ text: "Inviata." }),
+      ]);
+      await handleTurn({ userId: x.p.id, role: "player", channel, externalKey: key, input: { text: "sì" } });
+      expect(instructions).toContain(`move:${proposalId}`);
+      expect((await requestOf(x.b.id))!.status).toBe("pending");
+    };
+    await run("pwa", 178, 0);
+    await run("whatsapp", 179, 31);
+  });
+
   it("giocatore: «sì» scritto dopo la proposta (stessa chat) autorizza move:<proposalId> e il modello invia la richiesta con proposal_id", async () => {
     const x = await booked(176);
     const to = slot(176, 22);
@@ -176,13 +205,10 @@ describe.skipIf(!hasDb)("S6a: Orietta e lo spostamento della partita", () => {
     await handleTurn({ userId: x.p.id, role: "player", channel: "whatsapp", externalKey: phone, input: { text: "sposta alle 22" } });
     const proposalId = Object.keys(scopeOf(await convOf("whatsapp", phone)).proposals)[0]!;
     expect(await requestOf(x.b.id)).toBeUndefined();
-    let instructions = "";
-    fakeOpenAI([
-      (p) => ((instructions = String(p.instructions)), { calls: [{ name: "request_move", args: { proposal_id: proposalId } }] }),
-      () => ({ text: "Inviata." }),
-    ]);
+    // il «sì» è l'unica azione «sì» mostrata («Invia richiesta»): parte in codice, senza il modello
+    const noModel = fakeOpenAI([]);
     await handleTurn({ userId: x.p.id, role: "player", channel: "whatsapp", externalKey: phone, input: { text: "sì" } });
-    expect(instructions).toContain(`move:${proposalId}`);
+    expect(noModel.remaining()).toBe(0);
     expect((await requestOf(x.b.id))!.status).toBe("pending");
     // senza il «sì» la stessa chiamata non invia nulla (authorization_required)
     const y = await booked(177);
@@ -255,9 +281,11 @@ describe.skipIf(!hasDb)("S6a: Orietta e lo spostamento della partita", () => {
     expect(find(r, "Accetta lo spostamento")).toBeTruthy();
     expect((await requestOf(x.b.id))!.status).toBe("pending");
     // «no»: rifiuto verificato dal dominio, nessuna conferma serve
-    fakeOpenAI([() => ({ calls: [{ name: "answer_move_request", args: { answer: "decline", reason: "Campo occupato" } }] }), () => ({ text: "Va bene." })]);
+    // un «no» chiaro sul «Rifiuta» mostrato rifiuta in codice, senza il modello (e senza un motivo)
+    const noModel = fakeOpenAI([]);
     await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "whatsapp", externalKey: x.phone, input: { text: "no" } });
-    expect(await requestOf(x.b.id)).toMatchObject({ status: "declined", declineReason: "Campo occupato" });
+    expect(noModel.remaining()).toBe(0);
+    expect(await requestOf(x.b.id)).toMatchObject({ status: "declined" });
     const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, x.b.id));
     expect(b!.startAt.getTime()).toBe(x.start.getTime());
     expect(await outbox({ kind: "player.move_result", userId: x.p.id })).toHaveLength(1);
@@ -389,7 +417,7 @@ describe.skipIf(!hasDb)("S6a: Orietta e lo spostamento della partita", () => {
     await flushNotices();
     const pwa = (await convOf("pwa", x.p.id))!;
     const msgs = await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, pwa.id));
-    expect(msgs.at(-1)!.text).toContain("Spostamento accettato");
+    expect(msgs.at(-1)!.text).toContain("La struttura ha detto sì: partita");
     expect(scopeOf(pwa).lastNotice).toMatchObject({ kind: "player.move_result", bookingId: x.b.id, requestId: x.requestId });
   });
 
