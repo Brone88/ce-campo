@@ -16,7 +16,7 @@ import { countSessionMessage } from "../../agent/sessions";
 import { normalizePhone } from "../../channels/phone";
 import { deliverBookedReply } from "../../channels/booking-notice";
 import { checkFieldChoice, checkFieldChoiceRows, ASK_CANCEL_REASON, CONFIRM_BY_REPLY, conflictConfirmText, conflictReportReply, WHAT_CHANGED } from "../../channels/templates";
-import { resolveGestoreConfirmTap, resolveGestoreOtherTap, resolvePlayerTap, STALE_TAP_TEXT } from "../../channels/template-taps";
+import { resolveGestoreConfirmTap, resolveGestoreMoveTap, resolveGestoreOtherTap, resolvePlayerTap, STALE_TAP_TEXT } from "../../channels/template-taps";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
 import { answerTypedField } from "./field-reply";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
@@ -140,11 +140,11 @@ async function handleTypedField(from: string, userId: string, messageId: string,
 }
 
 /**
- * Bottone di un template del giocatore (`pop:`, `pcf:`, `pex:`): riparte la conversazione con l'agente, che esegue il
+ * Bottone di un template del giocatore (`pop:`, `pcf:`, `pex:`, `prt:`, `pmv:`): riparte la conversazione con l'agente, che esegue il
  * comando (dove c'è) o risponde. True se il payload era uno di questi.
  */
 /** Payload dei template del giocatore: se non si risolvono (ruolo sbagliato, id malformato) la risposta è «non più attiva». */
-const PLAYER_TAP_PAYLOAD = /^p(op|cf|ex):/;
+const PLAYER_TAP_PAYLOAD = /^p(op|cf|ex|rt|mv):/;
 
 async function handlePlayerTap(buttonId: string, from: string, userId: string, messageId: string, role: "player" | "gestore"): Promise<boolean> {
   try {
@@ -161,6 +161,31 @@ async function handlePlayerTap(buttonId: string, from: string, userId: string, m
     if (out?.trim()) await sendWhatsAppText(from, out.trim());
   } catch (e) {
     console.error("[whatsapp] player tap failed:", (e as Error).message);
+    await sendWhatsAppText(from, "Si è verificato un problema. Riprova tra poco.").catch(() => undefined);
+  }
+  return true;
+}
+
+/**
+ * `gmv:` (gestore, richiesta di spostamento del giocatore): il tocco è la conferma, lo esegue l'agente come comando (stesso permesso sulla
+ * struttura di `cfr:`). I messaggi li conta il turno dell'agente come per i tocchi del giocatore, quindi fuori da `handleButton`.
+ * True se il payload era un `gmv:`.
+ */
+async function handleGestoreMoveTap(buttonId: string, from: string, userId: string, messageId: string, role: "player" | "gestore"): Promise<boolean> {
+  if (!buttonId.startsWith("gmv:")) return false;
+  try {
+    const r = await resolveGestoreMoveTap(buttonId, userId, role, "whatsapp", messageId);
+    if (!r || r.kind === "stale") {
+      await countSessionMessage("in");
+      await sendWhatsAppText(from, STALE_TAP_TEXT);
+      await countSessionMessage("out");
+      return true;
+    }
+    const reply = await onInboundText({ channel: "whatsapp", user: { id: userId, role: "gestore" }, externalKey: from, text: r.tap.label, tap: r.tap });
+    const out = reply && "text" in reply ? reply.text : null;
+    if (out?.trim()) await sendWhatsAppText(from, out.trim());
+  } catch (e) {
+    console.error("[whatsapp] gestore move tap failed:", (e as Error).message);
     await sendWhatsAppText(from, "Si è verificato un problema. Riprova tra poco.").catch(() => undefined);
   }
   return true;
@@ -253,6 +278,7 @@ async function processMessage(message: WaMessage): Promise<void> {
     await recordWhatsAppInbound(messageId, buttonId ? "button" : "session");
     if (buttonId) {
       if ((role === "player" || PLAYER_TAP_PAYLOAD.test(buttonId)) && (await handlePlayerTap(buttonId, from, userId, messageId, role))) return;
+      if (await handleGestoreMoveTap(buttonId, from, userId, messageId, role)) return;
       await countSessionMessage("in");
       await handleButton(buttonId, from, userId, messageId);
       return countSessionMessage("out");

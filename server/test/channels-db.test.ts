@@ -435,10 +435,10 @@ describe.skipIf(!url)("channels with a real database", () => {
 
     describe("player.move_request (Trello #79/#80 S7)", () => {
       afterEach(() => {
-        M.env.TELNYX_WA_TEMPLATE_MOVE_REQUEST = undefined;
+        M.env.TELNYX_WA_TEMPLATE_MOVE_REQUEST_PLAYER = undefined;
       });
 
-      it("al giocatore su WhatsApp: richiesta_spostamento con 5 parametri («Richiesta da» la struttura); template rifiutato -> messaggio di sessione", async () => {
+      it("al giocatore su WhatsApp: richiesta_spostamento_giocatore_nota con 6 parametri («Richiesta da» la struttura); template rifiutato -> messaggio di sessione", async () => {
         const mk = async () => {
           const p = await newUser("player");
           await M.db.insert(M.schema.channelLinks).values({ userId: p.id, provider: "whatsapp", chatId: `+39320${String(Math.floor(Math.random() * 1e7)).padStart(7, "0")}`, isPrimary: true });
@@ -452,13 +452,13 @@ describe.skipIf(!url)("channels with a real database", () => {
             .returning();
           return { ...row!, attempts: 1 };
         };
-        M.env.TELNYX_WA_TEMPLATE_MOVE_REQUEST = "richiesta_spostamento";
+        M.env.TELNYX_WA_TEMPLATE_MOVE_REQUEST_PLAYER = "richiesta_spostamento_giocatore_nota";
         const a = await mk();
         await M.dispatcher.processRow(a);
         expect((await reload(a.id)).status).toBe("sent");
         const t = sent.whatsappTemplates.at(-1)!;
-        expect(t.name).toBe("richiesta_spostamento");
-        expect(t.params).toHaveLength(5);
+        expect(t.name).toBe("richiesta_spostamento_giocatore_nota");
+        expect(t.params).toHaveLength(6);
         expect(t.params[1]).toBe("Sporting");
         expect(t.params[4]).toMatch(/ · Arena · prezzo € 95$/);
         expect(t.payloads).toEqual([]);
@@ -485,7 +485,7 @@ describe.skipIf(!url)("channels with a real database", () => {
         expect(sent.whatsapp).toHaveLength(0);
         const t = sent.whatsappTemplates[0]!;
         expect(t.name).toBe("richiesta_spostamento");
-        expect(t.params).toHaveLength(5);
+        expect(t.params).toHaveLength(6);
         expect(t.params[0]).toBe("#CC-1");
         expect(t.params[1]).toBe("Luca Rossi");
         expect(t.params.every((x) => x.length > 0)).toBe(true);

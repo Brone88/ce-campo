@@ -1,5 +1,5 @@
 /**
- * Bottoni dei template WhatsApp del giocatore (`pop:`, `pcf:`, `pex:`): il payload è risolto qui, lato server e con
+ * Bottoni dei template WhatsApp del giocatore (`pop:`, `pcf:`, `pex:`, `prt:`, `pmv:`; `gmv:` del gestore sotto): il payload è risolto qui, lato server e con
  * controllo di proprietà, in un `TapInput` per l'agente. Gli avvisi non sono rispecchiati in chat, quindi non c'è
  * un'azione salvata da recuperare: il tocco stesso è la conferma del comando.
  */
@@ -7,9 +7,23 @@ import { and, eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import type { TapInput } from "../agent/orchestrator";
 import { canActOnStructure } from "../domain/access";
-import { CONFLICT_NO_LABEL, CONFLICT_YES_LABEL, formatSlot, otherReasonContext } from "./templates";
+import { retryOfferFor } from "../domain/retry-search";
+import {
+  CONFLICT_NO_LABEL,
+  CONFLICT_YES_LABEL,
+  MOVE_GESTORE_NO_LABEL,
+  MOVE_GESTORE_YES_LABEL,
+  MOVE_PLAYER_NO_LABEL,
+  MOVE_PLAYER_YES_LABEL,
+  formatSlot,
+  otherReasonContext,
+} from "./templates";
 
 const UUID = "[0-9a-f-]{36}";
+
+/** Richiesta ancora «pending» ma scaduta (lo sweep non è passato), con la prenotazione non più prenotata o già iniziata: il dominio la chiuderebbe, il tocco è stantio. */
+const requestLapsed = (r: { expiresAt: Date; bookingStatus: string; bookingStartAt: Date }) =>
+  r.expiresAt.getTime() <= Date.now() || r.bookingStatus !== "BOOKED" || r.bookingStartAt.getTime() <= Date.now();
 
 export const STALE_TAP_TEXT = "Questa proposta non è più attiva.";
 
@@ -43,6 +57,34 @@ export async function resolvePlayerTap(buttonId: string, userId: string, message
     if (!b) return { kind: "stale" };
     if (m[2] === "y") return { kind: "tap", tap: { label: CONFLICT_YES_LABEL, command: "alt_request", args: { bookingId: b.id }, idempotencyKey } };
     return { kind: "tap", tap: { label: CONFLICT_NO_LABEL, command: "alt_decline", args: { bookingId: b.id }, idempotencyKey } };
+  }
+
+  // booking cancelled by the structure + «cerca un altro campo»: only the owner, only while the offer is still open (not used, not started)
+  if ((m = new RegExp(`^prt:(${UUID}):([yn])$`).exec(buttonId))) {
+    const [b] = await db
+      .select()
+      .from(schema.bookings)
+      .where(and(eq(schema.bookings.id, m[1]!), eq(schema.bookings.userId, userId)))
+      .limit(1);
+    if (!b || (await retryOfferFor(b)).length === 0) return { kind: "stale" };
+    const args = { bookingId: b.id };
+    return m[2] === "y"
+      ? { kind: "tap", tap: { label: CONFLICT_YES_LABEL, command: "retry_search", args, idempotencyKey } }
+      : { kind: "tap", tap: { label: CONFLICT_NO_LABEL, command: "retry_skip", args, idempotencyKey } };
+  }
+
+  // the structure asks the player to move the match: the request must be the structure's, the player's own, and still pending
+  if ((m = new RegExp(`^pmv:(${UUID}):([yn])$`).exec(buttonId))) {
+    const [r] = await db
+      .select({ id: schema.changeRequests.id, bookingId: schema.changeRequests.bookingId, status: schema.changeRequests.status, requestedBy: schema.changeRequests.requestedBy, expiresAt: schema.changeRequests.expiresAt, ownerId: schema.bookings.userId, bookingStatus: schema.bookings.status, bookingStartAt: schema.bookings.startAt })
+      .from(schema.changeRequests)
+      .innerJoin(schema.bookings, eq(schema.bookings.id, schema.changeRequests.bookingId))
+      .where(eq(schema.changeRequests.id, m[1]!))
+      .limit(1);
+    if (!r || r.status !== "pending" || r.requestedBy !== "gestore" || r.ownerId !== userId || requestLapsed(r)) return { kind: "stale" };
+    // the tap is the confirmation for `moveans:<id>:accept` (runTap authorizes it), as for pop:/pcf:
+    const args = { requestId: r.id, bookingId: r.bookingId, answer: m[2] === "y" ? "accept" : "decline" };
+    return { kind: "tap", tap: { label: m[2] === "y" ? MOVE_PLAYER_YES_LABEL : MOVE_PLAYER_NO_LABEL, command: "p_move_answer", args, idempotencyKey } };
   }
 
   if ((m = new RegExp(`^pex:(${UUID})$`).exec(buttonId))) {
@@ -96,4 +138,34 @@ export async function resolveGestoreOtherTap(bookingId: string, userId: string, 
   if (b.status === "CONFLICT_REPORTED" || (b.status === "CANCELLED" && b.cancelReason === "structure")) return { kind: "duplicate" };
   if (b.status !== "BOOKED") return { kind: "stale" };
   return { kind: "ask", note: otherReasonContext(b.code) };
+}
+
+/**
+ * «Sì, accetto» / «No, rifiuto» sulla richiesta di spostamento del giocatore (`gmv:<requestId>:y|n`, gestore). Come per `cfr:`: ruolo gestore
+ * e permesso sulla struttura della richiesta (`canActOnStructure`); la richiesta deve essere del giocatore e ancora in attesa. Il tocco è
+ * la conferma di `moveans:<id>:accept`. `stale` in ogni altro caso.
+ */
+export async function resolveGestoreMoveTap(buttonId: string, userId: string, role: "player" | "gestore", channel: "whatsapp" | "telegram", messageId: string): Promise<TemplateTap | null> {
+  const m = new RegExp(`^gmv:(${UUID}):([yn])$`).exec(buttonId);
+  if (!m) return null;
+  if (role !== "gestore") return { kind: "stale" };
+  const [r] = await db
+    .select({
+      id: schema.changeRequests.id,
+      bookingId: schema.changeRequests.bookingId,
+      structureId: schema.changeRequests.structureId,
+      status: schema.changeRequests.status,
+      requestedBy: schema.changeRequests.requestedBy,
+      expiresAt: schema.changeRequests.expiresAt,
+      bookingStatus: schema.bookings.status,
+      bookingStartAt: schema.bookings.startAt,
+    })
+    .from(schema.changeRequests)
+    .innerJoin(schema.bookings, eq(schema.bookings.id, schema.changeRequests.bookingId))
+    .where(eq(schema.changeRequests.id, m[1]!))
+    .limit(1);
+  if (!r || r.status !== "pending" || r.requestedBy !== "player" || requestLapsed(r)) return { kind: "stale" };
+  if (!(await canActOnStructure({ userId, role: "gestore", channel }, r.structureId))) return { kind: "stale" };
+  const args = { requestId: r.id, bookingId: r.bookingId, answer: m[2] === "y" ? "accept" : "decline" };
+  return { kind: "tap", tap: { label: m[2] === "y" ? MOVE_GESTORE_YES_LABEL : MOVE_GESTORE_NO_LABEL, command: "g_move_answer", args, idempotencyKey: `wa:btn:${messageId}` } };
 }

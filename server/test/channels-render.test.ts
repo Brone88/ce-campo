@@ -71,12 +71,12 @@ describe("templates", () => {
       expect(ASK_CANCEL_REASON).toBe("Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore.");
       expect(otherReasonContext("CC-7")).toBe('(Il gestore ha scelto "Altro" per la prenotazione #CC-7 e gli è stato chiesto il motivo e se si può giocare lo stesso: il suo prossimo messaggio risponde. Se non si può giocare usa cancel_booking con reason other e il motivo in details; se si può giocare usa add_booking_note con il motivo. Se non è chiaro, chiediglielo.)');
     });
-    it("player.conflict annullata dalla struttura (S3b): titolo, motivo e offerta «cerca un altro campo»; con l'offerta il template è conflictCancelledRetry, senza bottoni", () => {
+    it("player.conflict annullata dalla struttura (S3b): titolo, motivo e offerta «cerca un altro campo»; con l'offerta il template è conflictCancelledRetry con i bottoni prt:", () => {
       const p = { ...base, bookingId: CHECK, code: "CC-7", stage: "cancelled", alternatives: 0, reason: "other", details: "Campo allagato", retryOffer: true };
       const r = renderNotification("player.conflict", p, brand);
       expect(r.title).toBe("Prenotazione annullata");
       expect(r.text).toBe("Mi dispiace, la struttura ha annullato la tua prenotazione #CC-7.\nMotivo: Campo allagato\nVuoi che cerchi un altro campo alla stessa ora? Dimmi sì e parto.");
-      expect(r.waTemplate).toMatchObject({ key: "conflictCancelledRetry", quickReplies: [] });
+      expect(r.waTemplate).toMatchObject({ key: "conflictCancelledRetry", quickReplies: [`prt:${CHECK}:y`, `prt:${CHECK}:n`] });
       expect(r.waTemplate!.bodyParams[3]).toBe("Campo allagato");
       // senza altre strutture da provare l'offerta non c'è
       expect(renderNotification("player.conflict", { ...p, retryOffer: false }, brand).text).toBe("Mi dispiace, la struttura ha annullato la tua prenotazione #CC-7.\nMotivo: Campo allagato");
@@ -222,7 +222,7 @@ describe("templates", () => {
     it("player.conflict annullato: con l'offerta il template è conflictCancelledRetry, senza è conflictCancelled (stessi parametri)", () => {
       const withOffer = renderNotification("player.conflict", { ...base, stage: "cancelled", retryOffer: true }, brand);
       const without = renderNotification("player.conflict", { ...base, stage: "cancelled" }, brand);
-      expect(withOffer.waTemplate).toMatchObject({ key: "conflictCancelledRetry", quickReplies: [] });
+      expect(withOffer.waTemplate).toMatchObject({ key: "conflictCancelledRetry", quickReplies: [] }); // senza bookingId nel payload nessun bottone
       expect(without.waTemplate).toMatchObject({ key: "conflictCancelled", quickReplies: [] });
       expect(withOffer.waTemplate!.bodyParams).toEqual(without.waTemplate!.bodyParams);
     });
@@ -476,9 +476,14 @@ describe("spostamento della partita (Trello #79/#80 S6a)", () => {
     expect(lines.some((l) => l.startsWith("Nuovo orario proposto: "))).toBe(true);
     expect(lines).toContain("Messaggio: «Posso un'ora dopo?»");
     expect(lines.at(-1)).toBe("Rispondimi sì o no. Finché non rispondi la prenotazione resta com'è.");
-    expect(r.waTemplate).toMatchObject({ key: "moveRequest", quickReplies: [] });
-    expect(r.waTemplate!.bodyParams).toHaveLength(5);
+    expect(r.waTemplate).toMatchObject({ key: "moveRequest", quickReplies: [`gmv:${CHECK}:y`, `gmv:${CHECK}:n`] });
+    expect(r.waTemplate!.bodyParams).toHaveLength(6);
     expect(r.waTemplate!.bodyParams[1]).toBe("Luca Rossi");
+    // sesta variabile: il messaggio; senza messaggio «nessuna», mai «—»
+    expect(r.waTemplate!.bodyParams[5]).toBe("Posso un'ora dopo?");
+    const noNote = renderNotification("gestore.move_request", { ...base, counterpartName: "Luca Rossi", toStartAt: "2026-11-06T21:00:00Z", toEndAt: "2026-11-06T22:30:00Z" }, brand);
+    expect(noNote.waTemplate!.bodyParams[5]).toBe("nessuna");
+    expect(renderNotification("gestore.move_request", { ...base, note: "   " }, brand).waTemplate!.bodyParams[5]).toBe("nessuna");
   });
 
   it("player.move_result: accettata, rifiutata, scaduta; template esito_spostamento con 4 parametri e l'esito in parole", () => {
@@ -530,9 +535,11 @@ describe("spostamento della partita (Trello #79/#80 S6a)", () => {
     expect(lines.some((l) => l.startsWith("Il prezzo diventa"))).toBe(false);
     expect(lines).toContain("Ti scrivono: «Serve il campo»");
     expect(lines.at(-1)).toBe("Ti va bene? Dimmi sì o no. Finché non rispondi resta tutto com'è.");
-    expect(same.waTemplate).toMatchObject({ key: "moveRequest", quickReplies: [] });
-    expect(same.waTemplate!.bodyParams).toHaveLength(5);
+    expect(same.waTemplate).toMatchObject({ key: "moveRequestPlayer", quickReplies: [`pmv:${CHECK}:y`, `pmv:${CHECK}:n`] });
+    expect(same.waTemplate!.bodyParams).toHaveLength(6);
     expect(same.waTemplate!.bodyParams[1]).toBe("Sporting");
+    expect(same.waTemplate!.bodyParams[5]).toBe("Serve il campo");
+    expect(renderNotification("player.move_request", { ...base, note: "" }, brand).waTemplate!.bodyParams[5]).toBe("nessuna");
     expect(same.waTemplate!.bodyParams[4]).not.toContain("prezzo");
     const other = renderNotification("player.move_request", { ...p, toFieldName: "Arena", toPriceCents: 9500 }, brand);
     const ol = other.text.split("\n");

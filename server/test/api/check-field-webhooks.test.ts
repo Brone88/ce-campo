@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import request from "supertest";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { env } from "../../src/config/env";
 import { schema } from "../../src/db/client";
 import { app, checkFor, closeDb, db, sent, slot, World } from "./helpers";
 import { failNext } from "../fakes/providers";
-import { candidatesOf, search } from "../domain/helpers";
-import { answerCheck } from "../../src/domain";
+import { bookingOfSearch, candidatesOf, delegate, outbox, search } from "../domain/helpers";
+import { processRow } from "../../src/channels/dispatcher";
+import { resolveGestoreMoveTap } from "../../src/channels/template-taps";
+import { answerCheck, requestMove, setDomainConfig } from "../../src/domain";
 
 vi.mock("../../src/channels/telnyx-signature", () => ({ verifyTelnyxRequest: () => true }));
 
@@ -635,5 +637,128 @@ describe("webhook: finestra WhatsApp di 24h (D36)", () => {
     await waitFor5(() => expect(sent.whatsapp.some((m) => m.to === phone && m.text.includes("collega il tuo account"))).toBe(true));
     const rows = await db.select().from(schema.channelLinks).where(eq(schema.channelLinks.chatId, phone));
     expect(rows).toHaveLength(0);
+  });
+});
+
+/** Bottoni «Sì, accetto» / «No, rifiuto» (`gmv:`) sulla richiesta di spostamento del giocatore, fuori finestra (Trello #93, fase 2b). */
+describe("richiesta di spostamento del giocatore: bottoni del template al gestore (gmv:)", () => {
+  beforeAll(() => setDomainConfig({ moveRequests: true }));
+  afterAll(() => setDomainConfig({ moveRequests: false }));
+  const STALE = "Questa proposta non è più attiva.";
+  const defaultKeys = "check,notice,option,conflict,exhausted";
+  const linkWa = async (userId: string) => {
+    const phone = `+39333${Math.floor(1000000 + Math.random() * 8999999)}`;
+    await db.insert(schema.channelLinks).values({ userId, provider: "whatsapp", externalUserId: phone, chatId: phone, isPrimary: true });
+    return phone;
+  };
+
+  async function asked(day: number) {
+    const s = await world.structure();
+    const f = await world.field(s.id);
+    const start = slot(day, 20);
+    await delegate(s, f.id, start);
+    const p = await world.player({ order: [f.id], auto: true });
+    const phone = await linkWa(s.gestoreId);
+    const b = (await bookingOfSearch((await search(p.id, start)).id))!;
+    await db.update(schema.notificationsOutbox).set({ status: "sent" }).where(eq(schema.notificationsOutbox.bookingId, b.id));
+    const r = await requestMove({ bookingId: b.id, startAt: slot(day, 22), note: "Posso un'ora dopo?", actor: { userId: p.id, role: "player", channel: "pwa" } });
+    expect(r.status).toBe("requested");
+    return { s, f, p, b, phone, to: slot(day, 22), requestId: (r as { requestId: string }).requestId };
+  }
+  const bookingRow = async (id: string) => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, id)))[0]!;
+  const requestRow = async (id: string) => (await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.id, id)))[0]!;
+  const dispatchWith = async (x: Awaited<ReturnType<typeof asked>>, keys: string) => {
+    const [row] = await outbox({ kind: "gestore.move_request", structureId: x.s.id });
+    expect(row).toBeTruthy();
+    const e = env as Record<string, unknown>;
+    const prev = { n: e.TELNYX_WA_TEMPLATE_MOVE_REQUEST, k: e.TELNYX_WA_TEMPLATE_BUTTON_KEYS };
+    e.TELNYX_WA_TEMPLATE_MOVE_REQUEST = "tpl_move_gestore";
+    e.TELNYX_WA_TEMPLATE_BUTTON_KEYS = keys;
+    try {
+      await processRow({ ...row!, attempts: 1 });
+    } finally {
+      e.TELNYX_WA_TEMPLATE_MOVE_REQUEST = prev.n;
+      e.TELNYX_WA_TEMPLATE_BUTTON_KEYS = prev.k;
+    }
+    return sent.whatsappTemplates[sent.whatsappTemplates.length - 1]!;
+  };
+
+  it("i payload gmv: partono solo con la chiave moveRequest in TELNYX_WA_TEMPLATE_BUTTON_KEYS", async () => {
+    const a = await asked(120);
+    const off = await dispatchWith(a, defaultKeys);
+    expect(off.name).toBe("tpl_move_gestore");
+    expect(off.payloads).toEqual([]);
+    const b = await asked(121);
+    const on = await dispatchWith(b, `${defaultKeys},moveRequest`);
+    expect(on.payloads).toEqual([`gmv:${b.requestId}:y`, `gmv:${b.requestId}:n`]);
+  });
+
+  it("gmv:y accetta una sola volta (il tocco è la conferma), con l'etichetta registrata nella chat; poi è stantio", async () => {
+    const x = await asked(122);
+    const msgId = randomUUID();
+    const tap = (id: string) =>
+      request(app)
+        .post("/webhooks/telnyx-whatsapp")
+        .set("Content-Type", "application/json")
+        .send(JSON.stringify({ data: { event_type: "whatsapp.messages", id: randomUUID(), payload: { messages: [{ id, from: x.phone, type: "button", button: { payload: `gmv:${x.requestId}:y`, text: "Sì, accetto" } }] } } }));
+    expect((await tap(msgId)).status).toBe(200);
+    await waitFor5(async () => expect((await requestRow(x.requestId)).status).toBe("accepted"));
+    const moved = await bookingRow(x.b.id);
+    expect(moved.startAt.getTime()).toBe(x.to.getTime());
+    await tap(msgId);
+    const seen = sent.whatsapp.filter((m) => m.to === x.phone).length;
+    await tap(randomUUID());
+    await waitFor5(() => expect(sent.whatsapp.filter((m) => m.to === x.phone).length).toBeGreaterThan(seen));
+    expect((await bookingRow(x.b.id)).startAt.getTime()).toBe(x.to.getTime());
+    expect(await db.select().from(schema.notificationsOutbox).where(and(eq(schema.notificationsOutbox.bookingId, x.b.id), eq(schema.notificationsOutbox.kind, "player.move_result")))).toHaveLength(1);
+    const [conv] = await db.select().from(schema.conversations).where(and(eq(schema.conversations.channel, "whatsapp"), eq(schema.conversations.externalKey, x.phone)));
+    const msgs = await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, conv!.id));
+    expect(msgs.some((m) => m.role === "user" && m.text === "Sì, accetto")).toBe(true);
+    expect(await resolveGestoreMoveTap(`gmv:${x.requestId}:y`, x.s.gestoreId, "gestore", "whatsapp", "g1")).toEqual({ kind: "stale" });
+  });
+
+  it("gmv:n rifiuta (la prenotazione resta com'è)", async () => {
+    const x = await asked(123);
+    expect(await resolveGestoreMoveTap(`gmv:${x.requestId}:n`, x.s.gestoreId, "gestore", "whatsapp", "g2")).toEqual({
+      kind: "tap",
+      tap: { label: "No, rifiuto", command: "g_move_answer", args: { requestId: x.requestId, bookingId: x.b.id, answer: "decline" }, idempotencyKey: "wa:btn:g2" },
+    });
+    await waTemplateTap(x.phone, `gmv:${x.requestId}:n`, "No, rifiuto");
+    await waitFor5(async () => expect((await requestRow(x.requestId)).status).toBe("declined"));
+    expect((await bookingRow(x.b.id)).startAt.getTime()).toBe(x.b.startAt.getTime());
+  });
+
+  it("richiesta scaduta ma ancora in attesa (lo sweep non è passato): tocco stantio, nulla cambia", async () => {
+    const z = await asked(127);
+    await db.update(schema.changeRequests).set({ expiresAt: new Date(Date.now() - 60_000) }).where(eq(schema.changeRequests.id, z.requestId));
+    expect(await resolveGestoreMoveTap(`gmv:${z.requestId}:y`, z.s.gestoreId, "gestore", "whatsapp", "g7")).toEqual({ kind: "stale" });
+    sent.whatsapp.length = 0;
+    await waTemplateTap(z.phone, `gmv:${z.requestId}:y`, "Sì, accetto");
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.to === z.phone && m.text === STALE)).toBe(true));
+    expect((await bookingRow(z.b.id)).startAt.getTime()).toBe(z.b.startAt.getTime());
+  });
+
+  it("il gestore di un'altra struttura e il giocatore sono respinti (nulla cambia); una richiesta già chiusa è stantia", async () => {
+    const x = await asked(124);
+    const other = await world.structure();
+    const otherPhone = await linkWa(other.gestoreId);
+    expect(await resolveGestoreMoveTap(`gmv:${x.requestId}:y`, other.gestoreId, "gestore", "whatsapp", "g3")).toEqual({ kind: "stale" });
+    await waTemplateTap(otherPhone, `gmv:${x.requestId}:y`, "Sì, accetto");
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.to === otherPhone && m.text === STALE)).toBe(true));
+    // il giocatore (ruolo sbagliato) che tocca un gmv:
+    const playerPhone = await linkWa(x.p.id);
+    expect(await resolveGestoreMoveTap(`gmv:${x.requestId}:y`, x.p.id, "player", "whatsapp", "g4")).toEqual({ kind: "stale" });
+    await waTemplateTap(playerPhone, `gmv:${x.requestId}:y`, "Sì, accetto");
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.to === playerPhone && m.text === STALE)).toBe(true));
+    expect((await requestRow(x.requestId)).status).toBe("pending");
+    expect((await bookingRow(x.b.id)).startAt.getTime()).toBe(x.b.startAt.getTime());
+    // richiesta ritirata: stantia anche per il suo gestore
+    await db.update(schema.changeRequests).set({ status: "cancelled" }).where(eq(schema.changeRequests.id, x.requestId));
+    expect(await resolveGestoreMoveTap(`gmv:${x.requestId}:y`, x.s.gestoreId, "gestore", "whatsapp", "g5")).toEqual({ kind: "stale" });
+    sent.whatsapp.length = 0;
+    await waTemplateTap(x.phone, `gmv:${x.requestId}:y`, "Sì, accetto");
+    await waitFor5(() => expect(sent.whatsapp.some((m) => m.to === x.phone && m.text === STALE)).toBe(true));
+    // payload di un altro tipo: non è un gmv:
+    expect(await resolveGestoreMoveTap("chk:abc", x.s.gestoreId, "gestore", "whatsapp", "g6")).toBeNull();
   });
 });

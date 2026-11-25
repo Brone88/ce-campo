@@ -37,7 +37,7 @@ export interface Rendered {
 }
 
 export interface WaTemplate {
-  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "conflictCancelledRetry" | "exhausted" | "note" | "cancelled" | "moveRequest" | "moveResult";
+  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "conflictCancelledRetry" | "exhausted" | "note" | "cancelled" | "moveRequest" | "moveRequestPlayer" | "moveResult";
   bodyParams: string[];
   quickReplies: string[];
 }
@@ -85,6 +85,9 @@ const spokenField = (name: string): string => (/^campo\b/i.test(name) ? `il ${na
 /** Parametro di template: mai vuoto (Meta lo rifiuta). */
 const param = (v: string | undefined): string => v?.replace(/\s+/g, " ").trim() || "—";
 
+/** Sesta variabile dei template di spostamento: il messaggio di chi chiede; senza messaggio «nessuna» (mai «—»). */
+const noteParam = (v: string | undefined): string => v?.replace(/\s+/g, " ").trim() || "nessuna";
+
 /** Motivo di un problema sulla prenotazione, in parole: mai il codice dell'enum. */
 const CONFLICT_REASON: Record<string, string> = { already_busy: "Già occupato", closure: "Chiusura", other: "Altro" };
 /** Massimo di caratteri del motivo scritto dal gestore nel template (Meta limita la lunghezza dei parametri). */
@@ -106,6 +109,11 @@ export const declineProposal = () => "Prenotazione annullata. Vuoi riprovare con
 /** Etichette dei due bottoni dell'avviso di problema (template WhatsApp `pcf:` e chat della PWA). */
 export const CONFLICT_YES_LABEL = "Sì, cerca";
 export const CONFLICT_NO_LABEL = "No, grazie";
+/** Etichette dei bottoni dei template di spostamento (`pmv:` al giocatore, `gmv:` al gestore). */
+export const MOVE_PLAYER_YES_LABEL = "Sì, va bene";
+export const MOVE_PLAYER_NO_LABEL = "No, resta così";
+export const MOVE_GESTORE_YES_LABEL = "Sì, accetto";
+export const MOVE_GESTORE_NO_LABEL = "No, rifiuto";
 
 /** Etichetta del motivo «già occupato» lato gestore (al giocatore resta «Già occupato», vedi CONFLICT_REASON). */
 export const GESTORE_REASON_EXTERNAL = "Prenotazione esterna";
@@ -311,6 +319,12 @@ const priceChange = (p: Payload, spoken = false): string | undefined => {
   return spoken ? `${Number.isInteger(to / 100) ? to / 100 : (to / 100).toFixed(2).replace(".", ",")} euro` : euro(to);
 };
 
+/** Payload dei due bottoni di una richiesta di spostamento: `<prefisso>:<requestId>:y|n` (nessuno se la richiesta non è nel payload). */
+function movePayloads(prefix: "pmv" | "gmv", p: Payload): string[] {
+  const id = str(p.requestId);
+  return id ? [`${prefix}:${id}:y`, `${prefix}:${id}:n`] : [];
+}
+
 export function renderNotification(kind: NotificationKind, p: Payload, b: Brand = defaultBrand): Rendered {
   const start = date(p.startAt);
   const end = date(p.endAt);
@@ -462,8 +476,13 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           buttons: [],
           voiceVariables: {},
           // con l'offerta: template `prenotazione_annullata_v2` (la domanda è nel corpo, si risponde «sì»); se la sua env è vuota il dispatcher
-          // ripiega su `prenotazione_annullata` (corpo fisso) e l'offerta segue come messaggio di sessione
-          waTemplate: { key: p.retryOffer === true ? "conflictCancelledRetry" : "conflictCancelled", bodyParams: [codeOf(p), place, slot, conflictReasonOf(p)].map(param), quickReplies: [] },
+          // ripiega su `prenotazione_annullata` (corpo fisso) e l'offerta segue come messaggio di sessione. Bottoni «Sì, cerca» / «No, grazie»
+          // (`prt:`) finché la chiave `conflictCancelledRetry` è in TELNYX_WA_TEMPLATE_BUTTON_KEYS
+          waTemplate: {
+            key: p.retryOffer === true ? "conflictCancelledRetry" : "conflictCancelled",
+            bodyParams: [codeOf(p), place, slot, conflictReasonOf(p)].map(param),
+            quickReplies: p.retryOffer === true && bookingId ? [`prt:${bookingId}:y`, `prt:${bookingId}:n`] : [],
+          },
         };
       }
       return {
@@ -562,8 +581,9 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         buttons: [],
         // nessuna variabile vocale: la chiamata e' la riga `move.fallback_call` (S6b)
         voiceVariables: {},
-        // template `richiesta_spostamento` (Utility, senza bottoni): codice, richiedente, campo, orario attuale, nuovo orario
-        waTemplate: { key: "moveRequest", bodyParams: [code, who, place, slot, toSlot].map(param), quickReplies: [] },
+        // template `richiesta_spostamento_gestore_nota` (bottoni «Sì, accetto» / «No, rifiuto» finché la chiave `moveRequest` è elencata): codice,
+        // richiedente, campo, orario attuale, nuovo orario, messaggio («nessuna» se manca)
+        waTemplate: { key: "moveRequest", bodyParams: [...[code, who, place, slot, toSlot].map(param), noteParam(note)], quickReplies: movePayloads("gmv", p) },
       };
     }
     case "player.move_request": {
@@ -587,9 +607,14 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           .join("\n"),
         buttons: [],
         voiceVariables: {},
-        // template `richiesta_spostamento` (Utility, senza bottoni): codice, richiedente, campo, orario attuale, nuovo orario.
+        // template `richiesta_spostamento_giocatore_nota` (bottoni «Sì, va bene» / «No, resta così» finché la chiave `moveRequestPlayer` è elencata;
+        // env vuota: nessun template, mai quello del gestore, messaggio di sessione): codice, richiedente, campo, orario attuale, nuovo orario, messaggio («nessuna» se manca).
         // Il corpo e' fisso: il nuovo campo e il nuovo prezzo viaggiano nel parametro del nuovo orario
-        waTemplate: { key: "moveRequest", bodyParams: [code, who, place, slot, [toSlot, newField, priceLine && `prezzo ${priceLine}`].filter(Boolean).join(" · ")].map(param), quickReplies: [] },
+        waTemplate: {
+          key: "moveRequestPlayer",
+          bodyParams: [...[code, who, place, slot, [toSlot, newField, priceLine && `prezzo ${priceLine}`].filter(Boolean).join(" · ")].map(param), noteParam(note)],
+          quickReplies: movePayloads("pmv", p),
+        },
       };
     }
     case "gestore.move_result": {

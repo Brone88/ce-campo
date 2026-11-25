@@ -213,11 +213,12 @@ const WA_TEMPLATE_ENV: Record<WaTemplate["key"], () => string | undefined> = {
   note: () => env.TELNYX_WA_TEMPLATE_BOOKING_NOTE,
   cancelled: () => env.TELNYX_WA_TEMPLATE_BOOKING_CANCELLED,
   moveRequest: () => env.TELNYX_WA_TEMPLATE_MOVE_REQUEST,
+  moveRequestPlayer: () => env.TELNYX_WA_TEMPLATE_MOVE_REQUEST_PLAYER,
   moveResult: () => env.TELNYX_WA_TEMPLATE_MOVE_RESULT,
 };
 
 /** Chiavi dei template approvati con bottoni quick reply: solo per queste i payload vanno inviati (un template senza bottoni li rifiuta). */
-const KNOWN_BUTTON_KEYS = new Set<string>(["check", "notice", "option", "conflict", "exhausted"]);
+const KNOWN_BUTTON_KEYS = new Set<string>(["check", "notice", "option", "conflict", "exhausted", "conflictCancelledRetry", "moveRequest", "moveRequestPlayer"]);
 const warnedKeys = new Set<string>();
 const buttonKeys = (): Set<string> => {
   const keys = (env.TELNYX_WA_TEMPLATE_BUTTON_KEYS ?? "")
@@ -294,7 +295,11 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
       });
       let tpl = r.waTemplate;
       // offerta di nuova ricerca dopo l'annullamento: senza il template con la domanda nel corpo vale quello a corpo fisso + messaggio di sessione
-      if (tpl?.key === "conflictCancelledRetry" && !env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED_RETRY) tpl = { ...tpl, key: "conflictCancelled" };
+      // (il template di ripiego ha un altro corpo e nessun bottone: i payload del primo non vanno inviati)
+      if (tpl?.key === "conflictCancelledRetry" && !env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED_RETRY) tpl = { ...tpl, key: "conflictCancelled", quickReplies: [] };
+      // richiesta di spostamento al giocatore: senza il suo template (env vuota) nessun template, mai quello del gestore (`moveRequest`, con
+      // bottoni `gmv:` e testo per il gestore): vale il messaggio di sessione, come per ogni template non configurato
+      if (tpl?.key === "moveRequestPlayer" && !env.TELNYX_WA_TEMPLATE_MOVE_REQUEST_PLAYER) tpl = undefined;
       const tplName = tpl && WA_TEMPLATE_ENV[tpl.key]();
       const sendFreeform = () => (r.buttons.length ? sendWhatsAppButtons(target.address, r.text, r.buttons) : sendWhatsAppText(target.address, r.text));
       if (windowOpen) {
