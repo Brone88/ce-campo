@@ -1,20 +1,20 @@
 /**
  * Forme del nome dell'agente (variabile d'ambiente AGENT_NAME): il nome può cominciare con un articolo
  * («Il Joker», «La Volpe», «L'Oracolo»), e i testi lo usano in posizioni diverse della frase.
- * Senza articolo («Orietta») ogni forma resta quella di un nome proprio.
+ * Senza articolo («Ada») ogni forma resta quella di un nome proprio.
  */
 export type AgentGender = "m" | "f";
 
 export type AgentForms = {
-  /** Nome come scritto: inizio frase, etichette («Il Joker», «Orietta»). */
+  /** Nome come scritto: inizio frase, etichette («Il Joker», «Ada»). */
   agentName: string;
-  /** A metà frase: articolo in minuscolo («il Joker», «Orietta»). */
+  /** A metà frase: articolo in minuscolo («il Joker», «Ada»). */
   agentNameMid: string;
-  /** «a …» («al Joker», «a Orietta»). */
+  /** «a …» («al Joker», «a Ada»). */
   alAgent: string;
-  /** «di …» («del Joker», «di Orietta»). */
+  /** «di …» («del Joker», «di Ada»). */
   delAgent: string;
-  /** «con …» («con il Joker», «con Orietta»). */
+  /** «con …» («con il Joker», «con Ada»). */
   conAgent: string;
   /** Desinenza di genere («o» / «a»): «attiv{agentO}». */
   agentO: "o" | "a";

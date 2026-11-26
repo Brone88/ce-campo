@@ -153,7 +153,7 @@ Variabili del frontend (build): solo `VITE_API_BASE_URL` (vuota significa stessa
 ## 5. Convenzioni per tutti i task
 
 1. **Testi:** il testo visibile sta in un catalogo `web/src/copy/it.ts`. Nessuna stringa visibile scritta direttamente nei componenti. I nomi diventano `{agentName}`/`{serviceName}`. Per le voci `TODO(copy:<id>)` vedi `00-decisioni.md` §3.
-2. **Nessun letterale** «Orietta», «Joker» o «C'è Campo» in `server/src` e `web/src`: testi, prompt, template dei messaggi e frase di apertura vocale usano `env.brand`.
+2. **Nessun letterale** del nome dell'agente (né attuale né precedente) o del servizio in `server/src` e `web/src`: testi, prompt, template dei messaggi e frase di apertura vocale usano `env.brand`.
 3. **CSS:** si applicano le regole di `~/.claude/CLAUDE.md`.
    - Altezza fissa solo sul contenitore; i figli usano `height:100%` o `align-self:stretch`.
    - Icone con `width` e `aspect-ratio:1`; glifi con `font-size` e `line-height:1`.

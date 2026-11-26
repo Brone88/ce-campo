@@ -121,7 +121,7 @@ export const GESTORE_REASON_EXTERNAL = "Prenotazione esterna";
 export const ASK_CANCEL_REASON = "Qual è il motivo? E si può giocare lo stesso? Scrivimelo: lo riporto al giocatore.";
 /** Offerta dopo l'annullamento della struttura (S3b): nuova ricerca per lo stesso orario con le altre strutture della ricerca d'origine. */
 export const RETRY_OFFER_QUESTION = "Vuoi che cerchi un altro campo alla stessa ora?";
-/** Avvisi in uscita senza bottoni (S8): si risponde scrivendo a Orietta. */
+/** Avvisi in uscita senza bottoni (S8): si risponde scrivendo all'agente. */
 export const VARIATION_BY_REPLY = "Se devi segnalare una variazione scrivimelo.";
 export const OPTION_REPLY = "Lo prenotiamo? Dimmi sì, oppure no e continuo a cercare.";
 export const LOST_REPLY = "Se vuoi che cerchi ancora, scrivimelo.";
@@ -148,7 +148,7 @@ export const RETRY_YES_LABEL = "Cerca un altro campo";
 /** Conferma prima dell'annullamento (irreversibile): il motivo è quello che legge il giocatore («Già occupato», «Chiusura» o il testo del gestore). */
 export const conflictConfirmText = (code: string, p: { reason: string; details?: string | null; where?: string }) =>
   `Annullo la prenotazione #${code.replace(/^#/, "")}${p.where ? ` (${p.where})` : ""}. Motivo per il giocatore: «${conflictReasonOf({ reason: p.reason, details: p.details ?? null }) ?? ""}»`;
-/** Risposta al tocco su «Segnala variazione» (`cfl:`): si scrive a Orietta (avviso al giocatore o annullamento). */
+/** Risposta al tocco su «Segnala variazione» (`cfl:`): si scrive all'agente (avviso al giocatore o annullamento). */
 export const WHAT_CHANGED = "Che cosa è cambiato? Puoi avvisare il giocatore di un problema o annullare la prenotazione. Scrivimelo.";
 /** Sui canali testuali (WhatsApp, Telegram) la conferma è un «sì» scritto. */
 export const CONFIRM_BY_REPLY = "Dimmi sì per confermare.";

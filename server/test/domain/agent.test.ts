@@ -476,7 +476,7 @@ describe.skipIf(!hasDb)("agent orchestrator (OpenAI mocked at the provider bound
       expect(assistant(r2).text).toMatch(/^Prenotazione effettuata\n#CC-/);
       expect(assistant(r2).text).toContain("Se è tutto corretto non devi fare nulla.");
       expect(assistant(r2).text).toContain("Se devi segnalare una variazione scrivimelo.");
-      // no conflict-report buttons after the notice (S8): a variation is written to Orietta
+      // no conflict-report buttons after the notice (S8): a variation is written to the agent
       expect(allActions(r2).find((x) => x.label === "Prenotazione esterna")).toBeUndefined();
       const [c] = await db.select().from(schema.availabilityChecks).where(and(eq(schema.availabilityChecks.structureId, s.id), eq(schema.availabilityChecks.status, "ANSWERED")));
       expect(c?.answer).toBe("yes");

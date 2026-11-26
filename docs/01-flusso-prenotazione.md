@@ -28,20 +28,20 @@
 
 ## 0. Decisioni vincolanti e regole NON più valide
 
-1. **Due fonti di disponibilità:** (A) slot affidati esplicitamente a Orietta, già liberi e prenotabili senza verifica; (B) slot ordinari la cui disponibilità è certificata dal gestore con un SÌ anonimo.
-2. La verifica di uno slot ordinario **non è una prenotazione**, non lo riserva al giocatore e non impegna lo slot verso la struttura. Il gestore conserva la facoltà di ricevere prenotazioni esterne, ma **deve comunicarle immediatamente** a Orietta.
+1. **Due fonti di disponibilità:** (A) slot affidati esplicitamente {alAgent}, già liberi e prenotabili senza verifica; (B) slot ordinari la cui disponibilità è certificata dal gestore con un SÌ anonimo.
+2. La verifica di uno slot ordinario **non è una prenotazione**, non lo riserva al giocatore e non impegna lo slot verso la struttura. Il gestore conserva la facoltà di ricevere prenotazioni esterne, ma **deve comunicarle immediatamente** {alAgent}.
 3. La stessa risposta positiva viene condivisa con **tutte le ricerche attive** che includono lo stesso campo e intervallo. Una verifica riguarda una **struttura e un formato** («hai un campo da calcio a 5 libero?»): non inviare richieste duplicate per la stessa chiave mentre una verifica identica è già in corso.
 4. **Profilo giocatore:** elenco completo delle **strutture** ordinato per preferenza; esclusioni categoriche per struttura; preferenza predefinita per prenotazione automatica oppure scelta manuale. La singola ricerca può sovrascrivere i valori del profilo senza modificarlo.
 5. **Ricerca parallela:** verificare tutte le strutture eleggibili nella ricerca, per le quali non esiste un'informazione sufficiente. Le risposte positive arrivano progressivamente. Non tornare alla sequenza rigida struttura-per-struttura.
 6. **Prenotazione automatica ON:** il *primo slot positivamente disponibile e concretamente assegnabile* fra le strutture ammesse viene prenotato automaticamente, anche se non è la preferita. È un vantaggio competitivo con lo svantaggio esplicitamente accettato dall'utente.
-7. **Prenotazione automatica OFF / manuale:** se arriva una disponibilità sulla **prima struttura effettivamente presente nella lista filtrata** per quella ricerca, Orietta prenota automaticamente: va bene **uno qualunque dei campi di quel formato** di quella struttura. Per le altre propone **«Vuoi prenotare? Sì / No»**, **una sola proposta per struttura**: il primo giocatore che conferma ottiene il campo.
+7. **Prenotazione automatica OFF / manuale:** se arriva una disponibilità sulla **prima struttura effettivamente presente nella lista filtrata** per quella ricerca, {agentNameMid} prenota automaticamente: va bene **uno qualunque dei campi di quel formato** di quella struttura. Per le altre propone **«Vuoi prenotare? Sì / No»**, **una sola proposta per struttura**: il primo giocatore che conferma ottiene il campo.
 8. Se diversi giocatori hanno lo stesso slot come prima preferenza, la priorità di assegnazione automatica è **FIFO per data/ordine di creazione della richiesta**, purché ciascuna sia ancora eleggibile. A parità di evento, processare i candidati automatici di prima scelta prima di esporre la disponibilità ai click manuali.
 9. **Niente timer di scelta, hold o opzioni esclusive:** un SÌ è un'informazione condivisa; finché non viene perfezionata una prenotazione, lo slot può essere assegnato da un'altra ricerca o occupato esternamente. Non reintrodurre countdown di selezione, prenotazioni provvisorie o scadenze arbitrarie per costringere il giocatore a scegliere.
 10. **Prenotazione atomica e unica:** dopo il commit uno slot/intervallo non può essere prenotato due volte e una ricerca non può generare due prenotazioni.
 11. **Dopo il commit**, notificare il gestore attraverso **il solo canale preferito configurato** (WhatsApp, Telegram o telefonata). Notifica con dettagli della prenotazione e dati essenziali dell'intestatario. **Nessuna approvazione preventiva e nessuna presa visione obbligatoria.**
 12. La notifica testuale non ha bottoni su WhatsApp e Telegram: «Se devi segnalare una variazione scrivimelo.» (in app resta l'azione «Segnala variazione/intervenuta occupazione esterna»). Il silenzio del gestore non è un rifiuto; il booking resta valido. Per il canale telefonico, fare un primo tentativo e **riprovare a intervalli regolari solo se nessuno risponde**, con limite operativo ed escalation di errore (niente chiamate infinite).
 13. Una segnalazione di conflitto dopo la prenotazione (chiusura, prenotazione esterna, «altro» che impedisce di giocare) **annulla subito** la prenotazione (D27), blocca l'orario in calendario e avvisa tempestivamente il giocatore con il motivo; **mai cancellazione silenziosa**. Se la ricerca d'origine aveva altre strutture gli si offre di cercare un altro campo alla stessa ora (nuova ricerca). Un problema che non impedisce di giocare è un avviso (D25). Per le sole righe `CONFLICT_REPORTED` esistenti vale ancora il flusso con alternative autorizzate dal giocatore e, senza risposta, la chiusura all'orario della partita.
-14. **Slot delegati a Orietta:** dopo esplicito passaggio di consegne di disponibilità *effettivamente libera*, Orietta prenota senza chiedere il SÌ al gestore; la notifica di avvenuta prenotazione è informativa. Il gestore non deve assegnare dall'esterno slot delegati senza aggiornare prima il calendario.
+14. **Slot delegati {alAgent}:** dopo esplicito passaggio di consegne di disponibilità *effettivamente libera*, {agentNameMid} prenota senza chiedere il SÌ al gestore; la notifica di avvenuta prenotazione è informativa. Il gestore non deve assegnare dall'esterno slot delegati senza aggiornare prima il calendario.
 15. Non sostituire queste regole con vecchie «modalità assistito/controllato/autonomo» di struttura, ACK via spunte blu WhatsApp, cascata obbligatoria di canali, o conferma del gestore per ogni prenotazione.
 16. **Il formato è obbligatorio** in ogni ricerca (`football_type_required`): il giocatore vede le strutture con almeno un campo di quel formato e il gestore viene interpellato su quel formato (D22).
 
@@ -73,7 +73,7 @@
 - Filtrare **prima** per criteri correnti ed esclusioni; mantenere l'ordine relativo della lista globale. Una struttura entra nella lista se **almeno uno dei suoi campi** supera i filtri (formato, ambiente, prezzo per campo, raggio); il suo prezzo è l'intervallo di quei campi. La prima struttura della **lista risultante** è `effectiveFirstChoice`.
 - Internamente la ricerca conserva **una opzione («gamba») per campo**, tutte con la posizione della loro struttura; giocatore, verifiche e arbitraggio ragionano sul gruppo (ricerca, struttura).
 - Se il giocatore cambia prezzo, ora, data, sport o lista dopo aver inviato la ricerca, creare una nuova ricerca (o nuova versione esplicita), non mutare silenziosamente una richiesta già inoltrata; non alterare prenotazioni concluse.
-- Le richieste vaghe espresse in linguaggio naturale sono consentite; Orietta chiede solo i dettagli davvero mancanti **prima** di chiedere disponibilità/prenotare. Orari/prezzi alternativi richiedono autorizzazione specifica.
+- Le richieste vaghe espresse in linguaggio naturale sono consentite; {agentNameMid} chiede solo i dettagli davvero mancanti **prima** di chiedere disponibilità/prenotare. Orari/prezzi alternativi richiedono autorizzazione specifica.
 - La ricerca può essere avviata da form (UC04) oppure chat o dettatura (UC02), e l'agente può rispondere con **widget interattivi** equivalenti agli input strutturati.
 - **Riepilogo e autorizzazione (UC03):** prima dell'invio il giocatore vede la modalità scelta sul modulo e la lista delle strutture con «Prima preferenza effettiva» e le alternative, di cui può cambiare ordine e selezione per questa sola ricerca senza toccare il profilo, e avvia con «Avvia ricerca disponibilità»; «Modifica» riapre il modulo.
   - La modalità si sceglie sul modulo con la casella «Prenotazione automatica» (valore iniziale: il predefinito delle preferenze) e vale solo per questa ricerca; il predefinito si cambia solo da Account → Preferenze campi.
@@ -89,7 +89,7 @@ Separare almeno questi concetti (nomi indicativi):
 | Verifica | `CHECKING` | Verifica anonima già in corso, condivisibile |
 | Slot | `VERIFIED_FREE` | Gestore ha detto SÌ: libero al momento della verifica, **non riservato** |
 | Slot | `EXTERNAL_BUSY` / `CLOSED` | Occupazione/chiusura comunicata dal gestore |
-| Slot | `DELEGATED_FREE` | Gestore ha affidato a Orietta un intervallo verificato libero |
+| Slot | `DELEGATED_FREE` | Gestore ha affidato {alAgent} un intervallo verificato libero |
 | Prenotazione | `BOOKED` | Unica assegnazione conclusa nel sistema |
 | Prenotazione | `CONFLICT_REPORTED` | Solo righe esistenti (prima di D27): gestore ha segnalato un'occupazione incompatibile, il giocatore deve autorizzare un'alternativa o annullare. Le nuove segnalazioni annullano subito |
 | Prenotazione | `CANCELLED` | Chiusa: annullata dalla struttura (`cancel_reason = structure`, D27), annullata dal giocatore (D26), sostituita da un'alternativa autorizzata, oppure annullata dopo un conflitto delle righe esistenti (conflitto `declined`) |
@@ -121,7 +121,7 @@ Separare almeno questi concetti (nomi indicativi):
 8. Risposte di verifiche obsolete, duplicate o arrivate dopo variazioni più recenti non devono riaprire campi già occupati: controllare versione/ordine eventi.
 9. **Telefonata di riserva** (D2): dopo `GESTORE_CHECK_FALLBACK_MINUTES` senza risposta parte una chiamata nelle fasce consentite, con `phase = ask` (la domanda sul formato). Dopo un sì senza scelta del campo la chiamata riparte dopo `GESTORE_FIELD_CHOICE_MINUTES` (default 10) con `phase = choose_field` e l'elenco dei campi voluti: chiede **solo quale campo**. Se la chiamata non ha esito (retry esauriti o nessuna fascia) la verifica **scade** (`EXPIRED`, `no_answer`): ogni candidato torna `UNKNOWN`, le gambe in attesa diventano `unavailable`. Una sweep fa scadere i sì rimasti senza scelta da più di un'ora e senza chiamate in coda.
 
-Il gestore è tenuto a notificare a Orietta le **prenotazioni esterne** anche dopo un SÌ, fino alla prenotazione conclusa. Può farlo via app/calendario, chat, WhatsApp, Telegram o voce.
+Il gestore è tenuto a notificare {alAgent} le **prenotazioni esterne** anche dopo un SÌ, fino alla prenotazione conclusa. Può farlo via app/calendario, chat, WhatsApp, Telegram o voce.
 
 ## 5. Arbitraggio e assegnazione di un campo
 
@@ -169,31 +169,31 @@ Se la prenotazione è valida, il gestore **non deve fare nulla**. Non serve puls
 
 ### 6.2 Politica per canale
 
-- **WhatsApp:** messaggio senza bottoni (D30); messaggio libero dentro la finestra di 24 ore, template approvato fuori (D36); la variazione si scrive a Orietta; webhook autenticato e idempotente. I template storici con il bottone `cfl:` restano gestiti.
-- **Telegram:** messaggio senza pulsanti inline (D30); la variazione si scrive a Orietta; il callback `cfl:` dei messaggi già consegnati resta gestito; verificare mittente/struttura autorizzati.
-- **Telefono:** **un tentativo iniziale** al numero configurato; Orietta legge i dati della prenotazione e chiede solo di segnalare eventuali variazioni (non una conferma di default). **Solo se nessuno risponde**, pianificare altri tentativi distanziati, fino a una soglia operativa configurabile e poi segnalare l'irraggiungibilità. Se il gestore risponde, considerare eseguita la chiamata informativa; una contestazione vocale avvia l'incidente.
+- **WhatsApp:** messaggio senza bottoni (D30); messaggio libero dentro la finestra di 24 ore, template approvato fuori (D36); la variazione si scrive {alAgent}; webhook autenticato e idempotente. I template storici con il bottone `cfl:` restano gestiti.
+- **Telegram:** messaggio senza pulsanti inline (D30); la variazione si scrive {alAgent}; il callback `cfl:` dei messaggi già consegnati resta gestito; verificare mittente/struttura autorizzati.
+- **Telefono:** **un tentativo iniziale** al numero configurato; {agentNameMid} legge i dati della prenotazione e chiede solo di segnalare eventuali variazioni (non una conferma di default). **Solo se nessuno risponde**, pianificare altri tentativi distanziati, fino a una soglia operativa configurabile e poi segnalare l'irraggiungibilità. Se il gestore risponde, considerare eseguita la chiamata informativa; una contestazione vocale avvia l'incidente.
 - Nessuna cascata automatica WhatsApp → Telegram → telefono solo perché non si è premuto il pulsante. Errori tecnici di invio vanno loggati e portati all'attenzione operativa senza duplicare booking. Unica eccezione: se il provider **rifiuta** definitivamente un invio (`check.request` o `booking.notice`, messaggio mai consegnato), l'invio viene ritentato sugli altri canali attivi e verificati dello stesso gestore (una volta ciascuno, nell'ordine WhatsApp → Telegram → Email); il telefono non è mai destinazione di questo ripiego. Evento di audit `notification.channel_fallback`.
-- Per slot **delegati a Orietta**, la notifica è **puramente informativa**: non richiede approvazione né presa visione; il gestore può comunque segnalare un'anomalia tramite i normali canali di comunicazione.
+- Per slot **delegati {alAgent}**, la notifica è **puramente informativa**: non richiede approvazione né presa visione; il gestore può comunque segnalare un'anomalia tramite i normali canali di comunicazione.
 
-## 7. Gestore: delega esplicita di slot a Orietta
+## 7. Gestore: delega esplicita di slot {alAgent}
 
 ### 7.1 Attivazione
 
 Canali gestore: comando chat/voce oppure interazione diretta col calendario.
 
-Esempio: «Orietta, domani affidati il campo 7 dalle 18 alle 22:30». L'agente risolve struttura/campo/data/fascia, **mostra/elenca gli slot realmente liberi**, segnala collisioni ed eventuali ambiguità e chiede conferma della **modifica di delega** quando necessario. Il gestore non sta approvando singole prenotazioni ma autorizzando una politica di gestione futura.
+Esempio: «{agentName}, domani affidati il campo 7 dalle 18 alle 22:30». L'agente risolve struttura/campo/data/fascia, **mostra/elenca gli slot realmente liberi**, segnala collisioni ed eventuali ambiguità e chiede conferma della **modifica di delega** quando necessario. Il gestore non sta approvando singole prenotazioni ma autorizzando una politica di gestione futura.
 
 - Delegare solo intervalli non già occupati; **non sovrascrivere** prenotazioni, chiusure e blocchi.
 - Registrare attore, istante, intervallo e perimetro della delega; per ricorrenze, gestire singole eccezioni e collisioni.
 - Durante la delega, slot liberi sono `DELEGATED_FREE` e prenotabili immediatamente.
-- Il gestore deve consultare/aggiornare Orietta **prima** di assegnare esternamente un intervallo delegato.
+- Il gestore deve consultare/aggiornare {agentNameMid} **prima** di assegnare esternamente un intervallo delegato.
 - Revoca: cambia la gestione soltanto degli **slot futuri e ancora liberi**; non annulla booking già conclusi. Eventuali prenotazioni esterne o chiusure segnalate prevalgono sulla disponibilità delegata.
 - Dove una fascia è delegata, le nuove ricerche non richiedono verifica anonima al gestore.
 
 ### 7.2 Azioni sul calendario
 
-- Vista giorno/settimana per struttura e campo; stati visibili e distinguibili: sconosciuto/da verificare, libero verificato, affidato a Orietta, occupato/prenotato, chiuso, conflitto.
-- Comando «Affida a Orietta» su singolo slot, selezione multipla, intervallo e ricorrenza opzionale; «Riprendi controllo» per liberi ancora delegati.
+- Vista giorno/settimana per struttura e campo; stati visibili e distinguibili: sconosciuto/da verificare, libero verificato, affidato {alAgent}, occupato/prenotato, chiuso, conflitto.
+- Comando «Affida {alAgent}» su singolo slot, selezione multipla, intervallo e ricorrenza opzionale; «Riprendi controllo» per liberi ancora delegati.
 - Log delle modifiche, origine della prenotazione (C'è Campo / esterna), ricerca e correzione, canale preferito del gestore.
 - Gli stessi comandi devono essere eseguibili via linguaggio naturale, con conferma esplicita per cambiamenti ambigui o massivi.
 
@@ -240,7 +240,7 @@ Le chiavi di idempotenza si consumano **dopo** i controlli di stato (un rifiuto 
 
 Al `start_at` di una prenotazione (qualsiasi stato) e di una ricerca finita senza prenotazione (`NO_AVAILABILITY`, annullata, ancora aperta: la ricerca che ha prodotto una prenotazione si segna con lei) si ripuliscono contesto, messaggi e memoria della sessione, esito buono o no. Le chat coinvolte sono tutte quelle (PWA, WhatsApp, Telegram) del giocatore e, per le prenotazioni, dei gestori della struttura (responsabile e membri con ruolo gestore). Tre livelli, dentro la coda dei turni di ogni chat:
 1. **Sempre**: spurgo mirato dello scope (`purgeScopeFor`): azioni in sospeso, proposte, opzioni numerate, `lastNotice`, chiavi `booked:`/`notice:`/`exhausted:` e note che citano quella prenotazione, ricerca o le sue opzioni. Le tracce di altre partite restano. Bozza e riepilogo non hanno un id di partita e non si toccano.
-2. **Memoria di Orietta**: conversazione OpenAI cancellata, `openaiConversationId = null`, **tutte** le note azzerate (ciò che è ancora vivo torna dal contesto del DB, S4), in un'unica scrittura. Solo se la chat è **quieta**: ultima attività (il più recente tra `lastActivityAt` e l'ultimo messaggio in cronologia) oltre 15 minuti fa e nessuna proposta, bozza o riepilogo **recenti** (bloccano solo finché la chat non è ferma da 2 ore; le proposte scadute dopo 3 giorni vengono tolte). Altrimenti `scope.cleanupDue = true` e lo sweep riprova al minuto successivo, dalle chat ferme da più tempo. Il lavoro di pulizia non conta come attività.
+2. **Memoria {delAgent}**: conversazione OpenAI cancellata, `openaiConversationId = null`, **tutte** le note azzerate (ciò che è ancora vivo torna dal contesto del DB, S4), in un'unica scrittura. Solo se la chat è **quieta**: ultima attività (il più recente tra `lastActivityAt` e l'ultimo messaggio in cronologia) oltre 15 minuti fa e nessuna proposta, bozza o riepilogo **recenti** (bloccano solo finché la chat non è ferma da 2 ore; le proposte scadute dopo 3 giorni vengono tolte). Altrimenti `scope.cleanupDue = true` e lo sweep riprova al minuto successivo, dalle chat ferme da più tempo. Il lavoro di pulizia non conta come attività.
 3. **Cronologia visibile** (`chat_messages`, come `/nuova`): solo se la chat è quieta **e** la persona non ha **nient'altro in programma**: giocatore = nessuna ricerca né prenotazione con `start_at` futuro, in **qualsiasi stato** (anche annullata con l'offerta di un altro campo o senza disponibilità: ognuna si pulisce al proprio orario e l'ultima a finire svuota la chat); gestore = nessuna prenotazione futura nelle sue strutture e nessuna verifica in attesa. Un gestore senza prenotazioni future né verifiche in attesa vede quindi l'intera chat svuotata all'avvio dell'ultima partita. Altrimenti la cronologia resta. Su WhatsApp/Telegram si cancella solo la nostra copia e la memoria. Dopo il wipe si pubblica `chat.message` e la PWA si ricarica.
 
 Lo spurgo toglie anche le azioni che puntano a una proposta tolta e quelle sulle verifiche collegate alla ricerca (`checkId`, `lastNotice`, chiavi `check:`).
@@ -320,7 +320,7 @@ Ogni evento con costo di provider è collegato a un'operazione (`07-reportistica
 flowchart TD
     A[Giocatore invia ricerca e snapshot preferenze] --> B[Filtri ed esclusioni, lista ordinata]
     B --> C[Verifica parallela delle strutture eleggibili per il formato]
-    C --> D{Slot affidato a Orietta?}
+    C --> D{Slot affidato all'agente?}
     D -- Sì --> F[Disponibilità immediata]
     D -- No --> E{Disponibilità già nota?}
     E -- No --> V[Verifica anonima condivisa col gestore]

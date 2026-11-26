@@ -18,7 +18,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 - **Backend:** POST /api/chat, POST /api/chat/transcribe
 
 - 01 / Una partita, due parole.
-- 02 / Detta a Orietta
+- 02 / Detta {alAgent}
 - Chat giocatore
 
 ## UC 03 · Giocatore · Riepilogo e modalità
@@ -112,12 +112,12 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 - 02 / Le tue partite
 - Storico
 
-## UC 12 bis · Giocatore · Annullare la prenotazione con Orietta
+## UC 12 bis · Giocatore · Annullare la prenotazione {conAgent}
 
 - **Canale:** chat (PWA, WhatsApp, Telegram)
 - **Regola:** 01 §8 (annullamento del giocatore); D26
 - **Comandi:** strumento `cancel_booking` (codice, oppure l'unica prenotazione attiva non ancora iniziata, altrimenti `which_booking`), azioni `p_booking_cancel` («Annulla la prenotazione», chiave di autorizzazione `cancel:<bookingId>`) e `p_booking_keep` («No, la tengo»)
-- Orietta mostra la scheda della prenotazione e chiede conferma; annulla solo dopo il tocco o un «sì» esplicito e risponde «Prenotazione annullata. Ho avvisato la struttura.». Le azioni e le proposte su quella prenotazione escono da tutte le chat del giocatore.
+- {agentName} mostra la scheda della prenotazione e chiede conferma; annulla solo dopo il tocco o un «sì» esplicito e risponde «Prenotazione annullata. Ho avvisato la struttura.». Le azioni e le proposte su quella prenotazione escono da tutte le chat del giocatore.
 
 ## UC 13 · Gestore · Verifica anonima
 
@@ -335,7 +335,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 - **Backend:** POST /api/gestore/delegations {single}
 
 - 01 / Slot selezionato
-- 02 / Stai affidando a Orietta
+- 02 / Stai affidando {alAgent}
 - 03 / Delega attiva
 
 ## UC 32 · Gestore · Delega multipla e collisioni
@@ -371,7 +371,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 - **Regola:** 03 §4–5
 - **Backend:** job retry chiamata Telnyx
 
-- 01 / Orietta ti informa
+- 01 / {agentName} ti informa
 - 02 / Nessuna risposta
 
 ## UC 36 · Calendario · Settimana e selezione
@@ -389,7 +389,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 - **Regola:** 01 §8 (spostamento con consenso); D29
 - **Backend:** POST /api/bookings/:id/move-requests `{startAt, note?}` (header `idempotency-key`), POST /api/move-requests/:id/cancel; la vista della prenotazione porta `moveRequest`; eventi `booking.updated`, `calendar.updated`
 - Dal dettaglio di una prenotazione `BOOKED` non iniziata: azione secondaria «Sposta la partita» dopo «Apri indicazioni». Titolo «Sposta la partita»; campi «Giorno» e «Ora» (partono dall'orario attuale) e «Messaggio per la struttura» (facoltativo, 300 caratteri); nota «La richiesta va alla struttura. Finché non risponde la prenotazione resta com'è.»; comando «Invia richiesta». Errori: «Quell'orario non è libero.», «C'è già una richiesta in attesa.». Esito: «Richiesta inviata.» e ritorno al dettaglio.
-- Con Orietta: strumento `request_move` (data e ora), proposta «Invia richiesta» (chiave `move:<proposalId>`), risposta «Richiesta inviata. Ti avviso appena risponde.».
+- {conAgent}: strumento `request_move` (data e ora), proposta «Invia richiesta» (chiave `move:<proposalId>`), risposta «Richiesta inviata. Ti avviso appena risponde.».
 - Richiesta in attesa: «Hai chiesto di spostare a {slot}. In attesa della struttura.» e «Ritira la richiesta» (terziario); l'azione «Sposta la partita» non c'è finché la richiesta è aperta.
 
 - 01 / Dettaglio con «Sposta la partita»
@@ -402,7 +402,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 - **Regola:** 01 §8; 03 §4; D29
 - **Backend:** POST /api/move-requests/:id/answer `{answer: accept|decline, reason?}`; evento `move.requested` (push come per una verifica)
 - Banner: «Il giocatore chiede di spostare a {slot}.» (più «Prezzo: {prezzo}.» se cambia e «Messaggio: {testo}»), «Accetta lo spostamento» (primario) e «Rifiuta» (secondario); toast «Spostamento accettato.» / «Richiesta rifiutata.» / «Quell'orario non è più libero.».
-- Con Orietta (WhatsApp, Telegram, PWA): «Rispondimi sì o no.» sull'avviso al gestore, «Ti va bene? Dimmi sì o no.» a quello del giocatore (D37; sui canali di testo le scelte non hanno numeri e si risolvono a parole solo se la risposta è inequivocabile, altrimenti decide il modello); strumento `answer_move_request`, accettare solo dopo il «sì» (chiave `moveans:<requestId>:accept`).
+- {conAgent} (WhatsApp, Telegram, PWA): «Rispondimi sì o no.» sull'avviso al gestore, «Ti va bene? Dimmi sì o no.» a quello del giocatore (D37; sui canali di testo le scelte non hanno numeri e si risolvono a parole solo se la risposta è inequivocabile, altrimenti decide il modello); strumento `answer_move_request`, accettare solo dopo il «sì» (chiave `moveans:<requestId>:accept`).
 - Calendario: il nuovo orario compare come evento «Spostamento in attesa · #CODICE», senza «Modifica evento» né «Gestisci disdetta».
 
 - 01 / Banner con «Accetta lo spostamento» e «Rifiuta»
@@ -414,18 +414,18 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 - **Regola:** 01 §8 (S7); D29
 - **Backend:** POST /api/gestore/bookings/:id/move-requests `{startAt, fieldId?, note?}`, POST /api/move-requests/:id/cancel
 - Titolo «Proponi un altro orario»; «Giorno», «Ora», «Campo» (radio, solo con più campi dello stesso formato), «Messaggio per il giocatore» (facoltativo, 300); nota «Il nuovo orario resta bloccato finché il giocatore risponde. Se rifiuta, la prenotazione resta com'è.»; «Invia richiesta». Dettaglio: «Hai proposto {slot}. In attesa della risposta del giocatore.» e «Ritira la proposta».
-- Con Orietta: `request_move` (data, ora, campo), proposta «Invia richiesta» (`move:<proposalId>`).
+- {conAgent}: `request_move` (data, ora, campo), proposta «Invia richiesta» (`move:<proposalId>`).
 
 ## UC 40 · Giocatore · Risponde alla richiesta della struttura
 
 - **Route PWA:** /storico/:bookingId (banner)
 - **Regola:** 01 §8 (S7); D29, D14 (eccezione: chiamata)
 - **Backend:** POST /api/move-requests/:id/answer `{answer, reason?}`; tool vocale `answer-move-request` (attore giocatore)
-- Banner «La struttura chiede di spostare la partita a {slot}[ · {campo}][ · {prezzo}].» con messaggio, «Accetta lo spostamento» (primario) e «Rifiuta». Con Orietta: «sì»/«no» all'avviso, strumento `answer_move_request` (accettare solo dopo il «sì», `moveans:<requestId>:accept`). Se non risponde: chiamata sul suo telefono (09-21). Se la struttura ritira la proposta, il nuovo orario non è più libero o la proposta scade, il banner sparisce e l'avviso «Esito dello spostamento» dice che la prenotazione resta com'è.
+- Banner «La struttura chiede di spostare la partita a {slot}[ · {campo}][ · {prezzo}].» con messaggio, «Accetta lo spostamento» (primario) e «Rifiuta». {conAgent}: «sì»/«no» all'avviso, strumento `answer_move_request` (accettare solo dopo il «sì», `moveans:<requestId>:accept`). Se non risponde: chiamata sul suo telefono (09-21). Se la struttura ritira la proposta, il nuovo orario non è più libero o la proposta scade, il banner sparisce e l'avviso «Esito dello spostamento» dice che la prenotazione resta com'è.
 
 ## Componenti
 
-- Chat / Orietta
+- Chat / {agentName}
 - Chat / Giocatore
 - Risultato / pending
 - Risultato / available

@@ -1,5 +1,5 @@
 /**
- * S7 (Trello #79/#80): Orietta e lo spostamento chiesto dal GESTORE. Il gestore propone («Invia richiesta», `move:<proposalId>`, anche un
+ * S7 (Trello #79/#80): L'agente e lo spostamento chiesto dal GESTORE. Il gestore propone («Invia richiesta», `move:<proposalId>`, anche un
  * altro campo con il suo prezzo), il giocatore risponde con `answer_move_request` (accettare solo con la conferma `moveans:<id>:accept`,
  * rifiutare no): un «sì» scritto dopo l'avviso passa dall'azione silenziosa di S4 e dalla regola «waiting».
  */
@@ -56,7 +56,7 @@ const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const hhmm = (d: Date) => new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", hour: "2-digit", minute: "2-digit" }).format(d);
 const romeYmd = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 
-describe.skipIf(!hasDb)("S7: Orietta e lo spostamento chiesto dal gestore", () => {
+describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () => {
   const worlds: World[] = [];
   const world = () => {
     const w = new World();

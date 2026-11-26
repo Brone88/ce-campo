@@ -1,5 +1,5 @@
 /**
- * S6a (Trello #79/#80): Orietta e lo spostamento della partita chiesto dal giocatore. Il giocatore propone («Invia richiesta»,
+ * S6a (Trello #79/#80): L'agente e lo spostamento della partita chiesto dal giocatore. Il giocatore propone («Invia richiesta»,
  * `move:<proposalId>`), la struttura risponde con `answer_move_request` (accettare solo con la conferma `moveans:<id>:accept`,
  * rifiutare verificato dal dominio). Strumenti nascosti col flag spento; il prompt e l'ultimo avviso vedono la richiesta.
  */
@@ -53,7 +53,7 @@ const find = (r: TurnResult, label: string) => {
 const phoneNo = () => `+39333${Math.floor(1000000 + Math.random() * 8999999)}`;
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
-describe.skipIf(!hasDb)("S6a: Orietta e lo spostamento della partita", () => {
+describe.skipIf(!hasDb)("S6a: L'agente e lo spostamento della partita", () => {
   const worlds: World[] = [];
   const world = () => {
     const w = new World();

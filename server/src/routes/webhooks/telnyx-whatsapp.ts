@@ -210,7 +210,7 @@ async function handleButton(buttonId: string, from: string, userId: string, mess
       else if (res.status === "stale" || res.status === "rejected") await sendWhatsAppText(from, "Verifica non più attiva.");
       else await sendRecorded(from, userId, res.booked);
     } else if ((m = /^cfl:([0-9a-f-]{36})$/.exec(buttonId))) {
-      // niente bottoni dei motivi: si scrive a Orietta, che sa di quale prenotazione si parla (`lastNotice`)
+      // niente bottoni dei motivi: si scrive all'agente, che sa di quale prenotazione si parla (`lastNotice`)
       const r = await resolveGestoreConfirmTap(m[1]!, userId, actor.role === "gestore" ? "gestore" : "player", "whatsapp");
       if (r.kind === "confirm") {
         const { recordGestoreVariationPrompt } = await import("../../agent");

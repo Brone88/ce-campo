@@ -62,7 +62,7 @@ const CONFLICT_REASONS: Record<string, { reason: "already_busy" | "closure" | "o
   o: { reason: "other", label: "Altro" },
 };
 
-/** The reply to a «sì» that booked the slot is the booking notice itself, (no buttons: a variation is written to Orietta). */
+/** The reply to a «sì» that booked the slot is the booking notice itself, (no buttons: a variation is written to the agent). */
 async function sendRecorded(chatId: string, userId: string, booked?: { bookingId: string }): Promise<void> {
   // a reply that cannot be delivered queues the regular notice instead (the gestore must learn of the booking)
   if (booked && (await deliverBookedReply(booked.bookingId, async (n) => void (await sendMessage(chatId, n.text))))) {
@@ -121,7 +121,7 @@ async function handleCallback(update: TgUpdate): Promise<void> {
       else if (res.status === "stale" || res.status === "rejected") await sendMessage(chatId, "Verifica non più attiva.");
       else await sendRecorded(chatId, userId, res.booked);
     } else if ((m = /^cfl:([0-9a-f-]{36})$/.exec(data))) {
-      // niente bottoni dei motivi: si scrive a Orietta, che sa di quale prenotazione si parla (`lastNotice`)
+      // niente bottoni dei motivi: si scrive all'agente, che sa di quale prenotazione si parla (`lastNotice`)
       const r = await resolveGestoreConfirmTap(m[1]!, userId, role, "telegram");
       await done();
       if (r.kind === "confirm") {

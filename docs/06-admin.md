@@ -4,7 +4,7 @@ Fonti, in ordine di precedenza: decisioni di progetto (piano "Decisioni prese") 
 
 Per testi e layout fa fede l'admin implementato (D5); il mockup è un prototipo misto: si ignorano wallet, abbonamenti giocatore, link email e la pagina "Note di progetto" (rimossa).
 
-Segnaposto per il copy: `{agentName}` (env `AGENT_NAME`) e `{serviceName}` (env `BRAND_SERVICE_NAME`). Nel mockup compaiono come «Orietta» e «Digital Mop»; vanno sempre sostituiti dal segnaposto, mai scritti letterali.
+Segnaposto per il copy: `{agentName}` (env `AGENT_NAME`) e `{serviceName}` (env `BRAND_SERVICE_NAME`). Nel mockup compaiono con nomi d'esempio; vanno sempre sostituiti dal segnaposto, mai scritti letterali.
 
 ## 1. Cosa cambia rispetto al piano ADM
 
@@ -342,7 +342,7 @@ Disponibilità
 - [ ] La tab «Disponibilità» mostra gli stati UNKNOWN, CHECKING, VERIFIED_FREE, EXTERNAL_BUSY, CLOSED, DELEGATED_FREE, BOOKED, CONFLICT_REPORTED con fonte e ultima verifica; non ha azioni di scrittura.
 
 Branding e copy
-- [ ] Nessuna occorrenza letterale di «Orietta», «C'è Campo» o «Digital Mop» nel codice della UI admin: il nome viene da `/api/config`.
+- [ ] Nessuna occorrenza letterale del nome dell'agente o del servizio nel codice della UI admin: il nome viene da `/api/config`.
 - [ ] Il testo "Note di progetto" non è presente; il copy coincide con le citazioni di questo documento tranne le righe esplicitamente riscritte.
 
 ## 15. Contraddizioni e punti aperti

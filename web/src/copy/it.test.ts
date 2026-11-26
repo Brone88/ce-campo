@@ -34,13 +34,13 @@ describe("catalogo dei testi", () => {
 describe("forme del nome dell'agente", () => {
   const render = (key: Parameters<typeof t>[0], name: string, gender: "m" | "f" = "f") => t(key, agentForms(name, gender));
 
-  test("con «Orietta» le frasi restano quelle di sempre", () => {
-    expect(render("composer.placeholder", "Orietta")).toBe("Scrivi a Orietta…");
-    expect(render("chat.heading", "Orietta")).toBe("Chat con Orietta");
-    expect(render("gestore.home.impostazioni-di-agentname", "Orietta")).toBe("Impostazioni di Orietta");
-    expect(render("gestore.subscription.agentname-e-attiva-per-la-tua-strutt", "Orietta")).toBe("Orietta è attiva per la tua struttura.");
-    expect(render("gestore.channels.quando-puo-chiamarti-agentname", "Orietta")).toBe("Quando può chiamarti Orietta?");
-    expect(render("gestore.call.agentname-ti-informa", "Orietta")).toBe("Orietta ti informa");
+  test("con un nome senza articolo («Ada») le frasi restano quelle di sempre", () => {
+    expect(render("composer.placeholder", "Ada")).toBe("Scrivi a Ada…");
+    expect(render("chat.heading", "Ada")).toBe("Chat con Ada");
+    expect(render("gestore.home.impostazioni-di-agentname", "Ada")).toBe("Impostazioni di Ada");
+    expect(render("gestore.subscription.agentname-e-attiva-per-la-tua-strutt", "Ada")).toBe("Ada è attiva per la tua struttura.");
+    expect(render("gestore.channels.quando-puo-chiamarti-agentname", "Ada")).toBe("Quando può chiamarti Ada?");
+    expect(render("gestore.call.agentname-ti-informa", "Ada")).toBe("Ada ti informa");
   });
 
   test("con «Il Joker» articolo e genere concordano", () => {

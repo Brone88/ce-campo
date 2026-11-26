@@ -20,7 +20,7 @@ const me = (role: "player" | "gestore") => ({
   canBook: true,
   primaryChannel: "phone",
   authMethods: [],
-  structures: role === "gestore" ? [{ id: uuid(2), name: "Orietta", status: "active", serviceState: "trial" }] : [],
+  structures: role === "gestore" ? [{ id: uuid(2), name: "Sporting Centro", status: "active", serviceState: "trial" }] : [],
 });
 
 function stubFetch(handler: (url: string, init?: RequestInit) => unknown) {
@@ -73,16 +73,16 @@ describe("eliminazione account", () => {
   });
 
   test("il gestore vede il nome della struttura nel testo", () => {
-    renderApp("/account", account("gestore", "Orietta"));
+    renderApp("/account", account("gestore", "Sporting Centro"));
     fireEvent.click(screen.getByRole("button", { name: "Elimina account" }));
     const dialog = screen.getByRole("dialog", { name: "Eliminare il tuo account?" });
     expect(dialog).toHaveTextContent("ACCOUNT GESTORE");
-    expect(dialog).toHaveTextContent("Orietta smetterà di accettare nuove operazioni per la struttura.");
+    expect(dialog).toHaveTextContent("Sporting Centro smetterà di accettare nuove operazioni per la struttura.");
   });
 
   test("«Conferma eliminazione» chiama DELETE /api/me, svuota la sessione e porta a /account/eliminato", async () => {
     const f = stubFetch(() => ({ ok: true }));
-    const qc = renderApp("/account", [account("gestore", "Orietta"), sent]);
+    const qc = renderApp("/account", [account("gestore", "Sporting Centro"), sent]);
     qc.setQueryData(ME_KEY, me("gestore"));
     qc.setQueryData(["gestore", "calendar"], { x: 1 });
     fireEvent.click(screen.getByRole("button", { name: "Elimina account" }));

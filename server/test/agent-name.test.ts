@@ -12,16 +12,16 @@ describe("agentForms", () => {
       agentO: "o",
     });
   });
-  it("«Orietta»: nome proprio, genere dal parametro (predefinito f)", () => {
-    expect(agentForms("Orietta")).toEqual({
-      agentName: "Orietta",
-      agentNameMid: "Orietta",
-      alAgent: "a Orietta",
-      delAgent: "di Orietta",
-      conAgent: "con Orietta",
+  it("«Ada»: nome proprio, genere dal parametro (predefinito f)", () => {
+    expect(agentForms("Ada")).toEqual({
+      agentName: "Ada",
+      agentNameMid: "Ada",
+      alAgent: "a Ada",
+      delAgent: "di Ada",
+      conAgent: "con Ada",
       agentO: "a",
     });
-    expect(agentForms("Orietta", "m").agentO).toBe("o");
+    expect(agentForms("Ada", "m").agentO).toBe("o");
   });
   it("«Lo Gnomo»", () => {
     const f = agentForms("Lo Gnomo");
