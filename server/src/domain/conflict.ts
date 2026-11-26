@@ -174,6 +174,8 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
     entityId: booking.id,
     actorUserId: p.actor.userId,
     actorRole: p.actor.role,
+    channel: p.actor.channel,
+    structureId: booking.structureId,
     payload: {
       conflictId,
       reason: p.reason,

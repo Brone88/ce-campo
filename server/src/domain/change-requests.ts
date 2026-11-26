@@ -504,6 +504,8 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
       entityId: fresh.id,
       actorUserId: requesterId,
       actorRole: input.actor.role,
+      channel: input.actor.channel,
+      structureId: fresh.structureId,
       payload: { requestId, requestedBy, toFieldId, toStartAt: toStart, toEndAt: toEnd, toPriceCents },
     });
     bookingEvent(c, fresh);
@@ -579,6 +581,8 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
         entityId: booking.id,
         actorUserId: input.actor.userId,
         actorRole: input.actor.role,
+        channel: input.actor.channel,
+        structureId: req.structureId,
         payload: { requestId: req.id, reason: why },
       });
       reevaluateAfter(c, reopened);
@@ -654,6 +658,8 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
       entityId: booking.id,
       actorUserId: input.actor.userId,
       actorRole: input.actor.role,
+      channel: input.actor.channel,
+      structureId: req.structureId,
       payload: {
         requestId: req.id,
         from: { fieldId: req.fromFieldId, startAt: req.fromStartAt, endAt: req.fromEndAt, priceCents: booking.priceCents },

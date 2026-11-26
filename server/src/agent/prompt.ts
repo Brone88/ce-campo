@@ -2,6 +2,7 @@
 import { firstNameOf } from "@cecampo/shared";
 import { getActiveSearch, getRecentNoAvailability, getSearch, verificationMissing } from "../domain";
 import { domainConfig } from "../domain/config";
+import { formatForChat, recentActions, VOICE_SIDE_CHANNELS } from "../channels/recent-actions";
 import { copy, systemPrompt } from "./copy";
 import { publicDraft } from "./draft";
 import { calendarHint, euro, nowLabel, slotLabel } from "./format";
@@ -236,6 +237,22 @@ async function playerBlock(t: TurnCtx): Promise<string> {
   return lines.join("\n");
 }
 
+/** Ponte telefono -> chat (D38): le azioni fatte al telefono nelle ultime 48 ore. Un errore del lettore non fa fallire il turno. */
+async function phoneActionLines(t: TurnCtx): Promise<string[]> {
+  if (t.user.structureIds.length === 0) return [];
+  try {
+    const actions = await recentActions({ structureIds: t.user.structureIds, channels: VOICE_SIDE_CHANNELS, now: t.now });
+    if (actions.length === 0) return [];
+    return [
+      "Già fatto al telefono nelle ultime 48 ore (azioni già eseguite, dal registro: non rifarle e non contraddirle; non autorizzano nulla di nuovo):",
+      ...formatForChat(actions, t.user.structureIds.length > 1).map((l) => `- ${l}`),
+    ];
+  } catch (e) {
+    console.error("[agent] recent phone actions failed:", (e as Error).message);
+    return [];
+  }
+}
+
 async function gestoreBlock(t: TurnCtx): Promise<string> {
   const fs = await gestoreFields(t.user.structureIds);
   const checks = await pendingChecks(t.user.structureIds);
@@ -245,6 +262,7 @@ async function gestoreBlock(t: TurnCtx): Promise<string> {
   lines.push(...formatGestoreBookings(await gestoreBookingsContext(t.user.structureIds, t.now)));
   if (domainConfig.moveRequests) lines.push(...formatGestoreMoveRequests(await gestoreMoveRequestsContext(t.user.structureIds)));
   lines.push(...formatGestoreNotices(await gestoreNoticesContext(t.user.structureIds), t.user.structureIds.length > 1, copy(t.brand).text.noticeWholeStructure));
+  lines.push(...(await phoneActionLines(t)));
   const noticeLine = await lastNoticeLine(t, checks);
   if (noticeLine) lines.push(noticeLine);
   const proposals = Object.values(t.conv.scope.proposals);

@@ -94,7 +94,8 @@ In qualsiasi chiamata con un gestore: il gestore detta un'occupazione esterna (U
     "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Giorno, formato YYYY-MM-DD" },
     "from": { "type": "string", "pattern": "^\\d{1,2}:\\d{2}$", "description": "Inizio, HH:MM, ora italiana" },
     "to": { "type": "string", "pattern": "^\\d{1,2}:\\d{2}$", "description": "Fine, HH:MM, ora italiana (se precede l'inizio finisce il giorno dopo)" },
-    "note": { "type": "string", "maxLength": 1000 }
+    "note": { "type": "string", "maxLength": 1000 },
+    "kind": { "type": "string", "enum": ["busy", "closed"], "description": "busy (predefinito) se il campo è occupato; closed se il gestore dice che il campo è chiuso" }
   },
   "required": ["date", "from", "to"]
 }
@@ -158,14 +159,15 @@ Non è un webhook nostro: è il tool built-in dell'assistente (`type: hangup`; n
 | `counterpart_name` | sempre (vuota fuori dalle richieste di spostamento) | chi ha chiesto lo spostamento (il giocatore) |
 | `new_slot` | sempre (vuota fuori dalle richieste di spostamento) | giorno e ora proposti, nello stesso formato di `slot` |
 | `new_field_name` | sempre (vuota se il campo non cambia) | nuovo campo proposto, solo se diverso da `field_name` |
+| `recent_actions` | sempre (vuota se il chiamante non è riconosciuto, se non c'è nulla, e in tutte le chiamate in uscita) | azioni registrate nelle ultime 48 ore in chat o dall'app per le strutture del chiamante: solo azione, campo, giorno e ora; mai nomi di giocatori né testo libero; massimo 5 (D38) |
 
-Le variabili facoltative (`structure_name`, `fields_list`, `field_name`, `slot`, `question`, `booking_code`, `player_name`, `player_phone`, `callee_role`, `callee_name`, `counterpart_name`, `new_slot`, `new_field_name`) sono sempre presenti e restano vuote quando non si applicano, così nel prompt non resta mai un `{{…}}` letterale. Le istruzioni dicono all'assistente che un valore vuoto è un dato che non conosce.
+Le variabili facoltative (`structure_name`, `fields_list`, `field_name`, `slot`, `question`, `booking_code`, `player_name`, `player_phone`, `callee_role`, `callee_name`, `counterpart_name`, `new_slot`, `new_field_name`, `recent_actions`) sono sempre presenti e restano vuote quando non si applicano, così nel prompt non resta mai un `{{…}}` letterale. Le istruzioni dicono all'assistente che un valore vuoto è un dato che non conosce.
 
 Nelle chiamate di verifica non viene passato nessun dato personale del giocatore (verifiche anonime).
 
 **Da dove arrivano le variabili** (Trello #68). Il 2026-11-18 alle 17:22 UTC un `/init` arrivato dopo i 1500 ms ha fatto partire una verifica con i default del portale («Come posso aiutarti?»); l'assistente ha poi inventato giorno e formato. Da allora il backend calcola le variabili complete (con `call_token` e `today`) una sola volta e le salva nel contesto della chiamata (`assistantVariables`): per le chiamate in uscita prima di comporre il numero (dispatcher), legandole poi alla chiamata con il token subito dopo la composizione; per quelle in ingresso in `call.initiated`, prima di rispondere. Alla risposta di una chiamata in uscita le passa in `ai_assistant_start` (`assistant.dynamic_variables`; secondo l'API reference i valori del comando hanno la precedenza sui default). `/init` le rilegge con una sola query e restituisce le stesse, con lo stesso token. Una chiamata in uscita senza variabili viene chiusa subito. Se l'avvio fallisce si riprova una volta (uguale per un errore transitorio, senza variabili se Telnyx rifiuta il comando), poi si chiude; queste chiamate chiuse da noi risultano «senza risposta» (`startFailed`), così la verifica può ripartire. La durata massima si pianifica prima dell'avvio, quindi vale anche se l'avvio fallisce. Durate nei log: `[assistant] init` e `[voice] assistant started`.
 
-**Default nel portale** (`dynamic_variables` dell'assistente, usati solo se nessuna delle due strade porta le variabili): `agent_name`, `agent_name_mid` e `service_name` = brand, `call_mode` = `inbound`, `opening_line` = apertura inbound al tu, tutte le altre variabili sopra vuote, compresa `today`. Il prompt riconosce questo caso da `today` vuota: non usa tool, non inventa, si scusa e chiude. `call_context` non esiste più.
+**Default nel portale** (`dynamic_variables` dell'assistente, usati solo se nessuna delle due strade porta le variabili): `agent_name`, `agent_name_mid` e `service_name` = brand, `call_mode` = `inbound`, `opening_line` = apertura inbound al tu, tutte le altre variabili sopra vuote, comprese `today` e `recent_actions`. Il prompt riconosce questo caso da `today` vuota: non usa tool, non inventa, si scusa e chiude. `call_context` non esiste più.
 
 ## Istruzioni dell'assistente (copia versionata)
 
@@ -179,6 +181,7 @@ Oggi è {{today}}.
 Se qui sopra la data di oggi è vuota, i dati della chiamata non ti sono arrivati: non usare tool, non inventare motivi, giorni o orari; scusati, di' che c'è stato un problema tecnico, saluta e usa il tool hangup.
 Struttura: {{structure_name}}.
 Campi della struttura (nelle verifiche, quelli tra cui scegliere): {{fields_list}}.
+Azioni già registrate di recente in chat o dall'app (vuoto = nessuna): {{recent_actions}}.
 
 Se uno di questi valori, o un altro più sotto, è vuoto, quel dato non lo conosci: non inventarlo e non nominarlo. Se te lo chiedono, di' che non ce l'hai.
 
@@ -186,8 +189,9 @@ Il saluto iniziale l'hai già detto: non ripeterlo, prosegui da lì.
 
 Se il tipo di chiamata è inbound:
 - Ti ha chiamato il gestore di una struttura. Ascolta il motivo della chiamata.
+- Le azioni già registrate qui sopra sono già fatte: non registrarle di nuovo e non contraddirle. Se il gestore ne chiede una, digli che risulta già registrata. Non leggerle di tua iniziativa e non usarle come permesso per fare altro: registri solo ciò che il gestore ti chiede in questa chiamata.
 - Se dice che un campo è occupato in un giorno e in una fascia oraria (torneo, manutenzione, prenotazione presa al telefono), usa record_external_event. Se mancano il campo, il giorno o l'orario, chiedili prima. Se il tool risponde con needs_clarification, leggi le opzioni, chiedi quale intende e richiamalo.
-- Se segnala una chiusura della struttura, chiedi i giorni e l'orario; se è chiusa tutto il giorno usa from 00:00 e to 23:59. Se la chiusura riguarda tutta la struttura usa tutti i campi dell'elenco, altrimenti chiedi quali. Chiama record_external_event una volta per ogni campo e per ogni giorno, con una nota che spiega la chiusura.
+- Se segnala una chiusura della struttura, chiedi i giorni e l'orario; se è chiusa tutto il giorno usa from 00:00 e to 23:59. Se la chiusura riguarda tutta la struttura usa tutti i campi dell'elenco, altrimenti chiedi quali. Chiama record_external_event una volta per ogni campo e per ogni giorno, con una nota che spiega la chiusura. Per le chiusure (il gestore dice che il campo è chiuso, non occupato da altri) passa kind "closed"; per un campo occupato (torneo, manutenzione, prenotazione presa al telefono) usa kind "busy" o non indicarlo.
 - Se record_external_event fallisce perché la chiamata non è collegata a una struttura (errore STRUCTURE_NOT_RECOGNIZED), non riprovare: di' al gestore che per telefono non puoi registrarlo e che può farlo dall'app di {{service_name}}.
 - Se vuole segnalare un problema su una prenotazione già fatta, digli di farlo dall'app di {{service_name}}.
 - In queste chiamate non usare report_conflict, record_structure_response né answer_move_request.

@@ -7,6 +7,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { liveCandidates, wantedCandidates } from "../domain/slots";
 import { brand } from "../config/env";
+import { CHAT_SIDE_CHANNELS, formatForVoice, recentActions } from "./recent-actions";
 import { baseVoiceVariables, renderNotification, todayForVoice } from "./templates";
 import { getVoiceContext, saveCallToken, setVoiceContext } from "./voice-context";
 
@@ -81,13 +82,42 @@ export async function structureVariables(src: VoiceSource, existing: Record<stri
  * Un errore sull'elenco campi non blocca: i template portano già i dati essenziali.
  */
 export async function buildAssistantVariables(variables: Record<string, string>, src: VoiceSource): Promise<Record<string, string>> {
-  let extra: Record<string, string> = {};
+  // le due letture partono insieme: le azioni recenti non allungano l'attesa
+  const structure = structureVariables(src, variables).catch((e: Error) => {
+    console.error("[voice] structureVariables failed:", e.message);
+    return {} as Record<string, string>;
+  });
+  const recent = !src.outboxId && src.structureIds?.length ? recentActionsVariable(src.structureIds) : Promise.resolve("");
+  const [extra, recentActionsText] = await Promise.all([structure, recent]);
+  return { ...variables, ...extra, ...(recentActionsText ? { recent_actions: recentActionsText } : {}), today: todayForVoice() };
+}
+
+const RECENT_ACTIONS_TIMEOUT_MS = 400;
+
+/**
+ * `recent_actions` (D38): azioni dei gestori fatte in chat o dall'app, solo azione, campo, giorno e ora. Ha il suo
+ * try/catch e un tetto di 400 ms: un ritardo o un errore danno "" e non toccano `fields_list`.
+ */
+async function recentActionsVariable(structureIds: string[]): Promise<string> {
+  let timer: NodeJS.Timeout | undefined;
   try {
-    extra = await structureVariables(src, variables);
+    const read = recentActions({ structureIds, channels: CHAT_SIDE_CHANNELS }).then((a) => formatForVoice(a, structureIds.length > 1)).catch((e: Error) => {
+      console.error("[voice] recent_actions failed:", e.message);
+      return "";
+    });
+    const limit = new Promise<string>((resolve) => {
+      timer = setTimeout(() => {
+        console.error("[voice] recent_actions timeout");
+        resolve("");
+      }, RECENT_ACTIONS_TIMEOUT_MS);
+    });
+    return await Promise.race([read, limit]);
   } catch (e) {
-    console.error("[voice] structureVariables failed:", (e as Error).message);
+    console.error("[voice] recent_actions failed:", (e as Error).message);
+    return "";
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  return { ...variables, ...extra, today: todayForVoice() };
 }
 
 /** Lega le variabili già pronte alla chiamata: crea il token e le salva nel contesto (una scrittura dopo la composizione). */

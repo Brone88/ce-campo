@@ -1,7 +1,7 @@
 /** Transaction plumbing shared by every domain service. */
 import { randomInt } from "node:crypto";
 import { sql } from "drizzle-orm";
-import type { ActorRole } from "@cecampo/shared";
+import type { ActorRole, OperationChannel } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import type { Db } from "../db/client";
 import { currentOperation } from "../metering";
@@ -113,6 +113,12 @@ export interface AuditInput {
   actorUserId?: string | null;
   actorRole?: ActorRole;
   payload?: Record<string, unknown>;
+  /**
+   * Canale e struttura dell'azione: finiscono nel payload e servono al ponte fra telefono e chat (D38,
+   * channels/recent-actions.ts), che legge il registro per canale e per struttura.
+   */
+  channel?: OperationChannel;
+  structureId?: string;
 }
 
 export async function audit(tx: Pick<Tx, "insert">, a: AuditInput): Promise<void> {
@@ -122,7 +128,11 @@ export async function audit(tx: Pick<Tx, "insert">, a: AuditInput): Promise<void
     entityId: a.entityId ?? null,
     actorUserId: a.actorUserId ?? null,
     actorRole: a.actorRole ?? "system",
-    payload: a.payload ?? {},
+    payload: {
+      ...(a.payload ?? {}),
+      ...(a.channel ? { channel: a.channel } : {}),
+      ...(a.structureId ? { structureId: a.structureId } : {}),
+    },
     operationId: currentOperation()?.operationId ?? null,
   });
 }

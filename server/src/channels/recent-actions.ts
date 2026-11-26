@@ -1,0 +1,314 @@
+/**
+ * Ponte fra telefono e chat per i gestori (D38): i due canali condividono i FATTI, non le conversazioni.
+ * Legge dal registro (`events_audit`, con `channel` e `structureId` nel payload) le azioni dei gestori sulle loro
+ * strutture fatte sull'ALTRO canale nelle ultime 48 ore e le rende in due forme:
+ *  - `formatForChat`: righe per le istruzioni del gestore in chat (con il codice della prenotazione);
+ *  - `formatForVoice`: una stringa per la variabile `recent_actions` dell'assistente Telnyx, SENZA codici,
+ *    nomi o numeri di giocatori e testo libero (motivi, note, dettagli): solo azione, campo, giorno e ora.
+ * Nessun modello, nessuna scrittura. Le righe dicono «gia' fatto»: non autorizzano mai nulla (D37).
+ */
+import { and, desc, gte, inArray, sql } from "drizzle-orm";
+import type { OperationChannel } from "@cecampo/shared";
+import { db, schema } from "../db/client";
+import { dayLabel, hhmm } from "../agent/format";
+import { addDays, utcToLocal } from "../domain/time";
+
+export const WINDOW_H = 48;
+export const MAX_ITEMS = 5;
+export const VOICE_MAX_CHARS = 600;
+const SCAN_LIMIT = 200;
+
+const TYPES = [
+  "external.booking.recorded",
+  "external.booking.released",
+  "booking.conflict.reported",
+  "booking.note.added",
+  "availability.check.answered",
+  "booking.move.requested",
+  "booking.moved",
+  "booking.move.declined",
+] as const;
+export type RecentActionType = (typeof TYPES)[number];
+
+/** Azione gia' risolta in dati semplici: il formato e' una funzione pura di questi campi. */
+export interface RecentAction {
+  at: Date;
+  type: RecentActionType;
+  structureName: string;
+  /** Campo dell'azione (o della prenotazione). */
+  fieldName: string | null;
+  /** Codice della prenotazione: solo in chat. */
+  code?: string;
+  from?: Date;
+  to?: Date;
+  kind?: "busy" | "closed";
+  /** `already_busy` | `closure` | `other`: solo il codice, mai il testo libero. */
+  reason?: string;
+  answer?: "yes" | "no";
+  footballType?: number;
+  /** Spostamento: campo e orario di arrivo. */
+  toFieldName?: string | null;
+  toFrom?: Date;
+}
+
+export interface RecentActionsQuery {
+  structureIds: string[];
+  /** Canali dell'azione: la chat chiede `voice`, la voce chiede gli altri. */
+  channels: OperationChannel[];
+  now?: Date;
+}
+
+/** Canali di testo (e app) letti dal telefono. */
+export const CHAT_SIDE_CHANNELS: OperationChannel[] = ["whatsapp", "telegram", "pwa"];
+export const VOICE_SIDE_CHANNELS: OperationChannel[] = ["voice"];
+
+type Row = { type: RecentActionType; entityId: string | null; createdAt: Date; payload: Record<string, unknown> };
+
+const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+const dateOf = (v: unknown): Date | undefined => {
+  const s = str(v);
+  if (!s) return undefined;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? undefined : d;
+};
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+
+export async function recentActions(q: RecentActionsQuery): Promise<RecentAction[]> {
+  if (q.structureIds.length === 0 || q.channels.length === 0) return [];
+  const now = q.now ?? new Date();
+  const since = new Date(now.getTime() - WINDOW_H * 3600_000);
+  const A = schema.eventsAudit;
+  const structureOf = sql`${A.payload}->>'structureId'`;
+  const channelOf = sql`${A.payload}->>'channel'`;
+  const raw = await db
+    .select({ type: A.type, entityId: A.entityId, createdAt: A.createdAt, payload: A.payload })
+    .from(A)
+    .where(
+      and(
+        inArray(A.type, [...TYPES]),
+        gte(A.createdAt, since),
+        inArray(structureOf, q.structureIds),
+        inArray(channelOf, q.channels),
+        // la verifica risposta al telefono ha l'attore di sistema (la chiamata e' della struttura): conta lo stesso
+        sql`(${A.actorRole} = 'gestore' or (${A.type} = 'availability.check.answered' and ${channelOf} = 'voice'))`,
+      ),
+    )
+    .orderBy(desc(A.createdAt))
+    .limit(SCAN_LIMIT);
+
+  // doppioni: stessa azione sulla stessa entita' (e richiesta) ripetuta
+  const seen = new Set<string>();
+  const rows: Row[] = [];
+  for (const r of raw) {
+    const payload = obj(r.payload);
+    const key = `${r.type}|${r.entityId ?? ""}|${str(payload.requestId) ?? ""}|${str(payload.noteId) ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ type: r.type as RecentActionType, entityId: r.entityId, createdAt: r.createdAt, payload });
+  }
+  if (rows.length === 0) return [];
+
+  // letture a lotti
+  const ids = (type: RecentActionType[]) => [...new Set(rows.filter((r) => type.includes(r.type) && r.entityId).map((r) => r.entityId!))];
+  const eventIds = ids(["external.booking.recorded", "external.booking.released"]);
+  const bookingIds = ids(["booking.conflict.reported", "booking.note.added", "booking.move.requested", "booking.moved", "booking.move.declined"]);
+  const checkIds = ids(["availability.check.answered"]);
+  const requestIds = [...new Set(rows.map((r) => str(r.payload.requestId)).filter((x): x is string => !!x))];
+  const noteIds = [...new Set(rows.filter((r) => r.type === "booking.note.added").map((r) => str(r.payload.noteId)).filter((x): x is string => !!x))];
+  const [events, bookings, checks, requests, notes] = await Promise.all([
+    eventIds.length ? db.select({ id: schema.externalEvents.id, releasedAt: schema.externalEvents.releasedAt, kind: schema.externalEvents.kind, source: schema.externalEvents.source }).from(schema.externalEvents).where(inArray(schema.externalEvents.id, eventIds)) : [],
+    bookingIds.length ? db.select({ id: schema.bookings.id, code: schema.bookings.code, fieldId: schema.bookings.fieldId, startAt: schema.bookings.startAt, endAt: schema.bookings.endAt }).from(schema.bookings).where(inArray(schema.bookings.id, bookingIds)) : [],
+    checkIds.length ? db.select({ id: schema.availabilityChecks.id, startAt: schema.availabilityChecks.startAt, endAt: schema.availabilityChecks.endAt, footballType: schema.availabilityChecks.footballType }).from(schema.availabilityChecks).where(inArray(schema.availabilityChecks.id, checkIds)) : [],
+    requestIds.length ? db.select({ id: schema.changeRequests.id, status: schema.changeRequests.status, fromFieldId: schema.changeRequests.fromFieldId, fromStartAt: schema.changeRequests.fromStartAt, fromEndAt: schema.changeRequests.fromEndAt, toFieldId: schema.changeRequests.toFieldId, toStartAt: schema.changeRequests.toStartAt, toEndAt: schema.changeRequests.toEndAt }).from(schema.changeRequests).where(inArray(schema.changeRequests.id, requestIds)) : [],
+    noteIds.length ? db.select({ id: schema.notices.id, removedAt: schema.notices.removedAt }).from(schema.notices).where(inArray(schema.notices.id, noteIds)) : [],
+  ]);
+  const fieldIds = new Set<string>();
+  const structureIds = new Set<string>();
+  for (const r of rows) {
+    const p = r.payload;
+    if (str(p.fieldId)) fieldIds.add(str(p.fieldId)!);
+    for (const f of Array.isArray(p.fieldIds) ? p.fieldIds : []) if (str(f)) fieldIds.add(str(f)!);
+    if (str(p.structureId)) structureIds.add(str(p.structureId)!);
+  }
+  for (const b of bookings) fieldIds.add(b.fieldId);
+  for (const c of requests) {
+    fieldIds.add(c.fromFieldId);
+    fieldIds.add(c.toFieldId);
+  }
+  const [fieldRows, structureRows] = await Promise.all([
+    fieldIds.size ? db.select({ id: schema.fields.id, name: schema.fields.name }).from(schema.fields).where(inArray(schema.fields.id, [...fieldIds])) : [],
+    structureIds.size ? db.select({ id: schema.structures.id, name: schema.structures.name }).from(schema.structures).where(inArray(schema.structures.id, [...structureIds])) : [],
+  ]);
+  const eventById = new Map(events.map((e) => [e.id, e]));
+  const bookingById = new Map(bookings.map((b) => [b.id, b]));
+  const checkById = new Map(checks.map((c) => [c.id, c]));
+  const requestById = new Map(requests.map((c) => [c.id, c]));
+  const noteById = new Map(notes.map((n) => [n.id, n]));
+  const fieldName = new Map(fieldRows.map((f) => [f.id, f.name]));
+  const structureName = new Map(structureRows.map((s) => [s.id, s.name]));
+
+  // regole di compattazione
+  const replaced = new Set<string>();
+  const recorded = new Set<string>();
+  for (const r of rows) {
+    if (r.type === "external.booking.recorded" && r.entityId) {
+      recorded.add(r.entityId);
+      if (str(r.payload.replaces)) replaced.add(str(r.payload.replaces)!);
+    }
+  }
+
+  const out: RecentAction[] = [];
+  for (const r of rows) {
+    const p = r.payload;
+    const base = { at: r.createdAt, type: r.type, structureName: structureName.get(str(p.structureId) ?? "") ?? "" };
+    switch (r.type) {
+      case "external.booking.recorded":
+      case "external.booking.released": {
+        const id = r.entityId ?? "";
+        const ev = eventById.get(id);
+        // il blocco di una richiesta di spostamento non e' un'occupazione detta dal gestore
+        if (ev?.source === "move_hold") break;
+        if (replaced.has(id)) break;
+        if (r.type === "external.booking.recorded" && ev?.releasedAt) break;
+        if (r.type === "external.booking.released" && recorded.has(id)) break;
+        const from = dateOf(p.from);
+        const to = dateOf(p.to);
+        if (!from || !to || to <= now) break;
+        const kind = str(p.kind) === "closed" || ev?.kind === "closed" ? "closed" : "busy";
+        out.push({ ...base, fieldName: fieldName.get(str(p.fieldId) ?? "") ?? null, from, to, kind });
+        break;
+      }
+      case "booking.conflict.reported":
+      case "booking.note.added": {
+        const b = bookingById.get(r.entityId ?? "");
+        if (!b || b.endAt <= now) break;
+        if (r.type === "booking.note.added" && noteById.get(str(p.noteId) ?? "")?.removedAt) break;
+        out.push({ ...base, fieldName: fieldName.get(b.fieldId) ?? null, code: b.code, from: b.startAt, to: b.endAt, reason: r.type === "booking.conflict.reported" ? str(p.reason) : undefined });
+        break;
+      }
+      case "booking.move.requested":
+      case "booking.moved":
+      case "booking.move.declined": {
+        const b = bookingById.get(r.entityId ?? "");
+        const cr = requestById.get(str(p.requestId) ?? "");
+        if (!b || !cr) break;
+        // una richiesta ormai chiusa (accettata, rifiutata, scaduta, ritirata) non e' piu' «richiesta»: resta l'esito, se e' del gestore
+        if (r.type === "booking.move.requested" && cr.status !== "pending") break;
+        const end = r.type === "booking.move.declined" ? cr.fromEndAt : cr.toEndAt;
+        if (end <= now) break;
+        out.push({
+          ...base,
+          // il riferimento e' la prenotazione com'era quando e' stata chiesta (la riga della prenotazione puo' essere gia' spostata)
+          fieldName: fieldName.get(cr.fromFieldId) ?? null,
+          code: b.code,
+          from: cr.fromStartAt,
+          to: cr.fromEndAt,
+          toFieldName: r.type === "booking.move.declined" ? undefined : (fieldName.get(cr.toFieldId) ?? null),
+          toFrom: r.type === "booking.move.declined" ? undefined : cr.toStartAt,
+        });
+        break;
+      }
+      case "availability.check.answered": {
+        const c = checkById.get(r.entityId ?? "");
+        if (!c || c.endAt <= now) break;
+        const answer = str(p.answer) === "yes" ? "yes" : "no";
+        const f = str(p.fieldId) ?? (Array.isArray(p.fieldIds) && p.fieldIds.length === 1 ? str(p.fieldIds[0]) : undefined);
+        out.push({ ...base, fieldName: f ? (fieldName.get(f) ?? null) : null, from: c.startAt, to: c.endAt, answer, footballType: c.footballType });
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/* ───────────────────────── formato ───────────────────────── */
+
+const lc = (s: string) => s.toLowerCase();
+const localDay = (d: Date) => utcToLocal(d);
+const sameDay = (a: { year: number; month: number; day: number }, b: { year: number; month: number; day: number }) => a.year === b.year && a.month === b.month && a.day === b.day;
+
+/** «sabato 28 novembre alle 19:00». */
+const when = (d: Date) => `${lc(dayLabel(d))} alle ${hhmm(d)}`;
+
+/**
+ * Intervallo in parole: «sabato 28 novembre dalle 15:00 alle 17:00», «sabato 28 novembre tutto il giorno»
+ * (00:00 fino a fine giornata), «da sabato 28 novembre alle 22:00 a lunedi' 30 novembre alle 08:00».
+ * Una fine a mezzanotte in punto appartiene al giorno prima.
+ */
+export function intervalPhrase(from: Date, to: Date): string {
+  const s = localDay(from);
+  const e = localDay(to);
+  const endsAtMidnight = e.hour === 0 && e.minute === 0;
+  const endDay = endsAtMidnight ? addDays(e, -1) : e;
+  const startsAtMidnight = s.hour === 0 && s.minute === 0;
+  const endsLate = endsAtMidnight || (e.hour === 23 && e.minute >= 59);
+  if (sameDay(s, endDay)) {
+    if (startsAtMidnight && endsLate) return `${lc(dayLabel(from))} tutto il giorno`;
+    return `${lc(dayLabel(from))} dalle ${hhmm(from)} alle ${hhmm(to)}`;
+  }
+  return `da ${when(from)} a ${when(to)}`;
+}
+
+const footballLabel = (t?: number) => (t ? `calcio a ${t}` : "campo");
+const reasonLabel = (r?: string) => (r === "closure" ? " per chiusura" : r === "already_busy" ? " perché il campo era occupato" : "");
+
+function line(a: RecentAction, voice: boolean): string {
+  const field = a.fieldName ?? "il campo";
+  const where = [a.fieldName, a.from ? when(a.from) : ""].filter(Boolean).join(", ");
+  const refB = [!voice && a.code ? `#${a.code}` : "", where ? `(${where})` : ""].filter(Boolean).join(" ");
+  const sp = (x: string) => (x ? ` ${x}` : "");
+  switch (a.type) {
+    case "external.booking.recorded":
+      return `${field} segnato ${a.kind === "closed" ? "chiuso" : "occupato"} ${a.from && a.to ? intervalPhrase(a.from, a.to) : ""}`.trim();
+    case "external.booking.released":
+      return `${field} ${a.kind === "closed" ? "riaperto" : "liberato"} ${a.from && a.to ? intervalPhrase(a.from, a.to) : ""}`.trim();
+    case "booking.conflict.reported":
+      return `Prenotazione${sp(refB)} annullata${reasonLabel(a.reason)}`;
+    case "booking.note.added":
+      return `Avviso inviato al giocatore sulla prenotazione${sp(refB)}`;
+    case "availability.check.answered":
+      return `Verifica ${footballLabel(a.footballType)} di ${a.from ? when(a.from) : ""}: risposto ${a.answer === "yes" ? "sì" : "no"}${a.fieldName ? ` (${a.fieldName})` : ""}`;
+    case "booking.move.requested":
+      return `Spostamento della prenotazione${sp(refB)} richiesto${a.toFrom ? `: ${a.toFieldName ? `${a.toFieldName}, ` : ""}${when(a.toFrom)}` : ""}`;
+    case "booking.moved":
+      return `Spostamento della prenotazione${sp(refB)} accettato${a.toFrom ? `: ora ${a.toFieldName ? `${a.toFieldName}, ` : ""}${when(a.toFrom)}` : ""}`;
+    case "booking.move.declined":
+      return `Spostamento della prenotazione${sp(refB)} rifiutato`;
+  }
+}
+
+function render(actions: RecentAction[], multiStructure: boolean, voice: boolean): string[] {
+  return [...actions]
+    .sort((x, y) => y.at.getTime() - x.at.getTime())
+    .map((a) => (multiStructure && a.structureName ? `${a.structureName} · ` : "") + line(a, voice));
+}
+
+const more = (n: number) => (n === 1 ? "e un'altra" : `e altre ${n}`);
+
+/** Righe per la chat: massimo 5, poi «e altre N». */
+export function formatForChat(actions: RecentAction[], multiStructure: boolean): string[] {
+  const lines = render(actions, multiStructure, false);
+  if (lines.length <= MAX_ITEMS) return lines;
+  return [...lines.slice(0, MAX_ITEMS), more(lines.length - MAX_ITEMS)];
+}
+
+/**
+ * Stringa per la variabile `recent_actions` (va a Telnyx): niente codici, nomi di giocatori, note o motivi liberi.
+ * Massimo 5 azioni e 600 caratteri, tagliata a confine di azione.
+ */
+export function formatForVoice(actions: RecentAction[], multiStructure: boolean): string {
+  const lines = render(actions, multiStructure, true);
+  const shown = lines.slice(0, MAX_ITEMS);
+  const rest = lines.length - shown.length;
+  const tail = (n: number) => (n > 0 ? more(n) : "");
+  const build = (items: string[], extra: number) => [...items, tail(extra)].filter(Boolean).join("; ");
+  let items = shown;
+  let extra = rest;
+  while (items.length > 0 && build(items, extra).length > VOICE_MAX_CHARS) {
+    items = items.slice(0, -1);
+    extra = lines.length - items.length;
+  }
+  // una sola riga piu' lunga del limite: si taglia quella, non si manda solo «e altre N»
+  if (items.length === 0 && lines[0]) return lines[0].slice(0, VOICE_MAX_CHARS).trimEnd();
+  return build(items, extra);
+}

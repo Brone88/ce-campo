@@ -224,6 +224,31 @@ describe("record-external-event", () => {
     expect(await eventsOf(a.id)).toHaveLength(1);
   });
 
+  it("kind: «closed» si registra chiuso, predefinito occupato, valore non valido rifiutato; il registro porta canale voice e struttura (D38)", async () => {
+    const { s, a, b, call } = await inbound();
+    const closed = await post("record-external-event", call.token, { field_id: a.id, date: "2037-08-15", from: "00:00", to: "23:59", kind: "closed" });
+    expect(closed.body.ok).toBe(true);
+    expect(closed.body.message).toContain("chiuso");
+    expect((await eventsOf(a.id))[0]!.kind).toBe("closed");
+    const busy = await post("record-external-event", call.token, { field_id: b.id, date: "2037-08-15", from: "19:00", to: "20:00" });
+    expect(busy.body.message).toContain("occupato");
+    expect((await eventsOf(b.id))[0]!.kind).toBe("busy");
+    expect((await post("record-external-event", call.token, { field_id: b.id, date: "2037-08-16", from: "19:00", to: "20:00", kind: "boh" })).status).toBe(422);
+    expect(await eventsOf(b.id)).toHaveLength(1);
+    const audits = await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.entityId, (await eventsOf(a.id))[0]!.id));
+    expect(audits.find((x) => x.type === "external.booking.recorded")!.payload).toMatchObject({ channel: "voice", structureId: s.id, kind: "closed" });
+  });
+
+  it("ripetizione con un altro kind: risponde con quello registrato davvero", async () => {
+    const { a, call } = await inbound();
+    const body = { field_id: a.id, date: "2037-09-10", from: "10:00", to: "12:00" };
+    await post("record-external-event", call.token, { ...body, kind: "closed" });
+    const again = await post("record-external-event", call.token, { ...body, kind: "busy" });
+    expect(again.body).toMatchObject({ ok: true, duplicate: true });
+    expect(again.body.message).toContain("chiuso");
+    expect((await eventsOf(a.id))).toHaveLength(1);
+  });
+
   it("orario solare e giorno del cambio ora", async () => {
     const { b, call } = await inbound();
     await post("record-external-event", call.token, { field_id: b.id, date: "2037-01-15", from: "19:00", to: "20:00" });

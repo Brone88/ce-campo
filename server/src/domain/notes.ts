@@ -83,6 +83,8 @@ export async function addBookingNote(input: AddBookingNoteInput): Promise<Comman
       entityId: fresh.id,
       actorUserId: input.actor.userId,
       actorRole: input.actor.role,
+      channel: input.actor.channel,
+      structureId: fresh.structureId,
       payload: { noteId, length: text.length },
     });
     c.events.push({ type: "booking.updated", bookingId: fresh.id, structureId: fresh.structureId, userId: fresh.userId });

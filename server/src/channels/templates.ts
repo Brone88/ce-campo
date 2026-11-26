@@ -284,6 +284,8 @@ export function baseVoiceVariables(callMode: string, b: Brand = defaultBrand): R
     opening_line: openingLine(b, callMode),
     structure_name: "",
     fields_list: "",
+    // azioni dei gestori fatte in chat o dall'app (D38): solo chiamate in ingresso di un chiamante riconosciuto
+    recent_actions: "",
     field_name: "",
     football_type: "",
     slot: "",

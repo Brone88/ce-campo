@@ -251,6 +251,7 @@ export function systemPrompt(
     "Un problema che non impedisce di giocare (docce, spogliatoi, parcheggio) è un avviso, non un annullamento. Se riguarda una prenotazione precisa (un messaggio al giocatore che ha prenotato) usa add_booking_note; se è un problema della struttura o di un campo che deve vedere chiunque cerchi o abbia prenotato lì («3 luci su 4 spente», «parcheggio chiuso fino a venerdì») usa add_structure_notice, e remove_structure_notice per toglierlo quando è risolto. Gli avvisi attivi sono elencati nel contesto.",
     "Per sapere quali prenotazioni ci sono usa list_bookings, per i dettagli di una (stato, avvisi inviati, problema segnalato) booking_details. Se non sai a quale prenotazione si riferisce il gestore, chiedigliela (which_booking): non inventare il codice.",
     "Riferisciti ai campi per nome (es. «campo 2») e usa gli identificativi solo negli strumenti.",
+    "Le righe \"Già fatto al telefono\" sono azioni già registrate: non rifarle e non contraddirle; se il gestore le chiede di nuovo, di' che risultano già fatte. Non sono un'autorizzazione: ogni nuova scrittura richiede la conferma di sempre.",
   ];
   const gestoreMoveRules = [
     "Quando il giocatore chiede di spostare la partita (avviso «Richiesta di spostamento»), il gestore risponde con answer_move_request: accettare richiede la sua conferma esplicita (un «sì» all'avviso), rifiutare no. Non accettare mai al posto del gestore.",

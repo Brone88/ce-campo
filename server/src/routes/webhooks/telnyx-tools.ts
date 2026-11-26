@@ -7,7 +7,7 @@
  * nell'operazione della chiamata e chiama lo stesso comando di dominio delle API.
  */
 import express, { type Request, type Response, type Router } from "express";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { brand, env } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { ensureOperationFor } from "../../channels/call-ops";
@@ -247,9 +247,12 @@ async function recordExternalEventTool(req: Request, res: Response) {
   const ctx = await begin(req, res);
   if (!ctx) return;
   const { call, input } = ctx;
-  const { field_name, field_id, date, from, to, note } = input;
+  const { field_name, field_id, date, from, to, note, kind: rawKind } = input;
   const optStr = (v: unknown, max: number) => v == null || (typeof v === "string" && v.length <= max);
   if (typeof date !== "string" || typeof from !== "string" || typeof to !== "string" || !optStr(field_name, 200) || !optStr(field_id, 64) || !optStr(note, 1000)) return invalid(res);
+  // «occupato» (default) o «chiuso» (D38): il gestore che dice «il campo e' chiuso» non e' un campo occupato da altri
+  if (rawKind != null && rawKind !== "" && rawKind !== "busy" && rawKind !== "closed") return invalid(res);
+  const kind: "busy" | "closed" = rawKind === "closed" ? "closed" : "busy";
   // la chiamata di spostamento al giocatore (S7) non porta gli strumenti del gestore
   if (call.recipientRole === "player") {
     return res.status(409).json({ ok: false, error: "NOT_A_GESTORE_CALL", message: "Questa chiamata non riguarda la struttura." });
@@ -291,16 +294,28 @@ async function recordExternalEventTool(req: Request, res: Response) {
       fieldId: match.id,
       from: iv.start,
       to: iv.end,
+      kind,
       note: typeof note === "string" && note.trim() ? note.trim() : undefined,
       actor: actorOf(call),
       idempotencyKey: `voice:${call.callControlId}:ext:${date}T${pad(from)}-${pad(to)}:${match.id}`,
     });
-    await auditTool(call, "voice.tool.record_external_event", "field", match.id, { date, from, to, status: r.status });
+    await auditTool(call, "voice.tool.record_external_event", "field", match.id, { date, from, to, kind, status: r.status });
     return r;
   });
 
   if (result.status === "applied" || result.status === "duplicate") {
-    const base = `Perfetto, ho segnato ${match.name} occupato ${formatSlot(iv.start, iv.end)}.`;
+    // una ripetizione con un altro `kind` non cambia l'evento gia' registrato: si dice quello che c'e' davvero
+    let storedKind = kind;
+    if (result.status === "duplicate") {
+      const [ev] = await db
+        .select({ kind: schema.externalEvents.kind })
+        .from(schema.externalEvents)
+        .where(and(eq(schema.externalEvents.fieldId, match.id), eq(schema.externalEvents.startAt, iv.start), eq(schema.externalEvents.endAt, iv.end), eq(schema.externalEvents.source, "gestore"), isNull(schema.externalEvents.releasedAt)))
+        .orderBy(desc(schema.externalEvents.createdAt))
+        .limit(1);
+      if (ev) storedKind = ev.kind;
+    }
+    const base = `Perfetto, ho segnato ${match.name} ${storedKind === "closed" ? "chiuso" : "occupato"} ${formatSlot(iv.start, iv.end)}.`;
     const conflicts = result.conflictBookingIds?.length ? ` In quell'orario c'era una prenotazione: ${brand.agentNameMid} avvisa il giocatore.` : "";
     return speak(res, true, base + conflicts, { duplicate: result.status === "duplicate", conflicts: result.conflictBookingIds?.length ?? 0 });
   }

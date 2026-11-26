@@ -238,6 +238,8 @@ export async function recordExternalEvent(input: RecordExternalEventInput): Prom
         entityId: r.eventId,
         actorUserId: input.actor.userId,
         actorRole: input.actor.role,
+        channel: input.actor.channel,
+        structureId: input.structureId,
         payload: { fieldId: input.fieldId, from: input.from, to: input.to, kind: input.kind ?? "busy", conflicts: r.conflictBookingIds },
       });
       return { status: "applied", eventId: r.eventId, conflictBookingIds: r.conflictBookingIds } as RecordExternalEventResult;
@@ -331,6 +333,8 @@ export async function releaseInTx(c: Ctx, ev: ExternalEventRow, actor: Actor): P
     entityId: eventId,
     actorUserId: actor.userId,
     actorRole: actor.role,
+    channel: actor.channel,
+    structureId: ev.structureId,
     payload: { fieldId: ev.fieldId, from: ev.startAt, to: ev.endAt, reopened: blocked.length },
   });
   c.events.push({ type: "calendar.updated", structureId: ev.structureId, fieldId: ev.fieldId });
@@ -423,6 +427,8 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
         entityId: r.eventId,
         actorUserId: input.actor.userId,
         actorRole: input.actor.role,
+        channel: input.actor.channel,
+        structureId: ev.structureId,
         payload: { fieldId: ev.fieldId, from: input.from, to: input.to, kind: input.kind, conflicts: r.conflictBookingIds, replaces: ev.id },
       });
       return { status: "applied", eventId: r.eventId, conflictBookingIds: r.conflictBookingIds } as UpdateExternalEventResult;

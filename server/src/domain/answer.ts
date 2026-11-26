@@ -87,6 +87,7 @@ async function resolveYes(
     entityId: check.id,
     actorUserId: by.userId,
     actorRole: by.role,
+    structureId: check.structureId,
     payload: { answer: "yes", channel: by.channel, fieldId: chosen.fieldId, from: null, to: null, reason },
   });
   c.after.push(() => finishCheckOp(check.id, "completed"));
@@ -256,6 +257,7 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
         entityId: check.id,
         actorUserId: input.actor.userId,
         actorRole: input.actor.role,
+        structureId: check.structureId,
         payload: { answer: "no", channel: input.actor.channel, from: applyFrom, to: applyTo, reason: input.reason ?? null, fieldIds: live.map((l) => l.fieldId) },
       });
       c.after.push(() => finishCheckOp(check.id, "completed"));
