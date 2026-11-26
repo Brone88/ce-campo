@@ -159,3 +159,28 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
   void isoWeekday;
   return { fieldId, structureId, timezone: tz, slots, bookings: bs, externalEvents: evs };
 }
+
+export interface FieldCalendar {
+  field: { id: string; name: string; structureId: string };
+  timezone: string;
+  /** Only the grid slots overlapping [from, to): the grid is 90 minutes, so the edges may stick out. */
+  slots: CalendarSlot[];
+}
+
+/**
+ * ONE read of the calendar for a set of fields (chat `free_slots_query` and the voice `get-calendar` tool):
+ * per field, the slots overlapping [from, to) with their display state. `rangeOf` lets a caller give each field
+ * its own range (voice: each structure has its own timezone); chat passes the same range for all.
+ */
+export async function fieldsCalendar(
+  fs: Array<{ id: string; name: string; structureId: string }>,
+  rangeOf: (f: { id: string; name: string; structureId: string }) => { from: Date; to: Date },
+): Promise<FieldCalendar[]> {
+  const out: FieldCalendar[] = [];
+  for (const f of fs) {
+    const { from, to } = rangeOf(f);
+    const cal = await getCalendar(f.structureId, f.id, from, to);
+    out.push({ field: f, timezone: cal.timezone, slots: cal.slots.filter((s) => s.startAt < to && s.endAt > from) });
+  }
+  return out;
+}

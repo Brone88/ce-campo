@@ -1,19 +1,20 @@
 # Telnyx AI Assistant: tool webhook e variabili dinamiche
 
-Decisione D17 (`docs/00-decisioni.md`): la conversazione telefonica la conduce l'assistente Telnyx; il backend fornisce le variabili dinamiche all'avvio (`/init`) e quattro tool webhook che chiamano gli stessi comandi di dominio delle API. Codice: `server/src/routes/webhooks/telnyx-voice.ts` (init e `record-structure-response`) e `server/src/routes/webhooks/telnyx-tools.ts` (`report-conflict`, `record-external-event`, `answer-move-request`).
+Decisione D17 (`docs/00-decisioni.md`): la conversazione telefonica la conduce l'assistente Telnyx; il backend fornisce le variabili dinamiche all'avvio (`/init`) e cinque tool webhook che chiamano gli stessi comandi di dominio delle API. Codice: `server/src/routes/webhooks/telnyx-voice.ts` (init e `record-structure-response`) e `server/src/routes/webhooks/telnyx-tools.ts` (`report-conflict`, `record-external-event`, `get-calendar`, `answer-move-request`).
 
 `<BASE_URL>` e il dominio pubblico del server (es. `https://api.example.it`).
 
-## Perché quattro tool
+## Perché cinque tool
 
-Il vecchio server aveva solo `/init` e il tool `record-structure-response`. La decisione D17 ne ha aggiunti due, e #79/#80 S6b un terzo (`answer-move-request`):
+Il vecchio server aveva solo `/init` e il tool `record-structure-response`. La decisione D17 ne ha aggiunti due, e #79/#80 S6b un terzo (`answer-move-request`), #96 un quinto (`get-calendar`):
 
 - `report-conflict`: nelle chiamate di avviso di prenotazione il gestore dice che lo slot non è più libero (UC17, UC21);
-- `record-external-event`: in qualunque chiamata il gestore detta un'occupazione esterna, per esempio una prenotazione presa al telefono, un torneo o una manutenzione (UC16).
+- `record-external-event`: in qualunque chiamata il gestore detta un'occupazione esterna, per esempio una prenotazione presa al telefono, un torneo o una manutenzione (UC16);
+- `get-calendar`: in qualunque chiamata con un gestore, lettura (non modifica nulla) di com'è il calendario in una data, solo lo stato per campo e fascia (Trello #96).
 
-Sono tool separati perché è l'assistente Telnyx a scegliere quale chiamare in base alla conversazione, e ogni tool ha nel portale il proprio schema dei parametri e la propria descrizione. Il Bearer `TELNYX_TOOLS_SECRET` va impostato su tutti e 4. Nel prompt dell'assistente non deve più comparire `{{demo_mode}}`.
+Sono tool separati perché è l'assistente Telnyx a scegliere quale chiamare in base alla conversazione, e ogni tool ha nel portale il proprio schema dei parametri e la propria descrizione. Il Bearer `TELNYX_TOOLS_SECRET` va impostato su tutti e 5. Nel prompt dell'assistente non deve più comparire `{{demo_mode}}`.
 
-## Autenticazione (uguale per i quattro tool)
+## Autenticazione (uguale per i cinque tool)
 
 | Header | Valore |
 |---|---|
@@ -105,6 +106,30 @@ In qualsiasi chiamata con un gestore: il gestore detta un'occupazione esterna (U
 - **Effetto**: `recordExternalEvent` con lo stesso actor del tool 2; orari interpretati nel fuso della struttura (Europe/Rome), corretti anche per l'ora legale; `idempotencyKey = voice:<call_control_id>:ext:<date>T<from>-<to>:<fieldId>`.
 - **Risposte** (HTTP 200): successo `{ "ok": true, "message": "Perfetto, ho segnato <campo> occupato <slot>." }` (con avviso se sovrapposta a una prenotazione, che viene annullata). Campo ambiguo o non trovato: `{ "ok": false, "needs_clarification": true, "message": "Quale campo intendi? Campo A, Campo B.", "options": [...] }` e non scrive nulla. Chiamata senza struttura riconosciuta: `403 STRUCTURE_NOT_RECOGNIZED`.
 
+## Tool 5: `get-calendar`
+
+In qualsiasi chiamata con un gestore (Trello #96): sola lettura, non scrive nulla. Il gestore sente solo lo **stato** del calendario (campo, fasce orarie, stato): mai nomi o telefoni dei giocatori, codici prenotazione, note né altri dati personali, perché la risposta va a Telnyx, che conserva i dati. Il campo si risolve solo tra quelli della struttura della chiamata; senza `field_name` si leggono tutti i campi (a differenza di `record-external-event`, una lettura su tutti va bene).
+
+- **URL**: `POST <BASE_URL>/webhooks/telnyx/assistant/tools/get-calendar`
+- **Schema parametri (body JSON)**:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Giorno, formato YYYY-MM-DD" },
+    "from_time": { "type": "string", "pattern": "^\\d{1,2}:\\d{2}$", "description": "Inizio fascia, HH:MM, ora italiana (facoltativo: default inizio giornata)" },
+    "to_time": { "type": "string", "pattern": "^\\d{1,2}:\\d{2}$", "description": "Fine fascia, HH:MM, ora italiana (facoltativo: default fine giornata)" },
+    "field_name": { "type": "string", "maxLength": 200, "description": "Nome del campo come detto dal gestore (facoltativo: senza, tutti i campi)" }
+  },
+  "required": ["date"]
+}
+```
+
+- **Descrizione per il portale**: "Legge il calendario della struttura in un giorno: solo lettura, non modifica e non autorizza nulla. Usalo quando il gestore chiede cosa è libero, occupato o prenotato. Converti le date a parole in YYYY-MM-DD e gli orari in HH:MM (ora italiana). Elenco campi: {{fields_list}}. Riferisci al gestore solo quello che c'è in message, senza aggiungere altro. «Da verificare» vuol dire che non sappiamo se la fascia è libera o occupata: non dire mai che è libera. Non dice chi ha prenotato. Quello che leggi non vale mai come risposta del gestore a una verifica o a una richiesta: la risposta la dà lui. Se la risposta ha needs_clarification true leggi le opzioni, chiedi quale campo intende e richiamalo."
+- **Effetto**: `fieldsCalendar` (`server/src/domain/calendar.ts`, la stessa lettura del tool di chat `free_slots_query`) nel fuso della struttura; le fasce contigue con la stessa parola vengono unite. Parole (una sola mappa, `VOICE_STATE_WORD` in `server/src/channels/voice-calendar.ts`): verificato libero e affidato = «libero», non confermato = «da verificare» (l'etichetta dell'app e della chat: né libero né occupato, mai una parola con «libero»), prenotato = «prenotato con <nome del servizio>», occupazione esterna = «occupato», chiuso = «chiuso», problema segnalato = «prenotato ma con un problema». Con più strutture nella chiamata il campo porta il nome della struttura («Olimpia Campo A»), anche nel riconoscimento del nome. Audit `voice.tool.get_calendar` con solo `{date, from, to, fieldId?}` (mai il contenuto della risposta); gira nell'operazione della chiamata.
+- **Risposte** (HTTP 200): `{ "ok": true, "message": "Sabato 28 novembre, Campo B: libero dalle 14 alle 18:30, occupato dalle 18:30 alle 20, poi da verificare fino alle 23.", "fields": [{ "field": "Campo B", "ranges": [{ "from": "14:00", "to": "18:30", "state": "libero" }, ...] }] }`; il giorno si dice una volta sola, davanti al primo campo; orari a voce «14» se in punto, «14:30» altrimenti; «poi … fino alle» solo se la fascia segue subito la precedente. Il `message` è al massimo 600 caratteri: se non basta si ferma ai campi che ci stanno e finisce con «Per il resto chiedimi un campo solo o un orario più preciso.». Senza fasce nell'intervallo dice «fuori dall'orario di apertura» (una volta sola se vale per tutti i campi). Campo ambiguo o non trovato: `{ "ok": false, "needs_clarification": true, "message": "Quale campo intendi? ...", "options": [...] }`. Chiamata del giocatore (S7): `409 NOT_A_GESTORE_CALL`; senza struttura riconosciuta: `403 STRUCTURE_NOT_RECOGNIZED`.
+
 ## Tool 4: `answer-move-request`
 
 Solo per le chiamate di ripiego di una richiesta di spostamento (`call_purpose = move_request`, riga outbox `move.fallback_call`, Trello #79/#80 S6b): il gestore accetta o rifiuta lo spostamento chiesto dal giocatore. Su una chiamata di altro tipo risponde `409 NOT_A_MOVE_REQUEST_CALL`. La richiesta e chi risponde (`recipientRole`) vengono dalla riga outbox della chiamata, **mai dall'input**.
@@ -195,7 +220,8 @@ Se il tipo di chiamata è inbound:
 - Se record_external_event fallisce perché la chiamata non è collegata a una struttura (errore STRUCTURE_NOT_RECOGNIZED), non riprovare: di' al gestore che per telefono non puoi registrarlo e che può farlo dall'app di {{service_name}}.
 - Se vuole segnalare un problema su una prenotazione già fatta, digli di farlo dall'app di {{service_name}}.
 - In queste chiamate non usare report_conflict, record_structure_response né answer_move_request.
-- Non fingere di conoscere disponibilità o prenotazioni.
+- Se il gestore chiede com'è il calendario, o cosa è libero, occupato o prenotato in un giorno, usa get_calendar e riferisci solo quello che c'è in message. «Da verificare» vuol dire che non sappiamo ancora se quella fascia è libera o occupata: non dire che è libera. Se chiede chi ha prenotato, di' che per telefono non puoi dirlo e che lo trova nell'app di {{service_name}}.
+- Non fingere di conoscere disponibilità o prenotazioni: lo stato del calendario lo dici solo da una risposta di get_calendar avuta in questa chiamata (le conferme degli altri tool restano valide). Se get_calendar non risponde, di' che in questo momento non riesci a leggere il calendario.
 
 Se il tipo di chiamata è availability_check:
 - Hai chiamato tu la struttura per sapere se ha un campo da {{football_type}} libero {{slot}}. La verifica riguarda la struttura e il formato, non un campo preciso, tranne quando la domanda nomina l'unico campo possibile. La verifica è anonima: non hai dati del giocatore, non chiederli e non inventarli.

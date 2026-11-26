@@ -2,12 +2,13 @@
  * Tool webhook del Telnyx AI Assistant (D17), sotto /webhooks/telnyx/assistant/tools/:
  *  - report-conflict: il gestore dice che lo slot prenotato non e' piu libero (UC35/UC21, booking.notice).
  *  - record-external-event: il gestore detta un'occupazione esterna (UC16, qualunque chiamata gestore).
+ *  - get-calendar: il gestore chiede com'e' il calendario in una data (sola lettura, Trello #96): solo lo STATO per campo e fascia, mai dati dei giocatori.
  *  - answer-move-request: la controparte accetta o rifiuta lo spostamento (solo chiamate `move.fallback_call`; richiesta e ruolo dall'outbox).
  * Auth come record-structure-response: Bearer TELNYX_TOOLS_SECRET + header x-call-token. Ogni tool gira
  * nell'operazione della chiamata e chiama lo stesso comando di dominio delle API.
  */
 import express, { type Request, type Response, type Router } from "express";
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { brand, env } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { ensureOperationFor } from "../../channels/call-ops";
@@ -20,6 +21,8 @@ import { answerMoveRequest, MOVE_NOTE_MAX } from "../../domain/change-requests";
 import { otherDetailsMissing } from "../../domain/conflict";
 import { addBookingNote } from "../../domain/notes";
 import { recordExternalEvent } from "../../domain/external";
+import { fieldsCalendar } from "../../domain/calendar";
+import { voiceCalendar } from "../../channels/voice-calendar";
 import { matchByName, norm } from "../../domain/names";
 import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { runInOperation, type OperationContext } from "../../metering";
@@ -322,6 +325,72 @@ async function recordExternalEventTool(req: Request, res: Response) {
   return speak(res, false, "Non riesco a registrare questa occupazione.", { error: String((result as { reason?: string }).reason ?? result.status).toUpperCase() });
 }
 
+/* ───────────────────────── get-calendar ───────────────────────── */
+
+async function getCalendarTool(req: Request, res: Response) {
+  const ctx = await begin(req, res);
+  if (!ctx) return;
+  const { call, input } = ctx;
+  const { date, from_time, to_time, field_name } = input;
+  const optTime = (v: unknown) => v == null || v === "" || (typeof v === "string" && HHMM.test(v));
+  if (typeof date !== "string" || !optTime(from_time) || !optTime(to_time) || !(field_name == null || (typeof field_name === "string" && field_name.length <= 200))) return invalid(res);
+  const fromT = typeof from_time === "string" && from_time ? pad(from_time) : "00:00";
+  const toT = typeof to_time === "string" && to_time ? pad(to_time) : "23:59";
+  if (!intervalOf(date, fromT, toT, "Europe/Rome")) return invalid(res);
+  if (call.recipientRole === "player") {
+    return res.status(409).json({ ok: false, error: "NOT_A_GESTORE_CALL", message: "Questa chiamata non riguarda la struttura." });
+  }
+  if (call.structureIds.length === 0) {
+    return res.status(403).json({ ok: false, error: "STRUCTURE_NOT_RECOGNIZED", message: "Non riesco a collegare questa chiamata a una struttura." });
+  }
+
+  const fields = await db
+    .select({ id: schema.fields.id, name: schema.fields.name, structureId: schema.fields.structureId, tz: schema.structures.timezone, structureName: schema.structures.name })
+    .from(schema.fields)
+    .innerJoin(schema.structures, eq(schema.structures.id, schema.fields.structureId))
+    .where(and(inArray(schema.fields.structureId, call.structureIds), eq(schema.fields.status, "active")))
+    .orderBy(asc(schema.structures.name), asc(schema.fields.name));
+  // a gestore with more than one structure: the field is said with its structure («Olimpia Campo A»), as in recent_actions (D38),
+  // so two fields with the same name can be told apart, by ear and in the clarification
+  if (new Set(fields.map((f) => f.structureId)).size > 1) for (const f of fields) f.name = `${f.structureName} ${f.name}`;
+
+  // a read over all the fields is fine: without a name every field is read (unlike record-external-event, which writes)
+  let chosen = fields;
+  if (typeof field_name === "string" && field_name.trim()) {
+    const hits = matchByName(fields, field_name);
+    if (hits.length > 1) {
+      return speak(res, false, `Quale campo intendi? ${hits.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: hits.map((f) => f.name) });
+    }
+    if (hits.length === 0) {
+      return speak(res, false, `Non trovo quel campo. I campi sono: ${fields.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: fields.map((f) => f.name) });
+    }
+    chosen = hits;
+  }
+  if (chosen.length === 0) return speak(res, false, "Non ci sono campi attivi in questa struttura.", { fields: [] });
+
+  const tzOf = new Map(chosen.map((f) => [f.id, f.tz]));
+  const rangeOf = (f: { id: string }) => {
+    const iv = intervalOf(date, fromT, toT, tzOf.get(f.id)!)!;
+    return { from: iv.start, to: iv.end };
+  };
+  const day = parseYMD(date);
+  // the asked calendar day, the same in every timezone
+  const dayLabel = new Intl.DateTimeFormat("it-IT", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(Date.UTC(day.year, day.month - 1, day.day, 12)));
+
+  const result = await runInOperation(call.operation, async () => {
+    const cals = await fieldsCalendar(chosen, rangeOf);
+    // nothing of the answer goes in the audit: only what was asked
+    await auditTool(call, "voice.tool.get_calendar", chosen.length === 1 ? "field" : "structure", chosen.length === 1 ? chosen[0]!.id : call.structureIds[0]!, {
+      date,
+      from: fromT,
+      to: toT,
+      ...(chosen.length === 1 ? { fieldId: chosen[0]!.id } : {}),
+    });
+    return voiceCalendar(dayLabel, cals.map((c) => ({ name: c.field.name, timezone: c.timezone, slots: c.slots })));
+  });
+  return speak(res, true, result.message, { fields: result.fields });
+}
+
 /* ───────────────────────── answer-move-request ───────────────────────── */
 
 async function answerMoveRequestTool(req: Request, res: Response) {
@@ -401,5 +470,6 @@ export function registerAssistantTools(router: Router): void {
   };
   router.post("/tools/report-conflict", raw, wrap(reportConflictTool));
   router.post("/tools/record-external-event", raw, wrap(recordExternalEventTool));
+  router.post("/tools/get-calendar", raw, wrap(getCalendarTool));
   router.post("/tools/answer-move-request", raw, wrap(answerMoveRequestTool));
 }

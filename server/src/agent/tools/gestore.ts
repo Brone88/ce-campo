@@ -1,7 +1,7 @@
 /** Strumenti del gestore. Ogni scrittura e preceduta da una proposta e da una conferma esplicita. */
 import { z } from "zod";
 import { otherDetailsMissing } from "../../domain/conflict";
-import { activeNotesOf, activeStructureNotices, getCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewDelegation, type DelegationPreview } from "../../domain";
+import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewDelegation, type DelegationPreview } from "../../domain";
 import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { conflictConfirmText } from "../../channels/templates";
 import { answerCheckCmd, answerMoveCmd, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
@@ -231,9 +231,7 @@ export const gestoreTools = [
       const fs = (await gestoreFields(t.user.structureIds)).filter((f) => !a.field_id || f.id === a.field_id);
       const states = STATE_ROW(t);
       const out: unknown[] = [];
-      for (const f of fs) {
-        const cal = await getCalendar(f.structureId, f.id, from, to);
-        const slots = cal.slots.filter((s) => s.startAt < to && s.endAt > from);
+      for (const { field: f, slots } of await fieldsCalendar(fs, () => ({ from, to }))) {
         t.widgets.push({
           type: "rows",
           title: `${f.name} · ${a.date}`,

@@ -699,3 +699,139 @@ describe("chiamata di spostamento AL GIOCATORE (Trello #79/#80 S7)", () => {
     expect(res.map((o) => (o.payload as { outcome: string }).outcome)).toEqual(["declined"]);
   });
 });
+
+describe("get-calendar (Trello #96)", () => {
+  const dayOf = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome" }).format(d);
+  async function inbound() {
+    const s = await world.structure();
+    const a = await world.field(s.id, { name: "Campo A" });
+    const b = await world.field(s.id, { name: "Campo B" });
+    const call = await callOf({ structureIds: [s.id], userId: s.gestoreId });
+    return { s, a, b, call };
+  }
+
+  it("auth, token, chiamata del giocatore (409), nessuna struttura (403), parametri non validi (422)", async () => {
+    const { call } = await inbound();
+    const body = { date: "2037-07-15" };
+    expect((await post("get-calendar", call.token, body, "sbagliato")).status).toBe(401);
+    expect((await post("get-calendar", call.token, body, null)).status).toBe(401);
+    expect((await post("get-calendar", null, body)).status).toBe(400);
+    expect((await post("get-calendar", "sconosciuto", body)).status).toBe(404);
+
+    const none = await callOf({ structureIds: [], userId: null });
+    expect((await post("get-calendar", none.token, body)).status).toBe(403);
+
+    const s = await world.structure();
+    const [row] = await db.insert(schema.notificationsOutbox).values({ kind: "move.fallback_call", userId: s.gestoreId, payload: { requestId: randomUUID(), recipientRole: "player" } }).returning();
+    const pc = await callOf({ outboxId: row!.id, kind: "move.fallback_call", structureIds: [s.id] });
+    expect((await post("get-calendar", pc.token, body)).status).toBe(409);
+
+    for (const bad of [{}, { date: "15/07/2037" }, { date: "2037-02-31" }, { date: "2037-07-15", from_time: "25:00" }, { date: "2037-07-15", from_time: "10:00", to_time: "10:00" }, { date: "2037-07-15", field_name: 5 }]) {
+      expect((await post("get-calendar", call.token, bad)).status).toBe(422);
+    }
+  });
+
+  it("campo di un'altra struttura non risolvibile, nome ambiguo chiede chiarimento, nome senza campo e' tutta la struttura", async () => {
+    const { call } = await inbound();
+    const other = await world.structure();
+    await world.field(other.id, { name: "Campo Altrui" });
+    const nf = await post("get-calendar", call.token, { date: "2037-07-15", field_name: "Campo Altrui" });
+    expect(nf.body).toMatchObject({ ok: false, needs_clarification: true });
+    expect(JSON.stringify(nf.body)).not.toContain("Altrui, ");
+    expect(nf.body.options).toEqual(["Campo A", "Campo B"]);
+
+    const amb = await post("get-calendar", call.token, { date: "2037-07-15", field_name: "campo" });
+    expect(amb.body).toMatchObject({ ok: false, needs_clarification: true, options: ["Campo A", "Campo B"] });
+
+    const all = await post("get-calendar", call.token, { date: "2037-07-15" });
+    expect(all.body.ok).toBe(true);
+    expect(all.body.fields.map((f: { field: string }) => f.field)).toEqual(["Campo A", "Campo B"]);
+    const one = await post("get-calendar", call.token, { date: "2037-07-15", field_name: "campo b" });
+    expect(one.body.fields.map((f: { field: string }) => f.field)).toEqual(["Campo B"]);
+  });
+
+  it("unisce le fasce contigue con lo stesso stato, a voce «14» e «14:30»; audit senza il contenuto", async () => {
+    const { a, b, call } = await inbound();
+    await post("record-external-event", call.token, { field_id: b.id, date: "2037-07-15", from: "18:30", to: "21:30" });
+    const r = await post("get-calendar", call.token, { date: "2037-07-15", field_name: "Campo B" });
+    expect(r.status).toBe(200);
+    expect(r.body.message).toBe("Mercoledì 15 luglio, Campo B: da verificare dalle 14 alle 18:30, occupato dalle 18:30 alle 21:30, poi da verificare fino alle 23.");
+    expect(r.body.fields).toEqual([
+      { field: "Campo B", ranges: [{ from: "14:00", to: "18:30", state: "da verificare" }, { from: "18:30", to: "21:30", state: "occupato" }, { from: "21:30", to: "23:00", state: "da verificare" }] },
+    ]);
+    // delegata = libera: due fasce libere contigue diventano una
+    const { delegate } = await import("../domain/helpers");
+    const sRow = (await db.select().from(schema.structures).where(eq(schema.structures.id, a.structureId)))[0]!;
+    await delegate({ id: sRow.id, gestoreId: sRow.managerUserId!, name: sRow.name }, a.id, slot(44, 14));
+    await delegate({ id: sRow.id, gestoreId: sRow.managerUserId!, name: sRow.name }, a.id, slot(44, 15, 30));
+    const free = await post("get-calendar", call.token, { date: dayOf(slot(44, 14)), field_name: "Campo A", from_time: "14:00", to_time: "17:00" });
+    expect(free.body.message).toContain("libero dalle 14 alle 17.");
+
+    const audits = await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.type, "voice.tool.get_calendar"));
+    const mine = audits.filter((x) => (x.payload as { callControlId?: string }).callControlId === call.callControlId);
+    expect(mine.length).toBe(2);
+    const ofB = mine.find((x) => (x.payload as { fieldId?: string }).fieldId === b.id)!;
+    expect(ofB.payload).toMatchObject({ date: "2037-07-15", from: "00:00", to: "23:59", fieldId: b.id });
+    expect(Object.keys(ofB.payload as object).sort()).toEqual(["callControlId", "date", "fieldId", "from", "to"]);
+  });
+
+  it("una fascia prenotata e' «prenotato» e la risposta non contiene codice, nome o telefono del giocatore", async () => {
+    // own world: the search must not see the unverified fields the other tests of this file leave nearby
+    const w = new World();
+    const s = await w.structure();
+    const bookedField = await w.field(s.id, { name: "Campo Prenotato" });
+    const start = slot(60 + Math.floor(Math.random() * 200), 20);
+    await delegate(s, bookedField.id, start);
+    const p = await w.player({ order: [bookedField.id], auto: true });
+    const { createSearch } = await import("../../src/domain");
+    const found = await createSearch(p.id, { startAt: start });
+    if (!found.ok) throw new Error("search failed");
+    const booking = (await bookingOfSearch(found.search.id))!;
+    expect(booking).toBeTruthy();
+    const call = await callOf({ structureIds: [s.id], userId: s.gestoreId });
+    const [player] = await db.select().from(schema.users).where(eq(schema.users.id, booking.userId!));
+    const r = await post("get-calendar", call.token, { date: dayOf(booking.startAt), field_name: bookedField.name });
+    expect(r.status).toBe(200);
+    expect(r.body.message).toContain(`prenotato con ${env.BRAND_SERVICE_NAME} dalle 20 alle 21:30`);
+    const json = JSON.stringify(r.body);
+    expect(json).not.toContain(booking.code);
+    expect(json).not.toContain(player!.name);
+    expect(json).not.toContain(player!.phoneE164!);
+    expect(json).not.toContain(player!.email);
+    await w.cleanup();
+  });
+
+  it("il giorno si dice una volta sola; fuori dall'orario di apertura lo dice; con due strutture il campo porta il nome della struttura", async () => {
+    const { call } = await inbound();
+    const all = await post("get-calendar", call.token, { date: "2037-07-15", from_time: "20:00", to_time: "23:00" });
+    expect(all.body.message).toBe("Mercoledì 15 luglio, Campo A: da verificare dalle 20 alle 23. Campo B: da verificare dalle 20 alle 23.");
+    const early = await post("get-calendar", call.token, { date: "2037-07-15", from_time: "08:00", to_time: "10:00" });
+    expect(early.body).toMatchObject({ ok: true, message: "Mercoledì 15 luglio: fuori dall'orario di apertura." });
+    const one = await post("get-calendar", call.token, { date: "2037-07-15", from_time: "08:00", to_time: "10:00", field_name: "Campo A" });
+    expect(one.body.message).toBe("Mercoledì 15 luglio, Campo A: fuori dall'orario di apertura.");
+
+    const s1 = await world.structure();
+    const s2 = await world.structure();
+    await world.field(s1.id, { name: "Campo A" });
+    await world.field(s2.id, { name: "Campo A" });
+    const both = await callOf({ structureIds: [s1.id, s2.id], userId: s1.gestoreId });
+    const amb = await post("get-calendar", both.token, { date: "2037-07-15", field_name: "Campo A" });
+    expect(amb.body).toMatchObject({ ok: false, needs_clarification: true });
+    expect([...amb.body.options].sort()).toEqual([`${s1.name} Campo A`, `${s2.name} Campo A`].sort());
+    const picked = await post("get-calendar", both.token, { date: "2037-07-15", field_name: `${s2.name} Campo A` });
+    expect(picked.body.fields.map((f: { field: string }) => f.field)).toEqual([`${s2.name} Campo A`]);
+  });
+
+  it("oltre il tetto di caratteri tronca e invita a chiedere un campo solo o un orario piu' preciso", async () => {
+    const s = await world.structure();
+    for (let i = 0; i < 12; i++) await world.field(s.id, { name: `Campo numero ${String(i + 1).padStart(2, "0")}` });
+    const call = await callOf({ structureIds: [s.id], userId: s.gestoreId });
+    const r = await post("get-calendar", call.token, { date: "2037-07-15" });
+    const { VOICE_CALENDAR_MAX_CHARS, VOICE_CALENDAR_TRUNCATED } = await import("../../src/channels/voice-calendar");
+    expect(r.body.ok).toBe(true);
+    expect(r.body.message.length).toBeLessThanOrEqual(VOICE_CALENDAR_MAX_CHARS);
+    expect(r.body.message.endsWith(VOICE_CALENDAR_TRUNCATED)).toBe(true);
+    expect(r.body.message).toContain("Campo numero 01");
+    expect(r.body.fields).toHaveLength(12);
+  });
+});
