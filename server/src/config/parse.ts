@@ -114,8 +114,6 @@ export const EnvSchema = z.object({
   // Minuti tolti alle 24 ore della finestra di Meta: oltre «24h - margine» dall'ultimo messaggio del contatto si usa il template
   WA_WINDOW_MARGIN_MINUTES: z.preprocess(empty, z.coerce.number().int().min(0).max(600).default(15)),
   TELNYX_ASSISTANT_ID: str(),
-  // Spike (Trello #93 fase 3): assistente Telnyx collegato a un numero WhatsApp di prova per i gestori; vuoto = spike spento
-  TELNYX_SPIKE_ASSISTANT_ID: str(),
   TELNYX_VOICE_APP_ID: str(),
   // Profilo vocale in uscita: Admin → Impostazioni vi imposta concurrent_call_limit (facoltativo)
   TELNYX_OUTBOUND_VOICE_PROFILE_ID: str(),

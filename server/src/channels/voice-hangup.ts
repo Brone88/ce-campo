@@ -5,7 +5,7 @@
 import { scheduler } from "../domain/scheduler";
 import { markVoiceBlocked } from "../agent/sessions";
 import { hangupCall } from "../metering/providers/telnyx";
-import { getVoiceContext, isChatConversation, isLineHeldByOtherCall, setVoiceContext } from "./voice-context";
+import { getVoiceContext, isLineHeldByOtherCall, setVoiceContext } from "./voice-context";
 
 /** Dopo l'esito registrato: tempo per far finire il saluto di chiusura. Ogni tool successivo lo rinnova. */
 export const HANGUP_GRACE_MS = 30_000;
@@ -26,7 +26,6 @@ export type HangupReason = "outcome" | "max_duration";
  * un job più vecchio, se nel frattempo la conversazione è andata avanti, non chiude. Non lancia mai.
  */
 export async function scheduleHangup(callControlId: string, reason: HangupReason, delayMs: number, peerPhone?: string): Promise<void> {
-  if (isChatConversation(callControlId)) return; // chat WhatsApp (spike): nessuna chiamata da chiudere
   try {
     const at = new Date(Date.now() + delayMs);
     const peer = peerPhone ?? (await getVoiceContext(callControlId))?.peerPhone;

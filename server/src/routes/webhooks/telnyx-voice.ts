@@ -20,11 +20,10 @@ import { bearerMatches } from "../../channels/secrets";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
 import { HANGUP_GRACE_MS, maxCallMs, scheduleHangup } from "../../channels/voice-hangup";
 import { identifyGestoreCaller } from "../../channels/voice-identity";
-import { clearActiveCall, getCallToken, isChatConversation, getVoiceContext, markActiveCall, setVoiceContext, storeCallResult } from "../../channels/voice-context";
+import { clearActiveCall, getCallToken, getVoiceContext, markActiveCall, setVoiceContext, storeCallResult } from "../../channels/voice-context";
 import { domainCommands } from "../../domain/commands";
 import { checkPoolOf, matchByName, registerAssistantTools, resolveNamedField } from "./telnyx-tools";
 import { prepareAssistantVariables } from "../../channels/voice-variables";
-import { chatAssistantInit } from "../../channels/chat-assistant";
 export { prepareAssistantVariables };
 import { runInOperation } from "../../metering";
 import { endVoiceSession, ensureVoiceSession, markVoiceBlocked, openOutboundSession, scheduleVoiceCounts } from "../../agent/sessions";
@@ -236,24 +235,10 @@ telnyxVoiceRouter.post("/inbound", express.raw({ type: "application/json", limit
 
 /* ───────────────────────── Assistente: init + tool ───────────────────────── */
 
-type InitPayload = { assistant_id?: string; telnyx_conversation_channel?: string; call_control_id?: string; telnyx_end_user_target?: string };
-
-/** Una riga per richiesta a /init: canale, assistente, presenza di call_control_id, esito e SOLO i nomi dei campi del payload. */
-function logInit(p: InitPayload | undefined, status: number): void {
-  console.log("[assistant] init request", {
-    channel: p?.telnyx_conversation_channel ?? null,
-    assistantId: p?.assistant_id ?? null,
-    hasCallControlId: !!p?.call_control_id,
-    endUserLast4: p?.telnyx_end_user_target ? String(p.telnyx_end_user_target).slice(-4) : null,
-    status,
-    keys: p ? Object.keys(p) : [],
-  });
-}
-
 telnyxAssistantRouter.post("/init", express.raw({ type: "application/json", limit: "64kb" }), async (req, res) => {
   if (!env.TELNYX_PUBLIC_KEY || !env.TELNYX_ASSISTANT_ID) return res.sendStatus(503);
   if (!verifyTelnyxRequest(req)) return res.sendStatus(403);
-  let event: { data?: { event_type?: string; payload?: InitPayload } };
+  let event: { data?: { event_type?: string; payload?: { assistant_id?: string; telnyx_conversation_channel?: string; call_control_id?: string } } };
   try {
     event = JSON.parse((req.body as Buffer).toString("utf8"));
   } catch {
@@ -261,39 +246,16 @@ telnyxAssistantRouter.post("/init", express.raw({ type: "application/json", limi
   }
   if (event.data?.event_type !== "assistant.initialization") return res.sendStatus(400);
   const p = event.data.payload;
-  const done = (status: number) => logInit(p, status);
-  // spike WhatsApp (Trello #93 fase 3): solo con l'assistente di prova configurato
-  if (env.TELNYX_SPIKE_ASSISTANT_ID && p?.telnyx_conversation_channel === "whatsapp_chat" && p.assistant_id === env.TELNYX_SPIKE_ASSISTANT_ID) {
-    const target = normalizePhone(p.telnyx_end_user_target);
-    if (!target) {
-      done(400);
-      return res.sendStatus(400);
-    }
-    try {
-      const t0 = Date.now();
-      const body = await chatAssistantInit(p.assistant_id, target);
-      console.log(`[assistant] chat init ms=${Date.now() - t0}`);
-      done(200);
-      return res.json(body);
-    } catch (e) {
-      console.error("[assistant] chat init failed:", (e as Error).name); // il messaggio di drizzle contiene i parametri (numero)
-      done(500);
-      return res.sendStatus(500);
-    }
-  }
   if (p?.assistant_id !== env.TELNYX_ASSISTANT_ID || p.telnyx_conversation_channel !== "phone_call" || !p.call_control_id) {
-    done(403);
     return res.sendStatus(403);
   }
   const t0 = Date.now();
   try {
     const dynamic_variables = await prepareAssistantVariables(p.call_control_id);
     console.log("[assistant] init", { ms: Date.now() - t0 });
-    done(200);
     return res.json({ dynamic_variables });
   } catch (e) {
     console.error("[assistant] init failed:", (e as Error).message);
-    done(500);
     return res.sendStatus(500);
   }
 });
@@ -311,8 +273,6 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
   if (!token) return res.sendStatus(400);
   const call = await getCallToken(token);
   if (!call) return res.status(404).json({ ok: false, error: "CALL_NOT_FOUND" });
-  // chat WhatsApp (spike): nessuna verifica di disponibilita' da registrare, e il token non e' di una chiamata
-  if (isChatConversation(call.callControlId)) return res.status(409).json({ ok: false, error: "NOT_A_CHECK_CALL", message: "Questa conversazione non riguarda una verifica di disponibilità." });
   let input: Record<string, unknown>;
   try {
     input = JSON.parse((req.body as Buffer).toString("utf8")) ?? {};
