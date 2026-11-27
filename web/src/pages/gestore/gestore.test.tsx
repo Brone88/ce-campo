@@ -1243,7 +1243,7 @@ describe("chiusura della struttura (Trello #82)", () => {
     fireEvent.click(today);
     expect(today).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("1 giorno intero selezionato")).toBeInTheDocument();
-    expect(screen.getByText("Seleziona le fasce da chiudere, oppure tocca un giorno per selezionarlo tutto: la chiusura vale per tutti i campi.")).toBeInTheDocument();
+    expect(screen.getByText("Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. La chiusura vale per tutti i campi.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Annulla selezione" }));
     expect(today).toHaveAttribute("aria-pressed", "false");
@@ -1578,7 +1578,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       renderApp(<GestoreCalendar />, { route: day });
       const head = await dayHead("Mercoledì 11 novembre");
       expect(head).toHaveTextContent("Tutto il giorno");
-      expect(screen.getByText("Seleziona le fasce da chiudere, oppure «Tutto il giorno»: la chiusura vale per tutti i campi.")).toBeInTheDocument();
+      expect(screen.getByText("Seleziona uno o più slot, oppure tocca «Tutto il giorno». La chiusura vale per tutti i campi.")).toBeInTheDocument();
       expect(screen.queryByText(/passa alla vista Giorno/)).toBeNull();
       expect(screen.getByRole("button", { name: "Campo 1 08:00 Verificato" })).toBeInTheDocument();
       fireEvent.click(head);

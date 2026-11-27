@@ -359,8 +359,7 @@ export function GestoreCalendar() {
             {daysOutside > 0 && ` · ${t("calendar.selectedDaysElsewhere", { n: daysOutside })}`}
           </p>
         )}
-        <p className={page.lede}>{t("calendar.hint")}</p>
-        <p className={page.lede}>{t(week ? "calendar.hintDay" : "calendar.hintCloseDay")}</p>
+        <p className={page.lede}>{t(week ? "calendar.hintWeek" : "calendar.hintDayView")}</p>
         {grid.hasClosedCells && <p className={page.lede}>{t("calendar.hintReopen")}</p>}
         <ActionButton disabled={selectedSlots.length === 0} onClick={delegate}>
           {t(selectedSlots.length > 1 ? "action.affida-selezione-a-agentname" : "action.affida-a-agentname")}
