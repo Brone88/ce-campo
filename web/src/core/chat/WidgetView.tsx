@@ -200,7 +200,8 @@ function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widg
     };
     showActions = state === widget.state && (!widget.refs?.optionId || option.optionId === widget.refs.optionId);
     progress = optionProgressLabel(option, status, t);
-    if (state === "unavailable") statusLabel = optionOutcomeLabel(option, t) ?? statusLabel;
+    // l'etichetta viene solo dall'opzione dal vivo: quella salvata nella scheda («Chiuso») sopravvivrebbe a una riapertura
+    statusLabel = state === "unavailable" ? optionOutcomeLabel(option, t) : undefined;
   }
   return (
     <ResultCard

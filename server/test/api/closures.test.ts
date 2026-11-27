@@ -34,19 +34,21 @@ describe("/api/gestore/closures", () => {
     const body = { structureId: x.s.id, ranges: [range(3)] };
     expect((await as(other.s.gestoreId).post("/api/gestore/closures").send(body)).status).toBe(403);
     expect((await as(other.s.gestoreId).post("/api/gestore/closures/preview").send(body)).status).toBe(403);
-    expect((await as(other.s.gestoreId).post("/api/gestore/closures/reopen").send({ structureId: x.s.id, ...range(3) })).status).toBe(403);
+    expect((await as(other.s.gestoreId).post("/api/gestore/closures/reopen").send({ structureId: x.s.id, ranges: [range(3)] })).status).toBe(403);
   });
 
-  it("validazione: 422 su intervalli sovrapposti, 400 su corpo errato", async () => {
+  it("validazione: 422 su intervallo invertito, sovrapposti fusi, 400 su corpo errato, nessun massimo", async () => {
     const x = await setup();
     const a = range(4);
-    const bad = await as(x.s.gestoreId).post("/api/gestore/closures").send({ structureId: x.s.id, ranges: [a, a] });
+    const bad = await as(x.s.gestoreId).post("/api/gestore/closures").send({ structureId: x.s.id, ranges: [{ from: a.to, to: a.from }] });
     expect(bad.status).toBe(422);
     expect(bad.body.error).toBe("invalid_interval");
+    expect((await as(x.s.gestoreId).post("/api/gestore/closures").send({ structureId: x.s.id, ranges: [a, a] })).status).toBe(201);
     const empty = await as(x.s.gestoreId).post("/api/gestore/closures").send({ structureId: x.s.id, ranges: [] });
     expect(empty.status).toBe(400);
     expect(empty.body.error).toBe("invalid_request");
-    expect((await as(x.s.gestoreId).post("/api/gestore/closures").send({ structureId: x.s.id, ranges: Array.from({ length: 32 }, () => a) })).status).toBe(400);
+    expect((await as(x.s.gestoreId).post("/api/gestore/closures").send({ structureId: x.s.id, ranges: Array.from({ length: 40 }, (_, i) => range(10 + (i % 15))) })).status).toBe(201);
+    expect((await as(x.s.gestoreId).post("/api/gestore/closures/reopen").send({ structureId: x.s.id, ranges: [] })).status).toBe(400);
     // nessun campo attivo: 422 no_fields
     const bare = await w.structure();
     const none = await as(bare.gestoreId).post("/api/gestore/closures").send({ structureId: bare.id, ranges: [a] });
@@ -76,7 +78,7 @@ describe("/api/gestore/closures", () => {
 
     const cal = await as(g).get(`/api/gestore/calendar?structureId=${x.s.id}&fieldId=${x.f1.id}&from=2037-07-10&to=2037-07-11`);
     expect(cal.status).toBe(200);
-    expect(cal.body.externalEvents).toHaveLength(2);
+    expect(cal.body.externalEvents).toHaveLength(1); // due giorni interi consecutivi: un solo evento
     for (const e of cal.body.externalEvents) expect(e).toMatchObject({ kind: "closed", note: "Ferie", structureWide: true, wholeDay: true });
 
     // un evento di un solo campo: non vale per tutta la struttura
@@ -85,12 +87,14 @@ describe("/api/gestore/closures", () => {
     const cal2 = await as(g).get(`/api/gestore/calendar?structureId=${x.s.id}&fieldId=${x.f1.id}&from=2037-07-12&to=2037-07-12`);
     expect(cal2.body.externalEvents.map((e: { structureWide: boolean; wholeDay: boolean }) => [e.structureWide, e.wholeDay])).toEqual([[false, false]]);
 
-    const re = await as(g).post("/api/gestore/closures/reopen").send({ structureId: x.s.id, ...range(10) });
+    const re = await as(g).post("/api/gestore/closures/reopen").send({ structureId: x.s.id, ranges: [range(10)] });
     expect(re.status).toBe(200);
     expect(re.body).toEqual({ status: "applied" });
     const calAfter = await as(g).get(`/api/gestore/calendar?structureId=${x.s.id}&fieldId=${x.f2.id}&from=2037-07-10&to=2037-07-11`);
     expect(calAfter.body.externalEvents).toHaveLength(1);
-    const missing = await as(g).post("/api/gestore/closures/reopen").send({ structureId: x.s.id, ...range(10) });
-    expect(missing.status).toBe(404);
+    // niente da riaprire: 200 duplicate, non piu 404
+    const missing = await as(g).post("/api/gestore/closures/reopen").send({ structureId: x.s.id, ranges: [range(10)] });
+    expect(missing.status).toBe(200);
+    expect(missing.body).toEqual({ status: "duplicate" });
   });
 });

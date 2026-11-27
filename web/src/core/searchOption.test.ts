@@ -4,7 +4,7 @@ import { optionOutcomeLabel, optionProgressLabel } from "./searchOption";
 import { t } from "../copy/it";
 
 const option = (over: Partial<SearchOption>): SearchOption =>
-  ({ state: "pending", progress: null, outcome: null, ...over }) as SearchOption;
+  ({ state: "pending", progress: null, outcome: null, closedReason: null, ...over }) as SearchOption;
 
 describe("etichette del contatto con la struttura", () => {
   const at = "2037-06-03T08:30:00.000Z";
@@ -35,5 +35,11 @@ describe("etichette del contatto con la struttura", () => {
     expect(optionOutcomeLabel(option({ state: "unavailable", outcome: "noAnswer" }), t)).toBe("Nessuna risposta dalla struttura");
     expect(optionOutcomeLabel(option({ state: "unavailable" }), t)).toBeUndefined();
     expect(optionOutcomeLabel(option({ state: "pending", outcome: "noAnswer" }), t)).toBeUndefined();
+  });
+
+  test("chiuso: «Chiuso» o «Chiuso · motivo» solo sulla card spenta", () => {
+    expect(optionOutcomeLabel(option({ state: "unavailable", outcome: "closed" }), t)).toBe("Chiuso");
+    expect(optionOutcomeLabel(option({ state: "unavailable", outcome: "closed", closedReason: "Ferie" }), t)).toBe("Chiuso · Ferie");
+    expect(optionOutcomeLabel(option({ state: "pending", outcome: "closed" }), t)).toBeUndefined();
   });
 });

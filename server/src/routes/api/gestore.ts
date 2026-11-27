@@ -466,7 +466,7 @@ export function gestoreRouter(opts: AppOptions): Router {
   r.post("/closures/reopen", async (req, res) => {
     const b = parse(ClosureReopenSchema, req.body);
     const sid = assertOwned(req, b.structureId);
-    domainResult(res, await reopenClosure({ structureId: sid, from: new Date(b.from), to: new Date(b.to), actor: actorOf(req) }));
+    domainResult(res, await reopenClosure({ structureId: sid, ranges: rangesOf(b), actor: actorOf(req) }));
   });
 
   /* ───────── Calendario ───────── */

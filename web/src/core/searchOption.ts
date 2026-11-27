@@ -27,6 +27,9 @@ export function optionProgressLabel(o: SearchOption, searchStatus: SearchView["s
   return t(`search.progress.contact.${p.step}`, { time: p.at ? timeOf(p.at) : "", n: p.attempt ?? "" });
 }
 
-/** Occhiello della card spenta di una struttura che non ha mai risposto; altrimenti `undefined` (vale quello dello stato). */
-export const optionOutcomeLabel = (o: SearchOption, t: (key: CopyKey) => string): string | undefined =>
-  o.state === "unavailable" && o.outcome === "noAnswer" ? t("result.status.noAnswer") : undefined;
+/** Occhiello della card spenta di una struttura che non ha mai risposto o che è chiusa («Chiuso · Ferie»); altrimenti `undefined` (vale quello dello stato). */
+export function optionOutcomeLabel(o: SearchOption, t: (key: CopyKey, vars?: CopyVars) => string): string | undefined {
+  if (o.state !== "unavailable") return undefined;
+  if (o.outcome === "closed") return o.closedReason ? t("result.status.closedReason", { reason: o.closedReason }) : t("result.status.closed");
+  return o.outcome === "noAnswer" ? t("result.status.noAnswer") : undefined;
+}

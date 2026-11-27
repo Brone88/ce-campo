@@ -228,16 +228,43 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     // un giorno solo con ore, e una riapertura di un giorno
     const hours = { from: slot(20, 15), to: slot(20, 17) };
     await closeStructure({ structureId: x.s.id, ranges: [hours], actor });
-    await reopenClosure({ structureId: x.s.id, from: d11.from, to: d11.to, actor });
+    await reopenClosure({ structureId: x.s.id, ranges: [d11], actor });
     const after = formatForChat(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS }), false);
     expect(after).toEqual(expect.arrayContaining(["Struttura chiusa venerdì 12 giugno tutto il giorno (1 prenotazione annullata)", "Struttura chiusa domenica 21 giugno dalle 15:00 alle 17:00"]));
     expect(after).toHaveLength(2);
     // riapertura di un intervallo chiuso prima della finestra: «riaperta»
-    await reopenClosure({ structureId: x.s.id, from: hours.from, to: hours.to, actor });
-    await reopenClosure({ structureId: x.s.id, from: d12.from, to: d12.to, actor });
+    await reopenClosure({ structureId: x.s.id, ranges: [hours], actor });
+    await reopenClosure({ structureId: x.s.id, ranges: [d12], actor });
     // niente più righe di chiusura: la prenotazione annullata torna a comparire da sola (la riga che la copriva non c'è più)
     const last = await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS });
     expect(last.map((g) => g.type)).toEqual(["booking.conflict.reported"]);
+  });
+
+  it("riapertura parziale di una chiusura per campo: il resto che resta chiuso compare ancora come «Campo X segnato chiuso»", async () => {
+    const x = await setup();
+    const actor = gestoreActor(x.s.gestoreId);
+    await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(2, 15), to: slot(2, 19), kind: "closed", actor });
+    expect(await reopenClosure({ structureId: x.s.id, ranges: [{ from: slot(2, 16), to: slot(2, 17) }], actor })).toEqual({ status: "applied" });
+    const lines = formatForChat(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS }), false);
+    expect(lines.filter((l) => l.startsWith("Campo di marte segnato chiuso")).sort()).toEqual([
+      "Campo di marte segnato chiuso mercoledì 3 giugno dalle 15:00 alle 16:00",
+      "Campo di marte segnato chiuso mercoledì 3 giugno dalle 17:00 alle 19:00",
+    ]);
+  });
+
+  it("riapertura di un giorno chiuso solo in parte: il registro dice le ore riaperte davvero, non il giorno chiesto", async () => {
+    const x = await setup();
+    const actor = gestoreActor(x.s.gestoreId);
+    const times = { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" };
+    const day = dayRange("2037-06-20", times)!;
+    const band = { from: slot(19, 18), to: slot(19, 20) };
+    await closeStructure({ structureId: x.s.id, ranges: [band], actor });
+    await reopenClosure({ structureId: x.s.id, ranges: [day], actor });
+    const rows = await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.entityId, x.s.id));
+    const released = rows.find((r) => r.type === "structure.closure.released")!;
+    expect((released.payload as { ranges: Array<{ from: string; to: string }> }).ranges).toEqual([{ from: band.from.toISOString(), to: band.to.toISOString() }]);
+    // chiusura e riapertura si annullano: nessuna riga «riaperta dalle 14 alle 18 / dalle 20 alle 23»
+    expect(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS })).toEqual([]);
   });
 
   it("chiudi, riapri, richiudi nella finestra: la chiusura attiva resta; la riapertura e la prima chiusura si annullano", async () => {
@@ -246,7 +273,7 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     const times = { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" };
     const d = dayRange("2037-06-15", times)!;
     await closeStructure({ structureId: x.s.id, ranges: [d], actor });
-    await reopenClosure({ structureId: x.s.id, from: d.from, to: d.to, actor });
+    await reopenClosure({ structureId: x.s.id, ranges: [d], actor });
     expect(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS })).toEqual([]);
     await closeStructure({ structureId: x.s.id, ranges: [d], actor });
     const got = await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS });

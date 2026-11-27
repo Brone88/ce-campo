@@ -338,6 +338,34 @@ describe("CalendarGrid", () => {
       expect(onColumnToggle).not.toHaveBeenCalled();
     });
 
+    test("selectableKeys: la cella chiusa entra nella selezione invece di aprirsi, tenendo il simbolo; headLabel è solo il testo del pulsante", () => {
+      const onOpen = vi.fn();
+      const onSelectionChange = vi.fn();
+      const key = cellKey("b", "1");
+      renderWithApp(
+        <CalendarGrid
+          columns={[{ id: "a", label: "Campo 1", name: "Lunedì", headLabel: "Tutto il giorno" }, columns[1]!]}
+          rows={rows}
+          states={{ [key]: "closed" }}
+          selected={new Set([key])}
+          onSelectionChange={onSelectionChange}
+          onOpen={onOpen}
+          selectableKeys={new Set([key])}
+          onColumnToggle={vi.fn()}
+        />,
+      );
+      const head = screen.getByRole("button", { name: "Lunedì: tutto il giorno" });
+      expect(head).toHaveTextContent("Tutto il giorno");
+      expect(screen.getByRole("button", { name: /Campo 1 10:00/ })).toBeInTheDocument();
+      const closed = screen.getByRole("button", { name: /B 10:00/ });
+      expect(closed).toHaveAttribute("aria-pressed", "true");
+      expect(closed).toHaveAttribute("aria-disabled", "false");
+      expect(closed).toHaveTextContent("×");
+      fireEvent.click(closed);
+      expect(onOpen).not.toHaveBeenCalled();
+      expect(onSelectionChange).toHaveBeenCalledWith(new Set());
+    });
+
     test("senza onColumnToggle, e in sola lettura, l'intestazione resta un testo", () => {
       const { unmount } = renderWithApp(<CalendarGrid columns={columns} rows={rows} states={{}} />);
       expect(screen.queryByRole("button", { name: /tutto il giorno/ })).toBeNull();

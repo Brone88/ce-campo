@@ -35,7 +35,7 @@ import { audit } from "../domain/tx";
 import { disarmGestoreConfirmation, isRecordedNoticeKind, recordNotice } from "../agent/orchestrator";
 import type { AgentChannel } from "../agent/state";
 import { openOutboundSession } from "../agent/sessions";
-import { codeOf, placeOf, reasonLineOf, renderNotification, RETRY_OFFER_TEXT, emailTextOf, type WaTemplate } from "./templates";
+import { closedLineOf, codeOf, placeOf, reasonLineOf, renderNotification, RETRY_OFFER_TEXT, emailTextOf, type WaTemplate } from "./templates";
 import { isOnActiveCall, markActiveCall, setVoiceContext } from "./voice-context";
 import { bindAssistantVariables, buildAssistantVariables } from "./voice-variables";
 
@@ -59,7 +59,7 @@ export const backoffMs = (attempts: number) => BACKOFF_BASE_MS * 2 ** Math.max(0
 const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Corpo del push: la prima riga del testo; per l'avviso della struttura il messaggio stesso, tagliato come gli altri corpi. */
-function pushBodyOf(kind: NotificationKind, r: { title: string; text: string }, p: Record<string, unknown>): string {
+export function pushBodyOf(kind: NotificationKind, r: { title: string; text: string }, p: Record<string, unknown>): string {
   const note = kind === "player.booking_note" && typeof p.text === "string" ? p.text.replace(/\s+/g, " ").trim() : "";
   if (note) return Array.from(note).slice(0, 120).join("");
   if (kind === "player.conflict") {
@@ -69,6 +69,8 @@ function pushBodyOf(kind: NotificationKind, r: { title: string; text: string }, 
     if (body) return Array.from(body).slice(0, 120).join("");
     return r.title;
   }
+  // opzione persa per una chiusura: «Chiuso · motivo · struttura · campo», come per il problema di una prenotazione
+  if (kind === "player.option_lost" && closedLineOf(p)) return Array.from([closedLineOf(p), placeOf(p)].filter(Boolean).join(" · ")).slice(0, 120).join("");
   return r.text.split("\n")[0] ?? r.title;
 }
 

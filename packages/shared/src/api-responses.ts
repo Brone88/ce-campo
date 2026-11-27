@@ -121,8 +121,10 @@ export const SearchOptionSchema = z.object({
   photoUrl: z.string().nullable(),
   /** Stato del contatto con la struttura mentre l'opzione e' `pending`; null altrimenti. */
   progress: OptionProgressSchema.nullable(),
-  /** Esito finale di una struttura che non ha mai risposto (opzione non disponibile); null altrimenti. */
-  outcome: z.literal("noAnswer").nullable(),
+  /** Esito finale di un'opzione non disponibile: struttura che non ha risposto (`noAnswer`) o chiusa (`closed`); null altrimenti. */
+  outcome: z.enum(["noAnswer", "closed"]).nullable(),
+  /** Motivo scritto dal gestore per la chiusura (solo `closed`, nota unica); null altrimenti. */
+  closedReason: z.string().nullable(),
   startAt: iso,
   endAt: iso,
 });

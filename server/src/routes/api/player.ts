@@ -69,6 +69,7 @@ export function searchJson(s: SearchView) {
       photoUrl: o.photoUrl,
       progress: o.progress,
       outcome: o.outcome,
+      closedReason: o.closedReason,
       startAt: o.startAt.toISOString(),
       endAt: o.endAt.toISOString(),
     })),

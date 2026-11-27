@@ -330,6 +330,29 @@ describe("schede della ricerca: rifiutato dal giocatore", () => {
   });
 });
 
+describe("schede della ricerca: chiuso", () => {
+  const t = { c: copy(BRAND), act: () => ({}) } as unknown as TurnCtx;
+  const view = (outcome: string | null, closedReason: string | null) =>
+    ({
+      id: "s",
+      mode: "auto",
+      status: "SEARCHING",
+      startAt: new Date("2037-06-01T18:00:00Z"),
+      options: [{ structureId: "x", structureName: "Sporting", state: "unavailable", outcome, closedReason, optionId: null, fieldId: null, fieldName: null, priceCents: null, priceMinCents: 1, priceMaxCents: 2, footballType: 5, photoUrl: null }],
+    }) as never;
+  it("«Chiuso» o «Chiuso · motivo»; senza esito chiuso nessuna etichetta", () => {
+    const label = (o: string | null, r: string | null) => (searchWidgets(t, view(o, r)).find((w) => w.type === "result_card") as { statusLabel?: string }).statusLabel;
+    expect(label("closed", null)).toBe("Chiuso");
+    expect(label("closed", "Ferie")).toBe("Chiuso · Ferie");
+    expect(label("noAnswer", null)).toBeUndefined();
+    expect(label(null, null)).toBeUndefined();
+  });
+  it("il prompt del giocatore dice di nominare la chiusura, non «non disponibile»", () => {
+    const ctx = { nowLabel: "domenica", calendarHint: "", userBlock: "", confirmationBlock: "" };
+    expect(systemPrompt(BRAND, "player", ctx)).toContain("di' che la struttura è chiusa");
+  });
+});
+
 describe("explicit confirmation in chat", () => {
   it("accepts a whole sentence made of confirmation words and refuses everything else", () => {
     for (const t of ["sì", "Si", "ok", "Ok.", "ok, autorizzo", "sì avvia pure", "va bene", "Va bene.", "va bene, procedi", "confermo", "sì grazie", "sì, grazie mille", "certo che sì", "sì per favore"]) expect(isAffirmative(t), t).toBe(true);

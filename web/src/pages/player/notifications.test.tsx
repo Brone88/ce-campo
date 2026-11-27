@@ -69,7 +69,7 @@ const searchView = (state = "available") => ({
   snapshot: {},
   exhausted: false,
   bookingId: null,
-  options: [{ optionId: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", fieldCount: 1, fieldIds: [uuid(21)], structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: future(2), endAt: end(future(2)), rank: 1, state, priceCents: 10000, priceMinCents: 8000, priceMaxCents: 10000, photoUrl: null, progress: null, outcome: null }],
+  options: [{ optionId: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", fieldCount: 1, fieldIds: [uuid(21)], structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: future(2), endAt: end(future(2)), rank: 1, state, priceCents: 10000, priceMinCents: 8000, priceMaxCents: 10000, photoUrl: null, progress: null, outcome: null, closedReason: null }],
 });
 
 interface Data {

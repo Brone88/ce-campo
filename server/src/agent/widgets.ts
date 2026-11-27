@@ -139,6 +139,7 @@ export function searchWidgets(t: TurnCtx, s: SearchView, opts: { only?: string }
         ? { priceCents: o.priceCents }
         : { details: [priceRange(o.priceMinCents, o.priceMaxCents)] }),
       visual: { footballType: o.footballType as FootballType, photoUrl: o.photoUrl },
+      ...(o.outcome === "closed" ? { statusLabel: o.closedReason ? t.c.label.statusClosedReason(o.closedReason) : t.c.label.statusClosed } : {}),
       refs: { searchId: s.id, structureId: o.structureId, ...(o.optionId ? { optionId: o.optionId } : {}), ...(o.fieldId ? { fieldId: o.fieldId } : {}) },
       ...(actions.length ? { actions } : {}),
     });

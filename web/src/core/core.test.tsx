@@ -262,7 +262,7 @@ const searchView = (over: object = {}) => ({
   snapshot: {},
   exhausted: false,
   bookingId: null,
-  options: [{ optionId: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", fieldCount: 2, fieldIds: [uuid(21), uuid(22)], structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: "2026-10-30T19:00:00.000Z", endAt: "2026-10-30T20:30:00.000Z", rank: 1, state: "available", priceCents: 10000, priceMinCents: 8000, priceMaxCents: 10000, photoUrl: null, progress: null, outcome: null }],
+  options: [{ optionId: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", fieldCount: 2, fieldIds: [uuid(21), uuid(22)], structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: "2026-10-30T19:00:00.000Z", endAt: "2026-10-30T20:30:00.000Z", rank: 1, state: "available", priceCents: 10000, priceMinCents: 8000, priceMaxCents: 10000, photoUrl: null, progress: null, outcome: null, closedReason: null }],
   ...over,
 });
 
@@ -288,6 +288,23 @@ describe("Scheda di ricerca in chat: viva", () => {
     expect(screen.queryByRole("button", { name: "Sì, prenota" })).toBeNull();
     expect(screen.queryByRole("button", { name: "No, continua" })).toBeNull();
     expect(String(fn.mock.calls[0]![0])).toContain(`/api/searches/${uuid(10)}`);
+  });
+
+  test("chiuso: l'occhiello viene dall'opzione viva; dopo la riapertura il «Chiuso» salvato non torna", async () => {
+    const closedStored = { ...(stored() as Extract<ChatWidget, { type: "result_card" }>), state: "unavailable" as const, statusLabel: "Chiuso · Ferie", actions: undefined };
+    const base = searchView().options[0];
+    // chiusa: etichetta viva con il motivo
+    let live = searchView({ status: "NO_AVAILABILITY", options: [{ ...base, state: "unavailable", optionId: null, outcome: "closed", closedReason: "Ferie" }] });
+    stubFetch((url) => (url.includes("/api/searches/") ? { search: live } : undefined));
+    const first = renderApp(<WidgetView widget={closedStored} onAction={vi.fn()} />);
+    expect(await screen.findByText("Chiuso · Ferie")).toBeInTheDocument();
+    first.unmount();
+    // riaperta: l'opzione non ha più l'esito e la card non ricade su «Chiuso · Ferie» salvato
+    live = searchView({ status: "NO_AVAILABILITY", options: [{ ...base, state: "unavailable", optionId: null, outcome: null, closedReason: null }] });
+    stubFetch((url) => (url.includes("/api/searches/") ? { search: live } : undefined));
+    renderApp(<WidgetView widget={closedStored} onAction={vi.fn()} />);
+    expect(await screen.findByText("Non disponibile")).toBeInTheDocument();
+    expect(screen.queryByText("Chiuso · Ferie")).toBeNull();
   });
 
   test("motivo e domanda salvati nella scheda arrivano alla card", () => {

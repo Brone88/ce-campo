@@ -165,6 +165,9 @@ export const visibleReasonOf = (p: Payload): string => {
   return conflictReasonOf(p) ?? "";
 };
 
+/** «Chiuso · Ferie» (o «Chiuso») dell'opzione persa per una chiusura della struttura; vuota per gli altri motivi. */
+export const closedLineOf = (p: Payload): string => (str(p.reason) === "closed" ? ["Chiuso", cut(str(p.closedNote))].filter(Boolean).join(" · ") : "");
+
 /** «Motivo: …» per i corpi brevi (push, scheda in chat); vuota senza motivo e per «Altro» senza testo (l'etichetta non dice nulla). */
 export const reasonLineOf = (p: Payload): string => {
   const reason = visibleReasonOf(p);
@@ -456,7 +459,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
     case "player.option_lost":
       return {
         title: "Opzione non più disponibile",
-        text: [`Peccato, quel campo non è più libero${[place, slot].filter(Boolean).length ? `: ${[place, slot].filter(Boolean).join(", ")}` : ""}.`, LOST_REPLY].join("\n"),
+        text: [`Peccato, quel campo non è più libero${[place, slot].filter(Boolean).length ? `: ${[place, slot].filter(Boolean).join(", ")}` : ""}.`, closedLineOf(p), LOST_REPLY].filter(Boolean).join("\n"),
         buttons: [],
         voiceVariables: {},
       };

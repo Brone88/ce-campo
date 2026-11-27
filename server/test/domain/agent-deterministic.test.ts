@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { World, bookingOfSearch, closeDb, db, delegate, hasDb, migrateOnce, outbox, resetConfig, schema, search, slot } from "./helpers";
-import { closeStructure, domainCommands, getActiveSearch } from "../../src/domain";
+import { closeStructure, dayRange, domainCommands, getActiveSearch } from "../../src/domain";
 import { handleTurn, type TurnResult } from "../../src/agent";
 import { legacyReportConflict } from "./legacy-conflict";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
@@ -491,7 +491,8 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const done = textsOf(r2);
     expect(done).toEqual(expect.arrayContaining(["Struttura chiusa", "C'era una prenotazione in questi orari: l'ho annullata e ho avvisato il giocatore."]));
     const evs = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.structureId, s.id));
-    expect(evs).toHaveLength(4);
+    // due giorni consecutivi: un solo evento per campo
+    expect(evs).toHaveLength(2);
     expect(evs.every((e) => e.kind === "closed" && e.note === "Ferie")).toBe(true);
     expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status).toBe("CANCELLED");
     expect(Object.keys((await scopeOf(s.gestoreId)).agent.proposals)).toHaveLength(0);
@@ -619,6 +620,54 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect(textsOf(r2)).toEqual(expect.arrayContaining(["Struttura riaperta", "Il calendario è già aggiornato.", "Le prenotazioni annullate non tornano."]));
     for (const f of [f1, f2]) expect((await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id))).every((e) => e.releasedAt)).toBe(true);
     await cw.cleanup();
+  });
+
+  it("remove_external_event: chiusura di piu giorni, con una data riapre solo quel giorno; senza data tutta la serie", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    const f1 = await cw.field(s.id);
+    const f2 = await cw.field(s.id);
+    const actor = { userId: s.gestoreId, role: "gestore" as const, channel: "pwa" as const };
+    const days = [31, 32, 33].map((d) => ({ from: slot(d, 14), to: slot(d, 23) }));
+    await closeStructure({ structureId: s.id, ranges: days, note: "Ferie", actor });
+    const cardsOf = (r: TurnResult) => r.messages.flatMap((m) => m.widgets).filter((x) => x.type === "result_card") as Array<{ title: string; subtitle?: string }>;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "remove_external_event", args: { date: "2037-07-03" } }] }),
+      () => ({ text: "Quale?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "riapriamo il 3", "gestore");
+    expect(cardsOf(r1)).toHaveLength(1);
+    expect(cardsOf(r1)[0]!.subtitle).toBe("Venerdì 3 luglio 2037 · tutto il giorno");
+    fakeOpenAI([]);
+    await click(s.gestoreId, find(r1, "Riapri la struttura").id, "gestore");
+    for (const f of [f1, f2]) {
+      const live = (await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id))).filter((e) => !e.releasedAt);
+      expect(live.map((e) => [e.startAt.getTime(), e.endAt.getTime(), e.note]).sort()).toEqual([[days[0]!.from.getTime(), days[0]!.to.getTime(), "Ferie"], [days[2]!.from.getTime(), days[2]!.to.getTime(), "Ferie"]].sort());
+    }
+    await cw.cleanup();
+    // senza data: tutta la serie nella finestra dei prossimi 7 giorni, riaperta per intero
+    const w2 = new World();
+    const s2 = await w2.structure();
+    const g1 = await w2.field(s2.id);
+    const g2 = await w2.field(s2.id);
+    const actor2 = { userId: s2.gestoreId, role: "gestore" as const, channel: "pwa" as const };
+    const times = { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" };
+    const near = [2, 3].map((n) => {
+      const d = new Date(Date.now() + n * 86400_000);
+      return dayRange(d.toLocaleDateString("sv-SE", { timeZone: "Europe/Rome" }), times)!;
+    });
+    await closeStructure({ structureId: s2.id, ranges: near, note: "Ferie", actor: actor2 });
+    fakeOpenAI([
+      () => ({ calls: [{ name: "remove_external_event", args: {} }] }),
+      () => ({ text: "Quale?" }),
+    ]);
+    const r3 = await say(s2.gestoreId, "riapriamo", "gestore");
+    expect(cardsOf(r3)).toHaveLength(1);
+    expect(cardsOf(r3)[0]!.subtitle).toMatch(/^Da .* a .* · tutto il giorno$/);
+    fakeOpenAI([]);
+    await click(s2.gestoreId, find(r3, "Riapri la struttura").id, "gestore");
+    for (const f of [g1, g2]) expect((await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id))).every((e) => e.releasedAt)).toBe(true);
+    await w2.cleanup();
   });
 
   it("remove_external_event: chiusura di un solo campo = «Riapri il campo» (codici vecchi nascosti), «Campo riaperto» dopo; un'occupazione resta «Libera questo evento»", async () => {

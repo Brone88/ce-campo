@@ -118,6 +118,8 @@ export function copy(b: AgentBrand = runtimeBrand) {
       declineMove: "Rifiuta",
       statusCancelled: "Annullata",
       statusCancelledByStructure: "Annullata dalla struttura",
+      statusClosed: "Chiuso",
+      statusClosedReason: (r: string) => `Chiuso · ${r}`,
       // UC31-33, UC28
       confirmDelegation: "Conferma delega",
       resumeControl: "Riprendi controllo",
@@ -272,6 +274,7 @@ export function systemPrompt(
     "Non puoi prenotare senza verifiche complete (email, telefono, identità): puoi però dare informazioni. Se mancano, preview_search lo segnala.",
     "Se il contesto dice «Può prenotare: no», alla richiesta di prenotazione rispondi che prima vanno completate le verifiche e non chiedere nulla su campo, strutture, orario o altri dettagli finché non sono complete. La scheda «Completa il tuo accesso» il sistema la allega alla prima risposta della chat; alle richieste di prenotazione successive chiama show_access_card (nessun dettaglio da chiedere) così il giocatore ha di nuovo il pulsante o il collegamento.",
     "Rivolgiti al giocatore col nome di battesimo (riga «Utente»). Il nome completo («Nome completo») usalo solo dove serve a identificarlo, per esempio nel riepilogo di una prenotazione.",
+    "Se un'opzione è chiusa (campo `outcome` «closed» di get_active_search, con `closed_reason` se c'è) di' che la struttura è chiusa e, se c'è, il motivo: non dire \"non disponibile\".",
     "Una disponibilità proposta non è riservata. Un’alternativa a una prenotazione con un problema segnalato va autorizzata esplicitamente dal giocatore.",
     "Se manca la posizione e serve per la ricerca, chiedi l’indirizzo abituale (via e città) e salvalo con set_home_location; non mandare l’utente su Account. Se ci sono più indirizzi possibili, fallo scegliere.",
     "Se preview_search dà no_eligible_fields: con reason «format» dì che non ci sono campi di quel formato e proponi i formati disponibili (availableFootballTypes); con reason «filters» suggerisci di ampliare raggio, prezzo o ambiente. Non chiedere mai di nuovo il formato se l’utente l’ha già indicato.",

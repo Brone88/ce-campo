@@ -1,5 +1,5 @@
 /** Search lifecycle: recap preview, immutable snapshot, cancellation (docs/01 §2, UC03/04/11). */
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import type { OperationChannel, OptionProgress, ViewOptionState } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { runInOperation, startOperation } from "../metering";
@@ -13,7 +13,7 @@ import { loadCheckProgress } from "./progress";
 import { ACTIVE_SEARCH, cancelOrphanChecks } from "./slots";
 import { audit, pgCode, runTx } from "./tx";
 
-const { users, playerPrefs, searches, searchOptions, bookings, fields, structures } = schema;
+const { users, playerPrefs, searches, searchOptions, bookings, fields, structures, externalEvents } = schema;
 
 export interface SearchDraft {
   /** Exact start (UTC instant). Duration is fixed at 90 minutes. */
@@ -159,8 +159,10 @@ export interface SearchStructureOption {
   photoUrl: string | null;
   /** Dove sta il contatto con la struttura mentre l'opzione e' `pending`; null altrimenti (valorizzato da getSearch). */
   progress: OptionProgress | null;
-  /** Esito finale «nessuna risposta» (opzione non disponibile perche' la struttura non ha mai risposto); null altrimenti. */
-  outcome: "noAnswer" | null;
+  /** Esito finale di un'opzione non disponibile: «nessuna risposta» o «chiusa» (la struttura ha chiuso quegli orari); null altrimenti. */
+  outcome: "noAnswer" | "closed" | null;
+  /** Motivo della chiusura scritto dal gestore (solo `closed`, una sola nota); null altrimenti. */
+  closedReason: string | null;
   startAt: Date;
   endAt: Date;
 }
@@ -219,11 +221,49 @@ export function groupLegs(legs: SearchLeg[]): SearchStructureOption[] {
       photoUrl: null, // valorizzata da getSearch (serve il db)
       progress: null, // idem
       outcome: null, // idem
+      closedReason: null, // idem
       startAt: first.startAt,
       endAt: first.endAt,
     });
   }
   return out.sort((a, b) => a.rank - b.rank || a.structureName.localeCompare(b.structureName));
+}
+
+/**
+ * Strutture la cui opzione (stato `unavailable`) e' chiusa: ogni gamba ha lo slot dentro una chiusura attiva del suo campo.
+ * Il motivo e' l'unica nota distinta e non vuota delle chiusure scritte dal gestore (web, chat o telefono): mai le note
+ * di `check_no`, `conflict_report`, `move_hold` o dell'occupazione; piu note diverse = nessun motivo.
+ */
+async function closedByStructure(legs: SearchLeg[], grouped: SearchStructureOption[]): Promise<Map<string, { reason: string | null }>> {
+  const out = new Map<string, { reason: string | null }>();
+  const cand = grouped.filter((o) => o.state === "unavailable" && !legs.some((l) => l.structureId === o.structureId && l.declinedAt != null));
+  if (cand.length === 0) return out;
+  const candIds = new Set(cand.map((o) => o.structureId));
+  const cLegs = legs.filter((l) => candIds.has(l.structureId));
+  const evs = await db
+    .select()
+    .from(externalEvents)
+    .where(
+      and(
+        inArray(externalEvents.fieldId, [...new Set(cLegs.map((l) => l.fieldId))]),
+        eq(externalEvents.kind, "closed"),
+        isNull(externalEvents.releasedAt),
+        or(...cLegs.map((l) => and(lt(externalEvents.startAt, l.endAt), gt(externalEvents.endAt, l.startAt)))),
+      ),
+    );
+  for (const o of cand) {
+    const own = cLegs.filter((l) => l.structureId === o.structureId);
+    const per = own.map((l) => evs.filter((e) => e.fieldId === l.fieldId && e.startAt < l.endAt && e.endAt > l.startAt));
+    if (per.some((x) => x.length === 0)) continue;
+    const notes = new Set(
+      per
+        .flat()
+        .filter((e) => e.source === "gestore" && e.note && e.note.trim())
+        .map((e) => e.note!.trim()),
+    );
+    out.set(o.structureId, { reason: notes.size === 1 ? [...notes][0]! : null });
+  }
+  return out;
 }
 
 export async function getSearch(searchId: string): Promise<SearchView | undefined> {
@@ -248,6 +288,7 @@ export async function getSearch(searchId: string): Promise<SearchView | undefine
     return id ? [id] : [];
   });
   const progress = await loadCheckProgress([...new Set(checkIds)]);
+  const closed = await closedByStructure(legs, grouped);
   const options = grouped.map((o, i) => {
     const check = o.state === "pending" ? checkOf(o.structureId, ["pending"]) : o.state === "unavailable" ? checkOf(o.structureId, ["unavailable"]) : null;
     const p = check ? progress.get(check) : undefined;
@@ -255,7 +296,9 @@ export async function getSearch(searchId: string): Promise<SearchView | undefine
       ...o,
       photoUrl: photos[i] ?? null,
       progress: o.state === "pending" ? (p?.progress ?? null) : null,
-      outcome: o.state === "unavailable" ? (p?.outcome ?? null) : null,
+      // «chiuso» (derivato, mai salvato) vince su «nessuna risposta»; declined/lost/external non passano da qui
+      outcome: (o.state === "unavailable" ? (closed.get(o.structureId) ? "closed" : (p?.outcome ?? null)) : null) as "noAnswer" | "closed" | null,
+      closedReason: o.state === "unavailable" ? (closed.get(o.structureId)?.reason ?? null) : null,
     };
   });
   return {

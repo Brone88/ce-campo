@@ -2,9 +2,10 @@
  * Chiusura di tutta la struttura (Trello #82, D39): un intervallo (o piu) chiuso su tutti i campi attivi in
  * una sola transazione. Ogni campo riceve un evento esterno `closed` per intervallo (stessa `markBusy`
  * dell'occupazione di un campo: slot, opzioni, verifiche, conflitti); le prenotazioni sovrapposte si
- * annullano con la nota come motivo. La riapertura libera gli eventi chiusi dello stesso intervallo.
+ * annullano con la nota come motivo. Le chiusure si sommano (si chiude solo cio che non lo e' gia) e la riapertura e' per intervalli,
+ * senza limiti: libera gli eventi chiusi che li sovrappongono e ricrea il resto.
  */
-import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, or } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
@@ -19,23 +20,66 @@ import { addDays, parseYMD, utcToLocal, ymd } from "./time";
 
 const { externalEvents, bookings, fields } = schema;
 
-export const CLOSURE_MAX_RANGES = 31;
-export const CLOSURE_MAX_SPAN_DAYS = 62;
-
 export interface ClosureRange {
   from: Date;
   to: Date;
 }
 
-/** Intervalli ordinati; null se non validi (vuoti, troppi, sovrapposti, troppo lontani). */
-export function normalizeRanges(ranges: ClosureRange[]): ClosureRange[] | null {
-  if (ranges.length < 1 || ranges.length > CLOSURE_MAX_RANGES) return null;
+/**
+ * Intervalli ordinati e uniti; null se non validi (vuoti o con `from >= to`). Nessun limite di numero o di durata.
+ * Gli intervalli sovrapposti o contigui si fondono; con gli orari della struttura (`st`) si fondono anche i giorni
+ * interi consecutivi (chiusura di un giorno -> apertura del successivo): una sola serie, un solo evento per campo.
+ */
+export function normalizeRanges(ranges: ClosureRange[], st?: ClosureStructureTimes): ClosureRange[] | null {
+  if (ranges.length < 1) return null;
   if (ranges.some((r) => Number.isNaN(r.from.getTime()) || Number.isNaN(r.to.getTime()) || !(r.from < r.to))) return null;
+  return mergeRanges(ranges, st);
+}
+
+/** Unisce (senza validare) intervalli sovrapposti o contigui e, con `st`, i giorni interi consecutivi. */
+export function mergeRanges(ranges: ClosureRange[], st?: ClosureStructureTimes): ClosureRange[] {
   const sorted = [...ranges].sort((a, b) => a.from.getTime() - b.from.getTime());
-  for (let i = 1; i < sorted.length; i++) if (sorted[i]!.from < sorted[i - 1]!.to) return null;
-  const span = sorted[sorted.length - 1]!.to.getTime() - sorted[0]!.from.getTime();
-  if (span > CLOSURE_MAX_SPAN_DAYS * 86400_000) return null;
-  return sorted;
+  const out: ClosureRange[] = [];
+  for (const r of sorted) {
+    const prev = out[out.length - 1];
+    if (prev && r.from <= prev.to) {
+      if (r.to > prev.to) prev.to = r.to;
+      continue;
+    }
+    if (prev && st && isWholeDay(prev, st) && isWholeDay(r, st) && ymd(addDays(parseYMD(lastDayOf(prev, st)), 1)) === localDate(r.from, st.timezone)) {
+      prev.to = r.to;
+      continue;
+    }
+    out.push({ from: r.from, to: r.to });
+  }
+  return st ? out.flatMap((r) => splitDays(r, st)) : out;
+}
+
+/**
+ * Invariante di ogni evento chiuso: o una serie di giorni interi, o una fascia dentro un solo giorno. Un intervallo di piu
+ * giorni che non e' una serie intera si divide al confine di giorno: un giorno per volta, limitato all'orario di gioco (la
+ * notte non e' chiusura da raccontare), con i giorni interi consecutivi di nuovo uniti in una serie.
+ */
+export function splitDays(r: ClosureRange, st: ClosureStructureTimes): ClosureRange[] {
+  const first = localDate(r.from, st.timezone);
+  const last = lastDayOf(r, st);
+  if (first === last || isWholeDay(r, st)) return [r];
+  const pieces: ClosureRange[] = [];
+  for (let d = first; d <= last; d = ymd(addDays(parseYMD(d), 1))) {
+    const win = dayRange(d, st);
+    if (!win) continue;
+    const from = r.from > win.from ? r.from : win.from;
+    const to = r.to < win.to ? r.to : win.to;
+    if (from < to) pieces.push({ from, to });
+  }
+  // giorni interi consecutivi: una serie sola
+  const out: ClosureRange[] = [];
+  for (const piece of pieces) {
+    const prev = out[out.length - 1];
+    if (prev && isWholeDay(prev, st) && isWholeDay(piece, st) && ymd(addDays(parseYMD(lastDayOf(prev, st)), 1)) === localDate(piece.from, st.timezone)) prev.to = piece.to;
+    else out.push({ from: piece.from, to: piece.to });
+  }
+  return out;
 }
 
 /** Il giorno `YYYY-MM-DD` dall'apertura alla chiusura della struttura (primo inizio, ultima fine della griglia). */
@@ -54,46 +98,80 @@ export interface ClosureStructureTimes {
 /** Giorno locale (`YYYY-MM-DD`) dell'istante. */
 const localDate = (d: Date, tz: string) => ymd(utcToLocal(d, tz));
 
-/** L'intervallo e' esattamente l'apertura-chiusura del giorno in cui inizia. */
+/** Ultimo giorno locale coperto dall'intervallo (la fine esclusiva non conta). */
+const lastDayOf = (r: ClosureRange, st: ClosureStructureTimes) => localDate(new Date(r.to.getTime() - 1), st.timezone);
+
+/** L'intervallo va dall'apertura del giorno in cui inizia alla chiusura del giorno in cui finisce (anche piu giorni). */
 export function isWholeDay(r: ClosureRange, st: ClosureStructureTimes): boolean {
-  const day = dayRange(localDate(r.from, st.timezone), st);
-  return !!day && day.from.getTime() === r.from.getTime() && day.to.getTime() === r.to.getTime();
+  const first = dayRange(localDate(r.from, st.timezone), st);
+  const last = dayRange(lastDayOf(r, st), st);
+  return !!first && !!last && first.from.getTime() === r.from.getTime() && last.to.getTime() === r.to.getTime();
+}
+
+/**
+ * `a` meno le parti coperte da `cut` (entrambi ordinati e uniti). Con gli orari della struttura (`st`) un bordo creato dal
+ * taglio si porta sull'orario di gioco: il resto non comincia nella notte dopo la chiusura ne' finisce nella notte prima
+ * dell'apertura, cosi il resto di un giorno intero resta un giorno intero.
+ */
+export function subtractRanges(a: ClosureRange[], cut: ClosureRange[], st?: ClosureStructureTimes): ClosureRange[] {
+  const parts: Array<ClosureRange & { cutFrom: boolean; cutTo: boolean }> = [];
+  for (const r of a) {
+    let from = r.from;
+    let cutFrom = false;
+    for (const c of cut) {
+      if (c.to <= from || c.from >= r.to) continue;
+      if (c.from > from) parts.push({ from, to: c.from, cutFrom, cutTo: true });
+      if (c.to > from) {
+        from = c.to;
+        cutFrom = true;
+      }
+      if (from >= r.to) break;
+    }
+    if (from < r.to) parts.push({ from, to: r.to, cutFrom, cutTo: false });
+  }
+  if (!st) return parts.map(({ from, to }) => ({ from, to }));
+  const out: ClosureRange[] = [];
+  for (const p of parts) {
+    const from = p.cutFrom ? snapForward(p.from, st) : p.from;
+    const to = p.cutTo ? snapBackward(p.to, st) : p.to;
+    if (from < to) out.push(...splitDays({ from, to }, st));
+  }
+  return out;
+}
+
+/** Il primo istante di gioco da `t` in avanti (notte, o prima dell'apertura, porta all'apertura). */
+function snapForward(t: Date, st: ClosureStructureTimes): Date {
+  const day = dayRange(localDate(t, st.timezone), st);
+  if (!day) return t;
+  if (t < day.from) return day.from;
+  if (t >= day.to) return dayRange(ymd(addDays(parseYMD(localDate(t, st.timezone)), 1)), st)?.from ?? t;
+  return t;
+}
+
+/** L'ultimo istante di gioco fino a `t` (notte, o dopo la chiusura, porta alla chiusura). */
+function snapBackward(t: Date, st: ClosureStructureTimes): Date {
+  const probe = new Date(t.getTime() - 1);
+  const day = dayRange(localDate(probe, st.timezone), st);
+  if (!day) return t;
+  if (t > day.to) return day.to;
+  if (t <= day.from) return dayRange(ymd(addDays(parseYMD(localDate(probe, st.timezone)), -1)), st)?.to ?? t;
+  return t;
 }
 
 export interface ClosureRun extends ClosureRange {
-  /** Giorni interi consecutivi (anche uno solo); false per una fascia oraria. */
+  /** Uno o piu giorni interi consecutivi; false per una fascia oraria. */
   wholeDay: boolean;
 }
 
-/**
- * Intervalli ordinati raggruppati per la lettura: i giorni interi in giorni locali consecutivi diventano
- * un'unica serie (dal primo inizio all'ultima fine); le fasce orarie restano una per una.
- */
+/** Intervalli ordinati e uniti per la lettura: i giorni interi consecutivi diventano una serie, le fasce restano tali. */
 export function groupRuns(ranges: ClosureRange[], st: ClosureStructureTimes): ClosureRun[] {
-  const sorted = [...ranges].sort((a, b) => a.from.getTime() - b.from.getTime());
-  const runs: ClosureRun[] = [];
-  let lastDay: string | null = null;
-  for (const r of sorted) {
-    const whole = isWholeDay(r, st);
-    const day = localDate(r.from, st.timezone);
-    const prev = runs[runs.length - 1];
-    if (whole && prev?.wholeDay && lastDay) {
-      const p = parseYMD(lastDay);
-      if (ymd(addDays(p, 1)) === day) {
-        prev.to = r.to;
-        lastDay = day;
-        continue;
-      }
-    }
-    runs.push({ from: r.from, to: r.to, wholeDay: whole });
-    lastDay = whole ? day : null;
-  }
-  return runs;
+  return mergeRanges(ranges, st).map((r) => ({ ...r, wholeDay: isWholeDay(r, st) }));
 }
 
 /**
- * Per ogni evento del calendario: `structureWide` (chiuso e, su ogni campo attivo, c'e' un evento chiuso attivo con
- * lo stesso inizio e la stessa fine) e `wholeDay` (l'intervallo e' il giorno intero della struttura).
+ * Per ogni evento del calendario: `structureWide` (chiuso e, su ogni campo attivo, le chiusure attive del campo lo coprono
+ * per intero nell'orario di gioco: la notte fra due giorni non conta) e `wholeDay` (dall'apertura di un giorno alla chiusura
+ * dello stesso o di un giorno successivo).
  */
 export async function eventFlags(
   structureId: string,
@@ -120,19 +198,24 @@ export async function eventFlags(
             inArray(externalEvents.fieldId, fieldIds),
             eq(externalEvents.kind, "closed"),
             isNull(externalEvents.releasedAt),
-            gte(externalEvents.startAt, minStart),
-            lte(externalEvents.endAt, maxEnd),
+            lt(externalEvents.startAt, maxEnd),
+            gt(externalEvents.endAt, minStart),
           ),
         )
     : [];
-  const byInterval = new Map<string, Set<string>>();
-  for (const e of closed) {
-    const k = `${e.startAt.getTime()}|${e.endAt.getTime()}`;
-    (byInterval.get(k) ?? byInterval.set(k, new Set()).get(k)!).add(e.fieldId);
-  }
+  // per campo, le chiusure attive unite: l'evento e' «di struttura» se ogni campo attivo lo copre per intero
+  const byField = new Map<string, ClosureRange[]>();
+  for (const e of closed) (byField.get(e.fieldId) ?? byField.set(e.fieldId, []).get(e.fieldId)!).push({ from: e.startAt, to: e.endAt });
+  const merged = new Map([...byField].map(([f, rs]) => [f, mergeRanges(rs, st)]));
   for (const e of evs) {
-    const have = byInterval.get(`${e.startAt.getTime()}|${e.endAt.getTime()}`);
-    const structureWide = e.kind === "closed" && fieldIds.length > 0 && fieldIds.every((f) => have?.has(f));
+    const structureWide =
+      e.kind === "closed" &&
+      fieldIds.length > 0 &&
+      fieldIds.every((f) => {
+        const own = merged.get(f) ?? [];
+        // coperto per intero nell'orario di gioco: niente resta una volta tolte le chiusure del campo
+        return st ? subtractRanges([{ from: e.startAt, to: e.endAt }], own, st).length === 0 : own.some((r) => r.from <= e.startAt && r.to >= e.endAt);
+      });
     out.set(e.id, { structureWide, wholeDay: st ? isWholeDay({ from: e.startAt, to: e.endAt }, st) : false });
   }
   return out;
@@ -154,7 +237,8 @@ export interface CloseStructureInput {
 export type CloseStructureResult = CommandResult & { conflictBookingIds?: string[] };
 
 export async function closeStructure(input: CloseStructureInput): Promise<CloseStructureResult> {
-  const ranges = normalizeRanges(input.ranges);
+  const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, input.structureId));
+  const ranges = normalizeRanges(input.ranges, st);
   if (!ranges) return { status: "rejected", reason: "invalid_interval" };
   if (!(await canActOnStructure(input.actor, input.structureId))) return { status: "rejected", reason: "forbidden" };
   const fieldIds = await activeFieldIds(input.structureId);
@@ -183,9 +267,31 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
           ),
         );
       for (const b of doomed) await closePendingRequestInTx(c, b, input.actor, "booking_cancelled_by_structure");
+      // unione: su ogni campo si chiude solo cio che non e' gia chiuso (le chiusure esistenti tengono evento e nota)
+      const lo = ranges[0]!.from;
+      const hi = ranges[ranges.length - 1]!.to;
+      const existing = await c.tx
+        .select({ fieldId: externalEvents.fieldId, startAt: externalEvents.startAt, endAt: externalEvents.endAt })
+        .from(externalEvents)
+        .where(
+          and(
+            inArray(externalEvents.fieldId, fieldIds),
+            eq(externalEvents.kind, "closed"),
+            isNull(externalEvents.releasedAt),
+            lt(externalEvents.startAt, hi),
+            gt(externalEvents.endAt, lo),
+          ),
+        );
+      const closedOf = new Map<string, ClosureRange[]>();
+      for (const e of existing) (closedOf.get(e.fieldId) ?? closedOf.set(e.fieldId, []).get(e.fieldId)!).push({ from: e.startAt, to: e.endAt });
+      const todo = new Map<string, ClosureRange[]>();
+      for (const fieldId of fieldIds) todo.set(fieldId, subtractRanges(ranges, mergeRanges(closedOf.get(fieldId) ?? []), st));
+      if ([...todo.values()].every((x) => x.length === 0)) return { status: "duplicate" } as CloseStructureResult;
       const conflictBookingIds: string[] = [];
       for (const fieldId of [...fieldIds].sort()) {
-        for (const r of ranges) {
+        const parts = todo.get(fieldId)!;
+        if (parts.length === 0) continue;
+        for (const r of parts) {
           const res = await markBusy(c, {
             fieldId,
             structureId: input.structureId,
@@ -193,6 +299,7 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
             to: r.to,
             kind: "closed",
             source: "gestore",
+            scope: "structure",
             note,
             conflictDetails: note,
             createdByUserId: input.actor.userId,
@@ -242,7 +349,8 @@ export async function previewClosure(input: {
   ranges: ClosureRange[];
   actor: Actor;
 }): Promise<CommandResult & { bookings?: ClosurePreviewBooking[] }> {
-  const ranges = normalizeRanges(input.ranges);
+  const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, input.structureId));
+  const ranges = normalizeRanges(input.ranges, st);
   if (!ranges) return { status: "rejected", reason: "invalid_interval" };
   if (!(await canActOnStructure(input.actor, input.structureId))) return { status: "rejected", reason: "forbidden" };
   const fieldIds = await activeFieldIds(input.structureId);
@@ -263,34 +371,88 @@ export async function previewClosure(input: {
   return { status: "applied", bookings: rows };
 }
 
-/** Riapre l'intervallo chiuso: libera gli eventi `closed` attivi della struttura con inizio e fine identici. */
-export async function reopenClosure(input: { structureId: string; from: Date; to: Date; actor: Actor }): Promise<CommandResult> {
-  if (!(input.from < input.to)) return { status: "rejected", reason: "invalid_interval" };
+/**
+ * Riapre per intervalli: ogni evento `closed` attivo della struttura (tutti i campi, anche le chiusure di un solo campo)
+ * che li sovrappone viene liberato e, fuori dagli intervalli, ricreato con stessa fonte, nota e autore. Una sola
+ * transazione, un solo registro; se non c'e niente da riaprire e' `duplicate`.
+ */
+export async function reopenClosure(input: { structureId: string; ranges: ClosureRange[]; actor: Actor }): Promise<CommandResult> {
+  const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, input.structureId));
+  const ranges = normalizeRanges(input.ranges, st);
+  if (!ranges) return { status: "rejected", reason: "invalid_interval" };
   if (!(await canActOnStructure(input.actor, input.structureId))) return { status: "rejected", reason: "forbidden" };
   const allFields = (await db.select({ id: fields.id }).from(fields).where(eq(fields.structureId, input.structureId))).map((f) => f.id);
   if (allFields.length === 0) return { status: "rejected", reason: "not_found" };
 
   const op = await openOp("external_event", { structureId: input.structureId, actor: input.actor });
   const reopened: string[] = [];
+  const lo = ranges[0]!.from;
+  const hi = ranges[ranges.length - 1]!.to;
   const result = await runTx(async (c) => {
     await lockFields(c.tx, allFields);
-    const events = await c.tx
+    const candidates = await c.tx
       .select()
       .from(externalEvents)
       .where(
         and(
           inArray(externalEvents.fieldId, allFields),
           eq(externalEvents.kind, "closed"),
-          eq(externalEvents.startAt, input.from),
-          eq(externalEvents.endAt, input.to),
           isNull(externalEvents.releasedAt),
+          lt(externalEvents.startAt, hi),
+          gt(externalEvents.endAt, lo),
         ),
       );
-    if (events.length === 0) return { status: "rejected", reason: "not_found" } as CommandResult;
+    const events = candidates.filter((e) => ranges.some((r) => e.startAt < r.to && e.endAt > r.from));
+    if (events.length === 0) return { status: "duplicate" } as CommandResult;
+    // gli eventi di un solo campo hanno una riga di registro propria: il resto che resta chiuso la sostituisce
+    const own = new Set(
+      (
+        await c.tx
+          .select({ entityId: schema.eventsAudit.entityId })
+          .from(schema.eventsAudit)
+          .where(and(eq(schema.eventsAudit.type, "external.booking.recorded"), inArray(schema.eventsAudit.entityId, events.map((e) => e.id))))
+      ).map((x) => x.entityId),
+    );
+    const released: ClosureRange[] = [];
     for (const ev of events) {
+      for (const r of ranges) {
+        const f = ev.startAt > r.from ? ev.startAt : r.from;
+        const t = ev.endAt < r.to ? ev.endAt : r.to;
+        if (f < t) released.push({ from: f, to: t });
+      }
+      // prima il resto che resta chiuso (come updateExternalEvent), poi la liberazione: le opzioni sotto il resto non si riaprono
+      for (const part of subtractRanges([{ from: ev.startAt, to: ev.endAt }], ranges, st)) {
+        const res = await markBusy(c, {
+          fieldId: ev.fieldId,
+          structureId: ev.structureId,
+          from: part.from,
+          to: part.to,
+          kind: "closed",
+          source: ev.source ?? "gestore",
+          scope: "structure",
+          ...(ev.note ? { note: ev.note, conflictDetails: ev.note } : {}),
+          createdByUserId: ev.createdByUserId,
+          optionState: "unavailable",
+          quiet: true,
+          actor: input.actor,
+        });
+        if (own.has(ev.id)) {
+          await audit(c.tx, {
+            type: "external.booking.recorded",
+            entityType: "external_event",
+            entityId: res.eventId,
+            actorUserId: input.actor.userId,
+            actorRole: input.actor.role,
+            channel: input.actor.channel,
+            structureId: ev.structureId,
+            payload: { fieldId: ev.fieldId, from: part.from, to: part.to, kind: "closed", conflicts: res.conflictBookingIds, replaces: ev.id },
+          });
+        }
+      }
       const r = await releaseInTx(c, ev, input.actor, { audit: false });
       if (r) reopened.push(...r);
     }
+    // il registro dice cio che si e' riaperto davvero (ogni evento ristretto agli intervalli chiesti, uniti), non cio che si e' chiesto
     await audit(c.tx, {
       type: "structure.closure.released",
       entityType: "structure",
@@ -299,11 +461,11 @@ export async function reopenClosure(input: { structureId: string; from: Date; to
       actorRole: input.actor.role,
       channel: input.actor.channel,
       structureId: input.structureId,
-      payload: { from: input.from.toISOString(), to: input.to.toISOString(), fieldIds: [...new Set(events.map((e) => e.fieldId))] },
+      payload: { ranges: mergeRanges(released, st).map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })), fieldIds: [...new Set(events.map((e) => e.fieldId))] },
     });
     return { status: "applied" } as CommandResult;
   });
-  if (result.status === "applied") for (const id of reopened) await evaluateOptionTx(id);
+  if (result.status === "applied") for (const id of [...new Set(reopened)]) await evaluateOptionTx(id);
   await closeOp(op, "completed");
   return result;
 }

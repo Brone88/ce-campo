@@ -20,18 +20,6 @@ export interface WholeDay extends Range {
 }
 
 const MAX_BOOKINGS = 5;
-/** Limiti del server (domain/closure.ts): intervalli per chiusura e giorni dal primo inizio all'ultima fine. */
-export const CLOSURE_MAX_RANGES = 31;
-export const CLOSURE_MAX_SPAN_DAYS = 62;
-
-/** Quale limite supera la richiesta (la durata prevale sul numero); null se rientra. */
-export function closureLimit(ranges: Range[]): "ranges" | "span" | null {
-  if (ranges.length === 0) return null;
-  const start = Math.min(...ranges.map((r) => new Date(r.from).getTime()));
-  const end = Math.max(...ranges.map((r) => new Date(r.to).getTime()));
-  if (end - start > CLOSURE_MAX_SPAN_DAYS * 86_400_000) return "span";
-  return ranges.length > CLOSURE_MAX_RANGES ? "ranges" : null;
-}
 const withHash = (code: string) => (code.startsWith("#") ? code : `#${code}`);
 
 type Entry = { key: string; sort: string; title: string; subtitle: string };
@@ -51,12 +39,35 @@ const dayCount = (first: string, last: string) => {
   return n;
 };
 
+/** Ultimo giorno locale di un intervallo di giorni interi: la fine è la chiusura, un minuto prima cade sempre nel giorno giusto. */
+export const lastDayOf = (r: Range, tz: string) => localParts(new Date(new Date(r.to).getTime() - 60_000), tz).date;
+
 /** Riga di un intervallo orario: giorno per esteso e «14:00–23:00». */
 const timeRow = (r: Range, tz: string): Pick<Entry, "title" | "subtitle"> => {
   const a = localParts(r.from, tz);
   const b = localParts(r.to, tz);
+  // un intervallo su più giorni che non è un giorno intero (dati vecchi): si dicono entrambi i giorni
+  if (a.date !== b.date) return { title: `${formatMonthDay(a.date)} · ${a.time} – ${formatMonthDay(b.date)} · ${b.time}`, subtitle: "" };
   return { title: formatLongDay(a.date), subtitle: `${a.time}–${b.time}` };
 };
+
+/** Righe di un elenco di giorni interi e di fasce (condivise da «Chiudi» e «Riapri»): giorni di fila in una riga sola, ordine cronologico. */
+function useEntries(tz: string) {
+  const daysRow = useDaysRow();
+  return (days: WholeDay[], slotRanges: Range[]): Entry[] => {
+    const sorted = [...days].sort((a, b) => a.date.localeCompare(b.date));
+    const entries: Entry[] = [];
+    for (let i = 0; i < sorted.length; ) {
+      let j = i;
+      // un giorno intero può già coprire più giorni (evento di più giorni): conta dove finisce
+      while (j + 1 < sorted.length && addDays(lastDayOf(sorted[j]!, tz), 1) === sorted[j + 1]!.date) j++;
+      entries.push({ key: `d${sorted[i]!.date}`, sort: sorted[i]!.from, ...daysRow(sorted[i]!.date, lastDayOf(sorted[j]!, tz)) });
+      i = j + 1;
+    }
+    for (const r of slotRanges) entries.push({ key: `s${r.from}`, sort: r.from, ...timeRow(r, tz) });
+    return entries.sort((a, b) => a.sort.localeCompare(b.sort));
+  };
+}
 
 interface ClosureDialogProps {
   structureId: string;
@@ -75,23 +86,12 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
   const t = useCopy();
   const toast = useToast();
   const qc = useQueryClient();
-  const daysRow = useDaysRow();
+  const buildEntries = useEntries(tz);
   const [note, setNote] = useState("");
   const [idempotencyKey] = useState(newIdempotencyKey);
 
-  const sortedDays = [...days].sort((a, b) => a.date.localeCompare(b.date));
-  const ranges: Range[] = [...sortedDays.map((d) => ({ from: d.from, to: d.to })), ...slotRanges].sort((a, b) => a.from.localeCompare(b.from));
-
-  // righe in ordine cronologico: i giorni di fila diventano una riga sola
-  const entries: Entry[] = [];
-  for (let i = 0; i < sortedDays.length; ) {
-    let j = i;
-    while (j + 1 < sortedDays.length && addDays(sortedDays[j]!.date, 1) === sortedDays[j + 1]!.date) j++;
-    entries.push({ key: `d${sortedDays[i]!.date}`, sort: sortedDays[i]!.from, ...daysRow(sortedDays[i]!.date, sortedDays[j]!.date) });
-    i = j + 1;
-  }
-  for (const r of slotRanges) entries.push({ key: `s${r.from}`, sort: r.from, ...timeRow(r, tz) });
-  entries.sort((a, b) => a.sort.localeCompare(b.sort));
+  const ranges: Range[] = [...days.map((d) => ({ from: d.from, to: d.to })), ...slotRanges].sort((a, b) => a.from.localeCompare(b.from));
+  const entries = buildEntries(days, slotRanges);
 
   // l'anteprima non dipende dal motivo: non si rilegge a ogni tasto
   const preview = useQuery({
@@ -104,7 +104,7 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
     mutationFn: () => api.gestore.closeStructure({ structureId, ranges, note: note.trim() }, idempotencyKey),
     onSuccess: (r) => {
       const n = r.conflictBookingIds.length;
-      toast(n === 0 ? t("gestore.closure.done") : n === 1 ? t("gestore.closure.doneCancelledOne") : t("gestore.closure.doneCancelled", { n }));
+      toast(r.status === "duplicate" ? t("gestore.release.il-calendario-e-gia-aggiornato") : n === 0 ? t("gestore.closure.done") : n === 1 ? t("gestore.closure.doneCancelledOne") : t("gestore.closure.doneCancelled", { n }));
       void qc.invalidateQueries({ queryKey: ["gestore"] });
       onDone();
     },
@@ -167,30 +167,31 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
 
 interface ReopenDialogProps {
   structureId: string;
-  event: { startAt: string; endAt: string; note: string | null; wholeDay: boolean };
+  /** Giorni interi e fasce da riaprire: gli intervalli inviati sono esattamente questi. */
+  days: WholeDay[];
+  slotRanges: Range[];
+  /** Motivo (o motivi uniti da « · ») delle chiusure di tutta la struttura che si riaprono; assente se non c'è. */
+  reason?: string;
   tz: string;
   onClose: () => void;
   /** Dopo la riapertura (di default chiude il dialogo). */
   onDone?: () => void;
 }
 
-/** Trello #82: «Riapri la struttura» — toglie la chiusura di tutti i campi nell'intervallo dell'evento. */
-export function ReopenDialog({ structureId, event, tz, onClose, onDone }: ReopenDialogProps) {
+/** Trello #82: «Riapri la struttura» — toglie la chiusura di tutti i campi negli intervalli scelti. */
+export function ReopenDialog({ structureId, days, slotRanges, reason, tz, onClose, onDone }: ReopenDialogProps) {
   const t = useCopy();
   const toast = useToast();
   const qc = useQueryClient();
-  const daysRow = useDaysRow();
-
-  const a = localParts(event.startAt, tz);
-  const b = localParts(event.endAt, tz);
-  // la fine di un giorno intero è l'ultima fascia: un minuto prima cade sempre nello stesso giorno locale
-  const last = localParts(new Date(new Date(event.endAt).getTime() - 60_000), tz).date;
-  const row = event.wholeDay ? daysRow(a.date, last) : { title: formatLongDay(a.date), subtitle: `${a.time}–${b.time}` };
+  const buildEntries = useEntries(tz);
+  const entries = buildEntries(days, slotRanges);
+  const ranges: Range[] = [...days.map((d) => ({ from: d.from, to: d.to })), ...slotRanges].sort((a, b) => a.from.localeCompare(b.from));
 
   const reopen = useMutation({
-    mutationFn: () => api.gestore.reopenClosure({ structureId, from: event.startAt, to: event.endAt }),
-    onSuccess: () => {
-      toast(t("gestore.reopen.done"));
+    mutationFn: () => api.gestore.reopenClosure({ structureId, ranges }),
+    onSuccess: (r) => {
+      // niente da riaprire: il calendario era già così
+      toast(r.status === "duplicate" ? t("gestore.release.il-calendario-e-gia-aggiornato") : t("gestore.reopen.done"));
       void qc.invalidateQueries({ queryKey: ["gestore"] });
       (onDone ?? onClose)();
     },
@@ -215,9 +216,12 @@ export function ReopenDialog({ structureId, event, tz, onClose, onDone }: Reopen
       }
     >
       <div className={g.stack}>
-        <Row indicator={t("calendar.legend.closed").split(" ")[0] ?? ""} title={row.title} subtitle={row.subtitle} />
-        {event.note && <FieldBox label={t("conflict.reasonLabel")} value={event.note} />}
+        {entries.map((e) => (
+          <Row key={e.key} indicator={t("calendar.legend.closed").split(" ")[0] ?? ""} title={e.title} subtitle={e.subtitle} />
+        ))}
+        {reason && <FieldBox label={t("conflict.reasonLabel")} value={reason} />}
         <InfoNote>{t("gestore.reopen.info")}</InfoNote>
+        <InfoNote>{t("gestore.closure.allFields")}</InfoNote>
       </div>
     </Dialog>
   );

@@ -62,6 +62,8 @@ export interface BusyParams {
   skipBookingId?: string;
   /** Testo che il giocatore legge come motivo dell'annullamento al posto dell'etichetta «Chiusura» (solo per le chiusure). */
   conflictDetails?: string;
+  /** Chiusura di tutta la struttura o di un solo campo (default): dice al giocatore «la struttura ha chiuso» o «il campo è chiuso». */
+  scope?: "structure" | "field";
   /** Il chiamante emette da sé `calendar.updated` (chiusura di struttura: uno per campo). */
   quiet?: boolean;
   actor: Actor;
@@ -147,13 +149,39 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
       );
   }
   const touched = new Set<string>();
+  // luogo e orario dell'avviso «non piu libero» di una chiusura (solo per le opzioni che erano proposte)
+  const place =
+    p.kind === "closed" && hit.some((h) => h.option.state === "available")
+      ? (
+          await tx
+            .select({ fieldName: fields.name, structureName: schema.structures.name })
+            .from(fields)
+            .innerJoin(schema.structures, eq(schema.structures.id, fields.structureId))
+            .where(eq(fields.id, p.fieldId))
+        )[0]
+      : undefined;
   for (const h of hit) {
     c.events.push({ type: "option.updated", userId: h.search.userId, searchId: h.search.id, optionId: h.option.id });
     if (h.option.state === "available") {
       await enqueueNotification(tx, {
         kind: "player.option_lost",
         userId: h.search.userId,
-        payload: { searchId: h.search.id, optionId: h.option.id, fieldId: p.fieldId },
+        payload: {
+          searchId: h.search.id,
+          optionId: h.option.id,
+          fieldId: p.fieldId,
+          // chiusura: il giocatore legge «Chiuso» e, se il gestore l'ha scritto, il motivo (mai le note di altre fonti)
+          ...(p.kind === "closed"
+            ? {
+                reason: "closed",
+                scope: p.scope ?? "field",
+                ...(p.source === "gestore" && p.note?.trim() ? { closedNote: p.note.trim() } : {}),
+                ...(place ? { structureName: place.structureName, fieldName: place.fieldName } : {}),
+                startAt: h.option.startAt.toISOString(),
+                endAt: h.option.endAt.toISOString(),
+              }
+            : {}),
+        },
       });
     }
     touched.add(h.search.id);

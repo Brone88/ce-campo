@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { agentForms } from "@cecampo/shared";
 import { pickChannel, type ResolveInput } from "../src/domain/channels";
 import { baseVoiceVariables, checkFieldChoice, checkFieldChoiceRows, emailTextOf, openingLine, renderNotification, spellCode, todayForVoice } from "../src/channels/templates";
+import { pushBodyOf } from "../src/channels/dispatcher";
 import { generateWhatsAppCode, normalizeWhatsAppCode } from "../src/channels/linking/whatsapp-link";
 
 const brand = { ...agentForms("Gaia"), agentGender: "f" as const, serviceName: "Campo Test", companyName: "X", tagline: "t", poweredBy: "" };
@@ -208,6 +209,28 @@ describe("templates", () => {
       expect(renderNotification("player.option_lost", base, brand).text).toContain("Se vuoi che cerchi ancora, scrivimelo.");
       // i payload dei template già approvati restano: li filtra il dispatcher per chiave
       expect(opt.waTemplate!.quickReplies).toHaveLength(2);
+    });
+    it("player.option_lost per una chiusura: riga «Chiuso · motivo» (o «Chiuso») prima dell'invito; l'email cambia solo l'ultima riga", () => {
+      const lost = { searchId: OPT, structureName: "Sporting", fieldName: "Campo 1", startAt: "2037-06-01T18:00:00Z", endAt: "2037-06-01T19:30:00Z" };
+      const first = renderNotification("player.option_lost", lost, brand).text.split("\n");
+      expect(first).toHaveLength(2);
+      const withNote = renderNotification("player.option_lost", { ...lost, reason: "closed", closedNote: "Ferie" }, brand);
+      const lines = withNote.text.split("\n");
+      expect(withNote.title).toBe("Opzione non più disponibile");
+      expect(lines).toEqual([first[0], "Chiuso · Ferie", "Se vuoi che cerchi ancora, scrivimelo."]);
+      expect(renderNotification("player.option_lost", { ...lost, reason: "closed" }, brand).text.split("\n")[1]).toBe("Chiuso");
+      expect(emailTextOf(withNote.text).split("\n")).toEqual([first[0], "Chiuso · Ferie", "Apri l'app per vedere altre disponibilità."]);
+    });
+    it("push di player.option_lost chiuso: «Chiuso · motivo · struttura · campo» tagliato a 120; senza chiusura la prima riga", () => {
+      const lost = { searchId: OPT, structureName: "Sporting", fieldName: "Campo 1", startAt: "2037-06-01T18:00:00Z" };
+      const body = (p: Record<string, unknown>) => {
+        const r = renderNotification("player.option_lost", p, brand);
+        return pushBodyOf("player.option_lost", r, p);
+      };
+      expect(body({ ...lost, reason: "closed", closedNote: "Ferie" })).toBe("Chiuso · Ferie · Sporting · Campo 1");
+      expect(body({ ...lost, reason: "closed" })).toBe("Chiuso · Sporting · Campo 1");
+      expect(Array.from(body({ ...lost, reason: "closed", closedNote: "x".repeat(250) })).length).toBe(120);
+      expect(body(lost)).toMatch(/^Peccato, quel campo non è più libero/);
     });
     it("email: gli inviti a rispondere diventano «Apri l'app per…»", () => {
       const email = (k: Parameters<typeof renderNotification>[0], p: Record<string, unknown> = base) => emailTextOf(renderNotification(k, p, brand).text);

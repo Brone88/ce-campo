@@ -21,7 +21,7 @@
 | verifica in corso | `pending` |
 | disponibile, non riservato | `available` |
 | prenotato | `booked` |
-| non disponibile | `unavailable` |
+| non disponibile (struttura chiusa: «Chiuso» o «Chiuso · motivo», derivato, D39) | `unavailable` |
 | assegnato ad altri | `lost` |
 | occupazione esterna | `external` |
 | conflitto | `conflict` |

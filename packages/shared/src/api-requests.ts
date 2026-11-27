@@ -214,16 +214,17 @@ export const ExternalEventSchema = z.object({
 export type ExternalEventInput = z.infer<typeof ExternalEventSchema>;
 export const ExternalEventPatchSchema = ExternalEventSchema.omit({ fieldId: true }).partial();
 
-/** Chiusura di tutta la struttura (Trello #82, D39): da 1 a 31 intervalli, la nota arriva ai giocatori come motivo. */
+/** Chiusura di tutta la struttura (Trello #82, D39): uno o piu intervalli (nessun massimo), la nota arriva ai giocatori come motivo. */
 export const ClosureSchema = z.object({
   structureId: uuid,
-  ranges: z.array(z.object({ from: iso, to: iso })).min(1).max(31),
+  ranges: z.array(z.object({ from: iso, to: iso })).min(1),
   note: z.string().trim().max(300).optional(),
 });
 export type ClosureInput = z.infer<typeof ClosureSchema>;
 export const ClosurePreviewSchema = ClosureSchema.omit({ note: true });
 export type ClosurePreviewInput = z.infer<typeof ClosurePreviewSchema>;
-export const ClosureReopenSchema = z.object({ structureId: uuid, from: iso, to: iso });
+/** Riapertura per intervalli: libera le chiusure della struttura nei tempi indicati, lasciando chiuso il resto. */
+export const ClosureReopenSchema = z.object({ structureId: uuid, ranges: z.array(z.object({ from: iso, to: iso })).min(1) });
 export type ClosureReopenInput = z.infer<typeof ClosureReopenSchema>;
 
 const delegationBase = { structureId: uuid.optional() };

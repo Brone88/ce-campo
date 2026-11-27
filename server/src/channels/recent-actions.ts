@@ -12,7 +12,7 @@ import type { OperationChannel } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { dayLabel, hhmm } from "../agent/format";
 import { addDays, utcToLocal } from "../domain/time";
-import { groupRuns } from "../domain/closure";
+import { groupRuns, mergeRanges, subtractRanges } from "../domain/closure";
 
 export const WINDOW_H = 48;
 export const MAX_ITEMS = 5;
@@ -170,18 +170,25 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
   }
 
   // chiusure di struttura: una riapertura annulla la chiusura dello stesso intervallo (e viceversa), come per gli eventi
-  const rangesOfClosure = (p: Record<string, unknown>): Array<{ from: Date; to: Date }> =>
-    (Array.isArray(p.ranges) ? p.ranges : [])
+  const rangesOfClosure = (p: Record<string, unknown>): Array<{ from: Date; to: Date }> => {
+    const listed = (Array.isArray(p.ranges) ? p.ranges : [])
       .map((x) => ({ from: dateOf(obj(x).from), to: dateOf(obj(x).to) }))
       .filter((x): x is { from: Date; to: Date } => !!x.from && !!x.to);
-  // in ordine di tempo: una riapertura annulla solo le chiusure registrate prima, una chiusura solo le riaperture precedenti
-  // (chiudi, riapri, richiudi: la seconda chiusura resta)
+    // le righe di riapertura vecchie avevano un solo intervallo `from`/`to`
+    const f = dateOf(p.from);
+    const t = dateOf(p.to);
+    return listed.length === 0 && f && t ? [{ from: f, to: t }] : listed;
+  };
+  // in ordine di tempo: una riapertura toglie dalle chiusure registrate prima solo le parti che copre, e una riapertura
+  // toglie quelle coperte da chiusure precedenti (chiudi, riapri, richiudi: la seconda chiusura resta)
   const closureEvents = rows.filter((r) => r.type === "structure.closure.recorded" || r.type === "structure.closure.released");
-  const reopenedAfter = (sid: string | undefined, from: Date, to: Date, t: Date) =>
-    closureEvents.some((e) => e.type === "structure.closure.released" && str(e.payload.structureId) === sid && dateOf(e.payload.from)?.getTime() === from.getTime() && dateOf(e.payload.to)?.getTime() === to.getTime() && e.createdAt > t);
-  const closedBefore = (sid: string | undefined, from: Date, to: Date, t: Date) =>
-    closureEvents.some((e) => e.type === "structure.closure.recorded" && str(e.payload.structureId) === sid && e.createdAt < t && rangesOfClosure(e.payload).some((x) => x.from.getTime() === from.getTime() && x.to.getTime() === to.getTime()));
-  const liveRangesOf = (r: Row) => rangesOfClosure(r.payload).filter((x) => x.to > now && !reopenedAfter(str(r.payload.structureId), x.from, x.to, r.createdAt));
+  const coveredBy = (type: string, sid: string | undefined, when: (e: Row) => boolean) =>
+    mergeRanges(closureEvents.filter((e) => e.type === type && str(e.payload.structureId) === sid && when(e)).flatMap((e) => rangesOfClosure(e.payload)));
+  const liveRangesOf = (r: Row): Array<{ from: Date; to: Date }> => {
+    const sid = str(r.payload.structureId);
+    const reopened = coveredBy("structure.closure.released", sid, (e) => e.createdAt > r.createdAt);
+    return subtractRanges(rangesOfClosure(r.payload), reopened, structureTimes.get(sid ?? "") ?? defaultTimes).filter((x) => x.to > now);
+  };
   // prenotazioni annullate da una chiusura: non si ripetono una per una, ma solo se la riga della chiusura c'e' davvero
   const closureCancelled = new Set<string>();
   for (const r of closureEvents) {
@@ -205,11 +212,11 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
         break;
       }
       case "structure.closure.released": {
-        const f = dateOf(p.from);
-        const t = dateOf(p.to);
-        if (!f || !t || t <= now || closedBefore(str(p.structureId), f, t, r.createdAt)) break;
-        const run = groupRuns([{ from: f, to: t }], structureTimes.get(str(p.structureId) ?? "") ?? defaultTimes)[0]!;
-        out.push({ ...base, fieldName: null, ranges: [{ from: run.from, to: run.to }], wholeDay: run.wholeDay, kind: "closed" });
+        const sid = str(p.structureId);
+        // la parte che annulla una chiusura registrata prima non e' una novita: resta solo la riapertura del resto
+        const net = subtractRanges(rangesOfClosure(p), coveredBy("structure.closure.recorded", sid, (e) => e.createdAt < r.createdAt), structureTimes.get(sid ?? "") ?? defaultTimes).filter((x) => x.to > now);
+        if (net.length === 0) break;
+        for (const run of groupRuns(net, structureTimes.get(sid ?? "") ?? defaultTimes)) out.push({ ...base, fieldName: null, ranges: [{ from: run.from, to: run.to }], wholeDay: run.wholeDay, kind: "closed" });
         break;
       }
       case "external.booking.recorded":

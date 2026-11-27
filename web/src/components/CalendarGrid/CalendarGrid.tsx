@@ -63,6 +63,8 @@ interface Axis {
   label: string;
   /** Nome esteso, per l'etichetta accessibile del pulsante di colonna (di default `label`). */
   name?: string;
+  /** Testo visibile del pulsante di colonna (di default `label`): `label` resta il nome nelle etichette delle celle. */
+  headLabel?: string;
 }
 
 interface CalendarGridProps {
@@ -84,6 +86,8 @@ interface CalendarGridProps {
   onColumnToggle?: (id: string) => void;
   /** Colonne il cui pulsante non si può usare (es. giorni passati). */
   disabledColumns?: ReadonlySet<string>;
+  /** Celle che entrano nella selezione anche se il loro stato apre il dettaglio o non è selezionabile (es. chiuso per tutta la struttura). */
+  selectableKeys?: ReadonlySet<string>;
 }
 
 const NO_SELECTION: ReadonlySet<string> = new Set();
@@ -92,7 +96,7 @@ const NO_SELECTION: ReadonlySet<string> = new Set();
  * Griglia di selezione multipla (UC36). Tastiera: frecce per spostare il focus,
  * Spazio / Invio per selezionare, Home / End per i bordi della riga. Un solo tab stop.
  */
-export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, onSelectionChange, readOnly = false, onOpen, label, showLegend = true, selectedColumns = NO_SELECTION, onColumnToggle, disabledColumns = NO_SELECTION }: CalendarGridProps) {
+export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, onSelectionChange, readOnly = false, onOpen, label, showLegend = true, selectedColumns = NO_SELECTION, onColumnToggle, disabledColumns = NO_SELECTION, selectableKeys = NO_SELECTION }: CalendarGridProps) {
   const t = useCopy();
   const headers = !!onColumnToggle && !readOnly;
   const [focusKey, setFocusKey] = useState(() => cellKey(columns[0]?.id ?? "", rows[0]?.id ?? ""));
@@ -113,8 +117,9 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
   }, [columns, rows, headers]);
 
   const toggle = (key: string, state: CellState) => {
-    if (onOpen && OPENABLE.has(state)) return onOpen(key, state);
-    if (!SELECTABLE.has(state)) return;
+    const extra = selectableKeys.has(key);
+    if (!extra && onOpen && OPENABLE.has(state)) return onOpen(key, state);
+    if (!extra && !SELECTABLE.has(state)) return;
     // un giorno selezionato per intero si toglie dalla sua intestazione, non da una cella
     if (selectedColumns.has(key.split("|")[0]!)) return;
     const next = new Set(selected);
@@ -177,7 +182,7 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
                     }}
                     onKeyDown={(e) => onHeaderKeyDown(e, c)}
                   >
-                    <span className={styles.colHeadLabel}>{col.label}</span>
+                    <span className={styles.colHeadLabel}>{col.headLabel ?? col.label}</span>
                   </button>
                 ) : (
                   col.label
@@ -195,7 +200,9 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
                 const state = states[key] ?? "unknown";
                 const daySelected = selectedColumns.has(col.id);
                 const isSelected = selected.has(key) || daySelected;
-                const showCheck = selected.has(key) || (daySelected && CHECKABLE.has(state));
+                // una cella selezionabile per eccezione (chiusa, affidata) tiene il proprio simbolo sotto l'anello
+                const keepsGlyph = selectableKeys.has(key) && !CHECKABLE.has(state);
+                const showCheck = !keepsGlyph && (selected.has(key) || (daySelected && CHECKABLE.has(state)));
                 const legend = t(LEGEND_KEY[state]);
                 const [glyph = "", ...rest] = legend.split(" ");
                 const name = `${col.label} ${row.label} ${rest.join(" ")}`;
@@ -206,7 +213,7 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
                     </div>
                   );
                 }
-                const interactive = (SELECTABLE.has(state) && !(daySelected && !(onOpen && OPENABLE.has(state)))) || (!!onOpen && OPENABLE.has(state));
+                const interactive = (SELECTABLE.has(state) && !(daySelected && !(onOpen && OPENABLE.has(state)))) || (!!onOpen && OPENABLE.has(state)) || (selectableKeys.has(key) && !daySelected);
                 return (
                   <div key={key} className={styles.cellWrap} role="gridcell" aria-selected={isSelected}>
                     <button

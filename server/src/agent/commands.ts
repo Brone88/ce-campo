@@ -777,14 +777,14 @@ export async function confirmClosure(t: TurnCtx, proposalId: string): Promise<{ 
   return { ok: true, text: CLOSURE_COPY.doneTitle };
 }
 
-/** «Riapri la struttura»: libera in una volta gli eventi chiusi dello stesso intervallo su tutti i campi (D39). */
+/** «Riapri la struttura»: libera in una volta le chiusure dell'intervallo su tutti i campi, lasciando chiuso il resto (D39). */
 export async function reopenStructure(t: TurnCtx, args: { structureId: string; from: string; to: string }): Promise<{ ok: boolean; text: string }> {
   const from = new Date(args.from);
   const to = new Date(args.to);
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return { ok: false, text: t.c.text.stale };
-  const r = await t.meter.domain(() => reopenClosure({ structureId: args.structureId, from, to, actor: actorOf(t) }));
+  const r = await t.meter.domain(() => reopenClosure({ structureId: args.structureId, ranges: [{ from, to }], actor: actorOf(t) }));
   // gia' riaperta (idempotenza): niente da rifare
-  if (r.status !== "applied") return { ok: r.reason === "not_found", text: t.c.text.stale };
+  if (r.status !== "applied") return { ok: r.status === "duplicate", text: t.c.text.stale };
   await attachGestoreOp(t, { child: "external_event" });
   t.widgets.push(
     { type: "result_card", state: "available", title: CLOSURE_COPY.reopenTitle, subtitle: t.c.text.calendarAlreadyUpdated },

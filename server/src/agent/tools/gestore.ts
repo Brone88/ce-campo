@@ -1,7 +1,7 @@
 /** Strumenti del gestore. Ogni scrittura e preceduta da una proposta e da una conferma esplicita. */
 import { z } from "zod";
 import { otherDetailsMissing } from "../../domain/conflict";
-import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewClosure, previewDelegation, dayRange, eventFlags, groupRuns, CLOSURE_MAX_RANGES, type DelegationPreview } from "../../domain";
+import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewClosure, previewDelegation, dayRange, eventFlags, groupRuns, mergeRanges, type DelegationPreview } from "../../domain";
 import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { cleanEventNote } from "../../domain/external";
@@ -199,7 +199,7 @@ export const gestoreTools = [
       {
         days: {
           type: "array",
-          description: "Giorni da chiudere (da 1 a 31)",
+          description: "Giorni da chiudere, un elemento per giorno",
           items: obj({ date: str("Data YYYY-MM-DD"), from_time: str("Inizio HH:MM (solo con to_time)"), to_time: str("Fine HH:MM (solo con from_time)") }, ["date"]),
         },
         note: str("Motivo breve per i giocatori (es. 'Ferie')"),
@@ -210,7 +210,7 @@ export const gestoreTools = [
     ),
     schema: z
       .object({
-        days: z.array(z.object({ date: YMD, from_time: HM.optional(), to_time: HM.optional() }).strict()).min(1).max(CLOSURE_MAX_RANGES).optional(),
+        days: z.array(z.object({ date: YMD, from_time: HM.optional(), to_time: HM.optional() }).strict()).min(1).optional(),
         note: z.string().max(200).optional(),
         structure: z.string().max(200).optional(),
         proposal_id: z.string().optional(),
@@ -293,31 +293,48 @@ export const gestoreTools = [
       const to = a.date ? new Date(from.getTime() + 24 * 3600_000) : new Date(t.now.getTime() + 7 * 24 * 3600_000);
       const events = (await activeExternalEvents(t.user.structureIds, from, to)).filter((e) => !a.field_id || e.fieldId === a.field_id);
       if (events.length === 0) return { status: "none_found" };
-      // una chiusura di tutta la struttura (stesso intervallo chiuso su ogni campo attivo) e' una scheda sola, prima dei limiti
+      // una chiusura di tutta la struttura (coperta su ogni campo attivo) e' una scheda sola per serie: gli eventi dei campi
+      // si fondono (anche con estremi diversi dopo una somma o una riapertura parziale), i giorni interi consecutivi sono una serie
       type Ev = (typeof events)[number];
-      type Item = { kind: "closure"; ev: Ev; wholeDay: boolean; note: string | null } | { kind: "event"; ev: Ev };
+      type Item = { kind: "closure"; ev: { structureId: string; startAt: Date; endAt: Date }; wholeDay: boolean; note: string | null } | { kind: "event"; ev: Ev };
       const wide = new Map<string, { structureWide: boolean; wholeDay: boolean }>();
+      const rows = new Map<string, typeof schema.structures.$inferSelect>();
       for (const sid of new Set(events.map((e) => e.structureId))) {
         const flags = await eventFlags(sid, events.filter((e) => e.structureId === sid));
         for (const [id, f] of flags) wide.set(id, f);
+        const [row] = await db.select().from(schema.structures).where(eq(schema.structures.id, sid));
+        if (row) rows.set(sid, row);
       }
-      const keyOf = (x: Ev) => `${x.structureId}|${x.startAt.getTime()}|${x.endAt.getTime()}`;
       const items: Item[] = [];
-      const seen = new Set<string>();
-      for (const e of events) {
-        const f = wide.get(e.id);
-        if (e.kind === "closed" && f?.structureWide) {
-          if (seen.has(keyOf(e))) continue;
-          seen.add(keyOf(e));
-          const note = events.filter((x) => keyOf(x) === keyOf(e)).map((x) => cleanEventNote(x.source, x.note)).find(Boolean) ?? null;
-          items.push({ kind: "closure", ev: e, wholeDay: f.wholeDay, note });
-        } else items.push({ kind: "event", ev: e });
+      for (const [sid, row] of rows) {
+        const mine = events.filter((e) => e.structureId === sid && e.kind === "closed" && wide.get(e.id)?.structureWide);
+        for (const run of groupRuns(mine.map((e) => ({ from: e.startAt, to: e.endAt })), row)) {
+          const inRun = mine.filter((e) => e.startAt < run.to && e.endAt > run.from);
+          const note = inRun.map((x) => cleanEventNote(x.source, x.note)).find(Boolean) ?? null;
+          // con una data si propone di riaprire solo quel giorno (la serie ristretta alla data), senza data tutta la serie
+          let range: { from: Date; to: Date } = { from: run.from, to: run.to };
+          let whole = run.wholeDay;
+          // una fascia sta dentro un solo giorno (invariante di closure.ts): si riapre com'e'; una serie di giorni interi si restringe al giorno
+          if (a.date && run.wholeDay) {
+            const day = dayRange(a.date, row);
+            if (day) {
+              const clamped = { from: new Date(Math.max(run.from.getTime(), day.from.getTime())), to: new Date(Math.min(run.to.getTime(), day.to.getTime())) };
+              if (clamped.from < clamped.to) {
+                range = clamped;
+                whole = true;
+              }
+            }
+          }
+          items.push({ kind: "closure", ev: { structureId: sid, startAt: range.from, endAt: range.to }, wholeDay: whole, note });
+        }
       }
+      for (const e of events) if (!(e.kind === "closed" && wide.get(e.id)?.structureWide)) items.push({ kind: "event", ev: e });
+      items.sort((x, y) => x.ev.startAt.getTime() - y.ev.startAt.getTime());
       const shown = items.slice(0, 5);
       const single = items.length === 1;
       for (const it of shown) {
-        const e = it.ev;
         if (it.kind === "closure") {
+          const e = it.ev;
           t.widgets.push({
             type: "result_card",
             state: "external",
@@ -331,6 +348,7 @@ export const gestoreTools = [
           });
           continue;
         }
+        const e = it.ev;
         const closed = e.kind === "closed";
         const note = cleanEventNote(e.source, e.note);
         t.widgets.push({

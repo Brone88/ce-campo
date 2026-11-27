@@ -12,7 +12,7 @@ import { useCopy } from "../../lib/useCopy";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
 import g from "./Gestore.module.css";
-import { ReopenDialog } from "./Closure";
+import { lastDayOf, ReopenDialog } from "./Closure";
 import { GK, useAllStructures } from "./hooks";
 import { addDays, formatMonthDay, localParts } from "./time";
 
@@ -116,6 +116,11 @@ export function GestoreEventDetail() {
     event.source === "check_no" ? t("gestore.event.origin.checkNo") : event.source === "conflict_report" ? t("gestore.event.origin.conflictReport") : t("gestore.booking.inserito-dal-gestore");
   const a = localParts(event.startAt, tz);
   const b = localParts(event.endAt, tz);
+  // un giorno intero può coprire più giorni («24 dicembre – 26 dicembre · tutto il giorno»)
+  const lastDate = lastDayOf({ from: event.startAt, to: event.endAt }, tz);
+  const dayText = lastDate === a.date ? formatMonthDay(a.date) : `${formatMonthDay(a.date)} – ${formatMonthDay(lastDate)}`;
+  // su più giorni senza essere un giorno intero (dati vecchi): «24 dicembre · 18:00 – 25 dicembre · 02:00»
+  const spanText = a.date !== b.date ? `${formatMonthDay(a.date)} · ${a.time} – ${formatMonthDay(b.date)} · ${b.time}` : `${formatMonthDay(a.date)} · ${a.time}–${b.time}`;
   const openEdit = () => {
     setFrom(isoToLocal(event.startAt));
     setTo(isoToLocal(event.endAt));
@@ -132,7 +137,7 @@ export function GestoreEventDetail() {
           value={
             <>
               <span className={g.block}>{field.name}</span>
-              <span className={`${g.block} ${g.small}`}>{`${formatMonthDay(a.date)} · ${closed && event.wholeDay ? t("gestore.closed.wholeDay") : `${a.time}–${b.time}`}`}</span>
+              <span className={`${g.block} ${g.small}`}>{closed && event.wholeDay ? `${dayText} · ${t("gestore.closed.wholeDay")}` : spanText}</span>
             </>
           }
         />
@@ -203,7 +208,7 @@ export function GestoreEventDetail() {
           }
         >
           <div className={g.stack}>
-            <p className={page.lede}>{`${field.name} · ${formatMonthDay(a.date)} · ${event.wholeDay ? t("gestore.closed.wholeDay") : `${a.time}–${b.time}`}`}</p>
+            <p className={page.lede}>{`${field.name} · ${event.wholeDay ? `${dayText} · ${t("gestore.closed.wholeDay")}` : spanText}`}</p>
             <InfoNote>{t("gestore.closed.reopenInfo")}</InfoNote>
           </div>
         </Dialog>
@@ -211,7 +216,9 @@ export function GestoreEventDetail() {
       {reopeningStructure && (
         <ReopenDialog
           structureId={field.structureId}
-          event={event}
+          days={event.wholeDay ? [{ date: a.date, from: event.startAt, to: event.endAt }] : []}
+          slotRanges={event.wholeDay ? [] : [{ from: event.startAt, to: event.endAt }]}
+          reason={event.note ?? undefined}
           tz={tz}
           onClose={() => setReopeningStructure(false)}
           onDone={() => navigate(`/gestore/calendario?campo=${field.id}&giorno=${a.date}`)}

@@ -537,7 +537,7 @@ function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, 
     case "player.option_available":
       return `Avviso al giocatore: è disponibile un campo${what ? ` (${what})` : ""}. Attende che il giocatore autorizzi la prenotazione.${textChannel ? " Un «sì» scritto autorizza questa proposta, un «no» la rifiuta." : ""}`;
     case "player.option_lost":
-      return `Avviso al giocatore: la proposta${what ? ` (${what})` : ""} non è più disponibile.`;
+      return `Avviso al giocatore: la proposta${what ? ` (${what})` : ""} non è più disponibile${p.reason === "closed" ? `: ${p.scope === "structure" ? "la struttura ha chiuso" : "il campo è chiuso"}${asStr(p.closedNote) ? ` (motivo: ${asStr(p.closedNote)})` : ""}` : ""}.`;
     case "player.search_exhausted":
       return `Avviso al giocatore: la ricerca${slot ? ` per ${slot}` : ""} si è chiusa senza disponibilità. Si può proporre di riprovare con un altro orario.`;
     case "player.booking_note":
