@@ -1243,9 +1243,13 @@ describe("chiusura della struttura (Trello #82)", () => {
     fireEvent.click(today);
     expect(today).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("1 giorno intero selezionato")).toBeInTheDocument();
+    // con il giorno intero la riga degli slot sparisce
+    expect(screen.queryByText("0 slot selezionati")).toBeNull();
     expect(screen.getByText("Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. La chiusura vale per tutti i campi.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Annulla selezione" }));
+    // senza giorni interi resta solo la riga degli slot
+    expect(screen.getByText("0 slot selezionati")).toBeInTheDocument();
     expect(today).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
   });
@@ -1344,7 +1348,7 @@ describe("chiusura della struttura (Trello #82)", () => {
     expect(cell).toHaveAttribute("aria-pressed", "true");
     expect(cell).toHaveTextContent("×");
     expect(screen.getByText("1 slot chiuso selezionato")).toBeInTheDocument();
-    expect(screen.getByText("0 slot selezionati")).toBeInTheDocument();
+    expect(screen.queryByText("0 slot selezionati")).toBeNull();
     // una cella chiusa non si chiude di nuovo: solo «Riapri» è attivo
     expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Riapri" }));

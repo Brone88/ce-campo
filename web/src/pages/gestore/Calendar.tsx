@@ -351,7 +351,8 @@ export function GestoreCalendar() {
       </div>
 
       <div className={g.stack}>
-        <p className={page.lede}>{t("calendar.selected", { n: selectedPicks.length - closedPicks })}</p>
+        {/* la riga degli slot compare se ci sono slot scelti, o se non c'è nient'altro di selezionato (giorni interi, slot chiusi) */}
+        {(selectedPicks.length - closedPicks > 0 || (selectedDays.size === 0 && closedPicks === 0)) && <p className={page.lede}>{t("calendar.selected", { n: selectedPicks.length - closedPicks })}</p>}
         {closedPicks > 0 && <p className={page.lede}>{closedPicks === 1 ? t("calendar.selectedClosedOne") : t("calendar.selectedClosed", { n: closedPicks })}</p>}
         {selectedDays.size > 0 && (
           <p className={page.lede}>
