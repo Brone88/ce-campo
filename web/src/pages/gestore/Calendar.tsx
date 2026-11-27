@@ -271,17 +271,13 @@ export function GestoreCalendar() {
     setSelected(new Set());
     setSelectedDays(new Map());
   };
-  const daysOutside = [...selectedDays.keys()].filter((d) => d < from || d > to).length;
   const excludedTotal = [...picks.values()].reduce((n, r) => n + r.excluded.length, 0);
   const anyDayInView = [...selectedDays.keys()].some((d) => d >= from && d <= to);
-  // una riga sola: «3 giorni selezionati · 2 slot esclusi · 1 fuori da questa vista» («interi» solo senza esclusioni)
-  const daysLine = [
-    excludedTotal > 0
-      ? selectedDays.size === 1 ? t("calendar.selectedDaysPartialOne") : t("calendar.selectedDaysPartial", { n: selectedDays.size })
-      : selectedDays.size === 1 ? t("calendar.selectedDaysOne") : t("calendar.selectedDays", { n: selectedDays.size }),
-    ...(excludedTotal > 0 ? [excludedTotal === 1 ? t("calendar.excludedSlotsOne") : t("calendar.excludedSlots", { n: excludedTotal })] : []),
-    ...(daysOutside > 0 ? [t("calendar.selectedDaysElsewhere", { n: daysOutside })] : []),
-  ].join(" · ");
+  // giorni tutti interi: si contano i giorni; se uno ha slot esclusi si contano solo gli slot (quelli rimasti nei giorni più quelli scelti a parte)
+  const wholeDaysOnly = selectedDays.size > 0 && excludedTotal === 0;
+  const daySlots = wholeDaysOnly
+    ? 0
+    : [...picks.values()].reduce((n, r) => n + r.slots.filter((sl) => new Date(sl.to).getTime() > nowMs && !r.excluded.some((e) => overlaps(e, sl))).length, 0);
 
   const selectedPicks = [...selected]
     .flatMap((k) => (grid.slotByKey.has(k) ? [{ slot: grid.slotByKey.get(k)!, state: grid.states[k] ?? "unknown" }] : []))
@@ -453,12 +449,10 @@ export function GestoreCalendar() {
       </div>
 
       <div className={g.stack}>
-        {/* la riga degli slot compare se ci sono slot scelti, o se non c'è nient'altro di selezionato (giorni interi, slot chiusi) */}
-        {(selectedPicks.length - closedPicks > 0 || (selectedDays.size === 0 && closedPicks === 0)) && <p className={page.lede}>{t("calendar.selected", { n: selectedPicks.length - closedPicks })}</p>}
+        {/* la riga degli slot compare se ci sono slot da contare, o se non c'è nient'altro di selezionato (giorni interi, slot chiusi) */}
+        {(selectedPicks.length - closedPicks + daySlots > 0 || (!wholeDaysOnly && closedPicks === 0)) && <p className={page.lede}>{t("calendar.selected", { n: selectedPicks.length - closedPicks + daySlots })}</p>}
         {closedPicks > 0 && <p className={page.lede}>{closedPicks === 1 ? t("calendar.selectedClosedOne") : t("calendar.selectedClosed", { n: closedPicks })}</p>}
-        {selectedDays.size > 0 && (
-          <p className={page.lede}>{daysLine}</p>
-        )}
+        {wholeDaysOnly && <p className={page.lede}>{selectedDays.size === 1 ? t("calendar.selectedDaysOne") : t("calendar.selectedDays", { n: selectedDays.size })}</p>}
         <p className={page.lede}>{t(anyDayInView ? "calendar.hintExclude" : week ? "calendar.hintWeek" : "calendar.hintDayView")}</p>
         {grid.hasClosedCells && <p className={page.lede}>{t("calendar.hintReopen")}</p>}
         <ActionButton disabled={selectedSlots.length === 0} onClick={delegate}>

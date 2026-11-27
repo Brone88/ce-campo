@@ -1327,7 +1327,7 @@ describe("chiusura della struttura (Trello #82)", () => {
     // finché la nuova settimana non è caricata i giorni non hanno fasce e il pulsante è spento
     await waitFor(() => expect(next).toHaveAttribute("aria-disabled", "false"));
     fireEvent.click(next);
-    expect(screen.getByText("3 giorni interi selezionati · 2 fuori da questa vista")).toBeInTheDocument();
+    expect(screen.getByText("3 giorni interi selezionati")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("11 novembre – 12 novembre")).toBeInTheDocument();
@@ -1529,7 +1529,9 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(cell).toHaveAttribute("aria-disabled", "false");
       fireEvent.click(cell);
       expect(cell).toHaveAttribute("aria-pressed", "false");
-      expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
+      // giorno parziale: si contano gli slot, quello rimasto nel giovedì più quello del venerdì
+      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      expect(screen.queryByText(/giorno intero|giorni interi/)).toBeNull();
       fireEvent.click(cell);
       expect(cell).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
@@ -1573,7 +1575,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       const far = await dayHead("Lunedì 18 gennaio");
       await waitFor(() => expect(far).toHaveAttribute("aria-disabled", "false"));
       fireEvent.click(far);
-      expect(screen.getByText("2 giorni interi selezionati · 1 fuori da questa vista")).toBeInTheDocument();
+      expect(screen.getByText("2 giorni interi selezionati")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeEnabled();
       expect(screen.queryByText(/Una chiusura copre al massimo/)).toBeNull();
     });
@@ -1928,7 +1930,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         return d;
       };
 
-      test("escludere uno slot: intestazione «mixed», riga «1 giorno selezionato · 1 slot escluso», suggerimento sostituito; la POST invia le fasce rimaste", async () => {
+      test("escludere uno slot: intestazione «mixed», riga «1 slot selezionati», suggerimento sostituito; la POST invia le fasce rimaste", async () => {
         const f = stubFetch(handler());
         renderApp(<GestoreCalendar />, { route: week });
         const head = await dayHead("Giovedì 12 novembre");
@@ -1936,7 +1938,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         expect(screen.getByText("1 giorno intero selezionato")).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Gio 12 08:00 Verificato" }));
         expect(head).toHaveAttribute("aria-pressed", "mixed");
-        expect(screen.getByText("1 giorno selezionato · 1 slot escluso")).toBeInTheDocument();
+        expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
         expect(screen.queryByText("1 giorno intero selezionato")).toBeNull();
         expect(screen.getByText("Tocca uno slot di un giorno selezionato per escluderlo. La chiusura vale per tutti i campi.")).toBeInTheDocument();
         expect(screen.queryByText(/oppure tocca un giorno per selezionarlo tutto/)).toBeNull();
@@ -2009,11 +2011,11 @@ describe("chiusura della struttura (Trello #82)", () => {
         expect(head).toHaveAttribute("aria-pressed", "mixed");
         fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00 Verificato" }));
         expect(head).toHaveAttribute("aria-pressed", "false");
-        expect(screen.queryByText(/giorno selezionato|giorni selezionati|giorno intero/)).toBeNull();
+        expect(screen.queryByText(/giorno intero|giorni interi/)).toBeNull();
         expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
       });
 
-      test("le esclusioni sopravvivono al cambio di settimana; i giorni fuori vista si contano", async () => {
+      test("le esclusioni sopravvivono al cambio di settimana; gli slot rimasti si contano anche fuori vista", async () => {
         const f = stubFetch(handler());
         renderApp(<GestoreCalendar />, { route: week });
         const head = await dayHead("Giovedì 12 novembre");
@@ -2021,7 +2023,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         fireEvent.click(screen.getByRole("button", { name: "Gio 12 08:00 Verificato" }));
         fireEvent.click(screen.getByRole("button", { name: "Successivo" }));
         await screen.findByRole("button", { name: "Gio 19 08:00 Verificato" });
-        expect(screen.getByText("1 giorno selezionato · 1 slot escluso · 1 fuori da questa vista")).toBeInTheDocument();
+        expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
         // fuori vista torna il suggerimento della vista
         expect(screen.getByText("Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. La chiusura vale per tutti i campi.")).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Precedente" }));
@@ -2125,7 +2127,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         fireEvent.click(await dayHead("Giovedì 12 novembre"));
         fireEvent.click(await dayHead("Venerdì 13 novembre"));
         fireEvent.click(screen.getByRole("button", { name: "Gio 12 08:00 Verificato" }));
-        expect(screen.getByText("2 giorni selezionati · 1 slot escluso")).toBeInTheDocument();
+        expect(screen.getByText("3 slot selezionati")).toBeInTheDocument();
         const d = await confirmClose();
         expect(d.getByText("Giovedì 12 novembre")).toBeInTheDocument();
         expect(d.getByText("09:00–10:00")).toBeInTheDocument();
