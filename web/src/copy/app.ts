@@ -262,6 +262,7 @@ export const app = {
   "calendar.selectedClosedOne": "1 slot chiuso selezionato", // TODO(copy:app)
   "calendar.hintWeek": "Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. La chiusura vale per tutti i campi.", // TODO(copy:app)
   "calendar.hintDayView": "Seleziona uno o più slot, oppure tocca «Tutto il giorno». La chiusura vale per tutti i campi.", // TODO(copy:app)
+  "calendar.hintExclude": "Tocca uno slot di un giorno selezionato per escluderlo. La chiusura vale per tutti i campi.", // TODO(copy:app)
   "calendar.hintReopen": "Per riaprire seleziona gli slot chiusi o i giorni chiusi.", // TODO(copy:app)
   "result.status.closed": "Chiuso", // TODO(copy:app)
   "result.status.closedReason": "Chiuso · {reason}", // TODO(copy:app)

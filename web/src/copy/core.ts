@@ -58,6 +58,10 @@ export const core = {
   "calendar.selectedDays": "{n} giorni interi selezionati", // TODO(copy:app)
   "calendar.selectedDaysOne": "1 giorno intero selezionato", // TODO(copy:app)
   "calendar.selectedDaysElsewhere": "{n} fuori da questa vista", // TODO(copy:app)
+  "calendar.selectedDaysPartialOne": "1 giorno selezionato", // TODO(copy:app)
+  "calendar.selectedDaysPartial": "{n} giorni selezionati", // TODO(copy:app)
+  "calendar.excludedSlotsOne": "1 slot escluso", // TODO(copy:app)
+  "calendar.excludedSlots": "{n} slot esclusi", // TODO(copy:app)
   "calendar.dayToggle": "{day}: tutto il giorno", // TODO(copy:app) etichetta accessibile dell'intestazione di colonna
   "calendar.label": "Calendario della struttura",
   "calendar.hours": "Ore",
@@ -96,6 +100,10 @@ export const corePending = [
   "calendar.selectedDays",
   "calendar.selectedDaysOne",
   "calendar.selectedDaysElsewhere",
+  "calendar.selectedDaysPartialOne",
+  "calendar.selectedDaysPartial",
+  "calendar.excludedSlotsOne",
+  "calendar.excludedSlots",
   "calendar.dayToggle",
   "app.loading",
   "app.loadError",

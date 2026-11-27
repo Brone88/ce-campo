@@ -258,8 +258,9 @@ describe("CalendarGrid", () => {
   });
 
   describe("intestazione di colonna come pulsante (chiusura della struttura)", () => {
-    function DayHarness({ onOpen }: { onOpen?: (key: string, state: CellState) => void }) {
+    function DayHarness({ onOpen, endedKeys }: { onOpen?: (key: string, state: CellState) => void; endedKeys?: ReadonlySet<string> }) {
       const [days, setDays] = useState<ReadonlySet<string>>(new Set());
+      const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
       const dayStates: Record<string, CellState> = { [cellKey("a", "1")]: "verified", [cellKey("a", "2")]: "service", [cellKey("b", "1")]: "closed" };
       return (
         <CalendarGrid
@@ -267,7 +268,14 @@ describe("CalendarGrid", () => {
           rows={rows}
           states={dayStates}
           selectedColumns={days}
-          onColumnToggle={(id) => setDays((cur) => new Set(cur.has(id) ? [...cur].filter((x) => x !== id) : [...cur, id]))}
+          excludedKeys={excluded}
+          endedKeys={endedKeys}
+          onColumnToggle={(id) => {
+            // come la pagina: un giorno parziale torna intero, poi si toglie
+            if (days.has(id) && [...excluded].some((k) => k.startsWith(`${id}|`))) setExcluded(new Set([...excluded].filter((k) => !k.startsWith(`${id}|`))));
+            else setDays((cur) => new Set(cur.has(id) ? [...cur].filter((x) => x !== id) : [...cur, id]));
+          }}
+          onColumnCellToggle={(key) => setExcluded((cur) => new Set(cur.has(key) ? [...cur].filter((x) => x !== key) : [...cur, key]))}
           onOpen={onOpen}
         />
       );
@@ -305,7 +313,7 @@ describe("CalendarGrid", () => {
       expect(document.activeElement).toBe(first);
     });
 
-    test("in un giorno selezionato: le celle selezionabili non reagiscono, quelle aperte aprono, il segno c'è solo sugli stati liberi", () => {
+    test("in un giorno selezionato ogni cella si toglie e si rimette (niente dettaglio); il segno c'è solo sugli stati liberi", () => {
       const onOpen = vi.fn();
       renderWithApp(<DayHarness onOpen={onOpen} />);
       fireEvent.click(screen.getByRole("button", { name: "A: tutto il giorno" }));
@@ -313,11 +321,45 @@ describe("CalendarGrid", () => {
       const booked = screen.getByRole("button", { name: /A 11:00/ });
       expect(verified.querySelector("svg")).not.toBeNull();
       expect(booked.querySelector("svg")).toBeNull();
+      expect(booked).toHaveAttribute("aria-disabled", "false");
+      fireEvent.click(booked);
+      expect(onOpen).not.toHaveBeenCalled();
+      // la cella esclusa non ha anello né segno, e la sua cella di griglia non è selezionata
+      expect(booked).toHaveAttribute("aria-pressed", "false");
+      expect(booked.closest("[role=gridcell]")).toHaveAttribute("aria-selected", "false");
+      fireEvent.click(verified);
+      expect(verified).toHaveAttribute("aria-pressed", "false");
+      expect(verified.querySelector("svg")).toBeNull();
+      expect(verified).toHaveTextContent("✓");
+      // un altro tocco la rimette dentro
       fireEvent.click(verified);
       expect(verified).toHaveAttribute("aria-pressed", "true");
-      expect(onOpen).not.toHaveBeenCalled();
-      fireEvent.click(booked);
-      expect(onOpen).toHaveBeenCalledWith(cellKey("a", "2"), "service");
+      expect(verified.querySelector("svg")).not.toBeNull();
+    });
+
+    test("giorno parziale: l'intestazione è «mixed»; un tocco riseleziona il giorno intero, il successivo lo toglie", () => {
+      renderWithApp(<DayHarness />);
+      const head = screen.getByRole("button", { name: "A: tutto il giorno" });
+      fireEvent.click(head);
+      expect(head).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(screen.getByRole("button", { name: "A 10:00 Verificato" }));
+      expect(head).toHaveAttribute("aria-pressed", "mixed");
+      fireEvent.click(head);
+      expect(head).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "A 10:00 Verificato" })).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(head);
+      expect(head).toHaveAttribute("aria-pressed", "false");
+    });
+
+    test("celle finite di un giorno selezionato: non si toccano e tengono l'anello", () => {
+      const onOpen = vi.fn();
+      renderWithApp(<DayHarness onOpen={onOpen} endedKeys={new Set([cellKey("a", "1")])} />);
+      fireEvent.click(screen.getByRole("button", { name: "A: tutto il giorno" }));
+      const ended = screen.getByRole("button", { name: "A 10:00 Verificato" });
+      expect(ended).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(ended);
+      expect(ended).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "A: tutto il giorno" })).toHaveAttribute("aria-pressed", "true");
     });
 
     test("una cella chiusa si apre", () => {

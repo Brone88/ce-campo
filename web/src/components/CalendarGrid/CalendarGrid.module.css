@@ -147,8 +147,16 @@
   color: var(--color-on-primary);
 }
 
+/* giorno selezionato con slot esclusi: contorno al posto del pieno */
+.colHeadBtn[aria-pressed="mixed"] {
+  border-color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+  font-weight: 700;
+}
+
 .colHeadBtn[aria-disabled="true"] {
   border-color: transparent;
+  box-shadow: none;
   background: transparent;
   color: var(--color-muted);
   cursor: default;

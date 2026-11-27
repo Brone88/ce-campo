@@ -25,7 +25,30 @@ import { addDays, dayNumber, formatLongDay, formatMonthDay, localParts, mondayOf
 type Slot = CalendarResponse["slots"][number];
 type Range = { from: string; to: string };
 /** Giorno intero scelto dall'intestazione: l'intervallo e cosa c'è dentro, fissati al momento del tocco. */
-type DayPick = Range & { hasClosed: boolean; /** Ogni fascia non ancora finita è già chiusa per tutta la struttura (e ce n'è almeno una). */ wideClosed: boolean };
+type DayPick = Range & {
+  /** Tra le fasce rimaste (non escluse, non finite) c'è una chiusura. */
+  hasClosed: boolean;
+  /** Ogni fascia rimasta è già chiusa per tutta la struttura (e ce n'è almeno una). */
+  wideClosed: boolean;
+  /** Fasce tolte dal giorno (giorno parziale): sopravvivono al cambio di settimana e di campo. */
+  excluded: Range[];
+  /** Le fasce del giorno (confini), per ricostruire le fasce rimaste anche quando il giorno è fuori vista. */
+  slots: Range[];
+};
+
+const overlaps = (a: Range, b: Range) => a.from < b.to && a.to > b.from;
+
+/** Fasce rimaste (né escluse né finite), unite se contigue: sempre sui confini delle fasce, una fascia in corso resta intera. */
+function dayBands(slots: Range[], excluded: Range[], nowMs: number): Range[] {
+  const out: Range[] = [];
+  for (const sl of [...slots].sort((a, b) => a.from.localeCompare(b.from))) {
+    if (new Date(sl.to).getTime() <= nowMs || excluded.some((e) => overlaps(e, sl))) continue;
+    const last = out[out.length - 1];
+    if (last && last.to === sl.from) last.to = sl.to;
+    else out.push({ ...sl });
+  }
+  return out;
+}
 
 export const WEEKDAY_KEYS: CopyKey[] = [
   "gestore.channels.lun",
@@ -136,6 +159,7 @@ export function GestoreCalendar() {
     const wideKeys = new Set<string>();
     const ended = new Set<string>();
     const liveCount = new Map<string, number>();
+    const daySlots = new Map<string, Range[]>();
     const wideCount = new Map<string, number>();
     for (const [k, s] of slotByKey) {
       const d = localParts(s.startAt, tz).date;
@@ -147,20 +171,24 @@ export function GestoreCalendar() {
         to: r && r.to > s.endAt ? r.to : s.endAt,
         hasClosed: (r?.hasClosed ?? false) || (live && s.state === "CLOSED"),
         wideClosed: false,
+        excluded: [],
+        slots: [],
       });
       if (live) liveCount.set(d, (liveCount.get(d) ?? 0) + 1);
+      daySlots.set(d, [...(daySlots.get(d) ?? []), { from: s.startAt, to: s.endAt }]);
       // chiuso per tutta la struttura e non ancora finito: entra nella selezione per essere riaperto
       if (live && s.state === "CLOSED" && s.externalEventIds.some((id) => cal.data?.externalEvents.some((e) => e.id === id && e.kind === "closed" && e.source !== "move_hold" && e.structureWide))) {
         wideKeys.add(k);
         wideCount.set(d, (wideCount.get(d) ?? 0) + 1);
       }
     }
+    for (const [d, info] of dayInfo) info.slots = (daySlots.get(d) ?? []).sort((a, b) => a.from.localeCompare(b.from));
     for (const [d, info] of dayInfo) info.wideClosed = (liveCount.get(d) ?? 0) > 0 && liveCount.get(d) === (wideCount.get(d) ?? 0);
     // anche le fasce affidate si scelgono, in vista giorno e settimana (solo per «Segna chiuso»)
     const selectableKeys = new Set(wideKeys);
     for (const [k, s] of slotByKey) if (s.state === "DELEGATED_FREE" && !ended.has(k)) selectableKeys.add(k);
     const hasClosedCells = Object.values(states).includes("closed");
-    return { slotByKey, states, columns, rows, dayInfo, selectableKeys, hasClosedCells };
+    return { slotByKey, states, columns, rows, dayInfo, selectableKeys, hasClosedCells, ended, wideKeys };
   }, [cal.data, tz, week, from, anchor, field?.name, t]);
 
   // la selezione appartiene alla vista corrente
@@ -179,11 +207,59 @@ export function GestoreCalendar() {
       })
       .map((c) => c.id),
   );
+  // celle di un giorno nella vista che restano dentro il giorno: né escluse né già finite
+  const remainingOf = (d: string, excluded: Range[]) => {
+    let count = 0;
+    let wide = 0;
+    let hasClosed = false;
+    for (const [k, s] of grid.slotByKey) {
+      if (!k.startsWith(`${d}|`) || grid.ended.has(k) || excluded.some((e) => overlaps(e, { from: s.startAt, to: s.endAt }))) continue;
+      count++;
+      if (s.state === "CLOSED") hasClosed = true;
+      if (grid.wideKeys.has(k)) wide++;
+    }
+    return { count, hasClosed, wideClosed: count > 0 && count === wide };
+  };
+  const inView = (d: string) => d >= from && d <= to && grid.dayInfo.has(d);
+  // le esclusioni di fasce ormai finite non contano più: si tolgono una volta sola, e da qui derivano tutto il resto
+  const picks = useMemo(() => {
+    const now = Date.now();
+    return new Map([...selectedDays].map(([d, r]) => [d, { ...r, excluded: r.excluded.filter((e) => new Date(e.to).getTime() > now) }] as const));
+  }, [selectedDays]);
+  // in vista contano le fasce rimaste adesso, fuori vista i valori salvati al momento dell'ultimo tocco
+  const effective = (d: string, r: DayPick) => (inView(d) ? remainingOf(d, r.excluded) : r);
+  const excludedKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const [d, pick] of picks) {
+      if (pick.excluded.length === 0) continue;
+      for (const [k, s] of grid.slotByKey) if (k.startsWith(`${d}|`) && pick.excluded.some((e) => overlaps(e, { from: s.startAt, to: s.endAt }))) keys.add(k);
+    }
+    return keys;
+  }, [picks, grid]);
+  // dentro un giorno selezionato un tocco su una cella la toglie dal giorno o la rimette
+  const toggleCell = (key: string) => {
+    const slot = grid.slotByKey.get(key);
+    const d = key.split("|")[0]!;
+    const pick = picks.get(d);
+    if (!slot || !pick || grid.ended.has(key)) return;
+    const cell = { from: slot.startAt, to: slot.endAt };
+    const excluded = pick.excluded.some((e) => overlaps(e, cell)) ? pick.excluded.filter((e) => !overlaps(e, cell)) : [...pick.excluded, cell];
+    const rest = remainingOf(d, excluded);
+    const next = new Map(selectedDays);
+    // senza più fasce dentro il giorno non c'è più niente da chiudere: il giorno esce dalla selezione
+    if (rest.count === 0) next.delete(d);
+    else next.set(d, { ...pick, excluded, hasClosed: rest.hasClosed, wideClosed: rest.wideClosed });
+    setSelectedDays(next);
+  };
   const toggleDay = (d: string) => {
     const info = grid.dayInfo.get(d);
-    if (!info && !selectedDays.has(d)) return;
+    // dati del giorno non ancora arrivati: il tocco non fa niente
+    if (!info) return;
     const next = new Map(selectedDays);
-    if (next.has(d)) next.delete(d);
+    const cur = picks.get(d);
+    // un giorno parziale si riseleziona per intero (senza esclusioni); il tocco successivo lo toglie
+    if (cur && cur.excluded.length > 0) next.set(d, { ...info });
+    else if (cur) next.delete(d);
     else {
       next.set(d, info!);
       // gli slot di quel giorno sono già dentro il giorno intero
@@ -196,6 +272,16 @@ export function GestoreCalendar() {
     setSelectedDays(new Map());
   };
   const daysOutside = [...selectedDays.keys()].filter((d) => d < from || d > to).length;
+  const excludedTotal = [...picks.values()].reduce((n, r) => n + r.excluded.length, 0);
+  const anyDayInView = [...selectedDays.keys()].some((d) => d >= from && d <= to);
+  // una riga sola: «3 giorni selezionati · 2 slot esclusi · 1 fuori da questa vista» («interi» solo senza esclusioni)
+  const daysLine = [
+    excludedTotal > 0
+      ? selectedDays.size === 1 ? t("calendar.selectedDaysPartialOne") : t("calendar.selectedDaysPartial", { n: selectedDays.size })
+      : selectedDays.size === 1 ? t("calendar.selectedDaysOne") : t("calendar.selectedDays", { n: selectedDays.size }),
+    ...(excludedTotal > 0 ? [excludedTotal === 1 ? t("calendar.excludedSlotsOne") : t("calendar.excludedSlots", { n: excludedTotal })] : []),
+    ...(daysOutside > 0 ? [t("calendar.selectedDaysElsewhere", { n: daysOutside })] : []),
+  ].join(" · ");
 
   const selectedPicks = [...selected]
     .flatMap((k) => (grid.slotByKey.has(k) ? [{ slot: grid.slotByKey.get(k)!, state: grid.states[k] ?? "unknown" }] : []))
@@ -212,13 +298,26 @@ export function GestoreCalendar() {
   const dayPicks = [...selectedDays].filter(([, r]) => new Date(r.to).getTime() > nowMs);
   // «Segna chiuso» vale per ogni giorno scelto non finito: il server unisce e dice `duplicate` se non cambia nulla
   // un giorno già chiuso per tutta la struttura non cambia nulla: in vista conta il valore vivo, fuori vista quello salvato
-  const isWideClosed = (d: string, r: DayPick) => (d >= from && d <= to && grid.dayInfo.has(d) ? grid.dayInfo.get(d)!.wideClosed : r.wideClosed);
-  const closeDays = asDays(dayPicks.filter(([d, r]) => !isWideClosed(d, r)));
+  const livePicks = dayPicks.map(([d]) => [d, picks.get(d)!] as [string, DayPick]);
+  const wholePicks = livePicks.filter(([, r]) => r.excluded.length === 0);
+  const partialPicks = livePicks.filter(([, r]) => r.excluded.length > 0);
+  // un giorno parziale non è un giorno intero: entra nei dialoghi come le sue fasce rimaste
+  // in vista le fasce vengono dal calendario caricato, fuori vista da quelle salvate col giorno
+  const bandsOf = (list: Array<[string, DayPick]>) =>
+    list.flatMap(([d, r]) =>
+      dayBands(
+        inView(d) ? [...grid.slotByKey].filter(([k]) => k.startsWith(`${d}|`)).map(([, s]) => ({ from: s.startAt, to: s.endAt })) : r.slots,
+        r.excluded,
+        nowMs,
+      ),
+    );
+  const closeDays = asDays(wholePicks.filter(([d, r]) => !effective(d, r).wideClosed));
+  const closePartialBands = bandsOf(partialPicks.filter(([d, r]) => !effective(d, r).wideClosed));
   // stessa regola in vista giorno e settimana: fasce da verificare, verificate o affidate, fuori dai giorni scelti e non finite, unite in intervalli
-  const closeSlotRanges = mergeSlots(selectedPicks.filter((p) => (p.state === "unknown" || p.state === "verified" || p.state === "delegated") && outsideDays(p) && notEnded(p)).map((p) => p.slot));
+  const closeSlotRanges = [...mergeSlots(selectedPicks.filter((p) => (p.state === "unknown" || p.state === "verified" || p.state === "delegated") && outsideDays(p) && notEnded(p)).map((p) => p.slot)), ...closePartialBands];
   // «Riapri»: per i giorni nella vista conta il campo mostrato adesso (chiusure di tutta la struttura o di un campo); fuori vista, il valore salvato
-  const reopenDays = asDays(dayPicks.filter(([d, r]) => (d >= from && d <= to && grid.dayInfo.has(d) ? grid.dayInfo.get(d)!.hasClosed : r.hasClosed)));
-  const reopenSlotRanges = mergeSlots(selectedPicks.filter((p) => p.state === "closed" && outsideDays(p) && notEnded(p)).map((p) => p.slot));
+  const reopenDays = asDays(wholePicks.filter(([d, r]) => effective(d, r).hasClosed));
+  const reopenSlotRanges = [...mergeSlots(selectedPicks.filter((p) => p.state === "closed" && outsideDays(p) && notEnded(p)).map((p) => p.slot)), ...bandsOf(partialPicks.filter(([d, r]) => effective(d, r).hasClosed))];
   const canClose = closeDays.length > 0 || closeSlotRanges.length > 0;
   const canReopen = reopenDays.length > 0 || reopenSlotRanges.length > 0;
   // motivo delle chiusure di tutta la struttura che il dialogo riapre, dal calendario caricato
@@ -345,6 +444,9 @@ export function GestoreCalendar() {
             selectedColumns={dayKeys}
             onColumnToggle={toggleDay}
             disabledColumns={pastDays}
+            excludedKeys={excludedKeys}
+            endedKeys={grid.ended}
+            onColumnCellToggle={toggleCell}
             selectableKeys={grid.selectableKeys}
           />
         )}
@@ -355,12 +457,9 @@ export function GestoreCalendar() {
         {(selectedPicks.length - closedPicks > 0 || (selectedDays.size === 0 && closedPicks === 0)) && <p className={page.lede}>{t("calendar.selected", { n: selectedPicks.length - closedPicks })}</p>}
         {closedPicks > 0 && <p className={page.lede}>{closedPicks === 1 ? t("calendar.selectedClosedOne") : t("calendar.selectedClosed", { n: closedPicks })}</p>}
         {selectedDays.size > 0 && (
-          <p className={page.lede}>
-            {selectedDays.size === 1 ? t("calendar.selectedDaysOne") : t("calendar.selectedDays", { n: selectedDays.size })}
-            {daysOutside > 0 && ` · ${t("calendar.selectedDaysElsewhere", { n: daysOutside })}`}
-          </p>
+          <p className={page.lede}>{daysLine}</p>
         )}
-        <p className={page.lede}>{t(week ? "calendar.hintWeek" : "calendar.hintDayView")}</p>
+        <p className={page.lede}>{t(anyDayInView ? "calendar.hintExclude" : week ? "calendar.hintWeek" : "calendar.hintDayView")}</p>
         {grid.hasClosedCells && <p className={page.lede}>{t("calendar.hintReopen")}</p>}
         <ActionButton disabled={selectedSlots.length === 0} onClick={delegate}>
           {t(selectedSlots.length > 1 ? "action.affida-selezione-a-agentname" : "action.affida-a-agentname")}

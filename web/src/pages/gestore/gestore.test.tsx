@@ -1203,24 +1203,24 @@ describe("chiusura della struttura (Trello #82)", () => {
   type Ev = ReturnType<typeof eventAt>;
 
   /** Due fasce da un'ora (08:00 e 09:00, ora locale) per ogni giorno della finestra richiesta. */
-  const calendarFor = (url: string, events: Ev[] = [], closedEvent?: Ev, cells: Record<string, { state: string; ids?: string[] }> = {}) => {
+  const calendarFor = (url: string, events: Ev[] = [], closedEvent?: Ev, cells: Record<string, { state: string; ids?: string[]; booking?: string }> = {}, hours: ReadonlyArray<readonly [string, string]> = [["07", "08"], ["08", "09"]]) => {
     const q = new URL(url, "http://x").searchParams;
     const slots = [];
     for (let d = new Date(`${q.get("from")}T00:00:00Z`); d <= new Date(`${q.get("to")}T00:00:00Z`); d = new Date(d.getTime() + 86_400_000)) {
       const day = d.toISOString().slice(0, 10);
-      for (const [a, b] of [["07", "08"], ["08", "09"]] as const) {
+      for (const [a, b] of hours) {
         const closed = closedEvent && closedEvent.startAt.slice(0, 10) === day && closedEvent.startAt.slice(11, 13) === a;
-        const custom = cells[`${day}T${a}`]; slots.push({ startAt: `${day}T${a}:00:00.000Z`, endAt: `${day}T${b}:00:00.000Z`, state: custom?.state ?? (closed ? "CLOSED" : "VERIFIED_FREE"), symbol: "", labelKey: "", checking: false, externalEventIds: custom?.ids ?? (closed ? [closedEvent.id] : []) });
+        const custom = cells[`${day}T${a}`]; slots.push({ startAt: `${day}T${a}:00:00.000Z`, endAt: `${day}T${b}:00:00.000Z`, state: custom?.state ?? (closed ? "CLOSED" : "VERIFIED_FREE"), symbol: "", labelKey: "", checking: false, externalEventIds: custom?.ids ?? (closed ? [closedEvent.id] : []), ...(custom?.booking ? { bookingId: custom.booking } : {}) });
       }
     }
     return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", slots, externalEvents: events };
   };
   const booking9 = { id: uuid(9), code: "CC-9", fieldName: "Campo 1", startAt: "2026-11-11T18:00:00.000Z", endAt: "2026-11-11T19:30:00.000Z" };
 
-  const handler = (opts: { events?: Ev[] | (() => Ev[]); closed?: Ev; bookings?: unknown[]; cancelled?: string[]; extra?: Handler; preview?: () => unknown; closePost?: () => unknown; reopenPost?: () => unknown; cells?: Record<string, { state: string; ids?: string[] }> } = {}): Handler => (url, init) => {
+  const handler = (opts: { events?: Ev[] | (() => Ev[]); closed?: Ev; bookings?: unknown[]; cancelled?: string[]; extra?: Handler; preview?: () => unknown; closePost?: () => unknown; reopenPost?: () => unknown; cells?: Record<string, { state: string; ids?: string[]; booking?: string }>; hours?: ReadonlyArray<readonly [string, string]> } = {}): Handler => (url, init) => {
     if (url.includes("/api/me")) return me("gestore");
     if (url.includes("/api/gestore/structure")) return { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
-    if (url.includes("/api/gestore/calendar")) return calendarFor(url, typeof opts.events === "function" ? opts.events() : opts.events, opts.closed, opts.cells);
+    if (url.includes("/api/gestore/calendar")) return calendarFor(url, typeof opts.events === "function" ? opts.events() : opts.events, opts.closed, opts.cells, opts.hours);
     if (url.endsWith("/closures/preview")) return opts.preview ? opts.preview() : { bookings: opts.bookings ?? [] };
     if (url.endsWith("/closures/reopen")) return opts.reopenPost ? opts.reopenPost() : { status: "applied" };
     if (init?.method === "POST" && url.endsWith("/closures")) return opts.closePost ? opts.closePost() : { status: "applied", conflictBookingIds: opts.cancelled ?? [] };
@@ -1245,7 +1245,9 @@ describe("chiusura della struttura (Trello #82)", () => {
     expect(screen.getByText("1 giorno intero selezionato")).toBeInTheDocument();
     // con il giorno intero la riga degli slot sparisce
     expect(screen.queryByText("0 slot selezionati")).toBeNull();
-    expect(screen.getByText("Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. La chiusura vale per tutti i campi.")).toBeInTheDocument();
+    // finché un giorno scelto è in vista, il suggerimento è quello per escludere gli slot
+    expect(screen.getByText("Tocca uno slot di un giorno selezionato per escluderlo. La chiusura vale per tutti i campi.")).toBeInTheDocument();
+    expect(screen.queryByText(/oppure tocca un giorno per selezionarlo tutto/)).toBeNull();
     expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Annulla selezione" }));
     // senza giorni interi resta solo la riga degli slot
@@ -1522,10 +1524,14 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
       fireEvent.click(await dayHead("Giovedì 12 novembre"));
       expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
-      // dentro il giorno intero la cella non reagisce più e non è «attiva»
+      // dentro il giorno intero la cella non entra nella selezione degli slot: un tocco la esclude dal giorno, un altro la rimette
       const cell = screen.getByRole("button", { name: "Gio 12 08:00 Verificato" });
-      expect(cell).toHaveAttribute("aria-disabled", "true");
+      expect(cell).toHaveAttribute("aria-disabled", "false");
       fireEvent.click(cell);
+      expect(cell).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
+      fireEvent.click(cell);
+      expect(cell).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
       const d = within(await screen.findByRole("dialog"));
@@ -1911,6 +1917,249 @@ describe("chiusura della struttura (Trello #82)", () => {
       fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
       await screen.findByText("Struttura chiusa.");
       expect(bodyOf(closurePost(f)).ranges).toEqual([{ from: "2026-11-11T08:00:00.000Z", to: "2026-11-11T09:00:00.000Z" }]);
+    });
+
+    describe("giorno parziale (slot esclusi da un giorno selezionato)", () => {
+      const ranges = (f: ReturnType<typeof stubFetch>) => bodyOf(closurePost(f)).ranges;
+      const confirmClose = async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
+        const d = within(await screen.findByRole("dialog"));
+        await d.findByText("Nessuna prenotazione in questi orari.");
+        return d;
+      };
+
+      test("escludere uno slot: intestazione «mixed», riga «1 giorno selezionato · 1 slot escluso», suggerimento sostituito; la POST invia le fasce rimaste", async () => {
+        const f = stubFetch(handler());
+        renderApp(<GestoreCalendar />, { route: week });
+        const head = await dayHead("Giovedì 12 novembre");
+        fireEvent.click(head);
+        expect(screen.getByText("1 giorno intero selezionato")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Gio 12 08:00 Verificato" }));
+        expect(head).toHaveAttribute("aria-pressed", "mixed");
+        expect(screen.getByText("1 giorno selezionato · 1 slot escluso")).toBeInTheDocument();
+        expect(screen.queryByText("1 giorno intero selezionato")).toBeNull();
+        expect(screen.getByText("Tocca uno slot di un giorno selezionato per escluderlo. La chiusura vale per tutti i campi.")).toBeInTheDocument();
+        expect(screen.queryByText(/oppure tocca un giorno per selezionarlo tutto/)).toBeNull();
+        const cell = screen.getByRole("button", { name: "Gio 12 08:00 Verificato" });
+        expect(cell).toHaveAttribute("aria-pressed", "false");
+        expect(cell.closest("[role=gridcell]")).toHaveAttribute("aria-selected", "false");
+        const d = await confirmClose();
+        // una fascia come tutte le altre: niente «Tutto il giorno», niente cenno agli slot esclusi
+        expect(d.getByText("Giovedì 12 novembre")).toBeInTheDocument();
+        expect(d.getByText("09:00–10:00")).toBeInTheDocument();
+        expect(d.queryByText("Tutto il giorno")).toBeNull();
+        fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+        await screen.findByText("Struttura chiusa.");
+        expect(ranges(f)).toEqual([{ from: "2026-11-12T08:00:00.000Z", to: "2026-11-12T09:00:00.000Z" }]);
+      });
+
+      test("escludere una cella prenotata: non apre il dettaglio e la POST non la contiene", async () => {
+        const f = stubFetch(handler({ cells: { "2026-11-12T07": { state: "BOOKED", booking: uuid(9) } } }));
+        renderApp(<GestoreCalendar />, { route: week });
+        fireEvent.click(await dayHead("Giovedì 12 novembre"));
+        const booked = screen.getByRole("button", { name: /Gio 12 08:00/ });
+        expect(booked).toHaveAttribute("aria-pressed", "true");
+        fireEvent.click(booked);
+        // la pagina della prenotazione non si apre: la cella è solo fuori dal giorno
+        expect(screen.queryByText("PAGINA PRENOTAZIONE")).toBeNull();
+        expect(booked).toHaveAttribute("aria-pressed", "false");
+        const d = await confirmClose();
+        expect(d.getByText("09:00–10:00")).toBeInTheDocument();
+        fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+        await screen.findByText("Struttura chiusa.");
+        expect(ranges(f)).toEqual([{ from: "2026-11-12T08:00:00.000Z", to: "2026-11-12T09:00:00.000Z" }]);
+      });
+
+      test("la cella prenotata lasciata dentro il giorno sta nella fascia: l'anteprima la elenca", async () => {
+        const f = stubFetch(handler({ cells: { "2026-11-12T07": { state: "BOOKED" } }, bookings: [booking9] }));
+        renderApp(<GestoreCalendar />, { route: week });
+        fireEvent.click(await dayHead("Giovedì 12 novembre"));
+        // si esclude l'altra cella: la fascia rimasta è quella con la prenotazione
+        fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00 Verificato" }));
+        fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
+        const d = within(await screen.findByRole("dialog"));
+        expect(await d.findByText(/CC-9/)).toBeInTheDocument();
+        const preview = f.mock.calls.find(([u]) => String(u).endsWith("/closures/preview"))!;
+        expect(bodyOf(preview).ranges).toEqual([{ from: "2026-11-12T07:00:00.000Z", to: "2026-11-12T08:00:00.000Z" }]);
+      });
+
+      test("tocco sull'intestazione «mixed»: giorno intero di nuovo; un secondo tocco lo toglie", async () => {
+        stubFetch(handler());
+        renderApp(<GestoreCalendar />, { route: week });
+        const head = await dayHead("Giovedì 12 novembre");
+        fireEvent.click(head);
+        const cell = screen.getByRole("button", { name: "Gio 12 08:00 Verificato" });
+        fireEvent.click(cell);
+        expect(head).toHaveAttribute("aria-pressed", "mixed");
+        fireEvent.click(head);
+        expect(head).toHaveAttribute("aria-pressed", "true");
+        expect(cell).toHaveAttribute("aria-pressed", "true");
+        expect(screen.getByText("1 giorno intero selezionato")).toBeInTheDocument();
+        fireEvent.click(head);
+        expect(head).toHaveAttribute("aria-pressed", "false");
+        expect(screen.queryByText("1 giorno intero selezionato")).toBeNull();
+      });
+
+      test("escluse tutte le fasce, il giorno esce dalla selezione", async () => {
+        stubFetch(handler());
+        renderApp(<GestoreCalendar />, { route: week });
+        const head = await dayHead("Giovedì 12 novembre");
+        fireEvent.click(head);
+        fireEvent.click(screen.getByRole("button", { name: "Gio 12 08:00 Verificato" }));
+        expect(head).toHaveAttribute("aria-pressed", "mixed");
+        fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00 Verificato" }));
+        expect(head).toHaveAttribute("aria-pressed", "false");
+        expect(screen.queryByText(/giorno selezionato|giorni selezionati|giorno intero/)).toBeNull();
+        expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
+      });
+
+      test("le esclusioni sopravvivono al cambio di settimana; i giorni fuori vista si contano", async () => {
+        const f = stubFetch(handler());
+        renderApp(<GestoreCalendar />, { route: week });
+        const head = await dayHead("Giovedì 12 novembre");
+        fireEvent.click(head);
+        fireEvent.click(screen.getByRole("button", { name: "Gio 12 08:00 Verificato" }));
+        fireEvent.click(screen.getByRole("button", { name: "Successivo" }));
+        await screen.findByRole("button", { name: "Gio 19 08:00 Verificato" });
+        expect(screen.getByText("1 giorno selezionato · 1 slot escluso · 1 fuori da questa vista")).toBeInTheDocument();
+        // fuori vista torna il suggerimento della vista
+        expect(screen.getByText("Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. La chiusura vale per tutti i campi.")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Precedente" }));
+        expect(await dayHead("Giovedì 12 novembre")).toHaveAttribute("aria-pressed", "mixed");
+        expect(screen.getByRole("button", { name: "Gio 12 08:00 Verificato" })).toHaveAttribute("aria-pressed", "false");
+        const d = await confirmClose();
+        expect(d.getByText("09:00–10:00")).toBeInTheDocument();
+        fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+        await screen.findByText("Struttura chiusa.");
+        expect(ranges(f)).toEqual([{ from: "2026-11-12T08:00:00.000Z", to: "2026-11-12T09:00:00.000Z" }]);
+      });
+
+      test("con «adesso» dentro una fascia, la fascia in corso resta intera: la fascia parte dal suo inizio, non da «adesso»", async () => {
+        vi.setSystemTime(new Date("2026-11-11T07:30:00.000Z"));
+        const f = stubFetch(handler());
+        renderApp(<GestoreCalendar />, { route: week });
+        fireEvent.click(await dayHead("Mercoledì 11 novembre"));
+        fireEvent.click(screen.getByRole("button", { name: "Mer 11 09:00 Verificato" }));
+        const d = await confirmClose();
+        expect(d.getByText("08:00–09:00")).toBeInTheDocument();
+        fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+        await screen.findByText("Struttura chiusa.");
+        expect(ranges(f)).toEqual([{ from: "2026-11-11T07:00:00.000Z", to: "2026-11-11T08:00:00.000Z" }]);
+      });
+
+      const three = [["07", "08"], ["08", "09"], ["09", "10"]] as const;
+
+      test("tre fasce, la prima già finita: si salta la finita e la fascia in corso resta intera", async () => {
+        vi.setSystemTime(new Date("2026-11-11T08:30:00.000Z"));
+        const f = stubFetch(handler({ hours: three }));
+        renderApp(<GestoreCalendar />, { route: week });
+        fireEvent.click(await dayHead("Mercoledì 11 novembre"));
+        fireEvent.click(screen.getByRole("button", { name: "Mer 11 10:00 Verificato" }));
+        const d = await confirmClose();
+        expect(d.getByText("09:00–10:00")).toBeInTheDocument();
+        expect(d.queryByText("08:00–09:00")).toBeNull();
+        fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+        await screen.findByText("Struttura chiusa.");
+        expect(ranges(f)).toEqual([{ from: "2026-11-11T08:00:00.000Z", to: "2026-11-11T09:00:00.000Z" }]);
+      });
+
+      test("escludere una fascia in mezzo dà due fasce", async () => {
+        const f = stubFetch(handler({ hours: three }));
+        renderApp(<GestoreCalendar />, { route: week });
+        fireEvent.click(await dayHead("Giovedì 12 novembre"));
+        fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00 Verificato" }));
+        const d = await confirmClose();
+        expect(d.getByText("08:00–09:00")).toBeInTheDocument();
+        expect(d.getByText("10:00–11:00")).toBeInTheDocument();
+        fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+        await screen.findByText("Struttura chiusa.");
+        expect(ranges(f)).toEqual([
+          { from: "2026-11-12T07:00:00.000Z", to: "2026-11-12T08:00:00.000Z" },
+          { from: "2026-11-12T09:00:00.000Z", to: "2026-11-12T10:00:00.000Z" },
+        ]);
+      });
+
+      test("intero + parziale + interi di fila: i due interi adiacenti si uniscono, il parziale resta a parte", async () => {
+        const f = stubFetch(handler());
+        renderApp(<GestoreCalendar />, { route: week });
+        for (const n of ["Mercoledì 11 novembre", "Giovedì 12 novembre", "Venerdì 13 novembre", "Sabato 14 novembre"]) fireEvent.click(await dayHead(n));
+        fireEvent.click(screen.getByRole("button", { name: "Gio 12 08:00 Verificato" }));
+        const d = await confirmClose();
+        expect(d.getByText("Mercoledì 11 novembre")).toBeInTheDocument();
+        expect(d.getByText("Giovedì 12 novembre")).toBeInTheDocument();
+        expect(d.getByText("09:00–10:00")).toBeInTheDocument();
+        expect(d.getByText("13 novembre – 14 novembre")).toBeInTheDocument();
+        fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+        await screen.findByText("Struttura chiusa.");
+        expect(ranges(f)).toEqual([
+          { from: "2026-11-11T07:00:00.000Z", to: "2026-11-11T09:00:00.000Z" },
+          { from: "2026-11-12T08:00:00.000Z", to: "2026-11-12T09:00:00.000Z" },
+          { from: "2026-11-13T07:00:00.000Z", to: "2026-11-13T09:00:00.000Z" },
+          { from: "2026-11-14T07:00:00.000Z", to: "2026-11-14T09:00:00.000Z" },
+        ]);
+      });
+
+      test("giorno parziale fuori vista: «Segna chiuso» dalla settimana dopo mostra le sue fasce e le invia", async () => {
+        const f = stubFetch(handler({ hours: three }));
+        renderApp(<GestoreCalendar />, { route: week });
+        fireEvent.click(await dayHead("Giovedì 12 novembre"));
+        fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00 Verificato" }));
+        fireEvent.click(screen.getByRole("button", { name: "Successivo" }));
+        await screen.findByRole("button", { name: "Gio 19 08:00 Verificato" });
+        const d = await confirmClose();
+        expect(d.getAllByText("Giovedì 12 novembre")).toHaveLength(2);
+        expect(d.getByText("08:00–09:00")).toBeInTheDocument();
+        expect(d.getByText("10:00–11:00")).toBeInTheDocument();
+        expect(d.queryByText("Tutto il giorno")).toBeNull();
+        fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+        await screen.findByText("Struttura chiusa.");
+        expect(ranges(f)).toEqual([
+          { from: "2026-11-12T07:00:00.000Z", to: "2026-11-12T08:00:00.000Z" },
+          { from: "2026-11-12T09:00:00.000Z", to: "2026-11-12T10:00:00.000Z" },
+        ]);
+      });
+
+      test("un giorno parziale interrompe l'unione dei giorni di fila", async () => {
+        const f = stubFetch(handler());
+        renderApp(<GestoreCalendar />, { route: week });
+        fireEvent.click(await dayHead("Giovedì 12 novembre"));
+        fireEvent.click(await dayHead("Venerdì 13 novembre"));
+        fireEvent.click(screen.getByRole("button", { name: "Gio 12 08:00 Verificato" }));
+        expect(screen.getByText("2 giorni selezionati · 1 slot escluso")).toBeInTheDocument();
+        const d = await confirmClose();
+        expect(d.getByText("Giovedì 12 novembre")).toBeInTheDocument();
+        expect(d.getByText("09:00–10:00")).toBeInTheDocument();
+        expect(d.getByText("Venerdì 13 novembre")).toBeInTheDocument();
+        expect(d.getByText("Tutto il giorno")).toBeInTheDocument();
+        expect(d.queryByText(/12 novembre –/)).toBeNull();
+        fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+        await screen.findByText("Struttura chiusa.");
+        expect(ranges(f)).toEqual([
+          { from: "2026-11-12T08:00:00.000Z", to: "2026-11-12T09:00:00.000Z" },
+          { from: "2026-11-13T07:00:00.000Z", to: "2026-11-13T09:00:00.000Z" },
+        ]);
+      });
+
+      test("Riapri con un giorno parziale: solo se tra le fasce rimaste c'è una chiusura, e invia le sue fasce", async () => {
+        const ev = eventAt("2026-11-12", { structureWide: true, wholeDay: false, endAt: "2026-11-12T08:00:00.000Z" });
+        const f = stubFetch(handler({ events: [ev], closed: ev }));
+        renderApp(<GestoreCalendar />, { route: week });
+        const head = await dayHead("Giovedì 12 novembre");
+        fireEvent.click(head);
+        // si esclude la fascia chiusa: nelle rimaste non c'è niente da riaprire
+        fireEvent.click(screen.getByRole("button", { name: /Gio 12 08:00 Chiuso/ }));
+        expect(screen.queryByRole("button", { name: "Riapri" })).toBeNull();
+        // si rimette dentro e si esclude l'altra: resta la fascia chiusa
+        fireEvent.click(screen.getByRole("button", { name: /Gio 12 08:00 Chiuso/ }));
+        fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00 Verificato" }));
+        fireEvent.click(screen.getByRole("button", { name: "Riapri" }));
+        const d = within(await screen.findByRole("dialog"));
+        expect(d.getByText("08:00–09:00")).toBeInTheDocument();
+        expect(d.queryByText("Tutto il giorno")).toBeNull();
+        fireEvent.click(d.getByRole("button", { name: "Riapri la struttura" }));
+        await screen.findByText("Struttura riaperta.");
+        expect(bodyOf(calls(f, "/closures/reopen")[0]!)).toEqual({ structureId: uuid(2), ranges: [{ from: "2026-11-12T07:00:00.000Z", to: "2026-11-12T08:00:00.000Z" }] });
+      });
     });
 
     test("giorno finito: l'intestazione non si può usare", async () => {
