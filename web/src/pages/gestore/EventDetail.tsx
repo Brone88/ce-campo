@@ -12,8 +12,10 @@ import { useCopy } from "../../lib/useCopy";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
 import g from "./Gestore.module.css";
+import { ReopenDialog } from "./Closure";
 import { GK, useAllStructures } from "./hooks";
 import { addDays, formatMonthDay, localParts } from "./time";
+
 
 /**
  * Trova l'evento esterno nel calendario: l'API non ha una lettura per id, quindi si cerca nel campo e nella finestra
@@ -53,7 +55,10 @@ export function GestoreEventDetail() {
   const q = useExternalEvent(id, campo, giorno);
   const [editing, setEditing] = useState(false);
   const [releasing, setReleasing] = useState(false);
-  const [freed, setFreed] = useState(false);
+  const [reopeningField, setReopeningField] = useState(false);
+  const [reopeningStructure, setReopeningStructure] = useState(false);
+  // il tipo si fissa al momento della riapertura: dopo il refetch l'evento non c'è più
+  const [freed, setFreed] = useState<"closed" | "busy" | null>(null);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [note, setNote] = useState("");
@@ -64,13 +69,13 @@ export function GestoreEventDetail() {
   const release = useMutation({
     mutationFn: () => api.gestore.deleteExternalEvent(id),
     onSuccess: () => {
-      setFreed(true);
+      setFreed(found?.event.kind === "closed" ? "closed" : "busy");
       refresh();
     },
     onError: () => toast(t("err.generic")),
   });
   const save = useMutation({
-    mutationFn: () => api.gestore.updateExternalEvent(id, { from: localToIso(from), to: localToIso(to), ...(note.trim() ? { note: note.trim() } : {}) }),
+    mutationFn: () => api.gestore.updateExternalEvent(id, { from: localToIso(from), to: localToIso(to), note: note.trim() }),
     onSuccess: (r) => {
       setEditing(false);
       refresh();
@@ -83,7 +88,7 @@ export function GestoreEventDetail() {
   if (freed) {
     return (
       <GestoreFrame>
-        <h1 className={page.title}>{t("gestore.release.campo-di-nuovo-libero")}</h1>
+        <h1 className={page.title}>{freed === "closed" ? t("gestore.closed.reopened") : t("gestore.release.campo-di-nuovo-libero")}</h1>
         <div className={g.stack}>
           <InfoNote>{t("gestore.release.il-calendario-e-gia-aggiornato")}</InfoNote>
           <ActionButton to="/gestore/calendario">{t("action.apri-calendario")}</ActionButton>
@@ -105,6 +110,10 @@ export function GestoreEventDetail() {
   const { event, field, tz } = found;
   // il blocco di una richiesta di spostamento si libera solo rispondendo alla richiesta (il server lo rifiuta comunque)
   const held = event.source === "move_hold";
+  const closed = event.kind === "closed" && !held;
+  const wide = closed && event.structureWide;
+  const origin =
+    event.source === "check_no" ? t("gestore.event.origin.checkNo") : event.source === "conflict_report" ? t("gestore.event.origin.conflictReport") : t("gestore.booking.inserito-dal-gestore");
   const a = localParts(event.startAt, tz);
   const b = localParts(event.endAt, tz);
   const openEdit = () => {
@@ -116,32 +125,47 @@ export function GestoreEventDetail() {
 
   return (
     <GestoreFrame>
-      <h1 className={page.title}>{held ? t("gestore.move.holdTitle") : t("gestore.booking.evento-esterno")}</h1>
+      <h1 className={page.title}>{held ? t("gestore.move.holdTitle") : wide ? t("gestore.closed.titleStructure") : closed ? t("gestore.closed.title") : t("gestore.booking.evento-esterno")}</h1>
       <div className={g.stack}>
         <FieldBox
           label={t("gestore.booking.dove")}
           value={
             <>
               <span className={g.block}>{field.name}</span>
-              <span className={`${g.block} ${g.small}`}>{`${formatMonthDay(a.date)} · ${a.time}–${b.time}`}</span>
+              <span className={`${g.block} ${g.small}`}>{`${formatMonthDay(a.date)} · ${closed && event.wholeDay ? t("gestore.closed.wholeDay") : `${a.time}–${b.time}`}`}</span>
             </>
           }
         />
-        {event.note && <FieldBox label={t("gestore.booking.chi")} value={event.note} />}
+        {closed ? (
+          <FieldBox label={t("gestore.closed.reason")} value={event.note ?? t("action.chiusura")} />
+        ) : (
+          event.note && <FieldBox label={t("gestore.booking.chi")} value={event.note} />
+        )}
         {held ? (
           <InfoNote>{t("gestore.move.holdInfo")}</InfoNote>
         ) : (
           <>
-            <FieldBox label={t("gestore.booking.origine")} value={t("gestore.booking.inserito-dal-gestore")} />
+            <FieldBox label={t("gestore.booking.origine")} value={origin} />
             <p className={g.badges}>
-              <span className={g.badge}>{t("gestore.booking.prenotato-esterno")}</span>
+              <span className={g.badge}>{closed ? t("gestore.closed.badge") : t("gestore.booking.prenotato-esterno")}</span>
             </p>
             <InfoNote>{t("gestore.booking.calendario-sincronizzato-con-agentna")}</InfoNote>
-            <InfoNote>{t("gestore.booking.le-operazioni-riguardano-solo-questo")}</InfoNote>
+            <InfoNote>{wide ? t("gestore.closed.allFields") : closed ? t("gestore.closed.onlyThisField") : t("gestore.booking.le-operazioni-riguardano-solo-questo")}</InfoNote>
           </>
         )}
 
-        {held ? null : !releasing ? (
+        {held ? null : closed ? (
+          <>
+            {wide ? (
+              <ActionButton onClick={() => setReopeningStructure(true)}>{t("action.riapri-la-struttura")}</ActionButton>
+            ) : (
+              <ActionButton onClick={openEdit}>{t("gestore.closed.edit")}</ActionButton>
+            )}
+            <ActionButton variant="secondary" onClick={() => setReopeningField(true)}>
+              {wide ? t("gestore.closed.reopenOnlyField") : t("gestore.closed.reopen")}
+            </ActionButton>
+          </>
+        ) : !releasing ? (
           <>
             <ActionButton onClick={openEdit}>{t("action.modifica-evento")}</ActionButton>
             <ActionButton variant="secondary" onClick={() => setReleasing(true)}>
@@ -161,10 +185,42 @@ export function GestoreEventDetail() {
         )}
       </div>
 
+      {reopeningField && (
+        <Dialog
+          open
+          title={t("gestore.closed.reopenTitle")}
+          onClose={() => setReopeningField(false)}
+          locked={release.isPending}
+          actions={
+            <>
+              <ActionButton disabled={release.isPending} onClick={() => release.mutate()}>
+                {t("gestore.closed.reopen")}
+              </ActionButton>
+              <ActionButton variant="tertiary" onClick={() => setReopeningField(false)}>
+                {t("action.annulla")}
+              </ActionButton>
+            </>
+          }
+        >
+          <div className={g.stack}>
+            <p className={page.lede}>{`${field.name} · ${formatMonthDay(a.date)} · ${event.wholeDay ? t("gestore.closed.wholeDay") : `${a.time}–${b.time}`}`}</p>
+            <InfoNote>{t("gestore.closed.reopenInfo")}</InfoNote>
+          </div>
+        </Dialog>
+      )}
+      {reopeningStructure && (
+        <ReopenDialog
+          structureId={field.structureId}
+          event={event}
+          tz={tz}
+          onClose={() => setReopeningStructure(false)}
+          onDone={() => navigate(`/gestore/calendario?campo=${field.id}&giorno=${a.date}`)}
+        />
+      )}
       {editing && (
         <Dialog
           open
-          title={t("action.modifica-evento")}
+          title={closed ? t("gestore.closed.edit") : t("action.modifica-evento")}
           onClose={() => setEditing(false)}
           actions={
             <ActionButton disabled={save.isPending || !from || !to || localToIso(from) >= localToIso(to)} onClick={() => save.mutate()}>
@@ -173,13 +229,14 @@ export function GestoreEventDetail() {
           }
         >
           <div className={g.stack}>
+            {closed && <InfoNote>{t("gestore.closed.editInfo")}</InfoNote>}
             <FieldBox label={t("gestore.channels.dalle")}>
               {(fid) => <FieldInput id={fid} type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />}
             </FieldBox>
             <FieldBox label={t("gestore.channels.alle")}>
               {(fid) => <FieldInput id={fid} type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />}
             </FieldBox>
-            <FieldBox label={t("gestore.event.note")}>
+            <FieldBox label={closed ? t("gestore.closed.reason") : t("gestore.event.note")}>
               {(fid) => <FieldInput id={fid} type="text" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />}
             </FieldBox>
           </div>

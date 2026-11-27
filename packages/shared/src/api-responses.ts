@@ -409,9 +409,15 @@ export const CalendarResponseSchema = z.object({
       externalEventIds: z.array(z.string()),
     }),
   ),
-  externalEvents: z.array(z.object({ id: z.string(), fieldId: z.string(), startAt: iso, endAt: iso, kind: z.enum(["busy", "closed"]), note: z.string().nullable(), source: z.string().nullable() })),
+  externalEvents: z.array(z.object({ id: z.string(), fieldId: z.string(), startAt: iso, endAt: iso, kind: z.enum(["busy", "closed"]), note: z.string().nullable(), source: z.string().nullable(), structureWide: z.boolean(), wholeDay: z.boolean() })),
 });
 export type CalendarResponse = z.infer<typeof CalendarResponseSchema>;
+
+export const ClosureResponseSchema = z.object({ status: z.string(), conflictBookingIds: z.array(z.string()) });
+export const ClosurePreviewResponseSchema = z.object({
+  bookings: z.array(z.object({ id: z.string(), code: z.string(), fieldName: z.string(), startAt: iso, endAt: iso })),
+});
+export const ClosureReopenResponseSchema = z.object({ status: z.string() });
 
 export const ExternalEventResponseSchema = z.object({ status: z.string(), eventId: z.string().optional(), conflictBookingIds: z.array(z.string()) });
 

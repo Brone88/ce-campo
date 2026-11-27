@@ -269,7 +269,8 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
           to: applyTo,
           kind: input.reason === "closure" ? "closed" : "busy",
           source: "check_no",
-          note: input.reason,
+          // il codice del motivo non e' una nota: solo «Manutenzione» ha un testo da mostrare
+          note: input.reason === "maintenance" ? "Manutenzione" : undefined,
           createdByUserId: input.actor.userId,
           optionState: "unavailable",
           actor: input.actor,

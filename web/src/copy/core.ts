@@ -56,6 +56,11 @@ export const core = {
   "calendar.view.week": "Settimana",
   "calendar.selected": "{n} slot selezionati",
   "calendar.hint": "Seleziona uno o più slot. Puoi anche descrivere una fascia nella chat.",
+  "calendar.hintDay": "Tocca un giorno per selezionarlo tutto: la chiusura vale per tutti i campi.", // TODO(copy:app)
+  "calendar.selectedDays": "{n} giorni interi selezionati", // TODO(copy:app)
+  "calendar.selectedDaysOne": "1 giorno intero selezionato", // TODO(copy:app)
+  "calendar.selectedDaysElsewhere": "{n} fuori da questa vista", // TODO(copy:app)
+  "calendar.dayToggle": "{day}: tutto il giorno", // TODO(copy:app) etichetta accessibile dell'intestazione di colonna
   "calendar.label": "Calendario della struttura",
   "calendar.hours": "Ore",
 
@@ -90,6 +95,11 @@ export const corePending = [
   "result.status.conflict",
   "result.status.declined",
   "result.status.noAnswer",
+  "calendar.hintDay",
+  "calendar.selectedDays",
+  "calendar.selectedDaysOne",
+  "calendar.selectedDaysElsewhere",
+  "calendar.dayToggle",
   "app.loading",
   "app.loadError",
   "page.soon",

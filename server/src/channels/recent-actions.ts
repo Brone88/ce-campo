@@ -12,6 +12,7 @@ import type { OperationChannel } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { dayLabel, hhmm } from "../agent/format";
 import { addDays, utcToLocal } from "../domain/time";
+import { groupRuns } from "../domain/closure";
 
 export const WINDOW_H = 48;
 export const MAX_ITEMS = 5;
@@ -21,6 +22,8 @@ const SCAN_LIMIT = 200;
 const TYPES = [
   "external.booking.recorded",
   "external.booking.released",
+  "structure.closure.recorded",
+  "structure.closure.released",
   "booking.conflict.reported",
   "booking.note.added",
   "availability.check.answered",
@@ -42,6 +45,12 @@ export interface RecentAction {
   from?: Date;
   to?: Date;
   kind?: "busy" | "closed";
+  /** Chiusura di struttura: gli intervalli (mai la nota, D39). */
+  ranges?: Array<{ from: Date; to: Date }>;
+  /** Chiusura di struttura: la serie e' fatta di giorni interi (una riga «tutto il giorno» o «da … a …»). */
+  wholeDay?: boolean;
+  /** Chiusura di struttura: prenotazioni annullate (solo il numero, mai i codici). */
+  cancelled?: number;
   /** `already_busy` | `closure` | `other`: solo il codice, mai il testo libero. */
   reason?: string;
   answer?: "yes" | "no";
@@ -101,7 +110,9 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
   const rows: Row[] = [];
   for (const r of raw) {
     const payload = obj(r.payload);
-    const key = `${r.type}|${r.entityId ?? ""}|${str(payload.requestId) ?? ""}|${str(payload.noteId) ?? ""}`;
+    // le chiusure di struttura hanno per entita' la struttura: ogni chiusura e' distinta dai suoi intervalli
+    const closureExtra = r.type.startsWith("structure.closure.") ? `|${str(payload.from) ?? ""}|${str(payload.to) ?? ""}|${JSON.stringify(payload.ranges ?? "")}|${r.createdAt.getTime()}` : "";
+    const key = `${r.type}|${r.entityId ?? ""}|${str(payload.requestId) ?? ""}|${str(payload.noteId) ?? ""}${closureExtra}`;
     if (seen.has(key)) continue;
     seen.add(key);
     rows.push({ type: r.type as RecentActionType, entityId: r.entityId, createdAt: r.createdAt, payload });
@@ -110,7 +121,7 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
 
   // letture a lotti
   const ids = (type: RecentActionType[]) => [...new Set(rows.filter((r) => type.includes(r.type) && r.entityId).map((r) => r.entityId!))];
-  const eventIds = ids(["external.booking.recorded", "external.booking.released"]);
+  const eventIds = ids(["external.booking.recorded", "external.booking.released"]); // le chiusure di struttura non hanno un evento solo
   const bookingIds = ids(["booking.conflict.reported", "booking.note.added", "booking.move.requested", "booking.moved", "booking.move.declined"]);
   const checkIds = ids(["availability.check.answered"]);
   const requestIds = [...new Set(rows.map((r) => str(r.payload.requestId)).filter((x): x is string => !!x))];
@@ -137,7 +148,7 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
   }
   const [fieldRows, structureRows] = await Promise.all([
     fieldIds.size ? db.select({ id: schema.fields.id, name: schema.fields.name }).from(schema.fields).where(inArray(schema.fields.id, [...fieldIds])) : [],
-    structureIds.size ? db.select({ id: schema.structures.id, name: schema.structures.name }).from(schema.structures).where(inArray(schema.structures.id, [...structureIds])) : [],
+    structureIds.size ? db.select({ id: schema.structures.id, name: schema.structures.name, openingTime: schema.structures.openingTime, closingTime: schema.structures.closingTime, timezone: schema.structures.timezone }).from(schema.structures).where(inArray(schema.structures.id, [...structureIds])) : [],
   ]);
   const eventById = new Map(events.map((e) => [e.id, e]));
   const bookingById = new Map(bookings.map((b) => [b.id, b]));
@@ -146,7 +157,8 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
   const noteById = new Map(notes.map((n) => [n.id, n]));
   const fieldName = new Map(fieldRows.map((f) => [f.id, f.name]));
   const structureName = new Map(structureRows.map((s) => [s.id, s.name]));
-
+  const structureTimes = new Map(structureRows.map((s) => [s.id, s]));
+  const defaultTimes = { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" };
   // regole di compattazione
   const replaced = new Set<string>();
   const recorded = new Set<string>();
@@ -157,11 +169,49 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
     }
   }
 
+  // chiusure di struttura: una riapertura annulla la chiusura dello stesso intervallo (e viceversa), come per gli eventi
+  const rangesOfClosure = (p: Record<string, unknown>): Array<{ from: Date; to: Date }> =>
+    (Array.isArray(p.ranges) ? p.ranges : [])
+      .map((x) => ({ from: dateOf(obj(x).from), to: dateOf(obj(x).to) }))
+      .filter((x): x is { from: Date; to: Date } => !!x.from && !!x.to);
+  // in ordine di tempo: una riapertura annulla solo le chiusure registrate prima, una chiusura solo le riaperture precedenti
+  // (chiudi, riapri, richiudi: la seconda chiusura resta)
+  const closureEvents = rows.filter((r) => r.type === "structure.closure.recorded" || r.type === "structure.closure.released");
+  const reopenedAfter = (sid: string | undefined, from: Date, to: Date, t: Date) =>
+    closureEvents.some((e) => e.type === "structure.closure.released" && str(e.payload.structureId) === sid && dateOf(e.payload.from)?.getTime() === from.getTime() && dateOf(e.payload.to)?.getTime() === to.getTime() && e.createdAt > t);
+  const closedBefore = (sid: string | undefined, from: Date, to: Date, t: Date) =>
+    closureEvents.some((e) => e.type === "structure.closure.recorded" && str(e.payload.structureId) === sid && e.createdAt < t && rangesOfClosure(e.payload).some((x) => x.from.getTime() === from.getTime() && x.to.getTime() === to.getTime()));
+  const liveRangesOf = (r: Row) => rangesOfClosure(r.payload).filter((x) => x.to > now && !reopenedAfter(str(r.payload.structureId), x.from, x.to, r.createdAt));
+  // prenotazioni annullate da una chiusura: non si ripetono una per una, ma solo se la riga della chiusura c'e' davvero
+  const closureCancelled = new Set<string>();
+  for (const r of closureEvents) {
+    if (r.type !== "structure.closure.recorded" || liveRangesOf(r).length === 0) continue;
+    for (const id of Array.isArray(r.payload.conflicts) ? r.payload.conflicts : []) if (str(id)) closureCancelled.add(str(id)!);
+  }
+
   const out: RecentAction[] = [];
   for (const r of rows) {
     const p = r.payload;
     const base = { at: r.createdAt, type: r.type, structureName: structureName.get(str(p.structureId) ?? "") ?? "" };
     switch (r.type) {
+      case "structure.closure.recorded": {
+        const sid = str(p.structureId);
+        const live = liveRangesOf(r);
+        if (live.length === 0) break;
+        const runs = groupRuns(live, structureTimes.get(sid ?? "") ?? defaultTimes);
+        const cancelled = Array.isArray(p.conflicts) ? p.conflicts.length : 0;
+        // un solo conteggio: sull'ultima riga della chiusura
+        runs.forEach((run, i) => out.push({ ...base, fieldName: null, ranges: [{ from: run.from, to: run.to }], wholeDay: run.wholeDay, kind: "closed", ...(i === runs.length - 1 && cancelled > 0 ? { cancelled } : {}) }));
+        break;
+      }
+      case "structure.closure.released": {
+        const f = dateOf(p.from);
+        const t = dateOf(p.to);
+        if (!f || !t || t <= now || closedBefore(str(p.structureId), f, t, r.createdAt)) break;
+        const run = groupRuns([{ from: f, to: t }], structureTimes.get(str(p.structureId) ?? "") ?? defaultTimes)[0]!;
+        out.push({ ...base, fieldName: null, ranges: [{ from: run.from, to: run.to }], wholeDay: run.wholeDay, kind: "closed" });
+        break;
+      }
       case "external.booking.recorded":
       case "external.booking.released": {
         const id = r.entityId ?? "";
@@ -182,6 +232,7 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
       case "booking.note.added": {
         const b = bookingById.get(r.entityId ?? "");
         if (!b || b.endAt <= now) break;
+        if (r.type === "booking.conflict.reported" && closureCancelled.has(b.id)) break;
         if (r.type === "booking.note.added" && noteById.get(str(p.noteId) ?? "")?.removedAt) break;
         out.push({ ...base, fieldName: fieldName.get(b.fieldId) ?? null, code: b.code, from: b.startAt, to: b.endAt, reason: r.type === "booking.conflict.reported" ? str(p.reason) : undefined });
         break;
@@ -252,12 +303,27 @@ export function intervalPhrase(from: Date, to: Date): string {
 const footballLabel = (t?: number) => (t ? `calcio a ${t}` : "campo");
 const reasonLabel = (r?: string) => (r === "closure" ? " per chiusura" : r === "already_busy" ? " perché il campo era occupato" : "");
 
+/** Una serie di giorni interi: «giovedì 25 dicembre tutto il giorno» o «da mercoledì 24 dicembre a martedì 6 gennaio»; altrimenti le ore. */
+function closureRange(a: RecentAction): string {
+  const r = a.ranges?.[0];
+  if (!r) return "";
+  if (!a.wholeDay) return intervalPhrase(r.from, r.to);
+  const last = new Date(r.to.getTime() - 1);
+  return lc(dayLabel(r.from)) === lc(dayLabel(last)) ? `${lc(dayLabel(r.from))} tutto il giorno` : `da ${lc(dayLabel(r.from))} a ${lc(dayLabel(last))}`;
+}
+
+const cancelledSuffix = (n?: number) => (n ? ` (${n === 1 ? "1 prenotazione annullata" : `${n} prenotazioni annullate`})` : "");
+
 function line(a: RecentAction, voice: boolean): string {
   const field = a.fieldName ?? "il campo";
   const where = [a.fieldName, a.from ? when(a.from) : ""].filter(Boolean).join(", ");
   const refB = [!voice && a.code ? `#${a.code}` : "", where ? `(${where})` : ""].filter(Boolean).join(" ");
   const sp = (x: string) => (x ? ` ${x}` : "");
   switch (a.type) {
+    case "structure.closure.recorded":
+      return `Struttura chiusa ${closureRange(a)}${cancelledSuffix(a.cancelled)}`;
+    case "structure.closure.released":
+      return `Struttura riaperta ${closureRange(a)}`;
     case "external.booking.recorded":
       return `${field} segnato ${a.kind === "closed" ? "chiuso" : "occupato"} ${a.from && a.to ? intervalPhrase(a.from, a.to) : ""}`.trim();
     case "external.booking.released":

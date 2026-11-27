@@ -281,6 +281,8 @@ export async function activeExternalEvents(structureIds: string[], from: Date, t
   return db
     .select({
       id: externalEvents.id,
+      structureId: externalEvents.structureId,
+      source: externalEvents.source,
       fieldId: externalEvents.fieldId,
       fieldName: fields.name,
       startAt: externalEvents.startAt,

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { fireEvent, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { VIEW_OPTION_STATES } from "@cecampo/shared";
 import { renderWithApp, testConfig } from "../test/helpers";
@@ -254,6 +255,97 @@ describe("CalendarGrid", () => {
     renderWithApp(<CalendarGrid columns={columns} rows={rows} states={states} selected={new Set()} onSelectionChange={vi.fn()} onOpen={onOpen} />);
     fireEvent.click(screen.getAllByRole("button")[1]!);
     expect(onOpen).toHaveBeenCalledWith(cellKey("b", "1"), "external");
+  });
+
+  describe("intestazione di colonna come pulsante (chiusura della struttura)", () => {
+    function DayHarness({ onOpen }: { onOpen?: (key: string, state: CellState) => void }) {
+      const [days, setDays] = useState<ReadonlySet<string>>(new Set());
+      const dayStates: Record<string, CellState> = { [cellKey("a", "1")]: "verified", [cellKey("a", "2")]: "service", [cellKey("b", "1")]: "closed" };
+      return (
+        <CalendarGrid
+          columns={columns}
+          rows={rows}
+          states={dayStates}
+          selectedColumns={days}
+          onColumnToggle={(id) => setDays((cur) => new Set(cur.has(id) ? [...cur].filter((x) => x !== id) : [...cur, id]))}
+          onOpen={onOpen}
+        />
+      );
+    }
+
+    test("il pulsante porta aria-pressed e l'etichetta del giorno; il clic lo attiva e dà l'anello a ogni cella", () => {
+      renderWithApp(<DayHarness />);
+      const head = screen.getByRole("button", { name: "A: tutto il giorno" });
+      expect(head).toHaveAttribute("aria-pressed", "false");
+      fireEvent.click(head);
+      expect(head).toHaveAttribute("aria-pressed", "true");
+      const cells = screen.getAllByRole("gridcell");
+      // le celle vanno per riga: la colonna A è la prima e la terza
+      expect(cells.map((c) => c.getAttribute("aria-selected"))).toEqual(["true", "false", "true", "false"]);
+      // un solo tab stop in tutta la griglia, intestazioni comprese
+      expect(screen.getAllByRole("button").filter((b) => b.tabIndex === 0)).toHaveLength(1);
+    });
+
+    test("tastiera: ArrowUp dalla prima riga raggiunge l'intestazione, ArrowDown torna, Spazio attiva", async () => {
+      const user = userEvent.setup();
+      renderWithApp(<DayHarness />);
+      const first = screen.getByRole("button", { name: "A 10:00 Verificato" });
+      first.focus();
+      fireEvent.keyDown(first, { key: "ArrowUp" });
+      const head = screen.getByRole("button", { name: "A: tutto il giorno" });
+      expect(document.activeElement).toBe(head);
+      expect(head.tabIndex).toBe(0);
+      fireEvent.keyDown(head, { key: "ArrowRight" });
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "B: tutto il giorno" }));
+      fireEvent.keyDown(document.activeElement!, { key: "Home" });
+      expect(document.activeElement).toBe(head);
+      await user.keyboard(" ");
+      expect(head).toHaveAttribute("aria-pressed", "true");
+      fireEvent.keyDown(head, { key: "ArrowDown" });
+      expect(document.activeElement).toBe(first);
+    });
+
+    test("in un giorno selezionato: le celle selezionabili non reagiscono, quelle aperte aprono, il segno c'è solo sugli stati liberi", () => {
+      const onOpen = vi.fn();
+      renderWithApp(<DayHarness onOpen={onOpen} />);
+      fireEvent.click(screen.getByRole("button", { name: "A: tutto il giorno" }));
+      const verified = screen.getByRole("button", { name: "A 10:00 Verificato" });
+      const booked = screen.getByRole("button", { name: /A 11:00/ });
+      expect(verified.querySelector("svg")).not.toBeNull();
+      expect(booked.querySelector("svg")).toBeNull();
+      fireEvent.click(verified);
+      expect(verified).toHaveAttribute("aria-pressed", "true");
+      expect(onOpen).not.toHaveBeenCalled();
+      fireEvent.click(booked);
+      expect(onOpen).toHaveBeenCalledWith(cellKey("a", "2"), "service");
+    });
+
+    test("una cella chiusa si apre", () => {
+      const onOpen = vi.fn();
+      renderWithApp(<DayHarness onOpen={onOpen} />);
+      const closed = screen.getByRole("button", { name: /B 10:00/ });
+      expect(closed).toHaveAttribute("aria-disabled", "false");
+      fireEvent.click(closed);
+      expect(onOpen).toHaveBeenCalledWith(cellKey("b", "1"), "closed");
+    });
+
+    test("giorni disabilitati: il pulsante non attiva", () => {
+      const onColumnToggle = vi.fn();
+      renderWithApp(<CalendarGrid columns={columns} rows={rows} states={{}} onColumnToggle={onColumnToggle} disabledColumns={new Set(["a"])} />);
+      const head = screen.getByRole("button", { name: "A: tutto il giorno" });
+      expect(head).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(head);
+      expect(onColumnToggle).not.toHaveBeenCalled();
+    });
+
+    test("senza onColumnToggle, e in sola lettura, l'intestazione resta un testo", () => {
+      const { unmount } = renderWithApp(<CalendarGrid columns={columns} rows={rows} states={{}} />);
+      expect(screen.queryByRole("button", { name: /tutto il giorno/ })).toBeNull();
+      expect(screen.getAllByRole("columnheader").some((h) => h.querySelector("button"))).toBe(false);
+      unmount();
+      renderWithApp(<CalendarGrid columns={columns} rows={rows} states={{}} readOnly onColumnToggle={vi.fn()} />);
+      expect(screen.queryAllByRole("button")).toHaveLength(0);
+    });
   });
 });
 

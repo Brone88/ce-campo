@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { World, bookingOfSearch, closeDb, db, delegate, hasDb, migrateOnce, outbox, resetConfig, schema, search, slot } from "./helpers";
-import { domainCommands, getActiveSearch } from "../../src/domain";
+import { closeStructure, domainCommands, getActiveSearch } from "../../src/domain";
 import { handleTurn, type TurnResult } from "../../src/agent";
 import { legacyReportConflict } from "./legacy-conflict";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
@@ -460,10 +460,192 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     for (const id of ids) expect(sc.agent.pending[id]).toBeUndefined();
   });
 
+  const textsOf = (r: TurnResult) => r.messages.flatMap((m) => m.widgets.flatMap((x) => [(x as { title?: string }).title, (x as { subtitle?: string }).subtitle, (x as { text?: string }).text, ...(((x as { details?: string[] }).details) ?? [])])).filter((t): t is string => !!t);
+
+  it("close_structure: propone (giorni, motivo, prenotazioni da annullare), conferma col pulsante, nulla prima", async () => {
+    // un mondo a parte: la chiusura non deve toccare il catalogo degli altri test
+    const cw = new World();
+    const s = await cw.structure();
+    const f = await cw.field(s.id);
+    const start = slot(25, 20);
+    await delegate(s, f.id, start);
+    const p = await cw.player({ order: [s.id], auto: true, radiusKm: 48 });
+    const b = (await bookingOfSearch((await search(p.id, start)).id))!;
+    const f2 = await cw.field(s.id);
+    await db.update(schema.notificationsOutbox).set({ status: "sent" }).where(eq(schema.notificationsOutbox.bookingId, b.id));
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-26" }, { date: "2037-06-27" }], note: "Ferie" } }] }),
+      () => ({ text: "Chiudo?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "chiudiamo il 6 e il 7 per ferie", "gestore");
+    const texts = textsOf(r1);
+    expect(texts).toEqual(expect.arrayContaining(["Chiusura della struttura", "Vale per tutti i campi.", "Motivo per il giocatore: «Ferie»", `C'è una prenotazione in questi orari (#${b.code}): la annullo e avviso il giocatore.`]));
+    expect(texts.some((t) => t.startsWith("Da venerdì 26 giugno 2037 a sabato 27 giugno 2037 · tutto il giorno"))).toBe(true);
+    const proposals = Object.values((await scopeOf(s.gestoreId)).agent.proposals) as Array<{ kind: string }>;
+    expect(proposals.map((x) => x.kind)).toEqual(["closure"]);
+    // nulla scritto prima della conferma
+    expect(await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.structureId, s.id))).toHaveLength(0);
+    expect(allActions(r1).map((a) => a.label)).toEqual(["Chiudi la struttura", "Annulla"]);
+    fakeOpenAI([]);
+    const r2 = await click(s.gestoreId, find(r1, "Chiudi la struttura").id, "gestore");
+    const done = textsOf(r2);
+    expect(done).toEqual(expect.arrayContaining(["Struttura chiusa", "C'era una prenotazione in questi orari: l'ho annullata e ho avvisato il giocatore."]));
+    const evs = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.structureId, s.id));
+    expect(evs).toHaveLength(4);
+    expect(evs.every((e) => e.kind === "closed" && e.note === "Ferie")).toBe(true);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id)))[0]!.status).toBe("CANCELLED");
+    expect(Object.keys((await scopeOf(s.gestoreId)).agent.proposals)).toHaveLength(0);
+    expect(new Set(evs.map((e) => e.fieldId))).toEqual(new Set([f.id, f2.id]));
+    await cw.cleanup();
+  });
+
+  it("close_structure senza motivo: la scheda dice «Chiusura»; con orari la fascia; orari da soli no", async () => {
+    const s = await w.structure();
+    await w.field(s.id);
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-10", from_time: "18:00", to_time: "23:00" }] } }] }),
+      () => ({ text: "Chiudo?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "domani chiudiamo dalle 18", "gestore");
+    const texts = textsOf(r1);
+    expect(texts).toEqual(expect.arrayContaining(["Motivo per il giocatore: «Chiusura»", "Nessuna prenotazione in questi orari.", "Mercoledì 10 giugno 2037 · 18:00–23:00"]));
+    fakeOpenAI([]);
+    await click(s.gestoreId, find(r1, "Chiudi la struttura").id, "gestore");
+    const evs = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.structureId, s.id));
+    expect(evs.map((e) => [e.kind, e.note])).toEqual([["closed", null]]);
+    // un solo orario: non ammesso
+    const outputs: unknown[] = [];
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-11", from_time: "18:00" }] } }] }),
+      (params) => {
+        outputs.push(toolOutput(params.input));
+        return { text: "ok" };
+      },
+    ]);
+    await say(s.gestoreId, "chiudiamo dalle 18", "gestore", "pwa", `x-${s.gestoreId}`);
+    expect(outputs[0]).toMatchObject({ status: "invalid_interval" });
+  });
+
   const toolOutput = (input: unknown) => {
     const item = (input as Array<{ type?: string; output?: string }>).find((i) => i.type === "function_call_output");
     return item?.output ? JSON.parse(item.output) : undefined;
   };
+
+  it("close_structure: proposal_id senza conferma = authorization_required, nulla scritto; giorno passato, senza campi, più strutture", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    await cw.field(s.id);
+    const outputs: unknown[] = [];
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-18" }] } }] }),
+      () => ({ text: "Chiudo?" }),
+    ]);
+    await say(s.gestoreId, "domani siamo chiusi", "gestore", "whatsapp", `wa-${s.gestoreId}`);
+    const proposalId = Object.keys((await scopeOf(`wa-${s.gestoreId}`)).agent.proposals)[0]!;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { proposal_id: proposalId } }] }),
+      (params) => {
+        outputs.push(toolOutput(params.input));
+        return { text: "ok" };
+      },
+    ]);
+    await say(s.gestoreId, "mah", "gestore", "whatsapp", `wa-${s.gestoreId}`);
+    expect(outputs[0]).toMatchObject({ status: "authorization_required" });
+    expect(await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.structureId, s.id))).toHaveLength(0);
+
+    // giorno già passato: nessuna proposta
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2020-01-01" }] } }] }),
+      (params) => {
+        outputs.push(toolOutput(params.input));
+        return { text: "ok" };
+      },
+    ]);
+    await say(s.gestoreId, "ieri eravamo chiusi", "gestore", "pwa", `p-${s.gestoreId}`);
+    expect(outputs[1]).toMatchObject({ status: "past_day", date: "2020-01-01" });
+    expect(Object.keys((await scopeOf(`p-${s.gestoreId}`)).agent.proposals)).toHaveLength(0);
+
+    // nessun campo attivo
+    const bare = await cw.structure();
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-18" }] } }] }),
+      (params) => {
+        outputs.push(toolOutput(params.input));
+        return { text: "ok" };
+      },
+    ]);
+    const rb = await say(bare.gestoreId, "domani chiusi", "gestore");
+    expect(outputs[2]).toMatchObject({ status: "no_active_fields" });
+    expect(textsOf(rb)).toContain("La struttura non ha campi attivi: non c'è nulla da chiudere.");
+    expect(Object.keys((await scopeOf(bare.gestoreId)).agent.proposals)).toHaveLength(0);
+
+    // più strutture e nessuna indicata: which_structure
+    const s2 = await cw.structure();
+    await cw.field(s2.id);
+    await db.insert(schema.structureMembers).values({ structureId: s2.id, userId: s.gestoreId });
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-18" }] } }] }),
+      (params) => {
+        outputs.push(toolOutput(params.input));
+        return { text: "ok" };
+      },
+    ]);
+    await say(s.gestoreId, "domani chiusi", "gestore", "pwa", `m-${s.gestoreId}`);
+    expect(outputs[3]).toMatchObject({ status: "which_structure" });
+    expect(Object.keys((await scopeOf(`m-${s.gestoreId}`)).agent.proposals)).toHaveLength(0);
+    await cw.cleanup();
+  });
+
+  it("remove_external_event: una chiusura di tutta la struttura è una scheda sola «Riapri la struttura»; il pulsante riapre tutti i campi", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    const f1 = await cw.field(s.id);
+    const f2 = await cw.field(s.id);
+    const actor = { userId: s.gestoreId, role: "gestore" as const, channel: "pwa" as const };
+    const day = { from: slot(28, 14), to: slot(28, 23) };
+    await closeStructure({ structureId: s.id, ranges: [day], note: "Ferie", actor });
+    fakeOpenAI([
+      () => ({ calls: [{ name: "remove_external_event", args: { date: "2037-06-29" } }] }),
+      () => ({ text: "Quale?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "riapriamo", "gestore");
+    const cards = r1.messages.flatMap((m) => m.widgets).filter((x) => x.type === "result_card") as Array<{ title: string; subtitle?: string; details?: string[] }>;
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ title: "Chiusura della struttura", details: ["Vale per tutti i campi.", "Motivo per il giocatore: «Ferie»"] });
+    expect(cards[0]!.subtitle).toBe("Lunedì 29 giugno 2037 · tutto il giorno");
+    expect(allActions(r1).map((a) => a.label)).toEqual(["Riapri la struttura", "È un altro evento"]);
+    fakeOpenAI([]);
+    const r2 = await click(s.gestoreId, find(r1, "Riapri la struttura").id, "gestore");
+    expect(textsOf(r2)).toEqual(expect.arrayContaining(["Struttura riaperta", "Il calendario è già aggiornato.", "Le prenotazioni annullate non tornano."]));
+    for (const f of [f1, f2]) expect((await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id))).every((e) => e.releasedAt)).toBe(true);
+    await cw.cleanup();
+  });
+
+  it("remove_external_event: chiusura di un solo campo = «Riapri il campo» (codici vecchi nascosti), «Campo riaperto» dopo; un'occupazione resta «Libera questo evento»", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    const f1 = await cw.field(s.id);
+    await cw.field(s.id);
+    await db.insert(schema.externalEvents).values([
+      { structureId: s.id, fieldId: f1.id, startAt: slot(29, 15), endAt: slot(29, 17), kind: "closed", source: "check_no", note: "closure" },
+      { structureId: s.id, fieldId: f1.id, startAt: slot(29, 18), endAt: slot(29, 20), kind: "busy", source: "gestore", note: "Stefano" },
+    ]);
+    const key = `k-${s.gestoreId}`;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "remove_external_event", args: { date: "2037-06-30", field_id: f1.id } }] }),
+      () => ({ text: "Quale?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "riapri il campo", "gestore", "pwa", key);
+    const cards = r1.messages.flatMap((m) => m.widgets).filter((x) => x.type === "result_card") as Array<{ details?: string[] }>;
+    expect(cards.map((c) => c.details)).toEqual([["Chiuso"], ["Stefano"]]);
+    expect(allActions(r1).map((a) => a.label)).toEqual(["Riapri il campo", "È un altro evento", "Libera questo evento", "È un altro evento"]);
+    fakeOpenAI([]);
+    const r2 = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "pwa", externalKey: key, input: { actionId: find(r1, "Riapri il campo").id } });
+    expect(textsOf(r2)).toContain("Campo riaperto");
+    const r3 = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "pwa", externalKey: key, input: { actionId: find(r1, "Libera questo evento").id } });
+    expect(textsOf(r3)).toContain("Campo di nuovo libero");
+    await cw.cleanup();
+  });
 
   it("external_confirm written: «sì, fino alle HH:MM» (the button's words) confirms, «sì, fino alle 23:00» does not (Trello #88)", async () => {
     const s = await w.structure();

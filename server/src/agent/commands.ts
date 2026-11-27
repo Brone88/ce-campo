@@ -24,6 +24,9 @@ import {
   removeExternalEvent,
   removeStructureNotice,
   requestMove,
+  closeStructure,
+  groupRuns,
+  reopenClosure,
   recordExternalEvent,
   revokeDelegation,
   type Actor,
@@ -38,6 +41,7 @@ import { conflictConfirmText, otherReasonContext } from "../channels/templates";
 import { resolvePreferredChannel } from "../domain/channels";
 import { bookingNoticeFor } from "../channels/booking-notice";
 import { requestBookingNotice } from "../domain/arbitration";
+import { CLOSURE_COPY } from "./copy";
 import { buildStructureList, loadCatalog } from "../domain/catalog";
 import { dayLabel, euro, hhmm, slotLabel } from "./format";
 import { draftToSearch } from "./draft";
@@ -65,6 +69,8 @@ export function authKeyOf(command: ChatCommand, args: Record<string, unknown>): 
       return `alt:${s("bookingId")}:${s("fieldId")}`;
     case "external_confirm":
       return `external:${s("proposalId")}`;
+    case "closure_confirm":
+      return `closure:${s("proposalId")}`;
     case "delegation_confirm":
       return `delegation:${s("proposalId")}`;
     case "delegation_revoke_confirm":
@@ -729,15 +735,77 @@ export async function confirmExternal(t: TurnCtx, proposalId: string): Promise<{
   return { ok: true, text: t.c.title.registeredShared };
 }
 
+/** Chiusura di tutta la struttura (Trello #82, D39): un solo comando per tutti i campi e tutti i giorni della proposta. */
+export async function confirmClosure(t: TurnCtx, proposalId: string): Promise<{ ok: boolean; text: string }> {
+  const stale = { ok: false, text: t.c.text.stale };
+  const p = t.conv.scope.proposals[proposalId];
+  if (!p || p.kind !== "closure") return stale;
+  const denied = requireAuth(t, `closure:${proposalId}`);
+  if (denied) return stale;
+  const r = await t.meter.domain(() =>
+    closeStructure({
+      structureId: p.structureId,
+      ranges: p.ranges.map((x) => ({ from: new Date(x.from), to: new Date(x.to) })),
+      note: p.note,
+      actor: actorOf(t),
+      idempotencyKey: `chat:closure:${proposalId}`,
+    }),
+  );
+  if (r.status === "duplicate") {
+    // gia registrata (idempotenza): la proposta e esaurita
+    delete t.conv.scope.proposals[proposalId];
+    dropConsumed(t, `closure:${proposalId}`);
+    return { ok: true, text: t.c.text.stale };
+  }
+  if (r.status !== "applied") return { ok: false, text: `${t.c.text.stale} (${r.reason ?? r.status})` };
+  delete t.conv.scope.proposals[proposalId];
+  dropConsumed(t, `closure:${proposalId}`);
+  await attachGestoreOp(t, { child: "external_event" });
+  const n = r.conflictBookingIds?.length ?? 0;
+  const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, p.structureId));
+  const runs = groupRuns(p.ranges.map((x) => ({ from: new Date(x.from), to: new Date(x.to) })), st ?? { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" });
+  const anyField = (await gestoreFields(t.user.structureIds)).find((x) => x.structureId === p.structureId);
+  t.widgets.push({
+    type: "result_card",
+    state: "external",
+    title: CLOSURE_COPY.doneTitle,
+    subtitle: CLOSURE_COPY.doneSubtitle(runs, CLOSURE_COPY.runLine),
+    ...(n > 0 ? { details: [CLOSURE_COPY.doneBookings(n)] } : {}),
+    ...(anyField ? { actions: [t.navAction(t.c.label.viewEvent, `calendar:${anyField.id}:${p.ranges[0]!.from}`)] } : {}),
+  });
+  note(t, `Il gestore ha chiuso la struttura. Prenotazioni annullate: ${n}.`);
+  return { ok: true, text: CLOSURE_COPY.doneTitle };
+}
+
+/** «Riapri la struttura»: libera in una volta gli eventi chiusi dello stesso intervallo su tutti i campi (D39). */
+export async function reopenStructure(t: TurnCtx, args: { structureId: string; from: string; to: string }): Promise<{ ok: boolean; text: string }> {
+  const from = new Date(args.from);
+  const to = new Date(args.to);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return { ok: false, text: t.c.text.stale };
+  const r = await t.meter.domain(() => reopenClosure({ structureId: args.structureId, from, to, actor: actorOf(t) }));
+  // gia' riaperta (idempotenza): niente da rifare
+  if (r.status !== "applied") return { ok: r.reason === "not_found", text: t.c.text.stale };
+  await attachGestoreOp(t, { child: "external_event" });
+  t.widgets.push(
+    { type: "result_card", state: "available", title: CLOSURE_COPY.reopenTitle, subtitle: t.c.text.calendarAlreadyUpdated },
+    { type: "info", text: CLOSURE_COPY.reopenInfo },
+  );
+  note(t, "Il gestore ha riaperto la struttura chiusa.");
+  return { ok: true, text: CLOSURE_COPY.reopenTitle };
+}
+
 export async function releaseExternal(t: TurnCtx, eventId: string): Promise<{ ok: boolean; text: string }> {
+  const [before] = await db.select({ kind: schema.externalEvents.kind }).from(schema.externalEvents).where(eq(schema.externalEvents.id, eventId));
+  const reopen = before?.kind === "closed";
   const r = await t.meter.domain(() => removeExternalEvent(eventId, actorOf(t)));
   // duplicate: gia liberato (idempotenza)
   if (r.status === "duplicate") return { ok: true, text: t.c.text.stale };
   if (r.status !== "applied") return { ok: false, text: t.c.text.stale };
   await attachGestoreOp(t, { child: "external_event" });
-  t.widgets.push({ type: "result_card", state: "available", title: t.c.title.fieldFreeAgain, subtitle: t.c.text.calendarAlreadyUpdated });
-  note(t, "Il gestore ha liberato un'occupazione esterna.");
-  return { ok: true, text: t.c.title.fieldFreeAgain };
+  const title = reopen ? t.c.title.fieldReopened : t.c.title.fieldFreeAgain;
+  t.widgets.push({ type: "result_card", state: "available", title, subtitle: t.c.text.calendarAlreadyUpdated });
+  note(t, reopen ? "Il gestore ha riaperto un campo chiuso." : "Il gestore ha liberato un'occupazione esterna.");
+  return { ok: true, text: title };
 }
 
 export async function confirmDelegation(t: TurnCtx, proposalId: string): Promise<{ ok: boolean; text: string }> {
@@ -1208,8 +1276,12 @@ export async function executeCommand(
       return { text: "Fino a che ora? Scrivimi l’orario di fine." };
     case "external_release":
       return releaseExternal(t, s("eventId")).then((r) => ({ text: r.text, done: r.ok }));
+    case "closure_reopen":
+      return reopenStructure(t, { structureId: s("structureId"), from: s("from"), to: s("to") }).then((r) => ({ text: r.text, done: r.ok }));
     case "external_other":
       return { text: "Dimmi quale evento vuoi liberare." };
+    case "closure_confirm":
+      return confirmClosure(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
     case "delegation_confirm":
       return confirmDelegation(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
     case "proposal_cancel":

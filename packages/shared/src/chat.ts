@@ -33,6 +33,8 @@ export const CHAT_COMMANDS = [
   "external_change_duration",
   "external_release",
   "external_other",
+  "closure_reopen",
+  "closure_confirm",
   "delegation_confirm",
   "delegation_cancel",
   "delegation_revoke_confirm",

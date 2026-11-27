@@ -1,10 +1,14 @@
 /** Strumenti del gestore. Ogni scrittura e preceduta da una proposta e da una conferma esplicita. */
 import { z } from "zod";
 import { otherDetailsMissing } from "../../domain/conflict";
-import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewDelegation, type DelegationPreview } from "../../domain";
+import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewClosure, previewDelegation, dayRange, eventFlags, groupRuns, CLOSURE_MAX_RANGES, type DelegationPreview } from "../../domain";
+import { db, schema } from "../../db/client";
+import { eq } from "drizzle-orm";
+import { cleanEventNote } from "../../domain/external";
+import { CLOSURE_COPY } from "../copy";
 import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { conflictConfirmText } from "../../channels/templates";
-import { answerCheckCmd, answerMoveCmd, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
+import { actorOf, answerCheckCmd, answerMoveCmd, confirmClosure, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
 import { domainConfig, SLOT_MS } from "../../domain/config";
 import { dayLabel, euro, hhmm, localInstant, shortSlot, slotLabel } from "../format";
 import { activeDelegations, activeExternalEvents, gestoreFields, gestoreStructures, latestConflictOf, moveTargetsOf, pendingChecks, pendingMoveRequestsForStructures, resolveGestoreBooking, upcomingFromIds, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
@@ -188,9 +192,100 @@ export const gestoreTools = [
   }),
 
   defineTool({
+    name: "close_structure",
+    roles: ["gestore"],
+    description: CLOSURE_COPY.toolDescription,
+    parameters: obj(
+      {
+        days: {
+          type: "array",
+          description: "Giorni da chiudere (da 1 a 31)",
+          items: obj({ date: str("Data YYYY-MM-DD"), from_time: str("Inizio HH:MM (solo con to_time)"), to_time: str("Fine HH:MM (solo con from_time)") }, ["date"]),
+        },
+        note: str("Motivo breve per i giocatori (es. 'Ferie')"),
+        structure: str("Nome o identificativo della struttura (solo con più strutture)"),
+        proposal_id: str("Solo per confermare una proposta già mostrata"),
+      },
+      [],
+    ),
+    schema: z
+      .object({
+        days: z.array(z.object({ date: YMD, from_time: HM.optional(), to_time: HM.optional() }).strict()).min(1).max(CLOSURE_MAX_RANGES).optional(),
+        note: z.string().max(200).optional(),
+        structure: z.string().max(200).optional(),
+        proposal_id: z.string().optional(),
+      })
+      .strict(),
+    async run(t, a) {
+      if (a.proposal_id) {
+        if (requireAuth(t, `closure:${a.proposal_id}`)) return { status: "authorization_required", hint: "mostra prima la proposta e attendi la conferma" };
+        const r = await confirmClosure(t, a.proposal_id);
+        return { status: r.ok ? "done" : "refused", message: r.text };
+      }
+      if (!a.days?.length) return { status: "missing_details", missing: ["days"] };
+      const structs = await gestoreStructures(t.user.structureIds);
+      if (structs.length === 0) return { status: "no_structure" };
+      let structure = structs.length === 1 ? structs[0] : undefined;
+      if (a.structure) {
+        const hits = isUuid(a.structure) ? structs.filter((s) => s.id === a.structure) : matchByName(structs, a.structure);
+        if (hits.length !== 1) return { status: "which_structure", structures: structs.map((s) => s.name) };
+        structure = hits[0];
+      }
+      if (!structure) return { status: "which_structure", structures: structs.map((s) => s.name) };
+      const [row] = await db.select().from(schema.structures).where(eq(schema.structures.id, structure.id));
+      if (!row) return { status: "no_structure" };
+      const ranges: Array<{ from: Date; to: Date }> = [];
+      for (const d of a.days) {
+        if (!d.from_time !== !d.to_time) return { status: "invalid_interval", hint: "from_time e to_time vanno indicati insieme" };
+        const range = d.from_time ? { from: localInstant(d.date, d.from_time), to: localInstant(d.date, d.to_time!) } : dayRange(d.date, row);
+        if (!range?.from || !range.to || !(range.from < range.to)) return { status: "invalid_interval", date: d.date };
+        if (range.to <= t.now) return { status: "past_day", date: d.date, hint: "il giorno è già passato: chiedi quale giorno intende" };
+        ranges.push({ from: range.from, to: range.to });
+      }
+      ranges.sort((x, y) => x.from.getTime() - y.from.getTime());
+      const note = a.note?.trim() || undefined;
+      const preview = await previewClosure({ structureId: structure.id, ranges, actor: actorOf(t) });
+      if (preview.reason === "no_fields") {
+        t.widgets.push({ type: "info", text: CLOSURE_COPY.noFields });
+        return { status: "no_active_fields" };
+      }
+      if (preview.status !== "applied") return { status: "invalid_interval", reason: preview.reason };
+      const cancelled = preview.bookings ?? [];
+      const id = newId();
+      t.conv.scope.proposals[id] = { kind: "closure", id, structureId: structure.id, ranges: ranges.map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })), note, createdAt: new Date().toISOString() };
+      const runs = groupRuns(ranges, row);
+      t.widgets.push(
+        {
+          type: "result_card",
+          state: "external",
+          title: CLOSURE_COPY.title,
+          ...(structs.length > 1 ? { subtitle: structure.name } : {}),
+          details: [...CLOSURE_COPY.runLines(runs, CLOSURE_COPY.runLine), CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(note)],
+        },
+        { type: "info", text: CLOSURE_COPY.bookingsInfo(cancelled.map((b) => b.code)) },
+        {
+          type: "actions",
+          actions: [
+            t.act(CLOSURE_COPY.confirmButton, "primary", "closure_confirm", { proposalId: id }, { yes: true }),
+            t.act(t.c.label.cancel, "ghost", "proposal_cancel", { proposalId: id }, { no: true }),
+          ],
+        },
+      );
+      return {
+        status: "confirmation_requested",
+        proposal_id: id,
+        structure: structure.name,
+        ranges: ranges.map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })),
+        bookings_to_cancel: cancelled.map((b) => ({ code: b.code, field: b.fieldName, slot: slotLabel(b.startAt, b.endAt) })),
+      };
+    },
+  }),
+
+  defineTool({
     name: "remove_external_event",
     roles: ["gestore"],
-    description: "Libera un'occupazione esterna (es. disdetta). Mostra gli eventi trovati con 'Libera questo evento' / 'È un altro evento': l'utente conferma col pulsante.",
+    description:
+      "Libera un'occupazione esterna o riapre una chiusura (di un campo o di tutta la struttura), es. disdetta o «riapriamo». Mostra gli eventi trovati con 'Libera questo evento' / 'Riapri il campo' / 'Riapri la struttura' e 'È un altro evento': l'utente conferma col pulsante. Una chiusura di tutta la struttura è UNA scheda sola.",
     parameters: obj({ field_id: str("Campo (opzionale)"), date: str("Data YYYY-MM-DD (opzionale, default prossimi 7 giorni)") }),
     schema: z.object({ field_id: UUID.optional(), date: YMD.optional() }).strict(),
     async run(t, a) {
@@ -198,22 +293,67 @@ export const gestoreTools = [
       const to = a.date ? new Date(from.getTime() + 24 * 3600_000) : new Date(t.now.getTime() + 7 * 24 * 3600_000);
       const events = (await activeExternalEvents(t.user.structureIds, from, to)).filter((e) => !a.field_id || e.fieldId === a.field_id);
       if (events.length === 0) return { status: "none_found" };
-      for (const e of events.slice(0, 5)) {
-        const single = events.length === 1;
+      // una chiusura di tutta la struttura (stesso intervallo chiuso su ogni campo attivo) e' una scheda sola, prima dei limiti
+      type Ev = (typeof events)[number];
+      type Item = { kind: "closure"; ev: Ev; wholeDay: boolean; note: string | null } | { kind: "event"; ev: Ev };
+      const wide = new Map<string, { structureWide: boolean; wholeDay: boolean }>();
+      for (const sid of new Set(events.map((e) => e.structureId))) {
+        const flags = await eventFlags(sid, events.filter((e) => e.structureId === sid));
+        for (const [id, f] of flags) wide.set(id, f);
+      }
+      const keyOf = (x: Ev) => `${x.structureId}|${x.startAt.getTime()}|${x.endAt.getTime()}`;
+      const items: Item[] = [];
+      const seen = new Set<string>();
+      for (const e of events) {
+        const f = wide.get(e.id);
+        if (e.kind === "closed" && f?.structureWide) {
+          if (seen.has(keyOf(e))) continue;
+          seen.add(keyOf(e));
+          const note = events.filter((x) => keyOf(x) === keyOf(e)).map((x) => cleanEventNote(x.source, x.note)).find(Boolean) ?? null;
+          items.push({ kind: "closure", ev: e, wholeDay: f.wholeDay, note });
+        } else items.push({ kind: "event", ev: e });
+      }
+      const shown = items.slice(0, 5);
+      const single = items.length === 1;
+      for (const it of shown) {
+        const e = it.ev;
+        if (it.kind === "closure") {
+          t.widgets.push({
+            type: "result_card",
+            state: "external",
+            title: CLOSURE_COPY.title,
+            subtitle: CLOSURE_COPY.runLine({ from: e.startAt, to: e.endAt, wholeDay: it.wholeDay }),
+            details: [CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(it.note ?? undefined)],
+            actions: [
+              t.act(CLOSURE_COPY.reopenButton, "primary", "closure_reopen", { structureId: e.structureId, from: e.startAt.toISOString(), to: e.endAt.toISOString() }, { yes: single }),
+              t.act(t.c.label.otherEvent, "ghost", "external_other", {}, { no: single }),
+            ],
+          });
+          continue;
+        }
+        const closed = e.kind === "closed";
+        const note = cleanEventNote(e.source, e.note);
         t.widgets.push({
           type: "result_card",
           state: "external",
           title: e.fieldName,
           subtitle: slotLabel(e.startAt, e.endAt),
-          ...(e.note ? { details: [e.note] } : {}),
+          ...(closed ? { details: [CLOSURE_COPY.fieldClosedLine, ...(note ? [note] : [])] } : note ? { details: [note] } : {}),
           refs: { eventId: e.id, fieldId: e.fieldId },
           actions: [
-            t.act(t.c.label.releaseEvent, "primary", "external_release", { eventId: e.id }, { yes: single }),
+            t.act(closed ? t.c.label.reopenField : t.c.label.releaseEvent, "primary", "external_release", { eventId: e.id }, { yes: single }),
             t.act(t.c.label.otherEvent, "ghost", "external_other", {}, { no: single }),
           ],
         });
       }
-      return { status: "choose", events: events.slice(0, 5).map((e) => ({ field: e.fieldName, when: slotLabel(e.startAt, e.endAt), note: e.note })) };
+      return {
+        status: "choose",
+        events: shown.map((it) =>
+          it.kind === "closure"
+            ? { scope: "struttura intera", when: slotLabel(it.ev.startAt, it.ev.endAt), note: it.note }
+            : { field: it.ev.fieldName, when: slotLabel(it.ev.startAt, it.ev.endAt), closed: it.ev.kind === "closed", note: cleanEventNote(it.ev.source, it.ev.note) },
+        ),
+      };
     },
   }),
 

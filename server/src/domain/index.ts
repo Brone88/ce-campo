@@ -35,6 +35,8 @@ export { answerCheck } from "./answer";
 export { arbitrateSlotTx, acceptOption, declineOption } from "./arbitration";
 export type { AcceptResult } from "./arbitration";
 export { recordExternalEvent, removeExternalEvent, updateExternalEvent } from "./external";
+export { closeStructure, previewClosure, reopenClosure, dayRange, eventFlags, groupRuns, isWholeDay, normalizeRanges, CLOSURE_MAX_RANGES } from "./closure";
+export type { ClosureRange, ClosureRun, ClosurePreviewBooking } from "./closure";
 export { previewDelegation, createDelegation, revokeDelegation } from "./delegation";
 export type { DelegationSpec, DelegationPreview, PreviewSlot } from "./delegation";
 export { reportConflict, proposeAlternatives, acceptAlternative, declineConflict, sweepExpiredConflicts } from "./conflict";

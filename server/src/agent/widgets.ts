@@ -194,6 +194,8 @@ const CLOSING = {
     g_move_send: "La mando? Dimmi sì o no.",
     g_note_send: "Confermi? Dimmi sì o no.",
     delegation_confirm: "Confermi? Dimmi sì o no.",
+    closure_confirm: "Confermi? Dimmi sì o no.",
+    closure_reopen: "Riapro la struttura? Dimmi sì, oppure no se è un altro evento.",
     delegation_revoke_confirm: "Confermi? Dimmi sì o no.",
     check_answer: "È libero? Dimmi sì o no.",
     external_release: "Lo libero? Dimmi sì, oppure no se è un altro.",
@@ -204,6 +206,7 @@ const CLOSING = {
     option_accept: (h: string) => `Quale prenotiamo? Scrivimi il nome, tipo «${h}». Se non ti va nessuno dimmi no e continuo a cercare.`,
     alt_accept: (h: string) => `Quale ti va? Scrivimi il nome, tipo «${h}». Se non ti va nessuna dimmi no e annullo la prenotazione.`,
     check_answer: (h: string) => `Quali sono liberi? Scrivimi il campo, tipo «${h}», e se è libero o occupato.`,
+    closure_reopen: (h: string) => `Quale riapro? Scrivimi «sì» e il nome, tipo «sì ${h}».`,
     external_release: (h: string) => `Quale libero? Scrivimi «sì» e il campo, tipo «sì ${h}».`,
     conflict_report: (h: string) => `Quale annullo? Scrivimi sì e il codice, tipo «sì ${h}».`,
     p_booking_cancel: (h: string) => `Quale annullo? Scrivimi sì e il codice, tipo «sì ${h}».`,
@@ -225,7 +228,7 @@ const polarityOf = (p: PendingAction | undefined): "yes" | "no" | undefined => {
   if (p?.no) return "no";
   if (!p) return undefined;
   if (p.command === "check_answer") return p.args.answer === "yes" ? "yes" : p.args.answer === "no" ? "no" : undefined;
-  if (p.command === "alt_accept" || p.command === "external_release") return "yes";
+  if (p.command === "alt_accept" || p.command === "external_release" || p.command === "closure_reopen") return "yes";
   if (p.command === "external_other") return "no";
   return undefined;
 };
@@ -247,7 +250,7 @@ const hhmmIn = (s: string | undefined): string | undefined => s?.match(/\b\d{1,2
 function cardHintOf(w: Extract<ChatWidget, { type: "result_card" }>, pending: Record<string, PendingAction>): string | undefined {
   if (w.hint) return w.hint;
   const cmds = new Set((w.actions ?? []).map((a) => pending[a.id]?.command));
-  if (cmds.has("check_answer") || cmds.has("external_release") || cmds.has("external_other") || w.refs?.checkId || w.refs?.eventId) return w.title;
+  if (cmds.has("check_answer") || cmds.has("external_release") || cmds.has("closure_reopen") || cmds.has("external_other") || w.refs?.checkId || w.refs?.eventId) return w.title;
   if (cmds.has("option_accept") || cmds.has("option_decline") || w.refs?.searchId) return [w.title, w.refs?.fieldId ? w.subtitle?.split(" · ")[0] : undefined].filter(Boolean).join(" · ");
   return undefined;
 }

@@ -6,12 +6,55 @@
  */
 import { FOOTBALL_TYPES } from "@cecampo/shared";
 import { brand as runtimeBrand } from "../config/env";
+import type { ClosureRun } from "../domain/closure";
+import { dayLabelY, hhmm } from "./format";
 import { ASK_CANCEL_REASON, CONFLICT_CANCELLED, declineProposal, retryProposal } from "../channels/templates";
 
 export type AgentBrand = Pick<typeof runtimeBrand, "agentName" | "agentNameMid" | "alAgent" | "delAgent" | "conAgent" | "serviceName">;
 
 /** Risposta fissa alle richieste chiaramente fuori ambito (copy approvato, da non alterare). */
 export const OUT_OF_SCOPE = "Posso aiutarti solo con i campi e le prenotazioni!";
+
+/** Chiusura di tutta la struttura in chat (Trello #82, D39): i testi stanno tutti qui. */
+const lcDay = (d: Date) => dayLabelY(d).toLowerCase();
+const listMax = (items: string[], max: number) => (items.length <= max ? items.join(", ") : `${items.slice(0, max).join(", ")} e altre ${items.length - max}`);
+export const CLOSURE_COPY = {
+  title: "Chiusura della struttura",
+  confirmButton: "Chiudi la struttura",
+  allFields: "Vale per tutti i campi.",
+  /** Il motivo che il giocatore legge: la nota, altrimenti «Chiusura». */
+  reasonLine: (note?: string) => `Motivo per il giocatore: «${note || "Chiusura"}»`,
+  /** Una riga per serie: ore, giorno intero, giorni interi consecutivi. */
+  runLine: (r: ClosureRun): string => {
+    if (!r.wholeDay) return `${dayLabelY(r.from)} · ${hhmm(r.from)}–${hhmm(r.to)}`;
+    const last = new Date(r.to.getTime() - 1);
+    return dayLabelY(r.from) === dayLabelY(last) ? `${dayLabelY(r.from)} · tutto il giorno` : `Da ${lcDay(r.from)} a ${lcDay(last)} · tutto il giorno`;
+  },
+  /** Al massimo 5 righe, poi «e altre N». */
+  runLines(runs: ClosureRun[], line: (r: ClosureRun) => string): string[] {
+    const shown = runs.slice(0, 5).map(line);
+    return runs.length > 5 ? [...shown, `e altre ${runs.length - 5}`] : shown;
+  },
+  noFields: "La struttura non ha campi attivi: non c'è nulla da chiudere.",
+  noBookings: "Nessuna prenotazione in questi orari.",
+  bookingsInfo: (codes: string[]) =>
+    codes.length === 0
+      ? CLOSURE_COPY.noBookings
+      : codes.length === 1
+        ? `C'è una prenotazione in questi orari (#${codes[0]}): la annullo e avviso il giocatore.`
+        : `Ci sono ${codes.length} prenotazioni in questi orari (${listMax(codes.map((c) => `#${c}`), 5)}): le annullo e avviso i giocatori.`,
+  reopenButton: "Riapri la struttura",
+  reopenTitle: "Struttura riaperta",
+  reopenInfo: "Le prenotazioni annullate non tornano.",
+  /** Riga di una chiusura di un solo campo nella scheda di riapertura. */
+  fieldClosedLine: "Chiuso",
+  doneTitle: "Struttura chiusa",
+  doneSubtitle: (runs: ClosureRun[], line: (r: ClosureRun) => string) => (runs.length === 1 ? line(runs[0]!) : `${runs.length} periodi`),
+  doneBookings: (n: number) =>
+    n === 1 ? "C'era una prenotazione in questi orari: l'ho annullata e ho avvisato il giocatore." : `C'erano ${n} prenotazioni in questi orari: le ho annullate e ho avvisato i giocatori.`,
+  toolDescription:
+    "Chiusura di TUTTA la struttura (tutti i campi) per uno o più giorni o fasce (es. «dal 24 al 26 siamo chiusi», «domani chiudiamo dalle 14»), con un motivo facoltativo che il giocatore legge come motivo dell'annullamento. Prima chiamata: PROPONE i giorni e mostra le prenotazioni che verrebbero annullate (non scrive nulla). Con proposal_id e conferma esplicita nel messaggio: chiude e annulla quelle prenotazioni avvisando i giocatori. In chat una chiusura è sempre di tutta la struttura; per l'occupazione di un solo campo usa record_external_event. days = un elemento per giorno (date YYYY-MM-DD; from_time e to_time HH:MM solo se non chiude tutta la giornata, entrambi o nessuno: senza orari vale dall'apertura alla chiusura della struttura). note = motivo breve, riportato così com'è («Ferie»), solo se il gestore lo ha detto. structure = nome o id della struttura, solo se il gestore ne ha più d'una.",
+};
 
 /** Avvisi attivi (Trello #63) nel testo dei canali senza widget: una riga per avviso. */
 export const NOTICE_LINE = {
@@ -61,6 +104,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       confirmExternal: "Conferma occupazione esterna",
       viewEvent: "Vedi evento",
       releaseEvent: "Libera questo evento",
+      reopenField: "Riapri il campo",
       otherEvent: "È un altro evento",
       seeOthers: "Vedi altre disponibilità",
       // UC17
@@ -96,6 +140,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       calendarUpdated: "Calendario aggiornato",
       registeredShared: "Registrato e condiviso",
       fieldFreeAgain: "Campo di nuovo libero",
+      fieldReopened: "Campo riaperto",
       problemReported: "Problema segnalato",
       problemFromStructure: "Problema segnalato dalla struttura",
       evaluateAlternative: "Valuta l’alternativa",
@@ -244,6 +289,8 @@ export function systemPrompt(
     "Parli con il gestore di una o più strutture. Capisci comandi in linguaggio naturale: occupazioni esterne, liberazioni, domande sul calendario, verifiche di disponibilità, deleghe.",
     "Per un’occupazione esterna proponi prima l’interpretazione (record_external_event), poi attendi la conferma del gestore. Non registrare mai direttamente.",
     "Frasi colloquiali come «hanno prenotato il campo B», «il 2 è occupato», «l’ho dato a Marco» indicano un’occupazione esterna: campo e orario possono venire dal contesto della conversazione (per esempio l’orario appena letto con free_slots_query); se sono ambigui chiedi quale. Se c’è una verifica in attesa (le trovi nel contesto) per quell’orario e il campo nominato è l’UNICO campo di quella verifica, la frase è la risposta NO: answer_check no con l’intervallo. Se la verifica riguarda anche altri campi, non rispondere NO (li segneresti tutti occupati): usa record_external_event solo sul campo nominato, oppure chiedi. Senza verifiche usa record_external_event (proposta e conferma, come sopra). Non dire mai di aver segnato, registrato, inviato o liberato qualcosa se lo strumento non ha confermato l’esito (status done, applied o sent): con una proposta in attesa di’ che aspetti la conferma. Descrivi il calendario con le stesse etichette delle schede: «Da verificare» non è «libero».",
+    "Quando il gestore dice che la struttura è chiusa («domani siamo chiusi», «chiudiamo il 24 e il 25 per ferie») proponi close_structure: una chiusura in chat è SEMPRE dell'intera struttura, tutti i campi, non di un campo solo. Passa un elemento per giorno e, se il gestore ha detto il motivo, una nota breve («Ferie»): il giocatore la legge così com'è. Gli orari (from_time, to_time) solo se non chiude tutta la giornata. Non eseguire mai senza conferma: la scheda mostra le prenotazioni che verrebbero annullate e il gestore conferma col pulsante. record_external_event resta solo per le occupazioni di un campo.",
+    "Per riaprire usa remove_external_event: la scheda della chiusura ha il pulsante «Riapri la struttura».",
     "Deleghe e revoche: mostra sempre l’anteprima (preview_delegation) e attendi la conferma esplicita. Non confermare mai al posto del gestore.",
     "Per rispondere a una verifica (answer_check) usa solo quello che il gestore ha detto; per un NO chiedi l’intervallo realmente occupato se non lo ha indicato.",
     "Le verifiche sono anonime: non esistono dati del giocatore prima dell’assegnazione.",

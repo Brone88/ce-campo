@@ -35,6 +35,18 @@ const { externalEvents, bookings, searchOptions, searches, delegationSlots, fiel
 /** `external_events.source` of the block that keeps the new slot of a pending move request (docs/01 §8). */
 export const MOVE_HOLD_SOURCE = "move_hold";
 
+/**
+ * Le righe vecchie di una risposta «no» (`source = check_no`) portano il codice del motivo (`external`, `maintenance`, `closure`,
+ * `other`) come nota: non e' un testo da mostrare ne' da far leggere al giocatore. `maintenance` diventa «Manutenzione», come
+ * scrivono le risposte nuove; gli altri codici spariscono.
+ */
+const LEGACY_REASON_NOTES = new Set(["external", "maintenance", "closure", "other"]);
+export function cleanEventNote(source: string | null | undefined, note: string | null | undefined): string | null {
+  if (!note) return null;
+  if (source !== "check_no" || !LEGACY_REASON_NOTES.has(note)) return note;
+  return note === "maintenance" ? "Manutenzione" : null;
+}
+
 export interface BusyParams {
   fieldId: string;
   structureId: string;
@@ -48,6 +60,10 @@ export interface BusyParams {
   optionState: Extract<OptionState, "external" | "unavailable">;
   /** A booking already handled by the caller (conflict report) must not open a second conflict. */
   skipBookingId?: string;
+  /** Testo che il giocatore legge come motivo dell'annullamento al posto dell'etichetta «Chiusura» (solo per le chiusure). */
+  conflictDetails?: string;
+  /** Il chiamante emette da sé `calendar.updated` (chiusura di struttura: uno per campo). */
+  quiet?: boolean;
   actor: Actor;
 }
 
@@ -182,12 +198,13 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
       reportedByUserId: p.createdByUserId ?? null,
       actor: p.actor,
       externalEventId: eventId,
+      ...(p.conflictDetails ? { details: p.conflictDetails } : {}),
     });
     conflictBookingIds.push(b.id);
   }
 
   for (const sid of [...touched].sort()) await refreshSearch(c, sid); // fixed order: search rows are locked
-  c.events.push({ type: "calendar.updated", structureId: p.structureId, fieldId: p.fieldId });
+  if (!p.quiet) c.events.push({ type: "calendar.updated", structureId: p.structureId, fieldId: p.fieldId });
   return { eventId, conflictBookingIds, invalidatedOptions: hit.length };
 }
 
@@ -227,7 +244,9 @@ export async function recordExternalEvent(input: RecordExternalEventInput): Prom
         to: input.to,
         kind: input.kind ?? "busy",
         source: "gestore",
-        note: input.note,
+        note: input.note?.trim() || undefined,
+        // la nota di una chiusura arriva al giocatore come motivo
+        conflictDetails: input.kind === "closed" ? input.note?.trim() || undefined : undefined,
         createdByUserId: input.actor.userId,
         optionState: input.kind === "closed" ? "unavailable" : "external",
         actor: input.actor,
@@ -257,7 +276,7 @@ type ExternalEventRow = typeof externalEvents.$inferSelect;
  * closure, NO-answer block or booking are reopened. Returns the reopened option ids, or null when
  * the event was already released.
  */
-export async function releaseInTx(c: Ctx, ev: ExternalEventRow, actor: Actor): Promise<string[] | null> {
+export async function releaseInTx(c: Ctx, ev: ExternalEventRow, actor: Actor, opts: { audit?: boolean } = {}): Promise<string[] | null> {
   const { tx } = c;
   const upd = await tx
     .update(externalEvents)
@@ -327,16 +346,19 @@ export async function releaseInTx(c: Ctx, ev: ExternalEventRow, actor: Actor): P
       );
   }
 
-  await audit(tx, {
-    type: "external.booking.released",
-    entityType: "external_event",
-    entityId: eventId,
-    actorUserId: actor.userId,
-    actorRole: actor.role,
-    channel: actor.channel,
-    structureId: ev.structureId,
-    payload: { fieldId: ev.fieldId, from: ev.startAt, to: ev.endAt, reopened: blocked.length },
-  });
+  // la riapertura di una chiusura di struttura scrive una sola riga di registro, non una per evento
+  if (opts.audit !== false) {
+    await audit(tx, {
+      type: "external.booking.released",
+      entityType: "external_event",
+      entityId: eventId,
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      channel: actor.channel,
+      structureId: ev.structureId,
+      payload: { fieldId: ev.fieldId, from: ev.startAt, to: ev.endAt, reopened: blocked.length },
+    });
+  }
   c.events.push({ type: "calendar.updated", structureId: ev.structureId, fieldId: ev.fieldId });
   return blocked.map((b) => b.option.id);
 }
@@ -415,7 +437,9 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
         to: input.to,
         kind: input.kind,
         source: "gestore",
-        note: input.note,
+        // una nota svuotata («») si salva vuota: il giocatore legge «Chiusura»
+        note: input.note?.trim() || undefined,
+        conflictDetails: input.kind === "closed" ? input.note?.trim() || undefined : undefined,
         createdByUserId: input.actor.userId,
         optionState: input.kind === "closed" ? "unavailable" : "external",
         actor: input.actor,

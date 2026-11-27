@@ -99,8 +99,14 @@ export function GestoreBookingDetail() {
   const conflict = b.status === "CONFLICT_REPORTED";
   const cancelled = b.status === "CANCELLED";
   const structureReason = conflictReasonText(t, b.cancellation?.structureReason ? { code: b.cancellation.structureReason.code, details: b.cancellation.structureReason.details } : null, "gestore");
+  // chiusura della struttura (Trello #82): il motivo è quello scritto dal gestore, senza il prefisso «Chiusura: »
+  const closureReason = (b.cancellation?.reason === "conflict" || b.cancellation?.reason === "structure") && b.cancellation.structureReason?.code === "closure" ? (b.cancellation.structureReason.details ?? "") : null;
   const cancelledLine =
-    b.cancellation?.reason === "conflict" || b.cancellation?.reason === "structure"
+    closureReason !== null
+      ? closureReason
+        ? t("gestore.booking.cancelledByClosureReason", { reason: closureReason })
+        : t("gestore.booking.cancelledByClosure")
+      : b.cancellation?.reason === "conflict" || b.cancellation?.reason === "structure"
       ? structureReason && t("gestore.booking.cancelledAfterReport", { reason: structureReason })
       : b.cancellation?.reason === "replaced"
         ? t("gestore.booking.cancelledReplaced")
@@ -114,7 +120,11 @@ export function GestoreBookingDetail() {
   // «Problema segnalato · <motivo>»: da annullata il motivo è quello della struttura, da sospesa quello dell'ultima segnalazione
   const reported = b.conflicts[0];
   const reportedReason = structureReason ?? conflictReasonText(t, reported ? { code: reported.reasonCode, details: reported.details } : null, "gestore");
-  const reportedLabel = reportedReason ? t("gestore.booking.timeline.problemReported", { reason: reportedReason }) : t("conflict.problema-segnalato");
+  const reportedLabel = closureReason !== null
+    ? closureReason
+      ? t("gestore.booking.timeline.closureReason", { reason: closureReason })
+      : t("gestore.booking.timeline.closure")
+    : reportedReason ? t("gestore.booking.timeline.problemReported", { reason: reportedReason }) : t("conflict.problema-segnalato");
   const timeline = b.timeline.flatMap((x) => (x.type === "booking.conflict.reported" ? [{ ...x, label: reportedLabel }] : TIMELINE[x.type] ? [{ ...x, label: t(TIMELINE[x.type]!) }] : []));
   // la cronologia c'è con il problema aperto e dopo l'annullamento della struttura
   const showTimeline = conflict || (cancelled && (b.cancellation?.reason === "structure" || b.cancellation?.reason === "conflict"));

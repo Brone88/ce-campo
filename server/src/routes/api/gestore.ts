@@ -5,6 +5,9 @@ import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-or
 import { Router, type Request } from "express";
 import {
   BookingNoteSchema,
+  ClosurePreviewSchema,
+  ClosureReopenSchema,
+  ClosureSchema,
   NoticeCreateSchema,
   CallWindowsSchema,
   CheckAnswerSchema,
@@ -33,23 +36,28 @@ import {
   removeStructureNotice,
   addBookingNote,
   addDays,
+  closeStructure,
+  eventFlags,
   createDelegation,
   domainCommands,
   getCalendar,
   localToUtc,
   pendingMoveRequestOf,
+  previewClosure,
   previewDelegation,
   recordExternalEvent,
   removeBookingNote,
   requestMove,
   updateExternalEvent,
   removeExternalEvent,
+  reopenClosure,
   revokeDelegation,
   utcToLocal,
   type Actor,
   type DelegationSpec,
 } from "../../domain";
 import { createField, patchField } from "../../domain/field-write";
+import { cleanEventNote } from "../../domain/external";
 import { photoUrlOf } from "../../storage/field-photos";
 import { liveCandidates, wantedCandidates } from "../../domain/slots";
 import { requireRole } from "../../http/auth";
@@ -412,7 +420,7 @@ export function gestoreRouter(opts: AppOptions): Router {
       from: b.from ? new Date(b.from) : ev.startAt,
       to: b.to ? new Date(b.to) : ev.endAt,
       kind: b.kind ?? ev.kind,
-      note: b.note ?? ev.note ?? undefined,
+      note: b.note ?? cleanEventNote(ev.source, ev.note) ?? undefined,
       actor,
     };
     if (!(next.from < next.to)) throw httpError(422, "invalid_interval");
@@ -424,6 +432,41 @@ export function gestoreRouter(opts: AppOptions): Router {
   r.delete("/external-events/:id", async (req, res) => {
     const ev = await ownEvent(req);
     domainResult(res, await removeExternalEvent(ev.id, actorOf(req)));
+  });
+
+  /* ───────── Chiusura di tutta la struttura (D39) ───────── */
+
+  const rangesOf = (b: { ranges: Array<{ from: string; to: string }> }) => b.ranges.map((x) => ({ from: new Date(x.from), to: new Date(x.to) }));
+
+  r.post("/closures", async (req, res) => {
+    const b = parse(ClosureSchema, req.body);
+    const sid = assertOwned(req, b.structureId);
+    const out = await closeStructure({
+      structureId: sid,
+      ranges: rangesOf(b),
+      note: b.note,
+      actor: actorOf(req),
+      idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
+    });
+    if (out.status === "applied" || out.status === "duplicate") {
+      return void res.status(201).json({ status: out.status, conflictBookingIds: out.conflictBookingIds ?? [] });
+    }
+    domainResult(res, out);
+  });
+
+  /** Anteprima: le prenotazioni che la chiusura annullerebbe (nessun nome di giocatore). */
+  r.post("/closures/preview", async (req, res) => {
+    const b = parse(ClosurePreviewSchema, req.body);
+    const sid = assertOwned(req, b.structureId);
+    const out = await previewClosure({ structureId: sid, ranges: rangesOf(b), actor: actorOf(req) });
+    if (out.status !== "applied") return void domainResult(res, out);
+    res.json({ bookings: (out.bookings ?? []).map((x) => ({ ...x, startAt: x.startAt.toISOString(), endAt: x.endAt.toISOString() })) });
+  });
+
+  r.post("/closures/reopen", async (req, res) => {
+    const b = parse(ClosureReopenSchema, req.body);
+    const sid = assertOwned(req, b.structureId);
+    domainResult(res, await reopenClosure({ structureId: sid, from: new Date(b.from), to: new Date(b.to), actor: actorOf(req) }));
   });
 
   /* ───────── Calendario ───────── */
@@ -446,12 +489,13 @@ export function gestoreRouter(opts: AppOptions): Router {
     const to = parseWhen(queryStr(req, "to") ?? new Date((from?.getTime() ?? Date.now()) + 7 * 86400_000).toISOString(), tz, true);
     if (!from || !to || !(from < to) || to.getTime() - from.getTime() > 62 * 86400_000) throw httpError(400, "invalid_range");
     const v = await getCalendar(fieldStruct, fieldId, from, to);
+    const flags = await eventFlags(fieldStruct, v.externalEvents);
     res.json({
       fieldId: v.fieldId,
       structureId: v.structureId,
       timezone: v.timezone,
       slots: v.slots.map((x) => ({ ...x, startAt: x.startAt.toISOString(), endAt: x.endAt.toISOString() })),
-      externalEvents: v.externalEvents.map((e) => ({ id: e.id, fieldId: e.fieldId, startAt: e.startAt.toISOString(), endAt: e.endAt.toISOString(), kind: e.kind, note: e.note, source: e.source })),
+      externalEvents: v.externalEvents.map((e) => ({ id: e.id, fieldId: e.fieldId, startAt: e.startAt.toISOString(), endAt: e.endAt.toISOString(), kind: e.kind, note: cleanEventNote(e.source, e.note), source: e.source, structureWide: flags.get(e.id)?.structureWide ?? false, wholeDay: flags.get(e.id)?.wholeDay ?? false })),
     });
   });
 

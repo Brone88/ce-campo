@@ -15,6 +15,12 @@ export function dayLabel(d: Date): string {
   return cap(new Intl.DateTimeFormat("it-IT", { timeZone: tz(), weekday: "long", day: "numeric", month: "long" }).format(d));
 }
 
+/** «Venerdì 30 ottobre», con l'anno («… 2038») quando non è quello in corso. */
+export function dayLabelY(d: Date, now: Date = new Date()): string {
+  const year = (x: Date) => new Intl.DateTimeFormat("it-IT", { timeZone: tz(), year: "numeric" }).format(x);
+  return year(d) === year(now) ? dayLabel(d) : `${dayLabel(d)} ${year(d)}`;
+}
+
 /** «Venerdì 30 ottobre · 21:00–22:30» */
 export function slotLabel(start: Date, end: Date): string {
   return `${dayLabel(start)} · ${hhmm(start)}–${hhmm(end)}`;

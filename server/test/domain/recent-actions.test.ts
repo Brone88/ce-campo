@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { World, bookingOfSearch, checkFor, closeDb, db, delegate, gestoreActor, hasDb, migrateOnce, plus, resetConfig, schema, search, slot } from "./helpers";
-import { addBookingNote, answerCheck, answerMoveRequest, cancelMoveRequest, recordExternalEvent, removeBookingNote, removeExternalEvent, reportConflict, requestMove, setDomainConfig, updateExternalEvent } from "../../src/domain";
+import { closeStructure, dayRange, reopenClosure, addBookingNote, answerCheck, answerMoveRequest, cancelMoveRequest, recordExternalEvent, removeBookingNote, removeExternalEvent, reportConflict, requestMove, setDomainConfig, updateExternalEvent } from "../../src/domain";
 import type { Actor } from "../../src/domain/commands";
 import { audit } from "../../src/domain/tx";
 import * as recent from "../../src/channels/recent-actions";
@@ -206,6 +206,61 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     const b = (await bookingOfSearch(sr.id))!;
     return { ...x, f2, p, b, start };
   }
+
+  it("chiusura di struttura: una riga per serie con le prenotazioni annullate; mai il motivo, i codici o una riga per l'annullamento; la riapertura", async () => {
+    const x = await booked();
+    const actor = gestoreActor(x.s.gestoreId);
+    const times = { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" };
+    const d11 = dayRange("2037-06-11", times)!;
+    const d12 = dayRange("2037-06-12", times)!;
+    const r = await closeStructure({ structureId: x.s.id, ranges: [d11, d12], note: "Ferie riservate", actor });
+    expect(r.conflictBookingIds).toEqual([x.b.id]);
+    const got = await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS });
+    expect(got.map((g) => g.type)).toEqual(["structure.closure.recorded"]);
+    const lines = formatForChat(got, false);
+    expect(lines).toEqual(["Struttura chiusa da giovedì 11 giugno a venerdì 12 giugno (1 prenotazione annullata)"]);
+    expect(lines.join(" ")).not.toContain("Ferie");
+    expect(lines.join(" ")).not.toContain(x.b.code);
+    expect(formatForVoice(got, false)).toBe(lines[0]);
+    // il telefono non legge ciò che ha fatto lui, ma legge quello della chat
+    expect(await voiceOf(x.s)).toEqual([]);
+
+    // un giorno solo con ore, e una riapertura di un giorno
+    const hours = { from: slot(20, 15), to: slot(20, 17) };
+    await closeStructure({ structureId: x.s.id, ranges: [hours], actor });
+    await reopenClosure({ structureId: x.s.id, from: d11.from, to: d11.to, actor });
+    const after = formatForChat(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS }), false);
+    expect(after).toEqual(expect.arrayContaining(["Struttura chiusa venerdì 12 giugno tutto il giorno (1 prenotazione annullata)", "Struttura chiusa domenica 21 giugno dalle 15:00 alle 17:00"]));
+    expect(after).toHaveLength(2);
+    // riapertura di un intervallo chiuso prima della finestra: «riaperta»
+    await reopenClosure({ structureId: x.s.id, from: hours.from, to: hours.to, actor });
+    await reopenClosure({ structureId: x.s.id, from: d12.from, to: d12.to, actor });
+    // niente più righe di chiusura: la prenotazione annullata torna a comparire da sola (la riga che la copriva non c'è più)
+    const last = await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS });
+    expect(last.map((g) => g.type)).toEqual(["booking.conflict.reported"]);
+  });
+
+  it("chiudi, riapri, richiudi nella finestra: la chiusura attiva resta; la riapertura e la prima chiusura si annullano", async () => {
+    const x = await setup();
+    const actor = gestoreActor(x.s.gestoreId);
+    const times = { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" };
+    const d = dayRange("2037-06-15", times)!;
+    await closeStructure({ structureId: x.s.id, ranges: [d], actor });
+    await reopenClosure({ structureId: x.s.id, from: d.from, to: d.to, actor });
+    expect(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS })).toEqual([]);
+    await closeStructure({ structureId: x.s.id, ranges: [d], actor });
+    const got = await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS });
+    expect(formatForChat(got, false)).toEqual(["Struttura chiusa lunedì 15 giugno tutto il giorno"]);
+  });
+
+  it("riapertura di una chiusura non vista nella finestra: «Struttura riaperta …» e prefisso della struttura", () => {
+    const from = rome(2037, 11, 28, 14);
+    const to = rome(2037, 11, 28, 23);
+    const a = act({ type: "structure.closure.released", fieldName: null, ranges: [{ from, to }], wholeDay: true });
+    expect(formatForChat([a], false)).toEqual(["Struttura riaperta sabato 28 novembre tutto il giorno"]);
+    expect(formatForChat([a], true)).toEqual(["Sporting · Struttura riaperta sabato 28 novembre tutto il giorno"]);
+    expect(formatForChat([act({ type: "structure.closure.recorded", fieldName: null, ranges: [{ from, to }], cancelled: 2 })], false)).toEqual(["Struttura chiusa sabato 28 novembre dalle 14:00 alle 23:00 (2 prenotazioni annullate)"]);
+  });
 
   it("avviso e spostamento fatti al telefono: nel registro; lo spostamento del giocatore no", async () => {
     const x = await booked();

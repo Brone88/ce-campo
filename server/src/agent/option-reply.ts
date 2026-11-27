@@ -121,7 +121,7 @@ const nameToken = (w: string): boolean => w.length >= 3 && !isDigits(w) && !NOT_
  * Azioni «sì» che chiudono o annullano qualcosa: per nome vogliono il «sì» davanti, mai un nome nudo né un ordinale.
  * Senza comando (scelte salvate prima) vale lo stesso.
  */
-const DESTRUCTIVE = new Set(["p_booking_cancel", "conflict_report", "alt_decline", "delegation_revoke_confirm", "external_release", "search_stop"]);
+const DESTRUCTIVE = new Set(["p_booking_cancel", "conflict_report", "alt_decline", "delegation_revoke_confirm", "external_release", "closure_reopen", "search_stop"]);
 const isDestructive = (o: NumberedOption): boolean => !o.command || DESTRUCTIVE.has(o.command);
 
 /** Elenco con «o» prima dell'ultimo: «A, B o C». */

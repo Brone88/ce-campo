@@ -36,9 +36,14 @@ export const SLOT_CELL_STATE: Record<CalendarResponse["slots"][number]["state"],
 };
 
 /** Stati che aprono il dettaglio (prenotazione o evento) invece di entrare nella selezione. */
-const OPENABLE = new Set<CellState>(["service", "external", "conflict"]);
+const OPENABLE = new Set<CellState>(["service", "external", "closed", "conflict"]);
+
+/** Stati che mostrano il segno di selezione sotto l'anello: gli altri tengono il proprio riempimento e il proprio simbolo. */
+const CHECKABLE = new Set<CellState>(["unknown", "verified"]);
 
 export const cellKey = (columnId: string, rowId: string) => `${columnId}|${rowId}`;
+/** Chiave dell'intestazione di colonna nel focus: riga −1 della griglia. */
+const headKey = (columnId: string) => `head:${columnId}`;
 
 export function CalendarLegend() {
   const t = useCopy();
@@ -56,6 +61,8 @@ export function CalendarLegend() {
 interface Axis {
   id: string;
   label: string;
+  /** Nome esteso, per l'etichetta accessibile del pulsante di colonna (di default `label`). */
+  name?: string;
 }
 
 interface CalendarGridProps {
@@ -71,6 +78,12 @@ interface CalendarGridProps {
   onOpen?: (key: string, state: CellState) => void;
   label?: string;
   showLegend?: boolean;
+  /** Colonne selezionate per intero (es. giorni interi): ogni cella porta l'anello di selezione. */
+  selectedColumns?: ReadonlySet<string>;
+  /** Con questa funzione l'intestazione di colonna diventa un pulsante (solo se non readOnly). */
+  onColumnToggle?: (id: string) => void;
+  /** Colonne il cui pulsante non si può usare (es. giorni passati). */
+  disabledColumns?: ReadonlySet<string>;
 }
 
 const NO_SELECTION: ReadonlySet<string> = new Set();
@@ -79,26 +92,31 @@ const NO_SELECTION: ReadonlySet<string> = new Set();
  * Griglia di selezione multipla (UC36). Tastiera: frecce per spostare il focus,
  * Spazio / Invio per selezionare, Home / End per i bordi della riga. Un solo tab stop.
  */
-export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, onSelectionChange, readOnly = false, onOpen, label, showLegend = true }: CalendarGridProps) {
+export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, onSelectionChange, readOnly = false, onOpen, label, showLegend = true, selectedColumns = NO_SELECTION, onColumnToggle, disabledColumns = NO_SELECTION }: CalendarGridProps) {
   const t = useCopy();
+  const headers = !!onColumnToggle && !readOnly;
   const [focusKey, setFocusKey] = useState(() => cellKey(columns[0]?.id ?? "", rows[0]?.id ?? ""));
   const refs = useRef(new Map<string, HTMLButtonElement>());
   // le colonne e le righe possono arrivare dopo il primo render (dati dal server): senza una cella valida il tab stop si perderebbe
   const firstKey = cellKey(columns[0]?.id ?? "", rows[0]?.id ?? "");
-  const tabKey = columns.some((c) => rows.some((r) => cellKey(c.id, r.id) === focusKey)) ? focusKey : firstKey;
+  const tabKey = columns.some((c) => (headers && headKey(c.id) === focusKey) || rows.some((r) => cellKey(c.id, r.id) === focusKey)) ? focusKey : firstKey;
 
+  // r = −1 è l'intestazione di colonna (se è un pulsante)
   const moveTo = useCallback((c: number, r: number) => {
     const col = columns[Math.max(0, Math.min(columns.length - 1, c))];
-    const row = rows[Math.max(0, Math.min(rows.length - 1, r))];
-    if (!col || !row) return;
-    const key = cellKey(col.id, row.id);
+    if (!col) return;
+    const row = r < 0 ? null : rows[Math.min(rows.length - 1, r)];
+    if (!row && !(r < 0 && headers)) return;
+    const key = row ? cellKey(col.id, row.id) : headKey(col.id);
     setFocusKey(key);
     refs.current.get(key)?.focus();
-  }, [columns, rows]);
+  }, [columns, rows, headers]);
 
   const toggle = (key: string, state: CellState) => {
     if (onOpen && OPENABLE.has(state)) return onOpen(key, state);
     if (!SELECTABLE.has(state)) return;
+    // un giorno selezionato per intero si toglie dalla sua intestazione, non da una cella
+    if (selectedColumns.has(key.split("|")[0]!)) return;
     const next = new Set(selected);
     if (next.has(key)) next.delete(key);
     else next.add(key);
@@ -118,6 +136,18 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
     e.preventDefault();
   };
 
+  const onHeaderKeyDown = (e: KeyboardEvent<HTMLElement>, c: number) => {
+    switch (e.key) {
+      case "ArrowRight": moveTo(c + 1, -1); break;
+      case "ArrowLeft": moveTo(c - 1, -1); break;
+      case "ArrowDown": moveTo(c, 0); break;
+      case "Home": moveTo(0, -1); break;
+      case "End": moveTo(columns.length - 1, -1); break;
+      default: return; // Spazio e Invio: il clic nativo del pulsante
+    }
+    e.preventDefault();
+  };
+
   return (
     <div>
       {showLegend && <CalendarLegend />}
@@ -127,9 +157,31 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
             <span className={styles.corner} role="columnheader">
               {t("calendar.hours")}
             </span>
-            {columns.map((col) => (
+            {columns.map((col, c) => (
               <span key={col.id} className={styles.colHead} role="columnheader">
-                {col.label}
+                {headers ? (
+                  <button
+                    type="button"
+                    ref={(el) => {
+                      if (el) refs.current.set(headKey(col.id), el);
+                      else refs.current.delete(headKey(col.id));
+                    }}
+                    className={styles.colHeadBtn}
+                    tabIndex={headKey(col.id) === tabKey ? 0 : -1}
+                    aria-pressed={selectedColumns.has(col.id)}
+                    aria-disabled={disabledColumns.has(col.id)}
+                    aria-label={t("calendar.dayToggle", { day: col.name ?? col.label })}
+                    onFocus={() => setFocusKey(headKey(col.id))}
+                    onClick={() => {
+                      if (!disabledColumns.has(col.id)) onColumnToggle?.(col.id);
+                    }}
+                    onKeyDown={(e) => onHeaderKeyDown(e, c)}
+                  >
+                    <span className={styles.colHeadLabel}>{col.label}</span>
+                  </button>
+                ) : (
+                  col.label
+                )}
               </span>
             ))}
           </div>
@@ -141,7 +193,9 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
               {columns.map((col, c) => {
                 const key = cellKey(col.id, row.id);
                 const state = states[key] ?? "unknown";
-                const isSelected = selected.has(key);
+                const daySelected = selectedColumns.has(col.id);
+                const isSelected = selected.has(key) || daySelected;
+                const showCheck = selected.has(key) || (daySelected && CHECKABLE.has(state));
                 const legend = t(LEGEND_KEY[state]);
                 const [glyph = "", ...rest] = legend.split(" ");
                 const name = `${col.label} ${row.label} ${rest.join(" ")}`;
@@ -152,7 +206,7 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
                     </div>
                   );
                 }
-                const interactive = SELECTABLE.has(state) || (!!onOpen && OPENABLE.has(state));
+                const interactive = (SELECTABLE.has(state) && !(daySelected && !(onOpen && OPENABLE.has(state)))) || (!!onOpen && OPENABLE.has(state));
                 return (
                   <div key={key} className={styles.cellWrap} role="gridcell" aria-selected={isSelected}>
                     <button
@@ -170,7 +224,7 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
                       onClick={() => toggle(key, state)}
                       onKeyDown={(e) => onKeyDown(e, c, r)}
                     >
-                      {isSelected ? (
+                      {showCheck ? (
                         <span className={styles.selectedIcon}>
                           <Icon name="selected" />
                         </span>

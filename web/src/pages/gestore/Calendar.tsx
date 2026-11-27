@@ -15,6 +15,7 @@ import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
+import { CLOSURE_MAX_RANGES, CLOSURE_MAX_SPAN_DAYS, ClosureDialog, closureLimit, ReopenDialog, type WholeDay } from "./Closure";
 import { DelegationDialog, RevokeDialog } from "./Delegations";
 import g from "./Gestore.module.css";
 import { GK, useAllStructures } from "./hooks";
@@ -90,6 +91,10 @@ export function GestoreCalendar() {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [delegating, setDelegating] = useState<DelegationSpecInput | null>(null);
   const [external, setExternal] = useState(false);
+  // giorni interi selezionati (chiusura della struttura): vivono oltre la settimana e la vista, per questa struttura
+  const [selectedDays, setSelectedDays] = useState<ReadonlyMap<string, { from: string; to: string }>>(new Map());
+  const [closing, setClosing] = useState(false);
+  const [reopening, setReopening] = useState<CalendarResponse["externalEvents"][number] | null>(null);
   const [revoking, setRevoking] = useState<{ id: string; slots: number } | null>(null);
 
   const fields = structures.data.flatMap((s) => s.fields.map((f) => ({ ...f, structureName: s.structure.name, tz: s.structure.timezone })));
@@ -120,16 +125,49 @@ export function GestoreCalendar() {
     const states: Record<string, CellState> = {};
     for (const [k, s] of slotByKey) states[k] = SLOT_CELL_STATE[s.state];
     const days = week ? Array.from({ length: 7 }, (_, i) => addDays(from, i)) : [anchor];
-    const columns = days.map((d) => ({ id: d, label: week ? `${t(WEEKDAY_KEYS[weekdayOf(d) - 1]!)} ${dayNumber(d)}` : (field?.name ?? d) }));
+    const columns = days.map((d) => ({ id: d, label: week ? `${t(WEEKDAY_KEYS[weekdayOf(d) - 1]!)} ${dayNumber(d)}` : (field?.name ?? d), name: formatLongDay(d) }));
     const rows = [...times].sort().map((x) => ({ id: x, label: x }));
-    return { slotByKey, states, columns, rows };
+    // da prima a ultima fascia di ogni giorno: è l'intervallo di un giorno intero
+    const dayRange = new Map<string, { from: string; to: string }>();
+    for (const s of slotByKey.values()) {
+      const d = localParts(s.startAt, tz).date;
+      const r = dayRange.get(d);
+      dayRange.set(d, { from: r && r.from < s.startAt ? r.from : s.startAt, to: r && r.to > s.endAt ? r.to : s.endAt });
+    }
+    return { slotByKey, states, columns, rows, dayRange };
   }, [cal.data, tz, week, from, anchor, field?.name, t]);
 
   // la selezione appartiene alla vista corrente
   useEffect(() => setSelected(new Set()), [field?.id, from, to]);
+  // i giorni interi appartengono alla struttura, non alla vista
+  useEffect(() => setSelectedDays(new Map()), [field?.structureId]);
+
+  const dayKeys = useMemo(() => new Set(selectedDays.keys()), [selectedDays]);
+  const pastDays = useMemo(() => new Set(grid.columns.filter((c) => c.id < today || (!grid.dayRange.has(c.id) && !selectedDays.has(c.id))).map((c) => c.id)), [grid, today, selectedDays]);
+  const toggleDay = (d: string) => {
+    const range = grid.dayRange.get(d);
+    if (!range && !selectedDays.has(d)) return;
+    const next = new Map(selectedDays);
+    if (next.has(d)) next.delete(d);
+    else {
+      next.set(d, range!);
+      // gli slot di quel giorno sono già dentro il giorno intero
+      setSelected((cur) => new Set([...cur].filter((k) => !k.startsWith(`${d}|`))));
+    }
+    setSelectedDays(next);
+  };
+  const clearAll = () => {
+    setSelected(new Set());
+    setSelectedDays(new Map());
+  };
+  const daysOutside = [...selectedDays.keys()].filter((d) => d < from || d > to).length;
 
   const selectedSlots = [...selected].flatMap((k) => (grid.slotByKey.has(k) ? [grid.slotByKey.get(k)!] : [])).sort((a, b) => a.startAt.localeCompare(b.startAt));
 
+  // le fasce dentro un giorno intero non partono: gli intervalli sono quelli che il dialogo invierà
+  const closureSlotRanges = mergeSlots(selectedSlots.filter((s) => !selectedDays.has(localParts(s.startAt, tz).date)));
+  const closureRanges = [...[...selectedDays.values()], ...closureSlotRanges];
+  const limit = closureLimit(closureRanges);
   const update = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
     for (const [k, v] of Object.entries(patch)) {
@@ -157,9 +195,17 @@ export function GestoreCalendar() {
   const onOpen = (key: string, state: CellState) => {
     const slot = grid.slotByKey.get(key);
     if (!slot || !field) return;
-    if (state === "external") {
-      const ev = slot.externalEventIds[0];
-      if (ev) navigate(`/gestore/eventi/${ev}?campo=${field.id}&giorno=${localParts(slot.startAt, tz).date}`);
+    const day = localParts(slot.startAt, tz).date;
+    const events = slot.externalEventIds.flatMap((id) => cal.data?.externalEvents.find((e) => e.id === id) ?? []);
+    if (state === "closed") {
+      // la chiusura di tutta la struttura si riapre dal calendario; quella di un campo ha il suo dettaglio
+      const closed = events.filter((e) => e.kind === "closed" && e.source !== "move_hold");
+      const wide = closed.find((e) => e.structureWide);
+      if (wide) setReopening(wide);
+      else if (closed[0]) navigate(`/gestore/eventi/${closed[0].id}?campo=${field.id}&giorno=${day}`);
+    } else if (state === "external") {
+      const ev = (events.find((e) => e.source !== "move_hold")?.id ?? slot.externalEventIds[0]);
+      if (ev) navigate(`/gestore/eventi/${ev}?campo=${field.id}&giorno=${day}`);
     } else if (slot.bookingId) navigate(`/gestore/prenotazioni/${slot.bookingId}`);
   };
 
@@ -230,20 +276,44 @@ export function GestoreCalendar() {
         ) : fields.length === 0 ? (
           <p className={page.lede}>{t("gestore.noFields")}</p>
         ) : (
-          <CalendarGrid columns={grid.columns} rows={grid.rows} states={grid.states} selected={selected} onSelectionChange={setSelected} onOpen={onOpen} />
+          <CalendarGrid
+            columns={grid.columns}
+            rows={grid.rows}
+            states={grid.states}
+            selected={selected}
+            onSelectionChange={setSelected}
+            onOpen={onOpen}
+            selectedColumns={dayKeys}
+            onColumnToggle={week ? toggleDay : undefined}
+            disabledColumns={pastDays}
+          />
         )}
       </div>
 
       <div className={g.stack}>
         <p className={page.lede}>{t("calendar.selected", { n: selected.size })}</p>
+        {selectedDays.size > 0 && (
+          <p className={page.lede}>
+            {selectedDays.size === 1 ? t("calendar.selectedDaysOne") : t("calendar.selectedDays", { n: selectedDays.size })}
+            {daysOutside > 0 && ` · ${t("calendar.selectedDaysElsewhere", { n: daysOutside })}`}
+          </p>
+        )}
         <p className={page.lede}>{t("calendar.hint")}</p>
+        {limit ? (
+          <p className={g.muted}>{limit === "span" ? t("gestore.closure.limitSpan", { n: CLOSURE_MAX_SPAN_DAYS }) : t("gestore.closure.limitRanges", { n: CLOSURE_MAX_RANGES })}</p>
+        ) : (
+          week && <p className={page.lede}>{t("calendar.hintDay")}</p>
+        )}
         <ActionButton disabled={selectedSlots.length === 0} onClick={delegate}>
           {t(selectedSlots.length > 1 ? "action.affida-selezione-a-agentname" : "action.affida-a-agentname")}
         </ActionButton>
         <ActionButton variant="secondary" disabled={selectedSlots.length === 0} onClick={() => setExternal(true)}>
           {t("action.registra-occupazione-esterna")}
         </ActionButton>
-        <ActionButton variant="tertiary" disabled={selected.size === 0} onClick={() => setSelected(new Set())}>
+        <ActionButton variant="secondary" disabled={(selectedSlots.length === 0 && selectedDays.size === 0) || limit !== null} onClick={() => setClosing(true)}>
+          {t("action.segna-chiuso")}
+        </ActionButton>
+        <ActionButton variant="tertiary" disabled={selected.size === 0 && selectedDays.size === 0} onClick={clearAll}>
           {t("action.annulla-selezione")}
         </ActionButton>
         <ActionButton variant="tertiary" to="/gestore/calendario/ricorrenza">
@@ -272,6 +342,18 @@ export function GestoreCalendar() {
 
       {delegating && <DelegationDialog key={JSON.stringify(delegating)} spec={delegating} tz={tz} fieldName={field?.name} onClose={() => { setDelegating(null); setSelected(new Set()); }} />}
       {external && field && <ExternalDialog slots={selectedSlots} fieldId={field.id} tz={tz} onClose={() => setExternal(false)} onDone={() => { setExternal(false); setSelected(new Set()); }} />}
+      {closing && field && (
+        <ClosureDialog
+          structureId={field.structureId}
+          structureName={multiStructure ? field.structureName : undefined}
+          tz={tz}
+          days={[...selectedDays].map(([date, r]): WholeDay => ({ date, ...r }))}
+          slotRanges={closureSlotRanges}
+          onClose={() => setClosing(false)}
+          onDone={() => { setClosing(false); clearAll(); }}
+        />
+      )}
+      {reopening && field && <ReopenDialog structureId={field.structureId} event={reopening} tz={tz} onClose={() => setReopening(null)} />}
       {revoking && <RevokeDialog key={revoking.id} delegationId={revoking.id} slots={revoking.slots} onClose={() => setRevoking(null)} />}
     </GestoreFrame>
   );
