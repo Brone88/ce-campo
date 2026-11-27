@@ -156,9 +156,9 @@ export function GestoreCalendar() {
       }
     }
     for (const [d, info] of dayInfo) info.wideClosed = (liveCount.get(d) ?? 0) > 0 && liveCount.get(d) === (wideCount.get(d) ?? 0);
-    // vista giorno: anche le fasce affidate si scelgono (solo per «Segna chiuso»)
+    // anche le fasce affidate si scelgono, in vista giorno e settimana (solo per «Segna chiuso»)
     const selectableKeys = new Set(wideKeys);
-    if (!week) for (const [k, s] of slotByKey) if (s.state === "DELEGATED_FREE" && !ended.has(k)) selectableKeys.add(k);
+    for (const [k, s] of slotByKey) if (s.state === "DELEGATED_FREE" && !ended.has(k)) selectableKeys.add(k);
     const hasClosedCells = Object.values(states).includes("closed");
     return { slotByKey, states, columns, rows, dayInfo, selectableKeys, hasClosedCells };
   }, [cal.data, tz, week, from, anchor, field?.name, t]);
@@ -214,8 +214,8 @@ export function GestoreCalendar() {
   // un giorno già chiuso per tutta la struttura non cambia nulla: in vista conta il valore vivo, fuori vista quello salvato
   const isWideClosed = (d: string, r: DayPick) => (d >= from && d <= to && grid.dayInfo.has(d) ? grid.dayInfo.get(d)!.wideClosed : r.wideClosed);
   const closeDays = asDays(dayPicks.filter(([d, r]) => !isWideClosed(d, r)));
-  // vista settimana: «Segna chiuso» guarda solo i giorni, mai le celle
-  const closeSlotRanges = week ? [] : mergeSlots(selectedPicks.filter((p) => (p.state === "unknown" || p.state === "verified" || p.state === "delegated") && outsideDays(p) && notEnded(p)).map((p) => p.slot));
+  // stessa regola in vista giorno e settimana: fasce da verificare, verificate o affidate, fuori dai giorni scelti e non finite, unite in intervalli
+  const closeSlotRanges = mergeSlots(selectedPicks.filter((p) => (p.state === "unknown" || p.state === "verified" || p.state === "delegated") && outsideDays(p) && notEnded(p)).map((p) => p.slot));
   // «Riapri»: per i giorni nella vista conta il campo mostrato adesso (chiusure di tutta la struttura o di un campo); fuori vista, il valore salvato
   const reopenDays = asDays(dayPicks.filter(([d, r]) => (d >= from && d <= to && grid.dayInfo.has(d) ? grid.dayInfo.get(d)!.hasClosed : r.hasClosed)));
   const reopenSlotRanges = mergeSlots(selectedPicks.filter((p) => p.state === "closed" && outsideDays(p) && notEnded(p)).map((p) => p.slot));
