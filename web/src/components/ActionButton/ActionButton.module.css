@@ -46,7 +46,9 @@
   color: var(--color-on-primary);
 }
 
+/* Il bordo scuro distingue il secondario dal disabilitato, che ha quasi lo stesso fondo e il bordo trasparente. */
 .secondary {
+  border-color: var(--color-booked-rule);
   background: var(--color-section);
   color: var(--color-text);
 }
@@ -63,6 +65,7 @@
 }
 
 .secondary.danger {
+  border-color: var(--color-danger);
   color: var(--color-danger);
 }
 
