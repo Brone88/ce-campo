@@ -212,7 +212,7 @@ async function playerBlock(t: TurnCtx): Promise<string> {
   const lines = [`Utente: ${firstNameOf({ firstName: user?.firstName, name: fullName })}. Nome completo: ${fullName}. Può prenotare: ${canBook ? "sì" : `no (mancano: ${Array.isArray(missing) ? missing.join(", ") : "?"})`}.`];
   if (prefs) {
     lines.push(
-      `Preferenze: sport ${prefs.footballType ? `calcio a ${prefs.footballType}` : "non impostato"}, raggio ${prefs.radiusKm} km, budget ${prefs.maxPriceCents != null ? `max ${euro(prefs.maxPriceCents)}` : "nessun limite"}, prenotazione ${prefs.automaticBookingDefault ? "automatica" : "manuale"}, posizione ${prefs.homeLat != null ? (prefs.homeLabel ?? "impostata") : "non impostata"}, ${prefs.orderedStructureIds.length} strutture in ordine di preferenza, ${prefs.excludedStructureIds.length} escluse.`,
+      `Preferenze: sport ${prefs.footballType ? `calcio a ${prefs.footballType}` : "non impostato"}, raggio ${prefs.radiusKm} km, budget ${prefs.maxPriceCents != null ? `max ${euro(prefs.maxPriceCents)}` : "nessun limite"}, prenotazione ${prefs.automaticBookingDefault ? "automatica" : "manuale"}, posizione ${prefs.homeLat != null ? (prefs.homeLabel ?? "impostata") : "non impostata"}, strutture del profilo: ${prefs.orderedStructureIds.length} in ordine di preferenza, ${prefs.excludedStructureIds.length} escluse (le applica preview_search: non chiederle).`,
     );
   } else {
     lines.push("Preferenze: nessuna ancora impostata.");

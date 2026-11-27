@@ -66,7 +66,7 @@ export const playerTools = [
     name: "draft_search",
     roles: ["player"],
     description:
-      "Aggiorna la bozza di ricerca con ciò che l'utente ha detto (date e orari locali Europe/Rome). Restituisce la bozza e i dati ancora mancanti. Non cerca e non prenota nulla.",
+      "Aggiorna la bozza di ricerca con ciò che l'utente ha detto (date e orari locali Europe/Rome). Restituisce la bozza e i dati ancora mancanti. Non cerca e non prenota nulla. Con ready:true chiama subito preview_search.",
     parameters: obj({
       date: str("Data YYYY-MM-DD (risolvi 'venerdi', 'domani' dalla data odierna)"),
       time: str("Ora di inizio HH:MM (24h)"),
@@ -167,14 +167,18 @@ export const playerTools = [
       const r = await draftToSearch(t, d);
       const { prefs } = await playerContext(t.user.id);
       const hasHome = prefs?.homeLat != null && prefs?.homeLng != null;
+      const locationNote = d.nearMe && !hasHome ? "posizione non impostata: chiedi l’indirizzo e usa set_home_location" : undefined;
+      const ready = !("missing" in r);
+      const clean = ready && !unknownStructures.length && !ambiguousStructures.length && !locationNote && !notReady;
       return {
         draft: publicDraft(d),
         missing: "missing" in r ? r.missing : [],
-        ready: !("missing" in r),
+        ready,
         starts: "startAt" in r ? slotLabel(r.startAt, new Date(r.startAt.getTime() + 90 * 60_000)) : null,
-        locationNote: d.nearMe && !hasHome ? "posizione non impostata: chiedi l’indirizzo e usa set_home_location" : undefined,
+        locationNote,
         ...(unknownStructures.length ? { unknownStructures } : {}),
         ...(ambiguousStructures.length ? { ambiguousStructures } : {}),
+        ...(clean ? { next: "chiama ora preview_search in questa stessa risposta, prima di scrivere al giocatore: strutture e modalità le decide il profilo, non chiederle" } : {}),
         ...(notReady ? { alternativesNotApplied: "mancano dati della bozza o la ricerca non è valida: completa i dati e riprova" } : {}),
       };
     },
@@ -235,7 +239,7 @@ export const playerTools = [
     name: "preview_search",
     roles: ["player"],
     description:
-      "Se il giocatore ha nominato strutture, prima gli propone le alternative del profilo (status alternatives_offered: aspetta la sua risposta); poi mostra modalità e lista dei campi e chiede conferma (status confirm_shown). Obbligatorio prima di start_search. Non avvia nulla.",
+      "Mostra al giocatore modalità e lista dei campi e chiede conferma (status confirm_shown). Va chiamato appena draft_search risponde ready:true, senza altre domande: le strutture e la modalità vengono dal profilo. Solo se il giocatore ha nominato lui delle strutture può prima proporre le alternative del profilo (status alternatives_offered: aspetta la risposta). Obbligatorio prima di start_search. Non avvia nulla.",
     parameters: obj({ mode: oneOf(["auto", "manual"], "Modalità solo per questa ricerca (se l'utente la chiede)") }),
     schema: z.object({ mode: z.enum(["auto", "manual"]).optional() }).strict(),
     async run(t, a) {

@@ -180,6 +180,40 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     expect(draft.structures).toBeUndefined();
   });
 
+  it("draft_search carries `next` (call preview_search now) only when ready with a clean draft", async () => {
+    const { p } = await setup();
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true } }] }),
+      () => ({ text: "Ok." }),
+    ]);
+    await say(p.id, "domani alle 21");
+    expect(fake.outputs[1]).toContain("ready\\\":true");
+    expect(fake.outputs[1]).toContain("chiama ora preview_search in questa stessa risposta");
+  });
+
+  it("draft_search has no `next` with unknownStructures", async () => {
+    const { p } = await setup();
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true, structures: ["Nessuna Struttura"] } }] }),
+      () => ({ text: "Quale intendi?" }),
+    ]);
+    await say(p.id, "voglio giocare al campo");
+    expect(fake.outputs[1]).toContain("unknownStructures");
+    expect(fake.outputs[1]).not.toContain("chiama ora preview_search");
+  });
+
+  it("draft_search has no `next` with a locationNote (near_me without a home location)", async () => {
+    const { p } = await setup();
+    await db.update(schema.playerPrefs).set({ homeLat: null, homeLng: null }).where(eq(schema.playerPrefs.userId, p.id));
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true } }] }),
+      () => ({ text: "Dove sei?" }),
+    ]);
+    await say(p.id, "vicino a me domani alle 21");
+    expect(fake.outputs[1]).toContain("locationNote");
+    expect(fake.outputs[1]).not.toContain("chiama ora preview_search");
+  });
+
   it("no structure named: straight to the confirm with the profile list (no picker)", async () => {
     const { p } = await setup();
     fakeOpenAI([
