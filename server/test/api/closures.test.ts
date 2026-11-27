@@ -37,6 +37,21 @@ describe("/api/gestore/closures", () => {
     expect((await as(other.s.gestoreId).post("/api/gestore/closures/reopen").send({ structureId: x.s.id, ranges: [range(3)] })).status).toBe(403);
   });
 
+  it("un intervallo tutto fuori dall'orario di gioco (23:30-02:00): 422 invalid_interval su chiusura, anteprima e riapertura", async () => {
+    const x = await setup();
+    const day = range(6);
+    const night = { from: new Date(Date.parse(day.to) + 30 * 60_000).toISOString(), to: new Date(Date.parse(day.to) + 180 * 60_000).toISOString() };
+    const morning = { from: new Date(Date.parse(day.from) - 5 * 3_600_000).toISOString(), to: new Date(Date.parse(day.from) - 2 * 3_600_000).toISOString() };
+    for (const path of ["", "/preview", "/reopen"]) {
+      const m = await as(x.s.gestoreId).post(`/api/gestore/closures${path}`).send({ structureId: x.s.id, ranges: [morning] });
+      expect(m.status).toBe(422);
+      expect(m.body.error).toBe("invalid_interval");
+      const r = await as(x.s.gestoreId).post(`/api/gestore/closures${path}`).send({ structureId: x.s.id, ranges: [night] });
+      expect(r.status).toBe(422);
+      expect(r.body.error).toBe("invalid_interval");
+    }
+  });
+
   it("validazione: 422 su intervallo invertito, sovrapposti fusi, 400 su corpo errato, nessun massimo", async () => {
     const x = await setup();
     const a = range(4);

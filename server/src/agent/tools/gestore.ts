@@ -1,7 +1,7 @@
 /** Strumenti del gestore. Ogni scrittura e preceduta da una proposta e da una conferma esplicita. */
 import { z } from "zod";
 import { otherDetailsMissing } from "../../domain/conflict";
-import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewClosure, previewDelegation, dayRange, eventFlags, groupRuns, mergeRanges, type DelegationPreview } from "../../domain";
+import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewClosure, previewDelegation, dayRange, eventFlags, groupRuns, type DelegationPreview } from "../../domain";
 import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { cleanEventNote } from "../../domain/external";
@@ -150,7 +150,7 @@ export const gestoreTools = [
       proposal_id: str("Solo per confermare una proposta già mostrata"),
     }),
     schema: z
-      .object({ field_id: UUID.optional(), date: YMD.optional(), from_time: HM.optional(), to_time: HM.optional(), note: z.string().max(200).optional(), proposal_id: z.string().optional() })
+      .object({ field_id: UUID.optional(), date: YMD.optional(), from_time: HM.optional(), to_time: HM.optional(), note: z.string().max(300).optional(), proposal_id: z.string().optional() })
       .strict(),
     async run(t, a) {
       if (a.proposal_id) {
@@ -211,7 +211,7 @@ export const gestoreTools = [
     schema: z
       .object({
         days: z.array(z.object({ date: YMD, from_time: HM.optional(), to_time: HM.optional() }).strict()).min(1).optional(),
-        note: z.string().max(200).optional(),
+        note: z.string().max(300).optional(),
         structure: z.string().max(200).optional(),
         proposal_id: z.string().optional(),
       })
@@ -220,7 +220,7 @@ export const gestoreTools = [
       if (a.proposal_id) {
         if (requireAuth(t, `closure:${a.proposal_id}`)) return { status: "authorization_required", hint: "mostra prima la proposta e attendi la conferma" };
         const r = await confirmClosure(t, a.proposal_id);
-        return { status: r.ok ? "done" : "refused", message: r.text };
+        return { status: r.nothingToClose ? "already_closed" : r.ok ? "done" : "refused", message: r.text };
       }
       if (!a.days?.length) return { status: "missing_details", missing: ["days"] };
       const structs = await gestoreStructures(t.user.structureIds);
@@ -250,6 +250,11 @@ export const gestoreTools = [
         return { status: "no_active_fields" };
       }
       if (preview.status !== "applied") return { status: "invalid_interval", reason: preview.reason };
+      // tutto gia chiuso: nessuna proposta, solo il testo
+      if (preview.changes === false) {
+        t.widgets.push({ type: "info", text: CLOSURE_COPY.alreadyClosed });
+        return { status: "already_closed", message: CLOSURE_COPY.alreadyClosed };
+      }
       const cancelled = preview.bookings ?? [];
       const id = newId();
       t.conv.scope.proposals[id] = { kind: "closure", id, structureId: structure.id, ranges: ranges.map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })), note, createdAt: new Date().toISOString() };

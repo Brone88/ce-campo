@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { World, answer, closeDb, db, gestoreActor, hasDb, migrateOnce, optionState, resetConfig, schema, search, slot, stateOf } from "./helpers";
-import { getActiveSearch, recordExternalEvent } from "../../src/domain";
+import { closeStructure, dayRange, getActiveSearch, recordExternalEvent } from "../../src/domain";
 import { handleTurn, type TurnResult } from "../../src/agent";
 import { agentInboundText } from "../../src/agent/channels";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
@@ -231,10 +231,8 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     expect(await searchRanks(p.id)).toEqual([A.id]);
   });
 
-  it("a search that is born closed (its only structure is occupied) answers «Nessuna disponibilità» with the proposal and keeps the draft", async () => {
+  it("a search that is born closed (its only structure is occupied after the recap) answers «Nessuna disponibilità» with the proposal and keeps the draft", async () => {
     const { A, p } = await setup();
-    const at = new Date(`${DAY}T19:00:00.000Z`);
-    await recordExternalEvent({ structureId: A.id, fieldId: (await db.select().from(schema.fields).where(eq(schema.fields.structureId, A.id)))[0]!.id, from: at, to: new Date(at.getTime() + 90 * 60_000), actor: gestoreActor(A.gestoreId) });
     fakeOpenAI(draftNamed(A.name));
     await say(p.id, "Antistadio domani alle 21");
     fakeOpenAI([
@@ -244,6 +242,9 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     ]);
     const r2 = await say(p.id, "no");
     const confirm = widget(r2, "search_confirm")!;
+    // occupata dopo il riepilogo (prima, la struttura sarebbe gia segnata «Non disponibile» nel riepilogo)
+    const at = new Date(`${DAY}T19:00:00.000Z`);
+    await recordExternalEvent({ structureId: A.id, fieldId: (await db.select().from(schema.fields).where(eq(schema.fields.structureId, A.id)))[0]!.id, from: at, to: new Date(at.getTime() + 90 * 60_000), actor: gestoreActor(A.gestoreId) });
     const r3 = await click(p.id, confirm.action.id);
     const reply = assistant(r3);
     expect(reply.text).toContain("non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con un altro orario?");
@@ -562,11 +563,11 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
 
   it("pwa: the chosen list is written back to the draft: after Nessuna disponibilità the next confirm keeps it", async () => {
     const { A, p } = await setup();
-    const at = new Date(`${DAY}T19:00:00.000Z`);
-    await recordExternalEvent({ structureId: A.id, fieldId: (await db.select().from(schema.fields).where(eq(schema.fields.structureId, A.id)))[0]!.id, from: at, to: new Date(at.getTime() + 90 * 60_000), actor: gestoreActor(A.gestoreId) });
     fakeOpenAI(plainScript());
     const r = await pwaSay(p.id, "domani alle 21");
-    // only A (occupied): the search is born closed
+    // only A (occupied after the recap): the search is born closed
+    const at = new Date(`${DAY}T19:00:00.000Z`);
+    await recordExternalEvent({ structureId: A.id, fieldId: (await db.select().from(schema.fields).where(eq(schema.fields.structureId, A.id)))[0]!.id, from: at, to: new Date(at.getTime() + 90 * 60_000), actor: gestoreActor(A.gestoreId) });
     await pwaClick(p.id, widget(r, "search_confirm")!.action.id, { structureIds: [idOf(itemsOf(r), A.name)] });
     expect(await getActiveSearch(p.id)).toBeUndefined();
     const scope = await agentScope(p.id);
@@ -575,8 +576,11 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     fakeOpenAI([() => ({ calls: [{ name: "preview_search", args: {} }] }), () => ({ text: "Ok." })]);
     const r2 = await pwaSay(p.id, "riproviamo");
     const again = itemsOf(r2);
-    expect(again[0]!.title).toBe(A.name);
-    expect(again.filter((i) => i.checked).map((i) => i.title)).toEqual([A.name]);
+    // A e' ora occupata nello slot: resta nella lista ma in fondo, non spuntata, «Non disponibile»
+    const mine = again.find((i) => i.title === A.name)!;
+    expect(mine.checked).toBe(false);
+    expect(mine.status).toBe("Non disponibile");
+    expect(again[again.length - 1]!.title).toBe(A.name);
   });
 
   it("pwa: the profile excludes everything: the confirm still shows every structure, all unchecked, and cannot start until one is checked", async () => {
@@ -621,5 +625,128 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     expect(ChatActionInputSchema.safeParse({ automatic: true, structureIds: ["11111111-1111-4111-8111-111111111111"] }).success).toBe(true);
     expect(ChatActionInputSchema.safeParse({ automatic: "si" }).success).toBe(false);
     expect(ChatActionInputSchema.safeParse({ other: 1 }).success).toBe(false);
+  });
+
+  /* ───────── strutture chiuse o non disponibili nello slot (Trello #82) ───────── */
+
+  const TIMES = { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" };
+  const sayText = async (userId: string, text: string) => {
+    const r = await agentInboundText({ channel: "telegram", user: { id: userId, role: "player" }, externalKey: `t-${userId}`, text });
+    return r && "text" in r ? (r.text ?? "") : "";
+  };
+  const closeAt = (s: { id: string; gestoreId: string }, note?: string) => closeStructure({ structureId: s.id, ranges: [dayRange(DAY, TIMES)!], ...(note ? { note } : {}), actor: gestoreActor(s.gestoreId) });
+  const occupyAt = async (s: { id: string; gestoreId: string }) => {
+    const at = new Date(`${DAY}T19:00:00.000Z`);
+    for (const f of await db.select().from(schema.fields).where(eq(schema.fields.structureId, s.id))) await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: at, to: new Date(at.getTime() + 90 * 60_000), actor: gestoreActor(s.gestoreId) });
+  };
+
+  it("pwa: le strutture chiuse o non disponibili vanno in fondo, non spuntate, con lo stato; fuori da recap.structureIds, dentro recap.offered; il risultato dello strumento le elenca", async () => {
+    const { A, B, C, D, p } = await setup();
+    await closeAt(B, "Ferie");
+    await occupyAt(D);
+    const fake = fakeOpenAI(plainScript());
+    const r = await pwaSay(p.id, "domani alle 21");
+    const items = itemsOf(r);
+    expect(items.map((i) => [i.title, i.checked, i.status])).toEqual([
+      [C.name, true, undefined],
+      [A.name, true, undefined],
+      [B.name, false, "Chiuso · Ferie"],
+      [D.name, false, "Non disponibile"],
+    ]);
+    expect(items[2]!.subtitle).toBe("Chiuso · Ferie");
+    const scope = await agentScope(p.id);
+    expect(scope.recap!.structureIds).toEqual([C.id, A.id]);
+    expect(scope.recap!.offered).toEqual([B.id, C.id, D.id, A.id]);
+    expect(fake.outputs[2]).toContain("confirm_shown");
+    expect(fake.outputs[2]).toContain("Chiuso · Ferie");
+    expect(fake.outputs[2]).toContain("Non disponibile");
+    // una «sì» scritta avvia solo quelle con posto
+    fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Sto verificando." })]);
+    await pwaSay(p.id, "sì");
+    expect(await searchRanks(p.id)).toEqual([C.id, A.id]);
+  });
+
+  it("pwa: tutte non disponibili: la stessa scheda con tutte le voci senza spunta, esito all_unavailable, nessuna ricerca parte", async () => {
+    const { A, B, C, D, p } = await setup();
+    await closeAt(A);
+    await closeAt(B, "Ferie");
+    await occupyAt(C);
+    await occupyAt(D);
+    const fake = fakeOpenAI(plainScript());
+    const r = await pwaSay(p.id, "domani alle 21");
+    const confirm = widget(r, "search_confirm")!;
+    expect(confirm.items!.map((i) => [i.title, i.checked, i.status])).toEqual([
+      [B.name, false, "Chiuso · Ferie"],
+      [C.name, false, "Non disponibile"],
+      [D.name, false, "Non disponibile"],
+      [A.name, false, "Chiuso"],
+    ]);
+    expect(fake.outputs[2]).toContain("all_unavailable");
+    expect((await agentScope(p.id)).recap!.structureIds).toEqual([]);
+    const r2 = await pwaClick(p.id, confirm.action.id, { structureIds: [A.id] });
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+    void r2;
+  });
+
+  it("testo: prima le strutture con posto (tag per posizione fra queste), poi «• Nome (stato)» senza avvisi; la «sì» avvia solo quelle con posto", async () => {
+    const { A, B, C, D, p } = await setup();
+    await closeAt(B, "Ferie");
+    await occupyAt(C);
+    const fake = fakeOpenAI(plainScript());
+    const reply = { text: await sayText(p.id, "domani alle 21") };
+    const lines = reply.text.split(String.fromCharCode(10));
+    const at = (name: string) => lines.findIndex((l) => l.startsWith(`• ${name}`));
+    expect(lines[at(D.name)]).toContain("Prima preferenza effettiva");
+    expect(lines[at(A.name)]).toContain("Alternativa");
+    expect(lines[at(B.name)]).toBe(`• ${B.name} (Chiuso · Ferie)`);
+    expect(lines[at(C.name)]).toBe(`• ${C.name} (Non disponibile)`);
+    expect(at(D.name)).toBeLessThan(at(A.name));
+    expect(at(A.name)).toBeLessThan(at(B.name));
+    // due con posto: nessuna riga «Sono in ordine di preferenza.» (conta solo chi ha posto)
+    expect(reply.text).not.toContain("Sono in ordine di preferenza.");
+    expect(fake.outputs[2]).toContain("confirm_shown");
+    expect((await agentScope(p.id)).recap!.structureIds).toEqual([D.id, A.id]);
+    fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Sto verificando." })]);
+    await sayText(p.id, "sì");
+    expect(await searchRanks(p.id)).toEqual([D.id, A.id]);
+  });
+
+  it("testo: tutte non disponibili: l'elenco con gli stati e la frase che chiede un altro giorno o un'altra ora, nessuna conferma", async () => {
+    const { A, B, C, D, p } = await setup();
+    for (const s of [A, B, C, D]) await closeAt(s);
+    const fake = fakeOpenAI(plainScript());
+    const reply = { text: await sayText(p.id, "domani alle 21") };
+    expect(reply.text).toContain("Nessuna struttura è disponibile in questo orario. Dimmi un altro giorno o un'altra ora.");
+    expect(reply.text).toContain(`• ${B.name} (Chiuso)`);
+    expect(reply.text).not.toContain("Va bene?");
+    expect(fake.outputs[2]).toContain("all_unavailable");
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+  });
+
+  it("testo, step (a): le alternative non disponibili non si propongono; la struttura nominata e' elencata con lo stato e non si cerca", async () => {
+    const { A, B, C, D, p } = await setup();
+    await closeAt(B, "Ferie");
+    fakeOpenAI(draftNamed(A.name));
+    const r1 = await say(p.id, "Antistadio domani alle 21");
+    const picker = widget(r1, "structure_picker")!;
+    expect(picker.items.map((i) => i.title)).toEqual([A.name, C.name, D.name]);
+    // la nominata chiusa: resta in elenco con lo stato, non e' cercata
+    await closeAt(A);
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true, structures: [A.name], alternatives: "reset" } }] }),
+      () => ({ calls: [{ name: "preview_search", args: {} }] }),
+      () => ({ text: "" }),
+    ]);
+    const r2 = await say(p.id, "solo Antistadio, riproviamo");
+    const picker2 = widget(r2, "structure_picker");
+    expect(picker2).toBeDefined();
+    expect(picker2!.items.map((i) => [i.title, i.status, i.checked])).toEqual([
+      [A.name, "Chiuso", false],
+      [C.name, undefined, true],
+      [D.name, undefined, true],
+    ]);
+    const out = fake.outputs[2]!;
+    expect(out).toContain("alternatives_offered");
+    expect(out).toContain(JSON.stringify({ name: A.name, status: "Chiuso" }).replace(/"/g, '\\"'));
   });
 });

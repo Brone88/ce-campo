@@ -1,5 +1,5 @@
 /** Giocatore: catalogo, ricerche, opzioni, prenotazioni, alternative di conflitto (docs/01, 02 §7.2). */
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { Router, type Request } from "express";
 import { z } from "zod";
 import { AcceptAlternativeSchema, SearchRequestSchema, type SearchRequest } from "@cecampo/shared";
@@ -87,16 +87,37 @@ const addressOf = (s: StructureRow) => ({
   entranceNotes: s.entranceNotes,
 });
 type ConflictRow = typeof conflicts.$inferSelect;
+/**
+ * Prenotazioni annullate perche' un evento chiuso del gestore (chiusura della struttura o di un campo) le ha coperte:
+ * il conflitto e' nato da `markBusy` (l'audit porta l'id dell'evento) e la fonte dell'evento non e' `conflict_report`.
+ * Il motivo «Chiusura» di «Segnala variazione» non conta: l'ha scelto il gestore sulla singola prenotazione.
+ */
+export async function closureCancelledIds(ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const audits = await db
+    .select({ bookingId: schema.eventsAudit.entityId, eventId: sql<string | null>`${schema.eventsAudit.payload}->>'externalEventId'` })
+    .from(schema.eventsAudit)
+    .where(and(eq(schema.eventsAudit.entityType, "booking"), eq(schema.eventsAudit.type, "booking.conflict.reported"), inArray(schema.eventsAudit.entityId, ids)));
+  const withEvent = audits.filter((a) => !!a.eventId);
+  if (withEvent.length === 0) return new Set();
+  const evs = await db
+    .select({ id: schema.externalEvents.id })
+    .from(schema.externalEvents)
+    .where(and(inArray(schema.externalEvents.id, withEvent.map((a) => a.eventId!)), eq(schema.externalEvents.kind, "closed"), or(isNull(schema.externalEvents.source), ne(schema.externalEvents.source, "conflict_report"))));
+  const ok = new Set(evs.map((e) => e.id));
+  return new Set(withEvent.filter((a) => ok.has(a.eventId!) && a.bookingId).map((a) => a.bookingId!));
+}
+
 /** Blocco «annullamento» delle viste prenotazione: chi, perche', e il motivo scritto dalla struttura (null se non annullata). */
-export function cancellationOf(b: BookingRow, cf: ConflictRow | null) {
+export function cancellationOf(b: BookingRow, cf: ConflictRow | null, fromClosure = false) {
   if (b.status !== "CANCELLED") return null;
   return {
     by: b.cancelledBy,
     reason: b.cancelReason,
-    structureReason: cf && (b.cancelReason === "conflict" || b.cancelReason === "replaced" || b.cancelReason === "structure") && cf.reasonCode ? { code: cf.reasonCode, details: cf.details } : null,
+    structureReason: cf && (b.cancelReason === "conflict" || b.cancelReason === "replaced" || b.cancelReason === "structure") && cf.reasonCode ? { code: cf.reasonCode, details: cf.details, fromClosure } : null,
   };
 }
-function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflict: ConflictRow | null | undefined, cancelledAfterConflict: boolean, notes: Array<{ id: string; text: string; createdAt: string }>, retrySearchAvailable = false, moveRequest: MoveRequestView | null = null) {
+function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflict: ConflictRow | null | undefined, cancelledAfterConflict: boolean, notes: Array<{ id: string; text: string; createdAt: string }>, retrySearchAvailable = false, moveRequest: MoveRequestView | null = null, fromClosure = false) {
   return {
     id: b.id,
     code: b.code,
@@ -115,7 +136,7 @@ function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflic
     conflict: conflict ? { id: conflict.id, status: conflict.status, reason: conflict.reason, reasonCode: conflict.reasonCode, details: conflict.details } : null,
     // annullata perché la giocatrice non ha autorizzato nessuna alternativa dopo il problema della struttura
     cancelledAfterConflict: cancelledAfterConflict && b.cancelReason !== "player",
-    cancellation: cancellationOf(b, conflict ?? null),
+    cancellation: cancellationOf(b, conflict ?? null, fromClosure),
     notes,
     // «Cerca un altro campo» (S3b): annullata dalla struttura, prima dell'inizio, una sola volta, con altre strutture da provare
     retrySearchAvailable,
@@ -146,7 +167,7 @@ export async function loadBookingView(bookingId: string) {
   // l'ultimo conflitto in qualsiasi stato: serve anche a prenotazioni annullate, per mostrare il motivo
   const [cf] = await db.select().from(conflicts).where(eq(conflicts.bookingId, bookingId)).orderBy(desc(conflicts.reportedAt)).limit(1);
   const declined = row.b.status === "CANCELLED" && (await declinedBookingIds([bookingId])).has(bookingId);
-  return { row, view: bookingJson(row.b, row.s, row.fName, cf ?? null, declined, await activeNotesOf(bookingId), (await retryOfferFor(row.b)).length > 0, await pendingMoveRequestOf(bookingId)) };
+  return { row, view: bookingJson(row.b, row.s, row.fName, cf ?? null, declined, await activeNotesOf(bookingId), (await retryOfferFor(row.b)).length > 0, await pendingMoveRequestOf(bookingId), (await closureCancelledIds([bookingId])).has(bookingId)) };
 }
 
 const idemKey = (req: Request, userId: string): string | undefined => {
@@ -308,12 +329,13 @@ export function playerRouter(): Router {
       : [];
     const notesOf = (bookingId: string) => noteRows.filter((n) => n.bookingId === bookingId).map((n) => ({ id: n.id, text: n.text, createdAt: n.createdAt.toISOString() }));
     const moves = await pendingMoveRequestsOf(rows.map((x) => x.b.id));
+    const fromClosure = await closureCancelledIds(cancelledIds);
     res.json({
       bookings: await Promise.all(
         rows.map(async (x) => {
           const cf = latest.get(x.b.id) ?? null;
           const retry = x.b.cancelReason === "structure" ? (await retryOfferFor(x.b)).length > 0 : false;
-          return { ...bookingJson(x.b, x.s, x.fName, null, declined.has(x.b.id), notesOf(x.b.id), retry, moves.get(x.b.id) ?? null), cancellation: cancellationOf(x.b, cf) };
+          return { ...bookingJson(x.b, x.s, x.fName, null, declined.has(x.b.id), notesOf(x.b.id), retry, moves.get(x.b.id) ?? null), cancellation: cancellationOf(x.b, cf, fromClosure.has(x.b.id)) };
         }),
       ),
     });

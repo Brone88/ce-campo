@@ -246,10 +246,21 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(2, 15), to: slot(2, 19), kind: "closed", actor });
     expect(await reopenClosure({ structureId: x.s.id, ranges: [{ from: slot(2, 16), to: slot(2, 17) }], actor })).toEqual({ status: "applied" });
     const lines = formatForChat(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS }), false);
-    expect(lines.filter((l) => l.startsWith("Campo di marte segnato chiuso")).sort()).toEqual([
+    // la lista intera: il resto ancora chiuso e la riapertura detta per campo, mai «Struttura riaperta»
+    expect([...lines].sort()).toEqual([
+      "Campo di marte riaperto mercoledì 3 giugno dalle 16:00 alle 17:00",
       "Campo di marte segnato chiuso mercoledì 3 giugno dalle 15:00 alle 16:00",
       "Campo di marte segnato chiuso mercoledì 3 giugno dalle 17:00 alle 19:00",
     ]);
+    expect(lines.join(" ")).not.toContain("Struttura riaperta");
+  });
+
+  it("chiusura di un campo e riapertura completa nella finestra: nessuna riga (si annullano), nemmeno «Campo riaperto»", async () => {
+    const x = await setup();
+    const actor = gestoreActor(x.s.gestoreId);
+    await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(2, 15), to: slot(2, 19), kind: "closed", actor });
+    expect(await reopenClosure({ structureId: x.s.id, ranges: [{ from: slot(2, 15), to: slot(2, 19) }], actor })).toEqual({ status: "applied" });
+    expect(formatForChat(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS }), false)).toEqual([]);
   });
 
   it("riapertura di un giorno chiuso solo in parte: il registro dice le ore riaperte davvero, non il giorno chiesto", async () => {
@@ -428,7 +439,7 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     expect(await voiceOf(x.s)).toEqual([]);
 
     // la chiusura detta al telefono (occupazione chiusa sull'orario della prenotazione) e l'annullamento per chiusura
-    const ev = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: plus(x.start, -600), to: plus(x.start, -540), kind: "closed", actor: voiceActor(x.s.gestoreId) });
+    const ev = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: plus(x.start, -300), to: plus(x.start, -240), kind: "closed", actor: voiceActor(x.s.gestoreId) });
     expect(ev.status).toBe("applied");
     const cf = await reportConflict({ bookingId: x.b.id, reason: "closure", actor: voiceActor(x.s.gestoreId) });
     expect(cf.status).toBe("applied");
@@ -441,7 +452,7 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
 
   it("una chiusura che ha fatto annullare una prenotazione resta una riga a se': non e' assorbita dall'annullamento", async () => {
     const x = await booked();
-    const ev = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: plus(x.start, -600), to: plus(x.start, -540), kind: "closed", actor: voiceActor(x.s.gestoreId) });
+    const ev = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: plus(x.start, -300), to: plus(x.start, -240), kind: "closed", actor: voiceActor(x.s.gestoreId) });
     await audit(db, { type: "booking.conflict.reported", entityType: "booking", entityId: x.b.id, actorRole: "gestore", channel: "voice", structureId: x.s.id, payload: { conflictId: randomUUID(), reason: "closure", externalEventId: ev.eventId } });
     const got = await voiceOf(x.s);
     expect(got.map((g) => g.type).sort()).toEqual(["booking.conflict.reported", "external.booking.recorded"]);

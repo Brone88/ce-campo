@@ -12,6 +12,7 @@ import { canActOnStructure } from "./access";
 import type { Actor, CommandResult } from "./commands";
 import { evaluateOptionTx } from "./availability";
 import { openConflict } from "./conflict";
+import { normalizeRanges } from "./closure";
 import { closeCheckOps } from "./arbitration";
 import { declineRequestsOnSlotInTx, pendingTargetFields } from "./change-requests";
 import { closeOp, openOp } from "./metering";
@@ -252,12 +253,21 @@ export type RecordExternalEventResult = CommandResult & {
   conflictBookingIds?: string[];
 };
 
+/** Intervalli di una chiusura normalizzati sugli orari della struttura; null se non resta niente da chiudere. */
+async function closedPieces(structureId: string, from: Date, to: Date) {
+  const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, structureId));
+  return normalizeRanges([{ from, to }], st);
+}
+
 /** UC16: the gestore communicates an external occupation. */
 export async function recordExternalEvent(input: RecordExternalEventInput): Promise<RecordExternalEventResult> {
   if (!(input.from < input.to)) return { status: "rejected", reason: "invalid_interval" };
   const [field] = await db.select().from(fields).where(eq(fields.id, input.fieldId));
   if (!field || field.structureId !== input.structureId) return { status: "rejected", reason: "field_not_in_structure" };
   if (!(await canActOnStructure(input.actor, input.structureId))) return { status: "rejected", reason: "forbidden" };
+  // una chiusura rispetta l'invariante (serie di giorni interi o fascia di un solo giorno); fuori orario di gioco non c'e' niente da chiudere
+  const pieces = input.kind === "closed" ? await closedPieces(input.structureId, input.from, input.to) : [{ from: input.from, to: input.to }];
+  if (!pieces) return { status: "rejected", reason: "invalid_interval" };
 
   const op = await openOp("external_event", { structureId: input.structureId, actor: input.actor });
   // an event over a booking closes its pending move request, whose block can be on another field: locked together, in order
@@ -265,30 +275,35 @@ export async function recordExternalEvent(input: RecordExternalEventInput): Prom
     runTx(async (c) => {
       await lockFields(c.tx, [input.fieldId, ...(await pendingTargetFields({ fromFieldId: input.fieldId }))]);
       if (!(await claimKey(c.tx, input.idempotencyKey, "recordExternalEvent"))) return { status: "duplicate" } as RecordExternalEventResult;
-      const r = await markBusy(c, {
-        fieldId: input.fieldId,
-        structureId: input.structureId,
-        from: input.from,
-        to: input.to,
-        kind: input.kind ?? "busy",
-        source: "gestore",
-        note: input.note?.trim() || undefined,
-        // la nota di una chiusura arriva al giocatore come motivo
-        conflictDetails: input.kind === "closed" ? input.note?.trim() || undefined : undefined,
-        createdByUserId: input.actor.userId,
-        optionState: input.kind === "closed" ? "unavailable" : "external",
-        actor: input.actor,
-      });
-      await audit(c.tx, {
-        type: "external.booking.recorded",
-        entityType: "external_event",
-        entityId: r.eventId,
-        actorUserId: input.actor.userId,
-        actorRole: input.actor.role,
-        channel: input.actor.channel,
-        structureId: input.structureId,
-        payload: { fieldId: input.fieldId, from: input.from, to: input.to, kind: input.kind ?? "busy", conflicts: r.conflictBookingIds },
-      });
+      const done: Array<{ eventId: string; conflictBookingIds: string[] }> = [];
+      for (const piece of pieces) {
+        const r = await markBusy(c, {
+          fieldId: input.fieldId,
+          structureId: input.structureId,
+          from: piece.from,
+          to: piece.to,
+          kind: input.kind ?? "busy",
+          source: "gestore",
+          note: input.note?.trim() || undefined,
+          // la nota di una chiusura arriva al giocatore come motivo
+          conflictDetails: input.kind === "closed" ? input.note?.trim() || undefined : undefined,
+          createdByUserId: input.actor.userId,
+          optionState: input.kind === "closed" ? "unavailable" : "external",
+          actor: input.actor,
+        });
+        await audit(c.tx, {
+          type: "external.booking.recorded",
+          entityType: "external_event",
+          entityId: r.eventId,
+          actorUserId: input.actor.userId,
+          actorRole: input.actor.role,
+          channel: input.actor.channel,
+          structureId: input.structureId,
+          payload: { fieldId: input.fieldId, from: piece.from, to: piece.to, kind: input.kind ?? "busy", conflicts: r.conflictBookingIds },
+        });
+        done.push(r);
+      }
+      const r = { eventId: done[0]!.eventId, conflictBookingIds: [...new Set(done.flatMap((d) => d.conflictBookingIds))] };
       return { status: "applied", eventId: r.eventId, conflictBookingIds: r.conflictBookingIds } as RecordExternalEventResult;
     });
   const result = op ? await runInOperation(op, run) : await run();
@@ -450,6 +465,8 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
   if (!(await canActOnStructure(input.actor, ev.structureId))) return { status: "rejected", reason: "forbidden" };
   if (ev.releasedAt) return { status: "duplicate" };
   if (ev.source === MOVE_HOLD_SOURCE) return { status: "rejected", reason: "held_by_move_request" };
+  const pieces = input.kind === "closed" ? await closedPieces(ev.structureId, input.from, input.to) : [{ from: input.from, to: input.to }];
+  if (!pieces) return { status: "rejected", reason: "invalid_interval" };
 
   const op = await openOp("external_event", { structureId: ev.structureId, actor: input.actor });
   let reopened: string[] = [];
@@ -458,31 +475,36 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
       await lockFields(c.tx, [ev.fieldId, ...(await pendingTargetFields({ fromFieldId: ev.fieldId }))]);
       const [fresh] = await c.tx.select().from(externalEvents).where(eq(externalEvents.id, ev.id)).for("update");
       if (!fresh || fresh.releasedAt) return { status: "duplicate" } as UpdateExternalEventResult;
-      const r = await markBusy(c, {
-        fieldId: ev.fieldId,
-        structureId: ev.structureId,
-        from: input.from,
-        to: input.to,
-        kind: input.kind,
-        source: "gestore",
-        // una nota svuotata («») si salva vuota: il giocatore legge «Chiusura»
-        note: input.note?.trim() || undefined,
-        conflictDetails: input.kind === "closed" ? input.note?.trim() || undefined : undefined,
-        createdByUserId: input.actor.userId,
-        optionState: input.kind === "closed" ? "unavailable" : "external",
-        actor: input.actor,
-      });
+      const done: Array<{ eventId: string; conflictBookingIds: string[] }> = [];
+      for (const piece of pieces) {
+        const r = await markBusy(c, {
+          fieldId: ev.fieldId,
+          structureId: ev.structureId,
+          from: piece.from,
+          to: piece.to,
+          kind: input.kind,
+          source: "gestore",
+          // una nota svuotata («») si salva vuota: il giocatore legge «Chiusura»
+          note: input.note?.trim() || undefined,
+          conflictDetails: input.kind === "closed" ? input.note?.trim() || undefined : undefined,
+          createdByUserId: input.actor.userId,
+          optionState: input.kind === "closed" ? "unavailable" : "external",
+          actor: input.actor,
+        });
+        done.push(r);
+        await audit(c.tx, {
+          type: "external.booking.recorded",
+          entityType: "external_event",
+          entityId: r.eventId,
+          actorUserId: input.actor.userId,
+          actorRole: input.actor.role,
+          channel: input.actor.channel,
+          structureId: ev.structureId,
+          payload: { fieldId: ev.fieldId, from: piece.from, to: piece.to, kind: input.kind, conflicts: r.conflictBookingIds, replaces: ev.id },
+        });
+      }
       reopened = (await releaseInTx(c, fresh, input.actor)) ?? [];
-      await audit(c.tx, {
-        type: "external.booking.recorded",
-        entityType: "external_event",
-        entityId: r.eventId,
-        actorUserId: input.actor.userId,
-        actorRole: input.actor.role,
-        channel: input.actor.channel,
-        structureId: ev.structureId,
-        payload: { fieldId: ev.fieldId, from: input.from, to: input.to, kind: input.kind, conflicts: r.conflictBookingIds, replaces: ev.id },
-      });
+      const r = { eventId: done[0]!.eventId, conflictBookingIds: [...new Set(done.flatMap((d) => d.conflictBookingIds))] };
       return { status: "applied", eventId: r.eventId, conflictBookingIds: r.conflictBookingIds } as UpdateExternalEventResult;
     });
   const result = await (op ? runInOperation(op, run) : run());

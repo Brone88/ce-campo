@@ -16,6 +16,8 @@ export interface StructureListItem {
   locked?: boolean;
   /** Avvisi attivi della struttura (e dei suoi campi): sotto la riga, spenti con lei. */
   notices?: Notice[];
+  /** Struttura non scegliibile in questo orario («Chiuso», «Non disponibile»): è il sottotitolo intero, al posto di etichetta e meta. */
+  status?: string;
 }
 
 interface StructureListProps {
@@ -96,7 +98,7 @@ export function StructureList({ items, onChange, labels, numbering = "checked", 
             >
               <StructureCard
                 title={it.title}
-                subtitle={[tag, it.meta].filter(Boolean).join(" · ") || undefined}
+                subtitle={it.status ?? ([tag, it.meta].filter(Boolean).join(" · ") || undefined)}
                 visual={it.visual}
                 checked={it.checked}
                 number={number}

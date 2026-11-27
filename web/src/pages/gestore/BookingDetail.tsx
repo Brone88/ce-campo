@@ -99,8 +99,8 @@ export function GestoreBookingDetail() {
   const conflict = b.status === "CONFLICT_REPORTED";
   const cancelled = b.status === "CANCELLED";
   const structureReason = conflictReasonText(t, b.cancellation?.structureReason ? { code: b.cancellation.structureReason.code, details: b.cancellation.structureReason.details } : null, "gestore");
-  // chiusura della struttura (Trello #82): il motivo è quello scritto dal gestore, senza il prefisso «Chiusura: »
-  const closureReason = (b.cancellation?.reason === "conflict" || b.cancellation?.reason === "structure") && b.cancellation.structureReason?.code === "closure" ? (b.cancellation.structureReason.details ?? "") : null;
+  // chiusura della struttura (Trello #82): il motivo è quello scritto dal gestore, senza il prefisso «Chiusura: »; una «Chiusura» segnalata (fromClosure falso) resta una segnalazione
+  const closureReason = (b.cancellation?.reason === "conflict" || b.cancellation?.reason === "structure") && b.cancellation.structureReason?.code === "closure" && b.cancellation.structureReason.fromClosure ? (b.cancellation.structureReason.details ?? "") : null;
   const cancelledLine =
     closureReason !== null
       ? closureReason

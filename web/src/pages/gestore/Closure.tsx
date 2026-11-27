@@ -10,7 +10,7 @@ import { api, newIdempotencyKey } from "../../core/api";
 import { useCopy } from "../../lib/useCopy";
 import page from "../Page.module.css";
 import g from "./Gestore.module.css";
-import { addDays, formatLongDay, formatMonthDay, localParts } from "./time";
+import { addDays, dayNumber, formatDayBadge, formatLongDay, formatMonthDay, localParts } from "./time";
 
 type Range = { from: string; to: string };
 
@@ -22,33 +22,36 @@ export interface WholeDay extends Range {
 const MAX_BOOKINGS = 5;
 const withHash = (code: string) => (code.startsWith("#") ? code : `#${code}`);
 
-type Entry = { key: string; sort: string; title: string; subtitle: string };
+type Entry = { key: string; sort: string; indicator: string; title: string; subtitle: string };
 
 /** Titolo e sottotitolo di uno o più giorni interi consecutivi. */
 function useDaysRow() {
   const t = useCopy();
-  return (first: string, last: string): Pick<Entry, "title" | "subtitle"> =>
-    first === last
-      ? { title: formatLongDay(first), subtitle: t("gestore.closure.allDay") }
-      : { title: `${formatMonthDay(first)} – ${formatMonthDay(last)}`, subtitle: t("gestore.closure.daysAllDay", { n: dayCount(first, last) }) };
+  return (first: string, last: string): Pick<Entry, "indicator" | "title" | "subtitle"> => {
+    if (first === last) return { indicator: formatDayBadge(first), title: formatLongDay(first), subtitle: t("gestore.closure.allDay") };
+    // stesso mese: «27–29 NOV»; mesi diversi: «30 NOV – 2 DIC»
+    const sameMonth = first.slice(0, 7) === last.slice(0, 7);
+    const indicator = sameMonth ? `${dayNumber(first)}–${formatDayBadge(last)}` : `${formatDayBadge(first)} – ${formatDayBadge(last)}`;
+    return { indicator, title: `${formatMonthDay(first)} – ${formatMonthDay(last)}`, subtitle: t("gestore.closure.daysAllDay", { n: dayCount(first, last) }) };
+  };
 }
 
 const dayCount = (first: string, last: string) => {
-  let n = 1;
-  for (let d = first; d !== last && n < 400; d = addDays(d, 1)) n++;
-  return n;
+  // senza tetto: i giorni si contano dalle date, non scorrendoli
+  const ms = (ymd: string) => Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(5, 7)) - 1, Number(ymd.slice(8, 10)));
+  return Math.round((ms(last) - ms(first)) / 86_400_000) + 1;
 };
 
 /** Ultimo giorno locale di un intervallo di giorni interi: la fine è la chiusura, un minuto prima cade sempre nel giorno giusto. */
 export const lastDayOf = (r: Range, tz: string) => localParts(new Date(new Date(r.to).getTime() - 60_000), tz).date;
 
 /** Riga di un intervallo orario: giorno per esteso e «14:00–23:00». */
-const timeRow = (r: Range, tz: string): Pick<Entry, "title" | "subtitle"> => {
+const timeRow = (r: Range, tz: string): Pick<Entry, "indicator" | "title" | "subtitle"> => {
   const a = localParts(r.from, tz);
   const b = localParts(r.to, tz);
   // un intervallo su più giorni che non è un giorno intero (dati vecchi): si dicono entrambi i giorni
-  if (a.date !== b.date) return { title: `${formatMonthDay(a.date)} · ${a.time} – ${formatMonthDay(b.date)} · ${b.time}`, subtitle: "" };
-  return { title: formatLongDay(a.date), subtitle: `${a.time}–${b.time}` };
+  if (a.date !== b.date) return { indicator: a.time, title: `${formatMonthDay(a.date)} · ${a.time} – ${formatMonthDay(b.date)} · ${b.time}`, subtitle: "" };
+  return { indicator: a.time, title: formatLongDay(a.date), subtitle: `${a.time}–${b.time}` };
 };
 
 /** Righe di un elenco di giorni interi e di fasce (condivise da «Chiudi» e «Riapri»): giorni di fila in una riga sola, ordine cronologico. */
@@ -134,7 +137,7 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
     >
       <div className={g.stack}>
         {entries.map((e) => (
-          <Row key={e.key} indicator={t("calendar.legend.closed").split(" ")[0] ?? ""} title={e.title} subtitle={e.subtitle} />
+          <Row key={e.key} indicator={e.indicator} title={e.title} subtitle={e.subtitle} />
         ))}
         <InfoNote>{structureName ? t("gestore.closure.allFieldsNamed", { name: structureName }) : t("gestore.closure.allFields")}</InfoNote>
         <FieldBox label={t("gestore.closure.noteLabel")}>
@@ -217,7 +220,7 @@ export function ReopenDialog({ structureId, days, slotRanges, reason, tz, onClos
     >
       <div className={g.stack}>
         {entries.map((e) => (
-          <Row key={e.key} indicator={t("calendar.legend.closed").split(" ")[0] ?? ""} title={e.title} subtitle={e.subtitle} />
+          <Row key={e.key} indicator={e.indicator} title={e.title} subtitle={e.subtitle} />
         ))}
         {reason && <FieldBox label={t("conflict.reasonLabel")} value={reason} />}
         <InfoNote>{t("gestore.reopen.info")}</InfoNote>

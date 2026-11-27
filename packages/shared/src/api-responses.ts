@@ -172,6 +172,10 @@ export const SearchPreviewResponseSchema = z.object({
       distanceKm: z.number().nullable(),
       /** Foto del campo preferito (o primo attivo) per il formato cercato; null senza foto. */
       photoUrl: z.string().nullable(),
+      /** Nello slot cercato: tutti i campi corrispondenti chiusi («closed») o occupati/chiusi/esterni («unavailable»); null = c'è posto. */
+      availability: z.enum(["closed", "unavailable"]).nullable(),
+      /** Il motivo scritto dal gestore (solo con availability «closed» e un solo motivo distinto). */
+      closedReason: z.string().nullable(),
     }),
   ),
   /** Le strutture che passano i filtri (formato, ambiente, prezzo, raggio), anche quelle escluse dal profilo, in ordine di preferenza. */
@@ -188,6 +192,10 @@ export const SearchPreviewResponseSchema = z.object({
       photoUrl: z.string().nullable(),
       /** false = esclusa dal profilo (o dalla scelta di questa ricerca). */
       included: z.boolean(),
+      /** Nello slot cercato: «closed» (tutti i campi chiusi), «unavailable» (tutti occupati, chiusi o esterni), null = c'è posto. */
+      availability: z.enum(["closed", "unavailable"]).nullable(),
+      /** Il motivo scritto dal gestore (solo con availability «closed» e un solo motivo distinto). */
+      closedReason: z.string().nullable(),
     }),
   ),
   /** Tutte le strutture del catalogo nell'ordine di preferenza completato (prima le ordinate, poi per nome). */
@@ -215,7 +223,7 @@ export const CancellationSchema = z
   .object({
     by: z.enum(["player", "gestore", "system"]).nullable(),
     reason: z.enum(["player", "conflict", "replaced", "structure"]).nullable(),
-    structureReason: z.object({ code: z.string(), details: z.string().nullable() }).nullable(),
+    structureReason: z.object({ code: z.string(), details: z.string().nullable(), fromClosure: z.boolean() }).nullable(),
   })
   .nullable();
 export type Cancellation = z.infer<typeof CancellationSchema>;

@@ -532,6 +532,73 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     return item?.output ? JSON.parse(item.output) : undefined;
   };
 
+  it("close_structure su un giorno gia chiuso: nessuna proposta, «È già chiusa in questi orari.» e esito already_closed; se si chiude fra proposta e conferma, la conferma dice lo stesso", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    await cw.field(s.id);
+    await cw.field(s.id);
+    const actor = { userId: s.gestoreId, role: "gestore" as const, channel: "pwa" as const };
+    const outputs: unknown[] = [];
+    // proposta mentre e' aperto, poi qualcuno chiude, poi la conferma
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-30" }] } }] }),
+      () => ({ text: "Chiudo?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "domani chiusi", "gestore");
+    const confirmAct = find(r1, "Chiudi la struttura");
+    await closeStructure({ structureId: s.id, ranges: [{ from: slot(29, 14), to: slot(29, 23) }], actor });
+    fakeOpenAI([]);
+    const r2 = await click(s.gestoreId, confirmAct.id, "gestore");
+    const said = r2.messages.map((m) => m.text ?? "").join(" ");
+    expect(said).toContain("È già chiusa in questi orari.");
+    expect(said).not.toContain("Questa azione non è più disponibile.");
+    // ora e' gia chiuso: nessuna proposta nuova
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-30" }] } }] }),
+      (params) => {
+        outputs.push(toolOutput(params.input));
+        return { text: "ok" };
+      },
+    ]);
+    const r3 = await say(s.gestoreId, "chiudi anche domani", "gestore");
+    expect(outputs[0]).toMatchObject({ status: "already_closed" });
+    expect(textsOf(r3)).toContain("È già chiusa in questi orari.");
+    expect(allActions(r3)).toHaveLength(0);
+    expect(Object.keys((await scopeOf(s.gestoreId)).agent.proposals)).toHaveLength(0);
+    // una fascia dentro il giorno chiuso e' lo stesso
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-30", from_time: "16:00", to_time: "18:00" }] } }] }),
+      (params) => {
+        outputs.push(toolOutput(params.input));
+        return { text: "ok" };
+      },
+    ]);
+    await say(s.gestoreId, "chiudi dalle 16 alle 18", "gestore");
+    expect(outputs[1]).toMatchObject({ status: "already_closed" });
+    await cw.cleanup();
+  });
+
+  it("close_structure con una fascia fuori orario (09:00-12:00, 00:30-02:00): invalid_interval, nessuna proposta", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    await cw.field(s.id);
+    const outputs: unknown[] = [];
+    for (const [from, to] of [["09:00", "12:00"], ["00:30", "02:00"]]) {
+      fakeOpenAI([
+        () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-30", from_time: from, to_time: to }] } }] }),
+        (params) => {
+          outputs.push(toolOutput(params.input));
+          return { text: "ok" };
+        },
+      ]);
+      const r = await say(s.gestoreId, "chiudi la mattina", "gestore");
+      expect(allActions(r)).toHaveLength(0);
+    }
+    expect(outputs).toMatchObject([{ status: "invalid_interval" }, { status: "invalid_interval" }]);
+    expect(Object.keys((await scopeOf(s.gestoreId)).agent.proposals)).toHaveLength(0);
+    await cw.cleanup();
+  });
+
   it("close_structure: proposal_id senza conferma = authorization_required, nulla scritto; giorno passato, senza campi, più strutture", async () => {
     const cw = new World();
     const s = await cw.structure();
@@ -617,7 +684,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect(allActions(r1).map((a) => a.label)).toEqual(["Riapri la struttura", "È un altro evento"]);
     fakeOpenAI([]);
     const r2 = await click(s.gestoreId, find(r1, "Riapri la struttura").id, "gestore");
-    expect(textsOf(r2)).toEqual(expect.arrayContaining(["Struttura riaperta", "Il calendario è già aggiornato.", "Le prenotazioni annullate non tornano."]));
+    expect(textsOf(r2)).toEqual(expect.arrayContaining(["Struttura riaperta", "Il calendario è già aggiornato.", "Le prenotazioni annullate con la chiusura restano annullate."]));
     for (const f of [f1, f2]) expect((await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id))).every((e) => e.releasedAt)).toBe(true);
     await cw.cleanup();
   });

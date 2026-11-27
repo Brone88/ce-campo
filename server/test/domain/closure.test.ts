@@ -141,7 +141,7 @@ describe("closeStructure", () => {
     expect(r.status).toBe("applied");
     const evs = (await events(x.f1.id)).sort((p, q) => p.startAt.getTime() - q.startAt.getTime());
     expect(evs.map((e) => [e.startAt.getTime(), e.endAt.getTime()])).toEqual([
-      [a.from.getTime(), plus(a.to, 60).getTime()],
+      [a.from.getTime(), a.to.getTime()],
       [dayOf(33).from.getTime(), dayOf(34).to.getTime()],
     ]);
   });

@@ -51,7 +51,7 @@ import { buildDelegationSpec } from "./tools/delegation-spec";
 import { hasLiveConflict, keepLast, markNotice, newId, retireConflictActions, dropMoveRequestActions, type DraftState, type ProposalState, type RecapState } from "./state";
 import { activeStructureNotices } from "../domain/notes";
 import { operationOfCheck, type TurnCtx } from "./turn";
-import { bookingCard, completeAccessWidgets, searchConfirmWidget, searchWidgets, structureItem, structurePickerWidget } from "./widgets";
+import { availabilityStatus, bookingCard, completeAccessWidgets, searchConfirmWidget, searchWidgets, structureItem, structurePickerWidget } from "./widgets";
 
 export const actorOf = (t: TurnCtx): Actor => ({ userId: t.user.id, role: t.user.role, channel: t.channel });
 
@@ -267,13 +267,15 @@ export async function proposeSearch(
   if (!pwa && state && chosenIds && state.alternatives !== "done") {
     const profile = await previewSearch(t.user.id, draft);
     if (!("error" in profile)) {
-      const alternatives = profile.list.filter((st) => !chosenIds.includes(st.structureId));
+      // le alternative chiuse o non disponibili in quell'orario non si propongono; quelle nominate restano in elenco con la loro etichetta
+      const alternatives = profile.list.filter((st) => !chosenIds.includes(st.structureId) && !st.availability);
       if (alternatives.length > 0) {
         state.alternatives = "asked";
         state.askId = newId();
         state.offered = [...p.list, ...alternatives].map((st) => st.structureId);
         t.widgets.push(structurePickerWidget(t, p, p.list, alternatives, state.askId));
-        return { status: "alternatives_offered", hint: ASKED_HINT, chosen: p.list.map((st) => st.structureName), alternatives: alternatives.map((st) => st.structureName), notices: await noticesOfStructures([...p.list, ...alternatives]) };
+        const named = p.list.filter((st) => st.availability);
+        return { status: "alternatives_offered", hint: ASKED_HINT, chosen: p.list.filter((st) => !st.availability).map((st) => st.structureName), ...(named.length ? { unavailable: named.map((st) => ({ name: st.structureName, status: availabilityStatus(t, st) })) } : {}), alternatives: alternatives.map((st) => st.structureName), notices: await noticesOfStructures([...p.list, ...alternatives]) };
       }
     }
   }
@@ -290,29 +292,42 @@ export async function proposeSearch(
     // player named some); with no names the profile decides (its excluded ones unchecked)
     const named = (chosenIds ?? []).filter((id) => candidates.some((c) => c.structureId === id));
     const namedRows = named.map((id) => ({ c: candidates.find((c) => c.structureId === id)!, checked: true }));
-    const rows = chosenIds
+    const wanted = chosenIds
       ? [...namedRows, ...candidates.filter((c) => !named.includes(c.structureId)).map((c) => ({ c, checked: false }))]
       : candidates.map((c) => ({ c, checked: c.included }));
-    const items: StructureItem[] = rows.map((r) => structureItem(p.criteria.footballType, r.c, r.checked));
+    // chiuse o non disponibili in quell'orario: in fondo, nell'ordine di preferenza fra loro, mai spuntate
+    const rows = [...wanted.filter((r) => !r.c.availability), ...wanted.filter((r) => r.c.availability).map((r) => ({ c: r.c, checked: false }))];
+    const unavailable = rows.filter((r) => r.c.availability);
+    const items: StructureItem[] = rows.map((r) => structureItem(p.criteria.footballType, r.c, r.checked, availabilityStatus(t, r.c)));
     recap.offered = candidates.map((c) => c.structureId);
     // what the widget shows checked by default: a typed «sì» starts exactly that
     recap.structureIds = rows.filter((r) => r.checked).map((r) => r.c.structureId);
     t.conv.scope.recap = recap;
     t.widgets.push(searchConfirmWidget(t, p, recap, items));
+    const unavailableOut = unavailable.map((r) => ({ name: r.c.structureName, status: availabilityStatus(t, r.c) }));
+    const openRows = rows.filter((r) => !r.c.availability);
+    if (openRows.length === 0) return { status: "all_unavailable", unavailable: unavailableOut, startAt: p.startAt.toISOString() };
     return {
       status: "confirm_shown",
       hint: ASKED_HINT,
       mode: p.mode,
       checked: rows.filter((r) => r.checked).map((r) => r.c.structureName),
-      unchecked: rows.filter((r) => !r.checked).map((r) => r.c.structureName),
-      notices: await noticesOfStructures(rows.map((r) => r.c)),
+      unchecked: openRows.filter((r) => !r.checked).map((r) => r.c.structureName),
+      ...(unavailable.length > 0 ? { unavailable: unavailableOut } : {}),
+      notices: await noticesOfStructures(openRows.map((r) => r.c)),
       startAt: p.startAt.toISOString(),
     };
   }
-  if (chosenIds) recap.structureIds = chosenIds;
+  // canali di testo: la «sì» scritta avvia solo le strutture con posto
+  const open = p.list.filter((st) => !st.availability);
+  const unavailable = p.list.filter((st) => st.availability);
+  const unavailableOut = unavailable.map((st) => ({ name: st.structureName, status: availabilityStatus(t, st) }));
+  if (unavailable.length > 0) recap.structureIds = open.map((st) => st.structureId);
+  else if (chosenIds) recap.structureIds = chosenIds;
   t.conv.scope.recap = recap;
   t.widgets.push(searchConfirmWidget(t, p, recap));
-  return { status: "confirm_shown", hint: ASKED_HINT, mode: p.mode, structures: p.list.map((st) => st.structureName), notices: await noticesOfStructures(p.list), startAt: p.startAt.toISOString() };
+  if (open.length === 0) return { status: "all_unavailable", hint: ASKED_HINT, unavailable: unavailableOut, startAt: p.startAt.toISOString() };
+  return { status: "confirm_shown", hint: ASKED_HINT, mode: p.mode, structures: open.map((st) => st.structureName), ...(unavailable.length > 0 ? { unavailable: unavailableOut } : {}), notices: await noticesOfStructures(open), startAt: p.startAt.toISOString() };
 }
 
 /** «Sto verificando…» a parole: nella PWA lo stato lo dicono le schede (barra e etichetta), il messaggio ha solo i widget. */
@@ -736,7 +751,7 @@ export async function confirmExternal(t: TurnCtx, proposalId: string): Promise<{
 }
 
 /** Chiusura di tutta la struttura (Trello #82, D39): un solo comando per tutti i campi e tutti i giorni della proposta. */
-export async function confirmClosure(t: TurnCtx, proposalId: string): Promise<{ ok: boolean; text: string }> {
+export async function confirmClosure(t: TurnCtx, proposalId: string): Promise<{ ok: boolean; text: string; nothingToClose?: boolean }> {
   const stale = { ok: false, text: t.c.text.stale };
   const p = t.conv.scope.proposals[proposalId];
   if (!p || p.kind !== "closure") return stale;
@@ -752,10 +767,10 @@ export async function confirmClosure(t: TurnCtx, proposalId: string): Promise<{ 
     }),
   );
   if (r.status === "duplicate") {
-    // gia registrata (idempotenza): la proposta e esaurita
+    // gia registrata (idempotenza): la proposta e esaurita; se invece era gia tutto chiuso lo dice
     delete t.conv.scope.proposals[proposalId];
     dropConsumed(t, `closure:${proposalId}`);
-    return { ok: true, text: t.c.text.stale };
+    return r.nothingToClose ? { ok: true, text: CLOSURE_COPY.alreadyClosed, nothingToClose: true } : { ok: true, text: t.c.text.stale };
   }
   if (r.status !== "applied") return { ok: false, text: `${t.c.text.stale} (${r.reason ?? r.status})` };
   delete t.conv.scope.proposals[proposalId];

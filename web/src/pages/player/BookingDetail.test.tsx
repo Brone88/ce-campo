@@ -60,18 +60,18 @@ describe("giocatore: dettaglio prenotazione, il motivo si vede sempre (Trello #7
   });
 
   test("annullata dopo il problema: titolo e riga con il motivo", async () => {
-    show({ ...base, status: "CANCELLED", cancelledAfterConflict: true, conflict: { id: uuid(9), status: "declined", reason: "other: Campo allagato", reasonCode: "other", details: "Campo allagato" }, cancellation: { by: "system", reason: "conflict", structureReason: { code: "other", details: "Campo allagato" } } });
+    show({ ...base, status: "CANCELLED", cancelledAfterConflict: true, conflict: { id: uuid(9), status: "declined", reason: "other: Campo allagato", reasonCode: "other", details: "Campo allagato" }, cancellation: { by: "system", reason: "conflict", structureReason: { code: "other", details: "Campo allagato", fromClosure: false } } });
     expect(await screen.findByRole("heading", { name: "Prenotazione annullata" })).toBeInTheDocument();
     expect(screen.getByText("Annullata dopo il problema segnalato dalla struttura: Campo allagato.")).toBeInTheDocument();
   });
 
   test("annullata: niente doppio punto; sostituita: riga dedicata; «Altro» storico senza testo: nessuna riga Motivo", async () => {
-    show({ ...base, status: "CANCELLED", cancellation: { by: "system", reason: "conflict", structureReason: { code: "other", details: "Campo chiuso." } } });
+    show({ ...base, status: "CANCELLED", cancellation: { by: "system", reason: "conflict", structureReason: { code: "other", details: "Campo chiuso.", fromClosure: false } } });
     expect(await screen.findByText("Annullata dopo il problema segnalato dalla struttura: Campo chiuso.")).toBeInTheDocument();
   });
 
   test("sostituita con un'altra struttura: motivo nella riga", async () => {
-    show({ ...base, status: "CANCELLED", cancellation: { by: "player", reason: "replaced", structureReason: { code: "closure", details: null } } });
+    show({ ...base, status: "CANCELLED", cancellation: { by: "player", reason: "replaced", structureReason: { code: "closure", details: null, fromClosure: true } } });
     expect(await screen.findByText("Sostituita con un'altra struttura dopo il problema segnalato: Chiusura.")).toBeInTheDocument();
   });
 
@@ -164,7 +164,7 @@ describe("giocatore: annullare la prenotazione prima dell'inizio (Trello #79 S3)
   });
 
   test("annullata dalla struttura (S3b): «Annullata dalla struttura: {motivo}.» e «Cerca un altro campo» solo se offerto", async () => {
-    const cancelled = { ...future, status: "CANCELLED", cancelledAfterConflict: true, conflict: { id: uuid(9), status: "declined", reason: "other: Campo allagato", reasonCode: "other", details: "Campo allagato" }, cancellation: { by: "gestore", reason: "structure", structureReason: { code: "other", details: "Campo allagato" } } };
+    const cancelled = { ...future, status: "CANCELLED", cancelledAfterConflict: true, conflict: { id: uuid(9), status: "declined", reason: "other: Campo allagato", reasonCode: "other", details: "Campo allagato" }, cancellation: { by: "gestore", reason: "structure", structureReason: { code: "other", details: "Campo allagato", fromClosure: false } } };
     show({ ...cancelled, retrySearchAvailable: false });
     expect(await screen.findByText("Annullata dalla struttura: Campo allagato.")).toBeInTheDocument();
     expect(screen.queryByText(/dopo il problema segnalato/)).toBeNull();
@@ -174,7 +174,7 @@ describe("giocatore: annullare la prenotazione prima dell'inizio (Trello #79 S3)
   test("«Cerca un altro campo»: avvia la nuova ricerca e porta alla sua pagina", async () => {
     const searchId = uuid(55);
     const fetchMock = show(
-      { ...future, status: "CANCELLED", cancellation: { by: "gestore", reason: "structure", structureReason: { code: "closure", details: null } }, retrySearchAvailable: true },
+      { ...future, status: "CANCELLED", cancellation: { by: "gestore", reason: "structure", structureReason: { code: "closure", details: null, fromClosure: true } }, retrySearchAvailable: true },
       { retry: () => new Response(JSON.stringify({ status: "started", searchId }), { status: 200 }) },
     );
     fireEvent.click(await screen.findByRole("button", { name: "Cerca un altro campo" }));
@@ -188,7 +188,7 @@ describe("giocatore: annullare la prenotazione prima dell'inizio (Trello #79 S3)
     [409, "active_search_exists", "Hai già una ricerca in corso."],
   ])("«Cerca un altro campo» rifiutato (%i %s): toast «%s»", async (status, error, message) => {
     show(
-      { ...future, status: "CANCELLED", cancellation: { by: "gestore", reason: "structure", structureReason: { code: "closure", details: null } }, retrySearchAvailable: true },
+      { ...future, status: "CANCELLED", cancellation: { by: "gestore", reason: "structure", structureReason: { code: "closure", details: null, fromClosure: true } }, retrySearchAvailable: true },
       { retry: () => new Response(JSON.stringify({ error }), { status }) },
     );
     fireEvent.click(await screen.findByRole("button", { name: "Cerca un altro campo" }));

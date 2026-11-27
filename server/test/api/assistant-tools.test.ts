@@ -241,7 +241,7 @@ describe("record-external-event", () => {
 
   it("ripetizione con un altro kind: risponde con quello registrato davvero", async () => {
     const { a, call } = await inbound();
-    const body = { field_id: a.id, date: "2037-09-10", from: "10:00", to: "12:00" };
+    const body = { field_id: a.id, date: "2037-09-10", from: "15:00", to: "17:00" };
     await post("record-external-event", call.token, { ...body, kind: "closed" });
     const again = await post("record-external-event", call.token, { ...body, kind: "busy" });
     expect(again.body).toMatchObject({ ok: true, duplicate: true });

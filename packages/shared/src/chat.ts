@@ -163,6 +163,8 @@ export const StructureItemSchema = z.object({
   checked: z.boolean(),
   /** Campi candidati della struttura per questa ricerca: servono a scegliere gli avvisi di campo pertinenti. */
   fieldIds: z.array(z.string().uuid()).optional(),
+  /** Etichetta già scritta dal server per una struttura non scegliibile («Chiuso», «Chiuso · Ferie», «Non disponibile»). */
+  status: z.string().optional(),
 });
 export type StructureItem = z.infer<typeof StructureItemSchema>;
 

@@ -207,6 +207,22 @@ describe("widgets", () => {
     ]);
   });
 
+  it("search_confirm: «tutte non disponibili» solo senza righe aperte; un'aperta non spuntata dal profilo + una chiusa mostra la dichiarazione normale e il sì", () => {
+    const sid = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+    const act: ChatAction = { id: "go", label: "Avvia ricerca disponibilità", variant: "primary", action: { type: "command", command: "authorize_search" } };
+    const base = { type: "search_confirm" as const, recapId: "r1", rows: [], checkbox: { label: "Prenotazione automatica", checked: false, editable: true }, statement: "La prenotazione avverrà in manuale. Va bene?", action: act };
+    const pending: Record<string, PendingAction> = { go: { command: "authorize_search" as const, args: {}, createdAt: "", yes: true } };
+    const open = { structureId: sid(1), title: "Aperta", checked: false, subtitle: "1 campo" };
+    const closed = { structureId: sid(2), title: "Chiusa", checked: false, subtitle: "Chiuso", status: "Chiuso" };
+    const mixed = renderForText("", [{ ...base, items: [open, closed] }], pending);
+    expect(mixed.text).toContain("La prenotazione avverrà in manuale. Va bene?");
+    expect(mixed.text).not.toContain("Nessuna struttura è disponibile");
+    expect(mixed.options.map((o) => o.actionId)).toEqual(["go"]);
+    const none = renderForText("", [{ ...base, items: [closed] }], pending);
+    expect(none.text).toContain("Nessuna struttura è disponibile in questo orario. Dimmi un altro giorno o un'altra ora.");
+    expect(none.options).toEqual([]);
+  });
+
   it("text channels: an alternative with «Annulla la prenotazione» as the «no» closes with the pair question, and the card shows its status label", () => {
     const pending: Record<string, PendingAction> = {
       c1: { command: "alt_accept", args: {}, createdAt: "" },

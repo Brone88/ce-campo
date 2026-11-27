@@ -763,7 +763,7 @@ describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello 
   });
 
   test("annullata dalla struttura: la cronologia mostra «Problema segnalato · <motivo>»", async () => {
-    stubFetch(handler({ ...booking, status: "CANCELLED", cancellation: { by: "system", reason: "conflict", structureReason: { code: "other", details: "Campo allagato" } }, timeline: [{ type: "booking.conflict.reported", at: "2026-11-10T10:00:00.000Z" }] }));
+    stubFetch(handler({ ...booking, status: "CANCELLED", cancellation: { by: "system", reason: "conflict", structureReason: { code: "other", details: "Campo allagato", fromClosure: false } }, timeline: [{ type: "booking.conflict.reported", at: "2026-11-10T10:00:00.000Z" }] }));
     renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id" });
     expect(await screen.findByText("Problema segnalato · Campo allagato")).toBeInTheDocument();
   });
@@ -771,9 +771,10 @@ describe("segnalazione di variazione: «Altro» con motivo obbligatorio (Trello 
   test("prenotazione annullata: titolo «Prenotazione annullata» e riga del motivo", async () => {
     const cancelled = (cancellation: unknown) => ({ ...booking, status: "CANCELLED", cancellation });
     for (const [c, line] of [
-      [{ by: "system", reason: "conflict", structureReason: { code: "other", details: "Campo allagato" } }, "Annullata dopo la tua segnalazione: Campo allagato"],
-      [{ by: "system", reason: "conflict", structureReason: { code: "already_busy", details: null } }, "Annullata dopo la tua segnalazione: Prenotazione esterna"],
-      [{ by: "player", reason: "replaced", structureReason: { code: "closure", details: null } }, "Sostituita con un'altra struttura"],
+      [{ by: "system", reason: "conflict", structureReason: { code: "other", details: "Campo allagato", fromClosure: false } }, "Annullata dopo la tua segnalazione: Campo allagato"],
+      [{ by: "system", reason: "conflict", structureReason: { code: "already_busy", details: null, fromClosure: false } }, "Annullata dopo la tua segnalazione: Prenotazione esterna"],
+      [{ by: "system", reason: "conflict", structureReason: { code: "closure", details: null, fromClosure: false } }, "Annullata dopo la tua segnalazione: Chiusura"],
+      [{ by: "player", reason: "replaced", structureReason: { code: "closure", details: null, fromClosure: true } }, "Sostituita con un'altra struttura"],
       [{ by: "player", reason: "player", structureReason: null }, "Annullata dal giocatore"],
     ] as const) {
       stubFetch(handler(cancelled(c)));
@@ -1720,11 +1721,73 @@ describe("chiusura della struttura (Trello #82)", () => {
 
     test("giorno chiuso per un solo campo: «Riapri» e «Segna chiuso» restano attivi (la struttura si può chiudere)", async () => {
       const cells = { "2026-11-12T07": { state: "CLOSED", ids: [uuid(30)] }, "2026-11-12T08": { state: "CLOSED", ids: [uuid(30)] } };
-      stubFetch(handler({ events: [wide("2026-11-12", { endAt: "2026-11-12T09:00:00.000Z" })], cells }));
+      stubFetch(handler({ events: [eventAt("2026-11-12", { endAt: "2026-11-12T09:00:00.000Z" })], cells }));
       renderApp(<GestoreCalendar />, { route: week });
       fireEvent.click(await dayHead("Giovedì 12 novembre"));
       expect(screen.getByRole("button", { name: "Riapri" })).toBeEnabled();
       expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeEnabled();
+    });
+
+    test("giorno già chiuso per tutta la struttura: «Segna chiuso» spento, «Riapri» attivo; anche cambiando settimana (vale il valore salvato)", async () => {
+      const cells = { "2026-11-12T07": { state: "CLOSED", ids: [uuid(30)] }, "2026-11-12T08": { state: "CLOSED", ids: [uuid(30)] } };
+      stubFetch(handler({ events: [wide("2026-11-12")], cells }));
+      renderApp(<GestoreCalendar />, { route: week });
+      fireEvent.click(await dayHead("Giovedì 12 novembre"));
+      expect(screen.getByRole("button", { name: "Riapri" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Successivo" }));
+      await dayHead("Giovedì 19 novembre");
+      expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
+    });
+
+    test("selezione mista: il dialogo elenca solo il giorno che cambia, e solo quello va nella POST", async () => {
+      const cells = { "2026-11-12T07": { state: "CLOSED", ids: [uuid(30)] }, "2026-11-12T08": { state: "CLOSED", ids: [uuid(30)] } };
+      const f = stubFetch(handler({ events: [wide("2026-11-12")], cells }));
+      renderApp(<GestoreCalendar />, { route: week });
+      fireEvent.click(await dayHead("Giovedì 12 novembre"));
+      fireEvent.click(await dayHead("Venerdì 13 novembre"));
+      expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
+      const d = within(await screen.findByRole("dialog"));
+      expect(d.getByText("Venerdì 13 novembre")).toBeInTheDocument();
+      expect(d.queryByText("Giovedì 12 novembre")).toBeNull();
+      await d.findByText("Nessuna prenotazione in questi orari.");
+      fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+      await screen.findByText("Struttura chiusa.");
+      expect(bodyOf(closurePost(f)).ranges).toEqual([{ from: "2026-11-13T07:00:00.000Z", to: "2026-11-13T09:00:00.000Z" }]);
+    });
+
+    test("indicatori di riga: giorno «11 NOV», serie dello stesso mese «11–12 NOV», serie a cavallo di due mesi «30 NOV – 1 DIC», fascia l'ora d'inizio (mai «×»)", async () => {
+      stubFetch(handler());
+      const { unmount } = renderApp(<GestoreCalendar />, { route: week });
+      fireEvent.click(await dayHead("Mercoledì 11 novembre"));
+      fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
+      let d = within(await screen.findByRole("dialog"));
+      expect(d.getByText("11 NOV")).toBeInTheDocument();
+      expect(d.queryByText("×")).toBeNull();
+      fireEvent.click(d.getByRole("button", { name: "Annulla" }));
+      fireEvent.click(await dayHead("Giovedì 12 novembre"));
+      fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
+      d = within(await screen.findByRole("dialog"));
+      expect(d.getByText("11–12 NOV")).toBeInTheDocument();
+      unmount();
+
+      stubFetch(handler());
+      const month = renderApp(<GestoreCalendar />, { route: `/gestore/calendario?campo=${uuid(3)}&vista=settimana&giorno=2026-11-30` });
+      fireEvent.click(await dayHead("Lunedì 30 novembre"));
+      fireEvent.click(await dayHead("Martedì 1 dicembre"));
+      fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
+      d = within(await screen.findByRole("dialog"));
+      expect(d.getByText("30 NOV – 1 DIC")).toBeInTheDocument();
+      month.unmount();
+
+      stubFetch(handler());
+      renderApp(<GestoreCalendar />, { route: day });
+      fireEvent.click(await screen.findByRole("button", { name: "Campo 1 08:00 Verificato" }));
+      fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
+      d = within(await screen.findByRole("dialog"));
+      expect(d.getByText("08:00–09:00")).toBeInTheDocument();
+      expect(d.getAllByText("08:00").length).toBeGreaterThan(0);
     });
 
     test("cambiando campo i giorni scelti restano: «Riapri» segue il campo mostrato, «Segna chiuso» no", async () => {
@@ -1817,11 +1880,19 @@ describe("chiusura della struttura (Trello #82)", () => {
   test("prenotazione annullata da una chiusura: «Annullata per chiusura: Ferie» e cronologia «Chiusura · Ferie»", async () => {
     const b = { id: uuid(7), code: "CC-1", status: "CANCELLED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], notes: [], timeline: [{ type: "booking.conflict.reported", at: "2026-11-10T10:00:00.000Z" }] };
     for (const [details, line, tl] of [["Ferie", "Annullata per chiusura: Ferie", "Chiusura · Ferie"], [null, "Annullata per chiusura", "Chiusura"]] as const) {
-      stubFetch((url) => (url.includes("/api/me") ? me("gestore") : url.includes(`/api/gestore/bookings/${b.id}`) ? { booking: { ...b, cancellation: { by: "system", reason: "conflict", structureReason: { code: "closure", details } } } } : undefined));
+      stubFetch((url) => (url.includes("/api/me") ? me("gestore") : url.includes(`/api/gestore/bookings/${b.id}`) ? { booking: { ...b, cancellation: { by: "system", reason: "conflict", structureReason: { code: "closure", details, fromClosure: true } } } } : undefined));
       const { unmount } = renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${b.id}`, path: "/dettaglio/:id" });
       expect(await screen.findByText(line)).toBeInTheDocument();
       expect(screen.getAllByText(tl).length).toBeGreaterThan(0);
       unmount();
     }
+  });
+
+  test("«Chiusura» segnalata dal gestore (fromClosure falso): resta «Annullata dopo la tua segnalazione», non il testo della chiusura", async () => {
+    const b = { id: uuid(7), code: "CC-1", status: "CANCELLED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], notes: [], timeline: [{ type: "booking.conflict.reported", at: "2026-11-10T10:00:00.000Z" }] };
+    stubFetch((url) => (url.includes("/api/me") ? me("gestore") : url.includes(`/api/gestore/bookings/${b.id}`) ? { booking: { ...b, cancellation: { by: "system", reason: "conflict", structureReason: { code: "closure", details: null, fromClosure: false } } } } : undefined));
+    renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${b.id}`, path: "/dettaglio/:id" });
+    expect(await screen.findByText("Annullata dopo la tua segnalazione: Chiusura")).toBeInTheDocument();
+    expect(screen.queryByText("Annullata per chiusura")).toBeNull();
   });
 });

@@ -239,6 +239,44 @@ describe("gestore API: authorization and workflow", () => {
     expect(seen).toMatchObject({ status: "CANCELLED", cancellation: { by: "gestore", reason: "structure", structureReason: { code: "already_busy", details: "Doppia prenotazione" } } });
   });
 
+  it("fromClosure: true se l'ha annullata una chiusura del gestore, false se la segnalazione «Chiusura» e' sulla prenotazione", async () => {
+    const book = async (day: number) => {
+      const { p, s1, f1 } = await scenario({ auto: true });
+      const start = slot(day);
+      await as(p.id).post("/api/searches").send(searchBody(start));
+      const c1 = (await checkFor(f1.id, start))!;
+      expect((await as(s1.gestoreId).post(`/api/gestore/checks/${c1.id}/answer`).send({ answer: "yes" })).status).toBe(200);
+      const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, f1.id));
+      return { p, s1, b: b!, start };
+    };
+    // chiusura della struttura: fromClosure true su vista giocatore, elenco e dettaglio gestore
+    const a = await book(23);
+    const closed = await as(a.s1.gestoreId).post("/api/gestore/closures").send({ structureId: a.s1.id, ranges: [{ from: slot(23, 19).toISOString(), to: slot(23, 22).toISOString() }], note: "Ferie" });
+    expect(closed.status).toBe(201);
+    const seen = (await as(a.p.id).get(`/api/bookings/${a.b.id}`)).body.booking;
+    expect(seen.cancellation.structureReason).toEqual({ code: "closure", details: "Ferie", fromClosure: true });
+    const list = (await as(a.p.id).get("/api/bookings")).body.bookings.find((x: { id: string }) => x.id === a.b.id);
+    expect(list.cancellation.structureReason).toMatchObject({ code: "closure", fromClosure: true });
+    expect((await as(a.s1.gestoreId).get(`/api/gestore/bookings/${a.b.id}`)).body.booking.cancellation.structureReason).toMatchObject({ code: "closure", fromClosure: true });
+    // «Segnala variazione» con motivo Chiusura: la chiusura e' scelta sulla singola prenotazione, non e' una chiusura del gestore
+    const r = await book(24);
+    expect((await as(r.s1.gestoreId).post(`/api/gestore/bookings/${r.b.id}/conflict`).send({ reason: "closure", details: "Lavori" })).status).toBe(200);
+    expect((await as(r.p.id).get(`/api/bookings/${r.b.id}`)).body.booking.cancellation.structureReason).toEqual({ code: "closure", details: "Lavori", fromClosure: false });
+    expect((await as(r.s1.gestoreId).get(`/api/gestore/bookings/${r.b.id}`)).body.booking.cancellation.structureReason).toMatchObject({ code: "closure", fromClosure: false });
+  });
+
+  it("anteprima della ricerca: availability e closedReason per struttura nello slot", async () => {
+    const { p, s1, f1 } = await scenario();
+    const start = slot(25);
+    expect((await as(s1.gestoreId).post("/api/gestore/closures").send({ structureId: s1.id, ranges: [{ from: slot(25, 19).toISOString(), to: slot(25, 22).toISOString() }], note: "Ferie" })).status).toBe(201);
+    void f1;
+    const prev = (await as(p.id).post("/api/searches/preview").send(searchBody(start))).body;
+    const one = prev.candidates.find((c: { structureId: string }) => c.structureId === s1.id);
+    expect(one).toMatchObject({ availability: "closed", closedReason: "Ferie" });
+    expect(prev.list.find((c: { structureId: string }) => c.structureId === s1.id)).toMatchObject({ availability: "closed", closedReason: "Ferie" });
+    expect(prev.candidates.filter((c: { structureId: string }) => c.structureId !== s1.id).every((c: { availability: unknown }) => c.availability === null)).toBe(true);
+  });
+
   it("«Altro» needs a written reason (422 details_required); the player always sees the reason, also once the booking is cancelled", async () => {
     const { p, s1, f1 } = await scenario({ auto: true });
     const start = slot(21);
@@ -259,7 +297,7 @@ describe("gestore API: authorization and workflow", () => {
     // S3b: cancelled at once, the booking carries the structure's reason
     expect(open.status).toBe("CANCELLED");
     expect(open.conflict).toMatchObject({ status: "declined", reasonCode: "other", details: "Campo allagato" });
-    expect(open.cancellation).toEqual({ by: "gestore", reason: "structure", structureReason: { code: "other", details: "Campo allagato" } });
+    expect(open.cancellation).toEqual({ by: "gestore", reason: "structure", structureReason: { code: "other", details: "Campo allagato", fromClosure: false } });
     const list = (await as(p.id).get("/api/bookings")).body.bookings.find((x: { id: string }) => x.id === b!.id);
     expect(list.cancellation).toMatchObject({ reason: "structure", structureReason: { details: "Campo allagato" } });
     const gdetail = (await as(s1.gestoreId).get(`/api/gestore/bookings/${b!.id}`)).body.booking;
@@ -281,7 +319,7 @@ describe("gestore API: authorization and workflow", () => {
     expect((await as(p.id).post(`/api/bookings/${b!.id}/alternatives/decline`).send({})).status).toBe(200);
     const closed = (await as(p.id).get(`/api/bookings/${b!.id}`)).body.booking;
     expect(closed.status).toBe("CANCELLED");
-    expect(closed.cancellation).toEqual({ by: "player", reason: "conflict", structureReason: { code: "other", details: "Campo allagato" } });
+    expect(closed.cancellation).toEqual({ by: "player", reason: "conflict", structureReason: { code: "other", details: "Campo allagato", fromClosure: false } });
   });
 
   it("booking notes: gestore adds (201-less 200, validated, idempotent) and removes; player and gestore views list the active ones; foreign gestore 403; no cancellation", async () => {

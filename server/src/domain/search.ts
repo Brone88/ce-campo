@@ -10,7 +10,7 @@ import { SLOT_MS } from "./config";
 import { groupPhotoUrls, optionPhotoUrls } from "./field-photo";
 import { finishSearchOp } from "./metering";
 import { loadCheckProgress } from "./progress";
-import { ACTIVE_SEARCH, cancelOrphanChecks } from "./slots";
+import { ACTIVE_BOOKING, ACTIVE_SEARCH, cancelOrphanChecks } from "./slots";
 import { audit, pgCode, runTx } from "./tx";
 
 const { users, playerPrefs, searches, searchOptions, bookings, fields, structures, externalEvents } = schema;
@@ -100,16 +100,60 @@ export async function buildPlan(
 }
 
 /** A structure that passes the filters, whether or not the plan includes it (profile exclusions, per-search choice). */
-export type PreviewCandidate = Omit<ListedStructure, "rank" | "fields"> & { photoUrl: string | null; included: boolean };
+export type PreviewAvailability = { availability: "closed" | "unavailable" | null; closedReason: string | null };
+export type PreviewCandidate = Omit<ListedStructure, "rank" | "fields"> & { photoUrl: string | null; included: boolean } & PreviewAvailability;
 
 export interface SearchPreview extends Omit<SearchPlan, "list"> {
   /** Each structure carries the photo the player sees for the searched format (preferred active field, else first). */
-  list: Array<ListedStructure & { photoUrl: string | null }>;
+  list: Array<ListedStructure & { photoUrl: string | null } & PreviewAvailability>;
   /** Every structure passing the filters in preference order, the excluded ones too (`included: false`): the per-search list can re-enable them. */
   candidates: PreviewCandidate[];
   /** The whole catalog in the completed preference order (ranked first, then by name). */
   fullOrder: string[];
   verification: { ok: boolean; missing: VerificationMissing };
+}
+
+/**
+ * Disponibilita' di ogni struttura nello slot cercato, sui soli campi che passano i filtri (due letture in tutto, nessuna per campo):
+ * `closed` = ogni campo e' chiuso (evento chiuso attivo o slot CLOSED), con il motivo come per `closedByStructure`;
+ * `unavailable` = ogni campo e' prenotato, chiuso o occupato da un evento esterno; altrimenti niente (c'e' posto, o non lo si sa).
+ * Stesso ordine di `slotInfo`: la prenotazione vince sulla chiusura, la chiusura sull'occupazione; il blocco di uno spostamento non conta.
+ */
+async function slotAvailability(structuresList: ListedStructure[], startAt: Date, endAt: Date): Promise<Map<string, PreviewAvailability>> {
+  const out = new Map<string, PreviewAvailability>();
+  const fieldIds = [...new Set(structuresList.flatMap((st) => st.fields.map((f) => f.fieldId)))];
+  if (fieldIds.length === 0) return out;
+  const [evs, bks, rows] = await Promise.all([
+    db
+      .select()
+      .from(externalEvents)
+      .where(and(inArray(externalEvents.fieldId, fieldIds), isNull(externalEvents.releasedAt), lt(externalEvents.startAt, endAt), gt(externalEvents.endAt, startAt))),
+    db
+      .select({ fieldId: bookings.fieldId })
+      .from(bookings)
+      .where(and(inArray(bookings.fieldId, fieldIds), inArray(bookings.status, [...ACTIVE_BOOKING]), lt(bookings.startAt, endAt), gt(bookings.endAt, startAt))),
+    db
+      .select({ fieldId: schema.slotStates.fieldId, state: schema.slotStates.state })
+      .from(schema.slotStates)
+      .where(and(inArray(schema.slotStates.fieldId, fieldIds), eq(schema.slotStates.startAt, startAt), eq(schema.slotStates.endAt, endAt), inArray(schema.slotStates.state, ["CLOSED", "EXTERNAL_BUSY"]))),
+  ]);
+  const booked = new Set(bks.map((b) => b.fieldId));
+  for (const st of structuresList) {
+    const kinds = st.fields.map((f) => {
+      const mine = evs.filter((e) => e.fieldId === f.fieldId);
+      const row = rows.find((r) => r.fieldId === f.fieldId)?.state;
+      // la prenotazione vince sulla chiusura (come slotInfo)
+      const closed = !booked.has(f.fieldId) && (mine.some((e) => e.kind === "closed") || row === "CLOSED");
+      const external = mine.some((e) => e.source !== "move_hold") || row === "EXTERNAL_BUSY";
+      return { closed, blocked: booked.has(f.fieldId) || closed || external };
+    });
+    if (kinds.length === 0) continue;
+    if (kinds.every((k) => k.closed)) {
+      const closedEvs = st.fields.flatMap((f) => evs.filter((e) => e.fieldId === f.fieldId && e.kind === "closed"));
+      out.set(st.structureId, { availability: "closed", closedReason: closedReasonOf(closedEvs) });
+    } else if (kinds.every((k) => k.blocked)) out.set(st.structureId, { availability: "unavailable", closedReason: null });
+  }
+  return out;
 }
 
 /** UC03 recap data: inherited mode, filtered list with the effective first choice. Creates nothing. */
@@ -131,8 +175,10 @@ export async function previewSearch(
       ? new Map<string, string | null>()
       : await groupPhotoUrls(everyone.map((st) => ({ structureId: st.structureId, footballType })));
   const photoOf = (id: string) => (footballType == null ? null : (photos.get(`${id}:${footballType}`) ?? null));
-  const list = plan.list.map((st) => ({ ...st, photoUrl: photoOf(st.structureId) }));
-  const candidates = everyone.map(({ rank: _rank, fields: _fields, ...st }) => ({ ...st, photoUrl: photoOf(st.structureId), included: !excluded.has(st.structureId) }));
+  const avail = await slotAvailability(everyone, plan.startAt, plan.endAt);
+  const availOf = (id: string): PreviewAvailability => avail.get(id) ?? { availability: null, closedReason: null };
+  const list = plan.list.map((st) => ({ ...st, photoUrl: photoOf(st.structureId), ...availOf(st.structureId) }));
+  const candidates = everyone.map(({ rank: _rank, fields: _fields, ...st }) => ({ ...st, photoUrl: photoOf(st.structureId), included: !excluded.has(st.structureId), ...availOf(st.structureId) }));
   return { ...plan, list, candidates, fullOrder: structureOrder(catalog, plan.orderedStructureIds), verification: { ok: m.length === 0, missing: m } };
 }
 
@@ -229,6 +275,12 @@ export function groupLegs(legs: SearchLeg[]): SearchStructureOption[] {
   return out.sort((a, b) => a.rank - b.rank || a.structureName.localeCompare(b.structureName));
 }
 
+/** Il motivo di una chiusura: l'unica nota distinta e non vuota delle chiusure scritte dal gestore; piu note diverse = nessun motivo. */
+function closedReasonOf(evs: Array<{ source: string | null; note: string | null }>): string | null {
+  const notes = new Set(evs.filter((e) => e.source === "gestore" && e.note && e.note.trim()).map((e) => e.note!.trim()));
+  return notes.size === 1 ? [...notes][0]! : null;
+}
+
 /**
  * Strutture la cui opzione (stato `unavailable`) e' chiusa: ogni gamba ha lo slot dentro una chiusura attiva del suo campo.
  * Il motivo e' l'unica nota distinta e non vuota delle chiusure scritte dal gestore (web, chat o telefono): mai le note
@@ -255,13 +307,7 @@ async function closedByStructure(legs: SearchLeg[], grouped: SearchStructureOpti
     const own = cLegs.filter((l) => l.structureId === o.structureId);
     const per = own.map((l) => evs.filter((e) => e.fieldId === l.fieldId && e.startAt < l.endAt && e.endAt > l.startAt));
     if (per.some((x) => x.length === 0)) continue;
-    const notes = new Set(
-      per
-        .flat()
-        .filter((e) => e.source === "gestore" && e.note && e.note.trim())
-        .map((e) => e.note!.trim()),
-    );
-    out.set(o.structureId, { reason: notes.size === 1 ? [...notes][0]! : null });
+    out.set(o.structureId, { reason: closedReasonOf(per.flat()) });
   }
   return out;
 }

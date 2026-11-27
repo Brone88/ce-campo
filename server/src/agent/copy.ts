@@ -45,7 +45,9 @@ export const CLOSURE_COPY = {
         : `Ci sono ${codes.length} prenotazioni in questi orari (${listMax(codes.map((c) => `#${c}`), 5)}): le annullo e avviso i giocatori.`,
   reopenButton: "Riapri la struttura",
   reopenTitle: "Struttura riaperta",
-  reopenInfo: "Le prenotazioni annullate non tornano.",
+  reopenInfo: "Le prenotazioni annullate con la chiusura restano annullate.",
+  /** Nessuna proposta: la struttura e' gia chiusa in tutti gli orari chiesti. */
+  alreadyClosed: "È già chiusa in questi orari.",
   /** Riga di una chiusura di un solo campo nella scheda di riapertura. */
   fieldClosedLine: "Chiuso",
   doneTitle: "Struttura chiusa",
@@ -120,6 +122,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       statusCancelledByStructure: "Annullata dalla struttura",
       statusClosed: "Chiuso",
       statusClosedReason: (r: string) => `Chiuso · ${r}`,
+      statusUnavailable: "Non disponibile",
       // UC31-33, UC28
       confirmDelegation: "Conferma delega",
       resumeControl: "Riprendi controllo",
@@ -214,6 +217,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       alreadyStarted: "La partita è già iniziata: non posso annullarla.",
       whichBooking: "Di quale prenotazione parli?",
       noStructures: "Seleziona almeno una struttura per avviare la ricerca.",
+      allUnavailable: "Nessuna struttura è disponibile in questo orario. Dimmi un altro giorno o un'altra ora.",
       excluded: "Esclusa",
       structuresHint: "Scegli con la spunta le strutture da contattare e mettile in ordine.",
       needFormat: "Che formato vuoi giocare?",
@@ -267,6 +271,7 @@ export function systemPrompt(
         ]
       : []),
     "Se draft_search risponde con unknownStructures o ambiguousStructures, dì al giocatore quali nomi non hai riconosciuto (o tra quali candidati scegliere) e chiedi quale intende.",
+    "Se alcune strutture sono chiuse o non disponibili in quell'orario dillo, con il motivo se c'è; se lo sono tutte chiedi un altro giorno o un'altra ora.",
     "Se preview_search dà no_eligible_fields con `named`, la struttura nominata non ha campi adatti alla richiesta: dillo e chiedi se vuole valutare le altre (alternativesAvailable); se sì, draft_search con alternatives «all» e poi preview_search.",
     "L’autorizzazione esplicita c’è SEMPRE prima di avviare la ricerca: non chiamare start_search senza che l’utente abbia appena confermato.",
     "Se l’utente ha già una ricerca attiva e vuole cambiare orario o vincoli, usa cancel_search per proporre «Interrompi e prepara nuova richiesta» o «Mantieni la ricerca attuale»: non interrompere mai senza conferma.",

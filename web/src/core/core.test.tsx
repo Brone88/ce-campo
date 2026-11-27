@@ -218,6 +218,40 @@ describe("WidgetView: ogni tipo di widget", () => {
     expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { automatic: true, structureIds: [uuid(3), uuid(2)] });
   });
 
+  test("SearchConfirm: una struttura con stato è spenta e ferma, il sottotitolo è lo stato; non entra in structureIds", () => {
+    const onAction = vi.fn();
+    const w = confirmWith({
+      items: [
+        { structureId: uuid(1), title: "Antistadio", subtitle: "1 campo · € 60", checked: false, status: "Chiuso · Ferie" },
+        { structureId: uuid(2), title: "Sporting", subtitle: "2 campi · € 80", checked: true },
+        { structureId: uuid(3), title: "Olimpia", subtitle: "1 campo · € 70", checked: false, status: "Non disponibile" },
+      ],
+    });
+    renderApp(<WidgetView widget={w} onAction={onAction} />);
+    expect(screen.getByText("Chiuso · Ferie")).toBeInTheDocument();
+    expect(screen.getByText("Non disponibile")).toBeInTheDocument();
+    expect(screen.queryByText(/Esclusa/)).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Antistadio" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Antistadio" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Olimpia" })).toBeDisabled();
+    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { automatic: false, structureIds: [uuid(2)] });
+  });
+
+  test("SearchConfirm: tutte non disponibili → avviso e azione spenta, niente «Seleziona almeno una struttura»", () => {
+    const w = confirmWith({
+      items: [
+        { structureId: uuid(1), title: "Antistadio", checked: false, status: "Chiuso" },
+        { structureId: uuid(2), title: "Sporting", checked: false, status: "Non disponibile" },
+      ],
+    });
+    renderApp(<WidgetView widget={w} onAction={vi.fn()} />);
+    expect(screen.getByText("Nessuna struttura è disponibile in questo orario.")).toBeInTheDocument();
+    expect(screen.queryByText("Seleziona almeno una struttura per avviare la ricerca.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Avvia ricerca disponibilità" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Antistadio" })).toBeDisabled();
+  });
+
   test("SearchConfirm con items: senza nessuna spunta l'azione è spenta e compare l'avviso", () => {
     renderApp(<WidgetView widget={confirmWith()} onAction={vi.fn()} />);
     for (const name of ["Antistadio", "Sporting"]) fireEvent.click(screen.getByRole("checkbox", { name }));
@@ -465,8 +499,8 @@ const preview = {
   effectiveFirstChoiceStructureId: uuid(40),
   orderedStructureIds: [uuid(40)],
   excludedStructureIds: [],
-  list: [{ structureId: uuid(40), structureName: "Sporting Club", rank: 1, fieldIds: [uuid(21), uuid(22)], fieldNames: ["Campo 5", "Campo 6"], minPriceCents: 8000, maxPriceCents: 10000, environments: ["outdoor"], distanceKm: 2, photoUrl: null }],
-  candidates: [{ structureId: uuid(40), structureName: "Sporting Club", fieldIds: [uuid(21), uuid(22)], fieldNames: ["Campo 5", "Campo 6"], minPriceCents: 8000, maxPriceCents: 10000, environments: ["outdoor"], distanceKm: 2, photoUrl: null, included: true }],
+  list: [{ structureId: uuid(40), structureName: "Sporting Club", rank: 1, fieldIds: [uuid(21), uuid(22)], fieldNames: ["Campo 5", "Campo 6"], minPriceCents: 8000, maxPriceCents: 10000, environments: ["outdoor"], distanceKm: 2, photoUrl: null, availability: null, closedReason: null }],
+  candidates: [{ structureId: uuid(40), structureName: "Sporting Club", fieldIds: [uuid(21), uuid(22)], fieldNames: ["Campo 5", "Campo 6"], minPriceCents: 8000, maxPriceCents: 10000, environments: ["outdoor"], distanceKm: 2, photoUrl: null, included: true, availability: null, closedReason: null }],
   fullOrder: [uuid(40)],
   verification: { ok: true, missing: [] },
 };

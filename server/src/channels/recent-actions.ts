@@ -213,6 +213,22 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
       }
       case "structure.closure.released": {
         const sid = str(p.structureId);
+        // riapertura di soli eventi di un campo: una riga «{campo} riaperto …» per campo e serie
+        if (Array.isArray(p.perField)) {
+          for (const pf of p.perField) {
+            const fid = str(obj(pf).fieldId);
+            // la parte che annulla una chiusura del campo registrata prima (e non sostituita) non e' una novita'
+            const before = mergeRanges(
+              rows
+                .filter((x) => x.type === "external.booking.recorded" && x.createdAt < r.createdAt && str(x.payload.fieldId) === fid && str(x.payload.kind) === "closed" && !(x.entityId && replaced.has(x.entityId)))
+                .map((x) => ({ from: dateOf(x.payload.from), to: dateOf(x.payload.to) }))
+                .filter((x): x is { from: Date; to: Date } => !!x.from && !!x.to),
+            );
+            const rs = subtractRanges(rangesOfClosure({ ranges: obj(pf).ranges }), before, structureTimes.get(sid ?? "") ?? defaultTimes).filter((x) => x.to > now);
+            for (const run of groupRuns(rs, structureTimes.get(sid ?? "") ?? defaultTimes)) out.push({ ...base, fieldName: fieldName.get(fid ?? "") ?? null, ranges: [{ from: run.from, to: run.to }], wholeDay: run.wholeDay, kind: "closed" });
+          }
+          break;
+        }
         // la parte che annulla una chiusura registrata prima non e' una novita: resta solo la riapertura del resto
         const net = subtractRanges(rangesOfClosure(p), coveredBy("structure.closure.recorded", sid, (e) => e.createdAt < r.createdAt), structureTimes.get(sid ?? "") ?? defaultTimes).filter((x) => x.to > now);
         if (net.length === 0) break;
@@ -330,7 +346,7 @@ function line(a: RecentAction, voice: boolean): string {
     case "structure.closure.recorded":
       return `Struttura chiusa ${closureRange(a)}${cancelledSuffix(a.cancelled)}`;
     case "structure.closure.released":
-      return `Struttura riaperta ${closureRange(a)}`;
+      return a.fieldName ? `${a.fieldName} riaperto ${closureRange(a)}` : `Struttura riaperta ${closureRange(a)}`;
     case "external.booking.recorded":
       return `${field} segnato ${a.kind === "closed" ? "chiuso" : "occupato"} ${a.from && a.to ? intervalPhrase(a.from, a.to) : ""}`.trim();
     case "external.booking.released":

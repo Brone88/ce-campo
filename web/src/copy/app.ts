@@ -88,6 +88,8 @@ export const app = {
   "search.structures.title": "Strutture", // TODO(copy:app)
   "search.structures.excluded": "Esclusa", // TODO(copy:app)
   "search.structures.noneSelected": "Seleziona almeno una struttura per avviare la ricerca.", // TODO(copy:app)
+  "search.recap.allUnavailable": "Nessuna struttura è disponibile in questo orario. Con «Modifica» scegli un altro giorno o un'altra ora.", // TODO(copy:app)
+  "search.structures.allUnavailable": "Nessuna struttura è disponibile in questo orario.", // TODO(copy:app)
   "search.structures.hint": "Scegli con la spunta le strutture da contattare e mettile in ordine.", // TODO(copy:app)
   "structures.moveUp": "Sposta su {name}", // TODO(copy:app)
   "structures.moveDown": "Sposta giù {name}", // TODO(copy:app)

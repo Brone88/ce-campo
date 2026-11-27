@@ -22,6 +22,8 @@ const item = (n: number, photoUrl: string | null) => ({
   environments: ["outdoor"],
   distanceKm: 1,
   photoUrl,
+  availability: null,
+  closedReason: null,
 });
 const candidate = (n: number, photoUrl: string | null, included = true) => {
   const { rank: _rank, ...rest } = item(n, photoUrl);
@@ -373,5 +375,90 @@ describe("strutture per singola ricerca (Trello #77)", () => {
     for (const n of [1, 2]) fireEvent.click(screen.getByRole("checkbox", { name: `Struttura ${n}` }));
     expect(screen.getByText("Seleziona almeno una struttura per avviare la ricerca.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Avvia ricerca disponibilità" })).toBeDisabled();
+  });
+});
+
+describe("«Prima di partire»: strutture chiuse o non disponibili nell'orario", () => {
+  beforeEach(() => saveDraft({ request: { startAt: "2030-10-30T19:00:00.000Z", footballType: 5, overrides: { mode: "manual" } } }));
+  type Av = "closed" | "unavailable" | null;
+  /** Tre strutture: la prima, in cima alle preferenze, ha la disponibilità data; la seconda anche, se richiesto; la terza è aperta. */
+  const withAvailability = (first: Av, reason: string | null = null, second: Av = null) => ({
+    ...preview(5),
+    fullOrder: [uuid(41), uuid(42), uuid(43)],
+    candidates: [
+      { ...candidate(1, null), availability: first, closedReason: reason },
+      { ...candidate(2, null), availability: second, closedReason: null },
+      { ...candidate(3, null), availability: null, closedReason: null },
+    ],
+  });
+  const boxNames = () => screen.getAllByRole("checkbox").map((c) => c.getAttribute("aria-label")).filter((n) => n?.startsWith("Struttura"));
+
+  test("la chiusa va in fondo, spenta e ferma, con «Chiuso · Ferie» al posto di etichetta e meta; le aperte numerate senza di lei", async () => {
+    stubWith(withAvailability("closed", "Ferie"));
+    renderApp(<SearchRecap />);
+    await screen.findByText("Chiuso · Ferie");
+    expect(boxNames()).toEqual(["Struttura 2", "Struttura 3", "Struttura 1"]);
+    expect(screen.getByText("Prima preferenza effettiva · 1 campo · € 80")).toBeInTheDocument();
+    expect(screen.queryByText(/Esclusa/)).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Struttura 1" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Struttura 1" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Sposta su Struttura 1" })).toBeDisabled();
+    // l'ultima aperta non può scendere sotto la chiusa
+    expect(screen.getByRole("button", { name: "Sposta giù Struttura 3" })).toBeDisabled();
+  });
+
+  test("«Chiuso» senza motivo e «Non disponibile»; l'etichetta di stato vince su «Esclusa»", async () => {
+    stubWith({ ...withAvailability("closed", null, "unavailable"), excludedStructureIds: [uuid(41)] });
+    renderApp(<SearchRecap />);
+    expect(await screen.findByText("Chiuso")).toBeInTheDocument();
+    expect(screen.getByText("Non disponibile")).toBeInTheDocument();
+    expect(screen.queryByText(/Esclusa/)).toBeNull();
+    expect(boxNames()).toEqual(["Struttura 3", "Struttura 1", "Struttura 2"]);
+  });
+
+  test("avvio: le non disponibili vanno in excludedStructureIds anche senza scelta fatta; nella bozza non entrano", async () => {
+    const fn = stubWith(withAvailability("closed", "Ferie", "unavailable"));
+    renderApp(<SearchRecap />);
+    await screen.findByText("Chiuso · Ferie");
+    expect(loadDraft()!.request.overrides).toEqual({ mode: "manual" });
+    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
+    await waitFor(() => expect(bodies(fn, (u) => u.endsWith("/api/searches"))).toHaveLength(1));
+    expect(bodies(fn, (u) => u.endsWith("/api/searches"))[0].overrides).toEqual({ mode: "manual", orderedStructureIds: [uuid(41), uuid(42), uuid(43)], excludedStructureIds: [uuid(41), uuid(42)] });
+  });
+
+  test("avvio dopo una scelta: esclusioni dell'utente più le non disponibili; la bozza ha solo la scelta dell'utente", async () => {
+    const fn = stubWith({ ...withAvailability("closed"), fullOrder: [uuid(41), uuid(42), uuid(43)] });
+    renderApp(<SearchRecap />);
+    await screen.findByText("Chiuso");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Struttura 3" }));
+    expect(loadDraft()!.request.overrides).toEqual({ mode: "manual", orderedStructureIds: [uuid(41), uuid(42), uuid(43)], excludedStructureIds: [uuid(43)] });
+    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
+    await waitFor(() => expect(bodies(fn, (u) => u.endsWith("/api/searches"))).toHaveLength(1));
+    expect([...bodies(fn, (u) => u.endsWith("/api/searches"))[0].overrides.excludedStructureIds].sort()).toEqual([uuid(41), uuid(43)].sort());
+  });
+
+  test("senza nessuna aperta spuntata compare l'avviso consueto e l'avvio è spento", async () => {
+    stubWith(withAvailability("closed"));
+    renderApp(<SearchRecap />);
+    await screen.findByText("Chiuso");
+    for (const n of [2, 3]) fireEvent.click(screen.getByRole("checkbox", { name: `Struttura ${n}` }));
+    expect(screen.getByText("Seleziona almeno una struttura per avviare la ricerca.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Avvia ricerca disponibilità" })).toBeDisabled();
+  });
+
+  test("tutte non disponibili: avviso con «Modifica» al posto di «Seleziona almeno…», avvio spento", async () => {
+    stubWith({
+      ...withAvailability("closed", "Ferie", "unavailable"),
+      candidates: [
+        { ...candidate(1, null), availability: "closed", closedReason: "Ferie" },
+        { ...candidate(2, null), availability: "unavailable", closedReason: null },
+      ],
+      fullOrder: [uuid(41), uuid(42)],
+    });
+    renderApp(<SearchRecap />);
+    expect(await screen.findByText("Nessuna struttura è disponibile in questo orario. Con «Modifica» scegli un altro giorno o un'altra ora.")).toBeInTheDocument();
+    expect(screen.queryByText("Seleziona almeno una struttura per avviare la ricerca.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Avvia ricerca disponibilità" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Modifica" })).toBeEnabled();
   });
 });

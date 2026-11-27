@@ -70,7 +70,7 @@ import { activateReadyDrafts, loadStructure, readCallWindows, writeCallWindows }
 import { deleteFieldPhoto, putFieldPhoto } from "../../http/field-photo";
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 import { TERMS_VERSION } from "./auth";
-import { cancellationOf } from "./player";
+import { cancellationOf, closureCancelledIds } from "./player";
 import { moveFailure } from "./changes";
 
 const { users, authMethods, structures, structureMembers, fields, availabilityChecks, availabilityCheckFields, externalEvents, delegations, delegationSlots, bookings, conflicts, notices, eventsAudit, idempotencyKeys } = schema;
@@ -646,7 +646,7 @@ export function gestoreRouter(opts: AppOptions): Router {
         createdAt: row.b.createdAt.toISOString(),
         player: p ? { name: p.name, phone: p.phone } : null,
         conflicts: cfs.map((c) => ({ id: c.id, status: c.status, reason: c.reason, reasonCode: c.reasonCode, details: c.details, reportedAt: c.reportedAt.toISOString() })),
-        cancellation: cancellationOf(row.b, cfs[0] ?? null),
+        cancellation: cancellationOf(row.b, cfs[0] ?? null, (await closureCancelledIds([id])).has(id)),
         notes: await activeNotesOf(id),
         moveRequest: await pendingMoveRequestOf(id),
         timeline: timeline.map((t) => ({ type: t.type, at: t.at.toISOString() })),

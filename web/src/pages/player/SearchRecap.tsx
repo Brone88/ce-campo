@@ -52,26 +52,39 @@ function RecapBody({ request }: { request: SearchRequest }) {
     if (!p || !current) return [];
     const byId = new Map(p.candidates.map((c) => [c.structureId, c]));
     const ft = p.criteria.footballType;
-    return visibleStructures(current, p.candidates.map((c) => c.structureId))
-      .map((v) => {
-        const c = byId.get(v.id)!;
+    const rows = visibleStructures(current, p.candidates.map((c) => c.structureId)).map((v) => ({ v, c: byId.get(v.id)! }));
+    // chiuse o non disponibili in quell'orario: in fondo, spente e ferme, con lo stato come sottotitolo; l'ordine fra loro resta quello di preferenza
+    const statusOf = (c: (typeof rows)[number]["c"]) =>
+      c.availability === "closed" ? (c.closedReason ? t("result.status.closedReason", { reason: c.closedReason }) : t("result.status.closed")) : c.availability === "unavailable" ? t("result.status.unavailable") : undefined;
+    return [...rows.filter(({ c }) => !c.availability), ...rows.filter(({ c }) => c.availability)]
+      .map(({ v, c }) => {
+        const status = statusOf(c);
         return {
           id: c.structureId,
           title: c.structureName,
           meta: [c.fieldIds.length === 1 ? t("structure.fields.one") : t("structure.fields.many", { n: c.fieldIds.length }), priceRange(c.minPriceCents, c.maxPriceCents)].join(" · "),
           ...(ft != null ? { visual: { footballType: ft, photoUrl: c.photoUrl } } : {}),
-          checked: v.checked,
+          checked: status ? false : v.checked,
+          ...(status ? { locked: true, status } : {}),
           notices: relevantNotices(noticesByStructure[c.structureId], c.fieldIds),
         };
       });
   }, [p, current, t, noticesByStructure]);
-  const noneSelected = items.length > 0 && !items.some((it) => it.checked);
-  const someOff = items.some((it) => !it.checked);
-  // la richiesta vera: con ordine e spunte scelti qui o sul modulo (la bozza torna al modulo con «Modifica»)
-  const finalRequest = useMemo(() => withChoice(request, choice), [request, choice]);
+  // l'indisponibilità si ricava dall'anteprima a ogni disegno: non entra mai nella scelta né nella bozza
+  const unavailableIds = useMemo(() => (p?.candidates ?? []).filter((c) => c.availability).map((c) => c.structureId), [p]);
+  const openItems = items.filter((it) => !it.status);
+  const noneSelected = openItems.length > 0 && !openItems.some((it) => it.checked);
+  const someOff = openItems.some((it) => !it.checked);
+  const allUnavailable = items.length > 0 && openItems.length === 0;
+  // la richiesta vera: con ordine e spunte scelti qui o sul modulo (la bozza torna al modulo con «Modifica»);
+  // le strutture non disponibili si aggiungono alle esclusioni (che il server prende al posto di quelle del profilo), anche senza scelta fatta
+  const finalRequest = useMemo(() => {
+    if (unavailableIds.length === 0 || !current) return withChoice(request, choice);
+    return withChoice(request, { order: current.order, excluded: new Set([...current.excluded, ...unavailableIds]) });
+  }, [request, choice, current, unavailableIds]);
   const onChoose = (next: StructureListItem[]) => {
     if (!current) return;
-    const nextChoice = applyVisible(current, next.map((x) => ({ id: x.id, checked: x.checked })));
+    const nextChoice = applyVisible(current, next.filter((x) => !x.status).map((x) => ({ id: x.id, checked: x.checked })));
     setChoice(nextChoice);
     saveDraft({ request: withChoice(request, nextChoice) });
   };
@@ -148,14 +161,14 @@ function RecapBody({ request }: { request: SearchRequest }) {
           labels={{ first: t("search.recap.prima-preferenza-effettiva"), other: t("search.recap.alternativa"), excluded: t("search.structures.excluded") }}
         />
         {p && items.length === 0 && <InfoNote>{t("form.noFields")}</InfoNote>}
-        {noneSelected && <InfoNote>{t("search.structures.noneSelected")}</InfoNote>}
+        {allUnavailable ? <InfoNote>{t("search.recap.allUnavailable")}</InfoNote> : noneSelected && <InfoNote>{t("search.structures.noneSelected")}</InfoNote>}
       </div>
 
       <div className={form.form}>
         {p && !p.verification.ok ? (
           <ActionButton onClick={() => { markResume(); navigate("/account/verifiche"); }}>{t("action.completa-le-verifiche")}</ActionButton>
         ) : (
-          <ActionButton disabled={busy || !p || items.length === 0 || noneSelected} onClick={start}>
+          <ActionButton disabled={busy || !p || items.length === 0 || noneSelected || allUnavailable} onClick={start}>
             {t("search.recap.start")}
           </ActionButton>
         )}

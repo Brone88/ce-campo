@@ -82,14 +82,16 @@ function IntervalPicker({ widget, onAction, disabled }: WidgetViewProps & { widg
 type PickerWidget = Extract<ChatWidget, { type: "structure_picker" }>;
 type ConfirmWidget = Extract<ChatWidget, { type: "search_confirm" }>;
 
-type ChatStructure = { structureId: string; title: string; subtitle?: string; visual?: { footballType: number; photoUrl?: string | null | undefined } | undefined; checked: boolean };
+type ChatStructure = { structureId: string; title: string; subtitle?: string; visual?: { footballType: number; photoUrl?: string | null | undefined } | undefined; checked: boolean; status?: string | undefined };
 const listItem = (it: ChatStructure & { locked?: boolean | undefined }): StructureListItem => ({
   id: it.structureId,
   title: it.title,
   ...(it.subtitle ? { meta: it.subtitle } : {}),
   ...(it.visual ? { visual: it.visual } : {}),
-  checked: it.checked || !!it.locked,
-  ...(it.locked ? { locked: true } : {}),
+  // una struttura con stato (chiusa, non disponibile) resta spenta e ferma; il vecchio selettore con `locked` resta spuntato
+  checked: it.status ? false : it.checked || !!it.locked,
+  ...(it.locked || it.status ? { locked: true } : {}),
+  ...(it.status ? { status: it.status } : {}),
 });
 
 /**
@@ -127,10 +129,12 @@ function SearchConfirm({ widget, onAction, disabled }: WidgetViewProps & { widge
   const [items, setItems] = useState(() => (widget.items ?? []).map(listItem));
   const shownItems = useWithNotices(items, widget.items ?? []);
   const hasItems = widget.items !== undefined;
+  // solo le righe aperte contano: se non ce n'è nessuna perché sono tutte chiuse o non disponibili, si dice quello
+  const allUnavailable = hasItems && items.length > 0 && items.every((it) => it.status);
   const none = hasItems && items.length > 0 && !items.some((it) => it.checked);
   const hint = widget.hint ? <InfoTip title={widget.title ?? ""}>{widget.hint}</InfoTip> : null;
   const input: ChatActionInput = hasItems ? { automatic, structureIds: items.filter((it) => it.checked).map((it) => it.id) } : { automatic };
-  const action = none ? { ...widget.action, disabled: true } : widget.action;
+  const action = none || allUnavailable ? { ...widget.action, disabled: true } : widget.action;
   return (
     <section className={styles.block}>
       {widget.title && (
@@ -150,7 +154,7 @@ function SearchConfirm({ widget, onAction, disabled }: WidgetViewProps & { widge
             readOnly={widget.editable === false}
             disabled={disabled}
           />
-          {none && <InfoNote>{t("search.structures.noneSelected")}</InfoNote>}
+          {allUnavailable ? <InfoNote>{t("search.structures.allUnavailable")}</InfoNote> : none && <InfoNote>{t("search.structures.noneSelected")}</InfoNote>}
         </>
       ) : (
         <div className={styles.rows}>

@@ -28,20 +28,30 @@ const listRow = (footballType: number | null | undefined, f: PreviewRow, i: numb
   subtitle: [tag, fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
 });
 
-/** One structure card: «N campi · prezzo» (the first/alternative tag is the widget's `labels`, chosen live by position). */
-export const structureItem = (footballType: number | null | undefined, f: { structureId: string; structureName: string; fieldIds: string[]; minPriceCents: number; maxPriceCents: number; photoUrl: string | null }, checked: boolean): StructureItem => ({
+type Availability = { availability: "closed" | "unavailable" | null; closedReason: string | null };
+
+/** Etichetta di una struttura non scegliibile in quell'orario («Chiuso», «Chiuso · Ferie», «Non disponibile»); undefined se c'e' posto. */
+export const availabilityStatus = (t: TurnCtx, a: Availability): string | undefined =>
+  a.availability === "closed" ? (a.closedReason ? t.c.label.statusClosedReason(a.closedReason) : t.c.label.statusClosed) : a.availability === "unavailable" ? t.c.label.statusUnavailable : undefined;
+
+/**
+ * One structure card: «N campi · prezzo» (the first/alternative tag is the widget's `labels`, chosen live by position).
+ * Con `status` (chiusa o non disponibile nello slot) la scheda non e' spuntata e il sottotitolo e' solo l'etichetta.
+ */
+export const structureItem = (footballType: number | null | undefined, f: { structureId: string; structureName: string; fieldIds: string[]; minPriceCents: number; maxPriceCents: number; photoUrl: string | null }, checked: boolean, status?: string): StructureItem => ({
   structureId: f.structureId,
   title: f.structureName,
-  subtitle: [fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
+  subtitle: status ?? [fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
   ...(footballType ? { visual: { footballType: footballType as FootballType, photoUrl: f.photoUrl } } : {}),
-  checked,
+  checked: status ? false : checked,
   fieldIds: f.fieldIds,
+  ...(status ? { status } : {}),
 });
 
 /** Step (a): le strutture del giocatore e le alternative del profilo, da includere o meno e da riordinare. */
 export function structurePickerWidget(t: TurnCtx, p: SearchPreview, chosen: PreviewRow[], alternatives: PreviewRow[], askId: string): ChatWidget {
   const ft = p.criteria.footballType;
-  const item = (f: PreviewRow, locked: boolean) => ({ ...structureItem(ft, f, true), ...(locked ? { locked: true } : {}) });
+  const item = (f: PreviewRow, locked: boolean) => ({ ...structureItem(ft, f, true, availabilityStatus(t, f)), ...(locked ? { locked: true } : {}) });
   return {
     type: "structure_picker",
     title: t.c.text.alternativesQuestion,
@@ -57,19 +67,25 @@ export function structurePickerWidget(t: TurnCtx, p: SearchPreview, chosen: Prev
 export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapState, items?: StructureItem[]): ChatWidget {
   const c = t.c;
   const auto = recap.mode === "auto";
+  const open = p.list.filter((f) => !f.availability);
+  const unavailable = p.list.filter((f) => f.availability);
   return {
     type: "search_confirm",
     recapId: recap.id,
     title: c.title.beforeLeaving,
     subtitle: `${slotLabel(p.startAt, p.endAt)} · ${sportLabel(p.criteria.footballType)} · 90 minuti`,
-    rows: items ? [] : p.list.map((f, i) => listRow(p.criteria.footballType, f, i, i === 0 ? c.text.firstChoice : c.text.alternative)),
+    // canali di testo: prima le strutture con posto, numerate e col tag per posizione fra queste sole; le chiuse o non disponibili
+    // seguono come `items` con la loro etichetta (senza spunta, senza avvisi)
+    rows: items ? [] : open.map((f, i) => listRow(p.criteria.footballType, f, i, i === 0 ? c.text.firstChoice : c.text.alternative)),
     ...(items
       ? {
           items,
           labels: { first: c.text.firstChoice, other: c.text.alternative, excluded: c.text.excluded },
           hint: c.text.structuresHint,
         }
-      : {}),
+      : unavailable.length > 0
+        ? { items: unavailable.map((f) => structureItem(p.criteria.footballType, f, false, availabilityStatus(t, f))) }
+        : {}),
     checkbox: { label: c.label.automaticBooking, checked: auto, editable: true },
     statement: `${auto ? c.text.bookingAuto : c.text.bookingManual} ${c.text.isOk}`,
     action: t.act(c.label.startSearch, "primary", "authorize_search", { recapId: recap.id }, { yes: true }),
@@ -334,7 +350,7 @@ export function renderForText(
         lines.push(w.title);
         for (const it of w.items) {
           lines.push(`• ${it.title}${it.subtitle ? ` (${it.subtitle})` : ""}`);
-          lines.push(...noticeLines(notices?.byStructure, it.structureId, it.fieldIds ?? null, 2));
+          if (!it.status) lines.push(...noticeLines(notices?.byStructure, it.structureId, it.fieldIds ?? null, 2));
         }
         lines.push(CLOSING.order, "", CLOSING.picker);
         break;
@@ -344,7 +360,7 @@ export function renderForText(
         if (w.items) {
           // only what will be searched, in order: the first checked is the effective first choice
           w.items
-            .filter((it) => it.checked)
+            .filter((it) => it.checked && !it.status)
             .forEach((it, i) => {
               const tag = w.labels ? (i === 0 ? w.labels.first : w.labels.other) : undefined;
               const sub = [tag, it.subtitle].filter(Boolean).join(" · ");
@@ -356,6 +372,14 @@ export function renderForText(
         for (const r of w.rows) {
           lines.push(`${bulletOf(r.indicator, "•")} ${r.title}${r.subtitle ? ` (${r.subtitle})` : ""}`);
           listed++;
+        }
+        // le strutture senza posto in quell'orario: una riga con l'etichetta, senza avvisi e fuori dal conteggio dell'ordine
+        const unavailable = (w.items ?? []).filter((it) => !!it.status);
+        for (const it of unavailable) lines.push(`• ${it.title} (${it.status})`);
+        // nessuna struttura con posto: niente conferma, si chiede un altro orario
+        if (unavailable.length > 0 && w.rows.length === 0 && (w.items ?? []).every((it) => !!it.status)) {
+          lines.push(copy().text.allUnavailable);
+          break;
         }
         if (listed >= 3) lines.push(CLOSING.order);
         lines.push(w.statement, w.checkbox.checked ? CLOSING.modeAuto : CLOSING.modeManual);
