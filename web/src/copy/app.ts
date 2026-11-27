@@ -258,8 +258,6 @@ export const app = {
   "action.conferma-chiusura": "Conferma chiusura", // TODO(copy:app)
   "action.riapri-la-struttura": "Riapri la struttura", // TODO(copy:app)
   "action.riapri": "Riapri", // TODO(copy:app)
-  "calendar.selectedClosed": "{n} slot chiusi selezionati", // TODO(copy:app)
-  "calendar.selectedClosedOne": "1 slot chiuso selezionato", // TODO(copy:app)
   "calendar.hintWeek": "Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. La chiusura vale per tutti i campi.", // TODO(copy:app)
   "calendar.hintDayView": "Seleziona uno o più slot, oppure tocca «Tutto il giorno». La chiusura vale per tutti i campi.", // TODO(copy:app)
   "calendar.hintExclude": "Tocca uno slot di un giorno selezionato per escluderlo. La chiusura vale per tutti i campi.", // TODO(copy:app)

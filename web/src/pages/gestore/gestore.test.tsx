@@ -1349,8 +1349,8 @@ describe("chiusura della struttura (Trello #82)", () => {
     fireEvent.click(cell);
     expect(cell).toHaveAttribute("aria-pressed", "true");
     expect(cell).toHaveTextContent("×");
-    expect(screen.getByText("1 slot chiuso selezionato")).toBeInTheDocument();
-    expect(screen.queryByText("0 slot selezionati")).toBeNull();
+    // aperti o chiusi, sono slot selezionati: una riga sola
+    expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
     // una cella chiusa non si chiude di nuovo: solo «Riapri» è attivo
     expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Riapri" }));
@@ -1908,7 +1908,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       fireEvent.click(closedCell);
       expect(closedCell).toHaveAttribute("aria-pressed", "false");
       expect(screen.queryByRole("button", { name: "Riapri" })).toBeNull();
-      expect(screen.queryByText("1 slot chiuso selezionato")).toBeNull();
+      expect(screen.getByText("0 slot selezionati")).toBeInTheDocument();
       // una fascia finita e una no: solo la seconda va nella POST
       const ended = screen.getByRole("button", { name: "Campo 1 08:00 Chiuso" });
       expect(ended).toBeInTheDocument();

@@ -284,7 +284,6 @@ export function GestoreCalendar() {
     .sort((a, b) => a.slot.startAt.localeCompare(b.slot.startAt));
   // «Affida» e «Registra occupazione esterna» agiscono solo sulle fasce da verificare o verificate
   const selectedSlots = selectedPicks.filter((p) => p.state === "unknown" || p.state === "verified").map((p) => p.slot);
-  const closedPicks = selectedPicks.filter((p) => p.state === "closed").length;
   type Pick = (typeof selectedPicks)[number];
   const outsideDays = (p: Pick) => !selectedDays.has(localParts(p.slot.startAt, tz).date);
   const notEnded = (p: Pick) => new Date(p.slot.endAt).getTime() > nowMs;
@@ -449,9 +448,8 @@ export function GestoreCalendar() {
       </div>
 
       <div className={g.stack}>
-        {/* la riga degli slot compare se ci sono slot da contare, o se non c'è nient'altro di selezionato (giorni interi, slot chiusi) */}
-        {(selectedPicks.length - closedPicks + daySlots > 0 || (!wholeDaysOnly && closedPicks === 0)) && <p className={page.lede}>{t("calendar.selected", { n: selectedPicks.length - closedPicks + daySlots })}</p>}
-        {closedPicks > 0 && <p className={page.lede}>{closedPicks === 1 ? t("calendar.selectedClosedOne") : t("calendar.selectedClosed", { n: closedPicks })}</p>}
+        {/* aperti o chiusi, sono tutti slot selezionati; con soli giorni interi la riga compare solo se ci sono anche slot scelti a parte */}
+        {(selectedPicks.length + daySlots > 0 || !wholeDaysOnly) && <p className={page.lede}>{t("calendar.selected", { n: selectedPicks.length + daySlots })}</p>}
         {wholeDaysOnly && <p className={page.lede}>{selectedDays.size === 1 ? t("calendar.selectedDaysOne") : t("calendar.selectedDays", { n: selectedDays.size })}</p>}
         <p className={page.lede}>{t(anyDayInView ? "calendar.hintExclude" : week ? "calendar.hintWeek" : "calendar.hintDayView")}</p>
         {grid.hasClosedCells && <p className={page.lede}>{t("calendar.hintReopen")}</p>}
