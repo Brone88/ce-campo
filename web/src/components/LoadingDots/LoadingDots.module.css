@@ -1,0 +1,42 @@
+/* Il punto è nel CSS: è decorazione, non testo dell'interfaccia. */
+.dots > span::before {
+  content: ".";
+}
+
+/* Un ciclo comune: i puntini compaiono uno dopo l'altro e ripartono insieme. */
+.dots > span {
+  animation: 1.2s step-end infinite;
+}
+
+.dots > span:nth-child(1) {
+  animation-name: dot-1;
+}
+
+.dots > span:nth-child(2) {
+  animation-name: dot-2;
+}
+
+.dots > span:nth-child(3) {
+  animation-name: dot-3;
+}
+
+@keyframes dot-1 {
+  0% { opacity: 0; }
+  25% { opacity: 1; }
+}
+
+@keyframes dot-2 {
+  0% { opacity: 0; }
+  50% { opacity: 1; }
+}
+
+@keyframes dot-3 {
+  0% { opacity: 0; }
+  75% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dots > span {
+    animation: none;
+  }
+}

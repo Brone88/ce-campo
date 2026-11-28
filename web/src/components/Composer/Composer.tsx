@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
 import { Icon } from "../Icon/Icon";
@@ -13,10 +13,14 @@ interface ComposerProps {
   placeholder?: string;
 }
 
+/** Dove `field-sizing: content` manca, l'altezza segue `scrollHeight` (il tetto di 3 righe resta nel CSS). */
+const autoSizes = typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content");
+
 /** «Area inferiore»: composer persistente. */
 export function Composer({ onSubmit, variant = "default", disabled, placeholder: custom }: ComposerProps) {
   const t = useCopy();
   const [text, setText] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
   const placeholder = custom ?? (variant === "info" ? t("composer.placeholderInfo") : t("composer.placeholder"));
 
   const submit = (e: FormEvent) => {
@@ -27,14 +31,34 @@ export function Composer({ onSubmit, variant = "default", disabled, placeholder:
     setText("");
   };
 
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (autoSizes || !el) return;
+    // Vuoto (anche dopo l'invio): niente misura, `rows={1}` lo riporta a una riga.
+    el.style.height = "";
+    if (!text) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text]);
+
+  // Invio manda il messaggio (anche dalla tastiera del telefono, `enterKeyHint="send"`); Maiusc+Invio va a capo.
+  // L'Invio che conferma una composizione IME no: Safari la chiude prima, e resta solo il keyCode 229.
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    e.currentTarget.form?.requestSubmit();
+  };
+
   return (
     <div className={styles.area}>
       <form className={cx(styles.composer, disabled && styles.disabled)} onSubmit={submit}>
-        <input
+        <textarea
+          ref={field}
           className={styles.input}
-          type="text"
+          rows={1}
           value={text}
           onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
           placeholder={placeholder}
           aria-label={placeholder}
           disabled={disabled}

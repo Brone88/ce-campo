@@ -16,6 +16,7 @@ import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { BottomNav } from "../../components/BottomNav/BottomNav";
 import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
 import { Composer } from "../../components/Composer/Composer";
+import { LoadingDots } from "../../components/LoadingDots/LoadingDots";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { Screen } from "../../components/Screen/Screen";
 import { useToast } from "../../components/Toast/Toast";
@@ -235,6 +236,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
         {busy && (
           <p className={styles.pending} role="status">
             {t("chat.thinking")}
+            <LoadingDots />
           </p>
         )}
       </div>

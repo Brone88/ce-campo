@@ -194,6 +194,37 @@ describe("Composer", () => {
     expect(input).toHaveValue("");
     expect(screen.queryByText(/dettatura/i)).not.toBeInTheDocument();
   });
+
+  test("textarea a una riga: Invio invia e svuota, Maiusc+Invio va a capo", () => {
+    const fn = vi.fn();
+    renderWithApp(<Composer onSubmit={fn} />);
+    const box = screen.getByRole("textbox", { name: "Scrivi a AgenteProva…" });
+    expect(box.tagName).toBe("TEXTAREA");
+    expect(box).toHaveAttribute("rows", "1");
+    expect(box).toHaveAttribute("enterkeyhint", "send");
+    fireEvent.change(box, { target: { value: "prima riga" } });
+    expect(fireEvent.keyDown(box, { key: "Enter", shiftKey: true })).toBe(true);
+    expect(fn).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: "prima riga\nseconda" } });
+    expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(false);
+    expect(fn).toHaveBeenCalledWith("prima riga\nseconda");
+    expect(box).toHaveValue("");
+  });
+
+  test("Invio a testo vuoto o disabilitato non invia", () => {
+    const fn = vi.fn();
+    renderWithApp(
+      <>
+        <Composer onSubmit={fn} placeholder="Vuoto" />
+        <Composer onSubmit={fn} placeholder="Spento" disabled />
+      </>,
+    );
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Vuoto" }), { key: "Enter" });
+    const off = screen.getByRole("textbox", { name: "Spento" });
+    fireEvent.change(off, { target: { value: "ciao" } });
+    fireEvent.keyDown(off, { key: "Enter" });
+    expect(fn).not.toHaveBeenCalled();
+  });
 });
 
 describe("CalendarGrid", () => {

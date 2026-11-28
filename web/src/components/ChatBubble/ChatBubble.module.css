@@ -15,6 +15,7 @@
 
 .player {
   margin-left: auto;
+  white-space: pre-wrap; /* gli a capo scritti con Maiusc+Invio restano */
   border-radius: var(--radius-lg);
   border-bottom-right-radius: 5px;
   background: var(--color-section);
