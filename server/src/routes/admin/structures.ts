@@ -160,7 +160,11 @@ export function adminStructuresRouter(opts: AppOptions): Router {
     const page = Math.max(1, Number(q(req, "page") ?? 1));
     const pageSize = Math.min(100, Math.max(1, Number(q(req, "pageSize") ?? 25)));
 
-    const all = await db.select().from(structures);
+    // Ordine fisso (nome, poi id, come l'elenco per nome): il primo motivo di «Da completare» e gli ex aequo
+    // dell'elenco non cambiano da una richiesta all'altra.
+    const byName = (a: { name: string; id: string }, b: { name: string; id: string }) =>
+      a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    const all = (await db.select().from(structures)).sort(byName);
     const fs = await db.select().from(fields);
     const byStructure = new Map<string, (typeof fs)[number][]>();
     for (const f of fs) byStructure.set(f.structureId, [...(byStructure.get(f.structureId) ?? []), f]);

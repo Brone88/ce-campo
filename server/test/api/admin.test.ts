@@ -171,6 +171,16 @@ describe("admin structures", () => {
     expect(av.body.fields[0].slots[0]).toMatchObject({ state: "UNKNOWN" });
   });
 
+  it("«Da completare»: il primo motivo è quello della prima bozza incompleta per nome", async () => {
+    const agent = await adminAgent();
+    // Solo il nome: il primo requisito mancante è diverso da quello delle altre bozze di prova (che hanno l'indirizzo).
+    const created = await agent.post("/admin/api/structures").send({ name: `!000 Da completare ${randomUUID().slice(0, 6)}` });
+    expect(created.status).toBe(201);
+    const expected = created.body.checklist.blocking[0];
+    expect(expected).not.toBe("fields");
+    expect((await agent.get("/admin/api/structures")).body.stats.toComplete.firstReason).toBe(expected);
+  });
+
   it("indirizzo: coordinate obbligatorie (create e patch), salvate e verificate", async () => {
     const agent = await adminAgent();
     const name = `Coord ${randomUUID().slice(0, 6)}`;
