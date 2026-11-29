@@ -269,7 +269,6 @@ export const generated = {
   "gestore.subscription.account-gestore": "ACCOUNT GESTORE",
   "gestore.subscription.abbonamento": "Abbonamento",
   "gestore.subscription.un-segretario-digitale-per-la-tua-st": "Un segretario digitale per la tua struttura.",
-  "gestore.subscription.torna-all-account": "Torna all’account",
   "gestore.subscription.il-tuo-segretario-digitale": "Il tuo segretario digitale",
   "gestore.subscription.configura-agentname": "Configura {agentNameMid}",
   "gestore.subscription.completa-struttura-campi-e-canali-la": "Completa struttura, campi e canali. La prova parte solo quando attivi il servizio.",
@@ -382,7 +381,6 @@ export const generated = {
   "gestore.structure.campo-3": "Campo 3",
   "gestore.structure.calcio-a-11-outdoor-erba": "Calcio a 11 · Outdoor · Erba",
   "gestore.structure.180-00-90-minuti": "€ 180,00 / 90 minuti",
-  "gestore.structure.torna-all-account": "Torna all’account",
   "gestore.structure.dati-dimostrativi-salvati-nella-sess": "Dati dimostrativi salvati nella sessione. Le richieste già inviate mantengono i loro dati.",
   "gestore.structure.dati-della-struttura": "Dati della struttura",
   "gestore.structure.l-indirizzo-e-condiviso-da-tutti-i-c": "L’indirizzo è condiviso da tutti i campi della struttura.", // TODO(copy:71:1394)

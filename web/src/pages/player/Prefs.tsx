@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FOOTBALL_TYPES, type FootballType, type Prefs as PrefsData, type SearchMode, type StructureProfile } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
@@ -13,6 +14,7 @@ import { api, errorCode } from "../../core/api";
 import { distanceKm, km } from "../../core/format";
 import { useProfiles } from "../../core/profiles";
 import { useCopy } from "../../lib/useCopy";
+import { useLeaveGuard } from "../../lib/useLeaveGuard";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
 import form from "./Form.module.css";
@@ -27,6 +29,7 @@ const MAX_PROFILES = 20;
 function NameDialog({ title, submitLabel, initial, note, onSubmit, onClose }: { title: string; submitLabel: string; initial: string; note?: string; onSubmit: (name: string) => Promise<void>; onClose: () => void }) {
   const t = useCopy();
   const formId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(initial);
   const [taken, setTaken] = useState(false);
   const [pending, setPending] = useState(false);
@@ -40,6 +43,8 @@ function NameDialog({ title, submitLabel, initial, note, onSubmit, onClose }: { 
       await onSubmit(trimmed);
     } catch (err) {
       if (errorCode(err) === "profile_name_taken") setTaken(true);
+      // il pulsante era disabilitato durante l'invio: il fuoco torna sul nome da correggere
+      inputRef.current?.focus();
     } finally {
       setPending(false);
     }
@@ -50,6 +55,7 @@ function NameDialog({ title, submitLabel, initial, note, onSubmit, onClose }: { 
       title={title}
       onClose={onClose}
       locked={pending}
+      initialFocusRef={inputRef}
       actions={
         <>
           <ActionButton type="submit" form={formId} disabled={!canSubmit}>
@@ -61,16 +67,17 @@ function NameDialog({ title, submitLabel, initial, note, onSubmit, onClose }: { 
         </>
       }
     >
-      <form id={formId} onSubmit={(e) => void submit(e)}>
+      <form id={formId} className={form.form} onSubmit={(e) => void submit(e)}>
         <FieldBox label={t("profile.nameLabel")} error={taken ? t("profile.nameTaken") : undefined}>
           {(id) => (
             <FieldInput
               id={id}
-              autoFocus
+              ref={inputRef}
+              aria-invalid={taken || undefined}
+              aria-describedby={taken ? `${id}-error` : undefined}
               maxLength={60}
               value={name}
               placeholder={t("profile.namePlaceholder")}
-              onFocus={(e) => initial !== "" && e.target.select()}
               onChange={(e) => {
                 setName(e.target.value);
                 setTaken(false);
@@ -122,8 +129,9 @@ export function Prefs() {
   const [dirtyList, setDirtyList] = useState(false);
   const [dirtyMode, setDirtyMode] = useState(false);
   const [dialog, setDialog] = useState<"create" | "rename" | "delete" | null>(null);
-  const [leaving, setLeaving] = useState<{ proceed: () => void } | null>(null);
+  const [leaving, setLeaving] = useState<{ proceed: () => void; cancel?: () => void } | null>(null);
   const [leaveBusy, setLeaveBusy] = useState(false);
+  const limitHintId = useId();
   const blockRef = useRef<HTMLDivElement>(null);
   const refocus = useRef(false);
   const profile = selectedId ? profiles.find((p) => p.id === selectedId) : undefined;
@@ -171,10 +179,14 @@ export function Prefs() {
     if (dirty) setLeaving({ proceed });
     else proceed();
   };
+  const stay = () => {
+    leaving?.cancel?.();
+    setLeaving(null);
+  };
   const gone = () => {
     toast(t("profile.gone"));
     setDialog(null);
-    setLeaving(null);
+    stay(); // anche l’uscita fermata dal blocker va sciolta, o resterebbe «blocked» senza dialog
     void profilesQuery.refetch();
     enterPersonal();
   };
@@ -183,8 +195,17 @@ export function Prefs() {
 
   // il profilo scelto non c'è più (per esempio tolto da un altro dispositivo): si torna alla preferenza personale
   useEffect(() => {
-    if (selectedId && profilesReady && !profile) enterPersonal();
+    if (selectedId && profilesReady && !profile) {
+      toast(t("profile.gone"));
+      enterPersonal();
+    }
   }, [selectedId, profilesReady, profile]);
+
+  // uscire dalla pagina con modifiche non salvate: stesso dialog del cambio di profilo
+  const blocker = useLeaveGuard(dirty, (p) => p.startsWith("/accedi"));
+  useEffect(() => {
+    if (blocker.state === "blocked") setLeaving({ proceed: () => blocker.proceed(), cancel: () => blocker.reset() });
+  }, [blocker.state]);
   // dopo l'eliminazione il focus va al select (o a «Nuovo profilo» se non ne restano)
   useEffect(() => {
     if (!refocus.current) return;
@@ -207,7 +228,7 @@ export function Prefs() {
     onSuccess: (saved) => {
       putProfiles((list) => list.map((p) => (p.id === saved.id ? saved : p)));
       setDirtyList(false);
-      setSynced(true);
+      toast(t("profile.saved"));
     },
     onError: (e) => (errorCode(e) === "unknown_profile" ? gone() : toast(t("err.generic"))),
   });
@@ -283,12 +304,15 @@ export function Prefs() {
       putProfiles((list) => [...list, created]);
       setDialog(null);
       enterProfile(created);
+      refocus.current = true;
       toast(t("profile.created"));
     } catch (e) {
       const code = errorCode(e);
       if (code === "profile_name_taken") throw e;
-      setDialog(null);
-      toast(code === "too_many_profiles" ? t("profile.limit") : t("err.generic"));
+      if (code === "too_many_profiles") {
+        setDialog(null);
+        toast(t("profile.limit"));
+      } else toast(t("err.generic"));
     }
   };
   const renameProfile = async (name: string) => {
@@ -302,7 +326,6 @@ export function Prefs() {
       const code = errorCode(e);
       if (code === "profile_name_taken") throw e;
       if (code === "unknown_profile") return gone();
-      setDialog(null);
       toast(t("err.generic"));
     }
   };
@@ -314,12 +337,9 @@ export function Prefs() {
 
   return (
     <PlayerFrame>
+      <BackLink to="/account">{t("account.back")}</BackLink>
       <section>
         <h1 className={styles.title}>{t("prefs.le-mie-preferenze")}</h1>
-        <p className={styles.lede}>
-          {t("prefs.drag-and-drop-o-pulsanti-sposta-su-s")}
-          <InfoTip title={t("prefs.exclude")}>{t("prefs.structureExcludedNote")}</InfoTip>
-        </p>
       </section>
 
       {/* i profili si scelgono solo a catalogo arrivato: la lista di un profilo si completa sul catalogo, e senza si salverebbe vuota */}
@@ -359,15 +379,23 @@ export function Prefs() {
                 </ActionButton>
               </>
             )}
-            <ActionButton variant="tertiary" size="sm" disabled={atLimit} onClick={() => requestLeave(() => setDialog("create"))}>
+            <ActionButton variant="tertiary" size="sm" disabled={atLimit} aria-describedby={atLimit ? limitHintId : undefined} onClick={() => requestLeave(() => setDialog("create"))}>
               {t("profile.new")}
             </ActionButton>
           </div>
-          {atLimit && <p className={form.hint}>{t("profile.limit")}</p>}
+          {atLimit && (
+            <p id={limitHintId} className={form.hint}>
+              {t("profile.limit")}
+            </p>
+          )}
         </div>
       )}
 
       <div className={form.form}>
+        <p className={styles.lede}>
+          {t("prefs.drag-and-drop-o-pulsanti-sposta-su-s")}
+          <InfoTip title={t("prefs.exclude")}>{t("prefs.structureExcludedNote")}</InfoTip>
+        </p>
         <StructureList
           numbering="all"
           items={viewOrder.flatMap((id) => {
@@ -523,20 +551,23 @@ export function Prefs() {
         <Dialog
           open
           title={t("profile.unsavedTitle")}
-          onClose={() => setLeaving(null)}
+          onClose={stay}
           locked={leaveBusy}
           actions={
             <>
               <ActionButton disabled={leaveBusy} onClick={() => void saveAndLeave()}>
                 {t("profile.unsavedSave")}
               </ActionButton>
-              <ActionButton variant="tertiary" disabled={leaveBusy} onClick={discardAndLeave}>
+              <ActionButton variant="secondary" disabled={leaveBusy} onClick={discardAndLeave}>
                 {t("profile.unsavedDiscard")}
+              </ActionButton>
+              <ActionButton variant="tertiary" disabled={leaveBusy} onClick={stay}>
+                {t("action.annulla")}
               </ActionButton>
             </>
           }
         >
-          <p>{t("profile.unsavedBody", { name: profile?.name ?? t("profile.personal") })}</p>
+          <p>{profile ? t("profile.unsavedBody", { name: profile.name }) : t("profile.unsavedBodyPersonal")}</p>
         </Dialog>
       )}
     </PlayerFrame>

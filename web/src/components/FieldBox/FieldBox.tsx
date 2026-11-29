@@ -1,4 +1,4 @@
-import { useId, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { useId, type InputHTMLAttributes, type Ref, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { cx } from "../../lib/cx";
 import styles from "./FieldBox.module.css";
 
@@ -38,7 +38,7 @@ export function FieldBox({ label, value, children, error, disabled }: FieldBoxPr
   );
 }
 
-export function FieldInput(props: InputHTMLAttributes<HTMLInputElement>) {
+export function FieldInput(props: InputHTMLAttributes<HTMLInputElement> & { ref?: Ref<HTMLInputElement> }) {
   return <input {...props} className={cx(styles.control, props.className)} />;
 }
 

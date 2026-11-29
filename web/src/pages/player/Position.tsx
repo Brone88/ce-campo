@@ -6,6 +6,7 @@ import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { AddressSuggest, emptyAddress, pickAddress, type AddressResult, type AddressValue } from "../../components/AddressCombobox/AddressCombobox";
 import { useToast } from "../../components/Toast/Toast";
 import { api } from "../../core/api";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
@@ -103,6 +104,7 @@ export function Position() {
 
   return (
     <PlayerFrame>
+      <BackLink to="/account">{t("account.back")}</BackLink>
       <section>
         <p className={own.eyebrow}>{t("position.eyebrow")}</p>
         <h1 className={styles.title}>{t("position.title")}</h1>

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { GestoreStructureResponse, StructureUpdate } from "@cecampo/shared";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { StructureAddress, addressParts, needsPick, sameAddress, savedAddress, type AddressValue } from "../../components/AddressCombobox/AddressCombobox";
 import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
@@ -78,6 +79,7 @@ export function GestoreStructure() {
   const q = useStructureData(active?.id);
   return (
     <GestoreFrame>
+      <BackLink to="/gestore/account">{t("account.back")}</BackLink>
       <section>
         <h1 className={page.title}>{t("gestore.structure.dati-della-struttura")}</h1>
         <p className={page.lede}>{t("gestore.structure.l-indirizzo-e-condiviso-da-tutti-i-c")}</p>
@@ -85,9 +87,6 @@ export function GestoreStructure() {
       <div className={g.stack}>
         <StructurePicker />
         {q.data ? <StructureForm key={`${q.data.structure.id}`} data={q.data.structure} /> : <p className={page.lede}>{t("common.loading")}</p>}
-        <ActionButton variant="tertiary" to="/gestore/account">
-          {t("gestore.structure.torna-all-account")}
-        </ActionButton>
       </div>
     </GestoreFrame>
   );

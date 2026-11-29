@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { FOOTBALL_TYPES, type FieldInput, type GestoreStructureResponse } from "@cecampo/shared";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { CheckField } from "../../components/CheckField/CheckField";
@@ -141,6 +142,7 @@ export function GestoreFields() {
 
   return (
     <GestoreFrame>
+      <BackLink to="/gestore/account">{t("account.back")}</BackLink>
       <section>
         <h1 className={page.title}>{t("gestore.structure.i-campi-della-struttura")}</h1>
         <p className={page.lede}>{t("gestore.structure.tipologia-ambiente-superficie-e-prez")}</p>
@@ -168,9 +170,6 @@ export function GestoreFields() {
             }
           />
         ))}
-        <ActionButton variant="tertiary" to="/gestore/account">
-          {t("gestore.structure.torna-all-account")}
-        </ActionButton>
       </div>
       {editing && active && <FieldDialog key={editing === "new" ? "new" : editing.id} structureId={active.id} field={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
     </GestoreFrame>

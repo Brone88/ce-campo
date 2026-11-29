@@ -5,6 +5,7 @@ import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
 import { api } from "../../core/api";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
@@ -143,6 +144,7 @@ export function Channels() {
 
   return (
     <PlayerFrame>
+      <BackLink to="/account">{t("account.back")}</BackLink>
       <section>
         <p className={styles.heading}>{t("account.le-tue-comunicazioni")}</p>
         <h1 className={styles.title}>{t("account.il-tuo-agente-dove-vuoi-tu")}</h1>

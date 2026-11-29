@@ -1,7 +1,7 @@
 import { useEffect, useId, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Icon } from "../../components/Icon/Icon";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { api } from "../../core/api";
 import { dateOf, rangeOf } from "../../core/format";
@@ -88,10 +88,7 @@ export function NotificationDetail({ verifica, prenotazione, onTarget }: { verif
   const t = useCopy();
   return (
     <>
-      <Link to="/gestore/notifiche" className={g.link}>
-        <span className={g.backIcon}><Icon name="chevron-left" /></span>
-        {t("gestore.calendar.torna-alle-notifiche")}
-      </Link>
+      <BackLink to="/gestore/notifiche">{t("gestore.calendar.torna-alle-notifiche")}</BackLink>
       {verifica ? <CheckDetail key={verifica} id={verifica} onTarget={onTarget} /> : prenotazione ? <BookingCard key={prenotazione} id={prenotazione} onTarget={onTarget} /> : null}
     </>
   );

@@ -320,6 +320,14 @@ describe("abbonamento (nessun contatore consumi, D19)", () => {
     expect(screen.queryByText(/crediti disponibili/)).toBeNull();
   });
 
+  test("in testa il link «Torna all’account» verso /gestore/account; niente pulsante in fondo", async () => {
+    stubFetch(handler);
+    renderApp(<GestoreSubscription />);
+    expect(await screen.findByText("24 giorni rimanenti")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Torna all’account" })).toHaveAttribute("href", "/gestore/account");
+    expect(screen.getAllByText("Torna all’account")).toHaveLength(1);
+  });
+
   test("nessun selettore di stato: lo stato non si cambia dalla pagina", async () => {
     stubFetch(handler);
     renderApp(<GestoreSubscription />);

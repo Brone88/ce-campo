@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ServiceState } from "@cecampo/shared";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { api } from "../../core/api";
@@ -53,6 +54,7 @@ export function GestoreSubscription() {
 
   return (
     <GestoreFrame>
+      <BackLink to="/gestore/account">{t("account.back")}</BackLink>
       <section>
         <p className={g.heading}>{t("gestore.subscription.account-gestore")}</p>
         <h1 className={page.title}>{t("gestore.subscription.abbonamento")}</h1>
@@ -90,10 +92,6 @@ export function GestoreSubscription() {
             )}
           </section>
         )}
-
-        <ActionButton variant="tertiary" to="/gestore/account">
-          {t("gestore.subscription.torna-all-account")}
-        </ActionButton>
       </div>
     </GestoreFrame>
   );

@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { GestoreChannelsResponse } from "@cecampo/shared";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
 import { InfoTip } from "../../components/InfoTip/InfoTip";
@@ -186,6 +187,7 @@ export function GestoreChannels() {
 
   return (
     <GestoreFrame>
+      <BackLink to="/gestore/account">{t("account.back")}</BackLink>
       <section>
         <h1 className={page.title}>{t("gestore.channels.canali-e-notifiche")}</h1>
         <p className={page.lede}>
@@ -232,10 +234,6 @@ export function GestoreChannels() {
         )}
 
         {data && <CallWindowsEditor key={`${active?.id}:${data.callWindows.windows.map((w) => `${w.dayOfWeek}${w.startMinute}${w.endMinute}`).join()}`} structureId={active?.id} callWindows={data.callWindows} />}
-
-        <ActionButton variant="tertiary" to="/gestore/account">
-          {t("gestore.subscription.torna-all-account")}
-        </ActionButton>
       </div>
     </GestoreFrame>
   );

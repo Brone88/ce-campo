@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ToastProvider } from "../../components/Toast/Toast";
 import { StaticConfigProvider } from "../../config/ConfigProvider";
@@ -22,6 +22,13 @@ const field = (n: number, structure: number, name: string) => ({
   address: null,
 });
 const prefs = { orderedStructureIds: [uuid(41), uuid(42), uuid(43)], excludedStructureIds: [uuid(42), uuid(99)], automaticBookingDefault: false, footballType: 5, radiusKm: 10, environment: null, maxPriceCents: null, home: null };
+
+/** Prefs a «/» e una pagina d'arrivo a «/account» per provare l'uscita. */
+const routerOf = () =>
+  createMemoryRouter([
+    { path: "/", element: <Prefs /> },
+    { path: "/account", element: <p>Pagina account</p> },
+  ]);
 
 function stub() {
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -45,9 +52,7 @@ describe("Preferenze: lista delle strutture", () => {
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <StaticConfigProvider config={testConfig()}>
           <ToastProvider>
-            <MemoryRouter>
-              <Prefs />
-            </MemoryRouter>
+            <RouterProvider router={routerOf()} />
           </ToastProvider>
         </StaticConfigProvider>
       </QueryClientProvider>,
@@ -75,9 +80,7 @@ describe("Preferenze: lista delle strutture", () => {
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <StaticConfigProvider config={testConfig()}>
           <ToastProvider>
-            <MemoryRouter>
-              <Prefs />
-            </MemoryRouter>
+            <RouterProvider router={routerOf()} />
           </ToastProvider>
         </StaticConfigProvider>
       </QueryClientProvider>,
@@ -133,17 +136,17 @@ function stubWithProfiles(initial: ReturnType<typeof profileOf>[], opts: { taken
 const calls = (fn: ReturnType<typeof stubWithProfiles>, method: string) => fn.mock.calls.filter(([, init]) => init?.method === method);
 
 function mount() {
-  return render(
+  const router = routerOf();
+  render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <StaticConfigProvider config={testConfig()}>
         <ToastProvider>
-          <MemoryRouter>
-            <Prefs />
-          </MemoryRouter>
+          <RouterProvider router={router} />
         </ToastProvider>
       </StaticConfigProvider>
     </QueryClientProvider>,
   );
+  return router;
 }
 
 describe("Preferenze: profili con nome", () => {
@@ -184,7 +187,8 @@ describe("Preferenze: profili con nome", () => {
     const [url, init] = calls(fn, "PUT")[0]!;
     expect(String(url)).toContain(`/api/me/profiles/${pid(1)}`);
     expect(JSON.parse(String(init!.body))).toEqual({ name: "Calcetto", orderedStructureIds: [uuid(42), uuid(41), uuid(43)], excludedStructureIds: [uuid(43)] });
-    expect(await screen.findByText("✓ Preferenze sincronizzate")).toBeInTheDocument();
+    expect(await screen.findByText("Profilo salvato.")).toBeInTheDocument();
+    expect(screen.queryByText("✓ Preferenze sincronizzate")).toBeNull();
   });
 
   test("nome già usato: errore sotto il campo, il dialog resta aperto", async () => {
@@ -219,9 +223,94 @@ describe("Preferenze: profili con nome", () => {
     const select = await screen.findByLabelText("Profilo");
     fireEvent.click(screen.getByRole("button", { name: "Sposta giù Alfa" })); // personale modificata
     fireEvent.change(select, { target: { value: pid(1) } });
-    expect(await screen.findByText("Hai modificato «Preferenza personale» senza salvare.")).toBeInTheDocument();
+    expect(await screen.findByText("Hai modificato la preferenza personale senza salvare.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Continua senza salvare" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Salva profilo" })).toBeInTheDocument());
     expect(screen.getByLabelText("Profilo")).toHaveValue(pid(1));
+  });
+
+  test("il link «Torna all'account» porta a /account", async () => {
+    stubWithProfiles([]);
+    mount();
+    expect(await screen.findByRole("link", { name: "Torna all’account" })).toHaveAttribute("href", "/account");
+  });
+
+  test("con un profilo scelto restano «Rinomina», «Elimina» e «Nuovo profilo»", async () => {
+    stubWithProfiles([profileOf(1, "Calcetto", [uuid(41), uuid(42), uuid(43)])]);
+    mount();
+    expect(await screen.findByText("Alfa")).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText("Profilo"), { target: { value: pid(1) } });
+    expect(screen.getByRole("button", { name: "Rinomina" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Elimina" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Nuovo profilo" })).toBeInTheDocument();
+  });
+
+  test("errore generico alla creazione: toast e il dialog resta aperto", async () => {
+    const fn = stubWithProfiles([]);
+    const base = fn.getMockImplementation()!;
+    fn.mockImplementation(async (input, init) => (String(input).endsWith("/api/me/profiles") && init?.method === "POST" ? new Response(JSON.stringify({ error: "boom" }), { status: 500, headers: { "content-type": "application/json" } }) : base(input, init)));
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Nuovo profilo" }));
+    fireEvent.change(await screen.findByLabelText("Nome"), { target: { value: "Giovedì" } });
+    fireEvent.click(screen.getByRole("button", { name: "Crea profilo" }));
+    await waitFor(() => expect(calls(fn, "POST")).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Crea profilo" })).toBeEnabled());
+    expect(screen.getByLabelText("Nome")).toBeInTheDocument();
+  });
+
+  test("modifiche non salvate sulla preferenza personale: testo dedicato", async () => {
+    stubWithProfiles([profileOf(1, "Calcetto", [uuid(41), uuid(42), uuid(43)])]);
+    mount();
+    expect(await screen.findByText("Alfa")).toBeInTheDocument();
+    const select = await screen.findByLabelText("Profilo");
+    fireEvent.click(screen.getByRole("button", { name: "Sposta giù Alfa" }));
+    fireEvent.change(select, { target: { value: pid(1) } });
+    expect(await screen.findByText("Hai modificato la preferenza personale senza salvare.")).toBeInTheDocument();
+  });
+
+  test("uscita con modifiche: il link apre il dialog, «Annulla» resta, «Continua senza salvare» esce", async () => {
+    stubWithProfiles([]);
+    const router = mount();
+    expect(await screen.findByText("Alfa")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sposta giù Alfa" }));
+    fireEvent.click(screen.getByRole("link", { name: "Torna all’account" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Hai modificato la preferenza personale senza salvare.")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Annulla" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(router.state.location.pathname).toBe("/");
+    fireEvent.click(screen.getByRole("link", { name: "Torna all’account" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continua senza salvare" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/account"));
+  });
+
+  test("uscita fermata e profilo sparito al salvataggio: il blocco si scioglie, l'uscita successiva richiede di nuovo conferma", async () => {
+    const fn = stubWithProfiles([profileOf(1, "Calcetto", [uuid(41), uuid(42), uuid(43)])]);
+    const base = fn.getMockImplementation()!;
+    let goneNow = false;
+    const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+    fn.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/me/profiles/") && init?.method === "PUT") {
+        goneNow = true;
+        return json({ error: "unknown_profile" }, 404);
+      }
+      if (goneNow && url.endsWith("/api/me/profiles")) return json({ profiles: [] });
+      return base(input, init);
+    });
+    const router = mount();
+    expect(await screen.findByText("Alfa")).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText("Profilo"), { target: { value: pid(1) } });
+    fireEvent.click(screen.getByRole("button", { name: "Sposta giù Alfa" }));
+    fireEvent.click(screen.getByRole("link", { name: "Torna all’account" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Salva e continua" }));
+    expect(await screen.findByText("Questo profilo non esiste più.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(router.state.location.pathname).toBe("/");
+    expect(router.state.blockers.size === 0 || [...router.state.blockers.values()].every((b) => b.state === "unblocked")).toBe(true);
+    // di nuovo modifiche (ora sulla preferenza personale): il link deve riaprire il dialog, non restare muto
+    fireEvent.click(await screen.findByRole("button", { name: "Sposta giù Alfa" }));
+    fireEvent.click(screen.getByRole("link", { name: "Torna all’account" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 });

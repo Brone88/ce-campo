@@ -8,6 +8,7 @@ import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/Fie
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { CheckField } from "../../components/CheckField/CheckField";
 import { InfoTip } from "../../components/InfoTip/InfoTip";
+import { useToast } from "../../components/Toast/Toast";
 import { StructureList, type StructureListItem } from "../../components/StructureList/StructureList";
 import { api, chatApi, errorCode } from "../../core/api";
 import { clearResume, loadDraft, saveDraft } from "../../core/draft";
@@ -24,6 +25,7 @@ import form from "./Form.module.css";
 /** UC04: modulo di ricerca. Il server calcola la lista ordinata (preview) a ogni modifica. */
 export function SearchForm() {
   const t = useCopy();
+  const toast = useToast();
   const navigate = useNavigate();
   const canBook = useMe().data?.canBook ?? false;
   useEffect(() => clearResume(), []);
@@ -88,6 +90,7 @@ export function SearchForm() {
   const effectiveProfileId = profileKnown ? profileId : "";
   useEffect(() => {
     if (profileId !== "" && profilesReady && !profileKnown) {
+      toast(t("profile.gone"));
       setProfileId("");
       setChoice(null);
     }
@@ -123,6 +126,7 @@ export function SearchForm() {
   const previewGone = errorCode(preview.error) === "unknown_profile";
   useEffect(() => {
     if (!previewGone) return;
+    toast(t("profile.gone"));
     setProfileId("");
     setChoice(null);
     void profilesQuery.refetch();

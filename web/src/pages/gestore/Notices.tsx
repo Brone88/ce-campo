@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { StructureNoticeView } from "@cecampo/shared";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox, FieldSelect, FieldTextarea } from "../../components/FieldBox/FieldBox";
@@ -44,6 +45,7 @@ export function GestoreNotices() {
 
   return (
     <GestoreFrame>
+      <BackLink to="/gestore/account">{t("account.back")}</BackLink>
       <section>
         <h1 className={page.title}>{t("gestore.notice.title")}</h1>
         <p className={page.lede}>{t("gestore.notice.lede")}</p>
@@ -67,9 +69,6 @@ export function GestoreNotices() {
           />
         ))}
         {q.isSuccess && notices.length === 0 && <InfoNote>{t("gestore.notice.empty")}</InfoNote>}
-        <ActionButton variant="tertiary" to="/gestore/account">
-          {t("gestore.structure.torna-all-account")}
-        </ActionButton>
       </div>
       {removing && (
         <Dialog

@@ -238,11 +238,3 @@
 .iconBtnIcon {
   width: 20px;
 }
-
-/* chevron accanto alla parola: niente flex, il contenuto è testo */
-.backIcon {
-  display: inline-block;
-  width: 14px;
-  margin-right: var(--space-2);
-  vertical-align: middle;
-}

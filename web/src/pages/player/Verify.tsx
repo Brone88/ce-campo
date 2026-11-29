@@ -8,6 +8,7 @@ import { useToast } from "../../components/Toast/Toast";
 import { api, apiUrl } from "../../core/api";
 import { clearResume, hasResume, loadDraft, setVerifyContext, takeVerifyContext } from "../../core/draft";
 import { ME_KEY, useMe } from "../../core/session";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { useCopy } from "../../lib/useCopy";
 import { PlainFrame, PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
@@ -198,6 +199,7 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
 
   return (
     <Frame>
+      {account && <BackLink to="/account">{t("account.back")}</BackLink>}
       <h1 className={styles.title}>{t("register.verifica-il-tuo-profilo")}</h1>
       {identityError && (account || second) && <InfoNote>{t("verify.identityError")}</InfoNote>}
       <div className={form.steps}>

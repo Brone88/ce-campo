@@ -1,0 +1,17 @@
+/* chevron accanto alla parola: niente flex, il contenuto è testo; nessuna altezza, l'area di tocco la dà il padding */
+.back {
+  display: inline-block;
+  padding-block: var(--space-3);
+  color: var(--color-primary);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* icona: larghezza + quadrato dato da Icon (width 100%, aspect-ratio 1) */
+.icon {
+  display: inline-block;
+  width: 14px;
+  margin-right: var(--space-2);
+  vertical-align: middle;
+}

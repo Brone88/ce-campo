@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
 import { Icon } from "../Icon/Icon";
@@ -21,6 +21,8 @@ interface DialogProps {
   locked?: boolean;
   /** `sheet`: foglio ancorato al fondo (info touch); il click sul fondale lo chiude. */
   variant?: "sheet";
+  /** Elemento che prende il focus all'apertura (al posto del primo focalizzabile, di norma la X). */
+  initialFocusRef?: RefObject<HTMLElement | null>;
 }
 
 /** Il padding del <dialog> ha target === dialog: il fondale si riconosce dalle coordinate, non dal target. */
@@ -32,7 +34,7 @@ function clickOnBackdrop(e: MouseEvent<HTMLDialogElement>, onClose: () => void) 
 }
 
 /** Dialog modale su <dialog>: focus intrappolato, Esc chiude, il focus torna all'origine. */
-export function Dialog({ open, title, onClose, children, actions, icon, hideClose, eyebrow, locked, variant }: DialogProps) {
+export function Dialog({ open, title, onClose, children, actions, icon, hideClose, eyebrow, locked, variant, initialFocusRef }: DialogProps) {
   const t = useCopy();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -43,11 +45,25 @@ export function Dialog({ open, title, onClose, children, actions, icon, hideClos
     if (open && !d.open) {
       if (typeof d.showModal === "function") d.showModal();
       else d.setAttribute("open", "");
+      // showModal() porta il focus sul primo focalizzabile: l'elemento voluto lo si sceglie dopo
+      const el = initialFocusRef?.current;
+      if (el) {
+        el.focus();
+        if (el instanceof HTMLInputElement && el.value !== "") el.select();
+      }
     } else if (!open && d.open) {
       if (typeof d.close === "function") d.close();
       else d.removeAttribute("open");
     }
   }, [open]);
+
+  // allo smontaggio con il dialog ancora aperto lo si chiude: il browser riporta il focus a chi l'aveva aperto
+  useLayoutEffect(() => {
+    const d = ref.current;
+    return () => {
+      if (d?.open && typeof d.close === "function") d.close();
+    };
+  }, []);
 
   return (
     <dialog
@@ -70,7 +86,7 @@ export function Dialog({ open, title, onClose, children, actions, icon, hideClos
           {title}
         </h2>
         {!hideClose && (
-          <button type="button" className={styles.close} onClick={onClose} aria-label={t("ui.closeLabel")}>
+          <button type="button" className={styles.close} disabled={locked} onClick={onClose} aria-label={t("ui.closeLabel")}>
             <span className={styles.glyph}><Icon name="close" /></span>
           </button>
         )}
