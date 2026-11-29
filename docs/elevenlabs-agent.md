@@ -180,7 +180,35 @@ Lo script legge questo blocco. `first_message` è la frase di apertura calcolata
 
 La voce dell'agente (`voice_id` qui sotto) deve essere una voce che il workspace può usare senza moderazione attiva: la prima scelta è stata rifiutata perché ha la moderazione live. Una voce condivisa della libreria pubblica va prima aggiunta alla libreria dell'account (`POST /v1/voices/add/{public_owner_id}/{voice_id}`), poi si può usare il suo `voice_id`.
 
-## Da confermare su staging
+## Esito dello spike (Trello #98, 2026-11-29)
+
+Decisione dell'utente: **la voce passa a ElevenLabs** (D40 in `docs/00-decisioni.md`). L'assistente Telnyx resta come ripiego dietro `VOICE_ENGINE=telnyx`, non si rimuove.
+
+Prove su staging (numero +39 0322 260015, agente `ce-campo-staging`), tutte riuscite:
+
+| Scenario | Esito |
+|---|---|
+| In ingresso, lettura del calendario (`get_calendar`) | ok, tool in 0,8 s; «da verificare» detto senza inventare |
+| In ingresso, occupazione dettata (`record_external_event`) | ok, parametri giusti (data, campo, fascia, `busy`, nota), tool in 0,5 s |
+| In uscita, verifica con «no» e orario alternativo | ok, `unavailable` con l'alternativa; il gestore che interrompe il saluto è gestito |
+| Silenzio | la chiusura per silenzio di ElevenLabs tagliava a metà frase: corretto con una regola nel prompt e il timeout a 60 s |
+| Nessuna risposta | invariato (squillo 30 s, timeout di Call Control, nessun trasferimento né costo ElevenLabs) |
+| Numero fuori whitelist | rifiutato da Telnyx prima di ElevenLabs |
+
+Misure:
+- **Costo**: circa 0,08 USD al minuto di conversazione, LLM compreso (`cost_fiat`: 0,043 USD per 31 s, 0,073 per 54 s, 0,070 per 52 s), più i minuti delle due gambe Telnyx.
+- **Avvio**: trasferimento 0,3-0,6 s, `/init` 16-36 ms (sempre dall'header `X-Call-Token`). In uscita il gestore sente circa 3 s di silenzio fra la risposta e la prima parola dell'agente.
+- **Voce e conversazione**: giudicate dall'utente migliori dell'assistente Telnyx.
+
+Cose scoperte:
+- `sip_headers` arriva a `/init` e porta `X-Call-Token`; `client_state` arriva sugli eventi della gamba B; quando la B si chiude Telnyx chiude anche la A.
+- **ElevenLabs non chiude sempre la linea SIP dopo `end_call`** (in una prova su tre è rimasta aperta finché il gestore non ha riagganciato): il backend chiude la gamba A all'arrivo del post-chiamata, circa 2 s dopo la fine della conversazione.
+- Le voci con moderazione live non si possono usare negli agenti; una voce condivisa va prima aggiunta alla libreria.
+- Il modello mette a volte tag di tono (`[calm]`, `[happy]`) nelle risposte: la voce v4 li interpreta e non li pronuncia.
+
+Fuori dallo spike, emerso dalle prove: Trello #99 (usare gli orari liberi detti dal gestore per il calendario e proporli al giocatore).
+
+## Da confermare su staging (verificato il 2026-11-29: vedi l'esito sopra)
 
 - Forma di `sip_headers` nel corpo di `/init` (non documentata): il codice accetta mappa e elenco; senza il token non c'è ripiego, la chiamata fallisce (404) e il log mostra i nomi degli header ricevuti.
 - Che `X-Call-Token` arrivi davvero all'agente (`custom_headers` del trasferimento) e che le variabili in `dynamic_variables` sostituiscano i segnaposto del prompt.
