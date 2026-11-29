@@ -30,6 +30,13 @@ export interface VoiceContext {
   startFailed?: boolean;
   /** Domande «impedisce di giocare?» già fatte dal tool report-conflict: alla seconda senza risposta si scrive un avviso. */
   blockingAsks?: number;
+  /** Chiamata in ingresso (Trello #101): la prenotazione trovata da find-booking, su cui report-conflict può agire dopo il sì del gestore. */
+  pendingBookingId?: string | null;
+  /** Quando è stata scelta: oltre 10 minuti la selezione non vale più. */
+  pendingBookingAt?: string | null;
+  /** Ultima prenotazione su cui report-conflict ha scritto in ingresso: una ripetizione entro 2 minuti ripassa dal dominio (idempotente). */
+  lastReportedBookingId?: string | null;
+  lastReportedAt?: string | null;
   /** Motore `elevenlabs` (Trello #98): id della conversazione ElevenLabs, scritto da `/webhooks/elevenlabs/init` (log e correlazione col post-chiamata). */
   elevenConversationId?: string;
 }

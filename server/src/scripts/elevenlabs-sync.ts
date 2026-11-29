@@ -6,7 +6,7 @@
  * (`--print` aggiunge i corpi delle richieste).
  *
  * Una sola fonte per ciascun dato: prompt e impostazioni dell'agente da `docs/elevenlabs-agent.md`, schema e descrizione dei
- * cinque tool e nomi delle variabili dinamiche da `docs/telnyx-assistant-tools.md`. Legge `process.env` (non `config/env`):
+ * sei tool e nomi delle variabili dinamiche da `docs/telnyx-assistant-tools.md`. Legge `process.env` (non `config/env`):
  * non serve il server configurato per intero.
  */
 import { readFileSync } from "node:fs";
@@ -38,7 +38,7 @@ const INIT_SECRET_NAME = "ce-campo-init-bearer";
 const SECRET_VALUES = [process.env.ELEVENLABS_API_KEY, process.env.TELNYX_TOOLS_SECRET, process.env.ELEVENLABS_INIT_SECRET, process.env.ELEVENLABS_SIP_PASSWORD].map((v) => v?.trim()).filter((v): v is string => !!v);
 const redact = (text: string): string => SECRET_VALUES.reduce((t, s) => t.split(s).join("***"), text);
 const WEBHOOK_NAME = "ce-campo-post-call";
-const TOOL_NAMES = ["record_structure_response", "report_conflict", "record_external_event", "get_calendar", "answer_move_request"] as const;
+const TOOL_NAMES = ["record_structure_response", "report_conflict", "record_external_event", "get_calendar", "find_booking", "answer_move_request"] as const;
 
 /* ───────────────────────── Documenti ───────────────────────── */
 

@@ -6,8 +6,9 @@ import { installScheduler, requestMove, runChangeRequestFallback, setDomainConfi
 import { env } from "../../src/config/env";
 import { schema } from "../../src/db/client";
 import { formatSlot } from "../../src/channels/templates";
-import { saveCallToken, setVoiceContext, storeCallResult } from "../../src/channels/voice-context";
-import { app, bookingOfSearch, closeDb, db, slot, World } from "./helpers";
+import { recentActions, VOICE_SIDE_CHANNELS } from "../../src/channels/recent-actions";
+import { getVoiceContext, saveCallToken, setVoiceContext, storeCallResult } from "../../src/channels/voice-context";
+import { app, bookingOfSearch, closeDb, db, plus, slot, World } from "./helpers";
 import { candidatesOf, checkFor, delegate, outbox, search } from "../domain/helpers";
 import { getCallToken } from "../../src/channels/voice-context";
 
@@ -190,10 +191,15 @@ describe("report-conflict", () => {
     expect(b!.status).toBe("BOOKED");
   });
 
-  it("rifiuta una chiamata in ingresso (senza prenotazione)", async () => {
+  it("chiamata in ingresso senza find-booking: nessuna prenotazione selezionata (Trello #101)", async () => {
     const s = await world.structure();
     const call = await callOf({ structureIds: [s.id], userId: s.gestoreId });
-    expect((await post("report-conflict", call.token, { reason: "other" })).status).toBe(409);
+    const r = await post("report-conflict", call.token, { reason: "already_busy" });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: false, error: "BOOKING_NOT_SELECTED", needs_clarification: true, message: "Prima devo trovare la prenotazione. Di che giorno parli?" });
+    // senza struttura riconosciuta
+    const none = await callOf({ userId: s.gestoreId });
+    expect((await post("report-conflict", none.token, { reason: "already_busy" })).status).toBe(403);
   });
 });
 
@@ -833,5 +839,308 @@ describe("get-calendar (Trello #96)", () => {
     expect(r.body.message.endsWith(VOICE_CALENDAR_TRUNCATED)).toBe(true);
     expect(r.body.message).toContain("Campo numero 01");
     expect(r.body.fields).toHaveLength(12);
+  });
+});
+
+describe("find-booking + report-conflict in ingresso (Trello #101)", () => {
+  const ymd = (day: number) => new Date(Date.UTC(2037, 5, 1 + day)).toISOString().slice(0, 10);
+  const label = (day: number) => new Intl.DateTimeFormat("it-IT", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(Date.UTC(2037, 5, 1 + day, 12)));
+  const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
+  const pending = async (callControlId: string) => (await getVoiceContext(callControlId))?.pendingBookingId ?? null;
+  const statusOf = async (id: string) => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, id)))[0]!.status;
+
+  async function book(s: { id: string }, fieldId: string, start: Date, minutes = 90) {
+    const player = await world.player();
+    const [b] = await db
+      .insert(schema.bookings)
+      .values({ code: `CC-${randomUUID().slice(0, 6).toUpperCase()}`, userId: player.id, structureId: s.id, fieldId, startAt: start, endAt: plus(start, minutes), priceCents: 6000 })
+      .returning();
+    return { ...b!, player };
+  }
+  async function scene() {
+    const s = await world.structure();
+    const a = await world.field(s.id, { name: "Campo A" });
+    const b = await world.field(s.id, { name: "Campo B" });
+    const call = await callOf({ structureIds: [s.id], userId: s.gestoreId });
+    return { s, a, b, call };
+  }
+  const find = (token: string, body: Record<string, unknown>) => post("find-booking", token, body);
+
+  it("403 senza struttura, 409 chiamata del giocatore, 422 parametri non validi", async () => {
+    const s = await world.structure();
+    const none = await callOf({ userId: s.gestoreId });
+    expect((await find(none.token, { date: ymd(10) })).status).toBe(403);
+    const [row] = await db.insert(schema.notificationsOutbox).values({ kind: "move.fallback_call", userId: s.gestoreId, structureId: s.id, payload: { requestId: randomUUID(), recipientRole: "player" } }).returning();
+    const player = await callOf({ outboxId: row!.id, kind: "move.fallback_call", structureIds: [s.id] });
+    const r = await find(player.token, { date: ymd(10) });
+    expect(r.status).toBe(409);
+    expect(r.body.error).toBe("NOT_A_GESTORE_CALL");
+    const { call } = await scene();
+    for (const bad of [{}, { date: "30/11/2037" }, { date: "2037-02-31" }, { date: ymd(10), from_time: "25:00" }, { date: ymd(10), field_name: 5 }, { date: ymd(10), field_name: "x".repeat(201) }]) {
+      expect((await find(call.token, bad)).status).toBe(422);
+    }
+  });
+
+  it("una prenotazione: la dice con campo, giorno e orario, mai codice, nome o telefono; salva la selezione", async () => {
+    const { s, b, call } = await scene();
+    const bk = await book(s, b.id, slot(11, 15));
+    const r = await find(call.token, { date: ymd(11), from_time: "15:30", field_name: "campo b" });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ ok: true, message: `Ho trovato una prenotazione: Campo B, ${label(11)} dalle 15 alle 16:30. È questa?` });
+    const text = JSON.stringify(r.body);
+    expect(text).not.toContain(bk.code);
+    expect(text).not.toContain(bk.player.name!);
+    expect(text).not.toContain(bk.player.phoneE164!);
+    expect(await pending(call.callControlId)).toBe(bk.id);
+    // senza orario né campo, una sola prenotazione quel giorno: la trova lo stesso
+    const bare = await find(call.token, { date: ymd(11), from_time: "" });
+    expect(bare.body.ok).toBe(true);
+    // audit: solo cosa è stato chiesto e quante ne sono uscite
+    const audits = await db.select().from(schema.eventsAudit).where(and(eq(schema.eventsAudit.type, "voice.tool.find_booking"), eq(schema.eventsAudit.entityId, b.id)));
+    expect(audits).toHaveLength(1);
+    const payload = audits[0]!.payload as Record<string, unknown>;
+    expect(payload).toMatchObject({ date: ymd(11), from: "15:30", fieldId: b.id, matches: 1 });
+    expect(JSON.stringify(payload)).not.toContain(bk.code);
+    expect(JSON.stringify(payload)).not.toContain(bk.player.name!);
+  });
+
+  it("due prenotazioni: chiede quale; nessuna a quell'ora ma altre quel giorno: le elenca; nessuna quel giorno: lo dice", async () => {
+    const { s, a, b, call } = await scene();
+    const b1 = await book(s, a.id, slot(12, 15));
+    const b2 = await book(s, b.id, slot(12, 18));
+    // senza orario: due prenotazioni, si chiede quale
+    const two = await find(call.token, { date: ymd(12) });
+    expect(two.body).toMatchObject({ ok: false, needs_clarification: true, options: ["Campo A dalle 15 alle 16:30", "Campo B dalle 18 alle 19:30"] });
+    expect(two.body.message).toBe(`${cap(label(12))} ho più prenotazioni: Campo A dalle 15 alle 16:30, Campo B dalle 18 alle 19:30. Quale intendi?`);
+    expect(await pending(call.callControlId)).toBeNull();
+
+    // un orario preciso ne sceglie una
+    expect((await find(call.token, { date: ymd(12), from_time: "18:00" })).body.ok).toBe(true);
+    expect(await pending(call.callControlId)).toBe(b2.id);
+
+    // nessuna a quell'ora: elenca quelle del giorno (anche di altri campi) e azzera la selezione
+    const miss = await find(call.token, { date: ymd(12), from_time: "20:00", field_name: "Campo A" });
+    expect(miss.body.message).toBe(`Non trovo una prenotazione con quel campo e quell'orario. ${cap(label(12))} ci sono: Campo A dalle 15 alle 16:30, Campo B dalle 18 alle 19:30. Quale intendi?`);
+    expect(miss.body.needs_clarification).toBe(true);
+    expect(await pending(call.callControlId)).toBeNull();
+    expect((await find(call.token, { date: ymd(12), from_time: "20:00" })).body.message).toContain("Non trovo una prenotazione con quell'orario.");
+    // una sola altra prenotazione quel giorno: «È questa?» e la seleziona
+    await db.update(schema.bookings).set({ status: "CANCELLED" }).where(eq(schema.bookings.id, b1.id));
+    const onField = await find(call.token, { date: ymd(12), field_name: "Campo A" });
+    expect(onField.body.message).toBe(`Non trovo una prenotazione su quel campo. ${cap(label(12))} c'è solo: Campo B dalle 18 alle 19:30. È questa?`);
+    expect(await pending(call.callControlId)).toBe(b2.id); // la frase dice campo, giorno e orario per intero: un sì la seleziona
+
+    const empty = await find(call.token, { date: ymd(13) });
+    expect(empty.body).toMatchObject({ ok: false, needs_clarification: true });
+    expect(empty.body.message).toContain(`${cap(label(13))} non trovo prenotazioni`);
+    expect(empty.body.message).toContain("Vuoi controllare un altro giorno?");
+    // campo non trovato / ambiguo
+    expect((await find(call.token, { date: ymd(12), field_name: "Gamma" })).body.message).toBe("Non trovo quel campo. I campi sono: Campo A, Campo B.");
+    expect((await find(call.token, { date: ymd(12), field_name: "campo" })).body.options).toEqual(["Campo A", "Campo B"]);
+  });
+
+  it("più di 5 prenotazioni: chiede campo e orario", async () => {
+    const { s, a, call } = await scene();
+    for (let h = 8; h < 8 + 6 * 2; h += 2) await book(s, a.id, slot(14, h), 60);
+    const r = await find(call.token, { date: ymd(14) });
+    expect(r.body).toMatchObject({ ok: false, needs_clarification: true, message: `${cap(label(14))} ci sono 6 prenotazioni. Dimmi il campo e l'orario.` });
+  });
+
+  it("giorno già passato: solo prenotazioni ancora da giocare", async () => {
+    const { call } = await scene();
+    const past = await find(call.token, { date: "2020-01-15" });
+    expect(past.body).toMatchObject({ ok: false, needs_clarification: true, message: "Posso cercare solo le prenotazioni ancora da giocare. Di che giorno parli?" });
+    const d = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Rome" });
+    // oggi con un orario già passato non è «passato»: le partite già iniziate sono escluse dalla ricerca, il resto si cerca
+    const earlier = await find(call.token, { date: d, from_time: "00:00" });
+    expect(earlier.body.message).not.toBe("Posso cercare solo le prenotazioni ancora da giocare. Di che giorno parli?");
+  });
+
+  it("una prenotazione di un'altra struttura non si trova e report-conflict non la annulla", async () => {
+    const { call } = await scene();
+    const other = await world.structure();
+    const f = await world.field(other.id, { name: "Campo A" });
+    const foreign = await book(other, f.id, slot(15, 15));
+    const r = await find(call.token, { date: ymd(15), from_time: "15:00" });
+    expect(r.body.message).toContain("non trovo prenotazioni");
+    expect(await pending(call.callControlId)).toBeNull();
+    // anche forzando un id estraneo nel contesto (non arriva mai dal modello) la prenotazione non si tocca
+    await setVoiceContext(call.callControlId, { pendingBookingId: foreign.id, pendingBookingAt: new Date().toISOString() });
+    expect((await post("report-conflict", call.token, { reason: "already_busy" })).status).toBe(404);
+    expect(await statusOf(foreign.id)).toBe("BOOKED");
+  });
+
+  it("report-conflict senza find-booking non scrive; dopo find-booking annulla; una seconda prenotazione nella stessa chiamata si annulla a sua volta; nessun riaggancio", async () => {
+    const { s, a, b, call } = await scene();
+    const b1 = await book(s, a.id, slot(16, 15));
+    const b2 = await book(s, b.id, slot(16, 18));
+
+    const noSel = await post("report-conflict", call.token, { reason: "already_busy" });
+    expect(noSel.body).toMatchObject({ ok: false, error: "BOOKING_NOT_SELECTED" });
+    expect(await statusOf(b1.id)).toBe("BOOKED");
+
+    await find(call.token, { date: ymd(16), from_time: "15:00" });
+    expect(await pending(call.callControlId)).toBe(b1.id);
+    expect((await post("report-conflict", call.token, { reason: "boh" })).status).toBe(422);
+    const ok = await post("report-conflict", call.token, { reason: "already_busy", details: "campo occupato da un torneo" });
+    expect(ok.body).toMatchObject({ ok: true, message: "Fatto: la prenotazione è annullata e il giocatore riceve il motivo." });
+    expect(await statusOf(b1.id)).toBe("CANCELLED");
+    expect(await statusOf(b2.id)).toBe("BOOKED");
+    expect(hangups).toHaveLength(0);
+    expect(await pending(call.callControlId)).toBeNull();
+    // la selezione è consumata: una ripetizione senza nuova ricerca è solo un duplicato dell'esito già registrato
+    expect((await post("report-conflict", call.token, { reason: "already_busy" })).body).toMatchObject({ ok: true, duplicate: true });
+
+    await find(call.token, { date: ymd(16), from_time: "18:00" });
+    expect((await post("report-conflict", call.token, { reason: "closure" })).body.ok).toBe(true);
+    expect(await statusOf(b2.id)).toBe("CANCELLED");
+    expect(hangups).toHaveLength(0);
+  });
+
+  it("«altro» non bloccante: avviso e prenotazione valida; senza blocking due volte: avviso con il testo in ingresso", async () => {
+    const { s, a, b, call } = await scene();
+    const b1 = await book(s, a.id, slot(17, 15));
+    await find(call.token, { date: ymd(17) });
+    expect(await pending(call.callControlId)).toBe(b1.id);
+    const note = await post("report-conflict", call.token, { reason: "other", details: "le docce non funzionano", blocking: false });
+    expect(note.body).toMatchObject({ ok: true, message: "Va bene, avviso il giocatore. La prenotazione resta valida." });
+    expect(await statusOf(b1.id)).toBe("BOOKED");
+    expect((await db.select().from(schema.notices).where(eq(schema.notices.bookingId, b1.id))).map((n) => n.text)).toEqual(["le docce non funzionano"]);
+    expect(hangups).toHaveLength(0);
+
+    const b2 = await book(s, b.id, slot(17, 18));
+    await find(call.token, { date: ymd(17), from_time: "18:00" });
+    expect(await pending(call.callControlId)).toBe(b2.id);
+    const first = await post("report-conflict", call.token, { reason: "other", details: "campo bagnato" });
+    expect(first.body).toMatchObject({ ok: false, needs_clarification: true });
+    const second = await post("report-conflict", call.token, { reason: "other", details: "campo bagnato" });
+    expect(second.body.message).toBe("Ho avvisato il giocatore, la prenotazione resta valida. Se impedisce di giocare dimmelo e la annullo.");
+    expect(await statusOf(b2.id)).toBe("BOOKED");
+    expect(hangups).toHaveLength(0);
+    // la selezione resta: «dimmelo e la annullo» vale per la stessa prenotazione
+    expect(await pending(call.callControlId)).toBe(b2.id);
+    const cancel = await post("report-conflict", call.token, { reason: "other", details: "campo bagnato, non si gioca", blocking: true });
+    expect(cancel.body.ok).toBe(true);
+    expect(await statusOf(b2.id)).toBe("CANCELLED");
+  });
+
+  it("prenotazione trovata e poi annullata altrove o già iniziata: BOOKING_NOT_ACTIVE, nessuna scrittura", async () => {
+    const { s, a, call } = await scene();
+    const b1 = await book(s, a.id, slot(18, 15));
+    await find(call.token, { date: ymd(18) });
+    await db.update(schema.bookings).set({ status: "CANCELLED" }).where(eq(schema.bookings.id, b1.id));
+    const r = await post("report-conflict", call.token, { reason: "other", details: "campo allagato", blocking: true });
+    expect(r.body).toMatchObject({ ok: false, error: "BOOKING_NOT_ACTIVE", message: "Questa prenotazione risulta già annullata: non c'è altro da fare." });
+    expect(await db.select().from(schema.notices).where(eq(schema.notices.bookingId, b1.id))).toHaveLength(0);
+    const b2 = await book(s, a.id, slot(19, 15));
+    await find(call.token, { date: ymd(19) });
+    await db.update(schema.bookings).set({ startAt: new Date(Date.now() - 600_000), endAt: new Date(Date.now() + 3_000_000) }).where(eq(schema.bookings.id, b2.id));
+    const started = await post("report-conflict", call.token, { reason: "already_busy" });
+    expect(started.body).toMatchObject({ ok: false, error: "BOOKING_NOT_ACTIVE", message: "Questa partita è già iniziata: non posso più segnalarla." });
+    expect(await statusOf(b2.id)).toBe("BOOKED");
+  });
+
+  it("il registro del dominio porta canale voice e struttura, e il ponte D38 lo legge", async () => {
+    const { s, a, call } = await scene();
+    const b1 = await book(s, a.id, slot(20, 15));
+    await find(call.token, { date: ymd(20) });
+    expect((await post("report-conflict", call.token, { reason: "already_busy" })).body.ok).toBe(true);
+    const audits = await db.select().from(schema.eventsAudit).where(and(eq(schema.eventsAudit.entityId, b1.id), eq(schema.eventsAudit.type, "booking.conflict.reported")));
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.payload).toMatchObject({ channel: "voice", structureId: s.id });
+    const actions = await recentActions({ structureIds: [s.id], channels: VOICE_SIDE_CHANNELS });
+    expect(actions.some((x) => x.type === "booking.conflict.reported" && x.fieldName === "Campo A")).toBe(true);
+  });
+
+  it("ripetizione dopo l'esito: stesso messaggio con duplicate; un secondo avviso diverso è un avviso vero", async () => {
+    const { s, a, b, call } = await scene();
+    const b1 = await book(s, a.id, slot(21, 15));
+    await find(call.token, { date: ymd(21) });
+    const first = await post("report-conflict", call.token, { reason: "already_busy" });
+    expect(first.body).toMatchObject({ ok: true });
+    const again = await post("report-conflict", call.token, { reason: "already_busy" });
+    expect(again.body).toMatchObject({ ok: true, duplicate: true, message: "Fatto: la prenotazione è annullata e il giocatore riceve il motivo." });
+    expect(await statusOf(b1.id)).toBe("CANCELLED");
+
+    const b2 = await book(s, b.id, slot(22, 15));
+    await find(call.token, { date: ymd(22) });
+    const n1 = await post("report-conflict", call.token, { reason: "other", details: "docce rotte", blocking: false });
+    expect(n1.body).toMatchObject({ ok: true });
+    expect(n1.body.duplicate).toBe(false);
+    const n1again = await post("report-conflict", call.token, { reason: "other", details: "  Docce   rotte ", blocking: false });
+    expect(n1again.body).toMatchObject({ ok: true, duplicate: true });
+    await find(call.token, { date: ymd(22) });
+    const n2 = await post("report-conflict", call.token, { reason: "other", details: "manca la luce", blocking: false });
+    expect(n2.body).toMatchObject({ ok: true });
+    expect(n2.body.duplicate).toBe(false);
+    expect((await db.select().from(schema.notices).where(eq(schema.notices.bookingId, b2.id))).map((n) => n.text).sort()).toEqual(["docce rotte", "manca la luce"]);
+  });
+
+  it("selezione scaduta (oltre 10 minuti) o azzerata da un find-booking non valido: BOOKING_NOT_SELECTED", async () => {
+    const { s, a, call } = await scene();
+    const b1 = await book(s, a.id, slot(23, 15));
+    await find(call.token, { date: ymd(23) });
+    expect(await pending(call.callControlId)).toBe(b1.id);
+    expect((await find(call.token, { date: "boh" })).status).toBe(422);
+    expect(await pending(call.callControlId)).toBeNull();
+    expect((await post("report-conflict", call.token, { reason: "already_busy" })).body.error).toBe("BOOKING_NOT_SELECTED");
+
+    await find(call.token, { date: ymd(23) });
+    await setVoiceContext(call.callControlId, { pendingBookingAt: new Date(Date.now() - 11 * 60_000).toISOString() });
+    expect((await post("report-conflict", call.token, { reason: "already_busy" })).body.error).toBe("BOOKING_NOT_SELECTED");
+    expect(await statusOf(b1.id)).toBe("BOOKED");
+  });
+
+  it("solo in ingresso: booking.cancelled, spostamento lato gestore e riga outbox mancante non sono chiamate in ingresso", async () => {
+    const s = await world.structure();
+    const f = await world.field(s.id, { name: "Campo A" });
+    const b1 = await book(s, f.id, slot(24, 15));
+    const rows = await db
+      .insert(schema.notificationsOutbox)
+      .values([
+        { kind: "booking.cancelled", userId: s.gestoreId, structureId: s.id, bookingId: b1.id, payload: { bookingId: b1.id } },
+        { kind: "move.fallback_call", userId: s.gestoreId, structureId: s.id, payload: { requestId: randomUUID(), recipientRole: "gestore" } },
+      ])
+      .returning();
+    const calls = [
+      await callOf({ outboxId: rows[0]!.id, kind: "booking.cancelled", structureIds: [s.id], userId: s.gestoreId }),
+      await callOf({ outboxId: rows[1]!.id, kind: "move.fallback_call", structureIds: [s.id], userId: s.gestoreId }),
+      await callOf({ outboxId: randomUUID(), structureIds: [s.id], userId: s.gestoreId }),
+    ];
+    for (const call of calls) {
+      await setVoiceContext(call.callControlId, { pendingBookingId: b1.id, pendingBookingAt: new Date().toISOString() });
+      const r = await post("report-conflict", call.token, { reason: "already_busy" });
+      expect(r.status).toBe(409);
+      expect(r.body.error).toBe("NOT_A_BOOKING_NOTICE_CALL");
+      const fb = await find(call.token, { date: ymd(24) });
+      expect(fb.status).toBe(409);
+      expect(await pending(call.callControlId)).toBeNull();
+    }
+    expect(await statusOf(b1.id)).toBe("BOOKED");
+  });
+
+  it("gestore con due strutture: i campi portano il nome della struttura; un campo non attivo con una prenotazione si trova lo stesso", async () => {
+    const s1 = await world.structure();
+    const s2 = await world.structure();
+    const f1 = await world.field(s1.id, { name: "Campo A" });
+    const f2 = await world.field(s2.id, { name: "Campo A" });
+    const call = await callOf({ structureIds: [s1.id, s2.id], userId: s1.gestoreId });
+    const b1 = await book(s1, f1.id, slot(25, 15));
+    await book(s2, f2.id, slot(25, 18));
+    const two = await find(call.token, { date: ymd(25) });
+    expect(two.body.options).toEqual([`${s1.name} Campo A dalle 15 alle 16:30`, `${s2.name} Campo A dalle 18 alle 19:30`]);
+    const amb = await find(call.token, { date: ymd(25), field_name: "Campo A" });
+    expect(amb.body.options).toHaveLength(2);
+    const one = await find(call.token, { date: ymd(25), field_name: `${s1.name} Campo A` });
+    expect(one.body.message).toContain(`${s1.name} Campo A, `);
+    expect(await pending(call.callControlId)).toBe(b1.id);
+
+    // il campo viene disattivato: la prenotazione resta da giocare e si trova, ma non è tra i campi elencati
+    await db.update(schema.fields).set({ status: "disabled" }).where(eq(schema.fields.id, f1.id));
+    const found = await find(call.token, { date: ymd(25), from_time: "15:00" });
+    expect(found.body.ok).toBe(true);
+    expect(await pending(call.callControlId)).toBe(b1.id);
+    const unknown = await find(call.token, { date: ymd(25), field_name: "Gamma" });
+    expect(unknown.body.options).toEqual([`${s2.name} Campo A`]);
   });
 });

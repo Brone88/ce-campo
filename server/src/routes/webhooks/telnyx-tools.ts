@@ -1,6 +1,9 @@
 /**
  * Tool webhook del Telnyx AI Assistant (D17), sotto /webhooks/telnyx/assistant/tools/:
- *  - report-conflict: il gestore dice che lo slot prenotato non e' piu libero (UC35/UC21, booking.notice).
+ *  - report-conflict: il gestore dice che lo slot prenotato non e' piu libero (UC35/UC21, booking.notice) oppure, in una chiamata in ingresso,
+ *    segnala un problema o annulla una prenotazione gia trovata con find-booking e confermata a voce (Trello #101).
+ *  - find-booking: il gestore indica una prenotazione con giorno, ora e campo (sola lettura, Trello #101): il backend la risolve tra le prenotazioni
+ *    delle sue strutture e la voce la nomina solo con campo, giorno e ora, mai codice, nome o telefono del giocatore.
  *  - record-external-event: il gestore detta un'occupazione esterna (UC16, qualunque chiamata gestore).
  *  - get-calendar: il gestore chiede com'e' il calendario in una data (sola lettura, Trello #96): solo lo STATO per campo e fascia, mai dati dei giocatori.
  *  - answer-move-request: la controparte accetta o rifiuta lo spostamento (solo chiamate `move.fallback_call`; richiesta e ruolo dall'outbox).
@@ -8,7 +11,8 @@
  * nell'operazione della chiamata e chiama lo stesso comando di dominio delle API.
  */
 import express, { type Request, type Response, type Router } from "express";
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, asc, desc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 import { brand, env } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { ensureOperationFor } from "../../channels/call-ops";
@@ -22,7 +26,7 @@ import { otherDetailsMissing } from "../../domain/conflict";
 import { addBookingNote } from "../../domain/notes";
 import { recordExternalEvent } from "../../domain/external";
 import { fieldsCalendar } from "../../domain/calendar";
-import { voiceCalendar } from "../../channels/voice-calendar";
+import { spoken as spokenTime, voiceCalendar } from "../../channels/voice-calendar";
 import { matchByName, norm } from "../../domain/names";
 import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { runInOperation, type OperationContext } from "../../metering";
@@ -41,6 +45,8 @@ export interface ToolCall {
   operation: OperationContext;
   /** Chiamata `move.fallback_call`: la richiesta e chi risponde, letti dall'outbox (mai dall'input del tool). */
   requestId: string | null;
+  /** Riga outbox della chiamata: assente solo nelle chiamate in ingresso. */
+  outboxId: string | null;
   recipientRole: "gestore" | "player" | null;
 }
 
@@ -80,7 +86,7 @@ async function resolveCall(call: CallToken): Promise<ToolCall> {
     operation = await ensureOperationFor({ outboxId, channel: "voice", actorRole: recipientRole ?? "gestore" });
     await setVoiceContext(call.callControlId, { operationId: operation.operationId, operationType: operation.type });
   }
-  return { callControlId: call.callControlId, kind, bookingId, userId, structureIds, operation, requestId, recipientRole };
+  return { callControlId: call.callControlId, kind, bookingId, userId, structureIds, operation, requestId, outboxId: outboxId ?? null, recipientRole };
 }
 
 /** Auth + token + corpo JSON. Risponde da solo in caso di errore e ritorna null. */
@@ -160,6 +166,14 @@ export { checkPoolOf, structureVariables } from "../../channels/voice-variables"
 
 const REASONS = ["already_busy", "closure", "other"] as const;
 
+/** Chiamata in ingresso: nessuna riga outbox, nessun tipo di notifica, e il chiamante non è il giocatore di uno spostamento. */
+const isInbound = (c: ToolCall) => !c.outboxId && !c.kind && c.recipientRole !== "player";
+/** La prenotazione scelta con find-booking vale 10 minuti; una ripetizione dello stesso esito, 2. */
+const SELECTION_TTL_MS = 10 * 60_000;
+const RETRY_WINDOW_MS = 2 * 60_000;
+const freshWithin = (at: string | null | undefined, ms: number) => !!at && Date.now() - new Date(at).getTime() <= ms;
+const noteHash = (text: string) => createHash("sha1").update(text.trim().toLowerCase().replace(/\s+/g, " ")).digest("hex").slice(0, 8);
+
 async function reportConflictTool(req: Request, res: Response) {
   const ctx = await begin(req, res);
   if (!ctx) return;
@@ -170,8 +184,43 @@ async function reportConflictTool(req: Request, res: Response) {
   const blocking: boolean | undefined = typeof rawBlocking === "boolean" ? rawBlocking : rawBlocking === "true" ? true : rawBlocking === "false" ? false : undefined;
   if (!REASONS.includes(reason as (typeof REASONS)[number]) || (details != null && (typeof details !== "string" || details.length > 1000)) || (rawBlocking != null && blocking === undefined)) return invalid(res);
 
-  if (call.kind !== "booking.notice" || !call.bookingId) {
+  // booking_notice: la prenotazione viene dall'outbox. In ingresso: quella trovata da find-booking e confermata dal gestore (Trello #101)
+  const notice = call.kind === "booking.notice" && !!call.bookingId;
+  const inbound = !notice && isInbound(call);
+  if (!notice && !inbound) {
     return res.status(409).json({ ok: false, error: "NOT_A_BOOKING_NOTICE_CALL", message: "Questa chiamata non riguarda una prenotazione da segnalare." });
+  }
+  let bookingId: string;
+  let retry = false;
+  if (notice) {
+    bookingId = call.bookingId!;
+  } else {
+    if (call.structureIds.length === 0) {
+      return res.status(403).json({ ok: false, error: "STRUCTURE_NOT_RECOGNIZED", message: "Non riesco a collegare questa chiamata a una struttura." });
+    }
+    const vc = await getVoiceContext(call.callControlId);
+    if (vc?.pendingBookingId && freshWithin(vc.pendingBookingAt, SELECTION_TTL_MS)) {
+      bookingId = vc.pendingBookingId;
+    } else if (vc?.lastReportedBookingId && freshWithin(vc.lastReportedAt, RETRY_WINDOW_MS)) {
+      // ripetizione dello stesso esito (il modello richiama il tool): si ripassa dal dominio, che è idempotente
+      bookingId = vc.lastReportedBookingId;
+      retry = true;
+    } else {
+      return speak(res, false, "Prima devo trovare la prenotazione. Di che giorno parli?", { error: "BOOKING_NOT_SELECTED", needs_clarification: true });
+    }
+  }
+  const [booking] = await db
+    .select({ id: schema.bookings.id, structureId: schema.bookings.structureId, status: schema.bookings.status, startAt: schema.bookings.startAt })
+    .from(schema.bookings)
+    .where(eq(schema.bookings.id, bookingId))
+    .limit(1);
+  if (!booking || (call.structureIds.length > 0 && !call.structureIds.includes(booking.structureId))) {
+    return res.status(404).json({ ok: false, error: "BOOKING_NOT_FOUND", message: "Non trovo la prenotazione." });
+  }
+  // in ingresso niente si scrive per una prenotazione non più da giocare (tranne la ripetizione di un esito già registrato)
+  if (inbound && !retry) {
+    if (booking.status === "CANCELLED") return speak(res, false, "Questa prenotazione risulta già annullata: non c'è altro da fare.", { error: "BOOKING_NOT_ACTIVE" });
+    if (booking.status !== "BOOKED" || booking.startAt.getTime() <= Date.now()) return speak(res, false, "Questa partita è già iniziata: non posso più segnalarla.", { error: "BOOKING_NOT_ACTIVE" });
   }
   // «Altro» senza motivo: il giocatore lo leggerà, quindi l'assistente lo chiede a voce e non si chiama il dominio
   if (otherDetailsMissing(reason as string, typeof details === "string" ? details : undefined)) {
@@ -186,21 +235,37 @@ async function reportConflictTool(req: Request, res: Response) {
     if (asks < 2) return speak(res, false, "Si può giocare lo stesso, oppure impedisce di giocare?", { needs_clarification: true });
     askedTwice = true;
   }
-  const [booking] = await db.select({ id: schema.bookings.id, code: schema.bookings.code, structureId: schema.bookings.structureId }).from(schema.bookings).where(eq(schema.bookings.id, call.bookingId)).limit(1);
-  if (!booking || (call.structureIds.length > 0 && !call.structureIds.includes(booking.structureId))) {
-    return res.status(404).json({ ok: false, error: "BOOKING_NOT_FOUND", message: "Non trovo la prenotazione." });
-  }
+  // in ingresso una chiave per prenotazione (il gestore ne può segnalare più di una nella stessa chiamata); l'avviso porta anche l'impronta del testo,
+  // così un secondo avviso diverso sulla stessa prenotazione è un avviso vero. La chiamata prosegue: nessun riaggancio di sicurezza.
+  const keySuffix = notice ? "" : `:${booking.id}`;
+  const done = async (keepSelection: boolean) => {
+    if (notice) return scheduleHangup(call.callControlId, "outcome", HANGUP_GRACE_MS);
+    await setVoiceContext(call.callControlId, {
+      blockingAsks: 0,
+      lastReportedBookingId: booking.id,
+      lastReportedAt: new Date().toISOString(),
+      ...(keepSelection ? {} : { pendingBookingId: null, pendingBookingAt: null }),
+    });
+  };
 
   if (reason === "other" && (blocking === false || askedTwice)) {
     // non impedisce di giocare: avviso sulla prenotazione, la prenotazione resta valida e decide il giocatore
+    const text = Array.from(String(details).trim()).slice(0, 300).join("");
+    const noteKey = `voice:${call.callControlId}:note${keySuffix}${notice ? "" : `:${noteHash(text)}`}`;
     const noted = await runInOperation(call.operation, async () => {
-      const r = await addBookingNote({ bookingId: booking.id, text: Array.from(String(details).trim()).slice(0, 300).join(""), actor: actorOf(call), idempotencyKey: `voice:${call.callControlId}:note` });
+      const r = await addBookingNote({ bookingId: booking.id, text, actor: actorOf(call), idempotencyKey: noteKey });
       await auditTool(call, "voice.tool.report_conflict", "booking", booking.id, { reason, blocking: blocking ?? null, fallback: askedTwice, status: r.status });
       return r;
     });
-    if (noted.status === "applied") await scheduleHangup(call.callControlId, "outcome", HANGUP_GRACE_MS);
     if (noted.status === "applied" || noted.status === "duplicate") {
-      return speak(res, true, askedTwice ? "Ho avvisato il giocatore, la prenotazione resta valida. Se impedisce di giocare puoi annullarla dalla chat o dall'app." : "Va bene, avviso il giocatore. La prenotazione resta valida.", { duplicate: noted.status === "duplicate" });
+      // dopo il secondo «non so» la prenotazione resta selezionata: «dimmelo e la annullo» deve poter valere per la stessa prenotazione
+      if (noted.status === "applied" || !notice) await done(askedTwice);
+      const msg = askedTwice
+        ? notice
+          ? "Ho avvisato il giocatore, la prenotazione resta valida. Se impedisce di giocare puoi annullarla dalla chat o dall'app."
+          : "Ho avvisato il giocatore, la prenotazione resta valida. Se impedisce di giocare dimmelo e la annullo."
+        : "Va bene, avviso il giocatore. La prenotazione resta valida.";
+      return speak(res, true, msg, { duplicate: noted.status === "duplicate" });
     }
     return speak(res, false, "Non riesco a registrare l'avviso per questa prenotazione.", { error: String((noted as { reason?: string }).reason ?? noted.status).toUpperCase() });
   }
@@ -211,14 +276,14 @@ async function reportConflictTool(req: Request, res: Response) {
       reason: reason as (typeof REASONS)[number],
       details: typeof details === "string" && details.trim() ? details.trim() : undefined,
       actor: actorOf(call),
-      idempotencyKey: `voice:${call.callControlId}:conflict`,
+      idempotencyKey: `voice:${call.callControlId}:conflict${keySuffix}`,
     });
     await auditTool(call, "voice.tool.report_conflict", "booking", booking.id, { reason, status: r.status });
     return r;
   });
 
-  if (result.status === "applied") await scheduleHangup(call.callControlId, "outcome", HANGUP_GRACE_MS);
   if (result.status === "applied" || result.status === "duplicate") {
+    if (result.status === "applied" || !notice) await done(false);
     return speak(res, true, "Fatto: la prenotazione è annullata e il giocatore riceve il motivo.", { duplicate: result.status === "duplicate" });
   }
   return speak(res, false, "Non riesco a registrare la segnalazione per questa prenotazione.", { error: String((result as { reason?: string }).reason ?? result.status).toUpperCase() });
@@ -391,6 +456,133 @@ async function getCalendarTool(req: Request, res: Response) {
   return speak(res, true, result.message, { fields: result.fields });
 }
 
+/* ───────────────────────── find-booking ───────────────────────── */
+
+const MAX_LISTED = 5;
+
+/** The booking is named only by field, day and time: never the code, the player's name or phone (Trello #101). */
+async function findBookingTool(req: Request, res: Response) {
+  const ctx = await begin(req, res);
+  if (!ctx) return;
+  const { call, input } = ctx;
+  // whatever happens next, an old selection must not stay armed
+  await setVoiceContext(call.callControlId, { pendingBookingId: null, pendingBookingAt: null });
+  const { date, from_time, field_name } = input;
+  if (typeof date !== "string" || !(from_time == null || from_time === "" || (typeof from_time === "string" && HHMM.test(from_time))) || !(field_name == null || (typeof field_name === "string" && field_name.length <= 200))) return invalid(res);
+  if (!intervalOf(date, "00:00", "23:59", "Europe/Rome")) return invalid(res);
+  const fromT = typeof from_time === "string" && from_time ? pad(from_time) : null;
+  if (call.recipientRole === "player") {
+    return res.status(409).json({ ok: false, error: "NOT_A_GESTORE_CALL", message: "Questa chiamata non riguarda la struttura." });
+  }
+  if (!isInbound(call)) {
+    return res.status(409).json({ ok: false, error: "NOT_AN_INBOUND_CALL", message: "Questa chiamata non riguarda una prenotazione da segnalare." });
+  }
+  if (call.structureIds.length === 0) {
+    return res.status(403).json({ ok: false, error: "STRUCTURE_NOT_RECOGNIZED", message: "Non riesco a collegare questa chiamata a una struttura." });
+  }
+
+  // all the fields of the caller's structures (an inactive field can still have a booking to play); the lists said aloud name the active ones only
+  const fields = await db
+    .select({ id: schema.fields.id, name: schema.fields.name, status: schema.fields.status, structureId: schema.fields.structureId, tz: schema.structures.timezone, structureName: schema.structures.name })
+    .from(schema.fields)
+    .innerJoin(schema.structures, eq(schema.structures.id, schema.fields.structureId))
+    .where(inArray(schema.fields.structureId, call.structureIds))
+    .orderBy(asc(schema.structures.name), asc(schema.fields.name));
+  if (new Set(fields.map((f) => f.structureId)).size > 1) for (const f of fields) f.name = `${f.structureName} ${f.name}`;
+  const activeNames = fields.filter((f) => f.status === "active").map((f) => f.name);
+
+  const ask = (message: string, options?: string[]) => speak(res, false, message, { needs_clarification: true, ...(options ? { options } : {}) });
+  if (fields.length === 0) return ask("Non ci sono campi attivi in questa struttura.");
+
+  let chosen = fields;
+  const named = typeof field_name === "string" && field_name.trim() !== "";
+  if (named) {
+    const hits = matchByName(fields, field_name as string);
+    if (hits.length > 1) return ask(`Quale campo intendi? ${hits.map((f) => f.name).join(", ")}.`, hits.map((f) => f.name));
+    if (hits.length === 0) return ask(`Non trovo quel campo. I campi sono: ${activeNames.join(", ")}.`, activeNames);
+    chosen = hits;
+  }
+
+  const day = parseYMD(date);
+  const next = addDays(day, 1);
+  const dayName = (d: Date, tz: string) => new Intl.DateTimeFormat("it-IT", { timeZone: tz, weekday: "long", day: "numeric", month: "long" }).format(d);
+  const dayLabel = dayName(new Date(Date.UTC(day.year, day.month - 1, day.day, 12)), "UTC");
+  const Day = dayLabel.charAt(0).toUpperCase() + dayLabel.slice(1);
+  const now = new Date();
+  const dayStart = (tz: string) => localToUtc(day.year, day.month, day.day, 0, 0, tz);
+  const dayEnd = (tz: string) => localToUtc(next.year, next.month, next.day, 0, 0, tz);
+  const tzs = [...new Set(fields.map((f) => f.tz))];
+  if (tzs.every((tz) => dayEnd(tz).getTime() <= now.getTime())) return ask("Posso cercare solo le prenotazioni ancora da giocare. Di che giorno parli?");
+
+  const { ofDay, matches } = await runInOperation(call.operation, async () => {
+    // started games are out (`startAt > now`); the rest is bounded to the asked day in every structure's timezone
+    const lo = new Date(Math.min(...tzs.map((tz) => dayStart(tz).getTime())));
+    const hi = new Date(Math.max(...tzs.map((tz) => dayEnd(tz).getTime())));
+    const rows = await db
+      .select({ id: schema.bookings.id, fieldId: schema.bookings.fieldId, startAt: schema.bookings.startAt, endAt: schema.bookings.endAt })
+      .from(schema.bookings)
+      .where(and(eq(schema.bookings.status, "BOOKED"), gt(schema.bookings.startAt, now), lt(schema.bookings.startAt, hi), gt(schema.bookings.endAt, lo), inArray(schema.bookings.fieldId, fields.map((f) => f.id))))
+      .orderBy(asc(schema.bookings.startAt));
+    const fieldOf = new Map(fields.map((f) => [f.id, f]));
+    const withLabel = (b: (typeof rows)[number]) => {
+      const f = fieldOf.get(b.fieldId)!;
+      const range = `dalle ${spokenTime(b.startAt, f.tz)} alle ${spokenTime(b.endAt, f.tz, true)}`;
+      // the booking's own day, in its timezone (a booking can start the evening before the asked day)
+      return { ...b, tz: f.tz, fieldName: f.name, range, ownDay: dayName(b.startAt, f.tz), label: `${f.name} ${range}` };
+    };
+    // the bookings overlapping the local day [00:00, next 00:00) of their structure, over ALL the caller's fields
+    const ofDay = rows
+      .filter((b) => {
+        const tz = fieldOf.get(b.fieldId)!.tz;
+        return b.startAt.getTime() < dayEnd(tz).getTime() && b.endAt.getTime() > dayStart(tz).getTime();
+      })
+      .map(withLabel);
+    const chosenIds = new Set(chosen.map((f) => f.id));
+    const candidates = ofDay.filter((b) => chosenIds.has(b.fieldId));
+    const matches = fromT
+      ? candidates.filter((b) => {
+          const t = parseHHMM(fromT);
+          const at = localToUtc(day.year, day.month, day.day, t.hour, t.minute, b.tz).getTime();
+          return b.startAt.getTime() <= at && at < b.endAt.getTime();
+        })
+      : candidates;
+    // nothing of the answer goes in the audit: only what was asked and how many were found
+    const one = named && chosen.length === 1 ? chosen[0]! : null;
+    await auditTool(call, "voice.tool.find_booking", one ? "field" : "structure", one ? one.id : call.structureIds[0]!, {
+      date,
+      from: fromT,
+      ...(one ? { fieldId: one.id } : {}),
+      matches: matches.length,
+    });
+    return { ofDay, matches };
+  });
+
+  const select = (id: string) => setVoiceContext(call.callControlId, { pendingBookingId: id, pendingBookingAt: new Date().toISOString(), blockingAsks: 0 });
+  const list = (xs: Array<{ label: string }>) => xs.map((b) => b.label).join(", ");
+  if (matches.length === 1) {
+    const m = matches[0]!;
+    await select(m.id);
+    return speak(res, true, `Ho trovato una prenotazione: ${m.fieldName}, ${m.ownDay} ${m.range}. È questa?`);
+  }
+  if (matches.length > 1) {
+    if (matches.length > MAX_LISTED) return ask(`${Day} ci sono ${matches.length} prenotazioni. Dimmi il campo e l'orario.`);
+    return ask(`${Day} ho più prenotazioni: ${list(matches)}. Quale intendi?`, matches.map((b) => b.label));
+  }
+  if (ofDay.length === 0) {
+    return ask(`${Day} non trovo prenotazioni fatte con ${brand.serviceName}. Vuoi controllare un altro giorno?`);
+  }
+  // nothing matches the narrowed search: the day's bookings over all the fields are offered
+  const filtro = fromT && named ? "con quel campo e quell'orario" : fromT ? "con quell'orario" : "su quel campo";
+  if (ofDay.length > MAX_LISTED) return ask(`Non trovo una prenotazione ${filtro}. ${Day} ci sono ${ofDay.length} prenotazioni. Dimmi il campo e l'orario.`);
+  if (ofDay.length === 1) {
+    // the read-back names field, day and time in full: a yes to it selects that booking
+    const o = ofDay[0]!;
+    await select(o.id);
+    return ask(`Non trovo una prenotazione ${filtro}. ${Day} c'è solo: ${o.label}. È questa?`, [o.label]);
+  }
+  return ask(`Non trovo una prenotazione ${filtro}. ${Day} ci sono: ${list(ofDay)}. Quale intendi?`, ofDay.map((b) => b.label));
+}
+
 /* ───────────────────────── answer-move-request ───────────────────────── */
 
 async function answerMoveRequestTool(req: Request, res: Response) {
@@ -471,5 +663,6 @@ export function registerAssistantTools(router: Router): void {
   router.post("/tools/report-conflict", raw, wrap(reportConflictTool));
   router.post("/tools/record-external-event", raw, wrap(recordExternalEventTool));
   router.post("/tools/get-calendar", raw, wrap(getCalendarTool));
+  router.post("/tools/find-booking", raw, wrap(findBookingTool));
   router.post("/tools/answer-move-request", raw, wrap(answerMoveRequestTool));
 }
