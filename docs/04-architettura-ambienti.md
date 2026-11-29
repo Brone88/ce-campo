@@ -128,7 +128,7 @@ Le variabili si leggono una sola volta in `config/env.ts`.
 | Push | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` |
 | Identità | `SPID_INTERNAL_SECRET`, `SPID_IDENTITY_SECRET` |
 | Tool Telnyx | `TELNYX_TOOLS_SECRET` (Bearer dei tre tool dell'assistente) |
-| Voce ElevenLabs (facoltativa, spike #98, `docs/elevenlabs-agent.md`) | `VOICE_ENGINE` (`telnyx` predefinito \| `elevenlabs`), `ELEVENLABS_SIP_URI`, `ELEVENLABS_SIP_USERNAME`, `ELEVENLABS_SIP_PASSWORD`, `ELEVENLABS_INIT_SECRET`, `ELEVENLABS_WEBHOOK_SECRET`, `ELEVENLABS_AGENT_ID` (e `ELEVENLABS_API_KEY`, solo per `npm run elevenlabs:sync`) |
+| Voce ElevenLabs (facoltativa, spike #98, `docs/elevenlabs-agent.md`) | `VOICE_ENGINE` (`telnyx` predefinito \| `elevenlabs`), `ELEVENLABS_SIP_URI`, `ELEVENLABS_SIP_USERNAME`, `ELEVENLABS_SIP_PASSWORD`, `ELEVENLABS_INIT_SECRET`, `ELEVENLABS_WEBHOOK_SECRET`, `ELEVENLABS_AGENT_ID` (e `ELEVENLABS_API_KEY`, solo per `corepack pnpm run elevenlabs:sync`) |
 
 **Facoltative**
 

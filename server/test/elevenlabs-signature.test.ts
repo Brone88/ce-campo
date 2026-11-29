@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { ELEVENLABS_SIGNATURE_WINDOW_SECONDS, verifyElevenLabsSignature } from "../src/channels/elevenlabs-signature";
 import { sipHeader } from "../src/routes/webhooks/elevenlabs";
+import { sipTransportOf } from "../src/metering/providers/telnyx";
 
 const SECRET = "wsec_test";
 const NOW = 1_800_000_000;
@@ -36,6 +37,16 @@ describe("verifyElevenLabsSignature", () => {
   });
   it("accepts any matching v0 among several", () => {
     expect(check({ header: `t=${NOW},v0=deadbeef,v0=${v0(NOW)}` })).toBe(true);
+  });
+});
+
+describe("sipTransportOf", () => {
+  it("follows ;transport= of the URI, TCP by default", () => {
+    expect(sipTransportOf("sip:+39@sip.rtc.elevenlabs.io:5061;transport=tls")).toBe("TLS");
+    expect(sipTransportOf("sip:+39@sip.rtc.elevenlabs.io:5060;transport=tcp")).toBe("TCP");
+    expect(sipTransportOf("sip:+39@host;transport=UDP")).toBe("UDP");
+    expect(sipTransportOf("sip:+39@host")).toBe("TCP");
+    expect(sipTransportOf(undefined)).toBe("TCP");
   });
 });
 

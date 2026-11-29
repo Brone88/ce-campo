@@ -73,21 +73,30 @@ describe("POST /webhooks/elevenlabs/init", () => {
     expect(r1.status).toBe(200);
     expect(r1.body).toEqual({ type: "conversation_initiation_client_data", dynamic_variables: expect.objectContaining({ call_token: call.token, call_mode: "inbound" }) });
     expect((await getVoiceContext(call.callControlId))?.elevenConversationId).toBe(conversation_id);
-    const r2 = await post(initBody({ sip_headers: [{ name: "X-Call-Token", value: call.token }] }));
+    const r2 = await post(initBody({ conversation_id, sip_headers: [{ name: "X-Call-Token", value: call.token }] }));
     expect(r2.status).toBe(200);
     expect(r2.body.dynamic_variables.call_token).toBe(call.token);
   });
 
-  it("falls back to the call holding the caller's line when the header is missing", async () => {
+  it("there is no fallback on the caller's number: without the header the call is a 404 even if the line is busy", async () => {
     const call = await callOf();
     const r = await post(initBody({ caller_id: call.phone }));
-    expect(r.status).toBe(200);
-    expect(r.body.dynamic_variables.call_token).toBe(call.token);
+    expect(r.status).toBe(404);
+    expect(JSON.stringify(r.body)).not.toContain(call.token);
+  });
+
+  it("refuses a second conversation on the same call (409) but accepts a repeat of the same one", async () => {
+    const call = await callOf();
+    const sip_headers = { "x-call-token": call.token };
+    const first = `conv-${randomUUID()}`;
+    expect((await post(initBody({ sip_headers, conversation_id: first }))).status).toBe(200);
+    expect((await post(initBody({ sip_headers, conversation_id: first }))).status).toBe(200);
+    expect((await post(initBody({ sip_headers, conversation_id: `conv-${randomUUID()}` }))).status).toBe(409);
+    expect((await getVoiceContext(call.callControlId))?.elevenConversationId).toBe(first);
   });
 
   it("an unknown call is a 404, never the default variables", async () => {
     expect((await post(initBody({ sip_headers: { "x-call-token": "nope" } }))).status).toBe(404);
-    expect((await post(initBody({ caller_id: newPhone() }))).status).toBe(404);
     // token valido ma senza variabili nel contesto
     const callControlId = `v3:${randomUUID()}`;
     const token = randomUUID().replace(/-/g, "");
@@ -154,12 +163,13 @@ describe("POST /webhooks/elevenlabs/post-call", () => {
     const events = await waitFor(async () => {
       const rows = await db.select().from(schema.usageEvents).where(and(eq(schema.usageEvents.provider, "elevenlabs_voice"), eq(schema.usageEvents.providerRef, conversation_id)));
       // l'evento nasce e poi riceve il costo reale: si aspetta anche quello
-      return rows.length === 2 && rows.every((r) => r.actualNativeMicros !== null) ? rows : undefined;
+      return rows.length === 1 && rows.every((r) => r.actualNativeMicros !== null) ? rows : undefined;
     });
     const minutes = events.find((e) => e.metric === "call_seconds")!;
     expect(minutes).toMatchObject({ quantity: 75, unit: "second", actualNativeMicros: 120_000, actualCurrency: "USD", actualSource: "elevenlabs-webhook", missing: false });
     expect(minutes.actualCostMicros).toBeGreaterThan(0);
-    expect(events.find((e) => e.metric === "llm_cost")).toMatchObject({ actualNativeMicros: 3000, actualCurrency: "USD" });
+    // cost_fiat comprende gia' la parte LLM: nessun evento separato
+    expect(events.map((e) => e.metric)).toEqual(["call_seconds"]);
     const [session] = await waitFor(async () => {
       const rows = await db.select().from(schema.agentSessions).where(eq(schema.agentSessions.callControlId, call.callControlId));
       return rows[0]?.messagesIn !== null && rows[0]?.messagesIn !== undefined ? rows : undefined;
@@ -170,7 +180,7 @@ describe("POST /webhooks/elevenlabs/post-call", () => {
     expect((await sendSigned(event)).status).toBe(200);
     await new Promise((r) => setTimeout(r, 300));
     const again = await db.select().from(schema.usageEvents).where(eq(schema.usageEvents.providerRef, conversation_id));
-    expect(again).toHaveLength(2);
+    expect(again).toHaveLength(1);
   });
 
   it("ignores other event types and unknown calls without failing", async () => {
@@ -230,7 +240,7 @@ describe("voice engine elevenlabs on Call Control", () => {
     expect(sent.transfers).toHaveLength(0);
   });
 
-  it("an authorized incoming call is answered and transferred with the caller as `from`", async () => {
+  it("an authorized incoming call is answered; the transfer goes out on call.answered with the caller as `from`", async () => {
     env.VOICE_ENGINE = "elevenlabs";
     env.ELEVENLABS_SIP_URI = "sip:+390000000001@sip.rtc.elevenlabs.io:5060;transport=tcp";
     const caller = newPhone();
@@ -245,6 +255,8 @@ describe("voice engine elevenlabs on Call Control", () => {
     const token = (await getVoiceContext(callControlId))?.assistantVariables?.call_token;
     expect(token).toBeTruthy();
     expect(sent.answers).toEqual([callControlId]);
+    expect(sent.transfers).toHaveLength(0);
+    await onAnswered({ call_control_id: callControlId });
     expect(sent.transfers).toEqual([{ callControlId, callToken: token, from: caller, bridgeOf: callControlId }]);
     expect((await getCallToken(token!))?.callControlId).toBe(callControlId);
   });
@@ -304,11 +316,37 @@ describe("voice engine elevenlabs on Call Control", () => {
       expect(ev!.quantity).toBeLessThanOrEqual(44);
       const [session] = await db.select().from(schema.agentSessions).where(eq(schema.agentSessions.callControlId, legA.callControlId));
       expect(ev!.sessionId).toBe(session!.id);
-      // un answered e un hangup normale non chiudono la gamba A
-      expect(sent.hangups).not.toContain(legA.callControlId);
+      // a ogni chiusura della B la A si chiude, ma una conversazione normale non e' una partenza fallita
+      expect(sent.hangups).toContain(legA.callControlId);
+      expect((await getVoiceContext(legA.callControlId))?.startFailed).toBeUndefined();
     });
 
-    it("a leg B that never answered hangs up leg A and marks the call as failed to start", async () => {
+    it("a leg B closed after a successful /init hangs up leg A without marking a failed start", async () => {
+      const legA = await callOf();
+      await ensureVoiceSession({ callControlId: legA.callControlId, direction: "inbound" });
+      await setVoiceContext(legA.callControlId, { elevenConversationId: "conv-ok" });
+      await onBridgeLegEvent("call.hangup", { call_control_id: `v3:${randomUUID()}` }, legA.callControlId);
+      expect(sent.hangups).toContain(legA.callControlId);
+      expect((await getVoiceContext(legA.callControlId))?.startFailed).toBeUndefined();
+      const [session] = await db.select().from(schema.agentSessions).where(eq(schema.agentSessions.callControlId, legA.callControlId));
+      expect(session!.blockReason).toBeNull();
+      expect(session!.messagesIn).toBeNull();
+    });
+
+    it("an incoming call whose transfer fails twice is hung up and marked blocked, with no outcome", async () => {
+      env.VOICE_ENGINE = "elevenlabs";
+      const caller = newPhone();
+      const callControlId = `v3:${randomUUID()}`;
+      await ensureVoiceSession({ callControlId, direction: "inbound" });
+      await setVoiceContext(callControlId, { direction: "incoming", peerPhone: caller, assistantVariables: { call_token: "tok-in" } });
+      transferFailures.push(new ProviderError("Telnyx 503", "telnyx", true, "99"), new ProviderError("Telnyx 503", "telnyx", true, "99"));
+      await onAnswered({ call_control_id: callControlId });
+      expect(sent.hangups).toContain(callControlId);
+      const [session] = await db.select().from(schema.agentSessions).where(eq(schema.agentSessions.callControlId, callControlId));
+      expect(session).toMatchObject({ blockReason: "voice_start_failed" });
+    });
+
+    it("a leg B that never answered (and no /init) hangs up leg A and marks the call as failed to start", async () => {
       const legA = await callOf();
       await ensureVoiceSession({ callControlId: legA.callControlId, direction: "inbound" });
       const legB = `v3:${randomUUID()}`;
@@ -316,7 +354,7 @@ describe("voice engine elevenlabs on Call Control", () => {
       expect(sent.hangups).toContain(legA.callControlId);
       expect((await getVoiceContext(legA.callControlId))?.startFailed).toBe(true);
       const [session] = await db.select().from(schema.agentSessions).where(eq(schema.agentSessions.callControlId, legA.callControlId));
-      expect(session).toMatchObject({ blockReason: "voice_start_failed" });
+      expect(session).toMatchObject({ blockReason: "voice_start_failed", messagesIn: 0, messagesOut: 0 });
     });
   });
 });

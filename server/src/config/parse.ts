@@ -167,6 +167,9 @@ export const EnvSchema = z.object({
 
 export type RawEnv = z.infer<typeof EnvSchema>;
 
+/** Con `VOICE_ENGINE=elevenlabs` queste servono davvero: senza, le chiamate fallirebbero a runtime. */
+export const ELEVENLABS_REQUIRED_ENV = ["ELEVENLABS_SIP_URI", "ELEVENLABS_INIT_SECRET", "ELEVENLABS_WEBHOOK_SECRET"] as const satisfies readonly (keyof RawEnv)[];
+
 /**
  * Variabili obbligatorie in TUTTI gli ambienti (dev, staging, production): le chiavi vere servono anche in sviluppo,
  * non esiste nessuna simulazione. Telegram e Google restano facoltativi (feature flag: senza, la UI li nasconde).
@@ -225,6 +228,10 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     throw new Error(`Configurazione incompleta, variabili mancanti: ${missing.join(", ")}`);
   }
   const raw = EnvSchema.parse(source) as Env;
+  if (raw.VOICE_ENGINE === "elevenlabs") {
+    const absent = ELEVENLABS_REQUIRED_ENV.filter((k) => !raw[k]);
+    if (absent.length > 0) throw new Error(`Configurazione incompleta con VOICE_ENGINE=elevenlabs, variabili mancanti: ${absent.join(", ")}`);
+  }
 
   // Gli URL devono essere assoluti http(s) in ogni modalita'; CORS_ORIGINS viene normalizzato alle sole origini.
   const invalid: string[] = [];

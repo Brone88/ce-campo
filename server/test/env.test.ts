@@ -100,10 +100,16 @@ describe("env parsing", () => {
     expect(def.VOICE_ENGINE).toBe("telnyx");
     expect(def.ELEVENLABS_SIP_URI).toBeUndefined();
     expect(parseEnv({ ...base, VOICE_ENGINE: "" }).VOICE_ENGINE).toBe("telnyx");
-    const el = parseEnv({ ...base, VOICE_ENGINE: "elevenlabs", ELEVENLABS_SIP_URI: "sip:+39@sip.rtc.elevenlabs.io:5060;transport=tcp", ELEVENLABS_AGENT_ID: "agent_x" });
-    expect(el.VOICE_ENGINE).toBe("elevenlabs");
-    expect(el.ELEVENLABS_AGENT_ID).toBe("agent_x");
+    expect(parseEnv({ ...base, ELEVENLABS_AGENT_ID: "agent_x" }).ELEVENLABS_AGENT_ID).toBe("agent_x");
     expect(() => parseEnv({ ...base, VOICE_ENGINE: "openai" })).toThrow();
+  });
+
+  it("VOICE_ENGINE=elevenlabs requires the SIP URI and both secrets, by name", () => {
+    const full = { ...base, VOICE_ENGINE: "elevenlabs", ELEVENLABS_SIP_URI: "sip:+39@sip.rtc.elevenlabs.io:5060", ELEVENLABS_INIT_SECRET: "i", ELEVENLABS_WEBHOOK_SECRET: "w" };
+    expect(parseEnv(full).VOICE_ENGINE).toBe("elevenlabs");
+    expect(() => parseEnv({ ...base, VOICE_ENGINE: "elevenlabs" })).toThrow(/ELEVENLABS_SIP_URI, ELEVENLABS_INIT_SECRET, ELEVENLABS_WEBHOOK_SECRET/);
+    expect(() => parseEnv(without(full, "ELEVENLABS_WEBHOOK_SECRET"))).toThrow(/ELEVENLABS_WEBHOOK_SECRET/);
+    expect(() => parseEnv({ ...full, ELEVENLABS_INIT_SECRET: "" })).toThrow(/ELEVENLABS_INIT_SECRET/);
   });
 
   it("treats empty strings as unset", () => {

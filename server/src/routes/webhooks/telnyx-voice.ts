@@ -28,7 +28,7 @@ import { domainCommands } from "../../domain/commands";
 import { checkPoolOf, matchByName, registerAssistantTools, resolveNamedField } from "./telnyx-tools";
 import { prepareAssistantVariables } from "../../channels/voice-variables";
 export { prepareAssistantVariables };
-import { runInOperation } from "../../metering";
+import { runInOperation, type OperationContext } from "../../metering";
 import { endVoiceSession, ensureVoiceSession, markVoiceBlocked, openOutboundSession, scheduleVoiceCounts, voiceSessionIdOf } from "../../agent/sessions";
 import { answerCall, answerCallWithAssistant, hangupCall, recordBridgeLegHangup, recordCallHangup, rejectCall, startAssistant, transferToAgent, decodeClientState } from "../../metering/providers/telnyx";
 import { ProviderError } from "../../metering/providers/errors";
@@ -118,15 +118,15 @@ export async function onInitiated(p: CallPayload): Promise<void> {
       if (!elevenlabs) return answerCallWithAssistant(callId);
       // motore elevenlabs: senza token non c'e' modo di legare la chiamata al suo contesto (mai l'agente con i default)
       if (!variables?.call_token) throw new Error("inbound call without call token");
+      // solo la risposta: il trasferimento parte da onAnswered, quando Telnyx conferma che la chiamata e' risposta
       await answerCall(callId);
       answered = true;
-      await transferToAgent(callId, { callToken: variables.call_token, from: caller!, bridgeOf: callId });
     });
   } catch (e) {
-    // l'assistente non e' partito: la chiamata non e' stata risposta da noi (con elevenlabs puo' essere risposta: allora la chiudiamo)
+    // l'assistente non e' partito: la chiamata non e' stata risposta da noi
     if (authorized) await markVoiceBlocked(callId, "voice_start_failed").catch(() => undefined);
     if (authorized && elevenlabs) {
-      await runInOperation(op, () => (answered ? hangupCall(callId) : rejectCall(callId))).catch((err) => console.error("[voice] close after failed transfer:", (err as Error).message));
+      await runInOperation(op, () => (answered ? hangupCall(callId) : rejectCall(callId))).catch((err) => console.error("[voice] close after failed answer:", (err as Error).message));
     }
     throw e;
   }
@@ -147,13 +147,49 @@ function kindOfCall(p: Pick<CallPayload, "client_state">): string | undefined {
   return kind ? String(kind) : undefined;
 }
 
+/**
+ * Trasferimento SIP all'agente ElevenLabs con un nuovo tentativo se l'errore e' transitorio. Ritorna l'errore che ha
+ * fatto fallire il trasferimento (rifiuto, oppure due errori transitori di fila), null se e' partito.
+ */
+async function transferWithRetry(op: OperationContext, callId: string, callToken: string, from: string | undefined): Promise<{ why: string; error: unknown } | null> {
+  const transfer = () => transferToAgent(callId, { callToken, from, bridgeOf: callId });
+  try {
+    await runInOperation(op, transfer);
+    return null;
+  } catch (e) {
+    if (!(e instanceof ProviderError && e.retryable)) return { why: "SIP transfer rejected", error: e };
+    console.error("[voice] SIP transfer failed (transient), retrying:", (e as Error).message);
+    try {
+      await runInOperation(op, transfer);
+      return null;
+    } catch (e2) {
+      return { why: "SIP transfer failed twice", error: e2 };
+    }
+  }
+}
+
 export async function onAnswered(p: CallPayload): Promise<void> {
   const t0 = Date.now();
   const callId = p.call_control_id!;
   const ctx = await getVoiceContext(callId);
   const outboxId = outboxIdOfCall(p) ?? ctx?.outboxId;
   await setVoiceContext(callId, { answeredAt: new Date().toISOString(), direction: outboxId ? "outgoing" : "incoming" });
-  if (!outboxId) return;
+  if (!outboxId) {
+    // chiamata in ingresso, motore elevenlabs: risposta confermata, ora il trasferimento all'agente
+    const token = ctx?.assistantVariables?.call_token;
+    if (env.VOICE_ENGINE !== "elevenlabs" || ctx?.direction !== "incoming" || !token) return;
+    const op: OperationContext = ctx.operationId && ctx.operationType ? { operationId: ctx.operationId, type: ctx.operationType as OperationContext["type"] } : await ensureOperationFor({ channel: "voice", actorRole: "gestore" });
+    const failure = await transferWithRetry(op, callId, token, ctx.peerPhone);
+    if (failure) {
+      // nessun esito di dominio: la chiamata e' del gestore, la chiudiamo e la sessione risulta bloccata
+      console.error(`[voice] ${failure.why}, hanging up:`, (failure.error as Error).message);
+      await markVoiceBlocked(callId, "voice_start_failed").catch(() => undefined);
+      await runInOperation(op, () => hangupCall(callId)).catch((err) => console.error("[voice] hangup after failed transfer:", (err as Error).message));
+      return;
+    }
+    console.log("[voice] transferred to elevenlabs", { ms: Date.now() - t0 });
+    return;
+  }
   // durata massima per modalità (copre anche l'avviso «tutto ok», che non chiama tool): pianificata subito, in
   // parallelo all'avvio, così vale anche se l'avvio fallisce
   const maxDuration = scheduleHangup(callId, "max_duration", maxCallMs(ctx?.variables?.call_mode, ctx?.kind ?? kindOfCall(p)), ctx?.peerPhone);
@@ -176,18 +212,8 @@ export async function onAnswered(p: CallPayload): Promise<void> {
     }
     if (env.VOICE_ENGINE === "elevenlabs") {
       // trasferimento SIP all'agente ElevenLabs: le variabili le prende `/webhooks/elevenlabs/init` dal token nell'header SIP
-      const transfer = () => transferToAgent(callId, { callToken: variables.call_token!, from: ctx?.peerPhone ?? normalizePhone(p.to) ?? undefined, bridgeOf: callId });
-      try {
-        await runInOperation(op, transfer);
-      } catch (e) {
-        if (!(e instanceof ProviderError && e.retryable)) return await abort("SIP transfer rejected", e);
-        console.error("[voice] SIP transfer failed (transient), retrying:", (e as Error).message);
-        try {
-          await runInOperation(op, transfer);
-        } catch (e2) {
-          return await abort("SIP transfer failed twice", e2);
-        }
-      }
+      const failure = await transferWithRetry(op, callId, variables.call_token!, ctx?.peerPhone ?? normalizePhone(p.to) ?? undefined);
+      if (failure) return await abort(failure.why, failure.error);
       console.log("[voice] transferred to elevenlabs", { ms: Date.now() - t0 });
       return;
     }
@@ -251,8 +277,10 @@ export async function onHangup(p: CallPayload): Promise<void> {
 
 /**
  * Eventi della gamba B (il ponte SIP verso ElevenLabs). `call.answered` salva l'istante di risposta nel contesto della B;
- * `call.hangup` ne registra i secondi connessi (`recordBridgeLegHangup`). Una B chiusa senza mai rispondere (ElevenLabs ha
- * rifiutato la chiamata, p.es. `/init` ha dato 404 o 502) lascia la A attiva: la chiudiamo noi e la sessione risulta bloccata.
+ * `call.hangup` ne registra i secondi connessi (`recordBridgeLegHangup`). A OGNI chiusura della B la A, se non e' finita, si
+ * chiude (Telnyx puo' non farlo da solo; `hangupCall` tollera una chiamata gia' chiusa). Partenza fallita (sessione bloccata,
+ * esito «senza risposta», contatori 0/0) solo se la B non ha mai risposto E `/init` non e' mai andato a buon fine
+ * (nessun `elevenConversationId`): una B chiusa dopo un `/init` riuscito e' una conversazione finita o caduta, non una partenza mancata.
  */
 export async function onBridgeLegEvent(type: string, p: CallPayload, legA: string): Promise<void> {
   const legB = p.call_control_id!;
@@ -269,15 +297,16 @@ export async function onBridgeLegEvent(type: string, p: CallPayload, legA: strin
   if (op) {
     await runInOperation(op, async () => recordBridgeLegHangup(legB, seconds, await voiceSessionIdOf(legA))).catch((e) => console.error("[voice] recordBridgeLegHangup failed:", (e as Error).message));
   }
-  if (!Number.isFinite(answeredAt)) {
-    const ctxA = await getVoiceContext(legA);
-    if (ctxA && !ctxA.endedAt) {
-      console.error("[voice] SIP leg to elevenlabs ended without answer, hanging up the call", { cause: p.hangup_cause });
-      await setVoiceContext(legA, { startFailed: true }).catch(() => undefined);
-      await markVoiceBlocked(legA, "voice_start_failed").catch(() => undefined);
-      await hangupCall(legA).catch((e) => console.error("[voice] hangup after failed SIP leg:", (e as Error).message));
-    }
+  const ctxA = await getVoiceContext(legA);
+  if (!ctxA || ctxA.endedAt) return;
+  const failedStart = !Number.isFinite(answeredAt) && !ctxA.elevenConversationId;
+  if (failedStart) {
+    console.error("[voice] SIP leg to elevenlabs ended without answer, hanging up the call", { cause: p.hangup_cause });
+    await setVoiceContext(legA, { startFailed: true }).catch(() => undefined);
+    await markVoiceBlocked(legA, "voice_start_failed").catch(() => undefined);
+    await db.update(schema.agentSessions).set({ messagesIn: 0, messagesOut: 0 }).where(eq(schema.agentSessions.callControlId, legA)).catch(() => undefined);
   }
+  await hangupCall(legA).catch((e) => console.error("[voice] hangup after SIP leg ended:", (e as Error).message));
 }
 
 telnyxVoiceRouter.post("/inbound", express.raw({ type: "application/json", limit: "64kb" }), (req, res) => {

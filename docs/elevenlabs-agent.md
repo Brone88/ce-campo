@@ -4,7 +4,7 @@ Interruttore: `VOICE_ENGINE=telnyx|elevenlabs` (predefinito `telnyx`: con il pre
 
 ## Architettura: il numero e le due gambe restano su Telnyx
 
-Il numero resta della Voice App di Telnyx (Call Control). Invece di avviare l'assistente Telnyx (`answer` con `assistant` per le chiamate in ingresso, `ai_assistant_start` per quelle in uscita), il backend **trasferisce** la chiamata all'agente ElevenLabs: `POST /v2/calls/{call_control_id}/actions/transfer` verso `ELEVENLABS_SIP_URI` (`sip:+39XXXXXXXXXX@sip.rtc.elevenlabs.io:5060;transport=tcp`, la parte prima della chiocciola è il numero importato in ElevenLabs, in E.164 col `+`).
+Il numero resta della Voice App di Telnyx (Call Control). Invece di avviare l'assistente Telnyx (`answer` con `assistant` per le chiamate in ingresso, `ai_assistant_start` per quelle in uscita), il backend **trasferisce** la chiamata all'agente ElevenLabs: `POST /v2/calls/{call_control_id}/actions/transfer` (`timeout_secs` 10) verso `ELEVENLABS_SIP_URI` (`sip:+39XXXXXXXXXX@sip.rtc.elevenlabs.io:5061;transport=tls`, la parte prima della chiocciola è il numero importato in ElevenLabs, in E.164 col `+`). Il protocollo SIP del trasferimento segue `;transport=` dell'URI (`tcp`, `tls`, `udp`; senza, TCP). In ingresso il trasferimento parte da `call.answered` della A (`onAnswered`), non subito dopo `answer`; in uscita parte dallo stesso `call.answered`, dopo la composizione.
 
 - **Gamba A**: la chiamata vera, quella col gestore. Tutto quello che c'era resta com'è: whitelist e risposta in `call.initiated`, composizione e esito «senza risposta» per le chiamate in uscita, durata connessa a `call.hangup`, sessione, riaggancio di sicurezza (`voice-hangup.ts`, che chiude la A via Call Control).
 - **Gamba B**: la chiamata SIP verso ElevenLabs. Telnyx la crea col trasferimento e manda i suoi eventi (`call.initiated`, `call.answered`, `call.hangup`) allo stesso webhook, con `client_state = { bridgeOf: <call_control_id della A> }` (`target_leg_client_state`). Per questi eventi il router NON esegue `onInitiated`, `onAnswered`, `onHangup`: li gestisce `onBridgeLegEvent`.
@@ -19,8 +19,8 @@ Perché il trasferimento e non il numero portato su ElevenLabs: così restano gr
 |---|---|
 | `VOICE_ENGINE` | `telnyx` (predefinito) o `elevenlabs` |
 | `ELEVENLABS_SIP_URI` | URI SIP di destinazione del trasferimento. Con `elevenlabs` sostituisce `TELNYX_ASSISTANT_ID` nel controllo «chiamata autorizzata» |
-| `ELEVENLABS_SIP_USERNAME`, `ELEVENLABS_SIP_PASSWORD` | facoltative: credenziali digest del trunk (`sip_auth_username` / `sip_auth_password`, inviate solo se ci sono entrambe) |
-| `ELEVENLABS_INIT_SECRET` | Bearer del webhook di inizializzazione |
+| `ELEVENLABS_SIP_USERNAME`, `ELEVENLABS_SIP_PASSWORD` | credenziali digest del trunk in ingresso (`sip_auth_username` / `sip_auth_password` del trasferimento, inviate solo se ci sono entrambe). Obbligatorie per `elevenlabs:sync`, che le imposta sul trunk |
+| `ELEVENLABS_INIT_SECRET` | Bearer del webhook di inizializzazione. Con `VOICE_ENGINE=elevenlabs` il server non parte senza `ELEVENLABS_SIP_URI`, `ELEVENLABS_INIT_SECRET` e `ELEVENLABS_WEBHOOK_SECRET` |
 | `ELEVENLABS_WEBHOOK_SECRET` | segreto HMAC del webhook post-chiamata (lo stampa lo script alla creazione) |
 | `ELEVENLABS_AGENT_ID` | id dell'agente: se impostato, `/init` rifiuta (403) le chiamate di un altro agente |
 | `ELEVENLABS_API_KEY` | solo per lo script di sincronizzazione (non serve al server) |
@@ -30,7 +30,7 @@ Perché il trasferimento e non il numero portato su ElevenLabs: così restano gr
 ElevenLabs lo chiama all'inizio di ogni chiamata SIP in ingresso (corpo `{ caller_id, called_number, agent_id, call_sid, conversation_id }`, per le chiamate SIP anche `call_id` e `sip_headers`). Header `Authorization: Bearer <ELEVENLABS_INIT_SECRET>` (impostato dallo script).
 
 1. `503` se `ELEVENLABS_INIT_SECRET` non c'è, `401` se il Bearer è errato, `403` se `ELEVENLABS_AGENT_ID` è impostato e `agent_id` è diverso.
-2. Trova la chiamata: (a) dall'header SIP `X-Call-Token` (messo da `transferToAgent`; `sip_headers` può essere una mappa o un elenco di `{ name, value }`, nome senza distinzione di maiuscole) con `getCallToken`; (b) altrimenti dal numero in `caller_id`: la riga `voice-active:<numero>` (`getActiveCall`). In ingresso `from` del trasferimento è il chiamante, in uscita è il chiamato, quindi `caller_id` è sempre l'altro capo.
+2. Trova la chiamata **solo** dall'header SIP `X-Call-Token` (messo da `transferToAgent`; `sip_headers` può essere una mappa o un elenco di `{ name, value }`, nome senza distinzione di maiuscole) con `getCallToken`. Nessun ripiego sul numero del chiamante: chi conosce un numero attivo non deve poter leggere le variabili di un'altra chiamata. Senza header, o con un token sconosciuto, risponde `404` e nel log restano solo i NOMI degli header SIP (mai i valori) e se il token c'era, per vedere su staging com'è fatto `sip_headers`.
 3. Legge `assistantVariables` dal contesto della chiamata (le stesse di Telnyx, già pronte prima della risposta). Senza contesto o senza variabili risponde `404`: mai i default per una chiamata sconosciuta, la chiamata fallisce con SIP 502 (voluto).
 4. Salva `elevenConversationId` nel contesto e risponde `{ "type": "conversation_initiation_client_data", "dynamic_variables": { ... } }`. Log: `[elevenlabs] init { ms, via }`.
 
@@ -49,9 +49,9 @@ Tutto dentro l'operazione della chiamata e legato alla sessione vocale.
 
 - Telnyx: la gamba A come oggi (`call_attempt`, `call_seconds`, costo reale dai detail record, che sommano già le due gambe). Con `elevenlabs` non si registra `ai_assistant_cost` (non c'è l'assistente Telnyx).
 - Gamba B: a `call.hangup` `telnyx_voice` / `sip_leg_seconds` / modello `sip_bridge`, `providerRef` = id della gamba B, secondi connessi (da `call.answered` della B), costo 0 (informativo). Non è `call_seconds` e non porta `providerSessionRef`: il costo reale Telnyx somma già le gambe della sessione sull'evento della A, e un secondo evento con quel nome sarebbe contato due volte o prenderebbe il posto della A nell'abbinamento di `reconcile-telnyx.ts`.
-- ElevenLabs, dal post-chiamata, provider `elevenlabs_voice`, `providerRef` = `conversation_id`, costo reale in USD da `actual_*` (fonte `elevenlabs-webhook`, cambio `usdEurRate`; la stima è 0, nessuna voce di listino): `call_seconds` (modello `agent`, quantità `metadata.call_duration_secs`, costo `metadata.cost_fiat`) e `llm_cost` (quantità 1 chiamata, costo `metadata.charging.llm_price`, solo se presente). Un importo assente lascia l'evento `missing` (`provider_not_exposed`), mai 0. Da verificare su una chiamata reale: se `cost_fiat` comprende già la parte LLM, i due eventi si sovrappongono e `llm_cost` va tolto.
+- ElevenLabs, dal post-chiamata, provider `elevenlabs_voice`, `providerRef` = `conversation_id`, costo reale in USD da `actual_*` (fonte `elevenlabs-webhook`, cambio `usdEurRate`; la stima è 0, nessuna voce di listino): un solo evento `call_seconds` (modello `agent`, quantità `metadata.call_duration_secs`, costo `metadata.cost_fiat`). `cost_fiat` comprende già la parte LLM (`charging.llm_price`), quindi non c'è un evento separato. Un importo assente lascia l'evento `missing` (`provider_not_exposed`), mai 0. Se la chiamata non ha un'operazione i costi si saltano e lo dice il log.
 
-## Sincronizzazione dell'agente: `npm run elevenlabs:sync`
+## Sincronizzazione dell'agente: `corepack pnpm run elevenlabs:sync`
 
 L'agente, i tool, il segreto, il numero e i webhook su ElevenLabs si creano e si aggiornano **solo con lo script**; **non vanno modificati a mano nel portale** (la prossima esecuzione li sovrascrive). Lo script è idempotente e cerca tutto per nome a ogni giro. Tool e segreto sono del workspace (nomi fissi): un solo ambiente per workspace.
 
@@ -62,15 +62,15 @@ corepack pnpm elevenlabs:sync -- --dry-run   # stampa cosa creerebbe o aggiorner
 corepack pnpm elevenlabs:sync
 ```
 
-Variabili lette dall'ambiente: `ELEVENLABS_API_KEY`, `TELNYX_TOOLS_SECRET`, `TELNYX_INBOUND_NUMBER`, `ELEVENLABS_INIT_SECRET` (obbligatorie), `PUBLIC_BASE_URL`, `APP_MODE` (nome dell'agente `ce-campo-<APP_MODE>`), `ELEVENLABS_SIP_USERNAME` / `ELEVENLABS_SIP_PASSWORD` (facoltative). Crea o aggiorna:
+Variabili lette dall'ambiente: `ELEVENLABS_API_KEY`, `TELNYX_TOOLS_SECRET`, `TELNYX_INBOUND_NUMBER`, `ELEVENLABS_INIT_SECRET`, `ELEVENLABS_SIP_USERNAME`, `ELEVENLABS_SIP_PASSWORD`, `PUBLIC_BASE_URL` (tutte obbligatorie: senza credenziali del trunk lo script si ferma), `APP_MODE` (nome dell'agente `ce-campo-<APP_MODE>`). `--print` con `--dry-run` mostra i corpi delle richieste con i segreti mascherati; i testi degli errori dell'API sono troncati e ripuliti dai segreti. Crea o aggiorna:
 
 1. il segreto del workspace `ce-campo-tools-bearer` con il valore `Bearer <TELNYX_TOOLS_SECRET>` (un header può usare un segreto solo per intero, quindi il prefisso sta nel valore);
 2. i cinque webhook tool `record_structure_response`, `report_conflict`, `record_external_event`, `get_calendar`, `answer_move_request` (URL `<PUBLIC_BASE_URL>/webhooks/telnyx/assistant/tools/<nome-con-trattini>`, POST, header `Authorization` = il segreto, `x-call-token` = variabile `call_token`, timeout 20 s). Schema e descrizioni si leggono da `docs/telnyx-assistant-tools.md` (unica fonte). Dalle descrizioni si tolgono le variabili `{{...}}` (l'interpolazione nelle descrizioni dei tool non è confermata): «Elenco campi: {{fields_list}}.» sparisce, l'elenco resta nel prompt; `{{service_name}}` diventa «il servizio»;
-3. l'agente `ce-campo-<APP_MODE>` (prompt e impostazioni sotto, tutte le variabili dinamiche dichiarate vuote, `first_message` = `{{opening_line}}`, tool di sistema `end_call`, lettura delle variabili dal webhook di inizializzazione abilitata, webhook `init` per agente con Bearer, post-chiamata agganciato con gli eventi `transcript` e `call_initiation_failure`);
+3. l'agente `ce-campo-<APP_MODE>` (prompt e impostazioni sotto, tutte le variabili dinamiche dichiarate vuote, `first_message` = `{{opening_line}}`, tool di sistema `end_call`, lettura delle variabili dal webhook di inizializzazione abilitata, webhook `init` per agente con il Bearer preso dal segreto `ce-campo-init-bearer` (valore `Bearer <ELEVENLABS_INIT_SECRET>`, come il segreto dei tool), post-chiamata agganciato con gli eventi `transcript` e `call_initiation_failure`);
 4. il webhook del workspace `ce-campo-post-call` (HMAC) verso `<PUBLIC_BASE_URL>/webhooks/elevenlabs/post-call`: se lo crea ora, stampa il segreto di firma da mettere in `ELEVENLABS_WEBHOOK_SECRET` (ElevenLabs lo restituisce solo alla creazione);
 5. il numero `TELNYX_INBOUND_NUMBER` importato come trunk SIP e assegnato all'agente (credenziali in ingresso se ci sono).
 
-In fondo stampa tutti gli id (agente, tool, numero, webhook) da riportare in `.env.staging`: `ELEVENLABS_AGENT_ID`, `ELEVENLABS_SIP_URI` (`sip:<numero>@sip.rtc.elevenlabs.io:5060;transport=tcp`), `ELEVENLABS_INIT_SECRET`, `ELEVENLABS_WEBHOOK_SECRET`.
+In fondo stampa tutti gli id (agente, tool, numero, webhook) da riportare in `.env.staging`: `ELEVENLABS_AGENT_ID`, `ELEVENLABS_SIP_URI` (`sip:<numero>@sip.rtc.elevenlabs.io:5060;transport=tcp`, da portare a mano su TLS e porta 5061 se si vuole TLS), `ELEVENLABS_INIT_SECRET`, `ELEVENLABS_WEBHOOK_SECRET`.
 
 ## Istruzioni dell'agente (copia versionata)
 
@@ -168,7 +168,7 @@ Lo script legge questo blocco. `first_message` è la frase di apertura calcolata
 {
   "llm": "claude-haiku-5-5",
   "tts_model": "eleven_v4_turbo",
-  "voice_id": "GcAgjAjkhWsmUd4GlPiv",
+  "voice_id": "MTgv1KRJpUnc34UMGTHK",
   "language": "it",
   "first_message": "{{opening_line}}",
   "turn_timeout": 7,
@@ -177,9 +177,11 @@ Lo script legge questo blocco. `first_message` è la frase di apertura calcolata
 }
 ```
 
+La voce dell'agente (`voice_id` qui sotto) deve essere una voce che il workspace può usare senza moderazione attiva: la prima scelta è stata rifiutata perché ha la moderazione live. Una voce condivisa della libreria pubblica va prima aggiunta alla libreria dell'account (`POST /v1/voices/add/{public_owner_id}/{voice_id}`), poi si può usare il suo `voice_id`.
+
 ## Da confermare su staging
 
-- Forma di `sip_headers` nel corpo di `/init` (non documentata): il codice accetta mappa e elenco; il ripiego per numero copre l'assenza dell'header.
+- Forma di `sip_headers` nel corpo di `/init` (non documentata): il codice accetta mappa e elenco; senza il token non c'è ripiego, la chiamata fallisce (404) e il log mostra i nomi degli header ricevuti.
 - Che `X-Call-Token` arrivi davvero all'agente (`custom_headers` del trasferimento) e che le variabili in `dynamic_variables` sostituiscano i segnaposto del prompt.
 - Che la gamba B abbia `client_state` e un `call.answered` proprio, e che alla sua chiusura Telnyx chiuda la A.
-- Se `cost_fiat` comprende la parte LLM (vedi sopra) e il timeout di `/init` (non documentato: una sola lettura, già pronta).
+- Il timeout di `/init` (non documentato: una sola lettura, già pronta).

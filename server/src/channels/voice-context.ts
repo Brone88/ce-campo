@@ -114,13 +114,6 @@ export async function isLineHeldByOtherCall(phone: string, callControlId: string
   return !!holder && holder !== callControlId;
 }
 
-/** Chiamata che occupa la linea di `phone` (riga `voice-active` non scaduta), o null. Serve a `/webhooks/elevenlabs/init` quando manca l'header SIP. */
-export async function getActiveCall(phone: string, now: Date = new Date()): Promise<string | null> {
-  const [row] = await db.select().from(schema.idempotencyKeys).where(eq(schema.idempotencyKeys.key, activeKey(phone))).limit(1);
-  if (!row || !row.expiresAt || row.expiresAt.getTime() <= now.getTime()) return null;
-  return (row.response as { callControlId?: string } | null)?.callControlId ?? null;
-}
-
 export async function isOnActiveCall(phone: string, now: Date = new Date()): Promise<boolean> {
   const [row] = await db.select().from(schema.idempotencyKeys).where(eq(schema.idempotencyKeys.key, activeKey(phone))).limit(1);
   return !!row && !!row.expiresAt && row.expiresAt.getTime() > now.getTime();

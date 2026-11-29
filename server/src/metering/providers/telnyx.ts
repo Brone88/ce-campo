@@ -266,13 +266,20 @@ export async function startAssistant(callControlId: string, dynamicVariables?: R
  * della chiamata: `/webhooks/elevenlabs/init` lo legge da `sip_headers` per trovare le variabili. Se il comando fallisce la
  * chiamata originale resta attiva. Stessa semantica di errore di `startAssistant` (ProviderError, ritentabile su rete/429/5xx).
  */
+/** Protocollo SIP dal parametro `;transport=` dell'URI (tcp, tls, udp); senza, TCP. */
+export function sipTransportOf(uri: string | undefined): "UDP" | "TCP" | "TLS" {
+  const t = /;transport=(\w+)/i.exec(uri ?? "")?.[1]?.toLowerCase();
+  return t === "tls" ? "TLS" : t === "udp" ? "UDP" : "TCP";
+}
+
 export async function transferToAgent(callControlId: string, opts: { callToken: string; from?: string; bridgeOf?: string }): Promise<void> {
   await telnyxPost(
     `/calls/${encodeURIComponent(callControlId)}/actions/transfer`,
     {
       to: env.ELEVENLABS_SIP_URI,
       ...(opts.from ? { from: opts.from } : {}),
-      sip_transport_protocol: "TCP",
+      sip_transport_protocol: sipTransportOf(env.ELEVENLABS_SIP_URI),
+      timeout_secs: 10,
       custom_headers: [{ name: "X-Call-Token", value: opts.callToken }],
       ...(env.ELEVENLABS_SIP_USERNAME && env.ELEVENLABS_SIP_PASSWORD ? { sip_auth_username: env.ELEVENLABS_SIP_USERNAME, sip_auth_password: env.ELEVENLABS_SIP_PASSWORD } : {}),
       target_leg_client_state: encodeClientState({ bridgeOf: opts.bridgeOf ?? callControlId }),

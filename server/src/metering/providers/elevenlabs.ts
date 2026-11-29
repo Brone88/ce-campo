@@ -21,13 +21,10 @@ async function recordWithActual(input: Parameters<typeof recordUsage>[0], usd: n
 }
 
 /**
- * `post_call_transcription`: i minuti dell'agente (`call_seconds`, costo `metadata.cost_fiat`) e la parte LLM (`llm_cost`,
- * `metadata.charging.llm_price`), entrambi in USD reali. Da chiamare dentro l'operazione della chiamata. Un importo assente
+ * `post_call_transcription`: i minuti dell'agente (`call_seconds`) con il costo reale `metadata.cost_fiat` in USD, che
+ * comprende gia' la parte LLM (`charging.llm_price`). Da chiamare dentro l'operazione della chiamata. Un importo assente
  * lascia l'evento `missing` (mai 0). `providerRef` = id della conversazione.
  */
-export async function recordElevenLabsCall(p: { conversationId: string; durationSecs: number; costUsd?: number; llmUsd?: number; sessionId?: string }): Promise<void> {
+export async function recordElevenLabsCall(p: { conversationId: string; durationSecs: number; costUsd?: number; sessionId?: string }): Promise<void> {
   await recordWithActual({ provider: "elevenlabs_voice", metric: "call_seconds", quantity: Math.max(0, p.durationSecs), unit: "second", model: "agent", providerRef: p.conversationId, sessionId: p.sessionId }, p.costUsd);
-  if (p.llmUsd !== undefined) {
-    await recordWithActual({ provider: "elevenlabs_voice", metric: "llm_cost", quantity: 1, unit: "call", model: "agent", providerRef: p.conversationId, sessionId: p.sessionId }, p.llmUsd);
-  }
 }

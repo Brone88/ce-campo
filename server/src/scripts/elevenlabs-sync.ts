@@ -21,7 +21,8 @@ type Obj = Record<string, any>;
 /* ───────────────────────── Ambiente ───────────────────────── */
 
 const e = (name: string): string | undefined => process.env[name]?.trim() || undefined;
-const missing = ["ELEVENLABS_API_KEY", "TELNYX_TOOLS_SECRET", "TELNYX_INBOUND_NUMBER", "ELEVENLABS_INIT_SECRET", "PUBLIC_BASE_URL"].filter((n) => !e(n));
+// le credenziali del trunk in ingresso sono obbligatorie: senza, chiunque conosca l'URI SIP potrebbe far partire l'agente
+const missing = ["ELEVENLABS_API_KEY", "TELNYX_TOOLS_SECRET", "TELNYX_INBOUND_NUMBER", "ELEVENLABS_INIT_SECRET", "PUBLIC_BASE_URL", "ELEVENLABS_SIP_USERNAME", "ELEVENLABS_SIP_PASSWORD"].filter((n) => !e(n));
 if (missing.length) {
   console.error(`[elevenlabs-sync] variabili mancanti: ${missing.join(", ")}`);
   process.exit(1);
@@ -31,6 +32,11 @@ const BASE_URL = e("PUBLIC_BASE_URL")!.replace(/\/$/, "");
 const ENV_NAME = e("APP_MODE") ?? "staging";
 const AGENT_NAME = `ce-campo-${ENV_NAME}`;
 const SECRET_NAME = "ce-campo-tools-bearer";
+const INIT_SECRET_NAME = "ce-campo-init-bearer";
+
+/** Valori che non devono mai finire nei log (ne' in --print, ne' nel testo di un errore dell'API). */
+const SECRET_VALUES = [process.env.ELEVENLABS_API_KEY, process.env.TELNYX_TOOLS_SECRET, process.env.ELEVENLABS_INIT_SECRET, process.env.ELEVENLABS_SIP_PASSWORD].map((v) => v?.trim()).filter((v): v is string => !!v);
+const redact = (text: string): string => SECRET_VALUES.reduce((t, s) => t.split(s).join("***"), text);
 const WEBHOOK_NAME = "ce-campo-post-call";
 const TOOL_NAMES = ["record_structure_response", "report_conflict", "record_external_event", "get_calendar", "answer_move_request"] as const;
 
@@ -40,13 +46,13 @@ const readDoc = (file: string) => readFileSync(`${DOCS}${file}`, "utf8").replace
 const elevenDoc = readDoc("elevenlabs-agent.md");
 const toolsDoc = readDoc("telnyx-assistant-tools.md");
 
-const block = (doc: string, lang: string): string => {
+const block = (doc: string, lang: string, docName: string): string => {
   const m = new RegExp("```" + lang + "\\n([\\s\\S]*?)\\n```").exec(doc);
-  if (!m) throw new Error(`docs/elevenlabs-agent.md: blocco \`\`\`${lang} non trovato`);
+  if (!m) throw new Error(`${docName}: blocco \`\`\`${lang} non trovato`);
   return m[1]!;
 };
-const PROMPT = block(elevenDoc, "text");
-const SETTINGS = JSON.parse(block(elevenDoc, "json")) as { llm: string; tts_model: string; voice_id: string; language: string; first_message: string; turn_timeout: number; silence_end_call_timeout: number; max_duration_seconds: number };
+const PROMPT = block(elevenDoc, "text", "docs/elevenlabs-agent.md");
+const SETTINGS = JSON.parse(block(elevenDoc, "json", "docs/elevenlabs-agent.md")) as { llm: string; tts_model: string; voice_id: string; language: string; first_message: string; turn_timeout: number; silence_end_call_timeout: number; max_duration_seconds: number };
 
 /** Variabili dinamiche: i nomi tra apici della prima colonna della tabella «Variabili dinamiche restituite da `/init`». */
 function dynamicVariableNames(): string[] {
@@ -58,6 +64,7 @@ function dynamicVariableNames(): string[] {
     const firstCell = line.split("|")[1] ?? "";
     for (const m of firstCell.matchAll(/`([a-z_]+)`/g)) names.add(m[1]!);
   }
+  if (names.size === 0) throw new Error("docs/telnyx-assistant-tools.md: nessuna variabile dinamica trovata nella tabella (formato cambiato?)");
   return [...names];
 }
 
@@ -105,7 +112,7 @@ function toolDefinitions(): ToolDefinition[] {
     const section = rest.slice(0, rest.indexOf("\n## ") === -1 ? undefined : rest.indexOf("\n## "));
     const description = /\*\*Descrizione per il portale\*\*.*?: "([^"]+)"/.exec(section)?.[1];
     if (!description) throw new Error(`docs/telnyx-assistant-tools.md: descrizione del tool ${kebab} non trovata`);
-    return { name, description: plain(description), path: kebab, body: convertSchema(JSON.parse(block(section, "json"))) };
+    return { name, description: plain(description), path: kebab, body: convertSchema(JSON.parse(block(section, "json", "docs/telnyx-assistant-tools.md"))) };
   });
 }
 
@@ -119,15 +126,15 @@ async function api(method: "GET" | "POST" | "PATCH", path: string, body?: unknow
     signal: AbortSignal.timeout(30_000),
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`ElevenLabs ${method} ${path} ${res.status}: ${text.slice(0, 600)}`);
+  if (!res.ok) throw new Error(redact(`ElevenLabs ${method} ${path} ${res.status}: ${text.slice(0, 600)}`));
   return text ? JSON.parse(text) : {};
 }
 
-/** Scrittura: con `--dry-run` non parte e ritorna `{}` (con `--print` stampa il corpo che avrebbe mandato, segreti compresi). */
+/** Scrittura: con `--dry-run` non parte e ritorna `{}` (con `--print` stampa il corpo che avrebbe mandato, con i segreti mascherati). */
 async function write(method: "POST" | "PATCH", path: string, body: unknown): Promise<any> {
   if (dryRun) {
-    if (process.argv.includes("--print")) console.log(`  ${method} ${path}
-${JSON.stringify(body, null, 2)}`);
+    if (process.argv.includes("--print")) console.log(redact(`  ${method} ${path}
+${JSON.stringify(body, null, 2)}`));
     return {};
   }
   return api(method, path, body);
@@ -140,18 +147,18 @@ const NEW = "<nuovo: lo crea l'esecuzione vera>";
 
 const ids: Record<string, string> = {};
 
-async function syncSecret(): Promise<string> {
+/** Segreto del workspace con valore «Bearer <token>»: un header usa un segreto solo per intero, il prefisso sta nel valore. */
+async function syncSecret(name: string, token: string): Promise<string> {
   const { secrets = [] } = await api("GET", "/convai/secrets");
-  const found = secrets.find((s: Obj) => s.name === SECRET_NAME);
-  // un header usa un segreto solo per intero: il prefisso «Bearer » sta nel valore
-  const value = `Bearer ${e("TELNYX_TOOLS_SECRET")}`;
+  const found = secrets.find((s: Obj) => s.name === name);
+  const value = `Bearer ${token}`;
   if (found) {
-    log("update", `segreto ${SECRET_NAME}`);
-    await write("PATCH", `/convai/secrets/${found.secret_id}`, { type: "update", name: SECRET_NAME, value });
+    log("update", `segreto ${name}`);
+    await write("PATCH", `/convai/secrets/${found.secret_id}`, { type: "update", name, value });
     return found.secret_id;
   }
-  log("create", `segreto ${SECRET_NAME}`);
-  const created = await write("POST", "/convai/secrets", { type: "new", name: SECRET_NAME, value });
+  log("create", `segreto ${name}`);
+  const created = await write("POST", "/convai/secrets", { type: "new", name, value });
   return created.secret_id ?? NEW;
 }
 
@@ -213,7 +220,7 @@ async function syncPostCallWebhook(): Promise<string> {
   return created.webhook_id ?? NEW;
 }
 
-async function syncAgent(toolIds: string[], webhookId: string): Promise<string> {
+async function syncAgent(toolIds: string[], webhookId: string, initSecretId: string): Promise<string> {
   const placeholders = Object.fromEntries(dynamicVariableNames().map((n) => [n, ""]));
   const body = {
     name: AGENT_NAME,
@@ -238,7 +245,7 @@ async function syncAgent(toolIds: string[], webhookId: string): Promise<string> 
       workspace_overrides: {
         conversation_initiation_client_data_webhook: {
           url: `${BASE_URL}/webhooks/elevenlabs/init`,
-          request_headers: { Authorization: `Bearer ${e("ELEVENLABS_INIT_SECRET")}` },
+          request_headers: { Authorization: { secret_id: initSecretId } },
         },
         webhooks: { post_call_webhook_id: webhookId, events: ["transcript", "call_initiation_failure"] },
       },
@@ -260,9 +267,7 @@ async function syncAgent(toolIds: string[], webhookId: string): Promise<string> 
 async function syncPhoneNumber(agentId: string): Promise<string> {
   const number = e("TELNYX_INBOUND_NUMBER")!;
   const digits = (v: string) => v.replace(/\D/g, "");
-  const username = e("ELEVENLABS_SIP_USERNAME");
-  const password = e("ELEVENLABS_SIP_PASSWORD");
-  const inbound = username ? { inbound_trunk_config: { credentials: { username, ...(password ? { password } : {}) } } } : {};
+  const inbound = { inbound_trunk_config: { credentials: { username: e("ELEVENLABS_SIP_USERNAME")!, password: e("ELEVENLABS_SIP_PASSWORD")! } } };
   const list = await api("GET", "/convai/phone-numbers");
   const found = (Array.isArray(list) ? list : []).find((p: Obj) => digits(String(p.phone_number)) === digits(number));
   if (found) {
@@ -271,16 +276,17 @@ async function syncPhoneNumber(agentId: string): Promise<string> {
     return found.phone_number_id;
   }
   log("create", `numero ${number}`, `(trunk SIP, agente ${agentId})`);
-  const created = await write("POST", "/convai/phone-numbers", { provider: "sip_trunk", phone_number: number, label: AGENT_NAME, agent_id: agentId, ...inbound });
+  const created = await write("POST", "/convai/phone-numbers", { provider: "sip_trunk", phone_number: number, label: AGENT_NAME, agent_id: agentId, supports_outbound: false, ...inbound });
   return created.phone_number_id ?? NEW;
 }
 
 /* ───────────────────────── Esecuzione ───────────────────────── */
 
-const secretId = await syncSecret();
+const secretId = await syncSecret(SECRET_NAME, e("TELNYX_TOOLS_SECRET")!);
+const initSecretId = await syncSecret(INIT_SECRET_NAME, e("ELEVENLABS_INIT_SECRET")!);
 const toolIds = await syncTools(secretId);
 const webhookId = await syncPostCallWebhook();
-const agentId = await syncAgent(toolIds, webhookId);
+const agentId = await syncAgent(toolIds, webhookId, initSecretId);
 const phoneNumberId = await syncPhoneNumber(agentId);
 
 const number = e("TELNYX_INBOUND_NUMBER")!;

@@ -10,9 +10,8 @@ import { env } from "../../config/env";
 import { operationOfCall } from "../../channels/call-ops";
 import { claimEvent } from "../../channels/events";
 import { verifyElevenLabsRequest } from "../../channels/elevenlabs-signature";
-import { normalizePhone } from "../../channels/phone";
 import { bearerMatches } from "../../channels/secrets";
-import { getActiveCall, getCallToken, getVoiceContext, setVoiceContext } from "../../channels/voice-context";
+import { getCallToken, getVoiceContext, setVoiceContext } from "../../channels/voice-context";
 import { runInOperation } from "../../metering";
 import { recordElevenLabsCall } from "../../metering/providers/elevenlabs";
 import { voiceSessionIdOf, writeVoiceMessageCounts } from "../../agent/sessions";
@@ -50,6 +49,14 @@ export function sipHeader(sipHeaders: unknown, name: string): string | undefined
   return undefined;
 }
 
+/** Solo i NOMI degli header SIP (mai i valori: c'e' il token), per vedere su staging com'e' fatto `sip_headers`. */
+function sipHeaderNames(sipHeaders: unknown): string[] {
+  if (Array.isArray(sipHeaders)) {
+    return sipHeaders.map((h) => (typeof h === "string" ? h.split(":")[0]!.trim() : isObj(h) ? String(h.name ?? h.key ?? "?") : "?"));
+  }
+  return isObj(sipHeaders) ? Object.keys(sipHeaders) : [];
+}
+
 const parseBody = (req: express.Request): Obj | null => {
   if (!Buffer.isBuffer(req.body)) return null;
   try {
@@ -68,21 +75,24 @@ elevenlabsRouter.post("/init", express.raw({ type: () => true, limit: "64kb" }),
   if (!body) return res.sendStatus(400);
   if (env.ELEVENLABS_AGENT_ID && body.agent_id !== env.ELEVENLABS_AGENT_ID) return res.sendStatus(403);
   try {
-    // (a) il token passato da Telnyx come header SIP; (b) senza, la chiamata che occupa la linea del chiamante
-    let callControlId: string | undefined;
-    let via: "header" | "caller" = "header";
+    // la chiamata si trova SOLO dal token passato da Telnyx come header SIP: nessun ripiego sul numero del chiamante
+    // (chiunque conosca un numero attivo potrebbe leggere le variabili di un'altra chiamata)
     const token = sipHeader(body.sip_headers, "X-Call-Token");
-    if (token) callControlId = (await getCallToken(token))?.callControlId;
-    if (!callControlId) {
-      via = "caller";
-      const phone = normalizePhone(body.caller_id);
-      callControlId = (phone && (await getActiveCall(phone))) || undefined;
-    }
+    const callControlId = token ? (await getCallToken(token))?.callControlId : undefined;
     const ctx = callControlId ? await getVoiceContext(callControlId) : null;
     // mai le variabili di default per una chiamata sconosciuta: l'agente partirebbe senza dati (come il #68 di Telnyx)
-    if (!callControlId || !ctx?.assistantVariables) return res.status(404).json({ ok: false, error: "CALL_NOT_FOUND" });
-    if (typeof body.conversation_id === "string" && body.conversation_id) await setVoiceContext(callControlId, { elevenConversationId: body.conversation_id });
-    console.log("[elevenlabs] init", { ms: Date.now() - t0, via });
+    if (!callControlId || !ctx?.assistantVariables) {
+      console.warn("[elevenlabs] init: call not found", { hasToken: !!token, sipHeaderNames: sipHeaderNames(body.sip_headers) });
+      return res.status(404).json({ ok: false, error: "CALL_NOT_FOUND" });
+    }
+    const conversationId = typeof body.conversation_id === "string" && body.conversation_id ? body.conversation_id : undefined;
+    // una chiamata ha una sola conversazione: un secondo /init con un'altra conversazione e' un riuso del token
+    if (conversationId && ctx.elevenConversationId && ctx.elevenConversationId !== conversationId) {
+      console.warn("[elevenlabs] init: token already used by another conversation");
+      return res.status(409).json({ ok: false, error: "CALL_ALREADY_STARTED" });
+    }
+    if (conversationId) await setVoiceContext(callControlId, { elevenConversationId: conversationId });
+    console.log("[elevenlabs] init", { ms: Date.now() - t0, via: "header" });
     return res.json({ type: "conversation_initiation_client_data", dynamic_variables: ctx.assistantVariables });
   } catch (e) {
     console.error("[elevenlabs] init failed:", (e as Error).message);
@@ -105,15 +115,15 @@ async function onPostCallTranscription(data: Obj): Promise<void> {
   }
   const callControlId = call.callControlId;
   const metadata = isObj(data.metadata) ? data.metadata : {};
-  const charging = isObj(metadata.charging) ? metadata.charging : {};
   const op = await operationOfCall(callControlId);
+  if (!op) console.warn("[elevenlabs] post-call: no operation for the call, costs skipped", { conversationId });
   if (op) {
     await runInOperation(op, async () =>
       recordElevenLabsCall({
         conversationId,
         durationSecs: amount(metadata.call_duration_secs) ?? 0,
+        // cost_fiat comprende gia' la parte LLM (charging.llm_price): un solo evento
         costUsd: amount(metadata.cost_fiat),
-        llmUsd: amount(charging.llm_price),
         sessionId: await voiceSessionIdOf(callControlId),
       }),
     );
