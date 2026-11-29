@@ -93,3 +93,135 @@ describe("Preferenze: lista delle strutture", () => {
     expect(body.environment).toBeNull();
   });
 });
+
+const pid = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const profileOf = (n: number, name: string, ordered: string[], excl: string[] = []) => ({ id: pid(n), name, orderedStructureIds: ordered, excludedStructureIds: excl });
+
+/** Server finto con i profili: tiene l'elenco in memoria e risponde a create / update / remove. */
+function stubWithProfiles(initial: ReturnType<typeof profileOf>[], opts: { takenName?: string } = {}) {
+  let list = [...initial];
+  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+    if (url.includes("/api/catalog")) return json({ fields: [field(1, 41, "Alfa"), field(2, 42, "Beta"), field(3, 43, "Gamma")] });
+    if (url.endsWith("/api/me/profiles") && method === "GET") return json({ profiles: list });
+    if (url.endsWith("/api/me/profiles") && method === "POST") {
+      const body = JSON.parse(String(init!.body));
+      if (body.name === opts.takenName) return json({ error: "profile_name_taken" }, 409);
+      const created = profileOf(50, body.name, prefs.orderedStructureIds, prefs.excludedStructureIds);
+      list = [...list, created];
+      return json(created);
+    }
+    if (url.includes("/api/me/profiles/") && method === "PUT") {
+      const id = url.split("/").pop()!;
+      const body = JSON.parse(String(init!.body));
+      list = list.map((p) => (p.id === id ? { ...p, ...body } : p));
+      return json(list.find((p) => p.id === id));
+    }
+    if (url.includes("/api/me/profiles/") && method === "DELETE") {
+      const id = url.split("/").pop()!;
+      list = list.filter((p) => p.id !== id);
+      return json({ ok: true });
+    }
+    if (url.includes("/api/me/prefs")) return json(prefs);
+    return json({ error: "not_found" }, 404);
+  });
+  vi.stubGlobal("fetch", fn);
+  return fn;
+}
+const calls = (fn: ReturnType<typeof stubWithProfiles>, method: string) => fn.mock.calls.filter(([, init]) => init?.method === method);
+
+function mount() {
+  return render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <StaticConfigProvider config={testConfig()}>
+        <ToastProvider>
+          <MemoryRouter>
+            <Prefs />
+          </MemoryRouter>
+        </ToastProvider>
+      </StaticConfigProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe("Preferenze: profili con nome", () => {
+  test("senza profili: solo la frase e «Nuovo profilo», nessun select", async () => {
+    stubWithProfiles([]);
+    mount();
+    expect(await screen.findByText(/Crea un profilo per ogni gruppo/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Nuovo profilo" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Profilo")).toBeNull();
+    expect(screen.getByText("Salva preferenze")).toBeInTheDocument();
+  });
+
+  test("crea: manda solo il nome, sceglie il nuovo profilo e ne mostra la lista", async () => {
+    const fn = stubWithProfiles([]);
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Nuovo profilo" }));
+    const name = await screen.findByLabelText("Nome");
+    fireEvent.change(name, { target: { value: "  Giovedì  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Crea profilo" }));
+    await waitFor(() => expect(screen.getByLabelText("Profilo")).toHaveValue(pid(50)));
+    expect(JSON.parse(String(calls(fn, "POST")[0]![1]!.body))).toEqual({ name: "Giovedì" });
+    expect(screen.getByText("Alfa")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Salva profilo" })).toBeInTheDocument();
+    expect(screen.queryByText("Salva preferenze")).toBeNull(); // filtri e modalità restano personali
+    expect(screen.queryByText("Salva modalità")).toBeNull();
+    expect(screen.getByText(/Formato, raggio, prezzo e modalità restano/)).toBeInTheDocument();
+  });
+
+  test("salva il profilo: PUT con nome, ordine ed esclusioni; le preferenze personali non si toccano", async () => {
+    const fn = stubWithProfiles([profileOf(1, "Calcetto", [uuid(41), uuid(42), uuid(43)])]);
+    mount();
+    expect(await screen.findByText("Alfa")).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText("Profilo"), { target: { value: pid(1) } });
+    fireEvent.click(screen.getByRole("button", { name: "Sposta giù Alfa" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Gamma" }));
+    fireEvent.click(screen.getByRole("button", { name: "Salva profilo" }));
+    await waitFor(() => expect(calls(fn, "PUT")).toHaveLength(1));
+    const [url, init] = calls(fn, "PUT")[0]!;
+    expect(String(url)).toContain(`/api/me/profiles/${pid(1)}`);
+    expect(JSON.parse(String(init!.body))).toEqual({ name: "Calcetto", orderedStructureIds: [uuid(42), uuid(41), uuid(43)], excludedStructureIds: [uuid(43)] });
+    expect(await screen.findByText("✓ Preferenze sincronizzate")).toBeInTheDocument();
+  });
+
+  test("nome già usato: errore sotto il campo, il dialog resta aperto", async () => {
+    stubWithProfiles([], { takenName: "Doppio" });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Nuovo profilo" }));
+    fireEvent.change(await screen.findByLabelText("Nome"), { target: { value: "Doppio" } });
+    fireEvent.click(screen.getByRole("button", { name: "Crea profilo" }));
+    expect(await screen.findByText("Hai già un profilo con questo nome.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Nome")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Doppio2" } });
+    expect(screen.queryByText("Hai già un profilo con questo nome.")).toBeNull();
+  });
+
+  test("elimina: conferma e si torna alla preferenza personale", async () => {
+    const fn = stubWithProfiles([profileOf(1, "Calcetto", [uuid(41), uuid(42), uuid(43)])]);
+    mount();
+    expect(await screen.findByText("Alfa")).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText("Profilo"), { target: { value: pid(1) } });
+    fireEvent.click(screen.getByRole("button", { name: "Elimina" }));
+    expect(await screen.findByText(/«Calcetto» viene eliminato/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Elimina profilo" }));
+    await waitFor(() => expect(calls(fn, "DELETE")).toHaveLength(1));
+    await waitFor(() => expect(screen.getByText("Salva preferenze")).toBeInTheDocument());
+    expect(screen.queryByLabelText("Profilo")).toBeNull();
+  });
+
+  test("modifiche non salvate: cambiando vista compare il dialog, «Continua senza salvare» passa oltre", async () => {
+    stubWithProfiles([profileOf(1, "Calcetto", [uuid(41), uuid(42), uuid(43)])]);
+    mount();
+    expect(await screen.findByText("Alfa")).toBeInTheDocument();
+    const select = await screen.findByLabelText("Profilo");
+    fireEvent.click(screen.getByRole("button", { name: "Sposta giù Alfa" })); // personale modificata
+    fireEvent.change(select, { target: { value: pid(1) } });
+    expect(await screen.findByText("Hai modificato «Preferenza personale» senza salvare.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Continua senza salvare" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Salva profilo" })).toBeInTheDocument());
+    expect(screen.getByLabelText("Profilo")).toHaveValue(pid(1));
+  });
+});

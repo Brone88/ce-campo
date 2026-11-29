@@ -135,3 +135,10 @@ fieldset.pair {
   color: var(--color-muted);
   font-size: var(--font-size-sm);
 }
+
+/* Riga di comandi piccoli sotto un campo (profili): solo disposizione, l'altezza è dei pulsanti. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

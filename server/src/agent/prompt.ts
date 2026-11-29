@@ -2,6 +2,7 @@
 import { firstNameOf } from "@cecampo/shared";
 import { getActiveSearch, getRecentNoAvailability, getSearch, verificationMissing } from "../domain";
 import { domainConfig } from "../domain/config";
+import { listProfiles } from "../domain/profiles";
 import { formatForChat, recentActions, VOICE_SIDE_CHANNELS } from "../channels/recent-actions";
 import { copy, systemPrompt } from "./copy";
 import { publicDraft } from "./draft";
@@ -212,10 +213,14 @@ async function playerBlock(t: TurnCtx): Promise<string> {
   const lines = [`Utente: ${firstNameOf({ firstName: user?.firstName, name: fullName })}. Nome completo: ${fullName}. Può prenotare: ${canBook ? "sì" : `no (mancano: ${Array.isArray(missing) ? missing.join(", ") : "?"})`}.`];
   if (prefs) {
     lines.push(
-      `Preferenze: sport ${prefs.footballType ? `calcio a ${prefs.footballType}` : "non impostato"}, raggio ${prefs.radiusKm} km, budget ${prefs.maxPriceCents != null ? `max ${euro(prefs.maxPriceCents)}` : "nessun limite"}, prenotazione ${prefs.automaticBookingDefault ? "automatica" : "manuale"}, posizione ${prefs.homeLat != null ? (prefs.homeLabel ?? "impostata") : "non impostata"}, strutture del profilo: ${prefs.orderedStructureIds.length} in ordine di preferenza, ${prefs.excludedStructureIds.length} escluse (le applica preview_search: non chiederle).`,
+      `Preferenze: sport ${prefs.footballType ? `calcio a ${prefs.footballType}` : "non impostato"}, raggio ${prefs.radiusKm} km, budget ${prefs.maxPriceCents != null ? `max ${euro(prefs.maxPriceCents)}` : "nessun limite"}, prenotazione ${prefs.automaticBookingDefault ? "automatica" : "manuale"}, posizione ${prefs.homeLat != null ? (prefs.homeLabel ?? "impostata") : "non impostata"}, strutture della preferenza personale: ${prefs.orderedStructureIds.length} in ordine di preferenza, ${prefs.excludedStructureIds.length} escluse (le applica preview_search: non chiederle).`,
     );
   } else {
     lines.push("Preferenze: nessuna ancora impostata.");
+  }
+  const profileList = await listProfiles(t.user.id);
+  if (profileList.length > 0) {
+    lines.push(`Profili strutture: ${profileList.map((p) => `"${p.name}"`).join(", ")} (se il giocatore nomina un gruppo o un profilo passalo a draft_search.profile; altrimenti vale la preferenza personale).`);
   }
   const active = await getActiveSearch(t.user.id);
   if (active) {

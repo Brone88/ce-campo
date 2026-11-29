@@ -190,6 +190,13 @@
       "when": 1795604786150,
       "tag": "0026_wa_last_inbound",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795976763048,
+      "tag": "0027_structure_profiles",
+      "breakpoints": true
     }
   ]
 }

@@ -307,6 +307,50 @@ describe.skipIf(!hasDb)("search lifecycle", () => {
     expect(prefs!.orderedStructureIds).toEqual([s1.id, s2.id]);
   });
 
+  it("a structure profile is the base of the plan; explicit overrides win; personal prefs stay untouched (Trello #100)", async () => {
+    const { createProfile } = await import("../../src/domain/profiles");
+    const w = world();
+    const s1 = await w.structure();
+    const s2 = await w.structure();
+    const s3 = await w.structure();
+    for (const s of [s1, s2, s3]) await w.field(s.id);
+    const p = await w.player({ order: [s1.id, s2.id, s3.id] });
+    const other = await w.player({ order: [s1.id] });
+    const profile = await createProfile(p.id, { name: "Giovedì", orderedStructureIds: [s3.id, s2.id], excludedStructureIds: [s1.id] });
+    const [before] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
+
+    const prev = await previewSearch(p.id, { startAt: slot(7) }, { profileId: profile.id });
+    if ("error" in prev) throw new Error(prev.error);
+    expect(prev.profile).toEqual({ id: profile.id, name: "Giovedì" });
+    expect(prev.list.map((st) => st.structureId)).toEqual([s3.id, s2.id]);
+    expect(prev.excludedStructureIds).toEqual([s1.id]);
+
+    // without a profile: personal preferences, profile null
+    const plain = await previewSearch(p.id, { startAt: slot(7) });
+    if ("error" in plain) throw new Error(plain.error);
+    expect(plain.profile).toBeNull();
+    expect(plain.list.map((st) => st.structureId)).toEqual([s1.id, s2.id, s3.id]);
+
+    // explicit arrays win over the profile
+    const ov = await previewSearch(p.id, { startAt: slot(7) }, { profileId: profile.id, orderedStructureIds: [s2.id, s1.id], excludedStructureIds: [] });
+    if ("error" in ov) throw new Error(ov.error);
+    expect(ov.list.map((st) => st.structureId)).toEqual([s2.id, s1.id, s3.id]);
+    expect(ov.profile?.id).toBe(profile.id);
+
+    // another player's profile does not resolve
+    const foreign = await previewSearch(other.id, { startAt: slot(7) }, { profileId: profile.id });
+    expect(foreign).toEqual({ error: "unknown_profile" });
+    expect(await createSearch(other.id, { startAt: slot(7) }, { profileId: profile.id }, { channel: "pwa" })).toMatchObject({ ok: false, error: "unknown_profile" });
+
+    const sr = await search(p.id, slot(7), { profileId: profile.id });
+    expect(sr.effectiveFirstChoiceStructureId).toBe(s3.id);
+    expect((sr.snapshot as { profile: unknown; version: number }).profile).toEqual({ id: profile.id, name: "Giovedì" });
+    expect((sr.snapshot as { version: number }).version).toBe(2);
+
+    const [after] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
+    expect([after!.orderedStructureIds, after!.excludedStructureIds]).toEqual([before!.orderedStructureIds, before!.excludedStructureIds]);
+  });
+
   it("the snapshot is immutable: changing the profile after sending does not touch it", async () => {
     const w = world();
     const s = await w.structure();

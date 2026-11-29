@@ -35,6 +35,9 @@ export function publicDraft(d: DraftState): Record<string, unknown> {
   const rest: Record<string, unknown> = { ...d };
   delete rest.offered;
   delete rest.askId;
+  delete rest.profileId;
+  delete rest.profileName;
+  if (d.profileName) rest.profile = d.profileName;
   if (d.structures) rest.structures = d.structures.map((x) => x.name);
   return rest;
 }

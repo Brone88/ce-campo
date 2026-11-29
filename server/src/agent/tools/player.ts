@@ -7,9 +7,10 @@ import { domainConfig, SLOT_MS } from "../../domain/config";
 import { localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { matchByName, stripLeadingArticles } from "../../domain/names";
 import { setPlayerHome } from "../../domain/prefs";
+import { listProfiles } from "../../domain/profiles";
 import { dedupeByLabel } from "../../routes/api/geo";
 import { geocode } from "../../metering/providers/photon";
-import { acceptAlt, answerMoveCmd, cancelOwnBooking, declineAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, retrySearch, sendMoveRequest, startSearch, proposeSearch } from "../commands";
+import { acceptAlt, answerMoveCmd, cancelOwnBooking, declineAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, retrySearch, searchOverrides, sendMoveRequest, startSearch, proposeSearch } from "../commands";
 import { draftToSearch, publicDraft } from "../draft";
 import { euro, slotLabel } from "../format";
 import { visibleReasonOf } from "../../channels/templates";
@@ -19,7 +20,7 @@ import { noticeBrief, relevantNotices } from "../notices";
 import { bookingCard, completeAccessWidgets, hasAccessWidget, searchWidgets } from "../widgets";
 import { bool, defineTool, num, obj, oneOf, str } from "./types";
 
-/** Nomi delle strutture nell'ordine del profilo, senza quelle escluse. */
+/** Nomi delle strutture nell'ordine scelto (preferenza personale o profilo), senza quelle escluse. */
 async function rankedStructureNames(prefs: { orderedStructureIds: string[]; excludedStructureIds: string[] }): Promise<string[]> {
   const catalog = await loadCatalog();
   const names = new Map(catalog.map((f) => [f.structureId, f.structureName]));
@@ -27,6 +28,23 @@ async function rankedStructureNames(prefs: { orderedStructureIds: string[]; excl
   return structureOrder(catalog, prefs.orderedStructureIds)
     .filter((id) => !excluded.has(id))
     .map((id) => names.get(id)!);
+}
+
+/** Per il confronto dei nomi dei profili: minuscolo, senza accenti, spazi singoli e ai margini tolti. */
+const normProfileName = (s: string): string => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+
+/** Il profilo che il giocatore ha nominato: nome uguale (normalizzato), altrimenti l'unico che inizia o contiene quel testo. */
+function matchProfile<T extends { name: string }>(list: T[], said: string): { hit?: T; ambiguous: boolean } {
+  const q = normProfileName(said);
+  if (!q) return { ambiguous: false };
+  const exact = list.filter((p) => normProfileName(p.name) === q);
+  if (exact.length === 1) return { hit: exact[0], ambiguous: false };
+  for (const test of [(n: string) => n.startsWith(q), (n: string) => n.includes(q)]) {
+    const hits = list.filter((p) => test(normProfileName(p.name)));
+    if (hits.length === 1) return { hit: hits[0], ambiguous: false };
+    if (hits.length > 1) return { ambiguous: true };
+  }
+  return { ambiguous: exact.length > 1 };
 }
 
 const bookingBrief = (b: BookingRowView) => ({ code: b.code, field: `${b.structureName} ${b.fieldName}`, when: slotLabel(b.startAt, b.endAt), status: b.status });
@@ -41,13 +59,23 @@ export const playerTools = [
   defineTool({
     name: "get_preferences",
     roles: ["player"],
-    description: "Preferenze del giocatore: sport predefinito, raggio, budget, modalità automatica/manuale, posizione e strutture preferite.",
-    parameters: obj({}),
-    schema: z.object({}).strict(),
-    async run(t) {
-      const { prefs } = await playerContext(t.user.id);
-      if (!prefs) return { hasPreferences: false };
+    description: "Preferenze del giocatore: sport predefinito, raggio, budget, modalità automatica/manuale, posizione e strutture preferite, più i nomi dei suoi profili di strutture. Con `profile` mostra le strutture di quel profilo al posto di quelle personali.",
+    parameters: obj({ profile: str("Nome del profilo/gruppo di strutture di cui mostrare ordine ed esclusioni; ometti per la preferenza personale") }),
+    schema: z.object({ profile: z.string().trim().max(100).optional() }).strict(),
+    async run(t, a) {
+      const [{ prefs }, profiles] = await Promise.all([playerContext(t.user.id), listProfiles(t.user.id)]);
+      const profileNames = profiles.map((p) => p.name);
+      let chosen: (typeof profiles)[number] | undefined;
+      if (a.profile) {
+        const m = matchProfile(profiles, a.profile);
+        if (!m.hit) return { error: "unknown_profile", profiles: profileNames };
+        chosen = m.hit;
+      }
+      if (!prefs) return { hasPreferences: false, profiles: profileNames, ...(chosen ? { profile: chosen.name, rankedStructures: await rankedStructureNames(chosen), rankedStructuresCount: chosen.orderedStructureIds.length, excludedStructuresCount: chosen.excludedStructureIds.length } : {}) };
+      const structurePrefs = chosen ?? prefs;
       return {
+        profiles: profileNames,
+        ...(chosen ? { profile: chosen.name } : {}),
         hasPreferences: true,
         footballType: prefs.footballType,
         radiusKm: prefs.radiusKm,
@@ -55,9 +83,9 @@ export const playerTools = [
         automaticBookingDefault: prefs.automaticBookingDefault,
         hasHomeLocation: prefs.homeLat != null && prefs.homeLng != null,
         homeLabel: prefs.homeLabel,
-        rankedStructures: await rankedStructureNames(prefs),
-        rankedStructuresCount: prefs.orderedStructureIds.length,
-        excludedStructuresCount: prefs.excludedStructureIds.length,
+        rankedStructures: await rankedStructureNames(structurePrefs),
+        rankedStructuresCount: structurePrefs.orderedStructureIds.length,
+        excludedStructuresCount: structurePrefs.excludedStructureIds.length,
       };
     },
   }),
@@ -76,8 +104,9 @@ export const playerTools = [
       radius_km: num("Raggio in km (0-48)"),
       near_me: bool("L'utente ha detto 'vicino a me'"),
       reset: bool("Ricomincia la bozza da zero"),
-      structures: { type: "array", items: { type: "string" }, description: "Elenco COMPLETO e ordinato dei nomi delle strutture che l'utente ha nominato o vuole per questa ricerca: solo il nome della struttura, senza articoli o preposizioni («all'Antistadio» → «Antistadio»). Elenco vuoto = torna alla lista del profilo." },
-      alternatives: oneOf(["all", "none"], "Risposta dell'utente a «Vuoi valutare anche queste alternative?»: all = sì, anche le altre del profilo; none = no, solo quelle scelte"),
+      structures: { type: "array", items: { type: "string" }, description: "Elenco COMPLETO e ordinato dei nomi delle strutture che l'utente ha nominato o vuole per questa ricerca: solo il nome della struttura, senza articoli o preposizioni («all'Antistadio» → «Antistadio»). Elenco vuoto = torna alla lista della preferenza personale o del profilo scelto." },
+      profile: str("Nome del profilo/gruppo di strutture nominato dal giocatore (es. «gruppo calcetto giovedì»); ometti per la preferenza personale. Stringa vuota = torna alla preferenza personale"),
+      alternatives: oneOf(["all", "none"], "Risposta dell'utente a «Vuoi valutare anche queste alternative?»: all = sì, anche le altre della preferenza personale o del profilo scelto; none = no, solo quelle scelte"),
     }),
     schema: z
       .object({
@@ -90,11 +119,41 @@ export const playerTools = [
         near_me: z.boolean().optional(),
         reset: z.boolean().optional(),
         structures: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+        profile: z.string().trim().max(100).optional(),
         alternatives: z.enum(["all", "none"]).optional(),
       })
       .strict(),
     async run(t, a) {
+      // profile named by the player: resolved first, so an unknown name changes nothing in the draft
+      let profileHit: { id: string; name: string } | undefined;
+      if (a.profile) {
+        const profiles = await listProfiles(t.user.id);
+        const m = matchProfile(profiles, a.profile);
+        if (!m.hit) {
+          return { error: m.ambiguous ? "ambiguous_profile" : "unknown_profile", unknownProfile: a.profile, profiles: profiles.map((p) => p.name), hint: "nessuna modifica alla bozza: chiedi al giocatore quale di questi profili intende (o se vuole la preferenza personale)" };
+        }
+        profileHit = { id: m.hit.id, name: m.hit.name };
+      }
       const d: DraftState = a.reset ? {} : { ...(t.conv.scope.draft ?? {}) };
+      if (profileHit) {
+        if (d.profileId !== profileHit.id) {
+          // another profile changes the list the picker was about: ask again
+          delete d.alternatives;
+          delete d.offered;
+          delete d.askId;
+        }
+        d.profileId = profileHit.id;
+        d.profileName = profileHit.name;
+      } else if (a.profile !== undefined) {
+        if (d.profileId) {
+          // back to the personal preference: the list changes here too, so the picker asks again
+          delete d.alternatives;
+          delete d.offered;
+          delete d.askId;
+        }
+        delete d.profileId;
+        delete d.profileName;
+      }
       if (a.date) d.date = a.date;
       if (a.time) d.time = a.time.padStart(5, "0");
       if (a.football_type) d.footballType = a.football_type;
@@ -149,7 +208,7 @@ export const playerTools = [
           const sd = await draftToSearch(t, d);
           if ("missing" in sd) notReady = true;
           else {
-            const profile = await previewSearch(t.user.id, sd.draft);
+            const profile = await previewSearch(t.user.id, sd.draft, await searchOverrides(undefined, undefined, d.profileId));
             if ("error" in profile) notReady = true;
             else {
               const have = new Set(d.structures.map((x) => x.id));
@@ -178,7 +237,7 @@ export const playerTools = [
         locationNote,
         ...(unknownStructures.length ? { unknownStructures } : {}),
         ...(ambiguousStructures.length ? { ambiguousStructures } : {}),
-        ...(clean ? { next: "chiama ora preview_search in questa stessa risposta, prima di scrivere al giocatore: strutture e modalità le decide il profilo, non chiederle" } : {}),
+        ...(clean ? { next: "chiama ora preview_search in questa stessa risposta, prima di scrivere al giocatore: strutture e modalità le decidono la preferenza personale o il profilo scelto, non chiederle" } : {}),
         ...(notReady ? { alternativesNotApplied: "mancano dati della bozza o la ricerca non è valida: completa i dati e riprova" } : {}),
       };
     },
@@ -239,7 +298,7 @@ export const playerTools = [
     name: "preview_search",
     roles: ["player"],
     description:
-      "Mostra al giocatore modalità e lista dei campi e chiede conferma (status confirm_shown). Va chiamato appena draft_search risponde ready:true, senza altre domande: le strutture e la modalità vengono dal profilo. Solo se il giocatore ha nominato lui delle strutture può prima proporre le alternative del profilo (status alternatives_offered: aspetta la risposta). Obbligatorio prima di start_search. Non avvia nulla.",
+      "Mostra al giocatore modalità e lista dei campi e chiede conferma (status confirm_shown). Va chiamato appena draft_search risponde ready:true, senza altre domande: le strutture e la modalità vengono dalla preferenza personale o dal profilo scelto. Solo se il giocatore ha nominato lui delle strutture può prima proporre le alternative (status alternatives_offered: aspetta la risposta). Obbligatorio prima di start_search. Non avvia nulla.",
     parameters: obj({ mode: oneOf(["auto", "manual"], "Modalità solo per questa ricerca (se l'utente la chiede)") }),
     schema: z.object({ mode: z.enum(["auto", "manual"]).optional() }).strict(),
     async run(t, a) {
@@ -266,6 +325,7 @@ export const playerTools = [
       }
       const r = await startSearch(t, recap.id);
       if (r.ok && r.code === "no_availability") return { status: "no_availability", hint: "ricerca chiusa subito senza disponibilità: il sistema ha già risposto, la bozza resta per riprovare" };
+      if (r.code === "unknown_profile") return { status: "not_started", reason: r.code, hint: "il profilo scelto è stato eliminato: dillo al giocatore e chiedi se usare la preferenza personale o un altro profilo" };
       return r.ok ? { status: "started" } : { status: "not_started", reason: r.code };
     },
   }),

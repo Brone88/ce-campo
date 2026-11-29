@@ -145,7 +145,19 @@ export type SearchView = z.infer<typeof SearchViewSchema>;
 export const SearchResponseSchema = z.object({ search: SearchViewSchema });
 export const ActiveSearchResponseSchema = z.object({ search: SearchViewSchema.nullable() });
 
+export const StructureProfileSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  orderedStructureIds: z.array(z.string()),
+  excludedStructureIds: z.array(z.string()),
+});
+export type StructureProfile = z.infer<typeof StructureProfileSchema>;
+export const StructureProfilesResponseSchema = z.object({ profiles: z.array(StructureProfileSchema) });
+export type StructureProfilesResponse = z.infer<typeof StructureProfilesResponseSchema>;
+
 export const SearchPreviewResponseSchema = z.object({
+  /** Profilo di strutture usato come base; null = preferenza personale. */
+  profile: z.object({ id: z.string(), name: z.string() }).nullable(),
   startAt: iso,
   endAt: iso,
   mode: z.enum(SEARCH_MODES),

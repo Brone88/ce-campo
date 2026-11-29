@@ -48,6 +48,8 @@ import {
   USER_ROLES,
 } from "@cecampo/shared";
 
+const PROFILE_NAME_UQ = "player_structure_profiles_name_uq";
+
 const id = () => uuid("id").primaryKey().defaultRandom();
 const ts = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = () => ts("created_at").notNull().defaultNow();
@@ -368,6 +370,32 @@ export const playerPrefs = pgTable(
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [check("player_prefs_radius", sql`${t.radiusKm} between 0 and 48`)],
+);
+
+/** Profili con nome (es. «gruppo calcetto giovedì»): solo ordine ed esclusioni delle strutture; formato, raggio e prezzo restano personali. */
+export const playerStructureProfiles = pgTable(
+  "player_structure_profiles",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    orderedStructureIds: jsonb("ordered_structure_ids")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    excludedStructureIds: jsonb("excluded_structure_ids")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("player_structure_profiles_user_idx").on(t.userId),
+    uniqueIndex(PROFILE_NAME_UQ).on(t.userId, sql`lower(${t.name})`),
+  ],
 );
 
 export const searches = pgTable(

@@ -9,10 +9,11 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { CheckField } from "../../components/CheckField/CheckField";
 import { InfoTip } from "../../components/InfoTip/InfoTip";
 import { StructureList, type StructureListItem } from "../../components/StructureList/StructureList";
-import { api, chatApi } from "../../core/api";
+import { api, chatApi, errorCode } from "../../core/api";
 import { clearResume, loadDraft, saveDraft } from "../../core/draft";
 import { isoToLocal, localToIso, nextFridayAt21, priceRange } from "../../core/format";
 import { applyVisible, choiceFromOverrides, reconcile, seedChoice, visibleStructures, withChoice, withoutStructures, type StructureChoice } from "../../core/structureChoice";
+import { useProfiles } from "../../core/profiles";
 import { useMe } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
@@ -43,6 +44,9 @@ export function SearchForm() {
   const [auto, setAuto] = useState<boolean | null>(draft?.overrides?.mode ? draft.overrides.mode === "auto" : null);
   /** Ordine e spunte delle strutture di questa ricerca; null = quelle del profilo. Restano fuori dalla chiave dell'anteprima. */
   const [choice, setChoice] = useState<StructureChoice | null>(() => choiceFromOverrides(draft?.overrides));
+  /** Profilo di strutture scelto ("" = preferenza personale): vale per la sola ricerca e riparte dalla bozza. */
+  const [profileId, setProfileId] = useState(draft?.overrides?.profileId ?? "");
+  const { query: profilesQuery, profiles, ready: profilesReady } = useProfiles();
   const [seeded, setSeeded] = useState(draft !== null);
   const [dateError, setDateError] = useState(false);
 
@@ -79,19 +83,30 @@ export function SearchForm() {
     if (prefs.isError) setAuto((a) => a ?? false);
   }, [prefs.isError]);
 
+  // un profilo che non esiste più (bozza vecchia): preferenza personale, e la scelta di strutture salvata cade
+  const profileKnown = profileId !== "" && profilesReady && profiles.some((p) => p.id === profileId);
+  const effectiveProfileId = profileKnown ? profileId : "";
+  useEffect(() => {
+    if (profileId !== "" && profilesReady && !profileKnown) {
+      setProfileId("");
+      setChoice(null);
+    }
+  }, [profileId, profilesReady, profileKnown]);
+
   const valid = startLocal !== "" && new Date(startLocal).getTime() > Date.now();
   const base = useMemo<SearchRequest | null>(() => {
     if (!startLocal || Number.isNaN(new Date(startLocal).getTime())) return null;
     const euros = Number(price);
+    const overrides = { ...(auto === null ? {} : { mode: auto ? ("auto" as const) : ("manual" as const) }), ...(effectiveProfileId ? { profileId: effectiveProfileId } : {}) };
     return {
       startAt: localToIso(startLocal),
       footballType: type,
       radiusKm: radius,
       environment: indoor && outdoor ? null : indoor ? ("indoor" as const) : ("outdoor" as const),
       maxPriceCents: price !== "" && Number.isFinite(euros) ? Math.round(euros * 100) : null,
-      ...(auto === null ? {} : { overrides: { mode: auto ? ("auto" as const) : ("manual" as const) } }),
+      ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
     };
-  }, [startLocal, type, radius, indoor, outdoor, price, auto]);
+  }, [startLocal, type, radius, indoor, outdoor, price, auto, effectiveProfileId]);
   /** Anteprima: solo criteri e profilo (e modalità), così le scelte sulle strutture non la rifanno ripartire. */
   const previewRequest = useMemo(() => (base ? withoutStructures(base) : null), [base]);
   /** Richiesta vera: con ordine e spunte di questa ricerca. */
@@ -100,9 +115,18 @@ export function SearchForm() {
   const preview = useQuery({
     queryKey: ["preview", previewRequest],
     queryFn: () => api.player.previewSearch(previewRequest as SearchRequest),
-    enabled: seeded && previewRequest !== null && valid,
+    // con un profilo nella bozza si aspetta l'elenco dei profili, per non chiedere un'anteprima con un profilo che forse non c'è più
+    enabled: seeded && previewRequest !== null && valid && !profilesQuery.isPending,
     placeholderData: keepPreviousData,
   });
+  // profilo tolto nel frattempo: l'anteprima risponde 404 unknown_profile, si torna alla preferenza personale
+  const previewGone = errorCode(preview.error) === "unknown_profile";
+  useEffect(() => {
+    if (!previewGone) return;
+    setProfileId("");
+    setChoice(null);
+    void profilesQuery.refetch();
+  }, [previewGone]);
 
   const candidates = preview.data?.candidates;
   const current = useMemo(() => {
@@ -180,6 +204,27 @@ export function SearchForm() {
         <FieldBox label={t("form.maxPriceLabel")}>
           {(id) => <FieldInput id={id} type="number" min={0} step={1} inputMode="numeric" value={price} onChange={(e) => setPrice(e.target.value)} placeholder={t("form.maxPricePlaceholder")} />}
         </FieldBox>
+        {profilesReady && profiles.length > 0 && (
+          <FieldBox label={t("profile.label")}>
+            {(id) => (
+              <FieldSelect
+                id={id}
+                value={effectiveProfileId}
+                onChange={(e) => {
+                  setProfileId(e.target.value);
+                  setChoice(null);
+                }}
+              >
+                <option value="">{t("profile.personal")}</option>
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </FieldSelect>
+            )}
+          </FieldBox>
+        )}
       </div>
       <div className={form.form}>
         {preview.data && items.length > 0 && (

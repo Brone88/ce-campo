@@ -60,6 +60,13 @@ describe("typed client against the real API", () => {
       const [orig] = await db.select({ lat: schema.structures.lat, lng: schema.structures.lng }).from(schema.structures).where(eq(schema.structures.id, s1.id));
       await db.update(schema.structures).set({ lat: orig!.lat!, lng: orig!.lng! }).where(eq(schema.structures.id, s2.id));
       expect((await api.me.savePrefs({ ...prefs, radiusKm: 15 })).radiusKm).toBe(15);
+      const prof = await api.me.profiles.create({ name: "Giovedì" });
+      expect(prof).toMatchObject({ name: "Giovedì", orderedStructureIds: prefs.orderedStructureIds });
+      expect((await api.me.profiles.update(prof.id, { name: "Lunedì", orderedStructureIds: [s2.id] })).orderedStructureIds).toEqual([s2.id]);
+      expect((await api.me.profiles.list()).profiles.map((x) => x.name)).toEqual(["Lunedì"]);
+      expect((await api.player.previewSearch({ startAt: slot(60).toISOString(), overrides: { profileId: prof.id } })).profile).toEqual({ id: prof.id, name: "Lunedì" });
+      await api.me.profiles.remove(prof.id);
+      expect((await api.me.profiles.list()).profiles).toEqual([]);
       expect((await api.player.catalog()).fields.map((f) => f.fieldId)).toEqual(expect.arrayContaining([f1.id, f2.id]));
 
       const start = slot(60).toISOString();

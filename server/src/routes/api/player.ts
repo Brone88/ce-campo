@@ -217,8 +217,9 @@ export function playerRouter(): Router {
   r.post("/searches/preview", async (req, res) => {
     const b = parse(SearchRequestSchema, req.body);
     const p = await previewSearch(requireUserId(req), draftOf(b), b.overrides);
-    if ("error" in p) throw httpError(p.error === "user_not_found" ? 401 : 422, p.error);
+    if ("error" in p) throw httpError(p.error === "user_not_found" ? 401 : p.error === "unknown_profile" ? 404 : 422, p.error);
     res.json({
+      profile: p.profile,
       startAt: p.startAt.toISOString(),
       endAt: p.endAt.toISOString(),
       mode: p.mode,
@@ -250,6 +251,8 @@ export function playerRouter(): Router {
         throw httpError(422, out.error);
       case "user_not_found":
         throw httpError(401, "unauthenticated");
+      case "unknown_profile":
+        throw httpError(404, out.error);
       default:
         throw httpError(422, out.error);
     }

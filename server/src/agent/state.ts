@@ -30,6 +30,9 @@ export interface DraftState {
   askId?: string;
   /** Modalita chiesta dal giocatore prima del selettore: vale anche per la conferma successiva. */
   mode?: "auto" | "manual";
+  /** Profilo di strutture nominato dal giocatore (Trello #100); assente = la preferenza personale. */
+  profileId?: string;
+  profileName?: string;
 }
 
 /** Riepilogo mostrato (UC03). `start_search` usa SOLO questo, mai argomenti del modello. */
@@ -44,6 +47,9 @@ export interface RecapState {
   shownAt: string;
   /** Lista di strutture congelata per anteprima e avvio; assente = la lista del profilo. */
   structureIds?: string[];
+  /** Profilo di strutture della ricerca (Trello #100); assente = la preferenza personale. */
+  profileId?: string;
+  profileName?: string;
   /** PWA: id delle strutture mostrate nella conferma modificabile; `authorize_search` accetta solo queste. Assente nei riepiloghi vecchi. */
   offered?: string[];
 }

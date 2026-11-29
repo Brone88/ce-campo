@@ -7,3 +7,4 @@ export function isUniqueViolationOn(e: unknown, constraint: string): boolean {
 }
 
 export const FIELD_NAME_UQ = "fields_structure_name_uq";
+export const PROFILE_NAME_UQ = "player_structure_profiles_name_uq";

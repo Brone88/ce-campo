@@ -8,6 +8,7 @@ import { closeCheckOps } from "./arbitration";
 import { buildStructureList, loadCatalog, structureOrder, type Criteria, type ListedStructure } from "./catalog";
 import { SLOT_MS } from "./config";
 import { groupPhotoUrls, optionPhotoUrls } from "./field-photo";
+import { ProfileError, resolveStructurePrefs } from "./profiles";
 import { finishSearchOp } from "./metering";
 import { loadCheckProgress } from "./progress";
 import { ACTIVE_BOOKING, ACTIVE_SEARCH, cancelOrphanChecks } from "./slots";
@@ -31,6 +32,8 @@ export interface SearchOverrides {
   mode?: "auto" | "manual";
   orderedStructureIds?: string[];
   excludedStructureIds?: string[];
+  /** Profilo di strutture usato come base al posto della preferenza personale (Trello #100). */
+  profileId?: string;
 }
 
 export type VerificationMissing = Array<"email" | "phone" | "identity">;
@@ -44,9 +47,11 @@ export interface SearchPlan {
   effectiveFirstChoiceStructureId: string | null;
   orderedStructureIds: string[];
   excludedStructureIds: string[];
+  /** Profilo di strutture da cui arrivano ordine ed esclusioni di base; null = preferenza personale. */
+  profile: { id: string; name: string } | null;
 }
 
-export type PlanError = { error: "invalid_start" | "start_in_past" | "user_not_found" | "football_type_required" };
+export type PlanError = { error: "invalid_start" | "start_in_past" | "user_not_found" | "football_type_required" | "unknown_profile" };
 
 export async function verificationMissing(userId: string): Promise<VerificationMissing | "user_not_found"> {
   const [u] = await db.select().from(users).where(eq(users.id, userId));
@@ -71,8 +76,15 @@ export async function buildPlan(
   const [prefs] = await db.select().from(playerPrefs).where(eq(playerPrefs.userId, userId));
 
   const ov = overrides ?? {};
-  const orderedStructureIds = ov.orderedStructureIds ?? prefs?.orderedStructureIds ?? [];
-  const excludedStructureIds = ov.excludedStructureIds ?? prefs?.excludedStructureIds ?? [];
+  let resolved: Awaited<ReturnType<typeof resolveStructurePrefs>>;
+  try {
+    resolved = await resolveStructurePrefs(userId, ov.profileId);
+  } catch (e) {
+    if (e instanceof ProfileError) return { error: e.code as "unknown_profile" };
+    throw e;
+  }
+  const orderedStructureIds = ov.orderedStructureIds ?? resolved.ordered;
+  const excludedStructureIds = ov.excludedStructureIds ?? resolved.excluded;
   const mode = ov.mode ?? (prefs?.automaticBookingDefault ? "auto" : "manual");
 
   const home = prefs?.homeLat != null && prefs.homeLng != null ? { lat: prefs.homeLat, lng: prefs.homeLng } : null;
@@ -96,6 +108,7 @@ export async function buildPlan(
     effectiveFirstChoiceStructureId: list[0]?.structureId ?? null,
     orderedStructureIds,
     excludedStructureIds,
+    profile: resolved.profile,
   };
 }
 
@@ -403,7 +416,7 @@ export type CreateSearchResult =
   | { ok: true; search: SearchView }
   | { ok: false; error: "active_search_exists"; searchId: string }
   | { ok: false; error: "verification_required"; missing: VerificationMissing }
-  | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "user_not_found" | "football_type_required" };
+  | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "user_not_found" | "football_type_required" | "unknown_profile" };
 
 export interface CreateSearchOptions {
   channel?: OperationChannel;
@@ -440,6 +453,7 @@ export async function createSearch(
     location: plan.criteria.location ?? null,
     globalOrder: plan.orderedStructureIds,
     excludedStructureIds: plan.excludedStructureIds,
+    profile: plan.profile,
     effectiveFirstChoiceStructureId: plan.effectiveFirstChoiceStructureId,
     orderedStructures: plan.list.map((st) => ({
       structureId: st.structureId,

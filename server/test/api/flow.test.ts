@@ -60,6 +60,48 @@ describe("player API", () => {
     expect((await as(p.id).put("/api/me/prefs").send({ ...prefs, orderedStructureIds: [f1.id] })).status).toBe(422);
   });
 
+  it("structure profiles: CRUD, seeding from personal prefs, name uniqueness, ownership, cap (Trello #100)", async () => {
+    const { p, s1, s2 } = await scenario();
+    const other = (await scenario()).p;
+    const prefs = { orderedStructureIds: [s2.id, s1.id], excludedStructureIds: [s1.id], automaticBookingDefault: false, footballType: 5, radiusKm: 20, environment: null, maxPriceCents: null };
+    await as(p.id).put("/api/me/prefs").send(prefs);
+
+    const created = await as(p.id).post("/api/me/profiles").send({ name: "  Gruppo calcetto giovedì " });
+    expect(created.status).toBe(201);
+    expect(created.body).toEqual({ id: expect.any(String), name: "Gruppo calcetto giovedì", orderedStructureIds: [s2.id, s1.id], excludedStructureIds: [s1.id] });
+    const id = created.body.id as string;
+
+    expect((await as(p.id).post("/api/me/profiles").send({ name: "GRUPPO CALCETTO GIOVEDÌ" })).body.error).toBe("profile_name_taken");
+    expect((await as(p.id).post("/api/me/profiles").send({ name: "GRUPPO CALCETTO GIOVEDÌ" })).status).toBe(409);
+    expect((await as(p.id).post("/api/me/profiles").send({ name: "   " })).status).toBe(400);
+    expect((await as(p.id).post("/api/me/profiles").send({ name: "X", orderedStructureIds: ["00000000-0000-4000-8000-000000000000"] })).status).toBe(422);
+
+    const upd = await as(p.id).put(`/api/me/profiles/${id}`).send({ name: "Lunedì", orderedStructureIds: [s1.id] });
+    expect(upd.status).toBe(200);
+    expect(upd.body).toEqual({ id, name: "Lunedì", orderedStructureIds: [s1.id], excludedStructureIds: [s1.id] }); // excluded omitted = unchanged
+    expect((await as(p.id).get("/api/me/profiles")).body.profiles).toEqual([upd.body]);
+    // personal prefs untouched
+    expect((await as(p.id).get("/api/me/prefs")).body.orderedStructureIds).toEqual([s2.id, s1.id]);
+
+    // other player's profile: 404 on update and delete, invisible in the list
+    expect((await as(other.id).put(`/api/me/profiles/${id}`).send({ name: "Mio" })).status).toBe(404);
+    expect((await as(other.id).delete(`/api/me/profiles/${id}`)).status).toBe(404);
+    expect((await as(other.id).get("/api/me/profiles")).body.profiles).toEqual([]);
+    // the same name is free for another player
+    expect((await as(other.id).post("/api/me/profiles").send({ name: "Lunedì" })).status).toBe(201);
+
+    expect((await as(p.id).delete(`/api/me/profiles/${id}`)).status).toBe(200);
+    expect((await as(p.id).delete(`/api/me/profiles/${id}`)).status).toBe(404);
+
+    for (let i = 0; i < 20; i++) expect((await as(p.id).post("/api/me/profiles").send({ name: `P${i}` })).status).toBe(201);
+    const over = await as(p.id).post("/api/me/profiles").send({ name: "P20" });
+    expect(over.status).toBe(422);
+    expect(over.body.error).toBe("too_many_profiles");
+
+    // unknown profile on a search: 404
+    expect((await as(p.id).post("/api/searches/preview").send(searchBody(slot(10), { overrides: { profileId: "00000000-0000-4000-8000-000000000000" } }))).status).toBe(404);
+  });
+
   it("POST /searches dal modulo: bozza e riepilogo della chat si azzerano e resta una nota (Trello #30)", async () => {
     const { p } = await scenario();
     const state = await import("../../src/agent/state");

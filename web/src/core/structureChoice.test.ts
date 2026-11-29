@@ -56,4 +56,12 @@ describe("structureChoice", () => {
     expect(choiceFromOverrides(full.overrides)).toEqual(c);
     expect(choiceFromOverrides({ mode: "auto" })).toBeNull();
   });
+
+  test("withoutStructures e withChoice tengono il profilo (sta nella chiave dell'anteprima)", () => {
+    const profileId = "00000000-0000-4000-8000-000000000001";
+    const req = { startAt: "2030-01-01T10:00:00.000Z", overrides: { profileId } };
+    expect(withoutStructures(withChoice(req, seedChoice(["a"], [])))).toEqual(req);
+    expect(withChoice(req, seedChoice(["a"], [])).overrides).toEqual({ profileId, orderedStructureIds: ["a"], excludedStructureIds: [] });
+    expect(withoutStructures({ ...req, overrides: { ...req.overrides, mode: "auto" as const, orderedStructureIds: ["a"] } }).overrides).toEqual({ profileId, mode: "auto" });
+  });
 });

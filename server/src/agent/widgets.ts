@@ -73,7 +73,7 @@ export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapSt
     type: "search_confirm",
     recapId: recap.id,
     title: c.title.beforeLeaving,
-    subtitle: `${slotLabel(p.startAt, p.endAt)} · ${sportLabel(p.criteria.footballType)} · 90 minuti`,
+    subtitle: `${slotLabel(p.startAt, p.endAt)} · ${sportLabel(p.criteria.footballType)} · 90 minuti${recap.profileName ? ` · ${c.text.profileLabel(recap.profileName)}` : ""}`,
     // canali di testo: prima le strutture con posto, numerate e col tag per posizione fra queste sole; le chiuse o non disponibili
     // seguono come `items` con la loro etichetta (senza spunta, senza avvisi)
     rows: items ? [] : open.map((f, i) => listRow(p.criteria.footballType, f, i, i === 0 ? c.text.firstChoice : c.text.alternative)),

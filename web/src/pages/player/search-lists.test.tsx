@@ -34,6 +34,7 @@ const preview = (footballType: number | null) => ({
   endAt: "2026-10-30T20:30:00.000Z",
   mode: "auto",
   criteria: { footballType, radiusKm: 10 },
+  profile: null,
   effectiveFirstChoiceStructureId: uuid(41),
   orderedStructureIds: [uuid(41), uuid(42)],
   excludedStructureIds: [],

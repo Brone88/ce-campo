@@ -12,12 +12,14 @@ type Step = () => { text?: string; calls?: Array<{ name: string; args: unknown }
 /** Fake OpenAI at the provider boundary; keeps the tool outputs the model saw. */
 function fakeOpenAI(script: Step[]) {
   const outputs: string[] = [];
+  const instructions: string[] = [];
   let n = 0;
   setOpenAIClient({
     conversations: { create: async () => ({ id: `conv_fake_${Math.random().toString(36).slice(2, 8)}` }), items: { create: async () => ({ data: [] }) } },
     responses: {
-      create: async (params: { input: unknown }) => {
+      create: async (params: { input: unknown; instructions?: string }) => {
         outputs.push(JSON.stringify(params.input));
+        instructions.push(params.instructions ?? "");
         const step = script.shift();
         if (!step) throw new Error("fake model: script exhausted");
         const r = step();
@@ -30,7 +32,7 @@ function fakeOpenAI(script: Step[]) {
       },
     },
   } as never);
-  return { outputs };
+  return { outputs, instructions };
 }
 
 const DAY = "2037-06-03";
@@ -782,5 +784,147 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     const out = fake.outputs[2]!;
     expect(out).toContain("alternatives_offered");
     expect(out).toContain(JSON.stringify({ name: A.name, status: "Chiuso" }).replace(/"/g, '\\"'));
+  });
+
+  /* ───────── Named structure profiles in chat (Trello #100) ───────── */
+
+  async function setupProfile() {
+    const x = await setup();
+    const [prof] = await db
+      .insert(schema.playerStructureProfiles)
+      .values({ userId: x.p.id, name: "Gruppo Giovedì", orderedStructureIds: [x.D.id, x.C.id], excludedStructureIds: [x.A.id, x.B.id] })
+      .returning();
+    return { ...x, prof: prof! };
+  }
+  const profileDraft = (profile: string, extra: Record<string, unknown> = {}): Step[] => [
+    () => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true, profile, ...extra } }] }),
+    () => ({ calls: [{ name: "preview_search", args: {} }] }),
+    () => ({ text: "Ok." }),
+  ];
+  const snapshotOf = async (userId: string) => (await getActiveSearch(userId))!.snapshot as { profile: { id: string; name: string } | null };
+
+  it("profile: draft_search with the name in another case and spacing uses the profile order and exclusions; the snapshot carries the profile", async () => {
+    const { C, D, p, prof } = await setupProfile();
+    const fake = fakeOpenAI(profileDraft("  gruppo   GIOVEDI "));
+    const r = await say(p.id, "organizza una partita per il gruppo giovedì");
+    const confirm = widget(r, "search_confirm")!;
+    expect(confirm.rows.map((x) => x.title)).toEqual([D.name, C.name]);
+    expect(confirm.subtitle).toContain("Profilo: Gruppo Giovedì");
+    expect(fake.outputs[2]).toContain("confirm_shown");
+    expect((await agentScope(p.id)).draft).toMatchObject({ profileId: prof.id, profileName: "Gruppo Giovedì" });
+    await click(p.id, confirm.action.id);
+    expect(await searchRanks(p.id)).toEqual([D.id, C.id]);
+    expect((await snapshotOf(p.id)).profile).toEqual({ id: prof.id, name: "Gruppo Giovedì" });
+  });
+
+  it("profile (pwa): the editable confirm lists the profile structures checked in its order and the excluded ones unchecked; a typed yes starts the profile", async () => {
+    const { A, B, C, D, p, prof } = await setupProfile();
+    fakeOpenAI(profileDraft("gruppo giovedì"));
+    const r = await pwaSay(p.id, "per il gruppo giovedì");
+    expect(itemsOf(r).map((i) => [i.title, i.checked])).toEqual([
+      [D.name, true],
+      [C.name, true],
+      [A.name, false],
+      [B.name, false],
+    ]);
+    fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Sto verificando." })]);
+    await pwaSay(p.id, "sì");
+    expect(await searchRanks(p.id)).toEqual([D.id, C.id]);
+    expect((await snapshotOf(p.id)).profile?.id).toBe(prof.id);
+  });
+
+  it("profile: no profile named keeps the personal preference (snapshot profile null)", async () => {
+    const { A, B, C, D, p } = await setupProfile();
+    fakeOpenAI(plainScript());
+    const r = await say(p.id, "domani alle 21");
+    expect(widget(r, "search_confirm")!.rows.map((x) => x.title)).toEqual([B.name, C.name, D.name, A.name]);
+    expect(widget(r, "search_confirm")!.subtitle).not.toContain("Profilo");
+    await click(p.id, widget(r, "search_confirm")!.action.id);
+    expect((await snapshotOf(p.id)).profile).toBeNull();
+  });
+
+  it("profile: a unique prefix matches; an unknown name is a tool error listing the profile names and leaves the draft unchanged", async () => {
+    const { p, prof } = await setupProfile();
+    await db.insert(schema.playerStructureProfiles).values({ userId: p.id, name: "Colleghi", orderedStructureIds: [], excludedStructureIds: [] });
+    fakeOpenAI(profileDraft("grup"));
+    await say(p.id, "per il gruppo");
+    expect((await agentScope(p.id)).draft).toMatchObject({ profileId: prof.id });
+
+    const before = JSON.stringify((await agentScope(p.id)).draft);
+    const fake = fakeOpenAI([() => ({ calls: [{ name: "draft_search", args: { time: "22:00", profile: "Domenica" } }] }), () => ({ text: "Quale profilo?" })]);
+    await say(p.id, "per il gruppo domenica");
+    expect(fake.outputs[1]).toContain("unknown_profile");
+    expect(fake.outputs[1]).toContain("Colleghi");
+    expect(fake.outputs[1]).toContain("Gruppo Giovedì");
+    expect(JSON.stringify((await agentScope(p.id)).draft)).toBe(before);
+
+    // empty string goes back to the personal preference
+    fakeOpenAI([() => ({ calls: [{ name: "draft_search", args: { profile: "" } }] }), () => ({ text: "Ok." })]);
+    await say(p.id, "anzi, le mie");
+    expect((await agentScope(p.id)).draft).not.toHaveProperty("profileId");
+  });
+
+  it("profile: named structures win over the profile", async () => {
+    const { A, B, p, prof } = await setupProfile();
+    fakeOpenAI(profileDraft("Gruppo Giovedì", { structures: [B.name, A.name] }));
+    const r = await pwaSay(p.id, "B e A per il gruppo");
+    expect(itemsOf(r).slice(0, 2).map((i) => [i.title, i.checked])).toEqual([
+      [B.name, true],
+      [A.name, true],
+    ]);
+    await pwaClick(p.id, widget(r, "search_confirm")!.action.id);
+    expect(await searchRanks(p.id)).toEqual([B.id, A.id]);
+    expect((await snapshotOf(p.id)).profile?.id).toBe(prof.id);
+  });
+
+  it("profile: deleted between the preview and the start: nothing starts, the player is told, the draft goes back to the personal list", async () => {
+    const { p, prof } = await setupProfile();
+    fakeOpenAI(profileDraft("Gruppo Giovedì"));
+    const r = await say(p.id, "per il gruppo");
+    await db.delete(schema.playerStructureProfiles).where(eq(schema.playerStructureProfiles.id, prof.id));
+    const r2 = await click(p.id, widget(r, "search_confirm")!.action.id);
+    expect(assistant(r2).text).toContain("Questo profilo non esiste più");
+    expect(await getActiveSearch(p.id)).toBeUndefined();
+    expect((await agentScope(p.id)).draft).not.toHaveProperty("profileId");
+  });
+
+  it("profile: deleted before the preview: tool error, draft back to personal; the next preview works", async () => {
+    const { B, p, prof } = await setupProfile();
+    fakeOpenAI([() => ({ calls: [{ name: "draft_search", args: { date: DAY, time: "21:00", football_type: 5, near_me: true, profile: "Gruppo Giovedì" } }] }), () => ({ text: "Ok." })]);
+    await say(p.id, "per il gruppo");
+    await db.delete(schema.playerStructureProfiles).where(eq(schema.playerStructureProfiles.id, prof.id));
+    const fake = fakeOpenAI([() => ({ calls: [{ name: "preview_search", args: {} }] }), () => ({ calls: [{ name: "preview_search", args: {} }] }), () => ({ text: "Ok." })]);
+    const r = await say(p.id, "vai");
+    expect(fake.outputs[1]).toContain("unknown_profile");
+    expect(widget(r, "search_confirm")!.rows[0]!.title).toBe(B.name);
+  });
+
+  it("profile: get_preferences lists the profile names; with `profile` it shows that profile's ranked structures", async () => {
+    const { C, D, p } = await setupProfile();
+    const fake = fakeOpenAI([
+      () => ({ calls: [{ name: "get_preferences", args: {} }] }),
+      () => ({ calls: [{ name: "get_preferences", args: { profile: "gruppo giovedi" } }] }),
+      () => ({ calls: [{ name: "get_preferences", args: { profile: "nope" } }] }),
+      () => ({ text: "Ok." }),
+    ]);
+    await say(p.id, "che preferenze ho?");
+    expect(fake.outputs[1]).toContain("Gruppo Giovedì");
+    expect(fake.outputs[2]).toContain(D.name);
+    expect(fake.outputs[2]).toContain(C.name);
+    expect(fake.outputs[2]).toContain("rankedStructuresCount");
+    expect(fake.outputs[3]).toContain("unknown_profile");
+  });
+
+  it("profile: the player block lists the profile names (absent without profiles) and the rule is in the prompt", async () => {
+    const { p } = await setupProfile();
+    const fake = fakeOpenAI([() => ({ text: "ciao" })]);
+    await say(p.id, "ciao");
+    expect(fake.instructions[0]).toContain('Profili strutture: "Gruppo Giovedì"');
+    expect(fake.instructions[0]).toContain("non chiedere mai quale profilo usare");
+
+    const { p: q } = await setup();
+    const fake2 = fakeOpenAI([() => ({ text: "ciao" })]);
+    await say(q.id, "ciao");
+    expect(fake2.instructions[0]).not.toContain("Profili strutture:");
   });
 });

@@ -496,6 +496,7 @@ const preview = {
   endAt: "2026-10-30T20:30:00.000Z",
   mode: "auto",
   criteria: { footballType: 5, radiusKm: 10 },
+  profile: null,
   effectiveFirstChoiceStructureId: uuid(40),
   orderedStructureIds: [uuid(40)],
   excludedStructureIds: [],

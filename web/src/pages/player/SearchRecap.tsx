@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SearchMode, SearchRequest } from "@cecampo/shared";
@@ -10,10 +10,11 @@ import { InfoTip } from "../../components/InfoTip/InfoTip";
 import { StructureList, type StructureListItem } from "../../components/StructureList/StructureList";
 import { useToast } from "../../components/Toast/Toast";
 import { useVapidPublicKey } from "../../config/ConfigProvider";
-import { api, ApiError, errorBody } from "../../core/api";
+import { api, ApiError, errorBody, errorCode } from "../../core/api";
 import { clearDraft, loadDraft, markResume, saveDraft } from "../../core/draft";
 import { relevantNotices, useStructureNotices } from "../../core/notices";
 import { dayOf, minutesBetween, priceRange, rangeOf } from "../../core/format";
+import { useProfiles } from "../../core/profiles";
 import { ensurePushSubscription } from "../../core/push";
 import { applyVisible, choiceFromOverrides, reconcile, seedChoice, visibleStructures, withChoice, withoutStructures, type StructureChoice } from "../../core/structureChoice";
 import { useCopy } from "../../lib/useCopy";
@@ -46,6 +47,15 @@ function RecapBody({ request }: { request: SearchRequest }) {
   const previewRequest = useMemo(() => withoutStructures(request), [request]);
   const preview = useQuery({ queryKey: ["preview", previewRequest], queryFn: () => api.player.previewSearch(previewRequest), placeholderData: keepPreviousData });
   const p = preview.data;
+  /** Profilo della bozza eliminato nel frattempo: si avvisa e si torna al modulo, che riparte dalla preferenza personale. */
+  const profileGone = () => {
+    toast(t("profile.gone"));
+    navigate("/prenota/modulo", { replace: true, state: { fromRecap: true } });
+  };
+  const previewGone = errorCode(preview.error) === "unknown_profile";
+  useEffect(() => {
+    if (previewGone) profileGone();
+  }, [previewGone]);
   const current = useMemo(() => (p ? reconcile(choice ?? seedChoice(p.fullOrder, p.excludedStructureIds), p.fullOrder) : null), [p, choice]);
   const { byStructure: noticesByStructure } = useStructureNotices((p?.candidates ?? []).map((c) => c.structureId));
   const items = useMemo<StructureListItem[]>(() => {
@@ -103,6 +113,7 @@ function RecapBody({ request }: { request: SearchRequest }) {
       if (code === "active_search_exists") setConflictId(errorBody<{ searchId?: string }>(e)?.searchId ?? null);
       else if (code === "verification_required") { markResume(); navigate("/account/verifiche"); }
       else if (code === "no_eligible_fields") toast(t("form.noFields"));
+      else if (code === "unknown_profile") profileGone();
       else toast(t("err.generic"));
     } finally {
       setBusy(false);
@@ -136,6 +147,9 @@ function RecapBody({ request }: { request: SearchRequest }) {
         km: p.criteria.radiusKm,
       })
     : "";
+  const { profiles, ready: profilesReady } = useProfiles();
+  const profileId = request.overrides?.profileId;
+  const profileLabel = (profileId ? profiles.find((x) => x.id === profileId)?.name ?? p?.profile?.name : undefined) ?? t("profile.personal");
   const modeLabel = effectiveMode === "auto" ? t("mode.auto") : t("mode.manual");
 
   return (
@@ -143,7 +157,10 @@ function RecapBody({ request }: { request: SearchRequest }) {
       <h1 className={styles.title}>{t("search.recap.prima-di-partire")}</h1>
       <p className={styles.lede}>{summary}</p>
 
-      <FieldBox label={t("mode.title")} value={modeLabel} />
+      <div className={form.form}>
+        <FieldBox label={t("mode.title")} value={modeLabel} />
+        {profilesReady && profiles.length > 0 && <FieldBox label={t("profile.label")} value={profileLabel} />}
+      </div>
 
       <div className={form.form}>
         {items.length > 0 && (

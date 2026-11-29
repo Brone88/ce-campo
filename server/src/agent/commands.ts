@@ -199,9 +199,10 @@ export async function proposeStop(t: TurnCtx, searchId: string, startAt: Date): 
  * Override del profilo per questa ricerca: con una lista di strutture scelta, quella e l'ordine e tutte le altre del
  * catalogo sono escluse; senza lista nessun override di strutture (vale il profilo).
  */
-export async function searchOverrides(structureIds: string[] | undefined, mode?: "auto" | "manual"): Promise<SearchOverrides | undefined> {
+export async function searchOverrides(structureIds: string[] | undefined, mode?: "auto" | "manual", profileId?: string): Promise<SearchOverrides | undefined> {
   const o: SearchOverrides = {};
   if (mode) o.mode = mode;
+  if (profileId) o.profileId = profileId;
   if (structureIds) {
     const keep = new Set(structureIds);
     const all = [...new Set((await loadCatalog()).map((f) => f.structureId))];
@@ -237,8 +238,18 @@ export async function proposeSearch(
   const chosenIds = state?.structures?.map((x) => x.id);
   if (state && mode) state.mode = mode;
   const effectiveMode = mode ?? state?.mode;
-  const p = await previewSearch(t.user.id, draft, await searchOverrides(chosenIds, effectiveMode));
+  const profileId = state?.profileId;
+  const p = await previewSearch(t.user.id, draft, await searchOverrides(chosenIds, effectiveMode, profileId));
   if ("error" in p) {
+    if (p.error === "unknown_profile" && state) {
+      // profile deleted since it was named: back to the personal preference, and the model asks the player
+      delete state.profileId;
+      delete state.profileName;
+      delete state.alternatives;
+      delete state.offered;
+      delete state.askId;
+      return { status: "error", error: "unknown_profile", hint: t.c.text.profileGone };
+    }
     if (p.error === "football_type_required") t.widgets.push({ type: "info", text: t.c.text.needFormat });
     return { status: "error", error: p.error };
   }
@@ -249,7 +260,7 @@ export async function proposeSearch(
   const pwa = t.channel === "pwa";
   // PWA: the confirm list is editable and also shows the structures the profile excludes: the profile list alone may be
   // empty (all excluded) and the player can still re-enable some. Named structures with no field keep their own message.
-  const profile = pwa ? (chosenIds ? await previewSearch(t.user.id, draft, await searchOverrides(undefined, effectiveMode)) : p) : null;
+  const profile = pwa ? (chosenIds ? await previewSearch(t.user.id, draft, await searchOverrides(undefined, effectiveMode, profileId)) : p) : null;
   const candidates = profile && !("error" in profile) ? profile.candidates : [];
   if (p.list.length === 0 && !(pwa && !chosenIds && candidates.length > 0)) {
     t.widgets.push({ type: "result_card", state: "unavailable", title: t.c.title.noFields });
@@ -257,7 +268,7 @@ export async function proposeSearch(
     // formats come from the structures of this search (the named ones); the alternatives count from the profile list
     const others = buildStructureList(await loadCatalog(), p.orderedStructureIds, p.excludedStructureIds, { ...p.criteria, footballType: null });
     const availableFootballTypes = [...new Set(others.flatMap((st) => st.fields.map((f) => f.footballType)))].filter((n) => n !== requested).sort((a, b) => a - b);
-    const profileList = chosenIds ? await previewSearch(t.user.id, draft) : null;
+    const profileList = chosenIds ? await previewSearch(t.user.id, draft, await searchOverrides(undefined, undefined, profileId)) : null;
     const alternativesAvailable = profileList && !("error" in profileList) ? profileList.list.filter((st) => !chosenIds!.includes(st.structureId)).length : 0;
     const named = chosenIds ? { named: state!.structures!.map((x) => x.name), alternativesAvailable } : {};
     if (availableFootballTypes.length === 0) return { status: "no_eligible_fields", reason: "filters", ...named };
@@ -265,7 +276,7 @@ export async function proposeSearch(
   }
   // step (a), text channels only: the player named structures; the profile ones left (after the filters) are offered as alternatives
   if (!pwa && state && chosenIds && state.alternatives !== "done") {
-    const profile = await previewSearch(t.user.id, draft);
+    const profile = await previewSearch(t.user.id, draft, await searchOverrides(undefined, undefined, profileId));
     if (!("error" in profile)) {
       // le alternative chiuse o non disponibili in quell'orario non si propongono; quelle nominate restano in elenco con la loro etichetta
       const alternatives = profile.list.filter((st) => !chosenIds.includes(st.structureId) && !st.availability);
@@ -287,6 +298,10 @@ export async function proposeSearch(
     radiusKm: p.criteria.radiusKm,
     mode: p.mode,
   });
+  if (p.profile) {
+    recap.profileId = p.profile.id;
+    recap.profileName = p.profile.name;
+  }
   if (pwa) {
     // editable confirm: named structures first and checked, then the other candidates of the profile (unchecked once the
     // player named some); with no names the profile decides (its excluded ones unchecked)
@@ -341,7 +356,7 @@ export async function startSearch(t: TurnCtx, recapId: string, actionId?: string
   void actionId;
   // an editable confirm with nothing checked cannot start (typed «sì» included)
   if (recap.structureIds?.length === 0) return { ok: false, text: t.c.text.noStructures, code: "no_structures" };
-  const r = await createSearch(t.user.id, draftOf(recap), await searchOverrides(recap.structureIds, recap.mode), { channel: t.channel });
+  const r = await createSearch(t.user.id, draftOf(recap), await searchOverrides(recap.structureIds, recap.mode, recap.profileId), { channel: t.channel });
   if (!r.ok) {
     if (r.error === "active_search_exists") {
       const a = await getActiveSearch(t.user.id);
@@ -358,6 +373,19 @@ export async function startSearch(t: TurnCtx, recapId: string, actionId?: string
     if (r.error === "no_eligible_fields") {
       t.widgets.push({ type: "result_card", state: "unavailable", title: t.c.title.noFields });
       return { ok: false, code: r.error, text: t.c.title.noFields };
+    }
+    if (r.error === "unknown_profile") {
+      // profile deleted between the confirm and the start: nothing started, the recap is void and the draft goes back to the personal list
+      t.conv.scope.recap = undefined;
+      const d = t.conv.scope.draft;
+      if (d) {
+        delete d.profileId;
+        delete d.profileName;
+        delete d.alternatives;
+        delete d.offered;
+        delete d.askId;
+      }
+      return { ok: false, code: r.error, text: t.c.text.profileGone };
     }
     return { ok: false, code: r.error, text: t.c.text.stale };
   }

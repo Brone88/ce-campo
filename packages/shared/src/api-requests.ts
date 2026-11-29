@@ -65,6 +65,14 @@ export const PrefsSchema = z.object({
 });
 export type Prefs = z.infer<typeof PrefsSchema>;
 
+/** Profilo con nome: solo ordine ed esclusioni delle strutture; array assenti = copia delle preferenze personali (creazione) o invariati (modifica). */
+export const StructureProfileInputSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  orderedStructureIds: z.array(uuid).max(500).optional(),
+  excludedStructureIds: z.array(uuid).max(500).optional(),
+});
+export type StructureProfileInput = z.infer<typeof StructureProfileInputSchema>;
+
 /** Posizione del giocatore (indirizzo scelto tra i candidati del geocoder); `null` la rimuove. */
 export const HomeSchema = z.object({
   home: latLng.extend({ label: z.string().trim().min(1).max(200) }).nullable(),
@@ -77,6 +85,8 @@ export const SearchOverridesSchema = z.object({
   mode: z.enum(["auto", "manual"]).optional(),
   orderedStructureIds: z.array(uuid).max(500).optional(),
   excludedStructureIds: z.array(uuid).max(500).optional(),
+  /** Profilo di strutture da usare come base (ordine/esclusioni espliciti qui sopra vincono). */
+  profileId: uuid.optional(),
 });
 
 export const SearchRequestSchema = z.object({

@@ -1,7 +1,7 @@
 /** /api/me/* — profilo, preferenze (UC29), canali (UC24), Web Push. */
 import { and, count, eq, inArray } from "drizzle-orm";
 import { Router } from "express";
-import { type FootballType, HomeSchema, PrefsSchema, PrimaryChannelSchema, PushSubscriptionSchema, PushUnsubscribeSchema } from "@cecampo/shared";
+import { type FootballType, HomeSchema, PrefsSchema, PrimaryChannelSchema, StructureProfileInputSchema, PushSubscriptionSchema, PushUnsubscribeSchema } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
 import {
   cancelTelegramLink,
@@ -17,6 +17,7 @@ import {
   setPrimaryLink,
 } from "../../channels/linking";
 import { requestAccountDeletion } from "../../domain/account";
+import { createProfile, deleteProfile, listProfiles, ProfileError, updateProfile } from "../../domain/profiles";
 import { setPlayerHome } from "../../domain/prefs";
 import { inShortOperation } from "../../channels/ops";
 import { requireUser } from "../../http/auth";
@@ -24,7 +25,7 @@ import { buildChannels, buildMe, setPrimaryChannel } from "../../http/me";
 import type { AppOptions } from "../../http/options";
 import { limiter } from "../../http/ratelimit";
 import { clearSessionCookie } from "../../http/session";
-import { httpError, parse, requireUserId } from "../../http/util";
+import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
 
 const { users, authMethods, playerPrefs, structures, channelLinks, pushSubscriptions } = schema;
 
@@ -39,6 +40,26 @@ export function prefsView(p: typeof playerPrefs.$inferSelect | undefined) {
     maxPriceCents: p?.maxPriceCents ?? null,
     home: p?.homeLat != null && p.homeLng != null ? { lat: p.homeLat, lng: p.homeLng, label: p.homeLabel ?? null } : null,
   };
+}
+
+/** 422 `unknown_structure` se un id non e' una struttura del catalogo (preferenze e profili). */
+async function assertStructuresExist(ids: string[]): Promise<void> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return;
+  const found = await db.select({ id: structures.id }).from(structures).where(inArray(structures.id, unique));
+  if (found.length !== unique.length) throw httpError(422, "unknown_structure");
+}
+
+/** Errori di dominio dei profili -> HTTP. */
+async function profileCall<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof ProfileError) {
+      throw httpError(e.code === "unknown_profile" ? 404 : e.code === "profile_name_taken" ? 409 : 422, e.code);
+    }
+    throw e;
+  }
 }
 
 export function meRouter(opts: AppOptions): Router {
@@ -92,11 +113,7 @@ export function meRouter(opts: AppOptions): Router {
   r.put("/prefs", async (req, res) => {
     const userId = requireUserId(req);
     const body = parse(PrefsSchema, req.body);
-    const ids = [...new Set([...body.orderedStructureIds, ...body.excludedStructureIds])];
-    if (ids.length) {
-      const found = await db.select({ id: structures.id }).from(structures).where(inArray(structures.id, ids));
-      if (found.length !== ids.length) throw httpError(422, "unknown_structure");
-    }
+    await assertStructuresExist([...body.orderedStructureIds, ...body.excludedStructureIds]);
     const values = {
       orderedStructureIds: body.orderedStructureIds,
       excludedStructureIds: body.excludedStructureIds,
@@ -116,6 +133,34 @@ export function meRouter(opts: AppOptions): Router {
       .onConflictDoUpdate({ target: playerPrefs.userId, set: values })
       .returning();
     res.json(prefsView(row));
+  });
+
+  /* ───────── Profili di strutture (Trello #100) ───────── */
+
+  r.get("/profiles", async (req, res) => {
+    res.json({ profiles: await listProfiles(requireUserId(req)) });
+  });
+
+  r.post("/profiles", async (req, res) => {
+    const userId = requireUserId(req);
+    const body = parse(StructureProfileInputSchema, req.body);
+    await assertStructuresExist([...(body.orderedStructureIds ?? []), ...(body.excludedStructureIds ?? [])]);
+    res.status(201).json(await profileCall(() => createProfile(userId, body)));
+  });
+
+  r.put("/profiles/:id", async (req, res) => {
+    const userId = requireUserId(req);
+    const id = uuidParam(req, "id");
+    const body = parse(StructureProfileInputSchema, req.body);
+    await assertStructuresExist([...(body.orderedStructureIds ?? []), ...(body.excludedStructureIds ?? [])]);
+    res.json(await profileCall(() => updateProfile(userId, id, body)));
+  });
+
+  r.delete("/profiles/:id", async (req, res) => {
+    const userId = requireUserId(req);
+    const id = uuidParam(req, "id");
+    await profileCall(() => deleteProfile(userId, id));
+    res.json({ ok: true });
   });
 
   /** Posizione del giocatore: un solo campo, senza riscrivere le altre preferenze. */
