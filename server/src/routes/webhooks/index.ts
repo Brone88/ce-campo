@@ -1,4 +1,5 @@
 import type { Express } from "express";
+import { elevenlabsRouter } from "./elevenlabs";
 import { telegramRouter } from "./telegram";
 import { telnyxAssistantRouter, telnyxVoiceRouter } from "./telnyx-voice";
 import { telnyxWhatsappRouter } from "./telnyx-whatsapp";
@@ -12,4 +13,5 @@ export function mountWebhooks(app: Express) {
   app.use("/webhooks/telnyx-whatsapp", telnyxWhatsappRouter);
   app.use("/webhooks/telnyx/assistant", telnyxAssistantRouter);
   app.use("/webhooks/telnyx/voice", telnyxVoiceRouter);
+  app.use("/webhooks/elevenlabs", elevenlabsRouter);
 }

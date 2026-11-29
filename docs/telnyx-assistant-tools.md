@@ -4,6 +4,8 @@ Decisione D17 (`docs/00-decisioni.md`): la conversazione telefonica la conduce l
 
 `<BASE_URL>` e il dominio pubblico del server (es. `https://api.example.it`).
 
+Variante ElevenLabs (`VOICE_ENGINE=elevenlabs`, spike #98): gli stessi cinque tool e le stesse variabili servono anche l'agente ElevenLabs; vedi `docs/elevenlabs-agent.md`.
+
 ## Perché cinque tool
 
 Il vecchio server aveva solo `/init` e il tool `record-structure-response`. La decisione D17 ne ha aggiunti due, e #79/#80 S6b un terzo (`answer-move-request`), #96 un quinto (`get-calendar`):

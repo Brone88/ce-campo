@@ -13,6 +13,7 @@
     "db:migrate": "tsx src/db/migrate-cli.ts",
     "db:reset": "tsx src/db/reset.ts",
     "metering:reprice": "tsx src/scripts/reprice.ts",
+    "elevenlabs:sync": "tsx src/scripts/elevenlabs-sync.ts",
     "telegram:set-webhook": "tsx src/scripts/telegram-set-webhook.ts"
   },
   "dependencies": {

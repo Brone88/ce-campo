@@ -128,6 +128,7 @@ Le variabili si leggono una sola volta in `config/env.ts`.
 | Push | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` |
 | Identità | `SPID_INTERNAL_SECRET`, `SPID_IDENTITY_SECRET` |
 | Tool Telnyx | `TELNYX_TOOLS_SECRET` (Bearer dei tre tool dell'assistente) |
+| Voce ElevenLabs (facoltativa, spike #98, `docs/elevenlabs-agent.md`) | `VOICE_ENGINE` (`telnyx` predefinito \| `elevenlabs`), `ELEVENLABS_SIP_URI`, `ELEVENLABS_SIP_USERNAME`, `ELEVENLABS_SIP_PASSWORD`, `ELEVENLABS_INIT_SECRET`, `ELEVENLABS_WEBHOOK_SECRET`, `ELEVENLABS_AGENT_ID` (e `ELEVENLABS_API_KEY`, solo per `npm run elevenlabs:sync`) |
 
 **Facoltative**
 
@@ -227,6 +228,7 @@ Gli URL partono tutti da `PUBLIC_BASE_URL` (`https://api.<dominio>`).
 | Telnyx WhatsApp | messaging profile `TELNYX_WHATSAPP_MESSAGING_PROFILE_ID` | `/webhooks/telnyx-whatsapp` |
 | Telnyx Assistant, variabili dinamiche | Assistant `TELNYX_ASSISTANT_ID`, webhook di inizializzazione | `/webhooks/telnyx/assistant/init` |
 | Telnyx Assistant, 3 tool | Assistant, sezione Tools | `/webhooks/telnyx/assistant/tools/record-structure-response`, `.../report-conflict`, `.../record-external-event` |
+| ElevenLabs (solo con `VOICE_ENGINE=elevenlabs`) | script `elevenlabs:sync`, non a mano | `/webhooks/elevenlabs/init` (Bearer `ELEVENLABS_INIT_SECRET`), `/webhooks/elevenlabs/post-call` (firma HMAC) |
 | Telegram | script, non a mano | `/webhooks/telegram` |
 | Google OAuth | Google Cloud, redirect autorizzato | `https://api.<dominio>/api/auth/google/callback` |
 

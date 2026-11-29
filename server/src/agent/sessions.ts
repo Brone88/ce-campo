@@ -326,21 +326,37 @@ export async function fetchVoiceMessageCounts(callControlId: string, opts: { noC
     const [row] = await db.select({ talkSeconds: schema.agentSessions.talkSeconds }).from(schema.agentSessions).where(eq(schema.agentSessions.callControlId, callControlId)).limit(1);
     if ((row?.talkSeconds ?? 0) > 0) return false;
   }
+  await writeVoiceMessageCounts(callControlId, messages ?? []);
+  return true;
+}
+
+/**
+ * Scrive i contatori della chiamata dai messaggi della trascrizione (utente = ricevuti, assistente = inviati) e avvia la
+ * classificazione. Condiviso dalla lettura di Telnyx e dal webhook post-chiamata di ElevenLabs (che passa `agent` come `assistant`).
+ */
+export async function writeVoiceMessageCounts(callControlId: string, messages: { role: string; text: string | null }[]): Promise<void> {
   let messagesIn = 0;
   let messagesOut = 0;
-  for (const m of messages ?? []) {
+  for (const m of messages) {
     if (!m.text?.trim()) continue;
     if (m.role === "user") messagesIn++;
     else if (m.role === "assistant") messagesOut++;
   }
   await db.update(schema.agentSessions).set({ messagesIn, messagesOut }).where(eq(schema.agentSessions.callControlId, callControlId));
   // pertinenza e sommario dalla trascrizione, letta in memoria e mai conservata (fase D); un errore non annulla i conteggi
-  await classifyVoiceSession(callControlId, messages ?? []).catch((e) => console.error("[sessions] voice classify failed:", (e as Error).message));
-  return true;
+  await classifyVoiceSession(callControlId, messages).catch((e) => console.error("[sessions] voice classify failed:", (e as Error).message));
+}
+
+/** Id della sessione vocale di una chiamata (per i consumi registrati con un altro `providerRef`, come la gamba B del ponte SIP). */
+export async function voiceSessionIdOf(callControlId: string): Promise<string | undefined> {
+  const [row] = await db.select({ id: schema.agentSessions.id }).from(schema.agentSessions).where(eq(schema.agentSessions.callControlId, callControlId)).limit(1);
+  return row?.id;
 }
 
 /** Subito dopo l'hangup, senza bloccare il webhook: la trascrizione puo' arrivare con qualche secondo di ritardo. */
 export function scheduleVoiceCounts(callControlId: string, delaysMs: number[] = [2_000, 10_000]): void {
+  // motore elevenlabs: la trascrizione non e' di Telnyx, i contatori arrivano dal webhook post-chiamata (routes/webhooks/elevenlabs.ts)
+  if (env.VOICE_ENGINE === "elevenlabs") return;
   void (async () => {
     for (const d of delaysMs) {
       await new Promise((r) => setTimeout(r, d));
@@ -358,6 +374,8 @@ export function scheduleVoiceCounts(callControlId: string, delaysMs: number[] = 
  * Se Telnyx non ha nessuna conversazione per la chiamata (nessun assistente collegato) dopo i tentativi dell'hangup, e' 0/0 e non si riprova.
  */
 async function retryVoiceCounts(now: Date): Promise<void> {
+  // motore elevenlabs: Telnyx non ha nessuna conversazione, quindi la rilettura scriverebbe 0/0 prima del webhook post-chiamata
+  if (env.VOICE_ENGINE === "elevenlabs") return;
   const s = schema.agentSessions;
   const since = new Date(now.getTime() - 30 * 60_000);
   const rows = await db

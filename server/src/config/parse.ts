@@ -151,6 +151,18 @@ export const EnvSchema = z.object({
 
   // Strumenti dell'assistente Telnyx (Bearer dei webhook /webhooks/telnyx/tools/*)
   TELNYX_TOOLS_SECRET: str(),
+
+  // Motore vocale (Trello #98): `telnyx` = assistente Telnyx (predefinito), `elevenlabs` = la chiamata resta su Call Control e
+  // viene trasferita via SIP all'agente ElevenLabs (docs/elevenlabs-agent.md)
+  VOICE_ENGINE: z.preprocess(empty, z.enum(["telnyx", "elevenlabs"]).default("telnyx")),
+  ELEVENLABS_SIP_URI: str(),
+  ELEVENLABS_SIP_USERNAME: str(),
+  ELEVENLABS_SIP_PASSWORD: str(),
+  // Bearer del webhook di inizializzazione `/webhooks/elevenlabs/init`
+  ELEVENLABS_INIT_SECRET: str(),
+  // Segreto di firma (HMAC) del webhook post-chiamata `/webhooks/elevenlabs/post-call`
+  ELEVENLABS_WEBHOOK_SECRET: str(),
+  ELEVENLABS_AGENT_ID: str(),
 });
 
 export type RawEnv = z.infer<typeof EnvSchema>;

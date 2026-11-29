@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import type { ActorRole, OperationChannel } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { ensureConversationOperation, type OperationContext } from "../metering";
+import { getVoiceContext, setVoiceContext } from "./voice-context";
 
 /**
  * Operazione in cui contare l'uso di una chiamata: quella dell'outbox (payload.operationId) se esiste,
@@ -21,4 +22,18 @@ export async function ensureOperationFor(init: {
     }
   }
   return ensureConversationOperation({ actorRole: init.actorRole, channel: init.channel });
+}
+
+/**
+ * Operazione di una chiamata gia' avviata, per i consumi che arrivano dopo (gamba B del ponte SIP, webhook post-chiamata
+ * di ElevenLabs): quella salvata nel contesto dai tool o da `call.initiated`, altrimenti la si trova come `ensureOperationFor`
+ * e la si salva, cosi' tutti i consumi della chiamata restano in una sola operazione. Null se la chiamata e' sconosciuta.
+ */
+export async function operationOfCall(callControlId: string): Promise<OperationContext | null> {
+  const ctx = await getVoiceContext(callControlId);
+  if (!ctx) return null;
+  if (ctx.operationId && ctx.operationType) return { operationId: ctx.operationId, type: ctx.operationType as OperationContext["type"] };
+  const operation = await ensureOperationFor({ outboxId: ctx.outboxId, channel: "voice", actorRole: ctx.outboxId ? "system" : "gestore" });
+  await setVoiceContext(callControlId, { operationId: operation.operationId, operationType: operation.type });
+  return operation;
 }

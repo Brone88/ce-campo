@@ -251,7 +251,7 @@ export async function buildCycleReport(f: CycleFilters, opts: { outOfCycle?: boo
           case "search":
             return e.occurredAt.getTime() <= s.createdAt.getTime() ? "request" : "searching";
           case "availability_check":
-            if (e.provider === "telnyx_voice") return "fallback_call";
+            if (e.provider === "telnyx_voice" || e.provider === "elevenlabs_voice") return "fallback_call";
             if (chk?.status === "ANSWERED") return chk.answer === "yes" ? "check_yes" : "check_no";
             return "check_unanswered";
           default:
@@ -267,7 +267,7 @@ export async function buildCycleReport(f: CycleFilters, opts: { outOfCycle?: boo
         items[item] += cost;
         itemEvents[item].events += 1;
         if (e.missing) itemEvents[item].missing += 1;
-        const channel = o.type === "availability_check" ? (e.provider === "telnyx_voice" ? "voice" : (chk?.channel ?? "unknown")) : null;
+        const channel = o.type === "availability_check" ? (e.provider === "telnyx_voice" || e.provider === "elevenlabs_voice" ? "voice" : (chk?.channel ?? "unknown")) : null;
         if (channel) itemChannels[item][channel] = (itemChannels[item][channel] ?? 0) + cost;
         eventList.push({ id: e.id, at: e.occurredAt, operationId: o.id, operationType: o.type, provider: e.provider, metric: e.metric, quantity: e.quantity, unit: e.unit, costMicros: effectiveCostOrNull(e), missing: e.missing, missingReason: e.missingReason, channel, item });
       }

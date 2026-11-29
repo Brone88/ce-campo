@@ -30,6 +30,8 @@ export interface VoiceContext {
   startFailed?: boolean;
   /** Domande «impedisce di giocare?» già fatte dal tool report-conflict: alla seconda senza risposta si scrive un avviso. */
   blockingAsks?: number;
+  /** Motore `elevenlabs` (Trello #98): id della conversazione ElevenLabs, scritto da `/webhooks/elevenlabs/init` (log e correlazione col post-chiamata). */
+  elevenConversationId?: string;
 }
 
 const ctxKey = (callControlId: string) => `voice-ctx:${callControlId}`;
@@ -110,6 +112,13 @@ export async function isLineHeldByOtherCall(phone: string, callControlId: string
   const [row] = await db.select().from(schema.idempotencyKeys).where(eq(schema.idempotencyKeys.key, activeKey(phone))).limit(1);
   const holder = (row?.response as { callControlId?: string } | null)?.callControlId;
   return !!holder && holder !== callControlId;
+}
+
+/** Chiamata che occupa la linea di `phone` (riga `voice-active` non scaduta), o null. Serve a `/webhooks/elevenlabs/init` quando manca l'header SIP. */
+export async function getActiveCall(phone: string, now: Date = new Date()): Promise<string | null> {
+  const [row] = await db.select().from(schema.idempotencyKeys).where(eq(schema.idempotencyKeys.key, activeKey(phone))).limit(1);
+  if (!row || !row.expiresAt || row.expiresAt.getTime() <= now.getTime()) return null;
+  return (row.response as { callControlId?: string } | null)?.callControlId ?? null;
 }
 
 export async function isOnActiveCall(phone: string, now: Date = new Date()): Promise<boolean> {

@@ -95,6 +95,17 @@ describe("env parsing", () => {
     expect(() => parseEnv({ ...base, APP_MODE: "demo" })).toThrow();
   });
 
+  it("VOICE_ENGINE defaults to telnyx and accepts elevenlabs; the ElevenLabs variables are optional", () => {
+    const def = parseEnv(base);
+    expect(def.VOICE_ENGINE).toBe("telnyx");
+    expect(def.ELEVENLABS_SIP_URI).toBeUndefined();
+    expect(parseEnv({ ...base, VOICE_ENGINE: "" }).VOICE_ENGINE).toBe("telnyx");
+    const el = parseEnv({ ...base, VOICE_ENGINE: "elevenlabs", ELEVENLABS_SIP_URI: "sip:+39@sip.rtc.elevenlabs.io:5060;transport=tcp", ELEVENLABS_AGENT_ID: "agent_x" });
+    expect(el.VOICE_ENGINE).toBe("elevenlabs");
+    expect(el.ELEVENLABS_AGENT_ID).toBe("agent_x");
+    expect(() => parseEnv({ ...base, VOICE_ENGINE: "openai" })).toThrow();
+  });
+
   it("treats empty strings as unset", () => {
     const env = parseEnv({ ...base, AGENT_NAME: "" });
     expect(env.AGENT_NAME).toBe("Il Joker");

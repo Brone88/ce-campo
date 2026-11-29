@@ -85,7 +85,7 @@ Una riga per ogni misura prelevata da un provider. Append-only.
 | Campo | Note |
 |---|---|
 | `id`, `operationId` | obbligatorio: nessun evento orfano |
-| `provider` | `openai` \| `telnyx_voice` \| `telnyx_whatsapp` \| `telnyx_verify` \| `telegram` \| `resend` |
+| `provider` | `openai` \| `telnyx_voice` \| `elevenlabs_voice` \| `telnyx_whatsapp` \| `telnyx_verify` \| `telegram` \| `resend` |
 | `metric` | es. `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_tokens`, `audio_seconds`, `call_seconds`, `message_out`, `message_in`, `email_sent`, `verification` |
 | `quantity`, `unit` | `token` \| `second` \| `message` \| `email` \| `verification` |
 | `model` | quando applicabile (OpenAI) |
@@ -193,6 +193,8 @@ Nessun CSV da caricare: l'API `GET /v2/detail_records` restituisce il costo real
 | `ai-voice-assistant` | `telnyx_voice` `ai_assistant_cost`, per `call_control_id` | imposta la quantità ai secondi fatturati e toglie `missing`; più record con lo stesso id si sommano |
 | `call-control` | `telnyx_voice` `call_seconds` | le gambe si **sommano per `telnyx_session_id`** (si rileggono tutte, anche fuori finestra); l'evento si trova per `providerSessionRef` o, in subordine, per il `call_control_id` dell'AI assistant della stessa sessione. Gambe in valute diverse: non abbinate |
 | `verify` | `telnyx_verify` `verification`, `providerRef = id` | |
+
+- **Motore ElevenLabs** (`VOICE_ENGINE=elevenlabs`, Trello #98, `docs/elevenlabs-agent.md`). Telnyx resta com'è per la gamba A (e non registra `ai_assistant_cost`: non c'è l'assistente). La gamba B del trasferimento SIP si registra a `call.hangup` come `telnyx_voice` `sip_leg_seconds` (modello `sip_bridge`, `providerRef` = id della gamba B, senza `providerSessionRef`, costo 0): non è `call_seconds`, perché il record `call-control` somma già le gambe della sessione sull'evento della A. I costi dell'agente arrivano dal webhook post-chiamata come `elevenlabs_voice`: `call_seconds` (modello `agent`, `metadata.call_duration_secs`, costo `metadata.cost_fiat`) e `llm_cost` (`metadata.charging.llm_price`), `providerRef` = id conversazione, costo reale in USD scritto subito in `actual_*` (`actual_source` `elevenlabs-webhook`, stima 0, nessuna voce di listino). Nessuna riconciliazione successiva.
 
 - **Non abbinati.** Un record senza evento resta con `usageEventId` nullo ed è contato: `unmatchedCostRecords` in `GET /report/quality` (per tipo di record) e come totale in `GET /report/price-list`, mostrato in una riga della pagina Listino.
 - **Valuta.** Costo nativo `USD` → micro-EUR con `usdEurRate` (EUR invariato; altre valute non si convertono: `actual_cost_micros` resta nullo). Il cambio si fissa al momento della riconciliazione.

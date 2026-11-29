@@ -234,6 +234,15 @@ export async function answerCallWithAssistant(callControlId: string): Promise<vo
   await recordUsage({ provider: "telnyx_voice", metric: "call_attempt", quantity: 1, unit: "call", providerRef: callControlId, zeroCostIfNoPrice: true });
 }
 
+/**
+ * Risponde a una chiamata in ingresso SENZA collegare l'assistente Telnyx (motore `elevenlabs`, Trello #98): subito dopo
+ * la si trasferisce all'agente ElevenLabs (`transferToAgent`). Registra lo stesso `call_attempt` di `answerCallWithAssistant`.
+ */
+export async function answerCall(callControlId: string): Promise<void> {
+  await telnyxPost(`/calls/${encodeURIComponent(callControlId)}/actions/answer`, { command_id: randomUUID() }, 8000);
+  await recordUsage({ provider: "telnyx_voice", metric: "call_attempt", quantity: 1, unit: "call", providerRef: callControlId, zeroCostIfNoPrice: true });
+}
+
 export async function rejectCall(callControlId: string): Promise<void> {
   await telnyxPost(`/calls/${encodeURIComponent(callControlId)}/actions/reject`, { cause: "CALL_REJECTED", command_id: randomUUID() }, 8000);
 }
@@ -248,6 +257,41 @@ export async function startAssistant(callControlId: string, dynamicVariables?: R
     assistant: { id: env.TELNYX_ASSISTANT_ID, ...(dynamicVariables ? { dynamic_variables: dynamicVariables } : {}) },
     command_id: randomUUID(),
   }, 8000);
+}
+
+/**
+ * Motore `elevenlabs` (Trello #98): trasferisce la chiamata all'agente ElevenLabs via SIP (`POST .../actions/transfer`).
+ * Telnyx crea la gamba B, che manda i propri eventi allo stesso webhook con `client_state = { bridgeOf }` (la gamba A resta
+ * la chiamata «vera»: whitelist, esito, riaggancio di sicurezza e durata restano sulla A). `X-Call-Token` porta il token
+ * della chiamata: `/webhooks/elevenlabs/init` lo legge da `sip_headers` per trovare le variabili. Se il comando fallisce la
+ * chiamata originale resta attiva. Stessa semantica di errore di `startAssistant` (ProviderError, ritentabile su rete/429/5xx).
+ */
+export async function transferToAgent(callControlId: string, opts: { callToken: string; from?: string; bridgeOf?: string }): Promise<void> {
+  await telnyxPost(
+    `/calls/${encodeURIComponent(callControlId)}/actions/transfer`,
+    {
+      to: env.ELEVENLABS_SIP_URI,
+      ...(opts.from ? { from: opts.from } : {}),
+      sip_transport_protocol: "TCP",
+      custom_headers: [{ name: "X-Call-Token", value: opts.callToken }],
+      ...(env.ELEVENLABS_SIP_USERNAME && env.ELEVENLABS_SIP_PASSWORD ? { sip_auth_username: env.ELEVENLABS_SIP_USERNAME, sip_auth_password: env.ELEVENLABS_SIP_PASSWORD } : {}),
+      target_leg_client_state: encodeClientState({ bridgeOf: opts.bridgeOf ?? callControlId }),
+      command_id: randomUUID(),
+    },
+    8000,
+  );
+}
+
+/**
+ * Gamba B (SIP verso ElevenLabs) terminata: i suoi secondi connessi si registrano a parte, così i minuti del ponte SIP si
+ * vedono nei consumi. Non e' `call_seconds`: il costo reale Telnyx (detail record `call-control`) somma gia' le gambe della
+ * sessione sull'evento `call_seconds` della gamba A (reconcile-telnyx.ts), e un secondo evento con quel nome sarebbe
+ * contato due volte e potrebbe prendere il posto della A nell'abbinamento per `providerSessionRef`. Quindi: metrica propria
+ * `sip_leg_seconds`, modello `sip_bridge`, `providerRef` = id della gamba B, niente `providerSessionRef`, costo 0 (nessuna voce
+ * di listino: informativo). La sessione dell'utente e' quella della gamba A (`bridgeOf`).
+ */
+export async function recordBridgeLegHangup(legBId: string, seconds: number, sessionId?: string): Promise<void> {
+  await recordUsage({ provider: "telnyx_voice", metric: "sip_leg_seconds", quantity: Math.max(0, seconds), unit: "second", model: "sip_bridge", providerRef: legBId, zeroCostIfNoPrice: true, sessionId });
 }
 
 /**
@@ -274,7 +318,8 @@ export async function hangupCall(callControlId: string): Promise<void> {
  */
 export async function recordCallHangup(callControlId: string, seconds: number, direction: string, sessionId?: string): Promise<void> {
   await recordUsage({ provider: "telnyx_voice", metric: "call_seconds", quantity: Math.max(0, seconds), unit: "second", model: direction, providerRef: callControlId, providerSessionRef: sessionId });
-  if (seconds > 0) {
+  // motore elevenlabs: nessun AI assistant Telnyx, il costo dell'agente arriva dal webhook post-chiamata (provider elevenlabs_voice)
+  if (seconds > 0 && env.VOICE_ENGINE !== "elevenlabs") {
     await recordUsage({
       provider: "telnyx_voice",
       metric: "ai_assistant_cost",

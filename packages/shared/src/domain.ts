@@ -87,6 +87,7 @@ export type OperationChannel = (typeof OPERATION_CHANNELS)[number];
 export const USAGE_PROVIDERS = [
   "openai",
   "telnyx_voice",
+  "elevenlabs_voice",
   "telnyx_whatsapp",
   "telnyx_verify",
   "telegram",
