@@ -183,6 +183,34 @@ describe("POST /webhooks/elevenlabs/post-call", () => {
     expect(again).toHaveLength(1);
   });
 
+  it("closes the call still open after the conversation ended (ElevenLabs does not hang up the SIP leg), never one already ended or held by another conversation", async () => {
+    const postCall = (token: string, conversation_id: string) => ({
+      type: "post_call_transcription",
+      data: { conversation_id, transcript: [], conversation_initiation_client_data: { dynamic_variables: { call_token: token } }, metadata: { call_duration_secs: 10, cost_fiat: 0.01 } },
+    });
+    const open = await callOf();
+    const conv = `conv-${randomUUID()}`;
+    await setVoiceContext(open.callControlId, { elevenConversationId: conv });
+    expect((await sendSigned(postCall(open.token, conv))).status).toBe(200);
+    await waitFor(async () => (sent.hangups.includes(open.callControlId) ? true : undefined));
+
+    const ended = await callOf();
+    await setVoiceContext(ended.callControlId, { endedAt: new Date().toISOString() });
+    const other = await callOf();
+    await setVoiceContext(other.callControlId, { elevenConversationId: `conv-${randomUUID()}` });
+    const convEnded = `conv-${randomUUID()}`;
+    const convOther = `conv-${randomUUID()}`;
+    expect((await sendSigned(postCall(ended.token, convEnded))).status).toBe(200);
+    expect((await sendSigned(postCall(other.token, convOther))).status).toBe(200);
+    await waitFor(async () => {
+      const rows = await db.select().from(schema.usageEvents).where(eq(schema.usageEvents.provider, "elevenlabs_voice"));
+      const refs = new Set(rows.map((r) => r.providerRef));
+      return refs.has(convEnded) && refs.has(convOther) ? true : undefined;
+    });
+    expect(sent.hangups).not.toContain(ended.callControlId);
+    expect(sent.hangups).not.toContain(other.callControlId);
+  });
+
   it("ignores other event types and unknown calls without failing", async () => {
     expect((await sendSigned({ type: "post_call_audio", data: { conversation_id: "conv-a" } })).status).toBe(200);
     expect((await sendSigned({ type: "call_initiation_failure", data: { conversation_id: `conv-${randomUUID()}` } })).status).toBe(200);

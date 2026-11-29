@@ -11,7 +11,8 @@ import { operationOfCall } from "../../channels/call-ops";
 import { claimEvent } from "../../channels/events";
 import { verifyElevenLabsRequest } from "../../channels/elevenlabs-signature";
 import { bearerMatches } from "../../channels/secrets";
-import { getCallToken, getVoiceContext, setVoiceContext } from "../../channels/voice-context";
+import { getCallToken, getVoiceContext, isLineHeldByOtherCall, setVoiceContext } from "../../channels/voice-context";
+import { hangupCall } from "../../metering/providers/telnyx";
 import { runInOperation } from "../../metering";
 import { recordElevenLabsCall } from "../../metering/providers/elevenlabs";
 import { voiceSessionIdOf, writeVoiceMessageCounts } from "../../agent/sessions";
@@ -103,7 +104,24 @@ elevenlabsRouter.post("/init", express.raw({ type: () => true, limit: "64kb" }),
 /** Numero finito >= 0 dal payload (i costi arrivano come numeri), altrimenti undefined. */
 const amount = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
 
-/** `post_call_transcription`: consumi dentro l'operazione della chiamata, poi i contatori dei messaggi dalla trascrizione. */
+/**
+ * La conversazione è finita (anche con `end_call`), ma ElevenLabs non chiude la linea SIP: su staging (2026-11-29) la
+ * gamba B è rimasta aperta finché il gestore non ha riagganciato. Il post-chiamata arriva ~2 s dopo la fine: qui si
+ * chiude la gamba A via Call Control (la B cade con lei), solo se è ancora questa conversazione a tenerla. Non lancia mai.
+ */
+async function closeLegAfterConversation(callControlId: string, conversationId: string): Promise<void> {
+  try {
+    const ctx = await getVoiceContext(callControlId);
+    if (ctx?.endedAt || (ctx?.elevenConversationId && ctx.elevenConversationId !== conversationId)) return;
+    if (ctx?.peerPhone && (await isLineHeldByOtherCall(ctx.peerPhone, callControlId))) return;
+    await hangupCall(callControlId);
+    console.log("[elevenlabs] conversation ended, call closed", { conversationId });
+  } catch (e) {
+    console.error("[elevenlabs] close after conversation failed:", (e as Error).message);
+  }
+}
+
+/** `post_call_transcription`: chiude la chiamata se è ancora aperta, consumi dentro l'operazione della chiamata, poi i contatori dei messaggi dalla trascrizione. */
 async function onPostCallTranscription(data: Obj): Promise<void> {
   const conversationId = typeof data.conversation_id === "string" ? data.conversation_id : undefined;
   const vars = (data.conversation_initiation_client_data as { dynamic_variables?: Obj } | undefined)?.dynamic_variables;
@@ -114,6 +132,7 @@ async function onPostCallTranscription(data: Obj): Promise<void> {
     return;
   }
   const callControlId = call.callControlId;
+  await closeLegAfterConversation(callControlId, conversationId);
   const metadata = isObj(data.metadata) ? data.metadata : {};
   const op = await operationOfCall(callControlId);
   if (!op) console.warn("[elevenlabs] post-call: no operation for the call, costs skipped", { conversationId });
