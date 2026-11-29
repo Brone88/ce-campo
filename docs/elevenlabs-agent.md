@@ -198,7 +198,7 @@ Prove su staging (numero +39 0322 260015, agente `ce-campo-staging`), tutte rius
 Misure:
 - **Costo**: circa 0,08 USD al minuto di conversazione, LLM compreso (`cost_fiat`: 0,043 USD per 31 s, 0,073 per 54 s, 0,070 per 52 s), più i minuti delle due gambe Telnyx.
 - **Avvio**: trasferimento 0,3-0,6 s, `/init` 16-36 ms (sempre dall'header `X-Call-Token`). In uscita il gestore sente circa 3 s di silenzio fra la risposta e la prima parola dell'agente.
-- **Voce e conversazione**: giudicate dall'utente migliori dell'assistente Telnyx.
+- **Voce**: dopo le prove l'utente ha scelto ElevenLabs.
 
 Cose scoperte:
 - `sip_headers` arriva a `/init` e porta `X-Call-Token`; `client_state` arriva sugli eventi della gamba B; quando la B si chiude Telnyx chiude anche la A.
