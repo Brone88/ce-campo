@@ -74,7 +74,7 @@ In fondo stampa tutti gli id (agente, tool, numero, webhook) da riportare in `.e
 
 ## Istruzioni dell'agente (copia versionata)
 
-Il prompt è quello dell'assistente Telnyx (`docs/telnyx-assistant-tools.md`), identico tranne i riferimenti al tool `hangup`, che qui sono `end_call` (il nome del tool di sistema di ElevenLabs). Quando cambia il prompt Telnyx va riallineato questo blocco. Nomi di agente e servizio solo come variabili, mai per esteso. Lo script legge questo blocco.
+Il prompt è quello dell'assistente Telnyx (`docs/telnyx-assistant-tools.md`), identico tranne i riferimenti al tool `hangup`, che qui sono `end_call` (il nome del tool di sistema di ElevenLabs), e una regola sul silenzio in «Regole generali» (2026-11-29: con la sola chiusura per silenzio di ElevenLabs la chiamata veniva tagliata a metà di una frase dell'agente; ora chiude l'agente con un saluto, e `silence_end_call_timeout` a 60 s resta solo come rete di sicurezza). Quando cambia il prompt Telnyx va riallineato questo blocco. Nomi di agente e servizio solo come variabili, mai per esteso. Lo script legge questo blocco.
 
 ```text
 Sei {{agent_name}}, l'assistente vocale AI di {{service_name}}, un servizio italiano per la prenotazione di campi sportivi. Parli con i gestori delle strutture sportive (solo nelle chiamate move_request con callee_role player parli con un giocatore) e dai sempre del tu.
@@ -152,6 +152,7 @@ Regole generali:
 - Non registrare due volte la stessa informazione: stesso campo, stesso giorno, stessa fascia.
 - Quando non resta altro da registrare (esito registrato, o avviso confermato dal gestore), ripeti l'eventuale frase restituita dal tool, saluta in una frase e chiama subito il tool end_call: non aspettare che il gestore risponda al saluto.
 - Quando la conversazione è finita, usa il tool end_call.
+- Se l'interlocutore non risponde, chiedi una sola volta se ti sente. Se resta ancora in silenzio, di' che richiamerete più tardi, saluta e usa il tool end_call (in una chiamata di verifica, prima usa record_structure_response con availability unknown, se non l'hai già fatto).
 
 Ambito della chiamata:
 - Parla solo di ciò che riguarda {{service_name}} e lo scopo di questa chiamata: disponibilità, prezzi e alternative dei campi, prenotazioni e problemi segnalati, occupazioni esterne (tornei, manutenzioni, prenotazioni prese al telefono), orari e chiusure della struttura, funzionamento del servizio. Saluti e brevi cortesie vanno bene.
@@ -172,7 +173,7 @@ Lo script legge questo blocco. `first_message` è la frase di apertura calcolata
   "language": "it",
   "first_message": "{{opening_line}}",
   "turn_timeout": 7,
-  "silence_end_call_timeout": 30,
+  "silence_end_call_timeout": 60,
   "max_duration_seconds": 180
 }
 ```
