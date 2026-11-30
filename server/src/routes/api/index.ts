@@ -3,7 +3,8 @@
  * qui sotto (`api.use("/chat", chatRouter)`): usa `requireUser` da src/http/auth.ts.
  */
 import { Router, type Express } from "express";
-import { eventsHandler } from "../../http/events";
+import { eventsHandler, presenceHandler } from "../../http/events";
+import { limiter } from "../../http/ratelimit";
 import type { AppOptions } from "../../http/options";
 import { authRouter } from "./auth";
 import { changesRouter } from "./changes";
@@ -19,6 +20,8 @@ export function mountApi(app: Express, opts: AppOptions): Router {
 
   // SSE fuori dai limitatori; richiede la sessione (401 altrimenti).
   api.get("/events", eventsHandler());
+  // la presenza e' un POST senza body: stessa protezione Origin delle altre scritture, con il suo limite per IP
+  api.post("/events/presence", limiter(opts.rateLimit, 60_000, 120), presenceHandler());
 
   api.use(fieldPhotosRouter()); // pubblico: foto dei campi
   api.use("/auth", authRouter(opts));

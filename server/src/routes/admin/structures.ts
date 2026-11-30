@@ -312,7 +312,8 @@ export function adminStructuresRouter(opts: AppOptions): Router {
     const managerUserId = before.managerUserId;
     let photoKeys: string[] = [];
     // runTx: deadlock retry; every field of the structure is locked (a request's target field is always in the same structure)
-    const deletedManager = await runTx(async ({ tx }) => {
+    const deletedManager = await runTx(async (c) => {
+      const { tx } = c;
       // stessa serializzazione dei commit di prenotazione: nessuna prenotazione nasce tra il controllo e la cancellazione
       const lockedFields = await tx.select({ id: fields.id }).from(fields).where(eq(fields.structureId, id));
       await lockFields(tx, lockedFields.map((f) => f.id));
@@ -334,7 +335,11 @@ export function adminStructuresRouter(opts: AppOptions): Router {
       await tx.delete(notices).where(eq(notices.structureId, id));
       await tx.delete(bookings).where(eq(bookings.structureId, id));
       await tx.delete(searchOptions).where(eq(searchOptions.structureId, id));
-      await tx.delete(availabilityChecks).where(eq(availabilityChecks.structureId, id));
+      const deletedChecks = await tx
+        .delete(availabilityChecks)
+        .where(eq(availabilityChecks.structureId, id))
+        .returning({ id: availabilityChecks.id, status: availabilityChecks.status });
+      for (const ch of deletedChecks) if (ch.status === "CHECKING") c.events.push({ type: "check.updated", structureId: id, checkId: ch.id });
       // la ricerca e' del giocatore e resta: perde solo il riferimento alla struttura
       await tx.update(searches).set({ effectiveFirstChoiceStructureId: null }).where(eq(searches.effectiveFirstChoiceStructureId, id));
       await tx.delete(slotStates).where(inArray(slotStates.fieldId, structureFields));

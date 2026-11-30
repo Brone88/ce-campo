@@ -211,6 +211,8 @@ export const CheckAnswerSchema = z.object({
   reason: z.enum(["external", "maintenance", "closure", "other"]).optional(),
   /** «yes» with several candidate fields: the field the gestore chose. */
   fieldId: z.string().uuid().optional(),
+  /** «no» only: a «sì» already given is not retracted (answer 409 stale). A «yes» ignores it. */
+  ifUnanswered: z.boolean().optional(),
 });
 export type CheckAnswer = z.infer<typeof CheckAnswerSchema>;
 

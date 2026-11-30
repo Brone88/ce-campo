@@ -23,6 +23,8 @@ export interface AnswerCheckInput {
   /** For "yes": the field the gestore chose (by id or by the stable `ord` of the buttons) when several are candidates. */
   fieldId?: string;
   fieldOrd?: number;
+  /** For "no": do not retract a «sì» already given (answer `stale`, reason `yes_given`). Ignored for "yes". */
+  ifUnanswered?: boolean;
   actor: Actor;
   idempotencyKey?: string;
 }

@@ -1,8 +1,10 @@
 /**
  * Web Push (docs/02 §4, 04 §6). `setupWebPush()` registra il sender reale nel hook `channels/push.ts`.
  * - Giocatore: il dispatcher dell'outbox chiama gia' `sendPush` per le notifiche player.* (sempre, anche con SSE aperto).
- * - Gestore: questo modulo ascolta il bus (`check.created`, `booking.committed`) e invia il push solo se l'utente non ha
- *   una connessione SSE attiva.
+ * - Gestore: questo modulo ascolta il bus. `booking.committed` e `move.requested`: push solo se l'utente non ha una
+ *   connessione SSE attiva. `check.created`: push solo se la verifica e' ancora in attesa e non iniziata (riletta prima di
+ *   ogni invio) e il portale non e' VISIBILE su nessun dispositivo dell'utente (`isVisible`, presenza di 45 s); connesso
+ *   ma nascosto, scaduto o senza id scheda vale come non visibile.
  * Senza VAPID_* e' un no-op: nessun sender registrato.
  */
 import { and, eq } from "drizzle-orm";
@@ -13,7 +15,7 @@ import { renderNotification } from "../channels/templates";
 import { sendPush, setPushSender, type PushPayload } from "../channels/push";
 import { bus, type RealtimeEvent } from "../domain/ports";
 import { recordUsage, runInOperation, type OperationContext } from "../metering";
-import { hasLiveConnection } from "./events";
+import { hasLiveConnection, isVisible } from "./events";
 
 export interface PushSubscriptionLike {
   endpoint: string;
@@ -72,7 +74,7 @@ async function onEvent(e: RealtimeEvent): Promise<void> {
       .from(c)
       .innerJoin(structures, eq(structures.id, c.structureId))
       .where(eq(c.id, e.checkId));
-    if (!row) return;
+    if (!row || row.c.status !== "CHECKING" || row.c.startAt <= new Date()) return;
     const r = renderNotification("check.request", {
       checkId: e.checkId,
       structureName: row.structureName,
@@ -82,7 +84,11 @@ async function onEvent(e: RealtimeEvent): Promise<void> {
     }, brand);
     const ctx = await operationFor("checkId", e.checkId, ["availability_check"]);
     for (const userId of await managersOf(e.structureId)) {
-      if (hasLiveConnection(userId)) continue;
+      if (isVisible(userId)) continue;
+      // right before sending: the check may have been answered or started while the previous manager was served
+      const [now] = await db.select({ status: c.status, startAt: c.startAt }).from(c).where(eq(c.id, e.checkId));
+      if (!now || now.status !== "CHECKING" || now.startAt <= new Date()) return;
+      if (isVisible(userId)) continue;
       await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 3).join(" · "), url: `/gestore/calendario?verifica=${e.checkId}`, tag: `check:${e.checkId}` }));
     }
   } else if (e.type === "move.requested") {

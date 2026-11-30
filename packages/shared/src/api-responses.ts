@@ -371,9 +371,7 @@ export type GestoreInviteInfo = z.infer<typeof GestoreInviteInfoSchema>;
 export const GestoreStructureResponseSchema = z.object({ structure: GestoreStructureSchema, fields: z.array(GestoreFieldSchema), callWindows: CallWindowsViewSchema });
 export type GestoreStructureResponse = z.infer<typeof GestoreStructureResponseSchema>;
 
-export const GestoreChecksResponseSchema = z.object({
-  checks: z.array(
-    z.object({
+export const GestoreCheckSchema = z.object({
       id: z.string().uuid(),
       status: z.string(),
       structureId: z.string(),
@@ -391,10 +389,16 @@ export const GestoreChecksResponseSchema = z.object({
       endAt: iso,
       requestedAt: iso,
       answer: z.enum(["yes", "no"]).nullable(),
-    }),
-  ),
+});
+export type GestoreCheck = z.infer<typeof GestoreCheckSchema>;
+export const GestoreChecksResponseSchema = z.object({
+  checks: z.array(GestoreCheckSchema),
+  /** Pending list only: how many pending checks there are in all (the list stops at 100). Older servers omit it. */
+  total: z.number().int().optional(),
 });
 export type GestoreChecksResponse = z.infer<typeof GestoreChecksResponseSchema>;
+export const GestoreCheckResponseSchema = z.object({ check: GestoreCheckSchema });
+export type GestoreCheckResponse = z.infer<typeof GestoreCheckResponseSchema>;
 export const CheckAnswerResponseSchema = z.object({
   status: z.enum(["applied", "duplicate"]),
   /** «Yes» recorded but the field is still to choose. */

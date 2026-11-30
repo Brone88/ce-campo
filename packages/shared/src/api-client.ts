@@ -63,6 +63,7 @@ import {
   GestoreBookingDetailSchema,
   GestoreBookingsResponseSchema,
   GestoreChannelsResponseSchema,
+  GestoreCheckResponseSchema,
   GestoreChecksResponseSchema,
   GestoreFieldSchema,
   GestoreStructureResponseSchema,
@@ -256,6 +257,7 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     },
     deleteFieldPhoto: (id: string) => del(`/api/gestore/fields/${id}/photo`, GestoreFieldResponse),
     checks: (status?: "pending" | "answered" | "all") => get("/api/gestore/checks", GestoreChecksResponseSchema, { status }),
+    check: (id: string) => get(`/api/gestore/checks/${id}`, GestoreCheckResponseSchema),
     answerCheck: (id: string, b: CheckAnswer, idempotencyKey?: string) => post(`/api/gestore/checks/${id}/answer`, CheckAnswerResponseSchema, b, idem(idempotencyKey)),
     createExternalEvent: (b: ExternalEventInput) => post("/api/gestore/external-events", ExternalEventResponseSchema, b),
     updateExternalEvent: (id: string, b: Partial<Omit<ExternalEventInput, "fieldId">>) => patch(`/api/gestore/external-events/${id}`, ExternalEventResponseSchema.partial(), b),
@@ -320,7 +322,9 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     gestore,
     admin,
     /** URL dell'SSE `GET /api/events` (EventSource con `withCredentials`). */
-    eventsUrl: () => `${base}/api/events`,
+    eventsUrl: (tab?: string) => `${base}/api/events${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`,
+    /** URL di `POST /api/events/presence` (senza body): il web lo chiama con `sendBeacon` o `fetch`. */
+    presenceUrl: (tab: string, visible: boolean) => `${base}/api/events/presence?tab=${encodeURIComponent(tab)}&visible=${visible ? 1 : 0}`,
   };
 }
 export type ApiClient = ReturnType<typeof createApiClient>;

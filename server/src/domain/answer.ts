@@ -91,6 +91,7 @@ async function resolveYes(
     payload: { answer: "yes", channel: by.channel, fieldId: chosen.fieldId, from: null, to: null, reason },
   });
   c.after.push(() => finishCheckOp(check.id, "completed"));
+  c.events.push({ type: "check.updated", structureId: check.structureId, checkId: check.id });
 
   // VERIFIED_FREE: free at the moment of the answer, NOT reserved (docs/01 §0.2); the others go back to UNKNOWN
   await upsertSlot(tx, chosen.fieldId, check.startAt, check.endAt, { state: "VERIFIED_FREE", source: "check", sourceRef: check.id });
@@ -144,6 +145,7 @@ export async function settleYesPool(checkId: string): Promise<void> {
     await lockFields(tx, lockSet);
     const [check] = await tx.select().from(availabilityChecks).where(eq(availabilityChecks.id, checkId)).for("update");
     if (!check || check.status !== "CHECKING" || !check.yesAt) return;
+    if (check.startAt <= new Date()) return; // the slot started while waiting for the locks: no late booking
     const live = await liveCandidates(tx, check);
     const pool = await wantedCandidates(tx, check, live);
     if (pool.length !== 1) return;
@@ -184,11 +186,9 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
         const pool = await wantedCandidates(tx, check, live);
         if (pool.length === 1) {
           // the wanted fields shrank to one since the yes: that field is the answer, no need to ask again
-          const [fresh] = await tx.select().from(availabilityChecks).where(eq(availabilityChecks.id, check.id)).for("update");
-          if (fresh && fresh.status === "CHECKING") {
-            const booked = await resolveYes(c, fresh, pool[0]!, { userId: input.actor.userId, role: input.actor.role, channel: input.actor.channel }, null, inConversation);
-            return { status: "applied", ...(booked ? { booked } : {}) };
-          }
+          // `check` is the row locked by the caller: nothing else moves it here
+          const booked = await resolveYes(c, check, pool[0]!, { userId: input.actor.userId, role: input.actor.role, channel: input.actor.channel }, null, inConversation);
+          return { status: "applied", ...(booked ? { booked } : {}) };
         }
         const choices = pool.length ? pool : live;
         // never an empty picker: nothing left to choose among means the yes no longer holds
@@ -200,13 +200,21 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
       return { status: "duplicate", ...(booked ? { booked } : {}) };
     };
 
-    if (!(await claimKey(tx, key, "answerCheck"))) {
-      const [seen] = await tx.select().from(availabilityChecks).where(eq(availabilityChecks.id, input.checkId));
-      return seen ? duplicate(seen) : ({ status: "duplicate" } as AnswerCheckResult);
+    // the check row comes right after the field locks (never the other way round) and BEFORE the idempotency key:
+    // a refusal below must not use the key up, and the replay branch sees the locked row
+    const [check] = await tx.select().from(availabilityChecks).where(eq(availabilityChecks.id, input.checkId)).for("update");
+    if (!check) {
+      return (await claimKey(tx, key, "answerCheck")) ? ({ status: "rejected", reason: "not_found" } as AnswerCheckResult) : ({ status: "duplicate" } as AnswerCheckResult);
+    }
+    if (check.status === "CHECKING") {
+      // the clock is read after the locks: the slot may have started while this answer waited for them
+      if (check.startAt <= new Date()) return { status: "stale", reason: "slot_started" } as AnswerCheckResult;
+      // a «no» from a screen that never saw the yes does not retract it
+      if (input.answer === "no" && input.ifUnanswered && check.yesAt) return { status: "stale", reason: "yes_given" } as AnswerCheckResult;
     }
 
-    const [check] = await tx.select().from(availabilityChecks).where(eq(availabilityChecks.id, input.checkId)).for("update");
-    if (!check) return { status: "rejected", reason: "not_found" } as AnswerCheckResult;
+    if (!(await claimKey(tx, key, "answerCheck"))) return duplicate(check);
+
     if (check.status !== "CHECKING") {
       // repeated callback with the same answer = duplicate; anything else arrives after newer events = stale
       if (check.status === "ANSWERED" && check.answer === input.answer) {
@@ -261,6 +269,7 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
         payload: { answer: "no", channel: input.actor.channel, from: applyFrom, to: applyTo, reason: input.reason ?? null, fieldIds: live.map((l) => l.fieldId) },
       });
       c.after.push(() => finishCheckOp(check.id, "completed"));
+      c.events.push({ type: "check.updated", structureId: check.structureId, checkId: check.id });
       for (const cand of live) {
         await markBusy(c, {
           fieldId: cand.fieldId,
@@ -330,6 +339,7 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
       });
       c.after.push(() => scheduler.scheduleCheckFallback(check.id, fallbackAt));
       c.after.push(() => publishCheckProgress(check.id)); // «campo libero · in attesa di sapere quale»
+      c.events.push({ type: "check.updated", structureId: check.structureId, checkId: check.id });
       return { status: "applied", needsField: await needsFieldOf(tx, check, pool) } as AnswerCheckResult;
     }
 

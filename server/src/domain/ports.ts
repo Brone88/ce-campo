@@ -96,6 +96,8 @@ export type RealtimeEvent =
   | { type: "option.updated"; userId: string; searchId: string; optionId: string }
   | { type: "booking.committed"; userId: string; bookingId: string; structureId: string; silent?: boolean }
   | { type: "check.created"; structureId: string; checkId: string }
+  /** A check left CHECKING (answered, cancelled, expired, deleted) or got a «sì» awaiting its field: the portal refetches. */
+  | { type: "check.updated"; structureId: string; checkId: string }
   /** A move request was asked of the structure (web push to the gestore, like a check). */
   | { type: "move.requested"; structureId: string; requestId: string }
   | { type: "calendar.updated"; structureId: string; fieldId: string }

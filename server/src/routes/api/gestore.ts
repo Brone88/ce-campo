@@ -23,6 +23,7 @@ import {
   PhoneOtpVerifySchema,
   StructureUpdateSchema,
   GestoreMoveRequestSchema,
+  type GestoreCheck,
 } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
 import { bookingNoticeFor } from "../../channels/booking-notice";
@@ -306,19 +307,39 @@ export function gestoreRouter(opts: AppOptions): Router {
   r.get("/checks", async (req, res) => {
     const ids = req.user!.structureIds;
     const status = queryStr(req, "status") ?? "pending";
-    if (!ids.length) return void res.json({ checks: [] });
+    const pending = status !== "all" && status !== "answered";
+    if (!ids.length) return void res.json({ checks: [], ...(pending ? { total: 0 } : {}) });
+    const where = and(
+      inArray(availabilityChecks.structureId, ids),
+      status === "all" ? undefined : status === "answered" ? eq(availabilityChecks.status, "ANSWERED") : and(eq(availabilityChecks.status, "CHECKING"), gt(availabilityChecks.startAt, new Date())),
+    );
     const rows = await db
       .select({ c: availabilityChecks, structureName: structures.name })
       .from(availabilityChecks)
       .innerJoin(structures, eq(structures.id, availabilityChecks.structureId))
-      .where(
-        and(
-          inArray(availabilityChecks.structureId, ids),
-          status === "all" ? undefined : status === "answered" ? eq(availabilityChecks.status, "ANSWERED") : eq(availabilityChecks.status, "CHECKING"),
-        ),
-      )
+      .where(where)
       .orderBy(asc(availabilityChecks.startAt))
       .limit(100);
+    // the list stops at 100: the bell shows the real count
+    const [{ total } = { total: 0 }] = pending ? await db.select({ total: sql<number>`count(*)::int` }).from(availabilityChecks).where(where) : [];
+    res.json({ checks: await checkViews(rows), ...(pending ? { total } : {}) });
+  });
+
+  r.get("/checks/:id", async (req, res) => {
+    const checkId = uuidParam(req, "id");
+    const [row] = await db
+      .select({ c: availabilityChecks, structureName: structures.name })
+      .from(availabilityChecks)
+      .innerJoin(structures, eq(structures.id, availabilityChecks.structureId))
+      .where(eq(availabilityChecks.id, checkId));
+    if (!row) throw httpError(404, "not_found");
+    assertOwned(req, row.c.structureId);
+    const [check] = await checkViews([row]);
+    res.json({ check });
+  });
+
+  /** Anonymous check rows with their candidates and the fields somebody still wants (list and single read). */
+  async function checkViews(rows: Array<{ c: typeof availabilityChecks.$inferSelect; structureName: string }>): Promise<GestoreCheck[]> {
     const cands = rows.length
       ? await db
           .select({ checkId: availabilityCheckFields.checkId, fieldId: availabilityCheckFields.fieldId, name: fields.name, ord: availabilityCheckFields.ord, droppedAt: availabilityCheckFields.droppedAt })
@@ -338,8 +359,7 @@ export function gestoreRouter(opts: AppOptions): Router {
       poolOf.set(x.c.id, new Set(pool.map((p) => p.fieldId)));
     }
     // Domanda anonima: nessun dato del giocatore (docs/03 §2).
-    res.json({
-      checks: rows.map((x) => ({
+    return rows.map((x) => ({
         id: x.c.id,
         status: x.c.status,
         structureId: x.c.structureId,
@@ -353,9 +373,8 @@ export function gestoreRouter(opts: AppOptions): Router {
         endAt: x.c.endAt.toISOString(),
         requestedAt: x.c.requestedAt.toISOString(),
         answer: x.c.answer,
-      })),
-    });
-  });
+      }));
+  }
 
   r.post("/checks/:id/answer", async (req, res) => {
     const checkId = uuidParam(req, "id");
@@ -370,6 +389,7 @@ export function gestoreRouter(opts: AppOptions): Router {
       busyTo: b.busyTo ? new Date(b.busyTo) : undefined,
       reason: b.reason,
       fieldId: b.fieldId,
+      ifUnanswered: b.ifUnanswered,
       actor: actorOf(req),
       idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
     });

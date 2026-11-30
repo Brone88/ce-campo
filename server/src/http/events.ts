@@ -1,14 +1,41 @@
 /**
  * Realtime: GET /api/events (SSE) sull'event bus del dominio (docs/04 §6).
  * Ogni connessione riceve solo gli eventi del proprio utente (giocatore per userId, gestore per strutture).
+ * Presenza: ogni scheda puo' dichiarare con `POST /api/events/presence` che il portale e' visibile (45 s); lo stato sta
+ * sulla connessione, in memoria (un solo processo API), e decide il push delle verifiche.
  */
 import type { Request, RequestHandler, Response } from "express";
 import type { SessionUser } from "./auth";
 import { bus, type RealtimeEvent } from "../domain/ports";
 
 export const HEARTBEAT_MS = 25_000;
+/** Per quanto tempo una dichiarazione «visibile» vale senza essere rinnovata. */
+export const VISIBLE_TTL_MS = 45_000;
 
-const connections = new Map<string, Set<Response>>();
+interface Conn {
+  res: Response;
+  /** UUID della scheda (facoltativo). */
+  tab: string | undefined;
+  /** Epoch ms fino a cui la scheda conta come visibile; 0 = non visibile. */
+  visibleUntil: number;
+}
+const connections = new Map<string, Set<Conn>>();
+
+let clock: () => number = Date.now;
+/** Solo test: orologio iniettato per la scadenza della presenza. */
+export function setPresenceClock(fn: (() => number) | null): void {
+  clock = fn ?? Date.now;
+}
+
+const TAB_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const tabOf = (v: unknown): string | undefined => (typeof v === "string" && TAB_RE.test(v) ? v.toLowerCase() : undefined);
+
+/** true se almeno una connessione aperta dell'utente e' dichiarata visibile e non scaduta. */
+export function isVisible(userId: string): boolean {
+  const now = clock();
+  for (const conn of connections.get(userId) ?? []) if (conn.visibleUntil > now) return true;
+  return false;
+}
 
 /** true se l'utente ha almeno una connessione SSE aperta (decide il Web Push, docs/04 §6). */
 export function hasLiveConnection(userId: string): boolean {
@@ -35,6 +62,7 @@ export function deliversTo(user: SessionUser, e: RealtimeEvent): boolean {
     case "notice.updated":
       return true;
     case "check.created":
+    case "check.updated":
     case "move.requested":
     case "calendar.updated":
       return mine(e.structureId);
@@ -57,7 +85,9 @@ export function eventsHandler(opts: { heartbeatMs?: number } = {}): RequestHandl
 
     let set = connections.get(user.id);
     if (!set) connections.set(user.id, (set = new Set()));
-    set.add(res);
+    // a new connection always starts as not visible, whatever its tab said before
+    const conn: Conn = { res, tab: tabOf(req.query.tab), visibleUntil: 0 };
+    set.add(conn);
 
     let seq = 0;
     const unsubscribe = bus.subscribe((e) => {
@@ -70,10 +100,29 @@ export function eventsHandler(opts: { heartbeatMs?: number } = {}): RequestHandl
     const cleanup = () => {
       clearInterval(timer);
       unsubscribe();
-      set.delete(res);
-      if (set.size === 0) connections.delete(user.id);
+      set.delete(conn);
+      if (set.size === 0 && connections.get(user.id) === set) connections.delete(user.id);
     };
     req.on("close", cleanup);
     res.on("error", cleanup);
+  };
+}
+
+/** POST /api/events/presence?tab=<uuid>&visible=1|0 (senza body): la scheda dichiara se il portale e' visibile. */
+export function presenceHandler(): RequestHandler {
+  return (req: Request, res: Response) => {
+    const user = req.user;
+    if (!user) return void res.status(401).json({ error: "unauthenticated" });
+    const tab = tabOf(req.query.tab);
+    const visible = req.query.visible;
+    if (!tab || (visible !== "1" && visible !== "0")) return void res.status(400).json({ error: "invalid_query" });
+    let found = false;
+    for (const conn of connections.get(user.id) ?? []) {
+      if (conn.tab !== tab || conn.res.writableEnded || conn.res.destroyed) continue;
+      conn.visibleUntil = visible === "1" ? clock() + VISIBLE_TTL_MS : 0;
+      found = true;
+    }
+    if (!found) return void res.status(409).json({ error: "no_connection" });
+    res.status(204).end();
   };
 }

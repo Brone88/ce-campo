@@ -360,6 +360,7 @@ async function expireCheck(checkId: string) {
       .where(and(eq(availabilityChecks.id, checkId), eq(availabilityChecks.status, "CHECKING")))
       .returning();
     if (!ch) return;
+    c.events.push({ type: "check.updated", structureId: ch.structureId, checkId });
     await cancelCheckOutbox(tx, [checkId], "expired");
     await queueGroupsAt(c, ch);
     // every candidate goes back to UNKNOWN (guarded: only the rows this check still owns)

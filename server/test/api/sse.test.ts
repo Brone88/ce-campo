@@ -171,7 +171,7 @@ describe("SSE /api/events", () => {
 });
 
 describe("Web Push for the gestore", () => {
-  it("pushes check.created to the gestore only when he has no live SSE connection", async () => {
+  it("pushes check.created to the gestore unless the portal is visible (a connected but hidden portal still gets it)", async () => {
     const sent: Array<{ endpoint: string; payload: Record<string, string> }> = [];
     setWebPushTransport(async (sub, payload) => {
       sent.push({ endpoint: sub.endpoint, payload: JSON.parse(payload) as Record<string, string> });
@@ -193,14 +193,14 @@ describe("Web Push for the gestore", () => {
       expect(sent[0]).toMatchObject({ endpoint });
       expect(sent[0]!.payload.title).toBe("Verifica disponibilità");
 
-      // con SSE aperto: nessun push aggiuntivo
+      // SSE aperto ma portale non dichiarato visibile: il push parte comunque (connesso non vuol dire visibile).
+      // Il caso «visibile = nessun push» e' in presence.test.ts
       const live = await openSse(srv.base, s.gestoreId);
       await waitFor(() => (hasLiveConnection(s.gestoreId) ? true : undefined));
       const before = sent.length;
       await search(p2.id, slot(51));
       await waitFor(() => (live.events.some((e) => e.event === "check.created") ? true : undefined));
-      await sleep(150);
-      expect(sent.length).toBe(before);
+      await waitFor(() => (sent.length > before ? true : undefined));
       live.close();
 
       // il push registra l'ultimo invio riuscito

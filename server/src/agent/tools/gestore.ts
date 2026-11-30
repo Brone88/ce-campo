@@ -120,7 +120,7 @@ export const gestoreTools = [
       const c = checks.find((x) => x.id === a.check_id);
       if (!c) return { status: "not_found_or_not_pending" };
       if (a.answer === "no" && !(a.busy_from_time && a.busy_to_time)) {
-        t.widgets.push(intervalPicker(t, c));
+        t.widgets.push(intervalPicker(t, c, { retract: Boolean(c.yesAt) }));
         return { status: "interval_needed", hint: "chiedi all'utente l'intervallo occupato e il motivo (selettore mostrato)" };
       }
       let busyFrom: Date | undefined;

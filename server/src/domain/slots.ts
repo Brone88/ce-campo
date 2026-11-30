@@ -370,6 +370,7 @@ export async function cancelChecks(
     if (!done) continue;
     await resetCandidateSlots(tx, done);
     await queueGroupsAt(c, done);
+    c.events.push({ type: "check.updated", structureId: done.structureId, checkId: done.id });
     cancelled.push(done);
   }
   const ids = cancelled.map((x) => x.id);
@@ -423,6 +424,7 @@ export async function cancelOrphanChecks(c: Ctx, fieldId: string, start: Date, e
     await cancelCheckOutbox(tx, [id], "no_waiting_search");
     await resetCandidateSlots(tx, done);
     await queueGroupsAt(c, done);
+    c.events.push({ type: "check.updated", structureId: done.structureId, checkId: done.id });
     cancelled.push(done);
   }
   return cancelled;

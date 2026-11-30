@@ -9,6 +9,7 @@ import { base32Decode, hotp, totp, verifyTotp } from "../../src/http/totp";
 import { eq, inArray } from "drizzle-orm";
 import { insertActiveLink, revokeLink } from "../../src/channels/linking/links";
 import { resolvePreferredChannel } from "../../src/domain/channels";
+import { bus } from "../../src/domain/ports";
 import { app, as, closeDb, db, lastPhoneCode, plus, slot, World } from "./helpers";
 
 afterAll(closeDb);
@@ -473,6 +474,21 @@ describe("admin: eliminazione struttura e gestore", () => {
     expect(await db.select().from(structures).where(eq(structures.id, x.s.id))).toHaveLength(1);
     expect(await db.select().from(users).where(eq(users.id, x.s.gestoreId))).toHaveLength(1);
     expect(await db.select().from(bookings).where(eq(bookings.id, x.booking.id))).toHaveLength(1);
+  });
+
+  it("deleting a structure emits check.updated only for its CHECKING checks, with that structure", async () => {
+    const agent = await adminAgent();
+    const x = await seed(new World(), new Date(Date.now() - 7 * 86400_000), "BOOKED");
+    const [done] = await db.insert(availabilityChecks).values({ structureId: x.s.id, footballType: 5, status: "ANSWERED", answer: "no", startAt: slot(40), endAt: plus(slot(40), 90) }).returning();
+    const seen: Array<{ type: string; structureId?: string; checkId?: string }> = [];
+    const off = bus.subscribe((e) => seen.push(e as never));
+    try {
+      expect((await agent.delete(`/admin/api/structures/${x.s.id}`)).status).toBe(204);
+    } finally {
+      off();
+    }
+    const mine = seen.filter((e) => e.type === "check.updated" && (e.checkId === x.chk.id || e.checkId === done!.id));
+    expect(mine).toEqual([{ type: "check.updated", structureId: x.s.id, checkId: x.chk.id }]);
   });
 
   it("a future CANCELLED booking does not block", async () => {

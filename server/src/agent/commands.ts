@@ -650,7 +650,8 @@ export async function attachGestoreOp(t: TurnCtx, ref: { checkId?: string; child
   else await t.meter.attachToGestoreCommand();
 }
 
-export function intervalPicker(t: TurnCtx, check: { id: string; fieldName: string; startAt: Date; endAt: Date }): ChatWidget {
+/** `retract`: the gestore asked in writing to take his «sì» back, so the picker's «no» may do it (portal only). */
+export function intervalPicker(t: TurnCtx, check: { id: string; fieldName: string; startAt: Date; endAt: Date }, opts: { retract?: boolean } = {}): ChatWidget {
   return {
     type: "interval_picker",
     title: t.c.title.occupiedInterval,
@@ -663,7 +664,7 @@ export function intervalPicker(t: TurnCtx, check: { id: string; fieldName: strin
       { value: "maintenance", label: t.c.label.reasonMaintenance, selected: false },
       { value: "closure", label: t.c.label.reasonClosure, selected: false },
     ],
-    actions: [t.act(t.c.label.registerUnavailable, "primary", "check_busy_confirm", { checkId: check.id })],
+    actions: [t.act(t.c.label.registerUnavailable, "primary", "check_busy_confirm", { checkId: check.id, ...(opts.retract ? { retract: true } : {}) })],
   };
 }
 
@@ -671,7 +672,7 @@ const REASON_MAP = { external: "external", maintenance: "maintenance", closure: 
 
 export async function answerCheckCmd(
   t: TurnCtx,
-  p: { checkId: string; answer: "yes" | "no"; fieldId?: string; busyFrom?: Date; busyTo?: Date; reason?: keyof typeof REASON_MAP; idempotencyKey?: string; noInterval?: boolean },
+  p: { checkId: string; answer: "yes" | "no"; fieldId?: string; busyFrom?: Date; busyTo?: Date; reason?: keyof typeof REASON_MAP; idempotencyKey?: string; noInterval?: boolean; ifUnanswered?: boolean },
 ): Promise<{ status: string; ok: boolean; text: string; done?: boolean; choices?: Array<{ field_id: string; name: string }> }> {
   const res = await t.meter.domain(() =>
     domainCommands.answerCheck({
@@ -681,6 +682,7 @@ export async function answerCheckCmd(
       busyFrom: p.busyFrom,
       busyTo: p.busyTo,
       reason: p.reason ? REASON_MAP[p.reason] : undefined,
+      ifUnanswered: p.ifUnanswered,
       actor: actorOf(t),
       idempotencyKey: p.idempotencyKey,
     }),
@@ -1279,6 +1281,8 @@ export async function executeCommand(
         const checks = await pendingChecks(t.user.structureIds);
         const c = checks.find((x) => x.id === s("checkId"));
         if (!c) return { text: t.c.text.stale };
+        // portal: a «sì» given since this button was saved is not retracted by it
+        if (t.channel === "pwa" && c.yesAt) return { text: t.c.text.stale };
         t.widgets.push(intervalPicker(t, c));
         return { text: "Capito, aggiorniamo." };
       }
@@ -1309,6 +1313,8 @@ export async function executeCommand(
         busyFrom: inp.from ? new Date(inp.from) : c.startAt,
         busyTo: inp.to ? new Date(inp.to) : c.endAt,
         reason: inp.reason ?? "external",
+        // portal only; pickers saved before this flag existed (and WhatsApp/Telegram) keep or get the right rule
+        ...(t.channel === "pwa" && args.retract !== true ? { ifUnanswered: true } : {}),
         idempotencyKey: extra.actionId ? `chat:${extra.actionId}` : undefined,
       });
       return { text: r.text, done: r.ok };
