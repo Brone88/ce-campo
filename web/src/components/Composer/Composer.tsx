@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
 import { Icon } from "../Icon/Icon";
@@ -11,15 +11,19 @@ interface ComposerProps {
   disabled?: boolean;
   /** Sostituisce il segnaposto della variante (es. «Comunica una variazione…» del gestore). */
   placeholder?: string;
+  /** Testo con cui parte il campo (bozza conservata altrove). Letto solo al montaggio. */
+  initialText?: string;
+  /** Avvisata a ogni cambio del testo (e al montaggio): chi la passa tiene la bozza. Deve essere stabile. */
+  onTextChange?: (text: string) => void;
 }
 
 /** Dove `field-sizing: content` manca, l'altezza segue `scrollHeight` (il tetto di 3 righe resta nel CSS). */
 const autoSizes = typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content");
 
 /** «Area inferiore»: composer persistente. */
-export function Composer({ onSubmit, variant = "default", disabled, placeholder: custom }: ComposerProps) {
+export function Composer({ onSubmit, variant = "default", disabled, placeholder: custom, initialText, onTextChange }: ComposerProps) {
   const t = useCopy();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText ?? "");
   const field = useRef<HTMLTextAreaElement>(null);
   const placeholder = custom ?? (variant === "info" ? t("composer.placeholderInfo") : t("composer.placeholder"));
 
@@ -30,6 +34,11 @@ export function Composer({ onSubmit, variant = "default", disabled, placeholder:
     onSubmit?.(value);
     setText("");
   };
+
+  // Anche quando la callback compare dopo (si passa da una larghezza all'altra) la bozza riceve il testo di adesso.
+  useEffect(() => {
+    onTextChange?.(text);
+  }, [text, onTextChange]);
 
   useLayoutEffect(() => {
     const el = field.current;

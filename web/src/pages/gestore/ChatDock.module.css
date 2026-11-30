@@ -1,0 +1,34 @@
+/* Chat fissa del gestore (da 1280px). Altezza dalla finestra; le tre righe le decide la griglia. */
+.dock {
+  position: fixed;
+  inset-block: 0;
+  right: 0;
+  display: grid;
+  grid-template-rows: var(--height-header) minmax(0, 1fr) auto;
+  width: var(--width-dock);
+  border-left: 1px solid var(--color-rule);
+  background: var(--color-bg);
+}
+
+/* La riga è alta come l'intestazione della pagina: il bordo sta dentro, alla stessa altezza del suo divisore. */
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-inline: var(--gutter);
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+}
+
+.head > button {
+  flex-shrink: 0;
+  margin-left: auto;
+}

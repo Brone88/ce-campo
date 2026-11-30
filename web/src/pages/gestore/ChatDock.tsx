@@ -1,0 +1,41 @@
+import { useId, useRef } from "react";
+import { Composer } from "../../components/Composer/Composer";
+import { ChatThread } from "../../core/chat/ChatThread";
+import { useChatController } from "../../core/chat/useChatController";
+import { useCopy } from "../../lib/useCopy";
+import chatStyles from "../../core/chat/Chat.module.css";
+import { useDock, useDraftProps } from "../../core/chat/dockContext";
+import { GestoreEmptyState } from "./GestoreEmptyState";
+import screenStyles from "../../components/Screen/Screen.module.css";
+import styles from "./ChatDock.module.css";
+
+/** Chat fissa a destra (da 1280px): la stessa conversazione della chat grande, accanto alla pagina. Invia senza cambiare pagina. */
+export function ChatDock() {
+  const t = useCopy();
+  const titleId = useId();
+  const body = useRef<HTMLDivElement>(null);
+  const chat = useChatController({ variant: "gestore", scroller: body });
+  const draft = useDraftProps(true);
+  const { draft: shared } = useDock();
+  const { history, messages, visiblePending, send, ready, busy, setConfirmReset } = chat;
+  // con un invio in corso (anche avviato prima di un rimontaggio) la chat non è vuota
+  const empty = history.isSuccess && messages.length === 0 && visiblePending.length === 0 && !busy;
+
+  return (
+    <aside className={styles.dock} aria-labelledby={titleId}>
+      <div className={styles.head}>
+        <h2 id={titleId} className={styles.title}>
+          {t("chat.heading")}
+        </h2>
+        <button type="button" className={chatStyles.newChat} onClick={() => setConfirmReset(true)} disabled={busy}>
+          {t("chat.newChat")}
+        </button>
+      </div>
+      {/* Come il contenuto di una pagina: stessi spazi, stato vuoto al centro, scroll proprio. */}
+      <div ref={body} className={screenStyles.content}>
+        <ChatThread chat={chat} intro={<GestoreEmptyState visible={ready && empty} level={3} />} />
+      </div>
+      <Composer onSubmit={(text) => { if (shared) shared.current = ""; send(text); }} placeholder={t("gestore.home.comunica-una-variazione")} {...draft} />
+    </aside>
+  );
+}

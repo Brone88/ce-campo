@@ -7,6 +7,7 @@ import { Composer } from "../components/Composer/Composer";
 import { Screen } from "../components/Screen/Screen";
 import { useMe } from "../core/session";
 import { Bell } from "./gestore/Bell";
+import { useDock } from "../core/chat/dockContext";
 import { PlayerBell } from "./player/PlayerBell";
 
 interface FrameProps {
@@ -27,10 +28,12 @@ export function PlayerFrame({ composer = false, tabs, children }: FrameProps & {
 
 export function GestoreFrame({ composer = false, width, children }: FrameProps & { width?: "column" | "wide" }) {
   const navigate = useNavigate();
+  // con la chat fissa (da 1280px) il composer è quello della chat: la pagina non ne ha uno suo
+  const { docked } = useDock();
   // il composer fuori dalla chat porta il messaggio nella stessa conversazione e vi apre la chat
   const send = (text: string) => void chatApi.post({ text }).finally(() => navigate("/gestore"));
   return (
-    <Screen header={<AppHeader variant="gestore" bell={<Bell />} />} composer={composer !== false && <Composer variant={composer} onSubmit={send} />} nav={<BottomNav variant="gestore" />} shell="gestore" width={width}>
+    <Screen header={<AppHeader variant="gestore" bell={<Bell />} />} composer={composer !== false && !docked && <Composer variant={composer} onSubmit={send} />} nav={<BottomNav variant="gestore" />} shell="gestore" width={width} docked={docked}>
       {children}
     </Screen>
   );

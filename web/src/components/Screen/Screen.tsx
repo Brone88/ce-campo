@@ -12,11 +12,13 @@ interface ScreenProps {
   shell?: "gestore";
   /** Larghezza della colonna nella shell: `wide` per Calendario e Notifiche. */
   width?: "column" | "wide";
+  /** Da 1280px lascia a destra lo spazio della chat fissa. Solo nella shell gestore. */
+  docked?: boolean;
 }
 
 /** Intestazione fissa, contenuto scorrevole, area inferiore persistente (composer e navigazione). */
-export function Screen({ header, composer, nav, children, shell, width = "column" }: ScreenProps) {
-  const className = cx(styles.screen, shell === "gestore" && styles.gestore, shell === "gestore" && width === "wide" && styles.wide);
+export function Screen({ header, composer, nav, children, shell, width = "column", docked = false }: ScreenProps) {
+  const className = cx(styles.screen, shell === "gestore" && styles.gestore, shell === "gestore" && width === "wide" && styles.wide, shell === "gestore" && docked && styles.docked);
   return (
     <div className={className}>
       {header}

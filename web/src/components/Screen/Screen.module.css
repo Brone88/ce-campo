@@ -91,3 +91,10 @@
     scrollbar-gutter: stable;
   }
 }
+
+/* Chat fissa del gestore (da 1280px): è `position: fixed`, la shell le lascia lo spazio a destra. */
+@media (min-width: 1280px) {
+  .gestore.docked {
+    padding-right: var(--width-dock);
+  }
+}

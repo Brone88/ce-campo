@@ -4,6 +4,7 @@ import { ToastProvider } from "./components/Toast/Toast";
 import { RequireAccess, type Access } from "./core/session";
 import { routes } from "./routes";
 import { StubPage } from "./pages/StubPage";
+import { ChatDockLayout } from "./pages/gestore/ChatDockLayout";
 
 const GUARDED: Access[] = ["guest", "any", "player", "gestore"];
 
@@ -29,10 +30,14 @@ export function buildRoutes(): RouteObject[] {
       element: <Root />,
       children: [
         ...routes.filter((r) => !r.access).map((r) => ({ path: r.path, element: r.element })),
-        ...GUARDED.map((access) => ({
-          element: <RequireAccess access={access} />,
-          children: routes.filter((r) => r.access === access).map((r) => ({ path: r.path, element: r.element })),
-        })),
+        ...GUARDED.map((access) => {
+          const pages = routes.filter((r) => r.access === access).map((r) => ({ path: r.path, element: r.element }));
+          return {
+            element: <RequireAccess access={access} />,
+            // la chat fissa del gestore sta in un layout senza path: resta montata tra le pagine (bozza, invio in corso)
+            children: access === "gestore" ? [{ element: <ChatDockLayout />, children: pages }] : pages,
+          };
+        }),
         { path: "*", element: <StubPage frame="player" title="page.soon" /> },
       ],
     },

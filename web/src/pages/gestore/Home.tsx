@@ -1,7 +1,6 @@
 import { useId } from "react";
 import { Navigate } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ChatEmptyState } from "../../components/ChatEmptyState/ChatEmptyState";
 import { DeletionCancelledNote } from "../../components/AccountDeletion/AccountDeletion";
 import { api } from "../../core/api";
 import { useMe } from "../../core/session";
@@ -9,6 +8,7 @@ import { ChatView } from "../../core/chat/ChatView";
 import { useCopy } from "../../lib/useCopy";
 import g from "./Gestore.module.css";
 import { Bell } from "./Bell";
+import { GestoreEmptyState } from "./GestoreEmptyState";
 import { GK, useActiveStructure } from "./hooks";
 import { SERVICE_BADGE, SHOWS_DAYS } from "./service";
 
@@ -30,16 +30,9 @@ function TrialNotice({ s }: { s: ServiceState | undefined }) {
 }
 
 function Intro({ empty, settled, service }: { empty: boolean; settled: boolean; service: ServiceState | undefined }) {
-  const t = useCopy();
   return (
     <>
-      <ChatEmptyState
-        visible={settled && empty}
-        className={g.emptyState}
-        eyebrow={t("gestore.home.emptyEyebrow")}
-        title={t("gestore.home.emptyTitle")}
-        lede={t("gestore.home.emptyLede")}
-      />
+      <GestoreEmptyState visible={settled && empty} className={g.emptyState} />
       {settled && (
         <div className={g.stack}>
           <DeletionCancelledNote />

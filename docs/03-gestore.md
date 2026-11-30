@@ -6,7 +6,7 @@
 - `01-flusso-prenotazione.md` §4, §6, §7, §8;
 - decisioni D1, D2, D7, D12, D22 in `00-decisioni.md`.
 
-Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'interfaccia è la stessa PWA, con navigazione **Chat · Calendario · Account**. Nella vista gestore l'header mostra «GESTORE». Il contatore consumi e crediti del design **non** c'è (D19): i costi si vedono solo nel report admin.
+Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'interfaccia è la stessa PWA, con navigazione **Chat · Calendario · Account** (in basso; da 1024px a sinistra, e da 1280px con la chat fissa a destra: D41). Nella vista gestore l'header mostra «GESTORE». Il contatore consumi e crediti del design **non** c'è (D19): i costi si vedono solo nel report admin.
 
 ## 1. Registrazione, struttura e campi (UC27)
 
@@ -126,6 +126,7 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 
 **Viste**
 - Giorno e Settimana per campo, con la selezione «Campo: … ▾» e la navigazione «‹ Oggi ›».
+- Su desktop (D41) gli strumenti stanno su due righe se il contenuto ha almeno 600px utili. Azioni sulla selezione e deleghe attive stanno a destra della griglia con uno schermo di almeno 1280px e almeno 900px utili; altrimenti restano sotto.
 - Sette stati distinguibili per testo e simbolo:
 
 | Simbolo e testo | Stato |
@@ -182,8 +183,10 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 ## 9. Chat del gestore (UC18)
 
 - Chat con la card del servizio (prova). A chat vuota (#84) lo stato vuoto con l'illustrazione del libro mastro, occhiello «AL CALENDARIO PENSO IO», titolo «Che variazione segniamo?» e «Dimmi cosa è occupato o cosa mi affidi. Ti chiedo conferma e aggiorno il calendario.», che sparisce appena il gestore invia un messaggio (al suo posto un h1 visibile solo agli screen reader, «Chat con {agentName}»); avviso di cancellazione e card della prova restano sotto, anche a chat piena. Verifiche e prenotazioni non stanno più qui: sono nella pagina **Notifiche** (`/gestore/notifiche`), raggiunta dalla campanella in intestazione (pallino acceso con almeno una verifica in attesa; solo in app, decisione D21).
-- Ogni riga delle Notifiche apre il Calendario con una card di dettaglio sopra: «Sì, libero» / «No, occupato» per la verifica, «Segnala variazione» per la prenotazione. Le push puntano allo stesso dettaglio (`/gestore/calendario?verifica=<id>` o `?prenotazione=<id>`).
+- Ogni riga delle Notifiche apre il Calendario con il dettaglio, in una card sopra il calendario o, da 1024px, in un dialog (D21): «Sì, libero» / «No, occupato» per la verifica, «Segnala variazione» per la prenotazione. Le push puntano allo stesso dettaglio (`/gestore/calendario?verifica=<id>` o `?prenotazione=<id>`).
+- Nel dialog gli errori compaiono sopra il pulsante usato. Durante l'invio non si può chiudere né si può usare «Torna alle notifiche». X ed Esc tolgono la notifica dall'indirizzo e lasciano campo, giorno e vista.
 - Il composer usa «Comunica una variazione…».
+- **Chat fissa (da 1280px, D41):** la stessa conversazione, con il titolo visibile «Chat {conAgent}» e «Nuova chat». Si invia senza cambiare pagina; avviso di cancellazione e card della prova restano solo su `/gestore`. «Vedi evento» apre il Calendario sul campo e sul giorno dell'evento e la chat resta aperta.
 - Strumenti di lettura e scrittura sulle prenotazioni: `list_bookings` (prossimi 7 giorni o un giorno, al massimo 15), `booking_details` (stato, avvisi inviati, problema segnalato) e `add_booking_note` (proposta «Invia avviso», comando `g_note_send`, conferma esplicita). `cancel_booking` annulla **subito** la prenotazione (chiusura, prenotazione esterna, «altro» bloccante: pulsante «Annulla la prenotazione» dopo «Annullo la prenotazione #CC-xxxx. Motivo per il giocatore: «…»»); davanti a un «altro» {agentNameMid} chiede il motivo e se impedisce di giocare: se impedisce usa `cancel_booking`, altrimenti `add_booking_note`. Con più prenotazioni e nessun codice chiede quale: con più prenotazioni in arrivo l'ultimo avviso vale solo se ha meno di 30 minuti, altrimenti chiede; scelta senza codice, la conferma dice anche campo e orario («Annullo la prenotazione #CC-xxxx (Campo 2 · sab 22/11 18:00). Motivo…»).
 - **Avvisi in memoria e contesto (S4).** Ogni avviso in uscita al gestore (`check.request`, `booking.notice`, `gestore.conflict_ack`, `gestore.booking_cancelled`) entra nella chat del canale su cui è **davvero arrivato** (anche dopo un ripiego WhatsApp → Telegram → email); la chat si crea se manca. Con più membri solo la chat del destinatario risolto. La PWA del gestore riceve solo la memoria (nota e `scope.lastNotice`), nessun messaggio. La risposta a un «Sì, libero» che prenota è essa stessa l'avviso `booking.notice` e viene registrata allo stesso modo. Dedupe in `scope.noticeKeys`: `check:<id>`, `notice:<bookingId>`, altrimenti `ob:<riga outbox>`.
 - **A cosa risponde un messaggio.** `scope.lastNotice` = `{kind, bookingId?, checkId?, requestId?, searchId?, optionId?, at}`; il prompt ha la riga «Ultimo avviso in questa chat: …» più le **verifiche in attesa in dettaglio** (max 8: struttura, formato, orario; anonime) e le **prenotazioni dei prossimi 7 giorni** (max 15: codice, campo, orario, giocatore, avvisi inviati). `add_booking_note`, `cancel_booking`, `booking_details` senza codice usano la prenotazione dell'ultimo avviso (meno di 48 ore, ancora pertinente), altrimenti l'unica candidata, altrimenti `which_booking` («Di quale prenotazione parli?»): «annullala, è chiusa» dopo l'avviso di una prenotazione riguarda quella.

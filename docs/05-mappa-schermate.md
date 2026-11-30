@@ -171,6 +171,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 - **Route PWA:** /gestore, /gestore/calendario, /gestore/account
 - **Regola:** 03 §6, §9
+- **Desktop (D41):** navigazione a sinistra da 1024px; chat fissa a destra da 1280px, tranne su /gestore e /gestore/verifiche e con il telefono non verificato — `web/src/components/Screen/`, `web/src/pages/gestore/ChatDockLayout.tsx`, `ChatDock.tsx`
 - **Backend:** GET /api/gestore/calendar
 
 - Chat gestore
@@ -251,7 +252,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 
 ### Notifiche gestore
 
-- Notifiche · Calendario con dettaglio verifica · Calendario con dettaglio prenotazione — `web/src/pages/gestore/Notifications.tsx` (`/gestore/notifiche`), `Bell.tsx` (campanella in `AppHeader`), `NotificationDetail.tsx` e `CheckAnswer.tsx` in `Calendar.tsx` (`/gestore/calendario?verifica=` / `?prenotazione=`); testi in `web/src/copy/app.ts` (`gestore.notifiche.*`, `gestore.calendar.*`)
+- Notifiche · Calendario con dettaglio verifica · Calendario con dettaglio prenotazione — `web/src/pages/gestore/Notifications.tsx` (`/gestore/notifiche`), `Bell.tsx` (campanella in `AppHeader`), `NotificationDetail.tsx` e `CheckAnswer.tsx` in `Calendar.tsx` (`/gestore/calendario?verifica=` / `?prenotazione=`): card sotto 1024px, dialog da 1024px (D21). Verifiche e prenotazioni affiancate con uno schermo di almeno 1280px e almeno 900px utili (D41). Testi in `web/src/copy/app.ts` (`gestore.notifiche.*`, `gestore.calendar.*`)
 
 ### Notifiche giocatore
 
@@ -378,6 +379,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 
 - **Route PWA:** /gestore/calendario?vista=settimana
 - **Regola:** 03 §6
+- **Desktop (D41):** azioni e deleghe a destra della griglia, con uno schermo di almeno 1280px e almeno 900px utili (con la chat fissa da circa 1550px)
 - **Backend:** GET /api/gestore/calendar
 
 - 01 / Una settimana in campo
