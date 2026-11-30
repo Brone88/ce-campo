@@ -73,6 +73,7 @@
   --height-action-xs: 32px;
   --height-composer: 60px;
   --height-nav: 69px;
+  --height-header: 64px; /* intestazione della shell gestore (da 1024px) */
   --height-field-input: 56px;
   --height-progress: 4px; /* barra di avanzamento del contatto nelle card */
   --height-session-row: 56px; /* riga dell'elenco sessioni del report admin (minimo: va a capo su schermi stretti) */
@@ -80,6 +81,14 @@
   /* contenuto */
   --content-width: 342px;
   --screen-max: 480px;
+
+  /* shell gestore (da 1024px; le soglie stanno nelle media query) */
+  --width-sidenav: 220px;
+  --width-column: 720px;
+  --width-wide: 1152px;
+  --width-aside: 360px;
+  --width-dock: 380px;
+  --shell-pad: var(--space-6);
 
   --motion-fast: 120ms;
 }

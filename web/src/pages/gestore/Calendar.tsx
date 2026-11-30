@@ -377,7 +377,7 @@ export function GestoreCalendar() {
   const rangeLabel = week ? `${formatMonthDay(from)} – ${formatMonthDay(to)}` : formatLongDay(anchor);
 
   return (
-    <GestoreFrame composer="default">
+    <GestoreFrame composer="default" width="wide">
       <section>
         <h1 className={page.title}>{t("gestore.calendar.title")}</h1>
         <p className={page.lede}>{t("gestore.home.disponibilita-e-deleghe-dei-tuoi-cam")}</p>

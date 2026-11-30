@@ -15,31 +15,22 @@ interface FrameProps {
   children: ReactNode;
 }
 
-function Bottom({ variant, composer, onSubmit }: { variant: "player" | "gestore"; composer: FrameProps["composer"]; onSubmit?: (text: string) => void }) {
-  return (
-    <div>
-      {composer !== false && <Composer variant={composer ?? "default"} onSubmit={onSubmit} />}
-      <BottomNav variant={variant} />
-    </div>
-  );
-}
-
 export function PlayerFrame({ composer = false, tabs, children }: FrameProps & { tabs?: ReactNode }) {
   // la route `*` monta questo frame anche per anonimi e gestori: la campanella è solo del giocatore
   const isPlayer = useMe().data?.user.role === "player";
   return (
-    <Screen header={<AppHeader bell={isPlayer ? <PlayerBell /> : undefined} tabs={tabs} />} bottom={<Bottom variant="player" composer={composer} />}>
+    <Screen header={<AppHeader bell={isPlayer ? <PlayerBell /> : undefined} tabs={tabs} />} composer={composer !== false && <Composer variant={composer} />} nav={<BottomNav variant="player" />}>
       {children}
     </Screen>
   );
 }
 
-export function GestoreFrame({ composer = false, children }: FrameProps) {
+export function GestoreFrame({ composer = false, width, children }: FrameProps & { width?: "column" | "wide" }) {
   const navigate = useNavigate();
   // il composer fuori dalla chat porta il messaggio nella stessa conversazione e vi apre la chat
   const send = (text: string) => void chatApi.post({ text }).finally(() => navigate("/gestore"));
   return (
-    <Screen header={<AppHeader variant="gestore" bell={<Bell />} />} bottom={<Bottom variant="gestore" composer={composer} onSubmit={send} />}>
+    <Screen header={<AppHeader variant="gestore" bell={<Bell />} />} composer={composer !== false && <Composer variant={composer} onSubmit={send} />} nav={<BottomNav variant="gestore" />} shell="gestore" width={width}>
       {children}
     </Screen>
   );

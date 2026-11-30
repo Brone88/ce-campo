@@ -34,3 +34,25 @@
 .icon {
   width: 22px;
 }
+
+/* Navigazione laterale della shell gestore, da 1024px: stesso markup, hover e voce attiva restano quelli sopra. */
+@media (min-width: 1024px) {
+  .gestore {
+    flex-direction: column;
+    gap: var(--space-1);
+    height: auto;
+    padding: var(--space-4) var(--space-3);
+    border-top: 0;
+    border-right: 1px solid var(--color-rule);
+  }
+
+  .gestore > .item {
+    flex: none;
+    flex-direction: row;
+    gap: var(--space-3);
+    justify-content: flex-start;
+    height: var(--height-action);
+    padding-inline: var(--space-3);
+    font-size: var(--font-size-md);
+  }
+}

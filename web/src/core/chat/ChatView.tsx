@@ -193,16 +193,9 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
           }
         />
       }
-      bottom={
-        <div>
-          <Composer
-            variant={composerVariant}
-            onSubmit={send}
-            placeholder={composerPlaceholder}
-          />
-          <BottomNav variant={variant} />
-        </div>
-      }
+      composer={<Composer variant={composerVariant} onSubmit={send} placeholder={composerPlaceholder} />}
+      nav={<BottomNav variant={variant} />}
+      shell={variant === "gestore" ? "gestore" : undefined}
     >
       <Dialog
         open={confirmReset}

@@ -32,7 +32,7 @@ export function BottomNav({ variant }: { variant: "player" | "gestore" }) {
   const t = useCopy();
   const { pathname } = useLocation();
   return (
-    <nav className={styles.nav}>
+    <nav className={cx(styles.nav, variant === "gestore" && styles.gestore)}>
       {ITEMS[variant].map((item) => (
         <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => cx(styles.item, (isActive || (!!item.also && pathname.startsWith(item.also))) && styles.active)}>
           <span className={styles.icon}>

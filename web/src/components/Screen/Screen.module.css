@@ -34,3 +34,53 @@
 .content > :empty {
   margin-top: 0;
 }
+
+/* Shell gestore, da 1024px: griglia con navigazione laterale; il contenuto resta una colonna a sinistra.
+   `.bottom` sparisce dal layout: composer e nav diventano celle della griglia. */
+@media (min-width: 1024px) {
+  .gestore {
+    --shell-column: var(--width-column);
+    /* La percentuale si risolve dove la variabile è usata (padding di main e composer). */
+    --shell-end: max(var(--shell-pad), calc(100% - var(--shell-pad) - var(--shell-column)));
+
+    display: grid;
+    grid-template-columns: var(--width-sidenav) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    max-width: none;
+    margin: 0;
+  }
+
+  .gestore.wide {
+    --shell-column: var(--width-wide);
+  }
+
+  .gestore > header {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .gestore > .content {
+    grid-column: 2;
+    grid-row: 2;
+    padding-inline: var(--shell-pad) var(--shell-end);
+    scrollbar-gutter: stable;
+  }
+
+  .gestore > .bottom {
+    display: contents;
+  }
+
+  .gestore > .bottom > nav {
+    grid-column: 1;
+    grid-row: 2 / -1;
+  }
+
+  /* Il composer è il figlio di `.bottom` che non è la nav: vince su `.area` per specificità, non per ordine dei file. */
+  .gestore > .bottom > :not(nav) {
+    grid-column: 2;
+    grid-row: 3;
+    padding-inline: var(--shell-pad) var(--shell-end);
+    overflow: hidden;
+    scrollbar-gutter: stable;
+  }
+}

@@ -40,3 +40,17 @@
   margin-left: auto;
   white-space: nowrap;
 }
+
+/* Intestazione della shell gestore, da 1024px. */
+@media (min-width: 1024px) {
+  .gestore {
+    height: var(--height-header);
+    padding: 0 var(--shell-pad);
+    border-bottom: 1px solid var(--color-rule);
+  }
+
+  .gestore > .line {
+    align-items: center;
+    height: 100%;
+  }
+}

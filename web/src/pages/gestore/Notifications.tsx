@@ -19,7 +19,7 @@ export function GestoreNotifications() {
   const done = (bookings.data ?? []).filter((b) => b.origin === "cecampo" && b.status !== "CANCELLED" && new Date(b.endAt).getTime() > Date.now());
 
   return (
-    <GestoreFrame composer={false}>
+    <GestoreFrame composer={false} width="wide">
       <section>
         <h1 className={page.title}>{t("gestore.notifiche.title")}</h1>
         <p className={page.lede}>{t("gestore.notifiche.lede")}</p>

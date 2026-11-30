@@ -1,19 +1,32 @@
 import type { ReactNode } from "react";
+import { cx } from "../../lib/cx";
 import styles from "./Screen.module.css";
 
 interface ScreenProps {
   header?: ReactNode;
-  bottom?: ReactNode;
+  /** Composer persistente, sopra la navigazione. */
+  composer?: ReactNode;
+  nav?: ReactNode;
   children: ReactNode;
+  /** Da 1024px: navigazione laterale e contenuto a sinistra. Solo gestore. */
+  shell?: "gestore";
+  /** Larghezza della colonna nella shell: `wide` per Calendario e Notifiche. */
+  width?: "column" | "wide";
 }
 
-/** Intestazione fissa, contenuto scorrevole, area inferiore persistente. */
-export function Screen({ header, bottom, children }: ScreenProps) {
+/** Intestazione fissa, contenuto scorrevole, area inferiore persistente (composer e navigazione). */
+export function Screen({ header, composer, nav, children, shell, width = "column" }: ScreenProps) {
+  const className = cx(styles.screen, shell === "gestore" && styles.gestore, shell === "gestore" && width === "wide" && styles.wide);
   return (
-    <div className={styles.screen}>
+    <div className={className}>
       {header}
       <main className={styles.content}>{children}</main>
-      {bottom}
+      {(composer || nav) && (
+        <div className={styles.bottom}>
+          {composer}
+          {nav}
+        </div>
+      )}
     </div>
   );
 }
