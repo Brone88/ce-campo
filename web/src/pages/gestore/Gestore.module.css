@@ -180,15 +180,137 @@
   margin-top: var(--space-4);
 }
 
+/* dettaglio notifica nel dialog: i passi della card, senza bordo */
+.detail {
+  margin-top: var(--space-1);
+}
+
+.detail > * + * {
+  margin-top: var(--space-2);
+}
+
+.detail > .actions {
+  margin-top: var(--space-4);
+}
+
+.detail .cardTitle {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.pair > .pairWide {
+  grid-column: 1 / -1;
+}
+
+/* Calendario: ogni blocco porta i propri spazi, senza dipendere da `.content > * + *` di Screen né dall'ordine dei file. */
+.calDetail,
+.calSide {
+  margin-top: var(--space-4);
+}
+
+.calDetail > * + * {
+  margin-top: var(--space-4);
+}
+
+.calMain,
+.calMain > * + * {
+  margin-top: var(--space-3);
+}
+
+/* Notifiche: titolo → pulsante 16, poi 24 tra i blocchi. */
+.boardHead > * + * {
+  margin-top: var(--space-4);
+}
+
+.board > * + * {
+  margin-top: var(--space-6);
+}
+
+/* Barra su due righe quando c'è spazio: campo e Giorno/Settimana sopra, data e «Oggi» sotto. */
+@container (min-width: 600px) {
+  .toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .toolbar > * + * {
+    margin-top: 0;
+  }
+
+  /* senza campo la riga 1 ha solo questo gruppo, che resta nella seconda colonna */
+  .toolbar > .view {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .toolbar > .nav {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .toolbar > :last-child {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+
+/* Due colonne: servono sia lo schermo da 1280px sia 900px utili al contenuto (la chat fissa è già tolta). */
+@media (min-width: 1280px) {
+  @container (min-width: 900px) {
+    .calendar {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) var(--width-aside);
+      align-items: start;
+      gap: var(--space-6);
+    }
+
+    .calendar > .calHead {
+      grid-column: 1 / -1;
+    }
+
+    .calendar > .calMain,
+    .calendar > .calSide {
+      margin-top: 0;
+    }
+
+    .calendar > .calMain {
+      grid-column: 1;
+    }
+
+    .calendar > .calSide {
+      grid-column: 2;
+    }
+
+    .board {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: start;
+      gap: var(--space-6);
+    }
+
+    .board > * + *,
+    .board > .section {
+      margin-top: 0;
+    }
+
+    .board > .boardHead {
+      grid-column: 1;
+    }
+
+    .board > .section {
+      grid-row: 2;
+    }
+  }
+}
+
 .link {
   color: var(--color-primary);
   font-size: var(--font-size-sm);
   font-weight: 700;
   text-decoration: underline;
-}
-
-.legendShell {
-  margin-top: var(--space-3);
 }
 
 .checkboxes {

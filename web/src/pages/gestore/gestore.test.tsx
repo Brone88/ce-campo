@@ -1,14 +1,16 @@
 import "@testing-library/jest-dom/vitest";
-import type { ReactElement } from "react";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode, type ReactElement } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AppConfig, DelegationSpecInput } from "@cecampo/shared";
 import { ToastProvider } from "../../components/Toast/Toast";
 import { StaticConfigProvider } from "../../config/ConfigProvider";
 import { RequireAccess } from "../../core/session";
+import { SHELL_QUERY } from "../../lib/useMediaQuery";
 import { testConfig } from "../../test/helpers";
+import { stubQueries } from "../../test/media";
 import { ALL_DAYS, WEEKDAYS, fromWindows, rangesValid, toWindows } from "./callWindows";
 import { CallWindowsEditor } from "./Channels";
 import { DelegationDialog } from "./Delegations";
@@ -2201,5 +2203,305 @@ describe("chiusura della struttura (Trello #82)", () => {
     renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${b.id}`, path: "/dettaglio/:id" });
     expect(await screen.findByText("Annullata dopo la tua segnalazione: Chiusura")).toBeInTheDocument();
     expect(screen.queryByText("Annullata per chiusura")).toBeNull();
+  });
+});
+
+
+describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
+  const field = { id: uuid(3), structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 8000, status: "active", photoUrl: null, preferred: false };
+  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: 41, lng: 12, coordinatesVerified: true, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, geocoded: true };
+  const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 1", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, notes: [], timeline: [] };
+  const base = `campo=${uuid(3)}&giorno=2026-11-10&vista=settimana`;
+  const route = `/gestore/calendario?verifica=${check.id}&${base}`;
+  const title = "Verifica disponibilità";
+  const stale = "La verifica è già stata chiusa.";
+  const failed = "Risposta non registrata. Riprova.";
+
+  /** Dati di base del calendario; `checks` e `extra` decidono il resto. */
+  const feed = (checks: () => unknown[], extra?: Handler): Handler => (url, init) => {
+    if (url.includes("/api/me")) return me("gestore");
+    if (url.includes("/api/gestore/structure")) return { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
+    if (url.includes("/api/gestore/calendar")) return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", slots: [], externalEvents: [] };
+    const out = extra?.(url, init);
+    if (out !== undefined) return out;
+    if (url.includes("/api/gestore/checks")) return { checks: checks() };
+    if (url.includes(`/api/gestore/bookings/${booking.id}`)) return { booking };
+    return undefined;
+  };
+  const conflict = (body: unknown) => new Response(JSON.stringify(body), { status: 409, headers: { "content-type": "application/json" } });
+
+  /** Cambia una media query a schermo già montato. */
+  let setQuery: (q: string, value: boolean) => void = () => {};
+  /** showModal/close finti: close() toglie `open` e accoda l'evento `close`, come il browser. */
+  const restores: Array<() => void> = [];
+  function stubDialog() {
+    // una volta per test: al secondo render salverebbe il finto al posto dell'originale
+    if (restores.length > 0) return;
+    const proto = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+    const had = { showModal: Object.getOwnPropertyDescriptor(proto, "showModal"), close: Object.getOwnPropertyDescriptor(proto, "close") };
+    proto.showModal = function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    };
+    proto.close = function (this: HTMLDialogElement) {
+      if (!this.hasAttribute("open")) return;
+      this.removeAttribute("open");
+      setTimeout(() => this.dispatchEvent(new Event("close")), 0);
+    };
+    restores.push(() => {
+      for (const k of ["showModal", "close"] as const) {
+        if (had[k]) Object.defineProperty(proto, k, had[k]!);
+        else delete proto[k];
+      }
+    });
+  }
+  afterEach(() => {
+    restores.splice(0).forEach((r) => r());
+  });
+  const esc = (d: HTMLElement) => {
+    const ev = new Event("cancel", { cancelable: true });
+    d.dispatchEvent(ev);
+    if (!ev.defaultPrevented) (d as HTMLDialogElement).close();
+  };
+  const tick = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+
+  const Where = () => {
+    const l = useLocation();
+    return <output data-testid="where">{`${l.pathname}${l.search}`}</output>;
+  };
+  function renderDesk(url: string, opts: { desktop?: boolean; strict?: boolean; media?: boolean } = {}) {
+    if (opts.media !== false) setQuery = stubQueries({ [SHELL_QUERY]: opts.desktop ?? true });
+    stubDialog();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = (
+      <QueryClientProvider client={qc}>
+        <StaticConfigProvider config={testConfig()}>
+          <ToastProvider>
+            <MemoryRouter initialEntries={[url]}>
+              <Where />
+              <Routes>
+                <Route path="/gestore/notifiche" element={<p>PAGINA NOTIFICHE</p>} />
+                <Route path="/gestore/prenotazioni/:id" element={<p>PAGINA PRENOTAZIONE</p>} />
+                <Route path="*" element={<GestoreCalendar />} />
+              </Routes>
+            </MemoryRouter>
+          </ToastProvider>
+        </StaticConfigProvider>
+      </QueryClientProvider>
+    );
+    return render(opts.strict ? <StrictMode>{tree}</StrictMode> : tree);
+  }
+  const where = () => screen.getByTestId("where").textContent ?? "";
+
+  test("sotto 1024px il dialog diventa card: l'h1 non prende il focus e durante l'invio non parte una seconda risposta", async () => {
+    const f = stubFetch(feed(() => [check], (url) => (url.includes("/answer") ? new Promise(() => {}) : undefined)));
+    renderDesk(route);
+    fireEvent.click(await screen.findByRole("button", { name: "Sì, libero" }));
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    act(() => setQuery(SHELL_QUERY, false));
+    await waitFor(() => expect(document.querySelector("article")).not.toBeNull());
+    await tick();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 })).not.toHaveFocus();
+    expect(where()).toContain(`verifica=${check.id}`);
+    expect(screen.getByRole("button", { name: "Sì, libero" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Sì, libero" }));
+    expect(calls(f, "/answer")).toHaveLength(1);
+  });
+
+  test("dialog chiuso prima che arrivino i campi: il calendario non si sposta più", async () => {
+    let arrive: (r: Response) => void = () => {};
+    const data = { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
+    const base_ = feed(() => [check]);
+    stubFetch((url, init) => (url.includes("/api/gestore/structure") ? new Promise<Response>((r) => { arrive = r; }) : base_(url, init)));
+    renderDesk(`/gestore/calendario?verifica=${check.id}`);
+    await screen.findByRole("heading", { level: 3, name: "Circolo · Campo 1" });
+    fireEvent.click(screen.getByRole("button", { name: "Chiudi" }));
+    await waitFor(() => expect(where()).toBe("/gestore/calendario"));
+    await act(async () => arrive(new Response(JSON.stringify(data), { status: 200 })));
+    expect(await screen.findByRole("option", { name: "Campo 1" })).toBeInTheDocument();
+    await tick();
+    expect(where()).toBe("/gestore/calendario");
+  });
+
+  test("senza matchMedia resta la card: article e h2, nessun dialog", async () => {
+    stubFetch(feed(() => [check]));
+    renderDesk(route, { media: false });
+    expect(await screen.findByRole("heading", { level: 2, name: "Circolo · Campo 1" })).toBeInTheDocument();
+    expect(document.querySelector("article")).not.toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("a 1024px: un dialog con il titolo, h3 con struttura e campo, nessun article né occhiello, un solo «Torna alle notifiche»; il calendario va su campo e giorno", async () => {
+    stubFetch(feed(() => [check]));
+    renderDesk(`/gestore/calendario?verifica=${check.id}`);
+    const dialog = await screen.findByRole("dialog", { name: title });
+    expect(await within(dialog).findByRole("heading", { level: 3, name: "Circolo · Campo 1" })).toBeInTheDocument();
+    expect(document.querySelector("article")).toBeNull();
+    expect(within(dialog).getAllByText(title)).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Torna alle notifiche" })).toHaveLength(1);
+    await waitFor(() => expect(where()).toContain(`campo=${uuid(3)}&giorno=2026-11-10`));
+    expect(where()).toContain(`verifica=${check.id}`);
+  });
+
+  test("titolo e messaggio in ogni stato: caricamento, errore di rete, verifica già chiusa, prenotazione non trovata", async () => {
+    // caricamento: la richiesta non finisce
+    stubFetch(feed(() => [], (url) => (url.includes("/api/gestore/checks") ? new Promise(() => {}) : undefined)));
+    const a = renderDesk(route);
+    const loading = await screen.findByRole("dialog", { name: title });
+    expect(within(loading).getByRole("status")).toHaveTextContent("Caricamento…");
+    a.unmount();
+    // errore di rete
+    stubFetch(feed(() => [], (url) => (url.includes("/api/gestore/checks") ? new Response("{}", { status: 500 }) : undefined)));
+    const b = renderDesk(route);
+    expect(await within(await screen.findByRole("dialog", { name: title })).findByText("Connessione non riuscita. Riprova.")).toBeInTheDocument();
+    b.unmount();
+    // già chiusa
+    stubFetch(feed(() => []));
+    const c = renderDesk(route);
+    expect(await within(await screen.findByRole("dialog", { name: title })).findByText(stale)).toBeInTheDocument();
+    c.unmount();
+    // prenotazione non trovata: il titolo è quello della prenotazione
+    stubFetch(feed(() => []));
+    renderDesk(`/gestore/calendario?prenotazione=${uuid(99)}&${base}`);
+    expect(await within(await screen.findByRole("dialog", { name: "Prenotazione effettuata" })).findByText("Prenotazione non trovata.")).toBeInTheDocument();
+  });
+
+  test("X ed Esc tolgono solo «verifica»: campo, giorno e vista restano, il percorso non cambia e l'h1 prende il focus", async () => {
+    stubFetch(feed(() => [check]));
+    renderDesk(route);
+    await screen.findByRole("dialog", { name: title });
+    fireEvent.click(screen.getByRole("button", { name: "Chiudi" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(where()).toBe(`/gestore/calendario?${base}`);
+    expect(screen.getByRole("heading", { level: 1, name: "Calendario" })).toHaveFocus();
+    // stesso risultato con Esc, su una nuova apertura
+    cleanup();
+    stubFetch(feed(() => [check]));
+    renderDesk(route);
+    esc(await screen.findByRole("dialog", { name: title }));
+    // l'evento close arriva in coda, dopo che il dialog si è già chiuso
+    await waitFor(() => expect(where()).toBe(`/gestore/calendario?${base}`));
+    await tick();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Calendario" })).toHaveFocus();
+  });
+
+  test("«Torna alle notifiche» e «Sì, libero» portano alle Notifiche e ci si restano anche dopo l'evento close accodato", async () => {
+    stubFetch(feed(() => [check]));
+    renderDesk(route);
+    fireEvent.click(await screen.findByRole("link", { name: "Torna alle notifiche" }));
+    expect(await screen.findByText("PAGINA NOTIFICHE")).toBeInTheDocument();
+    await tick();
+    expect(where()).toBe("/gestore/notifiche");
+    cleanup();
+    stubFetch(feed(() => [check], (url) => (url.includes("/answer") ? { status: "applied" } : undefined)));
+    renderDesk(route);
+    fireEvent.click(await screen.findByText("Sì, libero"));
+    expect(await screen.findByText("PAGINA NOTIFICHE")).toBeInTheDocument();
+    await tick();
+    expect(where()).toBe("/gestore/notifiche");
+  });
+
+  test("da verifica a prenotazione il dialog è lo stesso nodo: titolo nuovo, nessun «stale», focus sul link di ritorno", async () => {
+    let answered = false;
+    stubFetch(
+      feed(
+        () => (answered ? [] : [check]),
+        (url) => {
+          if (!url.includes("/answer")) return undefined;
+          answered = true;
+          return { status: "applied", booked: { bookingId: booking.id, title: "Prenotazione effettuata", text: "Prenotazione effettuata" } };
+        },
+      ),
+    );
+    renderDesk(route);
+    const dialog = await screen.findByRole("dialog", { name: title });
+    fireEvent.click(await screen.findByText("Sì, libero"));
+    expect(await screen.findByText("Prenotazione confermata · Marco Rossi")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Prenotazione effettuata" })).toBe(dialog);
+    expect(screen.queryByText(stale)).toBeNull();
+    expect(within(dialog).getByRole("link", { name: "Torna alle notifiche" })).toHaveFocus();
+    expect(where()).toContain(`prenotazione=${booking.id}`);
+    expect(where()).not.toContain("verifica=");
+  });
+
+  test("risposta in corso: X disattivata, link di ritorno bloccato, Esc annullato; una chiusura forzata riapre lo stesso dialog", async () => {
+    stubFetch(feed(() => [check], (url) => (url.includes("/answer") ? new Promise(() => {}) : undefined)));
+    renderDesk(route);
+    const dialog = await screen.findByRole("dialog", { name: title });
+    fireEvent.click(await screen.findByText("Sì, libero"));
+    const back = within(dialog).getByRole("link", { name: "Torna alle notifiche" });
+    await waitFor(() => expect(back).toHaveAttribute("aria-disabled", "true"));
+    expect(screen.getByRole("button", { name: "Chiudi" })).toBeDisabled();
+    fireEvent.click(back);
+    expect(where()).toContain("/gestore/calendario");
+    const ev = new Event("cancel", { cancelable: true });
+    dialog.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    // il secondo Esc di Chrome chiude comunque
+    (dialog as HTMLDialogElement).close();
+    await tick();
+    expect(screen.getByRole("dialog", { name: title })).toBe(dialog);
+    expect(dialog).toHaveAttribute("open");
+    expect(where()).toContain(`verifica=${check.id}`);
+  });
+
+  test("errori su desktop: un solo avviso nel dialog e nessun toast; «stale» una volta sola, «failed» sparisce al nuovo invio, «fieldTaken» sta sopra «Conferma»", async () => {
+    // failed
+    let n = 0;
+    stubFetch(feed(() => [check], (url) => (url.includes("/answer") ? (n++ === 0 ? new Response("{}", { status: 500 }) : new Promise(() => {})) : undefined)));
+    const a = renderDesk(route);
+    fireEvent.click(await screen.findByText("Sì, libero"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(failed);
+    expect(screen.getAllByText(failed)).toHaveLength(1);
+    expect(screen.getByRole("dialog", { name: title })).toContainElement(alert);
+    fireEvent.click(screen.getByText("Sì, libero"));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    a.unmount();
+    // stale: dopo il refetch resta solo il testo del dettaglio
+    let closed = false;
+    stubFetch(feed(() => (closed ? [] : [check]), (url) => (url.includes("/answer") ? ((closed = true), conflict({ error: "stale" })) : undefined)));
+    const b = renderDesk(route);
+    fireEvent.click(await screen.findByText("Sì, libero"));
+    await waitFor(() => expect(screen.getAllByText(stale)).toHaveLength(1));
+    await tick();
+    expect(screen.getAllByText(stale)).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    b.unmount();
+    // fieldTaken: sopra «Conferma»
+    const two = { ...check, fieldId: null, fieldName: "calcio a 5", yesAt: "2026-11-01T10:05:00.000Z", candidates: [{ fieldId: uuid(3), name: "Campo 1", ord: 1, dropped: false, wanted: true }, { fieldId: uuid(4), name: "Campo 2", ord: 2, dropped: false, wanted: true }] };
+    const left = { error: "stale", needsField: { checkId: check.id, structureName: "Circolo", footballType: 5, startAt: check.startAt, endAt: check.endAt, choices: [{ ord: 1, fieldId: uuid(3), name: "Campo 1" }] } };
+    stubFetch(feed(() => [two], (url) => (url.includes("/answer") ? conflict(left) : undefined)));
+    renderDesk(route);
+    fireEvent.click(await screen.findByRole("radio", { name: "Campo 2" }));
+    fireEvent.click(screen.getByText("Conferma"));
+    const taken = await screen.findByRole("alert");
+    expect(taken).toHaveTextContent("Quel campo non è più disponibile.");
+    expect(taken.compareDocumentPosition(screen.getByText("Conferma").closest("button")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("errori su mobile: toast come oggi, nessun avviso nella card", async () => {
+    stubFetch(feed(() => [check], (url) => (url.includes("/answer") ? new Response("{}", { status: 500 }) : undefined)));
+    renderDesk(route, { desktop: false });
+    fireEvent.click(await screen.findByText("Sì, libero"));
+    expect(await screen.findByText(failed)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("BackLink senza «locked» non ha aria-disabled", async () => {
+    stubFetch(feed(() => [check]));
+    renderDesk(route, { desktop: false });
+    expect(await screen.findByRole("link", { name: "Torna alle notifiche" })).not.toHaveAttribute("aria-disabled");
+  });
+
+  test("in StrictMode il dialog resta aperto e l'URL mantiene «verifica»", async () => {
+    stubFetch(feed(() => [check]));
+    renderDesk(route, { strict: true });
+    const dialog = await screen.findByRole("dialog", { name: title });
+    await tick();
+    expect(dialog).toHaveAttribute("open");
+    expect(where()).toContain(`verifica=${check.id}`);
   });
 });

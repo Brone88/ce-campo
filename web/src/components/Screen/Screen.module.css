@@ -64,6 +64,13 @@
     grid-row: 2;
     padding-inline: var(--shell-pad) var(--shell-end);
     scrollbar-gutter: stable;
+    /* le @container delle pagine guardano la larghezza utile; sotto 1024px il contenitore non c'è */
+    container-type: inline-size;
+  }
+
+  /* I dialog sono figli di main: lo spazio tra i blocchi (`.content > * + *`) li attaccherebbe in alto. */
+  .gestore > .content > dialog {
+    margin-top: auto;
   }
 
   .gestore > .bottom {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CalendarResponse, DelegationSpecInput } from "@cecampo/shared";
@@ -13,6 +13,7 @@ import { useToast } from "../../components/Toast/Toast";
 import { api } from "../../core/api";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
+import { SHELL_QUERY, useMediaQuery } from "../../lib/useMediaQuery";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
 import { ClosureDialog, ReopenDialog, type WholeDay } from "./Closure";
@@ -338,14 +339,47 @@ export function GestoreCalendar() {
   const prenotazione = params.get("prenotazione");
   const [target, setTarget] = useState<DetailTarget | null>(null);
   const anchored = useRef<string | null>(null);
+  const detailOpen = !!(verifica || prenotazione);
+  // chiuso il dettaglio, il calendario non si sposta più; riaprendo la stessa notifica si àncora di nuovo
   useEffect(() => {
-    if (!target || anchored.current === target.id) return;
+    if (detailOpen) return;
+    anchored.current = null;
+    setTarget(null);
+  }, [detailOpen]);
+  useEffect(() => {
+    if (!detailOpen || !target || anchored.current === target.id) return;
     const f = fields.find((x) => x.id === target.fieldId);
     if (!f) return;
     anchored.current = target.id;
     const day = localParts(target.startAt, f.tz).date;
     if (params.get("campo") !== f.id || params.get("giorno") !== day) update({ campo: f.id, giorno: day });
   }); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // da 1024px il dettaglio sta in un dialog; sotto, nella card. Una sola istanza alla volta
+  const desktop = useMediaQuery(SHELL_QUERY);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  // lo smontaggio può far partire l'evento `close` del dialog: se la pagina sta cambiando non deve toccare l'URL
+  const alive = useRef(true);
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const closedByUser = useRef(false);
+  const closeDetail = () => {
+    if (!alive.current || (!params.has("verifica") && !params.has("prenotazione"))) return;
+    closedByUser.current = true;
+    update({ verifica: null, prenotazione: null });
+  };
+  // dopo X o Esc il focus va sul titolo: non quando si supera la soglia o si cambia pagina
+  const dialogShown = desktop && detailOpen;
+  const wasShown = useRef(dialogShown);
+  useEffect(() => {
+    if (wasShown.current && !dialogShown && closedByUser.current) titleRef.current?.focus();
+    if (!dialogShown) closedByUser.current = false;
+    wasShown.current = dialogShown;
+  }, [dialogShown]);
 
   const onOpen = (key: string, state: CellState) => {
     const slot = grid.slotByKey.get(key);
@@ -378,122 +412,133 @@ export function GestoreCalendar() {
 
   return (
     <GestoreFrame composer="default" width="wide">
-      <section>
-        <h1 className={page.title}>{t("gestore.calendar.title")}</h1>
-        <p className={page.lede}>{t("gestore.home.disponibilita-e-deleghe-dei-tuoi-cam")}</p>
-      </section>
-
-      {(verifica || prenotazione) && <NotificationDetail verifica={verifica} prenotazione={prenotazione} onTarget={setTarget} />}
-
-      <div className={`${g.toolbar} ${g.legendShell}`}>
-        {fields.length > 0 && (
-          <FieldBox label={t("delegation.single.campo")}>
-            {(id) => (
-              <FieldSelect id={id} value={field?.id ?? ""} onChange={(e) => update({ campo: e.target.value })}>
-                {fields.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {multiStructure ? `${f.structureName} · ${f.name}` : f.name}
-                  </option>
-                ))}
-              </FieldSelect>
-            )}
-          </FieldBox>
-        )}
-        <RadioChoiceGroup>
-          <RadioChoice selected={!week} onClick={() => update({ vista: null })}>
-            {t("calendar.view.day")}
-          </RadioChoice>
-          <RadioChoice selected={week} onClick={() => update({ vista: "settimana" })}>
-            {t("calendar.view.week")}
-          </RadioChoice>
-        </RadioChoiceGroup>
-        <div className={g.nav}>
-          <ActionButton variant="tertiary" aria-label={t("gestore.prevLabel")} onClick={() => update({ giorno: addDays(anchor, -step) })}>
-            <span className={g.navIcon}><Icon name="chevron-left" /></span>
-          </ActionButton>
-          <p className={g.navLabel}>{rangeLabel}</p>
-          <ActionButton variant="tertiary" aria-label={t("gestore.nextLabel")} onClick={() => update({ giorno: addDays(anchor, step) })}>
-            <span className={g.navIcon}><Icon name="chevron-right" /></span>
-          </ActionButton>
-        </div>
-        <ActionButton variant="tertiary" onClick={() => update({ giorno: null })}>
-          {t("gestore.today")}
-        </ActionButton>
-      </div>
-
-      <div className={g.legendShell}>
-        {structures.pending ? (
-          <p className={page.lede} role="status">
-            {t("common.loading")}
-          </p>
-        ) : fields.length === 0 ? (
-          <p className={page.lede}>{t("gestore.noFields")}</p>
-        ) : (
-          <CalendarGrid
-            columns={grid.columns}
-            rows={grid.rows}
-            states={grid.states}
-            selected={selected}
-            onSelectionChange={setSelected}
-            onOpen={onOpen}
-            selectedColumns={dayKeys}
-            onColumnToggle={toggleDay}
-            disabledColumns={pastDays}
-            excludedKeys={excludedKeys}
-            endedKeys={grid.ended}
-            onColumnCellToggle={toggleCell}
-            selectableKeys={grid.selectableKeys}
-          />
-        )}
-      </div>
-
-      <div className={g.stack}>
-        {/* aperti o chiusi, sono tutti slot selezionati; con soli giorni interi la riga compare solo se ci sono anche slot scelti a parte */}
-        {(selectedPicks.length + daySlots > 0 || !wholeDaysOnly) && <p className={page.lede}>{t("calendar.selected", { n: selectedPicks.length + daySlots })}</p>}
-        {wholeDaysOnly && <p className={page.lede}>{selectedDays.size === 1 ? t("calendar.selectedDaysOne") : t("calendar.selectedDays", { n: selectedDays.size })}</p>}
-        <p className={page.lede}>{t(anyDayInView ? "calendar.hintExclude" : week ? "calendar.hintWeek" : "calendar.hintDayView")}</p>
-        {grid.hasClosedCells && <p className={page.lede}>{t("calendar.hintReopen")}</p>}
-        <ActionButton disabled={selectedSlots.length === 0} onClick={delegate}>
-          {t(selectedSlots.length > 1 ? "action.affida-selezione-a-agentname" : "action.affida-a-agentname")}
-        </ActionButton>
-        <ActionButton variant="secondary" disabled={selectedSlots.length === 0} onClick={() => setExternal(true)}>
-          {t("action.registra-occupazione-esterna")}
-        </ActionButton>
-        <ActionButton variant="secondary" disabled={!canClose} onClick={() => setClosing(true)}>
-          {t("action.segna-chiuso")}
-        </ActionButton>
-        {canReopen && (
-          <ActionButton variant="secondary" onClick={() => setReopening(true)}>
-            {t("action.riapri")}
-          </ActionButton>
-        )}
-        <ActionButton variant="tertiary" disabled={selected.size === 0 && selectedDays.size === 0} onClick={clearAll}>
-          {t("action.annulla-selezione")}
-        </ActionButton>
-        <ActionButton variant="tertiary" to="/gestore/calendario/ricorrenza">
-          {t("gestore.home.delega-una-fascia")}
-        </ActionButton>
-      </div>
-
-      {activeDelegations.length > 0 && (
-        <section className={g.section}>
-          <h2 className={g.heading}>{t("gestore.delegation.active")}</h2>
-          {activeDelegations.map((d) => (
-            <Row
-              key={d.id}
-              indicator={t("calendar.legend.delegated").split(" ")[0] ?? ""}
-              title={t(kindLabel[d.kind])}
-              subtitle={t("gestore.slots", { n: d.includedSlots })}
-              controls={
-                <ActionButton variant="tertiary" onClick={() => setRevoking({ id: d.id, slots: d.includedSlots })}>
-                  {t("action.riprendi-controllo")}
-                </ActionButton>
-              }
-            />
-          ))}
+      <div className={g.calendar}>
+        <section className={g.calHead}>
+          <h1 ref={titleRef} tabIndex={-1} className={page.title}>{t("gestore.calendar.title")}</h1>
+          <p className={page.lede}>{t("gestore.home.disponibilita-e-deleghe-dei-tuoi-cam")}</p>
         </section>
-      )}
 
+        {detailOpen && !desktop && (
+          <div className={g.calDetail}>
+            <NotificationDetail verifica={verifica} prenotazione={prenotazione} onTarget={setTarget} />
+          </div>
+        )}
+
+        <div className={g.calMain}>
+          <div className={g.toolbar}>
+            {fields.length > 0 && (
+              <FieldBox label={t("delegation.single.campo")}>
+                {(id) => (
+                  <FieldSelect id={id} value={field?.id ?? ""} onChange={(e) => update({ campo: e.target.value })}>
+                    {fields.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {multiStructure ? `${f.structureName} · ${f.name}` : f.name}
+                      </option>
+                    ))}
+                  </FieldSelect>
+                )}
+              </FieldBox>
+            )}
+            <RadioChoiceGroup className={g.view}>
+              <RadioChoice selected={!week} onClick={() => update({ vista: null })}>
+                {t("calendar.view.day")}
+              </RadioChoice>
+              <RadioChoice selected={week} onClick={() => update({ vista: "settimana" })}>
+                {t("calendar.view.week")}
+              </RadioChoice>
+            </RadioChoiceGroup>
+            <div className={g.nav}>
+              <ActionButton variant="tertiary" aria-label={t("gestore.prevLabel")} onClick={() => update({ giorno: addDays(anchor, -step) })}>
+                <span className={g.navIcon}><Icon name="chevron-left" /></span>
+              </ActionButton>
+              <p className={g.navLabel}>{rangeLabel}</p>
+              <ActionButton variant="tertiary" aria-label={t("gestore.nextLabel")} onClick={() => update({ giorno: addDays(anchor, step) })}>
+                <span className={g.navIcon}><Icon name="chevron-right" /></span>
+              </ActionButton>
+            </div>
+            <ActionButton variant="tertiary" onClick={() => update({ giorno: null })}>
+              {t("gestore.today")}
+            </ActionButton>
+          </div>
+
+          <div>
+            {structures.pending ? (
+              <p className={page.lede} role="status">
+                {t("common.loading")}
+              </p>
+            ) : fields.length === 0 ? (
+              <p className={page.lede}>{t("gestore.noFields")}</p>
+            ) : (
+              <CalendarGrid
+                columns={grid.columns}
+                rows={grid.rows}
+                states={grid.states}
+                selected={selected}
+                onSelectionChange={setSelected}
+                onOpen={onOpen}
+                selectedColumns={dayKeys}
+                onColumnToggle={toggleDay}
+                disabledColumns={pastDays}
+                excludedKeys={excludedKeys}
+                endedKeys={grid.ended}
+                onColumnCellToggle={toggleCell}
+                selectableKeys={grid.selectableKeys}
+              />
+            )}
+          </div>
+        </div>
+
+        <div className={g.calSide}>
+          <div className={g.stack}>
+            {/* aperti o chiusi, sono tutti slot selezionati; con soli giorni interi la riga compare solo se ci sono anche slot scelti a parte */}
+            {(selectedPicks.length + daySlots > 0 || !wholeDaysOnly) && <p className={page.lede}>{t("calendar.selected", { n: selectedPicks.length + daySlots })}</p>}
+            {wholeDaysOnly && <p className={page.lede}>{selectedDays.size === 1 ? t("calendar.selectedDaysOne") : t("calendar.selectedDays", { n: selectedDays.size })}</p>}
+            <p className={page.lede}>{t(anyDayInView ? "calendar.hintExclude" : week ? "calendar.hintWeek" : "calendar.hintDayView")}</p>
+            {grid.hasClosedCells && <p className={page.lede}>{t("calendar.hintReopen")}</p>}
+            <ActionButton disabled={selectedSlots.length === 0} onClick={delegate}>
+              {t(selectedSlots.length > 1 ? "action.affida-selezione-a-agentname" : "action.affida-a-agentname")}
+            </ActionButton>
+            <ActionButton variant="secondary" disabled={selectedSlots.length === 0} onClick={() => setExternal(true)}>
+              {t("action.registra-occupazione-esterna")}
+            </ActionButton>
+            <ActionButton variant="secondary" disabled={!canClose} onClick={() => setClosing(true)}>
+              {t("action.segna-chiuso")}
+            </ActionButton>
+            {canReopen && (
+              <ActionButton variant="secondary" onClick={() => setReopening(true)}>
+                {t("action.riapri")}
+              </ActionButton>
+            )}
+            <ActionButton variant="tertiary" disabled={selected.size === 0 && selectedDays.size === 0} onClick={clearAll}>
+              {t("action.annulla-selezione")}
+            </ActionButton>
+            <ActionButton variant="tertiary" to="/gestore/calendario/ricorrenza">
+              {t("gestore.home.delega-una-fascia")}
+            </ActionButton>
+          </div>
+
+          {activeDelegations.length > 0 && (
+            <section className={g.section}>
+              <h2 className={g.heading}>{t("gestore.delegation.active")}</h2>
+              {activeDelegations.map((d) => (
+                <Row
+                  key={d.id}
+                  indicator={t("calendar.legend.delegated").split(" ")[0] ?? ""}
+                  title={t(kindLabel[d.kind])}
+                  subtitle={t("gestore.slots", { n: d.includedSlots })}
+                  controls={
+                    <ActionButton variant="tertiary" onClick={() => setRevoking({ id: d.id, slots: d.includedSlots })}>
+                      {t("action.riprendi-controllo")}
+                    </ActionButton>
+                  }
+                />
+              ))}
+            </section>
+          )}
+        </div>
+      </div>
+
+      {detailOpen && desktop && <NotificationDetail dialog verifica={verifica} prenotazione={prenotazione} onTarget={setTarget} onClose={closeDetail} />}
       {delegating && <DelegationDialog key={JSON.stringify(delegating)} spec={delegating} tz={tz} fieldName={field?.name} onClose={() => { setDelegating(null); setSelected(new Set()); }} />}
       {external && field && <ExternalDialog slots={selectedSlots} fieldId={field.id} tz={tz} onClose={() => setExternal(false)} onDone={() => { setExternal(false); setSelected(new Set()); }} />}
       {closing && field && (
