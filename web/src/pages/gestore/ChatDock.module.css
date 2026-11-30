@@ -1,10 +1,10 @@
-/* Chat fissa del gestore (da 1280px). Altezza dalla finestra; le tre righe le decide la griglia. */
+/* Chat fissa del gestore (da 1280px). Altezza dalla finestra; le quattro righe le decide la griglia. */
 .dock {
   position: fixed;
   inset-block: 0;
   right: 0;
   display: grid;
-  grid-template-rows: var(--height-header) minmax(0, 1fr) auto;
+  grid-template-rows: var(--height-header) auto minmax(0, 1fr) auto;
   width: var(--width-dock);
   border-left: 1px solid var(--color-rule);
   background: var(--color-bg);
@@ -31,4 +31,10 @@
 .head > button {
   flex-shrink: 0;
   margin-left: auto;
+}
+
+/* Riga degli avvisi: senza avvisi è vuota e non occupa spazio. */
+.notices:not(:empty) {
+  padding: var(--space-3) var(--gutter);
+  border-bottom: 1px solid var(--color-rule);
 }

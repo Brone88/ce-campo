@@ -3,6 +3,7 @@ import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { Row } from "../../components/Row/Row";
 import { api } from "../../core/api";
+import { useDock } from "../../core/chat/dockContext";
 import { useLogout, useMe } from "../../core/session";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
@@ -45,6 +46,7 @@ export function GestoreAccount() {
   const me = useMe().data;
   const logout = useLogout();
   const { active } = useActiveStructure();
+  const { docked } = useDock();
 
   if (!me) return null;
   const primary = t("account.primaryLine", { channel: t(CHANNEL_LABEL[me.primaryChannel] ?? "account.email") });
@@ -54,9 +56,11 @@ export function GestoreAccount() {
       <section>
         <h1 className={page.title}>{t("gestore.home.account-gestore-2")}</h1>
         <p className={page.lede}>{t("gestore.home.impostazioni-di-agentname")}</p>
-        <ActionButton variant="tertiary" to="/gestore">
-          {t("gestore.home.torna-a-agentname")}
-        </ActionButton>
+        {!docked && (
+          <ActionButton variant="tertiary" to="/gestore">
+            {t("gestore.home.torna-a-agentname")}
+          </ActionButton>
+        )}
       </section>
 
       <div className={g.stack}>

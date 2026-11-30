@@ -671,7 +671,6 @@ export const generated = {
   "action.contatta-agentname": "Contatta {agentNameMid}",
   "action.autorizza-questa-alternativa": "Autorizza questa alternativa",
   "action.libera-questo-evento": "Libera questo evento",
-  "action.e-un-altro-evento": "È un altro evento",
   "action.modifica-evento": "Modifica evento",
   "action.gestisci-disdetta": "Gestisci disdetta",
   "action.accedi": "Accedi",

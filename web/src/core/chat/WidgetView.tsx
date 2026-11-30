@@ -21,7 +21,8 @@ import { chatStateOf, optionFieldLabel, optionOutcomeLabel, optionProgressLabel 
 import { useLiveSearchOption } from "./useLiveSearchOption";
 import styles from "./Chat.module.css";
 
-export type ActionHandler = (action: ChatAction, input?: ChatActionInput) => void;
+/** `refs`: i riferimenti della scheda che ha il pulsante (oggi solo `eventId`, per «Vedi evento»). */
+export type ActionHandler = (action: ChatAction, input?: ChatActionInput, refs?: { eventId?: string }) => void;
 
 interface ActionListProps {
   actions: ChatAction[];
@@ -221,7 +222,7 @@ function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widg
       visual={card.visual}
       notices={notices}
     >
-      {showActions && card.actions && card.actions.length > 0 && <ActionList actions={card.actions} onAction={onAction} disabled={disabled} />}
+      {showActions && card.actions && card.actions.length > 0 && <ActionList actions={card.actions} onAction={(a, i) => onAction(a, i, widget.refs)} disabled={disabled} />}
     </ResultCard>
   );
 }

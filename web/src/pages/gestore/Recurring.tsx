@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { DelegationPreviewResponse, DelegationSpecInput } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
@@ -113,6 +114,7 @@ export function GestoreRecurring() {
 
   return (
     <GestoreFrame>
+      <BackLink to="/gestore/calendario">{t("gestore.calendar.torna-al-calendario")}</BackLink>
       <h1 className={page.title}>{t("delegation.recurring.affida-una-ricorrenza")}</h1>
       <form
         className={g.stack}

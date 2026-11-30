@@ -7,7 +7,7 @@
  * - `authorize_search` è l'avvio di una ricerca: qui si chiede il permesso push (D4), solo la prima volta.
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatAction, ChatActionInput, ChatHistoryResponse, ChatPostBody } from "@cecampo/shared";
 import { useToast } from "../../components/Toast/Toast";
@@ -17,6 +17,7 @@ import { useDock } from "./dockContext";
 import { chatApi } from "../api";
 import { ensurePushSubscription } from "../push";
 import { navTarget } from "./navTarget";
+import type { ActionHandler } from "./WidgetView";
 
 export const CHAT_KEY = ["chat", "history"] as const;
 export const CHAT_POST_KEY = ["chat", "post"] as const;
@@ -34,12 +35,18 @@ interface Options {
   pageReady?: boolean;
   /** Se c'è, a ogni novità è questo contenitore a scorrere in fondo (la chat fissa), non la pagina. */
   scroller?: RefObject<HTMLElement | null>;
+  /**
+   * Solo il gestore: trasforma il target `calendar:` di «Vedi evento» nel percorso del dettaglio (o del Calendario).
+   * Senza, la navigazione è sincrona e fissa (il giocatore).
+   */
+  resolveNav?: (target: string, eventId?: string) => Promise<string>;
 }
 
-export function useChatController({ variant, pageReady = true, scroller }: Options) {
+export function useChatController({ variant, pageReady = true, scroller, resolveNav }: Options) {
   const t = useCopy();
   const toast = useToast();
   const navigate = useNavigate();
+  const { key: locationKey } = useLocation();
   const qc = useQueryClient();
   const vapid = useVapidPublicKey();
   const endRef = useRef<HTMLDivElement>(null);
@@ -103,8 +110,39 @@ export function useChatController({ variant, pageReady = true, scroller }: Optio
     onError: () => toast(t("chat.newChatError")),
   });
 
-  const onAction = useCallback(
-    (a: ChatAction, input?: ChatActionInput) => {
+  // «Vedi evento»: la ricerca dell'evento è asincrona. Un clic durante la ricerca si ignora; se nel frattempo
+  // la pagina cambia o la chat si smonta non si naviga più; in caso di errore si va al Calendario.
+  const resolving = useRef(false);
+  const locationRef = useRef(locationKey);
+  locationRef.current = locationKey;
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true; // StrictMode: cleanup e nuovo montaggio
+    return () => void (alive.current = false);
+  }, []);
+  const resolveNavRef = useRef(resolveNav);
+  resolveNavRef.current = resolveNav;
+  const goTo = useCallback(
+    (target: string, eventId?: string) => {
+      const resolve = resolveNavRef.current;
+      if (!resolve || !target.startsWith("calendar:")) return navigate(navTarget(target));
+      if (resolving.current) return;
+      resolving.current = true;
+      const startedAt = locationRef.current;
+      resolve(target, eventId)
+        .catch(() => navTarget(target))
+        .then((path) => {
+          if (alive.current && locationRef.current === startedAt) navigate(path);
+        })
+        .finally(() => {
+          resolving.current = false;
+        });
+    },
+    [navigate],
+  );
+
+  const onAction = useCallback<ActionHandler>(
+    (a, input, refs) => {
       const p = a.action;
       switch (p.type) {
         case "command":
@@ -115,11 +153,11 @@ export function useChatController({ variant, pageReady = true, scroller }: Optio
           send(p.text);
           break;
         case "navigate":
-          navigate(navTarget(p.target));
+          goTo(p.target, refs?.eventId);
           break;
       }
     },
-    [vapid, post, send, navigate],
+    [vapid, post, send, goTo],
   );
 
   // Il server salva il messaggio a inizio turno: se la cronologia arriva prima della risposta (SSE, rientro nell'app)

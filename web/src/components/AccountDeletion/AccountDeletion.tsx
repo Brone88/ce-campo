@@ -98,8 +98,13 @@ export function AccountDeletionSent({ role }: { role: DeletionRole }) {
 /** Stato di navigazione con cui il login porta alla home l'avviso di richiesta annullata. */
 export const DELETION_CANCELLED_STATE = { notice: "deletion_cancelled" } as const;
 
-export function DeletionCancelledNote() {
+/** Solo l'avviso «richiesta annullata», senza la logica dello stato di navigazione. */
+export function DeletionCancelledInfo() {
   const t = useCopy();
+  return <InfoNote>{t("account.delete.cancelled")}</InfoNote>;
+}
+
+export function DeletionCancelledNote() {
   const navigate = useNavigate();
   const location = useLocation();
   // letto una volta sola: lo stato di navigazione si svuota, così l'avviso non torna con un reload o con Indietro
@@ -108,5 +113,5 @@ export function DeletionCancelledNote() {
     if (show) navigate(location.pathname + location.search, { replace: true, state: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return show ? <InfoNote>{t("account.delete.cancelled")}</InfoNote> : null;
+  return show ? <DeletionCancelledInfo /> : null;
 }

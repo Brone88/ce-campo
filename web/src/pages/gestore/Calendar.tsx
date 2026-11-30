@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CalendarResponse, DelegationSpecInput } from "@cecampo/shared";
 import { RadioChoice, RadioChoiceGroup } from "../../components/RadioChoice/RadioChoice";
@@ -19,12 +19,21 @@ import page from "../Page.module.css";
 import { ClosureDialog, ReopenDialog, type WholeDay } from "./Closure";
 import { DelegationDialog, RevokeDialog } from "./Delegations";
 import g from "./Gestore.module.css";
+import { eventHref } from "./eventNav";
 import { GK, useAllStructures } from "./hooks";
 import { NotificationDetail, type DetailTarget } from "./NotificationDetail";
 import { addDays, dayNumber, formatLongDay, formatMonthDay, localParts, mondayOf, weekdayOf } from "./time";
 
 type Slot = CalendarResponse["slots"][number];
 type Range = { from: string; to: string };
+interface ClosingSnapshot {
+  structureId: string;
+  structureName?: string;
+  tz: string;
+  days: WholeDay[];
+  slotRanges: Range[];
+}
+type ReopeningSnapshot = Omit<ClosingSnapshot, "structureName"> & { reason?: string };
 /** Giorno intero scelto dall'intestazione: l'intervallo e cosa c'è dentro, fissati al momento del tocco. */
 type DayPick = Range & {
   /** Tra le fasce rimaste (non escluse, non finite) c'è una chiusura. */
@@ -72,6 +81,22 @@ export function mergeSlots(slots: Slot[]): Array<{ from: string; to: string }> {
   return out;
 }
 
+/**
+ * Indirizzo del dettaglio dello slot per «Visualizza» (o `null` se non ne ha): chiusura di un campo, blocco esterno o prenotazione.
+ * I blocchi di una richiesta di spostamento (`move_hold`) non contano, tranne come ultima scelta per l'esterno.
+ * `events` sono gli eventi del calendario caricato; `day` è il giorno locale dello slot.
+ */
+export function detailHref(slot: Slot, state: CellState, events: CalendarResponse["externalEvents"], ctx: { fieldId: string; day: string; week: boolean }): string | null {
+  const vista = ctx.week ? "settimana" : null;
+  const own = slot.externalEventIds.flatMap((id) => events.find((e) => e.id === id) ?? []);
+  const to = (id: string | undefined) => (id ? eventHref({ id, campo: ctx.fieldId, giorno: ctx.day, vista }) : null);
+  // la chiusura di tutta la struttura si riapre da «Riapri»; quella di un campo ha il suo dettaglio
+  if (state === "closed") return to(own.find((e) => e.kind === "closed" && e.source !== "move_hold")?.id);
+  if (state === "external") return to(own.find((e) => e.source !== "move_hold")?.id ?? slot.externalEventIds[0]);
+  if ((state === "service" || state === "conflict") && slot.bookingId) return `/gestore/prenotazioni/${slot.bookingId}`;
+  return null;
+}
+
 /** UC18 «Registra occupazione esterna» da uno o più slot selezionati. */
 function ExternalDialog({ slots, fieldId, tz, onClose, onDone }: { slots: Slot[]; fieldId: string; tz: string; onClose: () => void; onDone: () => void }) {
   const t = useCopy();
@@ -112,7 +137,6 @@ function ExternalDialog({ slots, fieldId, tz, onClose, onDone }: { slots: Slot[]
 /** UC18 / UC31 / UC32 / UC36 / UC28: calendario per campo, giorno o settimana. */
 export function GestoreCalendar() {
   const t = useCopy();
-  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const structures = useAllStructures();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -120,8 +144,11 @@ export function GestoreCalendar() {
   const [external, setExternal] = useState(false);
   // giorni interi selezionati (chiusura della struttura): vivono oltre la settimana e la vista, per questa struttura
   const [selectedDays, setSelectedDays] = useState<ReadonlyMap<string, DayPick>>(new Map());
-  const [closing, setClosing] = useState(false);
-  const [reopening, setReopening] = useState(false);
+  // i dialoghi di chiusura e riapertura lavorano su una copia fissata al tocco: dati, ora, campo e settimana non la cambiano
+  const [closing, setClosing] = useState<ClosingSnapshot | null>(null);
+  const [reopening, setReopening] = useState<ReopeningSnapshot | null>(null);
+  // dopo un tocco a vuoto la pagina si ridisegna: i pulsanti tornano allo stato di adesso
+  const [, redraw] = useState(0);
   const [revoking, setRevoking] = useState<{ id: string; slots: number } | null>(null);
 
   const fields = structures.data.flatMap((s) => s.fields.map((f) => ({ ...f, structureName: s.structure.name, tz: s.structure.timezone })));
@@ -185,8 +212,8 @@ export function GestoreCalendar() {
     }
     for (const [d, info] of dayInfo) info.slots = (daySlots.get(d) ?? []).sort((a, b) => a.from.localeCompare(b.from));
     for (const [d, info] of dayInfo) info.wideClosed = (liveCount.get(d) ?? 0) > 0 && liveCount.get(d) === (wideCount.get(d) ?? 0);
-    // anche le fasce affidate si scelgono, in vista giorno e settimana (solo per «Segna chiuso»)
-    const selectableKeys = new Set(wideKeys);
+    // le fasce affidate non finite si scelgono per eccezione (solo per «Segna chiuso»); gli altri stati occupati sono selezionabili di per sé
+    const selectableKeys = new Set<string>();
     for (const [k, s] of slotByKey) if (s.state === "DELEGATED_FREE" && !ended.has(k)) selectableKeys.add(k);
     const hasClosedCells = Object.values(states).includes("closed");
     return { slotByKey, states, columns, rows, dayInfo, selectableKeys, hasClosedCells, ended, wideKeys };
@@ -209,12 +236,12 @@ export function GestoreCalendar() {
       .map((c) => c.id),
   );
   // celle di un giorno nella vista che restano dentro il giorno: né escluse né già finite
-  const remainingOf = (d: string, excluded: Range[]) => {
+  const remainingOf = (d: string, excluded: Range[], now = nowMs) => {
     let count = 0;
     let wide = 0;
     let hasClosed = false;
     for (const [k, s] of grid.slotByKey) {
-      if (!k.startsWith(`${d}|`) || grid.ended.has(k) || excluded.some((e) => overlaps(e, { from: s.startAt, to: s.endAt }))) continue;
+      if (!k.startsWith(`${d}|`) || new Date(s.endAt).getTime() <= now || excluded.some((e) => overlaps(e, { from: s.startAt, to: s.endAt }))) continue;
       count++;
       if (s.state === "CLOSED") hasClosed = true;
       if (grid.wideKeys.has(k)) wide++;
@@ -227,8 +254,6 @@ export function GestoreCalendar() {
     const now = Date.now();
     return new Map([...selectedDays].map(([d, r]) => [d, { ...r, excluded: r.excluded.filter((e) => new Date(e.to).getTime() > now) }] as const));
   }, [selectedDays]);
-  // in vista contano le fasce rimaste adesso, fuori vista i valori salvati al momento dell'ultimo tocco
-  const effective = (d: string, r: DayPick) => (inView(d) ? remainingOf(d, r.excluded) : r);
   const excludedKeys = useMemo(() => {
     const keys = new Set<string>();
     for (const [d, pick] of picks) {
@@ -281,49 +306,72 @@ export function GestoreCalendar() {
     : [...picks.values()].reduce((n, r) => n + r.slots.filter((sl) => new Date(sl.to).getTime() > nowMs && !r.excluded.some((e) => overlaps(e, sl))).length, 0);
 
   const selectedPicks = [...selected]
-    .flatMap((k) => (grid.slotByKey.has(k) ? [{ slot: grid.slotByKey.get(k)!, state: grid.states[k] ?? "unknown" }] : []))
+    .flatMap((k) => (grid.slotByKey.has(k) ? [{ key: k, slot: grid.slotByKey.get(k)!, state: grid.states[k] ?? "unknown" }] : []))
     .sort((a, b) => a.slot.startAt.localeCompare(b.slot.startAt));
   // «Affida» e «Registra occupazione esterna» agiscono solo sulle fasce da verificare o verificate
   const selectedSlots = selectedPicks.filter((p) => p.state === "unknown" || p.state === "verified").map((p) => p.slot);
   type Pick = (typeof selectedPicks)[number];
   const outsideDays = (p: Pick) => !selectedDays.has(localParts(p.slot.startAt, tz).date);
-  const notEnded = (p: Pick) => new Date(p.slot.endAt).getTime() > nowMs;
 
-  // giorni interi (non finiti) e fasce fuori da quei giorni: sono gli intervalli che i dialoghi invieranno
-  const asDays = (list: Array<[string, DayPick]>): WholeDay[] => list.map(([date, r]) => ({ date, from: r.from, to: r.to }));
-  const dayPicks = [...selectedDays].filter(([, r]) => new Date(r.to).getTime() > nowMs);
-  // «Segna chiuso» vale per ogni giorno scelto non finito: il server unisce e dice `duplicate` se non cambia nulla
-  // un giorno già chiuso per tutta la struttura non cambia nulla: in vista conta il valore vivo, fuori vista quello salvato
-  const livePicks = dayPicks.map(([d]) => [d, picks.get(d)!] as [string, DayPick]);
-  const wholePicks = livePicks.filter(([, r]) => r.excluded.length === 0);
-  const partialPicks = livePicks.filter(([, r]) => r.excluded.length > 0);
-  // un giorno parziale non è un giorno intero: entra nei dialoghi come le sue fasce rimaste
-  // in vista le fasce vengono dal calendario caricato, fuori vista da quelle salvate col giorno
-  const bandsOf = (list: Array<[string, DayPick]>) =>
-    list.flatMap(([d, r]) =>
-      dayBands(
-        inView(d) ? [...grid.slotByKey].filter(([k]) => k.startsWith(`${d}|`)).map(([, s]) => ({ from: s.startAt, to: s.endAt })) : r.slots,
-        r.excluded,
-        nowMs,
-      ),
-    );
-  const closeDays = asDays(wholePicks.filter(([d, r]) => !effective(d, r).wideClosed));
-  const closePartialBands = bandsOf(partialPicks.filter(([d, r]) => !effective(d, r).wideClosed));
-  // stessa regola in vista giorno e settimana: fasce da verificare, verificate o affidate, fuori dai giorni scelti e non finite, unite in intervalli
-  const closeSlotRanges = [...mergeSlots(selectedPicks.filter((p) => (p.state === "unknown" || p.state === "verified" || p.state === "delegated") && outsideDays(p) && notEnded(p)).map((p) => p.slot)), ...closePartialBands];
-  // «Riapri»: per i giorni nella vista conta il campo mostrato adesso (chiusure di tutta la struttura o di un campo); fuori vista, il valore salvato
-  const reopenDays = asDays(wholePicks.filter(([d, r]) => effective(d, r).hasClosed));
-  const reopenSlotRanges = [...mergeSlots(selectedPicks.filter((p) => p.state === "closed" && outsideDays(p) && notEnded(p)).map((p) => p.slot)), ...bandsOf(partialPicks.filter(([d, r]) => effective(d, r).hasClosed))];
-  const canClose = closeDays.length > 0 || closeSlotRanges.length > 0;
-  const canReopen = reopenDays.length > 0 || reopenSlotRanges.length > 0;
-  // motivo delle chiusure di tutta la struttura che il dialogo riapre, dal calendario caricato
-  const reopenReason = (() => {
+  // Ciò che «Segna chiuso» e «Riapri» inviano a un dato istante: lo stesso calcolo per i pulsanti (render) e per il tocco, così una fascia
+  // finita nel frattempo non entra mai in un intervallo. Giorni interi, parziali e fuori vista compresi.
+  const closureAt = (now: number) => {
+    const live = (r: Range) => new Date(r.to).getTime() > now;
+    const notEnded = (p: Pick) => live({ from: p.slot.startAt, to: p.slot.endAt });
+    // giorni interi (non finiti) e fasce fuori da quei giorni: sono gli intervalli che i dialoghi invieranno
+    const asDays = (list: Array<[string, DayPick]>): WholeDay[] => list.map(([date, r]) => ({ date, from: r.from, to: r.to }));
+    // le esclusioni di fasce già finite non contano
+    const livePicks = [...selectedDays]
+      .filter(([, r]) => live(r))
+      .map(([d, r]) => [d, { ...r, excluded: r.excluded.filter(live) }] as [string, DayPick]);
+    // «Segna chiuso» vale per ogni giorno scelto non finito: il server unisce e dice `duplicate` se non cambia nulla
+    // un giorno già chiuso per tutta la struttura non cambia nulla: in vista conta il valore vivo, fuori vista quello salvato
+    const eff = (d: string, r: DayPick) => (inView(d) ? remainingOf(d, r.excluded, now) : r);
+    const wholePicks = livePicks.filter(([, r]) => r.excluded.length === 0);
+    const partialPicks = livePicks.filter(([, r]) => r.excluded.length > 0);
+    // un giorno parziale non è un giorno intero: entra nei dialoghi come le sue fasce rimaste
+    // in vista le fasce vengono dal calendario caricato, fuori vista da quelle salvate col giorno
+    const bandsOf = (list: Array<[string, DayPick]>) =>
+      list.flatMap(([d, r]) =>
+        dayBands(
+          inView(d) ? [...grid.slotByKey].filter(([k]) => k.startsWith(`${d}|`)).map(([, s]) => ({ from: s.startAt, to: s.endAt })) : r.slots,
+          r.excluded,
+          now,
+        ),
+      );
+    const closeDays = asDays(wholePicks.filter(([d, r]) => !eff(d, r).wideClosed));
+    const closePartialBands = bandsOf(partialPicks.filter(([d, r]) => !eff(d, r).wideClosed));
+    // stessa regola in vista giorno e settimana: ogni fascia scelta tranne le chiusure di tutta la struttura, fuori dai giorni scelti e mai finita (una fascia finita non si chiude), unite in intervalli
+    const closeSlotRanges = [
+      ...mergeSlots(selectedPicks.filter((p) => (p.state !== "closed" || !grid.wideKeys.has(p.key)) && outsideDays(p) && notEnded(p)).map((p) => p.slot)),
+      ...closePartialBands,
+    ];
+    // «Riapri»: per i giorni nella vista conta il campo mostrato adesso (chiusure di tutta la struttura o di un campo); fuori vista, il valore salvato
+    const reopenDays = asDays(wholePicks.filter(([d, r]) => eff(d, r).hasClosed));
+    const reopenSlotRanges = [...mergeSlots(selectedPicks.filter((p) => p.state === "closed" && outsideDays(p) && notEnded(p)).map((p) => p.slot)), ...bandsOf(partialPicks.filter(([d, r]) => eff(d, r).hasClosed))];
+    // motivo delle chiusure di tutta la struttura che il dialogo riapre, dal calendario caricato
     const ranges: Range[] = [...reopenDays, ...reopenSlotRanges];
     const notes = (cal.data?.externalEvents ?? [])
       .filter((e) => e.kind === "closed" && e.source !== "move_hold" && e.structureWide && !!e.note && ranges.some((r) => e.startAt < r.to && e.endAt > r.from))
       .map((e) => e.note!);
-    return [...new Set(notes)].join(" · ") || undefined;
-  })();
+    const reopenReason = [...new Set(notes)].join(" · ") || undefined;
+    return { closeDays, closeSlotRanges, reopenDays, reopenSlotRanges, reopenReason, canClose: closeDays.length > 0 || closeSlotRanges.length > 0, canReopen: reopenDays.length > 0 || reopenSlotRanges.length > 0 };
+  };
+  const { canClose, canReopen } = closureAt(nowMs);
+  // «Visualizza»: un solo slot scelto (ancora nei dati) e nessun giorno intero; l'indirizzo si ricalcola dai dati attuali
+  const only = selectedPicks.length === 1 && selectedDays.size === 0 ? selectedPicks[0]! : null;
+  const viewHref = only && field ? detailHref(only.slot, only.state, cal.data?.externalEvents ?? [], { fieldId: field.id, day: localParts(only.slot.startAt, tz).date, week }) : null;
+  // al tocco si ricalcola con l'ora di adesso: se non resta niente, il dialogo non si apre
+  const openClosing = () => {
+    const c = closureAt(Date.now());
+    if (!field || !c.canClose) return redraw((n) => n + 1);
+    setClosing({ structureId: field.structureId, structureName: multiStructure ? field.structureName : undefined, tz, days: c.closeDays, slotRanges: c.closeSlotRanges });
+  };
+  const openReopening = () => {
+    const c = closureAt(Date.now());
+    if (!field || !c.canReopen) return redraw((n) => n + 1);
+    setReopening({ structureId: field.structureId, tz, days: c.reopenDays, slotRanges: c.reopenSlotRanges, reason: c.reopenReason });
+  };
   const update = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
     for (const [k, v] of Object.entries(patch)) {
@@ -380,21 +428,6 @@ export function GestoreCalendar() {
     if (!dialogShown) closedByUser.current = false;
     wasShown.current = dialogShown;
   }, [dialogShown]);
-
-  const onOpen = (key: string, state: CellState) => {
-    const slot = grid.slotByKey.get(key);
-    if (!slot || !field) return;
-    const day = localParts(slot.startAt, tz).date;
-    const events = slot.externalEventIds.flatMap((id) => cal.data?.externalEvents.find((e) => e.id === id) ?? []);
-    if (state === "closed") {
-      // la chiusura di tutta la struttura si sceglie nella selezione (e si riapre da «Riapri»); quella di un campo ha il suo dettaglio
-      const closed = events.filter((e) => e.kind === "closed" && e.source !== "move_hold");
-      if (closed[0]) navigate(`/gestore/eventi/${closed[0].id}?campo=${field.id}&giorno=${day}`);
-    } else if (state === "external") {
-      const ev = (events.find((e) => e.source !== "move_hold")?.id ?? slot.externalEventIds[0]);
-      if (ev) navigate(`/gestore/eventi/${ev}?campo=${field.id}&giorno=${day}`);
-    } else if (slot.bookingId) navigate(`/gestore/prenotazioni/${slot.bookingId}`);
-  };
 
   const delegate = () => {
     if (!field || selectedSlots.length === 0) return;
@@ -475,7 +508,6 @@ export function GestoreCalendar() {
                 states={grid.states}
                 selected={selected}
                 onSelectionChange={setSelected}
-                onOpen={onOpen}
                 selectedColumns={dayKeys}
                 onColumnToggle={toggleDay}
                 disabledColumns={pastDays}
@@ -501,12 +533,17 @@ export function GestoreCalendar() {
             <ActionButton variant="secondary" disabled={selectedSlots.length === 0} onClick={() => setExternal(true)}>
               {t("action.registra-occupazione-esterna")}
             </ActionButton>
-            <ActionButton variant="secondary" disabled={!canClose} onClick={() => setClosing(true)}>
+            <ActionButton variant="secondary" disabled={!canClose} onClick={openClosing}>
               {t("action.segna-chiuso")}
             </ActionButton>
             {canReopen && (
-              <ActionButton variant="secondary" onClick={() => setReopening(true)}>
+              <ActionButton variant="secondary" onClick={openReopening}>
                 {t("action.riapri")}
+              </ActionButton>
+            )}
+            {viewHref && (
+              <ActionButton variant="secondary" to={viewHref}>
+                {t("action.visualizza")}
               </ActionButton>
             )}
             <ActionButton variant="tertiary" disabled={selected.size === 0 && selectedDays.size === 0} onClick={clearAll}>
@@ -541,26 +578,26 @@ export function GestoreCalendar() {
       {detailOpen && desktop && <NotificationDetail dialog verifica={verifica} prenotazione={prenotazione} onTarget={setTarget} onClose={closeDetail} />}
       {delegating && <DelegationDialog key={JSON.stringify(delegating)} spec={delegating} tz={tz} fieldName={field?.name} onClose={() => { setDelegating(null); setSelected(new Set()); }} />}
       {external && field && <ExternalDialog slots={selectedSlots} fieldId={field.id} tz={tz} onClose={() => setExternal(false)} onDone={() => { setExternal(false); setSelected(new Set()); }} />}
-      {closing && field && (
+      {closing && (
         <ClosureDialog
-          structureId={field.structureId}
-          structureName={multiStructure ? field.structureName : undefined}
-          tz={tz}
-          days={closeDays}
-          slotRanges={closeSlotRanges}
-          onClose={() => setClosing(false)}
-          onDone={() => { setClosing(false); clearAll(); }}
+          structureId={closing.structureId}
+          structureName={closing.structureName}
+          tz={closing.tz}
+          days={closing.days}
+          slotRanges={closing.slotRanges}
+          onClose={() => setClosing(null)}
+          onDone={() => { setClosing(null); clearAll(); }}
         />
       )}
-      {reopening && field && (
+      {reopening && (
         <ReopenDialog
-          structureId={field.structureId}
-          days={reopenDays}
-          slotRanges={reopenSlotRanges}
-          reason={reopenReason}
-          tz={tz}
-          onClose={() => setReopening(false)}
-          onDone={() => { setReopening(false); clearAll(); }}
+          structureId={reopening.structureId}
+          days={reopening.days}
+          slotRanges={reopening.slotRanges}
+          reason={reopening.reason}
+          tz={reopening.tz}
+          onClose={() => setReopening(null)}
+          onDone={() => { setReopening(null); clearAll(); }}
         />
       )}
       {revoking && <RevokeDialog key={revoking.id} delegationId={revoking.id} slots={revoking.slots} onClose={() => setRevoking(null)} />}

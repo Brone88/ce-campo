@@ -28,12 +28,13 @@ const ITEMS: Record<"player" | "gestore", NavItem[]> = {
 };
 
 /** «Navigazione mobile · persistente». */
-export function BottomNav({ variant }: { variant: "player" | "gestore" }) {
+/** `hideChat`: con la chat fissa del gestore la voce «Chat» non c'è (la chat è sempre a destra). */
+export function BottomNav({ variant, hideChat = false }: { variant: "player" | "gestore"; hideChat?: boolean }) {
   const t = useCopy();
   const { pathname } = useLocation();
   return (
     <nav className={cx(styles.nav, variant === "gestore" && styles.gestore)}>
-      {ITEMS[variant].map((item) => (
+      {ITEMS[variant].filter((item) => !(hideChat && item.to === "/gestore")).map((item) => (
         <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => cx(styles.item, (isActive || (!!item.also && pathname.startsWith(item.also))) && styles.active)}>
           <span className={styles.icon}>
             <Icon name={item.icon} />

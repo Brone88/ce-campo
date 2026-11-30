@@ -8,6 +8,7 @@ import { buildRoutes } from "../../App";
 import { ToastProvider } from "../../components/Toast/Toast";
 import { StaticConfigProvider } from "../../config/ConfigProvider";
 import { CHAT_KEY, ChatView } from "../../core/chat/ChatView";
+import { DELETION_CANCELLED_STATE } from "../../components/AccountDeletion/AccountDeletion";
 import { DockContext } from "../../core/chat/dockContext";
 import { ME_KEY } from "../../core/session";
 import { DOCK_QUERY, SHELL_QUERY } from "../../lib/useMediaQuery";
@@ -32,6 +33,19 @@ const me = (phone = true) => ({
 const msg = (n: number, role: "user" | "assistant", text: string, widgets: unknown[] = []) => ({ id: uuid(100 + n), role, text, widgets, createdAt: `2026-11-01T10:00:0${n}.000Z` });
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
+const STRUCTURE = { id: uuid(2), name: "Circolo", status: "active", serviceState: "active", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, geocoded: false };
+const FIELD_ROW = { id: FIELD, structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 6000, status: "active", photoUrl: null, preferred: false };
+const event = (n: number, over: Record<string, unknown> = {}) => ({ id: uuid(n), fieldId: FIELD, startAt: "2026-11-11T22:00:00.000Z", endAt: "2026-11-11T23:00:00.000Z", kind: "busy", note: "Amici", source: "gestore", structureWide: false, wholeDay: false, ...over });
+/** Calendario finto: `held` lascia le risposte in sospeso finché il test non le risolve (con `resolve("fail")` falliscono). */
+interface CalendarStub {
+  events: ReturnType<typeof event>[];
+  held?: boolean;
+}
+interface CalendarCall {
+  url: string;
+  resolve: (r?: "ok" | "fail") => void;
+}
+
 interface Post {
   body: { text?: string };
   resolve: (messages: ReturnType<typeof msg>[]) => void;
@@ -39,13 +53,15 @@ interface Post {
 }
 
 /** API finta: cronologia modificabile, POST dei messaggi sotto controllo del test. */
-function stubApi(opts: { phone?: boolean; history?: ReturnType<typeof msg>[] } = {}) {
-  const state = { history: opts.history ?? [], posts: [] as Post[], historyCalls: 0, resets: 0 };
+function stubApi(opts: { phone?: boolean; history?: ReturnType<typeof msg>[]; service?: { state: string; days: number | null }; calendar?: CalendarStub; holdHistory?: boolean } = {}) {
+  const state = { history: opts.history ?? [], posts: [] as Post[], historyCalls: 0, serviceCalls: 0, resets: 0, calendars: [] as CalendarCall[] };
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes("/api/me")) return json(me(opts.phone ?? true));
     if (url.includes("/api/chat/history")) {
       state.historyCalls++;
+      // cronologia che non arriva mai: la chat non è pronta
+      if (opts.holdHistory) return new Promise<Response>(() => {});
       return json({ messages: state.history, nextBefore: null });
     }
     if (url.endsWith("/api/chat/messages") && init?.method === "POST") {
@@ -65,7 +81,20 @@ function stubApi(opts: { phone?: boolean; history?: ReturnType<typeof msg>[] } =
       state.history = [];
       return new Response(null, { status: 204 });
     }
-    if (url.includes("/api/gestore/service-state")) return json({ structureId: uuid(2), serviceState: "active", changedAt: null, trialStartedAt: null, trialDays: 30, daysRemaining: null });
+    // struttura e calendario veri solo se il test li chiede: gli altri test li hanno sempre avuti in 404
+    if (opts.calendar && url.includes("/api/gestore/structure")) return json({ structure: STRUCTURE, fields: [FIELD_ROW], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } });
+    if (opts.calendar && url.includes("/api/gestore/calendar")) {
+      const reply = (r: "ok" | "fail") => (r === "ok" ? json({ fieldId: FIELD, structureId: uuid(2), timezone: "Europe/Rome", slots: [], externalEvents: opts.calendar!.events }) : new Response(JSON.stringify({ error: "boom" }), { status: 500 }));
+      if (!opts.calendar.held) return reply("ok");
+      return new Promise<Response>((resolve) => state.calendars.push({ url, resolve: (r = "ok") => resolve(reply(r)) }));
+    }
+    if (url.includes("/api/gestore/service-state")) {
+      state.serviceCalls++;
+      return json({ structureId: uuid(2), serviceState: opts.service?.state ?? "active", changedAt: null, trialStartedAt: null, trialDays: 30, daysRemaining: opts.service?.days ?? null });
+    }
+    if (url.includes("/api/gestore/channels")) {
+      return json({ channels: [{ provider: "telegram", linked: true, isPrimary: false, linkedAt: "2026-11-01T10:00:00.000Z", available: true }], primary: "phone", phone: { verified: true, isPrimary: true }, contactPhone: null, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } });
+    }
     if (url.includes("/api/gestore/checks")) return json({ checks: [] });
     if (url.includes("/api/gestore/bookings")) return json({ bookings: [] });
     return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
@@ -75,7 +104,7 @@ function stubApi(opts: { phone?: boolean; history?: ReturnType<typeof msg>[] } =
 }
 
 /** L'albero vero delle route (App.buildRoutes), con il layout della chat fissa. */
-function mount(route: string, strict = false) {
+function mount(route: string | { pathname: string; state: unknown }, strict = false) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter(buildRoutes(), { initialEntries: [route] });
   const tree = (
@@ -137,7 +166,7 @@ describe("chat fissa: dove c'è", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
-  test.each(["/gestore", "/gestore/", "/gestore/verifiche", "/Gestore", "/Gestore/Verifiche"])("su %s non c'è, anche con il telefono verificato", async (route) => {
+  test.each(["/gestore/verifiche", "/Gestore/Verifiche"])("su %s non c'è, anche con il telefono verificato", async (route) => {
     stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
     stubApi();
     mount(route);
@@ -146,8 +175,8 @@ describe("chat fissa: dove c'è", () => {
     expect(screen.queryByRole("complementary")).toBeNull();
   });
 
-  test("/gestore ha la chat grande: un solo campo per scrivere, con il segnaposto del gestore", async () => {
-    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+  test("/gestore sotto 1280px ha la chat grande: un solo campo per scrivere, con il segnaposto del gestore", async () => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: false });
     stubApi();
     mount("/gestore");
     expect(await screen.findByPlaceholderText(PLACEHOLDER)).toBeInTheDocument();
@@ -219,29 +248,149 @@ describe("chat fissa: invio e navigazione", () => {
     }
   });
 
-  test("«Vedi evento» apre il Calendario sul campo e sul giorno giusti e la chat resta montata", async () => {
+  // 23:30 a Roma dell'11 novembre = 22:30 UTC
+  const seeEvent = (target = `calendar:${FIELD}:2026-11-11T22:30:00.000Z`) => ({ id: "a1", label: "Vedi evento", variant: "secondary", action: { type: "navigate", target } });
+  const eventCard = (n: number, withEvent = true) => msg(n, "assistant", "Fatto", [{ type: "result_card", state: "external", title: "Occupazione", ...(withEvent ? { refs: { eventId: uuid(40) } } : {}), actions: [seeEvent()] }]);
+
+  test("«Vedi evento» di una scheda con eventId apre il dettaglio e la chat resta montata", async () => {
     stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
-    // 23:30 a Roma dell'11 novembre = 22:30 UTC
-    const action = { id: "a1", label: "Vedi evento", variant: "secondary", action: { type: "navigate", target: `calendar:${FIELD}:2026-11-11T22:30:00.000Z` } };
-    stubApi({ history: [msg(1, "assistant", "Fatto", [{ type: "actions", actions: [action] }])] });
+    stubApi({ history: [eventCard(1)], calendar: { events: [event(40)] } });
     const { router } = mount("/gestore/notifiche");
     const first = await screen.findByRole("complementary");
     fireEvent.click(await within(first).findByRole("button", { name: "Vedi evento" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/gestore/calendario"));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/gestore/eventi/${uuid(40)}`));
     expect(router.state.location.search).toBe(`?campo=${FIELD}&giorno=2026-11-11`);
-    await screen.findByRole("heading", { level: 1, name: "Calendario" });
+    await screen.findByRole("heading", { level: 1, name: "Evento esterno" });
     expect(screen.getByRole("complementary")).toBe(first);
   });
 
-  test("«Vedi evento» con il Calendario già aperto su un altro campo e giorno lo sposta sui nuovi", async () => {
+  test("«Vedi evento» di una scheda di chiusura (senza eventId) apre il dettaglio della chiusura", async () => {
     stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
-    const action = { id: "a1", label: "Vedi evento", variant: "secondary", action: { type: "navigate", target: `calendar:${FIELD}:2026-11-11T22:30:00.000Z` } };
-    stubApi({ history: [msg(1, "assistant", "Fatto", [{ type: "actions", actions: [action] }])] });
+    stubApi({ history: [eventCard(1, false)], calendar: { events: [event(41, { kind: "closed", structureWide: true, note: "Ferie" })] } });
+    const { router } = mount("/gestore/notifiche");
+    const first = await screen.findByRole("complementary");
+    fireEvent.click(await within(first).findByRole("button", { name: "Vedi evento" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/gestore/eventi/${uuid(41)}`));
+    await screen.findByRole("heading", { level: 1, name: "Struttura chiusa" });
+    expect(screen.getByRole("complementary")).toBe(first);
+  });
+
+  test("«Vedi evento» con l'evento sparito, con il Calendario già aperto su un altro campo e giorno, lo sposta sui nuovi", async () => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    stubApi({ history: [eventCard(1)], calendar: { events: [] } });
     const { router } = mount(`/gestore/calendario?campo=${uuid(9)}&giorno=2026-10-01`);
     const first = await screen.findByRole("complementary");
     fireEvent.click(await within(first).findByRole("button", { name: "Vedi evento" }));
     await waitFor(() => expect(router.state.location.search).toBe(`?campo=${FIELD}&giorno=2026-11-11`));
+    expect(router.state.location.pathname).toBe("/gestore/calendario");
     expect(screen.getByRole("complementary")).toBe(first);
+  });
+
+  test("«Vedi evento» prima che le strutture siano arrivate: il Calendario sul campo e sul giorno, subito", async () => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    stubApi({ history: [eventCard(1)] }); // struttura in 404: i campi non arrivano mai
+    const { router } = mount("/gestore/notifiche");
+    fireEvent.click(await within(await screen.findByRole("complementary")).findByRole("button", { name: "Vedi evento" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/gestore/calendario"));
+    expect(router.state.location.search).toBe(`?campo=${FIELD}&giorno=2026-11-11`);
+  });
+
+  test("mobile, chat grande (senza matchMedia): la scheda con eventId apre il dettaglio", async () => {
+    stubApi({ history: [eventCard(1)], calendar: { events: [event(40)] } });
+    const { router } = mount("/gestore");
+    fireEvent.click(await screen.findByRole("button", { name: "Vedi evento" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/gestore/eventi/${uuid(40)}`));
+  });
+
+  test("mobile, chat grande (senza matchMedia): la scheda di chiusura apre il dettaglio", async () => {
+    stubApi({ history: [eventCard(1, false)], calendar: { events: [event(41, { kind: "closed", structureWide: true, note: "Ferie" })] } });
+    const { router } = mount("/gestore");
+    fireEvent.click(await screen.findByRole("button", { name: "Vedi evento" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/gestore/eventi/${uuid(41)}`));
+  });
+
+  test("doppio clic durante la ricerca: una sola ricerca e una sola navigazione", async () => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    const { state } = stubApi({ history: [eventCard(1)], calendar: { events: [event(40)], held: true } });
+    const { router } = mount("/gestore/notifiche");
+    const button = await within(await screen.findByRole("complementary")).findByRole("button", { name: "Vedi evento" });
+    const visited: string[] = [];
+    router.subscribe((s) => visited.push(s.location.pathname));
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(state.calendars).toHaveLength(1));
+    await flush();
+    expect(state.calendars).toHaveLength(1);
+    await act(async () => state.calendars[0]!.resolve());
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/gestore/eventi/${uuid(40)}`));
+    await flush();
+    expect(visited.filter((p) => p.startsWith("/gestore/eventi/"))).toHaveLength(1);
+  });
+
+  test("cambiando pagina prima della risposta non si cambia pagina dopo", async () => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    const { state } = stubApi({ history: [eventCard(1)], calendar: { events: [event(40)], held: true } });
+    const { router, go } = mount("/gestore/notifiche");
+    fireEvent.click(await within(await screen.findByRole("complementary")).findByRole("button", { name: "Vedi evento" }));
+    await waitFor(() => expect(state.calendars).toHaveLength(1));
+    await go("/gestore/account");
+    await act(async () => state.calendars[0]!.resolve());
+    await flush();
+    expect(router.state.location.pathname).toBe("/gestore/account");
+  });
+
+  test("smontando la chat prima della risposta non si cambia pagina dopo", async () => {
+    const set = stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    const { state } = stubApi({ history: [eventCard(1)], calendar: { events: [event(40)], held: true } });
+    const { router } = mount("/gestore/notifiche");
+    fireEvent.click(await within(await screen.findByRole("complementary")).findByRole("button", { name: "Vedi evento" }));
+    await waitFor(() => expect(state.calendars).toHaveLength(1));
+    act(() => set(DOCK_QUERY, false));
+    await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+    await act(async () => state.calendars[0]!.resolve());
+    await flush();
+    expect(router.state.location.pathname).toBe("/gestore/notifiche");
+  });
+
+  test("dopo un errore il Calendario si apre comunque e si può cliccare di nuovo", async () => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    const { state } = stubApi({ history: [eventCard(1)], calendar: { events: [event(40)], held: true } });
+    const { router, go } = mount("/gestore/notifiche");
+    const first = await screen.findByRole("complementary");
+    fireEvent.click(await within(first).findByRole("button", { name: "Vedi evento" }));
+    await waitFor(() => expect(state.calendars).toHaveLength(1));
+    await act(async () => state.calendars[0]!.resolve("fail"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/gestore/calendario"));
+    expect(router.state.location.search).toBe(`?campo=${FIELD}&giorno=2026-11-11`);
+    // il Calendario ha fatto la sua richiesta (le risposte in sospeso si chiudono): si torna indietro e si riprova
+    await act(async () => state.calendars.forEach((c) => c.resolve()));
+    await go("/gestore/notifiche");
+    const again = await within(screen.getByRole("complementary")).findByRole("button", { name: "Vedi evento" });
+    const before = state.calendars.length;
+    fireEvent.click(again);
+    await waitFor(() => expect(state.calendars.length).toBeGreaterThan(before));
+    await act(async () => state.calendars.at(-1)!.resolve());
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/gestore/eventi/${uuid(40)}`));
+  });
+
+  test("giocatore: la navigazione resta sincrona, senza strutture né calendario", async () => {
+    const { state } = stubApi({ history: [msg(1, "assistant", "Fatto", [{ type: "actions", actions: [seeEvent()] }])], calendar: { events: [], held: true } });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const router = createMemoryRouter([{ path: "*", element: <ChatView variant="player" /> }], { initialEntries: ["/prenota"] });
+    render(
+      <QueryClientProvider client={qc}>
+        <StaticConfigProvider config={testConfig()}>
+          <ToastProvider>
+            <RouterProvider router={router} />
+          </ToastProvider>
+        </StaticConfigProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Vedi evento" }));
+    // nessuna attesa: la navigazione è già avvenuta e porta al Calendario (Europe/Rome)
+    expect(router.state.location.pathname).toBe("/gestore/calendario");
+    expect(router.state.location.search).toBe(`?campo=${FIELD}&giorno=2026-11-11`);
+    expect(state.calendars).toHaveLength(0);
   });
 
   test("«Nuova chat» nella chat fissa apre il dialog e azzera la conversazione", async () => {
@@ -261,7 +410,7 @@ describe("chat fissa: invio e navigazione", () => {
 
 describe("chat fissa: la bozza", () => {
   test("resta cambiando pagina, aprendo /gestore e tornando, e dopo l'invio è vuota ovunque", async () => {
-    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    const set = stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
     const { state } = stubApi();
     const { go } = mount("/gestore/calendario");
     await within(await screen.findByRole("complementary")).findByRole("heading", { level: 3 });
@@ -271,19 +420,24 @@ describe("chat fissa: la bozza", () => {
     await screen.findByRole("complementary");
     expect(box().value).toBe("una bozza");
 
+    // la chat grande c'è solo sotto 1280px
+    act(() => set(DOCK_QUERY, false));
     await go("/gestore");
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
     expect(box().value).toBe("una bozza");
 
     await go("/gestore/calendario");
+    act(() => set(DOCK_QUERY, true));
     expect((await screen.findByRole("complementary")) && box().value).toBe("una bozza");
 
     send();
     await waitFor(() => expect(state.posts).toHaveLength(1));
     expect(box().value).toBe("");
+    act(() => set(DOCK_QUERY, false));
     await go("/gestore");
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
     expect(box().value).toBe("");
+    act(() => set(DOCK_QUERY, true));
     await go("/gestore/account");
     await screen.findByRole("complementary");
     expect(box().value).toBe("");
@@ -344,14 +498,16 @@ describe("chat fissa: la bozza", () => {
   });
 
   test("anche in StrictMode lo scambio dei composer non azzera la bozza", async () => {
-    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    const set = stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
     stubApi();
     const { go } = mount("/gestore/calendario", true);
     await within(await screen.findByRole("complementary")).findByRole("heading", { level: 3 });
     type("una bozza");
+    act(() => set(DOCK_QUERY, false));
     await go("/gestore");
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
     expect(box().value).toBe("una bozza");
+    act(() => set(DOCK_QUERY, true));
     await go("/gestore/notifiche");
     await screen.findByRole("complementary");
     expect(box().value).toBe("una bozza");
@@ -400,7 +556,8 @@ describe("chat fissa: invio in corso", () => {
     expect(within(again).getByRole("status")).toBeInTheDocument();
     expect(within(again).getByRole("button", { name: "Azione uno" })).toBeDisabled();
 
-    // /gestore: la chat grande si monta con l'invio ancora in corso
+    // /gestore sotto 1280px: la chat grande si monta con l'invio ancora in corso
+    act(() => set(DOCK_QUERY, false));
     await go("/gestore");
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
     expect(await screen.findByText(`${AGENT} sta scrivendo`, { exact: false })).toBeInTheDocument();
@@ -447,6 +604,7 @@ describe("chat fissa: invio in corso", () => {
     const again = await screen.findByRole("complementary");
     await within(again).findByText("sta scrivendo", { exact: false });
     expect(within(again).queryByRole("heading", { level: 3 })).toBeNull();
+    act(() => set(DOCK_QUERY, false));
     await go("/gestore");
     await screen.findByText("sta scrivendo", { exact: false });
     await flush();
@@ -469,6 +627,174 @@ describe("chat fissa: invio in corso", () => {
     expect(await screen.findByText(t("chat.sendError"))).toBeInTheDocument();
     await waitFor(() => expect(document.body.dataset.chatBusy).toBeUndefined());
     expect(screen.queryByText("sta scrivendo", { exact: false })).toBeNull();
+  });
+});
+
+describe("senza voce «Chat» con la chat fissa", () => {
+  const nav = () => within(document.querySelector("nav") as HTMLElement);
+
+  test.each([
+    ["/gestore", false],
+    ["/gestore/", false],
+    ["/Gestore", false],
+    ["/gestore", true],
+  ])("con la chat fissa %s porta al Calendario (StrictMode %s): una chat, un campo, un h1, nessuno stato", async (route, strict) => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    stubApi();
+    const { router } = mount(route, strict);
+    await screen.findByRole("complementary");
+    await screen.findByRole("heading", { level: 1, name: "Calendario" });
+    expect(router.state.location.pathname).toBe("/gestore/calendario");
+    expect(router.state.location.state).toBeNull();
+    expect(screen.getAllByRole("complementary")).toHaveLength(1);
+    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  test("il menu non ha «Chat» con la chat fissa, ma ha Calendario e Account", async () => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    stubApi();
+    mount("/gestore/calendario");
+    await screen.findByRole("complementary");
+    expect(nav().queryByRole("link", { name: "Chat" })).toBeNull();
+    expect(nav().getByRole("link", { name: "Calendario" })).toBeInTheDocument();
+    expect(nav().getByRole("link", { name: "Account" })).toBeInTheDocument();
+  });
+
+  test("«Chat» c'è sotto 1280px e, a 1280px, con il telefono non verificato", async () => {
+    const set = stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: false });
+    stubApi();
+    mount("/gestore/calendario");
+    await screen.findByRole("heading", { level: 1, name: "Calendario" });
+    expect(nav().getByRole("link", { name: "Chat" })).toBeInTheDocument();
+    cleanup();
+    set(DOCK_QUERY, true);
+    stubApi({ phone: false });
+    mount("/gestore/calendario");
+    await screen.findByRole("heading", { level: 1, name: "Calendario" });
+    await flush();
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(nav().getByRole("link", { name: "Chat" })).toBeInTheDocument();
+  });
+
+  test("«Torna alla chat» e «Torna a …» mancano con la chat fissa e ci sono sotto 1280px", async () => {
+    const set = stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    stubApi();
+    const { go } = mount("/gestore/notifiche");
+    await screen.findByRole("complementary");
+    await screen.findByRole("heading", { level: 1, name: "Notifiche" });
+    expect(screen.queryByRole("link", { name: "Torna alla chat" })).toBeNull();
+    await go("/gestore/account");
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("link", { name: /^Torna a / })).toBeNull();
+    act(() => set(DOCK_QUERY, false));
+    await waitFor(() => expect(screen.getByRole("link", { name: /^Torna a / })).toHaveAttribute("href", "/gestore"));
+    await go("/gestore/notifiche");
+    expect(await screen.findByRole("link", { name: "Torna alla chat" })).toHaveAttribute("href", "/gestore");
+  });
+
+  test("la card della prova sta nell'aside, fuori dallo scroll, a cronologia pronta; una sola richiesta per cronologia e stato", async () => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    const { state } = stubApi({ history: [msg(1, "assistant", "Ciao")], service: { state: "trial", days: 24 } });
+    mount("/gestore/calendario");
+    const aside = await screen.findByRole("complementary");
+    const card = await within(aside).findByLabelText("Tempo di prova trascorso");
+    const scroller = within(aside).getByText("Ciao").closest('[class*="content"]') as HTMLElement;
+    expect(scroller).not.toContainElement(card);
+    expect(within(aside).getByText(/24 giorni rimanenti/)).toBeInTheDocument();
+    await flush();
+    expect(state.historyCalls).toBe(1);
+    expect(state.serviceCalls).toBe(1);
+  });
+
+  test("con stato «active» la card non c'è", async () => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    const { state } = stubApi({ history: [msg(1, "assistant", "Ciao")] });
+    mount("/gestore/calendario");
+    const aside = await screen.findByRole("complementary");
+    await within(aside).findByText("Ciao");
+    await waitFor(() => expect(state.serviceCalls).toBe(1));
+    await flush();
+    expect(within(aside).queryByLabelText("Tempo di prova trascorso")).toBeNull();
+  });
+
+  test.each([false, true])("richiesta di eliminazione annullata, con la chat fissa (StrictMode %s): l'avviso appare una volta, sul Calendario, e sparisce al cambio pagina", async (strict) => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    stubApi();
+    const { router, go } = mount({ pathname: "/gestore", state: DELETION_CANCELLED_STATE }, strict);
+    const aside = await screen.findByRole("complementary");
+    expect(await within(aside).findByText(t("account.delete.cancelled"))).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/gestore/calendario");
+    expect(screen.getAllByText(t("account.delete.cancelled"))).toHaveLength(1);
+    await go("/gestore/notifiche");
+    await waitFor(() => expect(screen.queryByText(t("account.delete.cancelled"))).toBeNull());
+    await go("/gestore/calendario");
+    await flush();
+    expect(screen.queryByText(t("account.delete.cancelled"))).toBeNull();
+  });
+
+  test("l'avviso di eliminazione annullata non aspetta la cronologia; la card della prova sì", async () => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    stubApi({ holdHistory: true, service: { state: "trial", days: 24 } });
+    mount({ pathname: "/gestore", state: DELETION_CANCELLED_STATE });
+    const aside = await screen.findByRole("complementary");
+    expect(await within(aside).findByText(t("account.delete.cancelled"))).toBeInTheDocument();
+    await flush();
+    expect(within(aside).queryByLabelText("Tempo di prova trascorso")).toBeNull();
+  });
+
+  test("sotto 1280px l'avviso è nella chat grande; passando al Calendario e allargando non compare nella chat fissa", async () => {
+    const set = stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: false });
+    stubApi();
+    const { go } = mount({ pathname: "/gestore", state: DELETION_CANCELLED_STATE });
+    expect(await screen.findByText(t("account.delete.cancelled"))).toBeInTheDocument();
+    await go("/gestore/calendario");
+    await screen.findByRole("heading", { level: 1, name: "Calendario" });
+    act(() => set(DOCK_QUERY, true));
+    const aside = await screen.findByRole("complementary");
+    await within(aside).findByRole("heading", { level: 3 });
+    await flush();
+    expect(screen.queryByText(t("account.delete.cancelled"))).toBeNull();
+  });
+
+  test("allargando su /gestore con una bozza e un invio in corso: Calendario con la chat fissa, bozza e «sta scrivendo» al loro posto", async () => {
+    const set = stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: false });
+    const { state } = stubApi();
+    const { router } = mount("/gestore");
+    await screen.findByPlaceholderText(PLACEHOLDER);
+    type("primo");
+    send();
+    await waitFor(() => expect(state.posts).toHaveLength(1));
+    type("seconda bozza");
+    act(() => set(DOCK_QUERY, true));
+    const aside = await screen.findByRole("complementary");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/gestore/calendario"));
+    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    expect(box().value).toBe("seconda bozza");
+    expect(await within(aside).findByText("sta scrivendo", { exact: false })).toBeInTheDocument();
+    expect(document.body.dataset.chatBusy).toBe("1");
+    expect(screen.queryByRole("heading", { name: "Che variazione segniamo?" })).toBeNull();
+  });
+
+  test("stringendo sul Calendario si resta sulla pagina: torna «Chat» e il composer della pagina", async () => {
+    const set = stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    stubApi();
+    const { router } = mount("/gestore/calendario");
+    await screen.findByRole("complementary");
+    act(() => set(DOCK_QUERY, false));
+    await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+    expect(router.state.location.pathname).toBe("/gestore/calendario");
+    expect(nav().getByRole("link", { name: "Chat" })).toBeInTheDocument();
+    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+  });
+
+  test("«Continua» in /gestore/verifiche a 1280px, a telefono verificato, porta al Calendario", async () => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    stubApi();
+    const { router } = mount("/gestore/verifiche");
+    fireEvent.click(await screen.findByRole("button", { name: "Continua" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/gestore/calendario"));
+    await screen.findByRole("complementary");
   });
 });
 
@@ -499,7 +825,7 @@ describe("ChatView del giocatore", () => {
     stubApi({ history: [msg(1, "assistant", "Ciao")] });
     const draft = { current: "bozza del gestore" };
     renderChat(
-      <DockContext.Provider value={{ docked: false, draft, busyManaged: false }}>
+      <DockContext.Provider value={{ docked: false, draft, busyManaged: false, deletionCancelled: false }}>
         <ChatView />
       </DockContext.Provider>,
     );
@@ -546,7 +872,7 @@ describe("ChatView del gestore", () => {
     stubApi({ history: [msg(1, "assistant", "Ciao")] });
     const draft = { current: "bozza" };
     renderChat(
-      <DockContext.Provider value={{ docked: false, draft, busyManaged: false }}>
+      <DockContext.Provider value={{ docked: false, draft, busyManaged: false, deletionCancelled: false }}>
         <ChatView variant="gestore" />
       </DockContext.Provider>,
     );

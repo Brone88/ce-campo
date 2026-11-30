@@ -405,7 +405,8 @@ Nell'app la taglia è `md` (predefinita, non si scrive). `primary` di oggi resta
 | `pages/gestore/Delegations.tsx` | 78, 142 | `primary` · md |
 | `pages/gestore/Delegations.tsx` | 145 | `tertiary` · md |
 | `pages/gestore/EventDetail.tsx` | 89, 138, 146, 162 | `primary` · md |
-| `pages/gestore/EventDetail.tsx` | 139, 149 | `secondary` · md |
+| `pages/gestore/EventDetail.tsx` | 139 | `secondary` · md |
+| `pages/gestore/EventDetail.tsx` | «Annulla» (disdetta) | `tertiary` · md |
 | `pages/gestore/Fields.tsx` | 89, 150 | `primary` · md |
 | `pages/gestore/Fields.tsx` | 92, 171 | `tertiary` · md |
 | `pages/gestore/NotificationDetail.tsx` | 78 | `primary` · md |
@@ -468,11 +469,13 @@ I 15 `secondary` e i casi particolari, uno per uno:
 | `player/BookingDetail.tsx:102` «Annulla la prenotazione» | `secondary` | `secondary` | l'altra scelta rispetto ad «Autorizza questa alternativa»: è un'azione, non un «annulla» di modulo |
 | `player/Login.tsx:94` «Continua con Google» | `secondary` | `secondary` | secondo modo di accedere |
 | `gestore/Calendar.tsx:243` «Registra occupazione esterna» | `secondary` | `secondary` | seconda azione sulla selezione, accanto ad «Affida» |
-| `gestore/EventDetail.tsx:139` «Gestisci disdetta» · `149` «È un altro evento» | `secondary` | `secondary` | seconda azione accanto alla principale |
+| `gestore/EventDetail.tsx` «Gestisci disdetta» | `secondary` | `secondary` | seconda azione accanto alla principale |
+| `gestore/EventDetail.tsx` «Annulla» nella disdetta (prima «È un altro evento») | `secondary` | `tertiary` | annulla (regola 2) |
+| `gestore/Calendar.tsx` «Visualizza» | – | `secondary` | azione sulla selezione, dopo «Riapri»; è un link |
 | `gestore/Recurring.tsx:106` «Modifica eccezioni» | `secondary` | `secondary` | seconda azione accanto a «Conferma ricorrenza» |
 | `gestore/Fields.tsx:150` «Aggiungi campo» | `secondary` | **`primary`** | `71:1318`: nel disegno è pieno verde. È l'unica azione della pagina (il modulo con «Salva campo» è nel dialog) |
 | `gestore/Subscription.tsx:84` azione del servizio | `secondary` | `tertiary` | «Gestisci abbonamento» `70:530` è bianco con bordo. «Attiva la prova · demo» `71:546` nel disegno è pieno, ma il bottone è uno solo per tutti gli stati: resta una variante sola |
-| `gestore/Notifications.tsx:26` «Torna alla chat» | `secondary` | `tertiary` | `137:2867` *a vista*: bianco sul fondo pagina, navigazione |
+| `gestore/Notifications.tsx:26` «Torna alla chat» | `secondary` | `tertiary` | `137:2867` *a vista*: bianco sul fondo pagina, navigazione; non compare con la chat fissa (D41) |
 | `player/Home.tsx` 46, 49, 52 (proposte in chat) | `secondary` | `tertiary` | i suggerimenti del disegno (`71:1226`) sono chiari con bordo |
 | «Salta» (`player/Verify.tsx:226`, `gestore/Verifiche.tsx:101`), «Torna all’account» (4 usi), «Esci» delle pagine account (`player/Account.tsx:48`, `gestore/Account.tsx:87`) | `secondary` | `tertiary` | navigazione (regola 2) |
 | `core/chat/WidgetView.tsx:36` | dal dato | dal dato, **codice invariato** | `a.variant === "primary"` → `primary`, altrimenti `secondary`: le azioni non principali di un widget sono risposte alternative, quindi il tenue è giusto. Le scelte restano `radio` |

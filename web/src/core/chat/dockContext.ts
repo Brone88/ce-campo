@@ -8,10 +8,12 @@ export interface DockState {
   draft: MutableRefObject<string> | null;
   /** Il layout segnala già `data-chat-busy` (la chat fissa può sparire a invio in corso): le chat non lo fanno. */
   busyManaged: boolean;
+  /** Avviso «richiesta di eliminazione annullata» da mostrare nella chat fissa (solo sulla prima pagina). */
+  deletionCancelled: boolean;
 }
 
 /** Fuori dal layout (StubPage, registrazione, test di pagina): nessuna chat fissa e nessuna bozza. */
-export const DockContext = createContext<DockState>({ docked: false, draft: null, busyManaged: false });
+export const DockContext = createContext<DockState>({ docked: false, draft: null, busyManaged: false, deletionCancelled: false });
 
 export const useDock = (): DockState => useContext(DockContext);
 

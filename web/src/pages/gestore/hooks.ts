@@ -3,7 +3,7 @@
  * realtime (core/realtime): ["gestore","checks" | "calendar" | "bookings" | "delegations", ...].
  */
 import { useCallback, useSyncExternalStore } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import type { GestoreStructureResponse } from "@cecampo/shared";
 import { api } from "../../core/api";
 import { useMe } from "../../core/session";
@@ -72,4 +72,18 @@ export function useAllStructures() {
   });
   const data: GestoreStructureResponse[] = results.flatMap((r) => (r.data ? [r.data] : []));
   return { data, pending: results.some((r) => r.isPending), error: results.some((r) => r.isError) };
+}
+
+/** Stato del servizio della struttura selezionata (avviso di prova): lo leggono la chat grande e la chat fissa. */
+export function useServiceState() {
+  const { active } = useActiveStructure();
+  // Lo stato del servizio (scheda della prova) arriva insieme a cronologia e intro: la scheda non arriva dopo e non sposta niente.
+  // Cambiando struttura resta il dato precedente finché arriva il nuovo, senza tornare allo stato di attesa.
+  return useQuery({
+    queryKey: GK.service(active?.id),
+    queryFn: () => api.gestore.serviceState(active?.id),
+    enabled: !!active,
+    placeholderData: keepPreviousData,
+    retry: 1, // la conversazione la aspetta: un solo nuovo tentativo
+  });
 }

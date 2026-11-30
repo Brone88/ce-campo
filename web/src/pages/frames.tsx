@@ -33,7 +33,7 @@ export function GestoreFrame({ composer = false, width, children }: FrameProps &
   // il composer fuori dalla chat porta il messaggio nella stessa conversazione e vi apre la chat
   const send = (text: string) => void chatApi.post({ text }).finally(() => navigate("/gestore"));
   return (
-    <Screen header={<AppHeader variant="gestore" bell={<Bell />} />} composer={composer !== false && !docked && <Composer variant={composer} onSubmit={send} />} nav={<BottomNav variant="gestore" />} shell="gestore" width={width} docked={docked}>
+    <Screen header={<AppHeader variant="gestore" bell={<Bell />} />} composer={composer !== false && !docked && <Composer variant={composer} onSubmit={send} />} nav={<BottomNav variant="gestore" hideChat={docked} />} shell="gestore" width={width} docked={docked}>
       {children}
     </Screen>
   );

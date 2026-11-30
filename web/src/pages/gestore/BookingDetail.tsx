@@ -3,6 +3,7 @@ import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ConflictReport } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { Row } from "../../components/Row/Row";
@@ -16,7 +17,8 @@ import { useCopy } from "../../lib/useCopy";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
 import g from "./Gestore.module.css";
-import { GK, useStructureData } from "./hooks";
+import { GK, useAllStructures, useStructureData } from "./hooks";
+import { bookingCalendarHref } from "./time";
 
 const withHash = (code: string) => (code.startsWith("#") ? code : `#${code}`);
 
@@ -50,6 +52,7 @@ export function GestoreBookingDetail() {
   const { id = "" } = useParams();
   const q = useGestoreBooking(id);
   const b = q.data;
+  const structures = useAllStructures();
   const moveRequests = useFeatures().moveRequests;
   const removeNote = useMutation({
     mutationFn: (noteId: string) => api.gestore.removeBookingNote(id, noteId),
@@ -89,6 +92,7 @@ export function GestoreBookingDetail() {
   if (!b) {
     return (
       <GestoreFrame>
+        <BackLink to="/gestore/calendario">{t("gestore.calendar.torna-al-calendario")}</BackLink>
         <p className={page.lede} role="status">
           {q.isError ? t("gestore.booking.notFound") : t("common.loading")}
         </p>
@@ -130,6 +134,8 @@ export function GestoreBookingDetail() {
   const showTimeline = conflict || (cancelled && (b.cancellation?.reason === "structure" || b.cancellation?.reason === "conflict"));
   return (
     <GestoreFrame>
+      {/* campo e giorno d'inizio, nel fuso della struttura (come il Calendario) */}
+      <BackLink to={bookingCalendarHref(b, structures.data)}>{t("gestore.calendar.torna-al-calendario")}</BackLink>
       <section>
         <h1 className={page.title}>{conflict ? t("conflict.problema-segnalato") : cancelled ? t("gestore.booking.cancelled") : t("gestore.booking.prenotazione-effettuata")}</h1>
         <p className={page.lede}>{withHash(b.code)}</p>
@@ -214,6 +220,7 @@ export function GestoreVariationChoice() {
   const moveRequests = useFeatures().moveRequests;
   return (
     <GestoreFrame>
+      <BackLink to={`/gestore/prenotazioni/${id}`}>{t("gestore.booking.torna-alla-prenotazione")}</BackLink>
       <section>
         <h1 className={page.title}>{t("conflict.che-cosa-e-cambiato")}</h1>
         {b && <p className={page.lede}>{t("conflict.header", { code: b.code, field: b.fieldName, when: shortWhen(b.startAt).split(" · ")[0] ?? "" })}</p>}
@@ -261,6 +268,7 @@ export function GestoreNoteForm() {
   });
   return (
     <GestoreFrame>
+      <BackLink to={`/gestore/prenotazioni/${id}`}>{t("gestore.booking.torna-alla-prenotazione")}</BackLink>
       <section>
         <h1 className={page.title}>{t("gestore.variation.notify")}</h1>
         {b && <p className={page.lede}>{t("conflict.header", { code: b.code, field: b.fieldName, when: shortWhen(b.startAt).split(" · ")[0] ?? "" })}</p>}
@@ -346,6 +354,7 @@ export function GestoreMoveForm() {
   if (!enabled) return <Navigate to={`/gestore/prenotazioni/${id}`} replace />;
   return (
     <GestoreFrame>
+      <BackLink to={`/gestore/prenotazioni/${id}`}>{t("gestore.booking.torna-alla-prenotazione")}</BackLink>
       <section>
         <h1 className={page.title}>{t("gestore.variation.move")}</h1>
         {b && <p className={page.lede}>{t("conflict.header", { code: b.code, field: b.fieldName, when: shortWhen(b.startAt).split(" · ")[0] ?? "" })}</p>}
@@ -423,6 +432,7 @@ export function GestoreConflictForm() {
 
   return (
     <GestoreFrame>
+      <BackLink to={`/gestore/prenotazioni/${id}`}>{t("gestore.booking.torna-alla-prenotazione")}</BackLink>
       <section>
         <h1 className={page.title}>{t("conflict.che-cosa-e-cambiato")}</h1>
         {b && <p className={page.lede}>{t("conflict.header", { code: b.code, field: b.fieldName, when: shortWhen(b.startAt).split(" · ")[0] ?? "" })}</p>}

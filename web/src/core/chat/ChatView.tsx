@@ -37,6 +37,8 @@ interface ChatViewProps {
    * non compaiono né l'intro né i messaggi: arrivano insieme, e una scheda in ritardo non spinge giù la conversazione.
    */
   pageReady?: boolean;
+  /** «Vedi evento»: dal target di una scheda al percorso del dettaglio (vedi `useChatController`). Solo il gestore. */
+  resolveNav?: (target: string, eventId?: string) => Promise<string>;
 }
 
 interface ComposerProps {
@@ -56,9 +58,9 @@ function GestoreComposer({ variant, placeholder, onSubmit }: ComposerProps) {
   return <Composer variant={variant} onSubmit={submit} placeholder={placeholder} {...draft} />;
 }
 
-export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, bell, tabs, intro, pageReady = true }: ChatViewProps) {
+export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, bell, tabs, intro, pageReady = true, resolveNav }: ChatViewProps) {
   const t = useCopy();
-  const chat = useChatController({ variant, pageReady });
+  const chat = useChatController({ variant, pageReady, resolveNav });
   const { history, messages, visiblePending, send, ready, busy, setConfirmReset } = chat;
   // con un invio in corso (anche avviato da un'altra chat, dopo un rimontaggio) la chat del gestore non è vuota
   const empty = history.isSuccess && messages.length === 0 && visiblePending.length === 0 && !(variant === "gestore" && busy);

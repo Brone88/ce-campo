@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ChatAction, ChatActionInput, ChatMessage, ChatWidget } from "@cecampo/shared";
+import type { ChatMessage, ChatWidget } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
 import { Dialog } from "../../components/Dialog/Dialog";
@@ -8,12 +8,12 @@ import { useCopy } from "../../lib/useCopy";
 import { useMe } from "../session";
 import styles from "./Chat.module.css";
 import type { ChatController } from "./useChatController";
-import { WidgetView } from "./WidgetView";
+import { WidgetView, type ActionHandler } from "./WidgetView";
 
 /** Scheda (o pulsanti) «Completa il tuo accesso», marcata dal server. */
 export const isAccessWidget = (w: ChatWidget): boolean => (w.type === "result_card" && w.refs?.access === true) || (w.type === "actions" && w.access === true);
 
-function MessageView({ message, onAction, disabled }: { message: ChatMessage; onAction: (a: ChatAction, i?: ChatActionInput) => void; disabled: boolean }) {
+function MessageView({ message, onAction, disabled }: { message: ChatMessage; onAction: ActionHandler; disabled: boolean }) {
   const canBook = useMe().data?.canBook === true;
   if (message.role === "user") return message.text ? <ChatBubble from="player">{message.text}</ChatBubble> : null;
   // la scheda «Completa il tuo accesso» sparisce appena le verifiche sono complete; il testo del messaggio resta

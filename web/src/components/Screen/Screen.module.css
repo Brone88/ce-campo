@@ -50,8 +50,9 @@
     margin: 0;
   }
 
+  /* Calendario e Notifiche riempiono tutto lo spazio: a destra resta solo il margine. */
   .gestore.wide {
-    --shell-column: var(--width-wide);
+    --shell-end: var(--shell-pad);
   }
 
   .gestore > header {

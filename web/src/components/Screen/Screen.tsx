@@ -10,7 +10,7 @@ interface ScreenProps {
   children: ReactNode;
   /** Da 1024px: navigazione laterale e contenuto a sinistra. Solo gestore. */
   shell?: "gestore";
-  /** Larghezza della colonna nella shell: `wide` per Calendario e Notifiche. */
+  /** Larghezza del contenuto nella shell: `column` (720px) o `wide`, tutto lo spazio (Calendario e Notifiche). */
   width?: "column" | "wide";
   /** Da 1280px lascia a destra lo spazio della chat fissa. Solo nella shell gestore. */
   docked?: boolean;

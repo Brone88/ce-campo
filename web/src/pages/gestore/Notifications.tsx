@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Row } from "../../components/Row/Row";
 import { api } from "../../core/api";
+import { useDock } from "../../core/chat/dockContext";
 import { badgeOf, dateOf, rangeOf } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
 import page from "../Page.module.css";
@@ -12,6 +13,7 @@ import { GK } from "./hooks";
 /** Verifiche in attesa e prenotazioni effettuate: ogni riga apre il Calendario sul suo dettaglio. */
 export function GestoreNotifications() {
   const t = useCopy();
+  const { docked } = useDock();
   const checks = useQuery({ queryKey: GK.checks, queryFn: async () => (await api.gestore.checks()).checks });
   const bookings = useQuery({ queryKey: GK.bookings, queryFn: async () => (await api.gestore.bookings()).bookings });
   const pending = checks.data ?? [];
@@ -26,9 +28,11 @@ export function GestoreNotifications() {
             <h1 className={page.title}>{t("gestore.notifiche.title")}</h1>
             <p className={page.lede}>{t("gestore.notifiche.lede")}</p>
           </section>
-          <ActionButton variant="tertiary" to="/gestore">
-            {t("action.torna-alla-chat")}
-          </ActionButton>
+          {!docked && (
+            <ActionButton variant="tertiary" to="/gestore">
+              {t("action.torna-alla-chat")}
+            </ActionButton>
+          )}
         </div>
 
         <section className={g.section} aria-labelledby="checks-heading">

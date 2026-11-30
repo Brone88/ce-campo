@@ -20,8 +20,8 @@ const LEGEND_KEY: Record<CellState, CopyKey> = {
   conflict: "calendar.legend.conflict",
 };
 
-/** Solo questi stati possono essere affidati: gli altri sono esclusi dalla selezione. */
-const SELECTABLE = new Set<CellState>(["unknown", "verified", "service"]);
+/** Stati che si selezionano di per sé; l'affidato solo se la cella è tra le `selectableKeys` (quelle non ancora finite). */
+const SELECTABLE = new Set<CellState>(["unknown", "verified", "service", "external", "closed", "conflict"]);
 
 /** Stato di visualizzazione di uno slot di GET /api/gestore/calendar. */
 export const SLOT_CELL_STATE: Record<CalendarResponse["slots"][number]["state"], CellState> = {
@@ -35,10 +35,7 @@ export const SLOT_CELL_STATE: Record<CalendarResponse["slots"][number]["state"],
   CONFLICT_REPORTED: "conflict",
 };
 
-/** Stati che aprono il dettaglio (prenotazione o evento) invece di entrare nella selezione. */
-const OPENABLE = new Set<CellState>(["service", "external", "closed", "conflict"]);
-
-/** Stati che mostrano il segno di selezione sotto l'anello: gli altri tengono il proprio riempimento e il proprio simbolo. */
+/** Stati che mostrano il segno di selezione: gli altri tengono il proprio riempimento e il proprio simbolo sotto l'anello. */
 const CHECKABLE = new Set<CellState>(["unknown", "verified"]);
 
 export const cellKey = (columnId: string, rowId: string) => `${columnId}|${rowId}`;
@@ -76,8 +73,6 @@ interface CalendarGridProps {
   onSelectionChange?: (next: Set<string>) => void;
   /** Solo lettura: celle non interattive (né focus né click), la legenda resta. */
   readOnly?: boolean;
-  /** Prenotazione, evento esterno o conflitto: invece di selezionare, apre il dettaglio (solo se non readOnly). */
-  onOpen?: (key: string, state: CellState) => void;
   label?: string;
   showLegend?: boolean;
   /** Colonne selezionate per intero (es. giorni interi): ogni cella porta l'anello di selezione. */
@@ -86,7 +81,7 @@ interface CalendarGridProps {
   onColumnToggle?: (id: string) => void;
   /** Colonne il cui pulsante non si può usare (es. giorni passati). */
   disabledColumns?: ReadonlySet<string>;
-  /** Celle che entrano nella selezione anche se il loro stato apre il dettaglio o non è selezionabile (es. chiuso per tutta la struttura). */
+  /** Celle che entrano nella selezione anche se il loro stato non è selezionabile (es. slot affidati non finiti). */
   selectableKeys?: ReadonlySet<string>;
   /** Celle di una colonna selezionata che ne restano fuori (giorno parziale): niente anello, aspetto normale. */
   excludedKeys?: ReadonlySet<string>;
@@ -102,7 +97,7 @@ const NO_SELECTION: ReadonlySet<string> = new Set();
  * Griglia di selezione multipla (UC36). Tastiera: frecce per spostare il focus,
  * Spazio / Invio per selezionare, Home / End per i bordi della riga. Un solo tab stop.
  */
-export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, onSelectionChange, readOnly = false, onOpen, label, showLegend = true, selectedColumns = NO_SELECTION, onColumnToggle, disabledColumns = NO_SELECTION, selectableKeys = NO_SELECTION, excludedKeys = NO_SELECTION, endedKeys = NO_SELECTION, onColumnCellToggle }: CalendarGridProps) {
+export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, onSelectionChange, readOnly = false, label, showLegend = true, selectedColumns = NO_SELECTION, onColumnToggle, disabledColumns = NO_SELECTION, selectableKeys = NO_SELECTION, excludedKeys = NO_SELECTION, endedKeys = NO_SELECTION, onColumnCellToggle }: CalendarGridProps) {
   const t = useCopy();
   const headers = !!onColumnToggle && !readOnly;
   const [focusKey, setFocusKey] = useState(() => cellKey(columns[0]?.id ?? "", rows[0]?.id ?? ""));
@@ -128,9 +123,7 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
       if (!endedKeys.has(key)) onColumnCellToggle(key);
       return;
     }
-    const extra = selectableKeys.has(key);
-    if (!extra && onOpen && OPENABLE.has(state)) return onOpen(key, state);
-    if (!extra && !SELECTABLE.has(state)) return;
+    if (!SELECTABLE.has(state) && !selectableKeys.has(key)) return;
     // un giorno selezionato per intero si toglie dalla sua intestazione, non da una cella
     if (selectedColumns.has(key.split("|")[0]!)) return;
     const next = new Set(selected);
@@ -214,9 +207,8 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
                 const excluded = dayMode && excludedKeys.has(key) && !endedKeys.has(key);
                 const included = daySelected && !excluded;
                 const isSelected = selected.has(key) || included;
-                // una cella selezionabile per eccezione (chiusa, affidata) tiene il proprio simbolo sotto l'anello
-                const keepsGlyph = selectableKeys.has(key) && !CHECKABLE.has(state);
-                const showCheck = !keepsGlyph && (selected.has(key) || (included && CHECKABLE.has(state)));
+                // solo da verificare e verificati mostrano la spunta; gli altri tengono il proprio simbolo sotto l'anello
+                const showCheck = CHECKABLE.has(state) && (selected.has(key) || included);
                 const legend = t(LEGEND_KEY[state]);
                 const [glyph = "", ...rest] = legend.split(" ");
                 const name = `${col.label} ${row.label} ${rest.join(" ")}`;
@@ -227,7 +219,7 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
                     </div>
                   );
                 }
-                const interactive = dayMode ? !endedKeys.has(key) : (SELECTABLE.has(state) && !(daySelected && !(onOpen && OPENABLE.has(state)))) || (!!onOpen && OPENABLE.has(state)) || (selectableKeys.has(key) && !daySelected);
+                const interactive = dayMode ? !endedKeys.has(key) : !daySelected && (SELECTABLE.has(state) || selectableKeys.has(key));
                 return (
                   <div key={key} className={styles.cellWrap} role="gridcell" aria-selected={isSelected}>
                     <button

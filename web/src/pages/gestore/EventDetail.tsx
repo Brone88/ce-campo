@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
@@ -14,7 +15,8 @@ import page from "../Page.module.css";
 import g from "./Gestore.module.css";
 import { lastDayOf, ReopenDialog } from "./Closure";
 import { GK, useAllStructures } from "./hooks";
-import { addDays, formatMonthDay, localParts } from "./time";
+import { eventHref } from "./eventNav";
+import { addDays, calendarHref, formatMonthDay, localParts } from "./time";
 
 
 /**
@@ -52,24 +54,29 @@ export function GestoreEventDetail() {
   const [params] = useSearchParams();
   const campo = params.get("campo");
   const giorno = params.get("giorno");
+  // la vista del Calendario da cui si arriva (Settimana) si conserva in link, pulsante e nuovo id dopo una modifica
+  const vista = params.get("vista") === "settimana" ? "settimana" : null;
   const q = useExternalEvent(id, campo, giorno);
   const [editing, setEditing] = useState(false);
   const [releasing, setReleasing] = useState(false);
   const [reopeningField, setReopeningField] = useState(false);
   const [reopeningStructure, setReopeningStructure] = useState(false);
   // il tipo si fissa al momento della riapertura: dopo il refetch l'evento non c'è più
-  const [freed, setFreed] = useState<"closed" | "busy" | null>(null);
+  // con l'indirizzo del Calendario di quel momento: campo e giorno servono anche quando l'evento non c'è più
+  const [freed, setFreed] = useState<{ kind: "closed" | "busy"; href: string } | null>(null);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [note, setNote] = useState("");
 
   const found = q.data;
+  // Calendario su campo, giorno e vista dell'URL; se mancano, campo e giorno d'inizio dell'evento (nel fuso della struttura)
+  const backHref = calendarHref({ campo: campo ?? found?.field.id, giorno: giorno ?? (found ? localParts(found.event.startAt, found.tz).date : null), vista });
   const refresh = () => void qc.invalidateQueries({ queryKey: ["gestore"] });
 
   const release = useMutation({
     mutationFn: () => api.gestore.deleteExternalEvent(id),
     onSuccess: () => {
-      setFreed(found?.event.kind === "closed" ? "closed" : "busy");
+      setFreed({ kind: found?.event.kind === "closed" ? "closed" : "busy", href: backHref });
       refresh();
     },
     onError: () => toast(t("err.generic")),
@@ -80,7 +87,7 @@ export function GestoreEventDetail() {
       setEditing(false);
       refresh();
       // la modifica rilibera l'evento e ne registra uno nuovo: si segue il nuovo id
-      if (r.eventId) navigate(`/gestore/eventi/${r.eventId}${found ? `?campo=${found.field.id}&giorno=${localParts(localToIso(from), found.tz).date}` : ""}`, { replace: true });
+      if (r.eventId) navigate(found ? eventHref({ id: r.eventId, campo: found.field.id, giorno: localParts(localToIso(from), found.tz).date, vista }) : `/gestore/eventi/${r.eventId}`, { replace: true });
     },
     onError: () => toast(t("err.generic")),
   });
@@ -88,10 +95,10 @@ export function GestoreEventDetail() {
   if (freed) {
     return (
       <GestoreFrame>
-        <h1 className={page.title}>{freed === "closed" ? t("gestore.closed.reopened") : t("gestore.release.campo-di-nuovo-libero")}</h1>
+        <h1 className={page.title}>{freed.kind === "closed" ? t("gestore.closed.reopened") : t("gestore.release.campo-di-nuovo-libero")}</h1>
         <div className={g.stack}>
           <InfoNote>{t("gestore.release.il-calendario-e-gia-aggiornato")}</InfoNote>
-          <ActionButton to="/gestore/calendario">{t("action.apri-calendario")}</ActionButton>
+          <ActionButton to={freed.href}>{t("action.apri-calendario")}</ActionButton>
         </div>
       </GestoreFrame>
     );
@@ -100,6 +107,7 @@ export function GestoreEventDetail() {
   if (!found) {
     return (
       <GestoreFrame>
+        <BackLink to={backHref}>{t("gestore.calendar.torna-al-calendario")}</BackLink>
         <p className={page.lede} role="status">
           {q.isSuccess || q.isError ? t("gestore.event.notFound") : t("common.loading")}
         </p>
@@ -130,6 +138,7 @@ export function GestoreEventDetail() {
 
   return (
     <GestoreFrame>
+      <BackLink to={backHref}>{t("gestore.calendar.torna-al-calendario")}</BackLink>
       <h1 className={page.title}>{held ? t("gestore.move.holdTitle") : wide ? t("gestore.closed.titleStructure") : closed ? t("gestore.closed.title") : t("gestore.booking.evento-esterno")}</h1>
       <div className={g.stack}>
         <FieldBox
@@ -183,8 +192,8 @@ export function GestoreEventDetail() {
             <ActionButton disabled={release.isPending} onClick={() => release.mutate()}>
               {t("action.libera-questo-evento")}
             </ActionButton>
-            <ActionButton variant="secondary" onClick={() => setReleasing(false)}>
-              {t("action.e-un-altro-evento")}
+            <ActionButton variant="tertiary" onClick={() => setReleasing(false)}>
+              {t("action.annulla")}
             </ActionButton>
           </section>
         )}
@@ -221,7 +230,7 @@ export function GestoreEventDetail() {
           reason={event.note ?? undefined}
           tz={tz}
           onClose={() => setReopeningStructure(false)}
-          onDone={() => navigate(`/gestore/calendario?campo=${field.id}&giorno=${a.date}`)}
+          onDone={() => navigate(calendarHref({ campo: field.id, giorno: a.date, vista }))}
         />
       )}
       {editing && (

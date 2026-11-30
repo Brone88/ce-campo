@@ -20,6 +20,7 @@ export interface WholeDay extends Range {
 }
 
 const MAX_BOOKINGS = 5;
+const PREVIEW_KEY = ["gestore", "calendar", "closure-preview"] as const;
 const withHash = (code: string) => (code.startsWith("#") ? code : `#${code}`);
 
 type Entry = { key: string; sort: string; indicator: string; title: string; subtitle: string };
@@ -96,10 +97,12 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
   const ranges: Range[] = [...days.map((d) => ({ from: d.from, to: d.to })), ...slotRanges].sort((a, b) => a.from.localeCompare(b.from));
   const entries = buildEntries(days, slotRanges);
 
-  // l'anteprima non dipende dal motivo: non si rilegge a ogni tasto
+  // l'anteprima non dipende dal motivo: non si rilegge a ogni tasto. La chiave sta sotto «gestore/calendar»: una prenotazione
+  // arrivata a dialogo aperto (realtime) la invalida e la conferma resta spenta finché non è riletta. Niente cache oltre il dialogo.
   const preview = useQuery({
-    queryKey: ["closure-preview", structureId, ranges],
+    queryKey: [...PREVIEW_KEY, structureId, ranges],
     queryFn: () => api.gestore.previewClosure({ structureId, ranges }),
+    gcTime: 0,
     retry: false,
   });
 
@@ -108,7 +111,8 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
     onSuccess: (r) => {
       const n = r.conflictBookingIds.length;
       toast(r.status === "duplicate" ? t("gestore.release.il-calendario-e-gia-aggiornato") : n === 0 ? t("gestore.closure.done") : n === 1 ? t("gestore.closure.doneCancelledOne") : t("gestore.closure.doneCancelled", { n }));
-      void qc.invalidateQueries({ queryKey: ["gestore"] });
+      // l'anteprima resta com'è: il dialogo sta per chiudersi e rileggerla costerebbe una richiesta in più
+      void qc.invalidateQueries({ queryKey: ["gestore"], predicate: (q) => !PREVIEW_KEY.every((k, i) => q.queryKey[i] === k) });
       onDone();
     },
     onError: () => toast(t("err.generic")),

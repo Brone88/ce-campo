@@ -171,7 +171,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 - **Route PWA:** /gestore, /gestore/calendario, /gestore/account
 - **Regola:** 03 §6, §9
-- **Desktop (D41):** navigazione a sinistra da 1024px; chat fissa a destra da 1280px, tranne su /gestore e /gestore/verifiche e con il telefono non verificato — `web/src/components/Screen/`, `web/src/pages/gestore/ChatDockLayout.tsx`, `ChatDock.tsx`
+- **Desktop (D41):** navigazione a sinistra da 1024px; chat fissa a destra da 1280px, tranne su /gestore/verifiche e con il telefono non verificato; con la chat fissa /gestore porta a /gestore/calendario e il menu non ha «Chat» — `web/src/components/Screen/`, `web/src/pages/gestore/ChatDockLayout.tsx`, `ChatDock.tsx`
 - **Backend:** GET /api/gestore/calendar
 
 - Chat gestore
@@ -189,7 +189,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 ## UC 20 · Gestore · Prenotazione e origine
 
-- **Route PWA:** /gestore/prenotazioni/:id, /gestore/eventi/:id
+- **Route PWA:** /gestore/prenotazioni/:id, /gestore/eventi/:id; in alto «Torna al calendario», che nel dettaglio evento dopo una liberazione o riapertura è sostituito da «Apri calendario»
 - **Regola:** 03 §3–4
 - **Backend:** GET /api/gestore/bookings/:id
 
@@ -380,6 +380,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 - **Route PWA:** /gestore/calendario?vista=settimana
 - **Regola:** 03 §6
 - **Desktop (D41):** azioni e deleghe a destra della griglia, con uno schermo di almeno 1280px e almeno 900px utili (con la chat fissa da circa 1550px)
+- **Selezione:** anche gli slot occupati; con un solo slot, «Visualizza» apre la prenotazione o l'evento (03 §6)
 - **Backend:** GET /api/gestore/calendar
 
 - 01 / Una settimana in campo

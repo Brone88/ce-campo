@@ -66,3 +66,25 @@ export const toMinutes = (time: string): number => {
   const [h = "0", m = "0"] = time.split(":");
   return Number(h) * 60 + Number(m);
 };
+
+/**
+ * Indirizzo del Calendario su campo, giorno e vista (`settimana`); i parametri vuoti non compaiono.
+ * `/gestore/calendario` se non c'è niente.
+ */
+export function calendarHref({ campo, giorno, vista }: { campo?: string | null; giorno?: string | null; vista?: string | null }): string {
+  const params = new URLSearchParams();
+  if (campo) params.set("campo", campo);
+  if (giorno) params.set("giorno", giorno);
+  if (vista) params.set("vista", vista);
+  const query = params.toString();
+  return `/gestore/calendario${query ? `?${query}` : ""}`;
+}
+
+/**
+ * Calendario sul campo e sul giorno d'inizio di una prenotazione, nel fuso della struttura del campo
+ * (Europe/Rome finché le strutture non sono arrivate o se il campo non c'è).
+ */
+export function bookingCalendarHref(b: { fieldId: string; startAt: string }, structures: Array<{ structure: { timezone: string }; fields: Array<{ id: string }> }>): string {
+  const tz = structures.find((s) => s.fields.some((f) => f.id === b.fieldId))?.structure.timezone ?? "Europe/Rome";
+  return calendarHref({ campo: b.fieldId, giorno: localParts(b.startAt, tz).date });
+}
