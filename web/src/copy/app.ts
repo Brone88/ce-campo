@@ -231,6 +231,19 @@ export const app = {
   "gestore.checks.stale": "La verifica è già stata chiusa.", // TODO(copy:app)
   "gestore.checks.no-longer-valid": "La decisione non è più valida.", // TODO(copy:app)
 
+  // Gestore: notifiche push di questo dispositivo (Canali e notifiche)
+  "gestore.device.title": "Questo dispositivo", // TODO(copy:app)
+  "gestore.device.enable": "Attiva notifiche", // TODO(copy:app)
+  "gestore.device.state.inactive": "Non attive", // TODO(copy:app)
+  "gestore.device.state.active": "Attive", // TODO(copy:app)
+  "gestore.device.state.blocked": "Bloccate", // TODO(copy:app)
+  "gestore.device.inactive": "Ricevi le verifiche quando non stai guardando l’app. Prenotazioni e richieste di spostamento arrivano solo quando l’app non è aperta su nessun tuo dispositivo.", // TODO(copy:app)
+  "gestore.device.active": "Le notifiche arrivano su questo dispositivo.", // TODO(copy:app)
+  "gestore.device.blocked": "Le notifiche sono bloccate. Consentile nelle impostazioni del browser per questo sito, poi torna qui.", // TODO(copy:app)
+  "gestore.device.unsupported": "Questo browser non supporta le notifiche.", // TODO(copy:app)
+  "gestore.device.ios": "Su iPhone e iPad, aggiungi prima l’app alla schermata Home: tocca Condividi, poi «Aggiungi alla schermata Home». Apri l’app da lì e torna qui.", // TODO(copy:app)
+  "gestore.device.failed": "Attivazione non riuscita. Riprova.", // TODO(copy:app)
+
   // Gestore: prenotazione ed evento
   "gestore.booking.phoneAuthorized": "{phone} · dati autorizzati", // TODO(copy:app)
   "gestore.booking.assignedAt": "Assegnazione registrata alle {time}", // TODO(copy:app)

@@ -29,6 +29,7 @@ import {
   toWindows,
   type Range,
 } from "./callWindows";
+import { DevicePush } from "./DevicePush";
 import g from "./Gestore.module.css";
 import { GK, useActiveStructure } from "./hooks";
 
@@ -232,6 +233,8 @@ export function GestoreChannels() {
             </ActionButton>
           </section>
         )}
+
+        <DevicePush />
 
         {data && <CallWindowsEditor key={`${active?.id}:${data.callWindows.windows.map((w) => `${w.dayOfWeek}${w.startMinute}${w.endMinute}`).join()}`} structureId={active?.id} callWindows={data.callWindows} />}
       </div>

@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import { precacheAndRoute, cleanupOutdatedCaches, matchPrecache } from "workbox-precaching";
 import { NavigationRoute, registerRoute } from "workbox-routing";
+import { handleNotificationClick, type ClickWindow } from "./swClick";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -65,20 +66,27 @@ self.addEventListener("push", (event) => {
   );
 });
 
+// Messaggi delle pagine (la conferma `open-url-ack` del clic su una push): un ascoltatore per clic in corso.
+const pageListeners = new Set<(data: unknown) => void>();
+self.addEventListener("message", (e) => {
+  for (const fn of [...pageListeners]) fn(e.data);
+});
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = new URL((event.notification.data as { url?: string } | undefined)?.url ?? "/", self.location.origin).href;
+  const raw = (event.notification.data as { url?: string } | undefined)?.url;
   event.waitUntil(
-    (async () => {
-      const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      for (const c of all) {
-        if ("focus" in c) {
-          await c.focus();
-          if ("navigate" in c) await (c as WindowClient).navigate(url);
-          return;
-        }
-      }
-      await self.clients.openWindow(url);
-    })(),
+    handleNotificationClick(raw, {
+      origin: self.location.origin,
+      windows: async () => (await self.clients.matchAll({ type: "window", includeUncontrolled: true })) as unknown as ClickWindow[],
+      openWindow: (url) => self.clients.openWindow(url),
+      listen: (fn) => {
+        pageListeners.add(fn);
+        return () => void pageListeners.delete(fn);
+      },
+      newId: () => (typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`),
+      setTimer: (fn, ms) => setTimeout(fn, ms),
+      clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    }),
   );
 });

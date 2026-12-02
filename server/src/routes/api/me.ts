@@ -270,7 +270,7 @@ export function meRouter(opts: AppOptions): Router {
   };
   r.post("/push-subscriptions", subscribe);
   r.delete("/push-subscriptions", unsubscribe);
-  // alias del contratto docs/02 §7.2
+  // alias precedente: docs/02 documenta `/push-subscriptions`
   r.post("/push/subscribe", subscribe);
   r.delete("/push/subscribe", unsubscribe);
 

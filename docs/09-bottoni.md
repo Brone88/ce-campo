@@ -404,6 +404,7 @@ Nell'app la taglia è `md` (predefinita, non si scrive). `primary` di oggi resta
 | `pages/gestore/CheckAnswer.tsx` | 134 | `tertiary` · md |
 | `pages/gestore/Delegations.tsx` | 78, 142 | `primary` · md |
 | `pages/gestore/Delegations.tsx` | 145 | `tertiary` · md |
+| `pages/gestore/DevicePush.tsx` | 114 | `primary` · md |
 | `pages/gestore/EventDetail.tsx` | 89, 138, 146, 162 | `primary` · md |
 | `pages/gestore/EventDetail.tsx` | 139 | `secondary` · md |
 | `pages/gestore/EventDetail.tsx` | «Annulla» (disdetta) | `tertiary` · md |

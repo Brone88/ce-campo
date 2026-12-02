@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { api } from "../../core/api";
+import { removePushSubscriptionForLogout } from "../../core/push";
 import { useClearSession } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
 import { ActionButton } from "../ActionButton/ActionButton";
@@ -20,6 +21,8 @@ export function AccountDeletion({ role, structureName = "" }: { role: DeletionRo
   const remove = useMutation({
     mutationFn: () => api.me.deleteAccount(),
     onSuccess: () => {
+      // gestore: l'iscrizione push di questo browser non deve sopravvivere all'account (la chiamata al server può dare 401, il browser si annulla comunque)
+      if (role === "gestore") void removePushSubscriptionForLogout();
       clearSession();
       navigate(`/account/eliminato?ruolo=${role}`, { replace: true });
     },

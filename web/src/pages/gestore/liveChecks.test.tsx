@@ -245,6 +245,20 @@ describe("dialog in diretta: apertura e coda", () => {
     expect(await screen.findByRole("dialog", { name: TITLE })).toHaveTextContent("Campo 6");
   });
 
+  test("una verifica chiusa con X si apre comunque da un link (la push): il registro delle già viste vale solo per gli eventi dal vivo", async () => {
+    const api = stubApi();
+    api.reads[uuid(5)] = [found(mkCheck(5)), found(mkCheck(5))];
+    const { go } = await ready();
+    await created(5);
+    await screen.findByRole("dialog", { name: TITLE });
+    arm();
+    fireEvent.click(within(screen.getByRole("dialog", { name: TITLE })).getByRole("button", { name: t("ui.closeLabel") }));
+    await flush();
+    expect(dialog()).toBeNull();
+    await go(`/gestore/calendario?verifica=${uuid(5)}`);
+    expect(await screen.findByRole("dialog", { name: TITLE })).toHaveTextContent("Campo 5");
+  });
+
   test("pagina nascosta: aspetta e apre al ritorno se è ancora in attesa; salta se nel frattempo è stata risposta o è iniziata", async () => {
     const api = stubApi();
     api.reads[uuid(5)] = [found(mkCheck(5, { status: "ANSWERED" }))];

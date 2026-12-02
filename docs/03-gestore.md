@@ -105,6 +105,7 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 - Le card WhatsApp, Telegram ed Email mostrano «Opzionale · non collegato» e i comandi «Collega e verifica» / «Usa come principale».
 - «I canali opzionali sono selezionabili solo dopo la verifica.»
 - Il collegamento usa gli stessi servizi del giocatore (`02-giocatore-identita-canali.md`): codice WhatsApp, deep link Telegram con conferma PWA, OTP email.
+- **«Questo dispositivo»** (Trello #104), dopo Telefono e prima delle fasce di chiamata, anche se i canali non si caricano; assente senza chiave push del server. Stati: controllo in corso · «Non attive» con «Attiva notifiche» · «Attive» (solo dopo il salvataggio dell'iscrizione sul server) · «Bloccate» (permesso negato nel browser) · browser senza supporto · iPhone/iPad da aggiungere alla schermata Home (riconosciuti dalle funzioni disponibili, anche iPad) · «Attivazione non riuscita. Riprova.». Il permesso si chiede solo al clic; lo stato si ricontrolla al ritorno sulla pagina. Nessun «Disattiva»: le notifiche si bloccano dal browser.
 
 **Telefono**
 - Mostra «Fallback · verificato». Il gestore sceglie «Quando può chiamarti {agentName}?»:
@@ -186,7 +187,8 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
 ## 9. Chat del gestore (UC18)
 
 - Chat con la card del servizio (prova). A chat vuota (#84) lo stato vuoto con l'illustrazione del libro mastro, occhiello «AL CALENDARIO PENSO IO», titolo «Che variazione segniamo?» e «Dimmi cosa è occupato o cosa mi affidi. Ti chiedo conferma e aggiorno il calendario.», che sparisce appena il gestore invia un messaggio (al suo posto un h1 visibile solo agli screen reader, «Chat con {agentName}»); avviso di cancellazione e card della prova restano sotto, anche a chat piena. Verifiche e prenotazioni non stanno più qui: sono nella pagina **Notifiche** (`/gestore/notifiche`), raggiunta dalla campanella in intestazione (pallino acceso con almeno una verifica in attesa; solo in app, decisione D21).
-- Ogni riga delle Notifiche apre il Calendario con il dettaglio, in una card sopra il calendario o, da 1024px, in un dialog (D21): «Sì, libero» / «No, occupato» per la verifica, «Segnala variazione» per la prenotazione. Le push puntano allo stesso dettaglio (`/gestore/calendario?verifica=<id>` o `?prenotazione=<id>`).
+- Ogni riga delle Notifiche apre il Calendario con il dettaglio, in una card sopra il calendario o, da 1024px, in un dialog (D21): «Sì, libero» / «No, occupato» per la verifica, «Segnala variazione» per la prenotazione. Le push puntano allo stesso dettaglio (`/gestore/calendario?verifica=<id>` o `?prenotazione=<id>`) e al clic aprono il dialog nella finestra già aperta, senza ricaricarla (D42).
+- La campanella mostra il numero di verifiche in attesa; da 1024px apre un menu a tendina con verifiche e prenotazioni (D21). Una nuova verifica in diretta apre subito il suo dialog (D42).
 - Nel dialog gli errori compaiono sopra il pulsante usato. Durante l'invio non si può chiudere né si può usare «Torna alle notifiche». X ed Esc tolgono la notifica dall'indirizzo e lasciano campo, giorno e vista.
 - Il composer usa «Comunica una variazione…».
 - **Chat fissa (da 1280px, D41):** la stessa conversazione, con il titolo visibile «Chat {conAgent}» e «Nuova chat». Si invia senza cambiare pagina; l'avviso di eliminazione annullata e la card della prova stanno in una riga fissa sopra la conversazione; l'avviso sparisce al primo cambio di pagina.

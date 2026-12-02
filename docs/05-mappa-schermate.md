@@ -252,7 +252,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 
 ### Notifiche gestore
 
-- Notifiche · Calendario con dettaglio verifica · Calendario con dettaglio prenotazione — `web/src/pages/gestore/Notifications.tsx` (`/gestore/notifiche`), `Bell.tsx` (campanella in `AppHeader`), `NotificationDetail.tsx` e `CheckAnswer.tsx` in `Calendar.tsx` (`/gestore/calendario?verifica=` / `?prenotazione=`): card sotto 1024px, dialog da 1024px (D21). Verifiche e prenotazioni affiancate con uno schermo di almeno 1280px e almeno 900px utili (D41). Testi in `web/src/copy/app.ts` (`gestore.notifiche.*`, `gestore.calendar.*`)
+- Notifiche · Calendario con dettaglio verifica · Calendario con dettaglio prenotazione — `web/src/pages/gestore/Notifications.tsx` (`/gestore/notifiche`), `Bell.tsx` (campanella in `AppHeader` con il numero delle verifiche in attesa; da 1024px apre un menu a tendina con `NotificationsList`, e `/gestore/notifiche` porta al Calendario), `NotificationDetail.tsx` e `CheckAnswer.tsx` in `Calendar.tsx` (`/gestore/calendario?verifica=` / `?prenotazione=`): card sotto 1024px, dialog da 1024px (D21). `LiveChecks.tsx` (montato in `ChatDockLayout`): il dialog in diretta di una nuova verifica, in coda una alla volta (D42). `DevicePush.tsx` in `Channels.tsx` (`/gestore/account/canali`): «Questo dispositivo» (D4). Verifiche e prenotazioni affiancate con uno schermo di almeno 1280px e almeno 900px utili (D41). Testi in `web/src/copy/app.ts` (`gestore.notifiche.*`, `gestore.calendar.*`)
 
 ### Notifiche giocatore
 
@@ -403,7 +403,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 
 - **Route PWA:** /gestore/prenotazioni/:id (banner sopra «Segnala variazione»)
 - **Regola:** 01 §8; 03 §4; D29
-- **Backend:** POST /api/move-requests/:id/answer `{answer: accept|decline, reason?}`; evento `move.requested` (push come per una verifica)
+- **Backend:** POST /api/move-requests/:id/answer `{answer: accept|decline, reason?}`; evento `move.requested` (push al gestore se non ha una connessione attiva)
 - Banner: «Il giocatore chiede di spostare a {slot}.» (più «Prezzo: {prezzo}.» se cambia e «Messaggio: {testo}»), «Accetta lo spostamento» (primario) e «Rifiuta» (secondario); toast «Spostamento accettato.» / «Richiesta rifiutata.» / «Quell'orario non è più libero.».
 - {conAgent} (WhatsApp, Telegram, PWA): «Rispondimi sì o no.» sull'avviso al gestore, «Ti va bene? Dimmi sì o no.» a quello del giocatore (D37; sui canali di testo le scelte non hanno numeri e si risolvono a parole solo se la risposta è inequivocabile, altrimenti decide il modello); strumento `answer_move_request`, accettare solo dopo il «sì» (chiave `moveans:<requestId>:accept`).
 - Calendario: il nuovo orario compare come evento «Spostamento in attesa · #CODICE», senza «Modifica evento» né «Gestisci disdetta».

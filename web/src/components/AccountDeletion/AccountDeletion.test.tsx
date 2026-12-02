@@ -1,10 +1,11 @@
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ToastProvider } from "../Toast/Toast";
 import { StaticConfigProvider } from "../../config/ConfigProvider";
+import * as push from "../../core/push";
 import { ME_KEY, RequireAccess } from "../../core/session";
 import { AccountDeleted } from "../../pages/AccountDeleted";
 import { Landing } from "../../pages/Landing";
@@ -92,6 +93,32 @@ describe("eliminazione account", () => {
     expect(qc.getQueryData(ME_KEY)).toBeNull();
     expect(qc.getQueryData(["gestore", "calendar"])).toBeUndefined();
     expect(screen.getByText("ACCOUNT GESTORE")).toBeInTheDocument();
+  });
+
+  test("gestore: dopo l'eliminazione l'iscrizione push del browser si toglie; giocatore e errore: no", async () => {
+    const spy = vi.spyOn(push, "removePushSubscriptionForLogout").mockResolvedValue(undefined);
+    stubFetch(() => ({ ok: true }));
+    renderApp("/account", [account("gestore", "Sporting Centro"), sent]);
+    fireEvent.click(screen.getByRole("button", { name: "Elimina account" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Conferma eliminazione" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("eliminato"));
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockClear();
+    cleanup();
+    stubFetch(() => ({ ok: true }));
+    renderApp("/account", [account("giocatore"), sent]);
+    fireEvent.click(screen.getByRole("button", { name: "Elimina account" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Conferma eliminazione" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("eliminato"));
+    expect(spy).not.toHaveBeenCalled();
+    cleanup();
+    stubFetch(() => undefined);
+    renderApp("/account", [account("gestore"), sent]);
+    fireEvent.click(screen.getByRole("button", { name: "Elimina account" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Conferma eliminazione" }));
+    await screen.findByRole("alert");
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
   });
 
   test("errore: messaggio nel dialog e nessuna navigazione", async () => {

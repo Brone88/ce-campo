@@ -256,6 +256,7 @@ export function resolveBookingRef(t: RefSubject, ref?: string, opts: BookingRefO
 export async function pendingChecks(structureIds: string[]) {
   if (structureIds.length === 0) return [];
   // La verifica e' per struttura e formato: nessun campo finche' il gestore non risponde.
+  // Solo orari non ancora iniziati: una verifica iniziata non si puo' piu' risolvere (answer.ts la rifiuta) e non entra nel portale.
   const rows = await db
     .select({
       id: availabilityChecks.id,
@@ -269,7 +270,7 @@ export async function pendingChecks(structureIds: string[]) {
     })
     .from(availabilityChecks)
     .innerJoin(structures, eq(structures.id, availabilityChecks.structureId))
-    .where(and(inArray(availabilityChecks.structureId, structureIds), eq(availabilityChecks.status, "CHECKING")))
+    .where(and(inArray(availabilityChecks.structureId, structureIds), eq(availabilityChecks.status, "CHECKING"), gt(availabilityChecks.startAt, new Date())))
     // Ordine stabile: a parità di orario, per struttura e formato (le card non cambiano posto tra una richiesta e l'altra).
     .orderBy(asc(availabilityChecks.startAt), asc(structures.name), asc(availabilityChecks.footballType), asc(availabilityChecks.id))
     .limit(20);

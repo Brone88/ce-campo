@@ -8,7 +8,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "./api";
-import { syncPushSubscription } from "./push";
+import { getTabId, startPresence } from "./presence";
+import { PushOpenListener } from "./pushOpen";
+import { startPushSession, syncPushSubscription } from "./push";
 import { useMe } from "./session";
 import { useVapidPublicKey } from "../config/ConfigProvider";
 
@@ -82,7 +84,8 @@ export function useRealtimeEvent(type: RealtimeEventType, handler: RealtimeListe
   useEffect(() => subscribe((e) => e.type === type && latest.current(e)), [subscribe, type]);
 }
 
-export function useRealtime(): RealtimeValue {
+/** `presence`: per il gestore, la scheda dichiara al server se è visibile (core/presence.ts). */
+export function useRealtime({ presence = false }: { presence?: boolean } = {}): RealtimeValue {
   const qc = useQueryClient();
   const [connected, setConnected] = useState(false);
   const listeners = useRef(new Set<RealtimeListener>());
@@ -100,9 +103,10 @@ export function useRealtime(): RealtimeValue {
     let attempt = 0;
     let stopped = false;
     let opened = false;
+    const reporter = presence ? startPresence() : null;
 
     const open = () => {
-      const es = new EventSource(api.eventsUrl(), { withCredentials: true });
+      const es = new EventSource(presence ? api.eventsUrl(getTabId()) : api.eventsUrl(), { withCredentials: true });
       source = es;
       es.onopen = () => {
         attempt = 0;
@@ -113,9 +117,11 @@ export function useRealtime(): RealtimeValue {
         }
         opened = true;
         setConnected(true);
+        reporter?.setOpen(true);
       };
       es.onerror = () => {
         setConnected(false);
+        reporter?.setOpen(false);
         if (es.readyState === EventSource.CLOSED && !stopped) {
           es.close();
           attempt += 1;
@@ -148,20 +154,29 @@ export function useRealtime(): RealtimeValue {
       stopped = true;
       window.clearTimeout(timer);
       source?.close();
+      reporter?.stop();
     };
-  }, [qc]);
+  }, [qc, presence]);
 
   return useMemo(() => ({ connected, subscribe }), [connected, subscribe]);
 }
 
 /** Apre il canale una sola volta per la parte autenticata dell'app. */
 export function RealtimeProvider({ children }: { children: ReactNode }) {
-  const value = useRealtime();
+  const user = useMe().data?.user;
+  const userId = user?.id;
+  const value = useRealtime({ presence: user?.role === "gestore" });
   const vapid = useVapidPublicKey();
-  const userId = useMe().data?.user?.id;
   useEffect(() => {
     // Per utente: dopo un cambio utente sullo stesso browser l'endpoint passa al nuovo (upsert lato server).
-    if (userId) void syncPushSubscription(vapid);
+    if (!userId) return;
+    startPushSession();
+    void syncPushSubscription(vapid);
   }, [vapid, userId]);
-  return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;
+  return (
+    <RealtimeContext.Provider value={value}>
+      <PushOpenListener />
+      {children}
+    </RealtimeContext.Provider>
+  );
 }

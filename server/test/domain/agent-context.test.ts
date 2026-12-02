@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { moveCheckSlot } from "./check-fixtures";
 import { World, answer, bookingOfSearch, checkFor, closeDb, db, delegate, hasDb, migrateOnce, optionState, outbox, resetConfig, schema, search, slot } from "./helpers";
 import { handleTurn } from "../../src/agent";
 import { loadConversation } from "../../src/agent/state";
@@ -203,11 +204,11 @@ describe.skipIf(!hasDb)("S4: avvisi in memoria, contesto dal DB, risoluzione del
   });
 
   /** Un gestore su WhatsApp con una verifica in attesa e il suo avviso già in chat. */
-  async function askedCheck(day: number, world = new World()) {
+  async function askedCheck(day: number, world = new World(), provider: "whatsapp" | "telegram" = "whatsapp") {
     cleanups.push(() => world.cleanup());
     const s = await world.structure();
     const f = await world.field(s.id);
-    const phone = await link(s.gestoreId, "whatsapp", true);
+    const phone = await link(s.gestoreId, provider, true);
     const p = await world.player({ order: [f.id], auto: true });
     const start = slot(day);
     await search(p.id, start);
@@ -527,6 +528,50 @@ describe.skipIf(!hasDb)("S4: avvisi in memoria, contesto dal DB, risoluzione del
     expect(fake.instructions[0]).toContain(`check_id=${x.check.id}`);
     expect(fake.instructions[0]).toContain(`check_id=${check2.id}`);
     expect(fake.instructions[0]).toContain("Ultimo avviso in questa chat: richiesta di verifica di disponibilità");
+  });
+
+  describe("verifiche con l'orario già iniziato (Trello #104 fase 4)", () => {
+    const past = () => new Date(Date.now() - 60_000);
+
+    it("non compaiono né nell'elenco, né nello strumento list_pending_checks, né nel contesto del modello", async () => {
+      const x = await askedCheck(330);
+      const { pendingChecks } = await import("../../src/agent/queries");
+      expect((await pendingChecks([x.s.id])).map((c) => c.id)).toEqual([x.check.id]);
+      await moveCheckSlot(x.check.id, past());
+      expect(await pendingChecks([x.s.id])).toEqual([]);
+      const fake = fakeOpenAI([() => ({ calls: [{ name: "list_pending_checks", args: {} }] }), () => ({ text: "Nessuna." })]);
+      const r = await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "whatsapp", externalKey: x.phone, input: { text: "ci sono verifiche?" } });
+      expect(r.messages.some((m) => m.widgets.some((wd) => wd.type === "result_card"))).toBe(false);
+      expect(fake.instructions[0]).toContain("Nessuna verifica in attesa.");
+      expect(fake.instructions[0]).not.toContain(x.check.id);
+      expect(JSON.stringify(fake.inputs[1])).not.toContain(x.check.id);
+    });
+
+    it.each(["whatsapp", "telegram"] as const)("%s: con una verifica iniziata e una futura un «sì» secco risponde a quella futura", async (provider) => {
+      const x = await askedCheck(331 + (provider === "telegram" ? 1 : 0), new World(), provider);
+      await moveCheckSlot(x.check.id, past());
+      const p2 = await x.world.player({ order: [x.f.id], auto: true });
+      const start2 = slot(340 + (provider === "telegram" ? 1 : 0));
+      await search(p2.id, start2);
+      const check2 = (await checkFor(x.f.id, start2))!;
+      await dispatchRow(await pushRow({ kind: "check.request", structureId: x.s.id, userId: x.s.gestoreId, payload: { checkId: check2.id, structureName: x.s.name, footballType: 5, startAt: start2.toISOString(), endAt: new Date(start2.getTime() + 90 * 60_000).toISOString() } }));
+      const fake = fakeOpenAI();
+      const r = await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: provider, externalKey: x.phone, input: { text: "sì" } });
+      expect(fake.inputs).toHaveLength(0);
+      expect(r.plainText.length).toBeGreaterThan(0);
+      expect(await checkFor(x.f.id, start2)).toMatchObject({ status: "ANSWERED", answer: "yes" });
+      expect((await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, x.check.id)))[0]!.status).toBe("CHECKING");
+    });
+
+    it.each(["whatsapp", "telegram"] as const)("%s: con la sola verifica iniziata un «sì» secco non risponde a nulla: decide il modello", async (provider) => {
+      const x = await askedCheck(334 + (provider === "telegram" ? 1 : 0), new World(), provider);
+      await moveCheckSlot(x.check.id, past());
+      const fake = fakeOpenAI([() => ({ text: "Quella verifica è già iniziata." })]);
+      await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: provider, externalKey: x.phone, input: { text: "sì" } });
+      expect(fake.remaining()).toBe(0);
+      expect(fake.inputs).toHaveLength(1);
+      expect((await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, x.check.id)))[0]).toMatchObject({ status: "CHECKING", yesAt: null });
+    });
   });
 
   it("dopo booking.notice «annullala, è chiusa» risolve la prenotazione senza codice (proposta con conferma); con due candidate e nessun avviso chiede quale", async () => {

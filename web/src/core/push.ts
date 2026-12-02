@@ -7,7 +7,8 @@
  */
 import { api } from "./api";
 
-export type PushResult = "subscribed" | "denied" | "unsupported" | "skipped";
+/** "failed": errore del service worker o del server (si può riprovare); "unsupported": il browser non ha le funzioni. */
+export type PushResult = "subscribed" | "denied" | "unsupported" | "skipped" | "failed";
 
 const SW_READY_TIMEOUT_MS = 10_000;
 
@@ -19,8 +20,29 @@ const toKey = (b64: string): Uint8Array<ArrayBuffer> => {
   return out;
 };
 
+/** Sale a ogni logout del gestore: un'iscrizione in corso, partita prima, non deve ricrearsi dopo (#104). */
+let generation = 0;
+const inFlight = new Set<Promise<unknown>>();
+/** Vero dall'inizio del logout fino alla sessione successiva: nessuna nuova iscrizione. */
+let loggingOut = false;
+
+/** Una sessione è iniziata (o continua): si può di nuovo iscrivere. */
+export function startPushSession(): void {
+  loggingOut = false;
+}
+
 export async function ensurePushSubscription(vapidPublicKey: string | null | undefined): Promise<PushResult> {
-  if (!vapidPublicKey) return "skipped";
+  const run = ensure(vapidPublicKey, generation);
+  inFlight.add(run);
+  try {
+    return await run;
+  } finally {
+    inFlight.delete(run);
+  }
+}
+
+async function ensure(vapidPublicKey: string | null | undefined, gen: number): Promise<PushResult> {
+  if (!vapidPublicKey || loggingOut) return "skipped";
   if (typeof Notification === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window)) return "unsupported";
   let permission = Notification.permission;
   if (permission === "default") permission = await Notification.requestPermission();
@@ -34,14 +56,18 @@ export async function ensurePushSubscription(vapidPublicKey: string | null | und
         timer = setTimeout(() => reject(new Error(`service worker not ready after ${SW_READY_TIMEOUT_MS} ms`)), SW_READY_TIMEOUT_MS);
       }),
     ]).finally(() => clearTimeout(timer));
-    const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toKey(vapidPublicKey) }));
+    if (gen !== generation) return "skipped";
+    const existing = await reg.pushManager.getSubscription();
+    if (gen !== generation) return "skipped";
+    const sub = existing ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toKey(vapidPublicKey) }));
     const json = sub.toJSON();
-    if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) return "unsupported";
+    if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) return "failed";
+    if (gen !== generation) return "skipped";
     await api.me.pushSubscribe({ endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth } });
     return "subscribed";
   } catch (e) {
     console.warn("[push] subscription failed:", e);
-    return "unsupported";
+    return "failed";
   }
 }
 
@@ -52,4 +78,50 @@ export async function ensurePushSubscription(vapidPublicKey: string | null | und
 export async function syncPushSubscription(vapidPublicKey: string | null | undefined): Promise<PushResult> {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return "skipped";
   return ensurePushSubscription(vapidPublicKey);
+}
+
+const LOGOUT_SETTLE_MS = 500;
+const LOGOUT_SUBSCRIPTION_MS = 700;
+const LOGOUT_SERVER_MS = 1500;
+const LOGOUT_TOTAL_MS = 3000;
+
+const within = <T>(p: Promise<T>, ms: number): Promise<T | undefined> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(undefined), ms);
+    p.then(
+      (v) => (clearTimeout(timer), resolve(v)),
+      () => (clearTimeout(timer), resolve(undefined)),
+    );
+  });
+
+async function removeSubscription(): Promise<void> {
+  loggingOut = true;
+  generation += 1;
+  if (inFlight.size) await within(Promise.allSettled([...inFlight]), LOGOUT_SETTLE_MS);
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  const reg = await within(Promise.resolve(navigator.serviceWorker.getRegistration()), LOGOUT_SUBSCRIPTION_MS);
+  const sub = await within(Promise.resolve(reg?.pushManager.getSubscription()), LOGOUT_SUBSCRIPTION_MS);
+  if (!sub) return;
+  // al server solo con un tempo breve e senza errori; nel browser invece sempre: un computer condiviso non deve ricevere altro
+  await within(
+    (async () => api.me.pushUnsubscribe(sub.endpoint))(),
+    LOGOUT_SERVER_MS,
+  );
+  try {
+    await sub.unsubscribe();
+  } catch (e) {
+    console.warn("[push] unsubscribe failed:", e);
+  }
+}
+
+/**
+ * Logout del gestore (prima di chiudere la sessione): toglie l'iscrizione dal server (best effort) e poi sempre dal browser.
+ * Non fa attendere più di ~3 s e non lancia. Un riallineamento in corso non ricrea l'iscrizione.
+ */
+export async function removePushSubscriptionForLogout(): Promise<void> {
+  try {
+    await within(removeSubscription(), LOGOUT_TOTAL_MS);
+  } catch (e) {
+    console.warn("[push] logout cleanup failed:", e);
+  }
 }

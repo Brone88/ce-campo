@@ -257,7 +257,8 @@ Regole:
 - **Web Push è sempre attivo, in aggiunta al canale principale.** Non è una card e non compare in UC24. Il
   permesso del browser si chiede **all'avvio della prima ricerca** (non al login) e la subscription è salvata
   in `push_subscriptions`. Se il permesso è negato, le notifiche continuano sul canale principale e nella PWA
-  via SSE.
+  via SSE. Per il **gestore** le push si attivano da Account → Canali e notifiche → «Questo dispositivo» (D4, D42) e
+  la subscription del browser si toglie al logout; il giocatore non cambia.
 - **Nessuna telefonata al giocatore** (D14), con un'unica eccezione (D29, S7): la chiamata di ripiego per una richiesta di spostamento del gestore a cui non ha risposto (09-21, sul suo telefono). La voce Telnyx è riservata alle strutture. Se un canale non è
   raggiungibile si usano la PWA e le alternative già autorizzate, senza cascata.
 - I contatti del gestore usano binding separati; un collegamento giocatore non completa mai un binding
@@ -437,7 +438,7 @@ rate limit su ogni invio e verifica di codice.
 - `POST /api/me/channels/telegram/link` · `GET …/telegram/link` · `POST …/telegram/link/confirm` ·
   `POST …/telegram/link/cancel` · `DELETE /api/me/channels/telegram`
 - `POST /api/me/channels/whatsapp/link` · `GET …/whatsapp/link` · `DELETE /api/me/channels/whatsapp`
-- `POST /api/me/push/subscribe` · `DELETE /api/me/push/subscribe`
+- `POST /api/me/push-subscriptions` · `DELETE /api/me/push-subscriptions` (corpo `{ endpoint }`)
 
 **Webhook**
 

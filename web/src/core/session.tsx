@@ -3,7 +3,7 @@
  * - `useMe()`: GET /api/me (null se anonimo). Cache su ["me"].
  * - `RequireAccess`: layout route che applica anonimo -> /accedi, ruolo sbagliato -> la home del proprio ruolo
  *   e monta il canale realtime solo per chi ha una sessione (un EventSource senza sessione si riconnetterebbe all'infinito).
- * - `useLogout()`: chiude la sessione e svuota la cache.
+ * - `useLogout()`: chiude la sessione e svuota la cache (il gestore toglie prima l'iscrizione push di questo browser).
  */
 import { useCallback } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -11,6 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MeResponse, UserRole } from "@cecampo/shared";
 import { useCopy } from "../lib/useCopy";
 import { api, ApiError } from "./api";
+import { removePushSubscriptionForLogout } from "./push";
 import { RealtimeProvider } from "./realtime";
 
 export const ME_KEY = ["me"] as const;
@@ -57,16 +58,19 @@ export function useClearSession() {
 export function useLogout() {
   const clearSession = useClearSession();
   const navigate = useNavigate();
+  const isGestore = useMe().data?.user?.role === "gestore";
   return useCallback(
     async (to = "/accedi") => {
       try {
+        // gestore: prima della sessione si toglie l'iscrizione push (sul server e nel browser), con un tempo massimo
+        if (isGestore) await removePushSubscriptionForLogout();
         await api.auth.logout();
       } finally {
         clearSession();
         navigate(to, { replace: true });
       }
     },
-    [clearSession, navigate],
+    [clearSession, navigate, isGestore],
   );
 }
 

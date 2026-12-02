@@ -23,7 +23,7 @@ forme distinte sono poche:
 | calendario con due trattini | nav «Storico» **e** nav «Calendario» (stesso path), righe account «Preferenze campi» / «Campi» (23), sidebar admin «Disponibilità rilevate» (18) | 22 / 23 / 18 | 1,375 / 1,4375 / 1,125 | come sopra; `#6e8755` nelle righe; `#727d75` in admin |
 | persona | nav «Account», riga «Dati e sicurezza» (23) | 22 / 23 | 1,375 / 1,4375 | idem |
 | fumetto tondo | nav «Chat», riga «Come ti contattiamo» (23) | 22 / 23 | 1,375 / 1,4375 | idem |
-| campanella | header giocatore e gestore, header admin | 20 | 1,25 | `#6b786c` (+ pallino 5px `#b4c985`) |
+| campanella | header giocatore e gestore (gestore: numero delle verifiche, D21), header admin | 20 | 1,25 | `#6b786c` (+ pallino 5px `#b4c985`) |
 | aeroplanino | pulsante invio del composer «Sites» (cerchio 44 `#2a533b`) | 21 | 1,4875 | `#ffffff` |
 | freccia destra | fine riga account giocatore | 18 | 1,125 | `#6e8755` |
 | edificio a due volumi | righe «Dati struttura» e «La tua posizione» (23), sidebar admin «Strutture» e «Accesso amministratore» (18) | 23 / 18 | 1,4375 / 1,125 | `#6e8755` / `#254d3d` attiva, `#727d75` |
@@ -106,7 +106,7 @@ restare nel box del controllo attuale e vanno confermate a occhio su staging.
 | 3 | `BottomNav.tsx` gestore «Calendario» | `CalendarDays` | 22 | 1,375 | def. | |
 | 4 | `BottomNav.tsx` «Account» (giocatore e gestore) | `UserRound` | 22 | 1,375 | def. | |
 | 5 | `BottomNav.tsx` gestore «Chat» | `MessageCircle` | 22 | 1,375 | def. | la più vicina: fumetto tondo con coda in basso a sinistra |
-| 6 | `components/Bell/Bell.tsx` (`Icon name="bell"`) | `Bell` | **20** | 1,25 | def. | `.bell { width: 22px }` → 20 (ora in `components/Bell/Bell.module.css`); pallino `.dot` 5px (oggi 6) |
+| 6 | `components/Bell/Bell.tsx` (`Icon name="bell"`; gestore: numero delle verifiche, D21) | `Bell` | **20** | 1,25 | def. | `.bell { width: 22px }` → 20 (ora in `components/Bell/Bell.module.css`); pallino `.dot` 5px (oggi 6) |
 | 7 | `Composer.tsx` `t("composer.send")` «↑» | `Send` | 21 | 1,4875 | **1.7** | bianco (`--color-on-primary`) su `.send`. **Deciso dall'utente**: aeroplanino, non «↑» |
 | 8 | `Dialog.tsx` `t("ui.close")` «×» | `X` | 22 *stimata* | — (glifo) | def. | la croce del glifo misura ~11px nel render; `X` a 22 dà 11. `.close` resta 32 |
 | 9 | `Toast.tsx` `t("ui.close")` «×» | `X` | 18 *stimata* | — | def. | in proporzione al glifo attuale (20px contro 24 del dialog) |
