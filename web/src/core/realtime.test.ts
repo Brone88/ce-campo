@@ -69,3 +69,40 @@ describe("realtime: verifiche", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("realtime: ascolto degli eventi", () => {
+  test("subscribe riceve solo gli eventi dal vivo, con l'annullamento ripetibile; un ascoltatore che fallisce non ferma gli altri", async () => {
+    const handlers = new Map<string, (ev: { data: string }) => void>();
+    class FakeEventSource {
+      static CLOSED = 2;
+      onopen?: () => void;
+      onerror?: () => void;
+      readyState = 1;
+      close() {}
+      addEventListener(type: string, fn: (ev: { data: string }) => void) {
+        handlers.set(type, fn);
+      }
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const qc = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    const { useRealtime } = await import("./realtime");
+    const { result } = renderHook(() => useRealtime(), { wrapper });
+    const got: unknown[] = [];
+    const off = result.current.subscribe(() => {
+      throw new Error("boom");
+    });
+    const off2 = result.current.subscribe((e) => got.push(e));
+    act(() => handlers.get("check.created")!({ data: JSON.stringify({ checkId: "c" }) }));
+    expect(got).toEqual([{ checkId: "c", type: "check.created" }]);
+    off();
+    off();
+    off2();
+    off2();
+    act(() => handlers.get("check.created")!({ data: JSON.stringify({ checkId: "d" }) }));
+    expect(got).toHaveLength(1);
+    spy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+});

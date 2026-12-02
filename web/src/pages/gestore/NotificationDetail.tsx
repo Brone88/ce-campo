@@ -9,7 +9,7 @@ import { useToast } from "../../components/Toast/Toast";
 import { dateOf, rangeOf } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
 import { useGestoreBooking } from "./BookingDetail";
-import { CheckAnswer, checkAnswerKey, type CheckOutcome } from "./CheckAnswer";
+import { CheckAnswer, checkAnswerKey, type AnswerGuard, type CheckOutcome } from "./CheckAnswer";
 import { useCheck } from "./checks";
 import g from "./Gestore.module.css";
 import { useNotificationsMenu } from "./menu";
@@ -46,6 +46,16 @@ function Card({ eyebrow, item, title, body, children, dialog }: { eyebrow: strin
 /** Verifica ancora da decidere: in attesa e con l'orario non iniziato. */
 const undecided = (c: GestoreCheck) => c.status === "CHECKING" && new Date(c.startAt).getTime() > Date.now();
 
+/** Il passo di risposta di una verifica già letta: la usano il dettaglio (dopo averla fissata) e il dialog in diretta. */
+export function CheckCard({ check, dialog, onOutcome, guard }: { check: GestoreCheck; dialog?: boolean; onOutcome: (o: CheckOutcome) => void; guard?: AnswerGuard }) {
+  const t = useCopy();
+  return (
+    <Card dialog={dialog} eyebrow={t("gestore.calendar.verifica-disponibilita")} item={check} title={`${check.structureName} · ${check.fieldName}`} body={t("gestore.calendar.il-campo-e-libero")}>
+      <CheckAnswer check={check} inline={dialog} onOutcome={onOutcome} guard={guard} />
+    </Card>
+  );
+}
+
 function CheckDetail({ id, onTarget, dialog, onOutcome }: { id: string; onTarget: (t: DetailTarget) => void; dialog?: boolean; onOutcome: (o: CheckOutcome) => void }) {
   const t = useCopy();
   const q = useCheck(id);
@@ -64,11 +74,7 @@ function CheckDetail({ id, onTarget, dialog, onOutcome }: { id: string; onTarget
     if (check && target) onTarget({ id: check.id, fieldId: target, startAt: check.startAt });
   }, [check?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (check) {
-    return (
-      <Card dialog={dialog} eyebrow={t("gestore.calendar.verifica-disponibilita")} item={check} title={`${check.structureName} · ${check.fieldName}`} body={t("gestore.calendar.il-campo-e-libero")}>
-        <CheckAnswer check={check} inline={dialog} onOutcome={onOutcome} />
-      </Card>
-    );
+    return <CheckCard check={check} dialog={dialog} onOutcome={onOutcome} />;
   }
   if (gone) return <p className={dialog ? g.cardText : g.muted}>{t("gestore.checks.stale")}</p>;
   return (
@@ -78,7 +84,8 @@ function CheckDetail({ id, onTarget, dialog, onOutcome }: { id: string; onTarget
   );
 }
 
-function BookingCard({ id, onTarget, dialog }: { id: string; onTarget: (t: DetailTarget) => void; dialog?: boolean }) {
+/** `stay`: nel dialog in diretta niente reindirizzamenti (se la prenotazione non è confermata resta il messaggio di caricamento o di errore). */
+export function BookingCard({ id, onTarget, dialog, stay }: { id: string; onTarget?: (t: DetailTarget) => void; dialog?: boolean; stay?: boolean }) {
   const t = useCopy();
   const q = useGestoreBooking(id);
   const navigate = useNavigate();
@@ -86,8 +93,8 @@ function BookingCard({ id, onTarget, dialog }: { id: string; onTarget: (t: Detai
   const booked = b?.status === "BOOKED";
   useEffect(() => {
     if (!b) return;
-    if (booked) onTarget({ id: b.id, fieldId: b.fieldId, startAt: b.startAt });
-    else navigate(`/gestore/prenotazioni/${b.id}`, { replace: true });
+    if (booked) onTarget?.({ id: b.id, fieldId: b.fieldId, startAt: b.startAt });
+    else if (!stay) navigate(`/gestore/prenotazioni/${b.id}`, { replace: true });
   }, [b?.id, booked]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!b || !booked) {
     return (
@@ -114,28 +121,36 @@ type DetailProps = { verifica: string | null; prenotazione: string | null; onTar
 const content = ({ verifica, prenotazione, onTarget }: DetailProps, onOutcome: (o: CheckOutcome) => void, dialog?: boolean) =>
   verifica ? <CheckDetail key={verifica} id={verifica} onTarget={onTarget} dialog={dialog} onOutcome={onOutcome} /> : prenotazione ? <BookingCard key={prenotazione} id={prenotazione} onTarget={onTarget} dialog={dialog} /> : null;
 
-/** Il dettaglio nel dialog (da 1024px). Si monta chiuso e si apre in un effect: con `open` subito vero, StrictMode farebbe arrivare un `onClose` spurio. */
-function DetailDialog({ onClose, onFinish, ...detail }: DetailProps & { onClose: () => void; onFinish: (message: string) => void }) {
-  const t = useCopy();
+/**
+ * Stato di un dialog di risposta: si monta chiuso e si apre in un effect (con `open` subito vero, StrictMode farebbe arrivare
+ * un `onClose` spurio); `locked` durante l'invio; la chiusura forzata durante l'invio riapre lo stesso nodo (isMutating è sincrono).
+ */
+export function useAnswerDialog(key: readonly string[] | null, onClose: () => void, keep?: () => boolean) {
   const qc = useQueryClient();
-  const navigate = useNavigate();
-  const menu = useNotificationsMenu();
-  const { verifica, prenotazione } = detail;
-  const key = verifica ? checkAnswerKey(verifica) : null;
-  // durante l'invio il dialog non si chiude e il link di ritorno non porta via: la risposta in arrivo cambierebbe pagina dopo l'uscita
   const locked = useIsMutating({ mutationKey: key ?? ["gestore", "check-answer", "-"] }) > 0;
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) setOpen(true);
   }, [open]);
   const handleClose = () => {
-    // chiusura forzata durante l'invio (secondo Esc di Chrome): si riapre lo stesso nodo; isMutating è sincrono
-    if (key && qc.isMutating({ mutationKey: key }) > 0) {
+    // `keep`: Chrome può chiudere senza `cancel` (secondo Esc, senza attivazione dell'utente): si riapre anche dentro la guardia
+    if ((key && qc.isMutating({ mutationKey: key }) > 0) || keep?.()) {
       setOpen(false);
       return;
     }
     onClose();
   };
+  return { open, locked, handleClose };
+}
+
+/** Il dettaglio nel dialog (da 1024px). Si monta chiuso e si apre in un effect: con `open` subito vero, StrictMode farebbe arrivare un `onClose` spurio. */
+function DetailDialog({ onClose, onFinish, ...detail }: DetailProps & { onClose: () => void; onFinish: (message: string) => void }) {
+  const t = useCopy();
+  const navigate = useNavigate();
+  const menu = useNotificationsMenu();
+  const { verifica, prenotazione } = detail;
+  // durante l'invio il dialog non si chiude e il link di ritorno non porta via: la risposta in arrivo cambierebbe pagina dopo l'uscita
+  const { open, locked, handleClose } = useAnswerDialog(verifica ? checkAnswerKey(verifica) : null, onClose);
   const backRef = useRef<HTMLAnchorElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   // risposta registrata o non più valida: il dialog si chiude e il Calendario mostra il messaggio (il toast sotto un dialog modale non si vedrebbe); con la prenotazione resta lo stesso dialog

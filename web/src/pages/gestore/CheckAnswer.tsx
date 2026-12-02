@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { CheckAnswer as CheckAnswerBody, CheckAnswerResponse, GestoreChecksResponse } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
@@ -31,6 +31,9 @@ const REASONS = [
 /** Esito di una risposta: lo comunica CheckAnswer, la schermata che lo ospita decide dove andare e cosa dire. */
 export type CheckOutcome = { kind: "applied"; answer: "yes" | "no" } | { kind: "booked"; bookingId: string } | { kind: "stale" };
 
+/** Se restituisce true il clic è da ignorare (il dialog in diretta nei suoi primi 500 ms): i pulsanti non si disattivano. */
+export type AnswerGuard = (e: MouseEvent) => boolean;
+
 /** Un invio senza risposta HTTP (rete) o con un 5xx: l'esito è sconosciuto, un `duplicate` successivo è il recupero. */
 const lostResponse = (e: unknown) => !(e instanceof ApiError) || e.status >= 500;
 
@@ -41,7 +44,7 @@ const lostResponse = (e: unknown) => !(e instanceof ApiError) || e.status >= 500
  * Una risposta finale già registrata (`duplicate`) non è un successo, salvo il recupero di una risposta persa dello stesso invio.
  * `inline` (dettaglio nel dialog): i toast di errore finirebbero dietro il dialog, quindi l'errore sta sopra il pulsante.
  */
-export function CheckAnswer({ check, inline, onOutcome }: { check: Check; inline?: boolean; onOutcome: (o: CheckOutcome) => void }) {
+export function CheckAnswer({ check, inline, onOutcome, guard }: { check: Check; inline?: boolean; onOutcome: (o: CheckOutcome) => void; guard?: AnswerGuard }) {
   const t = useCopy();
   const toast = useToast();
   const qc = useQueryClient();
@@ -71,6 +74,10 @@ export function CheckAnswer({ check, inline, onOutcome }: { check: Check; inline
   const outcome = (o: CheckOutcome) => {
     void qc.invalidateQueries({ queryKey: ["gestore"] });
     if (alive.current) onOutcome(o);
+  };
+  // ogni pulsante passa dalla guardia (una sola, qui): un clic ignorato non fa niente
+  const act = (fn: () => void) => (e: MouseEvent) => {
+    if (!guard?.(e)) fn();
   };
   const errorLine = (cls?: string) => (error ? <p className={cls ? `${form.error} ${cls}` : form.error} role="alert">{error}</p> : null);
 
@@ -124,13 +131,13 @@ export function CheckAnswer({ check, inline, onOutcome }: { check: Check; inline
         <p className={g.cardTitle}>{t("gestore.checks.whichField")}</p>
         <div role="radiogroup" className={g.stack}>
           {choices.map((c) => (
-            <ActionButton variant="radio" key={c.fieldId} selected={fieldId === c.fieldId} onClick={() => setFieldId(c.fieldId)}>
+            <ActionButton variant="radio" key={c.fieldId} selected={fieldId === c.fieldId} onClick={act(() => setFieldId(c.fieldId))}>
               {c.name}
             </ActionButton>
           ))}
         </div>
         {errorLine()}
-        <ActionButton disabled={sending || !fieldId} onClick={() => fieldId && answer.mutate({ answer: "yes", fieldId })}>
+        <ActionButton disabled={sending || !fieldId} onClick={act(() => fieldId && answer.mutate({ answer: "yes", fieldId }))}>
           {t("gestore.checks.confirmField")}
         </ActionButton>
       </div>
@@ -140,10 +147,10 @@ export function CheckAnswer({ check, inline, onOutcome }: { check: Check; inline
     return (
       <div className={`${g.pair} ${g.actions}`}>
         {errorLine(g.pairWide)}
-        <ActionButton disabled={sending} onClick={() => answer.mutate({ answer: "yes" })}>
+        <ActionButton disabled={sending} onClick={act(() => answer.mutate({ answer: "yes" }))}>
           {t("action.si-libero")}
         </ActionButton>
-        <ActionButton variant="secondary" disabled={sending} onClick={() => { setError(null); setBusy(true); }}>
+        <ActionButton variant="secondary" disabled={sending} onClick={act(() => { setError(null); setBusy(true); })}>
           {t("action.no-occupato")}
         </ActionButton>
       </div>
@@ -160,16 +167,16 @@ export function CheckAnswer({ check, inline, onOutcome }: { check: Check; inline
       </FieldBox>
       <div role="radiogroup" className={g.stack}>
         {REASONS.map((r) => (
-          <ActionButton variant="radio" key={r.value} selected={reason === r.value} onClick={() => setReason(r.value)}>
+          <ActionButton variant="radio" key={r.value} selected={reason === r.value} onClick={act(() => setReason(r.value))}>
             {t(r.label)}
           </ActionButton>
         ))}
       </div>
       {errorLine()}
-      <ActionButton disabled={sending || invalid} onClick={() => answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason, ifUnanswered: true })}>
+      <ActionButton disabled={sending || invalid} onClick={act(() => answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason, ifUnanswered: true }))}>
         {t("action.registra-indisponibilita")}
       </ActionButton>
-      <ActionButton variant="tertiary" disabled={sending} onClick={() => setBusy(false)}>
+      <ActionButton variant="tertiary" disabled={sending} onClick={act(() => setBusy(false))}>
         {t("action.annulla")}
       </ActionButton>
     </div>

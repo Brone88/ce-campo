@@ -6,6 +6,7 @@ import { useMe } from "../../core/session";
 import { DOCK_QUERY, useMediaQuery } from "../../lib/useMediaQuery";
 import { ChatDock } from "./ChatDock";
 import { DockContext } from "../../core/chat/dockContext";
+import { LiveCheckHost } from "./LiveChecks";
 
 /**
  * Layout senza path per le route del gestore: resta montato tra una pagina e l'altra, così la chat fissa
@@ -44,6 +45,7 @@ export function ChatDockLayout() {
     <DockContext.Provider value={value}>
       <Outlet />
       {docked && <ChatDock />}
+      <LiveCheckHost />
     </DockContext.Provider>
   );
 }

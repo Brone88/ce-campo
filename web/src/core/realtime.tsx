@@ -5,7 +5,7 @@
  * Riconnessione: EventSource riprova da solo (`retry: 3000` del server); se il browser chiude la connessione
  * (stato CLOSED) la riapriamo noi con backoff.
  */
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { syncPushSubscription } from "./push";
@@ -15,7 +15,7 @@ import { useVapidPublicKey } from "../config/ConfigProvider";
 export const REALTIME_EVENTS = ["search.updated", "option.updated", "booking.committed", "check.created", "check.updated", "calendar.updated", "chat.message", "booking.updated", "move.requested", "notice.updated"] as const;
 export type RealtimeEventType = (typeof REALTIME_EVENTS)[number];
 
-interface RealtimeEvent {
+export interface RealtimeEvent {
   type: RealtimeEventType;
   [k: string]: unknown;
 }
@@ -64,16 +64,34 @@ export function applyRealtimeEvent(qc: QueryClient, e: RealtimeEvent): void {
   }
 }
 
+type RealtimeListener = (e: RealtimeEvent) => void;
 interface RealtimeValue {
   connected: boolean;
+  /** Ascolta gli eventi ricevuti dalla connessione dal vivo (non quelli persi in un'interruzione); l'annullamento si può chiamare più volte. */
+  subscribe: (fn: RealtimeListener) => () => void;
 }
-const RealtimeContext = createContext<RealtimeValue>({ connected: false });
+const RealtimeContext = createContext<RealtimeValue>({ connected: false, subscribe: () => () => undefined });
 
 export const useRealtimeConnected = () => useContext(RealtimeContext).connected;
+
+/** Chiama `handler` a ogni evento di quel tipo ricevuto dal vivo; l'ultimo `handler` passato è quello usato. */
+export function useRealtimeEvent(type: RealtimeEventType, handler: RealtimeListener): void {
+  const { subscribe } = useContext(RealtimeContext);
+  const latest = useRef(handler);
+  latest.current = handler;
+  useEffect(() => subscribe((e) => e.type === type && latest.current(e)), [subscribe, type]);
+}
 
 export function useRealtime(): RealtimeValue {
   const qc = useQueryClient();
   const [connected, setConnected] = useState(false);
+  const listeners = useRef(new Set<RealtimeListener>());
+  const subscribe = useCallback((fn: RealtimeListener) => {
+    // un wrapper per ogni chiamata: la stessa funzione registrata due volte (StrictMode) ha due annullamenti indipendenti
+    const entry: RealtimeListener = (e) => fn(e);
+    listeners.current.add(entry);
+    return () => void listeners.current.delete(entry);
+  }, []);
 
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
@@ -112,7 +130,16 @@ export function useRealtime(): RealtimeValue {
           } catch {
             /* evento non leggibile: si invalida comunque */
           }
-          applyRealtimeEvent(qc, { ...data, type });
+          const event = { ...data, type };
+          applyRealtimeEvent(qc, event);
+          // un ascoltatore che fallisce non deve fermare gli altri né l'invalidazione già fatta
+          for (const fn of [...listeners.current]) {
+            try {
+              fn(event);
+            } catch (err) {
+              console.error(err);
+            }
+          }
         });
       }
     };
@@ -124,7 +151,7 @@ export function useRealtime(): RealtimeValue {
     };
   }, [qc]);
 
-  return useMemo(() => ({ connected }), [connected]);
+  return useMemo(() => ({ connected, subscribe }), [connected, subscribe]);
 }
 
 /** Apre il canale una sola volta per la parte autenticata dell'app. */

@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { NavLink, useLocation } from "react-router-dom";
+import { registerNavFrame } from "./navFrame";
 import type { CopyKey } from "../../copy/it";
 import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
@@ -32,6 +34,8 @@ const ITEMS: Record<"player" | "gestore", NavItem[]> = {
 export function BottomNav({ variant, hideChat = false }: { variant: "player" | "gestore"; hideChat?: boolean }) {
   const t = useCopy();
   const { pathname } = useLocation();
+  // la navigazione del gestore è montata: da qui il dialog in diretta delle verifiche può aprirsi (una sola fonte, per ogni pagina)
+  useEffect(() => (variant === "gestore" ? registerNavFrame() : undefined), [variant]);
   return (
     <nav className={cx(styles.nav, variant === "gestore" && styles.gestore)}>
       {ITEMS[variant].filter((item) => !(hideChat && item.to === "/gestore")).map((item) => (
