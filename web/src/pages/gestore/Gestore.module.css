@@ -360,3 +360,32 @@
 .iconBtnIcon {
   width: 20px;
 }
+
+/* Menu a tendina delle notifiche (da 1024px): sta nel top layer, posizionato dal codice sul bordo destro della campanella. */
+.bellPanel {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  width: min(380px, calc(100vw - 2 * var(--space-3)));
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+  overflow: auto;
+}
+
+.bellPanel:popover-open:not([data-ready]) {
+  visibility: hidden;
+}
+
+.bellPanelTitle {
+  font-size: var(--font-size-xl);
+  font-weight: 400;
+  letter-spacing: -0.6px;
+}
+
+.bellPanel .section:first-of-type {
+  margin-top: var(--space-4);
+}

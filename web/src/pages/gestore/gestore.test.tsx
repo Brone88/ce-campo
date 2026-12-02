@@ -1,8 +1,8 @@
 import "@testing-library/jest-dom/vitest";
-import { StrictMode, type ReactElement } from "react";
+import { StrictMode, type ComponentProps, type ReactElement } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AppConfig, DelegationSpecInput } from "@cecampo/shared";
 import { ToastProvider } from "../../components/Toast/Toast";
@@ -11,6 +11,7 @@ import { applyRealtimeEvent } from "../../core/realtime";
 import { RequireAccess } from "../../core/session";
 import { SHELL_QUERY } from "../../lib/useMediaQuery";
 import { testConfig } from "../../test/helpers";
+import { stubPopover } from "../../test/infoTip";
 import { stubQueries } from "../../test/media";
 import { ALL_DAYS, WEEKDAYS, fromWindows, rangesValid, toWindows } from "./callWindows";
 import { CallWindowsEditor } from "./Channels";
@@ -60,6 +61,13 @@ function stubFetch(handler: Handler) {
   vi.stubGlobal("fetch", fn);
   return fn;
 }
+/** GET /api/gestore/checks/:id: la verifica se c'è, altrimenti 404 not_found; `null` se l'indirizzo non è quello della singola verifica. */
+const oneCheck = (url: string, checks: Array<{ id: string }>): unknown => {
+  const m = /\/api\/gestore\/checks\/([^/?]+)$/.exec(url);
+  if (!m) return null;
+  const c = checks.find((x) => x.id === m[1]);
+  return c ? { check: c } : new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+};
 const calls = (fn: ReturnType<typeof stubFetch>, path: string) => fn.mock.calls.filter(([u]) => String(u).includes(path));
 const bodyOf = (call: unknown[]) => JSON.parse(String((call[1] as RequestInit).body));
 
@@ -80,17 +88,19 @@ const me = (role: "player" | "gestore") => ({
   structures: role === "gestore" ? [{ id: uuid(2), name: "Circolo", status: "active", serviceState: "trial" }] : [],
 });
 
-const check = { id: uuid(5), status: "CHECKING", structureId: uuid(2), structureName: "Circolo", fieldId: uuid(3), fieldName: "Campo 1", footballType: 5, candidates: [{ fieldId: uuid(3), name: "Campo 1", ord: 1, dropped: false, wanted: true }], yesAt: null, startAt: "2026-11-10T19:00:00.000Z", endAt: "2026-11-10T20:30:00.000Z", requestedAt: "2026-11-01T10:00:00.000Z", answer: null };
+const check = { id: uuid(5), status: "CHECKING", structureId: uuid(2), structureName: "Circolo", fieldId: uuid(3), fieldName: "Campo 1", footballType: 5, candidates: [{ fieldId: uuid(3), name: "Campo 1", ord: 1, dropped: false, wanted: true }], yesAt: null, startAt: "2026-11-12T19:00:00.000Z", endAt: "2026-11-12T20:30:00.000Z", requestedAt: "2026-11-01T10:00:00.000Z", answer: null };
 
 describe("verifica di disponibilità", () => {
   test("«Sì, libero» risponde yes", async () => {
     const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : url.includes("/api/gestore/checks") ? { checks: [] } : undefined));
-    renderApp(<CheckAnswer check={check} />, { notifiche: true });
+    const onOutcome = vi.fn();
+    renderApp(<CheckAnswer check={check} onOutcome={onOutcome} />);
     fireEvent.click(screen.getByText("Sì, libero"));
     await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
     expect(bodyOf(calls(f, "/answer")[0]!)).toEqual({ answer: "yes" });
-    expect(await screen.findByText("Disponibilità registrata")).toBeInTheDocument();
-    expect(screen.getByText("PAGINA NOTIFICHE")).toBeInTheDocument();
+    // non naviga e non mostra il messaggio: lo fa chi lo ospita
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "applied", answer: "yes" }));
+    expect(screen.queryByText("Disponibilità registrata")).toBeNull();
   });
 
   const twoFields = [
@@ -100,7 +110,7 @@ describe("verifica di disponibilità", () => {
 
   test("titolo della verifica: struttura e formato finché il campo non è assegnato", async () => {
     const open = { ...check, fieldId: null, fieldName: "calcio a 5", candidates: twoFields };
-    stubFetch((url) => (url.includes("/api/me") ? me("gestore") : url.includes("/api/gestore/checks") ? { checks: [open] } : undefined));
+    stubFetch((url) => (url.includes("/api/me") ? me("gestore") : oneCheck(url, [open]) ?? (url.includes("/api/gestore/checks") ? { checks: [open] } : undefined)));
     renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}` });
     expect(await screen.findByRole("heading", { name: "Circolo · calcio a 5" })).toBeInTheDocument();
   });
@@ -109,7 +119,8 @@ describe("verifica di disponibilità", () => {
     const needsField = { checkId: check.id, structureName: "Circolo", footballType: 5, startAt: check.startAt, endAt: check.endAt, choices: [{ ord: 1, fieldId: uuid(3), name: "Campo 1" }, { ord: 2, fieldId: uuid(4), name: "Campo 2" }] };
     let n = 0;
     const f = stubFetch((url) => (url.includes("/answer") ? (n++ === 0 ? { status: "applied", needsField } : { status: "applied" }) : url.includes("/api/gestore/checks") ? { checks: [] } : undefined));
-    renderApp(<CheckAnswer check={{ ...check, fieldId: null, fieldName: "calcio a 5", candidates: twoFields }} />, { notifiche: true });
+    const onOutcome = vi.fn();
+    renderApp(<CheckAnswer check={{ ...check, fieldId: null, fieldName: "calcio a 5", candidates: twoFields }} onOutcome={onOutcome} />);
     fireEvent.click(screen.getByText("Sì, libero"));
     expect(await screen.findByText("Quale campo è libero?")).toBeInTheDocument();
     expect(bodyOf(calls(f, "/answer")[0]!)).toEqual({ answer: "yes" });
@@ -118,7 +129,8 @@ describe("verifica di disponibilità", () => {
     fireEvent.click(screen.getByText("Conferma"));
     await waitFor(() => expect(calls(f, "/answer")).toHaveLength(2));
     expect(bodyOf(calls(f, "/answer")[1]!)).toEqual({ answer: "yes", fieldId: uuid(4) });
-    expect(await screen.findByText("Disponibilità registrata")).toBeInTheDocument();
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "applied", answer: "yes" }));
+    expect(onOutcome).toHaveBeenCalledTimes(1);
     const keys = calls(f, "/answer").map((c) => new Headers((c[1] as RequestInit).headers).get("idempotency-key"));
     expect(new Set(keys).size).toBe(2);
   });
@@ -126,7 +138,7 @@ describe("verifica di disponibilità", () => {
   test("verifica con il sì già ricevuto mostra subito i campi; un campo non più disponibile riporta le scelte rimaste", async () => {
     const stale = { error: "stale", needsField: { checkId: check.id, structureName: "Circolo", footballType: 5, startAt: check.startAt, endAt: check.endAt, choices: [{ ord: 1, fieldId: uuid(3), name: "Campo 1" }] } };
     const f = stubFetch((url) => (url.includes("/answer") ? new Response(JSON.stringify(stale), { status: 409, headers: { "content-type": "application/json" } }) : undefined));
-    renderApp(<CheckAnswer check={{ ...check, fieldId: null, fieldName: "calcio a 5", yesAt: "2026-11-01T10:05:00.000Z", candidates: twoFields }} />);
+    renderApp(<CheckAnswer check={{ ...check, fieldId: null, fieldName: "calcio a 5", yesAt: "2026-11-01T10:05:00.000Z", candidates: twoFields }} onOutcome={vi.fn()} />);
     expect(screen.queryByText("Sì, libero")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Campo 2" }));
     fireEvent.click(screen.getByText("Conferma"));
@@ -138,7 +150,8 @@ describe("verifica di disponibilità", () => {
 
   test("«No, occupato» chiede intervallo e motivo, poi «Registra indisponibilità»", async () => {
     const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : undefined));
-    renderApp(<CheckAnswer check={check} />);
+    const onOutcome = vi.fn();
+    renderApp(<CheckAnswer check={check} onOutcome={onOutcome} />);
     fireEvent.click(screen.getByText("No, occupato"));
     expect(screen.getByText("Intervallo occupato")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Prenotazione esterna" })).toHaveAttribute("aria-checked", "true");
@@ -146,10 +159,114 @@ describe("verifica di disponibilità", () => {
     fireEvent.click(screen.getByText("Registra indisponibilità"));
     await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
     const body = bodyOf(calls(f, "/answer")[0]!);
-    expect(body).toMatchObject({ answer: "no", reason: "maintenance" });
+    expect(body).toMatchObject({ answer: "no", reason: "maintenance", ifUnanswered: true });
     expect(new Date(body.busyFrom).toISOString()).toBe(check.startAt);
     expect(new Date(body.busyTo).toISOString()).toBe(check.endAt);
-    expect(await screen.findByText("Calendario aggiornato")).toBeInTheDocument();
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "applied", answer: "no" }));
+  });
+});
+
+describe("verifica di disponibilità: esiti della risposta", () => {
+  const twoFields = [
+    { fieldId: uuid(3), name: "Campo 1", ord: 1, dropped: false, wanted: true },
+    { fieldId: uuid(4), name: "Campo 2", ord: 2, dropped: false, wanted: true },
+  ];
+  const needsField = { checkId: check.id, structureName: "Circolo", footballType: 5, startAt: check.startAt, endAt: check.endAt, choices: [{ ord: 1, fieldId: uuid(3), name: "Campo 1" }, { ord: 2, fieldId: uuid(4), name: "Campo 2" }] };
+  const booked = { bookingId: uuid(7), title: "Prenotazione effettuata", text: "Prenotazione effettuata" };
+  const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const setup = (handler: Handler, c: ComponentProps<typeof CheckAnswer>["check"] = check) => {
+    const f = stubFetch((url, init) => (url.includes("/answer") ? handler(url, init) : undefined));
+    const onOutcome = vi.fn();
+    renderApp(<CheckAnswer check={c} onOutcome={onOutcome} />);
+    return { f, onOutcome };
+  };
+  const yes = () => fireEvent.click(screen.getByText("Sì, libero"));
+  const settled = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+
+  test("«Sì» che prenota: esito booked", async () => {
+    const { onOutcome } = setup(() => ({ status: "applied", booked }));
+    yes();
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "booked", bookingId: uuid(7) }));
+  });
+
+  test("risposta finale già registrata (duplicate) senza un invio perso prima: stale, anche con «booked»", async () => {
+    const a = setup(() => ({ status: "duplicate" }));
+    yes();
+    await waitFor(() => expect(a.onOutcome).toHaveBeenCalledWith({ kind: "stale" }));
+    cleanup();
+    const b = setup(() => ({ status: "duplicate", booked }));
+    yes();
+    await waitFor(() => expect(b.onOutcome).toHaveBeenCalledWith({ kind: "stale" }));
+    expect(b.onOutcome).toHaveBeenCalledTimes(1);
+  });
+
+  test("duplicate dopo un invio finito in rete o con un 5xx, con lo stesso corpo: recupero della risposta persa", async () => {
+    for (const lost of [() => Promise.reject(new TypeError("network")), () => new Response("{}", { status: 503 })]) {
+      cleanup();
+      let n = 0;
+      const { onOutcome } = setup(() => (n++ === 0 ? (lost() as Response) : { status: "duplicate", booked }));
+      yes();
+      await waitFor(() => expect(screen.getByText("Sì, libero").closest("button")).not.toBeDisabled());
+      await settled();
+      expect(onOutcome).not.toHaveBeenCalled();
+      yes();
+      await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "booked", bookingId: uuid(7) }));
+    }
+  });
+
+  test("duplicate dopo un invio perso ma con un corpo diverso: stale", async () => {
+    let n = 0;
+    const { onOutcome } = setup(() => (n++ === 0 ? new Response("{}", { status: 500 }) : { status: "duplicate" }));
+    yes();
+    await waitFor(() => expect(screen.getByText("Sì, libero").closest("button")).not.toBeDisabled());
+    await settled();
+    fireEvent.click(screen.getByText("No, occupato"));
+    fireEvent.click(screen.getByText("Registra indisponibilità"));
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "stale" }));
+  });
+
+  test("duplicate con i campi da scegliere: si mostrano sempre le scelte", async () => {
+    const { onOutcome } = setup(() => ({ status: "duplicate", needsField }), { ...check, fieldId: null, fieldName: "calcio a 5", candidates: twoFields });
+    yes();
+    expect(await screen.findByText("Quale campo è libero?")).toBeInTheDocument();
+    expect(onOutcome).not.toHaveBeenCalled();
+  });
+
+  test("409: stale; 409 con le scelte rimaste: fieldTaken e nessun esito", async () => {
+    const a = setup(() => json({ error: "stale" }, 409));
+    yes();
+    await waitFor(() => expect(a.onOutcome).toHaveBeenCalledWith({ kind: "stale" }));
+    cleanup();
+    const b = setup(() => json({ error: "stale", needsField: { ...needsField, choices: [needsField.choices[0]] } }, 409), { ...check, yesAt: "2026-11-01T10:05:00.000Z", fieldId: null, candidates: twoFields });
+    fireEvent.click(screen.getByRole("radio", { name: "Campo 2" }));
+    fireEvent.click(screen.getByText("Conferma"));
+    expect(await screen.findByText("Quel campo non è più disponibile.")).toBeInTheDocument();
+    expect(b.onOutcome).not.toHaveBeenCalled();
+  });
+
+  test("5xx: errore nel toast, il modulo resta e nessun esito", async () => {
+    const { onOutcome } = setup(() => new Response("{}", { status: 500 }));
+    yes();
+    expect(await screen.findByText("Risposta non registrata. Riprova.")).toBeInTheDocument();
+    expect(onOutcome).not.toHaveBeenCalled();
+    expect(screen.getByText("Sì, libero")).toBeInTheDocument();
+  });
+
+  test("senza scelte rimaste dopo un «sì»: stale", async () => {
+    const { onOutcome } = setup(() => ({ status: "applied", needsField: { ...needsField, choices: [] } }));
+    yes();
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "stale" }));
+  });
+
+  test("un esito in ritardo dopo lo smontaggio non arriva a nessuno", async () => {
+    let release: (r: Response) => void = () => {};
+    const { f, onOutcome } = setup(() => new Promise<Response>((r) => { release = r; }));
+    yes();
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    cleanup();
+    release(new Response(JSON.stringify({ status: "applied" }), { status: 200 }));
+    await settled();
+    expect(onOutcome).not.toHaveBeenCalled();
   });
 });
 
@@ -158,6 +275,8 @@ describe("calendario: dettaglio notifica", () => {
   const feed = (checks: unknown[], b?: unknown): Handler => (url) => {
     if (url.includes("/api/me")) return me("gestore");
     if (url.includes("/answer")) return { status: "applied" };
+    const one = oneCheck(url, checks as Array<{ id: string }>);
+    if (one !== null) return one;
     if (url.includes("/api/gestore/checks")) return { checks };
     if (b && url.includes(`/api/gestore/bookings/${booking.id}`)) return { booking: b };
     return undefined;
@@ -516,24 +635,51 @@ describe("notifiche: pagina e campanella", () => {
     expect(screen.getByText(/Nessuna nuova prenotazione/)).toBeInTheDocument();
   });
 
-  test("campanella: pallino solo con verifiche in attesa, link alle notifiche", async () => {
+  test("campanella: il numero delle verifiche in attesa, link alle notifiche", async () => {
     stubFetch(feed([check], []));
     renderApp(<Bell />);
-    expect(await screen.findByTestId("bell-dot")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Notifiche" })).toHaveAttribute("href", "/gestore/notifiche");
+    expect(await screen.findByTestId("bell-count")).toHaveTextContent("1");
+    expect(screen.queryByTestId("bell-dot")).toBeNull();
+    expect(screen.getByRole("link", { name: "Notifiche, 1 verifica in attesa" })).toHaveAttribute("href", "/gestore/notifiche");
   });
 
-  test("campanella: nessun pallino senza verifiche, né se la richiesta fallisce", async () => {
+  test("campanella: nessun numero senza verifiche, né se la richiesta fallisce", async () => {
     const f = stubFetch(feed([], []));
     const { unmount } = renderApp(<Bell />);
     await waitFor(() => expect(calls(f, "/api/gestore/checks")).toHaveLength(1));
     expect(screen.getByRole("link", { name: "Notifiche" })).toBeInTheDocument();
-    expect(screen.queryByTestId("bell-dot")).toBeNull();
+    expect(screen.queryByTestId("bell-count")).toBeNull();
     unmount();
     const g = stubFetch(() => undefined);
     renderApp(<Bell />);
     await waitFor(() => expect(calls(g, "/api/gestore/checks")).toHaveLength(1));
-    expect(screen.queryByTestId("bell-dot")).toBeNull();
+    expect(screen.queryByTestId("bell-count")).toBeNull();
+  });
+
+  test.each([
+    [0, null, "Notifiche"],
+    [1, "1", "Notifiche, 1 verifica in attesa"],
+    [12, "12", "Notifiche, 12 verifiche in attesa"],
+    [99, "99", "Notifiche, 99 verifiche in attesa"],
+    [100, "99+", "Notifiche, 100 verifiche in attesa"],
+    [120, "99+", "Notifiche, 120 verifiche in attesa"],
+  ])("campanella con total %i: numero %s, nome «%s»", async (total, text, name) => {
+    // l'elenco resta a 100: il numero è `total`
+    stubFetch((url) => (url.includes("/api/gestore/checks") ? { checks: total ? [check] : [], total } : undefined));
+    renderApp(<Bell />);
+    const link = await screen.findByRole("link", { name });
+    if (text === null) expect(screen.queryByTestId("bell-count")).toBeNull();
+    else expect(screen.getByTestId("bell-count")).toHaveTextContent(text);
+    // il numero è decorativo: il nome accessibile è quello del link
+    if (text !== null) expect(screen.getByTestId("bell-count")).toHaveAttribute("aria-hidden", "true");
+    expect(link).toHaveAttribute("href", "/gestore/notifiche");
+  });
+
+  test("campanella con un server vecchio (senza total): il numero è la lunghezza dell'elenco", async () => {
+    stubFetch((url) => (url.includes("/api/gestore/checks") ? { checks: [check, { ...check, id: uuid(6) }] } : undefined));
+    renderApp(<Bell />);
+    expect(await screen.findByTestId("bell-count")).toHaveTextContent("2");
+    expect(screen.getByRole("link", { name: "Notifiche, 2 verifiche in attesa" })).toBeInTheDocument();
   });
 });
 
@@ -2610,7 +2756,7 @@ describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
   const field = { id: uuid(3), structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 8000, status: "active", photoUrl: null, preferred: false };
   const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: 41, lng: 12, coordinatesVerified: true, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, geocoded: true };
   const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 1", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, notes: [], timeline: [] };
-  const base = `campo=${uuid(3)}&giorno=2026-11-10&vista=settimana`;
+  const base = `campo=${uuid(3)}&giorno=2026-11-12&vista=settimana`;
   const route = `/gestore/calendario?verifica=${check.id}&${base}`;
   const title = "Verifica disponibilità";
   const stale = "La verifica è già stata chiusa.";
@@ -2623,6 +2769,8 @@ describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
     if (url.includes("/api/gestore/calendar")) return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", slots: [], externalEvents: [] };
     const out = extra?.(url, init);
     if (out !== undefined) return out;
+    const one = oneCheck(url, checks() as Array<{ id: string }>);
+    if (one !== null) return one;
     if (url.includes("/api/gestore/checks")) return { checks: checks() };
     if (url.includes(`/api/gestore/bookings/${booking.id}`)) return { booking };
     return undefined;
@@ -2663,14 +2811,17 @@ describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
   };
   const tick = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
 
+  let lastNavigate: (to: string) => void = () => {};
   const Where = () => {
     const l = useLocation();
+    lastNavigate = useNavigate();
     return <output data-testid="where">{`${l.pathname}${l.search}`}</output>;
   };
-  function renderDesk(url: string, opts: { desktop?: boolean; strict?: boolean; media?: boolean } = {}) {
+  let lastQc = new QueryClient();
+  function renderDesk(url: string, opts: { desktop?: boolean; strict?: boolean; media?: boolean; qc?: QueryClient } = {}) {
     if (opts.media !== false) setQuery = stubQueries({ [SHELL_QUERY]: opts.desktop ?? true });
     stubDialog();
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const qc = (lastQc = opts.qc ?? new QueryClient({ defaultOptions: { queries: { retry: false } } }));
     const tree = (
       <QueryClientProvider client={qc}>
         <StaticConfigProvider config={testConfig()}>
@@ -2738,7 +2889,7 @@ describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
     expect(document.querySelector("article")).toBeNull();
     expect(within(dialog).getAllByText(title)).toHaveLength(1);
     expect(screen.getAllByRole("link", { name: "Torna alle notifiche" })).toHaveLength(1);
-    await waitFor(() => expect(where()).toContain(`campo=${uuid(3)}&giorno=2026-11-10`));
+    await waitFor(() => expect(where()).toContain(`campo=${uuid(3)}&giorno=2026-11-12`));
     expect(where()).toContain(`verifica=${check.id}`);
   });
 
@@ -2785,20 +2936,158 @@ describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Calendario" })).toHaveFocus();
   });
 
-  test("«Torna alle notifiche» e «Sì, libero» portano alle Notifiche e ci si restano anche dopo l'evento close accodato", async () => {
+  test("«Torna alle notifiche» porta alle Notifiche e ci si resta anche dopo l'evento close accodato", async () => {
     stubFetch(feed(() => [check]));
     renderDesk(route);
     fireEvent.click(await screen.findByRole("link", { name: "Torna alle notifiche" }));
     expect(await screen.findByText("PAGINA NOTIFICHE")).toBeInTheDocument();
     await tick();
     expect(where()).toBe("/gestore/notifiche");
-    cleanup();
+  });
+
+  test("risposta registrata (sì e no): il dialog si chiude, si resta sul Calendario con campo e giorno, il toast arriva dopo la chiusura e il focus va sul titolo", async () => {
+    for (const [click, text] of [["Sì, libero", "Disponibilità registrata"], ["No", "Calendario aggiornato"]] as const) {
+      cleanup();
+      const f = stubFetch(feed(() => [check], (url) => (url.includes("/answer") ? { status: "applied" } : undefined)));
+      renderDesk(route);
+      await screen.findByRole("dialog", { name: title });
+      if (click === "No") {
+        fireEvent.click(await screen.findByText("No, occupato"));
+        fireEvent.click(screen.getByText("Registra indisponibilità"));
+      } else fireEvent.click(await screen.findByText(click));
+      await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+      if (click === "No") expect(bodyOf(calls(f, "/answer")[0]!)).toMatchObject({ answer: "no", ifUnanswered: true });
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      // il toast compare solo quando il dialog non c'è più
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(where()).toBe(`/gestore/calendario?${base}`);
+      expect(screen.getByRole("heading", { level: 1, name: "Calendario" })).toHaveFocus();
+    }
+  });
+
+  test("risposta non più valida (409, duplicate, duplicate con prenotazione): il dialog si chiude, poi il toast «La decisione non è più valida.»", async () => {
+    for (const out of [() => conflict({ error: "stale" }), () => ({ status: "duplicate" }), () => ({ status: "duplicate", booked: { bookingId: booking.id, title: "x", text: "x" } })]) {
+      cleanup();
+      stubFetch(feed(() => [check], (url) => (url.includes("/answer") ? (out() as Response) : undefined)));
+      renderDesk(route);
+      fireEvent.click(await screen.findByText("Sì, libero"));
+      expect(await screen.findByText("La decisione non è più valida.")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(where()).toBe(`/gestore/calendario?${base}`);
+      expect(screen.getByRole("heading", { level: 1, name: "Calendario" })).toHaveFocus();
+      expect(screen.getAllByText("La decisione non è più valida.")).toHaveLength(1);
+    }
+  });
+
+  test("card sotto 1024px: risposta registrata porta alle Notifiche con il toast; non più valida: stesso toast e Notifiche", async () => {
     stubFetch(feed(() => [check], (url) => (url.includes("/answer") ? { status: "applied" } : undefined)));
-    renderDesk(route);
+    renderDesk(route, { desktop: false });
     fireEvent.click(await screen.findByText("Sì, libero"));
     expect(await screen.findByText("PAGINA NOTIFICHE")).toBeInTheDocument();
+    expect(screen.getByText("Disponibilità registrata")).toBeInTheDocument();
+    cleanup();
+    stubFetch(feed(() => [check], (url) => (url.includes("/answer") ? conflict({ error: "stale" }) : undefined)));
+    renderDesk(route, { desktop: false });
+    fireEvent.click(await screen.findByText("Sì, libero"));
+    expect(await screen.findByText("PAGINA NOTIFICHE")).toBeInTheDocument();
+    expect(screen.getByText("La decisione non è più valida.")).toBeInTheDocument();
+  });
+
+  test("card sotto 1024px, «Sì» che prenota: si va alla prenotazione, senza toast", async () => {
+    stubFetch(feed(() => [check], (url) => (url.includes("/answer") ? { status: "applied", booked: { bookingId: booking.id, title: "x", text: "x" } } : undefined)));
+    renderDesk(route, { desktop: false });
+    fireEvent.click(await screen.findByText("Sì, libero"));
+    expect(await screen.findByText("Prenotazione confermata · Marco Rossi")).toBeInTheDocument();
+    expect(where()).toContain(`prenotazione=${booking.id}`);
+    expect(screen.queryByText("Disponibilità registrata")).toBeNull();
+  });
+
+  test("esito in ritardo dopo un cambio di pagina: nessun toast e nessuna navigazione", async () => {
+    let release: (r: Response) => void = () => {};
+    const f = stubFetch(feed(() => [check], (url) => (url.includes("/answer") ? new Promise<Response>((r) => { release = r; }) : undefined)));
+    renderDesk(route);
+    fireEvent.click(await screen.findByText("Sì, libero"));
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    // la pagina cambia mentre la risposta è in volo
+    act(() => void lastNavigate("/gestore/prenotazioni/" + uuid(9)));
+    expect(await screen.findByText("PAGINA PRENOTAZIONE")).toBeInTheDocument();
+    release(new Response(JSON.stringify({ status: "applied" }), { status: 200 }));
     await tick();
-    expect(where()).toBe("/gestore/notifiche");
+    expect(where()).toBe("/gestore/prenotazioni/" + uuid(9));
+    expect(screen.queryByText("Disponibilità registrata")).toBeNull();
+    expect(screen.queryByText("La decisione non è più valida.")).toBeNull();
+  });
+
+  test("dati fissati: se un aggiornamento dà la verifica per già risposta, il modulo aperto resta", async () => {
+    let answered = false;
+    stubFetch(feed(() => (answered ? [] : [check])));
+    renderDesk(route);
+    await screen.findByText("Sì, libero");
+    answered = true;
+    await act(async () => void (await lastQc.invalidateQueries({ queryKey: ["gestore"] })));
+    await tick();
+    expect(screen.getByText("Sì, libero")).toBeInTheDocument();
+    expect(screen.queryByText(stale)).toBeNull();
+  });
+
+  test("prima lettura già risposta o con l'orario iniziato: «La verifica è già stata chiusa.»", async () => {
+    stubFetch(feed(() => [{ ...check, status: "ANSWERED", answer: "yes" }]));
+    renderDesk(route);
+    expect(await within(await screen.findByRole("dialog", { name: title })).findByText(stale)).toBeInTheDocument();
+    cleanup();
+    stubFetch(feed(() => [{ ...check, startAt: "2026-11-11T11:00:00.000Z", endAt: "2026-11-11T12:30:00.000Z" }]));
+    renderDesk(route);
+    expect(await within(await screen.findByRole("dialog", { name: title })).findByText(stale)).toBeInTheDocument();
+    expect(screen.queryByText("Sì, libero")).toBeNull();
+  });
+
+  test("server senza GET /checks/:id (404 not_found, uguale a una verifica sparita): il dettaglio cerca la verifica nell'elenco in attesa", async () => {
+    const old = (body: () => Response) => (url: string, init?: RequestInit) => (/\/api\/gestore\/checks\/[^/?]+$/.test(url) ? body() : feed(() => [check])(url, init));
+    stubFetch(old(() => new Response(JSON.stringify({ error: "not_found" }), { status: 404 })));
+    renderDesk(route);
+    expect(await screen.findByRole("button", { name: "Sì, libero" })).toBeInTheDocument();
+    cleanup();
+    // anche con una pagina 404 non JSON
+    stubFetch(old(() => new Response("<html>", { status: 404 })));
+    renderDesk(route);
+    expect(await screen.findByRole("button", { name: "Sì, libero" })).toBeInTheDocument();
+    cleanup();
+    // mancante anche dall'elenco: verifica chiusa
+    stubFetch((url, init) => (/\/api\/gestore\/checks\/[^/?]+$/.test(url) ? new Response(JSON.stringify({ error: "not_found" }), { status: 404 }) : feed(() => [])(url, init)));
+    renderDesk(route);
+    expect(await within(await screen.findByRole("dialog", { name: title })).findByText(stale)).toBeInTheDocument();
+  });
+
+  test("una copia in cache ancora «in attesa» non si fissa: se il server dà la verifica per risposta, testo di chiusa e nessun modulo (dialog e card)", async () => {
+    for (const desktop of [true, false]) {
+      cleanup();
+      stubFetch(feed(() => [{ ...check, status: "ANSWERED", answer: "yes" }]));
+      const seeded = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      seeded.setQueryData(["gestore", "checks", "one", check.id], { ...check });
+      lastQc = seeded;
+      renderDesk(route, { desktop, qc: seeded });
+      expect(await screen.findByText(stale)).toBeInTheDocument();
+      expect(screen.queryByText("Sì, libero")).toBeNull();
+    }
+  });
+
+  test("senza Popover API c'è «Torna alle notifiche»; con il menu non c'è e il focus va sul titolo del dialog", async () => {
+    stubFetch(feed(() => [check]));
+    renderDesk(route);
+    const plain = await screen.findByRole("dialog", { name: title });
+    expect(within(plain).getByRole("link", { name: "Torna alle notifiche" })).toBeInTheDocument();
+    expect(within(plain).getByRole("heading", { level: 2, name: title })).toHaveFocus();
+    cleanup();
+    const restore = stubPopover();
+    try {
+      stubFetch(feed(() => [check]));
+      renderDesk(route);
+      const dialog = await screen.findByRole("dialog", { name: title });
+      expect(within(dialog).queryByRole("link", { name: "Torna alle notifiche" })).toBeNull();
+      expect(within(dialog).getByRole("heading", { level: 2, name: title })).toHaveFocus();
+    } finally {
+      restore();
+    }
   });
 
   test("da verifica a prenotazione il dialog è lo stesso nodo: titolo nuovo, nessun «stale», focus sul link di ritorno", async () => {
@@ -2845,7 +3134,7 @@ describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
     expect(where()).toContain(`verifica=${check.id}`);
   });
 
-  test("errori su desktop: un solo avviso nel dialog e nessun toast; «stale» una volta sola, «failed» sparisce al nuovo invio, «fieldTaken» sta sopra «Conferma»", async () => {
+  test("errori su desktop: un solo avviso nel dialog e nessun toast; «stale» chiude il dialog con un solo toast, «failed» sparisce al nuovo invio, «fieldTaken» sta sopra «Conferma»", async () => {
     // failed
     let n = 0;
     stubFetch(feed(() => [check], (url) => (url.includes("/answer") ? (n++ === 0 ? new Response("{}", { status: 500 }) : new Promise(() => {})) : undefined)));
@@ -2858,14 +3147,12 @@ describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
     fireEvent.click(screen.getByText("Sì, libero"));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     a.unmount();
-    // stale: dopo il refetch resta solo il testo del dettaglio
-    let closed = false;
-    stubFetch(feed(() => (closed ? [] : [check]), (url) => (url.includes("/answer") ? ((closed = true), conflict({ error: "stale" })) : undefined)));
+    // stale: il dialog si chiude e c'è un solo toast
+    stubFetch(feed(() => [check], (url) => (url.includes("/answer") ? conflict({ error: "stale" }) : undefined)));
     const b = renderDesk(route);
     fireEvent.click(await screen.findByText("Sì, libero"));
-    await waitFor(() => expect(screen.getAllByText(stale)).toHaveLength(1));
-    await tick();
-    expect(screen.getAllByText(stale)).toHaveLength(1);
+    expect(await screen.findByText("La decisione non è più valida.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     b.unmount();
     // fieldTaken: sopra «Conferma»

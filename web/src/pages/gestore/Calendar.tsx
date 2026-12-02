@@ -137,6 +137,7 @@ function ExternalDialog({ slots, fieldId, tz, onClose, onDone }: { slots: Slot[]
 /** UC18 / UC31 / UC32 / UC36 / UC28: calendario per campo, giorno o settimana. */
 export function GestoreCalendar() {
   const t = useCopy();
+  const toast = useToast();
   const [params, setParams] = useSearchParams();
   const structures = useAllStructures();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -415,6 +416,14 @@ export function GestoreCalendar() {
     };
   }, []);
   const closedByUser = useRef(false);
+  /** Messaggio dopo una risposta dal dialog: sta in attesa che il dialog sia chiuso. */
+  const pendingToast = useRef<string | null>(null);
+  const finishDetail = (message: string) => {
+    if (!alive.current) return;
+    closedByUser.current = true;
+    pendingToast.current = message;
+    update({ verifica: null, prenotazione: null });
+  };
   const closeDetail = () => {
     if (!alive.current || (!params.has("verifica") && !params.has("prenotazione"))) return;
     closedByUser.current = true;
@@ -425,6 +434,10 @@ export function GestoreCalendar() {
   const wasShown = useRef(dialogShown);
   useEffect(() => {
     if (wasShown.current && !dialogShown && closedByUser.current) titleRef.current?.focus();
+    if (!dialogShown && pendingToast.current) {
+      toast(pendingToast.current);
+      pendingToast.current = null;
+    }
     if (!dialogShown) closedByUser.current = false;
     wasShown.current = dialogShown;
   }, [dialogShown]);
@@ -575,7 +588,7 @@ export function GestoreCalendar() {
         </div>
       </div>
 
-      {detailOpen && desktop && <NotificationDetail dialog verifica={verifica} prenotazione={prenotazione} onTarget={setTarget} onClose={closeDetail} />}
+      {detailOpen && desktop && <NotificationDetail dialog verifica={verifica} prenotazione={prenotazione} onTarget={setTarget} onClose={closeDetail} onFinish={finishDetail} />}
       {delegating && <DelegationDialog key={JSON.stringify(delegating)} spec={delegating} tz={tz} fieldName={field?.name} onClose={() => { setDelegating(null); setSelected(new Set()); }} />}
       {external && field && <ExternalDialog slots={selectedSlots} fieldId={field.id} tz={tz} onClose={() => setExternal(false)} onDone={() => { setExternal(false); setSelected(new Set()); }} />}
       {closing && (

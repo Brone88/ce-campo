@@ -23,6 +23,8 @@ interface DialogProps {
   variant?: "sheet";
   /** Elemento che prende il focus all'apertura (al posto del primo focalizzabile, di norma la X). */
   initialFocusRef?: RefObject<HTMLElement | null>;
+  /** Va sul titolo (`h2`, `tabIndex={-1}`); senza `initialFocusRef` è lui a prendere il focus all'apertura. */
+  titleRef?: RefObject<HTMLHeadingElement | null>;
 }
 
 /** Il padding del <dialog> ha target === dialog: il fondale si riconosce dalle coordinate, non dal target. */
@@ -34,7 +36,7 @@ function clickOnBackdrop(e: MouseEvent<HTMLDialogElement>, onClose: () => void) 
 }
 
 /** Dialog modale su <dialog>: focus intrappolato, Esc chiude, il focus torna all'origine. */
-export function Dialog({ open, title, onClose, children, actions, icon, hideClose, eyebrow, locked, variant, initialFocusRef }: DialogProps) {
+export function Dialog({ open, title, onClose, children, actions, icon, hideClose, eyebrow, locked, variant, initialFocusRef, titleRef }: DialogProps) {
   const t = useCopy();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -46,7 +48,7 @@ export function Dialog({ open, title, onClose, children, actions, icon, hideClos
       if (typeof d.showModal === "function") d.showModal();
       else d.setAttribute("open", "");
       // showModal() porta il focus sul primo focalizzabile: l'elemento voluto lo si sceglie dopo
-      const el = initialFocusRef?.current;
+      const el = initialFocusRef?.current ?? titleRef?.current;
       if (el) {
         el.focus();
         if (el instanceof HTMLInputElement && el.value !== "") el.select();
@@ -82,7 +84,7 @@ export function Dialog({ open, title, onClose, children, actions, icon, hideClos
       {icon && <div className={styles.icon}>{icon}</div>}
       {eyebrow && <p className={styles.eyebrow}>{eyebrow}</p>}
       <div className={styles.head}>
-        <h2 id={titleId} className={styles.title}>
+        <h2 id={titleId} ref={titleRef} tabIndex={titleRef ? -1 : undefined} className={styles.title}>
           {title}
         </h2>
         {!hideClose && (

@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { CheckAnswer as CheckAnswerBody, CheckAnswerResponse, GestoreChecksResponse } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
@@ -29,17 +28,23 @@ const REASONS = [
   { value: "closure", label: "action.chiusura" },
 ] as const;
 
+/** Esito di una risposta: lo comunica CheckAnswer, la schermata che lo ospita decide dove andare e cosa dire. */
+export type CheckOutcome = { kind: "applied"; answer: "yes" | "no" } | { kind: "booked"; bookingId: string } | { kind: "stale" };
+
+/** Un invio senza risposta HTTP (rete) o con un 5xx: l'esito è sconosciuto, un `duplicate` successivo è il recupero. */
+const lostResponse = (e: unknown) => !(e instanceof ApiError) || e.status >= 500;
+
 /**
  * UC13–UC15: una domanda anonima per slot. «No, occupato» apre l'intervallo occupato e il motivo.
- * Dopo la risposta torna alle notifiche, prima di invalidare: la verifica chiusa non lampeggia come «già chiusa».
+ * Non naviga e non mostra l'esito: lo passa a `onOutcome` (il dialog si chiude prima del toast, che altrimenti resterebbe coperto).
  * Un «sì» con più campi del formato (o una verifica che l'ha già ricevuto) chiede quale campo è libero.
+ * Una risposta finale già registrata (`duplicate`) non è un successo, salvo il recupero di una risposta persa dello stesso invio.
  * `inline` (dettaglio nel dialog): i toast di errore finirebbero dietro il dialog, quindi l'errore sta sopra il pulsante.
  */
-export function CheckAnswer({ check, inline }: { check: Check; inline?: boolean }) {
+export function CheckAnswer({ check, inline, onOutcome }: { check: Check; inline?: boolean; onOutcome: (o: CheckOutcome) => void }) {
   const t = useCopy();
   const toast = useToast();
   const qc = useQueryClient();
-  const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [from, setFrom] = useState(() => isoToLocal(check.startAt));
@@ -48,9 +53,25 @@ export function CheckAnswer({ check, inline }: { check: Check; inline?: boolean 
   const [fieldId, setFieldId] = useState<string | null>(null);
   const [reason, setReason] = useState<(typeof REASONS)[number]["value"]>("external");
   const invalid = !from || !to || localToIso(from) >= localToIso(to);
+  // un esito in ritardo dopo lo smontaggio non deve né navigare né mostrare messaggi
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  // il corpo dell'ultimo invio finito senza risposta valida (null se è andato a buon fine)
+  const lost = useRef<string | null>(null);
 
   // errore: nel dialog sta nel contenuto, altrimenti è un toast
-  const fail = (msg: string) => (inline ? setError(msg) : toast(msg));
+  const fail = (msg: string) => {
+    if (alive.current) (inline ? setError : toast)(msg);
+  };
+  const outcome = (o: CheckOutcome) => {
+    void qc.invalidateQueries({ queryKey: ["gestore"] });
+    if (alive.current) onOutcome(o);
+  };
   const errorLine = (cls?: string) => (error ? <p className={cls ? `${form.error} ${cls}` : form.error} role="alert">{error}</p> : null);
 
   const answer = useMutation({
@@ -58,38 +79,37 @@ export function CheckAnswer({ check, inline }: { check: Check; inline?: boolean 
     onMutate: () => setError(null),
     mutationFn: (body: CheckAnswerBody) => api.gestore.answerCheck(check.id, body, newIdempotencyKey()),
     onSuccess: (r, body) => {
+      const recovered = lost.current === JSON.stringify(body);
+      lost.current = null;
       if (r.needsField) {
         // nothing left to choose among: the yes no longer holds, like a stale answer
-        if (!r.needsField.choices.length) {
-          fail(t("gestore.checks.stale"));
-          void qc.invalidateQueries({ queryKey: GK.checks });
-          return;
+        if (!r.needsField.choices.length) return outcome({ kind: "stale" });
+        if (alive.current) {
+          setChoices(choicesIn(r) ?? null);
+          setFieldId(null);
         }
-        setChoices(choicesIn(r) ?? null);
-        setFieldId(null);
         return;
       }
-      if (r.booked) {
-        // the booking is the answer: its card already says «Prenotazione effettuata» and offers «Segnala variazione»;
-        // the check leaves the pending list, so staying here would show «stale»
-        navigate(`/gestore/calendario?prenotazione=${r.booked.bookingId}`, { replace: true });
-        void qc.invalidateQueries({ queryKey: ["gestore"] });
-        return;
-      }
-      navigate("/gestore/notifiche", { replace: true });
-      void qc.invalidateQueries({ queryKey: ["gestore"] });
-      toast(body.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
+      // the final answer was already recorded: not a new success, unless it is the lost response of this very submit
+      if (r.status === "duplicate" && !recovered) return outcome({ kind: "stale" });
+      // the booking is the answer: its card already says «Prenotazione effettuata» and offers «Segnala variazione»
+      if (r.booked) return outcome({ kind: "booked", bookingId: r.booked.bookingId });
+      outcome({ kind: "applied", answer: body.answer });
     },
-    onError: (e) => {
+    onError: (e, body) => {
+      lost.current = lostResponse(e) ? JSON.stringify(body) : null;
       const again = e instanceof ApiError && e.status === 409 ? choicesIn(e.body) : undefined;
       if (again?.length) {
         // the chosen field is gone: the choices that are left are asked again
-        setChoices(again);
-        setFieldId(null);
+        if (alive.current) {
+          setChoices(again);
+          setFieldId(null);
+        }
         fail(t("gestore.checks.fieldTaken"));
         return;
       }
-      fail(e instanceof ApiError && e.status === 409 ? t("gestore.checks.stale") : t("gestore.checks.failed"));
+      if (e instanceof ApiError && e.status === 409) return outcome({ kind: "stale" });
+      fail(t("gestore.checks.failed"));
       void qc.invalidateQueries({ queryKey: GK.checks });
     },
   });
@@ -146,7 +166,7 @@ export function CheckAnswer({ check, inline }: { check: Check; inline?: boolean 
         ))}
       </div>
       {errorLine()}
-      <ActionButton disabled={sending || invalid} onClick={() => answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason })}>
+      <ActionButton disabled={sending || invalid} onClick={() => answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason, ifUnanswered: true })}>
         {t("action.registra-indisponibilita")}
       </ActionButton>
       <ActionButton variant="tertiary" disabled={sending} onClick={() => setBusy(false)}>

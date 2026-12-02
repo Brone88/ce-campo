@@ -1,4 +1,6 @@
-import { QueryClient } from "@tanstack/react-query";
+import { createElement, type ReactNode } from "react";
+import { act, renderHook } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, test, vi } from "vitest";
 import { applyRealtimeEvent, REALTIME_EVENTS } from "./realtime";
 
@@ -26,5 +28,44 @@ describe("realtime: notice.updated", () => {
     const spy = vi.spyOn(qc, "invalidateQueries");
     applyRealtimeEvent(qc, { type: "notice.updated", structureId: "s" });
     expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([undefined, ["gestore", "notices"]]);
+  });
+});
+
+describe("realtime: verifiche", () => {
+  test("check.updated è ascoltato e invalida le verifiche del gestore, come check.created", () => {
+    expect(REALTIME_EVENTS).toContain("check.updated");
+    for (const type of ["check.created", "check.updated"] as const) {
+      const qc = new QueryClient();
+      const spy = vi.spyOn(qc, "invalidateQueries");
+      applyRealtimeEvent(qc, { type, structureId: "s", checkId: "c" });
+      expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([["gestore", "checks"]]);
+    }
+  });
+
+  test("alla riapertura del canale dopo un'interruzione si ricaricano le verifiche, non alla prima apertura", async () => {
+    const sources: Array<{ onopen?: () => void; onerror?: () => void; readyState: number; close: () => void; addEventListener: () => void }> = [];
+    class FakeEventSource {
+      static CLOSED = 2;
+      onopen?: () => void;
+      onerror?: () => void;
+      readyState = 1;
+      constructor() {
+        sources.push(this);
+      }
+      close() {}
+      addEventListener() {}
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const qc = new QueryClient();
+    qc.setQueryData(["gestore", "checks", "pending"], { checks: [], total: 0 });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    const { useRealtime } = await import("./realtime");
+    renderHook(() => useRealtime(), { wrapper });
+    act(() => sources[0]!.onopen?.());
+    expect(qc.getQueryState(["gestore", "checks", "pending"])?.isInvalidated).toBe(false);
+    act(() => sources[0]!.onerror?.());
+    act(() => sources[0]!.onopen?.());
+    expect(qc.getQueryState(["gestore", "checks", "pending"])?.isInvalidated).toBe(true);
+    vi.unstubAllGlobals();
   });
 });

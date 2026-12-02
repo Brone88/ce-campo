@@ -229,6 +229,7 @@ export const app = {
   "gestore.checks.confirmField": "Conferma", // TODO(copy:app)
   "gestore.checks.fieldTaken": "Quel campo non è più disponibile.", // TODO(copy:app)
   "gestore.checks.stale": "La verifica è già stata chiusa.", // TODO(copy:app)
+  "gestore.checks.no-longer-valid": "La decisione non è più valida.", // TODO(copy:app)
 
   // Gestore: prenotazione ed evento
   "gestore.booking.phoneAuthorized": "{phone} · dati autorizzati", // TODO(copy:app)
@@ -478,6 +479,9 @@ export const app = {
   "gestore.subscription.changed": "Stato aggiornato.", // TODO(copy:app)
   "gestore.notifiche.title": "Notifiche", // TODO(copy:app)
   "gestore.notifiche.lede": "Verifiche e prenotazioni della tua struttura.", // TODO(copy:app)
+  "gestore.notifiche.bell-one": "Notifiche, 1 verifica in attesa", // TODO(copy:app)
+  "gestore.notifiche.bell-many": "Notifiche, {n} verifiche in attesa", // TODO(copy:app)
+  "gestore.notifiche.count-max": "99+", // TODO(copy:app)
   "gestore.calendar.title": "Calendario", // TODO(copy:app)
   "gestore.calendar.torna-alle-notifiche": "Torna alle notifiche", // TODO(copy:app)
   "gestore.calendar.torna-al-calendario": "Torna al calendario", // TODO(copy:app)

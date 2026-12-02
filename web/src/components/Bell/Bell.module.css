@@ -27,3 +27,39 @@
   border-radius: 50%;
   background: var(--color-accent);
 }
+
+/* Numero di verifiche: sull'angolo in alto a destra dell'icona, dentro l'imbottitura del campanello (l'intestazione non cambia). */
+.badge {
+  position: absolute;
+  top: calc(var(--space-3) - 6px);
+  left: calc(var(--space-3) + 8px);
+  box-sizing: border-box;
+  height: 16px;
+  min-width: 16px;
+  padding: 0 var(--space-1);
+  border-radius: 999px;
+  background: var(--color-danger);
+  color: var(--color-on-primary);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.badgeText {
+  display: inline-block;
+  width: 100%;
+  height: 100%;
+  vertical-align: middle;
+  text-align: center;
+}
+
+.badgeText::after {
+  display: inline-block;
+  height: 100%;
+  content: "";
+  vertical-align: middle;
+}
+
+.bell[aria-expanded="true"] {
+  color: var(--color-primary);
+}
