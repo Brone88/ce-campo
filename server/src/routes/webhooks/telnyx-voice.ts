@@ -21,11 +21,14 @@ import { ensureOperationFor, operationOfCall } from "../../channels/call-ops";
 import { normalizePhone } from "../../channels/phone";
 import { bearerMatches } from "../../channels/secrets";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
-import { HANGUP_GRACE_MS, maxCallMs, scheduleHangup } from "../../channels/voice-hangup";
+import { CONFIRM_GRACE_MS, extendHangupGrace, HANGUP_GRACE_MS, maxCallMs, scheduleHangup } from "../../channels/voice-hangup";
+import { flagOf, pendingOverwriteFor, VOICE_OVERWRITE } from "../../channels/voice-overwrite";
 import { identifyGestoreCaller } from "../../channels/voice-identity";
 import { clearActiveCall, getCallToken, getVoiceContext, markActiveCall, setVoiceContext, storeCallResult } from "../../channels/voice-context";
 import { domainCommands } from "../../domain/commands";
-import { checkPoolOf, matchByName, registerAssistantTools, resolveNamedField } from "./telnyx-tools";
+import { checkPoolOf, HHMM, intervalOf, matchByName, pad, registerAssistantTools, resolveNamedField } from "./telnyx-tools";
+import { previewCheckNo } from "../../domain/answer";
+import { liveCandidates } from "../../domain/slots";
 import { prepareAssistantVariables } from "../../channels/voice-variables";
 export { prepareAssistantVariables };
 import { runInOperation, type OperationContext } from "../../metering";
@@ -386,8 +389,17 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
   } catch {
     return res.status(400).json({ ok: false, error: "INVALID_JSON" });
   }
-  const { availability, price_eur, alternative, notes, field_name } = input;
+  const { availability, price_eur, alternative, notes, field_name, busy_from, busy_to } = input;
+  // `confirm` e `skip_booked` (Trello #103) anche come testo; `skip_booked` implica `confirm`; il resto e' un parametro non valido
+  const confirmFlag = flagOf(input.confirm);
+  const skipFlag = flagOf(input.skip_booked);
   const valid =
+    confirmFlag !== undefined &&
+    skipFlag !== undefined &&
+    (busy_from == null || busy_from === "" || (typeof busy_from === "string" && HHMM.test(busy_from))) &&
+    (busy_to == null || busy_to === "" || (typeof busy_to === "string" && HHMM.test(busy_to))) &&
+    // l'intervallo occupato ha sempre i due estremi
+    !((busy_from == null || busy_from === "") !== (busy_to == null || busy_to === "")) &&
     (field_name == null || (typeof field_name === "string" && field_name.length <= 200)) &&
     AVAILABILITY.includes(availability as (typeof AVAILABILITY)[number]) &&
     (price_eur == null || (typeof price_eur === "number" && Number.isFinite(price_eur) && price_eur >= 0 && price_eur <= 1000)) &&
@@ -413,6 +425,9 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
   }
 
   let recordedField: string | undefined;
+  // la «no» con l'intervallo ha lasciato valide le prenotazioni o le ha annullate: la frase che lo dice (sostituisce quella di sempre)
+  let answerTail: string | undefined;
+  let intervalIgnored = false;
   // the «sì» booked the slot and no notice call follows: the answer to the call says so
   let bookedMessage: string | undefined;
   // Chiamata di verifica: la risposta passa dallo stesso servizio di dominio delle API.
@@ -445,16 +460,58 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
           }
         }
         const op = await ensureOperationFor({ outboxId: call.outboxId, channel: "voice", actorRole: "system" });
-        const result = await runInOperation(op, () =>
-          domainCommands.answerCheck({
-            checkId,
-            answer: availability === "available" ? "yes" : "no",
-            ...(fieldId ? { fieldId } : {}),
-            actor: { userId: null, role: "system", channel: "voice" },
-            // a retraction after a bare «sì» in the same call is a different command than the «sì»
-            idempotencyKey: availability === "available" ? `voice:${call.callControlId}` : `voice:${call.callControlId}:no`,
-          }),
-        );
+        // «no, occupato» con l'intervallo (Trello #103): solo con `unavailable`, nel giorno della verifica e nel fuso della struttura
+        let busy: { from: Date; to: Date } | undefined;
+        if (availability === "unavailable" && typeof busy_from === "string" && busy_from && typeof busy_to === "string" && busy_to) {
+          const [chk] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, checkId));
+          const [st] = chk ? await db.select({ tz: schema.structures.timezone }).from(schema.structures).where(eq(schema.structures.id, chk.structureId)) : [];
+          const iv = chk && st ? intervalOf(new Intl.DateTimeFormat("en-CA", { timeZone: st.tz }).format(chk.startAt), pad(busy_from), pad(busy_to), st.tz) : null;
+          if (!iv) return res.json({ ok: false, needs_clarification: true, message: VOICE_OVERWRITE.badInterval });
+          busy = { from: iv.start, to: iv.end };
+          // piu di un campo ancora in gioco: vale solo lo slot della verifica (come in chat)
+          if (chk && (await liveCandidates(db as never, chk)).length > 1) intervalIgnored = true;
+        }
+        const noKey = busy ? `chk:${checkId}:${busy.from.toISOString()}:${busy.to.toISOString()}` : `chk:${checkId}`;
+        const pending = availability === "unavailable" && (confirmFlag || skipFlag) ? pendingOverwriteFor(await getVoiceContext(call.callControlId), noKey) : null;
+        const answerNo = (token?: string, skip = false) =>
+          runInOperation(op, () =>
+            domainCommands.answerCheck({
+              checkId,
+              answer: availability === "available" ? "yes" : "no",
+              ...(fieldId ? { fieldId } : {}),
+              ...(busy ? { busyFrom: busy.from, busyTo: busy.to } : {}),
+              ...(availability === "unavailable" ? { requirePreview: true, ...(token ? { previewToken: token, skipBooked: skip } : {}) } : {}),
+              actor: { userId: null, role: "system", channel: "voice" },
+              // a retraction after a bare «sì» in the same call is a different command than the «sì»
+              idempotencyKey: availability === "available" ? `voice:${call.callControlId}` : `voice:${call.callControlId}:no`,
+            }),
+          );
+        let result = await answerNo(pending?.token, skipFlag);
+        // l'intervallo non tocca lo slot della verifica
+        if (result.status === "rejected" && result.reason === "invalid_interval") return res.json({ ok: false, needs_clarification: true, message: VOICE_OVERWRITE.badInterval });
+        // l'intervallo copre prenotazioni: nulla e' scritto, il risultato della chiamata non e' registrato e non si aggancia; si elencano e si chiede
+        if (result.status === "rejected" && (result.reason === "preview_required" || result.reason === "preview_changed")) {
+          const pv = await previewCheckNo({ checkId, busyFrom: busy?.from, busyTo: busy?.to, actor: { userId: null, role: "system", channel: "voice" } });
+          const list = pv.bookings ?? [];
+          // le prenotazioni sono sparite nel frattempo: niente da annullare, si riprova con il codice dell'elenco vuoto
+          if (pv.status === "applied" && list.length === 0) result = await answerNo(pv.previewToken, false);
+          else if (pv.status === "applied") {
+            const [chk] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, checkId));
+            const [st] = chk ? await db.select({ tz: schema.structures.timezone }).from(schema.structures).where(eq(schema.structures.id, chk.structureId)) : [];
+            await setVoiceContext(call.callControlId, { pendingOverwrite: { key: noKey, token: pv.previewToken!, at: new Date().toISOString(), bookings: list.length } });
+            if ((await getVoiceContext(call.callControlId))?.hangupNotBefore) await extendHangupGrace(call.callControlId, CONFIRM_GRACE_MS);
+            return res.json({ ok: false, needs_confirmation: true, message: VOICE_OVERWRITE.question(list, st?.tz ?? "Europe/Rome", Boolean(pending)) });
+          }
+          if (result.status === "rejected" && (result.reason === "preview_required" || result.reason === "preview_changed")) return res.json({ ok: false, message: "Verifica non più attiva." });
+        }
+        if (result.status === "applied" && availability === "unavailable" && pending) {
+          await setVoiceContext(call.callControlId, { pendingOverwrite: null });
+          // la frase dice quello che e successo, non quello che la domanda elencava
+          const kept = result.skippedBookingIds?.length ?? 0;
+          const n = result.conflictBookingIds?.length ?? 0;
+          if (kept > 0) answerTail = VOICE_OVERWRITE.partialCheck(kept);
+          else if (n > 0) answerTail = `Risposta registrata.${VOICE_OVERWRITE.cancelledTail(n)}`;
+        }
         // the yes waits for the field (also if the pool changed since the lookup): ask again with the choices
         if (result.needsField) return clarifyField(res, clarify ?? result.needsField.choices.map((c) => c.name));
         // expired, answered elsewhere or nobody left to choose among: never claim the answer was recorded
@@ -477,10 +534,11 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
   }
   // The result is stored only after the command succeeded: a failed attempt can be retried, a replay
   // is absorbed by answerCheck's own idempotency key.
+  if (answerTail) bookedMessage = answerTail;
   const stored = await storeCallResult(token, { availability, price_eur: price_eur ?? null, alternative: alternative ?? "", notes: notes ?? "", ...(recordedField ? { fieldName: recordedField } : {}), ...(bookedMessage ? { bookedMessage } : {}), recordedAt: new Date().toISOString() });
   if (!stored) return res.json({ ok: true, duplicate: true, message: bookedMessage ?? "Risultato già registrato" });
   // esito definitivo registrato: se l'assistente non riaggancia da solo, lo fa il job dopo il saluto
   // solo chiamate in uscita: una chiamata in ingresso non va mai chiusa da noi per un tool usato per sbaglio
   if (call.outboxId) await scheduleHangup(call.callControlId, "outcome", HANGUP_GRACE_MS);
-  return res.json({ ok: true, message: bookedMessage ?? "Risposta registrata. Nessuna prenotazione confermata." });
+  return res.json({ ok: true, message: bookedMessage ?? "Risposta registrata. Nessuna prenotazione confermata.", ...(intervalIgnored ? { interval_ignored: true } : {}) });
 });

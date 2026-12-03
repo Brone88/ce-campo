@@ -212,6 +212,7 @@ const CLOSING = {
     g_note_send: "Confermi? Dimmi sì o no.",
     delegation_confirm: "Confermi? Dimmi sì o no.",
     closure_confirm: "Confermi? Dimmi sì o no.",
+    check_no_confirm: "Confermi? Dimmi sì o no.",
     closure_reopen: "Riapro la struttura? Dimmi sì, oppure no se è un altro evento.",
     delegation_revoke_confirm: "Confermi? Dimmi sì o no.",
     check_answer: "È libero? Dimmi sì o no.",

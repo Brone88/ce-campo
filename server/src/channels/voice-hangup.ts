@@ -9,6 +9,8 @@ import { getVoiceContext, isLineHeldByOtherCall, setVoiceContext } from "./voice
 
 /** Dopo l'esito registrato: tempo per far finire il saluto di chiusura. Ogni tool successivo lo rinnova. */
 export const HANGUP_GRACE_MS = 30_000;
+/** Il gestore deve rispondere a una domanda di conferma (Trello #103): il riaggancio di sicurezza in attesa si porta a 60 s. */
+export const CONFIRM_GRACE_MS = 60_000;
 /** Durata massima di una chiamata in uscita, per modalità: oltre, la chiamata viene chiusa (Telnyx taglia a 180 s). */
 export const MAX_CALL_MS: Record<string, number> = { availability_check: 170_000, booking_notice: 150_000, booking_cancelled: 90_000, move_request: 150_000, move_result: 90_000 };
 const MAX_CALL_BY_KIND: Record<string, number> = { "check.fallback_call": 170_000, "booking.notice": 150_000, "gestore.booking_cancelled": 90_000, "gestore.move_result": 90_000, "move.fallback_call": 150_000 };
@@ -37,10 +39,10 @@ export async function scheduleHangup(callControlId: string, reason: HangupReason
 }
 
 /** Un tool chiamato dopo l'esito (es. un'occupazione dettata a fine chiamata): sposta in avanti il riaggancio. */
-export async function extendHangupGrace(callControlId: string): Promise<void> {
+export async function extendHangupGrace(callControlId: string, ms: number = HANGUP_GRACE_MS): Promise<void> {
   try {
     const ctx = await getVoiceContext(callControlId);
-    if (ctx?.hangupNotBefore) await scheduleHangup(callControlId, "outcome", HANGUP_GRACE_MS, ctx.peerPhone);
+    if (ctx?.hangupNotBefore) await scheduleHangup(callControlId, "outcome", ms, ctx.peerPhone);
   } catch (e) {
     console.error("[voice] extendHangupGrace failed:", (e as Error).message);
   }

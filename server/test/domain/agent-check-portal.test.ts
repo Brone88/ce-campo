@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ChatAction, ChatWidget } from "@cecampo/shared";
-import { World, bookedSlot, checkFor, closeDb, db, hasDb, migrateOnce, resetConfig, schema, search, slot } from "./helpers";
+import { World, checkFor, closeDb, db, hasDb, migrateOnce, resetConfig, schema, search, slot } from "./helpers";
 import { env } from "../../src/config/env";
 import { moveCheckSlot } from "./check-fixtures";
 import { app, sent } from "../api/helpers";
@@ -232,66 +232,5 @@ describe.skipIf(!hasDb)("chat buttons on checks and the safe «no» (Trello #104
       expect(await x.state()).toEqual(before);
       expect(await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.structureId, x.s.id))).toHaveLength(0);
     });
-  });
-
-  /** Trello #103: a «no» whose interval covers a booking is refused in the app chat (tool and picker), not on WhatsApp. */
-  async function bookingBesideCheck(channel: "pwa" | "whatsapp", d: number) {
-    const s = await w.structure();
-    const f = await w.field(s.id);
-    const booked = await bookedSlot(w, s, f, slot(d, 21, 30));
-    const p = await w.player({ order: [f.id], radiusKm: 48 });
-    const everyone = (await db.select({ id: schema.structures.id }).from(schema.structures)).map((r) => r.id);
-    await search(p.id, slot(d, 20), { orderedStructureIds: [s.id], excludedStructureIds: everyone.filter((id) => id !== s.id) });
-    const check = (await checkFor(f.id, slot(d, 20)))!;
-    const key = `k-${check.id}`;
-    const say = (text: string) => handleTurn({ userId: s.gestoreId, role: "gestore", channel, externalKey: key, input: { text } });
-    const click = (actionId: string, input?: { from: string; to: string; reason: "external" }) =>
-      handleTurn({ userId: s.gestoreId, role: "gestore", channel, externalKey: key, input: { actionId, ...(input ? { input } : {}) } });
-    const bookingStatus = async () => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, booked.b.id)))[0]!.status;
-    const checkStatus = async () => (await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, check.id)))[0]!.status;
-    return { s, check, say, click, bookingStatus, checkStatus, start: slot(d, 20), end: slot(d, 23) };
-  }
-  const toolOut = (outputs: unknown[]) => (params: { input: unknown }) => {
-    const item = (params.input as Array<{ type?: string; output?: string }>).find((i) => i.type === "function_call_output");
-    outputs.push(item?.output ? JSON.parse(item.output) : undefined);
-    return { text: "ok" };
-  };
-  const BUSY_ARGS = (id: string) => ({ check_id: id, answer: "no", busy_from_time: "20:00", busy_to_time: "23:00", reason: "external" });
-  const IN_SLOT = "In questo orario c'è una prenotazione. Controlla il calendario.";
-
-  it("#103 pwa: a typed «no» with the interval over a booking is refused by the tool, the booking stays and the check stays open", async () => {
-    const x = await bookingBesideCheck("pwa", 600);
-    const outputs: unknown[] = [];
-    fakeOpenAI([() => ({ calls: [{ name: "answer_check", args: BUSY_ARGS(x.check.id) }] }), toolOut(outputs)]);
-    await x.say("no, occupato dalle 20 alle 23");
-    expect(outputs[0]).toMatchObject({ status: "slot_booked", ok: false, text: IN_SLOT });
-    expect(await x.bookingStatus()).toBe("BOOKED");
-    expect(await x.checkStatus()).toBe("CHECKING");
-  });
-
-  it("#103 pwa: the saved picker with the interval over a booking is refused, the picker stays usable and a shorter interval answers", async () => {
-    const x = await bookingBesideCheck("pwa", 601);
-    fakeOpenAI([() => ({ calls: [{ name: "list_pending_checks", args: {} }] }), () => ({ text: "Ecco." })]);
-    const listed = await x.say("verifiche");
-    const picker = await x.click(find(listed, "No, occupato").id);
-    const button = find(picker, "Registra indisponibilità");
-    const refused = await x.click(button.id, { from: x.start.toISOString(), to: x.end.toISOString(), reason: "external" });
-    expect(refused.plainText).toContain(IN_SLOT);
-    expect(await x.bookingStatus()).toBe("BOOKED");
-    expect(await x.checkStatus()).toBe("CHECKING");
-    // the button was not spent: a shorter interval goes through
-    const ok = await x.click(button.id, { from: x.start.toISOString(), to: new Date(x.start.getTime() + 90 * 60_000).toISOString(), reason: "external" });
-    expect(ok.plainText).not.toContain(IN_SLOT);
-    expect(await x.checkStatus()).toBe("ANSWERED");
-    expect(await x.bookingStatus()).toBe("BOOKED");
-  });
-
-  it("#103 whatsapp: the same typed «no» still goes through and cancels the booking (not protected yet)", async () => {
-    const x = await bookingBesideCheck("whatsapp", 602);
-    const outputs: unknown[] = [];
-    fakeOpenAI([() => ({ calls: [{ name: "answer_check", args: BUSY_ARGS(x.check.id) }] }), toolOut(outputs)]);
-    await x.say("no, occupato dalle 20 alle 23");
-    expect(outputs[0]).toMatchObject({ status: "applied", ok: true });
-    expect(await x.bookingStatus()).toBe("CANCELLED");
   });
 });

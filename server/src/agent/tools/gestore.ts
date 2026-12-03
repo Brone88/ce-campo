@@ -5,10 +5,10 @@ import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_M
 import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { cleanEventNote } from "../../domain/external";
-import { CLOSURE_COPY } from "../copy";
+import { CLOSURE_COPY, OVERWRITE_COPY } from "../copy";
 import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { conflictConfirmText } from "../../channels/templates";
-import { answerCheckCmd, answerMoveCmd, confirmClosure, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, proposeClosure, protectsBookings, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
+import { answerCheckCmd, answerMoveCmd, confirmCheckNo, confirmClosure, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, overwriteAuth, proposeClosure, proposeExternal, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
 import { domainConfig, SLOT_MS } from "../../domain/config";
 import { dayLabel, euro, hhmm, localInstant, shortSlot, slotLabel } from "../format";
 import { activeDelegations, activeExternalEvents, gestoreFields, gestoreStructures, latestConflictOf, moveTargetsOf, pendingChecks, pendingMoveRequestsForStructures, resolveGestoreBooking, upcomingFromIds, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
@@ -100,7 +100,7 @@ export const gestoreTools = [
     name: "answer_check",
     roles: ["gestore"],
     description:
-      "Registra la risposta del gestore a una verifica (per struttura e formato): yes = c'è un campo libero, no = occupato. Se con 'yes' la struttura ha più campi di quel formato, il sistema chiede quale: mostra le scelte all'utente (non indovinare il campo). Per 'no' servono l'intervallo realmente occupato e il motivo; se mancano, mostra il selettore all'utente.",
+      "Registra la risposta del gestore a una verifica (per struttura e formato): yes = c'è un campo libero, no = occupato. Se con 'yes' la struttura ha più campi di quel formato, il sistema chiede quale: mostra le scelte all'utente (non indovinare il campo). Per 'no' servono l'intervallo realmente occupato e il motivo; se mancano, mostra il selettore all'utente. Se l'intervallo copre prenotazioni, NON scrive: le elenca e chiede conferma; con proposal_id (e skip_booked true se il gestore chiede di lasciare le prenotazioni) la risposta del gestore la registra.",
     parameters: obj(
       {
         check_id: str("Identificativo della verifica (da list_pending_checks)"),
@@ -109,13 +109,32 @@ export const gestoreTools = [
         busy_to_time: str("Fine occupazione HH:MM"),
         reason: oneOf(["external", "maintenance", "closure"], "Motivo"),
         field_id: str("Campo libero (id), solo con 'yes' quando la struttura ha più campi di quel formato e il gestore ha già indicato quale"),
+        proposal_id: str("Solo per confermare una proposta già mostrata (un «no» che copre prenotazioni)"),
+        skip_booked: bool(OVERWRITE_COPY.skipParam),
       },
       ["check_id", "answer"],
     ),
     schema: z
-      .object({ check_id: UUID, answer: z.enum(["yes", "no"]), busy_from_time: HM.optional(), busy_to_time: HM.optional(), reason: z.enum(["external", "maintenance", "closure"]).optional(), field_id: UUID.optional() })
+      .object({
+        check_id: UUID,
+        answer: z.enum(["yes", "no"]),
+        busy_from_time: HM.optional(),
+        busy_to_time: HM.optional(),
+        reason: z.enum(["external", "maintenance", "closure"]).optional(),
+        field_id: UUID.optional(),
+        proposal_id: z.string().optional(),
+        skip_booked: z.boolean().optional(),
+      })
       .strict(),
     async run(t, a) {
+      if (a.proposal_id) {
+        const p = t.conv.scope.proposals[a.proposal_id];
+        const denied = overwriteAuth(t, `checkno:${a.proposal_id}`, p?.kind === "check_no" ? p : undefined, a.skip_booked === true);
+        if (denied) return { status: denied, hint: "mostra prima la proposta e attendi la risposta del gestore" };
+        const r = await confirmCheckNo(t, a.proposal_id, { skipBooked: a.skip_booked === true });
+        if (r.reproposed) return { ...r.reproposed, status: "preview_changed" };
+        return { status: r.ok ? "done" : "refused", message: r.text };
+      }
       const checks = await pendingChecks(t.user.structureIds);
       const c = checks.find((x) => x.id === a.check_id);
       if (!c) return { status: "not_found_or_not_pending" };
@@ -131,7 +150,7 @@ export const gestoreTools = [
         busyTo = localInstant(day, a.busy_to_time!) ?? undefined;
         if (!busyFrom || !busyTo) return { status: "invalid_interval" };
       }
-      const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, fieldId: a.answer === "yes" ? a.field_id : undefined, busyFrom, busyTo, reason: a.reason ?? "external", ...(a.answer === "no" && protectsBookings(t) ? { ifUnbooked: true } : {}) });
+      const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, fieldId: a.answer === "yes" ? a.field_id : undefined, busyFrom, busyTo, reason: a.reason ?? "external", ...(a.answer === "no" ? { requirePreview: true } : {}) });
       return r;
     },
   }),
@@ -140,7 +159,7 @@ export const gestoreTools = [
     name: "record_external_event",
     roles: ["gestore"],
     description:
-      "Occupazione esterna comunicata dal gestore (es. 'domani dalle 19 alle 22 il campo 2 è occupato da Stefano'). Prima chiamata: PROPONE l'interpretazione e chiede conferma (non scrive nulla). Con proposal_id e conferma esplicita nel messaggio: la registra.",
+      "Occupazione esterna comunicata dal gestore (es. 'domani dalle 19 alle 22 il campo 2 è occupato da Stefano'). Prima chiamata: PROPONE l'interpretazione e chiede conferma (non scrive nulla). Con proposal_id e conferma esplicita nel messaggio: la registra. Se l'intervallo copre prenotazioni, la proposta le elenca; con skip_booked true (il gestore ha chiesto di lasciarle) registra tutto tranne i loro orari.",
     parameters: obj({
       field_id: str("Identificativo del campo"),
       date: str("Data YYYY-MM-DD"),
@@ -148,17 +167,21 @@ export const gestoreTools = [
       to_time: str("Fine HH:MM (se assente: 90 minuti)"),
       note: str("Chi/che cosa (es. 'Stefano')"),
       proposal_id: str("Solo per confermare una proposta già mostrata"),
+      skip_booked: bool(OVERWRITE_COPY.skipParam),
     }),
     schema: z
-      .object({ field_id: UUID.optional(), date: YMD.optional(), from_time: HM.optional(), to_time: HM.optional(), note: z.string().max(300).optional(), proposal_id: z.string().optional() })
+      .object({ field_id: UUID.optional(), date: YMD.optional(), from_time: HM.optional(), to_time: HM.optional(), note: z.string().max(300).optional(), proposal_id: z.string().optional(), skip_booked: z.boolean().optional() })
       .strict(),
     async run(t, a) {
       if (a.proposal_id) {
-        if (requireAuth(t, `external:${a.proposal_id}`)) return { status: "authorization_required" };
-        {
-        const r = await confirmExternal(t, a.proposal_id);
+        const p = t.conv.scope.proposals[a.proposal_id];
+        const denied = overwriteAuth(t, `external:${a.proposal_id}`, p?.kind === "external" ? p : undefined, a.skip_booked === true);
+        if (denied) return { status: denied };
+        const r = await confirmExternal(t, a.proposal_id, { skipBooked: a.skip_booked === true });
+        // le prenotazioni sono cambiate: nuova proposta (id nuovo, non autorizzato), il modello non conferma nello stesso turno
+        if (r.reproposed) return { ...r.reproposed, status: "preview_changed" };
+        if (r.nothingLeft) return { status: "nothing_left", message: r.text };
         return { status: r.ok ? "done" : "refused", message: r.text };
-      }
       }
       if (!a.field_id || !a.date || !a.from_time) return { status: "missing_details", missing: ["field_id", "date", "from_time"].filter((k) => !(a as Record<string, unknown>)[k]) };
       const f = await ownField(t, a.field_id);
@@ -166,28 +189,7 @@ export const gestoreTools = [
       const from = localInstant(a.date, a.from_time);
       const to = a.to_time ? localInstant(a.date, a.to_time) : from ? new Date(from.getTime() + 90 * 60_000) : null;
       if (!from || !to || !(from < to)) return { status: "invalid_interval" };
-      const id = newId();
-      t.conv.scope.proposals[id] = { kind: "external", id, structureId: f.structureId, fieldId: f.id, from: from.toISOString(), to: to.toISOString(), note: a.note, createdAt: new Date().toISOString() };
-      t.widgets.push(
-        {
-          type: "result_card",
-          state: "external",
-          title: f.name,
-          subtitle: slotLabel(from, to),
-          ...(a.note ? { details: [a.note] } : {}),
-          refs: { fieldId: f.id },
-        },
-        { type: "info", text: t.c.text.registerNow },
-        {
-          type: "actions",
-          actions: [
-            t.act(`Sì, fino alle ${hhmm(to)}`, "secondary", "external_confirm", { proposalId: id }, { yes: true }),
-            t.act(t.c.label.changeDuration, "ghost", "external_change_duration", { proposalId: id }, { no: true }),
-            t.act(t.c.label.confirmExternal, "primary", "external_confirm", { proposalId: id }),
-          ],
-        },
-      );
-      return { status: "confirmation_requested", proposal_id: id, field: f.name, from: from.toISOString(), to: to.toISOString() };
+      return proposeExternal(t, { field: f, from, to, note: a.note });
     },
   }),
 
@@ -205,6 +207,7 @@ export const gestoreTools = [
         note: str("Motivo breve per i giocatori (es. 'Ferie')"),
         structure: str("Nome o identificativo della struttura (solo con più strutture)"),
         proposal_id: str("Solo per confermare una proposta già mostrata"),
+        skip_booked: bool(OVERWRITE_COPY.skipParam),
       },
       [],
     ),
@@ -214,21 +217,26 @@ export const gestoreTools = [
         note: z.string().max(300).optional(),
         structure: z.string().max(200).optional(),
         proposal_id: z.string().optional(),
+        skip_booked: z.boolean().optional(),
       })
       .strict(),
     async run(t, a) {
       if (a.proposal_id) {
-        if (requireAuth(t, `closure:${a.proposal_id}`)) return { status: "authorization_required", hint: "mostra prima la proposta e attendi la conferma" };
-        const r = await confirmClosure(t, a.proposal_id);
+        const p = t.conv.scope.proposals[a.proposal_id];
+        const denied = overwriteAuth(t, `closure:${a.proposal_id}`, p?.kind === "closure" ? p : undefined, a.skip_booked === true);
+        if (denied) return { status: denied, hint: "mostra prima la proposta e attendi la conferma" };
+        const r = await confirmClosure(t, a.proposal_id, { skipBooked: a.skip_booked === true });
         // le prenotazioni sono cambiate: nuova proposta (id nuovo, non autorizzato), il modello non conferma nello stesso turno
         if (r.reproposed) {
           return {
             status: "preview_changed",
             proposal_id: r.reproposed.proposal_id,
             bookings_to_cancel: r.reproposed.bookings_to_cancel,
-            hint: "le prenotazioni sono cambiate: mostra la nuova proposta e attendi una nuova conferma",
+            can_skip_booked: r.reproposed.can_skip_booked,
+            hint: `le prenotazioni sono cambiate. ${OVERWRITE_COPY.hint}`,
           };
         }
+        if (r.nothingLeft) return { status: "nothing_left", message: r.text };
         return { status: r.nothingToClose ? "already_closed" : r.ok ? "done" : "refused", message: r.text };
       }
       if (!a.days?.length) return { status: "missing_details", missing: ["days"] };

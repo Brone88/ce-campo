@@ -18,13 +18,14 @@ import { db, schema } from "../../db/client";
 import { ensureOperationFor } from "../../channels/call-ops";
 import { bearerMatches } from "../../channels/secrets";
 import { formatSlot } from "../../channels/templates";
-import { extendHangupGrace, HANGUP_GRACE_MS, scheduleHangup } from "../../channels/voice-hangup";
+import { CONFIRM_GRACE_MS, extendHangupGrace, HANGUP_GRACE_MS, scheduleHangup } from "../../channels/voice-hangup";
+import { flagOf, pendingOverwriteFor, VOICE_OVERWRITE } from "../../channels/voice-overwrite";
 import { getCallToken, getVoiceContext, setVoiceContext, storeCallResult, type CallToken } from "../../channels/voice-context";
 import { domainCommands, type Actor } from "../../domain/commands";
 import { answerMoveRequest, MOVE_NOTE_MAX } from "../../domain/change-requests";
 import { otherDetailsMissing } from "../../domain/conflict";
 import { addBookingNote } from "../../domain/notes";
-import { recordExternalEvent } from "../../domain/external";
+import { previewExternalEvents, recordExternalEvent } from "../../domain/external";
 import { fieldsCalendar } from "../../domain/calendar";
 import { spoken as spokenTime, voiceCalendar } from "../../channels/voice-calendar";
 import { matchByName, norm } from "../../domain/names";
@@ -291,10 +292,10 @@ async function reportConflictTool(req: Request, res: Response) {
 
 /* ───────────────────────── record-external-event ───────────────────────── */
 
-const HHMM = /^([01]?\d|2[0-3]):[0-5]\d$/;
-const pad = (s: string) => (s.length === 4 ? `0${s}` : s);
+export const HHMM = /^([01]?\d|2[0-3]):[0-5]\d$/;
+export const pad = (s: string) => (s.length === 4 ? `0${s}` : s);
 
-function intervalOf(date: string, from: string, to: string, tz: string): { start: Date; end: Date } | null {
+export function intervalOf(date: string, from: string, to: string, tz: string): { start: Date; end: Date } | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !HHMM.test(from) || !HHMM.test(to)) return null;
   const d = parseYMD(date);
   const probe = new Date(Date.UTC(d.year, d.month - 1, d.day));
@@ -316,6 +317,10 @@ async function recordExternalEventTool(req: Request, res: Response) {
   if (!ctx) return;
   const { call, input } = ctx;
   const { field_name, field_id, date, from, to, note, kind: rawKind } = input;
+  // `confirm` e `skip_booked` (Trello #103) anche come testo; `skip_booked` implica `confirm`; il resto e' un parametro non valido
+  const confirmFlag = flagOf(input.confirm);
+  const skipFlag = flagOf(input.skip_booked);
+  if (confirmFlag === undefined || skipFlag === undefined) return invalid(res);
   const optStr = (v: unknown, max: number) => v == null || (typeof v === "string" && v.length <= max);
   if (typeof date !== "string" || typeof from !== "string" || typeof to !== "string" || !optStr(field_name, 200) || !optStr(field_id, 64) || !optStr(note, 1000)) return invalid(res);
   // «occupato» (default) o «chiuso» (D38): il gestore che dice «il campo e' chiuso» non e' un campo occupato da altri
@@ -356,7 +361,12 @@ async function recordExternalEventTool(req: Request, res: Response) {
   const iv = intervalOf(date, pad(from), pad(to), match.tz);
   if (!iv) return invalid(res);
 
-  const result = await runInOperation(call.operation, async () => {
+  // la domanda di conferma vale solo per gli stessi dati, entro 10 minuti: altrimenti `confirm` e `skip_booked` contano come una prima chiamata
+  const overwriteKey = `ext:${match.id}:${iv.start.toISOString()}:${iv.end.toISOString()}:${kind}`;
+  const pending = confirmFlag || skipFlag ? pendingOverwriteFor(await getVoiceContext(call.callControlId), overwriteKey) : null;
+  const notBefore = async () => (await getVoiceContext(call.callControlId))?.hangupNotBefore;
+
+  const write = (token?: string, skip = false) => runInOperation(call.operation, async () => {
     const r = await recordExternalEvent({
       structureId: match.structureId,
       fieldId: match.id,
@@ -364,14 +374,51 @@ async function recordExternalEventTool(req: Request, res: Response) {
       to: iv.end,
       kind,
       note: typeof note === "string" && note.trim() ? note.trim() : undefined,
+      requirePreview: true,
+      ...(token ? { previewToken: token, skipBooked: skip } : {}),
       actor: actorOf(call),
-      idempotencyKey: `voice:${call.callControlId}:ext:${date}T${pad(from)}-${pad(to)}:${match.id}`,
+      // la scrittura parziale ha la sua chiave: «sì, ma lascia le prenotazioni» e poi «sì, annulla» sono due scritture diverse
+      idempotencyKey: `voice:${call.callControlId}:ext:${date}T${pad(from)}-${pad(to)}:${match.id}${skip ? ":skip" : ""}`,
     });
-    await auditTool(call, "voice.tool.record_external_event", "field", match.id, { date, from, to, kind, status: r.status });
+    await auditTool(call, "voice.tool.record_external_event", "field", match.id, {
+      date,
+      from,
+      to,
+      kind,
+      status: r.status,
+      ...(r.status === "applied" && token ? { confirmed: true, skipped: r.skippedBookingIds?.length ?? 0, cancelled: r.conflictBookingIds?.length ?? 0 } : {}),
+    });
     return r;
   });
+  // la scrittura parziale vale solo se la domanda e' davvero aperta: senza, `skip_booked` non cambia chiave ne' risposta
+  const skip = Boolean(pending) && skipFlag;
+  let result = await write(pending?.token, skip);
+
+  const reasonOf = (r: typeof result) => (r as { reason?: string }).reason;
+  if (result.status === "rejected" && (reasonOf(result) === "preview_required" || reasonOf(result) === "preview_changed")) {
+    // nulla e' scritto e la chiave resta libera: si elencano le prenotazioni e si aspetta la risposta del gestore
+    const pv = await previewExternalEvents({ structureId: match.structureId, fieldId: match.id, ranges: [{ from: iv.start, to: iv.end }], kind, actor: actorOf(call) });
+    if (pv.status !== "applied") return speak(res, false, "Non riesco a registrare questa occupazione.", { error: "PREVIEW_FAILED" });
+    const list = pv.bookings ?? [];
+    if (list.length === 0) {
+      // le prenotazioni sono sparite nel frattempo: niente da annullare, si scrive con il codice dell'elenco vuoto
+      result = await write(pv.previewToken, false);
+    } else {
+      await setVoiceContext(call.callControlId, { pendingOverwrite: { key: overwriteKey, token: pv.previewToken!, at: new Date().toISOString(), bookings: list.length } });
+      if (await notBefore()) await extendHangupGrace(call.callControlId, CONFIRM_GRACE_MS);
+      return speak(res, false, VOICE_OVERWRITE.question(list, match.tz, Boolean(pending)), { needs_confirmation: true, bookings: list.length, can_skip_booked: pv.leftAfterSkip === true });
+    }
+  }
+  const reason = reasonOf(result);
+  if (result.status === "rejected" && reason === "nothing_left") {
+    // tolte le prenotazioni non resta nulla: la domanda resta aperta, il gestore puo ancora dire sì o no
+    if (await notBefore()) await extendHangupGrace(call.callControlId, CONFIRM_GRACE_MS);
+    return speak(res, false, VOICE_OVERWRITE.nothingLeft(pending?.bookings ?? 1), { needs_confirmation: true });
+  }
 
   if (result.status === "applied" || result.status === "duplicate") {
+    // la domanda resta aperta dopo una scrittura parziale: il gestore puo ancora dire «annulla anche quelle»
+    if (result.status === "applied" && pending && !skip) await setVoiceContext(call.callControlId, { pendingOverwrite: null });
     // una ripetizione con un altro `kind` non cambia l'evento gia' registrato: si dice quello che c'e' davvero
     let storedKind = kind;
     if (result.status === "duplicate") {
@@ -383,9 +430,12 @@ async function recordExternalEventTool(req: Request, res: Response) {
         .limit(1);
       if (ev) storedKind = ev.kind;
     }
-    const base = `Perfetto, ho segnato ${match.name} ${storedKind === "closed" ? "chiuso" : "occupato"} ${formatSlot(iv.start, iv.end)}.`;
-    const conflicts = result.conflictBookingIds?.length ? ` In quell'orario c'era una prenotazione: ${brand.agentNameMid} avvisa il giocatore.` : "";
-    return speak(res, true, base + conflicts, { duplicate: result.status === "duplicate", conflicts: result.conflictBookingIds?.length ?? 0 });
+    const what = `${match.name} ${storedKind === "closed" ? "chiuso" : "occupato"} ${formatSlot(iv.start, iv.end)}`;
+    // una ripetizione della scrittura parziale e un duplicato: non porta l'elenco, vale quello della domanda
+    const kept = result.skippedBookingIds?.length || (result.status === "duplicate" && skip ? pending?.bookings ?? 1 : 0);
+    const cancelled = result.conflictBookingIds?.length ?? 0;
+    const message = kept > 0 ? VOICE_OVERWRITE.partial(what, kept) : `Perfetto, ho segnato ${what}.${cancelled > 0 ? VOICE_OVERWRITE.cancelledTail(cancelled) : ""}`;
+    return speak(res, true, message, { duplicate: result.status === "duplicate", conflicts: cancelled, ...(kept > 0 ? { skipped: kept } : {}) });
   }
   return speak(res, false, "Non riesco a registrare questa occupazione.", { error: String((result as { reason?: string }).reason ?? result.status).toUpperCase() });
 }

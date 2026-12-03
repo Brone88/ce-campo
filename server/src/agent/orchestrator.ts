@@ -295,6 +295,7 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
       assistantText = r.text;
       removed = r.removed;
     } else {
+      t.typed = true;
       markConfirmation(t, userText);
       assistantText = await guardedModelTurn(t, userText);
     }

@@ -55,9 +55,11 @@ export interface RecapState {
 }
 
 export type ProposalState =
-  | { kind: "external"; id: string; structureId: string; fieldId: string; from: string; to: string; note?: string; createdAt: string }
+  | { kind: "external"; id: string; structureId: string; fieldId: string; from: string; to: string; note?: string; previewToken?: string; bookings?: number; createdAt: string }
+  /** «No» a una verifica con l'intervallo sopra prenotazioni (Trello #103): in attesa del sì (o del sì parziale). `ifUnanswered`: solo l'app. */
+  | { kind: "check_no"; id: string; checkId: string; from: string; to: string; reason?: string; ifUnanswered?: boolean; previewToken?: string; bookings: number; createdAt: string }
   /** Chiusura di tutta la struttura (Trello #82): intervalli ISO e motivo per i giocatori. */
-  | { kind: "closure"; id: string; structureId: string; ranges: Array<{ from: string; to: string }>; note?: string; previewToken?: string; createdAt: string }
+  | { kind: "closure"; id: string; structureId: string; ranges: Array<{ from: string; to: string }>; note?: string; previewToken?: string; bookings?: number; createdAt: string }
   | { kind: "delegation"; id: string; structureId: string; spec: unknown; createdAt: string }
   | { kind: "revoke"; id: string; delegationId: string; createdAt: string }
   | { kind: "alternative"; id: string; bookingId: string; fieldId: string; createdAt: string }

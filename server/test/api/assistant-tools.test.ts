@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { and, eq } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { installScheduler, requestMove, runChangeRequestFallback, setDomainConfig } from "../../src/domain";
-import { env } from "../../src/config/env";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { domainCommands, installScheduler, requestMove, runChangeRequestFallback, setDomainConfig } from "../../src/domain";
+import { brand, env } from "../../src/config/env";
 import { schema } from "../../src/db/client";
 import { formatSlot } from "../../src/channels/templates";
 import { recentActions, VOICE_SIDE_CHANNELS } from "../../src/channels/recent-actions";
 import { getVoiceContext, saveCallToken, setVoiceContext, storeCallResult } from "../../src/channels/voice-context";
 import { app, bookingOfSearch, closeDb, db, plus, slot, World } from "./helpers";
-import { candidatesOf, checkFor, delegate, outbox, search } from "../domain/helpers";
+import { bookedSlot, candidatesOf, checkFor, delegate, outbox, search } from "../domain/helpers";
 import { getCallToken } from "../../src/channels/voice-context";
 
 const SECRET = `test-secret-${randomUUID()}`;
@@ -1143,4 +1143,305 @@ describe("find-booking + report-conflict in ingresso (Trello #101)", () => {
     const unknown = await find(call.token, { date: ymd(25), field_name: "Gamma" });
     expect(unknown.body.options).toEqual([`${s2.name} Campo A`]);
   });
+});
+
+describe("prenotazioni sovrascritte a voce (Trello #103, D43)", () => {
+  const ymd = (day: number) => new Date(Date.UTC(2037, 5, 1 + day)).toISOString().slice(0, 10);
+  const dayWords = (day: number) => new Intl.DateTimeFormat("it-IT", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(Date.UTC(2037, 5, 1 + day, 12)));
+  const statusOf = async (id: string) => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, id)))[0]!.status;
+  const eventsOf = (fieldId: string) => db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, fieldId));
+  const pendingOf = async (callControlId: string) => (await getVoiceContext(callControlId))?.pendingOverwrite ?? null;
+  const NOTHING = (n: number) => (n === 1 ? "Tolto l'orario della prenotazione non resta nulla da registrare. Confermi l'annullamento?" : "");
+  let day = 1500;
+
+  /** Una chiamata in ingresso, un campo con una prenotazione 21:30-23:00. */
+  async function extScene() {
+    const d = day++;
+    const s = await world.structure();
+    const f = await world.field(s.id, { name: "Campo A" });
+    const player = await world.player();
+    const [b] = await db
+      .insert(schema.bookings)
+      .values({ code: `CC-${randomUUID().slice(0, 6).toUpperCase()}`, userId: player.id, structureId: s.id, fieldId: f.id, startAt: slot(d, 21, 30), endAt: slot(d, 23), priceCents: 6000 })
+      .returning();
+    const call = await callOf({ structureIds: [s.id], userId: s.gestoreId });
+    const body = { field_id: f.id, date: ymd(d), from: "20:00", to: "23:00" };
+    return { d, s, f, b: b!, player, call, body, ask: (extra: Record<string, unknown> = {}, from = body.from) => post("record-external-event", call.token, { ...body, from, ...extra }) };
+  }
+  const SAYS_ONE = (x: { d: number }) => `In quell'orario c'è una prenotazione: Campo A, ${dayWords(x.d)} dalle 21:30 alle 23. Se confermi la annullo e ${brand.agentNameMid} avvisa il giocatore. Confermi?`;
+
+  it("1. record-external-event sopra una prenotazione: needs_confirmation con V1 (campo, giorno, orario; mai codice o nome), nulla scritto", async () => {
+    const x = await extScene();
+    const r = await x.ask();
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: false, needs_confirmation: true, bookings: 1, can_skip_booked: true });
+    expect(r.body.message).toBe(SAYS_ONE(x));
+    expect(r.body.message).not.toContain(x.b.code);
+    expect(r.body.message).not.toContain(x.player.name);
+    expect(await eventsOf(x.f.id)).toHaveLength(0);
+    expect(await statusOf(x.b.id)).toBe("BOOKED");
+    expect(await pendingOf(x.call.callControlId)).toMatchObject({ key: expect.stringContaining(`ext:${x.f.id}:`), token: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    // la chiave non e' consumata: la stessa richiesta, ripetuta, chiede ancora
+    expect((await x.ask()).body.needs_confirmation).toBe(true);
+  });
+
+  it("2. con confirm true: scritto, la prenotazione annullata, frase V3; l'audit porta confirmed, skipped, cancelled", async () => {
+    const x = await extScene();
+    await x.ask();
+    const r = await x.ask({ confirm: true });
+    expect(r.body).toMatchObject({ ok: true, conflicts: 1 });
+    expect(r.body.message).toBe(`Perfetto, ho segnato Campo A occupato ${formatSlot(slot(x.d, 20), slot(x.d, 23))}. In quell'orario c'era una prenotazione: ${brand.agentNameMid} avvisa il giocatore.`);
+    expect(await eventsOf(x.f.id)).toHaveLength(1);
+    expect(await statusOf(x.b.id)).toBe("CANCELLED");
+    expect(await pendingOf(x.call.callControlId)).toBeNull();
+    const [ev] = await eventsOf(x.f.id);
+    const audit = (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.type, "voice.tool.record_external_event"))).filter((a) => (a.payload as { callControlId?: string }).callControlId === x.call.callControlId);
+    expect(audit.some((a) => (a.payload as Record<string, unknown>).confirmed === true && (a.payload as Record<string, unknown>).cancelled === 1 && (a.payload as Record<string, unknown>).skipped === 0)).toBe(true);
+    void ev;
+  });
+
+  it("3. con skip_booked true (implica confirm): due eventi attorno alla prenotazione, che resta BOOKED, frase V6", async () => {
+    const x = await extScene();
+    await x.ask();
+    const r = await x.ask({ skip_booked: true });
+    expect(r.body.ok).toBe(true);
+    expect(r.body.message).toBe(`Perfetto, ho segnato Campo A occupato ${formatSlot(slot(x.d, 20), slot(x.d, 23))}, tranne l'orario della prenotazione, che resta valida.`);
+    expect((await eventsOf(x.f.id)).map((e) => [e.startAt, e.endAt])).toEqual([[slot(x.d, 20), slot(x.d, 21, 30)]]);
+    expect(await statusOf(x.b.id)).toBe("BOOKED");
+  });
+
+  it("4. confirm o skip_booked senza domanda aperta, con altri dati o dopo 10 minuti: chiede di nuovo e non scrive", async () => {
+    // nessuna domanda aperta (una scena per prova: la prima risposta apre la domanda)
+    for (const extra of [{ confirm: true }, { skip_booked: true }]) {
+      const y = await extScene();
+      const r = await y.ask(extra);
+      expect(r.body).toMatchObject({ ok: false, needs_confirmation: true });
+      expect(r.body.message).toBe(SAYS_ONE(y));
+      expect(await eventsOf(y.f.id)).toHaveLength(0);
+      expect(await statusOf(y.b.id)).toBe("BOOKED");
+    }
+    const x = await extScene();
+    // altri dati: la domanda aperta e' per le 20:00
+    await x.ask();
+    const other = await x.ask({ confirm: true }, "19:00");
+    expect(other.body.needs_confirmation).toBe(true);
+    expect(other.body.message.startsWith("Le prenotazioni sono cambiate")).toBe(false);
+    expect(await eventsOf(x.f.id)).toHaveLength(0);
+    // dopo 10 minuti
+    await x.ask();
+    const pending = (await pendingOf(x.call.callControlId))!;
+    await setVoiceContext(x.call.callControlId, { pendingOverwrite: { ...pending, at: new Date(Date.now() - 11 * 60_000).toISOString() } });
+    const late = await x.ask({ confirm: true });
+    expect(late.body).toMatchObject({ ok: false, needs_confirmation: true });
+    expect(await eventsOf(x.f.id)).toHaveLength(0);
+    expect(await statusOf(x.b.id)).toBe("BOOKED");
+  });
+
+  it("5. un'altra prenotazione tra le due chiamate: V2 «Le prenotazioni sono cambiate», nulla scritto", async () => {
+    const x = await extScene();
+    await x.ask();
+    const player = await world.player();
+    await db.insert(schema.bookings).values({ code: `CC-${randomUUID().slice(0, 6).toUpperCase()}`, userId: player.id, structureId: x.s.id, fieldId: x.f.id, startAt: slot(x.d, 20), endAt: slot(x.d, 21, 30), priceCents: 6000 });
+    const r = await x.ask({ confirm: true });
+    expect(r.body).toMatchObject({ ok: false, needs_confirmation: true, bookings: 2 });
+    expect(r.body.message).toBe(
+      `Le prenotazioni sono cambiate. In quell'orario ci sono 2 prenotazioni: Campo A, ${dayWords(x.d)} dalle 20 alle 21:30; Campo A, ${dayWords(x.d)} dalle 21:30 alle 23. Se confermi le annullo e ${brand.agentNameMid} avvisa i giocatori. Confermi?`,
+    );
+    expect(await eventsOf(x.f.id)).toHaveLength(0);
+    // la nuova domanda e' quella giusta: confermata scrive
+    expect((await x.ask({ confirm: true })).body.ok).toBe(true);
+    expect(await statusOf(x.b.id)).toBe("CANCELLED");
+  });
+
+  it("6. intervallo uguale alla prenotazione + skip_booked: V7, nulla scritto, la domanda resta; poi confirm scrive", async () => {
+    const x = await extScene();
+    await x.ask({}, "21:30");
+    const r = await x.ask({ skip_booked: true }, "21:30");
+    expect(r.body).toMatchObject({ ok: false, needs_confirmation: true, message: NOTHING(1) });
+    expect(await eventsOf(x.f.id)).toHaveLength(0);
+    expect(await pendingOf(x.call.callControlId)).not.toBeNull();
+    const done = await x.ask({ confirm: true }, "21:30");
+    expect(done.body.ok).toBe(true);
+    expect(await statusOf(x.b.id)).toBe("CANCELLED");
+  });
+
+  it("7. «true» come testo e accettato, «boh» e 422", async () => {
+    const x = await extScene();
+    await x.ask();
+    expect((await x.ask({ skip_booked: "true" })).body.ok).toBe(true);
+    const y = await extScene();
+    expect((await y.ask({ confirm: "boh" })).status).toBe(422);
+    expect((await y.ask({ skip_booked: "boh" })).status).toBe(422);
+    expect((await y.ask({ confirm: 1 })).status).toBe(422);
+    expect(await eventsOf(y.f.id)).toHaveLength(0);
+  });
+
+  it("13. «sì, ma lascia» e poi «sì, annulla» nella stessa chiamata: due scritture; la parziale ripetuta e un duplicato con la stessa frase", async () => {
+    const x = await extScene();
+    await x.ask();
+    const partial = await x.ask({ skip_booked: true });
+    expect(partial.body.message).toContain("tranne l'orario della prenotazione");
+    expect(await statusOf(x.b.id)).toBe("BOOKED");
+    // la domanda resta aperta: la parziale ripetuta e un duplicato, un solo evento
+    const again = await x.ask({ skip_booked: true });
+    expect(again.body).toMatchObject({ ok: true, duplicate: true });
+    expect(again.body.message).toContain("tranne l'orario della prenotazione");
+    expect(await eventsOf(x.f.id)).toHaveLength(1);
+    // «annulla anche quella»: scrive il pezzo che manca e annulla la prenotazione
+    const full = await x.ask({ confirm: true });
+    expect(full.body).toMatchObject({ ok: true, conflicts: 1 });
+    expect(full.body.message).toContain("In quell'orario c'era una prenotazione");
+    expect(await statusOf(x.b.id)).toBe("CANCELLED");
+    expect(await pendingOf(x.call.callControlId)).toBeNull();
+  });
+
+  it("8. nessuna prenotazione: la risposta di sempre, anche con confirm", async () => {
+    const s = await world.structure();
+    const f = await world.field(s.id, { name: "Campo A" });
+    const call = await callOf({ structureIds: [s.id], userId: s.gestoreId });
+    const d = day++;
+    const r = await post("record-external-event", call.token, { field_id: f.id, date: ymd(d), from: "20:00", to: "21:30", confirm: true });
+    expect(r.body).toMatchObject({ ok: true, message: `Perfetto, ho segnato Campo A occupato ${formatSlot(slot(d, 20), slot(d, 21, 30))}.`, conflicts: 0 });
+    expect(await eventsOf(f.id)).toHaveLength(1);
+  });
+
+  it("16. skip_booked senza domanda aperta e senza prenotazioni: stessa chiave e stessa frase della scrittura normale, un solo evento", async () => {
+    const s = await world.structure();
+    const f = await world.field(s.id, { name: "Campo A" });
+    const call = await callOf({ structureIds: [s.id], userId: s.gestoreId });
+    const d = day++;
+    const body = { field_id: f.id, date: ymd(d), from: "20:00", to: "21:30" };
+    const plain = `Perfetto, ho segnato Campo A occupato ${formatSlot(slot(d, 20), slot(d, 21, 30))}.`;
+    const first = await post("record-external-event", call.token, { ...body, skip_booked: true });
+    expect(first.body).toMatchObject({ ok: true, message: plain });
+    const again = await post("record-external-event", call.token, { ...body, skip_booked: true });
+    expect(again.body).toMatchObject({ ok: true, duplicate: true, message: plain });
+    expect(again.body.skipped).toBeUndefined();
+    const without = await post("record-external-event", call.token, body);
+    expect(without.body).toMatchObject({ ok: true, duplicate: true, message: plain });
+    expect(await eventsOf(f.id)).toHaveLength(1);
+  });
+
+  it("12. il riaggancio di sicurezza in attesa si porta a 60 s su una domanda di conferma", async () => {
+    const x = await extScene();
+    await setVoiceContext(x.call.callControlId, { hangupNotBefore: new Date(Date.now() + 5000).toISOString(), peerPhone: "+393331234567" });
+    hangups.length = 0;
+    await x.ask();
+    const last = hangups[hangups.length - 1]!;
+    expect(last.reason).toBe("outcome");
+    const ms = last.at.getTime() - Date.now();
+    expect(ms).toBeGreaterThan(55_000);
+    expect(ms).toBeLessThanOrEqual(60_000);
+  });
+
+  it("15. la prenotazione e annullata dal giocatore dopo la domanda: la «no» confermata non dice che ne ha annullate", async () => {
+    const x = await checkScene();
+    await x.ask();
+    await db.update(schema.bookings).set({ status: "CANCELLED" }).where(eq(schema.bookings.id, x.booked.b.id));
+    const r = await x.ask({ confirm: true });
+    expect(r.body).toMatchObject({ ok: true });
+    expect(r.body.message).not.toContain("c'era una prenotazione");
+    expect(await x.state()).toMatchObject({ status: "ANSWERED", answer: "no" });
+  });
+
+  it("14. le prenotazioni spariscono tra la risposta e l'anteprima: si riprova una volta e la «no» si registra", async () => {
+    const x = await checkScene();
+    const real = domainCommands.answerCheck.bind(domainCommands);
+    const spy = vi.spyOn(domainCommands, "answerCheck").mockImplementationOnce(async (input) => {
+      // il giocatore annulla proprio ora; la prima risposta e comunque quella di chi non ha visto la prenotazione
+      await db.update(schema.bookings).set({ status: "CANCELLED" }).where(eq(schema.bookings.id, x.booked.b.id));
+      return { status: "rejected", reason: "preview_required" } as never;
+    });
+    try {
+      const r = await x.ask();
+      expect(r.body).toMatchObject({ ok: true });
+      expect(r.body.message).not.toContain("non più attiva");
+      expect(await x.state()).toMatchObject({ status: "ANSWERED", answer: "no" });
+      void real;
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  /** Una verifica a un solo campo con una prenotazione alle 21:30: «no, occupato dalle 18 alle 23» la copre. */
+  async function checkScene(names = ["Campo A"]) {
+    const d = day++;
+    const s = await world.structure();
+    const fs: Awaited<ReturnType<typeof world.field>>[] = [];
+    for (const n of names) fs.push(await world.field(s.id, { name: n }));
+    const booked = await bookedSlot(world, s, fs[0]!, slot(d, 21, 30));
+    const p = await world.player({ order: fs.map((f) => f.id), radiusKm: 48 });
+    const everyone = (await db.select({ id: schema.structures.id }).from(schema.structures)).map((r) => r.id);
+    await search(p.id, slot(d, 20), { orderedStructureIds: [s.id], excludedStructureIds: everyone.filter((id) => id !== s.id) });
+    const check = (await checkFor(fs[0]!.id, slot(d, 20)))!;
+    const [row] = await db.insert(schema.notificationsOutbox).values({ kind: "check.fallback_call", userId: s.gestoreId, structureId: s.id, payload: { checkId: check.id } }).returning();
+    const call = await callOf({ outboxId: row!.id, kind: "check.fallback_call", structureIds: [s.id] });
+    const state = async () => (await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, check.id)))[0]!;
+    const ask = (extra: Record<string, unknown> = {}) => post("record-structure-response", call.token, { availability: "unavailable", busy_from: "18:00", busy_to: "23:00", ...extra });
+    return { d, s, fs, f: fs[0]!, booked, check, call, state, ask };
+  }
+
+  it("9. record-structure-response unavailable + intervallo: libero registra; sopra una prenotazione chiede (risultato non registrato, nessun riaggancio); confirm registra e aggancia", async () => {
+    // libero: l'intervallo non copre prenotazioni
+    const y = await checkScene();
+    const free = await y.ask({ busy_from: "20:00", busy_to: "21:30" });
+    expect(free.body).toMatchObject({ ok: true });
+    expect(await y.state()).toMatchObject({ status: "ANSWERED", answer: "no" });
+    expect(await statusOf(y.booked.b.id)).toBe("BOOKED");
+
+    hangups.length = 0;
+    const x = await checkScene();
+    const asked = await x.ask();
+    expect(asked.body).toMatchObject({ ok: false, needs_confirmation: true });
+    expect(asked.body.message).toBe(SAYS_ONE_CHECK(x));
+    expect((await getCallToken(x.call.token))?.result).toBeNull();
+    expect(hangups).toHaveLength(0);
+    expect(await x.state()).toMatchObject({ status: "CHECKING" });
+    expect(await statusOf(x.booked.b.id)).toBe("BOOKED");
+    expect(await pendingOf(x.call.callControlId)).toMatchObject({ key: expect.stringContaining(`chk:${x.check.id}:`) });
+
+    const done = await x.ask({ confirm: true });
+    expect(done.body).toMatchObject({ ok: true, message: `Risposta registrata. In quell'orario c'era una prenotazione: ${brand.agentNameMid} avvisa il giocatore.` });
+    expect(await x.state()).toMatchObject({ status: "ANSWERED", answer: "no" });
+    expect(await statusOf(x.booked.b.id)).toBe("CANCELLED");
+    expect(hangups).toHaveLength(1);
+    expect((await getCallToken(x.call.token))?.result).toMatchObject({ availability: "unavailable" });
+  });
+
+  it("9. skip_booked: registrata attorno alla prenotazione (che resta BOOKED), frase V6; senza intervallo vale solo lo slot", async () => {
+    const x = await checkScene();
+    await x.ask();
+    const r = await x.ask({ skip_booked: true });
+    expect(r.body).toMatchObject({ ok: true, message: "Risposta registrata. La prenotazione resta valida." });
+    expect(await x.state()).toMatchObject({ status: "ANSWERED", answer: "no", occupiedFrom: slot(x.d, 18), occupiedTo: slot(x.d, 21, 30) });
+    expect(await statusOf(x.booked.b.id)).toBe("BOOKED");
+    expect(await eventsOf(x.f.id)).toHaveLength(1);
+
+    const y = await checkScene();
+    const bare = await post("record-structure-response", y.call.token, { availability: "unavailable" });
+    expect(bare.body).toMatchObject({ ok: true });
+    expect(await y.state()).toMatchObject({ occupiedFrom: slot(y.d, 20), occupiedTo: slot(y.d, 21, 30) });
+    expect(await statusOf(y.booked.b.id)).toBe("BOOKED");
+  });
+
+  it("10. due campi ancora in gioco + intervallo: vale solo lo slot, interval_ignored", async () => {
+    const x = await checkScene(["Campo A", "Campo B"]);
+    const r = await x.ask();
+    expect(r.body).toMatchObject({ ok: true, interval_ignored: true });
+    expect(await x.state()).toMatchObject({ status: "ANSWERED", occupiedFrom: slot(x.d, 20), occupiedTo: slot(x.d, 21, 30) });
+    expect(await statusOf(x.booked.b.id)).toBe("BOOKED");
+  });
+
+  it("11. intervallo fuori dallo slot: V4, nulla registrato; parametri non validi: 422", async () => {
+    const x = await checkScene();
+    const r = await x.ask({ busy_from: "10:00", busy_to: "11:00" });
+    expect(r.body).toEqual({ ok: false, needs_clarification: true, message: "Non ho capito l'orario. Da che ora a che ora è occupato?" });
+    expect((await getCallToken(x.call.token))?.result).toBeNull();
+    expect(await x.state()).toMatchObject({ status: "CHECKING" });
+    expect((await x.ask({ busy_from: "boh" })).status).toBe(422);
+    expect((await x.ask({ busy_to: undefined })).status).toBe(422);
+    expect((await x.ask({ confirm: "boh" })).status).toBe(422);
+  });
+
+  const SAYS_ONE_CHECK = (x: { d: number }) => `In quell'orario c'è una prenotazione: Campo A, ${dayWords(x.d)} dalle 21:30 alle 23. Se confermi la annullo e ${brand.agentNameMid} avvisa il giocatore. Confermi?`;
 });

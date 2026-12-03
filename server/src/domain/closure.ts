@@ -5,8 +5,7 @@
  * annullano con la nota come motivo. Le chiusure si sommano (si chiude solo cio che non lo e' gia) e la riapertura e' per intervalli,
  * senza limiti: libera gli eventi chiusi che li sovrappongono e ricrea il resto.
  */
-import { createHash } from "node:crypto";
-import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
@@ -16,6 +15,7 @@ import type { Actor, CommandResult } from "./commands";
 import { closeOp, openOp } from "./metering";
 import { markBusy, releaseInTx } from "./external";
 import { closePendingRequestInTx, pendingTargetFields } from "./change-requests";
+import { bookedOn, bookingsToken, minusBookings, overwriteGate, type PreviewBooking } from "./overwrite";
 import { audit, claimKey, lockFields, runTx } from "./tx";
 import { addDays, parseYMD, utcToLocal, ymd } from "./time";
 
@@ -37,12 +37,6 @@ export function normalizeRanges(ranges: ClosureRange[], st?: ClosureStructureTim
   const merged = mergeRanges(ranges, st);
   // fuori dall'orario di gioco non resta niente da chiudere: mai una lista vuota (un filtro vuoto non deve combaciare con tutto)
   return merged.length > 0 ? merged : null;
-}
-
-/** Condizione «si sovrappone a uno degli intervalli»; con la lista vuota non combacia con niente. */
-function overlapsAny(startCol: Parameters<typeof lt>[0], endCol: Parameters<typeof gt>[0], ranges: ClosureRange[]) {
-  if (ranges.length === 0) return sql`false`;
-  return or(...ranges.map((r) => and(lt(startCol, r.to), gt(endCol, r.from))));
 }
 
 /** Unisce (senza validare) intervalli sovrapposti o contigui e, con `st`, i giorni interi consecutivi. */
@@ -273,14 +267,9 @@ async function activeFieldIds(structureId: string, q: DbLike = db): Promise<stri
   return rows.map((r) => r.id);
 }
 
-/** Le prenotazioni che la chiusura annullerebbe: stesso filtro per l'anteprima e per la conferma (devono dare lo stesso elenco). */
-const doomedWhere = (fieldIds: string[], ranges: ClosureRange[]) =>
-  and(inArray(bookings.fieldId, fieldIds), eq(bookings.status, "BOOKED"), gt(bookings.endAt, new Date()), overlapsAny(bookings.startAt, bookings.endAt, ranges));
-
-/** Hash of the bookings a closure would cancel: the confirmation must carry the one the preview returned. */
+/** Hash of the bookings a closure would cancel (kept under its old name: same function as `bookingsToken`). */
 export function closurePreviewToken(rows: Array<{ id: string; fieldId: string; startAt: Date; endAt: Date }>): string {
-  const lines = [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map((r) => `${r.id}|${r.fieldId}|${r.startAt.toISOString()}|${r.endAt.toISOString()}`);
-  return createHash("sha256").update(lines.join("\n")).digest("hex");
+  return bookingsToken(rows);
 }
 
 const sameSet = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join(",") === [...b].sort().join(",");
@@ -295,12 +284,14 @@ export interface CloseStructureInput {
   note?: string;
   /** Token of the preview the gestore saw: required when the closure cancels bookings (`preview_required` / `preview_changed`). */
   previewToken?: string;
+  /** With the token: close everything except the times of the listed bookings, which stay valid (`nothing_left` when no time remains). */
+  skipBooked?: boolean;
   actor: Actor;
   idempotencyKey?: string;
 }
 
 /** `nothingToClose`: duplicate perche' tutto era gia chiuso (non una ripetizione della stessa richiesta). */
-export type CloseStructureResult = CommandResult & { conflictBookingIds?: string[]; nothingToClose?: boolean };
+export type CloseStructureResult = CommandResult & { conflictBookingIds?: string[]; skippedBookingIds?: string[]; nothingToClose?: boolean };
 
 export async function closeStructure(input: CloseStructureInput): Promise<CloseStructureResult> {
   const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, input.structureId));
@@ -321,17 +312,27 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
       // un campo attivato o disattivato fra la lettura e il blocco: la lista bloccata non basta piu, si rilegge tutto
       if (!sameSet(await activeFieldIds(input.structureId, c.tx), ids)) return RETRY;
       // le prenotazioni che la chiusura annulla (il filtro dell'anteprima): lette dopo i blocchi e PRIMA della chiave, cosi un rifiuto non la consuma
-      const doomed = await c.tx.select().from(bookings).where(doomedWhere(ids, ranges));
-      if (doomed.length > 0) {
-        if (!input.previewToken) return { status: "rejected", reason: "preview_required" } as CloseStructureResult;
-        if (input.previewToken !== closurePreviewToken(doomed)) return { status: "rejected", reason: "preview_changed" } as CloseStructureResult;
+      const doomed = await bookedOn(c.tx, ids, ranges);
+      // la chiusura chiede sempre l'anteprima: senza prenotazioni da annullare non serve il codice
+      const gate = overwriteGate(doomed, { requirePreview: true, previewToken: input.previewToken, skipBooked: input.skipBooked });
+      if ("reject" in gate) return { status: "rejected", reason: gate.reject } as CloseStructureResult;
+      const skipped = gate.skip;
+      // su ogni campo si chiude solo cio che non e' gia chiuso (le chiusure esistenti tengono evento e nota)
+      let todo = await closureTodo(c.tx, ids, ranges, st);
+      if (skipped.length > 0) {
+        const left = new Map<string, ClosureRange[]>();
+        for (const [fieldId, parts] of todo) left.set(fieldId, minusBookings(parts, skipped.filter((b) => b.fieldId === fieldId), st));
+        // niente da chiudere perche' le prenotazioni coprono tutto (non perche' era gia tutto chiuso)
+        if ([...todo.values()].some((x) => x.length > 0) && [...left.values()].every((x) => x.length === 0)) return { status: "rejected", reason: "nothing_left" } as CloseStructureResult;
+        todo = left;
       }
       if (!(await claimKey(c.tx, input.idempotencyKey, "closeStructure"))) return { status: "duplicate" } as CloseStructureResult;
       // le prenotazioni che la chiusura annulla chiudono prima le loro richieste di spostamento (su qualunque campo): il giocatore
       // riceve solo l'annullamento, mai un «spostamento non più possibile», qualunque sia l'ordine dei campi
-      for (const b of doomed) await closePendingRequestInTx(c, b, input.actor, "booking_cancelled_by_structure");
-      // unione: su ogni campo si chiude solo cio che non e' gia chiuso (le chiusure esistenti tengono evento e nota)
-      const todo = await closureTodo(c.tx, ids, ranges, st);
+      if (skipped.length === 0 && doomed.length > 0) {
+        const rows = await c.tx.select().from(bookings).where(inArray(bookings.id, doomed.map((b) => b.id)));
+        for (const b of rows) await closePendingRequestInTx(c, b, input.actor, "booking_cancelled_by_structure");
+      }
       if ([...todo.values()].every((x) => x.length === 0)) return { status: "duplicate", nothingToClose: true } as CloseStructureResult;
       const conflictBookingIds: string[] = [];
       for (const fieldId of [...ids].sort()) {
@@ -371,10 +372,11 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
           fieldIds: ids,
           kind: "closed",
           conflicts: conflictBookingIds,
+          ...(skipped.length > 0 ? { skipped: skipped.map((b) => b.id) } : {}),
           ...(note ? { note } : {}),
         },
       });
-      return { status: "applied", conflictBookingIds } as CloseStructureResult;
+      return { status: "applied", conflictBookingIds, ...(skipped.length > 0 ? { skippedBookingIds: skipped.map((b) => b.id) } : {}) } as CloseStructureResult;
     });
   };
   const run = async (): Promise<CloseStructureResult> => {
@@ -391,36 +393,26 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
   return result;
 }
 
-export interface ClosurePreviewBooking {
-  id: string;
-  fieldId: string;
-  code: string;
-  fieldName: string;
-  startAt: Date;
-  endAt: Date;
-}
+export type ClosurePreviewBooking = PreviewBooking;
 
 /** Prenotazioni che la chiusura annullerebbe (sola lettura, nessun nome di giocatore). */
 export async function previewClosure(input: {
   structureId: string;
   ranges: ClosureRange[];
   actor: Actor;
-}): Promise<CommandResult & { bookings?: ClosurePreviewBooking[]; changes?: boolean; previewToken?: string }> {
+}): Promise<CommandResult & { bookings?: ClosurePreviewBooking[]; changes?: boolean; previewToken?: string; leftAfterSkip?: boolean }> {
   const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, input.structureId));
   const ranges = normalizeRanges(input.ranges, st);
   if (!ranges) return { status: "rejected", reason: "invalid_interval" };
   if (!(await canActOnStructure(input.actor, input.structureId))) return { status: "rejected", reason: "forbidden" };
   const fieldIds = await activeFieldIds(input.structureId);
   if (fieldIds.length === 0) return { status: "rejected", reason: "no_fields" };
-  const rows = await db
-    .select({ id: bookings.id, fieldId: bookings.fieldId, code: bookings.code, fieldName: fields.name, startAt: bookings.startAt, endAt: bookings.endAt })
-    .from(bookings)
-    .innerJoin(fields, eq(fields.id, bookings.fieldId))
-    .where(doomedWhere(fieldIds, ranges))
-    .orderBy(asc(bookings.startAt), asc(fields.name));
+  const rows = await bookedOn(db, fieldIds, ranges);
   // `changes` = la chiusura chiuderebbe qualcosa di nuovo (false: e' gia tutto chiuso, niente da proporre)
   const todo = await closureTodo(db, fieldIds, ranges, st);
-  return { status: "applied", bookings: rows, changes: [...todo.values()].some((x) => x.length > 0), previewToken: closurePreviewToken(rows) };
+  // `leftAfterSkip` = lasciando le prenotazioni resterebbe qualcosa da chiudere
+  const leftAfterSkip = [...todo].some(([fieldId, parts]) => minusBookings(parts, rows.filter((b) => b.fieldId === fieldId), st).length > 0);
+  return { status: "applied", bookings: rows, changes: [...todo.values()].some((x) => x.length > 0), previewToken: bookingsToken(rows), leftAfterSkip };
 }
 
 /**

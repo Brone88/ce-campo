@@ -31,10 +31,12 @@ export type {
   CreateSearchOptions,
 } from "./search";
 export { evaluateSearch, evaluateOptionTx, evaluateGroupTx, ensureCheck, sweepOrphanLegs, sweepExhaustedSearches } from "./availability";
-export { answerCheck } from "./answer";
+export { answerCheck, previewCheckNo } from "./answer";
+export { bookedOn, bookingsToken, minusBookings, overwriteGate } from "./overwrite";
+export type { PreviewBooking } from "./overwrite";
 export { arbitrateSlotTx, acceptOption, declineOption } from "./arbitration";
 export type { AcceptResult } from "./arbitration";
-export { recordExternalEvent, recordExternalEvents, removeExternalEvent, updateExternalEvent } from "./external";
+export { recordExternalEvent, recordExternalEvents, previewExternalEvents, removeExternalEvent, updateExternalEvent } from "./external";
 export { closeStructure, closurePreviewToken, previewClosure, reopenClosure, dayRange, eventFlags, groupRuns, isWholeDay, normalizeRanges, mergeRanges, subtractRanges } from "./closure";
 export type { ClosureRange, ClosureRun, ClosurePreviewBooking } from "./closure";
 export { previewDelegation, createDelegation, revokeDelegation } from "./delegation";

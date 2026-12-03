@@ -4,7 +4,7 @@
  * cancelled checks and (if a booking is overlapped) a conflict.
  */
 import { randomUUID } from "node:crypto";
-import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import type { OptionState } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
@@ -12,7 +12,8 @@ import { canActOnStructure } from "./access";
 import type { Actor, CommandResult } from "./commands";
 import { evaluateOptionTx } from "./availability";
 import { openConflict } from "./conflict";
-import { mergeRanges, normalizeRanges } from "./closure";
+import { mergeRanges, normalizeRanges, type ClosureStructureTimes } from "./closure";
+import { bookedOn, bookingsToken, minusBookings, overwriteGate, type PreviewBooking } from "./overwrite";
 import { closeCheckOps } from "./arbitration";
 import { declineRequestsOnSlotInTx, pendingTargetFields } from "./change-requests";
 import { closeOp, openOp } from "./metering";
@@ -246,6 +247,9 @@ export interface RecordExternalEventInput {
   note?: string;
   /** Refuse (`rejected` / `slot_booked`, nothing written, key not used up) when a booking is on the interval. */
   ifUnbooked?: boolean;
+  requirePreview?: boolean;
+  previewToken?: string;
+  skipBooked?: boolean;
   actor: Actor;
   idempotencyKey?: string;
 }
@@ -253,6 +257,7 @@ export interface RecordExternalEventInput {
 export type RecordExternalEventResult = CommandResult & {
   eventId?: string;
   conflictBookingIds?: string[];
+  skippedBookingIds?: string[];
 };
 
 export interface RecordExternalEventsInput {
@@ -262,6 +267,11 @@ export interface RecordExternalEventsInput {
   kind?: "busy" | "closed";
   note?: string;
   ifUnbooked?: boolean;
+  /** Agent channels (Trello #103): with bookings on the pieces, write only with the token of exactly those (`preview_required` / `preview_changed`). */
+  requirePreview?: boolean;
+  previewToken?: string;
+  /** With the token: record everything except the times of the listed bookings, which stay valid (`nothing_left` when no time remains). */
+  skipBooked?: boolean;
   actor: Actor;
   idempotencyKey?: string;
 }
@@ -269,6 +279,7 @@ export interface RecordExternalEventsInput {
 export type RecordExternalEventsResult = CommandResult & {
   eventIds?: string[];
   conflictBookingIds?: string[];
+  skippedBookingIds?: string[];
 };
 
 /** Intervalli di una chiusura normalizzati sugli orari della struttura; null se non resta niente da chiudere. */
@@ -281,20 +292,34 @@ async function closedPiecesOf(structureId: string, ranges: Array<{ from: Date; t
   return normalizeRanges(ranges, st);
 }
 
-/** Ids of the BOOKED, not finished bookings of the field on any of the pieces (same conditions as step 4 of `markBusy`). */
-async function bookedOnPieces(tx: Tx, fieldId: string, pieces: Array<{ from: Date; to: Date }>): Promise<string[]> {
-  const rows = await tx
-    .select({ id: bookings.id })
-    .from(bookings)
-    .where(
-      and(
-        eq(bookings.fieldId, fieldId),
-        eq(bookings.status, "BOOKED"),
-        gt(bookings.endAt, new Date()),
-        or(...pieces.map((p) => and(lt(bookings.startAt, p.to), gt(bookings.endAt, p.from))))!,
-      ),
-    );
-  return rows.map((b) => b.id);
+/** The pieces an occupation of one field is recorded as: a closure respects the opening hours, anything else is merged. Null = nothing to record. */
+async function externalPieces(structureId: string, ranges: Array<{ from: Date; to: Date }>, kind?: "busy" | "closed"): Promise<Array<{ from: Date; to: Date }> | null> {
+  return kind === "closed" ? closedPiecesOf(structureId, ranges) : mergeRanges(ranges);
+}
+
+async function structureTimes(structureId: string, kind?: "busy" | "closed"): Promise<ClosureStructureTimes | undefined> {
+  if (kind !== "closed") return undefined;
+  const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, structureId));
+  return st;
+}
+
+/** Read-only: the bookings an occupation of this field would cancel, the token that binds a confirmation to them, and whether something would remain after leaving them. */
+export async function previewExternalEvents(input: {
+  structureId: string;
+  fieldId: string;
+  ranges: Array<{ from: Date; to: Date }>;
+  kind?: "busy" | "closed";
+  actor: Actor;
+}): Promise<CommandResult & { bookings?: PreviewBooking[]; previewToken?: string; leftAfterSkip?: boolean }> {
+  if (input.ranges.length < 1 || input.ranges.some((r) => !(r.from < r.to))) return { status: "rejected", reason: "invalid_interval" };
+  const [field] = await db.select().from(fields).where(eq(fields.id, input.fieldId));
+  if (!field || field.structureId !== input.structureId) return { status: "rejected", reason: "field_not_in_structure" };
+  if (!(await canActOnStructure(input.actor, input.structureId))) return { status: "rejected", reason: "forbidden" };
+  const pieces = await externalPieces(input.structureId, input.ranges, input.kind);
+  if (!pieces) return { status: "rejected", reason: "invalid_interval" };
+  const rows = await bookedOn(db, [input.fieldId], pieces);
+  const st = await structureTimes(input.structureId, input.kind);
+  return { status: "applied", bookings: rows, previewToken: bookingsToken(rows), leftAfterSkip: minusBookings(pieces, rows, st).length > 0 };
 }
 
 /** UC16: the gestore communicates an external occupation. A thin wrapper of `recordExternalEvents` (one interval). */
@@ -315,8 +340,9 @@ export async function recordExternalEvents(input: RecordExternalEventsInput): Pr
   if (!field || field.structureId !== input.structureId) return { status: "rejected", reason: "field_not_in_structure" };
   if (!(await canActOnStructure(input.actor, input.structureId))) return { status: "rejected", reason: "forbidden" };
   // una chiusura rispetta l'invariante (serie di giorni interi o fascia di un solo giorno); fuori orario di gioco non c'e' niente da chiudere
-  const pieces = input.kind === "closed" ? await closedPiecesOf(input.structureId, input.ranges) : mergeRanges(input.ranges);
+  const pieces = await externalPieces(input.structureId, input.ranges, input.kind);
   if (!pieces) return { status: "rejected", reason: "invalid_interval" };
+  const st = await structureTimes(input.structureId, input.kind);
 
   const op = await openOp("external_event", { structureId: input.structureId, actor: input.actor });
   // an event over a booking closes its pending move request, whose block can be on another field: locked together, in order
@@ -324,10 +350,17 @@ export async function recordExternalEvents(input: RecordExternalEventsInput): Pr
     runTx(async (c) => {
       await lockFields(c.tx, [input.fieldId, ...(await pendingTargetFields({ fromFieldId: input.fieldId }))]);
       // the refusal comes before the key: a refused request does not use it up
-      if (input.ifUnbooked && (await bookedOnPieces(c.tx, input.fieldId, pieces)).length > 0) return { status: "rejected", reason: "slot_booked" } as RecordExternalEventsResult;
+      const doomed = await bookedOn(c.tx, [input.fieldId], pieces);
+      if (input.ifUnbooked && doomed.length > 0) return { status: "rejected", reason: "slot_booked" } as RecordExternalEventsResult;
+      const gate = overwriteGate(doomed, input);
+      if ("reject" in gate) return { status: "rejected", reason: gate.reject } as RecordExternalEventsResult;
+      const skipped = gate.skip;
+      const toWrite = skipped.length > 0 ? minusBookings(pieces, skipped, st) : pieces;
+      // the bookings cover everything: nothing to record, the key stays free
+      if (toWrite.length === 0) return { status: "rejected", reason: "nothing_left" } as RecordExternalEventsResult;
       if (!(await claimKey(c.tx, input.idempotencyKey, "recordExternalEvent"))) return { status: "duplicate" } as RecordExternalEventsResult;
       const done: Array<{ eventId: string; conflictBookingIds: string[] }> = [];
-      for (const piece of pieces) {
+      for (const piece of toWrite) {
         const r = await markBusy(c, {
           fieldId: input.fieldId,
           structureId: input.structureId,
@@ -350,11 +383,16 @@ export async function recordExternalEvents(input: RecordExternalEventsInput): Pr
           actorRole: input.actor.role,
           channel: input.actor.channel,
           structureId: input.structureId,
-          payload: { fieldId: input.fieldId, from: piece.from, to: piece.to, kind: input.kind ?? "busy", conflicts: r.conflictBookingIds },
+          payload: { fieldId: input.fieldId, from: piece.from, to: piece.to, kind: input.kind ?? "busy", conflicts: r.conflictBookingIds, ...(skipped.length > 0 ? { skipped: skipped.map((b) => b.id) } : {}) },
         });
         done.push(r);
       }
-      return { status: "applied", eventIds: done.map((d) => d.eventId), conflictBookingIds: [...new Set(done.flatMap((d) => d.conflictBookingIds))] } as RecordExternalEventsResult;
+      return {
+        status: "applied",
+        eventIds: done.map((d) => d.eventId),
+        conflictBookingIds: [...new Set(done.flatMap((d) => d.conflictBookingIds))],
+        ...(skipped.length > 0 ? { skippedBookingIds: skipped.map((b) => b.id) } : {}),
+      } as RecordExternalEventsResult;
     });
   const result = op ? await runInOperation(op, run) : await run();
   await closeOp(op, "completed");
@@ -527,7 +565,7 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
       await lockFields(c.tx, [ev.fieldId, ...(await pendingTargetFields({ fromFieldId: ev.fieldId }))]);
       const [fresh] = await c.tx.select().from(externalEvents).where(eq(externalEvents.id, ev.id)).for("update");
       if (!fresh || fresh.releasedAt) return { status: "duplicate" } as UpdateExternalEventResult;
-      if (input.ifUnbooked && (await bookedOnPieces(c.tx, ev.fieldId, pieces)).length > 0) {
+      if (input.ifUnbooked && (await bookedOn(c.tx, [ev.fieldId], pieces)).length > 0) {
         return { status: "rejected", reason: "slot_booked" } as UpdateExternalEventResult;
       }
       const done: Array<{ eventId: string; conflictBookingIds: string[] }> = [];

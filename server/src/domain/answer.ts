@@ -1,11 +1,12 @@
 /** answerCheck: the gestore's SÌ / NO to an anonymous availability check (docs/01 §4, docs/03 §2, UC14/15). */
-import { and, eq, gt, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { canActOnStructure } from "./access";
 import type { AnswerCheckInput, AnswerCheckResult, NeedsField } from "./commands";
 import { arbitrateSlot, NOTICE_SKIPPED } from "./arbitration";
 import { domainConfig } from "./config";
 import { markBusy } from "./external";
+import { bookedOn, bookingsToken, minusBookings, overwriteGate, type PreviewBooking } from "./overwrite";
 import { finishCheckOp } from "./metering";
 import { scheduler } from "./scheduler";
 import { publishCheckProgress } from "./progress";
@@ -156,6 +157,34 @@ export async function settleYesPool(checkId: string): Promise<void> {
 /** The interval a «no» busies: the one the gestore gave counts only when the question is effectively about one field (a single live candidate). */
 const intervalOf = (check: CheckRow, live: LiveCandidate[], from: Date, to: Date): [Date, Date] => (live.length === 1 ? [from, to] : [check.startAt, check.endAt]);
 
+/** The bookings a «no» over `[from, to)` would cancel, on the live candidates of the check (the interval counts only for a single live candidate). */
+async function noDoomed(tx: Tx, check: CheckRow, from: Date, to: Date): Promise<{ live: LiveCandidate[]; doomed: PreviewBooking[]; applyFrom: Date; applyTo: Date }> {
+  const live = await liveCandidates(tx, check);
+  const [applyFrom, applyTo] = intervalOf(check, live, from, to);
+  const doomed = live.length > 0 ? await bookedOn(tx, live.map((l) => l.fieldId), [{ from: applyFrom, to: applyTo }]) : [];
+  return { live, doomed, applyFrom, applyTo };
+}
+
+/** Read-only: the bookings a «no» (with a widened interval) would cancel and the token that binds the confirmation to them. `stale` when the check is not waiting any more. */
+export async function previewCheckNo(input: {
+  checkId: string;
+  busyFrom?: Date;
+  busyTo?: Date;
+  actor: AnswerCheckInput["actor"];
+}): Promise<AnswerCheckResult & { bookings?: PreviewBooking[]; previewToken?: string; leftAfterSkip?: boolean }> {
+  const [check] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, input.checkId));
+  if (!check) return { status: "rejected", reason: "not_found" };
+  if (!(await canActOnStructure(input.actor, check.structureId))) return { status: "rejected", reason: "forbidden" };
+  const from = input.busyFrom ?? check.startAt;
+  const to = input.busyTo ?? check.endAt;
+  if (!(from < to) || !(from < check.endAt && check.startAt < to)) return { status: "rejected", reason: "invalid_interval" };
+  if (check.status !== "CHECKING" || check.startAt <= new Date()) return { status: "stale", reason: check.status === "CHECKING" ? "slot_started" : check.status.toLowerCase() };
+  const { doomed, applyFrom, applyTo } = await noDoomed(db as unknown as Tx, check, from, to);
+  const left = new Map<string, boolean>();
+  for (const f of new Set(doomed.map((b) => b.fieldId))) left.set(f, minusBookings([{ from: applyFrom, to: applyTo }], doomed.filter((b) => b.fieldId === f)).length > 0);
+  return { status: "applied", bookings: doomed, previewToken: bookingsToken(doomed), leftAfterSkip: [...left.values()].every(Boolean) };
+}
+
 export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckResult> {
   const [probe] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, input.checkId));
   if (!probe) return { status: "rejected", reason: "not_found" };
@@ -203,6 +232,8 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
       return { status: "duplicate", ...(booked ? { booked } : {}) };
     };
 
+    /** The bookings a partial confirmation leaves alone (set by the guard before the key). */
+    let skipped: PreviewBooking[] = [];
     // the check row comes right after the field locks (never the other way round) and BEFORE the idempotency key:
     // a refusal below must not use the key up, and the replay branch sees the locked row
     const [check] = await tx.select().from(availabilityChecks).where(eq(availabilityChecks.id, input.checkId)).for("update");
@@ -214,26 +245,16 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
       if (check.startAt <= new Date()) return { status: "stale", reason: "slot_started" } as AnswerCheckResult;
       // a «no» from a screen that never saw the yes does not retract it
       if (input.answer === "no" && input.ifUnanswered && check.yesAt) return { status: "stale", reason: "yes_given" } as AnswerCheckResult;
-      // a «no» that would busy a booking (a widened interval) is refused before the key: nothing changes, the key stays free
-      if (input.answer === "no" && input.ifUnbooked && !choosing) {
-        const liveNow = await liveCandidates(tx, check);
-        if (liveNow.length > 0) {
-          const [f, t] = intervalOf(check, liveNow, from, to);
-          const hit = await tx
-            .select({ id: bookings.id })
-            .from(bookings)
-            .where(
-              and(
-                inArray(bookings.fieldId, liveNow.map((l) => l.fieldId)),
-                eq(bookings.status, "BOOKED"),
-                lt(bookings.startAt, t),
-                gt(bookings.endAt, f),
-                // a finished booking is not touched by a later calendar event
-                gt(bookings.endAt, new Date()),
-              ),
-            )
-            .limit(1);
-          if (hit.length > 0) return { status: "rejected", reason: "slot_booked" } as AnswerCheckResult;
+      // a «no» that would busy a booking (a widened interval): before the key, so a refusal changes nothing and leaves the key free
+      if (input.answer === "no" && !choosing && (input.ifUnbooked || input.requirePreview || input.skipBooked)) {
+        const found = await noDoomed(tx, check, from, to);
+        if (found.live.length > 0) {
+          if (input.ifUnbooked && found.doomed.length > 0) return { status: "rejected", reason: "slot_booked" } as AnswerCheckResult;
+          // invariant: a live candidate has its slot CHECKING, so no booking sits on the checked slot; if one does, nothing is written
+          if (found.doomed.some((b) => b.startAt < check.endAt && b.endAt > check.startAt)) return { status: "rejected", reason: "slot_booked" } as AnswerCheckResult;
+          const gate = overwriteGate(found.doomed, input);
+          if ("reject" in gate) return { status: "rejected", reason: gate.reject } as AnswerCheckResult;
+          skipped = gate.skip;
         }
       }
     }
@@ -271,14 +292,18 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
       // no field of the format is free: every live candidate is busy for the requested slot; the interval the gestore
       // gave counts only when the question is effectively about one field (a single live candidate)
       const [applyFrom, applyTo] = intervalOf(check, live, from, to);
+      // «sì, ma lascia le prenotazioni»: ogni campo occupa l'intervallo meno le proprie prenotazioni; il pezzo che contiene lo slot controllato e' quello della verifica
+      const piecesOf = (fieldId: string) => (skipped.length > 0 ? minusBookings([{ from: applyFrom, to: applyTo }], skipped.filter((b) => b.fieldId === fieldId)) : [{ from: applyFrom, to: applyTo }]);
+      const own = live.length === 1 ? piecesOf(live[0]!.fieldId) : [{ from: applyFrom, to: applyTo }];
+      const slotPiece = own.find((p) => p.from <= check.startAt && p.to >= check.endAt) ?? own[0] ?? { from: applyFrom, to: applyTo };
       await tx
         .update(availabilityChecks)
         .set({
           status: "ANSWERED",
           answer: "no",
           answeredAt: now,
-          occupiedFrom: applyFrom,
-          occupiedTo: applyTo,
+          occupiedFrom: slotPiece.from,
+          occupiedTo: slotPiece.to,
           reason: input.reason ?? null,
           channel: input.actor.channel,
         })
@@ -291,27 +316,44 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
         actorUserId: input.actor.userId,
         actorRole: input.actor.role,
         structureId: check.structureId,
-        payload: { answer: "no", channel: input.actor.channel, from: applyFrom, to: applyTo, reason: input.reason ?? null, fieldIds: live.map((l) => l.fieldId) },
+        payload: {
+          answer: "no",
+          channel: input.actor.channel,
+          from: slotPiece.from,
+          to: slotPiece.to,
+          reason: input.reason ?? null,
+          fieldIds: live.map((l) => l.fieldId),
+          ...(skipped.length > 0 ? { skipped: skipped.map((b) => b.id) } : {}),
+        },
       });
       c.after.push(() => finishCheckOp(check.id, "completed"));
       c.events.push({ type: "check.updated", structureId: check.structureId, checkId: check.id });
+      // le prenotazioni annullate davvero da questa «no» (non quelle elencate: potrebbero essere cambiate)
+      const cancelledIds = new Set<string>();
       for (const cand of live) {
-        await markBusy(c, {
-          fieldId: cand.fieldId,
-          structureId: check.structureId,
-          from: applyFrom,
-          to: applyTo,
-          kind: input.reason === "closure" ? "closed" : "busy",
-          source: "check_no",
-          // il codice del motivo non e' una nota: solo «Manutenzione» ha un testo da mostrare
-          note: input.reason === "maintenance" ? "Manutenzione" : undefined,
-          createdByUserId: input.actor.userId,
-          optionState: "unavailable",
-          actor: input.actor,
-        });
+        for (const piece of piecesOf(cand.fieldId)) {
+          const busy = await markBusy(c, {
+            fieldId: cand.fieldId,
+            structureId: check.structureId,
+            from: piece.from,
+            to: piece.to,
+            kind: input.reason === "closure" ? "closed" : "busy",
+            source: "check_no",
+            // il codice del motivo non e' una nota: solo «Manutenzione» ha un testo da mostrare
+            note: input.reason === "maintenance" ? "Manutenzione" : undefined,
+            createdByUserId: input.actor.userId,
+            optionState: "unavailable",
+            actor: input.actor,
+          });
+          for (const id of busy.conflictBookingIds) cancelledIds.add(id);
+        }
       }
       await queueGroupsAt(c, check);
-      return { status: "applied" } as AnswerCheckResult;
+      return {
+        status: "applied",
+        ...(cancelledIds.size > 0 ? { conflictBookingIds: [...cancelledIds] } : {}),
+        ...(skipped.length > 0 ? { skippedBookingIds: skipped.map((b) => b.id) } : {}),
+      } as AnswerCheckResult;
     }
 
     // yes: which field?

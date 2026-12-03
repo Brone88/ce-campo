@@ -479,7 +479,9 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     ]);
     const r1 = await say(s.gestoreId, "chiudiamo il 6 e il 7 per ferie", "gestore");
     const texts = textsOf(r1);
-    expect(texts).toEqual(expect.arrayContaining(["Chiusura della struttura", "Vale per tutti i campi.", "Motivo per il giocatore: «Ferie»", `C'è una prenotazione in questi orari (#${b.code}): la annullo e avviso il giocatore.`]));
+    expect(texts).toEqual(expect.arrayContaining(["Chiusura della struttura", "Vale per tutti i campi.", "Motivo per il giocatore: «Ferie»"]));
+    // T2 (+T4): l'elenco con codice, campo e orario
+    expect(texts.some((t) => t.startsWith(`In questi orari c'è una prenotazione:\n#${b.code} · `) && t.includes("Se confermi la annullo e avviso il giocatore."))).toBe(true);
     expect(texts.some((t) => t.startsWith("Da venerdì 26 giugno 2037 a sabato 27 giugno 2037 · tutto il giorno"))).toBe(true);
     const proposals = Object.values((await scopeOf(s.gestoreId)).agent.proposals) as Array<{ kind: string }>;
     expect(proposals.map((x) => x.kind)).toEqual(["closure"]);
@@ -685,7 +687,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
       },
     ]);
     await say(s.gestoreId, "sì", "gestore", "pwa", key);
-    expect(outputs[0]).toMatchObject({ status: "preview_changed", hint: expect.stringContaining("nuova conferma") });
+    expect(outputs[0]).toMatchObject({ status: "preview_changed", hint: expect.stringContaining("elenco già mostrato") });
     const [next] = await closureProposals(key);
     expect((outputs[0] as { proposal_id: string }).proposal_id).toBe(next!.id);
     expect(next!.id).not.toBe(first!.id);
@@ -719,7 +721,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const r = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "whatsapp", externalKey: key, input: { tap } });
     expect(r.plainText.split(CHANGED).length - 1).toBe(1);
     expect(r.plainText.indexOf(CHANGED)).toBeLessThan(r.plainText.indexOf("Chiusura della struttura"));
-    expect(r.plainText).toContain("Ci sono 2 prenotazioni in questi orari");
+    expect(r.plainText).toContain("In questi orari ci sono 2 prenotazioni:");
     expect(r.plainText).toContain("Confermi? Dimmi sì o no.");
     // the new buttons are registered, the old one is gone
     const pending = (await scopeOf(key)).agent.pending;

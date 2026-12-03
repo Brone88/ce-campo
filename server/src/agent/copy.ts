@@ -7,7 +7,7 @@
 import { FOOTBALL_TYPES } from "@cecampo/shared";
 import { brand as runtimeBrand } from "../config/env";
 import type { ClosureRun } from "../domain/closure";
-import { dayLabelY, hhmm } from "./format";
+import { dayLabelY, hhmm, slotLabel } from "./format";
 import { ASK_CANCEL_REASON, CONFLICT_CANCELLED, declineProposal, retryProposal } from "../channels/templates";
 
 export type AgentBrand = Pick<typeof runtimeBrand, "agentName" | "agentNameMid" | "alAgent" | "delAgent" | "conAgent" | "serviceName">;
@@ -15,9 +15,53 @@ export type AgentBrand = Pick<typeof runtimeBrand, "agentName" | "agentNameMid" 
 /** Risposta fissa alle richieste chiaramente fuori ambito (copy approvato, da non alterare). */
 export const OUT_OF_SCOPE = "Posso aiutarti solo con i campi e le prenotazioni!";
 
+/** Una prenotazione come la legge il gestore: «#K7P2 · Campo A · Sabato 6 dicembre · 19:00–20:30». */
+export interface OverwriteBooking {
+  code: string;
+  fieldName: string;
+  startAt: Date;
+  endAt: Date;
+}
+const bookingLine = (b: OverwriteBooking) => `#${b.code} · ${b.fieldName} · ${slotLabel(b.startAt, b.endAt)}`;
+
+/**
+ * Le prenotazioni che una modifica sovrascriverebbe (Trello #103): lo stesso elenco su app, WhatsApp e Telegram.
+ * T1-T6 approvati; si cambiano solo qui.
+ */
+export const OVERWRITE_COPY = {
+  /** Al massimo 5 righe, poi «e altre N». */
+  lines(list: OverwriteBooking[]): string[] {
+    const shown = list.slice(0, 5).map(bookingLine);
+    return list.length > 5 ? [...shown, `e altre ${list.length - 5}`] : shown;
+  },
+  /** T1 (un orario) e T2 (chiusura: «In questi orari…»); T4 in coda solo se, lasciando le prenotazioni, resterebbe qualcosa. */
+  question(list: OverwriteBooking[], scope: "slot" | "closure", leftAfterSkip: boolean): string {
+    const where = scope === "closure" ? "In questi orari" : "In questo orario";
+    const one = list.length === 1;
+    const head = one ? `${where} c'è una prenotazione:` : `${where} ci sono ${list.length} prenotazioni:`;
+    const ask = one ? "Se confermi la annullo e avviso il giocatore." : "Se confermi le annullo e avviso i giocatori.";
+    const keep = one ? "Oppure dimmi di lasciarla e registro il resto." : "Oppure dimmi di lasciarle e registro il resto.";
+    return [head, ...OVERWRITE_COPY.lines(list), ask, ...(leftAfterSkip ? [keep] : [])].join("\n");
+  },
+  /** T3 (testo gia in uso): dopo una scrittura che ha annullato le prenotazioni. */
+  cancelled: (n: number) =>
+    n === 1
+      ? "C'era già una prenotazione in questo orario: l'ho annullata e ho avvisato il giocatore."
+      : `C'erano già ${n} prenotazioni in questo orario: le ho annullate e ho avvisato i giocatori.`,
+  kept: (n: number) => (n === 1 ? "La prenotazione resta valida: il suo orario non è cambiato." : "Le prenotazioni restano valide: i loro orari non sono cambiati."),
+  nothingLeft: (n: number) =>
+    n === 1 ? "Tolto l'orario della prenotazione non resta nulla da registrare." : "Tolti gli orari delle prenotazioni non resta nulla da registrare.",
+  /** Le prenotazioni sono cambiate dopo la proposta: precede la nuova scheda. */
+  changed: "Le prenotazioni sono cambiate. Controlla l'elenco e conferma di nuovo.",
+  /** Descrizione del parametro `skip_booked` dei tre strumenti. */
+  skipParam: "Solo con proposal_id: true se il gestore, alla domanda di conferma, chiede di confermare ma di lasciare, saltare o non toccare le prenotazioni elencate (con qualsiasi parola). Mai su un sì semplice.",
+  /** Per il modello: l'elenco e gia in chat; che cosa vale come sì, come sì parziale, come dubbio. */
+  hint:
+    "elenco già mostrato: non ripeterlo. Sì esplicito → proposal_id. Se conferma ma chiede di lasciare, saltare o non toccare le prenotazioni (con qualsiasi parola) → proposal_id e skip_booked true. Se non è chiaro, chiedi.",
+};
+
 /** Chiusura di tutta la struttura in chat (Trello #82, D39): i testi stanno tutti qui. */
 const lcDay = (d: Date) => dayLabelY(d).toLowerCase();
-const listMax = (items: string[], max: number) => (items.length <= max ? items.join(", ") : `${items.slice(0, max).join(", ")} e altre ${items.length - max}`);
 export const CLOSURE_COPY = {
   title: "Chiusura della struttura",
   confirmButton: "Chiudi la struttura",
@@ -37,14 +81,11 @@ export const CLOSURE_COPY = {
   },
   noFields: "La struttura non ha campi attivi: non c'è nulla da chiudere.",
   /** La conferma e' stata rifiutata perche' le prenotazioni da annullare non sono piu quelle mostrate: precede la nuova proposta. */
-  bookingsChanged: "Le prenotazioni sono cambiate. Controlla l'elenco e conferma di nuovo.",
+  bookingsChanged: OVERWRITE_COPY.changed,
   noBookings: "Nessuna prenotazione in questi orari.",
-  bookingsInfo: (codes: string[]) =>
-    codes.length === 0
-      ? CLOSURE_COPY.noBookings
-      : codes.length === 1
-        ? `C'è una prenotazione in questi orari (#${codes[0]}): la annullo e avviso il giocatore.`
-        : `Ci sono ${codes.length} prenotazioni in questi orari (${listMax(codes.map((c) => `#${c}`), 5)}): le annullo e avviso i giocatori.`,
+  /** T2 (+T4): l'elenco con codice, campo e orario di ogni prenotazione. */
+  bookingsInfo: (list: OverwriteBooking[], leftAfterSkip = false) =>
+    list.length === 0 ? CLOSURE_COPY.noBookings : OVERWRITE_COPY.question(list, "closure", leftAfterSkip),
   reopenButton: "Riapri la struttura",
   reopenTitle: "Struttura riaperta",
   reopenInfo: "Le prenotazioni annullate con la chiusura restano annullate.",
@@ -57,7 +98,7 @@ export const CLOSURE_COPY = {
   doneBookings: (n: number) =>
     n === 1 ? "C'era una prenotazione in questi orari: l'ho annullata e ho avvisato il giocatore." : `C'erano ${n} prenotazioni in questi orari: le ho annullate e ho avvisato i giocatori.`,
   toolDescription:
-    "Chiusura di TUTTA la struttura (tutti i campi) per uno o più giorni o fasce (es. «dal 24 al 26 siamo chiusi», «domani chiudiamo dalle 14»), con un motivo facoltativo che il giocatore legge come motivo dell'annullamento. Prima chiamata: PROPONE i giorni e mostra le prenotazioni che verrebbero annullate (non scrive nulla). Con proposal_id e conferma esplicita nel messaggio: chiude e annulla quelle prenotazioni avvisando i giocatori. In chat una chiusura è sempre di tutta la struttura; per l'occupazione di un solo campo usa record_external_event. days = un elemento per giorno (date YYYY-MM-DD; from_time e to_time HH:MM solo se non chiude tutta la giornata, entrambi o nessuno: senza orari vale dall'apertura alla chiusura della struttura). note = motivo breve, riportato così com'è («Ferie»), solo se il gestore lo ha detto. structure = nome o id della struttura, solo se il gestore ne ha più d'una.",
+    "Chiusura di TUTTA la struttura (tutti i campi) per uno o più giorni o fasce (es. «dal 24 al 26 siamo chiusi», «domani chiudiamo dalle 14»), con un motivo facoltativo che il giocatore legge come motivo dell'annullamento. Prima chiamata: PROPONE i giorni e mostra le prenotazioni che verrebbero annullate (non scrive nulla). Con proposal_id e conferma esplicita nel messaggio: chiude e annulla quelle prenotazioni avvisando i giocatori; con skip_booked true (il gestore ha chiesto di lasciarle) chiude tutto tranne gli orari delle prenotazioni, che restano valide. In chat una chiusura è sempre di tutta la struttura; per l'occupazione di un solo campo usa record_external_event. days = un elemento per giorno (date YYYY-MM-DD; from_time e to_time HH:MM solo se non chiude tutta la giornata, entrambi o nessuno: senza orari vale dall'apertura alla chiusura della struttura). note = motivo breve, riportato così com'è («Ferie»), solo se il gestore lo ha detto. structure = nome o id della struttura, solo se il gestore ne ha più d'una.",
 };
 
 /** Avvisi attivi (Trello #63) nel testo dei canali senza widget: una riga per avviso. */
@@ -186,8 +227,6 @@ export function copy(b: AgentBrand = runtimeBrand) {
       registerNow: "Registra subito la variazione per mantenere aggiornate le ricerche.",
       noNeedReinsert: "Non serve reinserire l’evento nel calendario.",
       calendarAlreadyUpdated: "Il calendario è già aggiornato.",
-      /** Una «no» con l'intervallo sopra una prenotazione non si registra (Trello #103): il gestore guarda il calendario. */
-      bookingInSlot: "In questo orario c'è una prenotazione. Controlla il calendario.",
       chooseField: "Quale campo è libero?",
       invalidField: "Quel campo non è tra quelli della verifica.",
       fieldTaken: "Quel campo non è più disponibile.",
@@ -305,6 +344,7 @@ export function systemPrompt(
     "Per un’occupazione esterna proponi prima l’interpretazione (record_external_event), poi attendi la conferma del gestore. Non registrare mai direttamente.",
     "Frasi colloquiali come «hanno prenotato il campo B», «il 2 è occupato», «l’ho dato a Marco» indicano un’occupazione esterna: campo e orario possono venire dal contesto della conversazione (per esempio l’orario appena letto con free_slots_query); se sono ambigui chiedi quale. Se c’è una verifica in attesa (le trovi nel contesto) per quell’orario e il campo nominato è l’UNICO campo di quella verifica, la frase è la risposta NO: answer_check no con l’intervallo. Se la verifica riguarda anche altri campi, non rispondere NO (li segneresti tutti occupati): usa record_external_event solo sul campo nominato, oppure chiedi. Senza verifiche usa record_external_event (proposta e conferma, come sopra). Non dire mai di aver segnato, registrato, inviato o liberato qualcosa se lo strumento non ha confermato l’esito (status done, applied o sent): con una proposta in attesa di’ che aspetti la conferma. Descrivi il calendario con le stesse etichette delle schede: «Da verificare» non è «libero».",
     "Quando il gestore dice che la struttura è chiusa («domani siamo chiusi», «chiudiamo il 24 e il 25 per ferie») proponi close_structure: una chiusura in chat è SEMPRE dell'intera struttura, tutti i campi, non di un campo solo. Passa un elemento per giorno e, se il gestore ha detto il motivo, una nota breve («Ferie»): il giocatore la legge così com'è. Gli orari (from_time, to_time) solo se non chiude tutta la giornata. Non eseguire mai senza conferma: la scheda mostra le prenotazioni che verrebbero annullate e il gestore conferma col pulsante. record_external_event resta solo per le occupazioni di un campo.",
+    "Se un'occupazione, un «no» con un intervallo o una chiusura copre prenotazioni, lo strumento NON scrive: le elenca e chiede conferma (l'elenco è già in chat, non ripeterlo). Un sì esplicito → richiama lo strumento con proposal_id. Se il gestore conferma ma chiede di lasciare, saltare o non toccare le prenotazioni (con qualsiasi parola) → richiamalo con proposal_id e skip_booked true: si registra tutto tranne gli orari delle prenotazioni, che restano valide. Mai skip_booked su un sì semplice, mai una conferma semplice se il gestore ha chiesto di lasciare le prenotazioni. Se la risposta non è chiara, chiedi.",
     "Per riaprire usa remove_external_event: la scheda della chiusura ha il pulsante «Riapri la struttura».",
     "Deleghe e revoche: mostra sempre l’anteprima (preview_delegation) e attendi la conferma esplicita. Non confermare mai al posto del gestore.",
     "Per rispondere a una verifica (answer_check) usa solo quello che il gestore ha detto; per un NO chiedi l’intervallo realmente occupato se non lo ha indicato.",

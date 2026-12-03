@@ -26,7 +26,9 @@ import {
   requestMove,
   closeStructure,
   groupRuns,
+  previewCheckNo,
   previewClosure,
+  previewExternalEvents,
   reopenClosure,
   recordExternalEvent,
   revokeDelegation,
@@ -42,7 +44,8 @@ import { conflictConfirmText, otherReasonContext } from "../channels/templates";
 import { resolvePreferredChannel } from "../domain/channels";
 import { bookingNoticeFor } from "../channels/booking-notice";
 import { requestBookingNotice } from "../domain/arbitration";
-import { CLOSURE_COPY } from "./copy";
+import { CLOSURE_COPY, OVERWRITE_COPY } from "./copy";
+import { OPTIONS_STALE_MS } from "./option-reply";
 import { buildStructureList, loadCatalog } from "../domain/catalog";
 import { dayLabel, euro, hhmm, slotLabel } from "./format";
 import { draftToSearch } from "./draft";
@@ -70,6 +73,8 @@ export function authKeyOf(command: ChatCommand, args: Record<string, unknown>): 
       return `alt:${s("bookingId")}:${s("fieldId")}`;
     case "external_confirm":
       return `external:${s("proposalId")}`;
+    case "check_no_confirm":
+      return `checkno:${s("proposalId")}`;
     case "closure_confirm":
       return `closure:${s("proposalId")}`;
     case "delegation_confirm":
@@ -669,15 +674,65 @@ export function intervalPicker(t: TurnCtx, check: { id: string; fieldName: strin
   };
 }
 
-/** Canali dove una «no» con l'intervallo sopra una prenotazione e' rifiutata (`ifUnbooked`): per ora solo l'app; estendibile qui. */
-export const protectsBookings = (t: TurnCtx): boolean => t.channel === "pwa";
+/** Le prenotazioni di una proposta come le legge il modello: gia mostrate in chat, che non le ripeta. */
+const forModel = (list: Array<{ code: string; fieldName: string; startAt: Date; endAt: Date }>, leftAfterSkip = true) => ({
+  bookings_to_cancel: list.map((b) => ({ code: b.code, field: b.fieldName, slot: slotLabel(b.startAt, b.endAt) })),
+  can_skip_booked: leftAfterSkip,
+  hint: OVERWRITE_COPY.hint,
+});
+
+/**
+ * Chi autorizza la scrittura (Trello #103, D43). Conferma piena (le prenotazioni si annullano): serve il «sì» visto dal codice
+ * (`t.authorized`), mai il solo modello. Conferma parziale (`skipBooked`: nessuna prenotazione si annulla) basta la lettura del
+ * modello, ma solo se la proposta esiste con prenotazioni e codice, e' di un turno precedente, ha meno di 30 minuti e la risposta
+ * e' scritta a mano (non un tocco). Restituisce `authorization_required` oppure null.
+ */
+export function overwriteAuth(t: TurnCtx, key: string, p: { bookings?: number; previewToken?: string; createdAt: string } | undefined, skipBooked: boolean): string | null {
+  if (!skipBooked) return requireAuth(t, key);
+  const denied = "authorization_required";
+  if (!p || !((p.bookings ?? 0) > 0) || !p.previewToken) return denied;
+  const made = Date.parse(p.createdAt);
+  if (!(made < t.now.getTime())) return denied; // il modello non propone e conferma nello stesso turno
+  if (!(t.now.getTime() - made < OPTIONS_STALE_MS)) return denied;
+  if (t.typed !== true) return denied; // un tocco non e' una lettura del modello
+  return null;
+}
 
 const REASON_MAP = { external: "external", maintenance: "maintenance", closure: "closure" } as const;
 
+type AnswerCheckOut = {
+  status: string;
+  ok: boolean;
+  text: string;
+  done?: boolean;
+  choices?: Array<{ field_id: string; name: string }>;
+  /** La «no» va sopra prenotazioni: nulla e' scritto, la proposta aspetta la risposta del gestore. */
+  proposal_id?: string;
+  bookings_to_cancel?: Array<{ code: string; field: string; slot: string }>;
+  can_skip_booked?: boolean;
+  hint?: string;
+};
+
 export async function answerCheckCmd(
   t: TurnCtx,
-  p: { checkId: string; answer: "yes" | "no"; fieldId?: string; busyFrom?: Date; busyTo?: Date; reason?: keyof typeof REASON_MAP; idempotencyKey?: string; noInterval?: boolean; ifUnanswered?: boolean; ifUnbooked?: boolean },
-): Promise<{ status: string; ok: boolean; text: string; done?: boolean; choices?: Array<{ field_id: string; name: string }> }> {
+  p: {
+    checkId: string;
+    answer: "yes" | "no";
+    fieldId?: string;
+    busyFrom?: Date;
+    busyTo?: Date;
+    reason?: keyof typeof REASON_MAP;
+    idempotencyKey?: string;
+    noInterval?: boolean;
+    ifUnanswered?: boolean;
+    /** Canali dell'agente: sopra prenotazioni non scrive senza il codice dell'elenco mostrato; elenca e chiede. */
+    requirePreview?: boolean;
+    previewToken?: string;
+    skipBooked?: boolean;
+    /** Gia passata dalla proposta senza prenotazioni: non si ripropone un'altra volta. */
+    retried?: boolean;
+  },
+): Promise<AnswerCheckOut> {
   const res = await t.meter.domain(() =>
     domainCommands.answerCheck({
       checkId: p.checkId,
@@ -687,7 +742,7 @@ export async function answerCheckCmd(
       busyTo: p.busyTo,
       reason: p.reason ? REASON_MAP[p.reason] : undefined,
       ifUnanswered: p.ifUnanswered,
-      ifUnbooked: p.ifUnbooked,
+      ...(p.answer === "no" && p.requirePreview ? { requirePreview: true, previewToken: p.previewToken, skipBooked: p.skipBooked } : {}),
       actor: actorOf(t),
       idempotencyKey: p.idempotencyKey,
     }),
@@ -737,20 +792,196 @@ export async function answerCheckCmd(
       note(t, "Il gestore ha risposto No a una verifica scrivendo «no»: registrato senza intervallo occupato; se lo scrive, usa record_external_event.");
       return { status: res.status, ok: true, text: NO_RECORDED };
     }
-    t.widgets.push({ type: "result_card", state: "external", title: t.c.title.calendarUpdated, subtitle: t.c.text.noNeedReinsert });
+    // T3 / T5 dicono quello che e successo davvero, non quello che la proposta elencava
+    const nCancelled = res.conflictBookingIds?.length ?? 0;
+    const nKept = res.skippedBookingIds?.length ?? 0;
+    const resultDetails = [...(nKept > 0 ? [OVERWRITE_COPY.kept(nKept)] : []), ...(nCancelled > 0 ? [OVERWRITE_COPY.cancelled(nCancelled)] : [])];
+    t.widgets.push({
+      type: "result_card",
+      state: "external",
+      title: t.c.title.calendarUpdated,
+      subtitle: t.c.text.noNeedReinsert,
+      ...(resultDetails.length ? { details: resultDetails } : {}),
+    });
     note(t, "Il gestore ha risposto No a una verifica e ha registrato l'intervallo occupato.");
     return { status: res.status, ok: true, text: t.c.title.calendarUpdated };
   }
-  // l'intervallo copre una prenotazione: nulla e' registrato, il selettore resta e il gestore guarda il calendario
-  if (res.status === "rejected" && res.reason === "slot_booked") return { status: "slot_booked", ok: false, text: t.c.text.bookingInSlot, done: false };
+  // l'intervallo copre prenotazioni (Trello #103): nulla e' scritto; si elencano e si chiede, la scrittura segue la risposta
+  if (res.status === "rejected" && (res.reason === "preview_required" || res.reason === "preview_changed") && !p.retried) {
+    const [check] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, p.checkId));
+    if (check) {
+      return proposeCheckNo(t, {
+        checkId: p.checkId,
+        from: p.busyFrom ?? check.startAt,
+        to: p.busyTo ?? check.endAt,
+        reason: p.reason,
+        ifUnanswered: p.ifUnanswered,
+        changed: Boolean(p.previewToken),
+      });
+    }
+  }
   return { status: res.status, ok: false, text: t.c.text.stale };
 }
 
-export async function confirmExternal(t: TurnCtx, proposalId: string): Promise<{ ok: boolean; text: string }> {
+/**
+ * «No» con l'intervallo sopra prenotazioni (Trello #103, D43): anteprima, proposta con il codice dell'elenco e le due azioni.
+ * Senza prenotazioni scrive subito (come prima). `changed`: l'elenco e' cambiato dopo una proposta precedente.
+ */
+export async function proposeCheckNo(
+  t: TurnCtx,
+  p: { checkId: string; from: Date; to: Date; reason?: keyof typeof REASON_MAP; ifUnanswered?: boolean; changed?: boolean },
+): Promise<AnswerCheckOut> {
+  const stale: AnswerCheckOut = { status: "stale", ok: false, text: t.c.text.stale, done: false };
+  const pv = await t.meter.domain(() => previewCheckNo({ checkId: p.checkId, busyFrom: p.from, busyTo: p.to, actor: actorOf(t) }));
+  if (pv.status !== "applied") return stale;
+  const list = pv.bookings ?? [];
+  if (list.length === 0) {
+    return answerCheckCmd(t, { checkId: p.checkId, answer: "no", busyFrom: p.from, busyTo: p.to, reason: p.reason, ifUnanswered: p.ifUnanswered, requirePreview: true, retried: true });
+  }
+  // una sola proposta aperta per verifica: la nuova sostituisce la vecchia (la sua azione risponde «non piu disponibile»)
+  for (const [oldId, q] of Object.entries(t.conv.scope.proposals)) {
+    if (q.kind === "check_no" && q.checkId === p.checkId) {
+      delete t.conv.scope.proposals[oldId];
+      dropConsumed(t, `checkno:${oldId}`);
+    }
+  }
+  const id = newId();
+  t.conv.scope.proposals[id] = {
+    kind: "check_no",
+    id,
+    checkId: p.checkId,
+    from: p.from.toISOString(),
+    to: p.to.toISOString(),
+    ...(p.reason ? { reason: p.reason } : {}),
+    ...(p.ifUnanswered ? { ifUnanswered: true } : {}),
+    ...(pv.previewToken ? { previewToken: pv.previewToken } : {}),
+    bookings: list.length,
+    createdAt: new Date().toISOString(),
+  };
+  if (p.changed) t.widgets.push({ type: "info", text: OVERWRITE_COPY.changed });
+  t.widgets.push(
+    { type: "info", text: OVERWRITE_COPY.question(list, "slot", pv.leftAfterSkip !== false) },
+    {
+      type: "actions",
+      actions: [
+        t.act(t.c.label.registerUnavailable, "primary", "check_no_confirm", { proposalId: id }, { yes: true }),
+        t.act(t.c.label.cancel, "ghost", "proposal_cancel", { proposalId: id }, { no: true }),
+      ],
+    },
+  );
+  return { status: "confirmation_requested", ok: false, done: false, text: "", proposal_id: id, ...forModel(list, pv.leftAfterSkip !== false) };
+}
+
+/**
+ * Conferma della «no» proposta: piena (le prenotazioni si annullano, serve il «sì» visto dal codice) o parziale
+ * (`skipBooked`, vedi `overwriteAuth`). Se l'elenco e' cambiato la proposta si ritira e ne nasce una nuova (id nuovo).
+ */
+export async function confirmCheckNo(
+  t: TurnCtx,
+  proposalId: string,
+  opts: { skipBooked?: boolean } = {},
+): Promise<{ ok: boolean; text: string; reproposed?: AnswerCheckOut }> {
+  const stale = { ok: false, text: t.c.text.stale };
+  const p = t.conv.scope.proposals[proposalId];
+  if (!p || p.kind !== "check_no") return stale;
+  if (overwriteAuth(t, `checkno:${proposalId}`, p, opts.skipBooked === true)) return stale;
+  const r = await answerCheckCmd(t, {
+    checkId: p.checkId,
+    answer: "no",
+    busyFrom: new Date(p.from),
+    busyTo: new Date(p.to),
+    reason: p.reason as keyof typeof REASON_MAP | undefined,
+    ifUnanswered: p.ifUnanswered,
+    requirePreview: true,
+    previewToken: p.previewToken,
+    skipBooked: opts.skipBooked === true,
+    idempotencyKey: `chat:checkno:${proposalId}`,
+  });
+  if (r.status === "confirmation_requested") {
+    // l'elenco e' cambiato: la proposta vecchia e' gia stata sostituita da quella nuova
+    delete t.conv.scope.proposals[proposalId];
+    dropConsumed(t, `checkno:${proposalId}`);
+    return { ok: false, text: "", reproposed: r };
+  }
+  if (r.status === "applied" || r.status === "duplicate" || r.status === "stale") {
+    delete t.conv.scope.proposals[proposalId];
+    dropConsumed(t, `checkno:${proposalId}`);
+    // la verifica e' chiusa: i suoi «sì / no» e il selettore non devono rispondere ancora
+    if (r.ok) for (const [id, a] of Object.entries(t.conv.scope.pending)) if ((a.command === "check_answer" || a.command === "check_busy_confirm") && a.args.checkId === p.checkId) delete t.conv.scope.pending[id];
+  }
+  return { ok: r.ok, text: r.text };
+}
+
+/** Esito di `proposeExternal`: gli stessi oggetti che lo strumento `record_external_event` restituisce al modello. */
+export type ExternalProposeResult =
+  | { status: "invalid_interval" }
+  | ({ status: "confirmation_requested"; proposal_id: string; field: string; from: string; to: string } & Partial<ReturnType<typeof forModel>>);
+
+/**
+ * Propone l'occupazione di un campo: anteprima, proposta salvata CON il codice dell'elenco (la conferma lo rimanda al server),
+ * scheda e le tre azioni di sempre. Con prenotazioni sull'intervallo la frase «Registra subito…» lascia il posto all'elenco (T1, T4).
+ * `changed`: l'elenco e' cambiato dopo una proposta precedente.
+ */
+export async function proposeExternal(
+  t: TurnCtx,
+  p: { field: { id: string; name: string; structureId: string }; from: Date; to: Date; note?: string; changed?: boolean },
+): Promise<ExternalProposeResult> {
+  const preview = await t.meter.domain(() =>
+    previewExternalEvents({ structureId: p.field.structureId, fieldId: p.field.id, ranges: [{ from: p.from, to: p.to }], actor: actorOf(t) }),
+  );
+  if (preview.status !== "applied") return { status: "invalid_interval" };
+  const list = preview.bookings ?? [];
+  const id = newId();
+  t.conv.scope.proposals[id] = {
+    kind: "external",
+    id,
+    structureId: p.field.structureId,
+    fieldId: p.field.id,
+    from: p.from.toISOString(),
+    to: p.to.toISOString(),
+    note: p.note,
+    // il codice vale anche con l'elenco vuoto: una prenotazione arrivata dopo la proposta fa rifare la domanda
+    ...(preview.previewToken ? { previewToken: preview.previewToken } : {}),
+    bookings: list.length,
+    createdAt: new Date().toISOString(),
+  };
+  if (p.changed) t.widgets.push({ type: "info", text: OVERWRITE_COPY.changed });
+  t.widgets.push(
+    {
+      type: "result_card",
+      state: "external",
+      title: p.field.name,
+      subtitle: slotLabel(p.from, p.to),
+      ...(p.note ? { details: [p.note] } : {}),
+      refs: { fieldId: p.field.id },
+    },
+    { type: "info", text: list.length > 0 ? OVERWRITE_COPY.question(list, "slot", preview.leftAfterSkip !== false) : t.c.text.registerNow },
+    {
+      type: "actions",
+      actions: [
+        t.act(`Sì, fino alle ${hhmm(p.to)}`, "secondary", "external_confirm", { proposalId: id }, { yes: true }),
+        t.act(t.c.label.changeDuration, "ghost", "external_change_duration", { proposalId: id }, { no: true }),
+        t.act(t.c.label.confirmExternal, "primary", "external_confirm", { proposalId: id }),
+      ],
+    },
+  );
+  return { status: "confirmation_requested", proposal_id: id, field: p.field.name, from: p.from.toISOString(), to: p.to.toISOString(), ...(list.length > 0 ? forModel(list, preview.leftAfterSkip !== false) : {}) };
+}
+
+/**
+ * Conferma dell'occupazione: piena o parziale (`skipBooked`, vedi `overwriteAuth`). Se le prenotazioni non sono piu quelle
+ * dell'elenco mostrato non scrive: la proposta si ritira e ne nasce una nuova. `nothingLeft`: tolte le prenotazioni non resta
+ * nulla, la proposta resta.
+ */
+export async function confirmExternal(
+  t: TurnCtx,
+  proposalId: string,
+  opts: { skipBooked?: boolean } = {},
+): Promise<{ ok: boolean; text: string; reproposed?: Extract<ExternalProposeResult, { status: "confirmation_requested" }>; nothingLeft?: boolean }> {
   const stale = { ok: false, text: t.c.text.stale };
   const p = t.conv.scope.proposals[proposalId];
   if (!p || p.kind !== "external") return stale;
-  const denied = requireAuth(t, `external:${proposalId}`);
+  const denied = overwriteAuth(t, `external:${proposalId}`, p, opts.skipBooked === true);
   if (denied) return stale;
   const r = await t.meter.domain(() =>
     recordExternalEvent({
@@ -759,6 +990,9 @@ export async function confirmExternal(t: TurnCtx, proposalId: string): Promise<{
       from: new Date(p.from),
       to: new Date(p.to),
       note: p.note,
+      requirePreview: true,
+      previewToken: p.previewToken,
+      skipBooked: opts.skipBooked === true,
       actor: actorOf(t),
       idempotencyKey: `chat:ext:${proposalId}`,
     }),
@@ -769,18 +1003,31 @@ export async function confirmExternal(t: TurnCtx, proposalId: string): Promise<{
     dropConsumed(t, `external:${proposalId}`);
     return { ok: true, text: t.c.text.stale };
   }
+  if (r.status === "rejected" && (r.reason === "preview_changed" || r.reason === "preview_required")) {
+    // niente e' stato scritto: la proposta (e la sua conferma) escono, la nuova elenca le prenotazioni di adesso
+    delete t.conv.scope.proposals[proposalId];
+    dropConsumed(t, `external:${proposalId}`);
+    const f = (await gestoreFields(t.user.structureIds)).find((x) => x.id === p.fieldId);
+    if (!f) return stale;
+    const again = await proposeExternal(t, { field: f, from: new Date(p.from), to: new Date(p.to), note: p.note, changed: true });
+    if (again.status !== "confirmation_requested") return stale;
+    return { ok: false, text: "", reproposed: again };
+  }
+  if (r.status === "rejected" && r.reason === "nothing_left") return { ok: false, text: OVERWRITE_COPY.nothingLeft(p.bookings ?? 1), nothingLeft: true };
   if (r.status !== "applied") return { ok: false, text: `${t.c.text.stale} (${r.reason ?? r.status})` };
   delete t.conv.scope.proposals[proposalId];
   dropConsumed(t, `external:${proposalId}`);
   await attachGestoreOp(t, { child: "external_event" });
   const f = (await gestoreFields(t.user.structureIds)).find((x) => x.id === p.fieldId);
+  const kept = r.skippedBookingIds?.length ?? 0;
+  const cancelled = r.conflictBookingIds?.length ?? 0;
   t.widgets.push({
     type: "result_card",
     state: "external",
     title: t.c.title.registeredShared,
     subtitle: `${f?.name ?? ""} · ${slotLabel(new Date(p.from), new Date(p.to))}`.trim(),
     refs: { eventId: r.eventId, fieldId: p.fieldId },
-    ...(r.conflictBookingIds?.length ? { details: [r.conflictBookingIds.length === 1 ? "C'era già una prenotazione in questo orario: l'ho annullata e ho avvisato il giocatore." : `C'erano già ${r.conflictBookingIds.length} prenotazioni in questo orario: le ho annullate e ho avvisato i giocatori.`] } : {}),
+    ...(kept > 0 ? { details: [OVERWRITE_COPY.kept(kept)] } : cancelled > 0 ? { details: [OVERWRITE_COPY.cancelled(cancelled)] } : {}),
     actions: [t.navAction(t.c.label.viewEvent, `calendar:${p.fieldId}:${p.from}`)],
   });
   note(t, `Il gestore ha confermato un'occupazione esterna (${f?.name ?? "campo"}).`);
@@ -797,8 +1044,7 @@ export type ClosureProposeResult =
       proposal_id: string;
       structure: string;
       ranges: Array<{ from: string; to: string }>;
-      bookings_to_cancel: Array<{ code: string; field: string; slot: string }>;
-    };
+    } & ReturnType<typeof forModel>;
 
 /**
  * Propone la chiusura: anteprima, proposta salvata CON il token dell'anteprima (la conferma lo rimanda al server) e widget.
@@ -830,6 +1076,7 @@ export async function proposeClosure(
     ranges,
     note: p.note,
     ...(preview.previewToken ? { previewToken: preview.previewToken } : {}),
+    bookings: cancelled.length,
     createdAt: new Date().toISOString(),
   };
   const runs = groupRuns(p.ranges, row ?? { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" });
@@ -842,7 +1089,7 @@ export async function proposeClosure(
       ...(p.showName ? { subtitle: p.structure.name } : {}),
       details: [...CLOSURE_COPY.runLines(runs, CLOSURE_COPY.runLine), CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(p.note)],
     },
-    { type: "info", text: CLOSURE_COPY.bookingsInfo(cancelled.map((b) => b.code)) },
+    { type: "info", text: CLOSURE_COPY.bookingsInfo(cancelled, preview.leftAfterSkip !== false) },
     {
       type: "actions",
       actions: [
@@ -856,7 +1103,7 @@ export async function proposeClosure(
     proposal_id: id,
     structure: p.structure.name,
     ranges,
-    bookings_to_cancel: cancelled.map((b) => ({ code: b.code, field: b.fieldName, slot: slotLabel(b.startAt, b.endAt) })),
+    ...forModel(cancelled, preview.leftAfterSkip !== false),
   };
 }
 
@@ -868,11 +1115,12 @@ export async function proposeClosure(
 export async function confirmClosure(
   t: TurnCtx,
   proposalId: string,
-): Promise<{ ok: boolean; text: string; nothingToClose?: boolean; reproposed?: Extract<ClosureProposeResult, { status: "confirmation_requested" }> }> {
+  opts: { skipBooked?: boolean } = {},
+): Promise<{ ok: boolean; text: string; nothingToClose?: boolean; nothingLeft?: boolean; reproposed?: Extract<ClosureProposeResult, { status: "confirmation_requested" }> }> {
   const stale = { ok: false, text: t.c.text.stale };
   const p = t.conv.scope.proposals[proposalId];
   if (!p || p.kind !== "closure") return stale;
-  const denied = requireAuth(t, `closure:${proposalId}`);
+  const denied = overwriteAuth(t, `closure:${proposalId}`, p, opts.skipBooked === true);
   if (denied) return stale;
   const r = await t.meter.domain(() =>
     closeStructure({
@@ -880,6 +1128,7 @@ export async function confirmClosure(
       ranges: p.ranges.map((x) => ({ from: new Date(x.from), to: new Date(x.to) })),
       note: p.note,
       previewToken: p.previewToken,
+      skipBooked: opts.skipBooked === true,
       actor: actorOf(t),
       idempotencyKey: `chat:closure:${proposalId}`,
     }),
@@ -908,11 +1157,13 @@ export async function confirmClosure(
     if (again.status !== "confirmation_requested") return stale;
     return { ok: false, text: CLOSURE_COPY.bookingsChanged, reproposed: again };
   }
+  if (r.status === "rejected" && r.reason === "nothing_left") return { ok: false, text: OVERWRITE_COPY.nothingLeft(p.bookings ?? 1), nothingLeft: true };
   if (r.status !== "applied") return { ok: false, text: `${t.c.text.stale} (${r.reason ?? r.status})` };
   delete t.conv.scope.proposals[proposalId];
   dropConsumed(t, `closure:${proposalId}`);
   await attachGestoreOp(t, { child: "external_event" });
   const n = r.conflictBookingIds?.length ?? 0;
+  const kept = r.skippedBookingIds?.length ?? 0;
   const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, p.structureId));
   const runs = groupRuns(p.ranges.map((x) => ({ from: new Date(x.from), to: new Date(x.to) })), st ?? { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" });
   const anyField = (await gestoreFields(t.user.structureIds)).find((x) => x.structureId === p.structureId);
@@ -921,10 +1172,10 @@ export async function confirmClosure(
     state: "external",
     title: CLOSURE_COPY.doneTitle,
     subtitle: CLOSURE_COPY.doneSubtitle(runs, CLOSURE_COPY.runLine),
-    ...(n > 0 ? { details: [CLOSURE_COPY.doneBookings(n)] } : {}),
+    ...(kept > 0 ? { details: [OVERWRITE_COPY.kept(kept)] } : n > 0 ? { details: [CLOSURE_COPY.doneBookings(n)] } : {}),
     ...(anyField ? { actions: [t.navAction(t.c.label.viewEvent, `calendar:${anyField.id}:${p.ranges[0]!.from}`)] } : {}),
   });
-  note(t, `Il gestore ha chiuso la struttura. Prenotazioni annullate: ${n}.`);
+  note(t, `Il gestore ha chiuso la struttura. Prenotazioni annullate: ${n}${kept > 0 ? `; lasciate valide: ${kept}` : ""}.`);
   return { ok: true, text: CLOSURE_COPY.doneTitle };
 }
 
@@ -1380,7 +1631,7 @@ export async function executeCommand(
       const answer = s("answer") === "yes" ? "yes" : "no";
       if (answer === "no" && args.immediate === true) {
         // «no» scritto: si registra subito (come il tocco su «No, occupato»), l'intervallo si dà dopo se si vuole
-        const r = await answerCheckCmd(t, { checkId: s("checkId"), answer: "no", noInterval: true, idempotencyKey: extra.actionId ? `chat:${extra.actionId}` : undefined });
+        const r = await answerCheckCmd(t, { checkId: s("checkId"), answer: "no", noInterval: true, requirePreview: true, idempotencyKey: extra.actionId ? `chat:${extra.actionId}` : undefined });
         return { text: r.text, done: r.done ?? r.ok };
       }
       if (answer === "no") {
@@ -1421,13 +1672,15 @@ export async function executeCommand(
         reason: inp.reason ?? "external",
         // portal only; pickers saved before this flag existed (and WhatsApp/Telegram) keep or get the right rule
         ...(t.channel === "pwa" && args.retract !== true ? { ifUnanswered: true } : {}),
-        ...(protectsBookings(t) ? { ifUnbooked: true } : {}),
+        requirePreview: true,
         idempotencyKey: extra.actionId ? `chat:${extra.actionId}` : undefined,
       });
       return { text: r.text, done: r.ok };
     }
     case "external_confirm":
-      return confirmExternal(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
+      return confirmExternal(t, s("proposalId")).then((r) => ({ text: r.reproposed ? "" : r.text, done: r.ok }));
+    case "check_no_confirm":
+      return confirmCheckNo(t, s("proposalId")).then((r) => ({ text: r.reproposed ? "" : r.text, done: r.ok }));
     case "external_change_duration":
       return { text: "Fino a che ora? Scrivimi l’orario di fine." };
     case "external_release":

@@ -27,6 +27,11 @@ export interface AnswerCheckInput {
   ifUnanswered?: boolean;
   /** For "no": refuse (`rejected`, reason `slot_booked`, nothing written, key not used up) when a booking is on the interval the «no» would busy. Ignored for "yes". */
   ifUnbooked?: boolean;
+  /** For "no" (agent channels, Trello #103): with bookings on the interval, write only with the token of exactly those (`preview_required` / `preview_changed`). */
+  requirePreview?: boolean;
+  previewToken?: string;
+  /** For "no", with the token: busy everything except the times of the listed bookings, which stay valid. */
+  skipBooked?: boolean;
   actor: Actor;
   idempotencyKey?: string;
 }
@@ -45,6 +50,10 @@ export type AnswerCheckResult = CommandResult & {
   needsField?: NeedsField;
   /** The «sì» booked the slot on the spot and no `booking.notice` goes out: the reply to the «sì» is the notice. */
   booked?: { bookingId: string };
+  /** A «no» over bookings: the ones it really cancelled. */
+  conflictBookingIds?: string[];
+  /** A partial «no»: the bookings left valid. */
+  skippedBookingIds?: string[];
 };
 
 export interface ReportConflictInput {
