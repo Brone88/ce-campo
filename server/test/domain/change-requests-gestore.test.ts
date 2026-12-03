@@ -60,7 +60,7 @@ describe.skipIf(!hasDb)("richieste di spostamento del gestore (Trello #79/#80 S7
   }
   type X = Awaited<ReturnType<typeof booked>>;
   const ask = (x: X, start: Date, extra: { fieldId?: string; note?: string; idempotencyKey?: string } = {}) =>
-    requestMove({ bookingId: x.b.id, startAt: start, actor: gestoreActor(x.s.gestoreId), ...extra });
+    requestMove({ bookingId: x.b.id, startAt: start, oldSlot: { outcome: "open" }, actor: gestoreActor(x.s.gestoreId), ...extra });
   const answerAsPlayer = (x: X, requestId: string, answer: "accept" | "decline", reason?: string) =>
     answerMoveRequest({ requestId, answer, reason, actor: playerActor(x.p.id) });
 
@@ -76,7 +76,7 @@ describe.skipIf(!hasDb)("richieste di spostamento del gestore (Trello #79/#80 S7
     expect(await ask(x, to, { fieldId: f9.id })).toEqual({ status: "invalid_field" });
     expect(await ask(x, to, { fieldId: off.id })).toEqual({ status: "invalid_field" });
     expect(await ask(x, to, { fieldId: randomUUID() })).toEqual({ status: "invalid_field" });
-    expect(await requestMove({ bookingId: x.b.id, startAt: to, actor: gestoreActor(otherS.gestoreId) })).toEqual({ status: "forbidden" });
+    expect(await requestMove({ bookingId: x.b.id, startAt: to, oldSlot: { outcome: "open" }, actor: gestoreActor(otherS.gestoreId) })).toEqual({ status: "forbidden" });
     expect(await ask(x, x.start)).toEqual({ status: "same_slot" });
     expect(await ask(x, x.start, { fieldId: x.f.id })).toEqual({ status: "same_slot" });
     // il giocatore non cambia campo

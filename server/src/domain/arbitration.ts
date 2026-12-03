@@ -8,13 +8,12 @@ import { runInOperation } from "../metering";
 import { enqueueNotification } from "./ports";
 import { finishSearchOp, openOp, closeOp, inSearchOperation } from "./metering";
 import { refreshSearch, optionsOnSlot } from "./searchState";
+import { consumeOnBooking } from "./slot-state";
 import {
   ACTIVE_SEARCH,
   cancelChecks,
   cancelOrphanChecks,
   isBookable,
-  overlappingSlotRows,
-  setSlotRowState,
   slotInfo,
   type OptionRow,
   type SearchRow,
@@ -94,13 +93,8 @@ export async function settleAfterBooking(
   // the field is gone from the checks that are still awaited by someone else (a check left empty is cancelled)
   for (const ch of await cancelChecks(c, p.fieldId, p.start, p.end, "booked")) dropped.push(ch.id);
 
-  for (const row of await overlappingSlotRows(tx, p.fieldId, p.start, p.end)) {
-    if (row.state === "VERIFIED_FREE" || row.state === "CHECKING") {
-      await setSlotRowState(tx, row.id, "UNKNOWN", "booking", p.bookingId);
-    } else {
-      await setSlotRowState(tx, row.id, row.state, row.source ?? undefined, row.sourceRef ?? undefined);
-    }
-  }
+  // le righe seguono le regole di slot-state: lo slot aperto della griglia resta aperto (versione +1)
+  await consumeOnBooking(c, p);
 
   const touched = new Set<string>();
   for (const r of toLose) {
@@ -225,7 +219,7 @@ export async function commitOption(
   if (!isBookable(info)) return { ok: false, reason: "not_available" };
   // born from the gestore's own «sì» in conversation: the reply to it carries the notice, nothing is sent (delegated
   // slots stay informational notices)
-  const silent = opts.gestoreAnswered === true && trigger !== "manual" && info.kind !== "delegated";
+  const silent = opts.gestoreAnswered === true && trigger !== "manual";
 
   // booking insert inside a savepoint: 23P01 / 23505 abort only the savepoint
   let booking: typeof bookings.$inferSelect | undefined;
@@ -247,7 +241,7 @@ export async function commitOption(
             status: "BOOKED",
             snapshot: {
               trigger,
-              delegated: info.kind === "delegated",
+              delegated: false,
               fieldName: label.fieldName,
               structureName: label.structureName,
               searchSnapshot: search.snapshot,
@@ -330,7 +324,7 @@ export async function commitOption(
     endAt: option.endAt.toISOString(),
     priceCents: option.priceCents,
   };
-  const delegated = info.kind === "delegated";
+  const delegated = false;
   const sendNotice = () =>
     enqueueNotification(tx, {
       kind: "booking.notice",
@@ -493,7 +487,7 @@ export async function arbitrateSlot(c: Ctx, fieldId: string, start: Date, end: D
               endAt: end.toISOString(),
               priceCents: r.option.priceCents,
               notReserved: true,
-              delegated: info.kind === "delegated",
+              delegated: false,
             },
           }),
         tx,

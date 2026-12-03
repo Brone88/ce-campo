@@ -359,6 +359,8 @@ export async function cancelChecks(
       .where(and(eq(availabilityCheckFields.checkId, check.id), isNull(availabilityCheckFields.droppedAt)))
       .limit(1);
     if (left.length > 0) {
+      // il campo esce ma la verifica resta viva: chi la guarda (campanella, dialog in diretta) deve ricaricarla
+      c.events.push({ type: "check.updated", structureId: locked.structureId, checkId: check.id });
       if (locked.yesAt) queueSettle(c, check.id);
       continue;
     }

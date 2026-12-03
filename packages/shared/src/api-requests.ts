@@ -3,7 +3,7 @@
  * Nessuna dipendenza da Node o dal DOM.
  */
 import { z } from "zod";
-import { ENVIRONMENTS, FIELD_STATUSES, SERVICE_STATES } from "./domain";
+import { ENVIRONMENTS, FIELD_STATUSES, OLD_SLOT_OUTCOMES, SERVICE_STATES } from "./domain";
 import { FootballTypeSchema } from "./schemas";
 
 const email = z.string().trim().toLowerCase().email().max(254);
@@ -125,7 +125,10 @@ export type NoticeCreateInput = z.infer<typeof NoticeCreateSchema>;
 export const MoveRequestSchema = z.object({ startAt: iso, note: z.string().trim().max(300).optional() });
 export type MoveRequestInput = z.infer<typeof MoveRequestSchema>;
 /** Richiesta di spostamento del gestore: nuovo inizio ed eventualmente un altro campo (attivo, stessa struttura e stesso formato; default lo stesso campo). */
-export const GestoreMoveRequestSchema = z.object({ startAt: iso, fieldId: uuid.optional(), note: z.string().trim().max(300).optional() });
+/** Esito del vecchio orario: facoltativo in Zod di proposito, e' il dominio a rispondere 422 `old_slot_required`. */
+export const OldSlotSchema = z.object({ outcome: z.enum(OLD_SLOT_OUTCOMES), note: z.string().trim().max(300).optional() });
+export type OldSlotInput = z.infer<typeof OldSlotSchema>;
+export const GestoreMoveRequestSchema = z.object({ startAt: iso, fieldId: uuid.optional(), note: z.string().trim().max(300).optional(), oldSlot: OldSlotSchema.optional() });
 export type GestoreMoveRequestInput = z.infer<typeof GestoreMoveRequestSchema>;
 /** Risposta alla richiesta: il rifiuto puo' avere un motivo. */
 export const MoveAnswerSchema = z.object({ answer: z.enum(["accept", "decline"]), reason: z.string().trim().max(300).optional() });
@@ -231,7 +234,7 @@ export const ExternalEventSchema = z.object({
   ifUnbooked: z.boolean().optional(),
 });
 export type ExternalEventInput = z.infer<typeof ExternalEventSchema>;
-export const ExternalEventPatchSchema = ExternalEventSchema.omit({ fieldId: true }).partial();
+export const ExternalEventPatchSchema = ExternalEventSchema.omit({ fieldId: true }).partial().extend({ open: z.boolean().optional() });
 
 /** Several intervals of one field in ONE operation (calendar selection): all recorded or none. */
 export const ExternalEventsBatchSchema = z.object({
@@ -254,10 +257,16 @@ export type ClosureInput = z.infer<typeof ClosureSchema>;
 export const ClosurePreviewSchema = ClosureSchema.omit({ note: true, previewToken: true });
 export type ClosurePreviewInput = z.infer<typeof ClosurePreviewSchema>;
 /** Riapertura per intervalli: libera le chiusure della struttura nei tempi indicati, lasciando chiuso il resto. */
-export const ClosureReopenSchema = z.object({ structureId: uuid, ranges: z.array(z.object({ from: iso, to: iso })).min(1) });
+export const ClosureReopenSchema = z.object({ structureId: uuid, ranges: z.array(z.object({ from: iso, to: iso })).min(1), open: z.boolean().optional() });
 export type ClosureReopenInput = z.infer<typeof ClosureReopenSchema>;
 
-const delegationBase = { structureId: uuid.optional() };
+const delegationBase = {
+  structureId: uuid.optional(),
+  /** «Segna aperto» su slot selezionati: anche gli slot chiusi, occupati e prenotati vengono sovrascritti. Omesso (vecchie PWA, ricorrenze, chat): sono esclusi. */
+  overwrite: z.boolean().optional(),
+  /** Codice dell'anteprima: richiesto dal server quando `overwrite` annulla prenotazioni (409 `preview_required` / `preview_changed`). */
+  previewToken: z.string().min(1).max(128).optional(),
+};
 export const DelegationSpecSchema = z.discriminatedUnion("kind", [
   z.object({ ...delegationBase, kind: z.literal("single"), fieldId: uuid, startAt: iso }),
   z.object({
@@ -281,6 +290,9 @@ export const DelegationSpecSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type DelegationSpecInput = z.infer<typeof DelegationSpecSchema>;
+/** «Segna aperto»: stessa forma della vecchia delega. */
+export const OpenSlotsSchema = DelegationSpecSchema;
+export type OpenSlotsInput = DelegationSpecInput;
 
 const minutes = z.number().int().min(0).max(1440);
 export const CallWindowsSchema = z.object({

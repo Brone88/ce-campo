@@ -84,7 +84,7 @@ describe("API: richieste di spostamento", () => {
 
   it("slot occupato: 409 slot_not_free", async () => {
     const x = await scenario(124);
-    const late = slot(124, 23);
+    const late = slot(124, 21, 30);
     await delegate(x.s, x.f.id, late);
     const p2 = await w.player({ order: [x.f.id], auto: true });
     await bookingOfSearch((await search(p2.id, late)).id);
@@ -206,7 +206,7 @@ describe("API: richieste di spostamento del gestore (S7)", () => {
   }
   const post = (x: { b: { id: string } }, userId: string, b: object, key?: string) => {
     const r = as(userId).post(`/api/gestore/bookings/${x.b.id}/move-requests`);
-    return (key ? r.set("Idempotency-Key", key) : r).send(b);
+    return (key ? r.set("Idempotency-Key", key) : r).send({ oldSlot: { outcome: "open" }, ...b });
   };
 
   it("autenticazione e validazione: 401, 403 al giocatore e a un'altra struttura, 400, 404", async () => {
@@ -235,7 +235,7 @@ describe("API: richieste di spostamento del gestore (S7)", () => {
     const past = await post(x, x.s.gestoreId, body(new Date(Date.now() - 3600_000)));
     expect([past.status, past.body.error]).toEqual([422, "start_in_past"]);
     // il campo 2 e' occupato alle 22:00 da un'altra prenotazione
-    const late = slot(211, 22);
+    const late = slot(211, 21, 30);
     await delegate(x.s, x.f2.id, late);
     const p2 = await w.player({ order: [x.f2.id], auto: true });
     await bookingOfSearch((await search(p2.id, late)).id);
@@ -309,13 +309,13 @@ describe("API: richieste di spostamento del gestore (S7)", () => {
       const api = createApiClient(srv.base, { fetch: jar(x.p.id) });
       const g = createApiClient(srv.base, { fetch: jar(x.s.gestoreId) });
       const to = slot(216, 22);
-      const r = await g.gestore.requestMove(x.b.id, { startAt: to.toISOString(), fieldId: x.f2.id, note: "ok?" }, "gmv-k1");
+      const r = await g.gestore.requestMove(x.b.id, { startAt: to.toISOString(), fieldId: x.f2.id, note: "ok?", oldSlot: { outcome: "open" } }, "gmv-k1");
       expect(r).toMatchObject({ status: "requested", requestId: expect.any(String) });
       expect((await api.player.booking(x.b.id)).booking.moveRequest).toMatchObject({ id: r.requestId, requestedBy: "gestore", toFieldName: x.f2.name, toPriceCents: 9500, note: "ok?" });
-      await expect(g.gestore.requestMove(x.b.id, { startAt: slot(216, 23).toISOString() })).rejects.toMatchObject({ status: 409, body: { error: "request_pending" } });
+      await expect(g.gestore.requestMove(x.b.id, { startAt: slot(216, 23).toISOString(), oldSlot: { outcome: "open" } })).rejects.toMatchObject({ status: 409, body: { error: "request_pending" } });
       await expect(g.moveRequests.answer(r.requestId!, { answer: "accept" })).rejects.toBeInstanceOf(ApiError);
       expect(await g.moveRequests.cancel(r.requestId!)).toEqual({ status: "cancelled" });
-      const r2 = await g.gestore.requestMove(x.b.id, { startAt: to.toISOString(), fieldId: x.f2.id });
+      const r2 = await g.gestore.requestMove(x.b.id, { startAt: to.toISOString(), fieldId: x.f2.id, oldSlot: { outcome: "open" } });
       expect(await api.moveRequests.answer(r2.requestId!, { answer: "accept" }, "gmv-a1")).toEqual({ status: "accepted" });
       expect((await g.gestore.booking(x.b.id)).booking).toMatchObject({ startAt: to.toISOString(), priceCents: 9500, moveRequest: null });
     } finally {

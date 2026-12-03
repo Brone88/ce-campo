@@ -7,7 +7,7 @@ import { localToUtc } from "../../src/domain/time";
 import type { Actor } from "../../src/domain/commands";
 import { env } from "../../src/config/env";
 import { setDomainConfig } from "../../src/domain/config";
-import { answerCheck, closeStructure, createDelegation, createSearch, getSearch, previewClosure } from "../../src/domain";
+import { answerCheck, closeStructure, openSlots, createSearch, getSearch, previewClosure } from "../../src/domain";
 import { lockField } from "../../src/domain/tx";
 import type { FootballType } from "@cecampo/shared";
 
@@ -245,8 +245,8 @@ export async function answer(
 }
 
 export async function delegate(structure: StructureFx, fieldId: string, start: Date) {
-  const r = await createDelegation(structure.id, { kind: "single", fieldId, startAt: start }, gestoreActor(structure.gestoreId));
-  if (r.status !== "applied") throw new Error(`delegation failed: ${JSON.stringify(r)}`);
+  const r = await openSlots(structure.id, { kind: "single", fieldId, startAt: start }, gestoreActor(structure.gestoreId));
+  if (r.status !== "applied") throw new Error(`open slots failed: ${JSON.stringify(r)}`);
   return r;
 }
 

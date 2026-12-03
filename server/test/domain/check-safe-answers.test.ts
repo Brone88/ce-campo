@@ -145,7 +145,7 @@ describe.skipIf(!hasDb)("check.updated and the safe answers (Trello #104 phase 1
     expect(updatesOf(check.id)).toHaveLength(2);
   });
 
-  it("a dropped candidate (the check stays open) emits nothing", async () => {
+  it("a dropped candidate (the check stays open) emits one event (Trello #103)", async () => {
     const w = world();
     const { s, a, b } = await twoFields(w);
     const p = await w.player({ order: [a.id, b.id] });
@@ -154,10 +154,10 @@ describe.skipIf(!hasDb)("check.updated and the safe answers (Trello #104 phase 1
     const check = (await checkFor(a.id, start))!;
     await recordExternalEvent({ structureId: s.id, fieldId: b.id, from: start, to: plus(start, 90), actor: gest(s) });
     expect((await stateOf(check.id)).status).toBe("CHECKING");
-    expect(updatesOf(check.id)).toHaveLength(0);
+    expect(updatesOf(check.id)).toHaveLength(1);
   });
 
-  it("a check cancelled because nobody waits for it: one event", async () => {
+  it("a check cancelled because nobody waits for it: the dropped candidate and the cancellation each emit one", async () => {
     const w = world();
     const s = await w.structure();
     const a = await w.field(s.id, { name: `A-${w.tag}`, priceCents: 7000 });
@@ -168,7 +168,7 @@ describe.skipIf(!hasDb)("check.updated and the safe answers (Trello #104 phase 1
     const check = (await checkFor(a.id, start))!;
     await delegate(s, a.id, start);
     expect((await stateOf(check.id)).status).toBe("CANCELLED");
-    expect(updatesOf(check.id)).toEqual([{ type: "check.updated", structureId: s.id, checkId: check.id }]);
+    expect(updatesOf(check.id)).toEqual(Array(2).fill({ type: "check.updated", structureId: s.id, checkId: check.id }));
   });
 
   it("a booking at ANOTHER structure cancels this one's check: the event carries the check's own structure", async () => {
@@ -216,7 +216,8 @@ describe.skipIf(!hasDb)("check.updated and the safe answers (Trello #104 phase 1
     expect(updatesOf(check.id)).toHaveLength(1);
     await recordExternalEvent({ structureId: s.id, fieldId: b.id, from: start, to: plus(start, 90), actor: gest(s) });
     expect((await stateOf(check.id)).status).toBe("ANSWERED");
-    expect(updatesOf(check.id)).toHaveLength(2);
+    // il «sì», il campo che esce e la risoluzione
+    expect(updatesOf(check.id)).toHaveLength(3);
   });
 
   it("an answer that fails AFTER its event was pushed rolls back: no event, check still CHECKING, key not used", async () => {

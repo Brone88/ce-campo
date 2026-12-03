@@ -1,5 +1,9 @@
 /** Enum di dominio come const array + union type. Nessuna dipendenza da DOM o Node. */
 
+/** Esito del vecchio orario quando il gestore propone uno spostamento (Trello #103): occupato da terzi, chiuso con nota, aperto. */
+export const OLD_SLOT_OUTCOMES = ["busy", "closed", "open"] as const;
+export type OldSlotOutcome = (typeof OLD_SLOT_OUTCOMES)[number];
+
 export const SLOT_STATES = [
   "UNKNOWN",
   "CHECKING",

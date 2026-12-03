@@ -420,7 +420,7 @@ export async function previewClosure(input: {
  * che li sovrappone viene liberato e, fuori dagli intervalli, ricreato con stessa fonte, nota e autore. Una sola
  * transazione, un solo registro; se non c'e niente da riaprire e' `duplicate`.
  */
-export async function reopenClosure(input: { structureId: string; ranges: ClosureRange[]; actor: Actor }): Promise<CommandResult> {
+export async function reopenClosure(input: { structureId: string; ranges: ClosureRange[]; actor: Actor; open?: boolean }): Promise<CommandResult> {
   const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, input.structureId));
   const ranges = normalizeRanges(input.ranges, st);
   if (!ranges) return { status: "rejected", reason: "invalid_interval" };
@@ -497,7 +497,7 @@ export async function reopenClosure(input: { structureId: string; ranges: Closur
           });
         }
       }
-      const r = await releaseInTx(c, ev, input.actor, { audit: false });
+      const r = await releaseInTx(c, ev, input.actor, { audit: false, open: input.open });
       if (r) reopened.push(...r);
     }
     // il registro dice cio che si e' riaperto davvero (ogni evento ristretto agli intervalli chiesti, uniti), non cio che si e' chiesto

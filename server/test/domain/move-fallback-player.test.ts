@@ -55,7 +55,7 @@ describe.skipIf(!hasDb)("chiamata al giocatore per lo spostamento del gestore (T
     const p = await w.player({ order: [f.id], auto: true });
     const b = (await bookingOfSearch((await search(p.id, start)).id))!;
     const to = slot(opts.day, opts.toHour ?? 22);
-    const r = await requestMove({ bookingId: b.id, startAt: to, fieldId: opts.field2 ? f2.id : undefined, actor: gestoreActor(s.gestoreId) });
+    const r = await requestMove({ bookingId: b.id, startAt: to, fieldId: opts.field2 ? f2.id : undefined, oldSlot: { outcome: "open" }, actor: gestoreActor(s.gestoreId) });
     if (r.status !== "requested") throw new Error(`request failed: ${r.status}`);
     return { w, s, f, f2, p, b, start, to, requestId: r.requestId, row: await requestRow(r.requestId), calls: () => callRows(r.requestId, p.id) };
   }

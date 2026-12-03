@@ -36,6 +36,12 @@ export function otherDetailsMissing(reason: string, details: string | undefined 
   return PLACEHOLDER_REASONS.has(plain);
 }
 
+/**
+ * Motivo che il giocatore legge quando «Segna aperto» annulla la sua prenotazione (Trello #103, §4.6). Un solo punto da
+ * cambiare: testo approvato dall'utente il 2026-12-03.
+ */
+export const OPEN_CANCEL_DETAILS = "Decisione della struttura";
+
 export interface OpenConflictParams {
   reason: "already_busy" | "closure" | "other";
   details?: string;
@@ -486,7 +492,7 @@ export async function acceptAlternative(input: {
           priceCents: f.price90Cents,
           origin: "cecampo",
           replacementFor: old.code,
-          informational: info.kind === "delegated",
+          informational: false,
           player: { name: player?.name ?? null, phoneE164: player?.phoneE164 ?? null },
           phoneAttempt: 1,
         },

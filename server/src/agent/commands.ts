@@ -12,7 +12,7 @@ import {
   answerMoveRequest,
   cancelBookingByPlayer,
   cancelSearch,
-  createDelegation,
+  openSlots,
   createSearch,
   declineConflict,
   declineOption,
@@ -1218,7 +1218,7 @@ export async function confirmDelegation(t: TurnCtx, proposalId: string): Promise
   if (denied) return stale;
   const spec = buildDelegationSpec(p.spec as Record<string, unknown>);
   if ("error" in spec) return stale;
-  const r = await t.meter.domain(() => createDelegation(p.structureId, spec.spec, actorOf(t), { idempotencyKey: `chat:del:${proposalId}` }));
+  const r = await t.meter.domain(() => openSlots(p.structureId, spec.spec, actorOf(t), { idempotencyKey: `chat:del:${proposalId}` }));
   if (r.status === "duplicate") {
     // gia attivata (idempotenza): la proposta e esaurita
     delete t.conv.scope.proposals[proposalId];
@@ -1408,7 +1408,7 @@ export async function sendMoveRequest(t: TurnCtx, proposalId: string, extra: { a
   const b = gestore ? await structureBooking(t.user.structureIds, p.bookingId) : await playerBooking(t.user.id, p.bookingId);
   if (!b) return stale;
   // fuori da `meter.domain`: l'avviso alla controparte si addebita alla prenotazione, non alla conversazione di chi chiede
-  const r = await requestMove({ bookingId: b.id, startAt: new Date(p.startAt), fieldId: gestore ? p.fieldId : undefined, note: p.note, actor: actorOf(t), idempotencyKey: extra.idempotencyKey ?? `move:${proposalId}` });
+  const r = await requestMove({ bookingId: b.id, startAt: new Date(p.startAt), fieldId: gestore ? p.fieldId : undefined, note: p.note, oldSlot: gestore ? p.oldSlot : undefined, actor: actorOf(t), idempotencyKey: extra.idempotencyKey ?? `move:${proposalId}` });
   const spent = () => {
     delete t.conv.scope.proposals[proposalId];
     dropConsumed(t, `move:${proposalId}`);

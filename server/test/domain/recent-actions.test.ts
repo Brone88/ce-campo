@@ -305,7 +305,7 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     const n = await addBookingNote({ bookingId: x.b.id, text: "Le docce non funzionano", actor: voiceActor(x.s.gestoreId), idempotencyKey: `n-${randomUUID()}` });
     expect(n.status).toBe("applied");
     expect((await payloadOf("booking.note.added", x.b.id))[0]).toMatchObject({ channel: "voice", structureId: x.s.id });
-    const mv = await requestMove({ bookingId: x.b.id, startAt: slot(11, 20), actor: voiceActor(x.s.gestoreId) });
+    const mv = await requestMove({ bookingId: x.b.id, startAt: slot(11, 20), oldSlot: { outcome: "open" }, actor: voiceActor(x.s.gestoreId) });
     expect(mv.status).toBe("requested");
     const got = await voiceOf(x.s);
     expect(got.map((g) => g.type).sort()).toEqual(["booking.move.requested", "booking.note.added"]);
@@ -398,7 +398,7 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
   it("spostamenti: il blocco del campo di arrivo non e' mai «liberato»; richiesta chiusa non e' piu' «richiesta»; il vecchio orario resta nel riferimento", async () => {
     // a) gestore chiede al telefono e poi ritira: nessuna riga (il blocco rilasciato non e' un'occupazione detta dal gestore)
     const a = await booked();
-    const ra = await requestMove({ bookingId: a.b.id, startAt: slot(11, 20), fieldId: a.f2.id, actor: voiceActor(a.s.gestoreId) });
+    const ra = await requestMove({ bookingId: a.b.id, startAt: slot(11, 20), fieldId: a.f2.id, oldSlot: { outcome: "open" }, actor: voiceActor(a.s.gestoreId) });
     if (ra.status !== "requested") throw new Error(ra.status);
     expect((await voiceOf(a.s)).map((x) => x.type)).toEqual(["booking.move.requested"]);
     expect((await cancelMoveRequest({ requestId: ra.requestId, actor: voiceActor(a.s.gestoreId) })).status).toBe("cancelled");
@@ -406,7 +406,7 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
 
     // b) gestore chiede, il giocatore accetta: il blocco si rilascia, la richiesta e' chiusa (l'esito e' del giocatore): nessuna riga
     const b = await booked();
-    const rb = await requestMove({ bookingId: b.b.id, startAt: slot(11, 20), fieldId: b.f2.id, actor: voiceActor(b.s.gestoreId) });
+    const rb = await requestMove({ bookingId: b.b.id, startAt: slot(11, 20), fieldId: b.f2.id, oldSlot: { outcome: "open" }, actor: voiceActor(b.s.gestoreId) });
     if (rb.status !== "requested") throw new Error(rb.status);
     expect((await answerMoveRequest({ requestId: rb.requestId, answer: "accept", actor: playerActor(b.p.id) })).status).toBe("accepted");
     expect(await voiceOf(b.s)).toEqual([]);

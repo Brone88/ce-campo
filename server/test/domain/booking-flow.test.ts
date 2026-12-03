@@ -391,7 +391,7 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     const notice = await outbox({ kind: "booking.notice", bookingId: b!.id });
     expect(notice).toHaveLength(1);
     expect(notice[0]!.structureId).toBe(s.id);
-    expect(notice[0]!.payload).toMatchObject({ informational: true, code: b!.code });
+    expect(notice[0]!.payload).toMatchObject({ informational: false, code: b!.code });
   });
 
   it("gestore notice (manual booking): only the winning structure, only after the player's accept, personal data minimal, no cascade", async () => {
@@ -548,8 +548,8 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     const w = world();
     const s = await w.structure();
     const f = await w.field(s.id);
-    const t2100 = slot(16, 21, 0);
-    const t2130 = slot(16, 21, 30);
+    const t2100 = slot(16, 20, 0);
+    const t2130 = slot(16, 21, 0);
     await delegate(s, f.id, t2100);
     const p1 = await w.player({ order: [f.id], auto: true });
     const sr1 = await search(p1.id, t2100);
@@ -570,10 +570,11 @@ describe.skipIf(!hasDb)("docs/01 §10 · arbitration and booking matrix", () => 
     const sx = await w.structure();
     const fx = await w.field(sx.id);
     const f = await w.field(s.id);
-    const a = slot(17, 21, 0);
-    const b = slot(17, 21, 30);
+    const a = slot(17, 20, 0);
+    const b = slot(17, 21, 0);
     await delegate(s, f.id, a);
-    await delegate(s, f.id, b);
+    // lo slot sovrapposto fuori griglia non si puo' aprire: la riga «Aperto» si scrive come farebbe una verifica positiva
+    await db.insert(schema.slotStates).values({ fieldId: f.id, startAt: b, endAt: plus(b, 90), state: "VERIFIED_FREE", source: "test" });
     const pa = await w.player({ order: [fx.id, f.id] });
     const pb = await w.player({ order: [fx.id, f.id] });
     const sa = await search(pa.id, a);

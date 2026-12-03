@@ -104,7 +104,7 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     const phone = phoneNo();
     if (opts.whatsapp !== false) await db.insert(schema.channelLinks).values({ userId: x.p.id, provider: "whatsapp", externalUserId: phone, chatId: phone, isPrimary: true });
     const to = slot(day, 22);
-    const r = await requestMove({ bookingId: x.b.id, startAt: to, fieldId: x.f2.id, note: "Serve il campo", actor: gestoreActor(x.s.gestoreId) });
+    const r = await requestMove({ bookingId: x.b.id, startAt: to, fieldId: x.f2.id, note: "Serve il campo", oldSlot: { outcome: "open" }, actor: gestoreActor(x.s.gestoreId) });
     expect(r.status).toBe("requested");
     const [row] = await outbox({ kind: "player.move_request", userId: x.p.id });
     fakeOpenAI();
@@ -127,7 +127,7 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     const x = await booked(190);
     const to = slot(190, 22);
     const fake = fakeOpenAI([
-      () => ({ calls: [{ name: "request_move", args: { booking: x.b.code, date: romeYmd(to), time: hhmm(to), field_id: x.f2.id, note: "Serve il campo" } }] }),
+      () => ({ calls: [{ name: "request_move", args: { booking: x.b.code, date: romeYmd(to), time: hhmm(to), field_id: x.f2.id, note: "Serve il campo", old_slot_outcome: "open" } }] }),
       () => ({ text: "Confermi?" }),
     ]);
     const r1 = await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "pwa", externalKey: x.s.gestoreId, input: { text: "sposta la partita sull'altro campo alle 22" } });
@@ -159,7 +159,7 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     const to = slot(197, 22);
     const phone = `+39333${Math.floor(1000000 + Math.random() * 8999999)}`;
     fakeOpenAI([
-      () => ({ calls: [{ name: "request_move", args: { booking: x.b.code, date: romeYmd(to), time: hhmm(to) } }] }),
+      () => ({ calls: [{ name: "request_move", args: { booking: x.b.code, date: romeYmd(to), time: hhmm(to), old_slot_outcome: "open" } }] }),
       () => ({ text: "" }),
     ]);
     const r1 = await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "whatsapp", externalKey: phone, input: { text: "proponiglielo alle 22" } });
@@ -178,7 +178,7 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     const other = await booked(192);
     const seen: string[] = [];
     const run = async (args: Record<string, unknown>) => {
-      fakeOpenAI([() => ({ calls: [{ name: "request_move", args }] }), (p) => (seen.push(JSON.stringify(p.input)), { text: "ok" })]);
+      fakeOpenAI([() => ({ calls: [{ name: "request_move", args: { old_slot_outcome: "open", ...args } }] }), (p) => (seen.push(JSON.stringify(p.input)), { text: "ok" })]);
       await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "pwa", externalKey: x.s.gestoreId, input: { text: "sposta" } });
     };
     await run({ booking: x.b.code, date: romeYmd(slot(191, 22)), time: "22:00", field_id: other.f.id }); // campo di un'altra struttura
@@ -189,7 +189,7 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     expect(seen.pop()).toContain("start_in_past");
     await run({ booking: x.b.code, date: romeYmd(slot(191, 22)), time: "22:00" }); // una proposta valida, poi una richiesta gia' in attesa
     expect(seen.pop()).toContain("confirmation_requested");
-    expect((await requestMove({ bookingId: x.b.id, startAt: slot(191, 23), actor: gestoreActor(x.s.gestoreId) })).status).toBe("requested");
+    expect((await requestMove({ bookingId: x.b.id, startAt: slot(191, 23), oldSlot: { outcome: "open" }, actor: gestoreActor(x.s.gestoreId) })).status).toBe("requested");
     await run({ booking: x.b.code, date: romeYmd(slot(191, 21)), time: "21:00" });
     expect(seen.pop()).toContain("request_pending");
     expect(Object.values(scopeOf(await convOf("pwa", x.s.gestoreId)).proposals).length).toBe(1); // solo la proposta valida di prima
@@ -322,7 +322,7 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     // una conferma gia' mostrata e ancora fresca nella chat del giocatore
     fakeOpenAI([() => ({ calls: [{ name: "cancel_booking", args: { booking: x.b.code } }] }), () => ({ text: "Confermi di annullare?" })]);
     await handleTurn({ userId: x.p.id, role: "player", channel: "whatsapp", externalKey: phone, input: { text: "annulla la partita" } });
-    const r = await requestMove({ bookingId: x.b.id, startAt: slot(199, 22), actor: gestoreActor(x.s.gestoreId) });
+    const r = await requestMove({ bookingId: x.b.id, startAt: slot(199, 22), oldSlot: { outcome: "open" }, actor: gestoreActor(x.s.gestoreId) });
     expect(r.status).toBe("requested");
     const [row] = await outbox({ kind: "player.move_request", userId: x.p.id });
     fakeOpenAI();
@@ -358,7 +358,7 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     const x = await booked(201);
     const phone = phoneNo();
     await db.insert(schema.channelLinks).values({ userId: x.s.gestoreId, provider: "whatsapp", externalUserId: phone, chatId: phone, isPrimary: true });
-    const r = await requestMove({ bookingId: x.b.id, startAt: slot(201, 22), actor: gestoreActor(x.s.gestoreId) });
+    const r = await requestMove({ bookingId: x.b.id, startAt: slot(201, 22), oldSlot: { outcome: "open" }, actor: gestoreActor(x.s.gestoreId) });
     const { answerMoveRequest } = await import("../../src/domain");
     await answerMoveRequest({ requestId: (r as { requestId: string }).requestId, answer: "decline", actor: { userId: x.p.id, role: "player", channel: "pwa" } });
     const [row] = await outbox({ kind: "gestore.move_result", structureId: x.s.id });
@@ -378,7 +378,7 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     const x = await booked(201);
     const chat = String(Math.floor(1e9 + Math.random() * 8e9));
     await db.insert(schema.channelLinks).values({ userId: x.p.id, provider: "telegram", externalUserId: chat, chatId: chat, isPrimary: true });
-    const r = await requestMove({ bookingId: x.b.id, startAt: slot(201, 22), fieldId: x.f2.id, actor: gestoreActor(x.s.gestoreId) });
+    const r = await requestMove({ bookingId: x.b.id, startAt: slot(201, 22), fieldId: x.f2.id, oldSlot: { outcome: "open" }, actor: gestoreActor(x.s.gestoreId) });
     expect(r.status).toBe("requested");
     const [row] = await outbox({ kind: "player.move_request", userId: x.p.id });
     fakeOpenAI();

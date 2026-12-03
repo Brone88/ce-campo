@@ -15,16 +15,17 @@ import { and, asc, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
-import { settleAfterBooking, slotLabels } from "./arbitration";
+import { arbitrateSlotTx, settleAfterBooking, slotLabels } from "./arbitration";
 import type { Actor } from "./commands";
 import { evaluateOptionTx } from "./availability";
-import { freeBookedSlotInTx } from "./booking";
 import { resolvePreferredChannel } from "./channels";
 import { SLOT_MS, domainConfig } from "./config";
 import { markBusy, MOVE_HOLD_SOURCE, releaseInTx } from "./external";
 import { enqueueNotification } from "./ports";
 import { scheduler } from "./scheduler";
-import { otherActiveBooking, overlappingEvent, type BookingRow } from "./slots";
+import { normalizeRanges, subtractRanges } from "./closure";
+import { isOpenState, openFreedInTx, reopenOptionsInTx } from "./slot-state";
+import { otherActiveBooking, overlappingEvent, overlappingSlotRows, setSlotRowState, type BookingRow } from "./slots";
 import { ACTIVE_SEARCH } from "./slots";
 import { audit, claimKey, lockField, lockFields, pgCode, queueReevaluate, runTx, type Ctx } from "./tx";
 
@@ -52,6 +53,15 @@ export interface MoveRequestView {
   toFieldName: string;
   toPriceCents: number;
   note: string | null;
+  /** Esito del vecchio orario scelto dal gestore (Trello #103): solo per il gestore, mai per il giocatore (`forPlayer`). */
+  oldSlot?: { outcome: "busy" | "closed" | "open"; note: string | null } | null;
+}
+
+/** La vista per il giocatore: senza l'esito del vecchio orario, che e' una decisione interna della struttura. */
+export function forPlayer<T extends { oldSlot?: unknown } | null>(v: T): T {
+  if (!v) return v;
+  const { oldSlot: _omit, ...rest } = v as { oldSlot?: unknown };
+  return rest as T;
 }
 
 /** Richieste `pending` delle prenotazioni date, per le viste (una al massimo per prenotazione). */
@@ -74,6 +84,7 @@ export async function pendingMoveRequestsOf(bookingIds: string[]): Promise<Map<s
       toFieldName: fieldName,
       toPriceCents: r.toPriceCents,
       note: r.note,
+      oldSlot: r.requestedBy === "gestore" && r.oldSlotOutcome ? { outcome: r.oldSlotOutcome, note: r.oldSlotNote } : null,
     });
   }
   return out;
@@ -319,6 +330,8 @@ export interface RequestMoveInput {
   /** Solo il gestore: un altro campo attivo della stessa struttura con lo stesso formato (default il campo della prenotazione). Il giocatore resta sul suo campo. */
   fieldId?: string;
   note?: string | null;
+  /** Solo il gestore, obbligatorio: che cosa diventa il vecchio orario se il giocatore accetta (`closed` vuole una nota). */
+  oldSlot?: { outcome: "busy" | "closed" | "open"; note?: string | null };
   actor: Actor;
   idempotencyKey?: string;
 }
@@ -339,7 +352,9 @@ export type RequestMoveResult =
         | "no_player"
         | "slot_not_free"
         | "request_pending"
-        | "note_too_long";
+        | "note_too_long"
+        | "old_slot_required"
+        | "old_slot_note_required";
     };
 
 export async function requestMove(input: RequestMoveInput): Promise<RequestMoveResult> {
@@ -348,6 +363,14 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
   if (!byGestore && (input.actor.role !== "player" || !input.actor.userId)) return { status: "forbidden" };
   const note = input.note?.trim() || null;
   if (note && Array.from(note).length > MOVE_NOTE_MAX) return { status: "note_too_long" };
+  // esito del vecchio orario (solo la proposta del gestore): controllato prima della transazione, quindi prima della chiave
+  const oldOutcome = byGestore ? (input.oldSlot?.outcome ?? null) : null;
+  const oldNote = byGestore ? input.oldSlot?.note?.trim() || null : null;
+  if (byGestore) {
+    if (!oldOutcome) return { status: "old_slot_required" };
+    if (oldOutcome === "closed" && !oldNote) return { status: "old_slot_note_required" };
+    if (oldNote && Array.from(oldNote).length > MOVE_NOTE_MAX) return { status: "note_too_long" };
+  }
   const toStart = new Date(input.startAt);
   if (Number.isNaN(toStart.getTime())) return { status: "invalid_start" };
   if (toStart.getTime() <= Date.now()) return { status: "start_in_past" };
@@ -381,7 +404,7 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
     const [pending] = await tx.select().from(changeRequests).where(and(eq(changeRequests.bookingId, fresh.id), eq(changeRequests.status, "pending")));
     if (pending) {
       // the same attempt again (a retry with the same key, or the same requester asking for the same time): already done
-      if (pending.requestedBy === requestedBy && pending.requestedByUserId === requesterId && pending.toStartAt.getTime() === toStart.getTime() && pending.toFieldId === toFieldId) return { status: "duplicate" };
+      if (pending.requestedBy === requestedBy && pending.requestedByUserId === requesterId && pending.toStartAt.getTime() === toStart.getTime() && pending.toFieldId === toFieldId && (pending.oldSlotOutcome ?? null) === oldOutcome && (pending.oldSlotNote ?? null) === oldNote) return { status: "duplicate" };
       if (input.idempotencyKey) {
         const used = await tx.execute(sql`select 1 from idempotency_keys where key = ${input.idempotencyKey} and scope = 'requestMove'`);
         if (used.rows.length > 0) return { status: "duplicate" };
@@ -451,6 +474,8 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
         toEndAt: toEnd,
         toPriceCents,
         note,
+        oldSlotOutcome: oldOutcome,
+        oldSlotNote: oldOutcome ? oldNote : null,
         holdEventId: hold.eventId,
         fallbackAt,
         expiresAt: new Date(Math.min(fresh.startAt.getTime(), toStart.getTime())),
@@ -506,7 +531,7 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
       actorRole: input.actor.role,
       channel: input.actor.channel,
       structureId: fresh.structureId,
-      payload: { requestId, requestedBy, toFieldId, toStartAt: toStart, toEndAt: toEnd, toPriceCents },
+      payload: { requestId, requestedBy, toFieldId, toStartAt: toStart, toEndAt: toEnd, toPriceCents, ...(oldOutcome ? { oldSlot: { outcome: oldOutcome, note: oldNote } } : {}) },
     });
     bookingEvent(c, fresh);
     // the push of «move.requested» is for the gestore who has to answer: a request made by the gestore does not ring his own devices
@@ -637,12 +662,69 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
     // lo slot non e' piu' libero: la richiesta si chiude, la prenotazione resta com'e'
     if (!moved) return declined("slot_not_free", "not_available");
 
-    // prima il vecchio slot si libera (le opzioni `lost` che lo coprivano tornano `pending`), poi il nuovo si occupa: quelle che coprono
-    // anche il nuovo intervallo tornano `lost` e non si rivalutano (valutarle le chiuderebbe `unavailable`: un annullamento non le riaprirebbe)
-    const freed = await freeBookedSlotInTx(c, { fieldId: req.fromFieldId, startAt: req.fromStartAt, endAt: req.fromEndAt }, { exceptUserId: booking.userId ?? undefined });
+    // il nuovo slot si occupa; poi il vecchio segue l'esito scelto dal gestore (la richiesta del giocatore lo lascia aperto)
     await settleAfterBooking(c, { fieldId: req.toFieldId, start: req.toStartAt, end: req.toEndAt, bookingId: booking.id });
-    const freedOpts = freed.length ? await tx.select({ id: searchOptions.id, fieldId: searchOptions.fieldId, startAt: searchOptions.startAt, endAt: searchOptions.endAt }).from(searchOptions).where(inArray(searchOptions.id, freed)) : [];
-    reevaluateAfter(c, freedOpts.filter((o) => !(o.fieldId === req.toFieldId && o.startAt < req.toEndAt && o.endAt > req.toStartAt)).map((o) => o.id));
+    // NULL = proposta inviata prima del rilascio
+    const outcome = req.requestedBy === "gestore" ? req.oldSlotOutcome : "open";
+    if (outcome === "busy" || outcome === "closed") {
+      // occupato da terzi / chiuso con nota: il vecchio intervallo meno il nuovo (stesso campo) diventa un evento; nessuna opzione si riapre
+      const closed = outcome === "closed";
+      const [st] = await tx.select().from(schema.structures).where(eq(schema.structures.id, req.structureId));
+      let rest = req.fromFieldId === req.toFieldId ? subtractRanges([{ from: req.fromStartAt, to: req.fromEndAt }], [{ from: req.toStartAt, to: req.toEndAt }]) : [{ from: req.fromStartAt, to: req.fromEndAt }];
+      if (closed) rest = (st ? normalizeRanges(rest, st) : rest) ?? [];
+      const by: Actor = { userId: req.requestedByUserId, role: "gestore", channel: "pwa" };
+      for (const piece of rest) {
+        const r = await markBusy(c, {
+          fieldId: req.fromFieldId,
+          structureId: req.structureId,
+          from: piece.from,
+          to: piece.to,
+          kind: outcome,
+          source: "gestore",
+          note: req.oldSlotNote ?? undefined,
+          conflictDetails: closed ? (req.oldSlotNote ?? undefined) : undefined,
+          scope: "field",
+          createdByUserId: req.requestedByUserId,
+          optionState: closed ? "unavailable" : "external",
+          skipBookingId: booking.id,
+          actor: by,
+        });
+        await audit(tx, {
+          type: "external.booking.recorded",
+          entityType: "external_event",
+          entityId: r.eventId,
+          actorUserId: by.userId,
+          actorRole: "gestore",
+          channel: by.channel,
+          structureId: req.structureId,
+          payload: { fieldId: req.fromFieldId, from: piece.from, to: piece.to, kind: outcome, conflicts: r.conflictBookingIds, moveRequestId: req.id },
+        });
+      }
+    } else {
+      // le opzioni `lost` che coprivano il vecchio slot tornano `pending`, tranne quelle che coprono anche il nuovo (restano `lost`)
+      const freed = await reopenOptionsInTx(c, { fieldId: req.fromFieldId, from: req.fromStartAt, to: req.fromEndAt, exceptUserId: booking.userId ?? undefined });
+      const freedOpts = freed.length ? await tx.select({ id: searchOptions.id, fieldId: searchOptions.fieldId, startAt: searchOptions.startAt, endAt: searchOptions.endAt }).from(searchOptions).where(inArray(searchOptions.id, freed)) : [];
+      if (outcome === "open") {
+        const opened = await openFreedInTx(c, { fieldId: req.fromFieldId, from: req.fromStartAt, to: req.fromEndAt, source: "booking_moved", sourceRef: booking.id });
+        c.after.push(async () => {
+          for (const g of opened) {
+            try {
+              await arbitrateSlotTx(req.fromFieldId, g.start, g.end);
+            } catch (err) {
+              console.error("[change-requests] arbitration of the freed slot failed", err);
+            }
+          }
+        });
+      } else {
+        // proposta di prima del rilascio: lo slot vecchio non si apre, la riga esatta aperta torna da verificare
+        for (const row of await overlappingSlotRows(tx, req.fromFieldId, req.fromStartAt, req.fromEndAt)) {
+          if (isOpenState(row.state) && row.startAt.getTime() === req.fromStartAt.getTime() && row.endAt.getTime() === req.fromEndAt.getTime()) {
+            await setSlotRowState(tx, row.id, "UNKNOWN", "booking_moved", booking.id);
+          }
+        }
+      }
+      reevaluateAfter(c, freedOpts.filter((o) => !(o.fieldId === req.toFieldId && o.startAt < req.toEndAt && o.endAt > req.toStartAt)).map((o) => o.id));
+    }
     // the «nuova prenotazione» notice not delivered yet must carry the new time
     await tx
       .update(notificationsOutbox)
@@ -664,6 +746,7 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
         requestId: req.id,
         from: { fieldId: req.fromFieldId, startAt: req.fromStartAt, endAt: req.fromEndAt, priceCents: booking.priceCents },
         to: { fieldId: req.toFieldId, startAt: req.toStartAt, endAt: req.toEndAt, priceCents: req.toPriceCents },
+        oldSlot: { outcome: outcome ?? null, note: req.requestedBy === "gestore" ? req.oldSlotNote : null },
       },
     });
     for (const fieldId of new Set([req.fromFieldId, req.toFieldId])) c.events.push({ type: "calendar.updated", structureId: req.structureId, fieldId });

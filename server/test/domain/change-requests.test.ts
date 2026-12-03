@@ -161,7 +161,7 @@ describe.skipIf(!hasDb)("richieste di spostamento del giocatore (Trello #79/#80 
     expect(await requestMove({ bookingId: x.b.id, startAt: slot(13, 22), actor: playerActor(other.id) })).toEqual({ status: "forbidden" });
     // il gestore di un'altra struttura non puo' chiedere (il gestore della struttura si’: S7)
     const elsewhere = await x.w.structure();
-    expect(await requestMove({ bookingId: x.b.id, startAt: slot(13, 22), actor: gestoreActor(elsewhere.gestoreId) })).toEqual({ status: "forbidden" });
+    expect(await requestMove({ bookingId: x.b.id, startAt: slot(13, 22), oldSlot: { outcome: "open" }, actor: gestoreActor(elsewhere.gestoreId) })).toEqual({ status: "forbidden" });
     expect(await requestMove({ bookingId: randomUUID(), startAt: slot(13, 22), actor: playerActor(x.p.id) })).toEqual({ status: "not_found" });
     expect(await ask(x, new Date(Date.now() - 3600_000))).toEqual({ status: "start_in_past" });
     expect(await ask(x, new Date("not a date"))).toEqual({ status: "invalid_start" });
@@ -175,13 +175,13 @@ describe.skipIf(!hasDb)("richieste di spostamento del giocatore (Trello #79/#80 
 
   it("slot_not_free: un'altra prenotazione o un evento sul nuovo orario; il rifiuto non brucia la chiave", async () => {
     const x = await booked(14);
-    // un'altra prenotazione alle 23:00 sullo stesso campo (23:00-00:30)
-    const late = slot(14, 23);
+    // un'altra prenotazione alle 21:30 sullo stesso campo (21:30-23:00)
+    const late = slot(14, 21, 30);
     await delegate(x.s, x.f.id, late);
     const p2 = await x.w.player({ order: [x.f.id], auto: true });
     const b2 = await bookingOfSearch((await search(p2.id, late)).id);
     expect(b2).toBeTruthy();
-    expect(await ask(x, slot(14, 22, 30))).toEqual({ status: "slot_not_free" });
+    expect(await ask(x, slot(14, 22))).toEqual({ status: "slot_not_free" });
     // un evento del gestore sul giorno dopo
     const nextDay = slot(15, 20);
     const ev = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: nextDay, to: plus(nextDay, 90), actor: gestoreActor(x.s.gestoreId) });
@@ -660,18 +660,16 @@ describe.skipIf(!hasDb)("richieste di spostamento del giocatore (Trello #79/#80 
     expect(await rowOf()).toMatchObject({ state: "VERIFIED_FREE", version: before.version });
   });
 
-  it("una delega creata durante l'attesa su quello slot resta valida: slot DELEGATED_FREE e occorrenza inclusa, anche dopo il rifiuto", async () => {
+  it("un'apertura chiesta durante l'attesa su quello slot e' respinta (held); dopo il rifiuto si apre", async () => {
     const x = await booked(48);
-    const to = slot(48, 22);
+    const to = slot(48, 21, 30);
     const requestId = ((await ask(x, to)) as { requestId: string }).requestId;
-    await delegate(x.s, x.f.id, to);
+    await expect(delegate(x.s, x.f.id, to)).rejects.toThrow(/nothing_to_open/);
     const state = async () => (await db.select().from(schema.slotStates).where(and(eq(schema.slotStates.fieldId, x.f.id), eq(schema.slotStates.startAt, to))))[0]?.state;
-    const occurrence = async () => (await db.select().from(schema.delegationSlots).where(and(eq(schema.delegationSlots.fieldId, x.f.id), eq(schema.delegationSlots.startAt, to))))[0]!;
-    expect(await state()).toBe("DELEGATED_FREE");
-    expect((await occurrence()).status).toBe("included");
+    expect(await state()).not.toBe("VERIFIED_FREE");
     expect(await answerAs(x, requestId, "decline")).toEqual({ status: "declined" });
-    expect(await state()).toBe("DELEGATED_FREE");
-    expect((await occurrence()).status).toBe("included");
+    await delegate(x.s, x.f.id, to);
+    expect(await state()).toBe("VERIFIED_FREE");
   });
 
   it("sweepOrphanLegs salta i gruppi sotto un blocco (restano in attesa senza verifica finche' la richiesta non si risolve)", async () => {

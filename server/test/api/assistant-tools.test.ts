@@ -650,7 +650,7 @@ describe("chiamata di spostamento AL GIOCATORE (Trello #79/#80 S7)", () => {
     const p = await world.player({ order: [f.id], auto: true });
     const booking = (await bookingOfSearch((await search(p.id, start)).id))!;
     const to = slot(day, 22);
-    const r = await requestMove({ bookingId: booking.id, startAt: to, fieldId: f2.id, actor: { userId: s.gestoreId, role: "gestore", channel: "pwa" } });
+    const r = await requestMove({ bookingId: booking.id, startAt: to, fieldId: f2.id, oldSlot: { outcome: "open" }, actor: { userId: s.gestoreId, role: "gestore", channel: "pwa" } });
     if (r.status !== "requested") throw new Error(`request failed: ${r.status}`);
     const fb = await runChangeRequestFallback(r.requestId, new Date(Date.now() + 20 * 60_000));
     if (fb.status !== "enqueued") throw new Error(`fallback failed: ${JSON.stringify(fb)}`);

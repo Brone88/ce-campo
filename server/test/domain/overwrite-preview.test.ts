@@ -67,8 +67,8 @@ describe("occupation of one field: recordExternalEvent with requirePreview / ski
 
   it("4. a second booking after the preview: preview_changed, also with skipBooked; a booking gone: applied with the old token", async () => {
     const x = await oneField();
-    const b1 = await bookedSlot(w, x.s, x.f, slot(4, 18));
-    const from = slot(4, 18);
+    const b1 = await bookedSlot(w, x.s, x.f, slot(4, 18, 30));
+    const from = slot(4, 18, 30);
     const to = slot(4, 23);
     const p = await previewExternalEvents({ structureId: x.s.id, fieldId: x.f.id, ranges: [{ from, to }], actor: x.actor });
     await bookedSlot(w, x.s, x.f, slot(4, 21, 30));
@@ -93,7 +93,7 @@ describe("occupation of one field: recordExternalEvent with requirePreview / ski
 
   it("5. skipBooked + token: two events around the booking, the booking stays BOOKED, no conflict, no player notice", async () => {
     const x = await oneField();
-    const b = await bookedSlot(w, x.s, x.f, slot(6, 19));
+    const b = await bookedSlot(w, x.s, x.f, slot(6, 20));
     const from = slot(6, 18);
     const to = slot(6, 22);
     const p = await previewExternalEvents({ structureId: x.s.id, fieldId: x.f.id, ranges: [{ from, to }], actor: x.actor });
@@ -104,8 +104,8 @@ describe("occupation of one field: recordExternalEvent with requirePreview / ski
     expect(r.conflictBookingIds).toEqual([]);
     const evs = (await eventsOf(x.f.id)).sort((a, c) => a.startAt.getTime() - c.startAt.getTime());
     expect(evs.map((e) => [e.startAt, e.endAt])).toEqual([
-      [slot(6, 18), slot(6, 19)],
-      [plus(slot(6, 19), 90), slot(6, 22)],
+      [slot(6, 18), slot(6, 20)],
+      [plus(slot(6, 20), 90), slot(6, 22)],
     ]);
     expect(await statusOf(b.b.id)).toBe("BOOKED");
     expect(await noticesOf(b)).toHaveLength(0);

@@ -22,7 +22,7 @@ import {
   type SearchDraft,
   type SearchView,
 } from "../../domain";
-import { pendingMoveRequestOf, pendingMoveRequestsOf, type MoveRequestView } from "../../domain/change-requests";
+import { forPlayer, pendingMoveRequestOf, pendingMoveRequestsOf, type MoveRequestView } from "../../domain/change-requests";
 import { retryOfferFor, retrySearchForBooking } from "../../domain/retry-search";
 import { recordBookingCancelledByPlayer, recordBookingRetried, recordConflictClosed, recordFormSearch } from "../../agent/orchestrator";
 import { requireUser } from "../../http/auth";
@@ -141,7 +141,8 @@ function bookingJson(b: BookingRow, st: StructureRow, fieldName: string, conflic
     // «Cerca un altro campo» (S3b): annullata dalla struttura, prima dell'inizio, una sola volta, con altre strutture da provare
     retrySearchAvailable,
     // richiesta di spostamento in attesa (solo `pending`: le chiuse non compaiono)
-    moveRequest,
+    // senza l'esito del vecchio orario: e' una decisione della struttura
+    moveRequest: forPlayer(moveRequest),
     createdAt: b.createdAt.toISOString(),
   };
 }

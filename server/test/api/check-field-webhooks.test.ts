@@ -534,7 +534,7 @@ describe("«Altro» sul bottone di «Che cosa è cambiato?»: niente segnalazion
     await waitFor5(() => expect(lastSent(sent.telegram, y.tgId)).toContain(`La conferma è scaduta: se vuoi ancora annullare la prenotazione #${y.b.code} scrivimelo.`), { timeout: 8000 });
     expect(await state(y.b.id)).toEqual({ booking: "BOOKED", conflicts: 0 });
 
-    const z = await booked(86);
+    const z = await booked(88);
     await tg(z.tgId, `cfr:${z.b.id}:c`);
     await waitFor5(async () => expect(await armedOn(z.tgId)).toBeTruthy(), { timeout: 8000 });
     await db.update(schema.structures).set({ preferredChannel: "telegram" }).where(eq(schema.structures.id, z.s.id));

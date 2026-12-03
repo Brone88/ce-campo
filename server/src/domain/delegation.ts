@@ -1,8 +1,11 @@
 /**
- * Delegation of free slots to the agent (docs/01 §7, docs/03 §6, UC28, UC31-33).
- * Never overwrites bookings, closures or external occupations; revoke only touches future, still free slots.
+ * «Segna aperto» (Trello #103, docs/01 §7, docs/03 §6): il gestore dice che uno slot e' libero e prenotabile subito.
+ * `VERIFIED_FREE` e' «Aperto»: nessuna riga in `delegations`. Senza `overwrite` non tocca prenotazioni, chiusure ne'
+ * occupazioni (le esclude); con `overwrite` le sovrascrive, e le prenotazioni si annullano solo con il codice dell'anteprima
+ * (stessa protezione della fase 1: `overwrite.ts`). «Affida» e «Riprendi controllo» non esistono piu'.
  */
-import { and, eq, gt, inArray } from "drizzle-orm";
+import { createHash, randomUUID } from "node:crypto";
+import { and, eq, inArray, lt, gt } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
@@ -10,13 +13,27 @@ import type { Actor, CommandResult } from "./commands";
 import { arbitrateSlotTx, closeCheckOps } from "./arbitration";
 import { evaluateOptionTx } from "./availability";
 import { gridForDay } from "./calendar";
+import { pendingTargetFields } from "./change-requests";
 import { SLOT_MS } from "./config";
+import { OPEN_CANCEL_DETAILS, openConflict } from "./conflict";
+import { mergeRanges, subtractRanges, type ClosureRange } from "./closure";
+import { markBusy, MOVE_HOLD_SOURCE, releaseInTx } from "./external";
 import { closeOp, openOp } from "./metering";
-import { ACTIVE_SEARCH, cancelChecks, cancelOrphanChecks, overlappingBooking, setSlotRowState, slotInfo, upsertSlot } from "./slots";
+import { bookedOn, bookingsToken, overwriteGate, type PreviewBooking } from "./overwrite";
+import { isGridSlot, isOpenState, reopenOptionsInTx } from "./slot-state";
+import {
+  ACTIVE_BOOKING,
+  cancelChecks,
+  cancelOrphanChecks,
+  overlappingEvents,
+  slotInfo,
+  upsertSlot,
+  type ExternalEventRow,
+} from "./slots";
 import { addDays, isoWeekday, localToUtc, parseHHMM, parseYMD, utcToLocal, ymd } from "./time";
-import { audit, claimKey, lockFields, runTx, type Tx } from "./tx";
+import { audit, claimKey, lockFields, readKeyResponse, runTx, storeKeyResponse, type Tx } from "./tx";
 
-const { delegations, delegationSlots, fields, structures, searches, searchOptions } = schema;
+const { fields, structures, bookings } = schema;
 
 export type DelegationSpec =
   | { kind: "single"; fieldId: string; startAt: Date }
@@ -41,7 +58,7 @@ export type DelegationSpec =
       exceptions?: string[]; // YYYY-MM-DD
     };
 
-export type ExclusionReason = "booked" | "external" | "closed" | "past" | "exception" | "already_delegated";
+export type ExclusionReason = "booked" | "external" | "closed" | "past" | "exception" | "already_open" | "held";
 
 export interface PreviewSlot {
   fieldId: string;
@@ -57,6 +74,26 @@ export interface DelegationPreview {
   excluded: number;
 }
 
+/** Anteprima con `overwrite`: codice delle prenotazioni che la scrittura annullerebbe e il loro numero. */
+export interface OpenPreview extends DelegationPreview {
+  previewToken?: string;
+  bookings?: number;
+}
+
+export interface OpenSlotsOptions {
+  idempotencyKey?: string;
+  now?: Date;
+  /** Sovrascrive chiusure, occupazioni e prenotazioni degli slot scelti (le prenotazioni solo con `previewToken`). */
+  overwrite?: boolean;
+  previewToken?: string;
+  /** Solo dominio (chat): le prenotazioni elencate restano valide e i loro slot sono esclusi (`booked`). */
+  skipBooked?: boolean;
+}
+
+export type OpenSlotsResult =
+  | { status: "applied" | "duplicate"; openingId: string; preview: DelegationPreview; cancelledBookingIds: string[]; skippedBookingIds?: string[] }
+  | { status: "rejected"; reason: string; preview?: DelegationPreview };
+
 interface Candidate {
   fieldId: string;
   start: Date;
@@ -64,7 +101,14 @@ interface Candidate {
   forcedReason?: ExclusionReason;
 }
 
-async function expand(structureId: string, spec: DelegationSpec): Promise<Candidate[] | { error: string }> {
+type StructureRow = typeof structures.$inferSelect;
+
+const MAX_PERIOD_MS = 400 * 24 * 3600_000;
+/** Ambito della chiave di idempotenza. */
+const KEY_SCOPE = "openSlots";
+
+/** Gli slot scelti, sempre della griglia della struttura: niente orari fuori griglia, niente periodi oltre 400 giorni. */
+async function expand(structureId: string, spec: DelegationSpec): Promise<{ cands: Candidate[]; st: StructureRow } | { error: string }> {
   const [st] = await db.select().from(structures).where(eq(structures.id, structureId));
   if (!st) return { error: "structure_not_found" };
   const tz = st.timezone;
@@ -74,33 +118,40 @@ async function expand(structureId: string, spec: DelegationSpec): Promise<Candid
 
   if (spec.kind === "single") {
     if (!check(spec.fieldId)) return { error: "field_not_in_structure" };
-    return [{ fieldId: spec.fieldId, start: spec.startAt, end: new Date(spec.startAt.getTime() + SLOT_MS) }];
+    const end = new Date(spec.startAt.getTime() + SLOT_MS);
+    if (!isGridSlot(st, spec.startAt, end)) return { error: "not_on_grid" };
+    return { cands: [{ fieldId: spec.fieldId, start: spec.startAt, end }], st };
   }
   if (spec.kind === "multi" || spec.kind === "multiple") {
     if (spec.slots) {
       for (const s of spec.slots) if (!check(s.fieldId)) return { error: "field_not_in_structure" };
-      return spec.slots.map((s) => ({
-        fieldId: s.fieldId,
-        start: s.startAt,
-        end: new Date(s.startAt.getTime() + SLOT_MS),
-      }));
+      const seen = new Set<string>();
+      const out: Candidate[] = [];
+      for (const s of spec.slots) {
+        const end = new Date(s.startAt.getTime() + SLOT_MS);
+        if (!isGridSlot(st, s.startAt, end)) return { error: "not_on_grid" };
+        const key = `${s.fieldId}|${s.startAt.getTime()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ fieldId: s.fieldId, start: s.startAt, end });
+      }
+      return { cands: out, st };
     }
     if (!spec.fieldId || !spec.from || !spec.to || !check(spec.fieldId)) return { error: "field_not_in_structure" };
     const { fieldId: rangeField, from: rangeFrom, to: rangeTo } = spec;
+    if (rangeTo.getTime() - rangeFrom.getTime() > MAX_PERIOD_MS) return { error: "period_too_long" };
     // a range selects the grid slots fully inside it
     const out: Candidate[] = [];
-    let day = { year: 0, month: 0, day: 0 };
-    const startLocal = new Date(rangeFrom.getTime() - 24 * 3600_000);
-    const d0 = utcToLocal(startLocal, tz);
-    day = { year: d0.year, month: d0.month, day: d0.day };
-    for (let i = 0; i < 400; i++) {
+    const d0 = utcToLocal(new Date(rangeFrom.getTime() - 24 * 3600_000), tz);
+    let day = { year: d0.year, month: d0.month, day: d0.day };
+    for (let i = 0; i < 402; i++) {
       for (const g of gridForDay(day, st.openingTime, st.closingTime, tz)) {
         if (g.start >= rangeFrom && g.end <= rangeTo) out.push({ fieldId: rangeField, start: g.start, end: g.end });
       }
       day = addDays(day, 1);
       if (localToUtc(day.year, day.month, day.day, 0, 0, tz) > rangeTo) break;
     }
-    return out;
+    return { cands: out, st };
   }
   // recurring
   if (spec.kind !== "recurring") return { error: "invalid_spec" };
@@ -110,44 +161,90 @@ async function expand(structureId: string, spec: DelegationSpec): Promise<Candid
   const to = parseHHMM(spec.toTime);
   const pf = parseYMD(spec.periodFrom);
   const pt = parseYMD(spec.periodTo);
+  if (Date.UTC(pt.year, pt.month - 1, pt.day) - Date.UTC(pf.year, pf.month - 1, pf.day) > MAX_PERIOD_MS) return { error: "period_too_long" };
   const out: Candidate[] = [];
   let day = pf;
-  for (let i = 0; i < 400 && ymd(day) <= ymd(pt); i++, day = addDays(day, 1)) {
+  for (let i = 0; i < 402 && ymd(day) <= ymd(pt); i++, day = addDays(day, 1)) {
     if (!spec.weekdays.includes(isoWeekday(day))) continue;
-    const dayEnd = localToUtc(day.year, day.month, day.day, to.hour, to.minute, tz);
-    let start = localToUtc(day.year, day.month, day.day, from.hour, from.minute, tz);
-    while (start.getTime() + SLOT_MS <= dayEnd.getTime()) {
-      const end = new Date(start.getTime() + SLOT_MS);
-      out.push({
-        fieldId: spec.fieldId,
-        start,
-        end,
-        forcedReason: exceptions.has(ymd(day)) ? "exception" : undefined,
-      });
-      start = end;
+    const winStart = localToUtc(day.year, day.month, day.day, from.hour, from.minute, tz);
+    const winEnd = localToUtc(day.year, day.month, day.day, to.hour, to.minute, tz);
+    // solo slot della griglia dentro la fascia (prima la fascia poteva partire fuori griglia)
+    for (const g of gridForDay(day, st.openingTime, st.closingTime, tz)) {
+      if (g.start >= winStart && g.end <= winEnd) {
+        out.push({ fieldId: spec.fieldId, start: g.start, end: g.end, forcedReason: exceptions.has(ymd(day)) ? "exception" : undefined });
+      }
     }
   }
-  return out;
+  return { cands: out, st };
 }
 
-async function classify(tx: Tx, cands: Candidate[], now: Date): Promise<PreviewSlot[]> {
+/** Prenotazioni attive (anche il vecchio `CONFLICT_REPORTED`) che sovrappongono lo slot. */
+async function activeBookingsOver(tx: Tx, fieldId: string, start: Date, end: Date): Promise<string[]> {
+  const rows = await tx
+    .select({ id: bookings.id })
+    .from(bookings)
+    .where(and(eq(bookings.fieldId, fieldId), inArray(bookings.status, [...ACTIVE_BOOKING]), lt(bookings.startAt, end), gt(bookings.endAt, start)));
+  return rows.map((r) => r.id);
+}
+
+/** Intervalli (uniti) degli slot ancora in gioco di un campo: sono il perimetro delle prenotazioni che `overwrite` annullerebbe. */
+function piecesOf(cands: Candidate[], now: Date): Map<string, ClosureRange[]> {
+  const byField = new Map<string, ClosureRange[]>();
+  for (const c of cands) {
+    if (c.forcedReason || c.start.getTime() <= now.getTime()) continue;
+    (byField.get(c.fieldId) ?? byField.set(c.fieldId, []).get(c.fieldId)!).push({ from: c.start, to: c.end });
+  }
+  for (const [f, rs] of byField) byField.set(f, mergeRanges(rs));
+  return byField;
+}
+
+/** Le prenotazioni `BOOKED` che `overwrite` annullerebbe: lo stesso predicato dell'anteprima, della scrittura e del codice. */
+async function doomedOf(q: Pick<Tx, "select">, cands: Candidate[], now: Date): Promise<PreviewBooking[]> {
+  const out: PreviewBooking[] = [];
+  for (const [fieldId, pieces] of piecesOf(cands, now)) out.push(...(await bookedOn(q, [fieldId], pieces)));
+  return out.sort((a, b) => a.startAt.getTime() - b.startAt.getTime() || a.fieldName.localeCompare(b.fieldName) || (a.id < b.id ? -1 : 1));
+}
+
+/**
+ * Classifica gli slot (sola lettura: anteprima con `db`, scrittura sotto i lock). In ordine: eccezione o passato; prenotazione
+ * (con `overwrite` passa solo se tutte quelle che lo toccano sono in `cancel`); evento attivo (un blocco di spostamento
+ * trattiene lo slot; con `overwrite` gli eventi reali non escludono); riga gia' aperta; altrimenti incluso.
+ */
+async function classifyOpen(tx: Tx, cands: Candidate[], now: Date, o: { overwrite: boolean; cancel: Set<string> }): Promise<PreviewSlot[]> {
   const out: PreviewSlot[] = [];
   for (const c of cands) {
     const base = { fieldId: c.fieldId, startAt: c.start, endAt: c.end };
+    const exclude = (reason: ExclusionReason) => out.push({ ...base, status: "excluded", reason });
     if (c.forcedReason) {
-      out.push({ ...base, status: "excluded", reason: c.forcedReason });
+      exclude(c.forcedReason);
       continue;
     }
     if (c.start.getTime() <= now.getTime()) {
-      out.push({ ...base, status: "excluded", reason: "past" });
+      exclude("past");
       continue;
     }
-    const info = await slotInfo(tx, c.fieldId, c.start, c.end);
-    if (info.kind === "booked") out.push({ ...base, status: "excluded", reason: "booked" });
-    else if (info.kind === "closed") out.push({ ...base, status: "excluded", reason: "closed" });
-    else if (info.kind === "external") out.push({ ...base, status: "excluded", reason: "external" });
-    else if (info.kind === "delegated") out.push({ ...base, status: "excluded", reason: "already_delegated" });
-    else out.push({ ...base, status: "included" });
+    const over = await activeBookingsOver(tx, c.fieldId, c.start, c.end);
+    if (over.length > 0 && !(o.overwrite && over.every((id) => o.cancel.has(id)))) {
+      exclude("booked");
+      continue;
+    }
+    const events = await overlappingEvents(tx, c.fieldId, c.start, c.end);
+    if (events.some((e) => e.source === MOVE_HOLD_SOURCE)) {
+      exclude("held");
+      continue;
+    }
+    if (events.length > 0 && !o.overwrite) {
+      exclude(events.some((e) => e.kind === "closed") ? "closed" : "external");
+      continue;
+    }
+    if (over.length === 0 && events.length === 0) {
+      const info = await slotInfo(tx, c.fieldId, c.start, c.end);
+      if (info.row && isOpenState(info.row.state)) {
+        exclude("already_open");
+        continue;
+      }
+    }
+    out.push({ ...base, status: "included" });
   }
   return out;
 }
@@ -158,99 +255,211 @@ const summarize = (slots: PreviewSlot[]): DelegationPreview => ({
   excluded: slots.filter((s) => s.status === "excluded").length,
 });
 
-/** UC31-33 «Controlla le occorrenze»: lists included/excluded slots without changing anything. */
-export async function previewDelegation(
+/** «Controlla le occorrenze»: elenca gli slot inclusi/esclusi senza cambiare niente; con `overwrite` anche il codice delle prenotazioni. */
+export async function previewOpenSlots(
   structureId: string,
   spec: DelegationSpec,
-  now = new Date(),
-): Promise<DelegationPreview | { error: string }> {
-  const cands = await expand(structureId, spec);
-  if ("error" in cands) return cands;
-  return summarize(await classify(db as unknown as Tx, cands, now));
+  opts: { now?: Date; overwrite?: boolean } = {},
+): Promise<OpenPreview | { error: string }> {
+  const now = opts.now ?? new Date();
+  const ex = await expand(structureId, spec);
+  if ("error" in ex) return ex;
+  const overwrite = opts.overwrite === true;
+  const doomed = overwrite ? await doomedOf(db, ex.cands, now) : [];
+  const slots = await classifyOpen(db as unknown as Tx, ex.cands, now, { overwrite, cancel: new Set(doomed.map((b) => b.id)) });
+  return { ...summarize(slots), ...(overwrite ? { previewToken: bookingsToken(doomed), bookings: doomed.length } : {}) };
 }
 
-export type CreateDelegationResult =
-  | { status: "applied"; delegationId: string; preview: DelegationPreview }
-  | { status: "duplicate" }
-  | { status: "rejected"; reason: string; preview?: DelegationPreview };
+/* ───────────────────────── Risposta salvata per le ripetizioni ───────────────────────── */
 
-export async function createDelegation(
-  structureId: string,
-  spec: DelegationSpec,
-  actor: Actor,
-  opts: { idempotencyKey?: string; now?: Date } = {},
-): Promise<CreateDelegationResult> {
+interface StoredOpen {
+  hash: string;
+  result: { openingId: string; preview: { included: number; excluded: number; slots: Array<Omit<PreviewSlot, "startAt" | "endAt"> & { startAt: string; endAt: string }> }; cancelledBookingIds: string[]; skippedBookingIds?: string[] };
+}
+
+const toStored = (r: Extract<OpenSlotsResult, { openingId: string }>): StoredOpen["result"] => ({
+  openingId: r.openingId,
+  preview: { ...r.preview, slots: r.preview.slots.map((s) => ({ ...s, startAt: s.startAt.toISOString(), endAt: s.endAt.toISOString() })) },
+  cancelledBookingIds: r.cancelledBookingIds,
+  ...(r.skippedBookingIds ? { skippedBookingIds: r.skippedBookingIds } : {}),
+});
+
+const fromStored = (s: StoredOpen["result"]): Extract<OpenSlotsResult, { openingId: string }> => ({
+  status: "duplicate",
+  openingId: s.openingId,
+  preview: { ...s.preview, slots: s.preview.slots.map((x) => ({ ...x, startAt: new Date(x.startAt), endAt: new Date(x.endAt) })) },
+  cancelledBookingIds: s.cancelledBookingIds,
+  ...(s.skippedBookingIds ? { skippedBookingIds: s.skippedBookingIds } : {}),
+});
+
+/** Ripetizione di una richiesta gia' eseguita: stessa chiave e stesso contenuto = stessa risposta; altro contenuto = `key_reused`. */
+async function replayOf(tx: Tx, key: string, hash: string): Promise<OpenSlotsResult | undefined> {
+  const k = await readKeyResponse(tx, key, KEY_SCOPE);
+  if (!k.exists) return undefined;
+  const stored = k.response as StoredOpen | null;
+  if (stored && stored.hash === hash) return fromStored(stored.result);
+  return { status: "rejected", reason: "key_reused" };
+}
+
+/**
+ * «Segna aperto». Ordine: lock dei campi (in ordine) -> controlli (ripetizione, anteprima, slot da aprire) -> chiave di
+ * idempotenza -> righe di prenotazioni, verifiche e richieste. I lock dei campi bastano a serializzare queste ultime. Una ripetizione con la stessa chiave risponde `duplicate` con lo stesso risultato; una richiesta
+ * rifiutata (`preview_*`, `nothing_to_open`) non consuma la chiave.
+ */
+export async function openSlots(structureId: string, spec: DelegationSpec, actor: Actor, opts: OpenSlotsOptions = {}): Promise<OpenSlotsResult> {
   const now = opts.now ?? new Date();
+  const overwrite = opts.overwrite === true;
   if (!(await canActOnStructure(actor, structureId))) return { status: "rejected", reason: "forbidden" };
-  const cands = await expand(structureId, spec);
-  if ("error" in cands) return { status: "rejected", reason: cands.error };
-  if (cands.length === 0) return { status: "rejected", reason: "nothing_to_delegate" };
+  const ex = await expand(structureId, spec);
+  if ("error" in ex) return { status: "rejected", reason: ex.error };
+  const { cands, st } = ex;
+  if (cands.length === 0) return { status: "rejected", reason: "nothing_to_open" };
+
+  const fieldIds = [...new Set(cands.map((x) => x.fieldId))];
+  // la prenotazione annullata chiude la sua richiesta di spostamento, il cui blocco puo' stare su un altro campo: bloccati insieme
+  const targets = overwrite ? (await Promise.all(fieldIds.map((f) => pendingTargetFields({ fromFieldId: f })))).flat() : [];
+  const hash = createHash("sha256").update(JSON.stringify({ structureId, spec, overwrite, skipBooked: opts.skipBooked === true })).digest("hex");
 
   const op = await openOp("delegation", { structureId, actor });
+  // raccolti dentro la transazione (azzerati a ogni tentativo) e usati solo dopo il commit
+  let toArbitrate: Array<{ fieldId: string; start: Date; end: Date }> = [];
+  let toEvaluate: string[] = [];
   const run = () =>
-    runTx(async (c) => {
+    runTx(async (c): Promise<OpenSlotsResult> => {
+      toArbitrate = [];
+      toEvaluate = [];
       const { tx } = c;
-      await lockFields(tx, cands.map((x) => x.fieldId));
-      if (!(await claimKey(tx, opts.idempotencyKey, "createDelegation"))) return { status: "duplicate" } as CreateDelegationResult;
-      // classify inside the transaction, under the field locks: never overwrite what changed meanwhile
-      const preview = summarize(await classify(tx, cands, now));
-      if (preview.included === 0) return { status: "rejected", reason: "nothing_to_delegate", preview } as CreateDelegationResult;
+      await lockFields(tx, [...fieldIds, ...targets]);
+      const key = opts.idempotencyKey;
+      if (key) {
+        const replay = await replayOf(tx, key, hash);
+        if (replay) return replay;
+      }
+      const doomed = overwrite ? await doomedOf(tx, cands, now) : [];
+      const gate = overwriteGate(doomed, { requirePreview: true, previewToken: opts.previewToken, skipBooked: opts.skipBooked });
+      if ("reject" in gate) return { status: "rejected", reason: gate.reject };
+      const skipped = gate.skip;
+      const skippedIds = new Set(skipped.map((b) => b.id));
+      const cancel = new Set(doomed.filter((b) => !skippedIds.has(b.id)).map((b) => b.id));
+      const preview = summarize(await classifyOpen(tx, cands, now, { overwrite, cancel }));
+      if (preview.included === 0) return { status: "rejected", reason: "nothing_to_open", preview };
+      if (!(await claimKey(tx, key, KEY_SCOPE))) {
+        // perso la corsa con una richiesta identica: la sua risposta e' gia' salvata
+        const replay = key ? await replayOf(tx, key, hash) : undefined;
+        return replay ?? { status: "rejected", reason: "key_reused" };
+      }
 
-      const [d] = await tx
-        .insert(delegations)
-        .values({
-          structureId,
-          createdByUserId: actor.userId,
-          kind: spec.kind === "multi" ? "multiple" : spec.kind,
-          rule: JSON.parse(JSON.stringify(spec)),
-          status: "active",
-        })
-        .returning();
-      await tx.insert(delegationSlots).values(
-        preview.slots.map((s) => ({
-          delegationId: d!.id,
-          fieldId: s.fieldId,
-          startAt: s.startAt,
-          endAt: s.endAt,
-          status: s.status,
-          exclusionReason: s.reason ?? null,
-        })),
-      );
-      for (const s of preview.slots.filter((x) => x.status === "included")) {
-        // an open verification of exactly this slot is moot: the slot is already free for the agent
-        // the field leaves the check (a check left with no candidate is cancelled and its waiting legs re-evaluated)
-        const gone = await cancelChecks(c, s.fieldId, s.startAt, s.endAt, "delegated", { exact: true });
-        // a check that only waited for this field's legs is moot
+      const openingId = randomUUID();
+      const included = preview.slots.filter((s) => s.status === "included");
+      const includedOf = (fieldId: string, f?: (s: PreviewSlot) => boolean) => included.filter((s) => s.fieldId === fieldId && (!f || f(s)));
+      const cancelledBookingIds: string[] = [];
+      const releasedEventIds: string[] = [];
+
+      if (overwrite) {
+        // a. prenotazioni annullate (solo quelle dell'anteprima che toccano uno slot incluso), con il motivo e l'avviso al giocatore
+        for (const b of doomed) {
+          if (skippedIds.has(b.id)) continue;
+          if (!included.some((s) => s.fieldId === b.fieldId && s.startAt < b.endAt && s.endAt > b.startAt)) continue;
+          const [row] = await tx.select().from(bookings).where(eq(bookings.id, b.id)).for("update");
+          if (!row || row.status !== "BOOKED") continue;
+          await openConflict(c, row, { reason: "other", details: OPEN_CANCEL_DETAILS, occupiedFrom: row.startAt, occupiedTo: row.endAt, actor });
+          toEvaluate.push(...(await reopenOptionsInTx(c, { fieldId: row.fieldId, from: row.startAt, to: row.endAt })));
+          cancelledBookingIds.push(row.id);
+        }
+        // b. eventi reali sotto gli slot inclusi: si ricrea il resto fuori dagli slot, poi si libera l'evento
+        const seen = new Map<string, ExternalEventRow>();
+        for (const s of included) {
+          for (const ev of await overlappingEvents(tx, s.fieldId, s.startAt, s.endAt)) {
+            if (ev.source !== MOVE_HOLD_SOURCE) seen.set(ev.id, ev);
+          }
+        }
+        for (const ev of [...seen.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+          const cut = mergeRanges(includedOf(ev.fieldId).map((s) => ({ from: s.startAt, to: s.endAt })));
+          const closed = ev.kind === "closed";
+          for (const part of subtractRanges([{ from: ev.startAt, to: ev.endAt }], cut, closed ? st : undefined)) {
+            await markBusy(c, {
+              fieldId: ev.fieldId,
+              structureId: ev.structureId,
+              from: part.from,
+              to: part.to,
+              kind: closed ? "closed" : "busy",
+              source: ev.source ?? "gestore",
+              scope: "field",
+              ...(ev.note ? { note: ev.note, ...(closed ? { conflictDetails: ev.note } : {}) } : {}),
+              createdByUserId: ev.createdByUserId,
+              optionState: closed ? "unavailable" : "external",
+              quiet: true,
+              actor,
+            });
+          }
+          const reopened = await releaseInTx(c, ev, actor, { audit: false });
+          if (reopened) toEvaluate.push(...reopened);
+          releasedEventIds.push(ev.id);
+        }
+      }
+
+      // 7. gli slot diventano aperti: il campo esce dalla verifica di esattamente quello slot
+      for (const s of included) {
+        const gone = await cancelChecks(c, s.fieldId, s.startAt, s.endAt, "opened", { exact: true });
         gone.push(...(await cancelOrphanChecks(c, s.fieldId, s.startAt, s.endAt)));
         if (gone.length > 0) c.after.push(() => closeCheckOps(gone.map((x) => x.id)));
-        await upsertSlot(tx, s.fieldId, s.startAt, s.endAt, {
-          state: "DELEGATED_FREE",
-          source: "delegation",
-          sourceRef: d!.id,
-        });
+        await upsertSlot(tx, s.fieldId, s.startAt, s.endAt, { state: "VERIFIED_FREE", source: "opened", sourceRef: openingId });
+        toArbitrate.push({ fieldId: s.fieldId, start: s.startAt, end: s.endAt });
       }
+
       await audit(tx, {
-        type: "delegation.created",
-        entityType: "delegation",
-        entityId: d!.id,
+        type: "slots.opened",
+        entityType: "structure",
+        entityId: structureId,
         actorUserId: actor.userId,
         actorRole: actor.role,
-        payload: { kind: spec.kind, included: preview.included, excluded: preview.excluded },
+        channel: actor.channel,
+        structureId,
+        payload: {
+          openingId,
+          kind: spec.kind,
+          rule: spec.kind === "recurring" ? JSON.parse(JSON.stringify(spec)) : null,
+          fieldIds,
+          included: preview.included,
+          excluded: preview.excluded,
+          overwrite,
+          cancelledBookings: cancelledBookingIds,
+          releasedEvents: releasedEventIds,
+          ...(skipped.length > 0 ? { skipped: skipped.map((b) => b.id) } : {}),
+        },
       });
-      for (const fid of new Set(preview.slots.map((s) => s.fieldId))) {
-        c.events.push({ type: "calendar.updated", structureId, fieldId: fid });
-      }
-      return { status: "applied", delegationId: d!.id, preview } as CreateDelegationResult;
+      for (const fid of new Set(included.map((s) => s.fieldId))) c.events.push({ type: "calendar.updated", structureId, fieldId: fid });
+
+      const result: Extract<OpenSlotsResult, { openingId: string }> = {
+        status: "applied",
+        openingId,
+        preview,
+        cancelledBookingIds,
+        ...(skipped.length > 0 ? { skippedBookingIds: skipped.map((b) => b.id) } : {}),
+      };
+      if (key) await storeKeyResponse(tx, key, { hash, result: toStored(result) });
+      return result;
     });
-  const result = op ? await runInOperation(op, run) : await run();
+  const result = await (op ? runInOperation(op, run) : run());
 
   if (result.status === "applied") {
-    // delegated slots are bookable immediately: positive availability event for each included slot
-    for (const s of result.preview.slots.filter((x) => x.status === "included")) {
-      await arbitrateSlotTx(s.fieldId, s.startAt, s.endAt);
+    // dopo il commit, fuori dalla transazione: un errore di valutazione non fa fallire la richiesta (`sweepOrphanLegs` recupera)
+    for (const s of toArbitrate) {
+      try {
+        await arbitrateSlotTx(s.fieldId, s.start, s.end);
+      } catch (err) {
+        console.error("[open-slots] arbitration of", s.fieldId, s.start.toISOString(), "failed", err);
+      }
+    }
+    for (const id of new Set(toEvaluate)) {
+      try {
+        await evaluateOptionTx(id);
+      } catch (err) {
+        console.error("[open-slots] evaluation of option", id, "failed", err);
+      }
     }
   }
-  await closeOp(op, "completed", { delegationId: result.status === "applied" ? result.delegationId : undefined });
+  await closeOp(op, "completed", { delegationId: result.status === "applied" || result.status === "duplicate" ? result.openingId : undefined });
   return result;
 }
 
@@ -259,79 +468,7 @@ export interface RevokeResult extends CommandResult {
   keptBooked?: number;
 }
 
-/** UC28 «Riprendi controllo»: future, still-free occurrences go back to UNKNOWN; bookings are untouched. */
-export async function revokeDelegation(delegationId: string, actor: Actor, opts: { now?: Date } = {}): Promise<RevokeResult> {
-  const now = opts.now ?? new Date();
-  const [d] = await db.select().from(delegations).where(eq(delegations.id, delegationId));
-  if (!d) return { status: "rejected", reason: "not_found" };
-  if (!(await canActOnStructure(actor, d.structureId))) return { status: "rejected", reason: "forbidden" };
-  if (d.status === "revoked") return { status: "duplicate" };
-
-  const op = await openOp("delegation", { structureId: d.structureId, delegationId, actor });
-  const reopen: string[] = [];
-  const res = await runTx(async (c) => {
-    const { tx } = c;
-    const slots = await tx
-      .select()
-      .from(delegationSlots)
-      .where(and(eq(delegationSlots.delegationId, delegationId), eq(delegationSlots.status, "included"), gt(delegationSlots.startAt, now)));
-    await lockFields(tx, slots.map((s) => s.fieldId));
-    let revoked = 0;
-    let keptBooked = 0;
-    for (const s of slots) {
-      const booking = await overlappingBooking(tx, s.fieldId, s.startAt, s.endAt);
-      if (booking) {
-        await tx
-          .update(delegationSlots)
-          .set({ status: "excluded", exclusionReason: "booked" })
-          .where(eq(delegationSlots.id, s.id));
-        keptBooked++;
-      } else {
-        await tx.update(delegationSlots).set({ status: "revoked" }).where(eq(delegationSlots.id, s.id));
-        revoked++;
-      }
-      // the slot is no longer delegated either way; a booked one is re-verified if it is ever released
-      const info = await slotInfo(tx, s.fieldId, s.startAt, s.endAt);
-      if (info.row?.state === "DELEGATED_FREE") await setSlotRowState(tx, info.row.id, "UNKNOWN", "delegation_revoked", delegationId);
-    }
-    await tx.update(delegations).set({ status: "revoked", revokedAt: now }).where(eq(delegations.id, delegationId));
-
-    // live proposals built on the delegation are withdrawn and re-verified (a check goes to the gestore)
-    for (const s of slots) {
-      const live = await tx
-        .select({ id: searchOptions.id, searchId: searchOptions.searchId })
-        .from(searchOptions)
-        .innerJoin(searches, eq(searches.id, searchOptions.searchId))
-        .where(
-          and(
-            eq(searchOptions.fieldId, s.fieldId),
-            eq(searchOptions.startAt, s.startAt),
-            eq(searchOptions.state, "available"),
-            inArray(searches.status, [...ACTIVE_SEARCH]),
-          ),
-        );
-      if (live.length > 0) {
-        await tx
-          .update(searchOptions)
-          .set({ state: "pending", updatedAt: new Date() })
-          .where(inArray(searchOptions.id, live.map((l) => l.id)));
-        reopen.push(...live.map((l) => l.id));
-      }
-    }
-    await audit(tx, {
-      type: "delegation.revoked",
-      entityType: "delegation",
-      entityId: delegationId,
-      actorUserId: actor.userId,
-      actorRole: actor.role,
-      payload: { revoked, keptBooked },
-    });
-    for (const fid of new Set(slots.map((s) => s.fieldId))) {
-      c.events.push({ type: "calendar.updated", structureId: d.structureId, fieldId: fid });
-    }
-    return { status: "applied" as const, revoked, keptBooked };
-  });
-  for (const id of reopen) await evaluateOptionTx(id);
-  await closeOp(op, "completed");
-  return res;
+/** «Riprendi controllo» non esiste piu' (Trello #103): le deleghe sono storia, nessuno slot e' piu' affidato. */
+export async function revokeDelegation(_delegationId: string, _actor: Actor, _opts: { now?: Date } = {}): Promise<RevokeResult> {
+  return { status: "rejected", reason: "not_supported" };
 }

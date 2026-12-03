@@ -421,7 +421,7 @@ describe("bottoni dei template: annullamento con nuova ricerca (prt:) e richiest
       const b = (await bookingOfSearch((await search(p.id, start)).id))!;
       await db.update(schema.notificationsOutbox).set({ status: "sent" }).where(eq(schema.notificationsOutbox.bookingId, b.id));
       const actor = by === "gestore" ? gestoreActor(s.gestoreId) : { userId: p.id, role: "player" as const, channel: "pwa" as const };
-      const r = await requestMove({ bookingId: b.id, startAt: slot(day, 22), fieldId: by === "gestore" ? f2.id : undefined, note: "Serve il campo", actor });
+      const r = await requestMove({ bookingId: b.id, startAt: slot(day, 22), fieldId: by === "gestore" ? f2.id : undefined, note: "Serve il campo", oldSlot: { outcome: "open" }, actor });
       expect(r.status).toBe("requested");
       return { s, f, f2, p, b, phone, to: slot(day, 22), requestId: (r as { requestId: string }).requestId };
     }

@@ -1,7 +1,7 @@
 /** Strumenti del gestore. Ogni scrittura e preceduta da una proposta e da una conferma esplicita. */
 import { z } from "zod";
 import { otherDetailsMissing } from "../../domain/conflict";
-import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewDelegation, dayRange, eventFlags, groupRuns, type DelegationPreview } from "../../domain";
+import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewOpenSlots, dayRange, eventFlags, groupRuns, type DelegationPreview } from "../../domain";
 import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { cleanEventNote } from "../../domain/external";
@@ -414,7 +414,7 @@ export const gestoreTools = [
       const args = { ...a, fieldId: a.field_id } as Record<string, unknown>;
       const built = buildDelegationSpec(args);
       if ("error" in built) return { status: "missing_details", error: built.error };
-      const p = await previewDelegation(f.structureId, built.spec);
+      const p = await previewOpenSlots(f.structureId, built.spec);
       if ("error" in p) return { status: "error", error: p.error };
       const id = newId();
       t.conv.scope.proposals[id] = { kind: "delegation", id, structureId: f.structureId, spec: args, createdAt: new Date().toISOString() };
@@ -424,7 +424,7 @@ export const gestoreTools = [
         closed: "Chiuso · escluso",
         past: "Passato · escluso",
         exception: "Eccezione · escluso",
-        already_delegated: "Già affidato · escluso",
+        already_open: "Già affidato · escluso",
       };
       t.widgets.push({
         type: "rows",
@@ -727,6 +727,8 @@ export const gestoreTools = [
       time: str("Nuova ora di inizio HH:MM (24h)"),
       field_id: str("Identificativo del campo di arrivo (solo se cambia campo)"),
       note: str("Messaggio facoltativo per il giocatore (max 300 caratteri)"),
+      old_slot_outcome: str("Esito del vecchio orario se il giocatore accetta: busy, closed oppure open"),
+      old_slot_note: str("Nota (obbligatoria con closed)"),
       proposal_id: str("Per confermare una proposta già mostrata"),
     }),
     schema: z
@@ -736,6 +738,8 @@ export const gestoreTools = [
         time: HM.optional(),
         field_id: UUID.optional(),
         note: z.string().max(300).optional(),
+        old_slot_outcome: z.enum(["busy", "closed", "open"]).optional(),
+        old_slot_note: z.string().max(300).optional(),
         proposal_id: z.string().optional(),
       })
       .strict(),
@@ -746,6 +750,8 @@ export const gestoreTools = [
         return { status: r.ok ? "sent" : "refused", message: r.text };
       }
       if (!a.date || !a.time) return { status: "date_time_required", hint: "chiedi a che giorno e a che ora vuole spostare la partita" };
+      if (!a.old_slot_outcome) return { status: "old_slot_required", hint: "chiedi al gestore cosa succede all'orario attuale: occupato da terzi, chiuso con nota, o aperto" };
+      if (a.old_slot_outcome === "closed" && !a.old_slot_note?.trim()) return { status: "old_slot_note_required", hint: "con «chiuso» serve una nota" };
       const r = await resolveGestoreBooking(t, a.booking, { relevant: bookable(t) });
       if (r.status === "not_found" || r.status === "no_upcoming_bookings") return { status: r.status };
       if (r.status === "which_booking") return whichBooking(t, r.candidates);
@@ -767,7 +773,7 @@ export const gestoreTools = [
       if (start.getTime() === b.startAt.getTime() && toFieldId === info.fieldId) return { status: "same_slot" };
       if (await pendingRequestRow(b.id)) return { status: "request_pending", booking: b.code };
       const id = newId();
-      t.conv.scope.proposals[id] = { kind: "move", id, bookingId: b.id, startAt: start.toISOString(), fieldId: toFieldId, ...(a.note?.trim() ? { note: a.note.trim() } : {}), createdAt: new Date().toISOString() };
+      t.conv.scope.proposals[id] = { kind: "move", id, bookingId: b.id, startAt: start.toISOString(), fieldId: toFieldId, ...(a.note?.trim() ? { note: a.note.trim() } : {}), oldSlot: { outcome: a.old_slot_outcome, ...(a.old_slot_note?.trim() ? { note: a.old_slot_note.trim() } : {}) }, createdAt: new Date().toISOString() };
       const end = new Date(start.getTime() + SLOT_MS);
       const newField = toFieldId !== info.fieldId ? ` · ${target.name}` : "";
       const price = toFieldId !== info.fieldId && target.price90Cents !== info.priceCents ? ` · ${euro(target.price90Cents)}` : "";

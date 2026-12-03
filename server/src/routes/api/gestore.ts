@@ -40,13 +40,13 @@ import {
   addDays,
   closeStructure,
   eventFlags,
-  createDelegation,
+  openSlots,
   domainCommands,
   getCalendar,
   localToUtc,
   pendingMoveRequestOf,
   previewClosure,
-  previewDelegation,
+  previewOpenSlots,
   recordExternalEvent,
   recordExternalEvents,
   removeBookingNote,
@@ -58,6 +58,8 @@ import {
   utcToLocal,
   type Actor,
   type DelegationSpec,
+  type DelegationPreview,
+  type OpenPreview,
 } from "../../domain";
 import { createField, patchField } from "../../domain/field-write";
 import { cleanEventNote } from "../../domain/external";
@@ -123,7 +125,7 @@ function domainResult(res: import("express").Response, r: { status: string; reas
   if (r.status === "applied" || r.status === "duplicate") return res.status(200).json({ ...extra, status: r.status });
   if (r.status === "stale") return res.status(409).json({ error: "stale", ...extra });
   const reason = r.reason ?? "rejected";
-  const code = reason === "forbidden" ? 403 : reason === "not_found" || reason === "field_not_found" ? 404 : reason === "booking_not_active" || reason === "held_by_move_request" || reason === "preview_changed" || reason === "preview_required" || reason === "slot_booked" ? 409 : 422;
+  const code = reason === "forbidden" ? 403 : reason === "not_found" || reason === "field_not_found" ? 404 : reason === "booking_not_active" || reason === "held_by_move_request" || reason === "preview_changed" || reason === "preview_required" || reason === "slot_booked" || reason === "not_supported" || reason === "key_reused" ? 409 : 422;
   return res.status(code).json({ error: reason });
 }
 
@@ -465,17 +467,19 @@ export function gestoreRouter(opts: AppOptions): Router {
       kind: b.kind ?? ev.kind,
       note: b.note ?? cleanEventNote(ev.source, ev.note) ?? undefined,
       ifUnbooked: b.ifUnbooked,
+      open: b.open,
       actor,
     };
     if (!(next.from < next.to)) throw httpError(422, "invalid_interval");
     const out = await updateExternalEvent(next);
     if (out.status !== "applied") return void domainResult(res, out);
-    res.json({ status: "applied", eventId: out.eventId, replacedEventId: ev.id, conflictBookingIds: out.conflictBookingIds ?? [] });
+    res.json({ status: "applied", eventId: out.eventId, replacedEventId: ev.id, conflictBookingIds: out.conflictBookingIds ?? [], ...(out.openedSlots !== undefined ? { openedSlots: out.openedSlots } : {}) });
   });
 
   r.delete("/external-events/:id", async (req, res) => {
     const ev = await ownEvent(req);
-    domainResult(res, await removeExternalEvent(ev.id, actorOf(req)));
+    const out = await removeExternalEvent(ev.id, actorOf(req), { open: queryStr(req, "open") === "1" });
+    domainResult(res, out, out.openedSlots !== undefined ? { openedSlots: out.openedSlots } : {});
   });
 
   /* ───────── Chiusura di tutta la struttura (D39) ───────── */
@@ -514,7 +518,7 @@ export function gestoreRouter(opts: AppOptions): Router {
   r.post("/closures/reopen", async (req, res) => {
     const b = parse(ClosureReopenSchema, req.body);
     const sid = assertOwned(req, b.structureId);
-    domainResult(res, await reopenClosure({ structureId: sid, ranges: rangesOf(b), actor: actorOf(req) }));
+    domainResult(res, await reopenClosure({ structureId: sid, ranges: rangesOf(b), actor: actorOf(req), open: b.open }));
   });
 
   /* ───────── Calendario ───────── */
@@ -575,48 +579,37 @@ export function gestoreRouter(opts: AppOptions): Router {
       const found = await db.select({ id: fields.id }).from(fields).where(and(inArray(fields.id, [...new Set(ids)]), eq(fields.structureId, sid)));
       if (found.length !== new Set(ids).size) throw httpError(403, "forbidden");
     }
-    return { sid, spec };
+    return { sid, spec, overwrite: b.overwrite, previewToken: b.previewToken };
   }
-  const previewJson = (p: Awaited<ReturnType<typeof previewDelegation>>) => {
+  const slotsJson = (slots: DelegationPreview["slots"]) => slots.map((s) => ({ ...s, startAt: s.startAt.toISOString(), endAt: s.endAt.toISOString() }));
+  const previewJson = (p: OpenPreview | { error: string }) => {
     if ("error" in p) throw httpError(422, p.error);
-    return { ...p, slots: p.slots.map((s) => ({ ...s, startAt: s.startAt.toISOString(), endAt: s.endAt.toISOString() })) };
+    return { ...p, slots: slotsJson(p.slots) };
   };
 
   r.post("/delegations/preview", async (req, res) => {
-    const { sid, spec } = await delegationTarget(req);
-    res.json(previewJson(await previewDelegation(sid, spec)));
+    const { sid, spec, overwrite } = await delegationTarget(req);
+    res.json(previewJson(await previewOpenSlots(sid, spec, { overwrite })));
   });
 
+  /** «Segna aperto»: 201 anche per una ripetizione con la stessa chiave (stessa risposta, `status: "duplicate"`). */
   r.post("/delegations", async (req, res) => {
-    const { sid, spec } = await delegationTarget(req);
-    const out = await createDelegation(sid, spec, actorOf(req), {
+    const { sid, spec, overwrite, previewToken } = await delegationTarget(req);
+    const out = await openSlots(sid, spec, actorOf(req), {
       idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
+      overwrite,
+      previewToken,
     });
-    if (out.status === "applied") return void res.status(201).json({ delegationId: out.delegationId, preview: previewJson(out.preview) });
-    if (out.status === "duplicate") return void res.json({ status: "duplicate" });
-    const code = out.reason === "forbidden" ? 403 : 422;
-    res.status(code).json({ error: out.reason, preview: out.preview ? previewJson(out.preview) : undefined });
+    if (out.status !== "rejected") {
+      return void res.status(201).json({ status: out.status, delegationId: out.openingId, preview: { ...out.preview, slots: slotsJson(out.preview.slots) }, cancelledBookingIds: out.cancelledBookingIds });
+    }
+    const code = out.reason === "forbidden" ? 403 : out.reason === "preview_required" || out.reason === "preview_changed" || out.reason === "key_reused" ? 409 : 422;
+    res.status(code).json({ error: out.reason, preview: out.preview ? { ...out.preview, slots: slotsJson(out.preview.slots) } : undefined });
   });
 
-  r.get("/delegations", async (req, res) => {
-    const ids = req.user!.structureIds;
-    if (!ids.length) return void res.json({ delegations: [] });
-    const rows = await db.select().from(delegations).where(inArray(delegations.structureId, ids)).orderBy(desc(delegations.createdAt)).limit(100);
-    const slots = rows.length
-      ? await db.select({ d: delegationSlots.delegationId, status: delegationSlots.status }).from(delegationSlots).where(inArray(delegationSlots.delegationId, rows.map((x) => x.id)))
-      : [];
-    res.json({
-      delegations: rows.map((d) => ({
-        id: d.id,
-        structureId: d.structureId,
-        kind: d.kind,
-        status: d.status,
-        rule: d.rule,
-        createdAt: d.createdAt.toISOString(),
-        revokedAt: d.revokedAt?.toISOString() ?? null,
-        includedSlots: slots.filter((s) => s.d === d.id && s.status === "included").length,
-      })),
-    });
+  /** Le deleghe non esistono piu' (Trello #103): resta l'elenco vuoto per le vecchie PWA. */
+  r.get("/delegations", async (_req, res) => {
+    res.json({ delegations: [] });
   });
 
   r.post("/delegations/:id/revoke", async (req, res) => {
@@ -625,7 +618,7 @@ export function gestoreRouter(opts: AppOptions): Router {
     if (!d) throw httpError(404, "not_found");
     assertOwned(req, d.structureId);
     const out = await revokeDelegation(id, actorOf(req));
-    domainResult(res, out, { revoked: out.revoked ?? 0, keptBooked: out.keptBooked ?? 0 });
+    domainResult(res, out);
   });
 
   /* ───────── Prenotazioni della struttura ───────── */
@@ -732,6 +725,7 @@ export function gestoreRouter(opts: AppOptions): Router {
       startAt: new Date(body.startAt),
       fieldId: body.fieldId,
       note: body.note,
+      oldSlot: body.oldSlot,
       actor: actorOf(req),
       idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
     });

@@ -339,8 +339,8 @@ describe("richieste di spostamento delle prenotazioni annullate", () => {
       const srB = await search(pb.id, startB, { orderedStructureIds: [x.s.id], excludedStructureIds: everyone.filter((id) => id !== x.s.id) });
       const bB = (await bookingOfSearch(srB.id))!;
       expect(bB.fieldId).toBe(x.f2.id);
-      const ra = await requestMove({ bookingId: a.b.id, startAt: startA, fieldId: x.f2.id, actor });
-      const rb = await requestMove({ bookingId: bB.id, startAt: startB, fieldId: x.f1.id, actor });
+      const ra = await requestMove({ bookingId: a.b.id, startAt: startA, fieldId: x.f2.id, oldSlot: { outcome: "open" }, actor });
+      const rb = await requestMove({ bookingId: bB.id, startAt: startB, fieldId: x.f1.id, oldSlot: { outcome: "open" }, actor });
       expect(ra.status).toBe("requested");
       expect(rb.status).toBe("requested");
 
@@ -551,21 +551,18 @@ describe("invariante degli eventi chiusi: serie di giorni interi o fascia in un 
     ]);
   });
 
-  it("riapertura con una fascia delegata: resta esclusa sotto il resto chiuso, rientra quando la sua fascia si riapre", async () => {
+  it("riapertura con uno slot aperto: resta chiuso sotto il resto chiuso, rientra «Aperto» con `open` quando la sua fascia si riapre (Trello #103)", async () => {
     const x = await twoFields();
     const actor = gestoreActor(x.s.gestoreId);
     const start = slot(77, 20);
     await delegate(x.s as never, x.f1.id, start);
-    const slotStatus = async () => (await db.select().from(schema.delegationSlots).where(eq(schema.delegationSlots.fieldId, x.f1.id))).find((r) => r.startAt.getTime() === start.getTime())?.status;
-    expect(await slotStatus()).toBe("included");
+    expect(await stateAt(x.s, x.f1.id, 77)).toBe("VERIFIED_FREE");
     await closeSeen({ structureId: x.s.id, ranges: [dayOf(77)], actor });
-    expect(await slotStatus()).toBe("excluded");
-    await reopenClosure({ structureId: x.s.id, ranges: [{ from: slot(77, 14), to: slot(77, 17) }], actor });
-    expect(await slotStatus()).toBe("excluded");
     expect(await stateAt(x.s, x.f1.id, 77)).toBe("CLOSED");
-    await reopenClosure({ structureId: x.s.id, ranges: [{ from: start, to: plus(start, 90) }], actor });
-    expect(await slotStatus()).toBe("included");
-    expect(await stateAt(x.s, x.f1.id, 77)).not.toBe("CLOSED");
+    await reopenClosure({ structureId: x.s.id, ranges: [{ from: slot(77, 14), to: slot(77, 17) }], actor, open: true });
+    expect(await stateAt(x.s, x.f1.id, 77)).toBe("CLOSED");
+    await reopenClosure({ structureId: x.s.id, ranges: [{ from: start, to: plus(start, 90) }], actor, open: true });
+    expect(await stateAt(x.s, x.f1.id, 77)).toBe("VERIFIED_FREE");
   });
 
   it("riapertura con opzioni di una ricerca sotto il resto chiuso: restano non disponibili e «Chiuso»; sotto la parte riaperta tornano in attesa", async () => {

@@ -137,8 +137,8 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
       if (booking) state = booking.status === "CONFLICT_REPORTED" ? "CONFLICT_REPORTED" : "BOOKED";
       else if (evsHere.some((e) => e.kind === "closed")) state = "CLOSED";
       else if (evsHere.length > 0) state = "EXTERNAL_BUSY";
-      else if (row?.state === "DELEGATED_FREE") state = "DELEGATED_FREE";
-      else if (row?.state === "VERIFIED_FREE") state = "VERIFIED_FREE";
+      // «Aperto» è VERIFIED_FREE: una riga DELEGATED_FREE di prima della migrazione si legge come aperta
+      else if (row?.state === "DELEGATED_FREE" || row?.state === "VERIFIED_FREE") state = "VERIFIED_FREE";
       const label = CALENDAR_LABELS[state as Exclude<CalendarState, "CHECKING">];
       slots.push({
         startAt: g.start,

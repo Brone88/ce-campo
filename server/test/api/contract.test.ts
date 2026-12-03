@@ -153,11 +153,15 @@ describe("typed client against the real API", () => {
       const day = slot(70).toISOString().slice(0, 10);
       const cal = await g.gestore.calendar({ fieldId: f.id, from: day, to: day });
       expect(cal.slots[0]!.state).toBe("UNKNOWN");
-      const prev = await g.gestore.previewDelegation({ kind: "single", fieldId: f.id, startAt: cal.slots[0]!.startAt });
+      // Trello #103: «Segna aperto» (stesse rotte della delega) con i campi nuovi; le deleghe non esistono piu'
+      const prev = await g.gestore.previewDelegation({ kind: "single", fieldId: f.id, startAt: cal.slots[0]!.startAt, overwrite: true });
       expect(prev.included).toBe(1);
-      const made = await g.gestore.createDelegation({ kind: "single", fieldId: f.id, startAt: cal.slots[0]!.startAt });
-      expect((await g.gestore.delegations()).delegations.some((d) => d.id === made.delegationId)).toBe(true);
-      expect((await g.gestore.revokeDelegation(made.delegationId)).status).toBe("applied");
+      expect(prev).toMatchObject({ bookings: 0, previewToken: expect.any(String) });
+      const made = await g.gestore.createDelegation({ kind: "single", fieldId: f.id, startAt: cal.slots[0]!.startAt, overwrite: true, previewToken: prev.previewToken }, "open-k1");
+      expect(made).toMatchObject({ status: "applied", cancelledBookingIds: [] });
+      expect((await g.gestore.createDelegation({ kind: "single", fieldId: f.id, startAt: cal.slots[0]!.startAt, overwrite: true, previewToken: prev.previewToken }, "open-k1")).status).toBe("duplicate");
+      expect((await g.gestore.delegations()).delegations).toEqual([]);
+      await expect(g.gestore.revokeDelegation(made.delegationId)).rejects.toMatchObject({ status: 404, body: { error: "not_found" } });
       const ev = await g.gestore.createExternalEvent({ fieldId: f.id, from: cal.slots[1]!.startAt, to: cal.slots[1]!.endAt });
       expect(ev.eventId).toBeTruthy();
       // Trello #103: the closure preview carries a token, the batch records several intervals at once

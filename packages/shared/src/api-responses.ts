@@ -3,7 +3,7 @@
  * Un test di contratto del server (test/api/contract.test.ts) fa passare risposte reali da questi schemi.
  */
 import { z } from "zod";
-import { ENVIRONMENTS, FIELD_STATUSES, SEARCH_MODES, SEARCH_STATUSES, SERVICE_STATES, SESSION_BLOCK_REASONS, SESSION_END_REASONS, SESSION_KINDS, SESSION_PERTINENCES, SLOT_STATES, STRUCTURE_STATUSES, VIEW_OPTION_STATES } from "./domain";
+import { ENVIRONMENTS, FIELD_STATUSES, OLD_SLOT_OUTCOMES, SEARCH_MODES, SEARCH_STATUSES, SERVICE_STATES, SESSION_BLOCK_REASONS, SESSION_END_REASONS, SESSION_KINDS, SESSION_PERTINENCES, SLOT_STATES, STRUCTURE_STATUSES, VIEW_OPTION_STATES } from "./domain";
 import { FootballTypeSchema } from "./schemas";
 
 const iso = z.string();
@@ -261,6 +261,8 @@ export const MoveRequestViewSchema = z.object({
   toFieldName: z.string(),
   toPriceCents: z.number(),
   note: z.string().nullable(),
+  /** Esito del vecchio orario scelto dal gestore (solo per le richieste del gestore; mai al giocatore). */
+  oldSlot: z.object({ outcome: z.enum(OLD_SLOT_OUTCOMES), note: z.string().nullable() }).nullable().optional(),
 });
 export type MoveRequestView = z.infer<typeof MoveRequestViewSchema>;
 
@@ -454,9 +456,18 @@ export const DelegationPreviewResponseSchema = z.object({
   included: z.number(),
   excluded: z.number(),
   slots: z.array(z.object({ fieldId: z.string(), startAt: iso, endAt: iso, status: z.enum(["included", "excluded"]), reason: z.string().optional() })),
+  /** Solo con `overwrite`: codice delle prenotazioni che la scrittura annullerebbe e il loro numero. */
+  previewToken: z.string().optional(),
+  bookings: z.number().optional(),
 });
 export type DelegationPreviewResponse = z.infer<typeof DelegationPreviewResponseSchema>;
-export const DelegationCreatedResponseSchema = z.object({ delegationId: z.string(), preview: DelegationPreviewResponseSchema });
+export const DelegationCreatedResponseSchema = z.object({
+  delegationId: z.string(),
+  preview: DelegationPreviewResponseSchema,
+  /** `applied` | `duplicate` (ripetizione con la stessa chiave). */
+  status: z.string().optional(),
+  cancelledBookingIds: z.array(z.string()).optional(),
+});
 export const DelegationsResponseSchema = z.object({
   delegations: z.array(z.object({ id: z.string(), structureId: z.string(), kind: z.enum(["single", "multiple", "recurring"]), status: z.enum(["active", "revoked"]), rule: z.unknown(), createdAt: iso, revokedAt: iso.nullable(), includedSlots: z.number() })),
 });

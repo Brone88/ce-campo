@@ -147,6 +147,18 @@ export async function claimKey(tx: Tx, key: string | undefined, scope: string): 
   return r.rows.length > 0;
 }
 
+/** Risposta salvata con una chiave gia' usata: `exists` dice se la chiave c'e', `response` cio' che e' stato salvato (null se niente). */
+export async function readKeyResponse(tx: Tx, key: string, scope: string): Promise<{ exists: boolean; response: unknown }> {
+  const r = await tx.execute(sql`select response from idempotency_keys where key = ${key} and scope = ${scope}`);
+  const row = r.rows[0] as { response: unknown } | undefined;
+  return { exists: !!row, response: row?.response ?? null };
+}
+
+/** Salva la risposta sulla chiave presa nella stessa transazione, per restituirla a una ripetizione. */
+export async function storeKeyResponse(tx: Tx, key: string, response: unknown): Promise<void> {
+  await tx.execute(sql`update idempotency_keys set response = ${JSON.stringify(response)}::jsonb where key = ${key}`);
+}
+
 const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 export function randomBookingCode(): string {
   let s = "CC-";

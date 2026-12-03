@@ -1,5 +1,5 @@
 /** Booking release (a positive availability event: docs/01 §5 «booking released»). */
-import { and, eq, gt, inArray, lt, ne } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
@@ -9,15 +9,16 @@ import { evaluateOptionTx } from "./availability";
 import { closePendingRequestInTx, pendingTargetFields } from "./change-requests";
 import { closeOpenConflictInTx } from "./conflict";
 import { enqueueNotification } from "./ports";
-import { ACTIVE_SEARCH, type BookingRow } from "./slots";
+import { openFreedInTx, reopenOptionsInTx } from "./slot-state";
+import { type BookingRow } from "./slots";
 import { audit, claimKey, lockFields, runTx, type Ctx } from "./tx";
 
-const { bookings, searchOptions, searches, users, operations } = schema;
+const { bookings, users, operations } = schema;
 
 /**
  * The slot of a booking that just stopped being active opens up again: `lost` options of active searches overlapping it
  * go back to `pending`. Returns their ids: the caller re-evaluates them (evaluateOptionTx) once the transaction has committed.
- * Field lock held by the caller. Delegations need nothing here: a DELEGATED_FREE event is not tied to the booking.
+ * Field lock held by the caller. The slot row is opened by the caller (`openFreedInTx`) when the booking was a player cancellation.
  */
 export async function freeBookedSlotInTx(
   c: Ctx,
@@ -25,28 +26,7 @@ export async function freeBookedSlotInTx(
   /** The player who just gave the slot up: their OWN other searches keep it `lost` (an auto search would rebook what they just cancelled). */
   opts: { exceptUserId?: string } = {},
 ): Promise<string[]> {
-  const { tx } = c;
-  const lost = await tx
-    .select({ option: searchOptions, search: searches })
-    .from(searchOptions)
-    .innerJoin(searches, eq(searches.id, searchOptions.searchId))
-    .where(
-      and(
-        eq(searchOptions.fieldId, booking.fieldId),
-        lt(searchOptions.startAt, booking.endAt),
-        gt(searchOptions.endAt, booking.startAt),
-        eq(searchOptions.state, "lost"),
-        inArray(searches.status, [...ACTIVE_SEARCH]),
-        ...(opts.exceptUserId ? [ne(searches.userId, opts.exceptUserId)] : []),
-      ),
-    );
-  if (lost.length === 0) return [];
-  const ids = lost.map((l) => l.option.id);
-  await tx
-    .update(searchOptions)
-    .set({ state: "pending", checkId: null, slotVersion: null, updatedAt: new Date() })
-    .where(inArray(searchOptions.id, ids));
-  return ids;
+  return reopenOptionsInTx(c, { fieldId: booking.fieldId, from: booking.startAt, to: booking.endAt, exceptUserId: opts.exceptUserId });
 }
 
 /**
@@ -142,6 +122,8 @@ export async function cancelBookingByPlayer(input: {
         .where(and(eq(schema.notificationsOutbox.kind, "booking.notice"), eq(schema.notificationsOutbox.bookingId, fresh.id)));
       const neverTold = notices.length > 0 && !notices.some((n) => n.status === "sent");
       const reopened = await freeBookedSlotInTx(c, fresh, { exceptUserId: input.userId });
+      // gli slot della griglia interamente liberati tornano aperti; una prenotazione fuori griglia non scrive niente
+      await openFreedInTx(c, { fieldId: fresh.fieldId, from: fresh.startAt, to: fresh.endAt, source: "booking_cancelled", sourceRef: fresh.id });
       // a «nuova prenotazione» notice not yet delivered (any channel) is pointless now: a phone-primary gestore must not be rung for it
       await tx
         .update(schema.notificationsOutbox)

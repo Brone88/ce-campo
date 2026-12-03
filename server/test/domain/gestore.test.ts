@@ -30,11 +30,11 @@ import {
 import {
   acceptAlternative,
   acceptOption,
-  createDelegation,
+  openSlots,
   declineConflict,
   getCalendar,
   sweepExpiredConflicts,
-  previewDelegation,
+  previewOpenSlots,
   proposeAlternatives,
   recordExternalEvent,
   removeExternalEvent,
@@ -60,19 +60,19 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     await closeDb();
   });
 
-  it("delegation preview lists included/excluded slots with reasons (booked, external, closed, exception)", async () => {
+  it("open-slots preview lists included/excluded slots with reasons (booked, external, closed, exception)", async () => {
     const w = world();
     const s = await w.structure();
     const f = await w.field(s.id);
     const actor = gestoreActor(s.gestoreId);
-    const first = slot(0, 18, 0); // Monday 2037-06-01 18:00
+    const first = slot(0, 18, 30); // Monday 2037-06-01 18:30
     await delegate(s, f.id, first);
     const p = await w.player({ order: [f.id], auto: true });
-    await search(p.id, first); // booked on the delegated slot
-    await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: slot(2, 19, 30), to: slot(2, 21, 0), actor });
-    await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: slot(2, 21, 0), to: slot(2, 22, 30), kind: "closed", actor });
+    await search(p.id, first); // booked on the open slot
+    await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: slot(2, 18, 30), to: slot(2, 20), actor });
+    await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: slot(2, 20), to: slot(2, 21, 30), kind: "closed", actor });
 
-    const prev = await previewDelegation(s.id, {
+    const prev = await previewOpenSlots(s.id, {
       kind: "recurring",
       fieldId: f.id,
       weekdays: [1, 2, 3],
@@ -83,24 +83,23 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
       exceptions: ["2037-06-02"],
     });
     if ("error" in prev) throw new Error(prev.error);
-    expect(prev.slots).toHaveLength(9);
+    expect(prev.slots).toHaveLength(6);
     const reason = (day: number, h: number, m: number) =>
       prev.slots.find((x) => x.startAt.getTime() === slot(day, h, m).getTime());
-    expect(reason(0, 18, 0)).toMatchObject({ status: "excluded", reason: "booked" });
-    expect(reason(0, 19, 30)).toMatchObject({ status: "included" });
-    expect(reason(1, 18, 0)).toMatchObject({ status: "excluded", reason: "exception" });
-    expect(reason(2, 18, 0)).toMatchObject({ status: "included" });
-    expect(reason(2, 19, 30)).toMatchObject({ status: "excluded", reason: "external" });
-    expect(reason(2, 21, 0)).toMatchObject({ status: "excluded", reason: "closed" });
-    expect(prev.included).toBe(3);
-    expect(prev.excluded).toBe(6);
+    expect(reason(0, 18, 30)).toMatchObject({ status: "excluded", reason: "booked" });
+    expect(reason(0, 20, 0)).toMatchObject({ status: "included" });
+    expect(reason(1, 18, 30)).toMatchObject({ status: "excluded", reason: "exception" });
+    expect(reason(2, 18, 30)).toMatchObject({ status: "excluded", reason: "external" });
+    expect(reason(2, 20, 0)).toMatchObject({ status: "excluded", reason: "closed" });
+    expect(prev.included).toBe(1);
+    expect(prev.excluded).toBe(5);
 
-    // previewing changes nothing
+    // previewing changes nothing, and nothing is ever written in `delegations`
     const rows = await db.select().from(schema.delegations).where(eq(schema.delegations.structureId, s.id));
-    expect(rows).toHaveLength(1);
+    expect(rows).toHaveLength(0);
   });
 
-  it("recurring/partial delegation never overwrites a booking; revoke only frees future free slots and keeps bookings", async () => {
+  it("recurring open never overwrites a booking; revoke is not_supported and changes nothing", async () => {
     const w = world();
     const s = await w.structure();
     const sx = await w.structure();
@@ -112,61 +111,37 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
       fieldId: f.id,
       weekdays: [1, 2],
       fromTime: "18:00",
-      toTime: "21:00",
+      toTime: "21:30",
       periodFrom: "2037-06-01",
       periodTo: "2037-06-02",
     };
-    const r = await createDelegation(s.id, spec, actor);
+    const r = await openSlots(s.id, spec, actor);
     if (r.status !== "applied") throw new Error(JSON.stringify(r));
     expect(r.preview.included).toBe(4);
 
-    // a player books the Monday 18:00 slot (delegated -> no check)
+    // a player books the Monday 18:30 slot (open -> no check)
     const p = await w.player({ order: [fx.id, f.id], auto: false });
-    const sr = await search(p.id, slot(0, 18, 0));
+    const sr = await search(p.id, slot(0, 18, 30));
     const opt = await optionState(sr.id, f.id);
     expect(opt?.state).toBe("available");
     expect((await acceptOption(sr.id, opt!.id, { userId: p.id })).status).toBe("booked");
     const booking = await bookingOfSearch(sr.id);
 
-    // delegating again over the same area: the booked slot is excluded, the others "already delegated"
-    const again = await createDelegation(s.id, spec, actor);
-    expect(again).toMatchObject({ status: "rejected", reason: "nothing_to_delegate" });
+    // opening again over the same area: the booked slot is excluded, the others are already open
+    const again = await openSlots(s.id, spec, actor);
+    expect(again).toMatchObject({ status: "rejected", reason: "nothing_to_open" });
     expect((await bookingOfSearch(sr.id))?.status).toBe("BOOKED");
 
-    const rev = await revokeDelegation(r.delegationId, actor);
-    expect(rev).toMatchObject({ status: "applied", revoked: 3, keptBooked: 1 });
+    // «Riprendi controllo» does not exist any more: nothing changes
+    expect(await revokeDelegation(r.openingId, actor)).toEqual({ status: "rejected", reason: "not_supported" });
     expect((await bookingOfSearch(sr.id))?.id).toBe(booking!.id);
     expect((await bookingOfSearch(sr.id))?.status).toBe("BOOKED");
-    const slots = await db.select().from(schema.delegationSlots).where(eq(schema.delegationSlots.delegationId, r.delegationId));
-    expect(slots.filter((x) => x.status === "revoked")).toHaveLength(3);
-    expect(slots.filter((x) => x.status === "excluded" && x.exclusionReason === "booked")).toHaveLength(1);
-    // freed slots are UNKNOWN again: a new search must ask the gestore
     const q = await w.player({ order: [f.id], auto: true });
-    const sq = await search(q.id, slot(1, 18, 0));
-    expect(await bookingOfSearch(sq.id)).toBeUndefined();
-    expect(await checkFor(f.id, slot(1, 18, 0))).toBeDefined();
-    expect(await revokeDelegation(r.delegationId, actor)).toMatchObject({ status: "duplicate" });
+    const sq = await search(q.id, slot(1, 18, 30));
+    expect(await bookingOfSearch(sq.id)).toBeDefined(); // still open: booked at once
   });
 
-  it("revoke leaves past occurrences alone (only future ones are touched)", async () => {
-    const w = world();
-    const s = await w.structure();
-    const f = await w.field(s.id);
-    const actor = gestoreActor(s.gestoreId);
-    const r = await createDelegation(
-      s.id,
-      { kind: "multi", slots: [{ fieldId: f.id, startAt: slot(0, 18) }, { fieldId: f.id, startAt: slot(5, 18) }] },
-      actor,
-    );
-    if (r.status !== "applied") throw new Error(JSON.stringify(r));
-    const rev = await revokeDelegation(r.delegationId, actor, { now: slot(2, 12) });
-    expect(rev).toMatchObject({ status: "applied", revoked: 1 });
-    const rows = await db.select().from(schema.delegationSlots).where(eq(schema.delegationSlots.delegationId, r.delegationId));
-    expect(rows.find((x) => x.startAt.getTime() === slot(0, 18).getTime())?.status).toBe("included");
-    expect(rows.find((x) => x.startAt.getTime() === slot(5, 18).getTime())?.status).toBe("revoked");
-  });
-
-  it("a delegated slot later occupied externally is no longer bookable; releasing it restores the delegation", async () => {
+  it("an open slot later occupied externally is no longer bookable; releasing it leaves «Da verificare», with open it is open again", async () => {
     const w = world();
     const s = await w.structure();
     const f = await w.field(s.id);
@@ -175,9 +150,6 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     await delegate(s, f.id, start);
     const ev = await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: start, to: plus(start, 90), actor });
     if (!ev.eventId) throw new Error("no event");
-    const [ds] = await db.select().from(schema.delegationSlots).where(eq(schema.delegationSlots.fieldId, f.id));
-    expect(ds).toMatchObject({ status: "excluded" });
-    expect(ds!.exclusionReason).toContain("external:");
     expect((await auditOf(ev.eventId, "external.booking.recorded")).length).toBe(1);
 
     const p = await w.player({ order: [f.id], auto: true });
@@ -187,13 +159,17 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
 
     // the search closed at creation (its only option was external): releasing the event does not reopen it
     expect((await stateOf(sr.id)).status).toBe("NO_AVAILABILITY");
-    // UC19: release -> previous known state (delegated); closed searches are left alone
+    const rowState = async () => (await db.select().from(schema.slotStates).where(eq(schema.slotStates.fieldId, f.id)))[0]!.state;
+    // UC19: release without `open` -> «Da verificare», never DELEGATED_FREE; closed searches are left alone
     expect(await removeExternalEvent(ev.eventId, actor)).toMatchObject({ status: "applied", reopenedOptions: 0 });
     expect(await bookingOfSearch(sr.id)).toBeUndefined();
     expect((await optionState(sr.id, f.id))?.state).toBe("external");
-    const [row] = await db.select().from(schema.delegationSlots).where(eq(schema.delegationSlots.fieldId, f.id));
-    expect(row).toMatchObject({ status: "included" });
+    expect(await rowState()).toBe("UNKNOWN");
     expect(await removeExternalEvent(ev.eventId, actor)).toMatchObject({ status: "duplicate" });
+    // with `open` the freed slot is open again
+    const ev2 = await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: start, to: plus(start, 90), actor });
+    expect(await removeExternalEvent(ev2.eventId!, actor, { open: true })).toMatchObject({ status: "applied", openedSlots: 1 });
+    expect(await rowState()).toBe("VERIFIED_FREE");
   });
 
   it("releasing an external event does not reopen a search already closed for no availability", async () => {
@@ -476,7 +452,7 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     const w = world();
     const s1 = await w.structure();
     const f1 = await w.field(s1.id);
-    const start = slot(9, 21);
+    const start = slot(9, 20);
     await delegate(s1, f1.id, start);
     const p = await w.player({ order: [f1.id], auto: true });
     const b = await bookingOfSearch((await search(p.id, start)).id);
@@ -503,7 +479,7 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     const day = 7;
     const t = (h: number, m = 0) => slot(day, h, m);
 
-    // 14:00 delegated, 15:30 verified, 17:00 booked, 18:30 external, 20:00 closed, 21:30 conflict
+    // 14:00 open, 15:30 open (after a «sì»), 17:00 booked, 18:30 external, 20:00 closed, 21:30 conflict
     await delegate(s, f.id, t(14));
     const pv = await w.player({ order: [fx.id, f.id] });
     await search(pv.id, t(15, 30));
@@ -522,14 +498,14 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     const cal = await getCalendar(s.id, f.id, t(0), t(23, 59));
     expect(cal.slots).toHaveLength(6);
     expect(cal.slots.map((x) => x.state)).toEqual([
-      "DELEGATED_FREE",
+      "VERIFIED_FREE",
       "VERIFIED_FREE",
       "BOOKED",
       "EXTERNAL_BUSY",
       "CLOSED",
       "CONFLICT_REPORTED",
     ]);
-    expect(cal.slots.map((x) => x.symbol)).toEqual(["✦", "✓", "●", "↗", "×", "!"]);
+    expect(cal.slots.map((x) => x.symbol)).toEqual(["✓", "✓", "●", "↗", "×", "!"]);
     expect(cal.slots[2]).toMatchObject({ bookingOrigin: "cecampo" });
     expect(cal.slots[3]!.externalEventIds).toHaveLength(1);
     expect(utcToLocal(cal.slots[0]!.startAt)).toMatchObject({ hour: 14, minute: 0 });

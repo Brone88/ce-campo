@@ -2,6 +2,7 @@
 import { z } from "zod";
 import type { TurnCtx } from "../turn";
 import { FOOTBALL_TYPES, FootballTypeSchema, type ChatWidget } from "@cecampo/shared";
+import { forPlayer } from "../../domain/change-requests";
 import { activeNotesOf, activeStructureNotices, getActiveSearch, getRecentNoAvailability, loadCatalog, pendingMoveRequestsOf, pendingRequestRow, previewSearch, structureOrder, verificationMissing } from "../../domain";
 import { domainConfig, SLOT_MS } from "../../domain/config";
 import { localToUtc, parseHHMM, parseYMD } from "../../domain/time";
@@ -599,7 +600,7 @@ export const playerTools = [
       const req = pending.get(b.id);
       if (!req) return { status: "no_pending_request", booking: b.code };
       if (a.answer === "accept" && requireAuth(t, `moveans:${req.id}:accept`)) {
-        const move = (await pendingMoveRequestsOf([b.id])).get(b.id);
+        const move = forPlayer((await pendingMoveRequestsOf([b.id])).get(b.id) ?? null) ?? undefined;
         const to = move ? slotLabel(new Date(move.toStartAt), new Date(move.toEndAt)) : "";
         const newField = move && move.toFieldId !== b.fieldId ? ` · ${move.toFieldName}` : "";
         const price = move && move.toPriceCents !== b.priceCents ? ` · ${euro(move.toPriceCents)}` : "";

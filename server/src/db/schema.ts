@@ -720,6 +720,9 @@ export const changeRequests = pgTable(
     resolvedAt: ts("resolved_at"),
     resolvedByUserId: uuid("resolved_by_user_id").references(() => users.id),
     resolvedChannel: text("resolved_channel"),
+    /** Esito del vecchio orario scelto dal gestore che propone lo spostamento (Trello #103); NULL = proposta di prima del rilascio o del giocatore. */
+    oldSlotOutcome: text("old_slot_outcome", { enum: ["busy", "closed", "open"] as const }),
+    oldSlotNote: text("old_slot_note"),
   },
   (t) => [
     uniqueIndex("change_requests_pending_uq").on(t.bookingId).where(sql`${t.status} = 'pending'`),

@@ -125,8 +125,8 @@ describe("player API", () => {
     const f = await w.field(s.id);
     const first = await w.player({ order: [f.id], auto: true });
     const p = await w.player({ order: [f.id] });
-    await delegate(s, f.id, slot(20, 21, 0));
-    expect((await as(first.id).post("/api/searches").send(searchBody(slot(20, 21, 0)))).status).toBe(201);
+    await delegate(s, f.id, slot(20, 21, 30));
+    expect((await as(first.id).post("/api/searches").send(searchBody(slot(20, 21, 30)))).status).toBe(201);
 
     const state = await import("../../src/agent/state");
     const conv = await state.loadConversation("pwa", p.id, { id: p.id, role: "player" });
@@ -485,8 +485,17 @@ describe("gestore API: authorization and workflow", () => {
     expect(prev.body).toMatchObject({ included: 1, excluded: 0 });
     const del = await as(g).post("/api/gestore/delegations").send({ kind: "single", fieldId: f.id, startAt: from });
     expect(del.status).toBe(201);
-    expect((await as(g).get(`/api/gestore/calendar?fieldId=${f.id}&from=${dayStr}&to=${dayStr}`)).body.slots[0].state).toBe("DELEGATED_FREE");
-    expect((await as(g).post(`/api/gestore/delegations/${del.body.delegationId}/revoke`)).status).toBe(200);
+    expect((await as(g).get(`/api/gestore/calendar?fieldId=${f.id}&from=${dayStr}&to=${dayStr}`)).body.slots[0].state).toBe("VERIFIED_FREE");
+    // «Riprendi controllo» non esiste piu': 409 e niente cambia; l'elenco delle deleghe e' vuoto
+    expect(del.body).toMatchObject({ status: "applied", cancelledBookingIds: [] });
+    // l'id dell'apertura non e' una delega; una delega storica della struttura risponde 409 e resta com'e'
+    const rev = await as(g).post(`/api/gestore/delegations/${del.body.delegationId}/revoke`);
+    expect([rev.status, rev.body.error]).toEqual([404, "not_found"]);
+    const [legacy] = await db.insert(schema.delegations).values({ structureId: s.id, kind: "single", status: "revoked", rule: {} }).returning();
+    const rev2 = await as(g).post(`/api/gestore/delegations/${legacy!.id}/revoke`);
+    expect([rev2.status, rev2.body.error]).toEqual([409, "not_supported"]);
+    expect((await as(g).get("/api/gestore/delegations")).body).toEqual({ delegations: [] });
+    expect((await as(g).get(`/api/gestore/calendar?fieldId=${f.id}&from=${dayStr}&to=${dayStr}`)).body.slots[0].state).toBe("VERIFIED_FREE");
 
     // canali e fasce (UC34)
     const ch = await as(g).get("/api/gestore/channels");

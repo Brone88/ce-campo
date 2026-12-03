@@ -13,6 +13,8 @@ import type { Actor, CommandResult } from "./commands";
 import { evaluateOptionTx } from "./availability";
 import { openConflict } from "./conflict";
 import { mergeRanges, normalizeRanges, type ClosureStructureTimes } from "./closure";
+import type { GridSlot } from "./calendar";
+import { reopenOptionsInTx, rowsAfterRelease } from "./slot-state";
 import { bookedOn, bookingsToken, minusBookings, overwriteGate, type PreviewBooking } from "./overwrite";
 import { closeCheckOps } from "./arbitration";
 import { declineRequestsOnSlotInTx, pendingTargetFields } from "./change-requests";
@@ -20,19 +22,15 @@ import { closeOp, openOp } from "./metering";
 import { enqueueNotification } from "./ports";
 import { refreshSearch } from "./searchState";
 import {
-  ACTIVE_BOOKING,
   ACTIVE_SEARCH,
   cancelChecks,
   cancelOrphanChecks,
-  overlappingEvents,
   overlappingSlotRows,
   setSlotRowState,
-  slotInfo,
-  upsertSlot,
 } from "./slots";
 import { audit, claimKey, lockField, lockFields, queueReevaluate, runTx, type Ctx, type Tx } from "./tx";
 
-const { externalEvents, bookings, searchOptions, searches, delegationSlots, fields } = schema;
+const { externalEvents, bookings, searchOptions, searches, fields } = schema;
 
 /** `external_events.source` of the block that keeps the new slot of a pending move request (docs/01 §8). */
 export const MOVE_HOLD_SOURCE = "move_hold";
@@ -101,8 +99,8 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
   const cancelled = await cancelChecks(c, p.fieldId, p.from, p.to, "external_busy");
   if (cancelled.length > 0) c.after.push(() => closeCheckOps(cancelled.map((x) => x.id)));
 
-  // 2. slot rows -> EXTERNAL_BUSY / CLOSED (version++), delegated occurrences are excluded with a reason
-  // the block of a move request touches neither (VERIFIED_FREE and delegations stay: `slotInfo` masks the slot through the event)
+  // 2. slot rows -> EXTERNAL_BUSY / CLOSED (version++)
+  // the block of a move request touches none (VERIFIED_FREE stays: `slotInfo` masks the slot through the event)
   const isHold = p.source === MOVE_HOLD_SOURCE;
   const newState = p.kind === "closed" ? "CLOSED" : "EXTERNAL_BUSY";
   const rows = isHold ? [] : await overlappingSlotRows(tx, p.fieldId, p.from, p.to);
@@ -110,18 +108,6 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
     if (r.state === "CLOSED" && newState === "EXTERNAL_BUSY") continue;
     await setSlotRowState(tx, r.id, newState, "external_event", eventId);
   }
-  if (!isHold)
-  await tx
-    .update(delegationSlots)
-    .set({ status: "excluded", exclusionReason: `external:${eventId}` })
-    .where(
-      and(
-        eq(delegationSlots.fieldId, p.fieldId),
-        eq(delegationSlots.status, "included"),
-        lt(delegationSlots.startAt, p.to),
-        gt(delegationSlots.endAt, p.from),
-      ),
-    );
 
   // 3. options of active searches overlapping the interval
   // the block of a move request leaves the legs of other searches alone (a release would not reopen what a search closed):
@@ -402,12 +388,17 @@ export async function recordExternalEvents(input: RecordExternalEventsInput): Pr
 type ExternalEventRow = typeof externalEvents.$inferSelect;
 
 /**
- * Release `ev` inside the caller's transaction (field lock held). Slot rows fall back to what the
- * remaining events say; only options whose slot is no longer covered by any other active event,
- * closure, NO-answer block or booking are reopened. Returns the reopened option ids, or null when
- * the event was already released.
+ * Release `ev` inside the caller's transaction (field lock held). Slot rows fall back to what the remaining events say
+ * (`rowsAfterRelease`); with `open` the grid slots left entirely free become «Aperto». Only options whose slot is no longer
+ * covered by any other active event, closure, NO-answer block or booking are reopened. Returns the reopened option ids,
+ * or null when the event was already released. `openedSlots` (optional) receives the grid slots opened.
  */
-export async function releaseInTx(c: Ctx, ev: ExternalEventRow, actor: Actor, opts: { audit?: boolean } = {}): Promise<string[] | null> {
+export async function releaseInTx(
+  c: Ctx,
+  ev: ExternalEventRow,
+  actor: Actor,
+  opts: { audit?: boolean; open?: boolean; openedSlots?: GridSlot[] } = {},
+): Promise<string[] | null> {
   const { tx } = c;
   const upd = await tx
     .update(externalEvents)
@@ -417,65 +408,13 @@ export async function releaseInTx(c: Ctx, ev: ExternalEventRow, actor: Actor, op
   if (upd.length === 0) return null;
   const eventId = ev.id;
 
-  for (const row of await overlappingSlotRows(tx, ev.fieldId, ev.startAt, ev.endAt)) {
-    if (row.state !== "EXTERNAL_BUSY" && row.state !== "CLOSED") continue;
-    const remaining = (await overlappingEvents(tx, ev.fieldId, row.startAt, row.endAt)).filter((r) => r.source !== MOVE_HOLD_SOURCE);
-    if (remaining.length > 0) {
-      const kind = remaining.some((r) => r.kind === "closed") ? "CLOSED" : "EXTERNAL_BUSY";
-      if (kind !== row.state) await setSlotRowState(tx, row.id, kind, "external_event", remaining[0]!.id);
-      continue;
-    }
-    // delegated occurrence excluded only by this event goes back to DELEGATED_FREE
-    const back = await tx
-      .update(delegationSlots)
-      .set({ status: "included", exclusionReason: null })
-      .where(
-        and(
-          eq(delegationSlots.fieldId, ev.fieldId),
-          eq(delegationSlots.startAt, row.startAt),
-          eq(delegationSlots.endAt, row.endAt),
-          eq(delegationSlots.status, "excluded"),
-          sql`${delegationSlots.exclusionReason} like 'external:%'`,
-          sql`exists (select 1 from delegations d where d.id = ${delegationSlots.delegationId} and d.status = 'active')`,
-        ),
-      )
-      .returning();
-    await setSlotRowState(tx, row.id, back.length > 0 ? "DELEGATED_FREE" : "UNKNOWN", "external_event_released", eventId);
-  }
+  // il blocco di una richiesta di spostamento non apre mai niente: lo slot non e' stato toccato
+  const opened = await rowsAfterRelease(c, ev, { open: opts.open === true && ev.source !== MOVE_HOLD_SOURCE });
+  if (opts.openedSlots) opts.openedSlots.push(...opened);
 
   // options blocked by the occupation come back to pending (declined proposals do not), but only
   // when nothing else still occupies their slot
-  const candidates = await tx
-    .select({ option: searchOptions, search: searches })
-    .from(searchOptions)
-    .innerJoin(searches, eq(searches.id, searchOptions.searchId))
-    .where(
-      and(
-        eq(searchOptions.fieldId, ev.fieldId),
-        lt(searchOptions.startAt, ev.endAt),
-        gt(searchOptions.endAt, ev.startAt),
-        inArray(searchOptions.state, ["external", "unavailable"]),
-        isNull(searchOptions.declinedAt),
-        inArray(searches.status, [...ACTIVE_SEARCH]),
-      ),
-    );
-  const blocked: typeof candidates = [];
-  for (const cand of candidates) {
-    const info = await slotInfo(tx, ev.fieldId, cand.option.startAt, cand.option.endAt);
-    if (info.kind === "booked" || info.kind === "external" || info.kind === "closed" || info.kind === "held") continue;
-    blocked.push(cand);
-  }
-  if (blocked.length > 0) {
-    await tx
-      .update(searchOptions)
-      .set({ state: "pending", checkId: null, slotVersion: null, updatedAt: new Date() })
-      .where(
-        inArray(
-          searchOptions.id,
-          blocked.map((b) => b.option.id),
-        ),
-      );
-  }
+  const blocked = await reopenOptionsInTx(c, { fieldId: ev.fieldId, from: ev.startAt, to: ev.endAt });
 
   // la riapertura di una chiusura di struttura scrive una sola riga di registro, non una per evento
   if (opts.audit !== false) {
@@ -487,21 +426,22 @@ export async function releaseInTx(c: Ctx, ev: ExternalEventRow, actor: Actor, op
       actorRole: actor.role,
       channel: actor.channel,
       structureId: ev.structureId,
-      payload: { fieldId: ev.fieldId, from: ev.startAt, to: ev.endAt, reopened: blocked.length },
+      payload: { fieldId: ev.fieldId, from: ev.startAt, to: ev.endAt, reopened: blocked.length, opened: opened.length },
     });
   }
   c.events.push({ type: "calendar.updated", structureId: ev.structureId, fieldId: ev.fieldId });
-  return blocked.map((b) => b.option.id);
+  return blocked;
 }
 
 /**
- * UC19: release an external event. Restores the previous known state (UNKNOWN unless delegated, then
- * DELEGATED_FREE) and re-runs availability for the active searches that were blocked by it.
+ * UC19: release an external event. Slot rows go back to what the remaining events say (UNKNOWN otherwise; with `open`
+ * the grid slots left entirely free become «Aperto») and availability is re-run for the active searches blocked by it.
  */
 export async function removeExternalEvent(
   eventId: string,
   actor: Actor,
-): Promise<CommandResult & { reopenedOptions?: number }> {
+  opts: { open?: boolean } = {},
+): Promise<CommandResult & { reopenedOptions?: number; openedSlots?: number }> {
   const [ev] = await db.select().from(externalEvents).where(eq(externalEvents.id, eventId));
   if (!ev) return { status: "rejected", reason: "not_found" };
   if (!(await canActOnStructure(actor, ev.structureId))) return { status: "rejected", reason: "forbidden" };
@@ -511,11 +451,14 @@ export async function removeExternalEvent(
 
   const op = await openOp("external_event", { structureId: ev.structureId, actor });
   let reopened: string[] = [];
+  let opened = 0;
   const result = await runTx(async (c) => {
     await lockField(c.tx, ev.fieldId);
-    const r = await releaseInTx(c, ev, actor);
+    const slots: GridSlot[] = [];
+    const r = await releaseInTx(c, ev, actor, { open: opts.open, openedSlots: slots });
     if (!r) return { status: "duplicate" } as CommandResult;
     reopened = r;
+    opened = slots.length;
     return { status: "applied" } as CommandResult;
   });
 
@@ -524,7 +467,7 @@ export async function removeExternalEvent(
     for (const id of reopened) await evaluateOptionTx(id);
   }
   await closeOp(op, "completed");
-  return { ...result, reopenedOptions: reopened.length };
+  return { ...result, reopenedOptions: reopened.length, ...(opts.open ? { openedSlots: opened } : {}) };
 }
 
 export interface UpdateExternalEventInput {
@@ -535,12 +478,15 @@ export interface UpdateExternalEventInput {
   note?: string;
   /** Refuse (`slot_booked`, nothing written) when a booking is on the new interval. */
   ifUnbooked?: boolean;
+  /** Gli slot della griglia che l'accorciamento libera per intero diventano «Aperto». */
+  open?: boolean;
   actor: Actor;
 }
 
 export type UpdateExternalEventResult = CommandResult & {
   eventId?: string;
   conflictBookingIds?: string[];
+  openedSlots?: number;
 };
 
 /**
@@ -560,6 +506,7 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
 
   const op = await openOp("external_event", { structureId: ev.structureId, actor: input.actor });
   let reopened: string[] = [];
+  let opened = 0;
   const run = () =>
     runTx(async (c) => {
       await lockFields(c.tx, [ev.fieldId, ...(await pendingTargetFields({ fromFieldId: ev.fieldId }))]);
@@ -596,9 +543,11 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
           payload: { fieldId: ev.fieldId, from: piece.from, to: piece.to, kind: input.kind, conflicts: r.conflictBookingIds, replaces: ev.id },
         });
       }
-      reopened = (await releaseInTx(c, fresh, input.actor)) ?? [];
+      const slots: GridSlot[] = [];
+      reopened = (await releaseInTx(c, fresh, input.actor, { open: input.open, openedSlots: slots })) ?? [];
+      opened = slots.length;
       const r = { eventId: done[0]!.eventId, conflictBookingIds: [...new Set(done.flatMap((d) => d.conflictBookingIds))] };
-      return { status: "applied", eventId: r.eventId, conflictBookingIds: r.conflictBookingIds } as UpdateExternalEventResult;
+      return { status: "applied", eventId: r.eventId, conflictBookingIds: r.conflictBookingIds, ...(input.open ? { openedSlots: opened } : {}) } as UpdateExternalEventResult;
     });
   const result = await (op ? runInOperation(op, run) : run());
   if (result.status === "applied") for (const id of reopened) await evaluateOptionTx(id);
