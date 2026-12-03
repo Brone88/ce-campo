@@ -71,7 +71,7 @@ Tipi di operazione:
 | `booking_commit` | prenotazione | arbitraggio e conferma atomica | `completed` |
 | `booking_notice` | prenotazione | notifica di avvenuta prenotazione al gestore (canale preferito; nessuna cascata per mancata risposta, solo ripiego su rifiuto definitivo del provider) | `completed` / `not_completed` se `failed` |
 | `conflict` | prenotazione | segnalazione di variazione/conflitto, alternative, sostituzione | `completed` / `not_completed` |
-| `delegation` | gestore | creazione/revoca di delega di slot (singola, multipla, ricorrente) | `completed` |
+| `delegation` | gestore | «Segna aperto» (singola, multipla, ricorrente; il nome del tipo resta `delegation`, D44; al telefono `voice.tool.open_slots`) | `completed` |
 | `external_event` | gestore | occupazione esterna registrata o liberata | `completed` |
 | `gestore_command` | gestore | comando del gestore all'agente (chat/voce/app) non riconducibile ai precedenti | `completed` / `no_booking` |
 | `conversation_free` | non legata a prenotazione | chiacchierata o domanda informativa, di giocatore o di gestore | `no_booking` |
@@ -215,8 +215,8 @@ Non sono usati: contesto lungo (> 272K), Batch, Flex. Lo snapshot datato di un m
 Gli eventi già registrati con un segnaposto si ricalcolano con `reprice` (sez. 2.3). Un modello cambiato in env richiede la sua voce di listino prima del rilascio.
 
 Eventi di dominio che aprono/chiudono operazioni (catalogo FO §9): `search.created`,
-`availability.check.requested`, `availability.check.answered`, `availability.invalidated`, `delegation.created`,
-`delegation.revoked`, `external.booking.recorded`, `booking.committed`, `booking.notice.requested`,
+`availability.check.requested`, `availability.check.answered`, `availability.invalidated`, `slots.opened`,
+`external.booking.recorded`, `booking.committed`, `booking.notice.requested`,
 `booking.notice.sent`, `booking.notice.failed`, `booking.notice.call.no_answer`, `booking.conflict.reported`,
 `booking.replacement.offered`, `booking.replaced`.
 
@@ -235,7 +235,7 @@ Regole di creazione e chiusura:
 | `booking.committed` | apre e chiude `booking_commit` `completed` con `structureId` e `bookingId`; chiude la `search` come `completed` e **riattribuisce** i suoi eventi (sez. 5) |
 | `booking.notice.requested` | apre `booking_notice` (figlia di `booking_commit`); `booking.notice.sent` -> `completed`; `.failed` -> `not_completed`; `.call.no_answer` aggiunge un evento voce con 0 s |
 | `booking.conflict.reported` | apre `conflict`; si chiude a `booking.replaced` (`completed`) o a chiusura senza sostituzione (`not_completed`) |
-| `delegation.created` / `.revoked` | `delegation`, struttura del gestore |
+| `slots.opened` (al posto di `delegation.created` / `.revoked`, che non si scrivono più) | `delegation`, struttura del gestore |
 | `external.booking.recorded` / liberazione | `external_event`, struttura del gestore |
 | Messaggio del gestore che non è risposta a una verifica | `gestore_command` (o `conversation_free` se non produce azione) |
 | Ricerca annullata (UC11), scaduta o conclusa senza booking | chiude `search` `not_completed` |

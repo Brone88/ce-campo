@@ -31,7 +31,7 @@ import {
   previewExternalEvents,
   reopenClosure,
   recordExternalEvent,
-  revokeDelegation,
+  previewOpenSlots,
   type Actor,
   type SearchDraft,
   type SearchOverrides,
@@ -44,14 +44,15 @@ import { conflictConfirmText, otherReasonContext } from "../channels/templates";
 import { resolvePreferredChannel } from "../domain/channels";
 import { bookingNoticeFor } from "../channels/booking-notice";
 import { requestBookingNotice } from "../domain/arbitration";
-import { CLOSURE_COPY, OVERWRITE_COPY } from "./copy";
+import { CLOSURE_COPY, OVERWRITE_COPY, openCopy } from "./copy";
 import { OPTIONS_STALE_MS } from "./option-reply";
 import { buildStructureList, loadCatalog } from "../domain/catalog";
 import { dayLabel, euro, hhmm, slotLabel } from "./format";
+import type { OpenPreview } from "../domain/delegation";
 import { draftToSearch } from "./draft";
 import { noticeBrief, relevantNotices } from "./notices";
 import { gestoreFields, gestoreStructures, pendingChecks, playerBooking, structureBooking, bookingSearchStructures } from "./queries";
-import { buildDelegationSpec } from "./tools/delegation-spec";
+import { buildOpenSpec } from "./tools/delegation-spec";
 import { hasLiveConflict, keepLast, markNotice, newId, retireConflictActions, dropMoveRequestActions, type DraftState, type ProposalState, type RecapState } from "./state";
 import { activeStructureNotices } from "../domain/notes";
 import { operationOfCheck, type TurnCtx } from "./turn";
@@ -860,7 +861,7 @@ export async function proposeCheckNo(
   };
   if (p.changed) t.widgets.push({ type: "info", text: OVERWRITE_COPY.changed });
   t.widgets.push(
-    { type: "info", text: OVERWRITE_COPY.question(list, "slot", pv.leftAfterSkip !== false) },
+    { type: "info", text: OVERWRITE_COPY.question(list, "slot") },
     {
       type: "actions",
       actions: [
@@ -955,7 +956,7 @@ export async function proposeExternal(
       ...(p.note ? { details: [p.note] } : {}),
       refs: { fieldId: p.field.id },
     },
-    { type: "info", text: list.length > 0 ? OVERWRITE_COPY.question(list, "slot", preview.leftAfterSkip !== false) : t.c.text.registerNow },
+    { type: "info", text: list.length > 0 ? OVERWRITE_COPY.question(list, "slot") : t.c.text.registerNow },
     {
       type: "actions",
       actions: [
@@ -1089,7 +1090,7 @@ export async function proposeClosure(
       ...(p.showName ? { subtitle: p.structure.name } : {}),
       details: [...CLOSURE_COPY.runLines(runs, CLOSURE_COPY.runLine), CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(p.note)],
     },
-    { type: "info", text: CLOSURE_COPY.bookingsInfo(cancelled, preview.leftAfterSkip !== false) },
+    { type: "info", text: CLOSURE_COPY.bookingsInfo(cancelled) },
     {
       type: "actions",
       actions: [
@@ -1179,12 +1180,15 @@ export async function confirmClosure(
   return { ok: true, text: CLOSURE_COPY.doneTitle };
 }
 
-/** «Riapri la struttura»: libera in una volta le chiusure dell'intervallo su tutti i campi, lasciando chiuso il resto (D39). */
-export async function reopenStructure(t: TurnCtx, args: { structureId: string; from: string; to: string }): Promise<{ ok: boolean; text: string }> {
+/**
+ * «Riapri la struttura»: libera in una volta le chiusure dell'intervallo su tutti i campi, lasciando chiuso il resto (D39).
+ * Con `open` gli slot liberati per intero diventano Aperti (#103); i pulsanti salvati prima del rilascio non lo portano.
+ */
+export async function reopenStructure(t: TurnCtx, args: { structureId: string; from: string; to: string; open?: boolean }): Promise<{ ok: boolean; text: string }> {
   const from = new Date(args.from);
   const to = new Date(args.to);
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return { ok: false, text: t.c.text.stale };
-  const r = await t.meter.domain(() => reopenClosure({ structureId: args.structureId, ranges: [{ from, to }], actor: actorOf(t) }));
+  const r = await t.meter.domain(() => reopenClosure({ structureId: args.structureId, ranges: [{ from, to }], actor: actorOf(t), ...(args.open ? { open: true } : {}) }));
   // gia' riaperta (idempotenza): niente da rifare
   if (r.status !== "applied") return { ok: r.status === "duplicate", text: t.c.text.stale };
   await attachGestoreOp(t, { child: "external_event" });
@@ -1192,80 +1196,219 @@ export async function reopenStructure(t: TurnCtx, args: { structureId: string; f
     { type: "result_card", state: "available", title: CLOSURE_COPY.reopenTitle, subtitle: t.c.text.calendarAlreadyUpdated },
     { type: "info", text: CLOSURE_COPY.reopenInfo },
   );
-  note(t, "Il gestore ha riaperto la struttura chiusa.");
+  note(t, args.open ? "Il gestore ha riaperto la struttura chiusa: gli slot sono aperti." : "Il gestore ha riaperto la struttura chiusa.");
   return { ok: true, text: CLOSURE_COPY.reopenTitle };
 }
 
-export async function releaseExternal(t: TurnCtx, eventId: string): Promise<{ ok: boolean; text: string }> {
+export async function releaseExternal(t: TurnCtx, eventId: string, opts: { open?: boolean } = {}): Promise<{ ok: boolean; text: string }> {
   const [before] = await db.select({ kind: schema.externalEvents.kind }).from(schema.externalEvents).where(eq(schema.externalEvents.id, eventId));
   const reopen = before?.kind === "closed";
-  const r = await t.meter.domain(() => removeExternalEvent(eventId, actorOf(t)));
+  const open = opts.open === true;
+  const r = await t.meter.domain(() => removeExternalEvent(eventId, actorOf(t), { open }));
   // duplicate: gia liberato (idempotenza)
   if (r.status === "duplicate") return { ok: true, text: t.c.text.stale };
   if (r.status !== "applied") return { ok: false, text: t.c.text.stale };
   await attachGestoreOp(t, { child: "external_event" });
-  const title = reopen ? t.c.title.fieldReopened : t.c.title.fieldFreeAgain;
+  // con `open` e nessuno slot intero liberato: «Evento liberato»; il pulsante vecchio (senza `open`) resta com'era
+  const title = reopen ? t.c.title.fieldReopened : !open || (r.openedSlots ?? 0) > 0 ? t.c.title.fieldFreeAgain : t.c.text.eventReleased;
   t.widgets.push({ type: "result_card", state: "available", title, subtitle: t.c.text.calendarAlreadyUpdated });
-  note(t, reopen ? "Il gestore ha riaperto un campo chiuso." : "Il gestore ha liberato un'occupazione esterna.");
+  const opened = open ? ": gli slot liberati sono aperti" : "";
+  note(t, reopen ? `Il gestore ha riaperto un campo chiuso${open ? ": gli slot sono aperti" : ""}.` : `Il gestore ha liberato un'occupazione esterna${opened}.`);
   return { ok: true, text: title };
 }
 
-export async function confirmDelegation(t: TurnCtx, proposalId: string): Promise<{ ok: boolean; text: string }> {
-  const stale = { ok: false, text: t.c.text.stale };
-  const p = t.conv.scope.proposals[proposalId];
-  if (!p || p.kind !== "delegation") return stale;
-  const denied = requireAuth(t, `delegation:${proposalId}`);
-  if (denied) return stale;
-  const spec = buildDelegationSpec(p.spec as Record<string, unknown>);
-  if ("error" in spec) return stale;
-  const r = await t.meter.domain(() => openSlots(p.structureId, spec.spec, actorOf(t), { idempotencyKey: `chat:del:${proposalId}` }));
-  if (r.status === "duplicate") {
-    // gia attivata (idempotenza): la proposta e esaurita
-    delete t.conv.scope.proposals[proposalId];
-    dropConsumed(t, `delegation:${proposalId}`);
-    return { ok: true, text: t.c.text.stale };
-  }
-  if (r.status !== "applied") return { ok: false, text: r.status === "rejected" ? `${t.c.text.stale} (${r.reason})` : t.c.text.stale };
-  delete t.conv.scope.proposals[proposalId];
-  dropConsumed(t, `delegation:${proposalId}`);
-  await attachGestoreOp(t, { child: "delegation" });
-  t.widgets.push({
-    type: "result_card",
-    state: "available",
-    title: "Delega attiva",
-    subtitle: `${r.preview.included} slot affidati ${t.brand.alAgent}`,
-    details: [`${t.brand.agentName} potrà prenotarli senza chiederti conferma.`],
-  });
-  note(t, `Il gestore ha confermato una delega (${r.preview.included} slot).`);
-  return { ok: true, text: "Delega attiva" };
+/* ───────────────────────── «Segna aperto» (Trello #103) ───────────────────────── */
+
+type OpenProposeResult =
+  | { status: "confirmation_requested"; proposal_id: string; field: string; included: number; excluded: number; overwrite: boolean }
+  | { status: string; [k: string]: unknown };
+
+/** Primo inizio e ultima fine degli slot inclusi dell'anteprima. */
+function includedBounds(preview: OpenPreview): { first: Date; last: Date } | null {
+  const inc = preview.slots.filter((x) => x.status === "included");
+  if (inc.length === 0) return null;
+  return { first: new Date(Math.min(...inc.map((x) => x.startAt.getTime()))), last: new Date(Math.max(...inc.map((x) => x.endAt.getTime()))) };
 }
 
-export async function confirmRevoke(t: TurnCtx, proposalId: string): Promise<{ ok: boolean; text: string }> {
-  const stale = { ok: false, text: t.c.text.stale };
-  const p = t.conv.scope.proposals[proposalId];
-  if (!p || p.kind !== "revoke") return stale;
-  const denied = requireAuth(t, `revoke:${proposalId}`);
-  if (denied) return stale;
-  const r = await t.meter.domain(() => revokeDelegation(p.delegationId, actorOf(t)));
-  if (r.status === "duplicate") {
-    // gia revocata (idempotenza): la proposta e esaurita
-    delete t.conv.scope.proposals[proposalId];
-    dropConsumed(t, `revoke:${proposalId}`);
-    return { ok: true, text: t.c.text.stale };
+/**
+ * Propone «Segna aperto»: la scheda (campo, orari, numero di slot), l'elenco delle prenotazioni che si annullerebbero se ce ne sono
+ * e le due azioni. Una sola proposta aperta per campo. Il codice dell'elenco viaggia nella proposta: la conferma lo rimanda al server.
+ * `changed`: le prenotazioni sono cambiate dopo una proposta precedente.
+ */
+export async function proposeOpen(
+  t: TurnCtx,
+  p: { field: { id: string; name: string; structureId: string }; args: Record<string, unknown>; overwrite: boolean; preview: OpenPreview; changed?: boolean },
+): Promise<OpenProposeResult> {
+  const oc = openCopy(t.brand);
+  const { field, preview } = p;
+  for (const [oldId, q] of Object.entries(t.conv.scope.proposals)) {
+    if (q.kind === "open" && q.fieldId === field.id) {
+      delete t.conv.scope.proposals[oldId];
+      dropConsumed(t, `delegation:${oldId}`);
+    }
   }
-  if (r.status !== "applied") return stale;
-  delete t.conv.scope.proposals[proposalId];
-  dropConsumed(t, `revoke:${proposalId}`);
-  await attachGestoreOp(t, { child: "delegation" });
+  const list = preview.bookingList ?? [];
+  const id = newId();
+  t.conv.scope.proposals[id] = {
+    kind: "open",
+    id,
+    structureId: field.structureId,
+    fieldId: field.id,
+    args: p.args,
+    overwrite: p.overwrite,
+    ...(preview.previewToken ? { previewToken: preview.previewToken } : {}),
+    bookings: list.length,
+    createdAt: new Date().toISOString(),
+  };
+  const bounds = includedBounds(preview);
+  const recurring = p.args.kind === "recurring";
+  if (p.changed) t.widgets.push({ type: "info", text: OVERWRITE_COPY.changed });
   t.widgets.push({
     type: "result_card",
     state: "available",
-    title: "Controllo ripreso",
-    subtitle: `${r.revoked ?? 0} slot liberi tornano a te`,
-    ...(r.keptBooked ? { details: [`${r.keptBooked} già prenotati restano invariati.`] } : {}),
+    title: field.name,
+    refs: { fieldId: field.id },
+    ...(recurring
+      ? { subtitle: oc.ruleLine(p.args as Parameters<typeof oc.ruleLine>[0]), details: [oc.toOpen(preview.included), oc.excluded(preview.excluded), oc.noRenew] }
+      : { subtitle: bounds ? slotLabel(bounds.first, bounds.last) : "", details: [oc.count(preview.included)] }),
   });
-  note(t, "Il gestore ha revocato una delega.");
-  return { ok: true, text: "Controllo ripreso" };
+  t.widgets.push({ type: "info", text: list.length > 0 ? OVERWRITE_COPY.question(list, preview.included === 1 ? "slot" : "closure") : oc.bookable(preview.included) });
+  t.widgets.push({
+    type: "actions",
+    actions: [
+      t.act(t.c.label.confirmOpen, "primary", "delegation_confirm", { proposalId: id }, { yes: true }),
+      t.act(t.c.label.cancel, "ghost", "delegation_cancel", { proposalId: id }, { no: true }),
+    ],
+  });
+  return {
+    status: "confirmation_requested",
+    proposal_id: id,
+    field: field.name,
+    included: preview.included,
+    excluded: preview.excluded,
+    overwrite: p.overwrite,
+    ...(list.length > 0 ? forModel(list, preview.leftAfterSkip === true) : {}),
+  };
+}
+
+/** Anteprima + proposta di «Segna aperto» per la richiesta testuale `args` (tool `preview_open_slots` e vecchie proposte). */
+export async function previewAndProposeOpen(
+  t: TurnCtx,
+  field: { id: string; name: string; structureId: string },
+  args: Record<string, unknown>,
+  opts: { changed?: boolean } = {},
+): Promise<OpenProposeResult> {
+  const [row] = await db.select().from(schema.structures).where(eq(schema.structures.id, field.structureId));
+  if (!row) return { status: "error", error: "structure_not_found" };
+  const built = buildOpenSpec({ ...args, fieldId: field.id }, row);
+  if ("error" in built) return { status: "missing_details", error: built.error };
+  const overwrite = args.kind !== "recurring";
+  const pv = await t.meter.domain(() => previewOpenSlots(field.structureId, built.spec, { overwrite, withBookings: overwrite }));
+  if ("error" in pv) {
+    if (pv.error === "not_on_grid") {
+      return { status: "not_on_grid", hint: "l'orario non è uno slot del calendario: usa kind multiple con la fascia, oppure leggi gli slot con free_slots_query" };
+    }
+    if (pv.error === "period_too_long") {
+      t.widgets.push({ type: "info", text: t.c.text.periodTooLong });
+      return { status: "period_too_long" };
+    }
+    return { status: "error", error: pv.error };
+  }
+  if (pv.included === 0) {
+    t.widgets.push({ type: "info", text: t.c.text.openNone });
+    return { status: "nothing_to_open" };
+  }
+  return proposeOpen(t, { field, args, overwrite, preview: pv, changed: opts.changed });
+}
+
+/**
+ * Conferma di «Segna aperto»: piena (le prenotazioni elencate si annullano: serve il «sì» visto dal codice) o parziale
+ * (`skipBooked`, vedi `overwriteAuth`). Se le prenotazioni non sono piu' quelle dell'elenco non scrive: la proposta si ritira e ne
+ * nasce una nuova (id nuovo). `nothingLeft`: tolte le prenotazioni non resta nulla da aprire, la proposta resta.
+ */
+export async function confirmOpen(
+  t: TurnCtx,
+  proposalId: string,
+  opts: { skipBooked?: boolean } = {},
+): Promise<{ ok: boolean; text: string; reproposed?: Extract<OpenProposeResult, { status: "confirmation_requested" }>; nothingLeft?: boolean }> {
+  const stale = { ok: false, text: t.c.text.stale };
+  const p = t.conv.scope.proposals[proposalId];
+  if (!p || p.kind !== "open") return stale;
+  const skip = opts.skipBooked === true;
+  if (overwriteAuth(t, `delegation:${proposalId}`, p, skip)) return stale;
+  const [row] = await db.select().from(schema.structures).where(eq(schema.structures.id, p.structureId));
+  if (!row) return stale;
+  const built = buildOpenSpec({ ...p.args, fieldId: p.fieldId }, row);
+  if ("error" in built) return stale;
+  const r = await t.meter.domain(() =>
+    openSlots(p.structureId, built.spec, actorOf(t), {
+      idempotencyKey: `chat:open:${proposalId}${skip ? ":skip" : ""}`,
+      overwrite: p.overwrite,
+      previewToken: p.previewToken,
+      skipBooked: skip,
+    }),
+  );
+  const finish = () => {
+    delete t.conv.scope.proposals[proposalId];
+    dropConsumed(t, `delegation:${proposalId}`);
+  };
+  if (r.status === "duplicate") {
+    finish();
+    return { ok: true, text: t.c.text.stale };
+  }
+  if (r.status === "rejected" && (r.reason === "preview_required" || r.reason === "preview_changed")) {
+    // niente e' stato scritto: la proposta (e la sua conferma) escono, la nuova elenca le prenotazioni di adesso
+    finish();
+    const f = (await gestoreFields(t.user.structureIds)).find((x) => x.id === p.fieldId);
+    if (!f) return stale;
+    const again = await previewAndProposeOpen(t, f, p.args, { changed: true });
+    if (again.status === "nothing_to_open") return { ok: false, text: t.c.text.openNone };
+    if (again.status !== "confirmation_requested") return stale;
+    return { ok: false, text: "", reproposed: again as Extract<OpenProposeResult, { status: "confirmation_requested" }> };
+  }
+  if (r.status === "rejected" && r.reason === "nothing_to_open") {
+    if (skip) return { ok: false, text: OVERWRITE_COPY.nothingLeft(p.bookings || 1), nothingLeft: true };
+    finish();
+    return { ok: false, text: t.c.text.openNone };
+  }
+  if (r.status !== "applied") return { ok: false, text: `${t.c.text.stale} (${r.status === "rejected" ? r.reason : r.status})` };
+  finish();
+  await attachGestoreOp(t, { child: "delegation" });
+  const oc = openCopy(t.brand);
+  const f = (await gestoreFields(t.user.structureIds)).find((x) => x.id === p.fieldId);
+  const fieldName = f?.name ?? "";
+  const bounds = includedBounds(r.preview as OpenPreview);
+  const kept = r.skippedBookingIds?.length ?? 0;
+  const cancelled = r.cancelledBookingIds.length;
+  const recurring = p.args.kind === "recurring";
+  const title = oc.done(r.preview.included);
+  t.widgets.push({
+    type: "result_card",
+    state: "available",
+    title,
+    subtitle: recurring || !bounds ? fieldName : `${fieldName} · ${slotLabel(bounds.first, bounds.last)}`,
+    ...(kept > 0 ? { details: [OVERWRITE_COPY.kept(kept)] } : cancelled > 0 ? { details: [OVERWRITE_COPY.cancelled(cancelled)] } : {}),
+  });
+  note(t, `Il gestore ha segnato aperti ${r.preview.included} slot (${fieldName || "campo"}). Prenotazioni annullate: ${cancelled}${kept ? `; lasciate valide: ${kept}` : ""}.`);
+  return { ok: true, text: title };
+}
+
+/**
+ * Una proposta di «delega» salvata prima del rilascio di #103 non apre nulla da sola: si ritira e al suo posto nasce una proposta
+ * «Segna aperto» con la scheda nuova e l'avviso delle prenotazioni; ci vuole un nuovo «sì».
+ */
+export async function reproposeOldDelegation(t: TurnCtx, proposalId: string): Promise<OpenProposeResult> {
+  const p = t.conv.scope.proposals[proposalId];
+  if (!p || p.kind !== "delegation") return { status: "stale", message: t.c.text.stale };
+  delete t.conv.scope.proposals[proposalId];
+  dropConsumed(t, `delegation:${proposalId}`);
+  const fieldId = (p.spec as { fieldId?: string } | null)?.fieldId;
+  const f = fieldId ? (await gestoreFields(t.user.structureIds)).find((x) => x.id === fieldId) : undefined;
+  if (!f) {
+    t.widgets.push({ type: "info", text: t.c.text.stale });
+    return { status: "stale", message: t.c.text.stale };
+  }
+  return previewAndProposeOpen(t, f, p.spec as Record<string, unknown>);
 }
 
 /** Conferma prima di annullare: «Annullo la prenotazione #X. Motivo per il giocatore: «…»» e il pulsante «Annulla la prenotazione». */
@@ -1684,22 +1827,34 @@ export async function executeCommand(
     case "external_change_duration":
       return { text: "Fino a che ora? Scrivimi l’orario di fine." };
     case "external_release":
-      return releaseExternal(t, s("eventId")).then((r) => ({ text: r.text, done: r.ok }));
+      return releaseExternal(t, s("eventId"), { open: args.open === true }).then((r) => ({ text: r.text, done: r.ok }));
     case "closure_reopen":
-      return reopenStructure(t, { structureId: s("structureId"), from: s("from"), to: s("to") }).then((r) => ({ text: r.text, done: r.ok }));
+      return reopenStructure(t, { structureId: s("structureId"), from: s("from"), to: s("to"), open: args.open === true }).then((r) => ({ text: r.text, done: r.ok }));
     case "external_other":
       return { text: "Dimmi quale evento vuoi liberare." };
     case "closure_confirm":
       // la nuova proposta porta da se la frase «le prenotazioni sono cambiate» (widget prima della scheda): il testo non la ripete
       return confirmClosure(t, s("proposalId")).then((r) => ({ text: r.reproposed ? "" : r.text, done: r.ok }));
-    case "delegation_confirm":
-      return confirmDelegation(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
+    case "delegation_confirm": {
+      const p = t.conv.scope.proposals[s("proposalId")];
+      // il pulsante di una proposta vecchia non apre nulla: la scheda nuova chiede di nuovo
+      if (p?.kind === "delegation") {
+        const before = t.widgets.length;
+        const r = await reproposeOldDelegation(t, p.id);
+        // se la scheda nuova non nasce (dati mancanti, errore, orario fuori griglia) e nulla e' stato mostrato, si dice che non e' piu' disponibile
+        if (r.status !== "confirmation_requested" && t.widgets.length === before) return { text: t.c.text.stale, done: true };
+        return { text: "", done: true };
+      }
+      return confirmOpen(t, s("proposalId")).then((r) => ({ text: r.reproposed ? "" : r.text, done: r.ok }));
+    }
     case "proposal_cancel":
     case "delegation_cancel":
       delete t.conv.scope.proposals[s("proposalId")];
       return { text: "Va bene, non cambio nulla.", done: true };
     case "delegation_revoke_confirm":
-      return confirmRevoke(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
+      // la revoca non esiste piu' (#103): nulla e' scritto
+      delete t.conv.scope.proposals[s("proposalId")];
+      return { text: t.c.text.revokeGone, done: true };
     case "g_note_send":
       return sendNote(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
     case "p_move_send":

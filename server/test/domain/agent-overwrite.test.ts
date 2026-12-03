@@ -139,7 +139,7 @@ describe.skipIf(!hasDb)("the agent lists the bookings and asks before overwritin
   }
 
   describe.each(["pwa", "whatsapp", "telegram"] as const)("«no» with the interval over a booking on %s", (channel) => {
-    it("1. lists the booking (T1 + T4), writes nothing, keeps a proposal with the token", async () => {
+    it("1. lists the booking (T1), writes nothing, keeps a proposal with the token", async () => {
       const x = await checkScene(channel);
       const { r, out } = await x.propose();
       expect(out).toMatchObject({ status: "confirmation_requested", ok: false, can_skip_booked: true, bookings_to_cancel: [{ code: x.booked.b.code, field: x.f.name }] });
@@ -147,7 +147,7 @@ describe.skipIf(!hasDb)("the agent lists the bookings and asks before overwritin
       const text = textsOf(r).join("\n");
       expect(text).toContain(`In questo orario c'è una prenotazione:\n#${x.booked.b.code} · ${x.f.name} · `);
       expect(text).toContain("Se confermi la annullo e avviso il giocatore.");
-      expect(text).toContain(T4_ONE);
+      expect(text).not.toContain(T4_ONE); // la riga che suggerisce di lasciare le prenotazioni non c'è più (la risposta parziale si capisce lo stesso)
       expect(text).not.toContain("Controlla il calendario");
       const [p] = await proposalsOf(x.key, "check_no");
       expect(p).toMatchObject({ bookings: 1 });
@@ -320,13 +320,13 @@ describe.skipIf(!hasDb)("the agent lists the bookings and asks before overwritin
   }
 
   describe.each(["pwa", "whatsapp", "telegram"] as const)("occupation of one field over a booking on %s", (channel) => {
-    it("7. lists the booking (T1 + T4), then yes cancels (T3), no changes nothing", async () => {
+    it("7. lists the booking (T1), then yes cancels (T3), no changes nothing", async () => {
       const x = await externalScene(channel);
       const { r, out } = await x.propose();
       expect(out).toMatchObject({ status: "confirmation_requested", can_skip_booked: true, bookings_to_cancel: [{ code: x.booked.b.code, field: x.f.name }] });
       const text = textsOf(r).join("\n");
       expect(text).toContain(`In questo orario c'è una prenotazione:\n#${x.booked.b.code} · ${x.f.name} · `);
-      expect(text).toContain(T4_ONE);
+      expect(text).not.toContain(T4_ONE); // la riga che suggerisce di lasciare le prenotazioni non c'è più (la risposta parziale si capisce lo stesso)
       expect(text).not.toContain("Registra subito la variazione");
       const [p] = await proposalsOf(x.key, "external");
       expect(p).toMatchObject({ bookings: 1 });
@@ -380,7 +380,7 @@ describe.skipIf(!hasDb)("the agent lists the bookings and asks before overwritin
       expect(await c2.bookingStatus()).toBe("BOOKED");
     });
 
-    it("7. the interval equal to the booking: no T4; skip_booked says T6 and keeps the proposal (on the app its button still confirms)", async () => {
+    it("7. the interval equal to the booking: skip_booked says T6 and keeps the proposal (on the app its button still confirms)", async () => {
       const x = await externalScene(channel);
       const { r, out } = await x.propose("21:30");
       expect(textsOf(r).join("\n")).not.toContain("Oppure dimmi di lasciarla");
@@ -477,7 +477,7 @@ describe.skipIf(!hasDb)("the agent lists the bookings and asks before overwritin
       expect(info.split("\n").filter((l) => l.startsWith("#"))).toHaveLength(5);
       expect(info).toContain("e altre 1");
       expect(info).toContain("Se confermi le annullo e avviso i giocatori.");
-      expect(info).toContain("Oppure dimmi di lasciarle e registro il resto.");
+      expect(info).not.toContain("Oppure dimmi di lasciarle");
       expect(x.out).toMatchObject({ status: "confirmation_requested", can_skip_booked: true });
       expect((x.out.bookings_to_cancel as unknown[]).length).toBe(6);
       expect(await x.liveEvents()).toHaveLength(0);
@@ -580,12 +580,12 @@ describe.skipIf(!hasDb)("the agent lists the bookings and asks before overwritin
       return { x, picker, wide, submit: (r: TurnResult, input: Record<string, unknown>) => x.turn({ actionId: find(r, "Registra indisponibilità").id, input }) };
     };
 
-    it("7. the interval over a booking: list (T1 + T4) and a stored proposal, nothing written; the proposal's button cancels with T3 and answers the check", async () => {
+    it("7. the interval over a booking: list (T1) and a stored proposal, nothing written; the proposal's button cancels with T3 and answers the check", async () => {
       const { x, picker, wide, submit } = await pickerScene();
       const r = await submit(picker, wide);
       const text = textsOf(r).join("\n");
       expect(text).toContain(`In questo orario c'è una prenotazione:\n#${x.booked.b.code}`);
-      expect(text).toContain(T4_ONE);
+      expect(text).not.toContain(T4_ONE); // la riga che suggerisce di lasciare le prenotazioni non c'è più (la risposta parziale si capisce lo stesso)
       expect(r.plainText).toContain("Confermi?");
       const [p] = await proposalsOf(x.key, "check_no");
       expect(p).toMatchObject({ bookings: 1 });

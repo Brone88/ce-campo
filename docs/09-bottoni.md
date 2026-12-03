@@ -21,7 +21,7 @@ Non restano domande aperte: il riepilogo delle decisioni è in sezione 5.
 |---|---|---|---|---|---|---|---|---|
 | A | **Pieno verde** (`btn primary`) | App: «+ Aggiungi campo» `71:1318`, «Salva campo» (Modifica campo `71:1536`), «Salva dati struttura», «Continua con la verifica OTP», «Verifica e collega», «Attiva la prova · demo» `71:546`, «Giorno» `70:596`, «Sì, libero» / «Segnala variazione» (`137:2867`, *a vista*), «Salva posizione predefinita» `106:2966`. 17 nodi `btn primary` / `btn primary wide` | 46 (44 *a vista* in `137:2867`) | 10 | 18 (testo a x=18, larghezza = testo + 36) | `#254d3d` | nessuno visibile | `#ffffff`, 13px 600; 12px 700 in `106:2966` |
 | A′ | Pieno verde, admin | «+ Nuova struttura» `91:568`, «Conferma stato Sospesa» `92:2851`, «Salva modifiche demo» `92:1343`, «Continua →» `92:5405`, «Chiudi» `92:5307`; a tutta larghezza (`btn primary wide`): «Continua nella simulazione» `92:648`, «Accedi alla UI Admin» `92:857`, «Salva campo demo» `92:3711`. 26 istanze | 40 | 7 | 18 | `#254d3d` | 1px `#254d3d` | `#ffffff`, Arimo 12px 700 |
-| B | **Bianco con bordo** (`btn`) | App: «Annulla» accanto a «Salva campo» (`71:1536`), «Carica foto», «Settimana» `70:598`, «Delega una fascia», «Gestisci abbonamento» `70:530`, «Torna {alAgent}» `124:3122`, «Gestisci canali» `124:3153`, «Registrazione» `124:3042`, matita `btn field-edit-pencil` `71:1329` (44×46, solo icona 20px). 41 nodi `btn` | 46 («Carica foto» 36 *a vista*) | 10 | 18 | `#ffffff` | 1px `#e5e8e1` | `#193c32`, Inter 13px 600 |
+| B | **Bianco con bordo** (`btn`) | App: «Annulla» accanto a «Salva campo» (`71:1536`), «Carica foto», «Settimana» `70:598`, «Apri una ricorrenza», «Gestisci abbonamento» `70:530`, «Torna {alAgent}» `124:3122`, «Gestisci canali» `124:3153`, «Registrazione» `124:3042`, matita `btn field-edit-pencil` `71:1329` (44×46, solo icona 20px). 41 nodi `btn` | 46 («Carica foto» 36 *a vista*) | 10 | 18 | `#ffffff` | 1px `#e5e8e1` | `#193c32`, Inter 13px 600 |
 | B′ | Bianco con bordo, admin | «Annulla» `92:2845`, «Sospendi» `92:2779`, «Archivia» `92:2782`, «← Indietro», «Salva bozza»; anche le voci non attive della barra a schede. 163 istanze | 40 | 7 | 18 | `#ffffff` | 1px `#e5e8e1` | `#193c32`, Arimo 12px 700 |
 | B″ | Bianco con bordo, piccolo, admin | «Apri ↗» `91:648`, «Modifica» `92:3568`, «+ Fascia» `92:4531`. 34 istanze | 29 | 7 | 12 | `#ffffff` | 1px `#e5e8e1` | `#193c32`, Arimo 10px 700 |
 | C | **Tenue senza bordo** | «Mantieni account» `124:3087` / `124:3195`, «Torna all’account demo» `124:3096` / `124:3204` (su card bianca, a tutta larghezza, testo centrato); «No, occupato» (`137:2867`, *a vista*, fondo `#e6f0de`); «Torna alla chat» (`137:2867`, *a vista*, bianco senza bordo sul fondo pagina) | 46 (44 *a vista*) | 10 | 18, o tutta larghezza | `#f5f7f0` (= fondo pagina) | nessuno | `#1f4236`, Inter 14px 600 |
@@ -355,8 +355,8 @@ Ogni uso che oggi è `secondary` (bianco con bordo) è stato ricontrollato, non 
      proseguire) → `secondary`, come «No, occupato» accanto a «Sì, libero» (`137:2867`) e «Mantieni account»
      accanto a «Conferma eliminazione» (`126:2641`); **[deciso qui]**
    - è **annulla, indietro, salta, navigazione o un'azione di servizio** → `tertiary`, come «Annulla» accanto a
-     «Salva campo» (`71:1536`), «Torna {alAgent}» (`124:3122`), «Gestisci canali» (`124:3153`), «Delega una
-     fascia» (`70:576`). **[deciso qui]**
+     «Salva campo» (`71:1536`), «Torna {alAgent}» (`124:3122`), «Gestisci canali» (`124:3153`), «Apri una
+     ricorrenza» (`70:576`). **[deciso qui]**
 3. **Admin**: nel disegno tutto ciò che non è pieno è bianco con bordo → `tertiary`. La taglia è `sm`, con `block`
    dove oggi il bottone non ha `ui.compact` ed è a tutta larghezza.
 
@@ -402,8 +402,8 @@ Nell'app la taglia è `md` (predefinita, non si scrive). `primary` di oggi resta
 | `pages/gestore/CheckAnswer.tsx` | 97, 106, 131 | `primary` · md |
 | `pages/gestore/CheckAnswer.tsx` | 109 | `secondary` · md |
 | `pages/gestore/CheckAnswer.tsx` | 134 | `tertiary` · md |
-| `pages/gestore/Delegations.tsx` | 78, 142 | `primary` · md |
-| `pages/gestore/Delegations.tsx` | 145 | `tertiary` · md |
+| `pages/gestore/OpenSlots.tsx` | 114 | `primary` · md |
+| `pages/gestore/OpenSlots.tsx` | 117 | `tertiary` · md |
 | `pages/gestore/DevicePush.tsx` | 114 | `primary` · md |
 | `pages/gestore/EventDetail.tsx` | 89, 138, 146, 162 | `primary` · md |
 | `pages/gestore/EventDetail.tsx` | 139 | `secondary` · md |
@@ -469,10 +469,10 @@ I 15 `secondary` e i casi particolari, uno per uno:
 | `player/SearchRecap.tsx:164` «Modifica» | `secondary` | `secondary` | seconda azione accanto ad «Avvia» |
 | `player/BookingDetail.tsx:102` «Annulla la prenotazione» | `secondary` | `secondary` | l'altra scelta rispetto ad «Autorizza questa alternativa»: è un'azione, non un «annulla» di modulo |
 | `player/Login.tsx:94` «Continua con Google» | `secondary` | `secondary` | secondo modo di accedere |
-| `gestore/Calendar.tsx:243` «Registra occupazione esterna» | `secondary` | `secondary` | seconda azione sulla selezione, accanto ad «Affida» |
+| `gestore/Calendar.tsx:243` «Registra occupazione esterna» | `secondary` | `secondary` | seconda azione sulla selezione, accanto a «Segna aperto» |
 | `gestore/EventDetail.tsx` «Gestisci disdetta» | `secondary` | `secondary` | seconda azione accanto alla principale |
 | `gestore/EventDetail.tsx` «Annulla» nella disdetta (prima «È un altro evento») | `secondary` | `tertiary` | annulla (regola 2) |
-| `gestore/Calendar.tsx` «Visualizza» | – | `secondary` | azione sulla selezione, dopo «Riapri»; è un link |
+| `gestore/Calendar.tsx` «Visualizza» | – | `secondary` | azione sulla selezione, dopo «Segna chiuso»; è un link |
 | `gestore/Recurring.tsx:106` «Modifica eccezioni» | `secondary` | `secondary` | seconda azione accanto a «Conferma ricorrenza» |
 | `gestore/Fields.tsx:150` «Aggiungi campo» | `secondary` | **`primary`** | `71:1318`: nel disegno è pieno verde. È l'unica azione della pagina (il modulo con «Salva campo» è nel dialog) |
 | `gestore/Subscription.tsx:84` azione del servizio | `secondary` | `tertiary` | «Gestisci abbonamento» `70:530` è bianco con bordo. «Attiva la prova · demo» `71:546` nel disegno è pieno, ma il bottone è uno solo per tutti gli stati: resta una variante sola |

@@ -2,12 +2,12 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "../db/client";
-import { pendingMoveRequestsOf, type MoveRequestView } from "../domain/change-requests";
+import { forPlayer, pendingMoveRequestsOf, type MoveRequestView } from "../domain/change-requests";
 import { activeStructureNotices } from "../domain/notes";
 import { retryOfferFor } from "../domain/retry-search";
 import type { AgentUser } from "./turn";
 
-const { users, structures, structureMembers, fields, playerPrefs, bookings, availabilityChecks, externalEvents, delegations, changeRequests } = schema;
+const { users, structures, structureMembers, fields, playerPrefs, bookings, availabilityChecks, externalEvents, changeRequests } = schema;
 const toField = alias(schema.fields, "to_field");
 
 export async function loadAgentUser(userId: string, role: "player" | "gestore"): Promise<AgentUser | null> {
@@ -308,16 +308,6 @@ export async function activeExternalEvents(structureIds: string[], from: Date, t
     .then((rows) => rows.filter((r) => r.startAt < to));
 }
 
-export async function activeDelegations(structureIds: string[]) {
-  if (structureIds.length === 0) return [];
-  return db
-    .select()
-    .from(delegations)
-    .where(and(inArray(delegations.structureId, structureIds), eq(delegations.status, "active")))
-    .orderBy(desc(delegations.createdAt))
-    .limit(20);
-}
-
 /** Booking di una struttura del gestore, per id o codice. */
 export async function structureBooking(structureIds: string[], ref: string) {
   if (structureIds.length === 0) return undefined;
@@ -461,7 +451,8 @@ export async function playerBookingsContext(userId: string, now: Date, limit = 5
       status: r.b.status,
       notes: counts.get(r.b.id) ?? 0,
       retryOffer: r.b.status === "CANCELLED" ? (await retryOfferFor(r.b)).length > 0 : false,
-      pendingMove: moves.get(r.b.id) ?? null,
+      // l'esito dell'orario attuale e' una decisione interna della struttura: mai al giocatore
+      pendingMove: forPlayer(moves.get(r.b.id) ?? null),
     });
   }
   return out;
@@ -532,6 +523,8 @@ export interface GestoreMoveContext {
   priceCents: number;
   playerName: string | null;
   note: string | null;
+  /** Solo lo spostamento proposto dal gestore: che cosa diventa l'orario attuale se il giocatore accetta (mai verso il giocatore). */
+  oldSlot?: "busy" | "closed" | "open" | null;
 }
 
 /** Richieste di spostamento del giocatore in attesa di risposta delle strutture del gestore (max 8, le piu' vicine), anche oltre i 7 giorni. */
@@ -564,6 +557,7 @@ export async function gestoreMoveRequestsContext(structureIds: string[], limit =
     priceCents: x.b.priceCents,
     playerName: x.playerName,
     note: x.r.note,
+    oldSlot: x.r.requestedBy === "gestore" ? x.r.oldSlotOutcome : null,
   }));
 }
 

@@ -534,7 +534,7 @@ export const app = {
   "legal.terms.s1.p2": "Una verifica di disponibilità non riserva il campo: la prenotazione avviene solo con l’assegnazione finale.", // TODO(copy:app)
   "legal.terms.s2.title": "Obblighi dei gestori", // TODO(copy:app)
   "legal.terms.s2.p1": "Il gestore comunica subito le prenotazioni ricevute da altri canali.", // TODO(copy:app)
-  "legal.terms.s2.p2": "Sugli slot delegati non accetta prenotazioni senza aver prima aggiornato il calendario.", // TODO(copy:app)
+  "legal.terms.s2.p2": "Sugli slot aperti il gestore non accetta prenotazioni da altri canali senza aver prima registrato l'occupazione o la chiusura nel calendario.", // TODO(copy:app)
   "legal.terms.s3.title": "Account e verifiche", // TODO(copy:app)
   "legal.terms.s3.p1": "Per prenotare servono un account e le verifiche richieste (email, telefono, identità). I dati forniti devono essere veri e aggiornati.", // TODO(copy:app)
   "legal.terms.s3.p2": "Puoi chiedere l’eliminazione dell’account dall’area Account.", // TODO(copy:app)

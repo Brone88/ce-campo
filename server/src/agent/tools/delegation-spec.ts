@@ -1,5 +1,5 @@
-/** Argomenti di delega in forma testuale (date/orari locali) -> DelegationSpec del dominio. */
-import type { DelegationSpec } from "../../domain";
+/** Argomenti di «Segna aperto» in forma testuale (date/orari locali) -> DelegationSpec del dominio. */
+import { dayRange, type DelegationSpec } from "../../domain";
 import { localInstant } from "../format";
 
 export interface DelegationArgs {
@@ -44,4 +44,21 @@ export function buildDelegationSpec(a: Record<string, unknown>): { spec: Delegat
     };
   }
   return { error: "kind_invalid" };
+}
+
+/**
+ * Come `buildDelegationSpec`, ma `multiple` con la sola data vale tutto il giorno della struttura (dall'apertura alla chiusura).
+ * Anteprima e conferma costruiscono la richiesta con gli stessi argomenti: stesso spec.
+ */
+export function buildOpenSpec(
+  a: Record<string, unknown>,
+  st: { openingTime: string; closingTime: string; timezone: string },
+): { spec: DelegationSpec } | { error: string } {
+  const g = a as unknown as DelegationArgs;
+  if (g.kind === "multiple" && g.date && !g.from_time && !g.to_time) {
+    if (!g.fieldId) return { error: "field_required" };
+    const day = dayRange(g.date, st);
+    return day ? { spec: { kind: "multiple", fieldId: g.fieldId, from: day.from, to: day.to } } : { error: "range_required" };
+  }
+  return buildDelegationSpec(a);
 }

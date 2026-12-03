@@ -214,7 +214,6 @@ const CLOSING = {
     closure_confirm: "Confermi? Dimmi sì o no.",
     check_no_confirm: "Confermi? Dimmi sì o no.",
     closure_reopen: "Riapro la struttura? Dimmi sì, oppure no se è un altro evento.",
-    delegation_revoke_confirm: "Confermi? Dimmi sì o no.",
     check_answer: "È libero? Dimmi sì o no.",
     external_release: "Lo libero? Dimmi sì, oppure no se è un altro.",
     external_confirm: "Va bene così? Dimmi sì, oppure scrivimi fino a che ora.",

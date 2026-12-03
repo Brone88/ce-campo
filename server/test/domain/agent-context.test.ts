@@ -273,14 +273,14 @@ describe.skipIf(!hasDb)("S4: avvisi in memoria, contesto dal DB, risoluzione del
     expect(await checkFor(x.f.id, x.start)).toMatchObject({ status: "ANSWERED", answer: "yes" });
   });
 
-  it("una conferma in attesa (proposta di delega) e poi arriva una verifica: nessun «sì» silenzioso, nota al modello; il «sì» non risponde alla verifica", async () => {
+  it("una conferma in attesa (proposta «Segna aperto») e poi arriva una verifica: nessun «sì» silenzioso, nota al modello; il «sì» non risponde alla verifica", async () => {
     const w2 = new World();
     cleanups.push(() => w2.cleanup());
     const s = await w2.structure();
     const f = await w2.field(s.id);
     const phone = await link(s.gestoreId, "whatsapp", true);
     const conv0 = await loadConversation("whatsapp", phone, { id: s.gestoreId, role: "gestore" });
-    conv0.scope.proposals.d1 = { kind: "delegation", id: "d1", structureId: s.id, spec: {}, createdAt: new Date().toISOString() };
+    conv0.scope.proposals.d1 = { kind: "open", id: "d1", structureId: s.id, fieldId: f.id, args: {}, overwrite: true, bookings: 0, createdAt: new Date().toISOString() };
     await db.update(schema.conversations).set({ scope: { agent: conv0.scope } }).where(eq(schema.conversations.id, conv0.id));
     const p = await w2.player({ order: [f.id], auto: true });
     const start = slot(330);
@@ -329,7 +329,7 @@ describe.skipIf(!hasDb)("S4: avvisi in memoria, contesto dal DB, risoluzione del
     const f = await w2.field(s.id);
     const phone = await link(s.gestoreId, "whatsapp", true);
     const conv0 = await loadConversation("whatsapp", phone, { id: s.gestoreId, role: "gestore" });
-    conv0.scope.proposals.d1 = { kind: "delegation", id: "d1", structureId: s.id, spec: {}, createdAt: new Date(Date.now() - 20 * 60_000).toISOString() };
+    conv0.scope.proposals.d1 = { kind: "open", id: "d1", structureId: s.id, fieldId: f.id, args: {}, overwrite: true, bookings: 0, createdAt: new Date(Date.now() - 20 * 60_000).toISOString() };
     await db.update(schema.conversations).set({ scope: { agent: conv0.scope } }).where(eq(schema.conversations.id, conv0.id));
     const p = await w2.player({ order: [f.id], auto: true });
     const start = slot(341);

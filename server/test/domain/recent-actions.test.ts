@@ -5,8 +5,8 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { World, bookingOfSearch, checkFor, closeDb, closeSeen, db, delegate, gestoreActor, hasDb, migrateOnce, plus, resetConfig, schema, search, slot } from "./helpers";
-import { dayRange, reopenClosure, addBookingNote, answerCheck, answerMoveRequest, cancelMoveRequest, recordExternalEvent, removeBookingNote, removeExternalEvent, reportConflict, requestMove, setDomainConfig, updateExternalEvent } from "../../src/domain";
+import { World, bookedSlot, bookingOfSearch, checkFor, closeDb, closeSeen, db, delegate, gestoreActor, hasDb, migrateOnce, plus, resetConfig, schema, search, slot } from "./helpers";
+import { dayRange, openSlots, previewOpenSlots, reopenClosure, addBookingNote, answerCheck, answerMoveRequest, cancelMoveRequest, recordExternalEvent, removeBookingNote, removeExternalEvent, reportConflict, requestMove, setDomainConfig, updateExternalEvent } from "../../src/domain";
 import type { Actor } from "../../src/domain/commands";
 import { audit } from "../../src/domain/tx";
 import * as recent from "../../src/channels/recent-actions";
@@ -155,6 +155,50 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     const up = await updateExternalEvent({ eventId: ev.eventId!, from: slot(1, 15), to: slot(1, 18), kind: "closed", actor: gestoreActor(s.gestoreId) });
     expect((await payloadOf("external.booking.released", ev.eventId!))[0]).toMatchObject({ channel: "pwa", structureId: s.id });
     expect((await payloadOf("external.booking.recorded", up.eventId!))[0]).toMatchObject({ channel: "pwa", structureId: s.id, replaces: ev.eventId });
+  });
+
+  it("«Segna aperto» (#103): una riga «segnato aperto» (R1), più orari separati (R2), niente per il passato, niente per le righe senza perField", async () => {
+    const { s, f } = await setup();
+    const d = 40;
+    const r = await openSlots(s.id, { kind: "multiple", fieldId: f.id, from: slot(d, 18, 30), to: slot(d, 21, 30) }, gestoreActor(s.gestoreId));
+    expect(r.status).toBe("applied");
+    const fromChat = async () => formatForVoice(await recentActions({ structureIds: [s.id], channels: CHAT_SIDE_CHANNELS }), false);
+    expect(await fromChat()).toBe(`Campo di marte segnato aperto ${intervalPhrase(slot(d, 18, 30), slot(d, 21, 30))}`);
+    expect(await fromChat()).not.toContain("CC-");
+
+    // due intervalli separati nella stessa apertura → R2
+    const g = await setup();
+    const g2 = await openSlots(g.s.id, { kind: "multi", slots: [{ fieldId: g.f.id, startAt: slot(d, 15, 30) }, { fieldId: g.f.id, startAt: slot(d + 2, 20) }] }, gestoreActor(g.s.gestoreId));
+    expect(g2.status).toBe("applied");
+    const several = formatForVoice(await recentActions({ structureIds: [g.s.id], channels: CHAT_SIDE_CHANNELS }), false);
+    expect(several).toMatch(/^Campo di marte segnato aperto in 2 orari, da .+ a .+$/);
+
+    // righe di prima di perField: nessuna riga; intervalli passati: nessuna riga
+    const h = await setup();
+    await audit(db, { type: "slots.opened", entityType: "structure", entityId: h.s.id, actorRole: "gestore", channel: "pwa", structureId: h.s.id, payload: { openingId: randomUUID(), fieldIds: [h.f.id], included: 1 } });
+    await audit(db, { type: "slots.opened", entityType: "structure", entityId: h.s.id, actorRole: "gestore", channel: "pwa", structureId: h.s.id, payload: { openingId: randomUUID(), perField: [{ fieldId: h.f.id, ranges: [{ from: "2020-01-01T10:00:00Z", to: "2020-01-01T11:30:00Z" }] }] } });
+    expect(await recentActions({ structureIds: [h.s.id], channels: CHAT_SIDE_CHANNELS })).toEqual([]);
+  });
+
+  it("«Segna aperto» e poi occupato sullo stesso campo: nessuna riga per la parte coperta; con prenotazioni annullate il suffisso una volta e nessuna riga «Prenotazione annullata»", async () => {
+    const { s, f } = await setup();
+    const d = 45;
+    await openSlots(s.id, { kind: "multiple", fieldId: f.id, from: slot(d, 18, 30), to: slot(d, 21, 30) }, gestoreActor(s.gestoreId));
+    await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: slot(d, 18, 30), to: slot(d, 20), actor: gestoreActor(s.gestoreId) });
+    const lines = formatForChat(await recentActions({ structureIds: [s.id], channels: CHAT_SIDE_CHANNELS }), false);
+    expect(lines.some((l) => l.includes("segnato aperto"))).toBe(true);
+    expect(lines.find((l) => l.includes("segnato aperto"))).toContain("dalle 20:00 alle 21:30");
+
+    const y = await setup();
+    const b = await bookedSlot(y.w, y.s, y.f, slot(d, 21, 30));
+    const pv = (await previewOpenSlots(y.s.id, { kind: "multiple", fieldId: y.f.id, from: slot(d, 21, 30), to: slot(d, 23) }, { overwrite: true })) as { previewToken: string };
+    const ow = await openSlots(y.s.id, { kind: "multiple", fieldId: y.f.id, from: slot(d, 21, 30), to: slot(d, 23) }, gestoreActor(y.s.gestoreId), { overwrite: true, previewToken: pv.previewToken });
+    expect(ow.status).toBe("applied");
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.b.id)))[0]!.status).toBe("CANCELLED");
+    const out = formatForChat(await recentActions({ structureIds: [y.s.id], channels: CHAT_SIDE_CHANNELS }), false);
+    expect(out.filter((l) => l.includes("(1 prenotazione annullata)"))).toHaveLength(1);
+    expect(out.some((l) => l.startsWith("Prenotazione"))).toBe(false);
+    expect(formatForVoice(await recentActions({ structureIds: [y.s.id], channels: CHAT_SIDE_CHANNELS }), false)).not.toContain("#");
   });
 
   it("filtra per struttura, canale e finestra; la voce e' letta dalla chat e il resto dal telefono", async () => {

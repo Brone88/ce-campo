@@ -300,14 +300,9 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 - OTP
 - Modifica campo
 
-## UC 28 · Gestore · Revoca delega
+## UC 28 · Gestore · Revoca delega (tolto, Trello #103)
 
-- **Route PWA:** /gestore (chat), /gestore/calendario
-- **Regola:** 03 §6
-- **Backend:** POST /api/gestore/delegations/:id/revoke
-
-- 01 / Riprendi controllo
-- 02 / Controllo ripreso
+Non esiste più: le deleghe sono sostituite da «Segna aperto» (UC31-UC33, D44). `POST /api/gestore/delegations/:id/revoke` risponde 409 `not_supported`.
 
 ## UC 29 · Giocatore · Preferenze globali
 
@@ -329,32 +324,32 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 - 02 / Il primo della tua ricerca
 - 03 / Disponibile subito
 
-## UC 31 · Gestore · Delega singolo slot
+## UC 31 · Gestore · Segna aperto, singolo slot
 
 - **Route PWA:** /gestore/calendario
-- **Regola:** 03 §6
-- **Backend:** POST /api/gestore/delegations {single}
+- **Regola:** 03 §6, D44
+- **Backend:** POST /api/gestore/delegations/preview e POST /api/gestore/delegations {single, overwrite, previewToken} (nome tenuto per compatibilità)
 
 - 01 / Slot selezionato
-- 02 / Stai affidando {alAgent}
-- 03 / Delega attiva
+- 02 / Segna aperto (con prenotazioni: «Sei sicuro? Ci sono dei campi prenotati tra gli slot selezionati.»)
+- 03 / Slot aperto
 
-## UC 32 · Gestore · Delega multipla e collisioni
+## UC 32 · Gestore · Segna aperto, più slot e collisioni
 
 - **Route PWA:** /gestore/calendario
-- **Regola:** 03 §6
-- **Backend:** POST /api/gestore/delegations/preview|{multi}
+- **Regola:** 03 §6, D44
+- **Backend:** POST /api/gestore/delegations/preview|{multi, overwrite, previewToken}
 
-- 01 / Affida una fascia
-- 02 / Selezione salvata
+- 01 / Segna aperto
+- 02 / Slot aperti
 
-## UC 33 · Gestore · Deleghe ricorrenti
+## UC 33 · Gestore · Apri una ricorrenza
 
 - **Route PWA:** /gestore/calendario/ricorrenza
-- **Regola:** 03 §6
+- **Regola:** 03 §6, D44 (non sovrascrive, massimo 400 giorni)
 - **Backend:** POST /api/gestore/delegations/preview|{recurring}
 
-- 01 / Affida una ricorrenza
+- 01 / Apri una ricorrenza
 - 02 / Riepilogo ricorrenza
 
 ## UC 34 · Gestore · Canali verificati e fallback
@@ -379,7 +374,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 
 - **Route PWA:** /gestore/calendario?vista=settimana
 - **Regola:** 03 §6
-- **Desktop (D41):** azioni e deleghe a destra della griglia, con uno schermo di almeno 1280px e almeno 900px utili (con la chat fissa da circa 1550px)
+- **Desktop (D41):** azioni a destra della griglia, con uno schermo di almeno 1280px e almeno 900px utili (con la chat fissa da circa 1550px)
 - **Selezione:** anche gli slot occupati; con un solo slot, «Visualizza» apre la prenotazione o l'evento (03 §6)
 - **Backend:** GET /api/gestore/calendar
 

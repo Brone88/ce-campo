@@ -47,7 +47,6 @@ describe("renderForText: chiusure a parole, mai un numero", () => {
     ["g_move_send", "La mando? Dimmi sì o no."],
     ["g_note_send", "Confermi? Dimmi sì o no."],
     ["delegation_confirm", "Confermi? Dimmi sì o no."],
-    ["delegation_revoke_confirm", "Confermi? Dimmi sì o no."],
     ["check_answer", "È libero? Dimmi sì o no."],
     ["external_release", "Lo libero? Dimmi sì, oppure no se è un altro."],
     ["authorize_search_x", "Dimmi sì o no."],

@@ -1,22 +1,22 @@
 /** Strumenti del gestore. Ogni scrittura e preceduta da una proposta e da una conferma esplicita. */
 import { z } from "zod";
+import { brand } from "../../config/env";
 import { otherDetailsMissing } from "../../domain/conflict";
-import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewOpenSlots, dayRange, eventFlags, groupRuns, type DelegationPreview } from "../../domain";
+import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, dayRange, eventFlags, groupRuns } from "../../domain";
 import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { cleanEventNote } from "../../domain/external";
-import { CLOSURE_COPY, OVERWRITE_COPY } from "../copy";
+import { CLOSURE_COPY, OVERWRITE_COPY, moveCopy, openCopy } from "../copy";
 import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { conflictConfirmText } from "../../channels/templates";
-import { answerCheckCmd, answerMoveCmd, confirmCheckNo, confirmClosure, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, overwriteAuth, proposeClosure, proposeExternal, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
+import { answerCheckCmd, answerMoveCmd, confirmCheckNo, confirmClosure, confirmExternal, confirmOpen, intervalPicker, overwriteAuth, previewAndProposeOpen, proposeClosure, proposeExternal, reproposeOldDelegation, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
 import { domainConfig, SLOT_MS } from "../../domain/config";
 import { dayLabel, euro, hhmm, localInstant, shortSlot, slotLabel } from "../format";
-import { activeDelegations, activeExternalEvents, gestoreFields, gestoreStructures, latestConflictOf, moveTargetsOf, pendingChecks, pendingMoveRequestsForStructures, resolveGestoreBooking, upcomingFromIds, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
+import { activeExternalEvents, gestoreFields, gestoreStructures, latestConflictOf, moveTargetsOf, pendingChecks, pendingMoveRequestsForStructures, resolveGestoreBooking, upcomingFromIds, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
 import { matchByName } from "../../domain/names";
 import { relevantNotices } from "../notices";
 import { newId } from "../state";
 import type { TurnCtx } from "../turn";
-import { buildDelegationSpec } from "./delegation-spec";
 import { bool, defineTool, obj, oneOf, str } from "./types";
 
 const YMD = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -31,21 +31,22 @@ async function ownField(t: TurnCtx, fieldId: string) {
 const STATE_ROW = (t: TurnCtx) =>
   ({
     UNKNOWN: { glyph: "…", text: "Da verificare" },
-    VERIFIED_FREE: { glyph: "✓", text: "Verificato" },
-    DELEGATED_FREE: { glyph: "✦", text: `Affidato ${t.brand.alAgent}` },
+    // un solo stato «Aperto»; DELEGATED_FREE sono righe di prima di #103, lette come aperte
+    VERIFIED_FREE: { glyph: "✓", text: "Aperto" },
+    DELEGATED_FREE: { glyph: "✓", text: "Aperto" },
     BOOKED: { glyph: "●", text: t.brand.serviceName },
     EXTERNAL_BUSY: { glyph: "↗", text: "Esterno" },
     CLOSED: { glyph: "×", text: "Chiuso" },
     CONFLICT_REPORTED: { glyph: "!", text: "Problema" },
   }) as Record<string, { glyph: string; text: string }>;
 
-const delegationShape = {
-  kind: oneOf(["single", "multiple", "recurring"], "Tipo di delega"),
+const openShape = {
+  kind: oneOf(["single", "multiple", "recurring"], "single = uno slot; multiple = una fascia o tutto il giorno di un giorno solo; recurring = ricorrenza settimanale"),
   field_id: str("Identificativo del campo"),
   date: str("Data YYYY-MM-DD (single/multiple)"),
-  time: str("Ora di inizio HH:MM (single)"),
-  from_time: str("Inizio fascia HH:MM"),
-  to_time: str("Fine fascia HH:MM"),
+  time: str("Ora di inizio dello slot HH:MM (single)"),
+  from_time: str("Inizio fascia HH:MM (multiple: se mancano entrambi vale tutto il giorno; recurring: obbligatori)"),
+  to_time: str("Fine fascia HH:MM (multiple: se mancano entrambi vale tutto il giorno; recurring: obbligatori)"),
   weekdays: { type: "array", items: { type: "integer" }, description: "Giorni ISO 1=lunedi..7=domenica (recurring)" },
   period_from: str("Inizio periodo YYYY-MM-DD (recurring)"),
   period_to: str("Fine periodo YYYY-MM-DD (recurring)"),
@@ -269,7 +270,7 @@ export const gestoreTools = [
     name: "remove_external_event",
     roles: ["gestore"],
     description:
-      "Libera un'occupazione esterna o riapre una chiusura (di un campo o di tutta la struttura), es. disdetta o «riapriamo». Mostra gli eventi trovati con 'Libera questo evento' / 'Riapri il campo' / 'Riapri la struttura' e 'È un altro evento': l'utente conferma col pulsante. Una chiusura di tutta la struttura è UNA scheda sola.",
+      "Libera un'occupazione esterna o riapre una chiusura (di un campo o di tutta la struttura): gli slot liberati per intero diventano Aperti, prenotabili subito. Es. disdetta o «riapriamo». Mostra gli eventi trovati con 'Libera questo evento' / 'Riapri il campo' / 'Riapri la struttura' e 'È un altro evento': l'utente conferma col pulsante. Una chiusura di tutta la struttura è UNA scheda sola.",
     parameters: obj({ field_id: str("Campo (opzionale)"), date: str("Data YYYY-MM-DD (opzionale, default prossimi 7 giorni)") }),
     schema: z.object({ field_id: UUID.optional(), date: YMD.optional() }).strict(),
     async run(t, a) {
@@ -326,7 +327,7 @@ export const gestoreTools = [
             subtitle: CLOSURE_COPY.runLine({ from: e.startAt, to: e.endAt, wholeDay: it.wholeDay }),
             details: [CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(it.note ?? undefined)],
             actions: [
-              t.act(CLOSURE_COPY.reopenButton, "primary", "closure_reopen", { structureId: e.structureId, from: e.startAt.toISOString(), to: e.endAt.toISOString() }, { yes: single }),
+              t.act(CLOSURE_COPY.reopenButton, "primary", "closure_reopen", { structureId: e.structureId, from: e.startAt.toISOString(), to: e.endAt.toISOString(), open: true }, { yes: single }),
               t.act(t.c.label.otherEvent, "ghost", "external_other", {}, { no: single }),
             ],
           });
@@ -343,11 +344,13 @@ export const gestoreTools = [
           ...(closed ? { details: [CLOSURE_COPY.fieldClosedLine, ...(note ? [note] : [])] } : note ? { details: [note] } : {}),
           refs: { eventId: e.id, fieldId: e.fieldId },
           actions: [
-            t.act(closed ? t.c.label.reopenField : t.c.label.releaseEvent, "primary", "external_release", { eventId: e.id }, { yes: single }),
+            t.act(closed ? t.c.label.reopenField : t.c.label.releaseEvent, "primary", "external_release", { eventId: e.id, open: true }, { yes: single }),
             t.act(t.c.label.otherEvent, "ghost", "external_other", {}, { no: single }),
           ],
         });
       }
+      // gli slot liberati per intero diventano Aperti: lo dice un avviso sotto le schede
+      if (shown.length > 0) t.widgets.push({ type: "info", text: openCopy(t.brand).releaseWarning });
       return {
         status: "choose",
         events: shown.map((it) =>
@@ -363,7 +366,7 @@ export const gestoreTools = [
     name: "free_slots_query",
     roles: ["gestore"],
     description:
-      "Stato del calendario in una data/fascia (lettura, non modifica nulla). Default 14:00-23:00, tutti i campi. Ogni fascia ha la stessa etichetta della scheda: «<nome del servizio>» = prenotato tramite il servizio; «Da verificare» = non ancora confermato dal gestore, né libero né occupato; «Verificato» e «Affidato a …» = liberi; «Esterno», «Chiuso», «Problema» = occupati.",
+      `Stato del calendario in una data/fascia (lettura, non modifica nulla). Default 14:00-23:00, tutti i campi. Ogni fascia ha la stessa etichetta della scheda: «<nome del servizio>» = prenotato tramite il servizio; «Da verificare» = non ancora confermato dal gestore, né libero né occupato; «Aperto» = libero e prenotabile subito da ${brand.agentNameMid}; «Esterno», «Chiuso», «Problema» = occupati.`,
     parameters: obj({ date: str("Data YYYY-MM-DD"), from_time: str("Inizio fascia HH:MM"), to_time: str("Fine fascia HH:MM"), field_id: str("Campo (opzionale)") }, ["date"]),
     schema: z.object({ date: YMD, from_time: HM.optional(), to_time: HM.optional(), field_id: UUID.optional() }).strict(),
     async run(t, a) {
@@ -389,11 +392,11 @@ export const gestoreTools = [
   }),
 
   defineTool({
-    name: "preview_delegation",
+    name: "preview_open_slots",
     roles: ["gestore"],
     description:
-      "Anteprima di una delega di slot all'agente (singola, fascia o ricorrente): elenca gli slot inclusi ed esclusi. Non attiva nulla: la conferma è un passo separato.",
-    parameters: obj(delegationShape, ["kind", "field_id"]),
+      `«Segna aperto»: propone di rendere Aperti (prenotabili subito da ${brand.agentNameMid}, senza chiedere al gestore) gli slot di UN campo. Non scrive nulla: mostra la proposta e chiede conferma. single e multiple (un giorno) SOVRASCRIVONO: tolgono chiusure e occupazioni da quegli slot e, se ci sono prenotazioni, le elencano (verranno annullate solo dopo la conferma). recurring (ricorrenza settimanale, al massimo 400 giorni) non sovrascrive mai: salta gli slot chiusi, occupati o prenotati. Più campi o più giorni non ricorrenti: una chiamata per volta, dopo la conferma della precedente. Non usarlo per rispondere a una verifica in attesa (answer_check).`,
+    parameters: obj(openShape, ["kind", "field_id"]),
     schema: z
       .object({
         kind: z.enum(["single", "multiple", "recurring"]),
@@ -411,87 +414,28 @@ export const gestoreTools = [
     async run(t, a) {
       const f = await ownField(t, a.field_id);
       if (!f) return { status: "field_not_found" };
-      const args = { ...a, fieldId: a.field_id } as Record<string, unknown>;
-      const built = buildDelegationSpec(args);
-      if ("error" in built) return { status: "missing_details", error: built.error };
-      const p = await previewOpenSlots(f.structureId, built.spec);
-      if ("error" in p) return { status: "error", error: p.error };
-      const id = newId();
-      t.conv.scope.proposals[id] = { kind: "delegation", id, structureId: f.structureId, spec: args, createdAt: new Date().toISOString() };
-      const reason: Record<string, string> = {
-        booked: `Prenotato · ${t.brand.serviceName} · escluso`,
-        external: "Occupazione esterna · escluso",
-        closed: "Chiuso · escluso",
-        past: "Passato · escluso",
-        exception: "Eccezione · escluso",
-        already_open: "Già affidato · escluso",
-      };
-      t.widgets.push({
-        type: "rows",
-        title: `${f.name}: ${p.included} inclusi, ${p.excluded} esclusi`,
-        rows: p.slots.slice(0, 20).map((s: DelegationPreview["slots"][number]) => ({
-          indicator: `${hhmm(s.startAt)}–${hhmm(s.endAt)}`,
-          title: new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", weekday: "short", day: "numeric", month: "short" }).format(s.startAt),
-          subtitle: s.status === "included" ? "Libero · incluso" : (reason[s.reason ?? ""] ?? "escluso"),
-        })),
-      });
-      t.widgets.push({
-        type: "actions",
-        actions: [
-          t.act(t.c.label.confirmDelegation, "primary", "delegation_confirm", { proposalId: id }, { yes: true }),
-          t.act(t.c.label.cancel, "ghost", "delegation_cancel", { proposalId: id }, { no: true }),
-        ],
-      });
-      return { status: "confirmation_requested", proposal_id: id, included: p.included, excluded: p.excluded };
+      return previewAndProposeOpen(t, f, { ...a } as Record<string, unknown>);
     },
   }),
 
   defineTool({
-    name: "create_delegation",
-    roles: ["gestore"],
-    description: "Attiva una delega mostrata da preview_delegation. Funziona solo se in questo messaggio il gestore ha confermato esplicitamente (pulsante 'Conferma delega' o 'sì').",
-    parameters: obj({ proposal_id: str("Identificativo della proposta") }, ["proposal_id"]),
-    schema: z.object({ proposal_id: z.string().min(3) }).strict(),
-    async run(t, a) {
-      if (requireAuth(t, `delegation:${a.proposal_id}`)) return { status: "authorization_required", hint: "mostra prima preview_delegation e attendi la conferma" };
-      {
-        const r = await confirmDelegation(t, a.proposal_id);
-        return { status: r.ok ? "done" : "refused", message: r.text };
-      }
-    },
-  }),
-
-  defineTool({
-    name: "revoke_delegation",
+    name: "open_slots",
     roles: ["gestore"],
     description:
-      "Riprende il controllo di una delega attiva. Senza delegation_id elenca le deleghe attive. Con delegation_id propone la revoca e chiede conferma; con proposal_id e conferma esplicita nel messaggio la esegue.",
-    parameters: obj({ delegation_id: str("Identificativo della delega"), proposal_id: str("Per confermare una proposta di revoca") }),
-    schema: z.object({ delegation_id: UUID.optional(), proposal_id: z.string().optional() }).strict(),
+      "Esegue una proposta di preview_open_slots. Funziona solo se in questo messaggio il gestore ha confermato in modo esplicito (pulsante «Conferma apertura» o «sì»). Se la proposta elencava prenotazioni e il gestore conferma ma chiede di lasciarle, passa skip_booked true: si aprono gli altri slot e quelle prenotazioni restano valide.",
+    parameters: obj({ proposal_id: str("Identificativo della proposta"), skip_booked: bool(OVERWRITE_COPY.skipParam) }, ["proposal_id"]),
+    schema: z.object({ proposal_id: z.string().min(3), skip_booked: z.boolean().optional() }).strict(),
     async run(t, a) {
-      if (a.proposal_id) {
-        if (requireAuth(t, `revoke:${a.proposal_id}`)) return { status: "authorization_required" };
-        {
-        const r = await confirmRevoke(t, a.proposal_id);
-        return { status: r.ok ? "done" : "refused", message: r.text };
+      const p = t.conv.scope.proposals[a.proposal_id];
+      // una proposta salvata prima del rilascio non apre nulla da sola: se ne propone una nuova
+      if (p?.kind === "delegation") return reproposeOldDelegation(t, p.id);
+      if (overwriteAuth(t, `delegation:${a.proposal_id}`, p?.kind === "open" ? p : undefined, a.skip_booked === true)) {
+        return { status: "authorization_required", hint: "mostra prima preview_open_slots e attendi la conferma" };
       }
-      }
-      const list = await activeDelegations(t.user.structureIds);
-      if (!a.delegation_id) {
-        return list.map((d) => ({ delegation_id: d.id, kind: d.kind, rule: d.rule, since: d.createdAt.toISOString() }));
-      }
-      const d = list.find((x) => x.id === a.delegation_id);
-      if (!d) return { status: "not_found" };
-      const id = newId();
-      t.conv.scope.proposals[id] = { kind: "revoke", id, delegationId: d.id, createdAt: new Date().toISOString() };
-      t.widgets.push({
-        type: "actions",
-        actions: [
-          t.act(t.c.label.confirmRevoke, "primary", "delegation_revoke_confirm", { proposalId: id }, { yes: true }),
-          t.act(t.c.label.cancel, "ghost", "delegation_cancel", { proposalId: id }, { no: true }),
-        ],
-      });
-      return { status: "confirmation_requested", proposal_id: id };
+      const r = await confirmOpen(t, a.proposal_id, { skipBooked: a.skip_booked === true });
+      if (r.reproposed) return { ...r.reproposed, status: "preview_changed" };
+      if (r.nothingLeft) return { status: "nothing_left", message: r.text };
+      return { status: r.ok ? "done" : "refused", message: r.text };
     },
   }),
 
@@ -720,7 +664,7 @@ export const gestoreTools = [
     roles: ["gestore"],
     enabled: () => domainConfig.moveRequests,
     description:
-      "Il gestore chiede al GIOCATORE di spostare la partita di una prenotazione a un altro giorno/ora, ed eventualmente a un altro campo della stessa struttura con lo stesso formato (field_id; default lo stesso campo). Con date e time propone la richiesta e chiede conferma «Invia richiesta»; con proposal_id e conferma esplicita nel messaggio la invia al giocatore. La prenotazione NON cambia finché il giocatore non risponde (l'esito arriva come avviso; se tace viene chiamato): non dire mai che è spostata. Se il giocatore rifiuta tutto resta com'è. Senza booking usa la prenotazione dell'ultimo avviso della chat o l'unica dei prossimi 7 giorni (più d'una: which_booking, non inventare il codice). Risposte: confirmation_requested, request_pending, same_slot, start_in_past, booking_not_active, invalid_field, no_player.",
+      "Il gestore chiede al GIOCATORE di spostare la partita di una prenotazione a un altro giorno/ora, ed eventualmente a un altro campo della stessa struttura con lo stesso formato (field_id; default lo stesso campo). Con date e time propone la richiesta e chiede conferma «Invia richiesta»; con proposal_id e conferma esplicita nel messaggio la invia al giocatore. La prenotazione NON cambia finché il giocatore non risponde (l'esito arriva come avviso; se tace viene chiamato): non dire mai che è spostata. Se il giocatore rifiuta tutto resta com'è. Senza booking usa la prenotazione dell'ultimo avviso della chat o l'unica dei prossimi 7 giorni (più d'una: which_booking, non inventare il codice). Serve anche l'esito dell'orario attuale se il giocatore accetta (old_slot_outcome: busy occupato da terzi, closed chiuso con una nota obbligatoria, open torna aperto): se il gestore non l'ha detto lo strumento glielo chiede. Risposte: confirmation_requested, request_pending, same_slot, start_in_past, booking_not_active, invalid_field, no_player.",
     parameters: obj({
       booking: str("Codice della prenotazione (CC-xxxx)"),
       date: str("Nuova data YYYY-MM-DD (risolvi 'venerdi', 'domani' dalla data odierna)"),
@@ -750,8 +694,6 @@ export const gestoreTools = [
         return { status: r.ok ? "sent" : "refused", message: r.text };
       }
       if (!a.date || !a.time) return { status: "date_time_required", hint: "chiedi a che giorno e a che ora vuole spostare la partita" };
-      if (!a.old_slot_outcome) return { status: "old_slot_required", hint: "chiedi al gestore cosa succede all'orario attuale: occupato da terzi, chiuso con nota, o aperto" };
-      if (a.old_slot_outcome === "closed" && !a.old_slot_note?.trim()) return { status: "old_slot_note_required", hint: "con «chiuso» serve una nota" };
       const r = await resolveGestoreBooking(t, a.booking, { relevant: bookable(t) });
       if (r.status === "not_found" || r.status === "no_upcoming_bookings") return { status: r.status };
       if (r.status === "which_booking") return whichBooking(t, r.candidates);
@@ -772,6 +714,16 @@ export const gestoreTools = [
       if (!target) return { status: "invalid_field", hint: "il campo deve essere attivo, della stessa struttura e con lo stesso formato", fields: info.targets.map((f) => ({ id: f.id, name: f.name })) };
       if (start.getTime() === b.startAt.getTime() && toFieldId === info.fieldId) return { status: "same_slot" };
       if (await pendingRequestRow(b.id)) return { status: "request_pending", booking: b.code };
+      // l'esito dell'orario attuale si chiede solo per una proposta che puo' davvero partire (prenotazione, giorno, campo validi)
+      const mc = moveCopy(t.brand);
+      if (!a.old_slot_outcome) {
+        t.widgets.push({ type: "info", text: mc.outcomeQuestion });
+        return { status: "old_slot_required", hint: "domanda già mostrata: non ripeterla. Alla risposta richiama request_move con gli stessi dati e old_slot_outcome (busy = occupato da terzi, closed = chiuso, open = torna aperto). Non sceglierlo tu." };
+      }
+      if (a.old_slot_outcome === "closed" && !a.old_slot_note?.trim()) {
+        t.widgets.push({ type: "info", text: mc.noteRequired });
+        return { status: "old_slot_note_required", hint: "nota già chiesta: non ripetere la domanda" };
+      }
       const id = newId();
       t.conv.scope.proposals[id] = { kind: "move", id, bookingId: b.id, startAt: start.toISOString(), fieldId: toFieldId, ...(a.note?.trim() ? { note: a.note.trim() } : {}), oldSlot: { outcome: a.old_slot_outcome, ...(a.old_slot_note?.trim() ? { note: a.old_slot_note.trim() } : {}) }, createdAt: new Date().toISOString() };
       const end = new Date(start.getTime() + SLOT_MS);
@@ -781,6 +733,8 @@ export const gestoreTools = [
         type: "info",
         text: `Chiedo al giocatore di spostare la prenotazione #${b.code} (${b.fieldName} · ${shortSlot(b.startAt)}) a ${slotLabel(start, end)}${newField}${price}.${a.note?.trim() ? ` Messaggio: «${a.note.trim()}»` : ""}`,
       });
+      t.widgets.push({ type: "info", text: mc.outcomeLine(a.old_slot_outcome, a.old_slot_note?.trim() || undefined) });
+      if (a.old_slot_outcome === "open") t.widgets.push({ type: "info", text: mc.openInfo });
       t.widgets.push({
         type: "actions",
         actions: [

@@ -10,10 +10,10 @@ Segnaposto per il copy: `{agentName}` (env `AGENT_NAME`) e `{serviceName}` (env 
 
 | Tema | ADM (superato) | Modello attuale |
 |---|---|---|
-| Gestori | Senza account, solo contatti in whitelist | Hanno un account (autoregistrazione, UC27), un calendario e la delega all'agente (UC31-33, UC36) |
+| Gestori | Senza account, solo contatti in whitelist | Hanno un account (autoregistrazione, UC27), un calendario con «Segna aperto» (UC31-33, UC36) |
 | Contatti | Cascata di priorità fra canali (telefono, WhatsApp, SMS, email, Telegram) | Un solo **canale preferito** per le notifiche di prenotazione, più il **telefono verificato come fallback** con fasce di chiamata. Niente cascata, niente SMS |
 | Attesa/blocco | Blocco temporaneo "In attesa" con scadenza | Non esiste: nessun hold/timer (FO §0). Ricerca parallela, single-flight per slot |
-| Disponibilità | Stati Sconosciuto / Libero verificato / Occupato / In attesa / Prenotato | Stati del calendario centrale (sez. 8) |
+| Disponibilità | Stati Sconosciuto / Aperto / Occupato / In attesa / Prenotato | Stati del calendario centrale (sez. 8) |
 | Crediti e penali | Citati come sistema centrale | Nessun wallet. Per il gestore solo lo stato di servizio simulato (sez. 5.2) |
 | Persistenza | MongoDB | Postgres 16 con Drizzle |
 | Admin | Creare/modificare strutture | Resta così, e in più può **assegnare o invitare un gestore** a una struttura |
@@ -23,7 +23,7 @@ Resta valido da ADM: stati struttura, regole di attivazione, prezzo per campo in
 ## 2. Responsabilità
 
 - **Admin**: censisce strutture e campi, configura contatti, fasce, disdetta; assegna il gestore; consulta disponibilità e report.
-- **Gestore**: gestisce il proprio calendario, le deleghe e i propri canali dall'app (`/gestore/*`). L'admin non lo sostituisce nel dichiarare disponibilità.
+- **Gestore**: gestisce il proprio calendario (compreso «Segna aperto») e i propri canali dall'app (`/gestore/*`). L'admin non lo sostituisce nel dichiarare disponibilità.
 - **Agente {agentName}**: legge i dati operativi tramite servizi di dominio; non modifica prezzi, tipologie, indirizzi, canali, fasce o soglia di disdetta.
 - **Motore prenotazioni**: possiede gli stati reali dei calendari e delle prenotazioni. L'admin non crea prenotazioni.
 
@@ -244,14 +244,14 @@ Mappa degli stati (etichette UI) sugli stati del dominio:
 |---|---|
 | `UNKNOWN` | Sconosciuto |
 | `CHECKING` | Verifica in corso |
-| `VERIFIED_FREE` | Libero verificato · da riconfermare |
+| `VERIFIED_FREE` | Aperto |
 | `EXTERNAL_BUSY` | Occupato rilevato |
 | `CLOSED` | Chiuso |
-| `DELEGATED_FREE` | Affidato a {agentName} |
+| `DELEGATED_FREE` | Aperto (valore di prima di #103: una sola etichetta per i due valori) |
 | `BOOKED` | Prenotato {serviceName} |
 | `CONFLICT_REPORTED` | Conflitto segnalato |
 
-Ogni cella porta fonte (canale o delega), istante della dichiarazione, versione, prenotazione collegata. «In attesa {serviceName}» del mockup non esiste più. Le prenotazioni confermate prevalgono sulle osservazioni precedenti; una cancellazione non rende lo slot libero.
+Ogni cella porta fonte (canale o apertura), istante della dichiarazione, versione, prenotazione collegata. «In attesa {serviceName}» del mockup non esiste più. Le prenotazioni confermate prevalgono sulle osservazioni precedenti; una cancellazione non rende lo slot libero.
 
 ## 9. Audit delle modifiche
 
@@ -260,8 +260,8 @@ Le modifiche amministrative (anagrafica, campi, contatti, fasce, gestore, stato,
 ## 10. Gestore assegnato
 
 - Scheda, tab «Panoramica»: riga «Gestore» con «Assegna gestore» (cerca un utente con ruolo gestore) e «Invita gestore» (email con link di registrazione UC27, legato alla struttura).
-- Un gestore può avere più strutture. Rimuovere il gestore non elimina calendario, deleghe o prenotazioni.
-- L'admin non vede né modifica deleghe e occupazioni del calendario del gestore: sono dati del gestore, qui in sola lettura (sez. 8).
+- Un gestore può avere più strutture. Rimuovere il gestore non elimina calendario, aperture o prenotazioni.
+- L'admin non vede né modifica aperture e occupazioni del calendario del gestore: sono dati del gestore, qui in sola lettura (sez. 8).
 
 ## 11. Report consumi
 
@@ -339,7 +339,7 @@ Disdette
 - [ ] Cambiare la soglia non modifica le prenotazioni già confermate.
 
 Disponibilità
-- [ ] La tab «Disponibilità» mostra gli stati UNKNOWN, CHECKING, VERIFIED_FREE, EXTERNAL_BUSY, CLOSED, DELEGATED_FREE, BOOKED, CONFLICT_REPORTED con fonte e ultima verifica; non ha azioni di scrittura.
+- [ ] La tab «Disponibilità» mostra gli stati UNKNOWN, CHECKING, VERIFIED_FREE (etichetta «Aperto», come DELEGATED_FREE), EXTERNAL_BUSY, CLOSED, BOOKED, CONFLICT_REPORTED con fonte e ultima verifica; non ha azioni di scrittura.
 
 Branding e copy
 - [ ] Nessuna occorrenza letterale del nome dell'agente o del servizio nel codice della UI admin: il nome viene da `/api/config`.

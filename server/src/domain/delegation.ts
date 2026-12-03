@@ -78,6 +78,10 @@ export interface DelegationPreview {
 export interface OpenPreview extends DelegationPreview {
   previewToken?: string;
   bookings?: number;
+  /** Solo con `withBookings` (agente): le prenotazioni che la scrittura annullerebbe, nello stesso ordine del codice. Mai nella risposta HTTP. */
+  bookingList?: PreviewBooking[];
+  /** Solo con `withBookings`: aprirebbe ancora qualcosa se le prenotazioni elencate restassero valide? */
+  leftAfterSkip?: boolean;
 }
 
 export interface OpenSlotsOptions {
@@ -259,7 +263,7 @@ const summarize = (slots: PreviewSlot[]): DelegationPreview => ({
 export async function previewOpenSlots(
   structureId: string,
   spec: DelegationSpec,
-  opts: { now?: Date; overwrite?: boolean } = {},
+  opts: { now?: Date; overwrite?: boolean; withBookings?: boolean } = {},
 ): Promise<OpenPreview | { error: string }> {
   const now = opts.now ?? new Date();
   const ex = await expand(structureId, spec);
@@ -267,7 +271,13 @@ export async function previewOpenSlots(
   const overwrite = opts.overwrite === true;
   const doomed = overwrite ? await doomedOf(db, ex.cands, now) : [];
   const slots = await classifyOpen(db as unknown as Tx, ex.cands, now, { overwrite, cancel: new Set(doomed.map((b) => b.id)) });
-  return { ...summarize(slots), ...(overwrite ? { previewToken: bookingsToken(doomed), bookings: doomed.length } : {}) };
+  const extra: Partial<OpenPreview> = {};
+  if (overwrite && opts.withBookings) {
+    extra.bookingList = doomed;
+    // che cosa si aprirebbe ancora se le prenotazioni elencate restassero valide
+    extra.leftAfterSkip = summarize(await classifyOpen(db as unknown as Tx, ex.cands, now, { overwrite: true, cancel: new Set() })).included > 0;
+  }
+  return { ...summarize(slots), ...(overwrite ? { previewToken: bookingsToken(doomed), bookings: doomed.length } : {}), ...extra };
 }
 
 /* ───────────────────────── Risposta salvata per le ripetizioni ───────────────────────── */
@@ -407,6 +417,16 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
         toArbitrate.push({ fieldId: s.fieldId, start: s.startAt, end: s.endAt });
       }
 
+      // per campo, gli intervalli (uniti) davvero aperti: servono alle azioni recenti dell'agente; al massimo 40 per campo
+      const MAX_RANGES = 40;
+      const perField = fieldIds
+        .map((fieldId) => {
+          const ranges = mergeRanges(includedOf(fieldId).map((s) => ({ from: s.startAt, to: s.endAt })));
+          if (ranges.length === 0) return null;
+          const kept = ranges.slice(0, MAX_RANGES).map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() }));
+          return { fieldId, ranges: kept, ...(ranges.length > MAX_RANGES ? { more: ranges.length - MAX_RANGES } : {}) };
+        })
+        .filter((x) => x !== null);
       await audit(tx, {
         type: "slots.opened",
         entityType: "structure",
@@ -425,6 +445,7 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
           overwrite,
           cancelledBookings: cancelledBookingIds,
           releasedEvents: releasedEventIds,
+          perField,
           ...(skipped.length > 0 ? { skipped: skipped.map((b) => b.id) } : {}),
         },
       });

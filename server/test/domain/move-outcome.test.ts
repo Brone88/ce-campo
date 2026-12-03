@@ -3,7 +3,7 @@
  * aperto). L'esito vale solo se il giocatore accetta; rifiuto, scadenza e ritiro non toccano niente.
  */
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { answerMoveRequest, cancelMoveRequest, requestMove, setDomainConfig } from "../../src/domain";
 import { World, bookingOfSearch, closeDb, db, delegate, gestoreActor, insertBooking, migrateOnce, plus, resetConfig, schema, search, slot } from "./helpers";
@@ -183,5 +183,41 @@ describe("quando non si sposta niente", () => {
     await db.update(schema.changeRequests).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(schema.changeRequests.id, c));
     expect(await accept(x, c)).toEqual({ status: "expired" });
     await check();
+  });
+});
+
+describe("fase 4: canale dell'esito e richieste incrociate", () => {
+  const recordedAudit = async (fieldId: string) =>
+    (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.type, "external.booking.recorded"))).filter((a) => (a.payload as { fieldId?: string }).fieldId === fieldId);
+
+  it("7. l'esito «occupato» scritto all'accettazione porta il canale da cui il gestore ha proposto (whatsapp); senza la riga di audit della proposta, l'app", async () => {
+    const x = await booked(30);
+    const id = idOf(await requestMove({ bookingId: x.b.id, startAt: slot(30, 21, 30), fieldId: x.f2.id, oldSlot: { outcome: "busy" }, actor: { ...x.actor, channel: "whatsapp" } }));
+    expect(await accept(x, id)).toEqual({ status: "accepted" });
+    expect((await recordedAudit(x.f.id)).map((a) => (a.payload as { channel?: string }).channel)).toEqual(["whatsapp"]);
+
+    const y = await booked(31);
+    const id2 = idOf(await requestMove({ bookingId: y.b.id, startAt: slot(31, 21, 30), fieldId: y.f2.id, oldSlot: { outcome: "busy" }, actor: { ...y.actor, channel: "telegram" } }));
+    // senza la riga di audit di questa richiesta il canale ripiega sull'app
+    await db.execute(sql`delete from events_audit where type = 'booking.move.requested' and payload->>'requestId' = ${id2}`);
+    expect(await accept(y, id2)).toEqual({ status: "accepted" });
+    expect((await recordedAudit(y.f.id)).map((a) => (a.payload as { channel?: string }).channel)).toEqual(["pwa"]);
+  });
+
+  it("8. due richieste che si incrociano (A verso il campo di B, B verso il campo di A): accettare A non si blocca e l'esito dell'orario di A si scrive", async () => {
+    const x = await booked(32);
+    const to = slot(32, 21, 30);
+    // B: una prenotazione sul campo 2 alle 20:00 (altro giocatore) che chiede di andare sul campo 1 alle 21:30
+    await delegate(x.s, x.f2.id, slot(32, 20));
+    const pB = await w.player({ order: [x.f2.id], auto: true });
+    const bB = (await bookingOfSearch((await search(pB.id, slot(32, 20))).id))!;
+    expect(bB.fieldId).toBe(x.f2.id);
+    const rB = await requestMove({ bookingId: bB.id, startAt: to, fieldId: x.f.id, actor: playerActor(pB.id) });
+    expect(["requested", "invalid_field"]).toContain(rB.status);
+    const rA = idOf(await ask(x, to, { outcome: "busy" }, { fieldId: x.f2.id }));
+    const done = await Promise.race([accept(x, rA), new Promise<string>((r) => setTimeout(() => r("timeout"), 15_000))]);
+    expect(done).toEqual({ status: "accepted" });
+    expect((await active(x.f.id)).map((e) => [e.startAt, e.endAt])).toContainEqual([x.start, plus(x.start, 90)]);
+    expect((await bookingRow(bB.id)).status).toBe("BOOKED");
   });
 });

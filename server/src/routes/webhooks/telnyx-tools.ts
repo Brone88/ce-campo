@@ -5,6 +5,8 @@
  *  - find-booking: il gestore indica una prenotazione con giorno, ora e campo (sola lettura, Trello #101): il backend la risolve tra le prenotazioni
  *    delle sue strutture e la voce la nomina solo con campo, giorno e ora, mai codice, nome o telefono del giocatore.
  *  - record-external-event: il gestore detta un'occupazione esterna (UC16, qualunque chiamata gestore).
+ *  - open-slots: il gestore dice che un campo e' libero, aperto o prenotabile in una fascia («Segna aperto», Trello #103): la prima chiamata non scrive
+ *    mai e chiede conferma; con `confirm` (e il codice dell'elenco) toglie chiusure e occupazioni e annulla le prenotazioni elencate.
  *  - get-calendar: il gestore chiede com'e' il calendario in una data (sola lettura, Trello #96): solo lo STATO per campo e fascia, mai dati dei giocatori.
  *  - answer-move-request: la controparte accetta o rifiuta lo spostamento (solo chiamate `move.fallback_call`; richiesta e ruolo dall'outbox).
  * Auth come record-structure-response: Bearer TELNYX_TOOLS_SECRET + header x-call-token. Ogni tool gira
@@ -19,13 +21,14 @@ import { ensureOperationFor } from "../../channels/call-ops";
 import { bearerMatches } from "../../channels/secrets";
 import { formatSlot } from "../../channels/templates";
 import { CONFIRM_GRACE_MS, extendHangupGrace, HANGUP_GRACE_MS, scheduleHangup } from "../../channels/voice-hangup";
-import { flagOf, pendingOverwriteFor, VOICE_OVERWRITE } from "../../channels/voice-overwrite";
+import { flagOf, pendingOverwriteFor, VOICE_OPEN, VOICE_OVERWRITE } from "../../channels/voice-overwrite";
 import { getCallToken, getVoiceContext, setVoiceContext, storeCallResult, type CallToken } from "../../channels/voice-context";
 import { domainCommands, type Actor } from "../../domain/commands";
 import { answerMoveRequest, MOVE_NOTE_MAX } from "../../domain/change-requests";
 import { otherDetailsMissing } from "../../domain/conflict";
 import { addBookingNote } from "../../domain/notes";
 import { previewExternalEvents, recordExternalEvent } from "../../domain/external";
+import { openSlots, previewOpenSlots, type OpenPreview } from "../../domain/delegation";
 import { fieldsCalendar } from "../../domain/calendar";
 import { spoken as spokenTime, voiceCalendar } from "../../channels/voice-calendar";
 import { matchByName, norm } from "../../domain/names";
@@ -312,6 +315,42 @@ export function intervalOf(date: string, from: string, to: string, tz: string): 
   };
 }
 
+type WriteField = { id: string; name: string; structureId: string; tz: string };
+
+/**
+ * Il campo dettato dal gestore per i tool che scrivono (record-external-event, open-slots): per id, per nome (anche parziale) o l'unico.
+ * Risponde da solo (domanda di chiarimento) e ritorna null quando non c'e' un campo solo.
+ */
+async function resolveWriteField(call: ToolCall, res: Response, field_name: unknown, field_id: unknown): Promise<WriteField | null> {
+  const fields = await db
+    .select({ id: schema.fields.id, name: schema.fields.name, structureId: schema.fields.structureId, tz: schema.structures.timezone })
+    .from(schema.fields)
+    .innerJoin(schema.structures, eq(schema.structures.id, schema.fields.structureId))
+    .where(and(inArray(schema.fields.structureId, call.structureIds), eq(schema.fields.status, "active")));
+
+  let match: WriteField | undefined;
+  if (typeof field_id === "string" && field_id) {
+    match = fields.find((f) => f.id === field_id);
+  } else if (typeof field_name === "string" && field_name.trim()) {
+    const hits = matchByName(fields, field_name);
+    if (hits.length > 1) {
+      speak(res, false, `Quale campo intendi? ${hits.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: hits.map((f) => f.name) });
+      return null;
+    }
+    match = hits[0];
+  } else if (fields.length === 1) {
+    match = fields[0];
+  } else {
+    speak(res, false, `Quale campo intendi? ${fields.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: fields.map((f) => f.name) });
+    return null;
+  }
+  if (!match) {
+    speak(res, false, `Non trovo quel campo. I campi sono: ${fields.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: fields.map((f) => f.name) });
+    return null;
+  }
+  return match;
+}
+
 async function recordExternalEventTool(req: Request, res: Response) {
   const ctx = await begin(req, res);
   if (!ctx) return;
@@ -334,29 +373,8 @@ async function recordExternalEventTool(req: Request, res: Response) {
     return res.status(403).json({ ok: false, error: "STRUCTURE_NOT_RECOGNIZED", message: "Non riesco a collegare questa chiamata a una struttura." });
   }
 
-  const fields = await db
-    .select({ id: schema.fields.id, name: schema.fields.name, structureId: schema.fields.structureId, tz: schema.structures.timezone })
-    .from(schema.fields)
-    .innerJoin(schema.structures, eq(schema.structures.id, schema.fields.structureId))
-    .where(and(inArray(schema.fields.structureId, call.structureIds), eq(schema.fields.status, "active")));
-
-  let match: (typeof fields)[number] | undefined;
-  if (typeof field_id === "string" && field_id) {
-    match = fields.find((f) => f.id === field_id);
-  } else if (typeof field_name === "string" && field_name.trim()) {
-    const hits = matchByName(fields, field_name);
-    if (hits.length > 1) {
-      return speak(res, false, `Quale campo intendi? ${hits.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: hits.map((f) => f.name) });
-    }
-    match = hits[0];
-  } else if (fields.length === 1) {
-    match = fields[0];
-  } else {
-    return speak(res, false, `Quale campo intendi? ${fields.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: fields.map((f) => f.name) });
-  }
-  if (!match) {
-    return speak(res, false, `Non trovo quel campo. I campi sono: ${fields.map((f) => f.name).join(", ")}.`, { needs_clarification: true, options: fields.map((f) => f.name) });
-  }
+  const match = await resolveWriteField(call, res, field_name, field_id);
+  if (!match) return;
 
   const iv = intervalOf(date, pad(from), pad(to), match.tz);
   if (!iv) return invalid(res);
@@ -366,7 +384,7 @@ async function recordExternalEventTool(req: Request, res: Response) {
   const pending = confirmFlag || skipFlag ? pendingOverwriteFor(await getVoiceContext(call.callControlId), overwriteKey) : null;
   const notBefore = async () => (await getVoiceContext(call.callControlId))?.hangupNotBefore;
 
-  const write = (token?: string, skip = false) => runInOperation(call.operation, async () => {
+  const write = (token?: string, skip = false, again = "") => runInOperation(call.operation, async () => {
     const r = await recordExternalEvent({
       structureId: match.structureId,
       fieldId: match.id,
@@ -378,7 +396,7 @@ async function recordExternalEventTool(req: Request, res: Response) {
       ...(token ? { previewToken: token, skipBooked: skip } : {}),
       actor: actorOf(call),
       // la scrittura parziale ha la sua chiave: «sì, ma lascia le prenotazioni» e poi «sì, annulla» sono due scritture diverse
-      idempotencyKey: `voice:${call.callControlId}:ext:${date}T${pad(from)}-${pad(to)}:${match.id}${skip ? ":skip" : ""}`,
+      idempotencyKey: `voice:${call.callControlId}:ext:${date}T${pad(from)}-${pad(to)}:${match.id}${skip ? ":skip" : ""}${again}`,
     });
     await auditTool(call, "voice.tool.record_external_event", "field", match.id, {
       date,
@@ -393,6 +411,17 @@ async function recordExternalEventTool(req: Request, res: Response) {
   // la scrittura parziale vale solo se la domanda e' davvero aperta: senza, `skip_booked` non cambia chiave ne' risposta
   const skip = Boolean(pending) && skipFlag;
   let result = await write(pending?.token, skip);
+
+  // una chiave gia' usata nella stessa chiamata risponde «duplicate» anche se l'evento e' stato liberato nel frattempo (occupa, apri, occupa):
+  // senza un evento vivo su quell'intervallo non e' un duplicato, si scrive di nuovo con una chiave nuova
+  if (result.status === "duplicate") {
+    const [live] = await db
+      .select({ id: schema.externalEvents.id })
+      .from(schema.externalEvents)
+      .where(and(eq(schema.externalEvents.fieldId, match.id), lt(schema.externalEvents.startAt, iv.end), gt(schema.externalEvents.endAt, iv.start), eq(schema.externalEvents.source, "gestore"), isNull(schema.externalEvents.releasedAt)))
+      .limit(1);
+    if (!live) result = await write(pending?.token, skip, `:r${Date.now()}`);
+  }
 
   const reasonOf = (r: typeof result) => (r as { reason?: string }).reason;
   if (result.status === "rejected" && (reasonOf(result) === "preview_required" || reasonOf(result) === "preview_changed")) {
@@ -438,6 +467,96 @@ async function recordExternalEventTool(req: Request, res: Response) {
     return speak(res, true, message, { duplicate: result.status === "duplicate", conflicts: cancelled, ...(kept > 0 ? { skipped: kept } : {}) });
   }
   return speak(res, false, "Non riesco a registrare questa occupazione.", { error: String((result as { reason?: string }).reason ?? result.status).toUpperCase() });
+}
+
+/* ───────────────────────── open-slots ───────────────────────── */
+
+async function openSlotsTool(req: Request, res: Response) {
+  const ctx = await begin(req, res);
+  if (!ctx) return;
+  const { call, input } = ctx;
+  const { field_name, field_id, date, from, to } = input;
+  const confirmFlag = flagOf(input.confirm);
+  const skipFlag = flagOf(input.skip_booked);
+  if (confirmFlag === undefined || skipFlag === undefined) return invalid(res);
+  const optStr = (v: unknown, max: number) => v == null || (typeof v === "string" && v.length <= max);
+  if (typeof date !== "string" || typeof from !== "string" || typeof to !== "string" || !optStr(field_name, 200) || !optStr(field_id, 64)) return invalid(res);
+  if (call.recipientRole === "player") {
+    return res.status(409).json({ ok: false, error: "NOT_A_GESTORE_CALL", message: "Questa chiamata non riguarda la struttura." });
+  }
+  if (call.structureIds.length === 0) {
+    return res.status(403).json({ ok: false, error: "STRUCTURE_NOT_RECOGNIZED", message: "Non riesco a collegare questa chiamata a una struttura." });
+  }
+  const match = await resolveWriteField(call, res, field_name, field_id);
+  if (!match) return;
+  const iv = intervalOf(date, pad(from), pad(to), match.tz);
+  if (!iv) return invalid(res);
+
+  const spec = { kind: "multiple" as const, fieldId: match.id, from: iv.start, to: iv.end };
+  // la domanda di conferma vale solo per gli stessi dati, entro 10 minuti: altrimenti `confirm` e `skip_booked` contano come una prima chiamata
+  const key = `open:${match.id}:${iv.start.toISOString()}:${iv.end.toISOString()}`;
+  const pending = confirmFlag || skipFlag ? pendingOverwriteFor(await getVoiceContext(call.callControlId), key) : null;
+  const notBefore = async () => (await getVoiceContext(call.callControlId))?.hangupNotBefore;
+  const skip = Boolean(pending) && skipFlag;
+  const bounds = (pv: { slots: OpenPreview["slots"] }) => {
+    const inc = pv.slots.filter((x) => x.status === "included");
+    return { first: new Date(Math.min(...inc.map((x) => x.startAt.getTime()))), last: new Date(Math.max(...inc.map((x) => x.endAt.getTime()))) };
+  };
+
+  // senza una domanda valida non si scrive mai: si elencano le prenotazioni (se ci sono) e si aspetta il sì del gestore
+  const ask = async (changed: boolean) => {
+    const pv = await previewOpenSlots(match.structureId, spec, { overwrite: true, withBookings: true });
+    if ("error" in pv) return speak(res, false, VOICE_OPEN.failed, { error: pv.error.toUpperCase() });
+    if (pv.slots.length === 0) return speak(res, false, VOICE_OPEN.noGrid, { needs_clarification: true });
+    if (pv.included === 0) return speak(res, true, VOICE_OPEN.none, { nothing_to_open: true });
+    const list = pv.bookingList ?? [];
+    await setVoiceContext(call.callControlId, { pendingOverwrite: { key, token: pv.previewToken!, at: new Date().toISOString(), bookings: list.length } });
+    if (await notBefore()) await extendHangupGrace(call.callControlId, CONFIRM_GRACE_MS);
+    const { first, last } = bounds(pv);
+    const message = list.length > 0 ? VOICE_OVERWRITE.question(list, match.tz, changed) : VOICE_OPEN.question(`${match.name} ${formatSlot(first, last)}`);
+    return speak(res, false, message, { needs_confirmation: true, bookings: list.length, can_skip_booked: list.length > 0 && pv.leftAfterSkip === true });
+  };
+  if (!pending) return ask(false);
+
+  const result = await runInOperation(call.operation, async () => {
+    const r = await openSlots(match.structureId, spec, actorOf(call), {
+      overwrite: true,
+      previewToken: pending.token,
+      skipBooked: skip,
+      // la scrittura parziale ha la sua chiave: «sì, ma lascia le prenotazioni» e poi «sì, annulla» sono due scritture diverse
+      idempotencyKey: `voice:${call.callControlId}:open:${date}T${pad(from)}-${pad(to)}:${match.id}:${pending.at}${skip ? ":skip" : ""}`,
+    });
+    await auditTool(call, "voice.tool.open_slots", "field", match.id, {
+      date,
+      from,
+      to,
+      status: r.status,
+      ...(r.status === "applied" ? { confirmed: true, skipped: r.skippedBookingIds?.length ?? 0, cancelled: r.cancelledBookingIds.length } : {}),
+    });
+    return r;
+  });
+
+  if (result.status === "rejected") {
+    if (result.reason === "preview_required" || result.reason === "preview_changed") return ask(true);
+    if (result.reason === "nothing_to_open") {
+      if (skip) {
+        // tolte le prenotazioni non resta nulla: la domanda resta aperta, il gestore puo ancora dire sì o no
+        if (await notBefore()) await extendHangupGrace(call.callControlId, CONFIRM_GRACE_MS);
+        return speak(res, false, VOICE_OVERWRITE.nothingLeft(pending.bookings ?? 1), { needs_confirmation: true });
+      }
+      await setVoiceContext(call.callControlId, { pendingOverwrite: null });
+      return speak(res, true, VOICE_OPEN.none, { nothing_to_open: true });
+    }
+    return speak(res, false, VOICE_OPEN.failed, { error: result.reason.toUpperCase() });
+  }
+  // la domanda resta aperta dopo una scrittura parziale: il gestore puo ancora dire «annulla anche quelle»
+  if (result.status === "applied" && !skip) await setVoiceContext(call.callControlId, { pendingOverwrite: null });
+  const { first, last } = bounds(result.preview);
+  const slot = formatSlot(first, last);
+  const kept = result.skippedBookingIds?.length || (result.status === "duplicate" && skip ? pending.bookings ?? 1 : 0);
+  const cancelled = result.cancelledBookingIds.length;
+  const message = kept > 0 ? VOICE_OVERWRITE.partial(`${match.name} aperto ${slot}`, kept) : `${VOICE_OPEN.done(match.name, slot)}${cancelled > 0 ? VOICE_OVERWRITE.cancelledTail(cancelled) : ""}`;
+  return speak(res, true, message, { duplicate: result.status === "duplicate", conflicts: cancelled, ...(kept > 0 ? { skipped: kept } : {}) });
 }
 
 /* ───────────────────────── get-calendar ───────────────────────── */
@@ -712,6 +831,7 @@ export function registerAssistantTools(router: Router): void {
   };
   router.post("/tools/report-conflict", raw, wrap(reportConflictTool));
   router.post("/tools/record-external-event", raw, wrap(recordExternalEventTool));
+  router.post("/tools/open-slots", raw, wrap(openSlotsTool));
   router.post("/tools/get-calendar", raw, wrap(getCalendarTool));
   router.post("/tools/find-booking", raw, wrap(findBookingTool));
   router.post("/tools/answer-move-request", raw, wrap(answerMoveRequestTool));

@@ -31,6 +31,7 @@ import {
 } from "../../src/domain";
 import { bus, type RealtimeEvent } from "../../src/domain/ports";
 import { OPEN_CANCEL_DETAILS } from "../../src/domain/conflict";
+import { bookingsToken } from "../../src/domain/overwrite";
 import { World, bookedSlot, bookingOfSearch, checksFor, closeDb, db, delegate, gestoreActor, insertBooking, migrateOnce, outbox, plus, resetConfig, schema, search, slot } from "./helpers";
 import { legacyReportConflict } from "./legacy-conflict";
 
@@ -378,5 +379,41 @@ describe("verifiche, idempotenza e concorrenza", () => {
     const r = await openSlots(x.s.id, single(x.f.id, t), x.actor);
     expect(r.status).toBe("applied");
     expect(await stateAt(x.f.id, t)).toBe("VERIFIED_FREE");
+  });
+});
+
+describe("fase 4: elenco per l'agente e audit perField", () => {
+  it("14. withBookings: bookingList (stessi id e ordine del codice) e leftAfterSkip; l'anteprima senza withBookings non li porta", async () => {
+    const x = await oneField();
+    const t1 = slot(50, 20);
+    const t2 = slot(50, 21, 30);
+    const b1 = await bookedSlot(w, x.s, x.f, t1);
+    const range = { kind: "multi" as const, fieldId: x.f.id, from: t1, to: plus(t2, 90) };
+    const withList = await prev(x.s.id, range, { overwrite: true, withBookings: true });
+    expect(withList.bookingList?.map((b) => b.id)).toEqual([b1.b.id]);
+    expect(withList.bookingList![0]).toMatchObject({ code: b1.b.code, fieldId: x.f.id });
+    expect(withList.leftAfterSkip).toBe(true); // lo slot delle 21:30 si aprirebbe lo stesso
+    expect(withList.previewToken).toBe(bookingsToken(withList.bookingList!));
+    const only = await prev(x.s.id, single(x.f.id, t1), { overwrite: true, withBookings: true });
+    expect(only.leftAfterSkip).toBe(false); // lasciata la prenotazione non resta nulla
+    const plain = await prev(x.s.id, range, { overwrite: true });
+    expect(plain).not.toHaveProperty("bookingList");
+    expect(plain).not.toHaveProperty("leftAfterSkip");
+    const noOverwrite = await prev(x.s.id, range, { withBookings: true });
+    expect(noOverwrite).not.toHaveProperty("bookingList");
+  });
+
+  it("15. l'audit slots.opened porta perField: gli intervalli uniti degli slot davvero aperti, per campo", async () => {
+    const x = await oneField();
+    const r = await openSlots(x.s.id, { kind: "multiple", fieldId: x.f.id, from: slot(51, 15, 30), to: slot(51, 21, 30) }, x.actor);
+    expect(r.status).toBe("applied");
+    const audit = (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.type, "slots.opened"))).find((a) => (a.payload as { openingId?: string }).openingId === (r as { openingId: string }).openingId)!;
+    expect((audit.payload as { perField: unknown }).perField).toEqual([{ fieldId: x.f.id, ranges: [{ from: slot(51, 15, 30).toISOString(), to: slot(51, 21, 30).toISOString() }] }]);
+    // slot separati: due intervalli
+    const y = await oneField();
+    const r2 = await openSlots(y.s.id, { kind: "multi", slots: [{ fieldId: y.f.id, startAt: slot(52, 15, 30) }, { fieldId: y.f.id, startAt: slot(52, 20) }] }, y.actor);
+    const a2 = (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.type, "slots.opened"))).find((a) => (a.payload as { openingId?: string }).openingId === (r2 as { openingId: string }).openingId)!;
+    expect((a2.payload as { perField: Array<{ ranges: unknown[]; more?: number }> }).perField[0]!.ranges).toHaveLength(2);
+    expect((a2.payload as { perField: Array<{ more?: number }> }).perField[0]!.more).toBeUndefined();
   });
 });

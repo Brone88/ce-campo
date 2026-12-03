@@ -1445,3 +1445,179 @@ describe("prenotazioni sovrascritte a voce (Trello #103, D43)", () => {
 
   const SAYS_ONE_CHECK = (x: { d: number }) => `In quell'orario c'è una prenotazione: Campo A, ${dayWords(x.d)} dalle 21:30 alle 23. Se confermi la annullo e ${brand.agentNameMid} avvisa il giocatore. Confermi?`;
 });
+
+describe("open-slots (Trello #103, fase 4): «Segna aperto» a voce", () => {
+  const ymd = (day: number) => new Date(Date.UTC(2037, 5, 1 + day)).toISOString().slice(0, 10);
+  const dayWords = (day: number) => new Intl.DateTimeFormat("it-IT", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(Date.UTC(2037, 5, 1 + day, 12)));
+  const statusOf = async (id: string) => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, id)))[0]!.status;
+  const eventsOf = (fieldId: string) => db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, fieldId));
+  const slotRows = async (fieldId: string) => (await db.select().from(schema.slotStates).where(eq(schema.slotStates.fieldId, fieldId))).sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+  const openRows = async (fieldId: string) => (await slotRows(fieldId)).filter((r) => r.state === "VERIFIED_FREE");
+  const pendingOf = async (callControlId: string) => (await getVoiceContext(callControlId))?.pendingOverwrite ?? null;
+  let day = 1700;
+
+  async function scene(opts: { booking?: boolean } = {}) {
+    const d = day++;
+    const s = await world.structure();
+    const f = await world.field(s.id, { name: "Campo A" });
+    let b: { id: string; code: string } | undefined;
+    const player = await world.player();
+    if (opts.booking) {
+      [b] = await db
+        .insert(schema.bookings)
+        .values({ code: `CC-${randomUUID().slice(0, 6).toUpperCase()}`, userId: player.id, structureId: s.id, fieldId: f.id, startAt: slot(d, 21, 30), endAt: slot(d, 23), priceCents: 6000 })
+        .returning();
+    }
+    const call = await callOf({ structureIds: [s.id], userId: s.gestoreId });
+    const body = { field_id: f.id, date: ymd(d), from: "18:30", to: "21:30" };
+    return { d, s, f, b, player, call, body, ask: (extra: Record<string, unknown> = {}, over: Record<string, unknown> = {}) => post("open-slots", call.token, { ...body, ...over, ...extra }) };
+  }
+  const QUESTION = (what: string) => `Segno aperto ${what}: ${brand.agentNameMid} può prenotarlo subito, senza chiederti conferma. Confermi?`;
+
+  it("1-2. una fascia da verificare: needs_confirmation con la fascia della griglia (nulla scritto); confirm apre e dice NV2; audit con canale voice", async () => {
+    const x = await scene();
+    const r = await x.ask();
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: false, needs_confirmation: true, bookings: 0, can_skip_booked: false });
+    expect(r.body.message).toBe(QUESTION(`Campo A ${formatSlot(slot(x.d, 18, 30), slot(x.d, 21, 30))}`));
+    expect(await slotRows(x.f.id)).toHaveLength(0);
+    expect(await pendingOf(x.call.callControlId)).toMatchObject({ key: expect.stringContaining(`open:${x.f.id}:`), bookings: 0 });
+    const done = await x.ask({ confirm: true });
+    expect(done.body).toMatchObject({ ok: true, conflicts: 0 });
+    expect(done.body.message).toBe(`Perfetto, ho segnato Campo A aperto ${formatSlot(slot(x.d, 18, 30), slot(x.d, 21, 30))}.`);
+    expect((await openRows(x.f.id)).map((q) => q.startAt)).toEqual([slot(x.d, 18, 30), slot(x.d, 20)]);
+    const [a] = (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.type, "slots.opened"))).filter((q) => (q.payload as { structureId?: string }).structureId === x.s.id);
+    expect(a!.payload).toMatchObject({ channel: "voice" });
+    const tool = (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.type, "voice.tool.open_slots"))).filter((q) => (q.payload as { callControlId?: string }).callControlId === x.call.callControlId);
+    expect(tool.some((q) => (q.payload as Record<string, unknown>).confirmed === true)).toBe(true);
+    expect(await pendingOf(x.call.callControlId)).toBeNull();
+  });
+
+  it("3. confirm senza domanda aperta, con altri dati o dopo 10 minuti: chiede di nuovo e non scrive", async () => {
+    const x = await scene();
+    const first = await x.ask({ confirm: true });
+    expect(first.body).toMatchObject({ ok: false, needs_confirmation: true });
+    expect(await openRows(x.f.id)).toHaveLength(0);
+    const other = await x.ask({ confirm: true }, { from: "20:00", to: "21:30" });
+    expect(other.body.needs_confirmation).toBe(true);
+    expect(await openRows(x.f.id)).toHaveLength(0);
+    await x.ask();
+    const pending = (await pendingOf(x.call.callControlId))!;
+    await setVoiceContext(x.call.callControlId, { pendingOverwrite: { ...pending, at: new Date(Date.now() - 11 * 60_000).toISOString() } });
+    expect((await x.ask({ confirm: true })).body.needs_confirmation).toBe(true);
+    expect(await openRows(x.f.id)).toHaveLength(0);
+  });
+
+  it("4. sopra una prenotazione: V1 (campo, giorno, orario; mai codice o nome), confirm annulla (NV2 + V3), skip_booked la lascia (V6)", async () => {
+    const x = await scene({ booking: true });
+    const r = await x.ask({}, { from: "20:00", to: "23:00" });
+    expect(r.body).toMatchObject({ ok: false, needs_confirmation: true, bookings: 1, can_skip_booked: true });
+    expect(r.body.message).toBe(`In quell'orario c'è una prenotazione: Campo A, ${dayWords(x.d)} dalle 21:30 alle 23. Se confermi la annullo e ${brand.agentNameMid} avvisa il giocatore. Confermi?`);
+    expect(r.body.message).not.toContain(x.b!.code);
+    expect(r.body.message).not.toContain(x.player.name);
+    const done = await x.ask({ confirm: true }, { from: "20:00", to: "23:00" });
+    expect(done.body).toMatchObject({ ok: true, conflicts: 1 });
+    expect(done.body.message).toBe(`Perfetto, ho segnato Campo A aperto ${formatSlot(slot(x.d, 20), slot(x.d, 23))}. In quell'orario c'era una prenotazione: ${brand.agentNameMid} avvisa il giocatore.`);
+    expect(await statusOf(x.b!.id)).toBe("CANCELLED");
+
+    const y = await scene({ booking: true });
+    await y.ask({}, { from: "20:00", to: "23:00" });
+    const part = await y.ask({ skip_booked: true }, { from: "20:00", to: "23:00" });
+    expect(part.body).toMatchObject({ ok: true, skipped: 1 });
+    expect(part.body.message).toBe(`Perfetto, ho segnato Campo A aperto ${formatSlot(slot(y.d, 20), slot(y.d, 21, 30))}, tranne l'orario della prenotazione, che resta valida.`);
+    expect(await statusOf(y.b!.id)).toBe("BOOKED");
+    expect((await openRows(y.f.id)).map((q) => q.startAt)).toEqual([slot(y.d, 20)]);
+  });
+
+  it("5. una prenotazione in più tra le due chiamate: V2, nulla scritto; solo lo slot prenotato + skip_booked: V7, poi confirm scrive", async () => {
+    const x = await scene({ booking: true });
+    await x.ask({}, { from: "20:00", to: "23:00" });
+    await db.insert(schema.bookings).values({ code: `CC-${randomUUID().slice(0, 6).toUpperCase()}`, userId: x.player.id, structureId: x.s.id, fieldId: x.f.id, startAt: slot(x.d, 20), endAt: slot(x.d, 21, 30), priceCents: 6000 });
+    const r = await x.ask({ confirm: true }, { from: "20:00", to: "23:00" });
+    expect(r.body).toMatchObject({ ok: false, needs_confirmation: true, bookings: 2 });
+    expect(r.body.message.startsWith("Le prenotazioni sono cambiate. ")).toBe(true);
+    expect(await openRows(x.f.id)).toHaveLength(0);
+
+    const y = await scene({ booking: true });
+    await y.ask({}, { from: "21:30", to: "23:00" });
+    const left = await y.ask({ skip_booked: true }, { from: "21:30", to: "23:00" });
+    expect(left.body).toMatchObject({ ok: false, needs_confirmation: true, message: "Tolto l'orario della prenotazione non resta nulla da registrare. Confermi l'annullamento?" });
+    const full = await y.ask({ confirm: true }, { from: "21:30", to: "23:00" });
+    expect(full.body).toMatchObject({ ok: true, conflicts: 1 });
+    expect((await openRows(y.f.id)).map((q) => q.startAt)).toEqual([slot(y.d, 21, 30)]);
+  });
+
+  it("6. sopra una chiusura: dopo confirm gli slot sono aperti e il resto della chiusura resta", async () => {
+    const x = await scene();
+    await db.insert(schema.externalEvents).values({ structureId: x.s.id, fieldId: x.f.id, startAt: slot(x.d, 15, 30), endAt: slot(x.d, 21, 30), kind: "closed", source: "gestore" });
+    await x.ask();
+    expect((await x.ask({ confirm: true })).body.ok).toBe(true);
+    expect((await openRows(x.f.id)).map((q) => q.startAt)).toEqual([slot(x.d, 18, 30), slot(x.d, 20)]);
+    expect((await eventsOf(x.f.id)).filter((e) => !e.releasedAt).map((e) => [e.startAt, e.endAt])).toEqual([[slot(x.d, 15, 30), slot(x.d, 18, 30)]]);
+  });
+
+  it("7. nessuno slot intero nella fascia: NV3 + needs_clarification; tutto già aperto: «Nessuno slot da aprire.» con ok true", async () => {
+    const x = await scene();
+    const r = await x.ask({}, { from: "18:40", to: "19:10" });
+    expect(r.body).toMatchObject({ ok: false, needs_clarification: true, message: "In quell'orario non c'è uno slot intero del calendario. Da che ora a che ora vuoi aprire?" });
+    await x.ask();
+    await x.ask({ confirm: true });
+    const again = await x.ask();
+    expect(again.body).toMatchObject({ ok: true, nothing_to_open: true, message: "Nessuno slot da aprire." });
+  });
+
+  it("8. orari fuori griglia (18:00-21:00): la domanda e la frase finale nominano gli slot veri", async () => {
+    const x = await scene();
+    const r = await x.ask({}, { from: "18:00", to: "21:00" });
+    expect(r.body.message).toBe(QUESTION(`Campo A ${formatSlot(slot(x.d, 18, 30), slot(x.d, 20))}`));
+    const done = await x.ask({ confirm: true }, { from: "18:00", to: "21:00" });
+    expect(done.body.message).toBe(`Perfetto, ho segnato Campo A aperto ${formatSlot(slot(x.d, 18, 30), slot(x.d, 20))}.`);
+  });
+
+  it("9-10. campo ambiguo o sconosciuto, chiamata del giocatore, senza struttura: come record-external-event; \"true\" accettato, \"boh\" è 422; il riaggancio va a 60 s", async () => {
+    const x = await scene();
+    const unknown = await post("open-slots", x.call.token, { field_name: "zzz", date: ymd(x.d), from: "18:30", to: "20:00" });
+    expect(unknown.body).toMatchObject({ ok: false, needs_clarification: true });
+    const none = await callOf({ structureIds: [], userId: x.s.gestoreId });
+    expect((await post("open-slots", none.token, x.body)).status).toBe(403);
+    expect((await post("open-slots", x.call.token, { ...x.body, confirm: "boh" })).status).toBe(422);
+    await x.ask();
+    expect((await post("open-slots", x.call.token, { ...x.body, confirm: "true" })).body.ok).toBe(true);
+    const y = await scene();
+    await setVoiceContext(y.call.callControlId, { hangupNotBefore: new Date(Date.now() + 5000).toISOString(), peerPhone: "+393331234567" });
+    hangups.length = 0;
+    await y.ask();
+    const ms = hangups[hangups.length - 1]!.at.getTime() - Date.now();
+    expect(ms).toBeGreaterThan(55_000);
+    expect(ms).toBeLessThanOrEqual(60_000);
+  });
+
+  it("12. stessa chiamata: apri, occupa, apri di nuovo scrive davvero tutte e tre le volte; e occupa, apri, occupa", async () => {
+    const x = await scene();
+    const rowsOpen = async () => (await openRows(x.f.id)).length;
+    const liveEvents = async () => (await eventsOf(x.f.id)).filter((e) => !e.releasedAt).length;
+    await x.ask();
+    expect((await x.ask({ confirm: true })).body.ok).toBe(true);
+    expect(await rowsOpen()).toBe(2);
+    const busy = (extra: Record<string, unknown> = {}) => post("record-external-event", x.call.token, { ...x.body, ...extra });
+    const b1 = await busy();
+    expect(b1.body.ok).toBe(true);
+    expect(await liveEvents()).toBe(1);
+    expect(await rowsOpen()).toBe(0);
+    await x.ask();
+    expect((await x.ask({ confirm: true })).body).toMatchObject({ ok: true });
+    expect(await rowsOpen()).toBe(2);
+    expect(await liveEvents()).toBe(0);
+    // occupa -> apri -> occupa: la seconda occupazione non e' un duplicato della prima
+    const b2 = await busy();
+    expect(b2.body.ok).toBe(true);
+    expect(await liveEvents()).toBe(1);
+  });
+
+  it("11. get-calendar legge «libero» per una riga DELEGATED_FREE inserita a mano", async () => {
+    const x = await scene();
+    await db.insert(schema.slotStates).values({ fieldId: x.f.id, startAt: slot(x.d, 20), endAt: slot(x.d, 21, 30), state: "DELEGATED_FREE", source: "delegation" } as never);
+    const r = await post("get-calendar", x.call.token, { date: ymd(x.d), from_time: "20:00", to_time: "21:30", field_name: "Campo A" });
+    expect(r.body.message).toContain("libero");
+  });
+});

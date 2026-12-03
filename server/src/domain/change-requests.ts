@@ -11,6 +11,7 @@
  * S7: il ramo del gestore (qualsiasi campo attivo della struttura con lo stesso formato, prezzo del campo nuovo); risponde il giocatore,
  * che se tace dopo GESTORE_CHECK_FALLBACK_MINUTES viene chiamato (riga senza `structureId`, mai il telefono della struttura).
  */
+import { OPERATION_CHANNELS, type OperationChannel } from "@cecampo/shared";
 import { and, asc, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
@@ -672,7 +673,13 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
       const [st] = await tx.select().from(schema.structures).where(eq(schema.structures.id, req.structureId));
       let rest = req.fromFieldId === req.toFieldId ? subtractRanges([{ from: req.fromStartAt, to: req.fromEndAt }], [{ from: req.toStartAt, to: req.toEndAt }]) : [{ from: req.fromStartAt, to: req.fromEndAt }];
       if (closed) rest = (st ? normalizeRanges(rest, st) : rest) ?? [];
-      const by: Actor = { userId: req.requestedByUserId, role: "gestore", channel: "pwa" };
+      // canale da cui il gestore ha proposto lo spostamento: lo dice la riga di audit della proposta (nessuna colonna); se manca, l'app
+      const asked = await tx.execute(
+        sql`select payload->>'channel' as channel from events_audit where type = 'booking.move.requested' and payload->>'requestId' = ${req.id} order by created_at desc limit 1`,
+      );
+      const askedChannel = (asked.rows[0] as { channel?: string | null } | undefined)?.channel;
+      const channel: OperationChannel = (OPERATION_CHANNELS as readonly string[]).includes(askedChannel ?? "") ? (askedChannel as OperationChannel) : "pwa";
+      const by: Actor = { userId: req.requestedByUserId, role: "gestore", channel };
       for (const piece of rest) {
         const r = await markBusy(c, {
           fieldId: req.fromFieldId,

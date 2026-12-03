@@ -480,7 +480,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const r1 = await say(s.gestoreId, "chiudiamo il 6 e il 7 per ferie", "gestore");
     const texts = textsOf(r1);
     expect(texts).toEqual(expect.arrayContaining(["Chiusura della struttura", "Vale per tutti i campi.", "Motivo per il giocatore: «Ferie»"]));
-    // T2 (+T4): l'elenco con codice, campo e orario
+    // T2: l'elenco con codice, campo e orario
     expect(texts.some((t) => t.startsWith(`In questi orari c'è una prenotazione:\n#${b.code} · `) && t.includes("Se confermi la annullo e avviso il giocatore."))).toBe(true);
     expect(texts.some((t) => t.startsWith("Da venerdì 26 giugno 2037 a sabato 27 giugno 2037 · tutto il giorno"))).toBe(true);
     const proposals = Object.values((await scopeOf(s.gestoreId)).agent.proposals) as Array<{ kind: string }>;
@@ -1002,7 +1002,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
       expect(sl.time).toMatch(/^\d{2}:\d{2}-\d{2}:\d{2}$/);
       expect(rows.rows[i]!.title.replace(/^\S+ /, "")).toBe(sl.label);
     });
-    expect(out[0]!.slots.map((sl) => sl.label)).toContain("Verificato");
+    expect(out[0]!.slots.map((sl) => sl.label)).toContain("Aperto");
   });
 
   it("text channel: the confirm action is silent; the old «Modifica» (edit_search) and mode commands reply stale (Trello #58)", async () => {

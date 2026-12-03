@@ -133,7 +133,7 @@ const OP_FACT: Record<string, string> = {
   booking_commit: "conferma di una prenotazione",
   booking_notice: "notifica di prenotazione",
   conflict: "segnalazione di un problema",
-  delegation: "delega",
+  delegation: "apertura di slot",
   external_event: "evento esterno",
   gestore_command: "comando del gestore",
   linking: "collegamento di un canale",

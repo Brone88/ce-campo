@@ -51,14 +51,24 @@ export const VOICE_OVERWRITE = {
     `${n === 1 ? "Tolto l'orario della prenotazione non resta nulla da registrare." : "Tolti gli orari delle prenotazioni non resta nulla da registrare."} Confermi l'annullamento?`,
 };
 
+/** «Segna aperto» al telefono (Trello #103, fase 4): la prima chiamata non scrive mai, chiede sempre conferma. */
+export const VOICE_OPEN = {
+  /** Nessuna prenotazione da annullare: `what` = «{campo} {slot}». Con prenotazioni la domanda e' V1/V2. */
+  question: (what: string) => `Segno aperto ${what}: ${agent()} può prenotarlo subito, senza chiederti conferma. Confermi?`,
+  done: (field: string, slot: string) => `Perfetto, ho segnato ${field} aperto ${slot}.`,
+  none: "Nessuno slot da aprire.",
+  noGrid: "In quell'orario non c'è uno slot intero del calendario. Da che ora a che ora vuoi aprire?",
+  failed: "Non riesco ad aprire questo orario.",
+};
+
 /** La domanda di conferma vale 10 minuti (come la prenotazione scelta con `find-booking`). */
 export const OVERWRITE_TTL_MS = 10 * 60_000;
 
 /** L'elenco in attesa di risposta, solo se e' per gli stessi dati (stessa chiave) e fresco. */
-export function pendingOverwriteFor(ctx: VoiceContext | null, key: string): { token: string; bookings?: number } | null {
+export function pendingOverwriteFor(ctx: VoiceContext | null, key: string): { token: string; at: string; bookings?: number } | null {
   const p = ctx?.pendingOverwrite;
   if (!p || p.key !== key || !p.at || Date.now() - new Date(p.at).getTime() > OVERWRITE_TTL_MS) return null;
-  return { token: p.token, ...(p.bookings !== undefined ? { bookings: p.bookings } : {}) };
+  return { token: p.token, at: p.at, ...(p.bookings !== undefined ? { bookings: p.bookings } : {}) };
 }
 
 /** `true`/`false` anche come testo; assente = false; qualsiasi altra cosa e' un parametro non valido (undefined). */

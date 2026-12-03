@@ -15,7 +15,7 @@
 | [00-decisioni](00-decisioni.md) | Registro delle decisioni e delle incongruenze |
 | [01-flusso-prenotazione](01-flusso-prenotazione.md) | Ricerca, verifica anonima, arbitraggio, prenotazione, conflitti, test obbligatori |
 | [02-giocatore-identita-canali](02-giocatore-identita-canali.md) | Accesso, registrazione, verifiche (OTP, SPID/CIE), account, canali, push |
-| [03-gestore](03-gestore.md) | Registrazione, verifica Sì/No, calendario, deleghe, canali e fallback, abbonamento |
+| [03-gestore](03-gestore.md) | Registrazione, verifica Sì/No, calendario e «Segna aperto», canali e fallback, abbonamento |
 | [04-architettura-ambienti](04-architettura-ambienti.md) | Ambienti (dev, staging, production), Docker, env, webhook, convenzioni, invarianti tecniche |
 | [05-mappa-schermate](05-mappa-schermate.md) | Mappa puntuale: caso d'uso → route → regola → API |
 | [06-admin](06-admin.md) | Area amministrativa, wizard delle strutture |

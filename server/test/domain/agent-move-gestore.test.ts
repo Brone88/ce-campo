@@ -9,7 +9,8 @@ import { agentForms, type ChatAction, type ChatWidget } from "@cecampo/shared";
 import { World, bookingOfSearch, closeDb, db, delegate, hasDb, migrateOnce, outbox, resetConfig, schema, search, slot } from "./helpers";
 import { handleTurn, type TurnResult } from "../../src/agent";
 import { toolsForRole, openaiTools } from "../../src/agent/tools";
-import { buildInstructions } from "../../src/agent/prompt";
+import { buildInstructions, formatGestoreMoveRequests, formatPlayerBookings } from "../../src/agent/prompt";
+import { gestoreMoveRequestsContext, playerBookingsContext } from "../../src/agent/queries";
 import { flushNotices, processRow } from "../../src/channels/dispatcher";
 import { cancelMoveRequest, requestMove, setDomainConfig } from "../../src/domain";
 import { sent } from "../fakes/providers";
@@ -193,6 +194,69 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     await run({ booking: x.b.code, date: romeYmd(slot(191, 21)), time: "21:00" });
     expect(seen.pop()).toContain("request_pending");
     expect(Object.values(scopeOf(await convOf("pwa", x.s.gestoreId)).proposals).length).toBe(1); // solo la proposta valida di prima
+  });
+
+  it("gestore (#103): senza l'esito dell'orario attuale chiede C14 (solo per una proposta valida), «chiuso» senza nota chiede C15; con ogni esito la proposta lo mostra e «Invia richiesta» lo manda", async () => {
+    const x = await booked(205);
+    const to = slot(205, 22);
+    const textsOf = (r: TurnResult) => r.messages.flatMap((m) => m.widgets).map((w) => (w as { text?: string }).text).filter((t): t is string => !!t);
+    const seen: Array<Record<string, unknown> | undefined> = [];
+    const run = async (args: Record<string, unknown>, text = "sposta") => {
+      fakeOpenAI([
+        () => ({ calls: [{ name: "request_move", args }] }),
+        (p) => {
+          const items = (p.input as Array<{ type?: string; output?: string }>).filter((i) => i.type === "function_call_output");
+          seen.push(items.length ? JSON.parse(items[items.length - 1]!.output!) : undefined);
+          return { text: "ok" };
+        },
+      ]);
+      return handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "pwa", externalKey: x.s.gestoreId, input: { text } });
+    };
+    const base = { booking: x.b.code, date: romeYmd(to), time: hhmm(to) };
+    // prenotazione sconosciuta: non_found, la domanda non c'è
+    const unknown = await run({ ...base, booking: "CC-ZZZZ" });
+    expect(seen.pop()).toMatchObject({ status: "not_found" });
+    expect(textsOf(unknown).join("\n")).not.toContain("cosa succede all'orario attuale");
+    const asked = await run(base);
+    expect(seen.pop()).toMatchObject({ status: "old_slot_required" });
+    expect(textsOf(asked)).toContain("Se il giocatore accetta, cosa succede all'orario attuale?\n• Occupato da terzi\n• Chiuso\n• Torna aperto");
+    expect(Object.values(scopeOf(await convOf("pwa", x.s.gestoreId)).proposals)).toHaveLength(0);
+    const noNote = await run({ ...base, old_slot_outcome: "closed" });
+    expect(seen.pop()).toMatchObject({ status: "old_slot_note_required" });
+    expect(textsOf(noNote)).toContain("Scrivi una nota. Può comparire come motivo ai giocatori che cercano questo orario.");
+    expect(await requestOf(x.b.id)).toBeUndefined();
+    for (const [outcome, note, line] of [
+      ["busy", undefined, "Orario attuale, se il giocatore accetta: Occupato da terzi"],
+      ["closed", "Manutenzione", "Orario attuale, se il giocatore accetta: Chiuso · Manutenzione"],
+      ["open", undefined, "Orario attuale, se il giocatore accetta: Torna aperto"],
+    ] as const) {
+      const r = await run({ ...base, old_slot_outcome: outcome, ...(note ? { old_slot_note: note } : {}) });
+      expect(seen.pop()).toMatchObject({ status: "confirmation_requested" });
+      const texts = textsOf(r);
+      expect(texts).toContain(line);
+      expect(texts.some((t) => t.endsWith("potrà prenotare l'orario attuale subito dopo lo spostamento."))).toBe(outcome === "open");
+      if (outcome === "open") {
+        await handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "pwa", externalKey: x.s.gestoreId, input: { actionId: find(r, "Invia richiesta").id } });
+        expect(await requestOf(x.b.id)).toMatchObject({ status: "pending", oldSlotOutcome: "open" });
+      }
+    }
+  });
+
+  it("#103: il contesto del giocatore (e le sue istruzioni) non portano l'esito del vecchio orario né la sua nota; quello del gestore sì", async () => {
+    const x = await booked(206);
+    const to = slot(206, 22);
+    const r = await requestMove({ bookingId: x.b.id, startAt: to, oldSlot: { outcome: "closed", note: "Torneo interno" }, actor: gestoreActor(x.s.gestoreId) });
+    expect(r.status).toBe("requested");
+    const ctxP = await playerBookingsContext(x.p.id, new Date());
+    expect(JSON.stringify(ctxP)).not.toContain("oldSlot");
+    expect(JSON.stringify(ctxP)).not.toContain("Torneo interno");
+    expect(ctxP[0]!.pendingMove).toMatchObject({ requestedBy: "gestore" });
+    expect(formatPlayerBookings(ctxP).join("\n")).not.toContain("Torneo interno");
+    const ctxG = await gestoreMoveRequestsContext([x.s.id]);
+    expect(ctxG[0]).toMatchObject({ oldSlot: "closed" });
+    const line = formatGestoreMoveRequests(ctxG).join("\n");
+    expect(line).toContain("orario attuale se accetta: chiuso");
+    expect(line).not.toContain("Torneo interno");
   });
 
   it("giocatore su WhatsApp: l'avviso arma un «sì»/«no» silenzioso (p_move_answer), lastNotice con la richiesta, testo con il prezzo e nota per il modello", async () => {

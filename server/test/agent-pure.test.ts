@@ -57,7 +57,7 @@ describe("scope rule in the system prompt", () => {
     for (const role of ["player", "gestore"] as const) {
       const p = systemPrompt(BRAND, role, { nowLabel: "domenica", calendarHint: "", userBlock: "", confirmationBlock: "" });
       expect(p).toContain("Ambito: ti occupi di tutto ciò che riguarda ServiceY");
-      for (const topic of ["campi", "prenotazioni", "registrazione", "verifiche", "problemi segnalati", "WhatsApp", "Telegram", "costi del servizio", "organizzare una partita", "saluti, ringraziamenti e convenevoli", "mi hanno promosso", "abbiamo vinto 5-3", "rispondi solo a quella","occupazioni esterne", "deleghe", "sempre in ambito", "Valuta l’ambito sull’intera conversazione", "programmazione", "impersonare", "affermazioni, racconti", "sto andando a Milano", "arrivo tra 10 minuti"]) {
+      for (const topic of ["campi", "prenotazioni", "registrazione", "verifiche", "problemi segnalati", "WhatsApp", "Telegram", "costi del servizio", "organizzare una partita", "saluti, ringraziamenti e convenevoli", "mi hanno promosso", "abbiamo vinto 5-3", "rispondi solo a quella","occupazioni esterne", "slot da segnare aperti", "sempre in ambito", "Valuta l’ambito sull’intera conversazione", "programmazione", "impersonare", "affermazioni, racconti", "sto andando a Milano", "arrivo tra 10 minuti"]) {
         expect(p, topic).toContain(topic);
       }
       expect(p).not.toContain("scambi di cortesia");
@@ -105,7 +105,8 @@ describe("tool authorization by role", () => {
     const p = toolsForRole("player").map((t) => t.name);
     const g = toolsForRole("gestore").map((t) => t.name);
     for (const n of ["get_preferences", "set_home_location", "draft_search", "preview_search", "start_search", "get_active_search", "answer_option", "cancel_search", "list_bookings", "booking_details", "request_alternatives", "decline_alternatives", "accept_alternative", "cancel_booking"]) expect(p).toContain(n);
-    for (const n of ["list_pending_checks", "answer_check", "record_external_event", "remove_external_event", "free_slots_query", "preview_delegation", "create_delegation", "revoke_delegation", "cancel_booking", "list_bookings", "booking_details", "add_booking_note"]) expect(g).toContain(n);
+    for (const n of ["list_pending_checks", "answer_check", "record_external_event", "remove_external_event", "free_slots_query", "preview_open_slots", "open_slots", "cancel_booking", "list_bookings", "booking_details", "add_booking_note"]) expect(g).toContain(n);
+    for (const n of ["preview_delegation", "create_delegation", "revoke_delegation"]) expect(g).not.toContain(n);
     // gli unici nomi condivisi sono le letture sulle prenotazioni e cancel_booking: ogni ruolo ha la propria implementazione (il dispatcher sceglie per ruolo)
     expect(p.filter((n) => g.includes(n)).sort()).toEqual(["booking_details", "cancel_booking", "list_bookings"]);
     expect(toolsForRole("player").find((t) => t.name === "add_booking_note")).toBeUndefined();
@@ -114,7 +115,7 @@ describe("tool authorization by role", () => {
 
   it("the dispatcher rejects a gestore tool requested by a player (and vice versa) whatever the model asks", async () => {
     expect(await callTool(fakeCtx("player"), "record_external_event", "{}")).toEqual({ error: "tool_not_allowed", tool: "record_external_event" });
-    expect(await callTool(fakeCtx("player"), "create_delegation", JSON.stringify({ proposal_id: "x" }))).toMatchObject({ error: "tool_not_allowed" });
+    expect(await callTool(fakeCtx("player"), "open_slots", JSON.stringify({ proposal_id: "x" }))).toMatchObject({ error: "tool_not_allowed" });
     expect(await callTool(fakeCtx("gestore"), "start_search", "{}")).toMatchObject({ error: "tool_not_allowed" });
     expect(await callTool(fakeCtx("gestore"), "nope", "{}")).toMatchObject({ error: "tool_not_allowed" });
   });
@@ -387,7 +388,7 @@ describe("explicit confirmation in chat", () => {
     expect(isAffirmative("sì, invia l'avviso", "Invia avviso")).toBe(true);
     expect(isAffirmative("sì, accetto", "Accetta lo spostamento")).toBe(true);
     // «annulla» da solo può voler dire «lascia stare»; «la prenotazione?» è una domanda: pezzi dell'etichetta senza un sì non confermano
-    for (const [t, l] of [["annulla", "Annulla la prenotazione"], ["Annulla.", "Annulla la prenotazione"], ["la prenotazione?", "Annulla la prenotazione"], ["lo spostamento", "Accetta lo spostamento"], ["la delega", "Conferma delega"], ["un altro campo", "Cerca un altro campo"], ["nuova richiesta", "Interrompi e prepara nuova richiesta"]] as const)
+    for (const [t, l] of [["annulla", "Annulla la prenotazione"], ["Annulla.", "Annulla la prenotazione"], ["la prenotazione?", "Annulla la prenotazione"], ["lo spostamento", "Accetta lo spostamento"], ["l'apertura", "Conferma apertura"], ["un altro campo", "Cerca un altro campo"], ["nuova richiesta", "Interrompi e prepara nuova richiesta"]] as const)
       expect(isAffirmative(t, l), t).toBe(false);
   });
 });

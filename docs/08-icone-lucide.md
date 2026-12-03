@@ -138,8 +138,7 @@ si toglie e non si sostituisce.
 
 | Codice | Motivo |
 |---|---|
-| `calendar.legend.*`: «… Da verificare», «✓ Verificato», «✦ Affidato a {agentName}», «● {serviceName}», «↗ Esterno», «× Chiuso», «! Conflitto» (`CalendarGrid.tsx`) | Un nodo per voce, glifo nel font. **Tutto o niente**: `CalendarGrid.tsx:143` e `Calendar.tsx:258` ricavano il marcatore di cella dal primo «token» della stringa di legenda. Finché la legenda è copy, i marcatori di cella restano quei glifi; spostarne anche uno solo su Lucide rompe la derivazione e disallinea legenda e griglia |
-| `Calendar.tsx:258` `Row indicator` «✦» delle deleghe attive | come sopra |
+| `calendar.legend.*`: «… Da verificare», «✓ Aperto», «● {serviceName}», «↗ Esterno», «× Chiuso», «! Problema» (`CalendarGrid.tsx`) | Un nodo per voce, glifo nel font. **Tutto o niente**: `CalendarGrid.tsx:143` e `Calendar.tsx:258` ricavano il marcatore di cella dal primo «token» della stringa di legenda. Finché la legenda è copy, i marcatori di cella restano quei glifi; spostarne anche uno solo su Lucide rompe la derivazione e disallinea legenda e griglia |
 | `adm.open` «Apri ↗» | glifo nell'etichetta |
 | `adm.prev` «← Indietro», `adm.next` «Continua →», `adm.rp.opBack` «← Torna al report» | idem |
 | `adm.list.new` «+ Nuova struttura», `adm.fld.add` «+ Aggiungi campo», `adm.cw.addRange` «+ Fascia», `adm.cw.addException` «+ Eccezione per data», `adm.wz.addField` | idem |
@@ -163,7 +162,7 @@ Le chiavi di `generated.ts` non si cancellano: semplicemente non vengono più le
   `gestore.next`, `calendar.selectedGlyph` (in `core.ts` / `app.ts`: si possono togliere), e `gestore.home.x-3`
   (di `generated.ts`: resta nel file). `action.modifica` esce da `gestore/Fields.tsx` ma resta in uso in
   `player/SearchRecap.tsx`.
-- Già oggi non lette, nessuna azione: `chat.x`, `gestore.home.x` («•» è il puntino del marchio accanto alla «o»), `delegation.multi.x` / `x-2`, `gestore.structure.x-2`, `gestore.channels.x-2`,
+- Già oggi non lette, nessuna azione: `chat.x`, `gestore.home.x` («•» è il puntino del marchio accanto alla «o»), `delegation.multi.x` / `x-2` (chiavi di copy rimaste con il vecchio nome), `gestore.structure.x-2`, `gestore.channels.x-2`,
   `gestore.calendar.x` / `x-2`, `action.automatica` / `action.scelta-manuale`.
 
 ## 4. Icone del design da aggiungere al codice

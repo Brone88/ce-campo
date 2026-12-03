@@ -30,6 +30,7 @@ const TYPES = [
   "booking.move.requested",
   "booking.moved",
   "booking.move.declined",
+  "slots.opened",
 ] as const;
 export type RecentActionType = (typeof TYPES)[number];
 
@@ -58,6 +59,9 @@ export interface RecentAction {
   /** Spostamento: campo e orario di arrivo. */
   toFieldName?: string | null;
   toFrom?: Date;
+  /** «Segna aperto» (#103): quanti intervalli separati restano aperti e dove finisce l'ultimo (con `from`/`to` = il primo). */
+  runs?: number;
+  lastTo?: Date;
 }
 
 export interface RecentActionsQuery {
@@ -112,7 +116,8 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
     const payload = obj(r.payload);
     // le chiusure di struttura hanno per entita' la struttura: ogni chiusura e' distinta dai suoi intervalli
     const closureExtra = r.type.startsWith("structure.closure.") ? `|${str(payload.from) ?? ""}|${str(payload.to) ?? ""}|${JSON.stringify(payload.ranges ?? "")}|${r.createdAt.getTime()}` : "";
-    const key = `${r.type}|${r.entityId ?? ""}|${str(payload.requestId) ?? ""}|${str(payload.noteId) ?? ""}${closureExtra}`;
+    const openingExtra = r.type === "slots.opened" ? `|${str(payload.openingId) ?? ""}` : "";
+    const key = `${r.type}|${r.entityId ?? ""}|${str(payload.requestId) ?? ""}|${str(payload.noteId) ?? ""}${closureExtra}${openingExtra}`;
     if (seen.has(key)) continue;
     seen.add(key);
     rows.push({ type: r.type as RecentActionType, entityId: r.entityId, createdAt: r.createdAt, payload });
@@ -139,6 +144,7 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
     const p = r.payload;
     if (str(p.fieldId)) fieldIds.add(str(p.fieldId)!);
     for (const f of Array.isArray(p.fieldIds) ? p.fieldIds : []) if (str(f)) fieldIds.add(str(f)!);
+    for (const pf of r.type === "slots.opened" && Array.isArray(p.perField) ? p.perField : []) if (str(obj(pf).fieldId)) fieldIds.add(str(obj(pf).fieldId)!);
     if (str(p.structureId)) structureIds.add(str(p.structureId)!);
   }
   for (const b of bookings) fieldIds.add(b.fieldId);
@@ -196,6 +202,34 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
     for (const id of Array.isArray(r.payload.conflicts) ? r.payload.conflicts : []) if (str(id)) closureCancelled.add(str(id)!);
   }
 
+  // «Segna aperto»: per campo gli intervalli ancora aperti, meno quello che dopo e' tornato occupato o chiuso (nella stessa lettura)
+  const liveOpenings = (r: Row): Array<{ fieldId: string; ranges: Array<{ from: Date; to: Date }> }> => {
+    const sid = str(r.payload.structureId);
+    const times = structureTimes.get(sid ?? "") ?? defaultTimes;
+    const closedLater = mergeRanges(rows.filter((x) => x.type === "structure.closure.recorded" && str(x.payload.structureId) === sid && x.createdAt > r.createdAt).flatMap((x) => rangesOfClosure(x.payload)));
+    const out: Array<{ fieldId: string; ranges: Array<{ from: Date; to: Date }> }> = [];
+    for (const pf of Array.isArray(r.payload.perField) ? r.payload.perField : []) {
+      const fid = str(obj(pf).fieldId);
+      if (!fid) continue;
+      const opened = rangesOfClosure({ ranges: obj(pf).ranges }).filter((x) => x.to > now);
+      const busyLater = mergeRanges([
+        ...rows
+          .filter((x) => x.type === "external.booking.recorded" && x.createdAt > r.createdAt && str(x.payload.fieldId) === fid)
+          .map((x) => ({ from: dateOf(x.payload.from), to: dateOf(x.payload.to) }))
+          .filter((x): x is { from: Date; to: Date } => !!x.from && !!x.to),
+        ...closedLater,
+      ]);
+      const ranges = subtractRanges(opened, busyLater, times).filter((x) => x.to > now);
+      if (ranges.length > 0) out.push({ fieldId: fid, ranges });
+    }
+    return out;
+  };
+  // le prenotazioni annullate da un «Segna aperto» non si ripetono una per una (solo se la riga dell'apertura c'e' davvero)
+  for (const r of rows) {
+    if (r.type !== "slots.opened" || liveOpenings(r).length === 0) continue;
+    for (const id of Array.isArray(r.payload.cancelledBookings) ? r.payload.cancelledBookings : []) if (str(id)) closureCancelled.add(str(id)!);
+  }
+
   const out: RecentAction[] = [];
   for (const r of rows) {
     const p = r.payload;
@@ -209,6 +243,25 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
         const cancelled = Array.isArray(p.conflicts) ? p.conflicts.length : 0;
         // un solo conteggio: sull'ultima riga della chiusura
         runs.forEach((run, i) => out.push({ ...base, fieldName: null, ranges: [{ from: run.from, to: run.to }], wholeDay: run.wholeDay, kind: "closed", ...(i === runs.length - 1 && cancelled > 0 ? { cancelled } : {}) }));
+        break;
+      }
+      case "slots.opened": {
+        // le righe di prima di perField non dicono quali intervalli: nessuna riga
+        const cancelled = Array.isArray(p.cancelledBookings) ? p.cancelledBookings.length : 0;
+        let first = true;
+        for (const o of liveOpenings(r)) {
+          const f = fieldName.get(o.fieldId) ?? null;
+          const head = o.ranges[0]!;
+          const last = o.ranges[o.ranges.length - 1]!;
+          // un solo conteggio: sulla prima riga dell'apertura
+          const extra = first && cancelled > 0 ? { cancelled } : {};
+          first = false;
+          out.push(
+            o.ranges.length === 1
+              ? { ...base, fieldName: f, from: head.from, to: head.to, ...extra }
+              : { ...base, fieldName: f, from: head.from, to: head.to, runs: o.ranges.length, lastTo: last.to, ...extra },
+          );
+        }
         break;
       }
       case "structure.closure.released": {
@@ -343,6 +396,10 @@ function line(a: RecentAction, voice: boolean): string {
   const refB = [!voice && a.code ? `#${a.code}` : "", where ? `(${where})` : ""].filter(Boolean).join(" ");
   const sp = (x: string) => (x ? ` ${x}` : "");
   switch (a.type) {
+    case "slots.opened":
+      return a.runs && a.runs > 1 && a.from && a.lastTo
+        ? `${field} segnato aperto in ${a.runs} orari, da ${lc(dayLabel(a.from))} a ${lc(dayLabel(a.lastTo))}${cancelledSuffix(a.cancelled)}`
+        : `${field} segnato aperto ${a.from && a.to ? intervalPhrase(a.from, a.to) : ""}${cancelledSuffix(a.cancelled)}`.trim();
     case "structure.closure.recorded":
       return `Struttura chiusa ${closureRange(a)}${cancelledSuffix(a.cancelled)}`;
     case "structure.closure.released":

@@ -11,7 +11,7 @@ export const VOICE_CALENDAR_MAX_CHARS = 600;
 export const VOICE_CALENDAR_TRUNCATED = "Per il resto chiedimi un campo solo o un orario più preciso.";
 export const VOICE_CALENDAR_NO_SLOTS = "fuori dall'orario di apertura";
 
-/** Spoken word of each state: the only place to change the copy. */
+/** Spoken word of each state: the only place to change the copy. «libero» = an open slot (one «Aperto» state, Trello #103; DELEGATED_FREE is a legacy row read as open). */
 export const VOICE_STATE_WORD: Record<string, string> = {
   VERIFIED_FREE: "libero",
   DELEGATED_FREE: "libero",
