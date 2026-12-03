@@ -141,35 +141,37 @@ export function GestoreFields() {
   const fields = q.data?.fields ?? [];
 
   return (
-    <GestoreFrame>
+    <GestoreFrame width="wide">
       <BackLink to="/gestore/account">{t("account.back")}</BackLink>
       <section>
         <h1 className={page.title}>{t("gestore.structure.i-campi-della-struttura")}</h1>
         <p className={page.lede}>{t("gestore.structure.tipologia-ambiente-superficie-e-prez")}</p>
       </section>
-      <div className={g.stack}>
+      <div className={`${g.stack} ${g.cols}`}>
         <StructurePicker />
         <ActionButton disabled={!active} onClick={() => setEditing("new")}>
           {t("gestore.structure.aggiungi-campo")}
         </ActionButton>
-        {fields.map((f) => (
-          <Row
-            key={f.id}
-            visual={<FieldVisual variant="row" footballType={f.footballType} photoUrl={f.photoUrl} preferred={f.preferred} />}
-            title={f.name}
-            subtitle={[
-              t("gestore.fields.meta", { n: f.footballType, env: t(f.environment === "indoor" ? "form.indoor" : "form.outdoor"), surface: f.surface ?? "" }).replace(/ · $/, ""),
-              t("gestore.fields.price", { price: euros(f.price90Cents) }),
-            ].join(" · ")}
-            controls={
-              <button type="button" className={g.iconBtn} aria-label={t("gestore.structure.modifica-campo")} onClick={() => setEditing(f)}>
-                <span className={g.iconBtnIcon}>
-                  <Icon name="edit" />
-                </span>
-              </button>
-            }
-          />
-        ))}
+        <div className={`${g.stack} ${g.colsGrid}`}>
+          {fields.map((f) => (
+            <Row
+              key={f.id}
+              visual={<FieldVisual variant="row" footballType={f.footballType} photoUrl={f.photoUrl} preferred={f.preferred} />}
+              title={f.name}
+              subtitle={[
+                t("gestore.fields.meta", { n: f.footballType, env: t(f.environment === "indoor" ? "form.indoor" : "form.outdoor"), surface: f.surface ?? "" }).replace(/ · $/, ""),
+                t("gestore.fields.price", { price: euros(f.price90Cents) }),
+              ].join(" · ")}
+              controls={
+                <button type="button" className={g.iconBtn} aria-label={t("gestore.structure.modifica-campo")} onClick={() => setEditing(f)}>
+                  <span className={g.iconBtnIcon}>
+                    <Icon name="edit" />
+                  </span>
+                </button>
+              }
+            />
+          ))}
+        </div>
       </div>
       {editing && active && <FieldDialog key={editing === "new" ? "new" : editing.id} structureId={active.id} field={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
     </GestoreFrame>

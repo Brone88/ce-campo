@@ -48,22 +48,26 @@ function StructureForm({ data }: { data: GestoreStructureResponse["structure"] }
   };
 
   return (
-    <form className={g.stack} onSubmit={submit}>
-      <FieldBox label={t("gestore.structure.nome-della-struttura")}>
-        {(id) => <FieldInput id={id} required maxLength={160} value={name} onChange={(e) => setName(e.target.value)} />}
-      </FieldBox>
-      <p className={g.heading}>{t("gestore.structure.indirizzo-della-struttura")}</p>
-      <StructureAddress
-        labels={{ address: t("gestore.structure.address"), civico: t("gestore.structure.civico"), cap: t("gestore.structure.cap") }}
-        required
-        value={address}
-        initial={initial}
-        onChange={setAddress}
-        error={triedSubmit && needsPick(address) ? t("address.pick-from-list") : undefined}
-      />
-      <FieldBox label={t("gestore.structure.indicazioni-per-l-ingresso-facoltati")}>
-        {(id) => <FieldTextarea id={id} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} />}
-      </FieldBox>
+    <form className={`${g.stack} ${g.cols}`} onSubmit={submit}>
+      <div className={`${g.stack} ${g.colsGrid}`}>
+        <FieldBox label={t("gestore.structure.nome-della-struttura")}>
+          {(id) => <FieldInput id={id} required maxLength={160} value={name} onChange={(e) => setName(e.target.value)} />}
+        </FieldBox>
+        <div className={`${g.stack} ${g.colsTall}`}>
+          <p className={g.heading}>{t("gestore.structure.indirizzo-della-struttura")}</p>
+          <StructureAddress
+            labels={{ address: t("gestore.structure.address"), civico: t("gestore.structure.civico"), cap: t("gestore.structure.cap") }}
+            required
+            value={address}
+            initial={initial}
+            onChange={setAddress}
+            error={triedSubmit && needsPick(address) ? t("address.pick-from-list") : undefined}
+          />
+        </div>
+        <FieldBox label={t("gestore.structure.indicazioni-per-l-ingresso-facoltati")}>
+          {(id) => <FieldTextarea id={id} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} />}
+        </FieldBox>
+      </div>
       {!data.geocoded && <InfoNote>{t("gestore.structure.noGeocode")}</InfoNote>}
       <ActionButton type="submit" disabled={save.isPending}>
         {t("gestore.structure.salva-dati-struttura")}
@@ -78,13 +82,13 @@ export function GestoreStructure() {
   const { active } = useActiveStructure();
   const q = useStructureData(active?.id);
   return (
-    <GestoreFrame>
+    <GestoreFrame width="wide">
       <BackLink to="/gestore/account">{t("account.back")}</BackLink>
       <section>
         <h1 className={page.title}>{t("gestore.structure.dati-della-struttura")}</h1>
         <p className={page.lede}>{t("gestore.structure.l-indirizzo-e-condiviso-da-tutti-i-c")}</p>
       </section>
-      <div className={g.stack}>
+      <div className={`${g.stack} ${g.cols}`}>
         <StructurePicker />
         {q.data ? <StructureForm key={`${q.data.structure.id}`} data={q.data.structure} /> : <p className={page.lede}>{t("common.loading")}</p>}
       </div>

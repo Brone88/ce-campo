@@ -8,6 +8,8 @@
 
 Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'interfaccia è la stessa PWA, con navigazione **Chat · Calendario · Account** (in basso; da 1024px a sinistra; con la chat fissa, da 1280px, la voce «Chat» non c'è e `/gestore` porta al Calendario: D41). Nella vista gestore l'header mostra «GESTORE». Il contatore consumi e crediti del design **non** c'è (D19): i costi si vedono solo nel report admin.
 
+- **Account su desktop (D41):** da 1024px Account, Dati struttura, Campi, Avvisi attivi (anche «Nuovo avviso»), Abbonamento e Notifiche usano tutta la larghezza e affiancano le card su più colonne (da 2 a 5, in base allo spazio utile). In Account: le cinque scorciatoie, poi «Verifica e canali» accanto a «Gestione account», poi «Esci». In Dati struttura, con due colonne: nome e indicazioni a sinistra, indirizzo a destra; con tre: nome, indirizzo, indicazioni. In Notifiche l'ordine è WhatsApp, Telegram, Email, Telefono, Questo dispositivo, orari delle chiamate. Sotto 1024px nulla cambia.
+
 ## 1. Registrazione, struttura e campi (UC27)
 
 1. **«REGISTRAZIONE GESTORE · Configura la tua struttura».** Campi: Nome della struttura, indirizzo («Indirizzo» da autocompletamento, «Civico» facoltativo, «CAP» scritto dal gestore; Comune e Provincia non sono campi, vengono dal suggerimento; Indicazioni per l'ingresso facoltative), Email, «Username (facoltativo)» (il nome con cui `{agentName}` si rivolge al gestore), Password e «Ripeti password». Da invito dell'admin (#14) nome struttura ed «Email invitata» sono in sola lettura e l'indirizzo è precompilato. Il testo dice «Telefono verificato obbligatorio. Nessuna carta o dato di fatturazione.» e il pulsante è «Continua con la verifica OTP».

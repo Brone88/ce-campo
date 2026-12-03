@@ -53,7 +53,7 @@ export function GestoreSubscription() {
   const purchase = state === "ending" || state === "expired";
 
   return (
-    <GestoreFrame>
+    <GestoreFrame width="wide">
       <BackLink to="/gestore/account">{t("account.back")}</BackLink>
       <section>
         <p className={g.heading}>{t("gestore.subscription.account-gestore")}</p>
@@ -61,7 +61,7 @@ export function GestoreSubscription() {
         <p className={page.lede}>{t("gestore.subscription.un-segretario-digitale-per-la-tua-st")}</p>
       </section>
 
-      <div className={g.stack}>
+      <div className={`${g.stack} ${g.cols}`}>
         <StructurePicker />
         {state && s && (
           <section className={g.card} data-state={state}>

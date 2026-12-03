@@ -389,3 +389,93 @@
 .bellPanel .section:first-of-type {
   margin-top: var(--space-4);
 }
+
+/* Account e sottopagine, da 1024px (Trello #105): più colonne al posto di card più larghe.
+   `.cols` resta una pila: ogni figlio diretto è largo una colonna. Le card affiancate stanno in `.colsGrid`,
+   in ordine di DOM (riga per riga). Il numero di colonne segue la larghezza utile del contenuto, non lo schermo:
+   la chat fissa è già tolta. Colonna: almeno 328px, al massimo --width-card. Sotto 1024px queste classi non fanno nulla. */
+@media (min-width: 1024px) {
+  .cols,
+  .colsOne {
+    --cols: 1;
+    --cols-gap: var(--space-6);
+    /* la percentuale si risolve dove la variabile è usata: sul blocco che contiene l'elemento */
+    --cols-width: min(var(--width-card), calc((100% - (var(--cols) - 1) * var(--cols-gap)) / var(--cols)));
+  }
+
+  .cols > *,
+  .colsOne {
+    max-width: var(--cols-width);
+  }
+
+  /* una pila dentro l'altra (il modulo) e la griglia usano tutta la larghezza */
+  .cols > .cols,
+  .cols > .colsGrid {
+    max-width: none;
+  }
+
+  .cols + .cols {
+    margin-top: var(--space-6);
+  }
+
+  .cols .colsGrid {
+    display: grid;
+    grid-template-columns: repeat(var(--cols), minmax(0, var(--width-card)));
+    align-items: start;
+    gap: var(--space-3) var(--cols-gap);
+  }
+
+  .cols .colsGrid > * {
+    margin-top: 0;
+  }
+
+  /* griglia di sezioni (Account: «Verifica e canali», «Gestione account»): tra le righe lo spazio delle sezioni */
+  .cols .colsSections {
+    row-gap: var(--space-6);
+  }
+
+  @container (min-width: 680px) {
+    .cols,
+    .colsOne {
+      --cols: 2;
+    }
+  }
+
+  @container (min-width: 1032px) {
+    .cols,
+    .colsOne {
+      --cols: 3;
+    }
+  }
+
+  @container (min-width: 1384px) {
+    .cols,
+    .colsOne {
+      --cols: 4;
+    }
+  }
+
+  @container (min-width: 1736px) {
+    .cols,
+    .colsOne {
+      --cols: 5;
+    }
+  }
+
+  /* Solo con due colonne: il blocco alto occupa due righe, gli altri due restano uno sotto l'altro accanto a lui.
+     La seconda riga (1fr) prende l'altezza in più: la prima resta alta quanto il suo contenuto. */
+  @container (min-width: 680px) and (max-width: 1031.98px) {
+    .cols .colsGrid:has(> .colsTall) {
+      grid-template-rows: auto 1fr;
+    }
+
+    .cols .colsGrid > .colsTall {
+      grid-row: span 2;
+    }
+  }
+}
+
+/* In fondo, dopo `.cols .colsGrid { display: grid }`: un contenitore vuoto non occupa spazio a nessuna larghezza. */
+.colsGrid:empty {
+  display: none;
+}

@@ -171,7 +171,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 - **Route PWA:** /gestore, /gestore/calendario, /gestore/account
 - **Regola:** 03 §6, §9
-- **Desktop (D41):** navigazione a sinistra da 1024px; chat fissa a destra da 1280px, tranne su /gestore/verifiche e con il telefono non verificato; con la chat fissa /gestore porta a /gestore/calendario e il menu non ha «Chat» — `web/src/components/Screen/`, `web/src/pages/gestore/ChatDockLayout.tsx`, `ChatDock.tsx`
+- **Desktop (D41):** navigazione a sinistra da 1024px; chat fissa a destra da 1280px, tranne su /gestore/verifiche e con il telefono non verificato; con la chat fissa /gestore porta a /gestore/calendario e il menu non ha «Chat» — `web/src/components/Screen/`, `web/src/pages/gestore/ChatDockLayout.tsx`, `ChatDock.tsx`; pagine dell'Account su più colonne da 1024px (`.cols` / `.colsGrid` in `web/src/pages/gestore/Gestore.module.css`, soglie sulla larghezza utile del contenuto, `--width-card` in `web/src/styles/tokens.css`)
 - **Backend:** GET /api/gestore/calendar
 
 - Chat gestore

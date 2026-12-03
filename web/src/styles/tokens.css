@@ -86,6 +86,7 @@
   --width-sidenav: 220px;
   --width-column: 720px;
   --width-aside: 360px;
+  --width-card: 480px; /* larghezza massima di una colonna di card nelle pagine dell'account (da 1024px) */
   --width-dock: 380px;
   --shell-pad: var(--space-6);
 

@@ -52,47 +52,53 @@ export function GestoreAccount() {
   const primary = t("account.primaryLine", { channel: t(CHANNEL_LABEL[me.primaryChannel] ?? "account.email") });
 
   return (
-    <GestoreFrame>
+    <GestoreFrame width="wide">
       <section>
         <h1 className={page.title}>{t("gestore.home.account-gestore-2")}</h1>
         <p className={page.lede}>{t("gestore.home.impostazioni-di-agentname")}</p>
         {!docked && (
-          <ActionButton variant="tertiary" to="/gestore">
+          <ActionButton variant="tertiary" to="/gestore" className={g.colsOne}>
             {t("gestore.home.torna-a-agentname")}
           </ActionButton>
         )}
       </section>
 
-      <div className={g.stack}>
+      <div className={`${g.stack} ${g.cols}`}>
         <StructurePicker />
-        <Row icon="building" arrow title={t("gestore.home.dati-struttura")} subtitle={t("gestore.home.nome-indirizzo-e-indicazioni-per-rag")} to="/gestore/account/struttura" />
-        <Row icon="calendar" arrow title={t("gestore.home.campi")} subtitle={t("gestore.home.aggiungi-e-modifica-i-campi-della-st")} to="/gestore/account/campi" />
-        <Row icon="info" arrow title={t("gestore.notice.accountTitle")} subtitle={t("gestore.notice.accountSubtitle")} to="/gestore/account/avvisi" />
-        <Row icon="card" arrow title={t("gestore.home.abbonamento")} subtitle={t("gestore.home.prova-piano-e-rinnovo")} to="/gestore/account/abbonamento" />
-        <Row icon="bell" arrow title={t("gestore.home.notifiche")} subtitle={t("gestore.home.canale-preferito-e-orari")} to="/gestore/account/canali" />
+        <div className={`${g.stack} ${g.colsGrid}`}>
+          <Row icon="building" arrow title={t("gestore.home.dati-struttura")} subtitle={t("gestore.home.nome-indirizzo-e-indicazioni-per-rag")} to="/gestore/account/struttura" />
+          <Row icon="calendar" arrow title={t("gestore.home.campi")} subtitle={t("gestore.home.aggiungi-e-modifica-i-campi-della-st")} to="/gestore/account/campi" />
+          <Row icon="info" arrow title={t("gestore.notice.accountTitle")} subtitle={t("gestore.notice.accountSubtitle")} to="/gestore/account/avvisi" />
+          <Row icon="card" arrow title={t("gestore.home.abbonamento")} subtitle={t("gestore.home.prova-piano-e-rinnovo")} to="/gestore/account/abbonamento" />
+          <Row icon="bell" arrow title={t("gestore.home.notifiche")} subtitle={t("gestore.home.canale-preferito-e-orari")} to="/gestore/account/canali" />
+        </div>
       </div>
 
-      <section className={`${g.card} ${g.section}`}>
-        <h2 className={g.cardTitle}>{t("gestore.home.verifica-e-canali")}</h2>
-        <p className={g.muted}>{t("gestore.home.telefono-verificato-in-registrazione")}</p>
-        {me.verification.phone && <p className={g.muted}>{`✓ ${t("verify.phoneVerified")}`}</p>}
-        <div className={g.badges}>
-          <span className={`${g.badge} ${g.primary}`}>{primary}</span>
+      <div className={g.cols}>
+        <div className={`${g.colsGrid} ${g.colsSections}`}>
+          <section className={`${g.card} ${g.section}`}>
+            <h2 className={g.cardTitle}>{t("gestore.home.verifica-e-canali")}</h2>
+            <p className={g.muted}>{t("gestore.home.telefono-verificato-in-registrazione")}</p>
+            {me.verification.phone && <p className={g.muted}>{`✓ ${t("verify.phoneVerified")}`}</p>}
+            <div className={g.badges}>
+              <span className={`${g.badge} ${g.primary}`}>{primary}</span>
+            </div>
+            <ActionButton variant="tertiary" to="/gestore/account/canali">
+              {t("gestore.home.gestisci-canali")}
+            </ActionButton>
+          </section>
+
+          <section className={g.section}>
+            <AccountDeletion role="gestore" structureName={active?.name ?? ""} />
+          </section>
         </div>
-        <ActionButton variant="tertiary" to="/gestore/account/canali">
-          {t("gestore.home.gestisci-canali")}
-        </ActionButton>
-      </section>
 
-      <section className={g.section}>
-        <AccountDeletion role="gestore" structureName={active?.name ?? ""} />
-      </section>
-
-      <section className={g.section}>
-        <ActionButton variant="tertiary" onClick={() => void logout()}>
-          {t("account.logout")}
-        </ActionButton>
-      </section>
+        <section className={g.section}>
+          <ActionButton variant="tertiary" onClick={() => void logout()}>
+            {t("account.logout")}
+          </ActionButton>
+        </section>
+      </div>
     </GestoreFrame>
   );
 }

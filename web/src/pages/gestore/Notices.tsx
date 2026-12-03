@@ -44,30 +44,32 @@ export function GestoreNotices() {
   });
 
   return (
-    <GestoreFrame>
+    <GestoreFrame width="wide">
       <BackLink to="/gestore/account">{t("account.back")}</BackLink>
       <section>
         <h1 className={page.title}>{t("gestore.notice.title")}</h1>
         <p className={page.lede}>{t("gestore.notice.lede")}</p>
       </section>
-      <div className={g.stack}>
+      <div className={`${g.stack} ${g.cols}`}>
         <StructurePicker />
         <ActionButton disabled={!active} to="/gestore/account/avvisi/nuovo">
           {t("gestore.notice.add")}
         </ActionButton>
-        {notices.map((n) => (
-          <Row
-            key={n.id}
-            icon={n.fieldId ? "calendar" : "building"}
-            title={n.text}
-            subtitle={t("gestore.notice.meta", { target: targetOf(n), day: dayOf(n.createdAt) })}
-            controls={
-              <ActionButton variant="tertiary" size="xs" onClick={() => setRemoving(n)}>
-                {t("gestore.notice.remove")}
-              </ActionButton>
-            }
-          />
-        ))}
+        <div className={`${g.stack} ${g.colsGrid}`}>
+          {notices.map((n) => (
+            <Row
+              key={n.id}
+              icon={n.fieldId ? "calendar" : "building"}
+              title={n.text}
+              subtitle={t("gestore.notice.meta", { target: targetOf(n), day: dayOf(n.createdAt) })}
+              controls={
+                <ActionButton variant="tertiary" size="xs" onClick={() => setRemoving(n)}>
+                  {t("gestore.notice.remove")}
+                </ActionButton>
+              }
+            />
+          ))}
+        </div>
         {q.isSuccess && notices.length === 0 && <InfoNote>{t("gestore.notice.empty")}</InfoNote>}
       </div>
       {removing && (
@@ -127,13 +129,13 @@ export function GestoreNoticeForm() {
   const valid = text.trim().length >= 3;
 
   return (
-    <GestoreFrame>
+    <GestoreFrame width="wide">
       <section>
         <h1 className={page.title}>{t("gestore.notice.formTitle")}</h1>
         {active && <p className={page.lede}>{active.name}</p>}
       </section>
       <form
-        className={g.stack}
+        className={`${g.stack} ${g.cols}`}
         onSubmit={(e) => {
           e.preventDefault();
           if (valid && !publish.isPending) publish.mutate();

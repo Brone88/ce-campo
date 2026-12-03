@@ -187,7 +187,7 @@ export function GestoreChannels() {
   const link = t("gestore.channels.collega-e-verifica");
 
   return (
-    <GestoreFrame>
+    <GestoreFrame width="wide">
       <BackLink to="/gestore/account">{t("account.back")}</BackLink>
       <section>
         <h1 className={page.title}>{t("gestore.channels.canali-e-notifiche")}</h1>
@@ -196,47 +196,49 @@ export function GestoreChannels() {
           <InfoTip title={t("gestore.channels.canali-e-notifiche")}>{t("gestore.channels.i-canali-opzionali-sono-selezionabil")}</InfoTip>
         </p>
       </section>
-      <div className={g.stack}>
+      <div className={`${g.stack} ${g.cols}`}>
         <StructurePicker />
-        {(data?.channels ?? []).map((c) => (
-          <section key={c.provider} className={g.card} data-provider={c.provider}>
-            <h2 className={g.cardTitle}>{t(PROVIDER_LABEL[c.provider])}</h2>
-            <div className={g.badges}>
-              <span className={g.badge}>{c.linked ? t("account.collegato") : t("gestore.channels.opzionale-non-collegato")}</span>
-              {c.isPrimary && <span className={`${g.badge} ${g.primary}`}>{t("account.canale-principale")}</span>}
-            </div>
-            {!c.linked && !c.available && <p className={g.muted}>{t("channels.unavailable")}</p>}
-            {!c.linked && c.available && c.provider === "whatsapp" && <WhatsAppFlow onDone={refresh} label={link} />}
-            {!c.linked && c.available && c.provider === "telegram" && <TelegramFlow onDone={refresh} label={link} />}
-            {!c.linked && c.available && c.provider === "email" && (
-              <ActionButton disabled={linkEmail.isPending} onClick={() => linkEmail.mutate()}>
-                {link}
+        <div className={`${g.stack} ${g.colsGrid}`}>
+          {(data?.channels ?? []).map((c) => (
+            <section key={c.provider} className={g.card} data-provider={c.provider}>
+              <h2 className={g.cardTitle}>{t(PROVIDER_LABEL[c.provider])}</h2>
+              <div className={g.badges}>
+                <span className={g.badge}>{c.linked ? t("account.collegato") : t("gestore.channels.opzionale-non-collegato")}</span>
+                {c.isPrimary && <span className={`${g.badge} ${g.primary}`}>{t("account.canale-principale")}</span>}
+              </div>
+              {!c.linked && !c.available && <p className={g.muted}>{t("channels.unavailable")}</p>}
+              {!c.linked && c.available && c.provider === "whatsapp" && <WhatsAppFlow onDone={refresh} label={link} />}
+              {!c.linked && c.available && c.provider === "telegram" && <TelegramFlow onDone={refresh} label={link} />}
+              {!c.linked && c.available && c.provider === "email" && (
+                <ActionButton disabled={linkEmail.isPending} onClick={() => linkEmail.mutate()}>
+                  {link}
+                </ActionButton>
+              )}
+              <ActionButton variant="tertiary" disabled={!c.linked || c.isPrimary || primary.isPending} onClick={() => primary.mutate(c.provider)}>
+                {t("gestore.channels.usa-come-principale")}
               </ActionButton>
-            )}
-            <ActionButton variant="tertiary" disabled={!c.linked || c.isPrimary || primary.isPending} onClick={() => primary.mutate(c.provider)}>
-              {t("gestore.channels.usa-come-principale")}
-            </ActionButton>
-          </section>
-        ))}
+            </section>
+          ))}
 
-        {data && (
-          <section className={g.card} data-provider="phone">
-            <h2 className={g.cardTitle}>{t("gestore.channels.telefono")}</h2>
-            <div className={g.badges}>
-              {data.phone?.verified && !data.phone.isPrimary && <span className={g.badge}>{t("gestore.channels.fallback-verificato")}</span>}
-              {data.phone?.isPrimary && <span className={`${g.badge} ${g.primary}`}>{t("account.canale-principale")}</span>}
-            </div>
-            {data.contactPhone && <p className={g.muted}>{data.contactPhone}</p>}
-            {!data.phone?.isPrimary && <p className={g.muted}>{t("gestore.channels.agentname-puo-chiamarti-come-alterna")}</p>}
-            <ActionButton variant="tertiary" disabled={!data.phone?.verified || data.phone?.isPrimary || primary.isPending} onClick={() => primary.mutate("phone")}>
-              {t("gestore.channels.usa-come-principale")}
-            </ActionButton>
-          </section>
-        )}
+          {data && (
+            <section className={g.card} data-provider="phone">
+              <h2 className={g.cardTitle}>{t("gestore.channels.telefono")}</h2>
+              <div className={g.badges}>
+                {data.phone?.verified && !data.phone.isPrimary && <span className={g.badge}>{t("gestore.channels.fallback-verificato")}</span>}
+                {data.phone?.isPrimary && <span className={`${g.badge} ${g.primary}`}>{t("account.canale-principale")}</span>}
+              </div>
+              {data.contactPhone && <p className={g.muted}>{data.contactPhone}</p>}
+              {!data.phone?.isPrimary && <p className={g.muted}>{t("gestore.channels.agentname-puo-chiamarti-come-alterna")}</p>}
+              <ActionButton variant="tertiary" disabled={!data.phone?.verified || data.phone?.isPrimary || primary.isPending} onClick={() => primary.mutate("phone")}>
+                {t("gestore.channels.usa-come-principale")}
+              </ActionButton>
+            </section>
+          )}
 
-        <DevicePush />
+          <DevicePush />
 
-        {data && <CallWindowsEditor key={`${active?.id}:${data.callWindows.windows.map((w) => `${w.dayOfWeek}${w.startMinute}${w.endMinute}`).join()}`} structureId={active?.id} callWindows={data.callWindows} />}
+          {data && <CallWindowsEditor key={`${active?.id}:${data.callWindows.windows.map((w) => `${w.dayOfWeek}${w.startMinute}${w.endMinute}`).join()}`} structureId={active?.id} callWindows={data.callWindows} />}
+        </div>
       </div>
     </GestoreFrame>
   );
