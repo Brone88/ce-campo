@@ -84,8 +84,7 @@ function CheckDetail({ id, onTarget, dialog, onOutcome }: { id: string; onTarget
   );
 }
 
-/** `stay`: nel dialog in diretta niente reindirizzamenti (se la prenotazione non è confermata resta il messaggio di caricamento o di errore). */
-export function BookingCard({ id, onTarget, dialog, stay }: { id: string; onTarget?: (t: DetailTarget) => void; dialog?: boolean; stay?: boolean }) {
+function BookingCard({ id, onTarget, dialog }: { id: string; onTarget?: (t: DetailTarget) => void; dialog?: boolean }) {
   const t = useCopy();
   const q = useGestoreBooking(id);
   const navigate = useNavigate();
@@ -94,7 +93,7 @@ export function BookingCard({ id, onTarget, dialog, stay }: { id: string; onTarg
   useEffect(() => {
     if (!b) return;
     if (booked) onTarget?.({ id: b.id, fieldId: b.fieldId, startAt: b.startAt });
-    else if (!stay) navigate(`/gestore/prenotazioni/${b.id}`, { replace: true });
+    else navigate(`/gestore/prenotazioni/${b.id}`, { replace: true });
   }, [b?.id, booked]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!b || !booked) {
     return (
@@ -146,20 +145,19 @@ export function useAnswerDialog(key: readonly string[] | null, onClose: () => vo
 /** Il dettaglio nel dialog (da 1024px). Si monta chiuso e si apre in un effect: con `open` subito vero, StrictMode farebbe arrivare un `onClose` spurio. */
 function DetailDialog({ onClose, onFinish, ...detail }: DetailProps & { onClose: () => void; onFinish: (message: string) => void }) {
   const t = useCopy();
-  const navigate = useNavigate();
   const menu = useNotificationsMenu();
   const { verifica, prenotazione } = detail;
   // durante l'invio il dialog non si chiude e il link di ritorno non porta via: la risposta in arrivo cambierebbe pagina dopo l'uscita
   const { open, locked, handleClose } = useAnswerDialog(verifica ? checkAnswerKey(verifica) : null, onClose);
   const backRef = useRef<HTMLAnchorElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
-  // risposta registrata o non più valida: il dialog si chiude e il Calendario mostra il messaggio (il toast sotto un dialog modale non si vedrebbe); con la prenotazione resta lo stesso dialog
+  // risposta registrata, prenotazione effettuata o non più valida: il dialog si chiude e il Calendario mostra il messaggio (il toast sotto un dialog modale non si vedrebbe)
   const outcome = (o: CheckOutcome) => {
-    if (o.kind === "booked") navigate(`/gestore/calendario?prenotazione=${o.bookingId}`, { replace: true });
+    if (o.kind === "booked") onFinish(t("gestore.booking.prenotazione-effettuata"));
     else if (o.kind === "stale") onFinish(t("gestore.checks.no-longer-valid"));
     else onFinish(o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
   };
-  // da verifica a prenotazione il dialog resta lo stesso: il focus torna sul link di ritorno (si confrontano i valori, non un flag, per StrictMode)
+  // Indietro/Avanti o il clic su una push possono sostituire `?verifica` con `?prenotazione` nel dialog aperto: resta lo stesso nodo e il focus va sul link di ritorno, o sul titolo se non c'è (si confrontano i valori, non un flag, per StrictMode)
   const last = useRef(verifica ?? prenotazione);
   useEffect(() => {
     const cur = verifica ?? prenotazione;
@@ -194,9 +192,8 @@ export function NotificationDetail({ verifica, prenotazione, onTarget, dialog, o
   if (dialog) return <DetailDialog verifica={verifica} prenotazione={prenotazione} onTarget={onTarget} onClose={onClose ?? (() => {})} onFinish={onFinish ?? (() => {})} />;
   // card: si torna alle notifiche e il messaggio si vede subito
   const outcome = (o: CheckOutcome) => {
-    if (o.kind === "booked") return navigate(`/gestore/calendario?prenotazione=${o.bookingId}`, { replace: true });
     navigate("/gestore/notifiche", { replace: true });
-    toast(o.kind === "stale" ? t("gestore.checks.no-longer-valid") : o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
+    toast(o.kind === "booked" ? t("gestore.booking.prenotazione-effettuata") : o.kind === "stale" ? t("gestore.checks.no-longer-valid") : o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
   };
   return (
     <>

@@ -575,7 +575,7 @@ describe("dialog in diretta: esiti", () => {
     expect(screen.getByText(t("gestore.checks.no-longer-valid"))).toBeInTheDocument();
   });
 
-  test("«Sì» che prenota: la conferma sta nello stesso dialog, il focus va sul titolo, la coda aspetta e «Segnala variazione» lo chiude", async () => {
+  test("«Sì» che prenota: il dialog si chiude, poi il toast «Prenotazione effettuata», il focus torna e si apre la verifica in coda; nessuna conferma", async () => {
     const { api, router } = await open();
     api.reads[uuid(6)] = [found(mkCheck(6))];
     api.answer = () => json({ status: "applied", booked: { bookingId: uuid(9), title: "x", text: "y" } });
@@ -584,14 +584,12 @@ describe("dialog in diretta: esiti", () => {
     await screen.findByRole("dialog", { name: TITLE });
     arm();
     fireEvent.click(yes());
-    const book = await screen.findByRole("dialog", { name: t("gestore.booking.prenotazione-effettuata") });
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: t("gestore.booking.prenotazione-effettuata") }));
+    await waitFor(() => expect(screen.getByText(t("gestore.booking.prenotazione-effettuata"))).toBeInTheDocument());
+    expect(screen.queryByRole("dialog", { name: t("gestore.booking.prenotazione-effettuata") })).toBeNull();
+    expect(screen.queryByRole("link", { name: t("action.segnala-variazione") })).toBeNull();
     expect(router.state.location.pathname).toBe("/gestore/calendario");
-    await flush();
-    expect(api.readCalls).not.toContain(uuid(6));
-    fireEvent.click(await screen.findByRole("link", { name: t("action.segnala-variazione") }));
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/gestore/prenotazioni/${uuid(9)}/variazione`));
-    await waitFor(() => expect(book).not.toBeInTheDocument());
+    await waitFor(() => expect(api.readCalls).toContain(uuid(6)));
+    expect(await screen.findByRole("dialog", { name: TITLE })).toBeInTheDocument();
   });
 
   test("errore del server: il dialog resta aperto con l'errore dentro; «campo non più libero» chiede di nuovo il campo", async () => {

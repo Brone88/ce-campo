@@ -96,7 +96,7 @@ function setup(ui: ReactElement, data: Data) {
       return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
     }),
   );
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
   const view = render(
     <QueryClientProvider client={qc}>
       <StaticConfigProvider config={data.config ?? testConfig({ features: { ...testConfig().features, moveRequests: true } })}>

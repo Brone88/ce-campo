@@ -29,7 +29,7 @@ const REASONS = [
 ] as const;
 
 /** Esito di una risposta: lo comunica CheckAnswer, la schermata che lo ospita decide dove andare e cosa dire. */
-export type CheckOutcome = { kind: "applied"; answer: "yes" | "no" } | { kind: "booked"; bookingId: string } | { kind: "stale" };
+export type CheckOutcome = { kind: "applied"; answer: "yes" | "no" } | { kind: "booked" } | { kind: "stale" };
 
 /** Se restituisce true il clic è da ignorare (il dialog in diretta nei suoi primi 500 ms): i pulsanti non si disattivano. */
 export type AnswerGuard = (e: MouseEvent) => boolean;
@@ -99,8 +99,8 @@ export function CheckAnswer({ check, inline, onOutcome, guard }: { check: Check;
       }
       // the final answer was already recorded: not a new success, unless it is the lost response of this very submit
       if (r.status === "duplicate" && !recovered) return outcome({ kind: "stale" });
-      // the booking is the answer: its card already says «Prenotazione effettuata» and offers «Segnala variazione»
-      if (r.booked) return outcome({ kind: "booked", bookingId: r.booked.bookingId });
+      // the booking is the answer: the surfaces show only the toast «Prenotazione effettuata»
+      if (r.booked) return outcome({ kind: "booked" });
       outcome({ kind: "applied", answer: body.answer });
     },
     onError: (e, body) => {

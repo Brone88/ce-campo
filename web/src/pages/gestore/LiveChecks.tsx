@@ -20,14 +20,14 @@ import g from "./Gestore.module.css";
 import { restoreFocus, saveFocus, type FocusSnapshot } from "./focusMemory";
 import { GK } from "./hooks";
 import { useNavFrameShown } from "../../components/BottomNav/navFrame";
-import { BookingCard, CheckCard, useAnswerDialog } from "./NotificationDetail";
+import { CheckCard, useAnswerDialog } from "./NotificationDetail";
 
 /** Per questo tempo dall'apertura Esc, X e risposte sono ignorati: un tasto premuto mentre il dialog compare non deve rispondere. */
 export const GUARD_MS = 500;
 /** Attese tra i tentativi di lettura falliti: dopo il terzo nuovo tentativo la verifica si lascia (resta nel numero). */
 const RETRY_MS = [1000, 3000, 9000];
 
-type Live = { kind: "check"; id: string; check: GestoreCheck } | { kind: "booking"; id: string; path: string };
+type Live = { id: string; check: GestoreCheck };
 
 const subscribeVisible = (fn: () => void) => {
   document.addEventListener("visibilitychange", fn);
@@ -37,20 +37,12 @@ const useVisible = () => useSyncExternalStore(subscribeVisible, () => document.v
 
 function LiveDialog({ live, onClose, onOutcome, guard, blocked }: { live: Live; onClose: () => void; onOutcome: (o: CheckOutcome) => void; guard: AnswerGuard; blocked: (e?: Event) => boolean }) {
   const t = useCopy();
-  const { open, locked, handleClose } = useAnswerDialog(live.kind === "check" ? checkAnswerKey(live.id) : null, onClose, () => blocked());
+  const { open, locked, handleClose } = useAnswerDialog(checkAnswerKey(live.id), onClose, () => blocked());
   const titleRef = useRef<HTMLHeadingElement>(null);
-  // da verifica a prenotazione il dialog resta lo stesso: il focus va sul nuovo titolo (si confrontano i valori, non un flag, per StrictMode)
-  const last = useRef(live.kind);
-  useEffect(() => {
-    if (live.kind !== last.current) {
-      last.current = live.kind;
-      titleRef.current?.focus();
-    }
-  }, [live.kind]);
   return (
-    <Dialog live open={open} locked={locked} titleRef={titleRef} blockClose={blocked} onClose={handleClose} title={live.kind === "check" ? t("gestore.calendar.verifica-disponibilita") : t("gestore.booking.prenotazione-effettuata")}>
+    <Dialog live open={open} locked={locked} titleRef={titleRef} blockClose={blocked} onClose={handleClose} title={t("gestore.calendar.verifica-disponibilita")}>
       <div className={g.detail}>
-        {live.kind === "check" ? <CheckCard dialog check={live.check} onOutcome={onOutcome} guard={guard} /> : <BookingCard dialog stay id={live.id} />}
+        <CheckCard dialog check={live.check} onOutcome={onOutcome} guard={guard} />
       </div>
     </Dialog>
   );
@@ -66,12 +58,12 @@ function Host() {
   const active = phone && !verifying && navShown;
   const other = useOtherDialogOpen();
   const visible = useVisible();
-  const { pathname, search } = useLocation();
+  const { search } = useLocation();
   const [live, setLiveState] = useState<Live | null>(null);
 
   // lo stato di questo render, letto dalle funzioni asincrone
-  const env = useRef({ active, visible, search, pathname });
-  env.current = { active, visible, search, pathname };
+  const env = useRef({ active, visible, search });
+  env.current = { active, visible, search };
   const liveRef = useRef<Live | null>(null);
   const setLive = (v: Live | null) => {
     liveRef.current = v;
@@ -121,7 +113,7 @@ function Host() {
     qc.setQueryData([...GK.checks, "one", id], check);
     saved.current ??= saveFocus();
     openedAt.current = Date.now();
-    setLive({ kind: "check", id, check });
+    setLive({ id, check });
   };
   const pump = () => {
     if (busy.current || waiting.current || !ready()) return;
@@ -181,27 +173,22 @@ function Host() {
   useEffect(() => pumpRef.current(), [active, visible, other]);
 
   // durante un invio il dialog non si tocca; se l'invio fallisce `sending` torna falso e le regole sotto si applicano
-  const sending = useIsMutating({ mutationKey: live?.kind === "check" ? checkAnswerKey(live.id) : ["gestore", "check-answer", "-"] }) > 0;
+  const sending = useIsMutating({ mutationKey: live ? checkAnswerKey(live.id) : ["gestore", "check-answer", "-"] }) > 0;
   // pagina senza navigazione o /gestore/verifiche: il dialog si chiude e la verifica torna in testa alla coda
   useEffect(() => {
     if (active || !live || sending) return;
-    if (live.kind === "check") queue.current.unshift(live.id);
+    queue.current.unshift(live.id);
     finish();
   }, [active, live, sending]); // eslint-disable-line react-hooks/exhaustive-deps
   // `?verifica=<id>` compare (Indietro/Avanti) mentre il dialog in diretta mostra la stessa verifica: resta solo quello del link
   useEffect(() => {
-    if (live?.kind === "check" && !sending && sameOpen(live.id)) finish();
+    if (live && !sending && sameOpen(live.id)) finish();
   }, [search, live, sending]); // eslint-disable-line react-hooks/exhaustive-deps
-  // la prenotazione mostrata: andare altrove (il link «Segnala variazione») la chiude
-  useEffect(() => {
-    if (live?.kind === "booking" && pathname !== live.path) finish();
-  }, [pathname, live]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const outcome = (id: string) => (o: CheckOutcome) => {
     const cur = liveRef.current;
-    if (!alive.current || cur?.kind !== "check" || cur.id !== id) return; // difensivo: oggi un esito in ritardo è già scartato altrove (locked, riapertura forzata, alive di CheckAnswer)
-    if (o.kind === "booked") return setLive({ kind: "booking", id: o.bookingId, path: env.current.pathname });
-    finish(o.kind === "stale" ? t("gestore.checks.no-longer-valid") : o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
+    if (!alive.current || cur?.id !== id) return; // difensivo: oggi un esito in ritardo è già scartato altrove (locked, riapertura forzata, alive di CheckAnswer)
+    finish(o.kind === "booked" ? t("gestore.booking.prenotazione-effettuata") : o.kind === "stale" ? t("gestore.checks.no-longer-valid") : o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
   };
 
   /** true = da ignorare. Nei primi 500 ms tutto; poi i clic nati prima dell'apertura (l'inizio si usa una volta sola). */
@@ -212,7 +199,7 @@ function Host() {
   };
 
   if (!live) return null;
-  return <LiveDialog live={live} onClose={() => finish()} onOutcome={live.kind === "check" ? outcome(live.id) : () => {}} guard={(e) => blocked(e.nativeEvent)} blocked={blocked} />;
+  return <LiveDialog live={live} onClose={() => finish()} onOutcome={outcome(live.id)} guard={(e) => blocked(e.nativeEvent)} blocked={blocked} />;
 }
 
 /** Montato una volta nel layout del gestore; con la sessione (o un altro utente) coda e dialog si azzerano. */
