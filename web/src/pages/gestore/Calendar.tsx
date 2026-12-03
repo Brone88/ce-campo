@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CalendarResponse, DelegationSpecInput } from "@cecampo/shared";
+import type { CalendarResponse, DelegationPreviewResponse, DelegationSpecInput } from "@cecampo/shared";
 import { RadioChoice, RadioChoiceGroup } from "../../components/RadioChoice/RadioChoice";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { CalendarGrid, cellKey, SLOT_CELL_STATE, type CellState } from "../../components/CalendarGrid/CalendarGrid";
@@ -16,12 +16,12 @@ import { useCopy } from "../../lib/useCopy";
 import { SHELL_QUERY, useMediaQuery } from "../../lib/useMediaQuery";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
-import { ClosureDialog, ReopenDialog, type WholeDay } from "./Closure";
-import { DelegationDialog, RevokeDialog } from "./Delegations";
+import { ClosureDialog, type WholeDay } from "./Closure";
 import g from "./Gestore.module.css";
 import { eventHref } from "./eventNav";
 import { GK, useAllStructures } from "./hooks";
 import { NotificationDetail, type DetailTarget } from "./NotificationDetail";
+import { isOpenPreviewKey, OpenSlotsDialog, useOpenedToastText } from "./OpenSlots";
 import { addDays, dayNumber, formatLongDay, formatMonthDay, localParts, mondayOf, weekdayOf } from "./time";
 
 type Slot = CalendarResponse["slots"][number];
@@ -33,7 +33,6 @@ interface ClosingSnapshot {
   days: WholeDay[];
   slotRanges: Range[];
 }
-type ReopeningSnapshot = Omit<ClosingSnapshot, "structureName"> & { reason?: string };
 /** Giorno intero scelto dall'intestazione: l'intervallo e cosa c'è dentro, fissati al momento del tocco. */
 type DayPick = Range & {
   /** Tra le fasce rimaste (non escluse, non finite) c'è una chiusura. */
@@ -45,6 +44,8 @@ type DayPick = Range & {
   /** Le fasce del giorno (confini), per ricostruire le fasce rimaste anche quando il giorno è fuori vista. */
   slots: Range[];
 };
+
+const OPEN_BUTTON_ID = "segna-aperto";
 
 const overlaps = (a: Range, b: Range) => a.from < b.to && a.to > b.from;
 
@@ -90,7 +91,7 @@ export function detailHref(slot: Slot, state: CellState, events: CalendarRespons
   const vista = ctx.week ? "settimana" : null;
   const own = slot.externalEventIds.flatMap((id) => events.find((e) => e.id === id) ?? []);
   const to = (id: string | undefined) => (id ? eventHref({ id, campo: ctx.fieldId, giorno: ctx.day, vista }) : null);
-  // la chiusura di tutta la struttura si riapre da «Riapri»; quella di un campo ha il suo dettaglio
+  // la chiusura di tutta la struttura si riapre dal suo dettaglio; quella di un campo ha il suo dettaglio
   if (state === "closed") return to(own.find((e) => e.kind === "closed" && e.source !== "move_hold")?.id);
   if (state === "external") return to(own.find((e) => e.source !== "move_hold")?.id ?? slot.externalEventIds[0]);
   if ((state === "service" || state === "conflict") && slot.bookingId) return `/gestore/prenotazioni/${slot.bookingId}`;
@@ -152,16 +153,15 @@ export function GestoreCalendar() {
   const [params, setParams] = useSearchParams();
   const structures = useAllStructures();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const [delegating, setDelegating] = useState<DelegationSpecInput | null>(null);
   const [external, setExternal] = useState(false);
   // giorni interi selezionati (chiusura della struttura): vivono oltre la settimana e la vista, per questa struttura
   const [selectedDays, setSelectedDays] = useState<ReadonlyMap<string, DayPick>>(new Map());
-  // i dialoghi di chiusura e riapertura lavorano su una copia fissata al tocco: dati, ora, campo e settimana non la cambiano
+  // i dialoghi di chiusura e apertura lavorano su una copia fissata al tocco: dati, ora, campo e settimana non la cambiano
   const [closing, setClosing] = useState<ClosingSnapshot | null>(null);
-  const [reopening, setReopening] = useState<ReopeningSnapshot | null>(null);
+  // «Segna aperto» con prenotazioni da annullare: selezione e anteprima del tocco, in attesa della conferma
+  const [confirmOpen, setConfirmOpen] = useState<{ spec: DelegationSpecInput; preview: DelegationPreviewResponse } | null>(null);
   // dopo un tocco a vuoto la pagina si ridisegna: i pulsanti tornano allo stato di adesso
   const [, redraw] = useState(0);
-  const [revoking, setRevoking] = useState<{ id: string; slots: number } | null>(null);
 
   const fields = structures.data.flatMap((s) => s.fields.map((f) => ({ ...f, structureName: s.structure.name, tz: s.structure.timezone })));
   const multiStructure = structures.data.length > 1;
@@ -177,7 +177,6 @@ export function GestoreCalendar() {
     queryFn: () => api.gestore.calendar({ fieldId: field!.id, structureId: field!.structureId, from, to }),
     enabled: !!field,
   });
-  const delegations = useQuery({ queryKey: GK.delegations, queryFn: async () => (await api.gestore.delegations()).delegations });
 
   const tz = cal.data?.timezone ?? field?.tz ?? "Europe/Rome";
   const grid = useMemo(() => {
@@ -224,11 +223,7 @@ export function GestoreCalendar() {
     }
     for (const [d, info] of dayInfo) info.slots = (daySlots.get(d) ?? []).sort((a, b) => a.from.localeCompare(b.from));
     for (const [d, info] of dayInfo) info.wideClosed = (liveCount.get(d) ?? 0) > 0 && liveCount.get(d) === (wideCount.get(d) ?? 0);
-    // le fasce affidate non finite si scelgono per eccezione (solo per «Segna chiuso»); gli altri stati occupati sono selezionabili di per sé
-    const selectableKeys = new Set<string>();
-    for (const [k, s] of slotByKey) if (s.state === "DELEGATED_FREE" && !ended.has(k)) selectableKeys.add(k);
-    const hasClosedCells = Object.values(states).includes("closed");
-    return { slotByKey, states, columns, rows, dayInfo, selectableKeys, hasClosedCells, ended, wideKeys };
+    return { slotByKey, states, columns, rows, dayInfo, ended, wideKeys };
   }, [cal.data, tz, week, from, anchor, field?.name, t]);
 
   // la selezione appartiene alla vista corrente
@@ -320,12 +315,12 @@ export function GestoreCalendar() {
   const selectedPicks = [...selected]
     .flatMap((k) => (grid.slotByKey.has(k) ? [{ key: k, slot: grid.slotByKey.get(k)!, state: grid.states[k] ?? "unknown" }] : []))
     .sort((a, b) => a.slot.startAt.localeCompare(b.slot.startAt));
-  // «Affida» e «Registra occupazione esterna» agiscono solo sulle fasce da verificare o verificate
-  const selectedSlots = selectedPicks.filter((p) => p.state === "unknown" || p.state === "verified").map((p) => p.slot);
+  // «Registra occupazione esterna» agisce solo sulle fasce da verificare o aperte
+  const selectedSlots = selectedPicks.filter((p) => p.state === "unknown" || p.state === "open").map((p) => p.slot);
   type Pick = (typeof selectedPicks)[number];
   const outsideDays = (p: Pick) => !selectedDays.has(localParts(p.slot.startAt, tz).date);
 
-  // Ciò che «Segna chiuso» e «Riapri» inviano a un dato istante: lo stesso calcolo per i pulsanti (render) e per il tocco, così una fascia
+  // Ciò che «Segna chiuso» invia a un dato istante: lo stesso calcolo per i pulsanti (render) e per il tocco, così una fascia
   // finita nel frattempo non entra mai in un intervallo. Giorni interi, parziali e fuori vista compresi.
   const closureAt = (now: number) => {
     const live = (r: Range) => new Date(r.to).getTime() > now;
@@ -358,18 +353,41 @@ export function GestoreCalendar() {
       ...mergeSlots(selectedPicks.filter((p) => (p.state !== "closed" || !grid.wideKeys.has(p.key)) && outsideDays(p) && notEnded(p)).map((p) => p.slot)),
       ...closePartialBands,
     ];
-    // «Riapri»: per i giorni nella vista conta il campo mostrato adesso (chiusure di tutta la struttura o di un campo); fuori vista, il valore salvato
-    const reopenDays = asDays(wholePicks.filter(([d, r]) => eff(d, r).hasClosed));
-    const reopenSlotRanges = [...mergeSlots(selectedPicks.filter((p) => p.state === "closed" && outsideDays(p) && notEnded(p)).map((p) => p.slot)), ...bandsOf(partialPicks.filter(([d, r]) => eff(d, r).hasClosed))];
-    // motivo delle chiusure di tutta la struttura che il dialogo riapre, dal calendario caricato
-    const ranges: Range[] = [...reopenDays, ...reopenSlotRanges];
-    const notes = (cal.data?.externalEvents ?? [])
-      .filter((e) => e.kind === "closed" && e.source !== "move_hold" && e.structureWide && !!e.note && ranges.some((r) => e.startAt < r.to && e.endAt > r.from))
-      .map((e) => e.note!);
-    const reopenReason = [...new Set(notes)].join(" · ") || undefined;
-    return { closeDays, closeSlotRanges, reopenDays, reopenSlotRanges, reopenReason, canClose: closeDays.length > 0 || closeSlotRanges.length > 0, canReopen: reopenDays.length > 0 || reopenSlotRanges.length > 0 };
+    return { closeDays, closeSlotRanges, canClose: closeDays.length > 0 || closeSlotRanges.length > 0 };
   };
-  const { canClose, canReopen } = closureAt(nowMs);
+  const { canClose } = closureAt(nowMs);
+
+  // Gli slot che «Segna aperto» invia a un dato istante: lo stesso calcolo per il pulsante (render) e per il tocco. Sempre il campo in vista,
+  // qualunque sia lo stato dello slot (chiuso, occupato, da verificare, prenotato); mai uno slot in corso o finito (il server lo escluderebbe).
+  const openingAt = (now: number) => {
+    const future = (startAt: string) => new Date(startAt).getTime() > now;
+    const starts = new Set<string>();
+    let canOpen = false;
+    for (const p of selectedPicks) {
+      if (!outsideDays(p) || !future(p.slot.startAt)) continue;
+      starts.add(p.slot.startAt);
+      if (p.state !== "open") canOpen = true;
+    }
+    // giorni interi e parziali: in vista gli slot vengono dal calendario caricato, fuori vista da quelli salvati col giorno (stato ignoto, vale come non aperto)
+    for (const [d, r] of selectedDays) {
+      const inside = (sl: Range) => future(sl.from) && !r.excluded.some((e) => overlaps(e, sl));
+      if (inView(d)) {
+        for (const [k, sl] of grid.slotByKey) {
+          if (!k.startsWith(`${d}|`) || !inside({ from: sl.startAt, to: sl.endAt })) continue;
+          starts.add(sl.startAt);
+          if (grid.states[k] !== "open") canOpen = true;
+        }
+      } else {
+        for (const sl of r.slots) {
+          if (!inside(sl)) continue;
+          starts.add(sl.from);
+          canOpen = true;
+        }
+      }
+    }
+    return { starts: [...starts].sort(), canOpen };
+  };
+  const { canOpen } = openingAt(nowMs);
   // «Visualizza»: un solo slot scelto (ancora nei dati) e nessun giorno intero; l'indirizzo si ricalcola dai dati attuali
   const only = selectedPicks.length === 1 && selectedDays.size === 0 ? selectedPicks[0]! : null;
   const viewHref = only && field ? detailHref(only.slot, only.state, cal.data?.externalEvents ?? [], { fieldId: field.id, day: localParts(only.slot.startAt, tz).date, week }) : null;
@@ -379,10 +397,55 @@ export function GestoreCalendar() {
     if (!field || !c.canClose) return redraw((n) => n + 1);
     setClosing({ structureId: field.structureId, structureName: multiStructure ? field.structureName : undefined, tz, days: c.closeDays, slotRanges: c.closeSlotRanges });
   };
-  const openReopening = () => {
-    const c = closureAt(Date.now());
-    if (!field || !c.canReopen) return redraw((n) => n + 1);
-    setReopening({ structureId: field.structureId, tz, days: c.reopenDays, slotRanges: c.reopenSlotRanges, reason: c.reopenReason });
+  const openedText = useOpenedToastText();
+  // il pulsante è spento mentre l'anteprima viaggia e perde il focus: a fine operazione o a dialogo chiuso il focus gli torna
+  const focusOpen = () => setTimeout(() => document.getElementById(OPEN_BUTTON_ID)?.focus(), 0);
+  // dopo l'apertura la selezione si svuota e «Segna aperto» si disattiva: il focus va al titolo, il toast annuncia l'esito
+  const focusTitle = () => setTimeout(() => titleRef.current?.focus(), 0);
+  const qc = useQueryClient();
+  // stessa chiave a un nuovo tocco dopo un errore di rete (il server rende il risultato salvato); si butta dopo ogni altra risposta
+  const openKey = useRef<{ sig: string; key: string } | null>(null);
+  // «Segna aperto»: prima l'anteprima. Senza prenotazioni da annullare apre subito (nessun dialogo); con prenotazioni chiede conferma
+  const opener = useMutation({
+    mutationFn: async (spec: DelegationSpecInput) => {
+      const preview = await api.gestore.previewDelegation(spec);
+      if (preview.included === 0) return { kind: "none" as const };
+      if ((preview.bookings ?? 0) > 0) return { kind: "confirm" as const, spec, preview };
+      const sig = JSON.stringify(spec);
+      if (openKey.current?.sig !== sig) openKey.current = { sig, key: newIdempotencyKey() };
+      const created = await api.gestore.createDelegation({ ...spec, ...(preview.previewToken ? { previewToken: preview.previewToken } : {}) }, openKey.current.key);
+      return { kind: "done" as const, created };
+    },
+    onSuccess: (r) => {
+      if (r.kind === "confirm") return setConfirmOpen({ spec: r.spec, preview: r.preview });
+      if (r.kind === "none") {
+        toast(t("gestore.open.none"));
+        void qc.invalidateQueries({ queryKey: GK.calendar });
+        return focusOpen();
+      }
+      openKey.current = null;
+      toast(openedText(r.created));
+      void qc.invalidateQueries({ queryKey: ["gestore"], predicate: (q) => !isOpenPreviewKey(q.queryKey) });
+      clearAll();
+      focusTitle();
+    },
+    onError: (e) => {
+      // la chiave si butta solo dopo una risposta 4xx: con un errore di rete o un 5xx il server rende il risultato salvato
+      if (e instanceof ApiError && e.status < 500) openKey.current = null;
+      const code = e instanceof ApiError ? e.code : undefined;
+      if (e instanceof ApiError && e.status === 409 && (code === "preview_changed" || code === "preview_required")) toast(t("gestore.open.previewChanged"));
+      else if (e instanceof ApiError && e.status === 422 && code === "nothing_to_open") toast(t("gestore.open.none"));
+      else toast(t("err.generic"));
+      void qc.invalidateQueries({ queryKey: GK.calendar });
+      focusOpen();
+    },
+  });
+  // al tocco si ricalcola con l'ora di adesso: senza slot da aprire non parte nulla; oltre 500 si chiede di sceglierne meno
+  const openOpening = () => {
+    const o = openingAt(Date.now());
+    if (!field || !o.canOpen) return redraw((n) => n + 1);
+    if (o.starts.length > 500) return toast(t("gestore.open.tooMany"));
+    opener.mutate({ kind: "multi", structureId: field.structureId, slots: o.starts.map((startAt) => ({ fieldId: field.id, startAt })), overwrite: true });
   };
   const update = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
@@ -453,18 +516,6 @@ export function GestoreCalendar() {
     wasShown.current = dialogShown;
   }, [dialogShown]);
 
-  const delegate = () => {
-    if (!field || selectedSlots.length === 0) return;
-    const first = selectedSlots[0]!;
-    setDelegating(
-      selectedSlots.length === 1
-        ? { kind: "single", structureId: field.structureId, fieldId: field.id, startAt: first.startAt }
-        : { kind: "multi", structureId: field.structureId, slots: selectedSlots.map((s) => ({ fieldId: field.id, startAt: s.startAt })) },
-    );
-  };
-
-  const activeDelegations = (delegations.data ?? []).filter((d) => d.status === "active");
-  const kindLabel = { single: "gestore.delegation.single", multiple: "gestore.delegation.multiple", recurring: "gestore.delegation.recurring" } as const;
   const rangeLabel = week ? `${formatMonthDay(from)} – ${formatMonthDay(to)}` : formatLongDay(anchor);
 
   return (
@@ -472,7 +523,7 @@ export function GestoreCalendar() {
       <div className={g.calendar}>
         <section className={g.calHead}>
           <h1 ref={titleRef} tabIndex={-1} className={page.title}>{t("gestore.calendar.title")}</h1>
-          <p className={page.lede}>{t("gestore.home.disponibilita-e-deleghe-dei-tuoi-cam")}</p>
+          <p className={page.lede}>{t("gestore.calendar.lede")}</p>
         </section>
 
         {detailOpen && !desktop && (
@@ -525,6 +576,10 @@ export function GestoreCalendar() {
               </p>
             ) : fields.length === 0 ? (
               <p className={page.lede}>{t("gestore.noFields")}</p>
+            ) : cal.isError && !cal.data ? (
+              <p className={page.lede} role="alert">
+                {t("err.generic")}
+              </p>
             ) : (
               <CalendarGrid
                 columns={grid.columns}
@@ -538,7 +593,6 @@ export function GestoreCalendar() {
                 excludedKeys={excludedKeys}
                 endedKeys={grid.ended}
                 onColumnCellToggle={toggleCell}
-                selectableKeys={grid.selectableKeys}
               />
             )}
           </div>
@@ -550,9 +604,8 @@ export function GestoreCalendar() {
             {(selectedPicks.length + daySlots > 0 || !wholeDaysOnly) && <p className={page.lede}>{t("calendar.selected", { n: selectedPicks.length + daySlots })}</p>}
             {wholeDaysOnly && <p className={page.lede}>{selectedDays.size === 1 ? t("calendar.selectedDaysOne") : t("calendar.selectedDays", { n: selectedDays.size })}</p>}
             <p className={page.lede}>{t(anyDayInView ? "calendar.hintExclude" : week ? "calendar.hintWeek" : "calendar.hintDayView")}</p>
-            {grid.hasClosedCells && <p className={page.lede}>{t("calendar.hintReopen")}</p>}
-            <ActionButton disabled={selectedSlots.length === 0} onClick={delegate}>
-              {t(selectedSlots.length > 1 ? "action.affida-selezione-a-agentname" : "action.affida-a-agentname")}
+            <ActionButton id={OPEN_BUTTON_ID} disabled={!canOpen || opener.isPending} onClick={openOpening}>
+              {t("action.segna-aperto")}
             </ActionButton>
             <ActionButton variant="secondary" disabled={selectedSlots.length === 0} onClick={() => setExternal(true)}>
               {t("action.registra-occupazione-esterna")}
@@ -560,11 +613,6 @@ export function GestoreCalendar() {
             <ActionButton variant="secondary" disabled={!canClose} onClick={openClosing}>
               {t("action.segna-chiuso")}
             </ActionButton>
-            {canReopen && (
-              <ActionButton variant="secondary" onClick={openReopening}>
-                {t("action.riapri")}
-              </ActionButton>
-            )}
             {viewHref && (
               <ActionButton variant="secondary" to={viewHref}>
                 {t("action.visualizza")}
@@ -574,33 +622,22 @@ export function GestoreCalendar() {
               {t("action.annulla-selezione")}
             </ActionButton>
             <ActionButton variant="tertiary" to="/gestore/calendario/ricorrenza">
-              {t("gestore.home.delega-una-fascia")}
+              {t("action.apri-una-ricorrenza")}
             </ActionButton>
           </div>
-
-          {activeDelegations.length > 0 && (
-            <section className={g.section}>
-              <h2 className={g.heading}>{t("gestore.delegation.active")}</h2>
-              {activeDelegations.map((d) => (
-                <Row
-                  key={d.id}
-                  indicator={t("calendar.legend.delegated").split(" ")[0] ?? ""}
-                  title={t(kindLabel[d.kind])}
-                  subtitle={t("gestore.slots", { n: d.includedSlots })}
-                  controls={
-                    <ActionButton variant="tertiary" onClick={() => setRevoking({ id: d.id, slots: d.includedSlots })}>
-                      {t("action.riprendi-controllo")}
-                    </ActionButton>
-                  }
-                />
-              ))}
-            </section>
-          )}
         </div>
       </div>
 
       {detailOpen && desktop && <NotificationDetail dialog verifica={verifica} prenotazione={prenotazione} onTarget={setTarget} onClose={closeDetail} onFinish={finishDetail} />}
-      {delegating && <DelegationDialog key={JSON.stringify(delegating)} spec={delegating} tz={tz} fieldName={field?.name} onClose={() => { setDelegating(null); setSelected(new Set()); }} />}
+      {confirmOpen && (
+        <OpenSlotsDialog
+          key={JSON.stringify(confirmOpen.spec)}
+          spec={confirmOpen.spec}
+          initialPreview={confirmOpen.preview}
+          onClose={() => { setConfirmOpen(null); focusOpen(); }}
+          onDone={() => { setConfirmOpen(null); clearAll(); focusTitle(); }}
+        />
+      )}
       {external && field && <ExternalDialog slots={selectedSlots} fieldId={field.id} tz={tz} onClose={() => setExternal(false)} onDone={() => { setExternal(false); setSelected(new Set()); }} />}
       {closing && (
         <ClosureDialog
@@ -613,18 +650,6 @@ export function GestoreCalendar() {
           onDone={() => { setClosing(null); clearAll(); }}
         />
       )}
-      {reopening && (
-        <ReopenDialog
-          structureId={reopening.structureId}
-          days={reopening.days}
-          slotRanges={reopening.slotRanges}
-          reason={reopening.reason}
-          tz={reopening.tz}
-          onClose={() => setReopening(null)}
-          onDone={() => { setReopening(null); clearAll(); }}
-        />
-      )}
-      {revoking && <RevokeDialog key={revoking.id} delegationId={revoking.id} slots={revoking.slots} onClose={() => setRevoking(null)} />}
     </GestoreFrame>
   );
 }

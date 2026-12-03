@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ConflictReport } from "@cecampo/shared";
+import type { ConflictReport, OldSlotOutcome } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { BackLink } from "../../components/BackLink/BackLink";
 import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
@@ -195,6 +195,12 @@ export function GestoreBookingDetail() {
         {moveRequests && active && b.moveRequest?.requestedBy === "gestore" && (
           <section className={g.stack}>
             <InfoNote>{t("gestore.move.proposed", { slot: `${dayOf(b.moveRequest.toStartAt)} · ${rangeOf(b.moveRequest.toStartAt, b.moveRequest.toEndAt)}${b.moveRequest.toFieldId !== b.fieldId ? ` · ${b.moveRequest.toFieldName}` : ""}` })}</InfoNote>
+            {b.moveRequest.oldSlot && (
+              <FieldBox
+                label={t("gestore.move.oldSlot.summary")}
+                value={lines(t(OLD_SLOT_OPTIONS.find((o) => o.value === b.moveRequest!.oldSlot!.outcome)!.label), b.moveRequest.oldSlot.note ?? undefined)}
+              />
+            )}
             <ActionButton variant="tertiary" disabled={withdraw.isPending} onClick={() => withdraw.mutate(b.moveRequest!.id)}>
               {t("gestore.move.withdraw")}
             </ActionButton>
@@ -292,6 +298,12 @@ export function GestoreNoteForm() {
   );
 }
 
+const OLD_SLOT_OPTIONS: Array<{ value: OldSlotOutcome; label: CopyKey }> = [
+  { value: "busy", label: "gestore.move.oldSlot.busy" },
+  { value: "closed", label: "gestore.move.oldSlot.closed" },
+  { value: "open", label: "gestore.move.oldSlot.open" },
+];
+
 /** «Proponi un altro orario»: nuovo giorno e ora (ed eventuale altro campo dello stesso formato); la richiesta va al giocatore. */
 export function GestoreMoveForm() {
   const t = useCopy();
@@ -307,6 +319,10 @@ export function GestoreMoveForm() {
   const [time, setTime] = useState<string | null>(null);
   const [fieldId, setFieldId] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  // cosa succede all'orario attuale se il giocatore accetta: nessuna scelta di partenza, il gestore deve decidere
+  const [outcome, setOutcome] = useState<OldSlotOutcome | null>(null);
+  const [oldNote, setOldNote] = useState("");
+  const [tried, setTried] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // una chiave per tentativo, riusata nei retry: un doppio tocco non manda due richieste
   const key = useRef(newIdempotencyKey());
@@ -328,10 +344,12 @@ export function GestoreMoveForm() {
   const sameSlot = b !== undefined && !Number.isNaN(chosen) && toField === b.fieldId && Math.floor(chosen / 60_000) === Math.floor(new Date(b.startAt).getTime() / 60_000);
   // «È già l'orario della prenotazione.» solo dopo che l'utente ha cambiato qualcosa (all'apertura i campi partono dall'orario attuale)
   const touched = day !== null || time !== null || fieldId !== null;
-  const valid = !Number.isNaN(chosen) && chosen > Date.now() && !sameSlot;
+  const missingOldNote = outcome === "closed" && oldNote.trim().length === 0;
+  const dateOk = !Number.isNaN(chosen) && chosen > Date.now() && !sameSlot;
+  const valid = dateOk && outcome !== null;
 
   const send = useMutation({
-    mutationFn: () => api.gestore.requestMove(id, { startAt: localToIso(when), ...(fieldId && fieldId !== b?.fieldId ? { fieldId } : {}), ...(note.trim() ? { note: note.trim() } : {}) }, key.current),
+    mutationFn: () => api.gestore.requestMove(id, { startAt: localToIso(when), ...(fieldId && fieldId !== b?.fieldId ? { fieldId } : {}), ...(note.trim() ? { note: note.trim() } : {}), oldSlot: { outcome: outcome!, ...(outcome !== "open" && oldNote.trim() ? { note: oldNote.trim() } : {}) } }, key.current),
     onSuccess: () => {
       toast(t("gestore.move.sent"));
       void qc.invalidateQueries({ queryKey: ["gestore"] });
@@ -343,6 +361,7 @@ export function GestoreMoveForm() {
       else if (code === "request_pending") setError(t("gestore.move.alreadyPending"));
       else if (code === "same_slot") setError(t("gestore.move.sameSlot"));
       else if (code === "start_in_past" || code === "invalid_start") setError(t("form.invalidDate"));
+      else if (code === "old_slot_note_required") setTried(true);
       else if (code === "booking_not_active") toast(t("gestore.note.notActive"));
       else if (code === "no_player") toast(t("gestore.note.noPlayer"));
       else toast(t("err.generic"));
@@ -363,11 +382,13 @@ export function GestoreMoveForm() {
         className={g.stack}
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid && !send.isPending) send.mutate();
+          if (!valid || send.isPending) return;
+          if (missingOldNote) return setTried(true);
+          send.mutate();
         }}
       >
         <FieldBox label={t("gestore.move.day")}>{(fid) => <FieldInput id={fid} type="date" value={dayValue} onChange={(e) => (setDay(e.target.value), touch())} />}</FieldBox>
-        <FieldBox label={t("gestore.move.time")} error={error ?? (sameSlot && touched ? t("gestore.move.sameSlot") : when !== "" && !valid ? t("form.invalidDate") : undefined)}>
+        <FieldBox label={t("gestore.move.time")} error={error ?? (sameSlot && touched ? t("gestore.move.sameSlot") : when !== "" && !dateOk ? t("form.invalidDate") : undefined)}>
           {(fid) => <FieldInput id={fid} type="time" step={900} value={timeValue} onChange={(e) => (setTime(e.target.value), touch())} />}
         </FieldBox>
         {options.length > 1 && (
@@ -383,6 +404,24 @@ export function GestoreMoveForm() {
             )}
           </FieldBox>
         )}
+        <FieldBox label={t("gestore.move.oldSlot.question")}>
+          {(fid) => (
+            <div id={fid} role="radiogroup" aria-label={t("gestore.move.oldSlot.question")} className={g.stack}>
+              {OLD_SLOT_OPTIONS.map((o) => (
+                <ActionButton variant="radio" key={o.value} selected={outcome === o.value} onClick={() => (setOutcome(o.value), touch())}>
+                  {t(o.label)}
+                </ActionButton>
+              ))}
+            </div>
+          )}
+        </FieldBox>
+        {(outcome === "busy" || outcome === "closed") && (
+          <FieldBox label={t("gestore.event.note")} error={outcome === "closed" && tried && missingOldNote ? t("gestore.move.oldSlot.noteRequired") : undefined}>
+            {(fid) => <FieldInput id={fid} type="text" maxLength={300} aria-required={outcome === "closed"} value={oldNote} onChange={(e) => (setOldNote(e.target.value), touch())} />}
+          </FieldBox>
+        )}
+        {outcome === "closed" && <InfoNote>{t("gestore.move.oldSlot.noteHelp")}</InfoNote>}
+        {outcome === "open" && <InfoNote>{t("gestore.move.oldSlot.openInfo")}</InfoNote>}
         <FieldBox label={t("gestore.move.noteLabel")}>{(fid) => <FieldTextarea id={fid} maxLength={300} value={note} onChange={(e) => (setNote(e.target.value), touch())} />}</FieldBox>
         <InfoNote>{t("gestore.move.formInfo")}</InfoNote>
         <ActionButton type="submit" disabled={!b || !valid || send.isPending}>

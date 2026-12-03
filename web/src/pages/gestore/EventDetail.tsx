@@ -64,7 +64,7 @@ export function GestoreEventDetail() {
   const [reopeningStructure, setReopeningStructure] = useState(false);
   // il tipo si fissa al momento della riapertura: dopo il refetch l'evento non c'è più
   // con l'indirizzo del Calendario di quel momento: campo e giorno servono anche quando l'evento non c'è più
-  const [freed, setFreed] = useState<{ kind: "closed" | "busy"; href: string } | null>(null);
+  const [freed, setFreed] = useState<{ kind: "closed" | "busy"; href: string; opened: number } | null>(null);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [note, setNote] = useState("");
@@ -77,16 +77,17 @@ export function GestoreEventDetail() {
   const refresh = () => void qc.invalidateQueries({ queryKey: ["gestore"] });
 
   const release = useMutation({
-    mutationFn: () => api.gestore.deleteExternalEvent(id),
-    onSuccess: () => {
-      setFreed({ kind: found?.event.kind === "closed" ? "closed" : "busy", href: backHref });
+    // liberare o togliere una chiusura rende Aperti gli slot liberati per intero: il server lo fa con `open`
+    mutationFn: () => api.gestore.deleteExternalEvent(id, { open: true }),
+    onSuccess: (r) => {
+      setFreed({ kind: found?.event.kind === "closed" ? "closed" : "busy", href: backHref, opened: r.openedSlots ?? 0 });
       refresh();
     },
     onError: () => toast(t("err.generic")),
   });
   const save = useMutation({
     onMutate: () => setBookedOver(false),
-    mutationFn: () => api.gestore.updateExternalEvent(id, { from: localToIso(from), to: localToIso(to), note: note.trim(), ifUnbooked: true }),
+    mutationFn: () => api.gestore.updateExternalEvent(id, { from: localToIso(from), to: localToIso(to), note: note.trim(), ifUnbooked: true, open: true }),
     onSuccess: (r) => {
       setEditing(false);
       refresh();
@@ -107,7 +108,7 @@ export function GestoreEventDetail() {
   if (freed) {
     return (
       <GestoreFrame>
-        <h1 className={page.title}>{freed.kind === "closed" ? t("gestore.closed.reopened") : t("gestore.release.campo-di-nuovo-libero")}</h1>
+        <h1 className={page.title}>{freed.kind === "closed" ? t("gestore.closed.reopened") : t(freed.opened > 0 ? "gestore.release.campo-di-nuovo-libero" : "gestore.release.evento-liberato")}</h1>
         <div className={g.stack}>
           <InfoNote>{t("gestore.release.il-calendario-e-gia-aggiornato")}</InfoNote>
           <ActionButton to={freed.href}>{t("action.apri-calendario")}</ActionButton>
@@ -141,6 +142,8 @@ export function GestoreEventDetail() {
   const dayText = lastDate === a.date ? formatMonthDay(a.date) : `${formatMonthDay(a.date)} – ${formatMonthDay(lastDate)}`;
   // su più giorni senza essere un giorno intero (dati vecchi): «24 dicembre · 18:00 – 25 dicembre · 02:00»
   const spanText = a.date !== b.date ? `${formatMonthDay(a.date)} · ${a.time} – ${formatMonthDay(b.date)} · ${b.time}` : `${formatMonthDay(a.date)} · ${a.time}–${b.time}`;
+  // l'avviso compare solo se il nuovo intervallo libera una parte del vecchio (si confrontano gli istanti, non le stringhe)
+  const frees = !!from && !!to && (new Date(localToIso(from)).getTime() > new Date(event.startAt).getTime() || new Date(localToIso(to)).getTime() < new Date(event.endAt).getTime());
   const openEdit = () => {
     setFrom(isoToLocal(event.startAt));
     setTo(isoToLocal(event.endAt));
@@ -202,6 +205,7 @@ export function GestoreEventDetail() {
         ) : (
           <section className={g.card}>
             <h2 className={g.cardTitle}>{t("gestore.release.una-disdetta-un-nuovo-spazio")}</h2>
+            <InfoNote>{t("gestore.release.openWarning")}</InfoNote>
             <ActionButton disabled={release.isPending} onClick={() => release.mutate()}>
               {t("action.libera-questo-evento")}
             </ActionButton>
@@ -232,6 +236,7 @@ export function GestoreEventDetail() {
           <div className={g.stack}>
             <p className={page.lede}>{`${field.name} · ${event.wholeDay ? `${dayText} · ${t("gestore.closed.wholeDay")}` : spanText}`}</p>
             <InfoNote>{t("gestore.closed.reopenInfo")}</InfoNote>
+            <InfoNote>{t("gestore.release.openWarning")}</InfoNote>
           </div>
         </Dialog>
       )}
@@ -259,6 +264,7 @@ export function GestoreEventDetail() {
         >
           <div className={g.stack}>
             {closed && <InfoNote>{t("gestore.closed.editInfo")}</InfoNote>}
+            {frees && <InfoNote>{t("gestore.release.openWarning")}</InfoNote>}
             {bookedOver && (
               <p className={form.error} role="alert">
                 {t("gestore.calendar.in-questo-orario-c-e-una-prenotazione")}

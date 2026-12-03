@@ -10,6 +10,7 @@ import { openDialogCount, registerDialog } from "../../components/Dialog/openDia
 import { StaticConfigProvider } from "../../config/ConfigProvider";
 import { ME_KEY } from "../../core/session";
 import { SHELL_QUERY } from "../../lib/useMediaQuery";
+import { agentForms } from "@cecampo/shared";
 import { t } from "../../copy/it";
 import { testConfig } from "../../test/helpers";
 import { stubQueries } from "../../test/media";
@@ -186,7 +187,7 @@ describe("dialog in diretta: apertura e coda", () => {
     await created(5);
     const d = await screen.findByRole("dialog", { name: TITLE });
     expect(d).toHaveTextContent("Circolo · Campo 5");
-    expect(d).toHaveTextContent(t("gestore.calendar.il-campo-e-libero"));
+    expect(d).toHaveTextContent(t("gestore.calendar.il-campo-e-libero", agentForms("AgenteProva", "f")));
     expect(d).not.toHaveTextContent(t("gestore.calendar.torna-alle-notifiche"));
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: TITLE }));
     expect(router.state.location.pathname).toBe("/gestore/calendario");

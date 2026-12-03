@@ -7,11 +7,12 @@ import { BackLink } from "../../components/BackLink/BackLink";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
-import { api, errorCode, newIdempotencyKey } from "../../core/api";
+import { api, ApiError, newIdempotencyKey } from "../../core/api";
 import { useCopy } from "../../lib/useCopy";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
 import { WEEKDAY_KEYS } from "./Calendar";
+import { dayCount } from "./Closure";
 import g from "./Gestore.module.css";
 import { useAllStructures } from "./hooks";
 import { addDays, formatMonthDay, localParts } from "./time";
@@ -44,26 +45,38 @@ export function GestoreRecurring() {
   const spec: Recurring | null = field
     ? { kind: "recurring", structureId: field.structureId, fieldId: field.id, weekdays: [...weekdays].sort(), fromTime, toTime, periodFrom, periodTo, ...(exceptions.length ? { exceptions } : {}) }
     : null;
-  const valid = !!spec && weekdays.length > 0 && fromTime < toTime && periodFrom <= periodTo;
+  // il server accetta al massimo 400 giorni: si dice subito, sul campo «Al» (giorni contati dalle date)
+  const tooLong = periodFrom <= periodTo && dayCount(periodFrom, periodTo) > 400;
+  const [serverTooLong, setServerTooLong] = useState(false);
+  const periodError = tooLong || serverTooLong;
+  const valid = !!spec && weekdays.length > 0 && fromTime < toTime && periodFrom <= periodTo && !tooLong;
 
   const check = useMutation({
     mutationFn: () => api.gestore.previewDelegation(spec!),
     onSuccess: setSummary,
-    onError: () => toast(t("err.generic")),
+    onError: (e) => {
+      const code = e instanceof ApiError ? e.code : undefined;
+      if (code === "period_too_long") setServerTooLong(true);
+      else toast(t(code === "nothing_to_open" ? "gestore.open.none" : "err.generic"));
+    },
   });
   const confirm = useMutation({
     mutationFn: () => {
       key.current ??= newIdempotencyKey();
       return api.gestore.createDelegation(spec!, key.current);
     },
-    onSuccess: () => {
+    onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ["gestore"] });
-      toast(t("delegation.single.delega-attiva"));
+      toast(t(r.preview.included === 1 ? "gestore.open.doneOne" : "gestore.open.done"));
       navigate("/gestore/calendario");
     },
     onError: (e) => {
+      const code = e instanceof ApiError ? e.code : undefined;
+      // una chiave riusata con un'altra richiesta, o ogni altro rifiuto: la prossima conferma è una richiesta nuova
       key.current = undefined;
-      toast(errorCode(e) === "nothing_to_delegate" ? t("gestore.delegation.failed") : t("err.generic"));
+      if (code === "nothing_to_open") toast(t("gestore.open.none"));
+      else if (code === "period_too_long") toast(t("gestore.recurring.periodTooLong"));
+      else toast(t("err.generic"));
     },
   });
 
@@ -72,6 +85,7 @@ export function GestoreRecurring() {
     if (draft && !exceptions.includes(draft)) setExceptions([...exceptions, draft].sort());
     setDraft("");
   };
+  const one = summary?.included === 1;
   const days = summary ? new Set(summary.slots.map((s) => localParts(s.startAt, field?.tz ?? "Europe/Rome").date)).size : 0;
 
   if (summary) {
@@ -89,18 +103,18 @@ export function GestoreRecurring() {
           <div className={g.stat}>
             <span className={g.statNumber}>{summary.included}</span>
             <span>
-              {t("delegation.recurring.slot-liberi-delegabili")}
-              <span className={g.muted}>{` · ${t("delegation.recurring.saranno-affidati-a-agentname")}`}</span>
+              {t("gestore.recurring.toOpen")}
+              <span className={g.muted}>{` · ${t(one ? "gestore.open.bookableOne" : "gestore.open.bookable")}`}</span>
             </span>
           </div>
           <div className={g.stat}>
             <span className={g.statNumber}>{summary.excluded}</span>
             <span>
-              {t("delegation.recurring.gia-occupati")}
-              <span className={g.muted}>{` · ${t("delegation.recurring.esclusi-nessuna-modifica")}`}</span>
+              {t("gestore.recurring.excluded")}
+              <span className={g.muted}>{` · ${t("gestore.recurring.excludedSub")}`}</span>
             </span>
           </div>
-          <InfoNote>{t("delegation.recurring.le-modifiche-successive-riguarderann")}</InfoNote>
+          <InfoNote>{t("gestore.recurring.noRenew")}</InfoNote>
           <ActionButton disabled={confirm.isPending || summary.included === 0} onClick={() => confirm.mutate()}>
             {t("action.conferma-ricorrenza")}
           </ActionButton>
@@ -115,7 +129,7 @@ export function GestoreRecurring() {
   return (
     <GestoreFrame>
       <BackLink to="/gestore/calendario">{t("gestore.calendar.torna-al-calendario")}</BackLink>
-      <h1 className={page.title}>{t("delegation.recurring.affida-una-ricorrenza")}</h1>
+      <h1 className={page.title}>{t("action.apri-una-ricorrenza")}</h1>
       <form
         className={g.stack}
         onSubmit={(e) => {
@@ -156,10 +170,10 @@ export function GestoreRecurring() {
 
         <div className={g.pair}>
           <FieldBox label={`${t("delegation.recurring.periodo")} · ${t("delegation.from")}`}>
-            {(id) => <FieldInput id={id} type="date" value={periodFrom} onChange={(e) => setPeriodFrom(e.target.value)} />}
+            {(id) => <FieldInput id={id} type="date" value={periodFrom} onChange={(e) => { setServerTooLong(false); setPeriodFrom(e.target.value); }} />}
           </FieldBox>
-          <FieldBox label={`${t("delegation.recurring.periodo")} · ${t("delegation.to")}`}>
-            {(id) => <FieldInput id={id} type="date" value={periodTo} onChange={(e) => setPeriodTo(e.target.value)} />}
+          <FieldBox label={`${t("delegation.recurring.periodo")} · ${t("delegation.to")}`} error={periodError ? t("gestore.recurring.periodTooLong") : undefined}>
+            {(id) => <FieldInput id={id} type="date" value={periodTo} onChange={(e) => { setServerTooLong(false); setPeriodTo(e.target.value); }} />}
           </FieldBox>
         </div>
 
@@ -182,7 +196,7 @@ export function GestoreRecurring() {
           </ul>
         )}
 
-        <InfoNote>{t("delegation.recurring.il-riepilogo-prima-del-salvataggio-d")}</InfoNote>
+        <InfoNote>{t("gestore.recurring.summaryInfo")}</InfoNote>
         <ActionButton type="submit" disabled={!valid || check.isPending}>
           {t("action.controlla-le-occorrenze")}
         </ActionButton>

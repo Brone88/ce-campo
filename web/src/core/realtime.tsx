@@ -48,7 +48,6 @@ export function applyRealtimeEvent(qc: QueryClient, e: RealtimeEvent): void {
     case "calendar.updated":
       inv("gestore", "calendar");
       inv("gestore", "checks");
-      inv("gestore", "delegations");
       break;
     case "check.created":
     case "check.updated":

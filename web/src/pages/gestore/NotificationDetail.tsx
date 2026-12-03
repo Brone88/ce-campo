@@ -12,7 +12,9 @@ import { useGestoreBooking } from "./BookingDetail";
 import { CheckAnswer, checkAnswerKey, type AnswerGuard, type CheckOutcome } from "./CheckAnswer";
 import { useCheck } from "./checks";
 import g from "./Gestore.module.css";
+import { useAllStructures } from "./hooks";
 import { useNotificationsMenu } from "./menu";
+import { isGridSlot } from "./time";
 
 /** Lo slot cui il Calendario si àncora quando il dettaglio è caricato. */
 export type DetailTarget = { id: string; fieldId: string; startAt: string };
@@ -49,8 +51,11 @@ const undecided = (c: GestoreCheck) => c.status === "CHECKING" && new Date(c.sta
 /** Il passo di risposta di una verifica già letta: la usano il dettaglio (dopo averla fissata) e il dialog in diretta. */
 export function CheckCard({ check, dialog, onOutcome, guard }: { check: GestoreCheck; dialog?: boolean; onOutcome: (o: CheckOutcome) => void; guard?: AnswerGuard }) {
   const t = useCopy();
+  // «il sì vale solo per questo orario» se l'orario non è uno slot della griglia; struttura non ancora letta: testo da slot di griglia
+  const structure = useAllStructures().data.find((s) => s.structure.id === check.structureId)?.structure;
+  const offGrid = !!structure && !isGridSlot(check.startAt, check.endAt, structure);
   return (
-    <Card dialog={dialog} eyebrow={t("gestore.calendar.verifica-disponibilita")} item={check} title={`${check.structureName} · ${check.fieldName}`} body={t("gestore.calendar.il-campo-e-libero")}>
+    <Card dialog={dialog} eyebrow={t("gestore.calendar.verifica-disponibilita")} item={check} title={`${check.structureName} · ${check.fieldName}`} body={t(offGrid ? "gestore.calendar.il-campo-e-libero-orario" : "gestore.calendar.il-campo-e-libero")}>
       <CheckAnswer check={check} inline={dialog} onOutcome={onOutcome} guard={guard} />
     </Card>
   );

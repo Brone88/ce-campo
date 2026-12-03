@@ -12,15 +12,16 @@ import { Card, LoadError, Loading, ui } from "../ui";
 const STATE_MAP: Record<string, CellState> = {
   UNKNOWN: "unknown",
   CHECKING: "unknown",
-  VERIFIED_FREE: "verified",
-  DELEGATED_FREE: "delegated",
+  VERIFIED_FREE: "open",
+  DELEGATED_FREE: "open",
   BOOKED: "service",
   EXTERNAL_BUSY: "external",
   CLOSED: "closed",
   CONFLICT_REPORTED: "conflict",
 };
-const ALL_STATES = ["UNKNOWN", "CHECKING", "VERIFIED_FREE", "EXTERNAL_BUSY", "CLOSED", "DELEGATED_FREE", "BOOKED", "CONFLICT_REPORTED"] as const;
-const stateKey = (s: string) => `adm.av.${s}` as CopyKey;
+const ALL_STATES = ["UNKNOWN", "CHECKING", "VERIFIED_FREE", "EXTERNAL_BUSY", "CLOSED", "BOOKED", "CONFLICT_REPORTED"] as const;
+// DELEGATED_FREE può comparire ancora nei dati grezzi (osservazioni precedenti alla migrazione): si legge «Aperto»
+const stateKey = (s: string) => `adm.av.${s === "DELEGATED_FREE" ? "VERIFIED_FREE" : s}` as CopyKey;
 
 /** Tab «Disponibilità»: sola lettura dei `slot_states` (nessuna azione di scrittura). */
 export function Availability({ structureId }: { structureId: string }) {

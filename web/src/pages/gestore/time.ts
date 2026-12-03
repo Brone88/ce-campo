@@ -68,6 +68,19 @@ export const toMinutes = (time: string): number => {
 };
 
 /**
+ * Un orario è uno slot della griglia se dura 90 minuti, parte a `apertura + k·90'` nel suo giorno locale e finisce entro la chiusura.
+ * (Nelle due notti del cambio d'ora una griglia che parte prima delle 02:00 può essere letta male: accettato.)
+ */
+export function isGridSlot(startAt: string, endAt: string, structure: { openingTime: string; closingTime: string; timezone: string }): boolean {
+  if (new Date(endAt).getTime() - new Date(startAt).getTime() !== 90 * 60_000) return false;
+  const start = toMinutes(localParts(startAt, structure.timezone).time);
+  const opening = toMinutes(structure.openingTime);
+  // una chiusura a mezzanotte è la fine della giornata
+  const closing = toMinutes(structure.closingTime) || 1440;
+  return start >= opening && (start - opening) % 90 === 0 && start + 90 <= closing;
+}
+
+/**
  * Indirizzo del Calendario su campo, giorno e vista (`settimana`); i parametri vuoti non compaiono.
  * `/gestore/calendario` se non c'è niente.
  */

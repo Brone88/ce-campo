@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { Checklist } from "./Checklist";
 import { mockFetch, err, renderAdmin, type Call } from "./testing";
 import { readFilters, toParams } from "./report";
+import { Availability } from "./tabs/Availability";
 import { Fields } from "./tabs/Fields";
 import { untilParts } from "./tabs/Cancellation";
 import { AdminLogin } from "../pages/admin/AdminLogin";
@@ -588,6 +589,34 @@ describe("campi della struttura (admin)", () => {
     await user.click(within(dialog).getByLabelText(/Campo preferito per il calcio a 7/));
     await user.click(within(dialog).getByRole("button", { name: "Salva campo" }));
     await waitFor(() => expect(last(calls, "PATCH", `/admin/api/fields/${fid}`)?.body).toMatchObject({ preferred: false }));
+  });
+});
+
+describe("disponibilità (admin, Trello #103)", () => {
+  const sid = "11111111-1111-4111-8111-111111111111";
+  const slot = (h: number, state: string, source: string | null) => ({ startAt: `2026-12-03T${String(h).padStart(2, "0")}:00:00.000Z`, endAt: `2026-12-03T${String(h + 1).padStart(2, "0")}:00:00.000Z`, state, checking: false, symbol: "", source, declaredAt: iso, version: 1, bookingCode: null });
+
+  test("VERIFIED_FREE e DELEGATED_FREE (anche nelle osservazioni grezze) si leggono «Aperto»; la legenda ha un solo «Aperto» e nessun «Affidato»; la colonna Fonte resta", async () => {
+    mockFetch({
+      ...ME,
+      [`GET /admin/api/structures/${sid}/availability`]: {
+        date: "2026-12-03",
+        timezone: "Europe/Rome",
+        fields: [{ fieldId: "22222222-2222-4222-8222-222222222222", fieldName: "Campo 1", footballType: 5, slots: [slot(8, "VERIFIED_FREE", "check"), slot(9, "DELEGATED_FREE", "delegation")] }],
+        latestObservations: [{ fieldName: "Campo 1", source: "delegation", startAt: iso, endAt: iso, at: iso, state: "DELEGATED_FREE" }],
+      },
+    });
+    renderAdmin(<Availability structureId={sid} />, { path: "/", route: "/" });
+    await screen.findByText("Dettaglio delle finestre");
+    // legenda, due righe del dettaglio, una osservazione recente: «Aperto» ovunque
+    const open = screen.getAllByText("Aperto");
+    expect(open.length).toBeGreaterThanOrEqual(4);
+    const legend = screen.getAllByRole("listitem").filter((li) => li.textContent === "Aperto");
+    expect(legend).toHaveLength(1);
+    expect(screen.queryByText(/Affidato/)).toBeNull();
+    expect(screen.queryByText(/Libero segnalato/)).toBeNull();
+    expect(screen.getAllByText("Fonte", { selector: "th" }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("delegation").length).toBeGreaterThanOrEqual(2);
   });
 });
 

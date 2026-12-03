@@ -1,6 +1,6 @@
 /**
  * Dati condivisi dalle schermate del gestore. Le chiavi di query coincidono con quelle invalidate dal canale
- * realtime (core/realtime): ["gestore","checks" | "calendar" | "bookings" | "delegations", ...].
+ * realtime (core/realtime): ["gestore","checks" | "calendar" | "bookings", ...].
  */
 import { useCallback, useSyncExternalStore } from "react";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
@@ -11,7 +11,6 @@ import { useMe } from "../../core/session";
 export const GK = {
   checks: ["gestore", "checks"] as const,
   bookings: ["gestore", "bookings"] as const,
-  delegations: ["gestore", "delegations"] as const,
   calendar: ["gestore", "calendar"] as const,
   notices: (id: string | undefined) => ["gestore", "notices", id] as const,
   structure: (id: string | undefined) => ["gestore", "structure", id] as const,

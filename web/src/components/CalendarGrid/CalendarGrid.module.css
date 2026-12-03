@@ -5,14 +5,9 @@
   color: var(--color-muted);
 }
 
-.verified {
+.open {
   background: #e8f4d7;
   color: #42672b;
-}
-
-.delegated {
-  background: var(--color-lime);
-  color: var(--color-primary);
 }
 
 .service {

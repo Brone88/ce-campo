@@ -186,7 +186,7 @@ export const generated = {
   "gestore.home.quanto-abbiamo-libero-sabato-pomerig": "Quanto abbiamo libero sabato pomeriggio? ↗",
   "gestore.home.emptyEyebrow": "AL CALENDARIO PENSO IO",
   "gestore.home.emptyTitle": "Che variazione segniamo?",
-  "gestore.home.emptyLede": "Dimmi cosa è occupato o cosa mi affidi. Ti chiedo conferma e aggiorno il calendario.",
+  "gestore.home.emptyLede": "Dimmi cosa è occupato, chiuso o aperto. Ti chiedo conferma e aggiorno il calendario.",
   "gestore.home.comunica-una-variazione": "Comunica una variazione…",
   "gestore.home.scrivi-a-agentname": "Scrivi {alAgent}",
   "gestore.home.x-2": "®",

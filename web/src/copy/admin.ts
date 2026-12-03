@@ -300,10 +300,9 @@ export const adminCopy = {
   "adm.av.small": "Vista in sola consultazione. Nessuna azione per dichiarare arbitrariamente libero un campo.",
   "adm.av.UNKNOWN": "Sconosciuto",
   "adm.av.CHECKING": "Verifica in corso",
-  "adm.av.VERIFIED_FREE": "Libero segnalato · da riconfermare",
+  "adm.av.VERIFIED_FREE": "Aperto",
   "adm.av.EXTERNAL_BUSY": "Occupato rilevato",
   "adm.av.CLOSED": "Chiuso",
-  "adm.av.DELEGATED_FREE": "Affidato {alAgent}",
   "adm.av.BOOKED": "Prenotato {serviceName}",
   "adm.av.CONFLICT_REPORTED": "Problema segnalato",
   "adm.av.sourceBooking": "Prenotazione", // TODO(copy:adm)

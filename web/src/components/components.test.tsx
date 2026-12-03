@@ -265,15 +265,15 @@ describe("CalendarGrid", () => {
     expect(cells[1]).toHaveAttribute("aria-pressed", "true");
   });
 
-  test("ogni stato occupato si seleziona con clic, Spazio e Invio e tiene il proprio simbolo; l'affidato no", async () => {
+  test("ogni stato occupato si seleziona con clic, Spazio e Invio e tiene il proprio simbolo", async () => {
     const user = userEvent.setup();
     const occupied: CellState[] = ["service", "external", "closed", "conflict"];
     const cols = occupied.map((s) => ({ id: s, label: s }));
     const one = [{ id: "1", label: "10:00" }];
-    const st: Record<string, CellState> = { ...Object.fromEntries(occupied.map((s) => [cellKey(s, "1"), s])), [cellKey("deleg", "1")]: "delegated" };
+    const st: Record<string, CellState> = { ...Object.fromEntries(occupied.map((s) => [cellKey(s, "1"), s])) };
     function H() {
       const [sel, setSel] = useState<ReadonlySet<string>>(new Set());
-      return <CalendarGrid columns={[...cols, { id: "deleg", label: "deleg" }]} rows={one} states={st} selected={sel} onSelectionChange={setSel} />;
+      return <CalendarGrid columns={cols} rows={one} states={st} selected={sel} onSelectionChange={setSel} />;
     }
     renderWithApp(<H />);
     for (const s of occupied) {
@@ -292,10 +292,14 @@ describe("CalendarGrid", () => {
       await user.keyboard("{Enter}");
       expect(cell).toHaveAttribute("aria-pressed", "false");
     }
-    const deleg = screen.getByRole("button", { name: /^deleg 10:00/ });
-    expect(deleg).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(deleg);
-    expect(deleg).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("la legenda ha sei stati e «✓ Aperto» al posto di verificato e affidato", () => {
+    renderWithApp(<CalendarGrid columns={columns} rows={rows} states={{}} />);
+    const items = screen.getAllByRole("listitem").map((li) => li.textContent);
+    expect(items).toHaveLength(6);
+    expect(items).toContain("✓ Aperto");
+    expect(items.join(" ")).not.toMatch(/Verificato|Affidato/);
   });
 
   test("readOnly: celle non interattive (né pulsanti né tab stop), legenda condivisa", () => {
@@ -318,7 +322,7 @@ describe("CalendarGrid", () => {
     function DayHarness({ endedKeys }: { endedKeys?: ReadonlySet<string> }) {
       const [days, setDays] = useState<ReadonlySet<string>>(new Set());
       const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
-      const dayStates: Record<string, CellState> = { [cellKey("a", "1")]: "verified", [cellKey("a", "2")]: "service", [cellKey("b", "1")]: "closed" };
+      const dayStates: Record<string, CellState> = { [cellKey("a", "1")]: "open", [cellKey("a", "2")]: "service", [cellKey("b", "1")]: "closed" };
       return (
         <CalendarGrid
           columns={columns}
@@ -353,7 +357,7 @@ describe("CalendarGrid", () => {
     test("tastiera: ArrowUp dalla prima riga raggiunge l'intestazione, ArrowDown torna, Spazio attiva", async () => {
       const user = userEvent.setup();
       renderWithApp(<DayHarness />);
-      const first = screen.getByRole("button", { name: "A 10:00 Verificato" });
+      const first = screen.getByRole("button", { name: "A 10:00 Aperto" });
       first.focus();
       fireEvent.keyDown(first, { key: "ArrowUp" });
       const head = screen.getByRole("button", { name: "A: tutto il giorno" });
@@ -372,7 +376,7 @@ describe("CalendarGrid", () => {
     test("in un giorno selezionato ogni cella si toglie e si rimette (niente dettaglio); il segno c'è solo sugli stati liberi", () => {
       renderWithApp(<DayHarness />);
       fireEvent.click(screen.getByRole("button", { name: "A: tutto il giorno" }));
-      const verified = screen.getByRole("button", { name: "A 10:00 Verificato" });
+      const verified = screen.getByRole("button", { name: "A 10:00 Aperto" });
       const booked = screen.getByRole("button", { name: /A 11:00/ });
       expect(verified.querySelector("svg")).not.toBeNull();
       expect(booked.querySelector("svg")).toBeNull();
@@ -396,11 +400,11 @@ describe("CalendarGrid", () => {
       const head = screen.getByRole("button", { name: "A: tutto il giorno" });
       fireEvent.click(head);
       expect(head).toHaveAttribute("aria-pressed", "true");
-      fireEvent.click(screen.getByRole("button", { name: "A 10:00 Verificato" }));
+      fireEvent.click(screen.getByRole("button", { name: "A 10:00 Aperto" }));
       expect(head).toHaveAttribute("aria-pressed", "mixed");
       fireEvent.click(head);
       expect(head).toHaveAttribute("aria-pressed", "true");
-      expect(screen.getByRole("button", { name: "A 10:00 Verificato" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "A 10:00 Aperto" })).toHaveAttribute("aria-pressed", "true");
       fireEvent.click(head);
       expect(head).toHaveAttribute("aria-pressed", "false");
     });
@@ -408,7 +412,7 @@ describe("CalendarGrid", () => {
     test("celle finite di un giorno selezionato: non si toccano e tengono l'anello", () => {
       renderWithApp(<DayHarness endedKeys={new Set([cellKey("a", "1")])} />);
       fireEvent.click(screen.getByRole("button", { name: "A: tutto il giorno" }));
-      const ended = screen.getByRole("button", { name: "A 10:00 Verificato" });
+      const ended = screen.getByRole("button", { name: "A 10:00 Aperto" });
       expect(ended).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(ended);
       expect(ended).toHaveAttribute("aria-pressed", "true");
@@ -424,29 +428,11 @@ describe("CalendarGrid", () => {
       expect(onColumnToggle).not.toHaveBeenCalled();
     });
 
-    test("selectableKeys: una cella affidata entra nella selezione, tenendo il simbolo; headLabel è solo il testo del pulsante", () => {
-      const onSelectionChange = vi.fn();
-      const key = cellKey("b", "1");
-      renderWithApp(
-        <CalendarGrid
-          columns={[{ id: "a", label: "Campo 1", name: "Lunedì", headLabel: "Tutto il giorno" }, columns[1]!]}
-          rows={rows}
-          states={{ [key]: "delegated" }}
-          selected={new Set([key])}
-          onSelectionChange={onSelectionChange}
-          selectableKeys={new Set([key])}
-          onColumnToggle={vi.fn()}
-        />,
-      );
+    test("headLabel è solo il testo del pulsante: il nome resta quello della colonna", () => {
+      renderWithApp(<CalendarGrid columns={[{ id: "a", label: "Campo 1", name: "Lunedì", headLabel: "Tutto il giorno" }, columns[1]!]} rows={rows} states={{}} onColumnToggle={vi.fn()} />);
       const head = screen.getByRole("button", { name: "Lunedì: tutto il giorno" });
       expect(head).toHaveTextContent("Tutto il giorno");
       expect(screen.getByRole("button", { name: /Campo 1 10:00/ })).toBeInTheDocument();
-      const closed = screen.getByRole("button", { name: /B 10:00/ });
-      expect(closed).toHaveAttribute("aria-pressed", "true");
-      expect(closed).toHaveAttribute("aria-disabled", "false");
-      expect(closed).toHaveTextContent("✦");
-      fireEvent.click(closed);
-      expect(onSelectionChange).toHaveBeenCalledWith(new Set());
     });
 
     test("senza onColumnToggle, e in sola lettura, l'intestazione resta un testo", () => {

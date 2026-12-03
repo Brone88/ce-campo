@@ -449,7 +449,15 @@ export const ClosurePreviewResponseSchema = z.object({
 });
 export const ClosureReopenResponseSchema = z.object({ status: z.string() });
 
-export const ExternalEventResponseSchema = z.object({ status: z.string(), eventId: z.string().optional(), conflictBookingIds: z.array(z.string()) });
+export const ExternalEventResponseSchema = z.object({
+  status: z.string(),
+  eventId: z.string().optional(),
+  conflictBookingIds: z.array(z.string()),
+  /** Slot resi Aperti da un accorciamento (PATCH con `open`). */
+  openedSlots: z.number().optional(),
+});
+/** Esito di DELETE /external-events/:id: con `?open=1` dice quanti slot sono tornati Aperti. */
+export const ExternalEventReleaseResponseSchema = z.object({ status: z.string(), openedSlots: z.number().optional() });
 export const ExternalEventsBatchResponseSchema = z.object({ status: z.string(), eventIds: z.array(z.string()), conflictBookingIds: z.array(z.string()) });
 
 export const DelegationPreviewResponseSchema = z.object({
@@ -468,6 +476,7 @@ export const DelegationCreatedResponseSchema = z.object({
   status: z.string().optional(),
   cancelledBookingIds: z.array(z.string()).optional(),
 });
+export type DelegationCreatedResponse = z.infer<typeof DelegationCreatedResponseSchema>;
 export const DelegationsResponseSchema = z.object({
   delegations: z.array(z.object({ id: z.string(), structureId: z.string(), kind: z.enum(["single", "multiple", "recurring"]), status: z.enum(["active", "revoked"]), rule: z.unknown(), createdAt: iso, revokedAt: iso.nullable(), includedSlots: z.number() })),
 });

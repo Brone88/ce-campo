@@ -38,7 +38,7 @@ function useDaysRow() {
   };
 }
 
-const dayCount = (first: string, last: string) => {
+export const dayCount = (first: string, last: string) => {
   // senza tetto: i giorni si contano dalle date, non scorrendoli
   const ms = (ymd: string) => Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(5, 7)) - 1, Number(ymd.slice(8, 10)));
   return Math.round((ms(last) - ms(first)) / 86_400_000) + 1;
@@ -203,7 +203,7 @@ interface ReopenDialogProps {
   onDone?: () => void;
 }
 
-/** Trello #82: «Riapri la struttura» — toglie la chiusura di tutti i campi negli intervalli scelti. */
+/** Trello #82 / #103: «Riapri la struttura» — usata dal dettaglio di una chiusura di tutta la struttura; toglie la chiusura di tutti i campi negli intervalli scelti. */
 export function ReopenDialog({ structureId, days, slotRanges, reason, tz, onClose, onDone }: ReopenDialogProps) {
   const t = useCopy();
   const toast = useToast();
@@ -213,7 +213,7 @@ export function ReopenDialog({ structureId, days, slotRanges, reason, tz, onClos
   const ranges: Range[] = [...days.map((d) => ({ from: d.from, to: d.to })), ...slotRanges].sort((a, b) => a.from.localeCompare(b.from));
 
   const reopen = useMutation({
-    mutationFn: () => api.gestore.reopenClosure({ structureId, ranges }),
+    mutationFn: () => api.gestore.reopenClosure({ structureId, ranges, open: true }),
     onSuccess: (r) => {
       // niente da riaprire: il calendario era già così
       toast(r.status === "duplicate" ? t("gestore.release.il-calendario-e-gia-aggiornato") : t("gestore.reopen.done"));
@@ -246,6 +246,7 @@ export function ReopenDialog({ structureId, days, slotRanges, reason, tz, onClos
         ))}
         {reason && <FieldBox label={t("conflict.reasonLabel")} value={reason} />}
         <InfoNote>{t("gestore.reopen.info")}</InfoNote>
+        <InfoNote>{t("gestore.release.openWarning")}</InfoNote>
         <InfoNote>{t("gestore.closure.allFields")}</InfoNote>
       </div>
     </Dialog>

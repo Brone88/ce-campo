@@ -142,11 +142,15 @@ describe("dettaglio evento: «Torna al calendario»", () => {
   test("dopo la liberazione niente link, e «Apri calendario» va allo stesso indirizzo (anche se l'evento non c'è più)", async () => {
     const ev = eventAt("2026-11-12");
     let deleted = false;
-    stubFetch(gestoreApi({ events: () => (deleted ? [] : [ev]), extra: (url, init) => (init?.method === "DELETE" && url.includes("/external-events/") ? ((deleted = true), { status: "applied" }) : undefined) }));
+    const f = stubFetch(gestoreApi({ events: () => (deleted ? [] : [ev]), extra: (url, init) => (init?.method === "DELETE" && url.includes("/external-events/") ? ((deleted = true), { status: "applied" }) : undefined) }));
     renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12&vista=settimana`);
     fireEvent.click(await screen.findByRole("button", { name: "Gestisci disdetta" }));
     fireEvent.click(screen.getByRole("button", { name: "Libera questo evento" }));
     expect(await screen.findByText("Il calendario è già aggiornato.")).toBeInTheDocument();
+    // senza `openedSlots` nessuno slot è tornato aperto
+    expect(screen.getByRole("heading", { name: "Evento liberato" })).toBeInTheDocument();
+    const del = f.mock.calls.find(([, i]) => (i as RequestInit | undefined)?.method === "DELETE")!;
+    expect(String(del[0]).endsWith(`/external-events/${ev.id}?open=1`)).toBe(true);
     expect(screen.queryByRole("link", { name: BACK })).toBeNull();
     expect(screen.getByRole("link", { name: "Apri calendario" })).toHaveAttribute("href", `/gestore/calendario?campo=${FIELD}&giorno=2026-11-12&vista=settimana`);
   });
@@ -162,10 +166,13 @@ describe("dettaglio evento: «Torna al calendario»", () => {
 
   test("«Riapri la struttura» riporta al Calendario con la vista", async () => {
     const ev = eventAt("2026-11-12", { kind: "closed", structureWide: true, wholeDay: true, note: "Ferie" });
-    stubFetch(gestoreApi({ events: [ev], extra: (url) => (url.endsWith("/closures/reopen") ? { status: "applied" } : url.endsWith("/closures/preview") ? { bookings: [] } : undefined) }));
+    const f = stubFetch(gestoreApi({ events: [ev], extra: (url) => (url.endsWith("/closures/reopen") ? { status: "applied" } : url.endsWith("/closures/preview") ? { bookings: [] } : undefined) }));
     renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12&vista=settimana`);
     fireEvent.click(await screen.findByRole("button", { name: "Riapri la struttura" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Riapri la struttura" }));
+    await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).endsWith("/closures/reopen"))).toBe(true));
+    const reopen = f.mock.calls.find(([u]) => String(u).endsWith("/closures/reopen"))!;
+    expect(JSON.parse(String((reopen[1] as RequestInit).body))).toMatchObject({ open: true });
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(`/gestore/calendario?campo=${FIELD}&giorno=2026-11-12&vista=settimana`));
   });
 });
@@ -263,6 +270,22 @@ describe("pagine di variazione: «Torna alla prenotazione»", () => {
 
 describe("ricorrenza", () => {
   const recurring = <Route path="/gestore/ricorrenza" element={<GestoreRecurring />} />;
+  const slotsOf = (n: number) => Array.from({ length: n }, (_, i) => ({ fieldId: FIELD, startAt: `2026-11-1${3 + i}T17:00:00.000Z`, endAt: `2026-11-1${3 + i}T18:00:00.000Z`, status: "included" }));
+  const api = (o: { preview?: () => unknown; post?: () => unknown } = {}): Handler => (url, init) => {
+    if (url.includes("/api/me")) return me;
+    if (url.includes("/api/gestore/structure")) return { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
+    if (url.endsWith("/delegations/preview")) return o.preview ? o.preview() : { included: 3, excluded: 1, slots: slotsOf(1) };
+    if (init?.method === "POST" && url.endsWith("/api/gestore/delegations")) return o.post ? o.post() : { delegationId: uuid(9), status: "applied", preview: { included: 3, excluded: 1, slots: [] } };
+    return undefined;
+  };
+  const err = (status: number, error: string) => new Promise<Response>((r) => r(new Response(JSON.stringify({ error }), { status })));
+  const bodyOf = (c: unknown[]) => JSON.parse(String((c[1] as RequestInit).body));
+  const check = async () => {
+    const b = await screen.findByRole("button", { name: "Controlla le occorrenze" });
+    await waitFor(() => expect(b).toBeEnabled());
+    return b;
+  };
+  const previews = (f: ReturnType<typeof stubFetch>) => f.mock.calls.filter(([u]) => String(u).endsWith("/delegations/preview"));
 
   test("il modulo ha «Torna al calendario» prima del titolo; il riepilogo non ha nessun link di ritorno", async () => {
     stubFetch((url) => {
@@ -281,5 +304,80 @@ describe("ricorrenza", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Riepilogo ricorrenza" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: BACK })).toBeNull();
     expect(screen.getByRole("button", { name: "Modifica eccezioni" })).toBeInTheDocument();
+  });
+
+  test("#103: titolo «Apri una ricorrenza», nota in fondo; riepilogo con i tre numeri e i testi nuovi; l'anteprima e la conferma non portano overwrite", async () => {
+    const f = stubFetch(api());
+    renderAt(<><Route path="/gestore/ricorrenza" element={<GestoreRecurring />} /><Route path="/gestore/calendario" element={<p>PAGINA CALENDARIO</p>} /></>, "/gestore/ricorrenza");
+    expect(await screen.findByRole("heading", { level: 1, name: "Apri una ricorrenza" })).toBeInTheDocument();
+    expect(screen.getByText("Il riepilogo prima del salvataggio distingue gli slot da aprire e quelli esclusi.")).toBeInTheDocument();
+    fireEvent.click(await check());
+    expect(await screen.findByText("Slot nel perimetro")).toBeInTheDocument();
+    expect(screen.getByText("Slot da aprire")).toBeInTheDocument();
+    expect(screen.getByText(/AgenteProva può prenotarli subito, senza chiederti conferma\./)).toBeInTheDocument();
+    expect(screen.getByText("Esclusi")).toBeInTheDocument();
+    expect(screen.getByText(/Già aperti, occupati, chiusi o prenotati: nessuna modifica/)).toBeInTheDocument();
+    expect(screen.getByText("La ricorrenza non si rinnova da sola e non si annulla in blocco.")).toBeInTheDocument();
+    expect(screen.getAllByText(/^[0-9]+$/).map((n) => n.textContent)).toEqual(["4", "3", "1"]);
+    fireEvent.click(screen.getByRole("button", { name: "Conferma ricorrenza" }));
+    expect(await screen.findByText("PAGINA CALENDARIO")).toBeInTheDocument();
+    expect(await screen.findByText("Slot aperti")).toBeInTheDocument();
+    const post = f.mock.calls.find(([u, i]) => String(u).endsWith("/api/gestore/delegations") && (i as RequestInit).method === "POST")!;
+    expect(bodyOf(post)).not.toHaveProperty("overwrite");
+    expect(bodyOf(previews(f)[0]!)).not.toHaveProperty("overwrite");
+    expect(bodyOf(post)).toMatchObject({ kind: "recurring", fieldId: FIELD });
+  });
+
+  test("#103: con un solo slot il testo è al singolare e il toast dice «Slot aperto»", async () => {
+    stubFetch(api({ preview: () => ({ included: 1, excluded: 0, slots: slotsOf(1) }), post: () => ({ delegationId: uuid(9), status: "applied", preview: { included: 1, excluded: 0, slots: [] } }) }));
+    renderAt(<><Route path="/gestore/ricorrenza" element={<GestoreRecurring />} /><Route path="/gestore/calendario" element={<p>PAGINA CALENDARIO</p>} /></>, "/gestore/ricorrenza");
+    fireEvent.click(await check());
+    expect(await screen.findByText(/AgenteProva può prenotarlo subito, senza chiederti conferma\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Conferma ricorrenza" }));
+    expect(await screen.findByText("Slot aperto")).toBeInTheDocument();
+  });
+
+  test("#103: più di 400 giorni: errore sul campo «Al» e nessuna richiesta; 400 giorni vanno bene", async () => {
+    const f = stubFetch(api());
+    renderAt(recurring, "/gestore/ricorrenza");
+    await check();
+    fireEvent.change(screen.getByLabelText("Periodo · Al"), { target: { value: "2027-12-16" } });
+    expect(await screen.findByText("Scegli un periodo di 400 giorni al massimo.")).toBeInTheDocument();
+    const b = screen.getByRole("button", { name: "Controlla le occorrenze" });
+    expect(b).toBeDisabled();
+    fireEvent.click(b);
+    expect(previews(f)).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText("Periodo · Al"), { target: { value: "2027-12-15" } });
+    expect(screen.queryByText("Scegli un periodo di 400 giorni al massimo.")).toBeNull();
+    expect(b).toBeEnabled();
+  });
+
+  test("#103: 422 period_too_long sull'anteprima: lo stesso errore sul campo; 422 nothing_to_open: toast «Nessuno slot da aprire.»", async () => {
+    stubFetch(api({ preview: () => err(422, "period_too_long") }));
+    const first = renderAt(recurring, "/gestore/ricorrenza");
+    fireEvent.click(await check());
+    expect(await screen.findByText("Scegli un periodo di 400 giorni al massimo.")).toBeInTheDocument();
+    first.unmount();
+    stubFetch(api({ preview: () => err(422, "nothing_to_open") }));
+    renderAt(recurring, "/gestore/ricorrenza");
+    fireEvent.click(await check());
+    expect(await screen.findByText("Nessuno slot da aprire.")).toBeInTheDocument();
+  });
+
+  test("#103: sulla conferma 422 nothing_to_open, 422 period_too_long e un errore generico hanno ciascuno il proprio toast", async () => {
+    for (const [post, text] of [
+      [() => err(422, "nothing_to_open"), "Nessuno slot da aprire."],
+      [() => err(422, "period_too_long"), "Scegli un periodo di 400 giorni al massimo."],
+      [() => err(409, "key_reused"), "Qualcosa non ha funzionato. Riprova."],
+      [() => err(500, "boom"), "Qualcosa non ha funzionato. Riprova."],
+    ] as const) {
+      stubFetch(api({ post }));
+      const { unmount } = renderAt(recurring, "/gestore/ricorrenza");
+      fireEvent.click(await check());
+      fireEvent.click(await screen.findByRole("button", { name: "Conferma ricorrenza" }));
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      unmount();
+      vi.unstubAllGlobals();
+    }
   });
 });
