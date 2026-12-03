@@ -15,6 +15,7 @@ import {
   DelegationSpecSchema,
   ExternalEventPatchSchema,
   ExternalEventSchema,
+  ExternalEventsBatchSchema,
   FieldInputSchema,
   FieldPatchSchema,
   GestoreChannelsUpdateSchema,
@@ -47,6 +48,7 @@ import {
   previewClosure,
   previewDelegation,
   recordExternalEvent,
+  recordExternalEvents,
   removeBookingNote,
   requestMove,
   updateExternalEvent,
@@ -121,7 +123,7 @@ function domainResult(res: import("express").Response, r: { status: string; reas
   if (r.status === "applied" || r.status === "duplicate") return res.status(200).json({ ...extra, status: r.status });
   if (r.status === "stale") return res.status(409).json({ error: "stale", ...extra });
   const reason = r.reason ?? "rejected";
-  const code = reason === "forbidden" ? 403 : reason === "not_found" || reason === "field_not_found" ? 404 : reason === "booking_not_active" || reason === "held_by_move_request" ? 409 : 422;
+  const code = reason === "forbidden" ? 403 : reason === "not_found" || reason === "field_not_found" ? 404 : reason === "booking_not_active" || reason === "held_by_move_request" || reason === "preview_changed" || reason === "preview_required" || reason === "slot_booked" ? 409 : 422;
   return res.status(code).json({ error: reason });
 }
 
@@ -390,6 +392,7 @@ export function gestoreRouter(opts: AppOptions): Router {
       reason: b.reason,
       fieldId: b.fieldId,
       ifUnanswered: b.ifUnanswered,
+      ifUnbooked: b.ifUnbooked,
       actor: actorOf(req),
       idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
     });
@@ -413,11 +416,31 @@ export function gestoreRouter(opts: AppOptions): Router {
       to: new Date(b.to),
       kind: b.kind,
       note: b.note,
+      ifUnbooked: b.ifUnbooked,
       actor: actorOf(req),
       idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
     });
     if (out.status === "applied" || out.status === "duplicate") {
       return void res.status(201).json({ status: out.status, eventId: out.eventId, conflictBookingIds: out.conflictBookingIds ?? [] });
+    }
+    domainResult(res, out);
+  });
+
+  /** Piu intervalli di un campo in una sola operazione (selezione del calendario): tutti o nessuno. */
+  r.post("/external-events/batch", async (req, res) => {
+    const b = parse(ExternalEventsBatchSchema, req.body);
+    const sid = assertOwned(req, await fieldStructure(b.fieldId));
+    const out = await recordExternalEvents({
+      structureId: sid,
+      fieldId: b.fieldId,
+      ranges: b.ranges.map((x) => ({ from: new Date(x.from), to: new Date(x.to) })),
+      note: b.note,
+      ifUnbooked: b.ifUnbooked,
+      actor: actorOf(req),
+      idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
+    });
+    if (out.status === "applied" || out.status === "duplicate") {
+      return void res.status(201).json({ status: out.status, eventIds: out.eventIds ?? [], conflictBookingIds: out.conflictBookingIds ?? [] });
     }
     domainResult(res, out);
   });
@@ -441,6 +464,7 @@ export function gestoreRouter(opts: AppOptions): Router {
       to: b.to ? new Date(b.to) : ev.endAt,
       kind: b.kind ?? ev.kind,
       note: b.note ?? cleanEventNote(ev.source, ev.note) ?? undefined,
+      ifUnbooked: b.ifUnbooked,
       actor,
     };
     if (!(next.from < next.to)) throw httpError(422, "invalid_interval");
@@ -465,6 +489,7 @@ export function gestoreRouter(opts: AppOptions): Router {
       structureId: sid,
       ranges: rangesOf(b),
       note: b.note,
+      previewToken: b.previewToken,
       actor: actorOf(req),
       idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
     });
@@ -480,7 +505,10 @@ export function gestoreRouter(opts: AppOptions): Router {
     const sid = assertOwned(req, b.structureId);
     const out = await previewClosure({ structureId: sid, ranges: rangesOf(b), actor: actorOf(req) });
     if (out.status !== "applied") return void domainResult(res, out);
-    res.json({ bookings: (out.bookings ?? []).map((x) => ({ ...x, startAt: x.startAt.toISOString(), endAt: x.endAt.toISOString() })) });
+    res.json({
+      bookings: (out.bookings ?? []).map(({ fieldId: _fieldId, ...x }) => ({ ...x, startAt: x.startAt.toISOString(), endAt: x.endAt.toISOString() })),
+      previewToken: out.previewToken,
+    });
   });
 
   r.post("/closures/reopen", async (req, res) => {

@@ -25,6 +25,8 @@ export interface AnswerCheckInput {
   fieldOrd?: number;
   /** For "no": do not retract a «sì» already given (answer `stale`, reason `yes_given`). Ignored for "yes". */
   ifUnanswered?: boolean;
+  /** For "no": refuse (`rejected`, reason `slot_booked`, nothing written, key not used up) when a booking is on the interval the «no» would busy. Ignored for "yes". */
+  ifUnbooked?: boolean;
   actor: Actor;
   idempotencyKey?: string;
 }

@@ -162,7 +162,36 @@ describe("verifica di disponibilità", () => {
     expect(body).toMatchObject({ answer: "no", reason: "maintenance", ifUnanswered: true });
     expect(new Date(body.busyFrom).toISOString()).toBe(check.startAt);
     expect(new Date(body.busyTo).toISOString()).toBe(check.endAt);
+    expect(body).toHaveProperty("ifUnbooked", true);
     await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "applied", answer: "no" }));
+  });
+
+  test("#103: «No, occupato» con l'intervallo sopra una prenotazione (409 slot_booked): testo nel modulo, il modulo resta coi valori, nessun esito; si può accorciare e riprovare", async () => {
+    let n = 0;
+    const f = stubFetch((url) => (url.includes("/answer") ? (n++ === 0 ? new Response(JSON.stringify({ error: "slot_booked" }), { status: 409 }) : { status: "applied" }) : url.includes("/api/gestore/calendar") ? { slots: [], externalEvents: [] } : undefined));
+    const onOutcome = vi.fn();
+    renderApp(<CheckAnswer check={check} inline onOutcome={onOutcome} />);
+    fireEvent.click(screen.getByText("No, occupato"));
+    fireEvent.change(screen.getByLabelText("Alle"), { target: { value: "2026-11-12T23:30" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Manutenzione" }));
+    fireEvent.click(screen.getByText("Registra indisponibilità"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("In questo orario c'è una prenotazione. Controlla il calendario.");
+    expect(onOutcome).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Alle")).toHaveValue("2026-11-12T23:30");
+    expect(screen.getByRole("radio", { name: "Manutenzione" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.change(screen.getByLabelText("Alle"), { target: { value: "2026-11-12T21:30" } });
+    fireEvent.click(screen.getByText("Registra indisponibilità"));
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "applied", answer: "no" }));
+    expect(calls(f, "/answer")).toHaveLength(2);
+    expect(screen.queryByText("In questo orario c'è una prenotazione. Controlla il calendario.")).toBeNull();
+  });
+
+  test("#103: «No, occupato» fuori dal dialog (card): lo stesso testo nel modulo, non nel toast", async () => {
+    stubFetch((url) => (url.includes("/answer") ? new Response(JSON.stringify({ error: "slot_booked" }), { status: 409 }) : undefined));
+    renderApp(<CheckAnswer check={check} onOutcome={vi.fn()} />);
+    fireEvent.click(screen.getByText("No, occupato"));
+    fireEvent.click(screen.getByText("Registra indisponibilità"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("In questo orario c'è una prenotazione. Controlla il calendario.");
   });
 });
 
@@ -1465,6 +1494,89 @@ describe("chiusura della struttura (Trello #82)", () => {
     expect(screen.getByRole("button", { name: "Conferma chiusura" })).toBeEnabled();
   });
 
+  const CHANGED = "Le prenotazioni sono cambiate. Controlla l'elenco e conferma di nuovo.";
+  const openClosure = async () => {
+    fireEvent.click(await dayHead("Mercoledì 11 novembre"));
+    fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
+    return within(await screen.findByRole("dialog"));
+  };
+  const idemOf = (call: unknown[]) => new Headers((call[1] as RequestInit).headers).get("idempotency-key");
+  const closurePosts = (f: ReturnType<typeof stubFetch>) => f.mock.calls.filter(([u, i]) => String(u).endsWith("/closures") && (i as RequestInit).method === "POST");
+
+  test("#103: l'anteprima porta un token e la POST lo rimanda; senza token (server vecchio) la POST non ha la chiave", async () => {
+    const f = stubFetch(handler({ preview: () => ({ bookings: [booking9], previewToken: "t1" }), cancelled: [booking9.id] }));
+    renderApp(<GestoreCalendar />, { route: week });
+    let d = await openClosure();
+    await d.findByText("#CC-9 · Campo 1");
+    fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+    await screen.findByText("Struttura chiusa. 1 prenotazione annullata.");
+    expect(bodyOf(closurePost(f))).toMatchObject({ previewToken: "t1" });
+
+    vi.unstubAllGlobals();
+    const old = stubFetch(handler());
+    cleanup();
+    renderApp(<GestoreCalendar />, { route: week });
+    d = await openClosure();
+    await d.findByText("Nessuna prenotazione in questi orari.");
+    fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+    await screen.findByText("Struttura chiusa.");
+    expect(bodyOf(closurePost(old))).not.toHaveProperty("previewToken");
+  });
+
+  test.each(["preview_changed", "preview_required"])("#103: la POST risponde 409 %s: il dialog resta, l'avviso sotto il titolo, anteprima riletta, conferma spenta durante la lettura, nuovo token e nuova Idempotency-Key", async (code) => {
+    let previews = 0;
+    let release!: () => void;
+    const second = new Promise<Response>((res) => (release = () => res(new Response(JSON.stringify({ bookings: [booking9, { ...booking9, id: uuid(10), code: "CC-10" }], previewToken: "t2" }), { status: 200 }))));
+    let posts = 0;
+    const f = stubFetch(
+      handler({
+        preview: () => (++previews === 1 ? { bookings: [booking9], previewToken: "t1" } : (second as unknown)),
+        closePost: () => (++posts === 1 ? new Response(JSON.stringify({ error: code }), { status: 409 }) : { status: "applied", conflictBookingIds: [booking9.id, uuid(10)] }),
+      }),
+    );
+    renderApp(<GestoreCalendar />, { route: week });
+    const d = await openClosure();
+    await d.findByText("#CC-9 · Campo 1");
+    fireEvent.change(d.getByLabelText("Motivo (facoltativo)"), { target: { value: "Ferie" } });
+    fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+    expect(await d.findByRole("alert")).toHaveTextContent(CHANGED);
+    // l'avviso sta sotto il titolo, prima dell'elenco; il dialog e la nota restano
+    const title = d.getByRole("heading", { name: "Prenotazioni da annullare" });
+    expect(title.compareDocumentPosition(d.getByRole("alert")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(d.getByLabelText("Motivo (facoltativo)")).toHaveValue("Ferie");
+    await waitFor(() => expect(calls(f, "/closures/preview")).toHaveLength(2));
+    expect(d.getByRole("button", { name: "Conferma chiusura" })).toBeDisabled();
+    release();
+    await d.findByText("#CC-10 · Campo 1");
+    expect(d.getByRole("alert")).toHaveTextContent(CHANGED);
+    await waitFor(() => expect(d.getByRole("button", { name: "Conferma chiusura" })).toBeEnabled());
+    fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+    await screen.findByText("Struttura chiusa. 2 prenotazioni annullate.");
+    const [first, again] = closurePosts(f);
+    expect(bodyOf(first!)).toMatchObject({ previewToken: "t1" });
+    expect(bodyOf(again!)).toMatchObject({ previewToken: "t2", note: "Ferie" });
+    expect(idemOf(first!)).toBeTruthy();
+    expect(idemOf(again!)).toBeTruthy();
+    expect(idemOf(again!)).not.toBe(idemOf(first!));
+  });
+
+  test("#103: la POST risponde 500: toast «Qualcosa non ha funzionato.», nessun avviso, nessuna nuova anteprima, la stessa chiave", async () => {
+    let posts = 0;
+    const f = stubFetch(handler({ preview: () => ({ bookings: [booking9], previewToken: "t1" }), closePost: () => (++posts === 1 ? new Response(JSON.stringify({ error: "boom" }), { status: 500 }) : { status: "applied", conflictBookingIds: [] }) }));
+    renderApp(<GestoreCalendar />, { route: week });
+    const d = await openClosure();
+    await d.findByText("#CC-9 · Campo 1");
+    fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+    expect(await screen.findByText("Qualcosa non ha funzionato. Riprova.")).toBeInTheDocument();
+    expect(d.queryByRole("alert")).toBeNull();
+    expect(calls(f, "/closures/preview")).toHaveLength(1);
+    await waitFor(() => expect(d.getByRole("button", { name: "Conferma chiusura" })).toBeEnabled());
+    fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+    await screen.findByText("Struttura chiusa.");
+    const [first, again] = closurePosts(f);
+    expect(idemOf(again!)).toBe(idemOf(first!));
+  });
+
   test("più di cinque prenotazioni: cinque righe e «e altre 2»", async () => {
     const many = Array.from({ length: 7 }, (_, i) => ({ ...booking9, id: uuid(40 + i), code: `CC-${i}` }));
     stubFetch(handler({ bookings: many }));
@@ -1663,6 +1775,50 @@ describe("chiusura della struttura (Trello #82)", () => {
       const patches = () => calls(f, `/api/gestore/external-events/${ev.id}`).filter(([, i]) => (i as RequestInit).method === "PATCH");
       await waitFor(() => expect(patches()).toHaveLength(1));
       expect(bodyOf(patches()[0]!)).toHaveProperty("note", "");
+      expect(bodyOf(patches()[0]!)).toHaveProperty("ifUnbooked", true);
+    });
+
+    test("#103: la modifica che cade su una prenotazione (409 slot_booked): testo nel dialog, valori e dialog restano, calendario riletto", async () => {
+      const { GestoreEventDetail } = await import("./EventDetail");
+      const ev = eventAt("2026-11-12", { kind: "busy", source: "gestore", note: "Torneo" });
+      let patched = 0;
+      let finish!: () => void;
+      const second = new Promise<Response>((res) => (finish = () => res(new Response(JSON.stringify({ status: "applied", eventId: uuid(61) }), { status: 200 }))));
+      const f = stubFetch(handler({ events: [ev], extra: (url, init) => (init?.method === "PATCH" && url.includes("/external-events/") ? (patched++ === 0 ? new Response(JSON.stringify({ error: "slot_booked" }), { status: 409 }) : second) : undefined) }));
+      renderApp(<GestoreEventDetail />, { route: `/eventi/${ev.id}?campo=${uuid(3)}&giorno=2026-11-12`, path: "/eventi/:id" });
+      fireEvent.click(await screen.findByRole("button", { name: "Modifica evento" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      fireEvent.change(dialog.getByLabelText("Alle"), { target: { value: "2026-11-12T12:30" } });
+      fireEvent.change(dialog.getByLabelText("Nota"), { target: { value: "Torneo lungo" } });
+      const before = calls(f, "/api/gestore/calendar").length;
+      fireEvent.click(dialog.getByRole("button", { name: "Salva" }));
+      expect(await dialog.findByRole("alert")).toHaveTextContent("In questo orario c'è una prenotazione. Controlla il calendario.");
+      expect(screen.queryByText("Qualcosa non ha funzionato. Riprova.")).toBeNull();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(dialog.getByLabelText("Alle")).toHaveValue("2026-11-12T12:30");
+      expect(dialog.getByLabelText("Nota")).toHaveValue("Torneo lungo");
+      await waitFor(() => expect(calls(f, "/api/gestore/calendar").length).toBeGreaterThan(before));
+      // un altro tentativo con orari accorciati parte e il testo sparisce
+      fireEvent.change(dialog.getByLabelText("Alle"), { target: { value: "2026-11-12T10:30" } });
+      fireEvent.click(dialog.getByRole("button", { name: "Salva" }));
+      await waitFor(() => expect(patched).toBe(2));
+      // the text goes away as soon as the new attempt starts, not only when the dialog closes
+      expect(dialog.queryByRole("alert")).toBeNull();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      finish();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    test("#103: la modifica con un 500 resta il toast generico, senza il testo della prenotazione", async () => {
+      const { GestoreEventDetail } = await import("./EventDetail");
+      const ev = eventAt("2026-11-12", { kind: "busy", source: "gestore", note: "Torneo" });
+      stubFetch(handler({ events: [ev], extra: (url, init) => (init?.method === "PATCH" && url.includes("/external-events/") ? new Response(JSON.stringify({ error: "boom" }), { status: 500 }) : undefined) }));
+      renderApp(<GestoreEventDetail />, { route: `/eventi/${ev.id}?campo=${uuid(3)}&giorno=2026-11-12`, path: "/eventi/:id" });
+      fireEvent.click(await screen.findByRole("button", { name: "Modifica evento" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      fireEvent.click(dialog.getByRole("button", { name: "Salva" }));
+      expect(await screen.findByText("Qualcosa non ha funzionato. Riprova.")).toBeInTheDocument();
+      expect(dialog.queryByRole("alert")).toBeNull();
     });
   });
 
@@ -2247,7 +2403,7 @@ describe("chiusura della struttura (Trello #82)", () => {
 
     test("vista settimana: con una fascia affidata e una verificata, l'occupazione esterna prende solo la verificata", async () => {
       const cells = { "2026-11-12T07": { state: "DELEGATED_FREE" } };
-      const f = stubFetch(handler({ cells, extra: (url, init) => (init?.method === "POST" && url.endsWith("/external-events") ? { eventId: uuid(60) } : undefined) }));
+      const f = stubFetch(handler({ cells, extra: (url, init) => (init?.method === "POST" && url.endsWith("/external-events/batch") ? { status: "applied", eventIds: [uuid(60)], conflictBookingIds: [] } : undefined) }));
       renderApp(<GestoreCalendar />, { route: week });
       fireEvent.click(await screen.findByRole("button", { name: /Gio 12 08:00 Affidato/ }));
       fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00 Verificato" }));
@@ -2257,7 +2413,53 @@ describe("chiusura della struttura (Trello #82)", () => {
       fireEvent.click(d.getByRole("button", { name: "Conferma occupazione esterna" }));
       await waitFor(() => expect(calls(f, "/api/gestore/external-events").filter(([, i]) => (i as RequestInit | undefined)?.method === "POST")).toHaveLength(1));
       const post = calls(f, "/api/gestore/external-events").find(([, i]) => (i as RequestInit | undefined)?.method === "POST")!;
-      expect(bodyOf(post)).toEqual({ fieldId: uuid(3), from: "2026-11-12T08:00:00.000Z", to: "2026-11-12T09:00:00.000Z" });
+      expect(bodyOf(post)).toEqual({ fieldId: uuid(3), ranges: [{ from: "2026-11-12T08:00:00.000Z", to: "2026-11-12T09:00:00.000Z" }], ifUnbooked: true });
+    });
+
+    const BOOKED = "Uno slot è stato appena prenotato. Controlla il calendario.";
+    const batchPosts = (f: ReturnType<typeof stubFetch>) => f.mock.calls.filter(([u, i]) => String(u).endsWith("/external-events/batch") && (i as RequestInit).method === "POST");
+    const pickTwo = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Gio 12 08:00 Verificato" }));
+      fireEvent.click(screen.getByRole("button", { name: "Ven 13 08:00 Verificato" }));
+      fireEvent.click(screen.getByRole("button", { name: "Registra occupazione esterna" }));
+      return within(await screen.findByRole("dialog"));
+    };
+
+    test("#103: due slot non contigui: una sola POST sul batch con tutti gli intervalli, ifUnbooked e Idempotency-Key; nessuna POST su /external-events", async () => {
+      const f = stubFetch(handler({ extra: (url, init) => (init?.method === "POST" && url.endsWith("/external-events/batch") ? { status: "applied", eventIds: [uuid(60), uuid(61)], conflictBookingIds: [] } : undefined) }));
+      renderApp(<GestoreCalendar />, { route: week });
+      const d = await pickTwo();
+      fireEvent.click(d.getByRole("button", { name: "Conferma occupazione esterna" }));
+      await waitFor(() => expect(batchPosts(f)).toHaveLength(1));
+      expect(bodyOf(batchPosts(f)[0]!)).toEqual({
+        fieldId: uuid(3),
+        ranges: [{ from: "2026-11-12T07:00:00.000Z", to: "2026-11-12T08:00:00.000Z" }, { from: "2026-11-13T07:00:00.000Z", to: "2026-11-13T08:00:00.000Z" }],
+        ifUnbooked: true,
+      });
+      expect(new Headers((batchPosts(f)[0]![1] as RequestInit).headers).get("idempotency-key")).toBeTruthy();
+      expect(f.mock.calls.filter(([u, i]) => String(u).endsWith("/external-events") && (i as RequestInit).method === "POST")).toHaveLength(0);
+    });
+
+    test("#103: il batch risponde 409 slot_booked: toast, dialog chiuso, calendario riletto, la selezione resta", async () => {
+      const f = stubFetch(handler({ extra: (url, init) => (init?.method === "POST" && url.endsWith("/external-events/batch") ? new Response(JSON.stringify({ error: "slot_booked" }), { status: 409 }) : undefined) }));
+      renderApp(<GestoreCalendar />, { route: week });
+      const d = await pickTwo();
+      const before = calls(f, "/api/gestore/calendar").length;
+      fireEvent.click(d.getByRole("button", { name: "Conferma occupazione esterna" }));
+      expect(await screen.findByText(BOOKED)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(calls(f, "/api/gestore/calendar").length).toBeGreaterThan(before));
+      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+    });
+
+    test("#103: il batch risponde 500: toast generico e il dialog resta aperto", async () => {
+      stubFetch(handler({ extra: (url, init) => (init?.method === "POST" && url.endsWith("/external-events/batch") ? new Response(JSON.stringify({ error: "boom" }), { status: 500 }) : undefined) }));
+      renderApp(<GestoreCalendar />, { route: week });
+      const d = await pickTwo();
+      fireEvent.click(d.getByRole("button", { name: "Conferma occupazione esterna" }));
+      expect(await screen.findByText("Qualcosa non ha funzionato. Riprova.")).toBeInTheDocument();
+      expect(screen.queryByText(BOOKED)).toBeNull();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
     });
 
     test("fascia affidata: si seleziona e vale solo per «Segna chiuso», in vista giorno", async () => {
@@ -2275,7 +2477,7 @@ describe("chiusura della struttura (Trello #82)", () => {
 
     test("selezione mista: «Segna chiuso» e «Riapri» agiscono ciascuno sulla propria parte; «Affida» e l'occupazione esterna solo sulle fasce verificate", async () => {
       const ev = wide("2026-11-11");
-      const f = stubFetch(handler({ events: [ev], closed: ev, extra: (url, init) => (init?.method === "POST" && url.endsWith("/external-events") ? { eventId: uuid(60) } : undefined) }));
+      const f = stubFetch(handler({ events: [ev], closed: ev, extra: (url, init) => (init?.method === "POST" && url.endsWith("/external-events/batch") ? { status: "applied", eventIds: [uuid(60)], conflictBookingIds: [] } : undefined) }));
       renderApp(<GestoreCalendar />, { route: day });
       fireEvent.click(await screen.findByRole("button", { name: /Campo 1 08:00 Chiuso/ }));
       // solo una fascia chiusa: si può riaprire, non chiudere né affidare
@@ -2304,7 +2506,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       fireEvent.click(d.getByRole("button", { name: "Conferma occupazione esterna" }));
       await waitFor(() => expect(calls(f, "/api/gestore/external-events").filter(([, i]) => (i as RequestInit | undefined)?.method === "POST")).toHaveLength(1));
       const post = calls(f, "/api/gestore/external-events").find(([, i]) => (i as RequestInit | undefined)?.method === "POST")!;
-      expect(bodyOf(post)).toEqual({ fieldId: uuid(3), from: "2026-11-11T08:00:00.000Z", to: "2026-11-11T09:00:00.000Z" });
+      expect(bodyOf(post)).toEqual({ fieldId: uuid(3), ranges: [{ from: "2026-11-11T08:00:00.000Z", to: "2026-11-11T09:00:00.000Z" }], ifUnbooked: true });
     });
 
     test("giorno con una parte chiusa scelto dall'intestazione: «Segna chiuso» e «Riapri» attivi, ognuno con l'intero giorno", async () => {

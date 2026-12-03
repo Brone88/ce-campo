@@ -211,6 +211,7 @@ export const app = {
   "gestore.delegation.multiple": "Delega multipla", // TODO(copy:app)
   "gestore.delegation.recurring": "Delega ricorrente", // TODO(copy:app)
   "gestore.delegation.failed": "Nessuno slot può essere affidato.", // TODO(copy:app)
+  "gestore.external.uno-slot-e-stato-appena-prenotato": "Uno slot è stato appena prenotato. Controlla il calendario.", // TODO(copy:app) — testo del piano #103
   "gestore.external.title": "Registra occupazione esterna", // TODO(copy:app): titolo del dialog = testo del comando
   "delegation.from": "Dal", // TODO(copy:app)
   "delegation.to": "Al", // TODO(copy:app)
@@ -290,6 +291,7 @@ export const app = {
   "gestore.closure.notePlaceholder": "Ferie", // TODO(copy:app)
   "gestore.closure.previewTitle": "Prenotazioni da annullare", // TODO(copy:app)
   "gestore.closure.previewEmpty": "Nessuna prenotazione in questi orari.", // TODO(copy:app)
+  "gestore.closure.previewChanged": "Le prenotazioni sono cambiate. Controlla l'elenco e conferma di nuovo.", // TODO(copy:app) — approvato nel piano #103
   "gestore.closure.previewError": "Non riesco a leggere le prenotazioni in questi orari. Riprova.", // TODO(copy:app)
   "gestore.closure.more": "e altre {n}", // TODO(copy:app)
   "gestore.closure.moreOne": "e un'altra", // TODO(copy:app)
@@ -499,6 +501,7 @@ export const app = {
   "gestore.calendar.torna-alle-notifiche": "Torna alle notifiche", // TODO(copy:app)
   "gestore.calendar.torna-al-calendario": "Torna al calendario", // TODO(copy:app)
   "gestore.calendar.verifica-disponibilita": "Verifica disponibilità", // TODO(copy:app)
+  "gestore.calendar.in-questo-orario-c-e-una-prenotazione": "In questo orario c'è una prenotazione. Controlla il calendario.", // TODO(copy:app) — deciso con l'utente il 2026-12-03 (#103)
   "gestore.calendar.il-campo-e-libero": "Il campo è libero? Il sì non lo riserva.", // TODO(copy:app)
   "gestore.calendar.prenotazione-confermata": "Prenotazione confermata · {name}", // TODO(copy:app)
 

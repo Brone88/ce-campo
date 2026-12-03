@@ -5,13 +5,13 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { requestMove, setDomainConfig, closeStructure, dayRange, eventFlags, getCalendar, groupRuns, previewClosure, recordExternalEvent, reopenClosure, updateExternalEvent } from "../../src/domain";
+import { requestMove, setDomainConfig, dayRange, eventFlags, getCalendar, groupRuns, previewClosure, recordExternalEvent, reopenClosure, updateExternalEvent } from "../../src/domain";
 import { getSearch } from "../../src/domain/search";
 import { agentForms } from "@cecampo/shared";
 import { renderNotification } from "../../src/channels/templates";
 import { pushBodyOf } from "../../src/channels/dispatcher";
 import { bus, type RealtimeEvent } from "../../src/domain/ports";
-import { World, answer, auditOf, bookingOfSearch, closeDb, db, delegate, gestoreActor, migrateOnce, optionState, outbox, plus, resetConfig, schema, search, slot } from "./helpers";
+import { World, answer, auditOf, bookingOfSearch, closeDb, closeSeen, db, delegate, gestoreActor, migrateOnce, optionState, outbox, plus, resetConfig, schema, search, slot } from "./helpers";
 
 const w = new World();
 beforeAll(async () => {
@@ -57,7 +57,7 @@ describe("closeStructure", () => {
     const x = await twoFields();
     const seen: RealtimeEvent[] = [];
     const off = bus.subscribe((e) => seen.push(e));
-    const r = await closeStructure({ structureId: x.s.id, ranges: [dayOf(3), dayOf(4)], note: "Ferie", actor: gestoreActor(x.s.gestoreId) });
+    const r = await closeSeen({ structureId: x.s.id, ranges: [dayOf(3), dayOf(4)], note: "Ferie", actor: gestoreActor(x.s.gestoreId) });
     off();
     expect(r).toEqual({ status: "applied", conflictBookingIds: [] });
     for (const f of [x.f1, x.f2]) {
@@ -77,7 +77,7 @@ describe("closeStructure", () => {
   it("prenotazione annullata: il motivo del giocatore è la nota, senza nota è «Chiusura»", async () => {
     const x = await twoFields();
     const b1 = await bookedOn(x, 5);
-    const r = await closeStructure({ structureId: x.s.id, ranges: [dayOf(5)], note: "  Ferie  ", actor: gestoreActor(x.s.gestoreId) });
+    const r = await closeSeen({ structureId: x.s.id, ranges: [dayOf(5)], note: "  Ferie  ", actor: gestoreActor(x.s.gestoreId) });
     expect(r.conflictBookingIds).toEqual([b1.b.id]);
     expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b1.b.id)))[0]).toMatchObject({ status: "CANCELLED", cancelledBy: "gestore" });
     expect(await conflictOf(b1.b.id)).toMatchObject({ reasonCode: "closure", details: "Ferie" });
@@ -86,7 +86,7 @@ describe("closeStructure", () => {
     expect(out[0]!.payload).toMatchObject({ reason: "closure", details: "Ferie", stage: "cancelled" });
 
     const b2 = await bookedOn(x, 6);
-    await closeStructure({ structureId: x.s.id, ranges: [dayOf(6)], actor: gestoreActor(x.s.gestoreId) });
+    await closeSeen({ structureId: x.s.id, ranges: [dayOf(6)], actor: gestoreActor(x.s.gestoreId) });
     expect((await conflictOf(b2.b.id)).details).toBeNull();
     const out2 = await outbox({ kind: "player.conflict", userId: b2.p.id, bookingId: b2.b.id });
     expect(out2[0]!.payload).toMatchObject({ reason: "closure", details: null });
@@ -100,7 +100,7 @@ describe("closeStructure", () => {
     const everyone = (await db.select({ id: schema.structures.id }).from(schema.structures)).map((r) => r.id);
     const sr = await search(p.id, start, { mode: "manual", orderedStructureIds: [x.s.id], excludedStructureIds: everyone.filter((id) => id !== x.s.id) });
     expect((await optionState(sr.id, x.f2.id))?.state).toBe("pending");
-    await closeStructure({ structureId: x.s.id, ranges: [dayOf(7)], actor: gestoreActor(x.s.gestoreId) });
+    await closeSeen({ structureId: x.s.id, ranges: [dayOf(7)], actor: gestoreActor(x.s.gestoreId) });
     expect((await optionState(sr.id, x.f2.id))?.state).toBe("unavailable");
   });
 
@@ -108,8 +108,8 @@ describe("closeStructure", () => {
     const x = await twoFields();
     const key = `c-${randomUUID()}`;
     const input = { structureId: x.s.id, ranges: [dayOf(8)], actor: gestoreActor(x.s.gestoreId), idempotencyKey: key };
-    expect((await closeStructure(input)).status).toBe("applied");
-    expect((await closeStructure(input)).status).toBe("duplicate");
+    expect((await closeSeen(input)).status).toBe("applied");
+    expect((await closeSeen(input)).status).toBe("duplicate");
     expect(await events(x.f1.id)).toHaveLength(1);
   });
 
@@ -117,14 +117,14 @@ describe("closeStructure", () => {
     const x = await twoFields();
     const actor = gestoreActor(x.s.gestoreId);
     const a = dayOf(9);
-    expect(await closeStructure({ structureId: x.s.id, ranges: [{ from: a.to, to: a.from }], actor })).toEqual({ status: "rejected", reason: "invalid_interval" });
-    expect(await closeStructure({ structureId: x.s.id, ranges: [], actor })).toEqual({ status: "rejected", reason: "invalid_interval" });
+    expect(await closeSeen({ structureId: x.s.id, ranges: [{ from: a.to, to: a.from }], actor })).toEqual({ status: "rejected", reason: "invalid_interval" });
+    expect(await closeSeen({ structureId: x.s.id, ranges: [], actor })).toEqual({ status: "rejected", reason: "invalid_interval" });
     const other = await twoFields();
-    expect(await closeStructure({ structureId: x.s.id, ranges: [a], actor: gestoreActor(other.s.gestoreId) })).toEqual({ status: "rejected", reason: "forbidden" });
+    expect(await closeSeen({ structureId: x.s.id, ranges: [a], actor: gestoreActor(other.s.gestoreId) })).toEqual({ status: "rejected", reason: "forbidden" });
     expect(await events(x.f1.id)).toHaveLength(0);
     // 40 fasce non contigue su 120 giorni: accettate, una per fascia
     const many = Array.from({ length: 40 }, (_, i) => ({ from: plus(a.from, 20 + i * 3 * 1440), to: plus(a.from, 20 + i * 3 * 1440 + 60) }));
-    const r = await closeStructure({ structureId: x.s.id, ranges: many, actor });
+    const r = await closeSeen({ structureId: x.s.id, ranges: many, actor });
     expect(r.status).toBe("applied");
     expect(await events(x.f1.id)).toHaveLength(40);
   });
@@ -133,7 +133,7 @@ describe("closeStructure", () => {
     const x = await twoFields();
     const actor = gestoreActor(x.s.gestoreId);
     const a = dayOf(30);
-    const r = await closeStructure({
+    const r = await closeSeen({
       structureId: x.s.id,
       ranges: [a, { from: plus(a.from, 60), to: plus(a.to, 60) }, dayOf(33), dayOf(34)],
       actor,
@@ -151,8 +151,8 @@ describe("closeStructure", () => {
     const actor = gestoreActor(x.s.gestoreId);
     const d = dayOf(36);
     const part = { from: slot(36, 15), to: slot(36, 17) };
-    await closeStructure({ structureId: x.s.id, ranges: [part], note: "Lavori", actor });
-    const r = await closeStructure({ structureId: x.s.id, ranges: [d], note: "Ferie", actor });
+    await closeSeen({ structureId: x.s.id, ranges: [part], note: "Lavori", actor });
+    const r = await closeSeen({ structureId: x.s.id, ranges: [d], note: "Ferie", actor });
     expect(r.status).toBe("applied");
     for (const f of [x.f1, x.f2]) {
       const evs = (await events(f.id)).filter((e) => !e.releasedAt).sort((p, q) => p.startAt.getTime() - q.startAt.getTime());
@@ -166,10 +166,10 @@ describe("closeStructure", () => {
     const y = await twoFields();
     const ya = gestoreActor(y.s.gestoreId);
     await recordExternalEvent({ structureId: y.s.id, fieldId: y.f1.id, from: dayOf(37).from, to: dayOf(37).to, kind: "closed", note: "Solo uno", actor: ya });
-    await closeStructure({ structureId: y.s.id, ranges: [dayOf(37)], note: "Tutti", actor: ya });
+    await closeSeen({ structureId: y.s.id, ranges: [dayOf(37)], note: "Tutti", actor: ya });
     expect((await events(y.f1.id)).map((e) => e.note)).toEqual(["Solo uno"]);
     expect((await events(y.f2.id)).map((e) => e.note)).toEqual(["Tutti"]);
-    expect((await closeStructure({ structureId: y.s.id, ranges: [dayOf(37)], actor: ya })).status).toBe("duplicate");
+    expect((await closeSeen({ structureId: y.s.id, ranges: [dayOf(37)], actor: ya })).status).toBe("duplicate");
     expect(await auditOf(y.s.id, "structure.closure.recorded")).toHaveLength(1);
   });
 });
@@ -180,7 +180,7 @@ describe("previewClosure", () => {
     const b = await bookedOn(x, 10);
     const r = await previewClosure({ structureId: x.s.id, ranges: [dayOf(10)], actor: gestoreActor(x.s.gestoreId) });
     expect(r.status).toBe("applied");
-    expect(r.bookings).toEqual([{ id: b.b.id, code: b.b.code, fieldName: x.f1.name, startAt: b.start, endAt: plus(b.start, 90) }]);
+    expect(r.bookings).toEqual([{ id: b.b.id, fieldId: x.f1.id, code: b.b.code, fieldName: x.f1.name, startAt: b.start, endAt: plus(b.start, 90) }]);
     expect((await previewClosure({ structureId: x.s.id, ranges: [dayOf(11)], actor: gestoreActor(x.s.gestoreId) })).bookings).toEqual([]);
     // sola lettura
     expect(await events(x.f1.id)).toHaveLength(0);
@@ -195,7 +195,7 @@ describe("reopenClosure", () => {
     const actor = gestoreActor(x.s.gestoreId);
     const b = await bookedOn(x, 12);
     const r = dayOf(12);
-    await closeStructure({ structureId: x.s.id, ranges: [r], actor });
+    await closeSeen({ structureId: x.s.id, ranges: [r], actor });
     await recordExternalEvent({ structureId: x.s.id, fieldId: x.f1.id, from: r.from, to: r.to, kind: "closed", actor });
     expect(await reopenClosure({ structureId: x.s.id, ranges: [r], actor })).toEqual({ status: "applied" });
     for (const f of [x.f1, x.f2]) {
@@ -213,7 +213,7 @@ describe("reopenClosure", () => {
   it("riaprire il giorno di mezzo di tre lascia due eventi per campo con la stessa nota", async () => {
     const x = await twoFields();
     const actor = gestoreActor(x.s.gestoreId);
-    await closeStructure({ structureId: x.s.id, ranges: [dayOf(40), dayOf(41), dayOf(42)], note: "Ferie", actor });
+    await closeSeen({ structureId: x.s.id, ranges: [dayOf(40), dayOf(41), dayOf(42)], note: "Ferie", actor });
     expect(await reopenClosure({ structureId: x.s.id, ranges: [dayOf(41)], actor })).toEqual({ status: "applied" });
     for (const f of [x.f1, x.f2]) {
       const active = (await events(f.id)).filter((e) => !e.releasedAt).sort((p, q) => p.startAt.getTime() - q.startAt.getTime());
@@ -253,7 +253,7 @@ describe("reopenClosure", () => {
     const actor = gestoreActor(x.s.gestoreId);
     const r = dayOf(14);
     const ev = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f1.id, from: r.from, to: r.to, kind: "closed", actor });
-    await closeStructure({ structureId: x.s.id, ranges: [r], actor });
+    await closeSeen({ structureId: x.s.id, ranges: [r], actor });
     const moved = await updateExternalEvent({ eventId: ev.eventId!, from: plus(r.from, 1440), to: plus(r.to, 1440), kind: "closed", actor });
     expect(moved.status).toBe("applied");
     expect(await reopenClosure({ structureId: x.s.id, ranges: [r], actor })).toEqual({ status: "applied" });
@@ -265,7 +265,7 @@ describe("reopenClosure", () => {
     const x = await twoFields();
     const other = await twoFields();
     const r = dayOf(16);
-    await closeStructure({ structureId: x.s.id, ranges: [r], actor: gestoreActor(x.s.gestoreId) });
+    await closeSeen({ structureId: x.s.id, ranges: [r], actor: gestoreActor(x.s.gestoreId) });
     expect(await reopenClosure({ structureId: x.s.id, ranges: [r], actor: gestoreActor(other.s.gestoreId) })).toEqual({ status: "rejected", reason: "forbidden" });
     expect(await reopenClosure({ structureId: other.s.id, ranges: [r], actor: gestoreActor(other.s.gestoreId) })).toEqual({ status: "duplicate" });
   });
@@ -299,7 +299,7 @@ describe("eventFlags e groupRuns", () => {
     const actor = gestoreActor(x.s.gestoreId);
     const whole = dayOf(21);
     const hours = { from: slot(22, 15), to: slot(22, 17) };
-    await closeStructure({ structureId: x.s.id, ranges: [whole, hours], actor });
+    await closeSeen({ structureId: x.s.id, ranges: [whole, hours], actor });
     // un solo campo chiuso nello stesso intervallo: non è di tutta la struttura
     const single = { from: slot(23, 15), to: slot(23, 17) };
     await recordExternalEvent({ structureId: x.s.id, fieldId: x.f1.id, from: single.from, to: single.to, kind: "closed", actor });
@@ -310,7 +310,7 @@ describe("eventFlags e groupRuns", () => {
     expect(at(hours)).toEqual({ structureWide: true, wholeDay: false });
     expect(at(single)).toEqual({ structureWide: false, wholeDay: false });
     // piu giorni interi: wholeDay anche per un evento di piu giorni
-    await closeStructure({ structureId: x.s.id, ranges: [dayOf(28), dayOf(29)], actor });
+    await closeSeen({ structureId: x.s.id, ranges: [dayOf(28), dayOf(29)], actor });
     const multi = (await events(x.f1.id)).find((e) => e.startAt.getTime() === dayOf(28).from.getTime())!;
     expect((await eventFlags(x.s.id, [multi])).get(multi.id)).toEqual({ structureWide: true, wholeDay: true });
     // giorni interi consecutivi = una serie
@@ -344,7 +344,7 @@ describe("richieste di spostamento delle prenotazioni annullate", () => {
       expect(ra.status).toBe("requested");
       expect(rb.status).toBe("requested");
 
-      const r = await closeStructure({ structureId: x.s.id, ranges: [dayOf(26), dayOf(27)], actor });
+      const r = await closeSeen({ structureId: x.s.id, ranges: [dayOf(26), dayOf(27)], actor });
       expect(r.conflictBookingIds?.sort()).toEqual([a.b.id, bB.id].sort());
       const reqs = await db.select().from(schema.changeRequests).where(inArray(schema.changeRequests.bookingId, [a.b.id, bB.id]));
       expect(reqs.map((q) => [q.status, q.declineReason])).toEqual([["cancelled", "booking_cancelled_by_structure"], ["cancelled", "booking_cancelled_by_structure"]]);
@@ -363,7 +363,7 @@ describe("previewClosure senza campi attivi", () => {
     const s = await w.structure();
     const actor = gestoreActor(s.gestoreId);
     expect(await previewClosure({ structureId: s.id, ranges: [dayOf(5)], actor })).toEqual({ status: "rejected", reason: "no_fields" });
-    expect(await closeStructure({ structureId: s.id, ranges: [dayOf(5)], actor })).toEqual({ status: "rejected", reason: "no_fields" });
+    expect(await closeSeen({ structureId: s.id, ranges: [dayOf(5)], actor })).toEqual({ status: "rejected", reason: "no_fields" });
   });
 });
 
@@ -387,13 +387,13 @@ describe("giocatori: «Chiuso» e motivo", () => {
     const actor = gestoreActor(x.s.gestoreId);
     const a = await pendingSearch(x, 50, [x.f1.id, x.f2.id]);
     expect(await optOf(a)).toMatchObject({ outcome: null, closedReason: null });
-    await closeStructure({ structureId: x.s.id, ranges: [dayOf(50)], note: "Ferie", actor });
+    await closeSeen({ structureId: x.s.id, ranges: [dayOf(50)], note: "Ferie", actor });
     expect(await optOf(a)).toMatchObject({ state: "unavailable", outcome: "closed", closedReason: "Ferie" });
     await reopenClosure({ structureId: x.s.id, ranges: [dayOf(50)], actor });
     expect(await optOf(a)).toMatchObject({ state: "pending", outcome: null, closedReason: null });
 
     const b = await pendingSearch(x, 51, [x.f1.id, x.f2.id]);
-    await closeStructure({ structureId: x.s.id, ranges: [dayOf(51)], actor });
+    await closeSeen({ structureId: x.s.id, ranges: [dayOf(51)], actor });
     expect(await optOf(b)).toMatchObject({ outcome: "closed", closedReason: null });
   });
 
@@ -445,7 +445,7 @@ describe("giocatori: «Chiuso» e motivo", () => {
       return { s, f, p, sr };
     };
     const x = await mk(58);
-    await closeStructure({ structureId: x.s.id, ranges: [dayOf(58)], note: "Ferie", actor: gestoreActor(x.s.gestoreId) });
+    await closeSeen({ structureId: x.s.id, ranges: [dayOf(58)], note: "Ferie", actor: gestoreActor(x.s.gestoreId) });
     const rows = await outbox({ kind: "player.option_lost", userId: x.p.id });
     expect(rows).toHaveLength(1);
     expect(rows[0]!.payload).toMatchObject({ searchId: x.sr.id, fieldId: x.f.id, reason: "closed", closedNote: "Ferie" });
@@ -459,7 +459,7 @@ describe("giocatori: «Chiuso» e motivo", () => {
     expect(pushBodyOf("player.option_lost", rendered, payload)).toBe(`Chiuso · Ferie · ${payload.structureName} · ${payload.fieldName}`);
     // chiusura senza nota: reason closed, nessuna nota
     const z = await mk(60);
-    await closeStructure({ structureId: z.s.id, ranges: [dayOf(60)], actor: gestoreActor(z.s.gestoreId) });
+    await closeSeen({ structureId: z.s.id, ranges: [dayOf(60)], actor: gestoreActor(z.s.gestoreId) });
     const rowsZ = await outbox({ kind: "player.option_lost", userId: z.p.id });
     expect(rowsZ[0]!.payload).toMatchObject({ reason: "closed" });
     expect(rowsZ[0]!.payload).not.toHaveProperty("closedNote");
@@ -483,7 +483,7 @@ describe("invariante degli eventi chiusi: serie di giorni interi o fascia in un 
   it("riapertura di una fascia dell'ultimo giorno: serie intera + fasce, mai un evento di piu giorni che non e' intero", async () => {
     const x = await twoFields();
     const actor = gestoreActor(x.s.gestoreId);
-    await closeStructure({ structureId: x.s.id, ranges: [dayOf(70), dayOf(71), dayOf(72)], note: "Ferie", actor });
+    await closeSeen({ structureId: x.s.id, ranges: [dayOf(70), dayOf(71), dayOf(72)], note: "Ferie", actor });
     const mid = { from: slot(72, 20), to: plus(slot(72, 20), 90) };
     expect(await reopenClosure({ structureId: x.s.id, ranges: [mid], actor })).toEqual({ status: "applied" });
     for (const f of [x.f1, x.f2]) {
@@ -503,7 +503,7 @@ describe("invariante degli eventi chiusi: serie di giorni interi o fascia in un 
     const actor = gestoreActor(x.s.gestoreId);
     const band = { from: slot(74, 18), to: slot(74, 19, 30) };
     await recordExternalEvent({ structureId: x.s.id, fieldId: x.f2.id, from: band.from, to: band.to, kind: "closed", note: "Solo B", actor });
-    await closeStructure({ structureId: x.s.id, ranges: [dayOf(73), dayOf(74), dayOf(75)], note: "Ferie", actor });
+    await closeSeen({ structureId: x.s.id, ranges: [dayOf(73), dayOf(74), dayOf(75)], note: "Ferie", actor });
     expect(await live(x.f1.id)).toEqual([[dayOf(73).from.getTime(), dayOf(75).to.getTime()]]);
     expect(await live(x.f2.id)).toEqual([
       [dayOf(73).from.getTime(), dayOf(73).to.getTime()],
@@ -537,7 +537,7 @@ describe("invariante degli eventi chiusi: serie di giorni interi o fascia in un 
     const x = await twoFields();
     const actor = gestoreActor(x.s.gestoreId);
     const d = (n: number) => dayRange(`2037-10-${n}`, STRUCT_TIMES)!;
-    await closeStructure({ structureId: x.s.id, ranges: [d(24), d(25), d(26), d(27)], note: "Ferie", actor });
+    await closeSeen({ structureId: x.s.id, ranges: [d(24), d(25), d(26), d(27)], note: "Ferie", actor });
     expect(await live(x.f1.id)).toEqual([[d(24).from.getTime(), d(27).to.getTime()]]);
     expect(await reopenClosure({ structureId: x.s.id, ranges: [d(25)], actor })).toEqual({ status: "applied" });
     expect(await live(x.f1.id)).toEqual([[d(24).from.getTime(), d(24).to.getTime()], [d(26).from.getTime(), d(27).to.getTime()]]);
@@ -558,7 +558,7 @@ describe("invariante degli eventi chiusi: serie di giorni interi o fascia in un 
     await delegate(x.s as never, x.f1.id, start);
     const slotStatus = async () => (await db.select().from(schema.delegationSlots).where(eq(schema.delegationSlots.fieldId, x.f1.id))).find((r) => r.startAt.getTime() === start.getTime())?.status;
     expect(await slotStatus()).toBe("included");
-    await closeStructure({ structureId: x.s.id, ranges: [dayOf(77)], actor });
+    await closeSeen({ structureId: x.s.id, ranges: [dayOf(77)], actor });
     expect(await slotStatus()).toBe("excluded");
     await reopenClosure({ structureId: x.s.id, ranges: [{ from: slot(77, 14), to: slot(77, 17) }], actor });
     expect(await slotStatus()).toBe("excluded");
@@ -577,7 +577,7 @@ describe("invariante degli eventi chiusi: serie di giorni interi o fascia in un 
     const everyone = (await db.select({ id: schema.structures.id }).from(schema.structures)).map((r) => r.id);
     const start = slot(78, 20);
     const sr = await search(p.id, start, { mode: "manual", orderedStructureIds: [x.s.id, other.id], excludedStructureIds: everyone.filter((id) => id !== x.s.id && id !== other.id) });
-    await closeStructure({ structureId: x.s.id, ranges: [dayOf(78)], note: "Ferie", actor });
+    await closeSeen({ structureId: x.s.id, ranges: [dayOf(78)], note: "Ferie", actor });
     const opt = async () => (await getSearch(sr.id))!.options.find((o) => o.structureId === x.s.id)!;
     await reopenClosure({ structureId: x.s.id, ranges: [{ from: slot(78, 14), to: slot(78, 17) }], actor });
     expect(await opt()).toMatchObject({ state: "unavailable", outcome: "closed", closedReason: "Ferie" });
@@ -588,7 +588,7 @@ describe("invariante degli eventi chiusi: serie di giorni interi o fascia in un 
   it("riapertura con una data in una serie: nessun evento vuoto o di mezzanotte, ogni evento ha inizio prima della fine", async () => {
     const x = await twoFields();
     const actor = gestoreActor(x.s.gestoreId);
-    await closeStructure({ structureId: x.s.id, ranges: [dayOf(85), dayOf(86), dayOf(87)], actor });
+    await closeSeen({ structureId: x.s.id, ranges: [dayOf(85), dayOf(86), dayOf(87)], actor });
     await reopenClosure({ structureId: x.s.id, ranges: [{ from: slot(87, 20), to: plus(slot(87, 20), 90) }], actor });
     const evs = (await events(x.f1.id)).filter((e) => !e.releasedAt);
     for (const e of evs) expect(e.startAt.getTime()).toBeLessThan(e.endAt.getTime());

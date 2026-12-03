@@ -7,7 +7,8 @@ import { localToUtc } from "../../src/domain/time";
 import type { Actor } from "../../src/domain/commands";
 import { env } from "../../src/config/env";
 import { setDomainConfig } from "../../src/domain/config";
-import { answerCheck, createDelegation, createSearch, getSearch } from "../../src/domain";
+import { answerCheck, closeStructure, createDelegation, createSearch, getSearch, previewClosure } from "../../src/domain";
+import { lockField } from "../../src/domain/tx";
 import type { FootballType } from "@cecampo/shared";
 
 export { db, pool, schema };
@@ -279,4 +280,77 @@ export async function outbox(filter: { kind: string; userId?: string; structureI
 export async function auditOf(entityId: string, type?: string) {
   const rows = await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.entityId, entityId));
   return type ? rows.filter((r) => r.type === type) : rows;
+}
+
+/**
+ * `closeStructure` as the portal does it: the preview first, then the confirmation with the token the preview returned.
+ * A closure that cancels bookings is refused without it (`preview_required`).
+ */
+export async function closeSeen(input: Parameters<typeof closeStructure>[0]) {
+  const { structureId, ranges, actor } = input;
+  const preview = await previewClosure({ structureId, ranges, actor });
+  return closeStructure({ ...input, previewToken: preview.previewToken });
+}
+
+/**
+ * An automatic booking on `field`: the slot is delegated and a player who books on the spot searches it. The search
+ * considers only this structure, so the booking lands on `field`.
+ */
+export async function bookedSlot(w: World, s: StructureFx, field: FieldFx, start: Date) {
+  await delegate(s, field.id, start);
+  const p = await w.player({ order: [field.id], auto: true, radiusKm: 48 });
+  const everyone = (await db.select({ id: schema.structures.id }).from(schema.structures)).map((r) => r.id);
+  const sr = await search(p.id, start, { orderedStructureIds: [s.id], excludedStructureIds: everyone.filter((id) => id !== s.id) });
+  const b = await bookingOfSearch(sr.id);
+  if (!b) throw new Error("no booking was made");
+  if (b.fieldId !== field.id) throw new Error("the booking is on another field");
+  return { p, b, start };
+}
+
+/** A field lock held by another transaction until `release()`: whatever needs the field waits behind it. */
+export async function holdFieldLock(fieldId: string) {
+  let open!: () => void;
+  const gate = new Promise<void>((r) => (open = r));
+  let locked!: () => void;
+  const got = new Promise<void>((r) => (locked = r));
+  const done = db.transaction(async (tx) => {
+    await lockField(tx, fieldId);
+    locked();
+    await gate;
+  });
+  done.catch(() => undefined);
+  await got;
+  return {
+    release: async () => {
+      open();
+      await done;
+    },
+    /** For `finally`: releases and waits for the holder, ignoring its error. */
+    cleanup: async () => {
+      open();
+      await Promise.allSettled([done]);
+    },
+  };
+}
+
+/** Waits until a session is really blocked on the advisory lock of the field (never a fixed sleep). */
+export async function waitBlockedOn(fieldId: string) {
+  for (let i = 0; i < 400; i++) {
+    const r = await db.execute(
+      sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted and objid::bigint = (hashtext(${"field:" + fieldId})::bigint & 4294967295)`,
+    );
+    if ((r.rows[0] as { n: number }).n >= 1) return;
+    await new Promise((res) => setTimeout(res, 25));
+  }
+  throw new Error("nothing blocked on the field lock");
+}
+
+/** A BOOKED booking inserted straight into the table (no search, no arbitration): for tests that commit it at a chosen moment. */
+export async function insertBooking(w: World, s: { id: string }, fieldId: string, start: Date, minutes = 90) {
+  const player = await w.player();
+  const [b] = await db
+    .insert(schema.bookings)
+    .values({ code: `CC-${randomUUID().slice(0, 6).toUpperCase()}`, userId: player.id, structureId: s.id, fieldId, startAt: start, endAt: plus(start, minutes), priceCents: 6000 })
+    .returning();
+  return b!;
 }

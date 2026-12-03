@@ -5,6 +5,7 @@
  * annullano con la nota come motivo. Le chiusure si sommano (si chiude solo cio che non lo e' gia) e la riapertura e' per intervalli,
  * senza limiti: libera gli eventi chiusi che li sovrappongono e ricrea il resto.
  */
+import { createHash } from "node:crypto";
 import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
@@ -267,15 +268,33 @@ async function closureTodo(q: DbLike, fieldIds: string[], ranges: ClosureRange[]
   return todo;
 }
 
-async function activeFieldIds(structureId: string): Promise<string[]> {
-  const rows = await db.select({ id: fields.id }).from(fields).where(and(eq(fields.structureId, structureId), eq(fields.status, "active")));
+async function activeFieldIds(structureId: string, q: DbLike = db): Promise<string[]> {
+  const rows = await q.select({ id: fields.id }).from(fields).where(and(eq(fields.structureId, structureId), eq(fields.status, "active")));
   return rows.map((r) => r.id);
 }
+
+/** Le prenotazioni che la chiusura annullerebbe: stesso filtro per l'anteprima e per la conferma (devono dare lo stesso elenco). */
+const doomedWhere = (fieldIds: string[], ranges: ClosureRange[]) =>
+  and(inArray(bookings.fieldId, fieldIds), eq(bookings.status, "BOOKED"), gt(bookings.endAt, new Date()), overlapsAny(bookings.startAt, bookings.endAt, ranges));
+
+/** Hash of the bookings a closure would cancel: the confirmation must carry the one the preview returned. */
+export function closurePreviewToken(rows: Array<{ id: string; fieldId: string; startAt: Date; endAt: Date }>): string {
+  const lines = [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map((r) => `${r.id}|${r.fieldId}|${r.startAt.toISOString()}|${r.endAt.toISOString()}`);
+  return createHash("sha256").update(lines.join("\n")).digest("hex");
+}
+
+const sameSet = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join(",") === [...b].sort().join(",");
+
+/** Marker: the active fields changed between the read and the lock, the whole body runs again with the new list. */
+const RETRY = Symbol("closure-retry");
+const MAX_ATTEMPTS = 3;
 
 export interface CloseStructureInput {
   structureId: string;
   ranges: ClosureRange[];
   note?: string;
+  /** Token of the preview the gestore saw: required when the closure cancels bookings (`preview_required` / `preview_changed`). */
+  previewToken?: string;
   actor: Actor;
   idempotencyKey?: string;
 }
@@ -288,37 +307,34 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
   const ranges = normalizeRanges(input.ranges, st);
   if (!ranges) return { status: "rejected", reason: "invalid_interval" };
   if (!(await canActOnStructure(input.actor, input.structureId))) return { status: "rejected", reason: "forbidden" };
-  const fieldIds = await activeFieldIds(input.structureId);
+  let fieldIds = await activeFieldIds(input.structureId);
   if (fieldIds.length === 0) return { status: "rejected", reason: "no_fields" };
   const note = input.note?.trim() || undefined;
 
   const op = await openOp("external_event", { structureId: input.structureId, actor: input.actor });
-  // un evento sopra una prenotazione chiude la sua richiesta di spostamento, il cui blocco puo stare su un altro campo
-  const targets: string[] = [];
-  for (const id of fieldIds) targets.push(...(await pendingTargetFields({ fromFieldId: id })));
-  const run = () =>
-    runTx(async (c) => {
-      await lockFields(c.tx, [...fieldIds, ...targets]);
+  const attempt = async (ids: string[]): Promise<CloseStructureResult | typeof RETRY> => {
+    // un evento sopra una prenotazione chiude la sua richiesta di spostamento, il cui blocco puo stare su un altro campo
+    const targets: string[] = [];
+    for (const id of ids) targets.push(...(await pendingTargetFields({ fromFieldId: id })));
+    return runTx(async (c) => {
+      await lockFields(c.tx, [...ids, ...targets]);
+      // un campo attivato o disattivato fra la lettura e il blocco: la lista bloccata non basta piu, si rilegge tutto
+      if (!sameSet(await activeFieldIds(input.structureId, c.tx), ids)) return RETRY;
+      // le prenotazioni che la chiusura annulla (il filtro dell'anteprima): lette dopo i blocchi e PRIMA della chiave, cosi un rifiuto non la consuma
+      const doomed = await c.tx.select().from(bookings).where(doomedWhere(ids, ranges));
+      if (doomed.length > 0) {
+        if (!input.previewToken) return { status: "rejected", reason: "preview_required" } as CloseStructureResult;
+        if (input.previewToken !== closurePreviewToken(doomed)) return { status: "rejected", reason: "preview_changed" } as CloseStructureResult;
+      }
       if (!(await claimKey(c.tx, input.idempotencyKey, "closeStructure"))) return { status: "duplicate" } as CloseStructureResult;
       // le prenotazioni che la chiusura annulla chiudono prima le loro richieste di spostamento (su qualunque campo): il giocatore
       // riceve solo l'annullamento, mai un «spostamento non più possibile», qualunque sia l'ordine dei campi
-      const doomed = await c.tx
-        .select()
-        .from(bookings)
-        .where(
-          and(
-            inArray(bookings.fieldId, fieldIds),
-            eq(bookings.status, "BOOKED"),
-            gt(bookings.endAt, new Date()),
-            overlapsAny(bookings.startAt, bookings.endAt, ranges),
-          ),
-        );
       for (const b of doomed) await closePendingRequestInTx(c, b, input.actor, "booking_cancelled_by_structure");
       // unione: su ogni campo si chiude solo cio che non e' gia chiuso (le chiusure esistenti tengono evento e nota)
-      const todo = await closureTodo(c.tx, fieldIds, ranges, st);
+      const todo = await closureTodo(c.tx, ids, ranges, st);
       if ([...todo.values()].every((x) => x.length === 0)) return { status: "duplicate", nothingToClose: true } as CloseStructureResult;
       const conflictBookingIds: string[] = [];
-      for (const fieldId of [...fieldIds].sort()) {
+      for (const fieldId of [...ids].sort()) {
         const parts = todo.get(fieldId)!;
         if (parts.length === 0) continue;
         for (const r of parts) {
@@ -352,7 +368,7 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
         // la nota resta nel registro per la storia; il ponte telefono-chat non la legge mai (D38, D39)
         payload: {
           ranges: ranges.map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })),
-          fieldIds,
+          fieldIds: ids,
           kind: "closed",
           conflicts: conflictBookingIds,
           ...(note ? { note } : {}),
@@ -360,6 +376,16 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
       });
       return { status: "applied", conflictBookingIds } as CloseStructureResult;
     });
+  };
+  const run = async (): Promise<CloseStructureResult> => {
+    for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      const r = await attempt(fieldIds);
+      if (r !== RETRY) return r;
+      fieldIds = await activeFieldIds(input.structureId);
+      if (fieldIds.length === 0) return { status: "rejected", reason: "no_fields" };
+    }
+    return { status: "rejected", reason: "preview_changed" };
+  };
   const result = op ? await runInOperation(op, run) : await run();
   await closeOp(op, "completed");
   return result;
@@ -367,6 +393,7 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
 
 export interface ClosurePreviewBooking {
   id: string;
+  fieldId: string;
   code: string;
   fieldName: string;
   startAt: Date;
@@ -378,7 +405,7 @@ export async function previewClosure(input: {
   structureId: string;
   ranges: ClosureRange[];
   actor: Actor;
-}): Promise<CommandResult & { bookings?: ClosurePreviewBooking[]; changes?: boolean }> {
+}): Promise<CommandResult & { bookings?: ClosurePreviewBooking[]; changes?: boolean; previewToken?: string }> {
   const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, input.structureId));
   const ranges = normalizeRanges(input.ranges, st);
   if (!ranges) return { status: "rejected", reason: "invalid_interval" };
@@ -386,21 +413,14 @@ export async function previewClosure(input: {
   const fieldIds = await activeFieldIds(input.structureId);
   if (fieldIds.length === 0) return { status: "rejected", reason: "no_fields" };
   const rows = await db
-    .select({ id: bookings.id, code: bookings.code, fieldName: fields.name, startAt: bookings.startAt, endAt: bookings.endAt })
+    .select({ id: bookings.id, fieldId: bookings.fieldId, code: bookings.code, fieldName: fields.name, startAt: bookings.startAt, endAt: bookings.endAt })
     .from(bookings)
     .innerJoin(fields, eq(fields.id, bookings.fieldId))
-    .where(
-      and(
-        inArray(bookings.fieldId, fieldIds),
-        eq(bookings.status, "BOOKED"),
-        gt(bookings.endAt, new Date()),
-        overlapsAny(bookings.startAt, bookings.endAt, ranges),
-      ),
-    )
+    .where(doomedWhere(fieldIds, ranges))
     .orderBy(asc(bookings.startAt), asc(fields.name));
   // `changes` = la chiusura chiuderebbe qualcosa di nuovo (false: e' gia tutto chiuso, niente da proporre)
   const todo = await closureTodo(db, fieldIds, ranges, st);
-  return { status: "applied", bookings: rows, changes: [...todo.values()].some((x) => x.length > 0) };
+  return { status: "applied", bookings: rows, changes: [...todo.values()].some((x) => x.length > 0), previewToken: closurePreviewToken(rows) };
 }
 
 /**

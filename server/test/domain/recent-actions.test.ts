@@ -5,8 +5,8 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { World, bookingOfSearch, checkFor, closeDb, db, delegate, gestoreActor, hasDb, migrateOnce, plus, resetConfig, schema, search, slot } from "./helpers";
-import { closeStructure, dayRange, reopenClosure, addBookingNote, answerCheck, answerMoveRequest, cancelMoveRequest, recordExternalEvent, removeBookingNote, removeExternalEvent, reportConflict, requestMove, setDomainConfig, updateExternalEvent } from "../../src/domain";
+import { World, bookingOfSearch, checkFor, closeDb, closeSeen, db, delegate, gestoreActor, hasDb, migrateOnce, plus, resetConfig, schema, search, slot } from "./helpers";
+import { dayRange, reopenClosure, addBookingNote, answerCheck, answerMoveRequest, cancelMoveRequest, recordExternalEvent, removeBookingNote, removeExternalEvent, reportConflict, requestMove, setDomainConfig, updateExternalEvent } from "../../src/domain";
 import type { Actor } from "../../src/domain/commands";
 import { audit } from "../../src/domain/tx";
 import * as recent from "../../src/channels/recent-actions";
@@ -213,7 +213,7 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     const times = { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" };
     const d11 = dayRange("2037-06-11", times)!;
     const d12 = dayRange("2037-06-12", times)!;
-    const r = await closeStructure({ structureId: x.s.id, ranges: [d11, d12], note: "Ferie riservate", actor });
+    const r = await closeSeen({ structureId: x.s.id, ranges: [d11, d12], note: "Ferie riservate", actor });
     expect(r.conflictBookingIds).toEqual([x.b.id]);
     const got = await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS });
     expect(got.map((g) => g.type)).toEqual(["structure.closure.recorded"]);
@@ -227,7 +227,7 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
 
     // un giorno solo con ore, e una riapertura di un giorno
     const hours = { from: slot(20, 15), to: slot(20, 17) };
-    await closeStructure({ structureId: x.s.id, ranges: [hours], actor });
+    await closeSeen({ structureId: x.s.id, ranges: [hours], actor });
     await reopenClosure({ structureId: x.s.id, ranges: [d11], actor });
     const after = formatForChat(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS }), false);
     expect(after).toEqual(expect.arrayContaining(["Struttura chiusa venerdì 12 giugno tutto il giorno (1 prenotazione annullata)", "Struttura chiusa domenica 21 giugno dalle 15:00 alle 17:00"]));
@@ -269,7 +269,7 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     const times = { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" };
     const day = dayRange("2037-06-20", times)!;
     const band = { from: slot(19, 18), to: slot(19, 20) };
-    await closeStructure({ structureId: x.s.id, ranges: [band], actor });
+    await closeSeen({ structureId: x.s.id, ranges: [band], actor });
     await reopenClosure({ structureId: x.s.id, ranges: [day], actor });
     const rows = await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.entityId, x.s.id));
     const released = rows.find((r) => r.type === "structure.closure.released")!;
@@ -283,10 +283,10 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     const actor = gestoreActor(x.s.gestoreId);
     const times = { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" };
     const d = dayRange("2037-06-15", times)!;
-    await closeStructure({ structureId: x.s.id, ranges: [d], actor });
+    await closeSeen({ structureId: x.s.id, ranges: [d], actor });
     await reopenClosure({ structureId: x.s.id, ranges: [d], actor });
     expect(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS })).toEqual([]);
-    await closeStructure({ structureId: x.s.id, ranges: [d], actor });
+    await closeSeen({ structureId: x.s.id, ranges: [d], actor });
     const got = await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS });
     expect(formatForChat(got, false)).toEqual(["Struttura chiusa lunedì 15 giugno tutto il giorno"]);
   });

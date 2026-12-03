@@ -10,7 +10,7 @@ import { FieldBox, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { Icon } from "../../components/Icon/Icon";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
-import { api } from "../../core/api";
+import { api, ApiError, newIdempotencyKey } from "../../core/api";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
 import { SHELL_QUERY, useMediaQuery } from "../../lib/useMediaQuery";
@@ -103,14 +103,25 @@ function ExternalDialog({ slots, fieldId, tz, onClose, onDone }: { slots: Slot[]
   const toast = useToast();
   const qc = useQueryClient();
   const ranges = mergeSlots(slots);
+  // una sola operazione, una sola chiave: un invio ripetuto non registra due volte
+  const [idempotencyKey] = useState(newIdempotencyKey);
   const create = useMutation({
-    mutationFn: () => Promise.all(ranges.map((r) => api.gestore.createExternalEvent({ fieldId, from: r.from, to: r.to }))),
+    mutationFn: () => api.gestore.createExternalEvents({ fieldId, ranges: ranges.map((r) => ({ from: r.from, to: r.to })), ifUnbooked: true }, idempotencyKey),
     onSuccess: () => {
       toast(t("gestore.no.calendario-aggiornato"));
       void qc.invalidateQueries({ queryKey: ["gestore"] });
       onDone();
     },
-    onError: () => toast(t("err.generic")),
+    onError: (e) => {
+      if (e instanceof ApiError && e.status === 409 && e.code === "slot_booked") {
+        // uno slot e' stato prenotato nel frattempo: nulla e' stato salvato, il calendario si rilegge e la selezione resta
+        toast(t("gestore.external.uno-slot-e-stato-appena-prenotato"));
+        void qc.invalidateQueries({ queryKey: ["gestore"] });
+        onClose();
+        return;
+      }
+      toast(t("err.generic"));
+    },
   });
   return (
     <Dialog

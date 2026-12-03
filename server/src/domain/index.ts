@@ -34,8 +34,8 @@ export { evaluateSearch, evaluateOptionTx, evaluateGroupTx, ensureCheck, sweepOr
 export { answerCheck } from "./answer";
 export { arbitrateSlotTx, acceptOption, declineOption } from "./arbitration";
 export type { AcceptResult } from "./arbitration";
-export { recordExternalEvent, removeExternalEvent, updateExternalEvent } from "./external";
-export { closeStructure, previewClosure, reopenClosure, dayRange, eventFlags, groupRuns, isWholeDay, normalizeRanges, mergeRanges, subtractRanges } from "./closure";
+export { recordExternalEvent, recordExternalEvents, removeExternalEvent, updateExternalEvent } from "./external";
+export { closeStructure, closurePreviewToken, previewClosure, reopenClosure, dayRange, eventFlags, groupRuns, isWholeDay, normalizeRanges, mergeRanges, subtractRanges } from "./closure";
 export type { ClosureRange, ClosureRun, ClosurePreviewBooking } from "./closure";
 export { previewDelegation, createDelegation, revokeDelegation } from "./delegation";
 export type { DelegationSpec, DelegationPreview, PreviewSlot } from "./delegation";

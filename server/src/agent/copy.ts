@@ -36,6 +36,8 @@ export const CLOSURE_COPY = {
     return runs.length > 5 ? [...shown, `e altre ${runs.length - 5}`] : shown;
   },
   noFields: "La struttura non ha campi attivi: non c'è nulla da chiudere.",
+  /** La conferma e' stata rifiutata perche' le prenotazioni da annullare non sono piu quelle mostrate: precede la nuova proposta. */
+  bookingsChanged: "Le prenotazioni sono cambiate. Controlla l'elenco e conferma di nuovo.",
   noBookings: "Nessuna prenotazione in questi orari.",
   bookingsInfo: (codes: string[]) =>
     codes.length === 0
@@ -184,6 +186,8 @@ export function copy(b: AgentBrand = runtimeBrand) {
       registerNow: "Registra subito la variazione per mantenere aggiornate le ricerche.",
       noNeedReinsert: "Non serve reinserire l’evento nel calendario.",
       calendarAlreadyUpdated: "Il calendario è già aggiornato.",
+      /** Una «no» con l'intervallo sopra una prenotazione non si registra (Trello #103): il gestore guarda il calendario. */
+      bookingInSlot: "In questo orario c'è una prenotazione. Controlla il calendario.",
       chooseField: "Quale campo è libero?",
       invalidField: "Quel campo non è tra quelli della verifica.",
       fieldTaken: "Quel campo non è più disponibile.",

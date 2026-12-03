@@ -149,7 +149,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 - **Route PWA:** /gestore (chat) + giocatore
 - **Regola:** 03 §3; 01 §4.7
-- **Backend:** POST /api/gestore/external-events
+- **Backend:** POST /api/gestore/external-events/batch (dal calendario, più intervalli in una sola operazione); POST /api/gestore/external-events
 
 - 01 / Una telefonata, aggiornato.
 - 02 / Registrato e condiviso

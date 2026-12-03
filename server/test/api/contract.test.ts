@@ -160,6 +160,13 @@ describe("typed client against the real API", () => {
       expect((await g.gestore.revokeDelegation(made.delegationId)).status).toBe("applied");
       const ev = await g.gestore.createExternalEvent({ fieldId: f.id, from: cal.slots[1]!.startAt, to: cal.slots[1]!.endAt });
       expect(ev.eventId).toBeTruthy();
+      // Trello #103: the closure preview carries a token, the batch records several intervals at once
+      const closing = { structureId: s.id, ranges: [{ from: cal.slots[0]!.startAt, to: cal.slots[0]!.endAt }] };
+      const pv = await g.gestore.previewClosure(closing);
+      expect(pv.previewToken).toBeTruthy();
+      expect((await g.gestore.closeStructure({ ...closing, previewToken: pv.previewToken }, "contract-closure")).status).toBe("applied");
+      const batch = await g.gestore.createExternalEvents({ fieldId: f.id, ranges: [{ from: cal.slots[3]!.startAt, to: cal.slots[3]!.endAt }, { from: cal.slots[5]!.startAt, to: cal.slots[5]!.endAt }], ifUnbooked: true }, "contract-batch");
+      expect(batch.eventIds).toHaveLength(2);
       expect((await g.gestore.checks()).checks).toEqual([]);
       const chans = await g.gestore.channels();
       expect(chans.primary).toBe("phone");

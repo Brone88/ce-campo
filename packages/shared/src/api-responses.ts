@@ -442,10 +442,13 @@ export type CalendarResponse = z.infer<typeof CalendarResponseSchema>;
 export const ClosureResponseSchema = z.object({ status: z.string(), conflictBookingIds: z.array(z.string()) });
 export const ClosurePreviewResponseSchema = z.object({
   bookings: z.array(z.object({ id: z.string(), code: z.string(), fieldName: z.string(), startAt: iso, endAt: iso })),
+  /** Hash of the listed bookings, to send back with the confirmation. Older servers omit it. */
+  previewToken: z.string().optional(),
 });
 export const ClosureReopenResponseSchema = z.object({ status: z.string() });
 
 export const ExternalEventResponseSchema = z.object({ status: z.string(), eventId: z.string().optional(), conflictBookingIds: z.array(z.string()) });
+export const ExternalEventsBatchResponseSchema = z.object({ status: z.string(), eventIds: z.array(z.string()), conflictBookingIds: z.array(z.string()) });
 
 export const DelegationPreviewResponseSchema = z.object({
   included: z.number(),

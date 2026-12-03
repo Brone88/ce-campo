@@ -213,6 +213,11 @@ export const CheckAnswerSchema = z.object({
   fieldId: z.string().uuid().optional(),
   /** «no» only: a «sì» already given is not retracted (answer 409 stale). A «yes» ignores it. */
   ifUnanswered: z.boolean().optional(),
+  /**
+   * «no» only: the answer is refused (409 `slot_booked`, nothing written) when a booking is on the busy interval, so a widened
+   * interval never cancels a booking the gestore has not seen. Omitted by old clients: as before. A «yes» ignores it.
+   */
+  ifUnbooked: z.boolean().optional(),
 });
 export type CheckAnswer = z.infer<typeof CheckAnswerSchema>;
 
@@ -222,18 +227,31 @@ export const ExternalEventSchema = z.object({
   to: iso,
   kind: z.enum(["busy", "closed"]).optional(),
   note: z.string().trim().max(300).optional(),
+  /** Refused (409 `slot_booked`, nothing written) when a booking is on the interval: never cancels a booking the gestore has not seen. */
+  ifUnbooked: z.boolean().optional(),
 });
 export type ExternalEventInput = z.infer<typeof ExternalEventSchema>;
 export const ExternalEventPatchSchema = ExternalEventSchema.omit({ fieldId: true }).partial();
+
+/** Several intervals of one field in ONE operation (calendar selection): all recorded or none. */
+export const ExternalEventsBatchSchema = z.object({
+  fieldId: uuid,
+  ranges: z.array(z.object({ from: iso, to: iso })).min(1).max(500),
+  note: z.string().trim().max(300).optional(),
+  ifUnbooked: z.boolean().optional(),
+});
+export type ExternalEventsBatchInput = z.infer<typeof ExternalEventsBatchSchema>;
 
 /** Chiusura di tutta la struttura (Trello #82, D39): uno o piu intervalli (nessun massimo), la nota arriva ai giocatori come motivo. */
 export const ClosureSchema = z.object({
   structureId: uuid,
   ranges: z.array(z.object({ from: iso, to: iso })).min(1),
   note: z.string().trim().max(300).optional(),
+  /** Token returned by the preview: required by the server when the closure cancels bookings (409 `preview_required` / `preview_changed`). */
+  previewToken: z.string().min(1).max(128).optional(),
 });
 export type ClosureInput = z.infer<typeof ClosureSchema>;
-export const ClosurePreviewSchema = ClosureSchema.omit({ note: true });
+export const ClosurePreviewSchema = ClosureSchema.omit({ note: true, previewToken: true });
 export type ClosurePreviewInput = z.infer<typeof ClosurePreviewSchema>;
 /** Riapertura per intervalli: libera le chiusure della struttura nei tempi indicati, lasciando chiuso il resto. */
 export const ClosureReopenSchema = z.object({ structureId: uuid, ranges: z.array(z.object({ from: iso, to: iso })).min(1) });

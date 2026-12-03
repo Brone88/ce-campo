@@ -4,7 +4,7 @@
  * cancelled checks and (if a booking is overlapped) a conflict.
  */
 import { randomUUID } from "node:crypto";
-import { and, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { OptionState } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
@@ -12,7 +12,7 @@ import { canActOnStructure } from "./access";
 import type { Actor, CommandResult } from "./commands";
 import { evaluateOptionTx } from "./availability";
 import { openConflict } from "./conflict";
-import { normalizeRanges } from "./closure";
+import { mergeRanges, normalizeRanges } from "./closure";
 import { closeCheckOps } from "./arbitration";
 import { declineRequestsOnSlotInTx, pendingTargetFields } from "./change-requests";
 import { closeOp, openOp } from "./metering";
@@ -29,7 +29,7 @@ import {
   slotInfo,
   upsertSlot,
 } from "./slots";
-import { audit, claimKey, lockField, lockFields, queueReevaluate, runTx, type Ctx } from "./tx";
+import { audit, claimKey, lockField, lockFields, queueReevaluate, runTx, type Ctx, type Tx } from "./tx";
 
 const { externalEvents, bookings, searchOptions, searches, delegationSlots, fields } = schema;
 
@@ -244,6 +244,8 @@ export interface RecordExternalEventInput {
   to: Date;
   kind?: "busy" | "closed";
   note?: string;
+  /** Refuse (`rejected` / `slot_booked`, nothing written, key not used up) when a booking is on the interval. */
+  ifUnbooked?: boolean;
   actor: Actor;
   idempotencyKey?: string;
 }
@@ -253,20 +255,67 @@ export type RecordExternalEventResult = CommandResult & {
   conflictBookingIds?: string[];
 };
 
-/** Intervalli di una chiusura normalizzati sugli orari della struttura; null se non resta niente da chiudere. */
-async function closedPieces(structureId: string, from: Date, to: Date) {
-  const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, structureId));
-  return normalizeRanges([{ from, to }], st);
+export interface RecordExternalEventsInput {
+  structureId: string;
+  fieldId: string;
+  ranges: Array<{ from: Date; to: Date }>;
+  kind?: "busy" | "closed";
+  note?: string;
+  ifUnbooked?: boolean;
+  actor: Actor;
+  idempotencyKey?: string;
 }
 
-/** UC16: the gestore communicates an external occupation. */
+export type RecordExternalEventsResult = CommandResult & {
+  eventIds?: string[];
+  conflictBookingIds?: string[];
+};
+
+/** Intervalli di una chiusura normalizzati sugli orari della struttura; null se non resta niente da chiudere. */
+async function closedPieces(structureId: string, from: Date, to: Date) {
+  return closedPiecesOf(structureId, [{ from, to }]);
+}
+
+async function closedPiecesOf(structureId: string, ranges: Array<{ from: Date; to: Date }>) {
+  const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, structureId));
+  return normalizeRanges(ranges, st);
+}
+
+/** Ids of the BOOKED, not finished bookings of the field on any of the pieces (same conditions as step 4 of `markBusy`). */
+async function bookedOnPieces(tx: Tx, fieldId: string, pieces: Array<{ from: Date; to: Date }>): Promise<string[]> {
+  const rows = await tx
+    .select({ id: bookings.id })
+    .from(bookings)
+    .where(
+      and(
+        eq(bookings.fieldId, fieldId),
+        eq(bookings.status, "BOOKED"),
+        gt(bookings.endAt, new Date()),
+        or(...pieces.map((p) => and(lt(bookings.startAt, p.to), gt(bookings.endAt, p.from))))!,
+      ),
+    );
+  return rows.map((b) => b.id);
+}
+
+/** UC16: the gestore communicates an external occupation. A thin wrapper of `recordExternalEvents` (one interval). */
 export async function recordExternalEvent(input: RecordExternalEventInput): Promise<RecordExternalEventResult> {
-  if (!(input.from < input.to)) return { status: "rejected", reason: "invalid_interval" };
+  const { from, to, ...rest } = input;
+  const r = await recordExternalEvents({ ...rest, ranges: [{ from, to }] });
+  const { eventIds, ...out } = r;
+  return { ...out, ...(eventIds?.[0] ? { eventId: eventIds[0] } : {}) };
+}
+
+/**
+ * Several intervals of one field in ONE transaction with one idempotency key: all recorded or none. With `ifUnbooked`
+ * a booking on any piece refuses the whole request (`slot_booked`) before the key is claimed and before any write.
+ */
+export async function recordExternalEvents(input: RecordExternalEventsInput): Promise<RecordExternalEventsResult> {
+  if (input.ranges.length < 1 || input.ranges.some((r) => !(r.from < r.to))) return { status: "rejected", reason: "invalid_interval" };
   const [field] = await db.select().from(fields).where(eq(fields.id, input.fieldId));
   if (!field || field.structureId !== input.structureId) return { status: "rejected", reason: "field_not_in_structure" };
   if (!(await canActOnStructure(input.actor, input.structureId))) return { status: "rejected", reason: "forbidden" };
   // una chiusura rispetta l'invariante (serie di giorni interi o fascia di un solo giorno); fuori orario di gioco non c'e' niente da chiudere
-  const pieces = input.kind === "closed" ? await closedPieces(input.structureId, input.from, input.to) : [{ from: input.from, to: input.to }];
+  const pieces = input.kind === "closed" ? await closedPiecesOf(input.structureId, input.ranges) : mergeRanges(input.ranges);
   if (!pieces) return { status: "rejected", reason: "invalid_interval" };
 
   const op = await openOp("external_event", { structureId: input.structureId, actor: input.actor });
@@ -274,7 +323,9 @@ export async function recordExternalEvent(input: RecordExternalEventInput): Prom
   const run = () =>
     runTx(async (c) => {
       await lockFields(c.tx, [input.fieldId, ...(await pendingTargetFields({ fromFieldId: input.fieldId }))]);
-      if (!(await claimKey(c.tx, input.idempotencyKey, "recordExternalEvent"))) return { status: "duplicate" } as RecordExternalEventResult;
+      // the refusal comes before the key: a refused request does not use it up
+      if (input.ifUnbooked && (await bookedOnPieces(c.tx, input.fieldId, pieces)).length > 0) return { status: "rejected", reason: "slot_booked" } as RecordExternalEventsResult;
+      if (!(await claimKey(c.tx, input.idempotencyKey, "recordExternalEvent"))) return { status: "duplicate" } as RecordExternalEventsResult;
       const done: Array<{ eventId: string; conflictBookingIds: string[] }> = [];
       for (const piece of pieces) {
         const r = await markBusy(c, {
@@ -303,8 +354,7 @@ export async function recordExternalEvent(input: RecordExternalEventInput): Prom
         });
         done.push(r);
       }
-      const r = { eventId: done[0]!.eventId, conflictBookingIds: [...new Set(done.flatMap((d) => d.conflictBookingIds))] };
-      return { status: "applied", eventId: r.eventId, conflictBookingIds: r.conflictBookingIds } as RecordExternalEventResult;
+      return { status: "applied", eventIds: done.map((d) => d.eventId), conflictBookingIds: [...new Set(done.flatMap((d) => d.conflictBookingIds))] } as RecordExternalEventsResult;
     });
   const result = op ? await runInOperation(op, run) : await run();
   await closeOp(op, "completed");
@@ -445,6 +495,8 @@ export interface UpdateExternalEventInput {
   to: Date;
   kind: "busy" | "closed";
   note?: string;
+  /** Refuse (`slot_booked`, nothing written) when a booking is on the new interval. */
+  ifUnbooked?: boolean;
   actor: Actor;
 }
 
@@ -475,6 +527,9 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
       await lockFields(c.tx, [ev.fieldId, ...(await pendingTargetFields({ fromFieldId: ev.fieldId }))]);
       const [fresh] = await c.tx.select().from(externalEvents).where(eq(externalEvents.id, ev.id)).for("update");
       if (!fresh || fresh.releasedAt) return { status: "duplicate" } as UpdateExternalEventResult;
+      if (input.ifUnbooked && (await bookedOnPieces(c.tx, ev.fieldId, pieces)).length > 0) {
+        return { status: "rejected", reason: "slot_booked" } as UpdateExternalEventResult;
+      }
       const done: Array<{ eventId: string; conflictBookingIds: string[] }> = [];
       for (const piece of pieces) {
         const r = await markBusy(c, {

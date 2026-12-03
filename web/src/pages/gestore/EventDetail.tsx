@@ -7,11 +7,12 @@ import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
-import { api } from "../../core/api";
+import { api, ApiError } from "../../core/api";
 import { isoToLocal, localToIso } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
+import form from "../player/Form.module.css";
 import g from "./Gestore.module.css";
 import { lastDayOf, ReopenDialog } from "./Closure";
 import { GK, useAllStructures } from "./hooks";
@@ -67,6 +68,8 @@ export function GestoreEventDetail() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [note, setNote] = useState("");
+  // la modifica e' stata rifiutata perche' in quell'orario c'e' una prenotazione (il toast finirebbe dietro il dialog)
+  const [bookedOver, setBookedOver] = useState(false);
 
   const found = q.data;
   // Calendario su campo, giorno e vista dell'URL; se mancano, campo e giorno d'inizio dell'evento (nel fuso della struttura)
@@ -82,14 +85,23 @@ export function GestoreEventDetail() {
     onError: () => toast(t("err.generic")),
   });
   const save = useMutation({
-    mutationFn: () => api.gestore.updateExternalEvent(id, { from: localToIso(from), to: localToIso(to), note: note.trim() }),
+    onMutate: () => setBookedOver(false),
+    mutationFn: () => api.gestore.updateExternalEvent(id, { from: localToIso(from), to: localToIso(to), note: note.trim(), ifUnbooked: true }),
     onSuccess: (r) => {
       setEditing(false);
       refresh();
       // la modifica rilibera l'evento e ne registra uno nuovo: si segue il nuovo id
       if (r.eventId) navigate(found ? eventHref({ id: r.eventId, campo: found.field.id, giorno: localParts(localToIso(from), found.tz).date, vista }) : `/gestore/eventi/${r.eventId}`, { replace: true });
     },
-    onError: () => toast(t("err.generic")),
+    onError: (e) => {
+      if (e instanceof ApiError && e.status === 409 && e.code === "slot_booked") {
+        // una prenotazione sta nel nuovo orario: nulla e' stato salvato, il dialog resta coi valori e il calendario si rilegge
+        setBookedOver(true);
+        refresh();
+        return;
+      }
+      toast(t("err.generic"));
+    },
   });
 
   if (freed) {
@@ -133,6 +145,7 @@ export function GestoreEventDetail() {
     setFrom(isoToLocal(event.startAt));
     setTo(isoToLocal(event.endAt));
     setNote(event.note ?? "");
+    setBookedOver(false);
     setEditing(true);
   };
 
@@ -246,6 +259,11 @@ export function GestoreEventDetail() {
         >
           <div className={g.stack}>
             {closed && <InfoNote>{t("gestore.closed.editInfo")}</InfoNote>}
+            {bookedOver && (
+              <p className={form.error} role="alert">
+                {t("gestore.calendar.in-questo-orario-c-e-una-prenotazione")}
+              </p>
+            )}
             <FieldBox label={t("gestore.channels.dalle")}>
               {(fid) => <FieldInput id={fid} type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />}
             </FieldBox>

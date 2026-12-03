@@ -1,14 +1,14 @@
 /** Strumenti del gestore. Ogni scrittura e preceduta da una proposta e da una conferma esplicita. */
 import { z } from "zod";
 import { otherDetailsMissing } from "../../domain/conflict";
-import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewClosure, previewDelegation, dayRange, eventFlags, groupRuns, type DelegationPreview } from "../../domain";
+import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, previewDelegation, dayRange, eventFlags, groupRuns, type DelegationPreview } from "../../domain";
 import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { cleanEventNote } from "../../domain/external";
 import { CLOSURE_COPY } from "../copy";
 import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { conflictConfirmText } from "../../channels/templates";
-import { actorOf, answerCheckCmd, answerMoveCmd, confirmClosure, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
+import { answerCheckCmd, answerMoveCmd, confirmClosure, confirmDelegation, confirmExternal, confirmRevoke, intervalPicker, proposeClosure, protectsBookings, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
 import { domainConfig, SLOT_MS } from "../../domain/config";
 import { dayLabel, euro, hhmm, localInstant, shortSlot, slotLabel } from "../format";
 import { activeDelegations, activeExternalEvents, gestoreFields, gestoreStructures, latestConflictOf, moveTargetsOf, pendingChecks, pendingMoveRequestsForStructures, resolveGestoreBooking, upcomingFromIds, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
@@ -131,7 +131,7 @@ export const gestoreTools = [
         busyTo = localInstant(day, a.busy_to_time!) ?? undefined;
         if (!busyFrom || !busyTo) return { status: "invalid_interval" };
       }
-      const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, fieldId: a.answer === "yes" ? a.field_id : undefined, busyFrom, busyTo, reason: a.reason ?? "external" });
+      const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, fieldId: a.answer === "yes" ? a.field_id : undefined, busyFrom, busyTo, reason: a.reason ?? "external", ...(a.answer === "no" && protectsBookings(t) ? { ifUnbooked: true } : {}) });
       return r;
     },
   }),
@@ -220,6 +220,15 @@ export const gestoreTools = [
       if (a.proposal_id) {
         if (requireAuth(t, `closure:${a.proposal_id}`)) return { status: "authorization_required", hint: "mostra prima la proposta e attendi la conferma" };
         const r = await confirmClosure(t, a.proposal_id);
+        // le prenotazioni sono cambiate: nuova proposta (id nuovo, non autorizzato), il modello non conferma nello stesso turno
+        if (r.reproposed) {
+          return {
+            status: "preview_changed",
+            proposal_id: r.reproposed.proposal_id,
+            bookings_to_cancel: r.reproposed.bookings_to_cancel,
+            hint: "le prenotazioni sono cambiate: mostra la nuova proposta e attendi una nuova conferma",
+          };
+        }
         return { status: r.nothingToClose ? "already_closed" : r.ok ? "done" : "refused", message: r.text };
       }
       if (!a.days?.length) return { status: "missing_details", missing: ["days"] };
@@ -244,45 +253,7 @@ export const gestoreTools = [
       }
       ranges.sort((x, y) => x.from.getTime() - y.from.getTime());
       const note = a.note?.trim() || undefined;
-      const preview = await previewClosure({ structureId: structure.id, ranges, actor: actorOf(t) });
-      if (preview.reason === "no_fields") {
-        t.widgets.push({ type: "info", text: CLOSURE_COPY.noFields });
-        return { status: "no_active_fields" };
-      }
-      if (preview.status !== "applied") return { status: "invalid_interval", reason: preview.reason };
-      // tutto gia chiuso: nessuna proposta, solo il testo
-      if (preview.changes === false) {
-        t.widgets.push({ type: "info", text: CLOSURE_COPY.alreadyClosed });
-        return { status: "already_closed", message: CLOSURE_COPY.alreadyClosed };
-      }
-      const cancelled = preview.bookings ?? [];
-      const id = newId();
-      t.conv.scope.proposals[id] = { kind: "closure", id, structureId: structure.id, ranges: ranges.map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })), note, createdAt: new Date().toISOString() };
-      const runs = groupRuns(ranges, row);
-      t.widgets.push(
-        {
-          type: "result_card",
-          state: "external",
-          title: CLOSURE_COPY.title,
-          ...(structs.length > 1 ? { subtitle: structure.name } : {}),
-          details: [...CLOSURE_COPY.runLines(runs, CLOSURE_COPY.runLine), CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(note)],
-        },
-        { type: "info", text: CLOSURE_COPY.bookingsInfo(cancelled.map((b) => b.code)) },
-        {
-          type: "actions",
-          actions: [
-            t.act(CLOSURE_COPY.confirmButton, "primary", "closure_confirm", { proposalId: id }, { yes: true }),
-            t.act(t.c.label.cancel, "ghost", "proposal_cancel", { proposalId: id }, { no: true }),
-          ],
-        },
-      );
-      return {
-        status: "confirmation_requested",
-        proposal_id: id,
-        structure: structure.name,
-        ranges: ranges.map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })),
-        bookings_to_cancel: cancelled.map((b) => ({ code: b.code, field: b.fieldName, slot: slotLabel(b.startAt, b.endAt) })),
-      };
+      return proposeClosure(t, { structure: { id: structure.id, name: structure.name }, showName: structs.length > 1, ranges, note });
     },
   }),
 

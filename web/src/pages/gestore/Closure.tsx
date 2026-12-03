@@ -6,9 +6,10 @@ import { FieldBox, FieldTextarea } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
-import { api, newIdempotencyKey } from "../../core/api";
+import { api, ApiError, newIdempotencyKey } from "../../core/api";
 import { useCopy } from "../../lib/useCopy";
 import page from "../Page.module.css";
+import form from "../player/Form.module.css";
 import g from "./Gestore.module.css";
 import { addDays, dayNumber, formatDayBadge, formatLongDay, formatMonthDay, localParts } from "./time";
 
@@ -92,7 +93,9 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
   const qc = useQueryClient();
   const buildEntries = useEntries(tz);
   const [note, setNote] = useState("");
-  const [idempotencyKey] = useState(newIdempotencyKey);
+  // dopo un rifiuto per prenotazioni cambiate la richiesta e' un'altra: chiave nuova, il vecchio invio non conta piu
+  const [idempotencyKey, setKey] = useState(newIdempotencyKey);
+  const [changed, setChanged] = useState(false);
 
   const ranges: Range[] = [...days.map((d) => ({ from: d.from, to: d.to })), ...slotRanges].sort((a, b) => a.from.localeCompare(b.from));
   const entries = buildEntries(days, slotRanges);
@@ -107,7 +110,8 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
   });
 
   const close = useMutation({
-    mutationFn: () => api.gestore.closeStructure({ structureId, ranges, note: note.trim() }, idempotencyKey),
+    // il token e' letto al clic: il pulsante e' spento mentre l'anteprima si carica o si rilegge
+    mutationFn: () => api.gestore.closeStructure({ structureId, ranges, note: note.trim(), ...(preview.data?.previewToken ? { previewToken: preview.data.previewToken } : {}) }, idempotencyKey),
     onSuccess: (r) => {
       const n = r.conflictBookingIds.length;
       toast(r.status === "duplicate" ? t("gestore.release.il-calendario-e-gia-aggiornato") : n === 0 ? t("gestore.closure.done") : n === 1 ? t("gestore.closure.doneCancelledOne") : t("gestore.closure.doneCancelled", { n }));
@@ -115,7 +119,16 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
       void qc.invalidateQueries({ queryKey: ["gestore"], predicate: (q) => !PREVIEW_KEY.every((k, i) => q.queryKey[i] === k) });
       onDone();
     },
-    onError: () => toast(t("err.generic")),
+    onError: (e) => {
+      if (e instanceof ApiError && e.status === 409 && (e.code === "preview_changed" || e.code === "preview_required")) {
+        // le prenotazioni non sono piu quelle mostrate: nulla e' stato scritto, si rilegge l'elenco e si conferma di nuovo
+        setChanged(true);
+        setKey(newIdempotencyKey());
+        void preview.refetch();
+        return;
+      }
+      toast(t("err.generic"));
+    },
   });
 
   const bookings = preview.data?.bookings ?? [];
@@ -148,6 +161,11 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
           {(id) => <FieldTextarea id={id} maxLength={300} placeholder={t("gestore.closure.notePlaceholder")} value={note} onChange={(e) => setNote(e.target.value)} />}
         </FieldBox>
         <h2 className={g.heading}>{t("gestore.closure.previewTitle")}</h2>
+        {changed && (
+          <p className={form.error} role="alert">
+            {t("gestore.closure.previewChanged")}
+          </p>
+        )}
         {preview.isPending || preview.isFetching ? (
           <p className={page.lede} role="status">
             {t("common.loading")}

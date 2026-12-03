@@ -293,7 +293,11 @@ describe("gestore API: authorization and workflow", () => {
     };
     // chiusura della struttura: fromClosure true su vista giocatore, elenco e dettaglio gestore
     const a = await book(23);
-    const closed = await as(a.s1.gestoreId).post("/api/gestore/closures").send({ structureId: a.s1.id, ranges: [{ from: slot(23, 19).toISOString(), to: slot(23, 22).toISOString() }], note: "Ferie" });
+    // la chiusura annulla una prenotazione: l'anteprima la mostra e la conferma ne porta il token
+    const closeBody = { structureId: a.s1.id, ranges: [{ from: slot(23, 19).toISOString(), to: slot(23, 22).toISOString() }] };
+    const preview = await as(a.s1.gestoreId).post("/api/gestore/closures/preview").send(closeBody);
+    expect(preview.body.bookings.map((x: { id: string }) => x.id)).toEqual([a.b.id]);
+    const closed = await as(a.s1.gestoreId).post("/api/gestore/closures").send({ ...closeBody, note: "Ferie", previewToken: preview.body.previewToken });
     expect(closed.status).toBe(201);
     const seen = (await as(a.p.id).get(`/api/bookings/${a.b.id}`)).body.booking;
     expect(seen.cancellation.structureReason).toEqual({ code: "closure", details: "Ferie", fromClosure: true });

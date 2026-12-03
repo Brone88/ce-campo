@@ -1,5 +1,5 @@
 /** answerCheck: the gestore's SÌ / NO to an anonymous availability check (docs/01 §4, docs/03 §2, UC14/15). */
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, ne, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { canActOnStructure } from "./access";
 import type { AnswerCheckInput, AnswerCheckResult, NeedsField } from "./commands";
@@ -153,6 +153,9 @@ export async function settleYesPool(checkId: string): Promise<void> {
   });
 }
 
+/** The interval a «no» busies: the one the gestore gave counts only when the question is effectively about one field (a single live candidate). */
+const intervalOf = (check: CheckRow, live: LiveCandidate[], from: Date, to: Date): [Date, Date] => (live.length === 1 ? [from, to] : [check.startAt, check.endAt]);
+
 export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckResult> {
   const [probe] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, input.checkId));
   if (!probe) return { status: "rejected", reason: "not_found" };
@@ -211,6 +214,28 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
       if (check.startAt <= new Date()) return { status: "stale", reason: "slot_started" } as AnswerCheckResult;
       // a «no» from a screen that never saw the yes does not retract it
       if (input.answer === "no" && input.ifUnanswered && check.yesAt) return { status: "stale", reason: "yes_given" } as AnswerCheckResult;
+      // a «no» that would busy a booking (a widened interval) is refused before the key: nothing changes, the key stays free
+      if (input.answer === "no" && input.ifUnbooked && !choosing) {
+        const liveNow = await liveCandidates(tx, check);
+        if (liveNow.length > 0) {
+          const [f, t] = intervalOf(check, liveNow, from, to);
+          const hit = await tx
+            .select({ id: bookings.id })
+            .from(bookings)
+            .where(
+              and(
+                inArray(bookings.fieldId, liveNow.map((l) => l.fieldId)),
+                eq(bookings.status, "BOOKED"),
+                lt(bookings.startAt, t),
+                gt(bookings.endAt, f),
+                // a finished booking is not touched by a later calendar event
+                gt(bookings.endAt, new Date()),
+              ),
+            )
+            .limit(1);
+          if (hit.length > 0) return { status: "rejected", reason: "slot_booked" } as AnswerCheckResult;
+        }
+      }
     }
 
     if (!(await claimKey(tx, key, "answerCheck"))) return duplicate(check);
@@ -245,7 +270,7 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
     if (input.answer === "no") {
       // no field of the format is free: every live candidate is busy for the requested slot; the interval the gestore
       // gave counts only when the question is effectively about one field (a single live candidate)
-      const [applyFrom, applyTo] = live.length === 1 ? [from, to] : [check.startAt, check.endAt];
+      const [applyFrom, applyTo] = intervalOf(check, live, from, to);
       await tx
         .update(availabilityChecks)
         .set({

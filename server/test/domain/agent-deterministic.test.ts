@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { World, bookingOfSearch, closeDb, db, delegate, hasDb, migrateOnce, outbox, resetConfig, schema, search, slot } from "./helpers";
+import { World, bookedSlot, bookingOfSearch, closeDb, db, delegate, hasDb, migrateOnce, outbox, resetConfig, schema, search, slot } from "./helpers";
 import { closeStructure, dayRange, domainCommands, getActiveSearch } from "../../src/domain";
 import { handleTurn, type TurnResult } from "../../src/agent";
 import { legacyReportConflict } from "./legacy-conflict";
@@ -575,6 +575,157 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     ]);
     await say(s.gestoreId, "chiudi dalle 16 alle 18", "gestore");
     expect(outputs[1]).toMatchObject({ status: "already_closed" });
+    await cw.cleanup();
+  });
+
+  /* ───────── Trello #103 fase 1: la conferma porta il token dell'anteprima ───────── */
+
+  const CHANGED = "Le prenotazioni sono cambiate. Controlla l'elenco e conferma di nuovo.";
+  const closureProposals = async (key: string) => Object.values((await scopeOf(key)).agent.proposals) as Array<{ id: string; kind: string; previewToken?: string }>;
+  const stripToken = async (key: string) => {
+    const [c] = await db.select().from(schema.conversations).where(eq(schema.conversations.externalKey, key));
+    const scope = c!.scope as { agent: { proposals: Record<string, { previewToken?: string }> } };
+    for (const p of Object.values(scope.agent.proposals)) delete p.previewToken;
+    await db.update(schema.conversations).set({ scope: scope as never }).where(eq(schema.conversations.id, c!.id));
+  };
+  const proposeClosureOn = async (s: { gestoreId: string }, date: string, key = s.gestoreId, channel: "pwa" | "whatsapp" = "pwa") => {
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date }] } }] }),
+      () => ({ text: "Chiudo?" }),
+    ]);
+    return say(s.gestoreId, "chiudiamo", "gestore", channel, key);
+  };
+  const liveEvents = (structureId: string) => db.select().from(schema.externalEvents).where(eq(schema.externalEvents.structureId, structureId));
+
+  it("closure proposal: the saved proposal carries the preview token", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    const f = await cw.field(s.id);
+    await bookedSlot(cw, s, f, slot(30, 20));
+    await proposeClosureOn(s, "2037-07-01");
+    const [p] = await closureProposals(s.gestoreId);
+    expect(p!.kind).toBe("closure");
+    expect(p!.previewToken).toMatch(/^[0-9a-f]{64}$/);
+    await cw.cleanup();
+  });
+
+  it("closure confirm after a new booking: nothing closed, the sentence and a NEW proposal listing both bookings, the old button is stale, the new one closes", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    const f = await cw.field(s.id);
+    const b1 = await bookedSlot(cw, s, f, slot(31, 20));
+    const r1 = await proposeClosureOn(s, "2037-07-02");
+    const [first] = await closureProposals(s.gestoreId);
+    const b2 = await bookedSlot(cw, s, f, slot(31, 18, 30));
+    fakeOpenAI([]);
+    const oldButton = find(r1, "Chiudi la struttura");
+    const r2 = await click(s.gestoreId, oldButton.id, "gestore");
+    expect(await liveEvents(s.id)).toHaveLength(0);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b1.b.id)))[0]!.status).toBe("BOOKED");
+    const texts = textsOf(r2);
+    expect(texts.filter((t) => t === CHANGED)).toHaveLength(1);
+    expect(texts.some((t) => t.includes(`#${b1.b.code}`) && t.includes(`#${b2.b.code}`))).toBe(true);
+    expect(r2.messages.map((m) => m.text ?? "").join(" ")).not.toContain(CHANGED);
+    const [second] = await closureProposals(s.gestoreId);
+    expect(closureProposalIds(await closureProposals(s.gestoreId))).toHaveLength(1);
+    expect(second!.id).not.toBe(first!.id);
+    expect(second!.previewToken).not.toBe(first!.previewToken);
+    // the old button no longer does anything
+    const stale = await click(s.gestoreId, oldButton.id, "gestore");
+    expect(stale.messages.map((m) => m.text ?? "").join(" ")).toContain("Questa azione non è più disponibile.");
+    expect(await liveEvents(s.id)).toHaveLength(0);
+    // the new one closes and cancels both
+    await click(s.gestoreId, find(r2, "Chiudi la struttura").id, "gestore");
+    expect((await liveEvents(s.id)).length).toBeGreaterThan(0);
+    for (const b of [b1, b2]) expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.b.id)))[0]!.status).toBe("CANCELLED");
+    await cw.cleanup();
+  });
+
+  const closureProposalIds = (ps: Array<{ id: string }>) => ps.map((p) => p.id);
+
+  it("closure proposal saved before the token existed: with a booking it is proposed again, without one it closes", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    const f = await cw.field(s.id);
+    const b1 = await bookedSlot(cw, s, f, slot(32, 20));
+    const r1 = await proposeClosureOn(s, "2037-07-03");
+    await stripToken(s.gestoreId);
+    fakeOpenAI([]);
+    const r2 = await click(s.gestoreId, find(r1, "Chiudi la struttura").id, "gestore");
+    expect(textsOf(r2)).toContain(CHANGED);
+    expect(await liveEvents(s.id)).toHaveLength(0);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b1.b.id)))[0]!.status).toBe("BOOKED");
+
+    const s2 = await cw.structure();
+    await cw.field(s2.id);
+    const r3 = await proposeClosureOn(s2, "2037-07-04");
+    await stripToken(s2.gestoreId);
+    fakeOpenAI([]);
+    const r4 = await click(s2.gestoreId, find(r3, "Chiudi la struttura").id, "gestore");
+    expect(textsOf(r4)).toContain("Struttura chiusa");
+    expect((await liveEvents(s2.id)).length).toBeGreaterThan(0);
+    await cw.cleanup();
+  });
+
+  it("close_structure with an old proposal_id after a new booking: preview_changed with the new proposal id, not authorised until a new yes", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    const f = await cw.field(s.id);
+    await bookedSlot(cw, s, f, slot(33, 20));
+    const key = s.gestoreId;
+    await proposeClosureOn(s, "2037-07-04", key);
+    const [first] = await closureProposals(key);
+    await bookedSlot(cw, s, f, slot(33, 18, 30));
+    const outputs: unknown[] = [];
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { proposal_id: first!.id } }] }),
+      (params) => {
+        outputs.push(toolOutput(params.input));
+        return { text: "Le prenotazioni sono cambiate." };
+      },
+    ]);
+    await say(s.gestoreId, "sì", "gestore", "pwa", key);
+    expect(outputs[0]).toMatchObject({ status: "preview_changed", hint: expect.stringContaining("nuova conferma") });
+    const [next] = await closureProposals(key);
+    expect((outputs[0] as { proposal_id: string }).proposal_id).toBe(next!.id);
+    expect(next!.id).not.toBe(first!.id);
+    expect((outputs[0] as { bookings_to_cancel: unknown[] }).bookings_to_cancel).toHaveLength(2);
+    expect(await liveEvents(s.id)).toHaveLength(0);
+    // the confirmation of the old proposal does not authorise the new one
+    fakeOpenAI([
+      () => ({ calls: [{ name: "close_structure", args: { proposal_id: next!.id } }] }),
+      (params) => {
+        outputs.push(toolOutput(params.input));
+        return { text: "ok" };
+      },
+    ]);
+    await say(s.gestoreId, "mah", "gestore", "pwa", key);
+    expect(outputs[1]).toMatchObject({ status: "authorization_required" });
+    expect(await liveEvents(s.id)).toHaveLength(0);
+    await cw.cleanup();
+  });
+
+  it("closure confirm tapped on WhatsApp after a new booking: the sentence once, then the new card with its own yes/no question", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    const f = await cw.field(s.id);
+    await bookedSlot(cw, s, f, slot(34, 20));
+    const key = `wa-${s.gestoreId}`;
+    await proposeClosureOn(s, "2037-07-05", key, "whatsapp");
+    const [first] = await closureProposals(key);
+    await bookedSlot(cw, s, f, slot(34, 18, 30));
+    fakeOpenAI([]);
+    const tap = { label: "Chiudi la struttura", command: "closure_confirm" as const, args: { proposalId: first!.id } };
+    const r = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "whatsapp", externalKey: key, input: { tap } });
+    expect(r.plainText.split(CHANGED).length - 1).toBe(1);
+    expect(r.plainText.indexOf(CHANGED)).toBeLessThan(r.plainText.indexOf("Chiusura della struttura"));
+    expect(r.plainText).toContain("Ci sono 2 prenotazioni in questi orari");
+    expect(r.plainText).toContain("Confermi? Dimmi sì o no.");
+    // the new buttons are registered, the old one is gone
+    const pending = (await scopeOf(key)).agent.pending;
+    const closes = Object.values(pending).filter((p) => p.command === "closure_confirm");
+    expect(closes).toHaveLength(1);
+    expect((closes[0] as unknown as { args: { proposalId: string } }).args.proposalId).not.toBe(first!.id);
     await cw.cleanup();
   });
 

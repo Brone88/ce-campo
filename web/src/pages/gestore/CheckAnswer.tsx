@@ -115,6 +115,12 @@ export function CheckAnswer({ check, inline, onOutcome, guard }: { check: Check;
         fail(t("gestore.checks.fieldTaken"));
         return;
       }
+      if (e instanceof ApiError && e.status === 409 && e.code === "slot_booked") {
+        // l'intervallo allargato copre una prenotazione: nulla e' stato salvato, il modulo resta aperto coi valori (nel dialog, nella card e in diretta)
+        if (alive.current) setError(t("gestore.calendar.in-questo-orario-c-e-una-prenotazione"));
+        void qc.invalidateQueries({ queryKey: GK.calendar });
+        return;
+      }
       if (e instanceof ApiError && e.status === 409) return outcome({ kind: "stale" });
       fail(t("gestore.checks.failed"));
       void qc.invalidateQueries({ queryKey: GK.checks });
@@ -173,7 +179,7 @@ export function CheckAnswer({ check, inline, onOutcome, guard }: { check: Check;
         ))}
       </div>
       {errorLine()}
-      <ActionButton disabled={sending || invalid} onClick={act(() => answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason, ifUnanswered: true }))}>
+      <ActionButton disabled={sending || invalid} onClick={act(() => answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason, ifUnanswered: true, ifUnbooked: true }))}>
         {t("action.registra-indisponibilita")}
       </ActionButton>
       <ActionButton variant="tertiary" disabled={sending} onClick={act(() => setBusy(false))}>

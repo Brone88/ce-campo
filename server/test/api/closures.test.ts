@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dayRange } from "../../src/domain";
-import { migrateOnce } from "../domain/helpers";
+import { bookedSlot, migrateOnce, slot } from "../domain/helpers";
 import { World, as, closeDb } from "./helpers";
 
 const w = new World();
@@ -82,8 +82,9 @@ describe("/api/gestore/closures", () => {
 
     const prev = await as(g).post("/api/gestore/closures/preview").send(body);
     expect(prev.status).toBe(200);
-    expect(prev.body).toEqual({ bookings: [] });
+    expect(prev.body).toEqual({ bookings: [], previewToken: expect.stringMatching(/^[0-9a-f]{64}$/) });
 
+    // senza prenotazioni da annullare la chiusura non vuole il token (app vecchie)
     const first = await as(g).post("/api/gestore/closures").set("Idempotency-Key", key).send(body);
     expect(first.status).toBe(201);
     expect(first.body).toEqual({ status: "applied", conflictBookingIds: [] });
@@ -111,5 +112,32 @@ describe("/api/gestore/closures", () => {
     const missing = await as(g).post("/api/gestore/closures/reopen").send({ structureId: x.s.id, ranges: [range(10)] });
     expect(missing.status).toBe(200);
     expect(missing.body).toEqual({ status: "duplicate" });
+  });
+
+  it("con una prenotazione: senza token 409 preview_required, token sbagliato 409 preview_changed, token giusto 201 con la prenotazione", async () => {
+    const x = await setup();
+    const g = x.s.gestoreId;
+    const b = await bookedSlot(w, x.s, x.f1, slot(20, 20));
+    const day = dayRange("2037-06-21", times)!;
+    const body = { structureId: x.s.id, ranges: [{ from: day.from.toISOString(), to: day.to.toISOString() }] };
+    const prev = await as(g).post("/api/gestore/closures/preview").send(body);
+    expect(prev.body.bookings.map((y: { id: string }) => y.id)).toEqual([b.b.id]);
+    // la forma delle prenotazioni dell'anteprima non cambia
+    expect(Object.keys(prev.body.bookings[0]).sort()).toEqual(["code", "endAt", "fieldName", "id", "startAt"]);
+    const none = await as(g).post("/api/gestore/closures").send(body);
+    expect(none.status).toBe(409);
+    expect(none.body).toEqual({ error: "preview_required" });
+    const wrong = await as(g).post("/api/gestore/closures").send({ ...body, previewToken: "0".repeat(64) });
+    expect(wrong.status).toBe(409);
+    expect(wrong.body).toEqual({ error: "preview_changed" });
+    const ok = await as(g).post("/api/gestore/closures").send({ ...body, previewToken: prev.body.previewToken });
+    expect(ok.status).toBe(201);
+    expect(ok.body.conflictBookingIds).toEqual([b.b.id]);
+  });
+
+  it("senza prenotazioni e senza token (app vecchia): 201 come prima", async () => {
+    const x = await setup();
+    const r = await as(x.s.gestoreId).post("/api/gestore/closures").send({ structureId: x.s.id, ranges: [range(25)] });
+    expect(r.status).toBe(201);
   });
 });

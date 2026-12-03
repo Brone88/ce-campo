@@ -26,6 +26,7 @@ import {
   requestMove,
   closeStructure,
   groupRuns,
+  previewClosure,
   reopenClosure,
   recordExternalEvent,
   revokeDelegation,
@@ -46,7 +47,7 @@ import { buildStructureList, loadCatalog } from "../domain/catalog";
 import { dayLabel, euro, hhmm, slotLabel } from "./format";
 import { draftToSearch } from "./draft";
 import { noticeBrief, relevantNotices } from "./notices";
-import { gestoreFields, pendingChecks, playerBooking, structureBooking, bookingSearchStructures } from "./queries";
+import { gestoreFields, gestoreStructures, pendingChecks, playerBooking, structureBooking, bookingSearchStructures } from "./queries";
 import { buildDelegationSpec } from "./tools/delegation-spec";
 import { hasLiveConflict, keepLast, markNotice, newId, retireConflictActions, dropMoveRequestActions, type DraftState, type ProposalState, type RecapState } from "./state";
 import { activeStructureNotices } from "../domain/notes";
@@ -668,11 +669,14 @@ export function intervalPicker(t: TurnCtx, check: { id: string; fieldName: strin
   };
 }
 
+/** Canali dove una «no» con l'intervallo sopra una prenotazione e' rifiutata (`ifUnbooked`): per ora solo l'app; estendibile qui. */
+export const protectsBookings = (t: TurnCtx): boolean => t.channel === "pwa";
+
 const REASON_MAP = { external: "external", maintenance: "maintenance", closure: "closure" } as const;
 
 export async function answerCheckCmd(
   t: TurnCtx,
-  p: { checkId: string; answer: "yes" | "no"; fieldId?: string; busyFrom?: Date; busyTo?: Date; reason?: keyof typeof REASON_MAP; idempotencyKey?: string; noInterval?: boolean; ifUnanswered?: boolean },
+  p: { checkId: string; answer: "yes" | "no"; fieldId?: string; busyFrom?: Date; busyTo?: Date; reason?: keyof typeof REASON_MAP; idempotencyKey?: string; noInterval?: boolean; ifUnanswered?: boolean; ifUnbooked?: boolean },
 ): Promise<{ status: string; ok: boolean; text: string; done?: boolean; choices?: Array<{ field_id: string; name: string }> }> {
   const res = await t.meter.domain(() =>
     domainCommands.answerCheck({
@@ -683,6 +687,7 @@ export async function answerCheckCmd(
       busyTo: p.busyTo,
       reason: p.reason ? REASON_MAP[p.reason] : undefined,
       ifUnanswered: p.ifUnanswered,
+      ifUnbooked: p.ifUnbooked,
       actor: actorOf(t),
       idempotencyKey: p.idempotencyKey,
     }),
@@ -736,6 +741,8 @@ export async function answerCheckCmd(
     note(t, "Il gestore ha risposto No a una verifica e ha registrato l'intervallo occupato.");
     return { status: res.status, ok: true, text: t.c.title.calendarUpdated };
   }
+  // l'intervallo copre una prenotazione: nulla e' registrato, il selettore resta e il gestore guarda il calendario
+  if (res.status === "rejected" && res.reason === "slot_booked") return { status: "slot_booked", ok: false, text: t.c.text.bookingInSlot, done: false };
   return { status: res.status, ok: false, text: t.c.text.stale };
 }
 
@@ -780,8 +787,88 @@ export async function confirmExternal(t: TurnCtx, proposalId: string): Promise<{
   return { ok: true, text: t.c.title.registeredShared };
 }
 
-/** Chiusura di tutta la struttura (Trello #82, D39): un solo comando per tutti i campi e tutti i giorni della proposta. */
-export async function confirmClosure(t: TurnCtx, proposalId: string): Promise<{ ok: boolean; text: string; nothingToClose?: boolean }> {
+/** Esito di `proposeClosure`: gli stessi oggetti che lo strumento `close_structure` restituisce al modello. */
+export type ClosureProposeResult =
+  | { status: "no_active_fields" }
+  | { status: "invalid_interval"; reason?: string }
+  | { status: "already_closed"; message: string }
+  | {
+      status: "confirmation_requested";
+      proposal_id: string;
+      structure: string;
+      ranges: Array<{ from: string; to: string }>;
+      bookings_to_cancel: Array<{ code: string; field: string; slot: string }>;
+    };
+
+/**
+ * Propone la chiusura: anteprima, proposta salvata CON il token dell'anteprima (la conferma lo rimanda al server) e widget.
+ * `changed`: le prenotazioni sono cambiate dopo una proposta precedente; il testo che lo dice precede la nuova scheda.
+ */
+export async function proposeClosure(
+  t: TurnCtx,
+  p: { structure: { id: string; name: string }; showName: boolean; ranges: Array<{ from: Date; to: Date }>; note?: string; changed?: boolean },
+): Promise<ClosureProposeResult> {
+  const preview = await previewClosure({ structureId: p.structure.id, ranges: p.ranges, actor: actorOf(t) });
+  if (preview.reason === "no_fields") {
+    t.widgets.push({ type: "info", text: CLOSURE_COPY.noFields });
+    return { status: "no_active_fields" };
+  }
+  if (preview.status !== "applied") return { status: "invalid_interval", reason: preview.reason };
+  // tutto gia chiuso: nessuna proposta, solo il testo
+  if (preview.changes === false) {
+    t.widgets.push({ type: "info", text: CLOSURE_COPY.alreadyClosed });
+    return { status: "already_closed", message: CLOSURE_COPY.alreadyClosed };
+  }
+  const [row] = await db.select().from(schema.structures).where(eq(schema.structures.id, p.structure.id));
+  const cancelled = preview.bookings ?? [];
+  const id = newId();
+  const ranges = p.ranges.map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() }));
+  t.conv.scope.proposals[id] = {
+    kind: "closure",
+    id,
+    structureId: p.structure.id,
+    ranges,
+    note: p.note,
+    ...(preview.previewToken ? { previewToken: preview.previewToken } : {}),
+    createdAt: new Date().toISOString(),
+  };
+  const runs = groupRuns(p.ranges, row ?? { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" });
+  if (p.changed) t.widgets.push({ type: "info", text: CLOSURE_COPY.bookingsChanged });
+  t.widgets.push(
+    {
+      type: "result_card",
+      state: "external",
+      title: CLOSURE_COPY.title,
+      ...(p.showName ? { subtitle: p.structure.name } : {}),
+      details: [...CLOSURE_COPY.runLines(runs, CLOSURE_COPY.runLine), CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(p.note)],
+    },
+    { type: "info", text: CLOSURE_COPY.bookingsInfo(cancelled.map((b) => b.code)) },
+    {
+      type: "actions",
+      actions: [
+        t.act(CLOSURE_COPY.confirmButton, "primary", "closure_confirm", { proposalId: id }, { yes: true }),
+        t.act(t.c.label.cancel, "ghost", "proposal_cancel", { proposalId: id }, { no: true }),
+      ],
+    },
+  );
+  return {
+    status: "confirmation_requested",
+    proposal_id: id,
+    structure: p.structure.name,
+    ranges,
+    bookings_to_cancel: cancelled.map((b) => ({ code: b.code, field: b.fieldName, slot: slotLabel(b.startAt, b.endAt) })),
+  };
+}
+
+/**
+ * Chiusura di tutta la struttura (Trello #82, D39): un solo comando per tutti i campi e tutti i giorni della proposta.
+ * Se le prenotazioni da annullare non sono piu quelle dell'anteprima (o la proposta e' vecchia e non ha il token) non chiude:
+ * la proposta si ritira e se ne crea una nuova (id nuovo, quindi non autorizzata dalla conferma di prima).
+ */
+export async function confirmClosure(
+  t: TurnCtx,
+  proposalId: string,
+): Promise<{ ok: boolean; text: string; nothingToClose?: boolean; reproposed?: Extract<ClosureProposeResult, { status: "confirmation_requested" }> }> {
   const stale = { ok: false, text: t.c.text.stale };
   const p = t.conv.scope.proposals[proposalId];
   if (!p || p.kind !== "closure") return stale;
@@ -792,6 +879,7 @@ export async function confirmClosure(t: TurnCtx, proposalId: string): Promise<{ 
       structureId: p.structureId,
       ranges: p.ranges.map((x) => ({ from: new Date(x.from), to: new Date(x.to) })),
       note: p.note,
+      previewToken: p.previewToken,
       actor: actorOf(t),
       idempotencyKey: `chat:closure:${proposalId}`,
     }),
@@ -801,6 +889,24 @@ export async function confirmClosure(t: TurnCtx, proposalId: string): Promise<{ 
     delete t.conv.scope.proposals[proposalId];
     dropConsumed(t, `closure:${proposalId}`);
     return r.nothingToClose ? { ok: true, text: CLOSURE_COPY.alreadyClosed, nothingToClose: true } : { ok: true, text: t.c.text.stale };
+  }
+  if (r.status === "rejected" && (r.reason === "preview_changed" || r.reason === "preview_required")) {
+    // niente e' stato scritto: la proposta (e la sua conferma) escono, la nuova elenca le prenotazioni di adesso
+    delete t.conv.scope.proposals[proposalId];
+    dropConsumed(t, `closure:${proposalId}`);
+    const structs = await gestoreStructures(t.user.structureIds);
+    const structure = structs.find((x) => x.id === p.structureId);
+    if (!structure) return stale;
+    const again = await proposeClosure(t, {
+      structure,
+      showName: structs.length > 1,
+      ranges: p.ranges.map((x) => ({ from: new Date(x.from), to: new Date(x.to) })),
+      note: p.note,
+      changed: true,
+    });
+    if (again.status === "already_closed") return { ok: true, text: CLOSURE_COPY.alreadyClosed, nothingToClose: true };
+    if (again.status !== "confirmation_requested") return stale;
+    return { ok: false, text: CLOSURE_COPY.bookingsChanged, reproposed: again };
   }
   if (r.status !== "applied") return { ok: false, text: `${t.c.text.stale} (${r.reason ?? r.status})` };
   delete t.conv.scope.proposals[proposalId];
@@ -1315,6 +1421,7 @@ export async function executeCommand(
         reason: inp.reason ?? "external",
         // portal only; pickers saved before this flag existed (and WhatsApp/Telegram) keep or get the right rule
         ...(t.channel === "pwa" && args.retract !== true ? { ifUnanswered: true } : {}),
+        ...(protectsBookings(t) ? { ifUnbooked: true } : {}),
         idempotencyKey: extra.actionId ? `chat:${extra.actionId}` : undefined,
       });
       return { text: r.text, done: r.ok };
@@ -1330,7 +1437,8 @@ export async function executeCommand(
     case "external_other":
       return { text: "Dimmi quale evento vuoi liberare." };
     case "closure_confirm":
-      return confirmClosure(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
+      // la nuova proposta porta da se la frase «le prenotazioni sono cambiate» (widget prima della scheda): il testo non la ripete
+      return confirmClosure(t, s("proposalId")).then((r) => ({ text: r.reproposed ? "" : r.text, done: r.ok }));
     case "delegation_confirm":
       return confirmDelegation(t, s("proposalId")).then((r) => ({ text: r.text, done: r.ok }));
     case "proposal_cancel":
