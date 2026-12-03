@@ -62,6 +62,11 @@ button {
   outline-offset: 2px;
 }
 
+/* titoli che ricevono il focus solo dal codice (apertura di un dialog, ritorno alla pagina): non sono comandi, niente riquadro */
+:is(h1, h2, h3)[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
 [hidden] {
   display: none !important;
 }
