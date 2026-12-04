@@ -603,6 +603,8 @@ export function adminStructuresRouter(opts: AppOptions): Router {
             declaredAt: row?.declaredAt?.toISOString() ?? null,
             version: row?.version ?? null,
             bookingCode: sl.bookingCode ?? null,
+            ...(sl.moveHold ? { moveHold: sl.moveHold } : {}),
+            ...(sl.movePending ? { movePending: sl.movePending } : {}),
           };
         }),
       });

@@ -1,10 +1,10 @@
 /**
  * Web Push (docs/02 §4, 04 §6). `setupWebPush()` registra il sender reale nel hook `channels/push.ts`.
  * - Giocatore: il dispatcher dell'outbox chiama gia' `sendPush` per le notifiche player.* (sempre, anche con SSE aperto).
- * - Gestore: questo modulo ascolta il bus. `booking.committed` e `move.requested`: push solo se l'utente non ha una
- *   connessione SSE attiva. `check.created`: push solo se la verifica e' ancora in attesa e non iniziata (riletta prima di
- *   ogni invio) e il portale non e' VISIBILE su nessun dispositivo dell'utente (`isVisible`, presenza di 45 s); connesso
- *   ma nascosto, scaduto o senza id scheda vale come non visibile.
+ * - Gestore: questo modulo ascolta il bus. `booking.committed`, `move.requested` e `check.created`: push solo se il portale non
+ *   e' VISIBILE su nessun dispositivo dell'utente (`isVisible`, presenza di 45 s); connesso ma nascosto (app in background,
+ *   anche su iPhone dove l'SSE resta aperto), scaduto o senza id scheda vale come non visibile. `check.created` e'
+ *   push solo se la verifica e' ancora in attesa e non iniziata (riletta prima di ogni invio). Tutte con `urgency: "high"`.
  * Senza VAPID_* e' un no-op: nessun sender registrato.
  */
 import { and, eq } from "drizzle-orm";
@@ -15,13 +15,17 @@ import { renderNotification } from "../channels/templates";
 import { sendPush, setPushSender, type PushPayload } from "../channels/push";
 import { bus, type RealtimeEvent } from "../domain/ports";
 import { recordUsage, runInOperation, type OperationContext } from "../metering";
-import { hasLiveConnection, isVisible } from "./events";
+import { isVisible } from "./events";
 
 export interface PushSubscriptionLike {
   endpoint: string;
   keys: { p256dh: string; auth: string };
 }
-export type WebPushTransport = (sub: PushSubscriptionLike, payload: string) => Promise<void>;
+/** Opzioni di ogni invio: un'ora di vita e urgenza alta, cosi' iOS/Android recapitano subito anche a schermo spento. */
+export const WEB_PUSH_OPTIONS = { TTL: 3600, urgency: "high" } as const;
+export type WebPushOptions = { TTL: number; urgency: "very-low" | "low" | "normal" | "high" };
+/** Il trasporto riceve le opzioni dell'invio: quello vero le passa a `web-push`, quelli dei test le possono controllare. */
+export type WebPushTransport = (sub: PushSubscriptionLike, payload: string, options: WebPushOptions) => Promise<void>;
 
 let transport: WebPushTransport | null = null;
 /** Sostituibile nei test. */
@@ -37,7 +41,7 @@ async function sendToUser(userId: string, payload: PushPayload): Promise<void> {
   const body = JSON.stringify({ title: payload.title, body: payload.body, url: payload.url ?? "/", tag: payload.tag });
   for (const r of rows) {
     try {
-      await transport({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }, body);
+      await transport({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }, body, { ...WEB_PUSH_OPTIONS });
       await db.update(subs).set({ lastOkAt: new Date() }).where(eq(subs.id, r.id));
       await recordUsage({ provider: "push", metric: "push_sent", quantity: 1, unit: "push", zeroCostIfNoPrice: true }, { userId, actorRole: "system", channel: "system" }).catch(
         () => undefined,
@@ -92,7 +96,7 @@ async function onEvent(e: RealtimeEvent): Promise<void> {
       await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 3).join(" · "), url: `/gestore/calendario?verifica=${e.checkId}`, tag: `check:${e.checkId}` }));
     }
   } else if (e.type === "move.requested") {
-    // the player asks to move the game: like a check, the gestore is told unless the app is open
+    // the player asks to move the game: like a check, the gestore is told unless the portal is visible
     const { changeRequests, bookings, fields, structures, users } = schema;
     const [row] = await db
       .select({ r: changeRequests, code: bookings.code, fieldName: fields.name, structureName: structures.name, playerName: users.name })
@@ -116,7 +120,7 @@ async function onEvent(e: RealtimeEvent): Promise<void> {
     }, brand);
     const ctx = await operationFor("bookingId", row.r.bookingId, ["booking_commit"]);
     for (const userId of await managersOf(e.structureId)) {
-      if (hasLiveConnection(userId)) continue;
+      if (isVisible(userId)) continue;
       await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 5).join(" · "), url: `/gestore/prenotazioni/${row.r.bookingId}`, tag: `move:${e.requestId}` }));
     }
   } else if (e.type === "booking.committed") {
@@ -139,7 +143,7 @@ async function onEvent(e: RealtimeEvent): Promise<void> {
     }, brand);
     const ctx = await operationFor("bookingId", e.bookingId, ["booking_notice", "booking_commit"]);
     for (const userId of await managersOf(e.structureId)) {
-      if (hasLiveConnection(userId)) continue;
+      if (isVisible(userId)) continue;
       await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 4).join(" · "), url: `/gestore/calendario?prenotazione=${e.bookingId}`, tag: `booking:${e.bookingId}` }));
     }
   }
@@ -153,8 +157,8 @@ export function setupWebPush(): boolean {
   if (!features.providers.push && !transport) return false;
   if (!transport) {
     webpush.setVapidDetails(env.VAPID_SUBJECT!, env.VAPID_PUBLIC_KEY!, env.VAPID_PRIVATE_KEY!);
-    transport = async (sub, payload) => {
-      await webpush.sendNotification(sub, payload, { TTL: 3600 });
+    transport = async (sub, payload, options) => {
+      await webpush.sendNotification(sub, payload, options);
     };
   }
   setPushSender((userId, payload) => sendToUser(userId, payload));

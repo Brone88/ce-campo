@@ -399,6 +399,35 @@ export const GestoreChecksResponseSchema = z.object({
   total: z.number().int().optional(),
 });
 export type GestoreChecksResponse = z.infer<typeof GestoreChecksResponseSchema>;
+export const GestoreMoveRequestItemSchema = z.object({
+  id: z.string(),
+  bookingId: z.string(),
+  code: z.string(),
+  playerName: z.string().nullable(),
+  structureId: z.string(),
+  structureName: z.string(),
+  /** The booking's current field. */
+  fieldId: z.string(),
+  fieldName: z.string(),
+  toFieldId: z.string(),
+  toFieldName: z.string(),
+  fromStartAt: iso,
+  fromEndAt: iso,
+  toStartAt: iso,
+  toEndAt: iso,
+  /** The booking's current price. */
+  priceCents: z.number().int(),
+  toPriceCents: z.number().int(),
+  note: z.string().nullable(),
+  expiresAt: iso,
+});
+export type GestoreMoveRequestItem = z.infer<typeof GestoreMoveRequestItemSchema>;
+export const GestoreMoveRequestsResponseSchema = z.object({
+  moveRequests: z.array(GestoreMoveRequestItemSchema),
+  /** How many pending player requests there are in all (the list stops at 100). */
+  total: z.number().int(),
+});
+export type GestoreMoveRequestsResponse = z.infer<typeof GestoreMoveRequestsResponseSchema>;
 export const GestoreCheckResponseSchema = z.object({ check: GestoreCheckSchema });
 export type GestoreCheckResponse = z.infer<typeof GestoreCheckResponseSchema>;
 export const CheckAnswerResponseSchema = z.object({
@@ -435,9 +464,13 @@ export const CalendarResponseSchema = z.object({
       bookingCode: z.string().optional(),
       bookingOrigin: z.enum(["cecampo", "external"]).optional(),
       externalEventIds: z.array(z.string()),
+      /** Slot blocked only by a pending move request's hold (state stays EXTERNAL_BUSY); the booking being moved. Older servers omit it. */
+      moveHold: z.object({ bookingId: z.string(), requestedBy: z.enum(["player", "gestore"]) }).optional(),
+      /** Booked slot whose booking has a pending move request, and who asked. Older servers omit it. */
+      movePending: z.enum(["player", "gestore"]).optional(),
     }),
   ),
-  externalEvents: z.array(z.object({ id: z.string(), fieldId: z.string(), startAt: iso, endAt: iso, kind: z.enum(["busy", "closed"]), note: z.string().nullable(), source: z.string().nullable(), structureWide: z.boolean(), wholeDay: z.boolean() })),
+  externalEvents: z.array(z.object({ id: z.string(), fieldId: z.string(), startAt: iso, endAt: iso, kind: z.enum(["busy", "closed"]), note: z.string().nullable(), source: z.string().nullable(), /** `move_hold` blocks only: the booking being moved. */ bookingId: z.string().optional(), structureWide: z.boolean(), wholeDay: z.boolean() })),
 });
 export type CalendarResponse = z.infer<typeof CalendarResponseSchema>;
 

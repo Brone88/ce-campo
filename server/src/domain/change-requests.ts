@@ -13,6 +13,7 @@
  */
 import { OPERATION_CHANNELS, type OperationChannel } from "@cecampo/shared";
 import { and, asc, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
@@ -93,6 +94,88 @@ export async function pendingMoveRequestsOf(bookingIds: string[]): Promise<Map<s
 
 export async function pendingMoveRequestOf(bookingId: string): Promise<MoveRequestView | null> {
   return (await pendingMoveRequestsOf([bookingId])).get(bookingId) ?? null;
+}
+
+/** Richiesta ancora «pending» ma scaduta (lo sweep non e' passato), con la prenotazione non piu' prenotata o gia' iniziata: il dominio la chiuderebbe. */
+export const moveRequestLapsed = (r: { expiresAt: Date; bookingStatus: string; bookingStartAt: Date }, now = Date.now()) =>
+  r.expiresAt.getTime() <= now || r.bookingStatus !== "BOOKED" || r.bookingStartAt.getTime() <= now;
+
+export interface PendingPlayerMoveRequest {
+  id: string;
+  bookingId: string;
+  code: string;
+  playerName: string | null;
+  structureId: string;
+  structureName: string;
+  fieldId: string;
+  fieldName: string;
+  toFieldId: string;
+  toFieldName: string;
+  fromStartAt: Date;
+  fromEndAt: Date;
+  toStartAt: Date;
+  toEndAt: Date;
+  /** Prezzo attuale della prenotazione. */
+  priceCents: number;
+  toPriceCents: number;
+  note: string | null;
+  expiresAt: Date;
+}
+
+/**
+ * Richieste di spostamento DEL GIOCATORE in attesa di risposta delle strutture date (Trello #108): `pending`, non scadute, prenotazione
+ * BOOKED e non iniziata. Ordine per inizio della prenotazione; `total` conta tutte, anche oltre `limit`.
+ */
+export async function pendingPlayerMoveRequestsFor(structureIds: string[], limit = 100): Promise<{ moveRequests: PendingPlayerMoveRequest[]; total: number }> {
+  if (structureIds.length === 0) return { moveRequests: [], total: 0 };
+  const toField = alias(fields, "to_field");
+  const now = new Date();
+  const where = and(
+    inArray(changeRequests.structureId, structureIds),
+    eq(changeRequests.status, "pending"),
+    eq(changeRequests.requestedBy, "player"),
+    gt(changeRequests.expiresAt, now),
+    eq(bookings.status, "BOOKED"),
+    gt(bookings.startAt, now),
+  );
+  const base = () =>
+    db
+      .select({ r: changeRequests, b: bookings, fieldName: fields.name, toFieldName: toField.name, structureName: schema.structures.name, playerName: users.name })
+      .from(changeRequests)
+      .innerJoin(bookings, eq(bookings.id, changeRequests.bookingId))
+      .innerJoin(fields, eq(fields.id, bookings.fieldId))
+      .innerJoin(toField, eq(toField.id, changeRequests.toFieldId))
+      .innerJoin(schema.structures, eq(schema.structures.id, changeRequests.structureId))
+      .leftJoin(users, eq(users.id, bookings.userId));
+  const rows = await base().where(where).orderBy(asc(bookings.startAt)).limit(limit);
+  const [{ total } = { total: 0 }] = await db
+    .select({ total: sql<number>`count(*)::int` })
+    .from(changeRequests)
+    .innerJoin(bookings, eq(bookings.id, changeRequests.bookingId))
+    .where(where);
+  return {
+    total,
+    moveRequests: rows.map((x) => ({
+      id: x.r.id,
+      bookingId: x.b.id,
+      code: x.b.code,
+      playerName: x.playerName,
+      structureId: x.r.structureId,
+      structureName: x.structureName,
+      fieldId: x.b.fieldId,
+      fieldName: x.fieldName,
+      toFieldId: x.r.toFieldId,
+      toFieldName: x.toFieldName,
+      fromStartAt: x.b.startAt,
+      fromEndAt: x.b.endAt,
+      toStartAt: x.r.toStartAt,
+      toEndAt: x.r.toEndAt,
+      priceCents: x.b.priceCents,
+      toPriceCents: x.r.toPriceCents,
+      note: x.r.note,
+      expiresAt: x.r.expiresAt,
+    })),
+  };
 }
 
 /** La riga `pending` della prenotazione (agente, prompt). */
@@ -222,6 +305,8 @@ async function closeRow(
     })
     .where(and(eq(changeRequests.id, req.id), eq(changeRequests.status, "pending")))
     .returning({ id: changeRequests.id });
+  // la richiesta lascia `pending` (accettata, rifiutata, ritirata, scaduta, chiusa): il portale chiude la dialog e aggiorna la campanella
+  if (upd.length > 0) c.events.push({ type: "move.updated", structureId: req.structureId, requestId: req.id });
   return upd.length > 0;
 }
 

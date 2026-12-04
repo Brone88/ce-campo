@@ -7,6 +7,7 @@ import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { useToast } from "../../components/Toast/Toast";
 import { dateOf, rangeOf } from "../../core/format";
+import { useFeatures } from "../../config/ConfigProvider";
 import { useCopy } from "../../lib/useCopy";
 import { useGestoreBooking } from "./BookingDetail";
 import { CheckAnswer, checkAnswerKey, type AnswerGuard, type CheckOutcome } from "./CheckAnswer";
@@ -94,6 +95,7 @@ function BookingCard({ id, onTarget, dialog }: { id: string; onTarget?: (t: Deta
   const q = useGestoreBooking(id);
   const navigate = useNavigate();
   const b = q.data;
+  const moveRequests = useFeatures().moveRequests;
   const booked = b?.status === "BOOKED";
   useEffect(() => {
     if (!b) return;
@@ -108,10 +110,16 @@ function BookingCard({ id, onTarget, dialog }: { id: string; onTarget?: (t: Deta
     );
   }
   const playerName = b.player?.name.trim();
+  const active = new Date(b.endAt).getTime() > Date.now();
   const body = playerName ? t("gestore.calendar.prenotazione-confermata", { name: playerName }) : t("history.prenotazione-confermata");
   return (
     <Card dialog={dialog} eyebrow={t("gestore.booking.prenotazione-effettuata")} item={b} title={`${b.fieldName} · ${b.structureName}`} body={body}>
-      {new Date(b.endAt).getTime() > Date.now() && (
+      {moveRequests && active && b.moveRequest && (
+        <p className={g.badges}>
+          <span className={g.badge}>{t(b.moveRequest.requestedBy === "player" ? "gestore.move.badge.player" : "gestore.move.badge.gestore")}</span>
+        </p>
+      )}
+      {active && (
         <div className={g.actions}>
           <ActionButton to={`/gestore/prenotazioni/${b.id}/variazione`}>{t("action.segnala-variazione")}</ActionButton>
         </div>

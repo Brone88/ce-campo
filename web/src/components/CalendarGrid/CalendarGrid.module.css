@@ -20,6 +20,13 @@
   color: var(--color-external-text);
 }
 
+/* blocco di uno spostamento: i colori di .external, senza righe, con il bordo tratteggiato */
+.move {
+  border-style: dashed;
+  background: var(--color-external-bg);
+  color: var(--color-external-text);
+}
+
 .closed {
   background: var(--color-disabled-bg);
   color: var(--color-muted);

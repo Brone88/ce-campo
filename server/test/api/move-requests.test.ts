@@ -7,6 +7,9 @@ import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ApiError, createApiClient } from "@cecampo/shared";
 import { setDomainConfig } from "../../src/domain/config";
+import { recordExternalEvent, requestMove } from "../../src/domain";
+import { db, schema } from "../../src/db/client";
+import { eq } from "drizzle-orm";
 import { World, bookingOfSearch, delegate, migrateOnce, plus, resetConfig, search, slot } from "../domain/helpers";
 import { as, app, closeDb, createTestSession, listen } from "./helpers";
 
@@ -29,7 +32,9 @@ async function scenario(day: number) {
   const f = await w.field(s.id);
   const start = slot(day, 20);
   await delegate(s, f.id, start);
-  const p = await w.player({ order: [f.id], auto: true });
+  // il World sposta ogni nuova struttura di 55 m: con molti test nel file finirebbe oltre i 5 km del profilo, il giocatore parte da lì
+  const [loc] = await db.select({ lat: schema.structures.lat, lng: schema.structures.lng }).from(schema.structures).where(eq(schema.structures.id, s.id));
+  const p = await w.player({ order: [f.id], auto: true, at: { lat: loc!.lat!, lng: loc!.lng! } });
   const b = (await bookingOfSearch((await search(p.id, start)).id))!;
   return { s, f, p, b, start };
 }
@@ -335,3 +340,186 @@ describe("API: richieste di spostamento del gestore (S7)", () => {
   });
 });
 
+
+describe("API: elenco delle richieste di spostamento in attesa (Trello #108)", () => {
+  const list = (userId: string) => as(userId).get("/api/gestore/move-requests");
+  const playerActor = (id: string) => ({ userId: id, role: "player" as const, channel: "pwa" as const });
+  const gestoreActor = (id: string) => ({ userId: id, role: "gestore" as const, channel: "pwa" as const });
+
+  it("401 senza sessione, 403 al giocatore; un gestore senza strutture riceve l'elenco vuoto", async () => {
+    const x = await scenario(400);
+    expect((await request(app).get("/api/gestore/move-requests")).status).toBe(401);
+    expect((await list(x.p.id)).status).toBe(403);
+    const noStructures = await w.player();
+    const asGestore = await db.update(schema.users).set({ role: "gestore" }).where(eq(schema.users.id, noStructures.id)).returning();
+    expect(asGestore).toHaveLength(1);
+    const r = await list(noStructures.id);
+    expect([r.status, r.body]).toEqual([200, { moveRequests: [], total: 0 }]);
+  });
+
+  it("contiene solo le richieste del giocatore della sua struttura, con tutti i campi; ordine per inizio; total", async () => {
+    const x = await scenario(401);
+    const outsider = await scenario(402);
+    const to = slot(401, 22);
+    const { requestId } = (await as(x.p.id).post(`/api/bookings/${x.b.id}/move-requests`).send(body(to, { note: "Posso un'ora dopo?" }))).body;
+    await as(outsider.p.id).post(`/api/bookings/${outsider.b.id}/move-requests`).send(body(slot(402, 22)));
+    const r = await list(x.s.gestoreId);
+    expect(r.status).toBe(200);
+    expect(r.body.total).toBe(1);
+    expect(r.body.moveRequests).toHaveLength(1);
+    expect(r.body.moveRequests[0]).toMatchObject({
+      id: requestId,
+      bookingId: x.b.id,
+      code: x.b.code,
+      playerName: x.p.name,
+      structureId: x.s.id,
+      structureName: expect.any(String),
+      fieldId: x.f.id,
+      fieldName: x.f.name,
+      toFieldId: x.f.id,
+      toFieldName: x.f.name,
+      fromStartAt: x.start.toISOString(),
+      fromEndAt: plus(x.start, 90).toISOString(),
+      toStartAt: to.toISOString(),
+      toEndAt: plus(to, 90).toISOString(),
+      priceCents: 8000,
+      toPriceCents: 8000,
+      note: "Posso un'ora dopo?",
+      expiresAt: x.start.toISOString(),
+    });
+    // l'altra struttura vede solo la sua
+    const o = await list(outsider.s.gestoreId);
+    expect(o.body.total).toBe(1);
+    expect(o.body.moveRequests[0].bookingId).toBe(outsider.b.id);
+  });
+
+  it("le proposte del gestore non ci sono; ritirata, risposta e scaduta escono dall'elenco", async () => {
+    const x = await scenario(403);
+    // proposta del gestore: non e' una richiesta da rispondere
+    const prop = await requestMove({ bookingId: x.b.id, startAt: slot(403, 22), oldSlot: { outcome: "open" }, actor: gestoreActor(x.s.gestoreId) });
+    expect(prop.status).toBe("requested");
+    expect((await list(x.s.gestoreId)).body).toEqual({ moveRequests: [], total: 0 });
+    await as(x.s.gestoreId).post(`/api/move-requests/${(prop as { requestId: string }).requestId}/cancel`).send({});
+
+    const { requestId } = (await as(x.p.id).post(`/api/bookings/${x.b.id}/move-requests`).send(body(slot(403, 22)))).body;
+    expect((await list(x.s.gestoreId)).body.total).toBe(1);
+    await as(x.p.id).post(`/api/move-requests/${requestId}/cancel`).send({});
+    expect((await list(x.s.gestoreId)).body.total).toBe(0);
+
+    const r2 = (await as(x.p.id).post(`/api/bookings/${x.b.id}/move-requests`).send(body(slot(403, 22)))).body.requestId;
+    await as(x.s.gestoreId).post(`/api/move-requests/${r2}/answer`).send({ answer: "decline" });
+    expect((await list(x.s.gestoreId)).body.total).toBe(0);
+  });
+
+  it("scaduta ma non ancora ripulita dallo sweep, o con la prenotazione non piu' prenotata: esclusa", async () => {
+    const x = await scenario(404);
+    const { requestId } = (await as(x.p.id).post(`/api/bookings/${x.b.id}/move-requests`).send(body(slot(404, 22)))).body;
+    expect((await list(x.s.gestoreId)).body.total).toBe(1);
+    await db.update(schema.changeRequests).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(schema.changeRequests.id, requestId));
+    expect((await list(x.s.gestoreId)).body).toEqual({ moveRequests: [], total: 0 });
+    await db.update(schema.changeRequests).set({ expiresAt: x.start }).where(eq(schema.changeRequests.id, requestId));
+    expect((await list(x.s.gestoreId)).body.total).toBe(1);
+    await db.update(schema.bookings).set({ status: "CANCELLED" }).where(eq(schema.bookings.id, x.b.id));
+    expect((await list(x.s.gestoreId)).body.total).toBe(0);
+    await db.update(schema.bookings).set({ status: "BOOKED" }).where(eq(schema.bookings.id, x.b.id));
+  });
+
+  it("flag spento: elenco vuoto", async () => {
+    const x = await scenario(405);
+    await as(x.p.id).post(`/api/bookings/${x.b.id}/move-requests`).send(body(slot(405, 22)));
+    setDomainConfig({ moveRequests: false });
+    expect((await list(x.s.gestoreId)).body).toEqual({ moveRequests: [], total: 0 });
+  });
+
+  it("client tipizzato: api.gestore.moveRequests()", async () => {
+    const x = await scenario(406);
+    const { requestId } = (await as(x.p.id).post(`/api/bookings/${x.b.id}/move-requests`).send(body(slot(406, 22)))).body;
+    const srv = await listen();
+    try {
+      const cookie = await createTestSession(x.s.gestoreId);
+      const g = createApiClient(srv.base, {
+        fetch: (async (input: string | URL | Request, init: RequestInit = {}) => {
+          const headers = new Headers(init.headers);
+          headers.set("cookie", `cc_session=${cookie}`);
+          return fetch(input as string, { ...init, headers });
+        }) as typeof fetch,
+      });
+      const r = await g.gestore.moveRequests();
+      expect(r.total).toBe(1);
+      expect(r.moveRequests[0]).toMatchObject({ id: requestId, priceCents: 8000 });
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
+describe("API: calendario con le richieste di spostamento (Trello #108)", () => {
+  const gestoreActor = (id: string) => ({ userId: id, role: "gestore" as const, channel: "pwa" as const });
+  const cal = async (x: { s: { gestoreId: string }; f: { id: string } }, at: Date) => {
+    const day = at.toISOString().slice(0, 10);
+    return (await as(x.s.gestoreId).get(`/api/gestore/calendar?fieldId=${x.f.id}&from=${day}&to=${day}`)).body;
+  };
+  const slotAt = (c: { slots: Array<{ startAt: string }> }, at: Date) => c.slots.find((s) => s.startAt === at.toISOString()) as Record<string, unknown>;
+
+  it("richiesta del giocatore: lo slot bloccato resta EXTERNAL_BUSY con moveHold, quello prenotato porta movePending; il blocco ha il bookingId", async () => {
+    const x = await scenario(410);
+    // la griglia è di 90 minuti dalle 14:00: dopo le 20:00 c'è lo slot delle 21:30; lo si apre per provare che la risposta lo riporta com'era
+    const to = plus(x.start, 90);
+    await delegate(x.s, x.f.id, to);
+    expect(slotAt(await cal(x, to), to)).toMatchObject({ state: "VERIFIED_FREE" });
+    // slot libero della sera prima di rispondere: nessun campo nuovo
+    expect(slotAt(await cal(x, x.start), x.start)).not.toHaveProperty("movePending");
+    const { requestId } = (await as(x.p.id).post(`/api/bookings/${x.b.id}/move-requests`).send(body(to))).body;
+    const c = await cal(x, x.start);
+    expect(slotAt(c, x.start)).toMatchObject({ state: "BOOKED", movePending: "player" });
+    expect(slotAt(c, x.start)).not.toHaveProperty("moveHold");
+    const held = slotAt(c, to);
+    expect(held).toMatchObject({ state: "EXTERNAL_BUSY", moveHold: { bookingId: x.b.id, requestedBy: "player" } });
+    const hold = c.externalEvents.find((e: { source: string | null }) => e.source === "move_hold");
+    expect(hold).toMatchObject({ bookingId: x.b.id });
+    // risposta: tutto torna come prima
+    await as(x.s.gestoreId).post(`/api/move-requests/${requestId}/answer`).send({ answer: "decline" });
+    const after = await cal(x, x.start);
+    expect(slotAt(after, x.start)).not.toHaveProperty("movePending");
+    expect(slotAt(after, to)).not.toHaveProperty("moveHold");
+    expect(slotAt(after, to)).toMatchObject({ state: "VERIFIED_FREE" });
+  });
+
+  it("proposta del gestore: moveHold con requestedBy gestore, movePending gestore sulla prenotazione", async () => {
+    const x = await scenario(411);
+    const to = plus(x.start, 90);
+    const r = await requestMove({ bookingId: x.b.id, startAt: to, oldSlot: { outcome: "open" }, actor: gestoreActor(x.s.gestoreId) });
+    expect(r.status).toBe("requested");
+    const c = await cal(x, x.start);
+    expect(slotAt(c, x.start)).toMatchObject({ state: "BOOKED", movePending: "gestore" });
+    expect(slotAt(c, to)).toMatchObject({ state: "EXTERNAL_BUSY", moveHold: { bookingId: x.b.id, requestedBy: "gestore" } });
+  });
+
+  it("precedenza: prenotazione > chiusura > occupazione vera > blocco (nessun moveHold se c'e' altro nello slot)", async () => {
+    const x = await scenario(412);
+    // blocco di 30 minuti dopo: 20:30-22:00 copre lo slot prenotato (20:00) e quello delle 21:30
+    const to = plus(x.start, 30);
+    const { requestId } = (await as(x.p.id).post(`/api/bookings/${x.b.id}/move-requests`).send(body(to))).body;
+    expect(requestId).toBeTruthy();
+    const late = plus(x.start, 90); // slot 21:30-23:00
+    let c = await cal(x, x.start);
+    expect(slotAt(c, x.start)).toMatchObject({ state: "BOOKED", movePending: "player" });
+    expect(slotAt(c, x.start)).not.toHaveProperty("moveHold"); // prenotazione vince
+    expect(slotAt(c, late)).toMatchObject({ state: "EXTERNAL_BUSY", moveHold: { bookingId: x.b.id } });
+    // un'occupazione vera nello stesso slot, fuori dall'intervallo del blocco: il blocco non fa piu' stato a se'
+    const ext = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: plus(to, 90), to: plus(late, 90), actor: gestoreActor(x.s.gestoreId) });
+    expect(ext.status).toBe("applied");
+    c = await cal(x, x.start);
+    expect(slotAt(c, late)).toMatchObject({ state: "EXTERNAL_BUSY" });
+    expect(slotAt(c, late)).not.toHaveProperty("moveHold");
+    // la chiusura vince su tutto
+    const closed = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: plus(to, 90), to: plus(late, 90), kind: "closed", actor: gestoreActor(x.s.gestoreId) });
+    expect(closed.status).toBe("applied");
+    c = await cal(x, x.start);
+    expect(slotAt(c, late)).toMatchObject({ state: "CLOSED" });
+    expect(slotAt(c, late)).not.toHaveProperty("moveHold");
+    // l'evento vero non ha bookingId, il blocco si'
+    expect(c.externalEvents.filter((e: { source: string | null }) => e.source !== "move_hold").every((e: object) => !("bookingId" in e))).toBe(true);
+    expect(c.externalEvents.find((e: { source: string | null }) => e.source === "move_hold")).toMatchObject({ bookingId: x.b.id });
+  });
+});

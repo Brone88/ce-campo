@@ -294,10 +294,10 @@ describe("CalendarGrid", () => {
     }
   });
 
-  test("la legenda ha sei stati e «✓ Aperto» al posto di verificato e affidato", () => {
+  test("la legenda ha sette stati e «✓ Aperto» al posto di verificato e affidato", () => {
     renderWithApp(<CalendarGrid columns={columns} rows={rows} states={{}} />);
     const items = screen.getAllByRole("listitem").map((li) => li.textContent);
-    expect(items).toHaveLength(6);
+    expect(items).toHaveLength(7);
     expect(items).toContain("✓ Aperto");
     expect(items.join(" ")).not.toMatch(/Verificato|Affidato/);
   });

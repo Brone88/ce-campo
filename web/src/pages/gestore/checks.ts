@@ -32,3 +32,16 @@ export function useCheck(id: string) {
     },
   });
 }
+
+/** Richieste di spostamento del giocatore in attesa e quante sono in tutto (il server ferma l'elenco a 100). */
+export function useMoveRequests() {
+  return useQuery({
+    queryKey: GK.moveRequests,
+    queryFn: async () => {
+      const r = await api.gestore.moveRequests();
+      return { moveRequests: r.moveRequests, total: r.total };
+    },
+    // come le verifiche: si recuperano eventi persi e si tolgono le richieste scadute
+    refetchInterval: 60_000,
+  });
+}

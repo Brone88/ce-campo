@@ -14,6 +14,18 @@ describe("realtime: booking.updated", () => {
   });
 });
 
+describe("realtime: spostamenti (#108)", () => {
+  test("move.requested e move.updated sono ascoltati e invalidano richieste, prenotazioni e calendario del gestore", () => {
+    for (const type of ["move.requested", "move.updated"] as const) {
+      expect(REALTIME_EVENTS).toContain(type);
+      const qc = new QueryClient();
+      const spy = vi.spyOn(qc, "invalidateQueries");
+      applyRealtimeEvent(qc, { type, structureId: "s", requestId: "r" });
+      expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([["gestore", "move-requests"], ["gestore", "bookings"], ["gestore", "calendar"]]);
+    }
+  });
+});
+
 describe("realtime: notice.updated", () => {
   test("invalida solo le query degli avvisi che contengono la struttura, e quelli del gestore", () => {
     expect(REALTIME_EVENTS).toContain("notice.updated");

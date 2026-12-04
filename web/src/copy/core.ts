@@ -44,11 +44,12 @@ export const core = {
   "result.status.declined": "Rifiutato", // TODO(copy:app)
   "result.status.noAnswer": "Nessuna risposta dalla struttura", // TODO(copy:app)
 
-  // Calendario: legenda a 6 stati (UC18 / UC36)
+  // Calendario: legenda a 7 stati (UC18 / UC36)
   "calendar.legend.unknown": "… Da verificare",
   "calendar.legend.open": "✓ Aperto",
   "calendar.legend.service": "● {serviceName}",
   "calendar.legend.external": "↗ Esterno",
+  "calendar.legend.move": "⇄ Spostamento in attesa",
   "calendar.legend.closed": "× Chiuso",
   "calendar.legend.conflict": "! Problema",
   "calendar.view.day": "Giorno",

@@ -409,6 +409,13 @@ export const app = {
   "player.notifiche.move": "Richiesta di spostamento", // TODO(copy:app)
   "gestore.move.holdTitle": "Spostamento in attesa", // TODO(copy:app)
   "gestore.move.holdInfo": "Il nuovo orario resta bloccato finché la richiesta di spostamento non ha risposta.", // TODO(copy:app)
+  "gestore.move.holdLink": "Vai alla prenotazione", // TODO(copy:app) — #108
+  "gestore.move.dialogTitle": "Richiesta di spostamento", // TODO(copy:app) — #108
+  "gestore.move.dialogText": "{name} chiede di spostare a {slot}.", // TODO(copy:app) — #108
+  "gestore.move.newPrice": "Nuovo prezzo: {price}", // TODO(copy:app) — #108
+  "gestore.move.badge.player": "Spostamento richiesto", // TODO(copy:app) — #108
+  "gestore.move.badge.gestore": "Spostamento proposto", // TODO(copy:app) — #108
+  "gestore.move.listTitle": "Richieste di spostamento", // TODO(copy:app) — #108
 
   // Gestore: struttura e campi
   "gestore.structure.noGeocode": "Senza geocodifica la struttura non entra nei filtri per distanza.", // TODO(copy:app)
@@ -481,9 +488,16 @@ export const app = {
   // Gestore: abbonamento (UC22)
   "gestore.subscription.changed": "Stato aggiornato.", // TODO(copy:app)
   "gestore.notifiche.title": "Notifiche", // TODO(copy:app)
-  "gestore.notifiche.lede": "Verifiche e prenotazioni della tua struttura.", // TODO(copy:app)
+  "gestore.notifiche.lede": "Verifiche, richieste di spostamento e prenotazioni della tua struttura.", // TODO(copy:app)
   "gestore.notifiche.bell-one": "Notifiche, 1 verifica in attesa", // TODO(copy:app)
   "gestore.notifiche.bell-many": "Notifiche, {n} verifiche in attesa", // TODO(copy:app)
+  "gestore.notifiche.bell.moves-one": "Notifiche, 1 richiesta di spostamento in attesa", // TODO(copy:app)
+  "gestore.notifiche.bell.moves-many": "Notifiche, {n} richieste di spostamento in attesa", // TODO(copy:app)
+  "gestore.notifiche.bell.mixed": "Notifiche, {checks} e {moves} in attesa", // TODO(copy:app) — parti qui sotto: «2 verifiche e 1 richiesta di spostamento»
+  "gestore.notifiche.bell.part-checks-one": "1 verifica", // TODO(copy:app)
+  "gestore.notifiche.bell.part-checks-many": "{n} verifiche", // TODO(copy:app)
+  "gestore.notifiche.bell.part-moves-one": "1 richiesta di spostamento", // TODO(copy:app)
+  "gestore.notifiche.bell.part-moves-many": "{n} richieste di spostamento", // TODO(copy:app)
   "gestore.notifiche.count-max": "99+", // TODO(copy:app)
   "gestore.calendar.title": "Calendario", // TODO(copy:app)
   "gestore.calendar.torna-alle-notifiche": "Torna alle notifiche", // TODO(copy:app)

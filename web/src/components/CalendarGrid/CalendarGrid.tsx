@@ -6,8 +6,8 @@ import { Icon } from "../Icon/Icon";
 import { useCopy } from "../../lib/useCopy";
 import styles from "./CalendarGrid.module.css";
 
-/** I 6 stati della legenda (UC18 / UC36). */
-export const CELL_STATES = ["unknown", "open", "service", "external", "closed", "conflict"] as const;
+/** I 7 stati della legenda (UC18 / UC36). */
+export const CELL_STATES = ["unknown", "open", "service", "external", "move", "closed", "conflict"] as const;
 export type CellState = (typeof CELL_STATES)[number];
 
 const LEGEND_KEY: Record<CellState, CopyKey> = {
@@ -15,12 +15,13 @@ const LEGEND_KEY: Record<CellState, CopyKey> = {
   open: "calendar.legend.open",
   service: "calendar.legend.service",
   external: "calendar.legend.external",
+  move: "calendar.legend.move",
   closed: "calendar.legend.closed",
   conflict: "calendar.legend.conflict",
 };
 
 /** Stati che si selezionano di per sé. */
-const SELECTABLE = new Set<CellState>(["unknown", "open", "service", "external", "closed", "conflict"]);
+const SELECTABLE = new Set<CellState>(["unknown", "open", "service", "external", "move", "closed", "conflict"]);
 
 /** Stato di visualizzazione di uno slot di GET /api/gestore/calendar. */
 export const SLOT_CELL_STATE: Record<CalendarResponse["slots"][number]["state"], CellState> = {
@@ -33,6 +34,16 @@ export const SLOT_CELL_STATE: Record<CalendarResponse["slots"][number]["state"],
   EXTERNAL_BUSY: "external",
   CLOSED: "closed",
   CONFLICT_REPORTED: "conflict",
+};
+
+/** Stato di una cella: un blocco di spostamento (EXTERNAL_BUSY con `moveHold`) ha il suo stato; lo stato salvato dello slot non cambia. */
+export const slotCellState = (slot: Pick<CalendarResponse["slots"][number], "state" | "moveHold">): CellState => (slot.moveHold && slot.state === "EXTERNAL_BUSY" ? "move" : SLOT_CELL_STATE[slot.state]);
+
+/** Chi ha chiesto lo spostamento in sospeso di una prenotazione: dà il testo accessibile della cella. */
+export type MoveBy = "player" | "gestore";
+const MOVE_BADGE_KEY: Record<MoveBy, CopyKey> = {
+  player: "gestore.move.badge.player",
+  gestore: "gestore.move.badge.gestore",
 };
 
 /** Stati che mostrano il segno di selezione: gli altri tengono il proprio riempimento e il proprio simbolo sotto l'anello. */
@@ -87,15 +98,18 @@ interface CalendarGridProps {
   endedKeys?: ReadonlySet<string>;
   /** Dentro una colonna selezionata un tocco su una cella la toglie dal giorno o la rimette (al posto del dettaglio). */
   onColumnCellToggle?: (key: string) => void;
+  /** Celle prenotate con uno spostamento in sospeso: tengono il riempimento ma mostrano «⇄», e dicono chi l'ha chiesto. */
+  moveKeys?: ReadonlyMap<string, MoveBy>;
 }
 
 const NO_SELECTION: ReadonlySet<string> = new Set();
+const NO_MOVES: ReadonlyMap<string, MoveBy> = new Map();
 
 /**
  * Griglia di selezione multipla (UC36). Tastiera: frecce per spostare il focus,
  * Spazio / Invio per selezionare, Home / End per i bordi della riga. Un solo tab stop.
  */
-export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, onSelectionChange, readOnly = false, label, showLegend = true, selectedColumns = NO_SELECTION, onColumnToggle, disabledColumns = NO_SELECTION, excludedKeys = NO_SELECTION, endedKeys = NO_SELECTION, onColumnCellToggle }: CalendarGridProps) {
+export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, onSelectionChange, readOnly = false, label, showLegend = true, selectedColumns = NO_SELECTION, onColumnToggle, disabledColumns = NO_SELECTION, excludedKeys = NO_SELECTION, endedKeys = NO_SELECTION, onColumnCellToggle, moveKeys = NO_MOVES }: CalendarGridProps) {
   const t = useCopy();
   const headers = !!onColumnToggle && !readOnly;
   const [focusKey, setFocusKey] = useState(() => cellKey(columns[0]?.id ?? "", rows[0]?.id ?? ""));
@@ -208,8 +222,11 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
                 // solo da verificare e aperti mostrano la spunta; gli altri tengono il proprio simbolo sotto l'anello
                 const showCheck = CHECKABLE.has(state) && (selected.has(key) || included);
                 const legend = t(LEGEND_KEY[state]);
-                const [glyph = "", ...rest] = legend.split(" ");
-                const name = `${col.label} ${row.label} ${rest.join(" ")}`;
+                const [stateGlyph = "", ...rest] = legend.split(" ");
+                const moveBy = moveKeys.get(key);
+                // prenotata con uno spostamento in sospeso: «⇄» al posto di «●»
+                const glyph = moveBy ? (t(LEGEND_KEY.move).split(" ")[0] ?? stateGlyph) : stateGlyph;
+                const name = `${col.label} ${row.label} ${rest.join(" ")}${moveBy ? ` · ${t(MOVE_BADGE_KEY[moveBy])}` : ""}`;
                 if (readOnly) {
                   return (
                     <div key={key} className={styles.cellWrap} role="gridcell" aria-label={name}>

@@ -172,7 +172,14 @@ export function GestoreEventDetail() {
           event.note && <FieldBox label={t("gestore.booking.chi")} value={event.note} />
         )}
         {held ? (
-          <InfoNote>{t("gestore.move.holdInfo")}</InfoNote>
+          <>
+            <InfoNote>{t("gestore.move.holdInfo")}</InfoNote>
+            {event.bookingId && (
+              <ActionButton variant="secondary" to={`/gestore/prenotazioni/${event.bookingId}`}>
+                {t("gestore.move.holdLink")}
+              </ActionButton>
+            )}
+          </>
         ) : (
           <>
             <FieldBox label={t("gestore.booking.origine")} value={origin} />

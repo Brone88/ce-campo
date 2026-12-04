@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ConflictReport, OldSlotOutcome } from "@cecampo/shared";
+import type { ConflictReport, MoveRequestView, OldSlotOutcome } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { BackLink } from "../../components/BackLink/BackLink";
 import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
@@ -17,6 +17,7 @@ import { useCopy } from "../../lib/useCopy";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
 import g from "./Gestore.module.css";
+import { useMoveAnswer } from "./MoveRequestCard";
 import { GK, useAllStructures, useStructureData } from "./hooks";
 import { bookingCalendarHref } from "./time";
 
@@ -44,6 +45,26 @@ const lines = (...nodes: ReactNode[]) => (
   </>
 );
 
+/** Richiesta di spostamento del giocatore: la frase (con il campo e il prezzo, se cambiano) e le due risposte. */
+function PlayerMoveBanner({ request, fieldId, priceCents }: { request: MoveRequestView; fieldId: string; priceCents: number }) {
+  const t = useCopy();
+  const answer = useMoveAnswer(request.id);
+  const slot = `${dayOf(request.toStartAt)} · ${rangeOf(request.toStartAt, request.toEndAt)}${request.toFieldId !== fieldId ? ` · ${request.toFieldName}` : ""}`;
+  return (
+    <section className={g.stack}>
+      <InfoNote>
+        {[t("gestore.move.request", { slot }), request.note ? t("gestore.move.note", { note: request.note }) : "", request.toPriceCents !== priceCents ? t("gestore.move.newPrice", { price: euro(request.toPriceCents) }) : ""].filter(Boolean).join(" ")}
+      </InfoNote>
+      <ActionButton disabled={answer.isPending} onClick={() => answer.mutate("accept")}>
+        {t("gestore.move.accept")}
+      </ActionButton>
+      <ActionButton variant="secondary" disabled={answer.isPending} onClick={() => answer.mutate("decline")}>
+        {t("gestore.move.decline")}
+      </ActionButton>
+    </section>
+  );
+}
+
 /** UC20 Stato 1 e UC14 Stato 2: «Prenotazione effettuata» con una sola azione, «Segnala variazione». */
 export function GestoreBookingDetail() {
   const t = useCopy();
@@ -58,21 +79,6 @@ export function GestoreBookingDetail() {
     mutationFn: (noteId: string) => api.gestore.removeBookingNote(id, noteId),
     onSuccess: () => void qc.invalidateQueries({ queryKey: GK.bookings }),
     onError: () => toast(t("err.generic")),
-  });
-
-  // risposta alla richiesta di spostamento del giocatore: una chiave per tentativo
-  const answerKey = useRef(newIdempotencyKey());
-  const answer = useMutation({
-    mutationFn: (a: { requestId: string; answer: "accept" | "decline" }) => api.moveRequests.answer(a.requestId, { answer: a.answer }, `${answerKey.current}:${a.answer}`),
-    onSuccess: (r, a) => {
-      toast(r.status === "declined" || a.answer === "decline" ? t("gestore.move.declined") : t("gestore.move.accepted"));
-      void qc.invalidateQueries({ queryKey: ["gestore"] });
-    },
-    onError: (e) => {
-      const code = errorCode(e);
-      toast(code === "not_available" ? t("gestore.move.notAvailable") : code === "not_pending" || code === "expired" ? t("gestore.move.stale") : t("err.generic"));
-      void qc.invalidateQueries({ queryKey: ["gestore"] });
-    },
   });
 
   // «Ritira la proposta»: una chiave per tentativo
@@ -147,6 +153,11 @@ export function GestoreBookingDetail() {
           <FieldBox label={t("gestore.booking.chi")} value={lines(b.player.name, phone ? t("gestore.booking.phoneAuthorized", { phone }) : undefined)} />
         )}
         <FieldBox label={t("gestore.booking.origine")} value={t("gestore.booking.assignedAt", { time: timeOf(b.createdAt) })} />
+        {moveRequests && active && b.moveRequest && (
+          <p className={g.badges}>
+            <span className={g.badge}>{t(b.moveRequest.requestedBy === "player" ? "gestore.move.badge.player" : "gestore.move.badge.gestore")}</span>
+          </p>
+        )}
         {showTimeline && timeline.length > 0 && (
           <div className={g.stack}>
             {timeline.map((x, i) => (
@@ -174,24 +185,7 @@ export function GestoreBookingDetail() {
             ))}
           </section>
         )}
-        {moveRequests && active && b.moveRequest?.requestedBy === "player" && (
-          <section className={g.stack}>
-            <InfoNote>
-              {[
-                t("gestore.move.request", { slot: `${dayOf(b.moveRequest.toStartAt)} · ${rangeOf(b.moveRequest.toStartAt, b.moveRequest.toEndAt)}` }),
-                b.moveRequest.note ? t("gestore.move.note", { note: b.moveRequest.note }) : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            </InfoNote>
-            <ActionButton disabled={answer.isPending} onClick={() => answer.mutate({ requestId: b.moveRequest!.id, answer: "accept" })}>
-              {t("gestore.move.accept")}
-            </ActionButton>
-            <ActionButton variant="secondary" disabled={answer.isPending} onClick={() => answer.mutate({ requestId: b.moveRequest!.id, answer: "decline" })}>
-              {t("gestore.move.decline")}
-            </ActionButton>
-          </section>
-        )}
+        {moveRequests && active && b.moveRequest?.requestedBy === "player" && <PlayerMoveBanner request={b.moveRequest} fieldId={b.fieldId} priceCents={b.priceCents} />}
         {moveRequests && active && b.moveRequest?.requestedBy === "gestore" && (
           <section className={g.stack}>
             <InfoNote>{t("gestore.move.proposed", { slot: `${dayOf(b.moveRequest.toStartAt)} · ${rangeOf(b.moveRequest.toStartAt, b.moveRequest.toEndAt)}${b.moveRequest.toFieldId !== b.fieldId ? ` · ${b.moveRequest.toFieldName}` : ""}` })}</InfoNote>

@@ -620,6 +620,28 @@ describe("disponibilità (admin, Trello #103)", () => {
   });
 });
 
+describe("disponibilità (admin, #108): blocco di spostamento", () => {
+  const sid = "11111111-1111-4111-8111-111111111111";
+  test("EXTERNAL_BUSY con moveHold si legge «Spostamento in attesa» (legenda, cella e dettaglio); senza moveHold resta «Occupato rilevato»", async () => {
+    const at = (h: number) => ({ startAt: `2026-12-03T${String(h).padStart(2, "0")}:00:00.000Z`, endAt: `2026-12-03T${String(h + 1).padStart(2, "0")}:00:00.000Z`, state: "EXTERNAL_BUSY", checking: false, symbol: "", source: "external_event", declaredAt: iso, version: 1, bookingCode: null });
+    mockFetch({
+      ...ME,
+      [`GET /admin/api/structures/${sid}/availability`]: {
+        date: "2026-12-03",
+        timezone: "Europe/Rome",
+        fields: [{ fieldId: "22222222-2222-4222-8222-222222222222", fieldName: "Campo 1", footballType: 5, slots: [{ ...at(8), moveHold: { bookingId: "b", requestedBy: "player" } }, at(9)] }],
+        latestObservations: [],
+      },
+    });
+    renderAdmin(<Availability structureId={sid} />, { path: "/", route: "/" });
+    await screen.findByText("Dettaglio delle finestre");
+    expect(screen.getAllByRole("listitem").filter((li) => li.textContent === "Spostamento in attesa")).toHaveLength(1);
+    expect(screen.getAllByText("Spostamento in attesa", { selector: "td" })).toHaveLength(1);
+    expect(screen.getAllByText("Occupato rilevato", { selector: "td" })).toHaveLength(1);
+    expect(screen.getByRole("gridcell", { name: /Spostamento in attesa/ })).toBeInTheDocument();
+  });
+});
+
 describe("impostazioni", () => {
   const values = { gestoreCheckFallbackMinutes: 15, gestoreFieldChoiceMinutes: 10, phoneRetryIntervalMin: 10, phoneRetryMax: 3, accountDeletionGraceDays: 30, agentTurnsPerHour: 60, agentTurnsPerDay: 200, noticeAlertDays: 3, phoneConcurrentCalls: 3, phoneBusyDeferSec: 90, usdEurRate: 0.92 };
   const data = { settings: { ...values, phoneRetryMax: 5 }, defaults: values, version: 4 };

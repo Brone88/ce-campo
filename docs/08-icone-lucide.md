@@ -138,7 +138,7 @@ si toglie e non si sostituisce.
 
 | Codice | Motivo |
 |---|---|
-| `calendar.legend.*`: «… Da verificare», «✓ Aperto», «● {serviceName}», «↗ Esterno», «× Chiuso», «! Problema» (`CalendarGrid.tsx`) | Un nodo per voce, glifo nel font. **Tutto o niente**: `CalendarGrid.tsx:143` e `Calendar.tsx:258` ricavano il marcatore di cella dal primo «token» della stringa di legenda. Finché la legenda è copy, i marcatori di cella restano quei glifi; spostarne anche uno solo su Lucide rompe la derivazione e disallinea legenda e griglia |
+| `calendar.legend.*`: «… Da verificare», «✓ Aperto», «● {serviceName}», «↗ Esterno», «× Chiuso», «! Problema», «⇄ Spostamento in attesa» (`CalendarGrid.tsx`) | Un nodo per voce, glifo nel font. **Tutto o niente**: `CalendarGrid.tsx:143` e `Calendar.tsx:258` ricavano il marcatore di cella dal primo «token» della stringa di legenda. Finché la legenda è copy, i marcatori di cella restano quei glifi; spostarne anche uno solo su Lucide rompe la derivazione e disallinea legenda e griglia |
 | `adm.open` «Apri ↗» | glifo nell'etichetta |
 | `adm.prev` «← Indietro», `adm.next` «Continua →», `adm.rp.opBack` «← Torna al report» | idem |
 | `adm.list.new` «+ Nuova struttura», `adm.fld.add` «+ Aggiungi campo», `adm.cw.addRange` «+ Fascia», `adm.cw.addException` «+ Eccezione per data», `adm.wz.addField` | idem |

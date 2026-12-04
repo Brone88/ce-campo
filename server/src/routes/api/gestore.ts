@@ -63,6 +63,7 @@ import {
 } from "../../domain";
 import { createField, patchField } from "../../domain/field-write";
 import { cleanEventNote } from "../../domain/external";
+import { pendingPlayerMoveRequestsFor } from "../../domain/change-requests";
 import { photoUrlOf } from "../../storage/field-photos";
 import { liveCandidates, wantedCandidates } from "../../domain/slots";
 import { requireRole } from "../../http/auth";
@@ -329,6 +330,23 @@ export function gestoreRouter(opts: AppOptions): Router {
     res.json({ checks: await checkViews(rows), ...(pending ? { total } : {}) });
   });
 
+  /** Richieste di spostamento del giocatore in attesa di risposta (Trello #108): dialog dal vivo, campanella ed elenco notifiche. */
+  r.get("/move-requests", async (req, res) => {
+    if (!domainConfig.moveRequests) return void res.json({ moveRequests: [], total: 0 });
+    const { moveRequests, total } = await pendingPlayerMoveRequestsFor(req.user!.structureIds, 100);
+    res.json({
+      moveRequests: moveRequests.map((m) => ({
+        ...m,
+        fromStartAt: m.fromStartAt.toISOString(),
+        fromEndAt: m.fromEndAt.toISOString(),
+        toStartAt: m.toStartAt.toISOString(),
+        toEndAt: m.toEndAt.toISOString(),
+        expiresAt: m.expiresAt.toISOString(),
+      })),
+      total,
+    });
+  });
+
   r.get("/checks/:id", async (req, res) => {
     const checkId = uuidParam(req, "id");
     const [row] = await db
@@ -547,7 +565,7 @@ export function gestoreRouter(opts: AppOptions): Router {
       structureId: v.structureId,
       timezone: v.timezone,
       slots: v.slots.map((x) => ({ ...x, startAt: x.startAt.toISOString(), endAt: x.endAt.toISOString() })),
-      externalEvents: v.externalEvents.map((e) => ({ id: e.id, fieldId: e.fieldId, startAt: e.startAt.toISOString(), endAt: e.endAt.toISOString(), kind: e.kind, note: cleanEventNote(e.source, e.note), source: e.source, structureWide: flags.get(e.id)?.structureWide ?? false, wholeDay: flags.get(e.id)?.wholeDay ?? false })),
+      externalEvents: v.externalEvents.map((e) => ({ id: e.id, fieldId: e.fieldId, startAt: e.startAt.toISOString(), endAt: e.endAt.toISOString(), kind: e.kind, note: cleanEventNote(e.source, e.note), source: e.source, ...(v.moveHolds[e.id] ? { bookingId: v.moveHolds[e.id]!.bookingId } : {}), structureWide: flags.get(e.id)?.structureWide ?? false, wholeDay: flags.get(e.id)?.wholeDay ?? false })),
     });
   });
 

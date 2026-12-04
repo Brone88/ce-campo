@@ -78,9 +78,14 @@ interface Api {
   answers: Array<{ id: string; body: Record<string, unknown> }>;
   /** Elenco in attesa (GET /checks). */
   pending: unknown[];
+  /** Richieste di spostamento in attesa (GET /gestore/move-requests) e risposte (POST /move-requests/:id/answer). */
+  moves: unknown[];
+  moveReads: number;
+  moveAnswer: Reply;
+  moveAnswers: Array<{ id: string; body: Record<string, unknown> }>;
 }
 function stubApi(opts: { phone?: boolean; userId?: () => string } = {}): Api {
-  const state: Api = { reads: {}, readCalls: [], answer: () => json({ status: "applied" }), answers: [], pending: [] };
+  const state: Api = { reads: {}, readCalls: [], answer: () => json({ status: "applied" }), answers: [], pending: [], moves: [], moveReads: 0, moveAnswer: () => json({ status: "accepted" }), moveAnswers: [] };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -98,6 +103,15 @@ function stubApi(opts: { phone?: boolean; userId?: () => string } = {}): Api {
         if (!list?.length) return json({ error: "not_found" }, 404);
         return (list.length > 1 ? list.shift()! : list[0]!)();
       }
+      const mv = /\/api\/move-requests\/([^/?]+)\/answer/.exec(url);
+      if (mv) {
+        state.moveAnswers.push({ id: mv[1]!, body: JSON.parse(String(init?.body)) });
+        return state.moveAnswer();
+      }
+      if (url.includes("/api/gestore/move-requests")) {
+        state.moveReads++;
+        return json({ moveRequests: state.moves, total: state.moves.length });
+      }
       if (url.includes("/api/gestore/checks")) return json({ checks: state.pending, total: state.pending.length });
       const bk = /\/api\/gestore\/bookings\/([^/?]+)/.exec(url);
       if (bk) return json({ booking: booking(bk[1]!) });
@@ -107,6 +121,31 @@ function stubApi(opts: { phone?: boolean; userId?: () => string } = {}): Api {
   );
   return state;
 }
+const mkMove = (n: number, over: Record<string, unknown> = {}) => ({
+  id: uuid(n),
+  bookingId: uuid(n + 100),
+  code: "CC-9",
+  playerName: "Marco Rossi",
+  structureId: uuid(2),
+  structureName: "Circolo",
+  fieldId: uuid(3),
+  fieldName: "Campo 1",
+  toFieldId: uuid(3),
+  toFieldName: "Campo 1",
+  fromStartAt: new Date(Date.now() + 24 * HOUR).toISOString(),
+  fromEndAt: new Date(Date.now() + 25.5 * HOUR).toISOString(),
+  toStartAt: new Date(Date.now() + 48 * HOUR).toISOString(),
+  toEndAt: new Date(Date.now() + 49.5 * HOUR).toISOString(),
+  priceCents: 6000,
+  toPriceCents: 6000,
+  note: null,
+  expiresAt: new Date(Date.now() + 72 * HOUR).toISOString(),
+  ...over,
+});
+const requested = (n: number) => act(() => es().emit("move.requested", { structureId: uuid(2), requestId: uuid(n) }));
+const updated = (n: number) => act(() => es().emit("move.updated", { structureId: uuid(2), requestId: uuid(n) }));
+const MOVE_TITLE = t("gestore.move.dialogTitle");
+const moveDialog = () => screen.queryByRole("dialog", { name: MOVE_TITLE });
 const found = (c: unknown): Reply => () => json({ check: c });
 
 /** showModal/close finti: close() toglie `open` e accoda l'evento `close`, come il browser. */
@@ -813,5 +852,217 @@ describe("registro dei dialog aperti", () => {
     off();
     off();
     expect(openDialogCount()).toBe(0);
+  });
+});
+
+describe("dialog in diretta: richieste di spostamento (#108)", () => {
+  test("move.requested apre il dialog con titolo, struttura · campo, orario attuale, frase, e i soli bottoni Accetta e Rifiuta", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(5)];
+    await ready();
+    expect(moveDialog()).toBeNull();
+    await requested(5);
+    const d = await screen.findByRole("dialog", { name: MOVE_TITLE });
+    expect(d).toHaveTextContent("Circolo · Campo 1");
+    expect(d).toHaveTextContent(/Marco Rossi chiede di spostare a .+ · \d\d:\d\d–\d\d:\d\d\./);
+    expect(d.textContent).not.toContain("Nuovo prezzo");
+    expect(within(d).getAllByRole("button").filter((b) => b.getAttribute("aria-label") !== t("ui.closeLabel")).map((b) => b.textContent)).toEqual([t("gestore.move.accept"), t("gestore.move.decline")]);
+    expect(screen.queryByRole("button", { name: /Più tardi/ })).toBeNull();
+  });
+
+  test("messaggio, nuovo prezzo e altro campo compaiono solo quando ci sono; senza nome vale la frase del banner", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(5, { note: "Piove", toPriceCents: 7000, toFieldId: uuid(9), toFieldName: "Campo 2", playerName: null })];
+    await ready();
+    await requested(5);
+    const d = await screen.findByRole("dialog", { name: MOVE_TITLE });
+    expect(d).toHaveTextContent(/^.*Il giocatore chiede di spostare a .+ · Campo 2\./);
+    expect(d).toHaveTextContent("Messaggio: Piove");
+    expect(d).toHaveTextContent("Nuovo prezzo: € 70");
+  });
+
+  test("Accetta: POST con accept, il dialog si chiude e compare il toast", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(5)];
+    await ready();
+    await requested(5);
+    await screen.findByRole("dialog", { name: MOVE_TITLE });
+    arm();
+    fireEvent.click(screen.getByRole("button", { name: t("gestore.move.accept") }));
+    await waitFor(() => expect(api.moveAnswers).toEqual([{ id: uuid(5), body: { answer: "accept" } }]));
+    await waitFor(() => expect(moveDialog()).toBeNull());
+    expect(await screen.findByText(t("gestore.move.accepted"))).toBeInTheDocument();
+  });
+
+  test("Rifiuta: POST con decline e toast «Richiesta rifiutata.»", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(5)];
+    api.moveAnswer = () => json({ status: "declined" });
+    await ready();
+    await requested(5);
+    await screen.findByRole("dialog", { name: MOVE_TITLE });
+    arm();
+    fireEvent.click(screen.getByRole("button", { name: t("gestore.move.decline") }));
+    await waitFor(() => expect(api.moveAnswers[0]?.body).toEqual({ answer: "decline" }));
+    expect(await screen.findByText(t("gestore.move.declined"))).toBeInTheDocument();
+    expect(moveDialog()).toBeNull();
+  });
+
+  test("errore not_available: il server ha chiuso la richiesta, il dialog si chiude e compare il toast", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(5)];
+    api.moveAnswer = () => json({ error: "not_available" }, 409);
+    await ready();
+    await requested(5);
+    await screen.findByRole("dialog", { name: MOVE_TITLE });
+    arm();
+    fireEvent.click(screen.getByRole("button", { name: t("gestore.move.accept") }));
+    expect(await screen.findByText(t("gestore.move.notAvailable"))).toBeInTheDocument();
+    await waitFor(() => expect(moveDialog()).toBeNull());
+  });
+
+  test("errore not_pending: il dialog si chiude con «Questa richiesta non è più in attesa.»", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(5)];
+    api.moveAnswer = () => json({ error: "not_pending" }, 409);
+    await ready();
+    await requested(5);
+    await screen.findByRole("dialog", { name: MOVE_TITLE });
+    arm();
+    fireEvent.click(screen.getByRole("button", { name: t("gestore.move.accept") }));
+    expect(await screen.findByText(t("gestore.move.stale"))).toBeInTheDocument();
+    await waitFor(() => expect(moveDialog()).toBeNull());
+  });
+
+  test("move.updated con il dialog aperto lo chiude e avvisa; da coda toglie la richiesta senza avviso", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(5), mkMove(6)];
+    await ready();
+    await requested(5);
+    await requested(6);
+    await screen.findByRole("dialog", { name: MOVE_TITLE });
+    await updated(6); // ancora in coda: esce, nessun avviso
+    await updated(5);
+    expect(await screen.findByText(t("gestore.move.stale"))).toBeInTheDocument();
+    await flush();
+    expect(moveDialog()).toBeNull();
+  });
+
+  test("X: la richiesta resta fuori dalla coda e un evento ripetuto non la riapre", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(5)];
+    await ready();
+    await requested(5);
+    await screen.findByRole("dialog", { name: MOVE_TITLE });
+    arm();
+    fireEvent.click(within(screen.getByRole("dialog", { name: MOVE_TITLE })).getByRole("button", { name: t("ui.closeLabel") }));
+    await flush();
+    expect(moveDialog()).toBeNull();
+    await requested(5);
+    await flush();
+    expect(moveDialog()).toBeNull();
+    expect(api.moveAnswers).toEqual([]);
+  });
+
+  test("coda mista: la verifica arrivata dopo passa davanti alla richiesta già in coda", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(6), mkMove(7)];
+    api.reads[uuid(5)] = [found(mkCheck(5))];
+    await ready();
+    await requested(6); // si apre
+    await screen.findByRole("dialog", { name: MOVE_TITLE });
+    await requested(7);
+    await created(5);
+    arm();
+    fireEvent.click(within(screen.getByRole("dialog", { name: MOVE_TITLE })).getByRole("button", { name: t("ui.closeLabel") }));
+    expect(await screen.findByRole("dialog", { name: TITLE })).toHaveTextContent("Campo 5");
+    arm();
+    fireEvent.click(within(screen.getByRole("dialog", { name: TITLE })).getByRole("button", { name: t("ui.closeLabel") }));
+    await waitFor(() => expect(moveDialog()).not.toBeNull());
+  });
+
+  test("una richiesta non più nell'elenco si scarta", async () => {
+    const api = stubApi();
+    api.moves = [];
+    await ready();
+    await requested(5);
+    await flush();
+    expect(moveDialog()).toBeNull();
+    expect(api.moveReads).toBeGreaterThan(0);
+  });
+
+  test("move.updated mentre l'elenco si sta leggendo: la richiesta non si apre", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(5)];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const base = globalThis.fetch as unknown as (i: RequestInfo | URL, n?: RequestInit) => Promise<Response>;
+    vi.stubGlobal("fetch", vi.fn(async (i: RequestInfo | URL, n?: RequestInit) => {
+      if (String(i).includes("/api/gestore/move-requests")) await gate;
+      return base(i, n);
+    }));
+    await ready();
+    await requested(5);
+    await flush();
+    await updated(5); // la richiesta ha avuto risposta altrove mentre l'elenco è ancora in volo
+    release();
+    await flush();
+    await flush();
+    expect(moveDialog()).toBeNull();
+  });
+
+  test("move.updated mentre la risposta è in invio: il dialog non si chiude, decide l'esito dell'invio", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(5)];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    api.moveAnswer = async () => {
+      await gate;
+      return json({ status: "accepted" });
+    };
+    await ready();
+    await requested(5);
+    await screen.findByRole("dialog", { name: MOVE_TITLE });
+    arm();
+    fireEvent.click(screen.getByRole("button", { name: t("gestore.move.accept") }));
+    await waitFor(() => expect(api.moveAnswers).toHaveLength(1));
+    await updated(5);
+    await flush();
+    expect(moveDialog()).not.toBeNull();
+    expect(screen.queryByText(t("gestore.move.stale"))).toBeNull();
+    release();
+    expect(await screen.findByText(t("gestore.move.accepted"))).toBeInTheDocument();
+    await waitFor(() => expect(moveDialog()).toBeNull());
+  });
+
+  test("uscendo dalla pagina con navigazione la richiesta torna in coda e si riapre al ritorno", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(5)];
+    const m = await ready();
+    await requested(5);
+    await screen.findByRole("dialog", { name: MOVE_TITLE });
+    await m.go("/gestore/verifiche");
+    await waitFor(() => expect(moveDialog()).toBeNull());
+    await m.go("/gestore/calendario");
+    expect(await screen.findByRole("dialog", { name: MOVE_TITLE })).toBeInTheDocument();
+  });
+
+  test("il dialog aperto si chiude se si va alla prenotazione di quella richiesta", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(5)];
+    const m = await ready();
+    await requested(5);
+    await screen.findByRole("dialog", { name: MOVE_TITLE });
+    await m.go(`/gestore/prenotazioni/${uuid(105)}`);
+    await waitFor(() => expect(moveDialog()).toBeNull());
+  });
+
+  test("non si apre se la pagina è la prenotazione di quella richiesta", async () => {
+    const api = stubApi();
+    api.moves = [mkMove(5)];
+    await ready(`/gestore/prenotazioni/${uuid(105)}`);
+    await requested(5);
+    await flush();
+    expect(moveDialog()).toBeNull();
   });
 });

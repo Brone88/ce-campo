@@ -697,4 +697,56 @@ describe.skipIf(!hasDb)("richieste di spostamento del giocatore (Trello #79/#80 
     const [ev] = await db.select().from(schema.externalEvents).where(and(eq(schema.externalEvents.fieldId, x.f.id), eq(schema.externalEvents.source, "move_hold"), eq(schema.externalEvents.id, (await requestRow(requestId)).holdEventId!)));
     expect(ev!.note).toBe(`Spostamento in attesa · #${x.b.code}`);
   });
+
+  describe("move.updated (Trello #108): ogni uscita da pending, una volta sola", () => {
+    const updated = (events: RealtimeEvent[], requestId: string) => events.filter((e) => e.type === "move.updated" && e.requestId === requestId);
+
+    it("richiesta del giocatore: nessun move.updated alla creazione; rifiuto, accetta, ritiro, scadenza, chiusura con la prenotazione e evento sullo slot lo pubblicano", async () => {
+      const a = await booked(40);
+      const created = await withEvents(() => ask(a, slot(40, 22)));
+      const idA = (created.r as { requestId: string }).requestId;
+      expect(updated(created.events, idA)).toHaveLength(0);
+      const dec = await withEvents(() => answerAs(a, idA, "decline"));
+      expect(updated(dec.events, idA)).toEqual([{ type: "move.updated", structureId: a.s.id, requestId: idA }]);
+      // già chiusa: nessun secondo evento
+      expect(updated((await withEvents(() => answerAs(a, idA, "decline"))).events, idA)).toHaveLength(0);
+
+      const b = await booked(41);
+      const idB = ((await ask(b, slot(41, 22))) as { requestId: string }).requestId;
+      expect(updated((await withEvents(() => answerAs(b, idB, "accept"))).events, idB)).toHaveLength(1);
+
+      const c = await booked(42);
+      const idC = ((await ask(c, slot(42, 22))) as { requestId: string }).requestId;
+      expect(updated((await withEvents(() => cancelMoveRequest({ requestId: idC, actor: playerActor(c.p.id) }))).events, idC)).toHaveLength(1);
+
+      const d = await booked(43);
+      const idD = ((await ask(d, slot(43, 18))) as { requestId: string }).requestId;
+      const rowD = await requestRow(idD);
+      const exp = await withEvents(() => sweepExpiredChangeRequests(10, new Date(rowD.expiresAt.getTime() + 1), { requestIds: [idD] }));
+      expect(updated(exp.events, idD)).toHaveLength(1);
+
+      const e = await booked(44);
+      const idE = ((await ask(e, slot(44, 22))) as { requestId: string }).requestId;
+      const closed = await withEvents(() => cancelBookingByPlayer({ bookingId: e.b.id, userId: e.p.id, actor: playerActor(e.p.id) }));
+      expect(updated(closed.events, idE)).toEqual([{ type: "move.updated", structureId: e.s.id, requestId: idE }]);
+
+      const f = await booked(45);
+      const toF = slot(45, 22);
+      const idF = ((await ask(f, toF)) as { requestId: string }).requestId;
+      const onSlot = await withEvents(() => recordExternalEvent({ structureId: f.s.id, fieldId: f.f.id, from: toF, to: plus(toF, 90), actor: gestoreActor(f.s.gestoreId) }));
+      expect(updated(onSlot.events, idF)).toHaveLength(1);
+    });
+
+    it("proposta del gestore: il giocatore che rifiuta o il gestore che ritira pubblicano move.updated", async () => {
+      const x = await booked(46);
+      const to = slot(46, 22);
+      const r = await withEvents(() => requestMove({ bookingId: x.b.id, startAt: to, oldSlot: { outcome: "open" }, actor: gestoreActor(x.s.gestoreId) }));
+      const id = (r.r as { requestId: string }).requestId;
+      expect(updated(r.events, id)).toHaveLength(0);
+      expect(updated((await withEvents(() => cancelMoveRequest({ requestId: id, actor: gestoreActor(x.s.gestoreId) }))).events, id)).toEqual([{ type: "move.updated", structureId: x.s.id, requestId: id }]);
+      const id2 = ((await requestMove({ bookingId: x.b.id, startAt: to, oldSlot: { outcome: "open" }, actor: gestoreActor(x.s.gestoreId) })) as { requestId: string }).requestId;
+      const ans = await withEvents(() => answerMoveRequest({ requestId: id2, answer: "decline", actor: playerActor(x.p.id) }));
+      expect(updated(ans.events, id2)).toHaveLength(1);
+    });
+  });
 });

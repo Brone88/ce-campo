@@ -193,7 +193,7 @@ Esempio: «{agentName}, domani apri il campo 7 dalle 18 alle 22:30». L'agente r
 
 ### 7.2 Azioni sul calendario
 
-- Vista giorno/settimana per struttura e campo; sei stati distinguibili: da verificare, «✓ Aperto», occupato, prenotato, chiuso, conflitto.
+- Vista giorno/settimana per struttura e campo; sette stati distinguibili: da verificare, «✓ Aperto», occupato, prenotato, chiuso, conflitto, spostamento in attesa.
 - Comandi «Segna aperto» (singolo slot, selezione multipla, intervallo) e «Apri una ricorrenza»; togliere una chiusura o un'occupazione, o accorciarla dal dettaglio, rende Aperti gli slot liberati (con avviso prima della conferma).
 - Log delle modifiche, origine della prenotazione (C'è Campo / esterna), ricerca e correzione, canale preferito del gestore.
 - Gli stessi comandi sono eseguibili via linguaggio naturale, con conferma esplicita.

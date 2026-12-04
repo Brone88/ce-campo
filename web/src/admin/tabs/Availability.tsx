@@ -5,7 +5,7 @@ import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
-import { adminApi } from "../api";
+import { adminApi, type AvailabilitySlot } from "../api";
 import { formatDateTime, formatTime, isoDate } from "../format";
 import { Card, LoadError, Loading, ui } from "../ui";
 
@@ -19,9 +19,12 @@ const STATE_MAP: Record<string, CellState> = {
   CLOSED: "closed",
   CONFLICT_REPORTED: "conflict",
 };
-const ALL_STATES = ["UNKNOWN", "CHECKING", "VERIFIED_FREE", "EXTERNAL_BUSY", "CLOSED", "BOOKED", "CONFLICT_REPORTED"] as const;
+const ALL_STATES = ["UNKNOWN", "CHECKING", "VERIFIED_FREE", "EXTERNAL_BUSY", "MOVE_PENDING", "CLOSED", "BOOKED", "CONFLICT_REPORTED"] as const;
 // DELEGATED_FREE può comparire ancora nei dati grezzi (osservazioni precedenti alla migrazione): si legge «Aperto»
 const stateKey = (s: string) => `adm.av.${s === "DELEGATED_FREE" ? "VERIFIED_FREE" : s}` as CopyKey;
+
+/** Un blocco di spostamento è EXTERNAL_BUSY con `moveHold`: ha il suo stato di cella e la sua voce. */
+const slotState = (s: AvailabilitySlot) => (s.moveHold && s.state === "EXTERNAL_BUSY" ? "MOVE_PENDING" : s.state);
 
 /** Tab «Disponibilità»: sola lettura dei `slot_states` (nessuna azione di scrittura). */
 export function Availability({ structureId }: { structureId: string }) {
@@ -38,7 +41,7 @@ export function Availability({ structureId }: { structureId: string }) {
     for (const f of data.fields) {
       for (const s of f.slots) {
         rows.set(s.startAt, `${formatTime(s.startAt, tz)}–${formatTime(s.endAt, tz)}`);
-        states[cellKey(f.fieldId, s.startAt)] = STATE_MAP[s.state] ?? "unknown";
+        states[cellKey(f.fieldId, s.startAt)] = (slotState(s) === "MOVE_PENDING" ? "move" : STATE_MAP[s.state]) ?? "unknown";
       }
     }
     return {
@@ -91,7 +94,7 @@ export function Availability({ structureId }: { structureId: string }) {
                       <tr key={`${f.fieldId}${s.startAt}`}>
                         <td>{t("adm.av.fieldLabel", { name: f.fieldName, n: f.footballType })}</td>
                         <td>{`${formatTime(s.startAt, tz)}–${formatTime(s.endAt, tz)}`}</td>
-                        <td>{t(stateKey(s.state))}</td>
+                        <td>{t(stateKey(slotState(s)))}</td>
                         <td>{s.source === "booking" ? t("adm.av.sourceBooking") : s.source === "external_event" ? t("adm.av.sourceExternal") : (s.source ?? t("adm.none"))}</td>
                         <td>{s.declaredAt ? formatDateTime(s.declaredAt, tz) : t("adm.none")}</td>
                         <td className={ui.num}>{s.version ?? t("adm.none")}</td>

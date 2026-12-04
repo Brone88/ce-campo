@@ -4,16 +4,18 @@ import { Row } from "../../components/Row/Row";
 import { api } from "../../core/api";
 import { badgeOf, dateOf, rangeOf } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
-import { useChecks } from "./checks";
+import { useChecks, useMoveRequests } from "./checks";
 import g from "./Gestore.module.css";
 import { GK } from "./hooks";
+import { moveRangeText } from "./MoveRequestCard";
 
-/** Verifiche in attesa e prenotazioni effettuate: ogni riga apre il Calendario sul suo dettaglio. `level` è il livello dei titoli di sezione. */
+/** Verifiche in attesa, richieste di spostamento e prenotazioni effettuate: ogni riga apre il Calendario sul suo dettaglio. `level` è il livello dei titoli di sezione. */
 export function NotificationsList({ level = 2 }: { level?: 2 | 3 }) {
   const t = useCopy();
   const uid = useId();
   const checks = useChecks();
   const bookings = useQuery({ queryKey: GK.bookings, queryFn: async () => (await api.gestore.bookings()).bookings });
+  const moves = useMoveRequests().data?.moveRequests ?? [];
   const pending = checks.data?.checks ?? [];
   // solo prenotazioni non ancora finite: su una già giocata non c'è più nulla da segnalare (il server include le ultime 24 ore)
   const done = (bookings.data ?? []).filter((b) => b.origin === "cecampo" && b.status !== "CANCELLED" && new Date(b.endAt).getTime() > Date.now());
@@ -42,6 +44,18 @@ export function NotificationsList({ level = 2 }: { level?: 2 | 3 }) {
           />
         ))}
       </section>
+
+      {/* senza richieste la sezione non c'è (nemmeno mentre carica o se la lettura fallisce) */}
+      {moves.length > 0 && (
+        <section className={g.section} aria-labelledby={`${uid}-moves`}>
+          <Heading id={`${uid}-moves`} className={g.heading}>
+            {t("gestore.move.listTitle")}
+          </Heading>
+          {moves.map((m) => (
+            <Row key={m.id} indicator={badgeOf(m.fromStartAt)} title={`${m.structureName} · ${m.fieldName}`} subtitle={moveRangeText(m)} to={`/gestore/prenotazioni/${m.bookingId}`} />
+          ))}
+        </section>
+      )}
 
       <section className={g.section} aria-labelledby={`${uid}-done`}>
         <Heading id={`${uid}-done`} className={g.heading}>

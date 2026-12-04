@@ -72,6 +72,8 @@ const oneCheck = (url: string, checks: Array<{ id: string }>): unknown => {
   return c ? { check: c } : new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
 };
 const calls = (fn: ReturnType<typeof stubFetch>, path: string) => fn.mock.calls.filter(([u]) => String(u).includes(path));
+/** Le chiamate a `path` che non sono la lettura GET /api/gestore/move-requests del campanello. */
+const postsTo = (fn: ReturnType<typeof stubFetch>, path: string) => calls(fn, path).filter(([u]) => !String(u).includes("/api/gestore/move-requests"));
 const bodyOf = (call: unknown[]) => JSON.parse(String((call[1] as RequestInit).body));
 
 // «adesso» è fissato prima delle prenotazioni dei test (11 novembre): una prenotazione finita non è più attiva
@@ -648,6 +650,46 @@ describe("notifiche: pagina e campanella", () => {
     expect(screen.getByRole("link", { name: "Torna alla chat" })).toHaveAttribute("href", "/gestore");
   });
 
+  const moveItem = (over: Record<string, unknown> = {}) => ({ id: uuid(40), bookingId: uuid(41), code: "CC-4", playerName: "Marco Rossi", structureId: uuid(2), structureName: "Circolo", fieldId: uuid(3), fieldName: "Campo 1", toFieldId: uuid(3), toFieldName: "Campo 1", fromStartAt: "2026-11-12T17:00:00.000Z", fromEndAt: "2026-11-12T18:30:00.000Z", toStartAt: "2026-11-12T19:00:00.000Z", toEndAt: "2026-11-12T20:30:00.000Z", priceCents: 6000, toPriceCents: 6000, note: null, expiresAt: "2026-11-14T12:00:00.000Z", ...over });
+  const feedMoves = (moves: unknown[]): Handler => (url) => (url.includes("/api/gestore/move-requests") ? { moveRequests: moves, total: moves.length } : feed([], [])(url));
+
+  test("«Richieste di spostamento» tra verifiche e prenotazioni: riga con orari vecchio → nuovo e link alla prenotazione", async () => {
+    stubFetch((url) => (url.includes("/api/gestore/move-requests") ? { moveRequests: [moveItem(), moveItem({ id: uuid(42), bookingId: uuid(43), fieldName: "Campo 2", toFieldId: uuid(9), toFieldName: "Campo 4", toStartAt: "2026-11-13T19:00:00.000Z", toEndAt: "2026-11-13T20:30:00.000Z" })], total: 2 } : feed([check], [booking])(url)));
+    renderApp(<GestoreNotifications />, { route: "/gestore/notifiche" });
+    const section = await screen.findByRole("region", { name: "Richieste di spostamento" });
+    const links = within(section).getAllByRole("link");
+    expect(links).toHaveLength(2);
+    expect(links[0]).toHaveAttribute("href", `/gestore/prenotazioni/${uuid(41)}`);
+    // stesso giorno: la data a destra manca
+    expect(links[0]!.textContent).toMatch(/Circolo · Campo 1/);
+    expect(links[0]!.textContent).toMatch(/12 novembre · \d\d:\d\d–\d\d:\d\d → \d\d:\d\d–\d\d:\d\d$/);
+    // giorno e campo diversi
+    expect(links[1]!.textContent).toMatch(/12 novembre · \d\d:\d\d–\d\d:\d\d → 13 novembre · \d\d:\d\d–\d\d:\d\d · Campo 4$/);
+    const order = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(order.indexOf("Richieste di spostamento")).toBeGreaterThan(order.indexOf("Verifiche disponibilità"));
+    expect(order.indexOf("Richieste di spostamento")).toBeLessThan(order.indexOf("Prenotazioni effettuate"));
+  });
+
+  test("senza richieste la sezione non c'è", async () => {
+    stubFetch(feedMoves([]));
+    renderApp(<GestoreNotifications />, { route: "/gestore/notifiche" });
+    expect(await screen.findByText("Nessuna verifica in attesa per questa struttura.")).toBeInTheDocument();
+    expect(screen.queryByText("Richieste di spostamento")).toBeNull();
+  });
+
+  test("campanella: verifiche e richieste di spostamento si sommano", async () => {
+    stubFetch((url) => (url.includes("/api/gestore/move-requests") ? { moveRequests: [moveItem()], total: 2 } : feed([check], [])(url)));
+    renderApp(<Bell />);
+    expect(await screen.findByTestId("bell-count")).toHaveTextContent("3");
+    expect(screen.getByRole("link", { name: "Notifiche, 1 verifica e 2 richieste di spostamento in attesa" })).toBeInTheDocument();
+  });
+
+  test("campanella: solo richieste di spostamento", async () => {
+    stubFetch((url) => (url.includes("/api/gestore/move-requests") ? { moveRequests: [moveItem()], total: 1 } : feed([], [])(url)));
+    renderApp(<Bell />);
+    expect(await screen.findByRole("link", { name: "Notifiche, 1 richiesta di spostamento in attesa" })).toBeInTheDocument();
+  });
+
   test("una prenotazione già finita non compare tra le «Prenotazioni effettuate»", async () => {
     stubFetch(feed([], [booking, { ...booking, id: uuid(11), fieldName: "Campo 5", startAt: "2026-11-10T17:00:00.000Z", endAt: "2026-11-10T18:30:00.000Z" }]));
     renderApp(<GestoreNotifications />, { route: "/gestore/notifiche" });
@@ -1119,12 +1161,42 @@ describe("richiesta di spostamento del giocatore (Trello #79/#80 S6a)", () => {
     expect(screen.queryByRole("button", { name: "Accetta lo spostamento" })).toBeNull();
   });
 
-  test("messaggio del giocatore nel banner; nessuna riga di prezzo", async () => {
+  test("messaggio del giocatore nel banner; la riga «Nuovo prezzo» solo se il prezzo cambia", async () => {
     stubFetch(handler({ ...booking, moveRequest: { ...request, toPriceCents: 1500, note: "Posso un'ora dopo?" } }));
-    show();
+    const { unmount } = show();
     const banner = await screen.findByText(/^Il giocatore chiede di spostare a /);
-    expect(banner.textContent).not.toContain("Prezzo");
     expect(banner.textContent).toContain("Messaggio: Posso un'ora dopo?");
+    expect(banner.textContent).toContain("Nuovo prezzo: € 15");
+    unmount();
+    stubFetch(handler({ ...booking, moveRequest: { ...request, note: "Posso un'ora dopo?" } }));
+    show();
+    expect((await screen.findByText(/^Il giocatore chiede di spostare a /)).textContent).not.toContain("Nuovo prezzo");
+  });
+
+  test("altro campo: il banner aggiunge « · <campo>»; stesso campo, niente", async () => {
+    stubFetch(handler({ ...booking, moveRequest: { ...request, toFieldId: uuid(4), toFieldName: "Campo 4" } }));
+    const { unmount } = show();
+    expect((await screen.findByText(/^Il giocatore chiede di spostare a /)).textContent).toMatch(/\d\d:\d\d–\d\d:\d\d · Campo 4\./);
+    unmount();
+    stubFetch(handler({ ...booking, moveRequest: request }));
+    show();
+    expect((await screen.findByText(/^Il giocatore chiede di spostare a /)).textContent).not.toContain("Campo");
+  });
+
+  test("badge «Spostamento richiesto» per la richiesta del giocatore, «Spostamento proposto» per quella del gestore, nessuno senza richiesta", async () => {
+    stubFetch(handler({ ...booking, moveRequest: request }));
+    const a = show();
+    expect(await screen.findByText("Spostamento richiesto")).toBeInTheDocument();
+    a.unmount();
+    stubFetch(handler({ ...booking, moveRequest: { ...request, requestedBy: "gestore", oldSlot: { outcome: "open", note: null } } }));
+    const b = show();
+    expect(await screen.findByText("Spostamento proposto")).toBeInTheDocument();
+    expect(screen.queryByText("Spostamento richiesto")).toBeNull();
+    b.unmount();
+    stubFetch(handler({ ...booking, moveRequest: null }));
+    show();
+    await screen.findByRole("link", { name: "Segnala variazione" });
+    expect(screen.queryByText(/^Spostamento (richiesto|proposto)$/)).toBeNull();
   });
 
   test("«Accetta lo spostamento»: POST answer accept con la chiave e toast", async () => {
@@ -1160,7 +1232,7 @@ describe("calendario: il blocco di una richiesta di spostamento non si libera (T
     const { GestoreEventDetail } = await import("./EventDetail");
     const field = { id: uuid(3), structureId: uuid(2), name: "Campo 2", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 8000, status: "active", photoUrl: null, preferred: false };
     const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: 41, lng: 12, coordinatesVerified: true, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, geocoded: true };
-    const hold = { id: uuid(30), fieldId: uuid(3), startAt: "2026-11-11T19:00:00.000Z", endAt: "2026-11-11T20:30:00.000Z", kind: "busy", note: "Spostamento in attesa · #CC-1", source: "move_hold", structureWide: false, wholeDay: false };
+    const hold = { id: uuid(30), fieldId: uuid(3), startAt: "2026-11-11T19:00:00.000Z", endAt: "2026-11-11T20:30:00.000Z", kind: "busy", note: "Spostamento in attesa · #CC-1", source: "move_hold", bookingId: uuid(7), structureWide: false, wholeDay: false };
     stubFetch((url) => {
       if (url.includes("/api/me")) return me("gestore");
       if (url.includes("/api/gestore/structure")) return { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
@@ -1172,6 +1244,7 @@ describe("calendario: il blocco di una richiesta di spostamento non si libera (T
     expect(screen.getByText("Spostamento in attesa · #CC-1")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Modifica evento" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Gestisci disdetta" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Vai alla prenotazione" })).toHaveAttribute("href", `/gestore/prenotazioni/${uuid(7)}`);
   });
 });
 
@@ -1260,8 +1333,8 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
     const send = screen.getByRole("button", { name: "Invia richiesta" });
     await waitFor(() => expect(send).toBeEnabled());
     fireEvent.click(send);
-    await waitFor(() => expect(calls(f, "/move-requests")).toHaveLength(1));
-    const call = calls(f, "/move-requests")[0]!;
+    await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
+    const call = postsTo(f, "/move-requests")[0]!;
     expect(String(call[0])).toContain(`/api/gestore/bookings/${booking.id}/move-requests`);
     expect(bodyOf(call)).toEqual({ startAt: w.iso, fieldId: uuid(4), note: "Il campo serve alla scuola calcio", oldSlot: { outcome: "busy" } });
     expect((call[1] as RequestInit).headers).toMatchObject({ "Idempotency-Key": expect.any(String) });
@@ -1278,8 +1351,8 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
     const send = screen.getByRole("button", { name: "Invia richiesta" });
     await waitFor(() => expect(send).toBeEnabled());
     fireEvent.click(send);
-    await waitFor(() => expect(calls(f, "/move-requests")).toHaveLength(1));
-    expect(bodyOf(calls(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, oldSlot: { outcome: "open" } });
+    await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
+    expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, oldSlot: { outcome: "open" } });
   });
 
   describe("orario attuale se il giocatore accetta (#103)", () => {
@@ -1321,8 +1394,8 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
       await waitFor(() => expect(send()).toBeEnabled());
       fireEvent.change(screen.getByLabelText("Nota"), { target: { value: " Torneo " } });
       fireEvent.click(send());
-      await waitFor(() => expect(calls(f, "/move-requests")).toHaveLength(1));
-      expect(bodyOf(calls(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, oldSlot: { outcome: "busy", note: "Torneo" } });
+      await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
+      expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, oldSlot: { outcome: "busy", note: "Torneo" } });
     });
 
     test("«Chiuso»: nota obbligatoria con aiuto; senza nota «Scrivi una nota.» e nessuna richiesta; con la nota parte", async () => {
@@ -1334,11 +1407,11 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
       await waitFor(() => expect(send()).toBeEnabled());
       fireEvent.click(send());
       expect(await screen.findByText("Scrivi una nota.")).toBeInTheDocument();
-      expect(calls(f, "/move-requests")).toHaveLength(0);
+      expect(postsTo(f, "/move-requests")).toHaveLength(0);
       fireEvent.change(screen.getByLabelText("Nota"), { target: { value: "Manutenzione" } });
       fireEvent.click(send());
-      await waitFor(() => expect(calls(f, "/move-requests")).toHaveLength(1));
-      expect(bodyOf(calls(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, oldSlot: { outcome: "closed", note: "Manutenzione" } });
+      await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
+      expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, oldSlot: { outcome: "closed", note: "Manutenzione" } });
     });
 
     test("«Torna aperto»: nota informativa, nessun campo nota, nessuna nota nel corpo anche se prima ne era scritta una", async () => {
@@ -1351,8 +1424,8 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
       expect(screen.queryByText("Può comparire come motivo ai giocatori che cercano questo orario.")).toBeNull();
       await waitFor(() => expect(send()).toBeEnabled());
       fireEvent.click(send());
-      await waitFor(() => expect(calls(f, "/move-requests")).toHaveLength(1));
-      expect(bodyOf(calls(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, oldSlot: { outcome: "open" } });
+      await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
+      expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, oldSlot: { outcome: "open" } });
     });
 
     test("422 old_slot_note_required: lo stesso errore sulla nota", async () => {
@@ -1378,12 +1451,12 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
       pick("Occupato da terzi");
       await waitFor(() => expect(send()).toBeEnabled());
       fireEvent.click(send());
-      await waitFor(() => expect(calls(f, "/move-requests")).toHaveLength(1));
+      await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
       pick("Torna aperto");
       await waitFor(() => expect(send()).toBeEnabled());
       fireEvent.click(send());
-      await waitFor(() => expect(calls(f, "/move-requests")).toHaveLength(2));
-      const keys = calls(f, "/move-requests").map((c) => ((c[1] as RequestInit).headers as Record<string, string>)["Idempotency-Key"]);
+      await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(2));
+      const keys = postsTo(f, "/move-requests").map((c) => ((c[1] as RequestInit).headers as Record<string, string>)["Idempotency-Key"]);
       expect(keys[0]).toBeTruthy();
       expect(keys[0]).not.toBe(keys[1]);
     });
@@ -1521,21 +1594,21 @@ describe("chiusura della struttura (Trello #82)", () => {
   type Ev = ReturnType<typeof eventAt>;
 
   /** Due fasce da un'ora (08:00 e 09:00, ora locale) per ogni giorno della finestra richiesta. */
-  const calendarFor = (url: string, events: Ev[] = [], closedEvent?: Ev, cells: Record<string, { state: string; ids?: string[]; booking?: string }> = {}, hours: ReadonlyArray<readonly [string, string]> = [["07", "08"], ["08", "09"]]) => {
+  const calendarFor = (url: string, events: Ev[] = [], closedEvent?: Ev, cells: Record<string, { state: string; ids?: string[]; booking?: string; moveHold?: { bookingId: string; requestedBy: string }; movePending?: string }> = {}, hours: ReadonlyArray<readonly [string, string]> = [["07", "08"], ["08", "09"]]) => {
     const q = new URL(url, "http://x").searchParams;
     const slots = [];
     for (let d = new Date(`${q.get("from")}T00:00:00Z`); d <= new Date(`${q.get("to")}T00:00:00Z`); d = new Date(d.getTime() + 86_400_000)) {
       const day = d.toISOString().slice(0, 10);
       for (const [a, b] of hours) {
         const closed = closedEvent && closedEvent.startAt.slice(0, 10) === day && closedEvent.startAt.slice(11, 13) === a;
-        const custom = cells[`${day}T${a}`]; slots.push({ startAt: `${day}T${a}:00:00.000Z`, endAt: `${day}T${b}:00:00.000Z`, state: custom?.state ?? (closed ? "CLOSED" : "VERIFIED_FREE"), symbol: "", labelKey: "", checking: false, externalEventIds: custom?.ids ?? (closed ? [closedEvent.id] : []), ...(custom?.booking ? { bookingId: custom.booking } : {}) });
+        const custom = cells[`${day}T${a}`]; slots.push({ startAt: `${day}T${a}:00:00.000Z`, endAt: `${day}T${b}:00:00.000Z`, state: custom?.state ?? (closed ? "CLOSED" : "VERIFIED_FREE"), symbol: "", labelKey: "", checking: false, externalEventIds: custom?.ids ?? (closed ? [closedEvent.id] : []), ...(custom?.booking ? { bookingId: custom.booking } : {}), ...(custom?.moveHold ? { moveHold: custom.moveHold } : {}), ...(custom?.movePending ? { movePending: custom.movePending } : {}) });
       }
     }
     return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", slots, externalEvents: events };
   };
   const booking9 = { id: uuid(9), code: "CC-9", fieldName: "Campo 1", startAt: "2026-11-11T18:00:00.000Z", endAt: "2026-11-11T19:30:00.000Z" };
 
-  const handler = (opts: { events?: Ev[] | (() => Ev[]); closed?: Ev; bookings?: unknown[]; cancelled?: string[]; extra?: Handler; preview?: () => unknown; closePost?: () => unknown; reopenPost?: () => unknown; cells?: Record<string, { state: string; ids?: string[]; booking?: string }>; hours?: ReadonlyArray<readonly [string, string]> } = {}): Handler => (url, init) => {
+  const handler = (opts: { events?: Ev[] | (() => Ev[]); closed?: Ev; bookings?: unknown[]; cancelled?: string[]; extra?: Handler; preview?: () => unknown; closePost?: () => unknown; reopenPost?: () => unknown; cells?: Record<string, { state: string; ids?: string[]; booking?: string; moveHold?: { bookingId: string; requestedBy: string }; movePending?: string }>; hours?: ReadonlyArray<readonly [string, string]> } = {}): Handler => (url, init) => {
     if (url.includes("/api/me")) return me("gestore");
     if (url.includes("/api/gestore/structure")) return { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
     if (url.includes("/api/gestore/calendar")) return calendarFor(url, typeof opts.events === "function" ? opts.events() : opts.events, opts.closed, opts.cells, opts.hours);
@@ -2123,6 +2196,7 @@ describe("chiusura della struttura (Trello #82)", () => {
     expect(detailHref(slot({ externalEventIds: [uuid(32), uuid(33)] }), "external", events, { ...ctx, week: true })).toBe(to(uuid(33), "&vista=settimana"));
     expect(detailHref(slot({ externalEventIds: [uuid(32)] }), "external", events, ctx)).toBe(to(uuid(32)));
     expect(detailHref(slot({ externalEventIds: [uuid(32)] }), "closed", events, ctx)).toBeNull();
+    expect(detailHref(slot({ externalEventIds: [uuid(32)], moveHold: { bookingId: uuid(9), requestedBy: "player" } }), "move", events, ctx)).toBe(`/gestore/prenotazioni/${uuid(9)}`);
     expect(detailHref(slot({ bookingId: uuid(9) }), "service", events, ctx)).toBe(`/gestore/prenotazioni/${uuid(9)}`);
     expect(detailHref(slot({ bookingId: uuid(9) }), "conflict", events, ctx)).toBe(`/gestore/prenotazioni/${uuid(9)}`);
     expect(detailHref(slot({ bookingId: uuid(9) }), "open", events, ctx)).toBeNull();
@@ -2155,7 +2229,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       const ownClosed = eventAt("2026-11-12", { id: uuid(31) });
       const ext = eventAt("2026-11-12", { id: uuid(32), kind: "busy", source: "gestore" });
       const hold = eventAt("2026-11-12", { id: uuid(33), kind: "busy", source: "move_hold" });
-      const cases: Array<[string, Record<string, { state: string; ids?: string[]; booking?: string }>, string]> = [
+      const cases: Array<[string, Record<string, { state: string; ids?: string[]; booking?: string; moveHold?: { bookingId: string; requestedBy: string }; movePending?: string }>, string]> = [
         ["service", { "2026-11-12T07": { state: "BOOKED", booking: uuid(9) } }, `/gestore/prenotazioni/${uuid(9)}`],
         ["conflict", { "2026-11-12T07": { state: "CONFLICT_REPORTED", booking: uuid(9) } }, `/gestore/prenotazioni/${uuid(9)}`],
         ["external", { "2026-11-12T07": { state: "EXTERNAL_BUSY", ids: [hold.id, ext.id] } }, `/gestore/eventi/${ext.id}?campo=${uuid(3)}&giorno=2026-11-12`],
@@ -2172,6 +2246,35 @@ describe("chiusura della struttura (Trello #82)", () => {
           unmount();
         }
       }
+    });
+
+    test("blocco di spostamento: cella «⇄ Spostamento in attesa», selezionabile, «Visualizza» porta alla prenotazione", async () => {
+      const hold = eventAt("2026-11-12", { id: uuid(33), kind: "busy", source: "move_hold", bookingId: uuid(9) });
+      stubFetch(handler({ events: [hold], cells: { "2026-11-12T07": { state: "EXTERNAL_BUSY", ids: [hold.id], moveHold: { bookingId: uuid(9), requestedBy: "gestore" } }, "2026-11-12T08": { state: "EXTERNAL_BUSY", ids: [uuid(34)] } } }));
+      renderApp(<GestoreCalendar />, { route: week });
+      const cell = await thu("08:00");
+      expect(cell).toHaveAccessibleName("Gio 12 08:00 Spostamento in attesa");
+      expect(cell.textContent).toBe("⇄");
+      // l'esterno vero resta «↗ Esterno»
+      expect((await thu("09:00")).textContent).toBe("↗");
+      fireEvent.click(cell);
+      expect(cell).toHaveAttribute("aria-pressed", "true");
+      expect(cell.querySelector("svg")).toBeNull();
+      expect(visualizza()).toHaveAttribute("href", `/gestore/prenotazioni/${uuid(9)}`);
+    });
+
+    test("prenotata con uno spostamento in sospeso: «⇄» al posto di «●» e il testo nell'etichetta, secondo chi l'ha chiesto", async () => {
+      stubFetch(handler({ cells: { "2026-11-12T07": { state: "BOOKED", booking: uuid(9), movePending: "player" }, "2026-11-12T08": { state: "BOOKED", booking: uuid(10), movePending: "gestore" }, "2026-11-13T07": { state: "BOOKED", booking: uuid(11) } } }));
+      renderApp(<GestoreCalendar />, { route: week });
+      const a = await thu("08:00");
+      expect(a.textContent).toBe("⇄");
+      expect(a).toHaveAccessibleName("Gio 12 08:00 ServizioProva · Spostamento richiesto");
+      const b = await thu("09:00");
+      expect(b.textContent).toBe("⇄");
+      expect(b).toHaveAccessibleName("Gio 12 09:00 ServizioProva · Spostamento proposto");
+      const plain = await screen.findByRole("button", { name: /Ven 13 08:00/ });
+      expect(plain.textContent).toBe("●");
+      expect(plain).toHaveAccessibleName("Ven 13 08:00 ServizioProva");
     });
 
     test("nessun link per da verificare, verificato e affidato, né con due slot o con un giorno intero", async () => {
@@ -3067,7 +3170,7 @@ describe("chiusura della struttura (Trello #82)", () => {
     const spec = (...starts: string[]) => ({ kind: "multi", structureId: uuid(2), slots: starts.map((startAt) => ({ fieldId: uuid(3), startAt })), overwrite: true });
     const pv = (over: Record<string, unknown> = {}) => ({ included: 1, excluded: 0, slots: [], previewToken: "tok-1", bookings: 0, ...over });
     const created = (over: Record<string, unknown> = {}) => ({ delegationId: uuid(9), status: "applied", preview: pv(), cancelledBookingIds: [], ...over });
-    type Opts = { cells?: Record<string, { state: string; ids?: string[]; booking?: string }>; events?: Ev[]; preview?: () => unknown; post?: (init?: RequestInit) => unknown; hours?: ReadonlyArray<readonly [string, string]> };
+    type Opts = { cells?: Record<string, { state: string; ids?: string[]; booking?: string; moveHold?: { bookingId: string; requestedBy: string }; movePending?: string }>; events?: Ev[]; preview?: () => unknown; post?: (init?: RequestInit) => unknown; hours?: ReadonlyArray<readonly [string, string]> };
     const api = (o: Opts = {}): Handler =>
       handler({
         cells: o.cells,
@@ -3422,7 +3525,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(posts(f)).toHaveLength(0);
     });
 
-    test("niente «Riapri», «Deleghe attive» né richieste GET /delegations; legenda a sei voci; lede e suggerimento nuovi", async () => {
+    test("niente «Riapri», «Deleghe attive» né richieste GET /delegations; legenda a sette voci; lede e suggerimento nuovi", async () => {
       const f = stubFetch(api({ cells: { "2026-11-11T07": { state: "DELEGATED_FREE" }, "2026-11-11T08": { state: "CLOSED", ids: [uuid(30)] } }, events: [eventAt("2026-11-11", { id: uuid(30), startAt: iso("2026-11-11", "08"), endAt: iso("2026-11-11", "09") })] }));
       renderApp(<GestoreCalendar />, { route: wk });
       await screen.findByRole("button", { name: /Mer 11 08:00 Aperto/ });
@@ -3431,7 +3534,8 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(screen.queryByText(/Per riaprire seleziona/)).toBeNull();
       expect(f.mock.calls.some(([u, i]) => String(u).includes("/api/gestore/delegations") && !(i as RequestInit | undefined)?.method)).toBe(false);
       const legend = screen.getAllByRole("listitem").map((li) => li.textContent);
-      for (const item of ["… Da verificare", "✓ Aperto", "● ServizioProva", "↗ Esterno", "× Chiuso", "! Problema"]) expect(legend).toContain(item);
+      for (const item of ["… Da verificare", "✓ Aperto", "● ServizioProva", "↗ Esterno", "⇄ Spostamento in attesa", "× Chiuso", "! Problema"]) expect(legend).toContain(item);
+      expect(legend).toHaveLength(7);
       expect(legend.filter((x) => /Verificato|Affidato/.test(x ?? ""))).toEqual([]);
       expect(screen.getByText("Disponibilità dei tuoi campi.")).toBeInTheDocument();
       expect(screen.getByText("Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna chiuso» vale per tutti i campi, «Segna aperto» solo per questo.")).toBeInTheDocument();

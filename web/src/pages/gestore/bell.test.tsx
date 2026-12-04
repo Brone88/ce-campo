@@ -16,6 +16,7 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0
 const check = { id: uuid(5), status: "CHECKING", structureId: uuid(2), structureName: "Circolo", fieldId: uuid(3), fieldName: "Campo 1", footballType: 5, candidates: [], yesAt: null, startAt: "2026-11-12T19:00:00.000Z", endAt: "2026-11-12T20:30:00.000Z", requestedAt: "2026-11-01T10:00:00.000Z", answer: null };
 const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 2", startAt: "2026-11-12T17:00:00.000Z", endAt: "2026-11-12T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, notes: [], timeline: [] };
 
+const moves: { items: unknown[] } = { items: [] };
 const fetchCalls = vi.fn();
 function stubFetch() {
   fetchCalls.mockClear();
@@ -25,6 +26,7 @@ function stubFetch() {
       const url = String(input);
       fetchCalls(url);
       if (url.includes("/api/gestore/checks")) return new Response(JSON.stringify({ checks: [check], total: 1 }), { status: 200 });
+      if (url.includes("/api/gestore/move-requests")) return new Response(JSON.stringify({ moveRequests: moves.items, total: moves.items.length }), { status: 200 });
       if (url.includes("/api/gestore/bookings")) return new Response(JSON.stringify({ bookings: [booking] }), { status: 200 });
       return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
     }),
@@ -175,6 +177,19 @@ describe("campanella del gestore: menu da 1024px", () => {
       await waitFor(() => expect(isOpen()).toBe(false));
     } finally {
       dialog.remove();
+    }
+  });
+
+  test("il numero somma verifiche e richieste di spostamento; il pannello elenca la sezione «Richieste di spostamento»", async () => {
+    moves.items = [{ id: uuid(40), bookingId: uuid(41), code: "CC-4", playerName: "Marco Rossi", structureId: uuid(2), structureName: "Circolo", fieldId: uuid(3), fieldName: "Campo 3", toFieldId: uuid(3), toFieldName: "Campo 3", fromStartAt: "2026-11-12T17:00:00.000Z", fromEndAt: "2026-11-12T18:30:00.000Z", toStartAt: "2026-11-12T19:00:00.000Z", toEndAt: "2026-11-12T20:30:00.000Z", priceCents: 6000, toPriceCents: 6000, note: null, expiresAt: "2026-11-14T12:00:00.000Z" }];
+    try {
+      renderBell();
+      const button = await screen.findByRole("button", { name: "Notifiche, 1 verifica e 1 richiesta di spostamento in attesa" });
+      expect(screen.getByTestId("bell-count")).toHaveTextContent("2");
+      fireEvent.click(button);
+      expect(await within(panel()).findByRole("link", { name: /Circolo · Campo 3/, hidden: true })).toHaveAttribute("href", `/gestore/prenotazioni/${uuid(41)}`);
+    } finally {
+      moves.items = [];
     }
   });
 

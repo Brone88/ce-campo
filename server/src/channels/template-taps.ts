@@ -7,6 +7,7 @@ import { and, eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import type { TapInput } from "../agent/orchestrator";
 import { canActOnStructure } from "../domain/access";
+import { moveRequestLapsed } from "../domain/change-requests";
 import { retryOfferFor } from "../domain/retry-search";
 import {
   CONFLICT_NO_LABEL,
@@ -21,9 +22,7 @@ import {
 
 const UUID = "[0-9a-f-]{36}";
 
-/** Richiesta ancora «pending» ma scaduta (lo sweep non è passato), con la prenotazione non più prenotata o già iniziata: il dominio la chiuderebbe, il tocco è stantio. */
-const requestLapsed = (r: { expiresAt: Date; bookingStatus: string; bookingStartAt: Date }) =>
-  r.expiresAt.getTime() <= Date.now() || r.bookingStatus !== "BOOKED" || r.bookingStartAt.getTime() <= Date.now();
+const requestLapsed = moveRequestLapsed;
 
 export const STALE_TAP_TEXT = "Questa proposta non è più attiva.";
 

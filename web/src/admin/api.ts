@@ -111,6 +111,9 @@ export interface AvailabilitySlot {
   declaredAt: string | null;
   version: number | null;
   bookingCode: string | null;
+  /** Slot bloccato solo dal blocco di una richiesta di spostamento (lo stato resta EXTERNAL_BUSY). */
+  moveHold?: { bookingId: string; requestedBy: "player" | "gestore" };
+  movePending?: "player" | "gestore";
 }
 export interface Availability {
   date: string;

@@ -100,6 +100,8 @@ export type RealtimeEvent =
   | { type: "check.updated"; structureId: string; checkId: string }
   /** A move request was asked of the structure (web push to the gestore, like a check). */
   | { type: "move.requested"; structureId: string; requestId: string }
+  /** A move request left `pending` (accepted, declined, withdrawn, expired, closed with its booking), either direction: the portal closes the dialog and refetches. */
+  | { type: "move.updated"; structureId: string; requestId: string }
   | { type: "calendar.updated"; structureId: string; fieldId: string }
   | { type: "chat.message"; userId: string; conversationId: string }
   /** A booking changed (notes today; cancellations and moves later): player and structure refetch. */

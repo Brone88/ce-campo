@@ -1,12 +1,13 @@
 /** Calendar read model for the gestore (docs/03 §6): 90-minute grid, 7 display states, overlays. */
-import { and, asc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import type { SlotState } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { SLOT_MINUTES, domainConfig } from "./config";
+import { MOVE_HOLD_SOURCE } from "./external";
 import { ACTIVE_BOOKING } from "./slots";
 import { addDays, addMinutes, isoWeekday, localToUtc, overlaps, parseHHMM, utcToLocal, ymd } from "./time";
 
-const { structures, bookings, externalEvents, slotStates, availabilityChecks, availabilityCheckFields, fields } = schema;
+const { structures, bookings, externalEvents, slotStates, availabilityChecks, availabilityCheckFields, fields, changeRequests } = schema;
 
 /** Display state: the 7 states of the table plus overlays (CONFLICT_REPORTED / BOOKED win over the rest). */
 export type CalendarState = SlotState | "BOOKED" | "CONFLICT_REPORTED";
@@ -58,6 +59,13 @@ export interface CalendarSlot {
   bookingCode?: string;
   bookingOrigin?: "cecampo" | "external";
   externalEventIds: string[];
+  /**
+   * Slot bloccato SOLO da blocchi di spostamento in attesa (Trello #108): lo stato resta EXTERNAL_BUSY, la prenotazione e' quella da
+   * spostare. Mai se c'e' anche una prenotazione, una chiusura o un'occupazione vera (precedenza prenotazione > chiuso > esterno > blocco).
+   */
+  moveHold?: { bookingId: string; requestedBy: "player" | "gestore" };
+  /** Slot prenotato la cui prenotazione ha una richiesta di spostamento in attesa, e chi l'ha fatta. */
+  movePending?: "player" | "gestore";
 }
 
 export interface CalendarView {
@@ -67,6 +75,8 @@ export interface CalendarView {
   slots: CalendarSlot[];
   bookings: Array<typeof bookings.$inferSelect>;
   externalEvents: Array<typeof externalEvents.$inferSelect>;
+  /** Per id del blocco `move_hold`: la prenotazione della richiesta (join su `change_requests.hold_event_id`). */
+  moveHolds: Record<string, { bookingId: string; requestedBy: "player" | "gestore" }>;
 }
 
 /** Grid + overlays for `fieldId` between the instants `from` (inclusive) and `to` (exclusive). */
@@ -121,6 +131,25 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
       ),
   ]);
 
+  // blocchi di spostamento (id → richiesta) e prenotazioni con una richiesta in attesa
+  const holdIds = evs.filter((e) => e.source === MOVE_HOLD_SOURCE).map((e) => e.id);
+  const bookingIds = bs.map((b) => b.id);
+  const reqRows =
+    holdIds.length || bookingIds.length
+      ? await db
+          .select({ bookingId: changeRequests.bookingId, requestedBy: changeRequests.requestedBy, status: changeRequests.status, holdEventId: changeRequests.holdEventId })
+          .from(changeRequests)
+          .where(
+            or(
+              holdIds.length ? inArray(changeRequests.holdEventId, holdIds) : undefined,
+              bookingIds.length ? and(inArray(changeRequests.bookingId, bookingIds), eq(changeRequests.status, "pending")) : undefined,
+            ),
+          )
+      : [];
+  const moveHolds: CalendarView["moveHolds"] = {};
+  for (const r of reqRows) if (r.holdEventId && holdIds.includes(r.holdEventId)) moveHolds[r.holdEventId] = { bookingId: r.bookingId, requestedBy: r.requestedBy };
+  const pendingOf = new Map(reqRows.filter((r) => r.status === "pending").map((r) => [r.bookingId, r.requestedBy] as const));
+
   const slots: CalendarSlot[] = [];
   const first = utcToLocal(from, tz);
   let day: { year: number; month: number; day: number } = { year: first.year, month: first.month, day: first.day };
@@ -140,6 +169,9 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
       // «Aperto» è VERIFIED_FREE: una riga DELEGATED_FREE di prima della migrazione si legge come aperta
       else if (row?.state === "DELEGATED_FREE" || row?.state === "VERIFIED_FREE") state = "VERIFIED_FREE";
       const label = CALENDAR_LABELS[state as Exclude<CalendarState, "CHECKING">];
+      // due richieste con il blocco nello stesso slot: se ne segnala solo la prima (accettabile)
+      const holdHere = state === "EXTERNAL_BUSY" && evsHere.every((e) => e.source === MOVE_HOLD_SOURCE) ? moveHolds[evsHere[0]!.id] : undefined;
+      const movePending = booking ? pendingOf.get(booking.id) : undefined;
       slots.push({
         startAt: g.start,
         endAt: g.end,
@@ -151,13 +183,15 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
         bookingCode: booking?.code,
         bookingOrigin: booking?.origin,
         externalEventIds: evsHere.map((e) => e.id),
+        ...(holdHere ? { moveHold: holdHere } : {}),
+        ...(movePending ? { movePending } : {}),
       });
     }
     if (ymd(day) >= lastKey) break;
     day = addDays(day, 1);
   }
   void isoWeekday;
-  return { fieldId, structureId, timezone: tz, slots, bookings: bs, externalEvents: evs };
+  return { fieldId, structureId, timezone: tz, slots, bookings: bs, externalEvents: evs, moveHolds };
 }
 
 export interface FieldCalendar {

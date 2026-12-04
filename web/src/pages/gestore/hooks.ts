@@ -10,6 +10,7 @@ import { useMe } from "../../core/session";
 
 export const GK = {
   checks: ["gestore", "checks"] as const,
+  moveRequests: ["gestore", "move-requests"] as const,
   bookings: ["gestore", "bookings"] as const,
   calendar: ["gestore", "calendar"] as const,
   notices: (id: string | undefined) => ["gestore", "notices", id] as const,

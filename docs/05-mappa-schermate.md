@@ -252,7 +252,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 
 ### Notifiche gestore
 
-- Notifiche · Calendario con dettaglio verifica · Calendario con dettaglio prenotazione — `web/src/pages/gestore/Notifications.tsx` (`/gestore/notifiche`), `Bell.tsx` (campanella in `AppHeader` con il numero delle verifiche in attesa; da 1024px apre un menu a tendina con `NotificationsList`, e `/gestore/notifiche` porta al Calendario), `NotificationDetail.tsx` e `CheckAnswer.tsx` in `Calendar.tsx` (`/gestore/calendario?verifica=` / `?prenotazione=`): card sotto 1024px, dialog da 1024px (D21). `LiveChecks.tsx` (montato in `ChatDockLayout`): il dialog in diretta di una nuova verifica, in coda una alla volta (D42). `DevicePush.tsx` in `Channels.tsx` (`/gestore/account/canali`): «Questo dispositivo» (D4). Verifiche e prenotazioni affiancate con uno schermo di almeno 1280px e almeno 900px utili (D41). Testi in `web/src/copy/app.ts` (`gestore.notifiche.*`, `gestore.calendar.*`)
+- Notifiche · Calendario con dettaglio verifica · Calendario con dettaglio prenotazione — `web/src/pages/gestore/Notifications.tsx` (`/gestore/notifiche`), `Bell.tsx` (campanella in `AppHeader` con il numero delle verifiche e delle richieste di spostamento in attesa, `useMoveRequests` in `checks.ts`; da 1024px apre un menu a tendina con `NotificationsList`, e `/gestore/notifiche` porta al Calendario), `NotificationDetail.tsx` e `CheckAnswer.tsx` in `Calendar.tsx` (`/gestore/calendario?verifica=` / `?prenotazione=`): card sotto 1024px, dialog da 1024px (D21). `NotificationsList.tsx` ha la sezione «Richieste di spostamento», tra verifiche e prenotazioni, nascosta se vuota. `MoveRequestCard.tsx` contiene `MoveCard` (il contenuto del dialog in diretta), `moveRangeText` (orari della riga) e `useMoveAnswer`, la risposta condivisa col banner di UC38. `LiveChecks.tsx` (montato in `ChatDockLayout`): il dialog in diretta di una nuova verifica e, dopo le verifiche, di una richiesta di spostamento del giocatore, in coda una alla volta (D42). `DevicePush.tsx` in `Channels.tsx` (`/gestore/account/canali`): «Questo dispositivo» (D4). Verifiche e prenotazioni affiancate con uno schermo di almeno 1280px e almeno 900px utili (D41). Testi in `web/src/copy/app.ts` (`gestore.notifiche.*`, `gestore.calendar.*`)
 
 ### Notifiche giocatore
 
@@ -376,6 +376,7 @@ Non esiste più: le deleghe sono sostituite da «Segna aperto» (UC31-UC33, D44)
 - **Regola:** 03 §6
 - **Desktop (D41):** azioni a destra della griglia, con uno schermo di almeno 1280px e almeno 900px utili (con la chat fissa da circa 1550px)
 - **Selezione:** anche gli slot occupati; con un solo slot, «Visualizza» apre la prenotazione o l'evento (03 §6)
+- **Legenda a 7 stati:** … Da verificare, ✓ Aperto, ● C'è Campo, ↗ Esterno, × Chiuso, ! Problema, ⇄ Spostamento in attesa (D45); le celle «⇄» sono selezionabili
 - **Backend:** GET /api/gestore/calendar
 
 - 01 / Una settimana in campo
@@ -398,10 +399,11 @@ Non esiste più: le deleghe sono sostituite da «Segna aperto» (UC31-UC33, D44)
 
 - **Route PWA:** /gestore/prenotazioni/:id (banner sopra «Segnala variazione»)
 - **Regola:** 01 §8; 03 §4; D29
-- **Backend:** POST /api/move-requests/:id/answer `{answer: accept|decline, reason?}`; evento `move.requested` (push al gestore se non ha una connessione attiva)
-- Banner: «Il giocatore chiede di spostare a {slot}.» (più «Prezzo: {prezzo}.» se cambia e «Messaggio: {testo}»), «Accetta lo spostamento» (primario) e «Rifiuta» (secondario); toast «Spostamento accettato.» / «Richiesta rifiutata.» / «Quell'orario non è più libero.».
+- **Backend:** POST /api/move-requests/:id/answer `{answer: accept|decline, reason?}`; GET /api/gestore/move-requests (elenco delle richieste in attesa, per campanella e dialog); eventi `move.requested` (push al gestore se il portale non è visibile) e `move.updated` (la richiesta ha lasciato `pending`)
+- **Dialog in diretta (D42):** nella coda di `LiveChecks.tsx`, dopo le verifiche: titolo «Richiesta di spostamento», «{name} chiede di spostare a {slot}.», «Nuovo prezzo: {price}» se cambia, «Accetta lo spostamento» e «Rifiuta». X, Esc o clic fuori lasciano la richiesta nella campanella. Non si apre sulla pagina della prenotazione stessa; `move.updated` lo chiude.
+- Banner: «Il giocatore chiede di spostare a {slot}.» (più il campo nuovo se cambia, «Nuovo prezzo: {prezzo}» se cambia e «Messaggio: {testo}»); badge «Spostamento richiesto» (giocatore) o «Spostamento proposto» (gestore) sulla prenotazione, «Accetta lo spostamento» (primario) e «Rifiuta» (secondario); toast «Spostamento accettato.» / «Richiesta rifiutata.» / «Quell'orario non è più libero.».
 - {conAgent} (WhatsApp, Telegram, PWA): «Rispondimi sì o no.» sull'avviso al gestore, «Ti va bene? Dimmi sì o no.» a quello del giocatore (D37; sui canali di testo le scelte non hanno numeri e si risolvono a parole solo se la risposta è inequivocabile, altrimenti decide il modello); strumento `answer_move_request`, accettare solo dopo il «sì» (chiave `moveans:<requestId>:accept`).
-- Calendario: il nuovo orario compare come evento «Spostamento in attesa · #CODICE», senza «Modifica evento» né «Gestisci disdetta».
+- Calendario: il nuovo orario compare come evento «Spostamento in attesa · #CODICE» (stato «⇄ Spostamento in attesa», D45), senza «Modifica evento» né «Gestisci disdetta»; «Visualizza» e il link «Vai alla prenotazione» in `EventDetail.tsx` portano alla prenotazione. Lo slot di origine mostra «⇄» e il badge.
 
 - 01 / Banner con «Accetta lo spostamento» e «Rifiuta»
 - 02 / Calendario con il blocco «Spostamento in attesa»

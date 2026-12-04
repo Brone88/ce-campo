@@ -302,6 +302,7 @@ export const adminCopy = {
   "adm.av.CHECKING": "Verifica in corso",
   "adm.av.VERIFIED_FREE": "Aperto",
   "adm.av.EXTERNAL_BUSY": "Occupato rilevato",
+  "adm.av.MOVE_PENDING": "Spostamento in attesa", // TODO(copy:adm)
   "adm.av.CLOSED": "Chiuso",
   "adm.av.BOOKED": "Prenotato {serviceName}",
   "adm.av.CONFLICT_REPORTED": "Problema segnalato",

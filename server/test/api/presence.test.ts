@@ -7,11 +7,12 @@ import http from "node:http";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { schema } from "../../src/db/client";
-import { answerCheck } from "../../src/domain";
+import { answerCheck, requestMove } from "../../src/domain";
+import { setDomainConfig } from "../../src/domain/config";
 import { bus } from "../../src/domain/ports";
 import { hasLiveConnection, isVisible, liveConnectionCount, setPresenceClock, VISIBLE_TTL_MS } from "../../src/http/events";
 import { setupWebPush, setWebPushTransport, teardownWebPush } from "../../src/http/push";
-import { search } from "../domain/helpers";
+import { bookingOfSearch, delegate, search } from "../domain/helpers";
 import { closeDb, db, listen, makeApp, sessionCookie, slot, sleep, waitFor, World } from "./helpers";
 
 afterAll(closeDb);
@@ -272,6 +273,66 @@ describe("push for checks follows the portal's visibility", () => {
       expect(sent.length).toBe(n);
     } finally {
       setPresenceClock(null);
+      teardownWebPush();
+      setWebPushTransport(null);
+      await srv.close();
+    }
+  });
+});
+
+describe("push for move requests and bookings follows the portal's visibility (Trello #108)", () => {
+  it("connected but hidden (app in background) gets the push; visible gets none", async () => {
+    const sent: Array<Record<string, string>> = [];
+    setWebPushTransport(async (_sub, payload) => {
+      sent.push(JSON.parse(payload) as Record<string, string>);
+    });
+    expect(setupWebPush()).toBe(true);
+    setDomainConfig({ moveRequests: true });
+    const srv = await listen();
+    const now = 7_000_000;
+    setPresenceClock(() => now);
+    try {
+      const w = new World();
+      const s = await w.structure();
+      const f = await w.field(s.id);
+      const start = slot(90, 20);
+      await delegate(s, f.id, start);
+      const p = await w.player({ order: [f.id], auto: true });
+      const b = (await bookingOfSearch((await search(p.id, start)).id))!;
+      await db.insert(schema.pushSubscriptions).values({ userId: s.gestoreId, endpoint: `https://push.example/${s.gestoreId}`, p256dh: "p".repeat(20), auth: "a".repeat(16) });
+      // the gestore's own booking sweep can push too: count from here
+      await sleep(150);
+      const tab = randomUUID();
+      const live = await openSse(srv.base, s.gestoreId, tab);
+      await waitFor(() => (hasLiveConnection(s.gestoreId) ? true : undefined));
+      const actor = { userId: p.id, role: "player" as const, channel: "pwa" as const };
+      const count = (title: string) => sent.filter((m) => m.title === title).length;
+
+      // connected, never declared visible: both pushes go out
+      const r1 = (await requestMove({ bookingId: b.id, startAt: slot(90, 22), actor })) as { requestId: string };
+      await waitFor(() => (count("Richiesta di spostamento") >= 1 ? true : undefined));
+      bus.publish({ type: "booking.committed", userId: p.id, bookingId: b.id, structureId: s.id });
+      await waitFor(() => (count("Prenotazione effettuata") >= 1 ? true : undefined));
+
+      // visible: nothing
+      await presence(srv.base, s.gestoreId, tab, "1");
+      expect(isVisible(s.gestoreId)).toBe(true);
+      const moves = count("Richiesta di spostamento");
+      const books = count("Prenotazione effettuata");
+      bus.publish({ type: "booking.committed", userId: p.id, bookingId: b.id, structureId: s.id });
+      bus.publish({ type: "move.requested", structureId: s.id, requestId: r1.requestId });
+      await sleep(300);
+      expect(count("Richiesta di spostamento")).toBe(moves);
+      expect(count("Prenotazione effettuata")).toBe(books);
+
+      // hidden again: back to pushing
+      await presence(srv.base, s.gestoreId, tab, "0");
+      bus.publish({ type: "move.requested", structureId: s.id, requestId: r1.requestId });
+      await waitFor(() => (count("Richiesta di spostamento") > moves ? true : undefined));
+      live.close();
+    } finally {
+      setPresenceClock(null);
+      setDomainConfig({ moveRequests: false });
       teardownWebPush();
       setWebPushTransport(null);
       await srv.close();

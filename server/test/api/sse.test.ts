@@ -247,10 +247,12 @@ describe("Web Push for the gestore", () => {
     }
   });
 
-  it("move.requested (S6a): il gestore e' avvisato con un push solo senza SSE aperto; SSE lo consegna alla sua struttura e non a un altro gestore", async () => {
+  it("move.requested (S6a, #108): il gestore e' avvisato con un push anche con SSE aperto ma non visibile; SSE lo consegna alla sua struttura e non a un altro gestore", async () => {
     const sent: Array<Record<string, string>> = [];
-    setWebPushTransport(async (_sub, payload) => {
+    const optionsSeen: unknown[] = [];
+    setWebPushTransport(async (_sub, payload, options) => {
       sent.push(JSON.parse(payload) as Record<string, string>);
+      optionsSeen.push(options);
     });
     expect(setupWebPush()).toBe(true);
     setDomainConfig({ moveRequests: true });
@@ -286,7 +288,12 @@ describe("Web Push for the gestore", () => {
       expect(live.events.some((e) => e.event === "calendar.updated")).toBe(true);
       await sleep(150);
       expect(foreign.events.some((e) => e.event === "move.requested")).toBe(false);
-      expect(sent.length).toBe(before); // SSE aperto: nessun push in piu'
+      // SSE aperto ma portale non visibile (app in background): il push parte comunque; il caso «visibile» e' in presence.test.ts
+      await waitFor(() => (sent.length > before ? true : undefined));
+      expect(sent.at(-1)).toMatchObject({ title: "Richiesta di spostamento", url: `/gestore/prenotazioni/${b.id}` });
+      // il trasporto (quello vero le gira a web-push) riceve urgenza alta e un'ora di vita a ogni invio
+      expect(optionsSeen.length).toBeGreaterThan(0);
+      for (const o of optionsSeen) expect(o).toMatchObject({ urgency: "high", TTL: 3600 });
       live.close();
       foreign.close();
     } finally {

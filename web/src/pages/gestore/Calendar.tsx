@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CalendarResponse, DelegationPreviewResponse, DelegationSpecInput } from "@cecampo/shared";
 import { RadioChoice, RadioChoiceGroup } from "../../components/RadioChoice/RadioChoice";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
-import { CalendarGrid, cellKey, SLOT_CELL_STATE, type CellState } from "../../components/CalendarGrid/CalendarGrid";
+import { CalendarGrid, cellKey, slotCellState, type CellState, type MoveBy } from "../../components/CalendarGrid/CalendarGrid";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { Icon } from "../../components/Icon/Icon";
@@ -94,6 +94,8 @@ export function detailHref(slot: Slot, state: CellState, events: CalendarRespons
   // la chiusura di tutta la struttura si riapre dal suo dettaglio; quella di un campo ha il suo dettaglio
   if (state === "closed") return to(own.find((e) => e.kind === "closed" && e.source !== "move_hold")?.id);
   if (state === "external") return to(own.find((e) => e.source !== "move_hold")?.id ?? slot.externalEventIds[0]);
+  // il blocco di uno spostamento porta alla prenotazione che si sta spostando
+  if (state === "move" && slot.moveHold) return `/gestore/prenotazioni/${slot.moveHold.bookingId}`;
   if ((state === "service" || state === "conflict") && slot.bookingId) return `/gestore/prenotazioni/${slot.bookingId}`;
   return null;
 }
@@ -188,7 +190,11 @@ export function GestoreCalendar() {
       times.add(p.time);
     }
     const states: Record<string, CellState> = {};
-    for (const [k, s] of slotByKey) states[k] = SLOT_CELL_STATE[s.state];
+    const moveKeys = new Map<string, MoveBy>();
+    for (const [k, s] of slotByKey) {
+      states[k] = slotCellState(s);
+      if (s.movePending && s.state === "BOOKED") moveKeys.set(k, s.movePending);
+    }
     const days = week ? Array.from({ length: 7 }, (_, i) => addDays(from, i)) : [anchor];
     const columns = days.map((d) => ({ id: d, label: week ? `${t(WEEKDAY_KEYS[weekdayOf(d) - 1]!)} ${dayNumber(d)}` : (field?.name ?? d), headLabel: week ? undefined : t("gestore.closure.allDay"), name: formatLongDay(d) }));
     const rows = [...times].sort().map((x) => ({ id: x, label: x }));
@@ -223,7 +229,7 @@ export function GestoreCalendar() {
     }
     for (const [d, info] of dayInfo) info.slots = (daySlots.get(d) ?? []).sort((a, b) => a.from.localeCompare(b.from));
     for (const [d, info] of dayInfo) info.wideClosed = (liveCount.get(d) ?? 0) > 0 && liveCount.get(d) === (wideCount.get(d) ?? 0);
-    return { slotByKey, states, columns, rows, dayInfo, ended, wideKeys };
+    return { slotByKey, states, moveKeys, columns, rows, dayInfo, ended, wideKeys };
   }, [cal.data, tz, week, from, anchor, field?.name, t]);
 
   // la selezione appartiene alla vista corrente
@@ -592,6 +598,7 @@ export function GestoreCalendar() {
                 disabledColumns={pastDays}
                 excludedKeys={excludedKeys}
                 endedKeys={grid.ended}
+                moveKeys={grid.moveKeys}
                 onColumnCellToggle={toggleCell}
               />
             )}
