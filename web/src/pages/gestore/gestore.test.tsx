@@ -2225,6 +2225,82 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
     });
 
+    test("più slot della stessa prenotazione o dello stesso evento: «Visualizza» porta alla stessa pagina, in Settimana e in Giorno", async () => {
+      const ev = eventAt("2026-11-12", { id: uuid(32), kind: "busy", source: "gestore" });
+      const closed = eventAt("2026-11-12", { id: uuid(35) });
+      const cases: Array<[Record<string, { state: string; ids?: string[]; booking?: string }>, string]> = [
+        [{ "2026-11-12T07": { state: "BOOKED", booking: uuid(9) }, "2026-11-12T08": { state: "BOOKED", booking: uuid(9) } }, `/gestore/prenotazioni/${uuid(9)}`],
+        [{ "2026-11-12T07": { state: "EXTERNAL_BUSY", ids: [ev.id] }, "2026-11-12T08": { state: "EXTERNAL_BUSY", ids: [ev.id] } }, `/gestore/eventi/${ev.id}?campo=${uuid(3)}&giorno=2026-11-12`],
+        [{ "2026-11-12T07": { state: "CLOSED", ids: [closed.id] }, "2026-11-12T08": { state: "CLOSED", ids: [closed.id] } }, `/gestore/eventi/${closed.id}?campo=${uuid(3)}&giorno=2026-11-12`],
+      ];
+      for (const [cells, href] of cases) {
+        for (const [route, vista] of [[week, "&vista=settimana"], [dayThu, ""]] as const) {
+          stubFetch(handler({ events: [ev, closed], cells }));
+          const { unmount } = renderApp(<GestoreCalendar />, { route });
+          const name = (hh: string) => (route === week ? new RegExp(`Gio 12 ${hh}`) : new RegExp(`Campo 1 ${hh}`));
+          fireEvent.click(await screen.findByRole("button", { name: name("08:00") }));
+          fireEvent.click(await screen.findByRole("button", { name: name("09:00") }));
+          expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+          expect(visualizza()).toHaveAttribute("href", `${href}${href.includes("?") ? vista : ""}`);
+          unmount();
+        }
+      }
+    });
+
+    test("un evento su due giorni, toccando prima lo slot di venerdì: «giorno» è quello del primo slot in ordine di orario (giovedì)", async () => {
+      const ev = eventAt("2026-11-12", { id: uuid(32), kind: "busy", source: "gestore", endAt: "2026-11-13T09:00:00.000Z" });
+      stubFetch(handler({ events: [ev], cells: { "2026-11-12T07": { state: "EXTERNAL_BUSY", ids: [ev.id] }, "2026-11-13T07": { state: "EXTERNAL_BUSY", ids: [ev.id] } } }));
+      renderApp(<GestoreCalendar />, { route: week });
+      fireEvent.click(await screen.findByRole("button", { name: /Ven 13 08:00/ }));
+      fireEvent.click(await thu("08:00"));
+      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      expect(visualizza()).toHaveAttribute("href", `/gestore/eventi/${ev.id}?campo=${uuid(3)}&giorno=2026-11-12&vista=settimana`);
+    });
+
+    test("due eventi esterni diversi: nessun link", async () => {
+      const e1 = eventAt("2026-11-12", { id: uuid(32), kind: "busy", source: "gestore" });
+      const e2 = eventAt("2026-11-12", { id: uuid(36), kind: "busy", source: "gestore" });
+      stubFetch(handler({ events: [e1, e2], cells: { "2026-11-12T07": { state: "EXTERNAL_BUSY", ids: [e1.id] }, "2026-11-12T08": { state: "EXTERNAL_BUSY", ids: [e2.id] } } }));
+      renderApp(<GestoreCalendar />, { route: week });
+      fireEvent.click(await thu("08:00"));
+      expect(visualizza()).not.toBeNull();
+      fireEvent.click(await thu("09:00"));
+      expect(visualizza()).toBeNull();
+    });
+
+    test("una prenotazione e il suo blocco di spostamento: «Visualizza» porta alla prenotazione", async () => {
+      const hold = eventAt("2026-11-12", { id: uuid(33), kind: "busy", source: "move_hold", bookingId: uuid(9) });
+      stubFetch(handler({ events: [hold], cells: { "2026-11-12T07": { state: "BOOKED", booking: uuid(9) }, "2026-11-12T08": { state: "EXTERNAL_BUSY", ids: [hold.id], moveHold: { bookingId: uuid(9), requestedBy: "gestore" } } } }));
+      renderApp(<GestoreCalendar />, { route: week });
+      fireEvent.click(await thu("08:00"));
+      fireEvent.click(await thu("09:00"));
+      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      expect(visualizza()).toHaveAttribute("href", `/gestore/prenotazioni/${uuid(9)}`);
+    });
+
+    test("selezioni miste: prenotazione e slot aperto, due prenotazioni diverse, prenotazione ed esterno: nessun link", async () => {
+      const ev = eventAt("2026-11-12", { id: uuid(32), kind: "busy", source: "gestore" });
+      stubFetch(handler({ events: [ev], cells: { "2026-11-12T07": { state: "BOOKED", booking: uuid(9) }, "2026-11-12T08": { state: "BOOKED", booking: uuid(10) }, "2026-11-12T09": { state: "EXTERNAL_BUSY", ids: [ev.id] } }, hours: [["07", "08"], ["08", "09"], ["09", "10"], ["10", "11"]] }));
+      renderApp(<GestoreCalendar />, { route: week });
+      const a = await thu("08:00");
+      const b = await thu("09:00");
+      const c = await thu("10:00");
+      const open = await screen.findByRole("button", { name: /Gio 12 11:00 Aperto/ });
+      // prenotazione + slot aperto
+      fireEvent.click(a);
+      expect(visualizza()).not.toBeNull();
+      fireEvent.click(open);
+      expect(visualizza()).toBeNull();
+      fireEvent.click(open);
+      // due prenotazioni diverse
+      fireEvent.click(b);
+      expect(visualizza()).toBeNull();
+      fireEvent.click(b);
+      // prenotazione + esterno
+      fireEvent.click(c);
+      expect(visualizza()).toBeNull();
+    });
+
     test("un solo slot: il link giusto per ogni stato, con `vista` in Settimana e senza in Giorno", async () => {
       const ownClosed = eventAt("2026-11-12", { id: uuid(31) });
       const ext = eventAt("2026-11-12", { id: uuid(32), kind: "busy", source: "gestore" });
@@ -3204,6 +3280,17 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(bodyOf(posts(f)[0]!)).toEqual({ ...spec(iso("2026-11-11", "07")), previewToken: "tok-1" });
       expect(keyOf(posts(f)[0]!)).toBeTruthy();
       expect(screen.getByRole("button", { name: /Campo 1 08:00/ })).toHaveAttribute("aria-pressed", "false");
+    });
+
+    test("prenotazione su due slot, scelto uno solo: «Segna aperto» invia solo quello slot e il dialogo parla di prenotazioni, non di slot", async () => {
+      const f = stubFetch(api({ cells: { "2026-11-11T07": { state: "BOOKED", booking: uuid(9) }, "2026-11-11T08": { state: "BOOKED", booking: uuid(9) } }, preview: () => pv({ bookings: 1 }) }));
+      renderApp(<GestoreCalendar />, { route: day });
+      await pickOne("09:00");
+      fireEvent.click(open());
+      const d = within(await screen.findByRole("dialog"));
+      expect(d.getByRole("alert")).toHaveTextContent("Sei sicuro? Ci sono dei campi prenotati tra gli slot selezionati.");
+      // il client manda lo slot scelto; l'intera prenotazione la conta il server (qui solo il mock risponde «1»)
+      expect(bodyOf(previews(f)[0]!)).toEqual(spec(iso("2026-11-11", "08")));
     });
 
     test("più slot: «Slot aperti»", async () => {

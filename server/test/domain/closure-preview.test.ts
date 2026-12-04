@@ -107,6 +107,20 @@ describe("closure preview token", () => {
     expect(await statusOf(b2.b.id)).toBe("BOOKED");
   });
 
+  it("a closure over only part of an off-grid booking: the booking is cancelled whole, one notice", async () => {
+    const x = await twoFields();
+    const bk = await insertBooking(w, x.s, x.f1.id, slot(25, 16, 15));
+    // 15:30-17:00 copre solo i primi 45 minuti della prenotazione 16:15-17:45
+    const ranges = [{ from: slot(25, 15, 30), to: slot(25, 17) }];
+    const p = await previewClosure({ structureId: x.s.id, ranges, actor: x.actor });
+    expect((p.bookings ?? []).map((b) => b.id)).toEqual([bk.id]);
+    const r = await closeStructure({ structureId: x.s.id, ranges, previewToken: p.previewToken, actor: x.actor });
+    expect(r.status).toBe("applied");
+    expect(r.conflictBookingIds).toEqual([bk.id]);
+    expect(await statusOf(bk.id)).toBe("CANCELLED");
+    expect(await outbox({ kind: "player.conflict", userId: bk.userId, bookingId: bk.id })).toHaveLength(1);
+  });
+
   it("no bookings: a missing token and a random token both close", async () => {
     const x = await twoFields();
     expect((await closeStructure({ structureId: x.s.id, ranges: [dayOf(9)], actor: x.actor })).status).toBe("applied");

@@ -394,9 +394,11 @@ export function GestoreCalendar() {
     return { starts: [...starts].sort(), canOpen };
   };
   const { canOpen } = openingAt(nowMs);
-  // «Visualizza»: un solo slot scelto (ancora nei dati) e nessun giorno intero; l'indirizzo si ricalcola dai dati attuali
-  const only = selectedPicks.length === 1 && selectedDays.size === 0 ? selectedPicks[0]! : null;
-  const viewHref = only && field ? detailHref(only.slot, only.state, cal.data?.externalEvents ?? [], { fieldId: field.id, day: localParts(only.slot.startAt, tz).date, week }) : null;
+  // «Visualizza»: nessun giorno intero e slot scelti (ancora nei dati) che portano tutti alla stessa pagina: una prenotazione o un evento su più slot è una sola;
+  // slot di cose diverse (o uno aperto) non hanno una pagina. L'indirizzo si ricalcola dai dati attuali; «giorno» è solo il ritorno, uguale per tutti
+  const viewDay = selectedPicks[0] ? localParts(selectedPicks[0].slot.startAt, tz).date : "";
+  const hrefs = field && selectedDays.size === 0 ? selectedPicks.map((p) => detailHref(p.slot, p.state, cal.data?.externalEvents ?? [], { fieldId: field.id, day: viewDay, week })) : [];
+  const viewHref = hrefs.length > 0 && hrefs.every((h) => h === hrefs[0]) ? hrefs[0]! : null;
   // al tocco si ricalcola con l'ora di adesso: se non resta niente, il dialogo non si apre
   const openClosing = () => {
     const c = closureAt(Date.now());

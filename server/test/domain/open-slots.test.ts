@@ -213,6 +213,21 @@ describe("overwrite", () => {
     expect(await stateAt(x.f.id, x.start)).toBe("VERIFIED_FREE");
   });
 
+  it("5b. a booking across two grid slots, one selected: cancelled whole, only the selected slot opens", async () => {
+    const x = await oneField();
+    const a = slot(18, 15, 30);
+    const b = slot(18, 17);
+    const bk = await insertBooking(w, x.s, x.f.id, slot(18, 16, 15));
+    const pv = await prev(x.s.id, single(x.f.id, a), { overwrite: true });
+    expect(pv.bookings).toBe(1);
+    const r = await openSlots(x.s.id, single(x.f.id, a), x.actor, { overwrite: true, previewToken: pv.previewToken });
+    expect(r).toMatchObject({ status: "applied", cancelledBookingIds: [bk.id] });
+    expect(await statusOf(bk.id)).toBe("CANCELLED");
+    expect(await stateAt(x.f.id, a)).toBe("VERIFIED_FREE");
+    expect(await stateAt(x.f.id, b)).not.toBe("VERIFIED_FREE");
+    expect(await outbox({ kind: "player.conflict", userId: bk.userId, bookingId: bk.id })).toHaveLength(1);
+  });
+
   it("6. a booking added between preview and confirm: preview_changed; one cancelled meanwhile and none left: applied", async () => {
     const x = await overBooking();
     // un'altra prenotazione sullo stesso orario non e' possibile: si prenota il secondo slot e si rifa' l'anteprima su due
