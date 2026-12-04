@@ -191,8 +191,15 @@ export function GestoreCalendar() {
     }
     const states: Record<string, CellState> = {};
     const moveKeys = new Map<string, MoveBy>();
+    // le celle di una stessa prenotazione si scelgono insieme (non chiusure, eventi esterni o blocchi di spostamento)
+    const bookingKeys = new Map<string, string[]>();
+    const bookingOf = new Map<string, string>();
     for (const [k, s] of slotByKey) {
       states[k] = slotCellState(s);
+      if ((states[k] === "service" || states[k] === "conflict") && s.bookingId) {
+        bookingKeys.set(s.bookingId, [...(bookingKeys.get(s.bookingId) ?? []), k]);
+        bookingOf.set(k, s.bookingId);
+      }
       if (s.movePending && s.state === "BOOKED") moveKeys.set(k, s.movePending);
     }
     const days = week ? Array.from({ length: 7 }, (_, i) => addDays(from, i)) : [anchor];
@@ -229,9 +236,25 @@ export function GestoreCalendar() {
     }
     for (const [d, info] of dayInfo) info.slots = (daySlots.get(d) ?? []).sort((a, b) => a.from.localeCompare(b.from));
     for (const [d, info] of dayInfo) info.wideClosed = (liveCount.get(d) ?? 0) > 0 && liveCount.get(d) === (wideCount.get(d) ?? 0);
-    return { slotByKey, states, moveKeys, columns, rows, dayInfo, ended, wideKeys };
+    return { slotByKey, states, moveKeys, bookingKeys, bookingOf, columns, rows, dayInfo, ended, wideKeys };
   }, [cal.data, tz, week, from, anchor, field?.name, t]);
 
+  // scegliere o togliere una cella di una prenotazione sceglie o toglie tutte le sue celle
+  // la selezione che si vede: ogni prenotazione con una cella scelta è scelta per intero, anche dopo un aggiornamento dei dati; i giorni interi non tengono celle proprie
+  const selectedFull = useMemo(() => {
+    const out = new Set(selected);
+    for (const keys of grid.bookingKeys.values()) if (keys.some((k) => selected.has(k))) keys.forEach((k) => out.add(k));
+    for (const k of out) if (selectedDays.has(k.split("|")[0]!)) out.delete(k);
+    return out;
+  }, [selected, grid, selectedDays]);
+  const changeSelection = (next: ReadonlySet<string>) => {
+    const out = new Set(next);
+    for (const keys of grid.bookingKeys.values()) {
+      if (keys.some((k) => selectedFull.has(k) && !next.has(k))) keys.forEach((k) => out.delete(k));
+      else if (keys.some((k) => !selectedFull.has(k) && next.has(k))) keys.filter((k) => !selectedDays.has(k.split("|")[0]!)).forEach((k) => out.add(k));
+    }
+    setSelected(out);
+  };
   // la selezione appartiene alla vista corrente
   useEffect(() => setSelected(new Set()), [field?.id, from, to]);
   // i giorni interi appartengono alla struttura, non alla vista
@@ -281,8 +304,12 @@ export function GestoreCalendar() {
     const d = key.split("|")[0]!;
     const pick = picks.get(d);
     if (!slot || !pick || grid.ended.has(key)) return;
-    const cell = { from: slot.startAt, to: slot.endAt };
-    const excluded = pick.excluded.some((e) => overlaps(e, cell)) ? pick.excluded.filter((e) => !overlaps(e, cell)) : [...pick.excluded, cell];
+    // una prenotazione si esclude o si rimette per intero, nelle sue celle di quel giorno ancora in corso
+    const group = (grid.bookingKeys.get(grid.bookingOf.get(key) ?? "") ?? [key]).filter((k) => k.startsWith(`${d}|`) && !grid.ended.has(k));
+    const cells = group.map((k) => grid.slotByKey.get(k)!).map((s) => ({ from: s.startAt, to: s.endAt }));
+    const excluded = pick.excluded.some((e) => cells.some((c) => overlaps(e, c)))
+      ? pick.excluded.filter((e) => !cells.some((c) => overlaps(e, c)))
+      : [...pick.excluded, ...cells];
     const rest = remainingOf(d, excluded);
     const next = new Map(selectedDays);
     // senza più fasce dentro il giorno non c'è più niente da chiudere: il giorno esce dalla selezione
@@ -318,7 +345,7 @@ export function GestoreCalendar() {
     ? 0
     : [...picks.values()].reduce((n, r) => n + r.slots.filter((sl) => new Date(sl.to).getTime() > nowMs && !r.excluded.some((e) => overlaps(e, sl))).length, 0);
 
-  const selectedPicks = [...selected]
+  const selectedPicks = [...selectedFull]
     .flatMap((k) => (grid.slotByKey.has(k) ? [{ key: k, slot: grid.slotByKey.get(k)!, state: grid.states[k] ?? "unknown" }] : []))
     .sort((a, b) => a.slot.startAt.localeCompare(b.slot.startAt));
   // «Registra occupazione esterna» agisce solo sulle fasce da verificare o aperte
@@ -593,8 +620,8 @@ export function GestoreCalendar() {
                 columns={grid.columns}
                 rows={grid.rows}
                 states={grid.states}
-                selected={selected}
-                onSelectionChange={setSelected}
+                selected={selectedFull}
+                onSelectionChange={changeSelection}
                 selectedColumns={dayKeys}
                 onColumnToggle={toggleDay}
                 disabledColumns={pastDays}
@@ -627,7 +654,7 @@ export function GestoreCalendar() {
                 {t("action.visualizza")}
               </ActionButton>
             )}
-            <ActionButton variant="tertiary" disabled={selected.size === 0 && selectedDays.size === 0} onClick={clearAll}>
+            <ActionButton variant="tertiary" disabled={selectedFull.size === 0 && selectedDays.size === 0} onClick={clearAll}>
               {t("action.annulla-selezione")}
             </ActionButton>
             <ActionButton variant="tertiary" to="/gestore/calendario/ricorrenza">
