@@ -225,7 +225,7 @@ describe("overwrite", () => {
     expect(await statusOf(bk.id)).toBe("CANCELLED");
     expect(await stateAt(x.f.id, a)).toBe("VERIFIED_FREE");
     expect(await stateAt(x.f.id, b)).not.toBe("VERIFIED_FREE");
-    expect(await outbox({ kind: "player.conflict", userId: bk.userId, bookingId: bk.id })).toHaveLength(1);
+    expect(await outbox({ kind: "player.conflict", bookingId: bk.id })).toHaveLength(1);
   });
 
   it("6. a booking added between preview and confirm: preview_changed; one cancelled meanwhile and none left: applied", async () => {

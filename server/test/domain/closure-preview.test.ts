@@ -118,7 +118,7 @@ describe("closure preview token", () => {
     expect(r.status).toBe("applied");
     expect(r.conflictBookingIds).toEqual([bk.id]);
     expect(await statusOf(bk.id)).toBe("CANCELLED");
-    expect(await outbox({ kind: "player.conflict", userId: bk.userId, bookingId: bk.id })).toHaveLength(1);
+    expect(await outbox({ kind: "player.conflict", bookingId: bk.id })).toHaveLength(1);
   });
 
   it("no bookings: a missing token and a random token both close", async () => {
