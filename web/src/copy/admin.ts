@@ -300,7 +300,7 @@ export const adminCopy = {
   "adm.av.small": "Vista in sola consultazione. Nessuna azione per dichiarare arbitrariamente libero un campo.",
   "adm.av.UNKNOWN": "Sconosciuto",
   "adm.av.CHECKING": "Verifica in corso",
-  "adm.av.VERIFIED_FREE": "Aperto",
+  "adm.av.VERIFIED_FREE": "Disponibile",
   "adm.av.EXTERNAL_BUSY": "Occupato rilevato",
   "adm.av.MOVE_PENDING": "Spostamento in attesa", // TODO(copy:adm)
   "adm.av.CLOSED": "Chiuso",

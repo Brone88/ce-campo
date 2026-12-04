@@ -539,7 +539,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       // chiamata informativa (gestore con il telefono come canale principale): la apertura dice già tutto, senza tool
       const what = [fieldName, slot].filter(Boolean).join(", ");
       const subject = [spelled && `La prenotazione ${spelled}`, pl.name && `di ${pl.name}`].filter(Boolean).join(" ");
-      const opening = `${introLine(b)} ${[subject || "Una prenotazione", what].filter(Boolean).join(", ")}${what ? "," : ""} è stata annullata dal giocatore. L'orario è di nuovo libero in calendario. Buona giornata.`;
+      const opening = `${introLine(b)} ${[subject || "Una prenotazione", what].filter(Boolean).join(", ")}${what ? "," : ""} è stata annullata dal giocatore. L'orario è di nuovo disponibile in calendario. Buona giornata.`;
       return {
         title: "Prenotazione annullata",
         text: [
@@ -547,7 +547,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           place && `Campo: ${place}`,
           slot && `Quando: ${slot}`,
           pl.name && `Giocatore: ${pl.name}`,
-          "L'orario è di nuovo libero in calendario.",
+          "L'orario è di nuovo disponibile in calendario.",
         ]
           .filter(Boolean)
           .join("\n"),

@@ -294,11 +294,11 @@ describe("CalendarGrid", () => {
     }
   });
 
-  test("la legenda ha sette stati e «✓ Aperto» al posto di verificato e affidato", () => {
+  test("la legenda ha sette stati e «✓ Disponibile» al posto di verificato e affidato", () => {
     renderWithApp(<CalendarGrid columns={columns} rows={rows} states={{}} />);
     const items = screen.getAllByRole("listitem").map((li) => li.textContent);
     expect(items).toHaveLength(7);
-    expect(items).toContain("✓ Aperto");
+    expect(items).toContain("✓ Disponibile");
     expect(items.join(" ")).not.toMatch(/Verificato|Affidato/);
   });
 
@@ -357,7 +357,7 @@ describe("CalendarGrid", () => {
     test("tastiera: ArrowUp dalla prima riga raggiunge l'intestazione, ArrowDown torna, Spazio attiva", async () => {
       const user = userEvent.setup();
       renderWithApp(<DayHarness />);
-      const first = screen.getByRole("button", { name: "A 10:00 Aperto" });
+      const first = screen.getByRole("button", { name: "A 10:00 Disponibile" });
       first.focus();
       fireEvent.keyDown(first, { key: "ArrowUp" });
       const head = screen.getByRole("button", { name: "A: tutto il giorno" });
@@ -376,7 +376,7 @@ describe("CalendarGrid", () => {
     test("in un giorno selezionato ogni cella si toglie e si rimette (niente dettaglio); il segno c'è solo sugli stati liberi", () => {
       renderWithApp(<DayHarness />);
       fireEvent.click(screen.getByRole("button", { name: "A: tutto il giorno" }));
-      const verified = screen.getByRole("button", { name: "A 10:00 Aperto" });
+      const verified = screen.getByRole("button", { name: "A 10:00 Disponibile" });
       const booked = screen.getByRole("button", { name: /A 11:00/ });
       expect(verified.querySelector("svg")).not.toBeNull();
       expect(booked.querySelector("svg")).toBeNull();
@@ -400,11 +400,11 @@ describe("CalendarGrid", () => {
       const head = screen.getByRole("button", { name: "A: tutto il giorno" });
       fireEvent.click(head);
       expect(head).toHaveAttribute("aria-pressed", "true");
-      fireEvent.click(screen.getByRole("button", { name: "A 10:00 Aperto" }));
+      fireEvent.click(screen.getByRole("button", { name: "A 10:00 Disponibile" }));
       expect(head).toHaveAttribute("aria-pressed", "mixed");
       fireEvent.click(head);
       expect(head).toHaveAttribute("aria-pressed", "true");
-      expect(screen.getByRole("button", { name: "A 10:00 Aperto" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "A 10:00 Disponibile" })).toHaveAttribute("aria-pressed", "true");
       fireEvent.click(head);
       expect(head).toHaveAttribute("aria-pressed", "false");
     });
@@ -412,7 +412,7 @@ describe("CalendarGrid", () => {
     test("celle finite di un giorno selezionato: non si toccano e tengono l'anello", () => {
       renderWithApp(<DayHarness endedKeys={new Set([cellKey("a", "1")])} />);
       fireEvent.click(screen.getByRole("button", { name: "A: tutto il giorno" }));
-      const ended = screen.getByRole("button", { name: "A 10:00 Aperto" });
+      const ended = screen.getByRole("button", { name: "A 10:00 Disponibile" });
       expect(ended).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(ended);
       expect(ended).toHaveAttribute("aria-pressed", "true");

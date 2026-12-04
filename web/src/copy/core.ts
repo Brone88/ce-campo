@@ -46,7 +46,7 @@ export const core = {
 
   // Calendario: legenda a 7 stati (UC18 / UC36)
   "calendar.legend.unknown": "… Da verificare",
-  "calendar.legend.open": "✓ Aperto",
+  "calendar.legend.open": "✓ Disponibile",
   "calendar.legend.service": "● {serviceName}",
   "calendar.legend.external": "↗ Esterno",
   "calendar.legend.move": "⇄ Spostamento in attesa",

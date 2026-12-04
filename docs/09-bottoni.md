@@ -469,7 +469,7 @@ I 15 `secondary` e i casi particolari, uno per uno:
 | `player/SearchRecap.tsx:164` «Modifica» | `secondary` | `secondary` | seconda azione accanto ad «Avvia» |
 | `player/BookingDetail.tsx:102` «Annulla la prenotazione» | `secondary` | `secondary` | l'altra scelta rispetto ad «Autorizza questa alternativa»: è un'azione, non un «annulla» di modulo |
 | `player/Login.tsx:94` «Continua con Google» | `secondary` | `secondary` | secondo modo di accedere |
-| `gestore/Calendar.tsx:243` «Registra occupazione esterna» | `secondary` | `secondary` | seconda azione sulla selezione, accanto a «Segna aperto» |
+| `gestore/Calendar.tsx:243` «Registra occupazione esterna» | `secondary` | `secondary` | seconda azione sulla selezione, accanto a «Segna disponibile» |
 | `gestore/EventDetail.tsx` «Gestisci disdetta» | `secondary` | `secondary` | seconda azione accanto alla principale |
 | `gestore/EventDetail.tsx` «Annulla» nella disdetta (prima «È un altro evento») | `secondary` | `tertiary` | annulla (regola 2) |
 | `gestore/Calendar.tsx` «Visualizza» | – | `secondary` | azione sulla selezione, dopo «Segna chiuso»; è un link |

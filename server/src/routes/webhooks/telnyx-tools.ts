@@ -555,7 +555,7 @@ async function openSlotsTool(req: Request, res: Response) {
   const slot = formatSlot(first, last);
   const kept = result.skippedBookingIds?.length || (result.status === "duplicate" && skip ? pending.bookings ?? 1 : 0);
   const cancelled = result.cancelledBookingIds.length;
-  const message = kept > 0 ? VOICE_OVERWRITE.partial(`${match.name} aperto ${slot}`, kept) : `${VOICE_OPEN.done(match.name, slot)}${cancelled > 0 ? VOICE_OVERWRITE.cancelledTail(cancelled) : ""}`;
+  const message = kept > 0 ? VOICE_OVERWRITE.partial(`${match.name} disponibile ${slot}`, kept) : `${VOICE_OPEN.done(match.name, slot)}${cancelled > 0 ? VOICE_OVERWRITE.cancelledTail(cancelled) : ""}`;
   return speak(res, true, message, { duplicate: result.status === "duplicate", conflicts: cancelled, ...(kept > 0 ? { skipped: kept } : {}) });
 }
 

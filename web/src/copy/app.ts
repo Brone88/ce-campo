@@ -263,11 +263,11 @@ export const app = {
   // Chiusura della struttura (Trello #82)
   "action.segna-chiuso": "Segna chiuso", // TODO(copy:app)
   "action.conferma-chiusura": "Conferma chiusura", // TODO(copy:app)
-  "action.riapri-la-struttura": "Riapri la struttura", // TODO(copy:app)
+  "action.riapri-la-struttura": "Rendi disponibile la struttura", // TODO(copy:app)
   "action.visualizza": "Visualizza", // TODO(copy:app)
-  "calendar.hintWeek": "Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna chiuso» vale per tutti i campi, «Segna aperto» solo per questo.", // TODO(copy:app) — #103
-  "calendar.hintDayView": "Seleziona uno o più slot, oppure tocca «Tutto il giorno». «Segna chiuso» vale per tutti i campi, «Segna aperto» solo per questo.", // TODO(copy:app) — #103
-  "calendar.hintExclude": "Tocca uno slot di un giorno selezionato per escluderlo. «Segna chiuso» vale per tutti i campi, «Segna aperto» solo per questo.", // TODO(copy:app) — #103
+  "calendar.hintWeek": "Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna chiuso» vale per tutti i campi, «Segna disponibile» solo per questo.", // TODO(copy:app) — #103
+  "calendar.hintDayView": "Seleziona uno o più slot, oppure tocca «Tutto il giorno». «Segna chiuso» vale per tutti i campi, «Segna disponibile» solo per questo.", // TODO(copy:app) — #103
+  "calendar.hintExclude": "Tocca uno slot di un giorno selezionato per escluderlo. «Segna chiuso» vale per tutti i campi, «Segna disponibile» solo per questo.", // TODO(copy:app) — #103
   "result.status.closed": "Chiuso", // TODO(copy:app)
   "result.status.closedReason": "Chiuso · {reason}", // TODO(copy:app)
   "gestore.closure.title": "Chiudi la struttura", // TODO(copy:app)
@@ -288,9 +288,9 @@ export const app = {
   "gestore.closure.done": "Struttura chiusa.", // TODO(copy:app)
   "gestore.closure.doneCancelled": "Struttura chiusa. {n} prenotazioni annullate.", // TODO(copy:app)
   "gestore.closure.doneCancelledOne": "Struttura chiusa. 1 prenotazione annullata.", // TODO(copy:app)
-  "gestore.reopen.title": "Riaprire la struttura?", // TODO(copy:app)
-  "gestore.reopen.info": "La riapertura vale per tutti i campi, anche per le chiusure di un solo campo in questi orari. Le prenotazioni annullate con la chiusura restano annullate.", // TODO(copy:app)
-  "gestore.reopen.done": "Struttura riaperta.", // TODO(copy:app)
+  "gestore.reopen.title": "Rendere disponibile la struttura?", // TODO(copy:app)
+  "gestore.reopen.info": "Vale per tutti i campi, anche per le chiusure di un solo campo in questi orari. Le prenotazioni annullate con la chiusura restano annullate.", // TODO(copy:app)
+  "gestore.reopen.done": "Struttura di nuovo disponibile.", // TODO(copy:app)
   "gestore.closed.title": "Campo chiuso", // TODO(copy:app)
   "gestore.closed.titleStructure": "Struttura chiusa", // TODO(copy:app)
   "gestore.closed.reason": "Motivo", // TODO(copy:app)
@@ -299,11 +299,11 @@ export const app = {
   "gestore.closed.onlyThisField": "Le operazioni riguardano solo questo campo.", // TODO(copy:app)
   "gestore.closed.allFields": "Vale per tutti i campi.", // TODO(copy:app)
   "gestore.closed.edit": "Modifica chiusura", // TODO(copy:app)
-  "gestore.closed.reopen": "Riapri il campo", // TODO(copy:app)
-  "gestore.closed.reopenOnlyField": "Riapri solo questo campo", // TODO(copy:app)
-  "gestore.closed.reopenTitle": "Riaprire il campo?", // TODO(copy:app)
+  "gestore.closed.reopen": "Rendi disponibile il campo", // TODO(copy:app)
+  "gestore.closed.reopenOnlyField": "Rendi disponibile solo questo campo", // TODO(copy:app)
+  "gestore.closed.reopenTitle": "Rendere disponibile il campo?", // TODO(copy:app)
   "gestore.closed.reopenInfo": "Le prenotazioni annullate non tornano: i giocatori sono già stati avvisati.", // TODO(copy:app)
-  "gestore.closed.reopened": "Campo riaperto", // TODO(copy:app)
+  "gestore.closed.reopened": "Campo di nuovo disponibile", // TODO(copy:app)
   "gestore.closed.editInfo": "Le prenotazioni dentro il nuovo orario vengono annullate: il giocatore legge il motivo.", // TODO(copy:app)
   "gestore.event.origin.checkNo": "Risposta a una verifica", // TODO(copy:app)
   "gestore.event.origin.conflictReport": "Annullamento di una prenotazione", // TODO(copy:app)
@@ -504,34 +504,34 @@ export const app = {
   "gestore.calendar.torna-al-calendario": "Torna al calendario", // TODO(copy:app)
   "gestore.calendar.verifica-disponibilita": "Verifica disponibilità", // TODO(copy:app)
   "gestore.calendar.in-questo-orario-c-e-una-prenotazione": "In questo orario c'è una prenotazione. Controlla il calendario.", // TODO(copy:app) — deciso con l'utente il 2026-12-03 (#103)
-  "gestore.calendar.il-campo-e-libero": "Il campo è libero? Con il sì resta aperto: {agentNameMid} può prenotarlo anche più avanti.", // TODO(copy:app) — #103
+  "gestore.calendar.il-campo-e-libero": "Il campo è libero? Con il sì resta disponibile: {agentNameMid} può prenotarlo anche più avanti.", // TODO(copy:app) — #103
   "gestore.calendar.il-campo-e-libero-orario": "Il campo è libero? Il sì vale solo per questo orario.", // TODO(copy:app) — #103
   "gestore.calendar.lede": "Disponibilità dei tuoi campi.", // TODO(copy:app) — #103
-  "action.segna-aperto": "Segna aperto", // TODO(copy:app) — #103
+  "action.segna-aperto": "Segna disponibile", // TODO(copy:app) — #103
   "action.apri-una-ricorrenza": "Apri una ricorrenza", // TODO(copy:app) — #103
-  "action.conferma-apertura": "Conferma apertura", // TODO(copy:app) — #103
+  "action.conferma-apertura": "Conferma disponibilità", // TODO(copy:app) — #103
   "gestore.open.confirmBooked": "Sei sicuro? Ci sono dei campi prenotati tra gli slot selezionati.", // TODO(copy:app) — #103
   "gestore.open.bookable": "{agentName} può prenotarli subito, senza chiederti conferma.", // TODO(copy:app) — #103
   "gestore.open.bookableOne": "{agentName} può prenotarlo subito, senza chiederti conferma.", // TODO(copy:app) — #103
-  "gestore.open.none": "Nessuno slot da aprire.", // TODO(copy:app) — #103
+  "gestore.open.none": "Nessuno slot da segnare disponibile.", // TODO(copy:app) — #103
   "gestore.open.previewChanged": "Le prenotazioni sono cambiate. Conferma di nuovo.", // TODO(copy:app) — #103
   "gestore.open.tooMany": "Seleziona al massimo 500 slot per volta.", // TODO(copy:app) — #103
-  "gestore.open.done": "Slot aperti", // TODO(copy:app) — #103
-  "gestore.open.doneOne": "Slot aperto", // TODO(copy:app) — #103
+  "gestore.open.done": "Slot disponibili", // TODO(copy:app) — #103
+  "gestore.open.doneOne": "Slot disponibile", // TODO(copy:app) — #103
   "gestore.open.cancelled": "{n} prenotazioni annullate.", // TODO(copy:app) — #103
   "gestore.open.cancelledOne": "1 prenotazione annullata.", // TODO(copy:app) — #103
-  "gestore.recurring.toOpen": "Slot da aprire", // TODO(copy:app) — #103
+  "gestore.recurring.toOpen": "Slot da segnare disponibili", // TODO(copy:app) — #103
   "gestore.recurring.excluded": "Esclusi", // TODO(copy:app) — #103
-  "gestore.recurring.excludedSub": "Già aperti, occupati, chiusi o prenotati: nessuna modifica", // TODO(copy:app) — #103
+  "gestore.recurring.excludedSub": "Già disponibili, occupati, chiusi o prenotati: nessuna modifica", // TODO(copy:app) — #103
   "gestore.recurring.noRenew": "La ricorrenza non si rinnova da sola e non si annulla in blocco.", // TODO(copy:app) — #103
-  "gestore.recurring.summaryInfo": "Il riepilogo prima del salvataggio distingue gli slot da aprire e quelli esclusi.", // TODO(copy:app) — #103
+  "gestore.recurring.summaryInfo": "Il riepilogo prima del salvataggio distingue gli slot da segnare disponibili e quelli esclusi.", // TODO(copy:app) — #103
   "gestore.recurring.periodTooLong": "Scegli un periodo di 400 giorni al massimo.", // TODO(copy:app) — #103
-  "gestore.release.openWarning": "Gli slot liberati per intero diventano aperti: {agentNameMid} può prenotarli subito. Quelli coperti solo in parte restano da verificare.", // TODO(copy:app) — #103
+  "gestore.release.openWarning": "Gli slot liberati per intero diventano disponibili: {agentNameMid} può prenotarli subito. Quelli coperti solo in parte restano da verificare.", // TODO(copy:app) — #103
   "gestore.release.evento-liberato": "Evento liberato", // TODO(copy:app) — #103
   "gestore.move.oldSlot.question": "Se il giocatore accetta, cosa succede all'orario attuale?", // TODO(copy:app) — #103
   "gestore.move.oldSlot.busy": "Occupato da terzi", // TODO(copy:app) — #103
   "gestore.move.oldSlot.closed": "Chiuso", // TODO(copy:app) — #103
-  "gestore.move.oldSlot.open": "Torna aperto", // TODO(copy:app) — #103
+  "gestore.move.oldSlot.open": "Torna disponibile", // TODO(copy:app) — #103
   "gestore.move.oldSlot.noteHelp": "Può comparire come motivo ai giocatori che cercano questo orario.", // TODO(copy:app) — #103
   "gestore.move.oldSlot.noteRequired": "Scrivi una nota.", // TODO(copy:app) — #103
   "gestore.move.oldSlot.openInfo": "{agentName} potrà prenotare l'orario attuale subito dopo lo spostamento.", // TODO(copy:app) — #103
@@ -548,7 +548,7 @@ export const app = {
   "legal.terms.s1.p2": "Una verifica di disponibilità non riserva il campo: la prenotazione avviene solo con l’assegnazione finale.", // TODO(copy:app)
   "legal.terms.s2.title": "Obblighi dei gestori", // TODO(copy:app)
   "legal.terms.s2.p1": "Il gestore comunica subito le prenotazioni ricevute da altri canali.", // TODO(copy:app)
-  "legal.terms.s2.p2": "Sugli slot aperti il gestore non accetta prenotazioni da altri canali senza aver prima registrato l'occupazione o la chiusura nel calendario.", // TODO(copy:app)
+  "legal.terms.s2.p2": "Sugli slot disponibili il gestore non accetta prenotazioni da altri canali senza aver prima registrato l'occupazione o la chiusura nel calendario.", // TODO(copy:app)
   "legal.terms.s3.title": "Account e verifiche", // TODO(copy:app)
   "legal.terms.s3.p1": "Per prenotare servono un account e le verifiche richieste (email, telefono, identità). I dati forniti devono essere veri e aggiornati.", // TODO(copy:app)
   "legal.terms.s3.p2": "Puoi chiedere l’eliminazione dell’account dall’area Account.", // TODO(copy:app)

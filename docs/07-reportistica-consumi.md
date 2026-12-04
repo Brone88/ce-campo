@@ -71,7 +71,7 @@ Tipi di operazione:
 | `booking_commit` | prenotazione | arbitraggio e conferma atomica | `completed` |
 | `booking_notice` | prenotazione | notifica di avvenuta prenotazione al gestore (canale preferito; nessuna cascata per mancata risposta, solo ripiego su rifiuto definitivo del provider) | `completed` / `not_completed` se `failed` |
 | `conflict` | prenotazione | segnalazione di variazione/conflitto, alternative, sostituzione | `completed` / `not_completed` |
-| `delegation` | gestore | «Segna aperto» (singola, multipla, ricorrente; il nome del tipo resta `delegation`, D44; al telefono `voice.tool.open_slots`) | `completed` |
+| `delegation` | gestore | «Segna disponibile» (singola, multipla, ricorrente; il nome del tipo resta `delegation`, D44; al telefono `voice.tool.open_slots`) | `completed` |
 | `external_event` | gestore | occupazione esterna registrata o liberata | `completed` |
 | `gestore_command` | gestore | comando del gestore all'agente (chat/voce/app) non riconducibile ai precedenti | `completed` / `no_booking` |
 | `conversation_free` | non legata a prenotazione | chiacchierata o domanda informativa, di giocatore o di gestore | `no_booking` |

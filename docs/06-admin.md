@@ -10,10 +10,10 @@ Segnaposto per il copy: `{agentName}` (env `AGENT_NAME`) e `{serviceName}` (env 
 
 | Tema | ADM (superato) | Modello attuale |
 |---|---|---|
-| Gestori | Senza account, solo contatti in whitelist | Hanno un account (autoregistrazione, UC27), un calendario con «Segna aperto» (UC31-33, UC36) |
+| Gestori | Senza account, solo contatti in whitelist | Hanno un account (autoregistrazione, UC27), un calendario con «Segna disponibile» (UC31-33, UC36) |
 | Contatti | Cascata di priorità fra canali (telefono, WhatsApp, SMS, email, Telegram) | Un solo **canale preferito** per le notifiche di prenotazione, più il **telefono verificato come fallback** con fasce di chiamata. Niente cascata, niente SMS |
 | Attesa/blocco | Blocco temporaneo "In attesa" con scadenza | Non esiste: nessun hold/timer (FO §0). Ricerca parallela, single-flight per slot |
-| Disponibilità | Stati Sconosciuto / Aperto / Occupato / In attesa / Prenotato | Stati del calendario centrale (sez. 8) |
+| Disponibilità | Stati Sconosciuto / Disponibile / Occupato / In attesa / Prenotato | Stati del calendario centrale (sez. 8) |
 | Crediti e penali | Citati come sistema centrale | Nessun wallet. Per il gestore solo lo stato di servizio simulato (sez. 5.2) |
 | Persistenza | MongoDB | Postgres 16 con Drizzle |
 | Admin | Creare/modificare strutture | Resta così, e in più può **assegnare o invitare un gestore** a una struttura |
@@ -23,7 +23,7 @@ Resta valido da ADM: stati struttura, regole di attivazione, prezzo per campo in
 ## 2. Responsabilità
 
 - **Admin**: censisce strutture e campi, configura contatti, fasce, disdetta; assegna il gestore; consulta disponibilità e report.
-- **Gestore**: gestisce il proprio calendario (compreso «Segna aperto») e i propri canali dall'app (`/gestore/*`). L'admin non lo sostituisce nel dichiarare disponibilità.
+- **Gestore**: gestisce il proprio calendario (compreso «Segna disponibile») e i propri canali dall'app (`/gestore/*`). L'admin non lo sostituisce nel dichiarare disponibilità.
 - **Agente {agentName}**: legge i dati operativi tramite servizi di dominio; non modifica prezzi, tipologie, indirizzi, canali, fasce o soglia di disdetta.
 - **Motore prenotazioni**: possiede gli stati reali dei calendari e delle prenotazioni. L'admin non crea prenotazioni.
 
@@ -244,10 +244,10 @@ Mappa degli stati (etichette UI) sugli stati del dominio:
 |---|---|
 | `UNKNOWN` | Sconosciuto |
 | `CHECKING` | Verifica in corso |
-| `VERIFIED_FREE` | Aperto |
+| `VERIFIED_FREE` | Disponibile |
 | `EXTERNAL_BUSY` | Occupato rilevato |
 | `CLOSED` | Chiuso |
-| `DELEGATED_FREE` | Aperto (valore di prima di #103: una sola etichetta per i due valori) |
+| `DELEGATED_FREE` | Disponibile (valore di prima di #103: una sola etichetta per i due valori) |
 | `BOOKED` | Prenotato {serviceName} |
 | `CONFLICT_REPORTED` | Conflitto segnalato |
 
@@ -339,7 +339,7 @@ Disdette
 - [ ] Cambiare la soglia non modifica le prenotazioni già confermate.
 
 Disponibilità
-- [ ] La tab «Disponibilità» mostra gli stati UNKNOWN, CHECKING, VERIFIED_FREE (etichetta «Aperto», come DELEGATED_FREE), EXTERNAL_BUSY, CLOSED, BOOKED, CONFLICT_REPORTED con fonte e ultima verifica; non ha azioni di scrittura.
+- [ ] La tab «Disponibilità» mostra gli stati UNKNOWN, CHECKING, VERIFIED_FREE (etichetta «Disponibile», come DELEGATED_FREE), EXTERNAL_BUSY, CLOSED, BOOKED, CONFLICT_REPORTED con fonte e ultima verifica; non ha azioni di scrittura.
 
 Branding e copy
 - [ ] Nessuna occorrenza letterale del nome dell'agente o del servizio nel codice della UI admin: il nome viene da `/api/config`.

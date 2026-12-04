@@ -15,7 +15,7 @@ import type { NotificationKind } from "../domain/ports";
 import { runInOperation, type OperationContext } from "../metering";
 import { addConversationItems, createConversation, deleteConversation } from "../metering/providers/openai";
 import { authKeyOf, dropConsumed, executeCommand } from "./commands";
-import { copy } from "./copy";
+import { CLOSURE_COPY, copy } from "./copy";
 import { buildInstructions } from "./prompt";
 import { dayLabel, euro, hhmm } from "./format";
 import { bookingBriefById, loadAgentUser, moveRequestStillPending, pendingChecks, playerBooking } from "./queries";
@@ -504,7 +504,7 @@ function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, 
     case "gestore.conflict_ack":
       return `Avviso al gestore: ${p.stage === "cancelled" ? "prenotazione annullata" : "segnalazione ricevuta"} ${code}${what ? ` (${what})` : ""}; il giocatore è stato avvisato.`.replace(/\s+/g, " ");
     case "gestore.booking_cancelled":
-      return `Avviso al gestore: il giocatore${playerName ? ` ${playerName}` : ""} ha annullato la prenotazione ${code}${what ? ` (${what})` : ""}; l'orario è di nuovo libero.`.replace(/\s+/g, " ");
+      return `Avviso al gestore: il giocatore${playerName ? ` ${playerName}` : ""} ha annullato la prenotazione ${code}${what ? ` (${what})` : ""}; l'orario è di nuovo disponibile.`.replace(/\s+/g, " ");
     case "gestore.move_request": {
       const toSlot = asStr(p.toStartAt) ? formatSlot(new Date(asStr(p.toStartAt)!), asStr(p.toEndAt) ? new Date(asStr(p.toEndAt)!) : undefined) : "";
       const note = asStr(p.note) ? ` Messaggio del giocatore: «${asStr(p.note)}».` : "";
@@ -1030,9 +1030,19 @@ function markConfirmation(t: TurnCtx, text: string): void {
   if (key) t.authorized.add(key);
 }
 
+/**
+ * Le parole di prima di #110 per le stesse azioni: il gestore può ancora scrivere «sì, riapri il campo» o «conferma apertura»
+ * (l'etichetta oggi dice «disponibile»). Valgono come un'etichetta in più, con le stesse regole.
+ */
+const LABEL_ALIASES: Record<string, readonly string[]> = {
+  [copy().label.confirmOpen]: ["Conferma apertura", "Apri"],
+  [copy().label.reopenField]: ["Riapri il campo"],
+  [CLOSURE_COPY.reopenButton]: ["Riapri la struttura"],
+};
+
 /** Conferma scritta: la frase intera è fatta di parole di conferma e di parole dell'etichetta dell'azione in attesa («sì, annulla la prenotazione»). */
 function confirmsReply(reply: string, label: string): boolean {
-  return isAffirmative(reply, label);
+  return [label, ...(LABEL_ALIASES[label] ?? [])].some((l) => isAffirmative(reply, l));
 }
 
 /** «no» secco alla verifica: solo il no (e «occupato»), niente correzioni o altro («no scusa è domani» va al modello). */

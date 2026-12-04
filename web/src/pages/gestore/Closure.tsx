@@ -203,7 +203,7 @@ interface ReopenDialogProps {
   onDone?: () => void;
 }
 
-/** Trello #82 / #103: «Riapri la struttura» — usata dal dettaglio di una chiusura di tutta la struttura; toglie la chiusura di tutti i campi negli intervalli scelti. */
+/** Trello #82 / #103: «Rendi disponibile la struttura» — usata dal dettaglio di una chiusura di tutta la struttura; toglie la chiusura di tutti i campi negli intervalli scelti. */
 export function ReopenDialog({ structureId, days, slotRanges, reason, tz, onClose, onDone }: ReopenDialogProps) {
   const t = useCopy();
   const toast = useToast();

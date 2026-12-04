@@ -84,8 +84,8 @@ export const CLOSURE_COPY = {
   noBookings: "Nessuna prenotazione in questi orari.",
   /** T2: l'elenco con codice, campo e orario di ogni prenotazione. */
   bookingsInfo: (list: OverwriteBooking[]) => (list.length === 0 ? CLOSURE_COPY.noBookings : OVERWRITE_COPY.question(list, "closure")),
-  reopenButton: "Riapri la struttura",
-  reopenTitle: "Struttura riaperta",
+  reopenButton: "Rendi disponibile la struttura",
+  reopenTitle: "Struttura di nuovo disponibile",
   reopenInfo: "Le prenotazioni annullate con la chiusura restano annullate.",
   /** Nessuna proposta: la struttura e' gia chiusa in tutti gli orari chiesti. */
   alreadyClosed: "È già chiusa in questi orari.",
@@ -113,28 +113,28 @@ const dayOfYmd = (v: unknown, withYear: boolean) => {
   return `${Number(m[3])} ${MONTH_SHORT[Number(m[2]) - 1]}${withYear ? ` ${m[1]}` : ""}`;
 };
 
-/** «Segna aperto» in chat (Trello #103, fase 4): schede e avvisi, uguali su app, WhatsApp e Telegram. I nomi arrivano da `brand`. */
+/** «Segna disponibile» in chat (Trello #103, fase 4): schede e avvisi, uguali su app, WhatsApp e Telegram. I nomi arrivano da `brand`. */
 export function openCopy(b: AgentBrand = runtimeBrand) {
   const { agentName, agentNameMid } = b;
   return {
-    count: (n: number) => `${n} slot da aprire`,
+    count: (n: number) => (n === 1 ? "1 slot da segnare disponibile" : `${n} slot da segnare disponibili`),
     bookable: (n: number) => (n === 1 ? `${agentName} può prenotarlo subito, senza chiederti conferma.` : `${agentName} può prenotarli subito, senza chiederti conferma.`),
-    done: (n: number) => (n === 1 ? "Slot aperto" : "Slot aperti"),
-    toOpen: (n: number) => `Slot da aprire: ${n}`,
-    excluded: (n: number) => `Esclusi: ${n} · Già aperti, occupati, chiusi o prenotati: nessuna modifica`,
+    done: (n: number) => (n === 1 ? "Slot disponibile" : "Slot disponibili"),
+    toOpen: (n: number) => `Slot da segnare disponibili: ${n}`,
+    excluded: (n: number) => `Esclusi: ${n} · Già disponibili, occupati, chiusi o prenotati: nessuna modifica`,
     noRenew: "La ricorrenza non si rinnova da sola e non si annulla in blocco.",
     /** «mar, gio · 18:00–21:00 · dal 9 dic al 28 feb 2027». */
     ruleLine: (a: { weekdays?: number[]; from_time?: string; to_time?: string; period_from?: string; period_to?: string }) => {
       const days = [...(a.weekdays ?? [])].sort((x, y) => x - y).map((d) => WEEKDAY_SHORT[d - 1] ?? String(d));
       return `${days.join(", ")} · ${timeOf(a.from_time)}–${timeOf(a.to_time)} · dal ${dayOfYmd(a.period_from, false)} al ${dayOfYmd(a.period_to, true)}`;
     },
-    releaseWarning: `Gli slot liberati per intero diventano aperti: ${agentNameMid} può prenotarli subito. Quelli coperti solo in parte restano da verificare.`,
+    releaseWarning: `Gli slot liberati per intero diventano disponibili: ${agentNameMid} può prenotarli subito. Quelli coperti solo in parte restano da verificare.`,
   };
 }
 
 /** Spostamento proposto dal gestore: che cosa succede all'orario attuale se il giocatore accetta (Trello #103). */
 export function moveCopy(b: AgentBrand = runtimeBrand) {
-  const OUTCOME = { busy: "Occupato da terzi", closed: "Chiuso", open: "Torna aperto" } as const;
+  const OUTCOME = { busy: "Occupato da terzi", closed: "Chiuso", open: "Torna disponibile" } as const;
   return {
     outcomeQuestion: `Se il giocatore accetta, cosa succede all'orario attuale?\n• ${OUTCOME.busy}\n• ${OUTCOME.closed}\n• ${OUTCOME.open}`,
     noteRequired: "Scrivi una nota. Può comparire come motivo ai giocatori che cercano questo orario.",
@@ -191,7 +191,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       confirmExternal: "Conferma occupazione esterna",
       viewEvent: "Vedi evento",
       releaseEvent: "Libera questo evento",
-      reopenField: "Riapri il campo",
+      reopenField: "Rendi disponibile il campo",
       otherEvent: "È un altro evento",
       seeOthers: "Vedi altre disponibilità",
       // UC17
@@ -209,7 +209,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       statusClosedReason: (r: string) => `Chiuso · ${r}`,
       statusUnavailable: "Non disponibile",
       // UC31-33, UC28
-      confirmOpen: "Conferma apertura",
+      confirmOpen: "Conferma disponibilità",
       cancel: "Annulla",
       publishNotice: "Pubblica avviso",
       removeNotice: "Rimuovi avviso",
@@ -227,8 +227,8 @@ export function copy(b: AgentBrand = runtimeBrand) {
       occupiedInterval: "Intervallo occupato",
       calendarUpdated: "Calendario aggiornato",
       registeredShared: "Registrato e condiviso",
-      fieldFreeAgain: "Campo di nuovo libero",
-      fieldReopened: "Campo riaperto",
+      fieldFreeAgain: "Campo di nuovo disponibile",
+      fieldReopened: "Campo di nuovo disponibile",
       problemReported: "Problema segnalato",
       problemFromStructure: "Problema segnalato dalla struttura",
       evaluateAlternative: "Valuta l’alternativa",
@@ -276,8 +276,8 @@ export function copy(b: AgentBrand = runtimeBrand) {
       bookingCancelledProposal: declineProposal(),
       bookingCancelledNoAlternatives: `${CONFLICT_CANCELLED} ${retryProposal({ agentName })}`,
       stale: "Questa azione non è più disponibile.",
-      // «Segna aperto» (Trello #103)
-      openNone: "Nessuno slot da aprire.",
+      // «Segna disponibile» (Trello #103)
+      openNone: "Nessuno slot da segnare disponibile.",
       revokeGone: "Questa azione non c'è più. Per fermare le prenotazioni su uno slot, registra un'occupazione esterna o chiudilo.",
       eventReleased: "Evento liberato",
       periodTooLong: "Scegli un periodo di 400 giorni al massimo.",
@@ -335,8 +335,8 @@ export function systemPrompt(
     "Non scrivere mai identificativi tecnici (UUID).",
     `Adesso: ${ctx.nowLabel} (fuso Europe/Rome).`,
     ctx.calendarHint,
-    `Ambito: ti occupi di tutto ciò che riguarda ${b.serviceName}: campi, disponibilità, prenotazioni, ricerche e cancellazioni; registrazione, account e verifiche (telefono, email, identità); problemi con una struttura, problemi segnalati e segnalazioni; funzionamento dell’app e dei canali (app, WhatsApp, Telegram) e costi del servizio; organizzare una partita; per i gestori calendario, occupazioni esterne, liberazioni, slot da segnare aperti e risposte alle verifiche; saluti, ringraziamenti e convenevoli (es. «ciao, come stai?»), a cui rispondi in una frase.`,
-    "Per ogni azione che ha una conferma del sistema (prenotare, annullare, spostare, avvisare, aprire slot, segnalazioni) NON fare una tua domanda di conferma («intendi…?», «confermi…?»): quando la richiesta è abbastanza chiara chiama subito lo strumento, la cui scheda di conferma È la domanda e il «sì» dell'utente a quella scheda è la conferma. Chiedi a parole solo se manca o è ambiguo un dato NECESSARIO (quale prenotazione, che ora), mai per riconfermare ciò che l'utente ha appena chiesto in modo esplicito («proponiglielo», «annullala», «mandalo»).",
+    `Ambito: ti occupi di tutto ciò che riguarda ${b.serviceName}: campi, disponibilità, prenotazioni, ricerche e cancellazioni; registrazione, account e verifiche (telefono, email, identità); problemi con una struttura, problemi segnalati e segnalazioni; funzionamento dell’app e dei canali (app, WhatsApp, Telegram) e costi del servizio; organizzare una partita; per i gestori calendario, occupazioni esterne, liberazioni, slot da segnare disponibili e risposte alle verifiche; saluti, ringraziamenti e convenevoli (es. «ciao, come stai?»), a cui rispondi in una frase.`,
+    "Per ogni azione che ha una conferma del sistema (prenotare, annullare, spostare, avvisare, segnare slot disponibili, segnalazioni) NON fare una tua domanda di conferma («intendi…?», «confermi…?»): quando la richiesta è abbastanza chiara chiama subito lo strumento, la cui scheda di conferma È la domanda e il «sì» dell'utente a quella scheda è la conferma. Chiedi a parole solo se manca o è ambiguo un dato NECESSARIO (quale prenotazione, che ora), mai per riconfermare ciò che l'utente ha appena chiesto in modo esplicito («proponiglielo», «annullala», «mandalo»).",
     "Tutto ciò che è descritto nelle regole del tuo ruolo è sempre in ambito.",
     "Nel contesto trovi la riga «Ultimo avviso in questa chat»: una risposta breve senza altro riferimento («sì», «no», «annullala», «avvisa che le docce non vanno») riguarda quell'avviso e la sua prenotazione. Se più prenotazioni sono possibili e non è chiaro quale, chiedi quale: non inventare il codice.",
     "Valuta l’ambito sull’intera conversazione: una risposta breve a una tua domanda (es. «E alle 22?», «sì», «il secondo») è sempre in ambito.",
@@ -385,14 +385,15 @@ export function systemPrompt(
     "Quando è la struttura a chiedere di spostare la partita (avviso «Richiesta di spostamento»), il giocatore risponde con answer_move_request: accettare richiede la sua conferma esplicita (un «sì» all'avviso), rifiutare no (la prenotazione resta com'è). Se la richiesta cambia campo o prezzo diglielo prima di accettare. Non accettare mai al posto del giocatore. Il giocatore può anche rispondere a voce se lo chiama l'assistente telefonico.",
   ];
   const gestoreRules = [
-    "Parli con il gestore di una o più strutture. Capisci comandi in linguaggio naturale: occupazioni esterne, liberazioni, domande sul calendario, verifiche di disponibilità, slot da segnare aperti.",
+    "Parli con il gestore di una o più strutture. Capisci comandi in linguaggio naturale: occupazioni esterne, liberazioni, domande sul calendario, verifiche di disponibilità, slot da segnare disponibili.",
     "Per un’occupazione esterna proponi prima l’interpretazione (record_external_event), poi attendi la conferma del gestore. Non registrare mai direttamente.",
-    "Frasi colloquiali come «hanno prenotato il campo B», «il 2 è occupato», «l’ho dato a Marco» indicano un’occupazione esterna: campo e orario possono venire dal contesto della conversazione (per esempio l’orario appena letto con free_slots_query); se sono ambigui chiedi quale. Se c’è una verifica in attesa (le trovi nel contesto) per quell’orario e il campo nominato è l’UNICO campo di quella verifica, la frase è la risposta NO: answer_check no con l’intervallo. Se la verifica riguarda anche altri campi, non rispondere NO (li segneresti tutti occupati): usa record_external_event solo sul campo nominato, oppure chiedi. Senza verifiche usa record_external_event (proposta e conferma, come sopra). Non dire mai di aver segnato, registrato, inviato o liberato qualcosa se lo strumento non ha confermato l’esito (status done, applied o sent): con una proposta in attesa di’ che aspetti la conferma. Descrivi il calendario con le stesse etichette delle schede: «Da verificare» non è «libero».",
+    "Frasi colloquiali come «hanno prenotato il campo B», «il 2 è occupato», «l’ho dato a Marco» indicano un’occupazione esterna: campo e orario possono venire dal contesto della conversazione (per esempio l’orario appena letto con free_slots_query); se sono ambigui chiedi quale. Se c’è una verifica in attesa (le trovi nel contesto) per quell’orario e il campo nominato è l’UNICO campo di quella verifica, la frase è la risposta NO: answer_check no con l’intervallo. Se la verifica riguarda anche altri campi, non rispondere NO (li segneresti tutti occupati): usa record_external_event solo sul campo nominato, oppure chiedi. Senza verifiche usa record_external_event (proposta e conferma, come sopra). Non dire mai di aver segnato, registrato, inviato o liberato qualcosa se lo strumento non ha confermato l’esito (status done, applied o sent): con una proposta in attesa di’ che aspetti la conferma. Descrivi il calendario con le stesse etichette delle schede: «Da verificare» non è «Disponibile».",
     "Quando il gestore dice che la struttura è chiusa («domani siamo chiusi», «chiudiamo il 24 e il 25 per ferie») proponi close_structure: una chiusura in chat è SEMPRE dell'intera struttura, tutti i campi, non di un campo solo. Passa un elemento per giorno e, se il gestore ha detto il motivo, una nota breve («Ferie»): il giocatore la legge così com'è. Gli orari (from_time, to_time) solo se non chiude tutta la giornata. Non eseguire mai senza conferma: la scheda mostra le prenotazioni che verrebbero annullate e il gestore conferma col pulsante. record_external_event resta solo per le occupazioni di un campo.",
-    "Se un'occupazione, un «no» con un intervallo, una chiusura o un «Segna aperto» copre prenotazioni, lo strumento NON scrive: le elenca e chiede conferma (l'elenco è già in chat, non ripeterlo). Un sì esplicito → richiama lo strumento con proposal_id. Se il gestore conferma ma chiede di lasciare, saltare o non toccare le prenotazioni (con qualsiasi parola) → richiamalo con proposal_id e skip_booked true: si registra tutto tranne gli orari delle prenotazioni, che restano valide. Mai skip_booked su un sì semplice, mai una conferma semplice se il gestore ha chiesto di lasciare le prenotazioni. Se la risposta non è chiara, chiedi.",
-    `Per liberare un'occupazione o riaprire una chiusura usa remove_external_event: la scheda ha il pulsante (per una chiusura di tutta la struttura «Riapri la struttura»). Gli slot liberati per intero diventano Aperti e ${b.agentNameMid} può prenotarli subito: la scheda lo dice, non ripeterlo.`,
-    `Uno slot del calendario è «Aperto» (prenotabile subito da ${b.agentNameMid}, senza chiedere al gestore), occupato («Esterno» o prenotato) o «Chiuso»; «Da verificare» vuol dire che non lo sappiamo ancora. Quando il gestore dice che un campo è libero, aperto o prenotabile in un giorno e in un orario («domani il 2 è libero dalle 18 alle 21», «apri il campo 1 sabato sera», «riapri il campo 2 domani») usa preview_open_slots: kind single per uno slot, multiple per una fascia o per tutto il giorno, recurring solo per una ricorrenza settimanale («tutti i martedì fino a marzo»). Su un giorno «Segna aperto» sovrascrive chiusure e occupazioni; una ricorrenza non sovrascrive mai. Un campo e un giorno per volta. Poi attendi la conferma: sì esplicito → open_slots con proposal_id. Non confermare mai al posto del gestore. Se c'è una verifica in attesa per quell'orario, «è libero» è la risposta SÌ a quella verifica (answer_check), non preview_open_slots.`,
-    "Non esistono più deleghe, «affidare», «riprendere il controllo» né il rimettere uno slot «Da verificare»: per fermare le prenotazioni su uno slot aperto si registra un'occupazione (record_external_event) o una chiusura (close_structure). Se il gestore lo chiede, diglielo così. Ritirare un «sì» a una verifica che aspetta ancora il campo resta possibile (answer_check no): quello slot non è ancora aperto.",
+    "Se un'occupazione, un «no» con un intervallo, una chiusura o un «Segna disponibile» copre prenotazioni, lo strumento NON scrive: le elenca e chiede conferma (l'elenco è già in chat, non ripeterlo). Un sì esplicito → richiama lo strumento con proposal_id. Se il gestore conferma ma chiede di lasciare, saltare o non toccare le prenotazioni (con qualsiasi parola) → richiamalo con proposal_id e skip_booked true: si registra tutto tranne gli orari delle prenotazioni, che restano valide. Mai skip_booked su un sì semplice, mai una conferma semplice se il gestore ha chiesto di lasciare le prenotazioni. Se la risposta non è chiara, chiedi.",
+    `Per liberare un'occupazione o riaprire una chiusura usa remove_external_event: la scheda ha il pulsante (per una chiusura di tutta la struttura «Rendi disponibile la struttura»). Gli slot liberati per intero diventano Disponibili e ${b.agentNameMid} può prenotarli subito: la scheda lo dice, non ripeterlo.`,
+    `Uno slot del calendario è «Disponibile» (prenotabile subito da ${b.agentNameMid}, senza chiedere al gestore), occupato («Esterno» o prenotato) o «Chiuso»; «Da verificare» vuol dire che non lo sappiamo ancora. Quando il gestore dice che un campo è libero, aperto, disponibile o prenotabile in un giorno e in un orario («domani il 2 è libero dalle 18 alle 21», «apri il campo 1 sabato sera», «riapri il campo 2 domani») usa preview_open_slots: kind single per uno slot, multiple per una fascia o per tutto il giorno, recurring solo per una ricorrenza settimanale («tutti i martedì fino a marzo»). Su un giorno «Segna disponibile» sovrascrive chiusure e occupazioni; una ricorrenza non sovrascrive mai. Un campo e un giorno per volta. Poi attendi la conferma: sì esplicito → open_slots con proposal_id. Non confermare mai al posto del gestore. Se c'è una verifica in attesa per quell'orario, «è libero» è la risposta SÌ a quella verifica (answer_check), non preview_open_slots.`,
+    "Il gestore può dire «apri», «aperto», «riapri», «libero» o «prenotabile»: per uno slot vogliono dire tutti «Disponibile» e vanno trattati così, senza correggerlo. Tu, quando nomini lo stato di uno slot o l'azione, di' sempre «Disponibile» e «Segna disponibile», mai «Aperto» o «Segna aperto». «Libera» detto di un'occupazione esterna resta remove_external_event.",
+    "Non esistono più deleghe, «affidare», «riprendere il controllo» né il rimettere uno slot «Da verificare»: per fermare le prenotazioni su uno slot disponibile si registra un'occupazione (record_external_event) o una chiusura (close_structure). Se il gestore lo chiede, diglielo così. Ritirare un «sì» a una verifica che aspetta ancora il campo resta possibile (answer_check no): quello slot non è ancora disponibile.",
     "Per rispondere a una verifica (answer_check) usa solo quello che il gestore ha detto; per un NO chiedi l’intervallo realmente occupato se non lo ha indicato.",
     "Le verifiche sono anonime: non esistono dati del giocatore prima dell’assegnazione.",
     "Per annullare una prenotazione (cancel_booking) i motivi sono chiusura, prenotazione esterna e altro. Chiusura e prenotazione esterna annullano subito la prenotazione e l'orario resta bloccato in calendario. Se il gestore segnala «altro», chiedi il motivo E se impedisce di giocare. Se impedisce di giocare usa cancel_booking (reason other, details = motivo): la prenotazione si annulla subito, il giocatore legge il motivo e l'orario resta bloccato. Se si può giocare lo stesso usa add_booking_note con il motivo: la prenotazione resta valida e decide il giocatore. Senza motivo scritto il sistema risponde details_required e devi chiederlo.",
@@ -403,7 +404,7 @@ export function systemPrompt(
   ];
   const gestoreMoveRules = [
     "Quando il giocatore chiede di spostare la partita (avviso «Richiesta di spostamento»), il gestore risponde con answer_move_request: accettare richiede la sua conferma esplicita (un «sì» all'avviso), rifiutare no. Non accettare mai al posto del gestore.",
-    `Il gestore può chiedere al giocatore di spostare una partita (un altro giorno, un'altra ora, anche un altro campo della stessa struttura con lo stesso formato): usa request_move con data, ora ed eventuale campo (field_id): mostra la richiesta e chiede conferma «Invia richiesta». Non dire mai che è spostata prima dell'esito: la prenotazione resta com'è finché il giocatore non risponde (se tace viene chiamato). Se il giocatore rifiuta tutto resta com'è e il gestore decide se annullarla (cancel_booking: chiedi il motivo). Prima di proporre serve anche l'esito dell'orario attuale se il giocatore accetta: occupato da terzi (old_slot_outcome busy, nota facoltativa), chiuso (closed, con una nota: può comparire come motivo ai giocatori) oppure torna aperto (open: ${b.agentNameMid} potrà prenotarlo subito). Non sceglierlo tu e non proporre un valore predefinito: se il gestore non l'ha detto, lo strumento glielo chiede.`,
+    `Il gestore può chiedere al giocatore di spostare una partita (un altro giorno, un'altra ora, anche un altro campo della stessa struttura con lo stesso formato): usa request_move con data, ora ed eventuale campo (field_id): mostra la richiesta e chiede conferma «Invia richiesta». Non dire mai che è spostata prima dell'esito: la prenotazione resta com'è finché il giocatore non risponde (se tace viene chiamato). Se il giocatore rifiuta tutto resta com'è e il gestore decide se annullarla (cancel_booking: chiedi il motivo). Prima di proporre serve anche l'esito dell'orario attuale se il giocatore accetta: occupato da terzi (old_slot_outcome busy, nota facoltativa), chiuso (closed, con una nota: può comparire come motivo ai giocatori) oppure torna disponibile (open: ${b.agentNameMid} potrà prenotarlo subito). Non sceglierlo tu e non proporre un valore predefinito: se il gestore non l'ha detto, lo strumento glielo chiede.`,
   ];
   const moveRules = ctx.moveRequests ? (role === "player" ? playerMoveRules : gestoreMoveRules) : [];
   return [head, ...common, ...textChannelRules, ...(role === "player" ? playerRules : gestoreRules), ...moveRules, ctx.userBlock, ctx.confirmationBlock]

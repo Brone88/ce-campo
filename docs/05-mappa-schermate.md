@@ -185,7 +185,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 - **Backend:** DELETE /api/gestore/external-events/:id
 
 - 01 / Una disdetta, un nuovo spazio.
-- 02 / Campo di nuovo libero
+- 02 / Campo di nuovo disponibile
 
 ## UC 20 · Gestore · Prenotazione e origine
 
@@ -302,7 +302,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 
 ## UC 28 · Gestore · Revoca delega (tolto, Trello #103)
 
-Non esiste più: le deleghe sono sostituite da «Segna aperto» (UC31-UC33, D44). `POST /api/gestore/delegations/:id/revoke` risponde 409 `not_supported`.
+Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33, D44). `POST /api/gestore/delegations/:id/revoke` risponde 409 `not_supported`.
 
 ## UC 29 · Giocatore · Preferenze globali
 
@@ -324,24 +324,24 @@ Non esiste più: le deleghe sono sostituite da «Segna aperto» (UC31-UC33, D44)
 - 02 / Il primo della tua ricerca
 - 03 / Disponibile subito
 
-## UC 31 · Gestore · Segna aperto, singolo slot
+## UC 31 · Gestore · Segna disponibile, singolo slot
 
 - **Route PWA:** /gestore/calendario
 - **Regola:** 03 §6, D44
 - **Backend:** POST /api/gestore/delegations/preview e POST /api/gestore/delegations {single, overwrite, previewToken} (nome tenuto per compatibilità)
 
 - 01 / Slot selezionato
-- 02 / Segna aperto (con prenotazioni: «Sei sicuro? Ci sono dei campi prenotati tra gli slot selezionati.»)
-- 03 / Slot aperto
+- 02 / Segna disponibile (con prenotazioni: «Sei sicuro? Ci sono dei campi prenotati tra gli slot selezionati.»)
+- 03 / Slot disponibile
 
-## UC 32 · Gestore · Segna aperto, più slot e collisioni
+## UC 32 · Gestore · Segna disponibile, più slot e collisioni
 
 - **Route PWA:** /gestore/calendario
 - **Regola:** 03 §6, D44
 - **Backend:** POST /api/gestore/delegations/preview|{multi, overwrite, previewToken}
 
-- 01 / Segna aperto
-- 02 / Slot aperti
+- 01 / Segna disponibile
+- 02 / Slot disponibili
 
 ## UC 33 · Gestore · Apri una ricorrenza
 
@@ -376,7 +376,7 @@ Non esiste più: le deleghe sono sostituite da «Segna aperto» (UC31-UC33, D44)
 - **Regola:** 03 §6
 - **Desktop (D41):** azioni a destra della griglia, con uno schermo di almeno 1280px e almeno 900px utili (con la chat fissa da circa 1550px)
 - **Selezione:** anche gli slot occupati; con un solo slot, «Visualizza» apre la prenotazione o l'evento (03 §6)
-- **Legenda a 7 stati:** … Da verificare, ✓ Aperto, ● C'è Campo, ↗ Esterno, × Chiuso, ! Problema, ⇄ Spostamento in attesa (D45); le celle «⇄» sono selezionabili
+- **Legenda a 7 stati:** … Da verificare, ✓ Disponibile, ● C'è Campo, ↗ Esterno, × Chiuso, ! Problema, ⇄ Spostamento in attesa (D45); le celle «⇄» sono selezionabili
 - **Backend:** GET /api/gestore/calendar
 
 - 01 / Una settimana in campo

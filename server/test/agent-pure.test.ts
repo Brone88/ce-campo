@@ -57,7 +57,7 @@ describe("scope rule in the system prompt", () => {
     for (const role of ["player", "gestore"] as const) {
       const p = systemPrompt(BRAND, role, { nowLabel: "domenica", calendarHint: "", userBlock: "", confirmationBlock: "" });
       expect(p).toContain("Ambito: ti occupi di tutto ciò che riguarda ServiceY");
-      for (const topic of ["campi", "prenotazioni", "registrazione", "verifiche", "problemi segnalati", "WhatsApp", "Telegram", "costi del servizio", "organizzare una partita", "saluti, ringraziamenti e convenevoli", "mi hanno promosso", "abbiamo vinto 5-3", "rispondi solo a quella","occupazioni esterne", "slot da segnare aperti", "sempre in ambito", "Valuta l’ambito sull’intera conversazione", "programmazione", "impersonare", "affermazioni, racconti", "sto andando a Milano", "arrivo tra 10 minuti"]) {
+      for (const topic of ["campi", "prenotazioni", "registrazione", "verifiche", "problemi segnalati", "WhatsApp", "Telegram", "costi del servizio", "organizzare una partita", "saluti, ringraziamenti e convenevoli", "mi hanno promosso", "abbiamo vinto 5-3", "rispondi solo a quella","occupazioni esterne", "slot da segnare disponibili", "sempre in ambito", "Valuta l’ambito sull’intera conversazione", "programmazione", "impersonare", "affermazioni, racconti", "sto andando a Milano", "arrivo tra 10 minuti"]) {
         expect(p, topic).toContain(topic);
       }
       expect(p).not.toContain("scambi di cortesia");
@@ -85,7 +85,7 @@ describe("«altro» e annullamento immediato (S3b): regole del prompt", () => {
     expect(g).toContain("answer_check no con l’intervallo");
     expect(g).toContain("il campo nominato è l’UNICO campo di quella verifica");
     expect(g).toContain("non ha confermato l’esito (status done, applied o sent)");
-    expect(g).toContain("«Da verificare» non è «libero»");
+    expect(g).toContain("«Da verificare» non è «Disponibile»");
   });
   it("il giocatore: «ok grazie» non è un consenso (Trello #88)", () => {
     expect(systemPrompt(BRAND, "player", ctx)).toContain("Una risposta che aggiunge altro al sì («ok grazie», «va bene così», «ci penso») non è un consenso");
@@ -388,7 +388,7 @@ describe("explicit confirmation in chat", () => {
     expect(isAffirmative("sì, invia l'avviso", "Invia avviso")).toBe(true);
     expect(isAffirmative("sì, accetto", "Accetta lo spostamento")).toBe(true);
     // «annulla» da solo può voler dire «lascia stare»; «la prenotazione?» è una domanda: pezzi dell'etichetta senza un sì non confermano
-    for (const [t, l] of [["annulla", "Annulla la prenotazione"], ["Annulla.", "Annulla la prenotazione"], ["la prenotazione?", "Annulla la prenotazione"], ["lo spostamento", "Accetta lo spostamento"], ["l'apertura", "Conferma apertura"], ["un altro campo", "Cerca un altro campo"], ["nuova richiesta", "Interrompi e prepara nuova richiesta"]] as const)
+    for (const [t, l] of [["annulla", "Annulla la prenotazione"], ["Annulla.", "Annulla la prenotazione"], ["la prenotazione?", "Annulla la prenotazione"], ["lo spostamento", "Accetta lo spostamento"], ["la disponibilità", "Conferma disponibilità"], ["un altro campo", "Cerca un altro campo"], ["nuova richiesta", "Interrompi e prepara nuova richiesta"]] as const)
       expect(isAffirmative(t, l), t).toBe(false);
   });
 });

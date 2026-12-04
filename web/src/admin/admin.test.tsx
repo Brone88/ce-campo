@@ -596,7 +596,7 @@ describe("disponibilità (admin, Trello #103)", () => {
   const sid = "11111111-1111-4111-8111-111111111111";
   const slot = (h: number, state: string, source: string | null) => ({ startAt: `2026-12-03T${String(h).padStart(2, "0")}:00:00.000Z`, endAt: `2026-12-03T${String(h + 1).padStart(2, "0")}:00:00.000Z`, state, checking: false, symbol: "", source, declaredAt: iso, version: 1, bookingCode: null });
 
-  test("VERIFIED_FREE e DELEGATED_FREE (anche nelle osservazioni grezze) si leggono «Aperto»; la legenda ha un solo «Aperto» e nessun «Affidato»; la colonna Fonte resta", async () => {
+  test("VERIFIED_FREE e DELEGATED_FREE (anche nelle osservazioni grezze) si leggono «Disponibile»; la legenda ha un solo «Disponibile» e nessun «Affidato»; la colonna Fonte resta", async () => {
     mockFetch({
       ...ME,
       [`GET /admin/api/structures/${sid}/availability`]: {
@@ -608,10 +608,10 @@ describe("disponibilità (admin, Trello #103)", () => {
     });
     renderAdmin(<Availability structureId={sid} />, { path: "/", route: "/" });
     await screen.findByText("Dettaglio delle finestre");
-    // legenda, due righe del dettaglio, una osservazione recente: «Aperto» ovunque
-    const open = screen.getAllByText("Aperto");
+    // legenda, due righe del dettaglio, una osservazione recente: «Disponibile» ovunque
+    const open = screen.getAllByText("Disponibile");
     expect(open.length).toBeGreaterThanOrEqual(4);
-    const legend = screen.getAllByRole("listitem").filter((li) => li.textContent === "Aperto");
+    const legend = screen.getAllByRole("listitem").filter((li) => li.textContent === "Disponibile");
     expect(legend).toHaveLength(1);
     expect(screen.queryByText(/Affidato/)).toBeNull();
     expect(screen.queryByText(/Libero segnalato/)).toBeNull();

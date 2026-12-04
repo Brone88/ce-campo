@@ -164,12 +164,12 @@ describe("dettaglio evento: «Torna al calendario»", () => {
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(`/gestore/eventi/${uuid(31)}?campo=${FIELD}&giorno=2026-11-12&vista=settimana`));
   });
 
-  test("«Riapri la struttura» riporta al Calendario con la vista", async () => {
+  test("«Rendi disponibile la struttura» riporta al Calendario con la vista", async () => {
     const ev = eventAt("2026-11-12", { kind: "closed", structureWide: true, wholeDay: true, note: "Ferie" });
     const f = stubFetch(gestoreApi({ events: [ev], extra: (url) => (url.endsWith("/closures/reopen") ? { status: "applied" } : url.endsWith("/closures/preview") ? { bookings: [] } : undefined) }));
     renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12&vista=settimana`);
-    fireEvent.click(await screen.findByRole("button", { name: "Riapri la struttura" }));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Riapri la struttura" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rendi disponibile la struttura" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Rendi disponibile la struttura" }));
     await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).endsWith("/closures/reopen"))).toBe(true));
     const reopen = f.mock.calls.find(([u]) => String(u).endsWith("/closures/reopen"))!;
     expect(JSON.parse(String((reopen[1] as RequestInit).body))).toMatchObject({ open: true });
@@ -310,31 +310,31 @@ describe("ricorrenza", () => {
     const f = stubFetch(api());
     renderAt(<><Route path="/gestore/ricorrenza" element={<GestoreRecurring />} /><Route path="/gestore/calendario" element={<p>PAGINA CALENDARIO</p>} /></>, "/gestore/ricorrenza");
     expect(await screen.findByRole("heading", { level: 1, name: "Apri una ricorrenza" })).toBeInTheDocument();
-    expect(screen.getByText("Il riepilogo prima del salvataggio distingue gli slot da aprire e quelli esclusi.")).toBeInTheDocument();
+    expect(screen.getByText("Il riepilogo prima del salvataggio distingue gli slot da segnare disponibili e quelli esclusi.")).toBeInTheDocument();
     fireEvent.click(await check());
     expect(await screen.findByText("Slot nel perimetro")).toBeInTheDocument();
-    expect(screen.getByText("Slot da aprire")).toBeInTheDocument();
+    expect(screen.getByText("Slot da segnare disponibili")).toBeInTheDocument();
     expect(screen.getByText(/AgenteProva può prenotarli subito, senza chiederti conferma\./)).toBeInTheDocument();
     expect(screen.getByText("Esclusi")).toBeInTheDocument();
-    expect(screen.getByText(/Già aperti, occupati, chiusi o prenotati: nessuna modifica/)).toBeInTheDocument();
+    expect(screen.getByText(/Già disponibili, occupati, chiusi o prenotati: nessuna modifica/)).toBeInTheDocument();
     expect(screen.getByText("La ricorrenza non si rinnova da sola e non si annulla in blocco.")).toBeInTheDocument();
     expect(screen.getAllByText(/^[0-9]+$/).map((n) => n.textContent)).toEqual(["4", "3", "1"]);
     fireEvent.click(screen.getByRole("button", { name: "Conferma ricorrenza" }));
     expect(await screen.findByText("PAGINA CALENDARIO")).toBeInTheDocument();
-    expect(await screen.findByText("Slot aperti")).toBeInTheDocument();
+    expect(await screen.findByText("Slot disponibili")).toBeInTheDocument();
     const post = f.mock.calls.find(([u, i]) => String(u).endsWith("/api/gestore/delegations") && (i as RequestInit).method === "POST")!;
     expect(bodyOf(post)).not.toHaveProperty("overwrite");
     expect(bodyOf(previews(f)[0]!)).not.toHaveProperty("overwrite");
     expect(bodyOf(post)).toMatchObject({ kind: "recurring", fieldId: FIELD });
   });
 
-  test("#103: con un solo slot il testo è al singolare e il toast dice «Slot aperto»", async () => {
+  test("#103: con un solo slot il testo è al singolare e il toast dice «Slot disponibile»", async () => {
     stubFetch(api({ preview: () => ({ included: 1, excluded: 0, slots: slotsOf(1) }), post: () => ({ delegationId: uuid(9), status: "applied", preview: { included: 1, excluded: 0, slots: [] } }) }));
     renderAt(<><Route path="/gestore/ricorrenza" element={<GestoreRecurring />} /><Route path="/gestore/calendario" element={<p>PAGINA CALENDARIO</p>} /></>, "/gestore/ricorrenza");
     fireEvent.click(await check());
     expect(await screen.findByText(/AgenteProva può prenotarlo subito, senza chiederti conferma\./)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Conferma ricorrenza" }));
-    expect(await screen.findByText("Slot aperto")).toBeInTheDocument();
+    expect(await screen.findByText("Slot disponibile")).toBeInTheDocument();
   });
 
   test("#103: più di 400 giorni: errore sul campo «Al» e nessuna richiesta; 400 giorni vanno bene", async () => {
@@ -352,7 +352,7 @@ describe("ricorrenza", () => {
     expect(b).toBeEnabled();
   });
 
-  test("#103: 422 period_too_long sull'anteprima: lo stesso errore sul campo; 422 nothing_to_open: toast «Nessuno slot da aprire.»", async () => {
+  test("#103: 422 period_too_long sull'anteprima: lo stesso errore sul campo; 422 nothing_to_open: toast «Nessuno slot da segnare disponibile.»", async () => {
     stubFetch(api({ preview: () => err(422, "period_too_long") }));
     const first = renderAt(recurring, "/gestore/ricorrenza");
     fireEvent.click(await check());
@@ -361,12 +361,12 @@ describe("ricorrenza", () => {
     stubFetch(api({ preview: () => err(422, "nothing_to_open") }));
     renderAt(recurring, "/gestore/ricorrenza");
     fireEvent.click(await check());
-    expect(await screen.findByText("Nessuno slot da aprire.")).toBeInTheDocument();
+    expect(await screen.findByText("Nessuno slot da segnare disponibile.")).toBeInTheDocument();
   });
 
   test("#103: sulla conferma 422 nothing_to_open, 422 period_too_long e un errore generico hanno ciascuno il proprio toast", async () => {
     for (const [post, text] of [
-      [() => err(422, "nothing_to_open"), "Nessuno slot da aprire."],
+      [() => err(422, "nothing_to_open"), "Nessuno slot da segnare disponibile."],
       [() => err(422, "period_too_long"), "Scegli un periodo di 400 giorni al massimo."],
       [() => err(409, "key_reused"), "Qualcosa non ha funzionato. Riprova."],
       [() => err(500, "boom"), "Qualcosa non ha funzionato. Riprova."],

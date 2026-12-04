@@ -219,7 +219,7 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     expect(textsOf(unknown).join("\n")).not.toContain("cosa succede all'orario attuale");
     const asked = await run(base);
     expect(seen.pop()).toMatchObject({ status: "old_slot_required" });
-    expect(textsOf(asked)).toContain("Se il giocatore accetta, cosa succede all'orario attuale?\n• Occupato da terzi\n• Chiuso\n• Torna aperto");
+    expect(textsOf(asked)).toContain("Se il giocatore accetta, cosa succede all'orario attuale?\n• Occupato da terzi\n• Chiuso\n• Torna disponibile");
     expect(Object.values(scopeOf(await convOf("pwa", x.s.gestoreId)).proposals)).toHaveLength(0);
     const noNote = await run({ ...base, old_slot_outcome: "closed" });
     expect(seen.pop()).toMatchObject({ status: "old_slot_note_required" });
@@ -228,7 +228,7 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     for (const [outcome, note, line] of [
       ["busy", undefined, "Orario attuale, se il giocatore accetta: Occupato da terzi"],
       ["closed", "Manutenzione", "Orario attuale, se il giocatore accetta: Chiuso · Manutenzione"],
-      ["open", undefined, "Orario attuale, se il giocatore accetta: Torna aperto"],
+      ["open", undefined, "Orario attuale, se il giocatore accetta: Torna disponibile"],
     ] as const) {
       const r = await run({ ...base, old_slot_outcome: outcome, ...(note ? { old_slot_note: note } : {}) });
       expect(seen.pop()).toMatchObject({ status: "confirmation_requested" });

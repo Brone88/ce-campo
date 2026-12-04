@@ -12,7 +12,7 @@ ce-campo/
   server/               @cecampo/server — Node 22, Express 5, TypeScript (tsx in dev, tsc in build)
     src/config/env.ts   unico parse zod di process.env; espone `env` e `features`
     src/db/             Drizzle (schema.ts, migrations/), seed del listino, reset.ts (solo dev e staging)
-    src/domain/         search · availability · arbitration · booking · delegation (= «Segna aperto», D44) · slot-state · overwrite · conflict · notify
+    src/domain/         search · availability · arbitration · booking · delegation (= «Segna disponibile», D44) · slot-state · overwrite · conflict · notify
     src/agent/          orchestratore OpenAI + tool di dominio + widget
     src/channels/       telegram · whatsapp · voice · linking · verify (OTP) · templates · dispatcher (outbox)
     src/http/           sessioni, auth (requireUser/requireRole/requireAdmin), SSE, Web Push, rate limit

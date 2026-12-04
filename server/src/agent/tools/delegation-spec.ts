@@ -1,4 +1,4 @@
-/** Argomenti di «Segna aperto» in forma testuale (date/orari locali) -> DelegationSpec del dominio. */
+/** Argomenti di «Segna disponibile» in forma testuale (date/orari locali) -> DelegationSpec del dominio. */
 import { dayRange, type DelegationSpec } from "../../domain";
 import { localInstant } from "../format";
 

@@ -1047,7 +1047,7 @@ describe.skipIf(!url)("channels with a real database", () => {
       const vars = (await M.voice.getVoiceContext(sent.calls[0]!.callControlId))?.variables;
       expect(vars).toMatchObject({ call_mode: "booking_cancelled", call_purpose: "booking_cancelled", booking_code: "C, C, 1", player_name: "Luca Rossi" });
       expect(vars!.opening_line).toContain("è stata annullata dal giocatore");
-      expect(vars!.opening_line).toContain("L'orario è di nuovo libero in calendario. Buona giornata.");
+      expect(vars!.opening_line).toContain("L'orario è di nuovo disponibile in calendario. Buona giornata.");
     });
 
     describe("gestore.move_result a un gestore con il telefono come canale principale (Trello #79/#80 S7)", () => {

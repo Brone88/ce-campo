@@ -11,11 +11,11 @@ import form from "../player/Form.module.css";
 import g from "./Gestore.module.css";
 import { GK } from "./hooks";
 
-/** Chiave dell'anteprima di «Segna aperto»: sta sotto «gestore/calendar», così un evento realtime la rilegge a dialogo aperto. */
+/** Chiave dell'anteprima di «Segna disponibile»: sta sotto «gestore/calendar», così un evento realtime la rilegge a dialogo aperto. */
 export const OPEN_PREVIEW_KEY = [...GK.calendar, "open-preview"] as const;
 export const isOpenPreviewKey = (key: readonly unknown[]) => OPEN_PREVIEW_KEY.every((k, i) => key[i] === k);
 
-/** Testo del toast dopo «Segna aperto»: «Slot aperti» e, se ci sono prenotazioni annullate, quante. */
+/** Testo del toast dopo «Segna disponibile»: «Slot disponibili» e, se ci sono prenotazioni annullate, quante. */
 export function useOpenedToastText() {
   const t = useCopy();
   return (r: DelegationCreatedResponse) => {
@@ -36,7 +36,7 @@ interface OpenSlotsDialogProps {
 }
 
 /**
- * Trello #103: «Segna aperto» con prenotazioni da annullare. Chiede solo conferma; senza prenotazioni il Calendario apre subito, senza dialogo.
+ * Trello #103: «Segna disponibile» con prenotazioni da annullare. Chiede solo conferma; senza prenotazioni il Calendario apre subito, senza dialogo.
  * Le prenotazioni si annullano solo con il codice dell'anteprima: se cambiano il server risponde 409 e si conferma di nuovo.
  */
 export function OpenSlotsDialog({ spec, initialPreview, onClose, onDone }: OpenSlotsDialogProps) {

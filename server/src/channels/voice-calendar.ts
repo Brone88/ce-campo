@@ -11,10 +11,10 @@ export const VOICE_CALENDAR_MAX_CHARS = 600;
 export const VOICE_CALENDAR_TRUNCATED = "Per il resto chiedimi un campo solo o un orario più preciso.";
 export const VOICE_CALENDAR_NO_SLOTS = "fuori dall'orario di apertura";
 
-/** Spoken word of each state: the only place to change the copy. «libero» = an open slot (one «Aperto» state, Trello #103; DELEGATED_FREE is a legacy row read as open). */
+/** Spoken word of each state: the only place to change the copy. «disponibile» = an available slot (one «Disponibile» state, Trello #103; DELEGATED_FREE is a legacy row read as available). */
 export const VOICE_STATE_WORD: Record<string, string> = {
-  VERIFIED_FREE: "libero",
-  DELEGATED_FREE: "libero",
+  VERIFIED_FREE: "disponibile",
+  DELEGATED_FREE: "disponibile",
   // the label the gestore reads in the app and in chat: neither free nor busy, never a word with «libero» in it
   UNKNOWN: "da verificare",
   BOOKED: `prenotato con ${brand.serviceName}`,
@@ -32,7 +32,7 @@ export interface VoiceSlot {
 export interface VoiceRange {
   from: string;
   to: string;
-  /** The spoken word (e.g. «libero»): states that sound the same are merged. */
+  /** The spoken word (e.g. «disponibile»): states that sound the same are merged. */
   state: string;
 }
 export interface VoiceFieldInput {

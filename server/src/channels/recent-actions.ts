@@ -59,7 +59,7 @@ export interface RecentAction {
   /** Spostamento: campo e orario di arrivo. */
   toFieldName?: string | null;
   toFrom?: Date;
-  /** «Segna aperto» (#103): quanti intervalli separati restano aperti e dove finisce l'ultimo (con `from`/`to` = il primo). */
+  /** «Segna disponibile» (#103): quanti intervalli separati restano aperti e dove finisce l'ultimo (con `from`/`to` = il primo). */
   runs?: number;
   lastTo?: Date;
 }
@@ -202,7 +202,7 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
     for (const id of Array.isArray(r.payload.conflicts) ? r.payload.conflicts : []) if (str(id)) closureCancelled.add(str(id)!);
   }
 
-  // «Segna aperto»: per campo gli intervalli ancora aperti, meno quello che dopo e' tornato occupato o chiuso (nella stessa lettura)
+  // «Segna disponibile»: per campo gli intervalli ancora aperti, meno quello che dopo e' tornato occupato o chiuso (nella stessa lettura)
   const liveOpenings = (r: Row): Array<{ fieldId: string; ranges: Array<{ from: Date; to: Date }> }> => {
     const sid = str(r.payload.structureId);
     const times = structureTimes.get(sid ?? "") ?? defaultTimes;
@@ -224,7 +224,7 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
     }
     return out;
   };
-  // le prenotazioni annullate da un «Segna aperto» non si ripetono una per una (solo se la riga dell'apertura c'e' davvero)
+  // le prenotazioni annullate da un «Segna disponibile» non si ripetono una per una (solo se la riga dell'apertura c'e' davvero)
   for (const r of rows) {
     if (r.type !== "slots.opened" || liveOpenings(r).length === 0) continue;
     for (const id of Array.isArray(r.payload.cancelledBookings) ? r.payload.cancelledBookings : []) if (str(id)) closureCancelled.add(str(id)!);
@@ -398,16 +398,16 @@ function line(a: RecentAction, voice: boolean): string {
   switch (a.type) {
     case "slots.opened":
       return a.runs && a.runs > 1 && a.from && a.lastTo
-        ? `${field} segnato aperto in ${a.runs} orari, da ${lc(dayLabel(a.from))} a ${lc(dayLabel(a.lastTo))}${cancelledSuffix(a.cancelled)}`
-        : `${field} segnato aperto ${a.from && a.to ? intervalPhrase(a.from, a.to) : ""}${cancelledSuffix(a.cancelled)}`.trim();
+        ? `${field} segnato disponibile in ${a.runs} orari, da ${lc(dayLabel(a.from))} a ${lc(dayLabel(a.lastTo))}${cancelledSuffix(a.cancelled)}`
+        : `${field} segnato disponibile ${a.from && a.to ? intervalPhrase(a.from, a.to) : ""}${cancelledSuffix(a.cancelled)}`.trim();
     case "structure.closure.recorded":
       return `Struttura chiusa ${closureRange(a)}${cancelledSuffix(a.cancelled)}`;
     case "structure.closure.released":
-      return a.fieldName ? `${a.fieldName} riaperto ${closureRange(a)}` : `Struttura riaperta ${closureRange(a)}`;
+      return a.fieldName ? `${a.fieldName} di nuovo disponibile ${closureRange(a)}` : `Struttura di nuovo disponibile ${closureRange(a)}`;
     case "external.booking.recorded":
       return `${field} segnato ${a.kind === "closed" ? "chiuso" : "occupato"} ${a.from && a.to ? intervalPhrase(a.from, a.to) : ""}`.trim();
     case "external.booking.released":
-      return `${field} ${a.kind === "closed" ? "riaperto" : "liberato"} ${a.from && a.to ? intervalPhrase(a.from, a.to) : ""}`.trim();
+      return `${field} ${a.kind === "closed" ? "di nuovo disponibile" : "liberato"} ${a.from && a.to ? intervalPhrase(a.from, a.to) : ""}`.trim();
     case "booking.conflict.reported":
       return `Prenotazione${sp(refB)} annullata${reasonLabel(a.reason)}`;
     case "booking.note.added":

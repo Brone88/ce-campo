@@ -160,7 +160,7 @@ export function GestoreCalendar() {
   const [selectedDays, setSelectedDays] = useState<ReadonlyMap<string, DayPick>>(new Map());
   // i dialoghi di chiusura e apertura lavorano su una copia fissata al tocco: dati, ora, campo e settimana non la cambiano
   const [closing, setClosing] = useState<ClosingSnapshot | null>(null);
-  // «Segna aperto» con prenotazioni da annullare: selezione e anteprima del tocco, in attesa della conferma
+  // «Segna disponibile» con prenotazioni da annullare: selezione e anteprima del tocco, in attesa della conferma
   const [confirmOpen, setConfirmOpen] = useState<{ spec: DelegationSpecInput; preview: DelegationPreviewResponse } | null>(null);
   // dopo un tocco a vuoto la pagina si ridisegna: i pulsanti tornano allo stato di adesso
   const [, redraw] = useState(0);
@@ -390,7 +390,7 @@ export function GestoreCalendar() {
   };
   const { canClose } = closureAt(nowMs);
 
-  // Gli slot che «Segna aperto» invia a un dato istante: lo stesso calcolo per il pulsante (render) e per il tocco. Sempre il campo in vista,
+  // Gli slot che «Segna disponibile» invia a un dato istante: lo stesso calcolo per il pulsante (render) e per il tocco. Sempre il campo in vista,
   // qualunque sia lo stato dello slot (chiuso, occupato, da verificare, prenotato); mai uno slot in corso o finito (il server lo escluderebbe).
   const openingAt = (now: number) => {
     const future = (startAt: string) => new Date(startAt).getTime() > now;
@@ -435,12 +435,12 @@ export function GestoreCalendar() {
   const openedText = useOpenedToastText();
   // il pulsante è spento mentre l'anteprima viaggia e perde il focus: a fine operazione o a dialogo chiuso il focus gli torna
   const focusOpen = () => setTimeout(() => document.getElementById(OPEN_BUTTON_ID)?.focus(), 0);
-  // dopo l'apertura la selezione si svuota e «Segna aperto» si disattiva: il focus va al titolo, il toast annuncia l'esito
+  // dopo l'apertura la selezione si svuota e «Segna disponibile» si disattiva: il focus va al titolo, il toast annuncia l'esito
   const focusTitle = () => setTimeout(() => titleRef.current?.focus(), 0);
   const qc = useQueryClient();
   // stessa chiave a un nuovo tocco dopo un errore di rete (il server rende il risultato salvato); si butta dopo ogni altra risposta
   const openKey = useRef<{ sig: string; key: string } | null>(null);
-  // «Segna aperto»: prima l'anteprima. Senza prenotazioni da annullare apre subito (nessun dialogo); con prenotazioni chiede conferma
+  // «Segna disponibile»: prima l'anteprima. Senza prenotazioni da annullare apre subito (nessun dialogo); con prenotazioni chiede conferma
   const opener = useMutation({
     mutationFn: async (spec: DelegationSpecInput) => {
       const preview = await api.gestore.previewDelegation(spec);

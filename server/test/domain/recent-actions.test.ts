@@ -157,13 +157,13 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     expect((await payloadOf("external.booking.recorded", up.eventId!))[0]).toMatchObject({ channel: "pwa", structureId: s.id, replaces: ev.eventId });
   });
 
-  it("«Segna aperto» (#103): una riga «segnato aperto» (R1), più orari separati (R2), niente per il passato, niente per le righe senza perField", async () => {
+  it("«Segna disponibile» (#103): una riga «segnato disponibile» (R1), più orari separati (R2), niente per il passato, niente per le righe senza perField", async () => {
     const { s, f } = await setup();
     const d = 40;
     const r = await openSlots(s.id, { kind: "multiple", fieldId: f.id, from: slot(d, 18, 30), to: slot(d, 21, 30) }, gestoreActor(s.gestoreId));
     expect(r.status).toBe("applied");
     const fromChat = async () => formatForVoice(await recentActions({ structureIds: [s.id], channels: CHAT_SIDE_CHANNELS }), false);
-    expect(await fromChat()).toBe(`Campo di marte segnato aperto ${intervalPhrase(slot(d, 18, 30), slot(d, 21, 30))}`);
+    expect(await fromChat()).toBe(`Campo di marte segnato disponibile ${intervalPhrase(slot(d, 18, 30), slot(d, 21, 30))}`);
     expect(await fromChat()).not.toContain("CC-");
 
     // due intervalli separati nella stessa apertura → R2
@@ -171,7 +171,7 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     const g2 = await openSlots(g.s.id, { kind: "multi", slots: [{ fieldId: g.f.id, startAt: slot(d, 15, 30) }, { fieldId: g.f.id, startAt: slot(d + 2, 20) }] }, gestoreActor(g.s.gestoreId));
     expect(g2.status).toBe("applied");
     const several = formatForVoice(await recentActions({ structureIds: [g.s.id], channels: CHAT_SIDE_CHANNELS }), false);
-    expect(several).toMatch(/^Campo di marte segnato aperto in 2 orari, da .+ a .+$/);
+    expect(several).toMatch(/^Campo di marte segnato disponibile in 2 orari, da .+ a .+$/);
 
     // righe di prima di perField: nessuna riga; intervalli passati: nessuna riga
     const h = await setup();
@@ -180,14 +180,14 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     expect(await recentActions({ structureIds: [h.s.id], channels: CHAT_SIDE_CHANNELS })).toEqual([]);
   });
 
-  it("«Segna aperto» e poi occupato sullo stesso campo: nessuna riga per la parte coperta; con prenotazioni annullate il suffisso una volta e nessuna riga «Prenotazione annullata»", async () => {
+  it("«Segna disponibile» e poi occupato sullo stesso campo: nessuna riga per la parte coperta; con prenotazioni annullate il suffisso una volta e nessuna riga «Prenotazione annullata»", async () => {
     const { s, f } = await setup();
     const d = 45;
     await openSlots(s.id, { kind: "multiple", fieldId: f.id, from: slot(d, 18, 30), to: slot(d, 21, 30) }, gestoreActor(s.gestoreId));
     await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: slot(d, 18, 30), to: slot(d, 20), actor: gestoreActor(s.gestoreId) });
     const lines = formatForChat(await recentActions({ structureIds: [s.id], channels: CHAT_SIDE_CHANNELS }), false);
-    expect(lines.some((l) => l.includes("segnato aperto"))).toBe(true);
-    expect(lines.find((l) => l.includes("segnato aperto"))).toContain("dalle 20:00 alle 21:30");
+    expect(lines.some((l) => l.includes("segnato disponibile"))).toBe(true);
+    expect(lines.find((l) => l.includes("segnato disponibile"))).toContain("dalle 20:00 alle 21:30");
 
     const y = await setup();
     const b = await bookedSlot(y.w, y.s, y.f, slot(d, 21, 30));
@@ -290,16 +290,16 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(2, 15), to: slot(2, 19), kind: "closed", actor });
     expect(await reopenClosure({ structureId: x.s.id, ranges: [{ from: slot(2, 16), to: slot(2, 17) }], actor })).toEqual({ status: "applied" });
     const lines = formatForChat(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS }), false);
-    // la lista intera: il resto ancora chiuso e la riapertura detta per campo, mai «Struttura riaperta»
+    // la lista intera: il resto ancora chiuso e la riapertura detta per campo, mai «Struttura di nuovo disponibile»
     expect([...lines].sort()).toEqual([
-      "Campo di marte riaperto mercoledì 3 giugno dalle 16:00 alle 17:00",
+      "Campo di marte di nuovo disponibile mercoledì 3 giugno dalle 16:00 alle 17:00",
       "Campo di marte segnato chiuso mercoledì 3 giugno dalle 15:00 alle 16:00",
       "Campo di marte segnato chiuso mercoledì 3 giugno dalle 17:00 alle 19:00",
     ]);
-    expect(lines.join(" ")).not.toContain("Struttura riaperta");
+    expect(lines.join(" ")).not.toContain("Struttura di nuovo disponibile");
   });
 
-  it("chiusura di un campo e riapertura completa nella finestra: nessuna riga (si annullano), nemmeno «Campo riaperto»", async () => {
+  it("chiusura di un campo e riapertura completa nella finestra: nessuna riga (si annullano), nemmeno «Campo di nuovo disponibile»", async () => {
     const x = await setup();
     const actor = gestoreActor(x.s.gestoreId);
     await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(2, 15), to: slot(2, 19), kind: "closed", actor });
@@ -335,12 +335,12 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     expect(formatForChat(got, false)).toEqual(["Struttura chiusa lunedì 15 giugno tutto il giorno"]);
   });
 
-  it("riapertura di una chiusura non vista nella finestra: «Struttura riaperta …» e prefisso della struttura", () => {
+  it("riapertura di una chiusura non vista nella finestra: «Struttura di nuovo disponibile …» e prefisso della struttura", () => {
     const from = rome(2037, 11, 28, 14);
     const to = rome(2037, 11, 28, 23);
     const a = act({ type: "structure.closure.released", fieldName: null, ranges: [{ from, to }], wholeDay: true });
-    expect(formatForChat([a], false)).toEqual(["Struttura riaperta sabato 28 novembre tutto il giorno"]);
-    expect(formatForChat([a], true)).toEqual(["Sporting · Struttura riaperta sabato 28 novembre tutto il giorno"]);
+    expect(formatForChat([a], false)).toEqual(["Struttura di nuovo disponibile sabato 28 novembre tutto il giorno"]);
+    expect(formatForChat([a], true)).toEqual(["Sporting · Struttura di nuovo disponibile sabato 28 novembre tutto il giorno"]);
     expect(formatForChat([act({ type: "structure.closure.recorded", fieldName: null, ranges: [{ from, to }], cancelled: 2 })], false)).toEqual(["Struttura chiusa sabato 28 novembre dalle 14:00 alle 23:00 (2 prenotazioni annullate)"]);
   });
 
@@ -512,7 +512,7 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     }
     const lines = formatForChat(await voiceOf(s), false);
     expect([...lines].sort()).toEqual(
-      [`Campo di marte liberato ${intervalPhrase(slot(50, 15), slot(50, 17))}`, `Campo di marte riaperto ${intervalPhrase(slot(51, 15), slot(51, 17))}`].sort(),
+      [`Campo di marte liberato ${intervalPhrase(slot(50, 15), slot(50, 17))}`, `Campo di marte di nuovo disponibile ${intervalPhrase(slot(51, 15), slot(51, 17))}`].sort(),
     );
 
     // dentro le 48 ore: incluso

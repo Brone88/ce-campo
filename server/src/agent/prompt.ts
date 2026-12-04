@@ -121,7 +121,7 @@ export function formatGestoreMoveRequests(rows: GestoreMoveContext[]): string[] 
           `- ${codeOf(m.code)} · ${m.structureName} · ${m.fieldName} · ${slotLabel(m.startAt, m.endAt)}`,
           m.playerName ? ` · ${m.playerName}` : "",
           ` · proposto: ${slotLabel(m.toStartAt, m.toEndAt)}${m.toFieldId !== m.fromFieldId ? ` · ${m.toFieldName}` : ""}${m.toPriceCents !== m.priceCents ? ` · ${euro(m.toPriceCents)}` : ""}`,
-          m.oldSlot ? ` · orario attuale se accetta: ${{ busy: "occupato da terzi", closed: "chiuso", open: "torna aperto" }[m.oldSlot]}` : "",
+          m.oldSlot ? ` · orario attuale se accetta: ${{ busy: "occupato da terzi", closed: "chiuso", open: "torna disponibile" }[m.oldSlot]}` : "",
         ].join(""),
       ),
     );
@@ -284,7 +284,7 @@ function confirmationBlock(t: TurnCtx): string {
       `CONFERMA ESPLICITA ricevuta in questo messaggio per: ${[...t.authorized].join(", ")}. Puoi quindi eseguire lo strumento di conferma corrispondente. Senza questa riga, non eseguire mai conferme.`,
     );
   } else {
-    parts.push("In questo messaggio NON c'è alcuna conferma esplicita: non avviare ricerche, non registrare, non aprire slot.");
+    parts.push("In questo messaggio NON c'è alcuna conferma esplicita: non avviare ricerche, non registrare, non segnare slot disponibili.");
   }
   return parts.join("\n");
 }

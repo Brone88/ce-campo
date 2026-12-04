@@ -60,7 +60,7 @@ export type ProposalState =
   | { kind: "check_no"; id: string; checkId: string; from: string; to: string; reason?: string; ifUnanswered?: boolean; previewToken?: string; bookings: number; createdAt: string }
   /** Chiusura di tutta la struttura (Trello #82): intervalli ISO e motivo per i giocatori. */
   | { kind: "closure"; id: string; structureId: string; ranges: Array<{ from: string; to: string }>; note?: string; previewToken?: string; bookings?: number; createdAt: string }
-  /** «Segna aperto» in attesa di «Conferma apertura» (Trello #103): `args` e' la richiesta testuale, `overwrite` solo per un giorno (non per una ricorrenza). */
+  /** «Segna disponibile» in attesa di «Conferma disponibilità» (Trello #103): `args` e' la richiesta testuale, `overwrite` solo per un giorno (non per una ricorrenza). */
   | { kind: "open"; id: string; structureId: string; fieldId: string; args: Record<string, unknown>; overwrite: boolean; previewToken?: string; bookings: number; createdAt: string }
   /** Solo proposte salvate prima del rilascio di #103 (vivono fino a 3 giorni): non si creano piu', non aprono nulla da sole. */
   | { kind: "delegation"; id: string; structureId: string; spec: unknown; createdAt: string }

@@ -817,7 +817,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     await cw.cleanup();
   });
 
-  it("remove_external_event: una chiusura di tutta la struttura è una scheda sola «Riapri la struttura»; il pulsante riapre tutti i campi", async () => {
+  it("remove_external_event: una chiusura di tutta la struttura è una scheda sola «Rendi disponibile la struttura»; il pulsante riapre tutti i campi", async () => {
     const cw = new World();
     const s = await cw.structure();
     const f1 = await cw.field(s.id);
@@ -834,10 +834,10 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect(cards).toHaveLength(1);
     expect(cards[0]).toMatchObject({ title: "Chiusura della struttura", details: ["Vale per tutti i campi.", "Motivo per il giocatore: «Ferie»"] });
     expect(cards[0]!.subtitle).toBe("Lunedì 29 giugno 2037 · tutto il giorno");
-    expect(allActions(r1).map((a) => a.label)).toEqual(["Riapri la struttura", "È un altro evento"]);
+    expect(allActions(r1).map((a) => a.label)).toEqual(["Rendi disponibile la struttura", "È un altro evento"]);
     fakeOpenAI([]);
-    const r2 = await click(s.gestoreId, find(r1, "Riapri la struttura").id, "gestore");
-    expect(textsOf(r2)).toEqual(expect.arrayContaining(["Struttura riaperta", "Il calendario è già aggiornato.", "Le prenotazioni annullate con la chiusura restano annullate."]));
+    const r2 = await click(s.gestoreId, find(r1, "Rendi disponibile la struttura").id, "gestore");
+    expect(textsOf(r2)).toEqual(expect.arrayContaining(["Struttura di nuovo disponibile", "Il calendario è già aggiornato.", "Le prenotazioni annullate con la chiusura restano annullate."]));
     for (const f of [f1, f2]) expect((await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id))).every((e) => e.releasedAt)).toBe(true);
     await cw.cleanup();
   });
@@ -859,7 +859,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect(cardsOf(r1)).toHaveLength(1);
     expect(cardsOf(r1)[0]!.subtitle).toBe("Venerdì 3 luglio 2037 · tutto il giorno");
     fakeOpenAI([]);
-    await click(s.gestoreId, find(r1, "Riapri la struttura").id, "gestore");
+    await click(s.gestoreId, find(r1, "Rendi disponibile la struttura").id, "gestore");
     for (const f of [f1, f2]) {
       const live = (await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id))).filter((e) => !e.releasedAt);
       expect(live.map((e) => [e.startAt.getTime(), e.endAt.getTime(), e.note]).sort()).toEqual([[days[0]!.from.getTime(), days[0]!.to.getTime(), "Ferie"], [days[2]!.from.getTime(), days[2]!.to.getTime(), "Ferie"]].sort());
@@ -885,12 +885,12 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect(cardsOf(r3)).toHaveLength(1);
     expect(cardsOf(r3)[0]!.subtitle).toMatch(/^Da .* a .* · tutto il giorno$/);
     fakeOpenAI([]);
-    await click(s2.gestoreId, find(r3, "Riapri la struttura").id, "gestore");
+    await click(s2.gestoreId, find(r3, "Rendi disponibile la struttura").id, "gestore");
     for (const f of [g1, g2]) expect((await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id))).every((e) => e.releasedAt)).toBe(true);
     await w2.cleanup();
   });
 
-  it("remove_external_event: chiusura di un solo campo = «Riapri il campo» (codici vecchi nascosti), «Campo riaperto» dopo; un'occupazione resta «Libera questo evento»", async () => {
+  it("remove_external_event: chiusura di un solo campo = «Rendi disponibile il campo» (codici vecchi nascosti), «Campo di nuovo disponibile» dopo; un'occupazione resta «Libera questo evento»", async () => {
     const cw = new World();
     const s = await cw.structure();
     const f1 = await cw.field(s.id);
@@ -907,12 +907,12 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const r1 = await say(s.gestoreId, "riapri il campo", "gestore", "pwa", key);
     const cards = r1.messages.flatMap((m) => m.widgets).filter((x) => x.type === "result_card") as Array<{ details?: string[] }>;
     expect(cards.map((c) => c.details)).toEqual([["Chiuso"], ["Stefano"]]);
-    expect(allActions(r1).map((a) => a.label)).toEqual(["Riapri il campo", "È un altro evento", "Libera questo evento", "È un altro evento"]);
+    expect(allActions(r1).map((a) => a.label)).toEqual(["Rendi disponibile il campo", "È un altro evento", "Libera questo evento", "È un altro evento"]);
     fakeOpenAI([]);
-    const r2 = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "pwa", externalKey: key, input: { actionId: find(r1, "Riapri il campo").id } });
-    expect(textsOf(r2)).toContain("Campo riaperto");
+    const r2 = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "pwa", externalKey: key, input: { actionId: find(r1, "Rendi disponibile il campo").id } });
+    expect(textsOf(r2)).toContain("Campo di nuovo disponibile");
     const r3 = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "pwa", externalKey: key, input: { actionId: find(r1, "Libera questo evento").id } });
-    expect(textsOf(r3)).toContain("Campo di nuovo libero");
+    expect(textsOf(r3)).toContain("Campo di nuovo disponibile");
     await cw.cleanup();
   });
 
@@ -1002,7 +1002,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
       expect(sl.time).toMatch(/^\d{2}:\d{2}-\d{2}:\d{2}$/);
       expect(rows.rows[i]!.title.replace(/^\S+ /, "")).toBe(sl.label);
     });
-    expect(out[0]!.slots.map((sl) => sl.label)).toContain("Aperto");
+    expect(out[0]!.slots.map((sl) => sl.label)).toContain("Disponibile");
   });
 
   it("text channel: the confirm action is silent; the old «Modifica» (edit_search) and mode commands reply stale (Trello #58)", async () => {

@@ -1181,7 +1181,7 @@ export async function confirmClosure(
 }
 
 /**
- * «Riapri la struttura»: libera in una volta le chiusure dell'intervallo su tutti i campi, lasciando chiuso il resto (D39).
+ * «Rendi disponibile la struttura»: libera in una volta le chiusure dell'intervallo su tutti i campi, lasciando chiuso il resto (D39).
  * Con `open` gli slot liberati per intero diventano Aperti (#103); i pulsanti salvati prima del rilascio non lo portano.
  */
 export async function reopenStructure(t: TurnCtx, args: { structureId: string; from: string; to: string; open?: boolean }): Promise<{ ok: boolean; text: string }> {
@@ -1196,7 +1196,7 @@ export async function reopenStructure(t: TurnCtx, args: { structureId: string; f
     { type: "result_card", state: "available", title: CLOSURE_COPY.reopenTitle, subtitle: t.c.text.calendarAlreadyUpdated },
     { type: "info", text: CLOSURE_COPY.reopenInfo },
   );
-  note(t, args.open ? "Il gestore ha riaperto la struttura chiusa: gli slot sono aperti." : "Il gestore ha riaperto la struttura chiusa.");
+  note(t, args.open ? "Il gestore ha tolto la chiusura della struttura: gli slot sono disponibili." : "Il gestore ha tolto la chiusura della struttura.");
   return { ok: true, text: CLOSURE_COPY.reopenTitle };
 }
 
@@ -1212,12 +1212,12 @@ export async function releaseExternal(t: TurnCtx, eventId: string, opts: { open?
   // con `open` e nessuno slot intero liberato: «Evento liberato»; il pulsante vecchio (senza `open`) resta com'era
   const title = reopen ? t.c.title.fieldReopened : !open || (r.openedSlots ?? 0) > 0 ? t.c.title.fieldFreeAgain : t.c.text.eventReleased;
   t.widgets.push({ type: "result_card", state: "available", title, subtitle: t.c.text.calendarAlreadyUpdated });
-  const opened = open ? ": gli slot liberati sono aperti" : "";
-  note(t, reopen ? `Il gestore ha riaperto un campo chiuso${open ? ": gli slot sono aperti" : ""}.` : `Il gestore ha liberato un'occupazione esterna${opened}.`);
+  const opened = open ? ": gli slot liberati sono disponibili" : "";
+  note(t, reopen ? `Il gestore ha tolto la chiusura di un campo${open ? ": gli slot sono disponibili" : ""}.` : `Il gestore ha liberato un'occupazione esterna${opened}.`);
   return { ok: true, text: title };
 }
 
-/* ───────────────────────── «Segna aperto» (Trello #103) ───────────────────────── */
+/* ───────────────────────── «Segna disponibile» (Trello #103) ───────────────────────── */
 
 type OpenProposeResult =
   | { status: "confirmation_requested"; proposal_id: string; field: string; included: number; excluded: number; overwrite: boolean }
@@ -1231,7 +1231,7 @@ function includedBounds(preview: OpenPreview): { first: Date; last: Date } | nul
 }
 
 /**
- * Propone «Segna aperto»: la scheda (campo, orari, numero di slot), l'elenco delle prenotazioni che si annullerebbero se ce ne sono
+ * Propone «Segna disponibile»: la scheda (campo, orari, numero di slot), l'elenco delle prenotazioni che si annullerebbero se ce ne sono
  * e le due azioni. Una sola proposta aperta per campo. Il codice dell'elenco viaggia nella proposta: la conferma lo rimanda al server.
  * `changed`: le prenotazioni sono cambiate dopo una proposta precedente.
  */
@@ -1291,7 +1291,7 @@ export async function proposeOpen(
   };
 }
 
-/** Anteprima + proposta di «Segna aperto» per la richiesta testuale `args` (tool `preview_open_slots` e vecchie proposte). */
+/** Anteprima + proposta di «Segna disponibile» per la richiesta testuale `args` (tool `preview_open_slots` e vecchie proposte). */
 export async function previewAndProposeOpen(
   t: TurnCtx,
   field: { id: string; name: string; structureId: string },
@@ -1322,7 +1322,7 @@ export async function previewAndProposeOpen(
 }
 
 /**
- * Conferma di «Segna aperto»: piena (le prenotazioni elencate si annullano: serve il «sì» visto dal codice) o parziale
+ * Conferma di «Segna disponibile»: piena (le prenotazioni elencate si annullano: serve il «sì» visto dal codice) o parziale
  * (`skipBooked`, vedi `overwriteAuth`). Se le prenotazioni non sono piu' quelle dell'elenco non scrive: la proposta si ritira e ne
  * nasce una nuova (id nuovo). `nothingLeft`: tolte le prenotazioni non resta nulla da aprire, la proposta resta.
  */
@@ -1389,13 +1389,13 @@ export async function confirmOpen(
     subtitle: recurring || !bounds ? fieldName : `${fieldName} · ${slotLabel(bounds.first, bounds.last)}`,
     ...(kept > 0 ? { details: [OVERWRITE_COPY.kept(kept)] } : cancelled > 0 ? { details: [OVERWRITE_COPY.cancelled(cancelled)] } : {}),
   });
-  note(t, `Il gestore ha segnato aperti ${r.preview.included} slot (${fieldName || "campo"}). Prenotazioni annullate: ${cancelled}${kept ? `; lasciate valide: ${kept}` : ""}.`);
+  note(t, `Il gestore ha segnato disponibili ${r.preview.included} slot (${fieldName || "campo"}). Prenotazioni annullate: ${cancelled}${kept ? `; lasciate valide: ${kept}` : ""}.`);
   return { ok: true, text: title };
 }
 
 /**
  * Una proposta di «delega» salvata prima del rilascio di #103 non apre nulla da sola: si ritira e al suo posto nasce una proposta
- * «Segna aperto» con la scheda nuova e l'avviso delle prenotazioni; ci vuole un nuovo «sì».
+ * «Segna disponibile» con la scheda nuova e l'avviso delle prenotazioni; ci vuole un nuovo «sì».
  */
 export async function reproposeOldDelegation(t: TurnCtx, proposalId: string): Promise<OpenProposeResult> {
   const p = t.conv.scope.proposals[proposalId];

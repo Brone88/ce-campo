@@ -87,7 +87,7 @@ describe("buildOpenSpec", () => {
 });
 
 describe("registry and prompt", () => {
-  it("the gestore has preview_open_slots and open_slots, and not the delegation tools; the prompt speaks of «Segna aperto»", () => {
+  it("the gestore has preview_open_slots and open_slots, and not the delegation tools; the prompt speaks of «Segna disponibile»", () => {
     const g = toolsForRole("gestore").map((t) => t.name);
     expect(g).toEqual(expect.arrayContaining(["preview_open_slots", "open_slots"]));
     for (const n of ["preview_delegation", "create_delegation", "revoke_delegation"]) expect(g).not.toContain(n);
@@ -95,11 +95,11 @@ describe("registry and prompt", () => {
     expect(p).not.toContain("open_slots");
     const prompt = systemPrompt(brand, "gestore", { nowLabel: "domenica", calendarHint: "", userBlock: "", confirmationBlock: "", moveRequests: true });
     expect(prompt).toContain("preview_open_slots");
-    expect(prompt).toContain("Segna aperto");
+    expect(prompt).toContain("Segna disponibile");
     // le tre regole delle verifiche (fase 1) restano intere
     expect(prompt).toContain("la frase è la risposta NO: answer_check no con l’intervallo");
     expect(prompt).toContain("Per rispondere a una verifica (answer_check) usa solo quello che il gestore ha detto");
-    expect(prompt).toContain("Se un'occupazione, un «no» con un intervallo, una chiusura o un «Segna aperto» copre prenotazioni, lo strumento NON scrive");
+    expect(prompt).toContain("Se un'occupazione, un «no» con un intervallo, una chiusura o un «Segna disponibile» copre prenotazioni, lo strumento NON scrive");
     expect(prompt).toContain("Prima di proporre serve anche l'esito dell'orario attuale");
     // la regola «Non esistono più deleghe…» nomina le parole vecchie per dire che non ci sono più: sparisce solo il vecchio vocabolario operativo
     // «deleg»/«affid» compaiono solo nella regola «Non esistono più deleghe…»
@@ -109,7 +109,7 @@ describe("registry and prompt", () => {
   });
 });
 
-describe.skipIf(!hasDb)("«Segna aperto» dall'agente (Trello #103, fase 4)", () => {
+describe.skipIf(!hasDb)("«Segna disponibile» dall'agente (Trello #103, fase 4)", () => {
   const w = new World();
   beforeAll(async () => {
     await migrateOnce();
@@ -171,7 +171,7 @@ describe.skipIf(!hasDb)("«Segna aperto» dall'agente (Trello #103, fase 4)", ()
       const r = await say(text);
       return { r, out: out[0] as Record<string, unknown> };
     };
-    const yes = (r: TurnResult) => (channel === "pwa" ? click(find(r, "Conferma apertura").id) : say("sì"));
+    const yes = (r: TurnResult) => (channel === "pwa" ? click(find(r, "Conferma disponibilità").id) : say("sì"));
     return { s, f, d, key, booked, turn, say, click, propose, modelConfirm, yes, range, bookingStatus: () => statusOf(booked!.b.id) };
   }
 
@@ -182,15 +182,15 @@ describe.skipIf(!hasDb)("«Segna aperto» dall'agente (Trello #103, fase 4)", ()
       expect(out).toMatchObject({ status: "confirmation_requested", included: 2, overwrite: true });
       const texts = textsOf(r);
       expect(texts).toContain(x.f.name);
-      expect(texts).toContain("2 slot da aprire");
+      expect(texts).toContain("2 slot da segnare disponibili");
       expect(texts).toContain(oc.bookable(2));
-      expect(labelsOf(r)).toEqual(expect.arrayContaining(["Conferma apertura", "Annulla"]));
+      expect(labelsOf(r)).toEqual(expect.arrayContaining(["Conferma disponibilità", "Annulla"]));
       const [p] = await proposalsOf(x.key, "open");
       expect(p).toMatchObject({ overwrite: true, bookings: 0 });
       expect(await slotsOf(x.f.id)).toHaveLength(0);
 
       const done = await x.yes(r);
-      expect(textsOf(done)).toContain("Slot aperti");
+      expect(textsOf(done)).toContain("Slot disponibili");
       const rows = await slotsOf(x.f.id);
       expect(rows.map((q) => q.state)).toEqual(["VERIFIED_FREE", "VERIFIED_FREE"]);
       const [audit] = await auditOpened(x.s.id);
@@ -203,6 +203,20 @@ describe.skipIf(!hasDb)("«Segna aperto» dall'agente (Trello #103, fase 4)", ()
       const refused = channel === "pwa" ? await y.click(find(proposed.r, "Annulla").id) : await y.say("no");
       expect(refused.plainText).toContain(NO_CHANGE);
       expect(await slotsOf(y.f.id)).toHaveLength(0);
+    });
+
+    it("#110: le parole di prima («conferma apertura», «sì, apri») confermano ancora la scheda «Conferma disponibilità»", async () => {
+      for (const text of ["conferma apertura", "sì, apri"]) {
+        const x = await scene(channel);
+        const { out } = await x.propose();
+        const c = await x.modelConfirm({ proposal_id: out.proposal_id }, text);
+        expect(c.out, text).not.toMatchObject({ status: "authorization_required" });
+        expect((await slotsOf(x.f.id)).map((q) => q.state), text).toEqual(["VERIFIED_FREE", "VERIFIED_FREE"]);
+      }
+      // un pezzo dell'etichetta vecchia senza un sì non conferma, come per quella nuova
+      const y = await scene(channel);
+      const p = await y.propose();
+      expect((await y.modelConfirm({ proposal_id: p.out.proposal_id }, "l'apertura")).out).toMatchObject({ status: "authorization_required" });
     });
 
     it("3. open_slots senza un «sì» visto dal codice, o nello stesso turno dell'anteprima: authorization_required", async () => {
@@ -306,7 +320,7 @@ describe.skipIf(!hasDb)("«Segna aperto» dall'agente (Trello #103, fase 4)", ()
       expect(await x.bookingStatus()).toBe("BOOKED");
       expect(await statusOf(added.b.id)).toBe("BOOKED");
       if (channel === "pwa") {
-        const old = await x.click(find(r, "Conferma apertura").id);
+        const old = await x.click(find(r, "Conferma disponibilità").id);
         expect(old.plainText).toContain("Questa azione non è più disponibile.");
       }
       await x.yes(again);
@@ -314,13 +328,13 @@ describe.skipIf(!hasDb)("«Segna aperto» dall'agente (Trello #103, fase 4)", ()
       expect(await statusOf(added.b.id)).toBe("CANCELLED");
     });
 
-    it("10. tutto già aperto: «Nessuno slot da aprire.» senza proposta; orario fuori griglia: not_on_grid; solo la data = tutto il giorno", async () => {
+    it("10. tutto già aperto: «Nessuno slot da segnare disponibile.» senza proposta; orario fuori griglia: not_on_grid; solo la data = tutto il giorno", async () => {
       const x = await scene(channel);
       const first = await x.propose();
       await x.yes(first.r);
       const again = await x.propose();
       expect(again.out).toMatchObject({ status: "nothing_to_open" });
-      expect(textsOf(again.r)).toContain("Nessuno slot da aprire.");
+      expect(textsOf(again.r)).toContain("Nessuno slot da segnare disponibile.");
       expect(await proposalsOf(x.key, "open")).toHaveLength(0);
 
       const y = await scene(channel);
@@ -440,11 +454,11 @@ describe.skipIf(!hasDb)("«Segna aperto» dall'agente (Trello #103, fase 4)", ()
       await seedButton(x, { kind: "delegation", id: "old1", structureId: x.s.id, spec: args, createdAt: new Date().toISOString() }, "delegation_confirm");
       const r = await x.click("oldbtn");
       expect(await slotsOf(x.f.id)).toHaveLength(0);
-      expect(labelsOf(r)).toContain("Conferma apertura");
-      expect(textsOf(r)).toContain("2 slot da aprire");
+      expect(labelsOf(r)).toContain("Conferma disponibilità");
+      expect(textsOf(r)).toContain("2 slot da segnare disponibili");
       const scope = await scopeOf(x.key);
       expect(scope.agent.proposals.old1).toBeUndefined();
-      await x.click(find(r, "Conferma apertura").id);
+      await x.click(find(r, "Conferma disponibilità").id);
       expect((await slotsOf(x.f.id)).filter((q) => q.state === "VERIFIED_FREE")).toHaveLength(2);
     });
 
@@ -492,7 +506,7 @@ describe.skipIf(!hasDb)("liberare e riaprire dall'agente apre gli slot (Trello #
     });
     expect(textsOf(x.r1)).toContain(WARNING);
     const r2 = await x.turn({ actionId: find(x.r1, "Libera questo evento").id });
-    expect(textsOf(r2)).toContain("Campo di nuovo libero");
+    expect(textsOf(r2)).toContain("Campo di nuovo disponibile");
     expect(await open(x.f.id)).toEqual([slot(x.d, 18, 30).getTime()]);
 
     const y = await release({}, async (s, f, d) => {
@@ -503,20 +517,20 @@ describe.skipIf(!hasDb)("liberare e riaprire dall'agente apre gli slot (Trello #
     expect(await open(y.f.id)).toEqual([]);
   });
 
-  it("chiusura di un campo e di tutta la struttura: «Riapri il campo» e «Riapri la struttura» aprono gli slot", async () => {
+  it("chiusura di un campo e di tutta la struttura: «Rendi disponibile il campo» e «Rendi disponibile la struttura» aprono gli slot", async () => {
     const x = await release({}, async (s, f, d) => {
       await w.field(s.id); // con un solo campo una chiusura vale per tutta la struttura
       await db.insert(schema.externalEvents).values({ structureId: s.id, fieldId: f.id, startAt: slot(d, 15, 30), endAt: slot(d, 18, 30), kind: "closed", source: "check_no", note: "closure" });
     });
-    const r2 = await x.turn({ actionId: find(x.r1, "Riapri il campo").id });
-    expect(textsOf(r2)).toContain("Campo riaperto");
+    const r2 = await x.turn({ actionId: find(x.r1, "Rendi disponibile il campo").id });
+    expect(textsOf(r2)).toContain("Campo di nuovo disponibile");
     expect((await open(x.f.id)).length).toBeGreaterThan(0);
 
     const y = await release({}, async (s, _f, d) => {
       await closeStructure({ structureId: s.id, ranges: [{ from: slot(d, 14), to: slot(d, 23) }], actor: gestoreActor(s.gestoreId) });
     });
-    const r3 = await y.turn({ actionId: find(y.r1, "Riapri la struttura").id });
-    expect(textsOf(r3)).toContain("Struttura riaperta");
+    const r3 = await y.turn({ actionId: find(y.r1, "Rendi disponibile la struttura").id });
+    expect(textsOf(r3)).toContain("Struttura di nuovo disponibile");
     expect((await open(y.f.id)).length).toBe(6);
   });
 
@@ -530,7 +544,7 @@ describe.skipIf(!hasDb)("liberare e riaprire dall'agente apre gli slot (Trello #
     scope.agent.pending = { oldrel: { command: "external_release", args: { eventId: ev!.id }, createdAt: new Date().toISOString(), yes: true, label: "Libera questo evento" } };
     await db.update(schema.conversations).set({ scope: scope as never }).where(eq(schema.conversations.id, c!.id));
     const r = await x.turn({ actionId: "oldrel" });
-    expect(textsOf(r)).toContain("Campo di nuovo libero");
+    expect(textsOf(r)).toContain("Campo di nuovo disponibile");
     expect(await open(x.f.id)).toEqual([]);
   });
 
@@ -551,9 +565,9 @@ describe.skipIf(!hasDb)("liberare e riaprire dall'agente apre gli slot (Trello #
       },
     ]);
     const r = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "pwa", externalKey: `k-fs-${randomUUID()}`, input: { text: "com'è il campo?" } as never });
-    expect(out[0]!.slots.map((q) => q.label)).toEqual(["Aperto", "Aperto"]);
+    expect(out[0]!.slots.map((q) => q.label)).toEqual(["Disponibile", "Disponibile"]);
     const rows = r.messages.flatMap((m) => m.widgets).find((x) => x.type === "rows") as Extract<ChatWidget, { type: "rows" }>;
-    expect(rows.rows.map((q) => q.title)).toEqual(["✓ Aperto", "✓ Aperto"]);
+    expect(rows.rows.map((q) => q.title)).toEqual(["✓ Disponibile", "✓ Disponibile"]);
   });
 });
 
@@ -563,13 +577,14 @@ afterAll(async () => {
 
 describe("OpenCopy", () => {
   it("testi approvati, con il nome dell'agente da brand", () => {
-    expect(oc.count(2)).toBe("2 slot da aprire");
-    expect(oc.done(1)).toBe("Slot aperto");
-    expect(oc.done(2)).toBe("Slot aperti");
-    expect(oc.toOpen(3)).toBe("Slot da aprire: 3");
-    expect(oc.excluded(4)).toBe("Esclusi: 4 · Già aperti, occupati, chiusi o prenotati: nessuna modifica");
+    expect(oc.count(2)).toBe("2 slot da segnare disponibili");
+    expect(oc.count(1)).toBe("1 slot da segnare disponibile");
+    expect(oc.done(1)).toBe("Slot disponibile");
+    expect(oc.done(2)).toBe("Slot disponibili");
+    expect(oc.toOpen(3)).toBe("Slot da segnare disponibili: 3");
+    expect(oc.excluded(4)).toBe("Esclusi: 4 · Già disponibili, occupati, chiusi o prenotati: nessuna modifica");
     expect(oc.noRenew).toBe("La ricorrenza non si rinnova da sola e non si annulla in blocco.");
     expect(oc.ruleLine({ weekdays: [4, 2], from_time: "18:00", to_time: "21:00", period_from: "2026-12-09", period_to: "2027-02-28" })).toBe("mar, gio · 18:00–21:00 · dal 9 dic al 28 feb 2027");
-    expect(oc.releaseWarning).toBe(`Gli slot liberati per intero diventano aperti: ${brand.agentNameMid} può prenotarli subito. Quelli coperti solo in parte restano da verificare.`);
+    expect(oc.releaseWarning).toBe(`Gli slot liberati per intero diventano disponibili: ${brand.agentNameMid} può prenotarli subito. Quelli coperti solo in parte restano da verificare.`);
   });
 });
