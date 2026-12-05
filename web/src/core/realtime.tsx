@@ -14,7 +14,7 @@ import { startPushSession, syncPushSubscription } from "./push";
 import { useMe } from "./session";
 import { useVapidPublicKey } from "../config/ConfigProvider";
 
-export const REALTIME_EVENTS = ["search.updated", "option.updated", "booking.committed", "check.created", "check.updated", "calendar.updated", "chat.message", "booking.updated", "move.requested", "move.updated", "notice.updated"] as const;
+export const REALTIME_EVENTS = ["search.updated", "option.updated", "booking.committed", "check.created", "check.updated", "calendar.updated", "chat.message", "booking.updated", "move.requested", "move.updated", "notice.updated", "bookings.seen"] as const;
 export type RealtimeEventType = (typeof REALTIME_EVENTS)[number];
 
 export interface RealtimeEvent {
@@ -58,6 +58,10 @@ export function applyRealtimeEvent(qc: QueryClient, e: RealtimeEvent): void {
       inv("gestore", "move-requests");
       inv("gestore", "bookings");
       inv("gestore", "calendar");
+      break;
+    case "bookings.seen":
+      // la campanella: il numero delle prenotazioni nuove e il segno «Nuova» delle righe (Trello #119)
+      inv("gestore", "bookings");
       break;
     case "notice.updated":
       // only the player queries that hold this structure: the key is ["notices", ...structureIds]

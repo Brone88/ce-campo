@@ -107,7 +107,9 @@ export type RealtimeEvent =
   /** A booking changed (notes today; cancellations and moves later): player and structure refetch. */
   | { type: "booking.updated"; bookingId: string; structureId: string; userId: string | null }
   /** A structure/field notice was added or removed: every connected client refetches the active notices. */
-  | { type: "notice.updated"; structureId: string };
+  | { type: "notice.updated"; structureId: string }
+  /** A gestore read new bookings in the bell (Trello #119): the structure's gestori refetch the unseen count. */
+  | { type: "bookings.seen"; structureId: string };
 
 class Bus extends EventEmitter {
   publish(e: RealtimeEvent) {

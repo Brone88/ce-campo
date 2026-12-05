@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type MouseEvent } from
 import { useLocation } from "react-router-dom";
 import { Bell as SharedBell } from "../../components/Bell/Bell";
 import { useCopy } from "../../lib/useCopy";
-import { useChecks, useMoveRequests } from "./checks";
+import { useChecks, useMoveRequests, useNewBookings } from "./checks";
 import g from "./Gestore.module.css";
 import { useNotificationsMenu } from "./menu";
 import { NotificationsList } from "./NotificationsList";
@@ -125,16 +125,18 @@ function BellMenu({ label, count, maxLabel }: { label: string; count: number; ma
   );
 }
 
-/** Campanella del gestore: il numero è quello delle verifiche e delle richieste di spostamento in attesa. Da 1024px apre un menu; altrimenti porta alla pagina delle notifiche. */
+/** Campanella del gestore: il numero è quello delle verifiche e delle richieste di spostamento in attesa più le prenotazioni nuove non ancora lette (Trello #119). Da 1024px apre un menu; altrimenti porta alla pagina delle notifiche. */
 export function Bell() {
   const t = useCopy();
   const checks = useChecks().data?.total ?? 0;
   const moves = useMoveRequests().data?.total ?? 0;
-  const total = checks + moves;
+  const fresh = useNewBookings().data?.total ?? 0;
+  const pendingTotal = checks + moves;
+  const total = pendingTotal + fresh;
   const menu = useNotificationsMenu();
   // l'etichetta dice cosa aspetta: solo verifiche, solo richieste di spostamento, o entrambe
-  const label =
-    total === 0
+  const pending =
+    pendingTotal === 0
       ? t("gestore.notifiche.title")
       : moves === 0
         ? checks === 1
@@ -148,6 +150,8 @@ export function Bell() {
               checks: checks === 1 ? t("gestore.notifiche.bell.part-checks-one") : t("gestore.notifiche.bell.part-checks-many", { n: checks }),
               moves: moves === 1 ? t("gestore.notifiche.bell.part-moves-one") : t("gestore.notifiche.bell.part-moves-many", { n: moves }),
             });
+  // con prenotazioni nuove si aggiungono in coda: «Notifiche, 1 nuova prenotazione»
+  const label = fresh === 0 ? pending : t("gestore.notifiche.bell.with-bookings", { pending, bookings: fresh === 1 ? t("gestore.notifiche.bell.part-bookings-one") : t("gestore.notifiche.bell.part-bookings-many", { n: fresh }) });
   const maxLabel = t("gestore.notifiche.count-max");
   if (menu) return <BellMenu label={label} count={total} maxLabel={maxLabel} />;
   return <SharedBell to="/gestore/notifiche" label={label} count={total} maxLabel={maxLabel} />;

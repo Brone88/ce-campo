@@ -117,6 +117,9 @@ export type ConflictReport = z.infer<typeof ConflictReportSchema>;
 /** Avviso della struttura su una prenotazione (Trello #79): non la annulla. */
 export const BookingNoteSchema = z.object({ text: z.string().trim().min(3).max(300) });
 export type BookingNoteInput = z.infer<typeof BookingNoteSchema>;
+/** Prenotazioni lette nella campanella del gestore (Trello #119): tutte quelle create fino a `before` (l'`asOf` dell'elenco letto). */
+export const BookingsSeenSchema = z.object({ before: z.string().datetime() });
+export type BookingsSeenInput = z.infer<typeof BookingsSeenSchema>;
 /** Avviso di struttura (fieldId null) o di campo (Trello #63). */
 export const NoticeCreateSchema = z.object({ text: z.string().trim().min(3).max(300), fieldId: uuid.nullable() });
 export type NoticeCreateInput = z.infer<typeof NoticeCreateSchema>;

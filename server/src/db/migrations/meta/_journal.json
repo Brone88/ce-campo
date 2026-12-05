@@ -204,6 +204,13 @@
       "when": 1796200000000,
       "tag": "0028_slot_open",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796300000000,
+      "tag": "0029_booking_gestore_seen",
+      "breakpoints": true
     }
   ]
 }

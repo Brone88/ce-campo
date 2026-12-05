@@ -26,6 +26,20 @@ describe("realtime: spostamenti (#108)", () => {
   });
 });
 
+describe("realtime: bookings.seen (#119)", () => {
+  test("è ascoltato e invalida le prenotazioni del gestore (elenco e numero della campanella)", () => {
+    expect(REALTIME_EVENTS).toContain("bookings.seen");
+    const qc = new QueryClient();
+    qc.setQueryData(["gestore", "bookings", "unseen"], { total: 2 });
+    qc.setQueryData(["gestore", "bookings"], { bookings: [] });
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    applyRealtimeEvent(qc, { type: "bookings.seen", structureId: "s" });
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([["gestore", "bookings"]]);
+    expect(qc.getQueryState(["gestore", "bookings", "unseen"])?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(["gestore", "bookings"])?.isInvalidated).toBe(true);
+  });
+});
+
 describe("realtime: notice.updated", () => {
   test("invalida solo le query degli avvisi che contengono la struttura, e quelli del gestore", () => {
     expect(REALTIME_EVENTS).toContain("notice.updated");

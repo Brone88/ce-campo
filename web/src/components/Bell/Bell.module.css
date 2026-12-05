@@ -28,7 +28,7 @@
   background: var(--color-accent);
 }
 
-/* Numero di verifiche: sull'angolo in alto a destra dell'icona, dentro l'imbottitura del campanello (l'intestazione non cambia). */
+/* Numero di notifiche (verifiche, spostamenti, prenotazioni nuove): sull'angolo in alto a destra dell'icona, dentro l'imbottitura del campanello (l'intestazione non cambia). */
 .badge {
   position: absolute;
   top: calc(var(--space-3) - 6px);

@@ -1,10 +1,11 @@
 /** /api/gestore/* — docs/03 §10. Il gestore agisce solo sulle proprie strutture (403 sulle altre). */
 import { createHash } from "node:crypto";
 import { hash } from "@node-rs/argon2";
-import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { Router, type Request } from "express";
 import {
   BookingNoteSchema,
+  BookingsSeenSchema,
   ClosurePreviewSchema,
   ClosureReopenSchema,
   ClosureSchema,
@@ -27,6 +28,7 @@ import {
   type GestoreCheck,
 } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
+import { bus } from "../../domain/ports";
 import { bookingNoticeFor } from "../../channels/booking-notice";
 import { findOwnerOfExternal, insertActiveLink } from "../../channels/linking/links";
 import { requestPhoneOtp, verifyPhoneOtp } from "../../channels/verify/otp";
@@ -645,6 +647,9 @@ export function gestoreRouter(opts: AppOptions): Router {
   r.get("/bookings", async (req, res) => {
     const ids = req.user!.structureIds;
     if (!ids.length) return void res.json({ bookings: [] });
+    // istante del DB (è lui a scrivere `created_at`), preso prima della query: le prenotazioni create dopo non rientrano in «lette» (Trello #119)
+    const [clock] = (await db.execute(sql`select now() as t`)).rows as Array<{ t: Date | string }>;
+    const asOf = new Date(clock!.t);
     const from = queryStr(req, "from") ? new Date(queryStr(req, "from")!) : new Date(Date.now() - 86400_000);
     const rows = await db
       .select({ b: bookings, fName: fields.name, sName: structures.name })
@@ -652,9 +657,11 @@ export function gestoreRouter(opts: AppOptions): Router {
       .innerJoin(fields, eq(fields.id, bookings.fieldId))
       .innerJoin(structures, eq(structures.id, bookings.structureId))
       .where(and(inArray(bookings.structureId, ids), gt(bookings.endAt, from)))
-      .orderBy(asc(bookings.startAt))
+      // prima le prenotazioni nuove della campanella, così nessuna resta fuori dal limite (e il POST «seen» parte); il web le riordina da sé (Trello #119)
+      .orderBy(desc(sql`(${bookings.origin} = 'cecampo' and ${bookings.status} <> 'CANCELLED' and ${bookings.gestoreSeenAt} is null and ${bookings.endAt} > now())`), asc(bookings.startAt))
       .limit(200);
     res.json({
+      asOf: asOf.toISOString(),
       bookings: rows.map((x) => ({
         id: x.b.id,
         code: x.b.code,
@@ -667,8 +674,36 @@ export function gestoreRouter(opts: AppOptions): Router {
         startAt: x.b.startAt.toISOString(),
         endAt: x.b.endAt.toISOString(),
         priceCents: x.b.priceCents,
+        // campanella (Trello #119): solo le prenotazioni CeCampo si leggono lì
+        seen: x.b.origin !== "cecampo" || x.b.gestoreSeenAt !== null,
       })),
     });
+  });
+
+  // Prenotazioni CeCampo nuove (non annullate, non finite) che nessun gestore della struttura ha ancora letto nella campanella (Trello #119)
+  r.get("/bookings/unseen", async (req, res) => {
+    const ids = req.user!.structureIds;
+    if (!ids.length) return void res.json({ total: 0 });
+    const [row] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(bookings)
+      .where(and(inArray(bookings.structureId, ids), eq(bookings.origin, "cecampo"), sql`${bookings.status} <> 'CANCELLED'`, gt(bookings.endAt, new Date()), isNull(bookings.gestoreSeenAt)));
+    res.json({ total: row?.n ?? 0 });
+  });
+
+  // Il gestore ha aperto la campanella: lette per tutta la struttura le prenotazioni nuove create fino a `before` (l'`asOf` dell'elenco che ha visto),
+  // con lo stesso filtro del conteggio; quelle arrivate dopo restano da leggere. Idempotente (tocca solo le righe ancora non lette).
+  r.post("/bookings/seen", async (req, res) => {
+    const body = parse(BookingsSeenSchema, req.body);
+    const ids = req.user!.structureIds;
+    if (!ids.length) return void res.json({ seen: 0 });
+    const rows = await db
+      .update(bookings)
+      .set({ gestoreSeenAt: new Date() })
+      .where(and(inArray(bookings.structureId, ids), eq(bookings.origin, "cecampo"), sql`${bookings.status} <> 'CANCELLED'`, gt(bookings.endAt, new Date()), isNull(bookings.gestoreSeenAt), lte(bookings.createdAt, sql`least(${new Date(body.before)}, now())`)))
+      .returning({ id: bookings.id, structureId: bookings.structureId });
+    for (const sId of new Set(rows.map((x) => x.structureId))) bus.publish({ type: "bookings.seen", structureId: sId });
+    res.json({ seen: rows.length });
   });
 
   r.get("/bookings/:id", async (req, res) => {

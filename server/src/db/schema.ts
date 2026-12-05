@@ -555,6 +555,8 @@ export const bookings = pgTable(
     cancelReason: text("cancel_reason", { enum: ["player", "conflict", "replaced", "structure"] as const }),
     /** Quando le chat sono state ripulite all'orario della partita (migrazione 0016); null = non ancora. */
     sessionCleanedAt: ts("session_cleaned_at"),
+    /** Campanella del gestore: null = nessun gestore della struttura ha ancora visto la prenotazione (migrazione 0029, Trello #119). */
+    gestoreSeenAt: ts("gestore_seen_at"),
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
@@ -562,6 +564,8 @@ export const bookings = pgTable(
     uniqueIndex("bookings_code_uq").on(t.code),
     uniqueIndex("bookings_search_uq").on(t.searchId),
     index("bookings_user_idx").on(t.userId),
+    // campanella del gestore: conteggio delle prenotazioni nuove per struttura (migrazione 0029, Trello #119)
+    index("bookings_gestore_unseen_idx").on(t.structureId).where(sql`${t.gestoreSeenAt} IS NULL AND ${t.origin} = 'cecampo'`),
     check("bookings_range", sql`${t.endAt} > ${t.startAt}`),
   ],
 );

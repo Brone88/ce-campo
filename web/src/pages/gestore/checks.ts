@@ -33,6 +33,24 @@ export function useCheck(id: string) {
   });
 }
 
+/** Prenotazioni CeCampo nuove, non ancora lette nella campanella (Trello #119). La chiave sta sotto `GK.bookings`: `booking.committed`, `booking.updated` e `bookings.seen` la invalidano. Senza endpoint (server vecchio) vale 0. */
+export function useNewBookings() {
+  return useQuery({
+    queryKey: [...GK.bookings, "unseen"],
+    queryFn: async () => {
+      try {
+        return { total: (await api.gestore.bookingsUnseen()).total };
+      } catch (e) {
+        // 404 o corpo non JSON (SyntaxError): il server non ha ancora l'endpoint
+        if (e instanceof SyntaxError || (e instanceof ApiError && e.status === 404)) return { total: 0 };
+        throw e;
+      }
+    },
+    // come le verifiche: si recuperano eventi persi e si tolgono le prenotazioni finite
+    refetchInterval: 60_000,
+  });
+}
+
 /** Richieste di spostamento del giocatore in attesa e quante sono in tutto (il server ferma l'elenco a 100). */
 export function useMoveRequests() {
   return useQuery({

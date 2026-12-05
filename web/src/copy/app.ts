@@ -506,6 +506,10 @@ export const app = {
   "gestore.notifiche.bell.part-checks-many": "{n} verifiche", // TODO(copy:app)
   "gestore.notifiche.bell.part-moves-one": "1 richiesta di spostamento", // TODO(copy:app)
   "gestore.notifiche.bell.part-moves-many": "{n} richieste di spostamento", // TODO(copy:app)
+  "gestore.notifiche.bell.with-bookings": "{pending}, {bookings}", // TODO(copy:app) — «Notifiche, 2 verifiche in attesa, 3 nuove prenotazioni»
+  "gestore.notifiche.bell.part-bookings-one": "1 nuova prenotazione", // TODO(copy:app)
+  "gestore.notifiche.bell.part-bookings-many": "{n} nuove prenotazioni", // TODO(copy:app)
+  "gestore.notifiche.new": "Nuova", // TODO(copy:app)
   "gestore.notifiche.count-max": "99+", // TODO(copy:app)
   "gestore.calendar.title": "Calendario", // TODO(copy:app)
   "gestore.calendar.torna-alle-notifiche": "Torna alle notifiche", // TODO(copy:app)

@@ -66,6 +66,7 @@ export function deliversTo(user: SessionUser, e: RealtimeEvent): boolean {
     case "move.requested":
     case "move.updated":
     case "calendar.updated":
+    case "bookings.seen":
       return mine(e.structureId);
   }
 }

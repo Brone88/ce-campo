@@ -27,9 +27,11 @@ interface RowProps {
   controls?: ReactNode;
   /** I controlli riempiono l'altezza della riga (colonne a tutta altezza, senza margini): la riga ha l'altezza minima per due bersagli da 44px. */
   withControls?: boolean;
+  /** Etichetta breve a destra dei dettagli (es. «Nuova»); entra nel nome accessibile della riga. */
+  tag?: string;
 }
 
-export function Row({ indicator, icon, visual, dense, arrow, title, subtitle, muted, to, onSelect, controls, withControls }: RowProps) {
+export function Row({ indicator, icon, visual, dense, arrow, title, subtitle, muted, to, onSelect, controls, withControls, tag }: RowProps) {
   const body = (
     <>
       {visual ?? (
@@ -47,6 +49,7 @@ export function Row({ indicator, icon, visual, dense, arrow, title, subtitle, mu
         <span className={styles.title}>{title}</span>
         {subtitle && <span className={styles.subtitle}>{subtitle}</span>}
       </span>
+      {tag && <span className={styles.tag}>{tag}</span>}
       {arrow && (
         <span className={styles.arrow} aria-hidden="true">
           <Icon name="arrow-right" />
