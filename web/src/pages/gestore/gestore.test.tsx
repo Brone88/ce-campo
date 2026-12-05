@@ -1637,7 +1637,7 @@ describe("chiusura della struttura (Trello #82)", () => {
     // con il giorno intero la riga degli slot sparisce
     expect(screen.queryByText("0 slot selezionati")).toBeNull();
     // finché un giorno scelto è in vista, il suggerimento è quello per escludere gli slot
-    expect(screen.getByText("Tocca uno slot di un giorno selezionato per escluderlo. «Segna chiuso» vale per tutti i campi, «Segna disponibile» solo per questo.")).toBeInTheDocument();
+    expect(screen.getByText("Tocca uno slot di un giorno selezionato per escluderlo. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
     expect(screen.queryByText(/oppure tocca un giorno per selezionarlo tutto/)).toBeNull();
     expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Annulla selezione" }));
@@ -1695,6 +1695,152 @@ describe("chiusura della struttura (Trello #82)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
     expect(await screen.findByText("Nessuna prenotazione in questi orari.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Conferma chiusura" })).toBeEnabled();
+  });
+
+  describe("campo o struttura (Trello #118)", () => {
+    const field2 = { ...field, id: uuid(4), name: "Campo 2" };
+    const disabledField = { ...field, id: uuid(5), name: "Campo 3", status: "disabled" };
+    /** Struttura con più campi (o con un campo attivo e uno disattivato). */
+    const withFields = (fields: unknown[], opts: Parameters<typeof handler>[0] = {}) => {
+      const base = handler(opts);
+      return stubFetch((url, init) => (url.includes("/api/gestore/structure") ? { structure, fields, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } } : base(url, init)));
+    };
+    const day = { from: "2026-11-11T07:00:00.000Z", to: "2026-11-11T09:00:00.000Z" };
+
+    test("più campi attivi: la scelta c'è, «Solo Campo 1» è predefinita, titolo e riga seguono; anteprima con fieldId", async () => {
+      const f = withFields([field, field2]);
+      renderApp(<GestoreCalendar />, { route: week });
+      const d = await openClosure();
+      expect(d.getByText("Chiudi il campo")).toBeInTheDocument();
+      expect(d.getByText("Che cosa chiudi?")).toBeInTheDocument();
+      const group = d.getByRole("radiogroup", { name: "Che cosa chiudi?" });
+      expect(within(group).getByRole("radio", { name: "Solo Campo 1" })).toHaveAttribute("aria-checked", "true");
+      expect(within(group).getByRole("radio", { name: "Tutta la struttura" })).toHaveAttribute("aria-checked", "false");
+      expect(d.getByText("Vale solo per Campo 1. Gli altri campi non cambiano.")).toBeInTheDocument();
+      expect(d.queryByText("Vale per tutti i campi della struttura.")).toBeNull();
+      await d.findByText("Nessuna prenotazione in questi orari.");
+      expect(bodyOf(calls(f, "/closures/preview")[0]!)).toEqual({ structureId: uuid(2), fieldId: uuid(3), ranges: [day] });
+    });
+
+    test("«Tutta la struttura»: titolo e riga di prima, anteprima riletta senza fieldId, POST senza fieldId; tornando al campo l'anteprima riporta fieldId", async () => {
+      const f = withFields([field, field2]);
+      renderApp(<GestoreCalendar />, { route: week });
+      const d = await openClosure();
+      await d.findByText("Nessuna prenotazione in questi orari.");
+      fireEvent.click(d.getByRole("radio", { name: "Tutta la struttura" }));
+      expect(d.getByRole("radio", { name: "Tutta la struttura" })).toHaveAttribute("aria-checked", "true");
+      expect(d.getByText("Chiudi la struttura")).toBeInTheDocument();
+      expect(d.getByText("Vale per tutti i campi della struttura.")).toBeInTheDocument();
+      await waitFor(() => expect(calls(f, "/closures/preview")).toHaveLength(2));
+      expect(bodyOf(calls(f, "/closures/preview")[1]!)).toEqual({ structureId: uuid(2), ranges: [day] });
+      await waitFor(() => expect(d.getByRole("button", { name: "Conferma chiusura" })).toBeEnabled());
+      fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+      expect(await screen.findByText("Struttura chiusa.")).toBeInTheDocument();
+      expect(bodyOf(closurePost(f))).toEqual({ structureId: uuid(2), ranges: [day], note: "" });
+    });
+
+    test("tornando a «Solo Campo 1» l'anteprima riporta fieldId", async () => {
+      const f = withFields([field, field2]);
+      renderApp(<GestoreCalendar />, { route: week });
+      const d = await openClosure();
+      await d.findByText("Nessuna prenotazione in questi orari.");
+      fireEvent.click(d.getByRole("radio", { name: "Tutta la struttura" }));
+      await waitFor(() => expect(calls(f, "/closures/preview")).toHaveLength(2));
+      fireEvent.click(d.getByRole("radio", { name: "Solo Campo 1" }));
+      await waitFor(() => expect(calls(f, "/closures/preview")).toHaveLength(3));
+      expect(bodyOf(calls(f, "/closures/preview")[2]!)).toMatchObject({ fieldId: uuid(3) });
+    });
+
+    test("la scelta spegne la conferma finché l'anteprima nuova non è arrivata", async () => {
+      let previews = 0;
+      let release!: () => void;
+      const second = new Promise<Response>((res) => (release = () => res(new Response(JSON.stringify({ bookings: [] }), { status: 200 }))));
+      const f = withFields([field, field2], { preview: () => (++previews === 1 ? { bookings: [] } : (second as unknown)) });
+      renderApp(<GestoreCalendar />, { route: week });
+      const d = await openClosure();
+      await waitFor(() => expect(d.getByRole("button", { name: "Conferma chiusura" })).toBeEnabled());
+      fireEvent.click(d.getByRole("radio", { name: "Tutta la struttura" }));
+      await waitFor(() => expect(calls(f, "/closures/preview")).toHaveLength(2));
+      expect(d.getByRole("button", { name: "Conferma chiusura" })).toBeDisabled();
+      release();
+      await waitFor(() => expect(d.getByRole("button", { name: "Conferma chiusura" })).toBeEnabled());
+    });
+
+    test.each([
+      [[], "Campo chiuso."],
+      [[booking9.id], "Campo chiuso. 1 prenotazione annullata."],
+      [[booking9.id, uuid(10)], "Campo chiuso. 2 prenotazioni annullate."],
+    ])("«Solo Campo 1»: la POST porta fieldId e il toast è quello del campo (%j)", async (cancelled, toastText) => {
+      const f = withFields([field, field2], { cancelled });
+      renderApp(<GestoreCalendar />, { route: week });
+      const d = await openClosure();
+      await d.findByText("Nessuna prenotazione in questi orari.");
+      fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+      expect(await screen.findByText(toastText)).toBeInTheDocument();
+      expect(bodyOf(closurePost(f))).toEqual({ structureId: uuid(2), fieldId: uuid(3), ranges: [day], note: "" });
+    });
+
+    test("cambiare scelta dopo un'anteprima cambiata toglie l'avviso e dà una nuova Idempotency-Key", async () => {
+      let posts = 0;
+      const f = withFields([field, field2], { closePost: () => (++posts === 1 ? new Response(JSON.stringify({ error: "preview_changed" }), { status: 409 }) : { status: "applied", conflictBookingIds: [] }) });
+      renderApp(<GestoreCalendar />, { route: week });
+      const d = await openClosure();
+      await d.findByText("Nessuna prenotazione in questi orari.");
+      fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+      expect(await d.findByRole("alert")).toHaveTextContent(CHANGED);
+      await waitFor(() => expect(d.getByRole("button", { name: "Conferma chiusura" })).toBeEnabled());
+      fireEvent.click(d.getByRole("radio", { name: "Tutta la struttura" }));
+      expect(d.queryByRole("alert")).toBeNull();
+      await waitFor(() => expect(d.getByRole("button", { name: "Conferma chiusura" })).toBeEnabled());
+      fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+      await screen.findByText("Struttura chiusa.");
+      const [first, again] = closurePosts(f);
+      expect(idemOf(first!)).not.toEqual(idemOf(again!));
+    });
+
+    test("un campo attivo e uno disattivato: nessuna scelta, dialogo di sempre, niente fieldId", async () => {
+      const f = withFields([field, disabledField]);
+      renderApp(<GestoreCalendar />, { route: week });
+      const d = await openClosure();
+      expect(d.getByText("Chiudi la struttura")).toBeInTheDocument();
+      expect(d.queryByRole("radiogroup")).toBeNull();
+      expect(d.queryByText("Che cosa chiudi?")).toBeNull();
+      expect(d.getByText("Vale per tutti i campi della struttura.")).toBeInTheDocument();
+      await d.findByText("Nessuna prenotazione in questi orari.");
+      expect(bodyOf(calls(f, "/closures/preview")[0]!)).toEqual({ structureId: uuid(2), ranges: [day] });
+      fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+      await screen.findByText("Struttura chiusa.");
+      expect(bodyOf(closurePost(f))).not.toHaveProperty("fieldId");
+    });
+
+    test("il campo in vista è disattivato, con due campi attivi: nessuna scelta, anteprima e POST senza fieldId", async () => {
+      const f = withFields([field, field2, disabledField]);
+      renderApp(<GestoreCalendar />, { route: `/gestore/calendario?campo=${uuid(5)}&vista=settimana&giorno=2026-11-11` });
+      const d = await openClosure();
+      expect(d.getByText("Chiudi la struttura")).toBeInTheDocument();
+      expect(d.queryByRole("radiogroup")).toBeNull();
+      await d.findByText("Nessuna prenotazione in questi orari.");
+      expect(bodyOf(calls(f, "/closures/preview")[0]!)).toEqual({ structureId: uuid(2), ranges: [day] });
+      fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+      await screen.findByText("Struttura chiusa.");
+      expect(bodyOf(closurePost(f))).not.toHaveProperty("fieldId");
+    });
+
+    test("con la POST in corso le due scelte sono spente", async () => {
+      let finish!: (r: Response) => void;
+      const f = withFields([field, field2], { closePost: () => new Promise<Response>((res) => (finish = res)) });
+      renderApp(<GestoreCalendar />, { route: week });
+      const d = await openClosure();
+      await d.findByText("Nessuna prenotazione in questi orari.");
+      fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
+      await waitFor(() => expect(d.getByRole("radio", { name: "Tutta la struttura" })).toBeDisabled());
+      expect(d.getByRole("radio", { name: "Solo Campo 1" })).toBeDisabled();
+      fireEvent.click(d.getByRole("radio", { name: "Tutta la struttura" }));
+      expect(d.getByRole("radio", { name: "Solo Campo 1" })).toHaveAttribute("aria-checked", "true");
+      expect(calls(f, "/closures/preview")).toHaveLength(1);
+      finish(new Response(JSON.stringify({ status: "applied", conflictBookingIds: [] }), { status: 200 }));
+      expect(await screen.findByText("Campo chiuso.")).toBeInTheDocument();
+    });
   });
 
   const CHANGED = "Le prenotazioni sono cambiate. Controlla l'elenco e conferma di nuovo.";
@@ -2715,7 +2861,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       renderApp(<GestoreCalendar />, { route: day });
       const head = await dayHead("Mercoledì 11 novembre");
       expect(head).toHaveTextContent("Tutto il giorno");
-      expect(screen.getByText("Seleziona uno o più slot, oppure tocca «Tutto il giorno». «Segna chiuso» vale per tutti i campi, «Segna disponibile» solo per questo.")).toBeInTheDocument();
+      expect(screen.getByText("Seleziona uno o più slot, oppure tocca «Tutto il giorno». «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
       expect(screen.queryByText(/passa alla vista Giorno/)).toBeNull();
       expect(screen.getByRole("button", { name: "Campo 1 08:00 Disponibile" })).toBeInTheDocument();
       fireEvent.click(head);
@@ -3078,7 +3224,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         expect(head).toHaveAttribute("aria-pressed", "mixed");
         expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
         expect(screen.queryByText("1 giorno intero selezionato")).toBeNull();
-        expect(screen.getByText("Tocca uno slot di un giorno selezionato per escluderlo. «Segna chiuso» vale per tutti i campi, «Segna disponibile» solo per questo.")).toBeInTheDocument();
+        expect(screen.getByText("Tocca uno slot di un giorno selezionato per escluderlo. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
         expect(screen.queryByText(/oppure tocca un giorno per selezionarlo tutto/)).toBeNull();
         const cell = screen.getByRole("button", { name: "Gio 12 08:00 Disponibile" });
         expect(cell).toHaveAttribute("aria-pressed", "false");
@@ -3216,7 +3362,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         await screen.findByRole("button", { name: "Gio 19 08:00 Disponibile" });
         expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
         // fuori vista torna il suggerimento della vista
-        expect(screen.getByText("Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna chiuso» vale per tutti i campi, «Segna disponibile» solo per questo.")).toBeInTheDocument();
+        expect(screen.getByText("Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Precedente" }));
         expect(await dayHead("Giovedì 12 novembre")).toHaveAttribute("aria-pressed", "mixed");
         expect(screen.getByRole("button", { name: "Gio 12 08:00 Disponibile" })).toHaveAttribute("aria-pressed", "false");
@@ -3766,7 +3912,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(legend).toHaveLength(7);
       expect(legend.filter((x) => /Verificato|Affidato/.test(x ?? ""))).toEqual([]);
       expect(screen.getByText("Disponibilità dei tuoi campi.")).toBeInTheDocument();
-      expect(screen.getByText("Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna chiuso» vale per tutti i campi, «Segna disponibile» solo per questo.")).toBeInTheDocument();
+      expect(screen.getByText("Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
       expect(screen.getByRole("link", { name: "Apri una ricorrenza" })).toHaveAttribute("href", "/gestore/calendario/ricorrenza");
       expect(screen.queryByText(/Affida/)).toBeNull();
     });

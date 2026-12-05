@@ -512,6 +512,7 @@ export function gestoreRouter(opts: AppOptions): Router {
       ranges: rangesOf(b),
       note: b.note,
       previewToken: b.previewToken,
+      fieldId: b.fieldId,
       actor: actorOf(req),
       idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
     });
@@ -525,7 +526,7 @@ export function gestoreRouter(opts: AppOptions): Router {
   r.post("/closures/preview", async (req, res) => {
     const b = parse(ClosurePreviewSchema, req.body);
     const sid = assertOwned(req, b.structureId);
-    const out = await previewClosure({ structureId: sid, ranges: rangesOf(b), actor: actorOf(req) });
+    const out = await previewClosure({ structureId: sid, ranges: rangesOf(b), fieldId: b.fieldId, actor: actorOf(req) });
     if (out.status !== "applied") return void domainResult(res, out);
     res.json({
       bookings: (out.bookings ?? []).map(({ fieldId: _fieldId, ...x }) => ({ ...x, startAt: x.startAt.toISOString(), endAt: x.endAt.toISOString() })),

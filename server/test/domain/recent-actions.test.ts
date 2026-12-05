@@ -344,6 +344,98 @@ describe.skipIf(!hasDb)("recent-actions: registro, ponte in chat e al telefono",
     expect(formatForChat([act({ type: "structure.closure.recorded", fieldName: null, ranges: [{ from, to }], cancelled: 2 })], false)).toEqual(["Struttura chiusa sabato 28 novembre dalle 14:00 alle 23:00 (2 prenotazioni annullate)"]);
   });
 
+  it("chiusura di un campo solo (#118): «{campo} segnato chiuso …»; la riapertura della struttura la assorbe", async () => {
+    const x = await booked();
+    const actor = gestoreActor(x.s.gestoreId);
+    const times = { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" };
+    const d14 = dayRange("2037-06-14", times)!;
+    const d15 = dayRange("2037-06-15", times)!;
+    // una chiusura di struttura il 15, una di un campo solo il 14
+    await closeSeen({ structureId: x.s.id, ranges: [d15], actor });
+    await closeSeen({ structureId: x.s.id, ranges: [d14], fieldId: x.f2.id, actor });
+    const closures = async () => formatForChat(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS }), false).filter((l) => /chius/.test(l));
+    let lines = await closures();
+    expect(lines).toHaveLength(2);
+    expect(lines).toEqual(expect.arrayContaining(["Struttura chiusa lunedì 15 giugno tutto il giorno", `${x.f2.name} segnato chiuso domenica 14 giugno tutto il giorno`]));
+    // riaprire la struttura il 14 e il 15: la riga del campo (14) sparisce per la parte riaperta, quella di struttura (15) anche
+    await reopenClosure({ structureId: x.s.id, ranges: [d14, d15], actor });
+    // la riapertura assorbe le due chiusure: niente righe di chiusura e niente «di nuovo disponibile» per la parte annullata
+    lines = formatForChat(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS }), false);
+    expect(lines.filter((l) => /segnato chiuso|Struttura chiusa|di nuovo disponibile/.test(l))).toEqual([]);
+  });
+
+  describe("chiusura di un campo tolta dal dettaglio dell'evento (#118)", () => {
+    const fieldClosure = async () => {
+      const x = await setup();
+      const actor = gestoreActor(x.s.gestoreId);
+      expect(await closeSeen({ structureId: x.s.id, ranges: [{ from: slot(2, 15, 30), to: slot(2, 18, 30) }], fieldId: x.f.id, actor })).toMatchObject({ status: "applied" });
+      const lines = async () => formatForChat(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS }), false);
+      expect(await lines()).toEqual(["Campo di marte segnato chiuso mercoledì 3 giugno dalle 15:30 alle 18:30"]);
+      const [ev] = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, x.f.id));
+      return { x, actor, lines, ev: ev! };
+    };
+
+    it("l'evento eliminato: la riga «segnato chiuso» sparisce", async () => {
+      const { actor, lines, ev } = await fieldClosure();
+      expect(await removeExternalEvent(ev.id, actor)).toMatchObject({ status: "applied" });
+      expect(await lines()).toEqual([]);
+    });
+
+    it("l'evento accorciato: resta «segnato chiuso» solo per la parte che resta chiusa", async () => {
+      const { actor, lines, ev } = await fieldClosure();
+      expect(await updateExternalEvent({ eventId: ev.id, from: slot(2, 15, 30), to: slot(2, 17), kind: "closed", actor })).toMatchObject({ status: "applied" });
+      const got = await lines();
+      expect(got).toEqual(["Campo di marte segnato chiuso mercoledì 3 giugno dalle 15:30 alle 17:00"]);
+    });
+
+    it("«Segna disponibile» sopra la chiusura: nessuna riga «segnato chiuso», e nemmeno «di nuovo disponibile»", async () => {
+      const { x, actor, lines } = await fieldClosure();
+      const spec = { kind: "multiple" as const, fieldId: x.f.id, from: slot(2, 15, 30), to: slot(2, 18, 30) };
+      const pv = (await previewOpenSlots(x.s.id, spec, { overwrite: true })) as { previewToken: string };
+      expect(await openSlots(x.s.id, spec, actor, { overwrite: true, previewToken: pv.previewToken })).toMatchObject({ status: "applied" });
+      expect((await lines()).filter((l) => l.includes("segnato chiuso"))).toEqual([]);
+      expect((await lines()).filter((l) => l.includes("di nuovo disponibile"))).toEqual([]);
+    });
+
+    // campo chiuso, poi struttura chiusa sullo stesso intervallo: togliere il campo non lo riapre davvero, ma la riga del campo
+    // dice comunque che il campo e' tornato disponibile (accanto alla chiusura di struttura)
+    it("campo chiuso e poi struttura chiusa: l'evento eliminato lascia «di nuovo disponibile» accanto a «Struttura chiusa»", async () => {
+      const { x, actor, lines, ev } = await fieldClosure();
+      await closeSeen({ structureId: x.s.id, ranges: [{ from: slot(2, 15), to: slot(2, 19) }], actor });
+      expect(await removeExternalEvent(ev.id, actor)).toMatchObject({ status: "applied" });
+      const got = await lines();
+      expect(got.filter((l) => l.includes("segnato chiuso"))).toEqual([]);
+      expect(got.some((l) => l.startsWith("Struttura chiusa"))).toBe(true);
+      expect(got.some((l) => l.includes("Campo di marte") && l.includes("di nuovo disponibile"))).toBe(true);
+    });
+
+    it("campo chiuso e poi struttura chiusa: «Segna disponibile» sul campo lascia la riga di disponibilita'", async () => {
+      const { x, actor, lines } = await fieldClosure();
+      await closeSeen({ structureId: x.s.id, ranges: [{ from: slot(2, 15), to: slot(2, 19) }], actor });
+      const spec = { kind: "multiple" as const, fieldId: x.f.id, from: slot(2, 15, 30), to: slot(2, 18, 30) };
+      const pv = (await previewOpenSlots(x.s.id, spec, { overwrite: true })) as { previewToken: string };
+      expect(await openSlots(x.s.id, spec, actor, { overwrite: true, previewToken: pv.previewToken })).toMatchObject({ status: "applied" });
+      const got = await lines();
+      expect(got.filter((l) => l.includes("segnato chiuso"))).toEqual([]);
+      expect(got.some((l) => l.startsWith("Struttura chiusa"))).toBe(true);
+      expect(got.some((l) => l.includes("Campo di marte") && l.includes("disponibile") && !l.startsWith("Struttura"))).toBe(true);
+    });
+  });
+
+  it("riapertura della struttura di una chiusura di un campo solo: nessuna riga, nemmeno «Struttura di nuovo disponibile»", async () => {
+    const x = await setup();
+    const actor = gestoreActor(x.s.gestoreId);
+    await closeSeen({ structureId: x.s.id, ranges: [{ from: slot(2, 15), to: slot(2, 19) }], fieldId: x.f.id, actor });
+    expect(await reopenClosure({ structureId: x.s.id, ranges: [{ from: slot(2, 15), to: slot(2, 19) }], actor })).toEqual({ status: "applied" });
+    expect(formatForChat(await recentActions({ structureIds: [x.s.id], channels: CHAT_SIDE_CHANNELS }), false)).toEqual([]);
+  });
+
+  it("riga pura: con fieldName «{campo} segnato chiuso …», con le prenotazioni annullate", () => {
+    const from = rome(2037, 11, 28, 14);
+    const to = rome(2037, 11, 28, 23);
+    expect(formatForChat([act({ type: "structure.closure.recorded", fieldName: "Campo 2", ranges: [{ from, to }], wholeDay: true, cancelled: 1 })], false)).toEqual(["Campo 2 segnato chiuso sabato 28 novembre tutto il giorno (1 prenotazione annullata)"]);
+  });
+
   it("avviso e spostamento fatti al telefono: nel registro; lo spostamento del giocatore no", async () => {
     const x = await booked();
     const n = await addBookingNote({ bookingId: x.b.id, text: "Le docce non funzionano", actor: voiceActor(x.s.gestoreId), idempotencyKey: `n-${randomUUID()}` });

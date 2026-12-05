@@ -248,6 +248,8 @@ export type ExternalEventsBatchInput = z.infer<typeof ExternalEventsBatchSchema>
 /** Chiusura di tutta la struttura (Trello #82, D39): uno o piu intervalli (nessun massimo), la nota arriva ai giocatori come motivo. */
 export const ClosureSchema = z.object({
   structureId: uuid,
+  /** Trello #118: chiude solo questo campo (attivo, della struttura). Omesso (app già in cache): tutti i campi della struttura. */
+  fieldId: uuid.optional(),
   ranges: z.array(z.object({ from: iso, to: iso })).min(1),
   note: z.string().trim().max(300).optional(),
   /** Token returned by the preview: required by the server when the closure cancels bookings (409 `preview_required` / `preview_changed`). */

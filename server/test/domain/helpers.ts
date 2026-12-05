@@ -287,8 +287,8 @@ export async function auditOf(entityId: string, type?: string) {
  * A closure that cancels bookings is refused without it (`preview_required`).
  */
 export async function closeSeen(input: Parameters<typeof closeStructure>[0]) {
-  const { structureId, ranges, actor } = input;
-  const preview = await previewClosure({ structureId, ranges, actor });
+  const { structureId, ranges, actor, fieldId } = input;
+  const preview = await previewClosure({ structureId, ranges, actor, fieldId });
   return closeStructure({ ...input, previewToken: preview.previewToken });
 }
 

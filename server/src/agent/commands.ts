@@ -1053,9 +1053,9 @@ export type ClosureProposeResult =
  */
 export async function proposeClosure(
   t: TurnCtx,
-  p: { structure: { id: string; name: string }; showName: boolean; ranges: Array<{ from: Date; to: Date }>; note?: string; changed?: boolean },
+  p: { structure: { id: string; name: string }; field?: { id: string; name: string }; showName: boolean; ranges: Array<{ from: Date; to: Date }>; note?: string; changed?: boolean },
 ): Promise<ClosureProposeResult> {
-  const preview = await previewClosure({ structureId: p.structure.id, ranges: p.ranges, actor: actorOf(t) });
+  const preview = await previewClosure({ structureId: p.structure.id, ranges: p.ranges, fieldId: p.field?.id, actor: actorOf(t) });
   if (preview.reason === "no_fields") {
     t.widgets.push({ type: "info", text: CLOSURE_COPY.noFields });
     return { status: "no_active_fields" };
@@ -1063,8 +1063,9 @@ export async function proposeClosure(
   if (preview.status !== "applied") return { status: "invalid_interval", reason: preview.reason };
   // tutto gia chiuso: nessuna proposta, solo il testo
   if (preview.changes === false) {
-    t.widgets.push({ type: "info", text: CLOSURE_COPY.alreadyClosed });
-    return { status: "already_closed", message: CLOSURE_COPY.alreadyClosed };
+    const msg = p.field ? CLOSURE_COPY.alreadyClosedField : CLOSURE_COPY.alreadyClosed;
+    t.widgets.push({ type: "info", text: msg });
+    return { status: "already_closed", message: msg };
   }
   const [row] = await db.select().from(schema.structures).where(eq(schema.structures.id, p.structure.id));
   const cancelled = preview.bookings ?? [];
@@ -1074,6 +1075,7 @@ export async function proposeClosure(
     kind: "closure",
     id,
     structureId: p.structure.id,
+    ...(p.field ? { fieldId: p.field.id } : {}),
     ranges,
     note: p.note,
     ...(preview.previewToken ? { previewToken: preview.previewToken } : {}),
@@ -1086,15 +1088,15 @@ export async function proposeClosure(
     {
       type: "result_card",
       state: "external",
-      title: CLOSURE_COPY.title,
-      ...(p.showName ? { subtitle: p.structure.name } : {}),
-      details: [...CLOSURE_COPY.runLines(runs, CLOSURE_COPY.runLine), CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(p.note)],
+      title: p.field ? CLOSURE_COPY.titleField : CLOSURE_COPY.title,
+      ...(p.field ? { subtitle: p.showName ? `${p.structure.name} · ${p.field.name}` : p.field.name } : p.showName ? { subtitle: p.structure.name } : {}),
+      details: [...CLOSURE_COPY.runLines(runs, CLOSURE_COPY.runLine), p.field ? CLOSURE_COPY.onlyField : CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(p.note)],
     },
     { type: "info", text: CLOSURE_COPY.bookingsInfo(cancelled) },
     {
       type: "actions",
       actions: [
-        t.act(CLOSURE_COPY.confirmButton, "primary", "closure_confirm", { proposalId: id }, { yes: true }),
+        t.act(p.field ? CLOSURE_COPY.confirmButtonField : CLOSURE_COPY.confirmButton, "primary", "closure_confirm", { proposalId: id }, { yes: true }),
         t.act(t.c.label.cancel, "ghost", "proposal_cancel", { proposalId: id }, { no: true }),
       ],
     },
@@ -1129,6 +1131,7 @@ export async function confirmClosure(
       ranges: p.ranges.map((x) => ({ from: new Date(x.from), to: new Date(x.to) })),
       note: p.note,
       previewToken: p.previewToken,
+      fieldId: p.fieldId,
       skipBooked: opts.skipBooked === true,
       actor: actorOf(t),
       idempotencyKey: `chat:closure:${proposalId}`,
@@ -1138,7 +1141,7 @@ export async function confirmClosure(
     // gia registrata (idempotenza): la proposta e esaurita; se invece era gia tutto chiuso lo dice
     delete t.conv.scope.proposals[proposalId];
     dropConsumed(t, `closure:${proposalId}`);
-    return r.nothingToClose ? { ok: true, text: CLOSURE_COPY.alreadyClosed, nothingToClose: true } : { ok: true, text: t.c.text.stale };
+    return r.nothingToClose ? { ok: true, text: p.fieldId ? CLOSURE_COPY.alreadyClosedField : CLOSURE_COPY.alreadyClosed, nothingToClose: true } : { ok: true, text: t.c.text.stale };
   }
   if (r.status === "rejected" && (r.reason === "preview_changed" || r.reason === "preview_required")) {
     // niente e' stato scritto: la proposta (e la sua conferma) escono, la nuova elenca le prenotazioni di adesso
@@ -1147,14 +1150,17 @@ export async function confirmClosure(
     const structs = await gestoreStructures(t.user.structureIds);
     const structure = structs.find((x) => x.id === p.structureId);
     if (!structure) return stale;
+    const fieldRow = p.fieldId ? (await gestoreFields(t.user.structureIds)).find((x) => x.id === p.fieldId) : undefined;
+    if (p.fieldId && !fieldRow) return stale;
     const again = await proposeClosure(t, {
       structure,
+      ...(fieldRow ? { field: { id: fieldRow.id, name: fieldRow.name } } : {}),
       showName: structs.length > 1,
       ranges: p.ranges.map((x) => ({ from: new Date(x.from), to: new Date(x.to) })),
       note: p.note,
       changed: true,
     });
-    if (again.status === "already_closed") return { ok: true, text: CLOSURE_COPY.alreadyClosed, nothingToClose: true };
+    if (again.status === "already_closed") return { ok: true, text: again.message, nothingToClose: true };
     if (again.status !== "confirmation_requested") return stale;
     return { ok: false, text: CLOSURE_COPY.bookingsChanged, reproposed: again };
   }
@@ -1167,17 +1173,19 @@ export async function confirmClosure(
   const kept = r.skippedBookingIds?.length ?? 0;
   const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, p.structureId));
   const runs = groupRuns(p.ranges.map((x) => ({ from: new Date(x.from), to: new Date(x.to) })), st ?? { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" });
-  const anyField = (await gestoreFields(t.user.structureIds)).find((x) => x.structureId === p.structureId);
+  const allFields = await gestoreFields(t.user.structureIds);
+  const closedField = p.fieldId ? allFields.find((x) => x.id === p.fieldId) : undefined;
+  const anyField = closedField ?? allFields.find((x) => x.structureId === p.structureId);
   t.widgets.push({
     type: "result_card",
     state: "external",
-    title: CLOSURE_COPY.doneTitle,
+    title: p.fieldId ? CLOSURE_COPY.doneTitleField : CLOSURE_COPY.doneTitle,
     subtitle: CLOSURE_COPY.doneSubtitle(runs, CLOSURE_COPY.runLine),
-    ...(kept > 0 ? { details: [OVERWRITE_COPY.kept(kept)] } : n > 0 ? { details: [CLOSURE_COPY.doneBookings(n)] } : {}),
+    ...(closedField || kept > 0 || n > 0 ? { details: [...(closedField ? [closedField.name] : []), ...(kept > 0 ? [OVERWRITE_COPY.kept(kept)] : n > 0 ? [CLOSURE_COPY.doneBookings(n)] : [])] } : {}),
     ...(anyField ? { actions: [t.navAction(t.c.label.viewEvent, `calendar:${anyField.id}:${p.ranges[0]!.from}`)] } : {}),
   });
-  note(t, `Il gestore ha chiuso la struttura. Prenotazioni annullate: ${n}${kept > 0 ? `; lasciate valide: ${kept}` : ""}.`);
-  return { ok: true, text: CLOSURE_COPY.doneTitle };
+  note(t, `Il gestore ha chiuso ${closedField ? closedField.name : "la struttura"}. Prenotazioni annullate: ${n}${kept > 0 ? `; lasciate valide: ${kept}` : ""}.`);
+  return { ok: true, text: p.fieldId ? CLOSURE_COPY.doneTitleField : CLOSURE_COPY.doneTitle };
 }
 
 /**

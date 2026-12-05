@@ -265,9 +265,9 @@ export const app = {
   "action.conferma-chiusura": "Conferma chiusura", // TODO(copy:app)
   "action.riapri-la-struttura": "Rendi disponibile la struttura", // TODO(copy:app)
   "action.visualizza": "Visualizza", // TODO(copy:app)
-  "calendar.hintWeek": "Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna chiuso» vale per tutti i campi, «Segna disponibile» solo per questo.", // TODO(copy:app) — #103
-  "calendar.hintDayView": "Seleziona uno o più slot, oppure tocca «Tutto il giorno». «Segna chiuso» vale per tutti i campi, «Segna disponibile» solo per questo.", // TODO(copy:app) — #103
-  "calendar.hintExclude": "Tocca uno slot di un giorno selezionato per escluderlo. «Segna chiuso» vale per tutti i campi, «Segna disponibile» solo per questo.", // TODO(copy:app) — #103
+  "calendar.hintWeek": "Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
+  "calendar.hintDayView": "Seleziona uno o più slot, oppure tocca «Tutto il giorno». «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
+  "calendar.hintExclude": "Tocca uno slot di un giorno selezionato per escluderlo. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
   "result.status.closed": "Chiuso", // TODO(copy:app)
   "result.status.closedReason": "Chiuso · {reason}", // TODO(copy:app)
   "gestore.closure.title": "Chiudi la struttura", // TODO(copy:app)
@@ -288,6 +288,14 @@ export const app = {
   "gestore.closure.done": "Struttura chiusa.", // TODO(copy:app)
   "gestore.closure.doneCancelled": "Struttura chiusa. {n} prenotazioni annullate.", // TODO(copy:app)
   "gestore.closure.doneCancelledOne": "Struttura chiusa. 1 prenotazione annullata.", // TODO(copy:app)
+  "gestore.closure.scopeLabel": "Che cosa chiudi?", // TODO(copy:app) — #118
+  "gestore.closure.scopeField": "Solo {field}", // TODO(copy:app) — #118
+  "gestore.closure.scopeStructure": "Tutta la struttura", // TODO(copy:app) — #118
+  "gestore.closure.titleField": "Chiudi il campo", // TODO(copy:app) — #118
+  "gestore.closure.onlyField": "Vale solo per {field}. Gli altri campi non cambiano.", // TODO(copy:app) — #118
+  "gestore.closure.doneField": "Campo chiuso.", // TODO(copy:app) — #118
+  "gestore.closure.doneFieldCancelledOne": "Campo chiuso. 1 prenotazione annullata.", // TODO(copy:app) — #118
+  "gestore.closure.doneFieldCancelled": "Campo chiuso. {n} prenotazioni annullate.", // TODO(copy:app) — #118
   "gestore.reopen.title": "Rendere disponibile la struttura?", // TODO(copy:app)
   "gestore.reopen.info": "Vale per tutti i campi, anche per le chiusure di un solo campo in questi orari. Le prenotazioni annullate con la chiusura restano annullate.", // TODO(copy:app)
   "gestore.reopen.done": "Struttura di nuovo disponibile.", // TODO(copy:app)

@@ -78,6 +78,10 @@ interface ClosureDialogProps {
   structureId: string;
   /** Presente solo se il gestore ha più strutture. */
   structureName?: string;
+  /** Il campo in vista nel Calendario e i campi attivi della struttura: con più di uno si sceglie tra il campo e tutta la struttura. */
+  fieldId: string;
+  fieldName: string;
+  fieldCount: number;
   tz: string;
   /** Giorni interi selezionati e fasce di slot (già unite, fuori dai giorni interi). */
   days: WholeDay[];
@@ -86,8 +90,12 @@ interface ClosureDialogProps {
   onDone: () => void;
 }
 
-/** Trello #82: «Segna chiuso» — chiude tutti i campi della struttura negli intervalli scelti. */
-export function ClosureDialog({ structureId, structureName, tz, days, slotRanges, onClose, onDone }: ClosureDialogProps) {
+/**
+ * Trello #82 / #118: «Segna chiuso» — chiude negli intervalli scelti il campo in vista o tutta la struttura.
+ * Con più di un campo attivo la scelta è nel dialogo (predefinita: solo il campo) e anteprima, titolo, riga informativa e toast la seguono;
+ * con un campo solo il dialogo non chiede niente e chiude la struttura senza mandare `fieldId`.
+ */
+export function ClosureDialog({ structureId, structureName, fieldId, fieldName, fieldCount, tz, days, slotRanges, onClose, onDone }: ClosureDialogProps) {
   const t = useCopy();
   const toast = useToast();
   const qc = useQueryClient();
@@ -96,6 +104,16 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
   // dopo un rifiuto per prenotazioni cambiate la richiesta e' un'altra: chiave nuova, il vecchio invio non conta piu
   const [idempotencyKey, setKey] = useState(newIdempotencyKey);
   const [changed, setChanged] = useState(false);
+  const choice = fieldCount > 1;
+  const [scope, setScope] = useState<"field" | "structure">(choice ? "field" : "structure");
+  const scopeFieldId = scope === "field" ? fieldId : undefined;
+  // cambiando scelta la richiesta e' un'altra: avviso e chiave di idempotenza ripartono
+  const chooseScope = (next: "field" | "structure") => {
+    if (next === scope || close.isPending) return;
+    setScope(next);
+    setChanged(false);
+    setKey(newIdempotencyKey());
+  };
 
   const ranges: Range[] = [...days.map((d) => ({ from: d.from, to: d.to })), ...slotRanges].sort((a, b) => a.from.localeCompare(b.from));
   const entries = buildEntries(days, slotRanges);
@@ -103,18 +121,18 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
   // l'anteprima non dipende dal motivo: non si rilegge a ogni tasto. La chiave sta sotto «gestore/calendar»: una prenotazione
   // arrivata a dialogo aperto (realtime) la invalida e la conferma resta spenta finché non è riletta. Niente cache oltre il dialogo.
   const preview = useQuery({
-    queryKey: [...PREVIEW_KEY, structureId, ranges],
-    queryFn: () => api.gestore.previewClosure({ structureId, ranges }),
+    queryKey: [...PREVIEW_KEY, structureId, scopeFieldId ?? null, ranges],
+    queryFn: () => api.gestore.previewClosure({ structureId, ranges, ...(scopeFieldId ? { fieldId: scopeFieldId } : {}) }),
     gcTime: 0,
     retry: false,
   });
 
   const close = useMutation({
     // il token e' letto al clic: il pulsante e' spento mentre l'anteprima si carica o si rilegge
-    mutationFn: () => api.gestore.closeStructure({ structureId, ranges, note: note.trim(), ...(preview.data?.previewToken ? { previewToken: preview.data.previewToken } : {}) }, idempotencyKey),
+    mutationFn: () => api.gestore.closeStructure({ structureId, ranges, ...(scopeFieldId ? { fieldId: scopeFieldId } : {}), note: note.trim(), ...(preview.data?.previewToken ? { previewToken: preview.data.previewToken } : {}) }, idempotencyKey),
     onSuccess: (r) => {
       const n = r.conflictBookingIds.length;
-      toast(r.status === "duplicate" ? t("gestore.release.il-calendario-e-gia-aggiornato") : n === 0 ? t("gestore.closure.done") : n === 1 ? t("gestore.closure.doneCancelledOne") : t("gestore.closure.doneCancelled", { n }));
+      toast(r.status === "duplicate" ? t("gestore.release.il-calendario-e-gia-aggiornato") : scopeFieldId ? (n === 0 ? t("gestore.closure.doneField") : n === 1 ? t("gestore.closure.doneFieldCancelledOne") : t("gestore.closure.doneFieldCancelled", { n })) : n === 0 ? t("gestore.closure.done") : n === 1 ? t("gestore.closure.doneCancelledOne") : t("gestore.closure.doneCancelled", { n }));
       // l'anteprima resta com'è: il dialogo sta per chiudersi e rileggerla costerebbe una richiesta in più
       void qc.invalidateQueries({ queryKey: ["gestore"], predicate: (q) => !PREVIEW_KEY.every((k, i) => q.queryKey[i] === k) });
       onDone();
@@ -138,7 +156,7 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
   return (
     <Dialog
       open
-      title={t("gestore.closure.title")}
+      title={t(scope === "field" ? "gestore.closure.titleField" : "gestore.closure.title")}
       onClose={onClose}
       locked={close.isPending}
       actions={
@@ -156,7 +174,23 @@ export function ClosureDialog({ structureId, structureName, tz, days, slotRanges
         {entries.map((e) => (
           <Row key={e.key} indicator={e.indicator} title={e.title} subtitle={e.subtitle} />
         ))}
-        <InfoNote>{structureName ? t("gestore.closure.allFieldsNamed", { name: structureName }) : t("gestore.closure.allFields")}</InfoNote>
+        {choice && (
+          <FieldBox label={t("gestore.closure.scopeLabel")}>
+            {(id) => (
+              <div id={id} role="radiogroup" aria-label={t("gestore.closure.scopeLabel")} className={g.stack}>
+                <ActionButton variant="radio" selected={scope === "field"} disabled={close.isPending} onClick={() => chooseScope("field")}>
+                  {t("gestore.closure.scopeField", { field: fieldName })}
+                </ActionButton>
+                <ActionButton variant="radio" selected={scope === "structure"} disabled={close.isPending} onClick={() => chooseScope("structure")}>
+                  {t("gestore.closure.scopeStructure")}
+                </ActionButton>
+              </div>
+            )}
+          </FieldBox>
+        )}
+        <InfoNote>
+          {scope === "field" ? t("gestore.closure.onlyField", { field: fieldName }) : structureName ? t("gestore.closure.allFieldsNamed", { name: structureName }) : t("gestore.closure.allFields")}
+        </InfoNote>
         <FieldBox label={t("gestore.closure.noteLabel")}>
           {(id) => <FieldTextarea id={id} maxLength={300} placeholder={t("gestore.closure.notePlaceholder")} value={note} onChange={(e) => setNote(e.target.value)} />}
         </FieldBox>

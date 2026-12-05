@@ -207,6 +207,8 @@ export const gestoreTools = [
         },
         note: str("Motivo breve per i giocatori (es. 'Ferie')"),
         structure: str("Nome o identificativo della struttura (solo con più strutture)"),
+        field_id: str("Campo da chiudere (nome o identificativo), se la chiusura è di un campo solo"),
+        scope: oneOf(["structure"], "structure = tutti i campi: quando il gestore parla della struttura o di tutti"),
         proposal_id: str("Solo per confermare una proposta già mostrata"),
         skip_booked: bool(OVERWRITE_COPY.skipParam),
       },
@@ -217,6 +219,8 @@ export const gestoreTools = [
         days: z.array(z.object({ date: YMD, from_time: HM.optional(), to_time: HM.optional() }).strict()).min(1).optional(),
         note: z.string().max(300).optional(),
         structure: z.string().max(200).optional(),
+        field_id: z.string().max(200).optional(),
+        scope: z.enum(["structure"]).optional(),
         proposal_id: z.string().optional(),
         skip_booked: z.boolean().optional(),
       })
@@ -262,7 +266,18 @@ export const gestoreTools = [
       }
       ranges.sort((x, y) => x.from.getTime() - y.from.getTime());
       const note = a.note?.trim() || undefined;
-      return proposeClosure(t, { structure: { id: structure.id, name: structure.name }, showName: structs.length > 1, ranges, note });
+      // un campo, tutta la struttura, o la domanda: mai scelto dal modello
+      const active = (await gestoreFields(t.user.structureIds)).filter((f) => f.structureId === structure!.id);
+      let field: { id: string; name: string } | undefined;
+      if (a.field_id) {
+        const hits = isUuid(a.field_id) ? active.filter((f) => f.id === a.field_id) : matchByName(active, a.field_id);
+        if (hits.length !== 1) return { status: "invalid_field", hint: "il campo deve essere attivo e della struttura", fields: active.map((f) => ({ id: f.id, name: f.name })) };
+        field = { id: hits[0]!.id, name: hits[0]!.name };
+      } else if (a.scope !== "structure" && active.length > 1) {
+        t.widgets.push({ type: "info", text: CLOSURE_COPY.scopeQuestion(active.map((f) => f.name)) });
+        return { status: "scope_required", hint: "domanda già mostrata: non ripeterla. Alla risposta richiama close_structure con gli stessi dati e field_id oppure scope structure. Non sceglierlo tu." };
+      }
+      return proposeClosure(t, { structure: { id: structure.id, name: structure.name }, ...(field ? { field } : {}), showName: structs.length > 1, ranges, note });
     },
   }),
 

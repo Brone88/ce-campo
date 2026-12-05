@@ -474,7 +474,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const f2 = await cw.field(s.id);
     await db.update(schema.notificationsOutbox).set({ status: "sent" }).where(eq(schema.notificationsOutbox.bookingId, b.id));
     fakeOpenAI([
-      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-26" }, { date: "2037-06-27" }], note: "Ferie" } }] }),
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-26" }, { date: "2037-06-27" }], note: "Ferie", scope: "structure" } }] }),
       () => ({ text: "Chiudo?" }),
     ]);
     const r1 = await say(s.gestoreId, "chiudiamo il 6 e il 7 per ferie", "gestore");
@@ -543,7 +543,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     const outputs: unknown[] = [];
     // proposta mentre e' aperto, poi qualcuno chiude, poi la conferma
     fakeOpenAI([
-      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-30" }] } }] }),
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-30" }], scope: "structure" } }] }),
       () => ({ text: "Chiudo?" }),
     ]);
     const r1 = await say(s.gestoreId, "domani chiusi", "gestore");
@@ -556,7 +556,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect(said).not.toContain("Questa azione non è più disponibile.");
     // ora e' gia chiuso: nessuna proposta nuova
     fakeOpenAI([
-      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-30" }] } }] }),
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-30" }], scope: "structure" } }] }),
       (params) => {
         outputs.push(toolOutput(params.input));
         return { text: "ok" };
@@ -569,7 +569,7 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect(Object.keys((await scopeOf(s.gestoreId)).agent.proposals)).toHaveLength(0);
     // una fascia dentro il giorno chiuso e' lo stesso
     fakeOpenAI([
-      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-30", from_time: "16:00", to_time: "18:00" }] } }] }),
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: "2037-06-30", from_time: "16:00", to_time: "18:00" }], scope: "structure" } }] }),
       (params) => {
         outputs.push(toolOutput(params.input));
         return { text: "ok" };

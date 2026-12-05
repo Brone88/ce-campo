@@ -375,6 +375,7 @@ Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33,
 - **Route PWA:** /gestore/calendario?vista=settimana
 - **Regola:** 03 §6
 - **Desktop (D41):** azioni a destra della griglia, con uno schermo di almeno 1280px e almeno 900px utili (con la chat fissa da circa 1550px)
+- **Chiusura (#118):** «Segna chiuso» apre il dialogo «Chiudi il campo» / «Chiudi la struttura» con «Che cosa chiudi?»: «Solo {campo}» (predefinito, il campo in vista) o «Tutta la struttura»; l'anteprima delle prenotazioni segue la scelta; con un solo campo attivo nessuna scelta (03 §3.1)
 - **Selezione:** anche gli slot occupati; con un solo slot, «Visualizza» apre la prenotazione o l'evento (03 §6)
 - **Legenda a 7 stati:** … Da verificare, ✓ Disponibile, ● C'è Campo, ↗ Esterno, × Chiuso, ! Problema, ⇄ Spostamento in attesa (D45); le celle «⇄» sono selezionabili
 - **Backend:** GET /api/gestore/calendar

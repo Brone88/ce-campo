@@ -188,12 +188,48 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
   // in ordine di tempo: una riapertura toglie dalle chiusure registrate prima solo le parti che copre, e una riapertura
   // toglie quelle coperte da chiusure precedenti (chiudi, riapri, richiudi: la seconda chiusura resta)
   const closureEvents = rows.filter((r) => r.type === "structure.closure.recorded" || r.type === "structure.closure.released");
-  const coveredBy = (type: string, sid: string | undefined, when: (e: Row) => boolean) =>
-    mergeRanges(closureEvents.filter((e) => e.type === type && str(e.payload.structureId) === sid && when(e)).flatMap((e) => rangesOfClosure(e.payload)));
-  const liveRangesOf = (r: Row): Array<{ from: Date; to: Date }> => {
+  // `fid`: la lettura per un campo solo. Una chiusura di struttura (senza `fieldId`) vale per ogni campo; una chiusura di un
+  // campo vale solo per quel campo, e una riapertura per campo (`perField`) toglie solo la parte di quel campo
+  const coveredBy = (type: string, sid: string | undefined, when: (e: Row) => boolean, fid?: string) =>
+    mergeRanges(
+      closureEvents
+        .filter((e) => e.type === type && str(e.payload.structureId) === sid && when(e))
+        .filter((e) => (type === "structure.closure.recorded" ? !str(e.payload.fieldId) || !fid || str(e.payload.fieldId) === fid : true))
+        .flatMap((e) => {
+          if (type !== "structure.closure.released" || !fid) return rangesOfClosure(e.payload);
+          const per = Array.isArray(e.payload.perField) ? e.payload.perField : null;
+          if (per) return per.filter((pf) => str(obj(pf).fieldId) === fid).flatMap((pf) => rangesOfClosure({ ranges: obj(pf).ranges }));
+          const listed = Array.isArray(e.payload.fieldIds) ? e.payload.fieldIds : [];
+          return listed.length === 0 || listed.some((f) => str(f) === fid) ? rangesOfClosure(e.payload) : [];
+        }),
+    );
+  const fieldReleasedLater = (r: Row, fid: string, until?: Date): Array<{ from: Date; to: Date }> =>
+    rows
+      .filter((x) => x.type === "external.booking.released" && x.createdAt > r.createdAt && (!until || x.createdAt < until) && str(x.payload.fieldId) === fid)
+      .map((x) => ({ from: dateOf(x.payload.from), to: dateOf(x.payload.to) }))
+      .filter((x): x is { from: Date; to: Date } => !!x.from && !!x.to);
+  const fieldOpenedLater = (r: Row, fid: string, until?: Date): Array<{ from: Date; to: Date }> =>
+    rows
+      .filter((x) => x.type === "slots.opened" && x.createdAt > r.createdAt && (!until || x.createdAt < until))
+      .flatMap((x) => (Array.isArray(x.payload.perField) ? x.payload.perField : []))
+      .filter((pf) => str(obj(pf).fieldId) === fid)
+      .flatMap((pf) => rangesOfClosure({ ranges: obj(pf).ranges }));
+  // `until`: la situazione di quella chiusura a quel momento (senza: oggi)
+  const liveRangesOf = (r: Row, until?: Date): Array<{ from: Date; to: Date }> => {
     const sid = str(r.payload.structureId);
-    const reopened = coveredBy("structure.closure.released", sid, (e) => e.createdAt > r.createdAt);
-    return subtractRanges(rangesOfClosure(r.payload), reopened, structureTimes.get(sid ?? "") ?? defaultTimes).filter((x) => x.to > now);
+    const fid = str(r.payload.fieldId);
+    const reopened = coveredBy("structure.closure.released", sid, (e) => e.createdAt > r.createdAt && (!until || e.createdAt < until), fid);
+    // una chiusura di un campo e' anche un evento del campo: lo si toglie dal dettaglio (o si accorcia: l'evento vecchio viene
+    // rilasciato), o lo si copre con «Segna disponibile» — niente di tutto questo scrive una riapertura di struttura
+    const later = fid ? [...fieldReleasedLater(r, fid, until), ...fieldOpenedLater(r, fid, until)] : [];
+    return subtractRanges(rangesOfClosure(r.payload), mergeRanges([...reopened, ...later]), structureTimes.get(sid ?? "") ?? defaultTimes).filter((x) => x.to > now);
+  };
+  // le chiusure del campo ancora in vigore prima di `r`, senza la parte che una chiusura di struttura ancora in vigore copre
+  // comunque: quella parte, tolta dal campo, non e' «annullata» ma resta chiusa dalla struttura
+  const fieldClosedLiveBefore = (r: Row, sid: string | undefined, fid: string): Array<{ from: Date; to: Date }> => {
+    const live = (pred: (e: Row) => boolean) =>
+      mergeRanges(closureEvents.filter((e) => e.type === "structure.closure.recorded" && e.createdAt < r.createdAt && str(e.payload.structureId) === sid && pred(e)).flatMap((e) => liveRangesOf(e, r.createdAt)));
+    return subtractRanges(live((e) => str(e.payload.fieldId) === fid), live((e) => !str(e.payload.fieldId)), structureTimes.get(sid ?? "") ?? defaultTimes);
   };
   // prenotazioni annullate da una chiusura: non si ripetono una per una, ma solo se la riga della chiusura c'e' davvero
   const closureCancelled = new Set<string>();
@@ -206,12 +242,15 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
   const liveOpenings = (r: Row): Array<{ fieldId: string; ranges: Array<{ from: Date; to: Date }> }> => {
     const sid = str(r.payload.structureId);
     const times = structureTimes.get(sid ?? "") ?? defaultTimes;
-    const closedLater = mergeRanges(rows.filter((x) => x.type === "structure.closure.recorded" && str(x.payload.structureId) === sid && x.createdAt > r.createdAt).flatMap((x) => rangesOfClosure(x.payload)));
     const out: Array<{ fieldId: string; ranges: Array<{ from: Date; to: Date }> }> = [];
     for (const pf of Array.isArray(r.payload.perField) ? r.payload.perField : []) {
       const fid = str(obj(pf).fieldId);
       if (!fid) continue;
-      const opened = rangesOfClosure({ ranges: obj(pf).ranges }).filter((x) => x.to > now);
+      // la parte che annulla una chiusura del campo registrata prima non e' una novita' (come per la riapertura per campo)
+      const fieldClosedBefore = fieldClosedLiveBefore(r, sid, fid);
+      const opened = subtractRanges(rangesOfClosure({ ranges: obj(pf).ranges }), fieldClosedBefore, times).filter((x) => x.to > now);
+      // richiusa dopo: una chiusura di struttura o del solo campo
+      const closedLater = coveredBy("structure.closure.recorded", sid, (x) => x.createdAt > r.createdAt, fid);
       const busyLater = mergeRanges([
         ...rows
           .filter((x) => x.type === "external.booking.recorded" && x.createdAt > r.createdAt && str(x.payload.fieldId) === fid)
@@ -242,7 +281,8 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
         const runs = groupRuns(live, structureTimes.get(sid ?? "") ?? defaultTimes);
         const cancelled = Array.isArray(p.conflicts) ? p.conflicts.length : 0;
         // un solo conteggio: sull'ultima riga della chiusura
-        runs.forEach((run, i) => out.push({ ...base, fieldName: null, ranges: [{ from: run.from, to: run.to }], wholeDay: run.wholeDay, kind: "closed", ...(i === runs.length - 1 && cancelled > 0 ? { cancelled } : {}) }));
+        const closedField = str(p.fieldId);
+        runs.forEach((run, i) => out.push({ ...base, fieldName: closedField ? (str(p.fieldName) ?? fieldName.get(closedField) ?? null) : null, ranges: [{ from: run.from, to: run.to }], wholeDay: run.wholeDay, kind: "closed", ...(i === runs.length - 1 && cancelled > 0 ? { cancelled } : {}) }));
         break;
       }
       case "slots.opened": {
@@ -283,9 +323,24 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
           break;
         }
         // la parte che annulla una chiusura registrata prima non e' una novita: resta solo la riapertura del resto
-        const net = subtractRanges(rangesOfClosure(p), coveredBy("structure.closure.recorded", sid, (e) => e.createdAt < r.createdAt), structureTimes.get(sid ?? "") ?? defaultTimes).filter((x) => x.to > now);
-        if (net.length === 0) break;
-        for (const run of groupRuns(net, structureTimes.get(sid ?? "") ?? defaultTimes)) out.push({ ...base, fieldName: null, ranges: [{ from: run.from, to: run.to }], wholeDay: run.wholeDay, kind: "closed" });
+        // (una chiusura di un solo campo non assorbe la riapertura della struttura)
+        // il resto si calcola campo per campo: le chiusure di struttura valgono per ogni campo, quelle di un campo per il suo.
+        // `byField` dice cosa si e' riaperto su ogni campo; le righe di prima hanno solo l'unione (`fieldIds` + intervalli)
+        const times = structureTimes.get(sid ?? "") ?? defaultTimes;
+        const before = (e: Row) => e.createdAt < r.createdAt;
+        const remainder = (fid: string | undefined, rs: Array<{ from: Date; to: Date }>) => subtractRanges(rs, coveredBy("structure.closure.recorded", sid, before, fid), times).filter((x) => x.to > now);
+        const byField = (Array.isArray(p.byField) ? p.byField : []).map((pf) => ({ fid: str(obj(pf).fieldId), rs: rangesOfClosure({ ranges: obj(pf).ranges }) }));
+        const listed = (Array.isArray(p.fieldIds) ? p.fieldIds : []).map(str).filter((x): x is string => !!x);
+        const parts = byField.length > 0 ? byField : listed.length > 0 ? listed.map((f) => ({ fid: f as string | undefined, rs: rangesOfClosure(p) })) : [{ fid: undefined as string | undefined, rs: rangesOfClosure(p) }];
+        const left = parts.map((x) => remainder(x.fid, x.rs)).filter((x) => x.length > 0);
+        if (left.length === 0) break;
+        // un solo campo riaperto e la chiusura assorbita era di quel campo: il nome del campo; altrimenti la struttura
+        const only = parts.length === 1 ? parts[0]!.fid : undefined;
+        const absorbedField = !!only && closureEvents.some((e) => e.type === "structure.closure.recorded" && before(e) && str(e.payload.structureId) === sid && str(e.payload.fieldId) === only);
+        const name = absorbedField ? (fieldName.get(only!) ?? null) : null;
+        // l'unione dei resti dei campi (di solito uguali: una riga sola)
+        const net = mergeRanges(left.flat());
+        for (const run of groupRuns(net, times)) out.push({ ...base, fieldName: name, ranges: [{ from: run.from, to: run.to }], wholeDay: run.wholeDay, kind: "closed" });
         break;
       }
       case "external.booking.recorded":
@@ -301,6 +356,12 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
         const to = dateOf(p.to);
         if (!from || !to || to <= now) break;
         const kind = str(p.kind) === "closed" || ev?.kind === "closed" ? "closed" : "busy";
+        // togliere dal dettaglio una chiusura di un campo registrata prima (nella finestra) la annulla: nessuna riga «di nuovo disponibile»
+        if (r.type === "external.booking.released" && kind === "closed") {
+          const fid = str(p.fieldId);
+          const closedBefore = fid ? fieldClosedLiveBefore(r, str(p.structureId), fid) : [];
+          if (fid && subtractRanges([{ from, to }], closedBefore, structureTimes.get(str(p.structureId) ?? "") ?? defaultTimes).length === 0) break;
+        }
         out.push({ ...base, fieldName: fieldName.get(str(p.fieldId) ?? "") ?? null, from, to, kind });
         break;
       }
@@ -401,7 +462,7 @@ function line(a: RecentAction, voice: boolean): string {
         ? `${field} segnato disponibile in ${a.runs} orari, da ${lc(dayLabel(a.from))} a ${lc(dayLabel(a.lastTo))}${cancelledSuffix(a.cancelled)}`
         : `${field} segnato disponibile ${a.from && a.to ? intervalPhrase(a.from, a.to) : ""}${cancelledSuffix(a.cancelled)}`.trim();
     case "structure.closure.recorded":
-      return `Struttura chiusa ${closureRange(a)}${cancelledSuffix(a.cancelled)}`;
+      return a.fieldName ? `${a.fieldName} segnato chiuso ${closureRange(a)}${cancelledSuffix(a.cancelled)}` : `Struttura chiusa ${closureRange(a)}${cancelledSuffix(a.cancelled)}`;
     case "structure.closure.released":
       return a.fieldName ? `${a.fieldName} di nuovo disponibile ${closureRange(a)}` : `Struttura di nuovo disponibile ${closureRange(a)}`;
     case "external.booking.recorded":

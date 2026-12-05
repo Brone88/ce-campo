@@ -457,7 +457,7 @@ describe.skipIf(!hasDb)("the agent lists the bookings and asks before overwritin
     const turn = (input: Record<string, unknown>) => handleTurn({ userId: s.gestoreId, role: "gestore", channel, externalKey: key, input: input as never });
     const out: unknown[] = [];
     fakeOpenAI([
-      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: dateOf(d) }] } }] }),
+      () => ({ calls: [{ name: "close_structure", args: { days: [{ date: dateOf(d) }], scope: "structure" } }] }),
       (params) => {
         out.push(toolOutput(params.input));
         return { text: "Chiudo?" };
@@ -539,6 +539,90 @@ describe.skipIf(!hasDb)("the agent lists the bookings and asks before overwritin
       expect(await statusOf(b.b.id)).toBe("BOOKED");
       expect(await proposalsOf(key, "closure")).toHaveLength(1);
       await cw.cleanup();
+    });
+
+    /** #118: a structure with two fields, a booking on each, the model calls close_structure with `args` (merged with the day). */
+    async function scopeScene(args: Record<string, unknown>, fieldsCount = 2) {
+      const cw = new World();
+      const d = day++;
+      const s = await cw.structure();
+      const f1 = await cw.field(s.id, { name: "Campo A" });
+      const f2 = fieldsCount > 1 ? await cw.field(s.id, { name: "Campo B" }) : undefined;
+      const b1 = await bookedSlot(cw, s, f1, slot(d, 17));
+      const b2 = f2 ? await bookedSlot(cw, s, f2, slot(d, 17)) : undefined;
+      const key = `k-clo-${randomUUID()}`;
+      const turn = (input: Record<string, unknown>) => handleTurn({ userId: s.gestoreId, role: "gestore", channel, externalKey: key, input: input as never });
+      const out: unknown[] = [];
+      fakeOpenAI([
+        () => ({ calls: [{ name: "close_structure", args: { days: [{ date: dateOf(d) }], ...args } }] }),
+        (params) => {
+          out.push(toolOutput(params.input));
+          return { text: "ok" };
+        },
+      ]);
+      const r = await turn({ text: "chiudi sabato sera" });
+      return { cw, s, f1, f2, b1, b2, key, turn, r, out: out[0] as Record<string, unknown> };
+    }
+
+    it("#118: senza campo né scope e con due campi: la domanda con l'elenco, scope_required, nulla scritto", async () => {
+      const x = await scopeScene({});
+      expect(x.out).toMatchObject({ status: "scope_required" });
+      expect(textsOf(x.r)).toContain("Chiudo solo un campo o tutta la struttura?\n• Campo A\n• Campo B\n• Tutta la struttura");
+      expect(await proposalsOf(x.key, "closure")).toHaveLength(0);
+      expect(await eventsOf(x.f1.id)).toHaveLength(0);
+      expect(await statusOf(x.b1.b.id)).toBe("BOOKED");
+      await x.cw.cleanup();
+    });
+
+    it("#118: un solo campo attivo: nessuna domanda, scheda di tutta la struttura", async () => {
+      const x = await scopeScene({}, 1);
+      expect(x.out).toMatchObject({ status: "confirmation_requested" });
+      expect(textsOf(x.r)).toContain("Chiusura della struttura");
+      expect(textsOf(x.r)).not.toContain("Chiusura del campo");
+      await x.cw.cleanup();
+    });
+
+    it("#118: scope structure: scheda della struttura, nessuna domanda", async () => {
+      const x = await scopeScene({ scope: "structure" });
+      expect(x.out).toMatchObject({ status: "confirmation_requested" });
+      expect(textsOf(x.r)).toEqual(expect.arrayContaining(["Chiusura della struttura", "Vale per tutti i campi."]));
+      expect((await proposalsOf(x.key, "closure"))[0]).not.toHaveProperty("fieldId");
+      await x.cw.cleanup();
+    });
+
+    it("#118: field_id: scheda «Chiusura del campo», conferma «Chiudi il campo» chiude solo quel campo", async () => {
+      const x = await scopeScene({ field_id: "Campo B" });
+      expect(x.out).toMatchObject({ status: "confirmation_requested" });
+      const t = textsOf(x.r);
+      expect(t).toEqual(expect.arrayContaining(["Chiusura del campo", "Campo B", "Vale solo per questo campo."]));
+      expect(t).not.toContain("Vale per tutti i campi.");
+      // solo la prenotazione del campo B è elencata
+      expect((x.out.bookings_to_cancel as Array<{ id?: string; code?: string }>).length).toBe(1);
+      expect((await proposalsOf(x.key, "closure"))[0]).toMatchObject({ fieldId: x.f2!.id });
+      // il pulsante conferma da solo; la frase scritta autorizza e il modello richiama lo strumento con proposal_id
+      const o: unknown[] = [];
+      fakeOpenAI([
+        () => ({ calls: [{ name: "close_structure", args: { proposal_id: x.out.proposal_id } }] }),
+        (params) => {
+          o.push(toolOutput(params.input));
+          return { text: "Fatto." };
+        },
+      ]);
+      const r2 = channel === "pwa" ? await x.turn({ actionId: find(x.r, "Chiudi il campo").id }) : await x.turn({ text: "sì, chiudi il campo" });
+      if (channel === "whatsapp") expect(o[0]).toMatchObject({ status: "done", message: "Campo chiuso" });
+      else expect(textsOf(r2)).toContain("Campo chiuso");
+      expect(await statusOf(x.b2!.b.id)).toBe("CANCELLED");
+      expect(await statusOf(x.b1.b.id)).toBe("BOOKED");
+      expect(await eventsOf(x.f1.id)).toHaveLength(0);
+      expect((await eventsOf(x.f2!.id)).map((e) => e.kind)).toEqual(["closed"]);
+      await x.cw.cleanup();
+    });
+
+    it("#118: campo inesistente: invalid_field con l'elenco, nulla proposto", async () => {
+      const x = await scopeScene({ field_id: "Campo Z" });
+      expect(x.out).toMatchObject({ status: "invalid_field" });
+      expect(await proposalsOf(x.key, "closure")).toHaveLength(0);
+      await x.cw.cleanup();
     });
   });
 

@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { requestMove, setDomainConfig, dayRange, eventFlags, getCalendar, groupRuns, previewClosure, recordExternalEvent, reopenClosure, updateExternalEvent } from "../../src/domain";
+import { closeStructure, requestMove, setDomainConfig, dayRange, eventFlags, getCalendar, groupRuns, previewClosure, recordExternalEvent, reopenClosure, updateExternalEvent } from "../../src/domain";
 import { getSearch } from "../../src/domain/search";
 import { agentForms } from "@cecampo/shared";
 import { renderNotification } from "../../src/channels/templates";
@@ -186,6 +186,95 @@ describe("previewClosure", () => {
     expect(await events(x.f1.id)).toHaveLength(0);
     const other = await twoFields();
     expect(await previewClosure({ structureId: x.s.id, ranges: [dayOf(10)], actor: gestoreActor(other.s.gestoreId) })).toEqual({ status: "rejected", reason: "forbidden" });
+  });
+});
+
+describe("chiusura di un campo solo (#118)", () => {
+  it("anteprima e chiusura: solo le prenotazioni di quel campo, gli altri campi intatti, scope field, audit con fieldId e fieldName", async () => {
+    const x = await twoFields();
+    const b1 = await bookedOn(x, 12);
+    // una prenotazione anche sul secondo campo, stesso giorno
+    const start2 = slot(12, 17);
+    await delegate(x.s as never, x.f2.id, start2);
+    const p2 = await w.player({ order: [x.f2.id], auto: true, radiusKm: 48 });
+    const everyone = (await db.select({ id: schema.structures.id }).from(schema.structures)).map((r) => r.id);
+    const sr2 = await search(p2.id, start2, { orderedStructureIds: [x.s.id], excludedStructureIds: everyone.filter((id) => id !== x.s.id) });
+    const b2 = (await bookingOfSearch(sr2.id))!;
+    expect(b2.fieldId).toBe(x.f2.id);
+    const actor = gestoreActor(x.s.gestoreId);
+    const all = await previewClosure({ structureId: x.s.id, ranges: [dayOf(12)], actor });
+    expect(all.bookings!.map((b) => b.id).sort()).toEqual([b1.b.id, b2.id].sort());
+    const prev = await previewClosure({ structureId: x.s.id, ranges: [dayOf(12)], fieldId: x.f2.id, actor });
+    expect(prev.bookings!.map((b) => b.id)).toEqual([b2.id]);
+    const seen: RealtimeEvent[] = [];
+    const off = bus.subscribe((e) => seen.push(e));
+    const r = await closeStructure({ structureId: x.s.id, ranges: [dayOf(12)], fieldId: x.f2.id, previewToken: prev.previewToken, note: "Manutenzione", actor });
+    off();
+    expect(r).toMatchObject({ status: "applied", conflictBookingIds: [b2.id] });
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b2.id)))[0]!.status).toBe("CANCELLED");
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, b1.b.id)))[0]!.status).toBe("BOOKED");
+    expect(await events(x.f1.id)).toHaveLength(0);
+    expect((await events(x.f2.id)).map((e) => e.kind)).toEqual(["closed"]);
+    expect(await stateAt(x.s, x.f2.id, 12)).toBe("CLOSED");
+    expect(await stateAt(x.s, x.f1.id, 12, 14)).not.toBe("CLOSED");
+    expect(seen.filter((e) => e.type === "calendar.updated" && (e as { structureId: string }).structureId === x.s.id).map((e) => (e as { fieldId: string }).fieldId).filter((f, i, a) => a.indexOf(f) === i)).toEqual([x.f2.id]);
+    const rows = await auditOf(x.s.id, "structure.closure.recorded");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.payload).toMatchObject({ fieldIds: [x.f2.id], fieldId: x.f2.id, fieldName: x.f2.name, note: "Manutenzione" });
+    // al giocatore: il campo e' chiuso (scope field)
+    const flags = await eventFlags(x.s.id, (await events(x.f2.id)).map((e) => ({ id: e.id, kind: e.kind, startAt: e.startAt, endAt: e.endAt })));
+    expect([...flags.values()][0]!.structureWide).toBe(false);
+  });
+
+  it("player.option_lost: la chiusura di un campo solo porta scope «field» e il motivo", async () => {
+    const s1 = await w.structure();
+    const f1 = await w.field(s1.id);
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    await w.field(s.id); // un secondo campo attivo: la chiusura di `f` non e' di tutta la struttura
+    const start = slot(62, 20);
+    const p = await w.player({ order: [f1.id, f.id], radiusKm: 48 });
+    const others = (await db.select({ id: schema.structures.id }).from(schema.structures)).map((r) => r.id).filter((id) => id !== s1.id && id !== s.id);
+    const sr = await search(p.id, start, { orderedStructureIds: [s1.id, s.id], excludedStructureIds: others });
+    await answer(s, f.id, start, "yes", { fieldId: f.id });
+    expect((await optionState(sr.id, f.id))?.state).toBe("available");
+    expect(await closeSeen({ structureId: s.id, ranges: [dayOf(62)], fieldId: f.id, note: "Lavori", actor: gestoreActor(s.gestoreId) })).toMatchObject({ status: "applied" });
+    const rows = await outbox({ kind: "player.option_lost", userId: p.id });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.payload).toMatchObject({ searchId: sr.id, fieldId: f.id, reason: "closed", scope: "field", closedNote: "Lavori" });
+  });
+
+  it("un campo disattivato: not_found, in anteprima e in chiusura", async () => {
+    const x = await twoFields();
+    const actor = gestoreActor(x.s.gestoreId);
+    await db.update(schema.fields).set({ status: "disabled" }).where(eq(schema.fields.id, x.f2.id));
+    expect(await previewClosure({ structureId: x.s.id, ranges: [dayOf(63)], fieldId: x.f2.id, actor })).toMatchObject({ status: "rejected", reason: "not_found" });
+    expect(await closeStructure({ structureId: x.s.id, ranges: [dayOf(63)], fieldId: x.f2.id, actor })).toMatchObject({ status: "rejected", reason: "not_found" });
+    expect(await events(x.f2.id)).toHaveLength(0);
+  });
+
+  it("il previewToken e' legato alle prenotazioni del campo: il codice di un altro campo, o dell'intera struttura, e' rifiutato", async () => {
+    const x = await twoFields();
+    const actor = gestoreActor(x.s.gestoreId);
+    const b1 = await bookedOn(x, 64);
+    const start2 = slot(64, 17);
+    await delegate(x.s as never, x.f2.id, start2);
+    const p2 = await w.player({ order: [x.f2.id], auto: true, radiusKm: 48 });
+    const everyone = (await db.select({ id: schema.structures.id }).from(schema.structures)).map((r) => r.id);
+    const sr2 = await search(p2.id, start2, { orderedStructureIds: [x.s.id], excludedStructureIds: everyone.filter((id) => id !== x.s.id) });
+    const b2 = (await bookingOfSearch(sr2.id))!;
+    const prevA = await previewClosure({ structureId: x.s.id, ranges: [dayOf(64)], fieldId: x.f1.id, actor });
+    const prevAll = await previewClosure({ structureId: x.s.id, ranges: [dayOf(64)], actor });
+    const reasonOf = async (input: Parameters<typeof closeStructure>[0]) => ((await closeStructure(input)) as { status: string; reason?: string });
+    // codice del campo A usato per il campo B, o per tutta la struttura
+    expect(await reasonOf({ structureId: x.s.id, ranges: [dayOf(64)], fieldId: x.f2.id, previewToken: prevA.previewToken, actor })).toMatchObject({ status: "rejected", reason: "preview_changed" });
+    expect(await reasonOf({ structureId: x.s.id, ranges: [dayOf(64)], previewToken: prevA.previewToken, actor })).toMatchObject({ status: "rejected", reason: "preview_changed" });
+    // codice dell'intera struttura usato per un campo; senza codice
+    expect(await reasonOf({ structureId: x.s.id, ranges: [dayOf(64)], fieldId: x.f1.id, previewToken: prevAll.previewToken, actor })).toMatchObject({ status: "rejected", reason: "preview_changed" });
+    expect(await reasonOf({ structureId: x.s.id, ranges: [dayOf(64)], fieldId: x.f1.id, actor })).toMatchObject({ status: "rejected", reason: "preview_required" });
+    expect(await events(x.f1.id)).toHaveLength(0);
+    expect(await events(x.f2.id)).toHaveLength(0);
+    expect((await db.select().from(schema.bookings).where(inArray(schema.bookings.id, [b1.b.id, b2.id]))).map((b) => b.status)).toEqual(["BOOKED", "BOOKED"]);
   });
 });
 

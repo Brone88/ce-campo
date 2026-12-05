@@ -29,6 +29,10 @@ type Range = { from: string; to: string };
 interface ClosingSnapshot {
   structureId: string;
   structureName?: string;
+  fieldId: string;
+  fieldName: string;
+  /** Campi attivi della struttura: con uno solo il dialogo non chiede che cosa chiudere. */
+  fieldCount: number;
   tz: string;
   days: WholeDay[];
   slotRanges: Range[];
@@ -430,7 +434,7 @@ export function GestoreCalendar() {
   const openClosing = () => {
     const c = closureAt(Date.now());
     if (!field || !c.canClose) return redraw((n) => n + 1);
-    setClosing({ structureId: field.structureId, structureName: multiStructure ? field.structureName : undefined, tz, days: c.closeDays, slotRanges: c.closeSlotRanges });
+    setClosing({ structureId: field.structureId, structureName: multiStructure ? field.structureName : undefined, fieldId: field.id, fieldName: field.name, fieldCount: field.status !== "active" ? 1 : fields.filter((f) => f.structureId === field.structureId && f.status === "active").length, tz, days: c.closeDays, slotRanges: c.closeSlotRanges });
   };
   const openedText = useOpenedToastText();
   // il pulsante è spento mentre l'anteprima viaggia e perde il focus: a fine operazione o a dialogo chiuso il focus gli torna
@@ -679,6 +683,9 @@ export function GestoreCalendar() {
         <ClosureDialog
           structureId={closing.structureId}
           structureName={closing.structureName}
+          fieldId={closing.fieldId}
+          fieldName={closing.fieldName}
+          fieldCount={closing.fieldCount}
           tz={closing.tz}
           days={closing.days}
           slotRanges={closing.slotRanges}

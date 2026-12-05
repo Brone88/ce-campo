@@ -286,6 +286,8 @@ export interface CloseStructureInput {
   previewToken?: string;
   /** With the token: close everything except the times of the listed bookings, which stay valid (`nothing_left` when no time remains). */
   skipBooked?: boolean;
+  /** Solo questo campo (attivo e della struttura); senza, tutti i campi attivi. */
+  fieldId?: string;
   actor: Actor;
   idempotencyKey?: string;
 }
@@ -298,9 +300,15 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
   const ranges = normalizeRanges(input.ranges, st);
   if (!ranges) return { status: "rejected", reason: "invalid_interval" };
   if (!(await canActOnStructure(input.actor, input.structureId))) return { status: "rejected", reason: "forbidden" };
-  let fieldIds = await activeFieldIds(input.structureId);
-  if (fieldIds.length === 0) return { status: "rejected", reason: "no_fields" };
+  // un campo solo: deve essere attivo e della struttura, altrimenti non esiste per questa chiusura
+  const fieldSet = async (q: DbLike = db): Promise<string[]> => {
+    const active = await activeFieldIds(input.structureId, q);
+    return input.fieldId ? active.filter((id) => id === input.fieldId) : active;
+  };
+  let fieldIds = await fieldSet();
+  if (fieldIds.length === 0) return { status: "rejected", reason: input.fieldId ? "not_found" : "no_fields" };
   const note = input.note?.trim() || undefined;
+  const [singleField] = input.fieldId ? await db.select({ name: fields.name }).from(fields).where(eq(fields.id, input.fieldId)) : [];
 
   const op = await openOp("external_event", { structureId: input.structureId, actor: input.actor });
   const attempt = async (ids: string[]): Promise<CloseStructureResult | typeof RETRY> => {
@@ -310,7 +318,7 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
     return runTx(async (c) => {
       await lockFields(c.tx, [...ids, ...targets]);
       // un campo attivato o disattivato fra la lettura e il blocco: la lista bloccata non basta piu, si rilegge tutto
-      if (!sameSet(await activeFieldIds(input.structureId, c.tx), ids)) return RETRY;
+      if (!sameSet(await fieldSet(c.tx), ids)) return RETRY;
       // le prenotazioni che la chiusura annulla (il filtro dell'anteprima): lette dopo i blocchi e PRIMA della chiave, cosi un rifiuto non la consuma
       const doomed = await bookedOn(c.tx, ids, ranges);
       // la chiusura chiede sempre l'anteprima: senza prenotazioni da annullare non serve il codice
@@ -346,7 +354,7 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
             to: r.to,
             kind: "closed",
             source: "gestore",
-            scope: "structure",
+            scope: input.fieldId ? "field" : "structure",
             note,
             conflictDetails: note,
             createdByUserId: input.actor.userId,
@@ -370,6 +378,7 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
         payload: {
           ranges: ranges.map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })),
           fieldIds: ids,
+          ...(input.fieldId ? { fieldId: input.fieldId, fieldName: singleField?.name } : {}),
           kind: "closed",
           conflicts: conflictBookingIds,
           ...(skipped.length > 0 ? { skipped: skipped.map((b) => b.id) } : {}),
@@ -383,8 +392,8 @@ export async function closeStructure(input: CloseStructureInput): Promise<CloseS
     for (let i = 0; i < MAX_ATTEMPTS; i++) {
       const r = await attempt(fieldIds);
       if (r !== RETRY) return r;
-      fieldIds = await activeFieldIds(input.structureId);
-      if (fieldIds.length === 0) return { status: "rejected", reason: "no_fields" };
+      fieldIds = await fieldSet();
+      if (fieldIds.length === 0) return { status: "rejected", reason: input.fieldId ? "not_found" : "no_fields" };
     }
     return { status: "rejected", reason: "preview_changed" };
   };
@@ -399,14 +408,17 @@ export type ClosurePreviewBooking = PreviewBooking;
 export async function previewClosure(input: {
   structureId: string;
   ranges: ClosureRange[];
+  /** Solo questo campo (attivo e della struttura); senza, tutti i campi attivi. */
+  fieldId?: string;
   actor: Actor;
 }): Promise<CommandResult & { bookings?: ClosurePreviewBooking[]; changes?: boolean; previewToken?: string; leftAfterSkip?: boolean }> {
   const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, input.structureId));
   const ranges = normalizeRanges(input.ranges, st);
   if (!ranges) return { status: "rejected", reason: "invalid_interval" };
   if (!(await canActOnStructure(input.actor, input.structureId))) return { status: "rejected", reason: "forbidden" };
-  const fieldIds = await activeFieldIds(input.structureId);
-  if (fieldIds.length === 0) return { status: "rejected", reason: "no_fields" };
+  const active = await activeFieldIds(input.structureId);
+  const fieldIds = input.fieldId ? active.filter((id) => id === input.fieldId) : active;
+  if (fieldIds.length === 0) return { status: "rejected", reason: input.fieldId ? "not_found" : "no_fields" };
   const rows = await bookedOn(db, fieldIds, ranges);
   // `changes` = la chiusura chiuderebbe qualcosa di nuovo (false: e' gia tutto chiuso, niente da proporre)
   const todo = await closureTodo(db, fieldIds, ranges, st);
@@ -512,6 +524,8 @@ export async function reopenClosure(input: { structureId: string; ranges: Closur
       payload: {
         ranges: mergeRanges(released, st).map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })),
         fieldIds: [...new Set(events.map((e) => e.fieldId))],
+        // per campo, la parte riaperta davvero: il ponte telefono-chat toglie da ogni campo la chiusura che questa annulla
+        byField: [...releasedOf].map(([fieldId, rs]) => ({ fieldId, ranges: mergeRanges(rs, st).map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })) })),
         // tutti eventi di un solo campo (non di una chiusura di struttura): il ponte racconta «{campo} riaperto», non «Struttura riaperta»
         ...(events.every((e) => own.has(e.id))
           ? { perField: [...releasedOf].map(([fieldId, rs]) => ({ fieldId, ranges: mergeRanges(rs, st).map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })) })) }

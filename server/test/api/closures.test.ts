@@ -135,6 +135,35 @@ describe("/api/gestore/closures", () => {
     expect(ok.body.conflictBookingIds).toEqual([b.b.id]);
   });
 
+  it("fieldId: anteprima e chiusura di un campo solo; il campo di un'altra struttura è 404; senza fieldId tutti i campi", async () => {
+    const x = await setup();
+    const other = await setup();
+    const g = x.s.gestoreId;
+    const b = await bookedSlot(w, x.s, x.f2, slot(26, 20));
+    const day = dayRange("2037-06-27", times)!;
+    const body = { structureId: x.s.id, ranges: [{ from: day.from.toISOString(), to: day.to.toISOString() }] };
+    // il campo senza prenotazioni: anteprima vuota; l'altro elenca la prenotazione
+    expect((await as(g).post("/api/gestore/closures/preview").send({ ...body, fieldId: x.f1.id })).body.bookings).toEqual([]);
+    const prev = await as(g).post("/api/gestore/closures/preview").send({ ...body, fieldId: x.f2.id });
+    expect(prev.body.bookings.map((y: { id: string }) => y.id)).toEqual([b.b.id]);
+    const foreignPrev = await as(g).post("/api/gestore/closures/preview").send({ ...body, fieldId: other.f1.id });
+    expect(foreignPrev.status).toBe(404);
+    expect((await as(g).post("/api/gestore/closures").send({ ...body, fieldId: other.f1.id })).status).toBe(404);
+    expect((await as(g).post("/api/gestore/closures").send({ ...body, fieldId: "non-un-uuid" })).status).toBe(400);
+    const ok = await as(g).post("/api/gestore/closures").send({ ...body, fieldId: x.f2.id, previewToken: prev.body.previewToken });
+    expect(ok.status).toBe(201);
+    expect(ok.body.conflictBookingIds).toEqual([b.b.id]);
+    const cal1 = await as(g).get(`/api/gestore/calendar?structureId=${x.s.id}&fieldId=${x.f1.id}&from=2037-06-27&to=2037-06-27`);
+    expect(cal1.body.externalEvents).toHaveLength(0);
+    const cal2 = await as(g).get(`/api/gestore/calendar?structureId=${x.s.id}&fieldId=${x.f2.id}&from=2037-06-27&to=2037-06-27`);
+    expect(cal2.body.externalEvents.map((e: { kind: string; structureWide: boolean }) => [e.kind, e.structureWide])).toEqual([["closed", false]]);
+    // un client senza fieldId continua a chiudere tutta la struttura
+    const old = await as(g).post("/api/gestore/closures").send({ structureId: x.s.id, ranges: [range(28)] });
+    expect(old.status).toBe(201);
+    const cal3 = await as(g).get(`/api/gestore/calendar?structureId=${x.s.id}&fieldId=${x.f1.id}&from=2037-07-28&to=2037-07-28`);
+    expect(cal3.body.externalEvents).toHaveLength(1);
+  });
+
   it("senza prenotazioni e senza token (app vecchia): 201 come prima", async () => {
     const x = await setup();
     const r = await as(x.s.gestoreId).post("/api/gestore/closures").send({ structureId: x.s.id, ranges: [range(25)] });
