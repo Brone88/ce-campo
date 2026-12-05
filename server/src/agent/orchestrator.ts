@@ -25,7 +25,7 @@ import { openaiTools, callTool } from "./tools";
 import { makeTurn, TurnMeter, type AgentUser, type TurnCtx } from "./turn";
 import { prefetchNotices } from "./notices";
 import { isAffirmative, isPlainReply, resolveOptionReply } from "./option-reply";
-import { bookingCard, completeAccessWidgets, hasAccessWidget, markLegacyAccessWidgets, renderForText, searchWidgets, validateWidgets } from "./widgets";
+import { bookingCard, completeAccessWidgets, hasAccessWidget, markLegacyAccessWidgets, pruneSpentActions, renderForText, searchWidgets, validateWidgets } from "./widgets";
 
 export const MAX_ROUNDS = 6;
 
@@ -119,7 +119,7 @@ function collectActions(w: ChatWidget) {
       return [...w.mode.options, ...w.actions];
     case "structure_picker":
     case "search_confirm":
-      return [w.action];
+      return w.action ? [w.action] : [];
     case "interval_picker":
       return w.actions;
     default:
@@ -1281,7 +1281,9 @@ export async function chatHistory(
   const conv = await loadConversation("pwa", au.id, au);
   const { messages: stored, hasMore } = await listMessages(conv.id, opts);
   const accessTitle = copy().title.completeAccess;
-  const messages = stored.map((m) => (m.widgets.length ? { ...m, widgets: markLegacyAccessWidgets(m.widgets, accessTitle) } : m));
+  const marked = stored.map((m) => (m.widgets.length ? { ...m, widgets: markLegacyAccessWidgets(m.widgets, accessTitle) } : m));
+  // i pulsanti già usati o scaduti non si mostrano: resta il testo (in una pagina precedente la conversazione è comunque andata avanti)
+  const messages = pruneSpentActions(marked, conv.scope.pending, opts.before !== undefined);
   return { messages, nextBefore: hasMore && messages[0] ? messages[0].createdAt : null };
 }
 

@@ -67,7 +67,7 @@ const actionsOf = (w: ChatWidget): ChatAction[] => {
       return w.actions ?? [];
     case "structure_picker":
     case "search_confirm":
-      return [w.action];
+      return w.action ? [w.action] : [];
     default:
       return [];
   }
@@ -905,8 +905,9 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
       () => ({ text: "Quale?" }),
     ]);
     const r1 = await say(s.gestoreId, "riapri il campo", "gestore", "pwa", key);
-    const cards = r1.messages.flatMap((m) => m.widgets).filter((x) => x.type === "result_card") as Array<{ details?: string[] }>;
-    expect(cards.map((c) => c.details)).toEqual([["Chiuso"], ["Stefano"]]);
+    const cards = r1.messages.flatMap((m) => m.widgets).filter((x) => x.type === "result_card") as Array<{ details?: string[]; statusLabel?: string }>;
+    // la chiusura ha l'etichetta di stato «Chiuso» (non «Occupazione esterna»); l'occupazione la nota
+    expect(cards.map((c) => [c.statusLabel, c.details])).toEqual([["Chiuso", undefined], [undefined, ["Stefano"]]]);
     expect(allActions(r1).map((a) => a.label)).toEqual(["Rendi disponibile il campo", "È un altro evento", "Libera questo evento", "È un altro evento"]);
     fakeOpenAI([]);
     const r2 = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "pwa", externalKey: key, input: { actionId: find(r1, "Rendi disponibile il campo").id } });

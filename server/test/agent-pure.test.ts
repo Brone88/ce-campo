@@ -8,7 +8,7 @@ import { isAffirmative } from "../src/agent/orchestrator";
 import { formatGestoreBookings, formatGestoreChecks, formatLastNotice, formatPlayerBookings } from "../src/agent/prompt";
 import { callTool, openaiTools, toolsForRole } from "../src/agent/tools";
 import { buildDelegationSpec } from "../src/agent/tools/delegation-spec";
-import { renderForText, searchWidgets } from "../src/agent/widgets";
+import { pruneSpentActions, renderForText, searchWidgets } from "../src/agent/widgets";
 import type { PendingAction } from "../src/agent/state";
 import type { TurnCtx } from "../src/agent/turn";
 
@@ -467,5 +467,60 @@ describe("contesto del prompt dal DB (S4): formattatori puri, snapshot", () => {
     expect(formatGestoreChecks([])).toEqual(["Nessuna verifica in attesa."]);
     expect(formatGestoreBookings([])).toEqual(["Nessuna prenotazione nei prossimi 7 giorni."]);
     expect(formatLastNotice(undefined, {}, NOW)).toBeNull();
+  });
+});
+
+describe("pruneSpentActions (cronologia PWA)", () => {
+  const act = (id: string, action: ChatAction["action"]): ChatAction => ({ id, label: id, variant: "primary", action });
+  const cmd = (id: string) => act(id, { type: "command", command: "closure_confirm" });
+  const txt = (id: string) => act(id, { type: "text", text: "ciao" });
+  const nav = (id: string) => act(id, { type: "navigate", target: "/x" });
+  const msg = (role: string, widgets: ChatWidget[]) => ({ role, widgets });
+  const ids = (m: { widgets: ChatWidget[] }) => m.widgets.flatMap((w) => (w.type === "actions" ? w.actions.map((a) => a.id) : []));
+
+  it("command vivo solo se in pending; navigate sempre; widget actions vuoto rimosso", () => {
+    const out = pruneSpentActions([msg("assistant", [{ type: "actions", actions: [cmd("a"), cmd("b"), nav("n")] }, { type: "actions", actions: [cmd("c")] }])], { a: {} });
+    expect(ids(out[0]!)).toEqual(["a", "n"]);
+    expect(out[0]!.widgets).toHaveLength(1);
+  });
+
+  it("text e client restano finché non c'è un messaggio dell'utente dopo; in una pagina precedente (moved) sono superati", () => {
+    const w: ChatWidget[] = [{ type: "actions", actions: [txt("t"), act("k", { type: "client", op: "retry" })] }];
+    expect(ids(pruneSpentActions([msg("assistant", w)], {})[0]!)).toEqual(["t", "k"]);
+    expect(pruneSpentActions([msg("assistant", w), msg("user", [])], {})[0]!.widgets).toHaveLength(0);
+    expect(pruneSpentActions([msg("assistant", w), msg("assistant", [])], {})[0]!.widgets).toHaveLength(1);
+    expect(pruneSpentActions([msg("assistant", w)], {}, true)[0]!.widgets).toHaveLength(0);
+  });
+
+  it("result_card, transcript, interval_picker e recap filtrano gli array; recap con opzioni spente non è modificabile", () => {
+    const card: ChatWidget = { type: "result_card", state: "pending", title: "T", question: "Q?", actions: [cmd("x")] };
+    const recap: ChatWidget = {
+      type: "recap", title: "R", subtitle: "s", recapId: "r",
+      mode: { question: "q", value: "auto", editable: true, options: [cmd("m1"), cmd("m2")], description: "d", scopeNote: "n" },
+      rows: [], actions: [cmd("go")],
+    };
+    const [c, r] = pruneSpentActions([msg("assistant", [card, recap])], {})[0]!.widgets as [Extract<ChatWidget, { type: "result_card" }>, Extract<ChatWidget, { type: "recap" }>];
+    expect(c.actions).toEqual([]);
+    expect(c.question).toBe("Q?");
+    expect(r.actions).toEqual([]);
+    expect(r.mode.editable).toBe(false);
+    const alive = pruneSpentActions([msg("assistant", [recap])], { m1: 1, m2: 1, go: 1 })[0]!.widgets[0] as Extract<ChatWidget, { type: "recap" }>;
+    expect(alive.mode.editable).toBe(true);
+    expect(alive.actions).toHaveLength(1);
+  });
+
+  it("structure_picker e search_confirm spenti perdono l'azione (sola lettura); vivi restano uguali", () => {
+    const sid = "11111111-1111-4111-8111-111111111111";
+    const picker: ChatWidget = { type: "structure_picker", title: "p", items: [{ structureId: sid, title: "S", checked: true }], action: cmd("p") };
+    const confirm: ChatWidget = { type: "search_confirm", recapId: "r", rows: [], checkbox: { label: "l", checked: true, editable: true }, statement: "s", action: cmd("c") };
+    const spent = pruneSpentActions([msg("assistant", [picker, confirm])], {})[0]!.widgets as [Extract<ChatWidget, { type: "structure_picker" }>, Extract<ChatWidget, { type: "search_confirm" }>];
+    expect(spent[0].action).toBeUndefined();
+    expect(spent[0].items).toHaveLength(1);
+    expect(spent[1].action).toBeUndefined();
+    expect(spent[1].editable).toBe(false);
+    expect(spent[1].checkbox.editable).toBe(false);
+    expect(pruneSpentActions([msg("assistant", [picker, confirm])], { p: 1, c: 1 })[0]!.widgets).toEqual([picker, confirm]);
+    expect(ChatWidgetSchema.safeParse(spent[0]).success).toBe(true);
+    expect(ChatWidgetSchema.safeParse(spent[1]).success).toBe(true);
   });
 });

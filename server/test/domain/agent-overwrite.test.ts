@@ -618,6 +618,47 @@ describe.skipIf(!hasDb)("the agent lists the bookings and asks before overwritin
       await x.cw.cleanup();
     });
 
+    it("#118: la scheda dice «Chiuso» (non «Occupazione esterna») e chiede il motivo facoltativo; con il motivo la nuova scheda sostituisce la vecchia", async () => {
+      const x = await scopeScene({ field_id: "Campo B" });
+      const card = (r: TurnResult) => r.messages.flatMap((m) => m.widgets).find((w) => w.type === "result_card") as { statusLabel?: string; question?: string } | undefined;
+      expect(card(x.r)).toMatchObject({ statusLabel: "Chiuso", question: "Se vuoi, scrivimi un motivo per i giocatori: è facoltativo, puoi anche confermare così." });
+      const first = x.out.proposal_id as string;
+      const o: unknown[] = [];
+      fakeOpenAI([
+        () => ({ calls: [{ name: "close_structure", args: { days: [{ date: dateOf(day - 1) }], field_id: "Campo B", note: "Ferie" } }] }),
+        (params) => {
+          o.push(toolOutput(params.input));
+          return { text: "ok" };
+        },
+      ]);
+      const r2 = await x.turn({ text: "ferie" });
+      expect(o[0]).toMatchObject({ status: "confirmation_requested" });
+      expect(card(r2)).toMatchObject({ statusLabel: "Chiuso" });
+      expect(card(r2)).not.toHaveProperty("question");
+      expect(textsOf(r2)).toContain("Motivo per il giocatore: «Ferie»");
+      const left = await proposalsOf(x.key, "closure");
+      expect(left).toHaveLength(1);
+      expect(left[0]).toMatchObject({ note: "Ferie" });
+      expect(left[0]!.id).not.toBe(first);
+      await x.cw.cleanup();
+    });
+
+    it("#118: due chiusure diverse nello stesso turno (campo A e campo B) restano confermabili entrambe", async () => {
+      const cw = new World();
+      const d = day++;
+      const s = await cw.structure();
+      await cw.field(s.id, { name: "Campo A" });
+      await cw.field(s.id, { name: "Campo B" });
+      const key = `k-clo-${randomUUID()}`;
+      fakeOpenAI([
+        () => ({ calls: [{ name: "close_structure", args: { days: [{ date: dateOf(d) }], field_id: "Campo A" } }, { name: "close_structure", args: { days: [{ date: dateOf(d + 1) }], field_id: "Campo B" } }] }),
+        () => ({ text: "ok" }),
+      ]);
+      await handleTurn({ userId: s.gestoreId, role: "gestore", channel, externalKey: key, input: { text: "chiudi il campo A sabato e il campo B domenica" } as never });
+      expect(await proposalsOf(key, "closure")).toHaveLength(2);
+      await cw.cleanup();
+    });
+
     it("#118: campo inesistente: invalid_field con l'elenco, nulla proposto", async () => {
       const x = await scopeScene({ field_id: "Campo Z" });
       expect(x.out).toMatchObject({ status: "invalid_field" });

@@ -12,7 +12,7 @@ import { brand } from "../../src/config/env";
 import { closeStructure, recordExternalEvent } from "../../src/domain";
 import request from "supertest";
 import { app, sent } from "../api/helpers";
-import { handleTurn, type TurnResult } from "../../src/agent";
+import { chatHistory, handleTurn, type TurnResult } from "../../src/agent";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
 import { toolsForRole } from "../../src/agent/tools";
 import { buildOpenSpec } from "../../src/agent/tools/delegation-spec";
@@ -174,6 +174,28 @@ describe.skipIf(!hasDb)("«Segna disponibile» dall'agente (Trello #103, fase 4)
     const yes = (r: TurnResult) => (channel === "pwa" ? click(find(r, "Conferma disponibilità").id) : say("sì"));
     return { s, f, d, key, booked, turn, say, click, propose, modelConfirm, yes, range, bookingStatus: () => statusOf(booked!.b.id) };
   }
+
+  it("cronologia PWA: dopo «Conferma disponibilità» i pulsanti della scheda spariscono, restano testo e bolla dell'utente", async () => {
+    const x = await scene("pwa");
+    const who = { id: x.s.gestoreId, role: "gestore" as const };
+    // la cronologia legge la conversazione della PWA dell'utente (chiave = id utente), non quella a chiave casuale della scena
+    const key = x.s.gestoreId;
+    const turn = (input: Record<string, unknown>) => handleTurn({ userId: x.s.gestoreId, role: "gestore", channel: "pwa", externalKey: key, input: input as never });
+    fakeOpenAI([
+      () => ({ calls: [{ name: "preview_open_slots", args: x.range() }] }),
+      () => ({ text: "Apro?" }),
+    ]);
+    const r2 = await turn({ text: "il campo è libero" });
+    const labelsIn = async () => (await chatHistory(who, {})).messages.flatMap((m) => m.widgets.flatMap(actionsOf)).map((a) => a.label);
+    expect(await labelsIn()).toEqual(expect.arrayContaining(["Conferma disponibilità", "Annulla"]));
+    await turn({ actionId: find(r2, "Conferma disponibilità").id });
+    const h = await chatHistory(who, {});
+    const labels = h.messages.flatMap((m) => m.widgets.flatMap(actionsOf)).map((a) => a.label);
+    expect(labels).not.toContain("Conferma disponibilità");
+    expect(labels).not.toContain("Annulla");
+    expect(h.messages.some((m) => m.role === "user" && m.text === "Conferma disponibilità")).toBe(true);
+    expect(h.messages.flatMap((m) => m.widgets).some((wd) => wd.type === "result_card")).toBe(true);
+  });
 
   describe.each(["pwa", "whatsapp", "telegram"] as const)("su %s", (channel) => {
     it("1-2. la proposta non scrive nulla; il «sì» apre gli slot (Slot aperti), «no» non cambia nulla", async () => {

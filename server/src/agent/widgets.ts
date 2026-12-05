@@ -123,6 +123,68 @@ export function markLegacyAccessWidgets(widgets: ChatWidget[], accessTitle: stri
   return widgets.map((w, k) => (k === i && w.type === "result_card" ? { ...w, refs: { ...w.refs, access: true as const } } : k === i + 1 && w.type === "actions" ? { ...w, access: true as const } : w));
 }
 
+/**
+ * Cronologia PWA: toglie i pulsanti che non si possono più usare, resta il testo.
+ * - `command`: vivo solo se l'id è ancora in `pending` (le azioni di comando nascono tutte da `t.act`, che lo registra);
+ * - `text` / `client`: vivi solo finché l'utente non ha scritto dopo il messaggio (`moved` = c'è già un messaggio più recente, pagina precedente);
+ * - `navigate`: resta sempre, è un link.
+ * Un widget `actions` senza più pulsanti sparisce; un selettore senza azione (`action` omessa) il client lo mostra in sola lettura.
+ */
+export function pruneSpentActions<M extends { role: string; widgets: ChatWidget[] }>(messages: M[], pending: Record<string, unknown>, moved = false): M[] {
+  // indice dell'ultimo messaggio dell'utente: i suggerimenti dei messaggi precedenti sono superati
+  let lastUser = -1;
+  messages.forEach((m, i) => {
+    if (m.role === "user") lastUser = i;
+  });
+  return messages.map((m, i) => {
+    if (!m.widgets.length) return m;
+    const answered = moved || lastUser > i;
+    const alive = (a: ChatAction): boolean => (a.action.type === "navigate" ? true : a.action.type === "command" ? Object.prototype.hasOwnProperty.call(pending, a.id) : !answered);
+    const keep = (list: ChatAction[]) => list.filter(alive);
+    const widgets: ChatWidget[] = [];
+    for (const w of m.widgets) {
+      switch (w.type) {
+        case "actions": {
+          const actions = keep(w.actions);
+          if (actions.length) widgets.push({ ...w, actions });
+          break;
+        }
+        case "result_card":
+          widgets.push(w.actions ? { ...w, actions: keep(w.actions) } : w);
+          break;
+        case "transcript":
+        case "interval_picker":
+          widgets.push({ ...w, actions: keep(w.actions) });
+          break;
+        case "recap": {
+          const options = keep(w.mode.options);
+          widgets.push({ ...w, actions: keep(w.actions), mode: options.length === w.mode.options.length ? w.mode : { ...w.mode, editable: false } });
+          break;
+        }
+        case "structure_picker": {
+          if (!w.action || alive(w.action)) widgets.push(w);
+          else {
+            const { action: _spent, ...rest } = w;
+            widgets.push(rest);
+          }
+          break;
+        }
+        case "search_confirm": {
+          if (!w.action || alive(w.action)) widgets.push(w);
+          else {
+            const { action: _spent, ...rest } = w;
+            widgets.push({ ...rest, editable: false, checkbox: { ...w.checkbox, editable: false } });
+          }
+          break;
+        }
+        default:
+          widgets.push(w);
+      }
+    }
+    return { ...m, widgets };
+  });
+}
+
 const optionState = (s: string): ChatResultState =>
   s === "available" || s === "booked" || s === "unavailable" || s === "lost" || s === "external" || s === "pending" || s === "declined" ? s : "unavailable";
 
@@ -383,7 +445,7 @@ export function renderForText(
         }
         if (listed >= 3) lines.push(CLOSING.order);
         lines.push(w.statement, w.checkbox.checked ? CLOSING.modeAuto : CLOSING.modeManual);
-        push([w.action], true);
+        push(w.action ? [w.action] : [], true);
         break;
       }
       case "rows":

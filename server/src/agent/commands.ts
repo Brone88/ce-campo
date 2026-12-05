@@ -1069,6 +1069,16 @@ export async function proposeClosure(
   }
   const [row] = await db.select().from(schema.structures).where(eq(schema.structures.id, p.structure.id));
   const cancelled = preview.bookings ?? [];
+  // la stessa chiusura riproposta (stessa struttura, stesso campo o nessuno, stessi intervalli: es. con il motivo aggiunto)
+  // sostituisce la vecchia; chiusure diverse (un altro campo, altri giorni) restano confermabili
+  const sameRanges = (a: Array<{ from: string; to: string }>) =>
+    a.length === p.ranges.length && a.every((r, i) => r.from === p.ranges[i]!.from.toISOString() && r.to === p.ranges[i]!.to.toISOString());
+  for (const [oldId, q] of Object.entries(t.conv.scope.proposals)) {
+    if (q.kind === "closure" && q.structureId === p.structure.id && (q.fieldId ?? null) === (p.field?.id ?? null) && sameRanges(q.ranges)) {
+      delete t.conv.scope.proposals[oldId];
+      dropConsumed(t, `closure:${oldId}`);
+    }
+  }
   const id = newId();
   const ranges = p.ranges.map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() }));
   t.conv.scope.proposals[id] = {
@@ -1088,9 +1098,12 @@ export async function proposeClosure(
     {
       type: "result_card",
       state: "external",
+      // una chiusura non è un'occupazione esterna: l'etichetta di stato lo dice (lo stato resta per le app già installate)
+      statusLabel: t.c.label.statusClosed,
       title: p.field ? CLOSURE_COPY.titleField : CLOSURE_COPY.title,
       ...(p.field ? { subtitle: p.showName ? `${p.structure.name} · ${p.field.name}` : p.field.name } : p.showName ? { subtitle: p.structure.name } : {}),
       details: [...CLOSURE_COPY.runLines(runs, CLOSURE_COPY.runLine), p.field ? CLOSURE_COPY.onlyField : CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(p.note)],
+      ...(p.note ? {} : { question: CLOSURE_COPY.noteQuestion }),
     },
     { type: "info", text: CLOSURE_COPY.bookingsInfo(cancelled) },
     {
@@ -1179,6 +1192,7 @@ export async function confirmClosure(
   t.widgets.push({
     type: "result_card",
     state: "external",
+    statusLabel: t.c.label.statusClosed,
     title: p.fieldId ? CLOSURE_COPY.doneTitleField : CLOSURE_COPY.doneTitle,
     subtitle: CLOSURE_COPY.doneSubtitle(runs, CLOSURE_COPY.runLine),
     ...(closedField || kept > 0 || n > 0 ? { details: [...(closedField ? [closedField.name] : []), ...(kept > 0 ? [OVERWRITE_COPY.kept(kept)] : n > 0 ? [CLOSURE_COPY.doneBookings(n)] : [])] } : {}),

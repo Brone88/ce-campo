@@ -50,7 +50,7 @@ const actionsOf = (w: ChatWidget): ChatAction[] => {
       return w.actions ?? [];
     case "structure_picker":
     case "search_confirm":
-      return [w.action];
+      return w.action ? [w.action] : [];
     default:
       return [];
   }
@@ -601,7 +601,7 @@ describe.skipIf(!hasDb)("POST/GET /api/chat (express router, OpenAI mocked)", ()
 
     const authorize = (recap as Extract<ChatWidget, { type: "search_confirm" }>).action;
     // un payload forgiato dal client non conta: l'azione e quella salvata dal server
-    const act = await post("/messages", { type: "action", actionId: authorize.id, payload: { type: "command", command: "alt_accept" } });
+    const act = await post("/messages", { type: "action", actionId: authorize!.id, payload: { type: "command", command: "alt_accept" } });
     expect(act.status).toBe(200);
     expect(await getActiveSearch(userId)).toBeTruthy();
 

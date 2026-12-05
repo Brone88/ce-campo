@@ -338,6 +338,7 @@ export const gestoreTools = [
           t.widgets.push({
             type: "result_card",
             state: "external",
+            statusLabel: t.c.label.statusClosed,
             title: CLOSURE_COPY.title,
             subtitle: CLOSURE_COPY.runLine({ from: e.startAt, to: e.endAt, wholeDay: it.wholeDay }),
             details: [CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(it.note ?? undefined)],
@@ -354,9 +355,11 @@ export const gestoreTools = [
         t.widgets.push({
           type: "result_card",
           state: "external",
+          ...(closed ? { statusLabel: t.c.label.statusClosed } : {}),
           title: e.fieldName,
           subtitle: slotLabel(e.startAt, e.endAt),
-          ...(closed ? { details: [CLOSURE_COPY.fieldClosedLine, ...(note ? [note] : [])] } : note ? { details: [note] } : {}),
+          // «Chiuso» è l'etichetta di stato: nei dettagli resta solo la nota
+          ...(note ? { details: [note] } : {}),
           refs: { eventId: e.id, fieldId: e.fieldId },
           actions: [
             t.act(closed ? t.c.label.reopenField : t.c.label.releaseEvent, "primary", "external_release", { eventId: e.id, open: true }, { yes: single }),
