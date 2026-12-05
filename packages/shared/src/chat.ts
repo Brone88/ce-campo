@@ -134,6 +134,14 @@ export const ResultCardWidgetSchema = z.object({
   actions: z.array(ChatActionSchema).optional(),
   /** Come i canali di testo chiamano questa scheda quando ce ne sono piu d'una («Olimpia · Campo 2»): la risposta scritta la sceglie per nome. Non si mostra nell'app. */
   hint: z.string().optional(),
+  /** Aspetto della scheda al posto di quello dello stato: «proposal» = scheda base, «closed» = riempimento grigio dell'esito di una chiusura. */
+  look: z.enum(["proposal", "closed"]).optional(),
+  /** Righe del corpo, una per riga (al posto dei dettagli uniti da «·» quando l'app le conosce). */
+  lines: z.array(z.string()).optional(),
+  /** Conseguenze della conferma (prenotazioni da annullare), in un blocco dentro la scheda. */
+  impact: z.object({ title: z.string(), rows: z.array(z.string()).optional(), foot: z.string().optional() }).optional(),
+  /** Campo di testo nella scheda (motivo facoltativo): il testo scritto viaggia come `input.note` con il tocco del pulsante. */
+  noteInput: z.object({ label: z.string(), placeholder: z.string().optional(), maxLength: z.number().int().positive(), value: z.string().optional() }).optional(),
 });
 
 export const RecapWidgetSchema = z.object({
@@ -215,7 +223,12 @@ export const FieldsWidgetSchema = z.object({
   items: z.array(z.object({ label: z.string(), value: z.string() })),
 });
 
-export const InfoWidgetSchema = z.object({ type: z.literal("info"), text: z.string() });
+export const InfoWidgetSchema = z.object({
+  type: z.literal("info"),
+  text: z.string(),
+  /** La scheda che segue porta già questo testo in `impact`: l'app non lo mostra due volte. */
+  inCard: z.literal(true).optional(),
+});
 
 /** UC02 «Campo / Trascrizione» con «Usa questa richiesta» / «Registra di nuovo». */
 export const TranscriptWidgetSchema = z.object({
@@ -278,6 +291,8 @@ export const ChatActionInputSchema = z
     automatic: z.boolean().optional(),
     /** `structure_picker`: le strutture spuntate, nell'ordine mostrato. */
     structureIds: z.array(z.string().uuid()).optional(),
+    /** `closure_confirm`: il motivo scritto nella scheda (vuoto = nessun motivo). */
+    note: z.string().trim().max(300).optional(),
   })
   .strict();
 export type ChatActionInput = z.infer<typeof ChatActionInputSchema>;

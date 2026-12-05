@@ -304,6 +304,32 @@ describe("widgets", () => {
     expect(r.text).toContain("La prenotazione avverrà in manuale. Va bene?");
   });
 
+  it("proposta di chiusura (#118): la scheda con impact e pulsanti dentro si legge identica alla scheda di prima con info e widget actions", () => {
+    const act = (id: string, label: string, variant: "primary" | "ghost"): ChatAction => ({ id, label, variant, action: { type: "command", command: id === "y" ? "closure_confirm" : "proposal_cancel" } });
+    const pending: Record<string, PendingAction> = {
+      y: { command: "closure_confirm", args: { proposalId: "p" }, createdAt: "", yes: true },
+      n: { command: "proposal_cancel", args: { proposalId: "p" }, createdAt: "", no: true },
+    };
+    const head = { type: "result_card" as const, state: "external" as const, statusLabel: "Chiuso", title: "Chiusura del campo", subtitle: "Campo 1", details: ["Sab 12 dic 2026 · tutto il giorno", "Vale solo per questo campo.", "Motivo per il giocatore: «Chiusura»"], question: "Se vuoi, scrivimi un motivo per i giocatori: è facoltativo, puoi anche confermare così." };
+    const rowsList = ["#CC-7K4M · Campo 1 · Sab 12 dic · 20:00–21:00", "#CC-9ZZZ · Campo 1 · Sab 12 dic · 21:00–22:00"];
+    const infoText = ["In questi orari ci sono 2 prenotazioni:", ...rowsList, "Se confermi le annullo e avviso i giocatori."].join("\n");
+    const buttons = [act("y", "Chiudi il campo", "primary"), act("n", "Annulla", "ghost")];
+    const before = renderForText("", [head, { type: "info", text: infoText }, { type: "actions", actions: buttons }], pending);
+    const now: ChatWidget[] = [
+      { type: "info", text: infoText, inCard: true },
+      { ...head, look: "proposal", lines: ["Sab 12 dic 2026 · tutto il giorno", "Vale solo per questo campo."], impact: { title: "In questi orari ci sono 2 prenotazioni:", rows: rowsList, foot: "Se confermi le annullo e avviso i giocatori." }, noteInput: { label: "Motivo (facoltativo)", placeholder: "Ferie", maxLength: 300 }, actions: buttons },
+    ];
+    for (const w of now) expect(ChatWidgetSchema.safeParse(w).success).toBe(true);
+    const after = renderForText("", now, pending);
+    expect(after.text).toBe(before.text);
+    expect(after.text).toContain("Confermi? Dimmi sì o no.");
+    expect(after.text.match(/In questi orari ci sono 2 prenotazioni:/g)).toHaveLength(1);
+    expect(after.options.map((o) => ({ label: o.label, yes: o.yes, no: o.no, command: o.command }))).toEqual(before.options.map((o) => ({ label: o.label, yes: o.yes, no: o.no, command: o.command })));
+    // senza prenotazioni: solo il titolo
+    const none = renderForText("", [{ type: "info", text: "Nessuna prenotazione in questi orari.", inCard: true }, { ...head, impact: { title: "Nessuna prenotazione in questi orari." }, actions: buttons }], pending);
+    expect(none.text).toBe(renderForText("", [head, { type: "info", text: "Nessuna prenotazione in questi orari." }, { type: "actions", actions: buttons }], pending).text);
+  });
+
   it("an old search_confirm with only `rows` still parses and renders as before", () => {
     const old = {
       type: "search_confirm",
@@ -507,6 +533,20 @@ describe("pruneSpentActions (cronologia PWA)", () => {
     const alive = pruneSpentActions([msg("assistant", [recap])], { m1: 1, m2: 1, go: 1 })[0]!.widgets[0] as Extract<ChatWidget, { type: "recap" }>;
     expect(alive.mode.editable).toBe(true);
     expect(alive.actions).toHaveLength(1);
+  });
+
+  it("scheda di chiusura: dopo la conferma il campo del motivo sparisce, la proposta resta in sola lettura; con il pulsante vivo resta", () => {
+    const card: ChatWidget = {
+      type: "result_card", state: "external", look: "proposal", title: "Chiusura del campo",
+      lines: ["Sab · tutto il giorno"], impact: { title: "Nessuna prenotazione in questi orari." },
+      noteInput: { label: "Motivo (facoltativo)", maxLength: 300 }, actions: [cmd("go"), act("no", { type: "command", command: "proposal_cancel" })],
+    };
+    const live = pruneSpentActions([msg("assistant", [card])], { go: 1, no: 1 })[0]!.widgets[0] as Extract<ChatWidget, { type: "result_card" }>;
+    expect(live.noteInput).toBeDefined();
+    const spent = pruneSpentActions([msg("assistant", [card])], {})[0]!.widgets[0] as Extract<ChatWidget, { type: "result_card" }>;
+    expect(spent).not.toHaveProperty("noteInput");
+    expect(spent.actions).toEqual([]);
+    expect(spent).toMatchObject({ look: "proposal", lines: ["Sab · tutto il giorno"], impact: { title: "Nessuna prenotazione in questi orari." } });
   });
 
   it("structure_picker e search_confirm spenti: `spent` (sola lettura, azione nascosta dall'app); vivi restano uguali", () => {

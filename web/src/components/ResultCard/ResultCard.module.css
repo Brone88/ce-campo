@@ -204,7 +204,7 @@
 .external {
   --card-rule: var(--color-external-text);
 
-  background: repeating-linear-gradient(135deg, var(--color-external-bg), var(--color-external-bg) 6px, var(--color-bg) 6px, var(--color-bg) 12px);
+  background: var(--color-external-bg);
   color: var(--color-external-text);
 }
 
@@ -212,6 +212,36 @@
 .external .field,
 .external .meta {
   color: inherit;
+}
+
+/* Righe del corpo: una per riga, al posto dei dettagli uniti da « · ». */
+.lines {
+  margin-top: var(--space-3);
+  font-size: var(--font-size-md);
+}
+
+/* Conseguenze della conferma (prenotazioni da annullare): il riempimento sta sul blocco, le righe restano trasparenti. */
+.impact {
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-section);
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.impactTitle {
+  font-weight: 700;
+}
+
+.impactFoot {
+  color: var(--color-muted);
+}
+
+/* Esito di una chiusura: lo stesso riempimento di «Chiuso» nel Calendario. */
+.closed {
+  background: var(--color-disabled-bg);
 }
 
 .conflict {

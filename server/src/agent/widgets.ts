@@ -149,9 +149,19 @@ export function pruneSpentActions<M extends { role: string; widgets: ChatWidget[
           if (actions.length) widgets.push({ ...w, actions });
           break;
         }
-        case "result_card":
-          widgets.push(w.actions ? { ...w, actions: keep(w.actions) } : w);
+        case "result_card": {
+          if (!w.actions) {
+            widgets.push(w);
+            break;
+          }
+          const actions = keep(w.actions);
+          // il campo del motivo serve solo finché c'è un pulsante di comando da premere: poi la scheda resta in sola lettura
+          if (w.noteInput && !actions.some((a) => a.action.type === "command")) {
+            const { noteInput: _spent, ...rest } = w;
+            widgets.push({ ...rest, actions });
+          } else widgets.push({ ...w, actions });
           break;
+        }
         case "transcript":
         case "interval_picker":
           widgets.push({ ...w, actions: keep(w.actions) });
@@ -379,10 +389,18 @@ export function renderForText(
         }
         if (w.note) lines.push(w.note);
         if (w.question) lines.push(w.question);
+        // le conseguenze della conferma stanno nella scheda: sui canali di testo si leggono dopo la domanda, come l'info che le ripete
+        if (w.impact) {
+          const impactText = [w.impact.title, ...(w.impact.rows ?? []), ...(w.impact.foot ? [w.impact.foot] : [])].join("\n");
+          lines.push(impactText);
+          lastInfo = impactText;
+        }
         // il codice della prenotazione della scheda: nomina le conferme che le seguono (due «Annulla la prenotazione»)
         const detailCode = (w.details ?? []).find((d) => /^#[A-Za-z0-9]/.test(d));
         if (detailCode) lastInfo = detailCode;
-        const hint = w.actions?.length ? cardHintOf(w, pending) : undefined;
+        // una conferma con le conseguenze nella scheda si nomina dal codice della prenotazione, come quando i pulsanti erano a parte
+        const impactCode = w.impact && w.actions?.some((a) => polarityOf(pending[a.id]) === "yes") ? lastInfo.match(/#[A-Za-z0-9][\w-]*/)?.[0] : undefined;
+        const hint = w.actions?.length ? (cardHintOf(w, pending) ?? impactCode) : undefined;
         const card: Card | undefined = hint ? { hint, time: hhmmIn(w.subtitle), opts: [] } : undefined;
         if (card) cards.push(card);
         const isPrinted = !!(w.hint || w.refs?.searchId || w.refs?.checkId || w.refs?.eventId);
@@ -448,6 +466,8 @@ export function renderForText(
         for (const i of w.items) lines.push(`${i.label}: ${i.value}`);
         break;
       case "info":
+        // la scheda che segue porta questo testo in `impact`: lo stampa lei, dopo la sua domanda
+        if (w.inCard) break;
         lines.push(w.text);
         lastInfo = w.text;
         break;

@@ -643,6 +643,111 @@ describe.skipIf(!hasDb)("the agent lists the bookings and asks before overwritin
       await x.cw.cleanup();
     });
 
+    /** Scheda di chiusura ridisegnata (#118): le conseguenze, il motivo e i pulsanti stanno nella scheda. */
+    describe("#118: scheda di chiusura con il motivo dentro", () => {
+      type Card = Extract<ChatWidget, { type: "result_card" }>;
+      const widgetsOf = (r: TurnResult) => r.messages.flatMap((m) => m.widgets);
+      const cardOf = (r: TurnResult) => widgetsOf(r).find((w): w is Card => w.type === "result_card");
+      const closeAgain = (id: unknown) =>
+        fakeOpenAI([
+          () => ({ calls: [{ name: "close_structure", args: { proposal_id: id } }] }),
+          () => ({ text: "Fatto." }),
+        ]);
+
+      it("widget della proposta: info nella scheda, scheda con look, righe, impatto, campo del motivo e pulsanti; nessun widget actions", async () => {
+        const x = await scopeScene({ field_id: "Campo B" });
+        const ws = widgetsOf(x.r);
+        expect(ws.map((w) => w.type)).toEqual(["info", "result_card"]);
+        expect(ws[0]).toMatchObject({ type: "info", inCard: true });
+        const card = cardOf(x.r)!;
+        expect(card).toMatchObject({ state: "external", look: "proposal", statusLabel: "Chiuso", title: "Chiusura del campo" });
+        expect(card.lines).toHaveLength(2);
+        expect(card.lines!.at(-1)).toBe("Vale solo per questo campo.");
+        expect(card.impact).toMatchObject({ title: "In questi orari c'è una prenotazione:", foot: "Se confermi la annullo e avviso il giocatore." });
+        expect(card.impact!.rows).toHaveLength(1);
+        expect(card.noteInput).toEqual({ label: "Motivo (facoltativo)", placeholder: "Ferie", maxLength: 300 });
+        expect(card.actions!.map((a) => a.label)).toEqual(["Chiudi il campo", "Annulla"]);
+        // le app già installate leggono ancora dettagli e domanda
+        expect(card.details).toContain("Motivo per il giocatore: «Chiusura»");
+        expect(card.question).toBeDefined();
+        await x.cw.cleanup();
+      });
+
+      it("senza prenotazioni: solo il titolo «Nessuna prenotazione in questi orari.»", async () => {
+        const x = await scopeScene({ field_id: "Campo B" }, 2);
+        await db.update(schema.bookings).set({ status: "CANCELLED" }).where(eq(schema.bookings.id, x.b2!.b.id));
+        fakeOpenAI([
+          () => ({ calls: [{ name: "close_structure", args: { days: [{ date: dateOf(day - 1) }], field_id: "Campo B" } }] }),
+          () => ({ text: "ok" }),
+        ]);
+        const r = await x.turn({ text: "chiudi" });
+        expect(cardOf(r)!.impact).toEqual({ title: "Nessuna prenotazione in questi orari." });
+        await x.cw.cleanup();
+      });
+
+      it("il motivo dato in chat precompila il campo (noteInput.value)", async () => {
+        const x = await scopeScene({ field_id: "Campo B", note: "Ferie" });
+        expect(cardOf(x.r)!.noteInput).toMatchObject({ value: "Ferie" });
+        expect(cardOf(x.r)!.question).toBeUndefined();
+        await x.cw.cleanup();
+      });
+
+      const confirmWith = async (args: Record<string, unknown>, input: Record<string, unknown> | undefined) => {
+        const x = await scopeScene(args);
+        const r2 = await x.turn({ actionId: find(x.r, "Chiudi il campo").id, ...(input ? { input } : {}) });
+        const [ev] = await eventsOf(x.f2!.id);
+        return { x, r2, ev };
+      };
+
+      it("il tocco con input.note chiude con quel motivo (vince su quello della proposta), e la scheda finale lo mostra", async () => {
+        if (channel !== "pwa") return;
+        const { x, r2, ev } = await confirmWith({ field_id: "Campo B", note: "Ferie" }, { note: "Manutenzione" });
+        expect(ev!.kind).toBe("closed");
+        expect(ev!.note).toBe("Manutenzione");
+        const done = cardOf(r2)!;
+        expect(done).toMatchObject({ look: "closed", title: "Campo chiuso" });
+        expect(done.details).toContain("Motivo per il giocatore: «Manutenzione»");
+        const notice = await db.select().from(schema.bookings).where(eq(schema.bookings.id, x.b2!.b.id));
+        expect(notice[0]!.status).toBe("CANCELLED");
+        await x.cw.cleanup();
+      });
+
+      it("il tocco con input.note vuoto: nessun motivo (predefinito «Chiusura»), anche se la proposta ne aveva uno; la scheda finale non ha la riga del motivo", async () => {
+        if (channel !== "pwa") return;
+        const { x, r2, ev } = await confirmWith({ field_id: "Campo B", note: "Ferie" }, { note: "" });
+        expect(ev!.kind).toBe("closed");
+        expect(ev!.note ?? null).toBeNull();
+        expect(cardOf(r2)).toMatchObject({ look: "closed" });
+        expect((cardOf(r2)!.details ?? []).some((d) => d.startsWith("Motivo per il giocatore"))).toBe(false);
+        await x.cw.cleanup();
+      });
+
+      it("il tocco senza input (app vecchia): usa il motivo della proposta", async () => {
+        if (channel !== "pwa") return;
+        const { x, ev, r2 } = await confirmWith({ field_id: "Campo B", note: "Ferie" }, undefined);
+        expect(ev!.note).toBe("Ferie");
+        expect(cardOf(r2)!.details).toContain("Motivo per il giocatore: «Ferie»");
+        await x.cw.cleanup();
+      });
+
+      it("senza motivo né input: esito senza riga del motivo", async () => {
+        if (channel !== "pwa") return;
+        const { x, ev, r2 } = await confirmWith({ field_id: "Campo B" }, undefined);
+        expect(ev!.note ?? null).toBeNull();
+        expect((cardOf(r2)!.details ?? []).some((d) => d.startsWith("Motivo per il giocatore"))).toBe(false);
+        await x.cw.cleanup();
+      });
+
+      it("testo (WhatsApp, Telegram): «sì» chiude con i pulsanti nella scheda", async () => {
+        if (channel === "pwa") return;
+        const x = await scopeScene({ field_id: "Campo B" });
+        closeAgain(x.out.proposal_id);
+        await x.turn({ text: "sì, chiudi il campo" });
+        expect((await eventsOf(x.f2!.id)).map((e) => e.kind)).toEqual(["closed"]);
+        await x.cw.cleanup();
+      });
+    });
+
     it("#118: due chiusure diverse nello stesso turno (campo A e campo B) restano confermabili entrambe", async () => {
       const cw = new World();
       const d = day++;

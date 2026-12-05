@@ -1094,20 +1094,22 @@ export async function proposeClosure(
   };
   const runs = groupRuns(p.ranges, row ?? { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" });
   if (p.changed) t.widgets.push({ type: "info", text: CLOSURE_COPY.bookingsChanged });
+  // le conseguenze stanno nella scheda (`impact`); l'info che le ripete resta per le app già installate e i canali di testo
   t.widgets.push(
+    { type: "info", text: CLOSURE_COPY.bookingsInfo(cancelled), inCard: true },
     {
       type: "result_card",
       state: "external",
+      look: "proposal",
       // una chiusura non è un'occupazione esterna: l'etichetta di stato lo dice (lo stato resta per le app già installate)
       statusLabel: t.c.label.statusClosed,
       title: p.field ? CLOSURE_COPY.titleField : CLOSURE_COPY.title,
       ...(p.field ? { subtitle: p.showName ? `${p.structure.name} · ${p.field.name}` : p.field.name } : p.showName ? { subtitle: p.structure.name } : {}),
       details: [...CLOSURE_COPY.runLines(runs, CLOSURE_COPY.runLine), p.field ? CLOSURE_COPY.onlyField : CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(p.note)],
       ...(p.note ? {} : { question: CLOSURE_COPY.noteQuestion }),
-    },
-    { type: "info", text: CLOSURE_COPY.bookingsInfo(cancelled) },
-    {
-      type: "actions",
+      lines: [...CLOSURE_COPY.runLines(runs, CLOSURE_COPY.runLine), p.field ? CLOSURE_COPY.onlyField : CLOSURE_COPY.allFields],
+      impact: CLOSURE_COPY.bookingsImpact(cancelled),
+      noteInput: { label: CLOSURE_COPY.noteLabel, placeholder: CLOSURE_COPY.notePlaceholder, maxLength: 300, ...(p.note ? { value: p.note } : {}) },
       actions: [
         t.act(p.field ? CLOSURE_COPY.confirmButtonField : CLOSURE_COPY.confirmButton, "primary", "closure_confirm", { proposalId: id }, { yes: true }),
         t.act(t.c.label.cancel, "ghost", "proposal_cancel", { proposalId: id }, { no: true }),
@@ -1131,13 +1133,15 @@ export async function proposeClosure(
 export async function confirmClosure(
   t: TurnCtx,
   proposalId: string,
-  opts: { skipBooked?: boolean } = {},
+  opts: { skipBooked?: boolean; note?: string } = {},
 ): Promise<{ ok: boolean; text: string; nothingToClose?: boolean; nothingLeft?: boolean; reproposed?: Extract<ClosureProposeResult, { status: "confirmation_requested" }> }> {
   const stale = { ok: false, text: t.c.text.stale };
   const p = t.conv.scope.proposals[proposalId];
   if (!p || p.kind !== "closure") return stale;
   const denied = overwriteAuth(t, `closure:${proposalId}`, p, opts.skipBooked === true);
   if (denied) return stale;
+  // il motivo scritto nella scheda vince su quello della proposta (vuoto = nessun motivo); resta nella proposta per una nuova scheda
+  if (opts.note !== undefined) p.note = opts.note || undefined;
   const r = await t.meter.domain(() =>
     closeStructure({
       structureId: p.structureId,
@@ -1194,8 +1198,12 @@ export async function confirmClosure(
     state: "external",
     statusLabel: t.c.label.statusClosed,
     title: p.fieldId ? CLOSURE_COPY.doneTitleField : CLOSURE_COPY.doneTitle,
-    subtitle: CLOSURE_COPY.doneSubtitle(runs, CLOSURE_COPY.runLine),
-    ...(closedField || kept > 0 || n > 0 ? { details: [...(closedField ? [closedField.name] : []), ...(kept > 0 ? [OVERWRITE_COPY.kept(kept)] : n > 0 ? [CLOSURE_COPY.doneBookings(n)] : [])] } : {}),
+    look: "closed",
+    // il campo come sottotitolo, poi una riga per voce (l'app nuova legge `lines`, i canali di testo e le app vecchie `details`)
+    ...(() => {
+      const rows = [CLOSURE_COPY.doneSubtitle(runs, CLOSURE_COPY.runLine), ...(p.note ? [CLOSURE_COPY.reasonLine(p.note)] : []), ...(kept > 0 ? [OVERWRITE_COPY.kept(kept)] : n > 0 ? [CLOSURE_COPY.doneBookings(n)] : [])];
+      return { ...(closedField ? { subtitle: closedField.name } : {}), details: rows, lines: rows };
+    })(),
     ...(anyField ? { actions: [t.navAction(t.c.label.viewEvent, `calendar:${anyField.id}:${p.ranges[0]!.from}`)] } : {}),
   });
   note(t, `Il gestore ha chiuso ${closedField ? closedField.name : "la struttura"}. Prenotazioni annullate: ${n}${kept > 0 ? `; lasciate valide: ${kept}` : ""}.`);
@@ -1856,7 +1864,7 @@ export async function executeCommand(
       return { text: "Dimmi quale evento vuoi liberare." };
     case "closure_confirm":
       // la nuova proposta porta da se la frase «le prenotazioni sono cambiate» (widget prima della scheda): il testo non la ripete
-      return confirmClosure(t, s("proposalId")).then((r) => ({ text: r.reproposed ? "" : r.text, done: r.ok }));
+      return confirmClosure(t, s("proposalId"), { note: extra.input?.note }).then((r) => ({ text: r.reproposed ? "" : r.text, done: r.ok }));
     case "delegation_confirm": {
       const p = t.conv.scope.proposals[s("proposalId")];
       // il pulsante di una proposta vecchia non apre nulla: la scheda nuova chiede di nuovo

@@ -7,7 +7,7 @@ import type { ChatAction, ChatActionInput, ChatWidget } from "@cecampo/shared";
 import { useCopy } from "../../lib/useCopy";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { CheckField } from "../../components/CheckField/CheckField";
-import { FieldBox } from "../../components/FieldBox/FieldBox";
+import { FieldBox, FieldTextarea } from "../../components/FieldBox/FieldBox";
 import { RadioChoice, RadioChoiceGroup } from "../../components/RadioChoice/RadioChoice";
 import { InfoTip } from "../../components/InfoTip/InfoTip";
 import { StructureList, type StructureListItem } from "../../components/StructureList/StructureList";
@@ -179,6 +179,8 @@ type ResultCardWidget = Extract<ChatWidget, { type: "result_card" }>;
  */
 function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widget: ResultCardWidget }) {
   const t = useCopy();
+  // il motivo scritto nella scheda di chiusura: parte dal motivo già dato in chat e viaggia con il tocco del pulsante
+  const [note, setNote] = useState(widget.noteInput?.value ?? "");
   const live = useLiveSearchOption(widget.refs);
   const structureId = widget.refs?.structureId;
   // la scheda di una prenotazione finita non mostra più avvisi; le altre dipendono dallo stato (anche quello vivo)
@@ -214,15 +216,28 @@ function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widg
       statusLabel={statusLabel}
       progress={progress ? { label: progress } : undefined}
       note={card.note}
-      question={card.question}
+      // la scheda nuova (con `lines`) ha il campo del motivo: la domanda è per i canali di testo e le app vecchie, anche dopo l'uso
+      question={card.lines ? undefined : card.question}
       title={card.title}
       field={card.subtitle}
-      dateTime={card.details?.join(" · ")}
+      dateTime={card.lines ? undefined : card.details?.join(" · ")}
+      look={card.look}
+      lines={card.lines}
+      impact={card.impact}
+      form={
+        card.noteInput && (
+          <FieldBox label={card.noteInput.label} disabled={disabled}>
+            {(id) => (
+              <FieldTextarea id={id} maxLength={card.noteInput!.maxLength} placeholder={card.noteInput!.placeholder} value={note} disabled={disabled} onChange={(e) => setNote(e.target.value)} />
+            )}
+          </FieldBox>
+        )
+      }
       price={card.priceCents !== undefined ? euro(card.priceCents) : undefined}
       visual={card.visual}
       notices={notices}
     >
-      {showActions && card.actions && card.actions.length > 0 && <ActionList actions={card.actions} onAction={(a, i) => onAction(a, i, widget.refs)} disabled={disabled} />}
+      {showActions && card.actions && card.actions.length > 0 && <ActionList actions={card.actions} onAction={(a, i) => onAction(a, i, widget.refs)} input={card.noteInput ? { note } : undefined} disabled={disabled} />}
     </ResultCard>
   );
 }
@@ -290,6 +305,8 @@ export function WidgetView({ widget, onAction, disabled }: WidgetViewProps) {
       );
 
     case "info":
+      // la scheda che segue porta già questo testo nel suo blocco delle conseguenze
+      if (widget.inCard) return null;
       return <InfoNote>{widget.text}</InfoNote>;
 
     case "transcript":

@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { AppConfig, ChatWidget } from "@cecampo/shared";
+import type { AppConfig, ChatAction, ChatWidget } from "@cecampo/shared";
 import { ToastProvider } from "../components/Toast/Toast";
 import { StaticConfigProvider } from "../config/ConfigProvider";
 import { Account } from "../pages/player/Account";
@@ -122,6 +122,90 @@ describe("WidgetView: ogni tipo di widget", () => {
     const onAction = vi.fn();
     renderApp(<WidgetView widget={widget} onAction={onAction} />);
     expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  describe("scheda di chiusura (#118)", () => {
+    const go: ChatAction = { id: "go", label: "Chiudi il campo", variant: "primary", action: { type: "command", command: "closure_confirm" } };
+    const no: ChatAction = { id: "no", label: "Annulla", variant: "ghost", action: { type: "command", command: "proposal_cancel" } };
+    const proposal = (over: Record<string, unknown> = {}): ChatWidget => ({
+      type: "result_card",
+      state: "external",
+      look: "proposal",
+      statusLabel: "Chiuso",
+      title: "Chiusura del campo",
+      subtitle: "Campo 1",
+      details: ["Sab 12 dic 2026 · tutto il giorno", "Vale solo per questo campo.", "Motivo per il giocatore: «Chiusura»"],
+      question: "Se vuoi, scrivimi un motivo per i giocatori: è facoltativo, puoi anche confermare così.",
+      lines: ["Sab 12 dic 2026 · tutto il giorno", "Vale solo per questo campo."],
+      impact: { title: "In questi orari c'è una prenotazione:", rows: ["#CC-7K4M · Campo 1"], foot: "Se confermi la annullo e avviso il giocatore." },
+      noteInput: { label: "Motivo (facoltativo)", placeholder: "Ferie", maxLength: 300 },
+      actions: [go, no],
+      ...over,
+    } as ChatWidget);
+
+    test("righe, conseguenze, campo del motivo e pulsanti nella scheda; dettagli e domanda nascosti", () => {
+      renderApp(<WidgetView widget={proposal()} onAction={vi.fn()} />);
+      expect(screen.getByText("Vale solo per questo campo.")).toBeInTheDocument();
+      expect(screen.getByText("In questi orari c'è una prenotazione:")).toBeInTheDocument();
+      expect(screen.getByLabelText("Motivo (facoltativo)")).toHaveAttribute("placeholder", "Ferie");
+      expect(screen.getByLabelText("Motivo (facoltativo)")).toHaveAttribute("maxlength", "300");
+      expect(screen.getByRole("button", { name: "Chiudi il campo" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Annulla" })).toBeInTheDocument();
+      expect(screen.queryByText(/Motivo per il giocatore/)).toBeNull();
+      expect(screen.queryByText(/Se vuoi, scrivimi un motivo/)).toBeNull();
+      expect(screen.getByText("Chiuso")).toBeInTheDocument();
+    });
+
+    test("il campo parte dal motivo già dato in chat e il tocco manda quello scritto dall'utente", () => {
+      const onAction = vi.fn();
+      renderApp(<WidgetView widget={proposal({ noteInput: { label: "Motivo (facoltativo)", maxLength: 300, value: "Ferie" } })} onAction={onAction} />);
+      const box = screen.getByLabelText("Motivo (facoltativo)") as HTMLTextAreaElement;
+      expect(box.value).toBe("Ferie");
+      fireEvent.change(box, { target: { value: "Manutenzione" } });
+      fireEvent.click(screen.getByRole("button", { name: "Chiudi il campo" }));
+      expect(onAction).toHaveBeenCalledWith(go, { note: "Manutenzione" }, undefined);
+    });
+
+    test("campo svuotato: il tocco manda note vuota; durante l'invio il campo è disabilitato", () => {
+      const onAction = vi.fn();
+      const { unmount } = renderApp(<WidgetView widget={proposal({ noteInput: { label: "Motivo (facoltativo)", maxLength: 300, value: "Ferie" } })} onAction={onAction} />);
+      fireEvent.change(screen.getByLabelText("Motivo (facoltativo)"), { target: { value: "" } });
+      fireEvent.click(screen.getByRole("button", { name: "Chiudi il campo" }));
+      expect(onAction).toHaveBeenCalledWith(go, { note: "" }, undefined);
+      unmount();
+      renderApp(<WidgetView widget={proposal()} onAction={onAction} disabled />);
+      expect(screen.getByLabelText("Motivo (facoltativo)")).toBeDisabled();
+    });
+
+    test("l'info con inCard non si mostra; senza inCard sì", () => {
+      const { unmount } = renderApp(<WidgetView widget={{ type: "info", text: "In questi orari c'è una prenotazione:", inCard: true }} onAction={vi.fn()} />);
+      expect(screen.queryByText("In questi orari c'è una prenotazione:")).toBeNull();
+      unmount();
+      renderApp(<WidgetView widget={{ type: "info", text: "In questi orari c'è una prenotazione:" }} onAction={vi.fn()} />);
+      expect(screen.getByText("In questi orari c'è una prenotazione:")).toBeInTheDocument();
+    });
+
+    test("scheda di un'app vecchia (senza lines né noteInput): dettagli e domanda come prima, nessun campo", () => {
+      renderApp(<WidgetView widget={proposal({ look: undefined, lines: undefined, impact: undefined, noteInput: undefined })} onAction={vi.fn()} />);
+      expect(screen.getByText(/Motivo per il giocatore/)).toBeInTheDocument();
+      expect(screen.getByText(/Se vuoi, scrivimi un motivo/)).toBeInTheDocument();
+      expect(screen.queryByLabelText("Motivo (facoltativo)")).toBeNull();
+    });
+
+    test("esito: look closed, dettagli con il motivo scritto", () => {
+      const rows = ["Sab 12 dic 2026 · tutto il giorno", "Motivo per il giocatore: «Manutenzione»"];
+      renderApp(<WidgetView widget={{ type: "result_card", state: "external", look: "closed", statusLabel: "Chiuso", title: "Campo chiuso", subtitle: "Campo 1", details: rows, lines: rows }} onAction={vi.fn()} />);
+      expect(screen.getByRole("article").className).toMatch(/closed/);
+      expect(screen.getByText("Campo 1")).toBeInTheDocument();
+      // una riga per voce, non unite con « · »
+      expect(screen.getByText("Motivo per il giocatore: «Manutenzione»")).toBeInTheDocument();
+    });
+
+    test("proposta già usata (noteInput tolto dalla cronologia): né campo né domanda in sola lettura", () => {
+      renderApp(<WidgetView widget={proposal({ noteInput: undefined, actions: undefined })} onAction={vi.fn()} />);
+      expect(screen.queryByLabelText("Motivo (facoltativo)")).toBeNull();
+      expect(screen.queryByText(/Se vuoi, scrivimi un motivo/)).toBeNull();
+    });
   });
 
   test("recap in chat: con visual mostra foto o segnaposto e il numero; senza, il numero di sempre", () => {

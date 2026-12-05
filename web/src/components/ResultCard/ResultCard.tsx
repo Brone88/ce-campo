@@ -21,6 +21,14 @@ export interface ResultCardProps {
   note?: string;
   /** Domanda sotto la card, in grassetto. */
   question?: string;
+  /** Aspetto al posto di quello dello stato: «proposal» = card base, «closed» = esito di una chiusura (riempimento grigio). */
+  look?: "proposal" | "closed";
+  /** Righe del corpo, una per riga. */
+  lines?: string[];
+  /** Conseguenze della conferma: titolo in grassetto, una riga per voce, chiusa in tono attenuato. */
+  impact?: { title: string; rows?: string[]; foot?: string };
+  /** Campo da compilare nel piede, prima dei pulsanti. */
+  form?: ReactNode;
   /** Avvisi attivi della struttura o del campo: solo negli stati in cui la card è ancora una proposta o una prenotazione. */
   notices?: Notice[];
   /** Contatto con la struttura in corso: etichetta sopra una barra indeterminata, in fondo al corpo della card. */
@@ -32,17 +40,20 @@ export interface ResultCardProps {
 /** Stati in cui la card mostra gli avvisi: chi la legge deve ancora decidere o giocare. */
 export const NOTICE_STATES: ReadonlySet<ViewOptionState> = new Set<ViewOptionState>(["pending", "available", "booked", "conflict"]);
 
-export function ResultCard({ state, title, field, dateTime, price, statusLabel, note, question, visual, notices, progress, children }: ResultCardProps) {
+export function ResultCard({ state, title, field, dateTime, price, statusLabel, note, question, visual, look, lines, impact, form, notices, progress, children }: ResultCardProps) {
   const t = useCopy();
   const noticeList = notices && notices.length > 0 && NOTICE_STATES.has(state) && (
     <div className={styles.notices}>
       <NoticeList notices={notices} max={3} />
     </div>
   );
-  const foot = (note || question || children) && (
+  // con `look` l'aspetto non viene dallo stato
+  const tone = look ? look === "closed" && styles.closed : styles[state];
+  const foot = (note || question || form || children) && (
     <div className={styles.foot}>
       {note && <p className={styles.note}>{note}</p>}
       {question && <p className={styles.question}>{question}</p>}
+      {form}
       {children && <div className={styles.actions}>{children}</div>}
     </div>
   );
@@ -56,6 +67,20 @@ export function ResultCard({ state, title, field, dateTime, price, statusLabel, 
           {dateTime && <span className={styles.part}>{dateTime}</span>}
           {price && <span className={styles.part}>{price}</span>}
         </p>
+      )}
+      {lines && lines.length > 0 && (
+        <div className={styles.lines}>
+          {lines.map((l, i) => (
+            <p key={i}>{l}</p>
+          ))}
+        </div>
+      )}
+      {impact && (
+        <div className={styles.impact}>
+          <p className={styles.impactTitle}>{impact.title}</p>
+          {impact.rows?.map((r, i) => <p key={i}>{r}</p>)}
+          {impact.foot && <p className={styles.impactFoot}>{impact.foot}</p>}
+        </div>
       )}
       {progress && (
         <div className={styles.contact}>
@@ -71,7 +96,7 @@ export function ResultCard({ state, title, field, dateTime, price, statusLabel, 
   );
   if (!visual) {
     return (
-      <article className={cx(styles.card, styles[state])} data-state={state}>
+      <article className={cx(styles.card, tone)} data-state={state}>
         {body}
         {noticeList}
         {foot}
@@ -79,7 +104,7 @@ export function ResultCard({ state, title, field, dateTime, price, statusLabel, 
     );
   }
   return (
-    <article className={cx(styles.card, styles.withVisual, styles[state])} data-state={state}>
+    <article className={cx(styles.card, styles.withVisual, tone)} data-state={state}>
       <div className={styles.head}>
         <FieldVisual variant="card" className={styles.visual} footballType={visual.footballType} photoUrl={visual.photoUrl} />
         <div className={styles.body}>{body}</div>

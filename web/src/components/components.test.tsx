@@ -60,6 +60,39 @@ describe("ResultCard", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  test("righe, conseguenze e campo del piede (#118): una riga per voce, il blocco con titolo e chiusa, il campo prima dei pulsanti", () => {
+    renderWithApp(
+      <ResultCard
+        state="external"
+        look="proposal"
+        title="Chiusura del campo"
+        lines={["Sab 12 dic 2026 · tutto il giorno", "Vale solo per questo campo."]}
+        impact={{ title: "In questi orari c'è una prenotazione:", rows: ["#CC-7K4M · Campo 1"], foot: "Se confermi la annullo e avviso il giocatore." }}
+        form={<input aria-label="Motivo" />}
+      >
+        <button type="button">Chiudi il campo</button>
+      </ResultCard>,
+    );
+    const article = screen.getByRole("article");
+    expect(screen.getByText("Sab 12 dic 2026 · tutto il giorno").tagName).toBe("P");
+    expect(screen.getByText("Vale solo per questo campo.").tagName).toBe("P");
+    expect(screen.getByText("In questi orari c'è una prenotazione:")).toBeInTheDocument();
+    expect(screen.getByText("#CC-7K4M · Campo 1")).toBeInTheDocument();
+    expect(screen.getByText("Se confermi la annullo e avviso il giocatore.")).toBeInTheDocument();
+    const field = screen.getByLabelText("Motivo");
+    const button = screen.getByRole("button", { name: "Chiudi il campo" });
+    expect(field.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(article.className).not.toMatch(/external/);
+  });
+
+  test("con look l'aspetto non viene dallo stato: «closed» ha la classe dell'esito, «proposal» nessuna", () => {
+    const { unmount } = renderWithApp(<ResultCard state="external" look="closed" title="Campo chiuso" />);
+    expect(screen.getByRole("article").className).toMatch(/closed/);
+    unmount();
+    renderWithApp(<ResultCard state="external" title="Occupato" />);
+    expect(screen.getByRole("article").className).toMatch(/external/);
+  });
+
   test("rifiutato dal giocatore: etichetta «Rifiutato»", () => {
     renderWithApp(<ResultCard state="declined" title="Titolo" />);
     expect(screen.getByText("Rifiutato")).toBeInTheDocument();

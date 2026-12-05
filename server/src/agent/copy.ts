@@ -24,6 +24,15 @@ export interface OverwriteBooking {
 }
 const bookingLine = (b: OverwriteBooking) => `#${b.code} · ${b.fieldName} · ${slotLabel(b.startAt, b.endAt)}`;
 
+/** I pezzi della domanda sulle prenotazioni: l'app li mette nel blocco della scheda (titolo, una riga per prenotazione, chiusa). */
+function overwriteParts(list: OverwriteBooking[], scope: "slot" | "closure"): { head: string; rows: string[]; ask: string } {
+  const where = scope === "closure" ? "In questi orari" : "In questo orario";
+  const one = list.length === 1;
+  const head = one ? `${where} c'è una prenotazione:` : `${where} ci sono ${list.length} prenotazioni:`;
+  const ask = one ? "Se confermi la annullo e avviso il giocatore." : "Se confermi le annullo e avviso i giocatori.";
+  return { head, rows: OVERWRITE_COPY.lines(list), ask };
+}
+
 /**
  * Le prenotazioni che una modifica sovrascriverebbe (Trello #103): lo stesso elenco su app, WhatsApp e Telegram.
  * T1-T6 approvati; si cambiano solo qui.
@@ -36,11 +45,8 @@ export const OVERWRITE_COPY = {
   },
   /** T1 (un orario) e T2 («In questi orari…»). Nessuna riga che suggerisce di lasciare le prenotazioni: la risposta parziale si capisce lo stesso. */
   question(list: OverwriteBooking[], scope: "slot" | "closure"): string {
-    const where = scope === "closure" ? "In questi orari" : "In questo orario";
-    const one = list.length === 1;
-    const head = one ? `${where} c'è una prenotazione:` : `${where} ci sono ${list.length} prenotazioni:`;
-    const ask = one ? "Se confermi la annullo e avviso il giocatore." : "Se confermi le annullo e avviso i giocatori.";
-    return [head, ...OVERWRITE_COPY.lines(list), ask].join("\n");
+    const { head, rows, ask } = overwriteParts(list, scope);
+    return [head, ...rows, ask].join("\n");
   },
   /** T3 (testo gia in uso): dopo una scrittura che ha annullato le prenotazioni. */
   cancelled: (n: number) =>
@@ -94,6 +100,15 @@ export const CLOSURE_COPY = {
   noBookings: "Nessuna prenotazione in questi orari.",
   /** T2: l'elenco con codice, campo e orario di ogni prenotazione. */
   bookingsInfo: (list: OverwriteBooking[]) => (list.length === 0 ? CLOSURE_COPY.noBookings : OVERWRITE_COPY.question(list, "closure")),
+  /** Il blocco «conseguenze» della scheda: lo stesso testo di `bookingsInfo`, a pezzi. */
+  bookingsImpact(list: OverwriteBooking[]): { title: string; rows?: string[]; foot?: string } {
+    if (list.length === 0) return { title: CLOSURE_COPY.noBookings };
+    const { head, rows, ask } = overwriteParts(list, "closure");
+    return { title: head, rows, foot: ask };
+  },
+  /** Il campo del motivo nella scheda: stessi testi del dialog di chiusura del Calendario. */
+  noteLabel: "Motivo (facoltativo)",
+  notePlaceholder: "Ferie",
   reopenButton: "Rendi disponibile la struttura",
   reopenTitle: "Struttura di nuovo disponibile",
   reopenInfo: "Le prenotazioni annullate con la chiusura restano annullate.",
@@ -398,7 +413,7 @@ export function systemPrompt(
     "Parli con il gestore di una o più strutture. Capisci comandi in linguaggio naturale: occupazioni esterne, liberazioni, domande sul calendario, verifiche di disponibilità, slot da segnare disponibili.",
     "Per un’occupazione esterna proponi prima l’interpretazione (record_external_event), poi attendi la conferma del gestore. Non registrare mai direttamente.",
     "Frasi colloquiali come «hanno prenotato il campo B», «il 2 è occupato», «l’ho dato a Marco» indicano un’occupazione esterna: campo e orario possono venire dal contesto della conversazione (per esempio l’orario appena letto con free_slots_query); se sono ambigui chiedi quale. Se c’è una verifica in attesa (le trovi nel contesto) per quell’orario e il campo nominato è l’UNICO campo di quella verifica, la frase è la risposta NO: answer_check no con l’intervallo. Se la verifica riguarda anche altri campi, non rispondere NO (li segneresti tutti occupati): usa record_external_event solo sul campo nominato, oppure chiedi. Senza verifiche usa record_external_event (proposta e conferma, come sopra). Non dire mai di aver segnato, registrato, inviato o liberato qualcosa se lo strumento non ha confermato l’esito (status done, applied o sent): con una proposta in attesa di’ che aspetti la conferma. Descrivi il calendario con le stesse etichette delle schede: «Da verificare» non è «Disponibile».",
-    "Quando il gestore chiede una chiusura usa close_structure. Una chiusura può essere di un solo campo o di tutta la struttura. Se il gestore ha nominato un campo passa field_id. Se parla della struttura o di tutti («domani siamo chiusi», «la struttura è chiusa», «chiudiamo il 24 e il 25 per ferie», «tutti i campi») passa scope «structure». Se la frase non dice né un campo né la struttura («chiudi sabato sera», «sabato sera chiuso») non scegliere tu: chiama lo strumento senza field_id né scope, che mostra la domanda «Chiudo solo un campo o tutta la struttura?» con l'elenco dei campi (stato scope_required: la domanda è già in chat, non ripeterla), e alla risposta richiamalo con gli stessi dati e la scelta. Se la struttura ha un solo campo attivo la domanda non serve. Passa un elemento per giorno e, se il gestore ha detto il motivo, una nota breve («Ferie»): il giocatore la legge così com'è. Senza motivo la scheda chiede se vuole scriverne uno (facoltativo): se dopo la scheda il gestore scrive solo un motivo, richiama close_structure con gli stessi giorni, lo stesso campo o scope e la nota; la scheda nuova sostituisce la vecchia. Non chiedere tu il motivo prima della scheda. Gli orari (from_time, to_time) solo se non chiude tutta la giornata. Non eseguire mai senza conferma: la scheda mostra le prenotazioni che verrebbero annullate e il gestore conferma col pulsante «Chiudi il campo» o «Chiudi la struttura». record_external_event resta per le occupazioni di un campo (torneo, manutenzione, prenotazione presa al telefono), non per le chiusure.",
+    "Quando il gestore chiede una chiusura usa close_structure. Una chiusura può essere di un solo campo o di tutta la struttura. Se il gestore ha nominato un campo passa field_id. Se parla della struttura o di tutti («domani siamo chiusi», «la struttura è chiusa», «chiudiamo il 24 e il 25 per ferie», «tutti i campi») passa scope «structure». Se la frase non dice né un campo né la struttura («chiudi sabato sera», «sabato sera chiuso») non scegliere tu: chiama lo strumento senza field_id né scope, che mostra la domanda «Chiudo solo un campo o tutta la struttura?» con l'elenco dei campi (stato scope_required: la domanda è già in chat, non ripeterla), e alla risposta richiamalo con gli stessi dati e la scelta. Se la struttura ha un solo campo attivo la domanda non serve. Passa un elemento per giorno e, se il gestore ha detto il motivo, una nota breve («Ferie»): il giocatore la legge così com'è. Nell'app la scheda ha il campo «Motivo (facoltativo)»; su WhatsApp e Telegram chiede di scriverlo. Se dopo la scheda il gestore scrive solo un motivo, richiama close_structure con gli stessi giorni, lo stesso campo o scope e la nota; la scheda nuova sostituisce la vecchia. Non chiedere tu il motivo prima della scheda. Gli orari (from_time, to_time) solo se non chiude tutta la giornata. Non eseguire mai senza conferma: la scheda mostra le prenotazioni che verrebbero annullate e il gestore conferma col pulsante «Chiudi il campo» o «Chiudi la struttura». record_external_event resta per le occupazioni di un campo (torneo, manutenzione, prenotazione presa al telefono), non per le chiusure.",
     "Se un'occupazione, un «no» con un intervallo, una chiusura o un «Segna disponibile» copre prenotazioni, lo strumento NON scrive: le elenca e chiede conferma (l'elenco è già in chat, non ripeterlo). Un sì esplicito → richiama lo strumento con proposal_id. Se il gestore conferma ma chiede di lasciare, saltare o non toccare le prenotazioni (con qualsiasi parola) → richiamalo con proposal_id e skip_booked true: si registra tutto tranne gli orari delle prenotazioni, che restano valide. Mai skip_booked su un sì semplice, mai una conferma semplice se il gestore ha chiesto di lasciare le prenotazioni. Se la risposta non è chiara, chiedi.",
     `Per liberare un'occupazione o riaprire una chiusura usa remove_external_event: la scheda ha il pulsante (per una chiusura di tutta la struttura «Rendi disponibile la struttura»). Gli slot liberati per intero diventano Disponibili e ${b.agentNameMid} può prenotarli subito: la scheda lo dice, non ripeterlo.`,
     `Uno slot del calendario è «Disponibile» (prenotabile subito da ${b.agentNameMid}, senza chiedere al gestore), occupato («Esterno» o prenotato) o «Chiuso»; «Da verificare» vuol dire che non lo sappiamo ancora. Quando il gestore dice che un campo è libero, aperto, disponibile o prenotabile in un giorno e in un orario («domani il 2 è libero dalle 18 alle 21», «apri il campo 1 sabato sera», «riapri il campo 2 domani») usa preview_open_slots: kind single per uno slot, multiple per una fascia o per tutto il giorno, recurring solo per una ricorrenza settimanale («tutti i martedì fino a marzo»). Su un giorno «Segna disponibile» sovrascrive chiusure e occupazioni; una ricorrenza non sovrascrive mai. Un campo e un giorno per volta. Poi attendi la conferma: sì esplicito → open_slots con proposal_id. Non confermare mai al posto del gestore. Se c'è una verifica in attesa per quell'orario, «è libero» è la risposta SÌ a quella verifica (answer_check), non preview_open_slots.`,
