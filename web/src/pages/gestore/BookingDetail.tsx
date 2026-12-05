@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ConflictReport, MoveRequestView, OldSlotOutcome } from "@cecampo/shared";
+import type { ConflictReport, MoveOnDecline, MoveRequestView, OldSlotOutcome } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { BackLink } from "../../components/BackLink/BackLink";
 import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
@@ -189,9 +189,10 @@ export function GestoreBookingDetail() {
         {moveRequests && active && b.moveRequest?.requestedBy === "gestore" && (
           <section className={g.stack}>
             <InfoNote>{t("gestore.move.proposed", { slot: `${dayOf(b.moveRequest.toStartAt)} · ${rangeOf(b.moveRequest.toStartAt, b.moveRequest.toEndAt)}${b.moveRequest.toFieldId !== b.fieldId ? ` · ${b.moveRequest.toFieldName}` : ""}` })}</InfoNote>
+            {b.moveRequest.onDecline && <FieldBox label={t("gestore.move.onDecline.summary")} value={t(b.moveRequest.onDecline === "cancel" ? "gestore.move.onDecline.summaryCancel" : "gestore.move.onDecline.summaryKeep")} />}
             {b.moveRequest.oldSlot && (
               <FieldBox
-                label={t("gestore.move.oldSlot.summary")}
+                label={t(b.moveRequest.onDecline === "cancel" ? "gestore.move.oldSlot.summaryCancel" : "gestore.move.oldSlot.summary")}
                 value={lines(t(OLD_SLOT_OPTIONS.find((o) => o.value === b.moveRequest!.oldSlot!.outcome)!.label), b.moveRequest.oldSlot.note ?? undefined)}
               />
             )}
@@ -313,6 +314,10 @@ export function GestoreMoveForm() {
   const [time, setTime] = useState<string | null>(null);
   const [fieldId, setFieldId] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  // cosa succede alla prenotazione se il giocatore rifiuta: «annullata» è la scelta di partenza
+  const [onDecline, setOnDecline] = useState<MoveOnDecline>("cancel");
+  const cancelOnDecline = onDecline === "cancel";
+  const questionLabel = t(cancelOnDecline ? "gestore.move.oldSlot.questionCancel" : "gestore.move.oldSlot.question");
   // cosa succede all'orario attuale se il giocatore accetta: nessuna scelta di partenza, il gestore deve decidere
   const [outcome, setOutcome] = useState<OldSlotOutcome | null>(null);
   const [oldNote, setOldNote] = useState("");
@@ -343,7 +348,7 @@ export function GestoreMoveForm() {
   const valid = dateOk && outcome !== null;
 
   const send = useMutation({
-    mutationFn: () => api.gestore.requestMove(id, { startAt: localToIso(when), ...(fieldId && fieldId !== b?.fieldId ? { fieldId } : {}), ...(note.trim() ? { note: note.trim() } : {}), oldSlot: { outcome: outcome!, ...(outcome !== "open" && oldNote.trim() ? { note: oldNote.trim() } : {}) } }, key.current),
+    mutationFn: () => api.gestore.requestMove(id, { startAt: localToIso(when), ...(fieldId && fieldId !== b?.fieldId ? { fieldId } : {}), ...(note.trim() ? { note: note.trim() } : {}), onDecline, oldSlot: { outcome: outcome!, ...(outcome !== "open" && oldNote.trim() ? { note: oldNote.trim() } : {}) } }, key.current),
     onSuccess: () => {
       toast(t("gestore.move.sent"));
       void qc.invalidateQueries({ queryKey: ["gestore"] });
@@ -390,7 +395,7 @@ export function GestoreMoveForm() {
             {(fid) => (
               <div id={fid} role="radiogroup" aria-label={t("gestore.move.field")} className={g.stack}>
                 {options.map((f) => (
-                  <ActionButton variant="radio" key={f.id} selected={toField === f.id} onClick={() => (setFieldId(f.id), touch())}>
+                  <ActionButton variant="radio" key={f.id} selected={toField === f.id} disabled={send.isPending} onClick={() => (setFieldId(f.id), touch())}>
                     {f.price90Cents !== b?.priceCents ? `${f.name} · ${euro(f.price90Cents)}` : f.name}
                   </ActionButton>
                 ))}
@@ -398,11 +403,23 @@ export function GestoreMoveForm() {
             )}
           </FieldBox>
         )}
-        <FieldBox label={t("gestore.move.oldSlot.question")}>
+        <FieldBox label={t("gestore.move.onDecline.label")}>
           {(fid) => (
-            <div id={fid} role="radiogroup" aria-label={t("gestore.move.oldSlot.question")} className={g.stack}>
+            <div id={fid} role="radiogroup" aria-label={t("gestore.move.onDecline.label")} className={g.stack}>
+              <ActionButton variant="radio" selected={cancelOnDecline} disabled={send.isPending} onClick={() => (setOnDecline("cancel"), touch())}>
+                {t("gestore.move.onDecline.cancel")}
+              </ActionButton>
+              <ActionButton variant="radio" selected={!cancelOnDecline} disabled={send.isPending} onClick={() => (setOnDecline("keep"), touch())}>
+                {t("gestore.move.onDecline.keep")}
+              </ActionButton>
+            </div>
+          )}
+        </FieldBox>
+        <FieldBox label={questionLabel}>
+          {(fid) => (
+            <div id={fid} role="radiogroup" aria-label={questionLabel} className={g.stack}>
               {OLD_SLOT_OPTIONS.map((o) => (
-                <ActionButton variant="radio" key={o.value} selected={outcome === o.value} onClick={() => (setOutcome(o.value), touch())}>
+                <ActionButton variant="radio" key={o.value} selected={outcome === o.value} disabled={send.isPending} onClick={() => (setOutcome(o.value), touch())}>
                   {t(o.label)}
                 </ActionButton>
               ))}
@@ -415,9 +432,9 @@ export function GestoreMoveForm() {
           </FieldBox>
         )}
         {outcome === "closed" && <InfoNote>{t("gestore.move.oldSlot.noteHelp")}</InfoNote>}
-        {outcome === "open" && <InfoNote>{t("gestore.move.oldSlot.openInfo")}</InfoNote>}
+        {outcome === "open" && <InfoNote>{t(cancelOnDecline ? "gestore.move.oldSlot.openInfoCancel" : "gestore.move.oldSlot.openInfo")}</InfoNote>}
         <FieldBox label={t("gestore.move.noteLabel")}>{(fid) => <FieldTextarea id={fid} maxLength={300} value={note} onChange={(e) => (setNote(e.target.value), touch())} />}</FieldBox>
-        <InfoNote>{t("gestore.move.formInfo")}</InfoNote>
+        <InfoNote>{t(cancelOnDecline ? "gestore.move.formInfoCancel" : "gestore.move.formInfo")}</InfoNote>
         <ActionButton type="submit" disabled={!b || !valid || send.isPending}>
           {t("gestore.move.submit")}
         </ActionButton>

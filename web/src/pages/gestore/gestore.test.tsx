@@ -1285,7 +1285,7 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
     expect(screen.getByLabelText("Giorno")).toBeInTheDocument();
     expect(screen.getByLabelText("Ora")).toBeInTheDocument();
     expect(screen.getByLabelText("Messaggio per il giocatore")).toHaveAttribute("maxlength", "300");
-    expect(screen.getByText("Il nuovo orario resta bloccato finché il giocatore risponde. Se rifiuta, la prenotazione resta com'è.")).toBeInTheDocument();
+    expect(screen.getByText("Il nuovo orario resta bloccato finché il giocatore risponde. Se rifiuta, la prenotazione viene annullata. Se non risponde, resta com'è.")).toBeInTheDocument();
     const group = await screen.findByRole("radiogroup", { name: "Campo" });
     expect(group.textContent).toContain("Campo 3");
     expect(group.textContent).toContain("Campo 4");
@@ -1318,7 +1318,7 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
     await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
     const call = postsTo(f, "/move-requests")[0]!;
     expect(String(call[0])).toContain(`/api/gestore/bookings/${booking.id}/move-requests`);
-    expect(bodyOf(call)).toEqual({ startAt: w.iso, fieldId: uuid(4), note: "Il campo serve alla scuola calcio", oldSlot: { outcome: "busy" } });
+    expect(bodyOf(call)).toEqual({ startAt: w.iso, fieldId: uuid(4), note: "Il campo serve alla scuola calcio", onDecline: "cancel", oldSlot: { outcome: "busy" } });
     expect((call[1] as RequestInit).headers).toMatchObject({ "Idempotency-Key": expect.any(String) });
     expect(await screen.findByText("Richiesta inviata.")).toBeInTheDocument();
   });
@@ -1334,7 +1334,7 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
     await waitFor(() => expect(send).toBeEnabled());
     fireEvent.click(send);
     await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
-    expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, oldSlot: { outcome: "open" } });
+    expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, onDecline: "cancel", oldSlot: { outcome: "open" } });
   });
 
   describe("orario attuale se il giocatore accetta (#103)", () => {
@@ -1345,6 +1345,8 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
       const w = later();
       await screen.findByRole("radiogroup", { name: "Campo" });
       setWhen(w.day, w.time);
+      // questi test guardano la domanda di sempre (rifiuto: la prenotazione resta com'è)
+      pick("La prenotazione resta com'è");
       return { f, w };
     };
 
@@ -1377,7 +1379,7 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
       fireEvent.change(screen.getByLabelText("Nota"), { target: { value: " Torneo " } });
       fireEvent.click(send());
       await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
-      expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, oldSlot: { outcome: "busy", note: "Torneo" } });
+      expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, onDecline: "keep", oldSlot: { outcome: "busy", note: "Torneo" } });
     });
 
     test("«Chiuso»: nota obbligatoria con aiuto; senza nota «Scrivi una nota.» e nessuna richiesta; con la nota parte", async () => {
@@ -1393,7 +1395,7 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
       fireEvent.change(screen.getByLabelText("Nota"), { target: { value: "Manutenzione" } });
       fireEvent.click(send());
       await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
-      expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, oldSlot: { outcome: "closed", note: "Manutenzione" } });
+      expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, onDecline: "keep", oldSlot: { outcome: "closed", note: "Manutenzione" } });
     });
 
     test("«Torna disponibile»: nota informativa, nessun campo nota, nessuna nota nel corpo anche se prima ne era scritta una", async () => {
@@ -1407,7 +1409,7 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
       await waitFor(() => expect(send()).toBeEnabled());
       fireEvent.click(send());
       await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
-      expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, oldSlot: { outcome: "open" } });
+      expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, onDecline: "keep", oldSlot: { outcome: "open" } });
     });
 
     test("422 old_slot_note_required: lo stesso errore sulla nota", async () => {
@@ -1492,6 +1494,97 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ritira la proposta" }));
     await waitFor(() => expect(calls(f, `/api/move-requests/${mine.id}/cancel`)).toHaveLength(1));
     expect(await screen.findByText("Proposta ritirata.")).toBeInTheDocument();
+  });
+
+  describe("se il giocatore rifiuta (#111)", () => {
+    const cancelLabel = "La prenotazione viene annullata";
+    const keepLabel = "La prenotazione resta com'è";
+    const questionKeep = "Se il giocatore accetta, cosa succede all'orario attuale?";
+    const questionCancel = "Se il giocatore accetta o rifiuta, cosa succede all'orario attuale?";
+    const submit = async (f: ReturnType<typeof stubFetch>, w: ReturnType<typeof later>) => {
+      const send = screen.getByRole("button", { name: "Invia richiesta" });
+      await waitFor(() => expect(send).toBeEnabled());
+      fireEvent.click(send);
+      await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
+      return bodyOf(postsTo(f, "/move-requests")[0]!);
+    };
+
+    test("scelta dopo «Campo» e prima della domanda sull'orario attuale; «annullata» preselezionata, poi «resta com'è»", async () => {
+      stubFetch(handler());
+      showForm();
+      await screen.findByRole("radiogroup", { name: "Campo" });
+      const group = screen.getByRole("radiogroup", { name: "Se il giocatore rifiuta" });
+      const radios = within(group).getAllByRole("radio");
+      expect(radios.map((x) => [x.textContent, x.getAttribute("aria-checked")])).toEqual([[cancelLabel, "true"], [keepLabel, "false"]]);
+      const fieldGroup = screen.getByRole("radiogroup", { name: "Campo" });
+      const old = screen.getByRole("radiogroup", { name: questionCancel });
+      expect(fieldGroup.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(group.compareDocumentPosition(old) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    test("annullata (predefinita): domanda, info del nuovo orario e corpo con onDecline cancel", async () => {
+      const f = stubFetch(handler());
+      showForm();
+      const w = later();
+      await screen.findByRole("radiogroup", { name: "Campo" });
+      setWhen(w.day, w.time);
+      pick("Torna disponibile");
+      expect(screen.getByText("AgenteProva potrà prenotare l'orario attuale subito dopo lo spostamento o l'annullamento.")).toBeInTheDocument();
+      expect(screen.getByText("Il nuovo orario resta bloccato finché il giocatore risponde. Se rifiuta, la prenotazione viene annullata. Se non risponde, resta com'è.")).toBeInTheDocument();
+      expect(await submit(f, w)).toEqual({ startAt: w.iso, onDecline: "cancel", oldSlot: { outcome: "open" } });
+    });
+
+    test("durante l'invio i radio (campo, scelta del rifiuto, esito del vecchio orario) sono disabilitati", async () => {
+      const f = stubFetch(handler({ post: () => new Promise<Response>(() => {}) }));
+      showForm();
+      const w = later();
+      await screen.findByRole("radiogroup", { name: "Campo" });
+      setWhen(w.day, w.time);
+      pick("Torna disponibile");
+      const radios = () => screen.getAllByRole("radio");
+      expect(radios().every((r) => !r.hasAttribute("disabled") && r.getAttribute("aria-disabled") !== "true")).toBe(true);
+      const send = screen.getByRole("button", { name: "Invia richiesta" });
+      await waitFor(() => expect(send).toBeEnabled());
+      fireEvent.click(send);
+      await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
+      await waitFor(() => expect(radios().every((r) => r.hasAttribute("disabled") || r.getAttribute("aria-disabled") === "true")).toBe(true));
+      expect(radios().length).toBeGreaterThanOrEqual(6);
+    });
+
+    test("«resta com'è»: le etichette di sempre e il corpo con onDecline keep", async () => {
+      const f = stubFetch(handler());
+      showForm();
+      const w = later();
+      await screen.findByRole("radiogroup", { name: "Campo" });
+      setWhen(w.day, w.time);
+      pick(keepLabel);
+      expect(screen.getByRole("radiogroup", { name: questionKeep })).toBeInTheDocument();
+      expect(screen.queryByRole("radiogroup", { name: questionCancel })).toBeNull();
+      pick("Torna disponibile");
+      expect(screen.getByText("AgenteProva potrà prenotare l'orario attuale subito dopo lo spostamento.")).toBeInTheDocument();
+      expect(screen.getByText("Il nuovo orario resta bloccato finché il giocatore risponde. Se rifiuta, la prenotazione resta com'è.")).toBeInTheDocument();
+      expect(screen.getByRole("radio", { name: keepLabel })).toHaveAttribute("aria-checked", "true");
+      expect(await submit(f, w)).toEqual({ startAt: w.iso, onDecline: "keep", oldSlot: { outcome: "open" } });
+    });
+
+    test("dettaglio: riga «Se il giocatore rifiuta» e orario attuale con l'etichetta dell'annullamento; senza onDecline nessuna riga nuova", async () => {
+      const oldSlot = { outcome: "open", note: null };
+      stubFetch(handler({ b: { ...booking, moveRequest: { ...mine, oldSlot, onDecline: "cancel" } } }));
+      const first = renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id", config: config() });
+      expect(await screen.findByText("Prenotazione annullata")).toBeInTheDocument();
+      expect(screen.getByText("Se il giocatore rifiuta")).toBeInTheDocument();
+      expect(screen.getByText("Orario attuale, se il giocatore accetta o rifiuta")).toBeInTheDocument();
+      first.unmount();
+      stubFetch(handler({ b: { ...booking, moveRequest: { ...mine, oldSlot, onDecline: "keep" } } }));
+      const second = renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id", config: config() });
+      expect(await screen.findByText("Resta com'è")).toBeInTheDocument();
+      expect(screen.getByText("Orario attuale, se il giocatore accetta")).toBeInTheDocument();
+      second.unmount();
+      stubFetch(handler({ b: { ...booking, moveRequest: { ...mine, oldSlot } } }));
+      renderApp(<GestoreBookingDetail />, { route: `/dettaglio/${booking.id}`, path: "/dettaglio/:id", config: config() });
+      expect(await screen.findByText("Orario attuale, se il giocatore accetta")).toBeInTheDocument();
+      expect(screen.queryByText("Se il giocatore rifiuta")).toBeNull();
+    });
   });
 
   test("dettaglio: riga «Orario attuale, se il giocatore accetta» per ogni esito, con la nota; nessuna riga se oldSlot è assente", async () => {

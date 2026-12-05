@@ -95,9 +95,9 @@ export function BookingDetail() {
   // risposta alla richiesta della struttura: una chiave per tentativo e risposta
   const answerKey = useRef(newIdempotencyKey());
   const answer = useMutation({
-    mutationFn: (a: { requestId: string; answer: "accept" | "decline" }) => api.moveRequests.answer(a.requestId, { answer: a.answer }, `${answerKey.current}:${a.answer}`),
+    mutationFn: (a: { requestId: string; answer: "accept" | "decline" }) => api.moveRequests.answer(a.requestId, { answer: a.answer, ...(a.answer === "decline" && b?.moveRequest?.onDecline === "cancel" ? { cancelBooking: true } : {}) }, `${answerKey.current}:${a.answer}`),
     onSuccess: (r, a) => {
-      toast(r.status === "declined" || a.answer === "decline" ? t("player.move.declined") : t("player.move.accepted"));
+      toast(r.cancelled ? t("player.move.declinedCancelled") : r.status === "declined" || a.answer === "decline" ? t("player.move.declined") : t("player.move.accepted"));
       void qc.invalidateQueries({ queryKey: ["bookings"] });
     },
     onError: (e) => {
@@ -254,6 +254,7 @@ export function BookingDetail() {
                       .join(" · "),
                   }),
                   b.moveRequest.note ? t("player.move.note", { note: b.moveRequest.note }) : "",
+                  b.moveRequest.onDecline === "cancel" ? t("player.move.cancelWarning") : "",
                 ]
                   .filter(Boolean)
                   .join(" ")}
@@ -262,7 +263,7 @@ export function BookingDetail() {
                 {t("player.move.accept")}
               </ActionButton>
               <ActionButton variant="secondary" disabled={answer.isPending} onClick={() => answer.mutate({ requestId: b.moveRequest!.id, answer: "decline" })}>
-                {t("player.move.decline")}
+                {b.moveRequest.onDecline === "cancel" ? t("player.move.declineCancel") : t("player.move.decline")}
               </ActionButton>
             </>
           )}

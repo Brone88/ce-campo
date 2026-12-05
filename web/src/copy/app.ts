@@ -548,6 +548,19 @@ export const app = {
   "gestore.move.oldSlot.noteRequired": "Scrivi una nota.", // TODO(copy:app) — #103
   "gestore.move.oldSlot.openInfo": "{agentName} potrà prenotare l'orario attuale subito dopo lo spostamento.", // TODO(copy:app) — #103
   "gestore.move.oldSlot.summary": "Orario attuale, se il giocatore accetta", // TODO(copy:app) — #103
+  "gestore.move.oldSlot.questionCancel": "Se il giocatore accetta o rifiuta, cosa succede all'orario attuale?", // TODO(copy:app) — #111
+  "gestore.move.oldSlot.openInfoCancel": "{agentName} potrà prenotare l'orario attuale subito dopo lo spostamento o l'annullamento.", // TODO(copy:app) — #111
+  "gestore.move.oldSlot.summaryCancel": "Orario attuale, se il giocatore accetta o rifiuta", // TODO(copy:app) — #111
+  "gestore.move.formInfoCancel": "Il nuovo orario resta bloccato finché il giocatore risponde. Se rifiuta, la prenotazione viene annullata. Se non risponde, resta com'è.", // TODO(copy:app) — #111
+  "gestore.move.onDecline.label": "Se il giocatore rifiuta", // TODO(copy:app) — #111
+  "gestore.move.onDecline.cancel": "La prenotazione viene annullata", // TODO(copy:app) — #111
+  "gestore.move.onDecline.keep": "La prenotazione resta com'è", // TODO(copy:app) — #111
+  "gestore.move.onDecline.summary": "Se il giocatore rifiuta", // TODO(copy:app) — #111
+  "gestore.move.onDecline.summaryCancel": "Prenotazione annullata", // TODO(copy:app) — #111
+  "gestore.move.onDecline.summaryKeep": "Resta com'è", // TODO(copy:app) — #111
+  "player.move.declineCancel": "Rifiuta e annulla la prenotazione", // TODO(copy:app) — #111
+  "player.move.cancelWarning": "Se rifiuti, la prenotazione viene annullata.", // TODO(copy:app) — #111
+  "player.move.declinedCancelled": "Prenotazione annullata.", // TODO(copy:app) — #111
 
   // Pagine legali (bozza, in attesa di revisione legale)
   "legal.consent.terms": "termini", // TODO(copy:app)

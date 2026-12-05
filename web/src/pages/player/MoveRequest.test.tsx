@@ -190,6 +190,52 @@ describe("giocatore: richiesta di spostamento della struttura (Trello #79/#80 S7
     expect(await screen.findByText("Spostamento accettato.")).toBeInTheDocument();
   });
 
+  test("proposta che annulla se rifiuti: avviso nel banner, «Rifiuta e annulla la prenotazione», toast dell'annullamento", async () => {
+    const f = show("dettaglio", { ...base, moveRequest: { ...asked, onDecline: "cancel" } }, { post: () => ({ status: "declined", cancelled: true }) });
+    const banner = await screen.findByText(/^La struttura chiede di spostare la partita a /);
+    expect(banner.textContent).toContain("Se rifiuti, la prenotazione viene annullata.");
+    expect(screen.getByRole("button", { name: "Accetta lo spostamento" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rifiuta" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Rifiuta e annulla la prenotazione" }));
+    await waitFor(() => expect(answerCalls(f)).toHaveLength(1));
+    expect(JSON.parse(String((answerCalls(f)[0]![1] as RequestInit).body))).toEqual({ answer: "decline", cancelBooking: true });
+    expect(await screen.findByText("Prenotazione annullata.")).toBeInTheDocument();
+  });
+
+  test("dopo il rifiuto che annulla la lettura torna CANCELLED: banner e pulsanti spariscono, «Annullata dalla struttura.»", async () => {
+    let answered = false;
+    const f = show("dettaglio", { ...base, moveRequest: { ...asked, onDecline: "cancel" } }, { post: () => ((answered = true), { status: "declined", cancelled: true }) });
+    // la lettura cambia dopo la risposta
+    const inner = (globalThis.fetch as unknown as typeof fetch);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (answered && init?.method !== "POST" && url.includes("/api/bookings/") && !url.includes("/alternatives")) {
+        return new Response(JSON.stringify({ booking: { ...base, status: "CANCELLED", moveRequest: null, cancellation: { by: "gestore", reason: "structure", structureReason: null } } }), { status: 200 });
+      }
+      return inner(input, init);
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rifiuta e annulla la prenotazione" }));
+    await waitFor(() => expect(answered).toBe(true));
+    expect(await screen.findByText("Annullata dalla struttura.")).toBeInTheDocument();
+    expect(screen.queryByText(/^La struttura chiede di spostare la partita a /)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rifiuta e annulla la prenotazione" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Accetta lo spostamento" })).toBeNull();
+    void f;
+  });
+
+  test("risposta duplicate con cancelled: toast «Prenotazione annullata.»", async () => {
+    show("dettaglio", { ...base, moveRequest: { ...asked, onDecline: "cancel" } }, { post: () => ({ status: "duplicate", cancelled: true }) });
+    fireEvent.click(await screen.findByRole("button", { name: "Rifiuta e annulla la prenotazione" }));
+    expect(await screen.findByText("Prenotazione annullata.")).toBeInTheDocument();
+  });
+
+  test("proposta con onDecline keep: nessun avviso e «Rifiuta» di sempre", async () => {
+    show("dettaglio", { ...base, moveRequest: { ...asked, onDecline: "keep" } });
+    const banner = await screen.findByText(/^La struttura chiede di spostare la partita a /);
+    expect(banner.textContent).not.toContain("annullata");
+    expect(screen.getByRole("button", { name: "Rifiuta" })).toBeInTheDocument();
+  });
+
   test("«Rifiuta» manda decline", async () => {
     const f = show("dettaglio", { ...base, moveRequest: asked }, { post: () => ({ status: "declined" }) });
     fireEvent.click(await screen.findByRole("button", { name: "Rifiuta" }));
