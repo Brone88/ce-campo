@@ -410,18 +410,18 @@ describe("bottoni dei template: annullamento con nuova ricerca (prt:) e richiest
     afterAll(() => setDomainConfig({ moveRequests: false }));
     const MOVE = { TELNYX_WA_TEMPLATE_MOVE_REQUEST_PLAYER: "tpl_move_player" };
 
-    async function asked(day: number, by: "gestore" | "player" = "gestore") {
-      const s = await world.structure();
-      const f = await world.field(s.id);
-      const f2 = await world.field(s.id, { priceCents: 9500, name: `Arena-${world.tag}` });
+    async function asked(day: number, by: "gestore" | "player" = "gestore", onDecline?: "keep" | "cancel", w: World = world) {
+      const s = await w.structure();
+      const f = await w.field(s.id);
+      const f2 = await w.field(s.id, { priceCents: 9500, name: `Arena-${w.tag}` });
       const start = slot(day, 20);
       await delegate(s, f.id, start);
-      const p = await world.player({ order: [f.id], auto: true });
+      const p = await w.player({ order: [f.id], auto: true });
       const phone = await phoneOf(p.id);
       const b = (await bookingOfSearch((await search(p.id, start)).id))!;
       await db.update(schema.notificationsOutbox).set({ status: "sent" }).where(eq(schema.notificationsOutbox.bookingId, b.id));
       const actor = by === "gestore" ? gestoreActor(s.gestoreId) : { userId: p.id, role: "player" as const, channel: "pwa" as const };
-      const r = await requestMove({ bookingId: b.id, startAt: slot(day, 22), fieldId: by === "gestore" ? f2.id : undefined, note: "Serve il campo", oldSlot: { outcome: "open" }, actor });
+      const r = await requestMove({ bookingId: b.id, startAt: slot(day, 22), fieldId: by === "gestore" ? f2.id : undefined, note: "Serve il campo", oldSlot: { outcome: "open" }, onDecline, actor });
       expect(r.status).toBe("requested");
       return { s, f, f2, p, b, phone, to: slot(day, 22), requestId: (r as { requestId: string }).requestId };
     }
@@ -481,6 +481,44 @@ describe("bottoni dei template: annullamento con nuova ricerca (prt:) e richiest
       const [conv] = await db.select().from(schema.conversations).where(and(eq(schema.conversations.channel, "whatsapp"), eq(schema.conversations.externalKey, x.phone)));
       const msgs = await db.select().from(schema.chatMessages).where(eq(schema.chatMessages.conversationId, conv!.id));
       expect(msgs.some((m) => m.role === "user" && m.text === "Sì, va bene")).toBe(true);
+    });
+
+    const w111 = isolated();
+
+    it("proposta che annulla (#111): template richiesta_spostamento_annulla con i bottoni pmv; senza la sua env vale quello di sempre; senza la chiave niente payload", async () => {
+      const CANCEL = { TELNYX_WA_TEMPLATE_MOVE_REQUEST_PLAYER_CANCEL: "tpl_move_cancel" };
+      const a = await asked(130, "gestore", "cancel", w111);
+      const on = await dispatchWith("player.move_request", a.p.id, { ...MOVE, ...CANCEL, TELNYX_WA_TEMPLATE_BUTTON_KEYS: `${defaultKeys},moveRequestPlayerCancel` });
+      expect(on.name).toBe("tpl_move_cancel");
+      expect(on.payloads).toEqual([`pmv:${a.requestId}:y`, `pmv:${a.requestId}:n`]);
+      expect(on.params).toHaveLength(6);
+      const b = await asked(131, "gestore", "cancel", w111);
+      const noKey = await dispatchWith("player.move_request", b.p.id, { ...MOVE, ...CANCEL, TELNYX_WA_TEMPLATE_BUTTON_KEYS: defaultKeys });
+      expect(noKey.name).toBe("tpl_move_cancel");
+      expect(noKey.payloads).toEqual([]);
+      // env del template nuovo vuota: il template di sempre, stessi parametri e bottoni (chiave moveRequestPlayer)
+      const c = await asked(132, "gestore", "cancel", w111);
+      const fallback = await dispatchWith("player.move_request", c.p.id, { ...MOVE, TELNYX_WA_TEMPLATE_MOVE_REQUEST_PLAYER_CANCEL: undefined, TELNYX_WA_TEMPLATE_BUTTON_KEYS: `${defaultKeys},moveRequestPlayer` });
+      expect(fallback.name).toBe("tpl_move_player");
+      expect(fallback.payloads).toEqual([`pmv:${c.requestId}:y`, `pmv:${c.requestId}:n`]);
+      expect(fallback.params).toHaveLength(6);
+      // keep: sempre il template di prima
+      const d = await asked(133, "gestore", "keep", w111);
+      const keep = await dispatchWith("player.move_request", d.p.id, { ...MOVE, ...CANCEL, TELNYX_WA_TEMPLATE_BUTTON_KEYS: `${defaultKeys},moveRequestPlayer,moveRequestPlayerCancel` });
+      expect(keep.name).toBe("tpl_move_player");
+    });
+
+    it("pmv:n su una proposta che annulla non annulla: etichetta «No, annulla», risposta «Confermi?», la richiesta resta in attesa", async () => {
+      const x = await asked(134, "gestore", "cancel", w111);
+      expect(await resolvePlayerTap(`pmv:${x.requestId}:n`, x.p.id, "v9")).toMatchObject({ kind: "tap", tap: { label: "No, annulla", command: "p_move_answer", args: { answer: "decline" } } });
+      await tapWith(x.phone, `pmv:${x.requestId}:n`, "No, annulla");
+      await vi.waitFor(() => expect(sent.whatsapp.some((m) => m.to === x.phone && /Se rifiuti, la prenotazione di .+ viene annullata\. Confermi\?/.test(m.text))).toBe(true), { timeout: 10_000 });
+      expect((await requestRow(x.requestId)).status).toBe("pending");
+      expect((await bookingRow(x.b.id)).status).toBe("BOOKED");
+      expect(await outbox({ kind: "gestore.move_result", bookingId: x.b.id })).toHaveLength(0);
+      // il tocco su «Sì, va bene» accetta come sempre
+      await tapWith(x.phone, `pmv:${x.requestId}:y`, "Sì, va bene");
+      await vi.waitFor(async () => expect((await requestRow(x.requestId)).status).toBe("accepted"), { timeout: 10_000 });
     });
 
     it("pmv:n rifiuta (la prenotazione resta com'è, una sola volta)", async () => {

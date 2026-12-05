@@ -76,7 +76,7 @@ export type ProposalState =
   /** Avviso attivo in attesa di «Rimuovi avviso» (Trello #63). Conferma con `g_note_send`. */
   | { kind: "notice_remove"; id: string; noticeId: string; createdAt: string }
   /** Richiesta di spostamento del giocatore in attesa di «Invia richiesta» (Trello #79/#80): `startAt` e' ISO. */
-  | { kind: "move"; id: string; bookingId: string; startAt: string; /** Solo la richiesta del gestore: un altro campo della struttura. */ fieldId?: string; note?: string; /** Solo la richiesta del gestore: che cosa diventa il vecchio orario se il giocatore accetta. */ oldSlot?: { outcome: "busy" | "closed" | "open"; note?: string }; createdAt: string };
+  | { kind: "move"; id: string; bookingId: string; startAt: string; /** Solo la richiesta del gestore: un altro campo della struttura. */ fieldId?: string; note?: string; /** Solo la richiesta del gestore: che cosa diventa il vecchio orario se il giocatore accetta. */ oldSlot?: { outcome: "busy" | "closed" | "open"; note?: string }; /** Solo la richiesta del gestore: se il giocatore rifiuta la prenotazione resta (keep, come prima) o si annulla (Trello #111). */ onDecline?: "keep" | "cancel"; createdAt: string };
 
 export interface PendingAction {
   command: ChatCommand;

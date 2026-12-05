@@ -704,6 +704,83 @@ describe("chiamata di spostamento AL GIOCATORE (Trello #79/#80 S7)", () => {
     const res = (await outbox({ kind: "gestore.move_result", structureId: x.s.id })).filter((o) => (o.payload as { requestId?: string }).requestId === x.requestId);
     expect(res.map((o) => (o.payload as { outcome: string }).outcome)).toEqual(["declined"]);
   });
+
+});
+
+describe("answer-move-request: rifiuto che annulla (Trello #111)", () => {
+  // un mondo a parte: nello stesso mondo delle altre prove la ricerca del giocatore non arriva piu' alla prenotazione
+  const w3 = new World();
+  beforeAll(() => setDomainConfig({ moveRequests: true }));
+  afterAll(async () => {
+    setDomainConfig({ moveRequests: false });
+    await w3.cleanup();
+  });
+
+  async function cancelScenario(day: number, onDecline: "keep" | "cancel") {
+    const s = await w3.structure();
+    const f = await w3.field(s.id, { name: `Campo ${randomUUID().slice(0, 4)}` });
+    const start = slot(day, 20);
+    await delegate(s, f.id, start);
+    const p = await w3.player({ order: [f.id], auto: true });
+    const booking = (await bookingOfSearch((await search(p.id, start)).id))!;
+    const r = await requestMove({ bookingId: booking.id, startAt: slot(day, 22), oldSlot: { outcome: "open" }, onDecline, actor: { userId: s.gestoreId, role: "gestore", channel: "pwa" } });
+    if (r.status !== "requested") throw new Error(`request failed: ${r.status}`);
+    const fb = await runChangeRequestFallback(r.requestId, new Date(Date.now() + 20 * 60_000));
+    if (fb.status !== "enqueued") throw new Error(`fallback failed: ${JSON.stringify(fb)}`);
+    const row = (await outbox({ kind: "move.fallback_call", userId: p.id })).find((o) => (o.payload as { requestId: string }).requestId === r.requestId)!;
+    const call = await callOf({ outboxId: row.id, kind: "move.fallback_call" });
+    const requestRow = async () => (await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.id, r.requestId)))[0]!;
+    const bookingRow = async () => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, booking.id)))[0]!;
+    return { s, p, booking, call, requestId: r.requestId, requestRow, bookingRow };
+  }
+
+  it("decline senza confirmed non rifiuta: chiede «Confermi?» (needs_confirmation), nessun riaggancio, tutto com'e'", async () => {
+    const x = await cancelScenario(310, "cancel");
+    const r = await post("answer-move-request", x.call.token, { answer: "decline" });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ ok: false, message: "Se rifiuti, la prenotazione viene annullata. Confermi?", needs_confirmation: true });
+    const r2 = await post("answer-move-request", x.call.token, { answer: "decline", confirmed: false });
+    expect(r2.body).toMatchObject({ needs_confirmation: true });
+    expect(await x.requestRow()).toMatchObject({ status: "pending" });
+    expect(await x.bookingRow()).toMatchObject({ status: "BOOKED" });
+    expect(hangups).toHaveLength(0);
+  });
+
+  it("decline con confirmed true annulla la prenotazione e lo dice; la ripetizione e' un duplicato con lo stesso esito; il gestore riceve declined_cancelled", async () => {
+    const x = await cancelScenario(311, "cancel");
+    const r = await post("answer-move-request", x.call.token, { answer: "decline", confirmed: true, reason: " non posso " });
+    expect(r.body).toMatchObject({ ok: true, cancelled: true, message: `Ok, la prenotazione di ${formatSlot(x.booking.startAt, x.booking.endAt)} è annullata.` });
+    expect(await x.requestRow()).toMatchObject({ status: "declined", declineReason: "non posso", resolvedByUserId: x.p.id });
+    expect(await x.bookingRow()).toMatchObject({ status: "CANCELLED", cancelledBy: "gestore" });
+    expect(hangups).toHaveLength(1);
+    const again = await post("answer-move-request", x.call.token, { answer: "decline", confirmed: true });
+    expect(again.body).toMatchObject({ ok: true, duplicate: true, cancelled: true, message: r.body.message });
+    const res = (await outbox({ kind: "gestore.move_result", structureId: x.s.id })).filter((o) => (o.payload as { requestId?: string }).requestId === x.requestId);
+    expect(res.map((o) => (o.payload as { outcome: string }).outcome)).toEqual(["declined_cancelled"]);
+  });
+
+  it("confirmed come testo «true» annulla", async () => {
+    const x = await cancelScenario(314, "cancel");
+    const r = await post("answer-move-request", x.call.token, { answer: "decline", confirmed: "true" });
+    expect(r.body).toMatchObject({ ok: true, cancelled: true });
+    expect(await x.bookingRow()).toMatchObject({ status: "CANCELLED" });
+  });
+
+  it("accept non vuole confirmed; confirmed non booleano e' 422; con keep decline rifiuta subito, come prima", async () => {
+    const a = await cancelScenario(312, "cancel");
+    expect((await post("answer-move-request", a.call.token, { answer: "decline", confirmed: "si" })).status).toBe(422);
+    // anche come testo: «false» non conferma, «true» annulla
+    expect((await post("answer-move-request", a.call.token, { answer: "decline", confirmed: "false" })).body).toMatchObject({ needs_confirmation: true });
+    expect(await a.requestRow()).toMatchObject({ status: "pending" });
+    const acc = await post("answer-move-request", a.call.token, { answer: "accept" });
+    expect(acc.body).toMatchObject({ ok: true });
+    expect(await a.requestRow()).toMatchObject({ status: "accepted" });
+    const k = await cancelScenario(313, "keep");
+    const r = await post("answer-move-request", k.call.token, { answer: "decline" });
+    expect(r.body).toMatchObject({ ok: true, message: `Va bene, la prenotazione resta ${formatSlot(k.booking.startAt, k.booking.endAt)}.` });
+    expect(r.body.cancelled).toBeUndefined();
+    expect(await k.bookingRow()).toMatchObject({ status: "BOOKED" });
+  });
 });
 
 describe("get-calendar (Trello #96)", () => {

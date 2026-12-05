@@ -7,14 +7,14 @@
 import { and, count, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { ChatActionInput, ChatCommand, ChatWidget } from "@cecampo/shared";
 import { brand, env } from "../config/env";
-import { CONFLICT_CANCELLED, CONFLICT_NO_LABEL, CONFLICT_QUESTION, CONFLICT_YES_LABEL, RETRY_OFFER_QUESTION, RETRY_YES_LABEL, conflictReasonOf, formatSlot, reasonLineOf, renderNotification } from "../channels/templates";
+import { CONFLICT_CANCELLED, CONFLICT_NO_LABEL, CONFLICT_QUESTION, CONFLICT_YES_LABEL, MOVE_PLAYER_NO_CANCEL_LABEL, MOVE_PLAYER_YES_LABEL, RETRY_OFFER_QUESTION, RETRY_YES_LABEL, conflictReasonOf, formatSlot, oldSlotState, reasonLineOf, renderNotification } from "../channels/templates";
 import { db, schema } from "../db/client";
 import { bus, getSearch, verificationMissing } from "../domain";
 import { domainConfig } from "../domain/config";
 import type { NotificationKind } from "../domain/ports";
 import { runInOperation, type OperationContext } from "../metering";
 import { addConversationItems, createConversation, deleteConversation } from "../metering/providers/openai";
-import { authKeyOf, dropConsumed, executeCommand } from "./commands";
+import { MOVE_DECLINE_CONFIRM_TTL_MS, authKeyOf, dropConsumed, executeCommand, moveDeclineGuard } from "./commands";
 import { CLOSURE_COPY, copy } from "./copy";
 import { buildInstructions } from "./prompt";
 import { dayLabel, euro, hhmm } from "./format";
@@ -226,7 +226,7 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
     } else {
       deterministic = true;
       executedLabel = found?.label ?? null;
-      const r = await runPending(t, p.input.actionId, p.input.input, found?.siblingIds ?? []);
+      const r = await runPending(t, p.input.actionId, p.input.input, found?.siblingIds ?? [], true);
       assistantText = r.text;
       removed = r.removed;
     }
@@ -360,8 +360,14 @@ async function runPending(
   actionId: string,
   input: ChatActionInput | undefined,
   siblingIds: string[],
+  /** Vero pulsante della PWA: l'etichetta dice già cosa succede, quindi niente conferma in più per il rifiuto che annulla. */
+  direct = false,
 ): Promise<{ text: string; removed: Set<string> }> {
   const pending = t.conv.scope.pending[actionId]!;
+  if (!direct) {
+    const ask = await moveDeclineGuard(t, pending.command, pending.args);
+    if (ask) return { text: ask, removed: new Set() };
+  }
   const key = authKeyOf(pending.command, pending.args);
   if (key) t.authorized.add(key);
   const before = Object.keys(t.conv.scope.pending);
@@ -389,6 +395,9 @@ async function runTap(
   const before = Object.keys(t.conv.scope.pending);
   const gone = () => new Set(before.filter((id) => !t.conv.scope.pending[id]));
   try {
+    // «No» di WhatsApp a una proposta che annulla la prenotazione: non annulla, chiede «Confermi?» (Trello #111)
+    const ask = await moveDeclineGuard(t, command, args);
+    if (ask) return { text: ask, removed: gone() };
     const r = await executeCommand(t, command, args, { idempotencyKey });
     // la proposta rifiutata non va più confermata da un «sì» o da un numero in chat
     if (command === "option_decline" && r.done) dropConsumed(t, `option:${String(args.optionId ?? "")}`);
@@ -517,11 +526,15 @@ function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, 
       const newField = toName && moved ? (/^campo\b/i.test(toName) ? ` sul ${toName}` : ` sul campo ${toName}`) : "";
       const price = typeof p.toPriceCents === "number" && p.toPriceCents !== p.fromPriceCents ? ` Il prezzo diventa ${euro(p.toPriceCents)} (era ${euro(Number(p.fromPriceCents))}).` : "";
       const note = asStr(p.note) ? ` Messaggio della struttura: «${asStr(p.note)}».` : "";
-      return `Avviso al giocatore: la struttura${asStr(p.structureName) ? ` ${asStr(p.structureName)}` : ""} chiede di spostare la prenotazione ${code}${what ? ` (${what})` : ""} a ${toSlot}${newField}.${price}${note} La prenotazione resta com'è finché il giocatore non risponde: può accettare (answer_move_request accept, serve il suo sì) o rifiutare.${textChannel ? " Un «sì» scritto accetta, un «no» rifiuta." : ""}`.replace(/\s+/g, " ");
+      return `Avviso al giocatore: la struttura${asStr(p.structureName) ? ` ${asStr(p.structureName)}` : ""} chiede di spostare la prenotazione ${code}${what ? ` (${what})` : ""} a ${toSlot}${newField}.${price}${note}${
+        p.onDecline === "cancel"
+          ? ` La prenotazione resta com'è finché il giocatore non risponde. Se rifiuta, la prenotazione viene annullata: un «no» va confermato (answer_move_request decline chiede «Confermi?»).${textChannel ? " Un «sì» scritto accetta." : ""}`
+          : ` La prenotazione resta com'è finché il giocatore non risponde: può accettare (answer_move_request accept, serve il suo sì) o rifiutare.${textChannel ? " Un «sì» scritto accetta, un «no» rifiuta." : ""}`
+      }`.replace(/\s+/g, " ");
     }
     case "gestore.move_result": {
       const esito = p.outcome === "accepted" ? "accettato" : p.outcome === "expired" ? "scaduto senza risposta" : p.outcome === "unavailable" ? "non più possibile (il nuovo orario non è più libero)" : "rifiutato dal giocatore";
-      const tail = p.outcome === "accepted" ? ` La prenotazione ora è ${slot}${place ? `, ${place}` : ""}.` : ` La prenotazione resta ${slot}.${p.outcome === "declined" ? " Se il gestore vuole annullarla può scriverlo: cancel_booking chiede il motivo." : ""}`;
+      const tail = p.outcome === "accepted" ? ` La prenotazione ora è ${slot}${place ? `, ${place}` : ""}.` : p.outcome === "declined_cancelled" ? ` La prenotazione è stata annullata, come scelto nella proposta. L'orario è ora ${oldSlotState(p)}.` : ` La prenotazione resta ${slot}.${p.outcome === "declined" ? " Se il gestore vuole annullarla può scriverlo: cancel_booking chiede il motivo." : ""}`;
       return `Avviso al gestore: lo spostamento della prenotazione ${code} è stato ${esito}.${tail}`.replace(/\s+/g, " ");
     }
     case "player.move_result": {
@@ -865,8 +878,9 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
             widgets.push({
               type: "actions",
               actions: [
-                t.act(t.c.label.acceptMove, "primary", "p_move_answer", { ...args, answer: "accept" }, { yes: true }),
-                t.act(t.c.label.declineMove, "secondary", "p_move_answer", { ...args, answer: "decline" }, { no: true }),
+                t.act(payload.onDecline === "cancel" ? MOVE_PLAYER_YES_LABEL : t.c.label.acceptMove, "primary", "p_move_answer", { ...args, answer: "accept" }, { yes: true }),
+                // proposta che annulla se rifiuti: il pulsante dice cosa succede, quindi esegue subito (Trello #111)
+                t.act(payload.onDecline === "cancel" ? MOVE_PLAYER_NO_CANCEL_LABEL : t.c.label.declineMove, "secondary", "p_move_answer", { ...args, answer: "decline" }, { no: true }),
               ],
             });
           }
@@ -955,8 +969,12 @@ async function recordInConversation(user: AgentUser, tg: { channel: AgentChannel
     } else if (p.kind === "player.move_request" && asStr(payload.requestId) && bookingId && (await moveRequestStillPending(asStr(payload.requestId)!))) {
       // «Rispondimi sì o no»: «sì» (conferma esplicita per `moveans:<id>:accept`) accetta, «no» rifiuta; il modello esegue (answer_move_request)
       const args = { requestId: asStr(payload.requestId)!, bookingId };
-      options.push(silent(t.act(t.c.label.acceptMove, "primary", "p_move_answer", { ...args, answer: "accept" }, { yes: true }), t.c.label.acceptMove, "yes"));
-      options.push(silent(t.act(t.c.label.declineMove, "secondary", "p_move_answer", { ...args, answer: "decline" }, { no: true }), t.c.label.declineMove, "no"));
+      const acceptLabel = payload.onDecline === "cancel" ? MOVE_PLAYER_YES_LABEL : t.c.label.acceptMove;
+      options.push(silent(t.act(acceptLabel, "primary", "p_move_answer", { ...args, answer: "accept" }, { yes: true }), acceptLabel, "yes"));
+      {
+        const declineLabel = payload.onDecline === "cancel" ? MOVE_PLAYER_NO_CANCEL_LABEL : t.c.label.declineMove;
+        options.push(silent(t.act(declineLabel, "secondary", "p_move_answer", { ...args, answer: "decline" }, { no: true }), declineLabel, "no"));
+      }
     } else if (p.kind === "check.request" && asStr(payload.checkId) && (await checkStillAsking(asStr(payload.checkId)!))) {
       // «Hai un campo libero?»: «sì» / «no» scritto rispondono a QUESTA verifica (ci si ferma al modello se ne restano più d'una)
       const args = { checkId: asStr(payload.checkId)! };
@@ -1026,6 +1044,8 @@ function markConfirmation(t: TurnCtx, text: string): void {
   if (yes.length !== 1) return;
   const p = t.conv.scope.pending[yes[0]!.actionId]!;
   if (!confirmsReply(reply, yes[0]!.label)) return;
+  // conferma del rifiuto che annulla: dopo 10 minuti il «sì» non vale piu' (Trello #111)
+  if (typeof p.args.confirmedAt === "string" && t.now.getTime() - Date.parse(p.args.confirmedAt) > MOVE_DECLINE_CONFIRM_TTL_MS) return;
   const key = authKeyOf(p.command, p.args);
   if (key) t.authorized.add(key);
 }

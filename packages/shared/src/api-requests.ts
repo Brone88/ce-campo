@@ -3,7 +3,7 @@
  * Nessuna dipendenza da Node o dal DOM.
  */
 import { z } from "zod";
-import { ENVIRONMENTS, FIELD_STATUSES, OLD_SLOT_OUTCOMES, SERVICE_STATES } from "./domain";
+import { ENVIRONMENTS, FIELD_STATUSES, MOVE_ON_DECLINE, OLD_SLOT_OUTCOMES, SERVICE_STATES } from "./domain";
 import { FootballTypeSchema } from "./schemas";
 
 const email = z.string().trim().toLowerCase().email().max(254);
@@ -131,10 +131,15 @@ export type MoveRequestInput = z.infer<typeof MoveRequestSchema>;
 /** Esito del vecchio orario: facoltativo in Zod di proposito, e' il dominio a rispondere 422 `old_slot_required`. */
 export const OldSlotSchema = z.object({ outcome: z.enum(OLD_SLOT_OUTCOMES), note: z.string().trim().max(300).optional() });
 export type OldSlotInput = z.infer<typeof OldSlotSchema>;
-export const GestoreMoveRequestSchema = z.object({ startAt: iso, fieldId: uuid.optional(), note: z.string().trim().max(300).optional(), oldSlot: OldSlotSchema.optional() });
+export const GestoreMoveRequestSchema = z.object({ startAt: iso, fieldId: uuid.optional(), note: z.string().trim().max(300).optional(), oldSlot: OldSlotSchema.optional(), onDecline: z.enum(MOVE_ON_DECLINE).optional() });
 export type GestoreMoveRequestInput = z.infer<typeof GestoreMoveRequestSchema>;
 /** Risposta alla richiesta: il rifiuto puo' avere un motivo. */
-export const MoveAnswerSchema = z.object({ answer: z.enum(["accept", "decline"]), reason: z.string().trim().max(300).optional() });
+export const MoveAnswerSchema = z.object({
+  answer: z.enum(["accept", "decline"]),
+  reason: z.string().trim().max(300).optional(),
+  /** «no» a una proposta che annulla la prenotazione (`onDecline: "cancel"`): senza `true` la rotta risponde 409 `decline_cancels` (le app gia' installate non avvisano). */
+  cancelBooking: z.boolean().optional(),
+});
 export type MoveAnswerInput = z.infer<typeof MoveAnswerSchema>;
 
 export const AcceptAlternativeSchema = z.object({ fieldId: uuid, authorized: z.literal(true) });

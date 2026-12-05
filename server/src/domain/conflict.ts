@@ -11,7 +11,7 @@ import { canActOnStructure } from "./access";
 import type { Actor, CommandResult, ReportConflictInput } from "./commands";
 import { settleAfterBooking, slotLabels } from "./arbitration";
 import { closeOp, openOp } from "./metering";
-import { closePendingRequestInTx, pendingTargetFields } from "./change-requests";
+import { cancelAsStructureInTx, pendingTargetFields } from "./change-requests";
 import { markBusy } from "./external";
 import { enqueueNotification } from "./ports";
 import { slotInfo, isBookable, type BookingRow } from "./slots";
@@ -88,13 +88,8 @@ export async function retryOfferStructures(tx: Tx, booking: BookingRow): Promise
 export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictParams): Promise<string> {
   const { tx } = c;
   const now = new Date();
-  const by = p.actor.role === "gestore" ? "gestore" : "system";
-  await tx
-    .update(bookings)
-    .set({ status: "CANCELLED", cancelledAt: now, cancelledBy: by, cancelReason: "structure", updatedAt: now })
-    .where(and(eq(bookings.id, booking.id), eq(bookings.status, "BOOKED")));
-  // a move request still waiting dies with the booking: its block on the new slot is released
-  await closePendingRequestInTx(c, booking, p.actor, "booking_cancelled_by_structure");
+  // BOOKED -> CANCELLED, the pending move request, the undelivered notice and the search options: shared with the move decline that cancels (Trello #111)
+  const by = await cancelAsStructureInTx(c, booking, p.actor);
   const [cf] = await tx
     .insert(conflicts)
     .values({
@@ -111,17 +106,6 @@ export async function openConflict(c: Ctx, booking: BookingRow, p: OpenConflictP
     .returning();
   const conflictId = cf!.id;
 
-  // a «nuova prenotazione» notice not yet delivered is pointless now (as on the player's cancellation)
-  await tx
-    .update(schema.notificationsOutbox)
-    .set({ status: "failed", lastError: "cancelled:booking_cancelled_by_structure" })
-    .where(and(eq(schema.notificationsOutbox.kind, "booking.notice"), eq(schema.notificationsOutbox.bookingId, booking.id), eq(schema.notificationsOutbox.status, "pending"), eq(schema.notificationsOutbox.attempts, 0)));
-  if (booking.searchId) {
-    await tx
-      .update(searchOptions)
-      .set({ state: "conflict", updatedAt: now })
-      .where(and(eq(searchOptions.searchId, booking.searchId), eq(searchOptions.state, "booked")));
-  }
 
   const op = await openOp("conflict", {
     structureId: booking.structureId,

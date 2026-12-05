@@ -8,7 +8,7 @@ import type { SearchPreview, SearchView } from "../domain";
 import { env } from "../config/env";
 import { dayLabel, euro, fieldCountLabel, hhmm, priceRange, slotLabel } from "./format";
 import { CONFIRM_BY_REPLY, OPTION_REPLY } from "../channels/templates";
-import { NOTICE_LINE, copy } from "./copy";
+import { MOVE_DECLINE_CONFIRM_LABEL, NOTICE_LINE, copy } from "./copy";
 import { relevantNotices, searchFieldsKey, type NoticeContext, type NoticeMap } from "./notices";
 import type { NumberedOption, PendingAction, RecapState } from "./state";
 import type { TurnCtx } from "./turn";
@@ -528,6 +528,8 @@ function closingOf(shown: NumberedOption[]): string[] {
     if (!hint) return [yesCmd === "conflict_report" || yesCmd === "p_booking_cancel" || yesCmd === "external_release" ? "Quale annullo? Scrivimi «sì» e il codice." : "Quale? Scrivimi il nome."];
     return [several ? several(hint) : CLOSING.yesNo];
   }
+  // la domanda «… Confermi?» del rifiuto che annulla si chiude da sola
+  if (yes.length === 1 && no.length === 0 && rest.length === 0 && yes[0]!.label === MOVE_DECLINE_CONFIRM_LABEL) return [];
   if (yes.length === 1) {
     const closing = no.length === 0 && rest.length === 0 ? CLOSING.confirm : (CLOSING.pair[yesCmd] ?? CLOSING.yesNo);
     // altre azioni oltre al sì (e al no): non si nascondono, si elencano perché si possano nominare

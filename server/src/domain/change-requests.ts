@@ -39,7 +39,7 @@ export const MOVE_NOTE_MAX = 300;
 /** Etichetta della riga di blocco nel calendario del gestore. */
 export const moveHoldNote = (code: string) => `Spostamento in attesa · #${code.replace(/^#/, "")}`;
 
-export type MoveOutcome = "accepted" | "declined" | "expired";
+export type MoveOutcome = "accepted" | "declined" | "expired" | "declined_cancelled";
 /** Come si chiude la proposta di spostamento della struttura senza che il giocatore abbia risposto (esito `player.move_result` con `requestedBy: "gestore"`). */
 export type ProposalClosure = "withdrawn" | "unavailable" | "expired";
 
@@ -57,6 +57,8 @@ export interface MoveRequestView {
   note: string | null;
   /** Esito del vecchio orario scelto dal gestore (Trello #103): solo per il gestore, mai per il giocatore (`forPlayer`). */
   oldSlot?: { outcome: "busy" | "closed" | "open"; note: string | null } | null;
+  /** Se il giocatore rifiuta (Trello #111): `cancel` annulla la prenotazione. Visibile anche al giocatore, che va avvisato prima di rispondere. */
+  onDecline?: "keep" | "cancel";
 }
 
 /** La vista per il giocatore: senza l'esito del vecchio orario, che e' una decisione interna della struttura. */
@@ -87,6 +89,7 @@ export async function pendingMoveRequestsOf(bookingIds: string[]): Promise<Map<s
       toPriceCents: r.toPriceCents,
       note: r.note,
       oldSlot: r.requestedBy === "gestore" && r.oldSlotOutcome ? { outcome: r.oldSlotOutcome, note: r.oldSlotNote } : null,
+      onDecline: r.requestedBy === "gestore" ? r.onDecline : "keep",
     });
   }
   return out;
@@ -315,7 +318,7 @@ async function closeRow(
  * `unavailable` (il nuovo orario non e' piu' libero) e' un esito a parte solo per il gestore; al giocatore resta «rifiutata».
  * Il giocatore che ha ricevuto la proposta della struttura e non ha risposto e' avvisato da `notifyPlayerProposalClosed`, non da qui.
  */
-async function notifyResult(c: Ctx, req: ChangeRequestRow, booking: BookingRow, outcome: MoveOutcome | "unavailable"): Promise<void> {
+async function notifyResult(c: Ctx, req: ChangeRequestRow, booking: BookingRow, outcome: MoveOutcome | "unavailable", extra: Record<string, unknown> = {}): Promise<void> {
   const label = await slotLabels(c, booking.fieldId);
   if (req.requestedBy === "gestore") {
     const [player] = booking.userId ? await c.tx.select({ name: users.name }).from(users).where(eq(users.id, booking.userId)) : [];
@@ -328,6 +331,7 @@ async function notifyResult(c: Ctx, req: ChangeRequestRow, booking: BookingRow, 
           requestId: req.id,
           bookingId: booking.id,
           outcome,
+          ...extra,
           recipientRole: "gestore",
           code: booking.code,
           structureName: label.structureName,
@@ -418,6 +422,8 @@ export interface RequestMoveInput {
   note?: string | null;
   /** Solo il gestore, obbligatorio: che cosa diventa il vecchio orario se il giocatore accetta (`closed` vuole una nota). */
   oldSlot?: { outcome: "busy" | "closed" | "open"; note?: string | null };
+  /** Solo il gestore: se il giocatore rifiuta, `cancel` annulla la prenotazione (Trello #111); assente = `keep`. */
+  onDecline?: "keep" | "cancel";
   actor: Actor;
   idempotencyKey?: string;
 }
@@ -452,6 +458,7 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
   // esito del vecchio orario (solo la proposta del gestore): controllato prima della transazione, quindi prima della chiave
   const oldOutcome = byGestore ? (input.oldSlot?.outcome ?? null) : null;
   const oldNote = byGestore ? input.oldSlot?.note?.trim() || null : null;
+  const onDecline: "keep" | "cancel" = byGestore && input.onDecline === "cancel" ? "cancel" : "keep";
   if (byGestore) {
     if (!oldOutcome) return { status: "old_slot_required" };
     if (oldOutcome === "closed" && !oldNote) return { status: "old_slot_note_required" };
@@ -490,7 +497,7 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
     const [pending] = await tx.select().from(changeRequests).where(and(eq(changeRequests.bookingId, fresh.id), eq(changeRequests.status, "pending")));
     if (pending) {
       // the same attempt again (a retry with the same key, or the same requester asking for the same time): already done
-      if (pending.requestedBy === requestedBy && pending.requestedByUserId === requesterId && pending.toStartAt.getTime() === toStart.getTime() && pending.toFieldId === toFieldId && (pending.oldSlotOutcome ?? null) === oldOutcome && (pending.oldSlotNote ?? null) === oldNote) return { status: "duplicate" };
+      if (pending.requestedBy === requestedBy && pending.requestedByUserId === requesterId && pending.toStartAt.getTime() === toStart.getTime() && pending.toFieldId === toFieldId && (pending.oldSlotOutcome ?? null) === oldOutcome && (pending.oldSlotNote ?? null) === oldNote && pending.onDecline === onDecline) return { status: "duplicate" };
       if (input.idempotencyKey) {
         const used = await tx.execute(sql`select 1 from idempotency_keys where key = ${input.idempotencyKey} and scope = 'requestMove'`);
         if (used.rows.length > 0) return { status: "duplicate" };
@@ -562,6 +569,7 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
         note,
         oldSlotOutcome: oldOutcome,
         oldSlotNote: oldOutcome ? oldNote : null,
+        onDecline,
         holdEventId: hold.eventId,
         fallbackAt,
         expiresAt: new Date(Math.min(fresh.startAt.getTime(), toStart.getTime())),
@@ -594,7 +602,7 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
           kind: "player.move_request",
           userId: fresh.userId!,
           bookingId: fresh.id,
-          payload: { ...common, recipientRole: "player", counterpartName: label.structureName },
+          payload: { ...common, recipientRole: "player", counterpartName: label.structureName, onDecline },
         }),
       );
     } else {
@@ -617,13 +625,126 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
       actorRole: input.actor.role,
       channel: input.actor.channel,
       structureId: fresh.structureId,
-      payload: { requestId, requestedBy, toFieldId, toStartAt: toStart, toEndAt: toEnd, toPriceCents, ...(oldOutcome ? { oldSlot: { outcome: oldOutcome, note: oldNote } } : {}) },
+      payload: { requestId, requestedBy, toFieldId, toStartAt: toStart, toEndAt: toEnd, toPriceCents, ...(oldOutcome ? { oldSlot: { outcome: oldOutcome, note: oldNote } } : {}), ...(onDecline === "cancel" ? { onDecline } : {}) },
     });
     bookingEvent(c, fresh);
     // the push of «move.requested» is for the gestore who has to answer: a request made by the gestore does not ring his own devices
     if (!byGestore) c.events.push({ type: "move.requested", structureId: fresh.structureId, requestId });
     return { status: "requested", requestId };
   });
+}
+
+/**
+ * Che cosa diventa il vecchio orario di una prenotazione del gestore (Trello #103, #111): `busy`/`closed` lo occupano (`closed` con la nota),
+ * `open` lo riapre (VERIFIED_FREE, arbitrato dopo il commit); NULL = proposta di prima del rilascio (la riga esatta torna da verificare).
+ * `newRange`: l'intervallo in cui la prenotazione e' finita, tolto dal vecchio (accettazione); senza, vale tutto il vecchio intervallo
+ * (rifiuto che annulla). Dentro la transazione del chiamante, con i lock dei campi gia' presi.
+ */
+async function applyOldSlotOutcomeInTx(
+  c: Ctx,
+  req: ChangeRequestRow,
+  booking: BookingRow,
+  outcome: ChangeRequestRow["oldSlotOutcome"] | "open",
+  newRange: { fieldId: string; from: Date; to: Date } | null,
+  /** Origine dello slot che torna disponibile (`open`): `booking_moved` all'accettazione, `booking_cancelled` al rifiuto che annulla. */
+  openSource = "booking_moved",
+): Promise<void> {
+  const { tx } = c;
+  if (outcome === "busy" || outcome === "closed") {
+    // occupato da terzi / chiuso con nota: il vecchio intervallo meno il nuovo (stesso campo) diventa un evento; nessuna opzione si riapre
+    const closed = outcome === "closed";
+    const [st] = await tx.select().from(schema.structures).where(eq(schema.structures.id, req.structureId));
+    let rest = newRange && req.fromFieldId === newRange.fieldId ? subtractRanges([{ from: req.fromStartAt, to: req.fromEndAt }], [{ from: newRange.from, to: newRange.to }]) : [{ from: req.fromStartAt, to: req.fromEndAt }];
+    if (closed) rest = (st ? normalizeRanges(rest, st) : rest) ?? [];
+    // canale da cui il gestore ha proposto lo spostamento: lo dice la riga di audit della proposta (nessuna colonna); se manca, l'app
+    const asked = await tx.execute(
+      sql`select payload->>'channel' as channel from events_audit where type = 'booking.move.requested' and payload->>'requestId' = ${req.id} order by created_at desc limit 1`,
+    );
+    const askedChannel = (asked.rows[0] as { channel?: string | null } | undefined)?.channel;
+    const channel: OperationChannel = (OPERATION_CHANNELS as readonly string[]).includes(askedChannel ?? "") ? (askedChannel as OperationChannel) : "pwa";
+    const by: Actor = { userId: req.requestedByUserId, role: "gestore", channel };
+    for (const piece of rest) {
+      const r = await markBusy(c, {
+        fieldId: req.fromFieldId,
+        structureId: req.structureId,
+        from: piece.from,
+        to: piece.to,
+        kind: outcome,
+        source: "gestore",
+        note: req.oldSlotNote ?? undefined,
+        conflictDetails: closed ? (req.oldSlotNote ?? undefined) : undefined,
+        scope: "field",
+        createdByUserId: req.requestedByUserId,
+        optionState: closed ? "unavailable" : "external",
+        skipBookingId: booking.id,
+        actor: by,
+      });
+      await audit(tx, {
+        type: "external.booking.recorded",
+        entityType: "external_event",
+        entityId: r.eventId,
+        actorUserId: by.userId,
+        actorRole: "gestore",
+        channel: by.channel,
+        structureId: req.structureId,
+        payload: { fieldId: req.fromFieldId, from: piece.from, to: piece.to, kind: outcome, conflicts: r.conflictBookingIds, moveRequestId: req.id },
+      });
+    }
+  } else {
+    // le opzioni `lost` che coprivano il vecchio slot tornano `pending`, tranne quelle che coprono anche il nuovo (restano `lost`)
+    const freed = await reopenOptionsInTx(c, { fieldId: req.fromFieldId, from: req.fromStartAt, to: req.fromEndAt, exceptUserId: booking.userId ?? undefined });
+    const freedOpts = freed.length ? await tx.select({ id: searchOptions.id, fieldId: searchOptions.fieldId, startAt: searchOptions.startAt, endAt: searchOptions.endAt }).from(searchOptions).where(inArray(searchOptions.id, freed)) : [];
+    if (outcome === "open") {
+      const opened = await openFreedInTx(c, { fieldId: req.fromFieldId, from: req.fromStartAt, to: req.fromEndAt, source: openSource, sourceRef: booking.id });
+      c.after.push(async () => {
+        for (const g of opened) {
+          try {
+            await arbitrateSlotTx(req.fromFieldId, g.start, g.end);
+          } catch (err) {
+            console.error("[change-requests] arbitration of the freed slot failed", err);
+          }
+        }
+      });
+    } else {
+      // proposta di prima del rilascio: lo slot vecchio non si apre, la riga esatta aperta torna da verificare
+      for (const row of await overlappingSlotRows(tx, req.fromFieldId, req.fromStartAt, req.fromEndAt)) {
+        if (isOpenState(row.state) && row.startAt.getTime() === req.fromStartAt.getTime() && row.endAt.getTime() === req.fromEndAt.getTime()) {
+          await setSlotRowState(tx, row.id, "UNKNOWN", "booking_moved", booking.id);
+        }
+      }
+    }
+    reevaluateAfter(c, freedOpts.filter((o) => !(newRange && o.fieldId === newRange.fieldId && o.startAt < newRange.to && o.endAt > newRange.from)).map((o) => o.id));
+  }
+}
+
+/**
+ * La prenotazione passa da BOOKED a CANCELLED per decisione della struttura (`cancelledBy` gestore, `cancelReason` structure): la richiesta
+ * di spostamento ancora pendente muore con lei, l'avviso «nuova prenotazione» non consegnato si ritira, le opzioni della ricerca d'origine
+ * diventano `conflict`. Nessuna riga `conflicts`, nessun avviso al giocatore: li aggiunge chi chiama (`openConflict`) o no (rifiuto che annulla).
+ * Il blocco del campo e' del chiamante. `by`: `system` se l'attore non e' il gestore.
+ */
+export async function cancelAsStructureInTx(c: Ctx, booking: BookingRow, actor: Actor): Promise<"gestore" | "system"> {
+  const { tx } = c;
+  const now = new Date();
+  const by = actor.role === "gestore" ? "gestore" : "system";
+  await tx
+    .update(bookings)
+    .set({ status: "CANCELLED", cancelledAt: now, cancelledBy: by, cancelReason: "structure", updatedAt: now })
+    .where(and(eq(bookings.id, booking.id), eq(bookings.status, "BOOKED")));
+  // a move request still waiting dies with the booking: its block on the new slot is released
+  await closePendingRequestInTx(c, booking, actor, "booking_cancelled_by_structure");
+  // a «nuova prenotazione» notice not yet delivered is pointless now (as on the player's cancellation)
+  await tx
+    .update(notificationsOutbox)
+    .set({ status: "failed", lastError: "cancelled:booking_cancelled_by_structure" })
+    .where(and(eq(notificationsOutbox.kind, "booking.notice"), eq(notificationsOutbox.bookingId, booking.id), eq(notificationsOutbox.status, "pending"), eq(notificationsOutbox.attempts, 0)));
+  if (booking.searchId) {
+    await tx
+      .update(searchOptions)
+      .set({ state: "conflict", updatedAt: now })
+      .where(and(eq(searchOptions.searchId, booking.searchId), eq(searchOptions.state, "booked")));
+  }
+  return by;
 }
 
 /* ───────────────────────── answerMoveRequest ───────────────────────── */
@@ -636,7 +757,7 @@ export interface AnswerMoveInput {
   idempotencyKey?: string;
 }
 
-export type AnswerMoveResult = { status: "accepted" | "declined" | "expired" | "not_available" | "duplicate" | "not_found" | "forbidden" | "not_pending" | "reason_too_long" | "disabled" };
+export type AnswerMoveResult = { status: "accepted" | "declined" | "expired" | "not_available" | "duplicate" | "not_found" | "forbidden" | "not_pending" | "reason_too_long" | "disabled"; /** Il rifiuto ha annullato la prenotazione (proposta del gestore con `onDecline: "cancel"`, Trello #111). */ cancelled?: true };
 
 /** Chi puo rispondere: la controparte di chi ha chiesto (S6a: il gestore della struttura). */
 async function mayAnswer(actor: Actor, req: ChangeRequestRow, booking: BookingRow): Promise<boolean> {
@@ -668,7 +789,9 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
     if (!booking) return { status: "not_found" };
     if (req.status !== "pending") {
       const same = (req.status === "accepted" && input.answer === "accept") || (req.status === "declined" && input.answer === "decline");
-      return { status: same ? "duplicate" : "not_pending" };
+      // un secondo «no» a una proposta che annulla: il duplicato dice ancora che la prenotazione e' annullata
+      const cancelled = same && req.status === "declined" && req.requestedBy === "gestore" && req.onDecline === "cancel" && booking.status === "CANCELLED" && booking.cancelReason === "structure";
+      return { status: same ? "duplicate" : "not_pending", ...(cancelled ? { cancelled: true as const } : {}) };
     }
     const now = new Date();
     // scaduta e non ancora ripulita dallo sweep: si chiude qui, nessuno spostamento
@@ -681,6 +804,36 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
     if (!(await claimKey(tx, input.idempotencyKey && `${req.id}:${input.idempotencyKey}`, "answerMoveRequest"))) return { status: "duplicate" };
 
     const reopened = await releaseHold(c, req, input.actor);
+
+    const declinedAndCancelled = async (why: string | null, oldOutcome: NonNullable<ChangeRequestRow["oldSlotOutcome"]>): Promise<AnswerMoveResult> => {
+      await closeRow(c, req, { status: "declined", declineReason: why, actor: input.actor });
+      await retireRequestOutbox(tx, req.id, "move_request_answered");
+      // stessi lock dell'accettazione: il campo della prenotazione e quello della proposta sono gia' presi; la prenotazione e' bloccata
+      // la decisione e' del gestore che ha proposto (cancelledBy gestore), non del giocatore che risponde. Il canale e' quello del giocatore
+      // solo perche' l'attore deve averne uno: serve all'audit di una richiesta pendente, che qui non c'e' (la riga e' gia' chiusa)
+      await cancelAsStructureInTx(c, booking, { userId: req.requestedByUserId, role: "gestore", channel: input.actor.channel });
+      // niente «cerca un altro campo»: la struttura non ha annullato per un problema suo, e' il rifiuto del giocatore (Trello #111)
+      await tx.update(bookings).set({ snapshot: sql`coalesce(${bookings.snapshot}, '{}'::jsonb) || '{"retryExhausted": true}'::jsonb` }).where(eq(bookings.id, booking.id));
+      // il vecchio orario segue l'esito scelto dal gestore, su tutto l'intervallo (la prenotazione non si sposta)
+      await applyOldSlotOutcomeInTx(c, req, booking, oldOutcome, null, "booking_cancelled");
+      // al giocatore nessun avviso: il suo unico messaggio e' la risposta al comando; il gestore sa che lo slot e' ora «{esito}»
+      await notifyResult(c, req, booking, "declined_cancelled", { oldSlotOutcome: oldOutcome, oldSlotNote: req.oldSlotNote });
+      await audit(tx, {
+        type: "booking.move.declined_cancelled",
+        entityType: "booking",
+        entityId: booking.id,
+        actorUserId: input.actor.userId,
+        actorRole: input.actor.role,
+        channel: input.actor.channel,
+        structureId: req.structureId,
+        payload: { requestId: req.id, reason: why, oldSlot: { outcome: oldOutcome, note: req.oldSlotNote } },
+      });
+      reevaluateAfter(c, reopened);
+      bookingEvent(c, booking);
+      if (booking.userId && booking.searchId) c.events.push({ type: "search.updated", userId: booking.userId, searchId: booking.searchId });
+      for (const fieldId of new Set([req.fromFieldId, req.toFieldId])) c.events.push({ type: "calendar.updated", structureId: req.structureId, fieldId });
+      return { status: "declined", cancelled: true };
+    };
 
     const declined = async (why: string | null, status: "declined" | "not_available"): Promise<AnswerMoveResult> => {
       await closeRow(c, req, { status: "declined", declineReason: why, actor: input.actor });
@@ -702,7 +855,11 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
       return { status };
     };
 
-    if (input.answer === "decline") return declined(reason, "declined");
+    if (input.answer === "decline") {
+      // Trello #111: il «no» esplicito del giocatore a una proposta del gestore con `cancel` annulla la prenotazione (un esito NULL non puo' esistere con `cancel`: si lascia com'e')
+      if (req.requestedBy === "gestore" && req.onDecline === "cancel" && req.oldSlotOutcome) return declinedAndCancelled(reason, req.oldSlotOutcome);
+      return declined(reason, "declined");
+    }
 
     // accetta: lo slot si ricontrolla (il blocco e' stato appena rilasciato, quindi non ci si blocca da soli)
     let toLabelName = "";
@@ -752,71 +909,7 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
     await settleAfterBooking(c, { fieldId: req.toFieldId, start: req.toStartAt, end: req.toEndAt, bookingId: booking.id });
     // NULL = proposta inviata prima del rilascio
     const outcome = req.requestedBy === "gestore" ? req.oldSlotOutcome : "open";
-    if (outcome === "busy" || outcome === "closed") {
-      // occupato da terzi / chiuso con nota: il vecchio intervallo meno il nuovo (stesso campo) diventa un evento; nessuna opzione si riapre
-      const closed = outcome === "closed";
-      const [st] = await tx.select().from(schema.structures).where(eq(schema.structures.id, req.structureId));
-      let rest = req.fromFieldId === req.toFieldId ? subtractRanges([{ from: req.fromStartAt, to: req.fromEndAt }], [{ from: req.toStartAt, to: req.toEndAt }]) : [{ from: req.fromStartAt, to: req.fromEndAt }];
-      if (closed) rest = (st ? normalizeRanges(rest, st) : rest) ?? [];
-      // canale da cui il gestore ha proposto lo spostamento: lo dice la riga di audit della proposta (nessuna colonna); se manca, l'app
-      const asked = await tx.execute(
-        sql`select payload->>'channel' as channel from events_audit where type = 'booking.move.requested' and payload->>'requestId' = ${req.id} order by created_at desc limit 1`,
-      );
-      const askedChannel = (asked.rows[0] as { channel?: string | null } | undefined)?.channel;
-      const channel: OperationChannel = (OPERATION_CHANNELS as readonly string[]).includes(askedChannel ?? "") ? (askedChannel as OperationChannel) : "pwa";
-      const by: Actor = { userId: req.requestedByUserId, role: "gestore", channel };
-      for (const piece of rest) {
-        const r = await markBusy(c, {
-          fieldId: req.fromFieldId,
-          structureId: req.structureId,
-          from: piece.from,
-          to: piece.to,
-          kind: outcome,
-          source: "gestore",
-          note: req.oldSlotNote ?? undefined,
-          conflictDetails: closed ? (req.oldSlotNote ?? undefined) : undefined,
-          scope: "field",
-          createdByUserId: req.requestedByUserId,
-          optionState: closed ? "unavailable" : "external",
-          skipBookingId: booking.id,
-          actor: by,
-        });
-        await audit(tx, {
-          type: "external.booking.recorded",
-          entityType: "external_event",
-          entityId: r.eventId,
-          actorUserId: by.userId,
-          actorRole: "gestore",
-          channel: by.channel,
-          structureId: req.structureId,
-          payload: { fieldId: req.fromFieldId, from: piece.from, to: piece.to, kind: outcome, conflicts: r.conflictBookingIds, moveRequestId: req.id },
-        });
-      }
-    } else {
-      // le opzioni `lost` che coprivano il vecchio slot tornano `pending`, tranne quelle che coprono anche il nuovo (restano `lost`)
-      const freed = await reopenOptionsInTx(c, { fieldId: req.fromFieldId, from: req.fromStartAt, to: req.fromEndAt, exceptUserId: booking.userId ?? undefined });
-      const freedOpts = freed.length ? await tx.select({ id: searchOptions.id, fieldId: searchOptions.fieldId, startAt: searchOptions.startAt, endAt: searchOptions.endAt }).from(searchOptions).where(inArray(searchOptions.id, freed)) : [];
-      if (outcome === "open") {
-        const opened = await openFreedInTx(c, { fieldId: req.fromFieldId, from: req.fromStartAt, to: req.fromEndAt, source: "booking_moved", sourceRef: booking.id });
-        c.after.push(async () => {
-          for (const g of opened) {
-            try {
-              await arbitrateSlotTx(req.fromFieldId, g.start, g.end);
-            } catch (err) {
-              console.error("[change-requests] arbitration of the freed slot failed", err);
-            }
-          }
-        });
-      } else {
-        // proposta di prima del rilascio: lo slot vecchio non si apre, la riga esatta aperta torna da verificare
-        for (const row of await overlappingSlotRows(tx, req.fromFieldId, req.fromStartAt, req.fromEndAt)) {
-          if (isOpenState(row.state) && row.startAt.getTime() === req.fromStartAt.getTime() && row.endAt.getTime() === req.fromEndAt.getTime()) {
-            await setSlotRowState(tx, row.id, "UNKNOWN", "booking_moved", booking.id);
-          }
-        }
-      }
-      reevaluateAfter(c, freedOpts.filter((o) => !(o.fieldId === req.toFieldId && o.startAt < req.toEndAt && o.endAt > req.toStartAt)).map((o) => o.id));
-    }
+    await applyOldSlotOutcomeInTx(c, req, booking, outcome, { fieldId: req.toFieldId, from: req.toStartAt, to: req.toEndAt });
     // the «nuova prenotazione» notice not delivered yet must carry the new time
     await tx
       .update(notificationsOutbox)

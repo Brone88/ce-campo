@@ -525,6 +525,8 @@ export interface GestoreMoveContext {
   note: string | null;
   /** Solo lo spostamento proposto dal gestore: che cosa diventa l'orario attuale se il giocatore accetta (mai verso il giocatore). */
   oldSlot?: "busy" | "closed" | "open" | null;
+  /** Solo lo spostamento proposto dal gestore: se il giocatore rifiuta la prenotazione si annulla (Trello #111). */
+  onDecline?: "keep" | "cancel";
 }
 
 /** Richieste di spostamento del giocatore in attesa di risposta delle strutture del gestore (max 8, le piu' vicine), anche oltre i 7 giorni. */
@@ -558,6 +560,7 @@ export async function gestoreMoveRequestsContext(structureIds: string[], limit =
     playerName: x.playerName,
     note: x.r.note,
     oldSlot: x.r.requestedBy === "gestore" ? x.r.oldSlotOutcome : null,
+    onDecline: x.r.requestedBy === "gestore" ? x.r.onDecline : "keep",
   }));
 }
 

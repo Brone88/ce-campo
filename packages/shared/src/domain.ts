@@ -3,6 +3,9 @@
 /** Esito del vecchio orario quando il gestore propone uno spostamento (Trello #103): occupato da terzi, chiuso con nota, aperto. */
 export const OLD_SLOT_OUTCOMES = ["busy", "closed", "open"] as const;
 export type OldSlotOutcome = (typeof OLD_SLOT_OUTCOMES)[number];
+/** Che cosa succede alla prenotazione se il giocatore rifiuta lo spostamento proposto dal gestore (Trello #111). */
+export const MOVE_ON_DECLINE = ["keep", "cancel"] as const;
+export type MoveOnDecline = (typeof MOVE_ON_DECLINE)[number];
 
 export const SLOT_STATES = [
   "UNKNOWN",

@@ -44,7 +44,7 @@ import { conflictConfirmText, otherReasonContext } from "../channels/templates";
 import { resolvePreferredChannel } from "../domain/channels";
 import { bookingNoticeFor } from "../channels/booking-notice";
 import { requestBookingNotice } from "../domain/arbitration";
-import { CLOSURE_COPY, OVERWRITE_COPY, openCopy } from "./copy";
+import { CLOSURE_COPY, MOVE_DECLINE_CONFIRM_EXPIRED, MOVE_DECLINE_CONFIRM_LABEL, OVERWRITE_COPY, moveDeclineConfirm, moveDeclinedCancelled, openCopy } from "./copy";
 import { OPTIONS_STALE_MS } from "./option-reply";
 import { buildStructureList, loadCatalog } from "../domain/catalog";
 import { dayLabel, euro, hhmm, slotLabel } from "./format";
@@ -92,7 +92,8 @@ export function authKeyOf(command: ChatCommand, args: Record<string, unknown>): 
     // accettare sposta la prenotazione: serve la conferma; rifiutare non cambia nulla (verificato dal dominio)
     case "p_move_answer":
     case "g_move_answer":
-      return s("answer") === "accept" ? `moveans:${s("requestId")}:accept` : null;
+      // il rifiuto che annulla ha la sua conferma (`confirmedAt`: il «Sì, annulla» della domanda «Confermi?», Trello #111)
+      return s("answer") === "accept" ? `moveans:${s("requestId")}:accept` : args.confirmedAt ? `movedecline:${s("requestId")}` : null;
     case "p_booking_cancel":
       return `cancel:${s("bookingId")}`;
     case "retry_search":
@@ -1581,7 +1582,7 @@ export async function sendMoveRequest(t: TurnCtx, proposalId: string, extra: { a
   const b = gestore ? await structureBooking(t.user.structureIds, p.bookingId) : await playerBooking(t.user.id, p.bookingId);
   if (!b) return stale;
   // fuori da `meter.domain`: l'avviso alla controparte si addebita alla prenotazione, non alla conversazione di chi chiede
-  const r = await requestMove({ bookingId: b.id, startAt: new Date(p.startAt), fieldId: gestore ? p.fieldId : undefined, note: p.note, oldSlot: gestore ? p.oldSlot : undefined, actor: actorOf(t), idempotencyKey: extra.idempotencyKey ?? `move:${proposalId}` });
+  const r = await requestMove({ bookingId: b.id, startAt: new Date(p.startAt), fieldId: gestore ? p.fieldId : undefined, note: p.note, oldSlot: gestore ? p.oldSlot : undefined, onDecline: gestore ? p.onDecline : undefined, actor: actorOf(t), idempotencyKey: extra.idempotencyKey ?? `move:${proposalId}` });
   const spent = () => {
     delete t.conv.scope.proposals[proposalId];
     dropConsumed(t, `move:${proposalId}`);
@@ -1609,11 +1610,53 @@ export async function sendMoveRequest(t: TurnCtx, proposalId: string, extra: { a
     note(
       t,
       gestore
-        ? `Il gestore ha proposto al giocatore di spostare la prenotazione ${b.code} a ${when}: la richiesta è al giocatore, la prenotazione resta com'è finché non risponde (l'esito arriva come avviso; se tace viene chiamato). Non dire che è spostata.`
+        ? `Il gestore ha proposto al giocatore di spostare la prenotazione ${b.code} a ${when}: la richiesta è al giocatore, la prenotazione resta com'è finché non risponde (l'esito arriva come avviso; se tace viene chiamato).${p.onDecline === "cancel" ? " Se il giocatore rifiuta la prenotazione viene annullata, come scelto nella proposta." : ""} Non dire che è spostata.`
         : `Il giocatore ha chiesto di spostare la prenotazione ${b.code} a ${when}: la richiesta è alla struttura, la prenotazione resta com'è finché non risponde (l'esito arriva come avviso). Non dire che è spostata.`,
     );
   }
   return { ok: true, text: t.c.text.moveSent };
+}
+
+/** Scadenza della conferma «Se rifiuti, la prenotazione viene annullata. Confermi?». */
+export const MOVE_DECLINE_CONFIRM_TTL_MS = 10 * 60_000;
+
+/**
+ * Proposta del gestore ancora in attesa il cui rifiuto annulla la prenotazione (Trello #111), del giocatore `userId`:
+ * il vecchio orario della prenotazione (lo dice la conferma) o null.
+ */
+export async function cancelOnDeclineOf(requestId: string, userId: string): Promise<{ bookingId: string; slot: string } | null> {
+  const [r] = await db
+    .select({ bookingId: schema.changeRequests.bookingId, status: schema.changeRequests.status, requestedBy: schema.changeRequests.requestedBy, onDecline: schema.changeRequests.onDecline, from: schema.changeRequests.fromStartAt, to: schema.changeRequests.fromEndAt, ownerId: schema.bookings.userId })
+    .from(schema.changeRequests)
+    .innerJoin(schema.bookings, eq(schema.bookings.id, schema.changeRequests.bookingId))
+    .where(eq(schema.changeRequests.id, requestId))
+    .limit(1);
+  if (!r || r.status !== "pending" || r.requestedBy !== "gestore" || r.onDecline !== "cancel" || r.ownerId !== userId) return null;
+  return { bookingId: r.bookingId, slot: slotLabel(r.from, r.to) };
+}
+
+/**
+ * «Se rifiuti, la prenotazione di {vecchio} viene annullata. Confermi?»: un «no» scritto o il tocco su «No» di WhatsApp non annullano.
+ * La domanda porta l'azione «Sì, annulla» (un «sì» o «sì, annulla» scritto la conferma, entro 10 minuti; un nuovo avviso la sostituisce
+ * perche' azzera le scelte); qualunque altra risposta non fa nulla. Il pulsante «No, annulla» della scheda esegue invece subito.
+ */
+/**
+ * Guardia comune (strumento, tocco, risposta scritta a una scelta): un rifiuto `p_move_answer` senza `confirmedAt` su una proposta che annulla
+ * non esegue, chiede «Confermi?». Null se non serve (rifiuto di una proposta keep, accettazione, conferma gia' data).
+ */
+export async function moveDeclineGuard(t: TurnCtx, command: string, args: Record<string, unknown>): Promise<string | null> {
+  if (command !== "p_move_answer" || args.answer !== "decline" || args.confirmedAt) return null;
+  const requestId = String(args.requestId ?? "");
+  const cancels = await cancelOnDeclineOf(requestId, t.user.id);
+  return cancels ? proposeMoveDeclineConfirmation(t, requestId, cancels.bookingId, cancels.slot) : null;
+}
+
+export function proposeMoveDeclineConfirmation(t: TurnCtx, requestId: string, bookingId: string, slot: string): string {
+  t.widgets.push({
+    type: "actions",
+    actions: [t.act(MOVE_DECLINE_CONFIRM_LABEL, "primary", "p_move_answer", { requestId, bookingId, answer: "decline", confirmedAt: new Date().toISOString() }, { yes: true })],
+  });
+  return moveDeclineConfirm(slot);
 }
 
 /**
@@ -1640,8 +1683,18 @@ export async function answerMoveCmd(
   }
   if (r.status === "accepted" || r.status === "declined" || r.status === "duplicate") {
     dropConsumed(t, `moveans:${requestId}:accept`);
+    dropConsumed(t, `movedecline:${requestId}`);
     dropMoveRequestActions(t.conv.scope, requestId);
-    if (r.status === "duplicate") return { ok: true, text: answer === "accept" ? t.c.text.moveAccepted : t.c.text.moveDeclined, status: r.status };
+    // il rifiuto ha annullato la prenotazione (proposta del gestore con `cancel`): l'esito dice il vecchio orario (Trello #111)
+    const cancelledSlot = async () => {
+      const [cr] = await db.select({ from: schema.changeRequests.fromStartAt, to: schema.changeRequests.fromEndAt }).from(schema.changeRequests).where(eq(schema.changeRequests.id, requestId)).limit(1);
+      return cr ? slotLabel(cr.from, cr.to) : "";
+    };
+    if (r.status === "duplicate") return { ok: true, text: answer === "accept" ? t.c.text.moveAccepted : r.cancelled ? moveDeclinedCancelled(await cancelledSlot()) : t.c.text.moveDeclined, status: r.status };
+    if (r.cancelled) {
+      note(t, "Il giocatore ha rifiutato lo spostamento: la prenotazione è annullata, come scelto dalla struttura nella proposta, e la struttura è stata avvisata.");
+      return { ok: true, text: moveDeclinedCancelled(await cancelledSlot()), status: r.status };
+    }
     if (t.user.role === "gestore") await attachGestoreOp(t, {});
     const who = t.user.role === "gestore" ? "Il gestore" : "Il giocatore";
     const other = t.user.role === "gestore" ? "il giocatore" : "la struttura";
@@ -1893,6 +1946,10 @@ export async function executeCommand(
       return sendMoveRequest(t, s("proposalId"), extra).then((r) => ({ text: r.text, done: r.ok }));
     case "p_move_answer":
     case "g_move_answer":
+      // conferma del rifiuto che annulla: dopo 10 minuti non vale piu' (Trello #111)
+      if (typeof args.confirmedAt === "string" && t.now.getTime() - Date.parse(args.confirmedAt) > MOVE_DECLINE_CONFIRM_TTL_MS) {
+        return { text: MOVE_DECLINE_CONFIRM_EXPIRED, done: true };
+      }
       return answerMoveCmd(t, s("requestId"), s("answer") === "accept" ? "accept" : "decline", undefined, extra).then((r) => ({ text: r.text, done: r.ok }));
     case "conflict_report": {
       const reason = (["already_busy", "closure", "other"] as const).find((x) => x === s("reason")) ?? "other";

@@ -780,6 +780,7 @@ export function gestoreRouter(opts: AppOptions): Router {
       fieldId: body.fieldId,
       note: body.note,
       oldSlot: body.oldSlot,
+      onDecline: body.onDecline,
       actor: actorOf(req),
       idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
     });

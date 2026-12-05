@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentForms } from "@cecampo/shared";
 import { pickChannel, type ResolveInput } from "../src/domain/channels";
-import { baseVoiceVariables, checkFieldChoice, checkFieldChoiceRows, emailTextOf, openingLine, renderNotification, spellCode, todayForVoice } from "../src/channels/templates";
+import { MOVE_PLAYER_NO_CANCEL_LABEL, baseVoiceVariables, checkFieldChoice, checkFieldChoiceRows, emailTextOf, openingLine, renderNotification, spellCode, todayForVoice } from "../src/channels/templates";
 import { pushBodyOf } from "../src/channels/dispatcher";
 import { generateWhatsAppCode, normalizeWhatsAppCode } from "../src/channels/linking/whatsapp-link";
 
@@ -572,6 +572,29 @@ describe("spostamento della partita (Trello #79/#80 S6a)", () => {
     expect(other.waTemplate!.bodyParams.every((x) => x.length > 0)).toBe(true);
   });
 
+  it("player.move_request con onDecline cancel (#111): stesso testo, solo l'ultima riga cambia; template richiesta_spostamento_annulla con gli stessi 6 parametri e i bottoni pmv", () => {
+    const p = { ...base, counterpartName: "Sporting", toStartAt: "2026-11-06T21:00:00Z", toEndAt: "2026-11-06T22:30:00Z", fromPriceCents: 8000, toPriceCents: 8000, toFieldName: "Campo 1", note: "Serve il campo" };
+    const keep = renderNotification("player.move_request", { ...p, onDecline: "keep" }, brand);
+    const cancel = renderNotification("player.move_request", { ...p, onDecline: "cancel" }, brand);
+    expect(cancel.text.split("\n").slice(0, -1)).toEqual(keep.text.split("\n").slice(0, -1));
+    expect(cancel.text.split("\n").at(-1)).toBe("Se non accetti, la prenotazione viene annullata. Dimmi sì o no. Finché non rispondi resta tutto com'è.");
+    expect(keep.waTemplate!.key).toBe("moveRequestPlayer");
+    expect(cancel.waTemplate).toMatchObject({ key: "moveRequestPlayerCancel", quickReplies: [`pmv:${CHECK}:y`, `pmv:${CHECK}:n`] });
+    expect(cancel.waTemplate!.bodyParams).toEqual(keep.waTemplate!.bodyParams);
+    expect(MOVE_PLAYER_NO_CANCEL_LABEL).toBe("No, annulla");
+  });
+
+  it("gestore.move_result declined_cancelled (#111): testo con nome o senza, stato del vecchio orario (busy, closed con nota, open), voce e parametro esito", () => {
+    const p = { ...base, playerName: "Luca Rossi", outcome: "declined_cancelled" };
+    const open = renderNotification("gestore.move_result", { ...p, oldSlotOutcome: "open" }, brand);
+    expect(open.text).toMatch(/^Luca Rossi ha rifiutato lo spostamento #CC-7K4M: la prenotazione di .+ è stata annullata\. L'orario è ora disponibile\.$/);
+    expect(renderNotification("gestore.move_result", { ...p, playerName: undefined, oldSlotOutcome: "busy" }, brand).text).toMatch(/^Il giocatore ha rifiutato lo spostamento #CC-7K4M: la prenotazione di .+ è stata annullata\. L'orario è ora occupato da terzi\.$/);
+    expect(renderNotification("gestore.move_result", { ...p, oldSlotOutcome: "closed", oldSlotNote: "Ferie" }, brand).text).toMatch(/L'orario è ora chiuso · Ferie\.$/);
+    expect(renderNotification("gestore.move_result", { ...p, oldSlotOutcome: "closed" }, brand).text).toMatch(/L'orario è ora chiuso\.$/);
+    expect(open.waTemplate!.bodyParams[1]).toBe("rifiutata, prenotazione annullata");
+    expect(open.voiceVariables.opening_line).toContain("Il giocatore ha rifiutato lo spostamento della prenotazione C, C, 7, K, 4, M di Luca Rossi: la prenotazione è stata annullata e l'orario è ora disponibile.");
+  });
+
   it("gestore.move_result: accettata, rifiutata (con l'invito a scrivere), scaduta, non piu' possibile; template esito_spostamento e apertura vocale", () => {
     const p = { ...base, playerName: "Luca Rossi" };
     const dec = renderNotification("gestore.move_result", { ...p, outcome: "declined" }, brand);
@@ -610,6 +633,10 @@ describe("spostamento della partita (Trello #79/#80 S6a)", () => {
     const other = renderNotification("move.fallback_call", { ...p, newFieldName: "Arena", toPriceCents: 9500 }, brand);
     expect(other.voiceVariables.new_field_name).toBe("Arena");
     expect(other.voiceVariables.opening_line).toMatch(/ a .+, sul campo Arena\. Il prezzo diventa 95 euro\. Ti va bene\?$/);
+    // proposta che annulla se rifiuta (#111): dopo il prezzo, al posto di «Ti va bene?»
+    expect(renderNotification("move.fallback_call", { ...p, onDecline: "cancel" }, brand).voiceVariables.opening_line).toMatch(/ a .+\. Se non accetti, la prenotazione viene annullata\. Ti va bene lo spostamento\?$/);
+    expect(renderNotification("move.fallback_call", { ...p, newFieldName: "Arena", toPriceCents: 9500, onDecline: "cancel" }, brand).voiceVariables.opening_line).toMatch(/Il prezzo diventa 95 euro\. Se non accetti, la prenotazione viene annullata\. Ti va bene lo spostamento\?$/);
+    expect(renderNotification("move.fallback_call", { ...p, onDecline: "keep" }, brand).voiceVariables.opening_line).toMatch(/\. Ti va bene\?$/);
     // senza nome: nessuna virgola vuota
     expect(renderNotification("move.fallback_call", { ...p, calleeName: undefined }, brand).voiceVariables.opening_line).toMatch(/^Buongiorno, sono Gaia/);
   });

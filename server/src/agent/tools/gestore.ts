@@ -682,14 +682,15 @@ export const gestoreTools = [
     roles: ["gestore"],
     enabled: () => domainConfig.moveRequests,
     description:
-      "Il gestore chiede al GIOCATORE di spostare la partita di una prenotazione a un altro giorno/ora, ed eventualmente a un altro campo della stessa struttura con lo stesso formato (field_id; default lo stesso campo). Con date e time propone la richiesta e chiede conferma «Invia richiesta»; con proposal_id e conferma esplicita nel messaggio la invia al giocatore. La prenotazione NON cambia finché il giocatore non risponde (l'esito arriva come avviso; se tace viene chiamato): non dire mai che è spostata. Se il giocatore rifiuta tutto resta com'è. Senza booking usa la prenotazione dell'ultimo avviso della chat o l'unica dei prossimi 7 giorni (più d'una: which_booking, non inventare il codice). Serve anche l'esito dell'orario attuale se il giocatore accetta (old_slot_outcome: busy occupato da terzi, closed chiuso con una nota obbligatoria, open torna disponibile): se il gestore non l'ha detto lo strumento glielo chiede. Risposte: confirmation_requested, request_pending, same_slot, start_in_past, booking_not_active, invalid_field, no_player.",
+      "Il gestore chiede al GIOCATORE di spostare la partita di una prenotazione a un altro giorno/ora, ed eventualmente a un altro campo della stessa struttura con lo stesso formato (field_id; default lo stesso campo). Con date e time propone la richiesta e chiede conferma «Invia richiesta»; con proposal_id e conferma esplicita nel messaggio la invia al giocatore. La prenotazione NON cambia finché il giocatore non risponde (l'esito arriva come avviso; se tace viene chiamato): non dire mai che è spostata. Se il giocatore rifiuta vale on_decline (keep: resta com'è; cancel: la prenotazione viene annullata): se il gestore non l'ha detto lo strumento glielo chiede. Non sceglierlo tu. Senza booking usa la prenotazione dell'ultimo avviso della chat o l'unica dei prossimi 7 giorni (più d'una: which_booking, non inventare il codice). Serve anche l'esito dell'orario attuale se il giocatore accetta, e con on_decline cancel anche se rifiuta (old_slot_outcome: busy occupato da terzi, closed chiuso con una nota obbligatoria, open torna disponibile): se il gestore non l'ha detto lo strumento glielo chiede. Risposte: confirmation_requested, on_decline_required, request_pending, same_slot, start_in_past, booking_not_active, invalid_field, no_player.",
     parameters: obj({
       booking: str("Codice della prenotazione (CC-xxxx)"),
       date: str("Nuova data YYYY-MM-DD (risolvi 'venerdi', 'domani' dalla data odierna)"),
       time: str("Nuova ora di inizio HH:MM (24h)"),
       field_id: str("Identificativo del campo di arrivo (solo se cambia campo)"),
       note: str("Messaggio facoltativo per il giocatore (max 300 caratteri)"),
-      old_slot_outcome: str("Esito del vecchio orario se il giocatore accetta: busy, closed oppure open"),
+      on_decline: str("Se il giocatore rifiuta: keep (la prenotazione resta com'è) oppure cancel (la prenotazione viene annullata). Non sceglierlo tu: chiedilo al gestore"),
+      old_slot_outcome: str("Esito del vecchio orario (se il giocatore accetta; con on_decline cancel anche se rifiuta): busy, closed oppure open"),
       old_slot_note: str("Nota (obbligatoria con closed)"),
       proposal_id: str("Per confermare una proposta già mostrata"),
     }),
@@ -700,6 +701,7 @@ export const gestoreTools = [
         time: HM.optional(),
         field_id: UUID.optional(),
         note: z.string().max(300).optional(),
+        on_decline: z.enum(["keep", "cancel"]).optional(),
         old_slot_outcome: z.enum(["busy", "closed", "open"]).optional(),
         old_slot_note: z.string().max(300).optional(),
         proposal_id: z.string().optional(),
@@ -734,8 +736,14 @@ export const gestoreTools = [
       if (await pendingRequestRow(b.id)) return { status: "request_pending", booking: b.code };
       // l'esito dell'orario attuale si chiede solo per una proposta che puo' davvero partire (prenotazione, giorno, campo validi)
       const mc = moveCopy(t.brand);
+      // che cosa succede se il giocatore rifiuta si chiede prima dell'orario attuale, come nel form (Trello #111)
+      if (!a.on_decline) {
+        t.widgets.push({ type: "info", text: mc.declineQuestion });
+        return { status: "on_decline_required", hint: "domanda già mostrata: non ripeterla. Alla risposta richiama request_move con gli stessi dati e on_decline (keep = la prenotazione resta com'è, cancel = la prenotazione viene annullata). Non sceglierlo tu." };
+      }
+      const onDecline = a.on_decline;
       if (!a.old_slot_outcome) {
-        t.widgets.push({ type: "info", text: mc.outcomeQuestion });
+        t.widgets.push({ type: "info", text: onDecline === "cancel" ? mc.outcomeQuestionCancel : mc.outcomeQuestion });
         return { status: "old_slot_required", hint: "domanda già mostrata: non ripeterla. Alla risposta richiama request_move con gli stessi dati e old_slot_outcome (busy = occupato da terzi, closed = chiuso, open = torna disponibile). Non sceglierlo tu." };
       }
       if (a.old_slot_outcome === "closed" && !a.old_slot_note?.trim()) {
@@ -743,7 +751,7 @@ export const gestoreTools = [
         return { status: "old_slot_note_required", hint: "nota già chiesta: non ripetere la domanda" };
       }
       const id = newId();
-      t.conv.scope.proposals[id] = { kind: "move", id, bookingId: b.id, startAt: start.toISOString(), fieldId: toFieldId, ...(a.note?.trim() ? { note: a.note.trim() } : {}), oldSlot: { outcome: a.old_slot_outcome, ...(a.old_slot_note?.trim() ? { note: a.old_slot_note.trim() } : {}) }, createdAt: new Date().toISOString() };
+      t.conv.scope.proposals[id] = { kind: "move", id, bookingId: b.id, startAt: start.toISOString(), fieldId: toFieldId, ...(a.note?.trim() ? { note: a.note.trim() } : {}), oldSlot: { outcome: a.old_slot_outcome, ...(a.old_slot_note?.trim() ? { note: a.old_slot_note.trim() } : {}) }, onDecline, createdAt: new Date().toISOString() };
       const end = new Date(start.getTime() + SLOT_MS);
       const newField = toFieldId !== info.fieldId ? ` · ${target.name}` : "";
       const price = toFieldId !== info.fieldId && target.price90Cents !== info.priceCents ? ` · ${euro(target.price90Cents)}` : "";
@@ -751,8 +759,9 @@ export const gestoreTools = [
         type: "info",
         text: `Chiedo al giocatore di spostare la prenotazione #${b.code} (${b.fieldName} · ${shortSlot(b.startAt)}) a ${slotLabel(start, end)}${newField}${price}.${a.note?.trim() ? ` Messaggio: «${a.note.trim()}»` : ""}`,
       });
-      t.widgets.push({ type: "info", text: mc.outcomeLine(a.old_slot_outcome, a.old_slot_note?.trim() || undefined) });
-      if (a.old_slot_outcome === "open") t.widgets.push({ type: "info", text: mc.openInfo });
+      t.widgets.push({ type: "info", text: mc.declineLine(onDecline) });
+      t.widgets.push({ type: "info", text: mc.outcomeLine(a.old_slot_outcome, a.old_slot_note?.trim() || undefined, onDecline) });
+      if (a.old_slot_outcome === "open") t.widgets.push({ type: "info", text: onDecline === "cancel" ? mc.openInfoCancel : mc.openInfo });
       t.widgets.push({
         type: "actions",
         actions: [

@@ -3,7 +3,7 @@
  * Un test di contratto del server (test/api/contract.test.ts) fa passare risposte reali da questi schemi.
  */
 import { z } from "zod";
-import { ENVIRONMENTS, FIELD_STATUSES, OLD_SLOT_OUTCOMES, SEARCH_MODES, SEARCH_STATUSES, SERVICE_STATES, SESSION_BLOCK_REASONS, SESSION_END_REASONS, SESSION_KINDS, SESSION_PERTINENCES, SLOT_STATES, STRUCTURE_STATUSES, VIEW_OPTION_STATES } from "./domain";
+import { ENVIRONMENTS, FIELD_STATUSES, MOVE_ON_DECLINE, OLD_SLOT_OUTCOMES, SEARCH_MODES, SEARCH_STATUSES, SERVICE_STATES, SESSION_BLOCK_REASONS, SESSION_END_REASONS, SESSION_KINDS, SESSION_PERTINENCES, SLOT_STATES, STRUCTURE_STATUSES, VIEW_OPTION_STATES } from "./domain";
 import { FootballTypeSchema } from "./schemas";
 
 const iso = z.string();
@@ -263,6 +263,8 @@ export const MoveRequestViewSchema = z.object({
   note: z.string().nullable(),
   /** Esito del vecchio orario scelto dal gestore (solo per le richieste del gestore; mai al giocatore). */
   oldSlot: z.object({ outcome: z.enum(OLD_SLOT_OUTCOMES), note: z.string().nullable() }).nullable().optional(),
+  /** Che cosa succede se il giocatore rifiuta (solo richieste del gestore; assente nelle app già installate = `keep`). */
+  onDecline: z.enum(MOVE_ON_DECLINE).optional(),
 });
 export type MoveRequestView = z.infer<typeof MoveRequestViewSchema>;
 
@@ -308,7 +310,7 @@ export const DeclinedResponseSchema = z.object({ status: z.literal("declined") }
 export const BookingNoteResponseSchema = z.object({ status: z.enum(["applied", "duplicate"]), noteId: z.string().optional() });
 /** Esito di una richiesta, di una risposta o di un ritiro di spostamento. */
 export const MoveRequestResponseSchema = z.object({ status: z.enum(["requested", "duplicate"]), requestId: z.string().uuid().optional() });
-export const MoveAnswerResponseSchema = z.object({ status: z.enum(["accepted", "declined", "duplicate"]) });
+export const MoveAnswerResponseSchema = z.object({ status: z.enum(["accepted", "declined", "duplicate"]), /** Il rifiuto ha annullato la prenotazione (proposta del gestore con `onDecline: "cancel"`, Trello #111). */ cancelled: z.boolean().optional() });
 export const MoveCancelResponseSchema = z.object({ status: z.enum(["cancelled", "duplicate"]) });
 export const BookingCancelResponseSchema = z.object({ status: z.enum(["cancelled", "duplicate"]) });
 export const RetrySearchResponseSchema = z.object({ status: z.enum(["started", "already_started"]), searchId: z.string().uuid() });

@@ -759,7 +759,10 @@ async function answerMoveRequestTool(req: Request, res: Response) {
   if (!ctx) return;
   const { call, input } = ctx;
   const { answer, reason } = input;
-  if ((answer !== "accept" && answer !== "decline") || (reason != null && typeof reason !== "string")) return invalid(res);
+  // `confirmed` arriva anche come testo («true»/«false»), come `blocking`
+  const rawConfirmed = input.confirmed;
+  const confirmed: boolean | undefined = typeof rawConfirmed === "boolean" ? rawConfirmed : rawConfirmed === "true" ? true : rawConfirmed === "false" ? false : undefined;
+  if ((answer !== "accept" && answer !== "decline") || (reason != null && typeof reason !== "string") || (rawConfirmed != null && confirmed === undefined)) return invalid(res);
   // solo la chiamata di ripiego di una richiesta di spostamento: la richiesta e chi risponde vengono dall'outbox, mai dall'input
   if (call.kind !== "move.fallback_call" || !call.requestId || !call.recipientRole) {
     return res.status(409).json({ ok: false, error: "NOT_A_MOVE_REQUEST_CALL", message: "Questa chiamata non riguarda una richiesta di spostamento." });
@@ -777,6 +780,12 @@ async function answerMoveRequestTool(req: Request, res: Response) {
     return notAvailable();
   }
 
+  // Trello #111: il rifiuto di una proposta del gestore che annulla la prenotazione vuole il «sì» del giocatore alla domanda, `confirmed: true`
+  if (answer === "decline" && confirmed !== true && cr.status === "pending" && cr.requestedBy === "gestore" && cr.onDecline === "cancel") {
+    await extendHangupGrace(call.callControlId, CONFIRM_GRACE_MS);
+    return speak(res, false, "Se rifiuti, la prenotazione viene annullata. Confermi?", { needs_confirmation: true });
+  }
+
   const result = await runInOperation(call.operation, async () => {
     const r = await answerMoveRequest({
       requestId,
@@ -786,7 +795,7 @@ async function answerMoveRequestTool(req: Request, res: Response) {
       actor: actorOf(call),
       idempotencyKey: `voice:${call.callControlId}:move`,
     });
-    await auditTool(call, "voice.tool.answer_move_request", "booking", cr.bookingId, { requestId, answer, status: r.status });
+    await auditTool(call, "voice.tool.answer_move_request", "booking", cr.bookingId, { requestId, answer, status: r.status, ...(r.cancelled ? { cancelled: true } : {}) });
     return r;
   });
 
@@ -810,8 +819,16 @@ async function answerMoveRequestTool(req: Request, res: Response) {
       }
       return speak(res, true, `Perfetto, la prenotazione è spostata a ${newSlot}${where}.`, { duplicate });
     }
-    case "declined":
+    case "declined": {
+      // il rifiuto ha annullato la prenotazione (proposta del gestore con `cancel`); sulla ripetizione lo dice la prenotazione
+      let cancelled = result.cancelled === true;
+      if (!cancelled && duplicate && cr.requestedBy === "gestore" && cr.onDecline === "cancel") {
+        const [bk] = await db.select({ status: schema.bookings.status }).from(schema.bookings).where(eq(schema.bookings.id, cr.bookingId)).limit(1);
+        cancelled = bk?.status === "CANCELLED";
+      }
+      if (cancelled) return speak(res, true, `Ok, la prenotazione di ${slot} è annullata.`, { duplicate, cancelled: true });
       return speak(res, true, `Va bene, la prenotazione resta ${slot}.`, { duplicate });
+    }
     case "not_available":
       return notAvailable();
     case "not_pending":

@@ -44,7 +44,7 @@ describe.skipIf(!hasDb)("chiamata al giocatore per lo spostamento del gestore (T
     outbox({ kind: "move.fallback_call", userId }).then((rows) => rows.filter((r) => (r.payload as { requestId?: string }).requestId === requestId));
 
   /** Prenotazione del giocatore (campo 1, 20:00 del giorno `day`) con la richiesta del gestore (campo 2 a € 95 se `field2`, 22:00 o `toHour`). */
-  async function pendingMove(opts: { day: number; field2?: boolean; toHour?: number }) {
+  async function pendingMove(opts: { day: number; field2?: boolean; toHour?: number; onDecline?: "keep" | "cancel" }) {
     const w = world();
     const s = await w.structure();
     await db.update(schema.structures).set({ contactPhoneE164: "+390212345678" }).where(eq(schema.structures.id, s.id));
@@ -55,7 +55,7 @@ describe.skipIf(!hasDb)("chiamata al giocatore per lo spostamento del gestore (T
     const p = await w.player({ order: [f.id], auto: true });
     const b = (await bookingOfSearch((await search(p.id, start)).id))!;
     const to = slot(opts.day, opts.toHour ?? 22);
-    const r = await requestMove({ bookingId: b.id, startAt: to, fieldId: opts.field2 ? f2.id : undefined, oldSlot: { outcome: "open" }, actor: gestoreActor(s.gestoreId) });
+    const r = await requestMove({ bookingId: b.id, startAt: to, fieldId: opts.field2 ? f2.id : undefined, oldSlot: { outcome: "open" }, onDecline: opts.onDecline, actor: gestoreActor(s.gestoreId) });
     if (r.status !== "requested") throw new Error(`request failed: ${r.status}`);
     return { w, s, f, f2, p, b, start, to, requestId: r.requestId, row: await requestRow(r.requestId), calls: () => callRows(r.requestId, p.id) };
   }
@@ -198,6 +198,26 @@ describe.skipIf(!hasDb)("chiamata al giocatore per lo spostamento del gestore (T
       player_name: "",
     });
     expect(vars!.opening_line).toMatch(new RegExp(`^Buongiorno ${first}, sono .+, l'assistente virtuale di .+\\. ${x.s.name} chiede di spostare la tua partita da .+ a .+, sul campo ${x.f2.name}\\. Il prezzo diventa 95 euro\\. Ti va bene\\?$`));
+  });
+
+  it("#111: con onDecline cancel il ripiego porta onDecline e la chiamata dice che un rifiuto annulla la prenotazione; con keep l'apertura e' quella di prima", async () => {
+    for (const [i, onDecline] of (["cancel", "keep"] as const).entries()) {
+      sent.calls.length = 0;
+      const x = await pendingMove({ day: 190 + i, onDecline });
+      const sl = utcToLocal(x.b.startAt);
+      const noon = localToUtc(sl.year, sl.month, sl.day - 2, 12, 0);
+      await runChangeRequestFallback(x.requestId, noon);
+      const row = (await x.calls())[0]!;
+      expect(row.payload).toMatchObject({ onDecline });
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(noon);
+      await processRow({ ...row, attempts: 1 });
+      vi.useRealTimers();
+      expect(sent.calls).toHaveLength(1);
+      const opening = (await getVoiceContext(sent.calls[0]!.callControlId))!.variables!.opening_line!;
+      if (onDecline === "cancel") expect(opening).toMatch(/ a .+\. Se non accetti, la prenotazione viene annullata\. Ti va bene lo spostamento\?$/);
+      else expect(opening).toMatch(/ a .+\. Ti va bene\?$/);
+    }
   });
 
   it("dispatcher: stesso campo = nessuna frase sul prezzo e nessun campo nuovo; fuori da 09-21 la riga slitta alle 09:00 senza consumare il tentativo", async () => {

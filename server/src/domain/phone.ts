@@ -301,6 +301,8 @@ export async function runChangeRequestFallback(requestId: string, now = new Date
           counterpartName: recipientRole === "player" ? (structureRow?.name ?? null) : (requester?.name ?? null),
           priceCents: b.priceCents,
           toPriceCents: req.toPriceCents,
+          // Trello #111: al giocatore la chiamata dice che un «no» annulla la prenotazione (testo nella fase b)
+          ...(req.requestedBy === "gestore" ? { onDecline: req.onDecline } : {}),
           phoneAttempt: 1,
         },
       });

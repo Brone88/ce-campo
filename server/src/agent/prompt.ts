@@ -115,13 +115,14 @@ export function formatGestoreMoveRequests(rows: GestoreMoveContext[]): string[] 
   }
   if (mine.length) {
     out.push(
-      "Spostamenti proposti dal gestore, in attesa della risposta del giocatore (la prenotazione resta com'è; se rifiuta il gestore decide se annullarla; se tace il giocatore viene chiamato):",
+      "Spostamenti proposti dal gestore, in attesa della risposta del giocatore (la prenotazione resta com'è finché il giocatore non risponde; se tace resta com'è e il giocatore viene chiamato):",
       ...mine.map((m) =>
         [
           `- ${codeOf(m.code)} · ${m.structureName} · ${m.fieldName} · ${slotLabel(m.startAt, m.endAt)}`,
           m.playerName ? ` · ${m.playerName}` : "",
           ` · proposto: ${slotLabel(m.toStartAt, m.toEndAt)}${m.toFieldId !== m.fromFieldId ? ` · ${m.toFieldName}` : ""}${m.toPriceCents !== m.priceCents ? ` · ${euro(m.toPriceCents)}` : ""}`,
-          m.oldSlot ? ` · orario attuale se accetta: ${{ busy: "occupato da terzi", closed: "chiuso", open: "torna disponibile" }[m.oldSlot]}` : "",
+          m.oldSlot ? ` · orario attuale se accetta${m.onDecline === "cancel" ? " o rifiuta" : ""}: ${{ busy: "occupato da terzi", closed: "chiuso", open: "torna disponibile" }[m.oldSlot]}` : "",
+          m.onDecline === "cancel" ? "; se il giocatore rifiuta la prenotazione viene annullata" : "; se rifiuta resta com'è",
         ].join(""),
       ),
     );

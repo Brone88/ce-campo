@@ -262,6 +262,31 @@ describe("API: richieste di spostamento del gestore (S7)", () => {
     expect((await raw(body(to, { oldSlot: { outcome: "closed", note: "Manutenzione" } }))).status).toBe(200);
   });
 
+  it("onDecline (#111): assente vale keep; cancel si salva e le viste lo mostrano; valore non valido 400; il rifiuto che annulla risponde cancelled", async () => {
+    const x = await scenario2(216);
+    const raw = (b: object) => as(x.s.gestoreId).post(`/api/gestore/bookings/${x.b.id}/move-requests`).send({ oldSlot: { outcome: "busy" }, ...b });
+    expect((await raw(body(slot(216, 22), { onDecline: "boh" }))).status).toBe(400);
+    const keep = await raw(body(slot(216, 22)));
+    expect(keep.status).toBe(200);
+    const view = async () => (await as(x.p.id).get(`/api/bookings/${x.b.id}`)).body.booking.moveRequest;
+    expect(await view()).toMatchObject({ id: keep.body.requestId, onDecline: "keep" });
+    expect((await as(x.s.gestoreId).post(`/api/move-requests/${keep.body.requestId}/cancel`).send({})).status).toBe(200);
+    const cancel = await raw(body(slot(216, 22), { onDecline: "cancel" }));
+    expect(cancel.status).toBe(200);
+    const [row] = await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.id, cancel.body.requestId));
+    expect(row).toMatchObject({ onDecline: "cancel" });
+    expect(await view()).toMatchObject({ onDecline: "cancel" });
+    expect((await as(x.s.gestoreId).get(`/api/gestore/bookings/${x.b.id}`)).body.booking.moveRequest).toMatchObject({ onDecline: "cancel" });
+    // app in cache: «no» senza conferma non cambia nulla
+    const gated = await as(x.p.id).post(`/api/move-requests/${cancel.body.requestId}/answer`).send({ answer: "decline" });
+    expect([gated.status, gated.body.error ?? gated.body.code]).toEqual([409, "decline_cancels"]);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, x.b.id)))[0]).toMatchObject({ status: "BOOKED" });
+    expect((await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.id, cancel.body.requestId)))[0]).toMatchObject({ status: "pending" });
+    const dec = await as(x.p.id).post(`/api/move-requests/${cancel.body.requestId}/answer`).send({ answer: "decline", cancelBooking: true });
+    expect([dec.status, dec.body]).toEqual([200, { status: "declined", cancelled: true }]);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, x.b.id)))[0]).toMatchObject({ status: "CANCELLED", cancelledBy: "gestore", cancelReason: "structure" });
+  });
+
   it("richiesta su un altro campo: le viste di giocatore e gestore la mostrano (campo e prezzo nuovi); il giocatore accetta e la prenotazione si sposta; il gestore non puo' rispondere", async () => {
     const x = await scenario2(213);
     const to = slot(213, 22);

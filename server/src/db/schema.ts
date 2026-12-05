@@ -727,6 +727,8 @@ export const changeRequests = pgTable(
     /** Esito del vecchio orario scelto dal gestore che propone lo spostamento (Trello #103); NULL = proposta di prima del rilascio o del giocatore. */
     oldSlotOutcome: text("old_slot_outcome", { enum: ["busy", "closed", "open"] as const }),
     oldSlotNote: text("old_slot_note"),
+    /** Che cosa succede se il giocatore rifiuta la proposta del gestore (Trello #111): `cancel` annulla la prenotazione, `keep` la lascia com'è. */
+    onDecline: text("on_decline", { enum: ["keep", "cancel"] as const }).notNull().default("keep"),
   },
   (t) => [
     uniqueIndex("change_requests_pending_uq").on(t.bookingId).where(sql`${t.status} = 'pending'`),

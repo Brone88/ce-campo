@@ -11,10 +11,10 @@ import { setPlayerHome } from "../../domain/prefs";
 import { listProfiles } from "../../domain/profiles";
 import { dedupeByLabel } from "../../routes/api/geo";
 import { geocode } from "../../metering/providers/photon";
-import { acceptAlt, answerMoveCmd, cancelOwnBooking, declineAlt, optionAnswer, proposeStop, requestAlternatives, requireAuth, retrySearch, searchOverrides, sendMoveRequest, startSearch, proposeSearch } from "../commands";
+import { acceptAlt, answerMoveCmd, cancelOwnBooking, declineAlt, optionAnswer, proposeStop, requestAlternatives, moveDeclineGuard, requireAuth, retrySearch, searchOverrides, sendMoveRequest, startSearch, proposeSearch } from "../commands";
 import { draftToSearch, publicDraft } from "../draft";
 import { euro, slotLabel } from "../format";
-import { visibleReasonOf } from "../../channels/templates";
+import { MOVE_PLAYER_NO_CANCEL_LABEL, MOVE_PLAYER_YES_LABEL, visibleReasonOf } from "../../channels/templates";
 import { latestConflictOf, pendingMoveRequestsForPlayer, playerBooking, playerBookings, playerContext, resolvePlayerBooking, type BookingRowView } from "../queries";
 import { hasLiveConflict, newId, type DraftState } from "../state";
 import { noticeBrief, relevantNotices } from "../notices";
@@ -581,7 +581,7 @@ export const playerTools = [
     roles: ["player"],
     enabled: () => domainConfig.moveRequests,
     description:
-      "Risponde alla richiesta della STRUTTURA di spostare la partita del giocatore (avviso «Richiesta di spostamento»). answer 'accept' sposta la prenotazione al nuovo orario (e al nuovo campo, con il nuovo prezzo se cambia): mostra la conferma «Accetta lo spostamento» e accetta SOLO dopo la conferma esplicita del giocatore in questo messaggio (un «sì» all'avviso). answer 'decline' rifiuta (reason facoltativo): la prenotazione resta com'è. Senza booking usa la prenotazione dell'ultimo avviso della chat o l'unica con una richiesta in attesa (nessuna: no_pending_request; più d'una: which_booking, non inventare il codice). La struttura viene avvisata dell'esito.",
+      "Risponde alla richiesta della STRUTTURA di spostare la partita del giocatore (avviso «Richiesta di spostamento»). answer 'accept' sposta la prenotazione al nuovo orario (e al nuovo campo, con il nuovo prezzo se cambia): mostra la conferma «Accetta lo spostamento» e accetta SOLO dopo la conferma esplicita del giocatore in questo messaggio (un «sì» all'avviso). answer 'decline' rifiuta (reason facoltativo): la prenotazione resta com'è, salvo quando l'avviso dice che il rifiuto annulla la prenotazione: allora il primo decline non rifiuta, mostra la domanda «Se rifiuti, la prenotazione di … viene annullata. Confermi?» (status confirmation_required: ripetila al giocatore) e rifiuta solo dopo il suo sì esplicito, quindi richiamalo con decline. Senza booking usa la prenotazione dell'ultimo avviso della chat o l'unica con una richiesta in attesa (nessuna: no_pending_request; più d'una: which_booking, non inventare il codice). La struttura viene avvisata dell'esito.",
     parameters: obj({ booking: str("Codice della prenotazione (CC-xxxx)"), answer: oneOf(["accept", "decline"], "accept = accetta lo spostamento, decline = rifiuta"), reason: str("Motivo del rifiuto (facoltativo)") }, ["answer"]),
     schema: z.object({ booking: z.string().min(3).max(64).optional(), answer: z.enum(["accept", "decline"]), reason: z.string().max(300).optional() }).strict(),
     async run(t, a) {
@@ -608,11 +608,18 @@ export const playerTools = [
         t.widgets.push({
           type: "actions",
           actions: [
-            t.act(t.c.label.acceptMove, "primary", "p_move_answer", { requestId: req.id, bookingId: b.id, answer: "accept" }, { yes: true }),
-            t.act(t.c.label.declineMove, "secondary", "p_move_answer", { requestId: req.id, bookingId: b.id, answer: "decline" }, { no: true }),
+            t.act(move?.onDecline === "cancel" ? MOVE_PLAYER_YES_LABEL : t.c.label.acceptMove, "primary", "p_move_answer", { requestId: req.id, bookingId: b.id, answer: "accept" }, { yes: true }),
+            t.act(move?.onDecline === "cancel" ? MOVE_PLAYER_NO_CANCEL_LABEL : t.c.label.declineMove, "secondary", "p_move_answer", { requestId: req.id, bookingId: b.id, answer: "decline" }, { no: true }),
           ],
         });
         return { status: "confirmation_requested", booking: b.code, resolved_by: r.resolvedBy, ...(move && move.toPriceCents !== b.priceCents ? { new_price: euro(move.toPriceCents) } : {}) };
+      }
+      // un rifiuto che annulla la prenotazione (proposta del gestore con `cancel`) si conferma: senza il sì del giocatore chiede (Trello #111)
+      if (a.answer === "decline" && requireAuth(t, `movedecline:${req.id}`)) {
+        const question = await moveDeclineGuard(t, "p_move_answer", { requestId: req.id, bookingId: b.id, answer: "decline" });
+        if (question) {
+          return { status: "confirmation_required", booking: b.code, question, hint: "ripeti la domanda al giocatore così com'è: la prenotazione si annulla solo dopo il suo sì" };
+        }
       }
       const done = await answerMoveCmd(t, req.id, a.answer, a.reason?.trim() || undefined);
       return { status: done.ok ? "done" : "refused", ...(done.status ? { result: done.status } : {}), message: done.text };

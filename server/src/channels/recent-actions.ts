@@ -30,6 +30,7 @@ const TYPES = [
   "booking.move.requested",
   "booking.moved",
   "booking.move.declined",
+  "booking.move.declined_cancelled",
   "slots.opened",
 ] as const;
 export type RecentActionType = (typeof TYPES)[number];
@@ -127,7 +128,7 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
   // letture a lotti
   const ids = (type: RecentActionType[]) => [...new Set(rows.filter((r) => type.includes(r.type) && r.entityId).map((r) => r.entityId!))];
   const eventIds = ids(["external.booking.recorded", "external.booking.released"]); // le chiusure di struttura non hanno un evento solo
-  const bookingIds = ids(["booking.conflict.reported", "booking.note.added", "booking.move.requested", "booking.moved", "booking.move.declined"]);
+  const bookingIds = ids(["booking.conflict.reported", "booking.note.added", "booking.move.requested", "booking.moved", "booking.move.declined", "booking.move.declined_cancelled"]);
   const checkIds = ids(["availability.check.answered"]);
   const requestIds = [...new Set(rows.map((r) => str(r.payload.requestId)).filter((x): x is string => !!x))];
   const noteIds = [...new Set(rows.filter((r) => r.type === "booking.note.added").map((r) => str(r.payload.noteId)).filter((x): x is string => !!x))];
@@ -376,13 +377,14 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
       }
       case "booking.move.requested":
       case "booking.moved":
-      case "booking.move.declined": {
+      case "booking.move.declined":
+      case "booking.move.declined_cancelled": {
         const b = bookingById.get(r.entityId ?? "");
         const cr = requestById.get(str(p.requestId) ?? "");
         if (!b || !cr) break;
         // una richiesta ormai chiusa (accettata, rifiutata, scaduta, ritirata) non e' piu' «richiesta»: resta l'esito, se e' del gestore
         if (r.type === "booking.move.requested" && cr.status !== "pending") break;
-        const end = r.type === "booking.move.declined" ? cr.fromEndAt : cr.toEndAt;
+        const end = r.type !== "booking.move.requested" && r.type !== "booking.moved" ? cr.fromEndAt : cr.toEndAt;
         if (end <= now) break;
         out.push({
           ...base,
@@ -391,8 +393,8 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
           code: b.code,
           from: cr.fromStartAt,
           to: cr.fromEndAt,
-          toFieldName: r.type === "booking.move.declined" ? undefined : (fieldName.get(cr.toFieldId) ?? null),
-          toFrom: r.type === "booking.move.declined" ? undefined : cr.toStartAt,
+          toFieldName: r.type === "booking.move.declined" || r.type === "booking.move.declined_cancelled" ? undefined : (fieldName.get(cr.toFieldId) ?? null),
+          toFrom: r.type === "booking.move.declined" || r.type === "booking.move.declined_cancelled" ? undefined : cr.toStartAt,
         });
         break;
       }
@@ -481,6 +483,8 @@ function line(a: RecentAction, voice: boolean): string {
       return `Spostamento della prenotazione${sp(refB)} accettato${a.toFrom ? `: ora ${a.toFieldName ? `${a.toFieldName}, ` : ""}${when(a.toFrom)}` : ""}`;
     case "booking.move.declined":
       return `Spostamento della prenotazione${sp(refB)} rifiutato`;
+    case "booking.move.declined_cancelled":
+      return `Spostamento della prenotazione${sp(refB)} rifiutato dal giocatore: prenotazione annullata`;
   }
 }
 

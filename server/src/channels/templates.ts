@@ -37,7 +37,7 @@ export interface Rendered {
 }
 
 export interface WaTemplate {
-  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "conflictCancelledRetry" | "exhausted" | "note" | "cancelled" | "moveRequest" | "moveRequestPlayer" | "moveResult";
+  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "conflictCancelledRetry" | "exhausted" | "note" | "cancelled" | "moveRequest" | "moveRequestPlayer" | "moveRequestPlayerCancel" | "moveResult";
   bodyParams: string[];
   quickReplies: string[];
 }
@@ -112,6 +112,8 @@ export const CONFLICT_NO_LABEL = "No, grazie";
 /** Etichette dei bottoni dei template di spostamento (`pmv:` al giocatore, `gmv:` al gestore). */
 export const MOVE_PLAYER_YES_LABEL = "Sì, va bene";
 export const MOVE_PLAYER_NO_LABEL = "No, resta così";
+/** «No» della proposta della struttura quando il rifiuto annulla la prenotazione (Trello #111). */
+export const MOVE_PLAYER_NO_CANCEL_LABEL = "No, annulla";
 export const MOVE_GESTORE_YES_LABEL = "Sì, accetto";
 export const MOVE_GESTORE_NO_LABEL = "No, rifiuto";
 
@@ -323,6 +325,20 @@ const priceChange = (p: Payload, spoken = false): string | undefined => {
   // spoken: «95 euro» (a text-to-speech reads «€ 95» badly)
   return spoken ? `${Number.isInteger(to / 100) ? to / 100 : (to / 100).toFixed(2).replace(".", ",")} euro` : euro(to);
 };
+
+/**
+ * Come diventa il vecchio orario dopo un rifiuto che annulla (Trello #111): occupato da terzi / chiuso (con la nota: «chiuso · {nota}») / disponibile.
+ * A voce la nota segue dopo una virgola.
+ */
+export function oldSlotState(p: Payload, spoken = false): string {
+  const o = str(p.oldSlotOutcome);
+  if (o === "busy") return "occupato da terzi";
+  if (o === "closed") {
+    const n = str(p.oldSlotNote);
+    return n ? `chiuso${spoken ? "," : " ·"} ${n}` : "chiuso";
+  }
+  return "disponibile";
+}
 
 /** Payload dei due bottoni di una richiesta di spostamento: `<prefisso>:<requestId>:y|n` (nessuno se la richiesta non è nel payload). */
 function movePayloads(prefix: "pmv" | "gmv", p: Payload): string[] {
@@ -598,6 +614,8 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       const newField = movedField(p);
       const priceLine = priceChange(p);
       const note = str(p.note);
+      // Trello #111: la proposta del gestore con `cancel` avvisa che un «no» annulla la prenotazione (solo l'ultima riga cambia)
+      const cancel = p.onDecline === "cancel";
       return {
         title: "Richiesta di spostamento",
         text: [
@@ -606,7 +624,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
           (toSlot || newField) && `Nuova proposta: ${[toSlot, newField].filter(Boolean).join(", ")}`,
           priceLine && `Il prezzo diventa ${priceLine}.`,
           note && `Ti scrivono: «${note}»`,
-          "Ti va bene? Dimmi sì o no. Finché non rispondi resta tutto com'è.",
+          cancel ? "Se non accetti, la prenotazione viene annullata. Dimmi sì o no. Finché non rispondi resta tutto com'è." : "Ti va bene? Dimmi sì o no. Finché non rispondi resta tutto com'è.",
         ]
           .filter(Boolean)
           .join("\n"),
@@ -615,8 +633,9 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         // template `richiesta_spostamento_giocatore_nota` (bottoni «Sì, va bene» / «No, resta così» finché la chiave `moveRequestPlayer` è elencata;
         // env vuota: nessun template, mai quello del gestore, messaggio di sessione): codice, richiedente, campo, orario attuale, nuovo orario, messaggio («nessuna» se manca).
         // Il corpo e' fisso: il nuovo campo e il nuovo prezzo viaggiano nel parametro del nuovo orario
+        // con `cancel`: template `richiesta_spostamento_annulla` («Sì, va bene» / «No, annulla»), stessi parametri; senza la sua env il dispatcher usa quello di sopra
         waTemplate: {
-          key: "moveRequestPlayer",
+          key: cancel ? "moveRequestPlayerCancel" : "moveRequestPlayer",
           bodyParams: [...[code, who, place, slot, [toSlot, newField, priceLine && `prezzo ${priceLine}`].filter(Boolean).join(" · ")].map(param), noteParam(note)],
           quickReplies: movePayloads("pmv", p),
         },
@@ -629,12 +648,14 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       const text =
         outcome === "accepted"
           ? `Spostamento accettato ${code}. La prenotazione ora è ${slot}, ${place}.`
-          : outcome === "expired"
+          : outcome === "declined_cancelled"
+            ? `${pl.name ? `${pl.name} ha` : "Il giocatore ha"} rifiutato lo spostamento ${code}: la prenotazione di ${slot} è stata annullata. L'orario è ora ${oldSlotState(p)}.`
+            : outcome === "expired"
             ? `Nessuna risposta alla richiesta di spostamento ${code}. La prenotazione resta ${slot}.`
             : outcome === "unavailable"
               ? `Lo spostamento ${code} non è più possibile: il nuovo orario non è più libero. La prenotazione resta ${slot}.`
               : `Il giocatore non ha accettato lo spostamento ${code}. La prenotazione resta ${slot}. Se devi annullarla scrivimelo.`;
-      const esito = outcome === "accepted" ? "accettata" : outcome === "expired" ? "scaduta senza risposta" : outcome === "unavailable" ? "non più possibile" : "rifiutata";
+      const esito = outcome === "accepted" ? "accettata" : outcome === "expired" ? "scaduta senza risposta" : outcome === "unavailable" ? "non più possibile" : outcome === "declined_cancelled" ? "rifiutata, prenotazione annullata" : "rifiutata";
       // chiamata informativa (gestore con il telefono come canale principale): l'apertura dice tutto, senza tool
       const spelled = spellCode(code);
       const fieldName = str(p.fieldName) ?? "";
@@ -642,7 +663,9 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       const verdict =
         outcome === "accepted"
           ? `Il giocatore ha accettato lo spostamento della ${subject}: ora è ${[fieldName, slot].filter(Boolean).join(", ")}.`
-          : outcome === "expired"
+          : outcome === "declined_cancelled"
+            ? `Il giocatore ha rifiutato lo spostamento della ${subject}: la prenotazione è stata annullata e l'orario è ora ${oldSlotState(p, true)}.`
+            : outcome === "expired"
             ? `Il giocatore non ha risposto alla richiesta di spostamento della ${subject}: resta ${slot}.`
             : outcome === "unavailable"
               ? `Lo spostamento della ${subject} non è più possibile perché il nuovo orario non è più libero: resta ${slot}.`
@@ -679,7 +702,8 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         const sentence = [
           `${who || "La struttura"} chiede di spostare la tua partita${slot ? ` da ${slot}` : ""}${toSlot ? ` a ${toSlot}` : ""}${newField ? `, ${/^campo\b/i.test(newField) ? `sul ${newField}` : `sul campo ${newField}`}` : ""}.`,
           price ? `Il prezzo diventa ${price}.` : "",
-          "Ti va bene?",
+          // Trello #111: con `cancel` la chiamata avvisa che un rifiuto annulla la prenotazione
+          p.onDecline === "cancel" ? "Se non accetti, la prenotazione viene annullata. Ti va bene lo spostamento?" : "Ti va bene?",
         ]
           .filter(Boolean)
           .join(" ");
