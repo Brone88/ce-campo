@@ -275,6 +275,34 @@ describe("WidgetView: ogni tipo di widget", () => {
     expect(onAction).toHaveBeenLastCalledWith(expect.objectContaining({ id: "c1" }), { automatic: false });
   });
 
+  test("StructurePicker e SearchConfirm già usati (spent) sono in sola lettura e senza pulsante", () => {
+    const onAction = vi.fn();
+    const picker: ChatWidget = {
+      type: "structure_picker",
+      title: "Vuoi valutare anche queste alternative?",
+      items: [{ structureId: uuid(2), title: "Sporting", checked: true }],
+      action: { id: "p1", label: "Sì, valutale", variant: "primary", action: { type: "command", command: "alternatives_set" } },
+      spent: true,
+    };
+    const { unmount } = renderApp(<WidgetView widget={picker} onAction={onAction} />);
+    expect(screen.getByText("Sporting")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Sporting" })).toBeNull();
+    unmount();
+    const spent = { ...confirmWith({}), spent: true } as ChatWidget;
+    renderApp(<WidgetView widget={spent} onAction={onAction} />);
+    expect(screen.queryByText("Avvia ricerca disponibilità")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Sposta/ })).toBeNull();
+    expect(screen.getByText("Antistadio")).toBeInTheDocument();
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
+  test("IntervalPicker già usato (nessuna azione): i motivi non si cambiano più", () => {
+    const w = widgets.find(([x]) => x.type === "interval_picker")![0] as Extract<ChatWidget, { type: "interval_picker" }>;
+    renderApp(<WidgetView widget={{ ...w, actions: [] }} onAction={vi.fn()} />);
+    for (const r of w.reasons) expect(screen.getByRole("radio", { name: r.label })).toBeDisabled();
+  });
+
   test("le azioni risalgono con l'azione e, per l'intervallo, con from/to/reason", () => {
     const onAction = vi.fn();
     const w = widgets.find(([x]) => x.type === "interval_picker")![0];

@@ -91,7 +91,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
       [C.name, true, false],
       [D.name, true, false],
     ]);
-    expect(asAction(picker.action!).label).toBe("Sì, valutale");
+    expect(asAction(picker.action).label).toBe("Sì, valutale");
     expect(widget(r1, "search_confirm")).toBeUndefined();
     expect(fake.outputs[2]).toContain("alternatives_offered");
     expect(fake.outputs[2]).not.toContain(A.id); // names only, never ids
@@ -104,12 +104,12 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     const r2 = await say(p.id, "no");
     const confirm = widget(r2, "search_confirm")!;
     expect(confirm.rows.map((r) => r.title)).toEqual([A.name]);
-    expect(confirm.action!.label).toBe("Avvia ricerca disponibilità");
+    expect(confirm.action.label).toBe("Avvia ricerca disponibilità");
     expect(confirm.checkbox).toEqual({ label: "Prenotazione automatica", checked: false, editable: true });
     expect(confirm.statement).toBe("La prenotazione avverrà in manuale. Va bene?");
     expect(fake2.outputs[2]).toContain("confirm_shown");
 
-    await click(p.id, confirm.action!.id);
+    await click(p.id, confirm.action.id);
     expect(await searchRanks(p.id)).toEqual([A.id]);
   });
 
@@ -121,11 +121,11 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     const id = (name: string) => picker.items.find((i) => i.title === name)!.structureId;
     fakeOpenAI([]);
     // C removed, D moved before B; a foreign id is dropped
-    const r2 = await click(p.id, picker.action!.id, { structureIds: [id(A.name), id(D.name), id(B.name), "99999999-9999-4999-8999-999999999999"] });
+    const r2 = await click(p.id, picker.action.id, { structureIds: [id(A.name), id(D.name), id(B.name), "99999999-9999-4999-8999-999999999999"] });
     const confirm = widget(r2, "search_confirm")!;
     expect(confirm.rows.map((r) => r.title)).toEqual([A.name, D.name, B.name]);
     expect(widget(r2, "structure_picker")).toBeUndefined();
-    await click(p.id, confirm.action!.id);
+    await click(p.id, confirm.action.id);
     expect(await searchRanks(p.id)).toEqual([A.id, D.id, B.id]);
   });
 
@@ -135,9 +135,9 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     const r1 = await say(p.id, "Antistadio domani alle 21");
     const picker = widget(r1, "structure_picker")!;
     const id = (name: string) => picker.items.find((i) => i.title === name)!.structureId;
-    const r2 = await click(p.id, picker.action!.id, { structureIds: [id(B.name)] });
+    const r2 = await click(p.id, picker.action.id, { structureIds: [id(B.name)] });
     expect(widget(r2, "search_confirm")!.rows.map((r) => r.title)).toEqual([A.name, B.name]);
-    const r3 = await click(p.id, picker.action!.id, { structureIds: [id(A.name)] });
+    const r3 = await click(p.id, picker.action.id, { structureIds: [id(A.name)] });
     expect(assistant(r3).text).toBe("Questa azione non è più disponibile.");
   });
 
@@ -239,7 +239,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     const confirm = widget(r1, "search_confirm")!;
     expect(confirm.checkbox.checked).toBe(true);
     expect(confirm.statement).toBe("La prenotazione avverrà in automatico. Va bene?");
-    await click(p.id, confirm.action!.id, { automatic: false });
+    await click(p.id, confirm.action.id, { automatic: false });
     expect((await getActiveSearch(p.id))!.mode).toBe("manual");
   });
 
@@ -281,7 +281,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     // occupata dopo il riepilogo (prima, la struttura sarebbe gia segnata «Non disponibile» nel riepilogo)
     const at = new Date(`${DAY}T19:00:00.000Z`);
     await recordExternalEvent({ structureId: A.id, fieldId: (await db.select().from(schema.fields).where(eq(schema.fields.structureId, A.id)))[0]!.id, from: at, to: new Date(at.getTime() + 90 * 60_000), actor: gestoreActor(A.gestoreId) });
-    const r3 = await click(p.id, confirm.action!.id);
+    const r3 = await click(p.id, confirm.action.id);
     const reply = assistant(r3);
     expect(reply.text).toContain("non ha trovato campi disponibili per la tua ricerca. Vuoi riprovare con un altro orario?");
     const info = reply.widgets.find((x) => x.type === "info") as { text: string } | undefined;
@@ -418,7 +418,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     ]);
     const r1 = await say(p.id, "Antistadio, in automatico");
     fakeOpenAI([]);
-    const r2 = await click(p.id, widget(r1, "structure_picker")!.action!.id, { structureIds: widget(r1, "structure_picker")!.items.map((i) => i.structureId) });
+    const r2 = await click(p.id, widget(r1, "structure_picker")!.action.id, { structureIds: widget(r1, "structure_picker")!.items.map((i) => i.structureId) });
     expect(widget(r2, "search_confirm")!.checkbox.checked).toBe(true);
   });
 
@@ -465,7 +465,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     ]);
     const r2 = await say(p.id, "meglio la B");
     expect(widget(r2, "structure_picker")).toBeTruthy();
-    const r3 = await click(p.id, widget(r1, "structure_picker")!.action!.id, { structureIds: [A.id] });
+    const r3 = await click(p.id, widget(r1, "structure_picker")!.action.id, { structureIds: [A.id] });
     expect(assistant(r3).text).toBe("Questa azione non è più disponibile.");
   });
 
@@ -486,7 +486,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
       () => ({ text: "" }),
     ]);
     const r2 = await say(p.id, "no");
-    await click(p.id, widget(r2, "search_confirm")!.action!.id);
+    await click(p.id, widget(r2, "search_confirm")!.action.id);
     expect(await searchRanks(p.id)).toEqual([C.id, A.id]);
     const [after] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
     expect([after!.orderedStructureIds, after!.excludedStructureIds, after!.automaticBookingDefault]).toEqual([before!.orderedStructureIds, before!.excludedStructureIds, before!.automaticBookingDefault]);
@@ -544,7 +544,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
       [D.name, true],
       [A.name, true],
     ]);
-    await pwaClick(p.id, widget(r, "search_confirm")!.action!.id, { structureIds: [idOf(itemsOf(r), C.name), idOf(itemsOf(r), B.name)] });
+    await pwaClick(p.id, widget(r, "search_confirm")!.action.id, { structureIds: [idOf(itemsOf(r), C.name), idOf(itemsOf(r), B.name)] });
     expect(await searchRanks(p.id)).toEqual([C.id, B.id]);
     const [after] = await db.select().from(schema.playerPrefs).where(eq(schema.playerPrefs.userId, p.id));
     expect([after!.orderedStructureIds, after!.excludedStructureIds]).toEqual([before!.orderedStructureIds, before!.excludedStructureIds]);
@@ -555,7 +555,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     fakeOpenAI(plainScript([A.name]));
     const r = await pwaSay(p.id, "Antistadio domani alle 21");
     const items = itemsOf(r);
-    await pwaClick(p.id, widget(r, "search_confirm")!.action!.id, {
+    await pwaClick(p.id, widget(r, "search_confirm")!.action.id, {
       structureIds: [idOf(items, D.name), idOf(items, B.name), idOf(items, D.name), FOREIGN],
       automatic: true,
     });
@@ -569,14 +569,14 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     fakeOpenAI(plainScript([A.name]));
     const r = await pwaSay(p.id, "Antistadio domani alle 21");
     const confirm = widget(r, "search_confirm")!;
-    const r2 = await pwaClick(p.id, confirm.action!.id, { structureIds: [] });
+    const r2 = await pwaClick(p.id, confirm.action.id, { structureIds: [] });
     expect(assistant(r2).text).toBe(NONE);
     expect(await getActiveSearch(p.id)).toBeUndefined();
     // only foreign ids is the same as nothing
-    const r3 = await pwaClick(p.id, confirm.action!.id, { structureIds: [FOREIGN] });
+    const r3 = await pwaClick(p.id, confirm.action.id, { structureIds: [FOREIGN] });
     expect(assistant(r3).text).toBe(NONE);
     expect(await getActiveSearch(p.id)).toBeUndefined();
-    await pwaClick(p.id, confirm.action!.id, { structureIds: [A.id] });
+    await pwaClick(p.id, confirm.action.id, { structureIds: [A.id] });
     expect(await searchRanks(p.id)).toEqual([A.id]);
   });
 
@@ -584,7 +584,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     const { A, p } = await setup();
     fakeOpenAI(plainScript([A.name]));
     const r = await pwaSay(p.id, "Antistadio domani alle 21");
-    await pwaClick(p.id, widget(r, "search_confirm")!.action!.id, { automatic: false });
+    await pwaClick(p.id, widget(r, "search_confirm")!.action.id, { automatic: false });
     expect(await searchRanks(p.id)).toEqual([A.id]);
   });
 
@@ -604,7 +604,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     // only A (occupied after the recap): the search is born closed
     const at = new Date(`${DAY}T19:00:00.000Z`);
     await recordExternalEvent({ structureId: A.id, fieldId: (await db.select().from(schema.fields).where(eq(schema.fields.structureId, A.id)))[0]!.id, from: at, to: new Date(at.getTime() + 90 * 60_000), actor: gestoreActor(A.gestoreId) });
-    await pwaClick(p.id, widget(r, "search_confirm")!.action!.id, { structureIds: [idOf(itemsOf(r), A.name)] });
+    await pwaClick(p.id, widget(r, "search_confirm")!.action.id, { structureIds: [idOf(itemsOf(r), A.name)] });
     expect(await getActiveSearch(p.id)).toBeUndefined();
     const scope = await agentScope(p.id);
     expect(scope.draft!.structures).toEqual([{ id: A.id, name: A.name }]);
@@ -631,7 +631,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     fakeOpenAI([() => ({ calls: [{ name: "start_search", args: {} }] }), () => ({ text: "Non posso." })]);
     await pwaSay(p.id, "sì");
     expect(await getActiveSearch(p.id)).toBeUndefined();
-    await pwaClick(p.id, confirm.action!.id, { structureIds: [idOf(confirm.items!, B.name)] });
+    await pwaClick(p.id, confirm.action.id, { structureIds: [idOf(confirm.items!, B.name)] });
     expect(await searchRanks(p.id)).toEqual([B.id]);
   });
 
@@ -719,7 +719,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     ]);
     expect(fake.outputs[2]).toContain("all_unavailable");
     expect((await agentScope(p.id)).recap!.structureIds).toEqual([]);
-    const r2 = await pwaClick(p.id, confirm.action!.id, { structureIds: [A.id] });
+    const r2 = await pwaClick(p.id, confirm.action.id, { structureIds: [A.id] });
     expect(await getActiveSearch(p.id)).toBeUndefined();
     void r2;
   });
@@ -812,7 +812,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     expect(confirm.subtitle).toContain("Profilo: Gruppo Giovedì");
     expect(fake.outputs[2]).toContain("confirm_shown");
     expect((await agentScope(p.id)).draft).toMatchObject({ profileId: prof.id, profileName: "Gruppo Giovedì" });
-    await click(p.id, confirm.action!.id);
+    await click(p.id, confirm.action.id);
     expect(await searchRanks(p.id)).toEqual([D.id, C.id]);
     expect((await snapshotOf(p.id)).profile).toEqual({ id: prof.id, name: "Gruppo Giovedì" });
   });
@@ -839,7 +839,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     const r = await say(p.id, "domani alle 21");
     expect(widget(r, "search_confirm")!.rows.map((x) => x.title)).toEqual([B.name, C.name, D.name, A.name]);
     expect(widget(r, "search_confirm")!.subtitle).not.toContain("Profilo");
-    await click(p.id, widget(r, "search_confirm")!.action!.id);
+    await click(p.id, widget(r, "search_confirm")!.action.id);
     expect((await snapshotOf(p.id)).profile).toBeNull();
   });
 
@@ -872,7 +872,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
       [B.name, true],
       [A.name, true],
     ]);
-    await pwaClick(p.id, widget(r, "search_confirm")!.action!.id);
+    await pwaClick(p.id, widget(r, "search_confirm")!.action.id);
     expect(await searchRanks(p.id)).toEqual([B.id, A.id]);
     expect((await snapshotOf(p.id)).profile?.id).toBe(prof.id);
   });
@@ -882,7 +882,7 @@ describe.skipIf(!hasDb)("search structures: named structure, alternatives, confi
     fakeOpenAI(profileDraft("Gruppo Giovedì"));
     const r = await say(p.id, "per il gruppo");
     await db.delete(schema.playerStructureProfiles).where(eq(schema.playerStructureProfiles.id, prof.id));
-    const r2 = await click(p.id, widget(r, "search_confirm")!.action!.id);
+    const r2 = await click(p.id, widget(r, "search_confirm")!.action.id);
     expect(assistant(r2).text).toContain("Questo profilo non esiste più");
     expect(await getActiveSearch(p.id)).toBeUndefined();
     expect((await agentScope(p.id)).draft).not.toHaveProperty("profileId");

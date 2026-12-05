@@ -67,7 +67,7 @@ const actionsOf = (w: ChatWidget): ChatAction[] => {
       return w.actions ?? [];
     case "structure_picker":
     case "search_confirm":
-      return w.action ? [w.action] : [];
+      return [w.action];
     default:
       return [];
   }

@@ -70,7 +70,7 @@ function IntervalPicker({ widget, onAction, disabled }: WidgetViewProps & { widg
       <p className={styles.subtitle}>{widget.subtitle}</p>
       <div className={styles.actions} role="radiogroup">
         {widget.reasons.map((r) => (
-          <ActionButton key={r.value} variant="radio" selected={r.value === reason} disabled={disabled} onClick={() => setReason(r.value)}>
+          <ActionButton key={r.value} variant="radio" selected={r.value === reason} disabled={disabled || widget.actions.length === 0} onClick={() => setReason(r.value)}>
             {r.label}
           </ActionButton>
         ))}
@@ -114,8 +114,8 @@ function StructurePicker({ widget, onAction, disabled }: WidgetViewProps & { wid
   return (
     <section className={styles.block}>
       <h3 className={styles.title}>{widget.title}</h3>
-      <StructureList items={shownItems} onChange={setItems} numbering="all" disabled={disabled} />
-      <ActionList actions={[widget.action]} onAction={onAction} input={input} disabled={disabled} />
+      <StructureList items={shownItems} onChange={setItems} numbering="all" readOnly={widget.spent} disabled={disabled} />
+      {!widget.spent && <ActionList actions={[widget.action]} onAction={onAction} input={input} disabled={disabled} />}
     </section>
   );
 }
@@ -152,7 +152,7 @@ function SearchConfirm({ widget, onAction, disabled }: WidgetViewProps & { widge
             items={shownItems}
             onChange={setItems}
             labels={widget.labels ? { first: widget.labels.first, other: widget.labels.other, excluded: widget.labels.excluded ?? "" } : undefined}
-            readOnly={widget.editable === false}
+            readOnly={widget.editable === false || widget.spent}
             disabled={disabled}
           />
           {allUnavailable ? <InfoNote>{t("search.structures.allUnavailable")}</InfoNote> : none && <InfoNote>{t("search.structures.noneSelected")}</InfoNote>}
@@ -165,7 +165,7 @@ function SearchConfirm({ widget, onAction, disabled }: WidgetViewProps & { widge
         </div>
       )}
       <CheckField checked={automatic} onChange={setAutomatic} label={widget.checkbox.label} disabled={disabled || !widget.checkbox.editable} />
-      <ActionList actions={[action]} onAction={onAction} input={input} disabled={disabled} />
+      {!widget.spent && <ActionList actions={[action]} onAction={onAction} input={input} disabled={disabled} />}
     </section>
   );
 }

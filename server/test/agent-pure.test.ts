@@ -509,14 +509,15 @@ describe("pruneSpentActions (cronologia PWA)", () => {
     expect(alive.actions).toHaveLength(1);
   });
 
-  it("structure_picker e search_confirm spenti perdono l'azione (sola lettura); vivi restano uguali", () => {
+  it("structure_picker e search_confirm spenti: `spent` (sola lettura, azione nascosta dall'app); vivi restano uguali", () => {
     const sid = "11111111-1111-4111-8111-111111111111";
     const picker: ChatWidget = { type: "structure_picker", title: "p", items: [{ structureId: sid, title: "S", checked: true }], action: cmd("p") };
     const confirm: ChatWidget = { type: "search_confirm", recapId: "r", rows: [], checkbox: { label: "l", checked: true, editable: true }, statement: "s", action: cmd("c") };
     const spent = pruneSpentActions([msg("assistant", [picker, confirm])], {})[0]!.widgets as [Extract<ChatWidget, { type: "structure_picker" }>, Extract<ChatWidget, { type: "search_confirm" }>];
-    expect(spent[0].action).toBeUndefined();
+    expect(spent[0].spent).toBe(true);
+    expect(spent[0].action.id).toBe("p");
     expect(spent[0].items).toHaveLength(1);
-    expect(spent[1].action).toBeUndefined();
+    expect(spent[1].spent).toBe(true);
     expect(spent[1].editable).toBe(false);
     expect(spent[1].checkbox.editable).toBe(false);
     expect(pruneSpentActions([msg("assistant", [picker, confirm])], { p: 1, c: 1 })[0]!.widgets).toEqual([picker, confirm]);

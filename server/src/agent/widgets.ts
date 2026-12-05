@@ -161,22 +161,13 @@ export function pruneSpentActions<M extends { role: string; widgets: ChatWidget[
           widgets.push({ ...w, actions: keep(w.actions), mode: options.length === w.mode.options.length ? w.mode : { ...w.mode, editable: false } });
           break;
         }
-        case "structure_picker": {
-          if (!w.action || alive(w.action)) widgets.push(w);
-          else {
-            const { action: _spent, ...rest } = w;
-            widgets.push(rest);
-          }
+        // l'azione resta nel widget (le app in cache la richiedono nello schema): `spent` dice all'app di nasconderla
+        case "structure_picker":
+          widgets.push(alive(w.action) ? w : { ...w, spent: true });
           break;
-        }
-        case "search_confirm": {
-          if (!w.action || alive(w.action)) widgets.push(w);
-          else {
-            const { action: _spent, ...rest } = w;
-            widgets.push({ ...rest, editable: false, checkbox: { ...w.checkbox, editable: false } });
-          }
+        case "search_confirm":
+          widgets.push(alive(w.action) ? w : { ...w, spent: true, editable: false, checkbox: { ...w.checkbox, editable: false } });
           break;
-        }
         default:
           widgets.push(w);
       }
@@ -445,7 +436,7 @@ export function renderForText(
         }
         if (listed >= 3) lines.push(CLOSING.order);
         lines.push(w.statement, w.checkbox.checked ? CLOSING.modeAuto : CLOSING.modeManual);
-        push(w.action ? [w.action] : [], true);
+        push([w.action], true);
         break;
       }
       case "rows":

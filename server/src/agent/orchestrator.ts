@@ -119,7 +119,7 @@ function collectActions(w: ChatWidget) {
       return [...w.mode.options, ...w.actions];
     case "structure_picker":
     case "search_confirm":
-      return w.action ? [w.action] : [];
+      return [w.action];
     case "interval_picker":
       return w.actions;
     default:

@@ -180,6 +180,8 @@ export const StructurePickerWidgetSchema = z.object({
     }),
   ),
   action: ChatActionSchema,
+  /** L'azione non è più disponibile: il selettore resta in sola lettura, senza pulsante. Le app vecchie ignorano il campo. */
+  spent: z.literal(true).optional(),
 });
 
 /**
@@ -202,6 +204,8 @@ export const SearchConfirmWidgetSchema = z.object({
   checkbox: z.object({ label: z.string(), checked: z.boolean(), editable: z.boolean() }),
   statement: z.string(),
   action: ChatActionSchema,
+  /** L'azione non è più disponibile: la scheda resta in sola lettura, senza pulsante. Le app vecchie ignorano il campo. */
+  spent: z.literal(true).optional(),
 });
 
 export const RowsWidgetSchema = z.object({ type: z.literal("rows"), title: z.string().optional(), rows: z.array(ChatRowSchema) });
