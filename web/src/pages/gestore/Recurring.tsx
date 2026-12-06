@@ -195,7 +195,7 @@ export function GestoreRecurring() {
             <span className={g.statNumber}>{evSummary.total}</span>
             <span>
               {t("gestore.recurring.occ.total")}
-              <span className={g.muted}>{` · ${t("gestore.recurring.occ.perimeter", { n: evSummary.days, from: fromTime, to: toTime })}`}</span>
+              <span className={g.muted}>{` · ${t(evSummary.days === 1 ? "gestore.recurring.occ.perimeterOne" : "gestore.recurring.occ.perimeter", { n: evSummary.days, from: fromTime, to: toTime })}`}</span>
             </span>
           </div>
           <div className={g.stat}>
@@ -276,7 +276,7 @@ export function GestoreRecurring() {
             <span className={g.statNumber}>{summary.included + summary.excluded}</span>
             <span>
               {t("delegation.recurring.slot-nel-perimetro")}
-              <span className={g.muted}>{` · ${t("delegation.perimeter", { n: days })}`}</span>
+              <span className={g.muted}>{` · ${t(days === 1 ? "delegation.perimeterOne" : "delegation.perimeter", { n: days })}`}</span>
             </span>
           </div>
           <div className={g.stat}>

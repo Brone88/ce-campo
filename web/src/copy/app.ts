@@ -208,7 +208,8 @@ export const app = {
   "delegation.addException": "Aggiungi eccezione", // TODO(copy:app)
   "delegation.removeException": "Rimuovi", // TODO(copy:app)
   "delegation.excludeDate": "Escludi {when}", // TODO(copy:app)
-  "delegation.perimeter": "{n} giorni · slot da 90 minuti", // TODO(copy:app)
+  "delegation.perimeter": "{n} giorni", // TODO(copy:app) — #117
+  "delegation.perimeterOne": "1 giorno", // TODO(copy:app) — #117
 
   // Gestore: chat e servizio
   "gestore.daysLeft": "{n} giorni rimanenti", // TODO(copy:app)
@@ -532,6 +533,7 @@ export const app = {
   "gestore.recurring.reason.info": "Può comparire come motivo ai giocatori che cercano questo orario.", // TODO(copy:app) — #112
   "gestore.recurring.occ.total": "Occorrenze nel periodo", // TODO(copy:app) — #112
   "gestore.recurring.occ.perimeter": "{n} giorni · {from}–{to}", // TODO(copy:app) — #112
+  "gestore.recurring.occ.perimeterOne": "1 giorno · {from}–{to}", // TODO(copy:app) — #117
   "gestore.recurring.occ.toBusy": "Occorrenze da segnare occupate", // TODO(copy:app) — #112
   "gestore.recurring.occ.toClosed": "Occorrenze da segnare chiuse", // TODO(copy:app) — #112
   "gestore.recurring.occ.allFields": "Su tutti i campi della struttura", // TODO(copy:app) — #112
