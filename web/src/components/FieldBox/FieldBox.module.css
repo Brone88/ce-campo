@@ -38,6 +38,12 @@
   letter-spacing: 0.6px;
 }
 
+/* Sotto l'etichetta ci sono bottoni (scelte), non un input: 16px, così l'area di tocco dell'icona info non tocca il primo bottone. */
+.label + [role="radiogroup"],
+.label + :has(> [role="radiogroup"]:first-child) {
+  margin-top: var(--space-4);
+}
+
 .value {
   margin: var(--space-1) 0 0;
   font-size: var(--font-size-lg);
