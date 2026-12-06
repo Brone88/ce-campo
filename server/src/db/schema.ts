@@ -563,6 +563,8 @@ export const bookings = pgTable(
   (t) => [
     uniqueIndex("bookings_code_uq").on(t.code),
     uniqueIndex("bookings_search_uq").on(t.searchId),
+    // griglia ancorata (Trello #117): prenotazioni di un campo in una finestra di tempo
+    index("bookings_field_start_idx").on(t.fieldId, t.startAt),
     index("bookings_user_idx").on(t.userId),
     // campanella del gestore: conteggio delle prenotazioni nuove per struttura (migrazione 0029, Trello #119)
     index("bookings_gestore_unseen_idx").on(t.structureId).where(sql`${t.gestoreSeenAt} IS NULL AND ${t.origin} = 'cecampo'`),
@@ -735,6 +737,8 @@ export const changeRequests = pgTable(
   (t) => [
     uniqueIndex("change_requests_pending_uq").on(t.bookingId).where(sql`${t.status} = 'pending'`),
     index("change_requests_status_idx").on(t.status, t.expiresAt),
+    // griglia ancorata (Trello #117): gli spostamenti di una prenotazione
+    index("change_requests_booking_idx").on(t.bookingId),
   ],
 );
 

@@ -225,6 +225,13 @@
       "when": 1796500000000,
       "tag": "0031_external_series",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796578582633,
+      "tag": "0032_grid_anchor_indexes",
+      "breakpoints": true
     }
   ]
 }

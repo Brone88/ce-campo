@@ -1,0 +1,2 @@
+CREATE INDEX "bookings_field_start_idx" ON "bookings" USING btree ("field_id","start_at");--> statement-breakpoint
+CREATE INDEX "change_requests_booking_idx" ON "change_requests" USING btree ("booking_id");

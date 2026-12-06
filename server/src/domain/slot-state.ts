@@ -8,6 +8,7 @@ import { and, eq, gt, inArray, isNull, lt, ne } from "drizzle-orm";
 import type { SlotState } from "@cecampo/shared";
 import { schema } from "../db/client";
 import { gridForDay, type GridSlot } from "./calendar";
+import { gridTimesOf, type GridTimes } from "./grid";
 import {
   ACTIVE_SEARCH,
   cancelChecks,
@@ -27,22 +28,7 @@ const { fields, structures, searchOptions, searches } = schema;
 /** Evento `external_events.source` del blocco di una richiesta di spostamento (stesso valore di external.ts, senza importarlo). */
 const HOLD_SOURCE = "move_hold";
 
-export interface GridTimes {
-  openingTime: string;
-  closingTime: string;
-  timezone: string;
-}
-
-/** Orari di gioco e fuso della struttura del campo. */
-export async function gridTimesOf(tx: Tx, fieldId: string): Promise<GridTimes> {
-  const [st] = await tx
-    .select({ openingTime: structures.openingTime, closingTime: structures.closingTime, timezone: structures.timezone })
-    .from(fields)
-    .innerJoin(structures, eq(structures.id, fields.structureId))
-    .where(eq(fields.id, fieldId));
-  if (!st) throw new Error("field not found");
-  return st;
-}
+export { gridTimesOf, type GridTimes };
 
 /** [start,end) e' esattamente uno slot della griglia del giorno locale di `start`. */
 export function isGridSlot(st: GridTimes, start: Date, end: Date): boolean {
