@@ -98,6 +98,8 @@ export interface NumberedOption {
   label: string;
   yes?: boolean;
   no?: boolean;
+  /** L'azione vale «da questa in poi» (ricorrenza): sui canali di testo si stampa l'etichetta prima della domanda. */
+  series?: true;
   /** Scheda stampata a cui appartiene (0 = la prima) e i nomi di TUTTE le schede stampate nel messaggio (vuoto se non ne hanno): gli ordinali e i nomi contano sulle schede viste, con o senza azioni. */
   card?: number;
   printed?: string[];

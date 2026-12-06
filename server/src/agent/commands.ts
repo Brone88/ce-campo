@@ -1215,36 +1215,44 @@ export async function confirmClosure(
  * «Rendi disponibile la struttura»: libera in una volta le chiusure dell'intervallo su tutti i campi, lasciando chiuso il resto (D39).
  * Con `open` gli slot liberati per intero diventano Aperti (#103); i pulsanti salvati prima del rilascio non lo portano.
  */
-export async function reopenStructure(t: TurnCtx, args: { structureId: string; from: string; to: string; open?: boolean }): Promise<{ ok: boolean; text: string }> {
+export async function reopenStructure(t: TurnCtx, args: { structureId: string; from: string; to: string; open?: boolean; series?: "from"; seriesId?: string }): Promise<{ ok: boolean; text: string }> {
   const from = new Date(args.from);
   const to = new Date(args.to);
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return { ok: false, text: t.c.text.stale };
-  const r = await t.meter.domain(() => reopenClosure({ structureId: args.structureId, ranges: [{ from, to }], actor: actorOf(t), ...(args.open ? { open: true } : {}) }));
+  const wholeSeries = args.series === "from";
+  // «da questa in poi» senza una serie valida non si riduce in silenzio a una riapertura singola
+  if (wholeSeries && !(typeof args.seriesId === "string" && /^[0-9a-f-]{36}$/i.test(args.seriesId))) return { ok: false, text: t.c.text.stale };
+  const r = await t.meter.domain(() => reopenClosure({ structureId: args.structureId, ranges: [{ from, to }], actor: actorOf(t), ...(args.open ? { open: true } : {}), ...(wholeSeries ? { series: "from" as const, seriesId: args.seriesId } : {}) }));
   // gia' riaperta (idempotenza): niente da rifare
   if (r.status !== "applied") return { ok: r.status === "duplicate", text: t.c.text.stale };
   await attachGestoreOp(t, { child: "external_event" });
+  const many0 = wholeSeries && (r.released ?? 0) > 0;
+  const title = many0 ? t.c.title.occurrencesReopened : CLOSURE_COPY.reopenTitle;
   t.widgets.push(
-    { type: "result_card", state: "available", title: CLOSURE_COPY.reopenTitle, subtitle: t.c.text.calendarAlreadyUpdated },
+    { type: "result_card", state: "available", title, subtitle: t.c.text.calendarAlreadyUpdated },
     { type: "info", text: CLOSURE_COPY.reopenInfo },
   );
-  note(t, args.open ? "Il gestore ha tolto la chiusura della struttura: gli slot sono disponibili." : "Il gestore ha tolto la chiusura della struttura.");
-  return { ok: true, text: CLOSURE_COPY.reopenTitle };
+  const many = many0 ? ` (occorrenze riaperte: ${r.released})` : "";
+  note(t, (args.open ? "Il gestore ha tolto la chiusura della struttura: gli slot sono disponibili." : "Il gestore ha tolto la chiusura della struttura.") + many);
+  return { ok: true, text: title };
 }
 
-export async function releaseExternal(t: TurnCtx, eventId: string, opts: { open?: boolean } = {}): Promise<{ ok: boolean; text: string }> {
+export async function releaseExternal(t: TurnCtx, eventId: string, opts: { open?: boolean; series?: "from" } = {}): Promise<{ ok: boolean; text: string }> {
   const [before] = await db.select({ kind: schema.externalEvents.kind }).from(schema.externalEvents).where(eq(schema.externalEvents.id, eventId));
   const reopen = before?.kind === "closed";
   const open = opts.open === true;
-  const r = await t.meter.domain(() => removeExternalEvent(eventId, actorOf(t), { open }));
+  const r = await t.meter.domain(() => removeExternalEvent(eventId, actorOf(t), { open, ...(opts.series === "from" ? { series: "from" as const } : {}) }));
   // duplicate: gia liberato (idempotenza)
   if (r.status === "duplicate") return { ok: true, text: t.c.text.stale };
   if (r.status !== "applied") return { ok: false, text: t.c.text.stale };
   await attachGestoreOp(t, { child: "external_event" });
   // con `open` e nessuno slot intero liberato: «Evento liberato»; il pulsante vecchio (senza `open`) resta com'era
-  const title = reopen ? t.c.title.fieldReopened : !open || (r.openedSlots ?? 0) > 0 ? t.c.title.fieldFreeAgain : t.c.text.eventReleased;
+  const wholeSeries = opts.series === "from" && (r.released ?? 0) > 0;
+  const title = wholeSeries ? (reopen ? t.c.title.occurrencesReopened : t.c.title.occurrencesReleased) : reopen ? t.c.title.fieldReopened : !open || (r.openedSlots ?? 0) > 0 ? t.c.title.fieldFreeAgain : t.c.text.eventReleased;
   t.widgets.push({ type: "result_card", state: "available", title, subtitle: t.c.text.calendarAlreadyUpdated });
   const opened = open ? ": gli slot liberati sono disponibili" : "";
-  note(t, reopen ? `Il gestore ha tolto la chiusura di un campo${open ? ": gli slot sono disponibili" : ""}.` : `Il gestore ha liberato un'occupazione esterna${opened}.`);
+  const many = wholeSeries ? ` Occorrenze liberate: ${r.released}.` : "";
+  note(t, (reopen ? `Il gestore ha tolto la chiusura di un campo${open ? ": gli slot sono disponibili" : ""}.` : `Il gestore ha liberato un'occupazione esterna${opened}.`) + many);
   return { ok: true, text: title };
 }
 
@@ -1910,9 +1918,9 @@ export async function executeCommand(
     case "external_change_duration":
       return { text: "Fino a che ora? Scrivimi l’orario di fine." };
     case "external_release":
-      return releaseExternal(t, s("eventId"), { open: args.open === true }).then((r) => ({ text: r.text, done: r.ok }));
+      return releaseExternal(t, s("eventId"), { open: args.open === true, ...(args.series === "from" ? { series: "from" as const } : {}) }).then((r) => ({ text: r.text, done: r.ok }));
     case "closure_reopen":
-      return reopenStructure(t, { structureId: s("structureId"), from: s("from"), to: s("to"), open: args.open === true }).then((r) => ({ text: r.text, done: r.ok }));
+      return reopenStructure(t, { structureId: s("structureId"), from: s("from"), to: s("to"), open: args.open === true, ...(args.series === "from" ? { series: "from" as const, seriesId: s("seriesId") } : {}) }).then((r) => ({ text: r.text, done: r.ok }));
     case "external_other":
       return { text: "Dimmi quale evento vuoi liberare." };
     case "closure_confirm":

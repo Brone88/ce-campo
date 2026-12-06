@@ -277,7 +277,7 @@ export async function pendingChecks(structureIds: string[]) {
   return rows.map((r) => ({ ...r, fieldName: `${r.structureName} · calcio a ${r.footballType}` }));
 }
 
-export async function activeExternalEvents(structureIds: string[], from: Date, to: Date) {
+export async function activeExternalEvents(structureIds: string[], from: Date, to: Date, limit = 40) {
   if (structureIds.length === 0) return [];
   return db
     .select({
@@ -290,6 +290,7 @@ export async function activeExternalEvents(structureIds: string[], from: Date, t
       endAt: externalEvents.endAt,
       kind: externalEvents.kind,
       note: externalEvents.note,
+      seriesId: externalEvents.seriesId,
     })
     .from(externalEvents)
     .innerJoin(fields, eq(fields.id, externalEvents.fieldId))
@@ -304,7 +305,7 @@ export async function activeExternalEvents(structureIds: string[], from: Date, t
       ),
     )
     .orderBy(asc(externalEvents.startAt))
-    .limit(40)
+    .limit(limit)
     .then((rows) => rows.filter((r) => r.startAt < to));
 }
 

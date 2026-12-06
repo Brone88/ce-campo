@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { World, bookedSlot, bookingOfSearch, closeDb, db, delegate, hasDb, migrateOnce, outbox, resetConfig, schema, search, slot } from "./helpers";
@@ -914,6 +915,170 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect(textsOf(r2)).toContain("Campo di nuovo disponibile");
     const r3 = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "pwa", externalKey: key, input: { actionId: find(r1, "Libera questo evento").id } });
     expect(textsOf(r3)).toContain("Campo di nuovo disponibile");
+    await cw.cleanup();
+  });
+
+  it("remove_external_event: evento di una ricorrenza, «Ricorrenza» nei dettagli; con series from «Libera da questa in poi» libera questa e le successive, non le precedenti", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    const f1 = await cw.field(s.id);
+    const seriesId = randomUUID();
+    await db.insert(schema.externalEvents).values([10, 11, 12, 13].map((d) => ({ structureId: s.id, fieldId: f1.id, startAt: slot(d, 18), endAt: slot(d, 20), kind: "busy" as const, source: "gestore", note: "Corso", seriesId })));
+    const cardOf = (r: TurnResult) => r.messages.flatMap((m) => m.widgets).filter((x) => x.type === "result_card") as Array<{ details?: string[] }>;
+    const key = `k-${s.gestoreId}`;
+    // senza series: la scheda di sempre, con la riga «Ricorrenza»
+    const outputs: unknown[] = [];
+    fakeOpenAI([
+      () => ({ calls: [{ name: "remove_external_event", args: { date: "2037-06-12", field_id: f1.id } }] }),
+      (params) => {
+        outputs.push(toolOutput(params.input));
+        return { text: "Quale?" };
+      },
+    ]);
+    const r0 = await say(s.gestoreId, "libera l'11", "gestore", "pwa", `a-${s.gestoreId}`);
+    expect(cardOf(r0)[0]!.details).toEqual(["Ricorrenza", "Corso"]);
+    expect(allActions(r0).map((a) => a.label)).toEqual(["Libera questo evento", "È un altro evento"]);
+    expect(outputs[0]).toMatchObject({ events: [{ series: true }] });
+    // con series from: un solo pulsante primario «da questa in poi», sì = quello
+    fakeOpenAI([
+      () => ({ calls: [{ name: "remove_external_event", args: { date: "2037-06-12", field_id: f1.id, series: "from" } }] }),
+      () => ({ text: "Quale?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "libera dall'11 in poi", "gestore", "pwa", key);
+    expect(cardOf(r1)[0]!.details).toEqual(["Ricorrenza", "Corso"]);
+    expect(allActions(r1).map((a) => a.label)).toEqual(["Libera da questa in poi", "È un altro evento"]);
+    fakeOpenAI([]);
+    const r2 = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "pwa", externalKey: key, input: { actionId: find(r1, "Libera da questa in poi").id } });
+    expect(textsOf(r2)).toContain("Occorrenze liberate");
+    const rows = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f1.id));
+    expect(rows.filter((e) => e.releasedAt).map((e) => e.startAt.getTime()).sort()).toEqual([11, 12, 13].map((d) => slot(d, 18).getTime()));
+    expect(rows.filter((e) => !e.releasedAt).map((e) => e.startAt.getTime())).toEqual([slot(10, 18).getTime()]);
+    await cw.cleanup();
+  });
+
+  it("remove_external_event: un «sì» scritto alla scheda «da questa in poi» libera la ricorrenza; un campo chiuso in serie = «Occorrenze di nuovo disponibili»", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    const f1 = await cw.field(s.id);
+    const seriesId = randomUUID();
+    await db.insert(schema.externalEvents).values([20, 21].map((d) => ({ structureId: s.id, fieldId: f1.id, startAt: slot(d, 15), endAt: slot(d, 17), kind: "closed" as const, source: "gestore", note: "Lavori", seriesId })));
+    const key = `wa-${s.gestoreId}`;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "remove_external_event", args: { date: "2037-06-21", field_id: f1.id, series: "from" } }] }),
+      () => ({ text: "Lo libero?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "riapri da lunedì in poi", "gestore", "whatsapp", key);
+    expect(allActions(r1).map((a) => a.label)).toEqual(["Rendi disponibile da questa in poi", "È un altro evento"]);
+    // sui canali di testo la domanda nomina l'azione «da questa in poi»
+    expect(r1.plainText).toContain("• Rendi disponibile da questa in poi");
+    fakeOpenAI([]);
+    const r2 = await say(s.gestoreId, "sì", "gestore", "whatsapp", key);
+    expect(textsOf(r2)).toContain("Occorrenze di nuovo disponibili");
+    expect((await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f1.id))).every((e) => e.releasedAt)).toBe(true);
+    await cw.cleanup();
+  });
+
+  it("remove_external_event: chiusura della struttura in serie, series from riapre le occorrenze con seriesId; senza series la scheda resta quella di sempre", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    const f1 = await cw.field(s.id);
+    const f2 = await cw.field(s.id);
+    const actor = { userId: s.gestoreId, role: "gestore" as const, channel: "pwa" as const };
+    await closeStructure({ structureId: s.id, ranges: [{ from: slot(5, 14), to: slot(5, 23) }, { from: slot(19, 14), to: slot(19, 23) }], note: "Ferie", actor });
+    const seriesId = randomUUID();
+    await db.update(schema.externalEvents).set({ seriesId }).where(eq(schema.externalEvents.structureId, s.id));
+    const key = `k-${s.gestoreId}`;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "remove_external_event", args: { date: "2037-06-06" } }] }),
+      () => ({ text: "Quale?" }),
+    ]);
+    const r0 = await say(s.gestoreId, "riapri", "gestore", "pwa", `z-${s.gestoreId}`);
+    expect(allActions(r0).map((a) => a.label)).toEqual(["Rendi disponibile la struttura", "È un altro evento"]);
+    fakeOpenAI([
+      () => ({ calls: [{ name: "remove_external_event", args: { date: "2037-06-06", series: "from" } }] }),
+      () => ({ text: "Quale?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "riapri da lì in poi", "gestore", "pwa", key);
+    expect(r1.messages.flatMap((m) => m.widgets).filter((x) => x.type === "result_card").map((c) => (c as { details?: string[] }).details?.[0])).toEqual(["Ricorrenza"]);
+    expect(allActions(r1).map((a) => a.label)).toEqual(["Rendi disponibile da questa in poi", "È un altro evento"]);
+    fakeOpenAI([]);
+    const r2 = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "pwa", externalKey: key, input: { actionId: find(r1, "Rendi disponibile da questa in poi").id } });
+    expect(textsOf(r2)).toContain("Occorrenze di nuovo disponibili");
+    for (const f of [f1, f2]) expect((await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f.id))).every((e) => e.releasedAt)).toBe(true);
+    await cw.cleanup();
+  });
+
+  it("remove_external_event: series from senza data trova la prossima occorrenza oltre i 7 giorni, una scheda per ricorrenza; doppio tocco e serie inesistente", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    const f1 = await cw.field(s.id);
+    const seriesId = randomUUID();
+    const at = (n: number) => new Date(Date.now() + n * 86400_000);
+    await db.insert(schema.externalEvents).values([
+      ...[20, 21, 22].map((n) => ({ structureId: s.id, fieldId: f1.id, startAt: at(n), endAt: new Date(at(n).getTime() + 3600_000), kind: "busy" as const, source: "gestore", note: "Corso", seriesId })),
+      { structureId: s.id, fieldId: f1.id, startAt: at(15), endAt: new Date(at(15).getTime() + 3600_000), kind: "busy" as const, source: "gestore", note: "Altro" },
+    ]);
+    const outputs: unknown[] = [];
+    const key = `k-${s.gestoreId}`;
+    fakeOpenAI([
+      () => ({ calls: [{ name: "remove_external_event", args: { series: "from" } }] }),
+      (params) => {
+        outputs.push(toolOutput(params.input));
+        return { text: "Lo libero?" };
+      },
+    ]);
+    const r1 = await say(s.gestoreId, "libera la ricorrenza", "gestore", "pwa", key);
+    expect(r1.messages.flatMap((m) => m.widgets).filter((x) => x.type === "result_card")).toHaveLength(1);
+    expect(outputs[0]).toMatchObject({ events: [{ series: true, from_here: true }] });
+    expect(allActions(r1).map((a) => a.label)).toEqual(["Libera da questa in poi", "È un altro evento"]);
+    fakeOpenAI([]);
+    const id = find(r1, "Libera da questa in poi").id;
+    const tap = () => handleTurn({ userId: s.gestoreId, role: "gestore", channel: "pwa", externalKey: key, input: { actionId: id } });
+    expect(textsOf(await tap())).toContain("Occorrenze liberate");
+    expect(textsOf(await tap())).not.toContain("Occorrenze liberate");
+    const rows = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, f1.id));
+    expect(rows.filter((e) => e.releasedAt)).toHaveLength(3);
+    expect(rows.filter((e) => !e.releasedAt).map((e) => e.note)).toEqual(["Altro"]);
+    await cw.cleanup();
+  });
+
+  it("remove_external_event: series from su un evento senza ricorrenza, serie mista in una chiusura di struttura e seriesId inesistente non promettono la serie", async () => {
+    const cw = new World();
+    const s = await cw.structure();
+    const f1 = await cw.field(s.id);
+    await cw.field(s.id);
+    await db.insert(schema.externalEvents).values({ structureId: s.id, fieldId: f1.id, startAt: slot(40, 18), endAt: slot(40, 20), kind: "busy", source: "gestore", note: "Solo" });
+    const outputs: unknown[] = [];
+    const fake = (args: Record<string, unknown>) =>
+      fakeOpenAI([
+        () => ({ calls: [{ name: "remove_external_event", args }] }),
+        (params) => {
+          outputs.push(toolOutput(params.input));
+          return { text: "ok" };
+        },
+      ]);
+    fake({ date: "2037-07-11", series: "from" });
+    const r1 = await say(s.gestoreId, "libera da lì in poi", "gestore", "pwa", `a-${s.gestoreId}`);
+    expect(allActions(r1).map((a) => a.label)).toEqual(["Libera questo evento", "È un altro evento"]);
+    expect(outputs[0]).toMatchObject({ events: [{ from_here: false }] });
+    // chiusura di struttura su due giorni consecutivi, uno solo nella serie: la scheda è quella di sempre
+    const actor = { userId: s.gestoreId, role: "gestore" as const, channel: "pwa" as const };
+    await closeStructure({ structureId: s.id, ranges: [{ from: slot(5, 14), to: slot(5, 23) }, { from: slot(6, 14), to: slot(6, 23) }], note: "Ferie", actor });
+    const day6 = slot(6, 14).getTime();
+    await db.update(schema.externalEvents).set({ seriesId: randomUUID() }).where(eq(schema.externalEvents.structureId, s.id)).then(() => undefined);
+    const evs = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.structureId, s.id));
+    for (const e of evs) if (e.kind === "closed" && e.startAt.getTime() < day6) await db.update(schema.externalEvents).set({ seriesId: null }).where(eq(schema.externalEvents.id, e.id));
+    fake({ date: "2037-06-06", series: "from" });
+    const r2 = await say(s.gestoreId, "riapri da lì in poi", "gestore", "pwa", `b-${s.gestoreId}`);
+    expect(outputs[1]).toMatchObject({ events: [{ scope: "struttura intera", from_here: false }] });
+    expect(allActions(r2).map((a) => a.label)).toEqual(["Rendi disponibile la struttura", "È un altro evento"]);
+    // un pulsante «da questa in poi» con una serie che non esiste o non valida non riapre niente a metà
+    fakeOpenAI([]);
+    for (const seriesId of [randomUUID(), "x"]) {
+      const tap = { label: "Rendi disponibile da questa in poi", command: "closure_reopen" as const, args: { structureId: s.id, from: slot(5, 14).toISOString(), to: slot(5, 23).toISOString(), open: true, series: "from", seriesId } };
+      const r = await handleTurn({ userId: s.gestoreId, role: "gestore", channel: "pwa", externalKey: `c-${s.gestoreId}`, input: { tap } });
+      expect(textsOf(r)).not.toContain("Occorrenze di nuovo disponibili");
+    }
     await cw.cleanup();
   });
 

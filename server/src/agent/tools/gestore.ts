@@ -285,18 +285,25 @@ export const gestoreTools = [
     name: "remove_external_event",
     roles: ["gestore"],
     description:
-      "Libera un'occupazione esterna o riapre una chiusura (di un campo o di tutta la struttura): gli slot liberati per intero diventano Disponibili, prenotabili subito. Es. disdetta o «riapriamo». Mostra gli eventi trovati con 'Libera questo evento' / 'Rendi disponibile il campo' / 'Rendi disponibile la struttura' e 'È un altro evento': l'utente conferma col pulsante. Una chiusura di tutta la struttura è UNA scheda sola.",
-    parameters: obj({ field_id: str("Campo (opzionale)"), date: str("Data YYYY-MM-DD (opzionale, default prossimi 7 giorni)") }),
-    schema: z.object({ field_id: UUID.optional(), date: YMD.optional() }).strict(),
+      "Libera un'occupazione esterna o riapre una chiusura (di un campo o di tutta la struttura): gli slot liberati per intero diventano Disponibili, prenotabili subito. Es. disdetta o «riapriamo». Mostra gli eventi trovati con 'Libera questo evento' / 'Rendi disponibile il campo' / 'Rendi disponibile la struttura' e 'È un altro evento': l'utente conferma col pulsante. Una chiusura di tutta la struttura è UNA scheda sola. Se il gestore vuole liberare tutta la ricorrenza, «da … in poi» o «tutte le occorrenze», passa series \"from\" con date = il primo giorno da liberare (senza date, la prossima occorrenza): la scheda libera quella e le successive della stessa ricorrenza.",
+    parameters: obj({
+      field_id: str("Campo (opzionale)"),
+      date: str("Data YYYY-MM-DD (opzionale, default prossimi 7 giorni)"),
+      series: { type: "string", enum: ["one", "from"], description: "from = questa occorrenza e le successive della ricorrenza; one (default) = solo l'evento" },
+    }),
+    schema: z.object({ field_id: UUID.optional(), date: YMD.optional(), series: z.enum(["one", "from"]).optional() }).strict(),
     async run(t, a) {
       const from = a.date ? (localInstant(a.date, "00:00") ?? t.now) : t.now;
-      const to = a.date ? new Date(from.getTime() + 24 * 3600_000) : new Date(t.now.getTime() + 7 * 24 * 3600_000);
-      const events = (await activeExternalEvents(t.user.structureIds, from, to)).filter((e) => !a.field_id || e.fieldId === a.field_id);
+      // «da questa in poi» senza data: la prossima occorrenza di ogni ricorrenza puo' stare oltre i 7 giorni (fino a 400, come la ricorrenza)
+      const wideSeries = a.series === "from" && !a.date;
+      const weekEnd = new Date(t.now.getTime() + 7 * 24 * 3600_000);
+      const to = a.date ? new Date(from.getTime() + 24 * 3600_000) : wideSeries ? new Date(t.now.getTime() + 400 * 24 * 3600_000) : weekEnd;
+      const events = (await activeExternalEvents(t.user.structureIds, from, to, wideSeries ? 5000 : 40)).filter((e) => !a.field_id || e.fieldId === a.field_id);
       if (events.length === 0) return { status: "none_found" };
       // una chiusura di tutta la struttura (coperta su ogni campo attivo) e' una scheda sola per serie: gli eventi dei campi
       // si fondono (anche con estremi diversi dopo una somma o una riapertura parziale), i giorni interi consecutivi sono una serie
       type Ev = (typeof events)[number];
-      type Item = { kind: "closure"; ev: { structureId: string; startAt: Date; endAt: Date }; wholeDay: boolean; note: string | null } | { kind: "event"; ev: Ev };
+      type Item = { kind: "closure"; ev: { structureId: string; startAt: Date; endAt: Date }; wholeDay: boolean; note: string | null; seriesId: string | null } | { kind: "event"; ev: Ev };
       const wide = new Map<string, { structureWide: boolean; wholeDay: boolean }>();
       const rows = new Map<string, typeof schema.structures.$inferSelect>();
       for (const sid of new Set(events.map((e) => e.structureId))) {
@@ -325,11 +332,35 @@ export const gestoreTools = [
               }
             }
           }
-          items.push({ kind: "closure", ev: { structureId: sid, startAt: range.from, endAt: range.to }, wholeDay: whole, note });
+          const sids = new Set(inRun.map((x) => x.seriesId));
+          const seriesId = sids.size === 1 ? ([...sids][0] ?? null) : null;
+          items.push({ kind: "closure", ev: { structureId: sid, startAt: range.from, endAt: range.to }, wholeDay: whole, note, seriesId });
         }
       }
       for (const e of events) if (!(e.kind === "closed" && wide.get(e.id)?.structureWide)) items.push({ kind: "event", ev: e });
       items.sort((x, y) => x.ev.startAt.getTime() - y.ev.startAt.getTime());
+      const fromHere = a.series === "from";
+      const seriesOf = (it: Item) => (it.kind === "closure" ? it.seriesId : it.ev.seriesId);
+      if (wideSeries) {
+        // una scheda per ricorrenza (la prima occorrenza); le altre cose restano nei 7 giorni di sempre
+        const seen = new Set<string>();
+        for (let i = items.length - 1; i >= 0; i--) {
+          const sid = seriesOf(items[i]!);
+          if (!sid) {
+            if (items[i]!.ev.startAt >= weekEnd) items.splice(i, 1);
+            continue;
+          }
+        }
+        for (let i = 0; i < items.length; i++) {
+          const sid = seriesOf(items[i]!);
+          if (!sid) continue;
+          if (seen.has(sid)) {
+            items.splice(i, 1);
+            i--;
+          } else seen.add(sid);
+        }
+        if (items.length === 0) return { status: "none_found" };
+      }
       const shown = items.slice(0, 5);
       const single = items.length === 1;
       for (const it of shown) {
@@ -341,9 +372,15 @@ export const gestoreTools = [
             statusLabel: t.c.label.statusClosed,
             title: CLOSURE_COPY.title,
             subtitle: CLOSURE_COPY.runLine({ from: e.startAt, to: e.endAt, wholeDay: it.wholeDay }),
-            details: [CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(it.note ?? undefined)],
+            details: [...(it.seriesId ? [t.c.label.seriesBadge] : []), CLOSURE_COPY.allFields, CLOSURE_COPY.reasonLine(it.note ?? undefined)],
             actions: [
-              t.act(CLOSURE_COPY.reopenButton, "primary", "closure_reopen", { structureId: e.structureId, from: e.startAt.toISOString(), to: e.endAt.toISOString(), open: true }, { yes: single }),
+              t.act(
+                fromHere && it.seriesId ? t.c.label.reopenFrom : CLOSURE_COPY.reopenButton,
+                "primary",
+                "closure_reopen",
+                { structureId: e.structureId, from: e.startAt.toISOString(), to: e.endAt.toISOString(), open: true, ...(fromHere && it.seriesId ? { series: "from", seriesId: it.seriesId } : {}) },
+                { yes: single },
+              ),
               t.act(t.c.label.otherEvent, "ghost", "external_other", {}, { no: single }),
             ],
           });
@@ -359,10 +396,16 @@ export const gestoreTools = [
           title: e.fieldName,
           subtitle: slotLabel(e.startAt, e.endAt),
           // «Chiuso» è l'etichetta di stato: nei dettagli resta solo la nota
-          ...(note ? { details: [note] } : {}),
+          ...(note || e.seriesId ? { details: [...(e.seriesId ? [t.c.label.seriesBadge] : []), ...(note ? [note] : [])] } : {}),
           refs: { eventId: e.id, fieldId: e.fieldId },
           actions: [
-            t.act(closed ? t.c.label.reopenField : t.c.label.releaseEvent, "primary", "external_release", { eventId: e.id, open: true }, { yes: single }),
+            t.act(
+              fromHere && e.seriesId ? (closed ? t.c.label.reopenFrom : t.c.label.releaseFrom) : closed ? t.c.label.reopenField : t.c.label.releaseEvent,
+              "primary",
+              "external_release",
+              { eventId: e.id, open: true, ...(fromHere && e.seriesId ? { series: "from" } : {}) },
+              { yes: single },
+            ),
             t.act(t.c.label.otherEvent, "ghost", "external_other", {}, { no: single }),
           ],
         });
@@ -373,8 +416,8 @@ export const gestoreTools = [
         status: "choose",
         events: shown.map((it) =>
           it.kind === "closure"
-            ? { scope: "struttura intera", when: slotLabel(it.ev.startAt, it.ev.endAt), note: it.note }
-            : { field: it.ev.fieldName, when: slotLabel(it.ev.startAt, it.ev.endAt), closed: it.ev.kind === "closed", note: cleanEventNote(it.ev.source, it.ev.note) },
+            ? { scope: "struttura intera", when: slotLabel(it.ev.startAt, it.ev.endAt), note: it.note, ...(it.seriesId ? { series: true } : {}), from_here: fromHere && !!it.seriesId }
+            : { field: it.ev.fieldName, when: slotLabel(it.ev.startAt, it.ev.endAt), closed: it.ev.kind === "closed", note: cleanEventNote(it.ev.source, it.ev.note), ...(it.ev.seriesId ? { series: true } : {}), from_here: fromHere && !!it.ev.seriesId },
         ),
       };
     },

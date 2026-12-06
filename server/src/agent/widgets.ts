@@ -367,6 +367,7 @@ export function renderForText(
         label: a.label,
         ...(pol === "yes" ? { yes: true } : {}),
         ...(pol === "no" ? { no: true } : {}),
+        ...(p?.args.series === "from" ? { series: true as const } : {}),
         ...(a.action.type === "text" ? { text: a.action.text, command: "text" } : {}),
         ...(p ? { command: p.command } : {}),
         ...(cardIdx !== undefined ? { card: cardIdx } : {}),
@@ -533,7 +534,7 @@ function closingOf(shown: NumberedOption[]): string[] {
   if (yes.length === 1) {
     const closing = no.length === 0 && rest.length === 0 ? CLOSING.confirm : (CLOSING.pair[yesCmd] ?? CLOSING.yesNo);
     // altre azioni oltre al sì (e al no): non si nascondono, si elencano perché si possano nominare
-    return [...(no.length === 0 ? rest : []).map((o) => `• ${o.label}`), closing];
+    return [...(yes[0]!.series ? [`• ${yes[0]!.label}`] : []), ...(no.length === 0 ? rest : []).map((o) => `• ${o.label}`), closing];
   }
   if (rest.length === 0) return no.length > 0 ? [`Per andare avanti scrivimi «${lowerFirst(no[0]!.label)}».`] : [];
   if (rest.length === 1 && no.length === 0) return [`Per andare avanti scrivimi «${lowerFirst(rest[0]!.label)}».`];
