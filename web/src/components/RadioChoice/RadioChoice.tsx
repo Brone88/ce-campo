@@ -3,7 +3,7 @@ import { cx } from "../../lib/cx";
 import { Icon } from "../Icon/Icon";
 import styles from "./RadioChoice.module.css";
 
-/** Gruppo di scelte in riga: per le scelte a due sole voci («Giorno / Settimana», «Automatica / Scelta manuale»). */
+/** Gruppo di scelte in riga: per le scelte a due sole voci («Automatica / Scelta manuale»). */
 export function RadioChoiceGroup({ className, children, ...rest }: HTMLAttributes<HTMLDivElement>) {
   return (
     <div role="radiogroup" className={cx(styles.group, className)} {...rest}>

@@ -55,8 +55,6 @@ export function GestoreEventDetail() {
   const [params] = useSearchParams();
   const campo = params.get("campo");
   const giorno = params.get("giorno");
-  // la vista del Calendario da cui si arriva (Settimana) si conserva in link, pulsante e nuovo id dopo una modifica
-  const vista = params.get("vista") === "settimana" ? "settimana" : null;
   const q = useExternalEvent(id, campo, giorno);
   const [editing, setEditing] = useState(false);
   const [releasing, setReleasing] = useState(false);
@@ -72,8 +70,8 @@ export function GestoreEventDetail() {
   const [bookedOver, setBookedOver] = useState(false);
 
   const found = q.data;
-  // Calendario su campo, giorno e vista dell'URL; se mancano, campo e giorno d'inizio dell'evento (nel fuso della struttura)
-  const backHref = calendarHref({ campo: campo ?? found?.field.id, giorno: giorno ?? (found ? localParts(found.event.startAt, found.tz).date : null), vista });
+  // Calendario su campo e giorno dell'URL; se mancano, campo e giorno d'inizio dell'evento (nel fuso della struttura)
+  const backHref = calendarHref({ campo: campo ?? found?.field.id, giorno: giorno ?? (found ? localParts(found.event.startAt, found.tz).date : null) });
   const refresh = () => void qc.invalidateQueries({ queryKey: ["gestore"] });
 
   const release = useMutation({
@@ -92,7 +90,7 @@ export function GestoreEventDetail() {
       setEditing(false);
       refresh();
       // la modifica rilibera l'evento e ne registra uno nuovo: si segue il nuovo id
-      if (r.eventId) navigate(found ? eventHref({ id: r.eventId, campo: found.field.id, giorno: localParts(localToIso(from), found.tz).date, vista }) : `/gestore/eventi/${r.eventId}`, { replace: true });
+      if (r.eventId) navigate(found ? eventHref({ id: r.eventId, campo: found.field.id, giorno: localParts(localToIso(from), found.tz).date }) : `/gestore/eventi/${r.eventId}`, { replace: true });
     },
     onError: (e) => {
       if (e instanceof ApiError && e.status === 409 && e.code === "slot_booked") {
@@ -255,7 +253,7 @@ export function GestoreEventDetail() {
           reason={event.note ?? undefined}
           tz={tz}
           onClose={() => setReopeningStructure(false)}
-          onDone={() => navigate(calendarHref({ campo: field.id, giorno: a.date, vista }))}
+          onDone={() => navigate(calendarHref({ campo: field.id, giorno: a.date }))}
         />
       )}
       {editing && (

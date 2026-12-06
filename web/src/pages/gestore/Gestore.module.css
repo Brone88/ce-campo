@@ -142,8 +142,17 @@
   text-align: center;
 }
 
-.toolbar > * + * {
-  margin-top: var(--space-3);
+/* Barra del calendario: campo sopra a tutta larghezza, sotto la settimana e «Oggi». */
+.toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* il campo, quando c'è, è il primo figlio e prende tutta la riga */
+.toolbar > :first-child:not(.nav) {
+  grid-column: 1 / -1;
 }
 
 .summary {
@@ -227,33 +236,19 @@
   margin-top: var(--space-6);
 }
 
-/* Barra su due righe quando c'è spazio: campo e Giorno/Settimana sopra, data e «Oggi» sotto. */
+/* Una riga sola quando c'è spazio: campo, settimana, «Oggi». */
 @container (min-width: 600px) {
   .toolbar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--space-3);
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
   }
 
-  .toolbar > * + * {
-    margin-top: 0;
+  .toolbar > :first-child:not(.nav) {
+    grid-column: auto;
   }
 
-  /* senza campo la riga 1 ha solo questo gruppo, che resta nella seconda colonna */
-  .toolbar > .view {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .toolbar > .nav {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .toolbar > :last-child {
-    grid-column: 2;
-    grid-row: 2;
+  /* senza campo la settimana prende anche la sua colonna */
+  .toolbar > .nav:first-child {
+    grid-column: span 2;
   }
 }
 

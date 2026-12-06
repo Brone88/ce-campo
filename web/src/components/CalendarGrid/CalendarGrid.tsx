@@ -71,12 +71,10 @@ interface Axis {
   label: string;
   /** Nome esteso, per l'etichetta accessibile del pulsante di colonna (di default `label`). */
   name?: string;
-  /** Testo visibile del pulsante di colonna (di default `label`): `label` resta il nome nelle etichette delle celle. */
-  headLabel?: string;
 }
 
 interface CalendarGridProps {
-  /** Colonne: campi nella vista giorno, giorni nella vista settimana. */
+  /** Colonne: i giorni. */
   columns: Axis[];
   rows: Axis[];
   states: Record<string, CellState>;
@@ -198,7 +196,7 @@ export function CalendarGrid({ columns, rows, states, selected = NO_SELECTION, o
                     }}
                     onKeyDown={(e) => onHeaderKeyDown(e, c)}
                   >
-                    <span className={styles.colHeadLabel}>{col.headLabel ?? col.label}</span>
+                    <span className={styles.colHeadLabel}>{col.label}</span>
                   </button>
                 ) : (
                   col.label

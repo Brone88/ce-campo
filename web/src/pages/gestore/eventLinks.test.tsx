@@ -95,18 +95,18 @@ const detail = (ev: Ev) => <Route path="/gestore/eventi/:id" element={<GestoreEv
 const link = (name = BACK) => screen.findByRole("link", { name });
 
 describe("dettaglio evento: «Torna al calendario»", () => {
-  test("porta al Calendario su campo, giorno e vista dell'indirizzo, ed è il primo elemento prima del titolo", async () => {
+  test("porta al Calendario su campo e giorno dell'indirizzo, ed è il primo elemento prima del titolo", async () => {
     const ev = eventAt("2026-11-12");
     stubFetch(gestoreApi({ events: [ev] }));
-    renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12&vista=settimana`);
+    renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12`);
     const back = await link();
-    expect(back).toHaveAttribute("href", `/gestore/calendario?campo=${FIELD}&giorno=2026-11-12&vista=settimana`);
+    expect(back).toHaveAttribute("href", `/gestore/calendario?campo=${FIELD}&giorno=2026-11-12`);
     const heading = await screen.findByRole("heading", { level: 1, name: "Evento esterno" });
     expect(back.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // vista Giorno: niente `vista`
+    // un vecchio `vista` nell'indirizzo si ignora
     cleanup();
     stubFetch(gestoreApi({ events: [ev] }));
-    renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12`);
+    renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12&vista=settimana`);
     expect(await link()).toHaveAttribute("href", `/gestore/calendario?campo=${FIELD}&giorno=2026-11-12`);
   });
 
@@ -122,8 +122,8 @@ describe("dettaglio evento: «Torna al calendario»", () => {
   test("c'è anche durante il caricamento (con quello che dice l'indirizzo, o senza niente)", async () => {
     const ev = eventAt("2026-11-12");
     stubFetch(gestoreApi({ hang: true }));
-    renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12&vista=settimana`);
-    expect(await link()).toHaveAttribute("href", `/gestore/calendario?campo=${FIELD}&giorno=2026-11-12&vista=settimana`);
+    renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12`);
+    expect(await link()).toHaveAttribute("href", `/gestore/calendario?campo=${FIELD}&giorno=2026-11-12`);
     expect(screen.getByText("Caricamento…")).toBeInTheDocument();
     cleanup();
     stubFetch(gestoreApi({ hang: true }));
@@ -143,7 +143,7 @@ describe("dettaglio evento: «Torna al calendario»", () => {
     const ev = eventAt("2026-11-12");
     let deleted = false;
     const f = stubFetch(gestoreApi({ events: () => (deleted ? [] : [ev]), extra: (url, init) => (init?.method === "DELETE" && url.includes("/external-events/") ? ((deleted = true), { status: "applied" }) : undefined) }));
-    renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12&vista=settimana`);
+    renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12`);
     fireEvent.click(await screen.findByRole("button", { name: "Gestisci disdetta" }));
     fireEvent.click(screen.getByRole("button", { name: "Libera questo evento" }));
     expect(await screen.findByText("Il calendario è già aggiornato.")).toBeInTheDocument();
@@ -152,36 +152,36 @@ describe("dettaglio evento: «Torna al calendario»", () => {
     const del = f.mock.calls.find(([, i]) => (i as RequestInit | undefined)?.method === "DELETE")!;
     expect(String(del[0]).endsWith(`/external-events/${ev.id}?open=1`)).toBe(true);
     expect(screen.queryByRole("link", { name: BACK })).toBeNull();
-    expect(screen.getByRole("link", { name: "Apri calendario" })).toHaveAttribute("href", `/gestore/calendario?campo=${FIELD}&giorno=2026-11-12&vista=settimana`);
+    expect(screen.getByRole("link", { name: "Apri calendario" })).toHaveAttribute("href", `/gestore/calendario?campo=${FIELD}&giorno=2026-11-12`);
   });
 
-  test("la vista si mantiene quando si segue il nuovo id dopo una modifica", async () => {
+  test("il giorno si mantiene quando si segue il nuovo id dopo una modifica", async () => {
     const ev = eventAt("2026-11-12");
     stubFetch(gestoreApi({ events: [ev], extra: (url, init) => (init?.method === "PATCH" && url.includes("/external-events/") ? { status: "applied", eventId: uuid(31) } : undefined) }));
-    renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12&vista=settimana`);
+    renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12`);
     fireEvent.click(await screen.findByRole("button", { name: "Modifica evento" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Salva" }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(`/gestore/eventi/${uuid(31)}?campo=${FIELD}&giorno=2026-11-12&vista=settimana`));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(`/gestore/eventi/${uuid(31)}?campo=${FIELD}&giorno=2026-11-12`));
   });
 
-  test("«Rendi disponibile la struttura» riporta al Calendario con la vista", async () => {
+  test("«Rendi disponibile la struttura» riporta al Calendario", async () => {
     const ev = eventAt("2026-11-12", { kind: "closed", structureWide: true, wholeDay: true, note: "Ferie" });
     const f = stubFetch(gestoreApi({ events: [ev], extra: (url) => (url.endsWith("/closures/reopen") ? { status: "applied" } : url.endsWith("/closures/preview") ? { bookings: [] } : undefined) }));
-    renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12&vista=settimana`);
+    renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12`);
     fireEvent.click(await screen.findByRole("button", { name: "Rendi disponibile la struttura" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Rendi disponibile la struttura" }));
     await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).endsWith("/closures/reopen"))).toBe(true));
     const reopen = f.mock.calls.find(([u]) => String(u).endsWith("/closures/reopen"))!;
     expect(JSON.parse(String((reopen[1] as RequestInit).body))).toMatchObject({ open: true });
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(`/gestore/calendario?campo=${FIELD}&giorno=2026-11-12&vista=settimana`));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(`/gestore/calendario?campo=${FIELD}&giorno=2026-11-12`));
   });
 });
 
 describe("calendarHref", () => {
   test("codifica i parametri e salta quelli vuoti", () => {
     expect(calendarHref({})).toBe("/gestore/calendario");
-    expect(calendarHref({ campo: null, giorno: "", vista: undefined })).toBe("/gestore/calendario");
-    expect(calendarHref({ campo: "a b", giorno: "2026-11-12", vista: "settimana" })).toBe("/gestore/calendario?campo=a+b&giorno=2026-11-12&vista=settimana");
+    expect(calendarHref({ campo: null, giorno: "" })).toBe("/gestore/calendario");
+    expect(calendarHref({ campo: "a b", giorno: "2026-11-12" })).toBe("/gestore/calendario?campo=a+b&giorno=2026-11-12");
     expect(calendarHref({ giorno: "2026-11-12" })).toBe("/gestore/calendario?giorno=2026-11-12");
   });
 });

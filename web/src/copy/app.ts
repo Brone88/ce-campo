@@ -266,7 +266,6 @@ export const app = {
   "action.riapri-la-struttura": "Rendi disponibile la struttura", // TODO(copy:app)
   "action.visualizza": "Visualizza", // TODO(copy:app)
   "calendar.hintWeek": "Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
-  "calendar.hintDayView": "Seleziona uno o più slot, oppure tocca «Tutto il giorno». «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
   "calendar.hintExclude": "Tocca uno slot di un giorno selezionato per escluderlo. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
   "result.status.closed": "Chiuso", // TODO(copy:app)
   "result.status.closedReason": "Chiuso · {reason}", // TODO(copy:app)

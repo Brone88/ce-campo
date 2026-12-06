@@ -26,9 +26,9 @@ export function pickEvent(events: CalendarEvent[], when: number, eventId?: strin
   return (covering.find((e) => e.kind === "closed" && e.structureWide) ?? covering.find((e) => e.kind === "closed"))?.id ?? null;
 }
 
-/** Indirizzo del dettaglio di un evento, con campo e giorno del Calendario da cui si arriva e la sua vista (`settimana`). */
-export function eventHref({ id, campo, giorno, vista }: { id: string; campo: string; giorno: string; vista?: string | null }): string {
-  return `/gestore/eventi/${id}?campo=${campo}&giorno=${giorno}${vista ? `&vista=${vista}` : ""}`;
+/** Indirizzo del dettaglio di un evento, con campo e giorno del Calendario da cui si arriva. */
+export function eventHref({ id, campo, giorno }: { id: string; campo: string; giorno: string }): string {
+  return `/gestore/eventi/${id}?campo=${campo}&giorno=${giorno}`;
 }
 
 /**

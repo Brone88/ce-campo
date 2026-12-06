@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CalendarResponse, DelegationPreviewResponse, DelegationSpecInput } from "@cecampo/shared";
-import { RadioChoice, RadioChoiceGroup } from "../../components/RadioChoice/RadioChoice";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { CalendarGrid, cellKey, slotCellState, type CellState, type MoveBy } from "../../components/CalendarGrid/CalendarGrid";
 import { Dialog } from "../../components/Dialog/Dialog";
@@ -91,10 +90,9 @@ export function mergeSlots(slots: Slot[]): Array<{ from: string; to: string }> {
  * I blocchi di una richiesta di spostamento (`move_hold`) non contano, tranne come ultima scelta per l'esterno.
  * `events` sono gli eventi del calendario caricato; `day` è il giorno locale dello slot.
  */
-export function detailHref(slot: Slot, state: CellState, events: CalendarResponse["externalEvents"], ctx: { fieldId: string; day: string; week: boolean }): string | null {
-  const vista = ctx.week ? "settimana" : null;
+export function detailHref(slot: Slot, state: CellState, events: CalendarResponse["externalEvents"], ctx: { fieldId: string; day: string }): string | null {
   const own = slot.externalEventIds.flatMap((id) => events.find((e) => e.id === id) ?? []);
-  const to = (id: string | undefined) => (id ? eventHref({ id, campo: ctx.fieldId, giorno: ctx.day, vista }) : null);
+  const to = (id: string | undefined) => (id ? eventHref({ id, campo: ctx.fieldId, giorno: ctx.day }) : null);
   // la chiusura di tutta la struttura si riapre dal suo dettaglio; quella di un campo ha il suo dettaglio
   if (state === "closed") return to(own.find((e) => e.kind === "closed" && e.source !== "move_hold")?.id);
   if (state === "external") return to(own.find((e) => e.source !== "move_hold")?.id ?? slot.externalEventIds[0]);
@@ -152,7 +150,7 @@ function ExternalDialog({ slots, fieldId, tz, onClose, onDone }: { slots: Slot[]
   );
 }
 
-/** UC18 / UC31 / UC32 / UC36 / UC28: calendario per campo, giorno o settimana. */
+/** UC18 / UC31 / UC32 / UC36 / UC28: calendario per campo e settimana (lun–dom). */
 export function GestoreCalendar() {
   const t = useCopy();
   const toast = useToast();
@@ -160,7 +158,7 @@ export function GestoreCalendar() {
   const structures = useAllStructures();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [external, setExternal] = useState(false);
-  // giorni interi selezionati (chiusura della struttura): vivono oltre la settimana e la vista, per questa struttura
+  // giorni interi selezionati (chiusura della struttura): vivono oltre la settimana, per questa struttura
   const [selectedDays, setSelectedDays] = useState<ReadonlyMap<string, DayPick>>(new Map());
   // i dialoghi di chiusura e apertura lavorano su una copia fissata al tocco: dati, ora, campo e settimana non la cambiano
   const [closing, setClosing] = useState<ClosingSnapshot | null>(null);
@@ -172,11 +170,10 @@ export function GestoreCalendar() {
   const fields = structures.data.flatMap((s) => s.fields.map((f) => ({ ...f, structureName: s.structure.name, tz: s.structure.timezone })));
   const multiStructure = structures.data.length > 1;
   const field = fields.find((f) => f.id === params.get("campo")) ?? fields[0];
-  const week = params.get("vista") === "settimana";
   const today = localParts(new Date(), field?.tz ?? "Europe/Rome").date;
   const anchor = params.get("giorno") ?? today;
-  const from = week ? mondayOf(anchor) : anchor;
-  const to = week ? addDays(from, 6) : anchor;
+  const from = mondayOf(anchor);
+  const to = addDays(from, 6);
 
   const cal = useQuery({
     queryKey: [...GK.calendar, field?.id, from, to],
@@ -206,8 +203,8 @@ export function GestoreCalendar() {
       }
       if (s.movePending && s.state === "BOOKED") moveKeys.set(k, s.movePending);
     }
-    const days = week ? Array.from({ length: 7 }, (_, i) => addDays(from, i)) : [anchor];
-    const columns = days.map((d) => ({ id: d, label: week ? `${t(WEEKDAY_KEYS[weekdayOf(d) - 1]!)} ${dayNumber(d)}` : (field?.name ?? d), headLabel: week ? undefined : t("gestore.closure.allDay"), name: formatLongDay(d) }));
+    const days = Array.from({ length: 7 }, (_, i) => addDays(from, i));
+    const columns = days.map((d) => ({ id: d, label: `${t(WEEKDAY_KEYS[weekdayOf(d) - 1]!)} ${dayNumber(d)}`, name: formatLongDay(d) }));
     const rows = [...times].sort().map((x) => ({ id: x, label: x }));
     // da prima a ultima fascia di ogni giorno: è l'intervallo di un giorno intero; hasClosed guarda solo le fasce non ancora finite
     const now = Date.now();
@@ -241,7 +238,7 @@ export function GestoreCalendar() {
     for (const [d, info] of dayInfo) info.slots = (daySlots.get(d) ?? []).sort((a, b) => a.from.localeCompare(b.from));
     for (const [d, info] of dayInfo) info.wideClosed = (liveCount.get(d) ?? 0) > 0 && liveCount.get(d) === (wideCount.get(d) ?? 0);
     return { slotByKey, states, moveKeys, bookingKeys, bookingOf, columns, rows, dayInfo, ended, wideKeys };
-  }, [cal.data, tz, week, from, anchor, field?.name, t]);
+  }, [cal.data, tz, from, t]);
 
   // scegliere o togliere una cella di una prenotazione sceglie o toglie tutte le sue celle
   // la selezione che si vede: ogni prenotazione con una cella scelta è scelta per intero, anche dopo un aggiornamento dei dati; i giorni interi non tengono celle proprie
@@ -261,7 +258,7 @@ export function GestoreCalendar() {
   };
   // la selezione appartiene alla vista corrente
   useEffect(() => setSelected(new Set()), [field?.id, from, to]);
-  // i giorni interi appartengono alla struttura, non alla vista
+  // i giorni interi appartengono alla struttura, non alla settimana
   useEffect(() => setSelectedDays(new Map()), [field?.structureId]);
 
   const dayKeys = useMemo(() => new Set(selectedDays.keys()), [selectedDays]);
@@ -385,7 +382,7 @@ export function GestoreCalendar() {
       );
     const closeDays = asDays(wholePicks.filter(([d, r]) => !eff(d, r).wideClosed));
     const closePartialBands = bandsOf(partialPicks.filter(([d, r]) => !eff(d, r).wideClosed));
-    // stessa regola in vista giorno e settimana: ogni fascia scelta tranne le chiusure di tutta la struttura, fuori dai giorni scelti e mai finita (una fascia finita non si chiude), unite in intervalli
+    // ogni fascia scelta tranne le chiusure di tutta la struttura, fuori dai giorni scelti e mai finita (una fascia finita non si chiude), unite in intervalli
     const closeSlotRanges = [
       ...mergeSlots(selectedPicks.filter((p) => (p.state !== "closed" || !grid.wideKeys.has(p.key)) && outsideDays(p) && notEnded(p)).map((p) => p.slot)),
       ...closePartialBands,
@@ -428,7 +425,7 @@ export function GestoreCalendar() {
   // «Visualizza»: nessun giorno intero e slot scelti (ancora nei dati) che portano tutti alla stessa pagina: una prenotazione o un evento su più slot è una sola;
   // slot di cose diverse (o uno aperto) non hanno una pagina. L'indirizzo si ricalcola dai dati attuali; «giorno» è solo il ritorno, uguale per tutti
   const viewDay = selectedPicks[0] ? localParts(selectedPicks[0].slot.startAt, tz).date : "";
-  const hrefs = field && selectedDays.size === 0 ? selectedPicks.map((p) => detailHref(p.slot, p.state, cal.data?.externalEvents ?? [], { fieldId: field.id, day: viewDay, week })) : [];
+  const hrefs = field && selectedDays.size === 0 ? selectedPicks.map((p) => detailHref(p.slot, p.state, cal.data?.externalEvents ?? [], { fieldId: field.id, day: viewDay })) : [];
   const viewHref = hrefs.length > 0 && hrefs.every((h) => h === hrefs[0]) ? hrefs[0]! : null;
   // al tocco si ricalcola con l'ora di adesso: se non resta niente, il dialogo non si apre
   const openClosing = () => {
@@ -488,13 +485,14 @@ export function GestoreCalendar() {
   };
   const update = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
+    // `vista` dei vecchi link (D47): si ignora e al primo cambio sparisce
+    next.delete("vista");
     for (const [k, v] of Object.entries(patch)) {
       if (v === null) next.delete(k);
       else next.set(k, v);
     }
     setParams(next, { replace: true });
   };
-  const step = week ? 7 : 1;
 
   // dettaglio di una notifica: appena caricato, il calendario si àncora al suo campo e al suo giorno (una sola volta)
   const verifica = params.get("verifica");
@@ -558,7 +556,7 @@ export function GestoreCalendar() {
   const prenotazione = params.get("prenotazione");
   if (prenotazione) return <Navigate to={`/gestore/prenotazioni/${encodeURIComponent(prenotazione)}`} replace />;
 
-  const rangeLabel = week ? `${formatMonthDay(from)} – ${formatMonthDay(to)}` : formatLongDay(anchor);
+  const rangeLabel = `${formatMonthDay(from)} – ${formatMonthDay(to)}`;
 
   return (
     <GestoreFrame composer="default" width="wide">
@@ -589,20 +587,12 @@ export function GestoreCalendar() {
                 )}
               </FieldBox>
             )}
-            <RadioChoiceGroup className={g.view}>
-              <RadioChoice selected={!week} onClick={() => update({ vista: null })}>
-                {t("calendar.view.day")}
-              </RadioChoice>
-              <RadioChoice selected={week} onClick={() => update({ vista: "settimana" })}>
-                {t("calendar.view.week")}
-              </RadioChoice>
-            </RadioChoiceGroup>
             <div className={g.nav}>
-              <ActionButton variant="tertiary" aria-label={t("gestore.prevLabel")} onClick={() => update({ giorno: addDays(anchor, -step) })}>
+              <ActionButton variant="tertiary" aria-label={t("gestore.prevLabel")} onClick={() => update({ giorno: addDays(anchor, -7) })}>
                 <span className={g.navIcon}><Icon name="chevron-left" /></span>
               </ActionButton>
               <p className={g.navLabel}>{rangeLabel}</p>
-              <ActionButton variant="tertiary" aria-label={t("gestore.nextLabel")} onClick={() => update({ giorno: addDays(anchor, step) })}>
+              <ActionButton variant="tertiary" aria-label={t("gestore.nextLabel")} onClick={() => update({ giorno: addDays(anchor, 7) })}>
                 <span className={g.navIcon}><Icon name="chevron-right" /></span>
               </ActionButton>
             </div>
@@ -646,7 +636,7 @@ export function GestoreCalendar() {
             {/* aperti o chiusi, sono tutti slot selezionati; con soli giorni interi la riga compare solo se ci sono anche slot scelti a parte */}
             {(selectedPicks.length + daySlots > 0 || !wholeDaysOnly) && <p className={page.lede}>{t("calendar.selected", { n: selectedPicks.length + daySlots })}</p>}
             {wholeDaysOnly && <p className={page.lede}>{selectedDays.size === 1 ? t("calendar.selectedDaysOne") : t("calendar.selectedDays", { n: selectedDays.size })}</p>}
-            <p className={page.lede}>{t(anyDayInView ? "calendar.hintExclude" : week ? "calendar.hintWeek" : "calendar.hintDayView")}</p>
+            <p className={page.lede}>{t(anyDayInView ? "calendar.hintExclude" : "calendar.hintWeek")}</p>
             <ActionButton id={OPEN_BUTTON_ID} disabled={!canOpen || opener.isPending} onClick={openOpening}>
               {t("action.segna-aperto")}
             </ActionButton>

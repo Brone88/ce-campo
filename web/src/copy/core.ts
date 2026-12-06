@@ -52,8 +52,6 @@ export const core = {
   "calendar.legend.move": "⇄ Spostamento in attesa",
   "calendar.legend.closed": "× Chiuso",
   "calendar.legend.conflict": "! Problema",
-  "calendar.view.day": "Giorno",
-  "calendar.view.week": "Settimana",
   "calendar.selected": "{n} slot selezionati",
   "calendar.selectedDays": "{n} giorni interi selezionati", // TODO(copy:app)
   "calendar.selectedDaysOne": "1 giorno intero selezionato", // TODO(copy:app)

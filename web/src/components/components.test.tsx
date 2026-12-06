@@ -461,13 +461,6 @@ describe("CalendarGrid", () => {
       expect(onColumnToggle).not.toHaveBeenCalled();
     });
 
-    test("headLabel è solo il testo del pulsante: il nome resta quello della colonna", () => {
-      renderWithApp(<CalendarGrid columns={[{ id: "a", label: "Campo 1", name: "Lunedì", headLabel: "Tutto il giorno" }, columns[1]!]} rows={rows} states={{}} onColumnToggle={vi.fn()} />);
-      const head = screen.getByRole("button", { name: "Lunedì: tutto il giorno" });
-      expect(head).toHaveTextContent("Tutto il giorno");
-      expect(screen.getByRole("button", { name: /Campo 1 10:00/ })).toBeInTheDocument();
-    });
-
     test("senza onColumnToggle, e in sola lettura, l'intestazione resta un testo", () => {
       const { unmount } = renderWithApp(<CalendarGrid columns={columns} rows={rows} states={{}} />);
       expect(screen.queryByRole("button", { name: /tutto il giorno/ })).toBeNull();

@@ -375,13 +375,13 @@ Nota sull'edificio: nel design è il vecchio disegno a due volumi affiancati. In
     copy: nel primo il glifo è già una decorazione CSS fuori dalla chiave, nel secondo è nella stringa del design.
 12. **«⌖ Usa la mia posizione» e «… ⓘ» restano copy** (deciso).
 13. **Radio ○ / ●** → Lucide `Circle` vuoto / pieno (14px) dentro `ActionButton` variante `radio` (2026-11-17, richiesta utente: i glifi del font erano disallineati).
-    Nelle schermate Sites i due pulsanti «Giorno / Settimana» non hanno alcun glifo: è materia del ticket #17.
+    Nelle schermate Sites i due pulsanti «Giorno / Settimana» non avevano alcun glifo (ticket #17); sono stati tolti con la vista Giorno (D47).
     **Scelte a due voci → in riga, fuori dai pulsanti** (2026-11-17, richiesta utente: «sono solo 2 opzioni, mettile in
     orizzontale fuori dai bottoni»). Componente `RadioChoice` + `RadioChoiceGroup` (`web/src/components/RadioChoice`):
     pallino 14px + parola a `--font-size-md`, peso 400 e stesso colore per entrambe le voci (lo stato lo porta il
     pallino, così la riga non si sposta al cambio), 8px tra pallino e parola, 20px tra le voci, a capo se non entrano.
     Nessun bordo né riempimento; area di tocco 45px dal padding verticale (12 + riga 21 + 12), nessuna altezza.
-    Disabilitato: solo `--color-disabled-text`. Convertiti: «Giorno / Settimana» del calendario gestore — è il disegno
+    Disabilitato: solo `--color-disabled-text`. Convertiti: «Giorno / Settimana» del calendario gestore (tolto poi, D47) — era il disegno
     delle Tavole, «● Giorno ○ Settimana» —, «Automatica / Scelta manuale» di `ModeSelector`
     e del riepilogo in chat: questi due nelle Tavole sono istanze `Action / ○ Automatica` 310×48 impilate,
     quindi qui la richiesta dell'utente prevale sul design. Restano pulsanti `ActionButton` `radio` i gruppi

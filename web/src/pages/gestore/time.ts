@@ -81,14 +81,13 @@ export function isGridSlot(startAt: string, endAt: string, structure: { openingT
 }
 
 /**
- * Indirizzo del Calendario su campo, giorno e vista (`settimana`); i parametri vuoti non compaiono.
+ * Indirizzo del Calendario su campo e giorno; i parametri vuoti non compaiono.
  * `/gestore/calendario` se non c'è niente.
  */
-export function calendarHref({ campo, giorno, vista }: { campo?: string | null; giorno?: string | null; vista?: string | null }): string {
+export function calendarHref({ campo, giorno }: { campo?: string | null; giorno?: string | null }): string {
   const params = new URLSearchParams();
   if (campo) params.set("campo", campo);
   if (giorno) params.set("giorno", giorno);
-  if (vista) params.set("vista", vista);
   const query = params.toString();
   return `/gestore/calendario${query ? `?${query}` : ""}`;
 }
