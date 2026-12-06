@@ -327,7 +327,7 @@ const priceChange = (p: Payload, spoken = false): string | undefined => {
 };
 
 /**
- * Come diventa il vecchio orario dopo un rifiuto che annulla (Trello #111): occupato da terzi / chiuso (con la nota: «chiuso · {nota}») / disponibile.
+ * Come diventa il vecchio orario dopo un rifiuto che annulla (Trello #111): occupato da terzi / chiuso (con la nota: «chiuso · {nota}») / disponibile / da verificare (esito non dato).
  * A voce la nota segue dopo una virgola.
  */
 export function oldSlotState(p: Payload, spoken = false): string {
@@ -337,7 +337,8 @@ export function oldSlotState(p: Payload, spoken = false): string {
     const n = str(p.oldSlotNote);
     return n ? `chiuso${spoken ? "," : " ·"} ${n}` : "chiuso";
   }
-  return "disponibile";
+  if (o === "open") return "disponibile";
+  return "da verificare"; // nessun esito dato: lo slot torna «Da verificare»
 }
 
 /** Payload dei due bottoni di una richiesta di spostamento: `<prefisso>:<requestId>:y|n` (nessuno se la richiesta non è nel payload). */

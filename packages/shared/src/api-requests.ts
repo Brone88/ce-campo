@@ -128,7 +128,7 @@ export type NoticeCreateInput = z.infer<typeof NoticeCreateSchema>;
 export const MoveRequestSchema = z.object({ startAt: iso, note: z.string().trim().max(300).optional() });
 export type MoveRequestInput = z.infer<typeof MoveRequestSchema>;
 /** Richiesta di spostamento del gestore: nuovo inizio ed eventualmente un altro campo (attivo, stessa struttura e stesso formato; default lo stesso campo). */
-/** Esito del vecchio orario: facoltativo in Zod di proposito, e' il dominio a rispondere 422 `old_slot_required`. */
+/** Esito del vecchio orario: facoltativo anche nel dominio (D44, eccezione 2026-12-06): senza `oldSlot` il vecchio orario torna «Da verificare»; solo `closed` senza nota da' 422 `old_slot_note_required`. */
 export const OldSlotSchema = z.object({ outcome: z.enum(OLD_SLOT_OUTCOMES), note: z.string().trim().max(300).optional() });
 export type OldSlotInput = z.infer<typeof OldSlotSchema>;
 export const GestoreMoveRequestSchema = z.object({ startAt: iso, fieldId: uuid.optional(), note: z.string().trim().max(300).optional(), oldSlot: OldSlotSchema.optional(), onDecline: z.enum(MOVE_ON_DECLINE).optional() });

@@ -52,12 +52,11 @@ const idOf = (r: Awaited<ReturnType<typeof requestMove>>) => {
   return r.requestId;
 };
 
-describe("la proposta del gestore vuole l'esito del vecchio orario", () => {
-  it("1. senza oldSlot: old_slot_required; chiuso senza nota: old_slot_note_required; la chiave non si consuma; il giocatore non e' toccato", async () => {
+describe("la proposta del gestore: l'esito del vecchio orario e' facoltativo, la nota di «chiuso» no", () => {
+  it("1. chiuso senza nota: old_slot_note_required; la chiave non si consuma; il giocatore non e' toccato", async () => {
     const x = await booked(10);
     const key = `k-${randomUUID()}`;
     const to = slot(10, 21, 30);
-    expect(await ask(x, to, undefined, { idempotencyKey: key })).toEqual({ status: "old_slot_required" });
     expect(await ask(x, to, { outcome: "closed" }, { idempotencyKey: key })).toEqual({ status: "old_slot_note_required" });
     expect(await ask(x, to, { outcome: "closed", note: "   " }, { idempotencyKey: key })).toEqual({ status: "old_slot_note_required" });
     expect(await ask(x, to, { outcome: "busy", note: "x".repeat(301) }, { idempotencyKey: key })).toEqual({ status: "note_too_long" });
@@ -152,14 +151,33 @@ describe("quando il giocatore accetta", () => {
     }
   });
 
-  it("4. un esito NULL (proposta di prima del rilascio): il vecchio slot non si apre, la riga aperta torna da verificare", async () => {
+  it("4. senza esito (eccezione voluta a D44): il vecchio slot non si apre, la riga aperta torna da verificare", async () => {
     const x = await booked(18);
-    const id = idOf(await ask(x, slot(18, 21, 30), { outcome: "open" }, { fieldId: x.f2.id }));
-    await db.update(schema.changeRequests).set({ oldSlotOutcome: null, oldSlotNote: null }).where(eq(schema.changeRequests.id, id));
+    const id = idOf(await ask(x, slot(18, 21, 30), undefined, { fieldId: x.f2.id }));
+    const [req] = await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.id, id));
+    expect(req).toMatchObject({ oldSlotOutcome: null, oldSlotNote: null });
     expect(await rowState(x.f.id, x.start)).toBe("VERIFIED_FREE");
     expect(await accept(x, id)).toEqual({ status: "accepted" });
     expect(await rowState(x.f.id, x.start)).toBe("UNKNOWN");
     expect(await active(x.f.id)).toHaveLength(0);
+  });
+});
+
+describe("senza esito del vecchio orario: torna «Da verificare»", () => {
+  it("4b. stesso campo 20:00 -> 20:30: solo la parte lasciata libera torna da verificare, nessuna prenotazione automatica", async () => {
+    const x = await booked(20);
+    const s2 = await w.structure();
+    const g = await w.field(s2.id);
+    const q = await w.player({ order: [x.f.id, g.id], auto: true });
+    const sq = await search(q.id, x.start);
+    await db.update(schema.searchOptions).set({ state: "lost" }).where(and(eq(schema.searchOptions.searchId, sq.id), eq(schema.searchOptions.fieldId, x.f.id)));
+    const to = slot(20, 20, 30);
+    const id = idOf(await ask(x, to));
+    expect(await accept(x, id)).toEqual({ status: "accepted" });
+    expect(await bookingRow(x.b.id)).toMatchObject({ status: "BOOKED", startAt: to, fieldId: x.f.id });
+    expect(await rowState(x.f.id, x.start)).toBe("UNKNOWN");
+    expect(await active(x.f.id)).toHaveLength(0);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.searchId, sq.id)))[0]).toBeUndefined();
   });
 });
 

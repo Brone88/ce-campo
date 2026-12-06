@@ -7,6 +7,7 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { answerMoveRequest, cancelMoveRequest, reportConflict, requestMove, setDomainConfig } from "../../src/domain";
+import { renderNotification } from "../../src/channels/templates";
 import { retryOfferFor } from "../../src/domain/retry-search";
 import { runChangeRequestFallback } from "../../src/domain/phone";
 import { World, auditOf, bookingOfSearch, closeDb, db, delegate, gestoreActor, migrateOnce, outbox, plus, resetConfig, schema, search, slot } from "./helpers";
@@ -42,7 +43,7 @@ async function booked(day: number) {
   return { s, f, f2, p, b, start, actor: gestoreActor(s.gestoreId) };
 }
 type X = Awaited<ReturnType<typeof booked>>;
-const ask = async (x: X, to: Date, oldSlot: OldSlot, onDecline?: "keep" | "cancel", fieldId?: string) => {
+const ask = async (x: X, to: Date, oldSlot: OldSlot | undefined, onDecline?: "keep" | "cancel", fieldId?: string) => {
   const r = await requestMove({ bookingId: x.b.id, startAt: to, oldSlot, onDecline, fieldId, actor: x.actor });
   if (r.status !== "requested") throw new Error(r.status);
   return r.requestId;
@@ -128,6 +129,19 @@ describe("rifiuto che annulla (onDecline cancel)", () => {
     expect(res[0]!.payload).toMatchObject({ outcome: "declined_cancelled", oldSlotOutcome: "open" });
   });
 
+  it("4b. senza esito del vecchio orario: la prenotazione si annulla e il vecchio slot torna da verificare; il gestore legge «da verificare»", async () => {
+    const x = await booked(36);
+    const id = await ask(x, slot(36, 21, 30), undefined, "cancel");
+    expect(await decline(x, id)).toEqual({ status: "declined", cancelled: true });
+    expect(await bookingRow(x.b.id)).toMatchObject({ status: "CANCELLED", cancelledBy: "gestore", cancelReason: "structure" });
+    expect(await rowState(x.f.id, x.start)).toBe("UNKNOWN");
+    expect(await active(x.f.id)).toHaveLength(0);
+    const res = forRequest(await outbox({ kind: "gestore.move_result", structureId: x.s.id }), id);
+    expect(res).toHaveLength(1);
+    expect(res[0]!.payload).toMatchObject({ outcome: "declined_cancelled", oldSlotOutcome: null });
+    expect(renderNotification("gestore.move_result", res[0]!.payload as Record<string, unknown>).text).toMatch(/L'orario è ora da verificare\.$/);
+  });
+
   it("5. con keep (o senza onDecline) il rifiuto lascia tutto com'e'", async () => {
     for (const [day, onDecline] of [[34, "keep"], [35, undefined]] as const) {
       const x = await booked(day);
@@ -161,14 +175,6 @@ describe("rifiuto che annulla (onDecline cancel)", () => {
     await stays();
     expect(await active(x.f.id)).toHaveLength(0);
     expect(await auditOf(x.b.id, "booking.move.declined_cancelled")).toHaveLength(0);
-  });
-
-  it("7. cancel con esito NULL (non puo' esistere) non annulla", async () => {
-    const x = await booked(37);
-    const id = await ask(x, slot(37, 21, 30), { outcome: "busy" }, "cancel");
-    await db.update(schema.changeRequests).set({ oldSlotOutcome: null, oldSlotNote: null }).where(eq(schema.changeRequests.id, id));
-    expect(await decline(x, id)).toEqual({ status: "declined" });
-    expect(await bookingRow(x.b.id)).toMatchObject({ status: "BOOKED" });
   });
 
   it("8. la richiesta del giocatore ignora onDecline", async () => {

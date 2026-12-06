@@ -35,7 +35,6 @@ const FAILURE: Record<string, number> = {
   invalid_field: 422,
   note_too_long: 400,
   no_player: 422,
-  old_slot_required: 422,
   old_slot_note_required: 422,
   reason_too_long: 400,
 };

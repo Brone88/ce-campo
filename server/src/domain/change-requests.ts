@@ -420,7 +420,7 @@ export interface RequestMoveInput {
   /** Solo il gestore: un altro campo attivo della stessa struttura con lo stesso formato (default il campo della prenotazione). Il giocatore resta sul suo campo. */
   fieldId?: string;
   note?: string | null;
-  /** Solo il gestore, obbligatorio: che cosa diventa il vecchio orario se il giocatore accetta (`closed` vuole una nota). */
+  /** Solo il gestore, facoltativo: che cosa diventa il vecchio orario se il giocatore accetta (`closed` vuole una nota). Senza, il vecchio orario torna «Da verificare» (eccezione voluta a D44). */
   oldSlot?: { outcome: "busy" | "closed" | "open"; note?: string | null };
   /** Solo il gestore: se il giocatore rifiuta, `cancel` annulla la prenotazione (Trello #111); assente = `keep`. */
   onDecline?: "keep" | "cancel";
@@ -445,7 +445,6 @@ export type RequestMoveResult =
         | "slot_not_free"
         | "request_pending"
         | "note_too_long"
-        | "old_slot_required"
         | "old_slot_note_required";
     };
 
@@ -460,7 +459,6 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
   const oldNote = byGestore ? input.oldSlot?.note?.trim() || null : null;
   const onDecline: "keep" | "cancel" = byGestore && input.onDecline === "cancel" ? "cancel" : "keep";
   if (byGestore) {
-    if (!oldOutcome) return { status: "old_slot_required" };
     if (oldOutcome === "closed" && !oldNote) return { status: "old_slot_note_required" };
     if (oldNote && Array.from(oldNote).length > MOVE_NOTE_MAX) return { status: "note_too_long" };
   }
@@ -636,7 +634,7 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
 
 /**
  * Che cosa diventa il vecchio orario di una prenotazione del gestore (Trello #103, #111): `busy`/`closed` lo occupano (`closed` con la nota),
- * `open` lo riapre (VERIFIED_FREE, arbitrato dopo il commit); NULL = proposta di prima del rilascio (la riga esatta torna da verificare).
+ * `open` lo riapre (VERIFIED_FREE, arbitrato dopo il commit); NULL (esito non dato) = le righe aperte del vecchio intervallo tornano «Da verificare» (UNKNOWN).
  * `newRange`: l'intervallo in cui la prenotazione e' finita, tolto dal vecchio (accettazione); senza, vale tutto il vecchio intervallo
  * (rifiuto che annulla). Dentro la transazione del chiamante, con i lock dei campi gia' presi.
  */
@@ -706,10 +704,12 @@ async function applyOldSlotOutcomeInTx(
         }
       });
     } else {
-      // proposta di prima del rilascio: lo slot vecchio non si apre, la riga esatta aperta torna da verificare
-      for (const row of await overlappingSlotRows(tx, req.fromFieldId, req.fromStartAt, req.fromEndAt)) {
-        if (isOpenState(row.state) && row.startAt.getTime() === req.fromStartAt.getTime() && row.endAt.getTime() === req.fromEndAt.getTime()) {
-          await setSlotRowState(tx, row.id, "UNKNOWN", "booking_moved", booking.id);
+      // nessun esito (scelta del gestore, o proposta di prima del rilascio): il vecchio intervallo meno il nuovo torna «Da verificare»;
+      // nessuna prenotazione automatica: lo slot si riapre solo se l'agente lo verifica
+      const rest = newRange && req.fromFieldId === newRange.fieldId ? subtractRanges([{ from: req.fromStartAt, to: req.fromEndAt }], [{ from: newRange.from, to: newRange.to }]) : [{ from: req.fromStartAt, to: req.fromEndAt }];
+      for (const piece of rest) {
+        for (const row of await overlappingSlotRows(tx, req.fromFieldId, piece.from, piece.to)) {
+          if (isOpenState(row.state)) await setSlotRowState(tx, row.id, "UNKNOWN", openSource, booking.id);
         }
       }
     }
@@ -805,7 +805,7 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
 
     const reopened = await releaseHold(c, req, input.actor);
 
-    const declinedAndCancelled = async (why: string | null, oldOutcome: NonNullable<ChangeRequestRow["oldSlotOutcome"]>): Promise<AnswerMoveResult> => {
+    const declinedAndCancelled = async (why: string | null, oldOutcome: ChangeRequestRow["oldSlotOutcome"]): Promise<AnswerMoveResult> => {
       await closeRow(c, req, { status: "declined", declineReason: why, actor: input.actor });
       await retireRequestOutbox(tx, req.id, "move_request_answered");
       // stessi lock dell'accettazione: il campo della prenotazione e quello della proposta sono gia' presi; la prenotazione e' bloccata
@@ -856,8 +856,8 @@ export async function answerMoveRequest(input: AnswerMoveInput): Promise<AnswerM
     };
 
     if (input.answer === "decline") {
-      // Trello #111: il «no» esplicito del giocatore a una proposta del gestore con `cancel` annulla la prenotazione (un esito NULL non puo' esistere con `cancel`: si lascia com'e')
-      if (req.requestedBy === "gestore" && req.onDecline === "cancel" && req.oldSlotOutcome) return declinedAndCancelled(reason, req.oldSlotOutcome);
+      // Trello #111: il «no» esplicito del giocatore a una proposta del gestore con `cancel` annulla la prenotazione (senza esito il vecchio orario torna «Da verificare»)
+      if (req.requestedBy === "gestore" && req.onDecline === "cancel") return declinedAndCancelled(reason, req.oldSlotOutcome);
       return declined(reason, "declined");
     }
 

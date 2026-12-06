@@ -217,13 +217,9 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     const unknown = await run({ ...base, booking: "CC-ZZZZ" });
     expect(seen.pop()).toMatchObject({ status: "not_found" });
     expect(textsOf(unknown).join("\n")).not.toContain("cosa succede all'orario attuale");
-    const asked = await run(base);
-    expect(seen.pop()).toMatchObject({ status: "old_slot_required" });
-    expect(textsOf(asked)).toContain("Se il giocatore accetta, cosa succede all'orario attuale?\n• Occupato da terzi\n• Chiuso\n• Torna disponibile");
-    expect(Object.values(scopeOf(await convOf("pwa", x.s.gestoreId)).proposals)).toHaveLength(0);
     const noNote = await run({ ...base, old_slot_outcome: "closed" });
     expect(seen.pop()).toMatchObject({ status: "old_slot_note_required" });
-    expect(textsOf(noNote)).toContain("Scrivi una nota. Può comparire come motivo ai giocatori che cercano questo orario.");
+    expect(textsOf(noNote)).toContain("Scrivi un motivo. Può comparire come motivo ai giocatori che cercano questo orario.");
     expect(await requestOf(x.b.id)).toBeUndefined();
     for (const [outcome, note, line] of [
       ["busy", undefined, "Orario attuale, se il giocatore accetta: Occupato da terzi"],
@@ -481,12 +477,13 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     expect(textsOf(noDecline)).toEqual(["Se il giocatore rifiuta, annullo la prenotazione o la lascio com'è?"]);
     expect(Object.values(scopeOf(await convOf("pwa", x.s.gestoreId)).proposals)).toHaveLength(0);
     // l'ordine come nel form: prima il rifiuto, poi il vecchio orario (con cancel vale anche per il rifiuto)
-    const askOld = await run({ ...base, on_decline: "cancel" });
-    expect(seen.pop()).toMatchObject({ status: "old_slot_required" });
-    expect(textsOf(askOld)).toContain("Se il giocatore accetta o rifiuta, cosa succede all'orario attuale?\n• Occupato da terzi\n• Chiuso\n• Torna disponibile");
-    const askOldKeep = await run({ ...base, on_decline: "keep" });
-    expect(textsOf(askOldKeep)).toContain("Se il giocatore accetta, cosa succede all'orario attuale?\n• Occupato da terzi\n• Chiuso\n• Torna disponibile");
-    seen.pop();
+    // senza old_slot_outcome (facoltativo, mai chiesto): scheda senza la riga dell'orario attuale e nessuna domanda
+    const noOld = await run({ ...base, on_decline: "cancel" });
+    expect(seen.pop()).toMatchObject({ status: "confirmation_requested" });
+    expect(textsOf(noOld)).toContain("Se il giocatore rifiuta: la prenotazione viene annullata");
+    expect(textsOf(noOld).join(" ")).not.toContain("rario attuale");
+    const lastProposal = Object.values(scopeOf(await convOf("pwa", x.s.gestoreId)).proposals).pop() as { oldSlot?: unknown };
+    expect(lastProposal.oldSlot).toBeUndefined();
     // cancel: la scheda lo dice, il vecchio orario vale anche per il rifiuto
     const cancel = await run({ ...base, on_decline: "cancel", old_slot_outcome: "closed", old_slot_note: "Manutenzione" });
     expect(seen.pop()).toMatchObject({ status: "confirmation_requested" });

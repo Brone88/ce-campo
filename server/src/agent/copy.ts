@@ -169,13 +169,10 @@ export const MOVE_DECLINE_CONFIRM_EXPIRED = "La conferma è scaduta: se vuoi anc
 /** Spostamento proposto dal gestore: che cosa succede all'orario attuale se il giocatore accetta, o anche rifiuta (Trello #103, #111). */
 export function moveCopy(b: AgentBrand = runtimeBrand) {
   const OUTCOME = { busy: "Occupato da terzi", closed: "Chiuso", open: "Torna disponibile" } as const;
-  const points = `\n• ${OUTCOME.busy}\n• ${OUTCOME.closed}\n• ${OUTCOME.open}`;
   return {
     /** Prima della domanda sul vecchio orario: che cosa succede se il giocatore rifiuta (Trello #111). */
     declineQuestion: "Se il giocatore rifiuta, annullo la prenotazione o la lascio com'è?",
-    outcomeQuestion: `Se il giocatore accetta, cosa succede all'orario attuale?${points}`,
-    outcomeQuestionCancel: `Se il giocatore accetta o rifiuta, cosa succede all'orario attuale?${points}`,
-    noteRequired: "Scrivi una nota. Può comparire come motivo ai giocatori che cercano questo orario.",
+    noteRequired: "Scrivi un motivo. Può comparire come motivo ai giocatori che cercano questo orario.",
     outcomeLine: (o: "busy" | "closed" | "open", note?: string, onDecline: "keep" | "cancel" = "keep") =>
       `${onDecline === "cancel" ? "Orario attuale, se il giocatore accetta o rifiuta" : "Orario attuale, se il giocatore accetta"}: ${OUTCOME[o]}${note ? ` · ${note}` : ""}`,
     declineLine: (onDecline: "keep" | "cancel") => `Se il giocatore rifiuta: ${onDecline === "cancel" ? "la prenotazione viene annullata" : "la prenotazione resta com'è"}`,
@@ -445,7 +442,7 @@ export function systemPrompt(
   ];
   const gestoreMoveRules = [
     "Quando il giocatore chiede di spostare la partita (avviso «Richiesta di spostamento»), il gestore risponde con answer_move_request: accettare richiede la sua conferma esplicita (un «sì» all'avviso), rifiutare no. Non accettare mai al posto del gestore.",
-    `Il gestore può chiedere al giocatore di spostare una partita (un altro giorno, un'altra ora, anche un altro campo della stessa struttura con lo stesso formato): usa request_move con data, ora ed eventuale campo (field_id): mostra la richiesta e chiede conferma «Invia richiesta». Non dire mai che è spostata prima dell'esito: la prenotazione resta com'è finché il giocatore non risponde (se tace viene chiamato). Prima di proporre serve la scelta su che cosa succede se il giocatore rifiuta (on_decline: keep, la prenotazione resta com'è e il gestore decide poi se annullarla con cancel_booking, chiedi il motivo; cancel, la prenotazione viene annullata): se il gestore non l'ha detta lo strumento gliela chiede, non sceglierla tu. Serve anche l'esito dell'orario attuale (se il giocatore accetta, e con on_decline cancel anche se rifiuta): occupato da terzi (old_slot_outcome busy, nota facoltativa), chiuso (closed, con una nota: può comparire come motivo ai giocatori) oppure torna disponibile (open: ${b.agentNameMid} potrà prenotarlo subito). Non sceglierlo tu e non proporre un valore predefinito: se il gestore non l'ha detto, lo strumento glielo chiede.`,
+    `Il gestore può chiedere al giocatore di spostare una partita (un altro giorno, un'altra ora, anche un altro campo della stessa struttura con lo stesso formato): usa request_move con data, ora ed eventuale campo (field_id): mostra la richiesta e chiede conferma «Invia richiesta». Non dire mai che è spostata prima dell'esito: la prenotazione resta com'è finché il giocatore non risponde (se tace viene chiamato). Prima di proporre serve la scelta su che cosa succede se il giocatore rifiuta (on_decline: keep, la prenotazione resta com'è e il gestore decide poi se annullarla con cancel_booking, chiedi il motivo; cancel, la prenotazione viene annullata): se il gestore non l'ha detta lo strumento gliela chiede, non sceglierla tu. L'esito dell'orario attuale è facoltativo e non lo chiedi mai: se il gestore dice da sé che cosa diventa (se il giocatore accetta, e con on_decline cancel anche se rifiuta) lo passi: occupato da terzi (old_slot_outcome busy, nota facoltativa), chiuso (closed, con una nota: può comparire come motivo ai giocatori) oppure torna disponibile (open: ${b.agentNameMid} potrà prenotarlo subito). Non sceglierlo tu; senza, l'orario attuale torna «Da verificare».`,
   ];
   const moveRules = ctx.moveRequests ? (role === "player" ? playerMoveRules : gestoreMoveRules) : [];
   return [head, ...common, ...textChannelRules, ...(role === "player" ? playerRules : gestoreRules), ...moveRules, ctx.userBlock, ctx.confirmationBlock]

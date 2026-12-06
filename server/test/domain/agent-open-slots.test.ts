@@ -100,7 +100,7 @@ describe("registry and prompt", () => {
     expect(prompt).toContain("la frase è la risposta NO: answer_check no con l’intervallo");
     expect(prompt).toContain("Per rispondere a una verifica (answer_check) usa solo quello che il gestore ha detto");
     expect(prompt).toContain("Se un'occupazione, un «no» con un intervallo, una chiusura o un «Segna disponibile» copre prenotazioni, lo strumento NON scrive");
-    expect(prompt).toContain("Serve anche l'esito dell'orario attuale");
+    expect(prompt).toContain("L'esito dell'orario attuale è facoltativo e non lo chiedi mai");
     // la regola «Non esistono più deleghe…» nomina le parole vecchie per dire che non ci sono più: sparisce solo il vecchio vocabolario operativo
     // «deleg»/«affid» compaiono solo nella regola «Non esistono più deleghe…»
     const without = prompt.replace(/Non esistono più deleghe[^\n]*/, "");

@@ -251,12 +251,10 @@ describe("API: richieste di spostamento del gestore (S7)", () => {
     expect([pending.status, pending.body.error]).toEqual([409, "request_pending"]);
   });
 
-  it("senza l'esito del vecchio orario: 422 old_slot_required; «chiuso» senza nota: 422 old_slot_note_required; con oldSlot: 200 (#103)", async () => {
+  it("senza l'esito del vecchio orario: 200 (torna «Da verificare»); «chiuso» senza nota: 422 old_slot_note_required; con oldSlot: 200 (#103)", async () => {
     const x = await scenario2(215);
     const to = slot(215, 22);
     const raw = (b: object) => as(x.s.gestoreId).post(`/api/gestore/bookings/${x.b.id}/move-requests`).send(b);
-    const none = await raw(body(to));
-    expect([none.status, none.body.error]).toEqual([422, "old_slot_required"]);
     const closed = await raw(body(to, { oldSlot: { outcome: "closed" } }));
     expect([closed.status, closed.body.error]).toEqual([422, "old_slot_note_required"]);
     expect((await raw(body(to, { oldSlot: { outcome: "closed", note: "Manutenzione" } }))).status).toBe(200);

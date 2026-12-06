@@ -591,6 +591,7 @@ describe("spostamento della partita (Trello #79/#80 S6a)", () => {
     expect(renderNotification("gestore.move_result", { ...p, playerName: undefined, oldSlotOutcome: "busy" }, brand).text).toMatch(/^Il giocatore ha rifiutato lo spostamento #CC-7K4M: la prenotazione di .+ è stata annullata\. L'orario è ora occupato da terzi\.$/);
     expect(renderNotification("gestore.move_result", { ...p, oldSlotOutcome: "closed", oldSlotNote: "Ferie" }, brand).text).toMatch(/L'orario è ora chiuso · Ferie\.$/);
     expect(renderNotification("gestore.move_result", { ...p, oldSlotOutcome: "closed" }, brand).text).toMatch(/L'orario è ora chiuso\.$/);
+    expect(renderNotification("gestore.move_result", { ...p, oldSlotOutcome: null }, brand).text).toMatch(/L'orario è ora da verificare\.$/);
     expect(open.waTemplate!.bodyParams[1]).toBe("rifiutata, prenotazione annullata");
     expect(open.voiceVariables.opening_line).toContain("Il giocatore ha rifiutato lo spostamento della prenotazione C, C, 7, K, 4, M di Luca Rossi: la prenotazione è stata annullata e l'orario è ora disponibile.");
   });
