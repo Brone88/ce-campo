@@ -17,7 +17,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
-import { arbitrateSlotTx, settleAfterBooking, slotLabels } from "./arbitration";
+import { arbitrateCoveredTx, settleAfterBooking, slotLabels } from "./arbitration";
 import type { Actor } from "./commands";
 import { evaluateOptionTx } from "./availability";
 import { resolvePreferredChannel } from "./channels";
@@ -26,8 +26,8 @@ import { markBusy, MOVE_HOLD_SOURCE, releaseInTx } from "./external";
 import { enqueueNotification } from "./ports";
 import { scheduler } from "./scheduler";
 import { normalizeRanges, subtractRanges } from "./closure";
-import { isOpenState, openFreedInTx, reopenOptionsInTx } from "./slot-state";
-import { otherActiveBooking, overlappingEvent, overlappingSlotRows, setSlotRowState, type BookingRow } from "./slots";
+import { carveOpenRows, openFreedInTx, reopenOptionsInTx } from "./slot-state";
+import { otherActiveBooking, overlappingEvent, type BookingRow } from "./slots";
 import { ACTIVE_SEARCH } from "./slots";
 import { audit, claimKey, lockField, lockFields, pgCode, queueReevaluate, runTx, type Ctx } from "./tx";
 
@@ -695,23 +695,13 @@ async function applyOldSlotOutcomeInTx(
     if (outcome === "open") {
       const opened = await openFreedInTx(c, { fieldId: req.fromFieldId, from: req.fromStartAt, to: req.fromEndAt, source: openSource, sourceRef: booking.id });
       c.after.push(async () => {
-        for (const g of opened) {
-          try {
-            await arbitrateSlotTx(req.fromFieldId, g.start, g.end);
-          } catch (err) {
-            console.error("[change-requests] arbitration of the freed slot failed", err);
-          }
-        }
+        for (const r of opened.ranges) await arbitrateCoveredTx(req.fromFieldId, r.from, r.to);
       });
     } else {
       // nessun esito (scelta del gestore, o proposta di prima del rilascio): il vecchio intervallo meno il nuovo torna «Da verificare»;
       // nessuna prenotazione automatica: lo slot si riapre solo se l'agente lo verifica
       const rest = newRange && req.fromFieldId === newRange.fieldId ? subtractRanges([{ from: req.fromStartAt, to: req.fromEndAt }], [{ from: newRange.from, to: newRange.to }]) : [{ from: req.fromStartAt, to: req.fromEndAt }];
-      for (const piece of rest) {
-        for (const row of await overlappingSlotRows(tx, req.fromFieldId, piece.from, piece.to)) {
-          if (isOpenState(row.state)) await setSlotRowState(tx, row.id, "UNKNOWN", openSource, booking.id);
-        }
-      }
+      for (const piece of rest) await carveOpenRows(c, req.fromFieldId, piece, openSource, booking.id);
     }
     reevaluateAfter(c, freedOpts.filter((o) => !(newRange && o.fieldId === newRange.fieldId && o.startAt < newRange.to && o.endAt > newRange.from)).map((o) => o.id));
   }

@@ -84,6 +84,23 @@ export async function overlappingEvent(tx: Tx, fieldId: string, start: Date, end
   return rows.find((r) => r.kind === "closed") ?? rows[0];
 }
 
+/**
+ * [start,end) e' coperto per intero dall'unione delle righe aperte (`VERIFIED_FREE`/`DELEGATED_FREE`) fra `rows`: le righe si
+ * ordinano per inizio e si scorre tenendo il punto fin dove la copertura arriva. Pura.
+ */
+export function covers(rows: Pick<SlotRow, "state" | "startAt" | "endAt">[], start: Date, end: Date): boolean {
+  const open = rows
+    .filter((r) => r.state === "VERIFIED_FREE" || r.state === "DELEGATED_FREE")
+    .sort((a, b) => +a.startAt - +b.startAt);
+  let reach = +start;
+  for (const r of open) {
+    if (+r.startAt > reach) return false;
+    if (+r.endAt > reach) reach = +r.endAt;
+    if (reach >= +end) return true;
+  }
+  return reach >= +end;
+}
+
 /** Effective state of the exact slot [start,end) given bookings, external events and slot_states. */
 export async function slotInfo(tx: Tx, fieldId: string, start: Date, end: Date): Promise<SlotInfo> {
   const booking = await overlappingBooking(tx, fieldId, start, end);
@@ -95,14 +112,16 @@ export async function slotInfo(tx: Tx, fieldId: string, start: Date, end: Date):
   const real = events.find((e) => e.source !== "move_hold");
   if (real) return { kind: "external", event: real };
   if (events[0]) return { kind: "held", event: events[0] };
-  const [row] = await tx
-    .select()
-    .from(slotStates)
-    .where(and(eq(slotStates.fieldId, fieldId), eq(slotStates.startAt, start), eq(slotStates.endAt, end)));
+  // un intervallo e' aperto quando le righe aperte che lo toccano lo coprono per intero (anche se nessuna e' esattamente lui)
+  const overlapping = await overlappingSlotRows(tx, fieldId, start, end);
+  const row = overlapping.find((r) => +r.startAt === +start && +r.endAt === +end);
   if (row?.state === "DELEGATED_FREE") return { kind: "delegated", row };
   if (row?.state === "VERIFIED_FREE") return { kind: "verified", row };
   if (row?.state === "EXTERNAL_BUSY") return { kind: "external", row };
   if (row?.state === "CLOSED") return { kind: "closed", row };
+  if (covers(overlapping, start, end)) {
+    return { kind: "verified", ...(row ? { row } : {}) };
+  }
   const [live] = await tx
     .select({ check: availabilityChecks })
     .from(availabilityCheckFields)
@@ -160,12 +179,26 @@ export async function upsertSlot(
   return row!;
 }
 
+/**
+ * Nessuna riga di `slot_states` e' piu' lunga di un giorno locale (25 ore al massimo): le righe si scrivono per slot (90'),
+ * per l'intervallo di una verifica o per un pezzo di liberazione, che `openFreedInTx` taglia per giorno; i resti di un taglio
+ * sono piu' corti. Con questo limite l'indice puo' tagliare da sotto la scansione.
+ */
+const MAX_ROW_MS = 26 * 3600_000;
+
 /** Rows of slot_states whose interval overlaps [start,end). */
 export async function overlappingSlotRows(tx: Tx, fieldId: string, start: Date, end: Date): Promise<SlotRow[]> {
   return tx
     .select()
     .from(slotStates)
-    .where(and(eq(slotStates.fieldId, fieldId), lt(slotStates.startAt, end), gt(slotStates.endAt, start)));
+    .where(
+      and(
+        eq(slotStates.fieldId, fieldId),
+        gt(slotStates.startAt, new Date(+start - MAX_ROW_MS)),
+        lt(slotStates.startAt, end),
+        gt(slotStates.endAt, start),
+      ),
+    );
 }
 
 export async function setSlotRowState(tx: Tx, id: string, state: SlotState, source?: string, sourceRef?: string) {

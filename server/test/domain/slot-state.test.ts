@@ -15,13 +15,13 @@ import {
   removeExternalEvent,
   updateExternalEvent,
 } from "../../src/domain";
-import { gridSlotsWithin, isGridSlot, reopenOptionsInTx } from "../../src/domain/slot-state";
-import { cancelChecks } from "../../src/domain/slots";
+import { carveOpenRows, isGridSlot, reopenOptionsInTx } from "../../src/domain/slot-state";
+import { cancelChecks, slotInfo, upsertSlot } from "../../src/domain/slots";
 import { lockField, runTx } from "../../src/domain/tx";
 import { localToUtc } from "../../src/domain/time";
 import { bus, type RealtimeEvent } from "../../src/domain/ports";
 import { legacyReportConflict } from "./legacy-conflict";
-import { World, answer, bookingOfSearch, checksFor, closeDb, db, delegate, gestoreActor, migrateOnce, plus, resetConfig, schema, search, slot } from "./helpers";
+import { World, answer, bookingOfSearch, checksFor, closeDb, db, delegate, gestoreActor, insertBooking, migrateOnce, plus, resetConfig, schema, search, slot } from "./helpers";
 
 // un mondo per test: le ricerche non si allargano alle strutture degli altri test
 const worlds: World[] = [];
@@ -52,7 +52,7 @@ const stateAt = async (fieldId: string, start: Date, end = plus(start, 90)) => (
 const playerActor = (id: string) => ({ userId: id, role: "player" as const, channel: "pwa" as const });
 const cancel = (userId: string, bookingId: string) => cancelBookingByPlayer({ bookingId, userId, actor: playerActor(userId), idempotencyKey: `c-${randomUUID()}` });
 
-describe("isGridSlot / gridSlotsWithin", () => {
+describe("isGridSlot", () => {
   it("1. on grid, off grid, last slot of the day and the two DST days (Europe/Rome)", () => {
     const at = (y: number, m: number, d: number, h: number, mi = 0) => localToUtc(y, m, d, h, mi, "Europe/Rome");
     for (const [y, m, d] of [[2037, 6, 10], [2037, 3, 29], [2037, 10, 25]] as const) {
@@ -60,13 +60,7 @@ describe("isGridSlot / gridSlotsWithin", () => {
       expect(isGridSlot(TIMES, at(y, m, d, 21, 30), at(y, m, d, 23))).toBe(true); // last slot of the day
       expect(isGridSlot(TIMES, at(y, m, d, 18), at(y, m, d, 19, 30))).toBe(false); // off grid
       expect(isGridSlot(TIMES, at(y, m, d, 14), at(y, m, d, 15))).toBe(false); // not 90 minutes
-      expect(gridSlotsWithin(TIMES, at(y, m, d, 0), at(y, m, d, 23, 59))).toHaveLength(6);
     }
-    const day = at(2037, 6, 10, 0);
-    // only the slots fully inside: 18:00-22:30 holds 18:30-20:00 and 20:00-21:30
-    const inside = gridSlotsWithin(TIMES, at(2037, 6, 10, 18), at(2037, 6, 10, 22, 30));
-    expect(inside.map((g) => g.start.getTime())).toEqual([at(2037, 6, 10, 18, 30).getTime(), at(2037, 6, 10, 20).getTime()]);
-    expect(day.getTime()).toBeLessThan(inside[0]!.start.getTime());
   });
 });
 
@@ -107,9 +101,10 @@ describe("booking and cancellation on «Aperto»", () => {
     expect(await stateAt(x.f.id, start)).toBe("VERIFIED_FREE");
   });
 
-  it("4. an off-grid «Sì» (21:00-22:30) booked: its exact row becomes UNKNOWN, the grid rows keep their state, after the cancellation nothing off grid is open", async () => {
+  it("4. an off-grid «Sì» (21:00-22:30) booked: its exact row becomes UNKNOWN, the grid rows keep their state, the cancellation reopens the freed interval (user decision 2026-12-06)", async () => {
     const x = await oneField();
-    const g1 = slot(3, 20);
+    // 18:30 e 21:30 aperti, 20:00-21:30 no: l'intervallo 21:00-22:30 non e' coperto per intero e passa dalla verifica
+    const g1 = slot(3, 18, 30);
     const g2 = slot(3, 21, 30);
     await delegate(x.s, x.f.id, g1);
     await delegate(x.s, x.f.id, g2);
@@ -126,10 +121,12 @@ describe("booking and cancellation on «Aperto»", () => {
     expect(await stateAt(x.f.id, g2)).toBe("VERIFIED_FREE");
 
     expect(await cancel(p.id, b.id)).toEqual({ status: "cancelled" });
-    expect(await stateAt(x.f.id, off)).toBe("UNKNOWN");
+    // la cancellazione riapre l'intervallo esatto liberato (anche fuori griglia): il giocatore dopo prenota senza verifica
+    expect(await stateAt(x.f.id, off)).toBe("VERIFIED_FREE");
     const q = await w.player({ order: [x.f.id], auto: true });
-    await search(q.id, off);
-    expect(await checksFor(x.f.id, off)).toHaveLength(2);
+    const sq = await search(q.id, off);
+    expect(await bookingOfSearch(sq.id)).toBeDefined();
+    expect(await checksFor(x.f.id, off)).toHaveLength(1);
   });
 
   it("5. a «Sì» that books at once: the booking is not delegated and there is at most the one notice", async () => {
@@ -147,7 +144,7 @@ describe("booking and cancellation on «Aperto»", () => {
 });
 
 describe("release of an occupation / closure", () => {
-  it("6. with open: the grid slots fully freed become open, those covered in part go UNKNOWN, a remaining closure keeps CLOSED; without open: UNKNOWN; never DELEGATED_FREE", async () => {
+  it("6. with open: the grid slots fully freed become open, a remaining closure keeps CLOSED; without open: UNKNOWN; never DELEGATED_FREE", async () => {
     const x = await oneField();
     const a = slot(5, 18, 30);
     const b = slot(5, 20);
@@ -159,10 +156,16 @@ describe("release of an occupation / closure", () => {
 
     const ev = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(5, 19), to: slot(5, 22), actor: x.actor });
     for (const s of [a, b, c]) expect(await stateAt(x.f.id, s)).toBe("EXTERNAL_BUSY");
-    expect(await removeExternalEvent(ev.eventId!, x.actor, { open: true })).toMatchObject({ status: "applied", openedSlots: 1 });
-    expect(await stateAt(x.f.id, a)).toBe("UNKNOWN");
-    expect(await stateAt(x.f.id, b)).toBe("VERIFIED_FREE");
-    expect(await stateAt(x.f.id, c)).toBe("UNKNOWN");
+    expect(await removeExternalEvent(ev.eventId!, x.actor, { open: true })).toMatchObject({ status: "applied", openedSlots: 3 });
+    // si scrive UNA riga per il pezzo liberato (19:00-22:00); gli slot interamente dentro sono aperti per copertura, gli altri no
+    expect(await stateAt(x.f.id, slot(5, 19), slot(5, 22))).toBe("VERIFIED_FREE");
+    const kindOf = (start: Date) => runTx((cx) => slotInfo(cx.tx, x.f.id, start, plus(start, 90))).then((i) => i.kind);
+    // le parti delle righe aperte fuori dall'occupazione (18:30-19:00, 22:00-23:00) erano rimaste aperte: con il pezzo liberato
+    // coprono per intero anche il primo e l'ultimo slot
+    expect(await stateAt(x.f.id, a, slot(5, 19))).toBe("VERIFIED_FREE");
+    expect(await kindOf(a)).toBe("verified");
+    expect(await kindOf(b)).toBe("verified");
+    expect(await kindOf(c)).toBe("verified");
 
     // a remaining closure keeps CLOSED
     const e1 = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: b, to: plus(b, 90), actor: x.actor });
@@ -294,5 +297,182 @@ describe("legacy conflicts and checks", () => {
     } finally {
       off();
     }
+  });
+});
+
+describe("Trello #117 fase 2: slot aperti per copertura", () => {
+  const put = (fieldId: string, start: Date, end: Date, patch: Parameters<typeof upsertSlot>[4]) => runTx((c) => upsertSlot(c.tx, fieldId, start, end, patch));
+  const infoOf = (fieldId: string, start: Date, end: Date) => runTx((c) => slotInfo(c.tx, fieldId, start, end));
+
+  it("12. con 17:00-18:30 e 18:30-20:00 aperti, una ricerca alle 17:30 prenota subito, senza verifica", async () => {
+    const x = await oneField();
+    await delegate(x.s, x.f.id, slot(10, 17));
+    await delegate(x.s, x.f.id, slot(10, 18, 30));
+    const p = await w.player({ order: [x.f.id], auto: true });
+    const sr = await search(p.id, slot(10, 17, 30));
+    const b = await bookingOfSearch(sr.id);
+    expect(b).toBeDefined();
+    expect(b!.startAt.getTime()).toBe(slot(10, 17, 30).getTime());
+    expect(await checksFor(x.f.id, slot(10, 17, 30))).toHaveLength(0);
+    // le righe del gestore restano aperte
+    expect(await stateAt(x.f.id, slot(10, 17))).toBe("VERIFIED_FREE");
+    expect(await stateAt(x.f.id, slot(10, 18, 30))).toBe("VERIFIED_FREE");
+  });
+
+  it("13. un'opzione in attesa alle 17:30 (verifica in corso) viene prenotata quando si apre il secondo slot, e la verifica viva si annulla", async () => {
+    const x = await oneField();
+    await delegate(x.s, x.f.id, slot(11, 17));
+    const p = await w.player({ order: [x.f.id], auto: true });
+    const sr = await search(p.id, slot(11, 17, 30));
+    expect(await bookingOfSearch(sr.id)).toBeUndefined();
+    const check = (await checksFor(x.f.id, slot(11, 17, 30)))[0]!;
+    expect(check.status).toBe("CHECKING");
+    await delegate(x.s, x.f.id, slot(11, 18, 30));
+    expect(await bookingOfSearch(sr.id)).toBeDefined();
+    const [after] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, check.id));
+    expect(after!.status).toBe("CANCELLED");
+  });
+
+  it("14. consumeOnBooking: le righe aperte dal gestore restano aperte (anche lunghe), un «Si'» fuori griglia si consuma", async () => {
+    const x = await oneField();
+    const long = { from: slot(12, 17), to: slot(12, 20) };
+    await put(x.f.id, long.from, long.to, { state: "VERIFIED_FREE", source: "opened", sourceRef: null });
+    const p = await w.player({ order: [x.f.id], auto: true });
+    const sr = await search(p.id, slot(12, 18));
+    expect(await bookingOfSearch(sr.id)).toBeDefined();
+    expect(await stateAt(x.f.id, long.from, long.to)).toBe("VERIFIED_FREE");
+    // un «Si'» a una verifica (origine «check») fuori dalla griglia di prima si consuma; un altro giorno, senza ancore
+    const off = slot(16, 21);
+    await put(x.f.id, off, plus(off, 90), { state: "VERIFIED_FREE", source: "check", sourceRef: null });
+    await insertBookingAndConsume(x, off);
+    expect(await stateAt(x.f.id, off)).toBe("UNKNOWN");
+  });
+
+  const insertBookingAndConsume = async (x: Awaited<ReturnType<typeof oneField>>, start: Date) => {
+    const b = await insertBooking(w, x.s, x.f.id, start);
+    const { consumeOnBooking } = await import("../../src/domain/slot-state");
+    await runTx(async (c) => {
+      await lockField(c.tx, x.f.id);
+      await consumeOnBooking(c, { fieldId: x.f.id, start: b.startAt, end: b.endAt, bookingId: b.id });
+    });
+  };
+
+  it("15. cancellare 18:00-19:30 con 17:00-18:30 e 18:30-20:00 aperti: scrive la riga 18:00-19:30 e gli slot della griglia nuova sono aperti per copertura", async () => {
+    const x = await oneField();
+    await delegate(x.s, x.f.id, slot(13, 17));
+    await delegate(x.s, x.f.id, slot(13, 18, 30));
+    const start = slot(13, 18);
+    const p = await w.player();
+    const [b] = await db
+      .insert(schema.bookings)
+      .values({ code: `CC-${randomUUID().slice(0, 6).toUpperCase()}`, userId: p.id, structureId: x.s.id, fieldId: x.f.id, startAt: start, endAt: plus(start, 90), priceCents: 6000 })
+      .returning();
+    expect(await cancel(p.id, b!.id)).toEqual({ status: "cancelled" });
+    const row = (await rowOf(x.f.id, start))!;
+    expect(row.state).toBe("VERIFIED_FREE");
+    expect(row.source).toBe("booking_cancelled");
+    expect((await infoOf(x.f.id, slot(13, 17), slot(13, 18, 30))).kind).toBe("verified");
+    expect((await infoOf(x.f.id, slot(13, 18, 30), slot(13, 20))).kind).toBe("verified");
+    expect((await infoOf(x.f.id, slot(13, 17, 30), slot(13, 19))).kind).toBe("verified");
+  });
+
+  it("16. uno slot della griglia coperto solo in parte resta «Da verificare»", async () => {
+    const x = await oneField();
+    await delegate(x.s, x.f.id, slot(14, 17));
+    const start = slot(14, 18);
+    const p = await w.player();
+    const [b] = await db
+      .insert(schema.bookings)
+      .values({ code: `CC-${randomUUID().slice(0, 6).toUpperCase()}`, userId: p.id, structureId: x.s.id, fieldId: x.f.id, startAt: start, endAt: plus(start, 90), priceCents: 6000 })
+      .returning();
+    expect(await cancel(p.id, b!.id)).toEqual({ status: "cancelled" });
+    // 17:00-18:30 e 18:00-19:30 aperti: 18:30-20:00 e' coperto solo fino alle 19:30
+    expect((await infoOf(x.f.id, slot(14, 17), slot(14, 19, 30))).kind).toBe("verified");
+    expect((await infoOf(x.f.id, slot(14, 18, 30), slot(14, 20))).kind).toBe("unknown");
+    const cal = await getCalendar(x.s.id, x.f.id, slot(14, 18, 30), slot(14, 20));
+    expect(cal.slots.find((s) => s.startAt.getTime() === slot(14, 18, 30).getTime())?.state).toBe("UNKNOWN");
+  });
+
+  it("17. carveOpenRows: la parte fuori dal pezzo resta aperta con origine e riferimento di prima, il pezzo torna UNKNOWN", async () => {
+    const x = await oneField();
+    await put(x.f.id, slot(15, 17), slot(15, 20), { state: "VERIFIED_FREE", source: "opened", sourceRef: "ref-1" });
+    await runTx(async (c) => {
+      await lockField(c.tx, x.f.id);
+      await carveOpenRows(c, x.f.id, { from: slot(15, 18), to: slot(15, 19, 30) }, "booking_moved", "bk-1");
+    });
+    expect(await stateAt(x.f.id, slot(15, 17), slot(15, 20))).toBe("UNKNOWN");
+    const left = (await rowOf(x.f.id, slot(15, 17), slot(15, 18)))!;
+    const right = (await rowOf(x.f.id, slot(15, 19, 30), slot(15, 20)))!;
+    for (const r of [left, right]) {
+      expect(r.state).toBe("VERIFIED_FREE");
+      expect(r.source).toBe("opened");
+      expect(r.sourceRef).toBe("ref-1");
+    }
+    expect((await infoOf(x.f.id, slot(15, 18), slot(15, 19, 30))).kind).toBe("unknown");
+  });
+
+  it("18. un'occupazione dentro una riga aperta lunga (giorno riaperto): le parti fuori restano aperte, lo slot occupato e' esterno", async () => {
+    const x = await oneField();
+    await put(x.f.id, slot(17, 14), slot(17, 23), { state: "VERIFIED_FREE", source: "closure_reopened", sourceRef: "ref-2" });
+    await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(17, 18), to: slot(17, 19, 30), actor: x.actor });
+    const left = (await rowOf(x.f.id, slot(17, 14), slot(17, 18)))!;
+    const right = (await rowOf(x.f.id, slot(17, 19, 30), slot(17, 23)))!;
+    for (const r of [left, right]) {
+      expect(r.state).toBe("VERIFIED_FREE");
+      expect(r.source).toBe("closure_reopened");
+      expect(r.sourceRef).toBe("ref-2");
+    }
+    expect((await infoOf(x.f.id, slot(17, 18), slot(17, 19, 30))).kind).toBe("external");
+    expect((await infoOf(x.f.id, slot(17, 14), slot(17, 15, 30))).kind).toBe("verified");
+    expect((await infoOf(x.f.id, slot(17, 20), slot(17, 21, 30))).kind).toBe("verified");
+    const cal = await getCalendar(x.s.id, x.f.id, slot(17, 14), slot(17, 23));
+    const at = (h: number, m = 0) => cal.slots.find((q) => q.startAt.getTime() === slot(17, h, m).getTime())?.state;
+    expect(at(14)).toBe("VERIFIED_FREE");
+    expect(at(17)).toBe("EXTERNAL_BUSY"); // 17:00-18:30 tocca l'occupazione
+    expect(at(18, 30)).toBe("EXTERNAL_BUSY"); // 18:30-20:00 pure
+    expect(at(21, 30)).toBe("VERIFIED_FREE");
+  });
+
+  it("19. una verifica manuale resa superflua dalla copertura si annulla quando il gestore apre il secondo slot (e l'opzione diventa disponibile)", async () => {
+    const x = await oneField();
+    await delegate(x.s, x.f.id, slot(18, 17));
+    const p = await w.player({ order: [x.f.id], auto: false });
+    const sr = await search(p.id, slot(18, 17, 30));
+    const check = (await checksFor(x.f.id, slot(18, 17, 30)))[0]!;
+    expect(check.status).toBe("CHECKING");
+    await delegate(x.s, x.f.id, slot(18, 18, 30));
+    const [after] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, check.id));
+    expect(after!.status).toBe("CANCELLED");
+    expect(after!.reason).toBe("opened");
+    // l'unica struttura e' la prima scelta: l'opzione si prenota da sola, e la verifica era gia' annullata per copertura
+    const opt = (await db.select().from(schema.searchOptions).where(eq(schema.searchOptions.searchId, sr.id)))[0]!;
+    expect(opt.state).toBe("booked");
+  });
+
+  it("20. un «Si'» su X completa la copertura di Y: la verifica di Y si annulla e chi aspettava Y si sveglia", async () => {
+    const x = await oneField();
+    await delegate(x.s, x.f.id, slot(19, 17));
+    const a = await w.player({ order: [x.f.id], auto: false });
+    const sa = await search(a.id, slot(19, 17, 30)); // Y: 17:30-19:00, coperto a meta'
+    const s2 = await w.structure();
+    const g = await w.field(s2.id);
+    // la prima scelta di B e' un'altra struttura: su X e' un'offerta (manuale), non una prenotazione
+    const b = await w.player({ order: [g.id, x.f.id], auto: false });
+    await search(b.id, slot(19, 18, 30)); // X: 18:30-20:00
+    const y = (await checksFor(x.f.id, slot(19, 17, 30)))[0]!;
+    expect(y.status).toBe("CHECKING");
+    expect((await answer(x.s, x.f.id, slot(19, 18, 30), "yes")).status).toBe("applied");
+    const [after] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, y.id));
+    expect(after!.status).toBe("CANCELLED");
+    // A ha qui la prima scelta: dopo il commit `arbitrateCoveredTx` la prenota (17:30-19:00)
+    expect((await bookingOfSearch(sa.id))?.startAt.getTime()).toBe(slot(19, 17, 30).getTime());
+  });
+
+  it("21. openedSlots conta anche gli slot solo toccati: 18:30-20:00 aperto, evento 19:00-20:00 liberato con open", async () => {
+    const x = await oneField();
+    await delegate(x.s, x.f.id, slot(20, 18, 30));
+    const ev = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(20, 19), to: slot(20, 20), actor: x.actor });
+    expect(await removeExternalEvent(ev.eventId!, x.actor, { open: true })).toMatchObject({ status: "applied", openedSlots: 1 });
+    expect((await infoOf(x.f.id, slot(20, 18, 30), slot(20, 20))).kind).toBe("verified");
   });
 });

@@ -4,7 +4,7 @@ import type { SlotState } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { SLOT_MINUTES, domainConfig } from "./config";
 import { MOVE_HOLD_SOURCE } from "./external";
-import { ACTIVE_BOOKING } from "./slots";
+import { ACTIVE_BOOKING, covers } from "./slots";
 import { addDays, addMinutes, isoWeekday, localToUtc, overlaps, parseHHMM, utcToLocal, ymd } from "./time";
 
 const { structures, bookings, externalEvents, slotStates, availabilityChecks, availabilityCheckFields, fields, changeRequests } = schema;
@@ -168,6 +168,8 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
       else if (evsHere.length > 0) state = "EXTERNAL_BUSY";
       // «Aperto» è VERIFIED_FREE: una riga DELEGATED_FREE di prima della migrazione si legge come aperta
       else if (row?.state === "DELEGATED_FREE" || row?.state === "VERIFIED_FREE") state = "VERIFIED_FREE";
+      // aperto anche per copertura: le righe aperte che si toccano coprono lo slot per intero (stessa regola di `slotInfo`)
+      else if (row?.state !== "EXTERNAL_BUSY" && row?.state !== "CLOSED" && covers(rows, g.start, g.end)) state = "VERIFIED_FREE";
       const label = CALENDAR_LABELS[state as Exclude<CalendarState, "CHECKING">];
       // due richieste con il blocco nello stesso slot: se ne segnala solo la prima (accettabile)
       const holdHere = state === "EXTERNAL_BUSY" && evsHere.every((e) => e.source === MOVE_HOLD_SOURCE) ? moveHolds[evsHere[0]!.id] : undefined;

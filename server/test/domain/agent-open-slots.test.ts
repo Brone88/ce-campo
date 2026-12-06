@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ChatAction, ChatWidget } from "@cecampo/shared";
 import { World, bookedSlot, closeDb, db, gestoreActor, hasDb, migrateOnce, resetConfig, schema, slot } from "./helpers";
 import { brand } from "../../src/config/env";
-import { closeStructure, recordExternalEvent } from "../../src/domain";
+import { closeStructure, getCalendar, recordExternalEvent } from "../../src/domain";
 import request from "supertest";
 import { app, sent } from "../api/helpers";
 import { chatHistory, handleTurn, type TurnResult } from "../../src/agent";
@@ -536,7 +536,10 @@ describe.skipIf(!hasDb)("liberare e riaprire dall'agente apre gli slot (Trello #
     });
     const r3 = await y.turn({ actionId: find(y.r1, "Libera questo evento").id });
     expect(textsOf(r3)).toContain("Evento liberato");
-    expect(await open(y.f.id)).toEqual([]);
+    // si scrive la riga del pezzo liberato (18:45-19:15), ma nessuno slot della griglia e' interamente coperto: niente slot aperti
+    expect(await open(y.f.id)).toEqual([slot(y.d, 18, 45).getTime()]);
+    const cal = await getCalendar(y.s.id, y.f.id, slot(y.d, 14), slot(y.d, 23));
+    expect(cal.slots.filter((q) => q.state === "VERIFIED_FREE")).toEqual([]);
   });
 
   it("chiusura di un campo e di tutta la struttura: «Rendi disponibile il campo» e «Rendi disponibile la struttura» aprono gli slot", async () => {
@@ -553,7 +556,10 @@ describe.skipIf(!hasDb)("liberare e riaprire dall'agente apre gli slot (Trello #
     });
     const r3 = await y.turn({ actionId: find(y.r1, "Rendi disponibile la struttura").id });
     expect(textsOf(r3)).toContain("Struttura di nuovo disponibile");
-    expect((await open(y.f.id)).length).toBe(6);
+    // una riga sola per il pezzo liberato (tutto il giorno, 14:00-23:00): i sei slot della griglia sono aperti per copertura
+    expect(await open(y.f.id)).toEqual([slot(y.d, 14).getTime()]);
+    const cal = await getCalendar(y.s.id, y.f.id, slot(y.d, 14), slot(y.d, 23));
+    expect(cal.slots.filter((q) => q.state === "VERIFIED_FREE")).toHaveLength(6);
   });
 
   it("un pulsante salvato prima del rilascio (senza `open`) libera senza aprire: gli slot restano da verificare", async () => {

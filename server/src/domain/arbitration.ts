@@ -626,3 +626,41 @@ export async function declineOption(
     return { status: "declined" as const, exhausted: after.status === "NO_AVAILABILITY" };
   });
 }
+
+/**
+ * Dopo che un intervallo si e' aperto: ogni intervallo esatto con opzioni `pending`/`available` di ricerche attive sul campo che
+ * lo tocca viene arbitrato (ognuno nella sua transazione, con il blocco del campo). Serve perche' uno slot si apre anche per
+ * copertura: l'opzione delle 17:30 si sveglia quando si apre il pezzo che le mancava, non solo se si apre esattamente lei.
+ * Un errore su un intervallo non ferma gli altri.
+ */
+export async function arbitrateCoveredTx(fieldId: string, from: Date, to: Date): Promise<void> {
+  try {
+    await arbitrateCovered(fieldId, from, to);
+  } catch (err) {
+    console.error("[arbitration] reading the covered slots failed", fieldId, from.toISOString(), err);
+  }
+}
+
+async function arbitrateCovered(fieldId: string, from: Date, to: Date): Promise<void> {
+  const spans = await db
+    .selectDistinct({ startAt: searchOptions.startAt, endAt: searchOptions.endAt })
+    .from(searchOptions)
+    .innerJoin(searches, eq(searches.id, searchOptions.searchId))
+    .where(
+      and(
+        eq(searchOptions.fieldId, fieldId),
+        inArray(searchOptions.state, ["pending", "available"]),
+        inArray(searches.status, [...ACTIVE_SEARCH]),
+        lt(searchOptions.startAt, to),
+        gt(searchOptions.endAt, from),
+      ),
+    )
+    .orderBy(searchOptions.startAt, searchOptions.endAt);
+  for (const s of spans) {
+    try {
+      await arbitrateSlotTx(fieldId, s.startAt, s.endAt);
+    } catch (err) {
+      console.error("[arbitration] arbitration of the covered slot failed", fieldId, s.startAt.toISOString(), err);
+    }
+  }
+}

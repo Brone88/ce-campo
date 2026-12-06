@@ -3,7 +3,8 @@ import { and, eq, ne, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { canActOnStructure } from "./access";
 import type { AnswerCheckInput, AnswerCheckResult, NeedsField } from "./commands";
-import { arbitrateSlot, NOTICE_SKIPPED } from "./arbitration";
+import { arbitrateCoveredTx, arbitrateSlot, NOTICE_SKIPPED } from "./arbitration";
+import { cancelCoveredChecks } from "./slot-state";
 import { domainConfig } from "./config";
 import { markBusy } from "./external";
 import { bookedOn, bookingsToken, minusBookings, overwriteGate, type PreviewBooking } from "./overwrite";
@@ -97,6 +98,9 @@ async function resolveYes(
   // VERIFIED_FREE: free at the moment of the answer, NOT reserved (docs/01 §0.2); the others go back to UNKNOWN
   await upsertSlot(tx, chosen.fieldId, check.startAt, check.endAt, { state: "VERIFIED_FREE", source: "check", sourceRef: check.id });
   await resetCandidateSlots(tx, check);
+  // un «si'» su X puo' completare la copertura di un intervallo vicino Y: la verifica di Y esce, e dopo il commit chi aspettava Y si sveglia
+  await cancelCoveredChecks(c, chosen.fieldId, check.startAt, check.endAt);
+  c.after.push(() => arbitrateCoveredTx(chosen.fieldId, check.startAt, check.endAt));
   // legs on the other fields lose the link: they are evaluated again (a new question if the chosen field is taken)
   const unlinked = await tx
     .update(searchOptions)

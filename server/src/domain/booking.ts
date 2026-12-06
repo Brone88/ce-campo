@@ -3,7 +3,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
-import { slotLabels } from "./arbitration";
+import { arbitrateCoveredTx, slotLabels } from "./arbitration";
 import type { Actor, CommandResult } from "./commands";
 import { evaluateOptionTx } from "./availability";
 import { closePendingRequestInTx, pendingTargetFields } from "./change-requests";
@@ -122,8 +122,8 @@ export async function cancelBookingByPlayer(input: {
         .where(and(eq(schema.notificationsOutbox.kind, "booking.notice"), eq(schema.notificationsOutbox.bookingId, fresh.id)));
       const neverTold = notices.length > 0 && !notices.some((n) => n.status === "sent");
       const reopened = await freeBookedSlotInTx(c, fresh, { exceptUserId: input.userId });
-      // gli slot della griglia interamente liberati tornano aperti; una prenotazione fuori griglia non scrive niente
-      await openFreedInTx(c, { fieldId: fresh.fieldId, from: fresh.startAt, to: fresh.endAt, source: "booking_cancelled", sourceRef: fresh.id });
+      // l'intervallo esatto liberato torna aperto, anche fuori griglia e anche se veniva da un «Sì» consumato (decisione utente 2026-12-06)
+      const freedRanges = (await openFreedInTx(c, { fieldId: fresh.fieldId, from: fresh.startAt, to: fresh.endAt, source: "booking_cancelled", sourceRef: fresh.id })).ranges;
       // a «nuova prenotazione» notice not yet delivered (any channel) is pointless now: a phone-primary gestore must not be rung for it
       await tx
         .update(schema.notificationsOutbox)
@@ -131,6 +131,8 @@ export async function cancelBookingByPlayer(input: {
         .where(and(eq(schema.notificationsOutbox.kind, "booking.notice"), eq(schema.notificationsOutbox.bookingId, fresh.id), eq(schema.notificationsOutbox.status, "pending")));
       c.after.push(async () => {
         for (const id of reopened) await evaluateOptionTx(id);
+        // chi aspettava un intervallo che la riga liberata completa per copertura si sveglia
+        for (const r of freedRanges) await arbitrateCoveredTx(fresh.fieldId, r.from, r.to);
       });
 
       const label = await slotLabels(c, fresh.fieldId);

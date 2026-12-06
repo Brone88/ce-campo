@@ -10,7 +10,7 @@ import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
 import type { Actor, CommandResult } from "./commands";
-import { arbitrateSlotTx, closeCheckOps } from "./arbitration";
+import { arbitrateCoveredTx } from "./arbitration";
 import { evaluateOptionTx } from "./availability";
 import { gridForDay } from "./calendar";
 import { pendingTargetFields } from "./change-requests";
@@ -20,11 +20,9 @@ import { mergeRanges, subtractRanges, type ClosureRange } from "./closure";
 import { markBusy, MOVE_HOLD_SOURCE, releaseInTx } from "./external";
 import { closeOp, openOp } from "./metering";
 import { bookedOn, bookingsToken, overwriteGate, type PreviewBooking } from "./overwrite";
-import { isGridSlot, isOpenState, reopenOptionsInTx } from "./slot-state";
+import { cancelCoveredChecks, isGridSlot, reopenOptionsInTx } from "./slot-state";
 import {
   ACTIVE_BOOKING,
-  cancelChecks,
-  cancelOrphanChecks,
   overlappingEvents,
   slotInfo,
   upsertSlot,
@@ -235,7 +233,7 @@ async function classifyOpen(tx: Tx, cands: Candidate[], now: Date, o: { overwrit
     }
     if (over.length === 0 && events.length === 0) {
       const info = await slotInfo(tx, c.fieldId, c.start, c.end);
-      if (info.row && isOpenState(info.row.state)) {
+      if (info.kind === "verified" || info.kind === "delegated") {
         exclude("already_open");
         continue;
       }
@@ -401,12 +399,11 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
         }
       }
 
-      // 7. gli slot diventano aperti: il campo esce dalla verifica di esattamente quello slot
+      // 7. gli slot diventano aperti: il campo esce dalle verifiche che la copertura rende inutili (cancelCoveredChecks)
       for (const s of included) {
-        const gone = await cancelChecks(c, s.fieldId, s.startAt, s.endAt, "opened", { exact: true });
-        gone.push(...(await cancelOrphanChecks(c, s.fieldId, s.startAt, s.endAt)));
-        if (gone.length > 0) c.after.push(() => closeCheckOps(gone.map((x) => x.id)));
         await upsertSlot(tx, s.fieldId, s.startAt, s.endAt, { state: "VERIFIED_FREE", source: "opened", sourceRef: openingId });
+        // anche le verifiche di intervalli vicini che questo slot completa per copertura escono
+        await cancelCoveredChecks(c, s.fieldId, s.startAt, s.endAt);
         toArbitrate.push({ fieldId: s.fieldId, start: s.startAt, end: s.endAt });
       }
 
@@ -459,11 +456,7 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
   if (result.status === "applied") {
     // dopo il commit, fuori dalla transazione: un errore di valutazione non fa fallire la richiesta (`sweepOrphanLegs` recupera)
     for (const s of toArbitrate) {
-      try {
-        await arbitrateSlotTx(s.fieldId, s.start, s.end);
-      } catch (err) {
-        console.error("[open-slots] arbitration of", s.fieldId, s.start.toISOString(), "failed", err);
-      }
+      await arbitrateCoveredTx(s.fieldId, s.start, s.end);
     }
     for (const id of new Set(toEvaluate)) {
       try {
