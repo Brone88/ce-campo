@@ -309,9 +309,11 @@ describe("ricorrenza", () => {
   test("#103: titolo «Apri una ricorrenza», nota in fondo; riepilogo con i tre numeri e i testi nuovi; l'anteprima e la conferma non portano overwrite", async () => {
     const f = stubFetch(api());
     renderAt(<><Route path="/gestore/ricorrenza" element={<GestoreRecurring />} /><Route path="/gestore/calendario" element={<p>PAGINA CALENDARIO</p>} /></>, "/gestore/ricorrenza");
-    expect(await screen.findByRole("heading", { level: 1, name: "Apri una ricorrenza" })).toBeInTheDocument();
-    expect(screen.getByText("Il riepilogo prima del salvataggio distingue gli slot da segnare disponibili e quelli esclusi.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Nuova ricorrenza" })).toBeInTheDocument();
+    expect(screen.queryByText("Il riepilogo prima del salvataggio distingue gli slot da segnare disponibili e quelli esclusi.")).toBeNull();
     fireEvent.click(await check());
+    expect(await screen.findByRole("heading", { level: 1, name: "Riepilogo ricorrenza" })).toBeInTheDocument();
+    expect(screen.getByText("Il riepilogo prima del salvataggio distingue gli slot da segnare disponibili e quelli esclusi.")).toBeInTheDocument();
     expect(await screen.findByText("Slot nel perimetro")).toBeInTheDocument();
     expect(screen.getByText("Slot da segnare disponibili")).toBeInTheDocument();
     expect(screen.getByText(/AgenteProva può prenotarli subito, senza chiederti conferma\./)).toBeInTheDocument();

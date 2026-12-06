@@ -4027,7 +4027,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(legend.filter((x) => /Verificato|Affidato/.test(x ?? ""))).toEqual([]);
       expect(screen.getByText("Disponibilità dei tuoi campi.")).toBeInTheDocument();
       expect(screen.getByText("Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: "Apri una ricorrenza" })).toHaveAttribute("href", "/gestore/calendario/ricorrenza");
+      expect(screen.getByRole("link", { name: "Nuova ricorrenza" })).toHaveAttribute("href", "/gestore/calendario/ricorrenza");
       expect(screen.queryByText(/Affida/)).toBeNull();
     });
 

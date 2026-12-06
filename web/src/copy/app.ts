@@ -519,7 +519,48 @@ export const app = {
   "gestore.calendar.il-campo-e-libero-orario": "Il campo è libero? Il sì vale solo per questo orario.", // TODO(copy:app) — #103
   "gestore.calendar.lede": "Disponibilità dei tuoi campi.", // TODO(copy:app) — #103
   "action.segna-aperto": "Segna disponibile", // TODO(copy:app) — #103
-  "action.apri-una-ricorrenza": "Apri una ricorrenza", // TODO(copy:app) — #103
+  "action.nuova-ricorrenza": "Nuova ricorrenza", // TODO(copy:app) — #112
+  "action.libera-da-questa-in-poi": "Libera da questa in poi", // TODO(copy:app) — #112
+  "action.rendi-disponibile-da-questa-in-poi": "Rendi disponibile da questa in poi", // TODO(copy:app) — #112
+  "gestore.recurring.kind.label": "Cosa succede in questi orari?", // TODO(copy:app) — #112
+  "gestore.recurring.kind.open": "Disponibile", // TODO(copy:app) — #112
+  "gestore.recurring.kind.busy": "Occupazione esterna", // TODO(copy:app) — #112
+  "gestore.recurring.kind.closed": "Chiusura", // TODO(copy:app) — #112
+  "gestore.recurring.kind.info": "Disponibile: {agentName} può prenotare questi orari subito, senza chiederti conferma. Occupazione esterna: il campo è già impegnato e non viene proposto. Chiusura: il campo non è prenotabile.", // TODO(copy:app) — #112
+  "gestore.recurring.busyNote.label": "Nota (facoltativo)", // TODO(copy:app) — #112
+  "gestore.recurring.busyNote.placeholder": "Scuola calcio", // TODO(copy:app) — #112
+  "gestore.recurring.reason.info": "Può comparire come motivo ai giocatori che cercano questo orario.", // TODO(copy:app) — #112
+  "gestore.recurring.occ.total": "Occorrenze nel periodo", // TODO(copy:app) — #112
+  "gestore.recurring.occ.perimeter": "{n} giorni · {from}–{to}", // TODO(copy:app) — #112
+  "gestore.recurring.occ.toBusy": "Occorrenze da segnare occupate", // TODO(copy:app) — #112
+  "gestore.recurring.occ.toClosed": "Occorrenze da segnare chiuse", // TODO(copy:app) — #112
+  "gestore.recurring.occ.allFields": "Su tutti i campi della struttura", // TODO(copy:app) — #112
+  "gestore.recurring.occ.skipped": "Saltate", // TODO(copy:app) — #112
+  "gestore.recurring.skip.exception": "Date escluse: {n}", // TODO(copy:app) — #112
+  "gestore.recurring.skip.past": "Già passate: {n}", // TODO(copy:app) — #112
+  "gestore.recurring.skip.taken": "Già occupate o chiuse: {n}", // TODO(copy:app) — #112
+  "gestore.recurring.skip.held": "Spostamento in corso: {n}", // TODO(copy:app) — #112
+  "gestore.recurring.skip.booked": "Con prenotazioni: {n}", // TODO(copy:app) — #112
+  "gestore.recurring.bookings.title": "Prenotazioni in questi orari", // TODO(copy:app) — #112
+  "gestore.recurring.bookings.label": "Cosa fai con queste prenotazioni?", // TODO(copy:app) — #112
+  "gestore.recurring.bookings.skip": "Salta questi orari", // TODO(copy:app) — #112
+  "gestore.recurring.bookings.cancel": "Annulla le prenotazioni", // TODO(copy:app) — #112
+  "gestore.recurring.bookings.warning": "Sei sicuro? Queste prenotazioni vengono annullate e i giocatori sono avvisati. Leggono il motivo «Decisione della struttura».", // TODO(copy:app) — #112
+  "gestore.recurring.bookings.warningOne": "Sei sicuro? Questa prenotazione viene annullata e il giocatore è avvisato. Legge il motivo «Decisione della struttura».", // TODO(copy:app) — #112
+  "gestore.recurring.bookings.warningClosed": "Sei sicuro? Queste prenotazioni vengono annullate e i giocatori sono avvisati.", // TODO(copy:app) — #112
+  "gestore.recurring.bookings.warningClosedOne": "Sei sicuro? Questa prenotazione viene annullata e il giocatore è avvisato.", // TODO(copy:app) — #112
+  "gestore.recurring.noRenewSeries": "La ricorrenza non si rinnova da sola. Puoi toglierla dal dettaglio di una occorrenza.", // TODO(copy:app) — #112
+  "gestore.recurring.done": "Ricorrenza salvata.", // TODO(copy:app) — #112
+  "gestore.recurring.doneCancelledOne": "Ricorrenza salvata. 1 prenotazione annullata.", // TODO(copy:app) — #112
+  "gestore.recurring.doneCancelled": "Ricorrenza salvata. {n} prenotazioni annullate.", // TODO(copy:app) — #112
+  "gestore.recurring.none": "Nessuna occorrenza da segnare.", // TODO(copy:app) — #112
+  "gestore.series.badge": "Ricorrenza", // TODO(copy:app) — #112
+  "gestore.series.scope.label": "Quali occorrenze?", // TODO(copy:app) — #112
+  "gestore.series.scope.one": "Solo questa", // TODO(copy:app) — #112
+  "gestore.series.scope.from": "Da questa in poi", // TODO(copy:app) — #112
+  "gestore.series.scope.info": "Le occorrenze già passate restano nel calendario.", // TODO(copy:app) — #112
+  "gestore.series.released": "Occorrenze liberate", // TODO(copy:app) — #112
+  "gestore.series.reopened": "Occorrenze di nuovo disponibili", // TODO(copy:app) — #112
   "action.conferma-apertura": "Conferma disponibilità", // TODO(copy:app) — #103
   "gestore.open.confirmBooked": "Sei sicuro? Ci sono dei campi prenotati tra gli slot selezionati.", // TODO(copy:app) — #103
   "gestore.open.bookable": "{agentName} può prenotarli subito, senza chiederti conferma.", // TODO(copy:app) — #103

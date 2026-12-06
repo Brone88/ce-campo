@@ -655,7 +655,7 @@ export function GestoreCalendar() {
               {t("action.annulla-selezione")}
             </ActionButton>
             <ActionButton variant="tertiary" to="/gestore/calendario/ricorrenza">
-              {t("action.apri-una-ricorrenza")}
+              {t("action.nuova-ricorrenza")}
             </ActionButton>
           </div>
         </div>

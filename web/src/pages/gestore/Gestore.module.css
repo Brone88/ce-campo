@@ -474,3 +474,8 @@
 .colsGrid:empty {
   display: none;
 }
+
+/* titolo di pagina con l'icona info accanto: l'icona è fuori dal titolo, così il nome del titolo resta pulito */
+.titleTip > h1 {
+  display: inline;
+}

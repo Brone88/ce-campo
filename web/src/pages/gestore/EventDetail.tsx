@@ -62,7 +62,9 @@ export function GestoreEventDetail() {
   const [reopeningStructure, setReopeningStructure] = useState(false);
   // il tipo si fissa al momento della riapertura: dopo il refetch l'evento non c'è più
   // con l'indirizzo del Calendario di quel momento: campo e giorno servono anche quando l'evento non c'è più
-  const [freed, setFreed] = useState<{ kind: "closed" | "busy"; href: string; opened: number } | null>(null);
+  const [freed, setFreed] = useState<{ kind: "closed" | "busy"; href: string; opened: number; series: boolean } | null>(null);
+  // eventi di una ricorrenza: si libera solo questa occorrenza o questa e le successive
+  const [seriesScope, setSeriesScope] = useState<"one" | "from">("one");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [note, setNote] = useState("");
@@ -76,9 +78,9 @@ export function GestoreEventDetail() {
 
   const release = useMutation({
     // liberare o togliere una chiusura rende Aperti gli slot liberati per intero: il server lo fa con `open`
-    mutationFn: () => api.gestore.deleteExternalEvent(id, { open: true }),
+    mutationFn: () => api.gestore.deleteExternalEvent(id, { open: true, ...(found?.event.seriesId && seriesScope === "from" ? { series: "from" as const } : {}) }),
     onSuccess: (r) => {
-      setFreed({ kind: found?.event.kind === "closed" ? "closed" : "busy", href: backHref, opened: r.openedSlots ?? 0 });
+      setFreed({ kind: found?.event.kind === "closed" ? "closed" : "busy", href: backHref, opened: r.openedSlots ?? 0, series: !!found?.event.seriesId && seriesScope === "from" });
       refresh();
     },
     onError: () => toast(t("err.generic")),
@@ -106,7 +108,7 @@ export function GestoreEventDetail() {
   if (freed) {
     return (
       <GestoreFrame>
-        <h1 className={page.title}>{freed.kind === "closed" ? t("gestore.closed.reopened") : t(freed.opened > 0 ? "gestore.release.campo-di-nuovo-libero" : "gestore.release.evento-liberato")}</h1>
+        <h1 className={page.title}>{freed.series ? t(freed.kind === "closed" ? "gestore.series.reopened" : "gestore.series.released") : freed.kind === "closed" ? t("gestore.closed.reopened") : t(freed.opened > 0 ? "gestore.release.campo-di-nuovo-libero" : "gestore.release.evento-liberato")}</h1>
         <div className={g.stack}>
           <InfoNote>{t("gestore.release.il-calendario-e-gia-aggiornato")}</InfoNote>
           <ActionButton to={freed.href}>{t("action.apri-calendario")}</ActionButton>
@@ -131,6 +133,22 @@ export function GestoreEventDetail() {
   const held = event.source === "move_hold";
   const closed = event.kind === "closed" && !held;
   const wide = closed && event.structureWide;
+  const inSeries = !!event.seriesId;
+  const fromHere = inSeries && seriesScope === "from";
+  const scopeChoice = inSeries && (
+    <FieldBox label={t("gestore.series.scope.label")} info={t("gestore.series.scope.info")}>
+      {(sid) => (
+        <div id={sid} role="radiogroup" aria-label={t("gestore.series.scope.label")} aria-describedby={`${sid}-info`} className={g.stack}>
+          <ActionButton variant="radio" selected={seriesScope === "one"} disabled={release.isPending} onClick={() => setSeriesScope("one")}>
+            {t("gestore.series.scope.one")}
+          </ActionButton>
+          <ActionButton variant="radio" selected={seriesScope === "from"} disabled={release.isPending} onClick={() => setSeriesScope("from")}>
+            {t("gestore.series.scope.from")}
+          </ActionButton>
+        </div>
+      )}
+    </FieldBox>
+  );
   const origin =
     event.source === "check_no" ? t("gestore.event.origin.checkNo") : event.source === "conflict_report" ? t("gestore.event.origin.conflictReport") : t("gestore.booking.inserito-dal-gestore");
   const a = localParts(event.startAt, tz);
@@ -183,6 +201,7 @@ export function GestoreEventDetail() {
             <FieldBox label={t("gestore.booking.origine")} value={origin} />
             <p className={g.badges}>
               <span className={g.badge}>{closed ? t("gestore.closed.badge") : t("gestore.booking.prenotato-esterno")}</span>
+              {inSeries && <span className={g.badge}>{t("gestore.series.badge")}</span>}
             </p>
             <InfoNote>{t("gestore.booking.calendario-sincronizzato-con-agentna")}</InfoNote>
             <InfoNote>{wide ? t("gestore.closed.allFields") : closed ? t("gestore.closed.onlyThisField") : t("gestore.booking.le-operazioni-riguardano-solo-questo")}</InfoNote>
@@ -192,11 +211,11 @@ export function GestoreEventDetail() {
         {held ? null : closed ? (
           <>
             {wide ? (
-              <ActionButton onClick={() => setReopeningStructure(true)}>{t("action.riapri-la-struttura")}</ActionButton>
+              <ActionButton onClick={() => (setSeriesScope("one"), setReopeningStructure(true))}>{t("action.riapri-la-struttura")}</ActionButton>
             ) : (
               <ActionButton onClick={openEdit}>{t("gestore.closed.edit")}</ActionButton>
             )}
-            <ActionButton variant="secondary" onClick={() => setReopeningField(true)}>
+            <ActionButton variant="secondary" onClick={() => (setSeriesScope("one"), setReopeningField(true))}>
               {wide ? t("gestore.closed.reopenOnlyField") : t("gestore.closed.reopen")}
             </ActionButton>
           </>
@@ -210,9 +229,10 @@ export function GestoreEventDetail() {
         ) : (
           <section className={g.card}>
             <h2 className={g.cardTitle}>{t("gestore.release.una-disdetta-un-nuovo-spazio")}</h2>
+            {scopeChoice}
             <InfoNote>{t("gestore.release.openWarning")}</InfoNote>
             <ActionButton disabled={release.isPending} onClick={() => release.mutate()}>
-              {t("action.libera-questo-evento")}
+              {t(fromHere ? "action.libera-da-questa-in-poi" : "action.libera-questo-evento")}
             </ActionButton>
             <ActionButton variant="tertiary" onClick={() => setReleasing(false)}>
               {t("action.annulla")}
@@ -230,7 +250,7 @@ export function GestoreEventDetail() {
           actions={
             <>
               <ActionButton disabled={release.isPending} onClick={() => release.mutate()}>
-                {t("gestore.closed.reopen")}
+                {t(fromHere ? "action.rendi-disponibile-da-questa-in-poi" : "gestore.closed.reopen")}
               </ActionButton>
               <ActionButton variant="tertiary" onClick={() => setReopeningField(false)}>
                 {t("action.annulla")}
@@ -240,6 +260,7 @@ export function GestoreEventDetail() {
         >
           <div className={g.stack}>
             <p className={page.lede}>{`${field.name} · ${event.wholeDay ? `${dayText} · ${t("gestore.closed.wholeDay")}` : spanText}`}</p>
+            {!wide && scopeChoice}
             <InfoNote>{t("gestore.closed.reopenInfo")}</InfoNote>
             <InfoNote>{t("gestore.release.openWarning")}</InfoNote>
           </div>
@@ -251,6 +272,7 @@ export function GestoreEventDetail() {
           days={event.wholeDay ? [{ date: a.date, from: event.startAt, to: event.endAt }] : []}
           slotRanges={event.wholeDay ? [] : [{ from: event.startAt, to: event.endAt }]}
           reason={event.note ?? undefined}
+          seriesId={event.seriesId}
           tz={tz}
           onClose={() => setReopeningStructure(false)}
           onDone={() => navigate(calendarHref({ campo: field.id, giorno: a.date }))}

@@ -231,6 +231,8 @@ interface ReopenDialogProps {
   slotRanges: Range[];
   /** Motivo (o motivi uniti da « · ») delle chiusure di tutta la struttura che si riaprono; assente se non c'è. */
   reason?: string;
+  /** L'evento fa parte di una ricorrenza: si può scegliere se riaprire solo questa occorrenza o questa e le successive. */
+  seriesId?: string | null;
   tz: string;
   onClose: () => void;
   /** Dopo la riapertura (di default chiude il dialogo). */
@@ -238,7 +240,7 @@ interface ReopenDialogProps {
 }
 
 /** Trello #82 / #103: «Rendi disponibile la struttura» — usata dal dettaglio di una chiusura di tutta la struttura; toglie la chiusura di tutti i campi negli intervalli scelti. */
-export function ReopenDialog({ structureId, days, slotRanges, reason, tz, onClose, onDone }: ReopenDialogProps) {
+export function ReopenDialog({ structureId, days, slotRanges, reason, seriesId, tz, onClose, onDone }: ReopenDialogProps) {
   const t = useCopy();
   const toast = useToast();
   const qc = useQueryClient();
@@ -246,11 +248,14 @@ export function ReopenDialog({ structureId, days, slotRanges, reason, tz, onClos
   const entries = buildEntries(days, slotRanges);
   const ranges: Range[] = [...days.map((d) => ({ from: d.from, to: d.to })), ...slotRanges].sort((a, b) => a.from.localeCompare(b.from));
 
+  const [seriesScope, setSeriesScope] = useState<"one" | "from">("one");
+  const fromHere = !!seriesId && seriesScope === "from";
+
   const reopen = useMutation({
-    mutationFn: () => api.gestore.reopenClosure({ structureId, ranges, open: true }),
+    mutationFn: () => api.gestore.reopenClosure({ structureId, ranges, open: true, ...(fromHere ? { series: "from" as const, seriesId: seriesId! } : {}) }),
     onSuccess: (r) => {
       // niente da riaprire: il calendario era già così
-      toast(r.status === "duplicate" ? t("gestore.release.il-calendario-e-gia-aggiornato") : t("gestore.reopen.done"));
+      toast(r.status === "duplicate" ? t("gestore.release.il-calendario-e-gia-aggiornato") : t(fromHere ? "gestore.series.reopened" : "gestore.reopen.done"));
       void qc.invalidateQueries({ queryKey: ["gestore"] });
       (onDone ?? onClose)();
     },
@@ -266,7 +271,7 @@ export function ReopenDialog({ structureId, days, slotRanges, reason, tz, onClos
       actions={
         <>
           <ActionButton disabled={reopen.isPending} onClick={() => reopen.mutate()}>
-            {t("action.riapri-la-struttura")}
+            {t(fromHere ? "action.rendi-disponibile-da-questa-in-poi" : "action.riapri-la-struttura")}
           </ActionButton>
           <ActionButton variant="tertiary" onClick={onClose}>
             {t("action.annulla")}
@@ -279,6 +284,20 @@ export function ReopenDialog({ structureId, days, slotRanges, reason, tz, onClos
           <Row key={e.key} indicator={e.indicator} title={e.title} subtitle={e.subtitle} />
         ))}
         {reason && <FieldBox label={t("conflict.reasonLabel")} value={reason} />}
+        {seriesId && (
+          <FieldBox label={t("gestore.series.scope.label")} info={t("gestore.series.scope.info")}>
+            {(sid) => (
+              <div id={sid} role="radiogroup" aria-label={t("gestore.series.scope.label")} aria-describedby={`${sid}-info`} className={g.stack}>
+                <ActionButton variant="radio" selected={seriesScope === "one"} disabled={reopen.isPending} onClick={() => setSeriesScope("one")}>
+                  {t("gestore.series.scope.one")}
+                </ActionButton>
+                <ActionButton variant="radio" selected={seriesScope === "from"} disabled={reopen.isPending} onClick={() => setSeriesScope("from")}>
+                  {t("gestore.series.scope.from")}
+                </ActionButton>
+              </div>
+            )}
+          </FieldBox>
+        )}
         <InfoNote>{t("gestore.reopen.info")}</InfoNote>
         <InfoNote>{t("gestore.release.openWarning")}</InfoNote>
         <InfoNote>{t("gestore.closure.allFields")}</InfoNote>
