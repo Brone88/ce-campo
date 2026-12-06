@@ -596,7 +596,7 @@ export function GestoreCalendar() {
                 <span className={g.navIcon}><Icon name="chevron-right" /></span>
               </ActionButton>
             </div>
-            <ActionButton variant="tertiary" onClick={() => update({ giorno: null })}>
+            <ActionButton variant="tertiary" block={false} onClick={() => update({ giorno: null })}>
               {t("gestore.today")}
             </ActionButton>
           </div>
