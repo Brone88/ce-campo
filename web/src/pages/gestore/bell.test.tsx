@@ -125,7 +125,7 @@ describe("campanella del gestore: menu da 1024px", () => {
     expect(within(panel()).getByRole("heading", { level: 2, name: "Notifiche", hidden: true })).toBeInTheDocument();
     expect(await within(panel()).findByRole("heading", { level: 3, name: "Verifiche disponibilità", hidden: true })).toBeInTheDocument();
     expect(within(panel()).getByRole("link", { name: /Circolo · Campo 1/, hidden: true })).toHaveAttribute("href", `/gestore/calendario?verifica=${check.id}`);
-    expect(await within(panel()).findByRole("link", { name: /Circolo · Campo 2/, hidden: true })).toHaveAttribute("href", `/gestore/calendario?prenotazione=${booking.id}`);
+    expect(await within(panel()).findByRole("link", { name: /Circolo · Campo 2/, hidden: true })).toHaveAttribute("href", `/gestore/prenotazioni/${booking.id}`);
     fireEvent.click(button);
     expect(isOpen()).toBe(false);
     expect(button).toHaveAttribute("aria-expanded", "false");

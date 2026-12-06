@@ -144,7 +144,7 @@ async function onEvent(e: RealtimeEvent): Promise<void> {
     const ctx = await operationFor("bookingId", e.bookingId, ["booking_notice", "booking_commit"]);
     for (const userId of await managersOf(e.structureId)) {
       if (isVisible(userId)) continue;
-      await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 4).join(" · "), url: `/gestore/calendario?prenotazione=${e.bookingId}`, tag: `booking:${e.bookingId}` }));
+      await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 4).join(" · "), url: `/gestore/prenotazioni/${e.bookingId}`, tag: `booking:${e.bookingId}` }));
     }
   }
 }

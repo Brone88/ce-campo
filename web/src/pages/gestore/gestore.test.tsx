@@ -378,33 +378,15 @@ describe("calendario: dettaglio notifica", () => {
     expect(screen.queryByText("Sì, libero")).toBeNull();
   });
 
-  test("?prenotazione= mostra il nome completo e «Segnala variazione»", async () => {
-    stubFetch(feed([], booking));
-    renderApp(<GestoreCalendar />, { route: `/gestore/calendario?prenotazione=${booking.id}` });
-    expect(await screen.findByText("Prenotazione confermata · Marco Rossi")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Segnala variazione" })).toHaveAttribute("href", `/gestore/prenotazioni/${booking.id}/variazione`);
-    expect(screen.getByText(/^\d{1,2} novembre · /)).toBeInTheDocument();
-    expect(screen.queryByText(/[a-zì]+ \d{1,2} novembre · /i)).toBeNull();
-  });
-
-  test("?prenotazione= già finita: la card c'è ma senza «Segnala variazione»", async () => {
-    stubFetch(feed([], { ...booking, startAt: "2026-11-10T17:00:00.000Z", endAt: "2026-11-10T18:30:00.000Z" }));
-    renderApp(<GestoreCalendar />, { route: `/gestore/calendario?prenotazione=${booking.id}` });
-    expect(await screen.findByText("Prenotazione confermata · Marco Rossi")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Segnala variazione" })).toBeNull();
-  });
-
-  test("?prenotazione= non BOOKED: rimanda al dettaglio prenotazione, senza card", async () => {
-    stubFetch(feed([], { ...booking, status: "CANCELLED" }));
-    renderApp(<GestoreCalendar />, { route: `/gestore/calendario?prenotazione=${booking.id}` });
-    expect(await screen.findByText("PAGINA PRENOTAZIONE")).toBeInTheDocument();
-    expect(screen.queryByText("Prenotazione confermata · Marco Rossi")).toBeNull();
-  });
-
-  test("prenotazione inesistente: messaggio di non trovata", async () => {
-    stubFetch(feed([]));
-    renderApp(<GestoreCalendar />, { route: `/gestore/calendario?prenotazione=${booking.id}` });
-    expect(await screen.findByText("Prenotazione non trovata.")).toBeInTheDocument();
+  test("?prenotazione= rimanda alla pagina della prenotazione, prenotata o annullata, senza dialog né card", async () => {
+    for (const b of [booking, { ...booking, status: "CANCELLED" as const }]) {
+      cleanup();
+      stubFetch(feed([], b));
+      renderApp(<GestoreCalendar />, { route: `/gestore/calendario?prenotazione=${booking.id}&campo=x` });
+      expect(await screen.findByText("PAGINA PRENOTAZIONE")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByText("Segnala variazione")).toBeNull();
+    }
   });
 
   test("senza parametri non c'è nessuna card", async () => {
@@ -643,7 +625,7 @@ describe("notifiche: pagina e campanella", () => {
     renderApp(<GestoreNotifications />, { route: "/gestore/notifiche" });
     expect(await screen.findByText("Circolo · Campo 1")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Circolo · Campo 1/ })).toHaveAttribute("href", `/gestore/calendario?verifica=${check.id}`);
-    expect(screen.getByRole("link", { name: /Circolo · Campo 2/ })).toHaveAttribute("href", `/gestore/calendario?prenotazione=${booking.id}`);
+    expect(screen.getByRole("link", { name: /Circolo · Campo 2/ })).toHaveAttribute("href", `/gestore/prenotazioni/${booking.id}`);
     expect(screen.getAllByRole("link", { name: /Circolo · Campo 2/ })).toHaveLength(1);
     expect(screen.getByRole("link", { name: /Circolo · Campo 3/ })).toHaveAttribute("href", `/gestore/prenotazioni/${uuid(10)}`);
     expect(screen.getAllByText(/^\d{1,2} novembre · /).length).toBeGreaterThan(0);
@@ -4070,7 +4052,7 @@ describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
     expect(where()).toContain(`verifica=${check.id}`);
   });
 
-  test("titolo e messaggio in ogni stato: caricamento, errore di rete, verifica già chiusa, prenotazione non trovata", async () => {
+  test("titolo e messaggio in ogni stato: caricamento, errore di rete, verifica già chiusa", async () => {
     // caricamento: la richiesta non finisce
     stubFetch(feed(() => [], (url) => (url.includes("/api/gestore/checks") ? new Promise(() => {}) : undefined)));
     const a = renderDesk(route);
@@ -4087,10 +4069,6 @@ describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
     const c = renderDesk(route);
     expect(await within(await screen.findByRole("dialog", { name: title })).findByText(stale)).toBeInTheDocument();
     c.unmount();
-    // prenotazione non trovata: il titolo è quello della prenotazione
-    stubFetch(feed(() => []));
-    renderDesk(`/gestore/calendario?prenotazione=${uuid(99)}&${base}`);
-    expect(await within(await screen.findByRole("dialog", { name: "Prenotazione effettuata" })).findByText("Prenotazione non trovata.")).toBeInTheDocument();
   });
 
   test("X ed Esc tolgono solo «verifica»: campo, giorno e vista restano, il percorso non cambia e l'h1 prende il focus", async () => {
@@ -4269,26 +4247,13 @@ describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
     }
   });
 
-  test("Indietro/Avanti o una push cambiano `?verifica` in `?prenotazione` nel dialog aperto: stesso nodo, focus sul link di ritorno (con il menu, sul titolo)", async () => {
-    for (const menu of [false, true]) {
-      cleanup();
-      const restore = menu ? stubPopover() : () => {};
-      try {
-        stubFetch(feed(() => [check], undefined));
-        renderDesk(route);
-        const dialog = await screen.findByRole("dialog", { name: title });
-        // la prenotazione è già nella cache: la rilettura non cambia l'esito
-        stubFetch((url) => (url.includes(`/api/gestore/bookings/${booking.id}`) ? { booking } : (feed(() => [check])(url) as never)));
-        act(() => void lastNavigate(`/gestore/calendario?prenotazione=${booking.id}&${base}`));
-        const next = await screen.findByRole("dialog", { name: "Prenotazione effettuata" });
-        expect(next).toBe(dialog);
-        await screen.findByText("Prenotazione confermata · Marco Rossi");
-        if (menu) expect(within(dialog).getByRole("heading", { level: 2, name: "Prenotazione effettuata" })).toHaveFocus();
-        else expect(within(dialog).getByRole("link", { name: "Torna alle notifiche" })).toHaveFocus();
-      } finally {
-        restore();
-      }
-    }
+  test("navigare a `?prenotazione` dal dialog della verifica aperto porta alla pagina della prenotazione", async () => {
+    stubFetch(feed(() => [check]));
+    renderDesk(route);
+    await screen.findByRole("dialog", { name: title });
+    act(() => void lastNavigate(`/gestore/calendario?prenotazione=${booking.id}&${base}`));
+    expect(await screen.findByText("PAGINA PRENOTAZIONE")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   test("«Sì» che prenota: il dialog si chiude, si resta sul Calendario con campo e giorno, poi il toast «Prenotazione effettuata» e il focus sul titolo; nessun dettaglio della prenotazione", async () => {

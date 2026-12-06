@@ -313,6 +313,8 @@ describe("push for move requests and bookings follows the portal's visibility (T
       await waitFor(() => (count("Richiesta di spostamento") >= 1 ? true : undefined));
       bus.publish({ type: "booking.committed", userId: p.id, bookingId: b.id, structureId: s.id });
       await waitFor(() => (count("Prenotazione effettuata") >= 1 ? true : undefined));
+      // il clic porta alla pagina della prenotazione, non al dialog del Calendario (Trello #120)
+      expect(sent.find((m) => m.title === "Prenotazione effettuata")?.url).toBe(`/gestore/prenotazioni/${b.id}`);
 
       // visible: nothing
       await presence(srv.base, s.gestoreId, tab, "1");

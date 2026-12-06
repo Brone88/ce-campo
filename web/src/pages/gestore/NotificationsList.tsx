@@ -102,7 +102,7 @@ export function NotificationsList({ level = 2 }: { level?: 2 | 3 }) {
             indicator={badgeOf(b.startAt)}
             title={`${b.structureName} · ${b.fieldName}`}
             subtitle={`${dateOf(b.startAt)} · ${rangeOf(b.startAt, b.endAt)}`}
-            to={b.status === "BOOKED" ? `/gestore/calendario?prenotazione=${b.id}` : `/gestore/prenotazioni/${b.id}`}
+            to={`/gestore/prenotazioni/${b.id}`}
           />
         ))}
       </section>

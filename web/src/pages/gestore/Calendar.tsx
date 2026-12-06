@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CalendarResponse, DelegationPreviewResponse, DelegationSpecInput } from "@cecampo/shared";
 import { RadioChoice, RadioChoiceGroup } from "../../components/RadioChoice/RadioChoice";
@@ -498,10 +498,9 @@ export function GestoreCalendar() {
 
   // dettaglio di una notifica: appena caricato, il calendario si àncora al suo campo e al suo giorno (una sola volta)
   const verifica = params.get("verifica");
-  const prenotazione = params.get("prenotazione");
   const [target, setTarget] = useState<DetailTarget | null>(null);
   const anchored = useRef<string | null>(null);
-  const detailOpen = !!(verifica || prenotazione);
+  const detailOpen = !!verifica;
   // chiuso il dettaglio, il calendario non si sposta più; riaprendo la stessa notifica si àncora di nuovo
   useEffect(() => {
     if (detailOpen) return;
@@ -535,12 +534,12 @@ export function GestoreCalendar() {
     if (!alive.current) return;
     closedByUser.current = true;
     pendingToast.current = message;
-    update({ verifica: null, prenotazione: null });
+    update({ verifica: null });
   };
   const closeDetail = () => {
-    if (!alive.current || (!params.has("verifica") && !params.has("prenotazione"))) return;
+    if (!alive.current || !params.has("verifica")) return;
     closedByUser.current = true;
-    update({ verifica: null, prenotazione: null });
+    update({ verifica: null });
   };
   // dopo X o Esc il focus va sul titolo: non quando si supera la soglia o si cambia pagina
   const dialogShown = desktop && detailOpen;
@@ -555,6 +554,10 @@ export function GestoreCalendar() {
     wasShown.current = dialogShown;
   }, [dialogShown]);
 
+  // vecchi link (push già consegnate): la prenotazione si apre nella sua pagina, per ogni stato, senza leggerla prima
+  const prenotazione = params.get("prenotazione");
+  if (prenotazione) return <Navigate to={`/gestore/prenotazioni/${encodeURIComponent(prenotazione)}`} replace />;
+
   const rangeLabel = week ? `${formatMonthDay(from)} – ${formatMonthDay(to)}` : formatLongDay(anchor);
 
   return (
@@ -565,9 +568,9 @@ export function GestoreCalendar() {
           <p className={page.lede}>{t("gestore.calendar.lede")}</p>
         </section>
 
-        {detailOpen && !desktop && (
+        {verifica && !desktop && (
           <div className={g.calDetail}>
-            <NotificationDetail verifica={verifica} prenotazione={prenotazione} onTarget={setTarget} />
+            <NotificationDetail verifica={verifica} onTarget={setTarget} />
           </div>
         )}
 
@@ -668,7 +671,7 @@ export function GestoreCalendar() {
         </div>
       </div>
 
-      {detailOpen && desktop && <NotificationDetail dialog verifica={verifica} prenotazione={prenotazione} onTarget={setTarget} onClose={closeDetail} onFinish={finishDetail} />}
+      {verifica && desktop && <NotificationDetail dialog verifica={verifica} onTarget={setTarget} onClose={closeDetail} onFinish={finishDetail} />}
       {confirmOpen && (
         <OpenSlotsDialog
           key={JSON.stringify(confirmOpen.spec)}

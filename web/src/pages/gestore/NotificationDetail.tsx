@@ -3,13 +3,10 @@ import { useNavigate } from "react-router-dom";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import type { GestoreCheck } from "@cecampo/shared";
 import { BackLink } from "../../components/BackLink/BackLink";
-import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { useToast } from "../../components/Toast/Toast";
 import { dateOf, rangeOf } from "../../core/format";
-import { useFeatures } from "../../config/ConfigProvider";
 import { useCopy } from "../../lib/useCopy";
-import { useGestoreBooking } from "./BookingDetail";
 import { CheckAnswer, checkAnswerKey, type AnswerGuard, type CheckOutcome } from "./CheckAnswer";
 import { useCheck } from "./checks";
 import g from "./Gestore.module.css";
@@ -90,48 +87,11 @@ function CheckDetail({ id, onTarget, dialog, onOutcome }: { id: string; onTarget
   );
 }
 
-function BookingCard({ id, onTarget, dialog }: { id: string; onTarget?: (t: DetailTarget) => void; dialog?: boolean }) {
-  const t = useCopy();
-  const q = useGestoreBooking(id);
-  const navigate = useNavigate();
-  const b = q.data;
-  const moveRequests = useFeatures().moveRequests;
-  const booked = b?.status === "BOOKED";
-  useEffect(() => {
-    if (!b) return;
-    if (booked) onTarget?.({ id: b.id, fieldId: b.fieldId, startAt: b.startAt });
-    else navigate(`/gestore/prenotazioni/${b.id}`, { replace: true });
-  }, [b?.id, booked]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!b || !booked) {
-    return (
-      <p className={q.isError && dialog ? g.cardText : g.muted} role="status">
-        {q.isError ? t("gestore.booking.notFound") : t("common.loading")}
-      </p>
-    );
-  }
-  const playerName = b.player?.name.trim();
-  const active = new Date(b.endAt).getTime() > Date.now();
-  const body = playerName ? t("gestore.calendar.prenotazione-confermata", { name: playerName }) : t("history.prenotazione-confermata");
-  return (
-    <Card dialog={dialog} eyebrow={t("gestore.booking.prenotazione-effettuata")} item={b} title={`${b.fieldName} · ${b.structureName}`} body={body}>
-      {moveRequests && active && b.moveRequest && (
-        <p className={g.badges}>
-          <span className={g.badge}>{t(b.moveRequest.requestedBy === "player" ? "gestore.move.badge.player" : "gestore.move.badge.gestore")}</span>
-        </p>
-      )}
-      {active && (
-        <div className={g.actions}>
-          <ActionButton to={`/gestore/prenotazioni/${b.id}/variazione`}>{t("action.segnala-variazione")}</ActionButton>
-        </div>
-      )}
-    </Card>
-  );
-}
+type DetailProps = { verifica: string; onTarget: (t: DetailTarget) => void };
 
-type DetailProps = { verifica: string | null; prenotazione: string | null; onTarget: (t: DetailTarget) => void };
-
-const content = ({ verifica, prenotazione, onTarget }: DetailProps, onOutcome: (o: CheckOutcome) => void, dialog?: boolean) =>
-  verifica ? <CheckDetail key={verifica} id={verifica} onTarget={onTarget} dialog={dialog} onOutcome={onOutcome} /> : prenotazione ? <BookingCard key={prenotazione} id={prenotazione} onTarget={onTarget} dialog={dialog} /> : null;
+const content = ({ verifica, onTarget }: DetailProps, onOutcome: (o: CheckOutcome) => void, dialog?: boolean) => (
+  <CheckDetail key={verifica} id={verifica} onTarget={onTarget} dialog={dialog} onOutcome={onOutcome} />
+);
 
 /**
  * Stato di un dialog di risposta: si monta chiuso e si apre in un effect (con `open` subito vero, StrictMode farebbe arrivare
@@ -159,10 +119,9 @@ export function useAnswerDialog(key: readonly string[] | null, onClose: () => vo
 function DetailDialog({ onClose, onFinish, ...detail }: DetailProps & { onClose: () => void; onFinish: (message: string) => void }) {
   const t = useCopy();
   const menu = useNotificationsMenu();
-  const { verifica, prenotazione } = detail;
+  const { verifica } = detail;
   // durante l'invio il dialog non si chiude e il link di ritorno non porta via: la risposta in arrivo cambierebbe pagina dopo l'uscita
-  const { open, locked, handleClose } = useAnswerDialog(verifica ? checkAnswerKey(verifica) : null, onClose);
-  const backRef = useRef<HTMLAnchorElement>(null);
+  const { open, locked, handleClose } = useAnswerDialog(checkAnswerKey(verifica), onClose);
   const titleRef = useRef<HTMLHeadingElement>(null);
   // risposta registrata, prenotazione effettuata o non più valida: il dialog si chiude e il Calendario mostra il messaggio (il toast sotto un dialog modale non si vedrebbe)
   const outcome = (o: CheckOutcome) => {
@@ -170,25 +129,16 @@ function DetailDialog({ onClose, onFinish, ...detail }: DetailProps & { onClose:
     else if (o.kind === "stale") onFinish(t("gestore.checks.no-longer-valid"));
     else onFinish(o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
   };
-  // Indietro/Avanti o il clic su una push possono sostituire `?verifica` con `?prenotazione` nel dialog aperto: resta lo stesso nodo e il focus va sul link di ritorno, o sul titolo se non c'è (si confrontano i valori, non un flag, per StrictMode)
-  const last = useRef(verifica ?? prenotazione);
-  useEffect(() => {
-    const cur = verifica ?? prenotazione;
-    if (cur !== last.current) {
-      last.current = cur;
-      (backRef.current ?? titleRef.current)?.focus();
-    }
-  }, [verifica, prenotazione]);
   return (
     <Dialog
       open={open}
       locked={locked}
       titleRef={titleRef}
       onClose={handleClose}
-      title={verifica ? t("gestore.calendar.verifica-disponibilita") : t("gestore.booking.prenotazione-effettuata")}
+      title={t("gestore.calendar.verifica-disponibilita")}
     >
       {!menu && (
-        <BackLink ref={backRef} to="/gestore/notifiche" locked={locked}>
+        <BackLink to="/gestore/notifiche" locked={locked}>
           {t("gestore.calendar.torna-alle-notifiche")}
         </BackLink>
       )}
@@ -197,12 +147,12 @@ function DetailDialog({ onClose, onFinish, ...detail }: DetailProps & { onClose:
   );
 }
 
-/** Dettaglio di una notifica sopra il Calendario: `?verifica=<id>` o `?prenotazione=<id>`. Con `dialog` sta in un dialog modale; `onFinish` chiude il dialog e poi mostra il messaggio. */
-export function NotificationDetail({ verifica, prenotazione, onTarget, dialog, onClose, onFinish }: DetailProps & { dialog?: boolean; onClose?: () => void; onFinish?: (message: string) => void }) {
+/** Dettaglio di una notifica sopra il Calendario: `?verifica=<id>`. Con `dialog` sta in un dialog modale; `onFinish` chiude il dialog e poi mostra il messaggio. */
+export function NotificationDetail({ verifica, onTarget, dialog, onClose, onFinish }: DetailProps & { dialog?: boolean; onClose?: () => void; onFinish?: (message: string) => void }) {
   const t = useCopy();
   const toast = useToast();
   const navigate = useNavigate();
-  if (dialog) return <DetailDialog verifica={verifica} prenotazione={prenotazione} onTarget={onTarget} onClose={onClose ?? (() => {})} onFinish={onFinish ?? (() => {})} />;
+  if (dialog) return <DetailDialog verifica={verifica} onTarget={onTarget} onClose={onClose ?? (() => {})} onFinish={onFinish ?? (() => {})} />;
   // card: si torna alle notifiche e il messaggio si vede subito
   const outcome = (o: CheckOutcome) => {
     navigate("/gestore/notifiche", { replace: true });
@@ -211,7 +161,7 @@ export function NotificationDetail({ verifica, prenotazione, onTarget, dialog, o
   return (
     <>
       <BackLink to="/gestore/notifiche">{t("gestore.calendar.torna-alle-notifiche")}</BackLink>
-      {content({ verifica, prenotazione, onTarget }, outcome)}
+      {content({ verifica, onTarget }, outcome)}
     </>
   );
 }

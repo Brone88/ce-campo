@@ -548,7 +548,6 @@ export const app = {
   "gestore.move.oldSlot.noteRequired": "Scrivi una nota.", // TODO(copy:app) — #103
   "gestore.move.oldSlot.openInfo": "{agentName} potrà prenotare l'orario attuale subito dopo lo spostamento.", // TODO(copy:app) — #103
   "gestore.move.oldSlot.summary": "Orario attuale, se il giocatore accetta", // TODO(copy:app) — #103
-  "gestore.calendar.prenotazione-confermata": "Prenotazione confermata · {name}", // TODO(copy:app)
 
   // Pagine legali (bozza, in attesa di revisione legale)
   "legal.consent.terms": "termini", // TODO(copy:app)
