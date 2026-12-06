@@ -2504,8 +2504,7 @@ describe("chiusura della struttura (Trello #82)", () => {
           const { unmount } = renderApp(<GestoreCalendar />, { route: week });
           const name = (hh: string) => new RegExp(`Gio 12 ${hh}`);
           fireEvent.click(await screen.findByRole("button", { name: name("08:00") }));
-          // una prenotazione si sceglie per intero con un tocco solo; un secondo tocco la toglierebbe
-          if (!href.includes("/prenotazioni/")) fireEvent.click(await screen.findByRole("button", { name: name("09:00") }));
+          // una prenotazione o un evento si sceglie per intero con un tocco solo; un secondo tocco lo toglierebbe
           expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
           expect(visualizza()).toHaveAttribute("href", href);
           unmount();
@@ -2518,7 +2517,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       stubFetch(handler({ events: [ev], cells: { "2026-11-12T07": { state: "EXTERNAL_BUSY", ids: [ev.id] }, "2026-11-13T07": { state: "EXTERNAL_BUSY", ids: [ev.id] } } }));
       renderApp(<GestoreCalendar />, { route: week });
       fireEvent.click(await screen.findByRole("button", { name: /Ven 13 08:00/ }));
-      fireEvent.click(await thu("08:00"));
+      expect(await thu("08:00")).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
       expect(visualizza()).toHaveAttribute("href", `/gestore/eventi/${ev.id}?campo=${uuid(3)}&giorno=2026-11-12`);
     });
@@ -2559,15 +2558,32 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(b).toHaveAttribute("aria-pressed", "false");
     });
 
-    test("due celle di un evento esterno: una alla volta, come prima", async () => {
+    test("le celle di un evento esterno, di una chiusura o di uno spostamento in attesa si scelgono e si tolgono per intero", async () => {
       const ev = eventAt("2026-11-12", { id: uuid(32), kind: "busy", source: "gestore" });
-      stubFetch(handler({ events: [ev], cells: { "2026-11-12T07": { state: "EXTERNAL_BUSY", ids: [ev.id] }, "2026-11-12T08": { state: "EXTERNAL_BUSY", ids: [ev.id] } } }));
-      renderApp(<GestoreCalendar />, { route: week });
-      const a = await thu("08:00");
-      const b = await thu("09:00");
-      fireEvent.click(a);
-      expect(a).toHaveAttribute("aria-pressed", "true");
-      expect(b).toHaveAttribute("aria-pressed", "false");
+      const closed = eventAt("2026-11-12", { id: uuid(35) });
+      const hold = eventAt("2026-11-12", { id: uuid(33), kind: "busy", source: "move_hold", bookingId: uuid(9) });
+      const cases: Array<Record<string, { state: string; ids?: string[]; moveHold?: { bookingId: string; requestedBy: string } }>> = [
+        { "2026-11-12T07": { state: "EXTERNAL_BUSY", ids: [ev.id] }, "2026-11-12T08": { state: "EXTERNAL_BUSY", ids: [ev.id] } },
+        { "2026-11-12T07": { state: "CLOSED", ids: [closed.id] }, "2026-11-12T08": { state: "CLOSED", ids: [closed.id] } },
+        {
+          "2026-11-12T07": { state: "EXTERNAL_BUSY", ids: [hold.id], moveHold: { bookingId: uuid(9), requestedBy: "gestore" } },
+          "2026-11-12T08": { state: "EXTERNAL_BUSY", ids: [hold.id], moveHold: { bookingId: uuid(9), requestedBy: "gestore" } },
+        },
+      ];
+      for (const cells of cases) {
+        stubFetch(handler({ events: [ev, closed, hold], cells }));
+        const { unmount } = renderApp(<GestoreCalendar />, { route: week });
+        const a = await thu("08:00");
+        const b = await thu("09:00");
+        fireEvent.click(a);
+        expect(a).toHaveAttribute("aria-pressed", "true");
+        expect(b).toHaveAttribute("aria-pressed", "true");
+        expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+        fireEvent.click(b);
+        expect(a).toHaveAttribute("aria-pressed", "false");
+        expect(b).toHaveAttribute("aria-pressed", "false");
+        unmount();
+      }
     });
 
     test("la prenotazione non porta con sé il suo blocco di spostamento", async () => {

@@ -192,14 +192,24 @@ export function GestoreCalendar() {
     }
     const states: Record<string, CellState> = {};
     const moveKeys = new Map<string, MoveBy>();
-    // le celle di una stessa prenotazione si scelgono insieme (non chiusure, eventi esterni o blocchi di spostamento)
-    const bookingKeys = new Map<string, string[]>();
-    const bookingOf = new Map<string, string>();
+    // le celle di uno stesso evento si scelgono insieme: prenotazione, occupazione esterna, chiusura, spostamento in attesa
+    // (l'evento è quello che apre «Visualizza»; ogni occorrenza di una ricorrenza è un evento a sé)
+    const groupKeys = new Map<string, string[]>();
+    const groupOf = new Map<string, string>();
+    const events = cal.data?.externalEvents ?? [];
     for (const [k, s] of slotByKey) {
       states[k] = slotCellState(s);
-      if ((states[k] === "service" || states[k] === "conflict") && s.bookingId) {
-        bookingKeys.set(s.bookingId, [...(bookingKeys.get(s.bookingId) ?? []), k]);
-        bookingOf.set(k, s.bookingId);
+      const own = s.externalEventIds.flatMap((id) => events.find((e) => e.id === id) ?? []);
+      const st = states[k];
+      const g =
+        (st === "service" || st === "conflict") && s.bookingId ? `b:${s.bookingId}`
+        : st === "closed" ? (own.find((e) => e.kind === "closed" && e.source !== "move_hold")?.id ?? null)
+        : st === "external" ? (own.find((e) => e.source !== "move_hold")?.id ?? s.externalEventIds[0] ?? null)
+        : st === "move" && s.moveHold ? `m:${s.moveHold.bookingId}`
+        : null;
+      if (g) {
+        groupKeys.set(g, [...(groupKeys.get(g) ?? []), k]);
+        groupOf.set(k, g);
       }
       if (s.movePending && s.state === "BOOKED") moveKeys.set(k, s.movePending);
     }
@@ -237,20 +247,20 @@ export function GestoreCalendar() {
     }
     for (const [d, info] of dayInfo) info.slots = (daySlots.get(d) ?? []).sort((a, b) => a.from.localeCompare(b.from));
     for (const [d, info] of dayInfo) info.wideClosed = (liveCount.get(d) ?? 0) > 0 && liveCount.get(d) === (wideCount.get(d) ?? 0);
-    return { slotByKey, states, moveKeys, bookingKeys, bookingOf, columns, rows, dayInfo, ended, wideKeys };
+    return { slotByKey, states, moveKeys, groupKeys, groupOf, columns, rows, dayInfo, ended, wideKeys };
   }, [cal.data, tz, from, t]);
 
-  // scegliere o togliere una cella di una prenotazione sceglie o toglie tutte le sue celle
-  // la selezione che si vede: ogni prenotazione con una cella scelta è scelta per intero, anche dopo un aggiornamento dei dati; i giorni interi non tengono celle proprie
+  // scegliere o togliere una cella di un evento (prenotazione, occupazione, chiusura, spostamento) sceglie o toglie tutte le sue celle
+  // la selezione che si vede: ogni evento con una cella scelta è scelto per intero, anche dopo un aggiornamento dei dati; i giorni interi non tengono celle proprie
   const selectedFull = useMemo(() => {
     const out = new Set(selected);
-    for (const keys of grid.bookingKeys.values()) if (keys.some((k) => selected.has(k))) keys.forEach((k) => out.add(k));
+    for (const keys of grid.groupKeys.values()) if (keys.some((k) => selected.has(k))) keys.forEach((k) => out.add(k));
     for (const k of out) if (selectedDays.has(k.split("|")[0]!)) out.delete(k);
     return out;
   }, [selected, grid, selectedDays]);
   const changeSelection = (next: ReadonlySet<string>) => {
     const out = new Set(next);
-    for (const keys of grid.bookingKeys.values()) {
+    for (const keys of grid.groupKeys.values()) {
       if (keys.some((k) => selectedFull.has(k) && !next.has(k))) keys.forEach((k) => out.delete(k));
       else if (keys.some((k) => !selectedFull.has(k) && next.has(k))) keys.filter((k) => !selectedDays.has(k.split("|")[0]!)).forEach((k) => out.add(k));
     }
@@ -305,8 +315,8 @@ export function GestoreCalendar() {
     const d = key.split("|")[0]!;
     const pick = picks.get(d);
     if (!slot || !pick || grid.ended.has(key)) return;
-    // una prenotazione si esclude o si rimette per intero, nelle sue celle di quel giorno ancora in corso
-    const group = (grid.bookingKeys.get(grid.bookingOf.get(key) ?? "") ?? [key]).filter((k) => k.startsWith(`${d}|`) && !grid.ended.has(k));
+    // un evento si esclude o si rimette per intero, nelle sue celle di quel giorno ancora in corso
+    const group = (grid.groupKeys.get(grid.groupOf.get(key) ?? "") ?? [key]).filter((k) => k.startsWith(`${d}|`) && !grid.ended.has(k));
     const cells = group.map((k) => grid.slotByKey.get(k)!).map((s) => ({ from: s.startAt, to: s.endAt }));
     const excluded = pick.excluded.some((e) => cells.some((c) => overlaps(e, c)))
       ? pick.excluded.filter((e) => !cells.some((c) => overlaps(e, c)))
