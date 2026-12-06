@@ -179,12 +179,12 @@ Se la prenotazione è valida, il gestore **non deve fare nulla**. Non serve puls
 
 ### 7.1 Attivazione
 
-Canali gestore: calendario web (pulsante «Segna disponibile» sugli slot scelti, «Apri una ricorrenza» per una ricorrenza), chat dell'app, WhatsApp, Telegram (`preview_open_slots` e `open_slots`) e telefono (`open-slots`). Nessuna delega: uno stato solo, «Disponibile» (D44).
+Canali gestore: calendario web (pulsante «Segna disponibile» sugli slot scelti, «Nuova ricorrenza» per una ricorrenza), chat dell'app, WhatsApp, Telegram (`preview_open_slots` e `open_slots`) e telefono (`open-slots`). Nessuna delega: uno stato solo, «Disponibile» (D44).
 
 Esempio: «{agentName}, domani apri il campo 7 dalle 18 alle 22:30». L'agente risolve struttura/campo/data/fascia, **mostra la fascia e «N slot da segnare disponibili»** (per una ricorrenza anche «Esclusi: n · …», solo i conteggi), **elenca le prenotazioni che verrebbero annullate** (codice, campo, giorno, orario; al telefono campo, giorno, orario) e chiede conferma; scrive solo dopo il «sì» riconosciuto (D43). Dopo la proposta il gestore può rispondere «sì», «sì, ma lascia le prenotazioni» (si segnano disponibili gli altri slot e quelle restano valide) o «no» (nulla cambia).
 
 - **Sovrascrive** (`overwrite`, un solo giorno): chiusure, occupazioni, slot da verificare e prenotazioni. Le prenotazioni si annullano solo con il codice dell'anteprima (`previewToken`): se cambiano tra l'anteprima e la conferma, 409 `preview_changed` e nuova anteprima, senza consumare la chiave. Il giocatore riceve l'annullamento con «Motivo: Decisione della struttura».
-- **Una ricorrenza non sovrascrive mai** (massimo 400 giorni): salta slot occupati, chiusi o prenotati.
+- **Una ricorrenza di apertura non sovrascrive mai** (massimo 400 giorni): salta slot occupati, chiusi o prenotati. Le ricorrenze di occupazione e di chiusura (D48) si fanno solo dal portale e annullano le prenotazioni solo con una scelta esplicita.
 - Gli slot tenuti da uno spostamento in attesa e quelli già iniziati si saltano in silenzio.
 - Sul web, senza prenotazioni tra gli slot, li segna subito disponibili con il toast «Slot disponibili»; con prenotazioni chiede «Sei sicuro? Ci sono dei campi prenotati tra gli slot selezionati.» e annulla solo quelle dell'anteprima.
 - Per fermare le prenotazioni su un orario disponibile si registra un'occupazione o una chiusura. Non c'è più revoca, né «Riprendi controllo», né un modo di rimettere uno slot «Da verificare».
@@ -194,7 +194,7 @@ Esempio: «{agentName}, domani apri il campo 7 dalle 18 alle 22:30». L'agente r
 ### 7.2 Azioni sul calendario
 
 - Vista settimana per campo; sette stati distinguibili: da verificare, «✓ Disponibile», occupato, prenotato, chiuso, conflitto, spostamento in attesa.
-- Comandi «Segna disponibile» (singolo slot, selezione multipla, intervallo) e «Apri una ricorrenza»; togliere una chiusura o un'occupazione, o accorciarla dal dettaglio, rende Disponibili gli slot liberati (con avviso prima della conferma).
+- Comandi «Segna disponibile» (singolo slot, selezione multipla, intervallo) e «Nuova ricorrenza»; togliere una chiusura o un'occupazione, o accorciarla dal dettaglio, rende Disponibili gli slot liberati (con avviso prima della conferma).
 - Log delle modifiche, origine della prenotazione (C'è Campo / esterna), ricerca e correzione, canale preferito del gestore.
 - Gli stessi comandi sono eseguibili via linguaggio naturale, con conferma esplicita.
 

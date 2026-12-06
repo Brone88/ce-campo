@@ -182,7 +182,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 - **Route PWA:** /gestore (chat)
 - **Regola:** 03 §3
-- **Backend:** DELETE /api/gestore/external-events/:id
+- **Backend:** DELETE /api/gestore/external-events/:id (per una ricorrenza anche `?series=from`, UC 33, D48)
 
 - 01 / Una disdetta, un nuovo spazio.
 - 02 / Campo di nuovo disponibile
@@ -343,13 +343,25 @@ Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33,
 - 01 / Segna disponibile
 - 02 / Slot disponibili
 
-## UC 33 · Gestore · Apri una ricorrenza
+## UC 33 · Gestore · Nuova ricorrenza
 
 - **Route PWA:** /gestore/calendario/ricorrenza
-- **Regola:** 03 §6, D44 (non sovrascrive, massimo 400 giorni)
-- **Backend:** POST /api/gestore/delegations/preview|{recurring}
+- **Regola:** 03 §6 e §3.2, D44 (Disponibile: non sovrascrive, massimo 400 giorni), D48 (occupazione e chiusura)
+- **Backend:** POST /api/gestore/delegations/preview|{recurring} (Disponibile); POST /api/gestore/recurring-events/preview e POST /api/gestore/recurring-events (Occupazione esterna, Chiusura; 201 `{seriesId, created, cancelledBookingIds, preview}`)
+- **Link:** nel Calendario «Nuova ricorrenza» (ex «Apri una ricorrenza»)
+- **Tipo** (prima di «Campo», predefinito «Disponibile»): «Cosa succede in questi orari?» con «Disponibile», «Occupazione esterna», «Chiusura»; InfoTip della scelta
+- **Occupazione esterna:** Campo, Giorni, Orario, Periodo, Eccezioni, «Nota (facoltativo)» (segnaposto «Scuola calcio»)
+- **Chiusura:** come sopra, più «Che cosa chiudi?» («Solo {campo}» / «Tutta la struttura», solo con più campi, con InfoTip) e «Motivo (facoltativo)» (segnaposto «Ferie», InfoTip «Può comparire come motivo ai giocatori che cercano questo orario.»)
+- **Invio:** «Controlla le occorrenze» per ogni tipo
+- **Riepilogo ricorrenza (Occupazione, Chiusura):** «Occorrenze nel periodo» («{n} giorni · {da}–{a}»), «Occorrenze da segnare occupate» / «… chiuse» (con «Tutta la struttura»: «Su tutti i campi della struttura»), «Saltate» con i soli motivi non zero («Date escluse», «Già passate», «Già occupate o chiuse», «Spostamento in corso», «Con prenotazioni»); InfoTip «La ricorrenza non si rinnova da sola. Puoi toglierla dal dettaglio di una occorrenza.»
+- **Prenotazioni:** elenco «Prenotazioni in questi orari» (solo se ce ne sono), scelta «Cosa fai con queste prenotazioni?»: «Salta questi orari» (predefinita) / «Annulla le prenotazioni»; con la seconda un avviso «Sei sicuro? …» (occupazione: con il motivo «Decisione della struttura»; chiusura: senza motivo nell'avviso). 409 `preview_changed`: «Le prenotazioni sono cambiate. Conferma di nuovo.»
+- **Bottoni:** «Conferma ricorrenza» (disabilitato se nulla è incluso), «Modifica eccezioni»
+- **Toast:** «Ricorrenza salvata.» · «Ricorrenza salvata. 1 prenotazione annullata.» · «Ricorrenza salvata. {n} prenotazioni annullate.»
+- **Errori:** «Nessuna occorrenza da segnare.» (`nothing_to_set`), periodo oltre 400 giorni (`period_too_long`)
+- **Dettaglio evento di una ricorrenza** (vedi anche UC 19): badge «Ricorrenza»; «Quali occorrenze?» «Solo questa» (predefinita) / «Da questa in poi» (InfoTip «Le occorrenze già passate restano nel calendario.»), nella card di rilascio e nel dialog di riapertura; bottoni «Libera da questa in poi» / «Rendi disponibile da questa in poi»; esito «Occorrenze liberate» / «Occorrenze di nuovo disponibili». Backend: DELETE /api/gestore/external-events/:id?open=1&series=from, POST /api/gestore/closures/reopen `{series: "from", seriesId}`
+- **Fuori scope:** ricorrenze di occupazione o chiusura da chat e voce
 
-- 01 / Apri una ricorrenza
+- 01 / Nuova ricorrenza
 - 02 / Riepilogo ricorrenza
 
 ## UC 34 · Gestore · Canali verificati e fallback
