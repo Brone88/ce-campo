@@ -71,6 +71,7 @@ import { cleanEventNote } from "../../domain/external";
 import { pendingPlayerMoveRequestsFor } from "../../domain/change-requests";
 import { photoUrlOf } from "../../storage/field-photos";
 import { liveCandidates, wantedCandidates } from "../../domain/slots";
+import { anchoredGridForDay, gridTimesOf, loadAnchors, onGrid, type Anchor, type GridTimes } from "../../domain/grid";
 import { requireRole } from "../../http/auth";
 import { buildChannels, buildMe, setPrimaryChannel } from "../../http/me";
 import type { AppOptions } from "../../http/options";
@@ -385,6 +386,36 @@ export function gestoreRouter(opts: AppOptions): Router {
       });
       poolOf.set(x.c.id, new Set(pool.map((p) => p.fieldId)));
     }
+    // `onGrid` (solo verifiche in attesa): l'intervallo e' uno slot (non un ritaglio) della griglia ancorata di ogni campo in gioco.
+    // Per campo: gli orari una volta, le ancore una volta sola sull'arco delle sue verifiche, poi la griglia in memoria.
+    const pending = rows.filter((x) => x.c.status === "CHECKING");
+    const fieldsOf = (x: (typeof rows)[number]) => {
+      const mine = cands.filter((k) => k.checkId === x.c.id);
+      const live = mine.filter((k) => k.droppedAt == null);
+      return x.c.fieldId ? [x.c.fieldId] : (live.length ? live : mine).map((k) => k.fieldId);
+    };
+    const span = new Map<string, { from: Date; to: Date }>();
+    for (const x of pending) {
+      for (const f of fieldsOf(x)) {
+        const cur = span.get(f);
+        span.set(f, { from: cur && cur.from < x.c.startAt ? cur.from : x.c.startAt, to: cur && cur.to > x.c.endAt ? cur.to : x.c.endAt });
+      }
+    }
+    const gridOfField = new Map<string, { times: GridTimes; anchors: Anchor[] }>();
+    const nowGrid = new Date();
+    for (const [f, w] of span) {
+      const times = await gridTimesOf(db, f);
+      gridOfField.set(f, { times, anchors: await loadAnchors(db, f, new Date(+w.from - 26 * 3600_000), new Date(+w.to + 26 * 3600_000)) });
+    }
+    const onGridByCheck = new Map<string, boolean>();
+    for (const x of pending) {
+      const ok = fieldsOf(x).every((f) => {
+        const g = gridOfField.get(f)!;
+        const lc = utcToLocal(x.c.startAt, g.times.timezone);
+        return onGrid(anchoredGridForDay({ year: lc.year, month: lc.month, day: lc.day }, g.times, g.anchors, nowGrid), x.c.startAt, x.c.endAt);
+      });
+      onGridByCheck.set(x.c.id, ok);
+    }
     // Domanda anonima: nessun dato del giocatore (docs/03 §2).
     return rows.map((x) => ({
         id: x.c.id,
@@ -400,6 +431,7 @@ export function gestoreRouter(opts: AppOptions): Router {
         endAt: x.c.endAt.toISOString(),
         requestedAt: x.c.requestedAt.toISOString(),
         answer: x.c.answer,
+        ...(onGridByCheck.has(x.c.id) ? { onGrid: onGridByCheck.get(x.c.id) } : {}),
       }));
   }
 
@@ -571,6 +603,8 @@ export function gestoreRouter(opts: AppOptions): Router {
       fieldId: v.fieldId,
       structureId: v.structureId,
       timezone: v.timezone,
+      openingTime: v.openingTime,
+      closingTime: v.closingTime,
       slots: v.slots.map((x) => ({ ...x, startAt: x.startAt.toISOString(), endAt: x.endAt.toISOString() })),
       externalEvents: v.externalEvents.map((e) => ({ id: e.id, fieldId: e.fieldId, startAt: e.startAt.toISOString(), endAt: e.endAt.toISOString(), kind: e.kind, note: cleanEventNote(e.source, e.note), source: e.source, seriesId: e.seriesId ?? null, ...(v.moveHolds[e.id] ? { bookingId: v.moveHolds[e.id]!.bookingId } : {}), structureWide: flags.get(e.id)?.structureWide ?? false, wholeDay: flags.get(e.id)?.wholeDay ?? false })),
     });
@@ -579,12 +613,12 @@ export function gestoreRouter(opts: AppOptions): Router {
   /* ───────── Deleghe ───────── */
 
   function toSpec(b: ReturnType<typeof DelegationSpecSchema.parse>): { spec: DelegationSpec; fieldId?: string } {
-    if (b.kind === "single") return { spec: { kind: "single", fieldId: b.fieldId, startAt: new Date(b.startAt) }, fieldId: b.fieldId };
+    if (b.kind === "single") return { spec: { kind: "single", fieldId: b.fieldId, startAt: new Date(b.startAt), ...(b.endAt ? { endAt: new Date(b.endAt) } : {}) }, fieldId: b.fieldId };
     if (b.kind === "multi") {
       return {
         spec: {
           kind: "multi",
-          slots: b.slots?.map((s) => ({ fieldId: s.fieldId, startAt: new Date(s.startAt) })),
+          slots: b.slots?.map((s) => ({ fieldId: s.fieldId, startAt: new Date(s.startAt), ...(s.endAt ? { endAt: new Date(s.endAt) } : {}) })),
           fieldId: b.fieldId,
           from: b.from ? new Date(b.from) : undefined,
           to: b.to ? new Date(b.to) : undefined,

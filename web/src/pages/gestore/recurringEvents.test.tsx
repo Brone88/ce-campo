@@ -235,7 +235,7 @@ describe("dettaglio di una occorrenza di ricorrenza", () => {
     stubFetch((url, init) => {
       if (url.includes("/api/me")) return me;
       if (url.includes("/api/gestore/structure")) return { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
-      if (url.includes("/api/gestore/calendar")) return { fieldId: FIELD, structureId: uuid(2), timezone: "Europe/Rome", slots: [], externalEvents: [ev] };
+      if (url.includes("/api/gestore/calendar")) return { fieldId: FIELD, structureId: uuid(2), timezone: "Europe/Rome", openingTime: "14:00", closingTime: "23:00", slots: [], externalEvents: [ev] };
       return extra?.(url, init);
     });
   const open = (ev: { id: string }) => renderAt(<Route path="/gestore/eventi/:id" element={<GestoreEventDetail />} />, `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12`);

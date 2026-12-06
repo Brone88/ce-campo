@@ -393,6 +393,8 @@ export const GestoreCheckSchema = z.object({
       endAt: iso,
       requestedAt: iso,
       answer: z.enum(["yes", "no"]).nullable(),
+      /** L'intervallo e' uno slot di griglia (non un ritaglio) di ogni campo in gioco; le versioni vecchie lo omettono. */
+      onGrid: z.boolean().optional(),
 });
 export type GestoreCheck = z.infer<typeof GestoreCheckSchema>;
 export const GestoreChecksResponseSchema = z.object({
@@ -454,10 +456,15 @@ export const CalendarResponseSchema = z.object({
   fieldId: z.string(),
   structureId: z.string(),
   timezone: z.string(),
+  /** Orari di gioco della struttura (HH:MM). Un server vecchio li omette. */
+  openingTime: z.string().optional(),
+  closingTime: z.string().optional(),
   slots: z.array(
     z.object({
       startAt: iso,
       endAt: iso,
+      /** Avanzo della griglia ancorata piu' corto di 90': non si apre ne' si prenota. */
+      remnant: z.literal(true).optional(),
       state: z.union([z.enum(SLOT_STATES), z.literal("BOOKED"), z.literal("CONFLICT_REPORTED")]),
       symbol: z.string(),
       labelKey: z.string(),

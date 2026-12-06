@@ -7,7 +7,7 @@ import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ApiError, createApiClient } from "@cecampo/shared";
 import { setDomainConfig } from "../../src/domain/config";
-import { recordExternalEvent, requestMove } from "../../src/domain";
+import { recordExternalEvent, removeExternalEvent, requestMove } from "../../src/domain";
 import { db, schema } from "../../src/db/client";
 import { eq } from "drizzle-orm";
 import { World, bookingOfSearch, delegate, migrateOnce, plus, resetConfig, search, slot } from "../domain/helpers";
@@ -529,12 +529,16 @@ describe("API: calendario con le richieste di spostamento (Trello #108)", () => 
     expect(slotAt(c, x.start)).toMatchObject({ state: "BOOKED", movePending: "player" });
     expect(slotAt(c, x.start)).not.toHaveProperty("moveHold"); // prenotazione vince
     expect(slotAt(c, late)).toMatchObject({ state: "EXTERNAL_BUSY", moveHold: { bookingId: x.b.id } });
-    // un'occupazione vera nello stesso slot, fuori dall'intervallo del blocco: il blocco non fa piu' stato a se'
+    // un'occupazione vera dopo il blocco (22:00-23:00): Trello #117, e' un'ancora e fa uno slot a se' (22:00-23:00) senza moveHold;
+    // quello che resta dello slot del blocco (21:30-22:00) e' un ritaglio che mantiene il suo stato e il suo moveHold
     const ext = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: plus(to, 90), to: plus(late, 90), actor: gestoreActor(x.s.gestoreId) });
     expect(ext.status).toBe("applied");
     c = await cal(x, x.start);
-    expect(slotAt(c, late)).toMatchObject({ state: "EXTERNAL_BUSY" });
-    expect(slotAt(c, late)).not.toHaveProperty("moveHold");
+    expect(slotAt(c, plus(to, 90))).toMatchObject({ state: "EXTERNAL_BUSY" });
+    expect(slotAt(c, plus(to, 90))).not.toHaveProperty("moveHold");
+    expect(slotAt(c, late)).toMatchObject({ state: "EXTERNAL_BUSY", remnant: true, moveHold: { bookingId: x.b.id } });
+    // tolta l'occupazione la griglia torna com'era: la chiusura (che non e' un'ancora) cade nello slot del blocco
+    expect((await removeExternalEvent(ext.eventId!, gestoreActor(x.s.gestoreId))).status).toBe("applied");
     // la chiusura vince su tutto
     const closed = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: plus(to, 90), to: plus(late, 90), kind: "closed", actor: gestoreActor(x.s.gestoreId) });
     expect(closed.status).toBe("applied");

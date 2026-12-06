@@ -9,7 +9,7 @@ import { and, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
-import { gridForDay } from "./calendar";
+import { dayBounds, legacyGridEnd } from "./grid";
 import { evaluateOptionTx } from "./availability";
 import type { Actor, CommandResult } from "./commands";
 import { closeOp, openOp } from "./metering";
@@ -99,11 +99,10 @@ export function splitDays(r: ClosureRange, st: ClosureStructureTimes): ClosureRa
   return out;
 }
 
-/** Il giorno `YYYY-MM-DD` dall'apertura alla chiusura della struttura (primo inizio, ultima fine della griglia). */
+/** Il giorno `YYYY-MM-DD` dall'apertura alla chiusura della struttura (anche il ritaglio finale, Trello #117). */
 export function dayRange(date: string, structure: { openingTime: string; closingTime: string; timezone: string }): ClosureRange | null {
-  const grid = gridForDay(parseYMD(date), structure.openingTime, structure.closingTime, structure.timezone);
-  if (grid.length === 0) return null;
-  return { from: grid[0]!.start, to: grid[grid.length - 1]!.end };
+  const b = dayBounds(parseYMD(date), structure);
+  return b ? { from: b.open, to: b.close } : null;
 }
 
 export interface ClosureStructureTimes {
@@ -122,7 +121,11 @@ const lastDayOf = (r: ClosureRange, st: ClosureStructureTimes) => localDate(new 
 export function isWholeDay(r: ClosureRange, st: ClosureStructureTimes): boolean {
   const first = dayRange(localDate(r.from, st.timezone), st);
   const last = dayRange(lastDayOf(r, st), st);
-  return !!first && !!last && first.from.getTime() === r.from.getTime() && last.to.getTime() === r.to.getTime();
+  if (!first || !last || first.from.getTime() !== r.from.getTime()) return false;
+  if (last.to.getTime() === r.to.getTime()) return true;
+  // chiusure salvate prima della griglia ancorata: finivano alla fine dell'ultimo slot da 90' dall'apertura
+  const old = legacyGridEnd(parseYMD(lastDayOf(r, st)), st);
+  return !!old && old.getTime() === r.to.getTime();
 }
 
 /**

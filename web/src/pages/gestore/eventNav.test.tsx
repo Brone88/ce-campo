@@ -113,7 +113,7 @@ function setup(opts: Setup = {}) {
     if (url.pathname === "/api/gestore/calendar") {
       calendarUrls.push(url);
       if (opts.calendarStatus) return json({ error: "boom" }, opts.calendarStatus);
-      return json({ fieldId: url.searchParams.get("fieldId"), structureId: url.searchParams.get("structureId"), timezone: opts.tz ?? "Europe/Rome", slots: [], externalEvents: opts.events ?? [] });
+      return json({ fieldId: url.searchParams.get("fieldId"), structureId: url.searchParams.get("structureId"), timezone: opts.tz ?? "Europe/Rome", openingTime: "14:00", closingTime: "23:00", slots: [], externalEvents: opts.events ?? [] });
     }
     return json({ error: "not_found" }, 404);
   });

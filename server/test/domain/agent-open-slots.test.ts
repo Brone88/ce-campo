@@ -266,14 +266,16 @@ describe.skipIf(!hasDb)("«Segna disponibile» dall'agente (Trello #103, fase 4)
     it("4. sopra una chiusura e un'occupazione: gli slot scelti si aprono, il resto dell'evento resta, nessuna lista", async () => {
       const x = await scene(channel);
       await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(x.d, 17), to: slot(x.d, 21, 30), actor: gestoreActor(x.s.gestoreId) });
-      const { r, out } = await x.propose();
-      expect(out).toMatchObject({ status: "confirmation_requested", included: 2 });
+      // Trello #117: l'occupazione e' uno slot ancora di 4 ore e mezza: una fascia che ne taglia solo una parte non apre niente
+      expect((await x.propose()).out).toMatchObject({ status: "nothing_to_open" });
+      // la fascia che la contiene per intero la apre come un solo slot, senza lasciare resti dell'evento
+      const { r, out } = await x.propose(x.range("17:00", "21:30"));
+      expect(out).toMatchObject({ status: "confirmation_requested", included: 1 });
       expect(out.bookings_to_cancel).toBeUndefined();
       expect(textsOf(r).join("\n")).not.toContain("prenotazion");
       await x.yes(r);
-      expect((await slotsOf(x.f.id)).filter((q) => q.state === "VERIFIED_FREE")).toHaveLength(2);
-      const evs = (await eventsOf(x.f.id)).filter((e) => !e.releasedAt);
-      expect(evs.map((e) => [e.startAt, e.endAt])).toEqual([[slot(x.d, 17), slot(x.d, 18, 30)]]);
+      expect((await slotsOf(x.f.id)).filter((q) => q.state === "VERIFIED_FREE")).toHaveLength(1);
+      expect((await eventsOf(x.f.id)).filter((e) => !e.releasedAt)).toEqual([]);
 
       const y = await scene(channel);
       await closeStructure({ structureId: y.s.id, ranges: [{ from: slot(y.d, 14), to: slot(y.d, 23) }], actor: gestoreActor(y.s.gestoreId) });

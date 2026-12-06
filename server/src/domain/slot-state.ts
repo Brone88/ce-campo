@@ -7,7 +7,6 @@
 import { and, eq, gt, inArray, isNull, lt, ne } from "drizzle-orm";
 import type { SlotState } from "@cecampo/shared";
 import { schema } from "../db/client";
-import { gridForDay } from "./calendar";
 import { dayBounds, fieldGrid, gridTimesOf, onGrid, type DaySlot, type GridTimes } from "./grid";
 import {
   ACTIVE_BOOKING,
@@ -31,14 +30,6 @@ const { bookings, availabilityChecks, availabilityCheckFields, searchOptions, se
 const HOLD_SOURCE = "move_hold";
 
 export { gridTimesOf, type GridTimes };
-
-/** [start,end) e' esattamente uno slot della griglia del giorno locale di `start`. */
-export function isGridSlot(st: GridTimes, start: Date, end: Date): boolean {
-  const d = utcToLocal(start, st.timezone);
-  return gridForDay({ year: d.year, month: d.month, day: d.day }, st.openingTime, st.closingTime, st.timezone).some(
-    (g) => g.start.getTime() === start.getTime() && g.end.getTime() === end.getTime(),
-  );
-}
 
 export const isOpenState = (s: SlotState): boolean => s === "VERIFIED_FREE" || s === "DELEGATED_FREE";
 

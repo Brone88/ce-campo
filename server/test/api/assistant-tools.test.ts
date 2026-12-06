@@ -1683,7 +1683,8 @@ describe("open-slots (Trello #103, fase 4): «Segna disponibile» a voce", () =>
     expect(await rowsOpen()).toBe(0);
     await x.ask();
     expect((await x.ask({ confirm: true })).body).toMatchObject({ ok: true });
-    expect(await rowsOpen()).toBe(2);
+    // Trello #117: l'occupazione di 3 ore e' uno slot ancora solo: si riapre come una riga sola
+    expect(await rowsOpen()).toBe(1);
     expect(await liveEvents()).toBe(0);
     // occupa -> apri -> occupa: la seconda occupazione non e' un duplicato della prima
     const b2 = await busy();

@@ -331,25 +331,29 @@ describe("calendario: dettaglio notifica", () => {
     expect(await screen.findByText("PAGINA NOTIFICHE")).toBeInTheDocument();
   });
 
-  describe("testo della domanda: slot di griglia o orario fuori griglia (#103)", () => {
-    const circolo = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: 41, lng: 12, coordinatesVerified: true, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, geocoded: true };
-    const withStructure = (c: unknown): Handler => (url, init) =>
-      url.includes("/api/gestore/structure") ? { structure: circolo, fields: [], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } } : feed([c])(url, init);
-    const onGrid = "Il campo è libero? Con il sì resta disponibile: AgenteProva può prenotarlo anche più avanti.";
-    const offGrid = "Il campo è libero? Il sì vale solo per questo orario.";
+  describe("testo della domanda: slot di griglia o orario fuori griglia (#103, #117)", () => {
+    // la griglia e' ancorata alle prenotazioni: lo dice il server con `onGrid`, il web non la ricalcola
+    const onGridText = "Il campo è libero? Con il sì resta disponibile: AgenteProva può prenotarlo anche più avanti.";
+    const offGridText = "Il campo è libero? Il sì vale solo per questo orario.";
 
-    test("20:00–21:30 con apertura alle 08:00 è uno slot: testo «resta disponibile»", async () => {
-      stubFetch(withStructure(check));
+    test("onGrid true: testo «resta disponibile»", async () => {
+      stubFetch(feed([{ ...check, onGrid: true }]));
       renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}`, notifiche: true });
-      expect(await screen.findByText(onGrid)).toBeInTheDocument();
-      await waitFor(() => expect(screen.queryByText(offGrid)).toBeNull());
+      expect(await screen.findByText(onGridText)).toBeInTheDocument();
+      expect(screen.queryByText(offGridText)).toBeNull();
     });
 
-    test("21:00–22:30 non è uno slot: testo «vale solo per questo orario»", async () => {
-      stubFetch(withStructure({ ...check, startAt: "2026-11-12T20:00:00.000Z", endAt: "2026-11-12T21:30:00.000Z" }));
+    test("onGrid assente (server vecchio): testo «resta disponibile»", async () => {
+      stubFetch(feed([check]));
       renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}`, notifiche: true });
-      expect(await screen.findByText(offGrid)).toBeInTheDocument();
-      expect(screen.queryByText(onGrid)).toBeNull();
+      expect(await screen.findByText(onGridText)).toBeInTheDocument();
+    });
+
+    test("onGrid false: testo «vale solo per questo orario»", async () => {
+      stubFetch(feed([{ ...check, onGrid: false }]));
+      renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}`, notifiche: true });
+      expect(await screen.findByText(offGridText)).toBeInTheDocument();
+      expect(screen.queryByText(onGridText)).toBeNull();
     });
   });
 
@@ -1218,7 +1222,7 @@ describe("calendario: il blocco di una richiesta di spostamento non si libera (T
     stubFetch((url) => {
       if (url.includes("/api/me")) return me("gestore");
       if (url.includes("/api/gestore/structure")) return { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
-      if (url.includes("/api/gestore/calendar")) return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", slots: [], externalEvents: [hold] };
+      if (url.includes("/api/gestore/calendar")) return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", openingTime: "14:00", closingTime: "23:00", slots: [], externalEvents: [hold] };
       return undefined;
     });
     renderApp(<GestoreEventDetail />, { route: `/eventi/${hold.id}?campo=${uuid(3)}&giorno=2026-11-11`, path: "/eventi/:id" });
@@ -1710,7 +1714,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         const custom = cells[`${day}T${a}`]; slots.push({ startAt: `${day}T${a}:00:00.000Z`, endAt: `${day}T${b}:00:00.000Z`, state: custom?.state ?? (closed ? "CLOSED" : "VERIFIED_FREE"), symbol: "", labelKey: "", checking: false, externalEventIds: custom?.ids ?? (closed ? [closedEvent.id] : []), ...(custom?.booking ? { bookingId: custom.booking } : {}), ...(custom?.moveHold ? { moveHold: custom.moveHold } : {}), ...(custom?.movePending ? { movePending: custom.movePending } : {}) });
       }
     }
-    return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", slots, externalEvents: events };
+    return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", openingTime: "14:00", closingTime: "23:00", slots, externalEvents: events };
   };
   const booking9 = { id: uuid(9), code: "CC-9", fieldName: "Campo 1", startAt: "2026-11-11T18:00:00.000Z", endAt: "2026-11-11T19:30:00.000Z" };
 
@@ -4073,7 +4077,7 @@ describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
   const feed = (checks: () => unknown[], extra?: Handler): Handler => (url, init) => {
     if (url.includes("/api/me")) return me("gestore");
     if (url.includes("/api/gestore/structure")) return { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
-    if (url.includes("/api/gestore/calendar")) return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", slots: [], externalEvents: [] };
+    if (url.includes("/api/gestore/calendar")) return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", openingTime: "14:00", closingTime: "23:00", slots: [], externalEvents: [] };
     const out = extra?.(url, init);
     if (out !== undefined) return out;
     const one = oneCheck(url, checks() as Array<{ id: string }>);

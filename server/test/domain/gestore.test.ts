@@ -487,7 +487,8 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     await delegate(s, f.id, t(17));
     const pb = await w.player({ order: [f.id], auto: true });
     await search(pb.id, t(17));
-    await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: t(18, 30), to: t(19, 15), actor });
+    // Trello #117: un'occupazione di 90' lascia la griglia com'e' (una di 45' ne sposterebbe gli slot: e' un'ancora)
+    await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: t(18, 30), to: t(20), actor });
     await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: t(20), to: t(21), kind: "closed", actor });
     await delegate(s, f.id, t(21, 30));
     const pc = await w.player({ order: [f.id], auto: true });

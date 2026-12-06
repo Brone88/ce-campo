@@ -162,7 +162,7 @@ describe("overwrite", () => {
     expect(flags.get(other[0]!.id)?.structureWide).toBe(false);
   });
 
-  it("4. over an occupation covering two slots, one selected: the rest stays, the slot opens and a waiting option is offered and booked", async () => {
+  it("4. over an occupation (one anchor slot of 3 hours): the whole slot opens, the event is released and a waiting option is offered and booked", async () => {
     const s = await w.structure();
     const f1 = await w.field(s.id);
     const s2 = await w.structure();
@@ -175,10 +175,10 @@ describe("overwrite", () => {
     const sr = await search(p.id, b);
     const [o1] = await db.select().from(schema.searchOptions).where(and(eq(schema.searchOptions.searchId, sr.id), eq(schema.searchOptions.fieldId, f1.id)));
     expect(o1!.state).toBe("external");
-    expect((await openSlots(s.id, single(f1.id, b), actor, { overwrite: true })).status).toBe("applied");
-    const rest = await activeEvents(f1.id);
-    expect(rest).toHaveLength(1);
-    expect([rest[0]!.startAt.getTime(), rest[0]!.endAt.getTime()]).toEqual([a.getTime(), b.getTime()]);
+    // Trello #117: l'occupazione 20:00-23:00 e' uno slot ancora solo: non se ne apre una parte (21:30 non e' un inizio di slot)
+    expect(await openSlots(s.id, single(f1.id, b), actor, { overwrite: true })).toEqual({ status: "rejected", reason: "not_on_grid" });
+    expect((await openSlots(s.id, single(f1.id, a), actor, { overwrite: true })).status).toBe("applied");
+    expect(await activeEvents(f1.id)).toHaveLength(0);
     const booking = await bookingOfSearch(sr.id);
     expect(booking).toMatchObject({ fieldId: f1.id, status: "BOOKED" });
   });
@@ -213,10 +213,11 @@ describe("overwrite", () => {
     expect(await stateAt(x.f.id, x.start)).toBe("VERIFIED_FREE");
   });
 
-  it("5b. a booking across two grid slots, one selected: cancelled whole, only the selected slot opens", async () => {
+  it("5b. a booking is itself an anchor slot: cancelled whole and its slot opens; the slot after it stays closed to opening and unopened", async () => {
     const x = await oneField();
-    const a = slot(18, 15, 30);
-    const b = slot(18, 17);
+    // Trello #117: la prenotazione 16:15-17:45 e' essa stessa uno slot ancora; lo slot dopo (17:45-19:15) non si apre
+    const a = slot(18, 16, 15);
+    const b = slot(18, 17, 45);
     const bk = await insertBooking(w, x.s, x.f.id, slot(18, 16, 15));
     const pv = await prev(x.s.id, single(x.f.id, a), { overwrite: true });
     expect(pv.bookings).toBe(1);
@@ -224,7 +225,8 @@ describe("overwrite", () => {
     expect(r).toMatchObject({ status: "applied", cancelledBookingIds: [bk.id] });
     expect(await statusOf(bk.id)).toBe("CANCELLED");
     expect(await stateAt(x.f.id, a)).toBe("VERIFIED_FREE");
-    expect(await stateAt(x.f.id, b)).not.toBe("VERIFIED_FREE");
+    // dopo l'apertura la griglia e' cambiata (niente ancora): lo slot dopo la prenotazione non e' mai stato aperto, nemmeno per copertura
+    expect(await rowOf(x.f.id, b)).toBeUndefined();
     expect(await outbox({ kind: "player.conflict", bookingId: bk.id })).toHaveLength(1);
   });
 

@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { schema } from "../../src/db/client";
 import { answerCheck } from "../../src/domain";
-import { search } from "../domain/helpers";
+import { insertBooking, search } from "../domain/helpers";
 import { moveCheckSlot } from "../domain/check-fixtures";
 import { as, checkFor, closeDb, db, slot, World } from "./helpers";
 
@@ -64,6 +64,21 @@ describe("GET /api/gestore/checks and /checks/:id", () => {
     expect((await as(s.gestoreId).get(`/api/gestore/checks/${randomUUID()}`)).status).toBe(404);
     expect((await as(other.gestoreId).get(`/api/gestore/checks/${check.id}`)).status).toBe(403);
     expect((await as(s.gestoreId).get("/api/gestore/checks/not-a-uuid")).status).toBe(404);
+  });
+});
+
+describe("onGrid nelle verifiche (Trello #117)", () => {
+  it("true su uno slot della griglia ancorata, false su un ritaglio o su un orario fuori griglia; la griglia segue la prenotazione delle 18:00", async () => {
+    const w = new World();
+    const s = await w.structure();
+    const f = await w.field(s.id);
+    await insertBooking(w, s, f.id, slot(405, 18));
+    // 15:00-16:30 e' uno slot della griglia ancorata (non lo sarebbe dall'apertura); 15:30-17:00 no
+    await search((await w.player({ order: [f.id] })).id, slot(405, 15));
+    await search((await w.player({ order: [f.id] })).id, slot(405, 15, 30));
+    const list = (await as(s.gestoreId).get("/api/gestore/checks")).body.checks as Array<{ startAt: string; onGrid?: boolean }>;
+    expect(list.find((c) => c.startAt === slot(405, 15).toISOString())?.onGrid).toBe(true);
+    expect(list.find((c) => c.startAt === slot(405, 15, 30).toISOString())?.onGrid).toBe(false);
   });
 });
 

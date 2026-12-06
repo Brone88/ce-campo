@@ -599,6 +599,7 @@ export function adminStructuresRouter(opts: AppOptions): Router {
             state: sl.state,
             checking: sl.checking,
             symbol: sl.symbol,
+            ...(sl.remnant ? { remnant: true } : {}),
             source: row?.source ?? (sl.bookingId ? "booking" : sl.externalEventIds.length ? "external_event" : null),
             declaredAt: row?.declaredAt?.toISOString() ?? null,
             version: row?.version ?? null,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { localToUtc, utcToLocal, isoWeekday, addDays } from "../../src/domain/time";
-import { gridForDay } from "../../src/domain/calendar";
+import { anchoredGridForDay } from "../../src/domain/grid";
 
 describe("Europe/Rome time helpers (DST-correct)", () => {
   it("converts winter and summer wall-clock times", () => {
@@ -42,7 +42,7 @@ describe("Europe/Rome time helpers (DST-correct)", () => {
       { year: 2026, month: 10, day: 25 },
       { year: 2026, month: 6, day: 10 },
     ]) {
-      const grid = gridForDay(day);
+      const grid = anchoredGridForDay(day, { openingTime: "14:00", closingTime: "23:00", timezone: "Europe/Rome" }, [], new Date());
       expect(grid).toHaveLength(6);
       expect(utcToLocal(grid[0]!.start)).toMatchObject({ hour: 14, minute: 0 });
       expect(utcToLocal(grid[5]!.end)).toMatchObject({ hour: 23, minute: 0 });

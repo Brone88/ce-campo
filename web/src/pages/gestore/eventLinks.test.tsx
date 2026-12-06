@@ -86,7 +86,7 @@ const gestoreApi =
     if (url.includes("/api/gestore/calendar")) {
       if (opts.hang) return new Promise<Response>(() => {});
       const events = typeof opts.events === "function" ? opts.events() : (opts.events ?? []);
-      return { fieldId: FIELD, structureId: uuid(2), timezone: "Europe/Rome", slots: [], externalEvents: events };
+      return { fieldId: FIELD, structureId: uuid(2), timezone: "Europe/Rome", openingTime: "14:00", closingTime: "23:00", slots: [], externalEvents: events };
     }
     return opts.extra?.(url, init);
   };

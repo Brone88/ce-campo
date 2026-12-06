@@ -378,3 +378,13 @@ describe("loadAnchors / fieldGrid (DB)", () => {
     });
   });
 });
+
+describe("scarto fra l'orologio del DB e quello dell'applicazione (Trello #117)", () => {
+  it("un'ancora con knownFrom di poco dopo now e' nota adesso; una davvero futura no", () => {
+    const now = at(10);
+    const skewed = anchor(at(18), at(19, 30), { bookingId: "b", knownFrom: new Date(+now + 20) });
+    expect(fmt(anchoredGridForDay(DAY, T, [skewed], now))).toEqual(fmt(segment(bounds().open, bounds().close, [skewed])));
+    const future = anchor(at(18), at(19, 30), { bookingId: "b", knownFrom: new Date(+now + 3600_000) });
+    expect(fmt(anchoredGridForDay(DAY, T, [future], now))).toEqual(fmt(segment(bounds().open, bounds().close, [])));
+  });
+});

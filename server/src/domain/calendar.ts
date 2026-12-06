@@ -1,11 +1,12 @@
-/** Calendar read model for the gestore (docs/03 §6): 90-minute grid, 7 display states, overlays. */
+/** Calendar read model for the gestore (docs/03 §6): anchored 90-minute grid (Trello #117), 7 display states, overlays. */
 import { and, asc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import type { SlotState } from "@cecampo/shared";
 import { db, schema } from "../db/client";
-import { SLOT_MINUTES, domainConfig } from "./config";
+import { domainConfig } from "./config";
+import { anchoredGridForDay, loadAnchors } from "./grid";
 import { MOVE_HOLD_SOURCE } from "./external";
-import { ACTIVE_BOOKING, covers } from "./slots";
-import { addDays, addMinutes, isoWeekday, localToUtc, overlaps, parseHHMM, utcToLocal, ymd } from "./time";
+import { ACTIVE_BOOKING, openByRows } from "./slots";
+import { addDays, overlaps, utcToLocal, ymd } from "./time";
 
 const { structures, bookings, externalEvents, slotStates, availabilityChecks, availabilityCheckFields, fields, changeRequests } = schema;
 
@@ -22,37 +23,14 @@ export const CALENDAR_LABELS: Record<Exclude<CalendarState, "CHECKING">, { symbo
   CONFLICT_REPORTED: { symbol: "!", key: "conflict" },
 };
 
-export interface GridSlot {
-  start: Date;
-  end: Date;
-}
-
-/** 90-minute slots from opening to closing (default 14:00-23:00) for one local calendar day. */
-export function gridForDay(
-  day: { year: number; month: number; day: number },
-  openingTime = "14:00",
-  closingTime = "23:00",
-  tz: string = domainConfig.timezone,
-): GridSlot[] {
-  const o = parseHHMM(openingTime);
-  const cl = parseHHMM(closingTime);
-  const closeUtc = localToUtc(day.year, day.month, day.day, cl.hour, cl.minute, tz);
-  const out: GridSlot[] = [];
-  let start = localToUtc(day.year, day.month, day.day, o.hour, o.minute, tz);
-  while (addMinutes(start, SLOT_MINUTES) <= closeUtc) {
-    const end = addMinutes(start, SLOT_MINUTES);
-    out.push({ start, end });
-    start = end;
-  }
-  return out;
-}
-
 export interface CalendarSlot {
   startAt: Date;
   endAt: Date;
   state: CalendarState;
   symbol: string;
   labelKey: string;
+  /** Avanzo della griglia ancorata piu' corto di 90': non si apre ne' si prenota, ma lo stato calcolato (chiuso, occupato) resta. */
+  remnant?: true;
   /** A verification is in progress (state is UNKNOWN until the answer). */
   checking: boolean;
   bookingId?: string;
@@ -72,6 +50,9 @@ export interface CalendarView {
   fieldId: string;
   structureId: string;
   timezone: string;
+  /** Orari di gioco della struttura (HH:MM): l'asse del giorno va da qui a qui. */
+  openingTime: string;
+  closingTime: string;
   slots: CalendarSlot[];
   bookings: Array<typeof bookings.$inferSelect>;
   externalEvents: Array<typeof externalEvents.$inferSelect>;
@@ -80,14 +61,15 @@ export interface CalendarView {
 }
 
 /** Grid + overlays for `fieldId` between the instants `from` (inclusive) and `to` (exclusive). */
-export async function getCalendar(structureId: string, fieldId: string, from: Date, to: Date): Promise<CalendarView> {
+export async function getCalendar(structureId: string, fieldId: string, from: Date, to: Date, now: Date = new Date()): Promise<CalendarView> {
   const [st] = await db.select().from(structures).where(eq(structures.id, structureId));
   if (!st) throw new Error("structure not found");
   const [f] = await db.select().from(fields).where(and(eq(fields.id, fieldId), eq(fields.structureId, structureId)));
   if (!f) throw new Error("field not in structure");
   const tz = st.timezone || domainConfig.timezone;
 
-  const [bs, evs, rows, checks] = await Promise.all([
+  const times = { openingTime: st.openingTime, closingTime: st.closingTime, timezone: tz };
+  const [bs, evs, rows, checks, anchors] = await Promise.all([
     db
       .select()
       .from(bookings)
@@ -117,7 +99,7 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
       .from(slotStates)
       .where(and(eq(slotStates.fieldId, fieldId), lt(slotStates.startAt, to), gt(slotStates.endAt, from))),
     db
-      .select({ startAt: availabilityChecks.startAt })
+      .select({ startAt: availabilityChecks.startAt, endAt: availabilityChecks.endAt })
       .from(availabilityCheckFields)
       .innerJoin(availabilityChecks, eq(availabilityChecks.id, availabilityCheckFields.checkId))
       .where(
@@ -129,6 +111,8 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
           gt(availabilityChecks.endAt, from),
         ),
       ),
+    // le ancore del giorno si leggono una volta sola, con 26 ore di margine (un giorno locale puo' durare 25 ore)
+    loadAnchors(db, fieldId, new Date(from.getTime() - 26 * 3600_000), new Date(to.getTime() + 26 * 3600_000)),
   ]);
 
   // blocchi di spostamento (id → richiesta) e prenotazioni con una richiesta in attesa
@@ -156,20 +140,18 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
   const last = utcToLocal(new Date(to.getTime() - 1), tz);
   const lastKey = ymd(last);
   for (let guard = 0; guard < 400; guard++) {
-    for (const g of gridForDay(day, st.openingTime, st.closingTime, tz)) {
+    for (const g of anchoredGridForDay(day, times, anchors, now)) {
       if (!(g.start < to && g.end > from)) continue;
-      const booking = bs.find((b) => overlaps(g.start, g.end, b.startAt, b.endAt));
+      // lo slot ancora porta la sua prenotazione; per gli altri (chiusure, blocchi, occupazione arrivata dopo che lo slot era passato) si sovrappone
+      const booking = g.anchor?.bookingId ? bs.find((b) => b.id === g.anchor!.bookingId) : bs.find((b) => overlaps(g.start, g.end, b.startAt, b.endAt));
       const evsHere = evs.filter((e) => overlaps(g.start, g.end, e.startAt, e.endAt));
-      const row = rows.find((r) => r.startAt.getTime() === g.start.getTime() && r.endAt.getTime() === g.end.getTime());
-      const checking = checks.some((c) => c.startAt.getTime() === g.start.getTime());
+      const checking = checks.some((c) => c.startAt.getTime() === g.start.getTime() && c.endAt.getTime() === g.end.getTime());
       let state: CalendarState = "UNKNOWN";
       if (booking) state = booking.status === "CONFLICT_REPORTED" ? "CONFLICT_REPORTED" : "BOOKED";
       else if (evsHere.some((e) => e.kind === "closed")) state = "CLOSED";
       else if (evsHere.length > 0) state = "EXTERNAL_BUSY";
-      // «Aperto» è VERIFIED_FREE: una riga DELEGATED_FREE di prima della migrazione si legge come aperta
-      else if (row?.state === "DELEGATED_FREE" || row?.state === "VERIFIED_FREE") state = "VERIFIED_FREE";
-      // aperto anche per copertura: le righe aperte che si toccano coprono lo slot per intero (stessa regola di `slotInfo`)
-      else if (row?.state !== "EXTERNAL_BUSY" && row?.state !== "CLOSED" && covers(rows, g.start, g.end)) state = "VERIFIED_FREE";
+      // «Aperto» e' VERIFIED_FREE (anche una riga DELEGATED_FREE di prima della migrazione), per riga esatta o per copertura: stessa regola di `slotInfo`
+      else if (openByRows(rows, g.start, g.end)) state = "VERIFIED_FREE";
       const label = CALENDAR_LABELS[state as Exclude<CalendarState, "CHECKING">];
       // due richieste con il blocco nello stesso slot: se ne segnala solo la prima (accettabile)
       const holdHere = state === "EXTERNAL_BUSY" && evsHere.every((e) => e.source === MOVE_HOLD_SOURCE) ? moveHolds[evsHere[0]!.id] : undefined;
@@ -180,6 +162,7 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
         state,
         symbol: label.symbol,
         labelKey: label.key,
+        ...(g.remnant ? { remnant: true as const } : {}),
         checking: checking && state === "UNKNOWN",
         bookingId: booking?.id,
         bookingCode: booking?.code,
@@ -192,14 +175,13 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
     if (ymd(day) >= lastKey) break;
     day = addDays(day, 1);
   }
-  void isoWeekday;
-  return { fieldId, structureId, timezone: tz, slots, bookings: bs, externalEvents: evs, moveHolds };
+  return { fieldId, structureId, timezone: tz, openingTime: st.openingTime, closingTime: st.closingTime, slots, bookings: bs, externalEvents: evs, moveHolds };
 }
 
 export interface FieldCalendar {
   field: { id: string; name: string; structureId: string };
   timezone: string;
-  /** Only the grid slots overlapping [from, to): the grid is 90 minutes, so the edges may stick out. */
+  /** Only the real grid slots overlapping [from, to), remnants («ritagli») left out: the edges may stick out. */
   slots: CalendarSlot[];
 }
 
@@ -216,7 +198,7 @@ export async function fieldsCalendar(
   for (const f of fs) {
     const { from, to } = rangeOf(f);
     const cal = await getCalendar(f.structureId, f.id, from, to);
-    out.push({ field: f, timezone: cal.timezone, slots: cal.slots.filter((s) => s.startAt < to && s.endAt > from) });
+    out.push({ field: f, timezone: cal.timezone, slots: cal.slots.filter((s) => !s.remnant && s.startAt < to && s.endAt > from) });
   }
   return out;
 }

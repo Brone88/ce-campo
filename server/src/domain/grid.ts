@@ -66,6 +66,17 @@ export function dayBounds(day: YMD, t: GridTimes): { open: Date; close: Date } |
   return close > open ? { open, close } : null;
 }
 
+/**
+ * Fine dell'ultimo slot della vecchia griglia semplice (da 90' dall'apertura, senza ancore) del giorno: serve solo a riconoscere
+ * le chiusure «giorno intero» salvate prima della griglia ancorata, che finivano li' e non alla chiusura.
+ */
+export function legacyGridEnd(day: YMD, t: GridTimes): Date | null {
+  const b = dayBounds(day, t);
+  if (!b) return null;
+  const n = Math.floor((+b.close - +b.open) / (SLOT_MINUTES * 60_000));
+  return n > 0 ? addMinutes(b.open, n * SLOT_MINUTES) : null;
+}
+
 const strictOverlap = (aS: Date, aE: Date, bS: Date, bE: Date) => aS < bE && bS < aE;
 
 /**
@@ -127,6 +138,14 @@ export function segment(floor: Date, close: Date, anchors: Anchor[]): DaySlot[] 
   return out;
 }
 
+/**
+ * `createdAt` e' il `now()` del DB, `now` della griglia l'orologio dell'applicazione: se il DB e' avanti di qualche decina di
+ * millisecondi (o secondi) una prenotazione appena scritta ha `knownFrom` dopo `now` e, finche' l'orologio non la raggiunge,
+ * la griglia la ignorerebbe. Un'ancora che esiste non puo' essere nel futuro della sua creazione: uno scarto entro questa
+ * tolleranza si riporta a `now` (arriva «adesso»: gli slot gia' iniziati restano dove sono).
+ */
+const CLOCK_SKEW_MS = 10_000;
+
 const knownAt = (a: Anchor, t: Date) => a.knownFrom <= t && (a.knownUntil === null || a.knownUntil > t);
 
 /**
@@ -140,7 +159,9 @@ export function anchoredGridForDay(day: YMD, t: GridTimes, anchors: Anchor[], no
   const b = dayBounds(day, t);
   if (!b) return [];
   const { open, close } = b;
-  const mine = anchors.filter((a) => strictOverlap(a.start, a.end, open, close));
+  const mine = anchors
+    .filter((a) => strictOverlap(a.start, a.end, open, close))
+    .map((a) => (a.knownFrom > now && +a.knownFrom - +now <= CLOCK_SKEW_MS ? { ...a, knownFrom: now } : a));
   const base = now < open ? now : open;
   let grid = segment(open, close, mine.filter((a) => knownAt(a, base)));
 

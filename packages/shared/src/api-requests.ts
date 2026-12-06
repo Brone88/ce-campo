@@ -286,11 +286,11 @@ const delegationBase = {
   previewToken: z.string().min(1).max(128).optional(),
 };
 export const DelegationSpecSchema = z.discriminatedUnion("kind", [
-  z.object({ ...delegationBase, kind: z.literal("single"), fieldId: uuid, startAt: iso }),
+  z.object({ ...delegationBase, kind: z.literal("single"), fieldId: uuid, startAt: iso, /** Fine dello slot: se c'e', deve coincidere con la griglia ancorata (altrimenti `not_on_grid`). */ endAt: iso.optional() }),
   z.object({
     ...delegationBase,
     kind: z.literal("multi"),
-    slots: z.array(z.object({ fieldId: uuid, startAt: iso })).max(500).optional(),
+    slots: z.array(z.object({ fieldId: uuid, startAt: iso, endAt: iso.optional() })).max(500).optional(),
     fieldId: uuid.optional(),
     from: iso.optional(),
     to: iso.optional(),

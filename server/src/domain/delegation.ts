@@ -12,15 +12,14 @@ import { canActOnStructure } from "./access";
 import type { Actor, CommandResult } from "./commands";
 import { arbitrateCoveredTx } from "./arbitration";
 import { evaluateOptionTx } from "./availability";
-import { gridForDay } from "./calendar";
+import { fieldGrid, loadAnchors, slotStartingAt, type DaySlot } from "./grid";
 import { pendingTargetFields } from "./change-requests";
-import { SLOT_MS } from "./config";
 import { OPEN_CANCEL_DETAILS, openConflict } from "./conflict";
 import { mergeRanges, subtractRanges, type ClosureRange } from "./closure";
 import { markBusy, MOVE_HOLD_SOURCE, releaseInTx } from "./external";
 import { closeOp, openOp } from "./metering";
 import { bookedOn, bookingsToken, overwriteGate, type PreviewBooking } from "./overwrite";
-import { cancelCoveredChecks, isGridSlot, reopenOptionsInTx } from "./slot-state";
+import { cancelCoveredChecks, reopenOptionsInTx } from "./slot-state";
 import {
   ACTIVE_BOOKING,
   overlappingEvents,
@@ -29,17 +28,16 @@ import {
   type ExternalEventRow,
 } from "./slots";
 import { MAX_PERIOD_MS, recurrenceDays } from "./recurrence";
-import { addDays, localToUtc, utcToLocal } from "./time";
 import { audit, claimKey, lockFields, readKeyResponse, runTx, storeKeyResponse, type Tx } from "./tx";
 
 const { fields, structures, bookings } = schema;
 
 export type DelegationSpec =
-  | { kind: "single"; fieldId: string; startAt: Date }
+  | { kind: "single"; fieldId: string; startAt: Date; /** Se c'e', deve coincidere con la fine dello slot di griglia. */ endAt?: Date }
   | {
       kind: "multi" | "multiple";
       /** Either explicit slots... */
-      slots?: Array<{ fieldId: string; startAt: Date }>;
+      slots?: Array<{ fieldId: string; startAt: Date; endAt?: Date }>;
       /** ...or a range on one field (the grid slots fully inside it). */
       fieldId?: string;
       from?: Date;
@@ -65,6 +63,8 @@ export interface PreviewSlot {
   endAt: Date;
   status: "included" | "excluded";
   reason?: ExclusionReason;
+  /** Solo dentro `openSlots`: un ritaglio (mai nell'anteprima ne' nelle risposte). */
+  remnant?: true;
 }
 
 export interface DelegationPreview {
@@ -102,6 +102,8 @@ interface Candidate {
   start: Date;
   end: Date;
   forcedReason?: ExclusionReason;
+  /** Ritaglio della griglia (< 90') dentro un intervallo o una ricorrenza: si scrive aperto ma non si conta ne' si mostra. */
+  remnant?: true;
 }
 
 type StructureRow = typeof structures.$inferSelect;
@@ -109,29 +111,61 @@ type StructureRow = typeof structures.$inferSelect;
 /** Ambito della chiave di idempotenza. */
 const KEY_SCOPE = "openSlots";
 
-/** Gli slot scelti, sempre della griglia della struttura: niente orari fuori griglia, niente periodi oltre 400 giorni. */
-async function expand(structureId: string, spec: DelegationSpec): Promise<{ cands: Candidate[]; st: StructureRow } | { error: string }> {
-  const [st] = await db.select().from(structures).where(eq(structures.id, structureId));
+/** Campi toccati dallo spec: servono a prendere i lock PRIMA di leggere la griglia (che dipende da prenotazioni e occupazioni). */
+function specFieldIds(spec: DelegationSpec): string[] {
+  if (spec.kind === "single" || spec.kind === "recurring") return [spec.fieldId];
+  if (spec.slots) return [...new Set(spec.slots.map((s) => s.fieldId))];
+  return spec.fieldId ? [spec.fieldId] : [];
+}
+
+const GRID_MARGIN_MS = 26 * 3600_000;
+
+/**
+ * Gli slot scelti, sempre della griglia ANCORATA del campo (Trello #117): niente orari fuori griglia ne' ritagli, niente periodi
+ * oltre 400 giorni. Uno slot ancora (prenotazione o occupazione) si apre di qualunque lunghezza. Va chiamata sotto il lock dei
+ * campi (scrittura) o con `db` (anteprima): la griglia cambia con le prenotazioni.
+ */
+async function expand(q: Pick<Tx, "select">, structureId: string, spec: DelegationSpec, now: Date): Promise<{ cands: Candidate[]; st: StructureRow } | { error: string }> {
+  const [st] = await q.select().from(structures).where(eq(structures.id, structureId));
   if (!st) return { error: "structure_not_found" };
-  const tz = st.timezone;
-  const mine = await db.select({ id: fields.id }).from(fields).where(eq(fields.structureId, structureId));
+  const mine = await q.select({ id: fields.id }).from(fields).where(eq(fields.structureId, structureId));
   const own = new Set(mine.map((f) => f.id));
   const check = (id: string) => own.has(id);
+  const times = { openingTime: st.openingTime, closingTime: st.closingTime, timezone: st.timezone };
+
+  /** Slot della griglia ancorata del campo che toccano [from, to): le ancore si leggono una volta sola. */
+  const gridOf = async (fieldId: string, from: Date, to: Date) => {
+    const anchors = await loadAnchors(q, fieldId, new Date(+from - GRID_MARGIN_MS), new Date(+to + GRID_MARGIN_MS));
+    return fieldGrid(q, fieldId, from, to, { now, times, anchors });
+  };
+  /** Lo slot che inizia a `start`: deve esistere, non essere un ritaglio e, se c'e', finire a `endAt`. */
+  const pick = (grid: DaySlot[], start: Date, endAt?: Date): Date | undefined => {
+    const slot = slotStartingAt(grid, start);
+    if (!slot || slot.remnant) return undefined;
+    if (endAt && +endAt !== +slot.end) return undefined;
+    return slot.end;
+  };
 
   if (spec.kind === "single") {
     if (!check(spec.fieldId)) return { error: "field_not_in_structure" };
-    const end = new Date(spec.startAt.getTime() + SLOT_MS);
-    if (!isGridSlot(st, spec.startAt, end)) return { error: "not_on_grid" };
+    const end = pick(await gridOf(spec.fieldId, spec.startAt, new Date(+spec.startAt + 1)), spec.startAt, spec.endAt);
+    if (!end) return { error: "not_on_grid" };
     return { cands: [{ fieldId: spec.fieldId, start: spec.startAt, end }], st };
   }
   if (spec.kind === "multi" || spec.kind === "multiple") {
     if (spec.slots) {
       for (const s of spec.slots) if (!check(s.fieldId)) return { error: "field_not_in_structure" };
+      // una griglia per campo, sull'arco di tutti i suoi slot
+      const grids = new Map<string, DaySlot[]>();
+      for (const fid of new Set(spec.slots.map((s) => s.fieldId))) {
+        const starts = spec.slots.filter((s) => s.fieldId === fid).map((s) => +s.startAt);
+        grids.set(fid, await gridOf(fid, new Date(Math.min(...starts)), new Date(Math.max(...starts) + 1)));
+      }
       const seen = new Set<string>();
       const out: Candidate[] = [];
       for (const s of spec.slots) {
-        const end = new Date(s.startAt.getTime() + SLOT_MS);
-        if (!isGridSlot(st, s.startAt, end)) return { error: "not_on_grid" };
+        const end = pick(grids.get(s.fieldId)!, s.startAt, s.endAt);
+        if (!end) return { error: "not_on_grid" };
         const key = `${s.fieldId}|${s.startAt.getTime()}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -142,30 +176,27 @@ async function expand(structureId: string, spec: DelegationSpec): Promise<{ cand
     if (!spec.fieldId || !spec.from || !spec.to || !check(spec.fieldId)) return { error: "field_not_in_structure" };
     const { fieldId: rangeField, from: rangeFrom, to: rangeTo } = spec;
     if (rangeTo.getTime() - rangeFrom.getTime() > MAX_PERIOD_MS) return { error: "period_too_long" };
-    // a range selects the grid slots fully inside it
+    // un intervallo sceglie gli slot di griglia che ci stanno per intero, ritagli compresi
     const out: Candidate[] = [];
-    const d0 = utcToLocal(new Date(rangeFrom.getTime() - 24 * 3600_000), tz);
-    let day = { year: d0.year, month: d0.month, day: d0.day };
-    for (let i = 0; i < 402; i++) {
-      for (const g of gridForDay(day, st.openingTime, st.closingTime, tz)) {
-        if (g.start >= rangeFrom && g.end <= rangeTo) out.push({ fieldId: rangeField, start: g.start, end: g.end });
-      }
-      day = addDays(day, 1);
-      if (localToUtc(day.year, day.month, day.day, 0, 0, tz) > rangeTo) break;
+    for (const g of await gridOf(rangeField, rangeFrom, rangeTo)) {
+      // i ritagli dentro l'intervallo si aprono con gli slot (cosi' la giornata resta Disponibile per copertura quando la griglia cambia)
+      if (g.start >= rangeFrom && g.end <= rangeTo) out.push({ fieldId: rangeField, start: g.start, end: g.end, ...(g.remnant ? { remnant: true as const } : {}) });
     }
     return { cands: out, st };
   }
   // recurring
   if (spec.kind !== "recurring") return { error: "invalid_spec" };
   if (!check(spec.fieldId)) return { error: "field_not_in_structure" };
-  const days = recurrenceDays(spec, tz);
+  const days = recurrenceDays(spec, st.timezone);
   if ("error" in days) return { error: days.error };
   const out: Candidate[] = [];
+  if (days.length === 0) return { cands: out, st };
+  const grid = await gridOf(spec.fieldId, new Date(Math.min(...days.map((d) => +d.start))), new Date(Math.max(...days.map((d) => +d.end))));
   for (const d of days) {
-    // solo slot della griglia dentro la fascia (prima la fascia poteva partire fuori griglia)
-    for (const g of gridForDay(d.day, st.openingTime, st.closingTime, tz)) {
+    // gli slot della griglia ancorata dentro la fascia, ritagli compresi
+    for (const g of grid) {
       if (g.start >= d.start && g.end <= d.end) {
-        out.push({ fieldId: spec.fieldId, start: g.start, end: g.end, forcedReason: d.exception ? "exception" : undefined });
+        out.push({ fieldId: spec.fieldId, start: g.start, end: g.end, forcedReason: d.exception ? "exception" : undefined, ...(g.remnant ? { remnant: true as const } : {}) });
       }
     }
   }
@@ -207,7 +238,7 @@ async function doomedOf(q: Pick<Tx, "select">, cands: Candidate[], now: Date): P
 async function classifyOpen(tx: Tx, cands: Candidate[], now: Date, o: { overwrite: boolean; cancel: Set<string> }): Promise<PreviewSlot[]> {
   const out: PreviewSlot[] = [];
   for (const c of cands) {
-    const base = { fieldId: c.fieldId, startAt: c.start, endAt: c.end };
+    const base = { fieldId: c.fieldId, startAt: c.start, endAt: c.end, ...(c.remnant ? { remnant: true as const } : {}) };
     const exclude = (reason: ExclusionReason) => out.push({ ...base, status: "excluded", reason });
     if (c.forcedReason) {
       exclude(c.forcedReason);
@@ -243,11 +274,15 @@ async function classifyOpen(tx: Tx, cands: Candidate[], now: Date, o: { overwrit
   return out;
 }
 
-const summarize = (slots: PreviewSlot[]): DelegationPreview => ({
-  slots,
-  included: slots.filter((s) => s.status === "included").length,
-  excluded: slots.filter((s) => s.status === "excluded").length,
-});
+/** Elenco e conteggi dei soli slot veri: i ritagli si scrivono ma non si contano ne' si mostrano. */
+const summarize = (all: PreviewSlot[]): DelegationPreview => {
+  const slots = all.filter((s) => !s.remnant);
+  return {
+    slots,
+    included: slots.filter((s) => s.status === "included").length,
+    excluded: slots.filter((s) => s.status === "excluded").length,
+  };
+};
 
 /** «Controlla le occorrenze»: elenca gli slot inclusi/esclusi senza cambiare niente; con `overwrite` anche il codice delle prenotazioni. */
 export async function previewOpenSlots(
@@ -256,7 +291,7 @@ export async function previewOpenSlots(
   opts: { now?: Date; overwrite?: boolean; withBookings?: boolean } = {},
 ): Promise<OpenPreview | { error: string }> {
   const now = opts.now ?? new Date();
-  const ex = await expand(structureId, spec);
+  const ex = await expand(db, structureId, spec, now);
   if ("error" in ex) return ex;
   const overwrite = opts.overwrite === true;
   const doomed = overwrite ? await doomedOf(db, ex.cands, now) : [];
@@ -307,17 +342,18 @@ async function replayOf(tx: Tx, key: string, hash: string): Promise<OpenSlotsRes
  * rifiutata (`preview_*`, `nothing_to_open`) non consuma la chiave.
  */
 export async function openSlots(structureId: string, spec: DelegationSpec, actor: Actor, opts: OpenSlotsOptions = {}): Promise<OpenSlotsResult> {
-  const now = opts.now ?? new Date();
   const overwrite = opts.overwrite === true;
   if (!(await canActOnStructure(actor, structureId))) return { status: "rejected", reason: "forbidden" };
-  const ex = await expand(structureId, spec);
-  if ("error" in ex) return { status: "rejected", reason: ex.error };
-  const { cands, st } = ex;
-  if (cands.length === 0) return { status: "rejected", reason: "nothing_to_open" };
 
-  const fieldIds = [...new Set(cands.map((x) => x.fieldId))];
+  // i lock dei campi si prendono PRIMA di leggere la griglia: dipende da prenotazioni e occupazioni, che i lock serializzano
+  const lockIds = specFieldIds(spec);
+  // i campi citati devono essere della struttura: si controlla prima di prendere i lock
+  if (lockIds.length) {
+    const own = await db.select({ id: fields.id }).from(fields).where(and(inArray(fields.id, lockIds), eq(fields.structureId, structureId)));
+    if (own.length !== lockIds.length) return { status: "rejected", reason: "field_not_in_structure" };
+  }
   // la prenotazione annullata chiude la sua richiesta di spostamento, il cui blocco puo' stare su un altro campo: bloccati insieme
-  const targets = overwrite ? (await Promise.all(fieldIds.map((f) => pendingTargetFields({ fromFieldId: f })))).flat() : [];
+  const targets = overwrite ? (await Promise.all(lockIds.map((f) => pendingTargetFields({ fromFieldId: f })))).flat() : [];
   const hash = createHash("sha256").update(JSON.stringify({ structureId, spec, overwrite, skipBooked: opts.skipBooked === true })).digest("hex");
 
   const op = await openOp("delegation", { structureId, actor });
@@ -329,19 +365,28 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
       toArbitrate = [];
       toEvaluate = [];
       const { tx } = c;
-      await lockFields(tx, [...fieldIds, ...targets]);
+      await lockFields(tx, [...lockIds, ...targets]);
+      // dopo l'attesa dei lock: la griglia e le classificazioni si leggono all'istante in cui si scrive
+      const now = opts.now ?? new Date();
+      // la ripetizione si riconosce PRIMA di leggere la griglia: dopo un'apertura che ha annullato una prenotazione la griglia e' cambiata
       const key = opts.idempotencyKey;
       if (key) {
         const replay = await replayOf(tx, key, hash);
         if (replay) return replay;
       }
+      const ex = await expand(tx, structureId, spec, now);
+      if ("error" in ex) return { status: "rejected", reason: ex.error };
+      const { cands, st } = ex;
+      if (cands.length === 0) return { status: "rejected", reason: "nothing_to_open" };
+      const fieldIds = [...new Set(cands.map((x) => x.fieldId))];
       const doomed = overwrite ? await doomedOf(tx, cands, now) : [];
       const gate = overwriteGate(doomed, { requirePreview: true, previewToken: opts.previewToken, skipBooked: opts.skipBooked });
       if ("reject" in gate) return { status: "rejected", reason: gate.reject };
       const skipped = gate.skip;
       const skippedIds = new Set(skipped.map((b) => b.id));
       const cancel = new Set(doomed.filter((b) => !skippedIds.has(b.id)).map((b) => b.id));
-      const preview = summarize(await classifyOpen(tx, cands, now, { overwrite, cancel }));
+      const classified = await classifyOpen(tx, cands, now, { overwrite, cancel });
+      const preview = summarize(classified);
       if (preview.included === 0) return { status: "rejected", reason: "nothing_to_open", preview };
       if (!(await claimKey(tx, key, KEY_SCOPE))) {
         // perso la corsa con una richiesta identica: la sua risposta e' gia' salvata
@@ -350,7 +395,8 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
       }
 
       const openingId = randomUUID();
-      const included = preview.slots.filter((s) => s.status === "included");
+      // si scrivono anche i ritagli inclusi (non contati): non toccano mai un'ancora che resta, perche' sono fra le ancore
+      const included = classified.filter((s) => s.status === "included");
       const includedOf = (fieldId: string, f?: (s: PreviewSlot) => boolean) => included.filter((s) => s.fieldId === fieldId && (!f || f(s)));
       const cancelledBookingIds: string[] = [];
       const releasedEventIds: string[] = [];

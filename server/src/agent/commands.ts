@@ -1345,7 +1345,7 @@ export async function previewAndProposeOpen(
   const pv = await t.meter.domain(() => previewOpenSlots(field.structureId, built.spec, { overwrite, withBookings: overwrite }));
   if ("error" in pv) {
     if (pv.error === "not_on_grid") {
-      return { status: "not_on_grid", hint: "l'orario non è uno slot del calendario: usa kind multiple con la fascia, oppure leggi gli slot con free_slots_query" };
+      return { status: "not_on_grid", hint: "l'orario non è uno slot del calendario (la griglia segue le prenotazioni e le occupazioni del giorno; i ritagli più corti di 90 minuti non si aprono): leggi gli slot con free_slots_query e usa quello, oppure kind multiple con la fascia" };
     }
     if (pv.error === "period_too_long") {
       t.widgets.push({ type: "info", text: t.c.text.periodTooLong });

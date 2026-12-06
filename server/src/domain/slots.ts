@@ -101,6 +101,16 @@ export function covers(rows: Pick<SlotRow, "state" | "startAt" | "endAt">[], sta
   return reach >= +end;
 }
 
+/**
+ * Le righe `rows` rendono aperto [start,end)? Una riga esatta chiusa o occupata no; altrimenti basta che le righe aperte lo
+ * coprano per intero. E' la regola di `slotInfo`, condivisa col calendario (Trello #117). Pura.
+ */
+export function openByRows(rows: Pick<SlotRow, "state" | "startAt" | "endAt">[], start: Date, end: Date): boolean {
+  const exact = rows.find((r) => +r.startAt === +start && +r.endAt === +end);
+  if (exact?.state === "EXTERNAL_BUSY" || exact?.state === "CLOSED") return false;
+  return covers(rows, start, end);
+}
+
 /** Effective state of the exact slot [start,end) given bookings, external events and slot_states. */
 export async function slotInfo(tx: Tx, fieldId: string, start: Date, end: Date): Promise<SlotInfo> {
   const booking = await overlappingBooking(tx, fieldId, start, end);

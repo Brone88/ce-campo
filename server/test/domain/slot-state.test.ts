@@ -15,7 +15,8 @@ import {
   removeExternalEvent,
   updateExternalEvent,
 } from "../../src/domain";
-import { carveOpenRows, isGridSlot, reopenOptionsInTx } from "../../src/domain/slot-state";
+import { anchoredGridForDay, onGrid } from "../../src/domain/grid";
+import { carveOpenRows, reopenOptionsInTx } from "../../src/domain/slot-state";
 import { cancelChecks, slotInfo, upsertSlot } from "../../src/domain/slots";
 import { lockField, runTx } from "../../src/domain/tx";
 import { localToUtc } from "../../src/domain/time";
@@ -52,14 +53,15 @@ const stateAt = async (fieldId: string, start: Date, end = plus(start, 90)) => (
 const playerActor = (id: string) => ({ userId: id, role: "player" as const, channel: "pwa" as const });
 const cancel = (userId: string, bookingId: string) => cancelBookingByPlayer({ bookingId, userId, actor: playerActor(userId), idempotencyKey: `c-${randomUUID()}` });
 
-describe("isGridSlot", () => {
+describe("onGrid (griglia senza ancore)", () => {
   it("1. on grid, off grid, last slot of the day and the two DST days (Europe/Rome)", () => {
     const at = (y: number, m: number, d: number, h: number, mi = 0) => localToUtc(y, m, d, h, mi, "Europe/Rome");
     for (const [y, m, d] of [[2037, 6, 10], [2037, 3, 29], [2037, 10, 25]] as const) {
-      expect(isGridSlot(TIMES, at(y, m, d, 14), at(y, m, d, 15, 30))).toBe(true);
-      expect(isGridSlot(TIMES, at(y, m, d, 21, 30), at(y, m, d, 23))).toBe(true); // last slot of the day
-      expect(isGridSlot(TIMES, at(y, m, d, 18), at(y, m, d, 19, 30))).toBe(false); // off grid
-      expect(isGridSlot(TIMES, at(y, m, d, 14), at(y, m, d, 15))).toBe(false); // not 90 minutes
+      const grid = anchoredGridForDay({ year: y, month: m, day: d }, TIMES, [], new Date());
+      expect(onGrid(grid, at(y, m, d, 14), at(y, m, d, 15, 30))).toBe(true);
+      expect(onGrid(grid, at(y, m, d, 21, 30), at(y, m, d, 23))).toBe(true); // last slot of the day
+      expect(onGrid(grid, at(y, m, d, 18), at(y, m, d, 19, 30))).toBe(false); // off grid
+      expect(onGrid(grid, at(y, m, d, 14), at(y, m, d, 15))).toBe(false); // not 90 minutes
     }
   });
 });
@@ -427,10 +429,13 @@ describe("Trello #117 fase 2: slot aperti per copertura", () => {
     expect((await infoOf(x.f.id, slot(17, 20), slot(17, 21, 30))).kind).toBe("verified");
     const cal = await getCalendar(x.s.id, x.f.id, slot(17, 14), slot(17, 23));
     const at = (h: number, m = 0) => cal.slots.find((q) => q.startAt.getTime() === slot(17, h, m).getTime())?.state;
+    // Trello #117: griglia ancorata all'occupazione 18:00-19:30: 14:00-15:00r 15:00-16:30 16:30-18:00 [18:00-19:30] 19:30-21:00 21:00-22:30 22:30-23:00r
     expect(at(14)).toBe("VERIFIED_FREE");
-    expect(at(17)).toBe("EXTERNAL_BUSY"); // 17:00-18:30 tocca l'occupazione
-    expect(at(18, 30)).toBe("EXTERNAL_BUSY"); // 18:30-20:00 pure
-    expect(at(21, 30)).toBe("VERIFIED_FREE");
+    expect(at(16, 30)).toBe("VERIFIED_FREE");
+    expect(at(18)).toBe("EXTERNAL_BUSY"); // l'occupazione e' uno slot
+    expect(at(19, 30)).toBe("VERIFIED_FREE");
+    expect(at(21)).toBe("VERIFIED_FREE");
+    expect(at(17)).toBeUndefined(); // 17:00-18:30 non e' piu' uno slot
   });
 
   it("19. una verifica manuale resa superflua dalla copertura si annulla quando il gestore apre il secondo slot (e l'opzione diventa disponibile)", async () => {

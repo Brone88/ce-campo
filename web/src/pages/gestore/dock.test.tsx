@@ -84,7 +84,7 @@ function stubApi(opts: { phone?: boolean; history?: ReturnType<typeof msg>[]; se
     // struttura e calendario veri solo se il test li chiede: gli altri test li hanno sempre avuti in 404
     if (opts.calendar && url.includes("/api/gestore/structure")) return json({ structure: STRUCTURE, fields: [FIELD_ROW], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } });
     if (opts.calendar && url.includes("/api/gestore/calendar")) {
-      const reply = (r: "ok" | "fail") => (r === "ok" ? json({ fieldId: FIELD, structureId: uuid(2), timezone: "Europe/Rome", slots: [], externalEvents: opts.calendar!.events }) : new Response(JSON.stringify({ error: "boom" }), { status: 500 }));
+      const reply = (r: "ok" | "fail") => (r === "ok" ? json({ fieldId: FIELD, structureId: uuid(2), timezone: "Europe/Rome", openingTime: "14:00", closingTime: "23:00", slots: [], externalEvents: opts.calendar!.events }) : new Response(JSON.stringify({ error: "boom" }), { status: 500 }));
       if (!opts.calendar.held) return reply("ok");
       return new Promise<Response>((resolve) => state.calendars.push({ url, resolve: (r = "ok") => resolve(reply(r)) }));
     }
