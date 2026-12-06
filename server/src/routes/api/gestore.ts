@@ -25,6 +25,7 @@ import {
   PhoneOtpVerifySchema,
   StructureUpdateSchema,
   GestoreMoveRequestSchema,
+  RecurringEventsSpecSchema,
   type GestoreCheck,
 } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
@@ -49,6 +50,8 @@ import {
   pendingMoveRequestOf,
   previewClosure,
   previewOpenSlots,
+  previewRecurringEvents,
+  createRecurringEvents,
   recordExternalEvent,
   recordExternalEvents,
   removeBookingNote,
@@ -498,8 +501,8 @@ export function gestoreRouter(opts: AppOptions): Router {
 
   r.delete("/external-events/:id", async (req, res) => {
     const ev = await ownEvent(req);
-    const out = await removeExternalEvent(ev.id, actorOf(req), { open: queryStr(req, "open") === "1" });
-    domainResult(res, out, out.openedSlots !== undefined ? { openedSlots: out.openedSlots } : {});
+    const out = await removeExternalEvent(ev.id, actorOf(req), { open: queryStr(req, "open") === "1", series: queryStr(req, "series") === "from" ? "from" : undefined });
+    domainResult(res, out, { ...(out.openedSlots !== undefined ? { openedSlots: out.openedSlots } : {}), ...(out.released !== undefined ? { released: out.released } : {}) });
   });
 
   /* ───────── Chiusura di tutta la struttura (D39) ───────── */
@@ -539,7 +542,8 @@ export function gestoreRouter(opts: AppOptions): Router {
   r.post("/closures/reopen", async (req, res) => {
     const b = parse(ClosureReopenSchema, req.body);
     const sid = assertOwned(req, b.structureId);
-    domainResult(res, await reopenClosure({ structureId: sid, ranges: rangesOf(b), actor: actorOf(req), open: b.open }));
+    const out = await reopenClosure({ structureId: sid, ranges: rangesOf(b), actor: actorOf(req), open: b.open, series: b.series, seriesId: b.seriesId });
+    domainResult(res, out, out.released !== undefined ? { released: out.released } : {});
   });
 
   /* ───────── Calendario ───────── */
@@ -568,7 +572,7 @@ export function gestoreRouter(opts: AppOptions): Router {
       structureId: v.structureId,
       timezone: v.timezone,
       slots: v.slots.map((x) => ({ ...x, startAt: x.startAt.toISOString(), endAt: x.endAt.toISOString() })),
-      externalEvents: v.externalEvents.map((e) => ({ id: e.id, fieldId: e.fieldId, startAt: e.startAt.toISOString(), endAt: e.endAt.toISOString(), kind: e.kind, note: cleanEventNote(e.source, e.note), source: e.source, ...(v.moveHolds[e.id] ? { bookingId: v.moveHolds[e.id]!.bookingId } : {}), structureWide: flags.get(e.id)?.structureWide ?? false, wholeDay: flags.get(e.id)?.wholeDay ?? false })),
+      externalEvents: v.externalEvents.map((e) => ({ id: e.id, fieldId: e.fieldId, startAt: e.startAt.toISOString(), endAt: e.endAt.toISOString(), kind: e.kind, note: cleanEventNote(e.source, e.note), source: e.source, seriesId: e.seriesId ?? null, ...(v.moveHolds[e.id] ? { bookingId: v.moveHolds[e.id]!.bookingId } : {}), structureWide: flags.get(e.id)?.structureWide ?? false, wholeDay: flags.get(e.id)?.wholeDay ?? false })),
     });
   });
 
@@ -626,6 +630,39 @@ export function gestoreRouter(opts: AppOptions): Router {
     }
     const code = out.reason === "forbidden" ? 403 : out.reason === "preview_required" || out.reason === "preview_changed" || out.reason === "key_reused" ? 409 : 422;
     res.status(code).json({ error: out.reason, preview: out.preview ? { ...out.preview, slots: slotsJson(out.preview.slots) } : undefined });
+  });
+
+  /* ───────── Ricorrenze di occupazione e di chiusura (Trello #112) ───────── */
+
+  /** Struttura e campo della ricorrenza: il campo deve essere della struttura del gestore. */
+  async function recurringTarget(req: Request) {
+    const b = parse(RecurringEventsSpecSchema, req.body);
+    const sid = b.structureId ? assertOwned(req, b.structureId) : assertOwned(req, await fieldStructure(b.fieldId));
+    const [found] = await db.select({ id: fields.id }).from(fields).where(and(eq(fields.id, b.fieldId), eq(fields.structureId, sid)));
+    if (!found) throw httpError(403, "forbidden");
+    const { structureId: _s, overwrite, previewToken, ...spec } = b;
+    return { sid, spec, overwrite, previewToken };
+  }
+
+  r.post("/recurring-events/preview", async (req, res) => {
+    const { sid, spec, overwrite } = await recurringTarget(req);
+    const out = await previewRecurringEvents(sid, spec, { overwrite });
+    if ("error" in out) throw httpError(422, out.error);
+    res.json(out);
+  });
+
+  r.post("/recurring-events", async (req, res) => {
+    const { sid, spec, overwrite, previewToken } = await recurringTarget(req);
+    const out = await createRecurringEvents(sid, spec, actorOf(req), {
+      idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
+      overwrite,
+      previewToken,
+    });
+    if (out.status !== "rejected") {
+      return void res.status(201).json({ status: out.status, seriesId: out.seriesId, created: out.created, cancelledBookingIds: out.cancelledBookingIds, preview: out.preview });
+    }
+    const code = out.reason === "forbidden" ? 403 : out.reason === "preview_required" || out.reason === "preview_changed" || out.reason === "key_reused" ? 409 : 422;
+    res.status(code).json({ error: out.reason, preview: out.preview });
   });
 
   /** Le deleghe non esistono piu' (Trello #103): resta l'elenco vuoto per le vecchie PWA. */

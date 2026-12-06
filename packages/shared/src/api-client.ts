@@ -14,6 +14,7 @@ import type {
   CheckAnswer,
   ConflictReport,
   DelegationSpecInput,
+  RecurringEventsSpecInput,
   EmailOtpRequest,
   EmailOtpVerify,
   ClosureInput,
@@ -59,6 +60,8 @@ import {
   ClosureReopenResponseSchema,
   ClosureResponseSchema,
   ExternalEventResponseSchema,
+  RecurringEventsCreatedSchema,
+  RecurringEventsPreviewSchema,
   ExternalEventReleaseResponseSchema,
   ExternalEventsBatchResponseSchema,
   GeocodeResponseSchema,
@@ -274,7 +277,12 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     closeStructure: (b: ClosureInput, idempotencyKey?: string) => post("/api/gestore/closures", ClosureResponseSchema, b, idem(idempotencyKey)),
     previewClosure: (b: ClosurePreviewInput) => post("/api/gestore/closures/preview", ClosurePreviewResponseSchema, b),
     reopenClosure: (b: ClosureReopenInput) => post("/api/gestore/closures/reopen", ClosureReopenResponseSchema, b),
-    deleteExternalEvent: (id: string, opts?: { open?: boolean }) => del(`/api/gestore/external-events/${id}${opts?.open ? "?open=1" : ""}`, ExternalEventReleaseResponseSchema),
+    deleteExternalEvent: (id: string, opts?: { open?: boolean; series?: "from" }) => {
+      const q = [opts?.open ? "open=1" : "", opts?.series ? `series=${opts.series}` : ""].filter(Boolean).join("&");
+      return del(`/api/gestore/external-events/${id}${q ? `?${q}` : ""}`, ExternalEventReleaseResponseSchema);
+    },
+    previewRecurringEvents: (b: RecurringEventsSpecInput) => post("/api/gestore/recurring-events/preview", RecurringEventsPreviewSchema, b),
+    createRecurringEvents: (b: RecurringEventsSpecInput, idempotencyKey?: string) => post("/api/gestore/recurring-events", RecurringEventsCreatedSchema, b, idem(idempotencyKey)),
     calendar: (q: { fieldId?: string; from?: string; to?: string; structureId?: string }) => get("/api/gestore/calendar", CalendarResponseSchema, q),
     previewDelegation: (b: DelegationSpecInput) => post("/api/gestore/delegations/preview", DelegationPreviewResponseSchema, b),
     createDelegation: (b: DelegationSpecInput, idempotencyKey?: string) => post("/api/gestore/delegations", DelegationCreatedResponseSchema, b, idem(idempotencyKey)),

@@ -472,7 +472,7 @@ export const CalendarResponseSchema = z.object({
       movePending: z.enum(["player", "gestore"]).optional(),
     }),
   ),
-  externalEvents: z.array(z.object({ id: z.string(), fieldId: z.string(), startAt: iso, endAt: iso, kind: z.enum(["busy", "closed"]), note: z.string().nullable(), source: z.string().nullable(), /** `move_hold` blocks only: the booking being moved. */ bookingId: z.string().optional(), structureWide: z.boolean(), wholeDay: z.boolean() })),
+  externalEvents: z.array(z.object({ id: z.string(), fieldId: z.string(), startAt: iso, endAt: iso, kind: z.enum(["busy", "closed"]), note: z.string().nullable(), source: z.string().nullable(), /** `move_hold` blocks only: the booking being moved. */ bookingId: z.string().optional(), structureWide: z.boolean(), wholeDay: z.boolean(), /** Ricorrenza (#112): le occorrenze della stessa serie hanno lo stesso id. */ seriesId: z.string().nullish() })),
 });
 export type CalendarResponse = z.infer<typeof CalendarResponseSchema>;
 
@@ -482,7 +482,7 @@ export const ClosurePreviewResponseSchema = z.object({
   /** Hash of the listed bookings, to send back with the confirmation. Older servers omit it. */
   previewToken: z.string().optional(),
 });
-export const ClosureReopenResponseSchema = z.object({ status: z.string() });
+export const ClosureReopenResponseSchema = z.object({ status: z.string(), /** Con `series: "from"`: le occorrenze (giorni) liberate. */ released: z.number().optional() });
 
 export const ExternalEventResponseSchema = z.object({
   status: z.string(),
@@ -492,8 +492,27 @@ export const ExternalEventResponseSchema = z.object({
   openedSlots: z.number().optional(),
 });
 /** Esito di DELETE /external-events/:id: con `?open=1` dice quanti slot sono tornati Aperti. */
-export const ExternalEventReleaseResponseSchema = z.object({ status: z.string(), openedSlots: z.number().optional() });
+export const ExternalEventReleaseResponseSchema = z.object({ status: z.string(), openedSlots: z.number().optional(), /** Con `?series=from`: le occorrenze (giorni) liberate. */ released: z.number().optional() });
 export const ExternalEventsBatchResponseSchema = z.object({ status: z.string(), eventIds: z.array(z.string()), conflictBookingIds: z.array(z.string()) });
+
+/** Trello #112: anteprima di una ricorrenza di occupazione o chiusura (conteggi per giorno x campo). */
+export const RecurringEventsPreviewSchema = z.object({
+  days: z.number(),
+  total: z.number(),
+  included: z.number(),
+  skipped: z.object({ exception: z.number(), past: z.number(), taken: z.number(), held: z.number(), booked: z.number() }),
+  bookings: z.array(z.object({ id: z.string(), code: z.string(), fieldName: z.string(), startAt: iso, endAt: iso })),
+  previewToken: z.string().optional(),
+});
+export type RecurringEventsPreview = z.infer<typeof RecurringEventsPreviewSchema>;
+export const RecurringEventsCreatedSchema = z.object({
+  status: z.string().optional(),
+  seriesId: z.string(),
+  created: z.number(),
+  cancelledBookingIds: z.array(z.string()),
+  preview: RecurringEventsPreviewSchema,
+});
+export type RecurringEventsCreated = z.infer<typeof RecurringEventsCreatedSchema>;
 
 export const DelegationPreviewResponseSchema = z.object({
   included: z.number(),

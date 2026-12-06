@@ -591,9 +591,11 @@ export const externalEvents = pgTable(
     createdByUserId: uuid("created_by_user_id").references(() => users.id),
     releasedAt: ts("released_at"),
     note: text("note"),
+    /** Ricorrenza (migrazione 0031, Trello #112): le righe con lo stesso `series_id` sono le occorrenze della stessa serie. */
+    seriesId: uuid("series_id"),
     createdAt: createdAt(),
   },
-  (t) => [index("external_events_field_idx").on(t.fieldId, t.startAt)],
+  (t) => [index("external_events_field_idx").on(t.fieldId, t.startAt), index("external_events_series_idx").on(t.seriesId, t.startAt)],
 );
 
 export const delegations = pgTable("delegations", {

@@ -210,13 +210,20 @@
       "version": "7",
       "when": 1796300000000,
       "tag": "0029_booking_gestore_seen",
-        "breakpoints": true
-      },
-      {
+      "breakpoints": true
+    },
+    {
       "idx": 30,
       "version": "7",
       "when": 1796400000000,
       "tag": "0030_move_on_decline",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796500000000,
+      "tag": "0031_external_series",
       "breakpoints": true
     }
   ]

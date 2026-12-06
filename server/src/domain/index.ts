@@ -40,6 +40,8 @@ export { recordExternalEvent, recordExternalEvents, previewExternalEvents, remov
 export { closeStructure, closurePreviewToken, previewClosure, reopenClosure, dayRange, eventFlags, groupRuns, isWholeDay, normalizeRanges, mergeRanges, subtractRanges } from "./closure";
 export type { ClosureRange, ClosureRun, ClosurePreviewBooking } from "./closure";
 export { previewOpenSlots, openSlots, revokeDelegation } from "./delegation";
+export { previewRecurringEvents, createRecurringEvents } from "./recurring-events";
+export type { RecurringEventsSpec, RecurringPreview, RecurringCreateResult } from "./recurring-events";
 export type { DelegationSpec, DelegationPreview, PreviewSlot, OpenPreview, OpenSlotsOptions, OpenSlotsResult, ExclusionReason } from "./delegation";
 export { reportConflict, proposeAlternatives, acceptAlternative, declineConflict, sweepExpiredConflicts } from "./conflict";
 export { releaseBooking, cancelBookingByPlayer, freeBookedSlotInTx } from "./booking";

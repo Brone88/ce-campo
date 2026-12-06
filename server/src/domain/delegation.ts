@@ -30,7 +30,8 @@ import {
   upsertSlot,
   type ExternalEventRow,
 } from "./slots";
-import { addDays, isoWeekday, localToUtc, parseHHMM, parseYMD, utcToLocal, ymd } from "./time";
+import { MAX_PERIOD_MS, recurrenceDays } from "./recurrence";
+import { addDays, localToUtc, utcToLocal } from "./time";
 import { audit, claimKey, lockFields, readKeyResponse, runTx, storeKeyResponse, type Tx } from "./tx";
 
 const { fields, structures, bookings } = schema;
@@ -107,7 +108,6 @@ interface Candidate {
 
 type StructureRow = typeof structures.$inferSelect;
 
-const MAX_PERIOD_MS = 400 * 24 * 3600_000;
 /** Ambito della chiave di idempotenza. */
 const KEY_SCOPE = "openSlots";
 
@@ -160,22 +160,14 @@ async function expand(structureId: string, spec: DelegationSpec): Promise<{ cand
   // recurring
   if (spec.kind !== "recurring") return { error: "invalid_spec" };
   if (!check(spec.fieldId)) return { error: "field_not_in_structure" };
-  const exceptions = new Set(spec.exceptions ?? []);
-  const from = parseHHMM(spec.fromTime);
-  const to = parseHHMM(spec.toTime);
-  const pf = parseYMD(spec.periodFrom);
-  const pt = parseYMD(spec.periodTo);
-  if (Date.UTC(pt.year, pt.month - 1, pt.day) - Date.UTC(pf.year, pf.month - 1, pf.day) > MAX_PERIOD_MS) return { error: "period_too_long" };
+  const days = recurrenceDays(spec, tz);
+  if ("error" in days) return { error: days.error };
   const out: Candidate[] = [];
-  let day = pf;
-  for (let i = 0; i < 402 && ymd(day) <= ymd(pt); i++, day = addDays(day, 1)) {
-    if (!spec.weekdays.includes(isoWeekday(day))) continue;
-    const winStart = localToUtc(day.year, day.month, day.day, from.hour, from.minute, tz);
-    const winEnd = localToUtc(day.year, day.month, day.day, to.hour, to.minute, tz);
+  for (const d of days) {
     // solo slot della griglia dentro la fascia (prima la fascia poteva partire fuori griglia)
-    for (const g of gridForDay(day, st.openingTime, st.closingTime, tz)) {
-      if (g.start >= winStart && g.end <= winEnd) {
-        out.push({ fieldId: spec.fieldId, start: g.start, end: g.end, forcedReason: exceptions.has(ymd(day)) ? "exception" : undefined });
+    for (const g of gridForDay(d.day, st.openingTime, st.closingTime, tz)) {
+      if (g.start >= d.start && g.end <= d.end) {
+        out.push({ fieldId: spec.fieldId, start: g.start, end: g.end, forcedReason: d.exception ? "exception" : undefined });
       }
     }
   }
@@ -399,6 +391,7 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
               createdByUserId: ev.createdByUserId,
               optionState: closed ? "unavailable" : "external",
               quiet: true,
+              seriesId: ev.seriesId,
               actor,
             });
           }

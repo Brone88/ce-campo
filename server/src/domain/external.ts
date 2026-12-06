@@ -4,7 +4,7 @@
  * cancelled checks and (if a booking is overlapped) a conflict.
  */
 import { randomUUID } from "node:crypto";
-import { and, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import type { OptionState } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
@@ -27,6 +27,7 @@ import {
   cancelOrphanChecks,
   overlappingSlotRows,
   setSlotRowState,
+  type ExternalEventRow,
 } from "./slots";
 import { audit, claimKey, lockField, lockFields, queueReevaluate, runTx, type Ctx, type Tx } from "./tx";
 
@@ -66,6 +67,8 @@ export interface BusyParams {
   scope?: "structure" | "field";
   /** Il chiamante emette da sé `calendar.updated` (chiusura di struttura: uno per campo). */
   quiet?: boolean;
+  /** Ricorrenza (Trello #112): l'occorrenza appartiene a questa serie. */
+  seriesId?: string | null;
   actor: Actor;
 }
 
@@ -88,6 +91,7 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
       source: p.source,
       createdByUserId: p.createdByUserId ?? null,
       note: p.note ?? null,
+      seriesId: p.seriesId ?? null,
     })
     .returning();
   const eventId = ev!.id;
@@ -385,7 +389,6 @@ export async function recordExternalEvents(input: RecordExternalEventsInput): Pr
   return result;
 }
 
-type ExternalEventRow = typeof externalEvents.$inferSelect;
 
 /**
  * Release `ev` inside the caller's transaction (field lock held). Slot rows fall back to what the remaining events say
@@ -426,7 +429,7 @@ export async function releaseInTx(
       actorRole: actor.role,
       channel: actor.channel,
       structureId: ev.structureId,
-      payload: { fieldId: ev.fieldId, from: ev.startAt, to: ev.endAt, reopened: blocked.length, opened: opened.length },
+      payload: { fieldId: ev.fieldId, from: ev.startAt, to: ev.endAt, reopened: blocked.length, opened: opened.length, ...(ev.seriesId ? { seriesId: ev.seriesId } : {}) },
     });
   }
   c.events.push({ type: "calendar.updated", structureId: ev.structureId, fieldId: ev.fieldId });
@@ -434,40 +437,104 @@ export async function releaseInTx(
 }
 
 /**
+ * Le occorrenze della serie di `ev` da liberare con «da questa in poi» (Trello #112): `ev` stessa e le successive non
+ * ancora finite, su tutti i campi della serie (una chiusura di struttura ha una riga per campo). Il blocco di uno
+ * spostamento non fa mai parte di una serie.
+ */
+export async function seriesFromRows(q: Pick<Tx, "select">, ev: ExternalEventRow, now = new Date()): Promise<ExternalEventRow[]> {
+  if (!ev.seriesId) return [ev];
+  const rows = await q
+    .select()
+    .from(externalEvents)
+    .where(and(eq(externalEvents.seriesId, ev.seriesId), eq(externalEvents.kind, ev.kind), isNull(externalEvents.releasedAt), gte(externalEvents.startAt, ev.startAt), gt(externalEvents.endAt, now)))
+    .orderBy(asc(externalEvents.startAt), asc(externalEvents.id));
+  return rows.some((r) => r.id === ev.id) ? rows : [ev, ...rows];
+}
+
+/** Scrive la riga di registro del rilascio di una serie (una sola, non una per occorrenza). */
+export async function auditSeriesReleased(c: Ctx, actor: Actor, ev: ExternalEventRow, rows: ExternalEventRow[]): Promise<void> {
+  const [recorded] = await c.tx
+    .select({ payload: schema.eventsAudit.payload })
+    .from(schema.eventsAudit)
+    .where(and(eq(schema.eventsAudit.type, "external.series.recorded"), sql`${schema.eventsAudit.payload}->>'seriesId' = ${ev.seriesId}`))
+    .limit(1);
+  const fieldIds = [...new Set(rows.map((r) => r.fieldId))];
+  const scope = (recorded?.payload as { scope?: string } | undefined)?.scope ?? (fieldIds.length > 1 ? "structure" : "field");
+  await audit(c.tx, {
+    type: "external.series.released",
+    entityType: "structure",
+    entityId: ev.structureId,
+    actorUserId: actor.userId,
+    actorRole: actor.role,
+    channel: actor.channel,
+    structureId: ev.structureId,
+    payload: {
+      seriesId: ev.seriesId,
+      kind: ev.kind,
+      scope,
+      fieldIds,
+      ...(scope === "field" ? { fieldId: fieldIds[0] } : {}),
+      fromStartAt: ev.startAt.toISOString(),
+      released: new Set(rows.map((r) => r.startAt.getTime())).size,
+    },
+  });
+}
+
+/**
  * UC19: release an external event. Slot rows go back to what the remaining events say (UNKNOWN otherwise; with `open`
  * the grid slots left entirely free become «Aperto») and availability is re-run for the active searches blocked by it.
+ * Con `series: "from"` (Trello #112) libera anche le occorrenze successive non finite della stessa serie; `released` conta le occorrenze (giorni).
  */
 export async function removeExternalEvent(
   eventId: string,
   actor: Actor,
-  opts: { open?: boolean } = {},
-): Promise<CommandResult & { reopenedOptions?: number; openedSlots?: number }> {
+  opts: { open?: boolean; series?: "from" } = {},
+): Promise<CommandResult & { reopenedOptions?: number; openedSlots?: number; released?: number }> {
   const [ev] = await db.select().from(externalEvents).where(eq(externalEvents.id, eventId));
   if (!ev) return { status: "rejected", reason: "not_found" };
   if (!(await canActOnStructure(actor, ev.structureId))) return { status: "rejected", reason: "forbidden" };
   if (ev.releasedAt) return { status: "duplicate" };
   // the block of a pending move request is released by the request itself (answer, withdrawal, expiry), never by hand
   if (ev.source === MOVE_HOLD_SOURCE) return { status: "rejected", reason: "held_by_move_request" };
+  const wholeSeries = opts.series === "from" && !!ev.seriesId;
 
   const op = await openOp("external_event", { structureId: ev.structureId, actor });
   let reopened: string[] = [];
   let opened = 0;
+  let released = 1;
   const result = await runTx(async (c) => {
-    await lockField(c.tx, ev.fieldId);
+    const rows = wholeSeries ? await seriesFromRows(db, ev) : [ev];
+    await lockFields(c.tx, rows.map((r) => r.fieldId));
     const slots: GridSlot[] = [];
-    const r = await releaseInTx(c, ev, actor, { open: opts.open, openedSlots: slots });
-    if (!r) return { status: "duplicate" } as CommandResult;
-    reopened = r;
+    if (wholeSeries) {
+      // riletta sotto i lock: solo cio' che e' ancora attivo
+      const fresh = await seriesFromRows(c.tx, ev);
+      const done: ExternalEventRow[] = [];
+      for (const row of fresh) {
+        const r = await releaseInTx(c, row, actor, { audit: false, open: opts.open, openedSlots: slots });
+        if (r) {
+          reopened.push(...r);
+          done.push(row);
+        }
+      }
+      if (done.length === 0) return { status: "duplicate" } as CommandResult;
+      await auditSeriesReleased(c, actor, ev, done);
+      released = new Set(done.map((r) => r.startAt.getTime())).size;
+    } else {
+      const r = await releaseInTx(c, ev, actor, { open: opts.open, openedSlots: slots });
+      if (!r) return { status: "duplicate" } as CommandResult;
+      reopened = r;
+    }
     opened = slots.length;
     return { status: "applied" } as CommandResult;
   });
 
   if (result.status === "applied") {
     // re-run availability for the searches that were blocked (own transaction per option)
-    for (const id of reopened) await evaluateOptionTx(id);
+    for (const id of new Set(reopened)) await evaluateOptionTx(id);
   }
   await closeOp(op, "completed");
-  return { ...result, reopenedOptions: reopened.length, ...(opts.open ? { openedSlots: opened } : {}) };
+  return { ...result, reopenedOptions: reopened.length, ...(opts.open ? { openedSlots: opened } : {}), ...(wholeSeries ? { released } : {}) };
 }
 
 export interface UpdateExternalEventInput {
@@ -529,6 +596,8 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
           conflictDetails: input.kind === "closed" ? input.note?.trim() || undefined : undefined,
           createdByUserId: input.actor.userId,
           optionState: input.kind === "closed" ? "unavailable" : "external",
+          // la modifica di una occorrenza resta nella sua serie
+          seriesId: ev.seriesId,
           actor: input.actor,
         });
         done.push(r);
@@ -540,7 +609,7 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
           actorRole: input.actor.role,
           channel: input.actor.channel,
           structureId: ev.structureId,
-          payload: { fieldId: ev.fieldId, from: piece.from, to: piece.to, kind: input.kind, conflicts: r.conflictBookingIds, replaces: ev.id },
+          payload: { fieldId: ev.fieldId, from: piece.from, to: piece.to, kind: input.kind, conflicts: r.conflictBookingIds, replaces: ev.id, ...(ev.seriesId ? { seriesId: ev.seriesId } : {}) },
         });
       }
       const slots: GridSlot[] = [];

@@ -7,11 +7,11 @@
  *    nomi o numeri di giocatori e testo libero (motivi, note, dettagli): solo azione, campo, giorno e ora.
  * Nessun modello, nessuna scrittura. Le righe dicono «gia' fatto»: non autorizzano mai nulla (D37).
  */
-import { and, desc, gte, inArray, sql } from "drizzle-orm";
+import { and, desc, gt, gte, inArray, isNull, sql } from "drizzle-orm";
 import type { OperationChannel } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { dayLabel, hhmm } from "../agent/format";
-import { addDays, utcToLocal } from "../domain/time";
+import { addDays, utcToLocal, ymd } from "../domain/time";
 import { groupRuns, mergeRanges, subtractRanges } from "../domain/closure";
 
 export const WINDOW_H = 48;
@@ -32,6 +32,8 @@ const TYPES = [
   "booking.move.declined",
   "booking.move.declined_cancelled",
   "slots.opened",
+  "external.series.recorded",
+  "external.series.released",
 ] as const;
 export type RecentActionType = (typeof TYPES)[number];
 
@@ -63,6 +65,8 @@ export interface RecentAction {
   /** «Segna disponibile» (#103): quanti intervalli separati restano aperti e dove finisce l'ultimo (con `from`/`to` = il primo). */
   runs?: number;
   lastTo?: Date;
+  /** Ricorrenza (#112): la regola e i giorni; mai la nota. `from` = primo giorno (recorded) o giorno da cui si libera (released). */
+  series?: { weekdays: number[]; fromTime: string; toTime: string; lastDay?: Date; scope: "field" | "structure"; occurrences: number };
 }
 
 export interface RecentActionsQuery {
@@ -118,7 +122,8 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
     // le chiusure di struttura hanno per entita' la struttura: ogni chiusura e' distinta dai suoi intervalli
     const closureExtra = r.type.startsWith("structure.closure.") ? `|${str(payload.from) ?? ""}|${str(payload.to) ?? ""}|${JSON.stringify(payload.ranges ?? "")}|${r.createdAt.getTime()}` : "";
     const openingExtra = r.type === "slots.opened" ? `|${str(payload.openingId) ?? ""}` : "";
-    const key = `${r.type}|${r.entityId ?? ""}|${str(payload.requestId) ?? ""}|${str(payload.noteId) ?? ""}${closureExtra}${openingExtra}`;
+    const seriesExtra = r.type.startsWith("external.series.") ? `|${str(payload.seriesId) ?? ""}|${r.createdAt.getTime()}` : "";
+    const key = `${r.type}|${r.entityId ?? ""}|${str(payload.requestId) ?? ""}|${str(payload.noteId) ?? ""}${closureExtra}${openingExtra}${seriesExtra}`;
     if (seen.has(key)) continue;
     seen.add(key);
     rows.push({ type: r.type as RecentActionType, entityId: r.entityId, createdAt: r.createdAt, payload });
@@ -157,6 +162,22 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
     fieldIds.size ? db.select({ id: schema.fields.id, name: schema.fields.name }).from(schema.fields).where(inArray(schema.fields.id, [...fieldIds])) : [],
     structureIds.size ? db.select({ id: schema.structures.id, name: schema.structures.name, openingTime: schema.structures.openingTime, closingTime: schema.structures.closingTime, timezone: schema.structures.timezone }).from(schema.structures).where(inArray(schema.structures.id, [...structureIds])) : [],
   ]);
+  // ricorrenze create: le occorrenze ancora attive (non liberate, non finite); senza nessuna la riga non si racconta
+  const seriesIds = [...new Set(rows.filter((r) => r.type === "external.series.recorded").map((r) => str(r.payload.seriesId)).filter((x): x is string => !!x))];
+  const activeSeries = new Map<string, { days: Set<string>; first: Date; last: Date }>();
+  if (seriesIds.length > 0) {
+    const live = await db
+      .select({ seriesId: schema.externalEvents.seriesId, startAt: schema.externalEvents.startAt })
+      .from(schema.externalEvents)
+      .where(and(inArray(schema.externalEvents.seriesId, seriesIds), isNull(schema.externalEvents.releasedAt), gt(schema.externalEvents.endAt, now)));
+    for (const e of live) {
+      const cur = activeSeries.get(e.seriesId!) ?? { days: new Set<string>(), first: e.startAt, last: e.startAt };
+      cur.days.add(ymd(utcToLocal(e.startAt)));
+      if (e.startAt < cur.first) cur.first = e.startAt;
+      if (e.startAt > cur.last) cur.last = e.startAt;
+      activeSeries.set(e.seriesId!, cur);
+    }
+  }
   const eventById = new Map(events.map((e) => [e.id, e]));
   const bookingById = new Map(bookings.map((b) => [b.id, b]));
   const checkById = new Map(checks.map((c) => [c.id, c]));
@@ -270,6 +291,14 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
     for (const id of Array.isArray(r.payload.cancelledBookings) ? r.payload.cancelledBookings : []) if (str(id)) closureCancelled.add(str(id)!);
   }
 
+  // le prenotazioni annullate da una ricorrenza non si ripetono una per una (solo se la riga della serie c'e' davvero)
+  for (const r of rows) {
+    if (r.type !== "external.series.recorded") continue;
+    const last = dateOf(r.payload.lastEndAt);
+    if (!last || last <= now) continue;
+    for (const id of Array.isArray(r.payload.cancelledBookingIds) ? r.payload.cancelledBookingIds : []) if (str(id)) closureCancelled.add(str(id)!);
+  }
+
   const out: RecentAction[] = [];
   for (const r of rows) {
     const p = r.payload;
@@ -305,8 +334,48 @@ export async function recentActions(q: RecentActionsQuery): Promise<RecentAction
         }
         break;
       }
+      case "external.series.recorded":
+      case "external.series.released": {
+        const sid = str(p.structureId);
+        const scope = str(p.scope) === "structure" ? "structure" : "field";
+        const kind = str(p.kind) === "closed" ? "closed" : "busy";
+        const fid = str(p.fieldId);
+        const fname = scope === "field" ? (fid ? (fieldName.get(fid) ?? null) : null) : null;
+        if (r.type === "external.series.released") {
+          const from = dateOf(p.fromStartAt);
+          const n = typeof p.released === "number" ? p.released : 0;
+          if (!from || n === 0) break;
+          out.push({ ...base, fieldName: fname, from, kind, series: { weekdays: [], fromTime: "", toTime: "", scope, occurrences: n } });
+          break;
+        }
+        const rule = obj(p.rule);
+        const live = activeSeries.get(str(p.seriesId) ?? "");
+        if (!live) break;
+        const first = live.first;
+        const lastDay = live.last;
+        const n = live.days.size;
+        const cancelled = Array.isArray(p.cancelledBookingIds) ? p.cancelledBookingIds.length : 0;
+        out.push({
+          ...base,
+          fieldName: fname,
+          from: first,
+          kind,
+          ...(cancelled > 0 ? { cancelled } : {}),
+          series: {
+            weekdays: (Array.isArray(rule.weekdays) ? rule.weekdays : []).filter((x): x is number => typeof x === "number").sort((a, b) => a - b),
+            fromTime: str(rule.fromTime) ?? "",
+            toTime: str(rule.toTime) ?? "",
+            lastDay,
+            scope,
+            occurrences: n,
+          },
+        });
+        break;
+      }
       case "structure.closure.released": {
         const sid = str(p.structureId);
+        // la liberazione di una serie ha la sua riga (`external.series.released`)
+        if (str(p.seriesId)) break;
         // riapertura di soli eventi di un campo: una riga «{campo} riaperto …» per campo e serie
         if (Array.isArray(p.perField)) {
           for (const pf of p.perField) {
@@ -451,6 +520,15 @@ function closureRange(a: RecentAction): string {
   return lc(dayLabel(r.from)) === lc(dayLabel(last)) ? `${lc(dayLabel(r.from))} tutto il giorno` : `da ${lc(dayLabel(r.from))} a ${lc(dayLabel(last))}`;
 }
 
+const WEEKDAY_NAMES = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"];
+const occurrencesLabel = (n: number) => (n === 1 ? "1 occorrenza" : `${n} occorrenze`);
+
+/** «ogni lunedì e mercoledì», «ogni lunedì, mercoledì e venerdì». */
+function weekdaysPhrase(days: number[]): string {
+  const names = days.map((d) => WEEKDAY_NAMES[d - 1]).filter((x): x is string => !!x);
+  return `ogni ${names.length > 1 ? `${names.slice(0, -1).join(", ")} e ${names[names.length - 1]}` : (names[0] ?? "")}`.trim();
+}
+
 const cancelledSuffix = (n?: number) => (n ? ` (${n === 1 ? "1 prenotazione annullata" : `${n} prenotazioni annullate`})` : "");
 
 function line(a: RecentAction, voice: boolean): string {
@@ -467,6 +545,18 @@ function line(a: RecentAction, voice: boolean): string {
       return a.fieldName ? `${a.fieldName} segnato chiuso ${closureRange(a)}${cancelledSuffix(a.cancelled)}` : `Struttura chiusa ${closureRange(a)}${cancelledSuffix(a.cancelled)}`;
     case "structure.closure.released":
       return a.fieldName ? `${a.fieldName} di nuovo disponibile ${closureRange(a)}` : `Struttura di nuovo disponibile ${closureRange(a)}`;
+    case "external.series.recorded": {
+      const s = a.series;
+      const subject = a.kind === "closed" ? (a.series?.scope === "structure" ? "Struttura chiusa" : `${field} segnato chiuso`) : `${field} segnato occupato`;
+      if (!s) return subject;
+      const span = a.from && s.lastDay ? (lc(dayLabel(a.from)) === lc(dayLabel(s.lastDay)) ? `, ${lc(dayLabel(a.from))}` : `, da ${lc(dayLabel(a.from))} a ${lc(dayLabel(s.lastDay))}`) : "";
+      return `${subject} ${weekdaysPhrase(s.weekdays)} dalle ${s.fromTime} alle ${s.toTime}${span} (${occurrencesLabel(s.occurrences)})${cancelledSuffix(a.cancelled)}`;
+    }
+    case "external.series.released": {
+      const closed = a.kind === "closed";
+      const subject = a.series?.scope === "structure" ? "Struttura" : field;
+      return `${subject}: ricorrenza ${closed ? "resa disponibile" : "liberata"} da ${a.from ? lc(dayLabel(a.from)) : ""} (${occurrencesLabel(a.series?.occurrences ?? 0)})`;
+    }
     case "external.booking.recorded":
       return `${field} segnato ${a.kind === "closed" ? "chiuso" : "occupato"} ${a.from && a.to ? intervalPhrase(a.from, a.to) : ""}`.trim();
     case "external.booking.released":

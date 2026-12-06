@@ -13,7 +13,8 @@ import { gridForDay } from "./calendar";
 import { evaluateOptionTx } from "./availability";
 import type { Actor, CommandResult } from "./commands";
 import { closeOp, openOp } from "./metering";
-import { markBusy, releaseInTx } from "./external";
+import { auditSeriesReleased, markBusy, releaseInTx, seriesFromRows } from "./external";
+import type { ExternalEventRow } from "./slots";
 import { closePendingRequestInTx, pendingTargetFields } from "./change-requests";
 import { bookedOn, bookingsToken, minusBookings, overwriteGate, type PreviewBooking } from "./overwrite";
 import { audit, claimKey, lockFields, runTx } from "./tx";
@@ -432,7 +433,7 @@ export async function previewClosure(input: {
  * che li sovrappone viene liberato e, fuori dagli intervalli, ricreato con stessa fonte, nota e autore. Una sola
  * transazione, un solo registro; se non c'e niente da riaprire e' `duplicate`.
  */
-export async function reopenClosure(input: { structureId: string; ranges: ClosureRange[]; actor: Actor; open?: boolean }): Promise<CommandResult> {
+export async function reopenClosure(input: { structureId: string; ranges: ClosureRange[]; actor: Actor; open?: boolean; series?: "from"; seriesId?: string }): Promise<CommandResult & { released?: number }> {
   const [st] = await db.select().from(schema.structures).where(eq(schema.structures.id, input.structureId));
   const ranges = normalizeRanges(input.ranges, st);
   if (!ranges) return { status: "rejected", reason: "invalid_interval" };
@@ -444,7 +445,7 @@ export async function reopenClosure(input: { structureId: string; ranges: Closur
   const reopened: string[] = [];
   const lo = ranges[0]!.from;
   const hi = ranges[ranges.length - 1]!.to;
-  const result = await runTx(async (c) => {
+  const result = await runTx<CommandResult & { released?: number }>(async (c) => {
     await lockFields(c.tx, allFields);
     const candidates = await c.tx
       .select()
@@ -458,8 +459,22 @@ export async function reopenClosure(input: { structureId: string; ranges: Closur
           gt(externalEvents.endAt, lo),
         ),
       );
-    const events = candidates.filter((e) => ranges.some((r) => e.startAt < r.to && e.endAt > r.from));
-    if (events.length === 0) return { status: "duplicate" } as CommandResult;
+    const matched = candidates.filter((e) => ranges.some((r) => e.startAt < r.to && e.endAt > r.from));
+    if (matched.length === 0) return { status: "duplicate" } as CommandResult;
+    // «da questa in poi» (Trello #112): con la serie si liberano per intero anche le occorrenze successive non finite
+    // (di tutti i campi della serie); le occorrenze scelte si riaprono solo negli intervalli, come sempre
+    // «da questa in poi» vale solo per la serie indicata (`seriesId`): le altre chiusure trovate si riaprono come sempre
+    const seriesExtra: ExternalEventRow[] = [];
+    let seriesFirst: ExternalEventRow | undefined;
+    if (input.series === "from" && input.seriesId) {
+      const taken = new Set(matched.map((e) => e.id));
+      for (const e of matched) if (e.seriesId === input.seriesId && (!seriesFirst || e.startAt < seriesFirst.startAt)) seriesFirst = e;
+      if (seriesFirst) for (const e of await seriesFromRows(c.tx, seriesFirst)) if (!taken.has(e.id) && e.kind === "closed") seriesExtra.push(e);
+    }
+    const events = [...matched, ...seriesExtra];
+    const inSeries = (e: ExternalEventRow) => !!seriesFirst && e.seriesId === input.seriesId;
+    const wholeIds = new Set(seriesExtra.map((e) => e.id));
+    const rangesOf = (e: ExternalEventRow): ClosureRange[] => (wholeIds.has(e.id) ? [{ from: e.startAt, to: e.endAt }] : ranges);
     // gli eventi di un solo campo hanno una riga di registro propria: il resto che resta chiuso la sostituisce
     const own = new Set(
       (
@@ -469,10 +484,15 @@ export async function reopenClosure(input: { structureId: string; ranges: Closur
           .where(and(eq(schema.eventsAudit.entityType, "external_event"), eq(schema.eventsAudit.type, "external.booking.recorded"), inArray(schema.eventsAudit.entityId, events.map((e) => e.id))))
       ).map((x) => x.entityId),
     );
-    const released: ClosureRange[] = [];
-    const releasedOf = new Map<string, ClosureRange[]>();
+    // due gruppi, due righe di registro: le chiusure della serie (la sua riga racconta il rilascio) e le altre (riga normale)
+    const mkGroup = () => ({ events: [] as ExternalEventRow[], released: [] as ClosureRange[], releasedOf: new Map<string, ClosureRange[]>() });
+    const groups = { series: mkGroup(), rest: mkGroup() };
     for (const ev of events) {
-      for (const r of ranges) {
+      const g = inSeries(ev) ? groups.series : groups.rest;
+      g.events.push(ev);
+      const { released, releasedOf } = g;
+      const evRanges = rangesOf(ev);
+      for (const r of evRanges) {
         const f = ev.startAt > r.from ? ev.startAt : r.from;
         const t = ev.endAt < r.to ? ev.endAt : r.to;
         if (f < t) {
@@ -481,7 +501,7 @@ export async function reopenClosure(input: { structureId: string; ranges: Closur
         }
       }
       // prima il resto che resta chiuso (come updateExternalEvent), poi la liberazione: le opzioni sotto il resto non si riaprono
-      for (const part of subtractRanges([{ from: ev.startAt, to: ev.endAt }], ranges, st)) {
+      for (const part of subtractRanges([{ from: ev.startAt, to: ev.endAt }], evRanges, st)) {
         const res = await markBusy(c, {
           fieldId: ev.fieldId,
           structureId: ev.structureId,
@@ -494,6 +514,7 @@ export async function reopenClosure(input: { structureId: string; ranges: Closur
           createdByUserId: ev.createdByUserId,
           optionState: "unavailable",
           quiet: true,
+          seriesId: ev.seriesId,
           actor: input.actor,
         });
         if (own.has(ev.id)) {
@@ -513,26 +534,39 @@ export async function reopenClosure(input: { structureId: string; ranges: Closur
       if (r) reopened.push(...r);
     }
     // il registro dice cio che si e' riaperto davvero (ogni evento ristretto agli intervalli chiesti, uniti), non cio che si e' chiesto
-    await audit(c.tx, {
-      type: "structure.closure.released",
-      entityType: "structure",
-      entityId: input.structureId,
-      actorUserId: input.actor.userId,
-      actorRole: input.actor.role,
-      channel: input.actor.channel,
-      structureId: input.structureId,
-      payload: {
-        ranges: mergeRanges(released, st).map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })),
-        fieldIds: [...new Set(events.map((e) => e.fieldId))],
-        // per campo, la parte riaperta davvero: il ponte telefono-chat toglie da ogni campo la chiusura che questa annulla
-        byField: [...releasedOf].map(([fieldId, rs]) => ({ fieldId, ranges: mergeRanges(rs, st).map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })) })),
-        // tutti eventi di un solo campo (non di una chiusura di struttura): il ponte racconta «{campo} riaperto», non «Struttura riaperta»
-        ...(events.every((e) => own.has(e.id))
-          ? { perField: [...releasedOf].map(([fieldId, rs]) => ({ fieldId, ranges: mergeRanges(rs, st).map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })) })) }
-          : {}),
-      },
-    });
-    return { status: "applied" } as CommandResult;
+    const writeReleased = async (g: ReturnType<typeof mkGroup>, seriesId?: string) => {
+      if (g.events.length === 0) return;
+      const { released, releasedOf } = g;
+      await audit(c.tx, {
+        type: "structure.closure.released",
+        entityType: "structure",
+        entityId: input.structureId,
+        actorUserId: input.actor.userId,
+        actorRole: input.actor.role,
+        channel: input.actor.channel,
+        structureId: input.structureId,
+        payload: {
+          ranges: mergeRanges(released, st).map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })),
+          fieldIds: [...new Set(g.events.map((e) => e.fieldId))],
+          // per campo, la parte riaperta davvero: il ponte telefono-chat toglie da ogni campo la chiusura che questa annulla
+          byField: [...releasedOf].map(([fieldId, rs]) => ({ fieldId, ranges: mergeRanges(rs, st).map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })) })),
+          // tutti eventi di un solo campo (non di una chiusura di struttura): il ponte racconta «{campo} riaperto», non «Struttura riaperta»
+          ...(g.events.every((e) => own.has(e.id))
+            ? { perField: [...releasedOf].map(([fieldId, rs]) => ({ fieldId, ranges: mergeRanges(rs, st).map((r) => ({ from: r.from.toISOString(), to: r.to.toISOString() })) })) }
+            : {}),
+          // la riga della serie (`external.series.released`) racconta il rilascio: questa non compare fra le azioni recenti
+          ...(seriesId ? { seriesId } : {}),
+        },
+      });
+    };
+    await writeReleased(groups.rest);
+    await writeReleased(groups.series, input.seriesId);
+    let releasedOccurrences = 0;
+    if (seriesFirst) {
+      await auditSeriesReleased(c, input.actor, seriesFirst, groups.series.events);
+      releasedOccurrences = new Set(groups.series.events.map((e) => e.startAt.getTime())).size;
+    }
+    return { status: "applied", ...(input.series === "from" ? { released: releasedOccurrences } : {}) } as CommandResult & { released?: number };
   });
   if (result.status === "applied") for (const id of [...new Set(reopened)]) await evaluateOptionTx(id);
   await closeOp(op, "completed");

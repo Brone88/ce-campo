@@ -267,7 +267,15 @@ export type ClosureInput = z.infer<typeof ClosureSchema>;
 export const ClosurePreviewSchema = ClosureSchema.omit({ note: true, previewToken: true });
 export type ClosurePreviewInput = z.infer<typeof ClosurePreviewSchema>;
 /** Riapertura per intervalli: libera le chiusure della struttura nei tempi indicati, lasciando chiuso il resto. */
-export const ClosureReopenSchema = z.object({ structureId: uuid, ranges: z.array(z.object({ from: iso, to: iso })).min(1), open: z.boolean().optional() });
+export const ClosureReopenSchema = z.object({
+  structureId: uuid,
+  ranges: z.array(z.object({ from: iso, to: iso })).min(1),
+  open: z.boolean().optional(),
+  /** Trello #112: `from` libera anche le occorrenze successive non finite della stessa serie (ricorrenza di chiusura). */
+  series: z.literal("from").optional(),
+  /** Con `series: "from"`: la serie (`seriesId` dell'evento) a cui vale «da questa in poi»; le altre chiusure si riaprono solo negli intervalli. */
+  seriesId: uuid.optional(),
+});
 export type ClosureReopenInput = z.infer<typeof ClosureReopenSchema>;
 
 const delegationBase = {
@@ -300,6 +308,26 @@ export const DelegationSpecSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type DelegationSpecInput = z.infer<typeof DelegationSpecSchema>;
+/** Trello #112: ricorrenza di occupazione esterna o di chiusura («ogni sabato dalle 18:00 alle 22:30»). */
+export const RecurringEventsSpecSchema = z.object({
+  kind: z.enum(["busy", "closed"]),
+  structureId: uuid.optional(),
+  fieldId: uuid,
+  /** Solo `closed`: il campo (default) o tutta la struttura (tutti i campi attivi). */
+  scope: z.enum(["field", "structure"]).optional(),
+  weekdays: z.array(z.number().int().min(1).max(7)).min(1),
+  fromTime: z.string().regex(/^\d{2}:\d{2}$/),
+  toTime: z.string().regex(/^\d{2}:\d{2}$/),
+  periodFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  periodTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  exceptions: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
+  note: z.string().trim().max(300).optional(),
+  /** Annulla le prenotazioni sovrapposte (solo con `previewToken`: 409 `preview_required` / `preview_changed`). Omesso: quelle occorrenze si saltano. */
+  overwrite: z.boolean().optional(),
+  previewToken: z.string().min(1).max(128).optional(),
+});
+export type RecurringEventsSpecInput = z.infer<typeof RecurringEventsSpecSchema>;
+
 /** «Segna aperto»: stessa forma della vecchia delega. */
 export const OpenSlotsSchema = DelegationSpecSchema;
 export type OpenSlotsInput = DelegationSpecInput;
