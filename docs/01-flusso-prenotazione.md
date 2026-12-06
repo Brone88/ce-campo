@@ -102,7 +102,7 @@ Separare almeno questi concetti (nomi indicativi):
 ## 4. Verifiche parallele e condivisione delle risposte
 
 1. Alla ricerca, per ogni struttura e per tutti i suoi campi filtrati, controllare calendario centrale. Escludere occupati/chiusi; uno slot Disponibile è subito prenotabile. La valutazione lavora sul gruppo (ricerca, struttura): se una gamba è già `available` o `booked` il giocatore ha già un'offerta su quella struttura e non si chiede altro.
-2. Per uno slot Disponibile (`VERIFIED_FREE`, e la vecchia `DELEGATED_FREE`), produrre immediatamente disponibilità positiva senza interpellare il gestore. Una prenotazione non consuma lo slot disponibile della griglia: se la prenotazione si annulla o si sposta, lo slot resta disponibile.
+2. Per uno slot Disponibile (`VERIFIED_FREE`, e la vecchia `DELEGATED_FREE`), produrre immediatamente disponibilità positiva senza interpellare il gestore. Uno slot (o un intervallo) è Disponibile se l'unione delle righe Disponibile lo **copre** per intero (D49); coperto solo in parte è «Da verificare» e segue il percorso della verifica (punto 4). Una prenotazione consuma **solo** un «Sì» fuori griglia di una verifica (fonte verifica, non sulla griglia prima della prenotazione), che se la prenotazione si annulla torna Disponibile; le righe Disponibile del gestore non si consumano mai: se la prenotazione si annulla o si sposta, lo slot resta disponibile. Chi libera (disdetta, spostamento con esito «disponibile», occupazione o chiusura tolta con `open`) rende Disponibile l'intervallo esatto liberato.
 3. Per uno slot con `VERIFIED_FREE` ancora non invalidato, riutilizzare l'informazione disponibile senza un'altra domanda per ogni giocatore.
 4. Per `UNKNOWN`, inviare **una sola** verifica anonima per chiave canonica `(structureId, footballType, startAt, endAt)` con canale di verifica configurato («hai un campo di questo formato libero?»); se già `CHECKING`, far aderire la nuova ricerca alla richiesta in corso (`single-flight`, garantito da un indice univoco parziale sulle verifiche `CHECKING`).
    - **Candidati:** tutti i campi **attivi** di quel formato della struttura il cui slot è `UNKNOWN`. Ognuno passa a `CHECKING` e ha un numero d'ordine stabile (`ord`) nella verifica. La richiesta non porta alcun campo né dato del giocatore.
@@ -161,7 +161,7 @@ Prima di creare un `BOOKED` il backend rivalida **soltanto lo stato corrente nel
 - titolo «Prenotazione effettuata»;
 - riferimento univoco prenotazione;
 - struttura e campo;
-- data, inizio/fine esatti (90 minuti);
+- data, inizio/fine esatti (90 minuti, anche fuori dalla griglia: la prenotazione diventa un'ancora, D49);
 - nome, cognome, numero di telefono del giocatore, esclusivamente dopo l'assegnazione e con adeguata informativa/privacy;
 - nessun bottone su WhatsApp e Telegram: «Se devi segnalare una variazione scrivimelo.»; in app l'unico comando è **«Segnala variazione da canali esterni»** (o «Segnala conflitto»).
 
@@ -194,6 +194,7 @@ Esempio: «{agentName}, domani apri il campo 7 dalle 18 alle 22:30». L'agente r
 ### 7.2 Azioni sul calendario
 
 - Vista settimana per campo; sette stati distinguibili: da verificare, «✓ Disponibile», occupato, prenotato, chiuso, conflitto, spostamento in attesa.
+- La griglia è ancorata alle prenotazioni e alle occupazioni esterne; il tempo sotto i 90 minuti è un «Ritaglio» che non si prenota (D49).
 - Comandi «Segna disponibile» (singolo slot, selezione multipla, intervallo) e «Nuova ricorrenza»; togliere una chiusura o un'occupazione, o accorciarla dal dettaglio, rende Disponibili gli slot liberati (con avviso prima della conferma).
 - Log delle modifiche, origine della prenotazione (C'è Campo / esterna), ricerca e correzione, canale preferito del gestore.
 - Gli stessi comandi sono eseguibili via linguaggio naturale, con conferma esplicita.

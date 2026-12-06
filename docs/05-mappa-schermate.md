@@ -327,7 +327,7 @@ Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33,
 ## UC 31 · Gestore · Segna disponibile, singolo slot
 
 - **Route PWA:** /gestore/calendario
-- **Regola:** 03 §6, D44
+- **Regola:** 03 §6, D44, D49 (manda inizio e fine; ritaglio o fine non combaciante: `not_on_grid`)
 - **Backend:** POST /api/gestore/delegations/preview e POST /api/gestore/delegations {single, overwrite, previewToken} (nome tenuto per compatibilità)
 
 - 01 / Slot selezionato
@@ -337,7 +337,7 @@ Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33,
 ## UC 32 · Gestore · Segna disponibile, più slot e collisioni
 
 - **Route PWA:** /gestore/calendario
-- **Regola:** 03 §6, D44
+- **Regola:** 03 §6, D44, D49 (inizio e fine per slot; un ritaglio o una fine non combaciante: `not_on_grid`)
 - **Backend:** POST /api/gestore/delegations/preview|{multi, overwrite, previewToken}
 
 - 01 / Segna disponibile
@@ -389,7 +389,8 @@ Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33,
 - **Desktop (D41):** azioni a destra della griglia, con uno schermo di almeno 1280px e almeno 900px utili (con la chat fissa da circa 1550px)
 - **Chiusura (#118):** «Segna chiuso» apre il dialogo «Chiudi il campo» / «Chiudi la struttura» con «Che cosa chiudi?»: «Solo {campo}» (predefinito, il campo in vista) o «Tutta la struttura»; l'anteprima delle prenotazioni segue la scelta; con un solo campo attivo nessuna scelta (03 §3.1)
 - **Selezione:** anche gli slot occupati; gli slot di uno stesso evento (prenotazione, occupazione, chiusura, spostamento in attesa) si scelgono insieme; con un solo slot, «Visualizza» apre la prenotazione o l'evento (03 §6)
-- **Legenda a 7 stati:** … Da verificare, ✓ Disponibile, ● C'è Campo, ↗ Esterno, × Chiuso, ! Problema, ⇄ Spostamento in attesa (D45); le celle «⇄» sono selezionabili
+- **Legenda a 8 voci:** … Da verificare, ✓ Disponibile, ● C'è Campo, ↗ Esterno, × Chiuso, ! Problema, ⇄ Spostamento in attesa (D45), – Ritaglio (D49, con l'info «Tempo sotto i 90 minuti, prima o dopo una prenotazione o un'occupazione esterna, oppure a inizio o fine giornata. Non si può prenotare.»); le celle «⇄» sono selezionabili, i ritagli no
+- **Griglia ancorata (D49, fase 5):** asse del tempo proporzionale (altezza = durata); i ritagli sono blocchi con il bordo punteggiato e la sola durata («60′»; niente sotto i 30 minuti), etichetta per lo screen reader «Ritaglio di {n} minuti, non prenotabile», non selezionabili da soli (la scelta del giorno intero li comprende); una selezione che perde slot perché il calendario è cambiato dà il toast «Il calendario è cambiato: 1 slot non è più selezionato.» / «Il calendario è cambiato: {n} slot non sono più selezionati.»; il riepilogo della selezione elenca i gruppi continui («Gio 12 · 18:00–19:30») se sono da 1 a 3; da 4 in su solo il conteggio
 - **Backend:** GET /api/gestore/calendar
 
 - 01 / Una settimana in campo
