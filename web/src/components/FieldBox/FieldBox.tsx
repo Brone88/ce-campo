@@ -1,5 +1,6 @@
 import { useId, type InputHTMLAttributes, type Ref, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { cx } from "../../lib/cx";
+import { InfoTip } from "../InfoTip/InfoTip";
 import styles from "./FieldBox.module.css";
 
 interface FieldBoxProps {
@@ -10,17 +11,30 @@ interface FieldBoxProps {
   children?: (id: string) => ReactNode;
   error?: string;
   disabled?: boolean;
+  /** Variante modificabile: spiegazione dietro l'icona info accanto all'etichetta (mai testo in chiaro nel modulo). */
+  info?: ReactNode;
+  /** Campo dentro un'altra scheda: senza bordo, fondo e margini propri. */
+  plain?: boolean;
 }
 
-export function FieldBox({ label, value, children, error, disabled }: FieldBoxProps) {
+export function FieldBox({ label, value, children, error, disabled, info, plain }: FieldBoxProps) {
   const id = useId();
-  const cls = cx(styles.box, error && styles.invalid, disabled && styles.disabled);
+  const cls = cx(styles.box, error && styles.invalid, disabled && styles.disabled, plain && styles.plain);
   if (children) {
     return (
       <div className={cls}>
-        <label className={styles.label} htmlFor={id}>
-          {label}
-        </label>
+        {info ? (
+          <p className={styles.label}>
+            <label htmlFor={id}>{label}</label>
+            <InfoTip title={label} id={`${id}-info`}>
+              {info}
+            </InfoTip>
+          </p>
+        ) : (
+          <label className={styles.label} htmlFor={id}>
+            {label}
+          </label>
+        )}
         {children(id)}
         {error && (
           <p id={`${id}-error`} className={styles.error} role="alert">

@@ -18,6 +18,18 @@
   outline-offset: 2px;
 }
 
+/* Campo dentro un'altra scheda: la scheda porta bordo e fondo, qui niente. */
+.box.plain {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.box.plain:focus-within {
+  outline: none;
+}
+
 .label {
   display: block;
   color: var(--color-muted);

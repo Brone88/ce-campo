@@ -540,16 +540,18 @@ export const app = {
   "gestore.recurring.periodTooLong": "Scegli un periodo di 400 giorni al massimo.", // TODO(copy:app) — #103
   "gestore.release.openWarning": "Gli slot liberati per intero diventano disponibili: {agentNameMid} può prenotarli subito. Quelli coperti solo in parte restano da verificare.", // TODO(copy:app) — #103
   "gestore.release.evento-liberato": "Evento liberato", // TODO(copy:app) — #103
-  "gestore.move.oldSlot.question": "Se il giocatore accetta, cosa succede all'orario attuale?", // TODO(copy:app) — #103
+  "gestore.move.oldSlot.question": "Se il giocatore accetta, cosa succede all'orario attuale? (facoltativo)", // TODO(copy:app) — #111
   "gestore.move.oldSlot.busy": "Occupato da terzi", // TODO(copy:app) — #103
   "gestore.move.oldSlot.closed": "Chiuso", // TODO(copy:app) — #103
   "gestore.move.oldSlot.open": "Torna disponibile", // TODO(copy:app) — #103
   "gestore.move.oldSlot.noteHelp": "Può comparire come motivo ai giocatori che cercano questo orario.", // TODO(copy:app) — #103
-  "gestore.move.oldSlot.noteRequired": "Scrivi una nota.", // TODO(copy:app) — #103
-  "gestore.move.oldSlot.openInfo": "{agentName} potrà prenotare l'orario attuale subito dopo lo spostamento.", // TODO(copy:app) — #103
+  "gestore.move.oldSlot.noteRequired": "Scrivi un motivo.", // TODO(copy:app) — #111
+  "gestore.move.oldSlot.info": "Se non scegli, dopo lo spostamento l'orario attuale torna «Da verificare». Con «Torna disponibile», {agentName} potrà prenotare l'orario attuale subito dopo lo spostamento.", // TODO(copy:app) — #111
+  "gestore.move.oldSlot.reasonLabel": "Motivo", // TODO(copy:app) — #111
+  "gestore.move.oldSlot.busyNoteLabel": "Nota sull'orario attuale", // TODO(copy:app) — #111
   "gestore.move.oldSlot.summary": "Orario attuale, se il giocatore accetta", // TODO(copy:app) — #103
-  "gestore.move.oldSlot.questionCancel": "Se il giocatore accetta o rifiuta, cosa succede all'orario attuale?", // TODO(copy:app) — #111
-  "gestore.move.oldSlot.openInfoCancel": "{agentName} potrà prenotare l'orario attuale subito dopo lo spostamento o l'annullamento.", // TODO(copy:app) — #111
+  "gestore.move.oldSlot.questionCancel": "Se il giocatore accetta o rifiuta, cosa succede all'orario attuale? (facoltativo)", // TODO(copy:app) — #111
+  "gestore.move.oldSlot.infoCancel": "Se non scegli, dopo lo spostamento o l'annullamento l'orario attuale torna «Da verificare». Con «Torna disponibile», {agentName} potrà prenotare l'orario attuale subito dopo lo spostamento o l'annullamento.", // TODO(copy:app) — #111
   "gestore.move.oldSlot.summaryCancel": "Orario attuale, se il giocatore accetta o rifiuta", // TODO(copy:app) — #111
   "gestore.move.formInfoCancel": "Il nuovo orario resta bloccato finché il giocatore risponde. Se rifiuta, la prenotazione viene annullata. Se non risponde, resta com'è.", // TODO(copy:app) — #111
   "gestore.move.onDecline.label": "Se il giocatore rifiuta", // TODO(copy:app) — #111

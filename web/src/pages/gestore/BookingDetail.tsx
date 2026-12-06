@@ -281,10 +281,9 @@ export function GestoreNoteForm() {
           if (text.trim().length >= 3) send.mutate();
         }}
       >
-        <FieldBox label={t("gestore.note.label")}>
-          {(fid) => <FieldTextarea id={fid} maxLength={300} aria-required value={text} onChange={(e) => (setText(e.target.value), (key.current = newIdempotencyKey()))} placeholder={t("gestore.note.placeholder")} />}
+        <FieldBox label={t("gestore.note.label")} info={t("gestore.note.info")}>
+          {(fid) => <FieldTextarea id={fid} maxLength={300} aria-required aria-describedby={`${fid}-info`} value={text} onChange={(e) => (setText(e.target.value), (key.current = newIdempotencyKey()))} placeholder={t("gestore.note.placeholder")} />}
         </FieldBox>
-        <InfoNote>{t("gestore.note.info")}</InfoNote>
         <ActionButton type="submit" disabled={!b || text.trim().length < 3 || send.isPending}>
           {t("gestore.note.submit")}
         </ActionButton>
@@ -318,7 +317,7 @@ export function GestoreMoveForm() {
   const [onDecline, setOnDecline] = useState<MoveOnDecline>("cancel");
   const cancelOnDecline = onDecline === "cancel";
   const questionLabel = t(cancelOnDecline ? "gestore.move.oldSlot.questionCancel" : "gestore.move.oldSlot.question");
-  // cosa succede all'orario attuale se il giocatore accetta: nessuna scelta di partenza, il gestore deve decidere
+  // cosa succede all'orario attuale se il giocatore accetta: facoltativo, nessuna scelta di partenza (toccare di nuovo la scelta la toglie)
   const [outcome, setOutcome] = useState<OldSlotOutcome | null>(null);
   const [oldNote, setOldNote] = useState("");
   const [tried, setTried] = useState(false);
@@ -345,10 +344,10 @@ export function GestoreMoveForm() {
   const touched = day !== null || time !== null || fieldId !== null;
   const missingOldNote = outcome === "closed" && oldNote.trim().length === 0;
   const dateOk = !Number.isNaN(chosen) && chosen > Date.now() && !sameSlot;
-  const valid = dateOk && outcome !== null;
+  const valid = dateOk;
 
   const send = useMutation({
-    mutationFn: () => api.gestore.requestMove(id, { startAt: localToIso(when), ...(fieldId && fieldId !== b?.fieldId ? { fieldId } : {}), ...(note.trim() ? { note: note.trim() } : {}), onDecline, oldSlot: { outcome: outcome!, ...(outcome !== "open" && oldNote.trim() ? { note: oldNote.trim() } : {}) } }, key.current),
+    mutationFn: () => api.gestore.requestMove(id, { startAt: localToIso(when), ...(fieldId && fieldId !== b?.fieldId ? { fieldId } : {}), ...(note.trim() ? { note: note.trim() } : {}), onDecline, ...(outcome !== null ? { oldSlot: { outcome, ...(outcome !== "open" && oldNote.trim() ? { note: oldNote.trim() } : {}) } } : {}) }, key.current),
     onSuccess: () => {
       toast(t("gestore.move.sent"));
       void qc.invalidateQueries({ queryKey: ["gestore"] });
@@ -403,9 +402,9 @@ export function GestoreMoveForm() {
             )}
           </FieldBox>
         )}
-        <FieldBox label={t("gestore.move.onDecline.label")}>
+        <FieldBox label={t("gestore.move.onDecline.label")} info={t(cancelOnDecline ? "gestore.move.formInfoCancel" : "gestore.move.formInfo")}>
           {(fid) => (
-            <div id={fid} role="radiogroup" aria-label={t("gestore.move.onDecline.label")} className={g.stack}>
+            <div id={fid} role="radiogroup" aria-label={t("gestore.move.onDecline.label")} aria-describedby={`${fid}-info`} className={g.stack}>
               <ActionButton variant="radio" selected={cancelOnDecline} disabled={send.isPending} onClick={() => (setOnDecline("cancel"), touch())}>
                 {t("gestore.move.onDecline.cancel")}
               </ActionButton>
@@ -415,26 +414,36 @@ export function GestoreMoveForm() {
             </div>
           )}
         </FieldBox>
-        <FieldBox label={questionLabel}>
+        <FieldBox label={questionLabel} info={t(cancelOnDecline ? "gestore.move.oldSlot.infoCancel" : "gestore.move.oldSlot.info")} error={outcome === "closed" && tried && missingOldNote ? t("gestore.move.oldSlot.noteRequired") : undefined}>
           {(fid) => (
-            <div id={fid} role="radiogroup" aria-label={questionLabel} className={g.stack}>
-              {OLD_SLOT_OPTIONS.map((o) => (
-                <ActionButton variant="radio" key={o.value} selected={outcome === o.value} disabled={send.isPending} onClick={() => (setOutcome(o.value), touch())}>
-                  {t(o.label)}
-                </ActionButton>
-              ))}
+            <div className={g.stack}>
+              <div id={fid} role="radiogroup" aria-label={questionLabel} aria-describedby={`${fid}-info`} className={g.stack}>
+                {OLD_SLOT_OPTIONS.map((o) => (
+                  <ActionButton variant="radio" key={o.value} selected={outcome === o.value} disabled={send.isPending} onClick={() => (setOutcome(outcome === o.value ? null : o.value), touch())}>
+                    {t(o.label)}
+                  </ActionButton>
+                ))}
+              </div>
+              {(outcome === "busy" || outcome === "closed") && (
+                <FieldBox plain label={t(outcome === "closed" ? "gestore.move.oldSlot.reasonLabel" : "gestore.move.oldSlot.busyNoteLabel")} info={outcome === "closed" ? t("gestore.move.oldSlot.noteHelp") : undefined}>
+                  {(nid) => (
+                    <FieldInput
+                      id={nid}
+                      type="text"
+                      maxLength={300}
+                      aria-required={outcome === "closed"}
+                      aria-invalid={outcome === "closed" && tried && missingOldNote ? true : undefined}
+                      aria-describedby={[outcome === "closed" && `${nid}-info`, outcome === "closed" && tried && missingOldNote && `${fid}-error`].filter(Boolean).join(" ") || undefined}
+                      value={oldNote}
+                      onChange={(e) => (setOldNote(e.target.value), touch())}
+                    />
+                  )}
+                </FieldBox>
+              )}
             </div>
           )}
         </FieldBox>
-        {(outcome === "busy" || outcome === "closed") && (
-          <FieldBox label={t("gestore.event.note")} error={outcome === "closed" && tried && missingOldNote ? t("gestore.move.oldSlot.noteRequired") : undefined}>
-            {(fid) => <FieldInput id={fid} type="text" maxLength={300} aria-required={outcome === "closed"} value={oldNote} onChange={(e) => (setOldNote(e.target.value), touch())} />}
-          </FieldBox>
-        )}
-        {outcome === "closed" && <InfoNote>{t("gestore.move.oldSlot.noteHelp")}</InfoNote>}
-        {outcome === "open" && <InfoNote>{t(cancelOnDecline ? "gestore.move.oldSlot.openInfoCancel" : "gestore.move.oldSlot.openInfo")}</InfoNote>}
         <FieldBox label={t("gestore.move.noteLabel")}>{(fid) => <FieldTextarea id={fid} maxLength={300} value={note} onChange={(e) => (setNote(e.target.value), touch())} />}</FieldBox>
-        <InfoNote>{t(cancelOnDecline ? "gestore.move.formInfoCancel" : "gestore.move.formInfo")}</InfoNote>
         <ActionButton type="submit" disabled={!b || !valid || send.isPending}>
           {t("gestore.move.submit")}
         </ActionButton>

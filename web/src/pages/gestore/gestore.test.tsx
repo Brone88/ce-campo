@@ -1261,6 +1261,9 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
 
   /** Sceglie cosa succede all'orario attuale (nessuna scelta di partenza). */
   const pick = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
+  const INFO_KEEP = "Se non scegli, dopo lo spostamento l'orario attuale torna «Da verificare». Con «Torna disponibile», AgenteProva potrà prenotare l'orario attuale subito dopo lo spostamento.";
+  const INFO_CANCEL = "Se non scegli, dopo lo spostamento o l'annullamento l'orario attuale torna «Da verificare». Con «Torna disponibile», AgenteProva potrà prenotare l'orario attuale subito dopo lo spostamento o l'annullamento.";
+  const NOTE_LABEL = "Nota sull'orario attuale";
 
   test("selettore con il flag acceso: tre azioni nell'ordine avviso, sposta, annulla", async () => {
     stubFetch(handler());
@@ -1350,33 +1353,32 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
       return { f, w };
     };
 
-    test("tre scelte sotto il campo e prima del messaggio, nessuna preselezionata, invio spento", async () => {
+    test("tre scelte sotto il campo e prima del messaggio, nessuna preselezionata, invio acceso (scelta facoltativa)", async () => {
       await ready();
-      const group = screen.getByRole("radiogroup", { name: "Se il giocatore accetta, cosa succede all'orario attuale?" });
+      const group = screen.getByRole("radiogroup", { name: "Se il giocatore accetta, cosa succede all'orario attuale? (facoltativo)" });
       const radios = within(group).getAllByRole("radio");
       expect(radios.map((x) => x.textContent)).toEqual(["Occupato da terzi", "Chiuso", "Torna disponibile"]);
       for (const x of radios) expect(x).toHaveAttribute("aria-checked", "false");
-      expect(send()).toBeDisabled();
+      await waitFor(() => expect(send()).toBeEnabled());
       const fieldGroup = screen.getByRole("radiogroup", { name: "Campo" });
       const message = screen.getByLabelText("Messaggio per il giocatore");
       expect(fieldGroup.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(group.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(screen.queryByLabelText("Nota")).toBeNull();
+      expect(screen.queryByLabelText(NOTE_LABEL)).toBeNull();
     });
 
     test("prima di scegliere l'esito, con data e ora valide, «Ora» non mostra l'errore di data", async () => {
       await ready();
-      expect(send()).toBeDisabled();
       expect(screen.queryByText("Scegli una data e un'ora future.")).toBeNull();
     });
 
     test("«Occupato da terzi»: nota facoltativa, nessun testo di aiuto; la nota va nel corpo", async () => {
       const { f, w } = await ready();
       pick("Occupato da terzi");
-      expect(screen.getByLabelText("Nota")).toBeInTheDocument();
+      expect(screen.getByLabelText(NOTE_LABEL)).toBeInTheDocument();
       expect(screen.queryByText("Può comparire come motivo ai giocatori che cercano questo orario.")).toBeNull();
       await waitFor(() => expect(send()).toBeEnabled());
-      fireEvent.change(screen.getByLabelText("Nota"), { target: { value: " Torneo " } });
+      fireEvent.change(screen.getByLabelText(NOTE_LABEL), { target: { value: " Torneo " } });
       fireEvent.click(send());
       await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
       expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, onDecline: "keep", oldSlot: { outcome: "busy", note: "Torneo" } });
@@ -1385,14 +1387,14 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
     test("«Chiuso»: nota obbligatoria con aiuto; senza nota «Scrivi una nota.» e nessuna richiesta; con la nota parte", async () => {
       const { f, w } = await ready();
       pick("Chiuso");
-      expect(screen.getByLabelText("Nota")).toHaveAttribute("aria-required", "true");
+      expect(screen.getByLabelText("Motivo")).toHaveAttribute("aria-required", "true");
       expect(screen.getByText("Può comparire come motivo ai giocatori che cercano questo orario.")).toBeInTheDocument();
-      expect(screen.queryByText("Scrivi una nota.")).toBeNull();
+      expect(screen.queryByText("Scrivi un motivo.")).toBeNull();
       await waitFor(() => expect(send()).toBeEnabled());
       fireEvent.click(send());
-      expect(await screen.findByText("Scrivi una nota.")).toBeInTheDocument();
+      expect(await screen.findByText("Scrivi un motivo.")).toBeInTheDocument();
       expect(postsTo(f, "/move-requests")).toHaveLength(0);
-      fireEvent.change(screen.getByLabelText("Nota"), { target: { value: "Manutenzione" } });
+      fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "Manutenzione" } });
       fireEvent.click(send());
       await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
       expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, onDecline: "keep", oldSlot: { outcome: "closed", note: "Manutenzione" } });
@@ -1401,15 +1403,44 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
     test("«Torna disponibile»: nota informativa, nessun campo nota, nessuna nota nel corpo anche se prima ne era scritta una", async () => {
       const { f, w } = await ready();
       pick("Chiuso");
-      fireEvent.change(screen.getByLabelText("Nota"), { target: { value: "Manutenzione" } });
+      fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "Manutenzione" } });
       pick("Torna disponibile");
-      expect(screen.getByText("AgenteProva potrà prenotare l'orario attuale subito dopo lo spostamento.")).toBeInTheDocument();
-      expect(screen.queryByLabelText("Nota")).toBeNull();
+      expect(screen.getByText(INFO_KEEP)).toBeInTheDocument();
+      expect(screen.queryByLabelText(NOTE_LABEL)).toBeNull();
       expect(screen.queryByText("Può comparire come motivo ai giocatori che cercano questo orario.")).toBeNull();
       await waitFor(() => expect(send()).toBeEnabled());
       fireEvent.click(send());
       await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
       expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, onDecline: "keep", oldSlot: { outcome: "open" } });
+    });
+
+    test("senza scelta sull'orario attuale il corpo non porta oldSlot", async () => {
+      const f = stubFetch(handler());
+      showForm();
+      const w = later();
+      await screen.findByRole("radiogroup", { name: "Campo" });
+      setWhen(w.day, w.time);
+      await waitFor(() => expect(send()).toBeEnabled());
+      fireEvent.click(send());
+      await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
+      expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, onDecline: "cancel" });
+    });
+
+    test("«Chiuso» toccato due volte: scelta tolta, campo «Motivo» sparito, nessun errore, corpo senza oldSlot", async () => {
+      const f = stubFetch(handler());
+      showForm();
+      const w = later();
+      await screen.findByRole("radiogroup", { name: "Campo" });
+      setWhen(w.day, w.time);
+      pick("Chiuso");
+      pick("Chiuso");
+      expect(screen.getByRole("radio", { name: "Chiuso" })).toHaveAttribute("aria-checked", "false");
+      expect(screen.queryByLabelText("Motivo")).toBeNull();
+      expect(screen.queryByText("Scrivi un motivo.")).toBeNull();
+      await waitFor(() => expect(send()).toBeEnabled());
+      fireEvent.click(send());
+      await waitFor(() => expect(postsTo(f, "/move-requests")).toHaveLength(1));
+      expect(bodyOf(postsTo(f, "/move-requests")[0]!)).toEqual({ startAt: w.iso, onDecline: "cancel" });
     });
 
     test("422 old_slot_note_required: lo stesso errore sulla nota", async () => {
@@ -1423,7 +1454,7 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
       fireEvent.click(send());
       // la nota non è obbligatoria con «Occupato da terzi»: l'errore compare solo per «Chiuso»
       pick("Chiuso");
-      expect(await screen.findByText("Scrivi una nota.")).toBeInTheDocument();
+      expect(await screen.findByText("Scrivi un motivo.")).toBeInTheDocument();
     });
 
     test("ogni cambio dell'esito cambia la chiave di idempotenza", async () => {
@@ -1499,8 +1530,8 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
   describe("se il giocatore rifiuta (#111)", () => {
     const cancelLabel = "La prenotazione viene annullata";
     const keepLabel = "La prenotazione resta com'è";
-    const questionKeep = "Se il giocatore accetta, cosa succede all'orario attuale?";
-    const questionCancel = "Se il giocatore accetta o rifiuta, cosa succede all'orario attuale?";
+    const questionKeep = "Se il giocatore accetta, cosa succede all'orario attuale? (facoltativo)";
+    const questionCancel = "Se il giocatore accetta o rifiuta, cosa succede all'orario attuale? (facoltativo)";
     const submit = async (f: ReturnType<typeof stubFetch>, w: ReturnType<typeof later>) => {
       const send = screen.getByRole("button", { name: "Invia richiesta" });
       await waitFor(() => expect(send).toBeEnabled());
@@ -1529,7 +1560,7 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
       await screen.findByRole("radiogroup", { name: "Campo" });
       setWhen(w.day, w.time);
       pick("Torna disponibile");
-      expect(screen.getByText("AgenteProva potrà prenotare l'orario attuale subito dopo lo spostamento o l'annullamento.")).toBeInTheDocument();
+      expect(screen.getByText(INFO_CANCEL)).toBeInTheDocument();
       expect(screen.getByText("Il nuovo orario resta bloccato finché il giocatore risponde. Se rifiuta, la prenotazione viene annullata. Se non risponde, resta com'è.")).toBeInTheDocument();
       expect(await submit(f, w)).toEqual({ startAt: w.iso, onDecline: "cancel", oldSlot: { outcome: "open" } });
     });
@@ -1561,7 +1592,7 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
       expect(screen.getByRole("radiogroup", { name: questionKeep })).toBeInTheDocument();
       expect(screen.queryByRole("radiogroup", { name: questionCancel })).toBeNull();
       pick("Torna disponibile");
-      expect(screen.getByText("AgenteProva potrà prenotare l'orario attuale subito dopo lo spostamento.")).toBeInTheDocument();
+      expect(screen.getByText(INFO_KEEP)).toBeInTheDocument();
       expect(screen.getByText("Il nuovo orario resta bloccato finché il giocatore risponde. Se rifiuta, la prenotazione resta com'è.")).toBeInTheDocument();
       expect(screen.getByRole("radio", { name: keepLabel })).toHaveAttribute("aria-checked", "true");
       expect(await submit(f, w)).toEqual({ startAt: w.iso, onDecline: "keep", oldSlot: { outcome: "open" } });
