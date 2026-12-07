@@ -3,6 +3,7 @@ import type { CalendarResponse } from "@cecampo/shared";
 import type { CopyKey } from "../../copy/it";
 import { cx } from "../../lib/cx";
 import { Icon } from "../Icon/Icon";
+import { InfoTip } from "../InfoTip/InfoTip";
 import { useCopy } from "../../lib/useCopy";
 import styles from "./CalendarGrid.module.css";
 
@@ -53,7 +54,8 @@ export const cellKey = (columnId: string, rowId: string) => `${columnId}|${rowId
 /** Chiave dell'intestazione di colonna nel focus: riga −1 della griglia. */
 const headKey = (columnId: string) => `head:${columnId}`;
 
-export function CalendarLegend() {
+/** Con `remnant` la legenda ha l'ottavo riquadro, «Ritaglio» (griglia ancorata del Calendario del gestore, #117). */
+export function CalendarLegend({ remnant = false }: { remnant?: boolean }) {
   const t = useCopy();
   return (
     <ul className={styles.legend}>
@@ -62,6 +64,12 @@ export function CalendarLegend() {
           {t(LEGEND_KEY[s])}
         </li>
       ))}
+      {remnant && (
+        <li className={cx(styles.legendItem, styles.remnant, styles.legendTip)}>
+          {t("calendar.legend.remnant")}
+          <InfoTip title={t("calendar.legend.remnant")}>{t("calendar.remnant.tip")}</InfoTip>
+        </li>
+      )}
     </ul>
   );
 }

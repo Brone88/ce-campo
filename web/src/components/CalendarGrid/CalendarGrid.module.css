@@ -38,6 +38,13 @@
   border-color: var(--color-conflict-rule);
 }
 
+/* ritaglio (griglia ancorata): tempo sotto i 90 minuti, non prenotabile; puntinato, senza riempimento */
+.remnant {
+  border-style: dotted;
+  background: transparent;
+  color: var(--color-muted);
+}
+
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -45,11 +52,20 @@
   padding-bottom: var(--space-3);
 }
 
-.legendItem {
-  padding: 3px var(--space-2);
+:where(.legendItem) {
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-sm);
+}
+
+.legendItem {
+  padding: 3px var(--space-2);
   font-size: 10px;
+}
+
+/* il riquadro con l'icona info: testo e icona affiancati */
+.legendTip {
+  display: flex;
+  align-items: center;
 }
 
 .scroll {
@@ -87,12 +103,17 @@
   padding-top: var(--space-3);
 }
 
+/* bordo di base: pari al reset dei pulsanti, vince per ordine; gli stati lo vincono sempre */
+:where(.cell),
+button:where(.cell) {
+  border: 1px solid var(--color-rule);
+  border-radius: 8px;
+}
+
 .cell {
   display: block;
   width: 100%;
   height: 40px;
-  border: 1px solid var(--color-rule);
-  border-radius: 8px;
   font-size: var(--font-size-md);
   text-align: center;
 }

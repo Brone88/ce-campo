@@ -6,6 +6,7 @@ import { VIEW_OPTION_STATES } from "@cecampo/shared";
 import { renderWithApp, testConfig } from "../test/helpers";
 import { ActionButton } from "./ActionButton/ActionButton";
 import { AppHeader } from "./AppHeader/AppHeader";
+import { CalendarAxis, slotKey, type AxisBlock } from "./CalendarAxis/CalendarAxis";
 import { CalendarGrid, cellKey, type CellState } from "./CalendarGrid/CalendarGrid";
 import { Composer } from "./Composer/Composer";
 import { ModeSelector } from "./ModeSelector/ModeSelector";
@@ -609,5 +610,87 @@ describe("ResultCard: avvisi attivi per stato", () => {
   test.each(["unavailable", "lost", "declined", "external"] as const)("stato %s: nessun avviso", (state) => {
     renderWithApp(<ResultCard state={state} title="Titolo" notices={notices} />);
     expect(screen.queryByText("Parcheggio chiuso")).toBeNull();
+  });
+});
+
+describe("CalendarAxis", () => {
+  const columns = [
+    { id: "2026-11-12", label: "Gio 12", name: "Giovedì 12 novembre" },
+    { id: "2026-11-13", label: "Ven 13", name: "Venerdì 13 novembre" },
+  ];
+  const d1 = "2026-11-12";
+  const d2 = "2026-11-13";
+  const blocks: AxisBlock[] = [
+    { key: slotKey(d1, "14:00", "15:30"), day: d1, start: 840, end: 930, state: "open" },
+    { key: slotKey(d1, "15:30", "16:00"), day: d1, start: 930, end: 960, state: "unknown", remnant: true },
+    { key: slotKey(d1, "16:00", "17:30"), day: d1, start: 960, end: 1050, state: "service", code: "CC-1" },
+    { key: slotKey(d2, "15:00", "16:30"), day: d2, start: 900, end: 990, state: "unknown" },
+  ];
+  const noop = () => undefined;
+
+  function Harness({ onDay = noop }: { onDay?: (id: string) => void }) {
+    const [sel, setSel] = useState<ReadonlySet<string>>(new Set());
+    return (
+      <CalendarAxis
+        columns={columns}
+        blocks={blocks}
+        extent={{ from: 840, to: 1080 }}
+        selected={sel}
+        onSelectionChange={setSel}
+        selectedColumns={new Set()}
+        onColumnToggle={onDay}
+        disabledColumns={new Set()}
+        excludedKeys={new Set()}
+        endedKeys={new Set()}
+        onColumnCellToggle={noop}
+      />
+    );
+  }
+
+  test("un gruppo per giorno, blocchi pulsante con il nome completo, ore e legenda a otto voci", () => {
+    renderWithApp(<Harness />);
+    expect(screen.getAllByRole("group")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Gio 12 14:00–15:30 Disponibile" })).toHaveAttribute("data-size", "l");
+    expect(screen.getByRole("button", { name: "Gio 12 15:30–16:00 Ritaglio di 30 minuti, non prenotabile" })).toHaveAttribute("data-size", "s");
+    expect(screen.getByText("16:00")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem").filter((li) => li.className.includes("legendItem"))).toHaveLength(8);
+    expect(screen.getByText("30′")).toBeInTheDocument();
+  });
+
+  test("il ritaglio non si sceglie; gli altri blocchi sì", () => {
+    renderWithApp(<Harness />);
+    const remnant = screen.getByRole("button", { name: /Ritaglio/ });
+    fireEvent.click(remnant);
+    expect(remnant).toHaveAttribute("aria-pressed", "false");
+    expect(remnant).toHaveAttribute("aria-disabled", "true");
+    const open = screen.getByRole("button", { name: /14:00–15:30/ });
+    fireEvent.click(open);
+    expect(open).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("tastiera: un solo tab stop; su e giù nel giorno, ai lati il giorno accanto allo stesso orario, su dal primo va all'intestazione", () => {
+    renderWithApp(<Harness />);
+    const all = screen.getAllByRole("button").filter((b) => b.hasAttribute("aria-pressed"));
+    expect(all.filter((b) => b.tabIndex === 0)).toHaveLength(1);
+    const first = screen.getByRole("button", { name: /Gio 12 14:00–15:30/ });
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Gio 12 15:30–16:00/ }));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    // le 15:30 cadono dentro il blocco 15:00–16:30 di venerdì
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Ven 13 15:00–16:30/ }));
+    // tornando indietro, il blocco di giovedì che contiene le 15:00
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Giovedì 12 novembre: tutto il giorno" }));
+  });
+
+  test("la selezione di un giorno intero cerchia anche i ritagli", () => {
+    renderWithApp(
+      <CalendarAxis columns={columns} blocks={blocks} extent={{ from: 840, to: 1080 }} selected={new Set()} onSelectionChange={noop} selectedColumns={new Set([d1])} onColumnToggle={noop} disabledColumns={new Set()} excludedKeys={new Set()} endedKeys={new Set()} onColumnCellToggle={noop} />,
+    );
+    expect(screen.getByRole("button", { name: /Ritaglio/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /Ven 13 15:00–16:30/ })).toHaveAttribute("aria-pressed", "false");
   });
 });
