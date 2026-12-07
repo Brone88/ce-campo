@@ -324,24 +324,24 @@ Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33,
 - 02 / Il primo della tua ricerca
 - 03 / Disponibile subito
 
-## UC 31 · Gestore · Segna disponibile, singolo slot
+## UC 31 · Gestore · Segna disponibile, una sola mezz'ora o un intervallo
 
 - **Route PWA:** /gestore/calendario
-- **Regola:** 03 §6, D44, D49 (manda inizio e fine; ritaglio o fine non combaciante: `not_on_grid`)
+- **Regola:** 03 §6, D44, D50 (qualsiasi intervallo alla mezz'ora, anche una sola cella; estremo non allineato: `not_half_hour`)
 - **Backend:** POST /api/gestore/delegations/preview e POST /api/gestore/delegations {single, overwrite, previewToken} (nome tenuto per compatibilità)
 
-- 01 / Slot selezionato
-- 02 / Segna disponibile (con prenotazioni: «Sei sicuro? Ci sono dei campi prenotati tra gli slot selezionati.»)
-- 03 / Slot disponibile
+- 01 / Mezz'ora selezionata
+- 02 / Segna disponibile (con prenotazioni: «Sei sicuro? Ci sono dei campi prenotati negli orari selezionati.»)
+- 03 / Orari segnati disponibili
 
-## UC 32 · Gestore · Segna disponibile, più slot e collisioni
+## UC 32 · Gestore · Segna disponibile, più intervalli e collisioni
 
 - **Route PWA:** /gestore/calendario
-- **Regola:** 03 §6, D44, D49 (inizio e fine per slot; un ritaglio o una fine non combaciante: `not_on_grid`)
+- **Regola:** 03 §6, D44, D50 (intervalli per giorno alla mezz'ora; conteggi in mezz'ore con `includedMinutes`/`excludedMinutes`)
 - **Backend:** POST /api/gestore/delegations/preview|{multi, overwrite, previewToken}
 
 - 01 / Segna disponibile
-- 02 / Slot disponibili
+- 02 / Orari segnati disponibili
 
 ## UC 33 · Gestore · Nuova ricorrenza
 
@@ -386,11 +386,11 @@ Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33,
 
 - **Route PWA:** /gestore/calendario
 - **Regola:** 03 §6
-- **Desktop (D41):** azioni a destra della griglia, con uno schermo di almeno 1280px e almeno 900px utili (con la chat fissa da circa 1550px)
+- **Barra di selezione (D50):** compare solo con una selezione; lettura «{giorno} · {da}–{a}» (un tratto continuo) o «Selezione: 4 h 30 min», «Annulla selezione», «Segna disponibile», «Segna chiuso», «Registra occupazione esterna» (o «Visualizza» per un solo evento). Fissa in basso sotto i 1280px, dove sotto i 1024px prende il posto del campo messaggio; in cima alla colonna destra con uno schermo di almeno 1280px e almeno 900px utili (con la chat fissa da circa 1550px)
 - **Chiusura (#118):** «Segna chiuso» apre il dialogo «Chiudi il campo» / «Chiudi la struttura» con «Che cosa chiudi?»: «Solo {campo}» (predefinito, il campo in vista) o «Tutta la struttura»; l'anteprima delle prenotazioni segue la scelta; con un solo campo attivo nessuna scelta (03 §3.1)
-- **Selezione:** anche gli slot occupati; gli slot di uno stesso evento (prenotazione, occupazione, chiusura, spostamento in attesa) si scelgono insieme; con un solo slot, «Visualizza» apre la prenotazione o l'evento (03 §6)
-- **Legenda a 8 voci:** … Da verificare, ✓ Disponibile, ● C'è Campo, ↗ Esterno, × Chiuso, ! Problema, ⇄ Spostamento in attesa (D45), – Ritaglio (D49, con l'info «Tempo sotto i 90 minuti, prima o dopo una prenotazione o un'occupazione esterna, oppure a inizio o fine giornata. Non si può prenotare.»); le celle «⇄» sono selezionabili, i ritagli no
-- **Griglia ancorata (D49, fase 5):** asse del tempo proporzionale (altezza = durata); i ritagli sono blocchi con il bordo punteggiato e la sola durata («60′»; niente sotto i 30 minuti), etichetta per lo screen reader «Ritaglio di {n} minuti, non prenotabile», non selezionabili da soli (la scelta del giorno intero li comprende); una selezione che perde slot perché il calendario è cambiato dà il toast «Il calendario è cambiato: 1 slot non è più selezionato.» / «Il calendario è cambiato: {n} slot non sono più selezionati.»; il riepilogo della selezione elenca i gruppi continui («Gio 12 · 18:00–19:30») se sono da 1 a 3; da 4 in su solo il conteggio
+- **Selezione:** si tocca una mezz'ora; un evento (prenotazione, occupazione, chiusura, spostamento in attesa) si sceglie intero, anche se già finito; l'intestazione del giorno sceglie il giorno intero e una mezz'ora lo esclude; con un solo evento, «Visualizza» apre la prenotazione o l'evento (03 §6)
+- **Legenda a 7 voci:** … Da verificare, ✓ Disponibile, ● C'è Campo, ↗ Esterno, × Chiuso, ! Problema, ⇄ Spostamento in attesa (D45); nessun «Ritaglio» (D50); i blocchi «⇄» sono selezionabili
+- **Celle da mezz'ora (D50, Trello #123):** una settimana di celle da 30 minuti con una linea a ogni ora e gli orari scritti sotto la linea; il tempo libero è una cella per volta (Disponibile solo se coperta per intero), un evento è un blocco solo con gli orari veri che segna ogni cella che tocca; niente asse proporzionale, niente «Ritaglio», niente scorrimento interno, niente toast «Il calendario è cambiato…»
 - **Backend:** GET /api/gestore/calendar
 
 - 01 / Una settimana in campo

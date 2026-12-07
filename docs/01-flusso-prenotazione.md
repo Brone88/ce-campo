@@ -102,7 +102,7 @@ Separare almeno questi concetti (nomi indicativi):
 ## 4. Verifiche parallele e condivisione delle risposte
 
 1. Alla ricerca, per ogni struttura e per tutti i suoi campi filtrati, controllare calendario centrale. Escludere occupati/chiusi; uno slot Disponibile è subito prenotabile. La valutazione lavora sul gruppo (ricerca, struttura): se una gamba è già `available` o `booked` il giocatore ha già un'offerta su quella struttura e non si chiede altro.
-2. Per uno slot Disponibile (`VERIFIED_FREE`, e la vecchia `DELEGATED_FREE`), produrre immediatamente disponibilità positiva senza interpellare il gestore. Uno slot (o un intervallo) è Disponibile se l'unione delle righe Disponibile lo **copre** per intero (D49); coperto solo in parte è «Da verificare» e segue il percorso della verifica (punto 4). Una prenotazione consuma **solo** un «Sì» fuori griglia di una verifica (fonte verifica, non sulla griglia prima della prenotazione), che se la prenotazione si annulla torna Disponibile; le righe Disponibile del gestore non si consumano mai: se la prenotazione si annulla o si sposta, lo slot resta disponibile. Chi libera (disdetta, spostamento con esito «disponibile», occupazione o chiusura tolta con `open`) rende Disponibile l'intervallo esatto liberato.
+2. Per uno slot Disponibile (`VERIFIED_FREE`, e la vecchia `DELEGATED_FREE`), produrre immediatamente disponibilità positiva senza interpellare il gestore. Uno slot (o un intervallo) è Disponibile se l'unione delle righe Disponibile lo **copre** per intero (D49, D50); coperto solo in parte è «Da verificare» e segue il percorso della verifica (punto 4). La partita inizia solo alle :00 o alle :30 (`start_not_aligned` altrimenti). Una prenotazione **non consuma mai** gli orari Disponibili, di qualsiasi origine (a mano o «Sì» a una verifica; D50): se la prenotazione si annulla o si sposta, restano disponibili (es. «Sì» 17:30–19:00 e prenotazione 17:00–18:30: 18:30–19:00 resta Disponibile). Chi libera (disdetta, spostamento con esito «disponibile», occupazione o chiusura tolta con `open`) rende Disponibile l'intervallo esatto liberato.
 3. Per uno slot con `VERIFIED_FREE` ancora non invalidato, riutilizzare l'informazione disponibile senza un'altra domanda per ogni giocatore.
 4. Per `UNKNOWN`, inviare **una sola** verifica anonima per chiave canonica `(structureId, footballType, startAt, endAt)` con canale di verifica configurato («hai un campo di questo formato libero?»); se già `CHECKING`, far aderire la nuova ricerca alla richiesta in corso (`single-flight`, garantito da un indice univoco parziale sulle verifiche `CHECKING`).
    - **Candidati:** tutti i campi **attivi** di quel formato della struttura il cui slot è `UNKNOWN`. Ognuno passa a `CHECKING` e ha un numero d'ordine stabile (`ord`) nella verifica. La richiesta non porta alcun campo né dato del giocatore.
@@ -161,7 +161,7 @@ Prima di creare un `BOOKED` il backend rivalida **soltanto lo stato corrente nel
 - titolo «Prenotazione effettuata»;
 - riferimento univoco prenotazione;
 - struttura e campo;
-- data, inizio/fine esatti (90 minuti, anche fuori dalla griglia: la prenotazione diventa un'ancora, D49);
+- data, inizio/fine esatti (90 minuti, con inizio alle :00 o alle :30, anche fuori dalla griglia ancorata delle proposte: la prenotazione diventa un'ancora, D49, D50);
 - nome, cognome, numero di telefono del giocatore, esclusivamente dopo l'assegnazione e con adeguata informativa/privacy;
 - nessun bottone su WhatsApp e Telegram: «Se devi segnalare una variazione scrivimelo.»; in app l'unico comando è **«Segnala variazione da canali esterni»** (o «Segnala conflitto»).
 
@@ -179,14 +179,14 @@ Se la prenotazione è valida, il gestore **non deve fare nulla**. Non serve puls
 
 ### 7.1 Attivazione
 
-Canali gestore: calendario web (pulsante «Segna disponibile» sugli slot scelti, «Nuova ricorrenza» per una ricorrenza), chat dell'app, WhatsApp, Telegram (`preview_open_slots` e `open_slots`) e telefono (`open-slots`). Nessuna delega: uno stato solo, «Disponibile» (D44).
+Canali gestore: calendario web (pulsante «Segna disponibile» sulle mezz'ore scelte, «Nuova ricorrenza» per una ricorrenza), chat dell'app, WhatsApp, Telegram (`preview_open_slots` e `open_slots`) e telefono (`open-slots`). Nessuna delega: uno stato solo, «Disponibile» (D44).
 
-Esempio: «{agentName}, domani apri il campo 7 dalle 18 alle 22:30». L'agente risolve struttura/campo/data/fascia, **mostra la fascia e «N slot da segnare disponibili»** (per una ricorrenza anche «Esclusi: n · …», solo i conteggi), **elenca le prenotazioni che verrebbero annullate** (codice, campo, giorno, orario; al telefono campo, giorno, orario) e chiede conferma; scrive solo dopo il «sì» riconosciuto (D43). Dopo la proposta il gestore può rispondere «sì», «sì, ma lascia le prenotazioni» (si segnano disponibili gli altri slot e quelle restano valide) o «no» (nulla cambia).
+Esempio: «{agentName}, domani apri il campo 7 dalle 18 alle 22:30». L'agente risolve struttura/campo/data/fascia, **mostra la fascia e la durata da segnare, per esempio «4 h 30 min da segnare disponibili»** (per una ricorrenza anche «Esclusi: {durata} · …», solo i conteggi), **elenca le prenotazioni che verrebbero annullate** (codice, campo, giorno, orario; al telefono campo, giorno, orario) e chiede conferma; scrive solo dopo il «sì» riconosciuto (D43). Dopo la proposta il gestore può rispondere «sì», «sì, ma lascia le prenotazioni» (si segnano disponibili gli altri orari e quelle restano valide) o «no» (nulla cambia).
 
 - **Sovrascrive** (`overwrite`, un solo giorno): chiusure, occupazioni, slot da verificare e prenotazioni. Le prenotazioni si annullano solo con il codice dell'anteprima (`previewToken`): se cambiano tra l'anteprima e la conferma, 409 `preview_changed` e nuova anteprima, senza consumare la chiave. Il giocatore riceve l'annullamento con «Motivo: Decisione della struttura».
-- **Una ricorrenza di apertura non sovrascrive mai** (massimo 400 giorni): salta slot occupati, chiusi o prenotati. Le ricorrenze di occupazione e di chiusura (D48) si fanno solo dal portale e annullano le prenotazioni solo con una scelta esplicita.
-- Gli slot tenuti da uno spostamento in attesa e quelli già iniziati si saltano in silenzio.
-- Sul web, senza prenotazioni tra gli slot, li segna subito disponibili con il toast «Slot disponibili»; con prenotazioni chiede «Sei sicuro? Ci sono dei campi prenotati tra gli slot selezionati.» e annulla solo quelle dell'anteprima.
+- **Una ricorrenza di apertura non sovrascrive mai** (massimo 400 giorni): salta gli orari occupati, chiusi o prenotati. Le ricorrenze di occupazione e di chiusura (D48) si fanno solo dal portale e annullano le prenotazioni solo con una scelta esplicita.
+- Gli orari tenuti da uno spostamento in attesa e quelli già iniziati si saltano in silenzio. Si segna disponibile qualsiasi intervallo alla mezz'ora (anche 30 minuti, D50); un estremo non allineato non si scrive (`not_half_hour`; al telefono: «Posso segnare solo orari che iniziano e finiscono all'ora esatta o alla mezza, per esempio dalle 18 alle 19 e 30. Da che ora a che ora è disponibile?»).
+- Sul web, senza prenotazioni negli orari scelti, li segna subito disponibili con il toast «Orari segnati disponibili»; con prenotazioni chiede «Sei sicuro? Ci sono dei campi prenotati negli orari selezionati.» e annulla solo quelle dell'anteprima.
 - Per fermare le prenotazioni su un orario disponibile si registra un'occupazione o una chiusura. Non c'è più revoca, né «Riprendi controllo», né un modo di rimettere uno slot «Da verificare».
 - Dove uno slot è Disponibile, le nuove ricerche non richiedono verifica anonima al gestore.
 - Audit `slots.opened` (attore, intervallo, canale, `perField`); le azioni recenti lo raccontano al gestore su ogni canale.
@@ -194,8 +194,8 @@ Esempio: «{agentName}, domani apri il campo 7 dalle 18 alle 22:30». L'agente r
 ### 7.2 Azioni sul calendario
 
 - Vista settimana per campo; sette stati distinguibili: da verificare, «✓ Disponibile», occupato, prenotato, chiuso, conflitto, spostamento in attesa.
-- La griglia è ancorata alle prenotazioni e alle occupazioni esterne; il tempo sotto i 90 minuti è un «Ritaglio» che non si prenota (D49).
-- Comandi «Segna disponibile» (singolo slot, selezione multipla, intervallo) e «Nuova ricorrenza»; togliere una chiusura o un'occupazione, o accorciarla dal dettaglio, rende Disponibili gli slot liberati (con avviso prima della conferma).
+- Il calendario del gestore è a celle da mezz'ora (D50). La griglia ancorata alle prenotazioni e alle occupazioni esterne (D49) vale solo per gli orari che l'agente propone, che iniziano alle :00 o alle :30.
+- Comandi «Segna disponibile» (una mezz'ora, selezione multipla, intervallo) e «Nuova ricorrenza»; togliere una chiusura o un'occupazione, o accorciarla dal dettaglio, rende Disponibile l'intervallo esatto liberato (con avviso prima della conferma: «L'orario liberato diventa disponibile: {agentNameMid} può prenotarlo subito.»).
 - Log delle modifiche, origine della prenotazione (C'è Campo / esterna), ricerca e correzione, canale preferito del gestore.
 - Gli stessi comandi sono eseguibili via linguaggio naturale, con conferma esplicita.
 

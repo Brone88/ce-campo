@@ -232,10 +232,10 @@ L'admin non inventa disponibilità: nessun controllo per dichiarare libero un ca
 
 Tab «Disponibilità» (e voce laterale «Disponibilità rilevate», con intestazione eyebrow «CALENDARIO INTERNO», titolo «Quello che sappiamo dei campi.», sottotitolo «Disponibilità rilevate, non inventario sincronizzato con le strutture.»):
 - Filtri: select «Struttura disponibilità», data «Data disponibilità».
-- Griglia: righe «Campo 1 · a 5», colonne finestre da 90 minuti («18:00–19:30», «19:30–21:00», «21:00–22:30»; derivate dai dati reali).
+- Griglia: colonne «Campo 1 · a 5», righe mezz'ore («18:00–18:30», «18:30–19:00», «19:00–19:30»; dall'apertura alla chiusura della struttura, allargate agli eventi che escono dagli orari: le stesse celle del Calendario del gestore, D50). Un evento segna ogni mezz'ora che tocca. Sotto la griglia, «Dettaglio delle finestre» (una riga per campo e mezz'ora: Risorsa, Finestra, Dato ricevuto, Fonte, Ultima verifica, Versione, Prenotazione; fonte e versione sono quelle della riga di `slot_states` che copre la mezz'ora) e «Ultime osservazioni».
 - Stato vuoto: «Nessuna osservazione per questa data. Disponibilità sconosciuta.»
 - Tabella «Ultime osservazioni»: «Risorsa», «Fonte», «Ultima verifica», «Dato ricevuto».
-- Nota: titolo «Uno slot sconosciuto resta sconosciuto»; testo da riscrivere senza il blocco di attesa: «Uno slot segnalato libero non è riservato: la struttura può assegnarlo nel frattempo.»
+- Nota: titolo «Un orario sconosciuto resta sconosciuto»; testo «Anche un orario segnalato libero può essere assegnato nel frattempo dalla struttura.»
 - Nota piccola: «Vista in sola consultazione. Nessuna azione per dichiarare arbitrariamente libero un campo.»
 
 Mappa degli stati (etichette UI) sugli stati del dominio:
@@ -296,7 +296,7 @@ Tutte richiedono sessione admin e, per le scritture, token CSRF. Errori standard
 | `POST /admin/api/structures/:id/contacts/:channel/link` | Avvia il collegamento/verifica del canale |
 | `PUT /admin/api/structures/:id/call-windows` | Fasce di chiamata del telefono fallback e eccezioni per data |
 | `PUT /admin/api/structures/:id/cancellation-window` | Imposta `cancellationFreeWindowMinutes` (alias esplicito di PATCH) |
-| `GET /admin/api/structures/:id/availability?date=` | Stati dei `slot_states` per campo e finestra |
+| `GET /admin/api/structures/:id/availability?date=` | Stati per campo e mezz'ora (celle del calendario, D50) |
 | `GET /admin/api/fields/:fieldId/availability?date=` | Come sopra per un campo |
 | `GET /admin/api/settings`, `PUT /admin/api/settings` | Impostazioni globali (sez. 16) |
 | `GET /admin/api/report/*` | Endpoint del report: contratto in `07-reportistica-consumi.md` |
