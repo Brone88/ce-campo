@@ -180,6 +180,9 @@ export const GestoreRegisterSchema = z.object({
 });
 export type GestoreRegister = z.infer<typeof GestoreRegisterSchema>;
 
+/** Orario di apertura o chiusura: solo all'ora esatta o alla mezz'ora (le celle del calendario sono da 30 minuti). */
+const HALF_HOUR_TIME = /^([01]\d|2[0-3]):[03]0$/;
+
 export const StructureUpdateSchema = z
   .object({
     name: z.string().trim().min(1).max(160),
@@ -192,8 +195,8 @@ export const StructureUpdateSchema = z
     contactName: z.string().trim().max(120).nullable(),
     lat: italyLat,
     lng: italyLng,
-    openingTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-    closingTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    openingTime: z.string().regex(HALF_HOUR_TIME),
+    closingTime: z.string().regex(HALF_HOUR_TIME),
   })
   .partial()
   .refine((b) => !["street", "streetNumber", "postalCode", "city", "province"].some((k) => (b as Record<string, unknown>)[k] !== undefined) || (b.lat !== undefined && b.lng !== undefined), {
@@ -286,10 +289,11 @@ const delegationBase = {
   previewToken: z.string().min(1).max(128).optional(),
 };
 export const DelegationSpecSchema = z.discriminatedUnion("kind", [
-  z.object({ ...delegationBase, kind: z.literal("single"), fieldId: uuid, startAt: iso, /** Fine dello slot: se c'e', deve coincidere con la griglia ancorata (altrimenti `not_on_grid`). */ endAt: iso.optional() }),
+  z.object({ ...delegationBase, kind: z.literal("single"), fieldId: uuid, startAt: iso, /** Fine dell'intervallo: mezz'ora allineata (altrimenti 422 `not_half_hour`); senza, una partita (90'). */ endAt: iso.optional() }),
   z.object({
     ...delegationBase,
     kind: z.literal("multi"),
+    /** Intervalli allineati alla mezz'ora, di qualunque lunghezza da 30' (altrimenti 422 `not_half_hour`); senza `endAt`, una partita (90'). */
     slots: z.array(z.object({ fieldId: uuid, startAt: iso, endAt: iso.optional() })).max(500).optional(),
     fieldId: uuid.optional(),
     from: iso.optional(),

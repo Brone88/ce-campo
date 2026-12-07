@@ -83,16 +83,16 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
       exceptions: ["2037-06-02"],
     });
     if ("error" in prev) throw new Error(prev.error);
-    expect(prev.slots).toHaveLength(6);
+    expect(prev.slots).toHaveLength(8); // tratti contigui con lo stesso esito
     const reason = (day: number, h: number, m: number) =>
       prev.slots.find((x) => x.startAt.getTime() === slot(day, h, m).getTime());
     expect(reason(0, 18, 30)).toMatchObject({ status: "excluded", reason: "booked" });
     expect(reason(0, 20, 0)).toMatchObject({ status: "included" });
-    expect(reason(1, 18, 30)).toMatchObject({ status: "excluded", reason: "exception" });
+    expect(reason(1, 18, 0)).toMatchObject({ status: "excluded", reason: "exception" });
     expect(reason(2, 18, 30)).toMatchObject({ status: "excluded", reason: "external" });
     expect(reason(2, 20, 0)).toMatchObject({ status: "excluded", reason: "closed" });
-    expect(prev.included).toBe(1);
-    expect(prev.excluded).toBe(5);
+    expect(prev.included).toBe(9); // mezz'ore
+    expect(prev.excluded).toBe(18);
 
     // previewing changes nothing, and nothing is ever written in `delegations`
     const rows = await db.select().from(schema.delegations).where(eq(schema.delegations.structureId, s.id));
@@ -117,7 +117,7 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     };
     const r = await openSlots(s.id, spec, actor);
     if (r.status !== "applied") throw new Error(JSON.stringify(r));
-    expect(r.preview.included).toBe(4);
+    expect(r.preview.included).toBe(14);
 
     // a player books the Monday 18:30 slot (open -> no check)
     const p = await w.player({ order: [fx.id, f.id], auto: false });
@@ -168,7 +168,7 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     expect(await removeExternalEvent(ev.eventId, actor)).toMatchObject({ status: "duplicate" });
     // with `open` the freed slot is open again
     const ev2 = await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: start, to: plus(start, 90), actor });
-    expect(await removeExternalEvent(ev2.eventId!, actor, { open: true })).toMatchObject({ status: "applied", openedSlots: 1 });
+    expect(await removeExternalEvent(ev2.eventId!, actor, { open: true })).toMatchObject({ status: "applied", openedSlots: 3 });
     expect(await rowState()).toBe("VERIFIED_FREE");
   });
 
@@ -469,7 +469,7 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     expect(cf).toMatchObject({ reasonCode: "closure", details: null });
   });
 
-  it("calendar read model: 90-minute grid with the seven display states and overlays", async () => {
+  it("calendar read model: half-hour cells with the seven display states and overlays", async () => {
     const w = world();
     const s = await w.structure();
     const sx = await w.structure();
@@ -497,18 +497,20 @@ describe.skipIf(!hasDb)("gestore: delegation, external events, conflicts, calend
     await legacyReportConflict({ bookingId: bc!.id, reason: "other", details: "Campo non disponibile", actor });
 
     const cal = await getCalendar(s.id, f.id, t(0), t(23, 59));
-    expect(cal.slots).toHaveLength(6);
+    // una cella per mezz'ora (Trello #123): 14:00-17:00 aperto, 17:00-18:30 prenotato, 18:30-20:00 esterno, 20:00-21:00 chiuso,
+    // 21:00-21:30 da verificare, 21:30-23:00 con problema
+    expect(cal.slots).toHaveLength(18);
     expect(cal.slots.map((x) => x.state)).toEqual([
-      "VERIFIED_FREE",
-      "VERIFIED_FREE",
-      "BOOKED",
-      "EXTERNAL_BUSY",
-      "CLOSED",
-      "CONFLICT_REPORTED",
+      ...Array(6).fill("VERIFIED_FREE"),
+      ...Array(3).fill("BOOKED"),
+      ...Array(3).fill("EXTERNAL_BUSY"),
+      ...Array(2).fill("CLOSED"),
+      "UNKNOWN",
+      ...Array(3).fill("CONFLICT_REPORTED"),
     ]);
-    expect(cal.slots.map((x) => x.symbol)).toEqual(["✓", "✓", "●", "↗", "×", "!"]);
-    expect(cal.slots[2]).toMatchObject({ bookingOrigin: "cecampo" });
-    expect(cal.slots[3]!.externalEventIds).toHaveLength(1);
+    expect(cal.slots.map((x) => x.symbol).filter((v, i, a) => a.indexOf(v) === i)).toEqual(["✓", "●", "↗", "×", "…", "!"]);
+    expect(cal.slots[6]).toMatchObject({ bookingOrigin: "cecampo", bookingStartAt: t(17), bookingEndAt: t(18, 30) });
+    expect(cal.slots[9]!.externalEventIds).toHaveLength(1);
     expect(utcToLocal(cal.slots[0]!.startAt)).toMatchObject({ hour: 14, minute: 0 });
     expect(cal.bookings).toHaveLength(2);
     expect(cal.externalEvents).toHaveLength(2);

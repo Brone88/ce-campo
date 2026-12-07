@@ -20,7 +20,11 @@ export function buildDelegationSpec(a: Record<string, unknown>): { spec: Delegat
   if (!g.fieldId) return { error: "field_required" };
   if (g.kind === "single") {
     const startAt = g.date && g.time ? localInstant(g.date, g.time) : null;
-    return startAt ? { spec: { kind: "single", fieldId: g.fieldId, startAt } } : { error: "date_and_time_required" };
+    if (!startAt) return { error: "date_and_time_required" };
+    // senza to_time una partita (90'); con to_time l'intervallo scelto (alla mezz'ora, Trello #123)
+    const endAt = g.to_time ? localInstant(g.date!, g.to_time) : null;
+    if (g.to_time && !(endAt && startAt < endAt)) return { error: "range_required" };
+    return { spec: { kind: "single", fieldId: g.fieldId, startAt, ...(endAt ? { endAt } : {}) } };
   }
   if (g.kind === "multiple") {
     const from = g.date && g.from_time ? localInstant(g.date, g.from_time) : null;

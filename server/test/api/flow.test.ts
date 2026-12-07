@@ -482,7 +482,7 @@ describe("gestore API: authorization and workflow", () => {
 
     const prev = await as(g).post("/api/gestore/delegations/preview").send({ kind: "single", fieldId: f.id, startAt: from });
     expect(prev.status).toBe(200);
-    expect(prev.body).toMatchObject({ included: 1, excluded: 0 });
+    expect(prev.body).toMatchObject({ included: 3, excluded: 0, includedMinutes: 90 });
     const del = await as(g).post("/api/gestore/delegations").send({ kind: "single", fieldId: f.id, startAt: from });
     expect(del.status).toBe(201);
     expect((await as(g).get(`/api/gestore/calendar?fieldId=${f.id}&from=${dayStr}&to=${dayStr}`)).body.slots[0].state).toBe("VERIFIED_FREE");

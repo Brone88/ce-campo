@@ -32,11 +32,29 @@ const stateOf = async (x: Awaited<ReturnType<typeof booked>>) =>
   (await as(x.g).get(`/api/gestore/calendar?fieldId=${x.f.id}&from=${x.day}&to=${x.day}`)).body.slots.find((s: { startAt: string }) => s.startAt === x.start.toISOString()).state;
 
 describe("API: segna aperto", () => {
+
+  it("mezz'ore (Trello #123): una cella sola si apre, un estremo non allineato e' 422 not_half_hour, il calendario porta gli orari veri della prenotazione", async () => {
+    const x = await booked(320);
+    const t = (m: number) => new Date(x.start.getTime() + m * 60_000).toISOString();
+    const bad = await as(x.g).post("/api/gestore/delegations").send({ kind: "multi", slots: [{ fieldId: x.f.id, startAt: t(-120), endAt: t(-100) }] });
+    expect([bad.status, bad.body.error]).toEqual([422, "not_half_hour"]);
+    const badPrev = await as(x.g).post("/api/gestore/delegations/preview").send({ kind: "multi", slots: [{ fieldId: x.f.id, startAt: t(-135), endAt: t(-120) }] });
+    expect([badPrev.status, badPrev.body.error]).toEqual([422, "not_half_hour"]);
+    const one = await as(x.g).post("/api/gestore/delegations").send({ kind: "multi", slots: [{ fieldId: x.f.id, startAt: t(-120), endAt: t(-90) }] });
+    expect(one.status).toBe(201);
+    expect(one.body.preview).toMatchObject({ included: 1, includedMinutes: 30 });
+    const cal = (await as(x.g).get(`/api/gestore/calendar?fieldId=${x.f.id}&from=${x.day}&to=${x.day}`)).body;
+    const cell = (iso: string) => cal.slots.find((c: { startAt: string }) => c.startAt === iso);
+    expect(cell(t(-120))).toMatchObject({ state: "VERIFIED_FREE" });
+    expect(cell(t(-90))).toMatchObject({ state: "UNKNOWN" });
+    expect(cell(t(0))).toMatchObject({ state: "BOOKED", bookingStartAt: t(0), bookingEndAt: t(90) });
+    expect(cell(t(0))).not.toHaveProperty("remnant");
+  });
   it("anteprima con overwrite: prenotazioni e codice; senza il codice 409 preview_required e niente cambia", async () => {
     const x = await booked(300);
     const pv = await as(x.g).post("/api/gestore/delegations/preview").send(target(x, { overwrite: true }));
     expect(pv.status).toBe(200);
-    expect(pv.body).toMatchObject({ included: 1, bookings: 1, previewToken: expect.any(String) });
+    expect(pv.body).toMatchObject({ included: 3, bookings: 1, previewToken: expect.any(String) });
     const no = await as(x.g).post("/api/gestore/delegations").send(target(x, { overwrite: true }));
     expect([no.status, no.body.error]).toEqual([409, "preview_required"]);
     expect((await as(x.p.id).get("/api/bookings")).body.bookings.find((b: { id: string }) => b.id === x.b.id).status).toBe("BOOKED");
@@ -93,7 +111,7 @@ describe("API: segna aperto, copertura aggiunta in fase 4", () => {
       return { r, freed };
     };
     const withOpen = await run(305, true);
-    expect(withOpen.r.body.openedSlots).toBe(1);
+    expect(withOpen.r.body.openedSlots).toBe(3);
     expect(withOpen.freed.state).toBe("VERIFIED_FREE");
     const without = await run(306, false);
     expect(without.r.body.openedSlots).toBeUndefined();

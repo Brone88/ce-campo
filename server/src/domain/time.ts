@@ -119,3 +119,25 @@ export function addMinutes(d: Date, minutes: number): Date {
 export function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date): boolean {
   return aStart < bEnd && bStart < aEnd;
 }
+
+/** Mezz'ora in millisecondi: le celle del calendario del gestore e gli orari di inizio dei giocatori (Trello #123). */
+export const HALF_HOUR_MS = 30 * 60_000;
+
+/** L'istante cade esattamente su :00 o :30 dell'ora locale di `tz` (secondi e millisecondi compresi). */
+export function isHalfHour(d: Date, tz: string = domainConfig.timezone): boolean {
+  if (Number.isNaN(d.getTime()) || d.getTime() % 1000 !== 0) return false;
+  const p = utcToLocal(d, tz);
+  return p.second === 0 && p.minute % 30 === 0;
+}
+
+/** La mezz'ora locale (:00 o :30) a cui `d` appartiene (per difetto). */
+export function floorHalfHour(d: Date, tz: string = domainConfig.timezone): Date {
+  const p = utcToLocal(d, tz);
+  return new Date(d.getTime() - (p.minute % 30) * 60_000 - p.second * 1000 - (((d.getTime() % 1000) + 1000) % 1000));
+}
+
+/** La prima mezz'ora locale non prima di `d` (per eccesso). */
+export function ceilHalfHour(d: Date, tz: string = domainConfig.timezone): Date {
+  const f = floorHalfHour(d, tz);
+  return f.getTime() === d.getTime() ? f : new Date(f.getTime() + HALF_HOUR_MS);
+}

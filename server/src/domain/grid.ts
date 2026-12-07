@@ -195,7 +195,6 @@ export function anchoredGridForDay(day: YMD, t: GridTimes, anchors: Anchor[], no
 
 /** [s,e) e' esattamente uno slot di griglia (non un avanzo). */
 export const onGrid = (g: DaySlot[], s: Date, e: Date) => g.some((x) => !x.remnant && +x.start === +s && +x.end === +e);
-export const slotStartingAt = (g: DaySlot[], s: Date) => g.find((x) => +x.start === +s);
 
 type BookingRow = typeof bookings.$inferSelect;
 type Position = { fieldId: string; start: Date; end: Date; knownFrom: Date; knownUntil: Date | null };

@@ -284,6 +284,10 @@ describe.skipIf(!hasDb)("search lifecycle", () => {
     const p = await w.player({ order: [f.id] });
     expect(await createSearch(p.id, { startAt: new Date(Date.now() - 3600_000) })).toEqual({ ok: false, error: "start_in_past" });
     expect(await createSearch(p.id, { startAt: "nope" })).toEqual({ ok: false, error: "invalid_start" });
+    // l'inizio e' alle :00 o alle :30 (Trello #123)
+    expect(await createSearch(p.id, { startAt: slot(6, 20, 15) })).toEqual({ ok: false, error: "start_not_aligned" });
+    expect(await previewSearch(p.id, { startAt: slot(6, 20, 45), footballType: 5 })).toEqual({ error: "start_not_aligned" });
+    expect(await previewSearch(p.id, { startAt: slot(6, 20, 30), footballType: 5 })).not.toHaveProperty("error");
     const lonely = await w.player({ order: [], at: { lat: w.lat + 10, lng: w.lng } });
     expect(await createSearch(lonely.id, { startAt: slot(6) })).toEqual({ ok: false, error: "no_eligible_fields" });
   });

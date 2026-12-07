@@ -56,8 +56,10 @@ export const VOICE_OPEN = {
   /** Nessuna prenotazione da annullare: `what` = «{campo} {slot}». Con prenotazioni la domanda e' V1/V2. */
   question: (what: string) => `Segno disponibile ${what}: ${agent()} può prenotarlo subito, senza chiederti conferma. Confermi?`,
   done: (field: string, slot: string) => `Perfetto, ho segnato ${field} disponibile ${slot}.`,
-  none: "Nessuno slot da segnare disponibile.",
-  noGrid: "In quell'orario non c'è uno slot intero del calendario. Da che ora a che ora è disponibile?",
+  none: "Nessun orario da segnare disponibile.",
+  noGrid: "Quell'orario è fuori dagli orari di gioco della struttura. Da che ora a che ora è disponibile?",
+  /** Gli orari si segnano alla mezz'ora (Trello #123). */
+  notHalfHour: "Posso segnare solo orari che iniziano e finiscono all'ora esatta o alla mezza, per esempio dalle 18 alle 19 e 30. Da che ora a che ora è disponibile?",
   failed: "Non riesco a segnare disponibile questo orario.",
 };
 

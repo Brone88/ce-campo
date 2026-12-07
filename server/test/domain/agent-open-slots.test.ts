@@ -201,27 +201,27 @@ describe.skipIf(!hasDb)("«Segna disponibile» dall'agente (Trello #103, fase 4)
     it("1-2. la proposta non scrive nulla; il «sì» apre gli slot (Slot aperti), «no» non cambia nulla", async () => {
       const x = await scene(channel);
       const { r, out } = await x.propose();
-      expect(out).toMatchObject({ status: "confirmation_requested", included: 2, overwrite: true });
+      expect(out).toMatchObject({ status: "confirmation_requested", included: 6, overwrite: true });
       const texts = textsOf(r);
       expect(texts).toContain(x.f.name);
-      expect(texts).toContain("2 slot da segnare disponibili");
-      expect(texts).toContain(oc.bookable(2));
+      expect(texts).toContain("3 h da segnare disponibili");
+      expect(texts).toContain(oc.bookable());
       expect(labelsOf(r)).toEqual(expect.arrayContaining(["Conferma disponibilità", "Annulla"]));
       const [p] = await proposalsOf(x.key, "open");
       expect(p).toMatchObject({ overwrite: true, bookings: 0 });
       expect(await slotsOf(x.f.id)).toHaveLength(0);
 
       const done = await x.yes(r);
-      expect(textsOf(done)).toContain("Slot disponibili");
+      expect(textsOf(done)).toContain("Orari segnati disponibili");
       const rows = await slotsOf(x.f.id);
-      expect(rows.map((q) => q.state)).toEqual(["VERIFIED_FREE", "VERIFIED_FREE"]);
+      expect(rows.map((q) => q.state)).toEqual(["VERIFIED_FREE"]);
       const [audit] = await auditOpened(x.s.id);
-      expect(audit!.payload).toMatchObject({ channel, overwrite: true, included: 2, perField: [{ fieldId: x.f.id, ranges: [{ from: slot(x.d, 18, 30).toISOString(), to: slot(x.d, 21, 30).toISOString() }] }] });
+      expect(audit!.payload).toMatchObject({ channel, overwrite: true, included: 6, perField: [{ fieldId: x.f.id, ranges: [{ from: slot(x.d, 18, 30).toISOString(), to: slot(x.d, 21, 30).toISOString() }] }] });
       expect(await db.select().from(schema.delegations).where(eq(schema.delegations.structureId, x.s.id))).toHaveLength(0);
 
       const y = await scene(channel);
       const proposed = await y.propose(y.range("20:00", "21:30"));
-      expect(textsOf(proposed.r)).toContain(oc.bookable(1));
+      expect(textsOf(proposed.r)).toContain(oc.bookable());
       const refused = channel === "pwa" ? await y.click(find(proposed.r, "Annulla").id) : await y.say("no");
       expect(refused.plainText).toContain(NO_CHANGE);
       expect(await slotsOf(y.f.id)).toHaveLength(0);
@@ -233,7 +233,7 @@ describe.skipIf(!hasDb)("«Segna disponibile» dall'agente (Trello #103, fase 4)
         const { out } = await x.propose();
         const c = await x.modelConfirm({ proposal_id: out.proposal_id }, text);
         expect(c.out, text).not.toMatchObject({ status: "authorization_required" });
-        expect((await slotsOf(x.f.id)).map((q) => q.state), text).toEqual(["VERIFIED_FREE", "VERIFIED_FREE"]);
+        expect((await slotsOf(x.f.id)).map((q) => q.state), text).toEqual(["VERIFIED_FREE"]);
       }
       // un pezzo dell'etichetta vecchia senza un sì non conferma, come per quella nuova
       const y = await scene(channel);
@@ -266,16 +266,14 @@ describe.skipIf(!hasDb)("«Segna disponibile» dall'agente (Trello #103, fase 4)
     it("4. sopra una chiusura e un'occupazione: gli slot scelti si aprono, il resto dell'evento resta, nessuna lista", async () => {
       const x = await scene(channel);
       await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(x.d, 17), to: slot(x.d, 21, 30), actor: gestoreActor(x.s.gestoreId) });
-      // Trello #117: l'occupazione e' uno slot ancora di 4 ore e mezza: una fascia che ne taglia solo una parte non apre niente
-      expect((await x.propose()).out).toMatchObject({ status: "nothing_to_open" });
-      // la fascia che la contiene per intero la apre come un solo slot, senza lasciare resti dell'evento
-      const { r, out } = await x.propose(x.range("17:00", "21:30"));
-      expect(out).toMatchObject({ status: "confirmation_requested", included: 1 });
+      // Trello #123: la fascia 18:30-21:30 taglia l'occupazione 17:00-21:30: si apre la fascia e resta l'occupazione prima (17:00-18:30)
+      const { r, out } = await x.propose();
+      expect(out).toMatchObject({ status: "confirmation_requested", included: 6 });
       expect(out.bookings_to_cancel).toBeUndefined();
       expect(textsOf(r).join("\n")).not.toContain("prenotazion");
       await x.yes(r);
       expect((await slotsOf(x.f.id)).filter((q) => q.state === "VERIFIED_FREE")).toHaveLength(1);
-      expect((await eventsOf(x.f.id)).filter((e) => !e.releasedAt)).toEqual([]);
+      expect((await eventsOf(x.f.id)).filter((e) => !e.releasedAt).map((e) => [e.startAt.getTime(), e.endAt.getTime()])).toEqual([[slot(x.d, 17).getTime(), slot(x.d, 18, 30).getTime()]]);
 
       const y = await scene(channel);
       await closeStructure({ structureId: y.s.id, ranges: [{ from: slot(y.d, 14), to: slot(y.d, 23) }], actor: gestoreActor(y.s.gestoreId) });
@@ -352,23 +350,23 @@ describe.skipIf(!hasDb)("«Segna disponibile» dall'agente (Trello #103, fase 4)
       expect(await statusOf(added.b.id)).toBe("CANCELLED");
     });
 
-    it("10. tutto già aperto: «Nessuno slot da segnare disponibile.» senza proposta; orario fuori griglia: not_on_grid; solo la data = tutto il giorno", async () => {
+    it("10. tutto già aperto: «Nessun orario da segnare disponibile.» senza proposta; orario non alla mezz'ora: not_half_hour; solo la data = tutto il giorno", async () => {
       const x = await scene(channel);
       const first = await x.propose();
       await x.yes(first.r);
       const again = await x.propose();
       expect(again.out).toMatchObject({ status: "nothing_to_open" });
-      expect(textsOf(again.r)).toContain("Nessuno slot da segnare disponibile.");
+      expect(textsOf(again.r)).toContain("Nessun orario da segnare disponibile.");
       expect(await proposalsOf(x.key, "open")).toHaveLength(0);
 
       const y = await scene(channel);
-      const off = await y.propose({ kind: "single", field_id: y.f.id, date: dateOf(y.d), time: "18:00" });
-      expect(off.out).toMatchObject({ status: "not_on_grid" });
+      const off = await y.propose({ kind: "single", field_id: y.f.id, date: dateOf(y.d), time: "18:15" });
+      expect(off.out).toMatchObject({ status: "not_half_hour" });
       expect(off.r.messages.flatMap((m) => m.widgets).filter((wd) => wd.type === "result_card")).toHaveLength(0);
 
       const z = await scene(channel);
       const whole = await z.propose({ kind: "multiple", field_id: z.f.id, date: dateOf(z.d) });
-      expect(whole.out).toMatchObject({ status: "confirmation_requested", included: 6 });
+      expect(whole.out).toMatchObject({ status: "confirmation_requested", included: 18 });
     });
 
     it("11. ricorrenza: non sovrascrive (occupato escluso e intatto), scheda con regola e conteggi, 401 giorni → errore; confermata apre", async () => {
@@ -378,13 +376,13 @@ describe.skipIf(!hasDb)("«Segna disponibile» dall'agente (Trello #103, fase 4)
       const wd = ((new Date(Date.UTC(2037, 5, 1 + x.d)).getUTCDay() + 6) % 7) + 1;
       const args = { kind: "recurring", field_id: x.f.id, weekdays: [wd], from_time: "18:30", to_time: "21:30", period_from: dateOf(x.d), period_to: dateOf(x.d) };
       const { r, out } = await x.propose(args);
-      expect(out).toMatchObject({ status: "confirmation_requested", included: 1, excluded: 1, overwrite: false });
+      expect(out).toMatchObject({ status: "confirmation_requested", included: 3, excluded: 3, overwrite: false });
       const texts = textsOf(r);
-      expect(texts).toContain(oc.toOpen(1));
-      expect(texts).toContain(oc.excluded(1));
+      expect(texts).toContain(oc.toOpen(90));
+      expect(texts.some((x) => x.startsWith("Esclusi: "))).toBe(true);
       expect(texts).toContain(oc.noRenew);
       expect(texts).toContain(oc.ruleLine(args as never));
-      expect(texts).toContain(oc.bookable(1));
+      expect(texts).toContain(oc.bookable());
       expect(textsOf(r).join("\n")).not.toContain("incluso");
       await x.yes(r);
       expect((await slotsOf(x.f.id)).filter((q) => q.state === "VERIFIED_FREE").map((q) => q.startAt)).toEqual([slot(x.d, 18, 30)]);
@@ -479,11 +477,11 @@ describe.skipIf(!hasDb)("«Segna disponibile» dall'agente (Trello #103, fase 4)
       const r = await x.click("oldbtn");
       expect(await slotsOf(x.f.id)).toHaveLength(0);
       expect(labelsOf(r)).toContain("Conferma disponibilità");
-      expect(textsOf(r)).toContain("2 slot da segnare disponibili");
+      expect(textsOf(r)).toContain("3 h da segnare disponibili");
       const scope = await scopeOf(x.key);
       expect(scope.agent.proposals.old1).toBeUndefined();
       await x.click(find(r, "Conferma disponibilità").id);
-      expect((await slotsOf(x.f.id)).filter((q) => q.state === "VERIFIED_FREE")).toHaveLength(2);
+      expect((await slotsOf(x.f.id)).filter((q) => q.state === "VERIFIED_FREE")).toHaveLength(1);
     });
 
     it("13. «Conferma revoca»: «Questa azione non c'è più…», nulla scritto, proposta tolta", async () => {
@@ -524,7 +522,7 @@ describe.skipIf(!hasDb)("liberare e riaprire dall'agente apre gli slot (Trello #
     return { s, f, d, key, turn, r1 };
   }
 
-  it("occupazione: la scheda porta l'avviso C12; «Libera questo evento» apre gli slot interi (Campo di nuovo libero); coperti a metà → «Evento liberato»", async () => {
+  it("occupazione: la scheda porta l'avviso C12; «Libera questo evento» apre gli slot interi (Campo di nuovo libero); un orario non allineato si apre per il solo intervallo liberato", async () => {
     const x = await release({}, async (s, f, d) => {
       await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: slot(d, 18, 30), to: slot(d, 20), actor: gestoreActor(s.gestoreId) });
     });
@@ -537,8 +535,8 @@ describe.skipIf(!hasDb)("liberare e riaprire dall'agente apre gli slot (Trello #
       await recordExternalEvent({ structureId: s.id, fieldId: f.id, from: slot(d, 18, 45), to: slot(d, 19, 15), actor: gestoreActor(s.gestoreId) });
     });
     const r3 = await y.turn({ actionId: find(y.r1, "Libera questo evento").id });
-    expect(textsOf(r3)).toContain("Evento liberato");
-    // si scrive la riga del pezzo liberato (18:45-19:15), ma nessuno slot della griglia e' interamente coperto: niente slot aperti
+    expect(textsOf(r3)).toContain("Campo di nuovo disponibile");
+    // si scrive la riga del pezzo liberato (18:45-19:15); nessuna cella da mezz'ora e' coperta per intero
     expect(await open(y.f.id)).toEqual([slot(y.d, 18, 45).getTime()]);
     const cal = await getCalendar(y.s.id, y.f.id, slot(y.d, 14), slot(y.d, 23));
     expect(cal.slots.filter((q) => q.state === "VERIFIED_FREE")).toEqual([]);
@@ -558,10 +556,10 @@ describe.skipIf(!hasDb)("liberare e riaprire dall'agente apre gli slot (Trello #
     });
     const r3 = await y.turn({ actionId: find(y.r1, "Rendi disponibile la struttura").id });
     expect(textsOf(r3)).toContain("Struttura di nuovo disponibile");
-    // una riga sola per il pezzo liberato (tutto il giorno, 14:00-23:00): i sei slot della griglia sono aperti per copertura
+    // una riga sola per il pezzo liberato (tutto il giorno, 14:00-23:00): le diciotto mezz'ore sono aperte per copertura
     expect(await open(y.f.id)).toEqual([slot(y.d, 14).getTime()]);
     const cal = await getCalendar(y.s.id, y.f.id, slot(y.d, 14), slot(y.d, 23));
-    expect(cal.slots.filter((q) => q.state === "VERIFIED_FREE")).toHaveLength(6);
+    expect(cal.slots.filter((q) => q.state === "VERIFIED_FREE")).toHaveLength(18);
   });
 
   it("un pulsante salvato prima del rilascio (senza `open`) libera senza aprire: gli slot restano da verificare", async () => {
@@ -607,14 +605,13 @@ afterAll(async () => {
 
 describe("OpenCopy", () => {
   it("testi approvati, con il nome dell'agente da brand", () => {
-    expect(oc.count(2)).toBe("2 slot da segnare disponibili");
-    expect(oc.count(1)).toBe("1 slot da segnare disponibile");
-    expect(oc.done(1)).toBe("Slot disponibile");
-    expect(oc.done(2)).toBe("Slot disponibili");
-    expect(oc.toOpen(3)).toBe("Slot da segnare disponibili: 3");
-    expect(oc.excluded(4)).toBe("Esclusi: 4 · Già disponibili, occupati, chiusi o prenotati: nessuna modifica");
+    expect(oc.count(30)).toBe("30 min da segnare disponibili");
+    expect(oc.count(270)).toBe("4 h 30 min da segnare disponibili");
+    expect(oc.done()).toBe("Orari segnati disponibili");
+    expect(oc.toOpen(60)).toBe("Ore da segnare disponibili: 1 h");
+    expect(oc.excluded(120)).toBe("Esclusi: 2 h · Già disponibili, occupati, chiusi o prenotati: nessuna modifica");
     expect(oc.noRenew).toBe("La ricorrenza non si rinnova da sola e non si annulla in blocco.");
     expect(oc.ruleLine({ weekdays: [4, 2], from_time: "18:00", to_time: "21:00", period_from: "2026-12-09", period_to: "2027-02-28" })).toBe("mar, gio · 18:00–21:00 · dal 9 dic al 28 feb 2027");
-    expect(oc.releaseWarning).toBe(`Gli slot liberati per intero diventano disponibili: ${brand.agentNameMid} può prenotarli subito. Quelli coperti solo in parte restano da verificare.`);
+    expect(oc.releaseWarning).toBe(`L'orario liberato diventa disponibile: ${brand.agentNameMid} può prenotarlo subito.`);
   });
 });

@@ -13,7 +13,6 @@ import type { Actor, CommandResult } from "./commands";
 import { evaluateOptionTx } from "./availability";
 import { openConflict } from "./conflict";
 import { mergeRanges, normalizeRanges, type ClosureStructureTimes } from "./closure";
-import type { DaySlot } from "./grid";
 import { reopenOptionsInTx, rowsAfterRelease, type Range } from "./slot-state";
 import { bookedOn, bookingsToken, minusBookings, overwriteGate, type PreviewBooking } from "./overwrite";
 import { arbitrateCoveredTx, closeCheckOps } from "./arbitration";
@@ -397,17 +396,21 @@ export async function recordExternalEvents(input: RecordExternalEventsInput): Pr
 }
 
 
+/** Mezz'ore (celle) coperte dagli intervalli scritti aperti: le celle ai bordi degli orari di gioco contano come una. */
+export const halfHoursOf = (ranges: Range[]): number => ranges.reduce((n, r) => n + Math.ceil((+r.to - +r.from) / 1_800_000), 0);
+
 /**
  * Release `ev` inside the caller's transaction (field lock held). Slot rows fall back to what the remaining events say
- * (`rowsAfterRelease`); with `open` the grid slots left entirely free become «Aperto». Only options whose slot is no longer
+ * (`rowsAfterRelease`); with `open` the exact freed interval becomes Disponibile. Only options whose slot is no longer
  * covered by any other active event, closure, NO-answer block or booking are reopened. Returns the reopened option ids,
- * or null when the event was already released. `openedSlots` (optional) receives the grid slots opened.
+ * or null when the event was already released. With `openedRanges` the caller receives the intervals written open.
  */
+
 export async function releaseInTx(
   c: Ctx,
   ev: ExternalEventRow,
   actor: Actor,
-  opts: { audit?: boolean; open?: boolean; openedSlots?: DaySlot[]; openedRanges?: Array<Range & { fieldId: string }> } = {},
+  opts: { audit?: boolean; open?: boolean; openedRanges?: Array<Range & { fieldId: string }> } = {},
 ): Promise<string[] | null> {
   const { tx } = c;
   const upd = await tx
@@ -420,7 +423,6 @@ export async function releaseInTx(
 
   // il blocco di una richiesta di spostamento non apre mai niente: lo slot non e' stato toccato
   const opened = await rowsAfterRelease(c, ev, { open: opts.open === true && ev.source !== MOVE_HOLD_SOURCE });
-  if (opts.openedSlots) opts.openedSlots.push(...opened.slots);
   if (opts.openedRanges) opts.openedRanges.push(...opened.ranges.map((r) => ({ ...r, fieldId: ev.fieldId })));
 
   // options blocked by the occupation come back to pending (declined proposals do not), but only
@@ -437,7 +439,7 @@ export async function releaseInTx(
       actorRole: actor.role,
       channel: actor.channel,
       structureId: ev.structureId,
-      payload: { fieldId: ev.fieldId, from: ev.startAt, to: ev.endAt, reopened: blocked.length, opened: opened.slots.length, ...(ev.seriesId ? { seriesId: ev.seriesId } : {}) },
+      payload: { fieldId: ev.fieldId, from: ev.startAt, to: ev.endAt, reopened: blocked.length, opened: halfHoursOf(opened.ranges), ...(ev.seriesId ? { seriesId: ev.seriesId } : {}) },
     });
   }
   c.events.push({ type: "calendar.updated", structureId: ev.structureId, fieldId: ev.fieldId });
@@ -514,13 +516,12 @@ export async function removeExternalEvent(
   const result = await runTx(async (c) => {
     const rows = wholeSeries ? await seriesFromRows(db, ev) : [ev];
     await lockFields(c.tx, rows.map((r) => r.fieldId));
-    const slots: DaySlot[] = [];
     if (wholeSeries) {
       // riletta sotto i lock: solo cio' che e' ancora attivo
       const fresh = await seriesFromRows(c.tx, ev);
       const done: ExternalEventRow[] = [];
       for (const row of fresh) {
-        const r = await releaseInTx(c, row, actor, { audit: false, open: opts.open, openedSlots: slots, openedRanges: ranges });
+        const r = await releaseInTx(c, row, actor, { audit: false, open: opts.open, openedRanges: ranges });
         if (r) {
           reopened.push(...r);
           done.push(row);
@@ -530,11 +531,11 @@ export async function removeExternalEvent(
       await auditSeriesReleased(c, actor, ev, done);
       released = new Set(done.map((r) => r.startAt.getTime())).size;
     } else {
-      const r = await releaseInTx(c, ev, actor, { open: opts.open, openedSlots: slots, openedRanges: ranges });
+      const r = await releaseInTx(c, ev, actor, { open: opts.open, openedRanges: ranges });
       if (!r) return { status: "duplicate" } as CommandResult;
       reopened = r;
     }
-    opened = slots.length;
+    opened = halfHoursOf(ranges);
     return { status: "applied" } as CommandResult;
   });
 
@@ -624,9 +625,8 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
           payload: { fieldId: ev.fieldId, from: piece.from, to: piece.to, kind: input.kind, conflicts: r.conflictBookingIds, replaces: ev.id, ...(ev.seriesId ? { seriesId: ev.seriesId } : {}) },
         });
       }
-      const slots: DaySlot[] = [];
-      reopened = (await releaseInTx(c, fresh, input.actor, { open: input.open, openedSlots: slots, openedRanges: ranges })) ?? [];
-      opened = slots.length;
+      reopened = (await releaseInTx(c, fresh, input.actor, { open: input.open, openedRanges: ranges })) ?? [];
+      opened = halfHoursOf(ranges);
       const r = { eventId: done[0]!.eventId, conflictBookingIds: [...new Set(done.flatMap((d) => d.conflictBookingIds))] };
       return { status: "applied", eventId: r.eventId, conflictBookingIds: r.conflictBookingIds, ...(input.open ? { openedSlots: opened } : {}) } as UpdateExternalEventResult;
     });

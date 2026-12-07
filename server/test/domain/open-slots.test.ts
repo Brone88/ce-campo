@@ -107,25 +107,27 @@ describe("anteprima e apertura senza overwrite", () => {
     const r = await openSlots(x.s.id, range, x.actor);
     expect(r.status).toBe("applied");
     if (r.status !== "applied") return;
-    expect(r.preview.included).toBe(1);
+    expect(r.preview.included).toBe(3); // tre mezz'ore (21:30-23:00)
+    expect(r.preview.includedMinutes).toBe(90);
     expect(await stateAt(x.f.id, t2130)).toBe("VERIFIED_FREE");
     expect(await stateAt(x.f.id, t1530)).not.toBe("VERIFIED_FREE");
     expect(await delegationsOf(x.s.id)).toHaveLength(0);
     const audits = (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.entityId, x.s.id))).filter((a) => a.type === "slots.opened" && (a.payload as { openingId?: string }).openingId === r.openingId);
     expect(audits).toHaveLength(1);
-    expect(audits[0]!.payload).toMatchObject({ openingId: r.openingId, included: 1, overwrite: false, cancelledBookings: [] });
+    expect(audits[0]!.payload).toMatchObject({ openingId: r.openingId, included: 3, overwrite: false, cancelledBookings: [] });
   });
 
-  it("2. off grid, range of whole grid slots, recurring aligned, 401 days, nothing to open keeps the key free", async () => {
+  it("2. not on the half hour, ranges of half hours, recurring aligned, 401 days, nothing to open keeps the key free", async () => {
     const x = await oneField();
-    const off = await openSlots(x.s.id, single(x.f.id, slot(11, 18)), x.actor);
-    expect(off).toEqual({ status: "rejected", reason: "not_on_grid" });
-    expect(await openSlots(x.s.id, { kind: "multi", slots: [{ fieldId: x.f.id, startAt: slot(11, 20) }, { fieldId: x.f.id, startAt: slot(11, 21) }] }, x.actor)).toEqual({ status: "rejected", reason: "not_on_grid" });
+    expect(await openSlots(x.s.id, single(x.f.id, slot(11, 18, 10)), x.actor)).toEqual({ status: "rejected", reason: "not_half_hour" });
+    expect(await openSlots(x.s.id, { kind: "multi", slots: [{ fieldId: x.f.id, startAt: slot(11, 20), endAt: slot(11, 20, 45) }] }, x.actor)).toEqual({ status: "rejected", reason: "not_half_hour" });
 
     const range = await prev(x.s.id, { kind: "multi", fieldId: x.f.id, from: slot(11, 18), to: slot(11, 22, 30) });
-    expect(range.slots.map((s) => s.startAt.getTime())).toEqual([slot(11, 18, 30).getTime(), slot(11, 20).getTime()]);
+    expect(range.slots.map((s) => [s.startAt.getTime(), s.endAt.getTime()])).toEqual([[slot(11, 18).getTime(), slot(11, 22, 30).getTime()]]);
+    expect(range).toMatchObject({ included: 9, includedMinutes: 270 });
     const rec = await prev(x.s.id, { kind: "recurring", fieldId: x.f.id, weekdays: [5], fromTime: "18:00", toTime: "22:30", periodFrom: "2037-06-12", periodTo: "2037-06-12" });
-    expect(rec.slots.map((s) => s.startAt.getTime())).toEqual([slot(11, 18, 30).getTime(), slot(11, 20).getTime()]);
+    expect(rec.slots.map((s) => s.startAt.getTime())).toEqual([slot(11, 18).getTime()]);
+    expect(rec.included).toBe(9);
 
     expect(await openSlots(x.s.id, { kind: "recurring", fieldId: x.f.id, weekdays: [1], fromTime: "14:00", toTime: "23:00", periodFrom: "2037-06-01", periodTo: "2038-07-07" }, x.actor)).toEqual({ status: "rejected", reason: "period_too_long" });
     expect(await openSlots(x.s.id, { kind: "multi", fieldId: x.f.id, from: slot(0, 14), to: slot(401, 23) }, x.actor)).toEqual({ status: "rejected", reason: "period_too_long" });
@@ -175,8 +177,9 @@ describe("overwrite", () => {
     const sr = await search(p.id, b);
     const [o1] = await db.select().from(schema.searchOptions).where(and(eq(schema.searchOptions.searchId, sr.id), eq(schema.searchOptions.fieldId, f1.id)));
     expect(o1!.state).toBe("external");
-    // Trello #117: l'occupazione 20:00-23:00 e' uno slot ancora solo: non se ne apre una parte (21:30 non e' un inizio di slot)
-    expect(await openSlots(s.id, single(f1.id, b), actor, { overwrite: true })).toEqual({ status: "rejected", reason: "not_on_grid" });
+    // Trello #123: se ne apre anche una parte (21:30-23:00): il resto dell'occupazione (20:00-21:30) resta
+    expect((await openSlots(s.id, single(f1.id, b), actor, { overwrite: true })).status).toBe("applied");
+    expect((await activeEvents(f1.id)).map((e) => [e.startAt.getTime(), e.endAt.getTime()])).toEqual([[a.getTime(), b.getTime()]]);
     expect((await openSlots(s.id, single(f1.id, a), actor, { overwrite: true })).status).toBe("applied");
     expect(await activeEvents(f1.id)).toHaveLength(0);
     const booking = await bookingOfSearch(sr.id);
@@ -215,10 +218,10 @@ describe("overwrite", () => {
 
   it("5b. a booking is itself an anchor slot: cancelled whole and its slot opens; the slot after it stays closed to opening and unopened", async () => {
     const x = await oneField();
-    // Trello #117: la prenotazione 16:15-17:45 e' essa stessa uno slot ancora; lo slot dopo (17:45-19:15) non si apre
-    const a = slot(18, 16, 15);
-    const b = slot(18, 17, 45);
-    const bk = await insertBooking(w, x.s, x.f.id, slot(18, 16, 15));
+    // la prenotazione 16:00-17:30 si annulla per intero e il suo intervallo si apre; l'intervallo dopo (17:30-19:00) non si apre
+    const a = slot(18, 16);
+    const b = slot(18, 17, 30);
+    const bk = await insertBooking(w, x.s, x.f.id, a);
     const pv = await prev(x.s.id, single(x.f.id, a), { overwrite: true });
     expect(pv.bookings).toBe(1);
     const r = await openSlots(x.s.id, single(x.f.id, a), x.actor, { overwrite: true, previewToken: pv.previewToken });
@@ -336,7 +339,7 @@ describe("verifiche, idempotenza e concorrenza", () => {
     expect(second.status).toBe("duplicate");
     if (first.status === "rejected" || second.status === "rejected") throw new Error("unexpected");
     expect(second.openingId).toBe(first.openingId);
-    expect(second.preview.included).toBe(2);
+    expect(second.preview.included).toBe(6);
     expect(second.preview.slots[0]!.startAt).toBeInstanceOf(Date);
     const audits = (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.entityId, x.s.id))).filter((a) => a.type === "slots.opened");
     expect(audits).toHaveLength(1);
@@ -390,7 +393,10 @@ describe("verifiche, idempotenza e concorrenza", () => {
   it("13. a started slot never opens; an arbitration error after the commit still answers applied", async () => {
     const x = await oneField();
     const t = slot(26, 20);
-    expect(await openSlots(x.s.id, single(x.f.id, t), x.actor, { now: plus(t, 1) })).toMatchObject({ status: "rejected", reason: "nothing_to_open" });
+    expect(await openSlots(x.s.id, single(x.f.id, t), x.actor, { now: plus(t, 91) })).toMatchObject({ status: "rejected", reason: "nothing_to_open" });
+    // a meta': le mezz'ore gia' iniziate restano fuori, le altre si aprono (Trello #123)
+    const half = await previewOpenSlots(x.s.id, single(x.f.id, t), { now: plus(t, 29) });
+    expect(half).toMatchObject({ included: 2, excluded: 1 });
     expect(await stateAt(x.f.id, t)).toBeUndefined();
     arb.fail = true;
     const r = await openSlots(x.s.id, single(x.f.id, t), x.actor);

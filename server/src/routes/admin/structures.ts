@@ -592,14 +592,15 @@ export function adminStructuresRouter(opts: AppOptions): Router {
         fieldName: f.name,
         footballType: f.footballType,
         slots: cal.slots.map((sl) => {
-          const row = rows.find((x) => x.startAt.getTime() === sl.startAt.getTime());
+          // la riga che copre la cella (le righe aperte sono intervalli di qualunque lunghezza), preferibilmente una aperta
+          const covering = rows.filter((x) => x.startAt <= sl.startAt && x.endAt >= sl.endAt);
+          const row = covering.find((x) => x.state === "VERIFIED_FREE" || x.state === "DELEGATED_FREE") ?? covering[0];
           return {
             startAt: sl.startAt.toISOString(),
             endAt: sl.endAt.toISOString(),
             state: sl.state,
             checking: sl.checking,
             symbol: sl.symbol,
-            ...(sl.remnant ? { remnant: true } : {}),
             source: row?.source ?? (sl.bookingId ? "booking" : sl.externalEventIds.length ? "external_event" : null),
             declaredAt: row?.declaredAt?.toISOString() ?? null,
             version: row?.version ?? null,

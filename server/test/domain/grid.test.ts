@@ -1,7 +1,7 @@
 /** Trello #117 fase 1: griglia ancorata. Parte pura (segment, anchoredGridForDay) e caricamento dal DB (loadAnchors, fieldGrid). */
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { anchoredGridForDay, dayBounds, fieldGrid, loadAnchors, onGrid, segment, slotStartingAt, type Anchor, type DaySlot, type GridTimes } from "../../src/domain/grid";
+import { anchoredGridForDay, dayBounds, fieldGrid, loadAnchors, onGrid, segment, type Anchor, type DaySlot, type GridTimes } from "../../src/domain/grid";
 import { localToUtc } from "../../src/domain/time";
 import { answerMoveRequest, cancelBookingByPlayer, requestMove, setDomainConfig } from "../../src/domain";
 import { World, bookingOfSearch, closeDb, db, delegate, gestoreActor, migrateOnce, resetConfig, schema, search, slot } from "./helpers";
@@ -166,14 +166,13 @@ describe("anchoredGridForDay: replay delle modifiche", () => {
   });
 });
 
-describe("onGrid / slotStartingAt", () => {
+describe("onGrid", () => {
   it("un avanzo non e' uno slot di griglia", () => {
     const { open, close } = bounds();
     const g = segment(open, close, [anchor(at(18), at(19, 30))]);
     expect(onGrid(g, at(15), at(16, 30))).toBe(true);
     expect(onGrid(g, at(14), at(15))).toBe(false);
-    expect(slotStartingAt(g, at(14))?.remnant).toBe(true);
-    expect(slotStartingAt(g, at(17, 5))).toBeUndefined();
+    expect(g.find((x) => +x.start === +at(14))?.remnant).toBe(true);
   });
 });
 

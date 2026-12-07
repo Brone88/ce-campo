@@ -7,6 +7,7 @@ import { evaluateSearch } from "./availability";
 import { closeCheckOps } from "./arbitration";
 import { buildStructureList, loadCatalog, structureOrder, type Criteria, type ListedStructure } from "./catalog";
 import { SLOT_MS } from "./config";
+import { isHalfHour } from "./time";
 import { groupPhotoUrls, optionPhotoUrls } from "./field-photo";
 import { ProfileError, resolveStructurePrefs } from "./profiles";
 import { finishSearchOp } from "./metering";
@@ -51,7 +52,7 @@ export interface SearchPlan {
   profile: { id: string; name: string } | null;
 }
 
-export type PlanError = { error: "invalid_start" | "start_in_past" | "user_not_found" | "football_type_required" | "unknown_profile" };
+export type PlanError = { error: "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" };
 
 export async function verificationMissing(userId: string): Promise<VerificationMissing | "user_not_found"> {
   const [u] = await db.select().from(users).where(eq(users.id, userId));
@@ -71,6 +72,8 @@ export async function buildPlan(
   const startAt = new Date(draft.startAt);
   if (Number.isNaN(startAt.getTime())) return { error: "invalid_start" };
   if (startAt.getTime() <= Date.now()) return { error: "start_in_past" };
+  // il giocatore prenota solo con inizio alle :00 o alle :30 (Trello #123)
+  if (!isHalfHour(startAt)) return { error: "start_not_aligned" };
   const [u] = await db.select().from(users).where(eq(users.id, userId));
   if (!u) return { error: "user_not_found" };
   const [prefs] = await db.select().from(playerPrefs).where(eq(playerPrefs.userId, userId));
@@ -416,7 +419,7 @@ export type CreateSearchResult =
   | { ok: true; search: SearchView }
   | { ok: false; error: "active_search_exists"; searchId: string }
   | { ok: false; error: "verification_required"; missing: VerificationMissing }
-  | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "user_not_found" | "football_type_required" | "unknown_profile" };
+  | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" };
 
 export interface CreateSearchOptions {
   channel?: OperationChannel;

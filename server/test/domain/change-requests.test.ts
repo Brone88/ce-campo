@@ -165,6 +165,9 @@ describe.skipIf(!hasDb)("richieste di spostamento del giocatore (Trello #79/#80 
     expect(await requestMove({ bookingId: randomUUID(), startAt: slot(13, 22), actor: playerActor(x.p.id) })).toEqual({ status: "not_found" });
     expect(await ask(x, new Date(Date.now() - 3600_000))).toEqual({ status: "start_in_past" });
     expect(await ask(x, new Date("not a date"))).toEqual({ status: "invalid_start" });
+    // il nuovo inizio e' alle :00 o alle :30 (Trello #123)
+    expect(await ask(x, slot(13, 22, 15))).toEqual({ status: "start_not_aligned" });
+    expect(await ask(x, slot(13, 22, 45))).toEqual({ status: "start_not_aligned" });
     expect(await ask(x, x.start)).toEqual({ status: "same_slot" });
     expect(await ask(x, slot(13, 22), { note: "x".repeat(301) })).toEqual({ status: "note_too_long" });
     expect(await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.bookingId, x.b.id))).toHaveLength(0);

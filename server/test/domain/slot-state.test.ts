@@ -103,7 +103,7 @@ describe("booking and cancellation on «Aperto»", () => {
     expect(await stateAt(x.f.id, start)).toBe("VERIFIED_FREE");
   });
 
-  it("4. an off-grid «Sì» (21:00-22:30) booked: its exact row becomes UNKNOWN, the grid rows keep their state, the cancellation reopens the freed interval (user decision 2026-12-06)", async () => {
+  it("4. a «Sì» (21:00-22:30) booked: its row stays open (a booking never consumes), the other rows keep their state, the cancellation leaves it open", async () => {
     const x = await oneField();
     // 18:30 e 21:30 aperti, 20:00-21:30 no: l'intervallo 21:00-22:30 non e' coperto per intero e passa dalla verifica
     const g1 = slot(3, 18, 30);
@@ -118,7 +118,7 @@ describe("booking and cancellation on «Aperto»", () => {
     const b = (await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, x.f.id)))[0]!;
     expect(b.status).toBe("BOOKED");
     expect(check.id).toBeTruthy();
-    expect(await stateAt(x.f.id, off)).toBe("UNKNOWN");
+    expect(await stateAt(x.f.id, off)).toBe("VERIFIED_FREE");
     expect(await stateAt(x.f.id, g1)).toBe("VERIFIED_FREE");
     expect(await stateAt(x.f.id, g2)).toBe("VERIFIED_FREE");
 
@@ -158,7 +158,7 @@ describe("release of an occupation / closure", () => {
 
     const ev = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(5, 19), to: slot(5, 22), actor: x.actor });
     for (const s of [a, b, c]) expect(await stateAt(x.f.id, s)).toBe("EXTERNAL_BUSY");
-    expect(await removeExternalEvent(ev.eventId!, x.actor, { open: true })).toMatchObject({ status: "applied", openedSlots: 3 });
+    expect(await removeExternalEvent(ev.eventId!, x.actor, { open: true })).toMatchObject({ status: "applied", openedSlots: 6 });
     // si scrive UNA riga per il pezzo liberato (19:00-22:00); gli slot interamente dentro sono aperti per copertura, gli altri no
     expect(await stateAt(x.f.id, slot(5, 19), slot(5, 22))).toBe("VERIFIED_FREE");
     const kindOf = (start: Date) => runTx((cx) => slotInfo(cx.tx, x.f.id, start, plus(start, 90))).then((i) => i.kind);
@@ -189,7 +189,7 @@ describe("release of an occupation / closure", () => {
     await delegate(x.s, x.f.id, b);
     const ev = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: a, to: plus(b, 90), actor: x.actor });
     const r = await updateExternalEvent({ eventId: ev.eventId!, from: a, to: plus(a, 90), kind: "busy", open: true, actor: x.actor });
-    expect(r).toMatchObject({ status: "applied", openedSlots: 1 });
+    expect(r).toMatchObject({ status: "applied", openedSlots: 3 });
     expect(await stateAt(x.f.id, a)).toBe("EXTERNAL_BUSY");
     expect(await stateAt(x.f.id, b)).toBe("VERIFIED_FREE");
   });
@@ -206,7 +206,7 @@ describe("release of an occupation / closure", () => {
     await closeStructure({ structureId: x.s.id, ranges: [range2], actor: x.actor });
     expect((await reopenClosure({ structureId: x.s.id, ranges: [range2], actor: x.actor, open: true })).status).toBe("applied");
     const cal = await getCalendar(x.s.id, x.f.id, range2.from, range2.to);
-    expect(cal.slots).toHaveLength(6);
+    expect(cal.slots).toHaveLength(18);
     expect(new Set(cal.slots.map((s) => s.state))).toEqual(new Set(["VERIFIED_FREE"]));
   });
 });
@@ -335,7 +335,7 @@ describe("Trello #117 fase 2: slot aperti per copertura", () => {
     expect(after!.status).toBe("CANCELLED");
   });
 
-  it("14. consumeOnBooking: le righe aperte dal gestore restano aperte (anche lunghe), un «Si'» fuori griglia si consuma", async () => {
+  it("14. consumeOnBooking: le righe aperte dal gestore restano aperte (anche lunghe); un «Si'» 17:30-19:00 con prenotazione 17:00-18:30: 18:30-19:00 resta Disponibile", async () => {
     const x = await oneField();
     const long = { from: slot(12, 17), to: slot(12, 20) };
     await put(x.f.id, long.from, long.to, { state: "VERIFIED_FREE", source: "opened", sourceRef: null });
@@ -343,11 +343,11 @@ describe("Trello #117 fase 2: slot aperti per copertura", () => {
     const sr = await search(p.id, slot(12, 18));
     expect(await bookingOfSearch(sr.id)).toBeDefined();
     expect(await stateAt(x.f.id, long.from, long.to)).toBe("VERIFIED_FREE");
-    // un «Si'» a una verifica (origine «check») fuori dalla griglia di prima si consuma; un altro giorno, senza ancore
-    const off = slot(16, 21);
-    await put(x.f.id, off, plus(off, 90), { state: "VERIFIED_FREE", source: "check", sourceRef: null });
-    await insertBookingAndConsume(x, off);
-    expect(await stateAt(x.f.id, off)).toBe("UNKNOWN");
+    // un «Si'» (origine «check») 17:30-19:00 un altro giorno; la prenotazione 17:00-18:30 non lo consuma
+    const yes = slot(16, 17, 30);
+    await put(x.f.id, yes, plus(yes, 90), { state: "VERIFIED_FREE", source: "check", sourceRef: null });
+    await insertBookingAndConsume(x, slot(16, 17));
+    expect(await stateAt(x.f.id, yes, plus(yes, 90))).toBe("VERIFIED_FREE");
   });
 
   const insertBookingAndConsume = async (x: Awaited<ReturnType<typeof oneField>>, start: Date) => {
@@ -392,7 +392,9 @@ describe("Trello #117 fase 2: slot aperti per copertura", () => {
     expect((await infoOf(x.f.id, slot(14, 17), slot(14, 19, 30))).kind).toBe("verified");
     expect((await infoOf(x.f.id, slot(14, 18, 30), slot(14, 20))).kind).toBe("unknown");
     const cal = await getCalendar(x.s.id, x.f.id, slot(14, 18, 30), slot(14, 20));
-    expect(cal.slots.find((s) => s.startAt.getTime() === slot(14, 18, 30).getTime())?.state).toBe("UNKNOWN");
+    // celle da mezz'ora (Trello #123): 18:30-19:00 e' coperta (le righe aperte arrivano alle 19:30), 19:30-20:00 no
+    expect(cal.slots.find((s) => s.startAt.getTime() === slot(14, 18, 30).getTime())?.state).toBe("VERIFIED_FREE");
+    expect(cal.slots.find((s) => s.startAt.getTime() === slot(14, 19, 30).getTime())?.state).toBe("UNKNOWN");
   });
 
   it("17. carveOpenRows: la parte fuori dal pezzo resta aperta con origine e riferimento di prima, il pezzo torna UNKNOWN", async () => {
@@ -429,13 +431,13 @@ describe("Trello #117 fase 2: slot aperti per copertura", () => {
     expect((await infoOf(x.f.id, slot(17, 20), slot(17, 21, 30))).kind).toBe("verified");
     const cal = await getCalendar(x.s.id, x.f.id, slot(17, 14), slot(17, 23));
     const at = (h: number, m = 0) => cal.slots.find((q) => q.startAt.getTime() === slot(17, h, m).getTime())?.state;
-    // Trello #117: griglia ancorata all'occupazione 18:00-19:30: 14:00-15:00r 15:00-16:30 16:30-18:00 [18:00-19:30] 19:30-21:00 21:00-22:30 22:30-23:00r
+    // celle da mezz'ora: l'occupazione 18:00-19:30 tocca tre celle; fuori restano aperte
     expect(at(14)).toBe("VERIFIED_FREE");
-    expect(at(16, 30)).toBe("VERIFIED_FREE");
-    expect(at(18)).toBe("EXTERNAL_BUSY"); // l'occupazione e' uno slot
+    expect(at(17, 30)).toBe("VERIFIED_FREE");
+    expect(at(18)).toBe("EXTERNAL_BUSY");
+    expect(at(19)).toBe("EXTERNAL_BUSY");
     expect(at(19, 30)).toBe("VERIFIED_FREE");
     expect(at(21)).toBe("VERIFIED_FREE");
-    expect(at(17)).toBeUndefined(); // 17:00-18:30 non e' piu' uno slot
   });
 
   it("19. una verifica manuale resa superflua dalla copertura si annulla quando il gestore apre il secondo slot (e l'opzione diventa disponibile)", async () => {
@@ -473,11 +475,11 @@ describe("Trello #117 fase 2: slot aperti per copertura", () => {
     expect((await bookingOfSearch(sa.id))?.startAt.getTime()).toBe(slot(19, 17, 30).getTime());
   });
 
-  it("21. openedSlots conta anche gli slot solo toccati: 18:30-20:00 aperto, evento 19:00-20:00 liberato con open", async () => {
+  it("21. openedSlots conta le mezz'ore scritte: 18:30-20:00 aperto, evento 19:00-20:00 liberato con open", async () => {
     const x = await oneField();
     await delegate(x.s, x.f.id, slot(20, 18, 30));
     const ev = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(20, 19), to: slot(20, 20), actor: x.actor });
-    expect(await removeExternalEvent(ev.eventId!, x.actor, { open: true })).toMatchObject({ status: "applied", openedSlots: 1 });
+    expect(await removeExternalEvent(ev.eventId!, x.actor, { open: true })).toMatchObject({ status: "applied", openedSlots: 2 });
     expect((await infoOf(x.f.id, slot(20, 18, 30), slot(20, 20))).kind).toBe("verified");
   });
 });

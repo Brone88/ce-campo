@@ -1,12 +1,16 @@
-/** Calendar read model for the gestore (docs/03 §6): anchored 90-minute grid (Trello #117), 7 display states, overlays. */
+/**
+ * Calendar read model for the gestore (docs/03 §6): 7 display states, overlays. Two modes:
+ *  - `cells` (default, Trello #123): one entry per half-hour cell aligned to :00/:30, state decided here;
+ *  - `anchored` (Trello #117, D49): the anchored 90-minute grid, only for what the agent proposes to the gestore/player.
+ */
 import { and, asc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import type { SlotState } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { domainConfig } from "./config";
-import { anchoredGridForDay, loadAnchors } from "./grid";
+import { anchoredGridForDay, dayBounds, loadAnchors } from "./grid";
 import { MOVE_HOLD_SOURCE } from "./external";
 import { ACTIVE_BOOKING, openByRows } from "./slots";
-import { addDays, overlaps, utcToLocal, ymd } from "./time";
+import { addDays, ceilHalfHour, floorHalfHour, HALF_HOUR_MS, isHalfHour, localToUtc, overlaps, utcToLocal, ymd } from "./time";
 
 const { structures, bookings, externalEvents, slotStates, availabilityChecks, availabilityCheckFields, fields, changeRequests } = schema;
 
@@ -29,13 +33,16 @@ export interface CalendarSlot {
   state: CalendarState;
   symbol: string;
   labelKey: string;
-  /** Avanzo della griglia ancorata piu' corto di 90': non si apre ne' si prenota, ma lo stato calcolato (chiuso, occupato) resta. */
+  /** Solo modo `anchored`: avanzo della griglia ancorata piu' corto di 90' (non si propone). Mai nelle celle. */
   remnant?: true;
   /** A verification is in progress (state is UNKNOWN until the answer). */
   checking: boolean;
   bookingId?: string;
   bookingCode?: string;
   bookingOrigin?: "cecampo" | "external";
+  /** Orari veri della prenotazione mostrata (la cella e' una mezz'ora, la prenotazione puo' non essere allineata). */
+  bookingStartAt?: Date;
+  bookingEndAt?: Date;
   externalEventIds: string[];
   /**
    * Slot bloccato SOLO da blocchi di spostamento in attesa (Trello #108): lo stato resta EXTERNAL_BUSY, la prenotazione e' quella da
@@ -60,8 +67,17 @@ export interface CalendarView {
   moveHolds: Record<string, { bookingId: string; requestedBy: "player" | "gestore" }>;
 }
 
-/** Grid + overlays for `fieldId` between the instants `from` (inclusive) and `to` (exclusive). */
-export async function getCalendar(structureId: string, fieldId: string, from: Date, to: Date, now: Date = new Date()): Promise<CalendarView> {
+export type CalendarMode = "cells" | "anchored";
+
+/** Celle da mezz'ora (o griglia ancorata, `mode: "anchored"`) + sovrapposizioni di `fieldId` fra gli istanti `from` (incluso) e `to` (escluso). */
+export async function getCalendar(
+  structureId: string,
+  fieldId: string,
+  from: Date,
+  to: Date,
+  now: Date = new Date(),
+  mode: CalendarMode = "cells",
+): Promise<CalendarView> {
   const [st] = await db.select().from(structures).where(eq(structures.id, structureId));
   if (!st) throw new Error("structure not found");
   const [f] = await db.select().from(fields).where(and(eq(fields.id, fieldId), eq(fields.structureId, structureId)));
@@ -69,7 +85,7 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
   const tz = st.timezone || domainConfig.timezone;
 
   const times = { openingTime: st.openingTime, closingTime: st.closingTime, timezone: tz };
-  const [bs, evs, rows, checks, anchors] = await Promise.all([
+  const [bs, evs, rows, checks, rawAnchors] = await Promise.all([
     db
       .select()
       .from(bookings)
@@ -111,8 +127,8 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
           gt(availabilityChecks.endAt, from),
         ),
       ),
-    // le ancore del giorno si leggono una volta sola, con 26 ore di margine (un giorno locale puo' durare 25 ore)
-    loadAnchors(db, fieldId, new Date(from.getTime() - 26 * 3600_000), new Date(to.getTime() + 26 * 3600_000)),
+    // le ancore del giorno (solo per la griglia ancorata) si leggono una volta sola, con 26 ore di margine (un giorno locale puo' durare 25 ore)
+    mode === "anchored" ? loadAnchors(db, fieldId, new Date(from.getTime() - 26 * 3600_000), new Date(to.getTime() + 26 * 3600_000)) : Promise.resolve([]),
   ]);
 
   // blocchi di spostamento (id → richiesta) e prenotazioni con una richiesta in attesa
@@ -134,43 +150,121 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
   for (const r of reqRows) if (r.holdEventId && holdIds.includes(r.holdEventId)) moveHolds[r.holdEventId] = { bookingId: r.bookingId, requestedBy: r.requestedBy };
   const pendingOf = new Map(reqRows.filter((r) => r.status === "pending").map((r) => [r.bookingId, r.requestedBy] as const));
 
+  // griglia ancorata (solo agente): le ancore si allargano alla mezz'ora (inizio per difetto, fine per eccesso), cosi' gli slot che
+  // seguono un'occupazione non allineata partono comunque alle :00/:30 e il giocatore li puo' prenotare (Trello #123)
+  const anchors = rawAnchors.map((a) => ({ ...a, start: floorHalfHour(a.start, tz), end: ceilHalfHour(a.end, tz) }));
   const slots: CalendarSlot[] = [];
   const first = utcToLocal(from, tz);
   let day: { year: number; month: number; day: number } = { year: first.year, month: first.month, day: first.day };
   const last = utcToLocal(new Date(to.getTime() - 1), tz);
   const lastKey = ymd(last);
+  /** Evento di un blocco di spostamento in attesa (non una chiusura). */
+  const isHold = (e: (typeof evs)[number]) => e.source === MOVE_HOLD_SOURCE && e.kind !== "closed";
   for (let guard = 0; guard < 400; guard++) {
-    for (const g of anchoredGridForDay(day, times, anchors, now)) {
-      if (!(g.start < to && g.end > from)) continue;
-      // lo slot ancora porta la sua prenotazione; per gli altri (chiusure, blocchi, occupazione arrivata dopo che lo slot era passato) si sovrappone
-      const booking = g.anchor?.bookingId ? bs.find((b) => b.id === g.anchor!.bookingId) : bs.find((b) => overlaps(g.start, g.end, b.startAt, b.endAt));
-      const evsHere = evs.filter((e) => overlaps(g.start, g.end, e.startAt, e.endAt));
-      const checking = checks.some((c) => c.startAt.getTime() === g.start.getTime() && c.endAt.getTime() === g.end.getTime());
-      let state: CalendarState = "UNKNOWN";
-      if (booking) state = booking.status === "CONFLICT_REPORTED" ? "CONFLICT_REPORTED" : "BOOKED";
-      else if (evsHere.some((e) => e.kind === "closed")) state = "CLOSED";
-      else if (evsHere.length > 0) state = "EXTERNAL_BUSY";
-      // «Aperto» e' VERIFIED_FREE (anche una riga DELEGATED_FREE di prima della migrazione), per riga esatta o per copertura: stessa regola di `slotInfo`
-      else if (openByRows(rows, g.start, g.end)) state = "VERIFIED_FREE";
-      const label = CALENDAR_LABELS[state as Exclude<CalendarState, "CHECKING">];
-      // due richieste con il blocco nello stesso slot: se ne segnala solo la prima (accettabile)
-      const holdHere = state === "EXTERNAL_BUSY" && evsHere.every((e) => e.source === MOVE_HOLD_SOURCE) ? moveHolds[evsHere[0]!.id] : undefined;
-      const movePending = booking ? pendingOf.get(booking.id) : undefined;
-      slots.push({
-        startAt: g.start,
-        endAt: g.end,
-        state,
-        symbol: label.symbol,
-        labelKey: label.key,
-        ...(g.remnant ? { remnant: true as const } : {}),
-        checking: checking && state === "UNKNOWN",
-        bookingId: booking?.id,
-        bookingCode: booking?.code,
-        bookingOrigin: booking?.origin,
-        externalEventIds: evsHere.map((e) => e.id),
-        ...(holdHere ? { moveHold: holdHere } : {}),
-        ...(movePending ? { movePending } : {}),
-      });
+    if (mode === "anchored") {
+      for (const g of anchoredGridForDay(day, times, anchors, now)) {
+        if (!(g.start < to && g.end > from)) continue;
+        // lo slot ancora porta la sua prenotazione; per gli altri (chiusure, blocchi, occupazione arrivata dopo che lo slot era passato) si sovrappone
+        const booking = g.anchor?.bookingId ? bs.find((b) => b.id === g.anchor!.bookingId) : bs.find((b) => overlaps(g.start, g.end, b.startAt, b.endAt));
+        const evsHere = evs.filter((e) => overlaps(g.start, g.end, e.startAt, e.endAt));
+        const checking = checks.some((c) => c.startAt.getTime() === g.start.getTime() && c.endAt.getTime() === g.end.getTime());
+        let state: CalendarState = "UNKNOWN";
+        if (booking) state = booking.status === "CONFLICT_REPORTED" ? "CONFLICT_REPORTED" : "BOOKED";
+        else if (evsHere.some((e) => e.kind === "closed")) state = "CLOSED";
+        else if (evsHere.length > 0) state = "EXTERNAL_BUSY";
+        // «Aperto» e' VERIFIED_FREE (anche una riga DELEGATED_FREE di prima della migrazione), per riga esatta o per copertura: stessa regola di `slotInfo`
+        else if (openByRows(rows, g.start, g.end)) state = "VERIFIED_FREE";
+        const label = CALENDAR_LABELS[state as Exclude<CalendarState, "CHECKING">];
+        // due richieste con il blocco nello stesso slot: se ne segnala solo la prima (accettabile)
+        const holdHere = state === "EXTERNAL_BUSY" && evsHere.every((e) => e.source === MOVE_HOLD_SOURCE) ? moveHolds[evsHere[0]!.id] : undefined;
+        const movePending = booking ? pendingOf.get(booking.id) : undefined;
+        // uno slot ancora e' allargato alla mezz'ora per costruire la griglia, ma si mostra con gli orari veri (dentro lo slot)
+        let startAt = g.start;
+        let endAt = g.end;
+        if (g.anchor) {
+          const real = [...(booking ? [booking] : []), ...evsHere.filter((e) => e.source !== MOVE_HOLD_SOURCE && e.kind !== "closed")];
+          if (real.length > 0) {
+            const lo = new Date(Math.min(...real.map((r) => +r.startAt)));
+            const hi = new Date(Math.max(...real.map((r) => +r.endAt)));
+            startAt = lo > g.start ? lo : g.start;
+            endAt = hi < g.end ? hi : g.end;
+          }
+        }
+        slots.push({
+          startAt,
+          endAt,
+          state,
+          symbol: label.symbol,
+          labelKey: label.key,
+          ...(g.remnant ? { remnant: true as const } : {}),
+          checking: checking && state === "UNKNOWN",
+          bookingId: booking?.id,
+          bookingCode: booking?.code,
+          bookingOrigin: booking?.origin,
+          externalEventIds: evsHere.map((e) => e.id),
+          ...(holdHere ? { moveHold: holdHere } : {}),
+          ...(movePending ? { movePending } : {}),
+        });
+      }
+    } else {
+      // celle da mezz'ora: da apertura (per difetto) a chiusura (per eccesso), allargate a prenotazioni e occupazioni che escono dagli orari
+      const dayStart = localToUtc(day.year, day.month, day.day, 0, 0, tz);
+      const nextDay = addDays(day, 1);
+      const dayEnd = localToUtc(nextDay.year, nextDay.month, nextDay.day, 0, 0, tz);
+      const b = dayBounds(day, times);
+      let lo: Date | null = b ? floorHalfHour(b.open, tz) : null;
+      let hi: Date | null = b ? ceilHalfHour(b.close, tz) : null;
+      const widen = (s: Date, e: Date) => {
+        const cs = s < dayStart ? dayStart : s;
+        const ce = e > dayEnd ? dayEnd : e;
+        if (cs >= ce) return;
+        const f = floorHalfHour(cs, tz);
+        const c = ceilHalfHour(ce, tz);
+        if (!lo || f < lo) lo = f;
+        if (!hi || c > hi) hi = c;
+      };
+      // le chiusure non allargano il giorno: fuori dagli orari di gioco non c'e' niente da mostrare ne' da selezionare
+      for (const x of bs) widen(x.startAt, x.endAt);
+      for (const e of evs) if (e.kind !== "closed") widen(e.startAt, e.endAt);
+      if (lo && hi) {
+        for (let t = lo; t < hi; t = new Date(t.getTime() + HALF_HOUR_MS)) {
+          const cs = t;
+          const ce = new Date(t.getTime() + HALF_HOUR_MS);
+          if (!(cs < to && ce > from)) continue;
+          const booking = bs.find((x) => overlaps(cs, ce, x.startAt, x.endAt));
+          const evsHere = evs.filter((e) => overlaps(cs, ce, e.startAt, e.endAt));
+          const holds = evsHere.filter(isHold);
+          const closed = evsHere.filter((e) => e.kind === "closed");
+          const external = evsHere.filter((e) => e.kind !== "closed" && !isHold(e));
+          // precedenza: prenotazione (anche con problema) > spostamento in attesa > esterno > chiuso > disponibile > da verificare
+          let state: CalendarState = "UNKNOWN";
+          let ids: string[] = [];
+          if (booking) state = booking.status === "CONFLICT_REPORTED" ? "CONFLICT_REPORTED" : "BOOKED";
+          else if (holds.length > 0) [state, ids] = ["EXTERNAL_BUSY", holds.map((e) => e.id)];
+          else if (external.length > 0) [state, ids] = ["EXTERNAL_BUSY", external.map((e) => e.id)];
+          else if (closed.length > 0) [state, ids] = ["CLOSED", closed.map((e) => e.id)];
+          // «Disponibile» solo se le righe aperte coprono tutta la mezz'ora (anche una riga DELEGATED_FREE di prima della migrazione)
+          else if (openByRows(rows, cs, ce)) state = "VERIFIED_FREE";
+          const label = CALENDAR_LABELS[state as Exclude<CalendarState, "CHECKING">];
+          const holdHere = !booking && holds.length > 0 ? moveHolds[holds[0]!.id] : undefined;
+          const movePending = booking ? pendingOf.get(booking.id) : undefined;
+          slots.push({
+            startAt: cs,
+            endAt: ce,
+            state,
+            symbol: label.symbol,
+            labelKey: label.key,
+            checking: state === "UNKNOWN" && checks.some((c) => overlaps(cs, ce, c.startAt, c.endAt)),
+            bookingId: booking?.id,
+            bookingCode: booking?.code,
+            bookingOrigin: booking?.origin,
+            ...(booking ? { bookingStartAt: booking.startAt, bookingEndAt: booking.endAt } : {}),
+            externalEventIds: ids,
+            ...(holdHere ? { moveHold: holdHere } : {}),
+            ...(movePending ? { movePending } : {}),
+          });
+        }
+      }
     }
     if (ymd(day) >= lastKey) break;
     day = addDays(day, 1);
@@ -181,7 +275,7 @@ export async function getCalendar(structureId: string, fieldId: string, from: Da
 export interface FieldCalendar {
   field: { id: string; name: string; structureId: string };
   timezone: string;
-  /** Only the real grid slots overlapping [from, to), remnants («ritagli») left out: the edges may stick out. */
+  /** Only the anchored-grid slots (D49) overlapping [from, to), remnants left out, starting at :00 or :30: the edges may stick out. */
   slots: CalendarSlot[];
 }
 
@@ -197,8 +291,12 @@ export async function fieldsCalendar(
   const out: FieldCalendar[] = [];
   for (const f of fs) {
     const { from, to } = rangeOf(f);
-    const cal = await getCalendar(f.structureId, f.id, from, to);
-    out.push({ field: f, timezone: cal.timezone, slots: cal.slots.filter((s) => !s.remnant && s.startAt < to && s.endAt > from) });
+    const cal = await getCalendar(f.structureId, f.id, from, to, new Date(), "anchored");
+    // il giocatore prenota solo con inizio alle :00 o alle :30 (Trello #123): uno slot libero (Disponibile o Da verificare) che inizia
+    // altrove (dopo un'occupazione non allineata) non si propone, e non si arrotonda perche' i 90' dopo l'arrotondamento non sono verificati.
+    // Prenotazioni, occupazioni e chiusure restano: sono lo stato vero del calendario.
+    const proposable = (s: CalendarSlot) => s.bookingId || s.externalEventIds.length > 0 || s.state === "CLOSED" || isHalfHour(s.startAt, cal.timezone);
+    out.push({ field: f, timezone: cal.timezone, slots: cal.slots.filter((s) => !s.remnant && s.startAt < to && s.endAt > from && proposable(s)) });
   }
   return out;
 }

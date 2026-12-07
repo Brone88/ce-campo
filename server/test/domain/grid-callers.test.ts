@@ -43,23 +43,15 @@ const DAY = 5; // sabato 2037-06-06
 const ANCHORED = ["14:00-15:00r", "15:00-16:30", "16:30-18:00", "18:00-19:30", "19:30-21:00", "21:00-22:30", "22:30-23:00r"];
 
 describe("«Segna aperto» sulla griglia ancorata", () => {
-  it("1. un ritaglio e un orario della griglia dall'apertura sono not_on_grid; endAt deve coincidere; senza endAt la fine viene dalla griglia", async () => {
+  it("1. «Segna disponibile» non usa piu' la griglia ancorata: qualunque mezz'ora vale, un estremo non allineato e' not_half_hour", async () => {
     const x = await setup();
     await insertBooking(w, x.s, x.f.id, slot(DAY, 18));
     const spec = (start: Date, endAt?: Date) => ({ kind: "single" as const, fieldId: x.f.id, startAt: start, ...(endAt ? { endAt } : {}) });
-    expect(await openSlots(x.s.id, spec(slot(DAY, 14)), x.actor)).toEqual({ status: "rejected", reason: "not_on_grid" }); // ritaglio 14:00-15:00
-    expect(await openSlots(x.s.id, spec(slot(DAY, 22, 30)), x.actor)).toEqual({ status: "rejected", reason: "not_on_grid" }); // ritaglio 22:30-23:00
-    expect(await openSlots(x.s.id, spec(slot(DAY, 15, 30)), x.actor)).toEqual({ status: "rejected", reason: "not_on_grid" }); // griglia dall'apertura
-    expect(await openSlots(x.s.id, spec(slot(DAY, 15), slot(DAY, 15, 30)), x.actor)).toEqual({ status: "rejected", reason: "not_on_grid" }); // endAt diverso
-    expect(await openSlots(x.s.id, { kind: "multi", slots: [{ fieldId: x.f.id, startAt: slot(DAY, 15) }, { fieldId: x.f.id, startAt: slot(DAY, 15, 30) }] }, x.actor)).toEqual({ status: "rejected", reason: "not_on_grid" });
-    // un multi che contiene un ritaglio (14:00-15:00) e' rifiutato per intero, anche con slot validi
-    expect(await openSlots(x.s.id, { kind: "multi", slots: [{ fieldId: x.f.id, startAt: slot(DAY, 15) }, { fieldId: x.f.id, startAt: slot(DAY, 14) }] }, x.actor)).toEqual({ status: "rejected", reason: "not_on_grid" });
-    const ok = await prev(x.s.id, spec(slot(DAY, 15), slot(DAY, 16, 30)));
-    expect(ok.slots).toHaveLength(1);
-    expect(ok.slots[0]).toMatchObject({ status: "included", endAt: slot(DAY, 16, 30) });
-    expect((await prev(x.s.id, spec(slot(DAY, 15)))).slots[0]!.endAt).toEqual(slot(DAY, 16, 30));
-    const multi = await prev(x.s.id, { kind: "multi", slots: [{ fieldId: x.f.id, startAt: slot(DAY, 15), endAt: slot(DAY, 16, 30) }, { fieldId: x.f.id, startAt: slot(DAY, 21) }] });
-    expect(multi.included).toBe(2);
+    expect(await openSlots(x.s.id, spec(slot(DAY, 14), slot(DAY, 14, 45)), x.actor)).toEqual({ status: "rejected", reason: "not_half_hour" });
+    expect(await openSlots(x.s.id, spec(slot(DAY, 15, 10)), x.actor)).toEqual({ status: "rejected", reason: "not_half_hour" });
+    const ok = await prev(x.s.id, spec(slot(DAY, 14), slot(DAY, 15)));
+    expect(ok).toMatchObject({ included: 2, includedMinutes: 60 });
+    expect((await prev(x.s.id, spec(slot(DAY, 15, 30)))).slots[0]!.endAt).toEqual(slot(DAY, 17)); // senza endAt, una partita
   });
 
   it("2. uno slot ancora di ogni lunghezza si apre con overwrite: occupazione di 4 ore e di 30 minuti", async () => {
@@ -67,7 +59,7 @@ describe("«Segna aperto» sulla griglia ancorata", () => {
     const longFrom = slot(DAY + 1, 16);
     const long = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: longFrom, to: plus(longFrom, 240), actor: x.actor });
     expect(long.status).toBe("applied");
-    const r = await openSlots(x.s.id, { kind: "single", fieldId: x.f.id, startAt: longFrom }, x.actor, { overwrite: true });
+    const r = await openSlots(x.s.id, { kind: "single", fieldId: x.f.id, startAt: longFrom, endAt: plus(longFrom, 240) }, x.actor, { overwrite: true });
     expect(r.status).toBe("applied");
     const rows = await db.select().from(schema.slotStates).where(and(eq(schema.slotStates.fieldId, x.f.id), eq(schema.slotStates.startAt, longFrom)));
     expect(rows.map((q) => [q.state, +q.endAt])).toEqual([["VERIFIED_FREE", +plus(longFrom, 240)]]);
@@ -76,22 +68,22 @@ describe("«Segna aperto» sulla griglia ancorata", () => {
     const shortFrom = slot(DAY + 2, 17);
     await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: shortFrom, to: plus(shortFrom, 30), actor: x.actor });
     const withEnd = { kind: "single" as const, fieldId: x.f.id, startAt: shortFrom, endAt: plus(shortFrom, 30) };
-    expect((await prev(x.s.id, withEnd, { overwrite: true })).included).toBe(1);
+    expect((await prev(x.s.id, withEnd, { overwrite: true })).included).toBe(1); // una sola mezz'ora
     expect((await openSlots(x.s.id, withEnd, x.actor, { overwrite: true })).status).toBe("applied");
     const [row] = await db.select().from(schema.slotStates).where(and(eq(schema.slotStates.fieldId, x.f.id), eq(schema.slotStates.startAt, shortFrom)));
     expect(+row!.endAt).toBe(+plus(shortFrom, 30));
   });
 
-  it("3. intervallo e ricorrenza su un giorno con una prenotazione: solo gli slot ancorati non ritaglio", async () => {
+  it("3. intervallo e ricorrenza su un giorno con una prenotazione: le sue mezz'ore sono escluse, il resto in tratti", async () => {
     const x = await setup();
     await insertBooking(w, x.s, x.f.id, slot(DAY, 18));
     const range = await prev(x.s.id, { kind: "multi", fieldId: x.f.id, from: slot(DAY, 14), to: slot(DAY, 23) });
-    expect(range.slots.map((q) => `${hm(q.startAt)}${q.status === "excluded" ? q.reason : ""}`)).toEqual(["15:00", "16:30", "18:00booked", "19:30", "21:00"]);
+    expect(range.slots.map((q) => `${hm(q.startAt)}${q.status === "excluded" ? q.reason : ""}`)).toEqual(["14:00", "18:00booked", "19:30"]);
+    expect(range).toMatchObject({ included: 15, excluded: 3 });
     const rec = await prev(x.s.id, { kind: "recurring", fieldId: x.f.id, weekdays: [6], fromTime: "14:00", toTime: "23:00", periodFrom: "2037-06-06", periodTo: "2037-06-06" });
-    expect(rec.slots.map((q) => hm(q.startAt))).toEqual(["15:00", "16:30", "18:00", "19:30", "21:00"]);
-    // una fascia che taglia un ritaglio: solo gli slot interi
+    expect(rec.slots.map((q) => hm(q.startAt))).toEqual(["14:00", "18:00", "19:30"]);
     const part = await prev(x.s.id, { kind: "multi", fieldId: x.f.id, from: slot(DAY, 14, 30), to: slot(DAY, 19, 30) });
-    expect(part.slots.map((q) => hm(q.startAt))).toEqual(["15:00", "16:30", "18:00"]);
+    expect(part.slots.map((q) => hm(q.startAt))).toEqual(["14:30", "18:00"]);
   });
 });
 
@@ -100,38 +92,34 @@ const openRows = async (fieldId: string) =>
 const rowTimes = (rows: Array<{ startAt: Date; endAt: Date }>) => rows.map((r) => `${hm(r.startAt)}-${hm(r.endAt)}`);
 
 describe("i ritagli si aprono con un intervallo o una ricorrenza", () => {
-  it("9. giornata intera con una prenotazione alle 18:00 e overwrite: i conteggi sono dei soli slot, si scrivono anche i ritagli e tutto il giorno resta Disponibile", async () => {
+  it("9. giornata intera con una prenotazione alle 18:00 e overwrite: si annulla, una riga sola, tutto il giorno Disponibile", async () => {
     const x = await setup();
     const bk = await insertBooking(w, x.s, x.f.id, slot(DAY, 18));
     const range = { kind: "multi" as const, fieldId: x.f.id, from: slot(DAY, 14), to: slot(DAY, 23) };
     const pv = await prev(x.s.id, range, { overwrite: true });
-    expect(pv.included).toBe(5);
-    expect(pv.excluded).toBe(0);
-    expect(pv.slots).toHaveLength(5);
-    expect(pv.bookings).toBe(1);
+    expect(pv).toMatchObject({ included: 18, excluded: 0, includedMinutes: 540, bookings: 1 });
     const r = await openSlots(x.s.id, range, x.actor, { overwrite: true, previewToken: pv.previewToken });
     expect(r).toMatchObject({ status: "applied", cancelledBookingIds: [bk.id] });
     if (r.status !== "applied") return;
-    expect(r.preview.included).toBe(5);
-    expect(rowTimes(await openRows(x.f.id))).toEqual(["14:00-15:00", "15:00-16:30", "16:30-18:00", "18:00-19:30", "19:30-21:00", "21:00-22:30", "22:30-23:00"]);
-    // la prenotazione e' annullata: la griglia torna da 14:00 e ogni slot e' aperto per copertura
+    expect(r.preview.included).toBe(18);
+    expect(rowTimes(await openRows(x.f.id))).toEqual(["14:00-23:00"]);
     const cal = await getCalendar(x.s.id, x.f.id, slot(DAY, 0), slot(DAY + 1, 0));
-    expect(cal.slots).toHaveLength(6);
+    expect(cal.slots).toHaveLength(18);
     expect(cal.slots.every((q) => q.state === "VERIFIED_FREE")).toBe(true);
   });
 
-  it("10. una ricorrenza: i ritagli sono scritti aperti, la prenotazione resta e il suo slot e' escluso (nessuna riga sopra l'ancora)", async () => {
+  it("10. una ricorrenza: la prenotazione resta e le sue mezz'ore sono escluse; il resto e' scritto in due righe", async () => {
     const x = await setup();
     await insertBooking(w, x.s, x.f.id, slot(DAY, 18));
     const rule = { kind: "recurring" as const, fieldId: x.f.id, weekdays: [6], fromTime: "14:00", toTime: "23:00", periodFrom: "2037-06-06", periodTo: "2037-06-06" };
     const pv = await prev(x.s.id, rule);
-    expect(pv.included).toBe(4);
-    expect(pv.excluded).toBe(1);
+    expect(pv.included).toBe(15);
+    expect(pv.excluded).toBe(3);
     const r = await openSlots(x.s.id, rule, x.actor);
     expect(r.status).toBe("applied");
-    expect(rowTimes(await openRows(x.f.id))).toEqual(["14:00-15:00", "15:00-16:30", "16:30-18:00", "19:30-21:00", "21:00-22:30", "22:30-23:00"]);
+    expect(rowTimes(await openRows(x.f.id))).toEqual(["14:00-18:00", "19:30-23:00"]);
     const cal = await getCalendar(x.s.id, x.f.id, slot(DAY, 0), slot(DAY + 1, 0));
-    expect(cal.slots.map((q) => q.state)).toEqual(["VERIFIED_FREE", "VERIFIED_FREE", "VERIFIED_FREE", "BOOKED", "VERIFIED_FREE", "VERIFIED_FREE", "VERIFIED_FREE"]);
+    expect(cal.slots.map((q) => q.state)).toEqual([...Array(8).fill("VERIFIED_FREE"), ...Array(3).fill("BOOKED"), ...Array(7).fill("VERIFIED_FREE")]);
   });
 
   it("11. la stessa chiave dopo un'apertura che ha annullato una prenotazione fuori dalla griglia dall'apertura risponde duplicate", async () => {
@@ -163,7 +151,7 @@ describe("calendario ancorato", () => {
     const x = await setup();
     // prenotazione 13:00-14:30 (prima dell'apertura): l'ancora vale 14:00-14:30
     const early = await insertBooking(w, x.s, x.f.id, slot(DAY + 4, 13));
-    const cal = await getCalendar(x.s.id, x.f.id, slot(DAY + 4, 0), slot(DAY + 5, 0));
+    const cal = await getCalendar(x.s.id, x.f.id, slot(DAY + 4, 0), slot(DAY + 5, 0), undefined, "anchored");
     expect(fmt(cal.slots)[0]).toBe("14:00-14:30");
     expect(cal.slots[0]).toMatchObject({ state: "BOOKED", bookingId: early.id });
     expect(cal.slots[0]!.remnant).toBeUndefined();
@@ -172,7 +160,7 @@ describe("calendario ancorato", () => {
     // un'occupazione 18:00-19:30 e una chiusura 18:30-19:00 sopra: lo slot resta uno solo e vince la chiusura
     await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(DAY + 4, 18), to: slot(DAY + 4, 19, 30), actor: x.actor });
     await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(DAY + 4, 18, 30), to: slot(DAY + 4, 19), kind: "closed", actor: x.actor });
-    const cal2 = await getCalendar(x.s.id, x.f.id, slot(DAY + 4, 0), slot(DAY + 5, 0));
+    const cal2 = await getCalendar(x.s.id, x.f.id, slot(DAY + 4, 0), slot(DAY + 5, 0), undefined, "anchored");
     const at18 = cal2.slots.filter((q) => q.startAt < slot(DAY + 4, 19, 30) && q.endAt > slot(DAY + 4, 18));
     expect(at18.some((q) => q.state === "CLOSED")).toBe(true);
     expect(at18.every((q) => q.state !== "VERIFIED_FREE" && q.state !== "UNKNOWN")).toBe(true);
@@ -183,7 +171,7 @@ describe("calendario ancorato (base)", () => {
   it("4. una prenotazione alle 18:00: slot ancorati, ritagli segnalati, orari di gioco", async () => {
     const x = await setup();
     const b = await insertBooking(w, x.s, x.f.id, slot(DAY, 18));
-    const cal = await getCalendar(x.s.id, x.f.id, slot(DAY, 0), slot(DAY + 1, 0));
+    const cal = await getCalendar(x.s.id, x.f.id, slot(DAY, 0), slot(DAY + 1, 0), undefined, "anchored");
     expect(cal).toMatchObject({ openingTime: "14:00", closingTime: "23:00" });
     expect(fmt(cal.slots)).toEqual(ANCHORED);
     expect(cal.slots.map((q) => !!q.remnant)).toEqual([true, false, false, false, false, false, true]);
@@ -196,7 +184,7 @@ describe("calendario ancorato (base)", () => {
     const x = await setup();
     await insertBooking(w, x.s, x.f.id, slot(DAY, 18));
     await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: slot(DAY, 14), to: slot(DAY, 15), kind: "closed", actor: x.actor });
-    const cal = await getCalendar(x.s.id, x.f.id, slot(DAY, 0), slot(DAY + 1, 0));
+    const cal = await getCalendar(x.s.id, x.f.id, slot(DAY, 0), slot(DAY + 1, 0), undefined, "anchored");
     expect(cal.slots[0]).toMatchObject({ remnant: true, state: "CLOSED" });
   });
 
@@ -205,7 +193,7 @@ describe("calendario ancorato (base)", () => {
     const from = slot(DAY + 3, 14);
     // l'occupazione 14:00-15:00 viene registrata alle 17:00, quando lo slot 14:00-15:30 e' finito
     await db.insert(schema.externalEvents).values({ structureId: x.s.id, fieldId: x.f.id, startAt: from, endAt: plus(from, 60), kind: "busy", createdAt: slot(DAY + 3, 17) });
-    const cal = await getCalendar(x.s.id, x.f.id, slot(DAY + 3, 0), slot(DAY + 4, 0), slot(DAY + 3, 18));
+    const cal = await getCalendar(x.s.id, x.f.id, slot(DAY + 3, 0), slot(DAY + 4, 0), slot(DAY + 3, 18), "anchored");
     expect(cal.slots[0]).toMatchObject({ startAt: from, endAt: plus(from, 90), state: "EXTERNAL_BUSY" });
     expect(cal.slots[0]!.externalEventIds).toHaveLength(1);
     expect(cal.slots.filter((q) => q.state === "VERIFIED_FREE")).toHaveLength(0);

@@ -44,7 +44,7 @@ import { conflictConfirmText, otherReasonContext } from "../channels/templates";
 import { resolvePreferredChannel } from "../domain/channels";
 import { bookingNoticeFor } from "../channels/booking-notice";
 import { requestBookingNotice } from "../domain/arbitration";
-import { CLOSURE_COPY, MOVE_DECLINE_CONFIRM_EXPIRED, MOVE_DECLINE_CONFIRM_LABEL, OVERWRITE_COPY, moveDeclineConfirm, moveDeclinedCancelled, openCopy } from "./copy";
+import { CLOSURE_COPY, MOVE_DECLINE_CONFIRM_EXPIRED, MOVE_DECLINE_CONFIRM_LABEL, OVERWRITE_COPY, moveDeclineConfirm, moveDeclinedCancelled, openCopy, durationText } from "./copy";
 import { OPTIONS_STALE_MS } from "./option-reply";
 import { buildStructureList, loadCatalog } from "../domain/catalog";
 import { dayLabel, euro, hhmm, slotLabel } from "./format";
@@ -259,6 +259,7 @@ export async function proposeSearch(
       return { status: "error", error: "unknown_profile", hint: t.c.text.profileGone };
     }
     if (p.error === "football_type_required") t.widgets.push({ type: "info", text: t.c.text.needFormat });
+    if (p.error === "start_not_aligned") return { status: "error", error: p.error, hint: "le partite iniziano solo all'ora esatta o alla mezz'ora (es. 18:00 o 18:30): chiedi al giocatore quale dei due orari vicini preferisce" };
     return { status: "error", error: p.error };
   }
   if (!p.verification.ok) {
@@ -1308,10 +1309,10 @@ export async function proposeOpen(
     title: field.name,
     refs: { fieldId: field.id },
     ...(recurring
-      ? { subtitle: oc.ruleLine(p.args as Parameters<typeof oc.ruleLine>[0]), details: [oc.toOpen(preview.included), oc.excluded(preview.excluded), oc.noRenew] }
-      : { subtitle: bounds ? slotLabel(bounds.first, bounds.last) : "", details: [oc.count(preview.included)] }),
+      ? { subtitle: oc.ruleLine(p.args as Parameters<typeof oc.ruleLine>[0]), details: [oc.toOpen(preview.includedMinutes), oc.excluded(preview.excludedMinutes), oc.noRenew] }
+      : { subtitle: bounds ? slotLabel(bounds.first, bounds.last) : "", details: [oc.count(preview.includedMinutes)] }),
   });
-  t.widgets.push({ type: "info", text: list.length > 0 ? OVERWRITE_COPY.question(list, preview.included === 1 ? "slot" : "closure") : oc.bookable(preview.included) });
+  t.widgets.push({ type: "info", text: list.length > 0 ? OVERWRITE_COPY.question(list, preview.slots.filter((x) => x.status === "included").length === 1 ? "slot" : "closure") : oc.bookable() });
   t.widgets.push({
     type: "actions",
     actions: [
@@ -1344,8 +1345,8 @@ export async function previewAndProposeOpen(
   const overwrite = args.kind !== "recurring";
   const pv = await t.meter.domain(() => previewOpenSlots(field.structureId, built.spec, { overwrite, withBookings: overwrite }));
   if ("error" in pv) {
-    if (pv.error === "not_on_grid") {
-      return { status: "not_on_grid", hint: "l'orario non è uno slot del calendario (la griglia segue le prenotazioni e le occupazioni del giorno; i ritagli più corti di 90 minuti non si aprono): leggi gli slot con free_slots_query e usa quello, oppure kind multiple con la fascia" };
+    if (pv.error === "not_half_hour") {
+      return { status: "not_half_hour", hint: "gli orari si segnano disponibili alla mezz'ora (:00 o :30), di qualunque durata da 30 minuti: chiedi di nuovo l'orario o usa kind multiple con una fascia allineata" };
     }
     if (pv.error === "period_too_long") {
       t.widgets.push({ type: "info", text: t.c.text.periodTooLong });
@@ -1420,7 +1421,7 @@ export async function confirmOpen(
   const kept = r.skippedBookingIds?.length ?? 0;
   const cancelled = r.cancelledBookingIds.length;
   const recurring = p.args.kind === "recurring";
-  const title = oc.done(r.preview.included);
+  const title = oc.done();
   t.widgets.push({
     type: "result_card",
     state: "available",
@@ -1428,7 +1429,7 @@ export async function confirmOpen(
     subtitle: recurring || !bounds ? fieldName : `${fieldName} · ${slotLabel(bounds.first, bounds.last)}`,
     ...(kept > 0 ? { details: [OVERWRITE_COPY.kept(kept)] } : cancelled > 0 ? { details: [OVERWRITE_COPY.cancelled(cancelled)] } : {}),
   });
-  note(t, `Il gestore ha segnato disponibili ${r.preview.included} slot (${fieldName || "campo"}). Prenotazioni annullate: ${cancelled}${kept ? `; lasciate valide: ${kept}` : ""}.`);
+  note(t, `Il gestore ha segnato disponibili orari per ${durationText(r.preview.includedMinutes)} in tutto (${fieldName || "campo"}). Prenotazioni annullate: ${cancelled}${kept ? `; lasciate valide: ${kept}` : ""}.`);
   return { ok: true, text: title };
 }
 

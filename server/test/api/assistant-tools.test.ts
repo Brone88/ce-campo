@@ -1562,7 +1562,7 @@ describe("open-slots (Trello #103, fase 4): «Segna disponibile» a voce", () =>
     const done = await x.ask({ confirm: true });
     expect(done.body).toMatchObject({ ok: true, conflicts: 0 });
     expect(done.body.message).toBe(`Perfetto, ho segnato Campo A disponibile ${formatSlot(slot(x.d, 18, 30), slot(x.d, 21, 30))}.`);
-    expect((await openRows(x.f.id)).map((q) => q.startAt)).toEqual([slot(x.d, 18, 30), slot(x.d, 20)]);
+    expect((await openRows(x.f.id)).map((q) => q.startAt)).toEqual([slot(x.d, 18, 30)]);
     const [a] = (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.type, "slots.opened"))).filter((q) => (q.payload as { structureId?: string }).structureId === x.s.id);
     expect(a!.payload).toMatchObject({ channel: "voice" });
     const tool = (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.type, "voice.tool.open_slots"))).filter((q) => (q.payload as { callControlId?: string }).callControlId === x.call.callControlId);
@@ -1629,26 +1629,38 @@ describe("open-slots (Trello #103, fase 4): «Segna disponibile» a voce", () =>
     await db.insert(schema.externalEvents).values({ structureId: x.s.id, fieldId: x.f.id, startAt: slot(x.d, 15, 30), endAt: slot(x.d, 21, 30), kind: "closed", source: "gestore" });
     await x.ask();
     expect((await x.ask({ confirm: true })).body.ok).toBe(true);
-    expect((await openRows(x.f.id)).map((q) => q.startAt)).toEqual([slot(x.d, 18, 30), slot(x.d, 20)]);
+    expect((await openRows(x.f.id)).map((q) => q.startAt)).toEqual([slot(x.d, 18, 30)]);
     expect((await eventsOf(x.f.id)).filter((e) => !e.releasedAt).map((e) => [e.startAt, e.endAt])).toEqual([[slot(x.d, 15, 30), slot(x.d, 18, 30)]]);
   });
 
-  it("7. nessuno slot intero nella fascia: NV3 + needs_clarification; tutto già aperto: «Nessuno slot da segnare disponibile.» con ok true", async () => {
+  it("7. orari non alla mezz'ora: needs_clarification; tutto già aperto: «Nessun orario da segnare disponibile.» con ok true", async () => {
     const x = await scene();
     const r = await x.ask({}, { from: "18:40", to: "19:10" });
-    expect(r.body).toMatchObject({ ok: false, needs_clarification: true, message: "In quell'orario non c'è uno slot intero del calendario. Da che ora a che ora è disponibile?" });
+    expect(r.body).toMatchObject({ ok: false, needs_clarification: true, message: "Posso segnare solo orari che iniziano e finiscono all'ora esatta o alla mezza, per esempio dalle 18 alle 19 e 30. Da che ora a che ora è disponibile?" });
     await x.ask();
     await x.ask({ confirm: true });
     const again = await x.ask();
-    expect(again.body).toMatchObject({ ok: true, nothing_to_open: true, message: "Nessuno slot da segnare disponibile." });
+    expect(again.body).toMatchObject({ ok: true, nothing_to_open: true, message: "Nessun orario da segnare disponibile." });
   });
 
-  it("8. orari fuori griglia (18:00-21:00): la domanda e la frase finale nominano gli slot veri", async () => {
+  it("8. 18:00-21:00: la domanda e la frase finale nominano esattamente la fascia chiesta", async () => {
     const x = await scene();
     const r = await x.ask({}, { from: "18:00", to: "21:00" });
-    expect(r.body.message).toBe(QUESTION(`Campo A ${formatSlot(slot(x.d, 18, 30), slot(x.d, 20))}`));
+    expect(r.body.message).toBe(QUESTION(`Campo A ${formatSlot(slot(x.d, 18), slot(x.d, 21))}`));
     const done = await x.ask({ confirm: true }, { from: "18:00", to: "21:00" });
-    expect(done.body.message).toBe(`Perfetto, ho segnato Campo A disponibile ${formatSlot(slot(x.d, 18, 30), slot(x.d, 20))}.`);
+    expect(done.body.message).toBe(`Perfetto, ho segnato Campo A disponibile ${formatSlot(slot(x.d, 18), slot(x.d, 21))}.`);
+  });
+
+  it("8b. non alla mezz'ora: chiede di nuovo e non scrive; «tutto il giorno» 00:00-23:59 vale la fascia di gioco", async () => {
+    const x = await scene();
+    const r = await x.ask({}, { from: "18:15", to: "19:30" });
+    expect(r.body).toMatchObject({ ok: false, needs_clarification: true, message: "Posso segnare solo orari che iniziano e finiscono all'ora esatta o alla mezza, per esempio dalle 18 alle 19 e 30. Da che ora a che ora è disponibile?" });
+    expect(await slotRows(x.f.id)).toHaveLength(0);
+    const day = await x.ask({}, { from: "00:00", to: "23:59" });
+    expect(day.body).toMatchObject({ ok: false, needs_confirmation: true });
+    expect(day.body.message).toBe(QUESTION(`Campo A ${formatSlot(slot(x.d, 14), slot(x.d, 23))}`));
+    expect((await x.ask({ confirm: true }, { from: "00:00", to: "23:59" })).body.ok).toBe(true);
+    expect((await openRows(x.f.id)).map((q) => [q.startAt, q.endAt])).toEqual([[slot(x.d, 14), slot(x.d, 23)]]);
   });
 
   it("9-10. campo ambiguo o sconosciuto, chiamata del giocatore, senza struttura: come record-external-event; \"true\" accettato, \"boh\" è 422; il riaggancio va a 60 s", async () => {
@@ -1675,7 +1687,7 @@ describe("open-slots (Trello #103, fase 4): «Segna disponibile» a voce", () =>
     const liveEvents = async () => (await eventsOf(x.f.id)).filter((e) => !e.releasedAt).length;
     await x.ask();
     expect((await x.ask({ confirm: true })).body.ok).toBe(true);
-    expect(await rowsOpen()).toBe(2);
+    expect(await rowsOpen()).toBe(1);
     const busy = (extra: Record<string, unknown> = {}) => post("record-external-event", x.call.token, { ...x.body, ...extra });
     const b1 = await busy();
     expect(b1.body.ok).toBe(true);

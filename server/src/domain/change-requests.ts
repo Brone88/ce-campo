@@ -22,6 +22,7 @@ import type { Actor } from "./commands";
 import { evaluateOptionTx } from "./availability";
 import { resolvePreferredChannel } from "./channels";
 import { SLOT_MS, domainConfig } from "./config";
+import { isHalfHour } from "./time";
 import { markBusy, MOVE_HOLD_SOURCE, releaseInTx } from "./external";
 import { enqueueNotification } from "./ports";
 import { scheduler } from "./scheduler";
@@ -438,6 +439,7 @@ export type RequestMoveResult =
         | "disabled"
         | "booking_not_active"
         | "start_in_past"
+        | "start_not_aligned"
         | "invalid_start"
         | "same_slot"
         | "invalid_field"
@@ -465,6 +467,8 @@ export async function requestMove(input: RequestMoveInput): Promise<RequestMoveR
   const toStart = new Date(input.startAt);
   if (Number.isNaN(toStart.getTime())) return { status: "invalid_start" };
   if (toStart.getTime() <= Date.now()) return { status: "start_in_past" };
+  // il nuovo inizio, proposto dal giocatore o dal gestore, e' alle :00 o alle :30 (Trello #123)
+  if (!isHalfHour(toStart)) return { status: "start_not_aligned" };
 
   const [b] = await db.select().from(bookings).where(eq(bookings.id, input.bookingId));
   if (!b) return { status: "not_found" };

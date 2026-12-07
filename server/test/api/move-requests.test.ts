@@ -529,22 +529,23 @@ describe("API: calendario con le richieste di spostamento (Trello #108)", () => 
     expect(slotAt(c, x.start)).toMatchObject({ state: "BOOKED", movePending: "player" });
     expect(slotAt(c, x.start)).not.toHaveProperty("moveHold"); // prenotazione vince
     expect(slotAt(c, late)).toMatchObject({ state: "EXTERNAL_BUSY", moveHold: { bookingId: x.b.id } });
-    // un'occupazione vera dopo il blocco (22:00-23:00): Trello #117, e' un'ancora e fa uno slot a se' (22:00-23:00) senza moveHold;
-    // quello che resta dello slot del blocco (21:30-22:00) e' un ritaglio che mantiene il suo stato e il suo moveHold
+    // un'occupazione vera dopo il blocco (22:00-23:00): le sue celle (22:00, 22:30) sono esterno senza moveHold;
+    // la cella del blocco (21:30-22:00) mantiene stato e moveHold
     const ext = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: plus(to, 90), to: plus(late, 90), actor: gestoreActor(x.s.gestoreId) });
     expect(ext.status).toBe("applied");
     c = await cal(x, x.start);
     expect(slotAt(c, plus(to, 90))).toMatchObject({ state: "EXTERNAL_BUSY" });
     expect(slotAt(c, plus(to, 90))).not.toHaveProperty("moveHold");
-    expect(slotAt(c, late)).toMatchObject({ state: "EXTERNAL_BUSY", remnant: true, moveHold: { bookingId: x.b.id } });
-    // tolta l'occupazione la griglia torna com'era: la chiusura (che non e' un'ancora) cade nello slot del blocco
+    expect(slotAt(c, late)).toMatchObject({ state: "EXTERNAL_BUSY", moveHold: { bookingId: x.b.id } });
+    // tolta l'occupazione resta il blocco; poi arriva una chiusura sopra il blocco e sopra la cella dopo
     expect((await removeExternalEvent(ext.eventId!, gestoreActor(x.s.gestoreId))).status).toBe("applied");
-    // la chiusura vince su tutto
+    // lo spostamento in attesa vince sulla chiusura (21:30), la chiusura vale dove non c'e' il blocco (22:00)
     const closed = await recordExternalEvent({ structureId: x.s.id, fieldId: x.f.id, from: plus(to, 90), to: plus(late, 90), kind: "closed", actor: gestoreActor(x.s.gestoreId) });
     expect(closed.status).toBe("applied");
     c = await cal(x, x.start);
-    expect(slotAt(c, late)).toMatchObject({ state: "CLOSED" });
-    expect(slotAt(c, late)).not.toHaveProperty("moveHold");
+    expect(slotAt(c, late)).toMatchObject({ state: "EXTERNAL_BUSY", moveHold: { bookingId: x.b.id } });
+    expect(slotAt(c, plus(to, 90))).toMatchObject({ state: "CLOSED" });
+    expect(slotAt(c, plus(to, 90))).not.toHaveProperty("moveHold");
     // l'evento vero non ha bookingId, il blocco si'
     expect(c.externalEvents.filter((e: { source: string | null }) => e.source !== "move_hold").every((e: object) => !("bookingId" in e))).toBe(true);
     expect(c.externalEvents.find((e: { source: string | null }) => e.source === "move_hold")).toMatchObject({ bookingId: x.b.id });

@@ -63,12 +63,13 @@ describe("espansione condivisa", () => {
     expect(recurrenceDays({ ...SAT, periodTo: "2038-07-07" }, "Europe/Rome")).toEqual({ error: "period_too_long" });
   });
 
-  it("la ricorrenza di apertura resta sulla griglia: due slot per sabato", async () => {
+  it("la ricorrenza di apertura scrive la fascia intera ogni sabato (tratti da mezz'ora)", async () => {
     const x = await setup();
     const p = await previewOpenSlots(x.s.id, { kind: "recurring", fieldId: x.f.id, ...SAT, exceptions: ["2037-06-13"] });
     if ("error" in p) throw new Error(p.error);
-    expect(p.slots.filter((s) => s.status === "included").map((s) => s.startAt.getTime())).toEqual([slot(5, 18, 30), slot(5, 20), slot(19, 18, 30), slot(19, 20)].map((d) => d.getTime()));
-    expect(p.slots.filter((s) => s.reason === "exception")).toHaveLength(2);
+    expect(p.slots.filter((s) => s.status === "included").map((s) => s.startAt.getTime())).toEqual([slot(5, 18), slot(19, 18)].map((d) => d.getTime()));
+    expect(p.slots.filter((s) => s.reason === "exception")).toHaveLength(1); // un tratto per il sabato escluso
+    expect(p.included).toBe(18); // 2 sabati x 4 h 30 min
   });
 });
 

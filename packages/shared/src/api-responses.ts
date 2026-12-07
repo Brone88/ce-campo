@@ -393,8 +393,6 @@ export const GestoreCheckSchema = z.object({
       endAt: iso,
       requestedAt: iso,
       answer: z.enum(["yes", "no"]).nullable(),
-      /** L'intervallo e' uno slot di griglia (non un ritaglio) di ogni campo in gioco; le versioni vecchie lo omettono. */
-      onGrid: z.boolean().optional(),
 });
 export type GestoreCheck = z.infer<typeof GestoreCheckSchema>;
 export const GestoreChecksResponseSchema = z.object({
@@ -459,11 +457,12 @@ export const CalendarResponseSchema = z.object({
   /** Orari di gioco della struttura (HH:MM). Un server vecchio li omette. */
   openingTime: z.string().optional(),
   closingTime: z.string().optional(),
+  /** Una voce per mezz'ora allineata a :00/:30 (Trello #123), dall'apertura (per difetto) alla chiusura (per eccesso), allargata agli eventi che escono. */
   slots: z.array(
     z.object({
       startAt: iso,
       endAt: iso,
-      /** Avanzo della griglia ancorata piu' corto di 90': non si apre ne' si prenota. */
+      /** @deprecated Trello #123: il calendario e' a celle da mezz'ora, il server non lo manda piu' (resta per il web in transizione). */
       remnant: z.literal(true).optional(),
       state: z.union([z.enum(SLOT_STATES), z.literal("BOOKED"), z.literal("CONFLICT_REPORTED")]),
       symbol: z.string(),
@@ -472,6 +471,9 @@ export const CalendarResponseSchema = z.object({
       bookingId: z.string().optional(),
       bookingCode: z.string().optional(),
       bookingOrigin: z.enum(["cecampo", "external"]).optional(),
+      /** Orari veri della prenotazione mostrata: la cella e' una mezz'ora, la prenotazione puo' non essere allineata. */
+      bookingStartAt: iso.optional(),
+      bookingEndAt: iso.optional(),
       externalEventIds: z.array(z.string()),
       /** Slot blocked only by a pending move request's hold (state stays EXTERNAL_BUSY); the booking being moved. Older servers omit it. */
       moveHold: z.object({ bookingId: z.string(), requestedBy: z.enum(["player", "gestore"]) }).optional(),
@@ -495,10 +497,10 @@ export const ExternalEventResponseSchema = z.object({
   status: z.string(),
   eventId: z.string().optional(),
   conflictBookingIds: z.array(z.string()),
-  /** Slot resi Aperti da un accorciamento (PATCH con `open`). */
+  /** Mezz'ore rese Disponibili da un accorciamento (PATCH con `open`); il nome resta per compatibilità. */
   openedSlots: z.number().optional(),
 });
-/** Esito di DELETE /external-events/:id: con `?open=1` dice quanti slot sono tornati Aperti. */
+/** Esito di DELETE /external-events/:id: con `?open=1` dice quante mezz'ore sono tornate Disponibili (`openedSlots`, nome storico). */
 export const ExternalEventReleaseResponseSchema = z.object({ status: z.string(), openedSlots: z.number().optional(), /** Con `?series=from`: le occorrenze (giorni) liberate. */ released: z.number().optional() });
 export const ExternalEventsBatchResponseSchema = z.object({ status: z.string(), eventIds: z.array(z.string()), conflictBookingIds: z.array(z.string()) });
 
@@ -522,8 +524,12 @@ export const RecurringEventsCreatedSchema = z.object({
 export type RecurringEventsCreated = z.infer<typeof RecurringEventsCreatedSchema>;
 
 export const DelegationPreviewResponseSchema = z.object({
+  /** Mezz'ore (celle) da segnare disponibili / escluse; `slots` elenca tratti contigui con lo stesso esito. */
   included: z.number(),
   excluded: z.number(),
+  /** Minuti veri delle mezz'ore incluse / escluse (per «12 h 30 min»). Un server vecchio li omette. */
+  includedMinutes: z.number().optional(),
+  excludedMinutes: z.number().optional(),
   slots: z.array(z.object({ fieldId: z.string(), startAt: iso, endAt: iso, status: z.enum(["included", "excluded"]), reason: z.string().optional() })),
   /** Solo con `overwrite`: codice delle prenotazioni che la scrittura annullerebbe e il loro numero. */
   previewToken: z.string().optional(),

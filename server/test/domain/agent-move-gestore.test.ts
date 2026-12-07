@@ -188,6 +188,8 @@ describe.skipIf(!hasDb)("S7: L'agente e lo spostamento chiesto dal gestore", () 
     expect(seen.pop()).toContain("same_slot");
     await run({ booking: x.b.code, date: "2020-01-01", time: "20:00" });
     expect(seen.pop()).toContain("start_in_past");
+    await run({ booking: x.b.code, date: romeYmd(slot(191, 22)), time: "22:15" }); // non alla mezz'ora (Trello #123)
+    expect(seen.pop()).toContain("start_not_aligned");
     await run({ booking: x.b.code, date: romeYmd(slot(191, 22)), time: "22:00" }); // una proposta valida, poi una richiesta gia' in attesa
     expect(seen.pop()).toContain("confirmation_requested");
     expect((await requestMove({ bookingId: x.b.id, startAt: slot(191, 23), oldSlot: { outcome: "open" }, actor: gestoreActor(x.s.gestoreId) })).status).toBe("requested");

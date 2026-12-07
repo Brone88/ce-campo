@@ -489,7 +489,9 @@ async function openSlotsTool(req: Request, res: Response) {
   }
   const match = await resolveWriteField(call, res, field_name, field_id);
   if (!match) return;
-  const iv = intervalOf(date, pad(from), pad(to), match.tz);
+  // «tutto il giorno» arriva come 00:00-23:59: la fine e' la mezzanotte (Trello #123, gli orari si segnano alla mezz'ora)
+  const raw = intervalOf(date, pad(from), pad(to), match.tz);
+  const iv = raw && pad(to) === "23:59" ? { start: raw.start, end: new Date(raw.end.getTime() + 60_000) } : raw;
   if (!iv) return invalid(res);
 
   const spec = { kind: "multiple" as const, fieldId: match.id, from: iv.start, to: iv.end };
@@ -506,7 +508,7 @@ async function openSlotsTool(req: Request, res: Response) {
   // senza una domanda valida non si scrive mai: si elencano le prenotazioni (se ci sono) e si aspetta il sì del gestore
   const ask = async (changed: boolean) => {
     const pv = await previewOpenSlots(match.structureId, spec, { overwrite: true, withBookings: true });
-    if ("error" in pv) return speak(res, false, VOICE_OPEN.failed, { error: pv.error.toUpperCase() });
+    if ("error" in pv) return pv.error === "not_half_hour" ? speak(res, false, VOICE_OPEN.notHalfHour, { needs_clarification: true }) : speak(res, false, VOICE_OPEN.failed, { error: pv.error.toUpperCase() });
     if (pv.slots.length === 0) return speak(res, false, VOICE_OPEN.noGrid, { needs_clarification: true });
     if (pv.included === 0) return speak(res, true, VOICE_OPEN.none, { nothing_to_open: true });
     const list = pv.bookingList ?? [];

@@ -7,7 +7,7 @@
 import { and, eq, gt, inArray, isNull, lt, ne } from "drizzle-orm";
 import type { SlotState } from "@cecampo/shared";
 import { schema } from "../db/client";
-import { dayBounds, fieldGrid, gridTimesOf, onGrid, type DaySlot, type GridTimes } from "./grid";
+import { dayBounds, gridTimesOf, type GridTimes } from "./grid";
 import {
   ACTIVE_BOOKING,
   ACTIVE_SEARCH,
@@ -34,25 +34,15 @@ export { gridTimesOf, type GridTimes };
 export const isOpenState = (s: SlotState): boolean => s === "VERIFIED_FREE" || s === "DELEGATED_FREE";
 
 /**
- * Righe di slot dopo una prenotazione su [start,end). Una riga aperta resta aperta (versione +1: `liveCandidates` si fida della
- * versione), salvo un «Si'» a una verifica (`source` "check") che non e' uno slot della griglia come era prima di questa
- * prenotazione: quella e' una risposta su un intervallo scelto da un giocatore e si consuma. Quello che il gestore ha aperto
- * (a mano, da una cancellazione, ...) non si consuma mai, qualunque sia la lunghezza. Una verifica in corso torna `UNKNOWN`.
+ * Righe di slot dopo una prenotazione su [start,end). Una prenotazione non consuma mai una riga aperta (`VERIFIED_FREE` /
+ * `DELEGATED_FREE`, qualunque origine): resta aperta, con la versione +1 (`liveCandidates` si fida della versione). Solo una verifica
+ * in corso (`CHECKING`) torna `UNKNOWN`. Trello #123: sostituisce la regola D49 del «Si'» fuori griglia che si consumava.
  */
 export async function consumeOnBooking(c: Ctx, p: { fieldId: string; start: Date; end: Date; bookingId: string }): Promise<void> {
   const { tx } = c;
-  const rows = await overlappingSlotRows(tx, p.fieldId, p.start, p.end);
-  // le righe «check» aperte si guardano contro la griglia di prima della prenotazione, calcolata una volta sola su tutto il loro arco
-  const asked = rows.filter((r) => isOpenState(r.state) && r.source === "check");
-  const before = asked.length
-    ? await fieldGrid(tx, p.fieldId, new Date(Math.min(...asked.map((r) => +r.startAt))), new Date(Math.max(...asked.map((r) => +r.endAt))), { exceptBookingId: p.bookingId })
-    : [];
-  for (const row of rows) {
-    if (row.state === "CHECKING" || (asked.includes(row) && !onGrid(before, row.startAt, row.endAt))) {
-      await setSlotRowState(tx, row.id, "UNKNOWN", "booking", p.bookingId);
-    } else {
-      await setSlotRowState(tx, row.id, row.state, row.source ?? undefined, row.sourceRef ?? undefined);
-    }
+  for (const row of await overlappingSlotRows(tx, p.fieldId, p.start, p.end)) {
+    if (row.state === "CHECKING") await setSlotRowState(tx, row.id, "UNKNOWN", "booking", p.bookingId);
+    else await setSlotRowState(tx, row.id, row.state, row.source ?? undefined, row.sourceRef ?? undefined);
   }
 }
 
@@ -86,7 +76,7 @@ function minusRanges(a: Range[], cuts: Range[]): Range[] {
 export async function openFreedInTx(
   c: Ctx,
   p: { fieldId: string; from: Date; to: Date; source: string; sourceRef?: string; now?: Date },
-): Promise<{ ranges: Range[]; slots: DaySlot[] }> {
+): Promise<{ ranges: Range[] }> {
   const { tx } = c;
   const now = p.now ?? new Date();
   const st = await gridTimesOf(tx, p.fieldId);
@@ -127,16 +117,7 @@ export async function openFreedInTx(
     await cancelCoveredChecks(c, p.fieldId, r.from, r.to);
   }
 
-  // 5. gli slot della griglia nuova, futuri e non avanzi, che toccano [from,to) e ora sono aperti
-  const slots: DaySlot[] = [];
-  if (pieces.length > 0) {
-    for (const g of await fieldGrid(tx, p.fieldId, p.from, p.to, { now, times: st })) {
-      if (g.remnant || g.start <= now) continue;
-      const info = await slotInfo(tx, p.fieldId, g.start, g.end);
-      if (info.kind === "verified" || info.kind === "delegated") slots.push(g);
-    }
-  }
-  return { ranges: pieces, slots };
+  return { ranges: pieces };
 }
 
 /**
@@ -193,10 +174,10 @@ export async function carveOpenRows(c: Ctx, fieldId: string, piece: Range, sourc
 
 /**
  * Righe di slot dopo la liberazione dell'evento reale `ev` (gia' marcato rilasciato): le righe `EXTERNAL_BUSY`/`CLOSED` che lo
- * sovrapponevano seguono gli eventi rimasti (la chiusura vince), altrimenti `UNKNOWN`. Con `open` gli slot della griglia
- * liberati per intero diventano aperti; quelli coperti solo in parte restano `UNKNOWN`. Mai `DELEGATED_FREE`.
+ * sovrapponevano seguono gli eventi rimasti (la chiusura vince), altrimenti `UNKNOWN`. Con `open` l'intervallo esatto
+ * liberato (dentro gli orari di gioco, da adesso in poi) diventa `VERIFIED_FREE`. Mai `DELEGATED_FREE`.
  */
-export async function rowsAfterRelease(c: Ctx, ev: ExternalEventRow, opts: { open?: boolean; now?: Date }): Promise<{ ranges: Range[]; slots: DaySlot[] }> {
+export async function rowsAfterRelease(c: Ctx, ev: ExternalEventRow, opts: { open?: boolean; now?: Date }): Promise<{ ranges: Range[] }> {
   const { tx } = c;
   for (const row of await overlappingSlotRows(tx, ev.fieldId, ev.startAt, ev.endAt)) {
     if (row.state !== "EXTERNAL_BUSY" && row.state !== "CLOSED") continue;
@@ -208,7 +189,7 @@ export async function rowsAfterRelease(c: Ctx, ev: ExternalEventRow, opts: { ope
     }
     await setSlotRowState(tx, row.id, "UNKNOWN", "external_event_released", ev.id);
   }
-  if (!opts.open) return { ranges: [], slots: [] };
+  if (!opts.open) return { ranges: [] };
   return openFreedInTx(c, { fieldId: ev.fieldId, from: ev.startAt, to: ev.endAt, source: "external_event_released", sourceRef: ev.id, now: opts.now });
 }
 

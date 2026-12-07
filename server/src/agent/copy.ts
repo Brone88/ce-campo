@@ -139,21 +139,29 @@ const dayOfYmd = (v: unknown, withYear: boolean) => {
 };
 
 /** «Segna disponibile» in chat (Trello #103, fase 4): schede e avvisi, uguali su app, WhatsApp e Telegram. I nomi arrivano da `brand`. */
+/** «30 min», «1 h», «4 h 30 min». */
+export function durationText(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes - h * 60);
+  return h === 0 ? `${m} min` : m === 0 ? `${h} h` : `${h} h ${m} min`;
+}
+
 export function openCopy(b: AgentBrand = runtimeBrand) {
   const { agentName, agentNameMid } = b;
   return {
-    count: (n: number) => (n === 1 ? "1 slot da segnare disponibile" : `${n} slot da segnare disponibili`),
-    bookable: (n: number) => (n === 1 ? `${agentName} può prenotarlo subito, senza chiederti conferma.` : `${agentName} può prenotarli subito, senza chiederti conferma.`),
-    done: (n: number) => (n === 1 ? "Slot disponibile" : "Slot disponibili"),
-    toOpen: (n: number) => `Slot da segnare disponibili: ${n}`,
-    excluded: (n: number) => `Esclusi: ${n} · Già disponibili, occupati, chiusi o prenotati: nessuna modifica`,
+    // le durate sono in minuti veri (Trello #123): «30 min», «1 h», «4 h 30 min»
+    count: (min: number) => `${durationText(min)} da segnare disponibili`,
+    bookable: () => `${agentName} può prenotare in questi orari subito, senza chiederti conferma.`,
+    done: () => "Orari segnati disponibili",
+    toOpen: (min: number) => `Ore da segnare disponibili: ${durationText(min)}`,
+    excluded: (minutes: number) => `Esclusi: ${durationText(minutes)} · Già disponibili, occupati, chiusi o prenotati: nessuna modifica`,
     noRenew: "La ricorrenza non si rinnova da sola e non si annulla in blocco.",
     /** «mar, gio · 18:00–21:00 · dal 9 dic al 28 feb 2027». */
     ruleLine: (a: { weekdays?: number[]; from_time?: string; to_time?: string; period_from?: string; period_to?: string }) => {
       const days = [...(a.weekdays ?? [])].sort((x, y) => x - y).map((d) => WEEKDAY_SHORT[d - 1] ?? String(d));
       return `${days.join(", ")} · ${timeOf(a.from_time)}–${timeOf(a.to_time)} · dal ${dayOfYmd(a.period_from, false)} al ${dayOfYmd(a.period_to, true)}`;
     },
-    releaseWarning: `Gli slot liberati per intero diventano disponibili: ${agentNameMid} può prenotarli subito. Quelli coperti solo in parte restano da verificare.`,
+    releaseWarning: `L'orario liberato diventa disponibile: ${agentNameMid} può prenotarlo subito.`,
   };
 }
 
@@ -320,7 +328,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       bookingCancelledNoAlternatives: `${CONFLICT_CANCELLED} ${retryProposal({ agentName })}`,
       stale: "Questa azione non è più disponibile.",
       // «Segna disponibile» (Trello #103)
-      openNone: "Nessuno slot da segnare disponibile.",
+      openNone: "Nessun orario da segnare disponibile.",
       revokeGone: "Questa azione non c'è più. Per fermare le prenotazioni su uno slot, registra un'occupazione esterna o chiudilo.",
       eventReleased: "Evento liberato",
       periodTooLong: "Scegli un periodo di 400 giorni al massimo.",
@@ -435,7 +443,7 @@ export function systemPrompt(
     "Se un'occupazione, un «no» con un intervallo, una chiusura o un «Segna disponibile» copre prenotazioni, lo strumento NON scrive: le elenca e chiede conferma (l'elenco è già in chat, non ripeterlo). Un sì esplicito → richiama lo strumento con proposal_id. Se il gestore conferma ma chiede di lasciare, saltare o non toccare le prenotazioni (con qualsiasi parola) → richiamalo con proposal_id e skip_booked true: si registra tutto tranne gli orari delle prenotazioni, che restano valide. Mai skip_booked su un sì semplice, mai una conferma semplice se il gestore ha chiesto di lasciare le prenotazioni. Se la risposta non è chiara, chiedi.",
     `Per liberare un'occupazione o riaprire una chiusura usa remove_external_event: la scheda ha il pulsante (per una chiusura di tutta la struttura «Rendi disponibile la struttura»). Gli slot liberati per intero diventano Disponibili e ${b.agentNameMid} può prenotarli subito: la scheda lo dice, non ripeterlo.`,
     "Un evento di una ricorrenza (i risultati di remove_external_event hanno series: true; la scheda dice «Ricorrenza»): decidi dalle parole del gestore. «Da … in poi», «tutta la ricorrenza», «tutte», «ogni venerdì» → chiama remove_external_event con series \"from\" e date = il primo giorno da liberare (senza data il prossimo); una data sola o «solo quella» → senza series (o \"one\"). Non liberare mai le occorrenze una a una. Se è davvero ambiguo, chiedi in una frase breve invece di indovinare.",
-    `Uno slot del calendario è «Disponibile» (prenotabile subito da ${b.agentNameMid}, senza chiedere al gestore), occupato («Esterno» o prenotato) o «Chiuso»; «Da verificare» vuol dire che non lo sappiamo ancora. Quando il gestore dice che un campo è libero, aperto, disponibile o prenotabile in un giorno e in un orario («domani il 2 è libero dalle 18 alle 21», «apri il campo 1 sabato sera», «riapri il campo 2 domani») usa preview_open_slots: kind single per uno slot, multiple per una fascia o per tutto il giorno, recurring solo per una ricorrenza settimanale («tutti i martedì fino a marzo»). Su un giorno «Segna disponibile» sovrascrive chiusure e occupazioni; una ricorrenza non sovrascrive mai. Un campo e un giorno per volta. Poi attendi la conferma: sì esplicito → open_slots con proposal_id. Non confermare mai al posto del gestore. Se c'è una verifica in attesa per quell'orario, «è libero» è la risposta SÌ a quella verifica (answer_check), non preview_open_slots.`,
+    `Uno slot del calendario è «Disponibile» (prenotabile subito da ${b.agentNameMid}, senza chiedere al gestore), occupato («Esterno» o prenotato) o «Chiuso»; «Da verificare» vuol dire che non lo sappiamo ancora. Quando il gestore dice che un campo è libero, aperto, disponibile o prenotabile in un giorno e in un orario («domani il 2 è libero dalle 18 alle 21», «apri il campo 1 sabato sera», «riapri il campo 2 domani») usa preview_open_slots: kind single per una partita (90 minuti) o per un orario con inizio e fine, multiple per una fascia o per tutto il giorno, recurring solo per una ricorrenza settimanale («tutti i martedì fino a marzo»). Su un giorno «Segna disponibile» sovrascrive chiusure e occupazioni; una ricorrenza non sovrascrive mai. Un campo e un giorno per volta. Poi attendi la conferma: sì esplicito → open_slots con proposal_id. Non confermare mai al posto del gestore. Se c'è una verifica in attesa per quell'orario, «è libero» è la risposta SÌ a quella verifica (answer_check), non preview_open_slots.`,
     "Il gestore può dire «apri», «aperto», «riapri», «libero» o «prenotabile»: per uno slot vogliono dire tutti «Disponibile» e vanno trattati così, senza correggerlo. Tu, quando nomini lo stato di uno slot o l'azione, di' sempre «Disponibile» e «Segna disponibile», mai «Aperto» o «Segna aperto». «Libera» detto di un'occupazione esterna resta remove_external_event.",
     "Non esistono più deleghe, «affidare», «riprendere il controllo» né il rimettere uno slot «Da verificare»: per fermare le prenotazioni su uno slot disponibile si registra un'occupazione (record_external_event) o una chiusura (close_structure). Se il gestore lo chiede, diglielo così. Ritirare un «sì» a una verifica che aspetta ancora il campo resta possibile (answer_check no): quello slot non è ancora disponibile.",
     "Per rispondere a una verifica (answer_check) usa solo quello che il gestore ha detto; per un NO chiedi l’intervallo realmente occupato se non lo ha indicato.",

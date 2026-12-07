@@ -28,7 +28,7 @@ import { GestoreNoticeForm } from "./Notices";
 import { GestoreSubscription } from "./Subscription";
 
 /** Avviso di «gestore.release.openWarning» con il nome dell'agente dei test. */
-const OPEN_WARNING = "Gli slot liberati per intero diventano disponibili: AgenteProva può prenotarli subito. Quelli coperti solo in parte restano da verificare.";
+const OPEN_WARNING = "L'orario liberato diventa disponibile: AgenteProva può prenotarlo subito.";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
@@ -331,30 +331,11 @@ describe("calendario: dettaglio notifica", () => {
     expect(await screen.findByText("PAGINA NOTIFICHE")).toBeInTheDocument();
   });
 
-  describe("testo della domanda: slot di griglia o orario fuori griglia (#103, #117)", () => {
-    // la griglia e' ancorata alle prenotazioni: lo dice il server con `onGrid`, il web non la ricalcola
-    const onGridText = "Il campo è libero? Con il sì resta disponibile: AgenteProva può prenotarlo anche più avanti.";
-    const offGridText = "Il campo è libero? Il sì vale solo per questo orario.";
-
-    test("onGrid true: testo «resta disponibile»", async () => {
-      stubFetch(feed([{ ...check, onGrid: true }]));
-      renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}`, notifiche: true });
-      expect(await screen.findByText(onGridText)).toBeInTheDocument();
-      expect(screen.queryByText(offGridText)).toBeNull();
-    });
-
-    test("onGrid assente (server vecchio): testo «resta disponibile»", async () => {
-      stubFetch(feed([check]));
-      renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}`, notifiche: true });
-      expect(await screen.findByText(onGridText)).toBeInTheDocument();
-    });
-
-    test("onGrid false: testo «vale solo per questo orario»", async () => {
-      stubFetch(feed([{ ...check, onGrid: false }]));
-      renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}`, notifiche: true });
-      expect(await screen.findByText(offGridText)).toBeInTheDocument();
-      expect(screen.queryByText(onGridText)).toBeNull();
-    });
+  test("testo della domanda: il sì resta disponibile (#123: nessuna variante «solo per questo orario»)", async () => {
+    stubFetch(feed([check]));
+    renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}`, notifiche: true });
+    expect(await screen.findByText("Il campo è libero? Con il sì resta disponibile: AgenteProva può prenotarlo anche più avanti.")).toBeInTheDocument();
+    expect(screen.queryByText("Il campo è libero? Il sì vale solo per questo orario.")).toBeNull();
   });
 
   test("«Sì, libero» che prenota torna alle Notifiche con il toast «Prenotazione effettuata», anche se la verifica sparisce dall'elenco", async () => {

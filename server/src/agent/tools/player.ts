@@ -5,7 +5,7 @@ import { FOOTBALL_TYPES, FootballTypeSchema, type ChatWidget } from "@cecampo/sh
 import { forPlayer } from "../../domain/change-requests";
 import { activeNotesOf, activeStructureNotices, getActiveSearch, getRecentNoAvailability, loadCatalog, pendingMoveRequestsOf, pendingRequestRow, previewSearch, structureOrder, verificationMissing } from "../../domain";
 import { domainConfig, SLOT_MS } from "../../domain/config";
-import { localToUtc, parseHHMM, parseYMD } from "../../domain/time";
+import { isHalfHour, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { matchByName, stripLeadingArticles } from "../../domain/names";
 import { setPlayerHome } from "../../domain/prefs";
 import { listProfiles } from "../../domain/profiles";
@@ -522,7 +522,7 @@ export const playerTools = [
     roles: ["player"],
     enabled: () => domainConfig.moveRequests,
     description:
-      "Il giocatore vuole spostare la partita di una sua prenotazione ad un altro giorno o a un'altra ora (stessa struttura e stesso campo). Con date e time propone la richiesta e chiede conferma «Invia richiesta»; con proposal_id e conferma esplicita nel messaggio la invia alla struttura. La prenotazione NON cambia finché la struttura non risponde (l'esito arriva come avviso): non dire mai che è spostata. Senza booking usa la prenotazione dell'ultimo avviso della chat (meno di 48 ore) o l'unica attiva non ancora iniziata (nessuna: no_upcoming_bookings; più d'una: which_booking, non inventare il codice). Risposte: confirmation_requested, request_pending (c'è già una richiesta), same_slot, start_in_past, booking_not_active.",
+      "Il giocatore vuole spostare la partita di una sua prenotazione ad un altro giorno o a un'altra ora (stessa struttura e stesso campo). Con date e time propone la richiesta e chiede conferma «Invia richiesta»; con proposal_id e conferma esplicita nel messaggio la invia alla struttura. La prenotazione NON cambia finché la struttura non risponde (l'esito arriva come avviso): non dire mai che è spostata. Senza booking usa la prenotazione dell'ultimo avviso della chat (meno di 48 ore) o l'unica attiva non ancora iniziata (nessuna: no_upcoming_bookings; più d'una: which_booking, non inventare il codice). Risposte: confirmation_requested, request_pending (c'è già una richiesta), same_slot, start_in_past, start_not_aligned, booking_not_active.",
     parameters: obj({
       booking: str("Codice della prenotazione (CC-xxxx)"),
       date: str("Nuova data YYYY-MM-DD (risolvi 'venerdi', 'domani' dalla data odierna)"),
@@ -558,6 +558,7 @@ export const playerTools = [
       if (ymd.month < 1 || ymd.month > 12 || ymd.day < 1 || ymd.day > daysIn || hm.hour > 23 || hm.minute > 59) return { status: "invalid_date_time", hint: "chiedi di nuovo giorno e ora" };
       const start = localToUtc(ymd.year, ymd.month, ymd.day, hm.hour, hm.minute);
       if (start.getTime() <= Date.now()) return { status: "start_in_past" };
+      if (!isHalfHour(start)) return { status: "start_not_aligned", hint: "le partite iniziano solo all'ora esatta o alla mezz'ora (es. 18:00 o 18:30): chiedi quale orario vicino va bene" };
       if (start.getTime() === b.startAt.getTime()) return { status: "same_slot" };
       if (await pendingRequestRow(b.id)) return { status: "request_pending", booking: b.code };
       const id = newId();

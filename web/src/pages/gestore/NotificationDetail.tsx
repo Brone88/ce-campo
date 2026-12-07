@@ -47,10 +47,8 @@ const undecided = (c: GestoreCheck) => c.status === "CHECKING" && new Date(c.sta
 /** Il passo di risposta di una verifica già letta: la usano il dettaglio (dopo averla fissata) e il dialog in diretta. */
 export function CheckCard({ check, dialog, onOutcome, guard }: { check: GestoreCheck; dialog?: boolean; onOutcome: (o: CheckOutcome) => void; guard?: AnswerGuard }) {
   const t = useCopy();
-  // «il sì vale solo per questo orario» se l'orario non è uno slot della griglia ancorata (lo dice il server); versioni vecchie: da slot di griglia
-  const offGrid = !(check.onGrid ?? true);
   return (
-    <Card dialog={dialog} eyebrow={t("gestore.calendar.verifica-disponibilita")} item={check} title={`${check.structureName} · ${check.fieldName}`} body={t(offGrid ? "gestore.calendar.il-campo-e-libero-orario" : "gestore.calendar.il-campo-e-libero")}>
+    <Card dialog={dialog} eyebrow={t("gestore.calendar.verifica-disponibilita")} item={check} title={`${check.structureName} · ${check.fieldName}`} body={t("gestore.calendar.il-campo-e-libero")}>
       <CheckAnswer check={check} inline={dialog} onOutcome={onOutcome} guard={guard} />
     </Card>
   );

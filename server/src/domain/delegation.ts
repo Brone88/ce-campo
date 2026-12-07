@@ -3,6 +3,8 @@
  * `VERIFIED_FREE` e' «Aperto»: nessuna riga in `delegations`. Senza `overwrite` non tocca prenotazioni, chiusure ne'
  * occupazioni (le esclude); con `overwrite` le sovrascrive, e le prenotazioni si annullano solo con il codice dell'anteprima
  * (stessa protezione della fase 1: `overwrite.ts`). «Affida» e «Riprendi controllo» non esistono piu'.
+ * Trello #123: il gestore segna Disponibile qualunque intervallo allineato alla mezz'ora (anche una sola mezz'ora): si scrivono
+ * righe `VERIFIED_FREE` esatte, ritagliate sugli orari di gioco; si contano e si classificano le mezz'ore (celle), non gli slot da 90'.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, inArray, lt, gt } from "drizzle-orm";
@@ -12,7 +14,7 @@ import { canActOnStructure } from "./access";
 import type { Actor, CommandResult } from "./commands";
 import { arbitrateCoveredTx } from "./arbitration";
 import { evaluateOptionTx } from "./availability";
-import { fieldGrid, loadAnchors, slotStartingAt, type DaySlot } from "./grid";
+import { dayBounds } from "./grid";
 import { pendingTargetFields } from "./change-requests";
 import { OPEN_CANCEL_DETAILS, openConflict } from "./conflict";
 import { mergeRanges, subtractRanges, type ClosureRange } from "./closure";
@@ -22,23 +24,26 @@ import { bookedOn, bookingsToken, overwriteGate, type PreviewBooking } from "./o
 import { cancelCoveredChecks, reopenOptionsInTx } from "./slot-state";
 import {
   ACTIVE_BOOKING,
+  openByRows,
   overlappingEvents,
-  slotInfo,
+  overlappingSlotRows,
   upsertSlot,
   type ExternalEventRow,
 } from "./slots";
 import { MAX_PERIOD_MS, recurrenceDays } from "./recurrence";
+import { addDays, ceilHalfHour, floorHalfHour, HALF_HOUR_MS, isHalfHour, parseHHMM, utcToLocal, ymd } from "./time";
+import { SLOT_MINUTES } from "./config";
 import { audit, claimKey, lockFields, readKeyResponse, runTx, storeKeyResponse, type Tx } from "./tx";
 
 const { fields, structures, bookings } = schema;
 
 export type DelegationSpec =
-  | { kind: "single"; fieldId: string; startAt: Date; /** Se c'e', deve coincidere con la fine dello slot di griglia. */ endAt?: Date }
+  | { kind: "single"; fieldId: string; startAt: Date; /** Allineata alla mezz'ora; senza, una partita (90'). */ endAt?: Date }
   | {
       kind: "multi" | "multiple";
-      /** Either explicit slots... */
+      /** Either explicit intervals (half-hour aligned, any length from 30'; no end = a match, 90')... */
       slots?: Array<{ fieldId: string; startAt: Date; endAt?: Date }>;
-      /** ...or a range on one field (the grid slots fully inside it). */
+      /** ...or a range on one field (the part of it inside the opening hours of each day). */
       fieldId?: string;
       from?: Date;
       to?: Date;
@@ -63,14 +68,18 @@ export interface PreviewSlot {
   endAt: Date;
   status: "included" | "excluded";
   reason?: ExclusionReason;
-  /** Solo dentro `openSlots`: un ritaglio (mai nell'anteprima ne' nelle risposte). */
-  remnant?: true;
 }
 
+/**
+ * `slots`: intervalli contigui con lo stesso esito (una riga per tratto, non per mezz'ora). `included` / `excluded` contano le
+ * mezz'ore (celle) e `includedMinutes` / `excludedMinutes` i minuti veri (le celle ai bordi degli orari di gioco possono essere piu' corte).
+ */
 export interface DelegationPreview {
   slots: PreviewSlot[];
   included: number;
   excluded: number;
+  includedMinutes: number;
+  excludedMinutes: number;
 }
 
 /** Anteprima con `overwrite`: codice delle prenotazioni che la scrittura annullerebbe e il loro numero. */
@@ -102,8 +111,6 @@ interface Candidate {
   start: Date;
   end: Date;
   forcedReason?: ExclusionReason;
-  /** Ritaglio della griglia (< 90') dentro un intervallo o una ricorrenza: si scrive aperto ma non si conta ne' si mostra. */
-  remnant?: true;
 }
 
 type StructureRow = typeof structures.$inferSelect;
@@ -118,98 +125,100 @@ function specFieldIds(spec: DelegationSpec): string[] {
   return spec.fieldId ? [spec.fieldId] : [];
 }
 
-const GRID_MARGIN_MS = 26 * 3600_000;
+/** Orario `HH:MM` allineato alla mezz'ora, o uguale all'apertura/chiusura della struttura (che puo' non esserlo). */
+const timeOk = (hhmm: string, st: StructureRow) => parseHHMM(hhmm).minute % 30 === 0 || hhmm === st.openingTime || hhmm === st.closingTime;
 
 /**
- * Gli slot scelti, sempre della griglia ANCORATA del campo (Trello #117): niente orari fuori griglia ne' ritagli, niente periodi
- * oltre 400 giorni. Uno slot ancora (prenotazione o occupazione) si apre di qualunque lunghezza. Va chiamata sotto il lock dei
- * campi (scrittura) o con `db` (anteprima): la griglia cambia con le prenotazioni.
+ * Le mezz'ore (celle) di [from, to) dentro gli orari di gioco di ogni giorno locale: la prima e l'ultima possono essere piu' corte
+ * se l'apertura o la chiusura non cadono su :00/:30. `forcedReason` per le celle di un giorno escluso (eccezione).
  */
-async function expand(q: Pick<Tx, "select">, structureId: string, spec: DelegationSpec, now: Date): Promise<{ cands: Candidate[]; st: StructureRow } | { error: string }> {
+function cellsOf(fieldId: string, from: Date, to: Date, st: StructureRow, forcedReason?: ExclusionReason): Candidate[] {
+  const out: Candidate[] = [];
+  const times = { openingTime: st.openingTime, closingTime: st.closingTime, timezone: st.timezone };
+  const f = utcToLocal(from, st.timezone);
+  let day = { year: f.year, month: f.month, day: f.day };
+  const lastKey = ymd(utcToLocal(new Date(+to - 1), st.timezone));
+  for (let n = 0; n < 800 && ymd(day) <= lastKey; n++, day = addDays(day, 1)) {
+    const b = dayBounds(day, times);
+    if (!b) continue;
+    const start = b.open > from ? b.open : from;
+    const end = b.close < to ? b.close : to;
+    for (let t = floorHalfHour(start, st.timezone); t < end; t = new Date(+t + HALF_HOUR_MS)) {
+      const cs = t < start ? start : t;
+      const ce = new Date(Math.min(+t + HALF_HOUR_MS, +end));
+      if (cs < ce) out.push({ fieldId, start: cs, end: ce, ...(forcedReason ? { forcedReason } : {}) });
+    }
+  }
+  return out;
+}
+
+/** Un estremo di un intervallo scelto: allineato alla mezz'ora, o l'apertura/chiusura del suo giorno. */
+function instantOk(d: Date, st: StructureRow): boolean {
+  if (isHalfHour(d, st.timezone)) return true;
+  const l = utcToLocal(d, st.timezone);
+  const b = dayBounds({ year: l.year, month: l.month, day: l.day }, st);
+  return !!b && (+b.open === +d || +b.close === +d);
+}
+
+/**
+ * Le mezz'ore scelte (Trello #123), ognuna ritagliata sugli orari di gioco del suo giorno. Niente griglia: ogni intervallo
+ * allineato alla mezz'ora vale, di qualunque lunghezza; un estremo non allineato e' `not_half_hour`; niente periodi oltre 400 giorni.
+ */
+async function expand(q: Pick<Tx, "select">, structureId: string, spec: DelegationSpec): Promise<{ cands: Candidate[]; st: StructureRow } | { error: string }> {
   const [st] = await q.select().from(structures).where(eq(structures.id, structureId));
   if (!st) return { error: "structure_not_found" };
   const mine = await q.select({ id: fields.id }).from(fields).where(eq(fields.structureId, structureId));
   const own = new Set(mine.map((f) => f.id));
   const check = (id: string) => own.has(id);
-  const times = { openingTime: st.openingTime, closingTime: st.closingTime, timezone: st.timezone };
-
-  /** Slot della griglia ancorata del campo che toccano [from, to): le ancore si leggono una volta sola. */
-  const gridOf = async (fieldId: string, from: Date, to: Date) => {
-    const anchors = await loadAnchors(q, fieldId, new Date(+from - GRID_MARGIN_MS), new Date(+to + GRID_MARGIN_MS));
-    return fieldGrid(q, fieldId, from, to, { now, times, anchors });
+  const matchEnd = (start: Date) => new Date(+start + SLOT_MINUTES * 60_000);
+  /** Dedup delle celle per campo e inizio (intervalli che si sovrappongono), in ordine di campo e inizio. */
+  const unique = (cands: Candidate[]): Candidate[] => {
+    const seen = new Set<string>();
+    const out: Candidate[] = [];
+    for (const c of cands) {
+      const key = `${c.fieldId}|${+c.start}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(c);
+    }
+    return out;
   };
-  /** Lo slot che inizia a `start`: deve esistere, non essere un ritaglio e, se c'e', finire a `endAt`. */
-  const pick = (grid: DaySlot[], start: Date, endAt?: Date): Date | undefined => {
-    const slot = slotStartingAt(grid, start);
-    if (!slot || slot.remnant) return undefined;
-    if (endAt && +endAt !== +slot.end) return undefined;
-    return slot.end;
+
+  const interval = (fieldId: string, start: Date, end: Date): Candidate[] | { error: string } => {
+    if (+end - +start > MAX_PERIOD_MS) return { error: "period_too_long" };
+    if (!(start < end) || !instantOk(start, st) || !instantOk(end, st)) return { error: "not_half_hour" };
+    return cellsOf(fieldId, start, end, st);
   };
 
   if (spec.kind === "single") {
     if (!check(spec.fieldId)) return { error: "field_not_in_structure" };
-    const end = pick(await gridOf(spec.fieldId, spec.startAt, new Date(+spec.startAt + 1)), spec.startAt, spec.endAt);
-    if (!end) return { error: "not_on_grid" };
-    return { cands: [{ fieldId: spec.fieldId, start: spec.startAt, end }], st };
+    const r = interval(spec.fieldId, spec.startAt, spec.endAt ?? matchEnd(spec.startAt));
+    return "error" in r ? r : { cands: unique(r), st };
   }
   if (spec.kind === "multi" || spec.kind === "multiple") {
     if (spec.slots) {
       for (const s of spec.slots) if (!check(s.fieldId)) return { error: "field_not_in_structure" };
-      // una griglia per campo, sull'arco di tutti i suoi slot
-      const grids = new Map<string, DaySlot[]>();
-      for (const fid of new Set(spec.slots.map((s) => s.fieldId))) {
-        const starts = spec.slots.filter((s) => s.fieldId === fid).map((s) => +s.startAt);
-        grids.set(fid, await gridOf(fid, new Date(Math.min(...starts)), new Date(Math.max(...starts) + 1)));
-      }
-      const seen = new Set<string>();
       const out: Candidate[] = [];
       for (const s of spec.slots) {
-        const end = pick(grids.get(s.fieldId)!, s.startAt, s.endAt);
-        if (!end) return { error: "not_on_grid" };
-        const key = `${s.fieldId}|${s.startAt.getTime()}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push({ fieldId: s.fieldId, start: s.startAt, end });
+        const r = interval(s.fieldId, s.startAt, s.endAt ?? matchEnd(s.startAt));
+        if ("error" in r) return r;
+        out.push(...r);
       }
-      return { cands: out, st };
+      return { cands: unique(out), st };
     }
     if (!spec.fieldId || !spec.from || !spec.to || !check(spec.fieldId)) return { error: "field_not_in_structure" };
-    const { fieldId: rangeField, from: rangeFrom, to: rangeTo } = spec;
-    if (rangeTo.getTime() - rangeFrom.getTime() > MAX_PERIOD_MS) return { error: "period_too_long" };
-    // un intervallo sceglie gli slot di griglia che ci stanno per intero, ritagli compresi
-    const out: Candidate[] = [];
-    for (const g of await gridOf(rangeField, rangeFrom, rangeTo)) {
-      // i ritagli dentro l'intervallo si aprono con gli slot (cosi' la giornata resta Disponibile per copertura quando la griglia cambia)
-      if (g.start >= rangeFrom && g.end <= rangeTo) out.push({ fieldId: rangeField, start: g.start, end: g.end, ...(g.remnant ? { remnant: true as const } : {}) });
-    }
-    return { cands: out, st };
+    const r = interval(spec.fieldId, spec.from, spec.to);
+    return "error" in r ? r : { cands: unique(r), st };
   }
   // recurring
   if (spec.kind !== "recurring") return { error: "invalid_spec" };
   if (!check(spec.fieldId)) return { error: "field_not_in_structure" };
+  if (!timeOk(spec.fromTime, st) || !timeOk(spec.toTime, st)) return { error: "not_half_hour" };
   const days = recurrenceDays(spec, st.timezone);
   if ("error" in days) return { error: days.error };
   const out: Candidate[] = [];
-  if (days.length === 0) return { cands: out, st };
-  const grid = await gridOf(spec.fieldId, new Date(Math.min(...days.map((d) => +d.start))), new Date(Math.max(...days.map((d) => +d.end))));
-  for (const d of days) {
-    // gli slot della griglia ancorata dentro la fascia, ritagli compresi
-    for (const g of grid) {
-      if (g.start >= d.start && g.end <= d.end) {
-        out.push({ fieldId: spec.fieldId, start: g.start, end: g.end, forcedReason: d.exception ? "exception" : undefined, ...(g.remnant ? { remnant: true as const } : {}) });
-      }
-    }
-  }
-  return { cands: out, st };
-}
-
-/** Prenotazioni attive (anche il vecchio `CONFLICT_REPORTED`) che sovrappongono lo slot. */
-async function activeBookingsOver(tx: Tx, fieldId: string, start: Date, end: Date): Promise<string[]> {
-  const rows = await tx
-    .select({ id: bookings.id })
-    .from(bookings)
-    .where(and(eq(bookings.fieldId, fieldId), inArray(bookings.status, [...ACTIVE_BOOKING]), lt(bookings.startAt, end), gt(bookings.endAt, start)));
-  return rows.map((r) => r.id);
+  for (const d of days) if (d.start < d.end) out.push(...cellsOf(spec.fieldId, d.start, d.end, st, d.exception ? "exception" : undefined));
+  return { cands: unique(out), st };
 }
 
 /** Intervalli (uniti) degli slot ancora in gioco di un campo: sono il perimetro delle prenotazioni che `overwrite` annullerebbe. */
@@ -231,14 +240,41 @@ async function doomedOf(q: Pick<Tx, "select">, cands: Candidate[], now: Date): P
 }
 
 /**
- * Classifica gli slot (sola lettura: anteprima con `db`, scrittura sotto i lock). In ordine: eccezione o passato; prenotazione
- * (con `overwrite` passa solo se tutte quelle che lo toccano sono in `cancel`); evento attivo (un blocco di spostamento
- * trattiene lo slot; con `overwrite` gli eventi reali non escludono); riga gia' aperta; altrimenti incluso.
+ * Classifica le mezz'ore (sola lettura: anteprima con `db`, scrittura sotto i lock), con una sola lettura per campo di prenotazioni,
+ * occupazioni e righe di slot sull'arco delle celle. In ordine: eccezione o passato; prenotazione (con `overwrite` passa solo se
+ * tutte quelle che la toccano sono in `cancel`); evento attivo (un blocco di spostamento trattiene la cella; con `overwrite` gli
+ * eventi reali non escludono); gia' aperta (righe aperte che la coprono); altrimenti inclusa.
  */
-async function classifyOpen(tx: Tx, cands: Candidate[], now: Date, o: { overwrite: boolean; cancel: Set<string> }): Promise<PreviewSlot[]> {
+async function classifyOpen(tx: Tx, cands: Candidate[], now: Date, tz: string, o: { overwrite: boolean; cancel: Set<string> }): Promise<PreviewSlot[]> {
+  const byField = new Map<string, Candidate[]>();
+  for (const c of cands) (byField.get(c.fieldId) ?? byField.set(c.fieldId, []).get(c.fieldId)!).push(c);
+  // prenotazioni, occupazioni e righe si dividono per giorno locale: una cella guarda solo quelle del suo giorno (una ricorrenza di
+  // 400 giorni non costa celle x righe sotto il lock)
+  type Bucket<T> = Map<string, T[]>;
+  const dayKey = (d: Date) => ymd(utcToLocal(d, tz));
+  const bucket = <T extends { startAt: Date; endAt: Date }>(items: T[]): Bucket<T> => {
+    const m: Bucket<T> = new Map();
+    for (const it of items) {
+      const keys = new Set<string>();
+      for (let t = +it.startAt; t < +it.endAt; t += 12 * 3600_000) keys.add(dayKey(new Date(t)));
+      keys.add(dayKey(new Date(+it.endAt - 1)));
+      for (const k of keys) (m.get(k) ?? m.set(k, []).get(k)!).push(it);
+    }
+    return m;
+  };
+  const data = new Map<string, { bks: Bucket<{ id: string; startAt: Date; endAt: Date }>; evs: Bucket<ExternalEventRow>; rows: Bucket<Awaited<ReturnType<typeof overlappingSlotRows>>[number]> }>();
+  for (const [fieldId, cs] of byField) {
+    const lo = new Date(Math.min(...cs.map((c) => +c.start)));
+    const hi = new Date(Math.max(...cs.map((c) => +c.end)));
+    const bks = await tx
+      .select({ id: bookings.id, startAt: bookings.startAt, endAt: bookings.endAt })
+      .from(bookings)
+      .where(and(eq(bookings.fieldId, fieldId), inArray(bookings.status, [...ACTIVE_BOOKING]), lt(bookings.startAt, hi), gt(bookings.endAt, lo)));
+    data.set(fieldId, { bks: bucket(bks), evs: bucket(await overlappingEvents(tx, fieldId, lo, hi)), rows: bucket(await overlappingSlotRows(tx, fieldId, lo, hi)) });
+  }
   const out: PreviewSlot[] = [];
   for (const c of cands) {
-    const base = { fieldId: c.fieldId, startAt: c.start, endAt: c.end, ...(c.remnant ? { remnant: true as const } : {}) };
+    const base = { fieldId: c.fieldId, startAt: c.start, endAt: c.end };
     const exclude = (reason: ExclusionReason) => out.push({ ...base, status: "excluded", reason });
     if (c.forcedReason) {
       exclude(c.forcedReason);
@@ -248,12 +284,14 @@ async function classifyOpen(tx: Tx, cands: Candidate[], now: Date, o: { overwrit
       exclude("past");
       continue;
     }
-    const over = await activeBookingsOver(tx, c.fieldId, c.start, c.end);
+    const d = data.get(c.fieldId)!;
+    const k = dayKey(c.start);
+    const over = (d.bks.get(k) ?? []).filter((b) => b.startAt < c.end && b.endAt > c.start).map((b) => b.id);
     if (over.length > 0 && !(o.overwrite && over.every((id) => o.cancel.has(id)))) {
       exclude("booked");
       continue;
     }
-    const events = await overlappingEvents(tx, c.fieldId, c.start, c.end);
+    const events = (d.evs.get(k) ?? []).filter((e) => e.startAt < c.end && e.endAt > c.start);
     if (events.some((e) => e.source === MOVE_HOLD_SOURCE)) {
       exclude("held");
       continue;
@@ -262,25 +300,35 @@ async function classifyOpen(tx: Tx, cands: Candidate[], now: Date, o: { overwrit
       exclude(events.some((e) => e.kind === "closed") ? "closed" : "external");
       continue;
     }
-    if (over.length === 0 && events.length === 0) {
-      const info = await slotInfo(tx, c.fieldId, c.start, c.end);
-      if (info.kind === "verified" || info.kind === "delegated") {
-        exclude("already_open");
-        continue;
-      }
+    if (over.length === 0 && events.length === 0 && openByRows(d.rows.get(k) ?? [], c.start, c.end)) {
+      exclude("already_open");
+      continue;
     }
     out.push({ ...base, status: "included" });
   }
   return out;
 }
 
-/** Elenco e conteggi dei soli slot veri: i ritagli si scrivono ma non si contano ne' si mostrano. */
-const summarize = (all: PreviewSlot[]): DelegationPreview => {
-  const slots = all.filter((s) => !s.remnant);
+/**
+ * Elenco (tratti contigui con lo stesso esito e lo stesso giorno) e conteggi: le mezz'ore e i minuti veri. `all` e' in ordine di
+ * candidato (per campo e inizio).
+ */
+const summarize = (all: PreviewSlot[], tz: string): DelegationPreview => {
+  const slots: PreviewSlot[] = [];
+  const day = (d: Date) => ymd(utcToLocal(d, tz));
+  for (const x of [...all].sort((a, b) => (a.fieldId < b.fieldId ? -1 : a.fieldId > b.fieldId ? 1 : +a.startAt - +b.startAt))) {
+    const prev = slots[slots.length - 1];
+    if (prev && prev.fieldId === x.fieldId && prev.status === x.status && prev.reason === x.reason && +prev.endAt === +x.startAt && day(prev.startAt) === day(x.startAt)) prev.endAt = x.endAt;
+    else slots.push({ ...x });
+  }
+  const sum = (status: PreviewSlot["status"]) => all.filter((s) => s.status === status);
+  const minutes = (xs: PreviewSlot[]) => xs.reduce((n, s) => n + (+s.endAt - +s.startAt) / 60_000, 0);
   return {
     slots,
-    included: slots.filter((s) => s.status === "included").length,
-    excluded: slots.filter((s) => s.status === "excluded").length,
+    included: sum("included").length,
+    excluded: sum("excluded").length,
+    includedMinutes: minutes(sum("included")),
+    excludedMinutes: minutes(sum("excluded")),
   };
 };
 
@@ -291,25 +339,25 @@ export async function previewOpenSlots(
   opts: { now?: Date; overwrite?: boolean; withBookings?: boolean } = {},
 ): Promise<OpenPreview | { error: string }> {
   const now = opts.now ?? new Date();
-  const ex = await expand(db, structureId, spec, now);
+  const ex = await expand(db, structureId, spec);
   if ("error" in ex) return ex;
   const overwrite = opts.overwrite === true;
   const doomed = overwrite ? await doomedOf(db, ex.cands, now) : [];
-  const slots = await classifyOpen(db as unknown as Tx, ex.cands, now, { overwrite, cancel: new Set(doomed.map((b) => b.id)) });
+  const slots = await classifyOpen(db as unknown as Tx, ex.cands, now, ex.st.timezone, { overwrite, cancel: new Set(doomed.map((b) => b.id)) });
   const extra: Partial<OpenPreview> = {};
   if (overwrite && opts.withBookings) {
     extra.bookingList = doomed;
     // che cosa si aprirebbe ancora se le prenotazioni elencate restassero valide
-    extra.leftAfterSkip = summarize(await classifyOpen(db as unknown as Tx, ex.cands, now, { overwrite: true, cancel: new Set() })).included > 0;
+    extra.leftAfterSkip = summarize(await classifyOpen(db as unknown as Tx, ex.cands, now, ex.st.timezone, { overwrite: true, cancel: new Set() }), ex.st.timezone).included > 0;
   }
-  return { ...summarize(slots), ...(overwrite ? { previewToken: bookingsToken(doomed), bookings: doomed.length } : {}), ...extra };
+  return { ...summarize(slots, ex.st.timezone), ...(overwrite ? { previewToken: bookingsToken(doomed), bookings: doomed.length } : {}), ...extra };
 }
 
 /* ───────────────────────── Risposta salvata per le ripetizioni ───────────────────────── */
 
 interface StoredOpen {
   hash: string;
-  result: { openingId: string; preview: { included: number; excluded: number; slots: Array<Omit<PreviewSlot, "startAt" | "endAt"> & { startAt: string; endAt: string }> }; cancelledBookingIds: string[]; skippedBookingIds?: string[] };
+  result: { openingId: string; preview: { included: number; excluded: number; includedMinutes?: number; excludedMinutes?: number; slots: Array<Omit<PreviewSlot, "startAt" | "endAt"> & { startAt: string; endAt: string }> }; cancelledBookingIds: string[]; skippedBookingIds?: string[] };
 }
 
 const toStored = (r: Extract<OpenSlotsResult, { openingId: string }>): StoredOpen["result"] => ({
@@ -322,7 +370,13 @@ const toStored = (r: Extract<OpenSlotsResult, { openingId: string }>): StoredOpe
 const fromStored = (s: StoredOpen["result"]): Extract<OpenSlotsResult, { openingId: string }> => ({
   status: "duplicate",
   openingId: s.openingId,
-  preview: { ...s.preview, slots: s.preview.slots.map((x) => ({ ...x, startAt: new Date(x.startAt), endAt: new Date(x.endAt) })) },
+  // una risposta salvata prima dei minuti li ricava dalle mezz'ore
+  preview: {
+    ...s.preview,
+    includedMinutes: s.preview.includedMinutes ?? s.preview.included * 30,
+    excludedMinutes: s.preview.excludedMinutes ?? s.preview.excluded * 30,
+    slots: s.preview.slots.map((x) => ({ ...x, startAt: new Date(x.startAt), endAt: new Date(x.endAt) })),
+  },
   cancelledBookingIds: s.cancelledBookingIds,
   ...(s.skippedBookingIds ? { skippedBookingIds: s.skippedBookingIds } : {}),
 });
@@ -374,7 +428,7 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
         const replay = await replayOf(tx, key, hash);
         if (replay) return replay;
       }
-      const ex = await expand(tx, structureId, spec, now);
+      const ex = await expand(tx, structureId, spec);
       if ("error" in ex) return { status: "rejected", reason: ex.error };
       const { cands, st } = ex;
       if (cands.length === 0) return { status: "rejected", reason: "nothing_to_open" };
@@ -385,8 +439,8 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
       const skipped = gate.skip;
       const skippedIds = new Set(skipped.map((b) => b.id));
       const cancel = new Set(doomed.filter((b) => !skippedIds.has(b.id)).map((b) => b.id));
-      const classified = await classifyOpen(tx, cands, now, { overwrite, cancel });
-      const preview = summarize(classified);
+      const classified = await classifyOpen(tx, cands, now, st.timezone, { overwrite, cancel });
+      const preview = summarize(classified, st.timezone);
       if (preview.included === 0) return { status: "rejected", reason: "nothing_to_open", preview };
       if (!(await claimKey(tx, key, KEY_SCOPE))) {
         // perso la corsa con una richiesta identica: la sua risposta e' gia' salvata
@@ -395,7 +449,6 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
       }
 
       const openingId = randomUUID();
-      // si scrivono anche i ritagli inclusi (non contati): non toccano mai un'ancora che resta, perche' sono fra le ancore
       const included = classified.filter((s) => s.status === "included");
       const includedOf = (fieldId: string, f?: (s: PreviewSlot) => boolean) => included.filter((s) => s.fieldId === fieldId && (!f || f(s)));
       const cancelledBookingIds: string[] = [];
@@ -414,9 +467,13 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
         }
         // b. eventi reali sotto gli slot inclusi: si ricrea il resto fuori dagli slot, poi si libera l'evento
         const seen = new Map<string, ExternalEventRow>();
-        for (const s of included) {
-          for (const ev of await overlappingEvents(tx, s.fieldId, s.startAt, s.endAt)) {
-            if (ev.source !== MOVE_HOLD_SOURCE) seen.set(ev.id, ev);
+        for (const fid of fieldIds) {
+          const mineCells = includedOf(fid);
+          if (mineCells.length === 0) continue;
+          const lo = new Date(Math.min(...mineCells.map((s) => +s.startAt)));
+          const hi = new Date(Math.max(...mineCells.map((s) => +s.endAt)));
+          for (const ev of await overlappingEvents(tx, fid, lo, hi)) {
+            if (ev.source !== MOVE_HOLD_SOURCE && mineCells.some((s) => s.startAt < ev.endAt && s.endAt > ev.startAt)) seen.set(ev.id, ev);
           }
         }
         for (const ev of [...seen.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
@@ -445,12 +502,22 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
         }
       }
 
-      // 7. gli slot diventano aperti: il campo esce dalle verifiche che la copertura rende inutili (cancelCoveredChecks)
-      for (const s of included) {
-        await upsertSlot(tx, s.fieldId, s.startAt, s.endAt, { state: "VERIFIED_FREE", source: "opened", sourceRef: openingId });
-        // anche le verifiche di intervalli vicini che questo slot completa per copertura escono
-        await cancelCoveredChecks(c, s.fieldId, s.startAt, s.endAt);
-        toArbitrate.push({ fieldId: s.fieldId, start: s.startAt, end: s.endAt });
+      // 7. gli intervalli diventano aperti: UNA riga esatta per tratto contiguo dello stesso giorno (non una per mezz'ora); le
+      // righe vicine e la nuova si saldano per copertura. Il campo esce dalle verifiche che la copertura rende inutili.
+      const dayOf = (d: Date) => ymd(utcToLocal(d, st.timezone));
+      for (const fieldId of fieldIds) {
+        const cells = includedOf(fieldId).sort((a, b) => +a.startAt - +b.startAt);
+        const runs: Array<{ from: Date; to: Date }> = [];
+        for (const x of cells) {
+          const prev = runs[runs.length - 1];
+          if (prev && +x.startAt === +prev.to && dayOf(x.startAt) === dayOf(prev.from)) prev.to = x.endAt;
+          else runs.push({ from: x.startAt, to: x.endAt });
+        }
+        for (const r of runs) {
+          await upsertSlot(tx, fieldId, r.from, r.to, { state: "VERIFIED_FREE", source: "opened", sourceRef: openingId });
+          await cancelCoveredChecks(c, fieldId, r.from, r.to);
+          toArbitrate.push({ fieldId, start: r.from, end: r.to });
+        }
       }
 
       // per campo, gli intervalli (uniti) davvero aperti: servono alle azioni recenti dell'agente; al massimo 40 per campo
@@ -478,6 +545,7 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
           fieldIds,
           included: preview.included,
           excluded: preview.excluded,
+          includedMinutes: preview.includedMinutes,
           overwrite,
           cancelledBookings: cancelledBookingIds,
           releasedEvents: releasedEventIds,

@@ -145,6 +145,11 @@ describe.skipIf(!hasDb)("S6a: L'agente e lo spostamento della partita", () => {
     call({ booking: x.b.code, date: "2020-01-01", time: "20:00" });
     await handleTurn({ userId: x.p.id, role: "player", channel: "pwa", externalKey: x.p.id, input: { text: "sposta" } });
     expect(String(res.at(-1))).toContain("start_in_past");
+    // l'inizio e' alle :00 o alle :30 (Trello #123)
+    call({ booking: x.b.code, date: ymd(to), time: "22:15" });
+    await handleTurn({ userId: x.p.id, role: "player", channel: "pwa", externalKey: x.p.id, input: { text: "sposta" } });
+    expect(String(res.at(-1))).toContain("start_not_aligned");
+    expect(await requestOf(x.b.id)).toBeUndefined();
     // proposta fatta, poi qualcuno occupa l'orario: «Quell'orario non è libero.»
     call({ booking: x.b.code, date: ymd(to), time: "22:00" });
     const r = await handleTurn({ userId: x.p.id, role: "player", channel: "pwa", externalKey: x.p.id, input: { text: "sposta alle 22" } });

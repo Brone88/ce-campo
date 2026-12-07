@@ -517,7 +517,6 @@ export const app = {
   "gestore.calendar.verifica-disponibilita": "Verifica disponibilità", // TODO(copy:app)
   "gestore.calendar.in-questo-orario-c-e-una-prenotazione": "In questo orario c'è una prenotazione. Controlla il calendario.", // TODO(copy:app) — deciso con l'utente il 2026-12-03 (#103)
   "gestore.calendar.il-campo-e-libero": "Il campo è libero? Con il sì resta disponibile: {agentNameMid} può prenotarlo anche più avanti.", // TODO(copy:app) — #103
-  "gestore.calendar.il-campo-e-libero-orario": "Il campo è libero? Il sì vale solo per questo orario.", // TODO(copy:app) — #103
   "gestore.calendar.lede": "Disponibilità dei tuoi campi.", // TODO(copy:app) — #103
   "action.segna-aperto": "Segna disponibile", // TODO(copy:app) — #103
   "action.nuova-ricorrenza": "Nuova ricorrenza", // TODO(copy:app) — #112
@@ -580,7 +579,7 @@ export const app = {
   "gestore.recurring.noRenew": "La ricorrenza non si rinnova da sola e non si annulla in blocco.", // TODO(copy:app) — #103
   "gestore.recurring.summaryInfo": "Il riepilogo prima del salvataggio distingue gli slot da segnare disponibili e quelli esclusi.", // TODO(copy:app) — #103
   "gestore.recurring.periodTooLong": "Scegli un periodo di 400 giorni al massimo.", // TODO(copy:app) — #103
-  "gestore.release.openWarning": "Gli slot liberati per intero diventano disponibili: {agentNameMid} può prenotarli subito. Quelli coperti solo in parte restano da verificare.", // TODO(copy:app) — #103
+  "gestore.release.openWarning": "L'orario liberato diventa disponibile: {agentNameMid} può prenotarlo subito.", // TODO(copy:app) — #103
   "gestore.release.evento-liberato": "Evento liberato", // TODO(copy:app) — #103
   "gestore.move.oldSlot.question": "Se il giocatore accetta, cosa succede all'orario attuale? (facoltativo)", // TODO(copy:app) — #111
   "gestore.move.oldSlot.busy": "Occupato da terzi", // TODO(copy:app) — #103

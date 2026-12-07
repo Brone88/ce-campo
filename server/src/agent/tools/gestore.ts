@@ -7,7 +7,7 @@ import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { cleanEventNote } from "../../domain/external";
 import { CLOSURE_COPY, OVERWRITE_COPY, moveCopy, openCopy } from "../copy";
-import { addDays, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
+import { addDays, isHalfHour, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
 import { conflictConfirmText } from "../../channels/templates";
 import { answerCheckCmd, answerMoveCmd, confirmCheckNo, confirmClosure, confirmExternal, confirmOpen, intervalPicker, overwriteAuth, previewAndProposeOpen, proposeClosure, proposeExternal, reproposeOldDelegation, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
 import { domainConfig, SLOT_MS } from "../../domain/config";
@@ -41,12 +41,12 @@ const STATE_ROW = (t: TurnCtx) =>
   }) as Record<string, { glyph: string; text: string }>;
 
 const openShape = {
-  kind: oneOf(["single", "multiple", "recurring"], "single = uno slot; multiple = una fascia o tutto il giorno di un giorno solo; recurring = ricorrenza settimanale"),
+  kind: oneOf(["single", "multiple", "recurring"], "single = una partita (90 minuti) dall'ora di inizio, o fino a to_time; multiple = una fascia o tutto il giorno di un giorno solo; recurring = ricorrenza settimanale. Gli orari sono alla mezz'ora (:00 o :30), di qualunque durata da 30 minuti"),
   field_id: str("Identificativo del campo"),
   date: str("Data YYYY-MM-DD (single/multiple)"),
-  time: str("Ora di inizio dello slot HH:MM (single)"),
+  time: str("Ora di inizio HH:MM, alla mezz'ora (single)"),
   from_time: str("Inizio fascia HH:MM (multiple: se mancano entrambi vale tutto il giorno; recurring: obbligatori)"),
-  to_time: str("Fine fascia HH:MM (multiple: se mancano entrambi vale tutto il giorno; recurring: obbligatori)"),
+  to_time: str("Fine fascia HH:MM (single: facoltativa; multiple: se mancano entrambi vale tutto il giorno; recurring: obbligatori)"),
   weekdays: { type: "array", items: { type: "integer" }, description: "Giorni ISO 1=lunedi..7=domenica (recurring)" },
   period_from: str("Inizio periodo YYYY-MM-DD (recurring)"),
   period_to: str("Fine periodo YYYY-MM-DD (recurring)"),
@@ -456,7 +456,7 @@ export const gestoreTools = [
     name: "preview_open_slots",
     roles: ["gestore"],
     description:
-      `«Segna disponibile»: propone di rendere Disponibili (prenotabili subito da ${brand.agentNameMid}, senza chiedere al gestore) gli slot di UN campo. Non scrive nulla: mostra la proposta e chiede conferma. single e multiple (un giorno) SOVRASCRIVONO: tolgono chiusure e occupazioni da quegli slot e, se ci sono prenotazioni, le elencano (verranno annullate solo dopo la conferma). recurring (ricorrenza settimanale, al massimo 400 giorni) non sovrascrive mai: salta gli slot chiusi, occupati o prenotati. Più campi o più giorni non ricorrenti: una chiamata per volta, dopo la conferma della precedente. Non usarlo per rispondere a una verifica in attesa (answer_check). Il gestore può chiederlo anche con «apri», «riapri», «è aperto», «è libero».`,
+      `«Segna disponibile»: propone di rendere Disponibili (prenotabili subito da ${brand.agentNameMid}, senza chiedere al gestore) gli orari di UN campo (alla mezz'ora, anche una sola mezz'ora). Non scrive nulla: mostra la proposta e chiede conferma. single e multiple (un giorno) SOVRASCRIVONO: tolgono chiusure e occupazioni da quegli orari e, se ci sono prenotazioni, le elencano (verranno annullate solo dopo la conferma). recurring (ricorrenza settimanale, al massimo 400 giorni) non sovrascrive mai: salta le mezz'ore chiuse, occupate o prenotate. Più campi o più giorni non ricorrenti: una chiamata per volta, dopo la conferma della precedente. Non usarlo per rispondere a una verifica in attesa (answer_check). Il gestore può chiederlo anche con «apri», «riapri», «è aperto», «è libero».`,
     parameters: obj(openShape, ["kind", "field_id"]),
     schema: z
       .object({
@@ -483,7 +483,7 @@ export const gestoreTools = [
     name: "open_slots",
     roles: ["gestore"],
     description:
-      "Esegue una proposta di preview_open_slots. Funziona solo se in questo messaggio il gestore ha confermato in modo esplicito (pulsante «Conferma disponibilità» o «sì»). Se la proposta elencava prenotazioni e il gestore conferma ma chiede di lasciarle, passa skip_booked true: si segnano disponibili gli altri slot e quelle prenotazioni restano valide.",
+      "Esegue una proposta di preview_open_slots. Funziona solo se in questo messaggio il gestore ha confermato in modo esplicito (pulsante «Conferma disponibilità» o «sì»). Se la proposta elencava prenotazioni e il gestore conferma ma chiede di lasciarle, passa skip_booked true: si segnano disponibili gli altri orari e quelle prenotazioni restano valide.",
     parameters: obj({ proposal_id: str("Identificativo della proposta"), skip_booked: bool(OVERWRITE_COPY.skipParam) }, ["proposal_id"]),
     schema: z.object({ proposal_id: z.string().min(3), skip_booked: z.boolean().optional() }).strict(),
     async run(t, a) {
@@ -725,7 +725,7 @@ export const gestoreTools = [
     roles: ["gestore"],
     enabled: () => domainConfig.moveRequests,
     description:
-      "Il gestore chiede al GIOCATORE di spostare la partita di una prenotazione a un altro giorno/ora, ed eventualmente a un altro campo della stessa struttura con lo stesso formato (field_id; default lo stesso campo). Con date e time propone la richiesta e chiede conferma «Invia richiesta»; con proposal_id e conferma esplicita nel messaggio la invia al giocatore. La prenotazione NON cambia finché il giocatore non risponde (l'esito arriva come avviso; se tace viene chiamato): non dire mai che è spostata. Se il giocatore rifiuta vale on_decline (keep: resta com'è; cancel: la prenotazione viene annullata): se il gestore non l'ha detto lo strumento glielo chiede. Non sceglierlo tu. Senza booking usa la prenotazione dell'ultimo avviso della chat o l'unica dei prossimi 7 giorni (più d'una: which_booking, non inventare il codice). L'esito dell'orario attuale è facoltativo: NON chiederlo mai; passa old_slot_outcome (busy occupato da terzi, closed chiuso con una nota obbligatoria, open torna disponibile) solo se il gestore lo dice da sé; senza, l'orario attuale torna «Da verificare». Risposte: confirmation_requested, on_decline_required, request_pending, same_slot, start_in_past, booking_not_active, invalid_field, no_player.",
+      "Il gestore chiede al GIOCATORE di spostare la partita di una prenotazione a un altro giorno/ora, ed eventualmente a un altro campo della stessa struttura con lo stesso formato (field_id; default lo stesso campo). Con date e time propone la richiesta e chiede conferma «Invia richiesta»; con proposal_id e conferma esplicita nel messaggio la invia al giocatore. La prenotazione NON cambia finché il giocatore non risponde (l'esito arriva come avviso; se tace viene chiamato): non dire mai che è spostata. Se il giocatore rifiuta vale on_decline (keep: resta com'è; cancel: la prenotazione viene annullata): se il gestore non l'ha detto lo strumento glielo chiede. Non sceglierlo tu. Senza booking usa la prenotazione dell'ultimo avviso della chat o l'unica dei prossimi 7 giorni (più d'una: which_booking, non inventare il codice). L'esito dell'orario attuale è facoltativo: NON chiederlo mai; passa old_slot_outcome (busy occupato da terzi, closed chiuso con una nota obbligatoria, open torna disponibile) solo se il gestore lo dice da sé; senza, l'orario attuale torna «Da verificare». Risposte: confirmation_requested, on_decline_required, request_pending, same_slot, start_in_past, start_not_aligned, booking_not_active, invalid_field, no_player.",
     parameters: obj({
       booking: str("Codice della prenotazione (CC-xxxx)"),
       date: str("Nuova data YYYY-MM-DD (risolvi 'venerdi', 'domani' dalla data odierna)"),
@@ -769,6 +769,7 @@ export const gestoreTools = [
       if (ymd.month < 1 || ymd.month > 12 || ymd.day < 1 || ymd.day > daysIn || hm.hour > 23 || hm.minute > 59) return { status: "invalid_date_time", hint: "chiedi di nuovo giorno e ora" };
       const start = localToUtc(ymd.year, ymd.month, ymd.day, hm.hour, hm.minute);
       if (start.getTime() <= Date.now()) return { status: "start_in_past" };
+      if (!isHalfHour(start)) return { status: "start_not_aligned", hint: "le partite iniziano solo all'ora esatta o alla mezz'ora (es. 18:00 o 18:30): chiedi quale orario vicino va bene" };
       const info = await moveTargetsOf(b.id);
       if (!info) return { status: "not_found" };
       if (!info.userId) return { status: "no_player", booking: b.code };
