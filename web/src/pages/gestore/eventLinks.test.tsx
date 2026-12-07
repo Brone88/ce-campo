@@ -310,33 +310,38 @@ describe("ricorrenza", () => {
     const f = stubFetch(api());
     renderAt(<><Route path="/gestore/ricorrenza" element={<GestoreRecurring />} /><Route path="/gestore/calendario" element={<p>PAGINA CALENDARIO</p>} /></>, "/gestore/ricorrenza");
     expect(await screen.findByRole("heading", { level: 1, name: "Nuova ricorrenza" })).toBeInTheDocument();
-    expect(screen.queryByText("Il riepilogo prima del salvataggio distingue gli slot da segnare disponibili e quelli esclusi.")).toBeNull();
+    expect(screen.queryByText("Il riepilogo prima del salvataggio distingue gli orari da segnare disponibili e quelli esclusi.")).toBeNull();
     fireEvent.click(await check());
     expect(await screen.findByRole("heading", { level: 1, name: "Riepilogo ricorrenza" })).toBeInTheDocument();
-    expect(screen.getByText("Il riepilogo prima del salvataggio distingue gli slot da segnare disponibili e quelli esclusi.")).toBeInTheDocument();
-    expect(await screen.findByText("Slot nel perimetro")).toBeInTheDocument();
-    expect(screen.getByText("Slot da segnare disponibili")).toBeInTheDocument();
-    expect(screen.getByText(/AgenteProva può prenotarli subito, senza chiederti conferma\./)).toBeInTheDocument();
-    expect(screen.getByText("Esclusi")).toBeInTheDocument();
-    expect(screen.getByText(/Già disponibili, occupati, chiusi o prenotati: nessuna modifica/)).toBeInTheDocument();
+    expect(screen.getByText("Il riepilogo prima del salvataggio distingue gli orari da segnare disponibili e quelli esclusi.")).toBeInTheDocument();
+    expect(await screen.findByText("Ore nel perimetro")).toBeInTheDocument();
+    expect(screen.getByText("Ore da segnare disponibili")).toBeInTheDocument();
+    // le mezz'ore incluse si leggono come durata
+    expect(screen.getByText("1 h 30 min")).toBeInTheDocument();
+    expect(screen.getByText(/AgenteProva può prenotare in questi orari subito, senza chiederti conferma\./)).toBeInTheDocument();
+    expect(screen.getByText("Ore escluse")).toBeInTheDocument();
+    expect(screen.getByText(/Già disponibili, occupate, chiuse o prenotate: nessuna modifica/)).toBeInTheDocument();
     expect(screen.getByText("La ricorrenza non si rinnova da sola e non si annulla in blocco.")).toBeInTheDocument();
-    expect(screen.getAllByText(/^[0-9]+$/).map((n) => n.textContent)).toEqual(["4", "3", "1"]);
+    // tutto in durate: perimetro 2 h = 1 h 30 min da segnare + 30 min esclusi
+    expect(screen.getByText("2 h")).toBeInTheDocument();
+    expect(screen.getByText("30 min")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Conferma ricorrenza" }));
     expect(await screen.findByText("PAGINA CALENDARIO")).toBeInTheDocument();
-    expect(await screen.findByText("Slot disponibili")).toBeInTheDocument();
+    expect(await screen.findByText("Orari segnati disponibili")).toBeInTheDocument();
     const post = f.mock.calls.find(([u, i]) => String(u).endsWith("/api/gestore/delegations") && (i as RequestInit).method === "POST")!;
     expect(bodyOf(post)).not.toHaveProperty("overwrite");
     expect(bodyOf(previews(f)[0]!)).not.toHaveProperty("overwrite");
     expect(bodyOf(post)).toMatchObject({ kind: "recurring", fieldId: FIELD });
   });
 
-  test("#103: con un solo slot il testo è al singolare e il toast dice «Slot disponibile»", async () => {
+  test("#103: con una mezz'ora sola la durata è «30 min» e il toast dice «Orari segnati disponibili»", async () => {
     stubFetch(api({ preview: () => ({ included: 1, excluded: 0, slots: slotsOf(1) }), post: () => ({ delegationId: uuid(9), status: "applied", preview: { included: 1, excluded: 0, slots: [] } }) }));
     renderAt(<><Route path="/gestore/ricorrenza" element={<GestoreRecurring />} /><Route path="/gestore/calendario" element={<p>PAGINA CALENDARIO</p>} /></>, "/gestore/ricorrenza");
     fireEvent.click(await check());
-    expect(await screen.findByText(/AgenteProva può prenotarlo subito, senza chiederti conferma\./)).toBeInTheDocument();
+    expect((await screen.findAllByText("30 min")).length).toBeGreaterThan(0);
+    expect(screen.getByText(/AgenteProva può prenotare in questi orari subito, senza chiederti conferma\./)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Conferma ricorrenza" }));
-    expect(await screen.findByText("Slot disponibile")).toBeInTheDocument();
+    expect(await screen.findByText("Orari segnati disponibili")).toBeInTheDocument();
   });
 
   test("#103: più di 400 giorni: errore sul campo «Al» e nessuna richiesta; 400 giorni vanno bene", async () => {
@@ -354,7 +359,7 @@ describe("ricorrenza", () => {
     expect(b).toBeEnabled();
   });
 
-  test("#103: 422 period_too_long sull'anteprima: lo stesso errore sul campo; 422 nothing_to_open: toast «Nessuno slot da segnare disponibile.»", async () => {
+  test("#103: 422 period_too_long sull'anteprima: lo stesso errore sul campo; 422 nothing_to_open: toast «Nessun orario da segnare disponibile.»", async () => {
     stubFetch(api({ preview: () => err(422, "period_too_long") }));
     const first = renderAt(recurring, "/gestore/ricorrenza");
     fireEvent.click(await check());
@@ -363,12 +368,12 @@ describe("ricorrenza", () => {
     stubFetch(api({ preview: () => err(422, "nothing_to_open") }));
     renderAt(recurring, "/gestore/ricorrenza");
     fireEvent.click(await check());
-    expect(await screen.findByText("Nessuno slot da segnare disponibile.")).toBeInTheDocument();
+    expect(await screen.findByText("Nessun orario da segnare disponibile.")).toBeInTheDocument();
   });
 
   test("#103: sulla conferma 422 nothing_to_open, 422 period_too_long e un errore generico hanno ciascuno il proprio toast", async () => {
     for (const [post, text] of [
-      [() => err(422, "nothing_to_open"), "Nessuno slot da segnare disponibile."],
+      [() => err(422, "nothing_to_open"), "Nessun orario da segnare disponibile."],
       [() => err(422, "period_too_long"), "Scegli un periodo di 400 giorni al massimo."],
       [() => err(409, "key_reused"), "Qualcosa non ha funzionato. Riprova."],
       [() => err(500, "boom"), "Qualcosa non ha funzionato. Riprova."],
@@ -381,5 +386,36 @@ describe("ricorrenza", () => {
       unmount();
       vi.unstubAllGlobals();
     }
+  });
+
+  test("#123: gli orari della ricorrenza vanno di 30 minuti; un orario fuori mezz'ora blocca «Controlla le occorrenze» con il messaggio sul campo", async () => {
+    const f = stubFetch(api());
+    renderAt(recurring, "/gestore/ricorrenza");
+    await check();
+    const from = screen.getByLabelText("Orario · Dalle");
+    const to = screen.getByLabelText("Orario · Alle");
+    expect(from).toHaveAttribute("step", "1800");
+    expect(to).toHaveAttribute("step", "1800");
+    fireEvent.change(from, { target: { value: "18:15" } });
+    expect(await screen.findByText("Scegli un orario alle :00 o alle :30.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Controlla le occorrenze" })).toBeDisabled();
+    fireEvent.change(from, { target: { value: "18:30" } });
+    expect(screen.queryByText("Scegli un orario alle :00 o alle :30.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Controlla le occorrenze" })).toBeEnabled();
+    expect(previews(f)).toHaveLength(0);
+  });
+
+  test("#123: 422 not_half_hour dal server: lo stesso messaggio sul campo, sull'anteprima e sulla conferma", async () => {
+    stubFetch(api({ preview: () => err(422, "not_half_hour") }));
+    const first = renderAt(recurring, "/gestore/ricorrenza");
+    fireEvent.click(await check());
+    expect(await screen.findByText("Scegli un orario alle :00 o alle :30.")).toBeInTheDocument();
+    first.unmount();
+    vi.unstubAllGlobals();
+    stubFetch(api({ post: () => err(422, "not_half_hour") }));
+    renderAt(recurring, "/gestore/ricorrenza");
+    fireEvent.click(await check());
+    fireEvent.click(await screen.findByRole("button", { name: "Conferma ricorrenza" }));
+    expect(await screen.findByText("Scegli un orario alle :00 o alle :30.")).toBeInTheDocument();
   });
 });

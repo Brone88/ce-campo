@@ -145,6 +145,15 @@ describe("giocatore: «Sposta la partita» (Trello #79/#80 S6a)", () => {
     expect(await screen.findByText("Quell'orario non è libero.")).toBeInTheDocument();
   });
 
+  test("#123: l'ora va di 30 minuti; 422 start_not_aligned: «Scegli un orario alle :00 o alle :30.»", async () => {
+    show("sposta", base, { post: () => new Response(JSON.stringify({ error: "start_not_aligned" }), { status: 422 }) });
+    const time = await screen.findByLabelText("Ora");
+    expect(time).toHaveAttribute("step", "1800");
+    fireEvent.change(time, { target: { value: "22:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Invia richiesta" }));
+    expect(await screen.findByText("Scegli un orario alle :00 o alle :30.")).toBeInTheDocument();
+  });
+
   test("errore request_pending: «C'è già una richiesta in attesa.»", async () => {
     show("sposta", base, { post: () => new Response(JSON.stringify({ error: "request_pending" }), { status: 409 }) });
     fireEvent.change(await screen.findByLabelText("Ora"), { target: { value: "22:00" } });

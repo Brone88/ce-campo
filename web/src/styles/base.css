@@ -50,7 +50,8 @@ textarea {
   color: inherit;
 }
 
-button {
+/* senza specificità: i bordi di base dei componenti (`button:where(.cell)`) vincono anche se questo file arriva dopo */
+:where(button) {
   padding: 0;
   border: 0;
   background: none;

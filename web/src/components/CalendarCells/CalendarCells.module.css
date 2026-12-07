@@ -1,0 +1,173 @@
+/*
+ * Calendario a celle da mezz'ora (Calendario del gestore, #123). I riempimenti per stato, l'anello di selezione, l'intestazione
+ * di colonna e la legenda sono quelli di CalendarGrid.module.css: qui solo la geometria. L'unica altezza della griglia è la
+ * dimensione delle righe di .body: le colonne ne ereditano le tracce (subgrid) e i riquadri si allungano da soli.
+ */
+.root {
+  container-type: inline-size;
+}
+
+.grid {
+  --cal-cell: 30px;
+  --cal-gap: 3px;
+  --time-col: 40px;
+  --col-gap: 4px;
+}
+
+@container (min-width: 560px) {
+  .grid {
+    --time-col: 44px;
+    --col-gap: 6px;
+  }
+}
+
+/* testa e corpo hanno le stesse colonne: l'ora, poi i sette giorni */
+.head,
+.body {
+  display: grid;
+  grid-template-columns: var(--time-col) repeat(var(--cols), minmax(0, 1fr));
+  column-gap: var(--col-gap);
+}
+
+.head {
+  position: sticky;
+  /* sale sopra il padding alto di Screen .content, così sotto l'intestazione dell'app non resta una fascia */
+  top: calc(-1 * var(--space-3));
+  z-index: 2;
+  margin-top: calc(-1 * var(--space-3));
+  padding-block: calc(var(--space-3) + var(--space-2)) var(--space-2);
+  background: var(--color-bg);
+}
+
+.corner {
+  align-self: center;
+}
+
+.corner,
+.colHead {
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  text-align: center;
+}
+
+/*
+ * l'unica altezza fissa: la traccia di ogni riga da mezz'ora.
+ * La linea dell'ora è nel pixel di mezzo del vuoto tra due righe, a tutta larghezza (colonna delle ore compresa);
+ * la mezz'ora non ha linea: è il vuoto semplice tra due riquadri.
+ */
+.body {
+  grid-template-rows: repeat(var(--rows), var(--cal-cell));
+  row-gap: var(--cal-gap);
+  padding-block: var(--cal-gap);
+  background: repeating-linear-gradient(to bottom, var(--color-muted) 0 1px, transparent 1px calc(2 * (var(--cal-cell) + var(--cal-gap)))) no-repeat;
+  background-position: 0 calc(var(--lead) * (var(--cal-cell) + var(--cal-gap)) + 1px);
+}
+
+.hours,
+.day {
+  display: grid;
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+  row-gap: inherit;
+}
+
+.hour {
+  padding-top: 2px;
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+}
+
+.cell {
+  display: block;
+  align-self: stretch;
+  justify-self: stretch;
+  padding: 0;
+  overflow: hidden;
+  font-size: 0; /* i figli hanno la propria misura */
+  text-align: center;
+  cursor: pointer;
+}
+
+/* bordo di base: pari al reset dei pulsanti, vince per ordine; gli stati (tratteggiato, rosso) lo vincono sempre */
+button:where(.cell) {
+  border: 1px solid var(--color-rule);
+  border-radius: 6px;
+}
+
+/* lo strut dà alla riga l'altezza del riquadro: il testo sta sempre a metà */
+.cell::after {
+  display: inline-block;
+  height: 100%;
+  content: "";
+  vertical-align: middle;
+}
+
+.cellBody {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.glyph {
+  display: block;
+  font-size: var(--font-size-sm);
+  line-height: 1;
+}
+
+.glyph:empty {
+  display: none;
+}
+
+.time,
+.code {
+  display: none;
+  font-size: var(--font-size-xs);
+}
+
+.code {
+  font-weight: 700;
+}
+
+/* due righe: il simbolo e, da 560px, l'orario; da tre anche il codice */
+@container (min-width: 560px) {
+  .cell[data-rows="2"] .time,
+  .cell[data-rows="3"] .time,
+  .cell[data-rows="3"] .code {
+    display: block;
+  }
+}
+
+.cell[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+/* solo anelli: il riempimento dello stato non si ridipinge */
+@media (hover: hover) {
+  .cell:hover:not([aria-disabled="true"], [aria-pressed="true"]) {
+    box-shadow: inset 0 0 0 1px var(--color-primary);
+  }
+}
+
+.cell:active:not([aria-disabled="true"], [aria-pressed="true"]) {
+  box-shadow: inset 0 0 0 2px var(--color-primary);
+}
+
+.cell:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  z-index: 1;
+}
+
+.ended {
+  opacity: 0.6;
+}
+
+.selectedIcon {
+  display: inline-block;
+  width: 14px;
+  aspect-ratio: 1;
+  vertical-align: middle;
+}

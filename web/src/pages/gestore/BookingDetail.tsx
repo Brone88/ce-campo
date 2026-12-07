@@ -359,6 +359,7 @@ export function GestoreMoveForm() {
       else if (code === "request_pending") setError(t("gestore.move.alreadyPending"));
       else if (code === "same_slot") setError(t("gestore.move.sameSlot"));
       else if (code === "start_in_past" || code === "invalid_start") setError(t("form.invalidDate"));
+      else if (code === "start_not_aligned") setError(t("form.startNotAligned"));
       else if (code === "old_slot_note_required") setTried(true);
       else if (code === "booking_not_active") toast(t("gestore.note.notActive"));
       else if (code === "no_player") toast(t("gestore.note.noPlayer"));
@@ -387,7 +388,7 @@ export function GestoreMoveForm() {
       >
         <FieldBox label={t("gestore.move.day")}>{(fid) => <FieldInput id={fid} type="date" value={dayValue} onChange={(e) => (setDay(e.target.value), touch())} />}</FieldBox>
         <FieldBox label={t("gestore.move.time")} error={error ?? (sameSlot && touched ? t("gestore.move.sameSlot") : when !== "" && !dateOk ? t("form.invalidDate") : undefined)}>
-          {(fid) => <FieldInput id={fid} type="time" step={900} value={timeValue} onChange={(e) => (setTime(e.target.value), touch())} />}
+          {(fid) => <FieldInput id={fid} type="time" step={1800} value={timeValue} onChange={(e) => (setTime(e.target.value), touch())} />}
         </FieldBox>
         {options.length > 1 && (
           <FieldBox label={t("gestore.move.field")}>

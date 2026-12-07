@@ -3,7 +3,7 @@ import { Navigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CalendarResponse, DelegationPreviewResponse, DelegationSpecInput } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
-import { CalendarAxis, hhmm, slotKey, type AxisBlock } from "../../components/CalendarAxis/CalendarAxis";
+import { CalendarCells, hhmm, slotKey, type CellBlock } from "../../components/CalendarCells/CalendarCells";
 import { slotCellState, type CellState } from "../../components/CalendarGrid/CalendarGrid";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox, FieldSelect } from "../../components/FieldBox/FieldBox";
@@ -21,11 +21,13 @@ import g from "./Gestore.module.css";
 import { eventHref } from "./eventNav";
 import { GK, useAllStructures } from "./hooks";
 import { NotificationDetail, type DetailTarget } from "./NotificationDetail";
+import { useFormatDuration } from "./duration";
 import { isOpenPreviewKey, OpenSlotsDialog, useOpenedToastText } from "./OpenSlots";
+import { SelectionBar } from "./SelectionBar";
 import { addDays, dayNumber, formatLongDay, formatMonthDay, localParts, mondayOf, weekdayOf } from "./time";
 
 type Slot = CalendarResponse["slots"][number];
-type Range = { from: string; to: string; /** Ritaglio (#117): sta nel giorno, ma non si apre né si conta. */ remnant?: true };
+type Range = { from: string; to: string };
 interface ClosingSnapshot {
   structureId: string;
   structureName?: string;
@@ -45,7 +47,7 @@ type DayPick = Range & {
   wideClosed: boolean;
   /** Fasce tolte dal giorno (giorno parziale): sopravvivono al cambio di settimana e di campo. */
   excluded: Range[];
-  /** Le fasce del giorno (confini), per ricostruire le fasce rimaste anche quando il giorno è fuori vista. */
+  /** Le celle del giorno (confini), per ricostruire le celle rimaste anche quando il giorno è fuori vista. */
   slots: Range[];
 };
 
@@ -185,7 +187,7 @@ export function GestoreCalendar() {
   const tz = cal.data?.timezone ?? field?.tz ?? "Europe/Rome";
   const grid = useMemo(() => {
     const events = cal.data?.externalEvents ?? [];
-    // ogni slot con le sue misure: minuti dalla mezzanotte locale di inizio e di fine (la durata è quella vera dello slot)
+    // ogni cella da mezz'ora con le sue misure: minuti dalla mezzanotte locale di inizio e di fine
     const items = (cal.data?.slots ?? []).map((s) => {
       const p = localParts(s.startAt, tz);
       const start = Number(p.time.slice(0, 2)) * 60 + Number(p.time.slice(3, 5));
@@ -199,15 +201,14 @@ export function GestoreCalendar() {
         : state === "external" ? (own.find((e) => e.source !== "move_hold")?.id ?? s.externalEventIds[0] ?? null)
         : state === "move" && s.moveHold ? `m:${s.moveHold.bookingId}`
         : null;
-      return { key: slotKey(p.date, p.time, hhmm(end)), slot: s, date: p.date, start, end, state, group, own, remnant: s.remnant === true };
+      return { key: slotKey(p.date, p.time), slot: s, date: p.date, start, end, state, group, own };
     });
     const slotByKey = new Map<string, Slot>();
     const states: Record<string, CellState> = {};
-    // le celle di uno stesso evento si scelgono insieme: prenotazione, occupazione esterna, chiusura, spostamento in attesa; i ritagli non si scelgono
+    // le celle di uno stesso evento si scelgono insieme: prenotazione, occupazione esterna, chiusura, spostamento in attesa
     const groupKeys = new Map<string, string[]>();
     const groupOf = new Map<string, string>();
     for (const it of items) {
-      if (it.remnant) continue;
       slotByKey.set(it.key, it.slot);
       states[it.key] = it.state;
       if (it.group) {
@@ -218,18 +219,21 @@ export function GestoreCalendar() {
     const days = Array.from({ length: 7 }, (_, i) => addDays(from, i));
     const columns = days.map((d) => ({ id: d, label: `${t(WEEKDAY_KEYS[weekdayOf(d) - 1]!)} ${dayNumber(d)}`, name: formatLongDay(d) }));
 
-    // estensione: apertura e chiusura della struttura, allargate agli slot che ne escono (i campi mancano in un vecchio server)
+    // estensione: apertura floor e chiusura ceil alla mezz'ora, allargate alle celle che ne escono (i campi mancano in un vecchio server)
     const toMin = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
     const opening = cal.data?.openingTime ? toMin(cal.data.openingTime) : undefined;
     // una chiusura a mezzanotte è la fine del giorno
     const closing = cal.data?.closingTime ? toMin(cal.data.closingTime) || 1440 : undefined;
     const lows = [...items.map((i) => i.start), ...(opening !== undefined ? [opening] : [])];
     const highs = [...items.map((i) => i.end), ...(closing !== undefined ? [closing] : [])];
-    const extent = { from: lows.length > 0 ? Math.min(...lows) : 8 * 60, to: highs.length > 0 ? Math.max(...highs) : 22 * 60 };
+    const extent = {
+      from: Math.floor((lows.length > 0 ? Math.min(...lows) : 8 * 60) / 30) * 30,
+      to: Math.ceil((highs.length > 0 ? Math.max(...highs) : 22 * 60) / 30) * 30,
+    };
 
     const now = Date.now();
-    // blocchi: ogni slot è un blocco; le fasce contigue dello stesso giorno di una stessa chiusura o di uno stesso blocco di spostamento sono uno solo
-    const blocks: AxisBlock[] = [];
+    // blocchi: ogni cella libera è un blocco; le celle contigue dello stesso giorno di uno stesso evento sono un blocco solo
+    const blocks: CellBlock[] = [];
     for (const d of days) {
       const day = items.filter((i) => i.date === d).sort((a, b) => a.start - b.start);
       let run: typeof day = [];
@@ -237,44 +241,46 @@ export function GestoreCalendar() {
         if (run.length === 0) return;
         const first = run[0]!;
         const last = run[run.length - 1]!;
-        // la chiave è quella di una fascia non finita: una run in corso non si disegna finita e si può escludere da un giorno intero
-        const main = run.find((i) => !i.remnant && new Date(i.slot.endAt).getTime() > now) ?? run.find((i) => !i.remnant);
-        if (!main) {
-          blocks.push({ key: first.key, day: d, start: first.start, end: last.end, state: first.state, remnant: true });
+        // la chiave è quella di una cella non finita: un blocco in corso non si disegna finito e si può escludere da un giorno intero
+        const main = run.find((i) => new Date(i.slot.endAt).getTime() > now) ?? first;
+        const s = main.slot;
+        // orari veri dell'evento, che può non essere allineato alle celle: sono quelli scritti e letti
+        let real: { startAt: string; endAt: string } | undefined;
+        if (main.state === "service" || main.state === "conflict") {
+          if (s.bookingStartAt && s.bookingEndAt) real = { startAt: s.bookingStartAt, endAt: s.bookingEndAt };
         } else {
-          const s = main.slot;
-          const ev = main.state === "closed" ? events.find((e) => e.id === main.group) : main.state === "move" ? main.own.find((e) => e.source === "move_hold") : undefined;
-          let real: AxisBlock["real"];
-          if (ev && !ev.wholeDay) {
-            // l'evento può essere più lungo o più corto della griglia: la sua barra e i suoi orari sono quelli veri
-            const mid = new Date(first.slot.startAt).getTime() - first.start * 60_000;
-            const evStart = Math.max(extent.from, Math.round((new Date(ev.startAt).getTime() - mid) / 60_000));
-            const evEnd = Math.min(extent.to, Math.round((new Date(ev.endAt).getTime() - mid) / 60_000));
-            if (evStart !== first.start || evEnd !== last.end) real = { start: evStart, end: evEnd };
-          }
-          blocks.push({
-            key: main.key,
-            day: d,
-            start: first.start,
-            end: last.end,
-            state: main.state,
-            ...((main.state === "service" || main.state === "conflict") && s.bookingCode ? { code: s.bookingCode } : {}),
-            ...(s.movePending && s.state === "BOOKED" ? { moveBy: s.movePending } : {}),
-            ...(real ? { real } : {}),
-          });
+          const ev = main.state === "move" ? main.own.find((e) => e.source === "move_hold") : events.find((e) => e.id === main.group);
+          if (ev && !ev.wholeDay) real = { startAt: ev.startAt, endAt: ev.endAt };
         }
+        let times = { start: first.start, end: last.end };
+        if (real) {
+          const mid = new Date(first.slot.startAt).getTime() - first.start * 60_000;
+          const rs = Math.max(first.start, Math.round((new Date(real.startAt).getTime() - mid) / 60_000));
+          const re = Math.min(last.end, Math.round((new Date(real.endAt).getTime() - mid) / 60_000));
+          if (re > rs) times = { start: rs, end: re };
+        }
+        blocks.push({
+          key: main.key,
+          day: d,
+          row: Math.round((first.start - extent.from) / 30) + 1,
+          rows: Math.max(1, Math.round((last.end - first.start) / 30)),
+          state: main.state,
+          ...((main.state === "service" || main.state === "conflict") && s.bookingCode ? { code: s.bookingCode } : {}),
+          ...(s.movePending && s.state === "BOOKED" ? { moveBy: s.movePending } : {}),
+          times,
+        });
         run = [];
       };
       for (const it of day) {
         const prev = run[run.length - 1];
-        const joins = prev && it.group && prev.group === it.group && prev.end === it.start && (it.state === "closed" || it.state === "move") && prev.state === it.state;
+        const joins = prev && it.group && prev.group === it.group && prev.end === it.start && prev.state === it.state;
         if (!joins) flush();
         run.push(it);
       }
       flush();
     }
 
-    // da prima a ultima fascia di ogni giorno (ritagli compresi): è l'intervallo di un giorno intero; hasClosed guarda solo le fasce non ancora finite
+    // da prima a ultima cella di ogni giorno: è l'intervallo di un giorno intero; hasClosed guarda solo le celle non ancora finite
     const dayInfo = new Map<string, DayPick>();
     const wideKeys = new Set<string>();
     const ended = new Set<string>();
@@ -295,8 +301,7 @@ export function GestoreCalendar() {
         excluded: [],
         slots: [],
       });
-      daySlots.set(d, [...(daySlots.get(d) ?? []), { from: s.startAt, to: s.endAt, ...(it.remnant ? { remnant: true as const } : {}) }]);
-      if (it.remnant) continue;
+      daySlots.set(d, [...(daySlots.get(d) ?? []), { from: s.startAt, to: s.endAt }]);
       if (live) liveCount.set(d, (liveCount.get(d) ?? 0) + 1);
       // chiuso per tutta la struttura e non ancora finito: entra nella selezione per essere riaperto
       if (live && s.state === "CLOSED" && s.externalEventIds.some((id) => events.some((e) => e.id === id && e.kind === "closed" && e.source !== "move_hold" && e.structureWide))) {
@@ -407,33 +412,11 @@ export function GestoreCalendar() {
     setSelected(new Set());
     setSelectedDays(new Map());
   };
-  // un aggiornamento dall'esterno (calendar.updated) può cambiare la griglia: restano scelti solo gli slot con gli stessi orari e non diventati ritagli
-  const selectedRef = useRef(selected);
-  selectedRef.current = selected;
-  const viewRef = useRef(`${field?.id}|${from}`);
-  useEffect(() => {
-    // il flag vale per un solo arrivo di dati
-    const own = ownRefetch.current;
-    ownRefetch.current = false;
-    const view = `${field?.id}|${from}`;
-    // cambio di campo o di settimana: la selezione è già stata svuotata, non è un cambio della griglia
-    if (viewRef.current !== view) {
-      viewRef.current = view;
-      return;
-    }
-    if (!cal.data) return;
-    const lost = [...selectedRef.current].filter((k) => !grid.slotByKey.has(k));
-    if (lost.length === 0) return;
-    setSelected(new Set([...selectedRef.current].filter((k) => grid.slotByKey.has(k))));
-    if (!own) toast(lost.length === 1 ? t("calendar.droppedOne") : t("calendar.dropped", { n: lost.length }));
-  }, [cal.data, cal.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const excludedTotal = [...picks.values()].reduce((n, r) => n + r.excluded.length, 0);
+  const formatDuration = useFormatDuration();
   const anyDayInView = [...selectedDays.keys()].some((d) => d >= from && d <= to);
   // giorni tutti interi: si contano i giorni; se uno ha slot esclusi si contano solo gli slot (quelli rimasti nei giorni più quelli scelti a parte)
   const wholeDaysOnly = selectedDays.size > 0 && excludedTotal === 0;
-  const daySlots = wholeDaysOnly
-    ? 0
-    : [...picks.values()].reduce((n, r) => n + r.slots.filter((sl) => !sl.remnant && new Date(sl.to).getTime() > nowMs && !r.excluded.some((e) => overlaps(e, sl))).length, 0);
 
   const selectedPicks = [...selectedFull]
     .flatMap((k) => (grid.slotByKey.has(k) ? [{ key: k, slot: grid.slotByKey.get(k)!, state: grid.states[k] ?? "unknown" }] : []))
@@ -480,37 +463,43 @@ export function GestoreCalendar() {
   };
   const { canClose } = closureAt(nowMs);
 
-  // Gli slot che «Segna disponibile» invia a un dato istante: lo stesso calcolo per il pulsante (render) e per il tocco. Sempre il campo in vista,
-  // qualunque sia lo stato dello slot (chiuso, occupato, da verificare, prenotato); mai uno slot in corso o finito (il server lo escluderebbe).
+  // Gli intervalli che «Segna disponibile» invia a un dato istante: lo stesso calcolo per il pulsante (render) e per il tocco. Sempre il campo in vista,
+  // qualunque sia lo stato della cella (chiusa, occupata, da verificare, prenotata); mai una cella in corso o finita (il server la escluderebbe).
   const openingAt = (now: number) => {
     const future = (startAt: string) => new Date(startAt).getTime() > now;
-    // ogni slot con inizio e fine: il server apre solo uno slot della griglia ancorata, con gli stessi orari; i ritagli non si aprono
-    const slots = new Map<string, { startAt: string; endAt?: string }>();
+    // le celle da aprire, per giorno: poi le contigue diventano un intervallo solo
+    const cells = new Map<string, { startAt: string; endAt: string; day: string }>();
     let canOpen = false;
     for (const p of selectedPicks) {
       if (!outsideDays(p) || !future(p.slot.startAt)) continue;
-      slots.set(p.slot.startAt, { startAt: p.slot.startAt, endAt: p.slot.endAt });
+      cells.set(p.slot.startAt, { startAt: p.slot.startAt, endAt: p.slot.endAt, day: localParts(p.slot.startAt, tz).date });
       if (p.state !== "open") canOpen = true;
     }
-    // giorni interi e parziali: in vista gli slot vengono dal calendario caricato, fuori vista da quelli salvati col giorno (stato ignoto, vale come non aperto)
+    // giorni interi e parziali: in vista le celle vengono dal calendario caricato, fuori vista da quelle salvate col giorno (stato ignoto, vale come non aperto)
     for (const [d, r] of selectedDays) {
-      const inside = (sl: Range) => !sl.remnant && future(sl.from) && !r.excluded.some((e) => overlaps(e, sl));
+      const inside = (sl: Range) => future(sl.from) && !r.excluded.some((e) => overlaps(e, sl));
       if (inView(d)) {
         for (const [k, sl] of grid.slotByKey) {
           if (!k.startsWith(`${d}|`) || !inside({ from: sl.startAt, to: sl.endAt })) continue;
-          slots.set(sl.startAt, { startAt: sl.startAt, endAt: sl.endAt });
+          cells.set(sl.startAt, { startAt: sl.startAt, endAt: sl.endAt, day: d });
           if (grid.states[k] !== "open") canOpen = true;
         }
       } else {
         for (const sl of r.slots) {
           if (!inside(sl)) continue;
-          // fuori vista il server risolve lo slot dall'inizio
-          slots.set(sl.from, { startAt: sl.from });
+          cells.set(sl.from, { startAt: sl.from, endAt: sl.to, day: d });
           canOpen = true;
         }
       }
     }
-    return { slots: [...slots.values()].sort((a, b) => a.startAt.localeCompare(b.startAt)), canOpen };
+    const slots: Array<{ startAt: string; endAt: string }> = [];
+    let last: { day: string; endMs: number } | null = null;
+    for (const c of [...cells.values()].sort((a, b) => a.startAt.localeCompare(b.startAt))) {
+      if (last && last.day === c.day && last.endMs === new Date(c.startAt).getTime()) slots[slots.length - 1]!.endAt = c.endAt;
+      else slots.push({ startAt: c.startAt, endAt: c.endAt });
+      last = { day: c.day, endMs: new Date(c.endAt).getTime() };
+    }
+    return { slots, canOpen };
   };
   const { canOpen } = openingAt(nowMs);
   // «Visualizza»: nessun giorno intero e slot scelti (ancora nei dati) che portano tutti alla stessa pagina: una prenotazione o un evento su più slot è una sola;
@@ -532,8 +521,6 @@ export function GestoreCalendar() {
   const qc = useQueryClient();
   // stessa chiave a un nuovo tocco dopo un errore di rete (il server rende il risultato salvato); si butta dopo ogni altra risposta
   const openKey = useRef<{ sig: string; key: string } | null>(null);
-  // il prossimo aggiornamento dei dati è effetto di un'azione del gestore (non un cambio dall'esterno): niente avviso se la selezione perde slot
-  const ownRefetch = useRef(false);
   // «Segna disponibile»: prima l'anteprima. Senza prenotazioni da annullare apre subito (nessun dialogo); con prenotazioni chiede conferma
   const opener = useMutation({
     mutationFn: async (spec: DelegationSpecInput) => {
@@ -549,13 +536,11 @@ export function GestoreCalendar() {
       if (r.kind === "confirm") return setConfirmOpen({ spec: r.spec, preview: r.preview });
       if (r.kind === "none") {
         toast(t("gestore.open.none"));
-        ownRefetch.current = true;
         void qc.invalidateQueries({ queryKey: GK.calendar });
         return focusOpen();
       }
       openKey.current = null;
       toast(openedText(r.created));
-      ownRefetch.current = true;
       void qc.invalidateQueries({ queryKey: ["gestore"], predicate: (q) => !isOpenPreviewKey(q.queryKey) });
       clearAll();
       focusTitle();
@@ -571,12 +556,12 @@ export function GestoreCalendar() {
       focusOpen();
     },
   });
-  // al tocco si ricalcola con l'ora di adesso: senza slot da aprire non parte nulla; oltre 500 si chiede di sceglierne meno
+  // al tocco si ricalcola con l'ora di adesso: senza celle da aprire non parte nulla; oltre 500 intervalli si chiede di sceglierne meno
   const openOpening = () => {
     const o = openingAt(Date.now());
     if (!field || !o.canOpen) return redraw((n) => n + 1);
     if (o.slots.length > 500) return toast(t("gestore.open.tooMany"));
-    opener.mutate({ kind: "multi", structureId: field.structureId, slots: o.slots.map(({ startAt, endAt }) => ({ fieldId: field.id, startAt, ...(endAt ? { endAt } : {}) })), overwrite: true });
+    opener.mutate({ kind: "multi", structureId: field.structureId, slots: o.slots.map(({ startAt, endAt }) => ({ fieldId: field.id, startAt, endAt })), overwrite: true });
   };
   const update = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
@@ -651,17 +636,29 @@ export function GestoreCalendar() {
   const prenotazione = params.get("prenotazione");
   if (prenotazione) return <Navigate to={`/gestore/prenotazioni/${encodeURIComponent(prenotazione)}`} replace />;
 
-  // da uno a tre blocchi scelti: una riga ciascuno («Gio 12 · 18:00–19:30») sopra il conteggio; da quattro, solo il conteggio
-  const pickedBlocks = grid.blocks.filter((b) => !b.remnant && selectedFull.has(b.key));
-  const readout =
-    pickedBlocks.length >= 1 && pickedBlocks.length <= 3
-      ? pickedBlocks.map((b) => `${grid.columns.find((c) => c.id === b.day)?.label ?? b.day} · ${hhmm((b.real ?? b).start)}–${hhmm((b.real ?? b).end)}`)
-      : [];
+  // riepilogo della selezione: giorni interi, un tratto continuo («Gio 12 · 18:00–19:30») o la durata complessiva
+  const pickedBlocks = grid.blocks.filter((b) => selectedFull.has(b.key)).sort((a, b) => a.day.localeCompare(b.day) || a.row - b.row);
+  const hasSelection = selectedPicks.length > 0 || selectedDays.size > 0;
+  const readout: string[] = [];
+  if (wholeDaysOnly) readout.push(selectedDays.size === 1 ? t("calendar.selectedDaysOne") : t("calendar.selectedDays", { n: selectedDays.size }));
+  if (pickedBlocks.length > 0 || (selectedDays.size > 0 && !wholeDaysOnly)) {
+    const first = pickedBlocks[0];
+    const last = pickedBlocks[pickedBlocks.length - 1];
+    const continuous = !!first && pickedBlocks.every((b, i) => b.day === first.day && (i === 0 || pickedBlocks[i - 1]!.row + pickedBlocks[i - 1]!.rows === b.row));
+    if (selectedDays.size === 0 && first && last && continuous) {
+      readout.push(t("calendar.selection.run", { day: grid.columns.find((c) => c.id === first.day)?.label ?? first.day, from: hhmm(first.times.start), to: hhmm(last.times.end) }));
+    } else {
+      // celle scelte (orari veri per gli eventi) più le celle rimaste dei giorni scelti
+      const dayMinutes = [...picks.values()].reduce((n, r) => n + r.slots.filter((sl) => new Date(sl.to).getTime() > nowMs && !r.excluded.some((e) => overlaps(e, sl))).reduce((m, sl) => m + Math.round((new Date(sl.to).getTime() - new Date(sl.from).getTime()) / 60_000), 0), 0);
+      const total = pickedBlocks.reduce((n, b) => n + b.times.end - b.times.start, 0) + dayMinutes;
+      readout.push(t("calendar.selection.duration", { duration: formatDuration(total) }));
+    }
+  }
 
   const rangeLabel = `${formatMonthDay(from)} – ${formatMonthDay(to)}`;
 
   return (
-    <GestoreFrame composer="default" width="wide">
+    <GestoreFrame composer={hasSelection && !desktop ? false : "default"} width="wide">
       <div className={g.calendar}>
         <section className={g.calHead}>
           <h1 ref={titleRef} tabIndex={-1} className={page.title}>{t("gestore.calendar.title")}</h1>
@@ -715,7 +712,7 @@ export function GestoreCalendar() {
                 {t("err.generic")}
               </p>
             ) : (
-              <CalendarAxis
+              <CalendarCells
                 columns={grid.columns}
                 blocks={grid.blocks}
                 extent={grid.extent}
@@ -732,35 +729,30 @@ export function GestoreCalendar() {
           </div>
         </div>
 
-        <div className={g.calSide}>
-          <div className={g.stack}>
-            {/* aperti o chiusi, sono tutti slot selezionati; con soli giorni interi la riga compare solo se ci sono anche slot scelti a parte */}
-            {readout.map((line) => (
-              <p key={line} className={page.lede}>{line}</p>
-            ))}
-            {(selectedPicks.length + daySlots > 0 || !wholeDaysOnly) && <p className={page.lede}>{t("calendar.selected", { n: selectedPicks.length + daySlots })}</p>}
-            {wholeDaysOnly && <p className={page.lede}>{selectedDays.size === 1 ? t("calendar.selectedDaysOne") : t("calendar.selectedDays", { n: selectedDays.size })}</p>}
-            <p className={page.lede}>{t(anyDayInView ? "calendar.hintExclude" : "calendar.hintWeek")}</p>
-            <ActionButton id={OPEN_BUTTON_ID} disabled={!canOpen || opener.isPending} onClick={openOpening}>
-              {t("action.segna-aperto")}
-            </ActionButton>
-            <ActionButton variant="secondary" disabled={selectedSlots.length === 0} onClick={() => setExternal(selectedSlots)}>
-              {t("action.registra-occupazione-esterna")}
-            </ActionButton>
-            <ActionButton variant="secondary" disabled={!canClose} onClick={openClosing}>
-              {t("action.segna-chiuso")}
-            </ActionButton>
-            {viewHref && (
-              <ActionButton variant="secondary" to={viewHref}>
-                {t("action.visualizza")}
+        <div className={g.calAside}>
+          {hasSelection && (
+            <SelectionBar
+              lines={readout}
+              openId={OPEN_BUTTON_ID}
+              canOpen={canOpen}
+              opening={opener.isPending}
+              onOpen={openOpening}
+              canClose={canClose}
+              onClose={openClosing}
+              canExternal={selectedSlots.length > 0}
+              onExternal={() => setExternal(selectedSlots)}
+              viewHref={viewHref}
+              onClear={clearAll}
+            />
+          )}
+
+          <div className={g.calSide}>
+            <div className={g.stack}>
+              <p className={page.lede}>{t(anyDayInView ? "calendar.hintExclude" : "calendar.hintWeek")}</p>
+              <ActionButton variant="tertiary" to="/gestore/calendario/ricorrenza">
+                {t("action.nuova-ricorrenza")}
               </ActionButton>
-            )}
-            <ActionButton variant="tertiary" disabled={selectedFull.size === 0 && selectedDays.size === 0} onClick={clearAll}>
-              {t("action.annulla-selezione")}
-            </ActionButton>
-            <ActionButton variant="tertiary" to="/gestore/calendario/ricorrenza">
-              {t("action.nuova-ricorrenza")}
-            </ActionButton>
+            </div>
           </div>
         </div>
       </div>

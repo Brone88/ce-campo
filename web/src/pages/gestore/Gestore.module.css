@@ -213,6 +213,10 @@
 }
 
 /* Calendario: ogni blocco porta i propri spazi, senza dipendere da `.content > * + *` di Screen né dall'ordine dei file. */
+.calAside {
+  display: contents;
+}
+
 .calDetail,
 .calSide {
   margin-top: var(--space-4);
@@ -266,17 +270,21 @@
       grid-column: 1 / -1;
     }
 
-    .calendar > .calMain,
-    .calendar > .calSide {
+    .calendar > .calMain {
+      grid-column: 1;
       margin-top: 0;
     }
 
-    .calendar > .calMain {
-      grid-column: 1;
+    /* colonna a destra: barra della selezione e «.calSide» restano uniti e in vista */
+    .calendar > .calAside {
+      display: block;
+      grid-column: 2;
+      position: sticky;
+      top: 0;
     }
 
-    .calendar > .calSide {
-      grid-column: 2;
+    .calSide {
+      margin-top: 0;
     }
 
     .board {

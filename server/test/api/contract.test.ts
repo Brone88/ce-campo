@@ -156,7 +156,7 @@ describe("typed client against the real API", () => {
       // Trello #117: gli orari di gioco e nessun ritaglio su un giorno senza ancore
       expect(cal).toMatchObject({ openingTime: "14:00", closingTime: "23:00" });
       expect(cal.slots).toHaveLength(18); // mezz'ore
-      expect(cal.slots.some((x) => x.remnant)).toBe(false);
+      expect(cal.slots.every((x) => !("remnant" in x))).toBe(true);
       // Trello #103: «Segna aperto» (stesse rotte della delega) con i campi nuovi; le deleghe non esistono piu'
       const prev = await g.gestore.previewDelegation({ kind: "single", fieldId: f.id, startAt: cal.slots[0]!.startAt, overwrite: true });
       expect(prev.included).toBe(3); // una partita = tre mezz'ore

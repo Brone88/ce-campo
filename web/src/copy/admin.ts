@@ -295,8 +295,8 @@ export const adminCopy = {
   "adm.av.colVersion": "Versione", // TODO(copy:adm)
   "adm.av.colBooking": "Prenotazione", // TODO(copy:adm)
   "adm.av.detail": "Dettaglio delle finestre", // TODO(copy:adm)
-  "adm.av.noteTitle": "Uno slot sconosciuto resta sconosciuto",
-  "adm.av.noteBody": "Anche uno slot segnalato libero può essere assegnato nel frattempo dalla struttura.",
+  "adm.av.noteTitle": "Un orario sconosciuto resta sconosciuto",
+  "adm.av.noteBody": "Anche un orario segnalato libero può essere assegnato nel frattempo dalla struttura.",
   "adm.av.small": "Vista in sola consultazione. Nessuna azione per dichiarare arbitrariamente libero un campo.",
   "adm.av.UNKNOWN": "Sconosciuto",
   "adm.av.CHECKING": "Verifica in corso",

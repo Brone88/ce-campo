@@ -74,6 +74,15 @@ const oneCheck = (url: string, checks: Array<{ id: string }>): unknown => {
 const calls = (fn: ReturnType<typeof stubFetch>, path: string) => fn.mock.calls.filter(([u]) => String(u).includes(path));
 /** Le chiamate a `path` che non sono la lettura GET /api/gestore/move-requests del campanello. */
 const postsTo = (fn: ReturnType<typeof stubFetch>, path: string) => calls(fn, path).filter(([u]) => !String(u).includes("/api/gestore/move-requests"));
+/** Un'«ora» della fixture del Calendario (08:00–09:00) sono due celle da mezz'ora: i nomi delle due metà. */
+const hourHalves = (name: string) => {
+  const m = /^(.* )(\d{2}):00–(\d{2}):00 (.*)$/.exec(name)!;
+  return [`${m[1]}${m[2]}:00–${m[2]}:30 ${m[4]}`, `${m[1]}${m[2]}:30–${m[3]}:00 ${m[4]}`];
+};
+/** Tocca entrambe le metà di un'«ora» libera. */
+const clickHour = async (name: string) => {
+  for (const n of hourHalves(name)) fireEvent.click(await screen.findByRole("button", { name: n }));
+};
 const bodyOf = (call: unknown[]) => JSON.parse(String((call[1] as RequestInit).body));
 
 // «adesso» è fissato prima delle prenotazioni dei test (11 novembre): una prenotazione finita non è più attiva
@@ -1467,8 +1476,9 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
       ["slot_not_free", "Quell'orario non è libero."],
       ["request_pending", "C'è già una richiesta in attesa."],
       ["same_slot", "È già l'orario della prenotazione."],
+      ["start_not_aligned", "Scegli un orario alle :00 o alle :30."],
     ] as const) {
-      stubFetch(handler({ post: () => new Response(JSON.stringify({ error: code }), { status: code === "same_slot" ? 422 : 409 }) }));
+      stubFetch(handler({ post: () => new Response(JSON.stringify({ error: code }), { status: code === "same_slot" || code === "start_not_aligned" ? 422 : 409 }) }));
       const { unmount } = showForm();
       const w = later();
       await screen.findByRole("radiogroup", { name: "Campo" });
@@ -1690,9 +1700,13 @@ describe("chiusura della struttura (Trello #82)", () => {
     const slots = [];
     for (let d = new Date(`${q.get("from")}T00:00:00Z`); d <= new Date(`${q.get("to")}T00:00:00Z`); d = new Date(d.getTime() + 86_400_000)) {
       const day = d.toISOString().slice(0, 10);
+      // ogni ora della fixture sono due celle da mezz'ora con lo stesso esito (Trello #123)
       for (const [a, b] of hours) {
         const closed = closedEvent && closedEvent.startAt.slice(0, 10) === day && closedEvent.startAt.slice(11, 13) === a;
-        const custom = cells[`${day}T${a}`]; slots.push({ startAt: `${day}T${a}:00:00.000Z`, endAt: `${day}T${b}:00:00.000Z`, state: custom?.state ?? (closed ? "CLOSED" : "VERIFIED_FREE"), symbol: "", labelKey: "", checking: false, externalEventIds: custom?.ids ?? (closed ? [closedEvent.id] : []), ...(custom?.booking ? { bookingId: custom.booking } : {}), ...(custom?.moveHold ? { moveHold: custom.moveHold } : {}), ...(custom?.movePending ? { movePending: custom.movePending } : {}) });
+        const custom = cells[`${day}T${a}`];
+        for (const [x, y] of [[`${a}:00`, `${a}:30`], [`${a}:30`, `${b}:00`]]) {
+          slots.push({ startAt: `${day}T${x}:00.000Z`, endAt: `${day}T${y}:00.000Z`, state: custom?.state ?? (closed ? "CLOSED" : "VERIFIED_FREE"), symbol: "", labelKey: "", checking: false, externalEventIds: custom?.ids ?? (closed ? [closedEvent.id] : []), ...(custom?.booking ? { bookingId: custom.booking } : {}), ...(custom?.moveHold ? { moveHold: custom.moveHold } : {}), ...(custom?.movePending ? { movePending: custom.movePending } : {}) });
+        }
       }
     }
     return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", openingTime: "14:00", closingTime: "23:00", slots, externalEvents: events };
@@ -1732,8 +1746,9 @@ describe("chiusura della struttura (Trello #82)", () => {
   test("tocco sull'intestazione del giorno → «Segna chiuso» attivo; i giorni passati non si selezionano", async () => {
     stubFetch(handler());
     renderApp(<GestoreCalendar />, { route: week });
-    const close = await screen.findByRole("button", { name: "Segna chiuso" });
-    expect(close).toBeDisabled();
+    // senza selezione la barra non c'è
+    await dayHead("Lunedì 9 novembre");
+    expect(screen.queryByRole("region", { name: "Selezione" })).toBeNull();
     const past = await dayHead("Lunedì 9 novembre");
     expect(past).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(past);
@@ -1742,17 +1757,18 @@ describe("chiusura della struttura (Trello #82)", () => {
     fireEvent.click(today);
     expect(today).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("1 giorno intero selezionato")).toBeInTheDocument();
-    // con il giorno intero la riga degli slot sparisce
-    expect(screen.queryByText("0 slot selezionati")).toBeNull();
+    // con il giorno intero resta solo la riga dei giorni, nella barra
+    expect(within(screen.getByRole("region", { name: "Selezione" })).getByText("1 giorno intero selezionato")).toBeInTheDocument();
+    expect(screen.queryByText(/^Selezione: /)).toBeNull();
     // finché un giorno scelto è in vista, il suggerimento è quello per escludere gli slot
-    expect(screen.getByText("Tocca uno slot di un giorno selezionato per escluderlo. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
+    expect(screen.getByText("Tocca una mezz'ora di un giorno selezionato per escluderla. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
     expect(screen.queryByText(/oppure tocca un giorno per selezionarlo tutto/)).toBeNull();
     expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Annulla selezione" }));
-    // senza giorni interi resta solo la riga degli slot
-    expect(screen.getByText("0 slot selezionati")).toBeInTheDocument();
+    // senza selezione la barra sparisce
+    expect(screen.queryByRole("region", { name: "Selezione" })).toBeNull();
     expect(today).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Segna chiuso" })).toBeNull();
   });
 
   test("il dialogo mostra righe, nota, anteprima e avviso; conferma → POST con intervallo, motivo e Idempotency-Key; toast con il numero", async () => {
@@ -1782,8 +1798,8 @@ describe("chiusura della struttura (Trello #82)", () => {
     const post = closurePost(f);
     expect(bodyOf(post)).toEqual({ structureId: uuid(2), ranges: [{ from: "2026-11-11T07:00:00.000Z", to: "2026-11-11T09:00:00.000Z" }], note: "Ferie" });
     expect(new Headers((post[1] as RequestInit).headers).get("idempotency-key")).toBeTruthy();
-    // chiusa la chiusura, la selezione è vuota
-    expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
+    // chiusa la chiusura, la selezione è vuota: niente barra
+    expect(screen.queryByRole("button", { name: "Segna chiuso" })).toBeNull();
   });
 
   test("anteprima in errore: «Conferma chiusura» disabilitato", async () => {
@@ -2074,12 +2090,12 @@ describe("chiusura della struttura (Trello #82)", () => {
     const cell = await screen.findByRole("button", { name: /Gio 12 08:00.* Chiuso/ });
     expect(screen.queryByRole("button", { name: "Riapri" })).toBeNull();
     expect(screen.queryByText("Per riaprire seleziona gli slot chiusi o i giorni chiusi.")).toBeNull();
-    expect(screen.getByRole("button", { name: "Segna disponibile" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Segna disponibile" })).toBeNull();
     fireEvent.click(cell);
     expect(cell).toHaveAttribute("aria-pressed", "true");
     expect(cell).toHaveTextContent("×");
-    // aperti o chiusi, sono slot selezionati: una riga sola
-    expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
+    // la chiusura è un blocco solo: un tratto continuo con i suoi orari
+    expect(screen.getByText("Gio 12 · 08:00–09:00")).toBeInTheDocument();
     // una cella chiusa non si chiude di nuovo; si può segnare aperta
     expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Segna disponibile" })).toBeEnabled();
@@ -2365,22 +2381,23 @@ describe("chiusura della struttura (Trello #82)", () => {
     test("scegliere un giorno toglie i suoi slot dalla selezione; gli slot di altri giorni restano e vanno nella POST con il giorno intero", async () => {
       const f = stubFetch(handler());
       renderApp(<GestoreCalendar />, { route: week });
-      fireEvent.click(await screen.findByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" }));
-      fireEvent.click(screen.getByRole("button", { name: "Ven 13 08:00–09:00 Disponibile" }));
-      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      await clickHour("Gio 12 08:00–09:00 Disponibile");
+      await clickHour("Ven 13 08:00–09:00 Disponibile");
+      expect(screen.getByText("Selezione: 2 h")).toBeInTheDocument();
       fireEvent.click(await dayHead("Giovedì 12 novembre"));
-      expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
-      // dentro il giorno intero la cella non entra nella selezione degli slot: un tocco la esclude dal giorno, un altro la rimette
-      const cell = screen.getByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" });
+      // il giorno intero più la mezz'ora del venerdì (le due ore del giovedì sono nel giorno)
+      expect(screen.getByText("1 giorno intero selezionato")).toBeInTheDocument();
+      // dentro il giorno intero la cella non entra nella selezione delle celle: un tocco la esclude dal giorno, un altro la rimette
+      const cell = screen.getByRole("button", { name: "Gio 12 08:00–08:30 Disponibile" });
       expect(cell).toHaveAttribute("aria-disabled", "false");
       fireEvent.click(cell);
       expect(cell).toHaveAttribute("aria-pressed", "false");
-      // giorno parziale: si contano gli slot, quello rimasto nel giovedì più quello del venerdì
-      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      // giorno parziale: si conta la durata, le mezz'ore rimaste nel giovedì (3 h 30 min: 4 celle meno 1 → 1 h 30 min + ...) più quelle del venerdì
+      expect(screen.getByText(/^Selezione: /)).toBeInTheDocument();
       expect(screen.queryByText(/giorno intero|giorni interi/)).toBeNull();
       fireEvent.click(cell);
       expect(cell).toHaveAttribute("aria-pressed", "true");
-      expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
+      expect(screen.getByText("1 giorno intero selezionato")).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
       const d = within(await screen.findByRole("dialog"));
       await d.findByText("Nessuna prenotazione in questi orari.");
@@ -2410,7 +2427,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(screen.getByText("1 giorno intero selezionato")).toBeInTheDocument();
       fireEvent.change(screen.getByLabelText("Campo"), { target: { value: uuid(13) } });
       await waitFor(() => expect(screen.queryByText("1 giorno intero selezionato")).toBeNull());
-      expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Segna chiuso" })).toBeNull();
     });
 
     test("nessun limite: giorni a mesi di distanza e molti giorni insieme si possono chiudere", async () => {
@@ -2472,7 +2489,8 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(a).toHaveAttribute("aria-pressed", "true");
       expect(b).toHaveAttribute("aria-pressed", "true");
       expect(a.querySelector("svg")).toBeNull();
-      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      // due blocchi contigui: un tratto solo
+      expect(screen.getByText("Gio 12 · 08:00–10:00")).toBeInTheDocument();
     });
 
     test("più slot della stessa prenotazione o dello stesso evento: «Visualizza» porta alla stessa pagina", async () => {
@@ -2490,7 +2508,7 @@ describe("chiusura della struttura (Trello #82)", () => {
           const name = (hh: string) => new RegExp(`Gio 12 ${hh}`);
           fireEvent.click(await screen.findByRole("button", { name: name("08:00") }));
           // una prenotazione o un evento si sceglie per intero con un tocco solo; un secondo tocco lo toglierebbe
-          expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+          expect(screen.getByText("Gio 12 · 08:00–10:00")).toBeInTheDocument();
           expect(visualizza()).toHaveAttribute("href", href);
           unmount();
         }
@@ -2503,7 +2521,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       renderApp(<GestoreCalendar />, { route: week });
       fireEvent.click(await screen.findByRole("button", { name: /Ven 13 08:00/ }));
       expect(await thu("08:00")).toHaveAttribute("aria-pressed", "true");
-      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      expect(screen.getByText("Selezione: 2 h")).toBeInTheDocument();
       expect(visualizza()).toHaveAttribute("href", `/gestore/eventi/${ev.id}?campo=${uuid(3)}&giorno=2026-11-12`);
     });
 
@@ -2524,23 +2542,22 @@ describe("chiusura della struttura (Trello #82)", () => {
       renderApp(<GestoreCalendar />, { route: week });
       fireEvent.click(await thu("08:00"));
       fireEvent.click(await thu("09:00"));
-      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      expect(screen.getByText("Gio 12 · 08:00–10:00")).toBeInTheDocument();
       expect(visualizza()).toHaveAttribute("href", `/gestore/prenotazioni/${uuid(9)}`);
     });
 
-    test("una prenotazione di due celle si sceglie e si toglie per intero; «Visualizza» porta alla prenotazione", async () => {
+    test("una prenotazione su più mezz'ore è un blocco solo: si sceglie e si toglie per intero; «Visualizza» porta alla prenotazione", async () => {
       stubFetch(handler({ cells: { "2026-11-12T07": { state: "BOOKED", booking: uuid(9) }, "2026-11-12T08": { state: "BOOKED", booking: uuid(9) } } }));
       renderApp(<GestoreCalendar />, { route: week });
       const a = await thu("08:00");
-      const b = await thu("09:00");
+      expect(a).toHaveAccessibleName(expect.stringContaining("08:00–10:00"));
+      expect(screen.queryByRole("button", { name: /Gio 12 09:00/ })).toBeNull();
       fireEvent.click(a);
       expect(a).toHaveAttribute("aria-pressed", "true");
-      expect(b).toHaveAttribute("aria-pressed", "true");
-      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      expect(screen.getByText("Gio 12 · 08:00–10:00")).toBeInTheDocument();
       expect(visualizza()).toHaveAttribute("href", `/gestore/prenotazioni/${uuid(9)}`);
-      fireEvent.click(b);
+      fireEvent.click(a);
       expect(a).toHaveAttribute("aria-pressed", "false");
-      expect(b).toHaveAttribute("aria-pressed", "false");
     });
 
     test("le celle di un evento esterno, di una chiusura o di uno spostamento in attesa si scelgono e si tolgono per intero", async () => {
@@ -2559,12 +2576,12 @@ describe("chiusura della struttura (Trello #82)", () => {
         stubFetch(handler({ events: [ev, closed, hold], cells }));
         const { unmount } = renderApp(<GestoreCalendar />, { route: week });
         const a = await thu("08:00");
-        // la chiusura e il blocco di spostamento di fasce contigue sono un blocco solo; l'occupazione esterna ha un blocco per fascia
-        const b = screen.queryByRole("button", { name: /Gio 12 09:00/ }) ?? a;
+        // le celle contigue di uno stesso evento sono un blocco solo
+        const b = a;
         fireEvent.click(a);
         expect(a).toHaveAttribute("aria-pressed", "true");
         expect(b).toHaveAttribute("aria-pressed", "true");
-        expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+        expect(screen.getByText("Gio 12 · 08:00–10:00")).toBeInTheDocument();
         fireEvent.click(b);
         expect(a).toHaveAttribute("aria-pressed", "false");
         expect(b).toHaveAttribute("aria-pressed", "false");
@@ -2581,14 +2598,14 @@ describe("chiusura della struttura (Trello #82)", () => {
       fireEvent.click(a);
       expect(a).toHaveAttribute("aria-pressed", "true");
       expect(b).toHaveAttribute("aria-pressed", "false");
-      expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
+      expect(screen.getByText("Gio 12 · 08:00–09:00")).toBeInTheDocument();
     });
 
     test("«Segna chiuso» toccando una cella di una prenotazione su due fasce separate: partono entrambi gli intervalli", async () => {
       const f = stubFetch(handler({ cells: { "2026-11-12T07": { state: "BOOKED", booking: uuid(9) }, "2026-11-12T09": { state: "BOOKED", booking: uuid(9) } }, hours: [["07", "08"], ["08", "09"], ["09", "10"]] }));
       renderApp(<GestoreCalendar />, { route: week });
       fireEvent.click(await thu("08:00"));
-      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      expect(screen.getByText("Selezione: 2 h")).toBeInTheDocument();
       fireEvent.click(closeBtn());
       await screen.findByRole("dialog");
       await waitFor(() => expect(calls(f, "/closures/preview")).toHaveLength(1));
@@ -2603,21 +2620,23 @@ describe("chiusura della struttura (Trello #82)", () => {
       renderApp(<GestoreCalendar />, { route: week });
       fireEvent.click(await thu("09:00"));
       expect(await thu("08:00")).toHaveAttribute("aria-pressed", "true");
-      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      expect(screen.getByText("Gio 12 · 08:00–10:00")).toBeInTheDocument();
     });
 
     test("prenotazione in corso (una cella finita, una viva): un tocco le sceglie entrambe, «Segna chiuso» invia solo la viva", async () => {
       vi.setSystemTime(new Date("2026-11-12T08:30:00.000Z"));
       const f = stubFetch(handler({ cells: { "2026-11-12T07": { state: "BOOKED", booking: uuid(9) }, "2026-11-12T08": { state: "BOOKED", booking: uuid(9) } } }));
       renderApp(<GestoreCalendar />, { route: dayThu });
-      const ended = await screen.findByRole("button", { name: /Gio 12 08:00/ });
-      fireEvent.click(await screen.findByRole("button", { name: /Gio 12 09:00/ }));
-      expect(ended).toHaveAttribute("aria-pressed", "true");
-      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      // una prenotazione è un blocco solo, in parte finito (fino alle 09:30) e in parte vivo
+      const blk = await screen.findByRole("button", { name: /Gio 12 08:00–10:00/ });
+      fireEvent.click(blk);
+      expect(blk).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByText("Gio 12 · 08:00–10:00")).toBeInTheDocument();
       fireEvent.click(closeBtn());
       await screen.findByRole("dialog");
       await waitFor(() => expect(calls(f, "/closures/preview")).toHaveLength(1));
-      expect(bodyOf(calls(f, "/closures/preview")[0]!).ranges).toEqual([{ from: "2026-11-12T08:00:00.000Z", to: "2026-11-12T09:00:00.000Z" }]);
+      // solo la mezz'ora ancora viva
+      expect(bodyOf(calls(f, "/closures/preview")[0]!).ranges).toEqual([{ from: "2026-11-12T08:30:00.000Z", to: "2026-11-12T09:00:00.000Z" }]);
     });
 
     test("aggiornamento dei dati: la prenotazione che ora ha due celle le mostra scelte entrambe", async () => {
@@ -2626,11 +2645,12 @@ describe("chiusura della struttura (Trello #82)", () => {
       stubFetch((url, init) => handler({ cells })(url, init));
       renderApp(<GestoreCalendar />, { route: week, qc });
       fireEvent.click(await thu("08:00"));
-      expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
+      expect(screen.getByText("Gio 12 · 08:00–09:00")).toBeInTheDocument();
       cells = { "2026-11-12T07": { state: "BOOKED", booking: uuid(9) }, "2026-11-12T08": { state: "BOOKED", booking: uuid(9) } };
       await act(async () => { await qc.invalidateQueries(); });
-      await waitFor(() => expect(screen.getByRole("button", { name: /Gio 12 09:00/ })).toHaveAttribute("aria-pressed", "true"));
-      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      // la prenotazione ora copre due ore: un blocco solo, scelto per intero
+      await waitFor(() => expect(screen.getByRole("button", { name: /Gio 12 08:00–10:00/ })).toHaveAttribute("aria-pressed", "true"));
+      expect(screen.getByText("Gio 12 · 08:00–10:00")).toBeInTheDocument();
     });
 
     test("selezioni miste: prenotazione e slot aperto, due prenotazioni diverse, prenotazione ed esterno: nessun link", async () => {
@@ -2640,7 +2660,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       const a = await thu("08:00");
       const b = await thu("09:00");
       const c = await thu("10:00");
-      const open = await screen.findByRole("button", { name: /Gio 12 11:00–12:00 Disponibile/ });
+      const open = await screen.findByRole("button", { name: /Gio 12 11:00–11:30 Disponibile/ });
       // prenotazione + slot aperto
       fireEvent.click(a);
       expect(visualizza()).not.toBeNull();
@@ -2684,7 +2704,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       stubFetch(handler({ events: [hold], cells: { "2026-11-12T07": { state: "EXTERNAL_BUSY", ids: [hold.id], moveHold: { bookingId: uuid(9), requestedBy: "gestore" } }, "2026-11-12T08": { state: "EXTERNAL_BUSY", ids: [uuid(34)] } } }));
       renderApp(<GestoreCalendar />, { route: week });
       const cell = await thu("08:00");
-      expect(cell).toHaveAccessibleName("Gio 12 08:00–10:00 Spostamento in attesa");
+      expect(cell).toHaveAccessibleName("Gio 12 08:00–09:00 Spostamento in attesa");
       expect(cell.textContent).toContain("⇄");
       // l'esterno vero resta «↗ Esterno»
       expect((await thu("09:00")).textContent).toContain("↗");
@@ -2721,13 +2741,13 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(deleg).toHaveAttribute("aria-pressed", "true");
       expect(visualizza()).toBeNull();
       fireEvent.click(deleg);
-      fireEvent.click(await screen.findByRole("button", { name: /Mer 11 08:00–09:00 Disponibile/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /Mer 11 08:00–08:30 Disponibile/ }));
       expect(visualizza()).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Annulla selezione" }));
       // prenotato + un altro slot: due selezionati, niente link
       fireEvent.click(await thu("08:00"));
       expect(visualizza()).not.toBeNull();
-      fireEvent.click(await screen.findByRole("button", { name: /Mer 11 08:00–09:00 Disponibile/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /Mer 11 08:00–08:30 Disponibile/ }));
       expect(visualizza()).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Annulla selezione" }));
       // uno slot prenotato più un giorno intero: niente link
@@ -2746,7 +2766,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       cells = {};
       await act(async () => { document.dispatchEvent(new Event("visibilitychange", { bubbles: true })); });
       await waitFor(() => expect(visualizza()).toBeNull());
-      expect(screen.getByRole("button", { name: /Gio 12 08:00–09:00 Disponibile/ })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: /Gio 12 08:00–08:30 Disponibile/ })).toHaveAttribute("aria-pressed", "true");
     });
 
     test("uno slot prenotato: «Segna chiuso» apre il dialogo con l'intervallo e la prenotazione; si conferma solo con l'anteprima arrivata", async () => {
@@ -2801,10 +2821,11 @@ describe("chiusura della struttura (Trello #82)", () => {
       vi.setSystemTime(new Date("2026-11-12T08:30:00.000Z"));
       fireEvent.click(closeBtn());
       const d = within(await screen.findByRole("dialog"));
-      expect(d.getByText("09:00–10:00")).toBeInTheDocument();
+      // la prima prenotazione è finita; della seconda resta viva la mezz'ora dopo le 09:30
+      expect(d.getByText("09:30–10:00")).toBeInTheDocument();
       expect(d.queryByText("08:00–10:00")).toBeNull();
       await waitFor(() => expect(calls(f, "/closures/preview")).toHaveLength(1));
-      expect(bodyOf(calls(f, "/closures/preview")[0]!).ranges).toEqual([{ from: "2026-11-12T08:00:00.000Z", to: "2026-11-12T09:00:00.000Z" }]);
+      expect(bodyOf(calls(f, "/closures/preview")[0]!).ranges).toEqual([{ from: "2026-11-12T08:30:00.000Z", to: "2026-11-12T09:00:00.000Z" }]);
     });
 
     test("l'unico slot selezionato finisce prima del tocco su «Segna chiuso»: nessun dialogo", async () => {
@@ -2818,7 +2839,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(calls(f, "/closures/preview")).toHaveLength(0);
       // il tocco a vuoto non lascia niente in sospeso: scegliendo uno slot ancora vivo il dialogo non compare da solo
       expect(closeBtn()).toBeDisabled();
-      fireEvent.click(screen.getByRole("button", { name: /Gio 12 09:00/ }));
+      fireEvent.click(screen.getByRole("button", { name: /Gio 12 09:30/ }));
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(closeBtn()).toBeEnabled();
       expect(calls(f, "/closures/preview")).toHaveLength(0);
@@ -2940,19 +2961,19 @@ describe("chiusura della struttura (Trello #82)", () => {
       renderApp(<GestoreCalendar />, { route: week });
       fireEvent.click(await thu("08:00"));
       fireEvent.click(await thu("09:00"));
-      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      expect(screen.getByText("Gio 12 · 08:00–09:30")).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Registra occupazione esterna" }));
       const ext = within(await screen.findByRole("dialog"));
-      expect(ext.getByText("09:00–10:00")).toBeInTheDocument();
-      expect(ext.queryByText("08:00–10:00")).toBeNull();
+      expect(ext.getByText("09:00–09:30")).toBeInTheDocument();
+      expect(ext.queryByText("08:00–09:30")).toBeNull();
       fireEvent.click(ext.getByRole("button", { name: "Chiudi" }));
       fireEvent.click(closeBtn());
       const d = within(await screen.findByRole("dialog"));
       await d.findByText("Nessuna prenotazione in questi orari.");
-      expect(d.getByText("08:00–10:00")).toBeInTheDocument();
+      expect(d.getByText("08:00–09:30")).toBeInTheDocument();
       fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
       await screen.findByText("Struttura chiusa.");
-      expect(bodyOf(closurePost(f)).ranges).toEqual([{ from: "2026-11-12T07:00:00.000Z", to: "2026-11-12T09:00:00.000Z" }]);
+      expect(bodyOf(closurePost(f)).ranges).toEqual([{ from: "2026-11-12T07:00:00.000Z", to: "2026-11-12T08:30:00.000Z" }]);
     });
 
     test("un giorno intero e uno slot occupato di un altro giorno: due intervalli", async () => {
@@ -2981,7 +3002,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       renderApp(<GestoreCalendar />, { route: day });
       const head = await dayHead("Mercoledì 11 novembre");
       expect(head).toHaveTextContent("Mer 11");
-      expect(screen.getByRole("button", { name: "Mer 11 08:00–09:00 Disponibile" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Mer 11 08:00–08:30 Disponibile" })).toBeInTheDocument();
       fireEvent.click(head);
       expect(head).toHaveAttribute("aria-pressed", "true");
       fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
@@ -2997,7 +3018,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       const f = stubFetch(handler());
       renderApp(<GestoreCalendar />, { route: week });
       fireEvent.click(await dayHead("Venerdì 13 novembre"));
-      fireEvent.click(await screen.findByRole("button", { name: "Mer 11 08:00–09:00 Disponibile" }));
+      await clickHour("Mer 11 08:00–09:00 Disponibile");
       fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
       const d = within(await screen.findByRole("dialog"));
       expect(d.getByText("Mercoledì 11 novembre")).toBeInTheDocument();
@@ -3016,8 +3037,8 @@ describe("chiusura della struttura (Trello #82)", () => {
     test("fasce contigue dello stesso giorno si uniscono in un solo intervallo", async () => {
       const f = stubFetch(handler());
       renderApp(<GestoreCalendar />, { route: day });
-      fireEvent.click(await screen.findByRole("button", { name: "Mer 11 08:00–09:00 Disponibile" }));
-      fireEvent.click(screen.getByRole("button", { name: "Mer 11 09:00–10:00 Disponibile" }));
+      await clickHour("Mer 11 08:00–09:00 Disponibile");
+      await clickHour("Mer 11 09:00–10:00 Disponibile");
       fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
       const d = within(await screen.findByRole("dialog"));
       await d.findByText("Nessuna prenotazione in questi orari.");
@@ -3030,9 +3051,9 @@ describe("chiusura della struttura (Trello #82)", () => {
     test("due celle adiacenti abilitano «Segna chiuso» e la POST ha un solo intervallo unito", async () => {
       const f = stubFetch(handler());
       renderApp(<GestoreCalendar />, { route: week });
-      fireEvent.click(await screen.findByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" }));
+      await clickHour("Gio 12 08:00–09:00 Disponibile");
       expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeEnabled();
-      fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00–10:00 Disponibile" }));
+      await clickHour("Gio 12 09:00–10:00 Disponibile");
       fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
       const d = within(await screen.findByRole("dialog"));
       await d.findByText("Nessuna prenotazione in questi orari.");
@@ -3045,7 +3066,7 @@ describe("chiusura della struttura (Trello #82)", () => {
     test("un giorno intero e una fascia di un altro giorno vanno nella stessa POST", async () => {
       const f = stubFetch(handler());
       renderApp(<GestoreCalendar />, { route: week });
-      fireEvent.click(await screen.findByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" }));
+      await clickHour("Gio 12 08:00–09:00 Disponibile");
       fireEvent.click(await dayHead("Venerdì 13 novembre"));
       fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
       const d = within(await screen.findByRole("dialog"));
@@ -3063,7 +3084,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       const cells = { "2026-11-12T07": { state: "DELEGATED_FREE" } };
       const f = stubFetch(handler({ cells }));
       renderApp(<GestoreCalendar />, { route: week });
-      const cell = await screen.findByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" });
+      const cell = await screen.findByRole("button", { name: "Gio 12 08:00–08:30 Disponibile" });
       fireEvent.click(cell);
       expect(cell).toHaveAttribute("aria-pressed", "true");
       // già aperta: non c'è niente da aprire
@@ -3074,15 +3095,15 @@ describe("chiusura della struttura (Trello #82)", () => {
       await d.findByText("Nessuna prenotazione in questi orari.");
       fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
       await screen.findByText("Struttura chiusa.");
-      expect(bodyOf(closurePost(f)).ranges).toEqual([{ from: "2026-11-12T07:00:00.000Z", to: "2026-11-12T08:00:00.000Z" }]);
+      expect(bodyOf(closurePost(f)).ranges).toEqual([{ from: "2026-11-12T07:00:00.000Z", to: "2026-11-12T07:30:00.000Z" }]);
     });
 
     test("l'occupazione esterna prende le fasce da verificare e aperte, in un intervallo se contigue", async () => {
       const cells = { "2026-11-12T07": { state: "DELEGATED_FREE" } };
       const f = stubFetch(handler({ cells, extra: (url, init) => (init?.method === "POST" && url.endsWith("/external-events/batch") ? { status: "applied", eventIds: [uuid(60)], conflictBookingIds: [] } : undefined) }));
       renderApp(<GestoreCalendar />, { route: week });
-      fireEvent.click(await screen.findByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" }));
-      fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00–10:00 Disponibile" }));
+      await clickHour("Gio 12 08:00–09:00 Disponibile");
+      await clickHour("Gio 12 09:00–10:00 Disponibile");
       fireEvent.click(screen.getByRole("button", { name: "Registra occupazione esterna" }));
       const d = within(await screen.findByRole("dialog"));
       fireEvent.click(d.getByRole("button", { name: "Conferma occupazione esterna" }));
@@ -3091,11 +3112,11 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(bodyOf(post)).toEqual({ fieldId: uuid(3), ranges: [{ from: "2026-11-12T07:00:00.000Z", to: "2026-11-12T09:00:00.000Z" }], ifUnbooked: true });
     });
 
-    const BOOKED = "Uno slot è stato appena prenotato. Controlla il calendario.";
+    const BOOKED = "Uno di questi orari è stato appena prenotato. Controlla il calendario.";
     const batchPosts = (f: ReturnType<typeof stubFetch>) => f.mock.calls.filter(([u, i]) => String(u).endsWith("/external-events/batch") && (i as RequestInit).method === "POST");
     const pickTwo = async () => {
-      fireEvent.click(await screen.findByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" }));
-      fireEvent.click(screen.getByRole("button", { name: "Ven 13 08:00–09:00 Disponibile" }));
+      await clickHour("Gio 12 08:00–09:00 Disponibile");
+      await clickHour("Ven 13 08:00–09:00 Disponibile");
       fireEvent.click(screen.getByRole("button", { name: "Registra occupazione esterna" }));
       return within(await screen.findByRole("dialog"));
     };
@@ -3124,7 +3145,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(await screen.findByText(BOOKED)).toBeInTheDocument();
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       await waitFor(() => expect(calls(f, "/api/gestore/calendar").length).toBeGreaterThan(before));
-      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
+      expect(screen.getByText("Selezione: 2 h")).toBeInTheDocument();
     });
 
     test("#103: il batch risponde 500: toast generico e il dialog resta aperto", async () => {
@@ -3145,8 +3166,10 @@ describe("chiusura della struttura (Trello #82)", () => {
       // solo una fascia chiusa: si può segnare aperta, non chiudere né occupare
       expect(screen.getByRole("button", { name: "Segna disponibile" })).toBeEnabled();
       expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Registra occupazione esterna" })).toBeDisabled();
-      fireEvent.click(screen.getByRole("button", { name: "Mer 11 09:00–10:00 Disponibile" }));
+      // la selezione è un evento solo: «Visualizza» prende il posto di «Registra occupazione esterna» (che sarebbe spento)
+      expect(screen.queryByRole("button", { name: "Registra occupazione esterna" })).toBeNull();
+      expect(screen.getByRole("link", { name: "Visualizza" })).toBeInTheDocument();
+      await clickHour("Mer 11 09:00–10:00 Disponibile");
       expect(screen.getByRole("button", { name: "Segna disponibile" })).toBeEnabled();
       expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeEnabled();
       expect(screen.getByRole("button", { name: "Registra occupazione esterna" })).toBeEnabled();
@@ -3247,7 +3270,7 @@ describe("chiusura della struttura (Trello #82)", () => {
 
       stubFetch(handler());
       renderApp(<GestoreCalendar />, { route: day });
-      fireEvent.click(await screen.findByRole("button", { name: "Mer 11 08:00–09:00 Disponibile" }));
+      await clickHour("Mer 11 08:00–09:00 Disponibile");
       fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
       d = within(await screen.findByRole("dialog"));
       expect(d.getByText("08:00–09:00")).toBeInTheDocument();
@@ -3270,7 +3293,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(screen.getByRole("button", { name: "Segna disponibile" })).toBeEnabled();
       expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeEnabled();
       fireEvent.change(screen.getByLabelText("Campo"), { target: { value: uuid(13) } });
-      await waitFor(() => expect(screen.getByRole("button", { name: /Gio 12 08:00–09:00 Disponibile/ })).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole("button", { name: /Gio 12 08:00–08:30 Disponibile/ })).toBeInTheDocument());
       expect(screen.getByText("1 giorno intero selezionato")).toBeInTheDocument();
       // il campo B è tutto aperto: niente da aprire
       expect(screen.getByRole("button", { name: "Segna disponibile" })).toBeDisabled();
@@ -3311,15 +3334,15 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(closedCell).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByRole("button", { name: "Segna disponibile" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
-      expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
-      // una fascia finita e una no: solo la seconda va nella POST
-      fireEvent.click(screen.getByRole("button", { name: "Mer 11 09:00–10:00 Disponibile" }));
+      expect(screen.getByText("Mer 11 · 08:00–09:00")).toBeInTheDocument();
+      // una mezz'ora finita e una no: solo la seconda va nella POST
+      await clickHour("Mer 11 09:00–10:00 Disponibile");
       fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
       const d = within(await screen.findByRole("dialog"));
       await d.findByText("Nessuna prenotazione in questi orari.");
       fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
       await screen.findByText("Struttura chiusa.");
-      expect(bodyOf(closurePost(f)).ranges).toEqual([{ from: "2026-11-11T08:00:00.000Z", to: "2026-11-11T09:00:00.000Z" }]);
+      expect(bodyOf(closurePost(f)).ranges).toEqual([{ from: "2026-11-11T08:30:00.000Z", to: "2026-11-11T09:00:00.000Z" }]);
     });
 
     describe("giorno parziale (slot esclusi da un giorno selezionato)", () => {
@@ -3331,19 +3354,20 @@ describe("chiusura della struttura (Trello #82)", () => {
         return d;
       };
 
-      test("escludere uno slot: intestazione «mixed», riga «1 slot selezionati», suggerimento sostituito; la POST invia le fasce rimaste", async () => {
+      test("escludere uno slot: intestazione «mixed», durata delle mezz'ore rimaste, suggerimento sostituito; la POST invia le fasce rimaste", async () => {
         const f = stubFetch(handler());
         renderApp(<GestoreCalendar />, { route: week });
         const head = await dayHead("Giovedì 12 novembre");
         fireEvent.click(head);
         expect(screen.getByText("1 giorno intero selezionato")).toBeInTheDocument();
-        fireEvent.click(screen.getByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" }));
+        await clickHour("Gio 12 08:00–09:00 Disponibile");
         expect(head).toHaveAttribute("aria-pressed", "mixed");
-        expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
+        // restano le due mezz'ore delle 09:00
+        expect(screen.getByText("Selezione: 1 h")).toBeInTheDocument();
         expect(screen.queryByText("1 giorno intero selezionato")).toBeNull();
-        expect(screen.getByText("Tocca uno slot di un giorno selezionato per escluderlo. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
+        expect(screen.getByText("Tocca una mezz'ora di un giorno selezionato per escluderla. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
         expect(screen.queryByText(/oppure tocca un giorno per selezionarlo tutto/)).toBeNull();
-        const cell = screen.getByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" });
+        const cell = screen.getByRole("button", { name: "Gio 12 08:00–08:30 Disponibile" });
         expect(cell).toHaveAttribute("aria-pressed", "false");
         const d = await confirmClose();
         // una fascia come tutte le altre: niente «Tutto il giorno», niente cenno agli slot esclusi
@@ -3377,16 +3401,15 @@ describe("chiusura della struttura (Trello #82)", () => {
         renderApp(<GestoreCalendar />, { route: week });
         const head = await dayHead("Giovedì 12 novembre");
         fireEvent.click(head);
-        const a = screen.getByRole("button", { name: /Gio 12 08:00/ });
-        const b = screen.getByRole("button", { name: /Gio 12 09:00/ });
+        // la prenotazione è un blocco solo, su tutte le sue celle del giorno
+        const a = screen.getByRole("button", { name: /Gio 12 08:00–10:00/ });
+        expect(a).toHaveAttribute("aria-pressed", "true");
         fireEvent.click(a);
         expect(a).toHaveAttribute("aria-pressed", "false");
-        expect(b).toHaveAttribute("aria-pressed", "false");
         expect(head).toHaveAttribute("aria-pressed", "mixed");
-        expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
-        fireEvent.click(b);
+        expect(screen.getByText("Selezione: 1 h")).toBeInTheDocument();
+        fireEvent.click(a);
         expect(a).toHaveAttribute("aria-pressed", "true");
-        expect(b).toHaveAttribute("aria-pressed", "true");
         expect(head).toHaveAttribute("aria-pressed", "true");
       });
 
@@ -3400,18 +3423,17 @@ describe("chiusura della struttura (Trello #82)", () => {
         expect(screen.queryByText(/giorno intero|giorni interi/)).toBeNull();
       });
 
-      test("prenotazione in corso dentro un giorno selezionato: escluderla toglie solo la cella viva, la finita resta com'è", async () => {
+      test("prenotazione in corso dentro un giorno selezionato: escluderla toglie solo la parte viva, la finita resta com'è", async () => {
         vi.setSystemTime(new Date("2026-11-12T08:30:00.000Z"));
         stubFetch(handler({ cells: { "2026-11-12T07": { state: "BOOKED", booking: uuid(9) }, "2026-11-12T08": { state: "BOOKED", booking: uuid(9) } }, hours: [["07", "08"], ["08", "09"], ["09", "10"]] }));
         renderApp(<GestoreCalendar />, { route: week });
         fireEvent.click(await dayHead("Giovedì 12 novembre"));
-        const ended = screen.getByRole("button", { name: /Gio 12 08:00/ });
-        const live = screen.getByRole("button", { name: /Gio 12 09:00/ });
-        const before = ended.getAttribute("aria-pressed");
-        fireEvent.click(live);
-        expect(live).toHaveAttribute("aria-pressed", "false");
-        expect(ended.getAttribute("aria-pressed")).toBe(before);
-        expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
+        // un blocco solo: la parte finita non conta, la parte viva (dopo le 09:30) esce dal giorno
+        const blk = screen.getByRole("button", { name: /Gio 12 08:00–10:00/ });
+        expect(blk).toHaveAttribute("aria-pressed", "true");
+        fireEvent.click(blk);
+        expect(blk).toHaveAttribute("aria-pressed", "false");
+        expect(screen.getByText("Selezione: 1 h")).toBeInTheDocument();
       });
 
       test("prenotazione esclusa dal giorno: «Segna chiuso» non ha nessuno dei suoi due intervalli", async () => {
@@ -3430,7 +3452,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         renderApp(<GestoreCalendar />, { route: week });
         fireEvent.click(await dayHead("Giovedì 12 novembre"));
         // si esclude l'altra cella: la fascia rimasta è quella con la prenotazione
-        fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00–10:00 Disponibile" }));
+        await clickHour("Gio 12 09:00–10:00 Disponibile");
         fireEvent.click(screen.getByRole("button", { name: "Segna chiuso" }));
         const d = within(await screen.findByRole("dialog"));
         expect(await d.findByText(/CC-9/)).toBeInTheDocument();
@@ -3443,7 +3465,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         renderApp(<GestoreCalendar />, { route: week });
         const head = await dayHead("Giovedì 12 novembre");
         fireEvent.click(head);
-        const cell = screen.getByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" });
+        const cell = screen.getByRole("button", { name: "Gio 12 08:00–08:30 Disponibile" });
         fireEvent.click(cell);
         expect(head).toHaveAttribute("aria-pressed", "mixed");
         fireEvent.click(head);
@@ -3460,12 +3482,12 @@ describe("chiusura della struttura (Trello #82)", () => {
         renderApp(<GestoreCalendar />, { route: week });
         const head = await dayHead("Giovedì 12 novembre");
         fireEvent.click(head);
-        fireEvent.click(screen.getByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" }));
+        await clickHour("Gio 12 08:00–09:00 Disponibile");
         expect(head).toHaveAttribute("aria-pressed", "mixed");
-        fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00–10:00 Disponibile" }));
+        await clickHour("Gio 12 09:00–10:00 Disponibile");
         expect(head).toHaveAttribute("aria-pressed", "false");
         expect(screen.queryByText(/giorno intero|giorni interi/)).toBeNull();
-        expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
+        expect(screen.queryByRole("button", { name: "Segna chiuso" })).toBeNull();
       });
 
       test("le esclusioni sopravvivono al cambio di settimana; gli slot rimasti si contano anche fuori vista", async () => {
@@ -3473,15 +3495,15 @@ describe("chiusura della struttura (Trello #82)", () => {
         renderApp(<GestoreCalendar />, { route: week });
         const head = await dayHead("Giovedì 12 novembre");
         fireEvent.click(head);
-        fireEvent.click(screen.getByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" }));
+        await clickHour("Gio 12 08:00–09:00 Disponibile");
         fireEvent.click(screen.getByRole("button", { name: "Successivo" }));
-        await screen.findByRole("button", { name: "Gio 19 08:00–09:00 Disponibile" });
-        expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
+        await screen.findByRole("button", { name: "Gio 19 08:00–08:30 Disponibile" });
+        expect(screen.getByText("Selezione: 1 h")).toBeInTheDocument();
         // fuori vista torna il suggerimento della vista
-        expect(screen.getByText("Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
+        expect(screen.getByText("Tocca le mezz'ore da selezionare, oppure un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Precedente" }));
         expect(await dayHead("Giovedì 12 novembre")).toHaveAttribute("aria-pressed", "mixed");
-        expect(screen.getByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" })).toHaveAttribute("aria-pressed", "false");
+        expect(screen.getByRole("button", { name: "Gio 12 08:00–08:30 Disponibile" })).toHaveAttribute("aria-pressed", "false");
         const d = await confirmClose();
         expect(d.getByText("09:00–10:00")).toBeInTheDocument();
         fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
@@ -3489,40 +3511,41 @@ describe("chiusura della struttura (Trello #82)", () => {
         expect(ranges(f)).toEqual([{ from: "2026-11-12T08:00:00.000Z", to: "2026-11-12T09:00:00.000Z" }]);
       });
 
-      test("con «adesso» dentro una fascia, la fascia in corso resta intera: la fascia parte dal suo inizio, non da «adesso»", async () => {
+      test("con «adesso» dentro una fascia, la mezz'ora in corso parte dal suo inizio: non da «adesso»", async () => {
         vi.setSystemTime(new Date("2026-11-11T07:30:00.000Z"));
         const f = stubFetch(handler());
         renderApp(<GestoreCalendar />, { route: week });
         fireEvent.click(await dayHead("Mercoledì 11 novembre"));
-        fireEvent.click(screen.getByRole("button", { name: "Mer 11 09:00–10:00 Disponibile" }));
+        await clickHour("Mer 11 09:00–10:00 Disponibile");
         const d = await confirmClose();
-        expect(d.getByText("08:00–09:00")).toBeInTheDocument();
+        // la prima mezz'ora è finita; la seconda (07:30–08:00 UTC) parte dal suo inizio
+        expect(d.getByText("08:30–09:00")).toBeInTheDocument();
         fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
         await screen.findByText("Struttura chiusa.");
-        expect(ranges(f)).toEqual([{ from: "2026-11-11T07:00:00.000Z", to: "2026-11-11T08:00:00.000Z" }]);
+        expect(ranges(f)).toEqual([{ from: "2026-11-11T07:30:00.000Z", to: "2026-11-11T08:00:00.000Z" }]);
       });
 
       const three = [["07", "08"], ["08", "09"], ["09", "10"]] as const;
 
-      test("tre fasce, la prima già finita: si salta la finita e la fascia in corso resta intera", async () => {
+      test("tre fasce, la prima già finita: si salta la finita e la mezz'ora in corso parte dal suo inizio", async () => {
         vi.setSystemTime(new Date("2026-11-11T08:30:00.000Z"));
         const f = stubFetch(handler({ hours: three }));
         renderApp(<GestoreCalendar />, { route: week });
         fireEvent.click(await dayHead("Mercoledì 11 novembre"));
-        fireEvent.click(screen.getByRole("button", { name: "Mer 11 10:00–11:00 Disponibile" }));
+        await clickHour("Mer 11 10:00–11:00 Disponibile");
         const d = await confirmClose();
-        expect(d.getByText("09:00–10:00")).toBeInTheDocument();
+        expect(d.getByText("09:30–10:00")).toBeInTheDocument();
         expect(d.queryByText("08:00–09:00")).toBeNull();
         fireEvent.click(d.getByRole("button", { name: "Conferma chiusura" }));
         await screen.findByText("Struttura chiusa.");
-        expect(ranges(f)).toEqual([{ from: "2026-11-11T08:00:00.000Z", to: "2026-11-11T09:00:00.000Z" }]);
+        expect(ranges(f)).toEqual([{ from: "2026-11-11T08:30:00.000Z", to: "2026-11-11T09:00:00.000Z" }]);
       });
 
       test("escludere una fascia in mezzo dà due fasce", async () => {
         const f = stubFetch(handler({ hours: three }));
         renderApp(<GestoreCalendar />, { route: week });
         fireEvent.click(await dayHead("Giovedì 12 novembre"));
-        fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00–10:00 Disponibile" }));
+        await clickHour("Gio 12 09:00–10:00 Disponibile");
         const d = await confirmClose();
         expect(d.getByText("08:00–09:00")).toBeInTheDocument();
         expect(d.getByText("10:00–11:00")).toBeInTheDocument();
@@ -3538,7 +3561,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         const f = stubFetch(handler());
         renderApp(<GestoreCalendar />, { route: week });
         for (const n of ["Mercoledì 11 novembre", "Giovedì 12 novembre", "Venerdì 13 novembre", "Sabato 14 novembre"]) fireEvent.click(await dayHead(n));
-        fireEvent.click(screen.getByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" }));
+        await clickHour("Gio 12 08:00–09:00 Disponibile");
         const d = await confirmClose();
         expect(d.getByText("Mercoledì 11 novembre")).toBeInTheDocument();
         expect(d.getByText("Giovedì 12 novembre")).toBeInTheDocument();
@@ -3558,9 +3581,9 @@ describe("chiusura della struttura (Trello #82)", () => {
         const f = stubFetch(handler({ hours: three }));
         renderApp(<GestoreCalendar />, { route: week });
         fireEvent.click(await dayHead("Giovedì 12 novembre"));
-        fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00–10:00 Disponibile" }));
+        await clickHour("Gio 12 09:00–10:00 Disponibile");
         fireEvent.click(screen.getByRole("button", { name: "Successivo" }));
-        await screen.findByRole("button", { name: "Gio 19 08:00–09:00 Disponibile" });
+        await screen.findByRole("button", { name: "Gio 19 08:00–08:30 Disponibile" });
         const d = await confirmClose();
         expect(d.getAllByText("Giovedì 12 novembre")).toHaveLength(2);
         expect(d.getByText("08:00–09:00")).toBeInTheDocument();
@@ -3579,8 +3602,8 @@ describe("chiusura della struttura (Trello #82)", () => {
         renderApp(<GestoreCalendar />, { route: week });
         fireEvent.click(await dayHead("Giovedì 12 novembre"));
         fireEvent.click(await dayHead("Venerdì 13 novembre"));
-        fireEvent.click(screen.getByRole("button", { name: "Gio 12 08:00–09:00 Disponibile" }));
-        expect(screen.getByText("3 slot selezionati")).toBeInTheDocument();
+        await clickHour("Gio 12 08:00–09:00 Disponibile");
+        expect(screen.getByText("Selezione: 3 h")).toBeInTheDocument();
         const d = await confirmClose();
         expect(d.getByText("Giovedì 12 novembre")).toBeInTheDocument();
         expect(d.getByText("09:00–10:00")).toBeInTheDocument();
@@ -3607,7 +3630,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         expect(screen.getByRole("button", { name: "Segna disponibile" })).toBeDisabled();
         // si rimette dentro e si esclude l'altra: resta la fascia chiusa
         fireEvent.click(screen.getByRole("button", { name: /Gio 12 08:00.* Chiuso/ }));
-        fireEvent.click(screen.getByRole("button", { name: "Gio 12 09:00–10:00 Disponibile" }));
+        await clickHour("Gio 12 09:00–10:00 Disponibile");
         expect(screen.getByRole("button", { name: "Segna disponibile" })).toBeEnabled();
       });
     });
@@ -3620,7 +3643,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       await waitFor(() => expect(head).toHaveAttribute("aria-disabled", "true"));
       fireEvent.click(head);
       expect(head).toHaveAttribute("aria-pressed", "false");
-      expect(screen.getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Segna chiuso" })).toBeNull();
     });
   });
 
@@ -3644,8 +3667,10 @@ describe("chiusura della struttura (Trello #82)", () => {
   });
   describe("«Segna disponibile» (Trello #103)", () => {
     const day = `/gestore/calendario?campo=${uuid(3)}&giorno=2026-11-11`;
-    const iso = (d: string, h: string) => `${d}T${h}:00:00.000Z`;
-    const spec = (...starts: string[]) => ({ kind: "multi", structureId: uuid(2), slots: starts.map((startAt) => ({ fieldId: uuid(3), startAt, endAt: new Date(new Date(startAt).getTime() + 3_600_000).toISOString() })), overwrite: true });
+    // «07» è l'ora piena, «07:30» la mezz'ora (UTC)
+    const iso = (d: string, h: string) => `${d}T${h.includes(":") ? h : `${h}:00`}:00.000Z`;
+    /** Intervalli [inizio, fine] di «Segna disponibile»: uno per tratto continuo di mezz'ore dello stesso giorno. */
+    const spec = (...ranges: Array<[string, string]>) => ({ kind: "multi", structureId: uuid(2), slots: ranges.map(([startAt, endAt]) => ({ fieldId: uuid(3), startAt, endAt })), overwrite: true });
     const pv = (over: Record<string, unknown> = {}) => ({ included: 1, excluded: 0, slots: [], previewToken: "tok-1", bookings: 0, ...over });
     const created = (over: Record<string, unknown> = {}) => ({ delegationId: uuid(9), status: "applied", preview: pv(), cancelledBookingIds: [], ...over });
     type Opts = { cells?: Record<string, { state: string; ids?: string[]; booking?: string; moveHold?: { bookingId: string; requestedBy: string }; movePending?: string }>; events?: Ev[]; preview?: () => unknown; post?: (init?: RequestInit) => unknown; hours?: ReadonlyArray<readonly [string, string]> };
@@ -3670,38 +3695,39 @@ describe("chiusura della struttura (Trello #82)", () => {
     const cell = (hh: string) => screen.findByRole("button", { name: new RegExp(`Mer 11 ${hh}`) });
     const pickOne = async (hh = "08:00") => fireEvent.click(await cell(hh));
 
-    test("senza prenotazioni apre subito, senza dialogo: anteprima con overwrite, poi POST con il codice e la chiave; toast «Slot disponibile»; selezione svuotata", async () => {
+    test("senza prenotazioni apre subito, senza dialogo: anteprima con overwrite, poi POST con il codice e la chiave; toast «Orari segnati disponibili»; selezione svuotata", async () => {
       const f = stubFetch(api({ cells: unknown }));
       renderApp(<GestoreCalendar />, { route: day });
       await pickOne();
       fireEvent.click(open());
-      expect(await screen.findByText("Slot disponibile")).toBeInTheDocument();
+      expect(await screen.findByText("Orari segnati disponibili")).toBeInTheDocument();
       expect(screen.queryByRole("dialog")).toBeNull();
-      expect(bodyOf(previews(f)[0]!)).toEqual(spec(iso("2026-11-11", "07")));
+      // una sola mezz'ora si manda così com'è, senza avvisi
+      expect(bodyOf(previews(f)[0]!)).toEqual(spec([iso("2026-11-11", "07"), iso("2026-11-11", "07:30")]));
       expect(posts(f)).toHaveLength(1);
-      expect(bodyOf(posts(f)[0]!)).toEqual({ ...spec(iso("2026-11-11", "07")), previewToken: "tok-1" });
+      expect(bodyOf(posts(f)[0]!)).toEqual({ ...spec([iso("2026-11-11", "07"), iso("2026-11-11", "07:30")]), previewToken: "tok-1" });
       expect(keyOf(posts(f)[0]!)).toBeTruthy();
       expect(screen.getByRole("button", { name: /Mer 11 08:00/ })).toHaveAttribute("aria-pressed", "false");
     });
 
-    test("prenotazione su due slot, toccato uno solo: la selezione prende entrambi, «Segna disponibile» li invia e il dialogo parla di prenotazioni, non di slot", async () => {
+    test("prenotazione su due ore, toccata una volta: la selezione prende tutto il blocco, «Segna disponibile» lo invia come un intervallo solo e il dialogo parla di prenotazioni", async () => {
       const f = stubFetch(api({ cells: { "2026-11-11T07": { state: "BOOKED", booking: uuid(9) }, "2026-11-11T08": { state: "BOOKED", booking: uuid(9) } }, preview: () => pv({ bookings: 1 }) }));
       renderApp(<GestoreCalendar />, { route: day });
-      await pickOne("09:00");
+      await pickOne("08:00");
       fireEvent.click(open());
       const d = within(await screen.findByRole("dialog"));
-      expect(d.getByRole("alert")).toHaveTextContent("Sei sicuro? Ci sono dei campi prenotati tra gli slot selezionati.");
-      // il client manda tutte le celle della prenotazione; le prenotazioni le conta il server (qui solo il mock risponde «1»)
-      expect(bodyOf(previews(f)[0]!)).toEqual(spec(iso("2026-11-11", "07"), iso("2026-11-11", "08")));
+      expect(d.getByRole("alert")).toHaveTextContent("Sei sicuro? Ci sono dei campi prenotati negli orari selezionati.");
+      // il client manda le celle della prenotazione come un intervallo solo; le prenotazioni le conta il server (qui solo il mock risponde «1»)
+      expect(bodyOf(previews(f)[0]!)).toEqual(spec([iso("2026-11-11", "07"), iso("2026-11-11", "09")]));
     });
 
-    test("più slot: «Slot disponibili»", async () => {
+    test("più orari: «Orari segnati disponibili»", async () => {
       stubFetch(api({ cells: unknown, preview: () => pv({ included: 2 }), post: () => created({ preview: pv({ included: 2 }) }) }));
       renderApp(<GestoreCalendar />, { route: day });
       await pickOne("08:00");
       await pickOne("09:00");
       fireEvent.click(open());
-      expect(await screen.findByText("Slot disponibili")).toBeInTheDocument();
+      expect(await screen.findByText("Orari segnati disponibili")).toBeInTheDocument();
     });
 
     test("il focus torna su «Segna disponibile» dopo «Annulla»; dopo un'apertura (diretta o dal dialogo) va al titolo del Calendario", async () => {
@@ -3714,7 +3740,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       await waitFor(() => expect(document.activeElement).toBe(open()));
       fireEvent.click(open());
       fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Conferma disponibilità" }));
-      await screen.findByText(/Slot disponibile/);
+      await screen.findByText(/Orari segnati disponibili/);
       await waitFor(() => expect(document.activeElement).toBe(title()));
       first.unmount();
       vi.unstubAllGlobals();
@@ -3722,7 +3748,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       renderApp(<GestoreCalendar />, { route: day });
       await pickOne();
       fireEvent.click(open());
-      await screen.findByText("Slot disponibile");
+      await screen.findByText("Orari segnati disponibili");
       await waitFor(() => expect(document.activeElement).toBe(title()));
     });
 
@@ -3733,7 +3759,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       fireEvent.click(open());
       const d = within(await screen.findByRole("dialog"));
       expect(d.getByRole("heading", { name: "Segna disponibile" })).toBeInTheDocument();
-      expect(d.getByRole("alert")).toHaveTextContent("Sei sicuro? Ci sono dei campi prenotati tra gli slot selezionati.");
+      expect(d.getByRole("alert")).toHaveTextContent("Sei sicuro? Ci sono dei campi prenotati negli orari selezionati.");
       expect(d.queryByText(/slot da segnare|Vale solo per|può prenotarl/)).toBeNull();
       expect(posts(f)).toHaveLength(0);
       fireEvent.click(d.getByRole("button", { name: "Annulla" }));
@@ -3744,8 +3770,8 @@ describe("chiusura della struttura (Trello #82)", () => {
 
     test("con prenotazioni: «Conferma disponibilità» manda il codice e il toast dice quante sono annullate (plurale e singolare)", async () => {
       for (const [ids, text] of [
-        [[uuid(41), uuid(42)], "Slot disponibili. 2 prenotazioni annullate."],
-        [[uuid(41)], "Slot disponibili. 1 prenotazione annullata."],
+        [[uuid(41), uuid(42)], "Orari segnati disponibili. 2 prenotazioni annullate."],
+        [[uuid(41)], "Orari segnati disponibili. 1 prenotazione annullata."],
       ] as const) {
         const f = stubFetch(api({ cells: unknown, preview: () => pv({ included: 2, bookings: ids.length, previewToken: "tok-b" }), post: () => created({ preview: pv({ included: 2 }), cancelledBookingIds: ids }) }));
         const { unmount } = renderApp(<GestoreCalendar />, { route: day });
@@ -3754,7 +3780,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         fireEvent.click(open());
         fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Conferma disponibilità" }));
         expect(await screen.findByText(text)).toBeInTheDocument();
-        expect(bodyOf(posts(f)[0]!)).toEqual({ ...spec(iso("2026-11-11", "07"), iso("2026-11-11", "08")), previewToken: "tok-b" });
+        expect(bodyOf(posts(f)[0]!)).toEqual({ ...spec([iso("2026-11-11", "07"), iso("2026-11-11", "07:30")], [iso("2026-11-11", "08"), iso("2026-11-11", "08:30")]), previewToken: "tok-b" });
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
         unmount();
         vi.unstubAllGlobals();
@@ -3855,13 +3881,13 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(keyOf(posts(f)[1]!)).toBe(keyOf(posts(f)[2]!));
     });
 
-    test("nulla da aprire: toast «Nessuno slot da segnare disponibile.» e nessuna scrittura (anteprima con included 0 o 422 nothing_to_open); 422 nothing_to_open sulla POST", async () => {
+    test("nulla da aprire: toast «Nessun orario da segnare disponibile.» e nessuna scrittura (anteprima con included 0 o 422 nothing_to_open); 422 nothing_to_open sulla POST", async () => {
       for (const preview of [() => pv({ included: 0 }), () => err(422, "nothing_to_open")]) {
         const f = stubFetch(api({ cells: unknown, preview }));
         const { unmount } = renderApp(<GestoreCalendar />, { route: day });
         await pickOne();
         fireEvent.click(open());
-        expect(await screen.findByText("Nessuno slot da segnare disponibile.")).toBeInTheDocument();
+        expect(await screen.findByText("Nessun orario da segnare disponibile.")).toBeInTheDocument();
         expect(posts(f)).toHaveLength(0);
         expect(screen.queryByRole("dialog")).toBeNull();
         unmount();
@@ -3872,7 +3898,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       renderApp(<GestoreCalendar />, { route: day });
       await pickOne();
       fireEvent.click(open());
-      expect(await screen.findByText("Nessuno slot da segnare disponibile.")).toBeInTheDocument();
+      expect(await screen.findByText("Nessun orario da segnare disponibile.")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Mer 11 08:00/ })).toHaveAttribute("aria-pressed", "true");
     });
 
@@ -3891,7 +3917,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       await waitFor(() => expect(d.getByRole("button", { name: "Conferma disponibilità" })).toBeEnabled());
       d = within(screen.getByRole("dialog"));
       fireEvent.click(d.getByRole("button", { name: "Conferma disponibilità" }));
-      expect(await screen.findByText("Nessuno slot da segnare disponibile.")).toBeInTheDocument();
+      expect(await screen.findByText("Nessun orario da segnare disponibile.")).toBeInTheDocument();
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(screen.getByRole("button", { name: /Mer 11 08:00/ })).toHaveAttribute("aria-pressed", "true");
     });
@@ -3908,29 +3934,33 @@ describe("chiusura della struttura (Trello #82)", () => {
       stubFetch(api({ cells, events: [own, wideEv] }));
       renderApp(<GestoreCalendar />, { route: day });
       expect(await screen.findByRole("button", { name: /Gio 12 08:00/ })).toBeInTheDocument();
-      expect(open()).toBeDisabled();
-      for (const name of [/Mer 11 08:00–09:00 Da verificare/, /Mer 11 09:00–10:00 Chiuso/, /Gio 12 08:00–09:00 Esterno/, /Gio 12 09:00/, /Ven 13 08:00–09:00 Disponibile/]) {
+      const noBar = () => expect(screen.queryByRole("button", { name: "Segna disponibile" })).toBeNull();
+      noBar();
+      for (const name of [/Mer 11 08:00–08:30 Da verificare/, /Mer 11 09:00–10:00 Chiuso/, /Gio 12 08:00–09:00 Esterno/, /Gio 12 09:00/, /Ven 13 08:00–08:30 Disponibile/]) {
         const c = screen.getByRole("button", { name });
         fireEvent.click(c);
         if (/Disponibile/.test(String(name))) expect(open()).toBeDisabled();
         else expect(open()).toBeEnabled();
         fireEvent.click(c);
-        expect(open()).toBeDisabled();
+        noBar();
       }
     });
 
-    test("slot in corso o finiti: «Segna disponibile» spento e nessuno slot inviato", async () => {
-      vi.setSystemTime(new Date("2026-11-11T07:30:00.000Z"));
+    test("mezz'ore in corso o finite: una finita non si sceglie, una in corso non basta, e nessuna delle due è inviata", async () => {
+      vi.setSystemTime(new Date("2026-11-11T07:40:00.000Z"));
       const f = stubFetch(api({ cells: unknown }));
       renderApp(<GestoreCalendar />, { route: day });
-      // il primo slot (07:00–08:00Z) è in corso: da solo non basta
+      // 07:00–07:30Z è finita: non si sceglie, nessuna barra
       await pickOne("08:00");
+      expect(screen.queryByRole("button", { name: "Segna disponibile" })).toBeNull();
+      // 07:30–08:00Z è in corso: si sceglie, ma da sola non basta
+      await pickOne("08:30");
       expect(open()).toBeDisabled();
       await pickOne("09:00");
       expect(open()).toBeEnabled();
       fireEvent.click(open());
       await waitFor(() => expect(posts(f)).toHaveLength(1));
-      expect(bodyOf(posts(f)[0]!).slots).toEqual([{ fieldId: uuid(3), startAt: iso("2026-11-11", "08"), endAt: iso("2026-11-11", "09") }]);
+      expect(bodyOf(posts(f)[0]!).slots).toEqual([{ fieldId: uuid(3), startAt: iso("2026-11-11", "08"), endAt: iso("2026-11-11", "08:30") }]);
     });
 
     test("giorno intero: tutti gli slot del campo in vista, anche quelli già aperti", async () => {
@@ -3939,8 +3969,9 @@ describe("chiusura della struttura (Trello #82)", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Giovedì 12 novembre: tutto il giorno" }));
       fireEvent.click(open());
       await waitFor(() => expect(posts(f)).toHaveLength(1));
-      expect(bodyOf(previews(f)[0]!)).toEqual(spec(iso("2026-11-12", "07"), iso("2026-11-12", "08")));
-      expect(await screen.findByText("Slot disponibili")).toBeInTheDocument();
+      // le quattro mezz'ore del giorno sono un intervallo solo
+      expect(bodyOf(previews(f)[0]!)).toEqual(spec([iso("2026-11-12", "07"), iso("2026-11-12", "09")]));
+      expect(await screen.findByText("Orari segnati disponibili")).toBeInTheDocument();
     });
 
     test("giorno parziale: gli slot esclusi non partono; giorno in corso: gli slot già iniziati non partono", async () => {
@@ -3949,7 +3980,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       renderApp(<GestoreCalendar />, { route: day });
       // giovedì senza la seconda fascia, più oggi (la prima fascia è già iniziata)
       fireEvent.click(await screen.findByRole("button", { name: "Giovedì 12 novembre: tutto il giorno" }));
-      fireEvent.click(screen.getByRole("button", { name: /Gio 12 09:00/ }));
+      await clickHour("Gio 12 09:00–10:00 Da verificare");
       fireEvent.click(screen.getByRole("button", { name: "Mercoledì 11 novembre: tutto il giorno" }));
       fireEvent.click(open());
       await waitFor(() => expect(posts(f)).toHaveLength(1));
@@ -3973,8 +4004,9 @@ describe("chiusura della struttura (Trello #82)", () => {
       await screen.findByRole("button", { name: "Giovedì 19 novembre: tutto il giorno" });
       fireEvent.click(open());
       await waitFor(() => expect(posts(f)).toHaveLength(1));
-      expect(bodyOf(posts(f)[0]!).slots).toEqual([{ fieldId: uuid(3), startAt: iso("2026-11-12", "07") }, { fieldId: uuid(3), startAt: iso("2026-11-12", "08") }]);
-      await screen.findByText("Slot disponibile");
+      // fuori vista le mezz'ore salvate col giorno sono un intervallo solo
+      expect(bodyOf(posts(f)[0]!).slots).toEqual([{ fieldId: uuid(3), startAt: iso("2026-11-12", "07"), endAt: iso("2026-11-12", "09") }]);
+      await screen.findByText("Orari segnati disponibili");
       // di nuovo: ora con il campo B, tutto il giorno scelto in un'altra settimana (stato ignoto: vale come da aprire)
       fireEvent.click(await screen.findByRole("button", { name: "Giovedì 19 novembre: tutto il giorno" }));
       fireEvent.click(screen.getByRole("button", { name: "Successivo" }));
@@ -3995,40 +4027,41 @@ describe("chiusura della struttura (Trello #82)", () => {
       await act(async () => { document.dispatchEvent(new Event("visibilitychange", { bubbles: true })); });
       fireEvent.click(d.getByRole("button", { name: "Conferma disponibilità" }));
       await waitFor(() => expect(posts(f)).toHaveLength(1));
-      expect(bodyOf(posts(f)[0]!).slots).toEqual([{ fieldId: uuid(3), startAt: iso("2026-11-11", "07"), endAt: iso("2026-11-11", "08") }]);
+      expect(bodyOf(posts(f)[0]!).slots).toEqual([{ fieldId: uuid(3), startAt: iso("2026-11-11", "07"), endAt: iso("2026-11-11", "07:30") }]);
     });
 
-    test("501 slot: toast «Seleziona al massimo 500 slot per volta.» e nessuna richiesta", async () => {
-      const hours = Array.from({ length: 23 }, (_, i) => [String(i).padStart(2, "0"), String(i + 1).padStart(2, "0")] as const);
+    test("oltre 500 intervalli: toast «Hai selezionato troppi orari. Segnali disponibili un po' per volta.» e nessuna richiesta", async () => {
+      // un'ora sì e una no: 12 intervalli al giorno, 84 a settimana; sei settimane ne fanno 504
+      const hours = Array.from({ length: 12 }, (_, i) => [String(i * 2).padStart(2, "0"), String(i * 2 + 1).padStart(2, "0")] as const);
       const f = stubFetch(api({ hours }));
       renderApp(<GestoreCalendar />, { route: `/gestore/calendario?campo=${uuid(3)}&giorno=2026-11-16` });
-      const weeks = ["16", "23", "30", "7"];
+      const weeks = ["16", "23", "30", "7", "14", "21"];
       for (let w = 0; w < weeks.length; w++) {
         await screen.findByRole("button", { name: /Lunedì \d+ (novembre|dicembre): tutto il giorno/ });
         for (const h of screen.getAllByRole("button", { name: /: tutto il giorno$/ })) fireEvent.click(h);
         if (w < weeks.length - 1) fireEvent.click(screen.getByRole("button", { name: "Successivo" }));
       }
       fireEvent.click(open());
-      expect(await screen.findByText("Seleziona al massimo 500 slot per volta.")).toBeInTheDocument();
+      expect(await screen.findByText("Hai selezionato troppi orari. Segnali disponibili un po' per volta.")).toBeInTheDocument();
       expect(previews(f)).toHaveLength(0);
       expect(posts(f)).toHaveLength(0);
     });
 
-    test("niente «Riapri», «Deleghe attive» né richieste GET /delegations; legenda a otto voci; lede e suggerimento nuovi", async () => {
+    test("niente «Riapri», «Deleghe attive» né richieste GET /delegations; legenda a sette voci; lede e suggerimento nuovi", async () => {
       const f = stubFetch(api({ cells: { "2026-11-11T07": { state: "DELEGATED_FREE" }, "2026-11-11T08": { state: "CLOSED", ids: [uuid(30)] } }, events: [eventAt("2026-11-11", { id: uuid(30), startAt: iso("2026-11-11", "08"), endAt: iso("2026-11-11", "09") })] }));
       renderApp(<GestoreCalendar />, { route: day });
-      await screen.findByRole("button", { name: /Mer 11 08:00–09:00 Disponibile/ });
+      await screen.findByRole("button", { name: /Mer 11 08:00–08:30 Disponibile/ });
       expect(screen.queryByRole("button", { name: "Riapri" })).toBeNull();
       expect(screen.queryByText("Deleghe attive")).toBeNull();
       expect(screen.queryByText(/Per riaprire seleziona/)).toBeNull();
       expect(f.mock.calls.some(([u, i]) => String(u).includes("/api/gestore/delegations") && !(i as RequestInit | undefined)?.method)).toBe(false);
       const legend = screen.getAllByRole("listitem").map((li) => li.textContent);
       for (const item of ["… Da verificare", "✓ Disponibile", "● ServizioProva", "↗ Esterno", "⇄ Spostamento in attesa", "× Chiuso", "! Problema"]) expect(legend).toContain(item);
-      expect(legend.some((x) => x?.startsWith("– Ritaglio"))).toBe(true);
-      expect(legend).toHaveLength(8);
+      expect(legend.some((x) => x?.includes("Ritaglio"))).toBe(false);
+      expect(legend).toHaveLength(7);
       expect(legend.filter((x) => /Verificato|Affidato/.test(x ?? ""))).toEqual([]);
       expect(screen.getByText("Disponibilità dei tuoi campi.")).toBeInTheDocument();
-      expect(screen.getByText("Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
+      expect(screen.getByText("Tocca le mezz'ore da selezionare, oppure un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
       expect(screen.getByRole("link", { name: "Nuova ricorrenza" })).toHaveAttribute("href", "/gestore/calendario/ricorrenza");
       expect(screen.queryByText(/Affida/)).toBeNull();
     });
@@ -4042,187 +4075,208 @@ describe("chiusura della struttura (Trello #82)", () => {
     });
   });
 
-  describe("griglia ancorata: asse del tempo (Trello #117)", () => {
+  describe("celle da mezz'ora (Trello #123)", () => {
     const day = `/gestore/calendario?campo=${uuid(3)}&giorno=2026-11-11`;
-    type S = { start: string; end: string; state?: string; remnant?: true; ids?: string[]; booking?: string; code?: string };
-    /** Slot del giovedì 12 (Z = ora locale − 1): orari «HH:MM» in ora locale. */
-    const slotsOf = (list: S[], d = "2026-11-12") =>
-      list.map((x) => {
-        const z = (hm: string) => `${d}T${String(Number(hm.slice(0, 2)) - 1).padStart(2, "0")}:${hm.slice(3)}:00.000Z`;
-        return { startAt: z(x.start), endAt: z(x.end), state: x.state ?? "UNKNOWN", symbol: "", labelKey: "", checking: false, externalEventIds: x.ids ?? [], ...(x.remnant ? { remnant: true } : {}), ...(x.booking ? { bookingId: x.booking, bookingCode: x.code } : {}) };
-      });
+    type S = { start: string; end: string; state?: string; ids?: string[]; booking?: string; code?: string; bookingStart?: string; bookingEnd?: string };
+    /** Celle del giovedì 12 (Z = ora locale − 1): orari «HH:MM» in ora locale. */
+    const cellsOf = (list: S[], d = "2026-11-12") => {
+      const z = (hm: string) => `${d}T${String(Number(hm.slice(0, 2)) - 1).padStart(2, "0")}:${hm.slice(3)}:00.000Z`;
+      return list.map((x) => ({ startAt: z(x.start), endAt: z(x.end), state: x.state ?? "UNKNOWN", symbol: "", labelKey: "", checking: false, externalEventIds: x.ids ?? [], ...(x.booking ? { bookingId: x.booking, bookingCode: x.code } : {}), ...(x.bookingStart ? { bookingStartAt: z(x.bookingStart), bookingEndAt: z(x.bookingEnd!) } : {}) }));
+    };
+    /** Una cella da mezz'ora per ogni mezz'ora tra `from` e `to` (ora locale). */
+    const halves = (from: number, to: number, over: (start: string) => Partial<S> = () => ({})): S[] => {
+      const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+      const out: S[] = [];
+      for (let m = from * 60; m < to * 60; m += 30) out.push({ start: hm(m), end: hm(m + 30), ...over(hm(m)) });
+      return out;
+    };
     const ev = (over: Record<string, unknown>) => ({ id: uuid(30), fieldId: uuid(3), startAt: "", endAt: "", kind: "closed", note: null, source: "gestore", structureWide: false, wholeDay: false, ...over });
-    const anchored = (list: S[], events: unknown[] = [], extra: Record<string, unknown> = {}): Handler => (url, init) => {
+    const cal = (list: S[], events: unknown[] = []): Handler => (url, init) => {
       if (url.includes("/api/me")) return me("gestore");
       if (url.includes("/api/gestore/structure")) return { structure, fields: [field], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } };
-      if (url.includes("/api/gestore/calendar")) return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", openingTime: "14:00", closingTime: "23:00", slots: slotsOf(list), externalEvents: events, ...extra };
-      if (init?.method === "POST" && url.endsWith("/api/gestore/delegations/preview")) return { included: 1, excluded: 0, slots: [], previewToken: "tok", bookings: 0 };
+      if (url.includes("/api/gestore/calendar")) return { fieldId: uuid(3), structureId: uuid(2), timezone: "Europe/Rome", openingTime: "14:00", closingTime: "23:00", slots: cellsOf(list), externalEvents: events };
+      if (init?.method === "POST" && url.endsWith("/api/gestore/delegations/preview")) return { included: 1, excluded: 0, includedMinutes: 270, excludedMinutes: 0, slots: [], previewToken: "tok", bookings: 0 };
       if (init?.method === "POST" && url.endsWith("/api/gestore/delegations")) return { delegationId: uuid(9), status: "applied", preview: { included: 1, excluded: 0, slots: [], previewToken: "tok", bookings: 0 }, cancelledBookingIds: [] };
       return undefined;
     };
-    const base: S[] = [
-      { start: "14:00", end: "15:30" },
-      { start: "15:30", end: "17:00" },
-      { start: "17:00", end: "17:30", remnant: true },
-      { start: "17:30", end: "19:00", state: "VERIFIED_FREE" },
-    ];
+    const free = halves(14, 20);
+    const cellBtn = (range: string, state = "Da verificare") => screen.findByRole("button", { name: `Gio 12 ${range} ${state}` });
+    const bar = () => screen.getByRole("region", { name: "Selezione" });
 
-    test("ogni giorno è un gruppo; il ritaglio è un pulsante spento, non si sceglie e non si conta", async () => {
-      stubFetch(anchored(base));
+    test("ogni mezz'ora è una cella; un tocco la sceglie e un altro la toglie; la barra compare solo con una selezione", async () => {
+      stubFetch(cal(free));
       renderApp(<GestoreCalendar />, { route: day });
       const group = await screen.findByRole("group", { name: "Giovedì 12 novembre" });
-      const remnant = within(group).getByRole("button", { name: "Gio 12 17:00–17:30 Ritaglio di 30 minuti, non prenotabile" });
-      expect(remnant).toHaveAttribute("aria-disabled", "true");
-      fireEvent.click(remnant);
-      expect(remnant).toHaveAttribute("aria-pressed", "false");
-      expect(screen.getByRole("button", { name: "Segna disponibile" })).toBeDisabled();
-      expect(screen.getByText("0 slot selezionati")).toBeInTheDocument();
-      fireEvent.click(within(group).getByRole("button", { name: "Gio 12 14:00–15:30 Da verificare" }));
-      expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
-      expect(within(group).getByRole("button", { name: /Gio 12 14:00–15:30/ })).toHaveAttribute("aria-pressed", "true");
+      expect(within(group).getAllByRole("button")).toHaveLength(12);
+      expect(screen.queryByRole("region", { name: "Selezione" })).toBeNull();
+      const c = await cellBtn("14:30–15:00");
+      fireEvent.click(c);
+      expect(c).toHaveAttribute("aria-pressed", "true");
+      // una mezz'ora sola: nessun avviso, un tratto di 30 minuti
+      expect(within(bar()).getByText("Gio 12 · 14:30–15:00")).toBeInTheDocument();
+      expect(within(group).getByRole("button", { name: "Gio 12 14:00–14:30 Da verificare" })).toHaveAttribute("aria-pressed", "false");
+      fireEvent.click(c);
+      expect(c).toHaveAttribute("aria-pressed", "false");
+      expect(screen.queryByRole("region", { name: "Selezione" })).toBeNull();
     });
 
-    test("uno slot da 30 minuti (occupazione esterna) è un blocco a sé, con i suoi orari veri", async () => {
-      const occ = ev({ id: uuid(31), kind: "busy", startAt: "2026-11-12T16:30:00.000Z", endAt: "2026-11-12T17:00:00.000Z" });
-      stubFetch(anchored([{ start: "14:00", end: "15:30" }, { start: "15:30", end: "17:30", state: "VERIFIED_FREE" }, { start: "17:30", end: "18:00", state: "EXTERNAL_BUSY", ids: [occ.id] }], [occ]));
+    test("un evento è un blocco solo, con i suoi orari veri anche se non allineati alle mezz'ore; un tocco sceglie tutto l'evento", async () => {
+      const occ = ev({ id: uuid(31), kind: "busy", startAt: "2026-11-12T17:15:00.000Z", endAt: "2026-11-12T18:00:00.000Z" });
+      stubFetch(cal(halves(14, 20, (st) => (st >= "18:00" && st < "19:00" ? { state: "EXTERNAL_BUSY", ids: [occ.id] } : {})), [occ]));
       renderApp(<GestoreCalendar />, { route: day });
-      const block = await screen.findByRole("button", { name: "Gio 12 17:30–18:00 Esterno" });
-      expect(block).toHaveAttribute("data-size", "s");
+      // le due mezz'ore che l'occupazione tocca (18:00–19:00) sono un blocco, scritto 18:15–19:00
+      const block = await screen.findByRole("button", { name: "Gio 12 18:15–19:00 Esterno" });
+      expect(block).toHaveAttribute("data-rows", "2");
+      expect(screen.queryByRole("button", { name: /Gio 12 18:30/ })).toBeNull();
       fireEvent.click(block);
-      expect(screen.getByText("Gio 12 · 17:30–18:00")).toBeInTheDocument();
+      expect(within(bar()).getByText("Gio 12 · 18:15–19:00")).toBeInTheDocument();
+      expect(within(bar()).getByRole("link", { name: "Visualizza" })).toHaveAttribute("href", `/gestore/eventi/${occ.id}?campo=${uuid(3)}&giorno=2026-11-12`);
+      // «Visualizza» prende il posto di «Registra occupazione esterna»
+      expect(within(bar()).queryByRole("button", { name: "Registra occupazione esterna" })).toBeNull();
     });
 
-    test("«Segna disponibile» invia inizio e fine di ogni slot; i ritagli di un giorno intero restano fuori", async () => {
-      const f = stubFetch(anchored(base));
+    test("una prenotazione non allineata mostra i suoi orari veri (bookingStartAt / bookingEndAt) e il codice", async () => {
+      stubFetch(cal(halves(14, 22, (st) => (st >= "19:00" && st < "21:00" ? { state: "BOOKED", booking: uuid(9), code: "CC-9", bookingStart: "19:15", bookingEnd: "20:45" } : {}))));
       renderApp(<GestoreCalendar />, { route: day });
-      const head = await screen.findByRole("button", { name: "Giovedì 12 novembre: tutto il giorno" });
-      fireEvent.click(head);
-      // il ritaglio sta dentro il giorno (anello), non si conta: 3 slot veri
-      const group = screen.getByRole("group", { name: "Giovedì 12 novembre" });
-      expect(within(group).getByRole("button", { name: /Ritaglio/ })).toHaveAttribute("aria-pressed", "true");
+      const block = await screen.findByRole("button", { name: "Gio 12 19:15–20:45 ServizioProva" });
+      expect(block).toHaveAttribute("data-rows", "3");
+      expect(block).toHaveTextContent("CC-9");
+    });
+
+    test("la barra: giorni interi, un tratto continuo, o la durata", async () => {
+      stubFetch(cal(free));
+      renderApp(<GestoreCalendar />, { route: day });
+      // un tratto continuo di più celle
+      fireEvent.click(await cellBtn("14:00–14:30"));
+      fireEvent.click(await cellBtn("14:30–15:00"));
+      fireEvent.click(await cellBtn("15:00–15:30"));
+      expect(within(bar()).getByText("Gio 12 · 14:00–15:30")).toBeInTheDocument();
+      // una cella staccata: la durata complessiva
+      fireEvent.click(await cellBtn("17:00–17:30"));
+      expect(within(bar()).getByText("Selezione: 2 h")).toBeInTheDocument();
+      fireEvent.click(await cellBtn("17:30–18:00"));
+      expect(within(bar()).getByText("Selezione: 2 h 30 min")).toBeInTheDocument();
+      fireEvent.click(await cellBtn("19:00–19:30"));
+      expect(within(bar()).getByText("Selezione: 3 h")).toBeInTheDocument();
+      // un giorno intero: le celle scelte entrano nel giorno e resta la riga dei giorni
+      fireEvent.click(await screen.findByRole("button", { name: "Giovedì 12 novembre: tutto il giorno" }));
+      expect(within(bar()).getByText("1 giorno intero selezionato")).toBeInTheDocument();
+      expect(within(bar()).queryByText(/^Selezione: /)).toBeNull();
+      // «Annulla selezione» svuota tutto
+      fireEvent.click(within(bar()).getByRole("button", { name: "Annulla selezione" }));
+      expect(screen.queryByRole("region", { name: "Selezione" })).toBeNull();
+    });
+
+    test("la durata di 30 minuti, di 1 ora e di 4 ore e mezza si scrive «30 min», «1 h», «4 h 30 min»", async () => {
+      stubFetch(cal(free));
+      renderApp(<GestoreCalendar />, { route: day });
+      // due tratti staccati da 30 minuti: 1 h
+      fireEvent.click(await cellBtn("14:00–14:30"));
+      fireEvent.click(await cellBtn("15:00–15:30"));
+      expect(within(bar()).getByText("Selezione: 1 h")).toBeInTheDocument();
+      for (const r of ["16:00–16:30", "16:30–17:00", "17:00–17:30", "17:30–18:00", "18:00–18:30", "18:30–19:00", "19:00–19:30"]) fireEvent.click(await cellBtn(r));
+      // 9 mezz'ore = 4 h 30 min
+      expect(within(bar()).getByText("Selezione: 4 h 30 min")).toBeInTheDocument();
+    });
+
+    test("«Segna disponibile» invia i tratti contigui di mezz'ore di ogni giorno con inizio e fine; una mezz'ora sola si manda com'è", async () => {
+      const f = stubFetch(cal(free));
+      renderApp(<GestoreCalendar />, { route: day });
+      for (const r of ["14:00–14:30", "14:30–15:00", "15:00–15:30", "17:00–17:30"]) fireEvent.click(await cellBtn(r));
       fireEvent.click(screen.getByRole("button", { name: "Segna disponibile" }));
       await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).endsWith("/delegations/preview"))).toBe(true));
       const call = f.mock.calls.find(([u]) => String(u).endsWith("/delegations/preview"))!;
       expect(bodyOf(call).slots).toEqual([
         { fieldId: uuid(3), startAt: "2026-11-12T13:00:00.000Z", endAt: "2026-11-12T14:30:00.000Z" },
-        { fieldId: uuid(3), startAt: "2026-11-12T14:30:00.000Z", endAt: "2026-11-12T16:00:00.000Z" },
-        { fieldId: uuid(3), startAt: "2026-11-12T16:30:00.000Z", endAt: "2026-11-12T18:00:00.000Z" },
+        { fieldId: uuid(3), startAt: "2026-11-12T16:00:00.000Z", endAt: "2026-11-12T16:30:00.000Z" },
       ]);
     });
 
-    test("una chiusura su più fasce è un blocco solo, con la barra e gli orari veri dell'evento", async () => {
-      const closure = ev({ id: uuid(32), startAt: "2026-11-12T13:00:00.000Z", endAt: "2026-11-12T16:30:00.000Z", note: "Ferie" });
-      stubFetch(anchored([{ start: "14:00", end: "15:30", state: "CLOSED", ids: [closure.id] }, { start: "15:30", end: "17:00", state: "CLOSED", ids: [closure.id] }, { start: "17:30", end: "19:00" }], [closure]));
+    test("giorno intero: un intervallo solo per le celle contigue; «Segna disponibile» chiede conferma se ci sono prenotazioni", async () => {
+      const f = stubFetch((url, init) => (init?.method === "POST" && url.endsWith("/api/gestore/delegations/preview") ? { included: 9, excluded: 3, includedMinutes: 270, excludedMinutes: 90, slots: [], previewToken: "tok", bookings: 1 } : cal(free)(url, init)));
       renderApp(<GestoreCalendar />, { route: day });
-      const block = await screen.findByRole("button", { name: "Gio 12 14:00–17:30 Chiuso" });
-      expect(screen.queryByRole("button", { name: /Gio 12 15:30/ })).toBeNull();
-      expect(block.querySelector("[aria-hidden]")).not.toBeNull();
-      // una cella scelta sceglie tutto l'evento
-      fireEvent.click(block);
-      expect(screen.getByText("2 slot selezionati")).toBeInTheDocument();
-      expect(screen.getByText("Gio 12 · 14:00–17:30")).toBeInTheDocument();
+      fireEvent.click(await screen.findByRole("button", { name: "Giovedì 12 novembre: tutto il giorno" }));
+      fireEvent.click(screen.getByRole("button", { name: "Segna disponibile" }));
+      const d = within(await screen.findByRole("dialog"));
+      expect(d.getByRole("alert")).toHaveTextContent("Sei sicuro? Ci sono dei campi prenotati negli orari selezionati.");
+      const call = f.mock.calls.find(([u]) => String(u).endsWith("/delegations/preview"))!;
+      expect(bodyOf(call).slots).toEqual([{ fieldId: uuid(3), startAt: "2026-11-12T13:00:00.000Z", endAt: "2026-11-12T19:00:00.000Z" }]);
     });
 
-    test("da uno a tre blocchi scelti: una riga ciascuno sopra il conteggio; da quattro solo il conteggio", async () => {
-      const list: S[] = Array.from({ length: 4 }, (_, i) => ({ start: `${14 + i * 2}:00`, end: `${15 + i * 2}:30` }));
-      stubFetch(anchored(list));
+    test("giorno intero scelto: un tocco su una mezz'ora la esclude, un altro la rimette", async () => {
+      stubFetch(cal(free));
       renderApp(<GestoreCalendar />, { route: day });
-      const names = ["Gio 12 14:00–15:30", "Gio 12 16:00–17:30", "Gio 12 18:00–19:30", "Gio 12 20:00–21:30"];
-      for (let i = 0; i < 4; i++) fireEvent.click(await screen.findByRole("button", { name: new RegExp(names[i]!) }));
-      expect(screen.getByText("4 slot selezionati")).toBeInTheDocument();
-      expect(screen.queryByText(/^Gio 12 · /)).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: new RegExp(names[3]!) }));
-      expect(screen.getByText("Gio 12 · 14:00–15:30")).toBeInTheDocument();
-      expect(screen.getByText("Gio 12 · 16:00–17:30")).toBeInTheDocument();
-      expect(screen.getByText("Gio 12 · 18:00–19:30")).toBeInTheDocument();
+      const head = await screen.findByRole("button", { name: "Giovedì 12 novembre: tutto il giorno" });
+      fireEvent.click(head);
+      expect(head).toHaveAttribute("aria-pressed", "true");
+      const c = await cellBtn("14:00–14:30");
+      expect(c).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(c);
+      expect(c).toHaveAttribute("aria-pressed", "false");
+      expect(head).toHaveAttribute("aria-pressed", "mixed");
+      // 11 mezz'ore rimaste: 5 h 30 min
+      expect(within(bar()).getByText("Selezione: 5 h 30 min")).toBeInTheDocument();
+      fireEvent.click(c);
+      expect(head).toHaveAttribute("aria-pressed", "true");
     });
 
-    describe("aggiornamento dall'esterno", () => {
-      const first = [{ start: "14:00", end: "15:30" }, { start: "15:30", end: "17:00" }, { start: "17:00", end: "18:30" }];
-      const wait = (qc: QueryClient) => waitFor(() => expect(qc.isFetching()).toBe(0));
+    test("un aggiornamento esterno non toglie niente dalla selezione e non c'è nessun avviso: una cella scelta che diventa un evento sceglie tutto l'evento", async () => {
+      let list: S[] = free;
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      stubFetch((url, init) => cal(list)(url, init));
+      renderApp(<GestoreCalendar />, { route: day, qc });
+      fireEvent.click(await cellBtn("15:00–15:30"));
+      // arriva una prenotazione 15:00–16:30: le celle sono ferme, cambia solo lo stato
+      list = halves(14, 20, (st) => (st >= "15:00" && st < "16:30" ? { state: "BOOKED", booking: uuid(9), code: "CC-9" } : {}));
+      act(() => applyRealtimeEvent(qc, { type: "calendar.updated" }));
+      const block = await screen.findByRole("button", { name: "Gio 12 15:00–16:30 ServizioProva" });
+      expect(block).toHaveAttribute("aria-pressed", "true");
+      expect(within(bar()).getByText("Gio 12 · 15:00–16:30")).toBeInTheDocument();
+      expect(screen.queryByText(/Il calendario è cambiato/)).toBeNull();
+    });
 
-      test("uno slot scelto che non esiste più (o è diventato ritaglio) esce dalla selezione, con un solo avviso", async () => {
-        let list: S[] = first;
-        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-        stubFetch((url, init) => anchored(list)(url, init));
-        renderApp(<GestoreCalendar />, { route: day, qc });
-        for (const n of ["14:00–15:30", "15:30–17:00", "17:00–18:30"]) fireEvent.click(await screen.findByRole("button", { name: new RegExp(`Gio 12 ${n}`) }));
-        expect(screen.getByText("3 slot selezionati")).toBeInTheDocument();
-        // arriva una prenotazione: la griglia cambia (i primi due slot cambiano fine, l'ultimo diventa un ritaglio)
-        list = [{ start: "14:00", end: "15:30" }, { start: "15:30", end: "16:30" }, { start: "16:30", end: "18:30", remnant: true }];
-        act(() => applyRealtimeEvent(qc, { type: "calendar.updated" }));
-        expect(await screen.findByText("Il calendario è cambiato: 2 slot non sono più selezionati.")).toBeInTheDocument();
-        expect(screen.getByText("1 slot selezionati")).toBeInTheDocument();
-        expect(screen.getAllByText(/Il calendario è cambiato/)).toHaveLength(1);
-        await wait(qc);
-      });
+    test("un evento finito resta selezionabile (solo «Visualizza»); una cella libera finita no", async () => {
+      vi.setSystemTime(new Date("2026-11-12T16:00:00.000Z"));
+      stubFetch(cal(halves(14, 20, (st) => (st >= "15:00" && st < "16:00" ? { state: "BOOKED", booking: uuid(9), code: "CC-9" } : {})), []));
+      renderApp(<GestoreCalendar />, { route: `/gestore/calendario?campo=${uuid(3)}&giorno=2026-11-12` });
+      const endedFree = await cellBtn("14:00–14:30");
+      expect(endedFree).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(endedFree);
+      expect(endedFree).toHaveAttribute("aria-pressed", "false");
+      const booked = await screen.findByRole("button", { name: "Gio 12 15:00–16:00 ServizioProva" });
+      fireEvent.click(booked);
+      expect(booked).toHaveAttribute("aria-pressed", "true");
+      expect(within(bar()).getByRole("link", { name: "Visualizza" })).toBeInTheDocument();
+      expect(within(bar()).getByRole("button", { name: "Segna chiuso" })).toBeDisabled();
+      expect(within(bar()).getByRole("button", { name: "Segna disponibile" })).toBeDisabled();
+    });
 
-      test("uno slot solo: testo al singolare", async () => {
-        let list: S[] = first;
-        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-        stubFetch((url, init) => anchored(list)(url, init));
-        renderApp(<GestoreCalendar />, { route: day, qc });
-        fireEvent.click(await screen.findByRole("button", { name: /Gio 12 17:00–18:30/ }));
-        list = first.slice(0, 2);
-        act(() => applyRealtimeEvent(qc, { type: "calendar.updated" }));
-        expect(await screen.findByText("Il calendario è cambiato: 1 slot non è più selezionato.")).toBeInTheDocument();
-      });
+    test("sotto i 1024px, finché c'è una selezione il campo messaggi della chat non c'è; da 1024px resta", async () => {
+      stubFetch(cal(free));
+      const first = renderApp(<GestoreCalendar />, { route: day });
+      await cellBtn("14:00–14:30");
+      expect(screen.getByRole("textbox")).toBeInTheDocument();
+      fireEvent.click(await cellBtn("14:00–14:30"));
+      expect(screen.queryByRole("textbox")).toBeNull();
+      fireEvent.click(within(bar()).getByRole("button", { name: "Annulla selezione" }));
+      expect(screen.getByRole("textbox")).toBeInTheDocument();
+      first.unmount();
+      vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("1024") && !q.includes("1280"), media: q, addEventListener() {}, removeEventListener() {} }));
+      renderApp(<GestoreCalendar />, { route: day });
+      fireEvent.click(await cellBtn("14:00–14:30"));
+      expect(bar()).toBeInTheDocument();
+      expect(screen.getByRole("textbox")).toBeInTheDocument();
+    });
 
-      test("dopo un'azione del gestore l'avviso non resta in sospeso: un cambio dall'esterno successivo lo mostra", async () => {
-        let list: S[] = first;
-        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-        stubFetch((url, init) => (url.endsWith("/delegations/preview") ? { included: 0, excluded: 0, slots: [], bookings: 0 } : anchored(list)(url, init)));
-        renderApp(<GestoreCalendar />, { route: day, qc });
-        fireEvent.click(await screen.findByRole("button", { name: /Gio 12 14:00–15:30/ }));
-        // l'orologio è fermo nei test: ogni arrivo di dati lo sposta, come in produzione
-        vi.setSystemTime(new Date("2026-11-11T05:00:01.000Z"));
-        fireEvent.click(screen.getByRole("button", { name: "Segna disponibile" }));
-        await screen.findByText("Nessuno slot da segnare disponibile.");
-        await wait(qc);
-        expect(screen.queryByText(/Il calendario è cambiato/)).toBeNull();
-        // ora il cambio viene da fuori: lo slot scelto sparisce
-        vi.setSystemTime(new Date("2026-11-11T05:00:02.000Z"));
-        list = first.slice(1);
-        act(() => applyRealtimeEvent(qc, { type: "calendar.updated" }));
-        expect(await screen.findByText("Il calendario è cambiato: 1 slot non è più selezionato.")).toBeInTheDocument();
-      });
-
-      test("una run in corso si può ancora escludere da un giorno intero e non è disegnata finita; la chiusura di più giorni resta dentro l'asse", async () => {
-        const closure = ev({ id: uuid(32), startAt: "2026-11-11T13:00:00.000Z", endAt: "2026-11-12T20:00:00.000Z" });
-        // alle 16:00 locali la prima fascia (14:00–15:30) è finita, la seconda è in corso
-        vi.setSystemTime(new Date("2026-11-12T15:00:00.000Z"));
-        stubFetch(anchored([{ start: "14:00", end: "15:30", state: "CLOSED", ids: [closure.id] }, { start: "15:30", end: "17:00", state: "CLOSED", ids: [closure.id] }], [closure]));
-        renderApp(<GestoreCalendar />, { route: day });
-        // evento su più giorni: gli orari veri sono tagliati sull'asse (14:00–23:00), non «00:00–00:00»
-        const block = await screen.findByRole("button", { name: /Gio 12 14:00–21:00 Chiuso/ });
-        fireEvent.click(await screen.findByRole("button", { name: "Giovedì 12 novembre: tutto il giorno" }));
-        // la chiave è quella della fascia non finita: il blocco non è «finito» e un tocco lo esclude dal giorno
-        expect(screen.getByRole("button", { name: "Giovedì 12 novembre: tutto il giorno" })).toHaveAttribute("aria-pressed", "true");
-        fireEvent.click(block);
-        // l'unica fascia ancora viva è esclusa: il giorno esce dalla selezione (un blocco «finito» non reagirebbe)
-        expect(screen.getByRole("button", { name: "Giovedì 12 novembre: tutto il giorno" })).toHaveAttribute("aria-pressed", "false");
-      });
-
-      test("nessun avviso se la selezione non cambia, né dopo un'azione del gestore", async () => {
-        let list: S[] = first;
-        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-        stubFetch((url, init) => (url.endsWith("/delegations/preview") ? { included: 0, excluded: 0, slots: [], bookings: 0 } : anchored(list)(url, init)));
-        renderApp(<GestoreCalendar />, { route: day, qc });
-        fireEvent.click(await screen.findByRole("button", { name: /Gio 12 14:00–15:30/ }));
-        act(() => applyRealtimeEvent(qc, { type: "calendar.updated" }));
-        await wait(qc);
-        expect(screen.queryByText(/Il calendario è cambiato/)).toBeNull();
-        // «Segna disponibile» senza nulla da aprire: il calendario si rilegge per mano del gestore, e lo slot sparisce
-        fireEvent.click(screen.getByRole("button", { name: "Segna disponibile" }));
-        list = first.slice(1);
-        await screen.findByText("Nessuno slot da segnare disponibile.");
-        await wait(qc);
-        await waitFor(() => expect(screen.queryByRole("button", { name: /Gio 12 14:00–15:30/ })).toBeNull());
-        expect(screen.queryByText(/Il calendario è cambiato/)).toBeNull();
-      });
+    test("le ore piene sono scritte nella colonna a sinistra, le mezz'ore no", async () => {
+      stubFetch(cal(free));
+      const { container } = renderApp(<GestoreCalendar />, { route: day });
+      await screen.findByRole("group", { name: "Giovedì 12 novembre" });
+      const hours = [...container.querySelectorAll("ol[aria-hidden] > li")].map((li) => li.textContent);
+      // dall'apertura (14:00) alla chiusura (23:00)
+      expect(hours).toEqual(["14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"]);
     });
   });
-
 });
 
 

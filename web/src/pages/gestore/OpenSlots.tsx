@@ -19,9 +19,8 @@ export const isOpenPreviewKey = (key: readonly unknown[]) => OPEN_PREVIEW_KEY.ev
 export function useOpenedToastText() {
   const t = useCopy();
   return (r: DelegationCreatedResponse) => {
-    const n = r.preview.included;
     const c = r.cancelledBookingIds?.length ?? 0;
-    const base = t(n === 1 ? "gestore.open.doneOne" : "gestore.open.done");
+    const base = t("gestore.open.done");
     return c > 0 ? `${base}. ${t(c === 1 ? "gestore.open.cancelledOne" : "gestore.open.cancelled", { n: c })}` : base;
   };
 }

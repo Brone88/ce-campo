@@ -114,6 +114,7 @@ function RecapBody({ request }: { request: SearchRequest }) {
       else if (code === "verification_required") { markResume(); navigate("/account/verifiche"); }
       else if (code === "no_eligible_fields") toast(t("form.noFields"));
       else if (code === "unknown_profile") profileGone();
+      else if (code === "start_not_aligned") toast(t("form.startNotAligned"));
       else toast(t("err.generic"));
     } finally {
       setBusy(false);

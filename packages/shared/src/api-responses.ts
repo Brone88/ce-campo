@@ -462,8 +462,6 @@ export const CalendarResponseSchema = z.object({
     z.object({
       startAt: iso,
       endAt: iso,
-      /** @deprecated Trello #123: il calendario e' a celle da mezz'ora, il server non lo manda piu' (resta per il web in transizione). */
-      remnant: z.literal(true).optional(),
       state: z.union([z.enum(SLOT_STATES), z.literal("BOOKED"), z.literal("CONFLICT_REPORTED")]),
       symbol: z.string(),
       labelKey: z.string(),

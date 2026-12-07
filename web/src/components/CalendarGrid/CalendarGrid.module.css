@@ -38,13 +38,6 @@
   border-color: var(--color-conflict-rule);
 }
 
-/* ritaglio (griglia ancorata): tempo sotto i 90 minuti, non prenotabile; puntinato, senza riempimento */
-.remnant {
-  border-style: dotted;
-  background: transparent;
-  color: var(--color-muted);
-}
-
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -60,12 +53,6 @@
 .legendItem {
   padding: 3px var(--space-2);
   font-size: 10px;
-}
-
-/* il riquadro con l'icona info: testo e icona affiancati */
-.legendTip {
-  display: flex;
-  align-items: center;
 }
 
 .scroll {

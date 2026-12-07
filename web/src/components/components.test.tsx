@@ -6,7 +6,7 @@ import { VIEW_OPTION_STATES } from "@cecampo/shared";
 import { renderWithApp, testConfig } from "../test/helpers";
 import { ActionButton } from "./ActionButton/ActionButton";
 import { AppHeader } from "./AppHeader/AppHeader";
-import { CalendarAxis, slotKey, type AxisBlock } from "./CalendarAxis/CalendarAxis";
+import { CalendarCells, slotKey, type CellBlock } from "./CalendarCells/CalendarCells";
 import { CalendarGrid, cellKey, type CellState } from "./CalendarGrid/CalendarGrid";
 import { Composer } from "./Composer/Composer";
 import { ModeSelector } from "./ModeSelector/ModeSelector";
@@ -613,28 +613,30 @@ describe("ResultCard: avvisi attivi per stato", () => {
   });
 });
 
-describe("CalendarAxis", () => {
+describe("CalendarCells", () => {
   const columns = [
     { id: "2026-11-12", label: "Gio 12", name: "Giovedì 12 novembre" },
     { id: "2026-11-13", label: "Ven 13", name: "Venerdì 13 novembre" },
   ];
   const d1 = "2026-11-12";
   const d2 = "2026-11-13";
-  const blocks: AxisBlock[] = [
-    { key: slotKey(d1, "14:00", "15:30"), day: d1, start: 840, end: 930, state: "open" },
-    { key: slotKey(d1, "15:30", "16:00"), day: d1, start: 930, end: 960, state: "unknown", remnant: true },
-    { key: slotKey(d1, "16:00", "17:30"), day: d1, start: 960, end: 1050, state: "service", code: "CC-1" },
-    { key: slotKey(d2, "15:00", "16:30"), day: d2, start: 900, end: 990, state: "unknown" },
+  // estensione 14:00–18:00 = 8 righe; una prenotazione non allineata (16:15–17:15) copre 16:00–17:30
+  const blocks: CellBlock[] = [
+    { key: slotKey(d1, "14:00"), day: d1, row: 1, rows: 1, state: "open", times: { start: 840, end: 870 } },
+    { key: slotKey(d1, "14:30"), day: d1, row: 2, rows: 1, state: "unknown", times: { start: 870, end: 900 } },
+    { key: slotKey(d1, "16:00"), day: d1, row: 5, rows: 3, state: "service", code: "CC-1", times: { start: 975, end: 1035 } },
+    { key: slotKey(d2, "15:00"), day: d2, row: 3, rows: 1, state: "unknown", times: { start: 900, end: 930 } },
   ];
   const noop = () => undefined;
+  const extent = { from: 840, to: 1080 };
 
-  function Harness({ onDay = noop }: { onDay?: (id: string) => void }) {
+  function Harness({ onDay = noop, from = 840 }: { onDay?: (id: string) => void; from?: number }) {
     const [sel, setSel] = useState<ReadonlySet<string>>(new Set());
     return (
-      <CalendarAxis
+      <CalendarCells
         columns={columns}
         blocks={blocks}
-        extent={{ from: 840, to: 1080 }}
+        extent={{ from, to: 1080 }}
         selected={sel}
         onSelectionChange={setSel}
         selectedColumns={new Set()}
@@ -647,50 +649,77 @@ describe("CalendarAxis", () => {
     );
   }
 
-  test("un gruppo per giorno, blocchi pulsante con il nome completo, ore e legenda a otto voci", () => {
-    renderWithApp(<Harness />);
+  test("un gruppo per giorno, celle pulsante con orari veri, ore piene scritte e legenda a sette voci", () => {
+    const { container } = renderWithApp(<Harness />);
     expect(screen.getAllByRole("group")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "Gio 12 14:00–15:30 Disponibile" })).toHaveAttribute("data-size", "l");
-    expect(screen.getByRole("button", { name: "Gio 12 15:30–16:00 Ritaglio di 30 minuti, non prenotabile" })).toHaveAttribute("data-size", "s");
-    expect(screen.getByText("16:00")).toBeInTheDocument();
-    expect(screen.getAllByRole("listitem").filter((li) => li.className.includes("legendItem"))).toHaveLength(8);
-    expect(screen.getByText("30′")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Gio 12 14:00–14:30 Disponibile" })).toBeInTheDocument();
+    // l'evento ha gli orari veri nell'etichetta, non quelli delle celle
+    expect(screen.getByRole("button", { name: /^Gio 12 16:15–17:15 / })).toHaveAttribute("data-rows", "3");
+    // due righe per ora: 14:00, 15:00, 16:00, 17:00, mai le mezz'ore
+    const hours = [...container.querySelectorAll("ol > li")].map((li) => li.textContent);
+    expect(hours).toEqual(["14:00", "15:00", "16:00", "17:00"]);
+    expect(screen.getAllByRole("listitem").filter((li) => li.className.includes("legendItem"))).toHaveLength(7);
   });
 
-  test("il ritaglio non si sceglie; gli altri blocchi sì", () => {
+  test("righe e span: la cella alla sua riga, l'evento su tre righe", () => {
     renderWithApp(<Harness />);
-    const remnant = screen.getByRole("button", { name: /Ritaglio/ });
-    fireEvent.click(remnant);
-    expect(remnant).toHaveAttribute("aria-pressed", "false");
-    expect(remnant).toHaveAttribute("aria-disabled", "true");
-    const open = screen.getByRole("button", { name: /14:00–15:30/ });
+    expect(screen.getByRole("button", { name: /Gio 12 14:30–15:00/ })).toHaveStyle({ gridRow: "2 / span 1" });
+    expect(screen.getByRole("button", { name: /Gio 12 16:15–17:15/ })).toHaveStyle({ gridRow: "5 / span 3" });
+  });
+
+  test("estensione che parte alla mezz'ora: la prima mezz'ora ha la sua etichetta", () => {
+    const { container } = renderWithApp(<Harness from={870} />);
+    const hours = [...container.querySelectorAll("ol > li")].map((li) => li.textContent);
+    expect(hours).toEqual(["14:30", "15:00", "16:00", "17:00"]);
+  });
+
+  test("ogni cella e ogni evento si sceglie", () => {
+    renderWithApp(<Harness />);
+    const open = screen.getByRole("button", { name: /Gio 12 14:00–14:30/ });
     fireEvent.click(open);
     expect(open).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(open);
+    expect(open).toHaveAttribute("aria-pressed", "false");
+    const event = screen.getByRole("button", { name: /Gio 12 16:15–17:15/ });
+    fireEvent.click(event);
+    expect(event).toHaveAttribute("aria-pressed", "true");
   });
 
-  test("tastiera: un solo tab stop; su e giù nel giorno, ai lati il giorno accanto allo stesso orario, su dal primo va all'intestazione", () => {
+  test("tastiera: un solo tab stop; su e giù nel giorno, ai lati il giorno accanto sulla stessa riga, su dal primo va all'intestazione", () => {
     renderWithApp(<Harness />);
     const all = screen.getAllByRole("button").filter((b) => b.hasAttribute("aria-pressed"));
     expect(all.filter((b) => b.tabIndex === 0)).toHaveLength(1);
-    const first = screen.getByRole("button", { name: /Gio 12 14:00–15:30/ });
+    const first = screen.getByRole("button", { name: /Gio 12 14:00–14:30/ });
     first.focus();
     fireEvent.keyDown(first, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Gio 12 15:30–16:00/ }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Gio 12 14:30–15:00/ }));
     fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
-    // le 15:30 cadono dentro il blocco 15:00–16:30 di venerdì
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Ven 13 15:00–16:30/ }));
-    // tornando indietro, il blocco di giovedì che contiene le 15:00
+    // la riga 2 non ha un blocco venerdì che la contenga: il più vicino è quello delle 15:00 (riga 3)
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Ven 13 15:00–15:30/ }));
     fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
-    expect(document.activeElement).toBe(first);
-    fireEvent.keyDown(first, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Gio 12 14:30–15:00/ }));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Giovedì 12 novembre: tutto il giorno" }));
   });
 
-  test("la selezione di un giorno intero cerchia anche i ritagli", () => {
+  test("un giorno intero cerchia ogni cella e ogni evento", () => {
     renderWithApp(
-      <CalendarAxis columns={columns} blocks={blocks} extent={{ from: 840, to: 1080 }} selected={new Set()} onSelectionChange={noop} selectedColumns={new Set([d1])} onColumnToggle={noop} disabledColumns={new Set()} excludedKeys={new Set()} endedKeys={new Set()} onColumnCellToggle={noop} />,
+      <CalendarCells columns={columns} blocks={blocks} extent={extent} selected={new Set()} onSelectionChange={noop} selectedColumns={new Set([d1])} onColumnToggle={noop} disabledColumns={new Set()} excludedKeys={new Set()} endedKeys={new Set()} onColumnCellToggle={noop} />,
     );
-    expect(screen.getByRole("button", { name: /Ritaglio/ })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: /Ven 13 15:00–16:30/ })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: /Gio 12 14:30–15:00/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /Gio 12 16:15–17:15/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /Ven 13 15:00–15:30/ })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("una cella libera già finita non si sceglie", () => {
+    const onChange = vi.fn();
+    renderWithApp(
+      <CalendarCells columns={columns} blocks={blocks} extent={extent} selected={new Set()} onSelectionChange={onChange} selectedColumns={new Set()} onColumnToggle={noop} disabledColumns={new Set()} excludedKeys={new Set()} endedKeys={new Set([slotKey(d1, "14:00")])} onColumnCellToggle={noop} />,
+    );
+    const cell = screen.getByRole("button", { name: /Gio 12 14:00–14:30/ });
+    expect(cell).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(cell);
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

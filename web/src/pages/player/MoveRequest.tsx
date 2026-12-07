@@ -57,6 +57,7 @@ export function MoveRequest() {
       else if (code === "request_pending") setError(t("player.move.alreadyPending"));
       else if (code === "same_slot") setError(t("player.move.sameSlot"));
       else if (code === "start_in_past" || code === "invalid_start") setError(t("form.invalidDate"));
+      else if (code === "start_not_aligned") setError(t("form.startNotAligned"));
       else if (code === "booking_not_active" || code === "disabled") toast(t("player.move.notActive"));
       else toast(t("err.generic"));
       if (code === "request_pending" || code === "booking_not_active") void qc.invalidateQueries({ queryKey: ["bookings"] });
@@ -93,7 +94,7 @@ export function MoveRequest() {
             {(id) => <FieldInput id={id} type="date" value={dayValue} onChange={(e) => (setDay(e.target.value), touch())} />}
           </FieldBox>
           <FieldBox label={t("player.move.time")} error={error ?? (sameSlot && (day !== null || time !== null) ? t("player.move.sameSlot") : when !== "" && !valid ? t("form.invalidDate") : undefined)}>
-            {(id) => <FieldInput id={id} type="time" step={900} value={timeValue} onChange={(e) => (setTime(e.target.value), touch())} />}
+            {(id) => <FieldInput id={id} type="time" step={1800} value={timeValue} onChange={(e) => (setTime(e.target.value), touch())} />}
           </FieldBox>
         </div>
         <FieldBox label={t("player.move.noteLabel")}>

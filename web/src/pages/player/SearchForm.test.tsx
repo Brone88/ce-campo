@@ -141,6 +141,22 @@ function mountForm() {
   );
 }
 
+describe("SearchForm: orario alla mezz'ora (#123)", () => {
+  test("il campo data e ora va di 30 minuti; 422 start_not_aligned dall'anteprima: il messaggio sul campo", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+      if (url.endsWith("/api/me/profiles")) return json({ profiles: [] });
+      if (url.includes("/searches/preview")) return json({ error: "start_not_aligned" }, 422);
+      return json({ error: "not_found" }, 404);
+    }));
+    mountForm();
+    const field = await screen.findByLabelText("Data e ora esatta");
+    expect(field).toHaveAttribute("step", "1800");
+    expect(await screen.findByText("Scegli un orario alle :00 o alle :30.")).toBeInTheDocument();
+  });
+});
+
 describe("SearchForm: profilo di strutture", () => {
   test("senza profili il select non c'è e l'anteprima non porta profileId", async () => {
     const fn = stubProfiles([]);

@@ -178,12 +178,12 @@ export function SearchForm() {
             </FieldSelect>
           )}
         </FieldBox>
-        <FieldBox label={t("search.form.data-e-ora-esatta")} error={dateError && !valid ? t("form.invalidDate") : undefined}>
+        <FieldBox label={t("search.form.data-e-ora-esatta")} error={dateError && !valid ? t("form.invalidDate") : errorCode(preview.error) === "start_not_aligned" ? t("form.startNotAligned") : undefined}>
           {(id) => (
             <FieldInput
               id={id}
               type="datetime-local"
-              step={900}
+              step={1800}
               value={startLocal}
               onChange={(e) => {
                 setStartLocal(e.target.value);

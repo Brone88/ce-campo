@@ -1,0 +1,73 @@
+/*
+ * Barra della selezione (#123). Sotto le due colonne sta fissa in fondo alla pagina (deve essere figlia diretta di .calendar:
+ * un riquadro sticky non esce dal suo genitore); con le due colonne è il primo riquadro della colonna a destra.
+ */
+.selBar {
+  position: sticky;
+  /* sotto il padding basso di Screen .content, così arriva al bordo */
+  bottom: calc(-1 * var(--space-6));
+  z-index: 3;
+  margin-top: var(--space-4);
+  margin-inline: calc(-1 * var(--gutter));
+  padding: var(--space-3) var(--gutter);
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-rule);
+}
+
+.selBar > * + * {
+  margin-top: var(--space-2);
+}
+
+.selHead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+}
+
+.selText {
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+}
+
+.selLine {
+  display: block;
+}
+
+.selClear {
+  width: var(--height-action-xs);
+  aspect-ratio: 1;
+  padding: 0;
+  text-align: center;
+}
+
+.selClear::after {
+  display: inline-block;
+  height: 100%;
+  content: "";
+  vertical-align: middle;
+}
+
+.selClearIcon {
+  display: inline-block;
+  width: 16px;
+  aspect-ratio: 1;
+  vertical-align: middle;
+}
+
+.selActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+@media (min-width: 1280px) {
+  @container (min-width: 900px) {
+    .selBar {
+      position: static;
+      margin: 0 0 var(--space-4);
+      padding: var(--space-4);
+      border: 1px solid var(--color-rule);
+      border-radius: var(--radius-md);
+    }
+  }
+}

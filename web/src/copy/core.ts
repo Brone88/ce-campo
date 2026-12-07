@@ -52,18 +52,17 @@ export const core = {
   "calendar.legend.move": "⇄ Spostamento in attesa",
   "calendar.legend.closed": "× Chiuso",
   "calendar.legend.conflict": "! Problema",
-  "calendar.legend.remnant": "– Ritaglio", // TODO(copy:app) — #117
-  "calendar.selected": "{n} slot selezionati",
   "calendar.selectedDays": "{n} giorni interi selezionati", // TODO(copy:app)
   "calendar.selectedDaysOne": "1 giorno intero selezionato", // TODO(copy:app)
   "calendar.dayToggle": "{day}: tutto il giorno", // TODO(copy:app) etichetta accessibile dell'intestazione di colonna
   "calendar.label": "Calendario della struttura",
   "calendar.hours": "Ore",
-  "calendar.remnant.tip": "Tempo sotto i 90 minuti, prima o dopo una prenotazione o un'occupazione esterna, oppure a inizio o fine giornata. Non si può prenotare.", // TODO(copy:app) — #117
-  "calendar.remnant.duration": "{n}′", // TODO(copy:app) — #117
-  "calendar.remnant.label": "Ritaglio di {n} minuti, non prenotabile", // TODO(copy:app) — #117
-  "calendar.droppedOne": "Il calendario è cambiato: 1 slot non è più selezionato.", // TODO(copy:app) — #117
-  "calendar.dropped": "Il calendario è cambiato: {n} slot non sono più selezionati.", // TODO(copy:app) — #117
+  "calendar.selection.label": "Selezione", // TODO(copy:app) — #123
+  "calendar.selection.run": "{day} · {from}–{to}", // TODO(copy:app) — #123
+  "calendar.selection.duration": "Selezione: {duration}", // TODO(copy:app) — #123
+  "calendar.duration.h": "{h} h", // TODO(copy:app) — #123
+  "calendar.duration.min": "{m} min", // TODO(copy:app) — #123
+  "calendar.duration.hMin": "{h} h {m} min", // TODO(copy:app) — #123
 
   // Dialog / Toast
   "ui.closeLabel": "Chiudi", // etichetta accessibile
@@ -99,12 +98,12 @@ export const corePending = [
   "calendar.selectedDays",
   "calendar.selectedDaysOne",
   "calendar.dayToggle",
-  "calendar.legend.remnant",
-  "calendar.remnant.tip",
-  "calendar.remnant.duration",
-  "calendar.remnant.label",
-  "calendar.droppedOne",
-  "calendar.dropped",
+  "calendar.selection.label",
+  "calendar.selection.run",
+  "calendar.selection.duration",
+  "calendar.duration.h",
+  "calendar.duration.min",
+  "calendar.duration.hMin",
   "app.loading",
   "app.loadError",
   "page.soon",

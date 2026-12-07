@@ -11,6 +11,7 @@ import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
 import { api, ApiError, newIdempotencyKey } from "../../core/api";
 import { useCopy } from "../../lib/useCopy";
+import { useFormatDuration } from "./duration";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
 import form from "../player/Form.module.css";
@@ -26,6 +27,8 @@ type EventsPreview = Awaited<ReturnType<typeof api.gestore.previewRecurringEvent
 type Kind = "open" | "busy" | "closed";
 
 const MAX_BOOKINGS = 5;
+/** Gli orari della ricorrenza vanno alla mezz'ora (le celle del calendario sono da 30 minuti). */
+const isHalfHour = (hm: string) => /^\d{2}:[03]0$/.test(hm);
 const withHash = (code: string) => (code.startsWith("#") ? code : `#${code}`);
 const SKIP_KEYS = [
   ["exception", "gestore.recurring.skip.exception"],
@@ -38,6 +41,7 @@ const SKIP_KEYS = [
 /** UC33: Campo, Giorni, Orario, Periodo, Eccezioni → «Controlla le occorrenze» → riepilogo → «Conferma ricorrenza». */
 export function GestoreRecurring() {
   const t = useCopy();
+  const formatDuration = useFormatDuration();
   const toast = useToast();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -91,8 +95,10 @@ export function GestoreRecurring() {
   // il server accetta al massimo 400 giorni: si dice subito, sul campo «Al» (giorni contati dalle date)
   const tooLong = periodFrom <= periodTo && dayCount(periodFrom, periodTo) > 400;
   const [serverTooLong, setServerTooLong] = useState(false);
+  const [serverNotHalf, setServerNotHalf] = useState(false);
+  const timeError = !isHalfHour(fromTime) || !isHalfHour(toTime) || serverNotHalf;
   const periodError = tooLong || serverTooLong;
-  const valid = !!(kind === "open" ? spec : evSpec) && weekdays.length > 0 && fromTime < toTime && periodFrom <= periodTo && !tooLong;
+  const valid = !!(kind === "open" ? spec : evSpec) && weekdays.length > 0 && fromTime < toTime && periodFrom <= periodTo && !tooLong && !timeError;
 
   const check = useMutation({
     mutationFn: () => api.gestore.previewDelegation(spec!),
@@ -100,6 +106,7 @@ export function GestoreRecurring() {
     onError: (e) => {
       const code = e instanceof ApiError ? e.code : undefined;
       if (code === "period_too_long") setServerTooLong(true);
+      else if (code === "not_half_hour") setServerNotHalf(true);
       else toast(t(code === "nothing_to_open" ? "gestore.open.none" : "err.generic"));
     },
   });
@@ -109,6 +116,7 @@ export function GestoreRecurring() {
     onError: (e) => {
       const code = e instanceof ApiError ? e.code : undefined;
       if (code === "period_too_long") setServerTooLong(true);
+      else if (code === "not_half_hour") setServerNotHalf(true);
       else toast(t(code === "nothing_to_set" ? "gestore.recurring.none" : "err.generic"));
     },
   });
@@ -138,6 +146,7 @@ export function GestoreRecurring() {
         checkEvents.mutate();
       } else if (code === "nothing_to_set") toast(t("gestore.recurring.none"));
       else if (code === "period_too_long") toast(t("gestore.recurring.periodTooLong"));
+      else if (code === "not_half_hour") toast(t("form.startNotAligned"));
       else toast(t("err.generic"));
     },
   });
@@ -148,7 +157,7 @@ export function GestoreRecurring() {
     },
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ["gestore"] });
-      toast(t(r.preview.included === 1 ? "gestore.open.doneOne" : "gestore.open.done"));
+      toast(t("gestore.open.done"));
       navigate("/gestore/calendario");
     },
     onError: (e) => {
@@ -157,6 +166,7 @@ export function GestoreRecurring() {
       key.current = undefined;
       if (code === "nothing_to_open") toast(t("gestore.open.none"));
       else if (code === "period_too_long") toast(t("gestore.recurring.periodTooLong"));
+      else if (code === "not_half_hour") toast(t("form.startNotAligned"));
       else toast(t("err.generic"));
     },
   });
@@ -166,7 +176,6 @@ export function GestoreRecurring() {
     if (draft && !exceptions.includes(draft)) setExceptions([...exceptions, draft].sort());
     setDraft("");
   };
-  const one = summary?.included === 1;
   const days = summary ? new Set(summary.slots.map((s) => localParts(s.startAt, field?.tz ?? "Europe/Rome").date)).size : 0;
 
   if (evSummary && kind !== "open") {
@@ -273,21 +282,21 @@ export function GestoreRecurring() {
         </div>
         <div className={g.stack}>
           <div className={g.stat}>
-            <span className={g.statNumber}>{summary.included + summary.excluded}</span>
+            <span className={g.statNumber}>{formatDuration((summary.includedMinutes ?? summary.included * 30) + (summary.excludedMinutes ?? summary.excluded * 30))}</span>
             <span>
-              {t("delegation.recurring.slot-nel-perimetro")}
+              {t("gestore.recurring.hoursInPerimeter")}
               <span className={g.muted}>{` · ${t(days === 1 ? "delegation.perimeterOne" : "delegation.perimeter", { n: days })}`}</span>
             </span>
           </div>
           <div className={g.stat}>
-            <span className={g.statNumber}>{summary.included}</span>
+            <span className={g.statNumber}>{formatDuration(summary.includedMinutes ?? summary.included * 30)}</span>
             <span>
               {t("gestore.recurring.toOpen")}
-              <span className={g.muted}>{` · ${t(one ? "gestore.open.bookableOne" : "gestore.open.bookable")}`}</span>
+              <span className={g.muted}>{` · ${t("gestore.open.bookable")}`}</span>
             </span>
           </div>
           <div className={g.stat}>
-            <span className={g.statNumber}>{summary.excluded}</span>
+            <span className={g.statNumber}>{formatDuration(summary.excludedMinutes ?? summary.excluded * 30)}</span>
             <span>
               {t("gestore.recurring.excluded")}
               <span className={g.muted}>{` · ${t("gestore.recurring.excludedSub")}`}</span>
@@ -381,11 +390,11 @@ export function GestoreRecurring() {
         } />
 
         <div className={g.pair}>
-          <FieldBox label={`${t("delegation.recurring.orario")} · ${t("gestore.channels.dalle")}`}>
-            {(id) => <FieldInput id={id} type="time" value={fromTime} onChange={(e) => setFromTime(e.target.value)} />}
+          <FieldBox label={`${t("delegation.recurring.orario")} · ${t("gestore.channels.dalle")}`} error={timeError && (!isHalfHour(fromTime) || isHalfHour(toTime)) ? t("form.startNotAligned") : undefined}>
+            {(id) => <FieldInput id={id} type="time" step={1800} value={fromTime} onChange={(e) => { setServerNotHalf(false); setFromTime(e.target.value); }} />}
           </FieldBox>
-          <FieldBox label={`${t("delegation.recurring.orario")} · ${t("gestore.channels.alle")}`}>
-            {(id) => <FieldInput id={id} type="time" value={toTime} onChange={(e) => setToTime(e.target.value)} />}
+          <FieldBox label={`${t("delegation.recurring.orario")} · ${t("gestore.channels.alle")}`} error={timeError && isHalfHour(fromTime) && !isHalfHour(toTime) ? t("form.startNotAligned") : undefined}>
+            {(id) => <FieldInput id={id} type="time" step={1800} value={toTime} onChange={(e) => { setServerNotHalf(false); setToTime(e.target.value); }} />}
           </FieldBox>
         </div>
 

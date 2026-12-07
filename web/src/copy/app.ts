@@ -75,6 +75,7 @@ export const app = {
   "form.showPassword": "Mostra password",
   "form.hidePassword": "Nascondi password",
   "form.noFields": "Nessun campo ammesso con questi filtri.", // TODO(copy:app)
+  "form.startNotAligned": "Scegli un orario alle :00 o alle :30.", // TODO(copy:app) — #123
   "form.invalidDate": "Scegli una data e un’ora future.", // TODO(copy:app)
 
   // Righe per struttura (ricerca, riepilogo, preferenze): testi che il design non scrive
@@ -201,7 +202,7 @@ export const app = {
   "gestore.nextLabel": "Successivo", // TODO(copy:app)
   "gestore.noFields": "Nessun campo configurato per questa struttura.", // TODO(copy:app)
   "gestore.slotLine": "{when} · {state}", // TODO(copy:app)
-  "gestore.external.uno-slot-e-stato-appena-prenotato": "Uno slot è stato appena prenotato. Controlla il calendario.", // TODO(copy:app) — testo del piano #103
+  "gestore.external.uno-slot-e-stato-appena-prenotato": "Uno di questi orari è stato appena prenotato. Controlla il calendario.", // TODO(copy:app) — testo del piano #103
   "gestore.external.title": "Registra occupazione esterna", // TODO(copy:app): titolo del dialog = testo del comando
   "delegation.from": "Dal", // TODO(copy:app)
   "delegation.to": "Al", // TODO(copy:app)
@@ -266,8 +267,8 @@ export const app = {
   "action.conferma-chiusura": "Conferma chiusura", // TODO(copy:app)
   "action.riapri-la-struttura": "Rendi disponibile la struttura", // TODO(copy:app)
   "action.visualizza": "Visualizza", // TODO(copy:app)
-  "calendar.hintWeek": "Seleziona uno o più slot, oppure tocca un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
-  "calendar.hintExclude": "Tocca uno slot di un giorno selezionato per escluderlo. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
+  "calendar.hintWeek": "Tocca le mezz'ore da selezionare, oppure un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
+  "calendar.hintExclude": "Tocca una mezz'ora di un giorno selezionato per escluderla. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
   "result.status.closed": "Chiuso", // TODO(copy:app)
   "result.status.closedReason": "Chiuso · {reason}", // TODO(copy:app)
   "gestore.closure.title": "Chiudi la struttura", // TODO(copy:app)
@@ -563,21 +564,20 @@ export const app = {
   "gestore.series.released": "Occorrenze liberate", // TODO(copy:app) — #112
   "gestore.series.reopened": "Occorrenze di nuovo disponibili", // TODO(copy:app) — #112
   "action.conferma-apertura": "Conferma disponibilità", // TODO(copy:app) — #103
-  "gestore.open.confirmBooked": "Sei sicuro? Ci sono dei campi prenotati tra gli slot selezionati.", // TODO(copy:app) — #103
-  "gestore.open.bookable": "{agentName} può prenotarli subito, senza chiederti conferma.", // TODO(copy:app) — #103
-  "gestore.open.bookableOne": "{agentName} può prenotarlo subito, senza chiederti conferma.", // TODO(copy:app) — #103
-  "gestore.open.none": "Nessuno slot da segnare disponibile.", // TODO(copy:app) — #103
+  "gestore.open.confirmBooked": "Sei sicuro? Ci sono dei campi prenotati negli orari selezionati.", // TODO(copy:app) — #103
+  "gestore.open.bookable": "{agentName} può prenotare in questi orari subito, senza chiederti conferma.", // TODO(copy:app) — #103
+  "gestore.open.none": "Nessun orario da segnare disponibile.", // TODO(copy:app) — #103
   "gestore.open.previewChanged": "Le prenotazioni sono cambiate. Conferma di nuovo.", // TODO(copy:app) — #103
-  "gestore.open.tooMany": "Seleziona al massimo 500 slot per volta.", // TODO(copy:app) — #103
-  "gestore.open.done": "Slot disponibili", // TODO(copy:app) — #103
-  "gestore.open.doneOne": "Slot disponibile", // TODO(copy:app) — #103
+  "gestore.open.tooMany": "Hai selezionato troppi orari. Segnali disponibili un po' per volta.", // TODO(copy:app) — #103
+  "gestore.open.done": "Orari segnati disponibili", // TODO(copy:app) — #103
   "gestore.open.cancelled": "{n} prenotazioni annullate.", // TODO(copy:app) — #103
   "gestore.open.cancelledOne": "1 prenotazione annullata.", // TODO(copy:app) — #103
-  "gestore.recurring.toOpen": "Slot da segnare disponibili", // TODO(copy:app) — #103
-  "gestore.recurring.excluded": "Esclusi", // TODO(copy:app) — #103
-  "gestore.recurring.excludedSub": "Già disponibili, occupati, chiusi o prenotati: nessuna modifica", // TODO(copy:app) — #103
+  "gestore.recurring.toOpen": "Ore da segnare disponibili", // TODO(copy:app) — #103
+  "gestore.recurring.hoursInPerimeter": "Ore nel perimetro", // TODO(copy:app) — #123
+  "gestore.recurring.excluded": "Ore escluse", // TODO(copy:app) — #103
+  "gestore.recurring.excludedSub": "Già disponibili, occupate, chiuse o prenotate: nessuna modifica", // TODO(copy:app) — #103
   "gestore.recurring.noRenew": "La ricorrenza non si rinnova da sola e non si annulla in blocco.", // TODO(copy:app) — #103
-  "gestore.recurring.summaryInfo": "Il riepilogo prima del salvataggio distingue gli slot da segnare disponibili e quelli esclusi.", // TODO(copy:app) — #103
+  "gestore.recurring.summaryInfo": "Il riepilogo prima del salvataggio distingue gli orari da segnare disponibili e quelli esclusi.", // TODO(copy:app) — #103
   "gestore.recurring.periodTooLong": "Scegli un periodo di 400 giorni al massimo.", // TODO(copy:app) — #103
   "gestore.release.openWarning": "L'orario liberato diventa disponibile: {agentNameMid} può prenotarlo subito.", // TODO(copy:app) — #103
   "gestore.release.evento-liberato": "Evento liberato", // TODO(copy:app) — #103
@@ -615,7 +615,7 @@ export const app = {
   "legal.terms.s1.p2": "Una verifica di disponibilità non riserva il campo: la prenotazione avviene solo con l’assegnazione finale.", // TODO(copy:app)
   "legal.terms.s2.title": "Obblighi dei gestori", // TODO(copy:app)
   "legal.terms.s2.p1": "Il gestore comunica subito le prenotazioni ricevute da altri canali.", // TODO(copy:app)
-  "legal.terms.s2.p2": "Sugli slot disponibili il gestore non accetta prenotazioni da altri canali senza aver prima registrato l'occupazione o la chiusura nel calendario.", // TODO(copy:app)
+  "legal.terms.s2.p2": "Negli orari disponibili il gestore non accetta prenotazioni da altri canali senza aver prima registrato l'occupazione o la chiusura nel calendario.", // TODO(copy:app)
   "legal.terms.s3.title": "Account e verifiche", // TODO(copy:app)
   "legal.terms.s3.p1": "Per prenotare servono un account e le verifiche richieste (email, telefono, identità). I dati forniti devono essere veri e aggiornati.", // TODO(copy:app)
   "legal.terms.s3.p2": "Puoi chiedere l’eliminazione dell’account dall’area Account.", // TODO(copy:app)
