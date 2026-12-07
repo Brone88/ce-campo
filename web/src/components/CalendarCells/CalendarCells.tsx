@@ -206,8 +206,8 @@ export function CalendarCells({ columns, blocks, extent, selected, onSelectionCh
                 const showCheck = b.rows === 1 && CHECKABLE.has(b.state) && isSelected;
                 const legend = t(STATE_KEY[b.state]);
                 const [stateGlyph = "", ...rest] = legend.split(" ");
-                // prenotata con uno spostamento in sospeso: «⇄» al posto di «●»; da verificare: riquadro vuoto, come nella legenda
-                const glyph = b.moveBy ? (t(STATE_KEY.move).split(" ")[0] ?? stateGlyph) : b.state === "unknown" ? "" : stateGlyph;
+                // prenotata con uno spostamento in sospeso: «⇄» al posto di «●»; da verificare: «…» al centro, come nella legenda
+                const glyph = b.moveBy ? (t(STATE_KEY.move).split(" ")[0] ?? stateGlyph) : stateGlyph;
                 const times = `${hhmm(b.times.start)}–${hhmm(b.times.end)}`;
                 const what = `${rest.join(" ")}${b.moveBy ? ` · ${t(MOVE_BADGE_KEY[b.moveBy])}` : ""}`;
                 // una cella libera già finita non si tocca; un evento finito resta selezionabile (solo «Visualizza»)
@@ -223,6 +223,8 @@ export function CalendarCells({ columns, blocks, extent, selected, onSelectionCh
                     className={cx(styles.cell, grid[b.state], isSelected && grid.selected, ended && styles.ended)}
                     style={{ gridRow: `${b.row} / span ${b.rows}` }}
                     data-rows={Math.min(b.rows, 3)}
+                    data-half-start={(b.row - 1 + lead) % 2 === 1 || undefined}
+                    data-half-end={(b.row - 1 + b.rows + lead) % 2 === 1 || undefined}
                     tabIndex={b.key === tabKey ? 0 : -1}
                     aria-pressed={isSelected}
                     aria-disabled={!interactive}

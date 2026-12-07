@@ -9,7 +9,9 @@
 
 .grid {
   --cal-cell: 30px;
-  --cal-gap: 3px;
+  --cal-gap: 11px; /* vuoto attorno alla linea dell'ora */
+  --half-gap: 3px; /* vuoto tra le due mezz'ore della stessa ora */
+  --hour-line: color-mix(in srgb, var(--color-muted) 35%, var(--color-bg));
   --time-col: 40px;
   --col-gap: 4px;
 }
@@ -53,14 +55,14 @@
 /*
  * l'unica altezza fissa: la traccia di ogni riga da mezz'ora.
  * La linea dell'ora è nel pixel di mezzo del vuoto tra due righe, a tutta larghezza (colonna delle ore compresa);
- * la mezz'ora non ha linea: è il vuoto semplice tra due riquadri.
+ * la mezz'ora non ha linea: i due riquadri dell'ora si allungano nel vuoto fino a lasciarne solo --half-gap.
  */
 .body {
   grid-template-rows: repeat(var(--rows), var(--cal-cell));
   row-gap: var(--cal-gap);
   padding-block: var(--cal-gap);
-  background: repeating-linear-gradient(to bottom, var(--color-muted) 0 1px, transparent 1px calc(2 * (var(--cal-cell) + var(--cal-gap)))) no-repeat;
-  background-position: 0 calc(var(--lead) * (var(--cal-cell) + var(--cal-gap)) + 1px);
+  background: repeating-linear-gradient(to bottom, var(--hour-line) 0 1px, transparent 1px calc(2 * (var(--cal-cell) + var(--cal-gap)))) no-repeat;
+  background-position: 0 calc(var(--lead) * (var(--cal-cell) + var(--cal-gap)) + (var(--cal-gap) - 1px) / 2);
 }
 
 .hours,
@@ -72,12 +74,18 @@
 }
 
 .hour {
-  padding-top: 2px;
   color: var(--color-text);
   font-size: var(--font-size-xs);
   font-weight: 700;
-  line-height: 1;
   text-align: center;
+}
+
+/* l'orario a metà dell'ora: lo strut dà alla riga l'altezza delle due mezz'ore */
+.hour::after {
+  display: inline-block;
+  height: 100%;
+  content: "";
+  vertical-align: middle;
 }
 
 .cell {
@@ -89,6 +97,15 @@
   font-size: 0; /* i figli hanno la propria misura */
   text-align: center;
   cursor: pointer;
+}
+
+/* un riquadro che inizia o finisce a metà ora si allunga nel vuoto: tra le due mezz'ore resta solo --half-gap */
+.cell[data-half-start] {
+  margin-top: calc((var(--half-gap) - var(--cal-gap)) / 2);
+}
+
+.cell[data-half-end] {
+  margin-bottom: calc((var(--half-gap) - var(--cal-gap)) / 2);
 }
 
 /* bordo di base: pari al reset dei pulsanti, vince per ordine; gli stati (tratteggiato, rosso) lo vincono sempre */
