@@ -256,6 +256,10 @@ export function gestoreRouter(opts: AppOptions): Router {
     // Indirizzo e coordinate si scrivono insieme (lo schema li vuole insieme). Coordinate cambiate = non piu' "verificate" dall'admin.
     const patch: Partial<typeof structures.$inferInsert> = { ...b, updatedAt: new Date() };
     const before = await loadStructure(id);
+    // la chiusura deve essere dopo l'apertura, salvo "00:00" (mezzanotte di fine giornata)
+    const opening = b.openingTime ?? before.openingTime;
+    const closing = b.closingTime ?? before.closingTime;
+    if ((b.openingTime !== undefined || b.closingTime !== undefined) && !(closing > opening || closing === "00:00")) throw httpError(400, "closing_not_after_opening");
     if ((b.lat !== undefined && b.lat !== before.lat) || (b.lng !== undefined && b.lng !== before.lng)) patch.coordinatesVerified = false;
     try {
       await db.update(structures).set(patch).where(eq(structures.id, id));

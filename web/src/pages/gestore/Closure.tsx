@@ -52,7 +52,8 @@ const timeRow = (r: Range, tz: string): Pick<Entry, "indicator" | "title" | "sub
   const a = localParts(r.from, tz);
   const b = localParts(r.to, tz);
   // un intervallo su più giorni che non è un giorno intero (dati vecchi): si dicono entrambi i giorni
-  if (a.date !== b.date) return { indicator: a.time, title: `${formatMonthDay(a.date)} · ${a.time} – ${formatMonthDay(b.date)} · ${b.time}`, subtitle: "" };
+  // la fine è esclusiva: 22:00–00:00 finisce a mezzanotte e resta nello stesso giorno
+  if (a.date !== lastDayOf(r, tz)) return { indicator: a.time, title: `${formatMonthDay(a.date)} · ${a.time} – ${formatMonthDay(b.date)} · ${b.time}`, subtitle: "" };
   return { indicator: a.time, title: formatLongDay(a.date), subtitle: `${a.time}–${b.time}` };
 };
 

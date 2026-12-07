@@ -157,7 +157,7 @@ export function GestoreEventDetail() {
   const lastDate = lastDayOf({ from: event.startAt, to: event.endAt }, tz);
   const dayText = lastDate === a.date ? formatMonthDay(a.date) : `${formatMonthDay(a.date)} – ${formatMonthDay(lastDate)}`;
   // su più giorni senza essere un giorno intero (dati vecchi): «24 dicembre · 18:00 – 25 dicembre · 02:00»
-  const spanText = a.date !== b.date ? `${formatMonthDay(a.date)} · ${a.time} – ${formatMonthDay(b.date)} · ${b.time}` : `${formatMonthDay(a.date)} · ${a.time}–${b.time}`;
+  const spanText = a.date !== lastDate ? `${formatMonthDay(a.date)} · ${a.time} – ${formatMonthDay(b.date)} · ${b.time}` : `${formatMonthDay(a.date)} · ${a.time}–${b.time}`;
   // l'avviso compare solo se il nuovo intervallo libera una parte del vecchio (si confrontano gli istanti, non le stringhe)
   const frees = !!from && !!to && (new Date(localToIso(from)).getTime() > new Date(event.startAt).getTime() || new Date(localToIso(to)).getTime() < new Date(event.endAt).getTime());
   const openEdit = () => {

@@ -83,7 +83,7 @@ async function expand(structureId: string, spec: RecurringEventsSpec): Promise<E
   const days = recurrenceDays(spec, st.timezone);
   if ("error" in days) return { error: days.error };
   // orario invertito nella regola: errore; un solo giorno con inizio >= fine (salto dell'ora legale) si salta in silenzio
-  if (!(spec.fromTime < spec.toTime)) return { error: "invalid_interval" };
+  if (!(spec.fromTime < (spec.toTime === "00:00" ? "24:00" : spec.toTime))) return { error: "invalid_interval" }; // "00:00" in fine = mezzanotte di fine giornata
   const occs: Expanded["occs"] = [];
   for (const d of days) {
     if (!(d.start < d.end)) continue;

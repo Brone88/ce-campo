@@ -111,6 +111,16 @@ export function addDays(p: { year: number; month: number; day: number }, n: numb
   return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
 }
 
+/**
+ * Istante di un orario di FINE sul giorno locale `day`: "00:00" e' la mezzanotte che chiude quel giorno (le 00:00 del giorno dopo),
+ * ogni altro orario cade nello stesso giorno. Un solo punto per chiusura, ricorrenze e strumenti dell'agente.
+ */
+export function localEndToUtc(day: { year: number; month: number; day: number }, hhmm: string, tz: string = domainConfig.timezone): Date {
+  const t = parseHHMM(hhmm);
+  const d = t.hour === 0 && t.minute === 0 ? addDays(day, 1) : day;
+  return localToUtc(d.year, d.month, d.day, t.hour, t.minute, tz);
+}
+
 export function addMinutes(d: Date, minutes: number): Date {
   return new Date(d.getTime() + minutes * 60_000);
 }

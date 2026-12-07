@@ -1,6 +1,6 @@
 /** Argomenti di «Segna disponibile» in forma testuale (date/orari locali) -> DelegationSpec del dominio. */
 import { dayRange, type DelegationSpec } from "../../domain";
-import { localInstant } from "../format";
+import { localEndInstant, localInstant } from "../format";
 
 export interface DelegationArgs {
   kind: "single" | "multiple" | "recurring";
@@ -22,13 +22,13 @@ export function buildDelegationSpec(a: Record<string, unknown>): { spec: Delegat
     const startAt = g.date && g.time ? localInstant(g.date, g.time) : null;
     if (!startAt) return { error: "date_and_time_required" };
     // senza to_time una partita (90'); con to_time l'intervallo scelto (alla mezz'ora, Trello #123)
-    const endAt = g.to_time ? localInstant(g.date!, g.to_time) : null;
+    const endAt = g.to_time ? localEndInstant(g.date!, g.to_time) : null;
     if (g.to_time && !(endAt && startAt < endAt)) return { error: "range_required" };
     return { spec: { kind: "single", fieldId: g.fieldId, startAt, ...(endAt ? { endAt } : {}) } };
   }
   if (g.kind === "multiple") {
     const from = g.date && g.from_time ? localInstant(g.date, g.from_time) : null;
-    const to = g.date && g.to_time ? localInstant(g.date, g.to_time) : null;
+    const to = g.date && g.to_time ? localEndInstant(g.date, g.to_time) : null;
     return from && to && from < to ? { spec: { kind: "multiple", fieldId: g.fieldId, from, to } } : { error: "range_required" };
   }
   if (g.kind === "recurring") {

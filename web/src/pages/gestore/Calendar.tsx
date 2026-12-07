@@ -77,12 +77,12 @@ export const WEEKDAY_KEYS: CopyKey[] = [
   "gestore.channels.dom",
 ];
 
-/** Unisce gli slot contigui dello stesso campo in intervalli (un evento esterno per intervallo). */
-export function mergeSlots(slots: Slot[]): Array<{ from: string; to: string }> {
+/** Unisce gli slot contigui dello stesso campo in intervalli (un evento esterno per intervallo), senza unire oltre la mezzanotte locale. */
+export function mergeSlots(slots: Slot[], tz: string): Array<{ from: string; to: string }> {
   const out: Array<{ from: string; to: string }> = [];
   for (const s of [...slots].sort((a, b) => a.startAt.localeCompare(b.startAt))) {
     const last = out[out.length - 1];
-    if (last && new Date(last.to).getTime() === new Date(s.startAt).getTime()) last.to = s.endAt;
+    if (last && new Date(last.to).getTime() === new Date(s.startAt).getTime() && localParts(last.from, tz).date === localParts(s.startAt, tz).date) last.to = s.endAt;
     else out.push({ from: s.startAt, to: s.endAt });
   }
   return out;
@@ -110,7 +110,7 @@ function ExternalDialog({ slots, fieldId, tz, onClose, onDone }: { slots: Slot[]
   const t = useCopy();
   const toast = useToast();
   const qc = useQueryClient();
-  const ranges = mergeSlots(slots);
+  const ranges = mergeSlots(slots, tz);
   // una sola operazione, una sola chiave: un invio ripetuto non registra due volte
   const [idempotencyKey] = useState(newIdempotencyKey);
   const create = useMutation({
@@ -456,7 +456,7 @@ export function GestoreCalendar() {
     const closePartialBands = bandsOf(partialPicks.filter(([d, r]) => !eff(d, r).wideClosed));
     // ogni fascia scelta tranne le chiusure di tutta la struttura, fuori dai giorni scelti e mai finita (una fascia finita non si chiude), unite in intervalli
     const closeSlotRanges = [
-      ...mergeSlots(selectedPicks.filter((p) => (p.state !== "closed" || !grid.wideKeys.has(p.key)) && outsideDays(p) && notEnded(p)).map((p) => p.slot)),
+      ...mergeSlots(selectedPicks.filter((p) => (p.state !== "closed" || !grid.wideKeys.has(p.key)) && outsideDays(p) && notEnded(p)).map((p) => p.slot), tz),
       ...closePartialBands,
     ];
     return { closeDays, closeSlotRanges, canClose: closeDays.length > 0 || closeSlotRanges.length > 0 };

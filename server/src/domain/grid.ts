@@ -6,7 +6,7 @@
 import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { schema } from "../db/client";
 import { SLOT_MINUTES } from "./config";
-import { addDays, addMinutes, localToUtc, parseHHMM, utcToLocal, ymd } from "./time";
+import { addDays, addMinutes, localEndToUtc, localToUtc, parseHHMM, utcToLocal, ymd } from "./time";
 import type { Tx } from "./tx";
 
 const { bookings, externalEvents, changeRequests, fields, structures } = schema;
@@ -60,9 +60,9 @@ export async function gridTimesOf(q: Q, fieldId: string): Promise<GridTimes> {
 /** Apertura e chiusura del giorno locale in UTC; null se la chiusura non e' dopo l'apertura (nessuna griglia). */
 export function dayBounds(day: YMD, t: GridTimes): { open: Date; close: Date } | null {
   const o = parseHHMM(t.openingTime);
-  const c = parseHHMM(t.closingTime);
   const open = localToUtc(day.year, day.month, day.day, o.hour, o.minute, t.timezone);
-  const close = localToUtc(day.year, day.month, day.day, c.hour, c.minute, t.timezone);
+  // chiusura "00:00" = mezzanotte di fine giornata (le 00:00 del giorno dopo)
+  const close = localEndToUtc(day, t.closingTime, t.timezone);
   return close > open ? { open, close } : null;
 }
 
@@ -71,6 +71,8 @@ export function dayBounds(day: YMD, t: GridTimes): { open: Date; close: Date } |
  * le chiusure «giorno intero» salvate prima della griglia ancorata, che finivano li' e non alla chiusura.
  */
 export function legacyGridEnd(day: YMD, t: GridTimes): Date | null {
+  // con chiusura 00:00 (Trello #122) prima non c'era griglia: nessuna chiusura salvata puo' finire li'
+  if (t.closingTime === "00:00") return null;
   const b = dayBounds(day, t);
   if (!b) return null;
   const n = Math.floor((+b.close - +b.open) / (SLOT_MINUTES * 60_000));

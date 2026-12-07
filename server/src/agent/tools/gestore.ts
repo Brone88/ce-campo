@@ -11,7 +11,7 @@ import { addDays, isHalfHour, localToUtc, parseHHMM, parseYMD } from "../../doma
 import { conflictConfirmText } from "../../channels/templates";
 import { answerCheckCmd, answerMoveCmd, confirmCheckNo, confirmClosure, confirmExternal, confirmOpen, intervalPicker, overwriteAuth, previewAndProposeOpen, proposeClosure, proposeExternal, reproposeOldDelegation, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
 import { domainConfig, SLOT_MS } from "../../domain/config";
-import { dayLabel, euro, hhmm, localInstant, shortSlot, slotLabel } from "../format";
+import { dayLabel, euro, hhmm, localEndInstant, localInstant, shortSlot, slotLabel } from "../format";
 import { activeExternalEvents, gestoreFields, gestoreStructures, latestConflictOf, moveTargetsOf, pendingChecks, pendingMoveRequestsForStructures, resolveGestoreBooking, upcomingFromIds, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
 import { matchByName } from "../../domain/names";
 import { relevantNotices } from "../notices";
@@ -46,7 +46,7 @@ const openShape = {
   date: str("Data YYYY-MM-DD (single/multiple)"),
   time: str("Ora di inizio HH:MM, alla mezz'ora (single)"),
   from_time: str("Inizio fascia HH:MM (multiple: se mancano entrambi vale tutto il giorno; recurring: obbligatori)"),
-  to_time: str("Fine fascia HH:MM (single: facoltativa; multiple: se mancano entrambi vale tutto il giorno; recurring: obbligatori)"),
+  to_time: str("Fine fascia HH:MM (single: facoltativa; multiple: se mancano entrambi vale tutto il giorno; recurring: obbligatori); «00:00» = mezzanotte a fine di quel giorno (mai 24:00 o 23:59)"),
   weekdays: { type: "array", items: { type: "integer" }, description: "Giorni ISO 1=lunedi..7=domenica (recurring)" },
   period_from: str("Inizio periodo YYYY-MM-DD (recurring)"),
   period_to: str("Fine periodo YYYY-MM-DD (recurring)"),
@@ -107,7 +107,7 @@ export const gestoreTools = [
         check_id: str("Identificativo della verifica (da list_pending_checks)"),
         answer: oneOf(["yes", "no"], "Risposta del gestore"),
         busy_from_time: str("Inizio occupazione HH:MM (stesso giorno della verifica)"),
-        busy_to_time: str("Fine occupazione HH:MM"),
+        busy_to_time: str("Fine occupazione HH:MM; «00:00» = mezzanotte a fine di quel giorno (mai 24:00 o 23:59)"),
         reason: oneOf(["external", "maintenance", "closure"], "Motivo"),
         field_id: str("Campo libero (id), solo con 'yes' quando la struttura ha più campi di quel formato e il gestore ha già indicato quale"),
         proposal_id: str("Solo per confermare una proposta già mostrata (un «no» che copre prenotazioni)"),
@@ -148,7 +148,7 @@ export const gestoreTools = [
       if (a.answer === "no") {
         const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome" }).format(c.startAt);
         busyFrom = localInstant(day, a.busy_from_time!) ?? undefined;
-        busyTo = localInstant(day, a.busy_to_time!) ?? undefined;
+        busyTo = localEndInstant(day, a.busy_to_time!) ?? undefined;
         if (!busyFrom || !busyTo) return { status: "invalid_interval" };
       }
       const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, fieldId: a.answer === "yes" ? a.field_id : undefined, busyFrom, busyTo, reason: a.reason ?? "external", ...(a.answer === "no" ? { requirePreview: true } : {}) });
@@ -165,7 +165,7 @@ export const gestoreTools = [
       field_id: str("Identificativo del campo"),
       date: str("Data YYYY-MM-DD"),
       from_time: str("Inizio HH:MM"),
-      to_time: str("Fine HH:MM (se assente: 90 minuti)"),
+      to_time: str("Fine HH:MM (se assente: 90 minuti); «00:00» = mezzanotte a fine di quel giorno (mai 24:00 o 23:59)"),
       note: str("Chi/che cosa (es. 'Stefano')"),
       proposal_id: str("Solo per confermare una proposta già mostrata"),
       skip_booked: bool(OVERWRITE_COPY.skipParam),
@@ -188,7 +188,7 @@ export const gestoreTools = [
       const f = await ownField(t, a.field_id);
       if (!f) return { status: "field_not_found" };
       const from = localInstant(a.date, a.from_time);
-      const to = a.to_time ? localInstant(a.date, a.to_time) : from ? new Date(from.getTime() + 90 * 60_000) : null;
+      const to = a.to_time ? localEndInstant(a.date, a.to_time) : from ? new Date(from.getTime() + 90 * 60_000) : null;
       if (!from || !to || !(from < to)) return { status: "invalid_interval" };
       return proposeExternal(t, { field: f, from, to, note: a.note });
     },
@@ -203,7 +203,7 @@ export const gestoreTools = [
         days: {
           type: "array",
           description: "Giorni da chiudere, un elemento per giorno",
-          items: obj({ date: str("Data YYYY-MM-DD"), from_time: str("Inizio HH:MM (solo con to_time)"), to_time: str("Fine HH:MM (solo con from_time)") }, ["date"]),
+          items: obj({ date: str("Data YYYY-MM-DD"), from_time: str("Inizio HH:MM (solo con to_time)"), to_time: str("Fine HH:MM (solo con from_time); «00:00» = mezzanotte a fine di quel giorno (mai 24:00 o 23:59)") }, ["date"]),
         },
         note: str("Motivo breve per i giocatori (es. 'Ferie')"),
         structure: str("Nome o identificativo della struttura (solo con più strutture)"),
@@ -259,7 +259,7 @@ export const gestoreTools = [
       const ranges: Array<{ from: Date; to: Date }> = [];
       for (const d of a.days) {
         if (!d.from_time !== !d.to_time) return { status: "invalid_interval", hint: "from_time e to_time vanno indicati insieme" };
-        const range = d.from_time ? { from: localInstant(d.date, d.from_time), to: localInstant(d.date, d.to_time!) } : dayRange(d.date, row);
+        const range = d.from_time ? { from: localInstant(d.date, d.from_time), to: localEndInstant(d.date, d.to_time!) } : dayRange(d.date, row);
         if (!range?.from || !range.to || !(range.from < range.to)) return { status: "invalid_interval", date: d.date };
         if (range.to <= t.now) return { status: "past_day", date: d.date, hint: "il giorno è già passato: chiedi quale giorno intende" };
         ranges.push({ from: range.from, to: range.to });
@@ -427,12 +427,12 @@ export const gestoreTools = [
     name: "free_slots_query",
     roles: ["gestore"],
     description:
-      `Stato del calendario in una data/fascia (lettura, non modifica nulla). Default 14:00-23:00, tutti i campi. Ogni fascia ha la stessa etichetta della scheda: «<nome del servizio>» = prenotato tramite il servizio; «Da verificare» = non ancora confermato dal gestore, né libero né occupato; «Disponibile» = libero e prenotabile subito da ${brand.agentNameMid}; «Esterno», «Chiuso», «Problema» = occupati.`,
-    parameters: obj({ date: str("Data YYYY-MM-DD"), from_time: str("Inizio fascia HH:MM"), to_time: str("Fine fascia HH:MM"), field_id: str("Campo (opzionale)") }, ["date"]),
+      `Stato del calendario in una data/fascia (lettura, non modifica nulla). Senza orari vale tutto il giorno, tutti i campi. Ogni fascia ha la stessa etichetta della scheda: «<nome del servizio>» = prenotato tramite il servizio; «Da verificare» = non ancora confermato dal gestore, né libero né occupato; «Disponibile» = libero e prenotabile subito da ${brand.agentNameMid}; «Esterno», «Chiuso», «Problema» = occupati.`,
+    parameters: obj({ date: str("Data YYYY-MM-DD"), from_time: str("Inizio fascia HH:MM"), to_time: str("Fine fascia HH:MM; «00:00» = mezzanotte a fine di quel giorno (mai 24:00 o 23:59)"), field_id: str("Campo (opzionale)") }, ["date"]),
     schema: z.object({ date: YMD, from_time: HM.optional(), to_time: HM.optional(), field_id: UUID.optional() }).strict(),
     async run(t, a) {
       const from = localInstant(a.date, a.from_time ?? "00:00");
-      const to = localInstant(a.date, a.to_time ?? "23:59");
+      const to = localEndInstant(a.date, a.to_time ?? "00:00");
       if (!from || !to || !(from < to)) return { status: "invalid_range" };
       const fs = (await gestoreFields(t.user.structureIds)).filter((f) => !a.field_id || f.id === a.field_id);
       const states = STATE_ROW(t);

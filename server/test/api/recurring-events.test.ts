@@ -2,7 +2,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dayRange } from "../../src/domain";
-import { insertBooking, migrateOnce } from "../domain/helpers";
+import { eq } from "drizzle-orm";
+import { db, insertBooking, migrateOnce, schema } from "../domain/helpers";
 import { World, as, closeDb } from "./helpers";
 
 const w = new World();
@@ -68,6 +69,28 @@ describe("/api/gestore/recurring-events", () => {
     const none = await as(x.g).post("/api/gestore/recurring-events").send(body);
     expect(none.status).toBe(422);
     expect(none.body).toMatchObject({ error: "nothing_to_set", preview: { included: 0, skipped: { taken: 4 } } });
+  });
+
+  it("fine 00:00 (Trello #122): occupazione e chiusura finiscono a mezzanotte del giorno stesso; 01:00 resta invalid_interval", async () => {
+    const x = await setup();
+    await db.update(schema.structures).set({ closingTime: "00:00" }).where(eq(schema.structures.id, x.s.id));
+    const rule = { ...SAT, fromTime: "22:00", toTime: "00:00" };
+    const busy = await as(x.g).post("/api/gestore/recurring-events").send({ kind: "busy", fieldId: x.f1.id, ...rule });
+    expect(busy.status).toBe(201);
+    const closed = await as(x.g).post("/api/gestore/recurring-events").send({ kind: "closed", fieldId: x.f2.id, ...rule });
+    expect(closed.status).toBe(201);
+    for (const [fid, kind] of [[x.f1.id, "busy"], [x.f2.id, "closed"]] as const) {
+      const evs = (await calendar(x.g, fid, "2037-06-01", "2037-06-30")).body.externalEvents as Array<{ kind: string; startAt: string; endAt: string }>;
+      expect(evs.length).toBeGreaterThan(0);
+      for (const e of evs) {
+        expect(e.kind).toBe(kind);
+        expect(+new Date(e.endAt) - +new Date(e.startAt)).toBe(2 * 3600_000);
+        expect(new Date(e.endAt).toISOString().slice(11, 16)).toBe("22:00"); // 00:00 a Roma (estate) = 22:00 UTC
+      }
+    }
+    const bad = await as(x.g).post("/api/gestore/recurring-events/preview").send({ kind: "busy", fieldId: x.f1.id, ...SAT, fromTime: "22:00", toTime: "01:00" });
+    expect(bad.status).toBe(422);
+    expect(bad.body.error).toBe("invalid_interval");
   });
 
   it("422 period_too_long e invalid_interval; anteprima 422 sugli stessi errori", async () => {

@@ -18,7 +18,7 @@ import { ALL_DAYS, WEEKDAYS, fromWindows, rangesValid, toWindows } from "./callW
 import { CallWindowsEditor } from "./Channels";
 import { Bell } from "./Bell";
 import { GestoreConflictForm, GestoreBookingDetail, GestoreMoveForm, GestoreNoteForm, GestoreVariationChoice } from "./BookingDetail";
-import { GestoreCalendar, detailHref } from "./Calendar";
+import { GestoreCalendar, detailHref, mergeSlots } from "./Calendar";
 import { bookingCalendarHref } from "./time";
 import { CheckAnswer } from "./CheckAnswer";
 import { GestoreFields } from "./Fields";
@@ -4724,5 +4724,20 @@ describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
     await tick();
     expect(dialog).toHaveAttribute("open");
     expect(where()).toContain(`verifica=${check.id}`);
+  });
+});
+
+describe("mergeSlots (Trello #122)", () => {
+  const cell = (start: string, end: string) => ({ startAt: start, endAt: end }) as never;
+  test("le celle contigue si uniscono, ma non oltre la mezzanotte locale (struttura di 24 ore)", () => {
+    // sabato 6 giugno 2037, Roma (UTC+2): 23:00-23:30, 23:30-00:00, 00:00-00:30
+    const a = cell("2037-06-06T21:00:00.000Z", "2037-06-06T21:30:00.000Z");
+    const b = cell("2037-06-06T21:30:00.000Z", "2037-06-06T22:00:00.000Z");
+    const c = cell("2037-06-06T22:00:00.000Z", "2037-06-06T22:30:00.000Z");
+    expect(mergeSlots([a, b], "Europe/Rome")).toEqual([{ from: "2037-06-06T21:00:00.000Z", to: "2037-06-06T22:00:00.000Z" }]);
+    expect(mergeSlots([a, b, c], "Europe/Rome")).toEqual([
+      { from: "2037-06-06T21:00:00.000Z", to: "2037-06-06T22:00:00.000Z" },
+      { from: "2037-06-06T22:00:00.000Z", to: "2037-06-06T22:30:00.000Z" },
+    ]);
   });
 });

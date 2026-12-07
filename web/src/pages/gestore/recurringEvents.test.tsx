@@ -110,6 +110,19 @@ describe("nuova ricorrenza: occupazione e chiusura", () => {
     expect(screen.getByRole("radiogroup", { name: "Che cosa chiudi?" })).toBeInTheDocument();
   });
 
+  test("fine 00:00 = mezzanotte di fine giornata: l'intervallo e' valido e parte cosi (Trello #122)", async () => {
+    const f = stubFetch(api());
+    renderAt(recurring, "/gestore/ricorrenza");
+    await pick("Occupazione esterna");
+    // un orario di fine che non e' mezzanotte e' prima dell'inizio: non valido
+    fireEvent.change(await screen.findByLabelText("Orario · Alle"), { target: { value: "01:00" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Controlla le occorrenze" })).toBeDisabled());
+    fireEvent.change(screen.getByLabelText("Orario · Alle"), { target: { value: "00:00" } });
+    fireEvent.click(await check());
+    await waitFor(() => expect(calls(f, "/recurring-events/preview")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/recurring-events/preview")[0]!)).toMatchObject({ fromTime: "18:00", toTime: "00:00" });
+  });
+
   test("con un solo campo attivo la chiusura non chiede «Che cosa chiudi?»", async () => {
     stubFetch(api());
     renderAt(recurring, "/gestore/ricorrenza");

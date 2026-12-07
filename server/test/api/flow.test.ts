@@ -577,6 +577,20 @@ describe("gestore API: authorization and workflow", () => {
     expect(upd.body.structure).toMatchObject({ street: "Via Garibaldi", lat: 45.07, lng: 7.68, coordinatesVerified: false });
     // un cambio senza indirizzo non chiede coordinate
     expect((await as(g).put("/api/gestore/structure").send({ openingTime: "08:00" })).status).toBe(200);
+    // Trello #122: la chiusura dev'essere dopo l'apertura, salvo "00:00" (mezzanotte di fine giornata)
+    const put = (b: object) => as(g).put("/api/gestore/structure").send(b);
+    expect((await put({ openingTime: "14:00", closingTime: "23:00" })).status).toBe(200);
+    for (const bad of [{ closingTime: "01:00" }, { closingTime: "14:00" }, { openingTime: "23:30" }, { openingTime: "10:00", closingTime: "09:30" }]) {
+      const r = await put(bad);
+      expect([r.status, r.body.error]).toEqual([400, "closing_not_after_opening"]);
+    }
+    expect((await put({ closingTime: "00:00" })).status).toBe(200);
+    expect((await put({ openingTime: "00:00" })).status).toBe(200); // 24 ore
+    expect((await put({ openingTime: "16:00", closingTime: "23:30" })).status).toBe(200);
+    // una riga gia' salvata con orari non validi non blocca un PUT che non li tocca
+    await db.update(schema.structures).set({ openingTime: "20:00", closingTime: "10:00" }).where(eq(schema.structures.managerUserId, g));
+    expect((await put({ entranceNotes: "Citofono" })).status).toBe(200);
+    expect((await put({ closingTime: "11:00" })).status).toBe(400);
   });
 
   it("gestore registration: senza telefono né username riesce; il nome dato finisce in users.name e contactName", async () => {

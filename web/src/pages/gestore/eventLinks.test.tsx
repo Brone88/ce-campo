@@ -8,6 +8,7 @@ import { ToastProvider } from "../../components/Toast/Toast";
 import { StaticConfigProvider } from "../../config/ConfigProvider";
 import { testConfig } from "../../test/helpers";
 import { GestoreBookingDetail, GestoreConflictForm, GestoreMoveForm, GestoreNoteForm, GestoreVariationChoice } from "./BookingDetail";
+import { ClosureDialog } from "./Closure";
 import { GestoreEventDetail } from "./EventDetail";
 import { GestoreRecurring } from "./Recurring";
 import { calendarHref } from "./time";
@@ -417,5 +418,31 @@ describe("ricorrenza", () => {
     fireEvent.click(await check());
     fireEvent.click(await screen.findByRole("button", { name: "Conferma ricorrenza" }));
     expect(await screen.findByText("Scegli un orario alle :00 o alle :30.")).toBeInTheDocument();
+  });
+});
+
+describe("fine a mezzanotte (Trello #122)", () => {
+  // 22:00-00:00 del 12 novembre a Roma: la fine e' esclusiva, resta lo stesso giorno
+  const night = { startAt: "2026-11-12T21:00:00.000Z", endAt: "2026-11-12T23:00:00.000Z" };
+
+  test("dettaglio evento: «12 novembre · 22:00–00:00», non il giorno dopo", async () => {
+    const ev = eventAt("2026-11-12", night);
+    stubFetch(gestoreApi({ events: [ev] }));
+    renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12`);
+    expect((await screen.findAllByText(/12 novembre · 22:00–00:00/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/13 novembre/)).toBeNull();
+  });
+
+  test("«Segna chiuso»: la riga della fascia e' il giorno per esteso e «22:00–00:00»", async () => {
+    stubFetch(gestoreApi({ extra: () => ({ bookings: [], total: 0, previewToken: "t" }) }));
+    renderAt(
+      <Route
+        path="*"
+        element={<ClosureDialog structureId={uuid(2)} structureName="Circolo" fieldId={FIELD} fieldName="Campo 1" fieldCount={1} tz="Europe/Rome" days={[]} slotRanges={[{ from: night.startAt, to: night.endAt }]} onClose={() => {}} onDone={() => {}} />}
+      />,
+      "/",
+    );
+    expect(await screen.findByText("22:00–00:00")).toBeInTheDocument();
+    expect(screen.queryByText(/13 novembre/)).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 /** Formattazione italiana di date e orari (Europe/Rome), senza dipendenze. */
 import { domainConfig } from "../domain/config";
-import { addDays, localToUtc, utcToLocal, ymd } from "../domain/time";
+import { addDays, localEndToUtc, localToUtc, utcToLocal, ymd } from "../domain/time";
 
 const tz = () => domainConfig.timezone;
 
@@ -79,6 +79,16 @@ export function localInstant(date: string, time: string): Date | null {
   const day = Number(d[3]);
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
   return localToUtc(Number(d[1]), month, day, hour, minute, tz());
+}
+
+/** Come `localInstant` ma per un orario di FINE: "00:00" e' la mezzanotte di fine di `date` (le 00:00 del giorno dopo). */
+export function localEndInstant(date: string, time: string): Date | null {
+  const start = localInstant(date, time);
+  if (!start) return null;
+  const t = /^(\d{1,2}):(\d{2})$/.exec(time)!;
+  if (Number(t[1]) !== 0 || Number(t[2]) !== 0) return start;
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)!;
+  return localEndToUtc({ year: Number(d[1]), month: Number(d[2]), day: Number(d[3]) }, time, tz());
 }
 
 /** «sab 22/11 18:00»: data e ora brevi per riconoscere una prenotazione scelta senza codice. */

@@ -98,7 +98,7 @@ export function GestoreRecurring() {
   const [serverNotHalf, setServerNotHalf] = useState(false);
   const timeError = !isHalfHour(fromTime) || !isHalfHour(toTime) || serverNotHalf;
   const periodError = tooLong || serverTooLong;
-  const valid = !!(kind === "open" ? spec : evSpec) && weekdays.length > 0 && fromTime < toTime && periodFrom <= periodTo && !tooLong && !timeError;
+  const valid = !!(kind === "open" ? spec : evSpec) && weekdays.length > 0 && fromTime < (toTime === "00:00" ? "24:00" : toTime) && periodFrom <= periodTo && !tooLong && !timeError;
 
   const check = useMutation({
     mutationFn: () => api.gestore.previewDelegation(spec!),

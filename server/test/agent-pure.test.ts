@@ -8,6 +8,7 @@ import { isAffirmative } from "../src/agent/orchestrator";
 import { formatGestoreBookings, formatGestoreChecks, formatLastNotice, formatPlayerBookings } from "../src/agent/prompt";
 import { callTool, openaiTools, toolsForRole } from "../src/agent/tools";
 import { buildDelegationSpec } from "../src/agent/tools/delegation-spec";
+import { localEndInstant, localInstant } from "../src/agent/format";
 import { pruneSpentActions, renderForText, searchWidgets } from "../src/agent/widgets";
 import type { PendingAction } from "../src/agent/state";
 import type { TurnCtx } from "../src/agent/turn";
@@ -416,6 +417,22 @@ describe("explicit confirmation in chat", () => {
     // «annulla» da solo può voler dire «lascia stare»; «la prenotazione?» è una domanda: pezzi dell'etichetta senza un sì non confermano
     for (const [t, l] of [["annulla", "Annulla la prenotazione"], ["Annulla.", "Annulla la prenotazione"], ["la prenotazione?", "Annulla la prenotazione"], ["lo spostamento", "Accetta lo spostamento"], ["la disponibilità", "Conferma disponibilità"], ["un altro campo", "Cerca un altro campo"], ["nuova richiesta", "Interrompi e prepara nuova richiesta"]] as const)
       expect(isAffirmative(t, l), t).toBe(false);
+  });
+});
+
+describe("orario di fine 00:00 = mezzanotte di fine giornata (Trello #122)", () => {
+  it("localEndInstant: 00:00 e' il giorno dopo, gli altri orari come localInstant", () => {
+    expect(localEndInstant("2037-06-06", "00:00")).toEqual(localInstant("2037-06-07", "00:00"));
+    expect(localEndInstant("2037-06-30", "00:00")).toEqual(localInstant("2037-07-01", "00:00"));
+    expect(localEndInstant("2037-06-06", "23:30")).toEqual(localInstant("2037-06-06", "23:30"));
+    expect(localEndInstant("2037-06-06", "25:00")).toBeNull();
+    expect(localEndInstant("boh", "00:00")).toBeNull();
+  });
+  it("buildDelegationSpec: to_time 00:00 chiude a mezzanotte (singola, intervallo, ricorrenza)", () => {
+    const f = "11111111-1111-4111-8111-111111111111";
+    expect(buildDelegationSpec({ kind: "single", fieldId: f, date: "2037-06-02", time: "23:00", to_time: "00:00" })).toMatchObject({ spec: { kind: "single", endAt: localInstant("2037-06-03", "00:00") } });
+    expect(buildDelegationSpec({ kind: "multiple", fieldId: f, date: "2037-06-02", from_time: "22:00", to_time: "00:00" })).toMatchObject({ spec: { kind: "multiple", to: localInstant("2037-06-03", "00:00") } });
+    expect(buildDelegationSpec({ kind: "recurring", fieldId: f, weekdays: [2], from_time: "22:00", to_time: "00:00", period_from: "2037-06-01", period_to: "2037-07-01" })).toMatchObject({ spec: { kind: "recurring", toTime: "00:00" } });
   });
 });
 

@@ -61,9 +61,16 @@ describe("segment", () => {
     const g = segment(open, close, [anchor(at(10, 0, { ...DAY, day: 8 }), at(10, 0, { ...DAY, day: 12 }), { eventIds: ["e"] })]);
     expect(fmt(g)).toEqual(["14:00-23:00*"]);
   });
-  it("close <= open: nessuna griglia", () => {
-    expect(dayBounds(DAY, { ...T, closingTime: "00:00" })).toBeNull();
-    expect(anchoredGridForDay(DAY, { ...T, closingTime: "00:00" }, [], new Date())).toEqual([]);
+  it("close <= open: nessuna griglia; la chiusura 00:00 e' la mezzanotte di fine giornata", () => {
+    expect(dayBounds(DAY, { ...T, closingTime: "01:00" })).toBeNull();
+    expect(dayBounds(DAY, { ...T, closingTime: "13:00" })).toBeNull();
+    expect(anchoredGridForDay(DAY, { ...T, closingTime: "01:00" }, [], new Date())).toEqual([]);
+    const b = dayBounds(DAY, { ...T, closingTime: "00:00" })!;
+    expect(+b.close).toBe(+at(0, 0, { ...DAY, day: 11 }));
+    expect(fmt(anchoredGridForDay(DAY, { ...T, closingTime: "00:00" }, [], new Date()))).toEqual(["14:00-15:30", "15:30-17:00", "17:00-18:30", "18:30-20:00", "20:00-21:30", "21:30-23:00", "23:00-00:00r"]);
+    // apertura e chiusura 00:00 = giornata di 24 ore
+    const full = dayBounds(DAY, { ...T, openingTime: "00:00", closingTime: "00:00" })!;
+    expect(+full.close - +full.open).toBe(24 * 3600_000);
   });
   it("giorni del cambio d'ora: finestra 00:00-06:00 a cavallo del cambio, slot di 90 minuti reali", () => {
     const W: GridTimes = { openingTime: "00:00", closingTime: "06:00", timezone: TZ };

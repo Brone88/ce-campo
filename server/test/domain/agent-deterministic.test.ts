@@ -443,6 +443,22 @@ describe.skipIf(!hasDb)("deterministic turns: outcome told to the model, execute
     expect(sc.agent.last!.options.some((o) => o.actionId === send.id)).toBe(true);
   });
 
+  it("record_external_event con to_time 00:00 (Trello #122): l'occupazione finisce a mezzanotte del giorno dopo", async () => {
+    const s = await w.structure();
+    const f = await w.field(s.id, { name: `Campo M ${w.tag}` });
+    fakeOpenAI([
+      () => ({ calls: [{ name: "record_external_event", args: { field_id: f.id, date: "2037-06-03", from_time: "22:00", to_time: "00:00" } }] }),
+      () => ({ text: "Registro?" }),
+    ]);
+    const r1 = await say(s.gestoreId, "campo occupato la sera", "gestore");
+    fakeOpenAI([]);
+    await click(s.gestoreId, find(r1, "Conferma occupazione esterna").id, "gestore");
+    const evs = await db.select().from(schema.externalEvents).where(eq(schema.externalEvents.structureId, s.id));
+    expect(evs).toHaveLength(1);
+    expect(+evs[0]!.startAt).toBe(+slot(2, 22));
+    expect(+evs[0]!.endAt).toBe(+slot(3, 0));
+  });
+
   it("external_confirm clears the proposal and the whole widget's actions", async () => {
     const s = await w.structure();
     const f = await w.field(s.id, { name: `Campo X ${w.tag}` });
