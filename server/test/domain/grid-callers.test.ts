@@ -209,15 +209,14 @@ describe("calendario ancorato (base)", () => {
 
 describe("chiusure e griglia ancorata", () => {
   const st = { openingTime: "14:00", closingTime: "22:00", timezone: TZ };
-  it("8. dayRange arriva alla chiusura (ritaglio finale compreso); le chiusure salvate fino all'ultimo slot da 90' restano giorno intero", () => {
+  it("8. dayRange arriva alla chiusura (ritaglio finale compreso); solo apertura-chiusura e' giorno intero (Trello #122)", () => {
     const r = dayRange("2037-06-10", st)!;
     expect(r).toEqual({ from: localToUtc(2037, 6, 10, 14, 0, TZ), to: localToUtc(2037, 6, 10, 22, 0, TZ) });
     expect(isWholeDay(r, st)).toBe(true);
-    // vecchio: 14:00-21:30 (5 slot da 90')
-    expect(isWholeDay({ from: r.from, to: localToUtc(2037, 6, 10, 21, 30, TZ) }, st)).toBe(true);
-    expect(isWholeDay({ from: r.from, to: localToUtc(2037, 6, 10, 21, 0, TZ) }, st)).toBe(false);
-    // piu' giorni, con il vecchio fine
-    expect(isWholeDay({ from: r.from, to: localToUtc(2037, 6, 12, 21, 30, TZ) }, st)).toBe(true);
+    // la fine dell'ultimo slot da 90' (14:00-21:30) non e' piu' un giorno intero: 21:30-22:00 resta aperto
+    expect(isWholeDay({ from: r.from, to: localToUtc(2037, 6, 10, 21, 30, TZ) }, st)).toBe(false);
+    expect(isWholeDay({ from: r.from, to: localToUtc(2037, 6, 12, 21, 30, TZ) }, st)).toBe(false);
+    expect(isWholeDay({ from: r.from, to: localToUtc(2037, 6, 12, 22, 0, TZ) }, st)).toBe(true);
     expect(dayRange("2037-06-10", { ...st, closingTime: "14:00" })).toBeNull();
   });
 });

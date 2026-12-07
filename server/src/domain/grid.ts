@@ -66,19 +66,6 @@ export function dayBounds(day: YMD, t: GridTimes): { open: Date; close: Date } |
   return close > open ? { open, close } : null;
 }
 
-/**
- * Fine dell'ultimo slot della vecchia griglia semplice (da 90' dall'apertura, senza ancore) del giorno: serve solo a riconoscere
- * le chiusure «giorno intero» salvate prima della griglia ancorata, che finivano li' e non alla chiusura.
- */
-export function legacyGridEnd(day: YMD, t: GridTimes): Date | null {
-  // con chiusura 00:00 (Trello #122) prima non c'era griglia: nessuna chiusura salvata puo' finire li'
-  if (t.closingTime === "00:00") return null;
-  const b = dayBounds(day, t);
-  if (!b) return null;
-  const n = Math.floor((+b.close - +b.open) / (SLOT_MINUTES * 60_000));
-  return n > 0 ? addMinutes(b.open, n * SLOT_MINUTES) : null;
-}
-
 const strictOverlap = (aS: Date, aE: Date, bS: Date, bE: Date) => aS < bE && bS < aE;
 
 /**

@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { anchoredGridForDay, dayBounds, fieldGrid, loadAnchors, onGrid, segment, type Anchor, type DaySlot, type GridTimes } from "../../src/domain/grid";
 import { localToUtc } from "../../src/domain/time";
+import { isWholeDay, mergeRanges } from "../../src/domain/closure";
 import { answerMoveRequest, cancelBookingByPlayer, requestMove, setDomainConfig } from "../../src/domain";
 import { World, bookingOfSearch, closeDb, db, delegate, gestoreActor, migrateOnce, resetConfig, schema, search, slot } from "./helpers";
 
@@ -392,5 +393,20 @@ describe("scarto fra l'orologio del DB e quello dell'applicazione (Trello #117)"
     expect(fmt(anchoredGridForDay(DAY, T, [skewed], now))).toEqual(fmt(segment(bounds().open, bounds().close, [skewed])));
     const future = anchor(at(18), at(19, 30), { bookingId: "b", knownFrom: new Date(+now + 3600_000) });
     expect(fmt(anchoredGridForDay(DAY, T, [future], now))).toEqual(fmt(segment(bounds().open, bounds().close, [])));
+  });
+});
+
+describe("giorno intero (Trello #122)", () => {
+  it("con una giornata che non e' un multiplo di 90' (14:00-23:30) solo apertura-chiusura e' un giorno intero", () => {
+    const H: GridTimes = { ...T, closingTime: "23:30" };
+    const next = { year: 2037, month: 6, day: 11 };
+    const part = { from: at(14), to: at(23) };
+    const whole = { from: at(14), to: at(23, 30) };
+    const tomorrow = { from: at(14, 0, next), to: at(23, 30, next) };
+    expect(isWholeDay(part, H)).toBe(false);
+    expect(isWholeDay(whole, H)).toBe(true);
+    // la fascia non si fonde col giorno intero dopo: 23:00-23:30 resta aperto
+    expect(mergeRanges([part, tomorrow], H)).toEqual([part, tomorrow]);
+    expect(mergeRanges([whole, tomorrow], H)).toEqual([{ from: whole.from, to: tomorrow.to }]);
   });
 });

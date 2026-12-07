@@ -9,7 +9,7 @@ import { and, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { runInOperation } from "../metering";
 import { canActOnStructure } from "./access";
-import { dayBounds, legacyGridEnd } from "./grid";
+import { dayBounds } from "./grid";
 import { evaluateOptionTx } from "./availability";
 import type { Actor, CommandResult } from "./commands";
 import { closeOp, openOp } from "./metering";
@@ -122,10 +122,7 @@ export function isWholeDay(r: ClosureRange, st: ClosureStructureTimes): boolean 
   const first = dayRange(localDate(r.from, st.timezone), st);
   const last = dayRange(lastDayOf(r, st), st);
   if (!first || !last || first.from.getTime() !== r.from.getTime()) return false;
-  if (last.to.getTime() === r.to.getTime()) return true;
-  // chiusure salvate prima della griglia ancorata: finivano alla fine dell'ultimo slot da 90' dall'apertura
-  const old = legacyGridEnd(parseYMD(lastDayOf(r, st)), st);
-  return !!old && old.getTime() === r.to.getTime();
+  return last.to.getTime() === r.to.getTime();
 }
 
 /**
