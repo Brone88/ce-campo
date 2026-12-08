@@ -374,6 +374,32 @@ describe("schede della ricerca: rifiutato dal giocatore", () => {
   });
 });
 
+describe("schede della ricerca: orario diverso (Trello #99)", () => {
+  const t = { c: copy(BRAND), act: () => ({}) } as unknown as TurnCtx;
+  const view = (alternativeTo: Date | null) =>
+    ({
+      id: "s",
+      mode: "auto",
+      status: "OPTIONS_AVAILABLE",
+      startAt: new Date("2037-06-01T15:00:00Z"),
+      options: [{ structureId: "x", structureName: "Sporting", state: "pending", optionId: null, fieldId: null, fieldName: null, priceCents: null, priceMinCents: 1, priceMaxCents: 2, footballType: 5, photoUrl: null, startAt: new Date("2037-06-01T17:00:00Z"), endAt: new Date("2037-06-01T18:30:00Z"), alternativeTo }],
+    }) as never;
+  const card = (a: Date | null) => searchWidgets(t, view(a)).find((w) => w.type === "result_card") as { details?: string[]; alternative?: string };
+  it("con alternativeTo: la fascia nuova e la riga con l'orario chiesto (Europe/Rome)", () => {
+    const c = card(new Date("2037-06-01T15:00:00Z"));
+    expect(c.details![0]).toMatch(/19:00–20:30$/);
+    expect(c.details).toHaveLength(2);
+    expect(c.alternative).toBe("Orario diverso: avevi chiesto le 17:00");
+    expect(renderForText("", searchWidgets(t, view(new Date("2037-06-01T15:00:00Z"))), {}).text).toContain("Orario diverso: avevi chiesto le 17:00");
+  });
+  it("senza alternativeTo: solo la fascia di prezzo, nessuna riga", () => {
+    const c = card(null);
+    expect(c.details).toHaveLength(1);
+    expect(c.details![0]).not.toContain("–20:30");
+    expect(c.alternative).toBeUndefined();
+  });
+});
+
 describe("schede della ricerca: chiuso", () => {
   const t = { c: copy(BRAND), act: () => ({}) } as unknown as TurnCtx;
   const view = (outcome: string | null, closedReason: string | null) =>

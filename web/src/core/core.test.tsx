@@ -15,7 +15,7 @@ import { CHAT_KEY, ChatView } from "./chat/ChatView";
 import { WidgetView } from "./chat/WidgetView";
 import { Row } from "../components/Row/Row";
 import { saveDraft } from "./draft";
-import { timeOf } from "./format";
+import { dayOf, rangeOf, timeOf } from "./format";
 import { ensurePushSubscription } from "./push";
 import { RequireAccess } from "./session";
 
@@ -469,6 +469,22 @@ describe("Scheda di ricerca in chat: viva", () => {
     expect(screen.getByText("€ 120")).toBeInTheDocument();
     expect(stateOf(container)).toBe("available");
     expect(screen.getByRole("button", { name: "Sì, prenota" })).toBeInTheDocument();
+  });
+
+  test("un'opzione viva a un altro orario mostra la fascia e «Orario diverso»; quella normale no (Trello #99)", async () => {
+    const asked = "2026-10-30T17:00:00.000Z";
+    const alt = searchView({ options: [{ ...searchView().options[0], alternativeTo: asked }] });
+    stubFetch((url) => (url.includes("/api/searches/") ? { search: alt } : undefined));
+    const first = renderApp(<WidgetView widget={stored()} onAction={vi.fn()} />);
+    expect(await screen.findByText(`Orario diverso: avevi chiesto le ${timeOf(asked)}`)).toBeInTheDocument();
+    const start = "2026-10-30T19:00:00.000Z";
+    const end = "2026-10-30T20:30:00.000Z";
+    expect(screen.getByText(`${dayOf(start)} · ${rangeOf(start, end)}`)).toBeInTheDocument();
+    first.unmount();
+    stubFetch((url) => (url.includes("/api/searches/") ? { search: searchView() } : undefined));
+    renderApp(<WidgetView widget={stored()} onAction={vi.fn()} />);
+    expect(await screen.findByText("€ 100")).toBeInTheDocument();
+    expect(screen.queryByText(/Orario diverso/)).toBeNull();
   });
 
   test("ricerca chiusa senza disponibilità: una scheda in attesa diventa non disponibile", async () => {

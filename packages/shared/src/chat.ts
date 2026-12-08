@@ -119,6 +119,8 @@ export const ResultCardWidgetSchema = z.object({
   title: z.string(),
   subtitle: z.string().optional(),
   details: z.array(z.string()).optional(),
+  /** Proposta a un altro orario da quello chiesto: riga sotto data e ora («Orario diverso: avevi chiesto le 17:00»). */
+  alternative: z.string().optional(),
   priceCents: z.number().int().nonnegative().optional(),
   /** Etichetta di stato al posto di quella dello stato (es. «Annullata»). */
   statusLabel: z.string().optional(),

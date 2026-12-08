@@ -15,7 +15,7 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { NOTICE_STATES, ResultCard } from "../../components/ResultCard/ResultCard";
 import { Row } from "../../components/Row/Row";
 import { rowLead } from "../../components/FieldVisual/rowLead";
-import { euro, priceRange } from "../format";
+import { dayOf, euro, priceRange, rangeOf, timeOf } from "../format";
 import { relevantNotices, useStructureNotices } from "../notices";
 import { chatStateOf, optionFieldLabel, optionOutcomeLabel, optionProgressLabel } from "../searchOption";
 import { useLiveSearchOption } from "./useLiveSearchOption";
@@ -198,12 +198,15 @@ function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widg
     const state = chatStateOf(option, status);
     // il testo dopo il campo («Il campo è disponibile, ma non riservato…») resta finché la scheda è «disponibile»
     const tail = state === "available" && widget.state === "available" ? widget.subtitle?.split(" · ").slice(1) ?? [] : [];
+    const slot = option.alternativeTo ? [`${dayOf(option.startAt)} · ${rangeOf(option.startAt, option.endAt)}`] : [];
+    const range = option.priceCents != null ? [] : [priceRange(option.priceMinCents, option.priceMaxCents)];
     card = {
       ...widget,
       state,
       subtitle: [optionFieldLabel(option, t("form.sportOption", { n: option.footballType })), ...tail].join(" · "),
       priceCents: option.priceCents ?? undefined,
-      details: option.priceCents != null ? undefined : [priceRange(option.priceMinCents, option.priceMaxCents)],
+      details: slot.length || range.length ? [...slot, ...range] : undefined,
+      alternative: option.alternativeTo ? t("progress.alternativeTime", { requestedTime: timeOf(option.alternativeTo) }) : undefined,
     };
     showActions = state === widget.state && (!widget.refs?.optionId || option.optionId === widget.refs.optionId);
     progress = optionProgressLabel(option, status, t);
@@ -221,6 +224,7 @@ function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widg
       title={card.title}
       field={card.subtitle}
       dateTime={card.lines ? undefined : card.details?.join(" · ")}
+      alternative={card.alternative}
       look={card.look}
       lines={card.lines}
       impact={card.impact}

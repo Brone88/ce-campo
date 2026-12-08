@@ -207,6 +207,8 @@ export function searchWidgets(t: TurnCtx, s: SearchView, opts: { only?: string }
         t.act(t.c.label.noContinue, "ghost", "option_decline", { searchId: s.id, optionId: o.optionId! }, { no: true }),
       );
     }
+    const slot = o.alternativeTo ? [slotLabel(o.startAt, o.endAt)] : [];
+    const range = o.priceCents != null ? [] : [priceRange(o.priceMinCents, o.priceMaxCents)];
     out.push({
       type: "result_card",
       state,
@@ -214,9 +216,9 @@ export function searchWidgets(t: TurnCtx, s: SearchView, opts: { only?: string }
       // until a field is assigned the card shows the format, then the field
       subtitle: [o.fieldName ?? sportLabel(o.footballType), state === "available" ? t.c.text.notReserved : undefined].filter(Boolean).join(" · "),
       // a range while no field is assigned: the single price only when it is known
-      ...(o.priceCents != null
-        ? { priceCents: o.priceCents }
-        : { details: [priceRange(o.priceMinCents, o.priceMaxCents)] }),
+      ...(o.priceCents != null ? { priceCents: o.priceCents } : {}),
+      ...(slot.length || range.length ? { details: [...slot, ...range] } : {}),
+      ...(o.alternativeTo ? { alternative: t.c.text.alternativeTime(hhmm(o.alternativeTo)) } : {}),
       visual: { footballType: o.footballType as FootballType, photoUrl: o.photoUrl },
       ...(o.outcome === "closed" ? { statusLabel: o.closedReason ? t.c.label.statusClosedReason(o.closedReason) : t.c.label.statusClosed } : {}),
       refs: { searchId: s.id, structureId: o.structureId, ...(o.optionId ? { optionId: o.optionId } : {}), ...(o.fieldId ? { fieldId: o.fieldId } : {}) },
@@ -382,6 +384,7 @@ export function renderForText(
       case "result_card": {
         const bits = [w.title, w.subtitle, ...(w.details ?? []), w.priceCents != null ? euro(w.priceCents) : undefined, w.statusLabel].filter(Boolean);
         lines.push(`• ${bits.join(" · ")}`);
+        if (w.alternative) lines.push(w.alternative);
         const ended = w.endsAt !== undefined && Date.parse(w.endsAt) <= Date.now();
         if (NOTICE_STATES.has(w.state) && !ended) {
           const r = w.refs;

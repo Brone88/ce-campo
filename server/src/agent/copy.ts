@@ -302,6 +302,7 @@ export function copy(b: AgentBrand = runtimeBrand) {
       // TODO(copy:51:...) frase completata a mano
       availableNotReserved: "Disponibile non significa riservato. Le schede si aggiornano man mano che arrivano le risposte.",
       notReserved: "Il campo è disponibile, ma non riservato: un’altra persona può prenotarlo prima di te.",
+      alternativeTime: (time: string) => `Orario diverso: avevi chiesto le ${time}`,
       // UC11
       newRequestRecap: "La nuova richiesta avrà un nuovo riepilogo da autorizzare.",
       searchStoppedBody: (time: string) => `La ricerca delle ${time} non può più generare prenotazioni.`,
