@@ -51,6 +51,7 @@ export function GestoreRecurring() {
 
   const fields = structures.data.flatMap((s) => s.fields.map((f) => ({ ...f, structureName: s.structure.name, tz: s.structure.timezone })));
   const today = localParts(new Date(), fields[0]?.tz ?? "Europe/Rome").date;
+  const fieldOption = (f: { name: string; footballType: number }) => t("gestore.fields.option", { name: f.name, n: f.footballType });
 
   const [fieldId, setFieldId] = useState("");
   const [weekdays, setWeekdays] = useState<number[]>([5]);
@@ -372,7 +373,7 @@ export function GestoreRecurring() {
             <FieldSelect id={id} value={field?.id ?? ""} onChange={(e) => setFieldId(e.target.value)}>
               {fields.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {structures.data.length > 1 ? `${f.structureName} · ${f.name}` : f.name}
+                  {structures.data.length > 1 ? `${f.structureName} · ${fieldOption(f)}` : fieldOption(f)}
                 </option>
               ))}
             </FieldSelect>

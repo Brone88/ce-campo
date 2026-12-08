@@ -147,7 +147,7 @@ export function GestoreNoticeForm() {
               <option value={WHOLE}>{t("gestore.notice.wholeStructure")}</option>
               {fields.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.name}
+                  {t("gestore.fields.option", { name: f.name, n: f.footballType })}
                 </option>
               ))}
             </FieldSelect>

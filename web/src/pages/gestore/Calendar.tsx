@@ -172,6 +172,7 @@ export function GestoreCalendar() {
 
   const fields = structures.data.flatMap((s) => s.fields.map((f) => ({ ...f, structureName: s.structure.name, tz: s.structure.timezone })));
   const multiStructure = structures.data.length > 1;
+  const fieldOption = (f: { name: string; footballType: number }) => t("gestore.fields.option", { name: f.name, n: f.footballType });
   const field = fields.find((f) => f.id === params.get("campo")) ?? fields[0];
   const today = localParts(new Date(), field?.tz ?? "Europe/Rome").date;
   const anchor = params.get("giorno") ?? today;
@@ -679,7 +680,7 @@ export function GestoreCalendar() {
                   <FieldSelect id={id} value={field?.id ?? ""} onChange={(e) => update({ campo: e.target.value })}>
                     {fields.map((f) => (
                       <option key={f.id} value={f.id}>
-                        {multiStructure ? `${f.structureName} · ${f.name}` : f.name}
+                        {multiStructure ? `${f.structureName} · ${fieldOption(f)}` : fieldOption(f)}
                       </option>
                     ))}
                   </FieldSelect>

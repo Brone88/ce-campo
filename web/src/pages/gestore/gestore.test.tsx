@@ -365,6 +365,50 @@ describe("calendario: dettaglio notifica", () => {
     expect(screen.queryByText("La verifica è già stata chiusa.")).toBeNull();
   });
 
+  describe("chiusa altrove mentre è aperta (?verifica=)", () => {
+    const refresh = (qc: QueryClient) => act(async () => void (await qc.invalidateQueries({ queryKey: ["gestore", "checks"] })));
+
+    test("card: risposta al telefono → torna alle notifiche con «Hai risposto al telefono. Verifica chiusa.»", async () => {
+      let now: unknown = check;
+      stubFetch((url) => (url.includes("/api/gestore/checks/") ? { check: now } : feed([check])(url)));
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}`, notifiche: true, qc });
+      await screen.findByText("Sì, libero");
+      now = { ...check, status: "ANSWERED", answer: "yes", answeredVia: "voice" };
+      await refresh(qc);
+      expect(await screen.findByText("PAGINA NOTIFICHE")).toBeInTheDocument();
+      expect(screen.getByText("Hai risposto al telefono. Verifica chiusa.")).toBeInTheDocument();
+    });
+
+    test("card: chiusa da un altro canale → «La verifica è già stata chiusa.»", async () => {
+      let now: unknown = check;
+      stubFetch((url) => (url.includes("/api/gestore/checks/") ? { check: now } : feed([check])(url)));
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}`, notifiche: true, qc });
+      await screen.findByText("Sì, libero");
+      now = { ...check, status: "ANSWERED", answer: "no", answeredVia: "whatsapp" };
+      await refresh(qc);
+      expect(await screen.findByText("PAGINA NOTIFICHE")).toBeInTheDocument();
+      expect(screen.getByText("La verifica è già stata chiusa.")).toBeInTheDocument();
+    });
+
+    test("card: un «sì» dato da qui (campo da scegliere) non chiude, né durante l'invio né dopo", async () => {
+      let now: unknown = check;
+      let release: (r: Response) => void = () => {};
+      stubFetch((url) => (url.includes("/answer") ? new Promise<Response>((r) => { release = r; }) : url.includes("/api/gestore/checks/") ? { check: now } : feed([check])(url)));
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}`, notifiche: true, qc });
+      fireEvent.click(await screen.findByText("Sì, libero"));
+      now = { ...check, status: "ANSWERED", answer: "yes", answeredVia: "pwa" };
+      await refresh(qc); // invio in corso
+      expect(screen.queryByText("PAGINA NOTIFICHE")).toBeNull();
+      release(new Response(JSON.stringify({ status: "applied" }), { status: 200 }));
+      expect(await screen.findByText("PAGINA NOTIFICHE")).toBeInTheDocument();
+      expect(screen.getByText("Disponibilità registrata")).toBeInTheDocument();
+      expect(screen.queryByText("Hai risposto al telefono. Verifica chiusa.")).toBeNull();
+    });
+  });
+
   test("verifica già chiusa: messaggio e nessuna card", async () => {
     stubFetch(feed([]));
     renderApp(<GestoreCalendar />, { route: `/gestore/calendario?verifica=${check.id}` });
@@ -4396,7 +4440,7 @@ describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Chiudi" }));
     await waitFor(() => expect(where()).toBe("/gestore/calendario"));
     await act(async () => arrive(new Response(JSON.stringify(data), { status: 200 })));
-    expect(await screen.findByRole("option", { name: "Campo 1" })).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: /^Campo 1 · Calcio a \d+$/ })).toBeInTheDocument();
     await tick();
     expect(where()).toBe("/gestore/calendario");
   });
