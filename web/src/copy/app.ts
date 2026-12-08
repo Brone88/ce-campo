@@ -237,6 +237,9 @@ export const app = {
   "gestore.device.blocked": "Le notifiche sono bloccate. Consentile nelle impostazioni del browser per questo sito, poi torna qui.", // TODO(copy:app)
   "gestore.device.unsupported": "Questo browser non supporta le notifiche.", // TODO(copy:app)
   "gestore.device.ios": "Su iPhone e iPad, aggiungi prima l’app alla schermata Home: tocca Condividi, poi «Aggiungi alla schermata Home». Apri l’app da lì e torna qui.", // TODO(copy:app)
+  "gestore.device.state.unconfirmed": "Da controllare",
+  "gestore.device.unconfirmed": "L’ultima notifica non è arrivata su questo dispositivo. Finché non la riattivi, le verifiche e le richieste di spostamento ti arrivano più tardi, sul canale principale.",
+  "gestore.device.reenable": "Riattiva notifiche",
   "gestore.device.failed": "Attivazione non riuscita. Riprova.", // TODO(copy:app)
 
   // Gestore: prenotazione ed evento

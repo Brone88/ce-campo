@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { useVapidPublicKey } from "../../config/ConfigProvider";
-import { ensurePushSubscription, syncPushSubscription } from "../../core/push";
+import { ensurePushSubscription, readPushDeviceStatus, resetPushSubscription, syncPushSubscription } from "../../core/push";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
 import form from "../player/Form.module.css";
 import g from "./Gestore.module.css";
 
-type State = "checking" | "inactive" | "active" | "blocked" | "unsupported" | "ios" | "failed";
+type State = "checking" | "inactive" | "active" | "unconfirmed" | "blocked" | "unsupported" | "ios" | "failed";
 
 /** iPhone e iPad (anche quello che si presenta come Mac, ma con il tocco) fuori dalla schermata Home e senza PushManager. */
 function needsHomeScreen(): boolean {
@@ -23,14 +23,24 @@ async function readState(vapid: string): Promise<State> {
   if (needsHomeScreen()) return "ios";
   if (!supported()) return "unsupported";
   if (Notification.permission === "denied") return "blocked";
-  if (Notification.permission === "granted") return (await syncPushSubscription(vapid)) === "subscribed" ? "active" : "inactive";
+  if (Notification.permission === "granted") return (await syncPushSubscription(vapid)) === "subscribed" ? await activeOrUnconfirmed() : "inactive";
   return "inactive";
+}
+
+/** Attivo sul dispositivo: il server dice se l'ultima notifica da confermare non è stata confermata (#113). Un errore di lettura non toglie lo stato «attive». */
+async function activeOrUnconfirmed(): Promise<State> {
+  try {
+    return (await readPushDeviceStatus())?.stale ? "unconfirmed" : "active";
+  } catch {
+    return "active";
+  }
 }
 
 const TEXT: Record<State, CopyKey | null> = {
   checking: "common.loading",
   inactive: "gestore.device.inactive",
   active: "gestore.device.active",
+  unconfirmed: "gestore.device.unconfirmed",
   blocked: "gestore.device.blocked",
   unsupported: "gestore.device.unsupported",
   ios: "gestore.device.ios",
@@ -93,8 +103,27 @@ export function DevicePush() {
     if (mine === token.current) setState(next);
   };
 
+  const reenable = async () => {
+    const mine = ++token.current;
+    busyRef.current = true;
+    setBusy(true);
+    let next: State;
+    try {
+      const result = await resetPushSubscription(vapid);
+      if (result === "subscribed") next = await activeOrUnconfirmed();
+      else if (result === "denied") next = "blocked";
+      else if (result === "unsupported") next = needsHomeScreen() ? "ios" : "unsupported";
+      else next = "failed";
+    } catch {
+      next = "failed";
+    }
+    busyRef.current = false;
+    setBusy(false);
+    if (mine === token.current) setState(next);
+  };
+
   const key = TEXT[state];
-  const badge: CopyKey | null = state === "active" ? "gestore.device.state.active" : state === "blocked" ? "gestore.device.state.blocked" : state === "inactive" || state === "failed" ? "gestore.device.state.inactive" : null;
+  const badge: CopyKey | null = state === "active" ? "gestore.device.state.active" : state === "unconfirmed" ? "gestore.device.state.unconfirmed" : state === "blocked" ? "gestore.device.state.blocked" : state === "inactive" || state === "failed" ? "gestore.device.state.inactive" : null;
   return (
     <section className={g.card} data-provider="device" aria-labelledby="device-heading">
       <h2 id="device-heading" className={g.cardTitle}>
@@ -106,13 +135,18 @@ export function DevicePush() {
         </div>
       )}
       {key && (
-        <p className={state === "failed" ? form.error : g.muted} role={state === "failed" ? "alert" : state === "checking" ? "status" : undefined}>
+        <p className={state === "failed" || state === "unconfirmed" ? form.error : g.muted} role={state === "failed" ? "alert" : state === "checking" || state === "unconfirmed" ? "status" : undefined}>
           {t(key)}
         </p>
       )}
       {(state === "inactive" || state === "failed") && (
         <ActionButton disabled={busy} onClick={() => void enable()}>
           {t("gestore.device.enable")}
+        </ActionButton>
+      )}
+      {state === "unconfirmed" && (
+        <ActionButton disabled={busy} onClick={() => void reenable()}>
+          {t("gestore.device.reenable")}
         </ActionButton>
       )}
     </section>

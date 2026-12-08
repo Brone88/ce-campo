@@ -125,3 +125,46 @@ export async function removePushSubscriptionForLogout(): Promise<void> {
     console.warn("[push] logout cleanup failed:", e);
   }
 }
+
+/** Stato di questo dispositivo sul server (#113): `stale` = l'ultima notifica da confermare non è stata confermata. Senza iscrizione: null. */
+export async function readPushDeviceStatus(): Promise<{ known: boolean; stale: boolean } | null> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
+  const reg = await within(Promise.resolve(navigator.serviceWorker.ready), SW_READY_TIMEOUT_MS);
+  const sub = await reg?.pushManager.getSubscription();
+  if (!sub) return null;
+  return api.me.pushStatus(sub.endpoint);
+}
+
+/**
+ * Riattiva le notifiche: toglie l'iscrizione dal browser, ne crea una nuova (nuovo endpoint) e la invia al server; solo per ultima
+ * cosa, best effort, toglie dal server la riga dell'endpoint vecchio. Se il browser non annulla la vecchia iscrizione: "failed",
+ * senza toccare il server. Un riallineamento in corso, partito prima, non reinvia l'endpoint vecchio.
+ */
+export async function resetPushSubscription(vapidPublicKey: string | null | undefined): Promise<PushResult> {
+  generation += 1;
+  let oldEndpoint: string | null = null;
+  try {
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      const reg = await within(Promise.resolve(navigator.serviceWorker.ready), SW_READY_TIMEOUT_MS);
+      const sub = await reg?.pushManager.getSubscription();
+      if (sub) {
+        oldEndpoint = sub.endpoint;
+        if ((await sub.unsubscribe()) !== true) return "failed";
+      }
+    }
+  } catch (e) {
+    console.warn("[push] reset failed:", e);
+    return "failed";
+  }
+  const result = await ensurePushSubscription(vapidPublicKey);
+  if (oldEndpoint) {
+    try {
+      const reg = await within(Promise.resolve(navigator.serviceWorker.ready), SW_READY_TIMEOUT_MS);
+      const now = await reg?.pushManager.getSubscription();
+      if (now?.endpoint !== oldEndpoint) await api.me.pushUnsubscribe(oldEndpoint);
+    } catch {
+      /* la riga vecchia la toglie il server alla prima push respinta */
+    }
+  }
+  return result;
+}

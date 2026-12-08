@@ -144,6 +144,11 @@ export function useRealtime({ presence = false }: { presence?: boolean } = {}): 
           }
           const event = { ...data, type };
           applyRealtimeEvent(qc, event);
+          // pagina visibile del gestore: conferma la ricezione della richiesta di spostamento (#113); quella della verifica
+          // la dà LiveChecks quando il dialog si apre davvero
+          if (presence && type === "move.requested" && document.visibilityState === "visible" && typeof data.requestId === "string") {
+            void api.gestore.ackAlert({ kind: "move", id: data.requestId }).catch(() => undefined);
+          }
           // un ascoltatore che fallisce non deve fermare gli altri né l'invalidazione già fatta
           for (const fn of [...listeners.current]) {
             try {

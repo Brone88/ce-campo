@@ -28,6 +28,7 @@ interface Browser {
 let requestPermission: ReturnType<typeof vi.fn>;
 let fetchMock: ReturnType<typeof vi.fn>;
 let state: { permission: NotificationPermission };
+let existingNow: unknown;
 
 function stub(b: Browser) {
   state = { permission: b.permission };
@@ -43,7 +44,9 @@ function stub(b: Browser) {
   });
   if (b.withPushManager !== false) vi.stubGlobal("PushManager", class {});
   else Reflect.deleteProperty(window, "PushManager");
-  const registration = { pushManager: { getSubscription: async () => b.existing ?? null, subscribe: b.subscribe ?? (async () => sub) } };
+  existingNow = b.existing ?? null;
+  const subscribe = b.subscribe ?? (async () => sub);
+  const registration = { pushManager: { getSubscription: async () => existingNow, subscribe: async () => ((existingNow = await subscribe()), existingNow) } };
   Object.defineProperty(navigator, "serviceWorker", { value: { ready: Promise.resolve(registration) }, configurable: true });
   fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: b.serverStatus ?? 201, headers: { "content-type": "application/json" } }));
   vi.stubGlobal("fetch", fetchMock);
@@ -73,7 +76,7 @@ afterEach(() => {
   restore();
 });
 
-const saved = () => fetchMock.mock.calls.filter((c) => String(c[0]).includes("/api/me/push-subscriptions"));
+const saved = () => fetchMock.mock.calls.filter((c) => String(c[0]).includes("/api/me/push-subscriptions") && !String(c[0]).endsWith("/status"));
 
 function renderDevice(key: string | null = KEY) {
   return render(
@@ -274,5 +277,73 @@ describe("Questo dispositivo in Canali e notifiche", () => {
     );
     expect(await screen.findByRole("heading", { name: t("gestore.device.title") })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText(t("gestore.device.inactive"))).toBeInTheDocument());
+  });
+});
+
+describe("Questo dispositivo: notifica non confermata (#113)", () => {
+  const staleBody = (stale: boolean) => ({ known: true, stale, lastAlertSentAt: null, lastAckAt: null });
+  const route = (statuses: boolean[], calls: Array<{ method: string; url: string; body: string }>) =>
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ method: init?.method ?? "GET", url, body: String(init?.body ?? "") });
+      const body = url.includes("/status") ? staleBody(statuses.length > 1 ? statuses.shift()! : statuses[0]!) : { ok: true };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    });
+  const reenable = () => screen.getByRole("button", { name: t("gestore.device.reenable") });
+  const old = (unsubscribe: () => Promise<boolean>) => ({ endpoint: "https://push.test.invalid/old", unsubscribe, toJSON: () => ({ endpoint: "https://push.test.invalid/old", keys: { p256dh: "p", auth: "a" } }) });
+  const fresh = { toJSON: () => ({ endpoint: "https://push.test.invalid/new", keys: { p256dh: "p", auth: "a" } }) };
+
+  test("stale: «Da controllare», avviso (status) e «Riattiva notifiche»; il clic ricrea l'iscrizione con il nuovo endpoint e torna «Attive»", async () => {
+    const unsubscribe = vi.fn(async () => ((existingNow = null), true));
+    const subscribe = vi.fn(async () => fresh);
+    stub({ permission: "granted", existing: old(unsubscribe), subscribe });
+    const calls: Array<{ method: string; url: string; body: string }> = [];
+    route([true, false], calls);
+    renderDevice();
+    expect(await screen.findByText(t("gestore.device.unconfirmed"))).toBeInTheDocument();
+    expect(screen.getByText(t("gestore.device.unconfirmed")).getAttribute("role")).toBe("status");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(t("gestore.device.state.unconfirmed"))).toBeInTheDocument();
+    expect(screen.queryByText(t("gestore.device.active"))).toBeNull();
+    fireEvent.click(reenable());
+    expect(await screen.findByText(t("gestore.device.active"))).toBeInTheDocument();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    const post = calls.filter((c) => c.method === "POST" && c.url.endsWith("/api/me/push-subscriptions")).at(-1);
+    expect(post?.body).toContain("push.test.invalid/new");
+    const del = calls.find((c) => c.method === "DELETE");
+    expect(del?.body).toContain("push.test.invalid/old");
+    expect(screen.queryByRole("button", { name: t("gestore.device.reenable") })).toBeNull();
+  });
+
+  test("non stale: «Attive» come prima", async () => {
+    stub({ permission: "granted", existing: old(vi.fn(async () => true)) });
+    route([false], []);
+    renderDevice();
+    expect(await screen.findByText(t("gestore.device.active"))).toBeInTheDocument();
+    expect(screen.queryByText(t("gestore.device.state.unconfirmed"))).toBeNull();
+  });
+
+  test("riattivazione non riuscita: «Attivazione non riuscita»", async () => {
+    stub({ permission: "granted", existing: old(vi.fn(async () => false)) });
+    route([true], []);
+    renderDevice();
+    await screen.findByText(t("gestore.device.state.unconfirmed"));
+    fireEvent.click(reenable());
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(t("gestore.device.failed")));
+  });
+
+  test("permesso tolto nel frattempo: «Bloccate»", async () => {
+    const unsubscribe = vi.fn(async () => {
+      existingNow = null;
+      state.permission = "denied";
+      return true;
+    });
+    stub({ permission: "granted", existing: old(unsubscribe) });
+    route([true], []);
+    renderDevice();
+    await screen.findByText(t("gestore.device.state.unconfirmed"));
+    fireEvent.click(reenable());
+    expect(await screen.findByText(t("gestore.device.blocked"))).toBeInTheDocument();
   });
 });

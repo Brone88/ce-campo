@@ -19,7 +19,7 @@ const meOf = (role: "gestore" | "player") => ({
   structures: [],
 });
 
-const sources: Array<{ url: string; onopen?: () => void; onerror?: () => void; readyState: number }> = [];
+const sources: FakeEventSource[] = [];
 class FakeEventSource {
   static CLOSED = 2;
   onopen?: () => void;
@@ -28,11 +28,19 @@ class FakeEventSource {
   constructor(public url: string) {
     sources.push(this);
   }
+  listeners: Record<string, Array<(ev: { data: string }) => void>> = {};
   close() {}
-  addEventListener() {}
+  addEventListener(type: string, fn: (ev: { data: string }) => void) {
+    (this.listeners[type] ??= []).push(fn);
+  }
+  emit(type: string, data: unknown) {
+    for (const fn of this.listeners[type] ?? []) fn({ data: JSON.stringify(data) });
+  }
 }
 
 let presenceCalls: string[];
+let ackCalls: string[];
+let ackStatus = 204;
 let pushCalls: string[];
 let swListeners: string[];
 
@@ -43,11 +51,15 @@ function setVisibility(state: "visible" | "hidden") {
 function mount(role: "gestore" | "player", vapidPublicKey: string | null = null) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/events/presence")) {
         presenceCalls.push(url);
         return new Response(null, { status: 204 });
+      }
+      if (url.includes("/api/gestore/alerts/ack")) {
+        ackCalls.push(`${(init as RequestInit | undefined)?.method} ${url}`);
+        return new Response(ackStatus === 204 ? null : "{}", { status: ackStatus });
       }
       if (url.includes("/api/me/push-subscriptions")) {
         pushCalls.push(url);
@@ -76,6 +88,8 @@ function mount(role: "gestore" | "player", vapidPublicKey: string | null = null)
 beforeEach(() => {
   sources.length = 0;
   presenceCalls = [];
+  ackCalls = [];
+  ackStatus = 204;
   pushCalls = [];
   swListeners = [];
   resetPresenceForTests();
@@ -145,5 +159,54 @@ describe("RealtimeProvider: iscrizione push dopo un logout", () => {
     await waitFor(() => expect(pushCalls).toHaveLength(1));
     await new Promise((r) => setTimeout(r, 30));
     expect(pushCalls).toHaveLength(1);
+  });
+});
+
+const CHECK = "11111111-1111-4111-8111-111111111111";
+const MOVE = "22222222-2222-4222-8222-222222222222";
+
+describe("RealtimeProvider: conferma della ricezione (#113)", () => {
+  test("gestore con la pagina visibile: la richiesta di spostamento è confermata con tipo e id giusti; la verifica no (la conferma la dà il dialog)", async () => {
+    mount("gestore");
+    await waitFor(() => expect(sources).toHaveLength(1));
+    act(() => {
+      sources[0]!.emit("check.created", { structureId: "s", checkId: CHECK });
+      sources[0]!.emit("move.requested", { structureId: "s", requestId: MOVE });
+    });
+    await waitFor(() => expect(ackCalls).toHaveLength(1));
+    expect(ackCalls[0]).toMatch(new RegExp(`^POST .*kind=move.*id=${MOVE}`));
+  });
+
+  test("pagina nascosta: nessuna conferma", async () => {
+    setVisibility("hidden");
+    mount("gestore");
+    await waitFor(() => expect(sources).toHaveLength(1));
+    act(() => sources[0]!.emit("move.requested", { requestId: MOVE }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ackCalls).toHaveLength(0);
+  });
+
+  test("giocatore (senza presenza): nessuna conferma", async () => {
+    mount("player");
+    await waitFor(() => expect(sources).toHaveLength(1));
+    act(() => sources[0]!.emit("move.requested", { requestId: MOVE }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ackCalls).toHaveLength(0);
+  });
+
+  test("evento senza id: nessuna conferma; conferma che risponde 500: errore ingoiato", async () => {
+    ackStatus = 500;
+    mount("gestore");
+    await waitFor(() => expect(sources).toHaveLength(1));
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    act(() => {
+      sources[0]!.emit("move.requested", {});
+      sources[0]!.emit("move.requested", { requestId: MOVE });
+    });
+    await waitFor(() => expect(ackCalls).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 20));
+    process.off("unhandledRejection", unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
   });
 });

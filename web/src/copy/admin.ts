@@ -447,6 +447,8 @@ export const adminCopy = {
   "adm.st.lede": "Tempi e numero delle chiamate, limite dei messaggi, avvisi delle strutture ed eliminazione degli account. Valgono per tutto il servizio.",
   "adm.st.waitTitle": "Attesa prima di chiamare",
   "adm.st.waitInfo": "Se il telefono è il canale principale del gestore, la chiamata parte subito, senza attesa. Le chiamate rispettano sempre gli orari di contatto.",
+  "adm.st.pushAck": "Attesa della conferma della push (secondi)",
+  "adm.st.pushAckHelp": "Vale per le verifiche di disponibilità e per le richieste di spostamento: il messaggio WhatsApp o Telegram al gestore parte solo se nessun suo dispositivo conferma la push entro questo tempo. Con 0 parte insieme alla push.",
   "adm.st.replyWait": "Attesa della risposta scritta (minuti)",
   "adm.st.replyWaitHelp": "Vale per le verifiche di disponibilità e per le richieste di spostamento: al gestore, e al giocatore quando lo spostamento lo propone la struttura.",
   "adm.st.fieldWait": "Attesa della scelta del campo (minuti)",

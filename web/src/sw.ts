@@ -2,6 +2,7 @@
 import { precacheAndRoute, cleanupOutdatedCaches, matchPrecache } from "workbox-precaching";
 import { NavigationRoute, registerRoute } from "workbox-routing";
 import { handleNotificationClick, type ClickWindow } from "./swClick";
+import { pushData, showThenAck } from "./swAck";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -46,23 +47,27 @@ interface PushPayload {
   body?: string;
   url?: string;
   tag?: string;
+  ackUrl?: string;
 }
 
 self.addEventListener("push", (event) => {
-  let data: PushPayload = {};
-  try {
-    data = event.data ? (event.data.json() as PushPayload) : {};
-  } catch {
-    data = { body: event.data?.text() };
-  }
+  const data = pushData(
+    () => (event.data ? event.data.json() : {}),
+    () => event.data?.text(),
+  ) as PushPayload;
   event.waitUntil(
-    self.registration.showNotification(data.title ?? self.registration.scope, {
-      body: data.body,
-      tag: data.tag,
-      icon: "/icons/icon-192.png?v=3",
-      badge: "/icons/badge-96.png?v=3",
-      data: { url: data.url ?? "/" },
-    }),
+    showThenAck(
+      data,
+      () =>
+        self.registration.showNotification(data.title ?? self.registration.scope, {
+          body: data.body,
+          tag: data.tag,
+          icon: "/icons/icon-192.png?v=3",
+          badge: "/icons/badge-96.png?v=3",
+          data: { url: data.url ?? "/" },
+        }),
+      (url, init) => fetch(url, init),
+    ),
   );
 });
 

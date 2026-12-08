@@ -143,6 +143,8 @@ function Host() {
     openedAt.current = Date.now();
     setMoveError(null);
     setLive(got);
+    // la verifica è stata letta e il dialog si apre con la pagina visibile: conferma la ricezione (#113), senza attendere
+    if (got.kind === "check") void api.gestore.ackAlert({ kind: "check", id: item.id }).catch(() => undefined);
   };
   const pump = () => {
     if (busy.current || waiting.current || !ready()) return;

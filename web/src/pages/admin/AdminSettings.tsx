@@ -15,6 +15,7 @@ type Draft = Record<AdminSettingKey, string>;
 
 /** Per ogni impostazione: etichetta e aiuto. */
 const LABELS: Record<AdminSettingKey, { label: CopyKey; help: CopyKey }> = {
+  gestorePushAckSeconds: { label: "adm.st.pushAck", help: "adm.st.pushAckHelp" },
   gestoreCheckFallbackMinutes: { label: "adm.st.replyWait", help: "adm.st.replyWaitHelp" },
   gestoreFieldChoiceMinutes: { label: "adm.st.fieldWait", help: "adm.st.fieldWaitHelp" },
   phoneRetryIntervalMin: { label: "adm.st.retryInterval", help: "adm.st.retryIntervalHelp" },
@@ -29,7 +30,7 @@ const LABELS: Record<AdminSettingKey, { label: CopyKey; help: CopyKey }> = {
 };
 
 const CARDS: Array<{ title: CopyKey; info: CopyKey; lede?: CopyKey; keys: AdminSettingKey[] }> = [
-  { title: "adm.st.waitTitle", info: "adm.st.waitInfo", keys: ["gestoreCheckFallbackMinutes", "gestoreFieldChoiceMinutes"] },
+  { title: "adm.st.waitTitle", info: "adm.st.waitInfo", keys: ["gestorePushAckSeconds", "gestoreCheckFallbackMinutes", "gestoreFieldChoiceMinutes"] },
   { title: "adm.st.retryTitle", info: "adm.st.retryInfo", keys: ["phoneRetryIntervalMin", "phoneRetryMax"] },
   { title: "adm.st.lineTitle", info: "adm.st.lineInfo", lede: "adm.st.lineLede", keys: ["phoneConcurrentCalls", "phoneBusyDeferSec"] },
   { title: "adm.st.capTitle", info: "adm.st.capInfo", lede: "adm.st.capLede", keys: ["agentTurnsPerHour", "agentTurnsPerDay"] },

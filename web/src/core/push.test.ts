@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { ensurePushSubscription, removePushSubscriptionForLogout, startPushSession, syncPushSubscription } from "./push";
+import { readPushDeviceStatus, resetPushSubscription, ensurePushSubscription, removePushSubscriptionForLogout, startPushSession, syncPushSubscription } from "./push";
 
 const KEY = "BPublicKeyDiProvaPublicKeyDiProvaPublicKeyDiProvaPublicKeyDiProva";
 
@@ -185,5 +185,65 @@ describe("removePushSubscriptionForLogout (logout del gestore)", () => {
     const next = stubBrowser("granted", Promise.resolve(registration()));
     expect(await syncPushSubscription(KEY)).toBe("subscribed");
     expect(next.fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("stato e riattivazione del dispositivo (#113)", () => {
+  const status = { known: true, stale: true, lastAlertSentAt: null, lastAckAt: null };
+  const reg = (existing: unknown, subscribe = vi.fn(async () => ({ toJSON: () => ({ endpoint: "https://push.test.invalid/2", keys: { p256dh: "p", auth: "a" } }) }))) => ({
+    pushManager: { getSubscription: async () => existing, subscribe },
+  });
+
+  test("readPushDeviceStatus: senza iscrizione null; con iscrizione chiede lo stato per quell'endpoint", async () => {
+    const { fetchMock } = stubBrowser("granted", Promise.resolve(reg(null)));
+    expect(await readPushDeviceStatus()).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    stubBrowser("granted", Promise.resolve(reg({ endpoint: "https://push.test.invalid/1" })));
+    const f = vi.fn(async () => new Response(JSON.stringify(status), { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", f);
+    expect((await readPushDeviceStatus())?.stale).toBe(true);
+    expect(String((f.mock.calls[0] as unknown[])[0])).toContain("/api/me/push-subscriptions/status");
+    expect(JSON.parse(String(((f.mock.calls[0] as unknown[])[1] as RequestInit).body))).toEqual({ endpoint: "https://push.test.invalid/1" });
+  });
+
+  const VAPID = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
+  const fresh = { endpoint: "https://push.test.invalid/new", toJSON: () => ({ endpoint: "https://push.test.invalid/new", keys: { p256dh: "p", auth: "a" } }) };
+  function resetSetup(unsub: () => Promise<boolean>, fetchStatus = (m: string) => (m === "DELETE" || m === "POST" ? 200 : 200)) {
+    let current: unknown = { endpoint: "https://push.test.invalid/old", unsubscribe: vi.fn(async () => unsub().then((r) => (r && (current = null), r))) };
+    const subscribe = vi.fn(async () => ((current = fresh), fresh));
+    const { fetchMock } = stubBrowser("granted", Promise.resolve({ pushManager: { getSubscription: async () => current, subscribe } }));
+    const order: string[] = [];
+    (fetchMock as unknown as { mockImplementation: (f: (u: unknown, i?: RequestInit) => Promise<Response>) => void }).mockImplementation(async (_u, init) => {
+      const m = String(init?.method);
+      order.push(`${m} ${String(init?.body)}`);
+      return new Response(JSON.stringify({ ok: true }), { status: fetchStatus(m), headers: { "content-type": "application/json" } });
+    });
+    return { subscribe, order, fetchMock };
+  }
+
+  test("resetPushSubscription: annulla la vecchia nel browser, ne crea una nuova, la invia, e solo per ultimo toglie dal server il vecchio endpoint", async () => {
+    const { subscribe, order } = resetSetup(async () => true);
+    expect(await resetPushSubscription(VAPID)).toBe("subscribed");
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(order).toHaveLength(2);
+    expect(order[0]).toMatch(/^POST .*push\.test\.invalid\/new/);
+    expect(order[1]).toMatch(/^DELETE .*push\.test\.invalid\/old/);
+  });
+
+  test("unsubscribe che dà false o lancia: «failed», il server non viene toccato", async () => {
+    for (const unsub of [async () => false, async () => Promise.reject(new Error("no"))]) {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { subscribe, order } = resetSetup(unsub);
+      expect(await resetPushSubscription(VAPID)).toBe("failed");
+      expect(subscribe).not.toHaveBeenCalled();
+      expect(order).toHaveLength(0);
+      warn.mockRestore();
+    }
+  });
+
+  test("la riga vecchia non si toglie dal server: il risultato resta «subscribed»", async () => {
+    const { order } = resetSetup(async () => true, (m) => (m === "DELETE" ? 500 : 201));
+    expect(await resetPushSubscription(VAPID)).toBe("subscribed");
+    expect(order.some((o) => o.startsWith("DELETE"))).toBe(true);
   });
 });

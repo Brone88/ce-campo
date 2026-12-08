@@ -83,15 +83,22 @@ interface Api {
   moveReads: number;
   moveAnswer: Reply;
   moveAnswers: Array<{ id: string; body: Record<string, unknown> }>;
+  /** POST /gestore/alerts/ack (#113): le richieste ricevute e la risposta. */
+  acks: string[];
+  ackReply: () => Response | Promise<Response>;
 }
 function stubApi(opts: { phone?: boolean; userId?: () => string } = {}): Api {
-  const state: Api = { reads: {}, readCalls: [], answer: () => json({ status: "applied" }), answers: [], pending: [], moves: [], moveReads: 0, moveAnswer: () => json({ status: "accepted" }), moveAnswers: [] };
+  const state: Api = { reads: {}, readCalls: [], answer: () => json({ status: "applied" }), answers: [], pending: [], moves: [], moveReads: 0, moveAnswer: () => json({ status: "accepted" }), moveAnswers: [], acks: [], ackReply: () => new Response(null, { status: 204 }) };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/api/me")) return json(me(opts.phone ?? true, opts.userId?.() ?? uuid(1)));
       if (url.includes("/api/chat/history")) return json({ messages: [], nextBefore: null });
+      if (url.includes("/api/gestore/alerts/ack")) {
+        state.acks.push(`${init?.method} ${url}`);
+        return state.ackReply();
+      }
       const one = /\/api\/gestore\/checks\/([^/?]+)(\/answer)?/.exec(url);
       if (one && one[2]) {
         state.answers.push({ id: one[1]!, body: JSON.parse(String(init?.body)) });
@@ -367,6 +374,51 @@ describe("dialog in diretta: apertura e coda", () => {
     await flush();
     await flush();
     expect(dialog()).toBeNull();
+  });
+});
+
+describe("dialog in diretta: conferma della ricezione (#113)", () => {
+  test("la verifica si conferma solo dopo la lettura riuscita, quando il dialog si apre", async () => {
+    const api = stubApi();
+    let release: (r: Response) => void = () => undefined;
+    api.reads[uuid(5)] = [() => new Promise<Response>((r) => (release = r))];
+    await ready();
+    await created(5);
+    await waitFor(() => expect(api.readCalls).toHaveLength(1));
+    expect(api.acks).toHaveLength(0);
+    await act(async () => release(json({ check: mkCheck(5) })));
+    await screen.findByRole("dialog", { name: TITLE });
+    await waitFor(() => expect(api.acks).toHaveLength(1));
+    expect(api.acks[0]).toMatch(new RegExp(`^POST .*kind=check.*id=${uuid(5)}`));
+  });
+
+  test("lettura che fallisce (500, 404): nessuna conferma", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = stubApi();
+    api.reads[uuid(5)] = [() => json({ error: "boom" }, 500)];
+    api.reads[uuid(6)] = [() => json({ error: "not_found" }, 404)];
+    await ready();
+    await created(5);
+    await created(6);
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(dialog()).toBeNull();
+    expect(api.acks).toHaveLength(0);
+  });
+
+  test("pagina nascosta: nessuna conferma finché il dialog non si apre; la conferma che fallisce non rompe il dialog", async () => {
+    const api = stubApi();
+    api.ackReply = () => json({ error: "boom" }, 500);
+    api.reads[uuid(5)] = [found(mkCheck(5))];
+    await ready();
+    hidden(true);
+    await created(5);
+    await flush();
+    expect(api.acks).toHaveLength(0);
+    hidden(false);
+    await screen.findByRole("dialog", { name: TITLE });
+    await waitFor(() => expect(api.acks).toHaveLength(1));
+    expect(dialog()).not.toBeNull();
   });
 });
 
