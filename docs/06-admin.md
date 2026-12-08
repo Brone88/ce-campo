@@ -355,10 +355,11 @@ Branding e copy
 
 ## 16. Impostazioni
 
-Pagina `/admin/impostazioni` (voce «Impostazioni» nella navigazione laterale, dopo «Report consumi»): undici valori globali, modificabili senza deploy, in schede; l'ultima, «Costi in dollari», contiene il cambio USD → EUR.
+Pagina `/admin/impostazioni` (voce «Impostazioni» nella navigazione laterale, dopo «Report consumi»): dodici valori globali, modificabili senza deploy, in schede; l'ultima, «Costi in dollari», contiene il cambio USD → EUR.
 
 | Chiave | Variabile d'ambiente (predefinito) | Limiti | Significato |
 |---|---|---|---|
+| `gestorePushAckSeconds` | `GESTORE_PUSH_ACK_SECONDS` (90) | 0-600 | **Attesa della conferma della push (secondi)** (scheda «Attesa prima di chiamare», prima di `gestoreCheckFallbackMinutes`; D53): per verifiche e richieste di spostamento con canale principale WhatsApp o Telegram, il messaggio parte solo se nessun dispositivo del gestore conferma la push entro questo tempo; 0 = parte insieme alla push |
 | `gestoreCheckFallbackMinutes` | `GESTORE_CHECK_FALLBACK_MINUTES` (15) | 1-120 | Attesa della risposta scritta prima della chiamata (verifiche e richieste di spostamento) |
 | `gestoreFieldChoiceMinutes` | `GESTORE_FIELD_CHOICE_MINUTES` (10) | 1-60 | Attesa della scelta del campo dopo un «sì» senza campo |
 | `phoneRetryIntervalMin` | `PHONE_RETRY_INTERVAL_MIN` (10) | 1-60 | Intervallo tra le chiamate senza risposta |
@@ -375,7 +376,7 @@ I limiti sono dichiarati una volta in `packages/shared` (`ADMIN_SETTINGS_BOUNDS`
 
 **Archiviazione.** Tabella `admin_settings`, riga singleton (`id = 1`, `values` jsonb, `version`, `updated_at`). Contiene solo gli override: un valore uguale al predefinito dell'env non viene salvato, quindi cambiare l'env cambia anche il valore effettivo dei campi mai toccati. La pagina mostra «Predefinito: n.» per ogni campo.
 
-**API.** `GET /admin/api/settings` risponde `{ settings, defaults, version }` (settings = effettivi). `PUT /admin/api/settings` riceve gli undici valori e `version`; `version` obsoleta: `409 version_conflict`; valore fuori limiti: `400 invalid_request`. A ogni salvataggio, anche se il valore non cambia, `phoneConcurrentCalls` è prima applicato a Telnyx (così un profilo divergente dal DB si riallinea: timeout ambiguo, profilo configurato dopo, predefinito dell'env cambiato) (PATCH `/v2/outbound_voice_profiles/{id}`) dentro la transazione del salvataggio: se Telnyx rifiuta, `502 provider_rejected` e non si salva nulla. Senza `TELNYX_OUTBOUND_VOICE_PROFILE_ID` (o `TELNYX_API_KEY`) la sincronizzazione è saltata con un avviso nel log; mai all'avvio. Nessun audit.
+**API.** `GET /admin/api/settings` risponde `{ settings, defaults, version }` (settings = effettivi). `PUT /admin/api/settings` riceve i dodici valori e `version`; `version` obsoleta: `409 version_conflict`; valore fuori limiti: `400 invalid_request`. A ogni salvataggio, anche se il valore non cambia, `phoneConcurrentCalls` è prima applicato a Telnyx (così un profilo divergente dal DB si riallinea: timeout ambiguo, profilo configurato dopo, predefinito dell'env cambiato) (PATCH `/v2/outbound_voice_profiles/{id}`) dentro la transazione del salvataggio: se Telnyx rifiuta, `502 provider_rejected` e non si salva nulla. Senza `TELNYX_OUTBOUND_VOICE_PROFILE_ID` (o `TELNYX_API_KEY`) la sincronizzazione è saltata con un avviso nel log; mai all'avvio. Nessun audit.
 
 **Quando valgono.** All'avvio, dopo le migrazioni, `loadSettings()` applica gli override a `domainConfig` (un override non valido o sconosciuto è scartato con un avviso). Al salvataggio `domainConfig` è aggiornato subito. Valgono subito i richiami (`phoneRetry*`) e i tetti di messaggi (`agentTurns*`), il limite di chiamate in contemporanea e il rinvio per linea occupata (`phoneConcurrentCalls`, `phoneBusyDeferSec`; una chiamata già rinviata mantiene il suo orario). Le attese (`gestore*Minutes`) e i giorni dell'eliminazione valgono per le richieste create da ora in poi: le chiamate già programmate e le eliminazioni già richieste restano alla loro data.
 

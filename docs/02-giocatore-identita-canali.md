@@ -254,7 +254,9 @@ Regole:
   l'email invia comunicazioni, non è una chat con l'agente.
 - Scollegare un canale (con conferma) non cancella account, storico o altri canali. Se si scollega il
   principale, il primo canale collegato rimasto diventa principale.
-- **Web Push è sempre attivo, in aggiunta al canale principale.** Non è una card e non compare in UC24. Il
+- **Web Push è sempre attivo, in aggiunta al canale principale** (unica eccezione, D53: le verifiche e le richieste di
+  spostamento al gestore con canale principale WhatsApp o Telegram vanno prima in push, e il messaggio parte solo se
+  nessun dispositivo conferma la ricezione entro `GESTORE_PUSH_ACK_SECONDS`). Non è una card e non compare in UC24. Il
   permesso del browser si chiede **all'avvio della prima ricerca** (non al login) e la subscription è salvata
   in `push_subscriptions`. Se il permesso è negato, le notifiche continuano sul canale principale e nella PWA
   via SSE. Per il **gestore** le push si attivano da Account → Canali e notifiche → «Questo dispositivo» (D4, D42) e
@@ -391,7 +393,7 @@ All'orario di una partita (prenotazione o ricerca finita senza prenotazione) {ag
 | `verifications` | `id`, `user_id`, `kind` (`email_otp` \| `phone_otp` \| `identity` \| `password_reset` \| `webauthn_challenge`), `target`, `code_hash`, `attempts`, `max_attempts`, `expires_at`, `consumed_at`, `last_sent_at`, `method`, `meta` |
 | `channel_links` | `id`, `user_id`, `provider` (`telegram` \| `whatsapp` \| `email`), `status`, `external_user_id`, `chat_id`, `service_channel_id`, `is_primary`, `linked_at`, `revoked_at`. Unici parziali sui link `active`: `(provider, user_id)` e `(provider, service_channel_id, external_user_id)`; unico parziale su `(user_id) WHERE is_primary` |
 | `channel_link_requests` | `id`, `user_id`, `provider`, `status` (`pending` \| `claimed` \| `completed` \| `expired` \| `cancelled`; per WhatsApp `used`/`revoked`), `token_hash` o `code_hash`, `claimed_external_id`, `claimed_display`, `expires_at`, `consumed_at`, `attempt_count` |
-| `push_subscriptions` | `id`, `user_id`, `endpoint` (unico), `p256dh`, `auth`, `user_agent`, `created_at`, `last_ok_at` |
+| `push_subscriptions` | `id`, `user_id`, `endpoint` (unico), `p256dh`, `auth`, `user_agent`, `created_at`, `last_ok_at`, `last_alert_sent_at`, `last_ack_at` (D53: ultima push da confermare inviata e ultima confermata dal dispositivo) |
 | `channel_events` | dedupe e audit: `provider`, `event_id` (unico per provider), `received_at`, `kind` |
 
 `identityVerified` è derivato da `identity_verified_at IS NOT NULL`. `identity_hash` è
@@ -439,6 +441,9 @@ rate limit su ogni invio e verifica di codice.
   `POST …/telegram/link/cancel` · `DELETE /api/me/channels/telegram`
 - `POST /api/me/channels/whatsapp/link` · `GET …/whatsapp/link` · `DELETE /api/me/channels/whatsapp`
 - `POST /api/me/push-subscriptions` · `DELETE /api/me/push-subscriptions` (corpo `{ endpoint }`)
+- `POST /api/me/push-subscriptions/status` (corpo `{ endpoint }`): `{ known, stale, lastAlertSentAt, lastAckAt }` (D53).
+- `POST /api/push/ack?t=<token>` (senza cookie, sempre 204): conferma di ricezione dal service worker (D53).
+- `POST /api/gestore/alerts/ack?kind=check|move&id=` (sessione del gestore): conferma dalla pagina visibile (D53).
 
 **Webhook**
 
@@ -451,7 +456,7 @@ rate limit su ogni invio e verifica di codice.
 `COOKIE_SAMESITE`, `RESEND_*`, `TELNYX_*` (Verify, WhatsApp, `TELNYX_PUBLIC_KEY`), `TELEGRAM_BOT_TOKEN`,
 `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_LINK_TTL_SECONDS`, `SPID_*`
 (`SPID_IDENTITY_SECRET`, `SPID_BACKEND_URL`, `SPID_COMPLETE_URL`, `SPID_IDP_ENTITY_ID`),
-`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Le chiavi dei provider obbligatori servono in ogni
+`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `GESTORE_PUSH_ACK_SECONDS` (D53). Le chiavi dei provider obbligatori servono in ogni
 ambiente (elenco in `04-architettura-ambienti.md`); Telegram e Google sono facoltativi e, senza variabili, il
 canale o il pulsante non compare. Nessun provider è simulato.
 
