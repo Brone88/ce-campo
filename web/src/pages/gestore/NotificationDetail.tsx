@@ -7,7 +7,7 @@ import { Dialog } from "../../components/Dialog/Dialog";
 import { useToast } from "../../components/Toast/Toast";
 import { dateOf, rangeOf } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
-import { CheckAnswer, checkAnswerKey, type AnswerGuard, type CheckOutcome } from "./CheckAnswer";
+import { CheckAnswer, checkAnswerKey, closedMeanwhile, type AnswerGuard, type CheckOutcome } from "./CheckAnswer";
 import { useCheck } from "./checks";
 import g from "./Gestore.module.css";
 import { useNotificationsMenu } from "./menu";
@@ -67,12 +67,25 @@ function CheckDetail({ id, onTarget, dialog, onOutcome }: { id: string; onTarget
     else setGone(true);
   }, [q.data, q.isFetching, q.isError, frozen, gone]);
   const check = frozen;
+  // la verifica mostrata viene chiusa altrove (risposta al telefono, altro dispositivo): dati freschi → si chiude col messaggio.
+  // Mai durante un invio da qui, né dopo un esito già dato: la risposta data da qui vince.
+  const sending = useIsMutating({ mutationKey: checkAnswerKey(id) }) > 0;
+  const finished = useRef(false);
+  const finish = (o: CheckOutcome) => {
+    finished.current = true;
+    onOutcome(o);
+  };
+  useEffect(() => {
+    if (!frozen || finished.current || sending || q.isFetching || q.isError || !q.data || q.data.id !== frozen.id) return;
+    const closed = closedMeanwhile(q.data, frozen);
+    if (closed) finish({ kind: "closed", byPhone: closed.byPhone });
+  }, [q.data, q.isFetching, q.isError, frozen, sending]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const target = check?.fieldId ?? check?.candidates.find((k) => !k.dropped)?.fieldId;
     if (check && target) onTarget({ id: check.id, fieldId: target, startAt: check.startAt });
   }, [check?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (check) {
-    return <CheckCard check={check} dialog={dialog} onOutcome={onOutcome} />;
+    return <CheckCard check={check} dialog={dialog} onOutcome={finish} />;
   }
   if (gone) return <p className={dialog ? g.cardText : g.muted}>{t("gestore.checks.stale")}</p>;
   return (
@@ -122,6 +135,7 @@ function DetailDialog({ onClose, onFinish, ...detail }: DetailProps & { onClose:
   const outcome = (o: CheckOutcome) => {
     if (o.kind === "booked") onFinish(t("gestore.booking.prenotazione-effettuata"));
     else if (o.kind === "stale") onFinish(t("gestore.checks.no-longer-valid"));
+    else if (o.kind === "closed") onFinish(t(o.byPhone ? "gestore.checks.answeredByPhone" : "gestore.checks.stale"));
     else onFinish(o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
   };
   return (
@@ -151,7 +165,7 @@ export function NotificationDetail({ verifica, onTarget, dialog, onClose, onFini
   // card: si torna alle notifiche e il messaggio si vede subito
   const outcome = (o: CheckOutcome) => {
     navigate("/gestore/notifiche", { replace: true });
-    toast(o.kind === "booked" ? t("gestore.booking.prenotazione-effettuata") : o.kind === "stale" ? t("gestore.checks.no-longer-valid") : o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
+    toast(o.kind === "booked" ? t("gestore.booking.prenotazione-effettuata") : o.kind === "stale" ? t("gestore.checks.no-longer-valid") : o.kind === "closed" ? t(o.byPhone ? "gestore.checks.answeredByPhone" : "gestore.checks.stale") : o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
   };
   return (
     <>

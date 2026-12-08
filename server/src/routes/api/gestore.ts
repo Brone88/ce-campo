@@ -404,6 +404,7 @@ export function gestoreRouter(opts: AppOptions): Router {
         endAt: x.c.endAt.toISOString(),
         requestedAt: x.c.requestedAt.toISOString(),
         answer: x.c.answer,
+        answeredVia: x.c.yesAt || x.c.answer ? x.c.channel : null,
       }));
   }
 

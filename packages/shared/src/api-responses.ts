@@ -395,6 +395,8 @@ export const GestoreCheckSchema = z.object({
       endAt: iso,
       requestedAt: iso,
       answer: z.enum(["yes", "no"]).nullable(),
+      /** Channel of the answer or of the «yes» received («voice» = the call); null while nobody answered. */
+      answeredVia: z.string().nullish(),
 });
 export type GestoreCheck = z.infer<typeof GestoreCheckSchema>;
 export const GestoreChecksResponseSchema = z.object({

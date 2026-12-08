@@ -17,7 +17,7 @@ import { api, ApiError } from "../../core/api";
 import { useRealtimeEvent } from "../../core/realtime";
 import { useMe } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
-import { checkAnswerKey, type AnswerGuard, type CheckOutcome } from "./CheckAnswer";
+import { checkAnswerKey, closedMeanwhile, type AnswerGuard, type CheckOutcome } from "./CheckAnswer";
 import g from "./Gestore.module.css";
 import { restoreFocus, saveFocus, type FocusSnapshot } from "./focusMemory";
 import { GK } from "./hooks";
@@ -192,6 +192,21 @@ function Host() {
     queue.current.push({ kind: "move", id });
     pumpRef.current();
   });
+  // la verifica cambia (risposta al telefono, da un altro dispositivo, un campo che non c'è più): in coda resta, `read` la scarta
+  // all'apertura se non è più da decidere; se il dialog la mostra e non sta inviando, si rilegge e, se non è più da decidere, si chiude
+  useRealtimeEvent("check.updated", (e) => {
+    const id = typeof e.checkId === "string" ? e.checkId : "";
+    if (!id) return;
+    const cur = liveRef.current;
+    if (cur?.kind !== "check" || cur.id !== id || qc.isMutating({ mutationKey: checkAnswerKey(id) }) > 0) return;
+    const shown = cur.check;
+    void api.gestore.check(id).then(({ check }) => {
+      const now = liveRef.current;
+      if (!alive.current || now?.kind !== "check" || now.id !== id || qc.isMutating({ mutationKey: checkAnswerKey(id) }) > 0) return;
+      const closed = closedMeanwhile(check, shown);
+      if (closed) finish(t(closed.byPhone ? "gestore.checks.answeredByPhone" : "gestore.checks.stale"));
+    }, () => undefined);
+  });
   // la richiesta ha avuto risposta (da qui, da WhatsApp o da un altro dispositivo): esce dalla coda; se il dialog è aperto e non sta inviando, si chiude
   useRealtimeEvent("move.updated", (e) => {
     const id = typeof e.requestId === "string" ? e.requestId : "";
@@ -237,7 +252,7 @@ function Host() {
   const outcome = (id: string) => (o: CheckOutcome) => {
     const cur = liveRef.current;
     if (!alive.current || cur?.kind !== "check" || cur.id !== id) return; // difensivo: oggi un esito in ritardo è già scartato altrove (locked, riapertura forzata, alive di CheckAnswer)
-    finish(o.kind === "booked" ? t("gestore.booking.prenotazione-effettuata") : o.kind === "stale" ? t("gestore.checks.no-longer-valid") : o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
+    finish(o.kind === "booked" ? t("gestore.booking.prenotazione-effettuata") : o.kind === "stale" ? t("gestore.checks.no-longer-valid") : o.kind === "closed" ? t(o.byPhone ? "gestore.checks.answeredByPhone" : "gestore.checks.stale") : o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
   };
 
   /** Esito della risposta a una richiesta: chiude il dialog col messaggio; un errore da riprovare resta nel contenuto (un toast sotto il dialog non si vedrebbe). */

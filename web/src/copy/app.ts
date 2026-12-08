@@ -223,6 +223,7 @@ export const app = {
   "gestore.checks.confirmField": "Conferma", // TODO(copy:app)
   "gestore.checks.fieldTaken": "Quel campo non è più disponibile.", // TODO(copy:app)
   "gestore.checks.stale": "La verifica è già stata chiusa.", // TODO(copy:app)
+  "gestore.checks.answeredByPhone": "Hai risposto al telefono. Verifica chiusa.", // TODO(copy:app)
   "gestore.checks.no-longer-valid": "La decisione non è più valida.", // TODO(copy:app)
 
   // Gestore: notifiche push di questo dispositivo (Canali e notifiche)
@@ -434,6 +435,7 @@ export const app = {
   "gestore.fields.versus": "{n} vs {n}",
   "gestore.fields.versusLong": "{n} contro {n}", // TODO(copy:app)
   "gestore.fields.meta": "Calcio a {n} · {env} · {surface}", // TODO(copy:app)
+  "gestore.fields.option": "{name} · Calcio a {n}", // TODO(copy:app)
   "gestore.fields.price": "€ {price} / 90 minuti", // TODO(copy:app)
   "gestore.fields.saved": "Campo salvato.", // TODO(copy:app)
   "gestore.fields.nameTaken": "Esiste già un campo con questo nome.", // TODO(copy:app)

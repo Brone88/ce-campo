@@ -61,9 +61,27 @@ describe("GET /api/gestore/checks and /checks/:id", () => {
     await answerCheck({ checkId: check.id, answer: "no", actor: { userId: s.gestoreId, role: "gestore", channel: "pwa" } });
     const closed = await as(s.gestoreId).get(`/api/gestore/checks/${check.id}`);
     expect(closed.body.check).toMatchObject({ id: check.id, status: "ANSWERED", answer: "no" });
+    expect(closed.body.check.answeredVia).toBe("pwa");
+    expect(one.body.check.answeredVia ?? null).toBeNull();
     expect((await as(s.gestoreId).get(`/api/gestore/checks/${randomUUID()}`)).status).toBe(404);
     expect((await as(other.gestoreId).get(`/api/gestore/checks/${check.id}`)).status).toBe(403);
     expect((await as(s.gestoreId).get("/api/gestore/checks/not-a-uuid")).status).toBe(404);
+  });
+});
+
+describe("answeredVia", () => {
+  it("is the channel of the answer: «voice» for the call, also for a yes still to place", async () => {
+    const w = new World();
+    const s = await w.structure();
+    const a = await w.field(s.id);
+    await w.field(s.id);
+    const p = await w.player({ order: [a.id] });
+    const start = slot(403);
+    await search(p.id, start);
+    const check = (await checkFor(a.id, start))!;
+    await answerCheck({ checkId: check.id, answer: "yes", actor: { userId: null, role: "system", channel: "voice" } });
+    const r = await as(s.gestoreId).get(`/api/gestore/checks/${check.id}`);
+    expect(r.body.check.answeredVia).toBe("voice");
   });
 });
 

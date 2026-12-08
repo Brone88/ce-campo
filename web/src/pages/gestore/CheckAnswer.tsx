@@ -29,7 +29,17 @@ const REASONS = [
 ] as const;
 
 /** Esito di una risposta: lo comunica CheckAnswer, la schermata che lo ospita decide dove andare e cosa dire. */
-export type CheckOutcome = { kind: "applied"; answer: "yes" | "no" } | { kind: "booked" } | { kind: "stale" };
+export type CheckOutcome = { kind: "applied"; answer: "yes" | "no" } | { kind: "booked" } | { kind: "stale" } | { kind: "closed"; byPhone: boolean };
+
+/**
+ * La verifica mostrata è stata chiusa da altri (telefono, altro dispositivo, orario iniziato)? `shown` è la copia vista aperta.
+ * Un «sì» arrivato mentre il dialog è aperto chiude solo se è del telefono: il «sì» dato da qui chiede il campo e resta.
+ */
+export const closedMeanwhile = (fresh: Check, shown: Check): { byPhone: boolean } | null => {
+  const byPhone = fresh.answeredVia === "voice";
+  if (fresh.status !== "CHECKING" || new Date(fresh.startAt).getTime() <= Date.now() || (!shown.yesAt && !!fresh.yesAt && byPhone)) return { byPhone };
+  return null;
+};
 
 /** Se restituisce true il clic è da ignorare (il dialog in diretta nei suoi primi 500 ms): i pulsanti non si disattivano. */
 export type AnswerGuard = (e: MouseEvent) => boolean;

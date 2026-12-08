@@ -604,6 +604,52 @@ describe("dialog in diretta: esiti", () => {
     expect(screen.getByText(t("gestore.no.calendario-aggiornato"))).toBeInTheDocument();
   });
 
+  const upd = (n: number) => act(() => es().emit("check.updated", { structureId: uuid(2), checkId: uuid(n) }));
+
+  test("check.updated: risposta al telefono chiude il dialog con «Hai risposto al telefono»; da altro canale con «già chiusa»", async () => {
+    const { api } = await open(5);
+    api.reads[uuid(5)] = [found(mkCheck(5)), found(mkCheck(5, { status: "ANSWERED", answer: "yes", answeredVia: "voice" }))];
+    await created(5);
+    await screen.findByRole("dialog", { name: TITLE });
+    await upd(5);
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(screen.getByText(t("gestore.checks.answeredByPhone"))).toBeInTheDocument();
+  });
+
+  test("check.updated: risposta da un altro canale chiude con «La verifica è già stata chiusa.»", async () => {
+    const { api } = await open(5);
+    api.reads[uuid(5)] = [found(mkCheck(5)), found(mkCheck(5, { status: "ANSWERED", answer: "no", answeredVia: "whatsapp" }))];
+    await created(5);
+    await screen.findByRole("dialog", { name: TITLE });
+    await upd(5);
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(screen.getByText(t("gestore.checks.stale"))).toBeInTheDocument();
+  });
+
+  test("check.updated: un «sì» al telefono (campo da scegliere) chiude; per un'altra verifica o con l'invio in corso non succede niente", async () => {
+    const { api } = await open(5);
+    let done: () => void = () => {};
+    api.answer = () => new Promise<Response>((r) => (done = () => r(json({ status: "applied" }))));
+    await created(5);
+    await screen.findByRole("dialog", { name: TITLE });
+    await upd(6); // un'altra verifica
+    await flush();
+    expect(dialog()).toBeInTheDocument();
+    const reads = api.readCalls.length;
+    arm();
+    fireEvent.click(yes());
+    await waitFor(() => expect(api.answers).toHaveLength(1));
+    api.reads[uuid(5)] = [found(mkCheck(5, { status: "ANSWERED", answer: "yes", answeredVia: "voice" }))];
+    await upd(5); // invio in corso: nessuna rilettura, il dialog resta
+    await flush();
+    expect(api.readCalls.length).toBe(reads);
+    expect(dialog()).toBeInTheDocument();
+    await act(async () => done());
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(screen.getByText(t("gestore.yes.disponibilita-registrata"))).toBeInTheDocument();
+    expect(screen.queryByText(t("gestore.checks.answeredByPhone"))).toBeNull();
+  });
+
   test("già risolta altrove (409): si chiude con il toast «non più valida»", async () => {
     const { api } = await open();
     api.answer = () => json({ error: "stale" }, 409);
