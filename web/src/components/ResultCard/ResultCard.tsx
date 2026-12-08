@@ -13,6 +13,8 @@ export interface ResultCardProps {
   field?: string;
   dateTime?: string;
   price?: string;
+  /** Proposta a un altro orario da quello chiesto: nota sotto data e ora. */
+  alternative?: string;
   /** Sostituisce l'etichetta di stato ricavata dal catalogo. */
   statusLabel?: string;
   /** Visual del campo: colonna a sinistra della testa. Senza, la card resta quella di sempre. */
@@ -40,7 +42,7 @@ export interface ResultCardProps {
 /** Stati in cui la card mostra gli avvisi: chi la legge deve ancora decidere o giocare. */
 export const NOTICE_STATES: ReadonlySet<ViewOptionState> = new Set<ViewOptionState>(["pending", "available", "booked", "conflict"]);
 
-export function ResultCard({ state, title, field, dateTime, price, statusLabel, note, question, visual, look, lines, impact, form, notices, progress, children }: ResultCardProps) {
+export function ResultCard({ state, title, field, dateTime, price, statusLabel, alternative, note, question, visual, look, lines, impact, form, notices, progress, children }: ResultCardProps) {
   const t = useCopy();
   const noticeList = notices && notices.length > 0 && NOTICE_STATES.has(state) && (
     <div className={styles.notices}>
@@ -68,6 +70,7 @@ export function ResultCard({ state, title, field, dateTime, price, statusLabel, 
           {price && <span className={styles.part}>{price}</span>}
         </p>
       )}
+      {alternative && <p className={styles.alternative}>{alternative}</p>}
       {lines && lines.length > 0 && (
         <div className={styles.lines}>
           {lines.map((l, i) => (

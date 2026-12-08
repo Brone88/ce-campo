@@ -106,6 +106,7 @@ export const app = {
   // Ricerca in corso
   "progress.meta": "{mode} · {when}", // TODO(copy:app)
   "progress.stopped": "Questa ricerca non può più generare prenotazioni.", // TODO(copy:app)
+  "progress.alternativeTime": "Orario diverso: avevi chiesto le {requestedTime}",
   "progress.notAvailable": "Il campo non è più disponibile.", // TODO(copy:app)
   "search.progress.noAvailability": "Nessuna disponibilità",
   // Contatto con la struttura, dentro la card in attesa (impersonale: niente nome dell'agente)

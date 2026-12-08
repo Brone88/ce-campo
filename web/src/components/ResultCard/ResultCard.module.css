@@ -24,7 +24,8 @@
 }
 
 .field,
-.meta {
+.meta,
+.alternative {
   margin-top: var(--space-1);
   color: var(--color-muted);
   font-size: var(--font-size-sm);
@@ -177,12 +178,15 @@
 .unavailable .status,
 .unavailable .field,
 .unavailable .meta,
+.unavailable .alternative,
 .lost .status,
 .lost .field,
 .lost .meta,
+.lost .alternative,
 .declined .status,
 .declined .field,
-.declined .meta {
+.declined .meta,
+.declined .alternative {
   color: inherit;
 }
 
@@ -210,7 +214,8 @@
 
 .external .status,
 .external .field,
-.external .meta {
+.external .meta,
+.external .alternative {
   color: inherit;
 }
 
@@ -254,6 +259,7 @@
 .conflict .status,
 .conflict .field,
 .conflict .meta,
+.conflict .alternative,
 .conflict .note,
 .conflict .question {
   color: inherit;

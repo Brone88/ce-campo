@@ -8,7 +8,7 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
 import { useToast } from "../../components/Toast/Toast";
 import { api, errorCode, newIdempotencyKey } from "../../core/api";
-import { dayOf, rangeOf, shortWhen } from "../../core/format";
+import { dayOf, rangeOf, shortWhen, timeOf } from "../../core/format";
 import { relevantNotices, useStructureNotices } from "../../core/notices";
 import { optionFieldLabel, optionOutcomeLabel, optionPriceLabel, optionProgressLabel } from "../../core/searchOption";
 import { useCopy } from "../../lib/useCopy";
@@ -100,6 +100,7 @@ export function SearchProgress() {
         field={optionFieldLabel(o, t("form.sportOption", { n: o.footballType }))}
         dateTime={`${dayOf(o.startAt)} · ${rangeOf(o.startAt, o.endAt)}`}
         price={optionPriceLabel(o)}
+        alternative={o.alternativeTo ? t("progress.alternativeTime", { requestedTime: timeOf(o.alternativeTo) }) : undefined}
         statusLabel={optionOutcomeLabel(o, t)}
         progress={progressLabel ? { label: progressLabel } : undefined}
         visual={{ footballType: o.footballType, photoUrl: o.photoUrl }}

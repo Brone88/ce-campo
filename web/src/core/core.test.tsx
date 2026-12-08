@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -15,6 +15,7 @@ import { CHAT_KEY, ChatView } from "./chat/ChatView";
 import { WidgetView } from "./chat/WidgetView";
 import { Row } from "../components/Row/Row";
 import { saveDraft } from "./draft";
+import { timeOf } from "./format";
 import { ensurePushSubscription } from "./push";
 import { RequireAccess } from "./session";
 
@@ -408,7 +409,7 @@ const searchView = (over: object = {}) => ({
   snapshot: {},
   exhausted: false,
   bookingId: null,
-  options: [{ optionId: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", fieldCount: 2, fieldIds: [uuid(21), uuid(22)], structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: "2026-10-30T19:00:00.000Z", endAt: "2026-10-30T20:30:00.000Z", rank: 1, state: "available", priceCents: 10000, priceMinCents: 8000, priceMaxCents: 10000, photoUrl: null, progress: null, outcome: null, closedReason: null }],
+  options: [{ optionId: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", fieldCount: 2, fieldIds: [uuid(21), uuid(22)], structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: "2026-10-30T19:00:00.000Z", endAt: "2026-10-30T20:30:00.000Z", rank: 1, state: "available", priceCents: 10000, priceMinCents: 8000, priceMaxCents: 10000, photoUrl: null, progress: null, outcome: null, closedReason: null, alternativeTo: null }],
   ...over,
 });
 
@@ -580,6 +581,19 @@ describe("Ricerca in corso", () => {
     renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
     expect(await screen.findByText("Nessuna disponibilità")).toBeInTheDocument();
     expect(screen.getByText("Crea una nuova richiesta")).toBeInTheDocument();
+  });
+
+  test("un'opzione a un altro orario dice quando era stato chiesto (Trello #99)", async () => {
+    const asked = "2026-10-30T17:00:00.000Z";
+    const alt = searchView({ status: "OPTIONS_AVAILABLE", options: [{ ...searchView().options[0], alternativeTo: asked }] });
+    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: alt }));
+    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
+    expect(await screen.findByText(`Orario diverso: avevi chiesto le ${timeOf(asked)}`)).toBeInTheDocument();
+    cleanup();
+    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: searchView() }));
+    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
+    expect(await screen.findByText("Sporting Club")).toBeInTheDocument();
+    expect(screen.queryByText(/Orario diverso/)).toBeNull();
   });
 
   test("una scheda rifiutata dal giocatore resta «Rifiutato», non «Non disponibile»", async () => {
