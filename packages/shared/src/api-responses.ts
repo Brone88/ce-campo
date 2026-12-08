@@ -669,10 +669,20 @@ const adminSettingsLoose = z.object({
   agentTurnsPerDay: z.number(),
   phoneConcurrentCalls: z.number(),
   phoneBusyDeferSec: z.number(),
+  gestorePushAckSeconds: z.number(),
   usdEurRate: z.number(),
 });
 export const AdminSettingsSchema = z.object({ settings: adminSettingsLoose, defaults: adminSettingsLoose, version: z.number().int() });
 export type AdminSettings = z.infer<typeof AdminSettingsSchema>;
+
+/** Stato del dispositivo push (Trello #113): `stale` = l'ultima push da confermare e' piu' vecchia di `gestorePushAckSeconds` e non e' stata confermata. */
+export const PushStatusResponseSchema = z.object({
+  known: z.boolean(),
+  stale: z.boolean(),
+  lastAlertSentAt: z.string().nullable(),
+  lastAckAt: z.string().nullable(),
+});
+export type PushStatusResponse = z.infer<typeof PushStatusResponseSchema>;
 
 const reportBucket = z.object({
   operations: z.number(),

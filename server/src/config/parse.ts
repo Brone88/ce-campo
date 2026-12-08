@@ -52,6 +52,7 @@ export const EnvSchema = z.object({
   PHONE_RETRY_MAX: num(3),
   PHONE_CONCURRENT_CALLS: num(3),
   PHONE_BUSY_DEFER_SEC: num(90),
+  GESTORE_PUSH_ACK_SECONDS: num(90),
 
   // Report
   PRICE_LIST_FILE: strDefault("config/price-list.json"),

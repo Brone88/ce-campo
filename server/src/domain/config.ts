@@ -24,6 +24,8 @@ export interface DomainConfig {
   phoneConcurrentCalls: number;
   /** Secondi di rinvio di una chiamata rifiutata da Telnyx per limite di chiamate simultanee (90042). */
   phoneBusyDeferSec: number;
+  /** Secondi di attesa della conferma della push al gestore prima del ripiego WhatsApp/Telegram per verifiche e spostamenti (0 = subito, in parallelo; Trello #113). */
+  gestorePushAckSeconds: number;
   /** Euro per un dollaro: conversione dei prezzi e dei costi reali in USD dei fornitori (docs/07 §3). */
   usdEurRate: number;
   /** Richieste di spostamento (Trello #79/#80): off = endpoint «disabled», strumenti dell'agente e azioni web nascosti. */
@@ -43,6 +45,7 @@ export const domainConfig: DomainConfig = {
   agentTurnsPerDay: env.AGENT_TURNS_PER_DAY,
   phoneConcurrentCalls: env.PHONE_CONCURRENT_CALLS,
   phoneBusyDeferSec: env.PHONE_BUSY_DEFER_SEC,
+  gestorePushAckSeconds: env.GESTORE_PUSH_ACK_SECONDS,
   usdEurRate: env.REPORT_USD_EUR_RATE,
   moveRequests: env.MOVE_REQUESTS,
   timezone: "Europe/Rome",

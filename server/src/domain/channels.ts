@@ -168,3 +168,11 @@ export async function fallbackChannelsFor(
   const role = u.role === "gestore" ? "gestore" : "player";
   return fallbackChannels({ role, user: u, links, structure: role === "gestore" ? structure : null }, exclude);
 }
+
+/** Gli account che gestiscono la struttura: il manager e i membri, senza doppioni (destinatari delle push e delle conferme di ricezione). */
+export async function managersOf(structureId: string, db: typeof defaultDb = defaultDb): Promise<string[]> {
+  const { structures, structureMembers } = schema;
+  const [s] = await db.select({ m: structures.managerUserId }).from(structures).where(eq(structures.id, structureId));
+  const members = await db.select({ u: structureMembers.userId }).from(structureMembers).where(eq(structureMembers.structureId, structureId));
+  return [...new Set([s?.m, ...members.map((m) => m.u)].filter((x): x is string => Boolean(x)))];
+}

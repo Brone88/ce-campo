@@ -3,6 +3,7 @@
  * qui sotto (`api.use("/chat", chatRouter)`): usa `requireUser` da src/http/auth.ts.
  */
 import { Router, type Express } from "express";
+import { ACK_DEVICE_GRACE_MS, markAlertAcked, markDeviceAcked, verifyAckToken } from "../../channels/push-ack";
 import { eventsHandler, presenceHandler } from "../../http/events";
 import { limiter } from "../../http/ratelimit";
 import type { AppOptions } from "../../http/options";
@@ -22,6 +23,22 @@ export function mountApi(app: Express, opts: AppOptions): Router {
   api.get("/events", eventsHandler());
   // la presenza e' un POST senza body: stessa protezione Origin delle altre scritture, con il suo limite per IP
   api.post("/events/presence", limiter(opts.rateLimit, 60_000, 120), presenceHandler());
+
+  // conferma di ricezione della push al gestore (Trello #113): chiamata dal service worker senza cookie ne' body (nessun preflight);
+  // il token firmato e' l'unica credenziale, risponde sempre 204 (un token non valido non deve dire nulla)
+  api.post("/push/ack", limiter(opts.rateLimit, 60_000, 120), async (req, res) => {
+    // il dispositivo e' confermato anche con un token scaduto da poco (sino a 7 giorni); l'avviso solo entro la scadenza di 1 h
+    const t = verifyAckToken(req.query.t, ACK_DEVICE_GRACE_MS);
+    if (t) {
+      try {
+        await markDeviceAcked(t.subscriptionId);
+        if (t.exp > Date.now()) await markAlertAcked(t.kind, t.refId, "push");
+      } catch (e) {
+        console.error("[push] ack failed:", (e as Error).message);
+      }
+    }
+    res.status(204).end();
+  });
 
   api.use(fieldPhotosRouter()); // pubblico: foto dei campi
   api.use("/auth", authRouter(opts));

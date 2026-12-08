@@ -56,7 +56,9 @@ export function deriveProgress(check: ProgressCheck, rows: ProgressRow[]): Optio
     return { step: "calling", attempt: phoneAttemptOf(dialed) ?? calls.filter((r) => r.status !== "pending").length };
   }
   if (check.yesAt) return { step: "choosingField" };
-  if (!request || request.status === "pending" || request.status === "failed") return { step: "sending" };
+  // trattenuta in attesa della conferma della push al gestore (Trello #113): la richiesta e' gia' partita come push
+  const pushHeld = request?.status === "pending" && (request.payload as { pushHold?: unknown } | null)?.pushHold === true;
+  if (!request || (request.status === "pending" && !pushHeld) || request.status === "failed") return { step: "sending" };
   // telefono primario: nessun messaggio inviato, si aspetta la chiamata
   if (isPhonePrimary(request)) return { step: "sending" };
   return { step: "sent" };

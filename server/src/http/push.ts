@@ -1,10 +1,13 @@
 /**
- * Web Push (docs/02 §4, 04 §6). `setupWebPush()` registra il sender reale nel hook `channels/push.ts`.
+ * Web Push (docs/02 §4, 04 §7). `setupWebPush()` registra il sender reale nel hook `channels/push.ts`.
  * - Giocatore: il dispatcher dell'outbox chiama gia' `sendPush` per le notifiche player.* (sempre, anche con SSE aperto).
  * - Gestore: questo modulo ascolta il bus. `booking.committed`, `move.requested` e `check.created`: push solo se il portale non
  *   e' VISIBILE su nessun dispositivo dell'utente (`isVisible`, presenza di 45 s); connesso ma nascosto (app in background,
  *   anche su iPhone dove l'SSE resta aperto), scaduto o senza id scheda vale come non visibile. `check.created` e'
  *   push solo se la verifica e' ancora in attesa e non iniziata (riletta prima di ogni invio). Tutte con `urgency: "high"`.
+ * - Conferma di ricezione (Trello #113): le push di `check.created` e `move.requested` portano `ack` e, per ogni iscrizione,
+ *   un `ackUrl` assoluto (`PUBLIC_BASE_URL/api/push/ack?t=<token>`) che il service worker chiama appena la mostra; l'invio
+ *   riuscito scrive `last_alert_sent_at`. Senza conferma entro `gestorePushAckSeconds` il dispatcher manda WhatsApp/Telegram.
  * Senza VAPID_* e' un no-op: nessun sender registrato.
  */
 import { and, eq } from "drizzle-orm";
@@ -13,6 +16,8 @@ import { brand, env, features } from "../config/env";
 import { db, schema } from "../db/client";
 import { renderNotification } from "../channels/templates";
 import { sendPush, setPushSender, type PushPayload } from "../channels/push";
+import { signAckToken } from "../channels/push-ack";
+import { managersOf } from "../domain/channels";
 import { bus, type RealtimeEvent } from "../domain/ports";
 import { recordUsage, runInOperation, type OperationContext } from "../metering";
 import { isVisible } from "./events";
@@ -38,11 +43,16 @@ const { pushSubscriptions: subs } = schema;
 async function sendToUser(userId: string, payload: PushPayload): Promise<void> {
   if (!transport) return;
   const rows = await db.select().from(subs).where(eq(subs.userId, userId));
-  const body = JSON.stringify({ title: payload.title, body: payload.body, url: payload.url ?? "/", tag: payload.tag });
+  const base = { title: payload.title, body: payload.body, url: payload.url ?? "/", tag: payload.tag };
+  const apiBase = env.PUBLIC_BASE_URL.replace(/\/$/, "");
   for (const r of rows) {
+    // per-dispositivo: il token lega la conferma alla sua iscrizione
+    const body = JSON.stringify(payload.ack ? { ...base, ackUrl: `${apiBase}/api/push/ack?t=${signAckToken({ subscriptionId: r.id, kind: payload.ack.kind, refId: payload.ack.id })}` } : base);
+    // l'istante si prende prima dell'invio: una conferma veloce non deve risultare precedente a `last_alert_sent_at`
+    const at = new Date();
     try {
       await transport({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }, body, { ...WEB_PUSH_OPTIONS });
-      await db.update(subs).set({ lastOkAt: new Date() }).where(eq(subs.id, r.id));
+      await db.update(subs).set({ lastOkAt: at, ...(payload.ack ? { lastAlertSentAt: at } : {}) }).where(eq(subs.id, r.id));
       await recordUsage({ provider: "push", metric: "push_sent", quantity: 1, unit: "push", zeroCostIfNoPrice: true }, { userId, actorRole: "system", channel: "system" }).catch(
         () => undefined,
       );
@@ -62,13 +72,6 @@ async function operationFor(col: "checkId" | "bookingId", id: string, types: str
   return op ? { operationId: op.id, type: op.type } : undefined;
 }
 const inOp = <T>(ctx: OperationContext | undefined, fn: () => Promise<T>) => (ctx ? runInOperation(ctx, fn) : fn());
-
-async function managersOf(structureId: string): Promise<string[]> {
-  const { structures, structureMembers } = schema;
-  const [s] = await db.select({ m: structures.managerUserId, name: structures.name }).from(structures).where(eq(structures.id, structureId));
-  const members = await db.select({ u: structureMembers.userId }).from(structureMembers).where(eq(structureMembers.structureId, structureId));
-  return [...new Set([s?.m, ...members.map((m) => m.u)].filter((x): x is string => Boolean(x)))];
-}
 
 async function onEvent(e: RealtimeEvent): Promise<void> {
   if (e.type === "check.created") {
@@ -93,7 +96,7 @@ async function onEvent(e: RealtimeEvent): Promise<void> {
       const [now] = await db.select({ status: c.status, startAt: c.startAt }).from(c).where(eq(c.id, e.checkId));
       if (!now || now.status !== "CHECKING" || now.startAt <= new Date()) return;
       if (isVisible(userId)) continue;
-      await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 3).join(" · "), url: `/gestore/calendario?verifica=${e.checkId}`, tag: `check:${e.checkId}` }));
+      await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 3).join(" · "), url: `/gestore/calendario?verifica=${e.checkId}`, tag: `check:${e.checkId}`, ack: { kind: "check", id: e.checkId } }));
     }
   } else if (e.type === "move.requested") {
     // the player asks to move the game: like a check, the gestore is told unless the portal is visible
@@ -121,7 +124,7 @@ async function onEvent(e: RealtimeEvent): Promise<void> {
     const ctx = await operationFor("bookingId", row.r.bookingId, ["booking_commit"]);
     for (const userId of await managersOf(e.structureId)) {
       if (isVisible(userId)) continue;
-      await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 5).join(" · "), url: `/gestore/prenotazioni/${row.r.bookingId}`, tag: `move:${e.requestId}` }));
+      await inOp(ctx, () => sendPush(userId, { title: r.title, body: r.text.split("\n").slice(1, 5).join(" · "), url: `/gestore/prenotazioni/${row.r.bookingId}`, tag: `move:${e.requestId}`, ack: { kind: "move", id: e.requestId } }));
     }
   } else if (e.type === "booking.committed") {
     // born from the gestore's own «sì»: the reply to it already carried the confirmation

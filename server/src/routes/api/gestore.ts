@@ -4,6 +4,7 @@ import { hash } from "@node-rs/argon2";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { Router, type Request } from "express";
 import {
+  AlertAckQuerySchema,
   BookingNoteSchema,
   BookingsSeenSchema,
   ClosurePreviewSchema,
@@ -30,6 +31,7 @@ import {
 } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
 import { bus } from "../../domain/ports";
+import { markAlertAcked } from "../../channels/push-ack";
 import { bookingNoticeFor } from "../../channels/booking-notice";
 import { findOwnerOfExternal, insertActiveLink } from "../../channels/linking/links";
 import { requestPhoneOtp, verifyPhoneOtp } from "../../channels/verify/otp";
@@ -317,6 +319,18 @@ export function gestoreRouter(opts: AppOptions): Router {
   });
 
   /* ───────── Verifiche di disponibilita' ───────── */
+
+  /** La pagina visibile conferma la ricezione di una verifica o di una richiesta di spostamento: WhatsApp/Telegram non serve (Trello #113). */
+  r.post("/alerts/ack", async (req, res) => {
+    const q = parse(AlertAckQuerySchema, req.query);
+    const [row] =
+      q.kind === "check"
+        ? await db.select({ s: availabilityChecks.structureId }).from(availabilityChecks).where(eq(availabilityChecks.id, q.id))
+        : await db.select({ s: schema.changeRequests.structureId }).from(schema.changeRequests).where(eq(schema.changeRequests.id, q.id));
+    if (!row || !req.user!.structureIds.includes(row.s)) throw httpError(403, "forbidden");
+    await markAlertAcked(q.kind, q.id, "page");
+    res.status(204).end();
+  });
 
   r.get("/checks", async (req, res) => {
     const ids = req.user!.structureIds;

@@ -63,6 +63,7 @@ describe("env parsing", () => {
     });
     expect(config.vapidPublicKey).toBe("vp");
     expect(env.GESTORE_CHECK_FALLBACK_MINUTES).toBe(15);
+    expect(env.GESTORE_PUSH_ACK_SECONDS).toBe(90);
     expect(env.GESTORE_TRIAL_CREDITS).toBe(160);
   });
 

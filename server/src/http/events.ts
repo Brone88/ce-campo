@@ -7,6 +7,7 @@
 import type { Request, RequestHandler, Response } from "express";
 import type { SessionUser } from "./auth";
 import { bus, type RealtimeEvent } from "../domain/ports";
+import { setPresenceProbe } from "../channels/push";
 
 export const HEARTBEAT_MS = 25_000;
 /** Per quanto tempo una dichiarazione «visibile» vale senza essere rinnovata. */
@@ -36,6 +37,8 @@ export function isVisible(userId: string): boolean {
   for (const conn of connections.get(userId) ?? []) if (conn.visibleUntil > now) return true;
   return false;
 }
+// il dispatcher (channels/) legge la presenza senza importare da http/ (Trello #113)
+setPresenceProbe(isVisible);
 
 /** true se l'utente ha almeno una connessione SSE aperta (decide il Web Push, docs/04 §6). */
 export function hasLiveConnection(userId: string): boolean {

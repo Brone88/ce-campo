@@ -34,6 +34,7 @@ import type {
   StructureProfileInput,
   PrimaryChannel,
   PushSubscriptionInput,
+  AlertAckQuery,
   RegisterRequest,
   SearchRequest,
   StructureUpdate,
@@ -97,6 +98,7 @@ import {
   ReportOperationDetailSchema,
   ReportOperationsSchema,
   ReportPriceListSchema,
+  PushStatusResponseSchema,
   ReportQualitySchema,
   ReportSummarySchema,
   ReportUseCasesSchema,
@@ -218,6 +220,7 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     whatsappRevoke: () => del("/api/me/channels/whatsapp", ChannelsResponseSchema),
     pushSubscribe: (b: PushSubscriptionInput) => post("/api/me/push-subscriptions", OkSchema, b),
     pushUnsubscribe: (endpoint: string) => del("/api/me/push-subscriptions", OkSchema, { endpoint }),
+    pushStatus: (endpoint: string) => post("/api/me/push-subscriptions/status", PushStatusResponseSchema, { endpoint }),
   };
 
   const player = {
@@ -249,6 +252,8 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
   };
   const sid = (structureId?: string) => ({ structureId });
   const gestore = {
+    /** La pagina visibile conferma la ricezione di una verifica o di una richiesta di spostamento (risposta 204). */
+    ackAlert: (q: AlertAckQuery) => call("POST", `/api/gestore/alerts/ack${qs(q)}`, z.null()),
     register: (b: GestoreRegister) => post("/api/gestore/register", MeResponseSchema, b),
     inviteInfo: (token: string) => get(`/api/gestore/invites/${encodeURIComponent(token)}`, GestoreInviteInfoSchema),
     phoneOtpRequest: (b: PhoneOtpRequest) => post("/api/gestore/phone/otp/request", OtpRequestResponseSchema, b),

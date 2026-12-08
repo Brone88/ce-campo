@@ -222,6 +222,9 @@ export const pushSubscriptions = pgTable(
     userAgent: text("user_agent"),
     createdAt: createdAt(),
     lastOkAt: ts("last_ok_at"),
+    /** Ultima push da confermare (verifica/spostamento) inviata a questo dispositivo, e ultima conferma ricevuta (Trello #113). */
+    lastAlertSentAt: ts("last_alert_sent_at"),
+    lastAckAt: ts("last_ack_at"),
   },
   (t) => [
     uniqueIndex("push_subscriptions_endpoint_uq").on(t.endpoint),

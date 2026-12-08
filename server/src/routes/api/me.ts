@@ -1,7 +1,7 @@
 /** /api/me/* — profilo, preferenze (UC29), canali (UC24), Web Push. */
 import { and, count, eq, inArray } from "drizzle-orm";
 import { Router } from "express";
-import { type FootballType, HomeSchema, PrefsSchema, PrimaryChannelSchema, StructureProfileInputSchema, PushSubscriptionSchema, PushUnsubscribeSchema } from "@cecampo/shared";
+import { type FootballType, HomeSchema, PrefsSchema, PrimaryChannelSchema, StructureProfileInputSchema, PushSubscriptionSchema, PushUnsubscribeSchema, PushStatusRequestSchema } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
 import {
   cancelTelegramLink,
@@ -20,6 +20,8 @@ import { requestAccountDeletion } from "../../domain/account";
 import { createProfile, deleteProfile, listProfiles, ProfileError, updateProfile } from "../../domain/profiles";
 import { setPlayerHome } from "../../domain/prefs";
 import { inShortOperation } from "../../channels/ops";
+import { isDeviceStale } from "../../channels/push-ack";
+import { domainConfig } from "../../domain/config";
 import { requireUser } from "../../http/auth";
 import { buildChannels, buildMe, setPrimaryChannel } from "../../http/me";
 import type { AppOptions } from "../../http/options";
@@ -268,6 +270,18 @@ export function meRouter(opts: AppOptions): Router {
     await db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.userId, userId), eq(pushSubscriptions.endpoint, body.endpoint)));
     res.json({ ok: true });
   };
+  /** Stato del dispositivo (Trello #113): «non affidabile» se l'ultima push da confermare e' piu' vecchia dell'attesa e non e' stata confermata. */
+  r.post("/push-subscriptions/status", async (req, res) => {
+    const userId = requireUserId(req);
+    const body = parse(PushStatusRequestSchema, req.body);
+    const [row] = await db
+      .select({ sentAt: pushSubscriptions.lastAlertSentAt, ackAt: pushSubscriptions.lastAckAt })
+      .from(pushSubscriptions)
+      .where(and(eq(pushSubscriptions.userId, userId), eq(pushSubscriptions.endpoint, body.endpoint)));
+    if (!row) return void res.json({ known: false, stale: false, lastAlertSentAt: null, lastAckAt: null });
+    const stale = isDeviceStale({ lastAlertSentAt: row.sentAt, lastAckAt: row.ackAt }, domainConfig.gestorePushAckSeconds);
+    res.json({ known: true, stale, lastAlertSentAt: row.sentAt?.toISOString() ?? null, lastAckAt: row.ackAt?.toISOString() ?? null });
+  });
   r.post("/push-subscriptions", subscribe);
   r.delete("/push-subscriptions", unsubscribe);
   // alias precedente: docs/02 documenta `/push-subscriptions`

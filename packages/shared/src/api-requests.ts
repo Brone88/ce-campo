@@ -154,6 +154,11 @@ export const PushSubscriptionSchema = z.object({
 });
 export type PushSubscriptionInput = z.infer<typeof PushSubscriptionSchema>;
 export const PushUnsubscribeSchema = z.object({ endpoint: z.string().url().max(2000) });
+/** `POST /api/me/push-subscriptions/status`: lo stato del dispositivo identificato dal suo endpoint (Trello #113). */
+export const PushStatusRequestSchema = PushUnsubscribeSchema;
+/** `POST /api/gestore/alerts/ack?kind=&id=`: la pagina visibile conferma la ricezione di una verifica o di una richiesta di spostamento. */
+export const AlertAckQuerySchema = z.object({ kind: z.enum(["check", "move"]), id: z.string().uuid() });
+export type AlertAckQuery = z.infer<typeof AlertAckQuerySchema>;
 
 /* ───────────── Gestore ───────────── */
 
@@ -409,6 +414,7 @@ export const ADMIN_SETTINGS_BOUNDS = {
   agentTurnsPerDay: { min: 1, max: 10000 },
   phoneConcurrentCalls: { min: 1, max: 10 },
   phoneBusyDeferSec: { min: 30, max: 600 },
+  gestorePushAckSeconds: { min: 0, max: 600 },
   /** Frazionario (decimali ammessi): euro per un dollaro, per i costi in USD dei fornitori (docs/07 §3). */
   usdEurRate: { min: 0.1, max: 10, decimals: 4 },
 } as const satisfies Record<string, { min: number; max: number; decimals?: number }>;
@@ -433,6 +439,7 @@ export const AdminSettingsValuesSchema = z.object({
   agentTurnsPerDay: adminSettingSchema("agentTurnsPerDay"),
   phoneConcurrentCalls: adminSettingSchema("phoneConcurrentCalls"),
   phoneBusyDeferSec: adminSettingSchema("phoneBusyDeferSec"),
+  gestorePushAckSeconds: adminSettingSchema("gestorePushAckSeconds"),
   usdEurRate: adminSettingSchema("usdEurRate"),
 });
 export const AdminSettingsUpdateSchema = AdminSettingsValuesSchema.extend({ version: z.number().int().positive() });

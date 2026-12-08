@@ -7,6 +7,13 @@
  * su ciascun canale messaggio restante dello stesso destinatario (WhatsApp -> Telegram -> Email), mai sul telefono;
  * l'esito e' tracciato con l'audit `notification.channel_fallback`. Non c'e' cascata per le risposte mancanti.
  *
+ * Push prima (Trello #113): per `check.request` e `gestore.move_request` con canale principale WhatsApp/Telegram (riga senza canale forzato)
+ * il messaggio e' il ripiego della push. Se un gestore e' raggiungibile (`pushReachable`) la riga si trattiene fino a
+ * `createdAt + gestorePushAckSeconds` (`payload.pushHold`; la notizia in chat PWA si registra subito, una volta sola); se nel
+ * frattempo un dispositivo o la pagina confermano (`payload.pushAckAt`) si chiude `sent`/`push_acked` senza invio, altrimenti
+ * alla scadenza parte come sempre (dopo aver ricontrollato che verifica/richiesta siano ancora aperte). Con 0 secondi, o senza
+ * dispositivi raggiungibili, parte subito. Audit `notification.push_wait` {outcome: acked|fallback}.
+ *
  * Telefono (booking.notice / gestore.booking_cancelled / check.fallback_call / move.fallback_call): una sola linea per volta con lo stesso gestore. L'avviso di
  * prenotazione aspetta PHONE_NOTICE_MIN_DELAY_MS dalla creazione (il gestore e' ancora nella chiamata di verifica),
  * non parte se il numero e' gia' in chiamata con noi, e il limite di chiamate simultanee di Telnyx (90042) rimanda
@@ -27,6 +34,7 @@ import { sendEmail } from "../metering/providers/resend";
 import { dialCall, sendWhatsAppButtons, sendWhatsAppTemplate, sendWhatsAppText } from "../metering/providers/telnyx";
 import { ProviderError } from "../metering/providers/errors";
 import { sendPush } from "./push";
+import { pushReachable } from "./push-ack";
 import { waWindowOpen } from "./wa-window";
 import { fallbackChannelsFor, resolvePreferredChannel, type ResolvedChannel } from "../domain/channels";
 import { nextCallTime, nextDefaultCallTime } from "../domain/phone";
@@ -53,6 +61,9 @@ export const ACTIVE_CALL_DEFER_MS = 60_000;
 export const MAX_BUSY_DEFERRALS = 15;
 /** Codici Telnyx (confrontati come stringa) che significano "troppe chiamate", non un guasto. */
 export const TELNYX_BUSY_CODES: ReadonlySet<string> = new Set(["90042"]);
+
+/** Avvisi al gestore per cui WhatsApp/Telegram e' il ripiego della push (Trello #113). */
+const PUSH_FIRST_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(["check.request", "gestore.move_request"]);
 
 export const backoffMs = (attempts: number) => BACKOFF_BASE_MS * 2 ** Math.max(0, attempts - 1);
 
@@ -398,6 +409,108 @@ async function notifyCheckProgress(row: OutboxRow): Promise<void> {
   if (typeof checkId === "string") await publishCheckProgress(checkId);
 }
 
+async function auditPushWait(row: OutboxRow, kind: NotificationKind, outcome: "acked" | "fallback", run: <T>(fn: () => Promise<T>) => Promise<T>): Promise<void> {
+  const payload = (row.payload ?? {}) as Record<string, unknown>;
+  try {
+    await run(() =>
+      audit(db, {
+        type: "notification.push_wait",
+        entityType: "outbox",
+        entityId: row.id,
+        structureId: row.structureId ?? undefined,
+        payload: { kind, outcome, ...(outcome === "acked" && payload.pushAckVia ? { via: payload.pushAckVia } : {}) },
+      }),
+    );
+  } catch (e) {
+    console.error("[dispatcher] push_wait audit failed:", (e as Error).message);
+  }
+}
+
+/** La riga e' confermata: niente WhatsApp/Telegram, si chiude `sent`/`push_acked` (la notizia in chat PWA solo se non e' ancora entrata). */
+async function closeAcked(row: OutboxRow, kind: NotificationKind, held: boolean, userId: string | null, ctx: OperationContext | undefined, run: <T>(fn: () => Promise<T>) => Promise<T>): Promise<"stop"> {
+  const closed = await db
+    .update(outbox)
+    .set({ status: "sent", sentAt: new Date(), lastError: "push_acked" })
+    .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")))
+    .returning({ id: outbox.id });
+  if (closed.length === 0) return "stop";
+  if (!held && userId && row.attempts <= 1) recordInChat(row, kind, userId, { channel: "pwa" }, ctx);
+  await auditPushWait(row, kind, "acked", run);
+  await notifyCheckProgress(row);
+  return "stop";
+}
+
+/**
+ * Attesa della conferma della push (Trello #113), prima dell'invio WhatsApp/Telegram di verifiche e spostamenti.
+ * "stop": la riga e' stata chiusa o rinviata, niente da inviare ora. "send": si invia (trattenuta e scaduta, o push non raggiungibile).
+ * Vale anche con l'impostazione portata a 0 mentre la riga e' trattenuta (`pushHold`) o gia' confermata.
+ */
+async function pushAckGate(
+  row: OutboxRow,
+  kind: NotificationKind,
+  payload: Record<string, unknown>,
+  userId: string | null,
+  ctx: OperationContext | undefined,
+  run: <T>(fn: () => Promise<T>) => Promise<T>,
+): Promise<"send" | "stop"> {
+  const held = payload.pushHold === true;
+  const seconds = domainConfig.gestorePushAckSeconds;
+  /** Ultimo controllo prima dell'invio: una conferma arrivata dopo `claimDue` conta; una riga ritirata nel frattempo non parte. */
+  const release = async (): Promise<"send" | "stop"> => {
+    const [fresh] = await db.select({ status: outbox.status, payload: outbox.payload }).from(outbox).where(eq(outbox.id, row.id));
+    if (!fresh || fresh.status !== "pending") return "stop";
+    const p = (fresh.payload ?? {}) as Record<string, unknown>;
+    if (str(p.pushAckAt)) return closeAcked({ ...row, payload: fresh.payload }, kind, held, userId, ctx, run);
+    if (held && p.pushReleased !== true) {
+      // la decisione di ripiego si registra una volta sola, anche se l'invio fallisce e la riga rientra
+      await db.update(outbox).set({ payload: sql`${outbox.payload} || ${JSON.stringify({ pushReleased: true })}::jsonb` }).where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+      await auditPushWait(row, kind, "fallback", run);
+    }
+    return "send";
+  };
+  if (str(payload.pushAckAt)) return closeAcked(row, kind, held, userId, ctx, run);
+  if (!held) {
+    if (seconds <= 0) return "send";
+    const dueAt = row.createdAt.getTime() + seconds * 1000;
+    if (Date.now() >= dueAt || !row.structureId || !(await pushReachable(row.structureId))) return release();
+    if (userId && row.attempts <= 1) recordInChat(row, kind, userId, { channel: "pwa" }, ctx);
+    // claimDue ha gia' contato il tentativo: non si consuma per un'attesa
+    await db
+      .update(outbox)
+      .set({ attempts: row.attempts - 1, nextAttemptAt: new Date(dueAt), payload: sql`${outbox.payload} || ${JSON.stringify({ pushHold: true })}::jsonb` })
+      .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+    await notifyCheckProgress(row);
+    return "stop";
+  }
+  const dueAt = row.createdAt.getTime() + Math.max(seconds, 0) * 1000;
+  if (payload.pushReleased !== true && Date.now() < dueAt - 1000) {
+    // ripresa in anticipo (riavvio, impostazione allungata): si riaspetta senza consumare il tentativo
+    await db
+      .update(outbox)
+      .set({ attempts: row.attempts - 1, nextAttemptAt: new Date(dueAt) })
+      .where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+    return "stop";
+  }
+  // attesa scaduta senza conferma: la verifica deve essere ancora aperta e senza «sì», la richiesta ancora in attesa
+  if (!(await stillOpenAfterHold(kind, payload))) {
+    await db.update(outbox).set({ status: "failed", lastError: "cancelled:not_pending" }).where(and(eq(outbox.id, row.id), eq(outbox.status, "pending")));
+    await notifyCheckProgress(row);
+    return "stop";
+  }
+  return release();
+}
+
+async function stillOpenAfterHold(kind: NotificationKind, payload: Record<string, unknown>): Promise<boolean> {
+  if (kind === "check.request") {
+    const checkId = str(payload.checkId);
+    const [c] = checkId ? await db.select({ status: schema.availabilityChecks.status, yesAt: schema.availabilityChecks.yesAt }).from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, checkId)) : [];
+    return c?.status === "CHECKING" && !c.yesAt;
+  }
+  const requestId = str(payload.requestId);
+  const [rq] = requestId ? await db.select({ status: schema.changeRequests.status }).from(schema.changeRequests).where(eq(schema.changeRequests.id, requestId)) : [];
+  return rq?.status === "pending";
+}
+
 export async function processRow(row: OutboxRow): Promise<void> {
   const kind = row.kind as NotificationKind;
   const payload = (row.payload ?? {}) as Record<string, unknown>;
@@ -484,6 +597,11 @@ export async function processRow(row: OutboxRow): Promise<void> {
     }
 
     const chosen: ResolvedChannel = target;
+    // Push prima (Trello #113): WhatsApp/Telegram e' il ripiego di una push non confermata
+    // (anche con l'impostazione a 0, se la riga e' gia' trattenuta o confermata: va chiusa o rilasciata come si deve)
+    if (PUSH_FIRST_KINDS.has(kind) && row.channel == null && (target.channel === "whatsapp" || target.channel === "telegram") && (domainConfig.gestorePushAckSeconds > 0 || payload.pushHold === true || str(payload.pushAckAt))) {
+      if ((await pushAckGate(row, kind, payload, userId, ctx, run)) === "stop") return;
+    }
     const outcome = await run(async () => {
       // Il push al giocatore non dipende dal canale: parte anche se l'invio fallisce, ma una volta sola per riga
       // (solo al primo tentativo; i ritentativi dello stesso invio non lo ripetono).
@@ -498,7 +616,8 @@ export async function processRow(row: OutboxRow): Promise<void> {
             );
           }
           // lo stesso avviso entra nella cronologia della PWA (Trello #60; S4: anche del gestore): senza attendere, e senza inviare nulla
-          recordInChat(row, kind, userId, { channel: "pwa" }, ctx);
+          // (una riga trattenuta per la push l'ha gia' registrata quando e' stata trattenuta: non si ripete al rilascio)
+          if (payload.pushHold !== true) recordInChat(row, kind, userId, { channel: "pwa" }, ctx);
         }
       }
     });
