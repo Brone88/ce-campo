@@ -178,9 +178,17 @@ export async function sweepSessionCleanups(now = new Date(), only?: CleanupFilte
     .where(
       and(
         lte(schema.searches.startAt, now),
-        gt(schema.searches.startAt, since),
+        // la finestra conta dall'ultimo orario in gioco: quello della ricerca o quello di un orario alternativo ancora proposto (Trello #99)
+        sql`greatest(${schema.searches.startAt}, coalesce((select max(${schema.searchOptions.startAt}) from ${schema.searchOptions} where ${schema.searchOptions.searchId} = ${schema.searches.id} and ${schema.searchOptions.alternativeTo} is not null and ${schema.searchOptions.state} = 'available'), ${schema.searches.startAt})) > ${since}`,
         isNull(schema.searches.sessionCleanedAt),
         notExists(db.select({ x: sql`1` }).from(schema.bookings).where(eq(schema.bookings.searchId, schema.searches.id))),
+        // una proposta ancora in piedi a un orario futuro (un orario alternativo, Trello #99) tiene aperta la conversazione
+        notExists(
+          db
+            .select({ x: sql`1` })
+            .from(schema.searchOptions)
+            .where(and(eq(schema.searchOptions.searchId, schema.searches.id), eq(schema.searchOptions.state, "available"), gt(schema.searchOptions.startAt, now))),
+        ),
         only && !only.allMatches ? (only.searchIds ? inArray(schema.searches.id, only.searchIds) : sql`false`) : undefined,
       ),
     )

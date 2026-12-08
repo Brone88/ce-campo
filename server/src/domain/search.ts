@@ -227,6 +227,8 @@ export interface SearchStructureOption {
   closedReason: string | null;
   startAt: Date;
   endAt: Date;
+  /** Orario proposto al posto di quello richiesto da una verifica con risposta «no» (Trello #99): l'inizio richiesto; null altrimenti. */
+  alternativeTo: Date | null;
 }
 
 export type SearchLeg = typeof searchOptions.$inferSelect & { fieldName: string; structureName: string; footballType: number };
@@ -265,7 +267,8 @@ export function groupLegs(legs: SearchLeg[]): SearchStructureOption[] {
     const assigned = ls.find((l) => l.state === "booked") ?? ls.find((l) => l.state === "available");
     const liveLegs = ls.filter((l) => ["pending", "available", "booked"].includes(l.state));
     const prices = (liveLegs.length > 0 ? liveLegs : ls).map((l) => l.priceCents);
-    const first = ls[0]!;
+    // without an assigned leg the card shows the requested time, not an alternative one (Trello #99)
+    const first = ls.find((l) => l.alternativeTo == null) ?? ls[0]!;
     out.push({
       structureId,
       structureName: first.structureName,
@@ -274,7 +277,7 @@ export function groupLegs(legs: SearchLeg[]): SearchStructureOption[] {
       optionId: ls.find((l) => l.state === "available")?.id ?? null,
       fieldId: assigned?.fieldId ?? null,
       fieldName: assigned?.fieldName ?? null,
-      fieldCount: ls.length,
+      fieldCount: new Set(ls.map((l) => l.fieldId)).size,
       fieldIds: [...new Set(ls.map((l) => l.fieldId))],
       priceCents: assigned?.priceCents ?? null,
       priceMinCents: Math.min(...prices),
@@ -284,8 +287,9 @@ export function groupLegs(legs: SearchLeg[]): SearchStructureOption[] {
       progress: null, // idem
       outcome: null, // idem
       closedReason: null, // idem
-      startAt: first.startAt,
-      endAt: first.endAt,
+      startAt: (assigned ?? first).startAt,
+      endAt: (assigned ?? first).endAt,
+      alternativeTo: assigned?.alternativeTo ?? null,
     });
   }
   return out.sort((a, b) => a.rank - b.rank || a.structureName.localeCompare(b.structureName));

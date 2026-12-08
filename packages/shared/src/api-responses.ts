@@ -127,6 +127,8 @@ export const SearchOptionSchema = z.object({
   closedReason: z.string().nullable(),
   startAt: iso,
   endAt: iso,
+  /** Orario alternativo proposto da un «no» della struttura (Trello #99): l'inizio richiesto; null (o assente, server piu' vecchio) per una proposta normale. */
+  alternativeTo: iso.nullish(),
 });
 export const SearchViewSchema = z.object({
   id: z.string().uuid(),

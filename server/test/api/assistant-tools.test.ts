@@ -1711,3 +1711,190 @@ describe("open-slots (Trello #103, fase 4): «Segna disponibile» a voce", () =>
     expect(r.body.message).toContain("disponibile");
   });
 });
+
+describe("record-structure-response: orario libero alternativo (Trello #99)", () => {
+  let day = 2600;
+  const rows = (fieldId: string) => db.select().from(schema.slotStates).where(eq(schema.slotStates.fieldId, fieldId));
+  const freeOn = async (fieldId: string, d: number, fromH: number, fromM: number, toH: number, toM: number) =>
+    (await rows(fieldId)).some((r) => r.state === "VERIFIED_FREE" && r.startAt <= slot(d, fromH, fromM) && r.endAt >= slot(d, toH, toM));
+  const offered = async (userId: string) => (await db.select().from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.kind, "player.option_available"))).filter((r) => r.userId === userId);
+
+  /** Una verifica delle 17:00 (fino alle 18:30) per un giocatore, su una struttura con i campi indicati. */
+  async function scene(names = ["Campo A", "Campo B"], hour = 17) {
+    const d = day++;
+    const s = await world.structure();
+    const fs: Awaited<ReturnType<typeof world.field>>[] = [];
+    for (const n of names) fs.push(await world.field(s.id, { name: n }));
+    const p = await world.player({ order: fs.map((f) => f.id), radiusKm: 48 });
+    const everyone = (await db.select({ id: schema.structures.id }).from(schema.structures)).map((r) => r.id);
+    const sr = await search(p.id, slot(d, hour), { orderedStructureIds: [s.id], excludedStructureIds: everyone.filter((id) => id !== s.id) });
+    const check = (await checkFor(fs[0]!.id, slot(d, hour)))!;
+    const [row] = await db.insert(schema.notificationsOutbox).values({ kind: "check.fallback_call", userId: s.gestoreId, structureId: s.id, payload: { checkId: check.id } }).returning();
+    const call = await callOf({ outboxId: row!.id, kind: "check.fallback_call", structureIds: [s.id] });
+    const state = async () => (await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, check.id)))[0]!;
+    const ask = (extra: Record<string, unknown> = {}) => post("record-structure-response", call.token, { availability: "unavailable", ...extra });
+    return { d, s, fs, p, sr, check, call, state, ask };
+  }
+  const WHEN = { free_from: "19:00", free_to: "20:30" };
+
+  it("un campo nominato: frase, orario Disponibile, opzione proposta, risultato con freeSlot", async () => {
+    const x = await scene();
+    const r = await x.ask({ ...WHEN, free_field_name: "campo b" });
+    expect(r.body).toEqual({ ok: true, message: "Risposta registrata. Ho segnato disponibile il Campo B dalle 19:00 alle 20:30." });
+    expect(await x.state()).toMatchObject({ status: "ANSWERED", answer: "no" });
+    expect(await freeOn(x.fs[1]!.id, x.d, 19, 0, 20, 30)).toBe(true);
+    expect(await freeOn(x.fs[0]!.id, x.d, 19, 0, 20, 30)).toBe(false);
+    const offers = await offered(x.p.id);
+    expect(offers).toHaveLength(1);
+    expect(offers[0]!.payload).toMatchObject({ alternativeTo: slot(x.d, 17).toISOString() });
+    expect((await getCallToken(x.call.token))?.result).toMatchObject({ availability: "unavailable", freeSlot: { fields: ["Campo B"], from: "19:00", to: "20:30", opened: true } });
+    // la stessa chiamata ripetuta e un duplicato con la stessa frase
+    const again = await x.ask({ ...WHEN, free_field_name: "Campo B" });
+    expect(again.body).toMatchObject({ ok: true, duplicate: true, message: "Risposta registrata. Ho segnato disponibile il Campo B dalle 19:00 alle 20:30." });
+    expect(JSON.stringify(r.body)).not.toContain(x.p.name);
+    // the voice answer carries no search, user or option id
+    const body = JSON.stringify(r.body);
+    const optionIds = (await db.select({ id: schema.searchOptions.id }).from(schema.searchOptions).where(eq(schema.searchOptions.searchId, x.sr.id))).map((o) => o.id);
+    for (const id of [x.sr.id, x.p.id, ...optionIds]) expect(body).not.toContain(id);
+  });
+
+  it("un nome di campo o «tutti i campi» senza gli orari si ignora: il «no» si registra come semplice", async () => {
+    for (const extra of [{ free_field_name: "Campo B" }, { free_all_fields: true }]) {
+      const x = await scene();
+      const r = await x.ask(extra);
+      expect(r.body).toEqual({ ok: true, message: "Risposta registrata. Nessuna prenotazione confermata." });
+      expect(await x.state()).toMatchObject({ status: "ANSWERED", answer: "no" });
+      expect((await getCallToken(x.call.token))?.result).not.toHaveProperty("freeSlot");
+      expect(await offered(x.p.id)).toHaveLength(0);
+    }
+  });
+
+  it("un orario libero dopo la mezzanotte della verifica (23:00-00:30, libero 00:30-02:00) e il giorno dopo", async () => {
+    const x = await scene(["Campo Unico"], 23);
+    const r = await x.ask({ free_from: "00:30", free_to: "02:00" });
+    expect(r.body).toMatchObject({ ok: true });
+    const audit = (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.entityId, x.check.id))).find((e) => e.type === "availability.check.alternative");
+    expect(audit).toBeDefined();
+    expect(new Date((audit!.payload as { from: string }).from).getTime()).toBe(slot(x.d + 1, 0, 30).getTime());
+    expect(new Date((audit!.payload as { to: string }).to).getTime()).toBe(slot(x.d + 1, 2, 0).getTime());
+  });
+
+  it("check 23:00-00:30, free 00:00-01:30: the interval starts after the check start so it is the next day", async () => {
+    const x = await scene(["Campo Unico"], 23);
+    const r = await x.ask({ free_from: "00:00", free_to: "01:30" });
+    expect(r.body).toMatchObject({ ok: true });
+    const audit = (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.entityId, x.check.id))).find((e) => e.type === "availability.check.alternative");
+    expect(audit).toBeDefined();
+    expect(new Date((audit!.payload as { from: string }).from).getTime()).toBe(slot(x.d + 1, 0, 0).getTime());
+    expect(new Date((audit!.payload as { to: string }).to).getTime()).toBe(slot(x.d + 1, 1, 30).getTime());
+  });
+
+  it("check 00:00-01:30, free 22:00-23:30: the evening before the check, not 20 hours after it", async () => {
+    const x = await scene(["Campo Unico"], 0);
+    const r = await x.ask({ free_from: "22:00", free_to: "23:30" });
+    expect(r.body).toMatchObject({ ok: true });
+    const audit = (await db.select().from(schema.eventsAudit).where(eq(schema.eventsAudit.entityId, x.check.id))).find((e) => e.type === "availability.check.alternative");
+    expect(audit).toBeDefined();
+    expect(new Date((audit!.payload as { from: string }).from).getTime()).toBe(slot(x.d - 1, 22, 0).getTime());
+    expect(new Date((audit!.payload as { to: string }).to).getTime()).toBe(slot(x.d - 1, 23, 30).getTime());
+  });
+
+  it("late path: the safety hangup is pushed on a clarification and on the recorded interval", async () => {
+    const x = await scene();
+    expect((await x.ask()).body).toMatchObject({ ok: true });
+    await setVoiceContext(x.call.callControlId, { hangupNotBefore: new Date(Date.now() + 5000).toISOString(), peerPhone: "+393331234567" });
+    hangups.length = 0;
+    // two fields and no field name: the late branch asks, the call stays open for the answer
+    expect((await x.ask(WHEN)).body).toMatchObject({ needs_clarification: true });
+    let ms = hangups[hangups.length - 1]!.at.getTime() - Date.now();
+    expect(ms).toBeGreaterThan(55_000);
+    expect(ms).toBeLessThanOrEqual(60_000);
+    hangups.length = 0;
+    expect((await x.ask({ ...WHEN, free_all_fields: true })).body).toMatchObject({ ok: true });
+    ms = hangups[hangups.length - 1]!.at.getTime() - Date.now();
+    expect(ms).toBeGreaterThan(25_000);
+    expect(ms).toBeLessThanOrEqual(30_000);
+  });
+
+  it("tutti i campi del formato", async () => {
+    const x = await scene();
+    const r = await x.ask({ ...WHEN, free_all_fields: true });
+    expect(r.body).toEqual({ ok: true, message: "Risposta registrata. Ho segnato disponibili tutti i campi da calcio a 5 dalle 19:00 alle 20:30." });
+    for (const f of x.fs) expect(await freeOn(f.id, x.d, 19, 0, 20, 30)).toBe(true);
+    expect((await getCallToken(x.call.token))?.result).toMatchObject({ freeSlot: { fields: "all", opened: true } });
+  });
+
+  it("un solo campo del formato: il campo non serve", async () => {
+    const x = await scene(["Campo Unico"]);
+    const r = await x.ask(WHEN);
+    expect(r.body).toEqual({ ok: true, message: "Risposta registrata. Ho segnato disponibile il Campo Unico dalle 19:00 alle 20:30." });
+    expect(await freeOn(x.fs[0]!.id, x.d, 19, 0, 20, 30)).toBe(true);
+  });
+
+  it("più campi e nessun campo (o nome sconosciuto): chiede il campo, nulla registrato", async () => {
+    const x = await scene();
+    for (const extra of [{}, { free_field_name: "Gamma" }]) {
+      const r = await x.ask({ ...WHEN, ...extra });
+      expect(r.body).toEqual({ ok: false, needs_clarification: true, message: "Su quale campo è libero dalle 19:00 alle 20:30? Campo A, Campo B, oppure tutti?", options: ["Campo A", "Campo B", "tutti"] });
+    }
+    expect((await getCallToken(x.call.token))?.result).toBeNull();
+    expect(await x.state()).toMatchObject({ status: "CHECKING" });
+    expect(await freeOn(x.fs[0]!.id, x.d, 19, 0, 20, 30)).toBe(false);
+  });
+
+  it("orari non alla mezz'ora, mancanti o illeggibili: chiede di nuovo, nulla registrato", async () => {
+    const x = await scene(["Campo Unico"]);
+    const half = await x.ask({ free_from: "19:15", free_to: "20:30" });
+    expect(half.body).toEqual({ ok: false, needs_clarification: true, message: "Gli orari vanno all'ora esatta o alla mezza. Da che ora a che ora è libero?" });
+    for (const extra of [{ free_from: "19:00" }, { free_to: "20:30" }, { free_from: "boh", free_to: "20:30" }]) {
+      const r = await x.ask(extra);
+      expect(r.body).toEqual({ ok: false, needs_clarification: true, message: "Non ho capito l'orario. Da che ora a che ora è libero?" });
+    }
+    expect((await getCallToken(x.call.token))?.result).toBeNull();
+    expect(await x.state()).toMatchObject({ status: "CHECKING" });
+  });
+
+  it("l'orario libero si sovrappone a quello occupato", async () => {
+    const x = await scene(["Campo Unico"]);
+    const r = await x.ask({ busy_from: "17:00", busy_to: "19:30", free_from: "19:00", free_to: "20:30" });
+    expect(r.body).toEqual({ ok: false, needs_clarification: true, message: "L'orario libero si sovrappone a quello occupato. Da che ora a che ora è libero?" });
+    expect(await x.state()).toMatchObject({ status: "CHECKING" });
+  });
+
+  it("l'orario libero comprende quello chiesto: chiede se l'orario chiesto e libero", async () => {
+    const x = await scene(["Campo Unico"]);
+    const r = await x.ask({ free_from: "16:30", free_to: "19:00" });
+    expect(r.body).toEqual({ ok: false, needs_clarification: true, message: "Dalle 16:30 alle 19:00 comprende l'orario che ti ho chiesto. Allora dalle 17:00 alle 18:30 è libero, sì o no?" });
+    expect(await x.state()).toMatchObject({ status: "CHECKING" });
+  });
+
+  it("conferma: il «no» sopra una prenotazione chiede conferma e il confirm porta l'orario libero", async () => {
+    const x = await scene(["Campo Unico"]);
+    const booked = await bookedSlot(world, x.s, x.fs[0]!, slot(x.d, 18, 30));
+    const body = { busy_from: "17:00", busy_to: "20:00", free_from: "21:00", free_to: "22:30" };
+    const asked = await x.ask(body);
+    expect(asked.body).toMatchObject({ ok: false, needs_confirmation: true });
+    expect(await freeOn(x.fs[0]!.id, x.d, 21, 0, 22, 30)).toBe(false);
+    expect((await getCallToken(x.call.token))?.result).toBeNull();
+    const done = await x.ask({ ...body, confirm: true });
+    expect(done.body.ok).toBe(true);
+    expect(done.body.message).toContain("Ho segnato disponibile il Campo Unico dalle 21:00 alle 22:30.");
+    expect(await freeOn(x.fs[0]!.id, x.d, 21, 0, 22, 30)).toBe(true);
+    expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, booked.b.id)))[0]!.status).toBe("CANCELLED");
+  });
+
+  it("dopo il «no» senza orario: l'orario libero detto dopo si registra una volta sola", async () => {
+    const x = await scene();
+    const first = await x.ask();
+    expect(first.body).toMatchObject({ ok: true, message: "Risposta registrata. Nessuna prenotazione confermata." });
+    expect(await offered(x.p.id)).toHaveLength(0);
+    const late = await x.ask({ ...WHEN, free_all_fields: true });
+    expect(late.body).toEqual({ ok: true, message: "Risposta registrata. Ho segnato disponibili tutti i campi da calcio a 5 dalle 19:00 alle 20:30." });
+    expect(await freeOn(x.fs[1]!.id, x.d, 19, 0, 20, 30)).toBe(true);
+    expect((await getCallToken(x.call.token))?.result).toMatchObject({ availability: "unavailable", freeSlot: { fields: "all", opened: true } });
+    const again = await x.ask({ ...WHEN, free_all_fields: true });
+    expect(again.body).toMatchObject({ ok: true, duplicate: true });
+    // una disponibilita diversa dopo il risultato non cambia nulla
+    expect((await x.ask({ availability: "available" })).body.ok).toBe(false);
+  });
+});

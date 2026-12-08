@@ -72,6 +72,7 @@ export function searchJson(s: SearchView) {
       closedReason: o.closedReason,
       startAt: o.startAt.toISOString(),
       endAt: o.endAt.toISOString(),
+      alternativeTo: o.alternativeTo ? o.alternativeTo.toISOString() : null,
     })),
   };
 }

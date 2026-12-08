@@ -414,6 +414,54 @@ export interface ArbitrationResult {
 }
 
 /**
+ * The option becomes the offer «Non è riservato…» to the player: `available`, the notification, audit, event and the
+ * search refreshed. An alternative time (`option.alternativeTo`) says in the payload what it replaces. A leg that
+ * is already `available` (inserted so by the caller) is left as it is.
+ */
+export async function offerOption(
+  c: Ctx,
+  r: { search: SearchRow; option: OptionRow },
+  label: { fieldName: string; structureName: string },
+): Promise<void> {
+  const { tx } = c;
+  const { search, option } = r;
+  await tx
+    .update(searchOptions)
+    .set({ state: "available", updatedAt: new Date() })
+    .where(and(eq(searchOptions.id, option.id), eq(searchOptions.state, "pending")));
+  await inSearchOperation(
+    search.id,
+    () =>
+      enqueueNotification(tx, {
+        kind: "player.option_available",
+        userId: search.userId,
+        payload: {
+          searchId: search.id,
+          optionId: option.id,
+          fieldId: option.fieldId,
+          fieldName: label.fieldName,
+          structureName: label.structureName,
+          startAt: option.startAt.toISOString(),
+          endAt: option.endAt.toISOString(),
+          priceCents: option.priceCents,
+          notReserved: true,
+          delegated: false,
+          ...(option.alternativeTo ? { alternativeTo: option.alternativeTo.toISOString() } : {}),
+        },
+      }),
+    tx,
+  );
+  await audit(tx, {
+    type: "option.available",
+    entityType: "search",
+    entityId: search.id,
+    payload: { optionId: option.id, fieldId: option.fieldId },
+  });
+  c.events.push({ type: "option.updated", userId: search.userId, searchId: search.id, optionId: option.id });
+  await refreshSearch(c, search.id);
+}
+
+/**
  * A positive availability event on [start,end): assign it (docs/01 §5.1).
  *  1. first-choice searches, FIFO by creation -> auto-commit;
  *  2. other auto-ON searches (deterministic order: creation, id) -> commit;
@@ -430,12 +478,13 @@ export async function arbitrateSlot(c: Ctx, fieldId: string, start: Date, end: D
   const byFifo = (a: (typeof cands)[number], b: (typeof cands)[number]) =>
     a.search.createdAt.getTime() - b.search.createdAt.getTime() || a.search.id.localeCompare(b.search.id);
 
-  const tier1 = cands.filter((r) => r.search.effectiveFirstChoiceStructureId === r.option.structureId).sort(byFifo);
+  // an alternative time (Trello #99) is only ever proposed: never booked by itself, whatever the search's mode
+  const tier1 = cands.filter((r) => r.option.alternativeTo == null && r.search.effectiveFirstChoiceStructureId === r.option.structureId).sort(byFifo);
   const tier2 = cands
-    .filter((r) => r.search.effectiveFirstChoiceStructureId !== r.option.structureId && r.search.mode === "auto")
+    .filter((r) => r.option.alternativeTo == null && r.search.effectiveFirstChoiceStructureId !== r.option.structureId && r.search.mode === "auto")
     .sort(byFifo);
   const tier3 = cands
-    .filter((r) => r.search.effectiveFirstChoiceStructureId !== r.option.structureId && r.search.mode !== "auto")
+    .filter((r) => r.option.alternativeTo != null || (r.search.effectiveFirstChoiceStructureId !== r.option.structureId && r.search.mode !== "auto"))
     .sort(byFifo);
 
   for (const r of tier1) {
@@ -467,39 +516,7 @@ export async function arbitrateSlot(c: Ctx, fieldId: string, start: Date, end: D
         )
         .limit(1);
       if (offered1) continue;
-      await tx
-        .update(searchOptions)
-        .set({ state: "available", updatedAt: new Date() })
-        .where(and(eq(searchOptions.id, r.option.id), eq(searchOptions.state, "pending")));
-      await inSearchOperation(
-        r.search.id,
-        () =>
-          enqueueNotification(tx, {
-            kind: "player.option_available",
-            userId: r.search.userId,
-            payload: {
-              searchId: r.search.id,
-              optionId: r.option.id,
-              fieldId,
-              fieldName: label.fieldName,
-              structureName: label.structureName,
-              startAt: start.toISOString(),
-              endAt: end.toISOString(),
-              priceCents: r.option.priceCents,
-              notReserved: true,
-              delegated: false,
-            },
-          }),
-        tx,
-      );
-      await audit(tx, {
-        type: "option.available",
-        entityType: "search",
-        entityId: r.search.id,
-        payload: { optionId: r.option.id, fieldId },
-      });
-      c.events.push({ type: "option.updated", userId: r.search.userId, searchId: r.search.id, optionId: r.option.id });
-      await refreshSearch(c, r.search.id);
+      await offerOption(c, r, label);
       offered++;
     }
   }
@@ -546,7 +563,8 @@ export async function acceptOption(
     }
     if (option.state !== "available") return { status: "not_available" } as AcceptResult;
 
-    const res = await commitOption(c, searchId, optionId, "manual");
+    // an offer whose time has already started cannot be booked (an alternative time proposed long ago)
+    const res: CommitResult = option.startAt <= new Date() ? { ok: false, reason: "not_available" } : await commitOption(c, searchId, optionId, "manual");
     if (res.ok) return { status: "booked", bookingId: res.bookingId, code: res.code } as AcceptResult;
 
     // the click lost the race (or the calendar changed): the option is no longer selectable

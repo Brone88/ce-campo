@@ -66,6 +66,26 @@ function minusRanges(a: Range[], cuts: Range[]): Range[] {
   return out;
 }
 
+/** [from,to) ristretto a ogni giorno locale fra apertura e chiusura e al futuro (da `now` in poi): un pezzo per giorno. */
+export async function clampToOpening(q: Parameters<typeof gridTimesOf>[0], fieldId: string, fromAt: Date, toAt: Date, now: Date): Promise<Range[]> {
+  const st = await gridTimesOf(q, fieldId);
+  const pieces: Range[] = [];
+  const f = utcToLocal(fromAt, st.timezone);
+  let day = { year: f.year, month: f.month, day: f.day };
+  const lastKey = ymd(utcToLocal(new Date(+toAt - 1), st.timezone));
+  for (let guard = 0; guard < 800 && ymd(day) <= lastKey; guard++) {
+    const b = dayBounds(day, st);
+    if (b) {
+      let from = b.open > fromAt ? b.open : fromAt;
+      if (from < now) from = now;
+      const to = b.close < toAt ? b.close : toAt;
+      if (from < to) pieces.push({ from, to });
+    }
+    day = addDays(day, 1);
+  }
+  return pieces;
+}
+
 /**
  * Libera [from,to) del campo: per ogni giorno locale la parte dentro apertura e chiusura, senza cio' che e' gia' passato, meno
  * prenotazioni attive, occupazioni reali e chiusure, diventa UNA riga `VERIFIED_FREE` esatta (il blocco di uno spostamento
@@ -79,23 +99,9 @@ export async function openFreedInTx(
 ): Promise<{ ranges: Range[] }> {
   const { tx } = c;
   const now = p.now ?? new Date();
-  const st = await gridTimesOf(tx, p.fieldId);
 
   // 1. [from,to) ristretto a ogni giorno locale fra apertura e chiusura e al futuro (da adesso in poi)
-  let pieces: Range[] = [];
-  const f = utcToLocal(p.from, st.timezone);
-  let day = { year: f.year, month: f.month, day: f.day };
-  const lastKey = ymd(utcToLocal(new Date(+p.to - 1), st.timezone));
-  for (let guard = 0; guard < 800 && ymd(day) <= lastKey; guard++) {
-    const b = dayBounds(day, st);
-    if (b) {
-      let from = b.open > p.from ? b.open : p.from;
-      if (from < now) from = now;
-      const to = b.close < p.to ? b.close : p.to;
-      if (from < to) pieces.push({ from, to });
-    }
-    day = addDays(day, 1);
-  }
+  let pieces = await clampToOpening(tx, p.fieldId, p.from, p.to, now);
 
   // 2. meno prenotazioni attive, occupazioni reali (non i blocchi di spostamento) e chiusure
   const lo = pieces[0]?.from;

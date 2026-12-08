@@ -53,6 +53,19 @@ describe("templates", () => {
       expect(t.bodyParams).toEqual(["Sporting · Campo 2", "sabato 21 novembre alle 18:00 (fino alle 19:30)"]);
       expect(t.quickReplies).toEqual([`pop:${OPT}:y`, `pop:${OPT}:n`]);
     });
+    it("player.option_available con alternativeTo (#99): riga e titolo dell'altro orario, il template WhatsApp resta", () => {
+      const alt = renderNotification("player.option_available", { ...base, optionId: OPT, alternativeTo: "2026-11-21T16:00:00Z" }, brand);
+      expect(alt.title).toBe("Vuoi prenotare a un altro orario?");
+      expect(alt.text.split("\n")).toEqual([
+        "Alle 17:00 non c'è posto, ma ho trovato un campo libero a un altro orario!",
+        "Sporting · Campo 2, sabato 21 novembre alle 18:00 (fino alle 19:30)",
+        "Lo prenotiamo? Dimmi sì, oppure no e continuo a cercare.",
+      ]);
+      expect(alt.waTemplate).toEqual(renderNotification("player.option_available", { ...base, optionId: OPT }, brand).waTemplate);
+      const plain = renderNotification("player.option_available", { ...base, optionId: OPT }, brand);
+      expect(plain.title).toBe("Vuoi prenotare?");
+      expect(plain.text.split("\n")[0]).toBe("Ho trovato un campo libero!");
+    });
     it("player.conflict: motivo = testo del gestore, altrimenti l'etichetta (mai l'enum), tagliato a 300", () => {
       const p = { ...base, bookingId: CHECK, code: "CC-7", reason: "already_busy" };
       const withText = renderNotification("player.conflict", { ...p, details: "  Campo   allagato " }, brand).waTemplate!;
@@ -312,7 +325,7 @@ describe("templates", () => {
   });
   it("inbound base variables always carry the optional keys as empty strings", () => {
     const v = baseVoiceVariables("inbound", brand);
-    for (const k of ["structure_name", "fields_list", "field_name", "slot", "question", "booking_code", "player_name", "player_phone"]) {
+    for (const k of ["structure_name", "fields_list", "format_fields_list", "field_name", "slot", "question", "booking_code", "player_name", "player_phone"]) {
       expect(v[k]).toBe("");
     }
   });

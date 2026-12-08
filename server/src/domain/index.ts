@@ -32,6 +32,7 @@ export type {
 } from "./search";
 export { evaluateSearch, evaluateOptionTx, evaluateGroupTx, ensureCheck, sweepOrphanLegs, sweepExhaustedSearches } from "./availability";
 export { answerCheck, previewCheckNo } from "./answer";
+export { recordCheckAlternative, type RecordAlternativeResult } from "./checkAlternative";
 export { bookedOn, bookingsToken, minusBookings, overwriteGate } from "./overwrite";
 export type { PreviewBooking } from "./overwrite";
 export { arbitrateSlotTx, acceptOption, declineOption } from "./arbitration";

@@ -362,6 +362,8 @@ export const playerTools = [
           structure_id: o.structureId,
           field: o.fieldName,
           fields: o.fieldCount,
+          starts: slotLabel(o.startAt, o.endAt),
+          alternative_to: o.alternativeTo ? o.alternativeTo.toISOString() : null,
           state: o.state,
           outcome: o.outcome,
           closed_reason: o.closedReason,

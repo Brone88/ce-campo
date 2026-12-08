@@ -1,0 +1,1 @@
+ALTER TABLE "search_options" ADD COLUMN "alternative_to" timestamp with time zone;

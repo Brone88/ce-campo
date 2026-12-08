@@ -32,6 +32,12 @@ export interface AnswerCheckInput {
   previewToken?: string;
   /** For "no", with the token: busy everything except the times of the listed bookings, which stay valid. */
   skipBooked?: boolean;
+  /**
+   * For "no" (Trello #99): the gestore says the slot is taken but this interval is free on these fields of the structure. It is written
+   * as Disponibile (never over bookings, busy times or closures) and offered (Sì/No, never booked by itself) to the searches that waited
+   * for the check. Rejected as `invalid_free_interval` when it does not make sense. Ignored for "yes".
+   */
+  freeSlot?: { fieldIds: string[]; from: Date; to: Date };
   actor: Actor;
   idempotencyKey?: string;
 }
@@ -54,6 +60,8 @@ export type AnswerCheckResult = CommandResult & {
   conflictBookingIds?: string[];
   /** A partial «no»: the bookings left valid. */
   skippedBookingIds?: string[];
+  /** A «no» with `freeSlot`: the intervals really written as Disponibile and the searches that were offered the alternative time. */
+  alternative?: { opened: Array<{ fieldId: string; from: Date; to: Date }>; offeredSearchIds: string[] };
 };
 
 export interface ReportConflictInput {

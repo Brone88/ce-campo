@@ -63,6 +63,12 @@ export async function structureVariables(src: VoiceSource, existing: Record<stri
   const checkPool = checkId ? (open?.pool.map((c) => c.name) ?? []) : undefined;
   const out: Record<string, string> = { fields_list: (checkPool ?? fields.map((f) => f.name)).join(", ") };
   if (open) {
+    // all the active fields of the check's format, for «su tutti i campi» of a free alternative interval (Trello #99)
+    const sameFormat = await db
+      .select({ name: schema.fields.name })
+      .from(schema.fields)
+      .where(and(eq(schema.fields.structureId, open.check.structureId), eq(schema.fields.footballType, open.check.footballType), eq(schema.fields.status, "active")));
+    out.format_fields_list = sameFormat.map((f) => f.name).join(", ");
     const phase = open.check.yesAt ? "choose_field" : "ask";
     const only = phase === "ask" ? (open.live.length === 1 ? open.live[0] : undefined) : open.pool.length === 1 ? open.pool[0] : undefined;
     const v = renderNotification(

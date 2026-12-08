@@ -518,6 +518,8 @@ export const searchOptions = pgTable(
     slotVersion: integer("slot_version"),
     /** Valorizzata quando il giocatore risponde NO alla proposta «Vuoi prenotare?» (la ricerca continua). */
     declinedAt: ts("declined_at"),
+    /** Gamba proposta da un «no» con un orario alternativo libero (Trello #99): l'inizio richiesto dalla verifica; mai prenotata in automatico. */
+    alternativeTo: ts("alternative_to"),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("search_options_uq").on(t.searchId, t.fieldId, t.startAt)],

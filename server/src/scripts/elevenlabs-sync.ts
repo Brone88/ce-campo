@@ -73,7 +73,7 @@ function plain(text: string): string {
   return text
     .replace(/\s*Elenco campi: \{\{fields_list\}\}\./g, "")
     .replace(/da \{\{service_name\}\}/g, "dal servizio")
-    .replace(/in \{\{fields_list\}\}/g, "dell'elenco campi")
+    .replace(/in \{\{(?:format_)?fields_list\}\}/g, "dell'elenco campi")
     .replace(/\{\{service_name\}\}/g, "il servizio")
     .replace(/\{\{[a-z_]+\}\}/g, "");
 }

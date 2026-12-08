@@ -69,7 +69,7 @@ function playerOf(p: Payload) {
 }
 
 /** «calcio a 5» dal payload di una verifica (footballType), se noto. */
-const formatLabel = (p: Payload): string | undefined => {
+export const formatLabel = (p: Payload): string | undefined => {
   const n = typeof p.footballType === "number" ? p.footballType : Number(p.footballType);
   return Number.isFinite(n) && n > 0 ? `calcio a ${n}` : undefined;
 };
@@ -289,6 +289,8 @@ export function baseVoiceVariables(callMode: string, b: Brand = defaultBrand): R
     opening_line: openingLine(b, callMode),
     structure_name: "",
     fields_list: "",
+    // verifica aperta: tutti i campi del formato della verifica (per «su tutti i campi» di un orario libero alternativo, #99)
+    format_fields_list: "",
     // azioni dei gestori fatte in chat o dall'app (D38): solo chiamate in ingresso di un chiamante riconosciuto
     recent_actions: "",
     field_name: "",
@@ -462,8 +464,9 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       };
     case "player.option_available":
       return {
-        title: "Vuoi prenotare?",
-        text: ["Ho trovato un campo libero!", [place, slot].filter(Boolean).join(", "), OPTION_REPLY].filter(Boolean).join("\n"),
+        // proposta a un altro orario (Trello #99): la prima riga dice a che ora non c'era posto
+        title: date(p.alternativeTo) ? "Vuoi prenotare a un altro orario?" : "Vuoi prenotare?",
+        text: [date(p.alternativeTo) ? `Alle ${timeFmt.format(date(p.alternativeTo)!)} non c'è posto, ma ho trovato un campo libero a un altro orario!` : "Ho trovato un campo libero!", [place, slot].filter(Boolean).join(", "), OPTION_REPLY].filter(Boolean).join("\n"),
         buttons: [],
         voiceVariables: {},
         // template `campo_disponibile` (bottoni «Sì, prenota» / «No, continua» finché la chiave `option` è in TELNYX_WA_TEMPLATE_BUTTON_KEYS)

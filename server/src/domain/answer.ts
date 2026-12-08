@@ -5,6 +5,7 @@ import { canActOnStructure } from "./access";
 import type { AnswerCheckInput, AnswerCheckResult, NeedsField } from "./commands";
 import { arbitrateCoveredTx, arbitrateSlot, NOTICE_SKIPPED } from "./arbitration";
 import { cancelCoveredChecks } from "./slot-state";
+import { minusFree, offerAlternativeInTx, validFreeSlot, type AlternativeResult } from "./checkAlternative";
 import { domainConfig } from "./config";
 import { markBusy } from "./external";
 import { bookedOn, bookingsToken, minusBookings, overwriteGate, type PreviewBooking } from "./overwrite";
@@ -200,7 +201,12 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
     return { status: "rejected", reason: "invalid_interval" };
   }
 
-  const lockSet = await checkLockSet(probe);
+  // an interval that makes no sense is refused before anything is locked or the key is used up
+  const freeSlot = input.answer === "no" ? input.freeSlot : undefined;
+  if (freeSlot && !(await validFreeSlot(probe, freeSlot))) return { status: "rejected", reason: "invalid_free_interval" };
+
+  // the fields of the free interval (any format) are locked with the rest, sorted, so the order stays the same everywhere
+  const lockSet = [...new Set([...(await checkLockSet(probe)), ...(freeSlot?.fieldIds ?? [])])];
   const choosing = input.fieldId != null || input.fieldOrd != null;
   // the choice step has its own key: «yes» and the choice may share the caller's base key, a stale choice never blocks another
   const key = input.idempotencyKey && choosing ? `${input.idempotencyKey}:f${input.fieldOrd ?? input.fieldId}` : input.idempotencyKey;
@@ -297,7 +303,11 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
       // gave counts only when the question is effectively about one field (a single live candidate)
       const [applyFrom, applyTo] = intervalOf(check, live, from, to);
       // «sì, ma lascia le prenotazioni»: ogni campo occupa l'intervallo meno le proprie prenotazioni; il pezzo che contiene lo slot controllato e' quello della verifica
-      const piecesOf = (fieldId: string) => (skipped.length > 0 ? minusBookings([{ from: applyFrom, to: applyTo }], skipped.filter((b) => b.fieldId === fieldId)) : [{ from: applyFrom, to: applyTo }]);
+      const piecesOf = (fieldId: string) => {
+        const base = skipped.length > 0 ? minusBookings([{ from: applyFrom, to: applyTo }], skipped.filter((b) => b.fieldId === fieldId)) : [{ from: applyFrom, to: applyTo }];
+        // the interval the gestore said is free is never busied, even where it overlaps the requested one
+        return freeSlot && freeSlot.fieldIds.includes(fieldId) ? minusFree(base, { from: freeSlot.from, to: freeSlot.to }) : base;
+      };
       const own = live.length === 1 ? piecesOf(live[0]!.fieldId) : [{ from: applyFrom, to: applyTo }];
       const slotPiece = own.find((p) => p.from <= check.startAt && p.to >= check.endAt) ?? own[0] ?? { from: applyFrom, to: applyTo };
       await tx
@@ -332,6 +342,10 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
       });
       c.after.push(() => finishCheckOp(check.id, "completed"));
       c.events.push({ type: "check.updated", structureId: check.structureId, checkId: check.id });
+      // the free interval is written and offered BEFORE the busy one: the searches that waited are not told «exhausted» first
+      // the pieces to be busied are not yet rows: the alternative windows must stay clear of them
+      const busyPieces = new Map(live.map((cand) => [cand.fieldId, piecesOf(cand.fieldId)] as const));
+      const alternative: AlternativeResult | undefined = freeSlot ? await offerAlternativeInTx(c, check, freeSlot, now, busyPieces) : undefined;
       // le prenotazioni annullate davvero da questa «no» (non quelle elencate: potrebbero essere cambiate)
       const cancelledIds = new Set<string>();
       for (const cand of live) {
@@ -357,6 +371,7 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
         status: "applied",
         ...(cancelledIds.size > 0 ? { conflictBookingIds: [...cancelledIds] } : {}),
         ...(skipped.length > 0 ? { skippedBookingIds: skipped.map((b) => b.id) } : {}),
+        ...(alternative ? { alternative } : {}),
       } as AnswerCheckResult;
     }
 

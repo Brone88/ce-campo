@@ -96,6 +96,11 @@ export async function storeCallResult(token: string, result: unknown): Promise<b
   return r.rows.length > 0;
 }
 
+/** Replaces the stored result (a later, richer answer of the same call: the free interval said after the «no», Trello #99). */
+export async function updateCallResult(token: string, result: unknown): Promise<void> {
+  await db.execute(sql`update idempotency_keys set response = jsonb_set(response, '{result}', ${JSON.stringify(result)}::jsonb) where key = ${tokKey(token)}`);
+}
+
 /* ───────────────────────── Chiamate attive per numero ───────────────────────── */
 
 /** Rete di sicurezza: la chiamata dell'assistente dura al massimo 180 s, l'hangup libera il numero prima. */

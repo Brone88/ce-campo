@@ -84,7 +84,10 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     };
     const p1 = await w.player({ order: [a.id, b.id] });
     await search(p1.id, slot(30));
-    expect((await variablesOf(slot(30))).question).toMatch(/^Hai un campo da calcio a 5 libero /);
+    const generic = await variablesOf(slot(30));
+    expect(generic.question).toMatch(/^Hai un campo da calcio a 5 libero /);
+    // every active field of the check's format, not only the wanted ones (Trello #99)
+    expect(generic.format_fields_list!.split(", ").sort()).toEqual([a.name, b.name].sort());
     // one live candidate (a structure with a single field): the question names it
     const s1 = await w.structure();
     const only = await w.field(s1.id, { name: `Campo Solo ${w.tag}` });
@@ -99,6 +102,7 @@ describe.skipIf(!hasDb)("checks per structure and format (Trello #47 phase 1)", 
     expect(v.question).toMatch(new RegExp(`^Hai libero il Campo Solo ${w.tag} `));
     expect(v.opening_line).toContain(v.question);
     expect(v.fields_list).toBe(`Campo Solo ${w.tag}`);
+    expect(v.format_fields_list).toBe(`Campo Solo ${w.tag}`);
   });
 
   it("two searches on the same structure and format share ONE check with every field as candidate and one request", async () => {

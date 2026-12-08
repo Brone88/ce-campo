@@ -175,8 +175,10 @@ const settled = (legs: Leg[]) => legs.some((l) => l.o.state === "available" || l
 
 /** Link a pending leg to a live check (its field must be a live candidate). */
 async function linkLeg(c: Ctx, leg: OptionRow, checkId: string): Promise<void> {
-  const [live] = await c.tx.select({ status: availabilityChecks.status }).from(availabilityChecks).where(eq(availabilityChecks.id, checkId)).for("update");
+  const [live] = await c.tx.select({ status: availabilityChecks.status, startAt: availabilityChecks.startAt }).from(availabilityChecks).where(eq(availabilityChecks.id, checkId)).for("update");
   if (!live || live.status !== "CHECKING") return;
+  // a check is about one time: a leg at another time (an alternative next to the requested one) is never linked to it
+  if (+live.startAt !== +leg.startAt) return;
   const [cf] = await c.tx
     .select()
     .from(availabilityCheckFields)
@@ -240,13 +242,24 @@ export async function evaluateGroup(c: Ctx, searchId: string, structureId: strin
 
   // 4. - 5.
   legs = (await groupLegs(c, searchId, structureId)).filter((l) => l.o.state === "pending");
-  const needCheck = new Map<FootballType, Leg[]>();
+  const needCheck = new Map<string, { footballType: FootballType; group: Leg[] }>();
   for (const l of legs) {
     const info = await slotInfo(tx, l.o.fieldId, l.o.startAt, l.o.endAt);
     if (info.kind === "checking") await linkLeg(c, l.o, info.check!.id);
-    else if (info.kind === "unknown") needCheck.set(l.footballType, [...(needCheck.get(l.footballType) ?? []), l]);
+    else if (info.kind === "unknown") {
+      // an alternative time the player never asked for is not worth a question to the gestore: the leg is closed
+      if (l.o.alternativeTo != null) {
+        await setState(l.o.id, "lost");
+        continue;
+      }
+      // one check per (format, time): legs at different times each get their own
+      const key = `${l.footballType}|${+l.o.startAt}`;
+      const e = needCheck.get(key) ?? { footballType: l.footballType, group: [] };
+      e.group.push(l);
+      needCheck.set(key, e);
+    }
   }
-  for (const [footballType, group] of needCheck) {
+  for (const { footballType, group } of needCheck.values()) {
     const { startAt, endAt } = group[0]!.o;
     const formatFields = await tx
       .select({ id: fields.id })
