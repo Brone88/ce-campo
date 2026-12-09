@@ -639,6 +639,27 @@ describe("Scheda fissata (#125)", () => {
     expect(screen.queryByText("Annullata")).toBeNull();
   });
 
+  test("la chat resta in fondo quando cambiano le altezze, solo se chi legge era in fondo", async () => {
+    const callbacks: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { callbacks.push(cb); } observe() {} disconnect() {} });
+    setup([message(1, [optionCard()])]);
+    const main = (await screen.findByRole("main")) as HTMLElement;
+    Object.defineProperty(main, "scrollHeight", { configurable: true, value: 1000 });
+    Object.defineProperty(main, "clientHeight", { configurable: true, value: 500 });
+    await screen.findByRole("region", { name: "Stato della prenotazione" });
+    // in fondo: ogni cambio di altezza riporta in fondo
+    main.scrollTop = 500;
+    fireEvent.scroll(main);
+    main.scrollTop = 300;
+    callbacks.forEach((cb) => cb());
+    expect(main.scrollTop).toBe(1000);
+    // risalito di 400px: lo scorrimento non salta in fondo
+    main.scrollTop = 100;
+    fireEvent.scroll(main);
+    callbacks.forEach((cb) => cb());
+    expect(main.scrollTop).toBe(100);
+  });
+
   test("la scheda fissata si apre anche mentre un invio è in corso (chiude solo all'avvio dell'invio)", async () => {
     setup([message(1, [optionCard()])]);
     fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));

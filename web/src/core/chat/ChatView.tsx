@@ -78,19 +78,27 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
   useEffect(() => {
     if (busy || !pinnedGroup) setPinnedOpen(false);
   }, [busy, pinnedGroup]);
-  // la barra o il pannello cambiano l'altezza dell'area che scorre: chi era in fondo alla conversazione ci resta
+  // cambiano le altezze (barra, pannello, schede che si ridisegnano): chi era in fondo alla conversazione ci resta
   const atBottom = useRef(true);
   const endRef = chat.endRef;
   useEffect(() => {
-    const box = endRef.current?.parentElement;
-    if (!box) return;
+    if (variant !== "player" || typeof ResizeObserver === "undefined") return;
+    const end = endRef.current;
+    const box = end?.parentElement;
+    const thread = end?.previousElementSibling;
+    if (!box || !thread) return;
     const onScroll = () => void (atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40);
-    box.addEventListener("scroll", onScroll);
-    return () => box.removeEventListener("scroll", onScroll);
-  }, [endRef]);
-  useEffect(() => {
-    if (atBottom.current) endRef.current?.scrollIntoView?.({ block: "end" });
-  }, [pinnedOpen, pinnedGroup, endRef]);
+    const observer = new ResizeObserver(() => {
+      if (atBottom.current) box.scrollTop = box.scrollHeight;
+    });
+    box.addEventListener("scroll", onScroll, { passive: true });
+    observer.observe(box);
+    observer.observe(thread);
+    return () => {
+      box.removeEventListener("scroll", onScroll);
+      observer.disconnect();
+    };
+  }, [endRef, variant]);
   const groups = booking ? { plan: booking.plan, pinnedGroup, onOpenPinned: () => setPinnedOpen(true) } : null;
   const intro_ = typeof intro === "function" ? intro({ send, empty, ready, hasAccessCard: messages.some((m) => m.widgets.some(isAccessWidget)) }) : intro;
 

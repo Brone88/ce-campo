@@ -449,7 +449,7 @@ Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33,
 - Chat / Giocatore
 - Chat / Stato fissato (D54, #125): barra chiusa di `--height-pinned` (56px), `data-state` pending (tratteggiata) /
   available / booked (bordo 2px) / conflict; occhiello di stato (`aria-live`), titolo su una riga con ellissi,
-  `chevron-down`; aperta, pannello fino a 55dvh con le schede vive e il collegamento «Apri la ricerca» o
+  `chevron-down`; aperta, pannello fino a 55dvh e mai oltre lo spazio libero (la conversazione resta visibile per almeno `--height-chat-min`, 120px, o il 15% dello schermo) con le schede vive e il collegamento «Apri la ricerca» o
   «Visualizza prenotazione» (`tertiary` `sm`). Si chiude con il tocco, Esc o l'invio di un messaggio.
 - Chat / Riferimento (D54, #125): un pulsante per messaggio e pratica, con una riga per scheda (nome, stato di allora);
   il tocco apre la scheda fissata o, se la pratica non è più fissata, la ricerca o la prenotazione.

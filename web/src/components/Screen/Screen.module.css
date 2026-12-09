@@ -9,7 +9,15 @@
 
 /* Sotto l'intestazione, fuori dall'area che scorre. */
 .pinned {
-  flex: none;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* La conversazione resta visibile sotto la scheda fissata aperta: almeno 120px, o il 15% dello schermo se è meno. */
+.pinned + .content {
+  min-height: min(var(--height-chat-min), 15dvh);
 }
 
 .content {

@@ -75,6 +75,7 @@
   --height-nav: 69px;
   --height-header: 64px; /* intestazione della shell gestore (da 1024px) */
   --height-field-input: 56px;
+  --height-chat-min: 120px; /* conversazione sempre visibile sotto la scheda fissata aperta */
   --height-pinned: 56px; /* barra della scheda fissata in cima alla chat del giocatore */
   --height-progress: 4px; /* barra di avanzamento del contatto nelle card */
   --height-session-row: 56px; /* riga dell'elenco sessioni del report admin (minimo: va a capo su schermi stretti) */
