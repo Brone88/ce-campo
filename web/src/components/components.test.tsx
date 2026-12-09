@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { VIEW_OPTION_STATES } from "@cecampo/shared";
@@ -721,5 +721,198 @@ describe("CalendarCells", () => {
     expect(cell).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(cell);
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  describe("trascinamento (#124)", () => {
+    // griglia finta: i due giorni sono alti 8 righe da 30px, a partire da y = 100 (sotto la zona di scorrimento); nessun vuoto tra le righe
+    const rowY = (row: number) => 100 + (row - 0.5) * 30;
+    const colX = (col: number) => (col === 0 ? 50 : 160);
+    const k = (day: string, start: string) => slotKey(day, start);
+
+    function setup(over: { selected?: string[]; ended?: string[]; days?: string[] } = {}) {
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const day = this.dataset.day;
+        const left = day === d2 ? 110 : 0;
+        return (day ? { left, right: left + 100, top: 100, bottom: 340, width: 100, height: 240, x: left, y: 100 } : { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 }) as DOMRect;
+      });
+      const onChange = vi.fn();
+      const view = renderWithApp(
+        <CalendarCells columns={columns} blocks={blocks} extent={extent} selected={new Set(over.selected ?? [])} onSelectionChange={onChange} selectedColumns={new Set(over.days ?? [])} onColumnToggle={noop} disabledColumns={new Set()} excludedKeys={new Set()} endedKeys={new Set(over.ended ?? [])} onColumnCellToggle={noop} />,
+      );
+      return { onChange, ...view };
+    }
+    const cell = (name: RegExp) => screen.getByRole("button", { name });
+
+    // jsdom non conosce PointerEvent: l'evento è un MouseEvent col tipo del puntatore e quel che serve, definiti a mano
+    function ptr(type: string, target: Element | Window, at: { x?: number; y?: number; kind?: string; id?: number; primary?: boolean; button?: number } = {}) {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: at.x ?? 0, clientY: at.y ?? 0, button: at.button ?? 0 });
+      Object.defineProperties(e, { pointerType: { value: at.kind ?? "mouse" }, pointerId: { value: at.id ?? 1 }, isPrimary: { value: at.primary ?? true } });
+      fireEvent(target, e);
+      return e;
+    }
+
+    test("mouse: premere, portarsi su un'altra cella e rilasciare sceglie il rettangolo, una sola volta; il click dopo non lo rimette in discussione", () => {
+      const { onChange } = setup();
+      const start = cell(/Gio 12 14:00–14:30/);
+      ptr("pointerdown", start, { x: colX(0), y: rowY(1) });
+      ptr("pointermove", window, { x: colX(1), y: rowY(3) });
+      expect(onChange).not.toHaveBeenCalled();
+      ptr("pointerup", window, { x: colX(1), y: rowY(3) });
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect([...onChange.mock.calls[0]![0]].sort()).toEqual([k(d1, "14:00"), k(d1, "14:30"), k(d2, "15:00")].sort());
+      fireEvent.click(cell(/Ven 13 15:00–15:30/));
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+
+    test("mouse: premere e rilasciare sulla stessa cella è il tocco di sempre", () => {
+      const { onChange } = setup();
+      const start = cell(/Gio 12 14:00–14:30/);
+      ptr("pointerdown", start, { x: colX(0), y: rowY(1) });
+      ptr("pointermove", window, { x: colX(0) + 3, y: rowY(1) + 2 });
+      ptr("pointerup", window, { x: colX(0), y: rowY(1) });
+      expect(onChange).not.toHaveBeenCalled();
+      fireEvent.click(start);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect([...onChange.mock.calls[0]![0]]).toEqual([k(d1, "14:00")]);
+    });
+
+    test("partendo da una cella già scelta il gesto toglie", () => {
+      const { onChange } = setup({ selected: [k(d1, "14:00"), k(d1, "14:30"), k(d2, "15:00")] });
+      ptr("pointerdown", cell(/Gio 12 14:00–14:30/), { x: colX(0), y: rowY(1) });
+      ptr("pointermove", window, { x: colX(0), y: rowY(2) });
+      ptr("pointerup", window, { x: colX(0), y: rowY(2) });
+      expect([...onChange.mock.calls[0]![0]]).toEqual([k(d2, "15:00")]);
+    });
+
+    test("partendo da un evento il lato di partenza copre tutte le sue righe", () => {
+      const { onChange } = setup();
+      ptr("pointerdown", cell(/Gio 12 16:15–17:15/), { x: colX(0), y: rowY(6) });
+      ptr("pointermove", window, { x: colX(1), y: rowY(3) });
+      ptr("pointerup", window, { x: colX(1), y: rowY(3) });
+      expect([...onChange.mock.calls[0]![0]].sort()).toEqual([k(d1, "16:00"), k(d2, "15:00")].sort());
+    });
+
+    describe("dito", () => {
+      const touch = { kind: "touch" };
+      test("muoversi di 10px prima della pressione lunga è scorrimento: nessuna selezione e il touchmove non si previene", () => {
+        vi.useFakeTimers();
+        try {
+          const { onChange, container } = setup();
+          ptr("pointerdown", cell(/Gio 12 14:00–14:30/), { ...touch, x: colX(0), y: rowY(1) });
+          ptr("pointermove", window, { ...touch, x: colX(0), y: rowY(1) + 10 });
+          act(() => vi.advanceTimersByTime(400));
+          ptr("pointermove", window, { ...touch, x: colX(1), y: rowY(3) });
+          ptr("pointerup", window, { ...touch, x: colX(1), y: rowY(3) });
+          const move = new Event("touchmove", { bubbles: true, cancelable: true });
+          fireEvent(container.querySelector("[data-day]")!, move);
+          expect(onChange).not.toHaveBeenCalled();
+          expect(move.defaultPrevented).toBe(false);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      test("dopo 350 ms si trascina: il touchmove si previene e il rilascio sceglie il rettangolo", () => {
+        vi.useFakeTimers();
+        try {
+          const { onChange, container } = setup();
+          ptr("pointerdown", cell(/Gio 12 14:00–14:30/), { ...touch, x: colX(0), y: rowY(1) });
+          act(() => vi.advanceTimersByTime(349));
+          expect(container.querySelector("[data-dragging]")).toBeNull();
+          act(() => vi.advanceTimersByTime(1));
+          // la cella di partenza cambia subito aspetto
+          expect(cell(/Gio 12 14:00–14:30/)).toHaveAttribute("aria-pressed", "true");
+          ptr("pointermove", window, { ...touch, x: colX(0), y: rowY(2) });
+          const move = new Event("touchmove", { bubbles: true, cancelable: true });
+          fireEvent(container.querySelector("[data-day]")!, move);
+          expect(move.defaultPrevented).toBe(true);
+          ptr("pointerup", window, { ...touch, x: colX(0), y: rowY(2) });
+          expect([...onChange.mock.calls[0]![0]].sort()).toEqual([k(d1, "14:00"), k(d1, "14:30")].sort());
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      test("pressione lunga e rilascio fermo: la cella cambia una sola volta, anche col click che segue", () => {
+        vi.useFakeTimers();
+        try {
+          const { onChange } = setup();
+          const start = cell(/Gio 12 14:00–14:30/);
+          ptr("pointerdown", start, { ...touch, x: colX(0), y: rowY(1) });
+          act(() => vi.advanceTimersByTime(400));
+          ptr("pointerup", window, { ...touch, x: colX(0), y: rowY(1) });
+          fireEvent.click(start);
+          expect(onChange).toHaveBeenCalledTimes(1);
+          expect([...onChange.mock.calls[0]![0]]).toEqual([k(d1, "14:00")]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      test("rilasciare prima dei 350 ms è un tocco: ci pensa il click", () => {
+        vi.useFakeTimers();
+        try {
+          const { onChange } = setup();
+          const start = cell(/Gio 12 14:00–14:30/);
+          ptr("pointerdown", start, { ...touch, x: colX(0), y: rowY(1) });
+          act(() => vi.advanceTimersByTime(100));
+          ptr("pointerup", window, { ...touch, x: colX(0), y: rowY(1) });
+          act(() => vi.advanceTimersByTime(400));
+          expect(onChange).not.toHaveBeenCalled();
+          fireEvent.click(start);
+          expect(onChange).toHaveBeenCalledTimes(1);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+
+    test("Esc, pointercancel e un secondo dito scartano l'anteprima", () => {
+      const { onChange, container } = setup();
+      const drag = () => {
+        ptr("pointerdown", cell(/Gio 12 14:00–14:30/), { x: colX(0), y: rowY(1) });
+        ptr("pointermove", window, { x: colX(1), y: rowY(3) });
+        expect(container.querySelector("[data-dragging]")).not.toBeNull();
+      };
+      drag();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(container.querySelector("[data-dragging]")).toBeNull();
+      ptr("pointerup", window, { x: colX(1), y: rowY(3) });
+      drag();
+      ptr("pointercancel", window, { x: colX(1), y: rowY(3) });
+      expect(container.querySelector("[data-dragging]")).toBeNull();
+      drag();
+      ptr("pointerdown", window, { x: 5, y: 5, id: 2, primary: false, kind: "touch" });
+      expect(container.querySelector("[data-dragging]")).toBeNull();
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    test("una cella finita nel rettangolo non entra; un giorno intero è saltato e non fa partire il gesto", () => {
+      const ended = setup({ ended: [k(d1, "14:30")], days: [d2] });
+      ptr("pointerdown", cell(/Gio 12 14:00–14:30/), { x: colX(0), y: rowY(1) });
+      ptr("pointermove", window, { x: colX(1), y: rowY(3) });
+      ptr("pointerup", window, { x: colX(1), y: rowY(3) });
+      expect([...ended.onChange.mock.calls[0]![0]]).toEqual([k(d1, "14:00")]);
+      ended.unmount();
+
+      const day = setup({ days: [d2] });
+      ptr("pointerdown", cell(/Ven 13 15:00–15:30/), { x: colX(1), y: rowY(3) });
+      ptr("pointermove", window, { x: colX(0), y: rowY(1) });
+      expect(day.container.querySelector("[data-dragging]")).toBeNull();
+      ptr("pointerup", window, { x: colX(0), y: rowY(1) });
+      expect(day.onChange).not.toHaveBeenCalled();
+    });
+
+    test("durante il gesto la griglia è «in trascinamento» e giorni e ore coperti sono segnati", () => {
+      const { container } = setup();
+      ptr("pointerdown", cell(/Gio 12 14:00–14:30/), { x: colX(0), y: rowY(1) });
+      ptr("pointermove", window, { x: colX(1), y: rowY(3) });
+      expect(container.querySelector("[data-dragging]")).not.toBeNull();
+      expect(container.querySelectorAll("[data-in-range]")).toHaveLength(2 + 2); // due giorni; 14:00 e 15:00 (righe 1-3)
+      expect(cell(/Gio 12 14:30–15:00/)).toHaveAttribute("aria-pressed", "true");
+      ptr("pointerup", window, { x: colX(1), y: rowY(3) });
+      expect(container.querySelector("[data-dragging]")).toBeNull();
+      expect(container.querySelector("[data-in-range]")).toBeNull();
+    });
   });
 });

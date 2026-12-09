@@ -6,6 +6,7 @@ import grid from "../CalendarGrid/CalendarGrid.module.css";
 import { CalendarLegend, type CellState, type MoveBy } from "../CalendarGrid/CalendarGrid";
 import { Icon } from "../Icon/Icon";
 import styles from "./CalendarCells.module.css";
+import { useDragSelect } from "./useDragSelect";
 
 /** Chiave di una cella da mezz'ora: giorno e ora locale di inizio (`2026-11-12|18:00`). La fine è implicita. */
 export const slotKey = (date: string, start: string) => `${date}|${start}`;
@@ -84,6 +85,7 @@ function hourLabels(from: number, to: number) {
  * Calendario del gestore a celle da mezz'ora (#123): sette colonne-giorno, ogni mezz'ora è un riquadro, una linea piena a ogni ora.
  * Un evento è un blocco unico sulle celle che tocca. Tastiera: su/giù tra i blocchi del giorno (da su dal primo all'intestazione),
  * destra/sinistra al giorno accanto sulla stessa riga, Home/End ai giorni estremi.
+ * Trascinando (#124) si seleziona un rettangolo di giorni × mezz'ore.
  */
 export function CalendarCells({ columns, blocks, extent, selected, onSelectionChange, selectedColumns, onColumnToggle, disabledColumns, excludedKeys, endedKeys, onColumnCellToggle }: CalendarCellsProps) {
   const t = useCopy();
@@ -138,6 +140,10 @@ export function CalendarCells({ columns, blocks, extent, selected, onSelectionCh
     e.preventDefault();
   };
 
+  const headRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const { view, bodyProps } = useDragSelect({ bodyRef, headRef, columns, byDay, rows: rowCount, selected, selectedColumns, endedKeys, onCommit: onSelectionChange });
+
   const toggle = (b: CellBlock) => {
     // dentro un giorno selezionato un tocco include o esclude la cella (o l'evento)
     if (selectedColumns.has(b.day)) {
@@ -157,14 +163,14 @@ export function CalendarCells({ columns, blocks, extent, selected, onSelectionCh
   return (
     <div className={styles.root}>
       <CalendarLegend />
-      <div className={styles.grid} style={{ "--cols": columns.length, "--rows": rowCount, "--lead": lead } as CSSProperties}>
-        <div className={styles.head}>
+      <div className={styles.grid} data-dragging={view ? "" : undefined} style={{ "--cols": columns.length, "--rows": rowCount, "--lead": lead } as CSSProperties}>
+        <div className={styles.head} ref={headRef}>
           <span className={styles.corner}>{t("calendar.hours")}</span>
           {columns.map((col, c) => {
             const list = byDay.get(col.id) ?? [];
             const partial = selectedColumns.has(col.id) && list.some((b) => excludedKeys.has(b.key));
             return (
-              <span key={col.id} className={styles.colHead}>
+              <span key={col.id} className={styles.colHead} data-in-range={view?.range.cols.has(col.id) || undefined}>
                 <button
                   type="button"
                   ref={(el) => {
@@ -188,21 +194,23 @@ export function CalendarCells({ columns, blocks, extent, selected, onSelectionCh
             );
           })}
         </div>
-        <div className={styles.body}>
+        <div className={styles.body} ref={bodyRef} {...bodyProps}>
           <ol className={styles.hours} aria-hidden="true">
             {hourLabels(extent.from, extent.to).map((h) => (
-              <li key={h.at} className={styles.hour} style={{ gridRow: `${h.row} / span ${h.span}` }}>
+              <li key={h.at} className={styles.hour} style={{ gridRow: `${h.row} / span ${h.span}` }} data-in-range={(view && h.row <= view.range.rowTo && h.row + h.span - 1 >= view.range.rowFrom) || undefined}>
                 {hhmm(h.at)}
               </li>
             ))}
           </ol>
           {columns.map((col, c) => (
-            <div key={col.id} className={styles.day} role="group" aria-label={col.name}>
+            <div key={col.id} data-day={col.id} className={styles.day} role="group" aria-label={col.name}>
               {(byDay.get(col.id) ?? []).map((b, i) => {
                 const daySel = selectedColumns.has(col.id);
                 const ended = endedKeys.has(b.key);
                 const excluded = daySel && excludedKeys.has(b.key) && !ended;
-                const isSelected = selected.has(b.key) || (daySel && !excluded);
+                const previewed = view?.preview.keys.has(b.key) ?? false;
+                // durante il trascinamento si mostra l'anteprima; la selezione vera cambia solo al rilascio
+                const isSelected = previewed ? view!.preview.mode === "add" : selected.has(b.key) || (daySel && !excluded);
                 const showCheck = b.rows === 1 && CHECKABLE.has(b.state) && isSelected;
                 const legend = t(STATE_KEY[b.state]);
                 const [stateGlyph = "", ...rest] = legend.split(" ");
@@ -215,6 +223,7 @@ export function CalendarCells({ columns, blocks, extent, selected, onSelectionCh
                 return (
                   <button
                     key={b.key}
+                    data-key={b.key}
                     type="button"
                     ref={(el) => {
                       if (el) refs.current.set(b.key, el);

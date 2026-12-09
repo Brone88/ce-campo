@@ -58,6 +58,9 @@
  * la mezz'ora non ha linea: i due riquadri dell'ora si allungano nel vuoto fino a lasciarne solo --half-gap.
  */
 .body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
   grid-template-rows: repeat(var(--rows), var(--cal-cell));
   row-gap: var(--cal-gap);
   padding-block: var(--cal-gap);
@@ -187,4 +190,18 @@ button:where(.cell) {
   width: 14px;
   aspect-ratio: 1;
   vertical-align: middle;
+}
+
+/* trascinando: le celle non scelte non mostrano l'anello del passaggio (dopo le regole hover e active); intestazioni e ore dei giorni coperti si accendono */
+.grid[data-dragging] .cell:not([aria-pressed="true"]) {
+  box-shadow: none;
+}
+
+.grid[data-dragging] .colHead[data-in-range] > button {
+  box-shadow: inset 0 0 0 2px var(--color-primary);
+}
+
+.hour[data-in-range] {
+  border-radius: var(--radius-xs);
+  background: var(--color-section);
 }

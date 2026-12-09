@@ -2634,6 +2634,36 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(a).toHaveAttribute("aria-pressed", "false");
     });
 
+    test("trascinando dall'ultima mezz'ora di una prenotazione verso la cella dopo si sceglie la prenotazione intera, e la barra lo dice una volta sola", async () => {
+      stubFetch(handler({ cells: { "2026-11-12T07": { state: "BOOKED", booking: uuid(9) }, "2026-11-12T08": { state: "BOOKED", booking: uuid(9) } }, hours: [["07", "08"], ["08", "09"], ["09", "10"]] }));
+      renderApp(<GestoreCalendar />, { route: week });
+      const a = await thu("08:00");
+      const after = await thu("10:00");
+      // jsdom non ha geometria: ogni giorno è alto quanto le sue righe da 30px e parte a y = 100
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        if (this.dataset.day === undefined) return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 } as DOMRect;
+        const rows = Number(this.parentElement!.parentElement!.style.getPropertyValue("--rows"));
+        const left = [...document.querySelectorAll("[data-day]")].indexOf(this) * 110;
+        return { left, right: left + 100, top: 100, bottom: 100 + rows * 30, width: 100, height: rows * 30, x: left, y: 100 } as DOMRect;
+      });
+      const rowOf = (el: HTMLElement) => Number(/^(\d+)/.exec(el.style.gridRow)![1]);
+      // giovedì è la quarta colonna
+      const at = (el: HTMLElement) => ({ x: 3 * 110 + 50, y: 100 + (rowOf(el) - 0.5) * 30 });
+      const fire = (type: string, target: Element | Window, pos: { x: number; y: number }) => {
+        const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: pos.x, clientY: pos.y, button: 0 });
+        Object.defineProperties(e, { pointerType: { value: "mouse" }, pointerId: { value: 1 }, isPrimary: { value: true } });
+        fireEvent(target, e);
+      };
+      fire("pointerdown", a, at(a));
+      fire("pointermove", window, at(after));
+      // a metà gesto la selezione vera non c'è ancora: niente barra
+      expect(screen.queryByText(/^Gio 12 · /)).toBeNull();
+      fire("pointerup", window, at(after));
+      expect(a).toHaveAttribute("aria-pressed", "true");
+      expect(after).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByText("Gio 12 · 08:00–10:30")).toBeInTheDocument();
+    });
+
     test("le celle di un evento esterno, di una chiusura o di uno spostamento in attesa si scelgono e si tolgono per intero", async () => {
       const ev = eventAt("2026-11-12", { id: uuid(32), kind: "busy", source: "gestore" });
       const closed = eventAt("2026-11-12", { id: uuid(35) });
