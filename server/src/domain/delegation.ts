@@ -18,7 +18,7 @@ import { dayBounds } from "./grid";
 import { pendingTargetFields } from "./change-requests";
 import { OPEN_CANCEL_DETAILS, openConflict } from "./conflict";
 import { mergeRanges, subtractRanges, type ClosureRange } from "./closure";
-import { markBusy, MOVE_HOLD_SOURCE, releaseInTx } from "./external";
+import { cleanEventNote, markBusy, MOVE_HOLD_SOURCE, releaseInTx } from "./external";
 import { closeOp, openOp } from "./metering";
 import { bookedOn, bookingsToken, overwriteGate, type PreviewBooking } from "./overwrite";
 import { cancelCoveredChecks, reopenOptionsInTx } from "./slot-state";
@@ -488,7 +488,7 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
               kind: closed ? "closed" : "busy",
               source: ev.source ?? "gestore",
               scope: "field",
-              ...(ev.note ? { note: ev.note, ...(closed ? { conflictDetails: ev.note } : {}) } : {}),
+              ...(ev.note ? { note: ev.note, ...(closed && cleanEventNote(ev.source, ev.note) ? { conflictDetails: cleanEventNote(ev.source, ev.note)! } : {}) } : {}),
               createdByUserId: ev.createdByUserId,
               optionState: closed ? "unavailable" : "external",
               quiet: true,

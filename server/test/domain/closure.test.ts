@@ -486,7 +486,7 @@ describe("giocatori: «Chiuso» e motivo", () => {
     expect(await optOf(b)).toMatchObject({ outcome: "closed", closedReason: null });
   });
 
-  it("le note di check_no e conflict_report non sono un motivo; due note diverse = nessun motivo; la nota del gestore sì", async () => {
+  it("la nota di conflict_report non è un motivo (quella di check_no sì, Trello #106, ma mai il codice); due note diverse = nessun motivo; la nota del gestore sì", async () => {
     const x = await twoFields();
     const mk = async (day: number, rows: Array<[string, string, string | null]>) => {
       const a = await pendingSearch(x, day, [x.f1.id, x.f2.id]);
@@ -494,7 +494,9 @@ describe("giocatori: «Chiuso» e motivo", () => {
       await db.update(schema.searchOptions).set({ state: "unavailable" }).where(eq(schema.searchOptions.searchId, a.sr.id));
       return optOf(a);
     };
-    expect(await mk(52, [["f1", "check_no", "Torneo"], ["f2", "check_no", "Torneo"]])).toMatchObject({ outcome: "closed", closedReason: null });
+    expect(await mk(52, [["f1", "check_no", "Torneo"], ["f2", "check_no", "Torneo"]])).toMatchObject({ outcome: "closed", closedReason: "Torneo" });
+    expect(await mk(56 + 40, [["f1", "check_no", "closure"], ["f2", "check_no", "closure"]])).toMatchObject({ outcome: "closed", closedReason: null });
+    expect(await mk(57 + 40, [["f1", "conflict_report", "Torneo"], ["f2", "conflict_report", "Torneo"]])).toMatchObject({ outcome: "closed", closedReason: null });
     expect(await mk(53, [["f1", "conflict_report", "Torneo"], ["f2", "gestore", "Ferie"]])).toMatchObject({ outcome: "closed", closedReason: "Ferie" });
     expect(await mk(54, [["f1", "gestore", "Ferie"], ["f2", "gestore", "Lavori"]])).toMatchObject({ outcome: "closed", closedReason: null });
     expect(await mk(55, [["f1", "gestore", "Ferie"], ["f2", "gestore", "Ferie"]])).toMatchObject({ outcome: "closed", closedReason: "Ferie" });

@@ -41,7 +41,7 @@ export interface VoiceContext {
    * Prenotazioni da sovrascrivere elencate al gestore (Trello #103): la chiave dei dati chiesti, il codice dell'elenco e quante erano.
    * `confirm` / `skip_booked` valgono solo se la chiamata porta la stessa chiave entro 10 minuti.
    */
-  pendingOverwrite?: { key: string; token: string; at: string; bookings?: number } | null;
+  pendingOverwrite?: { key: string; token: string; at: string; bookings?: number; reason?: "closure" | "maintenance"; note?: string } | null;
   /** Motore `elevenlabs` (Trello #98): id della conversazione ElevenLabs, scritto da `/webhooks/elevenlabs/init` (log e correlazione col post-chiamata). */
   elevenConversationId?: string;
 }

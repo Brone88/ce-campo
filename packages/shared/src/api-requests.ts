@@ -237,6 +237,8 @@ export const CheckAnswerSchema = z.object({
    * interval never cancels a booking the gestore has not seen. Omitted by old clients: as before. A «yes» ignores it.
    */
   ifUnbooked: z.boolean().optional(),
+  /** «no» con motivo chiusura/manutenzione: il motivo che i giocatori leggono (come `ClosureSchema.note`). Altrimenti ignorato. */
+  note: z.string().trim().max(300).optional(),
 });
 export type CheckAnswer = z.infer<typeof CheckAnswerSchema>;
 

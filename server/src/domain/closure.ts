@@ -13,7 +13,7 @@ import { dayBounds } from "./grid";
 import { evaluateOptionTx } from "./availability";
 import type { Actor, CommandResult } from "./commands";
 import { closeOp, openOp } from "./metering";
-import { auditSeriesReleased, markBusy, releaseInTx, seriesFromRows } from "./external";
+import { auditSeriesReleased, cleanEventNote, markBusy, releaseInTx, seriesFromRows } from "./external";
 import type { ExternalEventRow } from "./slots";
 import { closePendingRequestInTx, pendingTargetFields } from "./change-requests";
 import { bookedOn, bookingsToken, minusBookings, overwriteGate, type PreviewBooking } from "./overwrite";
@@ -510,7 +510,7 @@ export async function reopenClosure(input: { structureId: string; ranges: Closur
           kind: "closed",
           source: ev.source ?? "gestore",
           scope: "structure",
-          ...(ev.note ? { note: ev.note, conflictDetails: ev.note } : {}),
+          ...(ev.note ? { note: ev.note, ...(cleanEventNote(ev.source, ev.note) ? { conflictDetails: cleanEventNote(ev.source, ev.note)! } : {}) } : {}),
           createdByUserId: ev.createdByUserId,
           optionState: "unavailable",
           quiet: true,

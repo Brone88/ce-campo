@@ -67,10 +67,19 @@ export const VOICE_OPEN = {
 export const OVERWRITE_TTL_MS = 10 * 60_000;
 
 /** L'elenco in attesa di risposta, solo se e' per gli stessi dati (stessa chiave) e fresco. */
-export function pendingOverwriteFor(ctx: VoiceContext | null, key: string): { token: string; at: string; bookings?: number } | null {
+export function pendingOverwriteFor(
+  ctx: VoiceContext | null,
+  key: string,
+): { token: string; at: string; bookings?: number; reason?: "closure" | "maintenance"; note?: string } | null {
   const p = ctx?.pendingOverwrite;
   if (!p || p.key !== key || !p.at || Date.now() - new Date(p.at).getTime() > OVERWRITE_TTL_MS) return null;
-  return { token: p.token, at: p.at, ...(p.bookings !== undefined ? { bookings: p.bookings } : {}) };
+  return {
+    token: p.token,
+    at: p.at,
+    ...(p.bookings !== undefined ? { bookings: p.bookings } : {}),
+    ...(p.reason ? { reason: p.reason } : {}),
+    ...(p.note ? { note: p.note } : {}),
+  };
 }
 
 /** `true`/`false` anche come testo; assente = false; qualsiasi altra cosa e' un parametro non valido (undefined). */

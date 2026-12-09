@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { CheckAnswer as CheckAnswerBody, CheckAnswerResponse, GestoreChecksResponse } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
-import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
+import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
 import { useToast } from "../../components/Toast/Toast";
 import { api, ApiError, newIdempotencyKey } from "../../core/api";
 import { isoToLocal, localToIso } from "../../core/format";
@@ -65,6 +65,10 @@ export function CheckAnswer({ check, inline, onOutcome, guard }: { check: Check;
   const [choices, setChoices] = useState<Choice[] | null>(() => (check.yesAt ? check.candidates.filter((k) => k.wanted && !k.dropped) : null));
   const [fieldId, setFieldId] = useState<string | null>(null);
   const [reason, setReason] = useState<(typeof REASONS)[number]["value"]>("external");
+  // il motivo scritto vale solo con Chiusura: dal portale il «no» non annulla prenotazioni e solo la chiusura mostra
+  // il motivo a chi cerca (D39), quindi con Manutenzione nessun giocatore lo leggerebbe; resta se si cambia motivo
+  const [note, setNote] = useState("");
+  const withNote = reason === "closure";
   const invalid = !from || !to || localToIso(from) >= localToIso(to);
   // un esito in ritardo dopo lo smontaggio non deve né navigare né mostrare messaggi
   const alive = useRef(true);
@@ -188,8 +192,18 @@ export function CheckAnswer({ check, inline, onOutcome, guard }: { check: Check;
           </ActionButton>
         ))}
       </div>
+      {withNote && (
+        <FieldBox label={t("gestore.closure.noteLabel")} info={t("gestore.recurring.reason.info")} disabled={sending}>
+          {(id) => <FieldTextarea id={id} maxLength={300} placeholder={t("gestore.closure.notePlaceholder")} aria-describedby={`${id}-info`} disabled={sending} value={note} onChange={(e) => setNote(e.target.value)} />}
+        </FieldBox>
+      )}
       {errorLine()}
-      <ActionButton disabled={sending || invalid} onClick={act(() => answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason, ifUnanswered: true, ifUnbooked: true }))}>
+      <ActionButton
+        disabled={sending || invalid}
+        onClick={act(() =>
+          answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason, ...(withNote && note.trim() ? { note: note.trim() } : {}), ifUnanswered: true, ifUnbooked: true }),
+        )}
+      >
         {t("action.registra-indisponibilita")}
       </ActionButton>
       <ActionButton variant="tertiary" disabled={sending} onClick={act(() => setBusy(false))}>

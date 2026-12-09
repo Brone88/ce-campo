@@ -180,6 +180,36 @@ describe("verifica di disponibilità", () => {
     await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "applied", answer: "no" }));
   });
 
+  test("#106: il motivo (facoltativo) c'è solo con Chiusura, resta cambiando motivo e viaggia come note", async () => {
+    const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : undefined));
+    renderApp(<CheckAnswer check={check} onOutcome={vi.fn()} />);
+    fireEvent.click(screen.getByText("No, occupato"));
+    expect(screen.queryByLabelText("Motivo (facoltativo)")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Chiusura" }));
+    fireEvent.change(screen.getByLabelText("Motivo (facoltativo)"), { target: { value: "  Ferie  " } });
+    fireEvent.click(screen.getByRole("radio", { name: "Prenotazione esterna" }));
+    expect(screen.queryByLabelText("Motivo (facoltativo)")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Manutenzione" }));
+    expect(screen.queryByLabelText("Motivo (facoltativo)")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Chiusura" }));
+    expect(screen.getByLabelText("Motivo (facoltativo)")).toHaveValue("  Ferie  ");
+    fireEvent.click(screen.getByText("Registra indisponibilità"));
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/answer")[0]!)).toMatchObject({ answer: "no", reason: "closure", note: "Ferie" });
+  });
+
+  test("#106: nessuna note con Prenotazione esterna né con il motivo vuoto", async () => {
+    const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : undefined));
+    renderApp(<CheckAnswer check={check} onOutcome={vi.fn()} />);
+    fireEvent.click(screen.getByText("No, occupato"));
+    fireEvent.click(screen.getByRole("radio", { name: "Chiusura" }));
+    fireEvent.change(screen.getByLabelText("Motivo (facoltativo)"), { target: { value: "Ferie" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Prenotazione esterna" }));
+    fireEvent.click(screen.getByText("Registra indisponibilità"));
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/answer")[0]!)).not.toHaveProperty("note");
+  });
+
   test("#103: «No, occupato» con l'intervallo sopra una prenotazione (409 slot_booked): testo nel modulo, il modulo resta coi valori, nessun esito; si può accorciare e riprovare", async () => {
     let n = 0;
     const f = stubFetch((url) => (url.includes("/answer") ? (n++ === 0 ? new Response(JSON.stringify({ error: "slot_booked" }), { status: 409 }) : { status: "applied" }) : url.includes("/api/gestore/calendar") ? { slots: [], externalEvents: [] } : undefined));

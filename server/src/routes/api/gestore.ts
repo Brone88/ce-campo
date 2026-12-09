@@ -434,6 +434,7 @@ export function gestoreRouter(opts: AppOptions): Router {
       busyFrom: b.busyFrom ? new Date(b.busyFrom) : undefined,
       busyTo: b.busyTo ? new Date(b.busyTo) : undefined,
       reason: b.reason,
+      note: b.note,
       fieldId: b.fieldId,
       ifUnanswered: b.ifUnanswered,
       ifUnbooked: b.ifUnbooked,

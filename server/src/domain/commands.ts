@@ -20,6 +20,8 @@ export interface AnswerCheckInput {
   busyFrom?: Date;
   busyTo?: Date;
   reason?: BusyReason;
+  /** For "no" with reason closure/maintenance: the motivo players read (cancellation reason, «Chiuso · motivo»). */
+  note?: string;
   /** For "yes": the field the gestore chose (by id or by the stable `ord` of the buttons) when several are candidates. */
   fieldId?: string;
   fieldOrd?: number;

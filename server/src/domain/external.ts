@@ -48,6 +48,11 @@ export function cleanEventNote(source: string | null | undefined, note: string |
   return note === "maintenance" ? "Manutenzione" : null;
 }
 
+/** Le note scritte dal gestore: le chiusure/occupazioni del calendario (`gestore`) e la risposta «no» a una verifica (`check_no`). */
+export function isGestoreNoteSource(source: string | null | undefined): boolean {
+  return source === "gestore" || source === "check_no";
+}
+
 export interface BusyParams {
   fieldId: string;
   structureId: string;
@@ -80,6 +85,8 @@ export interface BusyResult {
 
 export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
   const { tx } = c;
+  // il motivo che legge chi perde l'opzione: solo le note del gestore, mai un codice di motivo delle righe vecchie
+  const closedNote = isGestoreNoteSource(p.source) ? cleanEventNote(p.source, p.note?.trim()) : undefined;
   const [ev] = await tx
     .insert(externalEvents)
     .values({
@@ -173,7 +180,7 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
             ? {
                 reason: "closed",
                 scope: p.scope ?? "field",
-                ...(p.source === "gestore" && p.note?.trim() ? { closedNote: p.note.trim() } : {}),
+                ...(closedNote ? { closedNote } : {}),
                 ...(place ? { structureName: place.structureName, fieldName: place.fieldName } : {}),
                 startAt: h.option.startAt.toISOString(),
                 endAt: h.option.endAt.toISOString(),

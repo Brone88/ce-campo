@@ -109,6 +109,7 @@ export const gestoreTools = [
         busy_from_time: str("Inizio occupazione HH:MM (stesso giorno della verifica)"),
         busy_to_time: str("Fine occupazione HH:MM; «00:00» = mezzanotte a fine di quel giorno (mai 24:00 o 23:59)"),
         reason: oneOf(["external", "maintenance", "closure"], "Motivo"),
+        note: str("Solo se il gestore dice il motivo, con le sue parole (es. 'Ferie'); altrimenti ometti. Solo con reason closure o maintenance: lo leggono i giocatori"),
         field_id: str("Campo libero (id), solo con 'yes' quando la struttura ha più campi di quel formato e il gestore ha già indicato quale"),
         proposal_id: str("Solo per confermare una proposta già mostrata (un «no» che copre prenotazioni)"),
         skip_booked: bool(OVERWRITE_COPY.skipParam),
@@ -122,6 +123,7 @@ export const gestoreTools = [
         busy_from_time: HM.optional(),
         busy_to_time: HM.optional(),
         reason: z.enum(["external", "maintenance", "closure"]).optional(),
+        note: z.string().max(300).optional(),
         field_id: UUID.optional(),
         proposal_id: z.string().optional(),
         skip_booked: z.boolean().optional(),
@@ -151,7 +153,7 @@ export const gestoreTools = [
         busyTo = localEndInstant(day, a.busy_to_time!) ?? undefined;
         if (!busyFrom || !busyTo) return { status: "invalid_interval" };
       }
-      const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, fieldId: a.answer === "yes" ? a.field_id : undefined, busyFrom, busyTo, reason: a.reason ?? "external", ...(a.answer === "no" ? { requirePreview: true } : {}) });
+      const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, fieldId: a.answer === "yes" ? a.field_id : undefined, busyFrom, busyTo, reason: a.reason ?? "external", note: a.note?.trim() || undefined, ...(a.answer === "no" ? { requirePreview: true } : {}) });
       return r;
     },
   }),

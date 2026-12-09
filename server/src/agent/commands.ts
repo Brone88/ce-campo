@@ -725,6 +725,8 @@ export async function answerCheckCmd(
     busyFrom?: Date;
     busyTo?: Date;
     reason?: keyof typeof REASON_MAP;
+    /** Motivo scritto dal gestore (chiusura/manutenzione): lo leggono i giocatori. */
+    note?: string;
     idempotencyKey?: string;
     noInterval?: boolean;
     ifUnanswered?: boolean;
@@ -744,6 +746,7 @@ export async function answerCheckCmd(
       busyFrom: p.busyFrom,
       busyTo: p.busyTo,
       reason: p.reason ? REASON_MAP[p.reason] : undefined,
+      note: p.note,
       ifUnanswered: p.ifUnanswered,
       ...(p.answer === "no" && p.requirePreview ? { requirePreview: true, previewToken: p.previewToken, skipBooked: p.skipBooked } : {}),
       actor: actorOf(t),
@@ -818,6 +821,7 @@ export async function answerCheckCmd(
         from: p.busyFrom ?? check.startAt,
         to: p.busyTo ?? check.endAt,
         reason: p.reason,
+        note: p.note,
         ifUnanswered: p.ifUnanswered,
         changed: Boolean(p.previewToken),
       });
@@ -832,14 +836,14 @@ export async function answerCheckCmd(
  */
 export async function proposeCheckNo(
   t: TurnCtx,
-  p: { checkId: string; from: Date; to: Date; reason?: keyof typeof REASON_MAP; ifUnanswered?: boolean; changed?: boolean },
+  p: { checkId: string; from: Date; to: Date; reason?: keyof typeof REASON_MAP; note?: string; ifUnanswered?: boolean; changed?: boolean },
 ): Promise<AnswerCheckOut> {
   const stale: AnswerCheckOut = { status: "stale", ok: false, text: t.c.text.stale, done: false };
   const pv = await t.meter.domain(() => previewCheckNo({ checkId: p.checkId, busyFrom: p.from, busyTo: p.to, actor: actorOf(t) }));
   if (pv.status !== "applied") return stale;
   const list = pv.bookings ?? [];
   if (list.length === 0) {
-    return answerCheckCmd(t, { checkId: p.checkId, answer: "no", busyFrom: p.from, busyTo: p.to, reason: p.reason, ifUnanswered: p.ifUnanswered, requirePreview: true, retried: true });
+    return answerCheckCmd(t, { checkId: p.checkId, answer: "no", busyFrom: p.from, busyTo: p.to, reason: p.reason, note: p.note, ifUnanswered: p.ifUnanswered, requirePreview: true, retried: true });
   }
   // una sola proposta aperta per verifica: la nuova sostituisce la vecchia (la sua azione risponde «non piu disponibile»)
   for (const [oldId, q] of Object.entries(t.conv.scope.proposals)) {
@@ -856,6 +860,7 @@ export async function proposeCheckNo(
     from: p.from.toISOString(),
     to: p.to.toISOString(),
     ...(p.reason ? { reason: p.reason } : {}),
+    ...(p.note ? { note: p.note } : {}),
     ...(p.ifUnanswered ? { ifUnanswered: true } : {}),
     ...(pv.previewToken ? { previewToken: pv.previewToken } : {}),
     bookings: list.length,
@@ -894,6 +899,7 @@ export async function confirmCheckNo(
     busyFrom: new Date(p.from),
     busyTo: new Date(p.to),
     reason: p.reason as keyof typeof REASON_MAP | undefined,
+    note: p.note,
     ifUnanswered: p.ifUnanswered,
     requirePreview: true,
     previewToken: p.previewToken,

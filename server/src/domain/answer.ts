@@ -301,6 +301,9 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
     if (input.answer === "no") {
       // no field of the format is free: every live candidate is busy for the requested slot; the interval the gestore
       // gave counts only when the question is effectively about one field (a single live candidate)
+      // il motivo scritto dal gestore (solo chiusura/manutenzione): «Manutenzione» se manca; il codice del motivo non e' una nota
+      const typed = input.reason === "closure" || input.reason === "maintenance" ? input.note?.trim() || undefined : undefined;
+      const busyNote = input.reason === "maintenance" ? typed ?? "Manutenzione" : typed;
       const [applyFrom, applyTo] = intervalOf(check, live, from, to);
       // «sì, ma lascia le prenotazioni»: ogni campo occupa l'intervallo meno le proprie prenotazioni; il pezzo che contiene lo slot controllato e' quello della verifica
       const piecesOf = (fieldId: string) => {
@@ -357,8 +360,8 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
             to: piece.to,
             kind: input.reason === "closure" ? "closed" : "busy",
             source: "check_no",
-            // il codice del motivo non e' una nota: solo «Manutenzione» ha un testo da mostrare
-            note: input.reason === "maintenance" ? "Manutenzione" : undefined,
+            note: busyNote,
+            conflictDetails: busyNote,
             createdByUserId: input.actor.userId,
             optionState: "unavailable",
             actor: input.actor,

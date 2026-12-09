@@ -13,6 +13,7 @@ import { ProfileError, resolveStructurePrefs } from "./profiles";
 import { finishSearchOp } from "./metering";
 import { loadCheckProgress } from "./progress";
 import { ACTIVE_BOOKING, ACTIVE_SEARCH, cancelOrphanChecks } from "./slots";
+import { cleanEventNote, isGestoreNoteSource } from "./external";
 import { audit, pgCode, runTx } from "./tx";
 
 const { users, playerPrefs, searches, searchOptions, bookings, fields, structures, externalEvents } = schema;
@@ -297,14 +298,16 @@ export function groupLegs(legs: SearchLeg[]): SearchStructureOption[] {
 
 /** Il motivo di una chiusura: l'unica nota distinta e non vuota delle chiusure scritte dal gestore; piu note diverse = nessun motivo. */
 function closedReasonOf(evs: Array<{ source: string | null; note: string | null }>): string | null {
-  const notes = new Set(evs.filter((e) => e.source === "gestore" && e.note && e.note.trim()).map((e) => e.note!.trim()));
+  const notes = new Set(
+    evs.filter((e) => isGestoreNoteSource(e.source)).map((e) => cleanEventNote(e.source, e.note?.trim())).filter((n): n is string => !!n),
+  );
   return notes.size === 1 ? [...notes][0]! : null;
 }
 
 /**
  * Strutture la cui opzione (stato `unavailable`) e' chiusa: ogni gamba ha lo slot dentro una chiusura attiva del suo campo.
- * Il motivo e' l'unica nota distinta e non vuota delle chiusure scritte dal gestore (web, chat o telefono): mai le note
- * di `check_no`, `conflict_report`, `move_hold` o dell'occupazione; piu note diverse = nessun motivo.
+ * Il motivo e' l'unica nota distinta e non vuota delle chiusure scritte dal gestore (web, chat o telefono, anche la «no» a una verifica): mai le note
+ * di `conflict_report`, `move_hold` o dell'occupazione; piu note diverse = nessun motivo.
  */
 async function closedByStructure(legs: SearchLeg[], grouped: SearchStructureOption[]): Promise<Map<string, { reason: string | null }>> {
   const out = new Map<string, { reason: string | null }>();

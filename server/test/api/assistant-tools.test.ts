@@ -1485,6 +1485,22 @@ describe("prenotazioni sovrascritte a voce (Trello #103, D43)", () => {
     expect((await getCallToken(x.call.token))?.result).toMatchObject({ availability: "unavailable" });
   });
 
+  it("Trello #106: «no» con motivo al telefono: la conferma senza reason e note usa quelli della domanda; il giocatore legge il motivo; un motivo sconosciuto si ignora", async () => {
+    const x = await checkScene();
+    expect((await x.ask({ reason: "closure", note: " Ferie " })).body).toMatchObject({ needs_confirmation: true });
+    expect((await x.ask({ confirm: true })).body).toMatchObject({ ok: true });
+    expect(await statusOf(x.booked.b.id)).toBe("CANCELLED");
+    const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, x.booked.b.id));
+    expect(cf).toMatchObject({ reasonCode: "closure", details: "Ferie" });
+    expect((await eventsOf(x.f.id)).map((e) => e.note)).toContain("Ferie");
+
+    const y = await checkScene();
+    const odd = await y.ask({ busy_from: "20:00", busy_to: "21:30", reason: "external", note: "x".repeat(400) });
+    expect(odd.status).toBe(200);
+    expect(odd.body).toMatchObject({ ok: true });
+    expect((await eventsOf(y.f.id))[0]).toMatchObject({ kind: "busy", note: null });
+  });
+
   it("9. skip_booked: registrata attorno alla prenotazione (che resta BOOKED), frase V6; senza intervallo vale solo lo slot", async () => {
     const x = await checkScene();
     await x.ask();

@@ -505,6 +505,10 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
   // `confirm` e `skip_booked` (Trello #103) anche come testo; `skip_booked` implica `confirm`; il resto e' un parametro non valido
   const confirmFlag = flagOf(input.confirm);
   const skipFlag = flagOf(input.skip_booked);
+  // «no» con motivo (Trello #106): `reason` closure/maintenance e `note` (il motivo che i giocatori leggono). Campi facoltativi:
+  // un motivo sconosciuto si ignora e la nota si tronca, mai un rifiuto della risposta durante la chiamata
+  const voiceReason = input.reason === "closure" || input.reason === "maintenance" ? (input.reason as "closure" | "maintenance") : undefined;
+  const voiceNote = typeof input.note === "string" ? input.note.trim().slice(0, 300).trim() : "";
   const valid =
     confirmFlag !== undefined &&
     skipFlag !== undefined &&
@@ -638,6 +642,9 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
         }
         const noKey = `chk:${checkId}${busy ? `:${busy.from.toISOString()}:${busy.to.toISOString()}` : ""}${free ? `:free:${free.from.toISOString()}:${free.to.toISOString()}:${[...free.fieldIds].sort().join(",")}` : ""}`;
         const pending = availability === "unavailable" && (confirmFlag || skipFlag) ? pendingOverwriteFor(await getVoiceContext(call.callControlId), noKey) : null;
+        // la conferma («sì», confirm true) puo' non ripetere motivo e nota: valgono quelli della domanda
+        const noReason = voiceReason ?? pending?.reason;
+        const noNote = voiceReason ? voiceNote : (pending?.note ?? "");
         const answerNo = (token?: string, skip = false) =>
           runInOperation(op, () =>
             domainCommands.answerCheck({
@@ -645,6 +652,7 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
               answer: availability === "available" ? "yes" : "no",
               ...(fieldId ? { fieldId } : {}),
               ...(busy ? { busyFrom: busy.from, busyTo: busy.to } : {}),
+              ...(availability === "unavailable" && noReason ? { reason: noReason, ...(noNote ? { note: noNote } : {}) } : {}),
               ...(free ? { freeSlot: { fieldIds: free.fieldIds, from: free.from, to: free.to } } : {}),
               ...(availability === "unavailable" ? { requirePreview: true, ...(token ? { previewToken: token, skipBooked: skip } : {}) } : {}),
               actor: { userId: null, role: "system", channel: "voice" },
@@ -665,7 +673,7 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
           else if (pv.status === "applied") {
             const [chk] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, checkId));
             const [st] = chk ? await db.select({ tz: schema.structures.timezone }).from(schema.structures).where(eq(schema.structures.id, chk.structureId)) : [];
-            await setVoiceContext(call.callControlId, { pendingOverwrite: { key: noKey, token: pv.previewToken!, at: new Date().toISOString(), bookings: list.length } });
+            await setVoiceContext(call.callControlId, { pendingOverwrite: { key: noKey, token: pv.previewToken!, at: new Date().toISOString(), bookings: list.length, ...(noReason ? { reason: noReason } : {}), ...(noNote ? { note: noNote } : {}) } });
             if ((await getVoiceContext(call.callControlId))?.hangupNotBefore) await extendHangupGrace(call.callControlId, CONFIRM_GRACE_MS);
             return res.json({ ok: false, needs_confirmation: true, message: VOICE_OVERWRITE.question(list, st?.tz ?? "Europe/Rome", Boolean(pending)) });
           }
