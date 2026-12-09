@@ -2640,7 +2640,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       const a = await thu("08:00");
       const after = await thu("10:00");
       // jsdom non ha geometria: ogni giorno è alto quanto le sue righe da 30px e parte a y = 100
-      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
         if (this.dataset.day === undefined) return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 } as DOMRect;
         const rows = Number(this.parentElement!.parentElement!.style.getPropertyValue("--rows"));
         const left = [...document.querySelectorAll("[data-day]")].indexOf(this) * 110;
@@ -2662,6 +2662,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(a).toHaveAttribute("aria-pressed", "true");
       expect(after).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByText("Gio 12 · 08:00–10:30")).toBeInTheDocument();
+      rectSpy.mockRestore();
     });
 
     test("le celle di un evento esterno, di una chiusura o di uno spostamento in attesa si scelgono e si tolgono per intero", async () => {

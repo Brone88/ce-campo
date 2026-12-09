@@ -66,8 +66,11 @@ export function useDragSelect(params: Params) {
   const latest = useRef(params);
   latest.current = params;
   const g = useRef<Gesture>({ ...IDLE });
-  const suppress = useRef(false);
+  /** Il click che segue un gesto va ignorato; con dito e penna una volta sola (`once`) e con scadenza, perché il click può non arrivare. */
+  const suppress = useRef({ on: false, once: false });
   const suppressTimer = useRef<number | undefined>(undefined);
+  /** Toglie l'attesa del rilascio del puntatore che ha lasciato il gesto prima di rilasciare (Esc, blur, secondo dito). */
+  const releaseWait = useRef<(() => void) | null>(null);
   const [view, setView] = useState<DragView | null>(null);
   const listeners = useRef<Array<[string, (e: never) => void, boolean]>>([]);
 
@@ -89,13 +92,18 @@ export function useDragSelect(params: Params) {
     };
   };
 
+  const rectNow = (): DragRect | null => {
+    const s = g.current;
+    const geo = geometry();
+    return geo ? rectOf(s.anchor, hitTest({ x: s.x, y: s.y }, geo)) : null;
+  };
+
   /** Rifà il rettangolo dalle ultime coordinate; `setView` solo se cambia. */
   const refresh = () => {
     const s = g.current;
-    const geo = geometry();
-    if (!geo) return;
+    const rect = rectNow();
+    if (!rect) return;
     const p = latest.current;
-    const rect: DragRect = rectOf(s.anchor, hitTest({ x: s.x, y: s.y }, geo));
     const sig = `${rect.colFrom}.${rect.colTo}.${rect.rowFrom}.${rect.rowTo}.${s.mode}`;
     if (sig === s.sig) return;
     s.sig = sig;
@@ -113,8 +121,18 @@ export function useDragSelect(params: Params) {
     listeners.current = [];
   };
 
-  /** Chiude il gesto. `swallowClick`: il click che segue il rilascio va ignorato. */
-  const finish = (commit: boolean, swallowClick: boolean, resetView = true) => {
+  const armSuppress = (touch: boolean) => {
+    window.clearTimeout(suppressTimer.current);
+    suppress.current = { on: true, once: touch };
+    // il mouse spedisce il click subito dopo il rilascio; un dito può non spedirlo affatto
+    suppressTimer.current = window.setTimeout(() => (suppress.current = { on: false, once: false }), touch ? 450 : 0);
+  };
+
+  /**
+   * Chiude il gesto. `swallowClick`: il click che segue il rilascio va ignorato; se il puntatore è ancora premuto (`released` falso:
+   * Esc, blur, secondo dito) la soppressione attende il suo rilascio.
+   */
+  const finish = (commit: boolean, swallowClick: boolean, resetView = true, released = true) => {
     const s = g.current;
     const wasDragging = s.phase === "dragging";
     window.clearTimeout(s.timer);
@@ -122,15 +140,34 @@ export function useDragSelect(params: Params) {
     stopListening();
     if (commit && wasDragging) {
       const p = latest.current;
+      // il rilascio può cadere altrove dell'ultimo movimento: il rettangolo si rifà dalle coordinate di adesso
+      const rect = rectNow();
+      if (rect) s.keys = keysInRect(rect, p.columns, p.byDay, p);
       const next = applyDrag(p.selected, s.keys, s.mode);
       const changed = next.size !== p.selected.size || [...next].some((k) => !p.selected.has(k));
       if (changed) p.onCommit(next);
     }
     g.current = { ...IDLE };
     if (swallowClick && wasDragging) {
-      suppress.current = true;
-      window.clearTimeout(suppressTimer.current);
-      suppressTimer.current = window.setTimeout(() => (suppress.current = false), 0);
+      if (released) armSuppress(s.touch);
+      else {
+        // tiene la soppressione finché il puntatore non viene rilasciato: il click arriva solo allora
+        window.clearTimeout(suppressTimer.current);
+        suppress.current = { on: true, once: s.touch };
+        const done = (ev: PointerEvent) => {
+          if (ev.pointerId !== s.pointerId) return;
+          cancelWait();
+          armSuppress(s.touch);
+        };
+        const cancelWait = () => {
+          window.removeEventListener("pointerup", done, true);
+          window.removeEventListener("pointercancel", done, true);
+          releaseWait.current = null;
+        };
+        window.addEventListener("pointerup", done, true);
+        window.addEventListener("pointercancel", done, true);
+        releaseWait.current = cancelWait;
+      }
     }
     if (resetView) setView(null);
   };
@@ -139,15 +176,15 @@ export function useDragSelect(params: Params) {
     const s = g.current;
     s.phase = "dragging";
     s.sig = "";
-    suppress.current = true;
     if (s.touch) navigator.vibrate?.(10);
     refresh();
+    const body0 = latest.current.bodyRef.current;
+    const scroller = body0 ? scrollerOf(body0) : null;
     const tick = () => {
       const cur = g.current;
       if (cur.phase !== "dragging") return;
       const body = latest.current.bodyRef.current;
       if (body) {
-        const scroller = scrollerOf(body);
         const head = latest.current.headRef.current;
         const top = head ? head.getBoundingClientRect().bottom : 0;
         const bottom = scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight;
@@ -171,9 +208,12 @@ export function useDragSelect(params: Params) {
   };
 
   const onPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
+    if (!e.isPrimary) return;
+    // un nuovo gesto primario con uno ancora aperto (il rilascio è andato perso): si chiude il vecchio e si riparte
+    if (g.current.phase !== "idle") finish(false, false);
+    releaseWait.current?.();
     window.clearTimeout(suppressTimer.current);
-    suppress.current = false;
-    if (g.current.phase !== "idle" || !e.isPrimary) return;
+    suppress.current = { on: false, once: false };
     const touch = e.pointerType !== "mouse";
     if (!touch && e.button !== 0) return;
     const btn = (e.target as Element).closest<HTMLElement>("[data-key]");
@@ -184,6 +224,8 @@ export function useDragSelect(params: Params) {
     const block = p.byDay.get(day)?.find((b) => b.key === btn.dataset.key);
     const col = p.columns.findIndex((c) => c.id === day);
     if (!block || col < 0) return;
+    // un evento già finito si sceglie con un tocco (solo «Visualizza»), ma non si trascina
+    if (p.endedKeys.has(block.key)) return;
 
     g.current = {
       ...IDLE,
@@ -214,24 +256,28 @@ export function useDragSelect(params: Params) {
       } else if (s.phase === "dragging") refresh();
     });
     listen("pointerup", (ev) => {
-      if (ev.pointerId === s.pointerId && g.current === s) finish(true, true);
+      if (ev.pointerId !== s.pointerId || g.current !== s) return;
+      s.x = ev.clientX;
+      s.y = ev.clientY;
+      finish(true, true);
     });
     listen("pointercancel", (ev) => {
       if (ev.pointerId === s.pointerId && g.current === s) finish(false, true);
     });
     listen("pointerdown", (ev) => {
-      if (!ev.isPrimary && g.current === s) finish(false, true);
+      if (!ev.isPrimary && g.current === s) finish(false, true, true, false);
     });
     listen("keydown", (ev) => {
-      if (ev.key === "Escape" && g.current === s) finish(false, true);
+      if (ev.key === "Escape" && g.current === s) finish(false, true, true, false);
     });
     listen("blur", () => {
-      if (g.current === s) finish(false, true);
+      if (g.current === s) finish(false, true, true, false);
     });
   };
 
   const onClickCapture = (e: ReactMouseEvent<HTMLElement>) => {
-    if (!suppress.current) return;
+    if (!suppress.current.on) return;
+    if (suppress.current.once) suppress.current = { on: false, once: false };
     e.stopPropagation();
     e.preventDefault();
   };
@@ -258,6 +304,7 @@ export function useDragSelect(params: Params) {
   useEffect(
     () => () => {
       finishRef.current(false, false, false);
+      releaseWait.current?.();
       window.clearTimeout(suppressTimer.current);
     },
     [],

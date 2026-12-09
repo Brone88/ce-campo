@@ -197,7 +197,7 @@ button:where(.cell) {
   box-shadow: none;
 }
 
-.grid[data-dragging] .colHead[data-in-range] > button {
+.grid[data-dragging] .colHead[data-in-range] > button:not([aria-disabled="true"]) {
   box-shadow: inset 0 0 0 2px var(--color-primary);
 }
 

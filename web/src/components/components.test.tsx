@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { VIEW_OPTION_STATES } from "@cecampo/shared";
 import { renderWithApp, testConfig } from "../test/helpers";
 import { ActionButton } from "./ActionButton/ActionButton";
@@ -774,6 +774,8 @@ describe("CalendarCells", () => {
     const colX = (col: number) => (col === 0 ? 50 : 160);
     const k = (day: string, start: string) => slotKey(day, start);
 
+    afterEach(() => vi.restoreAllMocks());
+
     function setup(over: { selected?: string[]; ended?: string[]; days?: string[] } = {}) {
       vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
         const day = this.dataset.day;
@@ -946,6 +948,132 @@ describe("CalendarCells", () => {
       expect(day.container.querySelector("[data-dragging]")).toBeNull();
       ptr("pointerup", window, { x: colX(0), y: rowY(1) });
       expect(day.onChange).not.toHaveBeenCalled();
+    });
+
+    test("un evento già finito non fa partire il gesto", () => {
+      const { onChange, container } = setup({ ended: [k(d1, "16:00")] });
+      ptr("pointerdown", cell(/Gio 12 16:15–17:15/), { x: colX(0), y: rowY(6) });
+      ptr("pointermove", window, { x: colX(1), y: rowY(3) });
+      expect(container.querySelector("[data-dragging]")).toBeNull();
+      ptr("pointerup", window, { x: colX(1), y: rowY(3) });
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    test("un pulsante diverso dal principale del mouse non fa partire il gesto", () => {
+      const { onChange, container } = setup();
+      ptr("pointerdown", cell(/Gio 12 14:00–14:30/), { x: colX(0), y: rowY(1), button: 2 });
+      ptr("pointermove", window, { x: colX(1), y: rowY(3) });
+      expect(container.querySelector("[data-dragging]")).toBeNull();
+      ptr("pointerup", window, { x: colX(1), y: rowY(3) });
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    test("la perdita del fuoco della finestra scarta il gesto", () => {
+      const { onChange, container } = setup();
+      ptr("pointerdown", cell(/Gio 12 14:00–14:30/), { x: colX(0), y: rowY(1) });
+      ptr("pointermove", window, { x: colX(1), y: rowY(3) });
+      expect(container.querySelector("[data-dragging]")).not.toBeNull();
+      fireEvent.blur(window);
+      expect(container.querySelector("[data-dragging]")).toBeNull();
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    test("il click legittimo dopo un trascinamento o dopo Esc non viene inghiottito; quello subito dopo il rilascio sì", () => {
+      vi.useFakeTimers();
+      try {
+        const { onChange } = setup();
+        const start = cell(/Gio 12 14:00–14:30/);
+        const other = cell(/Ven 13 15:00–15:30/);
+        // trascinamento: il click del rilascio è inghiottito, quello dopo no
+        ptr("pointerdown", start, { x: colX(0), y: rowY(1) });
+        ptr("pointermove", window, { x: colX(1), y: rowY(3) });
+        ptr("pointerup", window, { x: colX(1), y: rowY(3) });
+        fireEvent.click(other);
+        expect(onChange).toHaveBeenCalledTimes(1);
+        act(() => vi.advanceTimersByTime(1));
+        fireEvent.click(other);
+        expect(onChange).toHaveBeenCalledTimes(2);
+        // Esc con il pulsante ancora premuto: la soppressione aspetta il rilascio, poi passa
+        ptr("pointerdown", start, { x: colX(0), y: rowY(1) });
+        ptr("pointermove", window, { x: colX(1), y: rowY(3) });
+        fireEvent.keyDown(window, { key: "Escape" });
+        act(() => vi.advanceTimersByTime(50));
+        ptr("pointerup", window, { x: colX(1), y: rowY(3) });
+        fireEvent.click(other);
+        expect(onChange).toHaveBeenCalledTimes(2);
+        act(() => vi.advanceTimersByTime(1));
+        fireEvent.click(other);
+        expect(onChange).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("dito: il click dopo il gesto è inghiottito una volta sola e la soppressione scade", () => {
+      vi.useFakeTimers();
+      try {
+        const { onChange } = setup();
+        const start = cell(/Gio 12 14:00–14:30/);
+        const other = cell(/Ven 13 15:00–15:30/);
+        const long = () => {
+          ptr("pointerdown", start, { kind: "touch", x: colX(0), y: rowY(1) });
+          act(() => vi.advanceTimersByTime(400));
+          ptr("pointerup", window, { kind: "touch", x: colX(0), y: rowY(1) });
+        };
+        long();
+        fireEvent.click(start);
+        expect(onChange).toHaveBeenCalledTimes(1);
+        // un secondo click, anche subito, non è più inghiottito
+        fireEvent.click(other);
+        expect(onChange).toHaveBeenCalledTimes(2);
+        // il click che non arriva: dopo circa 450 ms il tocco seguente passa comunque
+        long();
+        act(() => vi.advanceTimersByTime(500));
+        fireEvent.click(other);
+        expect(onChange).toHaveBeenCalledTimes(4);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("il menu contestuale si previene solo col dito durante il gesto, mai col mouse", () => {
+      vi.useFakeTimers();
+      try {
+        setup();
+        const start = cell(/Gio 12 14:00–14:30/);
+        ptr("pointerdown", start, { x: colX(0), y: rowY(1) });
+        ptr("pointermove", window, { x: colX(1), y: rowY(3) });
+        expect(fireEvent.contextMenu(start)).toBe(true);
+        ptr("pointerup", window, { x: colX(1), y: rowY(3) });
+        act(() => vi.advanceTimersByTime(1));
+        ptr("pointerdown", start, { kind: "touch", x: colX(0), y: rowY(1) });
+        expect(fireEvent.contextMenu(start)).toBe(false);
+        act(() => vi.advanceTimersByTime(400));
+        expect(fireEvent.contextMenu(start)).toBe(false);
+        ptr("pointerup", window, { kind: "touch", x: colX(0), y: rowY(1) });
+        act(() => vi.advanceTimersByTime(500));
+        expect(fireEvent.contextMenu(start)).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("smontando a metà gesto non restano ascoltatori né il ciclo di scorrimento", () => {
+      vi.useFakeTimers();
+      try {
+        const cancel = vi.spyOn(window, "cancelAnimationFrame");
+        const { onChange, unmount } = setup();
+        ptr("pointerdown", cell(/Gio 12 14:00–14:30/), { x: colX(0), y: rowY(1) });
+        ptr("pointermove", window, { x: colX(1), y: rowY(3) });
+        unmount();
+        expect(cancel).toHaveBeenCalled();
+        ptr("pointermove", window, { x: colX(1), y: rowY(4) });
+        ptr("pointerup", window, { x: colX(1), y: rowY(4) });
+        act(() => vi.advanceTimersByTime(100));
+        expect(onChange).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     test("durante il gesto la griglia è «in trascinamento» e giorni e ore coperti sono segnati", () => {
