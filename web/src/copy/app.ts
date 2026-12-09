@@ -28,6 +28,14 @@ export const app = {
   "chat.newChatError": "Impossibile ricominciare la chat. Riprova.", // TODO(copy:app)
   "chat.newChatConfirm": "Conferma", // TODO(copy:app)
 
+  // Chat: scheda fissata in cima e righe di riferimento nella cronologia (Trello #125)
+  "chat.pinned.label": "Stato della prenotazione", // TODO(copy:app)
+  "chat.pinned.structures": "{n} strutture", // TODO(copy:app)
+  "chat.pinned.show": "Mostra i dettagli", // TODO(copy:app)
+  "chat.pinned.hide": "Nascondi i dettagli", // TODO(copy:app)
+  "chat.pinned.openSearch": "Apri la ricerca", // TODO(copy:app)
+  "chat.ref.open": "Vedi lo stato aggiornato", // TODO(copy:app)
+
   // Pannello demo
   "demo.pending": "Verifiche in attesa", // TODO(copy:app)
   "demo.competing": "Simula un altro giocatore", // TODO(copy:app)

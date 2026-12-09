@@ -14,6 +14,8 @@ import { CheckField } from "./CheckField/CheckField";
 import { FieldVisual } from "./FieldVisual/FieldVisual";
 import { NoticeList } from "./NoticeList/NoticeList";
 import { ResultCard } from "./ResultCard/ResultCard";
+import { Icon } from "./Icon/Icon";
+import { Screen } from "./Screen/Screen";
 
 describe("AppHeader", () => {
   test("wordmark dal brand a runtime; nessun «CON …» per il giocatore", () => {
@@ -38,6 +40,32 @@ describe("AppHeader", () => {
     expect(screen.queryByText(/CONSUMI/)).toBeNull();
     expect(screen.queryByText(/crediti/)).toBeNull();
     expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+});
+
+describe("Screen: slot pinned", () => {
+  test("sta tra intestazione e contenuto, fuori dall'area che scorre", () => {
+    renderWithApp(
+      <Screen header={<header>Intestazione</header>} pinned={<p>Fissata</p>}>
+        <p>Contenuto</p>
+      </Screen>,
+    );
+    const pinned = screen.getByText("Fissata");
+    expect(screen.getByRole("main")).not.toContainElement(pinned);
+    expect(screen.getByText("Intestazione").compareDocumentPosition(pinned) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(pinned.compareDocumentPosition(screen.getByRole("main")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("senza pinned non c'è nessun involucro in più", () => {
+    const { container } = renderWithApp(<Screen header={<header>Intestazione</header>}>x</Screen>);
+    expect(container.firstElementChild?.children).toHaveLength(2);
+  });
+});
+
+describe("Icon: chevron-down", () => {
+  test("è un'icona Lucide decorativa", () => {
+    const { container } = renderWithApp(<Icon name="chevron-down" />);
+    expect(container.querySelector("svg")).toHaveClass("lucide-chevron-down");
   });
 });
 

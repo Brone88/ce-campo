@@ -7,6 +7,11 @@
   background: var(--color-bg);
 }
 
+/* Sotto l'intestazione, fuori dall'area che scorre. */
+.pinned {
+  flex: none;
+}
+
 .content {
   flex: 1;
   min-height: 0;

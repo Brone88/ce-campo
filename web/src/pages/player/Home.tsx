@@ -20,7 +20,6 @@ export function PlayerHome() {
   const me = useMe().data;
   const canBook = me?.canBook ?? false;
   const active = useQuery(activeSearchQuery(canBook));
-  const activeId = active.data?.search?.id;
 
   return (
     <ChatView
@@ -41,18 +40,10 @@ export function PlayerHome() {
             {settled && (
               <div className={page.stack}>
                 <DeletionCancelledNote />
-                {canBook ? (
-                  activeId && (
-                    <ActionButton variant="tertiary" to={`/prenota/ricerca/${activeId}`}>
-                      {t("history.activeSearch")}
-                    </ActionButton>
-                  )
-                ) : (
-                  !hasAccessCard && (
-                    <ResultCard state="pending" title={t("player.home.completa-il-tuo-accesso")} field={t("player.home.puoi-parlare-con-agentname-per-invia")}>
-                      <ActionButton to="/account/verifiche">{t("action.completa-le-verifiche")}</ActionButton>
-                    </ResultCard>
-                  )
+                {!canBook && !hasAccessCard && (
+                  <ResultCard state="pending" title={t("player.home.completa-il-tuo-accesso")} field={t("player.home.puoi-parlare-con-agentname-per-invia")}>
+                    <ActionButton to="/account/verifiche">{t("action.completa-le-verifiche")}</ActionButton>
+                  </ResultCard>
                 )}
               </div>
             )}

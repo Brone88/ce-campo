@@ -1,0 +1,70 @@
+/**
+ * Lo stato vivo delle pratiche della chat del giocatore (Trello #125): le ricerche citate nei messaggi (stesse chiavi
+ * di `useLiveSearchOption`, quindi una sola cache), la ricerca attiva e le prenotazioni. Da qui il piano della
+ * cronologia (scheda intera o riga di riferimento) e la pratica della scheda fissata.
+ */
+import { useQueries, useQuery } from "@tanstack/react-query";
+import type { Booking, ChatMessage, SearchView } from "@cecampo/shared";
+import { activeSearchQuery, bookingsQuery } from "../../pages/player/queries";
+import { bookingStateOf } from "../bookingStatus";
+import { chatStateOf } from "../searchOption";
+import { lastPractice, pickPinned, planThread, type ThreadPlan } from "./bookingGroups";
+import { liveSearchQuery } from "./useLiveSearchOption";
+
+export type PinnedData = { kind: "search"; id: string; group: string; search: SearchView } | { kind: "booking"; id: string; group: string; booking: Booking };
+
+export interface BookingGroups {
+  plan: ThreadPlan;
+  pinned: PinnedData | null;
+}
+
+/** `enabled` falso (gestore, chi non può prenotare): nessuna richiesta e nessun piano, la chat resta quella di sempre. */
+export function useBookingGroups(messages: readonly ChatMessage[], enabled: boolean): BookingGroups | null {
+  const active = useQuery(activeSearchQuery(enabled)).data?.search ?? null;
+  const bookings = useQuery(bookingsQuery(enabled)).data;
+  const searchIds = [...new Set([...messages.flatMap((m) => m.widgets.flatMap((w) => (w.type === "result_card" && w.refs?.searchId ? [w.refs.searchId] : []))), ...(active ? [active.id] : [])])];
+  const queries = useQueries({ queries: searchIds.map((id) => ({ ...liveSearchQuery(id), enabled })) });
+  if (!enabled) return null;
+
+  const searches = new Map<string, SearchView>();
+  if (active) searches.set(active.id, active);
+  queries.forEach((q, i) => {
+    if (q.data) searches.set(searchIds[i]!, q.data);
+  });
+  const bookingById = new Map((bookings ?? []).map((b) => [b.id, b]));
+
+  const bookingOf = (searchId: string, structureId: string | undefined) => {
+    const s = searches.get(searchId);
+    return s?.bookingId && s.options.some((o) => o.structureId === structureId && o.state === "booked") ? s.bookingId : undefined;
+  };
+  const pickedOf = pickPinned({
+    last: lastPractice(messages, bookingOf),
+    active: active ? { id: active.id, createdAt: active.createdAt } : null,
+    searchStatus: (id) => searches.get(id)?.status,
+    booking: (id) => bookingById.get(id),
+    now: Date.now(),
+  });
+  let pinned: PinnedData | null = null;
+  if (pickedOf?.kind === "search") {
+    const search = searches.get(pickedOf.id);
+    if (search) pinned = { ...pickedOf, kind: "search", search };
+  } else if (pickedOf) {
+    const booking = bookingById.get(pickedOf.id);
+    if (booking) pinned = { ...pickedOf, kind: "booking", booking };
+  }
+
+  const plan = planThread(messages, {
+    bookingOf,
+    pinned: pinned?.group ?? null,
+    live: (w) => {
+      if (w.refs?.bookingId) {
+        const b = bookingById.get(w.refs.bookingId);
+        return b ? { state: bookingStateOf(b) } : undefined;
+      }
+      const s = w.refs?.searchId ? searches.get(w.refs.searchId) : undefined;
+      const option = s?.options.find((o) => o.structureId === w.refs?.structureId);
+      return s && option ? { state: chatStateOf(option, s.status), optionId: option.optionId } : undefined;
+    },
+  });
+  return { plan, pinned };
+}

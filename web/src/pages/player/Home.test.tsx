@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
@@ -160,7 +160,7 @@ describe("PlayerHome: stato vuoto", () => {
     expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([`Chat con ${testConfig().brand.agentName}`]);
   });
 
-  test("chat piena: i messaggi aspettano la ricerca attiva, così il suo link non li spinge giù", async () => {
+  test("chat piena: i messaggi aspettano la ricerca attiva, così la scheda fissata non li spinge giù", async () => {
     const message = { id: "00000000-0000-4000-8000-0000000000cc", role: "user", text: "Ciao a tutti", widgets: [], createdAt: "2026-01-01T10:00:00.000Z" };
     let release: (r: Response) => void = () => {};
     renderHome(true, (url) => {
@@ -184,6 +184,37 @@ describe("PlayerHome: stato vuoto", () => {
   test("il segnaposto del composer è «Scrivi a <agente>…»", async () => {
     renderHome(true);
     expect(await screen.findByPlaceholderText(`Scrivi a ${testConfig().brand.agentName}…`)).toBeInTheDocument();
+  });
+});
+
+describe("PlayerHome: ricerca attiva (#125)", () => {
+  const search = {
+    id: "00000000-0000-4000-8000-00000000000a",
+    status: "SEARCHING",
+    mode: "manual",
+    startAt: "2026-10-30T19:00:00.000Z",
+    endAt: "2026-10-30T20:30:00.000Z",
+    createdAt: "2026-10-29T10:00:00.000Z",
+    effectiveFirstChoiceStructureId: null,
+    snapshot: {},
+    exhausted: false,
+    bookingId: null,
+    options: [],
+  };
+
+  test("al posto del pulsante «Ricerca in corso» c'è la scheda fissata, chiusa", async () => {
+    renderHome(true, (url) => (url.includes("/searches/active") ? new Response(JSON.stringify({ search }), { status: 200 }) : undefined));
+    const region = await screen.findByRole("region", { name: "Stato della prenotazione" });
+    expect(within(region).getByRole("button", { expanded: false })).toBeInTheDocument();
+    expect(within(region).getByText("Verifica in corso")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Ricerca in corso" })).toBeNull();
+    expect(screen.queryByText("Ricerca in corso")).toBeNull();
+  });
+
+  test("senza ricerca attiva non c'è nulla in cima", async () => {
+    renderHome(true);
+    await screen.findByRole("heading", { name: "Che partita organizziamo?" });
+    expect(screen.queryByRole("region", { name: "Stato della prenotazione" })).toBeNull();
   });
 });
 

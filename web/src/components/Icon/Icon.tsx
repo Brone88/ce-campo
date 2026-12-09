@@ -6,6 +6,7 @@ import {
   BuildingComplex,
   CalendarDays,
   ChartColumn,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Circle,
@@ -38,6 +39,7 @@ export type IconName =
   | "arrow-right"
   | "arrow-up"
   | "arrow-down"
+  | "chevron-down"
   | "chevron-left"
   | "chevron-right"
   | "selected"
@@ -65,6 +67,7 @@ const ICONS: Record<IconName, LucideIcon> = {
   "arrow-right": ArrowRight,
   "arrow-up": ArrowUp,
   "arrow-down": ArrowDown,
+  "chevron-down": ChevronDown,
   "chevron-left": ChevronLeft,
   "chevron-right": ChevronRight,
   selected: SquareCheck,
