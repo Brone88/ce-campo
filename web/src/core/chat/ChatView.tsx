@@ -3,7 +3,7 @@
  * e serve sia il giocatore sia il gestore: cambia solo `variant`. La logica sta in `useChatController`, la conversazione
  * in `ChatThread` (gli stessi pezzi della chat fissa del gestore).
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AppHeader } from "../../components/AppHeader/AppHeader";
 import { BottomNav } from "../../components/BottomNav/BottomNav";
 import { Composer } from "../../components/Composer/Composer";
@@ -74,10 +74,24 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
   const pinned = ready ? (booking?.pinned ?? null) : null;
   const [pinnedOpen, setPinnedOpen] = useState(false);
   // si chiude quando parte un invio (composer o pulsanti di una scheda) e quando la pratica esce dalla scheda fissata
+  const pinnedGroup = pinned?.group ?? null;
   useEffect(() => {
-    if (busy || !pinned) setPinnedOpen(false);
-  }, [busy, pinned]);
-  const groups = booking ? { plan: booking.plan, pinnedGroup: pinned?.group ?? null, onOpenPinned: () => setPinnedOpen(true) } : null;
+    if (busy || !pinnedGroup) setPinnedOpen(false);
+  }, [busy, pinnedGroup]);
+  // la barra o il pannello cambiano l'altezza dell'area che scorre: chi era in fondo alla conversazione ci resta
+  const atBottom = useRef(true);
+  const endRef = chat.endRef;
+  useEffect(() => {
+    const box = endRef.current?.parentElement;
+    if (!box) return;
+    const onScroll = () => void (atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40);
+    box.addEventListener("scroll", onScroll);
+    return () => box.removeEventListener("scroll", onScroll);
+  }, [endRef]);
+  useEffect(() => {
+    if (atBottom.current) endRef.current?.scrollIntoView?.({ block: "end" });
+  }, [pinnedOpen, pinnedGroup, endRef]);
+  const groups = booking ? { plan: booking.plan, pinnedGroup, onOpenPinned: () => setPinnedOpen(true) } : null;
   const intro_ = typeof intro === "function" ? intro({ send, empty, ready, hasAccessCard: messages.some((m) => m.widgets.some(isAccessWidget)) }) : intro;
 
   return (

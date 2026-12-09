@@ -17,14 +17,20 @@ export const isAccessWidget = (w: ChatWidget): boolean => (w.type === "result_ca
 /** Schede evento (domanda, motivo, campo di testo, righe, conseguenze, aspetto proprio): restano sempre intere. */
 export const isEventCard = (w: ResultCardWidget): boolean => Boolean(w.note || w.question || w.noteInput || w.lines || w.impact || w.look);
 
+/**
+ * Una scheda di prenotazione: solo `bookingCard` del server mette `endsAt`. Le proposte di un altro campo dopo un
+ * problema segnalato hanno `bookingId` ma non `endsAt`: restano intere, con il loro stato e il loro pulsante.
+ */
+export const isBookingCard = (w: ChatWidget): boolean => isResultCard(w) && Boolean(w.refs?.bookingId) && !w.refs?.searchId && w.endsAt !== undefined;
+
 /** Un elenco di prenotazioni (≥2 schede di prenotazione nello stesso messaggio): resta intero e non fissa nulla. */
 export function isListing(m: ChatMessage): boolean {
-  return m.widgets.filter((w) => isResultCard(w) && w.refs?.bookingId && !w.refs.searchId).length >= 2;
+  return m.widgets.filter(isBookingCard).length >= 2;
 }
 
 export function cardKey(w: ChatWidget): string | null {
   if (!isResultCard(w)) return null;
-  if (w.refs?.bookingId) return `booking:${w.refs.bookingId}`;
+  if (isBookingCard(w)) return `booking:${w.refs!.bookingId}`;
   if (w.refs?.searchId && w.refs.structureId) return `search:${w.refs.searchId}:${w.refs.structureId}`;
   return null;
 }
@@ -34,7 +40,7 @@ export type BookingOfOption = (searchId: string, structureId: string | undefined
 
 export function groupOf(w: ChatWidget, bookingOf: BookingOfOption): string | null {
   if (!isResultCard(w) || !w.refs) return null;
-  if (w.refs.bookingId) return `booking:${w.refs.bookingId}`;
+  if (isBookingCard(w)) return `booking:${w.refs!.bookingId}`;
   if (!w.refs.searchId) return null;
   const booking = bookingOf(w.refs.searchId, w.refs.structureId);
   return booking ? `booking:${booking}` : `search:${w.refs.searchId}`;
@@ -133,17 +139,20 @@ export interface PinnedInput {
 
 /**
  * Solo l'ultima pratica di cui si è parlato: la ricerca attiva (se più recente dell'ultima citata in chat, o se è lei),
- * oppure la prenotazione citata se prenotata o con problema segnalato e futura. Chiusa, annullata o finita: nessuna.
+ * oppure la prenotazione citata se prenotata o con problema segnalato e futura. Se l'ultima citata è chiusa, annullata
+ * o finita, vale la ricerca attiva (se c'è); altrimenti nessuna.
  */
 export function pickPinned({ last, active, searchStatus, booking, now }: PinnedInput): Pinned | null {
-  if (active && (!last || last.group === `search:${active.id}` || active.createdAt > last.at)) return { kind: "search", id: active.id, group: `search:${active.id}` };
+  const activePinned: Pinned | null = active ? { kind: "search", id: active.id, group: `search:${active.id}` } : null;
+  if (active && (!last || last.group === `search:${active.id}` || active.createdAt > last.at)) return activePinned;
   if (!last) return null;
+  // l'ultima pratica citata non si può fissare (chiusa, annullata, finita): resta la ricerca attiva, se c'è
   if (last.group.startsWith("search:")) {
     const id = last.group.slice("search:".length);
     const status = searchStatus(id);
-    return status && ACTIVE_STATUSES.has(status) ? { kind: "search", id, group: last.group } : null;
+    return status && ACTIVE_STATUSES.has(status) ? { kind: "search", id, group: last.group } : activePinned;
   }
   const id = last.group.slice("booking:".length);
   const b = booking(id);
-  return b && (b.status === "BOOKED" || b.status === "CONFLICT_REPORTED") && Date.parse(b.endAt) > now ? { kind: "booking", id, group: last.group } : null;
+  return b && (b.status === "BOOKED" || b.status === "CONFLICT_REPORTED") && Date.parse(b.endAt) > now ? { kind: "booking", id, group: last.group } : activePinned;
 }

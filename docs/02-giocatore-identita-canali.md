@@ -197,9 +197,9 @@ Il giocatore **può sempre parlare** con l'agente: chiedere informazioni, prepar
   agli screen reader, «Chat con {agentName}»; niente azioni rapide; composer «Scrivi a {agentName}…».
   **Scheda fissata (D54, #125):** in cima alla chat, sotto intestazione e menu, c'è l'ultima pratica di cui si è
   parlato: la ricerca attiva (anche avviata dal Modulo) oppure l'ultima prenotazione citata (non da un elenco) se
-  prenotata o con problema segnalato e futura. Barra chiusa di 56px con stato, titolo e freccia; aperta mostra le
+  prenotata o con problema segnalato e futura (se l'ultima citata è chiusa o annullata, vale la ricerca attiva). Barra chiusa di 56px con stato, titolo e freccia; aperta mostra le
   schede vive senza pulsanti di decisione e il collegamento alla ricerca o alla prenotazione. Quando la pratica si
-  chiude, o un'altra diventa l'ultima, esce. Nella cronologia, per ogni scheda (`booking:<id>` o
+  chiude, o un'altra diventa l'ultima, esce. Nella cronologia, per ogni scheda (`booking:<id>`, solo per le schede di prenotazione vere: non per le proposte di un altro campo dopo un problema, o
   `search:<id>:<struttura>`) solo l'ultima occorrenza resta intera; le precedenti, e anche l'ultima se la pratica è
   fissata, diventano righe di riferimento con lo stato di allora («Vedi lo stato aggiornato»). Restano intere le
   schede con pulsanti ancora usabili, quelle evento (motivo, domanda, campo di testo, conseguenze), gli elenchi di

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ChatMessage, ChatWidget } from "@cecampo/shared";
-import { cardKey, groupOf, isEventCard, lastPractice, pathOfGroup, pickPinned, planKey, planThread, type PlanContext } from "./bookingGroups";
+import { cardKey, groupOf, isBookingCard, isEventCard, lastPractice, pathOfGroup, pickPinned, planKey, planThread, type PlanContext } from "./bookingGroups";
 import type { ResultCardWidget } from "./buttonsUsable";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -17,7 +17,9 @@ const option = (searchId: string, structureId: string, over: Partial<ResultCardW
   refs: { searchId, structureId },
   ...over,
 });
-const booking = (bookingId: string, over: Partial<ResultCardWidget> = {}): ResultCardWidget => ({ type: "result_card", state: "booked", title: "Struttura · Campo 1", refs: { bookingId }, ...over });
+const booking = (bookingId: string, over: Partial<ResultCardWidget> = {}): ResultCardWidget => ({ type: "result_card", state: "booked", title: "Struttura · Campo 1", refs: { bookingId }, endsAt: "2026-12-10T22:00:00.000Z", ...over });
+/** Proposta di un altro campo dopo un problema: `bookingId` e `fieldId`, senza `endsAt`, con il suo pulsante. */
+const alternative = (title: string, bookingId = BK): ResultCardWidget => ({ type: "result_card", state: "available", title, refs: { bookingId, fieldId: uuid(22) }, actions: [{ id: "alt", label: "Autorizza", variant: "primary", action: { type: "command", command: "alt_accept" } }] });
 const act = { id: "y", label: "Sì, prenota", variant: "primary" as const, action: { type: "command" as const, command: "option_accept" as const } };
 
 let n = 100;
@@ -54,6 +56,25 @@ describe("chiavi e gruppi", () => {
     for (const over of [{ note: "x" }, { question: "x" }, { noteInput: { label: "x", maxLength: 10 } }, { lines: ["x"] }, { impact: { title: "x" } }, { look: "closed" as const }]) {
       expect(isEventCard(option(S1, ST_A, over))).toBe(true);
     }
+  });
+});
+
+describe("schede di prenotazione e proposte di un altro campo (B1)", () => {
+  test("solo la scheda di bookingCard (bookingId, niente searchId, con endsAt) è una scheda di prenotazione", () => {
+    expect(isBookingCard(booking(BK))).toBe(true);
+    expect(isBookingCard(alternative("Altro"))).toBe(false);
+    expect(isBookingCard(option(S1, ST_A, { refs: { searchId: S1, structureId: ST_A, bookingId: BK }, endsAt: "2026-12-10T22:00:00.000Z" }))).toBe(false);
+  });
+
+  test("le proposte restano intere (1 o 2), senza chiave né gruppo, anche con la prenotazione fissata; non sono un elenco", () => {
+    const pinned = ctx({ pinned: `booking:${BK}` });
+    expect(cardKey(alternative("Altro"))).toBeNull();
+    expect(groupOf(alternative("Altro"), () => undefined)).toBeNull();
+    expect(planOf([msg([booking(BK)]), msg([alternative("Altro")])], pinned)).toEqual([["ref"], ["card"]]);
+    expect(planOf([msg([booking(BK)]), msg([alternative("Altro"), alternative("Terzo")])], pinned)).toEqual([["ref"], ["card", "card"]]);
+    // due proposte non sono un elenco: la prenotazione nello stesso messaggio resta compattabile
+    expect(planOf([msg([booking(BK)]), msg([booking(BK), alternative("Altro"), alternative("Terzo")])], pinned)).toEqual([["ref"], ["ref", "card", "card"]]);
+    expect(lastPractice([msg([alternative("Altro")])], () => undefined)).toBeNull();
   });
 });
 
@@ -144,6 +165,16 @@ describe("pickPinned", () => {
     expect(pickPinned({ ...base, last, active: null, booking: () => ({ status: "BOOKED", endAt: "2026-12-08T12:00:00.000Z" }) })).toBeNull();
     expect(pickPinned({ ...base, last, active: null })).toBeNull();
     expect(pickPinned({ ...base, last, active: null, booking: () => ({ status: "CONFLICT_REPORTED", endAt: "2026-12-10T12:00:00.000Z" }) })?.kind).toBe("booking");
+  });
+
+  test("l'ultima pratica citata non si può fissare: vale la ricerca attiva; una prenotazione fissabile citata dopo resta prima", () => {
+    const active = { id: S1, createdAt: "2026-12-09T09:00:00.000Z" };
+    const last = { group: `booking:${BK}`, at: "2026-12-09T10:00:00.000Z" };
+    const cancelled = () => ({ status: "CANCELLED", endAt: "2026-12-10T12:00:00.000Z" });
+    expect(pickPinned({ ...base, last, active, booking: cancelled })).toEqual({ kind: "search", id: S1, group: `search:${S1}` });
+    expect(pickPinned({ ...base, last: { group: `search:${S2}`, at: last.at }, active, searchStatus: () => "NO_AVAILABILITY" })?.group).toBe(`search:${S1}`);
+    expect(pickPinned({ ...base, last, active, booking: () => ({ status: "BOOKED", endAt: "2026-12-10T12:00:00.000Z" }) })?.group).toBe(`booking:${BK}`);
+    expect(pickPinned({ ...base, last, active: null, booking: cancelled })).toBeNull();
   });
 
   test("ricerca citata in chat: fissata solo se ancora attiva", () => {

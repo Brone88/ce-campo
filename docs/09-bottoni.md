@@ -430,7 +430,7 @@ Nell'app la taglia è `md` (predefinita, non si scrive). `primary` di oggi resta
 | `pages/player/BookingDetail.tsx` | 102, 118 | `secondary` · md |
 | `pages/player/Channels.tsx` | 57, 69, 109, 117, 168 | `primary` · md |
 | `pages/player/Channels.tsx` | 76, 118, 160 | `tertiary` · md |
-| `pages/player/History.tsx` | 53 | `primary` · md |
+| `pages/player/History.tsx` | 44 | `primary` · md |
 | `pages/player/Home.tsx` | 45 | `primary` · md |
 | `pages/player/Login.tsx` | 64, 67, 98 | `tertiary` · md |
 | `pages/player/Login.tsx` | 85 | `primary` · md |
@@ -477,7 +477,7 @@ I 15 `secondary` e i casi particolari, uno per uno:
 | `gestore/Fields.tsx:150` «Aggiungi campo» | `secondary` | **`primary`** | `71:1318`: nel disegno è pieno verde. È l'unica azione della pagina (il modulo con «Salva campo» è nel dialog) |
 | `gestore/Subscription.tsx:84` azione del servizio | `secondary` | `tertiary` | «Gestisci abbonamento» `70:530` è bianco con bordo. «Attiva la prova · demo» `71:546` nel disegno è pieno, ma il bottone è uno solo per tutti gli stati: resta una variante sola |
 | `gestore/Notifications.tsx:26` «Torna alla chat» | `secondary` | `tertiary` | `137:2867` *a vista*: bianco sul fondo pagina, navigazione; non compare con la chat fissa (D41) |
-| `player/Home.tsx` 46, 49, 52 (proposte in chat) | `secondary` | `tertiary` | i suggerimenti del disegno (`71:1226`) sono chiari con bordo |
+| `player/Home.tsx` (proposte in chat, poi tolte; il pulsante «Ricerca in corso» è sostituito dalla scheda fissata, D54) | `secondary` | `tertiary` | i suggerimenti del disegno (`71:1226`) sono chiari con bordo |
 | «Salta» (`player/Verify.tsx:226`, `gestore/Verifiche.tsx:101`), «Torna all’account» (4 usi), «Esci» delle pagine account (`player/Account.tsx:48`, `gestore/Account.tsx:87`) | `secondary` | `tertiary` | navigazione (regola 2) |
 | `core/chat/WidgetView.tsx:43` | dal dato | dal dato, **codice invariato** | `a.variant === "primary"` → `primary`, altrimenti `secondary`: le azioni non principali di un widget sono risposte alternative, quindi il tenue è giusto. Le scelte restano `radio` |
 | `gestore/Calendar.tsx` 212, 216 (chevron), 220 «Oggi» | `secondary` | `tertiary` | navigazione; la larghezza la dà la griglia `g.nav` |

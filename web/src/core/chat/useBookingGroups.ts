@@ -8,7 +8,7 @@ import type { Booking, ChatMessage, SearchView } from "@cecampo/shared";
 import { activeSearchQuery, bookingsQuery } from "../../pages/player/queries";
 import { bookingStateOf } from "../bookingStatus";
 import { chatStateOf } from "../searchOption";
-import { lastPractice, pickPinned, planThread, type ThreadPlan } from "./bookingGroups";
+import { isBookingCard, lastPractice, pickPinned, planThread, type ThreadPlan } from "./bookingGroups";
 import { liveSearchQuery } from "./useLiveSearchOption";
 
 export type PinnedData = { kind: "search"; id: string; group: string; search: SearchView } | { kind: "booking"; id: string; group: string; booking: Booking };
@@ -22,7 +22,8 @@ export interface BookingGroups {
 export function useBookingGroups(messages: readonly ChatMessage[], enabled: boolean): BookingGroups | null {
   const active = useQuery(activeSearchQuery(enabled)).data?.search ?? null;
   const bookings = useQuery(bookingsQuery(enabled)).data;
-  const searchIds = [...new Set([...messages.flatMap((m) => m.widgets.flatMap((w) => (w.type === "result_card" && w.refs?.searchId ? [w.refs.searchId] : []))), ...(active ? [active.id] : [])])];
+  // la ricerca attiva ha già i suoi dati (anche `["search","active"]` si rinfresca con l'SSE): niente richiesta in più se in chat non c'è
+  const searchIds = [...new Set(messages.flatMap((m) => m.widgets.flatMap((w) => (w.type === "result_card" && w.refs?.searchId ? [w.refs.searchId] : []))))];
   const queries = useQueries({ queries: searchIds.map((id) => ({ ...liveSearchQuery(id), enabled })) });
   if (!enabled) return null;
 
@@ -57,8 +58,8 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
     bookingOf,
     pinned: pinned?.group ?? null,
     live: (w) => {
-      if (w.refs?.bookingId) {
-        const b = bookingById.get(w.refs.bookingId);
+      if (isBookingCard(w)) {
+        const b = bookingById.get(w.refs!.bookingId!);
         return b ? { state: bookingStateOf(b) } : undefined;
       }
       const s = w.refs?.searchId ? searches.get(w.refs.searchId) : undefined;

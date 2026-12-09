@@ -21,7 +21,7 @@ import { chatStateOf, optionFieldLabel, optionOutcomeLabel, optionProgressLabel 
 import { useQuery } from "@tanstack/react-query";
 import { bookingsQuery } from "../../pages/player/queries";
 import { bookingStateOf } from "../bookingStatus";
-import { isEventCard } from "./bookingGroups";
+import { isBookingCard, isEventCard } from "./bookingGroups";
 import { buttonsUsable, type LiveCardState, type ResultCardWidget } from "./buttonsUsable";
 import { useLiveSearchOption, type Refs } from "./useLiveSearchOption";
 import styles from "./Chat.module.css";
@@ -188,7 +188,7 @@ function ResultCardView({ widget, onAction, disabled, liveBooking }: WidgetViewP
   const [note, setNote] = useState(widget.noteInput?.value ?? "");
   const live = useLiveSearchOption(widget.refs);
   // la scheda di una prenotazione (non una scheda evento) segue la prenotazione; il gestore e le schede evento restano com'erano
-  const wantsBooking = liveBooking === true && Boolean(widget.refs?.bookingId) && !isEventCard(widget);
+  const wantsBooking = liveBooking === true && isBookingCard(widget) && !isEventCard(widget);
   const bookings = useQuery(bookingsQuery(wantsBooking)).data;
   const booking = wantsBooking ? bookings?.find((b) => b.id === widget.refs?.bookingId) : undefined;
   const structureId = widget.refs?.structureId;
@@ -225,8 +225,8 @@ function ResultCardView({ widget, onAction, disabled, liveBooking }: WidgetViewP
     const state = bookingStateOf(booking);
     card = { ...widget, state };
     liveState = { state };
-    // «Annullata» viene dalla prenotazione viva: quella salvata nella scheda sopravvivrebbe a un cambio di stato
-    statusLabel = booking.status === "CANCELLED" ? t("history.cancelled") : undefined;
+    // l'etichetta salvata («Annullata dalla struttura») resta finché lo stato è quello salvato; se cambia, vale quella della prenotazione viva
+    statusLabel = state === widget.state ? widget.statusLabel : booking.status === "CANCELLED" ? t("history.cancelled") : undefined;
   }
   return (
     <ResultCard

@@ -1,4 +1,3 @@
-import { useId } from "react";
 import { useCopy } from "../../lib/useCopy";
 import styles from "./CardRef.module.css";
 
@@ -18,10 +17,9 @@ interface CardRefProps {
 /** Riga di riferimento: al posto di una scheda già mostrata più in alto o più in basso; dice com'era allora, il tocco porta allo stato di adesso. */
 export function CardRef({ rows, onOpen }: CardRefProps) {
   const t = useCopy();
-  const descId = useId();
   return (
-    <button type="button" className={styles.ref} aria-label={t("chat.ref.open")} aria-describedby={descId} onClick={onOpen}>
-      <span id={descId} className={styles.rows}>
+    <button type="button" className={styles.ref} onClick={onOpen}>
+      <span className={styles.rows}>
         {rows.map((r, i) => (
           <span key={i} className={styles.row}>
             <span className={styles.name}>{r.title}</span>
@@ -29,6 +27,7 @@ export function CardRef({ rows, onOpen }: CardRefProps) {
           </span>
         ))}
       </span>
+      <span className={styles.srOnly}>{t("chat.ref.open")}</span>
     </button>
   );
 }
