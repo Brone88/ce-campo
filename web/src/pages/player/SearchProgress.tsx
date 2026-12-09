@@ -5,12 +5,11 @@ import type { SearchView } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
-import { ResultCard } from "../../components/ResultCard/ResultCard";
+import { SearchOptionCard } from "../../components/ResultCard/SearchOptionCard";
 import { useToast } from "../../components/Toast/Toast";
 import { api, errorCode, newIdempotencyKey } from "../../core/api";
-import { dayOf, rangeOf, shortWhen, timeOf } from "../../core/format";
-import { relevantNotices, useStructureNotices } from "../../core/notices";
-import { optionFieldLabel, optionOutcomeLabel, optionPriceLabel, optionProgressLabel } from "../../core/searchOption";
+import { shortWhen } from "../../core/format";
+import { useStructureNotices } from "../../core/notices";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
@@ -89,36 +88,20 @@ export function SearchProgress() {
 
   const active = ACTIVE.has(s.status);
   const booked = s.options.find((o) => o.state === "booked");
-  const cardFor = (o: SearchView["options"][number], withActions: boolean) => {
-    const progressLabel = optionProgressLabel(o, s.status, t);
-    return (
-      <ResultCard
-        key={o.structureId}
-        state={o.state}
-        title={o.structureName}
-        // il formato finché il gestore non ha scelto il campo, poi il campo
-        field={optionFieldLabel(o, t("form.sportOption", { n: o.footballType }))}
-        dateTime={`${dayOf(o.startAt)} · ${rangeOf(o.startAt, o.endAt)}`}
-        price={optionPriceLabel(o)}
-        alternative={o.alternativeTo ? t("progress.alternativeTime", { requestedTime: timeOf(o.alternativeTo) }) : undefined}
-        statusLabel={optionOutcomeLabel(o, t)}
-        progress={progressLabel ? { label: progressLabel } : undefined}
-        visual={{ footballType: o.footballType, photoUrl: o.photoUrl }}
-        notices={relevantNotices(notices[o.structureId], o.fieldId ? [o.fieldId] : o.fieldIds)}
-      >
-        {withActions && o.state === "available" && o.optionId && (
-          <>
-            <ActionButton disabled={accept.isPending} onClick={() => accept.mutate(o.optionId!)}>
-              {t("action.si-prenota")}
-            </ActionButton>
-            <ActionButton variant="secondary" disabled={decline.isPending} onClick={() => decline.mutate(o.optionId!)}>
-              {t("action.no-continua")}
-            </ActionButton>
-          </>
-        )}
-      </ResultCard>
-    );
-  };
+  const cardFor = (o: SearchView["options"][number], withActions: boolean) => (
+    <SearchOptionCard key={o.structureId} option={o} searchStatus={s.status} notices={notices}>
+      {withActions && o.state === "available" && o.optionId && (
+        <>
+          <ActionButton disabled={accept.isPending} onClick={() => accept.mutate(o.optionId!)}>
+            {t("action.si-prenota")}
+          </ActionButton>
+          <ActionButton variant="secondary" disabled={decline.isPending} onClick={() => decline.mutate(o.optionId!)}>
+            {t("action.no-continua")}
+          </ActionButton>
+        </>
+      )}
+    </SearchOptionCard>
+  );
 
   if (booked || s.bookingId) {
     const first = booked && s.effectiveFirstChoiceStructureId === booked.structureId;

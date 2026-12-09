@@ -1,22 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import type { Booking } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Row } from "../../components/Row/Row";
+import { useBookingStatus } from "../../core/bookingStatus";
 import { badgeOf, rangeOf } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
 import styles from "../Page.module.css";
 import form from "./Form.module.css";
 import { activeSearchQuery, bookingsQuery } from "./queries";
-
-export function useBookingStatus() {
-  const t = useCopy();
-  return (b: Booking): string => {
-    if (b.status === "CANCELLED") return t("history.cancelled");
-    if (b.status === "CONFLICT_REPORTED") return t("history.conflict");
-    return new Date(b.endAt).getTime() < Date.now() ? t("history.done") : t("history.confirmed");
-  };
-}
 
 /** UC12: «Le tue partite». */
 export function History() {
