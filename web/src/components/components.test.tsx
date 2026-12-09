@@ -703,6 +703,23 @@ describe("CalendarCells", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Giovedì 12 novembre: tutto il giorno" }));
   });
 
+  test("Maiusc+freccia sposta il fuoco come sempre e aggiunge la cella di partenza e quella di arrivo", () => {
+    const onChange = vi.fn();
+    renderWithApp(
+      <CalendarCells columns={columns} blocks={blocks} extent={extent} selected={new Set()} onSelectionChange={onChange} selectedColumns={new Set()} onColumnToggle={noop} disabledColumns={new Set()} excludedKeys={new Set()} endedKeys={new Set([slotKey(d2, "15:00")])} onColumnCellToggle={noop} />,
+    );
+    const first = screen.getByRole("button", { name: /Gio 12 14:00–14:30/ });
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowDown", shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Gio 12 14:30–15:00/ }));
+    expect([...onChange.mock.calls[0]![0]].sort()).toEqual([slotKey(d1, "14:00"), slotKey(d1, "14:30")]);
+    // senza Maiusc non cambia nulla; la cella finita di arrivo non si aggiunge
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(screen.getByRole("button", { name: /Gio 12 14:30–15:00/ }), { key: "ArrowRight", shiftKey: true });
+    expect([...onChange.mock.calls[1]![0]]).toEqual([slotKey(d1, "14:30")]);
+  });
+
   test("un giorno intero cerchia ogni cella e ogni evento", () => {
     renderWithApp(
       <CalendarCells columns={columns} blocks={blocks} extent={extent} selected={new Set()} onSelectionChange={noop} selectedColumns={new Set([d1])} onColumnToggle={noop} disabledColumns={new Set()} excludedKeys={new Set()} endedKeys={new Set()} onColumnCellToggle={noop} />,

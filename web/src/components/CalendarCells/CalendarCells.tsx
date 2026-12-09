@@ -84,8 +84,8 @@ function hourLabels(from: number, to: number) {
 /**
  * Calendario del gestore a celle da mezz'ora (#123): sette colonne-giorno, ogni mezz'ora è un riquadro, una linea piena a ogni ora.
  * Un evento è un blocco unico sulle celle che tocca. Tastiera: su/giù tra i blocchi del giorno (da su dal primo all'intestazione),
- * destra/sinistra al giorno accanto sulla stessa riga, Home/End ai giorni estremi.
- * Trascinando (#124) si seleziona un rettangolo di giorni × mezz'ore.
+ * destra/sinistra al giorno accanto sulla stessa riga, Home/End ai giorni estremi; con Maiusc le frecce aggiungono alla selezione
+ * la cella di partenza e quella di arrivo. Trascinando (#124) si seleziona un rettangolo di giorni × mezz'ore.
  */
 export function CalendarCells({ columns, blocks, extent, selected, onSelectionChange, selectedColumns, onColumnToggle, disabledColumns, excludedKeys, endedKeys, onColumnCellToggle }: CalendarCellsProps) {
   const t = useCopy();
@@ -114,17 +114,27 @@ export function CalendarCells({ columns, blocks, extent, selected, onSelectionCh
     return null;
   };
 
+  /** Una cella che il gesto o Maiusc+frecce possono scegliere: fuori dai giorni interi e non finita. */
+  const pickable = (b: CellBlock) => !selectedColumns.has(b.day) && !endedKeys.has(b.key);
+
   const onBlockKey = (e: KeyboardEvent<HTMLElement>, col: number, i: number) => {
     const list = byDay.get(columns[col]!.id) ?? [];
     const cur = list[i]!;
+    let to: CellBlock | null = null;
     switch (e.key) {
-      case "ArrowDown": if (list[i + 1]) focus(list[i + 1]!.key); break;
-      case "ArrowUp": focus(i === 0 ? headKey(columns[col]!.id) : list[i - 1]!.key); break;
-      case "ArrowRight": { const b = across(cur, col, 1); if (b) focus(b.key); break; }
-      case "ArrowLeft": { const b = across(cur, col, -1); if (b) focus(b.key); break; }
+      case "ArrowDown": to = list[i + 1] ?? null; if (to) focus(to.key); break;
+      case "ArrowUp": to = list[i - 1] ?? null; focus(i === 0 ? headKey(columns[col]!.id) : to!.key); break;
+      case "ArrowRight": { to = across(cur, col, 1); if (to) focus(to.key); break; }
+      case "ArrowLeft": { to = across(cur, col, -1); if (to) focus(to.key); break; }
       case "Home": { const b = across(cur, -1, 1); if (b) focus(b.key); break; }
       case "End": { const b = across(cur, columns.length, -1); if (b) focus(b.key); break; }
       default: return;
+    }
+    // Maiusc+freccia: la cella di partenza e quella di arrivo si aggiungono alla selezione
+    if (e.shiftKey && e.key.startsWith("Arrow")) {
+      const next = new Set(selected);
+      for (const b of [cur, to]) if (b && pickable(b)) next.add(b.key);
+      if (next.size !== selected.size) onSelectionChange(next);
     }
     e.preventDefault();
   };

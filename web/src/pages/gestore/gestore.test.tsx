@@ -3604,7 +3604,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         await screen.findByRole("button", { name: "Gio 19 08:00–08:30 Disponibile" });
         expect(screen.getByText("Selezione: 1 h")).toBeInTheDocument();
         // fuori vista torna il suggerimento della vista
-        expect(screen.getByText("Tocca le mezz'ore da selezionare, oppure un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
+        expect(screen.getByText("Tocca le mezz'ore da selezionare, oppure un giorno per selezionarlo tutto. Per selezionarne più insieme, tieni premuto e trascina. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Precedente" }));
         expect(await dayHead("Giovedì 12 novembre")).toHaveAttribute("aria-pressed", "mixed");
         expect(screen.getByRole("button", { name: "Gio 12 08:00–08:30 Disponibile" })).toHaveAttribute("aria-pressed", "false");
@@ -4165,7 +4165,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(legend).toHaveLength(7);
       expect(legend.filter((x) => /Verificato|Affidato/.test(x ?? ""))).toEqual([]);
       expect(screen.getByText("Disponibilità dei tuoi campi.")).toBeInTheDocument();
-      expect(screen.getByText("Tocca le mezz'ore da selezionare, oppure un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
+      expect(screen.getByText("Tocca le mezz'ore da selezionare, oppure un giorno per selezionarlo tutto. Per selezionarne più insieme, tieni premuto e trascina. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.")).toBeInTheDocument();
       expect(screen.getByRole("link", { name: "Nuova ricorrenza" })).toHaveAttribute("href", "/gestore/calendario/ricorrenza");
       expect(screen.queryByText(/Affida/)).toBeNull();
     });

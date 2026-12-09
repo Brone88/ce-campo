@@ -272,7 +272,7 @@ export const app = {
   "action.conferma-chiusura": "Conferma chiusura", // TODO(copy:app)
   "action.riapri-la-struttura": "Rendi disponibile la struttura", // TODO(copy:app)
   "action.visualizza": "Visualizza", // TODO(copy:app)
-  "calendar.hintWeek": "Tocca le mezz'ore da selezionare, oppure un giorno per selezionarlo tutto. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
+  "calendar.hintWeek": "Tocca le mezz'ore da selezionare, oppure un giorno per selezionarlo tutto. Per selezionarne più insieme, tieni premuto e trascina. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
   "calendar.hintExclude": "Tocca una mezz'ora di un giorno selezionato per escluderla. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
   "result.status.closed": "Chiuso", // TODO(copy:app)
   "result.status.closedReason": "Chiuso · {reason}", // TODO(copy:app)
