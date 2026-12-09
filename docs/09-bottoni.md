@@ -139,7 +139,7 @@ poi `className`.
 
 | | `md` | `sm` | `xs` |
 |---|---|---|---|
-| Dove | app giocatore e gestore | admin: bottoni di pagina e dei modali | admin: azioni in riga di tabella e di elenco |
+| Dove | app giocatore e gestore | admin: bottoni di pagina e dei modali; chat del giocatore: collegamenti sotto la scheda fissata (`tertiary`, senza `block`, Trello #125) | admin: azioni in riga di tabella e di elenco |
 | Disegno | 46 (Tavole e vecchio foglio: 48), raggio 10 | 40, raggio 7 | 29, raggio 7 |
 | Altezza | `--height-action` (48px, invariato) | `--height-action-sm`: **40px** (nuovo token) | `--height-action-xs`: **32px** (nuovo token) **[deciso qui]** |
 | Raggio | `--radius-sm` (10px) | `--radius-xs`: **7px** (nuovo token) | `--radius-xs` (7px) |
@@ -377,10 +377,11 @@ Nell'app la taglia è `md` (predefinita, non si scrive). `primary` di oggi resta
 | `components/AccountDeletion/AccountDeletion.tsx` | 37 | `secondary danger` · md |
 | `components/AccountDeletion/AccountDeletion.tsx` | 49, 91 | `secondary` · md |
 | `components/AccountDeletion/AccountDeletion.tsx` | 52 | `primary danger` · md |
-| `core/chat/ChatView.tsx` | 165 | `tertiary` · md |
-| `core/chat/ChatView.tsx` | 168 | `primary` · md |
-| `core/chat/WidgetView.tsx` | 36 | `primary` / `secondary` / `radio` dal dato · md |
-| `core/chat/WidgetView.tsx` | 71 | `radio` · md |
+| `core/chat/ChatThread.tsx` | 78 | `tertiary` · md |
+| `core/chat/ChatThread.tsx` | 81 | `primary` · md |
+| `core/chat/PinnedStatus.tsx` | 70, 78 | `tertiary` · sm (senza `block`: «Apri la ricerca», «Visualizza prenotazione» sotto la scheda fissata, Trello #125) |
+| `core/chat/WidgetView.tsx` | 43 | `primary` / `secondary` / `radio` dal dato · md |
+| `core/chat/WidgetView.tsx` | 80 | `radio` · md |
 | `pages/admin/AdminLogin.tsx` | 89, 101 | `primary` · sm + block |
 | `pages/admin/AdminReport.tsx` | 195 | `tertiary` · sm |
 | `pages/admin/AdminStructures.tsx` | 43 | `primary` · sm |
@@ -430,8 +431,7 @@ Nell'app la taglia è `md` (predefinita, non si scrive). `primary` di oggi resta
 | `pages/player/Channels.tsx` | 57, 69, 109, 117, 168 | `primary` · md |
 | `pages/player/Channels.tsx` | 76, 118, 160 | `tertiary` · md |
 | `pages/player/History.tsx` | 53 | `primary` · md |
-| `pages/player/Home.tsx` | 40, 46, 49, 52 | `tertiary` · md |
-| `pages/player/Home.tsx` | 57, 61 | `primary` · md |
+| `pages/player/Home.tsx` | 45 | `primary` · md |
 | `pages/player/Login.tsx` | 64, 67, 98 | `tertiary` · md |
 | `pages/player/Login.tsx` | 85 | `primary` · md |
 | `pages/player/Login.tsx` | 94 | `secondary` · md |
@@ -443,9 +443,9 @@ Nell'app la taglia è `md` (predefinita, non si scrive). `primary` di oggi resta
 | `pages/player/Register.tsx` | 66 | `primary` · md |
 | `pages/player/Register.tsx` | 70 | `tertiary` · md |
 | `pages/player/SearchForm.tsx` | 184 | `primary` · md |
-| `pages/player/SearchProgress.tsx` | 103, 126, 145, 169 | `primary` · md |
-| `pages/player/SearchProgress.tsx` | 106, 127, 172 | `secondary` · md |
-| `pages/player/SearchProgress.tsx` | 160 | `tertiary` · md |
+| `pages/player/SearchProgress.tsx` | 95, 117, 136, 160 | `primary` · md |
+| `pages/player/SearchProgress.tsx` | 98, 118, 163 | `secondary` · md |
+| `pages/player/SearchProgress.tsx` | 151 | `tertiary` · md |
 | `pages/player/SearchRecap.tsx` | 158, 160, 175 | `primary` · md |
 | `pages/player/SearchRecap.tsx` | 164, 178 | `secondary` · md |
 | `pages/player/Verify.tsx` | 94, 102, 194, 220 | `primary` · md |
@@ -463,9 +463,9 @@ I 15 `secondary` e i casi particolari, uno per uno:
 | `AccountDeletion.tsx:52` «Conferma eliminazione» | `danger` | `primary` + `danger` | `124:3089`: pieno rosso |
 | `AccountDeletion.tsx:91` «Esci» | `secondary` | `secondary` | sta al posto di «Torna all’account demo» (F11), che in `124:3096` è tenue |
 | `gestore/CheckAnswer.tsx:109` «No, occupato» | `secondary` | `secondary` | `137:2867`: tenue accanto a «Sì, libero» |
-| `player/SearchProgress.tsx:106` «No, continua» | `secondary` | `secondary` | coppia sì/no (regola 2) |
-| `player/SearchProgress.tsx:127` · `player/BookingDetail.tsx:118` «Organizza un’altra partita» | `secondary` | `secondary` | seconda azione accanto alla principale |
-| `player/SearchProgress.tsx:172` · `player/SearchRecap.tsx:178` «Mantieni la ricerca attuale» | `secondary` | `secondary` | come «Mantieni account» |
+| `player/SearchProgress.tsx:98` «No, continua» | `secondary` | `secondary` | coppia sì/no (regola 2) |
+| `player/SearchProgress.tsx:118` · `player/BookingDetail.tsx:118` «Organizza un’altra partita» | `secondary` | `secondary` | seconda azione accanto alla principale |
+| `player/SearchProgress.tsx:163` · `player/SearchRecap.tsx:178` «Mantieni la ricerca attuale» | `secondary` | `secondary` | come «Mantieni account» |
 | `player/SearchRecap.tsx:164` «Modifica» | `secondary` | `secondary` | seconda azione accanto ad «Avvia» |
 | `player/BookingDetail.tsx:102` «Annulla la prenotazione» | `secondary` | `secondary` | l'altra scelta rispetto ad «Autorizza questa alternativa»: è un'azione, non un «annulla» di modulo |
 | `player/Login.tsx:94` «Continua con Google» | `secondary` | `secondary` | secondo modo di accedere |
@@ -479,7 +479,7 @@ I 15 `secondary` e i casi particolari, uno per uno:
 | `gestore/Notifications.tsx:26` «Torna alla chat» | `secondary` | `tertiary` | `137:2867` *a vista*: bianco sul fondo pagina, navigazione; non compare con la chat fissa (D41) |
 | `player/Home.tsx` 46, 49, 52 (proposte in chat) | `secondary` | `tertiary` | i suggerimenti del disegno (`71:1226`) sono chiari con bordo |
 | «Salta» (`player/Verify.tsx:226`, `gestore/Verifiche.tsx:101`), «Torna all’account» (4 usi), «Esci» delle pagine account (`player/Account.tsx:48`, `gestore/Account.tsx:87`) | `secondary` | `tertiary` | navigazione (regola 2) |
-| `core/chat/WidgetView.tsx:36` | dal dato | dal dato, **codice invariato** | `a.variant === "primary"` → `primary`, altrimenti `secondary`: le azioni non principali di un widget sono risposte alternative, quindi il tenue è giusto. Le scelte restano `radio` |
+| `core/chat/WidgetView.tsx:43` | dal dato | dal dato, **codice invariato** | `a.variant === "primary"` → `primary`, altrimenti `secondary`: le azioni non principali di un widget sono risposte alternative, quindi il tenue è giusto. Le scelte restano `radio` |
 | `gestore/Calendar.tsx` 212, 216 (chevron), 220 «Oggi» | `secondary` | `tertiary` | navigazione; la larghezza la dà la griglia `g.nav` |
 
 Tutti gli altri `secondary` di oggi diventano `tertiary` (righe nella tabella sopra).
@@ -500,7 +500,7 @@ Tutti gli altri `secondary` di oggi diventano `tertiary` (righe nella tabella so
 | `pages/gestore/Fields.tsx:163` matita | `g.iconBtn`: 44px quadrato, bordo, raggio 10 | **resta**: è già il `btn field-edit-pencil` del disegno; è quadrato, quindi prende la larghezza e non l'altezza del bottone |
 | `pages/gestore/Channels.tsx` 95, 102, 111 · `Recurring.tsx:139` | `g.chip` con `aria-pressed` | **resta**: è un interruttore, non un'azione. Raggio da rivedere, sezione 4 |
 | `admin/AdminLayout.tsx:87` «Esci» | `.logout`, voce della barra laterale | **resta**: è una voce di navigazione |
-| `core/chat/ChatView.tsx:142` «Nuova chat» · `pages/gestore/Recurring.tsx:175` · `FieldPhotoInput.tsx:79` «Rimuovi» · `pages/player/Position.tsx:141` «Usa la mia posizione» · `pages/gestore/NotificationDetail.tsx:89` | testo sottolineato o semplice | **restano** collegamenti di testo, come nel disegno («⌖ Usa la mia posizione», «‹ Torna alle notifiche») |
+| `core/chat/ChatView.tsx:91` «Nuova chat» · `pages/gestore/Recurring.tsx:175` · `FieldPhotoInput.tsx:79` «Rimuovi» · `pages/player/Position.tsx:141` «Usa la mia posizione» · `pages/gestore/NotificationDetail.tsx:89` | testo sottolineato o semplice | **restano** collegamenti di testo, come nel disegno («⌖ Usa la mia posizione», «‹ Torna alle notifiche») |
 | `Composer.tsx:44` invio · `Dialog.tsx:73` e `Toast.tsx:52` chiusura · `InfoTip.tsx:171` · `StructureCard.tsx` 55, 60 frecce | bottoni-icona tondi o nudi | **restano**: sono parte del loro componente |
 | `RadioChoice.tsx:23` · `Row.tsx:60` · `CalendarGrid.tsx:158` | scelta, riga, cella | **restano**: non sono bottoni d'azione |
 

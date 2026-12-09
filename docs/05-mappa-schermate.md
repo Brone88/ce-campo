@@ -16,6 +16,9 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 - **Route PWA:** /prenota chat + dettatura
 - **Regola:** 01 §2.2
 - **Backend:** POST /api/chat, POST /api/chat/transcribe
+- **Pratica fissata (D54, #125):** sotto l'intestazione e il menu «Chat / Modulo», fuori dall'area che scorre, la
+  barra «Chat / Stato fissato» mostra l'ultima ricerca o prenotazione di cui si è parlato (al posto del pulsante
+  «Ricerca in corso»). Le schede già mostrate nella cronologia diventano righe «Chat / Riferimento».
 
 - 01 / Una partita, due parole.
 - 02 / Detta {alAgent}
@@ -43,6 +46,9 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 - **Route PWA:** /prenota/ricerca/:id
 - **Regola:** 01 §4–5
 - **Backend:** GET /api/searches/:id, SSE /api/events
+- **In chat (D54, #125):** la ricerca attiva sta nella barra «Chat / Stato fissato» («Verifica in corso» o
+  «Disponibile, non riservato»), che si apre sulle schede vive senza pulsanti di decisione e su «Apri la ricerca»
+  (→ questa pagina); «Sì, prenota» e «No, continua» restano nel flusso, sulla scheda più recente.
 
 - 01 / Sto verificando…
 - 02 / Un’alternativa è libera
@@ -441,6 +447,12 @@ Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33,
 
 - Chat / {agentName}
 - Chat / Giocatore
+- Chat / Stato fissato (D54, #125): barra chiusa di `--height-pinned` (56px), `data-state` pending (tratteggiata) /
+  available / booked (bordo 2px) / conflict; occhiello di stato (`aria-live`), titolo su una riga con ellissi,
+  `chevron-down`; aperta, pannello fino a 55dvh con le schede vive e il collegamento «Apri la ricerca» o
+  «Visualizza prenotazione» (`tertiary` `sm`). Si chiude con il tocco, Esc o l'invio di un messaggio.
+- Chat / Riferimento (D54, #125): un pulsante per messaggio e pratica, con una riga per scheda (nome, stato di allora);
+  il tocco apre la scheda fissata o, se la pratica non è più fissata, la ricerca o la prenotazione.
 - Risultato / pending
 - Risultato / available
 - Risultato / booked

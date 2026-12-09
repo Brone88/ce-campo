@@ -195,6 +195,16 @@ Il giocatore **può sempre parlare** con l'agente: chiedere informazioni, prepar
   «Dimmi quando e dove. Ordiniamo i tuoi campi preferiti e li verifichiamo tutti insieme.», che sparisce
   appena il giocatore invia un messaggio e torna dopo «Nuova chat»; senza stato vuoto resta un h1 visibile solo
   agli screen reader, «Chat con {agentName}»; niente azioni rapide; composer «Scrivi a {agentName}…».
+  **Scheda fissata (D54, #125):** in cima alla chat, sotto intestazione e menu, c'è l'ultima pratica di cui si è
+  parlato: la ricerca attiva (anche avviata dal Modulo) oppure l'ultima prenotazione citata (non da un elenco) se
+  prenotata o con problema segnalato e futura. Barra chiusa di 56px con stato, titolo e freccia; aperta mostra le
+  schede vive senza pulsanti di decisione e il collegamento alla ricerca o alla prenotazione. Quando la pratica si
+  chiude, o un'altra diventa l'ultima, esce. Nella cronologia, per ogni scheda (`booking:<id>` o
+  `search:<id>:<struttura>`) solo l'ultima occorrenza resta intera; le precedenti, e anche l'ultima se la pratica è
+  fissata, diventano righe di riferimento con lo stato di allora («Vedi lo stato aggiornato»). Restano intere le
+  schede con pulsanti ancora usabili, quelle evento (motivo, domanda, campo di testo, conseguenze), gli elenchi di
+  due o più prenotazioni e la scheda di accesso. Le schede di prenotazione leggono lo stato da `["bookings"]`: un
+  annullamento dalla pagina si vede anche in chat. Solo il giocatore che può prenotare; la chat del gestore non cambia.
 - **UC01 · Stato 2**, giocatore non verificato: titolo «Completa il tuo accesso»; testo «Puoi parlare con
   {agentName}. Per inviare una prenotazione c…» (troncato; `TODO(copy:31:281)`); card di stato `Risultato /
   pending`; azione «Completa le verifiche»; composer «Chiedi informazioni a {agentName}…».

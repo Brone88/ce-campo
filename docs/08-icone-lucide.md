@@ -79,6 +79,7 @@ lo stesso calendario di «Calendario»). Vanno rinominati per forma:
 | `arrow-right` | `ArrowRight` | |
 | `arrow-up` | `ArrowUp` | |
 | `arrow-down` | `ArrowDown` | |
+| `chevron-down` | `ChevronDown` | barra della scheda fissata nella chat del giocatore: 20px, ruota di 180° da aperta (Trello #125, D54) |
 | `chevron-left` | `ChevronLeft` | |
 | `chevron-right` | `ChevronRight` | |
 | `selected` | `SquareCheck` | |
