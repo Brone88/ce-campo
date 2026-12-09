@@ -3,15 +3,19 @@
  * e serve sia il giocatore sia il gestore: cambia solo `variant`. La logica sta in `useChatController`, la conversazione
  * in `ChatThread` (gli stessi pezzi della chat fissa del gestore).
  */
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AppHeader } from "../../components/AppHeader/AppHeader";
 import { BottomNav } from "../../components/BottomNav/BottomNav";
 import { Composer } from "../../components/Composer/Composer";
 import { Screen } from "../../components/Screen/Screen";
 import { useCopy } from "../../lib/useCopy";
+import { useMe } from "../session";
 import { useDock, useDraftProps } from "./dockContext";
 import styles from "./Chat.module.css";
-import { ChatThread, isAccessWidget } from "./ChatThread";
+import { isAccessWidget } from "./bookingGroups";
+import { ChatThread } from "./ChatThread";
+import { PinnedStatus } from "./PinnedStatus";
+import { useBookingGroups } from "./useBookingGroups";
 import { CHAT_KEY, useChatController } from "./useChatController";
 
 export { CHAT_KEY };
@@ -64,6 +68,16 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
   const { history, messages, visiblePending, send, ready, busy, setConfirmReset } = chat;
   // con un invio in corso (anche avviato da un'altra chat, dopo un rimontaggio) la chat del gestore non è vuota
   const empty = history.isSuccess && messages.length === 0 && visiblePending.length === 0 && !(variant === "gestore" && busy);
+  // Scheda fissata e righe di riferimento: solo la chat del giocatore che può prenotare (il gestore e la chat informativa restano come sono)
+  const canBook = useMe().data?.canBook === true;
+  const booking = useBookingGroups(messages, variant === "player" && canBook);
+  const pinned = ready ? (booking?.pinned ?? null) : null;
+  const [pinnedOpen, setPinnedOpen] = useState(false);
+  // si chiude quando parte un invio (composer o pulsanti di una scheda) e quando la pratica esce dalla scheda fissata
+  useEffect(() => {
+    if (busy || !pinned) setPinnedOpen(false);
+  }, [busy, pinned]);
+  const groups = booking ? { plan: booking.plan, pinnedGroup: pinned?.group ?? null, onOpenPinned: () => setPinnedOpen(true) } : null;
   const intro_ = typeof intro === "function" ? intro({ send, empty, ready, hasAccessCard: messages.some((m) => m.widgets.some(isAccessWidget)) }) : intro;
 
   return (
@@ -80,11 +94,12 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
           }
         />
       }
+      pinned={pinned && <PinnedStatus pinned={pinned} open={pinnedOpen} onOpenChange={setPinnedOpen} />}
       composer={variant === "gestore" ? <GestoreComposer variant={composerVariant} onSubmit={send} placeholder={composerPlaceholder} /> : <Composer variant={composerVariant} onSubmit={send} placeholder={composerPlaceholder} />}
       nav={<BottomNav variant={variant} />}
       shell={variant === "gestore" ? "gestore" : undefined}
     >
-      <ChatThread chat={chat} intro={intro_} />
+      <ChatThread chat={chat} intro={intro_} groups={groups} />
     </Screen>
   );
 }

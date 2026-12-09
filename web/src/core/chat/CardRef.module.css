@@ -1,0 +1,44 @@
+/* Un pulsante per messaggio e pratica; ogni scheda è una riga. Il bordo e gli angoli sono del pulsante, le righe non li ripetono. */
+.ref {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  text-align: left;
+}
+
+.rows {
+  display: block;
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+
+.row + .row {
+  border-top: 1px solid var(--color-rule);
+}
+
+/* Il nome non si restringe oltre il 40%: è lo stato (testo libero, «Chiuso · {motivo}») a cedere per primo. */
+.name {
+  flex: 1 0 40%;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

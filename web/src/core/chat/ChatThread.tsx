@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import type { ChatMessage, ChatWidget } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
@@ -8,29 +9,62 @@ import { useCopy } from "../../lib/useCopy";
 import { useMe } from "../session";
 import styles from "./Chat.module.css";
 import type { ChatController } from "./useChatController";
+import { cardKey, isAccessWidget, pathOfGroup, planKey, type ThreadPlan } from "./bookingGroups";
+import type { ResultCardWidget } from "./buttonsUsable";
+import { CardRef } from "./CardRef";
 import { WidgetView, type ActionHandler } from "./WidgetView";
 
-/** Scheda (o pulsanti) «Completa il tuo accesso», marcata dal server. */
-export const isAccessWidget = (w: ChatWidget): boolean => (w.type === "result_card" && w.refs?.access === true) || (w.type === "actions" && w.access === true);
+/** Come la chat del giocatore mostra le pratiche (Trello #125): il piano della cronologia e la scheda fissata. Assente = ogni scheda intera. */
+export interface ThreadGroups {
+  plan: ThreadPlan;
+  /** Il gruppo della scheda fissata, se c'è. */
+  pinnedGroup: string | null;
+  onOpenPinned: () => void;
+}
 
-function MessageView({ message, onAction, disabled }: { message: ChatMessage; onAction: ActionHandler; disabled: boolean }) {
+type Block = { kind: "widget"; widget: ChatWidget; index: number } | { kind: "ref"; group: string; index: number; widgets: ResultCardWidget[] };
+
+function MessageView({ message, onAction, disabled, groups }: { message: ChatMessage; onAction: ActionHandler; disabled: boolean; groups: ThreadGroups | null }) {
+  const t = useCopy();
+  const navigate = useNavigate();
   const canBook = useMe().data?.canBook === true;
   if (message.role === "user") return message.text ? <ChatBubble from="player">{message.text}</ChatBubble> : null;
   // la scheda «Completa il tuo accesso» sparisce appena le verifiche sono complete; il testo del messaggio resta
-  const widgets = canBook ? message.widgets.filter((w) => !isAccessWidget(w)) : message.widgets;
-  if (!message.text && widgets.length === 0) return null;
+  const entries = message.widgets.map((widget, index) => ({ widget, index })).filter((e) => !canBook || !isAccessWidget(e.widget));
+  if (!message.text && entries.length === 0) return null;
+  // le schede già mostrate altrove diventano righe di riferimento; quelle di fila della stessa pratica, un solo pulsante
+  const blocks: Block[] = [];
+  for (const { widget, index } of entries) {
+    const group = groups?.plan.groups.get(planKey(message, index));
+    if (groups && widget.type === "result_card" && group && groups.plan.plans.get(planKey(message, index)) === "ref") {
+      const last = blocks[blocks.length - 1];
+      if (last?.kind === "ref" && last.group === group) last.widgets.push(widget);
+      else blocks.push({ kind: "ref", group, index, widgets: [widget] });
+    } else blocks.push({ kind: "widget", widget, index });
+  }
+  const open = (group: string) => {
+    if (group === groups?.pinnedGroup) groups.onOpenPinned();
+    else {
+      const path = pathOfGroup(group);
+      if (path) navigate(path);
+    }
+  };
   return (
     <div className={styles.message}>
       {message.text && <ChatBubble from="agent">{message.text}</ChatBubble>}
-      {widgets.map((w, i) => (
-        <WidgetView key={i} widget={w} onAction={onAction} disabled={disabled} />
-      ))}
+      {blocks.map((b) =>
+        b.kind === "ref" ? (
+          <CardRef key={`ref-${b.index}`} rows={b.widgets.map((w) => ({ title: w.title, status: w.statusLabel ?? t(`result.status.${w.state}`) }))} onOpen={() => open(b.group)} />
+        ) : (
+          <WidgetView key={cardKey(b.widget) ? `${cardKey(b.widget)}#${b.index}` : b.index} widget={b.widget} onAction={onAction} disabled={disabled} liveBooking={groups !== null} />
+        ),
+      )}
     </div>
   );
 }
 
 /** Dialog «Nuova chat», introduzione, conversazione e segnaposto di fondo: stessi pezzi per la chat intera e per quella fissa. */
-export function ChatThread({ chat, intro }: { chat: ChatController; intro?: ReactNode }) {
+export function ChatThread({ chat, intro, groups = null }: { chat: ChatController; intro?: ReactNode; groups?: ThreadGroups | null }) {
   const t = useCopy();
   const { history, messages, visiblePending, onAction, reset, confirmReset, setConfirmReset, ready, busy, endRef } = chat;
   return (
@@ -57,7 +91,7 @@ export function ChatThread({ chat, intro }: { chat: ChatController; intro?: Reac
         {/* La cronologia aspetta `ready`; ciò che il giocatore scrive (bolla in invio, «sta scrivendo») si vede subito. */}
         {ready && history.isError && <p className={styles.pending}>{t("chat.loadError")}</p>}
         {ready && messages.map((m) => (
-          <MessageView key={m.id} message={m} onAction={onAction} disabled={busy} />
+          <MessageView key={m.id} message={m} onAction={onAction} disabled={busy} groups={groups} />
         ))}
         {visiblePending.map((p) => (
           <ChatBubble key={p.id} from="player">

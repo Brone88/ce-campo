@@ -18,11 +18,16 @@ import { rowLead } from "../../components/FieldVisual/rowLead";
 import { dayOf, euro, priceRange, rangeOf, timeOf } from "../format";
 import { relevantNotices, useStructureNotices } from "../notices";
 import { chatStateOf, optionFieldLabel, optionOutcomeLabel, optionProgressLabel } from "../searchOption";
-import { useLiveSearchOption } from "./useLiveSearchOption";
+import { useQuery } from "@tanstack/react-query";
+import { bookingsQuery } from "../../pages/player/queries";
+import { bookingStateOf } from "../bookingStatus";
+import { isEventCard } from "./bookingGroups";
+import { buttonsUsable, type LiveCardState, type ResultCardWidget } from "./buttonsUsable";
+import { useLiveSearchOption, type Refs } from "./useLiveSearchOption";
 import styles from "./Chat.module.css";
 
-/** `refs`: i riferimenti della scheda che ha il pulsante (oggi solo `eventId`, per «Vedi evento»). */
-export type ActionHandler = (action: ChatAction, input?: ChatActionInput, refs?: { eventId?: string }) => void;
+/** `refs`: i riferimenti della scheda che ha il pulsante (`eventId` per «Vedi evento»; le schede di ricerca e di prenotazione portano anche gli id della pratica). */
+export type ActionHandler = (action: ChatAction, input?: ChatActionInput, refs?: Refs) => void;
 
 interface ActionListProps {
   actions: ChatAction[];
@@ -59,6 +64,8 @@ interface WidgetViewProps {
   onAction: ActionHandler;
   /** Le azioni dei messaggi passati non sono più eseguibili finché c'è una richiesta in corso. */
   disabled?: boolean;
+  /** Solo la chat del giocatore: le schede di prenotazione leggono lo stato da `["bookings"]` (un annullamento si vede anche qui). */
+  liveBooking?: boolean;
 }
 
 function IntervalPicker({ widget, onAction, disabled }: WidgetViewProps & { widget: Extract<ChatWidget, { type: "interval_picker" }> }) {
@@ -170,27 +177,29 @@ function SearchConfirm({ widget, onAction, disabled }: WidgetViewProps & { widge
   );
 }
 
-type ResultCardWidget = Extract<ChatWidget, { type: "result_card" }>;
-
 /**
  * Scheda di risultato. Quelle di una ricerca (`refs.searchId`) si ridisegnano dallo stato attuale: stato, campo e prezzo
  * vengono dalla ricerca viva. I pulsanti salvati restano solo finché lo stato è quello in cui sono stati offerti: dopo
  * sono vecchi (i nuovi arrivano col messaggio dell'avviso). Senza dati vivi si mostra la scheda salvata.
  */
-function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widget: ResultCardWidget }) {
+function ResultCardView({ widget, onAction, disabled, liveBooking }: WidgetViewProps & { widget: ResultCardWidget }) {
   const t = useCopy();
   // il motivo scritto nella scheda di chiusura: parte dal motivo già dato in chat e viaggia con il tocco del pulsante
   const [note, setNote] = useState(widget.noteInput?.value ?? "");
   const live = useLiveSearchOption(widget.refs);
+  // la scheda di una prenotazione (non una scheda evento) segue la prenotazione; il gestore e le schede evento restano com'erano
+  const wantsBooking = liveBooking === true && Boolean(widget.refs?.bookingId) && !isEventCard(widget);
+  const bookings = useQuery(bookingsQuery(wantsBooking)).data;
+  const booking = wantsBooking ? bookings?.find((b) => b.id === widget.refs?.bookingId) : undefined;
   const structureId = widget.refs?.structureId;
   // la scheda di una prenotazione finita non mostra più avvisi; le altre dipendono dallo stato (anche quello vivo)
   const ended = widget.endsAt !== undefined && Date.parse(widget.endsAt) <= Date.now();
-  const showsNotices = NOTICE_STATES.has(live ? chatStateOf(live.option, live.status) : widget.state) && !ended;
+  const showsNotices = NOTICE_STATES.has(live ? chatStateOf(live.option, live.status) : booking ? bookingStateOf(booking) : widget.state) && !ended;
   const { byStructure } = useStructureNotices([structureId], { enabled: showsNotices });
   const fieldIds = live ? (live.option.fieldId ? [live.option.fieldId] : live.option.fieldIds) : widget.refs?.fieldId ? [widget.refs.fieldId] : null;
   const notices = structureId && showsNotices ? relevantNotices(byStructure[structureId], fieldIds) : [];
   let card = widget;
-  let showActions = true;
+  let liveState: LiveCardState | undefined;
   let progress: string | undefined;
   let statusLabel = widget.statusLabel;
   if (live) {
@@ -208,10 +217,16 @@ function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widg
       details: slot.length || range.length ? [...slot, ...range] : undefined,
       alternative: option.alternativeTo ? t("progress.alternativeTime", { requestedTime: timeOf(option.alternativeTo) }) : undefined,
     };
-    showActions = state === widget.state && (!widget.refs?.optionId || option.optionId === widget.refs.optionId);
+    liveState = { state, optionId: option.optionId };
     progress = optionProgressLabel(option, status, t);
     // l'etichetta viene solo dall'opzione dal vivo: quella salvata nella scheda («Chiuso») sopravvivrebbe a una riapertura
     statusLabel = state === "unavailable" ? optionOutcomeLabel(option, t) : undefined;
+  } else if (booking) {
+    const state = bookingStateOf(booking);
+    card = { ...widget, state };
+    liveState = { state };
+    // «Annullata» viene dalla prenotazione viva: quella salvata nella scheda sopravvivrebbe a un cambio di stato
+    statusLabel = booking.status === "CANCELLED" ? t("history.cancelled") : undefined;
   }
   return (
     <ResultCard
@@ -241,18 +256,18 @@ function ResultCardView({ widget, onAction, disabled }: WidgetViewProps & { widg
       visual={card.visual}
       notices={notices}
     >
-      {showActions && card.actions && card.actions.length > 0 && <ActionList actions={card.actions} onAction={(a, i) => onAction(a, i, widget.refs)} input={card.noteInput ? { note } : undefined} disabled={disabled} />}
+      {buttonsUsable(widget, liveState) && card.actions && <ActionList actions={card.actions} onAction={(a, i) => onAction(a, i, widget.refs)} input={card.noteInput ? { note } : undefined} disabled={disabled} />}
     </ResultCard>
   );
 }
 
-export function WidgetView({ widget, onAction, disabled }: WidgetViewProps) {
+export function WidgetView({ widget, onAction, disabled, liveBooking }: WidgetViewProps) {
   switch (widget.type) {
     case "actions":
       return <ActionList actions={widget.actions} onAction={onAction} disabled={disabled} />;
 
     case "result_card":
-      return <ResultCardView widget={widget} onAction={onAction} disabled={disabled} />;
+      return <ResultCardView widget={widget} onAction={onAction} disabled={disabled} liveBooking={liveBooking} />;
 
     case "recap":
       return (
