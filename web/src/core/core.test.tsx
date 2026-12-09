@@ -653,6 +653,14 @@ describe("Scheda fissata (#125)", () => {
     main.scrollTop = 300;
     callbacks.forEach((cb) => cb());
     expect(main.scrollTop).toBe(1000);
+    // il contenuto cresce di 44px nello stesso frame dello scroll al vecchio fondo: scrollTop non è sceso, si resta in fondo
+    main.scrollTop = 500;
+    fireEvent.scroll(main);
+    Object.defineProperty(main, "scrollHeight", { configurable: true, value: 1044 });
+    fireEvent.scroll(main);
+    callbacks.forEach((cb) => cb());
+    expect(main.scrollTop).toBe(1044);
+    Object.defineProperty(main, "scrollHeight", { configurable: true, value: 1000 });
     // risalito di 400px: lo scorrimento non salta in fondo
     main.scrollTop = 100;
     fireEvent.scroll(main);

@@ -87,7 +87,15 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
     const box = end?.parentElement;
     const thread = end?.previousElementSibling;
     if (!box || !thread) return;
-    const onScroll = () => void (atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40);
+    // Si lascia il fondo solo scorrendo verso l'alto: uno scroll programmatico che arriva nello stesso frame in cui il
+    // contenuto cresce legge già la nuova altezza e sembrerebbe «non in fondo», ma scrollTop non è sceso.
+    let lastTop = box.scrollTop;
+    const onScroll = () => {
+      const gap = box.scrollHeight - box.scrollTop - box.clientHeight;
+      if (gap < 40) atBottom.current = true;
+      else if (box.scrollTop < lastTop) atBottom.current = false;
+      lastTop = box.scrollTop;
+    };
     const observer = new ResizeObserver(() => {
       if (atBottom.current) box.scrollTop = box.scrollHeight;
     });
