@@ -1,0 +1,149 @@
+/**
+ * Pratiche della chat del giocatore (Trello #125, D54): la stessa ricerca o prenotazione compare in più messaggi.
+ * Qui, senza React, si decide quale scheda resta intera, quali diventano righe di riferimento e quale pratica sta
+ * nella scheda fissata. Chiave di una scheda: `booking:<id>`, altrimenti `search:<searchId>:<structureId>`.
+ * Gruppo (la pratica): `booking:<id>` per una prenotazione o per l'opzione prenotata di una ricerca, altrimenti `search:<searchId>`.
+ */
+import type { ChatMessage, ChatWidget } from "@cecampo/shared";
+import { buttonsUsable, type LiveCardState, type ResultCardWidget } from "./buttonsUsable";
+
+export type CardPlan = "card" | "ref";
+
+const isResultCard = (w: ChatWidget): w is ResultCardWidget => w.type === "result_card";
+
+/** Scheda «Completa il tuo accesso», marcata dal server. */
+export const isAccessWidget = (w: ChatWidget): boolean => (w.type === "result_card" && w.refs?.access === true) || (w.type === "actions" && w.access === true);
+
+/** Schede evento (domanda, motivo, campo di testo, righe, conseguenze, aspetto proprio): restano sempre intere. */
+export const isEventCard = (w: ResultCardWidget): boolean => Boolean(w.note || w.question || w.noteInput || w.lines || w.impact || w.look);
+
+/** Un elenco di prenotazioni (≥2 schede di prenotazione nello stesso messaggio): resta intero e non fissa nulla. */
+export function isListing(m: ChatMessage): boolean {
+  return m.widgets.filter((w) => isResultCard(w) && w.refs?.bookingId && !w.refs.searchId).length >= 2;
+}
+
+export function cardKey(w: ChatWidget): string | null {
+  if (!isResultCard(w)) return null;
+  if (w.refs?.bookingId) return `booking:${w.refs.bookingId}`;
+  if (w.refs?.searchId && w.refs.structureId) return `search:${w.refs.searchId}:${w.refs.structureId}`;
+  return null;
+}
+
+/** `bookingOf`: la prenotazione di una ricerca, solo per la sua opzione prenotata (dallo stato vivo della ricerca). */
+export type BookingOfOption = (searchId: string, structureId: string | undefined) => string | undefined;
+
+export function groupOf(w: ChatWidget, bookingOf: BookingOfOption): string | null {
+  if (!isResultCard(w) || !w.refs) return null;
+  if (w.refs.bookingId) return `booking:${w.refs.bookingId}`;
+  if (!w.refs.searchId) return null;
+  const booking = bookingOf(w.refs.searchId, w.refs.structureId);
+  return booking ? `booking:${booking}` : `search:${w.refs.searchId}`;
+}
+
+/** Il percorso della pratica quando la scheda fissata non è più lei. */
+export function pathOfGroup(group: string): string | null {
+  if (group.startsWith("booking:")) return `/storico/${group.slice("booking:".length)}`;
+  if (group.startsWith("search:")) return `/prenota/ricerca/${group.slice("search:".length)}`;
+  return null;
+}
+
+export const planKey = (m: ChatMessage, index: number): string => `${m.id}#${index}`;
+
+export interface ThreadPlan {
+  /** Per ogni widget (chiave `planKey`): scheda intera o riga di riferimento. */
+  plans: ReadonlyMap<string, CardPlan>;
+  /** Il gruppo di ogni scheda con una chiave (`planKey`). */
+  groups: ReadonlyMap<string, string>;
+}
+
+export interface PlanContext {
+  bookingOf: BookingOfOption;
+  /** Il gruppo della scheda fissata, se c'è. */
+  pinned: string | null;
+  /** Lo stato vivo di ciò che la scheda mostra, se si conosce. */
+  live: (w: ResultCardWidget) => LiveCardState | undefined;
+}
+
+/** Se una scheda può diventare riferimento: ha una chiave, non è una scheda evento, di accesso o di un elenco. */
+function compactable(m: ChatMessage, w: ChatWidget): w is ResultCardWidget {
+  return isResultCard(w) && !isAccessWidget(w) && !isEventCard(w) && !isListing(m) && cardKey(w) !== null;
+}
+
+/**
+ * Per ogni chiave solo l'ultima occorrenza è primaria; le altre sono riferimenti. Se il gruppo è fissato anche la
+ * primaria è un riferimento, salvo pulsanti ancora usabili. Il resto resta sempre intero.
+ */
+export function planThread(messages: readonly ChatMessage[], ctx: PlanContext): ThreadPlan {
+  const plans = new Map<string, CardPlan>();
+  const groups = new Map<string, string>();
+  const seen = new Set<string>();
+  for (let mi = messages.length - 1; mi >= 0; mi--) {
+    const m = messages[mi]!;
+    if (m.role === "user") continue;
+    for (let i = m.widgets.length - 1; i >= 0; i--) {
+      const w = m.widgets[i]!;
+      const k = planKey(m, i);
+      if (!compactable(m, w)) {
+        plans.set(k, "card");
+        continue;
+      }
+      const key = cardKey(w)!;
+      const group = groupOf(w, ctx.bookingOf);
+      if (group) groups.set(k, group);
+      if (seen.has(key)) {
+        plans.set(k, "ref");
+        continue;
+      }
+      seen.add(key);
+      plans.set(k, group !== null && group === ctx.pinned && !buttonsUsable(w, ctx.live(w)) ? "ref" : "card");
+    }
+  }
+  return { plans, groups };
+}
+
+/** L'ultima pratica di cui si è parlato in chat (non da un elenco, non la scheda di accesso) e il momento del messaggio. */
+export function lastPractice(messages: readonly ChatMessage[], bookingOf: BookingOfOption): { group: string; at: string } | null {
+  for (let mi = messages.length - 1; mi >= 0; mi--) {
+    const m = messages[mi]!;
+    if (m.role === "user" || isListing(m)) continue;
+    for (let i = m.widgets.length - 1; i >= 0; i--) {
+      const w = m.widgets[i]!;
+      if (isAccessWidget(w)) continue;
+      const group = groupOf(w, bookingOf);
+      if (group) return { group, at: m.createdAt };
+    }
+  }
+  return null;
+}
+
+export type Pinned = { kind: "search"; id: string; group: string } | { kind: "booking"; id: string; group: string };
+
+const ACTIVE_STATUSES: ReadonlySet<string> = new Set(["SEARCHING", "OPTIONS_AVAILABLE"]);
+
+export interface PinnedInput {
+  last: { group: string; at: string } | null;
+  /** La ricerca attiva del giocatore, anche avviata dal Modulo. */
+  active: { id: string; createdAt: string } | null;
+  /** Lo stato di una ricerca, se si conosce. */
+  searchStatus: (id: string) => string | undefined;
+  /** Una prenotazione, se si conosce. */
+  booking: (id: string) => { status: string; endAt: string } | undefined;
+  now: number;
+}
+
+/**
+ * Solo l'ultima pratica di cui si è parlato: la ricerca attiva (se più recente dell'ultima citata in chat, o se è lei),
+ * oppure la prenotazione citata se prenotata o con problema segnalato e futura. Chiusa, annullata o finita: nessuna.
+ */
+export function pickPinned({ last, active, searchStatus, booking, now }: PinnedInput): Pinned | null {
+  if (active && (!last || last.group === `search:${active.id}` || active.createdAt > last.at)) return { kind: "search", id: active.id, group: `search:${active.id}` };
+  if (!last) return null;
+  if (last.group.startsWith("search:")) {
+    const id = last.group.slice("search:".length);
+    const status = searchStatus(id);
+    return status && ACTIVE_STATUSES.has(status) ? { kind: "search", id, group: last.group } : null;
+  }
+  const id = last.group.slice("booking:".length);
+  const b = booking(id);
+  return b && (b.status === "BOOKED" || b.status === "CONFLICT_REPORTED") && Date.parse(b.endAt) > now ? { kind: "booking", id, group: last.group } : null;
+}

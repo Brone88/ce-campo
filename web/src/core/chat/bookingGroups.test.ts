@@ -1,0 +1,163 @@
+import { describe, expect, test } from "vitest";
+import type { ChatMessage, ChatWidget } from "@cecampo/shared";
+import { cardKey, groupOf, isEventCard, lastPractice, pathOfGroup, pickPinned, planKey, planThread, type PlanContext } from "./bookingGroups";
+import type { ResultCardWidget } from "./buttonsUsable";
+
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const S1 = uuid(10);
+const S2 = uuid(11);
+const ST_A = uuid(40);
+const ST_B = uuid(41);
+const BK = uuid(50);
+
+const option = (searchId: string, structureId: string, over: Partial<ResultCardWidget> = {}): ResultCardWidget => ({
+  type: "result_card",
+  state: "pending",
+  title: "Struttura",
+  refs: { searchId, structureId },
+  ...over,
+});
+const booking = (bookingId: string, over: Partial<ResultCardWidget> = {}): ResultCardWidget => ({ type: "result_card", state: "booked", title: "Struttura · Campo 1", refs: { bookingId }, ...over });
+const act = { id: "y", label: "Sì, prenota", variant: "primary" as const, action: { type: "command" as const, command: "option_accept" as const } };
+
+let n = 100;
+const msg = (widgets: ChatWidget[], over: Partial<ChatMessage> = {}): ChatMessage => ({ id: uuid(n++), role: "assistant", text: null, widgets, createdAt: `2026-12-09T10:${String(n % 60).padStart(2, "0")}:00.000Z`, ...over });
+
+const ctx = (over: Partial<PlanContext> = {}): PlanContext => ({ bookingOf: () => undefined, pinned: null, live: () => undefined, ...over });
+const planOf = (messages: ChatMessage[], c: PlanContext = ctx()) => {
+  const { plans } = planThread(messages, c);
+  return messages.map((m) => m.widgets.map((_, i) => plans.get(planKey(m, i))));
+};
+
+describe("chiavi e gruppi", () => {
+  test("prenotazione: booking:<id>; ricerca: search:<id>:<struttura>; senza riferimenti nessuna chiave", () => {
+    expect(cardKey(booking(BK))).toBe(`booking:${BK}`);
+    expect(cardKey(option(S1, ST_A))).toBe(`search:${S1}:${ST_A}`);
+    expect(cardKey({ type: "result_card", state: "pending", title: "x" })).toBeNull();
+    expect(cardKey({ type: "actions", actions: [] })).toBeNull();
+  });
+
+  test("l'opzione prenotata di una ricerca con prenotazione sta nel gruppo della prenotazione; le altre no", () => {
+    const bookingOf = (s: string, st: string | undefined) => (s === S1 && st === ST_A ? BK : undefined);
+    expect(groupOf(option(S1, ST_A), bookingOf)).toBe(`booking:${BK}`);
+    expect(groupOf(option(S1, ST_B), bookingOf)).toBe(`search:${S1}`);
+    expect(groupOf(booking(BK), bookingOf)).toBe(`booking:${BK}`);
+  });
+
+  test("percorso del gruppo", () => {
+    expect(pathOfGroup(`booking:${BK}`)).toBe(`/storico/${BK}`);
+    expect(pathOfGroup(`search:${S1}`)).toBe(`/prenota/ricerca/${S1}`);
+  });
+
+  test("schede evento: domanda, motivo, campo di testo, righe, conseguenze, aspetto", () => {
+    expect(isEventCard(option(S1, ST_A))).toBe(false);
+    for (const over of [{ note: "x" }, { question: "x" }, { noteInput: { label: "x", maxLength: 10 } }, { lines: ["x"] }, { impact: { title: "x" } }, { look: "closed" as const }]) {
+      expect(isEventCard(option(S1, ST_A, over))).toBe(true);
+    }
+  });
+});
+
+describe("planThread", () => {
+  test("tre emissioni della stessa ricerca: una sola primaria, l'ultima", () => {
+    const messages = [msg([option(S1, ST_A)]), msg([option(S1, ST_A)]), msg([option(S1, ST_A)])];
+    expect(planOf(messages)).toEqual([["ref"], ["ref"], ["card"]]);
+  });
+
+  test("strutture diverse della stessa ricerca restano ciascuna primaria", () => {
+    const messages = [msg([option(S1, ST_A), option(S1, ST_B)]), msg([option(S1, ST_A), option(S1, ST_B)])];
+    expect(planOf(messages)).toEqual([
+      ["ref", "ref"],
+      ["card", "card"],
+    ]);
+  });
+
+  test("ricerca attiva (gruppo fissato): tutte riferimenti, tranne la scheda con pulsanti usabili", () => {
+    const withButtons = option(S1, ST_A, { state: "available", actions: [act] });
+    const messages = [msg([option(S1, ST_A)]), msg([option(S1, ST_B)]), msg([withButtons])];
+    const usable = ctx({ pinned: `search:${S1}`, live: () => ({ state: "available" }) });
+    expect(planOf(messages, usable)).toEqual([["ref"], ["ref"], ["card"]]);
+    // pulsanti non più usabili (stato vivo diverso): anche l'ultima diventa riferimento
+    const stale = ctx({ pinned: `search:${S1}`, live: () => ({ state: "booked" }) });
+    expect(planOf(messages, stale)).toEqual([["ref"], ["ref"], ["ref"]]);
+  });
+
+  test("ricerca chiusa (gruppo non fissato): l'ultima resta scheda, le precedenti sono riferimenti", () => {
+    const messages = [msg([option(S1, ST_A)]), msg([option(S1, ST_A, { state: "unavailable" })])];
+    expect(planOf(messages)).toEqual([["ref"], ["card"]]);
+  });
+
+  test("opzione prenotata e scheda di prenotazione: stesso gruppo, fissato insieme", () => {
+    const bookingOf = (s: string, st: string | undefined) => (s === S1 && st === ST_A ? BK : undefined);
+    const messages = [msg([option(S1, ST_A, { state: "booked" })]), msg([booking(BK)])];
+    const { groups, plans } = planThread(messages, ctx({ bookingOf, pinned: `booking:${BK}` }));
+    expect(groups.get(planKey(messages[0]!, 0))).toBe(`booking:${BK}`);
+    expect(groups.get(planKey(messages[1]!, 0))).toBe(`booking:${BK}`);
+    expect([...plans.values()]).toEqual(["ref", "ref"]);
+  });
+
+  test("elenco di 2 o più prenotazioni: intatto, non conta come occorrenza", () => {
+    const list = msg([booking(BK), booking(uuid(51))]);
+    const single = msg([booking(BK)]);
+    expect(planOf([single, list, single], ctx({ pinned: `booking:${BK}` }))).toEqual([["ref"], ["card", "card"], ["ref"]]);
+    expect(lastPractice([list], () => undefined)).toBeNull();
+  });
+
+  test("schede evento, accesso e senza riferimenti: sempre intere", () => {
+    const event = option(S1, ST_A, { question: "Vuoi che cerchi un altro campo?" });
+    const access = option(S1, ST_A, { refs: { access: true } });
+    const plain: ResultCardWidget = { type: "result_card", state: "pending", title: "x" };
+    const messages = [msg([option(S1, ST_A)]), msg([event]), msg([access]), msg([plain]), msg([option(S1, ST_A)])];
+    expect(planOf(messages, ctx({ pinned: `search:${S1}` }))).toEqual([["ref"], ["card"], ["card"], ["card"], ["ref"]]);
+  });
+
+  test("widget che non sono schede e messaggi del giocatore: sempre interi", () => {
+    const user = msg([], { role: "user", text: "ciao" });
+    const info: ChatWidget = { type: "info", text: "x" };
+    expect(planOf([user, msg([info, option(S1, ST_A)])])).toEqual([[], ["card", "card"]]);
+  });
+});
+
+describe("pickPinned", () => {
+  const now = Date.parse("2026-12-09T12:00:00.000Z");
+  const base = { searchStatus: () => undefined, booking: () => undefined, now };
+
+  test("senza nulla: nessuna scheda fissata", () => {
+    expect(pickPinned({ ...base, last: null, active: null })).toBeNull();
+  });
+
+  test("ricerca attiva avviata dal Modulo (mai citata in chat) o più recente dell'ultima pratica", () => {
+    const active = { id: S1, createdAt: "2026-12-09T11:00:00.000Z" };
+    expect(pickPinned({ ...base, last: null, active })?.group).toBe(`search:${S1}`);
+    expect(pickPinned({ ...base, last: { group: `booking:${BK}`, at: "2026-12-09T10:00:00.000Z" }, active })?.group).toBe(`search:${S1}`);
+  });
+
+  test("solo l'ultima pratica: una prenotazione citata dopo la ricerca attiva prende il posto", () => {
+    const active = { id: S1, createdAt: "2026-12-09T09:00:00.000Z" };
+    const booked = { status: "BOOKED", endAt: "2026-12-10T12:00:00.000Z" };
+    const p = pickPinned({ ...base, last: { group: `booking:${BK}`, at: "2026-12-09T10:00:00.000Z" }, active, booking: () => booked });
+    expect(p).toEqual({ kind: "booking", id: BK, group: `booking:${BK}` });
+  });
+
+  test("prenotazione annullata, finita o sconosciuta: nessuna; con problema segnalato e futura: sì", () => {
+    const last = { group: `booking:${BK}`, at: "2026-12-09T10:00:00.000Z" };
+    expect(pickPinned({ ...base, last, active: null, booking: () => ({ status: "CANCELLED", endAt: "2026-12-10T12:00:00.000Z" }) })).toBeNull();
+    expect(pickPinned({ ...base, last, active: null, booking: () => ({ status: "BOOKED", endAt: "2026-12-08T12:00:00.000Z" }) })).toBeNull();
+    expect(pickPinned({ ...base, last, active: null })).toBeNull();
+    expect(pickPinned({ ...base, last, active: null, booking: () => ({ status: "CONFLICT_REPORTED", endAt: "2026-12-10T12:00:00.000Z" }) })?.kind).toBe("booking");
+  });
+
+  test("ricerca citata in chat: fissata solo se ancora attiva", () => {
+    const last = { group: `search:${S2}`, at: "2026-12-09T10:00:00.000Z" };
+    expect(pickPinned({ ...base, last, active: null, searchStatus: () => "OPTIONS_AVAILABLE" })?.group).toBe(`search:${S2}`);
+    expect(pickPinned({ ...base, last, active: null, searchStatus: () => "NO_AVAILABILITY" })).toBeNull();
+    expect(pickPinned({ ...base, last, active: null })).toBeNull();
+  });
+});
+
+describe("lastPractice", () => {
+  test("l'ultima scheda con un gruppo, saltando accesso e messaggi del giocatore", () => {
+    const messages = [msg([booking(BK)]), msg([option(S1, ST_A, { refs: { access: true } })]), msg([], { role: "user", text: "ok" })];
+    expect(lastPractice(messages, () => undefined)?.group).toBe(`booking:${BK}`);
+    expect(lastPractice([], () => undefined)).toBeNull();
+  });
+});
