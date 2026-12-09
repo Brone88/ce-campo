@@ -637,7 +637,7 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         // template `richiesta_spostamento_giocatore_nota` (bottoni «Sì, va bene» / «No, resta così» finché la chiave `moveRequestPlayer` è elencata;
         // env vuota: nessun template, mai quello del gestore, messaggio di sessione): codice, richiedente, campo, orario attuale, nuovo orario, messaggio («nessuna» se manca).
         // Il corpo e' fisso: il nuovo campo e il nuovo prezzo viaggiano nel parametro del nuovo orario
-        // con `cancel`: template `richiesta_spostamento_annulla` («Sì, va bene» / «No, annulla»), stessi parametri; senza la sua env il dispatcher usa quello di sopra
+        // con `cancel`: template `richiesta_spostamento_giocatore_annulla` («Sì, va bene» / «No, annulla»), stessi parametri; senza la sua env il dispatcher usa quello di sopra
         waTemplate: {
           key: cancel ? "moveRequestPlayerCancel" : "moveRequestPlayer",
           bodyParams: [...[code, who, place, slot, [toSlot, newField, priceLine && `prezzo ${priceLine}`].filter(Boolean).join(" · ")].map(param), noteParam(note)],
