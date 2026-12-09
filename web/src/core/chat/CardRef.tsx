@@ -1,4 +1,5 @@
 import { useCopy } from "../../lib/useCopy";
+import chat from "./Chat.module.css";
 import styles from "./CardRef.module.css";
 
 export interface CardRefRow {
@@ -27,7 +28,7 @@ export function CardRef({ rows, onOpen }: CardRefProps) {
           </span>
         ))}
       </span>
-      <span className={styles.srOnly}>{t("chat.ref.open")}</span>
+      <span className={chat.srOnly}>{t("chat.ref.open")}</span>
     </button>
   );
 }

@@ -43,6 +43,7 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
     active: active ? { id: active.id, createdAt: active.createdAt } : null,
     searchStatus: (id) => searches.get(id)?.status,
     booking: (id) => bookingById.get(id),
+    bookingsLoaded: bookings !== undefined,
     now: Date.now(),
   });
   let pinned: PinnedData | null = null;

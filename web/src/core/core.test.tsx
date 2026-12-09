@@ -632,6 +632,13 @@ describe("Scheda fissata (#125)", () => {
     expect(within(ref).queryByText("Non disponibile")).toBeNull();
   });
 
+  test("prenotazione annullata dalla struttura: l'etichetta salvata resta se lo stato è lo stesso", async () => {
+    const widget: ChatWidget = { type: "result_card", state: "unavailable", statusLabel: "Annullata dalla struttura", title: "Sporting Club · Campo 5", subtitle: "x", refs: { bookingId: uuid(50), structureId: uuid(40) }, endsAt: future(25) };
+    setup([message(1, [widget])], { bookings: () => [bookingView({ status: "CANCELLED" })], active: false });
+    expect(await screen.findByText("Annullata dalla struttura")).toBeInTheDocument();
+    expect(screen.queryByText("Annullata")).toBeNull();
+  });
+
   test("la scheda fissata si apre anche mentre un invio è in corso (chiude solo all'avvio dell'invio)", async () => {
     setup([message(1, [optionCard()])]);
     fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
@@ -696,7 +703,7 @@ describe("Scheda fissata (#125)", () => {
     expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "y" }), undefined, (w as Extract<ChatWidget, { type: "result_card" }>).refs);
   });
 
-  test("senza canBook o per il gestore non c'è scheda fissata né righe", async () => {
+  test("senza canBook non c'è scheda fissata né righe", async () => {
     stubFetch((url) => {
       if (url.endsWith("/api/me")) return { ...me, canBook: false };
       if (url.includes("/api/chat/history")) return { messages: [message(1, [optionCard()]), message(2, [optionCard()])], nextBefore: null };

@@ -140,7 +140,7 @@ describe("planThread", () => {
 
 describe("pickPinned", () => {
   const now = Date.parse("2026-12-09T12:00:00.000Z");
-  const base = { searchStatus: () => undefined, booking: () => undefined, now };
+  const base = { searchStatus: () => undefined, booking: () => undefined, bookingsLoaded: true, now };
 
   test("senza nulla: nessuna scheda fissata", () => {
     expect(pickPinned({ ...base, last: null, active: null })).toBeNull();
@@ -175,6 +175,13 @@ describe("pickPinned", () => {
     expect(pickPinned({ ...base, last: { group: `search:${S2}`, at: last.at }, active, searchStatus: () => "NO_AVAILABILITY" })?.group).toBe(`search:${S1}`);
     expect(pickPinned({ ...base, last, active, booking: () => ({ status: "BOOKED", endAt: "2026-12-10T12:00:00.000Z" }) })?.group).toBe(`booking:${BK}`);
     expect(pickPinned({ ...base, last, active: null, booking: cancelled })).toBeNull();
+  });
+
+  test("prenotazioni non ancora arrivate: nessun ripiego sulla ricerca attiva (niente salto da ricerca a prenotazione)", () => {
+    const active = { id: S1, createdAt: "2026-12-09T09:00:00.000Z" };
+    const last = { group: `booking:${BK}`, at: "2026-12-09T10:00:00.000Z" };
+    expect(pickPinned({ ...base, last, active, bookingsLoaded: false })).toBeNull();
+    expect(pickPinned({ ...base, last, active, bookingsLoaded: true })?.group).toBe(`search:${S1}`);
   });
 
   test("ricerca citata in chat: fissata solo se ancora attiva", () => {

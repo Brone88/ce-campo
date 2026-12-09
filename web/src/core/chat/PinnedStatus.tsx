@@ -6,6 +6,7 @@ import { SearchOptionCard } from "../../components/ResultCard/SearchOptionCard";
 import { useCopy } from "../../lib/useCopy";
 import { dayOf, rangeOf } from "../format";
 import { useStructureNotices } from "../notices";
+import chat from "./Chat.module.css";
 import styles from "./PinnedStatus.module.css";
 import type { PinnedData } from "./useBookingGroups";
 
@@ -58,7 +59,7 @@ export function PinnedStatus({ pinned, open, onOpenChange }: PinnedStatusProps) 
         <span className={styles.chevron}>
           <Icon name="chevron-down" />
         </span>
-        <span className={styles.srOnly}>{t(open ? "chat.pinned.hide" : "chat.pinned.show")}</span>
+        <span className={chat.srOnly}>{t(open ? "chat.pinned.hide" : "chat.pinned.show")}</span>
       </button>
       {open && (
         <div id={panelId} className={styles.panel}>

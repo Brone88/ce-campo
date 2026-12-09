@@ -134,6 +134,8 @@ export interface PinnedInput {
   searchStatus: (id: string) => string | undefined;
   /** Una prenotazione, se si conosce. */
   booking: (id: string) => { status: string; endAt: string } | undefined;
+  /** Le prenotazioni sono arrivate: finché mancano, una prenotazione citata non si dà per non fissabile. */
+  bookingsLoaded: boolean;
   now: number;
 }
 
@@ -142,7 +144,7 @@ export interface PinnedInput {
  * oppure la prenotazione citata se prenotata o con problema segnalato e futura. Se l'ultima citata è chiusa, annullata
  * o finita, vale la ricerca attiva (se c'è); altrimenti nessuna.
  */
-export function pickPinned({ last, active, searchStatus, booking, now }: PinnedInput): Pinned | null {
+export function pickPinned({ last, active, searchStatus, booking, bookingsLoaded, now }: PinnedInput): Pinned | null {
   const activePinned: Pinned | null = active ? { kind: "search", id: active.id, group: `search:${active.id}` } : null;
   if (active && (!last || last.group === `search:${active.id}` || active.createdAt > last.at)) return activePinned;
   if (!last) return null;
@@ -152,6 +154,8 @@ export function pickPinned({ last, active, searchStatus, booking, now }: PinnedI
     const status = searchStatus(id);
     return status && ACTIVE_STATUSES.has(status) ? { kind: "search", id, group: last.group } : activePinned;
   }
+  // prenotazioni ancora in arrivo: niente ricerca attiva provvisoria, che poi lascerebbe il posto alla prenotazione
+  if (!bookingsLoaded) return null;
   const id = last.group.slice("booking:".length);
   const b = booking(id);
   return b && (b.status === "BOOKED" || b.status === "CONFLICT_REPORTED") && Date.parse(b.endAt) > now ? { kind: "booking", id, group: last.group } : activePinned;
