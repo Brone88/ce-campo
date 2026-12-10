@@ -66,6 +66,11 @@ export interface PlanContext {
   bookingOf: BookingOfOption;
   /** Il gruppo della scheda fissata, se c'è. */
   pinned: string | null;
+  /**
+   * Gruppi che stanno per cedere il posto alla pratica fissata (la ricerca da cui nasce la prenotazione, finché i dati
+   * non l'hanno ancora mappata): le loro schede sono riferimenti anche con i pulsanti salvati ancora «usabili».
+   */
+  superseded?: ReadonlySet<string>;
   /** Lo stato vivo di ciò che la scheda mostra, se si conosce. */
   live: (w: ResultCardWidget) => LiveCardState | undefined;
 }
@@ -101,7 +106,8 @@ export function planThread(messages: readonly ChatMessage[], ctx: PlanContext): 
         continue;
       }
       seen.add(key);
-      plans.set(k, group !== null && group === ctx.pinned && !buttonsUsable(w, ctx.live(w)) ? "ref" : "card");
+      const standsIn = group !== null && Boolean(ctx.superseded?.has(group));
+      plans.set(k, group !== null && (group === ctx.pinned || standsIn) && (standsIn || !buttonsUsable(w, ctx.live(w))) ? "ref" : "card");
     }
   }
   return { plans, groups };
@@ -144,6 +150,8 @@ export interface PinnedInput {
   booking: (id: string) => { status: string; endAt: string } | undefined;
   /** Le prenotazioni sono arrivate: finché mancano, una prenotazione citata non si dà per non fissabile. */
   bookingsLoaded: boolean;
+  /** I dati sono in arrivo (rilettura in corso, o un invio in chat): solo allora la scheda salvata fissa in via provvisoria. */
+  bookingsSettling?: boolean;
   now: number;
 }
 
@@ -152,7 +160,7 @@ export interface PinnedInput {
  * oppure la prenotazione citata se prenotata o con problema segnalato e futura. Se l'ultima citata è chiusa, annullata
  * o finita, vale la ricerca attiva (se c'è); altrimenti nessuna.
  */
-export function pickPinned({ last, active, searchStatus, booking, bookingsLoaded, now }: PinnedInput): Pinned | null {
+export function pickPinned({ last, active, searchStatus, booking, bookingsLoaded, bookingsSettling = false, now }: PinnedInput): Pinned | null {
   const activePinned: Pinned | null = active ? { kind: "search", id: active.id, group: `search:${active.id}` } : null;
   if (active && (!last || last.group === `search:${active.id}` || active.createdAt > last.at)) return activePinned;
   if (!last) return null;
@@ -165,10 +173,10 @@ export function pickPinned({ last, active, searchStatus, booking, bookingsLoaded
   const id = last.group.slice("booking:".length);
   const b = booking(id);
   if (b) return b.status === "BOOKED" || b.status === "CONFLICT_REPORTED" ? (Date.parse(b.endAt) > now ? { kind: "booking", id, group: last.group } : activePinned) : activePinned;
-  // la prenotazione non c'è ancora nei dati (prima lettura, o appena fatta): vale ciò che dice la scheda salvata, così
-  // la scheda intera non compare per poi ridursi a riga
+  // la prenotazione non c'è ancora nei dati e i dati sono in arrivo (prima lettura, rilettura, invio in corso): vale ciò
+  // che dice la scheda salvata, così la scheda intera non compare per poi ridursi a riga. A dati fermi non vale più.
   const savedPinnable = (last.state === "booked" || last.state === "conflict") && (last.endsAt === undefined || Date.parse(last.endsAt) > now);
-  if (savedPinnable) return { kind: "booking", id, group: last.group };
+  if (savedPinnable && (!bookingsLoaded || bookingsSettling)) return { kind: "booking", id, group: last.group };
   // prenotazioni ancora in arrivo: niente ricerca attiva provvisoria, che poi lascerebbe il posto alla prenotazione
   return bookingsLoaded ? activePinned : null;
 }

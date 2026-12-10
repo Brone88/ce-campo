@@ -1,6 +1,5 @@
 import type { ReactElement } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { act as rtlAct } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -440,7 +439,7 @@ const searchView = (over: object = {}) => ({
 });
 
 describe("Scheda di ricerca in chat: viva", () => {
-  const act = (id: string, label: string) => ({ id, label, variant: "primary" as const, action: { type: "command" as const, command: "option_accept" as const } });
+  const cmd = (id: string, label: string) => ({ id, label, variant: "primary" as const, action: { type: "command" as const, command: "option_accept" as const } });
   const stored = (): ChatWidget => ({
     type: "result_card",
     state: "available",
@@ -448,7 +447,7 @@ describe("Scheda di ricerca in chat: viva", () => {
     subtitle: "Campo 5 · Il campo è disponibile, ma non riservato.",
     priceCents: 10000,
     refs: { searchId: uuid(10), structureId: uuid(40), optionId: uuid(30), fieldId: uuid(21) },
-    actions: [act("y", "Sì, prenota"), act("n", "No, continua")],
+    actions: [cmd("y", "Sì, prenota"), cmd("n", "No, continua")],
   });
   const stateOf = (c: HTMLElement) => c.querySelector("[data-state]")?.getAttribute("data-state");
 
@@ -554,14 +553,14 @@ describe("Scheda di ricerca in chat: viva", () => {
 
 describe("Scheda fissata (#125)", () => {
   const me = { user: { id: uuid(1), name: "Luca Rossi", email: "l@example.it", role: "player", phone: null }, verification: { email: true, phone: true, identity: true, identityMethod: null }, missing: [], canBook: true, primaryChannel: "pwa", authMethods: [], structures: [] };
-  const act = (id: string, label: string) => ({ id, label, variant: "primary" as const, action: { type: "command" as const, command: "option_accept" as const } });
+  const cmd = (id: string, label: string) => ({ id, label, variant: "primary" as const, action: { type: "command" as const, command: "option_accept" as const } });
   const optionCard = (over: Partial<Extract<ChatWidget, { type: "result_card" }>> = {}): ChatWidget => ({
     type: "result_card",
     state: "available",
     title: "Sporting Club",
     subtitle: "Campo 5",
     refs: { searchId: uuid(10), structureId: uuid(40), optionId: uuid(30), fieldId: uuid(21) },
-    actions: [act("y", "Sì, prenota"), act("n", "No, continua")],
+    actions: [cmd("y", "Sì, prenota"), cmd("n", "No, continua")],
     ...over,
   });
   const message = (n: number, widgets: ChatWidget[], text: string | null = null) => ({ id: uuid(n), role: "assistant", text, widgets, createdAt: `2026-12-09T10:0${n % 10}:00.000Z` });
@@ -600,13 +599,13 @@ describe("Scheda fissata (#125)", () => {
           if (!opts.post) return new Promise<Response>(() => {});
           const out = opts.post() as { messages: unknown[] };
           saved.push(...out.messages);
-          return new Response(JSON.stringify(out), { status: 200 })
+          return new Response(JSON.stringify(out), { status: 200 });
         }
         await opts.hold?.(String(input));
         return inner(input, init);
       }),
     );
-    return { fn, posts, ...renderApp(<><ChatView /><Where /></>) };
+    return { fn, posts, saved, ...renderApp(<><ChatView /><Where /></>) };
   }
 
   const pendingSearch = (status = "SEARCHING") => searchView({ status, options: [{ ...searchView().options[0], state: "pending", optionId: null, fieldName: null, priceCents: null }] });
@@ -634,7 +633,22 @@ describe("Scheda fissata (#125)", () => {
   const savedBooking = (): ChatWidget => ({ type: "result_card", state: "booked", title: "Sporting Club · Campo 5", subtitle: "x", refs: { bookingId: uuid(50), structureId: uuid(40) }, endsAt: "2099-01-01T10:00:00.000Z" });
   const bookedSearch = () => searchView({ status: "COMPLETED", bookingId: uuid(50), options: [{ ...searchView().options[0], state: "booked" }] });
 
-  test("«Sì, prenota»: dopo la risposta nessuna scheda intera (né la prenotazione né la vecchia opzione), anche se le prenotazioni arrivano in ritardo", async () => {
+  /** Conta le schede intere (`article`) a ogni cambio del DOM: una scheda che compare e subito dopo sparisce lascia traccia. */
+  const watchArticles = (container: HTMLElement) => {
+    const seen: number[] = [];
+    const obs = new MutationObserver(() => seen.push(container.querySelectorAll("article").length));
+    obs.observe(container, { childList: true, subtree: true });
+    return {
+      seen,
+      stop: () => {
+        if (obs.takeRecords().length > 0) seen.push(container.querySelectorAll("article").length);
+        obs.disconnect();
+      },
+    };
+  };
+  const refRows = () => screen.queryAllByRole("button", { name: /Vedi lo stato aggiornato/ });
+
+  test("«Sì, prenota»: la risposta entra subito e nessuna scheda intera compare (né la prenotazione né la vecchia opzione), anche con le prenotazioni in ritardo", async () => {
     let booked = false;
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -642,73 +656,65 @@ describe("Scheda fissata (#125)", () => {
       live: () => (booked ? bookedSearch() : searchView({ status: "OPTIONS_AVAILABLE" })),
       bookings: () => (booked ? [bookingView({ status: "BOOKED" })] : []),
       post: () => ((booked = true), { messages: [message(2, [savedBooking()])] }),
-      // la rilettura delle prenotazioni dopo la risposta è lenta: la risposta deve aspettarla
       hold: (url) => (booked && url.endsWith("/api/bookings") ? gate : undefined),
     });
     fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
-    // la risposta è arrivata ma i dati no: i messaggi non si mostrano ancora
-    await waitFor(() => expect(booked).toBe(true));
-    await rtlAct(async () => {
-      await new Promise((r) => setTimeout(r, 50));
-    });
-    // il messaggio nuovo ancora non c'è: resta solo la scheda di prima
-    expect(container.querySelectorAll("article")).toHaveLength(1);
-    expect(screen.queryByText("Sporting Club · Campo 5")).toBeNull();
-    // arrivati i dati, subito righe: mai una scheda intera
-    const seen: number[] = [];
-    const obs = new MutationObserver(() => seen.push(container.querySelectorAll("article").length));
-    obs.observe(container, { childList: true, subtree: true });
-    release();
-    await waitFor(() => expect(screen.getAllByRole("button", { name: /Vedi lo stato aggiornato/ }).length).toBeGreaterThan(0));
-    obs.disconnect();
-    expect(seen.every((c) => c === 0)).toBe(true);
+    const w = watchArticles(container);
+    await waitFor(() => expect(refRows().length).toBeGreaterThan(0));
     expect(container.querySelector("article")).toBeNull();
-    expect(within(screen.getByRole("region", { name: "Stato della prenotazione" })).getByRole("button", { expanded: false })).toBeInTheDocument();
+    release();
+    await screen.findByRole("region", { name: "Stato della prenotazione" });
+    w.stop();
+    expect(w.seen.length).toBeGreaterThan(0);
+    expect(w.seen.every((c) => c === 0)).toBe(true);
+  });
+
+  test("la cronologia arriva prima della risposta (SSE) con prenotazioni e ricerca ancora vecchie: nessuna scheda intera", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let late = false;
+    const { container, saved, qc } = setup([message(1, [optionCard()])], { hold: (url) => (late && url.endsWith("/api/bookings") ? gate : undefined) });
+    await screen.findByRole("region", { name: "Stato della prenotazione" });
+    fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
+    late = true;
+    const w = watchArticles(container);
+    saved.push(message(2, [savedBooking()]));
+    await act(async () => void (await qc.invalidateQueries({ queryKey: CHAT_KEY })));
+    await waitFor(() => expect(refRows().length).toBeGreaterThan(0));
+    w.stop();
+    expect(w.seen.length).toBeGreaterThan(0);
+    expect(w.seen.every((c) => c === 0)).toBe(true);
+    expect(container.querySelector("article")).toBeNull();
+    release();
   });
 
   test("primo caricamento con le prenotazioni in ritardo: la prenotazione è una riga fin dall'inizio, mai una scheda intera", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const { container } = setup([message(1, [savedBooking()])], { bookings: () => [bookingView({ status: "BOOKED" })], active: false, hold: (url) => (url.endsWith("/api/bookings") ? gate : undefined) });
-    const seen: number[] = [];
-    const obs = new MutationObserver(() => seen.push(container.querySelectorAll("article").length));
-    obs.observe(container, { childList: true, subtree: true });
+    const w = watchArticles(container);
     // fissata in via provvisoria: la scheda salvata è già una riga, la barra non c'è ancora
-    await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
+    await waitFor(() => expect(refRows().length).toBeGreaterThan(0));
     expect(container.querySelector("article")).toBeNull();
     expect(screen.queryByRole("region", { name: "Stato della prenotazione" })).toBeNull();
     release();
     await screen.findByRole("region", { name: "Stato della prenotazione" });
-    obs.disconnect();
-    expect(seen.every((c) => c === 0)).toBe(true);
+    w.stop();
+    expect(w.seen.length).toBeGreaterThan(0);
+    expect(w.seen.every((c) => c === 0)).toBe(true);
   });
 
-  test("le prenotazioni non arrivano mai: dopo circa 3 s i messaggi compaiono lo stesso", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const never = new Promise<void>(() => {});
-      let sent = false;
-      setup([message(1, [optionCard()])], {
-        post: () => ((sent = true), { messages: [message(2, [savedBooking()])] }),
-        hold: (url) => (sent && url.endsWith("/api/bookings") ? never : undefined),
-      });
-      fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
-      await waitFor(() => expect(sent).toBe(true));
-      await rtlAct(async () => {
-        await vi.advanceTimersByTimeAsync(2000);
-      });
-      expect(screen.queryByRole("button", { name: /Vedi lo stato aggiornato/ })).toBeNull();
-      // il tempo passa a piccoli passi finché la risposta, già arrivata, non scade l'attesa dei dati
-      await waitFor(
-        async () => {
-          await vi.advanceTimersByTimeAsync(500);
-          expect(screen.getAllByRole("button", { name: /Vedi lo stato aggiornato/ }).length).toBeGreaterThan(0);
-        },
-        { timeout: 8000 },
-      );
-    } finally {
-      vi.useRealTimers();
-    }
+  test("le prenotazioni non si leggono (errore): l'invio riesce lo stesso e la scheda è una riga", async () => {
+    const { container } = setup([message(1, [optionCard()])], {
+      bookings: () => {
+        throw new Error("boom");
+      },
+      post: () => ({ messages: [message(2, [savedBooking()])] }),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
+    await waitFor(() => expect(refRows().length).toBeGreaterThan(0));
+    expect(screen.queryByText("Messaggio non inviato. Riprova.")).toBeNull();
+    expect(container.querySelectorAll("article").length).toBeLessThanOrEqual(1);
   });
 
   test("si apre e si chiude con il tocco e con Esc; aperta mostra la scheda viva senza «Sì, prenota» e il collegamento alla ricerca", async () => {

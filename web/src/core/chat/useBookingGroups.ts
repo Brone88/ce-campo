@@ -3,8 +3,10 @@
  * di `useLiveSearchOption`, quindi una sola cache), la ricerca attiva e le prenotazioni. Da qui il piano della
  * cronologia (scheda intera o riga di riferimento) e la pratica della scheda fissata.
  */
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useRef } from "react";
+import { useIsFetching, useIsMutating, useQueries, useQuery } from "@tanstack/react-query";
 import type { Booking, ChatMessage, SearchView } from "@cecampo/shared";
+import { CHAT_POST_KEY } from "./useChatController";
 import { activeSearchQuery, bookingsQuery } from "../../pages/player/queries";
 import { bookingStateOf } from "../bookingStatus";
 import { chatStateOf } from "../searchOption";
@@ -25,7 +27,12 @@ export interface BookingGroups {
 /** `enabled` falso (gestore, chi non può prenotare): nessuna richiesta e nessun piano, la chat resta quella di sempre. */
 export function useBookingGroups(messages: readonly ChatMessage[], enabled: boolean): BookingGroups | null {
   const active = useQuery(activeSearchQuery(enabled)).data?.search ?? null;
-  const bookings = useQuery(bookingsQuery(enabled)).data;
+  const bookingsQ = useQuery(bookingsQuery(enabled));
+  const bookings = bookingsQ.data;
+  const searchesFetching = useIsFetching({ queryKey: ["search"] }) > 0;
+  // un invio in chat in corso: la risposta può portare una prenotazione che i dati ancora non hanno
+  const posting = useIsMutating({ mutationKey: CHAT_POST_KEY }) > 0;
+  const lastBar = useRef<string | null>(null);
   // la ricerca attiva ha già i suoi dati (anche `["search","active"]` si rinfresca con l'SSE): niente richiesta in più se in chat non c'è
   const searchIds = [...new Set(messages.flatMap((m) => m.widgets.flatMap((w) => (w.type === "result_card" && w.refs?.searchId ? [w.refs.searchId] : []))))];
   const queries = useQueries({ queries: searchIds.map((id) => ({ ...liveSearchQuery(id), enabled })) });
@@ -48,6 +55,7 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
     searchStatus: (id) => searches.get(id)?.status,
     booking: (id) => bookingById.get(id),
     bookingsLoaded: bookings !== undefined,
+    bookingsSettling: bookingsQ.isFetching || posting,
     now: Date.now(),
   });
   let pinned: PinnedData | null = null;
@@ -58,6 +66,20 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
     const booking = bookingById.get(pickedOf.id);
     if (booking) pinned = { ...pickedOf, kind: "booking", booking };
   }
+
+  // Una prenotazione fissata mentre i dati sono ancora in arrivo: la ricerca da cui nasce (la barra di prima, o quella
+  // della prenotazione) non è ancora mappata sulla prenotazione e le sue schede, magari con «Sì, prenota» salvato,
+  // resterebbero intere per poi ridursi a riga. Cedono il posto subito.
+  const superseded = new Set<string>();
+  if (pickedOf?.kind === "booking") {
+    const b = bookingById.get(pickedOf.id);
+    const provisional = !b;
+    if (provisional || searchesFetching || bookingsQ.isFetching || posting) {
+      if (lastBar.current?.startsWith("search:")) superseded.add(lastBar.current);
+      if (b?.searchId) superseded.add(`search:${b.searchId}`);
+    }
+  }
+  if (pinned) lastBar.current = pinned.group;
 
   const source = (w: ResultCardWidget): LiveSource | undefined => {
     if (isBookingCard(w)) {
@@ -72,6 +94,7 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
     bookingOf,
     // il gruppo scelto vale anche se la barra non ha ancora i dati: la scheda intera non compare per poi ridursi a riga
     pinned: pickedOf?.group ?? null,
+    superseded,
     live: (w) => {
       const src = source(w);
       if (!src) return undefined;

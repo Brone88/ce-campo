@@ -22,9 +22,6 @@ import type { ActionHandler } from "./WidgetView";
 export const CHAT_KEY = ["chat", "history"] as const;
 export const CHAT_POST_KEY = ["chat", "post"] as const;
 
-/** Quanto aspettare i dati delle pratiche dopo una risposta con schede di ricerca o prenotazione. */
-export const FRESH_WAIT_MS = 3000;
-
 export interface Pending {
   id: number;
   text: string;
@@ -67,20 +64,7 @@ export function useChatController({ variant, pageReady = true, scroller, resolve
   // Restano valide anche se la chat si smonta durante l'invio (la chat fissa del gestore): la cache si aggiorna comunque.
   const post = useMutation({
     mutationKey: CHAT_POST_KEY,
-    mutationFn: async ({ body }: { body: ChatPostBody; pendingId?: number }) => {
-      const res = await chatApi.post(body);
-      // Solo il giocatore: le schede di una prenotazione o di una ricerca nella risposta si mostrano già con i dati
-      // vivi (altrimenti compaiono intere e un attimo dopo diventano righe). L'attesa è limitata e un errore non
-      // blocca né fa fallire l'invio.
-      const practice = res.messages.some((m) => m.widgets.some((w) => w.type === "result_card" && (w.refs?.bookingId || w.refs?.searchId)));
-      if (variant === "player" && practice) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const fresh = Promise.all([qc.refetchQueries({ queryKey: ["bookings"] }), qc.refetchQueries({ queryKey: ["search"] })]).catch(() => undefined);
-        await Promise.race([fresh, new Promise<void>((resolve) => void (timer = setTimeout(resolve, FRESH_WAIT_MS)))]);
-        clearTimeout(timer);
-      }
-      return res;
-    },
+    mutationFn: ({ body }: { body: ChatPostBody; pendingId?: number }) => chatApi.post(body),
     onSuccess: (res, vars) => {
       qc.setQueryData<ChatHistoryResponse>(CHAT_KEY, (cur) => {
         const known = new Set((cur?.messages ?? []).map((m) => m.id));
@@ -88,6 +72,12 @@ export function useChatController({ variant, pageReady = true, scroller, resolve
         return { messages: [...(cur?.messages ?? []), ...added], nextBefore: cur?.nextBefore ?? null };
       });
       if (vars.pendingId !== undefined) setPending((cur) => cur.filter((p) => p.id !== vars.pendingId));
+      // le pratiche della risposta (solo il giocatore le legge): la rilettura parte subito, e la chat mostra le schede
+      // come riferimenti finché i dati non arrivano (useBookingGroups), senza aspettarli qui
+      if (variant === "player" && res.messages.some((m) => m.widgets.some((w) => w.type === "result_card" && (w.refs?.bookingId || w.refs?.searchId)))) {
+        void qc.invalidateQueries({ queryKey: ["bookings"] });
+        void qc.invalidateQueries({ queryKey: ["search"] });
+      }
     },
     onError: (_err, vars) => {
       if (vars.pendingId !== undefined) setPending((cur) => cur.filter((p) => p.id !== vars.pendingId));
