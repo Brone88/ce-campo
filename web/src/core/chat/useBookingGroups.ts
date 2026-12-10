@@ -58,6 +58,10 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
       last,
       active: active ? { id: active.id, createdAt: active.createdAt } : null,
       searchStatus: (id) => searches.get(id)?.status,
+      searchBooking: (id) => {
+        const s = searches.get(id);
+        return s?.bookingId ? { bookingId: s.bookingId, endAt: s.endAt } : undefined;
+      },
       // solo una ricerca arrivata in questa sessione, mai letta con errore, e con dati in arrivo
       searchSettling: (id) => {
         if (knownAtLoad.current === null || knownAtLoad.current.has(id)) return false;
@@ -79,17 +83,34 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
     } else if (pickedOf) {
       const booking = bookingById.get(pickedOf.id);
       if (booking) pinned = { ...pickedOf, kind: "booking", booking };
+      else {
+        // la prenotazione non è ancora nei dati ma la ricerca da cui nasce sì: la barra resta sulla ricerca nel frattempo
+        const from = [...searches.values()].find((s) => s.bookingId === pickedOf.id);
+        if (from) pinned = { kind: "search", id: from.id, group: pickedOf.group, search: from };
+      }
     }
 
     // Una prenotazione fissata mentre i dati sono ancora in arrivo: la scheda dell'opzione che sta per diventare la
     // prenotazione (chiave `search:<ricerca>:<struttura>`) non è ancora mappata e, con «Sì, prenota» salvato, resterebbe
     // intera per poi ridursi a riga. Cede il posto subito; le altre schede della ricerca non si toccano.
     const superseded = new Set<string>();
+    // La ricerca da cui è nata la prenotazione fissata è la stessa pratica: le sue schede (anche delle altre strutture)
+    // restano righe, e toccandole si apre la ricerca.
+    const linked = new Set<string>();
     if (pickedOf?.kind === "booking") {
       const b = bookingById.get(pickedOf.id);
       const arriving = !b || searchesFetching || bookingsQ.isFetching || posting;
-      // senza la prenotazione nei dati: la ricerca della barra di prima e la struttura della scheda salvata
-      const sid = b ? b.searchId : lastBar.current?.startsWith("search:") ? lastBar.current.slice("search:".length) : null;
+      // la ricerca d'origine: dalla prenotazione, dalla ricerca viva che la cita o, senza dati, dalla barra di prima
+      const sid =
+        (b ? b.searchId : undefined) ??
+        [...searches.values()].find((s) => s.bookingId === pickedOf.id)?.id ??
+        (() => {
+          // la barra di prima vale solo se la sua ricerca è ancora in corso o in rilettura (non una chiusa tempo fa)
+          const prev = !b && lastBar.current?.startsWith("search:") ? lastBar.current.slice("search:".length) : null;
+          const st = prev ? searches.get(prev)?.status : undefined;
+          return prev && (st === "SEARCHING" || st === "OPTIONS_AVAILABLE" || searchesFetching) ? prev : null;
+        })();
+      if (sid) linked.add(`search:${sid}`);
       const structureId = b ? b.structureId : last?.structureId;
       // una ricerca illeggibile (404, rete) non tiene la chiave per sempre: vale solo se è nei dati o in lettura
       if (arriving && sid && structureId && (searches.has(sid) || searchesFetching) && searches.get(sid)?.bookingId !== pickedOf.id) superseded.add(`search:${sid}:${structureId}`);
@@ -109,6 +130,7 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
       // il gruppo scelto vale anche se la barra non ha ancora i dati: la scheda intera non compare per poi ridursi a riga
       pinned: pickedOf?.group ?? null,
       superseded,
+      linked,
       live: (w) => {
         const src = source(w);
         if (!src) return undefined;

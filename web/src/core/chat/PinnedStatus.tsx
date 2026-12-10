@@ -34,9 +34,11 @@ export function PinnedStatus({ pinned, open, onOpenChange }: PinnedStatusProps) 
   let title: string;
   if (search) {
     const first = search.options[0];
+    // la ricerca già finita in una prenotazione (barra di passaggio, la prenotazione è in arrivo): si dice prenotata
+    const booked = search.options.some((o) => o.state === "booked");
     const available = search.options.some((o) => o.state === "available");
-    state = available ? "available" : "pending";
-    eyebrow = t(available ? "result.status.available" : "result.status.pending");
+    state = booked ? "booked" : available ? "available" : "pending";
+    eyebrow = t(booked ? "result.status.booked" : available ? "result.status.available" : "result.status.pending");
     const what = search.options.length > 1 ? t("chat.pinned.structures", { n: search.options.length }) : first?.structureName;
     title = [what, dayOf(search.startAt), rangeOf(search.startAt, search.endAt)].filter(Boolean).join(" · ");
   } else {

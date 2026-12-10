@@ -669,6 +669,32 @@ describe("Scheda fissata (#125)", () => {
     expect(w.seen.every((c) => c === 0)).toBe(true);
   });
 
+  test("«Sì, prenota» con un'altra struttura non disponibile nella stessa ricerca: anche quella resta riga, mai intera", async () => {
+    let booked = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const base = searchView().options[0];
+    const other = optionCard({ state: "unavailable", actions: undefined, title: "Altro Club", refs: { searchId: uuid(10), structureId: uuid(41) } });
+    const unavailable = { ...base, structureId: uuid(41), structureName: "Altro Club", optionId: null, state: "unavailable" };
+    const { container } = setup([message(1, [other, optionCard()])], {
+      live: () => (booked ? searchView({ status: "COMPLETED", bookingId: uuid(50), options: [{ ...base, state: "booked" }, unavailable] }) : searchView({ status: "OPTIONS_AVAILABLE", options: [base, unavailable] })),
+      bookings: () => (booked ? [bookingView({ status: "BOOKED" })] : []),
+      post: () => ((booked = true), { messages: [message(2, [savedBooking()])] }),
+      hold: (url) => (booked && (url.endsWith("/api/bookings") || url.includes("/api/searches/")) ? gate : undefined),
+    });
+    await screen.findByRole("region", { name: "Stato della prenotazione" });
+    await waitFor(() => expect(container.querySelectorAll("article")).toHaveLength(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
+    const w = watchArticles(container);
+    await waitFor(() => expect(refRows().length).toBeGreaterThan(1));
+    expect(container.querySelector("article")).toBeNull();
+    release();
+    await waitFor(() => expect(screen.getByRole("region", { name: "Stato della prenotazione" }).querySelector("[data-state]")).toHaveAttribute("data-state", "booked"));
+    w.stop();
+    expect(w.seen.every((c) => c === 0)).toBe(true);
+    expect(container.querySelector("article")).toBeNull();
+  });
+
   test("la cronologia arriva prima della risposta (SSE) con prenotazioni e ricerca ancora vecchie: nessuna scheda intera, nemmeno a dati arrivati", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -722,13 +748,14 @@ describe("Scheda fissata (#125)", () => {
     expect(w.seen.every((c) => c === 0)).toBe(true);
   });
 
-  test("prenotazione fissata e un'altra struttura della ricerca con la scheda intera: un nuovo messaggio non la fa mai ridurre a riga", async () => {
+  test("prenotazione fissata: anche l'altra struttura della ricerca da cui è nata è una riga (porta alla ricerca), e un nuovo messaggio non cambia nulla", async () => {
     const other = optionCard({ state: "unavailable", actions: undefined, refs: { searchId: uuid(10), structureId: uuid(41), fieldId: uuid(21) } });
     const base = searchView().options[0];
     const live = () => searchView({ status: "COMPLETED", bookingId: uuid(50), options: [{ ...base, state: "booked" }, { ...base, structureId: uuid(41), structureName: "Altro Club", optionId: null, state: "unavailable" }] });
     const { container } = setup([message(1, [other]), message(2, [savedBooking()])], { live, bookings: () => [bookingView({ status: "BOOKED" })] });
     await screen.findByRole("region", { name: "Stato della prenotazione" });
-    await waitFor(() => expect(container.querySelectorAll("article")).toHaveLength(1));
+    await waitFor(() => expect(refRows()).toHaveLength(2));
+    expect(container.querySelectorAll("article")).toHaveLength(0);
     const w = watchArticles(container);
     const field = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.change(field, { target: { value: "Ciao" } });
@@ -737,8 +764,48 @@ describe("Scheda fissata (#125)", () => {
       await new Promise((r) => setTimeout(r, 50));
     });
     w.stop();
-    expect(container.querySelectorAll("article")).toHaveLength(1);
-    expect(w.seen.every((c) => c === 1)).toBe(true);
+    expect(container.querySelectorAll("article")).toHaveLength(0);
+    expect(w.seen.every((c) => c === 0)).toBe(true);
+    fireEvent.click(refRows().find((r) => within(r).queryByText("Non disponibile"))!);
+    expect(screen.getByTestId("where")).toHaveTextContent(`/prenota/ricerca/${uuid(10)}`);
+  });
+
+  test.each([
+    ["l'altra struttura per ultima", false],
+    ["la struttura prenotata per ultima", true],
+  ])("la verifica si chiude con una prenotazione e la ricerca arriva prima del messaggio e delle prenotazioni (%s): la barra resta e nessuna scheda torna intera", async (_label, bookedLast) => {
+    let done = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const base = searchView().options[0];
+    const pend = { ...base, state: "pending", optionId: null, fieldName: null, priceCents: null };
+    const live = () =>
+      done
+        ? searchView({ status: "COMPLETED", bookingId: uuid(50), startAt: future(24), endAt: future(25), options: [{ ...base, state: "booked" }, { ...base, structureId: uuid(41), structureName: "Altro Club", optionId: null, state: "unavailable" }] })
+        : searchView({ status: "SEARCHING", startAt: future(24), endAt: future(25), options: [pend, { ...pend, structureId: uuid(41), structureName: "Altro Club" }] });
+    const cardA = optionCard({ state: "pending", actions: undefined });
+    const cardB = optionCard({ state: "pending", actions: undefined, title: "Altro Club", refs: { searchId: uuid(10), structureId: uuid(41) } });
+    const { container, qc } = setup([message(1, bookedLast ? [cardB, cardA] : [cardA, cardB])], {
+      live,
+      active: false,
+      bookings: () => (done ? [bookingView({ status: "BOOKED" })] : []),
+      hold: (url) => (done && url.endsWith("/api/bookings") ? gate : undefined),
+    });
+    await screen.findByRole("region", { name: "Stato della prenotazione" });
+    await waitFor(() => expect(refRows().length).toBeGreaterThan(0));
+    const w = watchArticles(container);
+    done = true;
+    await act(async () => void (await qc.invalidateQueries({ queryKey: ["search"] })));
+    // la ricerca è già finita in prenotazione, le prenotazioni no: la barra resta (sulla ricerca, «Prenotata»)
+    void qc.invalidateQueries({ queryKey: ["bookings"] });
+    await waitFor(() => expect(screen.getByRole("region", { name: "Stato della prenotazione" }).querySelector("[data-state]")).toHaveAttribute("data-state", "booked"));
+    expect(screen.getByRole("region", { name: "Stato della prenotazione" })).toHaveTextContent(/2 strutture/);
+    expect(container.querySelector("article")).toBeNull();
+    release();
+    await waitFor(() => expect(screen.getByRole("region", { name: "Stato della prenotazione" }).querySelector("[data-state]")).toHaveAttribute("data-state", "booked"));
+    w.stop();
+    expect(w.seen.every((c) => c === 0)).toBe(true);
+    expect(container.querySelector("article")).toBeNull();
   });
 
   test("primo caricamento con le prenotazioni in ritardo: la prenotazione è una riga fin dall'inizio, mai una scheda intera", async () => {

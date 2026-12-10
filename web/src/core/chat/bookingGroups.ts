@@ -71,6 +71,8 @@ export interface PlanContext {
    * l'hanno ancora mappata sulla prenotazione): sono riferimenti anche con i pulsanti salvati ancora «usabili».
    */
   superseded?: ReadonlySet<string>;
+  /** Gruppi della stessa pratica della fissata (la ricerca da cui è nata la prenotazione): righe come la fissata. */
+  linked?: ReadonlySet<string>;
   /** Lo stato vivo di ciò che la scheda mostra, se si conosce. */
   live: (w: ResultCardWidget) => LiveCardState | undefined;
 }
@@ -107,7 +109,8 @@ export function planThread(messages: readonly ChatMessage[], ctx: PlanContext): 
       }
       seen.add(key);
       const standsIn = ctx.superseded?.has(key) === true;
-      plans.set(k, group !== null && (group === ctx.pinned || standsIn) && (standsIn || !buttonsUsable(w, ctx.live(w))) ? "ref" : "card");
+      const pinned = group !== null && (group === ctx.pinned || ctx.linked?.has(group) === true);
+      plans.set(k, (pinned || standsIn) && (standsIn || !buttonsUsable(w, ctx.live(w))) ? "ref" : "card");
     }
   }
   return { plans, groups };
@@ -121,6 +124,8 @@ export interface LastPractice {
   endsAt?: string | undefined;
   /** La struttura della scheda salvata. */
   structureId?: string | undefined;
+  /** La scheda è di una ricerca e la sua pratica è diventata una prenotazione (gruppo mappato dalla ricerca viva). */
+  viaSearch?: string | undefined;
 }
 
 /** L'ultima pratica di cui si è parlato in chat (non da un elenco, non la scheda di accesso) e il momento del messaggio. */
@@ -132,7 +137,10 @@ export function lastPractice(messages: readonly ChatMessage[], bookingOf: Bookin
       const w = m.widgets[i]!;
       if (isAccessWidget(w)) continue;
       const group = groupOf(w, bookingOf);
-      if (group && isResultCard(w)) return { group, at: m.createdAt, state: w.state, endsAt: w.endsAt, structureId: w.refs?.structureId };
+      if (group && isResultCard(w)) {
+        const viaSearch = group.startsWith("booking:") && !isBookingCard(w) ? w.refs?.searchId : undefined;
+        return { group, at: m.createdAt, state: w.state, endsAt: w.endsAt, structureId: w.refs?.structureId, viaSearch };
+      }
     }
   }
   return null;
@@ -156,6 +164,8 @@ export interface PinnedInput {
   bookingsSettling?: boolean;
   /** Una ricerca arrivata in questa sessione con i dati in arrivo (lettura o invio in chat): finché il suo stato non si conosce si fissa. */
   searchSettling?: (id: string) => boolean;
+  /** La prenotazione in cui una ricerca è finita e la fine della ricerca, se si conoscono. */
+  searchBooking?: (id: string) => { bookingId: string; endAt: string } | undefined;
   now: number;
 }
 
@@ -164,8 +174,18 @@ export interface PinnedInput {
  * oppure la prenotazione citata se prenotata o con problema segnalato e futura. Se l'ultima citata è chiusa, annullata
  * o finita, vale la ricerca attiva (se c'è); altrimenti nessuna.
  */
-export function pickPinned({ last, active, searchStatus, booking, bookingsLoaded, bookingsSettling = false, searchSettling = () => false, now }: PinnedInput): Pinned | null {
+export function pickPinned({ last, active, searchStatus, booking, bookingsLoaded, bookingsSettling = false, searchSettling = () => false, searchBooking = () => undefined, now }: PinnedInput): Pinned | null {
   const activePinned: Pinned | null = active ? { kind: "search", id: active.id, group: `search:${active.id}` } : null;
+  /**
+   * Una prenotazione: con i dati vale il suo stato (prenotata o con problema e futura, altrimenti la ricerca attiva); senza
+   * dati, se `provisional` e i dati sono in arrivo, si fissa in via provvisoria. `undefined`: nessuna decisione.
+   */
+  const pinBooking = (id: string, provisional: boolean): Pinned | null | undefined => {
+    const b = booking(id);
+    if (b) return (b.status === "BOOKED" || b.status === "CONFLICT_REPORTED") && Date.parse(b.endAt) > now ? { kind: "booking", id, group: `booking:${id}` } : activePinned;
+    if (provisional && (!bookingsLoaded || bookingsSettling)) return { kind: "booking", id, group: `booking:${id}` };
+    return undefined;
+  };
   if (active && (!last || last.group === `search:${active.id}` || active.createdAt > last.at)) return activePinned;
   if (!last) return null;
   // l'ultima pratica citata non si può fissare (chiusa, annullata, finita): resta la ricerca attiva, se c'è
@@ -175,15 +195,24 @@ export function pickPinned({ last, active, searchStatus, booking, bookingsLoaded
     // ricerca appena avviata (la scheda salvata dice «in verifica»), non ancora nei dati: si fissa subito, così le sue
     // schede non compaiono intere per poi ridursi a riga
     if (status === undefined && last.state === "pending" && searchSettling(id)) return { kind: "search", id, group: last.group };
-    return status && ACTIVE_STATUSES.has(status) ? { kind: "search", id, group: last.group } : activePinned;
+    if (status && ACTIVE_STATUSES.has(status)) return { kind: "search", id, group: last.group };
+    // la ricerca è finita in una prenotazione (i dati della ricerca arrivano prima del messaggio e delle prenotazioni):
+    // vale la prenotazione, così la barra non sparisce e le schede non tornano intere nel frattempo
+    const ended = searchBooking(id);
+    if (ended) {
+      const pinnedBooking = pinBooking(ended.bookingId, Date.parse(ended.endAt) > now);
+      if (pinnedBooking !== undefined) return pinnedBooking;
+    }
+    return activePinned;
   }
   const id = last.group.slice("booking:".length);
-  const b = booking(id);
-  if (b) return b.status === "BOOKED" || b.status === "CONFLICT_REPORTED" ? (Date.parse(b.endAt) > now ? { kind: "booking", id, group: last.group } : activePinned) : activePinned;
-  // la prenotazione non c'è ancora nei dati e i dati sono in arrivo (prima lettura, rilettura, invio in corso): vale ciò
-  // che dice la scheda salvata, così la scheda intera non compare per poi ridursi a riga. A dati fermi non vale più.
+  // la prenotazione non c'è ancora nei dati: vale ciò che dice la scheda salvata (prenotata e futura) o la ricerca viva
+  // da cui la scheda è diventata prenotazione (finita più avanti), così la scheda intera non compare per poi ridursi a riga
   const savedPinnable = (last.state === "booked" || last.state === "conflict") && (last.endsAt === undefined || Date.parse(last.endsAt) > now);
-  if (savedPinnable && (!bookingsLoaded || bookingsSettling)) return { kind: "booking", id, group: last.group };
+  const viaSearch = last.viaSearch ? searchBooking(last.viaSearch) : undefined;
+  const searchPinnable = viaSearch?.bookingId === id && Date.parse(viaSearch.endAt) > now;
+  const pinnedBooking = pinBooking(id, savedPinnable || searchPinnable);
+  if (pinnedBooking !== undefined) return pinnedBooking;
   // prenotazioni ancora in arrivo: niente ricerca attiva provvisoria, che poi lascerebbe il posto alla prenotazione
   return bookingsLoaded ? activePinned : null;
 }

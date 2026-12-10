@@ -158,6 +158,30 @@ describe("pickPinned", () => {
     expect(pickPinned({ ...base, last, active: null, searchStatus: () => "NO_AVAILABILITY", searchSettling: () => true })).toBeNull();
   });
 
+  test("ricerca finita in una prenotazione (searchBooking): la prenotazione, provvisoria solo con i dati in arrivo e la ricerca futura", () => {
+    const last = { group: `search:${S2}`, at: "2026-12-09T11:30:00.000Z", state: "pending" as const };
+    const ended = (endAt = "2026-12-10T12:00:00.000Z") => () => ({ bookingId: BK, endAt });
+    const bk = (over: object = {}) => () => ({ status: "BOOKED", endAt: "2026-12-10T12:00:00.000Z", ...over });
+    const searchStatus = () => "COMPLETED";
+    // nei dati e futura
+    expect(pickPinned({ ...base, last, active: null, searchStatus, searchBooking: ended(), booking: bk() })?.group).toBe(`booking:${BK}`);
+    // passata o annullata: nessuna
+    expect(pickPinned({ ...base, last, active: null, searchStatus, searchBooking: ended(), booking: bk({ endAt: "2026-12-09T10:00:00.000Z" }) })).toBeNull();
+    expect(pickPinned({ ...base, last, active: null, searchStatus, searchBooking: ended(), booking: bk({ status: "CANCELLED" }) })).toBeNull();
+    // assente con i dati in arrivo: provvisoria; con la ricerca già finita: no
+    expect(pickPinned({ ...base, last, active: null, searchStatus, searchBooking: ended(), bookingsSettling: true })?.group).toBe(`booking:${BK}`);
+    expect(pickPinned({ ...base, last, active: null, searchStatus, searchBooking: ended("2026-12-09T10:00:00.000Z"), bookingsLoaded: false })).toBeNull();
+    // assente a dati fermi: nessuna
+    expect(pickPinned({ ...base, last, active: null, searchStatus, searchBooking: ended() })).toBeNull();
+  });
+
+  test("scheda di ricerca già mappata sulla prenotazione (viaSearch): provvisoria anche se la scheda salvata dice «in verifica»", () => {
+    const last = { group: `booking:${BK}`, at: "2026-12-09T11:30:00.000Z", state: "pending" as const, viaSearch: S2 };
+    const searchBooking = () => ({ bookingId: BK, endAt: "2026-12-10T12:00:00.000Z" });
+    expect(pickPinned({ ...base, last, active: null, searchBooking, bookingsSettling: true })?.group).toBe(`booking:${BK}`);
+    expect(pickPinned({ ...base, last, active: null, searchBooking })).toBeNull();
+  });
+
   test("senza nulla: nessuna scheda fissata", () => {
     expect(pickPinned({ ...base, last: null, active: null })).toBeNull();
   });
