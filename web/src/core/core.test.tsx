@@ -397,6 +397,18 @@ describe("WidgetView: ogni tipo di widget", () => {
     expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "a1" }), { from: "2026-10-30T18:00:00.000Z", to: "2026-10-30T21:00:00.000Z", reason: "other" });
   });
 
+  test("#125: la nota scritta con «Altro» non viaggia se si torna a «Prenotazione esterna»", () => {
+    const onAction = vi.fn();
+    const w = widgets.find(([x]) => x.type === "interval_picker")![0];
+    renderApp(<WidgetView widget={w} onAction={onAction} />);
+    fireEvent.click(screen.getByText("Altro"));
+    fireEvent.change(screen.getByLabelText("Motivo (facoltativo)"), { target: { value: "Lavori" } });
+    fireEvent.click(screen.getByText("Prenotazione esterna"));
+    expect(screen.queryByLabelText("Motivo (facoltativo)")).toBeNull();
+    fireEvent.click(screen.getByText("Azione uno"));
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "a1" }), { from: "2026-10-30T18:00:00.000Z", to: "2026-10-30T21:00:00.000Z", reason: "external" });
+  });
+
   test("#125: con «Altro» compare la nota (max 300) e viaggia come note solo se non è vuota", () => {
     const onAction = vi.fn();
     const w = widgets.find(([x]) => x.type === "interval_picker")![0];
@@ -658,9 +670,20 @@ describe("Scheda fissata (#125)", () => {
 
   test("senza stato vivo (errore di lettura) la riga ha l'etichetta salvata e nessuna fascia", async () => {
     const w = optionCard({ state: "pending", statusLabel: "Chiuso · Ferie", actions: undefined });
-    setup([message(1, [w]), message(2, [w])], { live: () => { throw new Error("boom"); }, active: false });
+    const { fn } = setup([message(1, [w]), message(2, [w])], { live: () => { throw new Error("boom"); }, active: false });
     const ref = await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
+    // la lettura è partita ed è fallita: solo allora l'assenza della fascia dice qualcosa
+    await waitFor(() => expect(fn.mock.calls.some(([u]) => /\/api\/searches\/(?!active)/.test(String(u)))).toBe(true));
     expect(within(ref).getByText("Chiuso · Ferie")).toBeInTheDocument();
+    expect(ref.querySelector("[data-pending]")).toBeNull();
+  });
+
+  test("ricerca non più attiva (COMPLETED) con un'opzione ancora «in attesa»: nessuna fascia", async () => {
+    const w = optionCard({ state: "pending", actions: undefined });
+    const done = () => pendingSearch("COMPLETED");
+    setup([message(1, [w]), message(2, [w])], { live: done, active: false });
+    const ref = await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
+    expect(within(ref).getByText("Verifica in corso")).toBeInTheDocument();
     expect(ref.querySelector("[data-pending]")).toBeNull();
   });
 

@@ -61,15 +61,13 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // il fuoco segue il passo: entrando in «No» va al titolo, con «Annulla» torna su «No, occupato» (il primo render si salta)
+  // il fuoco segue il passo: entrando in «No» va al titolo, con «Annulla» torna su «No, occupato» (solo al cambio di passo, anche sotto StrictMode)
   const noTitle = useRef<HTMLHeadingElement>(null);
   const noButton = useRef<HTMLButtonElement>(null);
-  const firstStep = useRef(true);
+  const prevBusy = useRef(busy);
   useEffect(() => {
-    if (firstStep.current) {
-      firstStep.current = false;
-      return;
-    }
+    if (prevBusy.current === busy) return;
+    prevBusy.current = busy;
     (busy ? noTitle : noButton).current?.focus();
   }, [busy]);
   const [from, setFrom] = useState(() => isoToLocal(check.startAt));

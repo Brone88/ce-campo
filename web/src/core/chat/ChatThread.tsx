@@ -12,6 +12,7 @@ import type { ChatController } from "./useChatController";
 import { cardKey, isAccessWidget, pathOfGroup, planKey, type ThreadPlan } from "./bookingGroups";
 import type { ResultCardWidget } from "./buttonsUsable";
 import { CardRef } from "./CardRef";
+import { isActiveSearch } from "../searchOption";
 import { liveStatus, type LiveSource } from "./liveStatus";
 import { WidgetView, type ActionHandler } from "./WidgetView";
 
@@ -60,8 +61,8 @@ function MessageView({ message, onAction, disabled, groups }: { message: ChatMes
           <CardRef key={`ref-${b.index}`} rows={b.widgets.map((w) => {
               const src = groups?.source(w);
               const { state, label } = liveStatus(w, src, t);
-              // la fascia che scorre solo con lo stato vivo «in verifica»: quello salvato non dice niente di adesso
-              return { title: w.title, status: label ?? t(`result.status.${state}`), pending: state === "pending" && src !== undefined };
+              // la fascia che scorre solo con lo stato vivo «in verifica» di una ricerca attiva: quello salvato non dice niente di adesso
+              return { title: w.title, status: label ?? t(`result.status.${state}`), pending: state === "pending" && src !== undefined && "option" in src && isActiveSearch(src.status) };
             })} onOpen={() => open(b.group)} />
         ) : (
           <WidgetView key={cardKey(b.widget) ? `${cardKey(b.widget)}#${b.index}` : b.index} widget={b.widget} onAction={onAction} disabled={disabled} liveBooking={groups !== null} />

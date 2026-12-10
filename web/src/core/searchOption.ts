@@ -3,6 +3,9 @@ import type { ChatResultState, SearchView } from "@cecampo/shared";
 import type { CopyKey, CopyVars } from "../copy/it";
 import { euro, priceRange, timeOf } from "./format";
 
+/** Ricerca ancora attiva: solo allora un'opzione in attesa è davvero «in verifica». */
+export const isActiveSearch = (status: SearchView["status"]): boolean => ACTIVE_SEARCH.has(status);
+
 const ACTIVE_SEARCH = new Set<SearchView["status"]>(["SEARCHING", "OPTIONS_AVAILABLE"]);
 
 export type SearchOption = SearchView["options"][number];
@@ -23,7 +26,7 @@ export function chatStateOf(o: SearchOption, searchStatus: SearchView["status"])
 /** Etichetta del contatto con la struttura («Messaggio inviato · in attesa di risposta»…); solo per un'opzione in attesa di una ricerca ancora attiva. */
 export function optionProgressLabel(o: SearchOption, searchStatus: SearchView["status"], t: (key: CopyKey, vars?: CopyVars) => string): string | undefined {
   const p = o.progress;
-  if (!p || o.state !== "pending" || !ACTIVE_SEARCH.has(searchStatus)) return undefined;
+  if (!p || o.state !== "pending" || !isActiveSearch(searchStatus)) return undefined;
   return t(`search.progress.contact.${p.step}`, { time: p.at ? timeOf(p.at) : "", n: p.attempt ?? "" });
 }
 

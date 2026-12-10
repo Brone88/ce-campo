@@ -63,11 +63,9 @@ export function PinnedStatus({ pinned, open, onOpenChange }: PinnedStatusProps) 
       {open && (
         <div id={panelId} className={styles.panel}>
           {search ? (
-            <>
-              {search.options.map((o) => (
-                <SearchOptionCard key={o.structureId} option={o} searchStatus={search.status} notices={byStructure} to={`/prenota/ricerca/${search.id}`} linkLabel={t("chat.pinned.openSearch")} />
-              ))}
-            </>
+            search.options.map((o) => (
+              <SearchOptionCard key={o.structureId} option={o} searchStatus={search.status} notices={byStructure} to={`/prenota/ricerca/${search.id}`} linkLabel={t("chat.pinned.openSearch")} />
+            ))
           ) : (
             pinned.kind === "booking" && <BookingStatusCard booking={pinned.booking} to={`/storico/${pinned.booking.id}`} linkLabel={t("action.visualizza-prenotazione")} />
           )}

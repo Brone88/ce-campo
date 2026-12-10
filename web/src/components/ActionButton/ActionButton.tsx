@@ -23,7 +23,7 @@ interface ActionButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>
   /** Solo con href: passato all'<a>. */
   download?: boolean | string;
   type?: "button" | "submit";
-  /** Solo quando è un <button> (non collegamento né disattivato): serve a chi deve portarci il fuoco. */
+  /** Solo quando è un <button>: con `to` o `href` (e non disattivato) il componente rende un collegamento e il ref non viene inoltrato. Serve a chi deve portarci il fuoco. */
   ref?: Ref<HTMLButtonElement>;
 }
 
