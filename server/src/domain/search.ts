@@ -333,7 +333,8 @@ export interface UnavailableRead {
  */
 async function closedByStructure(legs: SearchLeg[], grouped: SearchStructureOption[]): Promise<Map<string, UnavailableRead>> {
   const out = new Map<string, UnavailableRead>();
-  const cand = grouped.filter((o) => o.state === "unavailable" && !legs.some((l) => l.structureId === o.structureId && l.declinedAt != null));
+  // «external»: una ricerca nuova su un orario gia' occupato nasce cosi'; anche li chi cerca legge il motivo «Altro»
+  const cand = grouped.filter((o) => (o.state === "unavailable" || o.state === "external") && !legs.some((l) => l.structureId === o.structureId && l.declinedAt != null));
   if (cand.length === 0) return out;
   const candIds = new Set(cand.map((o) => o.structureId));
   const cLegs = legs.filter((l) => candIds.has(l.structureId));
@@ -391,7 +392,7 @@ export async function getSearch(searchId: string): Promise<SearchView | undefine
       outcome: (o.state === "unavailable" ? (closed.get(o.structureId)?.closed ? "closed" : (p?.outcome ?? null)) : null) as "noAnswer" | "closed" | null,
       closedReason: o.state === "unavailable" ? (closed.get(o.structureId)?.reason ?? null) : null,
       // «Altro»: il motivo di un'occupazione, solo per le opzioni non chiuse
-      unavailableReason: o.state === "unavailable" ? (closed.get(o.structureId)?.unavailableReason ?? null) : null,
+      unavailableReason: o.state === "unavailable" || o.state === "external" ? (closed.get(o.structureId)?.unavailableReason ?? null) : null,
     };
   });
   return {

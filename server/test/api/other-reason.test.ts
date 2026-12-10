@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { answerCheck, getSearch, recordExternalEvent, removeExternalEvent } from "../../src/domain";
+import { answerCheck, getSearch, openSlots, recordExternalEvent, removeExternalEvent } from "../../src/domain";
 import { schema } from "../../src/db/client";
-import { bookedSlot, checkFor, delegate, gestoreActor, migrateOnce, plus, search, slot } from "../domain/helpers";
+import { bookedSlot, checkFor, gestoreActor, migrateOnce, plus, search, slot } from "../domain/helpers";
 import { World, as, closeDb, db } from "./helpers";
 
 const w = new World();
@@ -103,7 +103,7 @@ describe("«Altro»: lettura (ricerca, anteprima)", () => {
     expect(seen.outcome).not.toBe("closed");
     // la risposta dell'API passa il campo (il contratto lo accetta)
     const viaApi = (await as(waiting.id).get(`/api/searches/${sr.id}`).expect(200)).body;
-    expect(viaApi.options.find((o: { structureId: string }) => o.structureId === s.id)).toMatchObject({ unavailableReason: "Lavori al campo" });
+    expect(viaApi.search.options.find((o: { structureId: string }) => o.structureId === s.id)).toMatchObject({ unavailableReason: "Lavori al campo" });
 
     // anteprima («Prima di partire»), anche nella lista delle strutture incluse
     const cand = await previewOf(s, [f.id], start);
@@ -115,7 +115,7 @@ describe("«Altro»: lettura (ricerca, anteprima)", () => {
     // una ricerca nuova dello stesso orario lo vede come la prima
     const p3 = await w.player({ order: [f.id], radiusKm: 48 });
     const fresh = (await getSearch((await search(p3.id, start)).id))!.options.find((o) => o.structureId === s.id)!;
-    expect(fresh).toMatchObject({ state: "unavailable", unavailableReason: "Lavori al campo" });
+    expect(fresh).toMatchObject({ unavailableReason: "Lavori al campo" });
   });
 
   it("testi diversi sui campi = nessun motivo; un testo solo = il motivo (anche con un campo prenotato)", async () => {
@@ -234,7 +234,8 @@ describe("«Altro»: niente fughe delle note del gestore", () => {
     await search(p.id, start);
     const chk = (await checkFor(f.id, start))!;
     await answerCheck({ checkId: chk.id, answer: "no", reason: "other", note: "Lavori al campo", busyFrom: start, busyTo: plus(start, 180), actor: gestoreActor(s.gestoreId) });
-    await delegate(s, f.id, start);
+    const opened = await openSlots(s.id, { kind: "single", fieldId: f.id, startAt: start }, gestoreActor(s.gestoreId), { overwrite: true });
+    expect(opened.status).toBe("applied");
     const left = (await activeOf(f.id)).filter((e) => e.kind === "busy");
     expect(left.length).toBeGreaterThan(0);
     for (const e of left) expect(e).toMatchObject({ note: "Lavori al campo", publicNote: "Lavori al campo" });
