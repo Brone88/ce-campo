@@ -11,12 +11,15 @@ interface SearchOptionCardProps {
   searchStatus: SearchView["status"];
   /** Avvisi attivi delle strutture, per `structureId` (`useStructureNotices`). */
   notices: Record<string, readonly StructureNoticeView[] | undefined>;
+  /** Tutta la scheda è un collegamento a questa pagina (senza azioni sotto), con `linkLabel` come nome per chi non vede. */
+  to?: string;
+  linkLabel?: string;
   /** Azioni sotto la scheda («Sì, prenota» / «No, continua»). */
   children?: ReactNode;
 }
 
 /** Una scheda per struttura di una ricerca, dallo stato vivo: la pagina della ricerca e la scheda fissata della chat la disegnano allo stesso modo. */
-export function SearchOptionCard({ option: o, searchStatus, notices, children }: SearchOptionCardProps) {
+export function SearchOptionCard({ option: o, searchStatus, notices, to, linkLabel, children }: SearchOptionCardProps) {
   const t = useCopy();
   const progressLabel = optionProgressLabel(o, searchStatus, t);
   return (
@@ -30,6 +33,8 @@ export function SearchOptionCard({ option: o, searchStatus, notices, children }:
       alternative={o.alternativeTo ? t("progress.alternativeTime", { requestedTime: timeOf(o.alternativeTo) }) : undefined}
       statusLabel={optionOutcomeLabel(o, t)}
       progress={progressLabel ? { label: progressLabel } : undefined}
+      to={to}
+      linkLabel={linkLabel}
       visual={{ footballType: o.footballType, photoUrl: o.photoUrl }}
       notices={relevantNotices(notices[o.structureId], o.fieldId ? [o.fieldId] : o.fieldIds)}
     >

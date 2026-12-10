@@ -592,6 +592,11 @@ describe("Scheda fissata (#125)", () => {
     expect(within(region).getByText(/Sporting Club · /)).toBeInTheDocument();
     // nessuna scheda intera nella cronologia: due righe di riferimento
     await waitFor(() => expect(screen.getAllByRole("button", { name: /Vedi lo stato aggiornato/ })).toHaveLength(2));
+    // stato vivo «in verifica»: la fascia che scorre su ogni riga, e il pulsante non è una regione viva
+    for (const ref of screen.getAllByRole("button", { name: /Vedi lo stato aggiornato/ })) {
+      expect(ref).toHaveAttribute("aria-live", "off");
+      expect(ref.querySelector("[data-pending]")).not.toBeNull();
+    }
     live = searchView({ status: "OPTIONS_AVAILABLE" });
     await qc.invalidateQueries({ queryKey: ["search"] });
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Stato della prenotazione" })).getByText("Disponibile, non riservato")).toBeInTheDocument());
@@ -603,11 +608,16 @@ describe("Scheda fissata (#125)", () => {
     const region = await screen.findByRole("region", { name: "Stato della prenotazione" });
     fireEvent.click(within(region).getByRole("button"));
     expect(within(region).getByRole("button", { expanded: true })).toBeInTheDocument();
-    expect(within(region).getByRole("link", { name: "Apri la ricerca" })).toHaveAttribute("href", `/prenota/ricerca/${uuid(10)}`);
+    // ogni scheda è un collegamento alla ricerca (nome per chi non vede: «Apri la ricerca»); nessun pulsante sotto
+    const links = within(region).getAllByRole("link", { name: /Apri la ricerca/ });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", `/prenota/ricerca/${uuid(10)}`);
+    expect(links[0]).toHaveTextContent("Sporting Club");
     expect(within(region).queryByRole("button", { name: "Sì, prenota" })).toBeNull();
+    expect(within(region).getAllByRole("button")).toHaveLength(1);
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(within(region).getByRole("button", { expanded: false })).toBeInTheDocument());
-    expect(within(region).queryByRole("link", { name: "Apri la ricerca" })).toBeNull();
+    expect(within(region).queryByRole("link", { name: /Apri la ricerca/ })).toBeNull();
   });
 
   test("il tocco su una riga di riferimento apre la scheda fissata; «Sì, prenota» resta nel flusso e manda l'azione", async () => {
@@ -628,21 +638,40 @@ describe("Scheda fissata (#125)", () => {
     const { container } = setup([message(1, [optionCard({ actions: undefined })]), message(2, [optionCard({ state: "unavailable", actions: undefined })])], { live: closed, active: false });
     const ref = await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
     expect(screen.queryByRole("region", { name: "Stato della prenotazione" })).toBeNull();
-    // una sola scheda intera; la riga ha nome e stato di allora
+    // una sola scheda intera; la riga ha nome e stato di adesso (la ricerca è chiusa senza disponibilità)
     expect(container.querySelectorAll("article")).toHaveLength(1);
     expect(within(ref).getByText("Sporting Club")).toBeInTheDocument();
-    expect(within(ref).getByText("Disponibile, non riservato")).toBeInTheDocument();
+    expect(within(ref).getByText("Non disponibile")).toBeInTheDocument();
     fireEvent.click(ref);
     expect(screen.getByTestId("where")).toHaveTextContent(`/prenota/ricerca/${uuid(10)}`);
   });
 
-  test("la riga di riferimento mostra l'etichetta salvata («Chiuso · Ferie»), non quella dello stato", async () => {
+  test("la riga di riferimento segue lo stato vivo: «Chiuso · Ferie» anche se la scheda salvata diceva «in verifica», senza fascia", async () => {
     const closed = () => searchView({ status: "NO_AVAILABILITY", options: [{ ...searchView().options[0], state: "unavailable", optionId: null, outcome: "closed", closedReason: "Ferie" }] });
-    const w = optionCard({ state: "unavailable", statusLabel: "Chiuso · Ferie", actions: undefined });
+    const w = optionCard({ state: "pending", actions: undefined });
     setup([message(1, [w]), message(2, [w])], { live: closed, active: false });
     const ref = await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
     expect(within(ref).getByText("Chiuso · Ferie")).toBeInTheDocument();
-    expect(within(ref).queryByText("Non disponibile")).toBeNull();
+    expect(within(ref).queryByText("Verifica in corso")).toBeNull();
+    expect(ref.querySelector("[data-pending]")).toBeNull();
+  });
+
+  test("senza stato vivo (errore di lettura) la riga ha l'etichetta salvata e nessuna fascia", async () => {
+    const w = optionCard({ state: "pending", statusLabel: "Chiuso · Ferie", actions: undefined });
+    setup([message(1, [w]), message(2, [w])], { live: () => { throw new Error("boom"); }, active: false });
+    const ref = await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
+    expect(within(ref).getByText("Chiuso · Ferie")).toBeInTheDocument();
+    expect(ref.querySelector("[data-pending]")).toBeNull();
+  });
+
+  test("scheda fissata di una prenotazione: un collegamento allo storico, nessun pulsante sotto", async () => {
+    const widget: ChatWidget = { type: "result_card", state: "booked", title: "Sporting Club · Campo 5", subtitle: "x", refs: { bookingId: uuid(50), structureId: uuid(40) }, endsAt: "2099-01-01T10:00:00.000Z" };
+    setup([message(1, [widget])], { bookings: () => [bookingView({ status: "BOOKED" })], active: false });
+    const region = await screen.findByRole("region", { name: "Stato della prenotazione" });
+    fireEvent.click(within(region).getByRole("button"));
+    const link = within(region).getByRole("link", { name: /Visualizza prenotazione/ });
+    expect(link).toHaveAttribute("href", `/storico/${bookingView({}).id}`);
+    expect(within(region).getAllByRole("button")).toHaveLength(1);
   });
 
   test("prenotazione annullata dalla struttura: l'etichetta salvata resta se lo stato è lo stesso", async () => {

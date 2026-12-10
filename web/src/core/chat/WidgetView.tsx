@@ -17,12 +17,13 @@ import { Row } from "../../components/Row/Row";
 import { rowLead } from "../../components/FieldVisual/rowLead";
 import { dayOf, euro, priceRange, rangeOf, timeOf } from "../format";
 import { relevantNotices, useStructureNotices } from "../notices";
-import { chatStateOf, optionFieldLabel, optionOutcomeLabel, optionProgressLabel } from "../searchOption";
+import { chatStateOf, optionFieldLabel, optionProgressLabel } from "../searchOption";
 import { useQuery } from "@tanstack/react-query";
 import { bookingsQuery } from "../../pages/player/queries";
 import { bookingStateOf } from "../bookingStatus";
 import { isBookingCard, isEventCard } from "./bookingGroups";
 import { buttonsUsable, type LiveCardState, type ResultCardWidget } from "./buttonsUsable";
+import { liveStatus } from "./liveStatus";
 import { useLiveSearchOption, type Refs } from "./useLiveSearchOption";
 import styles from "./Chat.module.css";
 
@@ -219,10 +220,10 @@ function ResultCardView({ widget, onAction, disabled, liveBooking }: WidgetViewP
   let card = widget;
   let liveState: LiveCardState | undefined;
   let progress: string | undefined;
-  let statusLabel = widget.statusLabel;
+  const { state: shownState, label: statusLabel } = liveStatus(widget, live ?? (booking ? { booking } : undefined), t);
   if (live) {
     const { option, status } = live;
-    const state = chatStateOf(option, status);
+    const state = shownState;
     // il testo dopo il campo («Il campo è disponibile, ma non riservato…») resta finché la scheda è «disponibile»
     const tail = state === "available" && widget.state === "available" ? widget.subtitle?.split(" · ").slice(1) ?? [] : [];
     const slot = option.alternativeTo ? [`${dayOf(option.startAt)} · ${rangeOf(option.startAt, option.endAt)}`] : [];
@@ -237,14 +238,9 @@ function ResultCardView({ widget, onAction, disabled, liveBooking }: WidgetViewP
     };
     liveState = { state, optionId: option.optionId };
     progress = optionProgressLabel(option, status, t);
-    // l'etichetta viene solo dall'opzione dal vivo: quella salvata nella scheda («Chiuso») sopravvivrebbe a una riapertura
-    statusLabel = state === "unavailable" ? optionOutcomeLabel(option, t) : undefined;
   } else if (booking) {
-    const state = bookingStateOf(booking);
-    card = { ...widget, state };
-    liveState = { state };
-    // l'etichetta salvata («Annullata dalla struttura») resta finché lo stato è quello salvato; se cambia, vale quella della prenotazione viva
-    statusLabel = state === widget.state ? widget.statusLabel : booking.status === "CANCELLED" ? t("history.cancelled") : undefined;
+    card = { ...widget, state: shownState };
+    liveState = { state: shownState };
   }
   return (
     <ResultCard

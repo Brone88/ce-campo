@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 import type { ViewOptionState } from "@cecampo/shared";
 import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
@@ -35,6 +36,10 @@ export interface ResultCardProps {
   notices?: Notice[];
   /** Contatto con la struttura in corso: etichetta sopra una barra indeterminata, in fondo al corpo della card. */
   progress?: { label: string };
+  /** Tutta la card è un collegamento interno: senza piede (note, domanda, modulo, azioni), che dentro un collegamento non possono stare. */
+  to?: string;
+  /** Con `to`: il nome del collegamento per chi non vede, letto dopo il contenuto della card. */
+  linkLabel?: string;
   /** Azioni sotto la card («Sì, prenota» / «No, continua»…). */
   children?: ReactNode;
 }
@@ -42,7 +47,7 @@ export interface ResultCardProps {
 /** Stati in cui la card mostra gli avvisi: chi la legge deve ancora decidere o giocare. */
 export const NOTICE_STATES: ReadonlySet<ViewOptionState> = new Set<ViewOptionState>(["pending", "available", "booked", "conflict"]);
 
-export function ResultCard({ state, title, field, dateTime, price, statusLabel, alternative, note, question, visual, look, lines, impact, form, notices, progress, children }: ResultCardProps) {
+export function ResultCard({ state, title, field, dateTime, price, statusLabel, alternative, note, question, visual, look, lines, impact, form, notices, progress, to, linkLabel, children }: ResultCardProps) {
   const t = useCopy();
   const noticeList = notices && notices.length > 0 && NOTICE_STATES.has(state) && (
     <div className={styles.notices}>
@@ -51,7 +56,7 @@ export function ResultCard({ state, title, field, dateTime, price, statusLabel, 
   );
   // con `look` l'aspetto non viene dallo stato
   const tone = look ? look === "closed" && styles.closed : styles[state];
-  const foot = (note || question || form || children) && (
+  const foot = !to && (note || question || form || children) && (
     <div className={styles.foot}>
       {note && <p className={styles.note}>{note}</p>}
       {question && <p className={styles.question}>{question}</p>}
@@ -97,23 +102,34 @@ export function ResultCard({ state, title, field, dateTime, price, statusLabel, 
       )}
     </>
   );
-  if (!visual) {
-    return (
-      <article className={cx(styles.card, tone)} data-state={state}>
-        {body}
-        {noticeList}
-        {foot}
-      </article>
-    );
-  }
-  return (
-    <article className={cx(styles.card, styles.withVisual, tone)} data-state={state}>
+  const inner = visual ? (
+    <>
       <div className={styles.head}>
         <FieldVisual variant="card" className={styles.visual} footballType={visual.footballType} photoUrl={visual.photoUrl} />
         <div className={styles.body}>{body}</div>
       </div>
       {noticeList}
       {foot}
+    </>
+  ) : (
+    <>
+      {body}
+      {noticeList}
+      {foot}
+    </>
+  );
+  const cls = cx(styles.card, visual && styles.withVisual, tone);
+  if (to) {
+    return (
+      <Link to={to} className={cls} data-state={state}>
+        {inner}
+        {linkLabel && <span className={styles.srOnly}>{linkLabel}</span>}
+      </Link>
+    );
+  }
+  return (
+    <article className={cls} data-state={state}>
+      {inner}
     </article>
   );
 }

@@ -9,6 +9,8 @@ import { activeSearchQuery, bookingsQuery } from "../../pages/player/queries";
 import { bookingStateOf } from "../bookingStatus";
 import { chatStateOf } from "../searchOption";
 import { isBookingCard, lastPractice, pickPinned, planThread, type ThreadPlan } from "./bookingGroups";
+import type { ResultCardWidget } from "./buttonsUsable";
+import type { LiveSource } from "./liveStatus";
 import { liveSearchQuery } from "./useLiveSearchOption";
 
 export type PinnedData = { kind: "search"; id: string; group: string; search: SearchView } | { kind: "booking"; id: string; group: string; booking: Booking };
@@ -16,6 +18,8 @@ export type PinnedData = { kind: "search"; id: string; group: string; search: Se
 export interface BookingGroups {
   plan: ThreadPlan;
   pinned: PinnedData | null;
+  /** La sorgente viva di una scheda (ricerca con la sua opzione, o prenotazione); `undefined` finché non c'è: vale lo stato salvato. */
+  source: (w: ResultCardWidget) => LiveSource | undefined;
 }
 
 /** `enabled` falso (gestore, chi non può prenotare): nessuna richiesta e nessun piano, la chat resta quella di sempre. */
@@ -55,18 +59,23 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
     if (booking) pinned = { ...pickedOf, kind: "booking", booking };
   }
 
+  const source = (w: ResultCardWidget): LiveSource | undefined => {
+    if (isBookingCard(w)) {
+      const b = bookingById.get(w.refs!.bookingId!);
+      return b ? { booking: b } : undefined;
+    }
+    const s = w.refs?.searchId ? searches.get(w.refs.searchId) : undefined;
+    const option = s?.options.find((o) => o.structureId === w.refs?.structureId);
+    return s && option ? { option, status: s.status } : undefined;
+  };
   const plan = planThread(messages, {
     bookingOf,
     pinned: pinned?.group ?? null,
     live: (w) => {
-      if (isBookingCard(w)) {
-        const b = bookingById.get(w.refs!.bookingId!);
-        return b ? { state: bookingStateOf(b) } : undefined;
-      }
-      const s = w.refs?.searchId ? searches.get(w.refs.searchId) : undefined;
-      const option = s?.options.find((o) => o.structureId === w.refs?.structureId);
-      return s && option ? { state: chatStateOf(option, s.status), optionId: option.optionId } : undefined;
+      const src = source(w);
+      if (!src) return undefined;
+      return "booking" in src ? { state: bookingStateOf(src.booking) } : { state: chatStateOf(src.option, src.status), optionId: src.option.optionId };
     },
   });
-  return { plan, pinned };
+  return { plan, pinned, source };
 }

@@ -93,4 +93,5 @@
   --shell-pad: var(--space-6);
 
   --motion-fast: 120ms;
+  --motion-shimmer: 1.8s; /* la fascia che scorre sulle righe di riferimento in verifica */
 }

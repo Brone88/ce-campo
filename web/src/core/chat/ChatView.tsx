@@ -107,7 +107,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
       observer.disconnect();
     };
   }, [endRef, variant]);
-  const groups = booking ? { plan: booking.plan, pinnedGroup, onOpenPinned: () => setPinnedOpen(true) } : null;
+  const groups = booking ? { plan: booking.plan, source: booking.source, pinnedGroup, onOpenPinned: () => setPinnedOpen(true) } : null;
   const intro_ = typeof intro === "function" ? intro({ send, empty, ready, hasAccessCard: messages.some((m) => m.widgets.some(isAccessWidget)) }) : intro;
 
   return (

@@ -5,7 +5,7 @@ import { dayOf, euro, rangeOf } from "../../core/format";
 import { ResultCard } from "./ResultCard";
 
 /** La scheda di una prenotazione dallo stato vivo (`["bookings"]`): la scheda fissata della chat, che c'è solo per prenotate o con problema segnalato (mai annullate). */
-export function BookingStatusCard({ booking: b, children }: { booking: Booking; children?: ReactNode }) {
+export function BookingStatusCard({ booking: b, to, linkLabel, children }: { booking: Booking; to?: string; linkLabel?: string; children?: ReactNode }) {
   return (
     <ResultCard
       state={bookingStateOf(b)}
@@ -13,6 +13,8 @@ export function BookingStatusCard({ booking: b, children }: { booking: Booking; 
       field={`${dayOf(b.startAt)} · ${rangeOf(b.startAt, b.endAt)}`}
       dateTime={`#${b.code}`}
       price={euro(b.priceCents)}
+      to={to}
+      linkLabel={linkLabel}
     >
       {children}
     </ResultCard>

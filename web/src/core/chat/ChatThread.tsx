@@ -12,11 +12,14 @@ import type { ChatController } from "./useChatController";
 import { cardKey, isAccessWidget, pathOfGroup, planKey, type ThreadPlan } from "./bookingGroups";
 import type { ResultCardWidget } from "./buttonsUsable";
 import { CardRef } from "./CardRef";
+import { liveStatus, type LiveSource } from "./liveStatus";
 import { WidgetView, type ActionHandler } from "./WidgetView";
 
 /** Come la chat del giocatore mostra le pratiche (Trello #125): il piano della cronologia e la scheda fissata. Assente = ogni scheda intera. */
 export interface ThreadGroups {
   plan: ThreadPlan;
+  /** Lo stato vivo di una scheda: le righe di riferimento dicono lo stato di adesso. */
+  source: (w: ResultCardWidget) => LiveSource | undefined;
   /** Il gruppo della scheda fissata, se c'è. */
   pinnedGroup: string | null;
   onOpenPinned: () => void;
@@ -54,7 +57,12 @@ function MessageView({ message, onAction, disabled, groups }: { message: ChatMes
       {message.text && <ChatBubble from="agent">{message.text}</ChatBubble>}
       {blocks.map((b) =>
         b.kind === "ref" ? (
-          <CardRef key={`ref-${b.index}`} rows={b.widgets.map((w) => ({ title: w.title, status: w.statusLabel ?? t(`result.status.${w.state}`) }))} onOpen={() => open(b.group)} />
+          <CardRef key={`ref-${b.index}`} rows={b.widgets.map((w) => {
+              const src = groups?.source(w);
+              const { state, label } = liveStatus(w, src, t);
+              // la fascia che scorre solo con lo stato vivo «in verifica»: quello salvato non dice niente di adesso
+              return { title: w.title, status: label ?? t(`result.status.${state}`), pending: state === "pending" && src !== undefined };
+            })} onOpen={() => open(b.group)} />
         ) : (
           <WidgetView key={cardKey(b.widget) ? `${cardKey(b.widget)}#${b.index}` : b.index} widget={b.widget} onAction={onAction} disabled={disabled} liveBooking={groups !== null} />
         ),

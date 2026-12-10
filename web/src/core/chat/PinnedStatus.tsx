@@ -1,5 +1,4 @@
 import { useEffect, useId } from "react";
-import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Icon } from "../../components/Icon/Icon";
 import { BookingStatusCard } from "../../components/ResultCard/BookingStatusCard";
 import { SearchOptionCard } from "../../components/ResultCard/SearchOptionCard";
@@ -66,21 +65,11 @@ export function PinnedStatus({ pinned, open, onOpenChange }: PinnedStatusProps) 
           {search ? (
             <>
               {search.options.map((o) => (
-                <SearchOptionCard key={o.structureId} option={o} searchStatus={search.status} notices={byStructure} />
+                <SearchOptionCard key={o.structureId} option={o} searchStatus={search.status} notices={byStructure} to={`/prenota/ricerca/${search.id}`} linkLabel={t("chat.pinned.openSearch")} />
               ))}
-              <ActionButton variant="tertiary" size="sm" to={`/prenota/ricerca/${search.id}`}>
-                {t("chat.pinned.openSearch")}
-              </ActionButton>
             </>
           ) : (
-            pinned.kind === "booking" && (
-              <>
-                <BookingStatusCard booking={pinned.booking} />
-                <ActionButton variant="tertiary" size="sm" to={`/storico/${pinned.booking.id}`}>
-                  {t("action.visualizza-prenotazione")}
-                </ActionButton>
-              </>
-            )
+            pinned.kind === "booking" && <BookingStatusCard booking={pinned.booking} to={`/storico/${pinned.booking.id}`} linkLabel={t("action.visualizza-prenotazione")} />
           )}
         </div>
       )}
