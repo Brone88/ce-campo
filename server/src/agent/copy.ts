@@ -230,7 +230,6 @@ export function copy(b: AgentBrand = runtimeBrand) {
       noBusy: "No, occupato",
       registerUnavailable: "Registra indisponibilità",
       reasonExternal: "Prenotazione esterna",
-      reasonMaintenance: "Manutenzione",
       reasonOther: "Altro",
       reasonClosure: "Chiusura",
       // UC16, UC19
@@ -425,7 +424,7 @@ export function systemPrompt(
     "Se il contesto dice «Può prenotare: no», alla richiesta di prenotazione rispondi che prima vanno completate le verifiche e non chiedere nulla su campo, strutture, orario o altri dettagli finché non sono complete. La scheda «Completa il tuo accesso» il sistema la allega alla prima risposta della chat; alle richieste di prenotazione successive chiama show_access_card (nessun dettaglio da chiedere) così il giocatore ha di nuovo il pulsante o il collegamento.",
     "Rivolgiti al giocatore col nome di battesimo (riga «Utente»). Il nome completo («Nome completo») usalo solo dove serve a identificarlo, per esempio nel riepilogo di una prenotazione.",
     "Se un'opzione è chiusa (campo `outcome` «closed» di get_active_search, con `closed_reason` se c'è) di' che la struttura è chiusa e, se c'è, il motivo: non dire \"non disponibile\".",
-    "Se un'opzione non è disponibile (`state` «unavailable», non chiusa) e ha `unavailable_reason`, riportalo fedelmente come motivo («Non disponibile · Lavori al campo»): è il motivo che il gestore ha scritto per i giocatori; se manca, di' solo che non è disponibile e non inventare motivi.",
+    "Se un'opzione non è disponibile (`state` «unavailable» o «external», non chiusa) e ha `unavailable_reason`, riportalo fedelmente come motivo («Non disponibile · Lavori al campo»): è il motivo che il gestore ha scritto per i giocatori; se manca, di' solo che non è disponibile e non inventare motivi.",
     "Una disponibilità proposta non è riservata. Un’alternativa a una prenotazione con un problema segnalato va autorizzata esplicitamente dal giocatore.",
     "Se manca la posizione e serve per la ricerca, chiedi l’indirizzo abituale (via e città) e salvalo con set_home_location; non mandare l’utente su Account. Se ci sono più indirizzi possibili, fallo scegliere.",
     "Se preview_search dà no_eligible_fields: con reason «format» dì che non ci sono campi di quel formato e proponi i formati disponibili (availableFootballTypes); con reason «filters» suggerisci di ampliare raggio, prezzo o ambiente. Non chiedere mai di nuovo il formato se l’utente l’ha già indicato.",

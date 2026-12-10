@@ -115,7 +115,22 @@ describe("«Altro»: lettura (ricerca, anteprima)", () => {
     // una ricerca nuova dello stesso orario lo vede come la prima
     const p3 = await w.player({ order: [f.id], radiusKm: 48 });
     const fresh = (await getSearch((await search(p3.id, start)).id))!.options.find((o) => o.structureId === s.id)!;
-    expect(fresh).toMatchObject({ unavailableReason: "Lavori al campo" });
+    expect(fresh).toMatchObject({ state: "external", unavailableReason: "Lavori al campo" });
+  });
+
+  it("una struttura con due campi occupati dallo stesso «Altro»: la ricerca legge un solo motivo sull'opzione unica", async () => {
+    const s = await w.structure();
+    const a = await w.field(s.id);
+    const b = await w.field(s.id);
+    const p = await w.player({ order: [a.id, b.id], radiusKm: 48 });
+    const start = slot(635);
+    const sr = await search(p.id, start);
+    const chk = (await checkFor(a.id, start))!;
+    await answerCheck({ checkId: chk.id, answer: "no", reason: "other", note: "Lavori al campo", actor: gestoreActor(s.gestoreId) });
+    expect((await activeOf(a.id)).length + (await activeOf(b.id)).length).toBe(2);
+    const opts = (await getSearch(sr.id))!.options.filter((o) => o.structureId === s.id);
+    expect(opts).toHaveLength(1);
+    expect(opts[0]).toMatchObject({ state: "unavailable", unavailableReason: "Lavori al campo" });
   });
 
   it("testi diversi sui campi = nessun motivo; un testo solo = il motivo (anche con un campo prenotato)", async () => {
@@ -268,7 +283,8 @@ describe("migrazione 0035: riempimento di public_note", () => {
         { ...base, ...at(709), note: "Stefano", source: "gestore" },
       ])
       .returning();
-    await db.execute(sql.raw(update!.replace(/;\s*$/, "")));
+    // solo le righe di questo test: il database e' condiviso con le altre prove
+    await db.execute(sql.raw(`${update!.replace(/;\s*$/, "")} AND "field_id" = '${f.id}'`));
     const got = Object.fromEntries((await eventsOf(f.id)).map((e) => [e.note ?? "(null)", e.publicNote]));
     expect(got["maintenance"]).toBe("Manutenzione");
     expect(got["Lavori al campo"]).toBe("Lavori al campo");

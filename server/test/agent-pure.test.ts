@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { intervalPicker } from "../src/agent/commands";
+import { intervalPicker, REASON_MAP } from "../src/agent/commands";
 import { agentForms, ChatActionInputSchema, ChatPostBodySchema, ChatWidgetSchema, type ChatAction, type ChatWidget } from "@cecampo/shared";
 import { copy, OUT_OF_SCOPE, systemPrompt } from "../src/agent/copy";
 import { matchByName, stripLeadingArticles } from "../src/domain/names";
@@ -425,6 +425,13 @@ describe("schede della ricerca: chiuso", () => {
       return (searchWidgets(t, v as never).find((w) => w.type === "result_card") as { statusLabel?: string }).statusLabel;
     };
     expect(withReason(null, null, "Lavori al campo")).toBe("Non disponibile · Lavori al campo");
+    // una ricerca nuova su un orario occupato nasce «external»: legge lo stesso motivo
+    const ext = view(null, null) as unknown as { options: Array<Record<string, unknown>> };
+    ext.options[0]!.state = "external";
+    ext.options[0]!.unavailableReason = "Lavori al campo";
+    expect((searchWidgets(t, ext as never).find((w) => w.type === "result_card") as { statusLabel?: string }).statusLabel).toBe("Non disponibile · Lavori al campo");
+    ext.options[0]!.unavailableReason = null;
+    expect((searchWidgets(t, ext as never).find((w) => w.type === "result_card") as { statusLabel?: string }).statusLabel).toBeUndefined();
     expect(withReason("noAnswer", null, null)).toBeUndefined();
     expect(withReason("closed", "Ferie", null)).toBe("Chiuso · Ferie");
     expect(availabilityStatus(t, { availability: "unavailable", closedReason: null, unavailableReason: "Lavori al campo" })).toBe("Non disponibile · Lavori al campo");
@@ -441,6 +448,10 @@ describe("schede della ricerca: chiuso", () => {
     const tool = toolsForRole("gestore").find((x) => x.name === "answer_check")!;
     expect(JSON.stringify(tool.parameters)).toContain("other");
     expect(JSON.stringify(tool.parameters)).not.toContain("maintenance");
+    // il vecchio valore resta accettato e vale other; una proposta o un selettore vecchi lo portano al dominio com'e' (senza nota resta «Manutenzione»)
+    expect(tool.schema.parse({ check_id: "6f1c1f0e-1d6a-4c43-8a4e-1c5b2f0f0a11", answer: "no", reason: "maintenance" })).toMatchObject({ reason: "other" });
+    expect(REASON_MAP.maintenance).toBe("maintenance");
+    expect(REASON_MAP.other).toBe("other");
   });
   it("Trello #125 (D56): il prompt del giocatore riporta unavailable_reason e non inventa motivi", () => {
     const ctx = { nowLabel: "domenica", calendarHint: "", userBlock: "", confirmationBlock: "" };

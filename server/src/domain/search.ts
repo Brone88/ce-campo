@@ -133,7 +133,7 @@ export interface SearchPreview extends Omit<SearchPlan, "list"> {
 
 /**
  * Disponibilita' di ogni struttura nello slot cercato, sui soli campi che passano i filtri (due letture in tutto, nessuna per campo):
- * `closed` = ogni campo e' chiuso (evento chiuso attivo o slot CLOSED), con il motivo come per `closedByStructure`;
+ * `closed` = ogni campo e' chiuso (evento chiuso attivo o slot CLOSED), con il motivo come per `unavailableReadByStructure`;
  * `unavailable` = ogni campo e' prenotato, chiuso o occupato da un evento esterno; altrimenti niente (c'e' posto, o non lo si sa).
  * Stesso ordine di `slotInfo`: la prenotazione vince sulla chiusura, la chiusura sull'occupazione; il blocco di uno spostamento non conta.
  */
@@ -327,11 +327,12 @@ export interface UnavailableRead {
 }
 
 /**
- * Strutture la cui opzione (stato `unavailable`) e' chiusa: ogni gamba ha lo slot dentro una chiusura attiva del suo campo.
- * Il motivo e' l'unica nota distinta e non vuota delle chiusure scritte dal gestore (web, chat o telefono, anche la «no» a una verifica): mai le note
- * di `conflict_report`, `move_hold` o dell'occupazione; piu note diverse = nessun motivo.
+ * Una lettura sola per le opzioni non disponibili (stato `unavailable` o `external`): se ogni gamba ha lo slot dentro una chiusura attiva
+ * del suo campo e' `closed`, con il motivo = l'unica nota distinta e non vuota delle chiusure scritte dal gestore (web, chat o telefono, anche la
+ * «no» a una verifica; mai le note di `conflict_report`, `move_hold` o dell'occupazione; piu note diverse = nessun motivo). Altrimenti
+ * `unavailableReason` e' il motivo «Altro» (`public_note`) delle occupazioni che toccano almeno una gamba: un solo testo distinto, o null.
  */
-async function closedByStructure(legs: SearchLeg[], grouped: SearchStructureOption[]): Promise<Map<string, UnavailableRead>> {
+async function unavailableReadByStructure(legs: SearchLeg[], grouped: SearchStructureOption[]): Promise<Map<string, UnavailableRead>> {
   const out = new Map<string, UnavailableRead>();
   // «external»: una ricerca nuova su un orario gia' occupato nasce cosi'; anche li chi cerca legge il motivo «Altro»
   const cand = grouped.filter((o) => (o.state === "unavailable" || o.state === "external") && !legs.some((l) => l.structureId === o.structureId && l.declinedAt != null));
@@ -380,7 +381,7 @@ export async function getSearch(searchId: string): Promise<SearchView | undefine
     return id ? [id] : [];
   });
   const progress = await loadCheckProgress([...new Set(checkIds)]);
-  const closed = await closedByStructure(legs, grouped);
+  const closed = await unavailableReadByStructure(legs, grouped);
   const options = grouped.map((o, i) => {
     const check = o.state === "pending" ? checkOf(o.structureId, ["pending"]) : o.state === "unavailable" ? checkOf(o.structureId, ["unavailable"]) : null;
     const p = check ? progress.get(check) : undefined;
@@ -388,10 +389,10 @@ export async function getSearch(searchId: string): Promise<SearchView | undefine
       ...o,
       photoUrl: photos[i] ?? null,
       progress: o.state === "pending" ? (p?.progress ?? null) : null,
-      // «chiuso» (derivato, mai salvato) vince su «nessuna risposta»; declined/lost/external non passano da qui
+      // «chiuso» (derivato, mai salvato) vince su «nessuna risposta»; declined/lost non passano da qui; external porta solo il motivo «Altro»
       outcome: (o.state === "unavailable" ? (closed.get(o.structureId)?.closed ? "closed" : (p?.outcome ?? null)) : null) as "noAnswer" | "closed" | null,
       closedReason: o.state === "unavailable" ? (closed.get(o.structureId)?.reason ?? null) : null,
-      // «Altro»: il motivo di un'occupazione, solo per le opzioni non chiuse
+      // «Altro»: il motivo di un'occupazione, solo per le opzioni non chiuse (unavailable o external)
       unavailableReason: o.state === "unavailable" || o.state === "external" ? (closed.get(o.structureId)?.unavailableReason ?? null) : null,
     };
   });

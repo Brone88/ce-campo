@@ -227,7 +227,7 @@ export const CheckAnswerSchema = z.object({
   answer: z.enum(["yes", "no"]),
   busyFrom: iso.optional(),
   busyTo: iso.optional(),
-  // `maintenance` e' un valore vecchio e vale `other` («Altro», Trello #125, D56)
+  // `maintenance` e' un valore vecchio: il server lo normalizza in `other` («Altro», Trello #125, D56) e senza nota tiene «Manutenzione»
   reason: z.enum(["external", "maintenance", "closure", "other"]).optional(),
   /** «yes» with several candidate fields: the field the gestore chose. */
   fieldId: z.string().uuid().optional(),

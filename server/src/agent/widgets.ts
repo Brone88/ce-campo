@@ -222,7 +222,7 @@ export function searchWidgets(t: TurnCtx, s: SearchView, opts: { only?: string }
       visual: { footballType: o.footballType as FootballType, photoUrl: o.photoUrl },
       ...(o.outcome === "closed"
         ? { statusLabel: o.closedReason ? t.c.label.statusClosedReason(o.closedReason) : t.c.label.statusClosed }
-        : o.state === "unavailable" && o.unavailableReason
+        : (o.state === "unavailable" || o.state === "external") && o.unavailableReason
           ? { statusLabel: t.c.label.statusUnavailableReason(o.unavailableReason) }
           : {}),
       refs: { searchId: s.id, structureId: o.structureId, ...(o.optionId ? { optionId: o.optionId } : {}), ...(o.fieldId ? { fieldId: o.fieldId } : {}) },

@@ -701,8 +701,8 @@ export function overwriteAuth(t: TurnCtx, key: string, p: { bookings?: number; p
   return null;
 }
 
-// `maintenance`: proposte e selettori vecchi, valgono «Altro» (Trello #125, D56)
-const REASON_MAP = { external: "external", other: "other", maintenance: "other", closure: "closure" } as const;
+// `maintenance`: proposte e selettori vecchi; il dominio (answer.ts) lo normalizza in «Altro» e senza nota tiene «Manutenzione» (Trello #125, D56)
+export const REASON_MAP = { external: "external", other: "other", maintenance: "maintenance", closure: "closure" } as const;
 
 type AnswerCheckOut = {
   status: string;
