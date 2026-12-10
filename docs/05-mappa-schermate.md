@@ -47,8 +47,8 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 - **Regola:** 01 §4–5
 - **Backend:** GET /api/searches/:id, SSE /api/events
 - **In chat (D54, #125):** la ricerca attiva sta nella barra «Chat / Stato fissato» («Verifica in corso» o
-  «Disponibile, non riservato»), che si apre sulle schede vive senza pulsanti di decisione e su «Apri la ricerca»
-  (→ questa pagina); «Sì, prenota» e «No, continua» restano nel flusso, sulla scheda più recente.
+  «Disponibile, non riservato»), che si apre sulle schede vive, ognuna un collegamento a questa pagina (nessun pulsante
+  sotto); «Sì, prenota» e «No, continua» restano nel flusso, sulla scheda più recente.
 
 - 01 / Sto verificando…
 - 02 / Un’alternativa è libera
@@ -258,7 +258,7 @@ Testi in `web/src/copy/app.ts` (`account.delete.*`). Backend: `DELETE /api/me`.
 
 ### Notifiche gestore
 
-- Notifiche · Calendario con dettaglio verifica · Pagina della prenotazione — `web/src/pages/gestore/Notifications.tsx` (`/gestore/notifiche`), `Bell.tsx` (campanella in `AppHeader` con il numero delle verifiche, delle richieste di spostamento in attesa e delle prenotazioni nuove non viste, `useMoveRequests` e `useNewBookings` in `checks.ts`; da 1024px apre un menu a tendina con `NotificationsList`, e `/gestore/notifiche` porta al Calendario), `NotificationDetail.tsx` e `CheckAnswer.tsx` in `Calendar.tsx` (`/gestore/calendario?verifica=`; `?prenotazione=` rimanda alla pagina della prenotazione, per le push già consegnate): card sotto 1024px, dialog da 1024px (D21). Le prenotazioni effettuate delle Notifiche e la loro push portano a `/gestore/prenotazioni/<id>` (Trello #120). `NotificationsList.tsx` ha la sezione «Richieste di spostamento», tra verifiche e prenotazioni, nascosta se vuota; da montata segna lette le prenotazioni nuove (`POST /api/gestore/bookings/seen`), che restano con l'etichetta «Nuova» e in cima finché è aperta (Trello #119). `MoveRequestCard.tsx` contiene `MoveCard` (il contenuto del dialog in diretta), `moveRangeText` (orari della riga) e `useMoveAnswer`, la risposta condivisa col banner di UC38. `LiveChecks.tsx` (montato in `ChatDockLayout`): il dialog in diretta di una nuova verifica e, dopo le verifiche, di una richiesta di spostamento del giocatore, in coda una alla volta (D42). `DevicePush.tsx` in `Channels.tsx` (`/gestore/account/canali`): «Questo dispositivo» (D4). Verifiche e prenotazioni affiancate con uno schermo di almeno 1280px e almeno 900px utili (D41). Testi in `web/src/copy/app.ts` (`gestore.notifiche.*`, `gestore.calendar.*`)
+- Notifiche · Calendario con dettaglio verifica · Pagina della prenotazione — `web/src/pages/gestore/Notifications.tsx` (`/gestore/notifiche`), `Bell.tsx` (campanella in `AppHeader` con il numero delle verifiche, delle richieste di spostamento in attesa e delle prenotazioni nuove non viste, `useMoveRequests` e `useNewBookings` in `checks.ts`; da 1024px apre un menu a tendina con `NotificationsList`, e `/gestore/notifiche` porta al Calendario), `NotificationDetail.tsx` e `CheckAnswer.tsx` in `Calendar.tsx` (`/gestore/calendario?verifica=`; `?prenotazione=` rimanda alla pagina della prenotazione, per le push già consegnate): card sotto 1024px, dialog da 1024px (D21). Le prenotazioni effettuate delle Notifiche e la loro push portano a `/gestore/prenotazioni/<id>` (Trello #120). `NotificationsList.tsx` ha la sezione «Richieste di spostamento», tra verifiche e prenotazioni, nascosta se vuota; da montata segna lette le prenotazioni nuove (`POST /api/gestore/bookings/seen`), che restano con l'etichetta «Nuova» e in cima finché è aperta (Trello #119). `MoveRequestCard.tsx` contiene `MoveCard` (il contenuto del dialog in diretta), `moveRangeText` (orari della riga) e `useMoveAnswer`, la risposta condivisa col banner di UC38. `LiveChecks.tsx` (montato in `ChatDockLayout`): il dialog in diretta di una nuova verifica e, dopo le verifiche, di una richiesta di spostamento del giocatore, in coda una alla volta (D42). `CheckAnswer.tsx` (la risposta a una verifica, con la domanda `question` solo nel primo passo e nella scelta del campo: nel passo «No» ci sono il titolo «Intervallo occupato», il testo, orari, motivi «Prenotazione esterna» / «Altro» / «Chiusura» con la nota, e «Annulla» che riporta alla domanda azzerando i valori; D56, #125). `DevicePush.tsx` in `Channels.tsx` (`/gestore/account/canali`): «Questo dispositivo» (D4). Verifiche e prenotazioni affiancate con uno schermo di almeno 1280px e almeno 900px utili (D41). Testi in `web/src/copy/app.ts` (`gestore.notifiche.*`, `gestore.calendar.*`)
 
 ### Notifiche giocatore
 
@@ -449,9 +449,9 @@ Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33,
 - Chat / Giocatore
 - Chat / Stato fissato (D54, #125): barra chiusa di `--height-pinned` (56px), `data-state` pending (tratteggiata) /
   available / booked (bordo 2px) / conflict; occhiello di stato (`aria-live`), titolo su una riga con ellissi,
-  `chevron-down`; aperta, pannello fino a 55dvh e mai oltre lo spazio libero (la conversazione resta visibile per almeno `--height-chat-min`, 120px, o il 15% dello schermo) con le schede vive e il collegamento «Apri la ricerca» o
-  «Visualizza prenotazione» (`tertiary` `sm`). Si chiude con il tocco, Esc o l'invio di un messaggio.
-- Chat / Riferimento (D54, #125): un pulsante per messaggio e pratica, con una riga per scheda (nome, stato di allora);
+  `chevron-down`; aperta, pannello fino a 55dvh e mai oltre lo spazio libero (la conversazione resta visibile per almeno `--height-chat-min`, 120px, o il 15% dello schermo) con le schede vive, ognuna un collegamento alla ricerca o alla prenotazione
+  (nome per chi non vede «Apri la ricerca» / «Visualizza prenotazione»; nessun pulsante sotto). Si chiude con il tocco, Esc o l'invio di un messaggio.
+- Chat / Riferimento (D54, #125): un pulsante per messaggio e pratica, con una riga per scheda (nome, stato di adesso; con la verifica in corso una fascia leggera scorre sullo sfondo, `--motion-shimmer`);
   il tocco apre la scheda fissata o, se la pratica non è più fissata, la ricerca o la prenotazione.
 - Risultato / pending
 - Risultato / available

@@ -94,6 +94,7 @@ interface ActionButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>
   href?: string;       // collegamento normale (invariato)
   download?: boolean | string; // solo con href: passato all'<a>
   type?: "button" | "submit";
+  ref?: Ref<HTMLButtonElement>; // solo quando è un <button>: serve a chi deve portarci il fuoco (Trello #125, «No, occupato» del dialog di verifica)
 }
 ```
 
@@ -379,7 +380,6 @@ Nell'app la taglia è `md` (predefinita, non si scrive). `primary` di oggi resta
 | `components/AccountDeletion/AccountDeletion.tsx` | 52 | `primary danger` · md |
 | `core/chat/ChatThread.tsx` | 78 | `tertiary` · md |
 | `core/chat/ChatThread.tsx` | 81 | `primary` · md |
-| `core/chat/PinnedStatus.tsx` | 70, 78 | `tertiary` · sm (senza `block`: «Apri la ricerca», «Visualizza prenotazione» sotto la scheda fissata, Trello #125) |
 | `core/chat/WidgetView.tsx` | 43 | `primary` / `secondary` / `radio` dal dato · md |
 | `core/chat/WidgetView.tsx` | 80 | `radio` · md |
 | `pages/admin/AdminLogin.tsx` | 89, 101 | `primary` · sm + block |
