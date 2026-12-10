@@ -658,6 +658,7 @@ describe("Scheda fissata (#125)", () => {
       post: () => ((booked = true), { messages: [message(2, [savedBooking()])] }),
       hold: (url) => (booked && url.endsWith("/api/bookings") ? gate : undefined),
     });
+    // la barra c'è solo con la ricerca attiva letta: prima di cliccare i dati sono tutti arrivati e una lettura in ritardo non si confonde con la risposta
     await screen.findByRole("region", { name: "Stato della prenotazione" });
     fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
     const w = watchArticles(container);
@@ -1005,6 +1006,31 @@ describe("Scheda fissata (#125)", () => {
     main.scrollTop = 300;
     callbacks.forEach((cb) => cb());
     expect(main.scrollTop).toBe(300);
+    // solo quel cambio di altezza non si insegue: il successivo riporta in fondo
+    callbacks.forEach((cb) => cb());
+    expect(main.scrollTop).toBe(1000);
+  });
+
+  test("apertura a freddo con la lettura della ricerca attiva in ritardo: la cronologia aspetta e la scheda con «Sì, prenota» è intera fin dal primo disegno", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { container } = setup([message(1, [optionCard()])], { hold: (url) => (url.includes("/api/searches/active") ? gate : undefined) });
+    await waitFor(() => expect(screen.getByRole("main")).toBeInTheDocument());
+    await new Promise((r) => setTimeout(r, 30));
+    expect(container.querySelectorAll("article")).toHaveLength(0);
+    expect(refRows()).toHaveLength(0);
+    const w = watchArticles(container);
+    release();
+    expect(await screen.findByRole("button", { name: "Sì, prenota" })).toBeInTheDocument();
+    expect(refRows()).toHaveLength(0);
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+    w.stop();
+    expect(w.seen.every((c) => c === 1)).toBe(true);
+  });
+
+  test("la lettura della ricerca attiva fallisce: la chat si mostra lo stesso", async () => {
+    setup([message(1, [optionCard()])], { hold: (url) => (url.includes("/api/searches/active") ? Promise.reject(new TypeError("rete")) : undefined) });
+    await waitFor(() => expect(screen.getAllByText("Sporting Club").length).toBeGreaterThan(0), { timeout: 4000 });
   });
 
   test("apertura a freddo con l'ultima ricerca chiusa e la sua lettura in ritardo: nessuna scheda intera compare mai, sono righe fin dall'inizio", async () => {

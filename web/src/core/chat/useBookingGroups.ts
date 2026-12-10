@@ -124,7 +124,7 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
     const plan = planThread(messages, {
       bookingOf,
       superseded,
-      // senza stato vivo le opzioni si offrono solo dalla ricerca attiva (già letta), le prenotazioni solo a prenotazioni lette
+      // senza stato vivo (con la ricerca attiva letta `live` c'è già): in pratica una riga; resta scheda solo la scheda di una ricerca attiva senza la sua opzione e quella di una prenotazione con le prenotazioni lette
       mayOffer: (w) => (isBookingCard(w) ? bookings !== undefined : w.refs?.searchId !== undefined && w.refs.searchId === active?.id),
       live: (w) => {
         const src = source(w);

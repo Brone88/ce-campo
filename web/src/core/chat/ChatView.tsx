@@ -4,6 +4,8 @@
  * in `ChatThread` (gli stessi pezzi della chat fissa del gestore).
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { activeSearchQuery } from "../../pages/player/queries";
 import { AppHeader } from "../../components/AppHeader/AppHeader";
 import { BottomNav } from "../../components/BottomNav/BottomNav";
 import { Composer } from "../../components/Composer/Composer";
@@ -64,13 +66,16 @@ function GestoreComposer({ variant, placeholder, onSubmit }: ComposerProps) {
 
 export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, bell, tabs, intro, pageReady = true, resolveNav }: ChatViewProps) {
   const t = useCopy();
-  const chat = useChatController({ variant, pageReady, resolveNav });
+  // Scheda fissata e righe di riferimento: solo la chat del giocatore che può prenotare (il gestore e la chat informativa restano come sono)
+  const canBook = useMe().data?.canBook === true;
+  const enabled = variant === "player" && canBook;
+  // la cronologia si mostra a ricerca attiva letta (o fallita): così all'apertura a freddo la sua scheda è intera fin dal primo disegno e non cresce da riga
+  const activeQ = useQuery(activeSearchQuery(enabled));
+  const chat = useChatController({ variant, pageReady: pageReady && (!enabled || activeQ.isFetched || activeQ.failureCount > 0), resolveNav });
   const { history, messages, visiblePending, send, ready, busy, setConfirmReset } = chat;
   // con un invio in corso (anche avviato da un'altra chat, dopo un rimontaggio) la chat del gestore non è vuota
   const empty = history.isSuccess && messages.length === 0 && visiblePending.length === 0 && !(variant === "gestore" && busy);
-  // Scheda fissata e righe di riferimento: solo la chat del giocatore che può prenotare (il gestore e la chat informativa restano come sono)
-  const canBook = useMe().data?.canBook === true;
-  const booking = useBookingGroups(messages, variant === "player" && canBook, chat.history.isSuccess);
+  const booking = useBookingGroups(messages, enabled, chat.history.isSuccess);
   const pinned = ready ? (booking?.pinned ?? null) : null;
   const [pinnedOpen, setPinnedOpen] = useState(false);
   // si chiude quando parte un invio (composer o pulsanti di una scheda) e quando la pratica esce dalla scheda fissata
@@ -80,6 +85,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
   }, [busy, pinnedGroup]);
   // cambiano le altezze (barra, pannello, schede che si ridisegnano): chi era in fondo alla conversazione ci resta
   const atBottom = useRef(true);
+  const skipNextResize = useRef(false);
   const endRef = chat.endRef;
   useEffect(() => {
     if (variant !== "player" || typeof ResizeObserver === "undefined") return;
@@ -97,6 +103,11 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
       lastTop = box.scrollTop;
     };
     const observer = new ResizeObserver(() => {
+      // l'apertura di una riga a fisarmonica cambia l'altezza una volta: quella non si insegue, le successive sì
+      if (skipNextResize.current) {
+        skipNextResize.current = false;
+        return;
+      }
       if (atBottom.current) box.scrollTop = box.scrollHeight;
     });
     box.addEventListener("scroll", onScroll, { passive: true });
@@ -107,7 +118,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
       observer.disconnect();
     };
   }, [endRef, variant]);
-  const groups = booking ? { plan: booking.plan, source: booking.source, pinnedGroup, onOpenPinned: () => setPinnedOpen(true), onToggleListing: () => void (atBottom.current = false) } : null;
+  const groups = booking ? { plan: booking.plan, source: booking.source, pinnedGroup, onOpenPinned: () => setPinnedOpen(true), onToggleListing: () => void (skipNextResize.current = true) } : null;
   const intro_ = typeof intro === "function" ? intro({ send, empty, ready, hasAccessCard: messages.some((m) => m.widgets.some(isAccessWidget)) }) : intro;
 
   return (
