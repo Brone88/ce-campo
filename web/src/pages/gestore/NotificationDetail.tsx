@@ -18,14 +18,13 @@ export type DetailTarget = { id: string; fieldId: string; startAt: string };
 type Item = { structureName: string; fieldName: string; startAt: string; endAt: string };
 
 /** `dialog`: i passi della card senza bordo né occhiello (il titolo lo dà il dialog). */
-function Card({ eyebrow, item, title, body, children, dialog }: { eyebrow: string; item: Item; title: string; body: string; children: ReactNode; dialog?: boolean }) {
+function Card({ eyebrow, item, title, children, dialog }: { eyebrow: string; item: Item; title: string; children: ReactNode; dialog?: boolean }) {
   const id = useId();
   if (dialog) {
     return (
       <>
         <h3 className={g.cardTitle}>{title}</h3>
         <p className={g.muted}>{`${dateOf(item.startAt)} · ${rangeOf(item.startAt, item.endAt)}`}</p>
-        <p className={g.cardText}>{body}</p>
         {children}
       </>
     );
@@ -35,7 +34,6 @@ function Card({ eyebrow, item, title, body, children, dialog }: { eyebrow: strin
       <p className={g.eyebrow}>{eyebrow}</p>
       <h2 id={id} className={g.cardTitle}>{title}</h2>
       <p className={g.muted}>{`${dateOf(item.startAt)} · ${rangeOf(item.startAt, item.endAt)}`}</p>
-      <p className={g.cardText}>{body}</p>
       {children}
     </article>
   );
@@ -48,8 +46,8 @@ const undecided = (c: GestoreCheck) => c.status === "CHECKING" && new Date(c.sta
 export function CheckCard({ check, dialog, onOutcome, guard }: { check: GestoreCheck; dialog?: boolean; onOutcome: (o: CheckOutcome) => void; guard?: AnswerGuard }) {
   const t = useCopy();
   return (
-    <Card dialog={dialog} eyebrow={t("gestore.calendar.verifica-disponibilita")} item={check} title={`${check.structureName} · ${check.fieldName}`} body={t("gestore.calendar.il-campo-e-libero")}>
-      <CheckAnswer check={check} inline={dialog} onOutcome={onOutcome} guard={guard} />
+    <Card dialog={dialog} eyebrow={t("gestore.calendar.verifica-disponibilita")} item={check} title={`${check.structureName} · ${check.fieldName}`}>
+      <CheckAnswer check={check} question={t("gestore.calendar.il-campo-e-libero")} inline={dialog} onOutcome={onOutcome} guard={guard} />
     </Card>
   );
 }

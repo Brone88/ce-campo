@@ -108,7 +108,7 @@ describe("verifica di disponibilità", () => {
   test("«Sì, libero» risponde yes", async () => {
     const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : url.includes("/api/gestore/checks") ? { checks: [] } : undefined));
     const onOutcome = vi.fn();
-    renderApp(<CheckAnswer check={check} onOutcome={onOutcome} />);
+    renderApp(<CheckAnswer question="Il campo è libero?" check={check} onOutcome={onOutcome} />);
     fireEvent.click(screen.getByText("Sì, libero"));
     await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
     expect(bodyOf(calls(f, "/answer")[0]!)).toEqual({ answer: "yes" });
@@ -134,7 +134,7 @@ describe("verifica di disponibilità", () => {
     let n = 0;
     const f = stubFetch((url) => (url.includes("/answer") ? (n++ === 0 ? { status: "applied", needsField } : { status: "applied" }) : url.includes("/api/gestore/checks") ? { checks: [] } : undefined));
     const onOutcome = vi.fn();
-    renderApp(<CheckAnswer check={{ ...check, fieldId: null, fieldName: "calcio a 5", candidates: twoFields }} onOutcome={onOutcome} />);
+    renderApp(<CheckAnswer question="Il campo è libero?" check={{ ...check, fieldId: null, fieldName: "calcio a 5", candidates: twoFields }} onOutcome={onOutcome} />);
     fireEvent.click(screen.getByText("Sì, libero"));
     expect(await screen.findByText("Quale campo è libero?")).toBeInTheDocument();
     expect(bodyOf(calls(f, "/answer")[0]!)).toEqual({ answer: "yes" });
@@ -152,7 +152,7 @@ describe("verifica di disponibilità", () => {
   test("verifica con il sì già ricevuto mostra subito i campi; un campo non più disponibile riporta le scelte rimaste", async () => {
     const stale = { error: "stale", needsField: { checkId: check.id, structureName: "Circolo", footballType: 5, startAt: check.startAt, endAt: check.endAt, choices: [{ ord: 1, fieldId: uuid(3), name: "Campo 1" }] } };
     const f = stubFetch((url) => (url.includes("/answer") ? new Response(JSON.stringify(stale), { status: 409, headers: { "content-type": "application/json" } }) : undefined));
-    renderApp(<CheckAnswer check={{ ...check, fieldId: null, fieldName: "calcio a 5", yesAt: "2026-11-01T10:05:00.000Z", candidates: twoFields }} onOutcome={vi.fn()} />);
+    renderApp(<CheckAnswer question="Il campo è libero?" check={{ ...check, fieldId: null, fieldName: "calcio a 5", yesAt: "2026-11-01T10:05:00.000Z", candidates: twoFields }} onOutcome={vi.fn()} />);
     expect(screen.queryByText("Sì, libero")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Campo 2" }));
     fireEvent.click(screen.getByText("Conferma"));
@@ -162,10 +162,36 @@ describe("verifica di disponibilità", () => {
     expect(screen.getByRole("radio", { name: "Campo 1" })).toBeInTheDocument();
   });
 
+  test("#125: la domanda sparisce nel passo «No» (titolo con il fuoco, poi il testo), «Annulla» la riporta, azzera i valori e ridà il fuoco a «No, occupato»", () => {
+    renderApp(<CheckAnswer question="Il campo è libero?" check={check} onOutcome={vi.fn()} />);
+    expect(screen.getByText("Il campo è libero?")).toBeInTheDocument();
+    const no = screen.getByRole("button", { name: "No, occupato" });
+    expect(document.activeElement).not.toBe(no);
+    fireEvent.click(no);
+    expect(screen.queryByText("Il campo è libero?")).toBeNull();
+    const h = screen.getByRole("heading", { level: 3, name: "Intervallo occupato" });
+    expect(h).toHaveAttribute("tabindex", "-1");
+    expect(document.activeElement).toBe(h);
+    expect(screen.getByText("Indica da quando a quando il campo è occupato e perché.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Alle"), { target: { value: "2026-11-12T23:30" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Altro" }));
+    fireEvent.change(screen.getByLabelText("Motivo (facoltativo)"), { target: { value: "Lavori" } });
+    fireEvent.click(screen.getByText("Annulla"));
+    expect(screen.getByText("Il campo è libero?")).toBeInTheDocument();
+    expect(screen.queryByText("Intervallo occupato")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "No, occupato" }));
+    fireEvent.click(screen.getByRole("button", { name: "No, occupato" }));
+    expect(screen.getByLabelText("Alle")).toHaveValue(isoToLocal(check.endAt));
+    expect(screen.getByRole("radio", { name: "Prenotazione esterna" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByLabelText("Motivo (facoltativo)")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Altro" }));
+    expect(screen.getByLabelText("Motivo (facoltativo)")).toHaveValue("");
+  });
+
   test("«No, occupato» chiede intervallo e motivo, poi «Registra indisponibilità»", async () => {
     const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : undefined));
     const onOutcome = vi.fn();
-    renderApp(<CheckAnswer check={check} onOutcome={onOutcome} />);
+    renderApp(<CheckAnswer question="Il campo è libero?" check={check} onOutcome={onOutcome} />);
     fireEvent.click(screen.getByText("No, occupato"));
     expect(screen.getByText("Intervallo occupato")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Prenotazione esterna" })).toHaveAttribute("aria-checked", "true");
@@ -184,7 +210,7 @@ describe("verifica di disponibilità", () => {
 
   test("#106/#125: il motivo (facoltativo) c'è con Chiusura e con Altro, resta cambiando motivo e viaggia come note", async () => {
     const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : undefined));
-    renderApp(<CheckAnswer check={check} onOutcome={vi.fn()} />);
+    renderApp(<CheckAnswer question="Il campo è libero?" check={check} onOutcome={vi.fn()} />);
     fireEvent.click(screen.getByText("No, occupato"));
     expect(screen.queryByLabelText("Motivo (facoltativo)")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Chiusura" }));
@@ -205,7 +231,7 @@ describe("verifica di disponibilità", () => {
 
   test("#125: «Altro» con la nota la invia come note, senza nota no", async () => {
     const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : undefined));
-    renderApp(<CheckAnswer check={check} onOutcome={vi.fn()} />);
+    renderApp(<CheckAnswer question="Il campo è libero?" check={check} onOutcome={vi.fn()} />);
     fireEvent.click(screen.getByText("No, occupato"));
     fireEvent.click(screen.getByRole("radio", { name: "Altro" }));
     fireEvent.change(screen.getByLabelText("Motivo (facoltativo)"), { target: { value: " Lavori al campo " } });
@@ -216,7 +242,7 @@ describe("verifica di disponibilità", () => {
 
   test("#106: nessuna note con Prenotazione esterna né con il motivo vuoto", async () => {
     const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : undefined));
-    renderApp(<CheckAnswer check={check} onOutcome={vi.fn()} />);
+    renderApp(<CheckAnswer question="Il campo è libero?" check={check} onOutcome={vi.fn()} />);
     fireEvent.click(screen.getByText("No, occupato"));
     fireEvent.click(screen.getByRole("radio", { name: "Chiusura" }));
     fireEvent.change(screen.getByLabelText("Motivo (facoltativo)"), { target: { value: "Ferie" } });
@@ -230,7 +256,7 @@ describe("verifica di disponibilità", () => {
     let n = 0;
     const f = stubFetch((url) => (url.includes("/answer") ? (n++ === 0 ? new Response(JSON.stringify({ error: "slot_booked" }), { status: 409 }) : { status: "applied" }) : url.includes("/api/gestore/calendar") ? { slots: [], externalEvents: [] } : undefined));
     const onOutcome = vi.fn();
-    renderApp(<CheckAnswer check={check} inline onOutcome={onOutcome} />);
+    renderApp(<CheckAnswer question="Il campo è libero?" check={check} inline onOutcome={onOutcome} />);
     fireEvent.click(screen.getByText("No, occupato"));
     fireEvent.change(screen.getByLabelText("Alle"), { target: { value: "2026-11-12T23:30" } });
     fireEvent.click(screen.getByRole("radio", { name: "Altro" }));
@@ -248,7 +274,7 @@ describe("verifica di disponibilità", () => {
 
   test("#103: «No, occupato» fuori dal dialog (card): lo stesso testo nel modulo, non nel toast", async () => {
     stubFetch((url) => (url.includes("/answer") ? new Response(JSON.stringify({ error: "slot_booked" }), { status: 409 }) : undefined));
-    renderApp(<CheckAnswer check={check} onOutcome={vi.fn()} />);
+    renderApp(<CheckAnswer question="Il campo è libero?" check={check} onOutcome={vi.fn()} />);
     fireEvent.click(screen.getByText("No, occupato"));
     fireEvent.click(screen.getByText("Registra indisponibilità"));
     expect(await screen.findByRole("alert")).toHaveTextContent("In questo orario c'è una prenotazione. Controlla il calendario.");
@@ -266,7 +292,7 @@ describe("verifica di disponibilità: esiti della risposta", () => {
   const setup = (handler: Handler, c: ComponentProps<typeof CheckAnswer>["check"] = check) => {
     const f = stubFetch((url, init) => (url.includes("/answer") ? handler(url, init) : undefined));
     const onOutcome = vi.fn();
-    renderApp(<CheckAnswer check={c} onOutcome={onOutcome} />);
+    renderApp(<CheckAnswer question="Il campo è libero?" check={c} onOutcome={onOutcome} />);
     return { f, onOutcome };
   };
   const yes = () => fireEvent.click(screen.getByText("Sì, libero"));

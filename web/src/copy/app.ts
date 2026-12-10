@@ -292,6 +292,7 @@ export const app = {
   "gestore.closure.allFieldsNamed": "Vale per tutti i campi di {name}.", // TODO(copy:app)
   "gestore.closure.noteLabel": "Motivo (facoltativo)", // TODO(copy:app)
   "gestore.closure.notePlaceholder": "Ferie", // TODO(copy:app)
+  "gestore.no.body": "Indica da quando a quando il campo è occupato e perché.", // TODO(copy:app) — #125
   "gestore.check.reasonOther": "Altro", // TODO(copy:app) — #125
   "gestore.check.otherNotePlaceholder": "Lavori al campo", // TODO(copy:app) — #125
   "gestore.check.otherNoteInfo": "Lo leggono i giocatori che cercano questo orario.", // TODO(copy:app) — #125

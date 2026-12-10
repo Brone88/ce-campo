@@ -656,6 +656,22 @@ describe("dialog in diretta: esiti", () => {
     expect(screen.getByText(t("gestore.no.calendario-aggiornato"))).toBeInTheDocument();
   });
 
+  test("#125: nel passo «No» la domanda «Il campo è libero?» non c'è; con «Annulla» torna", async () => {
+    await open();
+    await created(5);
+    const d = await screen.findByRole("dialog", { name: TITLE });
+    const question = t("gestore.calendar.il-campo-e-libero", agentForms("AgenteProva", "f"));
+    expect(d).toHaveTextContent(question);
+    arm();
+    fireEvent.click(screen.getByRole("button", { name: t("action.no-occupato") }));
+    expect(await screen.findByRole("heading", { level: 3, name: t("gestore.no.intervallo-occupato") })).toBeInTheDocument();
+    expect(d).not.toHaveTextContent(question);
+    expect(d).toHaveTextContent(t("gestore.no.body"));
+    fireEvent.click(screen.getByRole("button", { name: t("action.annulla") }));
+    expect(d).toHaveTextContent(question);
+    expect(d).not.toHaveTextContent(t("gestore.no.body"));
+  });
+
   const upd = (n: number) => act(() => es().emit("check.updated", { structureId: uuid(2), checkId: uuid(n) }));
 
   test("check.updated: risposta al telefono chiude il dialog con «Hai risposto al telefono»; da altro canale con «già chiusa»", async () => {

@@ -50,16 +50,28 @@ const lostResponse = (e: unknown) => !(e instanceof ApiError) || e.status >= 500
 /**
  * UC13–UC15: una domanda anonima per slot. «No, occupato» apre l'intervallo occupato e il motivo.
  * Non naviga e non mostra l'esito: lo passa a `onOutcome` (il dialog si chiude prima del toast, che altrimenti resterebbe coperto).
+ * `question` («Il campo è libero?…») sta sopra la domanda e la scelta del campo, non più nel passo «No», dove non c'entra: lo scrive il chiamante, che ha il nome dell'agente.
  * Un «sì» con più campi del formato (o una verifica che l'ha già ricevuto) chiede quale campo è libero.
  * Una risposta finale già registrata (`duplicate`) non è un successo, salvo il recupero di una risposta persa dello stesso invio.
  * `inline` (dettaglio nel dialog): i toast di errore finirebbero dietro il dialog, quindi l'errore sta sopra il pulsante.
  */
-export function CheckAnswer({ check, inline, onOutcome, guard }: { check: Check; inline?: boolean; onOutcome: (o: CheckOutcome) => void; guard?: AnswerGuard }) {
+export function CheckAnswer({ check, question, inline, onOutcome, guard }: { check: Check; question: string; inline?: boolean; onOutcome: (o: CheckOutcome) => void; guard?: AnswerGuard }) {
   const t = useCopy();
   const toast = useToast();
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // il fuoco segue il passo: entrando in «No» va al titolo, con «Annulla» torna su «No, occupato» (il primo render si salta)
+  const noTitle = useRef<HTMLHeadingElement>(null);
+  const noButton = useRef<HTMLButtonElement>(null);
+  const firstStep = useRef(true);
+  useEffect(() => {
+    if (firstStep.current) {
+      firstStep.current = false;
+      return;
+    }
+    (busy ? noTitle : noButton).current?.focus();
+  }, [busy]);
   const [from, setFrom] = useState(() => isoToLocal(check.startAt));
   const [to, setTo] = useState(() => isoToLocal(check.endAt));
   const [choices, setChoices] = useState<Choice[] | null>(() => (check.yesAt ? check.candidates.filter((k) => k.wanted && !k.dropped) : null));
@@ -144,71 +156,95 @@ export function CheckAnswer({ check, inline, onOutcome, guard }: { check: Check;
   // vale anche se il componente si rimonta durante l'invio (dialog ↔ card a 1024px): niente seconda risposta
   const sending = useIsMutating({ mutationKey: checkAnswerKey(check.id) }) > 0 || answer.isPending;
 
-  if (check.yesAt && !choices?.length) return <p className={g.muted}>{t("gestore.checks.stale")}</p>;
+  const ask = <p className={g.cardText}>{question}</p>;
+  if (check.yesAt && !choices?.length) return (
+    <>
+      {ask}
+      <p className={g.muted}>{t("gestore.checks.stale")}</p>
+    </>
+  );
   if (choices?.length) {
     return (
-      <div className={`${g.stack} ${g.actions}`}>
-        <p className={g.cardTitle}>{t("gestore.checks.whichField")}</p>
-        <div role="radiogroup" className={g.stack}>
-          {choices.map((c) => (
-            <ActionButton variant="radio" key={c.fieldId} selected={fieldId === c.fieldId} onClick={act(() => setFieldId(c.fieldId))}>
-              {c.name}
-            </ActionButton>
-          ))}
+      <>
+        {ask}
+        <div className={`${g.stack} ${g.actions}`}>
+          <p className={g.cardTitle}>{t("gestore.checks.whichField")}</p>
+          <div role="radiogroup" className={g.stack}>
+            {choices.map((c) => (
+              <ActionButton variant="radio" key={c.fieldId} selected={fieldId === c.fieldId} onClick={act(() => setFieldId(c.fieldId))}>
+                {c.name}
+              </ActionButton>
+            ))}
+          </div>
+          {errorLine()}
+          <ActionButton disabled={sending || !fieldId} onClick={act(() => fieldId && answer.mutate({ answer: "yes", fieldId }))}>
+            {t("gestore.checks.confirmField")}
+          </ActionButton>
         </div>
-        {errorLine()}
-        <ActionButton disabled={sending || !fieldId} onClick={act(() => fieldId && answer.mutate({ answer: "yes", fieldId }))}>
-          {t("gestore.checks.confirmField")}
-        </ActionButton>
-      </div>
+      </>
     );
   }
   if (!busy) {
     return (
-      <div className={`${g.pair} ${g.actions}`}>
-        {errorLine(g.pairWide)}
-        <ActionButton disabled={sending} onClick={act(() => answer.mutate({ answer: "yes" }))}>
-          {t("action.si-libero")}
-        </ActionButton>
-        <ActionButton variant="secondary" disabled={sending} onClick={act(() => { setError(null); setBusy(true); })}>
-          {t("action.no-occupato")}
-        </ActionButton>
-      </div>
+      <>
+        {ask}
+        <div className={`${g.pair} ${g.actions}`}>
+          {errorLine(g.pairWide)}
+          <ActionButton disabled={sending} onClick={act(() => answer.mutate({ answer: "yes" }))}>
+            {t("action.si-libero")}
+          </ActionButton>
+          <ActionButton ref={noButton} variant="secondary" disabled={sending} onClick={act(() => { setError(null); setBusy(true); })}>
+            {t("action.no-occupato")}
+          </ActionButton>
+        </div>
+      </>
     );
   }
+  // «Annulla» riporta alla domanda con i valori di partenza: un «No» riaperto non ripropone quelli lasciati a metà
+  const cancel = () => {
+    setFrom(isoToLocal(check.startAt));
+    setTo(isoToLocal(check.endAt));
+    setReason("external");
+    setNote("");
+    setError(null);
+    setBusy(false);
+  };
   return (
-    <div className={`${g.stack} ${g.actions}`}>
-      <p className={g.cardTitle}>{t("gestore.no.intervallo-occupato")}</p>
-      <FieldBox label={t("gestore.channels.dalle")}>
-        {(id) => <FieldInput id={id} type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />}
-      </FieldBox>
-      <FieldBox label={t("gestore.channels.alle")}>
-        {(id) => <FieldInput id={id} type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />}
-      </FieldBox>
-      <div role="radiogroup" className={g.stack}>
-        {REASONS.map((r) => (
-          <ActionButton variant="radio" key={r.value} selected={reason === r.value} onClick={act(() => setReason(r.value))}>
-            {t(r.label)}
-          </ActionButton>
-        ))}
-      </div>
-      {withNote && (
-        <FieldBox label={t("gestore.closure.noteLabel")} info={t(reason === "other" ? "gestore.check.otherNoteInfo" : "gestore.recurring.reason.info")} disabled={sending}>
-          {(id) => <FieldTextarea id={id} maxLength={300} placeholder={t(reason === "other" ? "gestore.check.otherNotePlaceholder" : "gestore.closure.notePlaceholder")} aria-describedby={`${id}-info`} disabled={sending} value={note} onChange={(e) => setNote(e.target.value)} />}
+    <>
+      <h3 ref={noTitle} tabIndex={-1} className={g.cardTitle}>{t("gestore.no.intervallo-occupato")}</h3>
+      <p className={g.cardText}>{t("gestore.no.body")}</p>
+      <div className={`${g.stack} ${g.actions}`}>
+        <FieldBox label={t("gestore.channels.dalle")}>
+          {(id) => <FieldInput id={id} type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />}
         </FieldBox>
-      )}
-      {errorLine()}
-      <ActionButton
-        disabled={sending || invalid}
-        onClick={act(() =>
-          answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason, ...(withNote && note.trim() ? { note: note.trim() } : {}), ifUnanswered: true, ifUnbooked: true }),
+        <FieldBox label={t("gestore.channels.alle")}>
+          {(id) => <FieldInput id={id} type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />}
+        </FieldBox>
+        <div role="radiogroup" className={g.stack}>
+          {REASONS.map((r) => (
+            <ActionButton variant="radio" key={r.value} selected={reason === r.value} onClick={act(() => setReason(r.value))}>
+              {t(r.label)}
+            </ActionButton>
+          ))}
+        </div>
+        {withNote && (
+          <FieldBox label={t("gestore.closure.noteLabel")} info={t(reason === "other" ? "gestore.check.otherNoteInfo" : "gestore.recurring.reason.info")} disabled={sending}>
+            {(id) => <FieldTextarea id={id} maxLength={300} placeholder={t(reason === "other" ? "gestore.check.otherNotePlaceholder" : "gestore.closure.notePlaceholder")} aria-describedby={`${id}-info`} disabled={sending} value={note} onChange={(e) => setNote(e.target.value)} />}
+          </FieldBox>
         )}
-      >
-        {t("action.registra-indisponibilita")}
-      </ActionButton>
-      <ActionButton variant="tertiary" disabled={sending} onClick={act(() => setBusy(false))}>
-        {t("action.annulla")}
-      </ActionButton>
-    </div>
+        {errorLine()}
+        <ActionButton
+          disabled={sending || invalid}
+          onClick={act(() =>
+            answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason, ...(withNote && note.trim() ? { note: note.trim() } : {}), ifUnanswered: true, ifUnbooked: true }),
+          )}
+        >
+          {t("action.registra-indisponibilita")}
+        </ActionButton>
+        <ActionButton variant="tertiary" disabled={sending} onClick={act(cancel)}>
+          {t("action.annulla")}
+        </ActionButton>
+      </div>
+    </>
   );
 }

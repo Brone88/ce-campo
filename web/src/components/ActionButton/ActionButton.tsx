@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, Ref } from "react";
 import { Link } from "react-router-dom";
 import { cx } from "../../lib/cx";
 import { Icon } from "../Icon/Icon";
@@ -23,6 +23,8 @@ interface ActionButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>
   /** Solo con href: passato all'<a>. */
   download?: boolean | string;
   type?: "button" | "submit";
+  /** Solo quando è un <button> (non collegamento né disattivato): serve a chi deve portarci il fuoco. */
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export function ActionButton({ variant = "primary", size = "md", danger = false, block, selected, to, href, download, className, children, disabled, type = "button", ...rest }: ActionButtonProps) {
