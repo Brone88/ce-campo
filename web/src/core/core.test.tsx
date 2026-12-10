@@ -669,11 +669,15 @@ describe("Scheda fissata (#125)", () => {
     expect(w.seen.every((c) => c === 0)).toBe(true);
   });
 
-  test("la cronologia arriva prima della risposta (SSE) con prenotazioni e ricerca ancora vecchie: nessuna scheda intera", async () => {
+  test("la cronologia arriva prima della risposta (SSE) con prenotazioni e ricerca ancora vecchie: nessuna scheda intera, nemmeno a dati arrivati", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     let late = false;
-    const { container, saved, qc } = setup([message(1, [optionCard()])], { hold: (url) => (late && url.endsWith("/api/bookings") ? gate : undefined) });
+    const { container, saved, qc } = setup([message(1, [optionCard()])], {
+      live: () => (late ? bookedSearch() : searchView({ status: "OPTIONS_AVAILABLE" })),
+      bookings: () => (late ? [bookingView({ status: "BOOKED" })] : []),
+      hold: (url) => (late && url.endsWith("/api/bookings") ? gate : undefined),
+    });
     await screen.findByRole("region", { name: "Stato della prenotazione" });
     fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
     late = true;
@@ -681,11 +685,35 @@ describe("Scheda fissata (#125)", () => {
     saved.push(message(2, [savedBooking()]));
     await act(async () => void (await qc.invalidateQueries({ queryKey: CHAT_KEY })));
     await waitFor(() => expect(refRows().length).toBeGreaterThan(0));
+    expect(container.querySelector("article")).toBeNull();
+    // arrivano i dati: la barra passa alla prenotazione e ancora nessuna scheda intera
+    void qc.invalidateQueries({ queryKey: ["bookings"] });
+    void qc.invalidateQueries({ queryKey: ["search"] });
+    release();
+    await waitFor(() => expect(screen.getByRole("region", { name: "Stato della prenotazione" }).querySelector("[data-state]")).toHaveAttribute("data-state", "booked"));
     w.stop();
     expect(w.seen.length).toBeGreaterThan(0);
     expect(w.seen.every((c) => c === 0)).toBe(true);
     expect(container.querySelector("article")).toBeNull();
-    release();
+  });
+
+  test("prenotazione fissata e un'altra struttura della ricerca con la scheda intera: un nuovo messaggio non la fa mai ridurre a riga", async () => {
+    const other = optionCard({ state: "unavailable", actions: undefined, refs: { searchId: uuid(10), structureId: uuid(41), fieldId: uuid(21) } });
+    const base = searchView().options[0];
+    const live = () => searchView({ status: "COMPLETED", bookingId: uuid(50), options: [{ ...base, state: "booked" }, { ...base, structureId: uuid(41), structureName: "Altro Club", optionId: null, state: "unavailable" }] });
+    const { container } = setup([message(1, [other]), message(2, [savedBooking()])], { live, bookings: () => [bookingView({ status: "BOOKED" })] });
+    await screen.findByRole("region", { name: "Stato della prenotazione" });
+    await waitFor(() => expect(container.querySelectorAll("article")).toHaveLength(1));
+    const w = watchArticles(container);
+    const field = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "Ciao" } });
+    fireEvent.submit(field.form!);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    w.stop();
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+    expect(w.seen.every((c) => c === 1)).toBe(true);
   });
 
   test("primo caricamento con le prenotazioni in ritardo: la prenotazione è una riga fin dall'inizio, mai una scheda intera", async () => {
@@ -712,9 +740,17 @@ describe("Scheda fissata (#125)", () => {
       post: () => ({ messages: [message(2, [savedBooking()])] }),
     });
     fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
-    await waitFor(() => expect(refRows().length).toBeGreaterThan(0));
+    // lettura fallita: niente attesa infinita, le schede si mostrano come senza prenotazioni (la ricerca attiva è fissata)
+    // e nessuna riga: la vecchia opzione resta intera (pulsanti ancora usabili) e così la scheda della prenotazione
+    await waitFor(() => {
+      expect(container.querySelectorAll("article")).toHaveLength(2);
+      expect(refRows()).toHaveLength(0);
+    });
+    // e restano così quando l'invio e la rilettura (fallita) sono finiti
+    await waitFor(() => expect(screen.queryByText(/sta scrivendo/)).toBeNull());
+    expect(container.querySelectorAll("article")).toHaveLength(2);
+    expect(refRows()).toHaveLength(0);
     expect(screen.queryByText("Messaggio non inviato. Riprova.")).toBeNull();
-    expect(container.querySelectorAll("article").length).toBeLessThanOrEqual(1);
   });
 
   test("si apre e si chiude con il tocco e con Esc; aperta mostra la scheda viva senza «Sì, prenota» e il collegamento alla ricerca", async () => {

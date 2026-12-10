@@ -3,7 +3,7 @@
  * di `useLiveSearchOption`, quindi una sola cache), la ricerca attiva e le prenotazioni. Da qui il piano della
  * cronologia (scheda intera o riga di riferimento) e la pratica della scheda fissata.
  */
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useIsFetching, useIsMutating, useQueries, useQuery } from "@tanstack/react-query";
 import type { Booking, ChatMessage, SearchView } from "@cecampo/shared";
 import { CHAT_POST_KEY } from "./useChatController";
@@ -36,70 +36,79 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
   // la ricerca attiva ha già i suoi dati (anche `["search","active"]` si rinfresca con l'SSE): niente richiesta in più se in chat non c'è
   const searchIds = [...new Set(messages.flatMap((m) => m.widgets.flatMap((w) => (w.type === "result_card" && w.refs?.searchId ? [w.refs.searchId] : []))))];
   const queries = useQueries({ queries: searchIds.map((id) => ({ ...liveSearchQuery(id), enabled })) });
-  if (!enabled) return null;
+  const build = (): BookingGroups => {
 
-  const searches = new Map<string, SearchView>();
-  if (active) searches.set(active.id, active);
-  queries.forEach((q, i) => {
-    if (q.data) searches.set(searchIds[i]!, q.data);
-  });
-  const bookingById = new Map((bookings ?? []).map((b) => [b.id, b]));
+    const searches = new Map<string, SearchView>();
+    if (active) searches.set(active.id, active);
+    queries.forEach((q, i) => {
+      if (q.data) searches.set(searchIds[i]!, q.data);
+    });
+    const bookingById = new Map((bookings ?? []).map((b) => [b.id, b]));
 
-  const bookingOf = (searchId: string, structureId: string | undefined) => {
-    const s = searches.get(searchId);
-    return s?.bookingId && s.options.some((o) => o.structureId === structureId && o.state === "booked") ? s.bookingId : undefined;
-  };
-  const pickedOf = pickPinned({
-    last: lastPractice(messages, bookingOf),
-    active: active ? { id: active.id, createdAt: active.createdAt } : null,
-    searchStatus: (id) => searches.get(id)?.status,
-    booking: (id) => bookingById.get(id),
-    bookingsLoaded: bookings !== undefined,
-    bookingsSettling: bookingsQ.isFetching || posting,
-    now: Date.now(),
-  });
-  let pinned: PinnedData | null = null;
-  if (pickedOf?.kind === "search") {
-    const search = searches.get(pickedOf.id);
-    if (search) pinned = { ...pickedOf, kind: "search", search };
-  } else if (pickedOf) {
-    const booking = bookingById.get(pickedOf.id);
-    if (booking) pinned = { ...pickedOf, kind: "booking", booking };
-  }
-
-  // Una prenotazione fissata mentre i dati sono ancora in arrivo: la ricerca da cui nasce (la barra di prima, o quella
-  // della prenotazione) non è ancora mappata sulla prenotazione e le sue schede, magari con «Sì, prenota» salvato,
-  // resterebbero intere per poi ridursi a riga. Cedono il posto subito.
-  const superseded = new Set<string>();
-  if (pickedOf?.kind === "booking") {
-    const b = bookingById.get(pickedOf.id);
-    const provisional = !b;
-    if (provisional || searchesFetching || bookingsQ.isFetching || posting) {
-      if (lastBar.current?.startsWith("search:")) superseded.add(lastBar.current);
-      if (b?.searchId) superseded.add(`search:${b.searchId}`);
+    const bookingOf = (searchId: string, structureId: string | undefined) => {
+      const s = searches.get(searchId);
+      return s?.bookingId && s.options.some((o) => o.structureId === structureId && o.state === "booked") ? s.bookingId : undefined;
+    };
+    const last = lastPractice(messages, bookingOf);
+    const pickedOf = pickPinned({
+      last,
+      active: active ? { id: active.id, createdAt: active.createdAt } : null,
+      searchStatus: (id) => searches.get(id)?.status,
+      booking: (id) => bookingById.get(id),
+      // se la lettura è fallita non si resta in attesa per sempre: le schede si mostrano come senza fissata
+      bookingsLoaded: bookings !== undefined || bookingsQ.isError,
+      bookingsSettling: bookingsQ.isFetching || posting,
+      now: Date.now(),
+    });
+    let pinned: PinnedData | null = null;
+    if (pickedOf?.kind === "search") {
+      const search = searches.get(pickedOf.id);
+      if (search) pinned = { ...pickedOf, kind: "search", search };
+    } else if (pickedOf) {
+      const booking = bookingById.get(pickedOf.id);
+      if (booking) pinned = { ...pickedOf, kind: "booking", booking };
     }
-  }
-  if (pinned) lastBar.current = pinned.group;
 
-  const source = (w: ResultCardWidget): LiveSource | undefined => {
-    if (isBookingCard(w)) {
-      const b = bookingById.get(w.refs!.bookingId!);
-      return b ? { booking: b } : undefined;
+    // Una prenotazione fissata mentre i dati sono ancora in arrivo: la scheda dell'opzione che sta per diventare la
+    // prenotazione (chiave `search:<ricerca>:<struttura>`) non è ancora mappata e, con «Sì, prenota» salvato, resterebbe
+    // intera per poi ridursi a riga. Cede il posto subito; le altre schede della ricerca non si toccano.
+    const superseded = new Set<string>();
+    if (pickedOf?.kind === "booking") {
+      const b = bookingById.get(pickedOf.id);
+      const arriving = !b || searchesFetching || bookingsQ.isFetching || posting;
+      // senza la prenotazione nei dati: la ricerca della barra di prima e la struttura della scheda salvata
+      const sid = b ? b.searchId : lastBar.current?.startsWith("search:") ? lastBar.current.slice("search:".length) : null;
+      const structureId = b ? b.structureId : last?.structureId;
+      if (arriving && sid && structureId && searches.get(sid)?.bookingId !== pickedOf.id) superseded.add(`search:${sid}:${structureId}`);
     }
-    const s = w.refs?.searchId ? searches.get(w.refs.searchId) : undefined;
-    const option = s?.options.find((o) => o.structureId === w.refs?.structureId);
-    return s && option ? { option, status: s.status } : undefined;
+
+    const source = (w: ResultCardWidget): LiveSource | undefined => {
+      if (isBookingCard(w)) {
+        const b = bookingById.get(w.refs!.bookingId!);
+        return b ? { booking: b } : undefined;
+      }
+      const s = w.refs?.searchId ? searches.get(w.refs.searchId) : undefined;
+      const option = s?.options.find((o) => o.structureId === w.refs?.structureId);
+      return s && option ? { option, status: s.status } : undefined;
+    };
+    const plan = planThread(messages, {
+      bookingOf,
+      // il gruppo scelto vale anche se la barra non ha ancora i dati: la scheda intera non compare per poi ridursi a riga
+      pinned: pickedOf?.group ?? null,
+      superseded,
+      live: (w) => {
+        const src = source(w);
+        if (!src) return undefined;
+        return "booking" in src ? { state: bookingStateOf(src.booking) } : { state: chatStateOf(src.option, src.status), optionId: src.option.optionId };
+      },
+    });
+    return { plan, pinned, source };
   };
-  const plan = planThread(messages, {
-    bookingOf,
-    // il gruppo scelto vale anche se la barra non ha ancora i dati: la scheda intera non compare per poi ridursi a riga
-    pinned: pickedOf?.group ?? null,
-    superseded,
-    live: (w) => {
-      const src = source(w);
-      if (!src) return undefined;
-      return "booking" in src ? { state: bookingStateOf(src.booking) } : { state: chatStateOf(src.option, src.status), optionId: src.option.optionId };
-    },
-  });
-  return { plan, pinned, source };
+  const result = enabled ? build() : null;
+  // la barra di prima si ricorda dopo il disegno, non durante
+  const barGroup = result?.pinned?.group ?? null;
+  useEffect(() => {
+    if (barGroup) lastBar.current = barGroup;
+  }, [barGroup]);
+  return result;
 }

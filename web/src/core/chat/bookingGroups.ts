@@ -67,8 +67,8 @@ export interface PlanContext {
   /** Il gruppo della scheda fissata, se c'è. */
   pinned: string | null;
   /**
-   * Gruppi che stanno per cedere il posto alla pratica fissata (la ricerca da cui nasce la prenotazione, finché i dati
-   * non l'hanno ancora mappata): le loro schede sono riferimenti anche con i pulsanti salvati ancora «usabili».
+   * Chiavi di scheda (`cardKey`) che stanno per diventare la pratica fissata (l'opzione prenotata, finché i dati non
+   * l'hanno ancora mappata sulla prenotazione): sono riferimenti anche con i pulsanti salvati ancora «usabili».
    */
   superseded?: ReadonlySet<string>;
   /** Lo stato vivo di ciò che la scheda mostra, se si conosce. */
@@ -106,7 +106,7 @@ export function planThread(messages: readonly ChatMessage[], ctx: PlanContext): 
         continue;
       }
       seen.add(key);
-      const standsIn = group !== null && Boolean(ctx.superseded?.has(group));
+      const standsIn = ctx.superseded?.has(key) === true;
       plans.set(k, group !== null && (group === ctx.pinned || standsIn) && (standsIn || !buttonsUsable(w, ctx.live(w))) ? "ref" : "card");
     }
   }
@@ -119,6 +119,8 @@ export interface LastPractice {
   at: string;
   state?: ChatResultState | undefined;
   endsAt?: string | undefined;
+  /** La struttura della scheda salvata. */
+  structureId?: string | undefined;
 }
 
 /** L'ultima pratica di cui si è parlato in chat (non da un elenco, non la scheda di accesso) e il momento del messaggio. */
@@ -130,7 +132,7 @@ export function lastPractice(messages: readonly ChatMessage[], bookingOf: Bookin
       const w = m.widgets[i]!;
       if (isAccessWidget(w)) continue;
       const group = groupOf(w, bookingOf);
-      if (group && isResultCard(w)) return { group, at: m.createdAt, state: w.state, endsAt: w.endsAt };
+      if (group && isResultCard(w)) return { group, at: m.createdAt, state: w.state, endsAt: w.endsAt, structureId: w.refs?.structureId };
     }
   }
   return null;
