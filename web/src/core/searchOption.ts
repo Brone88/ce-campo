@@ -29,6 +29,8 @@ export function optionProgressLabel(o: SearchOption, searchStatus: SearchView["s
 
 /** Occhiello della card spenta di una struttura che non ha mai risposto, chiusa («Chiuso · Ferie») o occupata con un motivo («Non disponibile · Lavori al campo»); altrimenti `undefined` (vale quello dello stato). */
 export function optionOutcomeLabel(o: SearchOption, t: (key: CopyKey, vars?: CopyVars) => string): string | undefined {
+  // una ricerca nuova su un orario già occupato crea l'opzione «external»: il motivo lo legge anche chi cerca adesso
+  if (o.state === "external") return o.unavailableReason ? t("result.status.unavailableReason", { reason: o.unavailableReason }) : undefined;
   if (o.state !== "unavailable") return undefined;
   if (o.outcome === "closed") return o.closedReason ? t("result.status.closedReason", { reason: o.closedReason }) : t("result.status.closed");
   if (o.unavailableReason) return t("result.status.unavailableReason", { reason: o.unavailableReason });

@@ -48,5 +48,8 @@ describe("etichette del contatto con la struttura", () => {
     expect(optionOutcomeLabel(option({ state: "unavailable", outcome: "closed", closedReason: "Ferie", unavailableReason: "Lavori al campo" }), t)).toBe("Chiuso · Ferie");
     expect(optionOutcomeLabel(option({ state: "unavailable", unavailableReason: null }), t)).toBeUndefined();
     expect(optionOutcomeLabel(option({ state: "pending", unavailableReason: "Lavori al campo" }), t)).toBeUndefined();
+    // ricerca nuova su un orario occupato: l'opzione è «external», il motivo si legge lo stesso
+    expect(optionOutcomeLabel(option({ state: "external", unavailableReason: "Lavori al campo" }), t)).toBe("Non disponibile · Lavori al campo");
+    expect(optionOutcomeLabel(option({ state: "external", unavailableReason: null }), t)).toBeUndefined();
   });
 });
