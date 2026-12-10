@@ -9,7 +9,7 @@ import { useCopy } from "../../lib/useCopy";
 import { useMe } from "../session";
 import styles from "./Chat.module.css";
 import type { ChatController } from "./useChatController";
-import { cardKey, isAccessWidget, isBookingCard, isListing, pathOfGroup, planKey, type ThreadPlan } from "./bookingGroups";
+import { cardKey, isAccessWidget, pathOfGroup, planKey, type ThreadPlan } from "./bookingGroups";
 import type { ResultCardWidget } from "./buttonsUsable";
 import { CardRef, CardRefAccordion } from "./CardRef";
 import { isActiveSearch } from "../searchOption";
@@ -24,6 +24,8 @@ export interface ThreadGroups {
   /** Il gruppo della scheda fissata, se c'è. */
   pinnedGroup: string | null;
   onOpenPinned: () => void;
+  /** Una riga a fisarmonica si apre o si chiude. */
+  onToggleListing: () => void;
 }
 
 type Block = { kind: "widget"; widget: ChatWidget; index: number } | { kind: "listing"; widget: ResultCardWidget; index: number } | { kind: "ref"; group: string; index: number; widgets: ResultCardWidget[] };
@@ -37,12 +39,12 @@ function MessageView({ message, onAction, disabled, groups }: { message: ChatMes
   const entries = message.widgets.map((widget, index) => ({ widget, index })).filter((e) => !canBook || !isAccessWidget(e.widget));
   if (!message.text && entries.length === 0) return null;
   // le schede già mostrate altrove diventano righe di riferimento; quelle di fila della stessa pratica, un solo pulsante
-  const listing = isListing(message);
   const blocks: Block[] = [];
   for (const { widget, index } of entries) {
     const group = groups?.plan.groups.get(planKey(message, index));
-    if (groups && listing && widget.type === "result_card" && isBookingCard(widget)) blocks.push({ kind: "listing", widget, index });
-    else if (groups && widget.type === "result_card" && group && groups.plan.plans.get(planKey(message, index)) === "ref") {
+    const plan = groups?.plan.plans.get(planKey(message, index));
+    if (groups && widget.type === "result_card" && plan === "listing") blocks.push({ kind: "listing", widget, index });
+    else if (groups && widget.type === "result_card" && group && plan === "ref") {
       const last = blocks[blocks.length - 1];
       if (last?.kind === "ref" && last.group === group) last.widgets.push(widget);
       else blocks.push({ kind: "ref", group, index, widgets: [widget] });
@@ -66,7 +68,7 @@ function MessageView({ message, onAction, disabled, groups }: { message: ChatMes
       {message.text && <ChatBubble from="agent">{message.text}</ChatBubble>}
       {blocks.map((b) =>
         b.kind === "listing" ? (
-          <CardRefAccordion key={`listing-${b.index}`} row={rowOf(b.widget)}>
+          <CardRefAccordion key={`listing-${b.index}`} row={rowOf(b.widget)} onToggle={groups?.onToggleListing}>
             <WidgetView widget={b.widget} onAction={onAction} disabled={disabled} liveBooking />
           </CardRefAccordion>
         ) : b.kind === "ref" ? (

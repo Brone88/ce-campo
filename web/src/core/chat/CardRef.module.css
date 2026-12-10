@@ -87,28 +87,7 @@
   white-space: nowrap;
 }
 
-/* Elenco: la riga si apre sulla scheda intera. Il bordo e gli angoli sono del contenitore (overflow), il pulsante e il corpo non li ripetono. */
-.item {
-  border: 1px solid var(--color-rule);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-
-  --ref-shimmer: var(--color-section);
-}
-
-.toggle {
-  display: block;
-  width: 100%;
-  text-align: left;
-}
-
-.toggle:hover,
-.toggle:active {
-  background: var(--color-section);
-
-  --ref-shimmer: var(--color-bg);
-}
-
+/* Elenco: il pulsante è la riga (stesso bordo, stessi angoli e stessa fascia di `.ref`) e la scheda intera sta sotto, senza contenitore. */
 .chevron {
   flex: none;
   width: 20px;
@@ -117,11 +96,10 @@
   transition: transform var(--motion-fast);
 }
 
-.toggle[aria-expanded="true"] .chevron {
+.ref[aria-expanded="true"] .chevron {
   transform: rotate(180deg);
 }
 
 .body {
-  padding: var(--space-2);
-  border-top: 1px solid var(--color-rule);
+  margin-top: var(--space-2);
 }

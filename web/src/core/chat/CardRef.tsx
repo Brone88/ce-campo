@@ -41,15 +41,26 @@ interface CardRefAccordionProps {
   row: CardRefRow;
   /** La scheda intera, mostrata sotto la riga quando è aperta (con i suoi pulsanti, se ne ha). */
   children: ReactNode;
+  /** Il tocco sulla riga: la chat non deve inseguire il fondo mentre la riga si apre. */
+  onToggle?: () => void;
 }
 
 /** Variante della riga di riferimento per gli elenchi: il tocco apre e richiude la scheda intera subito sotto la riga; ogni riga si apre per conto suo. */
-export function CardRefAccordion({ row, children }: CardRefAccordionProps) {
+export function CardRefAccordion({ row, children, onToggle }: CardRefAccordionProps) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
   return (
-    <div className={styles.item}>
-      <button type="button" className={styles.toggle} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((o) => !o)}>
+    <div aria-live="off">
+      <button
+        type="button"
+        className={styles.ref}
+        aria-expanded={open}
+        aria-controls={open ? bodyId : undefined}
+        onClick={() => {
+          onToggle?.();
+          setOpen((o) => !o);
+        }}
+      >
         <span className={styles.row} data-pending={row.pending || undefined}>
           <span className={styles.name}>{row.title}</span>
           <span className={styles.status}>{row.status}</span>

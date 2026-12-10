@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ChatMessage, ChatWidget } from "@cecampo/shared";
-import { cardKey, groupOf, isBookingCard, isEventCard, lastPractice, pathOfGroup, pickPinned, planKey, planThread, type PlanContext } from "./bookingGroups";
+import { cardKey, groupOf, isBookingCard, isEventCard, isListing, lastPractice, pathOfGroup, pickPinned, planKey, planThread, type PlanContext } from "./bookingGroups";
 import type { ResultCardWidget } from "./buttonsUsable";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -126,11 +126,28 @@ describe("planThread", () => {
     expect([...plans.values()]).toEqual(["ref", "ref"]);
   });
 
-  test("elenco di 2 o più prenotazioni: intatto, non conta come occorrenza", () => {
+  test("elenco di 2 o più prenotazioni diverse: righe a fisarmonica, non conta come occorrenza", () => {
     const list = msg([booking(BK), booking(uuid(51))]);
     const single = msg([booking(BK)]);
-    expect(planOf([single, list, single], ctx())).toEqual([["ref"], ["card", "card"], ["ref"]]);
+    expect(planOf([single, list, single], ctx())).toEqual([["ref"], ["listing", "listing"], ["ref"]]);
     expect(lastPractice([list], () => undefined)).toBeNull();
+  });
+
+  test("due schede della stessa prenotazione (dettagli e conferma) non sono un elenco; una scheda evento in un elenco resta intera", () => {
+    const gate = booking(BK, { question: "Vuoi annullare?" });
+    expect(isListing(msg([booking(BK), gate]))).toBe(false);
+    expect(isListing(msg([booking(BK), booking(BK)]))).toBe(false);
+    expect(isListing(msg([booking(BK), booking(uuid(51)), booking(uuid(52), { question: "x" })]))).toBe(true);
+    expect(isListing(msg([booking(BK), booking(uuid(51), { question: "x" })]))).toBe(false);
+    expect(planOf([msg([booking(BK), booking(uuid(51)), booking(uuid(52), { question: "x" })])])).toEqual([["listing", "listing", "card"]]);
+  });
+
+  test("senza stato vivo conta mayOffer: pulsanti salvati non offribili → riga; con lo stato vivo mayOffer non conta", () => {
+    const w = option(S1, ST_A, { state: "available", actions: [act] });
+    expect(planOf([msg([w])], ctx())).toEqual([["card"]]);
+    expect(planOf([msg([w])], ctx({ mayOffer: () => true }))).toEqual([["card"]]);
+    expect(planOf([msg([w])], ctx({ mayOffer: () => false }))).toEqual([["ref"]]);
+    expect(planOf([msg([w])], ctx({ mayOffer: () => false, live: () => ({ state: "available" }) }))).toEqual([["card"]]);
   });
 
   test("schede evento, accesso e senza riferimenti: sempre intere", () => {

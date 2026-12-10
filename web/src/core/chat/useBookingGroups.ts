@@ -124,6 +124,8 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
     const plan = planThread(messages, {
       bookingOf,
       superseded,
+      // senza stato vivo le opzioni si offrono solo dalla ricerca attiva (già letta), le prenotazioni solo a prenotazioni lette
+      mayOffer: (w) => (isBookingCard(w) ? bookings !== undefined : w.refs?.searchId !== undefined && w.refs.searchId === active?.id),
       live: (w) => {
         const src = source(w);
         if (!src) return undefined;

@@ -658,6 +658,7 @@ describe("Scheda fissata (#125)", () => {
       post: () => ((booked = true), { messages: [message(2, [savedBooking()])] }),
       hold: (url) => (booked && url.endsWith("/api/bookings") ? gate : undefined),
     });
+    await screen.findByRole("region", { name: "Stato della prenotazione" });
     fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
     const w = watchArticles(container);
     await waitFor(() => expect(refRows().length).toBeGreaterThan(0));
@@ -864,9 +865,9 @@ describe("Scheda fissata (#125)", () => {
 
   test("il tocco su una riga di riferimento apre la scheda fissata; «Sì, prenota» resta nel flusso e manda l'azione", async () => {
     const { posts } = setup([message(1, [optionCard()]), message(2, [optionCard()])]);
-    const refs = await screen.findAllByRole("button", { name: /Vedi lo stato aggiornato/ });
-    expect(refs).toHaveLength(1);
-    fireEvent.click(refs[0]!);
+    await screen.findByRole("button", { name: "Sì, prenota" });
+    await waitFor(() => expect(refRows()).toHaveLength(1));
+    fireEvent.click(refRows()[0]!);
     expect(within(screen.getByRole("region", { name: "Stato della prenotazione" })).getByRole("button", { expanded: true })).toBeInTheDocument();
     // la scheda con i pulsanti usabili è l'ultima: intera, nel flusso
     fireEvent.click(screen.getByRole("button", { name: "Sì, prenota" }));
@@ -929,11 +930,12 @@ describe("Scheda fissata (#125)", () => {
     expect(refRows()).toHaveLength(0);
     for (const r of [rowA, rowB]) {
       expect(r).toHaveAttribute("aria-expanded", "false");
-      expect(r.getAttribute("aria-controls")).toBeTruthy();
+      expect(r).not.toHaveAttribute("aria-controls");
     }
     expect(container.querySelectorAll("article")).toHaveLength(0);
     fireEvent.click(rowA);
     expect(rowA).toHaveAttribute("aria-expanded", "true");
+    expect(rowA.getAttribute("aria-controls")).toBeTruthy();
     expect(container.querySelectorAll("article")).toHaveLength(1);
     expect(container.querySelector(`#${CSS.escape(rowA.getAttribute("aria-controls")!)}`)?.querySelector("article")).not.toBeNull();
     // due righe aperte insieme
@@ -944,6 +946,65 @@ describe("Scheda fissata (#125)", () => {
     expect(rowA).toHaveAttribute("aria-expanded", "false");
     expect(rowB).toHaveAttribute("aria-expanded", "true");
     expect(container.querySelectorAll("article")).toHaveLength(1);
+  });
+
+  test("apertura a freddo con una vecchia opzione che ha ancora i pulsanti salvati e la sua lettura in ritardo: mai una scheda intera", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const done = () => searchView({ status: "COMPLETED", options: [{ ...searchView().options[0], state: "booked" }] });
+    const { container } = setup([message(1, [optionCard()])], { live: done, active: false, hold: (url) => (url.includes(`/api/searches/${uuid(10)}`) ? gate : undefined) });
+    const w = watchArticles(container);
+    await waitFor(() => expect(refRows()).toHaveLength(1));
+    expect(container.querySelectorAll("article")).toHaveLength(0);
+    release();
+    await waitFor(() => expect(within(refRows()[0]!).getByText("Prenotato")).toBeInTheDocument());
+    w.stop();
+    expect(w.seen.every((c) => c === 0)).toBe(true);
+  });
+
+  test("lo stesso con la lettura della ricerca che fallisce: resta una riga", async () => {
+    const { fn, container } = setup([message(1, [optionCard()])], { active: false, live: () => { throw new Error("boom"); } });
+    await waitFor(() => expect(refRows()).toHaveLength(1));
+    await waitFor(() => expect(fn.mock.calls.some(([u]) => /\/api\/searches\/(?!active)/.test(String(u)))).toBe(true));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(refRows()).toHaveLength(1);
+    expect(container.querySelectorAll("article")).toHaveLength(0);
+  });
+
+  test("la scheda della ricerca attiva con «Sì, prenota» usabile finisce intera, con i suoi pulsanti", async () => {
+    const { container } = setup([message(1, [optionCard()])]);
+    expect(await screen.findByRole("button", { name: "Sì, prenota" })).toBeInTheDocument();
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+  });
+
+  test("una scheda evento prenotazione in un elenco resta intera; le altre sono righe", async () => {
+    const a: ChatWidget = { ...savedBooking(), title: "Club A · Campo 1", refs: { bookingId: uuid(51), structureId: uuid(40) } };
+    const b: ChatWidget = { ...savedBooking(), title: "Club B · Campo 2", refs: { bookingId: uuid(52), structureId: uuid(40) } };
+    const gate: ChatWidget = { ...savedBooking(), title: "Club C · Campo 3", question: "Vuoi annullare?", refs: { bookingId: uuid(53), structureId: uuid(40) } };
+    const { container } = setup([message(1, [a, b, gate])], { active: false, bookings: () => [] });
+    await screen.findByRole("button", { name: /Club A/ });
+    expect(screen.getByRole("button", { name: /Club B/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Club C/ })).toBeNull();
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+  });
+
+  test("aprire una riga a fisarmonica toglie l'inseguimento del fondo: la chat non scorre via sotto il dito", async () => {
+    const callbacks: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { callbacks.push(cb); } observe() {} disconnect() {} });
+    const a: ChatWidget = { ...savedBooking(), title: "Club A · Campo 1", refs: { bookingId: uuid(51), structureId: uuid(40) } };
+    const b: ChatWidget = { ...savedBooking(), title: "Club B · Campo 2", refs: { bookingId: uuid(52), structureId: uuid(40) } };
+    setup([message(1, [a, b])], { active: false, bookings: () => [] });
+    const main = (await screen.findByRole("main")) as HTMLElement;
+    Object.defineProperty(main, "scrollHeight", { configurable: true, value: 1000 });
+    Object.defineProperty(main, "clientHeight", { configurable: true, value: 500 });
+    main.scrollTop = 500;
+    fireEvent.scroll(main);
+    callbacks.forEach((cb) => cb());
+    expect(main.scrollTop).toBe(1000);
+    fireEvent.click(await screen.findByRole("button", { name: /Club A/ }));
+    main.scrollTop = 300;
+    callbacks.forEach((cb) => cb());
+    expect(main.scrollTop).toBe(300);
   });
 
   test("apertura a freddo con l'ultima ricerca chiusa e la sua lettura in ritardo: nessuna scheda intera compare mai, sono righe fin dall'inizio", async () => {

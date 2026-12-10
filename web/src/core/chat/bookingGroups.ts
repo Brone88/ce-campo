@@ -7,7 +7,8 @@
 import type { ChatMessage, ChatResultState, ChatWidget } from "@cecampo/shared";
 import { buttonsUsable, type LiveCardState, type ResultCardWidget } from "./buttonsUsable";
 
-export type CardPlan = "card" | "ref";
+/** `listing`: una prenotazione di un elenco, riga a fisarmonica (si apre sulla scheda intera). */
+export type CardPlan = "card" | "ref" | "listing";
 
 const isResultCard = (w: ChatWidget): w is ResultCardWidget => w.type === "result_card";
 
@@ -23,9 +24,15 @@ export const isEventCard = (w: ResultCardWidget): boolean => Boolean(w.note || w
  */
 export const isBookingCard = (w: ChatWidget): boolean => isResultCard(w) && Boolean(w.refs?.bookingId) && !w.refs?.searchId && w.endsAt !== undefined;
 
-/** Un elenco di prenotazioni (≥2 schede di prenotazione nello stesso messaggio): resta intero e non fissa nulla. */
+/** Una scheda di prenotazione da elenco: non una scheda evento (domanda, motivo, conseguenze…), che resta sempre intera. */
+const isListingCard = (w: ChatWidget): w is ResultCardWidget => isBookingCard(w) && !isEventCard(w as ResultCardWidget);
+
+/**
+ * Un elenco di prenotazioni: ≥2 prenotazioni diverse (schede non evento) nello stesso messaggio. Due schede della stessa
+ * prenotazione (dettagli e poi la conferma dell'annullamento) non sono un elenco. Le sue righe sono a fisarmonica e non fissano nulla.
+ */
 export function isListing(m: ChatMessage): boolean {
-  return m.widgets.filter(isBookingCard).length >= 2;
+  return new Set(m.widgets.filter(isListingCard).map((w) => w.refs!.bookingId)).size >= 2;
 }
 
 export function cardKey(w: ChatWidget): string | null {
@@ -71,6 +78,11 @@ export interface PlanContext {
   superseded?: ReadonlySet<string>;
   /** Lo stato vivo di ciò che la scheda mostra, se si conosce. */
   live: (w: ResultCardWidget) => LiveCardState | undefined;
+  /**
+   * Senza stato vivo (apertura a freddo, lettura in corso o fallita): la scheda può ancora offrire la sua scelta? Se no
+   * è subito una riga, così non compaiono schede intere che poi si riducono. Assente = sì.
+   */
+  mayOffer?: (w: ResultCardWidget) => boolean;
 }
 
 /** Se una scheda può diventare riferimento: ha una chiave, non è una scheda evento, di accesso o di un elenco. */
@@ -80,8 +92,9 @@ function compactable(m: ChatMessage, w: ChatWidget): w is ResultCardWidget {
 
 /**
  * Per ogni chiave solo l'ultima occorrenza è primaria; le altre sono riferimenti. Anche la primaria è un riferimento,
- * salvo pulsanti ancora usabili (una scelta che si può ancora fare), a meno che stia per diventare la prenotazione
- * fissata (`superseded`). Il resto resta sempre intero.
+ * salvo pulsanti ancora usabili (una scelta che si può ancora fare; senza stato vivo conta `mayOffer`), a meno che stia
+ * per diventare la prenotazione fissata (`superseded`). Le prenotazioni di un elenco sono righe a fisarmonica
+ * (`listing`). Il resto (schede evento, accesso, senza chiave) resta sempre intero.
  */
 export function planThread(messages: readonly ChatMessage[], ctx: PlanContext): ThreadPlan {
   const plans = new Map<string, CardPlan>();
@@ -94,7 +107,7 @@ export function planThread(messages: readonly ChatMessage[], ctx: PlanContext): 
       const w = m.widgets[i]!;
       const k = planKey(m, i);
       if (!compactable(m, w)) {
-        plans.set(k, "card");
+        plans.set(k, isListing(m) && !isAccessWidget(w) && isListingCard(w) ? "listing" : "card");
         continue;
       }
       const key = cardKey(w)!;
@@ -106,7 +119,9 @@ export function planThread(messages: readonly ChatMessage[], ctx: PlanContext): 
       }
       seen.add(key);
       const standsIn = ctx.superseded?.has(key) === true;
-      plans.set(k, standsIn || !buttonsUsable(w, ctx.live(w)) ? "ref" : "card");
+      const live = ctx.live(w);
+      const usable = buttonsUsable(w, live) && (live !== undefined || (ctx.mayOffer?.(w) ?? true));
+      plans.set(k, standsIn || !usable ? "ref" : "card");
     }
   }
   return { plans, groups };
