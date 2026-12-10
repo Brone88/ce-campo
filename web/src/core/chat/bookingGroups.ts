@@ -1,7 +1,7 @@
 /**
  * Pratiche della chat del giocatore (Trello #125, D54): la stessa ricerca o prenotazione compare in più messaggi.
- * Qui, senza React, si decide quale scheda resta intera, quali diventano righe di riferimento e quale pratica sta
- * nella scheda fissata. Chiave di una scheda: `booking:<id>`, altrimenti `search:<searchId>:<structureId>`.
+ * Qui, senza React, si decide quale scheda resta intera (solo con una scelta ancora possibile), quali diventano righe di
+ * riferimento (tutte le altre, di qualsiasi pratica) e quale pratica sta nella scheda fissata. Chiave di una scheda: `booking:<id>`, altrimenti `search:<searchId>:<structureId>`.
  * Gruppo (la pratica): `booking:<id>` per una prenotazione o per l'opzione prenotata di una ricerca, altrimenti `search:<searchId>`.
  */
 import type { ChatMessage, ChatResultState, ChatWidget } from "@cecampo/shared";
@@ -64,15 +64,11 @@ export interface ThreadPlan {
 
 export interface PlanContext {
   bookingOf: BookingOfOption;
-  /** Il gruppo della scheda fissata, se c'è. */
-  pinned: string | null;
   /**
    * Chiavi di scheda (`cardKey`) che stanno per diventare la pratica fissata (l'opzione prenotata, finché i dati non
    * l'hanno ancora mappata sulla prenotazione): sono riferimenti anche con i pulsanti salvati ancora «usabili».
    */
   superseded?: ReadonlySet<string>;
-  /** Gruppi della stessa pratica della fissata (la ricerca da cui è nata la prenotazione): righe come la fissata. */
-  linked?: ReadonlySet<string>;
   /** Lo stato vivo di ciò che la scheda mostra, se si conosce. */
   live: (w: ResultCardWidget) => LiveCardState | undefined;
 }
@@ -83,8 +79,9 @@ function compactable(m: ChatMessage, w: ChatWidget): w is ResultCardWidget {
 }
 
 /**
- * Per ogni chiave solo l'ultima occorrenza è primaria; le altre sono riferimenti. Se il gruppo è fissato anche la
- * primaria è un riferimento, salvo pulsanti ancora usabili. Il resto resta sempre intero.
+ * Per ogni chiave solo l'ultima occorrenza è primaria; le altre sono riferimenti. Anche la primaria è un riferimento,
+ * salvo pulsanti ancora usabili (una scelta che si può ancora fare), a meno che stia per diventare la prenotazione
+ * fissata (`superseded`). Il resto resta sempre intero.
  */
 export function planThread(messages: readonly ChatMessage[], ctx: PlanContext): ThreadPlan {
   const plans = new Map<string, CardPlan>();
@@ -109,8 +106,7 @@ export function planThread(messages: readonly ChatMessage[], ctx: PlanContext): 
       }
       seen.add(key);
       const standsIn = ctx.superseded?.has(key) === true;
-      const pinned = group !== null && (group === ctx.pinned || ctx.linked?.has(group) === true);
-      plans.set(k, (pinned || standsIn) && (standsIn || !buttonsUsable(w, ctx.live(w))) ? "ref" : "card");
+      plans.set(k, standsIn || !buttonsUsable(w, ctx.live(w)) ? "ref" : "card");
     }
   }
   return { plans, groups };

@@ -200,10 +200,9 @@ Il giocatore **può sempre parlare** con l'agente: chiedere informazioni, prepar
   prenotata o con problema segnalato e futura (se l'ultima citata è chiusa o annullata, vale la ricerca attiva). Barra chiusa di 56px con stato, titolo e freccia; aperta mostra le
   schede vive senza pulsanti di decisione, ognuna un collegamento alla ricerca o alla prenotazione (nessun pulsante sotto). Quando la pratica si
   chiude, o un'altra diventa l'ultima, esce. Nella cronologia, per ogni scheda (`booking:<id>`, solo per le schede di prenotazione vere: non per le proposte di un altro campo dopo un problema, o
-  `search:<id>:<struttura>`) solo l'ultima occorrenza resta intera; le precedenti, e anche l'ultima se la pratica è
-  fissata, diventano righe di riferimento con lo stato di adesso («Vedi lo stato aggiornato»; con la verifica in corso una fascia leggera scorre sullo sfondo, `--motion-shimmer`). Restano intere le
-  schede con pulsanti ancora usabili, quelle evento (motivo, domanda, campo di testo, conseguenze), gli elenchi di
-  due o più prenotazioni e la scheda di accesso. Le schede di prenotazione leggono lo stato da `["bookings"]`: un
+  `search:<id>:<struttura>`) solo l'ultima occorrenza può restare intera; le precedenti, e anche l'ultima, di qualsiasi pratica (fissata o no) salvo una scelta ancora possibile, diventano righe di riferimento con lo stato di adesso («Vedi lo stato aggiornato»; con la verifica in corso una fascia leggera scorre sullo sfondo, `--motion-shimmer`). Restano intere le
+  schede con pulsanti ancora usabili, quelle evento (motivo, domanda, campo di testo, conseguenze) e
+  la scheda di accesso e «Prima di partire» (sempre intera, anche dopo la risposta). Gli elenchi di due o più prenotazioni sono righe a fisarmonica (il tocco apre la scheda intera sotto la riga, più righe insieme) e non fissano nulla. Le schede di prenotazione leggono lo stato da `["bookings"]`: un
   annullamento dalla pagina si vede anche in chat. Solo il giocatore che può prenotare; la chat del gestore non cambia.
 - **UC01 · Stato 2**, giocatore non verificato: titolo «Completa il tuo accesso»; testo «Puoi parlare con
   {agentName}. Per inviare una prenotazione c…» (troncato; `TODO(copy:31:281)`); card di stato `Risultato /

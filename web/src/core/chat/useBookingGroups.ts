@@ -94,9 +94,6 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
     // prenotazione (chiave `search:<ricerca>:<struttura>`) non è ancora mappata e, con «Sì, prenota» salvato, resterebbe
     // intera per poi ridursi a riga. Cede il posto subito; le altre schede della ricerca non si toccano.
     const superseded = new Set<string>();
-    // La ricerca da cui è nata la prenotazione fissata è la stessa pratica: le sue schede (anche delle altre strutture)
-    // restano righe, e toccandole si apre la ricerca.
-    const linked = new Set<string>();
     if (pickedOf?.kind === "booking") {
       const b = bookingById.get(pickedOf.id);
       const arriving = !b || searchesFetching || bookingsQ.isFetching || posting;
@@ -110,7 +107,6 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
           const st = prev ? searches.get(prev)?.status : undefined;
           return prev && (st === "SEARCHING" || st === "OPTIONS_AVAILABLE" || searchesFetching) ? prev : null;
         })();
-      if (sid) linked.add(`search:${sid}`);
       const structureId = b ? b.structureId : last?.structureId;
       // una ricerca illeggibile (404, rete) non tiene la chiave per sempre: vale solo se è nei dati o in lettura
       if (arriving && sid && structureId && (searches.has(sid) || searchesFetching) && searches.get(sid)?.bookingId !== pickedOf.id) superseded.add(`search:${sid}:${structureId}`);
@@ -127,10 +123,7 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
     };
     const plan = planThread(messages, {
       bookingOf,
-      // il gruppo scelto vale anche se la barra non ha ancora i dati: la scheda intera non compare per poi ridursi a riga
-      pinned: pickedOf?.group ?? null,
       superseded,
-      linked,
       live: (w) => {
         const src = source(w);
         if (!src) return undefined;

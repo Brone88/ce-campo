@@ -25,7 +25,7 @@ const act = { id: "y", label: "Sì, prenota", variant: "primary" as const, actio
 let n = 100;
 const msg = (widgets: ChatWidget[], over: Partial<ChatMessage> = {}): ChatMessage => ({ id: uuid(n++), role: "assistant", text: null, widgets, createdAt: `2026-12-09T10:${String(n % 60).padStart(2, "0")}:00.000Z`, ...over });
 
-const ctx = (over: Partial<PlanContext> = {}): PlanContext => ({ bookingOf: () => undefined, pinned: null, live: () => undefined, ...over });
+const ctx = (over: Partial<PlanContext> = {}): PlanContext => ({ bookingOf: () => undefined, live: () => undefined, ...over });
 const planOf = (messages: ChatMessage[], c: PlanContext = ctx()) => {
   const { plans } = planThread(messages, c);
   return messages.map((m) => m.widgets.map((_, i) => plans.get(planKey(m, i))));
@@ -67,7 +67,7 @@ describe("schede di prenotazione e proposte di un altro campo (B1)", () => {
   });
 
   test("le proposte restano intere (1 o 2), senza chiave né gruppo, anche con la prenotazione fissata; non sono un elenco", () => {
-    const pinned = ctx({ pinned: `booking:${BK}` });
+    const pinned = ctx();
     expect(cardKey(alternative("Altro"))).toBeNull();
     expect(groupOf(alternative("Altro"), () => undefined)).toBeNull();
     expect(planOf([msg([booking(BK)]), msg([alternative("Altro")])], pinned)).toEqual([["ref"], ["card"]]);
@@ -79,38 +79,48 @@ describe("schede di prenotazione e proposte di un altro campo (B1)", () => {
 });
 
 describe("planThread", () => {
-  test("tre emissioni della stessa ricerca: una sola primaria, l'ultima", () => {
-    const messages = [msg([option(S1, ST_A)]), msg([option(S1, ST_A)]), msg([option(S1, ST_A)])];
-    expect(planOf(messages)).toEqual([["ref"], ["ref"], ["card"]]);
+  test("tre emissioni della stessa ricerca con pulsanti usabili: una sola primaria intera, l'ultima", () => {
+    const w = option(S1, ST_A, { state: "available", actions: [act] });
+    const messages = [msg([w]), msg([w]), msg([w])];
+    expect(planOf(messages, ctx({ live: () => ({ state: "available" }) }))).toEqual([["ref"], ["ref"], ["card"]]);
   });
 
   test("strutture diverse della stessa ricerca restano ciascuna primaria", () => {
-    const messages = [msg([option(S1, ST_A), option(S1, ST_B)]), msg([option(S1, ST_A), option(S1, ST_B)])];
-    expect(planOf(messages)).toEqual([
+    const a = option(S1, ST_A, { state: "available", actions: [act] });
+    const b = option(S1, ST_B, { state: "available", actions: [act] });
+    const messages = [msg([a, b]), msg([a, b])];
+    expect(planOf(messages, ctx({ live: () => ({ state: "available" }) }))).toEqual([
       ["ref", "ref"],
       ["card", "card"],
     ]);
   });
 
-  test("ricerca attiva (gruppo fissato): tutte riferimenti, tranne la scheda con pulsanti usabili", () => {
+  test("ricerca attiva: tutte riferimenti, tranne la scheda con pulsanti usabili", () => {
     const withButtons = option(S1, ST_A, { state: "available", actions: [act] });
     const messages = [msg([option(S1, ST_A)]), msg([option(S1, ST_B)]), msg([withButtons])];
-    const usable = ctx({ pinned: `search:${S1}`, live: () => ({ state: "available" }) });
+    const usable = ctx({ live: () => ({ state: "available" }) });
     expect(planOf(messages, usable)).toEqual([["ref"], ["ref"], ["card"]]);
     // pulsanti non più usabili (stato vivo diverso): anche l'ultima diventa riferimento
-    const stale = ctx({ pinned: `search:${S1}`, live: () => ({ state: "booked" }) });
+    const stale = ctx({ live: () => ({ state: "booked" }) });
     expect(planOf(messages, stale)).toEqual([["ref"], ["ref"], ["ref"]]);
   });
 
-  test("ricerca chiusa (gruppo non fissato): l'ultima resta scheda, le precedenti sono riferimenti", () => {
-    const messages = [msg([option(S1, ST_A)]), msg([option(S1, ST_A, { state: "unavailable" })])];
-    expect(planOf(messages)).toEqual([["ref"], ["card"]]);
+  test("pratica non fissata senza pulsanti (chiusa, annullata, vecchia): sempre riga, anche l'ultima occorrenza", () => {
+    const messages = [msg([option(S1, ST_A)]), msg([option(S1, ST_A, { state: "unavailable" })]), msg([booking(BK, { state: "unavailable" })])];
+    expect(planOf(messages)).toEqual([["ref"], ["ref"], ["ref"]]);
+  });
+
+  test("pulsanti ancora usabili: scheda intera; non più usabili (stato vivo diverso): riga; superseded: riga anche con pulsanti usabili", () => {
+    const withButtons = option(S1, ST_A, { state: "available", actions: [act] });
+    expect(planOf([msg([withButtons])], ctx({ live: () => ({ state: "available" }) }))).toEqual([["card"]]);
+    expect(planOf([msg([withButtons])], ctx({ live: () => ({ state: "booked" }) }))).toEqual([["ref"]]);
+    expect(planOf([msg([withButtons])], ctx({ live: () => ({ state: "available" }), superseded: new Set([`search:${S1}:${ST_A}`]) }))).toEqual([["ref"]]);
   });
 
   test("opzione prenotata e scheda di prenotazione: stesso gruppo, fissato insieme", () => {
     const bookingOf = (s: string, st: string | undefined) => (s === S1 && st === ST_A ? BK : undefined);
     const messages = [msg([option(S1, ST_A, { state: "booked" })]), msg([booking(BK)])];
-    const { groups, plans } = planThread(messages, ctx({ bookingOf, pinned: `booking:${BK}` }));
+    const { groups, plans } = planThread(messages, ctx({ bookingOf }));
     expect(groups.get(planKey(messages[0]!, 0))).toBe(`booking:${BK}`);
     expect(groups.get(planKey(messages[1]!, 0))).toBe(`booking:${BK}`);
     expect([...plans.values()]).toEqual(["ref", "ref"]);
@@ -119,7 +129,7 @@ describe("planThread", () => {
   test("elenco di 2 o più prenotazioni: intatto, non conta come occorrenza", () => {
     const list = msg([booking(BK), booking(uuid(51))]);
     const single = msg([booking(BK)]);
-    expect(planOf([single, list, single], ctx({ pinned: `booking:${BK}` }))).toEqual([["ref"], ["card", "card"], ["ref"]]);
+    expect(planOf([single, list, single], ctx())).toEqual([["ref"], ["card", "card"], ["ref"]]);
     expect(lastPractice([list], () => undefined)).toBeNull();
   });
 
@@ -128,13 +138,19 @@ describe("planThread", () => {
     const access = option(S1, ST_A, { refs: { access: true } });
     const plain: ResultCardWidget = { type: "result_card", state: "pending", title: "x" };
     const messages = [msg([option(S1, ST_A)]), msg([event]), msg([access]), msg([plain]), msg([option(S1, ST_A)])];
-    expect(planOf(messages, ctx({ pinned: `search:${S1}` }))).toEqual([["ref"], ["card"], ["card"], ["card"], ["ref"]]);
+    expect(planOf(messages, ctx())).toEqual([["ref"], ["card"], ["card"], ["card"], ["ref"]]);
+  });
+
+  test("«Prima di partire» (search_confirm): sempre intera, sia come ultimo messaggio sia prima delle schede di una ricerca successiva", () => {
+    const confirm: ChatWidget = { type: "search_confirm", recapId: "r1", rows: [], checkbox: { label: "x", checked: false, editable: true }, statement: "x", action: act, spent: true };
+    expect(planOf([msg([confirm])])).toEqual([["card"]]);
+    expect(planOf([msg([confirm]), msg([option(S1, ST_A)]), msg([option(S1, ST_A, { state: "unavailable" })])])).toEqual([["card"], ["ref"], ["ref"]]);
   });
 
   test("widget che non sono schede e messaggi del giocatore: sempre interi", () => {
     const user = msg([], { role: "user", text: "ciao" });
     const info: ChatWidget = { type: "info", text: "x" };
-    expect(planOf([user, msg([info, option(S1, ST_A)])])).toEqual([[], ["card", "card"]]);
+    expect(planOf([user, msg([info, option(S1, ST_A, { state: "available", actions: [act] })])], ctx({ live: () => ({ state: "available" }) }))).toEqual([[], ["card", "card"]]);
   });
 });
 

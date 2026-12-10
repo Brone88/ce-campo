@@ -9,9 +9,9 @@ import { useCopy } from "../../lib/useCopy";
 import { useMe } from "../session";
 import styles from "./Chat.module.css";
 import type { ChatController } from "./useChatController";
-import { cardKey, isAccessWidget, pathOfGroup, planKey, type ThreadPlan } from "./bookingGroups";
+import { cardKey, isAccessWidget, isBookingCard, isListing, pathOfGroup, planKey, type ThreadPlan } from "./bookingGroups";
 import type { ResultCardWidget } from "./buttonsUsable";
-import { CardRef } from "./CardRef";
+import { CardRef, CardRefAccordion } from "./CardRef";
 import { isActiveSearch } from "../searchOption";
 import { liveStatus, type LiveSource } from "./liveStatus";
 import { WidgetView, type ActionHandler } from "./WidgetView";
@@ -26,7 +26,7 @@ export interface ThreadGroups {
   onOpenPinned: () => void;
 }
 
-type Block = { kind: "widget"; widget: ChatWidget; index: number } | { kind: "ref"; group: string; index: number; widgets: ResultCardWidget[] };
+type Block = { kind: "widget"; widget: ChatWidget; index: number } | { kind: "listing"; widget: ResultCardWidget; index: number } | { kind: "ref"; group: string; index: number; widgets: ResultCardWidget[] };
 
 function MessageView({ message, onAction, disabled, groups }: { message: ChatMessage; onAction: ActionHandler; disabled: boolean; groups: ThreadGroups | null }) {
   const t = useCopy();
@@ -37,15 +37,23 @@ function MessageView({ message, onAction, disabled, groups }: { message: ChatMes
   const entries = message.widgets.map((widget, index) => ({ widget, index })).filter((e) => !canBook || !isAccessWidget(e.widget));
   if (!message.text && entries.length === 0) return null;
   // le schede già mostrate altrove diventano righe di riferimento; quelle di fila della stessa pratica, un solo pulsante
+  const listing = isListing(message);
   const blocks: Block[] = [];
   for (const { widget, index } of entries) {
     const group = groups?.plan.groups.get(planKey(message, index));
-    if (groups && widget.type === "result_card" && group && groups.plan.plans.get(planKey(message, index)) === "ref") {
+    if (groups && listing && widget.type === "result_card" && isBookingCard(widget)) blocks.push({ kind: "listing", widget, index });
+    else if (groups && widget.type === "result_card" && group && groups.plan.plans.get(planKey(message, index)) === "ref") {
       const last = blocks[blocks.length - 1];
       if (last?.kind === "ref" && last.group === group) last.widgets.push(widget);
       else blocks.push({ kind: "ref", group, index, widgets: [widget] });
     } else blocks.push({ kind: "widget", widget, index });
   }
+  const rowOf = (w: ResultCardWidget) => {
+    const src = groups?.source(w);
+    const { state, label } = liveStatus(w, src, t);
+    // la fascia che scorre solo con lo stato vivo «in verifica» di una ricerca attiva: quello salvato non dice niente di adesso
+    return { title: w.title, status: label ?? t(`result.status.${state}`), pending: state === "pending" && src !== undefined && "option" in src && isActiveSearch(src.status) };
+  };
   const open = (group: string) => {
     if (group === groups?.pinnedGroup) groups.onOpenPinned();
     else {
@@ -57,13 +65,12 @@ function MessageView({ message, onAction, disabled, groups }: { message: ChatMes
     <div className={styles.message}>
       {message.text && <ChatBubble from="agent">{message.text}</ChatBubble>}
       {blocks.map((b) =>
-        b.kind === "ref" ? (
-          <CardRef key={`ref-${b.index}`} rows={b.widgets.map((w) => {
-              const src = groups?.source(w);
-              const { state, label } = liveStatus(w, src, t);
-              // la fascia che scorre solo con lo stato vivo «in verifica» di una ricerca attiva: quello salvato non dice niente di adesso
-              return { title: w.title, status: label ?? t(`result.status.${state}`), pending: state === "pending" && src !== undefined && "option" in src && isActiveSearch(src.status) };
-            })} onOpen={() => open(b.group)} />
+        b.kind === "listing" ? (
+          <CardRefAccordion key={`listing-${b.index}`} row={rowOf(b.widget)}>
+            <WidgetView widget={b.widget} onAction={onAction} disabled={disabled} liveBooking />
+          </CardRefAccordion>
+        ) : b.kind === "ref" ? (
+          <CardRef key={`ref-${b.index}`} rows={b.widgets.map(rowOf)} onOpen={() => open(b.group)} />
         ) : (
           <WidgetView key={cardKey(b.widget) ? `${cardKey(b.widget)}#${b.index}` : b.index} widget={b.widget} onAction={onAction} disabled={disabled} liveBooking={groups !== null} />
         ),

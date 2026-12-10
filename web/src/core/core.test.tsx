@@ -630,7 +630,7 @@ describe("Scheda fissata (#125)", () => {
     expect(screen.getByRole("region", { name: "Stato della prenotazione" }).querySelector("[data-state]")).toHaveAttribute("data-state", "available");
   });
 
-  const savedBooking = (): ChatWidget => ({ type: "result_card", state: "booked", title: "Sporting Club · Campo 5", subtitle: "x", refs: { bookingId: uuid(50), structureId: uuid(40) }, endsAt: "2099-01-01T10:00:00.000Z" });
+  const savedBooking = (): Extract<ChatWidget, { type: "result_card" }> => ({ type: "result_card", state: "booked", title: "Sporting Club · Campo 5", subtitle: "x", refs: { bookingId: uuid(50), structureId: uuid(40) }, endsAt: "2099-01-01T10:00:00.000Z" });
   const bookedSearch = () => searchView({ status: "COMPLETED", bookingId: uuid(50), options: [{ ...searchView().options[0], state: "booked" }] });
 
   /** Conta le schede intere (`article`) a ogni cambio del DOM: una scheda che compare e subito dopo sparisce lascia traccia. */
@@ -833,15 +833,15 @@ describe("Scheda fissata (#125)", () => {
     });
     fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
     // lettura fallita: niente attesa infinita, le schede si mostrano come senza prenotazioni (la ricerca attiva è fissata)
-    // e nessuna riga: la vecchia opzione resta intera (pulsanti ancora usabili) e così la scheda della prenotazione
+    // la vecchia opzione resta intera (pulsanti ancora usabili), la scheda della prenotazione è una riga
     await waitFor(() => {
-      expect(container.querySelectorAll("article")).toHaveLength(2);
-      expect(refRows()).toHaveLength(0);
+      expect(container.querySelectorAll("article")).toHaveLength(1);
+      expect(refRows()).toHaveLength(1);
     });
     // e restano così quando l'invio e la rilettura (fallita) sono finiti
     await waitFor(() => expect(screen.queryByText(/sta scrivendo/)).toBeNull());
-    expect(container.querySelectorAll("article")).toHaveLength(2);
-    expect(refRows()).toHaveLength(0);
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+    expect(refRows()).toHaveLength(1);
     expect(screen.queryByText("Messaggio non inviato. Riprova.")).toBeNull();
   });
 
@@ -875,20 +875,78 @@ describe("Scheda fissata (#125)", () => {
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Stato della prenotazione" })).getByRole("button", { expanded: false })).toBeInTheDocument());
   });
 
-  test("ricerca chiusa: nessuna scheda fissata, l'ultima resta intera e la precedente è una riga che porta alla ricerca", async () => {
+  test("ricerca chiusa: nessuna scheda fissata, anche l'ultima è una riga e porta alla ricerca", async () => {
     const closed = () => searchView({ status: "NO_AVAILABILITY", options: [{ ...searchView().options[0], state: "unavailable", optionId: null }] });
     const { container } = setup([message(1, [optionCard({ actions: undefined })]), message(2, [optionCard({ state: "unavailable", actions: undefined })])], { live: closed, active: false });
-    const ref = await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
+    const ref = (await screen.findAllByRole("button", { name: /Vedi lo stato aggiornato/ }))[1]!;
     expect(screen.queryByRole("region", { name: "Stato della prenotazione" })).toBeNull();
-    // una sola scheda intera; la riga ha nome e stato di adesso (la ricerca è chiusa senza disponibilità)
-    expect(container.querySelectorAll("article")).toHaveLength(1);
+    // nessuna scheda intera; la riga ha nome e stato di adesso (la ricerca è chiusa senza disponibilità)
+    expect(container.querySelectorAll("article")).toHaveLength(0);
     expect(within(ref).getByText("Sporting Club")).toBeInTheDocument();
     expect(within(ref).getByText("Non disponibile")).toBeInTheDocument();
     fireEvent.click(ref);
     expect(screen.getByTestId("where")).toHaveTextContent(`/prenota/ricerca/${uuid(10)}`);
   });
 
-  test("apertura a freddo con l'ultima ricerca chiusa e la sua lettura in ritardo: il numero di schede intere non cambia mai", async () => {
+  test("pratiche vecchie e non fissate (prenotazione annullata, ricerca chiusa): righe che portano alla loro pagina; con «Sì, prenota» ancora usabile resta intera", async () => {
+    const closed = () => searchView({ id: uuid(11), status: "NO_AVAILABILITY", options: [{ ...searchView().options[0], state: "unavailable", optionId: null }] });
+    const oldBooking: ChatWidget = { ...savedBooking(), state: "unavailable", refs: { bookingId: uuid(51), structureId: uuid(40) } };
+    const oldSearch = optionCard({ state: "unavailable", actions: undefined, refs: { searchId: uuid(11), structureId: uuid(40) } });
+    const { container } = setup([message(1, [oldBooking]), message(2, [oldSearch])], {
+      active: false,
+      live: closed,
+      bookings: () => [bookingView({ id: uuid(51), status: "CANCELLED" })],
+    });
+    await waitFor(() => expect(refRows()).toHaveLength(2));
+    expect(container.querySelectorAll("article")).toHaveLength(0);
+    fireEvent.click(refRows()[1]!);
+    expect(screen.getByTestId("where")).toHaveTextContent(`/prenota/ricerca/${uuid(11)}`);
+  });
+
+  test("la riga di una prenotazione vecchia porta allo storico", async () => {
+    const oldBooking: ChatWidget = { ...savedBooking(), state: "unavailable", refs: { bookingId: uuid(51), structureId: uuid(40) } };
+    const { container } = setup([message(1, [oldBooking])], { active: false, bookings: () => [bookingView({ id: uuid(51), status: "CANCELLED" })] });
+    const [row] = await screen.findAllByRole("button", { name: /Vedi lo stato aggiornato/ });
+    expect(container.querySelectorAll("article")).toHaveLength(0);
+    fireEvent.click(row!);
+    expect(screen.getByTestId("where")).toHaveTextContent(`/storico/${uuid(51)}`);
+  });
+
+  test("una scheda di ricerca con «Sì, prenota» usabile resta intera, con i suoi pulsanti", async () => {
+    const { container } = setup([message(1, [optionCard()])], { active: false });
+    expect(await screen.findByRole("button", { name: "Sì, prenota" })).toBeInTheDocument();
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+    expect(refRows()).toHaveLength(0);
+  });
+
+  test("elenco di prenotazioni: righe chiuse all'inizio, ogni tocco apre e richiude la scheda intera, più righe aperte insieme, nessuna scheda fissata", async () => {
+    const a: ChatWidget = { ...savedBooking(), title: "Club A · Campo 1", refs: { bookingId: uuid(51), structureId: uuid(40) } };
+    const b: ChatWidget = { ...savedBooking(), title: "Club B · Campo 2", refs: { bookingId: uuid(52), structureId: uuid(40) } };
+    const { container } = setup([message(1, [a, b])], { active: false, bookings: () => [bookingView({ id: uuid(51), status: "BOOKED" }), bookingView({ id: uuid(52), status: "BOOKED" })] });
+    const rowA = await screen.findByRole("button", { name: /Club A/ });
+    const rowB = screen.getByRole("button", { name: /Club B/ });
+    expect(screen.queryByRole("region", { name: "Stato della prenotazione" })).toBeNull();
+    expect(refRows()).toHaveLength(0);
+    for (const r of [rowA, rowB]) {
+      expect(r).toHaveAttribute("aria-expanded", "false");
+      expect(r.getAttribute("aria-controls")).toBeTruthy();
+    }
+    expect(container.querySelectorAll("article")).toHaveLength(0);
+    fireEvent.click(rowA);
+    expect(rowA).toHaveAttribute("aria-expanded", "true");
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+    expect(container.querySelector(`#${CSS.escape(rowA.getAttribute("aria-controls")!)}`)?.querySelector("article")).not.toBeNull();
+    // due righe aperte insieme
+    fireEvent.click(rowB);
+    expect(container.querySelectorAll("article")).toHaveLength(2);
+    expect(rowA).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(rowA);
+    expect(rowA).toHaveAttribute("aria-expanded", "false");
+    expect(rowB).toHaveAttribute("aria-expanded", "true");
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+  });
+
+  test("apertura a freddo con l'ultima ricerca chiusa e la sua lettura in ritardo: nessuna scheda intera compare mai, sono righe fin dall'inizio", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const closed = () => searchView({ status: "NO_AVAILABILITY", options: [{ ...searchView().options[0], state: "unavailable", optionId: null }] });
@@ -897,17 +955,17 @@ describe("Scheda fissata (#125)", () => {
       active: false,
       hold: (url) => (url.includes(`/api/searches/${uuid(10)}`) ? gate : undefined),
     });
-    await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
+    await screen.findAllByRole("button", { name: /Vedi lo stato aggiornato/ });
     const w = watchArticles(container);
-    expect(container.querySelectorAll("article")).toHaveLength(1);
+    expect(container.querySelectorAll("article")).toHaveLength(0);
     release();
-    await waitFor(() => expect(within(screen.getByRole("button", { name: /Vedi lo stato aggiornato/ })).getByText("Non disponibile")).toBeInTheDocument());
+    await waitFor(() => expect(within(refRows()[0]!).getByText("Non disponibile")).toBeInTheDocument());
     w.stop();
-    expect(w.seen.every((c) => c === 1)).toBe(true);
-    expect(container.querySelectorAll("article")).toHaveLength(1);
+    expect(w.seen.every((c) => c === 0)).toBe(true);
+    expect(container.querySelectorAll("article")).toHaveLength(0);
   });
 
-  test("la verifica parte ma la lettura della ricerca nuova fallisce: schede intere, e un invio dopo non le riduce a riga", async () => {
+  test("la verifica parte ma la lettura della ricerca nuova fallisce: la scheda è una riga fin dall'inizio, e un invio dopo non la cambia", async () => {
     let started = false;
     const pendingCard = optionCard({ state: "pending", actions: undefined });
     const { container } = setup([], {
@@ -920,19 +978,21 @@ describe("Scheda fissata (#125)", () => {
     fireEvent.change(box, { target: { value: "cerca un campo" } });
     fireEvent.submit(box.closest("form")!);
     await screen.findByText("Ho avviato la ricerca.");
-    await waitFor(() => expect(container.querySelectorAll("article")).toHaveLength(1));
+    await waitFor(() => expect(refRows()).toHaveLength(1));
+    expect(container.querySelectorAll("article")).toHaveLength(0);
     const w = watchArticles(container);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "grazie" } });
     fireEvent.submit(screen.getByRole("textbox").closest("form")!);
     await screen.findByText("Va bene.");
     w.stop();
-    expect(w.seen.every((c) => c === 1)).toBe(true);
+    expect(w.seen.every((c) => c === 0)).toBe(true);
+    expect(refRows()).toHaveLength(1);
   });
 
   test("la riga di riferimento segue lo stato vivo: «Chiuso · Ferie» anche se la scheda salvata diceva «in verifica», senza fascia", async () => {
     const closed = () => searchView({ status: "NO_AVAILABILITY", options: [{ ...searchView().options[0], state: "unavailable", optionId: null, outcome: "closed", closedReason: "Ferie" }] });
     const w = optionCard({ state: "pending", actions: undefined });
-    setup([message(1, [w]), message(2, [w])], { live: closed, active: false });
+    setup([message(1, [w])], { live: closed, active: false });
     const ref = await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
     expect(within(ref).getByText("Chiuso · Ferie")).toBeInTheDocument();
     expect(within(ref).queryByText("Verifica in corso")).toBeNull();
@@ -941,7 +1001,7 @@ describe("Scheda fissata (#125)", () => {
 
   test("senza stato vivo (errore di lettura) la riga ha l'etichetta salvata e nessuna fascia", async () => {
     const w = optionCard({ state: "pending", statusLabel: "Chiuso · Ferie", actions: undefined });
-    const { fn } = setup([message(1, [w]), message(2, [w])], { live: () => { throw new Error("boom"); }, active: false });
+    const { fn } = setup([message(1, [w])], { live: () => { throw new Error("boom"); }, active: false });
     const ref = await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
     // la lettura è partita ed è fallita: solo allora l'assenza della fascia dice qualcosa
     await waitFor(() => expect(fn.mock.calls.some(([u]) => /\/api\/searches\/(?!active)/.test(String(u)))).toBe(true));
@@ -952,7 +1012,7 @@ describe("Scheda fissata (#125)", () => {
   test("ricerca non più attiva (COMPLETED) con un'opzione ancora «in attesa»: nessuna fascia", async () => {
     const w = optionCard({ state: "pending", actions: undefined });
     const done = () => pendingSearch("COMPLETED");
-    setup([message(1, [w]), message(2, [w])], { live: done, active: false });
+    setup([message(1, [w])], { live: done, active: false });
     const ref = await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
     expect(within(ref).getByText("Verifica in corso")).toBeInTheDocument();
     expect(ref.querySelector("[data-pending]")).toBeNull();

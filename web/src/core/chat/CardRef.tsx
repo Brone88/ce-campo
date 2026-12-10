@@ -1,3 +1,5 @@
+import { useId, useState, type ReactNode } from "react";
+import { Icon } from "../../components/Icon/Icon";
 import { useCopy } from "../../lib/useCopy";
 import chat from "./Chat.module.css";
 import styles from "./CardRef.module.css";
@@ -32,5 +34,35 @@ export function CardRef({ rows, onOpen }: CardRefProps) {
       </span>
       <span className={chat.srOnly}>{t("chat.ref.open")}</span>
     </button>
+  );
+}
+
+interface CardRefAccordionProps {
+  row: CardRefRow;
+  /** La scheda intera, mostrata sotto la riga quando è aperta (con i suoi pulsanti, se ne ha). */
+  children: ReactNode;
+}
+
+/** Variante della riga di riferimento per gli elenchi: il tocco apre e richiude la scheda intera subito sotto la riga; ogni riga si apre per conto suo. */
+export function CardRefAccordion({ row, children }: CardRefAccordionProps) {
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
+  return (
+    <div className={styles.item}>
+      <button type="button" className={styles.toggle} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((o) => !o)}>
+        <span className={styles.row} data-pending={row.pending || undefined}>
+          <span className={styles.name}>{row.title}</span>
+          <span className={styles.status}>{row.status}</span>
+          <span className={styles.chevron}>
+            <Icon name="chevron-down" />
+          </span>
+        </span>
+      </button>
+      {open && (
+        <div id={bodyId} className={styles.body}>
+          {children}
+        </div>
+      )}
+    </div>
   );
 }

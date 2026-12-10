@@ -18,7 +18,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 - **Backend:** POST /api/chat, POST /api/chat/transcribe
 - **Pratica fissata (D54, #125):** sotto l'intestazione e il menu «Chat / Modulo», fuori dall'area che scorre, la
   barra «Chat / Stato fissato» mostra l'ultima ricerca o prenotazione di cui si è parlato (al posto del pulsante
-  «Ricerca in corso»). Le schede già mostrate nella cronologia diventano righe «Chat / Riferimento».
+  «Ricerca in corso»). Le schede già mostrate nella cronologia, di qualsiasi pratica, diventano righe «Chat / Riferimento», salvo una scelta ancora possibile (pulsanti usabili); «Prima di partire» resta sempre intera. Un elenco di due o più prenotazioni è una fisarmonica di righe «Chat / Riferimento» con chevron: il tocco apre la scheda intera sotto la riga e la richiude, più righe aperte insieme, tutte chiuse all'inizio.
 
 - 01 / Una partita, due parole.
 - 02 / Detta {alAgent}
@@ -452,7 +452,7 @@ Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33,
   `chevron-down`; aperta, pannello fino a 55dvh e mai oltre lo spazio libero (la conversazione resta visibile per almeno `--height-chat-min`, 120px, o il 15% dello schermo) con le schede vive, ognuna un collegamento alla ricerca o alla prenotazione
   (nome per chi non vede «Apri la ricerca» / «Visualizza prenotazione»; nessun pulsante sotto). Si chiude con il tocco, Esc o l'invio di un messaggio.
 - Chat / Riferimento (D54, #125): un pulsante per messaggio e pratica, con una riga per scheda (nome, stato di adesso; con la verifica in corso una fascia leggera scorre sullo sfondo, `--motion-shimmer`);
-  il tocco apre la scheda fissata o, se la pratica non è più fissata, la ricerca o la prenotazione.
+  vale per ogni scheda senza una scelta ancora possibile; il tocco apre la scheda fissata o, se la pratica non è più fissata, la ricerca o la prenotazione.
 - Risultato / pending
 - Risultato / available
 - Risultato / booked
