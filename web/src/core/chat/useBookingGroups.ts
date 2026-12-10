@@ -37,7 +37,6 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
   const searchIds = [...new Set(messages.flatMap((m) => m.widgets.flatMap((w) => (w.type === "result_card" && w.refs?.searchId ? [w.refs.searchId] : []))))];
   const queries = useQueries({ queries: searchIds.map((id) => ({ ...liveSearchQuery(id), enabled })) });
   const build = (): BookingGroups => {
-
     const searches = new Map<string, SearchView>();
     if (active) searches.set(active.id, active);
     queries.forEach((q, i) => {
@@ -57,7 +56,8 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
       booking: (id) => bookingById.get(id),
       // se la lettura è fallita non si resta in attesa per sempre: le schede si mostrano come senza fissata
       bookingsLoaded: bookings !== undefined || bookingsQ.isError,
-      bookingsSettling: bookingsQ.isFetching || posting,
+      // con la lettura in errore non si fissa in via provvisoria nemmeno durante un invio: niente riga che torna scheda
+      bookingsSettling: !bookingsQ.isError && (bookingsQ.isFetching || posting),
       now: Date.now(),
     });
     let pinned: PinnedData | null = null;
@@ -79,7 +79,8 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
       // senza la prenotazione nei dati: la ricerca della barra di prima e la struttura della scheda salvata
       const sid = b ? b.searchId : lastBar.current?.startsWith("search:") ? lastBar.current.slice("search:".length) : null;
       const structureId = b ? b.structureId : last?.structureId;
-      if (arriving && sid && structureId && searches.get(sid)?.bookingId !== pickedOf.id) superseded.add(`search:${sid}:${structureId}`);
+      // una ricerca illeggibile (404, rete) non tiene la chiave per sempre: vale solo se è nei dati o in lettura
+      if (arriving && sid && structureId && (searches.has(sid) || searchesFetching) && searches.get(sid)?.bookingId !== pickedOf.id) superseded.add(`search:${sid}:${structureId}`);
     }
 
     const source = (w: ResultCardWidget): LiveSource | undefined => {
