@@ -111,7 +111,7 @@ describe("WidgetView: ogni tipo di widget", () => {
         checkId: uuid(1),
         from: "2026-10-30T18:00:00.000Z",
         to: "2026-10-30T21:00:00.000Z",
-        reasons: [{ value: "external", label: "Prenotazione esterna", selected: true }, { value: "maintenance", label: "Manutenzione", selected: false }],
+        reasons: [{ value: "external", label: "Prenotazione esterna", selected: true }, { value: "other", label: "Altro", selected: false }],
         actions: [act],
       },
       "Prenotazione esterna",
@@ -392,9 +392,22 @@ describe("WidgetView: ogni tipo di widget", () => {
     const onAction = vi.fn();
     const w = widgets.find(([x]) => x.type === "interval_picker")![0];
     renderApp(<WidgetView widget={w} onAction={onAction} />);
-    fireEvent.click(screen.getByText("Manutenzione"));
+    fireEvent.click(screen.getByText("Altro"));
     fireEvent.click(screen.getByText("Azione uno"));
-    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "a1" }), { from: "2026-10-30T18:00:00.000Z", to: "2026-10-30T21:00:00.000Z", reason: "maintenance" });
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "a1" }), { from: "2026-10-30T18:00:00.000Z", to: "2026-10-30T21:00:00.000Z", reason: "other" });
+  });
+
+  test("#125: con «Altro» compare la nota (max 300) e viaggia come note solo se non è vuota", () => {
+    const onAction = vi.fn();
+    const w = widgets.find(([x]) => x.type === "interval_picker")![0];
+    renderApp(<WidgetView widget={w} onAction={onAction} />);
+    expect(screen.queryByLabelText("Motivo (facoltativo)")).toBeNull();
+    fireEvent.click(screen.getByText("Altro"));
+    const box = screen.getByLabelText("Motivo (facoltativo)");
+    expect(box).toHaveAttribute("maxlength", "300");
+    fireEvent.change(box, { target: { value: " Lavori al campo " } });
+    fireEvent.click(screen.getByText("Azione uno"));
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "a1" }), { from: "2026-10-30T18:00:00.000Z", to: "2026-10-30T21:00:00.000Z", reason: "other", note: "Lavori al campo" });
   });
 });
 

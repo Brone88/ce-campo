@@ -284,6 +284,7 @@ export const app = {
   "calendar.hintExclude": "Tocca una mezz'ora di un giorno selezionato per escluderla. «Segna disponibile» vale solo per questo campo. Con «Segna chiuso» scegli se chiudere solo questo campo o tutta la struttura.", // TODO(copy:app) — #103 — #118
   "result.status.closed": "Chiuso", // TODO(copy:app)
   "result.status.closedReason": "Chiuso · {reason}", // TODO(copy:app)
+  "result.status.unavailableReason": "Non disponibile · {reason}", // TODO(copy:app) — #125
   "gestore.closure.title": "Chiudi la struttura", // TODO(copy:app)
   "gestore.closure.allDay": "Tutto il giorno", // TODO(copy:app)
   "gestore.closure.daysAllDay": "{n} giorni · tutto il giorno", // TODO(copy:app)
@@ -291,6 +292,9 @@ export const app = {
   "gestore.closure.allFieldsNamed": "Vale per tutti i campi di {name}.", // TODO(copy:app)
   "gestore.closure.noteLabel": "Motivo (facoltativo)", // TODO(copy:app)
   "gestore.closure.notePlaceholder": "Ferie", // TODO(copy:app)
+  "gestore.check.reasonOther": "Altro", // TODO(copy:app) — #125
+  "gestore.check.otherNotePlaceholder": "Lavori al campo", // TODO(copy:app) — #125
+  "gestore.check.otherNoteInfo": "Lo leggono i giocatori che cercano questo orario.", // TODO(copy:app) — #125
   "gestore.closure.previewTitle": "Prenotazioni da annullare", // TODO(copy:app)
   "gestore.closure.previewEmpty": "Nessuna prenotazione in questi orari.", // TODO(copy:app)
   "gestore.closure.previewChanged": "Le prenotazioni sono cambiate. Controlla l'elenco e conferma di nuovo.", // TODO(copy:app) — approvato nel piano #103

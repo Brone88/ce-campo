@@ -11,7 +11,7 @@ import { SearchRecap } from "./SearchRecap";
 const pid = "10000000-0000-4000-8000-000000000001";
 const sid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const cand = (n: number) => ({ structureId: sid(40 + n), structureName: `Struttura ${n}`, fieldIds: [sid(20 + n)], fieldNames: ["Campo"], minPriceCents: 8000, maxPriceCents: 8000, environments: ["outdoor"], distanceKm: 1, photoUrl: null, availability: null, closedReason: null, included: true });
-const preview = (profile: { id: string; name: string } | null) => ({
+const preview = (profile: { id: string; name: string } | null, over2: Record<string, unknown> = {}) => ({
   startAt: "2099-10-30T19:00:00.000Z",
   endAt: "2099-10-30T20:30:00.000Z",
   mode: "manual",
@@ -21,18 +21,18 @@ const preview = (profile: { id: string; name: string } | null) => ({
   orderedStructureIds: [sid(41), sid(42)],
   excludedStructureIds: [],
   list: [],
-  candidates: [cand(1), cand(2)],
+  candidates: [cand(1), { ...cand(2), ...over2 }],
   fullOrder: [sid(41), sid(42)],
   verification: { ok: true, missing: [] },
 });
 
-function mount(profiles: { id: string; name: string }[], profileId?: string, previewGone = false) {
+function mount(profiles: { id: string; name: string }[], profileId?: string, previewGone = false, over2: Record<string, unknown> = {}) {
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
     if (url.endsWith("/api/me/profiles")) return json({ profiles: profiles.map((p) => ({ ...p, orderedStructureIds: [], excludedStructureIds: [] })) });
     if (url.includes("/searches/preview") && previewGone) return json({ error: "unknown_profile" }, 404);
-    if (url.includes("/searches/preview")) return json(preview(profiles.find((p) => p.id === profileId) ?? null));
+    if (url.includes("/searches/preview")) return json(preview(profiles.find((p) => p.id === profileId) ?? null, over2));
     if (url.endsWith("/api/searches") && init?.method === "POST") return json({ error: "boom" }, 500);
     return json({ error: "not_found" }, 404);
   });
@@ -58,6 +58,18 @@ function mount(profiles: { id: string; name: string }[], profileId?: string, pre
 afterEach(() => {
   vi.unstubAllGlobals();
   sessionStorage.clear();
+});
+
+describe("SearchRecap: strutture non disponibili", () => {
+  test("#125: con il motivo si legge «Non disponibile · motivo», senza «Non disponibile»", async () => {
+    mount([], undefined, false, { availability: "unavailable", unavailableReason: "Lavori al campo" });
+    expect(await screen.findByText("Non disponibile · Lavori al campo")).toBeInTheDocument();
+  });
+
+  test("#125: senza motivo resta «Non disponibile»", async () => {
+    mount([], undefined, false, { availability: "unavailable", unavailableReason: null });
+    expect(await screen.findByText("Non disponibile")).toBeInTheDocument();
+  });
 });
 
 describe("SearchRecap: profilo", () => {

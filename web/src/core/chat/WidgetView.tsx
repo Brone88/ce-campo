@@ -70,7 +70,10 @@ interface WidgetViewProps {
 
 function IntervalPicker({ widget, onAction, disabled }: WidgetViewProps & { widget: Extract<ChatWidget, { type: "interval_picker" }> }) {
   const [reason, setReason] = useState(widget.reasons.find((r) => r.selected)?.value ?? widget.reasons[0]?.value);
-  const input: ChatActionInput = { from: widget.from, to: widget.to, ...(reason ? { reason } : {}) };
+  const [note, setNote] = useState("");
+  const t = useCopy();
+  const withNote = reason === "other";
+  const input: ChatActionInput = { from: widget.from, to: widget.to, ...(reason ? { reason } : {}), ...(withNote && note.trim() ? { note: note.trim() } : {}) };
   return (
     <section className={styles.block}>
       <h3 className={styles.title}>{widget.title}</h3>
@@ -82,6 +85,21 @@ function IntervalPicker({ widget, onAction, disabled }: WidgetViewProps & { widg
           </ActionButton>
         ))}
       </div>
+      {withNote && (
+        <FieldBox label={t("gestore.closure.noteLabel")} info={t("gestore.check.otherNoteInfo")} disabled={disabled || widget.actions.length === 0}>
+          {(id) => (
+            <FieldTextarea
+              id={id}
+              maxLength={300}
+              placeholder={t("gestore.check.otherNotePlaceholder")}
+              aria-describedby={`${id}-info`}
+              value={note}
+              disabled={disabled || widget.actions.length === 0}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          )}
+        </FieldBox>
+      )}
       <ActionList actions={widget.actions} onAction={onAction} input={input} disabled={disabled} />
     </section>
   );

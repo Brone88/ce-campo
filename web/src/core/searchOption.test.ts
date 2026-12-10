@@ -42,4 +42,11 @@ describe("etichette del contatto con la struttura", () => {
     expect(optionOutcomeLabel(option({ state: "unavailable", outcome: "closed", closedReason: "Ferie" }), t)).toBe("Chiuso · Ferie");
     expect(optionOutcomeLabel(option({ state: "pending", outcome: "closed" }), t)).toBeUndefined();
   });
+
+  test("#125: occupata con un motivo: «Non disponibile · motivo», «Chiuso» vince, senza motivo resta lo stato", () => {
+    expect(optionOutcomeLabel(option({ state: "unavailable", unavailableReason: "Lavori al campo" }), t)).toBe("Non disponibile · Lavori al campo");
+    expect(optionOutcomeLabel(option({ state: "unavailable", outcome: "closed", closedReason: "Ferie", unavailableReason: "Lavori al campo" }), t)).toBe("Chiuso · Ferie");
+    expect(optionOutcomeLabel(option({ state: "unavailable", unavailableReason: null }), t)).toBeUndefined();
+    expect(optionOutcomeLabel(option({ state: "pending", unavailableReason: "Lavori al campo" }), t)).toBeUndefined();
+  });
 });

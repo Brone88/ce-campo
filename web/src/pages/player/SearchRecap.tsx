@@ -65,7 +65,7 @@ function RecapBody({ request }: { request: SearchRequest }) {
     const rows = visibleStructures(current, p.candidates.map((c) => c.structureId)).map((v) => ({ v, c: byId.get(v.id)! }));
     // chiuse o non disponibili in quell'orario: in fondo, spente e ferme, con lo stato come sottotitolo; l'ordine fra loro resta quello di preferenza
     const statusOf = (c: (typeof rows)[number]["c"]) =>
-      c.availability === "closed" ? (c.closedReason ? t("result.status.closedReason", { reason: c.closedReason }) : t("result.status.closed")) : c.availability === "unavailable" ? t("result.status.unavailable") : undefined;
+      c.availability === "closed" ? (c.closedReason ? t("result.status.closedReason", { reason: c.closedReason }) : t("result.status.closed")) : c.availability === "unavailable" ? (c.unavailableReason ? t("result.status.unavailableReason", { reason: c.unavailableReason }) : t("result.status.unavailable")) : undefined;
     return [...rows.filter(({ c }) => !c.availability), ...rows.filter(({ c }) => c.availability)]
       .map(({ v, c }) => {
         const status = statusOf(c);

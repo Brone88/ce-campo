@@ -169,18 +169,20 @@ describe("verifica di disponibilità", () => {
     fireEvent.click(screen.getByText("No, occupato"));
     expect(screen.getByText("Intervallo occupato")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Prenotazione esterna" })).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(screen.getByRole("radio", { name: "Manutenzione" }));
+    expect(screen.queryByRole("radio", { name: "Manutenzione" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Altro" }));
     fireEvent.click(screen.getByText("Registra indisponibilità"));
     await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
     const body = bodyOf(calls(f, "/answer")[0]!);
-    expect(body).toMatchObject({ answer: "no", reason: "maintenance", ifUnanswered: true });
+    expect(body).toMatchObject({ answer: "no", reason: "other", ifUnanswered: true });
+    expect(body).not.toHaveProperty("note");
     expect(new Date(body.busyFrom).toISOString()).toBe(check.startAt);
     expect(new Date(body.busyTo).toISOString()).toBe(check.endAt);
     expect(body).toHaveProperty("ifUnbooked", true);
     await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "applied", answer: "no" }));
   });
 
-  test("#106: il motivo (facoltativo) c'è solo con Chiusura, resta cambiando motivo e viaggia come note", async () => {
+  test("#106/#125: il motivo (facoltativo) c'è con Chiusura e con Altro, resta cambiando motivo e viaggia come note", async () => {
     const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : undefined));
     renderApp(<CheckAnswer check={check} onOutcome={vi.fn()} />);
     fireEvent.click(screen.getByText("No, occupato"));
@@ -189,13 +191,27 @@ describe("verifica di disponibilità", () => {
     fireEvent.change(screen.getByLabelText("Motivo (facoltativo)"), { target: { value: "  Ferie  " } });
     fireEvent.click(screen.getByRole("radio", { name: "Prenotazione esterna" }));
     expect(screen.queryByLabelText("Motivo (facoltativo)")).toBeNull();
-    fireEvent.click(screen.getByRole("radio", { name: "Manutenzione" }));
-    expect(screen.queryByLabelText("Motivo (facoltativo)")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Altro" }));
+    expect(screen.getByLabelText("Motivo (facoltativo)")).toHaveValue("  Ferie  ");
+    expect(screen.getByPlaceholderText("Lavori al campo")).toBeInTheDocument();
+    expect(screen.getByText("Lo leggono i giocatori che cercano questo orario.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "Chiusura" }));
     expect(screen.getByLabelText("Motivo (facoltativo)")).toHaveValue("  Ferie  ");
+    expect(screen.getByPlaceholderText("Ferie")).toBeInTheDocument();
     fireEvent.click(screen.getByText("Registra indisponibilità"));
     await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
     expect(bodyOf(calls(f, "/answer")[0]!)).toMatchObject({ answer: "no", reason: "closure", note: "Ferie" });
+  });
+
+  test("#125: «Altro» con la nota la invia come note, senza nota no", async () => {
+    const f = stubFetch((url) => (url.includes("/answer") ? { status: "applied" } : undefined));
+    renderApp(<CheckAnswer check={check} onOutcome={vi.fn()} />);
+    fireEvent.click(screen.getByText("No, occupato"));
+    fireEvent.click(screen.getByRole("radio", { name: "Altro" }));
+    fireEvent.change(screen.getByLabelText("Motivo (facoltativo)"), { target: { value: " Lavori al campo " } });
+    fireEvent.click(screen.getByText("Registra indisponibilità"));
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/answer")[0]!)).toMatchObject({ answer: "no", reason: "other", note: "Lavori al campo" });
   });
 
   test("#106: nessuna note con Prenotazione esterna né con il motivo vuoto", async () => {
@@ -217,12 +233,12 @@ describe("verifica di disponibilità", () => {
     renderApp(<CheckAnswer check={check} inline onOutcome={onOutcome} />);
     fireEvent.click(screen.getByText("No, occupato"));
     fireEvent.change(screen.getByLabelText("Alle"), { target: { value: "2026-11-12T23:30" } });
-    fireEvent.click(screen.getByRole("radio", { name: "Manutenzione" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Altro" }));
     fireEvent.click(screen.getByText("Registra indisponibilità"));
     expect(await screen.findByRole("alert")).toHaveTextContent("In questo orario c'è una prenotazione. Controlla il calendario.");
     expect(onOutcome).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Alle")).toHaveValue("2026-11-12T23:30");
-    expect(screen.getByRole("radio", { name: "Manutenzione" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "Altro" })).toHaveAttribute("aria-checked", "true");
     fireEvent.change(screen.getByLabelText("Alle"), { target: { value: "2026-11-12T21:30" } });
     fireEvent.click(screen.getByText("Registra indisponibilità"));
     await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "applied", answer: "no" }));

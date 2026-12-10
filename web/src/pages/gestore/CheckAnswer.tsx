@@ -24,7 +24,7 @@ export const checkAnswerKey = (id: string) => ["gestore", "check-answer", id] as
 
 const REASONS = [
   { value: "external", label: "action.prenotazione-esterna" },
-  { value: "maintenance", label: "action.manutenzione" },
+  { value: "other", label: "gestore.check.reasonOther" },
   { value: "closure", label: "action.chiusura" },
 ] as const;
 
@@ -65,10 +65,10 @@ export function CheckAnswer({ check, inline, onOutcome, guard }: { check: Check;
   const [choices, setChoices] = useState<Choice[] | null>(() => (check.yesAt ? check.candidates.filter((k) => k.wanted && !k.dropped) : null));
   const [fieldId, setFieldId] = useState<string | null>(null);
   const [reason, setReason] = useState<(typeof REASONS)[number]["value"]>("external");
-  // il motivo scritto vale solo con Chiusura: dal portale il «no» non annulla prenotazioni e solo la chiusura mostra
-  // il motivo a chi cerca (D39), quindi con Manutenzione nessun giocatore lo leggerebbe; resta se si cambia motivo
+  // la nota vale con Chiusura e con Altro: la leggono i giocatori che cercano quell'orario («Chiuso · …» o «Non disponibile · …»);
+  // con «Prenotazione esterna» non serve, resta scritta se si cambia motivo
   const [note, setNote] = useState("");
-  const withNote = reason === "closure";
+  const withNote = reason === "closure" || reason === "other";
   const invalid = !from || !to || localToIso(from) >= localToIso(to);
   // un esito in ritardo dopo lo smontaggio non deve né navigare né mostrare messaggi
   const alive = useRef(true);
@@ -193,8 +193,8 @@ export function CheckAnswer({ check, inline, onOutcome, guard }: { check: Check;
         ))}
       </div>
       {withNote && (
-        <FieldBox label={t("gestore.closure.noteLabel")} info={t("gestore.recurring.reason.info")} disabled={sending}>
-          {(id) => <FieldTextarea id={id} maxLength={300} placeholder={t("gestore.closure.notePlaceholder")} aria-describedby={`${id}-info`} disabled={sending} value={note} onChange={(e) => setNote(e.target.value)} />}
+        <FieldBox label={t("gestore.closure.noteLabel")} info={t(reason === "other" ? "gestore.check.otherNoteInfo" : "gestore.recurring.reason.info")} disabled={sending}>
+          {(id) => <FieldTextarea id={id} maxLength={300} placeholder={t(reason === "other" ? "gestore.check.otherNotePlaceholder" : "gestore.closure.notePlaceholder")} aria-describedby={`${id}-info`} disabled={sending} value={note} onChange={(e) => setNote(e.target.value)} />}
         </FieldBox>
       )}
       {errorLine()}
