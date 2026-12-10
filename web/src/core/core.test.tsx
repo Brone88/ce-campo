@@ -697,6 +697,31 @@ describe("Scheda fissata (#125)", () => {
     expect(container.querySelector("article")).toBeNull();
   });
 
+  test("la verifica parte dalla chat con la ricerca non ancora nei dati: le schede dei campi sono subito righe, mai intere", async () => {
+    let started = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const pendingCard = optionCard({ state: "pending", actions: undefined });
+    const { container } = setup([], {
+      live: () => pendingSearch(),
+      active: false,
+      post: () => ((started = true), { messages: [message(2, [pendingCard, optionCard({ state: "pending", actions: undefined, title: "Polisportiva", refs: { searchId: uuid(10), structureId: uuid(41) } })], "Ho avviato la ricerca in 2 strutture.")] }),
+      // la ricerca attiva è già risolta (nessuna): in arrivo c'è solo la lettura della ricerca nuova
+      hold: (url) => (started && url.includes(`/api/searches/${uuid(10)}`) ? gate : undefined),
+    });
+    const w = watchArticles(container);
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "cerca un campo" } });
+    fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+    await screen.findByText("Ho avviato la ricerca in 2 strutture.");
+    expect(container.querySelector("article")).toBeNull();
+    expect(refRows().length).toBeGreaterThan(0);
+    release();
+    await screen.findByRole("region", { name: "Stato della prenotazione" });
+    w.stop();
+    expect(w.seen.length).toBeGreaterThan(0);
+    expect(w.seen.every((c) => c === 0)).toBe(true);
+  });
+
   test("prenotazione fissata e un'altra struttura della ricerca con la scheda intera: un nuovo messaggio non la fa mai ridurre a riga", async () => {
     const other = optionCard({ state: "unavailable", actions: undefined, refs: { searchId: uuid(10), structureId: uuid(41), fieldId: uuid(21) } });
     const base = searchView().options[0];
@@ -794,6 +819,47 @@ describe("Scheda fissata (#125)", () => {
     expect(within(ref).getByText("Non disponibile")).toBeInTheDocument();
     fireEvent.click(ref);
     expect(screen.getByTestId("where")).toHaveTextContent(`/prenota/ricerca/${uuid(10)}`);
+  });
+
+  test("apertura a freddo con l'ultima ricerca chiusa e la sua lettura in ritardo: il numero di schede intere non cambia mai", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const closed = () => searchView({ status: "NO_AVAILABILITY", options: [{ ...searchView().options[0], state: "unavailable", optionId: null }] });
+    const { container } = setup([message(1, [optionCard({ actions: undefined })]), message(2, [optionCard({ state: "unavailable", actions: undefined })])], {
+      live: closed,
+      active: false,
+      hold: (url) => (url.includes(`/api/searches/${uuid(10)}`) ? gate : undefined),
+    });
+    await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
+    const w = watchArticles(container);
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+    release();
+    await waitFor(() => expect(within(screen.getByRole("button", { name: /Vedi lo stato aggiornato/ })).getByText("Non disponibile")).toBeInTheDocument());
+    w.stop();
+    expect(w.seen.every((c) => c === 1)).toBe(true);
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+  });
+
+  test("la verifica parte ma la lettura della ricerca nuova fallisce: schede intere, e un invio dopo non le riduce a riga", async () => {
+    let started = false;
+    const pendingCard = optionCard({ state: "pending", actions: undefined });
+    const { container } = setup([], {
+      live: () => pendingSearch(),
+      active: false,
+      post: () => (started ? { messages: [message(3, [], "Va bene.")] } : ((started = true), { messages: [message(2, [pendingCard], "Ho avviato la ricerca.")] })),
+      hold: (url) => (url.includes(`/api/searches/${uuid(10)}`) ? Promise.reject(new TypeError("rete")) : undefined),
+    });
+    const box = await screen.findByRole("textbox");
+    fireEvent.change(box, { target: { value: "cerca un campo" } });
+    fireEvent.submit(box.closest("form")!);
+    await screen.findByText("Ho avviato la ricerca.");
+    await waitFor(() => expect(container.querySelectorAll("article")).toHaveLength(1));
+    const w = watchArticles(container);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "grazie" } });
+    fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+    await screen.findByText("Va bene.");
+    w.stop();
+    expect(w.seen.every((c) => c === 1)).toBe(true);
   });
 
   test("la riga di riferimento segue lo stato vivo: «Chiuso · Ferie» anche se la scheda salvata diceva «in verifica», senza fascia", async () => {

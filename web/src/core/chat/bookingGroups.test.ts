@@ -142,6 +142,22 @@ describe("pickPinned", () => {
   const now = Date.parse("2026-12-09T12:00:00.000Z");
   const base = { searchStatus: () => undefined, booking: () => undefined, bookingsLoaded: true, now };
 
+  test("ricerca appena citata e non ancora nei dati: fissata solo mentre è in arrivo", () => {
+    const last = { group: `search:${S2}`, at: "2026-12-09T11:30:00.000Z", state: "pending" as const };
+    // la scheda salvata non dice «in verifica» (una ricerca nata e chiusa altrove): niente provvisorio
+    expect(pickPinned({ ...base, last: { ...last, state: "unavailable" as const }, active: null, searchSettling: () => true })).toBeNull();
+    // una ricerca attiva più recente vince comunque
+    expect(pickPinned({ ...base, last, active: { id: S1, createdAt: "2026-12-09T11:45:00.000Z" }, searchSettling: () => true })?.group).toBe(`search:${S1}`);
+    const old = { id: S1, createdAt: "2026-12-09T11:00:00.000Z" };
+    expect(pickPinned({ ...base, last, active: old, searchSettling: () => true })?.group).toBe(`search:${S2}`);
+    expect(pickPinned({ ...base, last, active: null, searchSettling: (id) => id === S2 })?.group).toBe(`search:${S2}`);
+    // ferma e illeggibile: come prima, la ricerca attiva o nessuna
+    expect(pickPinned({ ...base, last, active: old, searchSettling: () => false })?.group).toBe(`search:${S1}`);
+    expect(pickPinned({ ...base, last, active: null })).toBeNull();
+    // stato noto: vale quello, anche se è in rilettura
+    expect(pickPinned({ ...base, last, active: null, searchStatus: () => "NO_AVAILABILITY", searchSettling: () => true })).toBeNull();
+  });
+
   test("senza nulla: nessuna scheda fissata", () => {
     expect(pickPinned({ ...base, last: null, active: null })).toBeNull();
   });

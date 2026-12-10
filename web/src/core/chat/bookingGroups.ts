@@ -154,6 +154,8 @@ export interface PinnedInput {
   bookingsLoaded: boolean;
   /** I dati sono in arrivo (rilettura in corso, o un invio in chat): solo allora la scheda salvata fissa in via provvisoria. */
   bookingsSettling?: boolean;
+  /** Una ricerca arrivata in questa sessione con i dati in arrivo (lettura o invio in chat): finché il suo stato non si conosce si fissa. */
+  searchSettling?: (id: string) => boolean;
   now: number;
 }
 
@@ -162,7 +164,7 @@ export interface PinnedInput {
  * oppure la prenotazione citata se prenotata o con problema segnalato e futura. Se l'ultima citata è chiusa, annullata
  * o finita, vale la ricerca attiva (se c'è); altrimenti nessuna.
  */
-export function pickPinned({ last, active, searchStatus, booking, bookingsLoaded, bookingsSettling = false, now }: PinnedInput): Pinned | null {
+export function pickPinned({ last, active, searchStatus, booking, bookingsLoaded, bookingsSettling = false, searchSettling = () => false, now }: PinnedInput): Pinned | null {
   const activePinned: Pinned | null = active ? { kind: "search", id: active.id, group: `search:${active.id}` } : null;
   if (active && (!last || last.group === `search:${active.id}` || active.createdAt > last.at)) return activePinned;
   if (!last) return null;
@@ -170,6 +172,9 @@ export function pickPinned({ last, active, searchStatus, booking, bookingsLoaded
   if (last.group.startsWith("search:")) {
     const id = last.group.slice("search:".length);
     const status = searchStatus(id);
+    // ricerca appena avviata (la scheda salvata dice «in verifica»), non ancora nei dati: si fissa subito, così le sue
+    // schede non compaiono intere per poi ridursi a riga
+    if (status === undefined && last.state === "pending" && searchSettling(id)) return { kind: "search", id, group: last.group };
     return status && ACTIVE_STATUSES.has(status) ? { kind: "search", id, group: last.group } : activePinned;
   }
   const id = last.group.slice("booking:".length);

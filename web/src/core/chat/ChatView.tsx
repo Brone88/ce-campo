@@ -70,7 +70,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
   const empty = history.isSuccess && messages.length === 0 && visiblePending.length === 0 && !(variant === "gestore" && busy);
   // Scheda fissata e righe di riferimento: solo la chat del giocatore che può prenotare (il gestore e la chat informativa restano come sono)
   const canBook = useMe().data?.canBook === true;
-  const booking = useBookingGroups(messages, variant === "player" && canBook);
+  const booking = useBookingGroups(messages, variant === "player" && canBook, chat.history.isSuccess);
   const pinned = ready ? (booking?.pinned ?? null) : null;
   const [pinnedOpen, setPinnedOpen] = useState(false);
   // si chiude quando parte un invio (composer o pulsanti di una scheda) e quando la pratica esce dalla scheda fissata

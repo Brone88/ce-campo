@@ -25,8 +25,9 @@ export interface BookingGroups {
 }
 
 /** `enabled` falso (gestore, chi non può prenotare): nessuna richiesta e nessun piano, la chat resta quella di sempre. */
-export function useBookingGroups(messages: readonly ChatMessage[], enabled: boolean): BookingGroups | null {
-  const active = useQuery(activeSearchQuery(enabled)).data?.search ?? null;
+export function useBookingGroups(messages: readonly ChatMessage[], enabled: boolean, historyLoaded: boolean): BookingGroups | null {
+  const activeQ = useQuery(activeSearchQuery(enabled));
+  const active = activeQ.data?.search ?? null;
   const bookingsQ = useQuery(bookingsQuery(enabled));
   const bookings = bookingsQ.data;
   const searchesFetching = useIsFetching({ queryKey: ["search"] }) > 0;
@@ -36,6 +37,10 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
   // la ricerca attiva ha già i suoi dati (anche `["search","active"]` si rinfresca con l'SSE): niente richiesta in più se in chat non c'è
   const searchIds = [...new Set(messages.flatMap((m) => m.widgets.flatMap((w) => (w.type === "result_card" && w.refs?.searchId ? [w.refs.searchId] : []))))];
   const queries = useQueries({ queries: searchIds.map((id) => ({ ...liveSearchQuery(id), enabled })) });
+  // le ricerche già in cronologia all'apertura: per loro non si fissa nulla in via provvisoria (all'apertura la scheda
+  // di una ricerca chiusa partirebbe riga per tornare intera). Si fissa a quel momento, una volta sola.
+  const knownAtLoad = useRef<ReadonlySet<string> | null>(null);
+  if (historyLoaded && knownAtLoad.current === null) knownAtLoad.current = new Set(searchIds);
   const build = (): BookingGroups => {
     const searches = new Map<string, SearchView>();
     if (active) searches.set(active.id, active);
@@ -53,11 +58,18 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
       last,
       active: active ? { id: active.id, createdAt: active.createdAt } : null,
       searchStatus: (id) => searches.get(id)?.status,
+      // solo una ricerca arrivata in questa sessione, mai letta con errore, e con dati in arrivo
+      searchSettling: (id) => {
+        if (knownAtLoad.current === null || knownAtLoad.current.has(id)) return false;
+        const q = queries[searchIds.indexOf(id)];
+        if (q !== undefined && q.errorUpdateCount > 0) return false;
+        return posting || activeQ.isFetching || (q !== undefined && q.isFetching);
+      },
       booking: (id) => bookingById.get(id),
       // se la lettura è fallita non si resta in attesa per sempre: le schede si mostrano come senza fissata
-      bookingsLoaded: bookings !== undefined || bookingsQ.isError,
+      bookingsLoaded: bookings !== undefined || bookingsQ.errorUpdateCount > 0,
       // con la lettura in errore non si fissa in via provvisoria nemmeno durante un invio: niente riga che torna scheda
-      bookingsSettling: !bookingsQ.isError && (bookingsQ.isFetching || posting),
+      bookingsSettling: bookingsQ.errorUpdateCount === 0 && (bookingsQ.isFetching || posting),
       now: Date.now(),
     });
     let pinned: PinnedData | null = null;
