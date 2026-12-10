@@ -367,6 +367,7 @@ export const playerTools = [
           state: o.state,
           outcome: o.outcome,
           closed_reason: o.closedReason,
+          unavailable_reason: o.unavailableReason,
           notices: relevantNotices(notices.get(o.structureId), o.fieldId ? [o.fieldId] : o.fieldIds).map(noticeBrief),
         })),
       };

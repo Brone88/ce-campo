@@ -117,7 +117,8 @@ export async function buildPlan(
 }
 
 /** A structure that passes the filters, whether or not the plan includes it (profile exclusions, per-search choice). */
-export type PreviewAvailability = { availability: "closed" | "unavailable" | null; closedReason: string | null };
+/** `unavailableReason`: il motivo «Altro» che il gestore ha scritto per un'occupazione (Trello #125, D56); solo con `availability = unavailable`. */
+export type PreviewAvailability = { availability: "closed" | "unavailable" | null; closedReason: string | null; unavailableReason: string | null };
 export type PreviewCandidate = Omit<ListedStructure, "rank" | "fields"> & { photoUrl: string | null; included: boolean } & PreviewAvailability;
 
 export interface SearchPreview extends Omit<SearchPlan, "list"> {
@@ -167,8 +168,11 @@ async function slotAvailability(structuresList: ListedStructure[], startAt: Date
     if (kinds.length === 0) continue;
     if (kinds.every((k) => k.closed)) {
       const closedEvs = st.fields.flatMap((f) => evs.filter((e) => e.fieldId === f.fieldId && e.kind === "closed"));
-      out.set(st.structureId, { availability: "closed", closedReason: closedReasonOf(closedEvs) });
-    } else if (kinds.every((k) => k.blocked)) out.set(st.structureId, { availability: "unavailable", closedReason: null });
+      out.set(st.structureId, { availability: "closed", closedReason: closedReasonOf(closedEvs), unavailableReason: null });
+    } else if (kinds.every((k) => k.blocked)) {
+      // almeno un campo ha un motivo «Altro»: l'unico testo distinto lo legge chi cerca
+      out.set(st.structureId, { availability: "unavailable", closedReason: null, unavailableReason: publicReasonOf(st.fields.flatMap((f) => evs.filter((e) => e.fieldId === f.fieldId))) });
+    }
   }
   return out;
 }
@@ -193,7 +197,7 @@ export async function previewSearch(
       : await groupPhotoUrls(everyone.map((st) => ({ structureId: st.structureId, footballType })));
   const photoOf = (id: string) => (footballType == null ? null : (photos.get(`${id}:${footballType}`) ?? null));
   const avail = await slotAvailability(everyone, plan.startAt, plan.endAt);
-  const availOf = (id: string): PreviewAvailability => avail.get(id) ?? { availability: null, closedReason: null };
+  const availOf = (id: string): PreviewAvailability => avail.get(id) ?? { availability: null, closedReason: null, unavailableReason: null };
   const list = plan.list.map((st) => ({ ...st, photoUrl: photoOf(st.structureId), ...availOf(st.structureId) }));
   const candidates = everyone.map(({ rank: _rank, fields: _fields, ...st }) => ({ ...st, photoUrl: photoOf(st.structureId), included: !excluded.has(st.structureId), ...availOf(st.structureId) }));
   return { ...plan, list, candidates, fullOrder: structureOrder(catalog, plan.orderedStructureIds), verification: { ok: m.length === 0, missing: m } };
@@ -226,6 +230,8 @@ export interface SearchStructureOption {
   outcome: "noAnswer" | "closed" | null;
   /** Motivo della chiusura scritto dal gestore (solo `closed`, una sola nota); null altrimenti. */
   closedReason: string | null;
+  /** Motivo «Altro» di un'occupazione (Trello #125, D56): solo per le opzioni non disponibili e non chiuse; null altrimenti. */
+  unavailableReason: string | null;
   startAt: Date;
   endAt: Date;
   /** Orario proposto al posto di quello richiesto da una verifica con risposta «no» (Trello #99): l'inizio richiesto; null altrimenti. */
@@ -288,6 +294,7 @@ export function groupLegs(legs: SearchLeg[]): SearchStructureOption[] {
       progress: null, // idem
       outcome: null, // idem
       closedReason: null, // idem
+      unavailableReason: null, // idem
       startAt: (assigned ?? first).startAt,
       endAt: (assigned ?? first).endAt,
       alternativeTo: assigned?.alternativeTo ?? null,
@@ -304,13 +311,28 @@ function closedReasonOf(evs: Array<{ source: string | null; note: string | null 
   return notes.size === 1 ? [...notes][0]! : null;
 }
 
+/** Il motivo «Altro» di un'occupazione: l'unico `publicNote` distinto e non vuoto degli eventi dati; testi diversi = nessun motivo. */
+function publicReasonOf(evs: Array<{ publicNote: string | null }>): string | null {
+  const notes = new Set(evs.map((e) => e.publicNote?.trim()).filter((n): n is string => !!n));
+  return notes.size === 1 ? [...notes][0]! : null;
+}
+
+export interface UnavailableRead {
+  /** Ogni gamba e' chiusa: «Chiuso» vince su ogni motivo «Altro». */
+  closed: boolean;
+  /** Il motivo della chiusura (solo con `closed`). */
+  reason: string | null;
+  /** Il motivo «Altro» di almeno una gamba occupata (null se `closed`). */
+  unavailableReason: string | null;
+}
+
 /**
  * Strutture la cui opzione (stato `unavailable`) e' chiusa: ogni gamba ha lo slot dentro una chiusura attiva del suo campo.
  * Il motivo e' l'unica nota distinta e non vuota delle chiusure scritte dal gestore (web, chat o telefono, anche la «no» a una verifica): mai le note
  * di `conflict_report`, `move_hold` o dell'occupazione; piu note diverse = nessun motivo.
  */
-async function closedByStructure(legs: SearchLeg[], grouped: SearchStructureOption[]): Promise<Map<string, { reason: string | null }>> {
-  const out = new Map<string, { reason: string | null }>();
+async function closedByStructure(legs: SearchLeg[], grouped: SearchStructureOption[]): Promise<Map<string, UnavailableRead>> {
+  const out = new Map<string, UnavailableRead>();
   const cand = grouped.filter((o) => o.state === "unavailable" && !legs.some((l) => l.structureId === o.structureId && l.declinedAt != null));
   if (cand.length === 0) return out;
   const candIds = new Set(cand.map((o) => o.structureId));
@@ -321,7 +343,6 @@ async function closedByStructure(legs: SearchLeg[], grouped: SearchStructureOpti
     .where(
       and(
         inArray(externalEvents.fieldId, [...new Set(cLegs.map((l) => l.fieldId))]),
-        eq(externalEvents.kind, "closed"),
         isNull(externalEvents.releasedAt),
         or(...cLegs.map((l) => and(lt(externalEvents.startAt, l.endAt), gt(externalEvents.endAt, l.startAt)))),
       ),
@@ -329,8 +350,9 @@ async function closedByStructure(legs: SearchLeg[], grouped: SearchStructureOpti
   for (const o of cand) {
     const own = cLegs.filter((l) => l.structureId === o.structureId);
     const per = own.map((l) => evs.filter((e) => e.fieldId === l.fieldId && e.startAt < l.endAt && e.endAt > l.startAt));
-    if (per.some((x) => x.length === 0)) continue;
-    out.set(o.structureId, { reason: closedReasonOf(per.flat()) });
+    const perClosed = per.map((x) => x.filter((e) => e.kind === "closed"));
+    if (perClosed.every((x) => x.length > 0)) out.set(o.structureId, { closed: true, reason: closedReasonOf(perClosed.flat()), unavailableReason: null });
+    else out.set(o.structureId, { closed: false, reason: null, unavailableReason: publicReasonOf(per.flat()) });
   }
   return out;
 }
@@ -366,8 +388,10 @@ export async function getSearch(searchId: string): Promise<SearchView | undefine
       photoUrl: photos[i] ?? null,
       progress: o.state === "pending" ? (p?.progress ?? null) : null,
       // «chiuso» (derivato, mai salvato) vince su «nessuna risposta»; declined/lost/external non passano da qui
-      outcome: (o.state === "unavailable" ? (closed.get(o.structureId) ? "closed" : (p?.outcome ?? null)) : null) as "noAnswer" | "closed" | null,
+      outcome: (o.state === "unavailable" ? (closed.get(o.structureId)?.closed ? "closed" : (p?.outcome ?? null)) : null) as "noAnswer" | "closed" | null,
       closedReason: o.state === "unavailable" ? (closed.get(o.structureId)?.reason ?? null) : null,
+      // «Altro»: il motivo di un'occupazione, solo per le opzioni non chiuse
+      unavailableReason: o.state === "unavailable" ? (closed.get(o.structureId)?.unavailableReason ?? null) : null,
     };
   });
   return {

@@ -70,7 +70,7 @@ export const OVERWRITE_TTL_MS = 10 * 60_000;
 export function pendingOverwriteFor(
   ctx: VoiceContext | null,
   key: string,
-): { token: string; at: string; bookings?: number; reason?: "closure" | "maintenance"; note?: string } | null {
+): { token: string; at: string; bookings?: number; reason?: "closure" | "other" | "maintenance"; note?: string } | null {
   const p = ctx?.pendingOverwrite;
   if (!p || p.key !== key || !p.at || Date.now() - new Date(p.at).getTime() > OVERWRITE_TTL_MS) return null;
   return {

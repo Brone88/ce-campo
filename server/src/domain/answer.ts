@@ -301,9 +301,12 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
     if (input.answer === "no") {
       // no field of the format is free: every live candidate is busy for the requested slot; the interval the gestore
       // gave counts only when the question is effectively about one field (a single live candidate)
-      // il motivo scritto dal gestore (solo chiusura/manutenzione): «Manutenzione» se manca; il codice del motivo non e' una nota
-      const typed = input.reason === "closure" || input.reason === "maintenance" ? input.note?.trim() || undefined : undefined;
-      const busyNote = input.reason === "maintenance" ? typed ?? "Manutenzione" : typed;
+      // il motivo scritto dal gestore (solo chiusura/«Altro»); il codice del motivo non e' una nota. `maintenance` e' il valore vecchio di «Altro»:
+      // senza nota resta «Manutenzione» (Trello #125, D56)
+      const legacy = input.reason === "maintenance";
+      const reason = legacy ? "other" : input.reason;
+      const typed = reason === "closure" || reason === "other" ? input.note?.trim() || undefined : undefined;
+      const busyNote = legacy ? typed ?? "Manutenzione" : typed;
       const [applyFrom, applyTo] = intervalOf(check, live, from, to);
       // «sì, ma lascia le prenotazioni»: ogni campo occupa l'intervallo meno le proprie prenotazioni; il pezzo che contiene lo slot controllato e' quello della verifica
       const piecesOf = (fieldId: string) => {
@@ -321,7 +324,7 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
           answeredAt: now,
           occupiedFrom: slotPiece.from,
           occupiedTo: slotPiece.to,
-          reason: input.reason ?? null,
+          reason: reason ?? null,
           channel: input.actor.channel,
         })
         .where(eq(availabilityChecks.id, check.id));
@@ -338,7 +341,7 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
           channel: input.actor.channel,
           from: slotPiece.from,
           to: slotPiece.to,
-          reason: input.reason ?? null,
+          reason: reason ?? null,
           fieldIds: live.map((l) => l.fieldId),
           ...(skipped.length > 0 ? { skipped: skipped.map((b) => b.id) } : {}),
         },
@@ -358,10 +361,12 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
             structureId: check.structureId,
             from: piece.from,
             to: piece.to,
-            kind: input.reason === "closure" ? "closed" : "busy",
+            kind: reason === "closure" ? "closed" : "busy",
             source: "check_no",
             note: busyNote,
             conflictDetails: busyNote,
+            // «Altro»: la nota e' il motivo che chi cerca legge (D56); solo questa risposta la scrive
+            publicNote: reason === "other" ? busyNote : undefined,
             createdByUserId: input.actor.userId,
             optionState: "unavailable",
             actor: input.actor,

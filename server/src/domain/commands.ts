@@ -5,6 +5,7 @@
  */
 import type { OperationChannel } from "@cecampo/shared";
 
+/** `maintenance` e' un valore vecchio: vale `other` (Trello #125, D56). */
 export type BusyReason = "external" | "maintenance" | "closure" | "other";
 
 export interface Actor {
@@ -20,7 +21,7 @@ export interface AnswerCheckInput {
   busyFrom?: Date;
   busyTo?: Date;
   reason?: BusyReason;
-  /** For "no" with reason closure/maintenance: the motivo players read (cancellation reason, «Chiuso · motivo»). */
+  /** For "no" with reason closure/other: the motivo players read (cancellation reason, «Chiuso · motivo»). */
   note?: string;
   /** For "yes": the field the gestore chose (by id or by the stable `ord` of the buttons) when several are candidates. */
   fieldId?: string;

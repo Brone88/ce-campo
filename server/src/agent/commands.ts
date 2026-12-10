@@ -670,7 +670,7 @@ export function intervalPicker(t: TurnCtx, check: { id: string; fieldName: strin
     to: check.endAt.toISOString(),
     reasons: [
       { value: "external", label: t.c.label.reasonExternal, selected: true },
-      { value: "maintenance", label: t.c.label.reasonMaintenance, selected: false },
+      { value: "other", label: t.c.label.reasonOther, selected: false },
       { value: "closure", label: t.c.label.reasonClosure, selected: false },
     ],
     actions: [t.act(t.c.label.registerUnavailable, "primary", "check_busy_confirm", { checkId: check.id, ...(opts.retract ? { retract: true } : {}) })],
@@ -701,7 +701,8 @@ export function overwriteAuth(t: TurnCtx, key: string, p: { bookings?: number; p
   return null;
 }
 
-const REASON_MAP = { external: "external", maintenance: "maintenance", closure: "closure" } as const;
+// `maintenance`: proposte e selettori vecchi, valgono «Altro» (Trello #125, D56)
+const REASON_MAP = { external: "external", other: "other", maintenance: "other", closure: "closure" } as const;
 
 type AnswerCheckOut = {
   status: string;
@@ -725,7 +726,7 @@ export async function answerCheckCmd(
     busyFrom?: Date;
     busyTo?: Date;
     reason?: keyof typeof REASON_MAP;
-    /** Motivo scritto dal gestore (chiusura/manutenzione): lo leggono i giocatori. */
+    /** Motivo scritto dal gestore (chiusura/«Altro»): lo leggono i giocatori. */
     note?: string;
     idempotencyKey?: string;
     noInterval?: boolean;
@@ -1911,6 +1912,8 @@ export async function executeCommand(
         busyFrom: inp.from ? new Date(inp.from) : c.startAt,
         busyTo: inp.to ? new Date(inp.to) : c.endAt,
         reason: inp.reason ?? "external",
+        // la nota del selettore (solo «Chiusura» e «Altro») e' il motivo che chi cerca legge
+        ...(inp.note ? { note: inp.note } : {}),
         // portal only; pickers saved before this flag existed (and WhatsApp/Telegram) keep or get the right rule
         ...(t.channel === "pwa" && args.retract !== true ? { ifUnanswered: true } : {}),
         requirePreview: true,

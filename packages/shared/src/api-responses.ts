@@ -125,6 +125,8 @@ export const SearchOptionSchema = z.object({
   outcome: z.enum(["noAnswer", "closed"]).nullable(),
   /** Motivo scritto dal gestore per la chiusura (solo `closed`, nota unica); null altrimenti. */
   closedReason: z.string().nullable(),
+  /** Motivo «Altro» scritto dal gestore per un'occupazione (Trello #125, D56): lo legge chiunque cerchi quell'orario; null (o assente, server piu' vecchio) altrimenti. */
+  unavailableReason: z.string().nullish(),
   startAt: iso,
   endAt: iso,
   /** Orario alternativo proposto da un «no» della struttura (Trello #99): l'inizio richiesto; null (o assente, server piu' vecchio) per una proposta normale. */
@@ -190,6 +192,8 @@ export const SearchPreviewResponseSchema = z.object({
       availability: z.enum(["closed", "unavailable"]).nullable(),
       /** Il motivo scritto dal gestore (solo con availability «closed» e un solo motivo distinto). */
       closedReason: z.string().nullable(),
+      /** Il motivo «Altro» di un'occupazione (Trello #125): solo con availability «unavailable» e un solo testo distinto. */
+      unavailableReason: z.string().nullish(),
     }),
   ),
   /** Le strutture che passano i filtri (formato, ambiente, prezzo, raggio), anche quelle escluse dal profilo, in ordine di preferenza. */
@@ -210,6 +214,8 @@ export const SearchPreviewResponseSchema = z.object({
       availability: z.enum(["closed", "unavailable"]).nullable(),
       /** Il motivo scritto dal gestore (solo con availability «closed» e un solo motivo distinto). */
       closedReason: z.string().nullable(),
+      /** Il motivo «Altro» di un'occupazione (Trello #125): solo con availability «unavailable» e un solo testo distinto. */
+      unavailableReason: z.string().nullish(),
     }),
   ),
   /** Tutte le strutture del catalogo nell'ordine di preferenza completato (prima le ordinate, poi per nome). */

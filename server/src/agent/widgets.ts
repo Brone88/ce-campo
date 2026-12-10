@@ -28,11 +28,11 @@ const listRow = (footballType: number | null | undefined, f: PreviewRow, i: numb
   subtitle: [tag, fieldCountLabel(f.fieldIds.length), priceRange(f.minPriceCents, f.maxPriceCents)].join(" · "),
 });
 
-type Availability = { availability: "closed" | "unavailable" | null; closedReason: string | null };
+type Availability = { availability: "closed" | "unavailable" | null; closedReason: string | null; unavailableReason?: string | null };
 
-/** Etichetta di una struttura non scegliibile in quell'orario («Chiuso», «Chiuso · Ferie», «Non disponibile»); undefined se c'e' posto. */
+/** Etichetta di una struttura non scegliibile in quell'orario («Chiuso», «Chiuso · Ferie», «Non disponibile», «Non disponibile · Lavori al campo»); undefined se c'e' posto. */
 export const availabilityStatus = (t: TurnCtx, a: Availability): string | undefined =>
-  a.availability === "closed" ? (a.closedReason ? t.c.label.statusClosedReason(a.closedReason) : t.c.label.statusClosed) : a.availability === "unavailable" ? t.c.label.statusUnavailable : undefined;
+  a.availability === "closed" ? (a.closedReason ? t.c.label.statusClosedReason(a.closedReason) : t.c.label.statusClosed) : a.availability === "unavailable" ? (a.unavailableReason ? t.c.label.statusUnavailableReason(a.unavailableReason) : t.c.label.statusUnavailable) : undefined;
 
 /**
  * One structure card: «N campi · prezzo» (the first/alternative tag is the widget's `labels`, chosen live by position).
@@ -220,7 +220,11 @@ export function searchWidgets(t: TurnCtx, s: SearchView, opts: { only?: string }
       ...(slot.length || range.length ? { details: [...slot, ...range] } : {}),
       ...(o.alternativeTo ? { alternative: t.c.text.alternativeTime(hhmm(o.alternativeTo)) } : {}),
       visual: { footballType: o.footballType as FootballType, photoUrl: o.photoUrl },
-      ...(o.outcome === "closed" ? { statusLabel: o.closedReason ? t.c.label.statusClosedReason(o.closedReason) : t.c.label.statusClosed } : {}),
+      ...(o.outcome === "closed"
+        ? { statusLabel: o.closedReason ? t.c.label.statusClosedReason(o.closedReason) : t.c.label.statusClosed }
+        : o.state === "unavailable" && o.unavailableReason
+          ? { statusLabel: t.c.label.statusUnavailableReason(o.unavailableReason) }
+          : {}),
       refs: { searchId: s.id, structureId: o.structureId, ...(o.optionId ? { optionId: o.optionId } : {}), ...(o.fieldId ? { fieldId: o.fieldId } : {}) },
       ...(actions.length ? { actions } : {}),
     });

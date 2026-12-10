@@ -1501,6 +1501,34 @@ describe("prenotazioni sovrascritte a voce (Trello #103, D43)", () => {
     expect((await eventsOf(y.f.id))[0]).toMatchObject({ kind: "busy", note: null });
   });
 
+  it("Trello #125 (D56): «Altro» al telefono: la domanda ricorda motivo e nota, la nota è il motivo dell'annullamento e il motivo pubblico; senza nota l'etichetta standard", async () => {
+    const x = await checkScene();
+    expect((await x.ask({ reason: "other", note: " Lavori al campo " })).body).toMatchObject({ needs_confirmation: true });
+    expect(await pendingOf(x.call.callControlId)).toMatchObject({ reason: "other", note: "Lavori al campo" });
+    expect((await x.ask({ confirm: true })).body).toMatchObject({ ok: true });
+    expect(await statusOf(x.booked.b.id)).toBe("CANCELLED");
+    const [cf] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, x.booked.b.id));
+    expect(cf).toMatchObject({ reasonCode: "already_busy", details: "Lavori al campo" });
+    expect((await eventsOf(x.f.id))[0]).toMatchObject({ kind: "busy", note: "Lavori al campo", publicNote: "Lavori al campo" });
+
+    // senza nota: l'etichetta standard, mai «Altro» inventato; nessun motivo pubblico
+    const y = await checkScene();
+    expect((await y.ask({ reason: "other" })).body).toMatchObject({ needs_confirmation: true });
+    expect((await y.ask({ confirm: true })).body).toMatchObject({ ok: true });
+    const [cf2] = await db.select().from(schema.conflicts).where(eq(schema.conflicts.bookingId, y.booked.b.id));
+    expect(cf2!.details ?? null).toBeNull();
+    expect((await eventsOf(y.f.id))[0]).toMatchObject({ kind: "busy", note: null, publicNote: null });
+  });
+
+  it("Trello #125 (D56): il vecchio reason maintenance vale «Altro»: senza nota resta «Manutenzione», con nota la nota", async () => {
+    const x = await checkScene();
+    expect((await x.ask({ busy_from: "20:00", busy_to: "21:30", reason: "maintenance" })).body).toMatchObject({ ok: true });
+    expect((await eventsOf(x.f.id))[0]).toMatchObject({ kind: "busy", note: "Manutenzione", publicNote: "Manutenzione" });
+    const y = await checkScene();
+    expect((await y.ask({ busy_from: "20:00", busy_to: "21:30", reason: "maintenance", note: "Lavori al manto" })).body).toMatchObject({ ok: true });
+    expect((await eventsOf(y.f.id))[0]).toMatchObject({ note: "Lavori al manto", publicNote: "Lavori al manto" });
+  });
+
   it("9. skip_booked: registrata attorno alla prenotazione (che resta BOOKED), frase V6; senza intervallo vale solo lo slot", async () => {
     const x = await checkScene();
     await x.ask();

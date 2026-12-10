@@ -61,6 +61,8 @@ export interface BusyParams {
   kind: "busy" | "closed";
   source: string;
   note?: string;
+  /** Motivo «Altro» che chi cerca legge (colonna `public_note`, Trello #125): lo scrive solo la risposta «no» con motivo `other`, e i ritagli lo conservano. */
+  publicNote?: string | null;
   createdByUserId?: string | null;
   /** State given to the waiting options of active searches. */
   optionState: Extract<OptionState, "external" | "unavailable">;
@@ -98,6 +100,7 @@ export async function markBusy(c: Ctx, p: BusyParams): Promise<BusyResult> {
       source: p.source,
       createdByUserId: p.createdByUserId ?? null,
       note: p.note ?? null,
+      publicNote: p.publicNote || null,
       seriesId: p.seriesId ?? null,
     })
     .returning();
@@ -613,6 +616,8 @@ export async function updateExternalEvent(input: UpdateExternalEventInput): Prom
           source: "gestore",
           // una nota svuotata («») si salva vuota: il giocatore legge «Chiusura»
           note: input.note?.trim() || undefined,
+          // il motivo «Altro» resta solo se la nota e' la stessa dopo il trim; se cambia o si svuota sparisce (mai una nota del gestore al giocatore)
+          publicNote: fresh.publicNote && (cleanEventNote(fresh.source, fresh.note) ?? "") === (input.note?.trim() ?? "") ? fresh.publicNote : null,
           conflictDetails: input.kind === "closed" ? input.note?.trim() || undefined : undefined,
           createdByUserId: input.actor.userId,
           optionState: input.kind === "closed" ? "unavailable" : "external",

@@ -511,6 +511,7 @@ export async function reopenClosure(input: { structureId: string; ranges: Closur
           source: ev.source ?? "gestore",
           scope: "structure",
           ...(ev.note ? { note: ev.note, ...(cleanEventNote(ev.source, ev.note) ? { conflictDetails: cleanEventNote(ev.source, ev.note)! } : {}) } : {}),
+          publicNote: ev.publicNote,
           createdByUserId: ev.createdByUserId,
           optionState: "unavailable",
           quiet: true,

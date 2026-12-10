@@ -1,7 +1,8 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { agentForms, ChatPostBodySchema, ChatWidgetSchema, type ChatAction, type ChatWidget } from "@cecampo/shared";
+import { intervalPicker } from "../src/agent/commands";
+import { agentForms, ChatActionInputSchema, ChatPostBodySchema, ChatWidgetSchema, type ChatAction, type ChatWidget } from "@cecampo/shared";
 import { copy, OUT_OF_SCOPE, systemPrompt } from "../src/agent/copy";
 import { matchByName, stripLeadingArticles } from "../src/domain/names";
 import { isAffirmative } from "../src/agent/orchestrator";
@@ -9,7 +10,7 @@ import { formatGestoreBookings, formatGestoreChecks, formatLastNotice, formatPla
 import { callTool, openaiTools, toolsForRole } from "../src/agent/tools";
 import { buildDelegationSpec } from "../src/agent/tools/delegation-spec";
 import { localEndInstant, localInstant } from "../src/agent/format";
-import { pruneSpentActions, renderForText, searchWidgets } from "../src/agent/widgets";
+import { availabilityStatus, pruneSpentActions, renderForText, searchWidgets } from "../src/agent/widgets";
 import type { PendingAction } from "../src/agent/state";
 import type { TurnCtx } from "../src/agent/turn";
 
@@ -416,6 +417,34 @@ describe("schede della ricerca: chiuso", () => {
     expect(label("closed", "Ferie")).toBe("Chiuso · Ferie");
     expect(label("noAnswer", null)).toBeUndefined();
     expect(label(null, null)).toBeUndefined();
+  });
+  it("Trello #125 (D56): «Non disponibile · motivo» solo con un motivo «Altro»; «Chiuso» vince; le etichette di struttura (anteprima)", () => {
+    const withReason = (outcome: string | null, closedReason: string | null, unavailableReason: string | null) => {
+      const v = view(outcome, closedReason) as unknown as { options: Array<Record<string, unknown>> };
+      v.options[0]!.unavailableReason = unavailableReason;
+      return (searchWidgets(t, v as never).find((w) => w.type === "result_card") as { statusLabel?: string }).statusLabel;
+    };
+    expect(withReason(null, null, "Lavori al campo")).toBe("Non disponibile · Lavori al campo");
+    expect(withReason("noAnswer", null, null)).toBeUndefined();
+    expect(withReason("closed", "Ferie", null)).toBe("Chiuso · Ferie");
+    expect(availabilityStatus(t, { availability: "unavailable", closedReason: null, unavailableReason: "Lavori al campo" })).toBe("Non disponibile · Lavori al campo");
+    expect(availabilityStatus(t, { availability: "unavailable", closedReason: null, unavailableReason: null })).toBe("Non disponibile");
+    expect(availabilityStatus(t, { availability: "closed", closedReason: null })).toBe("Chiuso");
+    expect(t.c.label.reasonOther).toBe("Altro");
+  });
+  it("Trello #125 (D56): il selettore dell'intervallo offre Prenotazione esterna, Altro, Chiusura (mai Manutenzione) e lo schema accetta other e il vecchio maintenance", () => {
+    const tt = { c: copy(BRAND), act: (label: string) => ({ label }) } as unknown as TurnCtx;
+    const w = intervalPicker(tt, { id: "c", fieldName: "Campo 1", startAt: new Date("2037-06-01T18:00:00Z"), endAt: new Date("2037-06-01T19:30:00Z") }) as { reasons: Array<{ value: string; label: string }> };
+    expect(w.reasons.map((r) => [r.value, r.label])).toEqual([["external", "Prenotazione esterna"], ["other", "Altro"], ["closure", "Chiusura"]]);
+    for (const reason of ["other", "maintenance"]) expect(ChatActionInputSchema.safeParse({ reason, note: "Lavori al campo" }).success).toBe(true);
+    // la risposta del gestore: «other» da tool; il vecchio «maintenance» non e' piu' un valore dello strumento
+    const tool = toolsForRole("gestore").find((x) => x.name === "answer_check")!;
+    expect(JSON.stringify(tool.parameters)).toContain("other");
+    expect(JSON.stringify(tool.parameters)).not.toContain("maintenance");
+  });
+  it("Trello #125 (D56): il prompt del giocatore riporta unavailable_reason e non inventa motivi", () => {
+    const ctx = { nowLabel: "domenica", calendarHint: "", userBlock: "", confirmationBlock: "" };
+    expect(systemPrompt(BRAND, "player", ctx)).toContain("unavailable_reason");
   });
   it("il prompt del giocatore dice di nominare la chiusura, non «non disponibile»", () => {
     const ctx = { nowLabel: "domenica", calendarHint: "", userBlock: "", confirmationBlock: "" };

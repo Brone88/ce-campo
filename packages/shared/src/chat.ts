@@ -248,7 +248,7 @@ export const IntervalPickerWidgetSchema = z.object({
   checkId: z.string().uuid(),
   from: z.string().datetime(),
   to: z.string().datetime(),
-  reasons: z.array(z.object({ value: z.enum(["external", "maintenance", "closure"]), label: z.string(), selected: z.boolean() })),
+  reasons: z.array(z.object({ value: z.enum(["external", "other", "maintenance", "closure"]), label: z.string(), selected: z.boolean() })),
   actions: z.array(ChatActionSchema),
 });
 
@@ -288,7 +288,7 @@ export const ChatActionInputSchema = z
   .object({
     from: z.string().datetime().optional(),
     to: z.string().datetime().optional(),
-    reason: z.enum(["external", "maintenance", "closure"]).optional(),
+    reason: z.enum(["external", "other", "maintenance", "closure"]).optional(),
     /** `search_confirm`: casella «Prenotazione automatica». */
     automatic: z.boolean().optional(),
     /** `structure_picker`: le strutture spuntate, nell'ordine mostrato. */

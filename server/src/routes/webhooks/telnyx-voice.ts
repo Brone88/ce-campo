@@ -505,9 +505,9 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
   // `confirm` e `skip_booked` (Trello #103) anche come testo; `skip_booked` implica `confirm`; il resto e' un parametro non valido
   const confirmFlag = flagOf(input.confirm);
   const skipFlag = flagOf(input.skip_booked);
-  // «no» con motivo (Trello #106): `reason` closure/maintenance e `note` (il motivo che i giocatori leggono). Campi facoltativi:
+  // «no» con motivo (Trello #106): `reason` closure/other (maintenance e' il valore vecchio di other) e `note` (il motivo che i giocatori leggono). Campi facoltativi:
   // un motivo sconosciuto si ignora e la nota si tronca, mai un rifiuto della risposta durante la chiamata
-  const voiceReason = input.reason === "closure" || input.reason === "maintenance" ? (input.reason as "closure" | "maintenance") : undefined;
+  const voiceReason = input.reason === "closure" || input.reason === "other" || input.reason === "maintenance" ? (input.reason as "closure" | "other" | "maintenance") : undefined;
   const voiceNote = typeof input.note === "string" ? input.note.trim().slice(0, 300).trim() : "";
   const valid =
     confirmFlag !== undefined &&

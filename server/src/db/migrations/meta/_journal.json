@@ -246,6 +246,13 @@
       "when": 1796745572581,
       "tag": "0034_push_ack",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796908510700,
+      "tag": "0035_event_public_note",
+      "breakpoints": true
     }
   ]
 }

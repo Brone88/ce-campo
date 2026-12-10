@@ -70,6 +70,7 @@ export function searchJson(s: SearchView) {
       progress: o.progress,
       outcome: o.outcome,
       closedReason: o.closedReason,
+      unavailableReason: o.unavailableReason,
       startAt: o.startAt.toISOString(),
       endAt: o.endAt.toISOString(),
       alternativeTo: o.alternativeTo ? o.alternativeTo.toISOString() : null,

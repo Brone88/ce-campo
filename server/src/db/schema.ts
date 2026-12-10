@@ -598,6 +598,8 @@ export const externalEvents = pgTable(
     createdByUserId: uuid("created_by_user_id").references(() => users.id),
     releasedAt: ts("released_at"),
     note: text("note"),
+    /** Motivo «Altro» (migrazione 0035, Trello #125): il testo che chiunque cerchi quell'orario legge come «Non disponibile · {motivo}». Scritto solo dalla risposta «no» con motivo `other`, mai dalle note del calendario. */
+    publicNote: text("public_note"),
     /** Ricorrenza (migrazione 0031, Trello #112): le righe con lo stesso `series_id` sono le occorrenze della stessa serie. */
     seriesId: uuid("series_id"),
     createdAt: createdAt(),

@@ -489,6 +489,7 @@ export async function openSlots(structureId: string, spec: DelegationSpec, actor
               source: ev.source ?? "gestore",
               scope: "field",
               ...(ev.note ? { note: ev.note, ...(closed && cleanEventNote(ev.source, ev.note) ? { conflictDetails: cleanEventNote(ev.source, ev.note)! } : {}) } : {}),
+              publicNote: ev.publicNote,
               createdByUserId: ev.createdByUserId,
               optionState: closed ? "unavailable" : "external",
               quiet: true,
