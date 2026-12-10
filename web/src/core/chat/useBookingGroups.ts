@@ -70,7 +70,8 @@ export function useBookingGroups(messages: readonly ChatMessage[], enabled: bool
   };
   const plan = planThread(messages, {
     bookingOf,
-    pinned: pinned?.group ?? null,
+    // il gruppo scelto vale anche se la barra non ha ancora i dati: la scheda intera non compare per poi ridursi a riga
+    pinned: pickedOf?.group ?? null,
     live: (w) => {
       const src = source(w);
       if (!src) return undefined;

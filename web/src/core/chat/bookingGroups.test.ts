@@ -177,6 +177,24 @@ describe("pickPinned", () => {
     expect(pickPinned({ ...base, last, active: null, booking: cancelled })).toBeNull();
   });
 
+  test("prenotazione non ancora nei dati con la scheda salvata «prenotata» e futura: fissata in via provvisoria; altrimenti come prima", () => {
+    const active = { id: S1, createdAt: "2026-12-09T09:00:00.000Z" };
+    const at = "2026-12-09T10:00:00.000Z";
+    const last = (state: ResultCardWidget["state"], endsAt?: string) => ({ group: `booking:${BK}`, at, state, endsAt });
+    const future = "2026-12-10T12:00:00.000Z";
+    expect(pickPinned({ ...base, last: last("booked", future), active })).toEqual({ kind: "booking", id: BK, group: `booking:${BK}` });
+    expect(pickPinned({ ...base, last: last("conflict", future), active: null })?.kind).toBe("booking");
+    expect(pickPinned({ ...base, last: last("booked"), active: null })?.kind).toBe("booking");
+    // prenotazioni non ancora arrivate e scheda salvata «prenotata»: fissata
+    expect(pickPinned({ ...base, last: last("booked", future), active, bookingsLoaded: false })?.group).toBe(`booking:${BK}`);
+    // non fissabile: come oggi
+    expect(pickPinned({ ...base, last: last("unavailable", future), active })?.group).toBe(`search:${S1}`);
+    expect(pickPinned({ ...base, last: last("booked", "2026-12-08T12:00:00.000Z"), active: null })).toBeNull();
+    expect(pickPinned({ ...base, last: last("unavailable", future), active, bookingsLoaded: false })).toBeNull();
+    // i dati vivi vincono sulla scheda salvata
+    expect(pickPinned({ ...base, last: last("booked", future), active: null, booking: () => ({ status: "CANCELLED", endAt: future }) })).toBeNull();
+  });
+
   test("prenotazioni non ancora arrivate: nessun ripiego sulla ricerca attiva (niente salto da ricerca a prenotazione)", () => {
     const active = { id: S1, createdAt: "2026-12-09T09:00:00.000Z" };
     const last = { group: `booking:${BK}`, at: "2026-12-09T10:00:00.000Z" };

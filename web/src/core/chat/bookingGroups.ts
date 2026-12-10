@@ -4,7 +4,7 @@
  * nella scheda fissata. Chiave di una scheda: `booking:<id>`, altrimenti `search:<searchId>:<structureId>`.
  * Gruppo (la pratica): `booking:<id>` per una prenotazione o per l'opzione prenotata di una ricerca, altrimenti `search:<searchId>`.
  */
-import type { ChatMessage, ChatWidget } from "@cecampo/shared";
+import type { ChatMessage, ChatResultState, ChatWidget } from "@cecampo/shared";
 import { buttonsUsable, type LiveCardState, type ResultCardWidget } from "./buttonsUsable";
 
 export type CardPlan = "card" | "ref";
@@ -107,8 +107,16 @@ export function planThread(messages: readonly ChatMessage[], ctx: PlanContext): 
   return { plans, groups };
 }
 
+/** Ciò che la scheda salvata dice della pratica (stato e, per una prenotazione, fine): vale come ripiego finché i dati vivi non ci sono. */
+export interface LastPractice {
+  group: string;
+  at: string;
+  state?: ChatResultState | undefined;
+  endsAt?: string | undefined;
+}
+
 /** L'ultima pratica di cui si è parlato in chat (non da un elenco, non la scheda di accesso) e il momento del messaggio. */
-export function lastPractice(messages: readonly ChatMessage[], bookingOf: BookingOfOption): { group: string; at: string } | null {
+export function lastPractice(messages: readonly ChatMessage[], bookingOf: BookingOfOption): LastPractice | null {
   for (let mi = messages.length - 1; mi >= 0; mi--) {
     const m = messages[mi]!;
     if (m.role === "user" || isListing(m)) continue;
@@ -116,7 +124,7 @@ export function lastPractice(messages: readonly ChatMessage[], bookingOf: Bookin
       const w = m.widgets[i]!;
       if (isAccessWidget(w)) continue;
       const group = groupOf(w, bookingOf);
-      if (group) return { group, at: m.createdAt };
+      if (group && isResultCard(w)) return { group, at: m.createdAt, state: w.state, endsAt: w.endsAt };
     }
   }
   return null;
@@ -127,7 +135,7 @@ export type Pinned = { kind: "search"; id: string; group: string } | { kind: "bo
 const ACTIVE_STATUSES: ReadonlySet<string> = new Set(["SEARCHING", "OPTIONS_AVAILABLE"]);
 
 export interface PinnedInput {
-  last: { group: string; at: string } | null;
+  last: LastPractice | null;
   /** La ricerca attiva del giocatore, anche avviata dal Modulo. */
   active: { id: string; createdAt: string } | null;
   /** Lo stato di una ricerca, se si conosce. */
@@ -154,9 +162,13 @@ export function pickPinned({ last, active, searchStatus, booking, bookingsLoaded
     const status = searchStatus(id);
     return status && ACTIVE_STATUSES.has(status) ? { kind: "search", id, group: last.group } : activePinned;
   }
-  // prenotazioni ancora in arrivo: niente ricerca attiva provvisoria, che poi lascerebbe il posto alla prenotazione
-  if (!bookingsLoaded) return null;
   const id = last.group.slice("booking:".length);
   const b = booking(id);
-  return b && (b.status === "BOOKED" || b.status === "CONFLICT_REPORTED") && Date.parse(b.endAt) > now ? { kind: "booking", id, group: last.group } : activePinned;
+  if (b) return b.status === "BOOKED" || b.status === "CONFLICT_REPORTED" ? (Date.parse(b.endAt) > now ? { kind: "booking", id, group: last.group } : activePinned) : activePinned;
+  // la prenotazione non c'è ancora nei dati (prima lettura, o appena fatta): vale ciò che dice la scheda salvata, così
+  // la scheda intera non compare per poi ridursi a riga
+  const savedPinnable = (last.state === "booked" || last.state === "conflict") && (last.endsAt === undefined || Date.parse(last.endsAt) > now);
+  if (savedPinnable) return { kind: "booking", id, group: last.group };
+  // prenotazioni ancora in arrivo: niente ricerca attiva provvisoria, che poi lascerebbe il posto alla prenotazione
+  return bookingsLoaded ? activePinned : null;
 }

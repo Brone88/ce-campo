@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act as rtlAct } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -574,13 +575,15 @@ describe("Scheda fissata (#125)", () => {
   const bar = () => screen.getByRole("button", { expanded: false }) as HTMLElement;
 
   /** La chat del giocatore con la ricerca viva `live` (anche come ricerca attiva) e la cronologia `messages`. */
-  function setup(messages: unknown[], opts: { live?: () => unknown; bookings?: () => unknown[]; active?: boolean } = {}) {
+  function setup(messages: unknown[], opts: { live?: () => unknown; bookings?: () => unknown[]; active?: boolean; post?: () => unknown; hold?: (url: string) => Promise<unknown> | undefined } = {}) {
     const posts: Array<Record<string, unknown>> = [];
+    // i messaggi che il server ha salvato con la risposta: la cronologia riletta li porta
+    const saved: unknown[] = [];
     const handlerPost = (init: RequestInit) => void posts.push(JSON.parse(String(init.body)));
     const live = opts.live ?? (() => searchView({ status: "OPTIONS_AVAILABLE" }));
     const fn = stubFetch((url, init) => {
       if (url.endsWith("/api/me")) return me;
-      if (url.includes("/api/chat/history")) return { messages, nextBefore: null };
+      if (url.includes("/api/chat/history")) return { messages: [...messages, ...saved], nextBefore: null };
       if (url.includes("/api/chat/messages") && init?.method === "POST") posts.push(JSON.parse(String(init.body)));
       if (url.includes("/api/searches/active")) return { search: opts.active === false ? null : live() };
       if (url.includes("/api/searches/")) return { search: live() };
@@ -589,7 +592,20 @@ describe("Scheda fissata (#125)", () => {
     });
     // l'invio resta in corso: la scheda fissata si chiude e resta chiusa
     const inner = globalThis.fetch;
-    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => (String(input).includes("/api/chat/messages") && init?.method === "POST" ? (handlerPost(init), new Promise<Response>(() => {})) : inner(input, init))));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes("/api/chat/messages") && init?.method === "POST") {
+          handlerPost(init);
+          if (!opts.post) return new Promise<Response>(() => {});
+          const out = opts.post() as { messages: unknown[] };
+          saved.push(...out.messages);
+          return new Response(JSON.stringify(out), { status: 200 })
+        }
+        await opts.hold?.(String(input));
+        return inner(input, init);
+      }),
+    );
     return { fn, posts, ...renderApp(<><ChatView /><Where /></>) };
   }
 
@@ -613,6 +629,86 @@ describe("Scheda fissata (#125)", () => {
     await qc.invalidateQueries({ queryKey: ["search"] });
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Stato della prenotazione" })).getByText("Disponibile, non riservato")).toBeInTheDocument());
     expect(screen.getByRole("region", { name: "Stato della prenotazione" }).querySelector("[data-state]")).toHaveAttribute("data-state", "available");
+  });
+
+  const savedBooking = (): ChatWidget => ({ type: "result_card", state: "booked", title: "Sporting Club · Campo 5", subtitle: "x", refs: { bookingId: uuid(50), structureId: uuid(40) }, endsAt: "2099-01-01T10:00:00.000Z" });
+  const bookedSearch = () => searchView({ status: "COMPLETED", bookingId: uuid(50), options: [{ ...searchView().options[0], state: "booked" }] });
+
+  test("«Sì, prenota»: dopo la risposta nessuna scheda intera (né la prenotazione né la vecchia opzione), anche se le prenotazioni arrivano in ritardo", async () => {
+    let booked = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { container } = setup([message(1, [optionCard()])], {
+      live: () => (booked ? bookedSearch() : searchView({ status: "OPTIONS_AVAILABLE" })),
+      bookings: () => (booked ? [bookingView({ status: "BOOKED" })] : []),
+      post: () => ((booked = true), { messages: [message(2, [savedBooking()])] }),
+      // la rilettura delle prenotazioni dopo la risposta è lenta: la risposta deve aspettarla
+      hold: (url) => (booked && url.endsWith("/api/bookings") ? gate : undefined),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
+    // la risposta è arrivata ma i dati no: i messaggi non si mostrano ancora
+    await waitFor(() => expect(booked).toBe(true));
+    await rtlAct(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    // il messaggio nuovo ancora non c'è: resta solo la scheda di prima
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+    expect(screen.queryByText("Sporting Club · Campo 5")).toBeNull();
+    // arrivati i dati, subito righe: mai una scheda intera
+    const seen: number[] = [];
+    const obs = new MutationObserver(() => seen.push(container.querySelectorAll("article").length));
+    obs.observe(container, { childList: true, subtree: true });
+    release();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /Vedi lo stato aggiornato/ }).length).toBeGreaterThan(0));
+    obs.disconnect();
+    expect(seen.every((c) => c === 0)).toBe(true);
+    expect(container.querySelector("article")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Stato della prenotazione" })).getByRole("button", { expanded: false })).toBeInTheDocument();
+  });
+
+  test("primo caricamento con le prenotazioni in ritardo: la prenotazione è una riga fin dall'inizio, mai una scheda intera", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { container } = setup([message(1, [savedBooking()])], { bookings: () => [bookingView({ status: "BOOKED" })], active: false, hold: (url) => (url.endsWith("/api/bookings") ? gate : undefined) });
+    const seen: number[] = [];
+    const obs = new MutationObserver(() => seen.push(container.querySelectorAll("article").length));
+    obs.observe(container, { childList: true, subtree: true });
+    // fissata in via provvisoria: la scheda salvata è già una riga, la barra non c'è ancora
+    await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
+    expect(container.querySelector("article")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Stato della prenotazione" })).toBeNull();
+    release();
+    await screen.findByRole("region", { name: "Stato della prenotazione" });
+    obs.disconnect();
+    expect(seen.every((c) => c === 0)).toBe(true);
+  });
+
+  test("le prenotazioni non arrivano mai: dopo circa 3 s i messaggi compaiono lo stesso", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const never = new Promise<void>(() => {});
+      let sent = false;
+      setup([message(1, [optionCard()])], {
+        post: () => ((sent = true), { messages: [message(2, [savedBooking()])] }),
+        hold: (url) => (sent && url.endsWith("/api/bookings") ? never : undefined),
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
+      await waitFor(() => expect(sent).toBe(true));
+      await rtlAct(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(screen.queryByRole("button", { name: /Vedi lo stato aggiornato/ })).toBeNull();
+      // il tempo passa a piccoli passi finché la risposta, già arrivata, non scade l'attesa dei dati
+      await waitFor(
+        async () => {
+          await vi.advanceTimersByTimeAsync(500);
+          expect(screen.getAllByRole("button", { name: /Vedi lo stato aggiornato/ }).length).toBeGreaterThan(0);
+        },
+        { timeout: 8000 },
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("si apre e si chiude con il tocco e con Esc; aperta mostra la scheda viva senza «Sì, prenota» e il collegamento alla ricerca", async () => {
