@@ -37,7 +37,7 @@ export interface Rendered {
 }
 
 export interface WaTemplate {
-  key: "check" | "notice" | "booked" | "option" | "conflict" | "conflictCancelled" | "conflictCancelledRetry" | "exhausted" | "note" | "cancelled" | "moveRequest" | "moveRequestPlayer" | "moveRequestPlayerCancel" | "moveResult";
+  key: "check" | "notice" | "booked" | "option" | "optionAlternative" | "conflict" | "conflictCancelled" | "conflictCancelledRetry" | "exhausted" | "note" | "cancelled" | "moveRequest" | "moveRequestPlayer" | "moveRequestPlayerCancel" | "moveResult";
   bodyParams: string[];
   quickReplies: string[];
 }
@@ -462,20 +462,22 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         // template `prenotazione_confermata` (Utility, senza bottoni)
         waTemplate: { key: "booked", bodyParams: [codeOf(p), [place, slot].filter(Boolean).join(", ")].map(param), quickReplies: [] },
       };
-    case "player.option_available":
+    case "player.option_available": {
+      const altAt = date(p.alternativeTo);
+      const quickReplies = [`pop:${str(p.optionId) ?? ""}:y`, `pop:${str(p.optionId) ?? ""}:n`];
       return {
-        // proposta a un altro orario (Trello #99): la prima riga dice a che ora non c'era posto
-        title: date(p.alternativeTo) ? "Vuoi prenotare a un altro orario?" : "Vuoi prenotare?",
-        text: [date(p.alternativeTo) ? `Alle ${timeFmt.format(date(p.alternativeTo)!)} non c'è posto, ma ho trovato un campo libero a un altro orario!` : "Ho trovato un campo libero!", [place, slot].filter(Boolean).join(", "), OPTION_REPLY].filter(Boolean).join("\n"),
+        // proposta della struttura a un altro orario (Trello #99, #126): la prima riga dice a che ora non c'era posto
+        title: altAt ? "La struttura propone un altro orario" : "Vuoi prenotare?",
+        text: [altAt ? `Alle ${timeFmt.format(altAt)} non c'è posto, ma la struttura propone un altro orario.` : "Ho trovato un campo libero!", [place, slot].filter(Boolean).join(", "), OPTION_REPLY].filter(Boolean).join("\n"),
         buttons: [],
         voiceVariables: {},
-        // template `campo_disponibile` (bottoni «Sì, prenota» / «No, continua» finché la chiave `option` è in TELNYX_WA_TEMPLATE_BUTTON_KEYS)
-        waTemplate: {
-          key: "option",
-          bodyParams: [place, slot].map(param),
-          quickReplies: [`pop:${str(p.optionId) ?? ""}:y`, `pop:${str(p.optionId) ?? ""}:n`],
-        },
+        // proposta: template `proposta_orario_alternativo` (senza bottoni, risposta scritta sì/no; senza env il dispatcher usa `option` con [luogo, slot]).
+        // Altrimenti `campo_disponibile` (bottoni «Sì, prenota» / «No, continua» finché la chiave `option` è in TELNYX_WA_TEMPLATE_BUTTON_KEYS)
+        waTemplate: altAt
+          ? { key: "optionAlternative", bodyParams: [timeFmt.format(altAt), place, slot].map(param), quickReplies }
+          : { key: "option", bodyParams: [place, slot].map(param), quickReplies },
       };
+    }
     case "player.option_lost":
       return {
         title: "Opzione non più disponibile",

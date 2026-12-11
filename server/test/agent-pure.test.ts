@@ -390,8 +390,8 @@ describe("schede della ricerca: orario diverso (Trello #99)", () => {
     const c = card(new Date("2037-06-01T15:00:00Z"));
     expect(c.details![0]).toMatch(/19:00–20:30$/);
     expect(c.details).toHaveLength(2);
-    expect(c.alternative).toBe("Orario diverso: avevi chiesto le 17:00");
-    expect(renderForText("", searchWidgets(t, view(new Date("2037-06-01T15:00:00Z"))), {}).text).toContain("Orario diverso: avevi chiesto le 17:00");
+    expect(c.alternative).toBe("Orario proposto dalla struttura: avevi chiesto le 17:00");
+    expect(renderForText("", searchWidgets(t, view(new Date("2037-06-01T15:00:00Z"))), {}).text).toContain("Orario proposto dalla struttura: avevi chiesto le 17:00");
   });
   it("senza alternativeTo: solo la fascia di prezzo, nessuna riga", () => {
     const c = card(null);

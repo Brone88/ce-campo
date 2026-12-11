@@ -53,15 +53,15 @@ describe("templates", () => {
       expect(t.bodyParams).toEqual(["Sporting · Campo 2", "sabato 21 novembre alle 18:00 (fino alle 19:30)"]);
       expect(t.quickReplies).toEqual([`pop:${OPT}:y`, `pop:${OPT}:n`]);
     });
-    it("player.option_available con alternativeTo (#99): riga e titolo dell'altro orario, il template WhatsApp resta", () => {
+    it("player.option_available con alternativeTo (#99): riga e titolo dell'altro orario, template WhatsApp dedicato", () => {
       const alt = renderNotification("player.option_available", { ...base, optionId: OPT, alternativeTo: "2026-11-21T16:00:00Z" }, brand);
-      expect(alt.title).toBe("Vuoi prenotare a un altro orario?");
+      expect(alt.title).toBe("La struttura propone un altro orario");
       expect(alt.text.split("\n")).toEqual([
-        "Alle 17:00 non c'è posto, ma ho trovato un campo libero a un altro orario!",
+        "Alle 17:00 non c'è posto, ma la struttura propone un altro orario.",
         "Sporting · Campo 2, sabato 21 novembre alle 18:00 (fino alle 19:30)",
         "Lo prenotiamo? Dimmi sì, oppure no e continuo a cercare.",
       ]);
-      expect(alt.waTemplate).toEqual(renderNotification("player.option_available", { ...base, optionId: OPT }, brand).waTemplate);
+      expect(alt.waTemplate).toMatchObject({ key: "optionAlternative", bodyParams: ["17:00", "Sporting · Campo 2", "sabato 21 novembre alle 18:00 (fino alle 19:30)"] });
       const plain = renderNotification("player.option_available", { ...base, optionId: OPT }, brand);
       expect(plain.title).toBe("Vuoi prenotare?");
       expect(plain.text.split("\n")[0]).toBe("Ho trovato un campo libero!");

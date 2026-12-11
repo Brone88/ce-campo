@@ -219,6 +219,7 @@ const WA_TEMPLATE_ENV: Record<WaTemplate["key"], () => string | undefined> = {
   notice: () => env.TELNYX_WA_TEMPLATE_NOTICE,
   booked: () => env.TELNYX_WA_TEMPLATE_BOOKED,
   option: () => env.TELNYX_WA_TEMPLATE_OPTION,
+  optionAlternative: () => env.TELNYX_WA_TEMPLATE_OPTION_ALTERNATIVE,
   conflict: () => env.TELNYX_WA_TEMPLATE_CONFLICT,
   conflictCancelled: () => env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED,
   conflictCancelledRetry: () => env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED_RETRY,
@@ -308,6 +309,8 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
         return false;
       });
       let tpl = r.waTemplate;
+      // proposta a un altro orario (Trello #126): senza il suo template vale quello di sempre (`option`, senza l'orario chiesto nei parametri)
+      if (tpl?.key === "optionAlternative" && !env.TELNYX_WA_TEMPLATE_OPTION_ALTERNATIVE) tpl = { ...tpl, key: "option", bodyParams: tpl.bodyParams.slice(1) };
       // offerta di nuova ricerca dopo l'annullamento: senza il template con la domanda nel corpo vale quello a corpo fisso + messaggio di sessione
       // (il template di ripiego ha un altro corpo e nessun bottone: i payload del primo non vanno inviati)
       if (tpl?.key === "conflictCancelledRetry" && !env.TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED_RETRY) tpl = { ...tpl, key: "conflictCancelled", quickReplies: [] };
@@ -331,16 +334,27 @@ async function sendOnChannel(row: OutboxRow, kind: NotificationKind, target: Res
       if (tpl && tplName) {
         try {
           // i payload dei bottoni solo per i template approvati con bottoni (la verifica li ha sempre)
-          const quickReplies = tpl.key === "check" || buttonKeys().has(tpl.key) ? tpl.quickReplies : [];
+          const quickReplies = tpl.key === "optionAlternative" ? [] : tpl.key === "check" || buttonKeys().has(tpl.key) ? tpl.quickReplies : [];
           const sendTpl = (qr: string[]) => sendWhatsAppTemplate(target.address, { name: tplName, language: env.TELNYX_WA_TEMPLATE_LANG, bodyParams: tpl.bodyParams, quickReplies: qr });
           let res;
           try {
             res = await sendTpl(quickReplies);
           } catch (e0) {
+            // proposta a un altro orario rifiutata (template non approvato): una volta quello delle opzioni, prima del messaggio di sessione
+            if (tpl.key === "optionAlternative" && env.TELNYX_WA_TEMPLATE_OPTION && e0 instanceof ProviderError && !e0.retryable) {
+              console.warn(`[dispatcher] ${kind} ${row.id}: template ${tplName} rifiutato, riprovo con ${env.TELNYX_WA_TEMPLATE_OPTION}: ${e0.message}`);
+              res = await sendWhatsAppTemplate(target.address, {
+                name: env.TELNYX_WA_TEMPLATE_OPTION,
+                language: env.TELNYX_WA_TEMPLATE_LANG,
+                bodyParams: tpl.bodyParams.slice(1),
+                quickReplies: buttonKeys().has("option") ? tpl.quickReplies : [],
+              });
+            } else {
             // rifiuto non ritentabile con i payload: l'env può puntare a un template senza bottoni ma la chiave essere ancora elencata
             if (quickReplies.length === 0 || !(e0 instanceof ProviderError) || e0.retryable) throw e0;
             console.warn(`[dispatcher] ${kind} ${row.id}: template ${tplName} rifiutato con i bottoni, riprovo senza: ${e0.message}`);
             res = await sendTpl([]);
+            }
           }
           // il template `prenotazione_annullata` ha il corpo fisso: l'offerta «Vuoi che cerchi un altro campo…» segue come messaggio
           // di sessione, solo se la finestra di 24h è aperta (fuori WhatsApp lo rifiuterebbe: l'offerta resta in chat e in pagina)

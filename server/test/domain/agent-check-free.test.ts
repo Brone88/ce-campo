@@ -92,6 +92,20 @@ describe.skipIf(!hasDb)("answer_check with another free interval (Trello #126)",
     expect(+alt[0]!.startAt).toBe(+slot(x.d, 17));
   });
 
+  it("free interval without a reason: the requested time is recorded as «other»; without a free interval the default stays «external»", async () => {
+    const x = await scene(1);
+    const { out } = await x.call({ reason: undefined, free_from_time: "17:00", free_to_time: "18:30" });
+    expect(out).toMatchObject({ status: "applied", ok: true });
+    expect((await x.row()).reason).toBe("other");
+    const y = await scene(1);
+    const plain = await y.call({ reason: undefined });
+    expect(plain.out).toMatchObject({ status: "applied", ok: true });
+    expect((await y.row()).reason).toBe("external");
+    const z = await scene(1);
+    await z.call({ reason: "closure", free_from_time: "17:00", free_to_time: "18:30" });
+    expect((await z.row()).reason).toBe("closure");
+  });
+
   it("several fields without a choice: asks which, writes nothing; with free_field_id or free_all_fields it writes", async () => {
     const x = await scene(2);
     const { out } = await x.call({ free_from_time: "17:00", free_to_time: "18:30" });

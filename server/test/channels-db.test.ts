@@ -847,6 +847,58 @@ describe.skipIf(!url)("channels with a real database", () => {
         expect(sent.whatsapp).toHaveLength(1);
       });
 
+      it("proposta a un altro orario: con TELNYX_WA_TEMPLATE_OPTION_ALTERNATIVE parte proposta_orario_alternativo con 3 parametri e nessun bottone; senza, campo_disponibile", async () => {
+        const when = new Date();
+        const hhmm = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", hour: "2-digit", minute: "2-digit" }).format(when);
+        const alt = { ...payloadOf["player.option_available"], alternativeTo: when.toISOString() };
+        M.env.TELNYX_WA_TEMPLATE_OPTION = "campo_disponibile";
+        const prevKeys = M.env.TELNYX_WA_TEMPLATE_BUTTON_KEYS;
+        M.env.TELNYX_WA_TEMPLATE_BUTTON_KEYS = "option";
+        try {
+          M.env.TELNYX_WA_TEMPLATE_OPTION_ALTERNATIVE = "proposta_orario_alternativo";
+          await M.dispatcher.processRow(await setup("player.option_available", alt));
+          expect(sent.whatsappTemplates).toHaveLength(1);
+          expect(sent.whatsappTemplates[0]).toMatchObject({ name: "proposta_orario_alternativo", params: expect.any(Array) });
+          expect(sent.whatsappTemplates[0]!.params).toHaveLength(3);
+          expect(sent.whatsappTemplates[0]!.params[0]).toBe(hhmm);
+          expect(sent.whatsappTemplates[0]!.payloads ?? []).toEqual([]);
+          sent.whatsappTemplates.length = 0;
+          M.env.TELNYX_WA_TEMPLATE_OPTION_ALTERNATIVE = undefined;
+          await M.dispatcher.processRow(await setup("player.option_available", alt));
+          expect(sent.whatsappTemplates).toHaveLength(1);
+          expect(sent.whatsappTemplates[0]!.name).toBe("campo_disponibile");
+          expect(sent.whatsappTemplates[0]!.params).toHaveLength(2);
+          expect(sent.whatsappTemplates[0]!.payloads).toEqual([`pop:${ids.optionId}:y`, `pop:${ids.optionId}:n`]);
+        } finally {
+          M.env.TELNYX_WA_TEMPLATE_BUTTON_KEYS = prevKeys;
+          M.env.TELNYX_WA_TEMPLATE_OPTION_ALTERNATIVE = undefined;
+        }
+      });
+
+      it("proposta a un altro orario rifiutata da Meta: una volta campo_disponibile (2 parametri, bottoni), poi il messaggio di sessione se rifiuta anche quello", async () => {
+        const alt = { ...payloadOf["player.option_available"], alternativeTo: new Date().toISOString() };
+        M.env.TELNYX_WA_TEMPLATE_OPTION = "campo_disponibile";
+        M.env.TELNYX_WA_TEMPLATE_OPTION_ALTERNATIVE = "proposta_orario_alternativo";
+        const spy = vi.spyOn(await import("../src/metering/providers/telnyx"), "sendWhatsAppTemplate");
+        try {
+          spy.mockRejectedValueOnce(new ProviderError("rejected", "telnyx", false, "10015"));
+          await M.dispatcher.processRow(await setup("player.option_available", alt));
+          expect(spy).toHaveBeenCalledTimes(2);
+          expect(spy.mock.calls[0]![1]).toMatchObject({ name: "proposta_orario_alternativo" });
+          expect(spy.mock.calls[1]![1]).toMatchObject({ name: "campo_disponibile", quickReplies: [`pop:${ids.optionId}:y`, `pop:${ids.optionId}:n`] });
+          expect(spy.mock.calls[1]![1].bodyParams).toHaveLength(2);
+          expect(sent.whatsapp).toHaveLength(0);
+          spy.mockClear();
+          spy.mockRejectedValue(new ProviderError("rejected", "telnyx", false, "10015"));
+          await M.dispatcher.processRow(await setup("player.option_available", alt));
+          expect(spy).toHaveBeenCalledTimes(2);
+          expect(sent.whatsapp).toHaveLength(1);
+        } finally {
+          spy.mockRestore();
+          M.env.TELNYX_WA_TEMPLATE_OPTION_ALTERNATIVE = undefined;
+        }
+      });
+
       it("template rifiutato da Meta: per il giocatore parte una volta il messaggio di sessione", async () => {
         M.env.TELNYX_WA_TEMPLATE_OPTION = "campo_disponibile";
         const row = await setup("player.option_available");

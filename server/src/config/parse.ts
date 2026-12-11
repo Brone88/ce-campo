@@ -100,6 +100,7 @@ export const EnvSchema = z.object({
   // Template per le notifiche al giocatore: prenotazione_confermata, campo_disponibile, problema_prenotazione, prenotazione_annullata, nessuna_disponibilita
   TELNYX_WA_TEMPLATE_BOOKED: str(),
   TELNYX_WA_TEMPLATE_OPTION: str(),
+  TELNYX_WA_TEMPLATE_OPTION_ALTERNATIVE: str(),
   TELNYX_WA_TEMPLATE_CONFLICT: str(),
   TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED: str(),
   TELNYX_WA_TEMPLATE_CONFLICT_CANCELLED_RETRY: str(),

@@ -549,7 +549,7 @@ function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, 
     case "player.booked":
       return `Avviso al giocatore: prenotazione confermata ${code}${what ? ` (${what})` : ""}.`.replace(/\s+/g, " ");
     case "player.option_available":
-      return `Avviso al giocatore: è disponibile un campo${what ? ` (${what})` : ""}${asStr(p.alternativeTo) ? ", a un altro orario da quello chiesto" : ""}. Attende che il giocatore autorizzi la prenotazione.${textChannel ? " Un «sì» scritto autorizza questa proposta, un «no» la rifiuta." : ""}`;
+      return `Avviso al giocatore: è disponibile un campo${what ? ` (${what})` : ""}${asStr(p.alternativeTo) ? ", a un altro orario da quello chiesto, proposto dalla struttura" : ""}. Attende che il giocatore autorizzi la prenotazione.${textChannel ? " Un «sì» scritto autorizza questa proposta, un «no» la rifiuta." : ""}`;
     case "player.option_lost":
       return `Avviso al giocatore: la proposta${what ? ` (${what})` : ""} non è più disponibile${p.reason === "closed" ? `: ${p.scope === "structure" ? "la struttura ha chiuso" : "il campo è chiuso"}${asStr(p.closedNote) ? ` (motivo: ${asStr(p.closedNote)})` : ""}` : ""}.`;
     case "player.search_exhausted":

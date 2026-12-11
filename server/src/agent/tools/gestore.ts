@@ -208,7 +208,7 @@ export const gestoreTools = [
         }
         freeSlot = { fieldIds, from: iv.from, to: iv.to };
       }
-      const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, fieldId: a.answer === "yes" ? a.field_id : undefined, busyFrom, busyTo, reason: a.reason ?? "external", note: a.note?.trim() || undefined, ...(freeSlot ? { freeSlot } : {}), ...(a.answer === "no" ? { requirePreview: true } : {}) });
+      const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, fieldId: a.answer === "yes" ? a.field_id : undefined, busyFrom, busyTo, reason: a.reason ?? (freeSlot ? "other" : "external"), note: a.note?.trim() || undefined, ...(freeSlot ? { freeSlot } : {}), ...(a.answer === "no" ? { requirePreview: true } : {}) });
       return r;
     },
   }),

@@ -1802,6 +1802,15 @@ describe("record-structure-response: orario libero alternativo (Trello #99)", ()
     for (const id of [x.sr.id, x.p.id, ...optionIds]) expect(body).not.toContain(id);
   });
 
+  it("l'orario libero senza motivo: l'orario chiesto resta «Altro»; senza orario libero il motivo non c'e'", async () => {
+    const x = await scene();
+    await x.ask({ ...WHEN, free_field_name: "campo b" });
+    expect(await x.state()).toMatchObject({ status: "ANSWERED", answer: "no", reason: "other" });
+    const y = await scene();
+    await y.ask({});
+    expect((await y.state()).reason).toBeNull();
+  });
+
   it("un nome di campo o «tutti i campi» senza gli orari si ignora: il «no» si registra come semplice", async () => {
     for (const extra of [{ free_field_name: "Campo B" }, { free_all_fields: true }]) {
       const x = await scene();

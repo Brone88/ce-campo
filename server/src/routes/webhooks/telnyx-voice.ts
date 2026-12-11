@@ -613,7 +613,7 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
         const noKey = `chk:${checkId}${busy ? `:${busy.from.toISOString()}:${busy.to.toISOString()}` : ""}${free ? `:free:${free.from.toISOString()}:${free.to.toISOString()}:${[...free.fieldIds].sort().join(",")}` : ""}`;
         const pending = availability === "unavailable" && (confirmFlag || skipFlag) ? pendingOverwriteFor(await getVoiceContext(call.callControlId), noKey) : null;
         // la conferma («sì», confirm true) puo' non ripetere motivo e nota: valgono quelli della domanda
-        const noReason = voiceReason ?? pending?.reason;
+        const noReason = voiceReason ?? pending?.reason ?? (free ? ("other" as const) : undefined);
         const noNote = voiceReason ? voiceNote : (pending?.note ?? "");
         const answerNo = (token?: string, skip = false) =>
           runInOperation(op, () =>
