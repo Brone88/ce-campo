@@ -399,10 +399,10 @@ Nell'app la taglia è `md` (predefinita, non si scrive). `primary` di oggi resta
 | `pages/gestore/Calendar.tsx` | 243 | `secondary` · md |
 | `pages/gestore/Channels.tsx` | 126, 133, 213, 228, 236 | `tertiary` · md |
 | `pages/gestore/Channels.tsx` | 149, 209 | `primary` · md |
-| `pages/gestore/CheckAnswer.tsx` | 275, 330, 361, 365 | `radio` · md |
-| `pages/gestore/CheckAnswer.tsx` | 281, 297, 377 | `primary` · md |
-| `pages/gestore/CheckAnswer.tsx` | 300 | `secondary` · md |
-| `pages/gestore/CheckAnswer.tsx` | 284, 342, 385 | `tertiary` · md |
+| `pages/gestore/CheckAnswer.tsx` | 273, 340, 344, 381 | `radio` · md |
+| `pages/gestore/CheckAnswer.tsx` | 279, 295, 352, 392 | `primary` · md |
+| `pages/gestore/CheckAnswer.tsx` | 298 | `secondary` · md |
+| `pages/gestore/CheckAnswer.tsx` | 282, 302, 361, 400 | `tertiary` · md |
 | `pages/gestore/OpenSlots.tsx` | 114 | `primary` · md |
 | `pages/gestore/OpenSlots.tsx` | 117 | `tertiary` · md |
 | `pages/gestore/DevicePush.tsx` | 114 | `primary` · md |
@@ -461,7 +461,8 @@ I 14 `secondary` e i casi particolari, uno per uno:
 | `AccountDeletion.tsx:49` «Mantieni account» | `tertiary` | `secondary` | `124:3087`: tenue accanto al rosso |
 | `AccountDeletion.tsx:52` «Conferma eliminazione» | `danger` | `primary` + `danger` | `124:3089`: pieno rosso |
 | `AccountDeletion.tsx:91` «Esci» | `secondary` | `secondary` | sta al posto di «Torna all’account demo» (F11), che in `124:3096` è tenue |
-| `gestore/CheckAnswer.tsx:300` «No, occupato» | `secondary` | `secondary` | `137:2867`: tenue accanto a «Sì, libero» |
+| `gestore/CheckAnswer.tsx:298` «No, occupato» | `secondary` | `secondary` | `137:2867`: tenue accanto a «Sì, libero» |
+| `gestore/CheckAnswer.tsx:302` «Proponi un altro orario» | `tertiary` | — | [deciso qui] terza strada sotto la coppia sì/no, a tutta larghezza (Trello #126) |
 | `player/SearchProgress.tsx:98` «No, continua» | `secondary` | `secondary` | coppia sì/no (regola 2) |
 | `player/SearchProgress.tsx:118` · `player/BookingDetail.tsx:118` «Organizza un’altra partita» | `secondary` | `secondary` | seconda azione accanto alla principale |
 | `player/SearchProgress.tsx:163` · `player/SearchForm.tsx:337` «Mantieni la ricerca attuale» | `secondary` | `secondary` | come «Mantieni account» |

@@ -150,7 +150,7 @@ Prima di creare un `BOOKED` il backend rivalida **soltanto lo stato corrente nel
 
 - **Auto ON**: al primo SÌ che produce un commit, comunicare immediatamente «Prenotazione effettuata» con nome campo, data, orario, prezzo e riepilogo; non chiedere SÌ/NO.
 - **Auto OFF, prima scelta filtrata**: stesso comportamento automatico, anche senza toggle globale ON.
-- **Altro orario dopo un «no» (#99, D52)**: la proposta è sempre un Sì/No, anche con Auto ON e alla prima scelta; non è mai prenotata da sola. Il testo dice «Alle {ora chiesta} non c'è posto, ma ho trovato un campo libero a un altro orario!». Il «Sì» passa dal normale accettare un'opzione.
+- **Altro orario dopo un «no» (#99, D52)**: la proposta è sempre un Sì/No, anche con Auto ON e alla prima scelta; non è mai prenotata da sola. Il testo dice «Alle {ora chiesta} non c'è posto, ma la struttura propone un altro orario.» (titolo «La struttura propone un altro orario», scheda «Orario proposto dalla struttura: avevi chiesto le HH:MM»; #126). Il «Sì» passa dal normale accettare un'opzione.
 - **Auto OFF, alternativa**: notifica «[Struttura] ha risposto SÌ per [campo/orario]. Vuoi prenotare? SÌ / NO». Specificare «Non è riservato: potrebbe essere assegnato prima della tua risposta». Dopo SÌ, applicare la transazione e comunicare l'esito; dopo NO, continuare la ricerca.
 - **Un campo prenotato da un altro utente** sparisce/risulta non disponibile nelle altre ricerche senza lasciare CTA funzionanti.
 
