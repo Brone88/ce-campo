@@ -302,11 +302,13 @@ export const app = {
   "gestore.check.propose.submit": "Invia proposta", // TODO(copy:app) — #126
   "gestore.check.propose.err.same": "Scegli due orari diversi.", // TODO(copy:app) — #126
   "gestore.check.propose.err.past": "Questo orario è già passato.", // TODO(copy:app) — #126
-  "gestore.check.propose.err.overlap": "L'altro orario non può sovrapporsi a quello richiesto.", // TODO(copy:app) — #126
+  "gestore.check.propose.err.covers": "L'altro orario comprende quello richiesto: se il campo è libero, rispondi «Sì, libero».", // TODO(copy:app) — #126
   "gestore.check.propose.err.invalid": "Orario non valido. Controlla gli orari e riprova.", // TODO(copy:app) — #126
   "gestore.check.propose.err.short": "L'altro orario deve durare almeno 90 minuti.", // TODO(copy:app) — #126
   "gestore.check.propose.done.offered": "Altro orario proposto ai giocatori in attesa. L'orario richiesto è segnato occupato.", // TODO(copy:app) — #126
   "gestore.check.propose.done.opened": "Altro orario segnato disponibile. L'orario richiesto è segnato occupato.", // TODO(copy:app) — #126
+  "gestore.check.propose.done.offeredPartial": "Altro orario proposto ai giocatori in attesa, tranne gli orari già occupati. L'orario richiesto è segnato occupato.", // TODO(copy:app) — #126
+  "gestore.check.propose.done.openedPartial": "Altro orario segnato disponibile, tranne gli orari già occupati. L'orario richiesto è segnato occupato.", // TODO(copy:app) — #126
   "gestore.check.propose.done.nothing": "L'orario richiesto è segnato occupato. Nell'altro orario non c'era nulla da segnare disponibile.", // TODO(copy:app) — #126
   "gestore.closure.previewTitle": "Prenotazioni da annullare", // TODO(copy:app)
   "gestore.closure.previewEmpty": "Nessuna prenotazione in questi orari.", // TODO(copy:app)

@@ -664,7 +664,9 @@ describe("dialog in diretta: esiti", () => {
     const noon = new Date(Date.UTC(t0.getUTCFullYear(), t0.getUTCMonth(), t0.getUTCDate() + 2, 10, 0));
     for (const [alternative, key] of [
       [{ opened: true, full: true, offered: 1 }, "gestore.check.propose.done.offered"],
-      [{ opened: true, full: false, offered: 0 }, "gestore.check.propose.done.opened"],
+      [{ opened: true, full: true, offered: 0 }, "gestore.check.propose.done.opened"],
+      [{ opened: true, full: false, offered: 1 }, "gestore.check.propose.done.offeredPartial"],
+      [{ opened: true, full: false, offered: 0 }, "gestore.check.propose.done.openedPartial"],
       [{ opened: false, full: false, offered: 0 }, "gestore.check.propose.done.nothing"],
     ] as const) {
       cleanup();

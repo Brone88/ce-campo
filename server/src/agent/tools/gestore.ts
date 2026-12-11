@@ -191,7 +191,7 @@ export const gestoreTools = [
       let freeSlot: { fieldIds: string[]; from: Date; to: Date } | undefined;
       if (wantsFree && chk) {
         if (!a.free_from_time || !a.free_to_time) return { status: "free_unclear", hint: "chiedi da che ora a che ora è libero" };
-        const iv = resolveFreeInterval({ check: chk, tz, fromText: a.free_from_time, toText: a.free_to_time, busy: { from: busyFrom!, to: busyTo! } });
+        const iv = resolveFreeInterval({ check: chk, tz, fromText: a.free_from_time, toText: a.free_to_time, busy: noBusy || (+busyFrom! === +chk.startAt && +busyTo! === +chk.endAt) ? undefined : { from: busyFrom!, to: busyTo! } });
         if (!iv.ok) return { status: `free_${iv.code}`, hint: FREE_HINT(iv.code, a.free_from_time, a.free_to_time) };
         const active = await db
           .select({ id: schema.fields.id, name: schema.fields.name, footballType: schema.fields.footballType })

@@ -31,7 +31,7 @@ const REASONS = [
 ] as const;
 
 /** Esito di una risposta: lo comunica CheckAnswer, la schermata che lo ospita decide dove andare e cosa dire. */
-export type CheckOutcome = { kind: "applied"; answer: "yes" | "no"; alternative?: { opened: boolean; offered: number } } | { kind: "booked" } | { kind: "stale" } | { kind: "closed"; byPhone: boolean };
+export type CheckOutcome = { kind: "applied"; answer: "yes" | "no"; alternative?: { opened: boolean; full: boolean; offered: number } } | { kind: "booked" } | { kind: "stale" } | { kind: "closed"; byPhone: boolean };
 
 /**
  * La verifica mostrata è stata chiusa da altri (telefono, altro dispositivo, orario iniziato)? `shown` è la copia vista aperta.
@@ -47,7 +47,8 @@ export const closedMeanwhile = (fresh: Check, shown: Check): { byPhone: boolean 
 export const outcomeMessage = (o: Extract<CheckOutcome, { kind: "applied" }>, t: (key: CopyKey) => string): string => {
   if (o.answer === "yes") return t("gestore.yes.disponibilita-registrata");
   const a = o.alternative;
-  if (a) return t(a.offered > 0 ? "gestore.check.propose.done.offered" : a.opened ? "gestore.check.propose.done.opened" : "gestore.check.propose.done.nothing");
+  // `full` false = bookings, busy times or closures cut the proposed interval (opening hours and the clock do not count)
+  if (a) return t(a.offered > 0 ? (a.full ? "gestore.check.propose.done.offered" : "gestore.check.propose.done.offeredPartial") : a.opened ? (a.full ? "gestore.check.propose.done.opened" : "gestore.check.propose.done.openedPartial") : "gestore.check.propose.done.nothing");
   return t("gestore.no.calendario-aggiornato");
 };
 
@@ -56,8 +57,8 @@ const FREE_ERROR: Record<string, CopyKey> = {
   free_invalid: "gestore.check.propose.err.invalid",
   free_past: "gestore.check.propose.err.past",
   free_not_half_hour: "form.startNotAligned",
-  free_overlaps_busy: "gestore.check.propose.err.overlap",
-  free_covers_slot: "gestore.check.propose.err.overlap",
+  free_overlaps_busy: "gestore.check.propose.err.invalid",
+  free_covers_slot: "gestore.check.propose.err.covers",
   free_field_invalid: "gestore.check.propose.err.invalid",
 };
 const FREE_CODE: Record<FreeCode, CopyKey> = {
@@ -65,8 +66,8 @@ const FREE_CODE: Record<FreeCode, CopyKey> = {
   same: "gestore.check.propose.err.same",
   past: "gestore.check.propose.err.past",
   half_hour: "form.startNotAligned",
-  overlaps_busy: "gestore.check.propose.err.overlap",
-  covers_slot: "gestore.check.propose.err.overlap",
+  overlaps_busy: "gestore.check.propose.err.invalid",
+  covers_slot: "gestore.check.propose.err.covers",
 };
 const ALL_FIELDS = "all";
 
@@ -156,7 +157,6 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
       tz: structure.data?.structure.timezone ?? "Europe/Rome",
       from: freeFrom,
       to: freeTo,
-      busy: { from: check.startAt, to: check.endAt },
     });
     if (!r.ok) return { box: "to", key: FREE_CODE[r.code] };
     return r.end - r.start < requestedMs ? { box: "to", key: "gestore.check.propose.err.short" } : null;
@@ -217,7 +217,7 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
       if (r.status === "duplicate" && !recovered) return outcome({ kind: "stale" });
       // the booking is the answer: the surfaces show only the toast «Prenotazione effettuata»
       if (r.booked) return outcome({ kind: "booked" });
-      outcome({ kind: "applied", answer: body.answer, ...(r.alternative ? { alternative: { opened: r.alternative.opened, offered: r.alternative.offered } } : {}) });
+      outcome({ kind: "applied", answer: body.answer, ...(r.alternative ? { alternative: { opened: r.alternative.opened, full: r.alternative.full, offered: r.alternative.offered } } : {}) });
     },
     onError: (e, body) => {
       lost.current = lostResponse(e) ? JSON.stringify(body) : null;

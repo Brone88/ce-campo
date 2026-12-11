@@ -41,6 +41,10 @@ describe("resolveFreeInterval", () => {
     expect(r("21:30", "22:30", { busy })).toMatchObject({ ok: true });
     expect(r("19:30", "22:00", { busy: { from: iso("2026-11-13T05:00"), to: iso("2026-11-13T05:30") } })).toEqual({ ok: false, code: "covers_slot" });
   });
+  test("senza intervallo occupato: la sovrapposizione con lo slot richiesto è ammessa, comprenderlo no", () => {
+    expect(r("20:30", "22:00")).toMatchObject({ ok: true });
+    expect(r("19:30", "22:00")).toEqual({ ok: false, code: "covers_slot" });
+  });
   test("una verifica a cavallo di mezzanotte: «00:30 – 02:00» è il giorno dopo; «22:00 – 23:00» è prima", () => {
     const mid = { checkStartAt: iso("2026-11-12T23:00"), checkEndAt: iso("2026-11-13T00:30") };
     expect(r("00:30", "02:00", mid)).toEqual({ ok: true, start: at("2026-11-13T00:30"), end: at("2026-11-13T02:00") });

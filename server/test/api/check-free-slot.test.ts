@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { schema } from "../../src/db/client";
 import { bookedSlot, checkFor, migrateOnce, plus, search, slot } from "../domain/helpers";
+import { acceptOption } from "../../src/domain";
 import { World, as, closeDb, db } from "./helpers";
 
 const w = new World();
@@ -15,6 +16,7 @@ afterAll(async () => {
 });
 
 const legsOf = (searchId: string) => db.select().from(schema.searchOptions).where(eq(schema.searchOptions.searchId, searchId));
+const eventsOf = (fieldId: string) => db.select().from(schema.externalEvents).where(eq(schema.externalEvents.fieldId, fieldId));
 const rowsOf = (fieldId: string) => db.select().from(schema.slotStates).where(eq(schema.slotStates.fieldId, fieldId));
 
 /** Orario 00:00-00:00: gli orari della struttura lascerebbero fuori la notte da ogni intervallo libero. */
@@ -57,6 +59,53 @@ describe("«no» con un altro intervallo libero (portale)", () => {
     expect(+alt[0]!.alternativeTo!).toBe(+x.start);
   });
 
+  it("l'altro orario può sovrapporsi a quello richiesto: la parte in comune diventa Disponibile, il resto dell'orario richiesto resta occupato «Altro», la ricerca riceve l'opzione", async () => {
+    const x = await fixture(1010);
+    // richiesto 17:00-18:30, proposto 17:30-19:00
+    const r = await post(x, body(x, { fromTime: "17:30", toTime: "19:00", fieldIds: [x.b.id] }, { reason: "other" }));
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ status: "applied", alternative: { opened: true, full: true, offered: 1 } });
+    expect((await rowsOf(x.b.id)).some((row) => row.state === "VERIFIED_FREE" && +row.startAt === +slot(1010, 17, 30) && +row.endAt === +slot(1010, 19))).toBe(true);
+    const [row] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, x.check.id));
+    expect(row).toMatchObject({ status: "ANSWERED", answer: "no", reason: "other", occupiedFrom: x.start, occupiedTo: plus(x.start, 90) });
+    const alt = (await legsOf(x.sr.id)).filter((l) => l.alternativeTo != null);
+    expect(alt).toHaveLength(1);
+    expect(+alt[0]!.startAt).toBe(+slot(1010, 17, 30));
+    // il campo della verifica (A) è occupato per tutto l'orario richiesto; su B (libero dalle 17:30) solo 17:00-17:30, niente dal 17:30
+    const evA = (await eventsOf(x.a.id)).filter((e) => e.kind === "busy");
+    expect(evA.map((e) => [+e.startAt, +e.endAt, e.source])).toEqual([[+x.start, +plus(x.start, 90), "check_no"]]);
+    expect((await eventsOf(x.b.id)).map((e) => [e.kind, +e.startAt, +e.endAt, e.source])).toEqual([["busy", +x.start, +plus(x.start, 30), "check_no"]]);
+  });
+
+  it("stesso campo della verifica: solo 17:00-17:30 resta occupato «Altro», da 17:30 è Disponibile", async () => {
+    const x = await fixture(1012);
+    const r = await post(x, body(x, { fromTime: "17:30", toTime: "19:00", fieldIds: [x.a.id] }, { reason: "other" }));
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ status: "applied", alternative: { opened: true, full: true } });
+    const evA = (await eventsOf(x.a.id)).filter((e) => e.kind === "busy");
+    expect(evA.map((e) => [+e.startAt, +e.endAt, e.source, e.publicNote ?? null])).toEqual([[+x.start, +plus(x.start, 30), "check_no", null]]);
+    expect((await rowsOf(x.a.id)).some((row) => row.state === "VERIFIED_FREE" && +row.startAt === +slot(1012, 17, 30) && +row.endAt === +slot(1012, 19))).toBe(true);
+  });
+
+  it("l'opzione sovrapposta all'orario richiesto si può accettare: prenota 17:30-19:00", async () => {
+    const x = await fixture(1013);
+    await post(x, body(x, { fromTime: "17:30", toTime: "19:00", fieldIds: [x.b.id] }, { reason: "other" }));
+    const opt = (await legsOf(x.sr.id)).find((l) => l.alternativeTo != null)!;
+    const out = await acceptOption(x.sr.id, opt.id, { userId: x.p.id });
+    expect(out.status).toBe("booked");
+    const [bk] = await db.select().from(schema.bookings).where(eq(schema.bookings.fieldId, x.b.id));
+    expect([+bk!.startAt, +bk!.endAt]).toEqual([+slot(1013, 17, 30), +slot(1013, 19)]);
+  });
+
+  it("un intervallo occupato diverso da quello richiesto che tocca l'orario libero resta free_overlaps_busy", async () => {
+    const x = await fixture(1011);
+    const b = body(x, { fromTime: "17:30", toTime: "19:00", fieldIds: [x.b.id] }, { busyFrom: slot(1011, 18).toISOString(), busyTo: slot(1011, 19, 30).toISOString() });
+    const r = await post(x, b);
+    expect(r.status).toBe(422);
+    expect(r.body.error).toBe("free_overlaps_busy");
+    expect((await legsOf(x.sr.id)).filter((l) => l.alternativeTo != null)).toHaveLength(0);
+  });
+
   it("senza freeSlot la risposta non ha `alternative`", async () => {
     const x = await fixture(1001);
     const r = await post(x, body(x));
@@ -81,8 +130,7 @@ describe("«no» con un altro intervallo libero (portale)", () => {
   });
 
   it.each([
-    ["free_overlaps_busy", "18:00", "19:30"],
-    ["free_overlaps_busy", "16:00", "19:00"], // comprende l'orario controllato: con l'occupazione che lo tocca prima lo dice come sovrapposizione
+    ["free_covers_slot", "16:00", "19:00"], // comprende l'orario controllato (17:00-18:30)
     ["free_not_half_hour", "19:15", "20:30"],
     ["free_invalid", "19:00", "19:00"],
   ])("%s (%s - %s) -> 422", async (code, from, to) => {

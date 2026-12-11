@@ -397,7 +397,7 @@ describe("verifica di disponibilità: proponi un altro orario (Trello #126)", ()
     expect(bodyOf(calls(f, "/answer")[0]!).freeSlot.fieldIds).toEqual([uuid(4)]);
   });
 
-  test("un orario solo scritto, uguale, non a mezz'ora, sovrapposto, che comprende lo slot o troppo corto: errore e invio bloccato", async () => {
+  test("un orario solo scritto, uguale, non a mezz'ora, che comprende lo slot o troppo corto: errore e invio bloccato", async () => {
     setup([fld(3)]);
     await open();
     fireEvent.change(screen.getByLabelText("Dalle"), { target: { value: "17:00" } });
@@ -410,9 +410,10 @@ describe("verifica di disponibilità: proponi un altro orario (Trello #126)", ()
     expect(submit()).toBeDisabled();
     // richiesto 20:00–21:30 (Roma)
     times("20:30", "22:00");
-    expect(screen.getByText("L'altro orario non può sovrapporsi a quello richiesto.")).toBeInTheDocument();
+    expect(screen.queryByText("L'altro orario comprende quello richiesto: se il campo è libero, rispondi «Sì, libero».")).toBeNull();
+    expect(submit()).not.toBeDisabled();
     times("19:30", "22:00");
-    expect(screen.getByText("L'altro orario non può sovrapporsi a quello richiesto.")).toBeInTheDocument();
+    expect(screen.getByText("L'altro orario comprende quello richiesto: se il campo è libero, rispondi «Sì, libero».")).toBeInTheDocument();
     expect(submit()).toBeDisabled();
     times("17:00", "18:00");
     expect(screen.getByLabelText("Alle").closest("div")).toHaveTextContent("L'altro orario deve durare almeno 90 minuti.");
@@ -445,7 +446,7 @@ describe("verifica di disponibilità: proponi un altro orario (Trello #126)", ()
   });
 
   test("422 con gli altri codici free_*: il testo giusto, e quello di ripiego per i codici sconosciuti", async () => {
-    for (const [code, text] of [["free_not_half_hour", "Scegli un orario alle :00 o alle :30."], ["free_overlaps_busy", "L'altro orario non può sovrapporsi a quello richiesto."], ["free_covers_slot", "L'altro orario non può sovrapporsi a quello richiesto."], ["free_invalid", "Orario non valido. Controlla gli orari e riprova."], ["free_field_invalid", "Orario non valido. Controlla gli orari e riprova."], ["free_boh", "Orario non valido. Controlla gli orari e riprova."]] as const) {
+    for (const [code, text] of [["free_not_half_hour", "Scegli un orario alle :00 o alle :30."], ["free_overlaps_busy", "Orario non valido. Controlla gli orari e riprova."], ["free_covers_slot", "L'altro orario comprende quello richiesto: se il campo è libero, rispondi «Sì, libero»."], ["free_invalid", "Orario non valido. Controlla gli orari e riprova."], ["free_field_invalid", "Orario non valido. Controlla gli orari e riprova."], ["free_boh", "Orario non valido. Controlla gli orari e riprova."]] as const) {
       cleanup();
       setup([fld(3)], () => json({ error: code }, 422));
       await open();
@@ -523,20 +524,31 @@ describe("verifica di disponibilità: proponi un altro orario (Trello #126)", ()
     }
   });
 
-  test("l'esito porta l'alternativa (senza «full»)", async () => {
+  test("un orario che si sovrappone a quello richiesto è ammesso: il corpo parte con freeSlot", async () => {
+    const { f } = setup([fld(3)]);
+    await open();
+    times("20:30", "22:00");
+    fireEvent.click(submit());
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    expect(bodyOf(calls(f, "/answer")[0]!)).toMatchObject({ answer: "no", busyFrom: check.startAt, busyTo: check.endAt, reason: "other", freeSlot: { fromTime: "20:30", toTime: "22:00" } });
+  });
+
+  test("l'esito porta l'alternativa con «full»", async () => {
     const { onOutcome } = setup([fld(3)], () => ({ status: "applied", alternative: { opened: true, full: true, offered: 2 } }));
     await open();
     times("17:00", "18:30");
     fireEvent.click(submit());
-    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "applied", answer: "no", alternative: { opened: true, offered: 2 } }));
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "applied", answer: "no", alternative: { opened: true, full: true, offered: 2 } }));
   });
 
   test("outcomeMessage: proposta, solo aperto, niente da aprire, senza alternativa e «sì»", () => {
     const t = (k: string) => k;
-    const m = (alternative?: { opened: boolean; offered: number }, answer: "yes" | "no" = "no") => outcomeMessage({ kind: "applied", answer, alternative }, t);
-    expect(m({ opened: true, offered: 2 })).toBe("gestore.check.propose.done.offered");
-    expect(m({ opened: true, offered: 0 })).toBe("gestore.check.propose.done.opened");
-    expect(m({ opened: false, offered: 0 })).toBe("gestore.check.propose.done.nothing");
+    const m = (alternative?: { opened: boolean; full: boolean; offered: number }, answer: "yes" | "no" = "no") => outcomeMessage({ kind: "applied", answer, alternative }, t);
+    expect(m({ opened: true, full: true, offered: 2 })).toBe("gestore.check.propose.done.offered");
+    expect(m({ opened: true, full: false, offered: 2 })).toBe("gestore.check.propose.done.offeredPartial");
+    expect(m({ opened: true, full: true, offered: 0 })).toBe("gestore.check.propose.done.opened");
+    expect(m({ opened: true, full: false, offered: 0 })).toBe("gestore.check.propose.done.openedPartial");
+    expect(m({ opened: false, full: false, offered: 0 })).toBe("gestore.check.propose.done.nothing");
     expect(m()).toBe("gestore.no.calendario-aggiornato");
     expect(m(undefined, "yes")).toBe("gestore.yes.disponibilita-registrata");
   });

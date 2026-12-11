@@ -134,7 +134,7 @@ describe.skipIf(!hasDb)("answer_check with another free interval (Trello #126)",
 
   it.each([
     ["free_half_hour", { free_from_time: "17:10", free_to_time: "18:30" }],
-    ["free_overlaps_busy", { free_from_time: "21:00", free_to_time: "22:30" }],
+    ["free_overlaps_busy", { busy_to_time: "22:00", free_from_time: "21:00", free_to_time: "22:30" }],
     ["free_unclear", { free_from_time: "17:00" }],
     ["free_unclear", { free_from_time: "17:00", free_to_time: "17:00" }],
   ])("%s: the model gets the code and a hint, nothing is written", async (status, extra) => {
@@ -186,6 +186,24 @@ describe.skipIf(!hasDb)("answer_check with another free interval (Trello #126)",
     expect(r.messages.some((m) => m.widgets.some((wd) => wd.type === "interval_picker"))).toBe(false);
     expect(await x.row()).toMatchObject({ status: "ANSWERED", answer: "no", occupiedFrom: slot(x.d, 20), occupiedTo: slot(x.d, 21, 30) });
     expect(await x.alt()).toHaveLength(1);
+  });
+
+  it("free times overlapping the requested slot, no busy_* given: accepted (only covering it is refused); an explicit overlapping busy_* stays free_overlaps_busy", async () => {
+    const x = await scene(1);
+    const { out } = await x.call({ busy_from_time: undefined, busy_to_time: undefined, free_from_time: "20:30", free_to_time: "22:00" });
+    expect(out).toMatchObject({ status: "applied", ok: true, free: { opened: true, from: "20:30", to: "22:00" } });
+    expect(await x.row()).toMatchObject({ status: "ANSWERED", answer: "no", occupiedFrom: slot(x.d, 20), occupiedTo: slot(x.d, 20, 30) });
+    expect(await x.alt()).toHaveLength(1);
+    const y = await scene(1);
+    const covered = await y.call({ busy_from_time: undefined, busy_to_time: undefined, free_from_time: "19:30", free_to_time: "22:00" });
+    expect(covered.out.status).toBe("free_covers_slot");
+    // explicit busy_* equal to the requested slot: same as giving none (parity with the portal)
+    const same = await y.call({ busy_from_time: "20:00", busy_to_time: "21:30", free_from_time: "19:30", free_to_time: "22:00" });
+    expect(same.out.status).toBe("free_covers_slot");
+    // explicit busy_* different from the requested slot and touching the free interval: still refused
+    const explicit = await y.call({ busy_to_time: "22:00", free_from_time: "20:30", free_to_time: "22:00" });
+    expect(explicit.out.status).toBe("free_overlaps_busy");
+    expect((await y.row()).status).toBe("CHECKING");
   });
 
   it("free_field_id or free_all_fields without times: free_unclear, nothing written", async () => {

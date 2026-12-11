@@ -439,7 +439,10 @@ export function gestoreRouter(opts: AppOptions): Router {
       if (!chk || !st) throw httpError(404, "not_found");
       // a check that is no longer waiting (a replay, an answer already given) is left to answerCheck: duplicate or stale, never a 422 about the interval
       if (chk.status === "CHECKING") {
-        const iv = resolveFreeInterval({ check: chk, tz: st.tz, fromText: b.freeSlot.fromTime, toText: b.freeSlot.toTime, busy: { from: new Date(b.busyFrom!), to: new Date(b.busyTo!) } });
+        // the «propose another time» path busies exactly the requested slot: the proposal may overlap it (the domain never busies the free part), only covering it is refused
+        const busy = { from: new Date(b.busyFrom!), to: new Date(b.busyTo!) };
+        const busyIsRequested = +busy.from === +chk.startAt && +busy.to === +chk.endAt;
+        const iv = resolveFreeInterval({ check: chk, tz: st.tz, fromText: b.freeSlot.fromTime, toText: b.freeSlot.toTime, busy: busyIsRequested ? undefined : busy });
         if (!iv.ok) throw httpError(422, FREE_API_CODE[iv.code]);
         const ids = [...new Set(b.freeSlot.fieldIds)];
         const ok = await db
