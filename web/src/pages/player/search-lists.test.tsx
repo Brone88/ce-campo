@@ -5,10 +5,9 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ToastProvider } from "../../components/Toast/Toast";
 import { StaticConfigProvider } from "../../config/ConfigProvider";
-import { loadDraft, saveDraft } from "../../core/draft";
+import { hasResume, loadDraft, saveDraft } from "../../core/draft";
 import { testConfig } from "../../test/helpers";
 import { SearchForm } from "./SearchForm";
-import { SearchRecap } from "./SearchRecap";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const item = (n: number, photoUrl: string | null) => ({
@@ -89,16 +88,16 @@ describe("liste di ricerca del giocatore: visual al posto del numero", () => {
     expect(visuals[1]).toHaveTextContent("02");
   });
 
-  test("SearchRecap: visual del formato della ricerca; senza formato resta il numero", async () => {
+  test("SearchForm: visual del formato della ricerca; senza formato resta il numero", async () => {
     stubPreview(preview(7));
-    const first = renderApp(<SearchRecap />);
+    const first = renderApp(<SearchForm />);
     expect(await screen.findByText("Struttura 2")).toBeInTheDocument();
     expect(first.container.querySelectorAll("[data-football-type='7']")).toHaveLength(2);
     expect(screen.getAllByText("7 vs 7")).toHaveLength(1);
     first.unmount();
 
     stubPreview(preview(null));
-    const second = renderApp(<SearchRecap />);
+    const second = renderApp(<SearchForm />);
     expect(await screen.findByText("Struttura 2")).toBeInTheDocument();
     expect(second.container.querySelector("[data-football-type]")).toBeNull();
     expect(screen.getByText("01")).toBeInTheDocument();
@@ -137,7 +136,7 @@ describe("SearchForm: «Prenotazione automatica»", () => {
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
   });
 
-  test("senza predefinito la casella è spenta; il valore scelto arriva all'anteprima e alla bozza del riepilogo", async () => {
+  test("senza predefinito la casella è spenta; il valore scelto arriva all'anteprima e alla ricerca creata", async () => {
     const fetchFn = stubFormApi(false);
     renderApp(<SearchForm />);
     const box = await screen.findByLabelText("Prenotazione automatica");
@@ -149,21 +148,23 @@ describe("SearchForm: «Prenotazione automatica»", () => {
       const modes = fetchFn.mock.calls.filter(([u]) => String(u).includes("/searches/preview")).map(([, init]) => JSON.parse(String(init!.body)).overrides?.mode);
       expect(modes).toContain("auto");
     });
-    fireEvent.click(screen.getByText("Rivedi la richiesta"));
-    expect(loadDraft()!.request.overrides).toEqual({ mode: "auto" });
+    fireEvent.click(await screen.findByRole("button", { name: "Avvia ricerca disponibilità" }));
+    await waitFor(() => expect(fetchFn.mock.calls.some(([u, init]) => String(u).endsWith("/api/searches") && init?.method === "POST")).toBe(true));
+    const post = fetchFn.mock.calls.find(([u, init]) => String(u).endsWith("/api/searches") && init?.method === "POST")!;
+    expect(JSON.parse(String(post[1]!.body)).overrides).toEqual({ mode: "auto" });
   });
 
-  test("«Modifica» dal riepilogo: il modulo riparte dalla bozza, casella compresa, non dal predefinito", async () => {
+  test("ripresa dalla bozza: il modulo riparte dalla bozza, casella compresa, non dal predefinito", async () => {
     stubFormApi(true);
     saveDraft({ request: { startAt: "2030-10-30T19:00:00.000Z", footballType: 7, radiusKm: 22, environment: null, maxPriceCents: null, overrides: { mode: "manual" } } });
-    renderApp(<SearchForm />, { fromRecap: true });
+    renderApp(<SearchForm />, { fromDraft: true });
     const box = await screen.findByLabelText("Prenotazione automatica");
     expect(box).not.toBeChecked();
     expect(box).toBeEnabled();
     expect(screen.getByText("22 km · intervallo 0–48 km")).toBeTruthy();
   });
 
-  test("senza preferenze ancora arrivate la casella e «Rivedi la richiesta» sono disattivati", async () => {
+  test("senza preferenze ancora arrivate la casella è disattivata", async () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
     renderApp(<SearchForm />);
     expect(await screen.findByLabelText("Prenotazione automatica")).toBeDisabled();
@@ -276,10 +277,10 @@ describe("SearchForm: precompilato dalla bozza della chat", () => {
     expect(screen.queryByRole("navigation", { name: "Modalità di prenotazione" })).toBeNull();
   });
 
-  test("«Modifica» dal riepilogo: vince la bozza del riepilogo e la chat non viene letta", async () => {
+  test("ripresa dalla bozza: vince la bozza e la chat non viene letta", async () => {
     stubChat({ footballType: 7, radiusKm: 30, mode: "auto" });
     saveDraft({ request: { startAt: "2030-10-30T19:00:00.000Z", footballType: 5, radiusKm: 22, environment: null, maxPriceCents: null, overrides: { mode: "manual" } } });
-    renderApp(<SearchForm />, { fromRecap: true });
+    renderApp(<SearchForm />, { fromDraft: true });
     const box = await screen.findByLabelText("Prenotazione automatica");
     expect(box).not.toBeChecked();
     expect(screen.getByText("22 km · intervallo 0–48 km")).toBeTruthy();
@@ -314,9 +315,9 @@ const bodies = (fn: ReturnType<typeof stubWith>, match: (u: string) => boolean) 
 describe("strutture per singola ricerca (Trello #77)", () => {
   beforeEach(() => saveDraft({ request: { startAt: "2030-10-30T19:00:00.000Z", footballType: 5, overrides: { mode: "manual" } } }));
 
-  test("modulo: la struttura esclusa dal profilo compare spenta; riattivata finisce nella bozza; l'anteprima non rifà la richiesta", async () => {
+  test("modulo: la struttura esclusa dal profilo compare spenta; riattivata finisce nella richiesta; l'anteprima non rifà la richiesta", async () => {
     const fn = stubWith(withExcluded());
-    renderApp(<SearchForm />, { fromRecap: true });
+    renderApp(<SearchForm />, { fromDraft: true });
     expect(await screen.findByText("Esclusa · 1 campo · € 80")).toBeInTheDocument();
     expect(screen.getByText("Prima preferenza effettiva · 1 campo · € 80")).toBeInTheDocument();
     const calls = bodies(fn, (u) => u.includes("/searches/preview")).length;
@@ -326,25 +327,26 @@ describe("strutture per singola ricerca (Trello #77)", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(bodies(fn, (u) => u.includes("/searches/preview"))).toHaveLength(calls); // nessuna nuova anteprima
     for (const b of bodies(fn, (u) => u.includes("/searches/preview"))) expect(b.overrides).toEqual({ mode: "manual" });
-    fireEvent.click(screen.getByText("Rivedi la richiesta"));
-    expect(loadDraft()!.request.overrides).toEqual({ mode: "manual", orderedStructureIds: [uuid(41), uuid(43), uuid(42)], excludedStructureIds: [] });
+    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
+    await waitFor(() => expect(bodies(fn, (u) => u.endsWith("/api/searches"))).toHaveLength(1));
+    expect(bodies(fn, (u) => u.endsWith("/api/searches"))[0].overrides).toEqual({ mode: "manual", orderedStructureIds: [uuid(41), uuid(43), uuid(42)], excludedStructureIds: [] });
   });
 
-  test("modulo: senza nessuna spunta «Rivedi la richiesta» è spento e compare l'avviso", async () => {
+  test("modulo: senza nessuna spunta «Avvia ricerca disponibilità» è spento e compare l'avviso", async () => {
     stubWith(withExcluded());
-    renderApp(<SearchForm />, { fromRecap: true });
+    renderApp(<SearchForm />, { fromDraft: true });
     await screen.findByText("Esclusa · 1 campo · € 80");
     fireEvent.click(screen.getByRole("checkbox", { name: "Struttura 1" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Struttura 2" }));
     expect(screen.getByText("Seleziona almeno una struttura per avviare la ricerca.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Rivedi la richiesta" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Avvia ricerca disponibilità" })).toBeDisabled();
   });
 
-  test("«Modifica» dal riepilogo: ordine e spunte della bozza tornano nel modulo", async () => {
-    stubWith(withExcluded());
+  test("ripresa dalla bozza: ordine e spunte della bozza tornano nel modulo", async () => {
+    const fn = stubWith(withExcluded());
     const overrides = { mode: "manual" as const, orderedStructureIds: [uuid(43), uuid(42), uuid(41)], excludedStructureIds: [uuid(42)] };
     saveDraft({ request: { startAt: "2030-10-30T19:00:00.000Z", footballType: 5, overrides } });
-    renderApp(<SearchForm />, { fromRecap: true });
+    renderApp(<SearchForm />, { fromDraft: true });
     await screen.findByText("Struttura 3");
     const boxes = screen.getAllByRole("checkbox").filter((c) => c.getAttribute("aria-label")?.startsWith("Struttura"));
     expect(boxes.map((c) => [c.getAttribute("aria-label"), (c as HTMLInputElement).checked])).toEqual([
@@ -352,26 +354,26 @@ describe("strutture per singola ricerca (Trello #77)", () => {
       ["Struttura 2", false],
       ["Struttura 1", true],
     ]);
-    fireEvent.click(screen.getByText("Rivedi la richiesta"));
-    expect(loadDraft()!.request.overrides).toEqual(overrides);
+    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
+    await waitFor(() => expect(bodies(fn, (u) => u.endsWith("/api/searches"))).toHaveLength(1));
+    expect(bodies(fn, (u) => u.endsWith("/api/searches"))[0].overrides).toEqual(overrides);
   });
 
-  test("«Prima di partire» è modificabile: la scelta va nella bozza e nella creazione della ricerca", async () => {
+  test("la scelta fatta nel modulo va nella creazione della ricerca", async () => {
     const fn = stubWith(withExcluded());
-    renderApp(<SearchRecap />);
+    renderApp(<SearchForm />, { fromDraft: true });
     await screen.findByText("Struttura 3");
     fireEvent.click(screen.getByRole("checkbox", { name: "Struttura 3" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Struttura 1" }));
     const expected = { mode: "manual", orderedStructureIds: [uuid(41), uuid(42), uuid(43)], excludedStructureIds: [uuid(41)] };
-    expect(loadDraft()!.request.overrides).toEqual(expected);
     fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
     await waitFor(() => expect(bodies(fn, (u) => u.endsWith("/api/searches"))).toHaveLength(1));
     expect(bodies(fn, (u) => u.endsWith("/api/searches"))[0].overrides).toEqual(expected);
   });
 
-  test("«Prima di partire»: senza nessuna spunta «Avvia ricerca disponibilità» è spento", async () => {
+  test("modulo: senza nessuna spunta «Avvia ricerca disponibilità» è spento", async () => {
     stubWith(withExcluded());
-    renderApp(<SearchRecap />);
+    renderApp(<SearchForm />, { fromDraft: true });
     await screen.findByText("Struttura 3");
     for (const n of [1, 2]) fireEvent.click(screen.getByRole("checkbox", { name: `Struttura ${n}` }));
     expect(screen.getByText("Seleziona almeno una struttura per avviare la ricerca.")).toBeInTheDocument();
@@ -379,7 +381,7 @@ describe("strutture per singola ricerca (Trello #77)", () => {
   });
 });
 
-describe("«Prima di partire»: strutture chiuse o non disponibili nell'orario", () => {
+describe("modulo: strutture chiuse o non disponibili nell'orario", () => {
   beforeEach(() => saveDraft({ request: { startAt: "2030-10-30T19:00:00.000Z", footballType: 5, overrides: { mode: "manual" } } }));
   type Av = "closed" | "unavailable" | null;
   /** Tre strutture: la prima, in cima alle preferenze, ha la disponibilità data; la seconda anche, se richiesto; la terza è aperta. */
@@ -396,7 +398,7 @@ describe("«Prima di partire»: strutture chiuse o non disponibili nell'orario",
 
   test("la chiusa va in fondo, spenta e ferma, con «Chiuso · Ferie» al posto di etichetta e meta; le aperte numerate senza di lei", async () => {
     stubWith(withAvailability("closed", "Ferie"));
-    renderApp(<SearchRecap />);
+    renderApp(<SearchForm />, { fromDraft: true });
     await screen.findByText("Chiuso · Ferie");
     expect(boxNames()).toEqual(["Struttura 2", "Struttura 3", "Struttura 1"]);
     expect(screen.getByText("Prima preferenza effettiva · 1 campo · € 80")).toBeInTheDocument();
@@ -410,29 +412,27 @@ describe("«Prima di partire»: strutture chiuse o non disponibili nell'orario",
 
   test("«Chiuso» senza motivo e «Non disponibile»; l'etichetta di stato vince su «Esclusa»", async () => {
     stubWith({ ...withAvailability("closed", null, "unavailable"), excludedStructureIds: [uuid(41)] });
-    renderApp(<SearchRecap />);
+    renderApp(<SearchForm />, { fromDraft: true });
     expect(await screen.findByText("Chiuso")).toBeInTheDocument();
     expect(screen.getByText("Non disponibile")).toBeInTheDocument();
     expect(screen.queryByText(/Esclusa/)).toBeNull();
     expect(boxNames()).toEqual(["Struttura 3", "Struttura 1", "Struttura 2"]);
   });
 
-  test("avvio: le non disponibili vanno in excludedStructureIds anche senza scelta fatta; nella bozza non entrano", async () => {
+  test("avvio: le non disponibili vanno in excludedStructureIds anche senza scelta fatta", async () => {
     const fn = stubWith(withAvailability("closed", "Ferie", "unavailable"));
-    renderApp(<SearchRecap />);
+    renderApp(<SearchForm />, { fromDraft: true });
     await screen.findByText("Chiuso · Ferie");
-    expect(loadDraft()!.request.overrides).toEqual({ mode: "manual" });
     fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
     await waitFor(() => expect(bodies(fn, (u) => u.endsWith("/api/searches"))).toHaveLength(1));
     expect(bodies(fn, (u) => u.endsWith("/api/searches"))[0].overrides).toEqual({ mode: "manual", orderedStructureIds: [uuid(41), uuid(42), uuid(43)], excludedStructureIds: [uuid(41), uuid(42)] });
   });
 
-  test("avvio dopo una scelta: esclusioni dell'utente più le non disponibili; la bozza ha solo la scelta dell'utente", async () => {
+  test("avvio dopo una scelta: esclusioni dell'utente più le non disponibili", async () => {
     const fn = stubWith({ ...withAvailability("closed"), fullOrder: [uuid(41), uuid(42), uuid(43)] });
-    renderApp(<SearchRecap />);
+    renderApp(<SearchForm />, { fromDraft: true });
     await screen.findByText("Chiuso");
     fireEvent.click(screen.getByRole("checkbox", { name: "Struttura 3" }));
-    expect(loadDraft()!.request.overrides).toEqual({ mode: "manual", orderedStructureIds: [uuid(41), uuid(42), uuid(43)], excludedStructureIds: [uuid(43)] });
     fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
     await waitFor(() => expect(bodies(fn, (u) => u.endsWith("/api/searches"))).toHaveLength(1));
     expect([...bodies(fn, (u) => u.endsWith("/api/searches"))[0].overrides.excludedStructureIds].sort()).toEqual([uuid(41), uuid(43)].sort());
@@ -440,14 +440,14 @@ describe("«Prima di partire»: strutture chiuse o non disponibili nell'orario",
 
   test("senza nessuna aperta spuntata compare l'avviso consueto e l'avvio è spento", async () => {
     stubWith(withAvailability("closed"));
-    renderApp(<SearchRecap />);
+    renderApp(<SearchForm />, { fromDraft: true });
     await screen.findByText("Chiuso");
     for (const n of [2, 3]) fireEvent.click(screen.getByRole("checkbox", { name: `Struttura ${n}` }));
     expect(screen.getByText("Seleziona almeno una struttura per avviare la ricerca.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Avvia ricerca disponibilità" })).toBeDisabled();
   });
 
-  test("tutte non disponibili: avviso con «Modifica» al posto di «Seleziona almeno…», avvio spento", async () => {
+  test("tutte non disponibili: avviso al posto di «Seleziona almeno…», avvio spento", async () => {
     stubWith({
       ...withAvailability("closed", "Ferie", "unavailable"),
       candidates: [
@@ -456,10 +456,150 @@ describe("«Prima di partire»: strutture chiuse o non disponibili nell'orario",
       ],
       fullOrder: [uuid(41), uuid(42)],
     });
-    renderApp(<SearchRecap />);
-    expect(await screen.findByText("Nessuna struttura è disponibile in questo orario. Con «Modifica» scegli un altro giorno o un'altra ora.")).toBeInTheDocument();
+    renderApp(<SearchForm />, { fromDraft: true });
+    expect(await screen.findByText("Nessuna struttura è disponibile in questo orario. Scegli un altro giorno o un'altra ora.")).toBeInTheDocument();
     expect(screen.queryByText("Seleziona almeno una struttura per avviare la ricerca.")).toBeNull();
     expect(screen.getByRole("button", { name: "Avvia ricerca disponibilità" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Modifica" })).toBeEnabled();
+  });
+
+  test("«Completa le verifiche» con una chiusa: nella bozza la chiusa non diventa un'esclusione", async () => {
+    stubWith({ ...withAvailability("closed", "Ferie"), verification: { ok: false, missing: ["phone"] } });
+    renderApp(<SearchForm />, { fromDraft: true });
+    await screen.findByText("Chiuso · Ferie");
+    fireEvent.click(screen.getByRole("button", { name: "Completa le verifiche" }));
+    expect(hasResume()).toBe(true);
+    expect(loadDraft()!.request.overrides?.excludedStructureIds ?? []).not.toContain(uuid(41));
+  });
+});
+
+
+describe("modulo: avvio della ricerca", () => {
+  const confirmed = () => saveDraft({ request: { startAt: "2030-10-30T19:00:00.000Z", footballType: 5, overrides: { mode: "manual" } } });
+  const post = (fn: ReturnType<typeof stubWith>) => bodies(fn, (u) => u.endsWith("/api/searches"));
+  /** Anteprima + risposta fissa della creazione. */
+  function stubCreate(body: unknown, create: Response, extra: (url: string) => Response | null = () => null) {
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const other = extra(url);
+      if (other) return other;
+      if (url.includes("/searches/preview")) return new Response(JSON.stringify(body), { status: 200 });
+      if (url.endsWith("/api/searches") && init?.method === "POST") return create.clone();
+      return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+    });
+    vi.stubGlobal("fetch", fn);
+    return fn;
+  }
+  const err = (error: string, status: number, more: Record<string, unknown> = {}) => new Response(JSON.stringify({ error, ...more }), { status, headers: { "content-type": "application/json" } });
+
+  test("«Avvia ricerca disponibilità» crea la ricerca con modalità e scelta", async () => {
+    confirmed();
+    const fn = stubWith(withExcluded());
+    renderApp(<SearchForm />, { fromDraft: true });
+    await screen.findByText("Struttura 3");
+    fireEvent.click(screen.getByRole("button", { name: "Avvia ricerca disponibilità" }));
+    await waitFor(() => expect(post(fn)).toHaveLength(1));
+    expect(post(fn)[0].overrides).toEqual({ mode: "manual" });
+  });
+
+  test("anteprima dei nuovi criteri ancora in arrivo: l'avvio è spento e non parte nulla", async () => {
+    confirmed();
+    let previews = 0;
+    const fn = stubCreate(withExcluded(), new Response("{}", { status: 201 }), (url) => {
+      // dalla seconda anteprima in poi la risposta non arriva mai
+      if (url.includes("/searches/preview") && ++previews > 1) return new Promise<Response>(() => {}) as unknown as Response;
+      return null;
+    });
+    const { container } = renderApp(<SearchForm />, { fromDraft: true });
+    await screen.findByText("Struttura 3");
+    fireEvent.change(container.querySelector('input[type="datetime-local"]')!, { target: { value: "2030-10-31T21:00" } });
+    await waitFor(() => expect(previews).toBe(2));
+    const button = screen.getByRole("button", { name: "Avvia ricerca disponibilità" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(post(fn)).toHaveLength(0);
+  });
+
+  test("active_search_exists apre «Vuoi cambiare orario?»", async () => {
+    confirmed();
+    stubCreate(withExcluded(), err("active_search_exists", 409, { searchId: uuid(7) }));
+    renderApp(<SearchForm />, { fromDraft: true });
+    await screen.findByText("Struttura 3");
+    fireEvent.click(screen.getByRole("button", { name: "Avvia ricerca disponibilità" }));
+    expect(await screen.findByText("Vuoi cambiare orario?")).toBeInTheDocument();
+  });
+
+  test("verification_required salva la bozza e il segno di ripresa", async () => {
+    confirmed();
+    stubCreate(withExcluded(), err("verification_required", 403));
+    renderApp(<SearchForm />, { fromDraft: true });
+    await screen.findByText("Struttura 3");
+    fireEvent.click(screen.getByRole("button", { name: "Avvia ricerca disponibilità" }));
+    await waitFor(() => expect(hasResume()).toBe(true));
+    expect(loadDraft()!.request.overrides).toEqual({ mode: "manual" });
+  });
+
+  test("con verifiche mancanti c'è «Completa le verifiche» al posto dell'avvio", async () => {
+    confirmed();
+    stubWith({ ...withExcluded(), verification: { ok: false, missing: ["phone"] } });
+    renderApp(<SearchForm />, { fromDraft: true });
+    await screen.findByText("Struttura 3");
+    fireEvent.click(screen.getByRole("button", { name: "Completa le verifiche" }));
+    expect(hasResume()).toBe(true);
+    expect(screen.queryByRole("button", { name: "Avvia ricerca disponibilità" })).toBeNull();
+  });
+});
+
+describe("modulo: profilo", () => {
+  const pid = "10000000-0000-4000-8000-000000000001";
+  const mountProfile = (profiles: { id: string; name: string }[], profileId?: string, previewGone = false) => {
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+      if (url.endsWith("/api/me/profiles")) return json({ profiles: profiles.map((p) => ({ ...p, orderedStructureIds: [], excludedStructureIds: [] })) });
+      if (url.includes("/searches/preview") && previewGone) return json({ error: "unknown_profile" }, 404);
+      if (url.includes("/searches/preview")) return json({ ...preview(5), profile: profiles.find((p) => p.id === profileId) ?? null });
+      if (url.endsWith("/api/searches") && init?.method === "POST") return json({ search: { id: uuid(9), status: "SEARCHING", options: [] } }, 201);
+      return json({ error: "not_found" }, 404);
+    });
+    vi.stubGlobal("fetch", fn);
+    saveDraft({ request: { startAt: "2099-10-30T19:00:00.000Z", footballType: 5, overrides: { mode: "manual", ...(profileId ? { profileId } : {}) } } });
+    renderApp(<SearchForm />, { fromDraft: true });
+    return fn;
+  };
+
+  test("senza profili il campo non c'è", async () => {
+    mountProfile([]);
+    expect(await screen.findByText("Struttura 1")).toBeInTheDocument();
+    expect(screen.queryByText("Profilo")).toBeNull();
+  });
+
+  test("con profili la richiesta vera porta profileId", async () => {
+    const fn = mountProfile([{ id: pid, name: "Calcetto" }], pid);
+    expect(await screen.findByText("Profilo")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Avvia ricerca disponibilità" }));
+    await waitFor(() => expect(bodies(fn, (u) => u.endsWith("/api/searches"))).toHaveLength(1));
+    expect(bodies(fn, (u) => u.endsWith("/api/searches"))[0].overrides.profileId).toBe(pid);
+  });
+
+  test("profilo eliminato (anteprima 404 unknown_profile): avviso e ritorno alla preferenza personale", async () => {
+    mountProfile([], pid, true);
+    expect(await screen.findByText("Questo profilo non esiste più.")).toBeInTheDocument();
+  });
+});
+
+describe("modulo: strutture non disponibili, motivo", () => {
+  beforeEach(() => saveDraft({ request: { startAt: "2030-10-30T19:00:00.000Z", footballType: 5, overrides: { mode: "manual" } } }));
+  const withReason = (unavailableReason: string | null) => ({ ...preview(5), candidates: [candidate(1, null), { ...candidate(2, null), availability: "unavailable", unavailableReason }] });
+
+  test("#125: con il motivo si legge «Non disponibile · motivo»", async () => {
+    stubWith(withReason("Lavori al campo"));
+    renderApp(<SearchForm />, { fromDraft: true });
+    expect(await screen.findByText("Non disponibile · Lavori al campo")).toBeInTheDocument();
+  });
+
+  test("#125: senza motivo resta «Non disponibile»", async () => {
+    stubWith(withReason(null));
+    renderApp(<SearchForm />, { fromDraft: true });
+    expect(await screen.findByText("Non disponibile")).toBeInTheDocument();
   });
 });

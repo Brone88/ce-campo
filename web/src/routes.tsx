@@ -3,7 +3,6 @@ import { Navigate } from "react-router-dom";
 import { StubPage } from "./pages/StubPage";
 import { PlayerHome } from "./pages/player/Home";
 import { SearchForm } from "./pages/player/SearchForm";
-import { SearchRecap } from "./pages/player/SearchRecap";
 import { SearchProgress } from "./pages/player/SearchProgress";
 import { History } from "./pages/player/History";
 import { PlayerNotifications } from "./pages/player/Notifications";
@@ -61,7 +60,7 @@ export const routes: AppRoute[] = [
 
   // Giocatore
   { path: "/prenota", element: <PlayerHome />, access: "player" },
-  { path: "/prenota/riepilogo", element: <SearchRecap />, access: "player" },
+  { path: "/prenota/riepilogo", element: <Navigate to="/prenota/modulo" replace />, access: "player" },
   { path: "/prenota/modulo", element: <SearchForm />, access: "player" },
   { path: "/prenota/ricerca/:id", element: <SearchProgress />, access: "player" },
   { path: "/notifiche", element: <PlayerNotifications />, access: "player" },

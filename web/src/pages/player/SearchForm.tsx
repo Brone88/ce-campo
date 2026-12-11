@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FOOTBALL_TYPES, type FootballType, type SearchRequest } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { ChatFormTabs } from "../../components/ChatFormTabs/ChatFormTabs";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
+import { Dialog } from "../../components/Dialog/Dialog";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { CheckField } from "../../components/CheckField/CheckField";
 import { InfoTip } from "../../components/InfoTip/InfoTip";
 import { useToast } from "../../components/Toast/Toast";
 import { StructureList, type StructureListItem } from "../../components/StructureList/StructureList";
-import { api, chatApi, errorCode } from "../../core/api";
-import { clearResume, loadDraft, saveDraft } from "../../core/draft";
+import { useVapidPublicKey } from "../../config/ConfigProvider";
+import { api, ApiError, chatApi, errorBody, errorCode } from "../../core/api";
+import { clearDraft, clearResume, loadDraft, markResume, saveDraft } from "../../core/draft";
+import { relevantNotices, useStructureNotices } from "../../core/notices";
+import { ensurePushSubscription } from "../../core/push";
 import { isoToLocal, localToIso, nextFridayAt21, priceRange } from "../../core/format";
 import { applyVisible, choiceFromOverrides, reconcile, seedChoice, visibleStructures, withChoice, withoutStructures, type StructureChoice } from "../../core/structureChoice";
 import { useProfiles } from "../../core/profiles";
@@ -27,13 +31,17 @@ export function SearchForm() {
   const t = useCopy();
   const toast = useToast();
   const navigate = useNavigate();
+  const qc = useQueryClient();
+  const vapid = useVapidPublicKey();
   const canBook = useMe().data?.canBook ?? false;
+  const [busy, setBusy] = useState(false);
+  const [conflictId, setConflictId] = useState<string | null>(null);
   useEffect(() => clearResume(), []);
   const prefs = useQuery({ queryKey: ["me", "prefs"], queryFn: () => api.me.prefs() });
 
-  /** «Modifica» dal riepilogo: il modulo riparte dalla bozza, modalità compresa, non dai valori del profilo. */
-  const fromRecap = (useLocation().state as { fromRecap?: boolean } | null)?.fromRecap === true;
-  const [draft] = useState(() => (fromRecap ? loadDraft()?.request ?? null : null));
+  /** Ripresa dopo le verifiche: il modulo riparte dalla bozza, modalità compresa, non dai valori del profilo. */
+  const fromDraft = (useLocation().state as { fromDraft?: boolean } | null)?.fromDraft === true;
+  const [draft] = useState(() => (fromDraft ? loadDraft()?.request ?? null : null));
 
   const [startLocal, setStartLocal] = useState(() => isoToLocal(draft?.startAt ?? nextFridayAt21().toISOString()));
   const [type, setType] = useState<FootballType>((draft?.footballType as FootballType | undefined) ?? 5);
@@ -52,17 +60,17 @@ export function SearchForm() {
   const [seeded, setSeeded] = useState(draft !== null);
   const [dateError, setDateError] = useState(false);
 
-  /** Bozza della chat (sola lettura): si rilegge a ogni ingresso; un errore vale come bozza vuota. Con «Modifica» dal riepilogo non serve. */
-  const chatDraft = useQuery({ queryKey: ["chat", "draft"], queryFn: () => chatApi.draft(), staleTime: 0, gcTime: 0, enabled: !fromRecap, retry: false });
+  /** Bozza della chat (sola lettura): si rilegge a ogni ingresso; un errore vale come bozza vuota. Alla ripresa dalla bozza non serve. */
+  const chatDraft = useQuery({ queryKey: ["chat", "draft"], queryFn: () => chatApi.draft(), staleTime: 0, gcTime: 0, enabled: !fromDraft, retry: false });
   // solo una lettura fatta in questo ingresso: una copia rimasta in cache può essere una bozza già consumata
-  const draftReady = fromRecap || chatDraft.isFetchedAfterMount;
+  const draftReady = fromDraft || chatDraft.isFetchedAfterMount;
 
   // una sola semina per montaggio, quando sono arrivate sia le preferenze sia la bozza: per ogni campo bozza, poi preferenze, poi predefinito
   useEffect(() => {
     const p = prefs.data;
     if (seeded || !(p || prefs.isError) || !draftReady) return;
     setSeeded(true);
-    const d = (chatDraft.isSuccess && !fromRecap ? chatDraft.data : undefined) ?? {};
+    const d = (chatDraft.isSuccess && !fromDraft ? chatDraft.data : undefined) ?? {};
     const ft = d.footballType ?? p?.footballType;
     if (ft) setType(ft as FootballType);
     const km = d.radiusKm ?? p?.radiusKm;
@@ -78,7 +86,7 @@ export function SearchForm() {
       const local = `${d.date}T${time}`;
       if (new Date(local).getTime() > Date.now()) setStartLocal(local);
     }
-  }, [prefs.data, prefs.isError, draftReady,chatDraft.isSuccess, chatDraft.data, fromRecap, seeded]);
+  }, [prefs.data, prefs.isError, draftReady,chatDraft.isSuccess, chatDraft.data, fromDraft, seeded]);
 
   // preferenze non leggibili: la casella vale quello che mostra (spenta), mai il predefinito nascosto del server
   useEffect(() => {
@@ -112,8 +120,6 @@ export function SearchForm() {
   }, [startLocal, type, radius, indoor, outdoor, price, auto, effectiveProfileId]);
   /** Anteprima: solo criteri e profilo (e modalità), così le scelte sulle strutture non la rifanno ripartire. */
   const previewRequest = useMemo(() => (base ? withoutStructures(base) : null), [base]);
-  /** Richiesta vera: con ordine e spunte di questa ricerca. */
-  const request = useMemo(() => (base ? withChoice(base, choice) : null), [base, choice]);
 
   const preview = useQuery({
     queryKey: ["preview", previewRequest],
@@ -137,30 +143,98 @@ export function SearchForm() {
     if (!preview.data) return null;
     return reconcile(choice ?? seedChoice(preview.data.fullOrder, preview.data.excludedStructureIds), preview.data.fullOrder);
   }, [preview.data, choice]);
+  const { byStructure: noticesByStructure } = useStructureNotices((candidates ?? []).map((c) => c.structureId));
   const items = useMemo<StructureListItem[]>(() => {
     if (!candidates || !current) return [];
     const byId = new Map(candidates.map((c) => [c.structureId, c]));
-    const shown = visibleStructures(current, candidates.map((c) => c.structureId));
-    return shown.map((v) => {
-      const c = byId.get(v.id)!;
-      const ft = preview.data?.criteria.footballType;
+    const ft = preview.data?.criteria.footballType;
+    const rows = visibleStructures(current, candidates.map((c) => c.structureId)).map((v) => ({ v, c: byId.get(v.id)! }));
+    // chiuse o non disponibili in quell'orario: in fondo, spente e ferme, con lo stato come sottotitolo; l'ordine fra loro resta quello di preferenza
+    const statusOf = (c: (typeof rows)[number]["c"]) =>
+      c.availability === "closed" ? (c.closedReason ? t("result.status.closedReason", { reason: c.closedReason }) : t("result.status.closed")) : c.availability === "unavailable" ? (c.unavailableReason ? t("result.status.unavailableReason", { reason: c.unavailableReason }) : t("result.status.unavailable")) : undefined;
+    return [...rows.filter(({ c }) => !c.availability), ...rows.filter(({ c }) => c.availability)].map(({ v, c }) => {
+      const status = statusOf(c);
       return {
         id: c.structureId,
         title: c.structureName,
         meta: [c.fieldIds.length === 1 ? t("structure.fields.one") : t("structure.fields.many", { n: c.fieldIds.length }), priceRange(c.minPriceCents, c.maxPriceCents)].join(" · "),
         ...(ft != null ? { visual: { footballType: ft, photoUrl: c.photoUrl } } : {}),
-        checked: v.checked,
+        checked: status ? false : v.checked,
+        ...(status ? { locked: true, status } : {}),
+        notices: relevantNotices(noticesByStructure[c.structureId], c.fieldIds),
       };
     });
-  }, [candidates, current, preview.data?.criteria.footballType, t]);
-  const noneSelected = items.length > 0 && !items.some((it) => it.checked);
+  }, [candidates, current, preview.data?.criteria.footballType, t, noticesByStructure]);
+  // l'indisponibilità si ricava dall'anteprima a ogni disegno: non entra mai nella scelta
+  const unavailableIds = useMemo(() => (candidates ?? []).filter((c) => c.availability).map((c) => c.structureId), [candidates]);
+  const openItems = items.filter((it) => !it.status);
+  const noneSelected = openItems.length > 0 && !openItems.some((it) => it.checked);
+  const someOff = openItems.some((it) => !it.checked);
+  const allUnavailable = items.length > 0 && openItems.length === 0;
+  /** Anteprima non ancora dei criteri mostrati (segnaposto della precedente o in arrivo): liste, esclusioni e verifiche non valgono. */
+  const previewStale = preview.isPlaceholderData || preview.isFetching;
+  // la richiesta vera: le strutture non disponibili si aggiungono alle esclusioni (che il server prende al posto di quelle del profilo), anche senza scelta fatta
+  const finalRequest = useMemo(() => {
+    if (!base) return null;
+    if (unavailableIds.length === 0 || !current) return withChoice(base, choice);
+    return withChoice(base, { order: current.order, excluded: new Set([...current.excluded, ...unavailableIds]) });
+  }, [base, choice, current, unavailableIds]);
 
-  const review = () => {
-    if (!request || !valid) return setDateError(true);
+  const create = async () => {
+    if (!finalRequest) return;
+    setBusy(true);
+    try {
+      const { search } = await api.player.createSearch(finalRequest);
+      clearDraft();
+      qc.setQueryData(["search", search.id], search);
+      void qc.invalidateQueries({ queryKey: ["search", "active"] });
+      navigate(`/prenota/ricerca/${search.id}`, { replace: true });
+    } catch (e) {
+      const code = e instanceof ApiError ? e.code : undefined;
+      if (code === "active_search_exists") setConflictId(errorBody<{ searchId?: string }>(e)?.searchId ?? null);
+      else if (code === "verification_required") completeVerifications();
+      else if (code === "no_eligible_fields") toast(t("form.noFields"));
+      else if (code === "unknown_profile") {
+        toast(t("profile.gone"));
+        setProfileId("");
+        setChoice(null);
+        void profilesQuery.refetch();
+      } else if (code === "start_not_aligned") toast(t("form.startNotAligned"));
+      else toast(t("err.generic"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Verifiche mancanti: la richiesta compilata resta nella bozza e a verifiche complete si torna al modulo. */
+  const completeVerifications = () => {
+    // nella bozza solo la scelta del giocatore: l'indisponibilità si ricalcola alla ripresa, non diventa un'esclusione
+    if (base) saveDraft({ request: withChoice(base, choice) });
+    else clearDraft();
+    markResume();
+    navigate("/account/verifiche");
+  };
+
+  /** Avvio della ricerca: qui (e solo qui) si chiede il permesso push, la prima volta (D4). */
+  const start = () => {
+    if (!finalRequest || !valid) return setDateError(true);
     if (auto === null) return; // la casella non ha ancora un valore: niente modalità decisa di nascosto
-    if (noneSelected) return;
-    saveDraft({ request });
-    navigate("/prenota/riepilogo");
+    if (!preview.data || previewStale || noneSelected || allUnavailable) return;
+    void ensurePushSubscription(vapid);
+    void create();
+  };
+
+  const replaceActive = async () => {
+    if (!conflictId) return;
+    setBusy(true);
+    try {
+      await api.player.cancelSearch(conflictId);
+      setConflictId(null);
+      await create();
+    } catch {
+      toast(t("err.generic"));
+      setBusy(false);
+    }
   };
   return (
     <PlayerFrame tabs={canBook ? <ChatFormTabs /> : undefined}>
@@ -234,18 +308,51 @@ export function SearchForm() {
         {preview.data && items.length > 0 && (
           <h2 className={styles.listTitle}>
             {t("search.structures.title")}
-            <InfoTip title={t("search.structures.title")}>{t("search.structures.hint")}</InfoTip>
+            <InfoTip title={t("search.structures.title")}>
+              {t("search.structures.hint")}
+              {someOff && ` ${t("search.recap.excludedStructuresNote")}`}
+            </InfoTip>
           </h2>
         )}
         <StructureList
           items={items}
-          onChange={(next) => current && setChoice(applyVisible(current, next.map((x) => ({ id: x.id, checked: x.checked }))))}
+          onChange={(next) => current && setChoice(applyVisible(current, next.filter((x) => !x.status).map((x) => ({ id: x.id, checked: x.checked }))))}
           labels={{ first: t("search.form.prima-preferenza-effettiva"), other: t("search.form.alternativa-ammessa"), excluded: t("search.structures.excluded") }}
         />
         {preview.data && items.length === 0 && <InfoNote>{t("form.noFields")}</InfoNote>}
-        {noneSelected && <InfoNote>{t("search.structures.noneSelected")}</InfoNote>}
+        {allUnavailable ? <InfoNote>{t("search.recap.allUnavailable")}</InfoNote> : noneSelected && <InfoNote>{t("search.structures.noneSelected")}</InfoNote>}
       </div>
-      <ActionButton onClick={review} disabled={auto === null || noneSelected}>{t("action.rivedi-la-richiesta")}</ActionButton>
+      {preview.data && !preview.data.verification.ok ? (
+        <ActionButton onClick={completeVerifications} disabled={previewStale}>{t("action.completa-le-verifiche")}</ActionButton>
+      ) : (
+        <ActionButton onClick={start} disabled={busy || auto === null || (valid && (!preview.data || previewStale || items.length === 0 || noneSelected || allUnavailable))}>
+          {t("search.recap.start")}
+        </ActionButton>
+      )}
+      <Dialog
+        open={conflictId !== null}
+        title={t("search.change.vuoi-cambiare-orario")}
+        onClose={() => setConflictId(null)}
+        actions={
+          <>
+            <ActionButton disabled={busy} onClick={() => void replaceActive()}>
+              {t("action.interrompi-e-prepara-nuova-richiesta")}
+            </ActionButton>
+            <ActionButton
+              variant="secondary"
+              onClick={() => {
+                const id = conflictId;
+                setConflictId(null);
+                if (id) navigate(`/prenota/ricerca/${id}`);
+              }}
+            >
+              {t("action.mantieni-la-ricerca-attuale")}
+            </ActionButton>
+          </>
+        }
+      >
+        <p>{t("search.change.la-nuova-richiesta-avra-un-nuovo-rie")}</p>
+      </Dialog>
     </PlayerFrame>
   );
 }

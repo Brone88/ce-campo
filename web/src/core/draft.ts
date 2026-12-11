@@ -1,5 +1,5 @@
 /**
- * Bozza della richiesta di ricerca tra «Scegli la tua partita» (UC04) e «Prima di partire» (UC03).
+ * Bozza della richiesta del modulo «Scegli la tua partita» (UC04) per il giro delle verifiche (D57): a verifiche complete il modulo riparte da qui.
  * Sta in sessionStorage solo per sopravvivere a un ricaricamento: se non è disponibile (finestra privata,
  * dati bloccati) l'app funziona comunque, la bozza vive in memoria.
  */
@@ -44,7 +44,7 @@ export function clearDraft(): void {
 /**
  * Due segni di sessione per il giro delle verifiche, con lo stesso schema della bozza
  * (sessionStorage in try/catch, altrimenti memoria).
- * - ripresa: la ricerca è stata interrotta da `verification_required`; a verifiche complete si torna al riepilogo;
+ * - ripresa: la ricerca è stata interrotta da `verification_required`; a verifiche complete si torna al modulo, che riparte dalla bozza;
  * - contesto: SPID parte da `/account/verifiche` ma il server rimanda sempre a `/verifiche`.
  */
 const RESUME_KEY = "cecampo.verifyResume";

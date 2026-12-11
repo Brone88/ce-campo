@@ -26,7 +26,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 ## UC 03 · Giocatore · Riepilogo e modalità
 
-- **Route PWA:** /prenota/riepilogo
+- **Route PWA:** solo chat (/prenota/riepilogo reindirizza a /prenota/modulo, D57)
 - **Regola:** 01 §2.2; D3
 - **Backend:** POST /api/searches/preview, POST /api/searches
 
@@ -37,7 +37,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 - **Route PWA:** /prenota/modulo
 - **Regola:** 01 §2
-- **Backend:** GET /api/catalog, POST /api/searches/preview
+- **Backend:** GET /api/catalog, POST /api/searches/preview, POST /api/searches
 
 - 01 / Scegli la tua partita
 

@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ToastProvider } from "../../components/Toast/Toast";
 import { StaticConfigProvider } from "../../config/ConfigProvider";
-import { loadDraft, saveDraft } from "../../core/draft";
+import { saveDraft } from "../../core/draft";
 import { testConfig } from "../../test/helpers";
 import { SearchForm } from "./SearchForm";
 
@@ -13,16 +13,18 @@ const prefsBody = { orderedStructureIds: [], excludedStructureIds: [], automatic
 function renderForm(environment?: "indoor" | "outdoor", prefs?: object) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) =>
-      prefs && String(url).includes("/api/me/prefs") ? new Response(JSON.stringify(prefs), { status: 200, headers: { "content-type": "application/json" } }) : new Response(JSON.stringify({ error: "not_found" }), { status: 404 }),
-    ),
+    vi.fn(async (url: string) => {
+      if (prefs && String(url).includes("/api/me/prefs")) return new Response(JSON.stringify(prefs), { status: 200, headers: { "content-type": "application/json" } });
+      if (String(url).includes("/searches/preview")) return new Response(JSON.stringify(previewOf([1, 2], null)), { status: 200 });
+      return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+    }),
   );
   saveDraft({ request: { startAt: "2099-10-30T19:00:00.000Z", footballType: 5, overrides: { mode: "manual" }, ...(environment ? { environment } : {}) } });
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <StaticConfigProvider config={testConfig()}>
         <ToastProvider>
-          <MemoryRouter initialEntries={[{ pathname: "/prenota/modulo", state: { fromRecap: true } }]}>
+          <MemoryRouter initialEntries={[{ pathname: "/prenota/modulo", state: { fromDraft: true } }]}>
             <SearchForm />
           </MemoryRouter>
         </ToastProvider>
@@ -31,9 +33,15 @@ function renderForm(environment?: "indoor" | "outdoor", prefs?: object) {
   );
 }
 const box = (name: string) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
-const submitted = () => {
-  fireEvent.click(screen.getByRole("button", { name: /Rivedi la richiesta/ }));
-  return loadDraft()?.request.environment;
+/** Avvia la ricerca e restituisce l'ambiente della richiesta mandata (il server finto risponde 404). */
+const submitted = async () => {
+  const start = await screen.findByRole("button", { name: "Avvia ricerca disponibilità" });
+  await waitFor(() => expect(start).toBeEnabled());
+  fireEvent.click(start);
+  const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+  await waitFor(() => expect(calls.some(([u]) => String(u).endsWith("/api/searches"))).toBe(true));
+  const post = calls.find(([u]) => String(u).endsWith("/api/searches"))!;
+  return (JSON.parse(String(post[1].body)) as { environment?: string | null }).environment ?? null;
 };
 
 afterEach(() => {
@@ -42,7 +50,7 @@ afterEach(() => {
 });
 
 describe("SearchForm: Indoor e Outdoor", () => {
-  test("di default sono spuntate entrambe e vale nessun filtro", () => {
+  test("di default sono spuntate entrambe e vale nessun filtro", async () => {
     renderForm();
     expect(box("Indoor").checked).toBe(true);
     expect(box("Outdoor").checked).toBe(true);
@@ -51,33 +59,33 @@ describe("SearchForm: Indoor e Outdoor", () => {
     expect(screen.getByLabelText("Prezzo massimo")).toBeInTheDocument();
     expect(screen.getByLabelText("Tipologia di campi")).toBeInTheDocument();
     expect(screen.queryByLabelText("Ambiente e budget")).toBeNull();
-    expect(submitted()).toBeNull();
+    expect(await submitted()).toBeNull();
   });
 
-  test("spegnendone una resta solo l'altra, che non si può spegnere", () => {
+  test("spegnendone una resta solo l'altra, che non si può spegnere", async () => {
     renderForm();
     fireEvent.click(box("Indoor"));
     expect(box("Outdoor").checked).toBe(true);
     expect(box("Outdoor").disabled).toBe(true);
     expect(box("Indoor").disabled).toBe(false);
-    expect(submitted()).toBe("outdoor");
+    expect(await submitted()).toBe("outdoor");
     fireEvent.click(box("Indoor"));
     expect(box("Outdoor").disabled).toBe(false);
   });
 
-  test("con Outdoor spenta vale indoor", () => {
+  test("con Outdoor spenta vale indoor", async () => {
     renderForm();
     fireEvent.click(box("Outdoor"));
     expect(box("Indoor").disabled).toBe(true);
-    expect(submitted()).toBe("indoor");
+    expect(await submitted()).toBe("indoor");
   });
 
-  test("una bozza con l'ambiente spunta solo quella casella", () => {
+  test("una bozza con l'ambiente spunta solo quella casella", async () => {
     renderForm("indoor");
     expect(box("Indoor").checked).toBe(true);
     expect(box("Outdoor").checked).toBe(false);
     expect(box("Indoor").disabled).toBe(true);
-    expect(submitted()).toBe("indoor");
+    expect(await submitted()).toBe("indoor");
   });
 
   test("le preferenze salvate con un ambiente non lo spuntano: vale solo la scelta della ricerca", async () => {
@@ -86,7 +94,7 @@ describe("SearchForm: Indoor e Outdoor", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(box("Indoor").checked).toBe(true);
     expect(box("Outdoor").checked).toBe(true);
-    expect(submitted()).toBeNull();
+    expect(await submitted()).toBeNull();
   });
 });
 
@@ -132,7 +140,7 @@ function mountForm() {
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <StaticConfigProvider config={testConfig()}>
         <ToastProvider>
-          <MemoryRouter initialEntries={[{ pathname: "/prenota/modulo", state: { fromRecap: true } }]}>
+          <MemoryRouter initialEntries={[{ pathname: "/prenota/modulo", state: { fromDraft: true } }]}>
             <SearchForm />
           </MemoryRouter>
         </ToastProvider>
@@ -166,7 +174,7 @@ describe("SearchForm: profilo di strutture", () => {
     expect(previewBodies(fn).every((b) => b.overrides?.profileId === undefined)).toBe(true);
   });
 
-  test("scegliendo un profilo l'anteprima porta profileId e la lista riparte dal suo ordine; la bozza lo conserva", async () => {
+  test("scegliendo un profilo l'anteprima porta profileId e la lista riparte dal suo ordine; la ricerca lo porta", async () => {
     const fn = stubProfiles([{ id: pidA, name: "Calcetto" }]);
     mountForm();
     expect(await screen.findByText("Struttura 1")).toBeInTheDocument();
@@ -175,8 +183,11 @@ describe("SearchForm: profilo di strutture", () => {
     fireEvent.change(select, { target: { value: pidA } });
     await waitFor(() => expect(previewBodies(fn).some((b) => b.overrides?.profileId === pidA)).toBe(true));
     await waitFor(() => expect(screen.getAllByText(/^Struttura \d$/).map((e) => e.textContent)).toEqual(["Struttura 2", "Struttura 1"]));
-    fireEvent.click(screen.getByRole("button", { name: /Rivedi la richiesta/ }));
-    expect(loadDraft()?.request.overrides?.profileId).toBe(pidA);
+    fireEvent.click(await screen.findByRole("button", { name: "Avvia ricerca disponibilità" }));
+    const calls = fn.mock.calls;
+    await waitFor(() => expect(calls.some(([u]) => String(u).endsWith("/api/searches"))).toBe(true));
+    const post = calls.find(([u]) => String(u).endsWith("/api/searches"))!;
+    expect(JSON.parse(String(post[1]!.body)).overrides.profileId).toBe(pidA);
   });
 
   test("una bozza che nomina un profilo lo preseleziona; se non esiste più si torna al personale", async () => {
@@ -186,7 +197,7 @@ describe("SearchForm: profilo di strutture", () => {
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <StaticConfigProvider config={testConfig()}>
           <ToastProvider>
-            <MemoryRouter initialEntries={[{ pathname: "/prenota/modulo", state: { fromRecap: true } }]}>{ui}</MemoryRouter>
+            <MemoryRouter initialEntries={[{ pathname: "/prenota/modulo", state: { fromDraft: true } }]}>{ui}</MemoryRouter>
           </ToastProvider>
         </StaticConfigProvider>
       </QueryClientProvider>

@@ -92,12 +92,12 @@ export const app = {
   "prefs.structureExcludedNote": "Una struttura esclusa non verrà contattata né prenotata, anche se è libera.", // TODO(copy:app): le preferenze sono per struttura
   "search.form.autoBooking": "Prenotazione automatica", // TODO(copy:app)
   "search.recap.start": "Avvia ricerca disponibilità", // TODO(copy:app)
-  "search.recap.excludedStructuresNote": "Sono escluse le strutture che hai disattivato. I prezzi sono quelli autorizzati.", // TODO(copy:app): le preferenze sono per struttura
+  "search.recap.excludedStructuresNote": "Le strutture senza spunta non verranno contattate.", // TODO(copy:app) — #128
   // Lista delle strutture per singola ricerca (Trello #77): testi approvati dall'utente il 20/11
   "search.structures.title": "Strutture", // TODO(copy:app)
   "search.structures.excluded": "Esclusa", // TODO(copy:app)
   "search.structures.noneSelected": "Seleziona almeno una struttura per avviare la ricerca.", // TODO(copy:app)
-  "search.recap.allUnavailable": "Nessuna struttura è disponibile in questo orario. Con «Modifica» scegli un altro giorno o un'altra ora.", // TODO(copy:app)
+  "search.recap.allUnavailable": "Nessuna struttura è disponibile in questo orario. Scegli un altro giorno o un'altra ora.", // TODO(copy:app) — #128
   "search.structures.allUnavailable": "Nessuna struttura è disponibile in questo orario.", // TODO(copy:app)
   "search.structures.hint": "Scegli con la spunta le strutture da contattare e mettile in ordine.", // TODO(copy:app)
   "structures.moveUp": "Sposta su {name}", // TODO(copy:app)
@@ -107,9 +107,6 @@ export const app = {
   "prefs.structureExcluded": "Esclusa", // TODO(copy:app)
   "prefs.structureMeta": "{types} · {state}", // TODO(copy:app)
   "prefs.structureMetaKm": "{types} · {state} · {km} km", // TODO(copy:app)
-
-  // Riepilogo (UC03)
-  "recap.summary": "{when} · Calcetto {n} · {min} minuti · raggio {km} km", // TODO(copy:app)
 
   // Ricerca in corso
   "progress.meta": "{mode} · {when}", // TODO(copy:app)

@@ -178,7 +178,7 @@ Sotto l'elenco: campo «Codice» (`— — — — — —`) e il messaggio «Co
 e porta a `/prenota`: email e identità si possono completare dopo, e vengono richieste quando si prenota (il gate
 del §2.3 resta invariato). Dall'account (`/account/verifiche`, con il menu) l'elenco dei tre passi non ha «Salta» e
 non mostra mai lo Stato 3 (F10 in `docs/00-decisioni.md`). Se la ricerca è stata interrotta da `verification_required`,
-a verifiche complete si torna al riepilogo.
+a verifiche complete si torna al modulo compilato.
 
 **UC26 · Stato 3 · «Sei pronto a prenotare.»**
 Testo: «Email, telefono e identità verificati. Racconta a Oriett…» → «Racconta a {agentName}…» (troncato;

@@ -29,7 +29,7 @@ function meWith(v: { email: boolean; phone: boolean; identity: boolean }): MeRes
 
 function Where() {
   const l = useLocation();
-  return <div data-testid="where">{l.pathname + l.search}</div>;
+  return <div data-testid="where" data-state={JSON.stringify(l.state ?? null)}>{l.pathname + l.search}</div>;
 }
 
 /** Le due route sotto un layout comune (come RequireAccess in App.tsx); senza le key di routes.tsx, così il componente
@@ -179,12 +179,13 @@ describe("Verify: ritorno da SPID", () => {
 describe("Verify: ripresa della prenotazione", () => {
   const draft = { request: { startAt: "2030-01-01T20:00:00.000Z", footballType: 5, radiusKm: 10, environment: null, maxPriceCents: null } } as Parameters<typeof saveDraft>[0];
 
-  test("canBook, segno di ripresa e bozza portano al riepilogo", () => {
+  test("canBook, segno di ripresa e bozza portano al modulo compilato", () => {
     me = meWith({ email: true, phone: true, identity: true });
     saveDraft(draft);
     markResume();
     renderVerify("/account/verifiche");
-    expect(where()).toBe("/prenota/riepilogo");
+    expect(where()).toBe("/prenota/modulo");
+    expect(JSON.parse(screen.getByTestId("where").getAttribute("data-state")!)).toEqual({ fromDraft: true });
   });
 
   test("senza il segno di ripresa nessun reindirizzamento", () => {

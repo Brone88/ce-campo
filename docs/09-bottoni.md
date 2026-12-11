@@ -442,19 +442,18 @@ Nell'app la taglia è `md` (predefinita, non si scrive). `primary` di oggi resta
 | `pages/player/Recover.tsx` | 77, 105 | `tertiary` · md |
 | `pages/player/Register.tsx` | 66 | `primary` · md |
 | `pages/player/Register.tsx` | 70 | `tertiary` · md |
-| `pages/player/SearchForm.tsx` | 184 | `primary` · md |
+| `pages/player/SearchForm.tsx` | 322, 324, 334 | `primary` · md |
+| `pages/player/SearchForm.tsx` | 337 | `secondary` · md |
 | `pages/player/SearchProgress.tsx` | 95, 117, 136, 160 | `primary` · md |
 | `pages/player/SearchProgress.tsx` | 98, 118, 163 | `secondary` · md |
 | `pages/player/SearchProgress.tsx` | 151 | `tertiary` · md |
-| `pages/player/SearchRecap.tsx` | 158, 160, 175 | `primary` · md |
-| `pages/player/SearchRecap.tsx` | 164, 178 | `secondary` · md |
 | `pages/player/Verify.tsx` | 94, 102, 194, 220 | `primary` · md |
 | `pages/player/Verify.tsx` | 97, 175, 226 | `tertiary` · md |
 
-Totale: `primary` 72 (55 `md`, 17 `sm`), `secondary` 15 (`md`), `tertiary` 62 (47 `md`, 15 `sm`),
+Totale: `primary` 71 (54 `md`, 17 `sm`), `secondary` 14 (`md`), `tertiary` 62 (47 `md`, 15 `sm`),
 `primary danger` 1, `secondary danger` 1, `radio` 4, dal dato 1.
 
-I 15 `secondary` e i casi particolari, uno per uno:
+I 14 `secondary` e i casi particolari, uno per uno:
 
 | Uso | Oggi | Diventa | Perché |
 |---|---|---|---|
@@ -465,8 +464,7 @@ I 15 `secondary` e i casi particolari, uno per uno:
 | `gestore/CheckAnswer.tsx:300` «No, occupato» | `secondary` | `secondary` | `137:2867`: tenue accanto a «Sì, libero» |
 | `player/SearchProgress.tsx:98` «No, continua» | `secondary` | `secondary` | coppia sì/no (regola 2) |
 | `player/SearchProgress.tsx:118` · `player/BookingDetail.tsx:118` «Organizza un’altra partita» | `secondary` | `secondary` | seconda azione accanto alla principale |
-| `player/SearchProgress.tsx:163` · `player/SearchRecap.tsx:178` «Mantieni la ricerca attuale» | `secondary` | `secondary` | come «Mantieni account» |
-| `player/SearchRecap.tsx:164` «Modifica» | `secondary` | `secondary` | seconda azione accanto ad «Avvia» |
+| `player/SearchProgress.tsx:163` · `player/SearchForm.tsx:337` «Mantieni la ricerca attuale» | `secondary` | `secondary` | come «Mantieni account» |
 | `player/BookingDetail.tsx:102` «Annulla la prenotazione» | `secondary` | `secondary` | l'altra scelta rispetto ad «Autorizza questa alternativa»: è un'azione, non un «annulla» di modulo |
 | `player/Login.tsx:94` «Continua con Google» | `secondary` | `secondary` | secondo modo di accedere |
 | `gestore/Calendar.tsx:243` «Registra occupazione esterna» | `secondary` | `secondary` | seconda azione sulla selezione, accanto a «Segna disponibile» |

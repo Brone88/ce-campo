@@ -161,8 +161,7 @@ Le chiavi di `generated.ts` non si cancellano: semplicemente non vengono più le
 
 - Non più lette dopo il ticket: `composer.send`, `ui.close`, `prefs.upGlyph`, `prefs.downGlyph`, `gestore.prev`,
   `gestore.next`, `calendar.selectedGlyph` (in `core.ts` / `app.ts`: si possono togliere), e `gestore.home.x-3`
-  (di `generated.ts`: resta nel file). `action.modifica` esce da `gestore/Fields.tsx` ma resta in uso in
-  `player/SearchRecap.tsx`.
+  (di `generated.ts`: resta nel file). `action.modifica` esce da `gestore/Fields.tsx` e, con D57, da `player/SearchRecap.tsx` (eliminato).
 - Già oggi non lette, nessuna azione: `chat.x`, `gestore.home.x` («•» è il puntino del marchio accanto alla «o»), `delegation.multi.x` / `x-2` (chiavi di copy rimaste con il vecchio nome), `gestore.structure.x-2`, `gestore.channels.x-2`,
   `gestore.calendar.x` / `x-2`, `action.automatica` / `action.scelta-manuale`.
 
