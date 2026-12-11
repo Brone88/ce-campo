@@ -228,6 +228,7 @@ export const app = {
   "gestore.trial.progress": "Tempo di prova trascorso", // TODO(copy:app)
   "gestore.checks.failed": "Risposta non registrata. Riprova.", // TODO(copy:app)
   "gestore.checks.whichField": "Quale campo è libero?", // TODO(copy:app)
+  "gestore.checks.back": "Indietro", // TODO(copy:app)
   "gestore.checks.confirmField": "Conferma", // TODO(copy:app)
   "gestore.checks.fieldTaken": "Quel campo non è più disponibile.", // TODO(copy:app)
   "gestore.checks.stale": "La verifica è già stata chiusa.", // TODO(copy:app)

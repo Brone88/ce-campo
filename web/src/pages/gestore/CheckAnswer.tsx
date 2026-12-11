@@ -79,8 +79,9 @@ const lostResponse = (e: unknown) => !(e instanceof ApiError) || e.status >= 500
 /**
  * UC13–UC15: una domanda anonima per slot. «No, occupato» apre l'intervallo occupato e il motivo.
  * Non naviga e non mostra l'esito: lo passa a `onOutcome` (il dialog si chiude prima del toast, che altrimenti resterebbe coperto).
- * `question` («Il campo è libero?…») sta sopra la domanda e la scelta del campo, non più nel passo «No», dove non c'entra: lo scrive il chiamante, che ha il nome dell'agente.
- * Un «sì» con più campi del formato (o una verifica che l'ha già ricevuto) chiede quale campo è libero.
+ * `question` («Il campo è libero?…») sta solo sopra la domanda iniziale Sì/No: lo scrive il chiamante, che ha il nome dell'agente.
+ * Un «sì» con più campi del formato (o una verifica che l'ha già ricevuto) apre il passo «Quale campo è libero?», con il suo titolo e «Indietro» alla domanda iniziale.
+ * Un «No» dato dopo il «sì» visto qui lo ritira (senza `ifUnanswered`); su una verifica ancora senza «sì» resta `ifUnanswered`.
  * Una risposta finale già registrata (`duplicate`) non è un successo, salvo il recupero di una risposta persa dello stesso invio.
  * `inline` (dettaglio nel dialog): i toast di errore finirebbero dietro il dialog, quindi l'errore sta sopra il pulsante.
  */
@@ -89,19 +90,25 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
   const toast = useToast();
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  // il fuoco segue il passo: entrando in «No» va al titolo, con «Annulla» torna su «No, occupato» (solo al cambio di passo, anche sotto StrictMode)
+  const [choices, setChoices] = useState<Choice[] | null>(() => (check.yesAt ? check.candidates.filter((k) => k.wanted && !k.dropped) : null));
+  const [step, setStep] = useState<"ask" | "field" | "busy">(check.yesAt && choices?.length ? "field" : "ask");
+  // il fuoco segue il passo: entrando in «No» va al titolo, con «Annulla» torna su «No, occupato», con «Indietro» su «Sì, libero», entrando nella scelta del campo va al suo titolo (solo al cambio di passo, anche sotto StrictMode)
   const noTitle = useRef<HTMLHeadingElement>(null);
   const noButton = useRef<HTMLButtonElement>(null);
-  const prevBusy = useRef(busy);
+  const yesButton = useRef<HTMLButtonElement>(null);
+  const fieldTitle = useRef<HTMLHeadingElement>(null);
+  const prevStep = useRef(step);
   useEffect(() => {
-    if (prevBusy.current === busy) return;
-    prevBusy.current = busy;
-    (busy ? noTitle : noButton).current?.focus();
-  }, [busy]);
+    const prev = prevStep.current;
+    if (prev === step) return;
+    prevStep.current = step;
+    if (step === "busy") noTitle.current?.focus();
+    else if (step === "field" && prev === "ask") fieldTitle.current?.focus();
+    else if (step === "ask" && prev === "busy") noButton.current?.focus();
+    else if (step === "ask" && prev === "field") yesButton.current?.focus();
+  }, [step]);
   const [from, setFrom] = useState(() => isoToLocal(check.startAt));
   const [to, setTo] = useState(() => isoToLocal(check.endAt));
-  const [choices, setChoices] = useState<Choice[] | null>(() => (check.yesAt ? check.candidates.filter((k) => k.wanted && !k.dropped) : null));
   const [fieldId, setFieldId] = useState<string | null>(null);
   const [reason, setReason] = useState<(typeof REASONS)[number]["value"]>("external");
   // la nota vale con Chiusura e con Altro: la leggono i giocatori che cercano quell'orario («Chiuso · …» o «Non disponibile · …»);
@@ -204,6 +211,7 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
         if (alive.current) {
           setChoices(choicesIn(r) ?? null);
           setFieldId(null);
+          setStep("field");
         }
         return;
       }
@@ -221,6 +229,7 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
         if (alive.current) {
           setChoices(again);
           setFieldId(null);
+          setStep("field");
         }
         fail(t("gestore.checks.fieldTaken"));
         return;
@@ -247,6 +256,8 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
   // vale anche se il componente si rimonta durante l'invio (dialog ↔ card a 1024px): niente seconda risposta
   const sending = useIsMutating({ mutationKey: checkAnswerKey(check.id) }) > 0 || answer.isPending;
 
+  // il «sì» c'è già (dato da qui o ricevuto prima): il «No» lo ritira, quindi senza `ifUnanswered`
+  const yesGiven = !!check.yesAt || choices != null;
   const ask = <p className={g.cardText}>{question}</p>;
   if (check.yesAt && !choices?.length) return (
     <>
@@ -254,12 +265,11 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
       <p className={g.muted}>{t("gestore.checks.stale")}</p>
     </>
   );
-  if (choices?.length) {
+  if (step === "field" && choices?.length) {
     return (
       <>
-        {ask}
+        <h3 ref={fieldTitle} tabIndex={-1} className={g.cardTitle}>{t("gestore.checks.whichField")}</h3>
         <div className={`${g.stack} ${g.actions}`}>
-          <p className={g.cardTitle}>{t("gestore.checks.whichField")}</p>
           <div role="radiogroup" className={g.stack}>
             {choices.map((c) => (
               <ActionButton variant="radio" key={c.fieldId} selected={fieldId === c.fieldId} onClick={act(() => setFieldId(c.fieldId))}>
@@ -271,20 +281,23 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
           <ActionButton disabled={sending || !fieldId} onClick={act(() => fieldId && answer.mutate({ answer: "yes", fieldId }))}>
             {t("gestore.checks.confirmField")}
           </ActionButton>
+          <ActionButton variant="tertiary" disabled={sending} onClick={act(() => { setError(null); setFieldId(null); setStep("ask"); })}>
+            {t("gestore.checks.back")}
+          </ActionButton>
         </div>
       </>
     );
   }
-  if (!busy) {
+  if (step === "ask") {
     return (
       <>
         {ask}
         <div className={`${g.pair} ${g.actions}`}>
           {errorLine(g.pairWide)}
-          <ActionButton disabled={sending} onClick={act(() => answer.mutate({ answer: "yes" }))}>
+          <ActionButton ref={yesButton} disabled={sending} onClick={act(() => { if (choices?.length) { setError(null); setStep("field"); } else answer.mutate({ answer: "yes" }); })}>
             {t("action.si-libero")}
           </ActionButton>
-          <ActionButton ref={noButton} variant="secondary" disabled={sending} onClick={act(() => { setError(null); setBusy(true); })}>
+          <ActionButton ref={noButton} variant="secondary" disabled={sending} onClick={act(() => { setError(null); setStep("busy"); })}>
             {t("action.no-occupato")}
           </ActionButton>
         </div>
@@ -299,7 +312,7 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
     setNote("");
     clearFree();
     setError(null);
-    setBusy(false);
+    setStep("ask");
   };
   return (
     <>
@@ -364,7 +377,7 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
         <ActionButton
           disabled={sending || invalid || freeBlocked}
           onClick={act(() =>
-            answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason, ...(withNote && note.trim() ? { note: note.trim() } : {}), ...(freeSlot ? { freeSlot } : {}), ifUnanswered: true, ifUnbooked: true }),
+            answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason, ...(withNote && note.trim() ? { note: note.trim() } : {}), ...(freeSlot ? { freeSlot } : {}), ...(yesGiven ? {} : { ifUnanswered: true }), ifUnbooked: true }),
           )}
         >
           {t("action.registra-indisponibilita")}

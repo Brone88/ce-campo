@@ -399,10 +399,10 @@ Nell'app la taglia è `md` (predefinita, non si scrive). `primary` di oggi resta
 | `pages/gestore/Calendar.tsx` | 243 | `secondary` · md |
 | `pages/gestore/Channels.tsx` | 126, 133, 213, 228, 236 | `tertiary` · md |
 | `pages/gestore/Channels.tsx` | 149, 209 | `primary` · md |
-| `pages/gestore/CheckAnswer.tsx` | 265, 317, 348, 352 | `radio` · md |
-| `pages/gestore/CheckAnswer.tsx` | 271, 284, 364 | `primary` · md |
-| `pages/gestore/CheckAnswer.tsx` | 287 | `secondary` · md |
-| `pages/gestore/CheckAnswer.tsx` | 329, 372 | `tertiary` · md |
+| `pages/gestore/CheckAnswer.tsx` | 275, 330, 361, 365 | `radio` · md |
+| `pages/gestore/CheckAnswer.tsx` | 281, 297, 377 | `primary` · md |
+| `pages/gestore/CheckAnswer.tsx` | 300 | `secondary` · md |
+| `pages/gestore/CheckAnswer.tsx` | 284, 342, 385 | `tertiary` · md |
 | `pages/gestore/OpenSlots.tsx` | 114 | `primary` · md |
 | `pages/gestore/OpenSlots.tsx` | 117 | `tertiary` · md |
 | `pages/gestore/DevicePush.tsx` | 114 | `primary` · md |
@@ -462,7 +462,7 @@ I 15 `secondary` e i casi particolari, uno per uno:
 | `AccountDeletion.tsx:49` «Mantieni account» | `tertiary` | `secondary` | `124:3087`: tenue accanto al rosso |
 | `AccountDeletion.tsx:52` «Conferma eliminazione» | `danger` | `primary` + `danger` | `124:3089`: pieno rosso |
 | `AccountDeletion.tsx:91` «Esci» | `secondary` | `secondary` | sta al posto di «Torna all’account demo» (F11), che in `124:3096` è tenue |
-| `gestore/CheckAnswer.tsx:287` «No, occupato» | `secondary` | `secondary` | `137:2867`: tenue accanto a «Sì, libero» |
+| `gestore/CheckAnswer.tsx:300` «No, occupato» | `secondary` | `secondary` | `137:2867`: tenue accanto a «Sì, libero» |
 | `player/SearchProgress.tsx:98` «No, continua» | `secondary` | `secondary` | coppia sì/no (regola 2) |
 | `player/SearchProgress.tsx:118` · `player/BookingDetail.tsx:118` «Organizza un’altra partita» | `secondary` | `secondary` | seconda azione accanto alla principale |
 | `player/SearchProgress.tsx:163` · `player/SearchRecap.tsx:178` «Mantieni la ricerca attuale» | `secondary` | `secondary` | come «Mantieni account» |
