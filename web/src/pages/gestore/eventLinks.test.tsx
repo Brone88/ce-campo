@@ -140,20 +140,18 @@ describe("dettaglio evento: «Torna al calendario»", () => {
     expect(screen.getByRole("link", { name: BACK })).toHaveAttribute("href", `/gestore/calendario?campo=${FIELD}&giorno=2026-11-12`);
   });
 
-  test("dopo la liberazione niente link, e «Apri calendario» va allo stesso indirizzo (anche se l'evento non c'è più)", async () => {
+  test("dopo la liberazione si torna al Calendario dello stesso indirizzo con l'esito in un toast", async () => {
     const ev = eventAt("2026-11-12");
     let deleted = false;
     const f = stubFetch(gestoreApi({ events: () => (deleted ? [] : [ev]), extra: (url, init) => (init?.method === "DELETE" && url.includes("/external-events/") ? ((deleted = true), { status: "applied" }) : undefined) }));
     renderAt(detail(ev), `/gestore/eventi/${ev.id}?campo=${FIELD}&giorno=2026-11-12`);
     fireEvent.click(await screen.findByRole("button", { name: "Gestisci disdetta" }));
     fireEvent.click(screen.getByRole("button", { name: "Libera questo evento" }));
-    expect(await screen.findByText("Il calendario è già aggiornato.")).toBeInTheDocument();
     // senza `openedSlots` nessuno slot è tornato aperto
-    expect(screen.getByRole("heading", { name: "Evento liberato" })).toBeInTheDocument();
+    expect(await screen.findByText("Evento liberato")).toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent(`/gestore/calendario?campo=${FIELD}&giorno=2026-11-12`);
     const del = f.mock.calls.find(([, i]) => (i as RequestInit | undefined)?.method === "DELETE")!;
     expect(String(del[0]).endsWith(`/external-events/${ev.id}?open=1`)).toBe(true);
-    expect(screen.queryByRole("link", { name: BACK })).toBeNull();
-    expect(screen.getByRole("link", { name: "Apri calendario" })).toHaveAttribute("href", `/gestore/calendario?campo=${FIELD}&giorno=2026-11-12`);
   });
 
   test("il giorno si mantiene quando si segue il nuovo id dopo una modifica", async () => {

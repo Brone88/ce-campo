@@ -262,19 +262,19 @@ describe("dettaglio di una occorrenza di ricorrenza", () => {
     expect(screen.getByRole("radio", { name: "Solo questa" })).toBeChecked();
     expect(screen.getByText("Le occorrenze già passate restano nel calendario.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Libera questo evento" }));
-    expect(await screen.findByRole("heading", { name: "Evento liberato" })).toBeInTheDocument();
+    expect(await screen.findByText("Evento liberato")).toBeInTheDocument();
     const del = f.mock.calls.find(([, i]) => (i as RequestInit | undefined)?.method === "DELETE")!;
     expect(String(del[0]).endsWith(`/external-events/${ev.id}?open=1`)).toBe(true);
   });
 
-  test("«Da questa in poi»: bottone «Libera da questa in poi», series=from e titolo «Occorrenze liberate»", async () => {
+  test("«Da questa in poi»: bottone «Libera da questa in poi», series=from e toast «Occorrenze liberate»", async () => {
     const ev = eventAt();
     const f = detail(ev, (url, init) => (init?.method === "DELETE" ? { status: "applied", released: 3 } : undefined));
     open(ev);
     fireEvent.click(await screen.findByRole("button", { name: "Gestisci disdetta" }));
     fireEvent.click(screen.getByRole("radio", { name: "Da questa in poi" }));
     fireEvent.click(screen.getByRole("button", { name: "Libera da questa in poi" }));
-    expect(await screen.findByRole("heading", { name: "Occorrenze liberate" })).toBeInTheDocument();
+    expect(await screen.findByText("Occorrenze liberate")).toBeInTheDocument();
     const del = f.mock.calls.find(([, i]) => (i as RequestInit | undefined)?.method === "DELETE")!;
     expect(String(del[0])).toContain("series=from");
   });
@@ -296,7 +296,7 @@ describe("dettaglio di una occorrenza di ricorrenza", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("radio", { name: "Da questa in poi" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Rendi disponibile da questa in poi" }));
-    expect(await screen.findByRole("heading", { name: "Occorrenze di nuovo disponibili" })).toBeInTheDocument();
+    expect(await screen.findByText("Occorrenze di nuovo disponibili")).toBeInTheDocument();
     const del = f.mock.calls.find(([, i]) => (i as RequestInit | undefined)?.method === "DELETE")!;
     expect(String(del[0])).toContain("series=from");
   });

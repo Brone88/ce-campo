@@ -191,11 +191,11 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 - **Backend:** DELETE /api/gestore/external-events/:id (per una ricorrenza anche `?series=from`, UC 33, D48)
 
 - 01 / Una disdetta, un nuovo spazio.
-- 02 / Campo di nuovo disponibile
+- 02 / Ritorno al Calendario con il toast «Campo di nuovo disponibile»
 
 ## UC 20 · Gestore · Prenotazione e origine
 
-- **Route PWA:** /gestore/prenotazioni/:id, /gestore/eventi/:id; in alto «Torna al calendario», che nel dettaglio evento dopo una liberazione o riapertura è sostituito da «Apri calendario»
+- **Route PWA:** /gestore/prenotazioni/:id, /gestore/eventi/:id; in alto «Torna al calendario»; nel dettaglio evento una liberazione o riapertura riporta direttamente al Calendario con l'esito in un toast
 - **Regola:** 03 §3–4
 - **Backend:** GET /api/gestore/bookings/:id
 

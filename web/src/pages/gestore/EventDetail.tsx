@@ -60,9 +60,6 @@ export function GestoreEventDetail() {
   const [releasing, setReleasing] = useState(false);
   const [reopeningField, setReopeningField] = useState(false);
   const [reopeningStructure, setReopeningStructure] = useState(false);
-  // il tipo si fissa al momento della riapertura: dopo il refetch l'evento non c'è più
-  // con l'indirizzo del Calendario di quel momento: campo e giorno servono anche quando l'evento non c'è più
-  const [freed, setFreed] = useState<{ kind: "closed" | "busy"; href: string; opened: number; series: boolean } | null>(null);
   // eventi di una ricorrenza: si libera solo questa occorrenza o questa e le successive
   const [seriesScope, setSeriesScope] = useState<"one" | "from">("one");
   const [from, setFrom] = useState("");
@@ -80,8 +77,12 @@ export function GestoreEventDetail() {
     // liberare o togliere una chiusura rende Aperti gli slot liberati per intero: il server lo fa con `open`
     mutationFn: () => api.gestore.deleteExternalEvent(id, { open: true, ...(found?.event.seriesId && seriesScope === "from" ? { series: "from" as const } : {}) }),
     onSuccess: (r) => {
-      setFreed({ kind: found?.event.kind === "closed" ? "closed" : "busy", href: backHref, opened: r.openedSlots ?? 0, series: !!found?.event.seriesId && seriesScope === "from" });
+      // l'evento non c'è più: si torna al Calendario (campo e giorno di questo momento) con l'esito in un toast
+      const series = !!found?.event.seriesId && seriesScope === "from";
+      const wasClosed = found?.event.kind === "closed";
       refresh();
+      navigate(backHref, { replace: true });
+      toast(series ? t(wasClosed ? "gestore.series.reopened" : "gestore.series.released") : wasClosed ? t("gestore.closed.reopened") : t((r.openedSlots ?? 0) > 0 ? "gestore.release.campo-di-nuovo-libero" : "gestore.release.evento-liberato"));
     },
     onError: () => toast(t("err.generic")),
   });
@@ -104,18 +105,6 @@ export function GestoreEventDetail() {
       toast(t("err.generic"));
     },
   });
-
-  if (freed) {
-    return (
-      <GestoreFrame>
-        <h1 className={page.title}>{freed.series ? t(freed.kind === "closed" ? "gestore.series.reopened" : "gestore.series.released") : freed.kind === "closed" ? t("gestore.closed.reopened") : t(freed.opened > 0 ? "gestore.release.campo-di-nuovo-libero" : "gestore.release.evento-liberato")}</h1>
-        <div className={g.stack}>
-          <InfoNote>{t("gestore.release.il-calendario-e-gia-aggiornato")}</InfoNote>
-          <ActionButton to={freed.href}>{t("action.apri-calendario")}</ActionButton>
-        </div>
-      </GestoreFrame>
-    );
-  }
 
   if (!found) {
     return (
@@ -275,7 +264,7 @@ export function GestoreEventDetail() {
           seriesId={event.seriesId}
           tz={tz}
           onClose={() => setReopeningStructure(false)}
-          onDone={() => navigate(calendarHref({ campo: field.id, giorno: a.date }))}
+          onDone={() => navigate(calendarHref({ campo: field.id, giorno: a.date }), { replace: true })}
         />
       )}
       {editing && (

@@ -2461,7 +2461,7 @@ describe("chiusura della struttura (Trello #82)", () => {
     expect(screen.getByRole("link", { name: "Visualizza" })).toHaveAttribute("href", expect.stringContaining(`/gestore/eventi/${ev.id}`));
   });
 
-  test("cella chiusa di un solo campo → dettaglio «Campo chiuso» → «Rendi disponibile il campo» → DELETE → «Campo di nuovo disponibile»", async () => {
+  test("cella chiusa di un solo campo → dettaglio «Campo chiuso» → «Rendi disponibile il campo» → DELETE → Calendario con toast «Campo di nuovo disponibile»", async () => {
     const { GestoreEventDetail } = await import("./EventDetail");
     const ev = eventAt("2026-11-12", { note: "Manutenzione del fondo" });
     let deleted = false;
@@ -2488,8 +2488,8 @@ describe("chiusura della struttura (Trello #82)", () => {
     expect(within(dialog).getByText("Le prenotazioni annullate non tornano: i giocatori sono già stati avvisati.")).toBeInTheDocument();
     expect(within(dialog).getByText(OPEN_WARNING)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Rendi disponibile il campo" }));
-    expect(await screen.findByRole("heading", { name: "Campo di nuovo disponibile" })).toBeInTheDocument();
-    expect(screen.getByText("Il calendario è già aggiornato.")).toBeInTheDocument();
+    expect(await screen.findByText("Campo di nuovo disponibile")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Calendario" })).toBeInTheDocument();
     const dels = calls(f, `/api/gestore/external-events/${ev.id}`).filter(([, i]) => (i as RequestInit).method === "DELETE");
     expect(dels).toHaveLength(1);
     expect(String(dels[0]![0]).endsWith("?open=1")).toBe(true);
@@ -2535,7 +2535,7 @@ describe("chiusura della struttura (Trello #82)", () => {
       expect(f.mock.calls.length).toBe(before);
     });
 
-    test("#103: «Gestisci disdetta» avvisa che gli slot liberati diventano disponibili; DELETE con ?open=1; «Campo di nuovo disponibile» se ne apre qualcuno, «Evento liberato» se no", async () => {
+    test("#103: «Gestisci disdetta» avvisa che gli slot liberati diventano disponibili; DELETE con ?open=1; toast «Campo di nuovo disponibile» se ne apre qualcuno, «Evento liberato» se no", async () => {
       const { GestoreEventDetail } = await import("./EventDetail");
       for (const [opened, title] of [[2, "Campo di nuovo disponibile"], [0, "Evento liberato"], [undefined, "Evento liberato"]] as const) {
         const ev = eventAt("2026-11-12", { kind: "busy", source: "gestore" });
@@ -2544,7 +2544,7 @@ describe("chiusura della struttura (Trello #82)", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Gestisci disdetta" }));
         expect(screen.getByText(OPEN_WARNING)).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Libera questo evento" }));
-        expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+        expect(await screen.findByText(title)).toBeInTheDocument();
         const del = calls(f, `/api/gestore/external-events/${ev.id}`).find(([, i]) => (i as RequestInit).method === "DELETE")!;
         expect(String(del[0]).endsWith(`/api/gestore/external-events/${ev.id}?open=1`)).toBe(true);
         unmount();
