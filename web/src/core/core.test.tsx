@@ -496,12 +496,12 @@ describe("Scheda di ricerca in chat: viva", () => {
     expect(screen.getByRole("button", { name: "Sì, prenota" })).toBeInTheDocument();
   });
 
-  test("un'opzione viva a un altro orario mostra la fascia e «Orario diverso»; quella normale no (Trello #99)", async () => {
+  test("un'opzione viva a un altro orario mostra la fascia e «Orario proposto dalla struttura»; quella normale no (Trello #99)", async () => {
     const asked = "2026-10-30T17:00:00.000Z";
     const alt = searchView({ options: [{ ...searchView().options[0], alternativeTo: asked }] });
     stubFetch((url) => (url.includes("/api/searches/") ? { search: alt } : undefined));
     const first = renderApp(<WidgetView widget={stored()} onAction={vi.fn()} />);
-    expect(await screen.findByText(`Orario diverso: avevi chiesto le ${timeOf(asked)}`)).toBeInTheDocument();
+    expect(await screen.findByText(`Orario proposto dalla struttura: avevi chiesto le ${timeOf(asked)}`)).toBeInTheDocument();
     const start = "2026-10-30T19:00:00.000Z";
     const end = "2026-10-30T20:30:00.000Z";
     expect(screen.getByText(`${dayOf(start)} · ${rangeOf(start, end)}`)).toBeInTheDocument();
@@ -509,7 +509,7 @@ describe("Scheda di ricerca in chat: viva", () => {
     stubFetch((url) => (url.includes("/api/searches/") ? { search: searchView() } : undefined));
     renderApp(<WidgetView widget={stored()} onAction={vi.fn()} />);
     expect(await screen.findByText("€ 100")).toBeInTheDocument();
-    expect(screen.queryByText(/Orario diverso/)).toBeNull();
+    expect(screen.queryByText(/Orario proposto dalla struttura/)).toBeNull();
   });
 
   test("ricerca chiusa senza disponibilità: una scheda in attesa diventa non disponibile", async () => {
@@ -1305,12 +1305,12 @@ describe("Ricerca in corso", () => {
     const alt = searchView({ status: "OPTIONS_AVAILABLE", options: [{ ...searchView().options[0], alternativeTo: asked }] });
     stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: alt }));
     renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
-    expect(await screen.findByText(`Orario diverso: avevi chiesto le ${timeOf(asked)}`)).toBeInTheDocument();
+    expect(await screen.findByText(`Orario proposto dalla struttura: avevi chiesto le ${timeOf(asked)}`)).toBeInTheDocument();
     cleanup();
     stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: searchView() }));
     renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
     expect(await screen.findByText("Sporting Club")).toBeInTheDocument();
-    expect(screen.queryByText(/Orario diverso/)).toBeNull();
+    expect(screen.queryByText(/Orario proposto dalla struttura/)).toBeNull();
   });
 
   test("una scheda rifiutata dal giocatore resta «Rifiutato», non «Non disponibile»", async () => {

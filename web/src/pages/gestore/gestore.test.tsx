@@ -281,233 +281,252 @@ describe("verifica di disponibilità", () => {
   });
 });
 
-describe("verifica di disponibilità: altro orario libero (Trello #126)", () => {
+describe("verifica di disponibilità: proponi un altro orario (Trello #126)", () => {
   const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, geocoded: false };
   const fld = (n: number, over: Record<string, unknown> = {}) => ({ id: uuid(n), structureId: uuid(2), name: `Campo ${n}`, footballType: 5, environment: "outdoor", surface: null, price90Cents: 6000, status: "active", photoUrl: null, preferred: false, ...over });
   const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-  const ADD = "Indica un altro orario libero";
-  const REMOVE = "Togli l'orario libero";
-  const setup = (fields: unknown[] | (() => unknown[]), answer: (init?: RequestInit) => unknown = () => ({ status: "applied" })) => {
+  const PROPOSE = "Proponi un altro orario";
+  const TITLE = "Altro orario libero";
+  const SUBMIT = "Invia proposta";
+  const setup = (fields: unknown[] | (() => unknown[]), answer: (init?: RequestInit) => unknown = () => ({ status: "applied" }), c: ComponentProps<typeof CheckAnswer>["check"] = check) => {
     const f = stubFetch((url, init) =>
       url.includes("/answer") ? answer(init) : url.includes("/api/gestore/structure") ? { structure, fields: typeof fields === "function" ? fields() : fields, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } } : undefined,
     );
     const onOutcome = vi.fn();
-    renderApp(<CheckAnswer question="Il campo è libero?" check={check} onOutcome={onOutcome} />);
-    fireEvent.click(screen.getByText("No, occupato"));
+    renderApp(<CheckAnswer question="Il campo è libero?" check={c} onOutcome={onOutcome} />);
     return { f, onOutcome };
   };
-  const open = async () => fireEvent.click(await screen.findByRole("button", { name: ADD }));
+  const open = async () => fireEvent.click(await screen.findByRole("button", { name: PROPOSE }));
   const times = (from: string, to: string) => {
-    const g = screen.getByRole("group", { name: "Altro orario libero" });
-    fireEvent.change(within(g).getByLabelText("Dalle"), { target: { value: from } });
-    fireEvent.change(within(g).getByLabelText("Alle"), { target: { value: to } });
+    fireEvent.change(screen.getByLabelText("Dalle"), { target: { value: from } });
+    fireEvent.change(screen.getByLabelText("Alle"), { target: { value: to } });
   };
-  const free = () => within(screen.getByRole("group", { name: "Altro orario libero" }));
-  const submit = () => screen.getByRole("button", { name: "Registra indisponibilità" });
+  const submit = () => screen.getByRole("button", { name: SUBMIT });
 
-  test("senza campi attivi dello stesso formato la sezione non si offre", async () => {
+  test("tre pulsanti nell'ordine «Sì, libero», «No, occupato», «Proponi un altro orario» (terziario, riga intera)", async () => {
+    setup([fld(3)]);
+    const third = await screen.findByRole("button", { name: PROPOSE });
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Sì, libero", "No, occupato", PROPOSE]);
+    expect(third.className).toMatch(/pairWide/);
+  });
+
+  test("senza campi attivi dello stesso formato il terzo pulsante non si offre", async () => {
     const { f } = setup([fld(3, { footballType: 7 }), fld(4, { status: "disabled" })]);
-    await waitFor(() => expect(screen.getByText("Intervallo occupato")).toBeInTheDocument());
     await waitFor(() => expect(calls(f, "/api/gestore/structure").length).toBeGreaterThan(0));
-    await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
-    expect(screen.queryByRole("button", { name: ADD })).toBeNull();
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    expect(screen.queryByRole("button", { name: PROPOSE })).toBeNull();
+    expect(screen.getAllByRole("button")).toHaveLength(2);
   });
 
-  test("un solo campo: niente scelta del campo, l'invio porta quel campo; il pulsante apre e «Togli» azzera", async () => {
-    const { f } = setup([fld(3)]);
-    const toggle = await screen.findByRole("button", { name: ADD });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("group", { name: "Altro orario libero" })).toBeNull();
-    fireEvent.click(toggle);
-    expect(toggle).toHaveTextContent(REMOVE);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(free().getByLabelText("Dalle")).toHaveValue("");
-    expect(document.activeElement).toBe(free().getByLabelText("Dalle"));
-    expect(free().queryByRole("radiogroup")).toBeNull();
-    // aperta e vuota: l'invio è quello di prima
-    expect(submit()).not.toBeDisabled();
-    times("18:00", "19:30");
-    fireEvent.click(submit());
-    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
-    expect(bodyOf(calls(f, "/answer")[0]!).freeSlot).toEqual({ fromTime: "18:00", toTime: "19:30", fieldIds: [uuid(3)] });
+  test("senza la struttura caricata il terzo pulsante non si offre", async () => {
+    stubFetch((url) => (url.includes("/api/gestore/structure") ? new Response("{}", { status: 500 }) : undefined));
+    renderApp(<CheckAnswer question="Il campo è libero?" check={check} onOutcome={vi.fn()} />);
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    expect(screen.queryByRole("button", { name: PROPOSE })).toBeNull();
   });
 
-  test("sezione aperta con orari vuoti: nessun freeSlot; «Togli l'orario libero» e «Annulla» azzerano", async () => {
+  test("il passo «No» è quello di prima: niente sezione dell'altro orario e nessun freeSlot", async () => {
     const { f } = setup([fld(3)]);
-    await open();
-    times("18:00", "19:30");
-    fireEvent.click(screen.getByRole("button", { name: REMOVE }));
-    expect(screen.queryByRole("group", { name: "Altro orario libero" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: ADD }));
-    expect(free().getByLabelText("Dalle")).toHaveValue("");
-    times("18:00", "19:30");
-    fireEvent.click(screen.getByText("Annulla"));
+    await screen.findByRole("button", { name: PROPOSE });
     fireEvent.click(screen.getByText("No, occupato"));
-    expect(screen.queryByRole("group", { name: "Altro orario libero" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /altro orario/i })).toBeNull();
+    expect(screen.queryByRole("group", { name: TITLE })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Registra indisponibilità" }));
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    const body = bodyOf(calls(f, "/answer")[0]!);
+    expect(body).not.toHaveProperty("freeSlot");
+    expect(body).toMatchObject({ answer: "no", reason: "external", ifUnanswered: true, ifUnbooked: true });
+  });
+
+  test("il passo: titolo a fuoco, testo visibile, Dalle/Alle vuoti, un solo campo senza scelta; il corpo ha l'occupato = slot richiesto, motivo «other», niente nota", async () => {
+    const { f, onOutcome } = setup([fld(3)]);
     await open();
+    const title = screen.getByRole("heading", { level: 3, name: TITLE });
+    expect(document.activeElement).toBe(title);
+    expect(screen.getByText("L'orario richiesto viene segnato occupato: puoi liberarlo dal calendario.")).toBeInTheDocument();
+    expect(screen.queryByText("Il campo è libero?")).toBeNull();
+    expect(screen.getByLabelText("Dalle")).toHaveValue("");
+    expect(screen.getByLabelText("Alle")).toHaveValue("");
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(submit()).toBeDisabled();
+    times("17:00", "18:30");
+    expect(submit()).not.toBeDisabled();
     fireEvent.click(submit());
     await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
-    expect(bodyOf(calls(f, "/answer")[0]!)).not.toHaveProperty("freeSlot");
+    expect(bodyOf(calls(f, "/answer")[0]!)).toEqual({ answer: "no", busyFrom: check.startAt, busyTo: check.endAt, reason: "other", freeSlot: { fromTime: "17:00", toTime: "18:30", fieldIds: [uuid(3)] }, ifUnbooked: true, ifUnanswered: true });
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "applied", answer: "no" }));
+  });
+
+  test("un «sì» già dato: «Proponi un altro orario» si offre e l'invio ritira il «sì» (niente ifUnanswered)", async () => {
+    const withYes = { ...check, yesAt: "2026-11-11T11:00:00.000Z", candidates: [{ fieldId: uuid(3), name: "Campo 1", ord: 1, dropped: false, wanted: true }, { fieldId: uuid(4), name: "Campo 2", ord: 2, dropped: false, wanted: true }] };
+    const { f } = setup([fld(3)], undefined, withYes);
+    fireEvent.click(await screen.findByRole("button", { name: "Indietro" }));
+    await open();
+    times("17:00", "18:30");
+    fireEvent.click(submit());
+    await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
+    const body = bodyOf(calls(f, "/answer")[0]!);
+    expect(body).not.toHaveProperty("ifUnanswered");
+    expect(body).toMatchObject({ answer: "no", reason: "other", freeSlot: { fromTime: "17:00", toTime: "18:30" } });
   });
 
   test("più campi: nessuna scelta di partenza, invio bloccato finché non si sceglie; «Tutti» manda tutti i campi del formato", async () => {
     const { f } = setup([fld(3), fld(4), fld(5, { footballType: 7 }), fld(6, { status: "disabled" })]);
     await open();
-    const group = free().getByRole("radiogroup", { name: "Campo" });
+    const group = screen.getByRole("radiogroup", { name: "Campo" });
+    expect(group).toHaveAttribute("aria-required", "true");
     expect(within(group).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Campo 3", "Campo 4", "Tutti i campi da calcio a 5"]);
     expect(within(group).getAllByRole("radio").every((r) => r.getAttribute("aria-checked") === "false")).toBe(true);
-    times("18:00", "19:30");
+    times("17:00", "18:30");
     expect(submit()).toBeDisabled();
     fireEvent.click(within(group).getByRole("radio", { name: "Campo 4" }));
     expect(submit()).not.toBeDisabled();
     fireEvent.click(within(group).getByRole("radio", { name: "Tutti i campi da calcio a 5" }));
     fireEvent.click(submit());
     await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
-    expect(bodyOf(calls(f, "/answer")[0]!).freeSlot).toEqual({ fromTime: "18:00", toTime: "19:30", fieldIds: [uuid(3), uuid(4)] });
+    expect(bodyOf(calls(f, "/answer")[0]!).freeSlot).toEqual({ fromTime: "17:00", toTime: "18:30", fieldIds: [uuid(3), uuid(4)] });
   });
 
   test("più campi: un campo scelto manda solo quello", async () => {
     const { f } = setup([fld(3), fld(4)]);
     await open();
-    times("18:00", "19:30");
-    fireEvent.click(free().getByRole("radio", { name: "Campo 4" }));
+    times("17:00", "18:30");
+    fireEvent.click(screen.getByRole("radio", { name: "Campo 4" }));
     fireEvent.click(submit());
     await waitFor(() => expect(calls(f, "/answer")).toHaveLength(1));
     expect(bodyOf(calls(f, "/answer")[0]!).freeSlot.fieldIds).toEqual([uuid(4)]);
   });
 
-  test("un orario solo scritto, o non valido, blocca l'invio con l'errore al suo posto", async () => {
+  test("un orario solo scritto, uguale, non a mezz'ora, sovrapposto, che comprende lo slot o troppo corto: errore e invio bloccato", async () => {
     setup([fld(3)]);
     await open();
-    fireEvent.change(free().getByLabelText("Dalle"), { target: { value: "18:00" } });
+    fireEvent.change(screen.getByLabelText("Dalle"), { target: { value: "17:00" } });
     expect(submit()).toBeDisabled();
     expect(screen.queryByRole("alert")).toBeNull();
-    times("18:00", "18:00");
-    expect(free().getByText("Scegli due orari diversi.")).toBeInTheDocument();
+    times("17:00", "17:00");
+    expect(screen.getByText("Scegli due orari diversi.")).toBeInTheDocument();
+    times("17:10", "18:30");
+    expect(screen.getByLabelText("Dalle").closest("div")).toHaveTextContent("Scegli un orario alle :00 o alle :30.");
     expect(submit()).toBeDisabled();
-    times("18:10", "19:30");
-    expect(free().getByText("Scegli un orario alle :00 o alle :30.")).toBeInTheDocument();
+    // richiesto 20:00–21:30 (Roma)
+    times("20:30", "22:00");
+    expect(screen.getByText("L'altro orario non può sovrapporsi a quello richiesto.")).toBeInTheDocument();
+    times("19:30", "22:00");
+    expect(screen.getByText("L'altro orario non può sovrapporsi a quello richiesto.")).toBeInTheDocument();
     expect(submit()).toBeDisabled();
-    // l'errore sta sulla casella sbagliata
-    expect(free().getByLabelText("Dalle").closest("div")).toHaveTextContent("Scegli un orario alle :00 o alle :30.");
-    times("18:00", "19:30");
-    expect(free().queryByRole("alert")).toBeNull();
+    times("17:00", "18:00");
+    expect(screen.getByLabelText("Alle").closest("div")).toHaveTextContent("L'altro orario deve durare almeno 90 minuti.");
+    expect(submit()).toBeDisabled();
+    times("17:00", "18:30");
+    expect(screen.queryByText("L'altro orario deve durare almeno 90 minuti.")).toBeNull();
     expect(submit()).not.toBeDisabled();
   });
 
-  test("si sovrappone all'occupato o comprende l'orario richiesto: errore, e cambiando l'occupato si rivaluta", async () => {
-    setup([fld(3)]);
-    await open();
-    // occupato 20:00–21:30 (Roma)
-    times("20:30", "22:00");
-    expect(free().getByText("L'orario libero si sovrappone a quello occupato.")).toBeInTheDocument();
-    expect(submit()).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Dalle", { selector: "input[type=datetime-local]" }), { target: { value: "2026-11-13T05:00" } });
-    fireEvent.change(screen.getByLabelText("Alle", { selector: "input[type=datetime-local]" }), { target: { value: "2026-11-13T05:30" } });
-    expect(free().queryByText("L'orario libero si sovrappone a quello occupato.")).toBeNull();
-    times("19:30", "22:00");
-    expect(free().getByText("L'orario libero comprende quello richiesto.")).toBeInTheDocument();
-    expect(submit()).toBeDisabled();
-  });
-
   test("un orario già passato è un errore", async () => {
-    // «adesso» è l'11 novembre alle 13:00 a Roma: una verifica di quella mattina e uno 07:00–07:30 dello stesso giorno sono passati
     const past = { ...check, startAt: "2026-11-11T08:00:00.000Z", endAt: "2026-11-11T09:30:00.000Z" };
-    stubFetch((url) => (url.includes("/api/gestore/structure") ? { structure, fields: [fld(3)], callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } } : undefined));
-    renderApp(<CheckAnswer question="Il campo è libero?" check={past} onOutcome={vi.fn()} />);
-    fireEvent.click(screen.getByText("No, occupato"));
+    setup([fld(3)], undefined, past);
     await open();
-    times("07:00", "07:30");
-    expect(free().getByText("Questo orario è già passato.")).toBeInTheDocument();
+    times("07:00", "08:30");
+    expect(screen.getByText("Questo orario è già passato.")).toBeInTheDocument();
+    expect(submit()).toBeDisabled();
   });
 
   test("422 free_past: il modulo resta aperto coi valori e l'errore del server, nessun esito; cambiando un valore l'errore sparisce", async () => {
     const { onOutcome } = setup([fld(3)], () => json({ error: "free_past" }, 422));
     await open();
-    times("18:00", "19:30");
+    times("17:00", "18:30");
     fireEvent.click(submit());
-    expect(await free().findByText("Questo orario è già passato.")).toBeInTheDocument();
+    expect(await screen.findByText("Questo orario è già passato.")).toBeInTheDocument();
     expect(onOutcome).not.toHaveBeenCalled();
-    expect(free().getByLabelText("Dalle")).toHaveValue("18:00");
-    expect(free().getByLabelText("Alle")).toHaveValue("19:30");
-    fireEvent.change(free().getByLabelText("Dalle"), { target: { value: "18:30" } });
-    expect(free().queryByText("Questo orario è già passato.")).toBeNull();
+    expect(screen.getByLabelText("Dalle")).toHaveValue("17:00");
+    expect(screen.getByLabelText("Alle")).toHaveValue("18:30");
+    fireEvent.change(screen.getByLabelText("Dalle"), { target: { value: "17:30" } });
+    expect(screen.queryByText("Questo orario è già passato.")).toBeNull();
   });
 
   test("422 con gli altri codici free_*: il testo giusto, e quello di ripiego per i codici sconosciuti", async () => {
-    for (const [code, text] of [["free_not_half_hour", "Scegli un orario alle :00 o alle :30."], ["free_overlaps_busy", "L'orario libero si sovrappone a quello occupato."], ["free_covers_slot", "L'orario libero comprende quello richiesto."], ["free_field_invalid", "Orario libero non valido. Controlla gli orari e riprova."], ["free_boh", "Orario libero non valido. Controlla gli orari e riprova."]] as const) {
+    for (const [code, text] of [["free_not_half_hour", "Scegli un orario alle :00 o alle :30."], ["free_overlaps_busy", "L'altro orario non può sovrapporsi a quello richiesto."], ["free_covers_slot", "L'altro orario non può sovrapporsi a quello richiesto."], ["free_invalid", "Orario non valido. Controlla gli orari e riprova."], ["free_field_invalid", "Orario non valido. Controlla gli orari e riprova."], ["free_boh", "Orario non valido. Controlla gli orari e riprova."]] as const) {
       cleanup();
       setup([fld(3)], () => json({ error: code }, 422));
       await open();
-      times("18:00", "19:30");
+      times("17:00", "18:30");
       fireEvent.click(submit());
-      expect(await free().findByText(text)).toBeInTheDocument();
+      expect(await screen.findByText(text)).toBeInTheDocument();
     }
   });
 
-  test("slot_booked: il modulo resta aperto con i valori dell'orario libero", async () => {
+  test("slot_booked: il modulo resta aperto con i valori", async () => {
     const { onOutcome } = setup([fld(3)], () => json({ error: "slot_booked" }, 409));
     await open();
-    times("18:00", "19:30");
+    times("17:00", "18:30");
     fireEvent.click(submit());
     expect(await screen.findByText("In questo orario c'è una prenotazione. Controlla il calendario.")).toBeInTheDocument();
     expect(onOutcome).not.toHaveBeenCalled();
-    expect(free().getByLabelText("Dalle")).toHaveValue("18:00");
-    expect(free().getByLabelText("Alle")).toHaveValue("19:30");
+    expect(screen.getByLabelText("Dalle")).toHaveValue("17:00");
+    expect(screen.getByLabelText("Alle")).toHaveValue("18:30");
   });
 
-  test("invio perso con l'orario libero: lo stesso corpo riprova e recupera (esito semplice), un orario modificato è stale", async () => {
+  test("free_field_invalid: la struttura si rilegge e la scelta del campo si toglie; senza più campi si torna alla domanda", async () => {
+    let list = [fld(3), fld(4)];
+    const { f } = setup(() => list, () => json({ error: "free_field_invalid" }, 422));
+    await open();
+    const before = calls(f, "/api/gestore/structure").length;
+    times("17:00", "18:30");
+    fireEvent.click(screen.getByRole("radio", { name: "Campo 4" }));
+    list = [fld(3), fld(5)];
+    fireEvent.click(submit());
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Campo 5" })).toBeInTheDocument());
+    expect(calls(f, "/api/gestore/structure").length).toBeGreaterThan(before);
+    expect(screen.getAllByRole("radio").every((x) => x.getAttribute("aria-checked") === "false")).toBe(true);
+    expect(submit()).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: "Campo 5" }));
+    list = [];
+    fireEvent.click(submit());
+    await waitFor(() => expect(screen.getByText("Il campo è libero?")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: PROPOSE })).toBeNull();
+  });
+
+  test("«Annulla» azzera orari, campo ed errore, torna alla domanda col fuoco su «Proponi un altro orario»", async () => {
+    const { f } = setup([fld(3), fld(4)], () => json({ error: "slot_booked" }, 409));
+    await open();
+    times("17:00", "18:30");
+    fireEvent.click(screen.getByRole("radio", { name: "Campo 4" }));
+    fireEvent.click(submit());
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Annulla" }));
+    expect(screen.getByText("Il campo è libero?")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    const third = screen.getByRole("button", { name: PROPOSE });
+    expect(document.activeElement).toBe(third);
+    fireEvent.click(third);
+    expect(screen.getByLabelText("Dalle")).toHaveValue("");
+    expect(screen.getByLabelText("Alle")).toHaveValue("");
+    expect(screen.getAllByRole("radio").every((x) => x.getAttribute("aria-checked") === "false")).toBe(true);
+    expect(calls(f, "/answer")).toHaveLength(1);
+  });
+
+  test("invio perso: lo stesso corpo riprova e recupera (esito semplice), un orario modificato è stale", async () => {
     for (const edited of [false, true]) {
       cleanup();
       let n = 0;
       const { onOutcome } = setup([fld(3)], () => (n++ === 0 ? new Response("{}", { status: 503 }) : { status: "duplicate" }));
       await open();
-      times("18:00", "19:30");
+      times("17:00", "18:30");
       fireEvent.click(submit());
       await waitFor(() => expect(n).toBe(1));
       await waitFor(() => expect(submit()).not.toBeDisabled());
       await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
       expect(onOutcome).not.toHaveBeenCalled();
-      if (edited) times("18:30", "20:00");
+      if (edited) times("17:30", "19:00");
       fireEvent.click(submit());
       await waitFor(() => expect(onOutcome).toHaveBeenCalledWith(edited ? { kind: "stale" } : { kind: "applied", answer: "no" }));
     }
   });
 
-  test("il campo scelto sparisce alla rilettura della struttura: la scelta si toglie; senza più campi la sezione si chiude", async () => {
-    let list = [fld(3), fld(4)];
-    const { f } = setup(() => list, () => json({ error: "free_field_invalid" }, 422));
-    await open();
-    times("18:00", "19:30");
-    fireEvent.click(free().getByRole("radio", { name: "Campo 4" }));
-    list = [fld(3), fld(5)];
-    fireEvent.click(submit());
-    await waitFor(() => expect(free().getByRole("radio", { name: "Campo 5" })).toBeInTheDocument());
-    expect(free().getAllByRole("radio").every((x) => x.getAttribute("aria-checked") === "false")).toBe(true);
-    expect(submit()).toBeDisabled();
-    expect(calls(f, "/answer")).toHaveLength(1);
-    // senza più campi dello stesso formato la sezione si chiude
-    fireEvent.click(free().getByRole("radio", { name: "Campo 5" }));
-    list = [];
-    fireEvent.click(submit());
-    await waitFor(() => expect(screen.queryByRole("group", { name: "Altro orario libero" })).toBeNull());
-    expect(screen.queryByRole("button", { name: ADD })).toBeNull();
-  });
-
-  test("free_field_invalid: la struttura si rilegge", async () => {
-    const { f } = setup([fld(3)], () => json({ error: "free_field_invalid" }, 422));
-    await open();
-    const before = calls(f, "/api/gestore/structure").length;
-    times("18:00", "19:30");
-    fireEvent.click(submit());
-    await free().findByText("Orario libero non valido. Controlla gli orari e riprova.");
-    await waitFor(() => expect(calls(f, "/api/gestore/structure").length).toBeGreaterThan(before));
-  });
-
   test("l'esito porta l'alternativa (senza «full»)", async () => {
     const { onOutcome } = setup([fld(3)], () => ({ status: "applied", alternative: { opened: true, full: true, offered: 2 } }));
     await open();
-    times("18:00", "19:30");
+    times("17:00", "18:30");
     fireEvent.click(submit());
     await waitFor(() => expect(onOutcome).toHaveBeenCalledWith({ kind: "applied", answer: "no", alternative: { opened: true, offered: 2 } }));
   });
@@ -515,9 +534,9 @@ describe("verifica di disponibilità: altro orario libero (Trello #126)", () => 
   test("outcomeMessage: proposta, solo aperto, niente da aprire, senza alternativa e «sì»", () => {
     const t = (k: string) => k;
     const m = (alternative?: { opened: boolean; offered: number }, answer: "yes" | "no" = "no") => outcomeMessage({ kind: "applied", answer, alternative }, t);
-    expect(m({ opened: true, offered: 2 })).toBe("gestore.check.alt.done.offered");
-    expect(m({ opened: true, offered: 0 })).toBe("gestore.check.alt.done.opened");
-    expect(m({ opened: false, offered: 0 })).toBe("gestore.check.alt.done.nothing");
+    expect(m({ opened: true, offered: 2 })).toBe("gestore.check.propose.done.offered");
+    expect(m({ opened: true, offered: 0 })).toBe("gestore.check.propose.done.opened");
+    expect(m({ opened: false, offered: 0 })).toBe("gestore.check.propose.done.nothing");
     expect(m()).toBe("gestore.no.calendario-aggiornato");
     expect(m(undefined, "yes")).toBe("gestore.yes.disponibilita-registrata");
   });

@@ -657,15 +657,15 @@ describe("dialog in diretta: esiti", () => {
     expect(screen.getByText(t("gestore.no.calendario-aggiornato"))).toBeInTheDocument();
   });
 
-  test("#126: «No» con un altro orario libero: il corpo porta freeSlot e il toast dice cosa è successo", async () => {
+  test("#126: «Proponi un altro orario»: il corpo porta freeSlot e il toast dice cosa è successo", async () => {
     const field = { id: uuid(3), structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: null, price90Cents: 6000, status: "active", photoUrl: null, preferred: false };
-    // mezzogiorno di dopodomani: lo 00:00–00:30 dello stesso giorno è futuro e prima della verifica, qualunque ora sia adesso
+    // mezzogiorno di dopodomani: lo 00:00–01:30 dello stesso giorno è futuro e prima della verifica, qualunque ora sia adesso
     const t0 = new Date();
     const noon = new Date(Date.UTC(t0.getUTCFullYear(), t0.getUTCMonth(), t0.getUTCDate() + 2, 10, 0));
     for (const [alternative, key] of [
-      [{ opened: true, full: true, offered: 1 }, "gestore.check.alt.done.offered"],
-      [{ opened: true, full: false, offered: 0 }, "gestore.check.alt.done.opened"],
-      [{ opened: false, full: false, offered: 0 }, "gestore.check.alt.done.nothing"],
+      [{ opened: true, full: true, offered: 1 }, "gestore.check.propose.done.offered"],
+      [{ opened: true, full: false, offered: 0 }, "gestore.check.propose.done.opened"],
+      [{ opened: false, full: false, offered: 0 }, "gestore.check.propose.done.nothing"],
     ] as const) {
       cleanup();
       const api = stubApi({ fields: [field] });
@@ -675,14 +675,12 @@ describe("dialog in diretta: esiti", () => {
       await created(5);
       await screen.findByRole("dialog", { name: TITLE });
       arm();
-      fireEvent.click(screen.getByRole("button", { name: t("action.no-occupato") }));
-      fireEvent.click(await screen.findByRole("button", { name: t("gestore.check.alt.add") }));
-      const g = within(screen.getByRole("group", { name: t("gestore.check.alt.title") }));
-      fireEvent.change(g.getByLabelText(t("gestore.channels.dalle")), { target: { value: "00:00" } });
-      fireEvent.change(g.getByLabelText(t("gestore.channels.alle")), { target: { value: "00:30" } });
-      fireEvent.click(screen.getByRole("button", { name: t("action.registra-indisponibilita") }));
+      fireEvent.click(await screen.findByRole("button", { name: t("gestore.check.propose.action") }));
+      fireEvent.change(screen.getByLabelText(t("gestore.channels.dalle")), { target: { value: "00:00" } });
+      fireEvent.change(screen.getByLabelText(t("gestore.channels.alle")), { target: { value: "01:30" } });
+      fireEvent.click(screen.getByRole("button", { name: t("gestore.check.propose.submit") }));
       await waitFor(() => expect(api.answers).toHaveLength(1));
-      expect(api.answers[0]!.body).toMatchObject({ answer: "no", freeSlot: { fromTime: "00:00", toTime: "00:30", fieldIds: [uuid(3)] } });
+      expect(api.answers[0]!.body).toMatchObject({ answer: "no", reason: "other", freeSlot: { fromTime: "00:00", toTime: "01:30", fieldIds: [uuid(3)] } });
       await waitFor(() => expect(dialog()).toBeNull());
       expect(screen.getByText(t(key))).toBeInTheDocument();
     }
