@@ -4,10 +4,11 @@ import { brand } from "../../config/env";
 import { otherDetailsMissing } from "../../domain/conflict";
 import { activeNotesOf, activeStructureNotices, fieldsCalendar, NOTE_MAX, NOTE_MIN, pendingMoveRequestsOf, pendingRequestRow, dayRange, eventFlags, groupRuns } from "../../domain";
 import { db, schema } from "../../db/client";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { resolveFreeInterval, type FreeIntervalCode } from "../../domain/checkAlternative";
 import { cleanEventNote } from "../../domain/external";
 import { CLOSURE_COPY, OVERWRITE_COPY, moveCopy, openCopy } from "../copy";
-import { addDays, isHalfHour, localToUtc, parseHHMM, parseYMD } from "../../domain/time";
+import { addDays, intervalOf, isHalfHour, localToUtc, pad, parseHHMM, parseYMD } from "../../domain/time";
 import { conflictConfirmText } from "../../channels/templates";
 import { answerCheckCmd, answerMoveCmd, confirmCheckNo, confirmClosure, confirmExternal, confirmOpen, intervalPicker, overwriteAuth, previewAndProposeOpen, proposeClosure, proposeExternal, reproposeOldDelegation, requireAuth, sendConflict, sendMoveRequest, sendNote } from "../commands";
 import { domainConfig, SLOT_MS } from "../../domain/config";
@@ -18,6 +19,15 @@ import { relevantNotices } from "../notices";
 import { newId } from "../state";
 import type { TurnCtx } from "../turn";
 import { bool, defineTool, obj, oneOf, str } from "./types";
+
+const FREE_HINT = (code: FreeIntervalCode, from: string, to: string) =>
+  ({
+    unclear: "orario libero non chiaro: chiedi da che ora a che ora è libero",
+    past: "l'orario libero è già passato: chiedi da che ora a che ora è libero",
+    half_hour: "gli orari vanno all'ora esatta o alla mezza: chiedi da che ora a che ora è libero",
+    overlaps_busy: "l'orario libero si sovrappone a quello occupato: chiedi da che ora a che ora è libero",
+    covers_slot: `dalle ${from} alle ${to} comprende l'orario controllato: chiedi se allora l'orario controllato è libero (sì) o no`,
+  })[code];
 
 const YMD = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const HM = z.string().regex(/^\d{1,2}:\d{2}$/);
@@ -101,7 +111,7 @@ export const gestoreTools = [
     name: "answer_check",
     roles: ["gestore"],
     description:
-      "Registra la risposta del gestore a una verifica (per struttura e formato): yes = c'è un campo libero, no = occupato. Se con 'yes' la struttura ha più campi di quel formato, il sistema chiede quale: mostra le scelte all'utente (non indovinare il campo). Per 'no' servono l'intervallo realmente occupato e il motivo; se mancano, mostra il selettore all'utente. Se l'intervallo copre prenotazioni, NON scrive: le elenca e chiede conferma; con proposal_id (e skip_booked true se il gestore chiede di lasciare le prenotazioni) la risposta del gestore la registra.",
+      "Registra la risposta del gestore a una verifica (per struttura e formato): yes = c'è un campo libero, no = occupato. Se con 'yes' la struttura ha più campi di quel formato, il sistema chiede quale: mostra le scelte all'utente (non indovinare il campo). Per 'no' servono l'intervallo realmente occupato e il motivo; se mancano, mostra il selettore all'utente. Se l'intervallo copre prenotazioni, NON scrive: le elenca e chiede conferma; con proposal_id (e skip_booked true se il gestore chiede di lasciare le prenotazioni) la risposta del gestore la registra. Solo con 'no' e solo se il gestore dice da sé che un altro intervallo è libero: free_from_time e free_to_time (HH:MM, stesso giorno) più il campo (free_field_id, oppure free_all_fields per tutti i campi di quel formato; se la struttura ha un solo campo di quel formato non serve). Non chiedere tu un orario alternativo; non indovinare il campo.",
     parameters: obj(
       {
         check_id: str("Identificativo della verifica (da list_pending_checks)"),
@@ -113,6 +123,10 @@ export const gestoreTools = [
         field_id: str("Campo libero (id), solo con 'yes' quando la struttura ha più campi di quel formato e il gestore ha già indicato quale"),
         proposal_id: str("Solo per confermare una proposta già mostrata (un «no» che copre prenotazioni)"),
         skip_booked: bool(OVERWRITE_COPY.skipParam),
+        free_from_time: str("Solo con 'no': inizio HH:MM di un altro intervallo che il gestore dice libero (stesso giorno della verifica)"),
+        free_to_time: str("Solo con 'no': fine HH:MM dell'intervallo libero; «00:00» = mezzanotte a fine di quel giorno"),
+        free_field_id: str("Campo libero (id) di quell'intervallo: uno solo, dello stesso formato della verifica"),
+        free_all_fields: bool("true se l'intervallo è libero su tutti i campi di quel formato"),
       },
       ["check_id", "answer"],
     ),
@@ -128,6 +142,10 @@ export const gestoreTools = [
         field_id: UUID.optional(),
         proposal_id: z.string().optional(),
         skip_booked: z.boolean().optional(),
+        free_from_time: HM.optional(),
+        free_to_time: HM.optional(),
+        free_field_id: UUID.optional(),
+        free_all_fields: z.boolean().optional(),
       })
       .strict(),
     async run(t, a) {
@@ -137,24 +155,60 @@ export const gestoreTools = [
         if (denied) return { status: denied, hint: "mostra prima la proposta e attendi la risposta del gestore" };
         const r = await confirmCheckNo(t, a.proposal_id, { skipBooked: a.skip_booked === true });
         if (r.reproposed) return { ...r.reproposed, status: "preview_changed" };
-        return { status: r.ok ? "done" : "refused", message: r.text };
+        return { status: r.ok ? "done" : "refused", message: r.text, ...(r.free ? { free: r.free } : {}) };
       }
       const checks = await pendingChecks(t.user.structureIds);
       const c = checks.find((x) => x.id === a.check_id);
       if (!c) return { status: "not_found_or_not_pending" };
-      if (a.answer === "no" && !(a.busy_from_time && a.busy_to_time)) {
+      const wantsFree = a.answer === "no" && Boolean(a.free_from_time || a.free_to_time || a.free_field_id || a.free_all_fields);
+      // a free interval without the busy one: the busy interval is the checked slot (as in the picker's default), the picker is skipped
+      const noBusy = !(a.busy_from_time && a.busy_to_time);
+      if (a.answer === "no" && noBusy && !wantsFree) {
         t.widgets.push(intervalPicker(t, c, { retract: Boolean(c.yesAt) }));
         return { status: "interval_needed", hint: "chiedi all'utente l'intervallo occupato e il motivo (selettore mostrato)" };
       }
       let busyFrom: Date | undefined;
       let busyTo: Date | undefined;
+      let chk: typeof schema.availabilityChecks.$inferSelect | undefined;
+      let tz = "Europe/Rome";
       if (a.answer === "no") {
-        const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome" }).format(c.startAt);
-        busyFrom = localInstant(day, a.busy_from_time!) ?? undefined;
-        busyTo = localEndInstant(day, a.busy_to_time!) ?? undefined;
-        if (!busyFrom || !busyTo) return { status: "invalid_interval" };
+        [chk] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, c.id));
+        const [st] = chk ? await db.select({ tz: schema.structures.timezone }).from(schema.structures).where(eq(schema.structures.id, chk.structureId)) : [];
+        if (!chk || !st) return { status: "not_found_or_not_pending" };
+        tz = st.tz;
+        if (noBusy) {
+          busyFrom = c.startAt;
+          busyTo = c.endAt;
+        } else {
+          // like the voice: the day in the structure's timezone, a busy interval can cross midnight («00:00» = midnight)
+          const iv = intervalOf(new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(chk.startAt), pad(a.busy_from_time!), pad(a.busy_to_time!), tz);
+          if (!iv) return { status: "invalid_interval" };
+          busyFrom = iv.start;
+          busyTo = iv.end;
+        }
       }
-      const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, fieldId: a.answer === "yes" ? a.field_id : undefined, busyFrom, busyTo, reason: a.reason ?? "external", note: a.note?.trim() || undefined, ...(a.answer === "no" ? { requirePreview: true } : {}) });
+      // another interval the gestore said is free (Trello #126, D52): validated before anything is written
+      let freeSlot: { fieldIds: string[]; from: Date; to: Date } | undefined;
+      if (wantsFree && chk) {
+        if (!a.free_from_time || !a.free_to_time) return { status: "free_unclear", hint: "chiedi da che ora a che ora è libero" };
+        const iv = resolveFreeInterval({ check: chk, tz, fromText: a.free_from_time, toText: a.free_to_time, busy: { from: busyFrom!, to: busyTo! } });
+        if (!iv.ok) return { status: `free_${iv.code}`, hint: FREE_HINT(iv.code, a.free_from_time, a.free_to_time) };
+        const active = await db
+          .select({ id: schema.fields.id, name: schema.fields.name, footballType: schema.fields.footballType })
+          .from(schema.fields)
+          .where(and(eq(schema.fields.structureId, chk.structureId), eq(schema.fields.status, "active")));
+        const sameFormat = active.filter((f) => f.footballType === chk.footballType);
+        let fieldIds: string[] | undefined;
+        if (a.free_all_fields === true) fieldIds = sameFormat.map((f) => f.id);
+        else if (a.free_field_id) fieldIds = sameFormat.some((f) => f.id === a.free_field_id) ? [a.free_field_id] : undefined;
+        else if (sameFormat.length === 1) fieldIds = [sameFormat[0]!.id];
+        if (!fieldIds?.length) {
+          if (a.free_field_id) return { status: "free_field_invalid", hint: "il campo non è un campo attivo di quel formato: chiedi su quale campo è libero", fields: sameFormat.map((f) => ({ field_id: f.id, name: f.name })) };
+          return { status: "free_field_needed", hint: "chiedi su quale campo è libero l'intervallo (o tutti); non scrivere nulla finché non lo dice", fields: sameFormat.map((f) => ({ field_id: f.id, name: f.name })), all: "tutti" };
+        }
+        freeSlot = { fieldIds, from: iv.from, to: iv.to };
+      }
+      const r = await answerCheckCmd(t, { checkId: c.id, answer: a.answer, fieldId: a.answer === "yes" ? a.field_id : undefined, busyFrom, busyTo, reason: a.reason ?? "external", note: a.note?.trim() || undefined, ...(freeSlot ? { freeSlot } : {}), ...(a.answer === "no" ? { requirePreview: true } : {}) });
       return r;
     },
   }),

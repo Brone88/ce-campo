@@ -8,10 +8,10 @@ import { db, schema } from "../db/client";
 import { canActOnStructure } from "./access";
 import type { Actor } from "./commands";
 import { arbitrateCoveredTx, arbitrateSlot, offerOption, slotLabels } from "./arbitration";
-import { openFreedInTx, type Range } from "./slot-state";
+import { clampToOpening, openFreedInTx, type Range } from "./slot-state";
 import { ACTIVE_SEARCH, isBookable, slotInfo, type CheckRow, type OptionRow, type SearchRow } from "./slots";
 import { checkLockSet } from "./answer";
-import { HALF_HOUR_MS, isHalfHour } from "./time";
+import { addDays, HALF_HOUR_MS, HHMM, intervalOf, isHalfHour, pad, parseYMD, ymd } from "./time";
 import { audit, claimKey, lockFields, runTx, type Ctx } from "./tx";
 
 const { availabilityChecks, fields, searchOptions, searches, structures } = schema;
@@ -213,3 +213,67 @@ export async function recordCheckAlternative(input: { checkId: string; freeSlot:
   });
 }
 
+
+export type FreeIntervalCode = "unclear" | "past" | "half_hour" | "overlaps_busy" | "covers_slot";
+
+/**
+ * The «da – a» (HH:MM) the gestore gave for the free interval of a «no», placed on the check's day in the structure's timezone
+ * (Trello #126, same rules as the voice: shifts around midnight). The domain (`validFreeSlot`) does not enforce these route-level rules.
+ */
+export function resolveFreeInterval(input: {
+  check: Pick<CheckRow, "startAt" | "endAt">;
+  tz: string;
+  fromText: string;
+  toText: string;
+  busy?: { from: Date; to: Date };
+  now?: Date;
+}): { ok: true; from: Date; to: Date; fromText: string; toText: string } | { ok: false; code: FreeIntervalCode } {
+  const { check, tz, busy } = input;
+  const now = input.now ?? new Date();
+  if (!HHMM.test(input.fromText) || !HHMM.test(input.toText)) return { ok: false, code: "unclear" };
+  const fromText = pad(input.fromText);
+  const toText = pad(input.toText);
+  const dayOf = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(check.startAt);
+  let iv = intervalOf(dayOf, fromText, toText, tz);
+  if (!iv) return { ok: false, code: "unclear" };
+  // a check that crosses (or ends at) midnight: «00:30 – 02:00» said about 23:00–00:30 is the day after, not before the check
+  if (iv.end <= check.startAt) {
+    const next = addDays(parseYMD(dayOf), 1);
+    const shifted = intervalOf(ymd(next), fromText, toText, tz);
+    if (shifted && shifted.start > check.startAt && +shifted.start - +check.endAt <= 6 * 3600_000) iv = shifted;
+  }
+  // a check right after midnight (00:30 – 02:00): «22:00 – 23:30» said about it is the evening before, not 20 hours after it
+  if (+iv.start - +check.endAt > 6 * 3600_000) {
+    const prev = intervalOf(ymd(addDays(parseYMD(dayOf), -1)), fromText, toText, tz);
+    if (prev && prev.end <= check.endAt && +prev.start >= +check.startAt - 6 * 3600_000) {
+      if (prev.end <= now) return { ok: false, code: "past" };
+      iv = prev;
+    }
+  }
+  if (iv.end <= now) return { ok: false, code: "past" };
+  if (!isHalfHour(iv.start, tz) || !isHalfHour(iv.end, tz)) return { ok: false, code: "half_hour" };
+  if (busy && busy.from < iv.end && iv.start < busy.to) return { ok: false, code: "overlaps_busy" };
+  if (iv.start <= check.startAt && iv.end >= check.endAt) return { ok: false, code: "covers_slot" };
+  return { ok: true, from: iv.start, to: iv.end, fromText, toText };
+}
+
+/** True when the pieces really opened cover the whole interval on that field. */
+export function coversFully(opened: AlternativeResult["opened"], fieldId: string, from: Date, to: Date): boolean {
+  let at = +from;
+  for (const r of opened.filter((o) => o.fieldId === fieldId).sort((a, b) => +a.from - +b.from)) {
+    if (+r.from > at) return false;
+    at = Math.max(at, +r.to);
+  }
+  return at >= +to;
+}
+
+/**
+ * Whether the opened pieces cover the whole free interval on every field. What the opening hours and the clock leave out does not count:
+ * only bookings, busy times or closures cutting the interval make it not full.
+ */
+export async function freeIsFull(fieldIds: string[], from: Date, to: Date, opened: AlternativeResult["opened"]): Promise<boolean> {
+  for (const id of fieldIds) {
+    for (const piece of await clampToOpening(db as never, id, from, to, new Date())) if (!coversFully(opened, id, piece.from, piece.to)) return false;
+  }
+  return true;
+}

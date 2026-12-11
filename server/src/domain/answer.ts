@@ -205,7 +205,7 @@ export async function answerCheck(input: AnswerCheckInput): Promise<AnswerCheckR
   const freeSlot = input.answer === "no" ? input.freeSlot : undefined;
   if (freeSlot && !(await validFreeSlot(probe, freeSlot))) return { status: "rejected", reason: "invalid_free_interval" };
 
-  // the fields of the free interval (any format) are locked with the rest, sorted, so the order stays the same everywhere
+  // the fields of the free interval are locked with the rest (the domain accepts any format: voice allows it; the portal and the chat check the format), sorted, so the order stays the same everywhere
   const lockSet = [...new Set([...(await checkLockSet(probe)), ...(freeSlot?.fieldIds ?? [])])];
   const choosing = input.fieldId != null || input.fieldOrd != null;
   // the choice step has its own key: «yes» and the choice may share the caller's base key, a stale choice never blocks another

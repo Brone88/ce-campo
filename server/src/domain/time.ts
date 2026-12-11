@@ -151,3 +151,24 @@ export function ceilHalfHour(d: Date, tz: string = domainConfig.timezone): Date 
   const f = floorHalfHour(d, tz);
   return f.getTime() === d.getTime() ? f : new Date(f.getTime() + HALF_HOUR_MS);
 }
+
+export const HHMM = /^([01]?\d|2[0-3]):[0-5]\d$/;
+export const pad = (s: string) => (s.length === 4 ? `0${s}` : s);
+
+/** «da – a» su un giorno locale (YYYY-MM-DD); se la fine precede l'inizio attraversa la mezzanotte. */
+export function intervalOf(date: string, from: string, to: string, tz: string): { start: Date; end: Date } | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !HHMM.test(from) || !HHMM.test(to)) return null;
+  const d = parseYMD(date);
+  const probe = new Date(Date.UTC(d.year, d.month - 1, d.day));
+  if (probe.getUTCFullYear() !== d.year || probe.getUTCMonth() + 1 !== d.month || probe.getUTCDate() !== d.day) return null;
+  const f = parseHHMM(from);
+  const t = parseHHMM(to);
+  const fm = f.hour * 60 + f.minute;
+  const tm = t.hour * 60 + t.minute;
+  if (fm === tm) return null;
+  const endDay = tm < fm ? addDays(d, 1) : d; // 23:00-01:00 attraversa la mezzanotte
+  return {
+    start: localToUtc(d.year, d.month, d.day, f.hour, f.minute, tz),
+    end: localToUtc(endDay.year, endDay.month, endDay.day, t.hour, t.minute, tz),
+  };
+}

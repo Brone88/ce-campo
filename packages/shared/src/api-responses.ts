@@ -457,6 +457,8 @@ export const CheckAnswerResponseSchema = z.object({
     .optional(),
   /** The «yes» booked the slot: no notice follows, this is it (text rendered by the server). */
   booked: z.object({ bookingId: z.string(), title: z.string(), text: z.string() }).optional(),
+  /** A «no» with `freeSlot`: `opened` = something was really written as Disponibile, `full` = the whole interval was, `offered` = searches offered the alternative. */
+  alternative: z.object({ opened: z.boolean(), full: z.boolean(), offered: z.number().int() }).optional(),
 });
 
 export type CheckAnswerResponse = z.infer<typeof CheckAnswerResponseSchema>;

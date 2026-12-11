@@ -57,7 +57,7 @@ export interface RecapState {
 export type ProposalState =
   | { kind: "external"; id: string; structureId: string; fieldId: string; from: string; to: string; note?: string; previewToken?: string; bookings?: number; createdAt: string }
   /** «No» a una verifica con l'intervallo sopra prenotazioni (Trello #103): in attesa del sì (o del sì parziale). `ifUnanswered`: solo l'app. */
-  | { kind: "check_no"; id: string; checkId: string; from: string; to: string; reason?: string; note?: string; ifUnanswered?: boolean; previewToken?: string; bookings: number; createdAt: string }
+  | { kind: "check_no"; id: string; checkId: string; from: string; to: string; reason?: string; note?: string; ifUnanswered?: boolean; freeSlot?: { fieldIds: string[]; from: string; to: string }; previewToken?: string; bookings: number; createdAt: string }
   /** Chiusura di tutta la struttura (Trello #82) o di un campo solo (`fieldId`, #118): intervalli ISO e motivo per i giocatori. */
   | { kind: "closure"; id: string; structureId: string; fieldId?: string; ranges: Array<{ from: string; to: string }>; note?: string; previewToken?: string; bookings?: number; createdAt: string }
   /** «Segna disponibile» in attesa di «Conferma disponibilità» (Trello #103): `args` e' la richiesta testuale, `overwrite` solo per un giorno (non per una ricorrenza). */

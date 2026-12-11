@@ -36,7 +36,8 @@ import {
   type SearchDraft,
   type SearchOverrides,
 } from "../domain";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { freeIsFull } from "../domain/checkAlternative";
 import { db, schema } from "../db/client";
 import { otherDetailsMissing } from "../domain/conflict";
 import { retrySearchForBooking } from "../domain/retry-search";
@@ -715,7 +716,27 @@ type AnswerCheckOut = {
   bookings_to_cancel?: Array<{ code: string; field: string; slot: string }>;
   can_skip_booked?: boolean;
   hint?: string;
+  /** A «no» with another free interval (Trello #126): what was marked Disponibile, for the model to say back. */
+  free?: { fields: string[]; from: string; to: string; opened: boolean; full: boolean; offered_searches: number };
 };
+
+/** The free interval of a «no» as the gestore said it: the same fields, the same wall-clock times (structure timezone). */
+export type FreeSlotArg = { fieldIds: string[]; from: Date; to: Date };
+
+async function freeOutcome(structureId: string, f: FreeSlotArg, alt: { opened: Array<{ fieldId: string; from: Date; to: Date }>; offeredSearchIds: string[] }): Promise<NonNullable<AnswerCheckOut["free"]>> {
+  const [st] = await db.select({ tz: schema.structures.timezone }).from(schema.structures).where(eq(schema.structures.id, structureId));
+  const hm = new Intl.DateTimeFormat("it-IT", { timeZone: st?.tz ?? "Europe/Rome", hour: "2-digit", minute: "2-digit" });
+  const rows = await db.select({ id: schema.fields.id, name: schema.fields.name }).from(schema.fields).where(inArray(schema.fields.id, f.fieldIds));
+  const opened = alt.opened.length > 0;
+  return {
+    fields: f.fieldIds.map((id) => rows.find((r) => r.id === id)?.name ?? id),
+    from: hm.format(f.from),
+    to: hm.format(f.to),
+    opened,
+    full: opened && (await freeIsFull(f.fieldIds, f.from, f.to, alt.opened)),
+    offered_searches: alt.offeredSearchIds.length,
+  };
+}
 
 export async function answerCheckCmd(
   t: TurnCtx,
@@ -731,6 +752,8 @@ export async function answerCheckCmd(
     idempotencyKey?: string;
     noInterval?: boolean;
     ifUnanswered?: boolean;
+    /** «No» with another interval the gestore said is free (Trello #126, D52): kept in the proposal and passed again on confirm/retry. */
+    freeSlot?: FreeSlotArg;
     /** Canali dell'agente: sopra prenotazioni non scrive senza il codice dell'elenco mostrato; elenca e chiede. */
     requirePreview?: boolean;
     previewToken?: string;
@@ -749,6 +772,7 @@ export async function answerCheckCmd(
       reason: p.reason ? REASON_MAP[p.reason] : undefined,
       note: p.note,
       ifUnanswered: p.ifUnanswered,
+      ...(p.answer === "no" && p.freeSlot ? { freeSlot: p.freeSlot } : {}),
       ...(p.answer === "no" && p.requirePreview ? { requirePreview: true, previewToken: p.previewToken, skipBooked: p.skipBooked } : {}),
       actor: actorOf(t),
       idempotencyKey: p.idempotencyKey,
@@ -811,7 +835,8 @@ export async function answerCheckCmd(
       ...(resultDetails.length ? { details: resultDetails } : {}),
     });
     note(t, "Il gestore ha risposto No a una verifica e ha registrato l'intervallo occupato.");
-    return { status: res.status, ok: true, text: t.c.title.calendarUpdated };
+    const free = p.freeSlot && res.alternative ? await freeOutcome((await db.select({ s: schema.availabilityChecks.structureId }).from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, p.checkId)))[0]!.s, p.freeSlot, res.alternative) : undefined;
+    return { status: res.status, ok: true, text: t.c.title.calendarUpdated, ...(free ? { free } : {}) };
   }
   // l'intervallo copre prenotazioni (Trello #103): nulla e' scritto; si elencano e si chiede, la scrittura segue la risposta
   if (res.status === "rejected" && (res.reason === "preview_required" || res.reason === "preview_changed") && !p.retried) {
@@ -824,9 +849,13 @@ export async function answerCheckCmd(
         reason: p.reason,
         note: p.note,
         ifUnanswered: p.ifUnanswered,
+        freeSlot: p.freeSlot,
         changed: Boolean(p.previewToken),
       });
     }
+  }
+  if (res.status === "rejected" && res.reason === "invalid_free_interval") {
+    return { status: "free_invalid", ok: false, text: "", hint: "l'intervallo libero non è più valido: chiedi da che ora a che ora è libero e su quale campo" };
   }
   return { status: res.status, ok: false, text: t.c.text.stale };
 }
@@ -837,14 +866,14 @@ export async function answerCheckCmd(
  */
 export async function proposeCheckNo(
   t: TurnCtx,
-  p: { checkId: string; from: Date; to: Date; reason?: keyof typeof REASON_MAP; note?: string; ifUnanswered?: boolean; changed?: boolean },
+  p: { checkId: string; from: Date; to: Date; reason?: keyof typeof REASON_MAP; note?: string; ifUnanswered?: boolean; freeSlot?: FreeSlotArg; changed?: boolean },
 ): Promise<AnswerCheckOut> {
   const stale: AnswerCheckOut = { status: "stale", ok: false, text: t.c.text.stale, done: false };
   const pv = await t.meter.domain(() => previewCheckNo({ checkId: p.checkId, busyFrom: p.from, busyTo: p.to, actor: actorOf(t) }));
   if (pv.status !== "applied") return stale;
   const list = pv.bookings ?? [];
   if (list.length === 0) {
-    return answerCheckCmd(t, { checkId: p.checkId, answer: "no", busyFrom: p.from, busyTo: p.to, reason: p.reason, note: p.note, ifUnanswered: p.ifUnanswered, requirePreview: true, retried: true });
+    return answerCheckCmd(t, { checkId: p.checkId, answer: "no", busyFrom: p.from, busyTo: p.to, reason: p.reason, note: p.note, ifUnanswered: p.ifUnanswered, freeSlot: p.freeSlot, requirePreview: true, retried: true });
   }
   // una sola proposta aperta per verifica: la nuova sostituisce la vecchia (la sua azione risponde «non piu disponibile»)
   for (const [oldId, q] of Object.entries(t.conv.scope.proposals)) {
@@ -863,6 +892,7 @@ export async function proposeCheckNo(
     ...(p.reason ? { reason: p.reason } : {}),
     ...(p.note ? { note: p.note } : {}),
     ...(p.ifUnanswered ? { ifUnanswered: true } : {}),
+    ...(p.freeSlot ? { freeSlot: { fieldIds: p.freeSlot.fieldIds, from: p.freeSlot.from.toISOString(), to: p.freeSlot.to.toISOString() } } : {}),
     ...(pv.previewToken ? { previewToken: pv.previewToken } : {}),
     bookings: list.length,
     createdAt: new Date().toISOString(),
@@ -889,7 +919,7 @@ export async function confirmCheckNo(
   t: TurnCtx,
   proposalId: string,
   opts: { skipBooked?: boolean } = {},
-): Promise<{ ok: boolean; text: string; reproposed?: AnswerCheckOut }> {
+): Promise<{ ok: boolean; text: string; reproposed?: AnswerCheckOut; free?: AnswerCheckOut["free"] }> {
   const stale = { ok: false, text: t.c.text.stale };
   const p = t.conv.scope.proposals[proposalId];
   if (!p || p.kind !== "check_no") return stale;
@@ -902,6 +932,7 @@ export async function confirmCheckNo(
     reason: p.reason as keyof typeof REASON_MAP | undefined,
     note: p.note,
     ifUnanswered: p.ifUnanswered,
+    ...(p.freeSlot ? { freeSlot: { fieldIds: p.freeSlot.fieldIds, from: new Date(p.freeSlot.from), to: new Date(p.freeSlot.to) } } : {}),
     requirePreview: true,
     previewToken: p.previewToken,
     skipBooked: opts.skipBooked === true,
@@ -913,13 +944,18 @@ export async function confirmCheckNo(
     dropConsumed(t, `checkno:${proposalId}`);
     return { ok: false, text: "", reproposed: r };
   }
+  if (r.status === "free_invalid") {
+    delete t.conv.scope.proposals[proposalId];
+    dropConsumed(t, `checkno:${proposalId}`);
+    return { ok: false, text: r.hint ?? t.c.text.stale };
+  }
   if (r.status === "applied" || r.status === "duplicate" || r.status === "stale") {
     delete t.conv.scope.proposals[proposalId];
     dropConsumed(t, `checkno:${proposalId}`);
     // la verifica e' chiusa: i suoi «sì / no» e il selettore non devono rispondere ancora
     if (r.ok) for (const [id, a] of Object.entries(t.conv.scope.pending)) if ((a.command === "check_answer" || a.command === "check_busy_confirm") && a.args.checkId === p.checkId) delete t.conv.scope.pending[id];
   }
-  return { ok: r.ok, text: r.text };
+  return { ok: r.ok, text: r.text, ...(r.free ? { free: r.free } : {}) };
 }
 
 /** Esito di `proposeExternal`: gli stessi oggetti che lo strumento `record_external_event` restituisce al modello. */

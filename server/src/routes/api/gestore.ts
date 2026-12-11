@@ -69,6 +69,7 @@ import {
   type OpenPreview,
 } from "../../domain";
 import { createField, patchField } from "../../domain/field-write";
+import { freeIsFull, resolveFreeInterval } from "../../domain/checkAlternative";
 import { cleanEventNote } from "../../domain/external";
 import { pendingPlayerMoveRequestsFor } from "../../domain/change-requests";
 import { photoUrlOf } from "../../storage/field-photos";
@@ -128,6 +129,8 @@ async function fieldStructure(fieldId: string): Promise<string> {
   if (!f) throw httpError(404, "not_found");
   return f.s;
 }
+
+const FREE_API_CODE = { unclear: "free_invalid", past: "free_past", half_hour: "free_not_half_hour", overlaps_busy: "free_overlaps_busy", covers_slot: "free_covers_slot" } as const;
 
 function domainResult(res: import("express").Response, r: { status: string; reason?: string }, extra: Record<string, unknown> = {}) {
   if (r.status === "applied" || r.status === "duplicate") return res.status(200).json({ ...extra, status: r.status });
@@ -428,6 +431,25 @@ export function gestoreRouter(opts: AppOptions): Router {
     if (!c) throw httpError(404, "not_found");
     assertOwned(req, c.s);
     const b = parse(CheckAnswerSchema, req.body);
+    // «no» with another free interval (Trello #126, D52): the day is resolved here like the voice does, then the fields are checked
+    let freeSlot: { fieldIds: string[]; from: Date; to: Date } | undefined;
+    if (b.freeSlot) {
+      const [chk] = await db.select().from(availabilityChecks).where(eq(availabilityChecks.id, checkId));
+      const [st] = chk ? await db.select({ tz: structures.timezone }).from(structures).where(eq(structures.id, chk.structureId)) : [];
+      if (!chk || !st) throw httpError(404, "not_found");
+      // a check that is no longer waiting (a replay, an answer already given) is left to answerCheck: duplicate or stale, never a 422 about the interval
+      if (chk.status === "CHECKING") {
+        const iv = resolveFreeInterval({ check: chk, tz: st.tz, fromText: b.freeSlot.fromTime, toText: b.freeSlot.toTime, busy: { from: new Date(b.busyFrom!), to: new Date(b.busyTo!) } });
+        if (!iv.ok) throw httpError(422, FREE_API_CODE[iv.code]);
+        const ids = [...new Set(b.freeSlot.fieldIds)];
+        const ok = await db
+          .select({ id: fields.id })
+          .from(fields)
+          .where(and(inArray(fields.id, ids), eq(fields.structureId, chk.structureId), eq(fields.status, "active"), eq(fields.footballType, chk.footballType)));
+        if (ok.length !== ids.length) throw httpError(422, "free_field_invalid");
+        freeSlot = { fieldIds: ids, from: iv.from, to: iv.to };
+      }
+    }
     const out = await domainCommands.answerCheck({
       checkId,
       answer: b.answer,
@@ -438,14 +460,17 @@ export function gestoreRouter(opts: AppOptions): Router {
       fieldId: b.fieldId,
       ifUnanswered: b.ifUnanswered,
       ifUnbooked: b.ifUnbooked,
+      freeSlot,
       actor: actorOf(req),
       idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
     });
+    const alt = out.alternative && freeSlot ? { opened: out.alternative.opened.length > 0, full: out.alternative.opened.length > 0 && (await freeIsFull(freeSlot.fieldIds, freeSlot.from, freeSlot.to, out.alternative.opened)), offered: out.alternative.offeredSearchIds.length } : undefined;
     // the «sì» booked the slot: the reply carries the notice text (no notice goes out to the gestore)
     const notice = out.booked ? await bookingNoticeFor(out.booked.bookingId) : null;
     domainResult(res, out, {
       ...(out.needsField ? { needsField: out.needsField } : {}),
       ...(notice ? { booked: { bookingId: notice.bookingId, title: notice.title, text: notice.text } } : {}),
+      ...(alt ? { alternative: alt } : {}),
     });
   });
 

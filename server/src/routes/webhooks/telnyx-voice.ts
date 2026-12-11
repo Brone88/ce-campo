@@ -28,12 +28,10 @@ import { clearActiveCall, getCallToken, getVoiceContext, markActiveCall, setVoic
 import { domainCommands } from "../../domain/commands";
 import { checkPoolOf, HHMM, intervalOf, matchByName, pad, registerAssistantTools, resolveNamedField } from "./telnyx-tools";
 import { previewCheckNo } from "../../domain/answer";
-import { recordCheckAlternative, type AlternativeResult } from "../../domain/checkAlternative";
-import { addDays, isHalfHour, parseYMD, ymd } from "../../domain/time";
+import { freeIsFull, recordCheckAlternative, resolveFreeInterval, type AlternativeResult } from "../../domain/checkAlternative";
 import { liveCandidates } from "../../domain/slots";
 import { prepareAssistantVariables } from "../../channels/voice-variables";
 import { formatLabel } from "../../channels/templates";
-import { clampToOpening } from "../../domain/slot-state";
 export { prepareAssistantVariables };
 import { runInOperation, type OperationContext } from "../../metering";
 import { endVoiceSession, ensureVoiceSession, markVoiceBlocked, openOutboundSession, scheduleVoiceCounts, voiceSessionIdOf } from "../../agent/sessions";
@@ -417,38 +415,23 @@ async function resolveFree(checkId: string, input: Record<string, unknown>, busy
   const { free_from: ff, free_to: ft } = input;
   const given = (v: unknown): v is string => typeof v === "string" && v !== "";
   if (!given(ff) || !given(ft) || !HHMM.test(ff) || !HHMM.test(ft)) return { reply: ask(FREE_COPY.unclear) };
-  const fromText = pad(ff);
-  const toText = pad(ft);
-  const dayOf = new Intl.DateTimeFormat("en-CA", { timeZone: st.tz }).format(chk.startAt);
-  let iv = intervalOf(dayOf, fromText, toText, st.tz);
-  if (!iv) return { reply: ask(FREE_COPY.unclear) };
-  // a check that crosses (or ends at) midnight: «00:30 – 02:00» said about 23:00–00:30 is the day after, not before the check
-  if (iv.end <= chk.startAt) {
-    const next = addDays(parseYMD(dayOf), 1);
-    const shifted = intervalOf(ymd(next), fromText, toText, st.tz);
-    if (shifted && shifted.start > chk.startAt && +shifted.start - +chk.endAt <= 6 * 3600_000) iv = shifted;
-  }
-  // a check right after midnight (00:30 – 02:00): «22:00 – 23:30» said about it is the evening before, not 20 hours after it
-  if (+iv.start - +chk.endAt > 6 * 3600_000) {
-    const prev = intervalOf(ymd(addDays(parseYMD(dayOf), -1)), fromText, toText, st.tz);
-    if (prev && prev.end <= chk.endAt && +prev.start >= +chk.startAt - 6 * 3600_000) {
-      if (prev.end <= new Date()) return { reply: ask(FREE_COPY.unclear) };
-      iv = prev;
+  const iv = resolveFreeInterval({ check: chk, tz: st.tz, fromText: ff, toText: ft, busy });
+  if (!iv.ok) {
+    if (iv.code === "half_hour") return { reply: ask(FREE_COPY.halfHour) };
+    if (iv.code === "overlaps_busy") return { reply: ask(FREE_COPY.overlapBusy) };
+    if (iv.code === "covers_slot") {
+      const hm = new Intl.DateTimeFormat("it-IT", { timeZone: st.tz, hour: "2-digit", minute: "2-digit" });
+      return { reply: ask(FREE_COPY.covers(pad(ff), pad(ft), hm.format(chk.startAt), hm.format(chk.endAt))) };
     }
+    return { reply: ask(FREE_COPY.unclear) };
   }
-  if (iv.end <= new Date()) return { reply: ask(FREE_COPY.unclear) };
-  if (!isHalfHour(iv.start, st.tz) || !isHalfHour(iv.end, st.tz)) return { reply: ask(FREE_COPY.halfHour) };
-  if (busy && busy.from < iv.end && iv.start < busy.to) return { reply: ask(FREE_COPY.overlapBusy) };
-  if (iv.start <= chk.startAt && iv.end >= chk.endAt) {
-    const hm = new Intl.DateTimeFormat("it-IT", { timeZone: st.tz, hour: "2-digit", minute: "2-digit" });
-    return { reply: ask(FREE_COPY.covers(fromText, toText, hm.format(chk.startAt), hm.format(chk.endAt))) };
-  }
+  const { fromText, toText } = iv;
   const active = await db
     .select({ id: schema.fields.id, name: schema.fields.name, footballType: schema.fields.footballType })
     .from(schema.fields)
     .where(and(eq(schema.fields.structureId, chk.structureId), eq(schema.fields.status, "active")));
   const sameFormat = active.filter((f) => f.footballType === chk.footballType);
-  const common = { from: iv.start, to: iv.end, fromText, toText, footballType: chk.footballType };
+  const common = { from: iv.from, to: iv.to, fromText, toText, footballType: chk.footballType };
   if (flagOf(input.free_all_fields) === true) {
     if (sameFormat.length > 0) return { free: { ...common, fieldIds: sameFormat.map((f) => f.id), fields: "all" } };
   } else if (given(input.free_field_name)) {
@@ -461,16 +444,6 @@ async function resolveFree(checkId: string, input: Record<string, unknown>, busy
   return { reply: ask(FREE_COPY.field(options.slice(0, -1), fromText, toText), options) };
 }
 
-/** True when the pieces really opened cover the whole free interval on that field. */
-function coversFully(opened: AlternativeResult["opened"], fieldId: string, from: Date, to: Date): boolean {
-  let at = +from;
-  for (const r of opened.filter((o) => o.fieldId === fieldId).sort((a, b) => +a.from - +b.from)) {
-    if (+r.from > at) return false;
-    at = Math.max(at, +r.to);
-  }
-  return at >= +to;
-}
-
 /** What the gestore hears about the interval (without «Risposta registrata.»), and what is kept in the call result. */
 async function freeSentence(free: FreeResolved, alt: AlternativeResult | undefined): Promise<{ sentence: string; stored: { fields: string[] | "all"; from: string; to: string; opened: boolean } }> {
   const opened = alt?.opened ?? [];
@@ -478,10 +451,7 @@ async function freeSentence(free: FreeResolved, alt: AlternativeResult | undefin
   const what = free.fields === "all" ? "disponibili tutti i campi da " + (formatLabel({ footballType: free.footballType }) ?? "calcio") : "disponibile il " + free.fields[0];
   if (opened.length === 0) return { sentence: `Dalle ${free.fromText} alle ${free.toText} non c'era nulla da segnare disponibile.`, stored };
   // «tranne gli orari già occupati» only when bookings, busy times or closures cut the interval: what the opening hours and the clock leave out is not
-  let full = true;
-  for (const id of free.fieldIds) {
-    for (const piece of await clampToOpening(db as never, id, free.from, free.to, new Date())) if (!coversFully(opened, id, piece.from, piece.to)) full = false;
-  }
+  const full = await freeIsFull(free.fieldIds, free.from, free.to, opened);
   return { sentence: `Ho segnato ${what} dalle ${free.fromText} alle ${free.toText}${full ? "" : ", tranne gli orari già occupati"}.`, stored };
 }
 

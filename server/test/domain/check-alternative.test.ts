@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { World, plus, bookingOfSearch, checkFor, closeDb, db, gestoreActor, hasDb, insertBooking, migrateOnce, outbox, resetConfig, schema, search, slot, stateOf } from "./helpers";
 import { acceptOption, answerCheck, arbitrateSlotTx, declineOption, evaluateGroupTx, recordCheckAlternative } from "../../src/domain";
+import { resolveFreeInterval } from "../../src/domain/checkAlternative";
+import { domainConfig } from "../../src/domain/config";
 import { reopenOptionsInTx } from "../../src/domain/slot-state";
 import { runTx } from "../../src/domain/tx";
 import { sweepSessionCleanups } from "../../src/agent/cleanup";
@@ -445,5 +447,49 @@ describe("groupLegs shows the time of the proposed leg", () => {
     expect(o!.startAt).toEqual(new Date("2037-06-01T15:00:00Z"));
     expect(o!.alternativeTo).toBeNull();
     expect(o!.fieldCount).toBe(2);
+  });
+});
+
+describe("resolveFreeInterval (Trello #126)", () => {
+  const tz = domainConfig.timezone;
+  const day = (n: number, h: number, m = 0) => slot(n, h, m);
+  const now = new Date("2030-01-01T00:00:00Z");
+  const chk = (n: number, h: number, m: number, mins = 90) => ({ startAt: day(n, h, m), endAt: new Date(+day(n, h, m) + mins * 60_000) });
+  const run = (check: ReturnType<typeof chk>, from: string, to: string, busy?: { from: Date; to: Date }) => resolveFreeInterval({ check, tz, fromText: from, toText: to, busy, now });
+
+  it("same day, padded hours, instants in the structure timezone", () => {
+    const r = run(chk(5, 17, 0), "19:00", "20:30");
+    expect(r).toMatchObject({ ok: true, fromText: "19:00", toText: "20:30" });
+    expect(r.ok && +r.from).toBe(+day(5, 19));
+    expect(r.ok && +r.to).toBe(+day(5, 20, 30));
+    expect(run(chk(5, 17, 0), "9:00", "10:00")).toMatchObject({ ok: true, fromText: "09:00" });
+  });
+
+  it("midnight: «00:00» ends at the end of the day, the interval can cross it", () => {
+    const r = run(chk(5, 21, 0), "22:30", "00:00");
+    expect(r.ok && +r.to).toBe(+day(6, 0));
+    const c = run(chk(5, 21, 0), "23:00", "01:00");
+    expect(c.ok && +c.to).toBe(+day(6, 1));
+  });
+
+  it("a check crossing midnight: the early hours are the day after; a check after midnight: the evening is the day before", () => {
+    // 23:00 - 00:30 on day 5: «00:30 - 02:00» is on day 6
+    const after = run(chk(5, 23, 0), "00:30", "02:00");
+    expect(after.ok && +after.from).toBe(+day(6, 0, 30));
+    // 00:30 - 02:00 on day 6: «22:00 - 23:30» is the evening of day 5
+    const before = run(chk(6, 0, 30), "22:00", "23:30");
+    expect(before.ok && +before.from).toBe(+day(5, 22));
+  });
+
+  it("codes: unclear, past, half_hour, overlaps_busy, covers_slot", () => {
+    const c = chk(5, 17, 0);
+    expect(run(c, "7pm", "20:00")).toEqual({ ok: false, code: "unclear" });
+    expect(run(c, "19:00", "19:00")).toEqual({ ok: false, code: "unclear" });
+    expect(resolveFreeInterval({ check: c, tz, fromText: "19:00", toText: "20:00", now: day(5, 21) })).toEqual({ ok: false, code: "past" });
+    expect(run(c, "19:10", "20:00")).toEqual({ ok: false, code: "half_hour" });
+    expect(run(c, "18:00", "19:30", { from: c.startAt, to: c.endAt })).toEqual({ ok: false, code: "overlaps_busy" });
+    expect(run(c, "16:30", "19:00")).toEqual({ ok: false, code: "covers_slot" });
+    expect(run(c, "17:00", "18:30")).toEqual({ ok: false, code: "covers_slot" });
+    expect(run(c, "17:00", "18:00")).toMatchObject({ ok: true });
   });
 });

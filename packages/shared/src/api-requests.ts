@@ -223,24 +223,34 @@ export const FieldInputSchema = z.object({
 export type FieldInput = z.infer<typeof FieldInputSchema>;
 export const FieldPatchSchema = FieldInputSchema.partial();
 
-export const CheckAnswerSchema = z.object({
-  answer: z.enum(["yes", "no"]),
-  busyFrom: iso.optional(),
-  busyTo: iso.optional(),
-  // `maintenance` e' un valore vecchio: il server lo normalizza in `other` («Altro», Trello #125, D56) e senza nota tiene «Manutenzione»
-  reason: z.enum(["external", "maintenance", "closure", "other"]).optional(),
-  /** «yes» with several candidate fields: the field the gestore chose. */
-  fieldId: z.string().uuid().optional(),
-  /** «no» only: a «sì» already given is not retracted (answer 409 stale). A «yes» ignores it. */
-  ifUnanswered: z.boolean().optional(),
-  /**
-   * «no» only: the answer is refused (409 `slot_booked`, nothing written) when a booking is on the busy interval, so a widened
-   * interval never cancels a booking the gestore has not seen. Omitted by old clients: as before. A «yes» ignores it.
-   */
-  ifUnbooked: z.boolean().optional(),
-  /** «no» con motivo chiusura/manutenzione: il motivo che i giocatori leggono (come `ClosureSchema.note`). Altrimenti ignorato. */
-  note: z.string().trim().max(300).optional(),
-});
+const hhmm = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/);
+
+export const CheckAnswerSchema = z
+  .object({
+    answer: z.enum(["yes", "no"]),
+    busyFrom: iso.optional(),
+    busyTo: iso.optional(),
+    // `maintenance` e' un valore vecchio: il server lo normalizza in `other` («Altro», Trello #125, D56) e senza nota tiene «Manutenzione»
+    reason: z.enum(["external", "maintenance", "closure", "other"]).optional(),
+    /** «yes» with several candidate fields: the field the gestore chose. */
+    fieldId: z.string().uuid().optional(),
+    /** «no» only: a «sì» already given is not retracted (answer 409 stale). A «yes» ignores it. */
+    ifUnanswered: z.boolean().optional(),
+    /**
+     * «no» only: the answer is refused (409 `slot_booked`, nothing written) when a booking is on the busy interval, so a widened
+     * interval never cancels a booking the gestore has not seen. Omitted by old clients: as before. A «yes» ignores it.
+     */
+    ifUnbooked: z.boolean().optional(),
+    /** «no» con motivo chiusura/manutenzione: il motivo che i giocatori leggono (come `ClosureSchema.note`). Altrimenti ignorato. */
+    note: z.string().trim().max(300).optional(),
+    /**
+     * «no» only, with busyFrom/busyTo: another interval the gestore says is free (Trello #126, D52). Times are wall-clock HH:MM on the
+     * check's day in the structure's timezone (the server resolves the day, midnight crossing included); `fieldIds` are active fields of the
+     * check's structure and football type. The interval becomes Disponibile and each waiting search gets one Sì/No alternative.
+     */
+    freeSlot: z.object({ fromTime: hhmm, toTime: hhmm, fieldIds: z.array(uuid).min(1).max(20) }).optional(),
+  })
+  .refine((b) => !b.freeSlot || (b.answer === "no" && b.busyFrom !== undefined && b.busyTo !== undefined), { message: "freeSlot only with answer no and busyFrom/busyTo", path: ["freeSlot"] });
 export type CheckAnswer = z.infer<typeof CheckAnswerSchema>;
 
 export const ExternalEventSchema = z.object({
