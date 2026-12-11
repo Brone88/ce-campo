@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { CheckAnswer as CheckAnswerBody, CheckAnswerResponse, GestoreChecksResponse } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
@@ -7,9 +7,11 @@ import { useToast } from "../../components/Toast/Toast";
 import { api, ApiError, newIdempotencyKey } from "../../core/api";
 import { isoToLocal, localToIso } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
+import type { CopyKey } from "../../copy/it";
 import form from "../player/Form.module.css";
 import g from "./Gestore.module.css";
-import { GK } from "./hooks";
+import { isHalfHourText, resolveFreeInterval, type FreeCode } from "./freeInterval";
+import { GK, useStructureData } from "./hooks";
 
 type Check = GestoreChecksResponse["checks"][number];
 type Choice = { fieldId: string; name: string };
@@ -29,7 +31,7 @@ const REASONS = [
 ] as const;
 
 /** Esito di una risposta: lo comunica CheckAnswer, la schermata che lo ospita decide dove andare e cosa dire. */
-export type CheckOutcome = { kind: "applied"; answer: "yes" | "no" } | { kind: "booked" } | { kind: "stale" } | { kind: "closed"; byPhone: boolean };
+export type CheckOutcome = { kind: "applied"; answer: "yes" | "no"; alternative?: { opened: boolean; offered: number } } | { kind: "booked" } | { kind: "stale" } | { kind: "closed"; byPhone: boolean };
 
 /**
  * La verifica mostrata è stata chiusa da altri (telefono, altro dispositivo, orario iniziato)? `shown` è la copia vista aperta.
@@ -40,6 +42,33 @@ export const closedMeanwhile = (fresh: Check, shown: Check): { byPhone: boolean 
   if (fresh.status !== "CHECKING" || new Date(fresh.startAt).getTime() <= Date.now() || (!shown.yesAt && !!fresh.yesAt && byPhone)) return { byPhone };
   return null;
 };
+
+/** Il messaggio di una risposta registrata (e non il «sì» con prenotazione): le stringhe dell'altro orario libero stanno qui, una volta sola. */
+export const outcomeMessage = (o: Extract<CheckOutcome, { kind: "applied" }>, t: (key: CopyKey) => string): string => {
+  if (o.answer === "yes") return t("gestore.yes.disponibilita-registrata");
+  const a = o.alternative;
+  if (a) return t(a.offered > 0 ? "gestore.check.alt.done.offered" : a.opened ? "gestore.check.alt.done.opened" : "gestore.check.alt.done.nothing");
+  return t("gestore.no.calendario-aggiornato");
+};
+
+/** Il testo dell'errore di un orario libero rifiutato dal server o trovato dal controllo qui. */
+const FREE_ERROR: Record<string, CopyKey> = {
+  free_invalid: "gestore.check.alt.err.invalid",
+  free_past: "gestore.check.alt.err.past",
+  free_not_half_hour: "form.startNotAligned",
+  free_overlaps_busy: "gestore.check.alt.err.overlapBusy",
+  free_covers_slot: "gestore.check.alt.err.covers",
+  free_field_invalid: "gestore.check.alt.err.invalid",
+};
+const FREE_CODE: Record<FreeCode, CopyKey> = {
+  unclear: "gestore.check.alt.err.invalid",
+  same: "gestore.check.alt.err.same",
+  past: "gestore.check.alt.err.past",
+  half_hour: "form.startNotAligned",
+  overlaps_busy: "gestore.check.alt.err.overlapBusy",
+  covers_slot: "gestore.check.alt.err.covers",
+};
+const ALL_FIELDS = "all";
 
 /** Se restituisce true il clic è da ignorare (il dialog in diretta nei suoi primi 500 ms): i pulsanti non si disattivano. */
 export type AnswerGuard = (e: MouseEvent) => boolean;
@@ -78,8 +107,62 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
   // la nota vale con Chiusura e con Altro: la leggono i giocatori che cercano quell'orario («Chiuso · …» o «Non disponibile · …»);
   // con «Prenotazione esterna» non serve, resta scritta se si cambia motivo
   const [note, setNote] = useState("");
+  // l'altro orario libero (Trello #126): campi dello stesso formato, sezione, orari e campo scelto («all» = tutti)
+  const structure = useStructureData(check.structureId);
+  const freeFields = (structure.data?.fields ?? []).filter((f) => f.status === "active" && f.footballType === check.footballType);
+  const [altOpen, setAltOpen] = useState(false);
+  const [freeFrom, setFreeFrom] = useState("");
+  const [freeTo, setFreeTo] = useState("");
+  const [freeField, setFreeField] = useState<string | null>(null);
+  // codice del 422 dell'ultimo invio: vale finché non cambia un valore dell'orario libero o dell'occupato
+  const [freeServer, setFreeServer] = useState<string | null>(null);
+  const altId = useId();
+  const altFrom = useRef<HTMLInputElement>(null);
+  const prevAlt = useRef(altOpen);
+  useEffect(() => {
+    if (prevAlt.current === altOpen) return;
+    prevAlt.current = altOpen;
+    if (altOpen) altFrom.current?.focus();
+  }, [altOpen]);
+  const clearFree = () => {
+    setAltOpen(false);
+    setFreeFrom("");
+    setFreeTo("");
+    setFreeField(null);
+    setFreeServer(null);
+  };
+  const freeFieldKey = freeFields.map((f) => f.id).join();
+  useEffect(() => {
+    if (!structure.data) return;
+    if (!freeFields.length) clearFree();
+    else if (freeField && freeField !== ALL_FIELDS && !freeFields.some((f) => f.id === freeField)) setFreeField(null);
+  }, [structure.data, freeFieldKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const withNote = reason === "closure" || reason === "other";
   const invalid = !from || !to || localToIso(from) >= localToIso(to);
+  const altOn = altOpen && freeFields.length > 0;
+  const freeBoth = !!freeFrom && !!freeTo;
+  const freeIssue: { box: "from" | "to"; key: CopyKey } | null = (() => {
+    if (!altOn || !freeBoth) return null;
+    if (!isHalfHourText(freeFrom)) return { box: "from", key: "form.startNotAligned" };
+    if (!isHalfHourText(freeTo)) return { box: "to", key: "form.startNotAligned" };
+    const r = resolveFreeInterval({
+      checkStartAt: check.startAt,
+      checkEndAt: check.endAt,
+      tz: structure.data?.structure.timezone ?? "Europe/Rome",
+      from: freeFrom,
+      to: freeTo,
+      busy: invalid ? undefined : { from: localToIso(from), to: localToIso(to) },
+    });
+    return r.ok ? null : { box: "to", key: FREE_CODE[r.code] };
+  })();
+  const serverKey = freeServer ? (FREE_ERROR[freeServer] ?? "gestore.check.alt.err.invalid") : null;
+  const freeErrorOn = (box: "from" | "to") => {
+    const key = freeIssue ? (freeIssue.box === box ? freeIssue.key : null) : box === "to" ? serverKey : null;
+    return key ? t(key) : undefined;
+  };
+  // con la sezione aperta e un orario scritto l'invio vuole l'intervallo intero e valido, e il campo se ce n'è più d'uno
+  const freeBlocked = altOn && (!!freeFrom || !!freeTo) && (!freeBoth || !!freeIssue || (freeFields.length > 1 && !freeField));
+  const freeSlot = altOn && freeBoth ? { fromTime: freeFrom, toTime: freeTo, fieldIds: freeFields.length > 1 && freeField === ALL_FIELDS ? freeFields.map((f) => f.id) : freeFields.length > 1 ? [freeField!] : [freeFields[0]!.id] } : undefined;
   // un esito in ritardo dopo lo smontaggio non deve né navigare né mostrare messaggi
   const alive = useRef(true);
   useEffect(() => {
@@ -107,7 +190,10 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
 
   const answer = useMutation({
     mutationKey: checkAnswerKey(check.id),
-    onMutate: () => setError(null),
+    onMutate: () => {
+      setError(null);
+      setFreeServer(null);
+    },
     mutationFn: (body: CheckAnswerBody) => api.gestore.answerCheck(check.id, body, newIdempotencyKey()),
     onSuccess: (r, body) => {
       const recovered = lost.current === JSON.stringify(body);
@@ -125,7 +211,7 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
       if (r.status === "duplicate" && !recovered) return outcome({ kind: "stale" });
       // the booking is the answer: the surfaces show only the toast «Prenotazione effettuata»
       if (r.booked) return outcome({ kind: "booked" });
-      outcome({ kind: "applied", answer: body.answer });
+      outcome({ kind: "applied", answer: body.answer, ...(r.alternative ? { alternative: { opened: r.alternative.opened, offered: r.alternative.offered } } : {}) });
     },
     onError: (e, body) => {
       lost.current = lostResponse(e) ? JSON.stringify(body) : null;
@@ -143,6 +229,13 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
         // l'intervallo allargato copre una prenotazione: nulla e' stato salvato, il modulo resta aperto coi valori (nel dialog, nella card e in diretta)
         if (alive.current) setError(t("gestore.calendar.in-questo-orario-c-e-una-prenotazione"));
         void qc.invalidateQueries({ queryKey: GK.calendar });
+        return;
+      }
+      if (e instanceof ApiError && e.status === 422 && e.code?.startsWith("free_")) {
+        // l'orario libero è stato rifiutato: nulla è stato salvato, il modulo resta aperto coi valori
+        if (alive.current) setFreeServer(e.code);
+        // il campo scelto potrebbe non essere più libero: la struttura riletta toglie la scelta o chiude la sezione
+        if (e.code === "free_field_invalid") void qc.invalidateQueries({ queryKey: GK.structure(check.structureId) });
         return;
       }
       if (e instanceof ApiError && e.status === 409) return outcome({ kind: "stale" });
@@ -204,6 +297,7 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
     setTo(isoToLocal(check.endAt));
     setReason("external");
     setNote("");
+    clearFree();
     setError(null);
     setBusy(false);
   };
@@ -213,14 +307,14 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
       <p className={g.cardText}>{t("gestore.no.body")}</p>
       <div className={`${g.stack} ${g.actions}`}>
         <FieldBox label={t("gestore.channels.dalle")}>
-          {(id) => <FieldInput id={id} type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />}
+          {(id) => <FieldInput id={id} type="datetime-local" value={from} onChange={(e) => (setFreeServer(null), setFrom(e.target.value))} />}
         </FieldBox>
         <FieldBox label={t("gestore.channels.alle")}>
-          {(id) => <FieldInput id={id} type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />}
+          {(id) => <FieldInput id={id} type="datetime-local" value={to} onChange={(e) => (setFreeServer(null), setTo(e.target.value))} />}
         </FieldBox>
         <div role="radiogroup" className={g.stack}>
           {REASONS.map((r) => (
-            <ActionButton variant="radio" key={r.value} selected={reason === r.value} onClick={act(() => setReason(r.value))}>
+            <ActionButton variant="radio" key={r.value} selected={reason === r.value} onClick={act(() => (setFreeServer(null), setReason(r.value)))}>
               {t(r.label)}
             </ActionButton>
           ))}
@@ -230,11 +324,47 @@ export function CheckAnswer({ check, question, inline, onOutcome, guard }: { che
             {(id) => <FieldTextarea id={id} maxLength={300} placeholder={t(reason === "other" ? "gestore.check.otherNotePlaceholder" : "gestore.closure.notePlaceholder")} aria-describedby={`${id}-info`} disabled={sending} value={note} onChange={(e) => setNote(e.target.value)} />}
           </FieldBox>
         )}
+        {freeFields.length > 0 && (
+          <>
+            <ActionButton variant="tertiary" aria-expanded={altOpen} aria-controls={altOpen ? altId : undefined} disabled={sending} onClick={act(() => (altOpen ? clearFree() : setAltOpen(true)))}>
+              {t(altOpen ? "gestore.check.alt.remove" : "gestore.check.alt.add")}
+            </ActionButton>
+            {altOpen && (
+              <div id={altId} role="group" aria-labelledby={`${altId}-title`} className={g.altSlot}>
+                <p id={`${altId}-title`} className={g.cardTitle}>{t("gestore.check.alt.title")}</p>
+                <div className={g.pair}>
+                  <FieldBox label={t("gestore.channels.dalle")} info={t("gestore.check.alt.info")} disabled={sending} error={freeErrorOn("from")}>
+                    {(id) => <FieldInput ref={altFrom} id={id} type="time" step={1800} aria-invalid={!!freeErrorOn("from")} aria-describedby={freeErrorOn("from") ? `${id}-info ${id}-error` : `${id}-info`} disabled={sending} value={freeFrom} onChange={(e) => (setFreeServer(null), setFreeFrom(e.target.value))} />}
+                  </FieldBox>
+                  <FieldBox label={t("gestore.channels.alle")} disabled={sending} error={freeErrorOn("to")}>
+                    {(id) => <FieldInput id={id} type="time" step={1800} aria-invalid={!!freeErrorOn("to")} aria-describedby={freeErrorOn("to") ? `${id}-error` : undefined} disabled={sending} value={freeTo} onChange={(e) => (setFreeServer(null), setFreeTo(e.target.value))} />}
+                  </FieldBox>
+                </div>
+                {freeFields.length > 1 && (
+                  <FieldBox label={t("gestore.move.field")}>
+                    {(id) => (
+                      <div id={id} role="radiogroup" aria-required="true" aria-label={t("gestore.move.field")} className={g.stack}>
+                        {freeFields.map((f) => (
+                          <ActionButton variant="radio" key={f.id} selected={freeField === f.id} disabled={sending} onClick={act(() => (setFreeServer(null), setFreeField(f.id)))}>
+                            {f.name}
+                          </ActionButton>
+                        ))}
+                        <ActionButton variant="radio" selected={freeField === ALL_FIELDS} disabled={sending} onClick={act(() => (setFreeServer(null), setFreeField(ALL_FIELDS)))}>
+                          {t("gestore.check.alt.allFields", { n: check.footballType })}
+                        </ActionButton>
+                      </div>
+                    )}
+                  </FieldBox>
+                )}
+              </div>
+            )}
+          </>
+        )}
         {errorLine()}
         <ActionButton
-          disabled={sending || invalid}
+          disabled={sending || invalid || freeBlocked}
           onClick={act(() =>
-            answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason, ...(withNote && note.trim() ? { note: note.trim() } : {}), ifUnanswered: true, ifUnbooked: true }),
+            answer.mutate({ answer: "no", busyFrom: localToIso(from), busyTo: localToIso(to), reason, ...(withNote && note.trim() ? { note: note.trim() } : {}), ...(freeSlot ? { freeSlot } : {}), ifUnanswered: true, ifUnbooked: true }),
           )}
         >
           {t("action.registra-indisponibilita")}

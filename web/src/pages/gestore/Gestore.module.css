@@ -202,7 +202,8 @@
   margin-top: var(--space-4);
 }
 
-.detail .cardTitle {
+.detail .cardTitle,
+.altSlot > .cardTitle {
   font-size: var(--font-size-lg);
   font-weight: 700;
   letter-spacing: 0;
@@ -486,4 +487,14 @@
 /* titolo di pagina con l'icona info accanto: l'icona è fuori dal titolo, così il nome del titolo resta pulito */
 .titleTip > h1 {
   display: inline;
+}
+
+/* «No» della verifica: l'altro orario libero, staccato dall'intervallo occupato (Trello #126) */
+.altSlot {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-rule);
+}
+
+.altSlot > * + * {
+  margin-top: var(--space-3);
 }

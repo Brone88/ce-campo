@@ -7,7 +7,7 @@ import { Dialog } from "../../components/Dialog/Dialog";
 import { useToast } from "../../components/Toast/Toast";
 import { dateOf, rangeOf } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
-import { CheckAnswer, checkAnswerKey, closedMeanwhile, type AnswerGuard, type CheckOutcome } from "./CheckAnswer";
+import { CheckAnswer, checkAnswerKey, closedMeanwhile, outcomeMessage, type AnswerGuard, type CheckOutcome } from "./CheckAnswer";
 import { useCheck } from "./checks";
 import g from "./Gestore.module.css";
 import { useNotificationsMenu } from "./menu";
@@ -134,7 +134,7 @@ function DetailDialog({ onClose, onFinish, ...detail }: DetailProps & { onClose:
     if (o.kind === "booked") onFinish(t("gestore.booking.prenotazione-effettuata"));
     else if (o.kind === "stale") onFinish(t("gestore.checks.no-longer-valid"));
     else if (o.kind === "closed") onFinish(t(o.byPhone ? "gestore.checks.answeredByPhone" : "gestore.checks.stale"));
-    else onFinish(o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
+    else onFinish(outcomeMessage(o, t));
   };
   return (
     <Dialog
@@ -163,7 +163,7 @@ export function NotificationDetail({ verifica, onTarget, dialog, onClose, onFini
   // card: si torna alle notifiche e il messaggio si vede subito
   const outcome = (o: CheckOutcome) => {
     navigate("/gestore/notifiche", { replace: true });
-    toast(o.kind === "booked" ? t("gestore.booking.prenotazione-effettuata") : o.kind === "stale" ? t("gestore.checks.no-longer-valid") : o.kind === "closed" ? t(o.byPhone ? "gestore.checks.answeredByPhone" : "gestore.checks.stale") : o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
+    toast(o.kind === "booked" ? t("gestore.booking.prenotazione-effettuata") : o.kind === "stale" ? t("gestore.checks.no-longer-valid") : o.kind === "closed" ? t(o.byPhone ? "gestore.checks.answeredByPhone" : "gestore.checks.stale") : outcomeMessage(o, t));
   };
   return (
     <>

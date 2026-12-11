@@ -87,7 +87,7 @@ interface Api {
   acks: string[];
   ackReply: () => Response | Promise<Response>;
 }
-function stubApi(opts: { phone?: boolean; userId?: () => string } = {}): Api {
+function stubApi(opts: { phone?: boolean; userId?: () => string; fields?: unknown[] } = {}): Api {
   const state: Api = { reads: {}, readCalls: [], answer: () => json({ status: "applied" }), answers: [], pending: [], moves: [], moveReads: 0, moveAnswer: () => json({ status: "accepted" }), moveAnswers: [], acks: [], ackReply: () => new Response(null, { status: 204 }) };
   vi.stubGlobal(
     "fetch",
@@ -115,6 +115,7 @@ function stubApi(opts: { phone?: boolean; userId?: () => string } = {}): Api {
         state.moveAnswers.push({ id: mv[1]!, body: JSON.parse(String(init?.body)) });
         return state.moveAnswer();
       }
+      if (opts.fields && url.includes("/api/gestore/structure")) return json({ structure: { id: uuid(2), name: "Circolo", status: "active", serviceState: "active", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, geocoded: false }, fields: opts.fields, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } });
       if (url.includes("/api/gestore/move-requests")) {
         state.moveReads++;
         return json({ moveRequests: state.moves, total: state.moves.length });
@@ -654,6 +655,37 @@ describe("dialog in diretta: esiti", () => {
     expect(api.answers[0]!.body).toMatchObject({ answer: "no", reason: "external", ifUnanswered: true });
     await waitFor(() => expect(dialog()).toBeNull());
     expect(screen.getByText(t("gestore.no.calendario-aggiornato"))).toBeInTheDocument();
+  });
+
+  test("#126: «No» con un altro orario libero: il corpo porta freeSlot e il toast dice cosa è successo", async () => {
+    const field = { id: uuid(3), structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: null, price90Cents: 6000, status: "active", photoUrl: null, preferred: false };
+    // mezzogiorno di dopodomani: lo 00:00–00:30 dello stesso giorno è futuro e prima della verifica, qualunque ora sia adesso
+    const t0 = new Date();
+    const noon = new Date(Date.UTC(t0.getUTCFullYear(), t0.getUTCMonth(), t0.getUTCDate() + 2, 10, 0));
+    for (const [alternative, key] of [
+      [{ opened: true, full: true, offered: 1 }, "gestore.check.alt.done.offered"],
+      [{ opened: true, full: false, offered: 0 }, "gestore.check.alt.done.opened"],
+      [{ opened: false, full: false, offered: 0 }, "gestore.check.alt.done.nothing"],
+    ] as const) {
+      cleanup();
+      const api = stubApi({ fields: [field] });
+      api.reads[uuid(5)] = [found(mkCheck(5, { startAt: noon.toISOString(), endAt: new Date(+noon + 1.5 * HOUR).toISOString() }))];
+      api.answer = () => json({ status: "applied", alternative });
+      await ready();
+      await created(5);
+      await screen.findByRole("dialog", { name: TITLE });
+      arm();
+      fireEvent.click(screen.getByRole("button", { name: t("action.no-occupato") }));
+      fireEvent.click(await screen.findByRole("button", { name: t("gestore.check.alt.add") }));
+      const g = within(screen.getByRole("group", { name: t("gestore.check.alt.title") }));
+      fireEvent.change(g.getByLabelText(t("gestore.channels.dalle")), { target: { value: "00:00" } });
+      fireEvent.change(g.getByLabelText(t("gestore.channels.alle")), { target: { value: "00:30" } });
+      fireEvent.click(screen.getByRole("button", { name: t("action.registra-indisponibilita") }));
+      await waitFor(() => expect(api.answers).toHaveLength(1));
+      expect(api.answers[0]!.body).toMatchObject({ answer: "no", freeSlot: { fromTime: "00:00", toTime: "00:30", fieldIds: [uuid(3)] } });
+      await waitFor(() => expect(dialog()).toBeNull());
+      expect(screen.getByText(t(key))).toBeInTheDocument();
+    }
   });
 
   test("#125: nel passo «No» la domanda «Il campo è libero?» non c'è; con «Annulla» torna", async () => {

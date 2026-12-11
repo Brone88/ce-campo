@@ -296,6 +296,19 @@ export const app = {
   "gestore.check.reasonOther": "Altro", // TODO(copy:app) — #125
   "gestore.check.otherNotePlaceholder": "Lavori al campo", // TODO(copy:app) — #125
   "gestore.check.otherNoteInfo": "Lo leggono i giocatori che cercano questo orario.", // TODO(copy:app) — #125
+  "gestore.check.alt.add": "Indica un altro orario libero", // TODO(copy:app) — #126
+  "gestore.check.alt.remove": "Togli l'orario libero", // TODO(copy:app) — #126
+  "gestore.check.alt.title": "Altro orario libero", // TODO(copy:app) — #126
+  "gestore.check.alt.info": "Se lo stesso giorno il campo è libero a un altro orario, indicalo qui: diventa «Disponibile» nel calendario e i giocatori in attesa ricevono la proposta. {agentName} non prenota da solo: decide il giocatore.", // TODO(copy:app) — #126
+  "gestore.check.alt.allFields": "Tutti i campi da calcio a {n}", // TODO(copy:app) — #126
+  "gestore.check.alt.err.same": "Scegli due orari diversi.", // TODO(copy:app) — #126
+  "gestore.check.alt.err.overlapBusy": "L'orario libero si sovrappone a quello occupato.", // TODO(copy:app) — #126
+  "gestore.check.alt.err.covers": "L'orario libero comprende quello richiesto.", // TODO(copy:app) — #126
+  "gestore.check.alt.err.past": "Questo orario è già passato.", // TODO(copy:app) — #126
+  "gestore.check.alt.err.invalid": "Orario libero non valido. Controlla gli orari e riprova.", // TODO(copy:app) — #126
+  "gestore.check.alt.done.offered": "Calendario aggiornato. Orario libero segnato e proposto ai giocatori in attesa.", // TODO(copy:app) — #126
+  "gestore.check.alt.done.opened": "Calendario aggiornato. Orario libero segnato disponibile.", // TODO(copy:app) — #126
+  "gestore.check.alt.done.nothing": "Calendario aggiornato. Nell'orario libero non c'era nulla da segnare disponibile.", // TODO(copy:app) — #126
   "gestore.closure.previewTitle": "Prenotazioni da annullare", // TODO(copy:app)
   "gestore.closure.previewEmpty": "Nessuna prenotazione in questi orari.", // TODO(copy:app)
   "gestore.closure.previewChanged": "Le prenotazioni sono cambiate. Controlla l'elenco e conferma di nuovo.", // TODO(copy:app) — approvato nel piano #103

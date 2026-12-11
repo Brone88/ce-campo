@@ -17,7 +17,7 @@ import { api, ApiError } from "../../core/api";
 import { useRealtimeEvent } from "../../core/realtime";
 import { useMe } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
-import { checkAnswerKey, closedMeanwhile, type AnswerGuard, type CheckOutcome } from "./CheckAnswer";
+import { checkAnswerKey, closedMeanwhile, outcomeMessage, type AnswerGuard, type CheckOutcome } from "./CheckAnswer";
 import g from "./Gestore.module.css";
 import { restoreFocus, saveFocus, type FocusSnapshot } from "./focusMemory";
 import { GK } from "./hooks";
@@ -254,7 +254,7 @@ function Host() {
   const outcome = (id: string) => (o: CheckOutcome) => {
     const cur = liveRef.current;
     if (!alive.current || cur?.kind !== "check" || cur.id !== id) return; // difensivo: oggi un esito in ritardo è già scartato altrove (locked, riapertura forzata, alive di CheckAnswer)
-    finish(o.kind === "booked" ? t("gestore.booking.prenotazione-effettuata") : o.kind === "stale" ? t("gestore.checks.no-longer-valid") : o.kind === "closed" ? t(o.byPhone ? "gestore.checks.answeredByPhone" : "gestore.checks.stale") : o.answer === "yes" ? t("gestore.yes.disponibilita-registrata") : t("gestore.no.calendario-aggiornato"));
+    finish(o.kind === "booked" ? t("gestore.booking.prenotazione-effettuata") : o.kind === "stale" ? t("gestore.checks.no-longer-valid") : o.kind === "closed" ? t(o.byPhone ? "gestore.checks.answeredByPhone" : "gestore.checks.stale") : outcomeMessage(o, t));
   };
 
   /** Esito della risposta a una richiesta: chiude il dialog col messaggio; un errore da riprovare resta nel contenuto (un toast sotto il dialog non si vedrebbe). */
