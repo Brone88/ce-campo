@@ -43,19 +43,18 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 ## UC 05 · Giocatore · Risultati progressivi
 
-- **Route PWA:** /prenota/ricerca/:id
-- **Regola:** 01 §4–5
-- **Backend:** GET /api/searches/:id, SSE /api/events
-- **In chat (D54, #125):** la ricerca attiva sta nella barra «Chat / Stato fissato» («Verifica in corso» o
-  «Disponibile, non riservato»), che si apre sulle schede vive, ognuna un collegamento a questa pagina (nessun pulsante
-  sotto); «Sì, prenota» e «No, continua» restano nel flusso, sulla scheda più recente.
+- **Route PWA:** nessuna pagina (D60): barra fissata in /prenota e /prenota/calendario; /prenota/ricerca/:id reindirizza
+- **Regola:** 01 §4–5; D54, D60
+- **Backend:** GET /api/searches/:id, POST /api/searches/:id/options/:optionId/accept|decline, POST /api/searches/:id/cancel, SSE /api/events
+- **Barra fissata (D54, D60):** condivisa da Chat e Calendario, una sotto l'altra se più pratiche, una sola aperta. Aperta:
+  schede delle opzioni con «Sì, prenota» / «No, continua», nota «disponibile non significa riservato», «Interrompi la ricerca».
 
 - 01 / Sto verificando…
 - 02 / Un’alternativa è libera
 
 ## UC 06 · Caso A · Prima scelta automatica
 
-- **Route PWA:** /prenota/ricerca/:id · /gestore (notifica)
+- **Route PWA:** barra fissata (D60; /prenota/ricerca/:id reindirizza) · /gestore (notifica)
 - **Regola:** 01 §5.1 punto 1, §6
 - **Backend:** arbitraggio dominio
 
@@ -64,7 +63,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 ## UC 07 · Caso B · Stessa prima scelta e FIFO
 
-- **Route PWA:** /prenota/ricerca/:id
+- **Route PWA:** barra fissata (D60; /prenota/ricerca/:id reindirizza)
 - **Regola:** 01 §5.1 FIFO
 - **Backend:** arbitraggio dominio
 
@@ -73,7 +72,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 ## UC 08 · Caso C · Alternative in scelta manuale
 
-- **Route PWA:** /prenota/ricerca/:id
+- **Route PWA:** barra fissata (D60; /prenota/ricerca/:id reindirizza)
 - **Regola:** 01 §5.1 punto 3, §5.3
 - **Backend:** POST /api/searches/:id/options/:optionId/accept|decline
 
@@ -83,7 +82,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 ## UC 09 · Caso D · Conferme simultanee
 
-- **Route PWA:** /prenota/ricerca/:id
+- **Route PWA:** barra fissata (D60; /prenota/ricerca/:id reindirizza)
 - **Regola:** 01 §5.2
 - **Backend:** commit atomico (EXCLUDE gist)
 
@@ -92,7 +91,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 ## UC 10 · Giocatore · Nessuna disponibilità
 
-- **Route PWA:** /prenota/ricerca/:id
+- **Route PWA:** barra fissata (D60; /prenota/ricerca/:id reindirizza)
 - **Regola:** 01 §4.6
 - **Backend:** —
 
@@ -322,7 +321,7 @@ Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33,
 
 ## UC 30 · Giocatore · Automatica e disponibilità immediata
 
-- **Route PWA:** /prenota/ricerca/:id
+- **Route PWA:** barra fissata (D60; /prenota/ricerca/:id reindirizza)
 - **Regola:** 01 §0.6, §0.14
 - **Backend:** arbitraggio dominio
 

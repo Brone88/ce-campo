@@ -15,15 +15,15 @@ export interface CardRefRow {
 
 interface CardRefProps {
   rows: CardRefRow[];
-  /** Tocco: apre la scheda fissata, oppure la pagina della pratica se non è più fissata. */
-  onOpen: () => void;
+  /** Tocco: apre la scheda fissata, oppure la pagina della pratica se non è più fissata. Assente: la riga è solo un'informazione. */
+  onOpen?: (() => void) | undefined;
 }
 
 /** Riga di riferimento: al posto di una scheda già mostrata più in alto o più in basso; dice lo stato di adesso (a parlare, per chi non vede, è l'occhiello della barra fissata), il tocco porta alla scheda o alla pratica. */
 export function CardRef({ rows, onOpen }: CardRefProps) {
   const t = useCopy();
-  return (
-    <button type="button" className={styles.ref} aria-live="off" onClick={onOpen}>
+  const content = (
+    <>
       <span className={styles.rows}>
         {rows.map((r, i) => (
           <span key={i} className={styles.row} data-pending={r.pending || undefined}>
@@ -32,8 +32,17 @@ export function CardRef({ rows, onOpen }: CardRefProps) {
           </span>
         ))}
       </span>
-      <span className={chat.srOnly}>{t("chat.ref.open")}</span>
+      {onOpen && <span className={chat.srOnly}>{t("chat.ref.open")}</span>}
+    </>
+  );
+  return onOpen ? (
+    <button type="button" className={styles.ref} data-ref aria-live="off" onClick={onOpen}>
+      {content}
     </button>
+  ) : (
+    <div className={styles.ref} data-ref aria-live="off">
+      {content}
+    </div>
   );
 }
 

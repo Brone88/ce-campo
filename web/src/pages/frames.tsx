@@ -16,11 +16,11 @@ interface FrameProps {
   children: ReactNode;
 }
 
-export function PlayerFrame({ composer = false, tabs, children }: FrameProps & { tabs?: ReactNode }) {
+export function PlayerFrame({ composer = false, tabs, pinned, children }: FrameProps & { tabs?: ReactNode; pinned?: ReactNode }) {
   // la route `*` monta questo frame anche per anonimi e gestori: la campanella è solo del giocatore
   const isPlayer = useMe().data?.user.role === "player";
   return (
-    <Screen header={<AppHeader bell={isPlayer ? <PlayerBell /> : undefined} tabs={tabs} />} composer={composer !== false && <Composer variant={composer} />} nav={<BottomNav variant="player" />}>
+    <Screen header={<AppHeader bell={isPlayer ? <PlayerBell /> : undefined} tabs={tabs} />} pinned={pinned} composer={composer !== false && <Composer variant={composer} />} nav={<BottomNav variant="player" />}>
       {children}
     </Screen>
   );

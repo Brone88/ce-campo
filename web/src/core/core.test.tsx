@@ -8,7 +8,6 @@ import { ToastProvider } from "../components/Toast/Toast";
 import { StaticConfigProvider } from "../config/ConfigProvider";
 import { Account } from "../pages/player/Account";
 import { Position } from "../pages/player/Position";
-import { SearchProgress } from "../pages/player/SearchProgress";
 import { testConfig } from "../test/helpers";
 import { CHAT_KEY, ChatView } from "./chat/ChatView";
 import { WidgetView } from "./chat/WidgetView";
@@ -421,6 +420,15 @@ describe("WidgetView: ogni tipo di widget", () => {
   });
 });
 
+/** Le righe di riferimento (pulsanti se hanno una destinazione, altrimenti solo testo). */
+const refEls = () => Array.from(document.querySelectorAll<HTMLElement>("[data-ref]"));
+const findRefs = () =>
+  waitFor(() => {
+    const r = refEls();
+    expect(r.length).toBeGreaterThan(0);
+    return r;
+  });
+
 const searchView = (over: object = {}) => ({
   id: uuid(10),
   status: "OPTIONS_AVAILABLE",
@@ -616,9 +624,9 @@ describe("Scheda fissata (#125)", () => {
     expect(bar()).toHaveAttribute("aria-expanded", "false");
     expect(within(region).getByText(/Sporting Club · /)).toBeInTheDocument();
     // nessuna scheda intera nella cronologia: due righe di riferimento
-    await waitFor(() => expect(screen.getAllByRole("button", { name: /Vedi lo stato aggiornato/ })).toHaveLength(2));
+    await waitFor(() => expect(refEls()).toHaveLength(2));
     // stato vivo «in verifica»: la fascia che scorre su ogni riga, e il pulsante non è una regione viva
-    for (const ref of screen.getAllByRole("button", { name: /Vedi lo stato aggiornato/ })) {
+    for (const ref of refEls()) {
       expect(ref).toHaveAttribute("aria-live", "off");
       expect(ref.querySelector("[data-pending]")).not.toBeNull();
     }
@@ -644,7 +652,7 @@ describe("Scheda fissata (#125)", () => {
       },
     };
   };
-  const refRows = () => screen.queryAllByRole("button", { name: /Vedi lo stato aggiornato/ });
+  const refRows = refEls;
 
   test("«Sì, prenota»: la risposta entra subito e nessuna scheda intera compare (né la prenotazione né la vecchia opzione), anche con le prenotazioni in ritardo", async () => {
     let booked = false;
@@ -766,8 +774,11 @@ describe("Scheda fissata (#125)", () => {
     w.stop();
     expect(container.querySelectorAll("article")).toHaveLength(0);
     expect(w.seen.every((c) => c === 0)).toBe(true);
-    fireEvent.click(refRows().find((r) => within(r).queryByText("Non disponibile"))!);
-    expect(screen.getByTestId("where")).toHaveTextContent(`/prenota/ricerca/${uuid(10)}`);
+    // la ricerca d'origine non è fissata (la pratica è la prenotazione): la riga è solo un'informazione, senza destinazione
+    const row = refRows().find((r) => within(r).queryByText("Non disponibile"))!;
+    expect(row.tagName).toBe("DIV");
+    fireEvent.click(row);
+    expect(screen.getByTestId("where")).toHaveTextContent("/");
   });
 
   test.each([
@@ -845,21 +856,19 @@ describe("Scheda fissata (#125)", () => {
     expect(screen.queryByText("Messaggio non inviato. Riprova.")).toBeNull();
   });
 
-  test("si apre e si chiude con il tocco e con Esc; aperta mostra la scheda viva senza «Sì, prenota» e il collegamento alla ricerca", async () => {
+  test("si apre e si chiude con il tocco e con Esc; aperta mostra la scheda viva con «Sì, prenota», «No, continua» e «Interrompi la ricerca» (nessun collegamento a una pagina)", async () => {
     setup([message(1, [optionCard()])]);
     const region = await screen.findByRole("region", { name: "Stato della prenotazione" });
     fireEvent.click(within(region).getByRole("button"));
     expect(within(region).getByRole("button", { expanded: true })).toBeInTheDocument();
-    // ogni scheda è un collegamento alla ricerca (nome per chi non vede: «Apri la ricerca»); nessun pulsante sotto
-    const links = within(region).getAllByRole("link", { name: /Apri la ricerca/ });
-    expect(links).toHaveLength(1);
-    expect(links[0]).toHaveAttribute("href", `/prenota/ricerca/${uuid(10)}`);
-    expect(links[0]).toHaveTextContent("Sporting Club");
-    expect(within(region).queryByRole("button", { name: "Sì, prenota" })).toBeNull();
-    expect(within(region).getAllByRole("button")).toHaveLength(1);
+    expect(within(region).getByText("Sporting Club")).toBeInTheDocument();
+    expect(within(region).queryByRole("link")).toBeNull();
+    expect(within(region).getByRole("button", { name: "Sì, prenota" })).toBeInTheDocument();
+    expect(within(region).getByRole("button", { name: "No, continua" })).toBeInTheDocument();
+    expect(within(region).getByRole("button", { name: "Interrompi la ricerca" })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(within(region).getByRole("button", { expanded: false })).toBeInTheDocument());
-    expect(within(region).queryByRole("link", { name: /Apri la ricerca/ })).toBeNull();
+    expect(within(region).queryByRole("button", { name: "Sì, prenota" })).toBeNull();
   });
 
   test("il tocco su una riga di riferimento apre la scheda fissata; «Sì, prenota» resta nel flusso e manda l'azione", async () => {
@@ -868,27 +877,29 @@ describe("Scheda fissata (#125)", () => {
     await waitFor(() => expect(refRows()).toHaveLength(1));
     fireEvent.click(refRows()[0]!);
     expect(within(screen.getByRole("region", { name: "Stato della prenotazione" })).getByRole("button", { expanded: true })).toBeInTheDocument();
-    // la scheda con i pulsanti usabili è l'ultima: intera, nel flusso
-    fireEvent.click(screen.getByRole("button", { name: "Sì, prenota" }));
+    // la scheda con i pulsanti usabili è l'ultima: intera, nel flusso (il pannello aperto ha i suoi pulsanti)
+    const region = screen.getByRole("region", { name: "Stato della prenotazione" });
+    fireEvent.click(screen.getAllByRole("button", { name: "Sì, prenota" }).find((b) => !region.contains(b))!);
     await waitFor(() => expect(posts).toEqual([{ type: "action", actionId: "y" }]));
     // l'invio chiude la scheda fissata
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Stato della prenotazione" })).getByRole("button", { expanded: false })).toBeInTheDocument());
   });
 
-  test("ricerca chiusa: nessuna scheda fissata, anche l'ultima è una riga e porta alla ricerca", async () => {
+  test("ricerca chiusa: nessuna scheda fissata, anche l'ultima è una riga senza destinazione (la ricerca non ha più una pagina)", async () => {
     const closed = () => searchView({ status: "NO_AVAILABILITY", options: [{ ...searchView().options[0], state: "unavailable", optionId: null }] });
     const { container } = setup([message(1, [optionCard({ actions: undefined })]), message(2, [optionCard({ state: "unavailable", actions: undefined })])], { live: closed, active: false });
-    const ref = (await screen.findAllByRole("button", { name: /Vedi lo stato aggiornato/ }))[1]!;
+    const ref = (await findRefs())[1]!;
     expect(screen.queryByRole("region", { name: "Stato della prenotazione" })).toBeNull();
     // nessuna scheda intera; la riga ha nome e stato di adesso (la ricerca è chiusa senza disponibilità)
     expect(container.querySelectorAll("article")).toHaveLength(0);
     expect(within(ref).getByText("Sporting Club")).toBeInTheDocument();
     expect(within(ref).getByText("Non disponibile")).toBeInTheDocument();
+    expect(ref.tagName).toBe("DIV");
     fireEvent.click(ref);
-    expect(screen.getByTestId("where")).toHaveTextContent(`/prenota/ricerca/${uuid(10)}`);
+    expect(screen.getByTestId("where")).toHaveTextContent("/");
   });
 
-  test("pratiche vecchie e non fissate (prenotazione annullata, ricerca chiusa): righe che portano alla loro pagina; con «Sì, prenota» ancora usabile resta intera", async () => {
+  test("pratiche vecchie e non fissate (prenotazione annullata, ricerca chiusa): la prenotazione porta al suo dettaglio, la ricerca è solo una riga; con «Sì, prenota» ancora usabile resta intera", async () => {
     const closed = () => searchView({ id: uuid(11), status: "NO_AVAILABILITY", options: [{ ...searchView().options[0], state: "unavailable", optionId: null }] });
     const oldBooking: ChatWidget = { ...savedBooking(), state: "unavailable", refs: { bookingId: uuid(51), structureId: uuid(40) } };
     const oldSearch = optionCard({ state: "unavailable", actions: undefined, refs: { searchId: uuid(11), structureId: uuid(40) } });
@@ -899,14 +910,15 @@ describe("Scheda fissata (#125)", () => {
     });
     await waitFor(() => expect(refRows()).toHaveLength(2));
     expect(container.querySelectorAll("article")).toHaveLength(0);
-    fireEvent.click(refRows()[1]!);
-    expect(screen.getByTestId("where")).toHaveTextContent(`/prenota/ricerca/${uuid(11)}`);
+    expect(refRows()[1]!.tagName).toBe("DIV");
+    fireEvent.click(refRows()[0]!);
+    expect(screen.getByTestId("where")).toHaveTextContent(`/storico/${uuid(51)}`);
   });
 
   test("la riga di una prenotazione vecchia porta allo storico", async () => {
     const oldBooking: ChatWidget = { ...savedBooking(), state: "unavailable", refs: { bookingId: uuid(51), structureId: uuid(40) } };
     const { container } = setup([message(1, [oldBooking])], { active: false, bookings: () => [bookingView({ id: uuid(51), status: "CANCELLED" })] });
-    const [row] = await screen.findAllByRole("button", { name: /Vedi lo stato aggiornato/ });
+    const [row] = await findRefs();
     expect(container.querySelectorAll("article")).toHaveLength(0);
     fireEvent.click(row!);
     expect(screen.getByTestId("where")).toHaveTextContent(`/storico/${uuid(51)}`);
@@ -1040,7 +1052,7 @@ describe("Scheda fissata (#125)", () => {
       active: false,
       hold: (url) => (url.includes(`/api/searches/${uuid(10)}`) ? gate : undefined),
     });
-    await screen.findAllByRole("button", { name: /Vedi lo stato aggiornato/ });
+    await findRefs();
     const w = watchArticles(container);
     expect(container.querySelectorAll("article")).toHaveLength(0);
     release();
@@ -1078,7 +1090,7 @@ describe("Scheda fissata (#125)", () => {
     const closed = () => searchView({ status: "NO_AVAILABILITY", options: [{ ...searchView().options[0], state: "unavailable", optionId: null, outcome: "closed", closedReason: "Ferie" }] });
     const w = optionCard({ state: "pending", actions: undefined });
     setup([message(1, [w])], { live: closed, active: false });
-    const ref = await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
+    const ref = (await findRefs())[0]!;
     expect(within(ref).getByText("Chiuso · Ferie")).toBeInTheDocument();
     expect(within(ref).queryByText("Verifica in corso")).toBeNull();
     expect(ref.querySelector("[data-pending]")).toBeNull();
@@ -1087,7 +1099,7 @@ describe("Scheda fissata (#125)", () => {
   test("senza stato vivo (errore di lettura) la riga ha l'etichetta salvata e nessuna fascia", async () => {
     const w = optionCard({ state: "pending", statusLabel: "Chiuso · Ferie", actions: undefined });
     const { fn } = setup([message(1, [w])], { live: () => { throw new Error("boom"); }, active: false });
-    const ref = await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
+    const ref = (await findRefs())[0]!;
     // la lettura è partita ed è fallita: solo allora l'assenza della fascia dice qualcosa
     await waitFor(() => expect(fn.mock.calls.some(([u]) => /\/api\/searches\/(?!active)/.test(String(u)))).toBe(true));
     expect(within(ref).getByText("Chiuso · Ferie")).toBeInTheDocument();
@@ -1098,7 +1110,7 @@ describe("Scheda fissata (#125)", () => {
     const w = optionCard({ state: "pending", actions: undefined });
     const done = () => pendingSearch("COMPLETED");
     setup([message(1, [w])], { live: done, active: false });
-    const ref = await screen.findByRole("button", { name: /Vedi lo stato aggiornato/ });
+    const ref = (await findRefs())[0]!;
     expect(within(ref).getByText("Verifica in corso")).toBeInTheDocument();
     expect(ref.querySelector("[data-pending]")).toBeNull();
   });
@@ -1176,7 +1188,7 @@ describe("Scheda fissata (#125)", () => {
     expect(cards).toHaveLength(count);
     for (const c of cards) expect(c).toHaveAttribute("data-state", "available");
     // solo la prenotazione vera è diventata una riga
-    expect(screen.getAllByRole("button", { name: /Vedi lo stato aggiornato/ })).toHaveLength(1);
+    expect(refEls()).toHaveLength(1);
   });
 
   test("la scheda di prenotazione passa ad annullata dopo l'aggiornamento di [\"bookings\"], e la scheda fissata esce", async () => {
@@ -1199,7 +1211,7 @@ describe("Scheda fissata (#125)", () => {
     });
     renderApp(<ChatView variant="gestore" />);
     await waitFor(() => expect(screen.getAllByText("Sporting Club")).toHaveLength(2));
-    expect(screen.queryByRole("button", { name: /Vedi lo stato aggiornato/ })).toBeNull();
+    expect(refEls()).toHaveLength(0);
     expect(screen.queryByRole("region", { name: "Stato della prenotazione" })).toBeNull();
     expect(fn.mock.calls.some(([u]) => String(u).endsWith("/api/bookings") || String(u).includes("/api/searches/active"))).toBe(false);
   });
@@ -1222,113 +1234,6 @@ describe("Scheda fissata (#125)", () => {
     await screen.findAllByText("Sporting Club");
     expect(screen.getAllByText("Sporting Club")).toHaveLength(2);
     expect(screen.queryByRole("region", { name: "Stato della prenotazione" })).toBeNull();
-  });
-});
-
-describe("Ricerca in corso", () => {
-  test("«Sì, prenota» manda una Idempotency-Key e la riusa se il tentativo si ripete", async () => {
-    const accept: Array<Record<string, string>> = [];
-    let fail = true;
-    stubFetch((url, init) => {
-      if (url.includes("/accept")) {
-        accept.push(init?.headers as Record<string, string>);
-        if (fail) {
-          fail = false;
-          return new Response(JSON.stringify({ error: "x" }), { status: 500 });
-        }
-        return { status: "booked", bookingId: uuid(50), code: "CC-1", duplicate: false };
-      }
-      if (url.includes("/api/catalog")) return { fields: [] };
-      if (url.includes("/api/searches/")) return { search: searchView() };
-    });
-    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
-    const btn = await screen.findByRole("button", { name: "Sì, prenota" });
-    fireEvent.click(btn);
-    await waitFor(() => expect(accept).toHaveLength(1));
-    fireEvent.click(await screen.findByRole("button", { name: "Sì, prenota" }));
-    await waitFor(() => expect(accept).toHaveLength(2));
-    expect(accept[0]!["Idempotency-Key"]).toBeTruthy();
-    expect(accept[1]!["Idempotency-Key"]).toBe(accept[0]!["Idempotency-Key"]);
-  });
-
-  test("ricerca prenotata: «Ci vediamo in campo!» o «Il tuo preferito è tuo.»", async () => {
-    const booked = searchView({ status: "COMPLETED", bookingId: uuid(50), options: [{ ...searchView().options[0], state: "booked" }] });
-    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: booked }));
-    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
-    expect(await screen.findByText("Il tuo preferito è tuo.")).toBeInTheDocument();
-  });
-
-  test("una scheda per struttura: formato e intervallo finché il campo non è assegnato, poi campo e prezzo", async () => {
-    const pending = searchView({
-      status: "SEARCHING",
-      options: [{ ...searchView().options[0], state: "pending", optionId: null, fieldId: null, fieldName: null, priceCents: null }],
-    });
-    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: pending }));
-    const { unmount } = renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
-    expect(await screen.findByText("Sporting Club")).toBeInTheDocument();
-    expect(screen.getByText("Calcetto 7")).toBeInTheDocument();
-    expect(screen.getByText("€ 80–€ 100")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Sì, prenota" })).toBeNull();
-    unmount();
-    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: searchView() }));
-    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
-    expect(await screen.findByText("Campo 5")).toBeInTheDocument();
-    expect(screen.getByText("€ 100")).toBeInTheDocument();
-  });
-
-  test("contatto con la struttura: l'etichetta sta nella scheda in attesa e sparisce a ricerca chiusa; «nessuna risposta» cambia l'occhiello", async () => {
-    const waiting = { ...searchView().options[0], state: "pending" as const, optionId: null, fieldId: null, fieldName: null, priceCents: null, progress: { step: "calling" as const, attempt: 1 } };
-    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: searchView({ status: "SEARCHING", options: [waiting] }) }));
-    const first = renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
-    expect(await screen.findByText("Tentativo di chiamata n. 1")).toBeInTheDocument();
-    first.unmount();
-
-    const silent = { ...waiting, state: "unavailable" as const, progress: null, outcome: "noAnswer" as const };
-    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: searchView({ status: "SEARCHING", options: [silent, { ...waiting, structureId: uuid(41), structureName: "Altro Club" }] }) }));
-    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
-    expect(await screen.findByText("Nessuna risposta dalla struttura")).toBeInTheDocument();
-    expect(screen.queryByText("Non disponibile")).toBeNull();
-  });
-
-  test("ricerca esaurita: «Nessuna disponibilità» e «Crea una nuova richiesta»", async () => {
-    const none = searchView({ status: "NO_AVAILABILITY", exhausted: true, options: [] });
-    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: none }));
-    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
-    expect(await screen.findByText("Nessuna disponibilità")).toBeInTheDocument();
-    expect(screen.getByText("Crea una nuova richiesta")).toBeInTheDocument();
-  });
-
-  test("un'opzione a un altro orario dice quando era stato chiesto (Trello #99)", async () => {
-    const asked = "2026-10-30T17:00:00.000Z";
-    const alt = searchView({ status: "OPTIONS_AVAILABLE", options: [{ ...searchView().options[0], alternativeTo: asked }] });
-    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: alt }));
-    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
-    expect(await screen.findByText(`Orario proposto dalla struttura: avevi chiesto le ${timeOf(asked)}`)).toBeInTheDocument();
-    cleanup();
-    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: searchView() }));
-    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
-    expect(await screen.findByText("Sporting Club")).toBeInTheDocument();
-    expect(screen.queryByText(/Orario proposto dalla struttura/)).toBeNull();
-  });
-
-  test("una scheda rifiutata dal giocatore resta «Rifiutato», non «Non disponibile»", async () => {
-    const closed = searchView({ status: "NO_AVAILABILITY", exhausted: true, options: [{ ...searchView().options[0], state: "declined", optionId: null }] });
-    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: closed }));
-    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
-    expect(await screen.findByText("Rifiutato")).toBeInTheDocument();
-    expect(screen.queryByText("Non disponibile")).toBeNull();
-  });
-});
-
-describe("Ricerca chiusa senza disponibilità", () => {
-  test("con le schede delle opzioni: titolo «Nessuna disponibilità», schede senza azioni e «Crea una nuova richiesta»", async () => {
-    const closed = searchView({ status: "NO_AVAILABILITY", exhausted: true, options: [{ ...searchView().options[0], state: "unavailable", optionId: null }] });
-    stubFetch((url) => (url.includes("/api/catalog") ? { fields: [] } : { search: closed }));
-    renderApp(<SearchProgress />, { route: `/prenota/ricerca/${uuid(10)}`, path: "/prenota/ricerca/:id" });
-    expect(await screen.findByText("Nessuna disponibilità")).toBeInTheDocument();
-    expect(screen.getByText("Sporting Club")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Sì, prenota" })).toBeNull();
-    expect(screen.getByText("Crea una nuova richiesta")).toBeInTheDocument();
   });
 });
 

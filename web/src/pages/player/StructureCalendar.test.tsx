@@ -116,6 +116,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   sessionStorage.clear();
+  localStorage.clear();
   clearDraft();
 });
 
@@ -262,8 +263,16 @@ describe("Calendario del giocatore: orari", () => {
     fireEvent.click(await chip(/20:00: disponibile/));
     const dialog = await screen.findByRole("dialog", { name: "Vuoi prenotare?" });
     expect(within(dialog).getByText(/Sporting Club · Mercoledì 9 gennaio · 20:00–21:30\. Il campo è disponibile/)).toBeInTheDocument();
+    const before = calls("/calendar").length;
     fireEvent.click(within(dialog).getByRole("button", { name: "Prenota" }));
-    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe(`/prenota/ricerca/${uuid(10)}`));
+    // resta sul Calendario: la ricerca compare in cima come barra fissata chiusa, e il calendario si rilegge
+    await waitFor(() => expect(calls("/calendar").length).toBeGreaterThan(before));
+    const bar = await screen.findByRole("region", { name: "Stato della prenotazione" });
+    expect(within(bar).getByRole("button", { expanded: false })).toBeInTheDocument();
+    expect(within(bar).getByText("Verifica in corso")).toBeInTheDocument();
+    expect(screen.queryByTestId("where")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(localStorage.getItem(`cecampo.calendarPractice.${uuid(1)}`)).toContain(uuid(10));
     const body = JSON.parse(String(calls("/api/searches").find(([, init]) => (init as RequestInit | undefined)?.method === "POST")![1]!.body));
     expect(body).toEqual({ startAt: WED_OPEN, footballType: 5, structureId: S1 });
   });
@@ -294,8 +303,22 @@ describe("Calendario del giocatore: orari", () => {
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Vuoi prenotare?" })).getByRole("button", { name: "Prenota" }));
     const conflict = await screen.findByRole("dialog", { name: "Hai già una ricerca in corso" });
     fireEvent.click(within(conflict).getByRole("button", { name: "Interrompi e invia la nuova" }));
-    await waitFor(() => expect(screen.getByTestId("where").textContent).toBe(`/prenota/ricerca/${uuid(10)}`));
-    expect(calls(`/api/searches/${uuid(77)}`).length).toBeGreaterThan(0);
+    await screen.findByRole("region", { name: "Stato della prenotazione" });
+    expect(screen.queryByTestId("where")).toBeNull();
+    expect(calls(`/api/searches/${uuid(77)}/cancel`).length).toBeGreaterThan(0);
+  });
+
+  test("«Mantieni la ricerca attuale» chiude il dialog e resta sul Calendario", async () => {
+    const base = handler;
+    handler = (url, init) => (url.endsWith("/api/searches") && init?.method === "POST" ? json(409, { error: "active_search_exists", searchId: uuid(77) }) : base(url, init));
+    renderPage();
+    fireEvent.click(await chip(/20:00: disponibile/));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Vuoi prenotare?" })).getByRole("button", { name: "Prenota" }));
+    const conflict = await screen.findByRole("dialog", { name: "Hai già una ricerca in corso" });
+    fireEvent.click(within(conflict).getByRole("button", { name: "Mantieni la ricerca attuale" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByTestId("where")).toBeNull();
+    expect(calls("/cancel")).toHaveLength(0);
   });
 
   test("verification_required: bozza e segno di ripresa, poi verifiche; al ritorno si riparte da formato, struttura e settimana", async () => {

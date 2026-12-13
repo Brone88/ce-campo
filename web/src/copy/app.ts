@@ -33,7 +33,9 @@ export const app = {
   "chat.pinned.structures": "{n} strutture", // TODO(copy:app)
   "chat.pinned.show": "Mostra i dettagli", // TODO(copy:app)
   "chat.pinned.hide": "Nascondi i dettagli", // TODO(copy:app)
-  "chat.pinned.openSearch": "Apri la ricerca", // TODO(copy:app)
+  "chat.pinned.stop": "Interrompi la ricerca", // TODO(copy:app)
+  "chat.pinned.stop.title": "Vuoi interrompere la ricerca?", // TODO(copy:app)
+  "chat.pinned.stop.body": "Smetto di chiedere alla struttura. Questa ricerca non potrà più generare prenotazioni.", // TODO(copy:app)
   "chat.ref.open": "Vedi lo stato aggiornato", // TODO(copy:app)
 
   // Pannello demo
@@ -99,8 +101,6 @@ export const app = {
   "prefs.structureMetaKm": "{types} · {state} · {km} km", // TODO(copy:app)
 
   // Ricerca in corso
-  "progress.meta": "{mode} · {when}", // TODO(copy:app)
-  "progress.stopped": "Questa ricerca non può più generare prenotazioni.", // TODO(copy:app)
   "progress.alternativeTime": "Orario proposto dalla struttura: avevi chiesto le {requestedTime}",
   "progress.notAvailable": "Il campo non è più disponibile.", // TODO(copy:app)
   "search.progress.noAvailability": "Nessuna disponibilità",

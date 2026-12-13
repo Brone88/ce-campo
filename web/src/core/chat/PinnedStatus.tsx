@@ -1,5 +1,10 @@
-import { useEffect, useId } from "react";
+import { useEffect, useId, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import type { SearchView } from "@cecampo/shared";
+import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { Dialog } from "../../components/Dialog/Dialog";
 import { Icon } from "../../components/Icon/Icon";
+import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { BookingStatusCard } from "../../components/ResultCard/BookingStatusCard";
 import { SearchOptionCard } from "../../components/ResultCard/SearchOptionCard";
 import { useCopy } from "../../lib/useCopy";
@@ -8,6 +13,73 @@ import { useStructureNotices } from "../notices";
 import chat from "./Chat.module.css";
 import styles from "./PinnedStatus.module.css";
 import type { PinnedData } from "./useBookingGroups";
+import { useSearchActions } from "./useSearchActions";
+
+const POLL_MS = 10_000;
+
+/** Le schede della ricerca fissata, aperte: scelta, interruzione; a ricerca prenotata, solo l'opzione prenotata con il suo collegamento. */
+function SearchPanel({ search, notices, onClose }: { search: SearchView; notices: ReturnType<typeof useStructureNotices>["byStructure"]; onClose: () => void }) {
+  const t = useCopy();
+  const qc = useQueryClient();
+  const { accept, decline, stop } = useSearchActions(search.id, onClose);
+  const [confirmStop, setConfirmStop] = useState(false);
+  const active = search.status === "SEARCHING" || search.status === "OPTIONS_AVAILABLE";
+
+  // l'SSE rinfresca la ricerca; finché il pannello è aperto e la ricerca viva, ogni 10 secondi anche a mano
+  useEffect(() => {
+    if (!active) return;
+    const id = window.setInterval(() => void qc.invalidateQueries({ queryKey: ["search"] }), POLL_MS);
+    return () => window.clearInterval(id);
+  }, [active, qc]);
+
+  const booked = search.options.find((o) => o.state === "booked");
+  if (booked || search.bookingId) {
+    return booked ? <SearchOptionCard option={booked} searchStatus={search.status} notices={notices} to={search.bookingId ? `/storico/${search.bookingId}` : undefined} linkLabel={t("action.visualizza-prenotazione")} /> : null;
+  }
+  return (
+    <>
+      {search.options.map((o) => (
+        <SearchOptionCard key={o.structureId} option={o} searchStatus={search.status} notices={notices}>
+          {o.state === "available" && o.optionId && (
+            <>
+              <ActionButton disabled={accept.isPending || decline.isPending} onClick={() => accept.mutate(o.optionId!)}>
+                {t("action.si-prenota")}
+              </ActionButton>
+              <ActionButton variant="secondary" disabled={accept.isPending || decline.isPending} onClick={() => decline.mutate(o.optionId!)}>
+                {t("action.no-continua")}
+              </ActionButton>
+            </>
+          )}
+        </SearchOptionCard>
+      ))}
+      {active && (
+        <>
+          <InfoNote>{t("search.progress.disponibile-non-significa-riservato")}</InfoNote>
+          <ActionButton variant="tertiary" onClick={() => setConfirmStop(true)}>
+            {t("chat.pinned.stop")}
+          </ActionButton>
+          <Dialog
+            open={confirmStop}
+            title={t("chat.pinned.stop.title")}
+            onClose={() => setConfirmStop(false)}
+            actions={
+              <>
+                <ActionButton disabled={stop.isPending} onClick={() => stop.mutate()}>
+                  {t("chat.pinned.stop")}
+                </ActionButton>
+                <ActionButton variant="secondary" onClick={() => setConfirmStop(false)}>
+                  {t("action.mantieni-la-ricerca-attuale")}
+                </ActionButton>
+              </>
+            }
+          >
+            <p>{t("chat.pinned.stop.body")}</p>
+          </Dialog>
+        </>
+      )}
+    </>
+  );
+}
 
 interface PinnedStatusProps {
   pinned: PinnedData;
@@ -15,7 +87,7 @@ interface PinnedStatusProps {
   onOpenChange: (open: boolean) => void;
 }
 
-/** La pratica di cui si parla adesso, sempre in cima alla chat: barra chiusa di una riga, e sotto, aperta, le schede vive. */
+/** La pratica di cui si parla adesso, sempre in cima ai tab Chat e Calendario: barra chiusa di una riga, e sotto, aperta, le schede vive. */
 export function PinnedStatus({ pinned, open, onOpenChange }: PinnedStatusProps) {
   const t = useCopy();
   const panelId = useId();
@@ -24,7 +96,8 @@ export function PinnedStatus({ pinned, open, onOpenChange }: PinnedStatusProps) 
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onOpenChange(false);
+    // Esc dentro un dialog (interrompi, conferme del calendario) chiude il dialog, non la barra
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("dialog[open]") && onOpenChange(false);
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [open, onOpenChange]);
@@ -49,7 +122,7 @@ export function PinnedStatus({ pinned, open, onOpenChange }: PinnedStatusProps) 
   }
 
   return (
-    <section className={styles.pinned} aria-label={t("chat.pinned.label")}>
+    <section className={styles.pinned} data-open={open} aria-label={t("chat.pinned.label")}>
       <button type="button" className={styles.bar} data-state={state} aria-expanded={open} aria-controls={panelId} onClick={() => onOpenChange(!open)}>
         <span className={styles.text}>
           <span className={styles.eyebrow} aria-live="polite">
@@ -65,9 +138,7 @@ export function PinnedStatus({ pinned, open, onOpenChange }: PinnedStatusProps) 
       {open && (
         <div id={panelId} className={styles.panel}>
           {search ? (
-            search.options.map((o) => (
-              <SearchOptionCard key={o.structureId} option={o} searchStatus={search.status} notices={byStructure} to={`/prenota/ricerca/${search.id}`} linkLabel={t("chat.pinned.openSearch")} />
-            ))
+            <SearchPanel search={search} notices={byStructure} onClose={() => onOpenChange(false)} />
           ) : (
             pinned.kind === "booking" && <BookingStatusCard booking={pinned.booking} to={`/storico/${pinned.booking.id}`} linkLabel={t("action.visualizza-prenotazione")} />
           )}

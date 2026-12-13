@@ -36,7 +36,7 @@ function show(booking: unknown, opts: { cancel?: () => Response; retry?: () => R
           <MemoryRouter initialEntries={[`/storico/${base.id}`]}>
             <Routes>
               <Route path="/storico/:bookingId" element={<BookingDetail />} />
-              <Route path="/prenota/ricerca/:id" element={<p>Pagina ricerca</p>} />
+              <Route path="/prenota" element={<p>Pagina ricerca</p>} />
             </Routes>
           </MemoryRouter>
         </ToastProvider>

@@ -1,11 +1,24 @@
-/* Scheda fissata: l'involucro dà solo spazio e sfondo; l'unica altezza fissa è quella della barra chiusa. */
+/* Le barre fissate una sotto l'altra: l'involucro dà solo spazio e sfondo; l'unica altezza fissa è quella della barra chiusa. */
+.stack {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  padding: 0 var(--gutter) var(--space-2);
+  background: var(--color-bg);
+}
+
 .pinned {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
   min-height: 0;
-  padding: 0 var(--gutter) var(--space-2);
-  background: var(--color-bg);
+}
+
+/* Una barra chiusa non si schiaccia: a stringersi, se manca spazio, è solo il pannello di quella aperta. */
+.pinned[data-open="false"] {
+  flex: none;
 }
 
 /* Il riempimento di stato sta solo sul pulsante: colonna di testo e icona restano trasparenti. */

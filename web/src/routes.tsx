@@ -3,7 +3,7 @@ import { Navigate, useLocation } from "react-router-dom";
 import { StubPage } from "./pages/StubPage";
 import { PlayerHome } from "./pages/player/Home";
 import { StructureCalendar } from "./pages/player/StructureCalendar";
-import { SearchProgress } from "./pages/player/SearchProgress";
+import { SearchRedirect } from "./pages/player/SearchRedirect";
 import { History } from "./pages/player/History";
 import { PlayerNotifications } from "./pages/player/Notifications";
 import { BookingDetail } from "./pages/player/BookingDetail";
@@ -68,7 +68,7 @@ export const routes: AppRoute[] = [
   { path: "/prenota/riepilogo", element: <RedirectToCalendar />, access: "player" },
   { path: "/prenota/modulo", element: <RedirectToCalendar />, access: "player" },
   { path: "/prenota/calendario", element: <StructureCalendar />, access: "player" },
-  { path: "/prenota/ricerca/:id", element: <SearchProgress />, access: "player" },
+  { path: "/prenota/ricerca/:id", element: <SearchRedirect />, access: "player" },
   { path: "/notifiche", element: <PlayerNotifications />, access: "player" },
   { path: "/storico", element: <History />, access: "player" },
   { path: "/storico/:bookingId", element: <BookingDetail />, access: "player" },

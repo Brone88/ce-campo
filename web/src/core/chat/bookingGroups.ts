@@ -53,10 +53,9 @@ export function groupOf(w: ChatWidget, bookingOf: BookingOfOption): string | nul
   return booking ? `booking:${booking}` : `search:${w.refs.searchId}`;
 }
 
-/** Il percorso della pratica quando la scheda fissata non è più lei. */
+/** Il percorso della pratica quando non è fissata: solo una prenotazione ha una pagina (una ricerca si apre dalla barra fissata). */
 export function pathOfGroup(group: string): string | null {
   if (group.startsWith("booking:")) return `/storico/${group.slice("booking:".length)}`;
-  if (group.startsWith("search:")) return `/prenota/ricerca/${group.slice("search:".length)}`;
   return null;
 }
 

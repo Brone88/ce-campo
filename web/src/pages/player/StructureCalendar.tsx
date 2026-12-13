@@ -12,6 +12,8 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
 import { useVapidPublicKey } from "../../config/ConfigProvider";
 import { api, ApiError, errorBody } from "../../core/api";
+import { rememberCalendarPractice } from "../../core/chat/calendarPractice";
+import { useTabPinned } from "../../core/chat/useTabPinned";
 import { clearDraft, clearResume, loadDraft, markResume, saveDraft } from "../../core/draft";
 import { ensurePushSubscription } from "../../core/push";
 import { useMe } from "../../core/session";
@@ -34,9 +36,11 @@ export function StructureCalendar() {
   const t = useCopy();
   const toast = useToast();
   const navigate = useNavigate();
+  const pinned = useTabPinned();
+  const me = useMe().data;
   const qc = useQueryClient();
   const vapid = useVapidPublicKey();
-  const canBook = useMe().data?.canBook ?? false;
+  const canBook = me?.canBook ?? false;
   useEffect(() => clearResume(), []);
 
   /** Ripresa dopo le verifiche: formato, struttura e settimana tornano dalla bozza. */
@@ -114,7 +118,11 @@ export function StructureCalendar() {
       clearDraft();
       qc.setQueryData(["search", search.id], search);
       void qc.invalidateQueries({ queryKey: ["search", "active"] });
-      navigate(`/prenota/ricerca/${search.id}`, { replace: true });
+      // si resta sul calendario: i suoi stati vanno riletti (l'orario appena prenotato non è più disponibile)
+      void qc.invalidateQueries({ queryKey: ["player", "calendar"] });
+      // la ricerca resta qui, in cima, come barra fissata chiusa
+      if (me?.user.id) rememberCalendarPractice(me.user.id, { searchId: search.id, createdAt: search.createdAt });
+      setChosen(null);
     } catch (e) {
       const code = e instanceof ApiError ? e.code : undefined;
       if (code === "active_search_exists") setConflictId(errorBody<{ searchId?: string }>(e)?.searchId ?? "");
@@ -175,7 +183,7 @@ export function StructureCalendar() {
   const kind = chosen?.state === "ask" ? "ask" : "book";
 
   return (
-    <PlayerFrame tabs={canBook ? <ChatFormTabs /> : undefined}>
+    <PlayerFrame tabs={canBook ? <ChatFormTabs /> : undefined} pinned={pinned}>
       <h1 className={form.srOnly}>{t("nav.player.modeForm")}</h1>
       <div className={styles.stack}>
         <FieldBox label={t("search.form.tipologia-di-campi")}>
@@ -321,10 +329,8 @@ export function StructureCalendar() {
             <ActionButton
               variant="secondary"
               onClick={() => {
-                const id = conflictId;
                 setConflictId(null);
                 setChosen(null);
-                if (id) navigate(`/prenota/ricerca/${id}`);
               }}
             >
               {t("action.mantieni-la-ricerca-attuale")}

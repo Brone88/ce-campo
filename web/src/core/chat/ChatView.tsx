@@ -3,7 +3,7 @@
  * e serve sia il giocatore sia il gestore: cambia solo `variant`. La logica sta in `useChatController`, la conversazione
  * in `ChatThread` (gli stessi pezzi della chat fissa del gestore).
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { activeSearchQuery } from "../../pages/player/queries";
 import { AppHeader } from "../../components/AppHeader/AppHeader";
@@ -16,9 +16,10 @@ import { useDock, useDraftProps } from "./dockContext";
 import styles from "./Chat.module.css";
 import { isAccessWidget } from "./bookingGroups";
 import { ChatThread } from "./ChatThread";
-import { PinnedStatus } from "./PinnedStatus";
+import { PinnedBars, usePinnedOpen } from "./pinned";
 import { useBookingGroups } from "./useBookingGroups";
 import { CHAT_KEY, useChatController } from "./useChatController";
+import { usePinnedPractices } from "./usePinnedPractices";
 
 export { CHAT_KEY };
 
@@ -76,13 +77,13 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
   // con un invio in corso (anche avviato da un'altra chat, dopo un rimontaggio) la chat del gestore non è vuota
   const empty = history.isSuccess && messages.length === 0 && visiblePending.length === 0 && !(variant === "gestore" && busy);
   const booking = useBookingGroups(messages, enabled, chat.history.isSuccess);
-  const pinned = ready ? (booking?.pinned ?? null) : null;
-  const [pinnedOpen, setPinnedOpen] = useState(false);
-  // si chiude quando parte un invio (composer o pulsanti di una scheda) e quando la pratica esce dalla scheda fissata
-  const pinnedGroup = pinned?.group ?? null;
+  // le pratiche fissate sono le stesse del Calendario, e lo stato aperto/chiuso sta sopra le pagine (core/chat/pinned)
+  const { practices, groups: pinnedGroups } = usePinnedPractices(booking, enabled, ready);
+  const { setOpenGroup } = usePinnedOpen();
+  // si chiude quando parte un invio (composer o pulsanti di una scheda)
   useEffect(() => {
-    if (busy || !pinnedGroup) setPinnedOpen(false);
-  }, [busy, pinnedGroup]);
+    if (busy) setOpenGroup(null);
+  }, [busy, setOpenGroup]);
   // cambiano le altezze (barra, pannello, schede che si ridisegnano): chi era in fondo alla conversazione ci resta
   const atBottom = useRef(true);
   const skipNextResize = useRef(false);
@@ -118,7 +119,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
       observer.disconnect();
     };
   }, [endRef, variant]);
-  const groups = booking ? { plan: booking.plan, source: booking.source, pinnedGroup, onOpenPinned: () => setPinnedOpen(true), onToggleListing: () => void (skipNextResize.current = true) } : null;
+  const groups = booking ? { plan: booking.plan, source: booking.source, pinnedGroups, onOpenPinned: (group: string) => setOpenGroup(group), onToggleListing: () => void (skipNextResize.current = true) } : null;
   const intro_ = typeof intro === "function" ? intro({ send, empty, ready, hasAccessCard: messages.some((m) => m.widgets.some(isAccessWidget)) }) : intro;
 
   return (
@@ -135,7 +136,7 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
           }
         />
       }
-      pinned={pinned && <PinnedStatus pinned={pinned} open={pinnedOpen} onOpenChange={setPinnedOpen} />}
+      pinned={practices.length > 0 ? <PinnedBars practices={practices} /> : undefined}
       composer={variant === "gestore" ? <GestoreComposer variant={composerVariant} onSubmit={send} placeholder={composerPlaceholder} /> : <Composer variant={composerVariant} onSubmit={send} placeholder={composerPlaceholder} />}
       nav={<BottomNav variant={variant} />}
       shell={variant === "gestore" ? "gestore" : undefined}

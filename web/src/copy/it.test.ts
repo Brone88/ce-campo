@@ -22,7 +22,7 @@ describe("catalogo dei testi", () => {
 
   test("le voci completate a mano sono marcate TODO(copy) nel sorgente generato", () => {
     const src = readFileSync(join(__dirname, "generated.ts"), "utf8");
-    expect((src.match(/TODO\(copy:/g) ?? []).length).toBeGreaterThanOrEqual(44);
+    expect((src.match(/TODO\(copy:/g) ?? []).length).toBeGreaterThanOrEqual(42);
   });
 
   test("segnaposto ammessi", () => {

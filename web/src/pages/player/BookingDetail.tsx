@@ -111,10 +111,11 @@ export function BookingDetail() {
   // «Cerca un altro campo» (S3b): nuova ricerca per lo stesso orario con le altre strutture della ricerca d'origine
   const retry = useMutation({
     mutationFn: () => api.player.retrySearch(bookingId),
-    onSuccess: (r) => {
+    onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["bookings"] });
       void qc.invalidateQueries({ queryKey: ["search"] });
-      navigate(`/prenota/ricerca/${r.searchId}`);
+      // la nuova ricerca compare in chat come barra fissata chiusa (D60: si apre da sola solo arrivando dalla vecchia URL)
+      navigate("/prenota");
     },
     onError: (e) => {
       const code = errorCode(e);

@@ -12,8 +12,8 @@
 }
 
 /* Il tocco è dell'intero pulsante: un solo riempimento, le righe restano trasparenti. */
-.ref:hover,
-.ref:active {
+.ref:is(button):hover,
+.ref:is(button):active {
   background: var(--color-section);
 
   --ref-shimmer: var(--color-bg);
