@@ -153,7 +153,8 @@ export const adminApi = {
   },
 
   getSettings: () => get<AdminSettings>("/settings", AdminSettingsSchema),
-  saveSettings: (values: AdminSettingsValues, version: number) => call<AdminSettings>("PUT", "/settings", AdminSettingsSchema, { ...values, version }),
+  saveSettings: (values: AdminSettingsValues, version: number, maintenance?: AdminSettings["maintenance"]) =>
+    call<AdminSettings>("PUT", "/settings", AdminSettingsSchema, { ...values, version, ...(maintenance ? { maintenance } : {}) }),
 
   structures: (q: Query) => get<AdminStructureList>("/structures", AdminStructureListSchema, q),
   structure: (id: string) => get<AdminStructureDetail>(`/structures/${id}`, AdminStructureDetailSchema),

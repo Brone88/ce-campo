@@ -710,7 +710,12 @@ const adminSettingsLoose = z.object({
   gestorePushAckSeconds: z.number(),
   usdEurRate: z.number(),
 });
-export const AdminSettingsSchema = z.object({ settings: adminSettingsLoose, defaults: adminSettingsLoose, version: z.number().int() });
+export const AdminSettingsSchema = z.object({
+  settings: adminSettingsLoose,
+  defaults: adminSettingsLoose,
+  version: z.number().int(),
+  maintenance: z.object({ player: z.boolean(), gestore: z.boolean() }).default({ player: false, gestore: false }),
+});
 export type AdminSettings = z.infer<typeof AdminSettingsSchema>;
 
 /** Stato del dispositivo push (Trello #113): `stale` = l'ultima push da confermare e' piu' vecchia di `gestorePushAckSeconds` e non e' stata confermata. */

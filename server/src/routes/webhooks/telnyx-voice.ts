@@ -3,6 +3,8 @@
  *  - POST /webhooks/telnyx/voice/inbound: eventi Call Control di ENTRAMBE le direzioni (stesso URL della Voice App).
  *    incoming + call.initiated: gate whitelist -> answer con assistente / reject.
  *    call.answered di una chiamata nostra (outboxId nel client_state): avvia l'assistente (ai_assistant_start).
+ *    Manutenzione dei gestori (Trello #130): il chiamante autorizzato trova la chiamata risposta senza assistente ne' agente;
+ *    a `call.answered` si dice il testo fisso (speak) e a `call.speak.ended` si chiude.
  *    call.hangup: durata connessa -> usage + domainCommands.recordCallOutcome.
  *    Motore `elevenlabs` (VOICE_ENGINE, Trello #98): al posto dell'assistente Telnyx la chiamata viene trasferita via SIP
  *    all'agente ElevenLabs. La gamba B del trasferimento (client_state `bridgeOf`) manda gli stessi eventi: qui non passano
@@ -25,7 +27,9 @@ import { CONFIRM_GRACE_MS, extendHangupGrace, HANGUP_GRACE_MS, maxCallMs, schedu
 import { flagOf, pendingOverwriteFor, VOICE_OVERWRITE } from "../../channels/voice-overwrite";
 import { identifyGestoreCaller } from "../../channels/voice-identity";
 import { clearActiveCall, getCallToken, getVoiceContext, markActiveCall, setVoiceContext, storeCallResult, updateCallResult } from "../../channels/voice-context";
+import { maintenanceCopy } from "../../agent/copy";
 import { domainCommands } from "../../domain/commands";
+import { isMaintenance } from "../../domain/maintenance";
 import { checkPoolOf, HHMM, intervalOf, matchByName, pad, registerAssistantTools, resolveNamedField } from "./telnyx-tools";
 import { previewCheckNo } from "../../domain/answer";
 import { freeIsFull, recordCheckAlternative, resolveFreeInterval, type AlternativeResult } from "../../domain/checkAlternative";
@@ -35,7 +39,7 @@ import { formatLabel } from "../../channels/templates";
 export { prepareAssistantVariables };
 import { runInOperation, type OperationContext } from "../../metering";
 import { endVoiceSession, ensureVoiceSession, markVoiceBlocked, openOutboundSession, scheduleVoiceCounts, voiceSessionIdOf } from "../../agent/sessions";
-import { answerCall, answerCallWithAssistant, hangupCall, recordBridgeLegHangup, recordCallHangup, rejectCall, startAssistant, transferToAgent, decodeClientState } from "../../metering/providers/telnyx";
+import { answerCall, answerCallWithAssistant, hangupCall, recordBridgeLegHangup, recordCallHangup, rejectCall, speakText, startAssistant, transferToAgent, decodeClientState } from "../../metering/providers/telnyx";
 import { ProviderError } from "../../metering/providers/errors";
 
 export const telnyxVoiceRouter: Router = Router();
@@ -99,6 +103,7 @@ export async function onInitiated(p: CallPayload): Promise<void> {
     !!env.TELNYX_API_KEY && !!(elevenlabs ? env.ELEVENLABS_SIP_URI : env.TELNYX_ASSISTANT_ID) && !!caller && !!destination && destination === normalizePhone(env.TELNYX_INBOUND_NUMBER) && (await isAuthorizedCaller(caller));
   console.log("[voice] inbound", { authorized, callerLast4: caller?.slice(-4) ?? "UNKNOWN" });
   const op = await ensureOperationFor({ channel: "voice", actorRole: "gestore" });
+  const maintenance = authorized && isMaintenance("gestore");
   const who = authorized && caller ? await identifyGestoreCaller(caller) : { userId: null, structureIds: [] };
   // sessione vocale (docs/07, #72): solo le chiamate che rispondiamo (una rifiutata non costa e non e' una sessione)
   if (authorized) {
@@ -106,9 +111,9 @@ export async function onInitiated(p: CallPayload): Promise<void> {
       console.error("[voice] session create failed:", (e as Error).message),
     );
   }
-  await setVoiceContext(callId, { direction: "incoming", operationId: op.operationId, operationType: op.type, gestoreUserId: who.userId, structureIds: who.structureIds, peerPhone: authorized && caller ? caller : undefined });
+  await setVoiceContext(callId, { direction: "incoming", operationId: op.operationId, operationType: op.type, gestoreUserId: who.userId, structureIds: who.structureIds, peerPhone: authorized && caller ? caller : undefined, ...(maintenance ? { maintenance: true } : {}) });
   let variables: Record<string, string> | undefined;
-  if (authorized && caller) {
+  if (authorized && caller && !maintenance) {
     await markActiveCall(caller, callId);
     // variabili pronte prima di rispondere: /init diventa una sola lettura, ben dentro i 1500 ms
     variables = await prepareAssistantVariables(callId).catch((e) => {
@@ -120,6 +125,12 @@ export async function onInitiated(p: CallPayload): Promise<void> {
   try {
     await runInOperation(op, async () => {
       if (!authorized) return rejectCall(callId);
+      if (maintenance) {
+        // niente assistente, agente ne' variabili: si risponde e da onAnswered si dice il testo fisso
+        await answerCall(callId);
+        answered = true;
+        return;
+      }
       if (!elevenlabs) return answerCallWithAssistant(callId);
       // motore elevenlabs: senza token non c'e' modo di legare la chiamata al suo contesto (mai l'agente con i default)
       if (!variables?.call_token) throw new Error("inbound call without call token");
@@ -130,7 +141,7 @@ export async function onInitiated(p: CallPayload): Promise<void> {
   } catch (e) {
     // l'assistente non e' partito: la chiamata non e' stata risposta da noi
     if (authorized) await markVoiceBlocked(callId, "voice_start_failed").catch(() => undefined);
-    if (authorized && elevenlabs) {
+    if (authorized && (elevenlabs || maintenance)) {
       await runInOperation(op, () => (answered ? hangupCall(callId) : rejectCall(callId))).catch((err) => console.error("[voice] close after failed answer:", (err as Error).message));
     }
     throw e;
@@ -179,6 +190,17 @@ export async function onAnswered(p: CallPayload): Promise<void> {
   const ctx = await getVoiceContext(callId);
   const outboxId = outboxIdOfCall(p) ?? ctx?.outboxId;
   await setVoiceContext(callId, { answeredAt: new Date().toISOString(), direction: outboxId ? "outgoing" : "incoming" });
+  if (!outboxId && ctx?.maintenance) {
+    // manutenzione dei gestori: testo fisso, poi `call.speak.ended` chiude. Se il comando fallisce si chiude subito
+    const op: OperationContext = ctx.operationId && ctx.operationType ? { operationId: ctx.operationId, type: ctx.operationType as OperationContext["type"] } : await ensureOperationFor({ channel: "voice", actorRole: "gestore" });
+    try {
+      await runInOperation(op, () => speakText(callId, maintenanceCopy().voice));
+    } catch (e) {
+      console.error("[voice] maintenance speak failed, hanging up:", (e as Error).message);
+      await runInOperation(op, () => hangupCall(callId)).catch((err) => console.error("[voice] hangup after failed speak:", (err as Error).message));
+    }
+    return;
+  }
   if (!outboxId) {
     // chiamata in ingresso, motore elevenlabs: risposta confermata, ora il trasferimento all'agente
     const token = ctx?.assistantVariables?.call_token;
@@ -238,6 +260,14 @@ export async function onAnswered(p: CallPayload): Promise<void> {
   } finally {
     await maxDuration;
   }
+}
+
+/** `call.speak.ended` del testo di manutenzione: la chiamata si chiude. Altri `speak` non ne facciamo. */
+export async function onSpeakEnded(p: CallPayload): Promise<void> {
+  const callId = p.call_control_id!;
+  const ctx = await getVoiceContext(callId);
+  if (!ctx?.maintenance) return;
+  await hangupCall(callId);
 }
 
 export async function onHangup(p: CallPayload): Promise<void> {
@@ -334,9 +364,11 @@ telnyxVoiceRouter.post("/inbound", express.raw({ type: "application/json", limit
       ? onInitiated
       : type === "call.answered"
         ? onAnswered
-        : type === "call.hangup"
-          ? onHangup
-          : null;
+        : type === "call.speak.ended"
+          ? onSpeakEnded
+          : type === "call.hangup"
+            ? onHangup
+            : null;
   if (!handler) return;
   void (async () => {
     // Dedupe per id evento, oppure per (tipo, chiamata) se manca.

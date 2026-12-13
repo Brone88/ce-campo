@@ -46,6 +46,8 @@ export const sent = {
   assistantStarts: [] as { callControlId: string; dynamicVariables?: Record<string, string> }[],
   /** Motore elevenlabs (#98): risposte senza assistente e trasferimenti SIP all'agente. */
   answers: [] as string[],
+  /** Manutenzione (#130): testi detti sulla chiamata (`speakText`). */
+  speaks: [] as { callControlId: string; text: string }[],
   transfers: [] as { callControlId: string; callToken: string; from?: string; bridgeOf?: string }[],
   verifications: [] as { phone: string; code: string }[],
   deletedConversations: [] as string[],
@@ -138,6 +140,7 @@ export function resetSent(): void {
   sent.hangups.length = 0;
   sent.assistantStarts.length = 0;
   sent.answers.length = 0;
+  sent.speaks.length = 0;
   sent.transfers.length = 0;
   sent.verifications.length = 0;
   sent.geocodes.length = 0;

@@ -112,7 +112,7 @@ import {
   TelegramLinkStartSchema,
   WhatsAppLinkStartSchema,
 } from "./api-responses";
-import { PrefsSchema } from "./api-requests";
+import { MaintenanceStatusSchema, PrefsSchema } from "./api-requests";
 import { AppConfigSchema, type AppConfig } from "./schemas";
 import type { ServiceStateResponse } from "./api-responses";
 
@@ -345,6 +345,8 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
       return get("/api/config", AppConfigSchema);
     },
     auth,
+    /** Stato di manutenzione per ruolo (Trello #130): pubblico, senza sessione. */
+    status: { get: () => get("/api/status", MaintenanceStatusSchema) },
     me,
     geo,
     player,

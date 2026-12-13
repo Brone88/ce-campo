@@ -19,11 +19,13 @@ interface ScreenProps {
   width?: "column" | "wide";
   /** Da 1280px lascia a destra lo spazio della chat fissa. Solo nella shell gestore. */
   docked?: boolean;
+  /** Modificatore sulla radice (la pagina di manutenzione del gestore, senza shell). */
+  className?: string;
 }
 
 /** Intestazione fissa, contenuto scorrevole, area inferiore persistente (composer e navigazione). */
-export function Screen({ header, pinned, composer, nav, children, shell, width = "column", docked = false }: ScreenProps) {
-  const className = cx(styles.screen, shell === "gestore" && styles.gestore, shell === "gestore" && width === "wide" && styles.wide, shell === "gestore" && docked && styles.docked);
+export function Screen({ header, pinned, composer, nav, children, shell, width = "column", docked = false, className: extra }: ScreenProps) {
+  const className = cx(styles.screen, shell === "gestore" && styles.gestore, shell === "gestore" && width === "wide" && styles.wide, shell === "gestore" && docked && styles.docked, extra);
   return (
     <div className={className}>
       {header}

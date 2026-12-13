@@ -1,0 +1,40 @@
+/* Pagina di manutenzione (Trello #130). La centratura verticale la fa Screen (`data-fill`). */
+.maintenance {
+  text-align: center;
+}
+
+.illustration {
+  width: 160px;
+  aspect-ratio: 1;
+  vertical-align: top;
+}
+
+/* Il selettore composto vince su Page.module.css qualunque sia l'ordine di caricamento. */
+.maintenance .title {
+  margin-top: var(--space-5);
+  color: var(--color-text);
+}
+
+.maintenance .lede {
+  max-width: var(--content-width);
+  margin-top: var(--space-3);
+  margin-inline: auto;
+  line-height: 1.6;
+}
+
+/* Gestore: sotto i 1024px come il giocatore (colonna da 480px); da 1024px la pagina riempie lo schermo e il blocco sta al centro. */
+@media (min-width: 1024px) {
+  .gestoreScreen {
+    max-width: none;
+    margin: 0;
+  }
+
+  .gestoreScreen .maintenance {
+    max-width: var(--width-card);
+    margin-inline: auto;
+  }
+
+  .gestoreScreen .illustration {
+    width: 200px;
+  }
+}

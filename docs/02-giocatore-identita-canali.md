@@ -361,6 +361,8 @@ Codice da riusare e persistere: `server/services/whatsapp-link.js` (`createLink`
 8. La conferma al giocatore parte dall'outbox; se fallisce, il link resta valido. La PWA legge lo stato
    persistente (`GET /api/me/channels/whatsapp/link`) e mostra «Collegato».
 
+**Manutenzione (D59, Trello #130).** Con la manutenzione dei giocatori accesa, un messaggio WhatsApp o Telegram (testo o tocco su un bottone) di un giocatore collegato riceve un testo fisso («{serviceName} è in manutenzione: per ora non posso risponderti. Le tue prenotazioni restano valide. Riprova tra poco.») prima di qualunque tocco, campo scritto o agente; lo stesso un mittente sconosciuto (vale come giocatore), al posto dell'invito a collegare l'account. Il codice di collegamento resta gestito. La finestra di 24 ore si apre come sempre. Le notifiche in uscita continuano.
+
 ### 6.3 Invio e finestra di 24 ore
 
 - Invio con l'API WhatsApp di Telnyx (`POST /v2/messages/whatsapp`), chiave solo server. `queued` non prova

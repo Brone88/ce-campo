@@ -14,6 +14,7 @@ import { Prefs } from "./pages/player/Prefs";
 import { Channels } from "./pages/player/Channels";
 import { Login } from "./pages/player/Login";
 import { Recover } from "./pages/player/Recover";
+import { UnlessMaintenance } from "./core/maintenance";
 import { Register } from "./pages/player/Register";
 import { Verify } from "./pages/player/Verify";
 import { AccountDeleted } from "./pages/AccountDeleted";
@@ -80,7 +81,7 @@ export const routes: AppRoute[] = [
   { path: "/accedi", element: <Login />, access: "guest" },
   { path: "/recupera", element: <Recover /> },
   { path: "/account/eliminato", element: <AccountDeleted /> },
-  { path: "/registrati", element: <Register />, access: "guest" },
+  { path: "/registrati", element: <UnlessMaintenance role="player"><Register /></UnlessMaintenance>, access: "guest" },
   { path: "/verifiche", element: <Verify key="wizard" />, access: "player" },
   { path: "/account/verifiche", element: <Verify key="account" context="account" />, access: "player" },
 
@@ -97,7 +98,7 @@ export const routes: AppRoute[] = [
   { path: "/gestore/account/avvisi/nuovo", element: <GestoreNoticeForm />, access: "gestore" },
   { path: "/gestore/account/canali", element: <GestoreChannels />, access: "gestore" },
   // Registrazione anonima: dopo l'invio ha già una sessione, quindi non usa la guardia «guest»
-  { path: "/gestore/registrazione", element: <GestoreRegister /> },
+  { path: "/gestore/registrazione", element: <UnlessMaintenance role="gestore"><GestoreRegister /></UnlessMaintenance> },
   { path: "/gestore/verifiche", element: <GestoreVerifiche />, access: "gestore" },
   { path: "/gestore/prenotazioni/:id", element: <GestoreBookingDetail />, access: "gestore" },
   { path: "/gestore/prenotazioni/:id/variazione", element: <GestoreVariationChoice />, access: "gestore" },

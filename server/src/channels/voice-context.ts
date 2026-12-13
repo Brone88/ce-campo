@@ -7,6 +7,8 @@ import { db, schema } from "../db/client";
 
 export interface VoiceContext {
   outboxId?: string;
+  /** Chiamata in ingresso durante la manutenzione dei gestori (Trello #130): si dice il testo fisso e si chiude, senza assistente. */
+  maintenance?: boolean;
   kind?: string;
   variables?: Record<string, string>;
   direction?: "incoming" | "outgoing";

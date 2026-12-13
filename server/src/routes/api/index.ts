@@ -5,6 +5,8 @@
 import { Router, type Express } from "express";
 import { ACK_DEVICE_GRACE_MS, markAlertAcked, markDeviceAcked, verifyAckToken } from "../../channels/push-ack";
 import { eventsHandler, presenceHandler } from "../../http/events";
+import { getMaintenance } from "../../domain/maintenance";
+import { maintenanceGuard } from "../../http/maintenance";
 import { limiter } from "../../http/ratelimit";
 import type { AppOptions } from "../../http/options";
 import { authRouter } from "./auth";
@@ -18,6 +20,11 @@ import { playerRouter } from "./player";
 
 export function mountApi(app: Express, opts: AppOptions): Router {
   const api = Router();
+
+  // stato di manutenzione per ruolo (Trello #130): pubblico, lo legge anche chi non ha (piu') una sessione
+  api.get("/status", (_req, res) => void res.json(getMaintenance()));
+  // 503 «maintenance» per l'utente il cui ruolo e' fermo: prima di ogni router, SSE compreso
+  api.use(maintenanceGuard);
 
   // SSE fuori dai limitatori; richiede la sessione (401 altrimenti).
   api.get("/events", eventsHandler());

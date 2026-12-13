@@ -22,6 +22,8 @@ import { requireUser } from "../../http/auth";
 import { cancelPendingDeletion } from "../../domain/account";
 import { buildMe } from "../../http/me";
 import type { AppOptions } from "../../http/options";
+import { isMaintenance } from "../../domain/maintenance";
+import { assertNotInMaintenance } from "../../http/maintenance";
 import { limiter } from "../../http/ratelimit";
 import { createSession, destroySession, destroyUserSessions } from "../../http/session";
 import { httpError, parse, requireUserId } from "../../http/util";
@@ -79,6 +81,7 @@ export function authRouter(opts: AppOptions): Router {
   /* ───────── Registrazione e accesso ───────── */
 
   r.post("/register", strict, async (req, res) => {
+    assertNotInMaintenance("player");
     const body = parse(RegisterRequestSchema, req.body);
     const [dup] = await db.select({ id: users.id }).from(users).where(eq(users.email, body.email));
     if (dup) return void res.status(409).json({ error: "email_in_use" });
@@ -306,6 +309,8 @@ export function authRouter(opts: AppOptions): Router {
         await createSession(req, res, existing.id);
         return void res.redirect(webRedirect(cancelled ? `/?${DELETION_CANCELLED}` : "/"));
       }
+      // account nuovo durante la manutenzione del giocatore (#130): niente creazione, /registrati mostra la pagina di manutenzione
+      if (isMaintenance("player")) return void res.redirect(webRedirect("/registrati"));
       const userId = await db.transaction(async (tx) => {
         const [u] = await tx
           .insert(users)

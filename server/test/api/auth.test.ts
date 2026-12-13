@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "../../src/config/env";
 import { schema } from "../../src/db/client";
+import { setMaintenance } from "../../src/domain/maintenance";
 import { failNext } from "../fakes/providers";
 import { ProviderError } from "../../src/metering/providers/errors";
 import { app, closeDb, db, lastEmail, lastEmailCode, lastEmailLink, lastPhoneCode } from "./helpers";
@@ -240,6 +241,19 @@ describe("auth: Google callback", () => {
     const me = await agent.get("/api/me");
     expect(me.status).toBe(200);
     expect(me.body.user.email).toBe(email);
+  });
+
+  it("new Google user during player maintenance (#130): no account, redirect to /registrati", async () => {
+    const email = `${uniq()}@gmail.com`;
+    setMaintenance({ player: true, gestore: false });
+    try {
+      const { agent, res } = await googleLogin({ sub: uniq(), email, email_verified: true });
+      expect(res.headers.location).toBe(webUrl("/registrati"));
+      expect((await agent.get("/api/me")).status).toBe(401);
+      expect(await db.select().from(schema.users).where(eq(schema.users.email, email))).toHaveLength(0);
+    } finally {
+      setMaintenance({ player: false, gestore: false });
+    }
   });
 
   it("existing user with a verified Gmail address: Google is linked, password and a second Google login keep working", async () => {

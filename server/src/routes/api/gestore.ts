@@ -83,6 +83,7 @@ import { createSession, structureIdsOf } from "../../http/session";
 import { activateReadyDrafts, loadStructure, readCallWindows, writeCallWindows } from "../../http/structures";
 import { deleteFieldPhoto, putFieldPhoto } from "../../http/field-photo";
 import { httpError, parse, requireUserId, uuidParam } from "../../http/util";
+import { assertNotInMaintenance } from "../../http/maintenance";
 import { TERMS_VERSION } from "./auth";
 import { cancellationOf, closureCancelledIds } from "./player";
 import { moveFailure } from "./changes";
@@ -158,6 +159,7 @@ export function gestoreRouter(opts: AppOptions): Router {
   });
 
   r.post("/register", strict, async (req, res) => {
+    assertNotInMaintenance("gestore");
     const b = parse(GestoreRegisterSchema, req.body);
     const [dup] = await db.select({ id: users.id }).from(users).where(eq(users.email, b.email));
     if (dup) throw httpError(409, "email_in_use");

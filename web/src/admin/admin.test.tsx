@@ -657,6 +657,20 @@ describe("impostazioni", () => {
     expect(screen.getByText(/Predefinito: 200\./)).toBeInTheDocument();
   });
 
+  test("manutenzione: due caselle separate, l'avviso compare solo da spuntata e si salva con le impostazioni (Trello #130)", async () => {
+    const user = userEvent.setup();
+    const calls = mockFetch({ ...ME, "GET /admin/api/settings": data, "PUT /admin/api/settings": { ...data, version: 5 } });
+    render();
+    const player = await screen.findByRole("checkbox", { name: "Manutenzione per i giocatori" });
+    expect(screen.getByRole("checkbox", { name: "Manutenzione per i gestori" })).not.toBeChecked();
+    expect(screen.queryByText("Con la manutenzione attiva i giocatori non possono cercare né prenotare.")).not.toBeInTheDocument();
+    await user.click(player);
+    expect(screen.getByText("Con la manutenzione attiva i giocatori non possono cercare né prenotare.")).toBeInTheDocument();
+    expect(screen.queryByText(/i gestori non possono rispondere/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Salva impostazioni" }));
+    await waitFor(() => expect(last(calls, "PUT", "/admin/api/settings")?.body).toEqual({ ...data.settings, version: 4, maintenance: { player: true, gestore: false } }));
+  });
+
   test("salva con la versione e mostra il messaggio", async () => {
     const user = userEvent.setup();
     const calls = mockFetch({ ...ME, "GET /admin/api/settings": data, "PUT /admin/api/settings": { ...data, version: 5 } });
@@ -665,7 +679,7 @@ describe("impostazioni", () => {
     await user.clear(hour);
     await user.type(hour, "80");
     await user.click(screen.getByRole("button", { name: "Salva impostazioni" }));
-    await waitFor(() => expect(last(calls, "PUT", "/admin/api/settings")?.body).toEqual({ ...data.settings, agentTurnsPerHour: 80, version: 4 }));
+    await waitFor(() => expect(last(calls, "PUT", "/admin/api/settings")?.body).toEqual({ ...data.settings, agentTurnsPerHour: 80, version: 4, maintenance: { player: false, gestore: false } }));
     expect(await screen.findByText("Impostazioni salvate.")).toBeInTheDocument();
   });
 
@@ -679,7 +693,7 @@ describe("impostazioni", () => {
     await user.clear(rate);
     await user.type(rate, "0,95");
     await user.click(screen.getByRole("button", { name: "Salva impostazioni" }));
-    await waitFor(() => expect(last(calls, "PUT", "/admin/api/settings")?.body).toEqual({ ...data.settings, usdEurRate: 0.95, version: 4 }));
+    await waitFor(() => expect(last(calls, "PUT", "/admin/api/settings")?.body).toEqual({ ...data.settings, usdEurRate: 0.95, version: 4, maintenance: { player: false, gestore: false } }));
     await user.clear(rate);
     await user.type(rate, "0,12345");
     expect(await screen.findByText("Inserisci un numero tra 0,1 e 10, con la virgola per i decimali.")).toBeInTheDocument();

@@ -40,7 +40,7 @@ describe("admin settings", () => {
     const agent = await adminAgent();
     const r = await agent.get("/admin/api/settings");
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ settings: envDefaults(), defaults: envDefaults(), version: 1 });
+    expect(r.body).toEqual({ settings: envDefaults(), defaults: envDefaults(), version: 1, maintenance: { player: false, gestore: false } });
   });
 
   it("PUT saves, applies to domainConfig, bumps the version and stores only the differences", async () => {
@@ -48,7 +48,7 @@ describe("admin settings", () => {
     const next = { ...envDefaults(), phoneRetryMax: 5, agentTurnsPerHour: 7 };
     const r = await agent.put("/admin/api/settings").send({ ...next, version: 1 });
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ settings: next, defaults: envDefaults(), version: 2 });
+    expect(r.body).toEqual({ settings: next, defaults: envDefaults(), version: 2, maintenance: { player: false, gestore: false } });
     expect(domainConfig.phoneRetryMax).toBe(5);
     expect(domainConfig.agentTurnsPerHour).toBe(7);
     const saved = await row();

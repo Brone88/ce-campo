@@ -1038,6 +1038,9 @@ export const adminSettings = pgTable(
     id: integer("id").primaryKey().default(1),
     values: jsonb("values").$type<Record<string, number>>().notNull().default({}),
     version: integer("version").notNull().default(1),
+    /** Manutenzione per ruolo (Trello #130): ferma tutti i canali in ingresso di quel ruolo. */
+    maintenancePlayer: boolean("maintenance_player").notNull().default(false),
+    maintenanceGestore: boolean("maintenance_gestore").notNull().default(false),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [check("admin_settings_singleton", sql`${t.id} = 1`)],

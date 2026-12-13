@@ -1,0 +1,2 @@
+ALTER TABLE "admin_settings" ADD COLUMN "maintenance_player" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "admin_settings" ADD COLUMN "maintenance_gestore" boolean DEFAULT false NOT NULL;

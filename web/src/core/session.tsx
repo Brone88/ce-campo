@@ -10,7 +10,9 @@ import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MeResponse, UserRole } from "@cecampo/shared";
 import { useCopy } from "../lib/useCopy";
+import { MaintenancePage } from "../components/MaintenancePage/MaintenancePage";
 import { api, ApiError } from "./api";
+import { useMaintenance } from "./maintenance";
 import { removePushSubscriptionForLogout } from "./push";
 import { RealtimeProvider } from "./realtime";
 
@@ -76,7 +78,7 @@ export function useLogout() {
 
 export type Access = "guest" | "any" | "player" | "gestore";
 
-function Waiting() {
+export function Waiting() {
   const t = useCopy();
   return (
     <p role="status" aria-live="polite" style={{ padding: "var(--gutter)" }}>
@@ -88,9 +90,11 @@ function Waiting() {
 /** Layout route: `guest` = solo anonimi, `any` = qualsiasi utente autenticato, altrimenti il ruolo richiesto. */
 export function RequireAccess({ access }: { access: Access }) {
   const me = useMe();
+  const maintenance = useMaintenance();
   const location = useLocation();
-  if (me.isPending) return <Waiting />;
   const user = me.data?.user;
+  // resolver: con un utente del ruolo si aspetta anche lo stato della manutenzione, mai l'app per un istante prima della pagina
+  if (me.isPending || (user && access !== "guest" && maintenance.pending)) return <Waiting />;
 
   if (access === "guest") return user ? <Navigate to={homeFor(user.role)} replace /> : <Outlet />;
   if (!user) {
@@ -98,6 +102,8 @@ export function RequireAccess({ access }: { access: Access }) {
     return <Navigate to="/accedi" replace state={{ from }} />;
   }
   if (access !== "any" && user.role !== access) return <Navigate to={homeFor(user.role)} replace />;
+  // manutenzione del ruolo (Trello #130): la pagina prende il posto dell'app e del canale realtime
+  if (maintenance[user.role]) return <MaintenancePage role={user.role} />;
   return (
     <RealtimeProvider>
       <Outlet />

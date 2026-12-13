@@ -8,8 +8,8 @@ export function adminSettingsRouter(): Router {
   const r = Router();
   r.get("/settings", async (_req, res) => void res.json(await getSettings()));
   r.put("/settings", async (req, res) => {
-    const { version, ...values } = parse(AdminSettingsUpdateSchema, req.body);
-    res.json(await saveSettings(values, version));
+    const { version, maintenance, ...values } = parse(AdminSettingsUpdateSchema, req.body);
+    res.json(await saveSettings(values, version, maintenance));
   });
   return r;
 }

@@ -460,7 +460,13 @@ export const AdminSettingsValuesSchema = z.object({
   gestorePushAckSeconds: adminSettingSchema("gestorePushAckSeconds"),
   usdEurRate: adminSettingSchema("usdEurRate"),
 });
-export const AdminSettingsUpdateSchema = AdminSettingsValuesSchema.extend({ version: z.number().int().positive() });
+/** Manutenzione per ruolo (Trello #130): booleani, fuori da ADMIN_SETTINGS_BOUNDS che e' solo numerico. */
+export const MaintenanceStatusSchema = z.object({ player: z.boolean(), gestore: z.boolean() });
+export type MaintenanceStatus = z.infer<typeof MaintenanceStatusSchema>;
+export const AdminSettingsUpdateSchema = AdminSettingsValuesSchema.extend({
+  version: z.number().int().positive(),
+  maintenance: MaintenanceStatusSchema.optional(),
+});
 export type AdminSettingsValues = z.infer<typeof AdminSettingsValuesSchema>;
 export type AdminSettingsUpdate = z.infer<typeof AdminSettingsUpdateSchema>;
 export const AdminManagerSchema = z.object({ userId: uuid.nullable() });

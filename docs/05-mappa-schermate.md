@@ -11,6 +11,10 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 - 01 / Che partita organizziamo?
 - 02 / Completa il tuo accesso
 
+## Manutenzione (D59, Trello #130)
+
+Con la manutenzione del ruolo accesa, al posto di ogni route protetta del ruolo (`RequireAccess`) e della sua registrazione (`/registrati` per il giocatore, `/gestore/registrazione` per il gestore) compare la **pagina di manutenzione** (`MaintenancePage`): intestazione, illustrazione, titolo e testo (`maintenance.player.*` / `maintenance.gestore.*`), nessun pulsante. Lo stato viene da `GET /api/status` (pubblico, riletto ogni 30 secondi e a ogni `503 maintenance`): la pagina si riapre da sola. Restano accessibili landing, termini, privacy, `/accedi` e l'admin.
+
 ## UC 02 · Giocatore · Richiesta in chat e voce
 
 - **Route PWA:** /prenota chat + dettatura

@@ -83,6 +83,9 @@ vi.mock("../../src/metering/providers/telnyx", async (importOriginal) => ({
     if (failure) throw failure;
     sent.transfers.push({ callControlId, ...opts });
   },
+  async speakText(callControlId: string, text: string) {
+    sent.speaks.push({ callControlId, text });
+  },
   rejectCall: async () => undefined,
   async startAssistant(callControlId: string, dynamicVariables?: Record<string, string>) {
     const failure = assistantStartFailures.shift();

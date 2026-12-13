@@ -196,6 +196,15 @@ export const NOTICE_LINE = {
   more: (n: number) => (n === 1 ? "⚠️ Un altro avviso: lo trovi nell'app." : `⚠️ Altri ${n} avvisi: li trovi nell'app.`),
 };
 
+/** Manutenzione per ruolo (Trello #130): testi fissi dei canali in ingresso, senza agente. Il giocatore sconosciuto riceve quello del giocatore. */
+export const maintenanceCopy = (b: Pick<AgentBrand, "serviceName"> = runtimeBrand) => ({
+  chat: {
+    player: `${b.serviceName} è in manutenzione: per ora non posso risponderti. Le tue prenotazioni restano valide. Riprova tra poco.`,
+    gestore: `${b.serviceName} è in manutenzione: per ora non posso registrare risposte o variazioni. Riprova tra poco.`,
+  },
+  voice: `${b.serviceName} è in manutenzione. Richiama tra poco. Grazie.`,
+});
+
 export function copy(b: AgentBrand = runtimeBrand) {
   const { agentName, agentNameMid, conAgent, serviceName } = b;
   return {

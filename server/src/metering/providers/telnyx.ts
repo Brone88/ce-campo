@@ -243,6 +243,11 @@ export async function answerCall(callControlId: string): Promise<void> {
   await recordUsage({ provider: "telnyx_voice", metric: "call_attempt", quantity: 1, unit: "call", providerRef: callControlId, zeroCostIfNoPrice: true });
 }
 
+/** Manutenzione (Trello #130): dice un testo fisso sulla chiamata (TTS); `call.speak.ended` segnala la fine. */
+export async function speakText(callControlId: string, text: string): Promise<void> {
+  await telnyxPost(`/calls/${encodeURIComponent(callControlId)}/actions/speak`, { payload: text, voice: "female", language: "it-IT", command_id: randomUUID() }, 8000);
+}
+
 export async function rejectCall(callControlId: string): Promise<void> {
   await telnyxPost(`/calls/${encodeURIComponent(callControlId)}/actions/reject`, { cause: "CALL_REJECTED", command_id: randomUUID() }, 8000);
 }

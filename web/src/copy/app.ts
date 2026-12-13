@@ -731,6 +731,11 @@ export const app = {
   "player.calendar.replace.confirm": "Interrompi e invia la nuova",
   "gestore.structure.calendarPublic": "Mostra il calendario ai giocatori",
   "gestore.structure.calendarPublicInfo": "I giocatori vedono, per ogni tipologia di campo, gli orari disponibili, da chiedere e occupati, senza nomi né dettagli. Se lo nascondi possono prenotare da te solo in chat.",
+  // Manutenzione per ruolo (Trello #130)
+  "maintenance.player.title": "Torniamo in campo tra poco.",
+  "maintenance.player.body": "Stiamo facendo manutenzione. Le tue prenotazioni restano valide e la pagina si riapre da sola appena abbiamo finito.",
+  "maintenance.gestore.title": "Portale in manutenzione.",
+  "maintenance.gestore.body": "Stiamo sistemando il portale. Calendario e prenotazioni restano come li hai lasciati: la pagina si riapre da sola appena abbiamo finito.",
 } as const;
 
 /** Tutte le voci di `app` sono proposte in attesa del design. */

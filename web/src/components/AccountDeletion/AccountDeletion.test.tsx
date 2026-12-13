@@ -7,6 +7,7 @@ import { ToastProvider } from "../Toast/Toast";
 import { StaticConfigProvider } from "../../config/ConfigProvider";
 import * as push from "../../core/push";
 import { ME_KEY, RequireAccess } from "../../core/session";
+import { STATUS_KEY } from "../../core/maintenance";
 import { AccountDeleted } from "../../pages/AccountDeleted";
 import { Landing } from "../../pages/Landing";
 import { Login } from "../../pages/player/Login";
@@ -137,6 +138,8 @@ describe("dentro RequireAccess", () => {
     stubFetch((url) => (url.endsWith("/api/me") ? { ok: true } : undefined));
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData(ME_KEY, me("player"));
+    // RequireAccess aspetta anche lo stato della manutenzione (#130): gia' noto, nessuna attesa
+    qc.setQueryData(STATUS_KEY, { player: false, gestore: false });
     renderApp(
       "/account",
       [

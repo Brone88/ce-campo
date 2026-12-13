@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm";
 import { brand, env } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { claimEvent } from "../../channels/events";
+import { maintenanceCopy } from "../../agent/copy";
 import { onInboundText } from "../../channels/inbound";
 import { claimTelegramLink, findUserByTelegramId } from "../../channels/linking";
 import { inConversation, inShortOperation } from "../../channels/ops";
@@ -18,6 +19,7 @@ import { ASK_CANCEL_REASON, CONFIRM_BY_REPLY, WHAT_CHANGED, checkFieldChoice, co
 import { resolveGestoreConfirmTap, resolveGestoreOtherTap } from "../../channels/template-taps";
 import { answerTypedField } from "./field-reply";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
+import { isMaintenance } from "../../domain/maintenance";
 import {
   answerCallbackQuery,
   clearKeyboard,
@@ -88,10 +90,16 @@ async function handleCallback(update: TgUpdate): Promise<void> {
   const userId = await findUserByTelegramId(String(cb.from.id));
   if (!userId) {
     await answerCallbackQuery(cb.id);
-    await sendMessage(chatId, MSG.notLinked());
+    await sendMessage(chatId, isMaintenance("player") ? maintenanceCopy().chat.player : MSG.notLinked());
     return;
   }
   const role = await roleOf(userId);
+  // manutenzione del ruolo (Trello #130): nessun comando, testo fisso
+  if (isMaintenance(role)) {
+    await answerCallbackQuery(cb.id);
+    await sendMessage(chatId, maintenanceCopy().chat[role]);
+    return;
+  }
   const actor: Actor = { userId, role, channel: "telegram" };
   const data = cb.data ?? "";
   const key = `tg:cb:${cb.id}`;
@@ -181,14 +189,20 @@ async function handleMessage(update: TgUpdate): Promise<void> {
 
   const userId = await findUserByTelegramId(telegramUserId);
   if (!userId) {
-    await sendMessage(chatId, MSG.notLinked());
+    // mittente sconosciuto = giocatore (Trello #130)
+    await sendMessage(chatId, isMaintenance("player") ? maintenanceCopy().chat.player : MSG.notLinked());
+    return;
+  }
+  const role = await roleOf(userId);
+  // manutenzione del ruolo (Trello #130): testo fisso, anche per /start e prima di campo scritto e agente
+  if (isMaintenance(role)) {
+    await sendMessage(chatId, maintenanceCopy().chat[role]);
     return;
   }
   if (text === "/start") {
     await sendMessage(chatId, MSG.hello());
     return;
   }
-  const role = await roleOf(userId);
   await inConversation({ userId, actorRole: role, channel: "telegram", externalKey: chatId, text }, async () => {
     await recordInbound(update.update_id);
     if (role === "gestore") {

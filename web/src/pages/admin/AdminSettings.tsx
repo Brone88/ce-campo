@@ -2,6 +2,7 @@ import { Fragment, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ADMIN_SETTINGS_BOUNDS, adminSettingDecimals, type AdminSettingKey } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
+import { CheckField } from "../../components/CheckField/CheckField";
 import { FieldBox, FieldInput } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
@@ -65,10 +66,11 @@ function SettingsForm({ data }: { data: AdminSettings }) {
   const toast = useToast();
   const qc = useQueryClient();
   const [draft, setDraft] = useState<Draft>(() => Object.fromEntries(KEYS.map((k) => [k, showValue(k, data.settings[k])])) as Draft);
+  const [maintenance, setMaintenance] = useState(data.maintenance);
   const allValid = KEYS.every((k) => isValid(k, draft[k]));
 
   const save = useMutation({
-    mutationFn: () => adminApi.saveSettings(Object.fromEntries(KEYS.map((k) => [k, parseDraft(draft[k])])) as AdminSettings["settings"], data.version),
+    mutationFn: () => adminApi.saveSettings(Object.fromEntries(KEYS.map((k) => [k, parseDraft(draft[k])])) as AdminSettings["settings"], data.version, maintenance),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["admin", "settings"] });
       toast(t("adm.st.saved"));
@@ -96,6 +98,14 @@ function SettingsForm({ data }: { data: AdminSettings }) {
 
   return (
     <form onSubmit={onSubmit} className={ui.stack} noValidate>
+      <Card title={t("adm.st.maintTitle")} info={t("adm.st.maintInfo")}>
+        <div className={ui.stack}>
+          <CheckField checked={maintenance.player} onChange={(player) => setMaintenance({ ...maintenance, player })} label={t("adm.st.maintPlayer")} hint={t("adm.st.maintPlayerHelp")} />
+          {maintenance.player && <InfoNote>{t("adm.st.maintPlayerWarn")}</InfoNote>}
+          <CheckField checked={maintenance.gestore} onChange={(gestore) => setMaintenance({ ...maintenance, gestore })} label={t("adm.st.maintGestore")} hint={t("adm.st.maintGestoreHelp")} />
+          {maintenance.gestore && <InfoNote>{t("adm.st.maintGestoreWarn")}</InfoNote>}
+        </div>
+      </Card>
       {CARDS.map((c) => (
         <Card key={c.title} title={t(c.title)} info={t(c.info)}>
           <div className={ui.stack}>

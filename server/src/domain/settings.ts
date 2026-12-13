@@ -4,17 +4,20 @@
  * vive in `domainConfig` (memoria di processo: un'istanza sola, vedi docs/06).
  */
 import { eq, sql } from "drizzle-orm";
-import { ADMIN_SETTING_KEYS, adminSettingSchema, type AdminSettingKey, type AdminSettingsValues } from "@cecampo/shared";
+import { ADMIN_SETTING_KEYS, adminSettingSchema, type AdminSettingKey, type AdminSettingsValues, type MaintenanceStatus } from "@cecampo/shared";
 import { env } from "../config/env";
 import { db, schema } from "../db/client";
 import { HttpError } from "../http/util";
 import { setOutboundConcurrentCallLimit } from "../metering/providers/telnyx";
 import { setDomainConfig } from "./config";
+import { setMaintenance } from "./maintenance";
 
 export interface SettingsState {
   settings: AdminSettingsValues;
   defaults: AdminSettingsValues;
   version: number;
+  /** Manutenzione per ruolo (Trello #130): colonne booleane, fuori dagli override numerici. */
+  maintenance: MaintenanceStatus;
 }
 
 export const envDefaults = (): AdminSettingsValues => ({
@@ -47,27 +50,29 @@ function validOverrides(raw: unknown): Partial<AdminSettingsValues> {
   return out;
 }
 
-async function readRow(): Promise<{ values: unknown; version: number }> {
+async function readRow(): Promise<{ values: unknown; version: number; maintenance: MaintenanceStatus }> {
   const [row] = await db.select().from(schema.adminSettings).where(eq(schema.adminSettings.id, 1));
-  return row ?? { values: {}, version: 1 };
+  if (!row) return { values: {}, version: 1, maintenance: { player: false, gestore: false } };
+  return { values: row.values, version: row.version, maintenance: { player: row.maintenancePlayer, gestore: row.maintenanceGestore } };
 }
 
-const state = (overrides: Partial<AdminSettingsValues>, version: number): SettingsState => {
+const state = (overrides: Partial<AdminSettingsValues>, version: number, maintenance: MaintenanceStatus): SettingsState => {
   const defaults = envDefaults();
-  return { settings: { ...defaults, ...overrides }, defaults, version };
+  return { settings: { ...defaults, ...overrides }, defaults, version, maintenance };
 };
 
 /** All'avvio (dopo le migrazioni): applica gli override salvati a `domainConfig`. */
 export async function loadSettings(): Promise<SettingsState> {
   const row = await readRow();
-  const s = state(validOverrides(row.values), row.version);
+  const s = state(validOverrides(row.values), row.version, row.maintenance);
   setDomainConfig(s.settings);
+  setMaintenance(s.maintenance);
   return s;
 }
 
 export async function getSettings(): Promise<SettingsState> {
   const row = await readRow();
-  return state(validOverrides(row.values), row.version);
+  return state(validOverrides(row.values), row.version, row.maintenance);
 }
 
 /**
@@ -75,7 +80,7 @@ export async function getSettings(): Promise<SettingsState> {
  * A ogni salvataggio `phoneConcurrentCalls` e' impostato sul profilo Telnyx DENTRO la transazione: se Telnyx
  * rifiuta (502) non si salva nulla. `domainConfig` si aggiorna solo dopo il commit.
  */
-export async function saveSettings(values: AdminSettingsValues, version: number): Promise<SettingsState> {
+export async function saveSettings(values: AdminSettingsValues, version: number, maintenance?: MaintenanceStatus): Promise<SettingsState> {
   const defaults = envDefaults();
   const overrides: Partial<AdminSettingsValues> = {};
   for (const k of ADMIN_SETTING_KEYS) if (values[k] !== defaults[k]) overrides[k] = values[k];
@@ -87,15 +92,22 @@ export async function saveSettings(values: AdminSettingsValues, version: number)
     }
     const [row] = await tx
       .update(schema.adminSettings)
-      .set({ values: overrides, version: sql`${schema.adminSettings.version} + 1`, updatedAt: new Date() })
+      .set({
+        values: overrides,
+        // senza `maintenance` nel corpo gli interruttori restano come sono
+        ...(maintenance ? { maintenancePlayer: maintenance.player, maintenanceGestore: maintenance.gestore } : {}),
+        version: sql`${schema.adminSettings.version} + 1`,
+        updatedAt: new Date(),
+      })
       .where(eq(schema.adminSettings.id, 1))
       .returning();
     // a ogni salvataggio, anche senza modifiche: la PATCH e' idempotente e riallinea Telnyx se diverge dal DB
     // (timeout ambiguo, profilo configurato dopo, predefinito dell'env cambiato con un deploy)
     await syncConcurrentCalls(values.phoneConcurrentCalls);
-    return state(overrides, row!.version);
+    return state(overrides, row!.version, { player: row!.maintenancePlayer, gestore: row!.maintenanceGestore });
   });
   setDomainConfig(s.settings);
+  setMaintenance(s.maintenance);
   return s;
 }
 

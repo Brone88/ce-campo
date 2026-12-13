@@ -19,7 +19,9 @@ import { checkFieldChoice, checkFieldChoiceRows, ASK_CANCEL_REASON, CONFIRM_BY_R
 import { resolveGestoreConfirmTap, resolveGestoreMoveTap, resolveGestoreOtherTap, resolvePlayerTap, STALE_TAP_TEXT } from "../../channels/template-taps";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
 import { answerTypedField } from "./field-reply";
+import { maintenanceCopy } from "../../agent/copy";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
+import { isMaintenance } from "../../domain/maintenance";
 import { recordWhatsAppInbound, sendWhatsAppButtons, sendWhatsAppList, sendWhatsAppText, whatsappFromNumber } from "../../metering/providers/telnyx";
 
 export const telnyxWhatsappRouter: Router = Router();
@@ -266,6 +268,11 @@ async function processMessage(message: WaMessage): Promise<void> {
   if (userId) await touchWindow(from, message);
   if (!userId) {
     if (text || buttonId) {
+      // mittente sconosciuto = giocatore (Trello #130): in manutenzione del giocatore il testo fisso al posto dell'invito a collegarsi
+      if (isMaintenance("player")) {
+        await sendWhatsAppText(from, maintenanceCopy().chat.player);
+        return;
+      }
       await sendWhatsAppText(
         from,
         `Ciao! Per utilizzare ${brand.serviceName} tramite WhatsApp, accedi alla webapp e collega il tuo account inviando qui il codice generato.`,
@@ -276,6 +283,11 @@ async function processMessage(message: WaMessage): Promise<void> {
   const role = await roleOf(userId);
   await inConversation({ userId, actorRole: role, channel: "whatsapp", externalKey: from, text: text ?? undefined }, async () => {
     await recordWhatsAppInbound(messageId, buttonId ? "button" : "session");
+    // manutenzione del ruolo (Trello #130): prima di tocchi, campo scritto e agente, testo fisso
+    if (isMaintenance(role)) {
+      if (text || buttonId) await sendWhatsAppText(from, maintenanceCopy().chat[role]);
+      return;
+    }
     if (buttonId) {
       if ((role === "player" || PLAYER_TAP_PAYLOAD.test(buttonId)) && (await handlePlayerTap(buttonId, from, userId, messageId, role))) return;
       if (await handleGestoreMoveTap(buttonId, from, userId, messageId, role)) return;
