@@ -6,6 +6,7 @@
 import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Outlet } from "react-router-dom";
 import { PinnedStatus } from "./PinnedStatus";
+import { practiceKey } from "./practiceKey";
 import { setStandalone, standaloneSnapshot, subscribeStandalone } from "./pinnedStandalone";
 import styles from "./PinnedStatus.module.css";
 import type { PinnedData } from "./useBookingGroups";
@@ -48,7 +49,7 @@ export function PinnedBars({ practices }: { practices: PinnedData[] }) {
   return (
     <div className={styles.stack}>
       {practices.map((p) => (
-        <PinnedStatus key={p.group} pinned={p} open={openGroup === p.group} onOpenChange={(open) => onOpenChange(p.group, open)} />
+        <PinnedStatus key={practiceKey(p)} pinned={p} open={openGroup === p.group || openGroup === practiceKey(p)} onOpenChange={(open) => onOpenChange(p.group, open)} />
       ))}
     </div>
   );

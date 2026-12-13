@@ -6,6 +6,7 @@
  * - Le azioni dei widget mandano solo l'`id` (comando di dominio) o il testo (suggerimenti), vedi chat.ts.
  * - `authorize_search` è l'avvio di una ricerca: qui si chiede il permesso push (D4), solo la prima volta.
  */
+import { clearCalendarHandoff } from "./calendarPractice";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -109,6 +110,8 @@ export function useChatController({ variant, pageReady = true, scroller, resolve
     onSuccess: () => {
       setPending([]);
       setConfirmReset(false);
+      // la prenotazione del Calendario fissata in questa pagina se ne va con la chat (D60)
+      clearCalendarHandoff();
       qc.setQueryData(CHAT_KEY, { messages: [], nextBefore: null });
       void qc.invalidateQueries({ queryKey: CHAT_KEY });
       void qc.invalidateQueries({ queryKey: ["chat", "draft"] });

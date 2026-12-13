@@ -1,5 +1,5 @@
 import { type ReactNode } from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -9,6 +9,7 @@ import { SearchDetail } from "../../pages/player/SearchDetail";
 import { StructureCalendar } from "../../pages/player/StructureCalendar";
 import { testConfig } from "../../test/helpers";
 import { ChatView } from "./ChatView";
+import { clearCalendarHandoff } from "./calendarPractice";
 import { PinnedProvider, usePinnedOpen } from "./pinned";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -176,6 +177,28 @@ describe("Barre fissate sopra i tab (#129)", () => {
     renderAt("/prenota/calendario", tabRoutes);
     await waitFor(() => expect(localStorage.getItem(`cecampo.calendarPractice.${uuid(1)}`)).toBeNull());
     expect(screen.queryByRole("region", { name: "Stato della prenotazione" })).toBeNull();
+  });
+
+  test("dal Calendario: la ricerca vista viva che diventa prenotazione aggiorna la stessa barra, aperta resta aperta; «Nuova chat» la toglie", async () => {
+    localStorage.setItem(`cecampo.calendarPractice.${uuid(1)}`, JSON.stringify({ searchId: uuid(10), createdAt: "2026-12-10T10:00:00.000Z" }));
+    world.searches[uuid(10)] = search({ status: "SEARCHING", options: [option({ state: "pending", optionId: null })] });
+    const { qc } = renderAt("/prenota/calendario", tabRoutes);
+    const [bar] = await bars();
+    expect(within(bar!).getByText("Verifica in corso")).toBeInTheDocument();
+    fireEvent.click(barButton(bar!));
+    world.searches[uuid(10)] = search({ status: "COMPLETED", bookingId: uuid(50), options: [option({ state: "booked" })] });
+    world.bookings = [booking({ searchId: uuid(10), structureName: "Sporting Club" })];
+    await qc.invalidateQueries({ queryKey: ["search"] });
+    await qc.invalidateQueries({ queryKey: ["bookings"] });
+    // la stessa barra (stesso nodo), aggiornata alla prenotazione e ancora aperta
+    await waitFor(() => expect(within(bar!).getAllByText(/Sporting Club · Campo 1/).length).toBeGreaterThan(0));
+    expect(bar!.isConnected).toBe(true);
+    expect(bar!.querySelector("button[aria-expanded]")).toHaveAttribute("data-state", "booked");
+    expect(bar!.querySelector("button[aria-expanded]")).toHaveAttribute("aria-expanded", "true");
+    // «Nuova chat» (o una pagina ricaricata): la prenotazione la fissa solo la chat, qui vuota
+    act(() => clearCalendarHandoff());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Stato della prenotazione" })).toBeNull());
+    expect(localStorage.getItem(`cecampo.calendarPractice.${uuid(1)}`)).toBeNull();
   });
 
   test("dal Calendario: ricerca chiusa senza prenotazione, o prenotazione annullata: nessuna barra e il ricordo si toglie", async () => {

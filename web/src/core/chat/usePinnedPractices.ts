@@ -1,19 +1,21 @@
 /**
  * Le pratiche fissate in cima ai tab «Chat» e «Calendario» del giocatore (Trello #129): la pratica fissata dalla chat,
- * la ricerca attiva e l'ultima ricerca avviata dal Calendario, finché è viva. Al massimo tre, la ricerca viva per prima, poi le più recenti.
+ * la ricerca attiva e l'ultima ricerca avviata dal Calendario. Al massimo tre, la ricerca viva per prima, poi le più recenti.
  */
 import { useEffect, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useToast } from "../../components/Toast/Toast";
 import { useCopy } from "../../lib/useCopy";
-import { activeSearchQuery } from "../../pages/player/queries";
+import { activeSearchQuery, bookingsQuery } from "../../pages/player/queries";
 import { useMe } from "../session";
-import { forgetCalendarPractice, useCalendarPractice } from "./calendarPractice";
+import { forgetCalendarPractice, markCalendarLive, seenLiveInPage, useCalendarHandoffVersion, useCalendarPractice } from "./calendarPractice";
 import { usePinnedOpen } from "./pinned";
+import { practiceKey } from "./practiceKey";
 import { liveSearchQuery } from "./useLiveSearchOption";
 import type { BookingGroups, PinnedData } from "./useBookingGroups";
 
 export const MAX_PINNED = 3;
+
 export const isLiveSearchStatus = (status: string): boolean => status === "SEARCHING" || status === "OPTIONS_AVAILABLE";
 
 const createdAtOf = (p: PinnedData): number => Date.parse(p.kind === "search" ? p.search.createdAt : p.booking.createdAt) || 0;
@@ -25,19 +27,28 @@ export function usePinnedPractices(booking: BookingGroups | null, enabled: boole
   const userId = useMe().data?.user.id;
   const { openGroup, setOpenGroup } = usePinnedOpen();
   const activeQ = useQuery(activeSearchQuery(enabled));
+  const bookingsQ = useQuery(bookingsQuery(enabled));
   const cal = useCalendarPractice(enabled ? userId : undefined);
+  useCalendarHandoffVersion();
   const calQ = useQuery({ ...liveSearchQuery(cal?.searchId), enabled: enabled && cal !== null });
 
-  // l'ultima ricerca del Calendario, solo finché è viva: prenotata, la prenotazione è in chat (avviso «Prenotato») e la fissa
-  // la chat (D54), così «Nuova chat» la toglie e ricaricando non torna; chiusa o finita in prenotazione, si dimentica
+  // l'ultima ricerca del Calendario: viva; oppure prenotata dopo essere stata vista viva in questa pagina, e allora la barra resta
+  // e diventa la prenotazione (D60). Ricaricando o dopo «Nuova chat» la prenotata la fissa solo la chat (D54); il resto si dimentica.
   let calPinned: PinnedData | null = null;
   let calDrop = false;
   let calSettled = true;
   if (enabled && cal) {
     const s = calQ.data;
     if (s) {
-      if (isLiveSearchStatus(s.status)) calPinned = { kind: "search", id: s.id, group: `search:${s.id}`, search: s };
-      else calDrop = true;
+      if (isLiveSearchStatus(s.status)) {
+        markCalendarLive(s.id);
+        calPinned = { kind: "search", id: s.id, group: `search:${s.id}`, search: s };
+      } else if (s.bookingId && seenLiveInPage(s.id)) {
+        const b = bookingsQ.data?.find((x) => x.id === s.bookingId);
+        if (!b) calPinned = { kind: "search", id: s.id, group: `search:${s.id}`, search: s };
+        else if ((b.status === "BOOKED" || b.status === "CONFLICT_REPORTED") && Date.parse(b.endAt) > Date.now()) calPinned = { kind: "booking", id: b.id, group: `booking:${b.id}`, booking: b };
+        else calDrop = true;
+      } else calDrop = true;
     } else if (calQ.isError) calDrop = true;
     else calSettled = false;
   }
@@ -67,6 +78,8 @@ export function usePinnedPractices(booking: BookingGroups | null, enabled: boole
     .map((x) => x.p)
     .slice(0, MAX_PINNED);
   const groups = new Set(practices.map((p) => p.group));
+  // anche la chiave stabile: la barra aperta di una ricerca resta aperta quando la ricerca diventa la sua prenotazione
+  const keys = new Set(practices.flatMap((p) => [p.group, practiceKey(p)]));
 
   // una ricerca vista viva che si chiude senza disponibilità: la barra se ne va, e lo si dice (non all'apertura della pagina)
   const watched = useRef(new Set<string>());
@@ -92,7 +105,7 @@ export function usePinnedPractices(booking: BookingGroups | null, enabled: boole
   // la pratica aperta che esce dalla lista si chiude (a dati arrivati: durante il caricamento la barra resta com'è)
   const settled = enabled && ready && ((activeQ.isFetched && !activeQ.isFetching) || activeQ.failureCount > 0) && calSettled;
   useEffect(() => {
-    if (settled && openGroup && !groups.has(openGroup)) setOpenGroup(null);
+    if (settled && openGroup && !keys.has(openGroup)) setOpenGroup(null);
   });
   return { practices, groups };
 }

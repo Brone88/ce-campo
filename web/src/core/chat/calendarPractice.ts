@@ -1,6 +1,7 @@
 /**
  * L'ultima ricerca avviata dal tab «Calendario» (Trello #129): resta fissata in cima a entrambi i tab finché è viva;
- * prenotata, la fissa la chat (D54). Si ricorda per utente, nel browser.
+ * prenotata, resta (come prenotazione) solo se vista viva in questa pagina, poi la fissa la chat (D54). Si ricorda per
+ * utente, nel browser.
  */
 import { useMemo, useSyncExternalStore } from "react";
 
@@ -57,6 +58,23 @@ function subscribe(listener: () => void): () => void {
     window.removeEventListener("storage", listener);
   };
 }
+
+/**
+ * Le ricerche del Calendario viste vive in questa pagina: se diventano una prenotazione la barra resta e si aggiorna (non sparisce
+ * per ricomparire con l'avviso della chat). Solo in memoria: ricaricando o con «Nuova chat» non c'è più, e la prenotazione la
+ * fissa soltanto la chat (D54).
+ */
+const seenLive = new Set<string>();
+export const markCalendarLive = (searchId: string): void => void seenLive.add(searchId);
+export const seenLiveInPage = (searchId: string): boolean => seenLive.has(searchId);
+let handoffVersion = 0;
+export function clearCalendarHandoff(): void {
+  seenLive.clear();
+  handoffVersion++;
+  notify();
+}
+/** Cambia a ogni `clearCalendarHandoff`: chi legge `seenLiveInPage` si ricalcola. */
+export const useCalendarHandoffVersion = (): number => useSyncExternalStore(subscribe, () => handoffVersion, () => 0);
 
 export function useCalendarPractice(userId: string | undefined): CalendarPractice | null {
   const raw = useSyncExternalStore(
