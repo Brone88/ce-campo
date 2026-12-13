@@ -48,6 +48,14 @@ function show(booking: unknown, opts: { cancel?: () => Response; retry?: () => R
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe("giocatore: dettaglio prenotazione, ritorno alla lista", () => {
+  test("«Torna alle tue partite» porta a /storico", async () => {
+    show({ ...base });
+    expect(await screen.findByRole("heading", { name: "Prenotazione confermata" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Torna alle tue partite" })).toHaveAttribute("href", "/storico");
+  });
+});
+
 describe("giocatore: dettaglio prenotazione, il motivo si vede sempre (Trello #79)", () => {
   test("problema segnalato: «Motivo: …» con il testo del gestore, o l'etichetta se manca", async () => {
     show({ ...base, status: "CONFLICT_REPORTED", conflict: { id: uuid(9), status: "open", reason: "other: Campo allagato", reasonCode: "other", details: "Campo allagato" } });

@@ -149,6 +149,7 @@ export const app = {
   "account.identityPending": "{name} · Identità da verificare", // TODO(copy:app)
   "account.primaryLine": "{channel} · canale principale", // TODO(copy:app)
   "account.back": "Torna all’account", // TODO(copy:app)
+  "history.back": "Torna alle tue partite",
   "account.logout": "Esci", // TODO(copy:app)
   "account.phone": "Telefono", // TODO(copy:app)
   "account.positionNone": "Non impostata", // TODO(copy:app)

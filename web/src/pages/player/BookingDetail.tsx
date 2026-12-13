@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { BackLink } from "../../components/BackLink/BackLink";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
@@ -125,6 +126,7 @@ export function BookingDetail() {
   if (!b) {
     return (
       <PlayerFrame>
+        <BackLink to="/storico">{t("history.back")}</BackLink>
         <p className={styles.lede} role="status">
           {query.isError ? t("err.generic") : t("common.loading")}
         </p>
@@ -145,6 +147,7 @@ export function BookingDetail() {
 
   return (
     <PlayerFrame>
+      <BackLink to="/storico">{t("history.back")}</BackLink>
       <section>
         <h1 className={styles.title}>{conflict ? t("conflict.problema-segnalato-dalla-struttura") : cancelled ? t("history.bookingCancelled") : t("history.prenotazione-confermata")}</h1>
         <p className={styles.lede}>{b.code}</p>
