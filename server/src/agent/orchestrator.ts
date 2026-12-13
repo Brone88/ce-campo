@@ -10,6 +10,7 @@ import { brand, env } from "../config/env";
 import { CONFLICT_CANCELLED, CONFLICT_NO_LABEL, CONFLICT_QUESTION, CONFLICT_YES_LABEL, MOVE_PLAYER_NO_CANCEL_LABEL, MOVE_PLAYER_YES_LABEL, RETRY_OFFER_QUESTION, RETRY_YES_LABEL, conflictReasonOf, formatSlot, oldSlotState, reasonLineOf, renderNotification } from "../channels/templates";
 import { db, schema } from "../db/client";
 import { bus, getSearch, verificationMissing } from "../domain";
+import type { SearchView } from "../domain";
 import { domainConfig } from "../domain/config";
 import type { NotificationKind } from "../domain/ports";
 import { runInOperation, type OperationContext } from "../metering";
@@ -685,23 +686,39 @@ export async function recordBookingRetried(userId: string, bookingId: string): P
 }
 
 /**
- * Il giocatore ha avviato una ricerca dal modulo: nella chat della PWA il riepilogo non vale più e la bozza nemmeno, salvo che la ricerca
- * si sia chiusa subito senza disponibilità (come in chat: la bozza resta per riprovare). Non crea la conversazione, non la «tocca».
+ * Il giocatore ha avviato una ricerca dal Calendario: nella chat della PWA il riepilogo non vale più e la bozza nemmeno, salvo che la
+ * ricerca si sia chiusa subito senza disponibilità (come in chat: la bozza resta per riprovare). Una ricerca viva entra in chat con le
+ * sue schede (la chat si crea se manca; per le altre no), così Chat e Calendario raccontano le stesse pratiche. Non «tocca» la conversazione.
  * Passa dalla coda dei turni, non deve mai far fallire chi la chiama.
  */
-export async function recordFormSearch(userId: string, search: { startAt: Date; status: string }): Promise<void> {
+export async function recordFormSearch(userId: string, search: SearchView): Promise<void> {
+  const user = await loadAgentUser(userId, "player");
+  if (!user) return;
+  // la ricerca ancora viva entra anche in chat, come quelle avviate scrivendo (Trello #129): le sole schede, senza testo né
+  // intestazione; una prenotata subito arriva con l'avviso «player.booked», una chiusa subito resta solo nota
+  const live = (search.status === "SEARCHING" || search.status === "OPTIONS_AVAILABLE") && !search.bookingId;
   await enqueue(`pwa:${userId}`, async () => {
-    const conv = await findConversation("pwa", userId, userId);
+    const conv = live ? await loadConversation("pwa", userId, user) : await findConversation("pwa", userId, userId);
     if (!conv) return;
     const when = `${dayLabel(search.startAt)} alle ${hhmm(search.startAt)}`;
     conv.scope.recap = undefined;
     if (search.status === "NO_AVAILABILITY") {
-      conv.scope.notes.push(`Il giocatore ha avviato dal modulo una ricerca per il ${when}, chiusa subito senza disponibilità.`);
+      conv.scope.notes.push(`Il giocatore ha avviato dal calendario una ricerca per il ${when}, chiusa subito senza disponibilità.`);
     } else {
       conv.scope.draft = undefined;
-      conv.scope.notes.push(`Il giocatore ha avviato dal modulo una ricerca per il ${when}.`);
+      conv.scope.notes.push(`Il giocatore ha avviato dal calendario una ricerca per il ${when}.`);
+    }
+    if (live) {
+      const t = makeTurn({ user, channel: "pwa", conv });
+      const widgets = validateWidgets(searchWidgets(t, search).filter((w) => w.type === "result_card"));
+      if (widgets.length) {
+        tagGroups(widgets, conv.scope.pending);
+        await addMessage(conv.id, "assistant", null, widgets);
+        conv.scope.last = { options: renderForText("", widgets, conv.scope.pending).options };
+      }
     }
     await saveScope(conv, { touch: false });
+    if (live) bus.publish({ type: "chat.message", userId, conversationId: conv.id });
   }).catch((e) => console.error("[agent] form search note failed:", (e as Error).message));
 }
 

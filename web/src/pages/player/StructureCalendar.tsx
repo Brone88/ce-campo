@@ -14,6 +14,7 @@ import { useVapidPublicKey } from "../../config/ConfigProvider";
 import { api, ApiError, errorBody } from "../../core/api";
 import { rememberCalendarPractice } from "../../core/chat/calendarPractice";
 import { useTabPinned } from "../../core/chat/useTabPinned";
+import { CHAT_KEY } from "../../core/chat/useChatController";
 import { clearDraft, clearResume, loadDraft, markResume, saveDraft } from "../../core/draft";
 import { ensurePushSubscription } from "../../core/push";
 import { useMe } from "../../core/session";
@@ -120,6 +121,8 @@ export function StructureCalendar() {
       void qc.invalidateQueries({ queryKey: ["search", "active"] });
       // si resta sul calendario: i suoi stati vanno riletti (l'orario appena prenotato non è più disponibile)
       void qc.invalidateQueries({ queryKey: ["player", "calendar"] });
+      // la ricerca entra anche in chat (schede scritte dal server): la cronologia si rilegge anche senza SSE
+      void qc.invalidateQueries({ queryKey: CHAT_KEY });
       // la ricerca resta qui, in cima, come barra fissata chiusa
       if (me?.user.id) rememberCalendarPractice(me.user.id, { searchId: search.id, createdAt: search.createdAt });
       setChosen(null);

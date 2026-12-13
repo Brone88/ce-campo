@@ -48,6 +48,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 - **Backend:** GET /api/searches/:id, POST /api/searches/:id/options/:optionId/accept|decline, POST /api/searches/:id/cancel, SSE /api/events
 - **Barra fissata (D54, D60):** condivisa da Chat e Calendario, una sotto l'altra se più pratiche, una sola aperta. Aperta:
   schede delle opzioni con «Sì, prenota» / «No, continua», nota «disponibile non significa riservato», «Interrompi la ricerca».
+- **Ricerca dal Calendario in chat (D60):** il server scrive in chat le schede della ricerca viva appena creata (POST /api/searches → `recordFormSearch`), che diventano la riga «Verifica in corso».
 - **Dettaglio della ricerca (D60, /prenota/ricerca/:id):** in qualunque stato; dalla scheda senza pulsanti della barra, dalle righe di riferimento, dallo Storico e dai push; «Torna alle tue partite»; stessi pulsanti della barra; finita in prenotazione → /storico/:id.
 
 - 01 / Sto verificando…

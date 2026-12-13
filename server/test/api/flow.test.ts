@@ -102,7 +102,7 @@ describe("player API", () => {
     expect((await as(p.id).post("/api/searches/preview").send(searchBody(slot(10), { overrides: { profileId: "00000000-0000-4000-8000-000000000000" } }))).status).toBe(404);
   });
 
-  it("POST /searches dal modulo: bozza e riepilogo della chat si azzerano e resta una nota (Trello #30)", async () => {
+  it("POST /searches dal calendario: bozza e riepilogo della chat si azzerano, resta una nota e le schede entrano in chat (Trello #30, #129)", async () => {
     const { p } = await scenario();
     const state = await import("../../src/agent/state");
     const user = { id: p.id, role: "player" as const };
@@ -116,7 +116,14 @@ describe("player API", () => {
     const after = await state.peekScope("pwa", p.id, p.id);
     expect(after?.draft).toBeUndefined();
     expect(after?.recap).toBeUndefined();
-    expect(after?.notes.at(-1)).toMatch(/^Il giocatore ha avviato dal modulo una ricerca per il .+ alle \d{2}:\d{2}\.$/);
+    expect(after?.notes.at(-1)).toMatch(/^Il giocatore ha avviato dal calendario una ricerca per il .+ alle \d{2}:\d{2}\.$/);
+    // la ricerca viva è anche in chat: un messaggio senza testo con le sole schede della ricerca
+    const history = (await as(p.id).get("/api/chat/history")).body.messages as { role: string; text: string | null; widgets: { type: string; refs?: { searchId?: string } }[] }[];
+    const last = history.at(-1)!;
+    expect(last.role).toBe("assistant");
+    expect(last.text).toBeNull();
+    expect(last.widgets.length).toBeGreaterThan(0);
+    expect(last.widgets.every((w) => w.type === "result_card" && w.refs?.searchId === r.body.search.id)).toBe(true);
   });
 
   it("POST /searches chiusa subito senza disponibilità: il riepilogo si azzera, la bozza resta e la nota lo dice", async () => {
@@ -140,14 +147,17 @@ describe("player API", () => {
     const after = await state.peekScope("pwa", p.id, p.id);
     expect(after?.draft).toBeTruthy();
     expect(after?.recap).toBeUndefined();
-    expect(after?.notes.at(-1)).toMatch(/^Il giocatore ha avviato dal modulo una ricerca per il .+ alle \d{2}:\d{2}, chiusa subito senza disponibilità\.$/);
+    expect(after?.notes.at(-1)).toMatch(/^Il giocatore ha avviato dal calendario una ricerca per il .+ alle \d{2}:\d{2}, chiusa subito senza disponibilità\.$/);
+    // chiusa subito: nessuna scheda in chat
+    expect((await as(p.id).get("/api/chat/history")).body.messages).toEqual([]);
   });
 
-  it("POST /searches senza conversazione della chat: nessuna riga creata, 201 lo stesso", async () => {
+  it("POST /searches senza conversazione della chat: la ricerca viva la crea con le sue schede, 201 lo stesso", async () => {
     const { p } = await scenario();
     const state = await import("../../src/agent/state");
     expect((await as(p.id).post("/api/searches").send(searchBody(slot(10)))).status).toBe(201);
-    expect(await state.findConversation("pwa", p.id, p.id)).toBeNull();
+    expect(await state.findConversation("pwa", p.id, p.id)).not.toBeNull();
+    expect((await as(p.id).get("/api/chat/history")).body.messages).toHaveLength(1);
   });
 
   it("one active search per player: the second create is a typed 409 with the existing id", async () => {
