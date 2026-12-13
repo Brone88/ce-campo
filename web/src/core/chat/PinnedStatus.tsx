@@ -39,7 +39,14 @@ function SearchPanel({ search, notices, onClose }: { search: SearchView; notices
   return (
     <>
       {search.options.map((o) => (
-        <SearchOptionCard key={o.structureId} option={o} searchStatus={search.status} notices={notices}>
+        <SearchOptionCard
+          key={o.structureId}
+          option={o}
+          searchStatus={search.status}
+          notices={notices}
+          // senza azioni la scheda porta al dettaglio della ricerca, come la riga dello Storico
+          {...(o.state === "available" && o.optionId ? {} : { to: `/prenota/ricerca/${search.id}`, linkLabel: t("search.detail.open") })}
+        >
           {o.state === "available" && o.optionId && (
             <>
               <ActionButton disabled={accept.isPending || decline.isPending} onClick={() => accept.mutate(o.optionId!)}>

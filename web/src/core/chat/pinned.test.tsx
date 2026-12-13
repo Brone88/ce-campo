@@ -5,7 +5,7 @@ import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate } from "r
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ToastProvider } from "../../components/Toast/Toast";
 import { StaticConfigProvider } from "../../config/ConfigProvider";
-import { SearchRedirect } from "../../pages/player/SearchRedirect";
+import { SearchDetail } from "../../pages/player/SearchDetail";
 import { StructureCalendar } from "../../pages/player/StructureCalendar";
 import { testConfig } from "../../test/helpers";
 import { ChatView } from "./ChatView";
@@ -260,37 +260,57 @@ describe("Pannello della ricerca (#129)", () => {
   });
 });
 
-describe("Vecchio indirizzo /prenota/ricerca/:id (#129)", () => {
+describe("Dettaglio della ricerca /prenota/ricerca/:id (#129)", () => {
   const routes = (
     <>
-      <Route path="/prenota/ricerca/:id" element={<SearchRedirect />} />
+      <Route path="/prenota/ricerca/:id" element={<SearchDetail />} />
       <Route path="*" element={<p>altrove</p>} />
     </>
   );
 
-  test("ricerca viva: torna alla chat con la barra da aprire", async () => {
+  test("ricerca in verifica: titolo, scheda, ritorno alle partite e «Interrompi la ricerca» che la chiude restando sulla pagina", async () => {
+    world.searches[uuid(10)] = search({ status: "SEARCHING", options: [option({ state: "pending", optionId: null })] });
+    renderAt(`/prenota/ricerca/${uuid(10)}`, routes);
+    expect(await screen.findByRole("heading", { name: "Sto verificando…" })).toBeInTheDocument();
+    expect(screen.getByText("Sporting Club")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Torna alle tue partite" })).toHaveAttribute("href", "/storico");
+    fireEvent.click(screen.getByRole("button", { name: "Interrompi la ricerca" }));
+    const dialog = await screen.findByRole("dialog", { name: "Vuoi interrompere la ricerca?" });
+    world.searches[uuid(10)] = search({ status: "CANCELLED", options: [option({ state: "unavailable", optionId: null })] });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Interrompi la ricerca" }));
+    await waitFor(() => expect(calls(`/api/searches/${uuid(10)}/cancel`)).toHaveLength(1));
+    expect(await screen.findByRole("heading", { name: "Ricerca interrotta" })).toBeInTheDocument();
+    expect(screen.getByText("Questa ricerca non può più generare prenotazioni.")).toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent(`/prenota/ricerca/${uuid(10)}`);
+  });
+
+  test("opzione disponibile: «Sì, prenota» e «No, continua» sulla pagina", async () => {
     world.searches[uuid(10)] = search();
     renderAt(`/prenota/ricerca/${uuid(10)}`, routes);
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/prenota$/));
-    expect(screen.getByTestId("where")).toHaveAttribute("data-open", `search:${uuid(10)}`);
+    expect(await screen.findByRole("heading", { name: "Un’alternativa è libera" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "No, continua" }));
+    await waitFor(() => expect(calls(`/options/${uuid(30)}/decline`)).toHaveLength(1));
   });
 
   test("ricerca finita in una prenotazione: il dettaglio della prenotazione", async () => {
     world.searches[uuid(10)] = search({ status: "COMPLETED", bookingId: uuid(50), options: [option({ state: "booked" })] });
     renderAt(`/prenota/ricerca/${uuid(10)}`, routes);
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(`/storico/${uuid(50)}`));
-    expect(screen.getByTestId("where")).toHaveAttribute("data-open", "");
   });
 
-  test.each([
-    ["chiusa", () => search({ status: "NO_AVAILABILITY", options: [] })],
-    ["sconosciuta", () => undefined],
-  ])("ricerca %s: la chat, senza aprire nulla", async (_n, make) => {
-    const s = make();
-    if (s) world.searches[uuid(10)] = s;
+  test("ricerca chiusa senza disponibilità: lo stato, nessuna azione", async () => {
+    world.searches[uuid(10)] = search({ status: "NO_AVAILABILITY", options: [option({ state: "unavailable", optionId: null })] });
     renderAt(`/prenota/ricerca/${uuid(10)}`, routes);
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/prenota$/));
-    expect(screen.getByTestId("where")).toHaveAttribute("data-open", "");
+    expect(await screen.findByRole("heading", { name: "Nessuna disponibilità" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Interrompi la ricerca" })).toBeNull();
+  });
+
+  test("nella barra aperta la scheda in verifica porta al dettaglio della ricerca", async () => {
+    world.active = search({ status: "SEARCHING", options: [option({ state: "pending", optionId: null })] });
+    world.searches[uuid(10)] = world.active;
+    renderAt("/prenota", tabRoutes);
+    const [bar] = await bars();
+    fireEvent.click(barButton(bar!));
+    expect(await within(bar!).findByRole("link", { name: /Apri il dettaglio della richiesta/ })).toHaveAttribute("href", `/prenota/ricerca/${uuid(10)}`);
   });
 });
-

@@ -36,6 +36,8 @@ export const app = {
   "chat.pinned.stop": "Interrompi la ricerca", // TODO(copy:app)
   "chat.pinned.stop.title": "Vuoi interrompere la ricerca?", // TODO(copy:app)
   "chat.pinned.stop.body": "Smetto di chiedere alla struttura. Questa ricerca non potrà più generare prenotazioni.", // TODO(copy:app)
+  "search.detail.open": "Apri il dettaglio della richiesta", // TODO(copy:app)
+  "progress.stopped": "Questa ricerca non può più generare prenotazioni.", // TODO(copy:app)
   "chat.ref.open": "Vedi lo stato aggiornato", // TODO(copy:app)
 
   // Pannello demo

@@ -48,7 +48,7 @@ describe("chiavi e gruppi", () => {
 
   test("percorso del gruppo", () => {
     expect(pathOfGroup(`booking:${BK}`)).toBe(`/storico/${BK}`);
-    expect(pathOfGroup(`search:${S1}`)).toBeNull();
+    expect(pathOfGroup(`search:${S1}`)).toBe(`/prenota/ricerca/${S1}`);
   });
 
   test("schede evento: domanda, motivo, campo di testo, righe, conseguenze, aspetto", () => {

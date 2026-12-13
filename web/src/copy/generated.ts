@@ -63,6 +63,10 @@ export const generated = {
   "search.form.10-km-intervallo-0-48-km": "10 km · intervallo 0–48 km",
   "search.form.outdoor-massimo-100": "Outdoor · massimo € 100",
   "search.progress.scelta-manuale-30-ottobre-21-00": "Scelta manuale · 30 ottobre · 21:00",
+  "search.progress.sto-verificando": "Sto verificando…",
+  "search.progress.un-alternativa-e-libera": "Un’alternativa è libera",
+  "search.progress.il-campo-e-disponibile-ma-non-riserv": "Il campo è disponibile, ma non riservato: un’altra persona può prenotarlo prima di te.",
+  "result.none.per-ora-nessun-campo": "Per ora nessun campo",
   "search.progress.disponibile-non-significa-riservato": "Disponibile non significa riservato. Le schede si aggiornano mentre arrivano le risposte.", // TODO(copy:51:641)
   "result.auto.consumi-agentname-32-160": "CONSUMI {agentName}       32 / 160",
   "result.auto.128-crediti-disponibili": "128 crediti disponibili",

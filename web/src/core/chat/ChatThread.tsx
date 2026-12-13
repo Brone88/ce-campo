@@ -57,7 +57,7 @@ function MessageView({ message, onAction, disabled, groups }: { message: ChatMes
     // la fascia che scorre solo con lo stato vivo «in verifica» di una ricerca attiva: quello salvato non dice niente di adesso
     return { title: w.title, status: label ?? t(`result.status.${state}`), pending: state === "pending" && src !== undefined && "option" in src && isActiveSearch(src.status) };
   };
-  // una ricerca non fissata non ha una pagina: la riga resta senza destinazione; una prenotazione porta al suo dettaglio
+  // fissata: apre la sua barra; altrimenti il dettaglio della ricerca o della prenotazione
   const openOf = (group: string): (() => void) | undefined => {
     if (groups?.pinnedGroups.has(group)) return () => groups.onOpenPinned(group);
     const path = pathOfGroup(group);

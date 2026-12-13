@@ -774,11 +774,10 @@ describe("Scheda fissata (#125)", () => {
     w.stop();
     expect(container.querySelectorAll("article")).toHaveLength(0);
     expect(w.seen.every((c) => c === 0)).toBe(true);
-    // la ricerca d'origine non è fissata (la pratica è la prenotazione): la riga è solo un'informazione, senza destinazione
+    // la ricerca d'origine non è fissata (la pratica è la prenotazione): la riga porta al dettaglio della ricerca
     const row = refRows().find((r) => within(r).queryByText("Non disponibile"))!;
-    expect(row.tagName).toBe("DIV");
     fireEvent.click(row);
-    expect(screen.getByTestId("where")).toHaveTextContent("/");
+    expect(screen.getByTestId("where")).toHaveTextContent(`/prenota/ricerca/${uuid(10)}`);
   });
 
   test.each([
@@ -885,7 +884,7 @@ describe("Scheda fissata (#125)", () => {
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Stato della prenotazione" })).getByRole("button", { expanded: false })).toBeInTheDocument());
   });
 
-  test("ricerca chiusa: nessuna scheda fissata, anche l'ultima è una riga senza destinazione (la ricerca non ha più una pagina)", async () => {
+  test("ricerca chiusa: nessuna scheda fissata, anche l'ultima è una riga; il tocco porta al dettaglio della ricerca", async () => {
     const closed = () => searchView({ status: "NO_AVAILABILITY", options: [{ ...searchView().options[0], state: "unavailable", optionId: null }] });
     const { container } = setup([message(1, [optionCard({ actions: undefined })]), message(2, [optionCard({ state: "unavailable", actions: undefined })])], { live: closed, active: false });
     const ref = (await findRefs())[1]!;
@@ -894,12 +893,12 @@ describe("Scheda fissata (#125)", () => {
     expect(container.querySelectorAll("article")).toHaveLength(0);
     expect(within(ref).getByText("Sporting Club")).toBeInTheDocument();
     expect(within(ref).getByText("Non disponibile")).toBeInTheDocument();
-    expect(ref.tagName).toBe("DIV");
+    expect(ref.tagName).toBe("BUTTON");
     fireEvent.click(ref);
-    expect(screen.getByTestId("where")).toHaveTextContent("/");
+    expect(screen.getByTestId("where")).toHaveTextContent(`/prenota/ricerca/${uuid(10)}`);
   });
 
-  test("pratiche vecchie e non fissate (prenotazione annullata, ricerca chiusa): la prenotazione porta al suo dettaglio, la ricerca è solo una riga; con «Sì, prenota» ancora usabile resta intera", async () => {
+  test("pratiche vecchie e non fissate (prenotazione annullata, ricerca chiusa): la prenotazione porta al suo dettaglio, la ricerca al suo; con «Sì, prenota» ancora usabile resta intera", async () => {
     const closed = () => searchView({ id: uuid(11), status: "NO_AVAILABILITY", options: [{ ...searchView().options[0], state: "unavailable", optionId: null }] });
     const oldBooking: ChatWidget = { ...savedBooking(), state: "unavailable", refs: { bookingId: uuid(51), structureId: uuid(40) } };
     const oldSearch = optionCard({ state: "unavailable", actions: undefined, refs: { searchId: uuid(11), structureId: uuid(40) } });
@@ -910,9 +909,10 @@ describe("Scheda fissata (#125)", () => {
     });
     await waitFor(() => expect(refRows()).toHaveLength(2));
     expect(container.querySelectorAll("article")).toHaveLength(0);
-    expect(refRows()[1]!.tagName).toBe("DIV");
     fireEvent.click(refRows()[0]!);
     expect(screen.getByTestId("where")).toHaveTextContent(`/storico/${uuid(51)}`);
+    fireEvent.click(refRows()[1]!);
+    expect(screen.getByTestId("where")).toHaveTextContent(`/prenota/ricerca/${uuid(11)}`);
   });
 
   test("la riga di una prenotazione vecchia porta allo storico", async () => {
