@@ -16,7 +16,7 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 - **Route PWA:** /prenota chat + dettatura
 - **Regola:** 01 §2.2
 - **Backend:** POST /api/chat, POST /api/chat/transcribe
-- **Pratica fissata (D54, #125):** sotto l'intestazione e il menu «Chat / Modulo», fuori dall'area che scorre, la
+- **Pratica fissata (D54, #125):** sotto l'intestazione e il menu «Chat / Calendario», fuori dall'area che scorre, la
   barra «Chat / Stato fissato» mostra l'ultima ricerca o prenotazione di cui si è parlato (al posto del pulsante
   «Ricerca in corso»). Le schede già mostrate nella cronologia, di qualsiasi pratica, diventano righe «Chat / Riferimento», salvo una scelta ancora possibile (pulsanti usabili); «Prima di partire» resta sempre intera. Un elenco di due o più prenotazioni è una fisarmonica di righe «Chat / Riferimento» con chevron: il tocco apre la scheda intera sotto la riga e la richiude, più righe aperte insieme, tutte chiuse all'inizio.
 
@@ -26,20 +26,20 @@ Per ogni caso d'uso: route della PWA, regola di riferimento (`01`–`03`, `00-de
 
 ## UC 03 · Giocatore · Riepilogo e modalità
 
-- **Route PWA:** solo chat (/prenota/riepilogo reindirizza a /prenota/modulo, D57)
+- **Route PWA:** solo chat (/prenota/riepilogo reindirizza a /prenota/calendario, D58)
 - **Regola:** 01 §2.2; D3
 - **Backend:** POST /api/searches/preview, POST /api/searches
 
 - 01 / Prima di partire
 - 02 / Vuoi fare prima?
 
-## UC 04 · Giocatore · Ricerca con modulo
+## UC 04 · Giocatore · Calendario di una struttura (D58)
 
-- **Route PWA:** /prenota/modulo
-- **Regola:** 01 §2
-- **Backend:** GET /api/catalog, POST /api/searches/preview, POST /api/searches
-
-- 01 / Scegli la tua partita
+- **Route PWA:** /prenota/calendario (/prenota/modulo reindirizza qui)
+- **Regola:** 01 §2; D58
+- **Backend:** GET /api/player/structures, GET /api/player/structures/:id/calendar, POST /api/searches (`structureId`)
+- Select formato e struttura (in ordine di preferenza), settimana lunedì–domenica per formato con tre stati; il tocco
+  conferma e crea la ricerca one to one. Calendario spento dal gestore: solo il messaggio.
 
 ## UC 05 · Giocatore · Risultati progressivi
 

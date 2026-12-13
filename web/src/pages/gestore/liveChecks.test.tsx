@@ -115,7 +115,7 @@ function stubApi(opts: { phone?: boolean; userId?: () => string; fields?: unknow
         state.moveAnswers.push({ id: mv[1]!, body: JSON.parse(String(init?.body)) });
         return state.moveAnswer();
       }
-      if (opts.fields && url.includes("/api/gestore/structure")) return json({ structure: { id: uuid(2), name: "Circolo", status: "active", serviceState: "active", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, geocoded: false }, fields: opts.fields, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } });
+      if (opts.fields && url.includes("/api/gestore/structure")) return json({ structure: { id: uuid(2), name: "Circolo", status: "active", serviceState: "active", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, playerCalendarVisible: true, geocoded: false }, fields: opts.fields, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } });
       if (url.includes("/api/gestore/move-requests")) {
         state.moveReads++;
         return json({ moveRequests: state.moves, total: state.moves.length });

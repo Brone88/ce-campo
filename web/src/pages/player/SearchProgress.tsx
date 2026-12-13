@@ -70,7 +70,7 @@ export function SearchProgress() {
     mutationFn: () => api.player.cancelSearch(id),
     onSuccess: () => {
       refresh();
-      navigate("/prenota/modulo");
+      navigate("/prenota/calendario");
     },
     onError: () => toast(t("err.generic")),
   });
@@ -115,7 +115,7 @@ export function SearchProgress() {
         <InfoNote>{t("result.auto.la-tua-ricerca-e-conclusa-le-altre-o")}</InfoNote>
         <div className={form.form}>
           {s.bookingId && <ActionButton to={`/storico/${s.bookingId}`}>{t("action.visualizza-prenotazione")}</ActionButton>}
-          <ActionButton variant="secondary" to="/prenota/modulo">
+          <ActionButton variant="secondary" to="/prenota/calendario">
             {t("action.organizza-un-altra-partita")}
           </ActionButton>
         </div>
@@ -133,7 +133,7 @@ export function SearchProgress() {
           {cancelled && <p className={styles.lede}>{t("progress.stopped")}</p>}
         </section>
         {s.options.map((o) => cardFor(o, false))}
-        <ActionButton to="/prenota/modulo">{t("action.crea-una-nuova-richiesta")}</ActionButton>
+        <ActionButton to="/prenota/calendario">{t("action.crea-una-nuova-richiesta")}</ActionButton>
       </PlayerFrame>
     );
   }

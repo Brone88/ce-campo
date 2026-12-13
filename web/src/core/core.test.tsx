@@ -9,12 +9,10 @@ import { StaticConfigProvider } from "../config/ConfigProvider";
 import { Account } from "../pages/player/Account";
 import { Position } from "../pages/player/Position";
 import { SearchProgress } from "../pages/player/SearchProgress";
-import { SearchForm } from "../pages/player/SearchForm";
 import { testConfig } from "../test/helpers";
 import { CHAT_KEY, ChatView } from "./chat/ChatView";
 import { WidgetView } from "./chat/WidgetView";
 import { Row } from "../components/Row/Row";
-import { loadDraft, saveDraft } from "./draft";
 import { dayOf, rangeOf, timeOf } from "./format";
 import { ensurePushSubscription } from "./push";
 import { RequireAccess } from "./session";
@@ -1334,21 +1332,6 @@ describe("Ricerca chiusa senza disponibilità", () => {
   });
 });
 
-const preview = {
-  startAt: "2026-10-30T19:00:00.000Z",
-  endAt: "2026-10-30T20:30:00.000Z",
-  mode: "auto",
-  criteria: { footballType: 5, radiusKm: 10 },
-  profile: null,
-  effectiveFirstChoiceStructureId: uuid(40),
-  orderedStructureIds: [uuid(40)],
-  excludedStructureIds: [],
-  list: [{ structureId: uuid(40), structureName: "Sporting Club", rank: 1, fieldIds: [uuid(21), uuid(22)], fieldNames: ["Campo 5", "Campo 6"], minPriceCents: 8000, maxPriceCents: 10000, environments: ["outdoor"], distanceKm: 2, photoUrl: null, availability: null, closedReason: null }],
-  candidates: [{ structureId: uuid(40), structureName: "Sporting Club", fieldIds: [uuid(21), uuid(22)], fieldNames: ["Campo 5", "Campo 6"], minPriceCents: 8000, maxPriceCents: 10000, environments: ["outdoor"], distanceKm: 2, photoUrl: null, included: true, availability: null, closedReason: null }],
-  fullOrder: [uuid(40)],
-  verification: { ok: true, missing: [] },
-};
-
 function notificationStub() {
   const requestPermission = vi.fn(async () => "denied");
   vi.stubGlobal("Notification", { permission: "default", requestPermission });
@@ -1357,60 +1340,7 @@ function notificationStub() {
   return requestPermission;
 }
 
-describe("Modulo senza riepilogo (D57) e permesso push (D4)", () => {
-  beforeEach(() => {
-    saveDraft({ request: { startAt: "2099-10-30T19:00:00.000Z", footballType: 5, overrides: { mode: "auto" } } });
-    stubFetch((url) => {
-      if (url.includes("/searches/preview")) return preview;
-      if (url.endsWith("/api/searches")) return new Response(JSON.stringify({ search: searchView({ status: "SEARCHING" }) }), { status: 201 });
-    });
-  });
-
-  test("modulo: niente «Salva come predefinito» né «Modifica», c'è «Avvia ricerca disponibilità»", async () => {
-    renderApp(<SearchForm />, { state: { fromDraft: true } });
-    expect(await screen.findByText("Sporting Club")).toBeInTheDocument();
-    // una riga per struttura: i campi e l'intervallo di prezzo
-    expect(screen.getByText(/2 campi · € 80–€ 100/)).toBeInTheDocument();
-    expect(screen.queryAllByRole("radio")).toHaveLength(0);
-    expect(screen.queryByText("Salva come predefinito")).toBeNull();
-    expect(screen.queryByText("Autorizza e avvia la ricerca")).toBeNull();
-    expect(screen.getByText("Avvia ricerca disponibilità")).toBeInTheDocument();
-  });
-
-  test("la modalità del modulo parte con l'anteprima e con la creazione", async () => {
-    const fetchFn = stubFetch((url) => {
-      if (url.includes("/searches/preview")) return preview;
-      if (url.endsWith("/api/searches")) return new Response(JSON.stringify({ search: searchView({ status: "SEARCHING" }) }), { status: 201 });
-    });
-    renderApp(<SearchForm />, { state: { fromDraft: true } });
-    await screen.findByText("Sporting Club");
-    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
-    await waitFor(() => expect(fetchFn.mock.calls.some(([u]) => String(u).endsWith("/api/searches"))).toBe(true));
-    const bodyOf = (match: (u: string) => boolean) => JSON.parse(String(fetchFn.mock.calls.find(([u]) => match(String(u)))![1]!.body));
-    expect(bodyOf((u) => u.includes("/searches/preview")).overrides).toEqual({ mode: "auto" });
-    const created = bodyOf((u) => u.endsWith("/api/searches"));
-    expect(created.overrides).toEqual({ mode: "auto" });
-    expect(created).not.toHaveProperty("saveAsDefault");
-  });
-
-  test("la ricerca creata toglie la bozza e porta a /prenota/ricerca/:id", async () => {
-    const Where = () => <p data-testid="where">{useLocation().pathname}</p>;
-    renderApp(<><SearchForm /><Where /></>, { state: { fromDraft: true } });
-    await screen.findByText("Sporting Club");
-    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
-    await waitFor(() => expect(screen.getByTestId("where").textContent).toMatch(/^\/prenota\/ricerca\//));
-    expect(loadDraft()).toBeNull();
-  });
-
-  test("il permesso push si chiede all'avvio della ricerca, non al caricamento", async () => {
-    const requestPermission = notificationStub();
-    renderApp(<SearchForm />, { state: { fromDraft: true }, config: testConfig({ vapidPublicKey: "BPublicKeyDiProvaPublicKeyDiProvaPublicKeyDiProvaPublicKeyDiProva" }) });
-    await screen.findByText("Sporting Club");
-    expect(requestPermission).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText("Avvia ricerca disponibilità"));
-    await waitFor(() => expect(requestPermission).toHaveBeenCalledTimes(1));
-  });
-
+describe("Permesso push (D4)", () => {
   test("senza chiave VAPID non chiede nulla", async () => {
     const requestPermission = notificationStub();
     expect(await ensurePushSubscription(null)).toBe("skipped");

@@ -253,6 +253,13 @@
       "when": 1796908510700,
       "tag": "0035_event_public_note",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797160731896,
+      "tag": "0036_player_calendar_visible",
+      "breakpoints": true
     }
   ]
 }

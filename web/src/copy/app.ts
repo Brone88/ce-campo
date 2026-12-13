@@ -79,7 +79,6 @@ export const app = {
   "form.outdoor": "Outdoor", // TODO(copy:app)
   "form.maxPriceLabel": "Prezzo massimo",
   "form.maxPricePlaceholder": "€",
-  "form.environment": "Ambiente",
   "form.showPassword": "Mostra password",
   "form.hidePassword": "Nascondi password",
   "form.noFields": "Nessun campo ammesso con questi filtri.", // TODO(copy:app)
@@ -90,16 +89,8 @@ export const app = {
   "structure.fields.one": "1 campo", // TODO(copy:app)
   "structure.fields.many": "{n} campi", // TODO(copy:app)
   "prefs.structureExcludedNote": "Una struttura esclusa non verrà contattata né prenotata, anche se è libera.", // TODO(copy:app): le preferenze sono per struttura
-  "search.form.autoBooking": "Prenotazione automatica", // TODO(copy:app)
-  "search.recap.start": "Avvia ricerca disponibilità", // TODO(copy:app)
-  "search.recap.excludedStructuresNote": "Le strutture senza spunta non verranno contattate.", // TODO(copy:app) — #128
-  // Lista delle strutture per singola ricerca (Trello #77): testi approvati dall'utente il 20/11
-  "search.structures.title": "Strutture", // TODO(copy:app)
-  "search.structures.excluded": "Esclusa", // TODO(copy:app)
   "search.structures.noneSelected": "Seleziona almeno una struttura per avviare la ricerca.", // TODO(copy:app)
-  "search.recap.allUnavailable": "Nessuna struttura è disponibile in questo orario. Scegli un altro giorno o un'altra ora.", // TODO(copy:app) — #128
   "search.structures.allUnavailable": "Nessuna struttura è disponibile in questo orario.", // TODO(copy:app)
-  "search.structures.hint": "Scegli con la spunta le strutture da contattare e mettile in ordine.", // TODO(copy:app)
   "structures.moveUp": "Sposta su {name}", // TODO(copy:app)
   "structures.moveDown": "Sposta giù {name}", // TODO(copy:app)
   "structures.moved": "{name}: posizione {n} di {total}", // TODO(copy:app)
@@ -710,6 +701,30 @@ export const app = {
   "profile.unsavedSave": "Salva e continua", // TODO(copy:app)
   "profile.unsavedDiscard": "Continua senza salvare", // TODO(copy:app)
   "profile.gone": "Questo profilo non esiste più.", // TODO(copy:app)
+  // Tab «Calendario» del giocatore (D58)
+  "player.calendar.structure": "Struttura",
+  "player.calendar.label": "Calendario di {structure}",
+  "player.calendar.legend.ask": "? Da chiedere",
+  "player.calendar.legend.busy": "× Occupato",
+  "player.calendar.prevWeek": "Settimana precedente",
+  "player.calendar.nextWeek": "Settimana successiva",
+  "player.calendar.week": "{from} – {to}",
+  "player.calendar.slot.open": "{time}: disponibile",
+  "player.calendar.slot.ask": "{time}: da chiedere",
+  "player.calendar.slot.busy": "{time}: occupato",
+  "player.calendar.book.title": "Vuoi prenotare?",
+  "player.calendar.book.body": "{structure} · {day} · {from}–{to}. Il campo è disponibile: la prenotazione è subito confermata.",
+  "player.calendar.book.confirm": "Prenota",
+  "player.calendar.ask.title": "Vuoi chiedere la disponibilità?",
+  "player.calendar.ask.body": "{structure} · {day} · {from}–{to}. Mando la richiesta alla struttura: se il campo è libero, lo prenoto.",
+  "player.calendar.ask.confirm": "Invia richiesta",
+  "player.calendar.hidden": "{structure} non ha reso pubblico il calendario.",
+  "player.calendar.noStructures": "Nessuna struttura con campi di questa tipologia.",
+  "player.calendar.weekEmpty": "Nessun orario prenotabile in questa settimana.",
+  "player.calendar.dayEmpty": "Nessun orario prenotabile in questo giorno.",
+  "player.calendar.error.hidden": "La struttura non mostra più il calendario.",
+  "gestore.structure.calendarPublic": "Mostra il calendario ai giocatori",
+  "gestore.structure.calendarPublicInfo": "I giocatori vedono, per ogni tipologia di campo, gli orari disponibili, da chiedere e occupati, senza nomi né dettagli. Se lo nascondi possono prenotare da te solo in chat.",
 } as const;
 
 /** Tutte le voci di `app` sono proposte in attesa del design. */

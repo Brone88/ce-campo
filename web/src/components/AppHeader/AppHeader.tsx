@@ -10,7 +10,7 @@ interface AppHeaderProps {
   action?: ReactNode;
   /** Campanella delle notifiche (giocatore e gestore): sempre l'ultimo elemento a destra. */
   bell?: ReactNode;
-  /** Menu «Chat / Modulo» sotto la riga (solo giocatore che può prenotare). */
+  /** Menu «Chat / Calendario» sotto la riga (solo giocatore che può prenotare). */
   tabs?: ReactNode;
 }
 

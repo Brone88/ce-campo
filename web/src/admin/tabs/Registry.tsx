@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { StructureAddress, addressParts, needsPick, sameAddress, savedAddress, type AddressValue } from "../../components/AddressCombobox/AddressCombobox";
+import { CheckField } from "../../components/CheckField/CheckField";
 import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
 import { useToast } from "../../components/Toast/Toast";
 import { useCopy } from "../../lib/useCopy";
@@ -28,6 +29,8 @@ export function Registry({ structure }: { structure: Structure }) {
   const [initial] = useState(() => savedAddress(structure));
   const [address, setAddress] = useState<AddressValue>(initial);
   const [triedSubmit, setTriedSubmit] = useState(false);
+  const savedVisible = structure.playerCalendarVisible ?? true;
+  const [calendarVisible, setCalendarVisible] = useState(savedVisible);
   const set = (k: keyof Form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
 
   const save = useMutation({
@@ -46,6 +49,7 @@ export function Registry({ structure }: { structure: Structure }) {
         ...addressBody,
         country: form.country.trim() || "IT",
         internalNotes: orNull(form.internalNotes),
+        ...(calendarVisible !== savedVisible ? { playerCalendarVisible: calendarVisible } : {}),
         version: structure.version,
       });
     },
@@ -87,6 +91,7 @@ export function Registry({ structure }: { structure: Structure }) {
         </div>
         <FieldBox label={t("adm.reg.notes")}>{(id) => <FieldTextarea id={id} rows={4} value={form.internalNotes} onChange={set("internalNotes")} />}</FieldBox>
         <p className={ui.small}>{t("adm.reg.notesHint")}</p>
+        <CheckField checked={calendarVisible} onChange={setCalendarVisible} label={t("gestore.structure.calendarPublic")} hint={t("gestore.structure.calendarPublicInfo")} />
         {message && <ErrorBox>{message}</ErrorBox>}
         <div className={ui.actions}>
           <ActionButton size="sm" type="submit" disabled={save.isPending}>

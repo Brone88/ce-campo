@@ -33,7 +33,7 @@ const me = (phone = true) => ({
 const msg = (n: number, role: "user" | "assistant", text: string, widgets: unknown[] = []) => ({ id: uuid(100 + n), role, text, widgets, createdAt: `2026-11-01T10:00:0${n}.000Z` });
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
-const STRUCTURE = { id: uuid(2), name: "Circolo", status: "active", serviceState: "active", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, geocoded: false };
+const STRUCTURE = { id: uuid(2), name: "Circolo", status: "active", serviceState: "active", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, playerCalendarVisible: true, geocoded: false };
 const FIELD_ROW = { id: FIELD, structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 6000, status: "active", photoUrl: null, preferred: false };
 const event = (n: number, over: Record<string, unknown> = {}) => ({ id: uuid(n), fieldId: FIELD, startAt: "2026-11-11T22:00:00.000Z", endAt: "2026-11-11T23:00:00.000Z", kind: "busy", note: "Amici", source: "gestore", structureWide: false, wholeDay: false, ...over });
 /** Calendario finto: `held` lascia le risposte in sospeso finché il test non le risolve (con `resolve("fail")` falliscono). */

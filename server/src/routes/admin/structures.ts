@@ -88,6 +88,7 @@ function structureJson(s: typeof structures.$inferSelect) {
     contactPhone: maskPhone(s.contactPhoneE164),
     preferredChannel: s.preferredChannel,
     cancellationFreeWindowMinutes: s.cancellationFreeWindowMinutes,
+    playerCalendarVisible: s.playerCalendarVisible,
     operationalAuthorizationAt: s.operationalAuthorizationAt?.toISOString() ?? null,
     managerUserId: s.managerUserId,
     version: s.version,

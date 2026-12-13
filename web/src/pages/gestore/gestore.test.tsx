@@ -282,7 +282,7 @@ describe("verifica di disponibilità", () => {
 });
 
 describe("verifica di disponibilità: proponi un altro orario (Trello #126)", () => {
-  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, geocoded: false };
+  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, playerCalendarVisible: true, geocoded: false };
   const fld = (n: number, over: Record<string, unknown> = {}) => ({ id: uuid(n), structureId: uuid(2), name: `Campo ${n}`, footballType: 5, environment: "outdoor", surface: null, price90Cents: 6000, status: "active", photoUrl: null, preferred: false, ...over });
   const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const PROPOSE = "Proponi un altro orario";
@@ -1118,7 +1118,7 @@ describe("notifiche: pagina e campanella", () => {
 });
 
 describe("campi della struttura", () => {
-  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, geocoded: false };
+  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, playerCalendarVisible: true, geocoded: false };
   const field = { id: uuid(3), structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 6000, status: "active", photoUrl: null, preferred: false };
 
   test("la matita «Modifica campo» sostituisce il pulsante di testo e apre il dialog", async () => {
@@ -1596,7 +1596,7 @@ describe("calendario: il blocco di una richiesta di spostamento non si libera (T
   test("EventDetail con source move_hold: titolo «Spostamento in attesa», la nota con il codice, niente «Modifica evento» né «Gestisci disdetta»", async () => {
     const { GestoreEventDetail } = await import("./EventDetail");
     const field = { id: uuid(3), structureId: uuid(2), name: "Campo 2", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 8000, status: "active", photoUrl: null, preferred: false };
-    const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: 41, lng: 12, coordinatesVerified: true, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, geocoded: true };
+    const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: 41, lng: 12, coordinatesVerified: true, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, playerCalendarVisible: true, geocoded: true };
     const hold = { id: uuid(30), fieldId: uuid(3), startAt: "2026-11-11T19:00:00.000Z", endAt: "2026-11-11T20:30:00.000Z", kind: "busy", note: "Spostamento in attesa · #CC-1", source: "move_hold", bookingId: uuid(7), structureWide: false, wholeDay: false };
     stubFetch((url) => {
       if (url.includes("/api/me")) return me("gestore");
@@ -1614,7 +1614,7 @@ describe("calendario: il blocco di una richiesta di spostamento non si libera (T
 });
 
 describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
-  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, geocoded: false };
+  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, playerCalendarVisible: true, geocoded: false };
   const field = (n: number, over: Record<string, unknown> = {}) => ({ id: uuid(n), structureId: uuid(2), name: `Campo ${n}`, footballType: 5, environment: "outdoor", surface: null, price90Cents: 6000, status: "active", photoUrl: null, preferred: false, ...over });
   const FUTURE = new Date(Date.now() + 10 * 86_400_000);
   const startAt = new Date(FUTURE.getFullYear(), FUTURE.getMonth(), FUTURE.getDate(), 20, 0).toISOString();
@@ -2031,7 +2031,7 @@ describe("il gestore propone un altro orario (Trello #79/#80 S7)", () => {
 });
 
 describe("nuovo avviso di struttura (Trello #63)", () => {
-  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, geocoded: false };
+  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", timezone: "Europe/Rome", cancellationFreeWindowMinutes: null, playerCalendarVisible: true, geocoded: false };
   const field = { id: uuid(3), structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 6000, status: "active", photoUrl: null, preferred: false };
   const api = (alertDays: number, post?: () => unknown): Handler => (url, init) => {
     if (url.includes("/api/me")) return me("gestore");
@@ -2078,7 +2078,7 @@ describe("nuovo avviso di struttura (Trello #63)", () => {
 describe("chiusura della struttura (Trello #82)", () => {
   // alle 06:00 locali: le fasce di 07:00–09:00Z non sono ancora finite
   beforeEach(() => vi.setSystemTime(new Date("2026-11-11T05:00:00.000Z")));
-  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: 41, lng: 12, coordinatesVerified: true, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, geocoded: true };
+  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: 41, lng: 12, coordinatesVerified: true, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, playerCalendarVisible: true, geocoded: true };
   const field = { id: uuid(3), structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 8000, status: "active", photoUrl: null, preferred: false };
   const eventAt = (day: string, over: Record<string, unknown> = {}) => ({ id: uuid(30), fieldId: uuid(3), startAt: `${day}T07:00:00.000Z`, endAt: `${day}T09:00:00.000Z`, kind: "closed", note: "Ferie", source: "gestore", structureWide: false, wholeDay: false, ...over });
   type Ev = ReturnType<typeof eventAt>;
@@ -4702,7 +4702,7 @@ describe("chiusura della struttura (Trello #82)", () => {
 
 describe("calendario: dettaglio notifica nel dialog (da 1024px)", () => {
   const field = { id: uuid(3), structureId: uuid(2), name: "Campo 1", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 8000, status: "active", photoUrl: null, preferred: false };
-  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: 41, lng: 12, coordinatesVerified: true, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, geocoded: true };
+  const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: 41, lng: 12, coordinatesVerified: true, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, playerCalendarVisible: true, geocoded: true };
   const booking = { id: uuid(7), code: "CC-1", status: "BOOKED", origin: "cecampo", structureId: uuid(2), structureName: "Circolo", structureAddress: { street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null }, fieldId: uuid(3), fieldName: "Campo 1", startAt: "2026-11-11T17:00:00.000Z", endAt: "2026-11-11T18:30:00.000Z", priceCents: 0, createdAt: "2026-11-01T10:00:00.000Z", player: { name: "Marco Rossi", phone: null }, conflicts: [], cancellation: null, notes: [], timeline: [] };
   const base = `campo=${uuid(3)}&giorno=2026-11-12`;
   const route = `/gestore/calendario?verifica=${check.id}&${base}`;

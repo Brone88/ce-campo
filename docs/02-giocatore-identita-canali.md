@@ -190,13 +190,13 @@ Il giocatore **può sempre parlare** con l'agente: chiedere informazioni, prepar
 **inviare una richiesta di prenotazione** (avviare la ricerca) finché non ha tutte e tre le verifiche
 (`emailVerified && phoneVerified && identityVerified`).
 
-- **UC01 · Stato 1**, giocatore pronto: menu «Chat / Modulo» (#30); a chat vuota lo stato vuoto (#83) con
+- **UC01 · Stato 1**, giocatore pronto: menu «Chat / Calendario» (#30, D58); a chat vuota lo stato vuoto (#83) con
   l'illustrazione del libro mastro, occhiello «TU PENSA A GIOCARE», titolo «Che partita organizziamo?» e
   «Dimmi quando e dove. Ordiniamo i tuoi campi preferiti e li verifichiamo tutti insieme.», che sparisce
   appena il giocatore invia un messaggio e torna dopo «Nuova chat»; senza stato vuoto resta un h1 visibile solo
   agli screen reader, «Chat con {agentName}»; niente azioni rapide; composer «Scrivi a {agentName}…».
   **Scheda fissata (D54, #125):** in cima alla chat, sotto intestazione e menu, c'è l'ultima pratica di cui si è
-  parlato: la ricerca attiva (anche avviata dal Modulo) oppure l'ultima prenotazione citata (non da un elenco) se
+  parlato: la ricerca attiva (anche avviata dal Calendario) oppure l'ultima prenotazione citata (non da un elenco) se
   prenotata o con problema segnalato e futura (se l'ultima citata è chiusa o annullata, vale la ricerca attiva). Barra chiusa di 56px con stato, titolo e freccia; aperta mostra le
   schede vive senza pulsanti di decisione, ognuna un collegamento alla ricerca o alla prenotazione (nessun pulsante sotto). Quando la pratica si
   chiude, o un'altra diventa l'ultima, esce. Nella cronologia, per ogni scheda (`booking:<id>`, solo per le schede di prenotazione vere: non per le proposte di un altro campo dopo un problema, o

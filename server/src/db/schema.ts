@@ -263,6 +263,8 @@ export const structures = pgTable(
     openingTime: text("opening_time").notNull().default("14:00"),
     closingTime: text("closing_time").notNull().default("23:00"),
     timezone: text("timezone").notNull().default("Europe/Rome"),
+    /** Calendario visibile ai giocatori nella tab «Calendario» (D58). */
+    playerCalendarVisible: boolean("player_calendar_visible").notNull().default(true),
     operationalAuthorizationAt: ts("operational_authorization_at"),
     internalNotes: text("internal_notes"),
     version: integer("version").notNull().default(1),

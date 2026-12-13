@@ -10,7 +10,7 @@ import { domainConfig } from "./config";
 import { anchoredGridForDay, dayBounds, loadAnchors } from "./grid";
 import { MOVE_HOLD_SOURCE } from "./external";
 import { ACTIVE_BOOKING, openByRows } from "./slots";
-import { addDays, ceilHalfHour, floorHalfHour, HALF_HOUR_MS, isHalfHour, localToUtc, overlaps, utcToLocal, ymd } from "./time";
+import { addDays, ceilHalfHour, floorHalfHour, HALF_HOUR_MS, isHalfHour, isoWeekday, localToUtc, overlaps, parseYMD, utcToLocal, ymd } from "./time";
 
 const { structures, bookings, externalEvents, slotStates, availabilityChecks, availabilityCheckFields, fields, changeRequests } = schema;
 
@@ -299,4 +299,67 @@ export async function fieldsCalendar(
     out.push({ field: f, timezone: cal.timezone, slots: cal.slots.filter((s) => !s.remnant && s.startAt < to && s.endAt > from && proposable(s)) });
   }
   return out;
+}
+
+/** Stato di un inizio partita per il giocatore (D58): vedi `playerCalendar`. */
+export type PlayerStartState = "available" | "ask" | "busy";
+
+export type PlayerCalendar =
+  | { visible: false }
+  | { visible: true; timezone: string; week: string; openingTime: string; closingTime: string; starts: Array<{ startAt: string; state: PlayerStartState }> };
+
+const MATCH_CELLS = 3; // 90' = tre mezz'ore
+const BUSY_CELL_STATES: ReadonlySet<string> = new Set(["BOOKED", "EXTERNAL_BUSY", "CLOSED", "CONFLICT_REPORTED"]);
+
+/** Lunedi' (YYYY-MM-DD, ora locale di `tz`) della settimana che contiene `now`. */
+export function currentMonday(now: Date, tz: string): string {
+  const p = utcToLocal(now, tz);
+  return ymd(addDays({ year: p.year, month: p.month, day: p.day }, -(isoWeekday(p) - 1)));
+}
+
+/**
+ * Calendario di una struttura per formato, per il giocatore (Trello #129, D58): per ogni giorno locale lun-dom e ogni inizio a :00/:30
+ * da apertura a chiusura-90', non passato, lo stato della finestra [inizio, inizio+90') sui soli campi attivi del formato:
+ *  - `available`: almeno un campo ha le tre mezz'ore Disponibili (VERIFIED_FREE o DELEGATED_FREE, senza prenotazioni, occupazioni o chiusure);
+ *  - `busy`: ogni campo ha almeno una mezz'ora prenotata, occupata, chiusa o con problema;
+ *  - `ask`: tutto il resto, comprese le mezz'ore con una verifica in corso (l'attivita' degli altri giocatori non si rivela).
+ * `weekMonday` deve essere un lunedi' (lo controlla la route); senza, la settimana corrente. Nessun nome, codice o motivo di campo.
+ * `null` = struttura inesistente o non attiva.
+ */
+export async function playerCalendar(structureId: string, footballType: number, weekMonday: string | undefined, now: Date = new Date()): Promise<PlayerCalendar | null> {
+  const [st] = await db.select().from(structures).where(eq(structures.id, structureId));
+  if (!st || st.status !== "active") return null;
+  if (!st.playerCalendarVisible) return { visible: false };
+  const tz = st.timezone || domainConfig.timezone;
+  const week = weekMonday ?? currentMonday(now, tz);
+  const monday = parseYMD(week);
+  const times = { openingTime: st.openingTime, closingTime: st.closingTime, timezone: tz };
+  const base = { visible: true as const, timezone: tz, week, openingTime: st.openingTime, closingTime: st.closingTime };
+  const fs = await db.select({ id: fields.id }).from(fields).where(and(eq(fields.structureId, structureId), eq(fields.status, "active"), eq(fields.footballType, footballType as 5)));
+  if (fs.length === 0) return { ...base, starts: [] };
+
+  const weekStart = localToUtc(monday.year, monday.month, monday.day, 0, 0, tz);
+  const next = addDays(monday, 7);
+  const weekEnd = localToUtc(next.year, next.month, next.day, 0, 0, tz);
+  const perField = await Promise.all(
+    fs.map(async (f) => {
+      const cal = await getCalendar(structureId, f.id, weekStart, weekEnd, now, "cells");
+      return new Map(cal.slots.map((c) => [c.startAt.getTime(), c.state] as const));
+    }),
+  );
+
+  const starts: Array<{ startAt: string; state: PlayerStartState }> = [];
+  for (let i = 0; i < 7; i++) {
+    const day = addDays(monday, i);
+    const b = dayBounds(day, times);
+    if (!b) continue;
+    for (let t = b.open.getTime(); t + MATCH_CELLS * HALF_HOUR_MS <= b.close.getTime(); t += HALF_HOUR_MS) {
+      if (t <= now.getTime()) continue;
+      const windows = perField.map((cells) => Array.from({ length: MATCH_CELLS }, (_, k) => cells.get(t + k * HALF_HOUR_MS)));
+      const free = windows.some((w) => w.every((c) => c === "VERIFIED_FREE" || c === "DELEGATED_FREE"));
+      const busy = windows.every((w) => w.some((c) => c !== undefined && BUSY_CELL_STATES.has(c)));
+      starts.push({ startAt: new Date(t).toISOString(), state: free ? "available" : busy ? "busy" : "ask" });
+    }
+  }
+  return { ...base, starts };
 }

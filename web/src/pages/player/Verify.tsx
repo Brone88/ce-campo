@@ -142,12 +142,12 @@ export function Verify({ context = "wizard" }: { context?: "wizard" | "account" 
     setParams(account ? {} : { passo: "altre" }, { replace: true });
   }, [account, identity, navigate, qc, setParams]);
 
-  // ricerca interrotta da verification_required: a verifiche complete si torna al modulo compilato (dalla bozza)
+  // ricerca interrotta da verification_required: a verifiche complete si torna al calendario (dalla bozza)
   const resume = !!me?.canBook && hasResume() && !!loadDraft();
   useEffect(() => {
     if (!resume) return;
     clearResume();
-    navigate("/prenota/modulo", { replace: true, state: { fromDraft: true } });
+    navigate("/prenota/calendario", { replace: true, state: { fromDraft: true } });
   }, [resume, navigate]);
 
   // il secondo passo presuppone il telefono verificato

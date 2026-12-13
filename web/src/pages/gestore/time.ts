@@ -50,6 +50,10 @@ const dayBadge = new Intl.DateTimeFormat("it-IT", { timeZone: "UTC", day: "numer
 /** «27 NOV»: giorno e mese breve in maiuscolo, senza punto (dal giorno YYYY-MM-DD). */
 export const formatDayBadge = (ymd: string): string => dayBadge.format(toUtc(ymd)).replace(".", "").toUpperCase();
 
+const weekdayShort = new Intl.DateTimeFormat("it-IT", { timeZone: "UTC", weekday: "short" });
+/** «LUN»: giorno della settimana breve in maiuscolo, senza punto (dal giorno YYYY-MM-DD). */
+export const formatWeekdayShort = (ymd: string): string => weekdayShort.format(toUtc(ymd)).replace(".", "").toUpperCase();
+
 /** «30 ottobre» */
 export const formatMonthDay = (ymd: string): string => monthDay.format(toUtc(ymd));
 /** «30 ottobre 2026» */

@@ -17,11 +17,15 @@ import {
   getActiveSearch,
   getSearch,
   loadCatalog,
+  playerCalendar,
   previewSearch,
   proposeAlternatives,
   type SearchDraft,
   type SearchView,
 } from "../../domain";
+import { resolveStructurePrefs } from "../../domain/profiles";
+import { structureOrder } from "../../domain/catalog";
+import { isoWeekday, parseYMD } from "../../domain/time";
 import { forPlayer, pendingMoveRequestOf, pendingMoveRequestsOf, type MoveRequestView } from "../../domain/change-requests";
 import { retryOfferFor, retrySearchForBooking } from "../../domain/retry-search";
 import { recordBookingCancelledByPlayer, recordBookingRetried, recordConflictClosed, recordFormSearch } from "../../agent/orchestrator";
@@ -37,6 +41,7 @@ const draftOf = (b: SearchRequest): SearchDraft => {
   if (b.maxPriceCents !== undefined) d.maxPriceCents = b.maxPriceCents;
   if (b.radiusKm !== undefined) d.radiusKm = b.radiusKm;
   if (b.location !== undefined) d.location = b.location;
+  if (b.structureId !== undefined) d.structureId = b.structureId;
   return d;
 };
 
@@ -173,6 +178,12 @@ export async function loadBookingView(bookingId: string) {
   return { row, view: bookingJson(row.b, row.s, row.fName, cf ?? null, declined, await activeNotesOf(bookingId), (await retryOfferFor(row.b)).length > 0, await pendingMoveRequestOf(bookingId), (await closureCancelledIds([bookingId])).has(bookingId)) };
 }
 
+const footballTypeQuery = (req: Request): number => {
+  const n = Number(typeof req.query.footballType === "string" ? req.query.footballType : NaN);
+  if (!Number.isInteger(n) || n < 1 || n > 99) throw httpError(400, "invalid_football_type");
+  return n;
+};
+
 const idemKey = (req: Request, userId: string): string | undefined => {
   const h = req.get("idempotency-key");
   return h ? `${userId}:${h.slice(0, 200)}` : undefined;
@@ -181,7 +192,7 @@ const idemKey = (req: Request, userId: string): string | undefined => {
 export function playerRouter(): Router {
   const r = Router();
   // solo i propri percorsi: il router e' montato su /api e non deve intercettare altro (404 vs 401)
-  r.use(["/catalog", "/searches", "/bookings", "/notices"], requireUser);
+  r.use(["/catalog", "/searches", "/bookings", "/notices", "/player"], requireUser);
 
   // Avvisi vivi di strutture e campi (Trello #63): letti da ogni utente autenticato, giocatore o gestore
   r.get("/notices", async (req, res) => {
@@ -215,12 +226,45 @@ export function playerRouter(): Router {
     });
   });
 
+  /* ───────── Tab «Calendario» (D58) ───────── */
+
+  /** Strutture attive con almeno un campo attivo del formato: le scelte dal giocatore per prime, poi per nome, in fondo le escluse. */
+  r.get("/player/structures", async (req, res) => {
+    const footballType = footballTypeQuery(req);
+    const catalog = (await loadCatalog()).filter((f) => f.footballType === footballType);
+    const prefs = await resolveStructurePrefs(requireUserId(req));
+    const excluded = new Set(prefs.excluded);
+    const order = structureOrder(catalog, prefs.ordered.filter((id) => !excluded.has(id)));
+    const ordered = [...order.filter((id) => !excluded.has(id)), ...order.filter((id) => excluded.has(id))];
+    const names = new Map(catalog.map((f) => [f.structureId, f.structureName]));
+    const vis = ordered.length ? await db.select({ id: structures.id, v: structures.playerCalendarVisible }).from(structures).where(inArray(structures.id, ordered)) : [];
+    const visible = new Map(vis.map((x) => [x.id, x.v]));
+    res.json({ structures: ordered.map((id) => ({ id, name: names.get(id)!, calendarVisible: visible.get(id) ?? true })) });
+  });
+
+  r.get("/player/structures/:id/calendar", async (req, res) => {
+    const id = uuidParam(req, "id");
+    const footballType = footballTypeQuery(req);
+    let week: string | undefined;
+    if (req.query.week !== undefined) {
+      const raw = typeof req.query.week === "string" ? req.query.week : "";
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) throw httpError(400, "invalid_week");
+      const p = parseYMD(raw);
+      // data reale e lunedi'
+      if (new Date(Date.UTC(p.year, p.month - 1, p.day)).toISOString().slice(0, 10) !== raw || isoWeekday(p) !== 1) throw httpError(400, "invalid_week");
+      week = raw;
+    }
+    const out = await playerCalendar(id, footballType, week);
+    if (!out) throw httpError(404, "unknown_structure");
+    res.json(out);
+  });
+
   /* ───────── Ricerche ───────── */
 
   r.post("/searches/preview", async (req, res) => {
     const b = parse(SearchRequestSchema, req.body);
     const p = await previewSearch(requireUserId(req), draftOf(b), b.overrides);
-    if ("error" in p) throw httpError(p.error === "user_not_found" ? 401 : p.error === "unknown_profile" ? 404 : 422, p.error);
+    if ("error" in p) throw httpError(p.error === "user_not_found" ? 401 : p.error === "unknown_profile" || p.error === "unknown_structure" ? 404 : p.error === "calendar_hidden" ? 403 : 422, p.error);
     res.json({
       profile: p.profile,
       startAt: p.startAt.toISOString(),
@@ -255,7 +299,10 @@ export function playerRouter(): Router {
       case "user_not_found":
         throw httpError(401, "unauthenticated");
       case "unknown_profile":
+      case "unknown_structure":
         throw httpError(404, out.error);
+      case "calendar_hidden":
+        throw httpError(403, out.error);
       default:
         throw httpError(422, out.error);
     }

@@ -1,8 +1,8 @@
 import { lazy, type ReactElement } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { StubPage } from "./pages/StubPage";
 import { PlayerHome } from "./pages/player/Home";
-import { SearchForm } from "./pages/player/SearchForm";
+import { StructureCalendar } from "./pages/player/StructureCalendar";
 import { SearchProgress } from "./pages/player/SearchProgress";
 import { History } from "./pages/player/History";
 import { PlayerNotifications } from "./pages/player/Notifications";
@@ -45,6 +45,11 @@ const AdminReport = lazyAdmin(() => import("./pages/admin/AdminReport"), "AdminR
 const AdminSettings = lazyAdmin(() => import("./pages/admin/AdminSettings"), "AdminSettings");
 // <<< admin
 
+/** Le vecchie route del modulo (D58): stessa pagina, con lo stato di navigazione (`fromDraft`). */
+function RedirectToCalendar() {
+  return <Navigate to="/prenota/calendario" replace state={useLocation().state} />;
+}
+
 export interface AppRoute {
   path: string;
   element: ReactElement;
@@ -60,8 +65,9 @@ export const routes: AppRoute[] = [
 
   // Giocatore
   { path: "/prenota", element: <PlayerHome />, access: "player" },
-  { path: "/prenota/riepilogo", element: <Navigate to="/prenota/modulo" replace />, access: "player" },
-  { path: "/prenota/modulo", element: <SearchForm />, access: "player" },
+  { path: "/prenota/riepilogo", element: <RedirectToCalendar />, access: "player" },
+  { path: "/prenota/modulo", element: <RedirectToCalendar />, access: "player" },
+  { path: "/prenota/calendario", element: <StructureCalendar />, access: "player" },
   { path: "/prenota/ricerca/:id", element: <SearchProgress />, access: "player" },
   { path: "/notifiche", element: <PlayerNotifications />, access: "player" },
   { path: "/storico", element: <History />, access: "player" },

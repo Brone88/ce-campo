@@ -1,13 +1,13 @@
 /**
- * Bozza della richiesta del modulo «Scegli la tua partita» (UC04) per il giro delle verifiche (D57): a verifiche complete il modulo riparte da qui.
+ * Bozza del tab «Calendario» (D58) per il giro delle verifiche: a verifiche complete la pagina riparte da formato, struttura e settimana.
  * Sta in sessionStorage solo per sopravvivere a un ricaricamento: se non è disponibile (finestra privata,
  * dati bloccati) l'app funziona comunque, la bozza vive in memoria.
  */
-import type { SearchRequest } from "@cecampo/shared";
-
 export interface SearchDraft {
-  /** Porta con sé la modalità scelta nel modulo (`overrides.mode`, valida per la sola ricerca). */
-  request: SearchRequest;
+  structureId: string;
+  footballType: number;
+  /** Lunedì della settimana mostrata (YYYY-MM-DD). */
+  week?: string;
 }
 
 const KEY = "cecampo.searchDraft";
@@ -44,7 +44,7 @@ export function clearDraft(): void {
 /**
  * Due segni di sessione per il giro delle verifiche, con lo stesso schema della bozza
  * (sessionStorage in try/catch, altrimenti memoria).
- * - ripresa: la ricerca è stata interrotta da `verification_required`; a verifiche complete si torna al modulo, che riparte dalla bozza;
+ * - ripresa: la ricerca è stata interrotta da `verification_required`; a verifiche complete si torna al calendario, che riparte dalla bozza;
  * - contesto: SPID parte da `/account/verifiche` ma il server rimanda sempre a `/verifiche`.
  */
 const RESUME_KEY = "cecampo.verifyResume";

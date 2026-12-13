@@ -220,7 +220,7 @@ export function BookingDetail() {
               {t("history.retrySearch")}
             </ActionButton>
           )}
-          <ActionButton to="/prenota/modulo">{t("action.organizza-un-altra-partita")}</ActionButton>
+          <ActionButton to="/prenota/calendario">{t("action.organizza-un-altra-partita")}</ActionButton>
         </div>
       )}
 
@@ -267,7 +267,7 @@ export function BookingDetail() {
               </ActionButton>
             </>
           )}
-          <ActionButton variant="secondary" to="/prenota/modulo">
+          <ActionButton variant="secondary" to="/prenota/calendario">
             {t("action.organizza-un-altra-partita")}
           </ActionButton>
           {!started && !confirming && (

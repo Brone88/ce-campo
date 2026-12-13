@@ -75,7 +75,7 @@ describe("pickEvent: la scelta dell'evento", () => {
 
 /* ───────── L'hook: campo, giorno, richiesta al calendario ───────── */
 
-const structure = (id: string, timezone: string) => ({ id, name: `Struttura ${id.slice(-1)}`, status: "active", serviceState: "active", timezone, street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, geocoded: false });
+const structure = (id: string, timezone: string) => ({ id, name: `Struttura ${id.slice(-1)}`, status: "active", serviceState: "active", timezone, street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: null, lng: null, coordinatesVerified: false, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, playerCalendarVisible: true, geocoded: false });
 const field = (id: string, structureId: string) => ({ id, structureId, name: "Campo", footballType: 5, environment: "outdoor", surface: "erba", price90Cents: 6000, status: "active", photoUrl: null, preferred: false });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 

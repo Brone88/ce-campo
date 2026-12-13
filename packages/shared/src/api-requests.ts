@@ -98,6 +98,8 @@ export const SearchRequestSchema = z.object({
   location: latLng.nullable().optional(),
   /** Modalità (e ordine/esclusioni) valide solo per questa ricerca. */
   overrides: SearchOverridesSchema.optional(),
+  /** Ricerca su una sola struttura (tab «Calendario», D58): solo i suoi campi del formato; raggio, ambiente, prezzo e preferenze non valgono. */
+  structureId: uuid.optional(),
 });
 export type SearchRequest = z.infer<typeof SearchRequestSchema>;
 
@@ -202,6 +204,8 @@ export const StructureUpdateSchema = z
     lng: italyLng,
     openingTime: z.string().regex(HALF_HOUR_TIME),
     closingTime: z.string().regex(HALF_HOUR_TIME),
+    /** Calendario visibile ai giocatori nella tab «Calendario» (D58); acceso per default. */
+    playerCalendarVisible: z.boolean(),
   })
   .partial()
   .refine((b) => !["street", "streetNumber", "postalCode", "city", "province"].some((k) => (b as Record<string, unknown>)[k] !== undefined) || (b.lat !== undefined && b.lng !== undefined), {
@@ -396,6 +400,7 @@ export const AdminStructureInputSchema = z
     contactPhoneE164: z.string().trim().max(24).nullable(),
     cancellationFreeWindowMinutes: z.number().int().min(0).max(60 * 24 * 30).nullable(),
     operationalAuthorization: z.boolean(),
+    playerCalendarVisible: z.boolean(),
   })
   .partial();
 export type AdminStructureInput = z.infer<typeof AdminStructureInputSchema>;

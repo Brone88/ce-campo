@@ -279,7 +279,7 @@ describe("wizard nuova struttura", () => {
 describe("eliminazione di struttura e gestore", () => {
   const structure = {
     id: "33333333-3333-4333-8333-333333333333", name: "Circolo Da Eliminare", status: "active", serviceState: "setup", street: "Via Roma 1", streetNumber: null, postalCode: "00186", city: "Roma", province: null, country: "IT",
-    lat: null, lng: null, coordinatesVerified: false, timezone: "Europe/Rome", internalNotes: null, contactName: null, contactPhone: null, preferredChannel: null, cancellationFreeWindowMinutes: 1440,
+    lat: null, lng: null, coordinatesVerified: false, timezone: "Europe/Rome", internalNotes: null, contactName: null, contactPhone: null, preferredChannel: null, cancellationFreeWindowMinutes: 1440, playerCalendarVisible: true,
     operationalAuthorizationAt: iso, managerUserId: null, version: 1, createdAt: iso, updatedAt: iso,
   };
   const detail = { structure, fields: [], manager: null, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] }, checklist: { canActivate: true, blocking: [], warnings: [] } };
@@ -314,7 +314,7 @@ describe("eliminazione di struttura e gestore", () => {
 describe("scheda struttura: tab", () => {
   const structure = {
     id: "44444444-4444-4444-8444-444444444444", name: "Circolo Tab", status: "active", serviceState: "setup", street: "Via Roma 1", streetNumber: null, postalCode: "00186", city: "Roma", province: null, country: "IT",
-    lat: null, lng: null, coordinatesVerified: false, timezone: "Europe/Rome", internalNotes: null, contactName: null, contactPhone: null, preferredChannel: null, cancellationFreeWindowMinutes: 1440,
+    lat: null, lng: null, coordinatesVerified: false, timezone: "Europe/Rome", internalNotes: null, contactName: null, contactPhone: null, preferredChannel: null, cancellationFreeWindowMinutes: 1440, playerCalendarVisible: true,
     operationalAuthorizationAt: iso, managerUserId: null, version: 1, createdAt: iso, updatedAt: iso,
   };
   const detail = { structure, fields: [], manager: null, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] }, checklist: { canActivate: true, blocking: [], warnings: [] } };

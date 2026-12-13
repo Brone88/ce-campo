@@ -4,6 +4,7 @@ import type { GestoreStructureResponse, StructureUpdate } from "@cecampo/shared"
 import { BackLink } from "../../components/BackLink/BackLink";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { StructureAddress, addressParts, needsPick, sameAddress, savedAddress, type AddressValue } from "../../components/AddressCombobox/AddressCombobox";
+import { CheckField } from "../../components/CheckField/CheckField";
 import { FieldBox, FieldInput, FieldTextarea } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { useToast } from "../../components/Toast/Toast";
@@ -25,6 +26,8 @@ function StructureForm({ data }: { data: GestoreStructureResponse["structure"] }
   const [address, setAddress] = useState<AddressValue>(initial);
   const [triedSubmit, setTriedSubmit] = useState(false);
   const [notes, setNotes] = useState(data.entranceNotes ?? "");
+  const savedVisible = data.playerCalendarVisible ?? true;
+  const [calendarVisible, setCalendarVisible] = useState(savedVisible);
 
   const save = useMutation({
     mutationFn: (body: StructureUpdate) => api.gestore.updateStructure(body, data.id),
@@ -38,7 +41,7 @@ function StructureForm({ data }: { data: GestoreStructureResponse["structure"] }
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const base = { name, entranceNotes: notes.trim() || null };
+    const base = { name, entranceNotes: notes.trim() || null, ...(calendarVisible !== savedVisible ? { playerCalendarVisible: calendarVisible } : {}) };
     // indirizzo non toccato (anche se mai geocodificato): si salva il resto, l'indirizzo resta com'è
     if (sameAddress(address, initial)) return save.mutate(base);
     const parts = addressParts(address);
@@ -67,6 +70,7 @@ function StructureForm({ data }: { data: GestoreStructureResponse["structure"] }
         <FieldBox label={t("gestore.structure.indicazioni-per-l-ingresso-facoltati")}>
           {(id) => <FieldTextarea id={id} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} />}
         </FieldBox>
+        <CheckField checked={calendarVisible} onChange={setCalendarVisible} label={t("gestore.structure.calendarPublic")} hint={t("gestore.structure.calendarPublicInfo")} />
       </div>
       {!data.geocoded && <InfoNote>{t("gestore.structure.noGeocode")}</InfoNote>}
       <ActionButton type="submit" disabled={save.isPending}>

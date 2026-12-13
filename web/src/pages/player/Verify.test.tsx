@@ -177,14 +177,14 @@ describe("Verify: ritorno da SPID", () => {
 });
 
 describe("Verify: ripresa della prenotazione", () => {
-  const draft = { request: { startAt: "2030-01-01T20:00:00.000Z", footballType: 5, radiusKm: 10, environment: null, maxPriceCents: null } } as Parameters<typeof saveDraft>[0];
+  const draft = { structureId: "00000000-0000-4000-8000-000000000040", footballType: 5, week: "2030-01-07" };
 
-  test("canBook, segno di ripresa e bozza portano al modulo compilato", () => {
+  test("canBook, segno di ripresa e bozza portano al calendario", () => {
     me = meWith({ email: true, phone: true, identity: true });
     saveDraft(draft);
     markResume();
     renderVerify("/account/verifiche");
-    expect(where()).toBe("/prenota/modulo");
+    expect(where()).toBe("/prenota/calendario");
     expect(JSON.parse(screen.getByTestId("where").getAttribute("data-state")!)).toEqual({ fromDraft: true });
   });
 

@@ -5,7 +5,7 @@ import { db, schema } from "../db/client";
 import { runInOperation, startOperation } from "../metering";
 import { evaluateSearch } from "./availability";
 import { closeCheckOps } from "./arbitration";
-import { buildStructureList, loadCatalog, structureOrder, type Criteria, type ListedStructure } from "./catalog";
+import { buildStructureList, loadCatalog, structureOrder, type CatalogField, type Criteria, type ListedStructure } from "./catalog";
 import { SLOT_MS } from "./config";
 import { isHalfHour } from "./time";
 import { groupPhotoUrls, optionPhotoUrls } from "./field-photo";
@@ -27,6 +27,8 @@ export interface SearchDraft {
   radiusKm?: number;
   /** Search location; defaults to the player's home. */
   location?: { lat: number; lng: number } | null;
+  /** Ricerca su una sola struttura (tab «Calendario», D58): solo i suoi campi del formato; raggio, ambiente, prezzo e preferenze non valgono. */
+  structureId?: string | null;
 }
 
 /** Per-search overrides of the profile (mode chosen on the form or in chat). */
@@ -51,9 +53,16 @@ export interface SearchPlan {
   excludedStructureIds: string[];
   /** Profilo di strutture da cui arrivano ordine ed esclusioni di base; null = preferenza personale. */
   profile: { id: string; name: string } | null;
+  /** Ricerca su una sola struttura (D58); null = ricerca normale. */
+  structureId: string | null;
 }
 
-export type PlanError = { error: "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" };
+export type PlanError = { error: "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" };
+
+/** Il catalogo ristretto a una struttura (ricerca singola); senza `structureId` resta intero. */
+function scopedCatalog(catalog: CatalogField[], structureId: string | null | undefined): CatalogField[] {
+  return structureId ? catalog.filter((f) => f.structureId === structureId) : catalog;
+}
 
 export async function verificationMissing(userId: string): Promise<VerificationMissing | "user_not_found"> {
   const [u] = await db.select().from(users).where(eq(users.id, userId));
@@ -91,6 +100,14 @@ export async function buildPlan(
   const excludedStructureIds = ov.excludedStructureIds ?? resolved.excluded;
   const mode = ov.mode ?? (prefs?.automaticBookingDefault ? "auto" : "manual");
 
+  // ricerca su una sola struttura: e' la prima scelta e basta; raggio, ambiente, prezzo e preferenze non valgono (D58)
+  const single = draft.structureId ?? null;
+  if (single) {
+    const [st] = await db.select({ status: structures.status, visible: structures.playerCalendarVisible }).from(structures).where(eq(structures.id, single));
+    if (!st || st.status !== "active") return { error: "unknown_structure" };
+    if (!st.visible) return { error: "calendar_hidden" };
+  }
+
   const home = prefs?.homeLat != null && prefs.homeLng != null ? { lat: prefs.homeLat, lng: prefs.homeLng } : null;
   const criteria: Criteria = {
     footballType: draft.footballType !== undefined ? draft.footballType : (prefs?.footballType ?? null),
@@ -102,7 +119,9 @@ export async function buildPlan(
   // the format is part of every search: the structures offer it, the manager is asked about it
   if (criteria.footballType == null) return { error: "football_type_required" };
   const catalog = await loadCatalog();
-  const list = buildStructureList(catalog, orderedStructureIds, excludedStructureIds, criteria);
+  const list = single
+    ? buildStructureList(scopedCatalog(catalog, single), [], [], { footballType: criteria.footballType, radiusKm: criteria.radiusKm })
+    : buildStructureList(catalog, orderedStructureIds, excludedStructureIds, criteria);
   return {
     startAt,
     endAt: new Date(startAt.getTime() + SLOT_MS),
@@ -113,6 +132,7 @@ export async function buildPlan(
     orderedStructureIds,
     excludedStructureIds,
     profile: resolved.profile,
+    structureId: single,
   };
 }
 
@@ -188,9 +208,11 @@ export async function previewSearch(
   const missing = await verificationMissing(userId);
   const m = missing === "user_not_found" ? [] : missing;
   const footballType = plan.criteria.footballType;
-  const catalog = await loadCatalog();
-  const excluded = new Set(plan.excludedStructureIds);
-  const everyone = buildStructureList(catalog, plan.orderedStructureIds, [], plan.criteria);
+  const catalog = scopedCatalog(await loadCatalog(), plan.structureId);
+  const excluded = new Set(plan.structureId ? [] : plan.excludedStructureIds);
+  const everyone = plan.structureId
+    ? buildStructureList(catalog, [], [], { footballType: plan.criteria.footballType, radiusKm: plan.criteria.radiusKm })
+    : buildStructureList(catalog, plan.orderedStructureIds, [], plan.criteria);
   const photos =
     footballType == null
       ? new Map<string, string | null>()
@@ -452,7 +474,7 @@ export type CreateSearchResult =
   | { ok: true; search: SearchView }
   | { ok: false; error: "active_search_exists"; searchId: string }
   | { ok: false; error: "verification_required"; missing: VerificationMissing }
-  | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" };
+  | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" };
 
 export interface CreateSearchOptions {
   channel?: OperationChannel;
@@ -483,6 +505,7 @@ export async function createSearch(
     startAt: plan.startAt.toISOString(),
     endAt: plan.endAt.toISOString(),
     footballType: plan.criteria.footballType ?? null,
+    structureId: plan.structureId,
     environment: plan.criteria.environment ?? null,
     maxPriceCents: plan.criteria.maxPriceCents ?? null,
     radiusKm: plan.criteria.radiusKm,

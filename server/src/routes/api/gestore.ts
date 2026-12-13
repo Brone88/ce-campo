@@ -1004,6 +1004,7 @@ function structureJson(s: typeof structures.$inferSelect) {
     closingTime: s.closingTime,
     timezone: s.timezone,
     cancellationFreeWindowMinutes: s.cancellationFreeWindowMinutes,
+    playerCalendarVisible: s.playerCalendarVisible,
     geocoded: s.lat != null && s.lng != null,
   };
 }

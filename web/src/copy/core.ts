@@ -15,7 +15,7 @@ export const core = {
   "nav.player.account": "Account",
   "nav.player.modeLabel": "Modalità di prenotazione",
   "nav.player.modeChat": "Chat",
-  "nav.player.modeForm": "Modulo",
+  "nav.player.modeForm": "Calendario",
   "nav.gestore.chat": "Chat",
   "nav.gestore.calendar": "Calendario",
   "nav.gestore.account": "Account",

@@ -47,7 +47,7 @@ function renderHome(canBook: boolean, extra?: (url: string, init?: RequestInit) 
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("PlayerHome: menu «Chat / Modulo»", () => {
+describe("PlayerHome: menu «Chat / Calendario»", () => {
   test("con canBook il menu c'è e non restano «Usa il modulo» né «Scegli i campi»", async () => {
     renderHome(true);
     expect(await screen.findByRole("navigation", { name: "Modalità di prenotazione" })).toBeInTheDocument();

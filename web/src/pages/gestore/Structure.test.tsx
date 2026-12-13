@@ -38,6 +38,7 @@ const base = {
   closingTime: "23:00",
   timezone: "Europe/Rome",
   cancellationFreeWindowMinutes: null,
+  playerCalendarVisible: true,
   geocoded: false,
 };
 const pick = { label: "Via Roma, Napoli (NA)", lat: 40.84, lng: 14.25, street: "Via Roma", houseNumber: null, postalCode: "80132", city: "Napoli", province: "NA" };
@@ -174,5 +175,25 @@ describe("/gestore/struttura: indirizzo", () => {
     fireEvent.click(screen.getByText("Salva dati struttura"));
     expect(await screen.findByText("Scegli un indirizzo dall'elenco")).toBeInTheDocument();
     expect(saves(fn)).toHaveLength(0);
+  });
+});
+
+describe("/gestore/struttura: calendario ai giocatori", () => {
+  test("la casella è accesa per default; spegnerla salva playerCalendarVisible false", async () => {
+    const fn = setup(base);
+    const box = await screen.findByRole("checkbox", { name: "Mostra il calendario ai giocatori" });
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByText("Salva dati struttura"));
+    await waitFor(() => expect(saves(fn)).toHaveLength(1));
+    expect(bodyOf(saves(fn)[0]!)).toMatchObject({ playerCalendarVisible: false });
+  });
+
+  test("la casella parte dal valore salvato e, intatta, non viene inviata", async () => {
+    const fn = setup({ ...base, playerCalendarVisible: false });
+    expect(await screen.findByRole("checkbox", { name: "Mostra il calendario ai giocatori" })).not.toBeChecked();
+    fireEvent.click(screen.getByText("Salva dati struttura"));
+    await waitFor(() => expect(saves(fn)).toHaveLength(1));
+    expect(bodyOf(saves(fn)[0]!)).not.toHaveProperty("playerCalendarVisible");
   });
 });

@@ -30,7 +30,7 @@ interface ChatViewProps {
   composerPlaceholder?: string;
   /** Campanella nell'intestazione (la passano la chat del giocatore e quella del gestore). */
   bell?: ReactNode;
-  /** Menu «Chat / Modulo» sotto l'intestazione. */
+  /** Menu «Chat / Calendario» sotto l'intestazione. */
   tabs?: ReactNode;
   /**
    * Mostrato in cima alla conversazione (stato vuoto, gate). `empty` vale solo a cronologia caricata, così lo stato vuoto non lampeggia;

@@ -87,6 +87,33 @@ export const CatalogResponseSchema = z.object({
 });
 export type CatalogResponse = z.infer<typeof CatalogResponseSchema>;
 
+/** Tab «Calendario» (D58): strutture attive con campi del formato, in ordine di preferenza del giocatore (le escluse in fondo). */
+export const PlayerStructuresResponseSchema = z.object({
+  structures: z.array(z.object({ id: z.string().uuid(), name: z.string(), calendarVisible: z.boolean() })),
+});
+export type PlayerStructuresResponse = z.infer<typeof PlayerStructuresResponseSchema>;
+
+/** Stato di un inizio partita (90') per formato: almeno un campo Disponibile / da chiedere / tutti occupati o chiusi. */
+export const PLAYER_CALENDAR_STATES = ["available", "ask", "busy"] as const;
+export type PlayerCalendarState = (typeof PLAYER_CALENDAR_STATES)[number];
+
+/** Calendario di una struttura per formato, settimana lunedì–domenica (D58). Spento dal gestore → solo `visible: false`. */
+export const PlayerCalendarResponseSchema = z.discriminatedUnion("visible", [
+  z.object({ visible: z.literal(false) }),
+  z.object({
+    visible: z.literal(true),
+    timezone: z.string(),
+    /** Lunedì della settimana (YYYY-MM-DD, ora locale della struttura). */
+    week: z.string(),
+    /** Orari di gioco (HH:MM). */
+    openingTime: z.string(),
+    closingTime: z.string(),
+    /** Inizi non passati, a :00/:30, da apertura a chiusura-90'. */
+    starts: z.array(z.object({ startAt: z.string(), state: z.enum(PLAYER_CALENDAR_STATES) })),
+  }),
+]);
+export type PlayerCalendarResponse = z.infer<typeof PlayerCalendarResponseSchema>;
+
 /** Dove sta il contatto con la struttura per un'opzione in attesa (Trello: stato dinamico nelle card). */
 export const OPTION_PROGRESS_STEPS = ["sending", "sent", "callScheduled", "calling", "noAnswerRetry", "choosingField"] as const;
 export const OptionProgressSchema = z.object({
@@ -346,6 +373,8 @@ export const GestoreStructureSchema = z.object({
   closingTime: z.string(),
   timezone: z.string(),
   cancellationFreeWindowMinutes: z.number().nullable(),
+  /** Calendario visibile ai giocatori nella tab «Calendario» (D58). */
+  playerCalendarVisible: z.boolean(),
   /** false => la struttura non entra nei filtri per distanza (docs/03 §1). */
   geocoded: z.boolean(),
 });
@@ -635,6 +664,7 @@ export const AdminStructureSchema = z.object({
   contactPhone: z.string().nullable(),
   preferredChannel: z.enum(["whatsapp", "telegram", "email"]).nullable(),
   cancellationFreeWindowMinutes: z.number().nullable(),
+  playerCalendarVisible: z.boolean(),
   operationalAuthorizationAt: iso.nullable(),
   managerUserId: z.string().nullable(),
   version: z.number(),

@@ -1,0 +1,1 @@
+ALTER TABLE "structures" ADD COLUMN "player_calendar_visible" boolean DEFAULT true NOT NULL;

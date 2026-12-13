@@ -51,6 +51,8 @@ import {
   BookingsResponseSchema,
   CalendarResponseSchema,
   CatalogResponseSchema,
+  PlayerCalendarResponseSchema,
+  PlayerStructuresResponseSchema,
   ChannelsResponseSchema,
   CheckAnswerResponseSchema,
   DelegationCreatedResponseSchema,
@@ -225,6 +227,11 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
 
   const player = {
     catalog: () => get("/api/catalog", CatalogResponseSchema),
+    /** Tab «Calendario» (D58): strutture del formato in ordine di preferenza. */
+    structures: (footballType: number) => get("/api/player/structures", PlayerStructuresResponseSchema, { footballType: String(footballType) }),
+    /** Calendario per formato di una struttura, settimana che parte dal lunedì `week` (YYYY-MM-DD; senza, quella corrente). */
+    calendar: (structureId: string, footballType: number, week?: string) =>
+      get(`/api/player/structures/${structureId}/calendar`, PlayerCalendarResponseSchema, { footballType: String(footballType), ...(week ? { week } : {}) }),
     notices: (structureIds: string[]) => get("/api/notices", PlayerNoticesResponseSchema, { structureIds: structureIds.join(",") }),
     previewSearch: (b: SearchRequest) => post("/api/searches/preview", SearchPreviewResponseSchema, b),
     createSearch: (b: SearchRequest) => post("/api/searches", SearchResponseSchema, b),
