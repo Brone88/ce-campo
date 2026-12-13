@@ -119,7 +119,7 @@ export function StructureCalendar() {
       const code = e instanceof ApiError ? e.code : undefined;
       if (code === "active_search_exists") setConflictId(errorBody<{ searchId?: string }>(e)?.searchId ?? "");
       else if (code === "verification_required") completeVerifications();
-      else if (code === "no_eligible_fields") toast(t("form.noFields"));
+      else if (code === "no_eligible_fields") toast(t("player.calendar.error.noFields"));
       else if (code === "start_not_aligned") toast(t("form.startNotAligned"));
       else if (code === "calendar_hidden") {
         toast(t("player.calendar.error.hidden"));
@@ -308,7 +308,7 @@ export function StructureCalendar() {
 
       <Dialog
         open={conflictId !== null}
-        title={t("search.change.vuoi-cambiare-orario")}
+        title={t("player.calendar.replace.title")}
         onClose={() => {
           setConflictId(null);
           setChosen(null);
@@ -316,7 +316,7 @@ export function StructureCalendar() {
         actions={
           <>
             <ActionButton disabled={busy} onClick={() => void replaceActive()}>
-              {t("action.interrompi-e-prepara-nuova-richiesta")}
+              {t("player.calendar.replace.confirm")}
             </ActionButton>
             <ActionButton
               variant="secondary"
@@ -332,7 +332,7 @@ export function StructureCalendar() {
           </>
         }
       >
-        <p>{t("search.change.la-nuova-richiesta-avra-un-nuovo-rie")}</p>
+        <p>{t("player.calendar.replace.body")}</p>
       </Dialog>
     </PlayerFrame>
   );

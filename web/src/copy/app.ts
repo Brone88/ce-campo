@@ -81,7 +81,6 @@ export const app = {
   "form.maxPricePlaceholder": "€",
   "form.showPassword": "Mostra password",
   "form.hidePassword": "Nascondi password",
-  "form.noFields": "Nessun campo ammesso con questi filtri.", // TODO(copy:app)
   "form.startNotAligned": "Scegli un orario alle :00 o alle :30.", // TODO(copy:app) — #123
   "form.invalidDate": "Scegli una data e un’ora future.", // TODO(copy:app)
 
@@ -723,6 +722,10 @@ export const app = {
   "player.calendar.weekEmpty": "Nessun orario prenotabile in questa settimana.",
   "player.calendar.dayEmpty": "Nessun orario prenotabile in questo giorno.",
   "player.calendar.error.hidden": "La struttura non mostra più il calendario.",
+  "player.calendar.error.noFields": "Questa struttura non ha più campi di questa tipologia.",
+  "player.calendar.replace.title": "Hai già una ricerca in corso",
+  "player.calendar.replace.body": "Se continui la interrompo e mando subito la nuova richiesta.",
+  "player.calendar.replace.confirm": "Interrompi e invia la nuova",
   "gestore.structure.calendarPublic": "Mostra il calendario ai giocatori",
   "gestore.structure.calendarPublicInfo": "I giocatori vedono, per ogni tipologia di campo, gli orari disponibili, da chiedere e occupati, senza nomi né dettagli. Se lo nascondi possono prenotare da te solo in chat.",
 } as const;

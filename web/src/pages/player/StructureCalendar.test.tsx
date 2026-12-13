@@ -278,7 +278,7 @@ describe("Calendario del giocatore: orari", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  test("ricerca attiva: «Vuoi cambiare orario?»; si sostituisce e si crea di nuovo", async () => {
+  test("ricerca attiva: «Hai già una ricerca in corso»; si sostituisce e si crea di nuovo", async () => {
     let first = true;
     const base = handler;
     handler = (url, init) => {
@@ -292,8 +292,8 @@ describe("Calendario del giocatore: orari", () => {
     renderPage();
     fireEvent.click(await chip(/20:00: disponibile/));
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Vuoi prenotare?" })).getByRole("button", { name: "Prenota" }));
-    const conflict = await screen.findByRole("dialog", { name: "Vuoi cambiare orario?" });
-    fireEvent.click(within(conflict).getByRole("button", { name: "Interrompi e prepara nuova richiesta" }));
+    const conflict = await screen.findByRole("dialog", { name: "Hai già una ricerca in corso" });
+    fireEvent.click(within(conflict).getByRole("button", { name: "Interrompi e invia la nuova" }));
     await waitFor(() => expect(screen.getByTestId("where").textContent).toBe(`/prenota/ricerca/${uuid(10)}`));
     expect(calls(`/api/searches/${uuid(77)}`).length).toBeGreaterThan(0);
   });

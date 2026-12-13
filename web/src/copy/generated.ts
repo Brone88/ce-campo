@@ -93,7 +93,7 @@ export const generated = {
   "result.simultaneous.marco-disponibilita-cambiata": "Marco · disponibilità cambiata",
   "result.none.per-ora-nessun-campo": "Per ora nessun campo",
   "search.change.vuoi-cambiare-orario": "Vuoi cambiare orario?",
-  "search.change.la-nuova-richiesta-avra-un-nuovo-rie": "La nuova richiesta avrà un nuovo riepilogo da autorizzare.", // TODO(copy:34:413)
+  "search.change.la-nuova-richiesta-avra-un-nuovo-rie": "Interrompo questa ricerca e ti riporto al calendario per scegliere un altro orario.", // TODO(copy:34:413)
   "search.change.ricerca-interrotta": "Ricerca interrotta",
   "search.change.la-ricerca-delle-21-non-puo-piu-gene": "La ricerca delle 21 non può più generare prenotazioni.",
   "search.change.nuova": "Nuova",
