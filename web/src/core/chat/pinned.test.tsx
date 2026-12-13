@@ -169,14 +169,13 @@ describe("Barre fissate sopra i tab (#129)", () => {
     expect(bar!.querySelector("button[aria-expanded]")).toHaveAttribute("aria-expanded", "false");
   });
 
-  test("dal Calendario: la ricerca finita in una prenotazione futura resta fissata (la prenotazione)", async () => {
+  test("dal Calendario: la ricerca finita in una prenotazione non resta fissata dal Calendario (la fissa la chat) e il ricordo si toglie", async () => {
     localStorage.setItem(`cecampo.calendarPractice.${uuid(1)}`, JSON.stringify({ searchId: uuid(10), createdAt: "2026-12-10T10:00:00.000Z" }));
     world.searches[uuid(10)] = search({ status: "COMPLETED", bookingId: uuid(50), options: [option({ state: "booked" })] });
     world.bookings = [booking({ searchId: uuid(10), structureName: "Sporting Club" })];
     renderAt("/prenota/calendario", tabRoutes);
-    const [bar] = await bars();
-    await waitFor(() => expect(within(bar!).getByText("Prenotato")).toBeInTheDocument());
-    expect(localStorage.getItem(`cecampo.calendarPractice.${uuid(1)}`)).not.toBeNull();
+    await waitFor(() => expect(localStorage.getItem(`cecampo.calendarPractice.${uuid(1)}`)).toBeNull());
+    expect(screen.queryByRole("region", { name: "Stato della prenotazione" })).toBeNull();
   });
 
   test("dal Calendario: ricerca chiusa senza prenotazione, o prenotazione annullata: nessuna barra e il ricordo si toglie", async () => {

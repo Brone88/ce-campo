@@ -1,6 +1,6 @@
 /**
- * L'ultima ricerca avviata dal tab «Calendario» (Trello #129): resta fissata in cima a entrambi i tab finché è viva
- * o finché la prenotazione in cui è finita è futura. Si ricorda per utente, nel browser.
+ * L'ultima ricerca avviata dal tab «Calendario» (Trello #129): resta fissata in cima a entrambi i tab finché è viva;
+ * prenotata, la fissa la chat (D54). Si ricorda per utente, nel browser.
  */
 import { useMemo, useSyncExternalStore } from "react";
 

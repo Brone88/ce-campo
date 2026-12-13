@@ -1,12 +1,12 @@
 /**
  * Le pratiche fissate in cima ai tab «Chat» e «Calendario» del giocatore (Trello #129): la pratica fissata dalla chat,
- * la ricerca attiva e l'ultima ricerca avviata dal Calendario. Al massimo tre, la ricerca viva per prima, poi le più recenti.
+ * la ricerca attiva e l'ultima ricerca avviata dal Calendario, finché è viva. Al massimo tre, la ricerca viva per prima, poi le più recenti.
  */
 import { useEffect, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useToast } from "../../components/Toast/Toast";
 import { useCopy } from "../../lib/useCopy";
-import { activeSearchQuery, bookingsQuery } from "../../pages/player/queries";
+import { activeSearchQuery } from "../../pages/player/queries";
 import { useMe } from "../session";
 import { forgetCalendarPractice, useCalendarPractice } from "./calendarPractice";
 import { usePinnedOpen } from "./pinned";
@@ -25,13 +25,11 @@ export function usePinnedPractices(booking: BookingGroups | null, enabled: boole
   const userId = useMe().data?.user.id;
   const { openGroup, setOpenGroup } = usePinnedOpen();
   const activeQ = useQuery(activeSearchQuery(enabled));
-  const bookingsQ = useQuery(bookingsQuery(enabled));
-  const bookings = bookingsQ.data;
   const cal = useCalendarPractice(enabled ? userId : undefined);
   const calQ = useQuery({ ...liveSearchQuery(cal?.searchId), enabled: enabled && cal !== null });
-  const now = Date.now();
 
-  // l'ultima ricerca del Calendario: viva, oppure finita in una prenotazione ancora futura; altrimenti si dimentica
+  // l'ultima ricerca del Calendario, solo finché è viva: prenotata, la prenotazione è in chat (avviso «Prenotato») e la fissa
+  // la chat (D54), così «Nuova chat» la toglie e ricaricando non torna; chiusa o finita in prenotazione, si dimentica
   let calPinned: PinnedData | null = null;
   let calDrop = false;
   let calSettled = true;
@@ -39,15 +37,7 @@ export function usePinnedPractices(booking: BookingGroups | null, enabled: boole
     const s = calQ.data;
     if (s) {
       if (isLiveSearchStatus(s.status)) calPinned = { kind: "search", id: s.id, group: `search:${s.id}`, search: s };
-      else if (s.bookingId) {
-        const b = bookings?.find((x) => x.id === s.bookingId);
-        if (b) {
-          if ((b.status === "BOOKED" || b.status === "CONFLICT_REPORTED") && Date.parse(b.endAt) > now) calPinned = { kind: "booking", id: b.id, group: `booking:${b.id}`, booking: b };
-          else calDrop = true;
-        } else if (bookings === undefined && bookingsQ.errorUpdateCount === 0) calSettled = false;
-        else if (bookingsQ.isFetching) calPinned = Date.parse(s.endAt) > now ? { kind: "search", id: s.id, group: `search:${s.id}`, search: s } : null;
-        else calDrop = true;
-      } else calDrop = true;
+      else calDrop = true;
     } else if (calQ.isError) calDrop = true;
     else calSettled = false;
   }
