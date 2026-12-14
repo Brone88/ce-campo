@@ -4,6 +4,7 @@
  */
 import { Router, type Express } from "express";
 import { ACK_DEVICE_GRACE_MS, markAlertAcked, markDeviceAcked, verifyAckToken } from "../../channels/push-ack";
+import { billingRouter } from "../../billing/checkout";
 import { eventsHandler, presenceHandler } from "../../http/events";
 import { getMaintenance } from "../../domain/maintenance";
 import { maintenanceGuard } from "../../http/maintenance";
@@ -52,6 +53,7 @@ export function mountApi(app: Express, opts: AppOptions): Router {
   api.use("/geo", geoRouter(opts)); // pubblico: autocompletamento indirizzi
   api.use("/me", meRouter(opts));
   api.use("/gestore", gestoreRouter(opts));
+  api.use("/billing", billingRouter(opts)); // pagamenti dei piani (Trello #116)
   api.post("/bookings/:id/conflict", conflictHandler);
   api.use(playerRouter());
   api.use(changesRouter());

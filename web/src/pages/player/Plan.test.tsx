@@ -44,7 +44,7 @@ const paid = (sub: Over = {}) =>
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 function stub(planBody: unknown, extra?: (url: string) => Response | undefined) {
-  const fn = vi.fn(async (input: RequestInfo | URL) => {
+  const fn = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = String(input);
     const custom = extra?.(url);
     if (custom) return custom;
@@ -121,7 +121,8 @@ describe("pagina «Il tuo piano»", () => {
   test("Completo senza abbonamento: nessuna riga di rinnovo", async () => {
     stub(plan({ plan: "paid", usage: null, dailyTokenCap: null, whatsappIncluded: true, billing: { available: true, subscription: null } }));
     mount(<Plan />);
-    expect(await screen.findByRole("button", { name: "Gestisci pagamento e ricevute" })).toBeInTheDocument();
+    expect((await screen.findAllByText("Completo")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Gestisci pagamento e ricevute" })).toBeNull();
     expect(screen.queryByText(/Si rinnova/)).toBeNull();
   });
 
@@ -138,6 +139,45 @@ describe("pagina «Il tuo piano»", () => {
     mount(<Plan />);
     expect(await screen.findByText(/Non siamo riusciti ad addebitare il rinnovo\./)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Aggiorna il pagamento" })).toBeEnabled();
+  });
+
+  describe("verso Stripe", () => {
+    const assign = vi.fn();
+    const ready = (p: unknown) => stub(p, (url) => (url.endsWith("/api/billing/checkout") || url.endsWith("/api/billing/portal") ? json({ url: "https://stripe.test/go" }) : undefined));
+    const billing = (over: Over = {}) => plan({ billing: { available: true, subscription: null }, ...over });
+    const postOf = (fn: ReturnType<typeof stub>, path: string) => fn.mock.calls.find(([u, init]) => String(u).endsWith(path) && init?.method === "POST");
+    afterEach(() => assign.mockReset());
+
+    test("«Passa a Completo» chiede il Checkout del piano giocatore e apre l'indirizzo di Stripe", async () => {
+      vi.stubGlobal("location", { ...window.location, assign });
+      const fn = ready(billing());
+      mount(<Plan />);
+      const button = await screen.findByRole("button", { name: "Passa a Completo" });
+      expect(button).toBeEnabled();
+      button.click();
+      await waitFor(() => expect(assign).toHaveBeenCalledWith("https://stripe.test/go"));
+      expect(JSON.parse(String(postOf(fn, "/api/billing/checkout")![1]!.body))).toEqual({ plan: "player" });
+    });
+
+    test("«Gestisci pagamento e ricevute» e «Aggiorna il pagamento» aprono il portale", async () => {
+      vi.stubGlobal("location", { ...window.location, assign });
+      const fn = ready(paid({ status: "past_due" }));
+      mount(<Plan />);
+      (await screen.findByRole("button", { name: "Aggiorna il pagamento" })).click();
+      await waitFor(() => expect(assign).toHaveBeenCalledWith("https://stripe.test/go"));
+      expect(postOf(fn, "/api/billing/portal")).toBeDefined();
+      expect(postOf(fn, "/api/billing/checkout")).toBeUndefined();
+    });
+
+    test("se la richiesta fallisce resta nella pagina con una nota e il pulsante torna attivo", async () => {
+      vi.stubGlobal("location", { ...window.location, assign });
+      stub(billing(), (url) => (url.endsWith("/api/billing/checkout") ? json({ error: "billing_unavailable" }, 503) : undefined));
+      mount(<Plan />);
+      (await screen.findByRole("button", { name: "Passa a Completo" })).click();
+      expect(await screen.findByText("I pagamenti non sono ancora attivi. Riprova più avanti.")).toBeInTheDocument();
+      expect(assign).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Passa a Completo" })).toBeEnabled();
+    });
   });
 
   test("ritorno da Checkout: annullato, ok con piano attivo e ok ancora in attesa", async () => {

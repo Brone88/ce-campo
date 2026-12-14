@@ -131,6 +131,10 @@ export const EnvSchema = z.object({
   TELNYX_INBOUND_NUMBER: str(),
   TELNYX_INBOUND_WHITELIST: str(),
 
+  // Stripe (Trello #116): senza entrambe i pagamenti restano manuali (billing non disponibile)
+  STRIPE_SECRET_KEY: str(),
+  STRIPE_WEBHOOK_SECRET: str(),
+
   // Telegram
   TELEGRAM_BOT_TOKEN: str(),
   TELEGRAM_WEBHOOK_SECRET: str(),
@@ -294,6 +298,7 @@ export function computeProviders(e: Env): ProviderFlags {
     spid: all(e.SPID_INTERNAL_SECRET, e.SPID_IDENTITY_SECRET),
     google: all(e.GOOGLE_OAUTH_CLIENT_ID, e.GOOGLE_OAUTH_CLIENT_SECRET),
     push: all(e.VAPID_PUBLIC_KEY, e.VAPID_PRIVATE_KEY, e.VAPID_SUBJECT),
+    stripe: all(e.STRIPE_SECRET_KEY, e.STRIPE_WEBHOOK_SECRET),
   };
 }
 

@@ -283,7 +283,7 @@ describe("eliminazione di struttura e gestore", () => {
     lat: null, lng: null, coordinatesVerified: false, timezone: "Europe/Rome", internalNotes: null, contactName: null, contactPhone: null, preferredChannel: null, cancellationFreeWindowMinutes: 1440, playerCalendarVisible: true,
     operationalAuthorizationAt: iso, managerUserId: null, version: 1, createdAt: iso, updatedAt: iso,
   };
-  const detail = { structure, fields: [], manager: null, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] }, checklist: { canActivate: true, blocking: [], warnings: [] } };
+  const detail = { structure, billing: { trialEndsAt: null, stripeCustomerId: null, subscription: null }, fields: [], manager: null, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] }, checklist: { canActivate: true, blocking: [], warnings: [] } };
   const path = `/admin/api/structures/${structure.id}`;
   const render = () => renderAdmin(<AdminStructure />, { path: "/admin/strutture/:id", route: `/admin/strutture/${structure.id}`, extra: [["/admin", <p key="l">elenco</p>]] });
 
@@ -318,7 +318,7 @@ describe("scheda struttura: tab", () => {
     lat: null, lng: null, coordinatesVerified: false, timezone: "Europe/Rome", internalNotes: null, contactName: null, contactPhone: null, preferredChannel: null, cancellationFreeWindowMinutes: 1440, playerCalendarVisible: true,
     operationalAuthorizationAt: iso, managerUserId: null, version: 1, createdAt: iso, updatedAt: iso,
   };
-  const detail = { structure, fields: [], manager: null, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] }, checklist: { canActivate: true, blocking: [], warnings: [] } };
+  const detail = { structure, billing: { trialEndsAt: null, stripeCustomerId: null, subscription: null }, fields: [], manager: null, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] }, checklist: { canActivate: true, blocking: [], warnings: [] } };
   const render = (query = "") => renderAdmin(<AdminStructure />, { path: "/admin/strutture/:id", route: `/admin/strutture/${structure.id}${query}` });
 
   test("non c'e' il tab «Storico»", async () => {
@@ -326,6 +326,29 @@ describe("scheda struttura: tab", () => {
     render();
     expect(await screen.findByRole("link", { name: "Panoramica" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Storico" })).not.toBeInTheDocument();
+  });
+
+  test("scheda «Abbonamento»: senza abbonamento il vuoto, con un abbonamento stato, rinnovo, prezzo, disdetta, ultimo pagamento e cliente Stripe", async () => {
+    mockFetch({ ...ME, [`GET /admin/api/structures/${structure.id}`]: detail });
+    const first = render();
+    expect(await screen.findByText("Nessun abbonamento.")).toBeInTheDocument();
+    first.unmount();
+    const billing = {
+      trialEndsAt: "2027-01-10T10:00:00.000Z",
+      stripeCustomerId: "cus_123",
+      subscription: { status: "active", currentPeriodEnd: "2027-02-12T10:00:00.000Z", cancelAtPeriodEnd: true, priceCents: 2900, lastPaymentFailed: true },
+    };
+    mockFetch({ ...ME, [`GET /admin/api/structures/${structure.id}`]: { ...detail, billing } });
+    render();
+    const card = (await screen.findByRole("heading", { name: "Abbonamento" })).closest("section")!;
+    expect(within(card).getByText("Attivo")).toBeInTheDocument();
+    expect(within(card).getByText("Prossimo rinnovo")).toBeInTheDocument();
+    expect(within(card).getByText(/29,00/)).toBeInTheDocument();
+    expect(within(card).getByText(/^Termina il /)).toBeInTheDocument();
+    expect(within(card).getByText("Non riuscito")).toBeInTheDocument();
+    expect(within(card).getByText("cus_123")).toBeInTheDocument();
+    expect(within(card).getByText("Fine prova")).toBeInTheDocument();
+    expect(screen.queryByText("Nessun abbonamento.")).not.toBeInTheDocument();
   });
 
   test("?tab=storico ricade su Panoramica", async () => {

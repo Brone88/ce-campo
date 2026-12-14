@@ -3,6 +3,7 @@
  * annullamento al rientro. Le prenotazioni confermate restano, senza utente.
  */
 import { and, eq, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
+import { cancelUserSubscriptions } from "../billing/cancel";
 import { db, schema } from "../db/client";
 import { sendEmail } from "../metering/providers/resend";
 import { deleteConversation } from "../metering/providers/openai";
@@ -127,6 +128,8 @@ export async function requestAccountDeletion(userId: string): Promise<{ deleted:
   // «Le ricerche aperte saranno interrotte»: stessi effetti dell'Interrompi (opzioni chiuse, controlli orfani, operazioni)
   const open = await db.select({ id: searches.id }).from(searches).where(and(eq(searches.userId, userId), inArray(searches.status, [...ACTIVE_SEARCH])));
   for (const s of open) await cancelSearch(userId, s.id);
+  // con grazia 0 l'account sparisce ora: gli abbonamenti Stripe si chiudono subito (altrimenti il rinnovo addebiterebbe un utente cancellato)
+  if (days <= 0) await cancelUserSubscriptions(userId);
   const result = await db.transaction(async (tx) => {
     const [u] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
     if (!u) return { deleted: false, dueAt: null, info: null };
@@ -149,6 +152,7 @@ export async function sweepDueAccountDeletions(now = new Date()): Promise<number
   let n = 0;
   for (const { id } of due) {
     try {
+      await cancelUserSubscriptions(id);
       const info = await db.transaction(async (tx) => {
         // ricontrollo sotto lock: nel frattempo l'utente puo' essere rientrato (richiesta annullata)
         const [u] = await tx

@@ -87,7 +87,7 @@ import { assertNotInMaintenance } from "../../http/maintenance";
 import { TERMS_VERSION } from "./auth";
 import { cancellationOf, closureCancelledIds } from "./player";
 import { moveFailure } from "./changes";
-import { structureTrialView } from "../../domain/plans";
+import { structureServiceView } from "../../domain/plans";
 
 const { users, authMethods, structures, structureMembers, fields, availabilityChecks, availabilityCheckFields, externalEvents, delegations, delegationSlots, bookings, conflicts, notices, eventsAudit, idempotencyKeys } = schema;
 
@@ -950,7 +950,7 @@ export function gestoreRouter(opts: AppOptions): Router {
 
   const serviceStateJson = async (sid: string) => {
     const s = await loadStructure(sid);
-    return structureTrialView({ id: sid, serviceState: s.serviceState, serviceStateChangedAt: s.serviceStateChangedAt, trialStartedAt: s.trialStartedAt, trialEndsAt: s.trialEndsAt });
+    return structureServiceView({ id: sid, serviceState: s.serviceState, serviceStateChangedAt: s.serviceStateChangedAt, trialStartedAt: s.trialStartedAt, trialEndsAt: s.trialEndsAt });
   };
   r.get("/service-state", async (req, res) => {
     res.json(await serviceStateJson(ownedStructure(req, queryStr(req, "structureId"))));

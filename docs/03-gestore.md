@@ -200,7 +200,7 @@ Per un'occupazione o una chiusura che si ripete («ogni sabato dalle 18:00 alle 
 4 bis. **Annullamento del giocatore:** da `CONFLICT_REPORTED` il giocatore può annullare anche con il pulsante «Annulla la prenotazione» della pagina di dettaglio o {conAgent} (D26): il conflitto si chiude `declined` e la prenotazione `CANCELLED` con `cancelled_by = player`, `cancel_reason = player`. Come un rifiuto, **il gestore non riceve `gestore.booking_cancelled`** (la sospensione l'ha decisa lui) e lo slot non si riapre; il calendario si aggiorna comunque (`calendar.updated`, `booking.updated`).
 5. Nessuna cancellazione silenziosa: il giocatore riceve sempre «Prenotazione annullata» con il motivo. Per le **righe `CONFLICT_REPORTED` esistenti** vale ancora l'unica eccezione: senza risposta, all'orario della partita la prenotazione si annulla da sola; con 0 alternative si chiudevano subito. Le nuove segnalazioni non entrano più in quello stato.
 
-## 8. Prova e abbonamento (UC22; pagamento simulato fino a #116) — decisioni D1, D61
+## 8. Prova e abbonamento (UC22) — decisioni D1, D61, D62
 
 | Stato | Badge | Azione principale |
 |---|---|---|
@@ -213,7 +213,7 @@ Per un'occupazione o una chiusura che si ripete («ogni sabato dalle 18:00 alle 
 - I **giorni di prova** li decide l'admin (Impostazioni → «Piani e prove», prima 14 fissi); vale per le prove che iniziano da ora. Un giro orario sposta `trial` in **`ending` negli ultimi 3 giorni** (un avviso al gestore: push e canale scelto) e in **`expired`** a prova finita (avviso).
 - **`expired` sospende l'agente** su tutti i canali del gestore: testo fisso in chat, WhatsApp e Telegram (senza agente); la chiamata dice un breve messaggio e chiude. Vale **solo se tutte le strutture gestite sono scadute**. La struttura scaduta **esce dalle nuove ricerche** (catalogo). Prenotazioni esistenti, storico, report e segnalazioni restano consultabili.
 - **Prezzo** mensile IVA inclusa deciso dall'admin; un solo piano per struttura (app, WhatsApp, Telegram, telefono).
-- Il pagamento è **ancora simulato** (nessun addebito reale, Stripe in #116): lo stato lo cambia l'admin dalla scheda struttura o la scadenza della prova.
+- **Pagamento reale con Stripe (D62).** «Attiva l'abbonamento» e «Continua con un abbonamento» aprono **Stripe Checkout** (`POST /api/billing/checkout` con `plan: gestore` e la struttura attiva); «Gestisci pagamento e ricevute», «Riattiva il rinnovo» e «Aggiorna il pagamento» aprono il **portale clienti** (`POST /api/billing/portal`). Si torna su `/gestore/account/abbonamento?esito=ok|annullato`. Lo stato lo porta il **webhook**: abbonamento attivo (anche `past_due`, con Stripe che riprova) = `active`; abbonamento terminato (`canceled`, `unpaid`) = `expired` con un avviso («Abbonamento terminato» dopo un pagamento, «Prova terminata» se mai pagato). Pagare durante la prova la chiude. Un mancato pagamento manda un avviso (uno per fattura). Se l'admin cambia il prezzo, chi è già abbonato paga il prezzo nuovo dal rinnovo successivo, con un avviso. Senza le chiavi Stripe i pulsanti sono disattivati con «I pagamenti non sono ancora attivi» e lo stato resta manuale (admin o scadenza della prova). Il cambio manuale dell'admin non chiama Stripe.
 - La `TrialNotice` (card di prova) è estesa a `expired` e `past_due` (una riga più il link all'abbonamento) e compare anche in cima ad Account da mobile, dove la chat non è affiancata.
 - Nessun contatore consumi (D19).
 

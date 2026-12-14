@@ -136,6 +136,7 @@ Le variabili si leggono una sola volta in `config/env.ts`.
 |---|---|---|
 | Telegram | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_BOT_USERNAME` | il canale non compare nella UI |
 | Google | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | il pulsante non compare |
+| Stripe (D62) | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (servono **entrambe**; flag `features.providers.stripe`) | i pagamenti dei piani non esistono: `billing.available` è `false` e i piani restano manuali (admin o scadenza) |
 | Geocoding | `PHOTON_URL` (default `https://photon.komoot.io`) | istanza pubblica di Photon |
 | Telnyx | `TELNYX_INBOUND_WHITELIST` | tutti i numeri in ingresso |
 | Telnyx | `TELNYX_OUTBOUND_VOICE_PROFILE_ID` | il limite di chiamate in contemporanea delle Impostazioni admin non viene impostato su Telnyx |
@@ -235,9 +236,11 @@ Gli URL partono tutti da `PUBLIC_BASE_URL` (`https://api.<dominio>`).
 | ElevenLabs (solo con `VOICE_ENGINE=elevenlabs`) | script `elevenlabs:sync`, non a mano | `/webhooks/elevenlabs/init` (Bearer `ELEVENLABS_INIT_SECRET`), `/webhooks/elevenlabs/post-call` (firma HMAC) |
 | Telegram | script, non a mano | `/webhooks/telegram` |
 | Google OAuth | Google Cloud, redirect autorizzato | `https://api.<dominio>/api/auth/google/callback` |
+| Stripe (D62) | Dashboard Stripe → Sviluppatori → Webhook; il segreto di firma `whsec_…` va in `STRIPE_WEBHOOK_SECRET` | `/webhooks/stripe` |
 
 - **Tool dell'assistente:** header `Authorization: Bearer <TELNYX_TOOLS_SECRET>` e `x-call-token: {{call_token}}`. Schemi e descrizioni sono in `telnyx-assistant-tools.md`. Dal prompt va tolta la variabile `{{demo_mode}}`.
 - **Telegram:** `pnpm --filter @cecampo/server telegram:set-webhook` chiama `setWebhook` con `${PUBLIC_BASE_URL}/webhooks/telegram` e `TELEGRAM_WEBHOOK_SECRET`. Va rilanciato quando cambia l'URL. Sul NAS non c'è pnpm: `docker compose exec api npx tsx src/scripts/telegram-set-webhook.ts`.
+- **Stripe:** eventi da abilitare: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`. Il corpo è letto grezzo (firma `Stripe-Signature`); firma errata = 400, senza segreto 503. Ogni evento si elabora una sola volta (dedupe in `channel_events`, provider `stripe`). Nel Customer Portal vanno attivate la disdetta a fine periodo e la gestione del metodo di pagamento; nelle impostazioni di Stripe le ricevute via email. In locale: `stripe listen --forward-to localhost:3000/webhooks/stripe`.
 - **Firme:** i webhook Telnyx sono verificati con `TELNYX_PUBLIC_KEY` (Ed25519); i non firmati vengono rifiutati.
 
 **Un solo webhook per risorsa.** Ogni Voice App, messaging profile, Assistant e bot Telegram ha **un solo** URL di webhook. Due strade:

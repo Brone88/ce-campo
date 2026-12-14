@@ -277,12 +277,14 @@ Regole:
 
 ---
 
-### 4.1 Piani e canali (D61, Trello #115)
+### 4.1 Piani e canali (D61, Trello #115; pagamenti reali D62, Trello #116)
 
-- Il giocatore ha un piano: **prova** (giorni decisi dall'admin), poi **Free** o **Completo** (a pagamento, simulato fino a #116). **WhatsApp è disponibile solo in prova e nel Completo**; Free usa app, push e Telegram (`GET /api/me/plan`, `plan: trial|free|paid`, `whatsappIncluded`).
+- Il giocatore ha un piano: **prova** (giorni decisi dall'admin), poi **Free** o **Completo** (a pagamento con Stripe, D62). **WhatsApp è disponibile solo in prova e nel Completo**; Free usa app, push e Telegram (`GET /api/me/plan`, `plan: trial|free|paid`, `whatsappIncluded`).
 - Con piano Free la card WhatsApp dei canali mostra «Compreso nel piano Completo» e «Vedi i piani» (`/account/piano`) al posto del collegamento; se WhatsApp era già collegato, il collegamento resta ma senza «Collegato» né «Usa come principale». L'API espone `planExcluded`, separato da `available`.
 - Il codice di collegamento WhatsApp e le API di collegamento e di scelta del principale rispondono **403 `plan_required`** a un giocatore Free. Un messaggio WhatsApp in ingresso da Free riceve un testo fisso con i link; l'uscita non si risolve mai su WhatsApp.
 - **Fine della prova** (giro orario): Free con un solo avviso finale; se il principale era WhatsApp diventa Telegram (se collegato) o l'app, senza revocare il collegamento. L'avviso è libero su WhatsApp con la finestra di 24 ore aperta; a finestra chiusa parte comunque su WhatsApp con il template `player_trial_ended` (Utility, senza bottoni: nome, servizio, nuovo canale, link al piano; `TELNYX_WA_TEMPLATE_TRIAL_ENDED`) se è configurato, altrimenti sul nuovo principale; push sempre.
+
+- **Pagamento reale (D62).** «Passa a Completo» apre **Stripe Checkout** (`POST /api/billing/checkout`, `plan: player`); «Gestisci pagamento e ricevute», «Riattiva il rinnovo» e «Aggiorna il pagamento» aprono il portale (`POST /api/billing/portal`). Si torna su `/account/piano?esito=ok|annullato`. Il piano cambia quando arriva il **webhook** di Stripe: abbonamento attivo (anche `past_due`: Stripe riprova, l'accesso resta e la pagina mostra «Aggiorna il pagamento») = Completo; abbonamento terminato = Free, con WhatsApp declassato come a fine prova e un avviso (push e canale principale; su WhatsApp solo con la finestra di 24 ore aperta). Pagare durante la prova la chiude. Il mancato pagamento manda un avviso per fattura; un cambio di prezzo dell'admin vale dal rinnovo successivo, con un avviso. `GET /api/me/plan` espone `billing: {available, subscription: {status, currentPeriodEnd, cancelAtPeriodEnd} | null}`. Senza chiavi Stripe `available` è `false` e i piani restano manuali.
 
 ## 5. Linking Telegram
 

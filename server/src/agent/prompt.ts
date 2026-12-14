@@ -174,6 +174,12 @@ const NOTICE_LABEL: Record<string, string> = {
   "player.trial_ended": "fine della prova: il giocatore passa al piano gratuito, senza WhatsApp",
   "gestore.trial_ending": "prova della struttura in scadenza",
   "gestore.trial_expired": "prova della struttura terminata",
+  "player.payment_failed": "pagamento del rinnovo non riuscito: il giocatore deve aggiornare il metodo di pagamento",
+  "gestore.payment_failed": "pagamento del rinnovo dell'abbonamento non riuscito",
+  "player.subscription_ended": "piano Completo terminato: il giocatore passa al piano gratuito, senza WhatsApp",
+  "gestore.subscription_ended": "abbonamento della struttura terminato",
+  "player.price_change": "cambio di prezzo del piano Completo dal prossimo rinnovo",
+  "gestore.price_change": "cambio di prezzo dell'abbonamento dal prossimo rinnovo",
 };
 
 /** Riga «Ultimo avviso in questa chat: …»; null senza avviso. Nessun identificativo tecnico, solo codice, luogo, orario. */

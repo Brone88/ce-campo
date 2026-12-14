@@ -8,6 +8,7 @@ import { db, schema } from "../db/client";
 import { runVoiceHangup } from "../channels/voice-hangup";
 import { ReconcileBusyError, reconcileTelnyxCosts } from "../metering/reconcile-telnyx";
 import { ProviderError } from "../metering/providers/errors";
+import { installPriceChangeEnqueuer, runPriceChange, type PriceChangeJob } from "../billing/price-change";
 import { sweepExpiredPlayerTrials, sweepStructureTrials } from "../domain/plans";
 import { recordConflictClosed } from "../agent/orchestrator";
 import { sweepSessionCleanups } from "../agent/cleanup";
@@ -24,6 +25,7 @@ export const QUEUE_ACCOUNT_DELETION = "account-deletion-sweep";
 export const QUEUE_PLANS_SWEEP = "plans-sweep";
 export const QUEUE_TELNYX_COST_RECONCILE = "telnyx-cost-reconcile";
 export const QUEUE_SESSION_CLASSIFY = "session-classify";
+export const QUEUE_BILLING_PRICE_CHANGE = "billing-price-change";
 
 let boss: PgBoss | undefined;
 
@@ -41,6 +43,7 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   await b.createQueue(QUEUE_ACCOUNT_DELETION);
   await b.createQueue(QUEUE_PLANS_SWEEP);
   await b.createQueue(QUEUE_TELNYX_COST_RECONCILE);
+  await b.createQueue(QUEUE_BILLING_PRICE_CHANGE);
   // policy "short": al massimo un job in coda per singletonKey (una sessione, un giro in attesa)
   await b.createQueue(QUEUE_SESSION_CLASSIFY, { policy: "short" });
 
@@ -102,6 +105,14 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
   });
   await b.schedule(QUEUE_PLANS_SWEEP, "5 * * * *");
 
+  // cambio di prezzo dei piani (Trello #116): gli abbonati passano al prezzo nuovo dal rinnovo successivo
+  await b.work<PriceChangeJob>(QUEUE_BILLING_PRICE_CHANGE, async (jobs) => {
+    for (const job of jobs) await runPriceChange(job.data);
+  });
+  installPriceChangeEnqueuer(async (job) => {
+    await b.send(QUEUE_BILLING_PRICE_CHANGE, job, { retryLimit: 3, retryDelay: 30 });
+  });
+
   // costi reali Telnyx (docs/07 §3): ogni ora, finestra di 48 ore; senza chiave Telnyx (dev) non c'e' nulla da leggere
   await b.work(QUEUE_TELNYX_COST_RECONCILE, async () => {
     if (!env.TELNYX_API_KEY) return;
@@ -143,6 +154,7 @@ export async function startJobs(connectionString = env.DATABASE_URL): Promise<Pg
 export async function stopJobs(): Promise<void> {
   if (!boss) return;
   installClassifyScheduler(undefined);
+  installPriceChangeEnqueuer(undefined);
   await boss.stop();
   boss = undefined;
 }

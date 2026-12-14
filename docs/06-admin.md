@@ -85,6 +85,7 @@ Tab (segmenti): «Panoramica», «Anagrafica», «Campi», «Contatti», «Reper
 
 **Panoramica**
 - Card «Configurazione operativa» con righe: «Campi attivi» («3 · calcio a 5, 7, 11»), «Contatto prioritario» (qui: canale preferito, vedi 6.1), «Prossima fascia utile», «Preavviso disdetta gratuita» («24 ore»), «Posizione geografica» («Verificata» / «Non verificata»).
+- Card «Abbonamento» subito dopo quella con «Stato del servizio» (D62): «Fine prova» (se c'è), poi, con un abbonamento, «Stato» (stato Stripe), «Prossimo rinnovo», «Prezzo», «Disdetta» («Termina il {data}» o «No»), «Ultimo pagamento» («Riuscito» / «Non riuscito»); «Cliente Stripe» (id) se esiste; senza abbonamento «Nessun abbonamento.». I dati stanno in `billing` di `GET /admin/api/structures/:id` (ultima riga di `subscriptions`, anche terminata).
 - Aggiungere le righe «Gestore» (nome o «Nessun gestore assegnato») e «Stato del servizio» (sez. 5.2).
 - Nota «Pronta per le nuove richieste» con testo «Campi, prezzi, recapiti, autorizzazioni e preavviso sono configurati. Le prenotazioni esistenti mantengono le condizioni originali.»; se la configurazione è incompleta, la nota elenca i requisiti mancanti (stessi controlli di 5.3).
 - Card «Stato della struttura»: testo «Sospendere esclude la struttura dalle nuove ricerche. Lo storico e le prenotazioni già confermate restano gestibili.»; pulsanti «Sospendi» / «Riattiva» e «Archivia».
@@ -152,9 +153,9 @@ Conferma finale: modale sopra il riepilogo con ✓, titolo «Struttura configura
 
 Transizioni: Bozza → Attiva; Attiva ↔ Sospesa; Attiva|Sospesa → Archiviata. Archiviata è terminale per la UI.
 
-### 5.2 Stato del servizio del gestore (simulato)
+### 5.2 Stato del servizio del gestore (D61, D62)
 
-Valori `setup`, `trial`, `ending`, `active`, `expired` (UC22). Nell'admin è mostrato come badge nella Panoramica e modificabile per la demo da «Stato del servizio» tramite `PUT /admin/api/structures/:id/service-state`. Nessun addebito reale, nessun wallet giocatore. Il gestore non ha un contatore consumi (D19): consumi e crediti si vedono solo nel report admin (vedi 07). Uno stato `expired` non cambia lo stato amministrativo: l'effetto sul servizio è definito in `03-gestore.md`.
+Valori `setup`, `trial`, `ending`, `active`, `expired` (UC22). Nell'admin è mostrato come badge nella Panoramica e modificabile per la demo da «Stato del servizio» tramite `PUT /admin/api/structures/:id/service-state`. Con Stripe configurato (D62) lo stato `active`/`expired` lo porta il webhook; il cambio a mano dell'admin resta un'eccezione e **non chiama Stripe**. Nessun wallet giocatore. Il gestore non ha un contatore consumi (D19): consumi e crediti si vedono solo nel report admin (vedi 07). Uno stato `expired` non cambia lo stato amministrativo: l'effetto sul servizio è definito in `03-gestore.md`.
 
 ### 5.3 Requisiti di attivazione
 
@@ -285,7 +286,7 @@ Tutte richiedono sessione admin e, per le scritture, token CSRF. Errori standard
 | `POST /admin/api/structures/:id/activate` | Bozza o Sospesa → Attiva, rifiuta con elenco requisiti |
 | `POST /admin/api/structures/:id/suspend` | Attiva → Sospesa |
 | `POST /admin/api/structures/:id/archive` | → Archiviata |
-| `PUT /admin/api/structures/:id/service-state` | Stato servizio simulato (5.2) |
+| `PUT /admin/api/structures/:id/service-state` | Stato servizio a mano (5.2), senza chiamare Stripe |
 | `PUT /admin/api/structures/:id/manager` | Assegna gestore (`userId`) o rimuove |
 | `POST /admin/api/structures/:id/manager-invites` | Invita gestore per email |
 | `GET /admin/api/structures/:id/fields` | Campi della struttura |
@@ -358,7 +359,7 @@ Branding e copy
 
 Pagina `/admin/impostazioni` (voce «Impostazioni» nella navigazione laterale, dopo «Report consumi»): diciassette valori globali, modificabili senza deploy, in schede; l'ultima, «Costi in dollari», contiene il cambio USD → EUR.
 
-**Piani e prove (D61, Trello #115).** Card «Piani e prove», dopo «Manutenzione» e prima dell'attesa: cinque valori (prezzi mensili IVA inclusa; un prezzo nuovo vale per i nuovi abbonati subito e per chi è già abbonato dal rinnovo successivo, con un avviso). Pagamento simulato fino a #116.
+**Piani e prove (D61, Trello #115; D62).** Salvando un prezzo diverso (con Stripe configurato) parte il job `billing-price-change`: crea il Price nuovo e porta ogni abbonamento in corso (`active`, `trialing`, `past_due`) al prezzo nuovo **dal rinnovo successivo**, senza proration, con un avviso a ciascun abbonato; il job è idempotente per abbonamento. Card «Piani e prove», dopo «Manutenzione» e prima dell'attesa: cinque valori (prezzi mensili IVA inclusa; un prezzo nuovo vale per i nuovi abbonati subito e per chi è già abbonato dal rinnovo successivo, con un avviso).
 
 | Chiave | Variabile d'ambiente (predefinito) | Limiti | Significato |
 |---|---|---|---|
@@ -401,4 +402,4 @@ Pagina `/admin/giocatori` (voce «Giocatori» nel menu, tra «Strutture» e «Re
 
 - **API.** `GET /admin/api/players?q&offset` risponde `{ players, total }`; `PUT /admin/api/players/:id/plan` `{plan: trial|free|paid}` risponde la riga aggiornata; `404 not_found` se il giocatore non c'è.
 - **Cambio a mano.** Passare a `trial` riavvia la prova (data di inizio = ora). Passare a `free` toglie WhatsApp come principale (Telegram se collegato, altrimenti app) senza revocare il collegamento. Ogni cambio è in `events_audit` come `player.plan_changed` (da, a, chi).
-- Fino a #116 questo è l'unico modo, oltre alla scadenza della prova, di far cambiare piano a un giocatore.
+- Con Stripe (D62) il piano lo cambia anche il webhook; questo cambio a mano resta un'eccezione e **non chiama Stripe** (un abbonamento già attivo non si tocca).

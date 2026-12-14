@@ -19,6 +19,7 @@ export const ProviderFlagsSchema = z.object({
   spid: z.boolean(),
   google: z.boolean(),
   push: z.boolean(),
+  stripe: z.boolean(),
 });
 export type ProviderFlags = z.infer<typeof ProviderFlagsSchema>;
 

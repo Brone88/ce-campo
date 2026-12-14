@@ -23,7 +23,9 @@ import { resolvePreferredChannel } from "../../domain/channels";
 import { completeAccountDeletion, deleteUserAccount, type DeletedAccount } from "../../domain/account";
 import { createField, patchField } from "../../domain/field-write";
 import { lockFields, runTx } from "../../domain/tx";
-import { gestoreTrialEnd } from "../../domain/plans";
+import { gestoreTrialEnd, structureTrialView } from "../../domain/plans";
+import { cancelStripeSubscriptions, liveSubscriptionIds } from "../../billing/cancel";
+import { adminStructureBilling } from "../../billing/view";
 import { deleteFieldPhoto, putFieldPhoto } from "../../http/field-photo";
 import { photoUrlOf, removePhotos } from "../../storage/field-photos";
 import { getCalendar, localToUtc, parseYMD, addDays } from "../../domain";
@@ -259,8 +261,10 @@ export function adminStructuresRouter(opts: AppOptions): Router {
     const [manager] = s.managerUserId
       ? await db.select({ id: users.id, name: users.name, email: users.email, phoneVerified: users.phoneVerifiedAt }).from(users).where(eq(users.id, s.managerUserId))
       : [];
+    const trialEnd = structureTrialView({ id, serviceState: s.serviceState, serviceStateChangedAt: s.serviceStateChangedAt, trialStartedAt: s.trialStartedAt, trialEndsAt: s.trialEndsAt }).trialEndsAt;
     res.json({
       structure: structureJson(s),
+      billing: await adminStructureBilling(id, s.managerUserId, trialEnd ? new Date(trialEnd) : null),
       fields: fs.map(fieldJson),
       manager: manager ? { id: manager.id, name: manager.name, email: manager.email, phoneVerified: Boolean(manager.phoneVerified) } : null,
       callWindows: await readCallWindows(id, true),
@@ -312,6 +316,9 @@ export function adminStructuresRouter(opts: AppOptions): Router {
       throw adminError(404, "not_found");
     });
     const managerUserId = before.managerUserId;
+    // abbonamenti Stripe da chiudere a cancellazione riuscita: le righe spariscono a cascata, gli id si leggono prima
+    const structureSubs = await liveSubscriptionIds({ structureId: id });
+    const managerSubs = managerUserId ? await liveSubscriptionIds({ userId: managerUserId }) : [];
     let photoKeys: string[] = [];
     // runTx: deadlock retry; every field of the structure is locked (a request's target field is always in the same structure)
     const deletedManager = await runTx(async (c) => {
@@ -370,6 +377,7 @@ export function adminStructuresRouter(opts: AppOptions): Router {
     });
     await removePhotos(photoKeys);
     // solo le chat OpenAI: l'email «Account eliminato» e il suo testo valgono per l'eliminazione chiesta dall'utente
+    await cancelStripeSubscriptions(deletedManager ? [...new Set([...structureSubs, ...managerSubs])] : structureSubs);
     if (deletedManager) await completeAccountDeletion({ ...deletedManager, email: null });
     res.status(204).end();
   });

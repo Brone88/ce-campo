@@ -89,6 +89,8 @@ export const users = pgTable(
     /** Fine della prova, fissata all'inizio (start + giorni di allora): cambiare l'impostazione non muove le prove in corso. */
     playerTrialEndsAt: ts("player_trial_ends_at"),
     playerPlanChangedAt: ts("player_plan_changed_at"),
+    /** Cliente Stripe (Trello #116): creato al primo Checkout, serve anche al portale. */
+    stripeCustomerId: text("stripe_customer_id").unique(),
     createdAt: createdAt(),
   },
   (t) => [
@@ -1056,3 +1058,42 @@ export const adminSettings = pgTable(
   },
   (t) => [check("admin_settings_singleton", sql`${t.id} = 1`)],
 );
+
+/**
+ * Abbonamenti Stripe (Trello #116): una riga per abbonamento, `subject` dice se paga il piano del giocatore o l'abbonamento
+ * di una struttura. Lo stato e' quello di Stripe; il piano/servizio si deriva dal webhook (billing/apply.ts).
+ */
+export const subscriptions = pgTable(
+  "subscriptions",
+  {
+    id: id(),
+    subject: text("subject", { enum: ["player", "structure"] as const }).notNull(),
+    /** Chi paga (il cliente Stripe). */
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    structureId: uuid("structure_id").references(() => structures.id, { onDelete: "cascade" }),
+    stripeSubscriptionId: text("stripe_subscription_id").notNull().unique(),
+    stripePriceId: text("stripe_price_id"),
+    status: text("status").notNull(),
+    priceCents: integer("price_cents"),
+    currentPeriodEnd: ts("current_period_end"),
+    cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+    lastPaymentFailed: boolean("last_payment_failed").notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("subscriptions_subject_valid", sql`${t.subject} in ('player','structure')`),
+    index("subscriptions_subject_user_idx").on(t.subject, t.userId),
+    index("subscriptions_structure_idx").on(t.structureId),
+  ],
+);
+
+/** Prezzo mensile corrente per piano (Trello #116): il Price Stripe che corrisponde all'impostazione dell'admin. */
+export const stripePrices = pgTable("stripe_prices", {
+  plan: text("plan", { enum: ["player", "gestore"] as const }).primaryKey(),
+  amountCents: integer("amount_cents").notNull(),
+  stripePriceId: text("stripe_price_id").notNull(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});

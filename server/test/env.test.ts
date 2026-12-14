@@ -60,6 +60,7 @@ describe("env parsing", () => {
       push: true,
       telegram: false,
       google: false,
+      stripe: false,
     });
     expect(config.vapidPublicKey).toBe("vp");
     expect(env.GESTORE_CHECK_FALLBACK_MINUTES).toBe(15);

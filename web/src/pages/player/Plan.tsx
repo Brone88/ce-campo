@@ -3,8 +3,10 @@ import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { BackLink } from "../../components/BackLink/BackLink";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { PlanMeter } from "../../components/PlanMeter/PlanMeter";
+import { api } from "../../core/api";
 import { dateOf, priceOf } from "../../core/format";
 import type { CopyKey } from "../../copy/it";
+import { useBillingRedirect } from "../../lib/useBillingRedirect";
 import { useCheckoutReturn } from "../../lib/useCheckoutReturn";
 import { useCopy } from "../../lib/useCopy";
 import { PlayerFrame } from "../frames";
@@ -32,12 +34,13 @@ export function Plan() {
   const periodEnd = sub?.currentPeriodEnd ? dateOf(sub.currentPeriodEnd) : "";
   const hasPeriod = !!sub?.currentPeriodEnd;
   const billingReady = !!p?.billing.available;
-  /** Fase 2: apre Checkout (prova, Free) o il portale (Completo, disdetta, pagamento non riuscito). */
-  const onAction = () => {};
+  const redirect = useBillingRedirect("player.plan.notConfigured", q.refetch);
+  /** Apre Checkout (prova, Free) o il portale (Completo, disdetta, pagamento non riuscito). */
+  const onAction = () => void redirect.go(() => (p?.plan === "paid" || pastDue ? api.billing.portal() : api.billing.checkout({ plan: "player" })));
 
   let badge = "";
   let body = "";
-  let action: { label: string; variant: "primary" | "tertiary" } = { label: t("player.plan.subscribe"), variant: "primary" };
+  let action: { label: string; variant: "primary" | "tertiary" } | null = { label: t("player.plan.subscribe"), variant: "primary" };
   if (p) {
     if (p.plan === "trial") {
       const n = p.daysRemaining ?? 0;
@@ -53,7 +56,8 @@ export function Plan() {
     } else {
       badge = t("player.plan.badge.paid");
       body = hasPeriod ? t("player.plan.body.paid", { date: periodEnd, price }) : "";
-      action = { label: t("player.plan.manage"), variant: "tertiary" };
+      // piano a pagamento senza abbonamento Stripe (attivato a mano dall'admin): niente portale da aprire
+      action = sub ? { label: t("player.plan.manage"), variant: "tertiary" } : null;
     }
     if (pastDue) action = { label: t("player.plan.fixPayment"), variant: "primary" };
   }
@@ -69,6 +73,7 @@ export function Plan() {
         <div className={form.form}>
           {result && <InfoNote>{t(RETURN_COPY[result])}</InfoNote>}
           {pastDue && <InfoNote>{t("player.plan.pastDue")}</InfoNote>}
+          {redirect.error && <InfoNote>{t(redirect.error)}</InfoNote>}
 
           <section className={form.channelCard}>
             <h2 className={form.cardTitle}>{t("player.plan.account.row.title")}</h2>
@@ -107,11 +112,13 @@ export function Plan() {
             <p className={form.status}>{t("player.plan.paid.includes")}</p>
             <p className={form.status}>{t("player.plan.price", { price })}</p>
             {p.plan !== "paid" && <p className={form.status}>{t("player.plan.priceNote")}</p>}
-            <ActionButton variant={action.variant} disabled={!billingReady} onClick={onAction}>
-              {action.label}
-            </ActionButton>
-            {!billingReady && <p className={form.status}>{t("player.plan.notConfigured")}</p>}
-            {p.plan === "paid" && billingReady && <p className={form.status}>{t("player.plan.receipts")}</p>}
+            {action && (
+              <ActionButton variant={action.variant} disabled={!billingReady || redirect.busy} onClick={onAction}>
+                {action.label}
+              </ActionButton>
+            )}
+            {action && !billingReady && <p className={form.status}>{t("player.plan.notConfigured")}</p>}
+            {p.plan === "paid" && billingReady && sub && <p className={form.status}>{t("player.plan.receipts")}</p>}
           </section>
         </div>
       )}

@@ -9,7 +9,8 @@ import { env } from "../config/env";
 import { db, schema } from "../db/client";
 import { HttpError } from "../http/util";
 import { setOutboundConcurrentCallLimit } from "../metering/providers/telnyx";
-import { setDomainConfig } from "./config";
+import { enqueuePriceChange } from "../billing/price-change";
+import { domainConfig, setDomainConfig } from "./config";
 import { setMaintenance } from "./maintenance";
 
 export interface SettingsState {
@@ -89,6 +90,7 @@ export async function saveSettings(values: AdminSettingsValues, version: number,
   const defaults = envDefaults();
   const overrides: Partial<AdminSettingsValues> = {};
   for (const k of ADMIN_SETTING_KEYS) if (values[k] !== defaults[k]) overrides[k] = values[k];
+  const before = { player: domainConfig.playerPlanPriceEur, gestore: domainConfig.gestorePlanPriceEur };
   const s = await db.transaction(async (tx) => {
     await tx.insert(schema.adminSettings).values({ id: 1 }).onConflictDoNothing();
     const [current] = await tx.select().from(schema.adminSettings).where(eq(schema.adminSettings.id, 1)).for("update");
@@ -113,6 +115,11 @@ export async function saveSettings(values: AdminSettingsValues, version: number,
   });
   setDomainConfig(s.settings);
   setMaintenance(s.maintenance);
+  // prezzi cambiati (Trello #116): chi e' gia' abbonato passa al prezzo nuovo dal rinnovo successivo
+  for (const plan of ["player", "gestore"] as const) {
+    const next = plan === "player" ? s.settings.playerPlanPriceEur : s.settings.gestorePlanPriceEur;
+    if (next !== before[plan]) await enqueuePriceChange({ plan, oldCents: Math.round(before[plan] * 100), newCents: Math.round(next * 100) }).catch((e) => console.error("[billing] cambio di prezzo non accodato:", (e as Error).message));
+  }
   return s;
 }
 

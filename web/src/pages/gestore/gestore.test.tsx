@@ -869,10 +869,47 @@ describe("abbonamento (nessun contatore consumi, D19)", () => {
     expect(screen.getByRole("button", { name: "Gestisci pagamento e ricevute" })).toBeEnabled();
   });
 
+  describe("verso Stripe", () => {
+    const assign = vi.fn();
+    const calls: { url: string; method?: string; body?: unknown }[] = [];
+    const stripeHandler = (over: Record<string, unknown>): Handler => (url, init) => {
+      if (url.includes("/api/billing/")) {
+        calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+        return { url: "https://stripe.test/go" };
+      }
+      return sub(over)(url, init);
+    };
+    afterEach(() => {
+      assign.mockReset();
+      calls.length = 0;
+    });
+
+    test("in prova «Attiva l’abbonamento» apre il Checkout della struttura attiva", async () => {
+      vi.stubGlobal("location", { ...window.location, assign });
+      stubFetch(stripeHandler({ billing: { available: true, subscription: null } }));
+      renderApp(<GestoreSubscription />);
+      const button = await screen.findByRole("button", { name: "Attiva l’abbonamento" });
+      expect(button).toBeEnabled();
+      button.click();
+      await waitFor(() => expect(assign).toHaveBeenCalledWith("https://stripe.test/go"));
+      expect(calls[0]).toMatchObject({ url: expect.stringContaining("/api/billing/checkout"), method: "POST", body: { plan: "gestore", structureId: uuid(2) } });
+    });
+
+    test("attivo: «Gestisci pagamento e ricevute» apre il portale", async () => {
+      vi.stubGlobal("location", { ...window.location, assign });
+      stubFetch(stripeHandler(active));
+      renderApp(<GestoreSubscription />);
+      (await screen.findByRole("button", { name: "Gestisci pagamento e ricevute" })).click();
+      await waitFor(() => expect(assign).toHaveBeenCalledWith("https://stripe.test/go"));
+      expect(calls[0]!.url).toContain("/api/billing/portal");
+    });
+  });
+
   test("attivo senza abbonamento: nessuna riga di rinnovo", async () => {
     stubFetch(sub({ ...active, billing: { available: true, subscription: null } }));
     renderApp(<GestoreSubscription />);
-    expect(await screen.findByRole("button", { name: "Gestisci pagamento e ricevute" })).toBeInTheDocument();
+    expect(await screen.findByText(/Un solo piano, con tutto/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Gestisci pagamento e ricevute" })).toBeNull();
     expect(screen.queryByText(/Si rinnova/)).toBeNull();
   });
 

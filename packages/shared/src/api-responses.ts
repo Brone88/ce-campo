@@ -639,6 +639,10 @@ export const BillingInfoSchema = z.object({
 });
 export type BillingInfo = z.infer<typeof BillingInfoSchema>;
 
+/** Indirizzo Stripe (Checkout o portale) a cui mandare l'utente. */
+export const BillingUrlSchema = z.object({ url: z.string().url() });
+export type BillingUrl = z.infer<typeof BillingUrlSchema>;
+
 export const PlayerPlanResponseSchema = z.object({
   plan: z.enum(PLAYER_PLANS),
   planChangedAt: iso.nullable(),
@@ -731,8 +735,24 @@ export const AdminStructureListSchema = z.object({
   items: z.array(z.object({ id: z.string(), name: z.string(), city: z.string().nullable(), address: z.string().nullable(), status: z.enum(STRUCTURE_STATUSES), serviceState: z.enum(SERVICE_STATES), fieldCount: z.number(), footballTypes: z.array(z.number()), incomplete: z.boolean().nullable(), updatedAt: iso })),
 });
 export type AdminStructureList = z.infer<typeof AdminStructureListSchema>;
+/** Abbonamento della struttura per la scheda admin (Trello #116); `subscription` null = nessun abbonamento Stripe. */
+export const AdminStructureBillingSchema = z.object({
+  trialEndsAt: iso.nullable(),
+  stripeCustomerId: z.string().nullable(),
+  subscription: z
+    .object({
+      status: z.string(),
+      currentPeriodEnd: iso.nullable(),
+      cancelAtPeriodEnd: z.boolean(),
+      priceCents: z.number().int().nullable(),
+      lastPaymentFailed: z.boolean(),
+    })
+    .nullable(),
+});
+export type AdminStructureBilling = z.infer<typeof AdminStructureBillingSchema>;
 export const AdminStructureDetailSchema = z.object({
   structure: AdminStructureSchema,
+  billing: AdminStructureBillingSchema,
   fields: z.array(GestoreFieldSchema),
   manager: z.object({ id: z.string(), name: z.string(), email: z.string(), phoneVerified: z.boolean() }).nullable(),
   callWindows: CallWindowsViewSchema,

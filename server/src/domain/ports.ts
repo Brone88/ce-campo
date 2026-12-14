@@ -32,6 +32,12 @@ export type NotificationKind =
   | "player.trial_ended" // Trello #115: the player's trial ended, the account moved to the free plan (no WhatsApp)
   | "gestore.trial_ending" // Trello #115: the structure's trial enters its last days (sent once)
   | "gestore.trial_expired" // Trello #115: the structure's trial expired
+  | "player.payment_failed" // Trello #116: the renewal of the paid plan could not be charged (once per invoice)
+  | "gestore.payment_failed" // Trello #116: the renewal of the structure's subscription could not be charged
+  | "player.subscription_ended" // Trello #116: the paid plan ended, the account moved to the free plan
+  | "gestore.subscription_ended" // Trello #116: the structure's subscription ended, the service is suspended
+  | "player.price_change" // Trello #116: the monthly price changes from the next renewal
+  | "gestore.price_change" // Trello #116: the monthly price of the subscription changes from the next renewal
   | "move.fallback_call"; // Trello #79/#80 S6b: phone fallback to the counterpart of an unanswered move request (phone channel only)
 
 export interface NotificationInput {

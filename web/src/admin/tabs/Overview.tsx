@@ -5,12 +5,12 @@ import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FieldBox, FieldInput, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { useToast } from "../../components/Toast/Toast";
-import type { CopyKey } from "../../copy/it";
+import { it, type CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
 import { adminApi, errorInfo, type AdminStructureDetail } from "../api";
 import { Checklist } from "../Checklist";
 import { SERVICE_STATES, checkKey, list, serviceKey } from "../labels";
-import { minutesToTime } from "../format";
+import { formatCents, formatDateTime, minutesToTime } from "../format";
 import { Badge, Card, ErrorBox, Line, ui } from "../ui";
 
 type Action = "suspend" | "reactivate" | "archive" | "activate";
@@ -35,7 +35,7 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
   const toast = useToast();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const { structure: s, fields, manager, callWindows, checklist } = detail;
+  const { structure: s, fields, manager, callWindows, checklist, billing } = detail;
   const [confirm, setConfirm] = useState<Action | null>(null);
   const [problem, setProblem] = useState<string[] | null>(null);
   const [dialog, setDialog] = useState<"assign" | "invite" | "delete" | null>(null);
@@ -43,6 +43,11 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
   const [email, setEmail] = useState("");
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
 
+  /** Stato Stripe in italiano; uno stato che non conosciamo resta com'è. */
+  const subStatus = (status: string) => {
+    const key = `adm.ov.sub.status.${status}` as CopyKey;
+    return key in it ? t(key) : status;
+  };
   const refresh = () => qc.invalidateQueries({ queryKey: ["admin"] });
 
   const change = useMutation({
@@ -109,6 +114,27 @@ export function Overview({ detail }: { detail: AdminStructureDetail }) {
           <Line label={t("adm.ov.service")}>
             <Badge>{t(serviceKey(s.serviceState))}</Badge>
           </Line>
+        </Card>
+        <Card title={t("adm.ov.sub.title")}>
+          {billing.subscription && (
+            <Line label={t("adm.ov.sub.status")}>
+              <Badge>{subStatus(billing.subscription.status)}</Badge>
+            </Line>
+          )}
+          {billing.trialEndsAt && <Line label={t("adm.ov.sub.trialEnd")}>{formatDateTime(billing.trialEndsAt)}</Line>}
+          {billing.subscription ? (
+            <>
+              <Line label={t("adm.ov.sub.renewal")}>{billing.subscription.currentPeriodEnd ? formatDateTime(billing.subscription.currentPeriodEnd) : t("adm.none")}</Line>
+              <Line label={t("adm.ov.sub.price")}>{billing.subscription.priceCents == null ? t("adm.none") : formatCents(billing.subscription.priceCents)}</Line>
+              <Line label={t("adm.ov.sub.cancel")}>
+                {billing.subscription.cancelAtPeriodEnd && billing.subscription.currentPeriodEnd ? t("adm.ov.sub.cancelOn", { date: formatDateTime(billing.subscription.currentPeriodEnd) }) : t("adm.ov.sub.cancelNo")}
+              </Line>
+              <Line label={t("adm.ov.sub.payment")}>{billing.subscription.lastPaymentFailed ? t("adm.ov.sub.paymentKo") : t("adm.ov.sub.paymentOk")}</Line>
+            </>
+          ) : (
+            <p>{t("adm.ov.sub.empty")}</p>
+          )}
+          {billing.stripeCustomerId && <Line label={t("adm.ov.sub.customer")}>{billing.stripeCustomerId}</Line>}
         </Card>
         <Checklist checklist={checklist} readyTitle={t("adm.ov.readyTitle")} readyBody={t("adm.ov.readyBody")} />
       </div>

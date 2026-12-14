@@ -6,6 +6,7 @@ import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { api } from "../../core/api";
 import { dateOf, priceOf } from "../../core/format";
 import type { CopyKey } from "../../copy/it";
+import { useBillingRedirect } from "../../lib/useBillingRedirect";
 import { useCheckoutReturn } from "../../lib/useCheckoutReturn";
 import { useCopy } from "../../lib/useCopy";
 import { GestoreFrame } from "../frames";
@@ -67,14 +68,16 @@ export function GestoreSubscription() {
       } else {
         if (hasPeriod) body.push(t("gestore.subscription.activeBody", { date: periodEnd, price }));
         body.push(t("gestore.subscription.includes"));
-        action = { label: t(pastDue ? "gestore.subscription.fixPayment" : "gestore.subscription.manage"), variant: pastDue ? "primary" : "tertiary" };
+        // attivo a mano dall'admin, senza abbonamento Stripe: niente portale da aprire
+        action = sub ? { label: t(pastDue ? "gestore.subscription.fixPayment" : "gestore.subscription.manage"), variant: pastDue ? "primary" : "tertiary" } : undefined;
       }
-      if (pastDue && cancelling) action = { label: t("gestore.subscription.fixPayment"), variant: "primary" };
+      if (sub && pastDue && cancelling) action = { label: t("gestore.subscription.fixPayment"), variant: "primary" };
     }
   }
   const billingReady = !!s?.billing.available;
-  /** Fase 2: apre Checkout (trial, ending, expired) o il portale (active, cancelling, past_due). */
-  const onAction = () => {};
+  const redirect = useBillingRedirect("gestore.subscription.notConfigured", q.refetch);
+  /** Apre Checkout (trial, ending, expired) o il portale (active, cancelling, past_due). */
+  const onAction = () => void redirect.go(() => (state === "active" ? api.billing.portal({ structureId: active?.id }) : api.billing.checkout({ plan: "gestore", structureId: active?.id })));
 
   return (
     <GestoreFrame width="wide">
@@ -91,6 +94,7 @@ export function GestoreSubscription() {
           <section className={g.card} data-state={state}>
             {result && <InfoNote>{t(RETURN_COPY[result])}</InfoNote>}
             {pastDue && <InfoNote>{t("gestore.subscription.pastDue")}</InfoNote>}
+            {redirect.error && <InfoNote>{t(redirect.error)}</InfoNote>}
             <h2 className={g.cardTitle}>{t("gestore.subscription.il-tuo-segretario-digitale")}</h2>
             <div className={g.badges}>
               <span className={`${g.badge} ${g.primary}`}>{badge}</span>
@@ -110,7 +114,7 @@ export function GestoreSubscription() {
             )}
             {action && (
               <>
-                <ActionButton variant={action.variant} disabled={!billingReady} onClick={onAction}>
+                <ActionButton variant={action.variant} disabled={!billingReady || redirect.busy} onClick={onAction}>
                   {action.label}
                 </ActionButton>
                 {!billingReady && <p className={g.muted}>{t("gestore.subscription.notConfigured")}</p>}

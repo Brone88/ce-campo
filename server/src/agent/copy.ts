@@ -211,6 +211,7 @@ export const planCopy = (b: Pick<AgentBrand, "serviceName" | "delAgent"> = runti
   const planUrl = `${base}/account/piano`;
   const channelsUrl = `${base}/account/canali`;
   const subscriptionUrl = `${base}/gestore/account/abbonamento`;
+  const eur = (cents: number) => `${(cents / 100).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
   const moved = (to: "telegram" | "pwa") => `D'ora in poi ti scrivo ${to === "telegram" ? "su Telegram" : "nell'app"} al posto di WhatsApp.`;
   /** `moved`: il nuovo canale principale, se WhatsApp lo era. */
   const playerTrialEnded = (movedTo?: "telegram" | "pwa" | null) => ({
@@ -233,6 +234,40 @@ export const planCopy = (b: Pick<AgentBrand, "serviceName" | "delAgent"> = runti
       pushText: `Le nuove operazioni ${b.delAgent} sono sospese.`,
     }),
     playerTrialEndedPush: "Da oggi sei sul piano Free. Le tue prenotazioni restano valide.",
+    /** «4,99 €» da centesimi. */
+    eur,
+    // pagamenti reali (Trello #116)
+    paymentFailedPlayer: () => ({
+      title: "Pagamento non riuscito",
+      text: `Non siamo riusciti ad addebitare il rinnovo del piano Completo. Aggiorna il metodo di pagamento: ${planUrl}`,
+      pushText: "Aggiorna il metodo di pagamento.",
+    }),
+    paymentFailedGestore: () => ({
+      title: "Pagamento non riuscito",
+      text: `Non siamo riusciti ad addebitare il rinnovo dell'abbonamento. Aggiorna il metodo di pagamento per non sospendere il servizio: ${subscriptionUrl}`,
+      pushText: "Aggiorna il metodo di pagamento.",
+    }),
+    subEndedPlayer: (movedTo?: "telegram" | "pwa" | null) => ({
+      title: "Piano Completo terminato",
+      text: `Il piano Completo è terminato: da oggi sei sul piano Free.${movedTo ? ` ${moved(movedTo)}` : ""} Le tue prenotazioni restano valide. Puoi riattivarlo quando vuoi: ${planUrl}`,
+      pushText: "Da oggi sei sul piano Free.",
+    }),
+    subEndedGestore: () => ({
+      title: "Abbonamento terminato",
+      text: `L'abbonamento è terminato: le nuove operazioni ${b.delAgent} sono sospese. Le prenotazioni esistenti restano valide. Puoi riattivarlo quando vuoi: ${subscriptionUrl}`,
+      pushText: `Le nuove operazioni ${b.delAgent} sono sospese.`,
+    }),
+    /** `date` («12 gennaio»), `oldPrice` e `newPrice` («4,99 €») già formattati. */
+    priceChangePlayer: (date: string, oldPrice: string, newPrice: string) => ({
+      title: "Cambia il prezzo",
+      text: `Dal rinnovo del ${date} il piano Completo passa da ${oldPrice} a ${newPrice} al mese, IVA inclusa. Puoi disdire quando vuoi: ${planUrl}`,
+      pushText: `Dal ${date}: ${newPrice} al mese.`,
+    }),
+    priceChangeGestore: (date: string, oldPrice: string, newPrice: string) => ({
+      title: "Cambia il prezzo",
+      text: `Dal rinnovo del ${date} l'abbonamento passa da ${oldPrice} a ${newPrice} al mese, IVA inclusa. Puoi disdire quando vuoi: ${subscriptionUrl}`,
+      pushText: `Dal ${date}: ${newPrice} al mese.`,
+    }),
     gestoreExpiredChat: `Il servizio è sospeso: per ora non posso registrare risposte o variazioni. Le prenotazioni esistenti restano valide. Per ripartire attiva l'abbonamento: ${subscriptionUrl}`,
     gestoreExpiredVoice: "Il servizio è sospeso. Per ripartire attiva l'abbonamento dal portale. Grazie.",
   };

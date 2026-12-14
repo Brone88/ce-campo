@@ -519,6 +519,18 @@ function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, 
       return "Avviso al gestore: la prova della struttura sta per finire.";
     case "gestore.trial_expired":
       return "Avviso al gestore: la prova della struttura è terminata.";
+    case "player.payment_failed":
+      return "Avviso al giocatore: il rinnovo del piano Completo non è stato addebitato; deve aggiornare il metodo di pagamento.";
+    case "gestore.payment_failed":
+      return "Avviso al gestore: il rinnovo dell'abbonamento non è stato addebitato; deve aggiornare il metodo di pagamento.";
+    case "player.subscription_ended":
+      return "Avviso al giocatore: il piano Completo è terminato, ora usa il piano gratuito (senza WhatsApp).";
+    case "gestore.subscription_ended":
+      return "Avviso al gestore: l'abbonamento della struttura è terminato, le nuove operazioni sono sospese.";
+    case "player.price_change":
+      return `Avviso al giocatore: dal rinnovo${asStr(p.date) ? ` del ${asStr(p.date)}` : ""} il piano Completo passa da ${asStr(p.oldPrice) ?? "?"} a ${asStr(p.newPrice) ?? "?"} al mese.`;
+    case "gestore.price_change":
+      return `Avviso al gestore: dal rinnovo${asStr(p.date) ? ` del ${asStr(p.date)}` : ""} l'abbonamento passa da ${asStr(p.oldPrice) ?? "?"} a ${asStr(p.newPrice) ?? "?"} al mese.`;
     case "gestore.conflict_ack":
       return `Avviso al gestore: ${p.stage === "cancelled" ? "prenotazione annullata" : "segnalazione ricevuta"} ${code}${what ? ` (${what})` : ""}; il giocatore è stato avvisato.`.replace(/\s+/g, " ");
     case "gestore.booking_cancelled":

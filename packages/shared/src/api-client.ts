@@ -110,12 +110,13 @@ import {
   SearchResponseSchema,
   ServiceStateResponseSchema,
   PlayerPlanResponseSchema,
+  BillingUrlSchema,
   AdminPlayerRowSchema,
   AdminPlayersResponseSchema,
   TelegramLinkStartSchema,
   WhatsAppLinkStartSchema,
 } from "./api-responses";
-import { AdminPlayerPlanUpdateSchema, MaintenanceStatusSchema, PrefsSchema } from "./api-requests";
+import { AdminPlayerPlanUpdateSchema, MaintenanceStatusSchema, PrefsSchema, type BillingCheckout, type BillingPortal } from "./api-requests";
 import { AppConfigSchema, type AppConfig } from "./schemas";
 import type { ServiceStateResponse } from "./api-responses";
 
@@ -198,6 +199,12 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     suggest: (q: string, o: { kind: "address" | "place"; lat?: number; lng?: number }) =>
       get("/api/geo/suggest", GeocodeResponseSchema, { q, kind: o.kind, ...(o.lat != null && o.lng != null ? { lat: String(o.lat), lng: String(o.lng) } : {}) }),
     reverse: (lat: number, lng: number) => get("/api/geo/reverse", GeocodeResponseSchema, { lat: String(lat), lng: String(lng) }),
+  };
+
+  /** Pagamenti dei piani (Trello #116): ritornano l'indirizzo Stripe a cui mandare l'utente. */
+  const billing = {
+    checkout: (b: BillingCheckout) => post("/api/billing/checkout", BillingUrlSchema, b),
+    portal: (b: BillingPortal = {}) => post("/api/billing/portal", BillingUrlSchema, b),
   };
 
   const me = {
@@ -355,6 +362,7 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     /** Stato di manutenzione per ruolo (Trello #130): pubblico, senza sessione. */
     status: { get: () => get("/api/status", MaintenanceStatusSchema) },
     me,
+    billing,
     geo,
     player,
     moveRequests,

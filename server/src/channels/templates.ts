@@ -799,6 +799,28 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
       const r = planCopy(b).gestoreTrialExpired(b.serviceName);
       return { title: r.title, text: r.text, buttons: [], voiceVariables: {} };
     }
+    case "player.payment_failed":
+    case "gestore.payment_failed": {
+      const c = planCopy(b);
+      const r = kind === "player.payment_failed" ? c.paymentFailedPlayer() : c.paymentFailedGestore();
+      return { title: r.title, text: r.text, buttons: [], voiceVariables: {} };
+    }
+    case "player.subscription_ended": {
+      const movedTo = p.movedFromWhatsApp === true ? (p.newPrimary === "telegram" ? "telegram" : "pwa") : null;
+      const r = planCopy(b).subEndedPlayer(movedTo);
+      return { title: r.title, text: r.text, buttons: [], voiceVariables: {} };
+    }
+    case "gestore.subscription_ended": {
+      const r = planCopy(b).subEndedGestore();
+      return { title: r.title, text: r.text, buttons: [], voiceVariables: {} };
+    }
+    case "player.price_change":
+    case "gestore.price_change": {
+      const c = planCopy(b);
+      const args = [str(p.date) ?? "", str(p.oldPrice) ?? "", str(p.newPrice) ?? ""] as const;
+      const r = kind === "player.price_change" ? c.priceChangePlayer(...args) : c.priceChangeGestore(...args);
+      return { title: r.title, text: r.text, buttons: [], voiceVariables: {} };
+    }
     case "gestore.conflict_ack":
       return {
         title: "Segnalazione ricevuta",

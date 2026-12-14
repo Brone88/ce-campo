@@ -1,6 +1,6 @@
 /**
  * Piani del giocatore e della struttura (Trello #115): prova -> gratuito (senza WhatsApp, con tetto di token) -> a pagamento.
- * Stripe arriva con #116: `billing` e' per ora sempre `{ available: false, subscription: null }`.
+ * Stripe (#116): `billing` viene dall'ultimo abbonamento del soggetto (billing/view.ts); senza chiavi e' `NO_BILLING`.
  */
 import { and, asc, eq, gte, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { planCopy } from "../agent/copy";
@@ -12,6 +12,7 @@ import { enqueueNotification } from "./ports";
 import { audit } from "./tx";
 import { addDays, localToUtc, utcToLocal } from "./time";
 import { setPrimaryLink } from "../channels/linking/links";
+import { billingView, hadEndedSubscription } from "../billing/view";
 import { waWindowOpen } from "../channels/wa-window";
 
 const { users, channelLinks, structures } = schema;
@@ -115,7 +116,7 @@ export async function playerPlanView(u: PlanUser, now = new Date()): Promise<Pla
     whatsappIncluded: planIncludesWhatsApp(u.playerPlan),
     dailyTokenCap: u.playerPlan === "free" ? domainConfig.playerFreeDailyTokens : null,
     usage,
-    billing: NO_BILLING,
+    billing: await billingView({ subject: "player", userId: u.id }),
   };
 }
 
@@ -142,12 +143,12 @@ export interface SetPlanResult {
   demote: DemoteResult | null;
 }
 
-/** Cambia il piano. `opts.from`: cambia solo se il piano attuale e' quello (guardia contro i doppi passaggi). */
-export async function setPlayerPlan(userId: string, plan: PlayerPlan, actor: "admin" | "system" | "billing", opts: { from?: PlayerPlan; now?: Date } = {}): Promise<SetPlanResult> {
+/** Cambia il piano. `opts.from`: cambia solo se il piano attuale e' uno di questi (guardia contro i doppi passaggi). */
+export async function setPlayerPlan(userId: string, plan: PlayerPlan, actor: "admin" | "system" | "billing", opts: { from?: PlayerPlan | PlayerPlan[]; now?: Date } = {}): Promise<SetPlanResult> {
   const now = opts.now ?? new Date();
   const changed = await db.transaction(async (tx) => {
     const [before] = await tx.select({ plan: users.playerPlan }).from(users).where(and(eq(users.id, userId), eq(users.role, "player"))).for("update");
-    if (!before || (opts.from && before.plan !== opts.from)) return false;
+    if (!before || (opts.from && ![opts.from].flat().includes(before.plan))) return false;
     await tx
       .update(users)
       .set({ playerPlan: plan, playerPlanChangedAt: now, ...(plan === "trial" ? { playerTrialStartedAt: now, playerTrialEndsAt: playerTrialEnd(now) } : {}) })
@@ -163,6 +164,21 @@ export async function setPlayerPlan(userId: string, plan: PlayerPlan, actor: "ad
   });
   if (!changed) return { changed: false, demote: null };
   return { changed, demote: plan === "free" ? await demoteWhatsAppPrimary(userId) : null };
+}
+
+/**
+ * Canale forzato dell'avviso di uscita dal piano: WhatsApp se era il principale e il messaggio puo' partire (template configurato
+ * o finestra di 24h aperta), altrimenti null (il canale principale nuovo).
+ */
+export async function planExitChannel(userId: string, demote: DemoteResult | null, now: Date, hasTemplate: boolean): Promise<string | null> {
+  if (!demote?.wasWhatsAppPrimary) return null;
+  const [wa] = await db
+    .select({ chatId: channelLinks.chatId, externalUserId: channelLinks.externalUserId })
+    .from(channelLinks)
+    .where(and(eq(channelLinks.userId, userId), eq(channelLinks.provider, "whatsapp"), eq(channelLinks.status, "active")))
+    .limit(1);
+  const address = wa?.chatId ?? wa?.externalUserId;
+  return address && (hasTemplate || (await waWindowOpen(db, address, now).catch(() => false))) ? "whatsapp" : null;
 }
 
 /**
@@ -190,16 +206,7 @@ export async function sweepExpiredPlayerTrials(now = new Date()): Promise<string
     const r = await setPlayerPlan(id, "free", "system", { from: "trial", now });
     if (!r.changed) continue;
     moved.push(id);
-    let channel: string | null = null;
-    if (r.demote?.wasWhatsAppPrimary) {
-      const [wa] = await db
-        .select({ chatId: channelLinks.chatId, externalUserId: channelLinks.externalUserId })
-        .from(channelLinks)
-        .where(and(eq(channelLinks.userId, id), eq(channelLinks.provider, "whatsapp"), eq(channelLinks.status, "active")))
-        .limit(1);
-      const address = wa?.chatId ?? wa?.externalUserId;
-      if (address && (env.TELNYX_WA_TEMPLATE_TRIAL_ENDED || (await waWindowOpen(db, address, now).catch(() => false)))) channel = "whatsapp";
-    }
+    const channel = await planExitChannel(id, r.demote, now, Boolean(env.TELNYX_WA_TEMPLATE_TRIAL_ENDED));
     await enqueueNotification(db, { kind: "player.trial_ended", userId: id, channel, payload: { firstName, newPrimary: r.demote?.newPrimary ?? null, movedFromWhatsApp: r.demote?.wasWhatsAppPrimary ?? false } });
   }
   return moved;
@@ -212,7 +219,12 @@ type TrialStructure = { id: string; serviceState: ServiceState; serviceStateChan
 const trialEndOf = (startedAt: Date, endsAt: Date | null | undefined): Date => endsAt ?? gestoreTrialEnd(startedAt);
 const remainingDays = (endsAt: Date, now: Date) => Math.ceil((endsAt.getTime() - now.getTime()) / DAY_MS);
 
-export function structureTrialView(s: TrialStructure, now = new Date()) {
+export interface StructureBilling {
+  billing: BillingInfo;
+  endedAfterPaid: boolean;
+}
+
+export function structureTrialView(s: TrialStructure, now = new Date(), extra: StructureBilling = { billing: NO_BILLING, endedAfterPaid: false }) {
   const endsAt = s.trialStartedAt ? trialEndOf(s.trialStartedAt, s.trialEndsAt) : null;
   return {
     structureId: s.id,
@@ -222,11 +234,18 @@ export function structureTrialView(s: TrialStructure, now = new Date()) {
     trialDays: s.trialStartedAt && endsAt ? Math.round((endsAt.getTime() - s.trialStartedAt.getTime()) / DAY_MS) : domainConfig.gestoreTrialDays,
     daysRemaining: endsAt ? Math.max(0, remainingDays(endsAt, now)) : null,
     trialEndsAt: endsAt?.toISOString() ?? null,
-    // Stripe (#116) lo valorizza: per ora nessun abbonamento pagato esiste
-    endedAfterPaid: false,
+    endedAfterPaid: extra.endedAfterPaid,
     priceEur: domainConfig.gestorePlanPriceEur,
-    billing: NO_BILLING,
+    billing: extra.billing,
   };
+}
+
+/** Come `structureTrialView`, con abbonamento Stripe e «terminato dopo un pagamento» letti dal DB. */
+export async function structureServiceView(s: TrialStructure, now = new Date()) {
+  return structureTrialView(s, now, {
+    billing: await billingView({ subject: "structure", structureId: s.id }),
+    endedAfterPaid: s.serviceState === "expired" && (await hadEndedSubscription(s.id)),
+  });
 }
 
 /** `trial` con 3 giorni o meno -> `ending`; `trial`/`ending` a 0 giorni -> `expired` (con avviso al gestore). Ritorna gli id spostati. */

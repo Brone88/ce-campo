@@ -471,6 +471,11 @@ export const AdminSettingsValuesSchema = z.object({
   gestoreTrialDays: adminSettingSchema("gestoreTrialDays"),
   playerFreeDailyTokens: adminSettingSchema("playerFreeDailyTokens"),
 });
+/** Pagamenti dei piani (Trello #116): Checkout (giocatore: il proprio piano; gestore: l'abbonamento di una struttura) e portale cliente. */
+export const BillingCheckoutSchema = z.object({ plan: z.enum(["player", "gestore"]), structureId: z.string().uuid().optional() });
+export type BillingCheckout = z.infer<typeof BillingCheckoutSchema>;
+export const BillingPortalSchema = z.object({ structureId: z.string().uuid().optional() });
+export type BillingPortal = z.infer<typeof BillingPortalSchema>;
 export const AdminPlayerPlanUpdateSchema = z.object({ plan: z.enum(PLAYER_PLANS) });
 export type AdminPlayerPlanUpdate = z.infer<typeof AdminPlayerPlanUpdateSchema>;
 /** Manutenzione per ruolo (Trello #130): booleani, fuori da ADMIN_SETTINGS_BOUNDS che e' solo numerico. */

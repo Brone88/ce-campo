@@ -8,7 +8,7 @@ describe("playerPushUrl", () => {
   const bookingId = randomUUID();
   const SEARCH_KINDS: PlayerKind[] = ["player.option_available", "player.option_lost", "player.search_exhausted"];
   // avvisi del piano (Trello #115): aprono la pagina «Il tuo piano»
-  const PLAN_KINDS: PlayerKind[] = ["player.trial_ended"];
+  const PLAN_KINDS: PlayerKind[] = ["player.trial_ended", "player.payment_failed", "player.subscription_ended", "player.price_change"];
 
   it("ogni kind del giocatore ha una destinazione: ricerca, prenotazione o piano", () => {
     expect(PLAYER_KIND_LIST.length).toBeGreaterThan(0);

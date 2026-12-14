@@ -68,7 +68,7 @@ export const TELNYX_BUSY_CODES: ReadonlySet<string> = new Set(["90042"]);
 const PUSH_FIRST_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(["check.request", "gestore.move_request"]);
 
 /** Avvisi di uscita dal piano: partono su WhatsApp anche se il piano nuovo non lo comprende (poi non piu'). */
-export const PLAN_EXIT_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(["player.trial_ended"]);
+export const PLAN_EXIT_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(["player.trial_ended", "player.subscription_ended"]);
 
 export const backoffMs = (attempts: number) => BACKOFF_BASE_MS * 2 ** Math.max(0, attempts - 1);
 
@@ -89,6 +89,15 @@ export function pushBodyOf(kind: NotificationKind, r: { title: string; text: str
   if (kind === "player.trial_ended") return planCopy().playerTrialEndedPush;
   if (kind === "gestore.trial_ending") return planCopy().gestoreTrialEnding("", typeof p.daysLeft === "number" ? p.daysLeft : 3).pushText;
   if (kind === "gestore.trial_expired") return planCopy().gestoreTrialExpired("").pushText;
+  if (kind === "player.payment_failed") return planCopy().paymentFailedPlayer().pushText;
+  if (kind === "gestore.payment_failed") return planCopy().paymentFailedGestore().pushText;
+  if (kind === "player.subscription_ended") return planCopy().subEndedPlayer().pushText;
+  if (kind === "gestore.subscription_ended") return planCopy().subEndedGestore().pushText;
+  if (kind === "player.price_change" || kind === "gestore.price_change") {
+    const c = planCopy();
+    const args = [typeof p.date === "string" ? p.date : "", typeof p.oldPrice === "string" ? p.oldPrice : "", typeof p.newPrice === "string" ? p.newPrice : ""] as const;
+    return (kind === "player.price_change" ? c.priceChangePlayer(...args) : c.priceChangeGestore(...args)).pushText;
+  }
   // opzione persa per una chiusura: «Chiuso · motivo · struttura · campo», come per il problema di una prenotazione
   if (kind === "player.option_lost" && closedLineOf(p)) return Array.from([closedLineOf(p), placeOf(p)].filter(Boolean).join(" · ")).slice(0, 120).join("");
   return r.text.split("\n")[0] ?? r.title;
@@ -108,6 +117,9 @@ const PLAYER_PUSH_TARGET: Record<PlayerKind, "search" | "booking" | "plan"> = {
   "player.move_request": "booking",
   "player.move_result": "booking",
   "player.trial_ended": "plan", // /account/piano
+  "player.payment_failed": "plan",
+  "player.subscription_ended": "plan",
+  "player.price_change": "plan",
 };
 
 const PLAYER_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(Object.keys(PLAYER_PUSH_TARGET) as PlayerKind[]);
