@@ -3,7 +3,7 @@
  * Un test di contratto del server (test/api/contract.test.ts) fa passare risposte reali da questi schemi.
  */
 import { z } from "zod";
-import { ENVIRONMENTS, FIELD_STATUSES, MOVE_ON_DECLINE, OLD_SLOT_OUTCOMES, SEARCH_MODES, SEARCH_STATUSES, SERVICE_STATES, SESSION_BLOCK_REASONS, SESSION_END_REASONS, SESSION_KINDS, SESSION_PERTINENCES, SLOT_STATES, STRUCTURE_STATUSES, VIEW_OPTION_STATES } from "./domain";
+import { ENVIRONMENTS, FIELD_STATUSES, MOVE_ON_DECLINE, OLD_SLOT_OUTCOMES, PLAYER_PLANS, SEARCH_MODES, SEARCH_STATUSES, SERVICE_STATES, SESSION_BLOCK_REASONS, SESSION_END_REASONS, SESSION_KINDS, SESSION_PERTINENCES, SLOT_STATES, STRUCTURE_STATUSES, VIEW_OPTION_STATES } from "./domain";
 import { FootballTypeSchema } from "./schemas";
 
 const iso = z.string();
@@ -45,6 +45,8 @@ export const MeResponseSchema = z.object({
   primaryChannel,
   authMethods: z.array(z.object({ id: z.string(), type: z.enum(["password", "google"]), label: z.string().nullable(), createdAt: iso, lastUsedAt: iso.nullable() })),
   structures: z.array(z.object({ id: z.string().uuid(), name: z.string(), status: z.enum(STRUCTURE_STATUSES), serviceState: z.enum(SERVICE_STATES) })),
+  /** Piano del giocatore (Trello #115); assente per gestore e admin. */
+  playerPlan: z.enum(PLAYER_PLANS).nullable().optional(),
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
@@ -56,7 +58,7 @@ export const OtpRequestResponseSchema = z.object({ ok: z.literal(true), expiresA
 export type OtpRequestResponse = z.infer<typeof OtpRequestResponseSchema>;
 
 export const ChannelsResponseSchema = z.object({
-  channels: z.array(z.object({ provider: z.enum(["whatsapp", "telegram", "email"]), linked: z.boolean(), isPrimary: z.boolean(), linkedAt: iso.nullable(), available: z.boolean() })),
+  channels: z.array(z.object({ provider: z.enum(["whatsapp", "telegram", "email"]), linked: z.boolean(), isPrimary: z.boolean(), linkedAt: iso.nullable(), available: z.boolean(), /** WhatsApp fuori dal piano del giocatore (Free): motivo distinto da `available`. */ planExcluded: z.boolean().optional() })),
   primary: primaryChannel,
   phone: z.object({ verified: z.boolean(), isPrimary: z.boolean() }).nullable(),
 });
@@ -630,6 +632,44 @@ export const GestoreChannelsResponseSchema = ChannelsResponseSchema.extend({
 });
 export type GestoreChannelsResponse = z.infer<typeof GestoreChannelsResponseSchema>;
 
+/** Abbonamento Stripe (Trello #116): per ora sempre `{available:false, subscription:null}`. */
+export const BillingInfoSchema = z.object({
+  available: z.boolean(),
+  subscription: z.object({ status: z.string(), currentPeriodEnd: z.string().nullable(), cancelAtPeriodEnd: z.boolean() }).nullable(),
+});
+export type BillingInfo = z.infer<typeof BillingInfoSchema>;
+
+export const PlayerPlanResponseSchema = z.object({
+  plan: z.enum(PLAYER_PLANS),
+  planChangedAt: iso.nullable(),
+  trialStartedAt: iso.nullable(),
+  trialDays: z.number(),
+  trialEndsAt: iso.nullable(),
+  daysRemaining: z.number().nullable(),
+  priceEur: z.number(),
+  whatsappIncluded: z.boolean(),
+  /** Tetto giornaliero di token: solo nel piano gratuito. */
+  dailyTokenCap: z.number().nullable(),
+  /** Utilizzo di oggi del tetto AI (solo Free): percentuale intera 0–100, mai i token; `resetsAt` = prossima mezzanotte Europe/Rome. */
+  usage: z.object({ pct: z.number().int().min(0).max(100), reached: z.boolean(), resetsAt: iso }).nullable(),
+  billing: BillingInfoSchema,
+});
+export type PlayerPlanResponse = z.infer<typeof PlayerPlanResponseSchema>;
+
+export const AdminPlayerRowSchema = z.object({
+  id: z.string(),
+  name: z.string().nullable(),
+  email: z.string().nullable(),
+  phoneE164: z.string().nullable(),
+  createdAt: iso,
+  plan: z.enum(PLAYER_PLANS),
+  trialEndsAt: iso.nullable(),
+  planChangedAt: iso.nullable(),
+});
+export type AdminPlayerRow = z.infer<typeof AdminPlayerRowSchema>;
+export const AdminPlayersResponseSchema = z.object({ players: z.array(AdminPlayerRowSchema), total: z.number() });
+export type AdminPlayersResponse = z.infer<typeof AdminPlayersResponseSchema>;
+
 export const ServiceStateResponseSchema = z.object({
   structureId: z.string(),
   serviceState: z.enum(SERVICE_STATES),
@@ -637,6 +677,11 @@ export const ServiceStateResponseSchema = z.object({
   trialStartedAt: iso.nullable(),
   trialDays: z.number(),
   daysRemaining: z.number().nullable(),
+  trialEndsAt: iso.nullable(),
+  /** `expired` dopo un abbonamento pagato («Abbonamento terminato») e non dopo la sola prova («Prova terminata»). */
+  endedAfterPaid: z.boolean(),
+  priceEur: z.number(),
+  billing: BillingInfoSchema,
 });
 export type ServiceStateResponse = z.infer<typeof ServiceStateResponseSchema>;
 
@@ -709,6 +754,11 @@ const adminSettingsLoose = z.object({
   phoneBusyDeferSec: z.number(),
   gestorePushAckSeconds: z.number(),
   usdEurRate: z.number(),
+  playerPlanPriceEur: z.number(),
+  gestorePlanPriceEur: z.number(),
+  playerTrialDays: z.number(),
+  gestoreTrialDays: z.number(),
+  playerFreeDailyTokens: z.number(),
 });
 export const AdminSettingsSchema = z.object({
   settings: adminSettingsLoose,
@@ -941,3 +991,21 @@ export const ReportUseCasesSchema = z.object({
   reconciliation: z.object({ periodMicros: z.number(), periodEvents: z.number(), periodMissingEvents: z.number(), outOfCycleMicros: z.number(), cyclesInPeriodMicros: z.number(), otherCyclesMicros: z.number(), diffMicros: z.number() }),
 });
 export type ReportUseCases = z.infer<typeof ReportUseCasesSchema>;
+
+/** Report per struttura (Trello #115): costi AI dei giocatori e WhatsApp, prenotazioni confermate; i costi mancanti restano fuori dai totali. */
+const ReportStructureCostsShape = {
+  bookings: z.number().int(),
+  playerAiMicros: z.number(),
+  whatsappMessageMicros: z.number(),
+  whatsappTemplateMicros: z.number(),
+  totalMicros: z.number(),
+  /** Eventi senza costo noto, esclusi dai totali. */
+  missingEvents: z.number().int(),
+};
+export const AdminReportStructuresSchema = z.object({
+  filters: z.object({ from: iso, to: iso }),
+  rows: z.array(z.object({ structureId: z.string(), name: z.string(), ...ReportStructureCostsShape })),
+  unattributed: z.object({ structureId: z.null(), name: z.null(), ...ReportStructureCostsShape }),
+  totals: z.object(ReportStructureCostsShape),
+});
+export type AdminReportStructures = z.infer<typeof AdminReportStructuresSchema>;

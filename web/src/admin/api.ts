@@ -11,6 +11,13 @@ import {
   ReportPriceListSchema,
   ReportSessionExplanationSchema,
   ReportSessionsSchema,
+  AdminReportStructuresSchema,
+  AdminPlayersResponseSchema,
+  AdminPlayerRowSchema,
+  type AdminPlayerRow,
+  type AdminPlayersResponse,
+  type AdminReportStructures,
+  type PlayerPlan,
   type AdminSettings,
   type AdminSettingsValues,
   type AdminStructureCreate,
@@ -122,6 +129,7 @@ export interface Availability {
   latestObservations: Array<{ fieldName: string; state: string; source: string; startAt: string; endAt: string; at: string }>;
 }
 
+export type { AdminReportStructures };
 export type ReportPriceList = Infer<typeof ReportPriceListSchema>;
 export type ReportSessions = Infer<typeof ReportSessionsSchema>;
 export type ReportSessionItem = ReportSessions["items"][number];
@@ -189,5 +197,8 @@ export const adminApi = {
 
   reportSessions: (q: ReportSessionsParams) => get<ReportSessions>("/report/sessions", ReportSessionsSchema, q),
   reportSessionExplanation: (id: string) => get<ReportSessionExplanation>(`/report/sessions/${id}/explanation`, ReportSessionExplanationSchema),
+  reportStructures: (q: { from?: string; to?: string; dataMode?: string }) => get<AdminReportStructures>("/report/structures", AdminReportStructuresSchema, q),
+  players: (q: { q?: string; offset?: number }) => get<AdminPlayersResponse>("/players", AdminPlayersResponseSchema, q),
+  setPlayerPlan: (id: string, plan: PlayerPlan) => call<AdminPlayerRow>("PUT", `/players/${id}/plan`, AdminPlayerRowSchema, { plan }),
   reportPriceList: () => get<ReportPriceList>("/report/price-list", ReportPriceListSchema),
 };

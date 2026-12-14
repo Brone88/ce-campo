@@ -9,7 +9,7 @@ import { brand } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { claimEvent } from "../../channels/events";
 import { onInboundText } from "../../channels/inbound";
-import { completeWhatsAppLink, findUserByWhatsApp, normalizeWhatsAppCode } from "../../channels/linking";
+import { completeWhatsAppLink, findUserByWhatsApp, normalizeWhatsAppCode, pendingWhatsAppCodeOwner } from "../../channels/linking";
 import { touchWaInbound } from "../../channels/wa-window";
 import { inConversation, inShortOperation } from "../../channels/ops";
 import { countSessionMessage } from "../../agent/sessions";
@@ -19,7 +19,8 @@ import { checkFieldChoice, checkFieldChoiceRows, ASK_CANCEL_REASON, CONFIRM_BY_R
 import { resolveGestoreConfirmTap, resolveGestoreMoveTap, resolveGestoreOtherTap, resolvePlayerTap, STALE_TAP_TEXT } from "../../channels/template-taps";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
 import { answerTypedField } from "./field-reply";
-import { maintenanceCopy } from "../../agent/copy";
+import { maintenanceCopy, planCopy } from "../../agent/copy";
+import { planBlockText, whatsappExcluded } from "../../domain/plans";
 import { domainCommands, type Actor, type NeedsField } from "../../domain/commands";
 import { isMaintenance } from "../../domain/maintenance";
 import { recordWhatsAppInbound, sendWhatsAppButtons, sendWhatsAppList, sendWhatsAppText, whatsappFromNumber } from "../../metering/providers/telnyx";
@@ -255,6 +256,12 @@ async function processMessage(message: WaMessage): Promise<void> {
   if (text && normalizeWhatsAppCode(text)) {
     await inShortOperation({ type: "linking", channel: "whatsapp" }, async () => {
       await recordWhatsAppInbound(messageId, "session");
+      // piano senza WhatsApp (Trello #115): il numero non si collega
+      const owner = await pendingWhatsAppCodeOwner(text);
+      if (owner && (await whatsappExcluded(owner))) {
+        await sendWhatsAppText(from, planCopy().waLinkExcluded);
+        return { ok: false as const, reason: "invalid" as const };
+      }
       const r = await completeWhatsAppLink(text, from);
       await sendWhatsAppText(from, (LINK_REPLY[r.ok ? "ok" : r.reason === "invalid_or_expired" ? "invalid" : r.reason] ?? LINK_REPLY.invalid!)());
       return r;
@@ -286,6 +293,12 @@ async function processMessage(message: WaMessage): Promise<void> {
     // manutenzione del ruolo (Trello #130): prima di tocchi, campo scritto e agente, testo fisso
     if (isMaintenance(role)) {
       if (text || buttonId) await sendWhatsAppText(from, maintenanceCopy().chat[role]);
+      return;
+    }
+    // piano senza WhatsApp o servizio sospeso (Trello #115): testo fisso, senza agente, tocchi compresi
+    const planBlock = await planBlockText(userId, role);
+    if (planBlock) {
+      if (text || buttonId) await sendWhatsAppText(from, planBlock);
       return;
     }
     if (buttonId) {

@@ -1,0 +1,46 @@
+.meter > * + * {
+  margin-top: var(--space-2);
+}
+
+/* Stato al limite: il riempimento sta solo sul contenitore, tutto il resto resta trasparente. */
+.meter[data-state="reached"] {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-conflict-bg);
+}
+
+.eyebrow {
+  color: var(--color-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+}
+
+.line {
+  color: var(--color-muted);
+  font-size: var(--font-size-sm);
+}
+
+.bar {
+  display: block;
+  width: 100%;
+  height: var(--space-2);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-rule);
+  appearance: none;
+}
+
+.bar::-webkit-progress-bar {
+  background: transparent;
+}
+
+.bar::-webkit-progress-value {
+  background: var(--color-primary);
+}
+
+.bar::-moz-progress-bar {
+  background: var(--color-primary);
+}

@@ -78,6 +78,12 @@ export function AdminLayout({ children }: { children: ReactNode }) {
             </span>
             {t("adm.nav.structures")}
           </NavLink>
+          <NavLink to="/admin/giocatori" className={link}>
+            <span className={styles.linkIcon}>
+              <Icon name="account" />
+            </span>
+            {t("adm.nav.players")}
+          </NavLink>
           <NavLink to="/admin/report" className={link}>
             <span className={styles.linkIcon}>
               <Icon name="chart" />

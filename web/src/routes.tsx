@@ -12,6 +12,7 @@ import { Account } from "./pages/player/Account";
 import { Position } from "./pages/player/Position";
 import { Prefs } from "./pages/player/Prefs";
 import { Channels } from "./pages/player/Channels";
+import { Plan } from "./pages/player/Plan";
 import { Login } from "./pages/player/Login";
 import { Recover } from "./pages/player/Recover";
 import { UnlessMaintenance } from "./core/maintenance";
@@ -42,6 +43,7 @@ const AdminLogin = lazyAdmin(() => import("./pages/admin/AdminLogin"), "AdminLog
 const AdminStructures = lazyAdmin(() => import("./pages/admin/AdminStructures"), "AdminStructures");
 const AdminWizard = lazyAdmin(() => import("./pages/admin/AdminWizard"), "AdminWizard");
 const AdminStructure = lazyAdmin(() => import("./pages/admin/AdminStructure"), "AdminStructure");
+const AdminPlayers = lazyAdmin(() => import("./pages/admin/AdminPlayers"), "AdminPlayers");
 const AdminReport = lazyAdmin(() => import("./pages/admin/AdminReport"), "AdminReport");
 const AdminSettings = lazyAdmin(() => import("./pages/admin/AdminSettings"), "AdminSettings");
 // <<< admin
@@ -76,6 +78,7 @@ export const routes: AppRoute[] = [
   { path: "/storico/:bookingId/sposta", element: <MoveRequest />, access: "player" },
   { path: "/account", element: <Account />, access: "player" },
   { path: "/account/canali", element: <Channels />, access: "player" },
+  { path: "/account/piano", element: <Plan />, access: "player" },
   { path: "/account/preferenze", element: <Prefs />, access: "player" },
   { path: "/account/posizione", element: <Position />, access: "player" },
   { path: "/accedi", element: <Login />, access: "guest" },
@@ -113,6 +116,7 @@ export const routes: AppRoute[] = [
   { path: "/admin", element: <AdminStructures /> },
   { path: "/admin/strutture/nuova", element: <AdminWizard /> },
   { path: "/admin/strutture/:id", element: <AdminStructure /> },
+  { path: "/admin/giocatori", element: <AdminPlayers /> },
   { path: "/admin/report", element: <AdminReport /> },
   { path: "/admin/impostazioni", element: <AdminSettings /> },
   // <<< admin

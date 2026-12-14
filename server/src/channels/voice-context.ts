@@ -9,6 +9,8 @@ export interface VoiceContext {
   outboxId?: string;
   /** Chiamata in ingresso durante la manutenzione dei gestori (Trello #130): si dice il testo fisso e si chiude, senza assistente. */
   maintenance?: boolean;
+  /** Servizio del gestore scaduto (Trello #115): come la manutenzione, testo fisso e si chiude. */
+  expired?: boolean;
   kind?: string;
   variables?: Record<string, string>;
   direction?: "incoming" | "outgoing";

@@ -822,7 +822,7 @@ describe("fasce di chiamata", () => {
 });
 
 describe("abbonamento (nessun contatore consumi, D19)", () => {
-  const serviceState = { structureId: uuid(2), serviceState: "trial", changedAt: null, trialStartedAt: null, trialDays: 30, daysRemaining: 24 };
+  const serviceState = { structureId: uuid(2), serviceState: "trial", changedAt: null, trialStartedAt: null, trialDays: 30, trialEndsAt: "2027-01-12T10:00:00.000Z", endedAfterPaid: false, priceEur: 9.99, billing: { available: false, subscription: null }, daysRemaining: 24 };
   const handler: Handler = (url) => {
     if (url.includes("/api/me")) return me("gestore");
     if (url.includes("/api/gestore/service-state")) return serviceState;
@@ -845,6 +845,60 @@ describe("abbonamento (nessun contatore consumi, D19)", () => {
     expect(screen.getAllByText("Torna all’account")).toHaveLength(1);
   });
 
+  const sub = (over: Record<string, unknown>): Handler => (url) => {
+    if (url.includes("/api/me")) return me("gestore");
+    if (url.includes("/api/gestore/service-state")) return { ...serviceState, ...over };
+    return undefined;
+  };
+  const active = { serviceState: "active", daysRemaining: null, billing: { available: true, subscription: { status: "active", currentPeriodEnd: "2027-02-12T10:00:00.000Z", cancelAtPeriodEnd: false } } };
+
+  test("in prova: corpo con giorni e data, comprende, prezzo; «Attiva l’abbonamento» disattivato con la nota dei pagamenti non attivi", async () => {
+    stubFetch(handler);
+    renderApp(<GestoreSubscription />);
+    expect(await screen.findByText(/La prova dura 30 giorni e finisce il 12 gennaio\./)).toBeInTheDocument();
+    expect(screen.getByText("Un solo piano, con tutto: app, WhatsApp, Telegram e telefono.")).toBeInTheDocument();
+    expect(screen.getByText(/al mese, IVA inclusa/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Attiva l’abbonamento" })).toBeDisabled();
+    expect(screen.getByText("I pagamenti non sono ancora attivi. Riprova più avanti.")).toBeInTheDocument();
+  });
+
+  test("attivo: rinnovo con data e prezzo, «Gestisci pagamento e ricevute» abilitato con Stripe configurato", async () => {
+    stubFetch(sub(active));
+    renderApp(<GestoreSubscription />);
+    expect(await screen.findByText(/Si rinnova il 12 febbraio a .* al mese\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Gestisci pagamento e ricevute" })).toBeEnabled();
+  });
+
+  test("attivo senza abbonamento: nessuna riga di rinnovo", async () => {
+    stubFetch(sub({ ...active, billing: { available: true, subscription: null } }));
+    renderApp(<GestoreSubscription />);
+    expect(await screen.findByRole("button", { name: "Gestisci pagamento e ricevute" })).toBeInTheDocument();
+    expect(screen.queryByText(/Si rinnova/)).toBeNull();
+  });
+
+  test("disdetto: badge «Attivo fino al…» e «Riattiva il rinnovo»; pagamento non riuscito: nota in cima e «Aggiorna il pagamento»", async () => {
+    stubFetch(sub({ ...active, billing: { available: true, subscription: { status: "active", currentPeriodEnd: "2027-02-12T10:00:00.000Z", cancelAtPeriodEnd: true } } }));
+    const { unmount } = renderApp(<GestoreSubscription />);
+    expect(await screen.findByText("Attivo fino al 12 febbraio")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Riattiva il rinnovo" })).toBeEnabled();
+    unmount();
+    stubFetch(sub({ ...active, billing: { available: true, subscription: { status: "past_due", currentPeriodEnd: "2027-02-12T10:00:00.000Z", cancelAtPeriodEnd: false } } }));
+    renderApp(<GestoreSubscription />);
+    expect(await screen.findByText(/Non siamo riusciti ad addebitare il rinnovo\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Aggiorna il pagamento" })).toBeEnabled();
+  });
+
+  test("terminato dopo un abbonamento pagato: badge «Abbonamento terminato»; dopo la sola prova «Prova terminata»", async () => {
+    stubFetch(sub({ serviceState: "expired", daysRemaining: null, endedAfterPaid: true }));
+    const { unmount } = renderApp(<GestoreSubscription />);
+    expect(await screen.findByText("Abbonamento terminato")).toBeInTheDocument();
+    expect(screen.getByText("Le prenotazioni esistenti restano valide. Storico e report restano consultabili.")).toBeInTheDocument();
+    unmount();
+    stubFetch(sub({ serviceState: "expired", daysRemaining: null }));
+    renderApp(<GestoreSubscription />);
+    expect(await screen.findByText("Prova terminata")).toBeInTheDocument();
+  });
+
   test("nessun selettore di stato: lo stato non si cambia dalla pagina", async () => {
     stubFetch(handler);
     renderApp(<GestoreSubscription />);
@@ -857,29 +911,38 @@ describe("abbonamento (nessun contatore consumi, D19)", () => {
 describe("home: avviso di prova", () => {
   const home = (serviceState: string, daysRemaining: number | null): Handler => (url) => {
     if (url.includes("/api/me")) return me("gestore");
-    if (url.includes("/api/gestore/service-state")) return { structureId: uuid(2), serviceState, changedAt: null, trialStartedAt: null, trialDays: 30, daysRemaining };
+    if (url.includes("/api/gestore/service-state")) return { structureId: uuid(2), serviceState, changedAt: null, trialStartedAt: null, trialDays: 30, trialEndsAt: "2027-01-12T10:00:00.000Z", endedAfterPaid: false, priceEur: 9.99, billing: { available: false, subscription: null }, daysRemaining };
     if (url.includes("/api/gestore/checks")) return { checks: [] };
     if (url.includes("/api/gestore/bookings")) return { bookings: [] };
     if (url.includes("/api/chat/history")) return { messages: [], nextBefore: null };
     return undefined;
   };
 
-  test("in prova: eyebrow, barra dei giorni trascorsi e giorni rimanenti, senza link né bottoni", async () => {
+  test("in prova: eyebrow, barra dei giorni trascorsi e giorni rimanenti, link all'abbonamento", async () => {
     stubFetch(home("trial", 24));
     renderApp(<GestoreHome />);
-    expect(await screen.findByText("24 giorni rimanenti · esempio")).toBeInTheDocument();
+    expect(await screen.findByText("24 giorni rimanenti")).toBeInTheDocument();
     expect(screen.getByText("Prova gratuita · AgenteProva")).toBeInTheDocument();
     const bar = screen.getByLabelText("Tempo di prova trascorso");
     expect(bar).toHaveAttribute("max", "30");
     expect(bar).toHaveAttribute("value", "6");
+    expect(screen.getByRole("link", { name: "Attiva l’abbonamento" })).toHaveAttribute("href", "/gestore/account/abbonamento");
     expect(screen.queryByText("Account gestore ↗")).toBeNull();
     expect(screen.queryByText(/Configura/)).toBeNull();
+  });
+
+  test("scaduta: una riga e il link, senza barra; pagamento non riuscito: riga e «Aggiorna il pagamento»", async () => {
+    stubFetch(home("expired", null));
+    renderApp(<GestoreHome />);
+    expect(await screen.findByText(/Le nuove operazioni .* sono sospese\./)).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByRole("link", { name: "Attiva l’abbonamento" })).toHaveAttribute("href", "/gestore/account/abbonamento");
   });
 
   test("in scadenza: eyebrow «Prova in scadenza»", async () => {
     stubFetch(home("ending", 2));
     renderApp(<GestoreHome />);
-    expect(await screen.findByText("2 giorni rimanenti · esempio")).toBeInTheDocument();
+    expect(await screen.findByText("2 giorni rimanenti")).toBeInTheDocument();
     expect(screen.getByText("Prova in scadenza · AgenteProva")).toBeInTheDocument();
   });
 
@@ -914,7 +977,7 @@ describe("home: stato vuoto della chat", () => {
     if (custom !== undefined) return custom;
     if (url.includes("/api/me")) return me("gestore");
     if (url.includes("/api/chat/history")) return { messages: history, nextBefore: null };
-    if (url.includes("/api/gestore/service-state")) return { structureId: uuid(2), serviceState: "active", changedAt: null, trialStartedAt: null, trialDays: 30, daysRemaining: null };
+    if (url.includes("/api/gestore/service-state")) return { structureId: uuid(2), serviceState: "active", changedAt: null, trialStartedAt: null, trialDays: 30, trialEndsAt: "2027-01-12T10:00:00.000Z", endedAfterPaid: false, priceEur: 9.99, billing: { available: false, subscription: null }, daysRemaining: null };
     if (url.includes("/api/gestore/checks")) return { checks: [] };
     return undefined;
   };
@@ -932,7 +995,7 @@ describe("home: stato vuoto della chat", () => {
     const fetchMock = stubFetch(
       handler([], (url) => {
         if (url.includes("/api/chat/history")) return new Promise<Response>(() => {});
-        if (url.includes("/api/gestore/service-state")) return { structureId: uuid(2), serviceState: "trial", changedAt: null, trialStartedAt: null, trialDays: 30, daysRemaining: 24 };
+        if (url.includes("/api/gestore/service-state")) return { structureId: uuid(2), serviceState: "trial", changedAt: null, trialStartedAt: null, trialDays: 30, trialEndsAt: "2027-01-12T10:00:00.000Z", endedAfterPaid: false, priceEur: 9.99, billing: { available: false, subscription: null }, daysRemaining: 24 };
         return undefined;
       }),
     );

@@ -109,10 +109,13 @@ import {
   StructureProfilesResponseSchema,
   SearchResponseSchema,
   ServiceStateResponseSchema,
+  PlayerPlanResponseSchema,
+  AdminPlayerRowSchema,
+  AdminPlayersResponseSchema,
   TelegramLinkStartSchema,
   WhatsAppLinkStartSchema,
 } from "./api-responses";
-import { MaintenanceStatusSchema, PrefsSchema } from "./api-requests";
+import { AdminPlayerPlanUpdateSchema, MaintenanceStatusSchema, PrefsSchema } from "./api-requests";
 import { AppConfigSchema, type AppConfig } from "./schemas";
 import type { ServiceStateResponse } from "./api-responses";
 
@@ -199,6 +202,8 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
 
   const me = {
     get: () => get("/api/me", MeResponseSchema),
+    /** Piano del giocatore (Trello #115). */
+    plan: () => get("/api/me/plan", PlayerPlanResponseSchema),
     prefs: () => get("/api/me/prefs", PrefsSchema),
     savePrefs: (b: Prefs) => put("/api/me/prefs", PrefsSchema, b),
     profiles: {
@@ -328,6 +333,8 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     updateStructure: (id: string, b: AdminStructurePatch) => patch(`/admin/api/structures/${id}`, ADMIN_STRUCTURE_WRITE, b),
     /** UC22: solo l'admin cambia lo stato dell'abbonamento (setup, trial, ending, active, expired). */
     setServiceState: (id: string, serviceState: ServiceStateResponse["serviceState"]) => put(`/admin/api/structures/${id}/service-state`, ADMIN_STRUCTURE_WRITE.pick({ structure: true }), { serviceState }),
+    players: (q: { q?: string; offset?: number } = {}) => get("/admin/api/players", AdminPlayersResponseSchema, q),
+    setPlayerPlan: (id: string, b: z.infer<typeof AdminPlayerPlanUpdateSchema>) => put(`/admin/api/players/${id}/plan`, AdminPlayerRowSchema, b),
     reportSummary: (q: ReportQuery = {}) => get("/admin/api/report/summary", ReportSummarySchema, q),
     reportOperations: (q: ReportQuery & { cursor?: string; limit?: number } = {}) => get("/admin/api/report/operations", ReportOperationsSchema, q),
     reportOperation: (id: string) => get(`/admin/api/report/operations/${id}`, ReportOperationDetailSchema),

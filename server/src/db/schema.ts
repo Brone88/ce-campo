@@ -35,6 +35,7 @@ import {
   OPERATION_OUTCOMES,
   OPERATION_TYPES,
   OPTION_STATES,
+  PLAYER_PLANS,
   SEARCH_MODES,
   SEARCH_STATUSES,
   SERVICE_STATES,
@@ -81,12 +82,20 @@ export const users = pgTable(
     termsVersion: text("terms_version"),
     /** Richiesta di eliminazione account: scade qui (periodo di grazia); null = nessuna richiesta. */
     deletionDueAt: ts("deletion_due_at"),
+    /** Piano del giocatore (Trello #115): prova -> gratuito alla scadenza, a pagamento con l'abbonamento. */
+    playerPlan: text("player_plan", { enum: PLAYER_PLANS }).notNull().default("trial"),
+    /** Inizio della prova del giocatore; null per gestore e admin. */
+    playerTrialStartedAt: ts("player_trial_started_at"),
+    /** Fine della prova, fissata all'inizio (start + giorni di allora): cambiare l'impostazione non muove le prove in corso. */
+    playerTrialEndsAt: ts("player_trial_ends_at"),
+    playerPlanChangedAt: ts("player_plan_changed_at"),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex("users_email_uq").on(t.email),
     uniqueIndex("users_identity_hash_uq").on(t.identityHash),
     check("users_email_lower", sql`${t.email} = lower(${t.email})`),
+    check("users_player_plan_valid", sql`${t.playerPlan} in ('trial','free','paid')`),
   ],
 );
 
@@ -253,6 +262,8 @@ export const structures = pgTable(
     serviceState: text("service_state", { enum: SERVICE_STATES }).notNull().default("setup"),
     serviceStateChangedAt: ts("service_state_changed_at"),
     trialStartedAt: ts("trial_started_at"),
+    /** Fine della prova, fissata all'inizio. */
+    trialEndsAt: ts("trial_ends_at"),
     managerUserId: uuid("manager_user_id").references(() => users.id, { onDelete: "set null" }),
     contactName: text("contact_name"),
     contactPhoneE164: text("contact_phone_e164"),

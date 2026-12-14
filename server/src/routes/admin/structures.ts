@@ -23,6 +23,7 @@ import { resolvePreferredChannel } from "../../domain/channels";
 import { completeAccountDeletion, deleteUserAccount, type DeletedAccount } from "../../domain/account";
 import { createField, patchField } from "../../domain/field-write";
 import { lockFields, runTx } from "../../domain/tx";
+import { gestoreTrialEnd } from "../../domain/plans";
 import { deleteFieldPhoto, putFieldPhoto } from "../../http/field-photo";
 import { photoUrlOf, removePhotos } from "../../storage/field-photos";
 import { getCalendar, localToUtc, parseYMD, addDays } from "../../domain";
@@ -377,7 +378,10 @@ export function adminStructuresRouter(opts: AppOptions): Router {
     const id = idParam(req);
     const b = parse(ServiceStateSchema.pick({ serviceState: true }), req.body);
     const before = await loadStructure(id);
-    const u = await updateStructure(id, { serviceState: b.serviceState, serviceStateChangedAt: new Date(), ...(b.serviceState === "trial" && !before.trialStartedAt ? { trialStartedAt: new Date() } : {}) });
+    const now = new Date();
+    // la prova (ri)parte quando si entra in `trial` da un altro stato: durata fissata ora, altrimenti scadrebbe di nuovo al giro successivo
+    const restart = b.serviceState === "trial" && (before.serviceState !== "trial" || !before.trialStartedAt);
+    const u = await updateStructure(id, { serviceState: b.serviceState, serviceStateChangedAt: now, ...(restart ? { trialStartedAt: now, trialEndsAt: gestoreTrialEnd(now) } : {}) });
     res.json({ structure: structureJson(u) });
   });
 

@@ -34,13 +34,18 @@ export interface ResolveInput {
     externalUserId: string | null;
   }[];
   structure?: { preferredChannel: "whatsapp" | "telegram" | "email" | null; contactPhoneE164: string | null } | null;
+  /** Il piano del giocatore non comprende WhatsApp (Trello #115): il canale non si risolve mai. */
+  noWhatsApp?: boolean;
 }
+
+const noWhatsAppOf = (u: { role: string; playerPlan: string }) => u.role === "player" && u.playerPlan === "free";
 
 type MessageProvider = "telegram" | "whatsapp" | "email";
 
 /** Indirizzo verificato del destinatario su un canale messaggio, o null (link non attivo / email non verificata). */
 function addressOf(i: ResolveInput, provider: MessageProvider): string | null {
   const active = i.links.filter((l) => l.status === "active");
+  if (provider === "whatsapp" && i.noWhatsApp) return null;
   if (provider === "email") {
     const link = active.find((l) => l.provider === "email");
     return link && i.user.emailVerifiedAt ? i.user.email : null;
@@ -138,6 +143,7 @@ export async function resolvePreferredChannel(
       user: u,
       links: links.filter((l) => l.userId === u.id),
       structure: role === "gestore" ? structure : null,
+      noWhatsApp: noWhatsAppOf(u),
     });
     const r: ResolvedTarget = { ...picked, userId: u.id, role };
     first ??= r;
@@ -166,7 +172,7 @@ export async function fallbackChannelsFor(
     if (s) structure = { preferredChannel: s.preferredChannel ?? null, contactPhoneE164: s.contactPhoneE164 ?? null };
   }
   const role = u.role === "gestore" ? "gestore" : "player";
-  return fallbackChannels({ role, user: u, links, structure: role === "gestore" ? structure : null }, exclude);
+  return fallbackChannels({ role, user: u, links, structure: role === "gestore" ? structure : null, noWhatsApp: noWhatsAppOf(u) }, exclude);
 }
 
 /** Gli account che gestiscono la struttura: il manager e i membri, senza doppioni (destinatari delle push e delle conferme di ricezione). */

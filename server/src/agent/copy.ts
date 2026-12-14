@@ -5,7 +5,7 @@
  * Narrazioni: «Segnalazione registrata», «Da verificare: …» e i testi fissi di `text`: TODO(copy) da rivedere.
  */
 import { FOOTBALL_TYPES } from "@cecampo/shared";
-import { brand as runtimeBrand } from "../config/env";
+import { brand as runtimeBrand, env } from "../config/env";
 import type { ClosureRun } from "../domain/closure";
 import { dayLabelY, hhmm, slotLabel } from "./format";
 import { ASK_CANCEL_REASON, CONFLICT_CANCELLED, declineProposal, retryProposal } from "../channels/templates";
@@ -204,6 +204,39 @@ export const maintenanceCopy = (b: Pick<AgentBrand, "serviceName"> = runtimeBran
   },
   voice: `${b.serviceName} è in manutenzione. Richiama tra poco. Grazie.`,
 });
+
+/** Piani (Trello #115): testi fissi dei canali, senza agente, e avvisi di fine prova. */
+export const planCopy = (b: Pick<AgentBrand, "serviceName" | "delAgent"> = runtimeBrand) => {
+  const base = env.WEB_BASE_URL.replace(/\/$/, "");
+  const planUrl = `${base}/account/piano`;
+  const channelsUrl = `${base}/account/canali`;
+  const subscriptionUrl = `${base}/gestore/account/abbonamento`;
+  const moved = (to: "telegram" | "pwa") => `D'ora in poi ti scrivo ${to === "telegram" ? "su Telegram" : "nell'app"} al posto di WhatsApp.`;
+  /** `moved`: il nuovo canale principale, se WhatsApp lo era. */
+  const playerTrialEnded = (movedTo?: "telegram" | "pwa" | null) => ({
+    title: "Prova terminata",
+    text: `La tua prova gratuita è terminata: da oggi sei sul piano Free.${movedTo ? ` ${moved(movedTo)}` : ""} Le tue prenotazioni restano valide. Per riavere WhatsApp e non avere limiti passa al piano Completo: ${planUrl}`,
+  });
+  return {
+    waExcluded: `Il tuo piano non comprende WhatsApp, quindi qui non posso risponderti. Le tue prenotazioni restano valide. Continua su Telegram o nell'app: ${channelsUrl}\nPer riavere WhatsApp passa al piano Completo: ${planUrl}`,
+    waLinkExcluded: `WhatsApp fa parte del piano Completo: per ora non posso collegare questo numero. Puoi attivarlo qui: ${planUrl}`,
+    dailyCap: `Per oggi hai raggiunto il limite di messaggi del piano Free. Riprova domani, oppure passa al piano Completo per non avere limiti: ${planUrl}`,
+    playerTrialEnded,
+    gestoreTrialEnding: (serviceName: string, n: number) => ({
+      title: "Prova in scadenza",
+      text: `La prova di ${serviceName} finisce tra ${n} ${n === 1 ? "giorno" : "giorni"}. Per non sospendere le nuove operazioni ${b.delAgent} attiva l'abbonamento: ${subscriptionUrl}`,
+      pushText: `Finisce tra ${n} ${n === 1 ? "giorno" : "giorni"}. Attiva l'abbonamento per non sospendere il servizio.`,
+    }),
+    gestoreTrialExpired: (serviceName: string) => ({
+      title: "Prova terminata",
+      text: `La prova di ${serviceName} è terminata: le nuove operazioni ${b.delAgent} sono sospese. Le prenotazioni esistenti restano valide. Per ripartire attiva l'abbonamento: ${subscriptionUrl}`,
+      pushText: `Le nuove operazioni ${b.delAgent} sono sospese.`,
+    }),
+    playerTrialEndedPush: "Da oggi sei sul piano Free. Le tue prenotazioni restano valide.",
+    gestoreExpiredChat: `Il servizio è sospeso: per ora non posso registrare risposte o variazioni. Le prenotazioni esistenti restano valide. Per ripartire attiva l'abbonamento: ${subscriptionUrl}`,
+    gestoreExpiredVoice: "Il servizio è sospeso. Per ripartire attiva l'abbonamento dal portale. Grazie.",
+  };
+};
 
 export function copy(b: AgentBrand = runtimeBrand) {
   const { agentName, agentNameMid, conAgent, serviceName } = b;

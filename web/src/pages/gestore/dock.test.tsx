@@ -90,7 +90,7 @@ function stubApi(opts: { phone?: boolean; history?: ReturnType<typeof msg>[]; se
     }
     if (url.includes("/api/gestore/service-state")) {
       state.serviceCalls++;
-      return json({ structureId: uuid(2), serviceState: opts.service?.state ?? "active", changedAt: null, trialStartedAt: null, trialDays: 30, daysRemaining: opts.service?.days ?? null });
+      return json({ structureId: uuid(2), serviceState: opts.service?.state ?? "active", changedAt: null, trialStartedAt: null, trialDays: 30, trialEndsAt: "2027-01-12T10:00:00.000Z", endedAfterPaid: false, priceEur: 9.99, billing: { available: false, subscription: null }, daysRemaining: opts.service?.days ?? null });
     }
     if (url.includes("/api/gestore/channels")) {
       return json({ channels: [{ provider: "telegram", linked: true, isPrimary: false, linkedAt: "2026-11-01T10:00:00.000Z", available: true }], primary: "phone", phone: { verified: true, isPrimary: true }, contactPhone: null, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } });

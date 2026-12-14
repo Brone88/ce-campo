@@ -57,3 +57,7 @@ export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; ln
   const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2;
   return 6371 * 2 * Math.asin(Math.sqrt(h));
 }
+
+const eurFmt = new Intl.NumberFormat(LOCALE, { style: "currency", currency: "EUR" });
+/** «4,99 €» */
+export const priceOf = (eur: number): string => eurFmt.format(eur);

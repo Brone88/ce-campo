@@ -10,8 +10,9 @@
  *   player.conflict / gestore.conflict_ack: bookingId, code, reason
  */
 import type { NotificationKind } from "../domain/ports";
-import { brand as defaultBrand } from "../config/env";
+import { brand as defaultBrand, env } from "../config/env";
 import { euro } from "../agent/format";
+import { planCopy } from "../agent/copy";
 
 type Brand = typeof defaultBrand;
 type Payload = Record<string, unknown>;
@@ -37,7 +38,7 @@ export interface Rendered {
 }
 
 export interface WaTemplate {
-  key: "check" | "notice" | "booked" | "option" | "optionAlternative" | "conflict" | "conflictCancelled" | "conflictCancelledRetry" | "exhausted" | "note" | "cancelled" | "moveRequest" | "moveRequestPlayer" | "moveRequestPlayerCancel" | "moveResult";
+  key: "check" | "notice" | "booked" | "option" | "optionAlternative" | "conflict" | "conflictCancelled" | "conflictCancelledRetry" | "exhausted" | "note" | "cancelled" | "moveRequest" | "moveRequestPlayer" | "moveRequestPlayerCancel" | "moveResult" | "trialEnded";
   bodyParams: string[];
   quickReplies: string[];
 }
@@ -775,6 +776,28 @@ export function renderNotification(kind: NotificationKind, p: Payload, b: Brand 
         // template `esito_spostamento` (Utility, senza bottoni): codice, esito, campo, orario della prenotazione
         waTemplate: { key: "moveResult", bodyParams: [code, esito, place, slot].map(param), quickReplies: [] },
       };
+    }
+    case "player.trial_ended": {
+      const movedTo = p.movedFromWhatsApp === true ? (p.newPrimary === "telegram" ? "telegram" : "pwa") : null;
+      const r = planCopy(b).playerTrialEnded(movedTo);
+      // template `player_trial_ended` (Utility, senza bottoni): nome, servizio, nuovo canale («su Telegram» / «nell'app»), link al piano
+      const via = movedTo === "telegram" ? "su Telegram" : "nell'app";
+      const planUrl = `${env.WEB_BASE_URL.replace(/\/$/, "")}/account/piano`;
+      return {
+        title: r.title,
+        text: r.text,
+        buttons: [],
+        voiceVariables: {},
+        waTemplate: { key: "trialEnded", bodyParams: [str(p.firstName), b.serviceName, via, planUrl].map(param), quickReplies: [] },
+      };
+    }
+    case "gestore.trial_ending": {
+      const r = planCopy(b).gestoreTrialEnding(b.serviceName, typeof p.daysLeft === "number" ? p.daysLeft : 3);
+      return { title: r.title, text: r.text, buttons: [], voiceVariables: {} };
+    }
+    case "gestore.trial_expired": {
+      const r = planCopy(b).gestoreTrialExpired(b.serviceName);
+      return { title: r.title, text: r.text, buttons: [], voiceVariables: {} };
     }
     case "gestore.conflict_ack":
       return {

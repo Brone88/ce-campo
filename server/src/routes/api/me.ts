@@ -22,6 +22,7 @@ import { setPlayerHome } from "../../domain/prefs";
 import { inShortOperation } from "../../channels/ops";
 import { isDeviceStale } from "../../channels/push-ack";
 import { domainConfig } from "../../domain/config";
+import { playerPlanView, whatsappExcluded } from "../../domain/plans";
 import { requireUser } from "../../http/auth";
 import { buildChannels, buildMe, setPrimaryChannel } from "../../http/me";
 import type { AppOptions } from "../../http/options";
@@ -106,6 +107,14 @@ export function meRouter(opts: AppOptions): Router {
   });
 
   /* ───────── Preferenze (UC29) ───────── */
+
+  /** Piano del giocatore (Trello #115). */
+  r.get("/plan", async (req, res) => {
+    const [u] = await db.select().from(users).where(eq(users.id, requireUserId(req)));
+    if (!u) throw httpError(401, "unauthenticated");
+    if (u.role !== "player") throw httpError(403, "forbidden");
+    res.json(await playerPlanView(u));
+  });
 
   r.get("/prefs", async (req, res) => {
     const [p] = await db.select().from(playerPrefs).where(eq(playerPrefs.userId, requireUserId(req)));
@@ -232,6 +241,7 @@ export function meRouter(opts: AppOptions): Router {
   /* WhatsApp: codice DM-WA-... inviato al numero business; il link si crea sul webhook firmato. */
   r.post("/channels/whatsapp/link", linkLimit, async (req, res) => {
     const userId = requireUserId(req);
+    if (await whatsappExcluded(userId)) throw httpError(403, "plan_required");
     if (await findActiveLink(userId, "whatsapp")) throw httpError(409, "already_linked");
     const out = await inShortOperation({ type: "linking", userId, actorRole: "player", channel: "pwa" }, () => createWhatsAppLinkRequest(userId));
     res.status(201).json({ code: out.code, linkUrl: out.linkUrl, expiresAt: out.expiresAt.toISOString() });

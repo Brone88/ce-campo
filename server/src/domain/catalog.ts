@@ -1,5 +1,5 @@
 /** Catalog and eligibility: the player's filtered, ordered list (docs/01 §2.1, UC29). */
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { db, schema } from "../db/client";
 
 const { fields, structures } = schema;
@@ -50,7 +50,7 @@ export function haversineKm(a: { lat: number; lng: number }, b: { lat: number; l
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-/** Active fields of active structures. */
+/** Active fields of active structures; a structure whose service expired (Trello #115) takes no new searches. */
 export async function loadCatalog(): Promise<CatalogField[]> {
   const rows = await db
     .select({
@@ -67,7 +67,10 @@ export async function loadCatalog(): Promise<CatalogField[]> {
     .from(fields)
     .innerJoin(structures, eq(structures.id, fields.structureId))
     .where(eq(fields.status, "active"));
-  const active = await db.select({ id: structures.id }).from(structures).where(eq(structures.status, "active"));
+  const active = await db
+    .select({ id: structures.id })
+    .from(structures)
+    .where(and(eq(structures.status, "active"), ne(structures.serviceState, "expired")));
   const ok = new Set(active.map((s) => s.id));
   return rows.filter((r) => ok.has(r.structureId));
 }

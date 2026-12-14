@@ -2,6 +2,7 @@
 import { Router, type Express, type RequestHandler } from "express";
 import type { AppOptions } from "../../http/options";
 import { adminAuthRouter, adminConfigured, adminError } from "./auth";
+import { adminPlayersRouter } from "./players";
 import { adminReportRouter } from "./report";
 import { adminSettingsRouter } from "./settings";
 import { adminStructuresRouter } from "./structures";
@@ -18,6 +19,7 @@ export function mountAdmin(app: Express, opts: AppOptions): Router {
   r.use("/auth", adminAuthRouter(opts));
   r.use(adminGuard);
   r.use(adminStructuresRouter(opts));
+  r.use(adminPlayersRouter());
   r.use(adminReportRouter());
   r.use(adminSettingsRouter());
   app.use("/admin/api", r);

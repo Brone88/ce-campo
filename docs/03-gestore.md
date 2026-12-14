@@ -200,18 +200,21 @@ Per un'occupazione o una chiusura che si ripete («ogni sabato dalle 18:00 alle 
 4 bis. **Annullamento del giocatore:** da `CONFLICT_REPORTED` il giocatore può annullare anche con il pulsante «Annulla la prenotazione» della pagina di dettaglio o {conAgent} (D26): il conflitto si chiude `declined` e la prenotazione `CANCELLED` con `cancelled_by = player`, `cancel_reason = player`. Come un rifiuto, **il gestore non riceve `gestore.booking_cancelled`** (la sospensione l'ha decisa lui) e lo slot non si riapre; il calendario si aggiorna comunque (`calendar.updated`, `booking.updated`).
 5. Nessuna cancellazione silenziosa: il giocatore riceve sempre «Prenotazione annullata» con il motivo. Per le **righe `CONFLICT_REPORTED` esistenti** vale ancora l'unica eccezione: senza risposta, all'orario della partita la prenotazione si annulla da sola; con 0 alternative si chiudevano subito. Le nuove segnalazioni non entrano più in quello stato.
 
-## 8. Prova e abbonamento (UC22, simulati) — decisione D1
+## 8. Prova e abbonamento (UC22; pagamento simulato fino a #116) — decisioni D1, D61
 
 | Stato | Badge | Azione principale |
 |---|---|---|
 | `setup` | «Configura {agentName}» | «Attiva la prova · demo» |
-| `trial` | «Prova gratuita» + «N giorni rimanenti» | «Gestisci abbonamento» |
+| `trial` | «Prova gratuita» + «N giorni rimanenti» | «Attiva l'abbonamento» |
 | `ending` | «Prova in scadenza» | «Continua con un abbonamento» |
 | `active` | «Abbonamento attivo» | «Gestisci abbonamento» |
 | `expired` | «Prova terminata» | «Attiva l'abbonamento» |
 
-- Con `expired`, le nuove operazioni di {agentName} sono sospese. Booking, storico e segnalazioni restano disponibili.
-- Nessun pagamento reale. Lo stato dell'abbonamento lo cambia solo l'admin dalla scheda struttura.
+- I **giorni di prova** li decide l'admin (Impostazioni → «Piani e prove», prima 14 fissi); vale per le prove che iniziano da ora. Un giro orario sposta `trial` in **`ending` negli ultimi 3 giorni** (un avviso al gestore: push e canale scelto) e in **`expired`** a prova finita (avviso).
+- **`expired` sospende l'agente** su tutti i canali del gestore: testo fisso in chat, WhatsApp e Telegram (senza agente); la chiamata dice un breve messaggio e chiude. Vale **solo se tutte le strutture gestite sono scadute**. La struttura scaduta **esce dalle nuove ricerche** (catalogo). Prenotazioni esistenti, storico, report e segnalazioni restano consultabili.
+- **Prezzo** mensile IVA inclusa deciso dall'admin; un solo piano per struttura (app, WhatsApp, Telegram, telefono).
+- Il pagamento è **ancora simulato** (nessun addebito reale, Stripe in #116): lo stato lo cambia l'admin dalla scheda struttura o la scadenza della prova.
+- La `TrialNotice` (card di prova) è estesa a `expired` e `past_due` (una riga più il link all'abbonamento) e compare anche in cima ad Account da mobile, dove la chat non è affiancata.
 - Nessun contatore consumi (D19).
 
 ## 9. Chat del gestore (UC18)
@@ -250,6 +253,6 @@ Per un'occupazione o una chiusura che si ripete («ogni sabato dalle 18:00 alle 
 | `POST /api/gestore/bookings/:id/move-requests` `{startAt, fieldId?, note?, oldSlot?: {outcome: busy|closed|open, note?}}` (header `idempotency-key`) | il gestore chiede al giocatore di spostare la partita: `requested`, `duplicate`; 409 `slot_not_free`, `request_pending`, `booking_not_active`, `disabled`; 422 `invalid_field`, `same_slot`, `start_in_past`, `no_player`, `old_slot_note_required` (l'esito del vecchio orario è facoltativo, senza torna «Da verificare»; vale solo se il giocatore accetta; la vista del giocatore non lo porta); risponde il giocatore con `POST /api/move-requests/:id/answer`, il gestore ritira con `.../cancel` |
 | `POST /api/gestore/bookings/:id/notes` `{text}` (header `idempotency-key`), `DELETE /api/gestore/bookings/:id/notes/:noteId` | avviso sulla prenotazione e sua rimozione |
 | `GET/PUT /api/gestore/channels`, `PUT /api/gestore/call-windows` | canali e fasce |
-| `GET/PUT /api/gestore/service-state` | abbonamento (stato simulato) |
+| `GET/PUT /api/gestore/service-state` | abbonamento: stato, giorni di prova, scadenza, prezzo (pagamento simulato fino a #116) |
 
 Webhook in ingresso: WhatsApp (bottoni), Telegram (callback query) e voce (tool) passano dallo stesso servizio di dominio delle API.

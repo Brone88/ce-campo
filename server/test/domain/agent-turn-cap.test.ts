@@ -4,6 +4,7 @@ import { World, closeDb, db, hasDb, migrateOnce, resetConfig, schema } from "./h
 import { handleTurn } from "../../src/agent";
 import { reserveModelTurn } from "../../src/agent/orchestrator";
 import { agentInboundText } from "../../src/agent/channels";
+import { planCopy } from "../../src/agent/copy";
 import { setDomainConfig } from "../../src/domain/config";
 import { createSearch, getActiveSearch } from "../../src/domain";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
@@ -246,6 +247,54 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
     expect(fake.calls).toBe(1);
     expect(out.map(reply).sort()).toEqual([BLOCKED, "ok"].sort());
     expect(await rows(p.id)).toBe(1);
+  });
+
+  describe("daily token cap of the Free plan (Trello #115)", () => {
+    const CAP = 1000;
+    const useTokens = async (userId: string, quantity: number) => {
+      const [op] = await db.insert(schema.operations).values({ type: "conversation_free", userId, channel: "pwa" }).returning();
+      await db.insert(schema.usageEvents).values({ operationId: op!.id, provider: "openai", metric: "input_tokens", quantity, unit: "token" });
+    };
+    const freePlayer = async (plan: "free" | "trial" | "paid" = "free") => {
+      const p = await newPlayer();
+      await db.update(schema.users).set({ playerPlan: plan }).where(eq(schema.users.id, p.id));
+      setDomainConfig({ playerFreeDailyTokens: CAP });
+      await useTokens(p.id, CAP);
+      return p;
+    };
+
+    it("over the cap on every channel: fixed text every time, the model is not called", async () => {
+      const p = await freePlayer();
+      const fake = fakeOpenAI();
+      const text = planCopy().dailyCap;
+      for (const [channel, key] of [["pwa", p.id], ["pwa", p.id], ["telegram", `tg-${p.id}`], ["whatsapp", `wa-${p.id}`]] as const) {
+        expect(reply(await say(p.id, "ciao", channel, key))).toBe(text);
+      }
+      expect(fake.calls).toBe(0);
+      expect(await rows(p.id)).toBe(0);
+    });
+
+    it("under the cap the model runs; paid and trial are never capped", async () => {
+      const fake = fakeOpenAI();
+      const p = await newPlayer();
+      await db.update(schema.users).set({ playerPlan: "free" }).where(eq(schema.users.id, p.id));
+      setDomainConfig({ playerFreeDailyTokens: CAP });
+      await useTokens(p.id, CAP - 1);
+      expect(reply(await say(p.id, "ciao"))).toBe("ok");
+      for (const plan of ["paid", "trial"] as const) {
+        const q = await freePlayer(plan);
+        expect(reply(await say(q.id, "ciao"))).toBe("ok");
+      }
+      expect(fake.calls).toBe(3);
+    });
+
+    it("over the cap with a search in progress: the model still answers", async () => {
+      const p = await freePlayer();
+      const fake = fakeOpenAI();
+      expect((await createSearch(p.id, { startAt: new Date("2037-06-03T19:00:00.000Z"), footballType: 5 })).ok).toBe(true);
+      expect(reply(await say(p.id, "ciao"))).toBe("ok");
+      expect(fake.calls).toBe(1);
+    });
   });
 
   const limitedAudits = async (userId: string) =>

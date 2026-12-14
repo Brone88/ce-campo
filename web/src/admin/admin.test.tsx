@@ -9,6 +9,7 @@ import { Availability } from "./tabs/Availability";
 import { Fields } from "./tabs/Fields";
 import { untilParts } from "./tabs/Cancellation";
 import { AdminLogin } from "../pages/admin/AdminLogin";
+import { AdminPlayers } from "../pages/admin/AdminPlayers";
 import { AdminReport } from "../pages/admin/AdminReport";
 import { AdminSettings } from "../pages/admin/AdminSettings";
 import { AdminStructures } from "../pages/admin/AdminStructures";
@@ -643,7 +644,7 @@ describe("disponibilità (admin, #108): blocco di spostamento", () => {
 });
 
 describe("impostazioni", () => {
-  const values = { gestorePushAckSeconds: 90, gestoreCheckFallbackMinutes: 15, gestoreFieldChoiceMinutes: 10, phoneRetryIntervalMin: 10, phoneRetryMax: 3, accountDeletionGraceDays: 30, agentTurnsPerHour: 60, agentTurnsPerDay: 200, noticeAlertDays: 3, phoneConcurrentCalls: 3, phoneBusyDeferSec: 90, usdEurRate: 0.92 };
+  const values = { gestorePushAckSeconds: 90, gestoreCheckFallbackMinutes: 15, gestoreFieldChoiceMinutes: 10, phoneRetryIntervalMin: 10, phoneRetryMax: 3, accountDeletionGraceDays: 30, agentTurnsPerHour: 60, agentTurnsPerDay: 200, noticeAlertDays: 3, phoneConcurrentCalls: 3, phoneBusyDeferSec: 90, usdEurRate: 0.92, playerPlanPriceEur: 4.99, gestorePlanPriceEur: 29, playerTrialDays: 14, gestoreTrialDays: 30, playerFreeDailyTokens: 20000 };
   const data = { settings: { ...values, phoneRetryMax: 5 }, defaults: values, version: 4 };
   const render = () => renderAdmin(<AdminSettings />, { path: "/admin/impostazioni", route: "/admin/impostazioni" });
 
@@ -669,6 +670,17 @@ describe("impostazioni", () => {
     expect(screen.queryByText(/i gestori non possono rispondere/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Salva impostazioni" }));
     await waitFor(() => expect(last(calls, "PUT", "/admin/api/settings")?.body).toEqual({ ...data.settings, version: 4, maintenance: { player: true, gestore: false } }));
+  });
+
+  test("la scheda «Piani e prove» mostra i cinque campi con i valori (Trello #115)", async () => {
+    mockFetch({ ...ME, "GET /admin/api/settings": data });
+    render();
+    expect(await screen.findByRole("heading", { name: /Piani e prove/ })).toBeInTheDocument();
+    expect(screen.getByLabelText("Prezzo del piano Completo (€ al mese)")).toHaveValue("4,99");
+    expect(screen.getByLabelText("Prezzo dell'abbonamento gestore (€ al mese)")).toHaveValue("29");
+    expect(screen.getByLabelText("Giorni di prova dei giocatori")).toHaveValue(14);
+    expect(screen.getByLabelText("Giorni di prova dei gestori")).toHaveValue(30);
+    expect(screen.getByLabelText("Token al giorno nel piano Free")).toHaveValue(20000);
   });
 
   test("salva con la versione e mostra il messaggio", async () => {
@@ -736,5 +748,63 @@ describe("impostazioni", () => {
     expect(screen.queryByText(/i tentativi per ogni domanda/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Salva impostazioni" })).toBeDisabled();
     expect(last(calls, "PUT", "/admin/api/settings")).toBeUndefined();
+  });
+});
+
+describe("giocatori e piani (Trello #115)", () => {
+  const player = { id: "p1", name: "Mario Rossi", email: "mario@example.com", phoneE164: "+393331234567", createdAt: iso, plan: "trial", trialEndsAt: "2026-10-15T10:00:00.000Z", planChangedAt: null };
+
+  test("elenca i giocatori e cambia il piano dal select", async () => {
+    const user = userEvent.setup();
+    const calls = mockFetch({
+      ...ME,
+      "GET /admin/api/players": { players: [player], total: 1 },
+      "PUT /admin/api/players/p1/plan": { ...player, plan: "free" },
+    });
+    renderAdmin(<AdminPlayers />, { path: "/admin/giocatori", route: "/admin/giocatori" });
+    expect(await screen.findByText("Mario Rossi")).toBeInTheDocument();
+    expect(screen.getByText("mario@example.com · +393331234567")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Piano di Mario Rossi"), "free");
+    await waitFor(() => expect(last(calls, "PUT", "/admin/api/players/p1/plan")?.body).toEqual({ plan: "free" }));
+    expect(await screen.findByText("Piano aggiornato.")).toBeInTheDocument();
+  });
+
+  test("senza risultati: messaggio vuoto", async () => {
+    mockFetch({ ...ME, "GET /admin/api/players": { players: [], total: 0 } });
+    renderAdmin(<AdminPlayers />, { path: "/admin/giocatori", route: "/admin/giocatori" });
+    expect(await screen.findByText("Nessun giocatore corrisponde alla ricerca.")).toBeInTheDocument();
+  });
+});
+
+describe("report per struttura (Trello #115)", () => {
+  const costs = { bookings: 0, playerAiMicros: 0, whatsappMessageMicros: 0, whatsappTemplateMicros: 0, totalMicros: 0, missingEvents: 0 };
+
+  test("righe, riga «Non attribuito» e totali", async () => {
+    const calls = mockFetch({
+      ...ME,
+      "GET /admin/api/report/structures": {
+        filters: { from: iso, to: iso },
+        rows: [{ structureId: "s1", name: "Campo Verde", ...costs, bookings: 4, playerAiMicros: 1_500_000, whatsappMessageMicros: 500_000, whatsappTemplateMicros: 250_000, totalMicros: 2_250_000 }],
+        unattributed: { structureId: null, name: null, ...costs, playerAiMicros: 100_000, totalMicros: 100_000 },
+        totals: { ...costs, bookings: 4, playerAiMicros: 1_600_000, whatsappMessageMicros: 500_000, whatsappTemplateMicros: 250_000, totalMicros: 2_350_000 },
+      },
+    });
+    renderAdmin(<AdminReport />, { path: "/admin/report", route: "/admin/report?vista=strutture" });
+    expect(await screen.findByText("Campo Verde")).toBeInTheDocument();
+    expect(screen.getByText("Non attribuito")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /WhatsApp · template/ })).toBeInTheDocument();
+    const foot = screen.getAllByRole("row").at(-1)!;
+    expect(within(foot).getByText("Totale")).toBeInTheDocument();
+    expect(last(calls, "GET", "/admin/api/report/structures")?.search).toContain("dataMode=real");
+    expect(last(calls, "GET", "/admin/api/report/sessions")).toBeUndefined();
+  });
+
+  test("senza costi: messaggio vuoto", async () => {
+    mockFetch({
+      ...ME,
+      "GET /admin/api/report/structures": { filters: { from: iso, to: iso }, rows: [], unattributed: { structureId: null, name: null, ...costs }, totals: costs },
+    });
+    renderAdmin(<AdminReport />, { path: "/admin/report", route: "/admin/report?vista=strutture" });
+    expect(await screen.findByText("Nessun costo nel periodo.")).toBeInTheDocument();
   });
 });

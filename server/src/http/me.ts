@@ -2,6 +2,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { resolvePreferredChannel } from "../domain/channels";
+import { planIncludesWhatsApp } from "../domain/plans";
 import { findActiveLink, insertActiveLink, setPrimaryLink } from "../channels/linking";
 import { httpError } from "./util";
 import { structureIdsOf } from "./session";
@@ -61,6 +62,7 @@ export async function buildMe(userId: string) {
       lastUsedAt: m.lastUsedAt?.toISOString() ?? null,
     })),
     structures: sts.map((s) => ({ id: s.id, name: s.name, status: s.status, serviceState: s.serviceState })),
+    playerPlan: u.role === "player" ? u.playerPlan : null,
   };
 }
 
@@ -75,9 +77,11 @@ export async function buildChannels(userId: string) {
     .from(channelLinks)
     .where(and(eq(channelLinks.userId, userId), eq(channelLinks.status, "active")));
   const resolved = await resolvePreferredChannel({ userId });
+  const waExcluded = u.role === "player" && !planIncludesWhatsApp(u.playerPlan);
   const mk = (provider: ChannelProvider) => {
     const l = links.find((x) => x.provider === provider);
     return {
+      ...(provider === "whatsapp" && waExcluded ? { planExcluded: true } : {}),
       provider,
       linked: Boolean(l),
       isPrimary: Boolean(l?.isPrimary),
@@ -104,6 +108,7 @@ export async function setPrimaryChannel(userId: string, provider: "telegram" | "
     await db.update(channelLinks).set({ isPrimary: false }).where(and(eq(channelLinks.userId, userId), eq(channelLinks.isPrimary, true)));
     return;
   }
+  if (provider === "whatsapp" && u.role === "player" && !planIncludesWhatsApp(u.playerPlan)) throw httpError(403, "plan_required");
   if (provider === "email" && !(await findActiveLink(userId, "email"))) {
     if (!u.emailVerifiedAt) throw httpError(409, "email_not_verified");
     await insertActiveLink(db, { userId, provider: "email", externalUserId: u.email });

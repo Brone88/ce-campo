@@ -33,6 +33,8 @@ import { sendMessage as telegramSend } from "../metering/providers/telegram";
 import { sendEmail } from "../metering/providers/resend";
 import { dialCall, sendWhatsAppButtons, sendWhatsAppTemplate, sendWhatsAppText } from "../metering/providers/telnyx";
 import { ProviderError } from "../metering/providers/errors";
+import { planCopy } from "../agent/copy";
+import { whatsappExcluded } from "../domain/plans";
 import { sendPush } from "./push";
 import { pushReachable } from "./push-ack";
 import { waWindowOpen } from "./wa-window";
@@ -65,6 +67,9 @@ export const TELNYX_BUSY_CODES: ReadonlySet<string> = new Set(["90042"]);
 /** Avvisi al gestore per cui WhatsApp/Telegram e' il ripiego della push (Trello #113). */
 const PUSH_FIRST_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(["check.request", "gestore.move_request"]);
 
+/** Avvisi di uscita dal piano: partono su WhatsApp anche se il piano nuovo non lo comprende (poi non piu'). */
+export const PLAN_EXIT_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(["player.trial_ended"]);
+
 export const backoffMs = (attempts: number) => BACKOFF_BASE_MS * 2 ** Math.max(0, attempts - 1);
 
 const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -80,6 +85,10 @@ export function pushBodyOf(kind: NotificationKind, r: { title: string; text: str
     if (body) return Array.from(body).slice(0, 120).join("");
     return r.title;
   }
+  // avvisi di piano: il corpo della push è una frase breve, non la prima riga del messaggio
+  if (kind === "player.trial_ended") return planCopy().playerTrialEndedPush;
+  if (kind === "gestore.trial_ending") return planCopy().gestoreTrialEnding("", typeof p.daysLeft === "number" ? p.daysLeft : 3).pushText;
+  if (kind === "gestore.trial_expired") return planCopy().gestoreTrialExpired("").pushText;
   // opzione persa per una chiusura: «Chiuso · motivo · struttura · campo», come per il problema di una prenotazione
   if (kind === "player.option_lost" && closedLineOf(p)) return Array.from([closedLineOf(p), placeOf(p)].filter(Boolean).join(" · ")).slice(0, 120).join("");
   return r.text.split("\n")[0] ?? r.title;
@@ -89,7 +98,7 @@ export function pushBodyOf(kind: NotificationKind, r: { title: string; text: str
 export type PlayerKind = Extract<NotificationKind, `player.${string}`>;
 
 /** Dove porta il clic sulla Web Push del giocatore: la ricerca (`searchId` nel payload) o la prenotazione (colonna o payload). */
-const PLAYER_PUSH_TARGET: Record<PlayerKind, "search" | "booking"> = {
+const PLAYER_PUSH_TARGET: Record<PlayerKind, "search" | "booking" | "plan"> = {
   "player.booked": "booking",
   "player.option_available": "search",
   "player.option_lost": "search",
@@ -98,6 +107,7 @@ const PLAYER_PUSH_TARGET: Record<PlayerKind, "search" | "booking"> = {
   "player.booking_note": "booking",
   "player.move_request": "booking",
   "player.move_result": "booking",
+  "player.trial_ended": "plan", // /account/piano
 };
 
 const PLAYER_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(Object.keys(PLAYER_PUSH_TARGET) as PlayerKind[]);
@@ -107,6 +117,7 @@ export const PLAYER_KIND_LIST: readonly PlayerKind[] = Object.keys(PLAYER_PUSH_T
 /** Pagina aperta dal clic sulla push del giocatore; `/storico` se manca l'id (mai un link rotto). */
 export function playerPushUrl(kind: PlayerKind, row: { bookingId?: string | null }, payload: Record<string, unknown>): string {
   const id = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) ? v : undefined);
+  if (PLAYER_PUSH_TARGET[kind] === "plan") return "/account/piano";
   if (PLAYER_PUSH_TARGET[kind] === "search") {
     const searchId = id(payload.searchId);
     return searchId ? `/prenota/ricerca/${searchId}` : "/storico";
@@ -230,6 +241,7 @@ const WA_TEMPLATE_ENV: Record<WaTemplate["key"], () => string | undefined> = {
   moveRequestPlayer: () => env.TELNYX_WA_TEMPLATE_MOVE_REQUEST_PLAYER,
   moveRequestPlayerCancel: () => env.TELNYX_WA_TEMPLATE_MOVE_REQUEST_PLAYER_CANCEL,
   moveResult: () => env.TELNYX_WA_TEMPLATE_MOVE_RESULT,
+  trialEnded: () => env.TELNYX_WA_TEMPLATE_TRIAL_ENDED,
 };
 
 /** Chiavi dei template approvati con bottoni quick reply: solo per queste i payload vanno inviati (un template senza bottoni li rifiuta). */
@@ -841,6 +853,20 @@ async function forcedTarget(channel: string, resolved: ResolvedChannel, row: Out
     throw new ProviderError("no phone number for recipient", "phone", false, "no_phone");
   }
   if (resolved.channel === channel) return resolved;
+  // WhatsApp/Telegram non principale ma collegato (es. avviso di fine prova dopo il passaggio al piano gratuito, Trello #115)
+  if ((channel === "whatsapp" || channel === "telegram") && row.userId) {
+    // il piano gratuito non comprende WhatsApp: solo gli avvisi di uscita dal piano vi passano ancora
+    if (channel === "whatsapp" && !PLAN_EXIT_KINDS.has(row.kind as NotificationKind) && (await whatsappExcluded(row.userId))) {
+      throw new ProviderError("recipient's plan has no whatsapp", channel, false, "no_channel");
+    }
+    const [l] = await db
+      .select({ chatId: schema.channelLinks.chatId, externalUserId: schema.channelLinks.externalUserId })
+      .from(schema.channelLinks)
+      .where(and(eq(schema.channelLinks.userId, row.userId), eq(schema.channelLinks.provider, channel), eq(schema.channelLinks.status, "active")))
+      .limit(1);
+    const address = l?.chatId ?? l?.externalUserId;
+    if (address) return { channel, address };
+  }
   throw new ProviderError(`recipient has no ${channel} channel`, channel, false, "no_channel");
 }
 

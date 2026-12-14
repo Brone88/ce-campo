@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, describe, expect, it } from "vitest";
 import { schema } from "../../src/db/client";
+import { domainConfig } from "../../src/domain/config";
 import { dispatchOnce, processRow } from "../../src/channels/dispatcher";
 import { legacyReportConflict } from "../domain/legacy-conflict";
 import { delegate, gestoreActor } from "../domain/helpers";
@@ -539,7 +540,7 @@ describe("gestore API: authorization and workflow", () => {
 
     // stato del servizio: il gestore lo legge, lo cambia solo l'admin
     expect((await as(g).get("/api/gestore/service-state")).body.serviceState).toBe("setup");
-    expect((await as(g).get("/api/gestore/service-state")).body.trialDays).toBe(14);
+    expect((await as(g).get("/api/gestore/service-state")).body.trialDays).toBe(domainConfig.gestoreTrialDays);
   });
 
   it("gestore registration: structure + session + phone OTP (docs/03 §1)", async () => {

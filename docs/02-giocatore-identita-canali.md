@@ -15,7 +15,7 @@ account e canali (UC24), collegamento WhatsApp e Telegram.
 
 **Precedenza.** `docs/00-decisioni.md` > questo documento > documenti archiviati.
 
-**Fuori ambito** (non sono descritti qui): Pass, prova, abbonamento, wallet, crediti, budget, Wazzup.
+**Fuori ambito** (non sono descritti qui): Pass, wallet, crediti, budget, Wazzup. Prova e piani del giocatore sono nella sez. 4.1 (D61).
 
 **Nome dell'agente e del servizio.** Nel prodotto sono due variabili d'ambiente, `AGENT_NAME` (oggi «Il Joker»; in questi documenti è sempre scritto come segnaposto)
 e `BRAND_SERVICE_NAME` (oggi «C'è Campo»), lette dal FE a runtime da `GET /api/config`. Nel copy si scrivono
@@ -276,6 +276,13 @@ Regole:
   struttura e viceversa. Il gestore è comunque un `user` e riusa gli stessi servizi di link.
 
 ---
+
+### 4.1 Piani e canali (D61, Trello #115)
+
+- Il giocatore ha un piano: **prova** (giorni decisi dall'admin), poi **Free** o **Completo** (a pagamento, simulato fino a #116). **WhatsApp è disponibile solo in prova e nel Completo**; Free usa app, push e Telegram (`GET /api/me/plan`, `plan: trial|free|paid`, `whatsappIncluded`).
+- Con piano Free la card WhatsApp dei canali mostra «Compreso nel piano Completo» e «Vedi i piani» (`/account/piano`) al posto del collegamento; se WhatsApp era già collegato, il collegamento resta ma senza «Collegato» né «Usa come principale». L'API espone `planExcluded`, separato da `available`.
+- Il codice di collegamento WhatsApp e le API di collegamento e di scelta del principale rispondono **403 `plan_required`** a un giocatore Free. Un messaggio WhatsApp in ingresso da Free riceve un testo fisso con i link; l'uscita non si risolve mai su WhatsApp.
+- **Fine della prova** (giro orario): Free con un solo avviso finale; se il principale era WhatsApp diventa Telegram (se collegato) o l'app, senza revocare il collegamento. L'avviso è libero su WhatsApp con la finestra di 24 ore aperta; a finestra chiusa parte comunque su WhatsApp con il template `player_trial_ended` (Utility, senza bottoni: nome, servizio, nuovo canale, link al piano; `TELNYX_WA_TEMPLATE_TRIAL_ENDED`) se è configurato, altrimenti sul nuovo principale; push sempre.
 
 ## 5. Linking Telegram
 

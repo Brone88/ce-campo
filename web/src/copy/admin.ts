@@ -7,6 +7,7 @@ export const adminCopy = {
   // Struttura dell'area
   "adm.area": "{serviceName} ADMIN",
   "adm.nav.structures": "Strutture",
+  "adm.nav.players": "Giocatori",
   "adm.nav.report": "Report consumi",
   "adm.nav.logout": "Esci",
   "adm.nav.label": "Navigazione amministrazione",
@@ -432,6 +433,7 @@ export const adminCopy = {
   "adm.rp.ses.fb.agent_error": "{agentName} non è riuscit{agentO} a rispondere per un errore tecnico.", // TODO(copy:adm)
   "adm.rp.ses.fb.voice_start_failed": "La chiamata è stata chiusa perché l'assistente vocale non è partito.", // TODO(copy:adm)
   "adm.rp.ses.fb.voice_max_duration": "La chiamata ha raggiunto la durata massima ed è stata chiusa.", // TODO(copy:adm)
+  "adm.rp.ses.fb.plan_daily_cap": "Il giocatore ha raggiunto il limite giornaliero del piano Free: {agentNameMid} risponde solo per chiudere una prenotazione già avviata.", // TODO(copy:adm)
   "adm.rp.ses.fb.active": "La sessione è in corso: si chiude dopo {min} minuti senza messaggi.", // TODO(copy:adm)
   "adm.rp.ses.fb.active_voice": "La chiamata è in corso.", // TODO(copy:adm)
   "adm.rp.ses.fb.closed_idle": "La sessione si è chiusa dopo {min} minuti senza messaggi.", // TODO(copy:adm)
@@ -440,6 +442,37 @@ export const adminCopy = {
   "adm.rp.ses.fb.closed_cleanup": "La sessione si è chiusa con la pulizia automatica dei messaggi.", // TODO(copy:adm)
   "adm.rp.ses.unmatched": "{n} costi Telnyx non ancora abbinati", // TODO(copy:adm)
   "adm.rp.ses.unmatchedOne": "1 costo Telnyx non ancora abbinato", // TODO(copy:adm)
+  // Giocatori (/admin/giocatori, Trello #115)
+  "adm.pl.eyebrow": "GIOCATORI",
+  "adm.pl.title": "Piani dei giocatori.",
+  "adm.pl.lede": "Cerca un giocatore per vedere il suo piano o cambiarlo a mano.",
+  "adm.pl.searchLabel": "Cerca giocatore",
+  "adm.pl.search": "Cerca per nome, email o telefono…",
+  "adm.pl.colPlayer": "Giocatore",
+  "adm.pl.colContacts": "Contatti",
+  "adm.pl.colPlan": "Piano",
+  "adm.pl.colTrialEnd": "Fine prova",
+  "adm.pl.colChange": "Cambia piano",
+  "adm.pl.plan.trial": "In prova",
+  "adm.pl.plan.free": "Free",
+  "adm.pl.plan.paid": "Completo",
+  "adm.pl.planOf": "Piano di {name}",
+  "adm.pl.saved": "Piano aggiornato.",
+  "adm.pl.empty": "Nessun giocatore corrisponde alla ricerca.",
+  "adm.pl.noTrial": "—",
+  // Report per struttura (Trello #115)
+  "adm.rp.st.tab": "Per struttura",
+  "adm.rp.st.colStructure": "Struttura",
+  "adm.rp.st.colBookings": "Prenotazioni",
+  "adm.rp.st.colAi": "Costo AI giocatori",
+  "adm.rp.st.colMessages": "WhatsApp · messaggi",
+  "adm.rp.st.colTemplates": "WhatsApp · template",
+  "adm.rp.st.colTotal": "Totale",
+  "adm.rp.st.templatesTip": "Messaggi inviati fuori dalla finestra di 24 ore.",
+  "adm.rp.st.unattributed": "Non attribuito",
+  "adm.rp.st.unattributedTip": "Ricerche che non sono finite in una prenotazione.",
+  "adm.rp.st.empty": "Nessun costo nel periodo.",
+  "adm.rp.st.partial": "Alcuni costi non sono ancora disponibili: i totali possono salire.",
   // Impostazioni globali (/admin/impostazioni)
   "adm.nav.settings": "Impostazioni",
   "adm.st.eyebrow": "IMPOSTAZIONI",
@@ -453,6 +486,18 @@ export const adminCopy = {
   "adm.st.maintGestoreHelp": "I gestori vedono la pagina di manutenzione al posto del portale, anche sulla registrazione. WhatsApp e Telegram rispondono con un testo fisso; chi chiama sente un breve messaggio e la chiamata si chiude.",
   "adm.st.maintPlayerWarn": "Con la manutenzione attiva i giocatori non possono cercare né prenotare.",
   "adm.st.maintGestoreWarn": "Con la manutenzione attiva i gestori non possono rispondere alle verifiche né aggiornare il calendario.",
+  "adm.st.planTitle": "Piani e prove",
+  "adm.st.planInfo": "Prezzi mensili IVA inclusa. Un prezzo nuovo vale per i nuovi abbonati subito e per chi è già abbonato dal rinnovo successivo, con un avviso.",
+  "adm.st.planPlayerPrice": "Prezzo del piano Completo (€ al mese)",
+  "adm.st.planPlayerPriceHelp": "Piano a pagamento dei giocatori.",
+  "adm.st.planGestorePrice": "Prezzo dell'abbonamento gestore (€ al mese)",
+  "adm.st.planGestorePriceHelp": "Un solo piano per struttura.",
+  "adm.st.planPlayerTrial": "Giorni di prova dei giocatori",
+  "adm.st.planPlayerTrialHelp": "Vale per le prove che iniziano da ora.",
+  "adm.st.planGestoreTrial": "Giorni di prova dei gestori",
+  "adm.st.planGestoreTrialHelp": "Vale per le prove che iniziano da ora.",
+  "adm.st.planFreeTokens": "Token al giorno nel piano Free",
+  "adm.st.planFreeTokensHelp": "Si azzera a mezzanotte, ora italiana. Superato il limite {agentNameMid} risponde solo per chiudere una prenotazione già avviata.",
   "adm.st.waitTitle": "Attesa prima di chiamare",
   "adm.st.waitInfo": "Se il telefono è il canale principale del gestore, la chiamata parte subito, senza attesa. Le chiamate rispettano sempre gli orari di contatto.",
   "adm.st.pushAck": "Attesa della conferma della push (secondi)",
@@ -572,6 +617,7 @@ export const adminPending: readonly AdminCopyKey[] = [
   "adm.rp.ses.fb.agent_error",
   "adm.rp.ses.fb.voice_start_failed",
   "adm.rp.ses.fb.voice_max_duration",
+  "adm.rp.ses.fb.plan_daily_cap",
   "adm.rp.ses.fb.active",
   "adm.rp.ses.fb.active_voice",
   "adm.rp.ses.fb.closed_idle",

@@ -16,7 +16,9 @@ import type { NotificationKind } from "../domain/ports";
 import { runInOperation, type OperationContext } from "../metering";
 import { addConversationItems, createConversation, deleteConversation } from "../metering/providers/openai";
 import { MOVE_DECLINE_CONFIRM_TTL_MS, authKeyOf, dropConsumed, executeCommand, moveDeclineGuard } from "./commands";
-import { CLOSURE_COPY, copy } from "./copy";
+import { CLOSURE_COPY, copy, planCopy } from "./copy";
+import { ACTIVE_SEARCH } from "../domain/slots";
+import { dailyCapReached, gestoreServiceExpired } from "../domain/plans";
 import { buildInstructions } from "./prompt";
 import { dayLabel, euro, hhmm } from "./format";
 import { bookingBriefById, loadAgentUser, moveRequestStillPending, pendingChecks, playerBooking } from "./queries";
@@ -511,6 +513,12 @@ function noticeModelText(kind: Exclude<NotificationKind, "move.fallback_call">, 
       return `Chiamata di verifica al gestore${slot ? ` per ${slot}` : ""}.`;
     case "booking.notice":
       return `Avviso al gestore: prenotazione effettuata ${code}${what ? ` (${what}${playerName ? `, giocatore ${playerName}` : ""})` : ""}. Per variazioni il gestore può scriverti: avvisare il giocatore di un problema o annullare la prenotazione.`.replace(/\s+/g, " ");
+    case "player.trial_ended":
+      return "Avviso al giocatore: la prova è terminata, ora usa il piano gratuito (senza WhatsApp).";
+    case "gestore.trial_ending":
+      return "Avviso al gestore: la prova della struttura sta per finire.";
+    case "gestore.trial_expired":
+      return "Avviso al gestore: la prova della struttura è terminata.";
     case "gestore.conflict_ack":
       return `Avviso al gestore: ${p.stage === "cancelled" ? "prenotazione annullata" : "segnalazione ricevuta"} ${code}${what ? ` (${what})` : ""}; il giocatore è stato avvisato.`.replace(/\s+/g, " ");
     case "gestore.booking_cancelled":
@@ -1238,8 +1246,40 @@ const notifiedBlock = new WeakSet<TurnCtx>();
 /** Turni bloccati oltre il primo del periodo: nessun messaggio dell'assistente. */
 const silenced = new WeakSet<TurnCtx>();
 
+/** Prenotazione in corso: una ricerca viva, oppure bozza, riepilogo o azione in attesa nella chat (il tetto non la interrompe). */
+async function bookingInProgress(t: TurnCtx): Promise<boolean> {
+  const s = t.conv.scope;
+  if (s.draft || s.recap || Object.keys(s.pending ?? {}).length > 0) return true;
+  const [active] = await db
+    .select({ id: schema.searches.id })
+    .from(schema.searches)
+    .where(and(eq(schema.searches.userId, t.user.id), inArray(schema.searches.status, [...ACTIVE_SEARCH])))
+    .limit(1);
+  return Boolean(active);
+}
+
+/**
+ * Piani (Trello #115): il testo fisso che sostituisce il modello, o null se il turno prosegue.
+ * Giocatore sul piano Free oltre il tetto giornaliero senza prenotazione in corso; gestore con il servizio scaduto.
+ */
+async function planGateText(t: TurnCtx): Promise<string | null> {
+  try {
+    if (t.user.role === "gestore") return (await gestoreServiceExpired(t.user.id)) ? planCopy().gestoreExpiredChat : null;
+    if (t.user.role === "player" && (await dailyCapReached(t.user.id)) && !(await bookingInProgress(t))) return planCopy().dailyCap;
+  } catch (e) {
+    console.error("[agent] plan gate failed:", (e as Error).message);
+  }
+  return null;
+}
+
 /** Turno col modello dietro al tetto per account: oltre il tetto non chiama il modello. */
 async function guardedModelTurn(t: TurnCtx, text: string): Promise<string> {
+  const planText = await planGateText(t);
+  if (planText !== null) {
+    unproposed.add(t);
+    if (t.user.role === "player") await markBlocked(currentSession()?.sessionId, "plan_daily_cap").catch((e) => console.error("[sessions] markBlocked failed:", (e as Error).message));
+    return planText;
+  }
   let res: Awaited<ReturnType<typeof reserveModelTurn>>;
   try {
     res = await reserveModelTurn(t.user.id, { role: t.user.role, conversationId: t.conv.id, channel: t.channel });

@@ -28,6 +28,12 @@ export interface DomainConfig {
   gestorePushAckSeconds: number;
   /** Euro per un dollaro: conversione dei prezzi e dei costi reali in USD dei fornitori (docs/07 §3). */
   usdEurRate: number;
+  /** Piani (Trello #115): prezzi mensili in euro, giorni di prova e tetto giornaliero di token del piano gratuito. */
+  playerPlanPriceEur: number;
+  gestorePlanPriceEur: number;
+  playerTrialDays: number;
+  gestoreTrialDays: number;
+  playerFreeDailyTokens: number;
   /** Richieste di spostamento (Trello #79/#80): off = endpoint «disabled», strumenti dell'agente e azioni web nascosti. */
   moveRequests: boolean;
   /** Fallback timezone when a structure does not define one. */
@@ -47,6 +53,11 @@ export const domainConfig: DomainConfig = {
   phoneBusyDeferSec: env.PHONE_BUSY_DEFER_SEC,
   gestorePushAckSeconds: env.GESTORE_PUSH_ACK_SECONDS,
   usdEurRate: env.REPORT_USD_EUR_RATE,
+  playerPlanPriceEur: env.PLAYER_PLAN_PRICE_EUR,
+  gestorePlanPriceEur: env.GESTORE_PLAN_PRICE_EUR,
+  playerTrialDays: env.PLAYER_TRIAL_DAYS,
+  gestoreTrialDays: env.GESTORE_TRIAL_DAYS,
+  playerFreeDailyTokens: env.PLAYER_FREE_DAILY_TOKENS,
   moveRequests: env.MOVE_REQUESTS,
   timezone: "Europe/Rome",
 };

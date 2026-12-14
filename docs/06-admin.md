@@ -45,6 +45,7 @@ Resta valido da ADM: stati struttura, regole di attivazione, prezzo per campo in
 | `/admin/strutture/nuova` | Wizard in 6 passi | `adminCreate()` |
 | `/admin/strutture/:id?tab=…` | Scheda struttura a tab | `adminDetail()`, `adminContent()` |
 | `/admin/report` | Report consumi: sessioni pertinenti e non, Listino (vedi sez. 11) | fuori da questo doc |
+| `/admin/giocatori` | Giocatori e piani (vedi sez. 17) | nessun mockup |
 | `/admin/impostazioni` | Impostazioni globali (vedi sez. 16) | nessun mockup |
 
 Valori di `tab`: `panoramica` (default), `anagrafica`, `campi`, `contatti`, `reperibilita`, `disdette`, `disponibilita`. Un valore sconosciuto (anche il vecchio `storico`) ricade su `panoramica`.
@@ -265,7 +266,7 @@ Le modifiche amministrative (anagrafica, campi, contatti, fasce, gestore, stato,
 
 ## 11. Report consumi
 
-Route `/admin/report`, descritta in `docs/07-reportistica-consumi.md`. Dal #72 il report mostra le **sessioni** dell'utente con l'agente in due tab (pertinenti / non pertinenti), con filtri periodo, canale e stato, più il collegamento secondario «Listino prezzi». Il link «Report consumi» dalla scheda struttura e il filtro per struttura non esistono più (le sessioni non sono legate a una struttura nella vista), e la Panoramica non lo mostra. Nessun contenuto del report si duplica in questo documento.
+Route `/admin/report`, descritta in `docs/07-reportistica-consumi.md`. Dal #72 il report mostra le **sessioni** dell'utente con l'agente in due tab (pertinenti / non pertinenti), con filtri periodo, canale e stato, più il collegamento secondario «Listino prezzi». Dal D61 c'è anche la tab **«Per struttura»** (`vista=strutture`), descritta in `07` §7. Il link «Report consumi» dalla scheda struttura e il filtro per struttura non esistono più (le sessioni non sono legate a una struttura nella vista), e la Panoramica non lo mostra. Nessun contenuto del report si duplica in questo documento.
 
 ## 12. API `/admin/api/*`
 
@@ -355,7 +356,17 @@ Branding e copy
 
 ## 16. Impostazioni
 
-Pagina `/admin/impostazioni` (voce «Impostazioni» nella navigazione laterale, dopo «Report consumi»): dodici valori globali, modificabili senza deploy, in schede; l'ultima, «Costi in dollari», contiene il cambio USD → EUR.
+Pagina `/admin/impostazioni` (voce «Impostazioni» nella navigazione laterale, dopo «Report consumi»): diciassette valori globali, modificabili senza deploy, in schede; l'ultima, «Costi in dollari», contiene il cambio USD → EUR.
+
+**Piani e prove (D61, Trello #115).** Card «Piani e prove», dopo «Manutenzione» e prima dell'attesa: cinque valori (prezzi mensili IVA inclusa; un prezzo nuovo vale per i nuovi abbonati subito e per chi è già abbonato dal rinnovo successivo, con un avviso). Pagamento simulato fino a #116.
+
+| Chiave | Variabile d'ambiente (predefinito) | Limiti | Significato |
+|---|---|---|---|
+| `playerPlanPriceEur` | `PLAYER_PLAN_PRICE_EUR` (4,99) | 0-1000 | Prezzo del piano Completo (€ al mese) |
+| `gestorePlanPriceEur` | `GESTORE_PLAN_PRICE_EUR` (49) | 0-10000 | Prezzo dell'abbonamento gestore (€ al mese) |
+| `playerTrialDays` | `PLAYER_TRIAL_DAYS` (14) | 0-365 | Giorni di prova dei giocatori; vale per le prove che iniziano da ora |
+| `gestoreTrialDays` | `GESTORE_TRIAL_DAYS` (30) | 0-365 | Giorni di prova dei gestori; idem |
+| `playerFreeDailyTokens` | `PLAYER_FREE_DAILY_TOKENS` (60000) | 0-10000000 | Token al giorno nel piano Free; si azzera a mezzanotte (ora italiana); superato il tetto l'agente risponde solo per chiudere una prenotazione già avviata |
 
 | Chiave | Variabile d'ambiente (predefinito) | Limiti | Significato |
 |---|---|---|---|
@@ -378,8 +389,16 @@ I limiti sono dichiarati una volta in `packages/shared` (`ADMIN_SETTINGS_BOUNDS`
 
 **Archiviazione.** Tabella `admin_settings`, riga singleton (`id = 1`, `values` jsonb, `version`, `updated_at`). Contiene solo gli override: un valore uguale al predefinito dell'env non viene salvato, quindi cambiare l'env cambia anche il valore effettivo dei campi mai toccati. La pagina mostra «Predefinito: n.» per ogni campo.
 
-**API.** `GET /admin/api/settings` risponde `{ settings, defaults, version }` (settings = effettivi). `PUT /admin/api/settings` riceve i dodici valori e `version`; `version` obsoleta: `409 version_conflict`; valore fuori limiti: `400 invalid_request`. A ogni salvataggio, anche se il valore non cambia, `phoneConcurrentCalls` è prima applicato a Telnyx (così un profilo divergente dal DB si riallinea: timeout ambiguo, profilo configurato dopo, predefinito dell'env cambiato) (PATCH `/v2/outbound_voice_profiles/{id}`) dentro la transazione del salvataggio: se Telnyx rifiuta, `502 provider_rejected` e non si salva nulla. Senza `TELNYX_OUTBOUND_VOICE_PROFILE_ID` (o `TELNYX_API_KEY`) la sincronizzazione è saltata con un avviso nel log; mai all'avvio. Nessun audit.
+**API.** `GET /admin/api/settings` risponde `{ settings, defaults, version }` (settings = effettivi). `PUT /admin/api/settings` riceve i diciassette valori e `version`; `version` obsoleta: `409 version_conflict`; valore fuori limiti: `400 invalid_request`. A ogni salvataggio, anche se il valore non cambia, `phoneConcurrentCalls` è prima applicato a Telnyx (così un profilo divergente dal DB si riallinea: timeout ambiguo, profilo configurato dopo, predefinito dell'env cambiato) (PATCH `/v2/outbound_voice_profiles/{id}`) dentro la transazione del salvataggio: se Telnyx rifiuta, `502 provider_rejected` e non si salva nulla. Senza `TELNYX_OUTBOUND_VOICE_PROFILE_ID` (o `TELNYX_API_KEY`) la sincronizzazione è saltata con un avviso nel log; mai all'avvio. Nessun audit.
 
 **Quando valgono.** All'avvio, dopo le migrazioni, `loadSettings()` applica gli override a `domainConfig` (un override non valido o sconosciuto è scartato con un avviso). Al salvataggio `domainConfig` è aggiornato subito. Valgono subito i richiami (`phoneRetry*`) e i tetti di messaggi (`agentTurns*`), il limite di chiamate in contemporanea e il rinvio per linea occupata (`phoneConcurrentCalls`, `phoneBusyDeferSec`; una chiamata già rinviata mantiene il suo orario). Le attese (`gestore*Minutes`) e i giorni dell'eliminazione valgono per le richieste create da ora in poi: le chiamate già programmate e le eliminazioni già richieste restano alla loro data.
 
 **Limite: istanza unica.** `domainConfig` vive nella memoria del processo. Con più istanze del server il salvataggio aggiorna solo quella che lo riceve; servirebbe un ricaricamento periodico o un segnale tra istanze. Oggi si gira su una sola istanza.
+
+## 17. Giocatori e piani (D61, Trello #115)
+
+Pagina `/admin/giocatori` (voce «Giocatori» nel menu, tra «Strutture» e «Report consumi»). Stesso impianto di «Strutture»: ricerca per nome, email o telefono, tabella con colonne **Giocatore, Contatti, Piano** (badge «In prova», «Free», «Completo»), **Fine prova** («—» se non in prova) e **Cambia piano**, un select in riga che salva al cambio con un avviso «Piano aggiornato.». Paginata.
+
+- **API.** `GET /admin/api/players?q&offset` risponde `{ players, total }`; `PUT /admin/api/players/:id/plan` `{plan: trial|free|paid}` risponde la riga aggiornata; `404 not_found` se il giocatore non c'è.
+- **Cambio a mano.** Passare a `trial` riavvia la prova (data di inizio = ora). Passare a `free` toglie WhatsApp come principale (Telegram se collegato, altrimenti app) senza revocare il collegamento. Ogni cambio è in `events_audit` come `player.plan_changed` (da, a, chi).
+- Fino a #116 questo è l'unico modo, oltre alla scadenza della prova, di far cambiare piano a un giocatore.

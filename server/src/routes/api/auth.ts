@@ -14,6 +14,7 @@ import {
   RegisterRequestSchema,
 } from "@cecampo/shared";
 import { brand, env } from "../../config/env";
+import { playerTrialEnd } from "../../domain/plans";
 import { db, schema } from "../../db/client";
 import { inShortOperation } from "../../channels/ops";
 import { requestEmailOtp, requestPhoneOtp, verifyEmailOtp, verifyPhoneOtp, type OtpRequestResult, type OtpVerifyResult } from "../../channels/verify/otp";
@@ -90,7 +91,7 @@ export function authRouter(opts: AppOptions): Router {
     const userId = await db.transaction(async (tx) => {
       const [u] = await tx
         .insert(users)
-        .values({ role: "player", name: `${body.firstName} ${body.lastName}`, firstName: body.firstName, lastName: body.lastName, email: body.email, termsAcceptedAt: now, termsVersion: TERMS_VERSION })
+        .values({ role: "player", name: `${body.firstName} ${body.lastName}`, firstName: body.firstName, lastName: body.lastName, email: body.email, termsAcceptedAt: now, termsVersion: TERMS_VERSION, playerTrialStartedAt: now, playerTrialEndsAt: playerTrialEnd(now) })
         .returning({ id: users.id });
       await tx.insert(authMethods).values({ userId: u!.id, type: "password", passwordHash });
       return u!.id;
@@ -314,7 +315,7 @@ export function authRouter(opts: AppOptions): Router {
       const userId = await db.transaction(async (tx) => {
         const [u] = await tx
           .insert(users)
-          .values({ role: "player", name: claims.name ?? email.split("@")[0]!, firstName: claims.given_name?.trim() || null, lastName: claims.family_name?.trim() || null, email, emailVerifiedAt: trusted ? new Date() : null })
+          .values({ role: "player", name: claims.name ?? email.split("@")[0]!, firstName: claims.given_name?.trim() || null, lastName: claims.family_name?.trim() || null, email, emailVerifiedAt: trusted ? new Date() : null, playerTrialStartedAt: new Date(), playerTrialEndsAt: playerTrialEnd(new Date()) })
           .returning({ id: users.id });
         await tx.insert(authMethods).values({ userId: u!.id, type: "google", googleSub: claims.sub!, label: "Google" });
         return u!.id;

@@ -35,29 +35,6 @@
   margin-top: var(--space-2);
 }
 
-.trialBar {
-  display: block;
-  width: 100%;
-  height: var(--space-2);
-  overflow: hidden;
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: var(--color-rule);
-  appearance: none;
-}
-
-.trialBar::-webkit-progress-bar {
-  background: transparent;
-}
-
-.trialBar::-webkit-progress-value {
-  background: var(--color-primary);
-}
-
-.trialBar::-moz-progress-bar {
-  background: var(--color-primary);
-}
-
 .cardTitle {
   font-size: 19px;
   font-weight: 400;

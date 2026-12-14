@@ -46,6 +46,9 @@ export type Environment = (typeof ENVIRONMENTS)[number];
 
 export const SERVICE_STATES = ["setup", "trial", "ending", "active", "expired"] as const;
 export type ServiceState = (typeof SERVICE_STATES)[number];
+/** Piano del giocatore (Trello #115): prova, gratuito (senza WhatsApp, con tetto di token), a pagamento. */
+export const PLAYER_PLANS = ["trial", "free", "paid"] as const;
+export type PlayerPlan = (typeof PLAYER_PLANS)[number];
 
 export const STRUCTURE_STATUSES = ["draft", "active", "suspended", "archived"] as const;
 export type StructureStatus = (typeof STRUCTURE_STATUSES)[number];
@@ -108,7 +111,7 @@ export type UsageProvider = (typeof USAGE_PROVIDERS)[number];
 export const SESSION_KINDS = ["chat", "voice"] as const;
 export type SessionKind = (typeof SESSION_KINDS)[number];
 /** Perche' l'agente ha smesso di rispondere: tetto orario/giornaliero, errore del turno, assistente vocale non partito, chiamata chiusa alla durata massima. */
-export const SESSION_BLOCK_REASONS = ["rate_limit_hour", "rate_limit_day", "agent_error", "voice_start_failed", "voice_max_duration"] as const;
+export const SESSION_BLOCK_REASONS = ["rate_limit_hour", "rate_limit_day", "agent_error", "voice_start_failed", "voice_max_duration", "plan_daily_cap"] as const;
 export type SessionBlockReason = (typeof SESSION_BLOCK_REASONS)[number];
 export const SESSION_END_REASONS = ["idle", "reset", "hangup", "cleanup"] as const;
 export type SessionEndReason = (typeof SESSION_END_REASONS)[number];

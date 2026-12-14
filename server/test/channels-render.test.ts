@@ -654,4 +654,12 @@ describe("spostamento della partita (Trello #79/#80 S6a)", () => {
     // senza nome: nessuna virgola vuota
     expect(renderNotification("move.fallback_call", { ...p, calleeName: undefined }, brand).voiceVariables.opening_line).toMatch(/^Buongiorno, sono Gaia/);
   });
+  it("player.trial_ended: parametri del template «player_trial_ended»", () => {
+    const wa = renderNotification("player.trial_ended", { firstName: "Luca", newPrimary: "telegram", movedFromWhatsApp: true }, brand).waTemplate!;
+    expect(wa).toMatchObject({ key: "trialEnded", quickReplies: [] });
+    expect(wa.bodyParams.slice(0, 3)).toEqual(["Luca", "Campo Test", "su Telegram"]);
+    expect(wa.bodyParams[3]).toMatch(/\/account\/piano$/);
+    const app = renderNotification("player.trial_ended", { newPrimary: null, movedFromWhatsApp: true }, brand).waTemplate!;
+    expect(app.bodyParams.slice(0, 3)).toEqual(["—", "Campo Test", "nell'app"]);
+  });
 });

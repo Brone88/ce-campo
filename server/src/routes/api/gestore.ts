@@ -87,6 +87,7 @@ import { assertNotInMaintenance } from "../../http/maintenance";
 import { TERMS_VERSION } from "./auth";
 import { cancellationOf, closureCancelledIds } from "./player";
 import { moveFailure } from "./changes";
+import { structureTrialView } from "../../domain/plans";
 
 const { users, authMethods, structures, structureMembers, fields, availabilityChecks, availabilityCheckFields, externalEvents, delegations, delegationSlots, bookings, conflicts, notices, eventsAudit, idempotencyKeys } = schema;
 
@@ -949,9 +950,7 @@ export function gestoreRouter(opts: AppOptions): Router {
 
   const serviceStateJson = async (sid: string) => {
     const s = await loadStructure(sid);
-    const trialDays = 14;
-    const daysRemaining = s.trialStartedAt ? Math.max(0, Math.ceil((s.trialStartedAt.getTime() + trialDays * 86400_000 - Date.now()) / 86400_000)) : null;
-    return { structureId: sid, serviceState: s.serviceState, changedAt: s.serviceStateChangedAt?.toISOString() ?? null, trialStartedAt: s.trialStartedAt?.toISOString() ?? null, trialDays, daysRemaining };
+    return structureTrialView({ id: sid, serviceState: s.serviceState, serviceStateChangedAt: s.serviceStateChangedAt, trialStartedAt: s.trialStartedAt, trialEndsAt: s.trialEndsAt });
   };
   r.get("/service-state", async (req, res) => {
     res.json(await serviceStateJson(ownedStructure(req, queryStr(req, "structureId"))));

@@ -14,6 +14,7 @@ import type { ChatAction, ChatActionInput, ChatHistoryResponse, ChatPostBody } f
 import { useToast } from "../../components/Toast/Toast";
 import { useVapidPublicKey } from "../../config/ConfigProvider";
 import { useCopy } from "../../lib/useCopy";
+import { PLAN_KEY } from "../../pages/player/queries";
 import { useDock } from "./dockContext";
 import { chatApi } from "../api";
 import { ensurePushSubscription } from "../push";
@@ -75,6 +76,8 @@ export function useChatController({ variant, pageReady = true, scroller, resolve
       if (vars.pendingId !== undefined) setPending((cur) => cur.filter((p) => p.id !== vars.pendingId));
       // le pratiche della risposta (solo il giocatore le legge): la rilettura parte subito, e la chat mostra le schede
       // come riferimenti finché i dati non arrivano (useBookingGroups), senza aspettarli qui
+      // il misuratore del piano (utilizzo di oggi) cambia a ogni risposta dell'agente
+      if (variant === "player") void qc.invalidateQueries({ queryKey: PLAN_KEY });
       if (variant === "player" && res.messages.some((m) => m.widgets.some((w) => w.type === "result_card" && (w.refs?.bookingId || w.refs?.searchId)))) {
         void qc.invalidateQueries({ queryKey: ["bookings"] });
         void qc.invalidateQueries({ queryKey: ["search"] });

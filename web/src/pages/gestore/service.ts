@@ -11,7 +11,7 @@ export const SERVICE_BADGE: Record<ServiceState, CopyKey> = {
 };
 
 export const SERVICE_ACTION: Record<Exclude<ServiceState, "setup">, CopyKey> = {
-  trial: "gestore.subscription.gestisci-abbonamento",
+  trial: "gestore.subscription.attiva-l-abbonamento",
   ending: "gestore.subscription.continua-con-un-abbonamento",
   active: "gestore.subscription.gestisci-abbonamento",
   expired: "gestore.subscription.attiva-l-abbonamento",
@@ -19,3 +19,5 @@ export const SERVICE_ACTION: Record<Exclude<ServiceState, "setup">, CopyKey> = {
 
 /** Stati che mostrano i giorni rimanenti della prova. */
 export const SHOWS_DAYS = new Set<ServiceState>(["trial", "ending"]);
+
+export const SUBSCRIPTION_PATH = "/gestore/account/abbonamento";

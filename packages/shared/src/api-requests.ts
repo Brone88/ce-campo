@@ -3,7 +3,7 @@
  * Nessuna dipendenza da Node o dal DOM.
  */
 import { z } from "zod";
-import { ENVIRONMENTS, FIELD_STATUSES, MOVE_ON_DECLINE, OLD_SLOT_OUTCOMES, SERVICE_STATES } from "./domain";
+import { ENVIRONMENTS, FIELD_STATUSES, MOVE_ON_DECLINE, OLD_SLOT_OUTCOMES, PLAYER_PLANS, SERVICE_STATES } from "./domain";
 import { FootballTypeSchema } from "./schemas";
 
 const email = z.string().trim().toLowerCase().email().max(254);
@@ -435,6 +435,12 @@ export const ADMIN_SETTINGS_BOUNDS = {
   gestorePushAckSeconds: { min: 0, max: 600 },
   /** Frazionario (decimali ammessi): euro per un dollaro, per i costi in USD dei fornitori (docs/07 §3). */
   usdEurRate: { min: 0.1, max: 10, decimals: 4 },
+  /** Piani (Trello #115): prezzi mensili in euro, giorni di prova, tetto giornaliero di token del piano gratuito. */
+  playerPlanPriceEur: { min: 0, max: 1000, decimals: 2 },
+  gestorePlanPriceEur: { min: 0, max: 10000, decimals: 2 },
+  playerTrialDays: { min: 0, max: 365 },
+  gestoreTrialDays: { min: 0, max: 365 },
+  playerFreeDailyTokens: { min: 0, max: 10000000 },
 } as const satisfies Record<string, { min: number; max: number; decimals?: number }>;
 export type AdminSettingKey = keyof typeof ADMIN_SETTINGS_BOUNDS;
 export const ADMIN_SETTING_KEYS = Object.keys(ADMIN_SETTINGS_BOUNDS) as AdminSettingKey[];
@@ -459,7 +465,14 @@ export const AdminSettingsValuesSchema = z.object({
   phoneBusyDeferSec: adminSettingSchema("phoneBusyDeferSec"),
   gestorePushAckSeconds: adminSettingSchema("gestorePushAckSeconds"),
   usdEurRate: adminSettingSchema("usdEurRate"),
+  playerPlanPriceEur: adminSettingSchema("playerPlanPriceEur"),
+  gestorePlanPriceEur: adminSettingSchema("gestorePlanPriceEur"),
+  playerTrialDays: adminSettingSchema("playerTrialDays"),
+  gestoreTrialDays: adminSettingSchema("gestoreTrialDays"),
+  playerFreeDailyTokens: adminSettingSchema("playerFreeDailyTokens"),
 });
+export const AdminPlayerPlanUpdateSchema = z.object({ plan: z.enum(PLAYER_PLANS) });
+export type AdminPlayerPlanUpdate = z.infer<typeof AdminPlayerPlanUpdateSchema>;
 /** Manutenzione per ruolo (Trello #130): booleani, fuori da ADMIN_SETTINGS_BOUNDS che e' solo numerico. */
 export const MaintenanceStatusSchema = z.object({ player: z.boolean(), gestore: z.boolean() });
 export type MaintenanceStatus = z.infer<typeof MaintenanceStatusSchema>;

@@ -22,6 +22,7 @@ const BLOCK_KEY: Record<NonNullable<ReportSessionExplanation["blockReason"]>, Co
   agent_error: "adm.rp.ses.fb.agent_error",
   voice_start_failed: "adm.rp.ses.fb.voice_start_failed",
   voice_max_duration: "adm.rp.ses.fb.voice_max_duration",
+  plan_daily_cap: "adm.rp.ses.fb.plan_daily_cap",
 };
 const END_KEY: Record<NonNullable<ReportSessionExplanation["endReason"]>, CopyKey> = {
   idle: "adm.rp.ses.fb.closed_idle",

@@ -391,6 +391,20 @@ describe("admin structures", () => {
     expect((await agent.post(`/admin/api/structures/${s.id}/activate`)).status).toBe(409); // archiviata: terminale
     expect((await agent.put(`/admin/api/structures/${s.id}/service-state`).send({ serviceState: "expired" })).body.structure.serviceState).toBe("expired");
   });
+
+  it("riportare una struttura scaduta in prova la fa ripartire: la prova nuova non scade al giro dopo", async () => {
+    const agent = await adminAgent();
+    const w = new World();
+    const s = await w.structure();
+    await db.update(schema.structures).set({ serviceState: "expired", trialStartedAt: new Date(Date.now() - 60 * 86_400_000), trialEndsAt: new Date(Date.now() - 30 * 86_400_000) }).where(eq(schema.structures.id, s.id));
+    expect((await agent.put(`/admin/api/structures/${s.id}/service-state`).send({ serviceState: "trial" })).body.structure.serviceState).toBe("trial");
+    const [row] = await db.select().from(schema.structures).where(eq(schema.structures.id, s.id));
+    expect(row!.trialStartedAt!.getTime()).toBeGreaterThan(Date.now() - 60_000);
+    expect(row!.trialEndsAt!.getTime()).toBeGreaterThan(Date.now() + 25 * 86_400_000);
+    const { sweepStructureTrials } = await import("../../src/domain/plans");
+    const out = await sweepStructureTrials();
+    expect([...out.ending, ...out.expired]).not.toContain(s.id);
+  });
 });
 
 describe("admin: eliminazione struttura e gestore", () => {

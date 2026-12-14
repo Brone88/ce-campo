@@ -11,6 +11,7 @@ import { useMe } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
 import page from "../Page.module.css";
 import { PlayerBell } from "./PlayerBell";
+import { PlanIntroCard } from "./PlanIntroCard";
 import { activeSearchQuery } from "./queries";
 
 /** UC01 / UC02: la chat è l'ingresso principale. Senza verifiche complete resta solo la conversazione informativa (D13 bis). */
@@ -40,6 +41,7 @@ export function PlayerHome() {
             {settled && (
               <div className={page.stack}>
                 <DeletionCancelledNote />
+                <PlanIntroCard />
                 {!canBook && !hasAccessCard && (
                   <ResultCard state="pending" title={t("player.home.completa-il-tuo-accesso")} field={t("player.home.puoi-parlare-con-agentname-per-invia")}>
                     <ActionButton to="/account/verifiche">{t("action.completa-le-verifiche")}</ActionButton>

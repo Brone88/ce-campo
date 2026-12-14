@@ -64,6 +64,13 @@ export const EnvSchema = z.object({
   REPORT_CONVERSATION_IDLE_MIN: num(30),
   REPORT_RETENTION_DAYS: num(90),
 
+  // Piani (Trello #115): prezzi mensili in euro, giorni di prova, tetto giornaliero di token del piano gratuito (predefiniti delle impostazioni admin)
+  PLAYER_PLAN_PRICE_EUR: num(4.99),
+  GESTORE_PLAN_PRICE_EUR: num(49),
+  PLAYER_TRIAL_DAYS: num(14),
+  GESTORE_TRIAL_DAYS: num(30),
+  PLAYER_FREE_DAILY_TOKENS: num(60000),
+
 
   // Richieste di spostamento della partita (Trello #79/#80): dipendono da template e assistente vocale, spente di default
   MOVE_REQUESTS: flag(false),
@@ -111,6 +118,7 @@ export const EnvSchema = z.object({
   TELNYX_WA_TEMPLATE_MOVE_REQUEST_PLAYER: str(),
   TELNYX_WA_TEMPLATE_MOVE_REQUEST_PLAYER_CANCEL: str(),
   TELNYX_WA_TEMPLATE_MOVE_RESULT: str(),
+  TELNYX_WA_TEMPLATE_TRIAL_ENDED: str(),
   // Chiavi dei template che hanno bottoni quick reply (CSV): solo per queste si inviano i payload. Si toglie la chiave quando l'env punta al template senza bottoni.
   TELNYX_WA_TEMPLATE_BUTTON_KEYS: z.string().default("check,notice,option,conflict,exhausted"), // vuoto = nessuna chiave (non il predefinito)
   TELNYX_WA_TEMPLATE_LANG: strDefault("it"),

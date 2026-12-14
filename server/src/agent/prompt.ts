@@ -171,6 +171,9 @@ const NOTICE_LABEL: Record<string, string> = {
   "player.move_result": "esito della richiesta di spostamento",
   "player.move_request": "richiesta della struttura di spostare la partita: il giocatore deve accettare (sì) o rifiutare (no)",
   "gestore.move_result": "esito della richiesta di spostamento fatta dal gestore",
+  "player.trial_ended": "fine della prova: il giocatore passa al piano gratuito, senza WhatsApp",
+  "gestore.trial_ending": "prova della struttura in scadenza",
+  "gestore.trial_expired": "prova della struttura terminata",
 };
 
 /** Riga «Ultimo avviso in questa chat: …»; null senza avviso. Nessun identificativo tecnico, solo codice, luogo, orario. */

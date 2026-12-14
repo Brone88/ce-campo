@@ -27,7 +27,8 @@ import { CONFIRM_GRACE_MS, extendHangupGrace, HANGUP_GRACE_MS, maxCallMs, schedu
 import { flagOf, pendingOverwriteFor, VOICE_OVERWRITE } from "../../channels/voice-overwrite";
 import { identifyGestoreCaller } from "../../channels/voice-identity";
 import { clearActiveCall, getCallToken, getVoiceContext, markActiveCall, setVoiceContext, storeCallResult, updateCallResult } from "../../channels/voice-context";
-import { maintenanceCopy } from "../../agent/copy";
+import { maintenanceCopy, planCopy } from "../../agent/copy";
+import { gestoreServiceExpired } from "../../domain/plans";
 import { domainCommands } from "../../domain/commands";
 import { isMaintenance } from "../../domain/maintenance";
 import { checkPoolOf, HHMM, intervalOf, matchByName, pad, registerAssistantTools, resolveNamedField } from "./telnyx-tools";
@@ -103,15 +104,18 @@ export async function onInitiated(p: CallPayload): Promise<void> {
     !!env.TELNYX_API_KEY && !!(elevenlabs ? env.ELEVENLABS_SIP_URI : env.TELNYX_ASSISTANT_ID) && !!caller && !!destination && destination === normalizePhone(env.TELNYX_INBOUND_NUMBER) && (await isAuthorizedCaller(caller));
   console.log("[voice] inbound", { authorized, callerLast4: caller?.slice(-4) ?? "UNKNOWN" });
   const op = await ensureOperationFor({ channel: "voice", actorRole: "gestore" });
-  const maintenance = authorized && isMaintenance("gestore");
   const who = authorized && caller ? await identifyGestoreCaller(caller) : { userId: null, structureIds: [] };
+  const inMaintenance = authorized && isMaintenance("gestore");
+  // servizio del gestore scaduto (Trello #115): stesso percorso del testo fisso, con il suo messaggio
+  const expired = authorized && !inMaintenance && !!who.userId && (await gestoreServiceExpired(who.userId));
+  const maintenance = inMaintenance || expired;
   // sessione vocale (docs/07, #72): solo le chiamate che rispondiamo (una rifiutata non costa e non e' una sessione)
   if (authorized) {
     await ensureVoiceSession({ callControlId: callId, telnyxSessionId: p.call_session_id, direction: "inbound", userId: who.userId, role: "gestore", structureId: who.structureIds[0] ?? null }).catch((e) =>
       console.error("[voice] session create failed:", (e as Error).message),
     );
   }
-  await setVoiceContext(callId, { direction: "incoming", operationId: op.operationId, operationType: op.type, gestoreUserId: who.userId, structureIds: who.structureIds, peerPhone: authorized && caller ? caller : undefined, ...(maintenance ? { maintenance: true } : {}) });
+  await setVoiceContext(callId, { direction: "incoming", operationId: op.operationId, operationType: op.type, gestoreUserId: who.userId, structureIds: who.structureIds, peerPhone: authorized && caller ? caller : undefined, ...(inMaintenance ? { maintenance: true } : {}), ...(expired ? { expired: true } : {}) });
   let variables: Record<string, string> | undefined;
   if (authorized && caller && !maintenance) {
     await markActiveCall(caller, callId);
@@ -190,11 +194,11 @@ export async function onAnswered(p: CallPayload): Promise<void> {
   const ctx = await getVoiceContext(callId);
   const outboxId = outboxIdOfCall(p) ?? ctx?.outboxId;
   await setVoiceContext(callId, { answeredAt: new Date().toISOString(), direction: outboxId ? "outgoing" : "incoming" });
-  if (!outboxId && ctx?.maintenance) {
+  if (!outboxId && (ctx?.maintenance || ctx?.expired)) {
     // manutenzione dei gestori: testo fisso, poi `call.speak.ended` chiude. Se il comando fallisce si chiude subito
     const op: OperationContext = ctx.operationId && ctx.operationType ? { operationId: ctx.operationId, type: ctx.operationType as OperationContext["type"] } : await ensureOperationFor({ channel: "voice", actorRole: "gestore" });
     try {
-      await runInOperation(op, () => speakText(callId, maintenanceCopy().voice));
+      await runInOperation(op, () => speakText(callId, ctx.maintenance ? maintenanceCopy().voice : planCopy().gestoreExpiredVoice));
     } catch (e) {
       console.error("[voice] maintenance speak failed, hanging up:", (e as Error).message);
       await runInOperation(op, () => hangupCall(callId)).catch((err) => console.error("[voice] hangup after failed speak:", (err as Error).message));
@@ -266,7 +270,7 @@ export async function onAnswered(p: CallPayload): Promise<void> {
 export async function onSpeakEnded(p: CallPayload): Promise<void> {
   const callId = p.call_control_id!;
   const ctx = await getVoiceContext(callId);
-  if (!ctx?.maintenance) return;
+  if (!ctx?.maintenance && !ctx?.expired) return;
   await hangupCall(callId);
 }
 

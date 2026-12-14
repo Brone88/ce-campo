@@ -2,18 +2,18 @@
  * /admin/api/report/* — aggregati sui consumi (docs/07 §7). Sola lettura; l'export CSV e' tracciato nell'audit.
  * Costi `missing` fuori dai totali (mai 0); pool non attribuito sempre separato dai totali di struttura.
  */
-import { and, desc, eq, gte, inArray, isNull, lt, lte, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNull, lt, lte, sql, type SQL } from "drizzle-orm";
 import { Router, type Request } from "express";
 import { CYCLE_ITEMS, CYCLE_OUTCOMES, type CycleOutcome, type DataMode, type OperationOutcome, type OperationType } from "@cecampo/shared";
 import { env } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { defaultDataMode } from "../../metering";
 import { ReconcileBusyError, reconcileTelnyxCosts, unmatchedCostRecords } from "../../metering/reconcile-telnyx";
-import { effectiveCost, effectiveCostOrNull, sumEffectiveCostSql } from "../../metering/cost";
+import { effectiveCost, effectiveCostOrNull, effectiveCostSql, sumEffectiveCostSql } from "../../metering/cost";
 import { adminError } from "./auth";
 import { buildCycleReport, cycleCoverage, useCaseAggregates, type CycleData } from "./cycles";
 
-const { operations, usageEvents, structures, priceList, eventsAudit, agentSessions } = schema;
+const { operations, usageEvents, structures, priceList, eventsAudit, agentSessions, bookings } = schema;
 
 const GROUPS: Record<string, OperationType[]> = {
   prenotazione: ["search", "availability_check", "booking_commit", "booking_notice", "conflict"],
@@ -190,6 +190,54 @@ export function adminReportRouter(): Router {
       costPerCompletedBooking: perBooking(attributed, commits()),
       conversations: { gestore: convShare("gestore"), player: convShare("player"), system: convShare("system") },
     });
+  });
+
+  /** Costi e prenotazioni per struttura (Trello #115): AI dei giocatori, WhatsApp messaggi e template. Dato mancante: fuori dai totali, contato in `missingEvents`. */
+  r.get("/report/structures", async (req, res) => {
+    const f = filtersOf(req);
+    const counted = sql`(${usageEvents.missing} = false or ${usageEvents.actualCostMicros} is not null)`;
+    const isAi = sql`${usageEvents.provider} = 'openai' and ${operations.actorRole} = 'player'`;
+    const isTpl = sql`${usageEvents.provider} = 'telnyx_whatsapp' and coalesce(${usageEvents.model}, '') = 'template'`;
+    const isMsg = sql`${usageEvents.provider} = 'telnyx_whatsapp' and coalesce(${usageEvents.model}, '') <> 'template'`;
+    const sumOf = (cond: SQL) => sql<string>`coalesce(sum(${effectiveCostSql}) filter (where ${cond} and ${counted}), 0)`;
+    const costRows = await db
+      .select({
+        structureId: operations.structureId,
+        ai: sumOf(isAi),
+        msg: sumOf(isMsg),
+        tpl: sumOf(isTpl),
+        missing: sql<number>`(count(${usageEvents.id}) filter (where (${isAi} or ${isMsg} or ${isTpl}) and not ${counted}))::int`,
+      })
+      .from(operations)
+      .innerJoin(usageEvents, eq(usageEvents.operationId, operations.id))
+      .where(and(eq(operations.dataMode, f.dataMode), gte(operations.startedAt, f.from), lte(operations.startedAt, f.to)))
+      .groupBy(operations.structureId);
+    const bookingRows = await db
+      .select({ structureId: bookings.structureId, n: count() })
+      .from(bookings)
+      .where(and(eq(bookings.status, "BOOKED"), gte(bookings.createdAt, f.from), lte(bookings.createdAt, f.to)))
+      .groupBy(bookings.structureId);
+    const names = new Map((await db.select({ id: structures.id, name: structures.name }).from(structures)).map((s) => [s.id, s.name]));
+
+    const blank = () => ({ bookings: 0, playerAiMicros: 0, whatsappMessageMicros: 0, whatsappTemplateMicros: 0, totalMicros: 0, missingEvents: 0 });
+    const byId = new Map<string, ReturnType<typeof blank>>();
+    const slot = (id: string) => byId.get(id) ?? byId.set(id, blank()).get(id)!;
+    const pool = blank();
+    for (const c of costRows) {
+      const row = c.structureId ? slot(c.structureId) : pool;
+      row.playerAiMicros = Number(c.ai);
+      row.whatsappMessageMicros = Number(c.msg);
+      row.whatsappTemplateMicros = Number(c.tpl);
+      row.totalMicros = row.playerAiMicros + row.whatsappMessageMicros + row.whatsappTemplateMicros;
+      row.missingEvents = c.missing;
+    }
+    for (const b of bookingRows) slot(b.structureId).bookings = b.n;
+    const rows = [...byId.entries()]
+      .map(([structureId, v]) => ({ structureId, name: names.get(structureId) ?? structureId, ...v }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const totals = blank();
+    for (const v of [...byId.values(), pool]) for (const k of Object.keys(totals) as (keyof typeof totals)[]) totals[k] += v[k];
+    res.json({ filters: { from: f.from.toISOString(), to: f.to.toISOString() }, rows, unattributed: { structureId: null, name: null, ...pool }, totals });
   });
 
   r.get("/report/operations", async (req, res) => {

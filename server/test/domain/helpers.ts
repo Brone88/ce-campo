@@ -55,6 +55,11 @@ export function resetConfig() {
     phoneBusyDeferSec: env.PHONE_BUSY_DEFER_SEC,
     gestorePushAckSeconds: 0,
     usdEurRate: env.REPORT_USD_EUR_RATE,
+    playerPlanPriceEur: env.PLAYER_PLAN_PRICE_EUR,
+    gestorePlanPriceEur: env.GESTORE_PLAN_PRICE_EUR,
+    playerTrialDays: env.PLAYER_TRIAL_DAYS,
+    gestoreTrialDays: env.GESTORE_TRIAL_DAYS,
+    playerFreeDailyTokens: env.PLAYER_FREE_DAILY_TOKENS,
     moveRequests: false,
   });
 }

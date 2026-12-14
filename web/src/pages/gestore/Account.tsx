@@ -10,7 +10,8 @@ import { useCopy } from "../../lib/useCopy";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
 import g from "./Gestore.module.css";
-import { useActiveStructure } from "./hooks";
+import { useActiveStructure, useServiceState } from "./hooks";
+import { TrialNotice } from "./TrialNotice";
 
 /** Selezione della struttura quando il gestore ne gestisce più d'una (le schermate dell'account lavorano su quella scelta). */
 export function StructurePicker() {
@@ -47,6 +48,7 @@ export function GestoreAccount() {
   const logout = useLogout();
   const { active } = useActiveStructure();
   const { docked } = useDock();
+  const service = useServiceState();
 
   if (!me) return null;
   const primary = t("account.primaryLine", { channel: t(CHANNEL_LABEL[me.primaryChannel] ?? "account.email") });
@@ -62,6 +64,8 @@ export function GestoreAccount() {
           </ActionButton>
         )}
       </section>
+
+      {!docked && <TrialNotice s={service.data} />}
 
       <div className={`${g.stack} ${g.cols}`}>
         <StructurePicker />

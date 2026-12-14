@@ -60,6 +60,18 @@ export async function getWhatsAppLinkStatus(userId: string) {
   return { status: "pending" as const, expiresAt: r.expiresAt };
 }
 
+/** Chi ha chiesto il codice (richiesta ancora in attesa), senza consumarlo: serve a rifiutarlo prima del collegamento. */
+export async function pendingWhatsAppCodeOwner(code: string): Promise<string | null> {
+  const canonical = normalizeWhatsAppCode(code);
+  if (!canonical) return null;
+  const [r] = await db
+    .select({ userId: reqs.userId })
+    .from(reqs)
+    .where(and(eq(reqs.provider, "whatsapp"), eq(reqs.codeHash, codeHash(canonical)), eq(reqs.status, "pending")))
+    .limit(1);
+  return r?.userId ?? null;
+}
+
 export type WhatsAppLinkResult =
   | { ok: true; userId: string; idempotent?: boolean }
   | { ok: false; reason: "invalid" | "invalid_or_expired" | "already_linked" | "user_already_linked" };

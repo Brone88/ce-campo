@@ -7,12 +7,15 @@ describe("playerPushUrl", () => {
   const searchId = randomUUID();
   const bookingId = randomUUID();
   const SEARCH_KINDS: PlayerKind[] = ["player.option_available", "player.option_lost", "player.search_exhausted"];
+  // avvisi del piano (Trello #115): aprono la pagina «Il tuo piano»
+  const PLAN_KINDS: PlayerKind[] = ["player.trial_ended"];
 
-  it("ogni kind del giocatore ha una destinazione: ricerca o prenotazione", () => {
+  it("ogni kind del giocatore ha una destinazione: ricerca, prenotazione o piano", () => {
     expect(PLAYER_KIND_LIST.length).toBeGreaterThan(0);
     for (const kind of PLAYER_KIND_LIST) {
       const url = playerPushUrl(kind, { bookingId }, { searchId });
-      expect(url, kind).toBe(SEARCH_KINDS.includes(kind) ? `/prenota/ricerca/${searchId}` : `/storico/${bookingId}`);
+      const expected = PLAN_KINDS.includes(kind) ? "/account/piano" : SEARCH_KINDS.includes(kind) ? `/prenota/ricerca/${searchId}` : `/storico/${bookingId}`;
+      expect(url, kind).toBe(expected);
     }
   });
 

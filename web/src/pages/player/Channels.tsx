@@ -151,26 +151,40 @@ export function Channels() {
         <p className={styles.lede}>{t("account.scegli-il-tuo-canale-preferito-per-g")}</p>
       </section>
       <div className={form.form}>
-        {(channels.data?.channels ?? []).map((c) => (
+        {(channels.data?.channels ?? []).map((c) => {
+          const excluded = c.provider === "whatsapp" && !!c.planExcluded;
+          return (
           <section key={c.provider} className={form.channelCard}>
             <h2 className={form.cardTitle}>{label[c.provider]}</h2>
-            <p className={form.status}>{c.linked ? t("account.collegato") : t("account.da-collegare")}</p>
-            {c.isPrimary && <p className={form.status}>{t("account.canale-principale")}</p>}
-            {c.linked && !c.isPrimary && (
-              <ActionButton variant="tertiary" disabled={primary.isPending} onClick={() => primary.mutate(c.provider)}>
-                {t("account.usa-come-principale")}
-              </ActionButton>
-            )}
-            {!c.linked && !c.available && <p className={form.status}>{t("channels.unavailable")}</p>}
-            {!c.linked && c.available && c.provider === "telegram" && <TelegramFlow onDone={refresh} />}
-            {!c.linked && c.available && c.provider === "whatsapp" && <WhatsAppFlow onDone={refresh} />}
-            {!c.linked && c.available && c.provider === "email" && (
-              <ActionButton disabled={linkEmail.isPending} onClick={() => linkEmail.mutate()}>
-                {t("channels.linkEmail")}
-              </ActionButton>
+            {excluded ? (
+              <>
+                <p className={form.status}>{t("channels.whatsappPlan")}</p>
+                <ActionButton variant="tertiary" to="/account/piano">
+                  {t("channels.whatsappPlanLink")}
+                </ActionButton>
+              </>
+            ) : (
+              <>
+                <p className={form.status}>{c.linked ? t("account.collegato") : t("account.da-collegare")}</p>
+                {c.isPrimary && <p className={form.status}>{t("account.canale-principale")}</p>}
+                {c.linked && !c.isPrimary && (
+                  <ActionButton variant="tertiary" disabled={primary.isPending} onClick={() => primary.mutate(c.provider)}>
+                    {t("account.usa-come-principale")}
+                  </ActionButton>
+                )}
+                {!c.linked && !c.available && <p className={form.status}>{t("channels.unavailable")}</p>}
+                {!c.linked && c.available && c.provider === "telegram" && <TelegramFlow onDone={refresh} />}
+                {!c.linked && c.available && c.provider === "whatsapp" && <WhatsAppFlow onDone={refresh} />}
+                {!c.linked && c.available && c.provider === "email" && (
+                  <ActionButton disabled={linkEmail.isPending} onClick={() => linkEmail.mutate()}>
+                    {t("channels.linkEmail")}
+                  </ActionButton>
+                )}
+              </>
             )}
           </section>
-        ))}
+          );
+        })}
       </div>
     </PlayerFrame>
   );

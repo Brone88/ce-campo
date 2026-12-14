@@ -28,9 +28,15 @@ const LABELS: Record<AdminSettingKey, { label: CopyKey; help: CopyKey }> = {
   phoneConcurrentCalls: { label: "adm.st.concurrent", help: "adm.st.concurrentHelp" },
   phoneBusyDeferSec: { label: "adm.st.busyDefer", help: "adm.st.busyDeferHelp" },
   usdEurRate: { label: "adm.st.usdEur", help: "adm.st.usdEurHelp" },
+  playerPlanPriceEur: { label: "adm.st.planPlayerPrice", help: "adm.st.planPlayerPriceHelp" },
+  gestorePlanPriceEur: { label: "adm.st.planGestorePrice", help: "adm.st.planGestorePriceHelp" },
+  playerTrialDays: { label: "adm.st.planPlayerTrial", help: "adm.st.planPlayerTrialHelp" },
+  gestoreTrialDays: { label: "adm.st.planGestoreTrial", help: "adm.st.planGestoreTrialHelp" },
+  playerFreeDailyTokens: { label: "adm.st.planFreeTokens", help: "adm.st.planFreeTokensHelp" },
 };
 
 const CARDS: Array<{ title: CopyKey; info: CopyKey; lede?: CopyKey; keys: AdminSettingKey[] }> = [
+  { title: "adm.st.planTitle", info: "adm.st.planInfo", keys: ["playerPlanPriceEur", "gestorePlanPriceEur", "playerTrialDays", "gestoreTrialDays", "playerFreeDailyTokens"] },
   { title: "adm.st.waitTitle", info: "adm.st.waitInfo", keys: ["gestorePushAckSeconds", "gestoreCheckFallbackMinutes", "gestoreFieldChoiceMinutes"] },
   { title: "adm.st.retryTitle", info: "adm.st.retryInfo", keys: ["phoneRetryIntervalMin", "phoneRetryMax"] },
   { title: "adm.st.lineTitle", info: "adm.st.lineInfo", lede: "adm.st.lineLede", keys: ["phoneConcurrentCalls", "phoneBusyDeferSec"] },

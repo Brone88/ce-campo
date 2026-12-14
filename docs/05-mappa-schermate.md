@@ -219,8 +219,9 @@ Con la manutenzione del ruolo accesa, al posto di ogni route protetta del ruolo 
 ## UC 22 · Gestore · Prova e abbonamento
 
 - **Route PWA:** /gestore/account/abbonamento
-- **Regola:** 03 §8; D1
-- **Backend:** GET/PUT /api/gestore/service-state (contatore consumi rimosso: D19)
+- **Regola:** 03 §8; D1, D61
+- **Backend:** GET/PUT /api/gestore/service-state (contatore consumi rimosso: D19); giro orario `plans-sweep` (ending a 3 giorni, expired)
+- **Card di prova:** `TrialNotice` (intro della chat, ChatDock, in cima ad Account da mobile), estesa a expired e past_due; link all'abbonamento
 
 - setup
 - trial
@@ -239,12 +240,17 @@ Con la manutenzione del ruolo accesa, al posto di ogni route protetta del ruolo 
 
 ## UC 24 · Giocatore · Account e canali
 
-- **Route PWA:** /account, /account/canali
-- **Regola:** 02 §4–6
-- **Backend:** /api/me/channels/*
+- **Route PWA:** /account, /account/canali, /account/piano
+- **Regola:** 02 §4–6; D61
+- **Backend:** /api/me/channels/*, GET /api/me/plan
 
-- Account giocatore
-- Canali giocatore
+- Account giocatore (riga «Il tuo piano» verso `/account/piano`, tra «Come ti contattiamo» e «Dati e sicurezza»)
+- Canali giocatore (card WhatsApp «Compreso nel piano Completo» con Free)
+
+### Il tuo piano (D61, Trello #115)
+
+- Il tuo piano — `web/src/pages/player/Plan.tsx` (`/account/piano`); testi `player.plan.*` in `web/src/copy/app.ts`. Card del piano attuale con badge e misuratore `PlanMeter` (`web/src/components/PlanMeter/`: tempo di prova trascorso o utilizzo di oggi, sempre in percentuale), card Free, card Completo con prezzo IVA inclusa e un solo bottone (pagamento simulato fino a #116)
+- Scheda d'intro in chat — `web/src/pages/player/PlanIntroCard.tsx`, slot `intro` di `Home.tsx`, solo sopra soglia: prova negli ultimi 3 giorni, Free da 70% (resta a 100%), past_due; Completo niente. Il misuratore si aggiorna a fine turno
 
 ### La tua posizione
 
@@ -465,3 +471,11 @@ Non esiste più: le deleghe sono sostituite da «Segna disponibile» (UC31-UC33,
 - Risultato / lost
 - Risultato / external
 - Risultato / conflict
+
+## Admin · Giocatori e piani (D61, Trello #115)
+
+- **Route PWA:** /admin/giocatori
+- **Regola:** 06 §17; D61
+- **Backend:** GET /admin/api/players, PUT /admin/api/players/:id/plan
+
+- Giocatori — `web/src/pages/admin/AdminPlayers.tsx`: ricerca per nome, email o telefono; colonne Giocatore, Contatti, Piano, Fine prova, Cambia piano (select che salva al cambio, audit `player.plan_changed`). Voce di menu tra «Strutture» e «Report consumi»

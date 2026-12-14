@@ -7,7 +7,7 @@ type Period = (typeof PERIODS)[number];
 /** Schede delle sessioni (docs/07, Trello #72): il parametro URL `vista` vale come il parametro `pertinenza` dell'API. */
 export const TABS = ["pertinenti", "non-pertinenti"] as const;
 /** `listino` si raggiunge dal collegamento secondario «Listino prezzi», non dalle schede. */
-export const VIEWS = [...TABS, "listino"] as const;
+export const VIEWS = [...TABS, "strutture", "listino"] as const;
 export type View = (typeof VIEWS)[number];
 
 export const CHANNELS = ["pwa", "whatsapp", "telegram", "voice"] as const;

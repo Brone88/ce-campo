@@ -9,6 +9,7 @@ import { brand, env } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { claimEvent } from "../../channels/events";
 import { maintenanceCopy } from "../../agent/copy";
+import { planBlockText } from "../../domain/plans";
 import { onInboundText } from "../../channels/inbound";
 import { claimTelegramLink, findUserByTelegramId } from "../../channels/linking";
 import { inConversation, inShortOperation } from "../../channels/ops";
@@ -98,6 +99,13 @@ async function handleCallback(update: TgUpdate): Promise<void> {
   if (isMaintenance(role)) {
     await answerCallbackQuery(cb.id);
     await sendMessage(chatId, maintenanceCopy().chat[role]);
+    return;
+  }
+  // servizio del gestore scaduto (Trello #115): testo fisso, nessun comando
+  const planBlock = await planBlockText(userId, role, "telegram");
+  if (planBlock) {
+    await answerCallbackQuery(cb.id);
+    await sendMessage(chatId, planBlock);
     return;
   }
   const actor: Actor = { userId, role, channel: "telegram" };
@@ -197,6 +205,11 @@ async function handleMessage(update: TgUpdate): Promise<void> {
   // manutenzione del ruolo (Trello #130): testo fisso, anche per /start e prima di campo scritto e agente
   if (isMaintenance(role)) {
     await sendMessage(chatId, maintenanceCopy().chat[role]);
+    return;
+  }
+  const planBlock = await planBlockText(userId, role, "telegram");
+  if (planBlock) {
+    await sendMessage(chatId, planBlock);
     return;
   }
   if (text === "/start") {
