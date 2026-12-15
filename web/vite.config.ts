@@ -30,7 +30,11 @@ export default defineConfig(({ mode }) => {
       manifest: false,
       injectRegister: false,
       // Le icone (manifest, favicon, notifiche, email) non servono offline alla pagina: fuori dal precache.
-      injectManifest: { globPatterns: ["**/*.{js,css,html,svg,png,webp,ico,woff2}"], globIgnores: ["icons/**", "favicon.ico", "assets/404.html"] },
+      // Nemmeno i chunk dell'admin, che non è una PWA (Trello #133); quelli condivisi col resto dell'app restano.
+      injectManifest: {
+        globPatterns: ["**/*.{js,css,html,svg,png,webp,ico,woff2}"],
+        globIgnores: ["icons/**", "favicon.ico", "assets/404.html", "assets/Admin*"],
+      },
     }),
   ],
   server: {

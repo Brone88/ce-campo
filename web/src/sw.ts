@@ -37,7 +37,8 @@ registerRoute(
       return (await matchPrecache("/index.html")) ?? Response.error();
     },
     {
-      denylist: [/^\/api\//, /^\/webhooks\//, /^\/identity\//, /^\/spid\//, /^\/admin\/api\//, /^\/internal\//, /^\/healthz/, /^\/manifest\.webmanifest/],
+      // /admin: l'admin non è una PWA, le sue pagine vanno sempre in rete (Trello #133).
+      denylist: [/^\/admin(\/|$)/, /^\/api\//, /^\/webhooks\//, /^\/identity\//, /^\/spid\//, /^\/internal\//, /^\/healthz/, /^\/manifest\.webmanifest/],
     },
   ),
 );

@@ -76,6 +76,8 @@ async function onControllerChange(): Promise<void> {
   document.addEventListener("visibilitychange", onHide);
 }
 
+export const isAdminPath = (path: string): boolean => path === "/admin" || path.startsWith("/admin/");
+
 export function registerServiceWorker(): void {
   // Chunk lazy non più disponibili dopo un deploy: ricarica, ma senza cicli (nel ramo bloccato l'errore resta a Vite).
   window.addEventListener("vite:preloadError", (event) => {
@@ -85,6 +87,8 @@ export function registerServiceWorker(): void {
   });
 
   if (!("serviceWorker" in navigator)) return;
+  // L'admin non è una PWA: non registra né aggiorna il service worker (Trello #133).
+  if (isAdminPath(window.location.pathname)) return;
 
   let hadController = navigator.serviceWorker.controller !== null;
   navigator.serviceWorker.addEventListener("controllerchange", () => {

@@ -249,3 +249,26 @@ describe("vite:preloadError", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("admin", () => {
+  test("da /admin non registra il service worker, ma il reload su preloadError resta", async () => {
+    const env = stubBrowser(false);
+    Object.defineProperty(window, "location", { value: { ...window.location, pathname: "/admin/giocatori", reload: env.reload }, configurable: true });
+    vi.resetModules();
+    const { registerServiceWorker } = await import("./swUpdate");
+    registerServiceWorker();
+    window.dispatchEvent(new Event("load"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.register).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+    expect(env.reload).toHaveBeenCalledTimes(1);
+  });
+
+  test("isAdminPath", async () => {
+    const { isAdminPath } = await import("./swUpdate");
+    expect(isAdminPath("/admin")).toBe(true);
+    expect(isAdminPath("/admin/strutture/1")).toBe(true);
+    expect(isAdminPath("/administrator")).toBe(false);
+    expect(isAdminPath("/gestore")).toBe(false);
+  });
+});
