@@ -206,7 +206,7 @@ Variabili del frontend (build): solo `VITE_API_BASE_URL` (vuota significa stessa
 | Output | `web/dist` |
 | Variabile | `VITE_API_BASE_URL=https://api.<dominio>` |
 
-`web/public/_headers` (no-cache su `/sw.js` e `/index.html`, immutabile su `/assets/*`, `nosniff`) e `web/public/_redirects` (fallback SPA) arrivano con la build.
+`web/public/_headers` (no-cache su `/sw.js` e `/index.html`, immutabile su `/assets/*`, `nosniff`) arriva con la build. Il fallback SPA è quello predefinito di Pages: non c'è un `404.html` alla radice, quindi i percorsi sconosciuti ricevono `index.html`. Non serve un `_redirects`, e non va aggiunto: con `/* /index.html 200` anche un file di `/assets/` mancante riceveva `index.html` con stato 200 e la cache immutabile, e restava in cache (edge e browser) come se fosse il JS (Trello #133). `web/public/assets/404.html` fa rispondere `404` ai soli asset mancanti; Pages non applica `_headers` alle 404 (`Cache-Control: no-store`), quindi la 404 non resta in cache. Il file è escluso dal precache del service worker. Il Caddyfile dell'immagine Docker segue la stessa regola.
 
 **Tunnel.** Si crea da Zero Trust, sezione Tunnels. Il token va in `CLOUDFLARE_TUNNEL_TOKEN` e gli hostname pubblici si configurano nella dashboard, non in compose. Con il tunnel davanti all'api il server vede un solo proxy: `TRUST_PROXY=1`.
 

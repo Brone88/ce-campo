@@ -9,3 +9,4 @@ pgdata/
 !.env.production.example
 .idea/
 server/data/
+.wrangler/

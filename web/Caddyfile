@@ -7,6 +7,19 @@
 		reverse_proxy api:3000
 	}
 
+	# Asset mancante (hash vecchio): 404 senza cache, mai index.html, che resterebbe in cache come JS
+	# per un anno (Trello #133). Sta fuori dal blocco con try_files, che riscrive prima dei handle annidati.
+	@missingAsset {
+		path /assets/*
+		not file {
+			root /srv
+		}
+	}
+	handle @missingAsset {
+		header Cache-Control "no-store"
+		respond 404
+	}
+
 	handle {
 		root * /srv
 
@@ -14,8 +27,11 @@
 		@shell path /sw.js /index.html /
 		header @shell Cache-Control "no-cache, no-store, must-revalidate"
 
-		# File con hash nel nome: immutabili.
-		@assets path /assets/*
+		# File con hash nel nome: immutabili (quelli mancanti rispondono 404 da @missingAsset).
+		@assets {
+			path /assets/*
+			file
+		}
 		header @assets Cache-Control "public, max-age=31536000, immutable"
 
 		header {
