@@ -9,9 +9,7 @@ import chatStyles from "../../core/chat/Chat.module.css";
 import { useDock, useDraftProps } from "../../core/chat/dockContext";
 import g from "./Gestore.module.css";
 import { GestoreEmptyState } from "./GestoreEmptyState";
-import { useServiceState } from "./hooks";
 import { useEventNav } from "./eventNav";
-import { TrialNotice } from "./TrialNotice";
 import screenStyles from "../../components/Screen/Screen.module.css";
 import styles from "./ChatDock.module.css";
 
@@ -20,10 +18,8 @@ export function ChatDock() {
   const t = useCopy();
   const titleId = useId();
   const body = useRef<HTMLDivElement>(null);
-  // come la chat grande: la conversazione aspetta anche lo stato del servizio, così la scheda della prova non sposta niente
-  const service = useServiceState();
   const resolveNav = useEventNav();
-  const chat = useChatController({ variant: "gestore", pageReady: !service.isLoading, scroller: body, resolveNav });
+  const chat = useChatController({ variant: "gestore", scroller: body, resolveNav });
   const draft = useDraftProps(true);
   const { draft: shared, deletionCancelled } = useDock();
   const { history, messages, visiblePending, send, ready, busy, setConfirmReset } = chat;
@@ -40,11 +36,8 @@ export function ChatDock() {
           {t("chat.newChat")}
         </button>
       </div>
-      {/* Avvisi in una riga fissa, fuori dallo scroll: prima l'eliminazione annullata, poi la prova. Sempre presente (vuota non ha spazi). */}
-      <div className={cx(g.stack, styles.notices)}>
-        {deletionCancelled && <DeletionCancelledInfo />}
-        {ready && <TrialNotice s={service.data} />}
-      </div>
+      {/* Avvisi in una riga fissa, fuori dallo scroll. Sempre presente (vuota non ha spazi). */}
+      <div className={cx(g.stack, styles.notices)}>{deletionCancelled && <DeletionCancelledInfo />}</div>
       {/* Come il contenuto di una pagina: stessi spazi, stato vuoto al centro, scroll proprio. */}
       <div ref={body} className={screenStyles.content}>
         <ChatThread chat={chat} intro={<GestoreEmptyState visible={ready && empty} level={3} />} />

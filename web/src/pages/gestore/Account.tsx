@@ -7,6 +7,7 @@ import { useDock } from "../../core/chat/dockContext";
 import { useLogout, useMe } from "../../core/session";
 import type { CopyKey } from "../../copy/it";
 import { useCopy } from "../../lib/useCopy";
+import { SHELL_QUERY, useMediaQuery } from "../../lib/useMediaQuery";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
 import g from "./Gestore.module.css";
@@ -49,6 +50,7 @@ export function GestoreAccount() {
   const { active } = useActiveStructure();
   const { docked } = useDock();
   const service = useServiceState();
+  const shell = useMediaQuery(SHELL_QUERY);
 
   if (!me) return null;
   const primary = t("account.primaryLine", { channel: t(CHANNEL_LABEL[me.primaryChannel] ?? "account.email") });
@@ -65,7 +67,7 @@ export function GestoreAccount() {
         )}
       </section>
 
-      {!docked && <TrialNotice s={service.data} />}
+      {!shell && <TrialNotice s={service.data} />}
 
       <div className={`${g.stack} ${g.cols}`}>
         <StructurePicker />

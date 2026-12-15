@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { registerNavFrame } from "./navFrame";
 import type { CopyKey } from "../../copy/it";
@@ -31,7 +31,8 @@ const ITEMS: Record<"player" | "gestore", NavItem[]> = {
 
 /** «Navigazione mobile · persistente». */
 /** `hideChat`: con la chat fissa del gestore la voce «Chat» non c'è (la chat è sempre a destra). */
-export function BottomNav({ variant, hideChat = false }: { variant: "player" | "gestore"; hideChat?: boolean }) {
+/** `footer`: ultimo elemento della barra laterale del gestore (card del piano), in fondo. */
+export function BottomNav({ variant, hideChat = false, footer }: { variant: "player" | "gestore"; hideChat?: boolean; footer?: ReactNode }) {
   const t = useCopy();
   const { pathname } = useLocation();
   // la navigazione del gestore è montata: da qui il dialog in diretta delle verifiche può aprirsi (una sola fonte, per ogni pagina)
@@ -46,6 +47,7 @@ export function BottomNav({ variant, hideChat = false }: { variant: "player" | "
           <span className={styles.label}>{t(item.label)}</span>
         </NavLink>
       ))}
+      {footer && <div className={styles.footer}>{footer}</div>}
     </nav>
   );
 }

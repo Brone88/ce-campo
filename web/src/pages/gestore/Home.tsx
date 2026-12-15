@@ -4,6 +4,7 @@ import { useDock } from "../../core/chat/dockContext";
 import { useMe } from "../../core/session";
 import { ChatView } from "../../core/chat/ChatView";
 import { useCopy } from "../../lib/useCopy";
+import { SHELL_QUERY, useMediaQuery } from "../../lib/useMediaQuery";
 import g from "./Gestore.module.css";
 import { Bell } from "./Bell";
 import { useEventNav } from "./eventNav";
@@ -12,13 +13,15 @@ import { useServiceState } from "./hooks";
 import { TrialNotice, type ServiceState } from "./TrialNotice";
 
 function Intro({ empty, settled, service }: { empty: boolean; settled: boolean; service: ServiceState | undefined }) {
+  // da 1024px la card del piano sta in fondo alla barra laterale
+  const shell = useMediaQuery(SHELL_QUERY);
   return (
     <>
       <GestoreEmptyState visible={settled && empty} className={g.emptyState} />
       {settled && (
         <div className={g.stack}>
           <DeletionCancelledNote />
-          <TrialNotice s={service} />
+          {!shell && <TrialNotice s={service} />}
         </div>
       )}
     </>

@@ -21,6 +21,7 @@ import { GestoreConflictForm, GestoreBookingDetail, GestoreMoveForm, GestoreNote
 import { GestoreCalendar, detailHref, mergeSlots } from "./Calendar";
 import { bookingCalendarHref } from "./time";
 import { CheckAnswer, outcomeMessage } from "./CheckAnswer";
+import { GestoreAccount } from "./Account";
 import { GestoreFields } from "./Fields";
 import { GestoreHome } from "./Home";
 import { GestoreNotifications } from "./Notifications";
@@ -954,6 +955,8 @@ describe("abbonamento (nessun contatore consumi, D19)", () => {
 });
 
 describe("home: avviso di prova", () => {
+  // sotto 1024px la card sta nella pagina; da 1024px è in fondo alla sidebar (vedi «card del piano nella sidebar»)
+  beforeEach(() => void stubQueries({ [SHELL_QUERY]: false }));
   const home = (serviceState: string, daysRemaining: number | null): Handler => (url) => {
     if (url.includes("/api/me")) return me("gestore");
     if (url.includes("/api/gestore/service-state")) return { structureId: uuid(2), serviceState, changedAt: null, trialStartedAt: null, trialDays: 30, trialEndsAt: "2027-01-12T10:00:00.000Z", endedAfterPaid: false, priceEur: 9.99, billing: { available: false, subscription: null }, daysRemaining };
@@ -991,6 +994,13 @@ describe("home: avviso di prova", () => {
     expect(screen.getByText("Prova in scadenza · AgenteProva")).toBeInTheDocument();
   });
 
+  test("all'ultimo giorno: «Ultimo giorno di prova», non «1 giorni rimanenti»", async () => {
+    stubFetch(home("ending", 1));
+    renderApp(<GestoreHome />);
+    expect(await screen.findByText("Ultimo giorno di prova")).toBeInTheDocument();
+    expect(screen.queryByText(/giorni rimanenti/)).toBeNull();
+  });
+
   test("la chat non mostra più le sezioni di verifiche e prenotazioni né i suggerimenti", async () => {
     stubFetch(home("trial", 24));
     renderApp(<GestoreHome />);
@@ -1011,6 +1021,70 @@ describe("home: avviso di prova", () => {
     expect(screen.queryByLabelText("Tempo di prova trascorso")).toBeNull();
     expect(screen.queryByText(/Configura/)).toBeNull();
     expect(screen.queryByText("Account gestore ↗")).toBeNull();
+  });
+});
+
+describe("card del piano nella sidebar (da 1024px)", () => {
+  const svc = (over: Record<string, unknown>): Handler => (url) => {
+    if (url.includes("/api/me")) return me("gestore");
+    if (url.includes("/api/gestore/service-state")) return { structureId: uuid(2), serviceState: "trial", changedAt: null, trialStartedAt: null, trialDays: 30, trialEndsAt: "2027-01-12T10:00:00.000Z", endedAfterPaid: false, priceEur: 9.99, billing: { available: false, subscription: null }, daysRemaining: 24, ...over };
+    if (url.includes("/api/chat/history")) return { messages: [], nextBefore: null };
+    return undefined;
+  };
+  const card = async () => within(await screen.findByRole("navigation")).findByRole("region", { name: "Il tuo abbonamento" });
+
+  test("in prova: nella navigazione, con barra e link; non nell'intro della chat né in Account", async () => {
+    stubQueries({ [SHELL_QUERY]: true });
+    stubFetch(svc({}));
+    renderApp(<GestoreAccount />);
+    const c = await card();
+    expect(within(c).getByText("24 giorni rimanenti")).toBeInTheDocument();
+    expect(within(c).getByLabelText("Tempo di prova trascorso")).toBeInTheDocument();
+    expect(within(c).getByRole("link", { name: "Attiva l’abbonamento" })).toHaveAttribute("href", "/gestore/account/abbonamento");
+    expect(screen.getAllByText("24 giorni rimanenti")).toHaveLength(1);
+    cleanup();
+    stubFetch(svc({}));
+    renderApp(<GestoreHome />);
+    await screen.findByRole("heading", { name: "Che variazione segniamo?" });
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByText(/giorni rimanenti/)).toBeNull();
+  });
+
+  test("sotto 1024px la card non è nella sidebar", async () => {
+    stubQueries({ [SHELL_QUERY]: false });
+    stubFetch(svc({}));
+    renderApp(<GestoreAccount />);
+    expect(await screen.findByText("24 giorni rimanenti")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Il tuo abbonamento" })).toBeNull();
+  });
+
+  test("scaduta e pagamento non riuscito: stato di avviso", async () => {
+    stubQueries({ [SHELL_QUERY]: true });
+    stubFetch(svc({ serviceState: "expired", daysRemaining: null }));
+    renderApp(<GestoreAccount />);
+    const c = await card();
+    expect(c).toHaveAttribute("data-state", "alert");
+    expect(within(c).getByText("Prova terminata")).toBeInTheDocument();
+    cleanup();
+    stubFetch(svc({ serviceState: "active", daysRemaining: null, billing: { available: true, subscription: { status: "past_due", currentPeriodEnd: "2027-02-12T10:00:00.000Z", cancelAtPeriodEnd: false } } }));
+    renderApp(<GestoreAccount />);
+    const d = await card();
+    expect(d).toHaveAttribute("data-state", "alert");
+    expect(within(d).getByText("Pagamento non riuscito")).toBeInTheDocument();
+    expect(within(d).getByRole("link", { name: "Aggiorna il pagamento" })).toBeInTheDocument();
+  });
+
+  test("in configurazione la card non c'è; all'ultimo giorno «Ultimo giorno di prova»", async () => {
+    stubQueries({ [SHELL_QUERY]: true });
+    const f = stubFetch(svc({ serviceState: "setup", daysRemaining: null }));
+    renderApp(<GestoreAccount />);
+    await waitFor(() => expect(calls(f, "/api/gestore/service-state").length).toBeGreaterThan(0));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByRole("region", { name: "Il tuo abbonamento" })).toBeNull();
+    cleanup();
+    stubFetch(svc({ serviceState: "ending", daysRemaining: 1 }));
+    renderApp(<GestoreAccount />);
+    expect(within(await card()).getByText("Ultimo giorno di prova")).toBeInTheDocument();
   });
 });
 

@@ -221,7 +221,7 @@ Con la manutenzione del ruolo accesa, al posto di ogni route protetta del ruolo 
 - **Route PWA:** /gestore/account/abbonamento
 - **Regola:** 03 §8; D1, D61
 - **Backend:** GET/PUT /api/gestore/service-state (contatore consumi rimosso: D19); giro orario `plans-sweep` (ending a 3 giorni, expired)
-- **Card di prova:** `TrialNotice` (intro della chat, ChatDock, in cima ad Account da mobile), estesa a expired e past_due; link all'abbonamento
+- **Card di prova:** `TrialNotice` (intro della chat e in cima ad Account, solo sotto i 1024px; da 1024px `SidebarPlan` in fondo alla sidebar del gestore, non più nella chat fissa), estesa a expired e past_due; link all'abbonamento
 
 - setup
 - trial

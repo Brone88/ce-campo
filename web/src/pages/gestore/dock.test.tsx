@@ -53,7 +53,7 @@ interface Post {
 }
 
 /** API finta: cronologia modificabile, POST dei messaggi sotto controllo del test. */
-function stubApi(opts: { phone?: boolean; history?: ReturnType<typeof msg>[]; service?: { state: string; days: number | null }; calendar?: CalendarStub; holdHistory?: boolean } = {}) {
+function stubApi(opts: { phone?: boolean; history?: ReturnType<typeof msg>[]; service?: { state: string; days: number | null; subscription?: { status: string; currentPeriodEnd: string; cancelAtPeriodEnd: boolean } }; calendar?: CalendarStub; holdHistory?: boolean } = {}) {
   const state = { history: opts.history ?? [], posts: [] as Post[], historyCalls: 0, serviceCalls: 0, resets: 0, calendars: [] as CalendarCall[] };
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -90,7 +90,7 @@ function stubApi(opts: { phone?: boolean; history?: ReturnType<typeof msg>[]; se
     }
     if (url.includes("/api/gestore/service-state")) {
       state.serviceCalls++;
-      return json({ structureId: uuid(2), serviceState: opts.service?.state ?? "active", changedAt: null, trialStartedAt: null, trialDays: 30, trialEndsAt: "2027-01-12T10:00:00.000Z", endedAfterPaid: false, priceEur: 9.99, billing: { available: false, subscription: null }, daysRemaining: opts.service?.days ?? null });
+      return json({ structureId: uuid(2), serviceState: opts.service?.state ?? "active", changedAt: null, trialStartedAt: null, trialDays: 30, trialEndsAt: "2027-01-12T10:00:00.000Z", endedAfterPaid: false, priceEur: 9.99, billing: { available: false, subscription: opts.service?.subscription ?? null }, daysRemaining: opts.service?.days ?? null });
     }
     if (url.includes("/api/gestore/channels")) {
       return json({ channels: [{ provider: "telegram", linked: true, isPrimary: false, linkedAt: "2026-11-01T10:00:00.000Z", available: true }], primary: "phone", phone: { verified: true, isPrimary: true }, contactPhone: null, callWindows: { timezone: "Europe/Rome", windows: [], exceptions: [] } });
@@ -693,21 +693,24 @@ describe("senza voce «Chat» con la chat fissa", () => {
     expect(await screen.findByRole("link", { name: "Torna alla chat" })).toHaveAttribute("href", "/gestore");
   });
 
-  test("la card della prova sta nell'aside, fuori dallo scroll, a cronologia pronta; una sola richiesta per cronologia e stato", async () => {
+  test("la card del piano sta in fondo alla navigazione, non nell'aside; una sola richiesta per cronologia e stato", async () => {
     stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
     const { state } = stubApi({ history: [msg(1, "assistant", "Ciao")], service: { state: "trial", days: 24 } });
     mount("/gestore/calendario");
     const aside = await screen.findByRole("complementary");
-    const card = await within(aside).findByLabelText("Tempo di prova trascorso");
-    const scroller = within(aside).getByText("Ciao").closest('[class*="content"]') as HTMLElement;
-    expect(scroller).not.toContainElement(card);
-    expect(within(aside).getByText(/24 giorni rimanenti/)).toBeInTheDocument();
+    await within(aside).findByText("Ciao");
+    const nav = screen.getByRole("navigation");
+    const card = await within(nav).findByRole("region", { name: "Il tuo abbonamento" });
+    expect(card.closest("nav")).toBe(nav);
+    expect(within(card).getByLabelText("Tempo di prova trascorso")).toBeInTheDocument();
+    expect(within(card).getByText(/24 giorni rimanenti/)).toBeInTheDocument();
+    expect(within(aside).queryByLabelText("Tempo di prova trascorso")).toBeNull();
     await flush();
     expect(state.historyCalls).toBe(1);
     expect(state.serviceCalls).toBe(1);
   });
 
-  test("con stato «active» la card non c'è", async () => {
+  test("con stato «active» senza abbonamento la card non c'è", async () => {
     stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
     const { state } = stubApi({ history: [msg(1, "assistant", "Ciao")] });
     mount("/gestore/calendario");
@@ -715,7 +718,26 @@ describe("senza voce «Chat» con la chat fissa", () => {
     await within(aside).findByText("Ciao");
     await waitFor(() => expect(state.serviceCalls).toBe(1));
     await flush();
-    expect(within(aside).queryByLabelText("Tempo di prova trascorso")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Il tuo abbonamento" })).toBeNull();
+  });
+
+  test("con stato «active» e abbonamento la card mostra rinnovo e link", async () => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    stubApi({ history: [msg(1, "assistant", "Ciao")], service: { state: "active", days: null, subscription: { status: "active", currentPeriodEnd: "2027-02-12T10:00:00.000Z", cancelAtPeriodEnd: false } } });
+    mount("/gestore/calendario");
+    const card = await within(await screen.findByRole("navigation")).findByRole("region", { name: "Il tuo abbonamento" });
+    expect(within(card).getByText("Abbonamento attivo")).toBeInTheDocument();
+    expect(within(card).getByText(/Si rinnova il/)).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Gestisci abbonamento" })).toHaveAttribute("href", "/gestore/account/abbonamento");
+  });
+
+  test("con la disdetta a fine periodo la card propone di riattivare il rinnovo", async () => {
+    stubQueries({ [SHELL_QUERY]: true, [DOCK_QUERY]: true });
+    stubApi({ history: [msg(1, "assistant", "Ciao")], service: { state: "active", days: null, subscription: { status: "active", currentPeriodEnd: "2027-02-12T10:00:00.000Z", cancelAtPeriodEnd: true } } });
+    mount("/gestore/calendario");
+    const card = await within(await screen.findByRole("navigation")).findByRole("region", { name: "Il tuo abbonamento" });
+    expect(within(card).getByText(/Attivo fino al/)).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Riattiva il rinnovo" })).toBeInTheDocument();
   });
 
   test.each([false, true])("richiesta di eliminazione annullata, con la chat fissa (StrictMode %s): l'avviso appare una volta, sul Calendario, e sparisce al cambio pagina", async (strict) => {

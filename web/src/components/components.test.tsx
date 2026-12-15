@@ -14,6 +14,7 @@ import { CheckField } from "./CheckField/CheckField";
 import { FieldVisual } from "./FieldVisual/FieldVisual";
 import { NoticeList } from "./NoticeList/NoticeList";
 import { ResultCard } from "./ResultCard/ResultCard";
+import { BottomNav } from "./BottomNav/BottomNav";
 import { Icon } from "./Icon/Icon";
 import { Screen } from "./Screen/Screen";
 
@@ -40,6 +41,19 @@ describe("AppHeader", () => {
     expect(screen.queryByText(/CONSUMI/)).toBeNull();
     expect(screen.queryByText(/crediti/)).toBeNull();
     expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+});
+
+describe("BottomNav: footer", () => {
+  test("il footer è l'ultimo elemento della navigazione del gestore", () => {
+    renderWithApp(<BottomNav variant="gestore" footer={<p>Piano</p>} />);
+    const nav = screen.getByRole("navigation");
+    expect(nav.lastElementChild).toContainElement(screen.getByText("Piano"));
+  });
+
+  test("senza footer non c'è niente in più, nemmeno per il giocatore", () => {
+    const { container } = renderWithApp(<BottomNav variant="gestore" />);
+    expect(container.querySelectorAll("nav > :not(a)")).toHaveLength(0);
   });
 });
 
