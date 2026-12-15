@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import type { ChatMessage, ChatWidget } from "@cecampo/shared";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
+import { MessageText } from "./MessageText";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { LoadingDots } from "../../components/LoadingDots/LoadingDots";
 import { useCopy } from "../../lib/useCopy";
@@ -65,7 +66,7 @@ function MessageView({ message, onAction, disabled, groups }: { message: ChatMes
   };
   return (
     <div className={styles.message}>
-      {message.text && <ChatBubble from="agent">{message.text}</ChatBubble>}
+      {message.text && <ChatBubble from="agent"><MessageText text={message.text} /></ChatBubble>}
       {blocks.map((b) =>
         b.kind === "listing" ? (
           <CardRefAccordion key={`listing-${b.index}`} row={rowOf(b.widget)} onToggle={groups?.onToggleListing}>

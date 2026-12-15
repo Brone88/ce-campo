@@ -321,7 +321,7 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
   tagGroups(widgets, conv.scope.pending);
   // gli avvisi attivi si leggono al momento (una query per messaggio) e solo dove il testo e davvero quello inviato; l'app li legge dal vivo
   const notices = t.channel === "pwa" ? undefined : await prefetchNotices(widgets);
-  const rendered = renderForText(assistantText, widgets, conv.scope.pending, notices, t.channel === "telegram");
+  const rendered = renderForText(assistantText, widgets, conv.scope.pending, notices);
   // un turno bloccato dal tetto non ha proposto nulla: le scelte precedenti restano valide
   // un blocco notificato: le scelte restano, ma un «ok» che segue non le esegue piu in codice
   if (unproposed.has(t) && notifiedBlock.has(t) && conv.scope.last) conv.scope.last = keepLast(conv.scope.last, conv.scope.last.options);
@@ -352,7 +352,7 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
   if (deterministic && executedLabel) await tellModel(t, executedLabel, rendered.text, assistantText);
   // la domanda ripetuta senza il modello: il modello la vede al prossimo turno, come ogni altro esito deterministico
   else if (reasked) await tellModel(t, userText, rendered.text, assistantText);
-  return { messages: out, plainText: silenced.has(t) ? "" : rendered.text, links: rendered.links, conversationId: conv.id };
+  return { messages: out, plainText: silenced.has(t) ? "" : rendered.text, ...(t.channel === "telegram" && planLinks.has(t) ? { links: planLinks.get(t) } : {}), conversationId: conv.id };
 }
 
 /**
@@ -1255,6 +1255,8 @@ export async function reserveModelTurn(
 
 /** Turni chiusi dal tetto (o da un errore del controllo): non toccano le opzioni numerate dell'ultimo messaggio. */
 const unproposed = new WeakSet<TurnCtx>();
+/** Telegram: i bottoni con URL di un testo fisso (nelle altre risposte nessuno). */
+const planLinks = new WeakMap<TurnCtx, Array<{ label: string; url: string }>>();
 /** Turno bloccato dal tetto CON il messaggio «Hai mandato tanti messaggi…»: le scelte in sospeso restano ma `carried`. */
 const notifiedBlock = new WeakSet<TurnCtx>();
 /** Turni bloccati oltre il primo del periodo: nessun messaggio dell'assistente. */
@@ -1292,8 +1294,8 @@ async function guardedModelTurn(t: TurnCtx, text: string): Promise<string> {
   if (planText !== null) {
     unproposed.add(t);
     if (t.user.role === "player") await markBlocked(currentSession()?.sessionId, "plan_daily_cap").catch((e) => console.error("[sessions] markBlocked failed:", (e as Error).message));
-    // «Vedi i piani»: nell'app e un link in chat (percorso relativo), su Telegram un bottone, altrove una riga con l'indirizzo
-    if (t.user.role === "player" && planText === planCopy().dailyCap) t.widgets.push({ type: "actions", actions: [t.navAction(planCopy().dailyCapLink, "/account/piano", "secondary")] });
+    // «Vedi i piani»: nell'app e un link nel testo (percorso relativo), su Telegram un bottone con URL; WhatsApp solo l'etichetta
+    if (t.user.role === "player" && planText === planCopy().dailyCap) planLinks.set(t, [{ label: planCopy().dailyCapLink, url: `${env.WEB_BASE_URL.replace(/\/$/, "")}/account/piano` }]);
     return planText;
   }
   let res: Awaited<ReturnType<typeof reserveModelTurn>>;

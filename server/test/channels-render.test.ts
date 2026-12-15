@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { agentForms } from "@cecampo/shared";
 import { pickChannel, type ResolveInput } from "../src/domain/channels";
 import { MOVE_PLAYER_NO_CANCEL_LABEL, baseVoiceVariables, checkFieldChoice, checkFieldChoiceRows, emailTextOf, openingLine, renderNotification, spellCode, todayForVoice } from "../src/channels/templates";
+import { renderForText } from "../src/agent/widgets";
 import { pushBodyOf } from "../src/channels/dispatcher";
 import { generateWhatsAppCode, normalizeWhatsAppCode } from "../src/channels/linking/whatsapp-link";
 
@@ -661,5 +662,14 @@ describe("spostamento della partita (Trello #79/#80 S6a)", () => {
     expect(wa.bodyParams[3]).toMatch(/\/account\/piano$/);
     const app = renderNotification("player.trial_ended", { newPrimary: null, movedFromWhatsApp: true }, brand).waTemplate!;
     expect(app.bodyParams.slice(0, 3)).toEqual(["—", "Campo Test", "nell'app"]);
+  });
+});
+
+describe("renderForText: collegamenti", () => {
+  it("le azioni navigate non escono sui canali di testo; il link interno nel testo resta la sola etichetta", () => {
+    const widgets = [{ type: "actions", actions: [{ id: "n", label: "Vedi i piani", variant: "secondary", action: { type: "navigate", target: "/account/piano" } }] }] as never;
+    const r = renderForText("Prova [passa al piano Completo](/account/piano) ora. [x](https://evil)", widgets, {});
+    expect(r.text).toBe("Prova passa al piano Completo ora. [x](https://evil)");
+    expect(r.text).not.toContain("Vedi i piani");
   });
 });

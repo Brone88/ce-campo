@@ -20,3 +20,8 @@
   border-bottom-right-radius: 5px;
   background: var(--color-section);
 }
+
+.agent a {
+  color: inherit;
+  text-decoration: underline;
+}

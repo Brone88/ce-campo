@@ -221,7 +221,7 @@ export const planCopy = (b: Pick<AgentBrand, "serviceName" | "delAgent"> = runti
   return {
     waExcluded: `Il tuo piano non comprende WhatsApp, quindi qui non posso risponderti. Le tue prenotazioni restano valide. Continua su Telegram o nell'app: ${channelsUrl}\nPer riavere WhatsApp passa al piano Completo: ${planUrl}`,
     waLinkExcluded: `WhatsApp fa parte del piano Completo: per ora non posso collegare questo numero. Puoi attivarlo qui: ${planUrl}`,
-    dailyCap: "Per oggi hai raggiunto il limite di messaggi del piano Free. Riprova domani, oppure passa al piano Completo per non avere limiti.",
+    dailyCap: "Per oggi hai raggiunto il limite di messaggi del piano Free. Riprova domani, oppure [passa al piano Completo](/account/piano) per non avere limiti.",
     dailyCapLink: "Vedi i piani",
     playerTrialEnded,
     gestoreTrialEnding: (serviceName: string, n: number) => ({

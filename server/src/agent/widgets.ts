@@ -351,10 +351,7 @@ export function renderForText(
   widgets: ChatWidget[],
   pending: Record<string, PendingAction>,
   notices?: NoticeContext,
-  /** Telegram: i collegamenti di navigazione escono come bottoni con URL (`links`), non come riga di testo. */
-  inlineLinks = false,
-): { text: string; options: NumberedOption[]; links: Array<{ label: string; url: string }> } {
-  const links: Array<{ label: string; url: string }> = [];
+): { text: string; options: NumberedOption[] } {
   const lines: string[] = [];
   const options: NumberedOption[] = [];
   const cards: Card[] = [];
@@ -385,7 +382,9 @@ export function renderForText(
       card?.opts.push(o);
     }
   };
-  if (text.trim()) lines.push(text.trim());
+  // i collegamenti interni dell'app `[etichetta](/percorso)` sui canali di testo restano la sola etichetta
+  const plain = text.replace(/\[([^\]\n]+)\]\((\/(?!\/)[^)\s]*)\)/g, "$1");
+  if (plain.trim()) lines.push(plain.trim());
   for (const w of widgets) {
     switch (w.type) {
       case "result_card": {
@@ -496,12 +495,7 @@ export function renderForText(
         break;
       case "actions":
         // sui canali di testo il pulsante di navigazione dell'accesso diventa il collegamento
-        for (const a of w.actions) {
-          if (a.action.type !== "navigate") continue;
-          const url = `${env.WEB_BASE_URL.replace(/\/$/, "")}${a.action.target}`;
-          if (w.access || !inlineLinks) lines.push(`${a.label}: ${url}`);
-          else links.push({ label: a.label, url });
-        }
+        if (w.access) for (const a of w.actions) if (a.action.type === "navigate") lines.push(`${a.label}: ${env.WEB_BASE_URL.replace(/\/$/, "")}${a.action.target}`);
         {
           // una conferma senza scheda (due «Annulla la prenotazione» nello stesso messaggio): si nomina dal codice della prenotazione che la precede
           const code = lastInfo.match(/#[A-Za-z0-9][\w-]*/)?.[0];
@@ -524,7 +518,7 @@ export function renderForText(
   for (const o of options) if (o.card !== undefined) o.printed = printedHints;
   const closing = closingOf(options.filter((o) => !o.silent));
   if (closing.length > 0) lines.push("", ...closing);
-  return { text: lines.join("\n").trim(), options, links };
+  return { text: lines.join("\n").trim(), options };
 }
 
 /** Le righe finali: l'elenco puntato delle scelte (se non c'e un sì/no) e la frase che dice come rispondere. */
