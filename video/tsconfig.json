@@ -10,6 +10,10 @@
     "esModuleInterop": true,
     "allowImportingTsExtensions": true,
     "types": ["node"],
+    "paths": {
+      "@cecampo/shared": ["../packages/shared/src/index.ts"],
+      "react-router-dom": ["../web/node_modules/react-router-dom"]
+    },
     "lib": ["ES2022", "DOM"]
   },
   "include": ["src", "scripts", "remotion.config.ts"]

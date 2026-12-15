@@ -1,7 +1,8 @@
 import React from "react";
 import { AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame } from "remotion";
 import { C } from "./theme";
-import { FPS, Durations, LINE_ORDER, Timeline, buildTimeline, musicVolume } from "./script";
+import { clamp } from "./anim";
+import { FPS, Durations, LINE_ORDER, Timeline, buildTimeline, musicVolume, pagesVolume } from "./script";
 import { Stage } from "./components/Stage";
 import { Caption } from "./components/Caption";
 import { S1 } from "./scenes/S1";
@@ -21,7 +22,7 @@ export const Promo: React.FC<PromoProps> = ({ durations }) => {
   const frame = useCurrentFrame();
   const t = frame / FPS;
   const tl: Timeline = buildTimeline(durations);
-  const stageOn = t >= tl.S2.from && t < tl.S5.to;
+  const stageOn = t >= tl.S1b.from && t < tl.S5.to;
   return (
     <AbsoluteFill style={{ background: C.bg }}>
       <S1 frame={frame} tl={tl} />
@@ -39,11 +40,21 @@ export const Promo: React.FC<PromoProps> = ({ durations }) => {
           <Audio src={staticFile(`voice/${id}.mp3`)} volume={1} />
         </Sequence>
       ))}
-      {tl.sfx.map((s, i) => (
-        <Sequence key={i} from={Math.round(s.at * FPS)} layout="none">
-          <Audio src={staticFile(`sfx/${s.id}.mp3`)} volume={s.vol} />
-        </Sequence>
-      ))}
+      {tl.sfx.map((s, i) => {
+        const frames = s.cut ? Math.round((s.cut - s.at) * FPS) : undefined;
+        return (
+          <Sequence key={i} from={Math.round(s.at * FPS)} durationInFrames={frames} layout="none">
+            <Audio
+              src={staticFile(`sfx/${s.id}.mp3`)}
+              playbackRate={s.rate ?? 1}
+              volume={(f) => (s.cut ? s.vol * clamp((frames! - f) / 3) : s.vol)}
+            />
+          </Sequence>
+        );
+      })}
+      <Sequence from={Math.round(tl.ledger.show * FPS)} layout="none">
+        <Audio src={staticFile("sfx/pages.mp3")} loop loopVolumeCurveBehavior="extend" volume={(f) => pagesVolume(f / FPS + tl.ledger.show, tl)} />
+      </Sequence>
     </AbsoluteFill>
   );
 };

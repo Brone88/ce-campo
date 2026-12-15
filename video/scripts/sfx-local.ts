@@ -1,4 +1,5 @@
 // Fallback: sintetizza gli effetti in locale quando la chiave ElevenLabs non ha il permesso sound_generation.
+// Sintetizza solo gli 8 effetti originali; i 6 piu recenti (message, tap, coins, booking, wah, pages) vengono solo dall'API ElevenLabs e qui vengono saltati.
 // Uso: npx tsx scripts/sfx-local.ts  (poi converte in mp3 con ffmpeg di Remotion)
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -41,6 +42,10 @@ const synth: Record<string, (t: number, dur: number) => number> = {
 mkdirSync("public/sfx", { recursive: true });
 for (const s of SFX) {
   const out = `public/sfx/${s.id}.mp3`;
+  if (!synth[s.id]) {
+    console.log(`salto ${s.id}: nessun sintetizzatore locale (solo API ElevenLabs)`);
+    continue;
+  }
   if (existsSync(out) && !force) continue;
   const n = Math.floor(s.duration * SR);
   const pcm = Buffer.alloc(n * 2);

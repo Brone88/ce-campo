@@ -5,9 +5,12 @@ import { LINE_ORDER, LINES, VOICES } from "../src/script.ts";
 const key = process.env.ELEVENLABS_API_KEY;
 if (!key) throw new Error("ELEVENLABS_API_KEY mancante (usa --env-file=../.env.tools)");
 const force = process.argv.includes("--force");
+// --only=id1,id2: genera solo quegli id
+const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7).split(",");
 mkdirSync("public/voice", { recursive: true });
 
 for (const id of LINE_ORDER) {
+  if (only && !only.includes(id)) continue;
   const out = `public/voice/${id}.mp3`;
   if (existsSync(out) && !force) {
     console.log(`skip ${id}`);

@@ -5,9 +5,12 @@ import { SFX } from "../src/script.ts";
 const key = process.env.ELEVENLABS_API_KEY;
 if (!key) throw new Error("ELEVENLABS_API_KEY mancante (usa --env-file=../.env.tools)");
 const force = process.argv.includes("--force");
+// --only=id1,id2: genera solo quegli id
+const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7).split(",");
 mkdirSync("public/sfx", { recursive: true });
 
 for (const s of SFX) {
+  if (only && !only.includes(s.id)) continue;
   const out = `public/sfx/${s.id}.mp3`;
   if (existsSync(out) && !force) {
     console.log(`skip ${s.id}`);

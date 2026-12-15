@@ -1,0 +1,74 @@
+/* Copia di web/src/styles/base.css con ogni regola limitata a .app-root (il video non ha il body della PWA).
+   In più: niente animazioni CSS a tempo reale (il render è a frame: le muovono i componenti del video). */
+.app-root,
+:where(.app-root) *,
+:where(.app-root) *::before,
+:where(.app-root) *::after {
+  box-sizing: border-box;
+}
+.app-root {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-family);
+  font-size: var(--font-size-md);
+  font-weight: 400;
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+  overflow: hidden;
+}
+:where(.app-root) h1,
+:where(.app-root) h2,
+:where(.app-root) h3,
+:where(.app-root) h4,
+:where(.app-root) p,
+:where(.app-root) ul,
+:where(.app-root) ol,
+:where(.app-root) dl,
+:where(.app-root) dd,
+:where(.app-root) figure {
+  margin: 0;
+}
+:where(.app-root) ul,
+:where(.app-root) ol {
+  padding: 0;
+  list-style: none;
+}
+:where(.app-root) a {
+  color: inherit;
+  text-decoration: none;
+}
+:where(.app-root) button,
+:where(.app-root) input,
+:where(.app-root) select,
+:where(.app-root) textarea {
+  font: inherit;
+  color: inherit;
+}
+:where(.app-root) :where(button) {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+:where(.app-root) [hidden] {
+  display: none !important;
+}
+
+/* --- solo video --- */
+.app-root *,
+.app-root *::before,
+.app-root *::after {
+  animation: none !important;
+  transition: none !important;
+}
+/* La Screen della PWA e alta 100dvh: qui riempie il telefono. La conversazione non scorre da sola: la muove il video. */
+.app-fit > div:first-child {
+  height: 100% !important;
+}
+.app-fit main {
+  overflow: hidden !important;
+}
+/* Barra indeterminata della scheda: posizione guidata dal frame (--slide, in %). */
+.app-root [class*="contactTrack"] > span {
+  transform: translateX(var(--slide, -110%)) !important;
+}

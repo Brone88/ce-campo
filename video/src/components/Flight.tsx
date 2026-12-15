@@ -1,16 +1,16 @@
 import React from "react";
-import { C, FONT } from "../theme";
+import { C } from "../theme";
 import { clamp, easeInOut, easeOut } from "../anim";
-import { FlightDef, FLIGHT_S, NodeId, TEXT } from "../script";
-import { ChipGlyph } from "./Actors";
+import { FlightDef, FLIGHT_S, NodeId } from "../script";
+import { ChannelGlyph, ChipGlyph } from "./Actors";
 
 export const NODE: Record<NodeId, { x: number; y: number; r: number }> = {
-  player: { x: 860, y: 400, r: 100 },
-  joker: { x: 1252, y: 400, r: 116 },
-  gestore: { x: 1644, y: 400, r: 100 },
+  player: { x: 790, y: 450, r: 70 },
+  joker: { x: 1010, y: 450, r: 90 },
+  mWa: { x: 1330, y: 200, r: 75 },
+  mCall: { x: 1330, y: 450, r: 75 },
+  mTg: { x: 1330, y: 700, r: 75 },
 };
-/** Posizione finale del chip dell'avviso (sotto il gestore, dentro il pannello). */
-export const NOTICE_REST = { x: 1574, y: 610 };
 
 type P = { x: number; y: number };
 const quad = (p0: P, c: P, p1: P, k: number): P => ({
@@ -21,61 +21,48 @@ const quad = (p0: P, c: P, p1: P, k: number): P => ({
 function endpoints(f: FlightDef) {
   const a = NODE[f.from];
   const b = NODE[f.to];
-  const dir = Math.sign(b.x - a.x) || 1;
-  const p0 = { x: a.x + dir * a.r, y: a.y };
-  const p1 = f.kind === "notice" ? NOTICE_REST : { x: b.x - dir * b.r, y: b.y };
-  // picco dell'arco 90 px sopra la linea -> punto di controllo a 180 px
-  const c = { x: (p0.x + p1.x) / 2, y: 400 - 180 };
+  const d = Math.hypot(b.x - a.x, b.y - a.y);
+  const ux = (b.x - a.x) / d;
+  const uy = (b.y - a.y) / d;
+  const p0 = { x: a.x + ux * a.r, y: a.y + uy * a.r };
+  const p1 = { x: b.x - ux * b.r, y: b.y - uy * b.r };
+  // picco dell'arco 60 px sopra la corda -> punto di controllo a 120 px
+  const c = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 - 120 };
   return { p0, p1, c };
 }
 
 /** Volo di un chip lungo un arco quadratico: 22 frame, ease-in-out, rotazione +-6, 3 scie. */
 export const Flight: React.FC<{ f: FlightDef; t: number }> = ({ f, t }) => {
   const k0 = (t - f.start) / FLIGHT_S;
-  const notice = f.kind === "notice";
-  if (k0 < 0) return null;
-  if (k0 > 1 && !notice) return null;
+  if (k0 < 0 || k0 > 1) return null;
   const { p0, p1, c } = endpoints(f);
+  const white = f.kind === "wa" || f.kind === "tg";
   const draw = (k: number, o: number, key: string) => {
     const kk = easeInOut(clamp(k));
     const p = quad(p0, c, p1, kk);
     const rot = (kk < 0.5 ? -6 + 12 * kk : 6 - 12 * (kk - 0.5)) * (p1.x >= p0.x ? 1 : -1);
-    const w = notice ? 420 : 64;
-    const h = notice ? 56 : 44;
     return (
       <div
         key={key}
         style={{
           position: "absolute",
-          left: p.x - w / 2,
-          top: p.y - h / 2,
-          width: w,
-          height: h,
-          borderRadius: notice ? 20 : 22,
-          background: notice ? "#fff" : C.lime,
-          border: notice ? `1px solid ${C.line}` : "none",
+          left: p.x - 32,
+          top: p.y - 22,
+          width: 64,
+          height: 44,
+          borderRadius: 22,
+          background: white ? C.white : C.lime,
+          border: white ? `1px solid ${C.line}` : "none",
           boxSizing: "border-box",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          gap: 10,
           opacity: o,
           transform: `rotate(${rot}deg)`,
-          fontFamily: FONT,
-          fontWeight: 700,
-          fontSize: 20,
-          color: C.text,
           boxShadow: o >= 1 ? "0 4px 14px rgba(18,60,46,0.18)" : "none",
         }}
       >
-        {notice ? (
-          <>
-            <span style={{ color: C.green }}>✓</span>
-            <span>{TEXT.notice}</span>
-          </>
-        ) : (
-          <ChipGlyph kind={f.kind as "msg" | "q" | "call" | "check"} />
-        )}
+        {white ? <ChannelGlyph kind={f.kind as "wa" | "tg"} size={26} /> : <ChipGlyph kind={f.kind as "msg" | "call" | "no" | "check" | "notice"} />}
       </div>
     );
   };
@@ -83,9 +70,7 @@ export const Flight: React.FC<{ f: FlightDef; t: number }> = ({ f, t }) => {
   const op = easeOut(clamp(k0 * 6));
   return (
     <>
-      {!notice || k0 < 1
-        ? [0.12, 0.08, 0.04].map((d, i) => k0 - d > 0 && draw(main - d * (22 / 22) * 1, [0.3, 0.2, 0.1][i], `t${i}`))
-        : null}
+      {[0.12, 0.08, 0.04].map((d, i) => k0 - d > 0 && draw(main - d, [0.3, 0.2, 0.1][i], `t${i}`))}
       {draw(main, op, "m")}
     </>
   );
