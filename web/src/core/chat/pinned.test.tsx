@@ -142,6 +142,17 @@ describe("Barre fissate sopra i tab (#129)", () => {
     await waitFor(() => expect(second!.querySelector("button[aria-expanded]")).toHaveAttribute("aria-expanded", "false"));
   });
 
+  test("l'avviso del piano sta sopra le barre fissate, fuori da main, con il riempimento d'avviso sul contenitore", async () => {
+    world.messages = [bookingMessage()];
+    world.bookings = [booking()];
+    renderAt("/prenota", <Route path="/prenota" element={<ChatView notice={<p>Pagamento non riuscito</p>} noticeState="alert" />} />);
+    const [bar] = await bars();
+    const notice = screen.getByText("Pagamento non riuscito");
+    expect(screen.getByRole("main")).not.toContainElement(notice);
+    expect(notice.parentElement).toHaveAttribute("data-state", "alert");
+    expect(notice.compareDocumentPosition(bar!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   test("la barra aperta resta aperta passando da Chat a Calendario e ritorno", async () => {
     world.messages = [bookingMessage()];
     world.active = search();

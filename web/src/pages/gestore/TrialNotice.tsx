@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { api } from "../../core/api";
 import { PlanMeter } from "../../components/PlanMeter/PlanMeter";
 import { useCopy } from "../../lib/useCopy";
@@ -41,6 +42,31 @@ export function TrialNotice({ s }: { s: ServiceState | undefined }) {
       />
     </section>
   );
+}
+
+/** Avviso del piano per la striscia sotto l'intestazione della chat del gestore (sotto i 1024px): prova, prova terminata o pagamento non riuscito. */
+export function useTrialStrip(s: ServiceState | undefined): { content: ReactNode | null; state?: "alert" } {
+  const t = useCopy();
+  if (!s) return { content: null };
+  if (s.billing.subscription?.status === "past_due") {
+    return { content: <PlanMeter layout="inline" line={t("gestore.trial.pastDue")} link={{ to: SUBSCRIPTION_PATH, label: t("gestore.subscription.fixPayment") }} />, state: "alert" };
+  }
+  if (s.serviceState === "expired") {
+    return { content: <PlanMeter layout="inline" line={t("gestore.trial.expired")} link={{ to: SUBSCRIPTION_PATH, label: t(SERVICE_ACTION.expired) }} />, state: "alert" };
+  }
+  if ((s.serviceState !== "trial" && s.serviceState !== "ending") || s.daysRemaining === null) return { content: null };
+  return {
+    content: (
+      <PlanMeter
+        layout="inline"
+        max={s.trialDays}
+        value={s.trialDays - s.daysRemaining}
+        barLabel={t("gestore.trial.progress")}
+        line={s.daysRemaining <= 1 ? t("gestore.trial.lastDay") : t("gestore.trial.inline", { n: s.daysRemaining })}
+        link={{ to: SUBSCRIPTION_PATH, label: t(SERVICE_ACTION[s.serviceState]) }}
+      />
+    ),
+  };
 }
 
 function daysLine(t: ReturnType<typeof useCopy>, n: number): string {

@@ -10,18 +10,15 @@ import { Bell } from "./Bell";
 import { useEventNav } from "./eventNav";
 import { GestoreEmptyState } from "./GestoreEmptyState";
 import { useServiceState } from "./hooks";
-import { TrialNotice, type ServiceState } from "./TrialNotice";
+import { useTrialStrip } from "./TrialNotice";
 
-function Intro({ empty, settled, service }: { empty: boolean; settled: boolean; service: ServiceState | undefined }) {
-  // da 1024px la card del piano sta in fondo alla barra laterale
-  const shell = useMediaQuery(SHELL_QUERY);
+function Intro({ empty, settled }: { empty: boolean; settled: boolean }) {
   return (
     <>
       <GestoreEmptyState visible={settled && empty} className={g.emptyState} />
       {settled && (
         <div className={g.stack}>
           <DeletionCancelledNote />
-          {!shell && <TrialNotice s={service} />}
         </div>
       )}
     </>
@@ -34,6 +31,9 @@ export function GestoreHome() {
   const me = useMe().data;
   const { docked } = useDock();
   const service = useServiceState();
+  // da 1024px la card del piano sta in fondo alla barra laterale; sotto, è una striscia sotto l'intestazione
+  const shell = useMediaQuery(SHELL_QUERY);
+  const strip = useTrialStrip(service.data);
   const resolveNav = useEventNav();
   // senza telefono verificato la struttura non e' attiva: la verifica si fa in /gestore/verifiche (che non rimanda qui)
   if (me && !me.verification.phone) return <Navigate to="/gestore/verifiche" replace />;
@@ -44,9 +44,11 @@ export function GestoreHome() {
       variant="gestore"
       bell={<Bell />}
       composerPlaceholder={t("gestore.home.comunica-una-variazione")}
+      notice={shell ? undefined : strip.content}
+      noticeState={shell ? undefined : strip.state}
       pageReady={!!me && !service.isLoading}
       resolveNav={resolveNav}
-      intro={({ empty, ready }) => <Intro empty={empty} settled={ready} service={service.data} />}
+      intro={({ empty, ready }) => <Intro empty={empty} settled={ready} />}
     />
   );
 }

@@ -238,11 +238,12 @@ describe("canali: WhatsApp fuori dal piano", () => {
   });
 });
 
-describe("chat: scheda compatta del piano", () => {
+describe("chat: striscia del piano", () => {
   test("prova: compare solo negli ultimi 3 giorni", async () => {
     stub(trial(3));
     const a = mount(<PlayerHome />);
-    expect(await screen.findByText("3 giorni rimanenti")).toBeInTheDocument();
+    const line = await screen.findByText("Prova gratuita · 3 giorni rimanenti");
+    expect(screen.getByRole("main")).not.toContainElement(line);
     expect(screen.getByRole("link", { name: "Vedi i piani" })).toHaveAttribute("href", "/account/piano");
     a.unmount();
     const fn = stub(trial(4));
@@ -255,7 +256,7 @@ describe("chat: scheda compatta del piano", () => {
   test("Free: da 70% in su; sotto niente. Completo: niente. Pagamento non riuscito: una riga e il link", async () => {
     stub(plan({ usage: { pct: 70, reached: false, resetsAt: "x" } }));
     const a = mount(<PlayerHome />);
-    expect(await screen.findByText("70% del limite di oggi · si azzera a mezzanotte")).toBeInTheDocument();
+    expect(screen.getByRole("main")).not.toContainElement(await screen.findByText("70% del limite di oggi · si azzera a mezzanotte"));
     a.unmount();
     const fn = stub(plan({ usage: { pct: 69, reached: false, resetsAt: "x" } }));
     const b = mount(<PlayerHome />);
@@ -265,7 +266,17 @@ describe("chat: scheda compatta del piano", () => {
     b.unmount();
     stub(paid({ status: "past_due" }));
     mount(<PlayerHome />);
-    expect(await screen.findByText("Pagamento non riuscito")).toBeInTheDocument();
+    const due = await screen.findByText("Pagamento non riuscito");
+    expect(screen.getByRole("main")).not.toContainElement(due);
+    expect(due.closest("[data-state]")).toHaveAttribute("data-state", "alert");
     expect(screen.getByRole("link", { name: "Aggiorna il pagamento" })).toHaveAttribute("href", "/account/piano");
+  });
+
+  test("con messaggi in cronologia la striscia c'è comunque, fuori da main; ultimo giorno di prova", async () => {
+    stub(trial(1), (url) => (url.includes("/api/chat/history") ? json({ messages: [{ id: "00000000-0000-4000-8000-000000000009", role: "user", text: "Ciao a tutti", widgets: [], createdAt: "2026-01-01T10:00:00.000Z" }], nextBefore: null }) : undefined));
+    mount(<PlayerHome />);
+    expect(await screen.findByText("Ciao a tutti")).toBeInTheDocument();
+    const line = await screen.findByText("Prova gratuita · ultimo giorno");
+    expect(screen.getByRole("main")).not.toContainElement(line);
   });
 });

@@ -966,11 +966,19 @@ describe("home: avviso di prova", () => {
     return undefined;
   };
 
-  test("in prova: eyebrow, barra dei giorni trascorsi e giorni rimanenti, link all'abbonamento", async () => {
-    stubFetch(home("trial", 24));
+  test("in prova: striscia fuori da main con riga, link e barra dei giorni trascorsi; con chat vuota e con messaggi", async () => {
+    const a = stubFetch(home("trial", 24));
+    const r = renderApp(<GestoreHome />);
+    const line = await screen.findByText("Prova gratuita · 24 giorni rimanenti");
+    expect(screen.getByRole("main")).not.toContainElement(line);
+    expect(screen.queryByText("Prova gratuita · AgenteProva")).toBeNull();
+    r.unmount();
+    stubFetch((url, init) => (url.includes("/api/chat/history") ? { messages: [{ id: uuid(9), role: "user", text: "Il campo 2 è occupato", widgets: [], createdAt: "2026-01-01T10:00:00.000Z" }], nextBefore: null } : home("trial", 24)(url, init)));
     renderApp(<GestoreHome />);
-    expect(await screen.findByText("24 giorni rimanenti")).toBeInTheDocument();
-    expect(screen.getByText("Prova gratuita · AgenteProva")).toBeInTheDocument();
+    expect(await screen.findByText("Il campo 2 è occupato")).toBeInTheDocument();
+    expect(await screen.findByText("Prova gratuita · 24 giorni rimanenti")).toBeInTheDocument();
+    expect(screen.getByRole("main")).not.toContainElement(screen.getByText("Prova gratuita · 24 giorni rimanenti"));
+    void a;
     const bar = screen.getByLabelText("Tempo di prova trascorso");
     expect(bar).toHaveAttribute("max", "30");
     expect(bar).toHaveAttribute("value", "6");
@@ -979,7 +987,7 @@ describe("home: avviso di prova", () => {
     expect(screen.queryByText(/Configura/)).toBeNull();
   });
 
-  test("scaduta: una riga e il link, senza barra; pagamento non riuscito: riga e «Aggiorna il pagamento»", async () => {
+  test("scaduta: una riga e il link, senza barra, fuori da main; pagamento non riuscito: riga e «Aggiorna il pagamento»", async () => {
     stubFetch(home("expired", null));
     renderApp(<GestoreHome />);
     expect(await screen.findByText(/Le nuove operazioni .* sono sospese\./)).toBeInTheDocument();
@@ -990,8 +998,8 @@ describe("home: avviso di prova", () => {
   test("in scadenza: eyebrow «Prova in scadenza»", async () => {
     stubFetch(home("ending", 2));
     renderApp(<GestoreHome />);
-    expect(await screen.findByText("2 giorni rimanenti")).toBeInTheDocument();
-    expect(screen.getByText("Prova in scadenza · AgenteProva")).toBeInTheDocument();
+    expect(await screen.findByText("Prova gratuita · 2 giorni rimanenti")).toBeInTheDocument();
+    expect(screen.getAllByRole("link").some((l) => l.getAttribute("href") === "/gestore/account/abbonamento")).toBe(true);
   });
 
   test("all'ultimo giorno: «Ultimo giorno di prova», non «1 giorni rimanenti»", async () => {

@@ -44,3 +44,27 @@
 .bar::-moz-progress-bar {
   background: var(--color-primary);
 }
+
+/* Striscia sotto l'intestazione: riga e link sulla stessa linea, barra sottile sotto; lo stato lo dipinge il contenitore. */
+.inline > * + * {
+  margin-top: var(--space-1);
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.link {
+  flex: none;
+  color: var(--color-primary);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.inline .bar {
+  height: var(--space-1);
+}

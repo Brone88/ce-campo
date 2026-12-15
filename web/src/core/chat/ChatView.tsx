@@ -33,6 +33,9 @@ interface ChatViewProps {
   bell?: ReactNode;
   /** Menu «Chat / Calendario» sotto l'intestazione. */
   tabs?: ReactNode;
+  /** Avviso del piano: striscia sotto l'intestazione, sopra le barre fissate (solo a pagina pronta). */
+  notice?: ReactNode;
+  noticeState?: "reached" | "alert";
   /**
    * Mostrato in cima alla conversazione (stato vuoto, gate). `empty` vale solo a cronologia caricata, così lo stato vuoto non lampeggia;
    * `hasAccessCard`: la conversazione ha già la scheda «Completa il tuo accesso» (l'intro non la ripete).
@@ -65,7 +68,7 @@ function GestoreComposer({ variant, placeholder, onSubmit }: ComposerProps) {
   return <Composer variant={variant} onSubmit={submit} placeholder={placeholder} {...draft} />;
 }
 
-export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, bell, tabs, intro, pageReady = true, resolveNav }: ChatViewProps) {
+export function ChatView({ variant = "player", composerVariant = "default", composerPlaceholder, bell, tabs, notice, noticeState, intro, pageReady = true, resolveNav }: ChatViewProps) {
   const t = useCopy();
   // Scheda fissata e righe di riferimento: solo la chat del giocatore che può prenotare (il gestore e la chat informativa restano come sono)
   const canBook = useMe().data?.canBook === true;
@@ -136,6 +139,8 @@ export function ChatView({ variant = "player", composerVariant = "default", comp
           }
         />
       }
+      notice={ready ? notice : undefined}
+      noticeState={noticeState}
       pinned={practices.length > 0 ? <PinnedBars practices={practices} /> : undefined}
       composer={variant === "gestore" ? <GestoreComposer variant={composerVariant} onSubmit={send} placeholder={composerPlaceholder} /> : <Composer variant={composerVariant} onSubmit={send} placeholder={composerPlaceholder} />}
       nav={<BottomNav variant={variant} />}

@@ -221,7 +221,7 @@ Con la manutenzione del ruolo accesa, al posto di ogni route protetta del ruolo 
 - **Route PWA:** /gestore/account/abbonamento
 - **Regola:** 03 §8; D1, D61
 - **Backend:** GET/PUT /api/gestore/service-state (contatore consumi rimosso: D19); giro orario `plans-sweep` (ending a 3 giorni, expired)
-- **Card di prova:** `TrialNotice` (intro della chat e in cima ad Account, solo sotto i 1024px; da 1024px `SidebarPlan` in fondo alla sidebar del gestore, non più nella chat fissa), estesa a expired e past_due; link all'abbonamento
+- **Card di prova:** `TrialNotice` (in cima ad Account; nella chat, `useTrialStrip`, striscia sotto l'intestazione sopra le barre fissate; solo sotto i 1024px; da 1024px `SidebarPlan` in fondo alla sidebar del gestore, non più nella chat fissa), estesa a expired e past_due; link all'abbonamento
 
 - setup
 - trial
@@ -250,7 +250,7 @@ Con la manutenzione del ruolo accesa, al posto di ogni route protetta del ruolo 
 ### Il tuo piano (D61, Trello #115)
 
 - Il tuo piano — `web/src/pages/player/Plan.tsx` (`/account/piano`); testi `player.plan.*` in `web/src/copy/app.ts`. Card del piano attuale con badge e misuratore `PlanMeter` (`web/src/components/PlanMeter/`: tempo di prova trascorso o utilizzo di oggi, sempre in percentuale), card Free, card Completo con prezzo IVA inclusa e un solo bottone (pagamento simulato fino a #116)
-- Scheda d'intro in chat — `web/src/pages/player/PlanIntroCard.tsx`, slot `intro` di `Home.tsx`, solo sopra soglia: prova negli ultimi 3 giorni, Free da 70% (resta a 100%), past_due; Completo niente. Il misuratore si aggiorna a fine turno
+- Striscia del piano in chat — `web/src/pages/player/PlanNotice.tsx` (`usePlanNotice`), slot `notice` di `ChatView`/`Screen` di `Home.tsx`: sotto l'intestazione, sopra le barre fissate, solo sopra soglia: prova negli ultimi 3 giorni, Free da 70% (resta a 100%), past_due; Completo niente. Il misuratore si aggiorna a fine turno
 
 ### La tua posizione
 

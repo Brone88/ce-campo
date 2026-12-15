@@ -217,6 +217,7 @@ export const app = {
   "gestore.trial.expired": "Le nuove operazioni {delAgent} sono sospese.", // TODO(copy:app)
   "gestore.trial.pastDue": "Pagamento non riuscito", // TODO(copy:app)
   "gestore.trial.progress": "Tempo di prova trascorso", // TODO(copy:app)
+  "gestore.trial.inline": "Prova gratuita · {n} giorni rimanenti", // TODO(copy:app)
   "gestore.trial.lastDay": "Ultimo giorno di prova", // TODO(copy:app)
   "gestore.trial.cardLabel": "Il tuo abbonamento", // TODO(copy:app)
   "gestore.checks.failed": "Risposta non registrata. Riprova.", // TODO(copy:app)

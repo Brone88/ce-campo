@@ -7,6 +7,18 @@
   background: var(--color-bg);
 }
 
+/* Avviso del piano: sotto l'intestazione, sopra le barre fissate; il riempimento d'avviso sta qui, i figli restano trasparenti. */
+.notice {
+  flex: none;
+  padding: var(--space-2) var(--gutter);
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.notice[data-state="reached"],
+.notice[data-state="alert"] {
+  background: var(--color-conflict-bg);
+}
+
 /* Sotto l'intestazione, fuori dall'area che scorre. */
 .pinned {
   display: flex;

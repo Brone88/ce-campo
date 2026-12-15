@@ -76,6 +76,21 @@ describe("Screen: slot pinned", () => {
   });
 });
 
+describe("Screen: slot notice", () => {
+  test("sta tra intestazione e barre fissate, fuori da main, con lo stato sul contenitore", () => {
+    renderWithApp(
+      <Screen header={<header>Intestazione</header>} notice={<p>Avviso</p>} noticeState="alert" pinned={<p>Fissata</p>}>
+        <p>Contenuto</p>
+      </Screen>,
+    );
+    const notice = screen.getByText("Avviso");
+    expect(screen.getByRole("main")).not.toContainElement(notice);
+    expect(notice.parentElement).toHaveAttribute("data-state", "alert");
+    expect(screen.getByText("Intestazione").compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notice.compareDocumentPosition(screen.getByText("Fissata")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
 describe("Icon: chevron-down", () => {
   test("è un'icona Lucide decorativa", () => {
     const { container } = renderWithApp(<Icon name="chevron-down" />);

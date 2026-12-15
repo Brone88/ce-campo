@@ -11,7 +11,7 @@ import { useMe } from "../../core/session";
 import { useCopy } from "../../lib/useCopy";
 import page from "../Page.module.css";
 import { PlayerBell } from "./PlayerBell";
-import { PlanIntroCard } from "./PlanIntroCard";
+import { usePlanNotice } from "./PlanNotice";
 import { activeSearchQuery } from "./queries";
 
 /** UC01 / UC02: la chat è l'ingresso principale. Senza verifiche complete resta solo la conversazione informativa (D13 bis). */
@@ -21,12 +21,15 @@ export function PlayerHome() {
   const me = useMe().data;
   const canBook = me?.canBook ?? false;
   const active = useQuery(activeSearchQuery(canBook));
+  const notice = usePlanNotice();
 
   return (
     <ChatView
       composerVariant={canBook ? "default" : "info"}
       bell={<PlayerBell />}
       tabs={canBook ? <ChatFormTabs /> : undefined}
+      notice={notice.content}
+      noticeState={notice.state}
       pageReady={!!me && !(canBook && active.isLoading)}
       intro={({ empty, ready: settled, hasAccessCard }) => {
         // Stato vuoto, schede e messaggi compaiono insieme, a dati arrivati: nessuna scheda sposta il blocco centrato o la conversazione.
@@ -41,7 +44,6 @@ export function PlayerHome() {
             {settled && (
               <div className={page.stack}>
                 <DeletionCancelledNote />
-                <PlanIntroCard />
                 {!canBook && !hasAccessCard && (
                   <ResultCard state="pending" title={t("player.home.completa-il-tuo-accesso")} field={t("player.home.puoi-parlare-con-agentname-per-invia")}>
                     <ActionButton to="/account/verifiche">{t("action.completa-le-verifiche")}</ActionButton>
