@@ -1,12 +1,15 @@
 /// <reference lib="webworker" />
-import { precacheAndRoute, cleanupOutdatedCaches, matchPrecache } from "workbox-precaching";
+import { addPlugins, precacheAndRoute, cleanupOutdatedCaches, matchPrecache } from "workbox-precaching";
 import { NavigationRoute, registerRoute } from "workbox-routing";
 import { handleNotificationClick, type ClickWindow } from "./swClick";
 import { pushData, showThenAck } from "./swAck";
+import { healPoisonedPrecache, precacheGuardPlugin } from "./swAssetGuard";
 
 declare const self: ServiceWorkerGlobalScope;
 
 cleanupOutdatedCaches();
+// Prima di precacheAndRoute: niente HTML salvato al posto di un asset, e download che scavalcano la cache HTTP (Trello #133).
+addPlugins([precacheGuardPlugin]);
 // directoryIndex vuoto (disattivato): senza, "/" combacia con index.html in precache e la start_url della PWA
 // verrebbe servita cache-first con la shell vecchia, saltando la NavigationRoute rete-prima.
 precacheAndRoute(self.__WB_MANIFEST, { directoryIndex: "" });
@@ -40,7 +43,17 @@ registerRoute(
 );
 
 self.addEventListener("install", () => void self.skipWaiting());
-self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener("activate", (e) =>
+  e.waitUntil(
+    (async () => {
+      // Voci salvate come HTML da un SW precedente (Trello #133): l'install salta gli URL già in cache, quindi vanno riparate qui.
+      for (const name of (await caches.keys()).filter((n) => n.startsWith("workbox-precache-"))) {
+        await healPoisonedPrecache<Request>(await caches.open(name), (url, init) => fetch(url, init)).catch(() => undefined);
+      }
+      await self.clients.claim();
+    })(),
+  ),
+);
 
 interface PushPayload {
   title?: string;
