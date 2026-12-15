@@ -1,0 +1,49 @@
+import React from "react";
+import { AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame } from "remotion";
+import { C } from "./theme";
+import { FPS, Durations, LINE_ORDER, Timeline, buildTimeline, musicVolume } from "./script";
+import { Stage } from "./components/Stage";
+import { Caption } from "./components/Caption";
+import { S1 } from "./scenes/S1";
+import { S2 } from "./scenes/S2";
+import { S3 } from "./scenes/S3";
+import { S4 } from "./scenes/S4";
+import { S5 } from "./scenes/S5";
+import { S6 } from "./scenes/S6";
+
+export type PromoProps = {
+  durations: Durations;
+};
+
+const within = (t: number, r: { from: number; to: number }) => t >= r.from && t < r.to;
+
+export const Promo: React.FC<PromoProps> = ({ durations }) => {
+  const frame = useCurrentFrame();
+  const t = frame / FPS;
+  const tl: Timeline = buildTimeline(durations);
+  const stageOn = t >= tl.S2.from && t < tl.S5.to;
+  return (
+    <AbsoluteFill style={{ background: C.bg }}>
+      <S1 frame={frame} tl={tl} />
+      {stageOn && <Stage frame={frame} tl={tl} />}
+      {within(t, tl.S2) && <S2 t={t} tl={tl} />}
+      {within(t, tl.S3) && <S3 t={t} tl={tl} />}
+      {within(t, tl.S4) && <S4 t={t} tl={tl} />}
+      {within(t, tl.S5) && <S5 t={t} tl={tl} />}
+      {tl.captions.map((c, i) => (c.from - 0.2 < t && t < c.to + 0.2 ? <Caption key={i} cap={c} t={t} /> : null))}
+      <S6 frame={frame} tl={tl} />
+
+      <Audio src={staticFile("music/soccer-football.mp3")} volume={(f) => musicVolume(f / FPS, tl)} />
+      {LINE_ORDER.map((id) => (
+        <Sequence key={id} from={Math.round(tl.line[id].start * FPS)} layout="none">
+          <Audio src={staticFile(`voice/${id}.mp3`)} volume={1} />
+        </Sequence>
+      ))}
+      {tl.sfx.map((s, i) => (
+        <Sequence key={i} from={Math.round(s.at * FPS)} layout="none">
+          <Audio src={staticFile(`sfx/${s.id}.mp3`)} volume={s.vol} />
+        </Sequence>
+      ))}
+    </AbsoluteFill>
+  );
+};
