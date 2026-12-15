@@ -1,7 +1,7 @@
 import React from "react";
 import { C, FONT } from "../theme";
 import { FPS, appearStyle, clamp, easeInOut, easeOut, springAt } from "../anim";
-import { TEXT, Timeline } from "../script";
+import { S5_AT, TEXT, Timeline } from "../script";
 
 /** Card del messaggio di verifica (mWa, mTg): 348 px, centrata in verticale sulla riga. Non imita l'interfaccia delle app. */
 export const MsgCard: React.FC<{
@@ -66,7 +66,7 @@ const pill: React.CSSProperties = { position: "absolute", fontFamily: FONT, font
 export const LostTag: React.FC<{ t: number; at: number }> = ({ t, at }) => {
   if (t < at) return null;
   const a = appearStyle(t, at);
-  return <div style={{ ...pill, left: 1610, top: 700, background: "#e4e8dc", border: `1px solid ${C.line}`, color: C.text2, opacity: a.opacity, transform: `translate(-50%,-50%) ${a.transform}` }}>{TEXT.tags.lost}</div>;
+  return <div style={{ ...pill, left: 1150, top: 770, background: "#e4e8dc", border: `1px solid ${C.line}`, color: C.text2, opacity: a.opacity, transform: `translate(-50%,-50%) ${a.transform}` }}>{TEXT.tags.lost}</div>;
 };
 
 function rng(seed: number) {
@@ -118,64 +118,53 @@ export const MoneyRain: React.FC<{ t: number; from: number; dur: number }> = ({ 
   );
 };
 
-/** Mazzo degli avvisi al vincitore (348x92, centro (1610,450)): la card nuova entra da sopra e copre le precedenti. */
+/** Avviso al vincitore (348x92, centro (1610,450)): da smile a montageFrom; poi si restringe nella casella «questo gio» del calendario. */
 export const NoticeDeck: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
-  const first = tl.T + 4.33;
-  const cards = [
-    { at: first, line2: TEXT.noticeCard[1] },
-    ...tl.montage.landings.map((at, i) => ({ at, line2: `Campo B · ${TEXT.montage[i].date} 21:00 · ${TEXT.montage[i].code}` })),
-  ];
-  const arrived = cards.filter((c) => t >= c.at);
+  const first = tl.T + S5_AT.smile;
+  const m = tl.montage.from;
+  if (t < first || t >= m + 10 / FPS) return null;
+  const k = easeInOut(clamp((t - m) / (10 / FPS)));
+  const ap = appearStyle(t, first);
+  // verso il centro della casella 0 (1490, 417), 108x54
+  const dx = (1490 - 1610) * k;
+  const dy = (417 - 450) * k;
   return (
-    <>
-      {arrived.map((c, j) => {
-        const age = arrived.length - 1 - j;
-        if (age > 2) return null;
-        const k = easeOut(clamp((t - c.at) / (6 / FPS)));
-        const ap = j === 0 ? appearStyle(t, c.at) : null;
-        // la card nuova entra da sopra, opaca, e copre le precedenti che restano dietro, 6 px in basso a destra a testa
-        const dy = ap ? 0 : -18 * (1 - k);
-        return (
-          <div key={j} style={{ position: "absolute", left: 1610 - 174 + 6 * age, top: 450 - 46 + 6 * age, width: 348, height: 92, zIndex: 10 - age, opacity: ap ? (ap.opacity as number) : 1, transform: ap ? (ap.transform as string) : `translateY(${dy}px)` }}>
-            <div style={{ width: 348, height: 92, boxSizing: "border-box", background: "#fff", border: `1px solid ${C.line}`, borderRadius: 20, padding: "12px 16px", fontFamily: FONT, color: C.text, boxShadow: "0 4px 14px rgba(18,60,46,0.12)" }}>
-              <div style={{ fontSize: 14, fontWeight: 700, color: C.text2, letterSpacing: 1 }}>C'È CAMPO</div>
-              <div style={{ fontSize: 22, fontWeight: 700, marginTop: 2 }}>{TEXT.noticeCard[0]}</div>
-              <div style={{ fontSize: 16, marginTop: 2, whiteSpace: "nowrap" }}>{c.line2}</div>
-            </div>
-          </div>
-        );
-      })}
-    </>
+    <div style={{ position: "absolute", left: 1610 - 174, top: 450 - 46, width: 348, height: 92, opacity: (ap.opacity as number) * (1 - k), transform: `translate(${dx}px,${dy}px) ${t < m ? (ap.transform as string) : ""} scale(${1 - (1 - 108 / 348) * k}, ${1 - (1 - 54 / 92) * k})` }}>
+      <div style={{ width: 348, height: 92, boxSizing: "border-box", background: "#fff", border: `1px solid ${C.line}`, borderRadius: 20, padding: "12px 16px", fontFamily: FONT, color: C.text, boxShadow: "0 4px 14px rgba(18,60,46,0.12)" }}>
+        <div style={{ fontSize: 14, fontWeight: 700, color: C.text2, letterSpacing: 1 }}>C'È CAMPO</div>
+        <div style={{ fontSize: 22, fontWeight: 700, marginTop: 2 }}>{TEXT.noticeCard[0]}</div>
+        <div style={{ fontSize: 16, marginTop: 2, whiteSpace: "nowrap" }}>{TEXT.noticeCard[1]}</div>
+      </div>
+    </div>
   );
 };
 
 /** Contatore «+N partite» in (1330,345): resta, pop a 1.15 a ogni arrivo, scala di riposo da 1.0 a 1.4. */
 export const Counter: React.FC<{ t: number; frame: number; tl: Timeline }> = ({ t, frame, tl }) => {
-  const from = tl.T + 4.6;
+  const from = tl.T + S5_AT.plusFrom;
   const end = tl.rec.fadeAt + 8 / FPS;
   if (t < from || t >= end) return null;
-  const landed = tl.montage.landings.filter((x) => t >= x);
+  const landed = tl.montage.counts.filter((x) => t >= x);
   const n = 1 + landed.length;
   const last = landed.length ? landed[landed.length - 1] : from;
   const sp = Math.min(1, springAt(frame, Math.round(from * FPS)));
   const pop = landed.length ? 1 + 0.15 * Math.sin(Math.PI * clamp((t - last) / (6 / FPS))) : 1;
-  const rest = 1 + (0.4 * (n - 1)) / 8;
+  const rest = 1 + (0.25 * (n - 1)) / 8;
   const o = clamp((t - from) / (6 / FPS)) * clamp((end - t) / (8 / FPS));
-  return <div style={{ ...pill, left: 1330, top: 400 - 56 * sp, background: C.lime, color: C.primary, opacity: o, fontSize: 18, lineHeight: "18px", padding: "6px 14px", transform: `translate(-50%,-50%) scale(${rest * pop})` }}>{TEXT.tags.win(n)}</div>;
+  return <div style={{ ...pill, left: 1330, top: 400 - 67 * sp, background: C.lime, color: C.primary, opacity: o, fontSize: 18, lineHeight: "18px", padding: "6px 14px", transform: `translate(-50%,-50%) scale(${rest * pop})` }}>{TEXT.tags.win(n)}</div>;
 };
 
 /** Chip della ricorrenza (348x44) in (1610,358): proposta (tratteggiato) da J1c, salvata (lime) da J2, resta fino alla fine del montaggio. */
 export const RecurrenceChip: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
   const r = tl.rec;
   if (t < r.propose) return null;
-  const end = r.fadeAt + 8 / FPS;
-  if (t >= end) return null;
+  const popM = clamp((t - tl.montage.from) / (8 / FPS));
   const saved = t >= r.save;
-  const popK = saved ? clamp((t - r.save) / (8 / FPS)) : 0;
+  const popK = saved && t < tl.montage.from ? clamp((t - r.save) / (8 / FPS)) : 0;
   const ap = appearStyle(t, r.propose);
-  const o = (ap.opacity as number) * clamp((end - t) / (8 / FPS));
+  const o = ap.opacity as number;
   return (
-    <div style={{ position: "absolute", left: 1610 - 174, top: 358 - 22, width: 348, height: 44, opacity: o, transform: `${ap.transform} scale(${1 + 0.08 * Math.sin(Math.PI * popK)})` }}>
+    <div style={{ position: "absolute", left: 1610 - 174, top: 358 - 22, width: 348, height: 44, opacity: o, transform: `${ap.transform} scale(${1 + 0.08 * Math.sin(Math.PI * Math.max(popK, popM) * (t >= tl.montage.from ? 1 : 1))})` }}>
       <div
         style={{
           width: 348,

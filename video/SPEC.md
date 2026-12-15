@@ -603,3 +603,22 @@ S5 si divide in tre tempi: il primo sì (come nella v2, senza pioggia), il monta
 - `TEXT.montage`: otto voci `{ date: "gio 7 gen", code: "#CC-2R8P" }` ecc.; riga 2 = «Campo B · {date} 21:00 · {code}».
 - `buildTimeline`: `montage: { from: S5.from + 7.2, landings: [8.40, 9.30, 10.00, 10.53, 10.97, 11.30, 11.57, 11.77] }`, `rain: { from: S5.from + 11.9, dur: 3.0 }`, `ledger.sadAt: S5.from + 15.3`; S5 dura 19.5.
 - `ManagerIcon`: `mood` con `smile1…smile4` (lasciare `smile` come alias di `smile1`).
+
+## Calendario dei giovedì, stato vuoto, barre, voci (Trello #135, round 3)
+
+Sostituisce il «montaggio» dove in conflitto. Durata: S5 26,3 s; stato vuoto +2,0 s (`EMPTY_HOLD`); voci nuove piu lunghe (S4 ≈ 38 s): totale ≈ 92,8 s prima della revisione dei ritmi.
+
+- **Calendario** (`components/Calendar.tsx`): griglia 3x3 (caselle 108x54, x 1436/1556/1676, y 390/452/514) sotto il chip della ricorrenza, che resta fino alla fine di S5. Prima casella «questo gio» (già prenotata: nasce dalla card dell'avviso, che si restringe); poi gio 7 gen … gio 25 feb «Disponibile». Prenotato = verde pieno `#3a6745` (scostamento voluto dall'app, per leggersi da lontano). Il mazzo degli avvisi non c'è più.
+- **Prima prenotazione spiegata** (T+8.6 → 13.9, chiavi `exAvatar/exAsk/exFly/exCheck/exNotice/exMirrorEnd` in `S5_AT`): avatar, fumetto «Calcetto gio 7 gen alle 21?», pillola «gio 7 gen?» al Joker, casella specchio sopra il Joker (stessa della casella 1, cambia stato nello stesso frame, anello lime sulla casella 1), pillola «Senza chiamare» (nessuna chiamata), risposta «✓ Prenotato» all'avatar e avviso a Tre Pioppi.
+- **Le altre sette**: stesso schema accelerato; ogni volo porta la data, l'arrivo riempie la casella, `booking`, contatore, bollino «✓» sull'avatar. Contatore: `montage.counts` = [exNotice, L2..L8].
+- **Didascalie**: `c5m1`–`c5m4` (testi in `script.ts`), `c0` per lo stato vuoto.
+- **Tempi legati a chiavi**: `pagesVolume` usa `S5_AT.sad + 1.2`; Overlays/S5 usano `S5_AT.smile/plusFrom/montageFrom`; il chip finisce a S5.to.
+- **Stato vuoto**: dopo lo splash il telefono mostra `ChatEmptyState` reale (copy `player.home.empty*`, `ledger.webp` precaricata con `delayRender`) come livello assoluto sopra il thread; sfuma in 6 frame all'invio. S2 e successivi slittano di `EMPTY_HOLD`.
+- **Barre «Verifica in corso»**: guidate dal frame (`contact-slide` 1.9 s, `cubic-bezier(.42,0,.58,1)`, sfasamenti 0/0.45/1.1 s). Regola scritta con la classe vera importata da `ResultCard.module.css` (tag `<style>` in `SearchCard`), non piu con il selettore a sottostringa. Verificato con due fotogrammi a 0,5 s (frame 609 e 624): posizioni diverse e diverse tra le tre card.
+- **Voci**: modello `eleven_v4_turbo` (accettato dall'API TTS), Joker stability 0.35 / style 0.3, gestore stability 0.4 / style 0.3; testi parlati piu colloquiali (J1b «Senti, hai un campo… ventuno… fino alle ventidue e trenta?», J1c «Allora: …»). Tre varianti di J1b e J1c in `public/voice/takes/` (fuori da git): la 1 e quella in uso.
+
+## Ritmo (SPEC «Ritmo», Trello #135)
+
+Regola: una cosa alla volta; tempi tutti in chiavi (`EMPTY_HOLD`, `launch`, `chat`, `s3`, `S5_AT`, `GAPS`, `DOTS_S`). Le didascalie c0, c5b e c5m1 restano intere: slittano di 2.4 s (da `S2.from`), 1.6 s (da `montageFrom`, `plusFrom` +0.6) e 2.0 s (da `exAvatar`).
+- Stato vuoto da solo 6.9 s, c0 7.7-11.3; digitazione 12 car/s (2.5 frame) derivata da `typeFrom/typeTo`; puntini 1.1 s; S3 con vibrazioni ogni 1.2 s e squillo a 3 cue; S4 con pause 0.4-0.7 s e didascalie con la regola R10 (da `start` a `min(max(end+0.25, start+1.2), inizio successiva - 0.1)`); chip a J1c+1.2 s, salvataggio a J2+0.4 s; «Senza chiamare» su `exNoCall`; avatar «✓ Prenotato» di ritorno con arco verso il basso (non attraversa «Tu»).
+- Musica: due istanze incrociate in 2 s sotto J1a (nessun loop), dissolvenza finale 2.0 s. S6 5.0 s. Durata totale ≈ 132 s con le voci v4 turbo.

@@ -34,7 +34,13 @@ export const Promo: React.FC<PromoProps> = ({ durations }) => {
       {tl.captions.map((c, i) => (c.from - 0.2 < t && t < c.to + 0.2 ? <Caption key={i} cap={c} t={t} /> : null))}
       <S6 frame={frame} tl={tl} />
 
-      <Audio src={staticFile("music/soccer-football.mp3")} volume={(f) => musicVolume(f / FPS, tl)} />
+      {/* musica: due istanze incrociate in 2 s sotto la prima battuta (il brano dura 103 s, il video di piu; nessun loop) */}
+      <Sequence from={0} durationInFrames={Math.round((tl.line.J1a.start + 2) * FPS)} layout="none">
+        <Audio src={staticFile("music/soccer-football.mp3")} volume={(f) => musicVolume(f / FPS, tl) * (1 - clamp((f / FPS - tl.line.J1a.start) / 2))} />
+      </Sequence>
+      <Sequence from={Math.round(tl.line.J1a.start * FPS)} layout="none">
+        <Audio src={staticFile("music/soccer-football.mp3")} volume={(f) => musicVolume(f / FPS + tl.line.J1a.start, tl) * clamp(f / FPS / 2)} />
+      </Sequence>
       {LINE_ORDER.map((id) => (
         <Sequence key={id} from={Math.round(tl.line[id].start * FPS)} layout="none">
           <Audio src={staticFile(`voice/${id}.mp3`)} volume={1} />

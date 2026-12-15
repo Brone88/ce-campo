@@ -2,7 +2,7 @@
 // Dalla PWA si importano: Screen, AppHeader, Bell, ChatFormTabs, Composer, BottomNav, ChatBubble, ResultCard, StructureList,
 // CheckField, ActionButton, InfoTip, Chat.module.css. Qui si replicano solo i pezzi legati a hook/query (vedi i commenti).
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { useDelayRender } from "remotion";
+import { Easing, useDelayRender } from "remotion";
 import { Screen } from "../../../web/src/components/Screen/Screen";
 import { AppHeader } from "../../../web/src/components/AppHeader/AppHeader";
 import { Bell } from "../../../web/src/components/Bell/Bell";
@@ -15,9 +15,12 @@ import { StructureList, type StructureListItem } from "../../../web/src/componen
 import { CheckField } from "../../../web/src/components/CheckField/CheckField";
 import { ActionButton } from "../../../web/src/components/ActionButton/ActionButton";
 import { InfoTip } from "../../../web/src/components/InfoTip/InfoTip";
+import { ChatEmptyState } from "../../../web/src/components/ChatEmptyState/ChatEmptyState";
+import ledgerUrl from "../../../web/src/assets/ledger.webp";
 import { useCopy } from "../../../web/src/lib/useCopy";
+import rc from "../../../web/src/components/ResultCard/ResultCard.module.css";
 import styles from "../../../web/src/core/chat/Chat.module.css";
-import { Timeline, TEXT } from "../script";
+import { Timeline, TEXT, DOTS_S } from "../script";
 import { FPS, appearStyle, clamp, easeInOut, easeOut } from "../anim";
 import { AppRoot } from "./AppRoot";
 import { Launch } from "./Home";
@@ -86,6 +89,9 @@ const Summary: React.FC<{ t: number; tapT: number }> = ({ t, tapT }) => {
   );
 };
 
+const SLIDE_OFFSET = [0, 0.45, 1.1];
+const SLIDE_EASE = Easing.bezier(0.42, 0, 0.58, 1);
+
 type Phase = "sending" | "calling" | "sent" | "booked" | "unavailable";
 
 /** Card risultato reale: stato e riga di avanzamento seguono la fase. `i`: 0 Tre Pioppi, 1 La Roggia, 2 L'Airone. */
@@ -93,9 +99,12 @@ const SearchCard: React.FC<{ i: number; phase: Phase; t: number }> = ({ i, phase
   const r = TEXT.results[i];
   const booked = phase === "booked";
   const label = phase === "sending" ? TEXT.progress.sending : phase === "sent" ? TEXT.progress.sent : TEXT.progress.calling;
-  const k = easeInOut((t % 1.9) / 1.9);
+  // equivalente guidato dal frame di contact-slide (1.9 s ease-in-out infinite, -110% -> 280%), sfasato per card
+  const p = ((t + SLIDE_OFFSET[i]) % 1.9) / 1.9;
+  const k = SLIDE_EASE(p);
   return (
     <div style={{ ["--slide" as string]: `${-110 + 390 * k}%` }}>
+      <style>{`.${rc.contactTrack} > span { transform: translateX(var(--slide, -110%)) !important; }`}</style>
       <ResultCard
         state={booked ? "booked" : phase === "unavailable" ? "unavailable" : "pending"}
         title={r.name}
@@ -139,13 +148,36 @@ export const PhoneScreen: React.FC<{ t: number; tl: Timeline; typed: string | nu
           composer={<Composer key={typed ?? ""} initialText={typed ?? ""} />}
           nav={<BottomNav variant="player" />}
         >
-          <Thread t={t} tl={tl} />
+          <>
+            {t < tl.chat.send + 6 / FPS && <EmptyOverlay t={t} tl={tl} />}
+            <Thread t={t} tl={tl} />
+          </>
         </Screen>
       </div>
     </AppRoot>
     <Launch t={t} tl={tl} />
   </div>
 );
+
+/** Stato vuoto della chat (componente reale), sopra il thread: resta fino all'invio, poi sfuma in 6 frame. */
+const EmptyOverlay: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
+  const copy = useCopy();
+  const { delayRender, continueRender } = useDelayRender();
+  const [handle] = useState(() => delayRender("ledger.webp"));
+  React.useEffect(() => {
+    const img = new Image();
+    const done = () => continueRender(handle);
+    img.onload = done;
+    img.onerror = done;
+    img.src = ledgerUrl;
+  }, [continueRender, handle]);
+  const o = 1 - clamp((t - tl.chat.send) / (6 / FPS));
+  return (
+    <div style={{ position: "absolute", inset: 0, zIndex: 2, display: "flex", flexDirection: "column", justifyContent: "center", padding: "0 var(--gutter)", opacity: o }}>
+      <ChatEmptyState visible eyebrow={copy("player.home.emptyEyebrow")} title={copy("player.home.emptyTitle")} lede={copy("player.home.emptyLede")} />
+    </div>
+  );
+};
 
 const Copy: React.FC<{ k: Parameters<ReturnType<typeof useCopy>>[0] }> = ({ k }) => <>{useCopy()(k)}</>;
 const BellButton: React.FC = () => {
@@ -214,7 +246,7 @@ const Thread: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
       }
       return v;
     };
-    const startOf = (i: number) => items[i].at - (items[i].dots ? 14 / FPS : 0) - 2 / FPS;
+    const startOf = (i: number) => items[i].at - (items[i].dots ? DOTS_S : 0) - 2 / FPS;
     // il riepilogo e piu alto dell'area visibile: finche si legge sta con il bordo alto sotto l'intestazione, poi scende per mostrare il bottone prima del tocco
     const SUM = 2;
     const sumTop = Math.max(0, m.pos[SUM].top + m.padTop - 30);
@@ -270,7 +302,7 @@ const Thread: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
       )}
       {m &&
         items.map((it, i) =>
-          it.dots && t >= it.at - 14 / FPS && t < it.at ? (
+          it.dots && t >= it.at - DOTS_S && t < it.at ? (
             <div key={`d${it.id}`} style={{ position: "absolute", left: 0, top: m.pos[i].top - shrinkUpTo(i - 1) }}>
               <Thinking t={t} />
             </div>

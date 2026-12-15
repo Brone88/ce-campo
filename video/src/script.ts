@@ -5,9 +5,9 @@ export const HEIGHT = 1080;
 
 // ---------------------------------------------------------------- voci
 export const VOICES = {
-  joker: { id: "MTgv1KRJpUnc34UMGTHK", name: "Matteo", settings: { stability: 0.5, similarity_boost: 0.8, style: 0.1, speed: 1.0 } },
+  joker: { id: "MTgv1KRJpUnc34UMGTHK", name: "Matteo", settings: { stability: 0.35, similarity_boost: 0.8, style: 0.3, speed: 1.0 } },
   // Libreria condivisa ElevenLabs "Renato - Mature" (uomo italiano ~50 anni), aggiunta all'account come "cecampo-promo-gestore".
-  gestore: { id: "0OxKAvfCcULTNevEF86T", name: "Renato - Mature (cecampo-promo-gestore)", settings: { stability: 0.45, similarity_boost: 0.8, style: 0.1, speed: 1.0 } },
+  gestore: { id: "0OxKAvfCcULTNevEF86T", name: "Renato - Mature (cecampo-promo-gestore)", settings: { stability: 0.4, similarity_boost: 0.8, style: 0.3, speed: 1.0 } },
 } as const;
 
 export type Speaker = "joker" | "gestore";
@@ -27,7 +27,9 @@ export interface VoiceLine {
 /** Ordine delle battute della chiamata: per aggiungerne (dopo M1, ad esempio) basta inserirle qui e in LINES e GAPS. */
 export const LINE_ORDER: LineId[] = ["M0", "J1a", "J1b", "M1", "M1b", "J1c", "M1c", "J2", "M2"];
 /** Pausa prima di ogni battuta (s). */
-export const GAPS: Record<LineId, number> = { M0: 0, J1a: 0.3, J1b: 0.25, M1: 0.4, M1b: 0.3, J1c: 0.3, M1c: 0.3, J2: 0.3, M2: 0.2 };
+export const GAPS: Record<LineId, number> = { M0: 0, J1a: 0.6, J1b: 0.4, M1: 0.7, M1b: 0.45, J1c: 0.6, M1c: 0.5, J2: 0.6, M2: 0.5 };
+/** «Il Joker sta scrivendo…»: durata dei puntini (s). */
+export const DOTS_S = 1.1;
 
 export const LINES: Record<LineId, VoiceLine> = {
   M0: { id: "M0", speaker: "gestore", text: "Pronto?", tts: "Pronto?", caption: ["Pronto?"] },
@@ -42,14 +44,14 @@ export const LINES: Record<LineId, VoiceLine> = {
     id: "J1b",
     speaker: "joker",
     text: "Hai un campo da calcio a 5 libero giovedì alle 21, fino alle 22:30?",
-    tts: "Hai un campo da calcio a cinque libero giovedì alle ventuno, fino alle ventidue e trenta?",
+    tts: "Senti, hai un campo da calcio a cinque libero giovedì alle ventuno… fino alle ventidue e trenta?",
     caption: ["Hai un campo da calcio a 5 libero", "giovedì alle 21, fino alle 22:30?"],
   },
   M1: {
     id: "M1",
     speaker: "gestore",
     text: "Sì, giovedì alle 21 il Campo B è libero.",
-    tts: "Sì, giovedì alle ventuno il Campo Bi è libero.",
+    tts: "Sì, giovedì alle ventuno… il Campo Bi è libero.",
     caption: ["Sì, giovedì alle 21 il Campo B è libero."],
   },
   M1b: {
@@ -63,7 +65,7 @@ export const LINES: Record<LineId, VoiceLine> = {
     id: "J1c",
     speaker: "joker",
     text: "Campo B disponibile ogni giovedì, dalle 21 alle 22:30, fino al 31 marzo. Confermi?",
-    tts: "Campo Bi disponibile ogni giovedì, dalle ventuno alle ventidue e trenta, fino al trentuno marzo. Confermi?",
+    tts: "Allora: Campo Bi disponibile ogni giovedì, dalle ventuno alle ventidue e trenta, fino al trentuno marzo. Confermi?",
     caption: ["Campo B disponibile ogni giovedì,", "dalle 21 alle 22:30, fino al 31 marzo. Confermi?"],
   },
   M1c: { id: "M1c", speaker: "gestore", text: "Sì, confermo.", tts: "Sì, confermo.", caption: ["Sì, confermo."] },
@@ -71,7 +73,7 @@ export const LINES: Record<LineId, VoiceLine> = {
     id: "J2",
     speaker: "joker",
     text: "Segnato. Da adesso ci penso io. Buona giornata.",
-    tts: "Segnato. Da adesso ci penso io. Buona giornata.",
+    tts: "Segnato. Da adesso ci penso io. Buona giornata!",
     caption: ["Segnato. Da adesso ci penso io.", "Buona giornata."],
   },
   M2: { id: "M2", speaker: "gestore", text: "A voi, arrivederci.", tts: "A voi, arrivederci.", caption: ["A voi, arrivederci."] },
@@ -157,6 +159,9 @@ export const TEXT = {
   tags: { win: (n: number) => (n === 1 ? "+1 partita" : `+${n} partite`), lost: "Partita persa" },
   recurrenceChip: "Ogni gio · 21:00–22:30 · fino al 31/3",
   others: "Altri giocatori",
+  grid: { first: "questo gio", available: "Disponibile", booked: "✓ Prenotato", dates: ["gio 7 gen", "gio 14 gen", "gio 21 gen", "gio 28 gen", "gio 4 feb", "gio 11 feb", "gio 18 feb", "gio 25 feb"] },
+  ask: "Calcetto gio 7 gen alle 21?",
+  noCall: "Senza chiamare",
   montage: [
     { date: "gio 7 gen", code: "#CC-2R8P" },
     { date: "gio 14 gen", code: "#CC-9T3X" },
@@ -184,7 +189,11 @@ export const TEXT = {
     c3b: ["La Roggia risponde su WhatsApp: occupato."],
     c5a: ["Il primo sì prenota il campo:", "la conferma arriva subito in chat."],
     c5b: ["Il gestore riceve l'avviso con il codice:", "chi risponde per primo si prende la partita."],
-    c5m: ["Da adesso il giovedì sera lo gestisce il Joker:", "le prenotazioni arrivano da sole."],
+    c0: ["Il registro lo tiene il Joker: tu pensa a giocare."],
+    c5m1: ["Il giovedì alle 21 ora lo gestisce il Joker:", "il Campo B è segnato disponibile."],
+    c5m2: ["Un altro giocatore chiede il giovedì dopo."],
+    c5m3: ["Il campo è disponibile: il Joker prenota subito,", "senza chiamare nessuno."],
+    c5m4: ["E così per tutti i giovedì:", "le prenotazioni arrivano da sole."],
     c5c: ["Intanto c'è chi cerca ancora sul registro."],
   },
 } as const;
@@ -192,7 +201,7 @@ export const TEXT = {
 // ---------------------------------------------------------------- tempi
 export type Durations = Record<LineId, number>;
 /** Durate di riserva (Studio senza audio). Le vere vengono da calculateMetadata. */
-export const DEFAULT_DURATIONS: Durations = { M0: 0.8, J1a: 4.2, J1b: 4.0, M1: 2.6, M1b: 3.6, J1c: 5.5, M1c: 0.9, J2: 2.8, M2: 1.3 };
+export const DEFAULT_DURATIONS: Durations = { M0: 0.76, J1a: 3.97, J1b: 6.03, M1: 3.87, M1b: 4.91, J1c: 7.71, M1c: 1.49, J2: 3.71, M2: 1.8 };
 
 export type NodeId = "player" | "joker" | "mWa" | "mCall" | "mTg";
 export type FlightKind = "msg" | "wa" | "tg" | "call" | "no" | "check" | "notice";
@@ -221,85 +230,115 @@ export interface SfxCue {
 export const FLIGHT_S = 22 / FPS;
 
 /** Offset dei momenti di S5 rispetto all'inizio della scena (T). Un unico posto: i nuovi beat si inseriscono qui. */
+// Ritmo (SPEC «Ritmo»): una cosa alla volta. Le didascalie c0, c5b e c5m1 restano intere, quindi i tempi slittano di
+// C5B_EXTRA da montageFrom in poi (plusFrom di PLUS_EXTRA) e di C5M1_EXTRA da exAvatar in poi.
+const C5B_EXTRA = 1.6;
+const PLUS_EXTRA = 0.6;
+const C5M1_EXTRA = 2.0;
+const K = C5B_EXTRA + C5M1_EXTRA;
 export const S5_AT = {
-  checkOut: 0.2,
-  checkIn: 0.2 + FLIGHT_S,
-  booked: 1.7,
-  airUnavail: 1.9,
-  joker4: 2.3,
-  confirm: 3.1,
-  noticeFlight: 3.6,
-  smile: 4.33,
-  plusFrom: 4.6,
-  montageFrom: 7.2,
-  /** Arrivi L1..L8 del montaggio «I giovedì dopo». */
-  landings: [8.4, 9.3, 10.0, 10.53, 10.97, 11.3, 11.57, 11.77],
-  rainFrom: 11.9,
-  rainTo: 14.9,
-  fadeEnd: 15.1,
-  tgOff: 15.2,
-  sad: 15.3,
-  lostLabel: 15.6,
-  length: 19.5,
+  checkOut: 0.5,
+  checkIn: 0.5 + FLIGHT_S,
+  booked: 2.1,
+  airUnavail: 3.6,
+  joker4: 5.1,
+  confirm: 7.4,
+  noticeFlight: 9.0,
+  smile: 9.0 + FLIGHT_S,
+  plusFrom: 11.4 + PLUS_EXTRA,
+  /** Il chip della ricorrenza si apre nel calendario dei giovedì; titolo «05 I GIOVEDÌ DOPO». */
+  montageFrom: 12.8 + C5B_EXTRA,
+  /** Prima prenotazione spiegata: avatar, richiesta, volo, controllo del calendario, «Senza chiamare», fine della casella specchio. */
+  exAvatar: 16.8 + K,
+  exAsk: 18.6 + K,
+  exFly: 20.5 + K,
+  exCheck: 20.5 + K + FLIGHT_S,
+  exNotice: 23.1 + K + FLIGHT_S,
+  exNoCall: 24.6 + K,
+  exMirrorEnd: 25.5 + K,
+  /** Prenotazioni L1..L8 (L1 = la spiegata, senza telefonata). */
+  landings: [23.1, 28.1, 29.3, 30.3, 31.1, 31.77, 32.27, 32.67].map((x) => x + K),
+  rainFrom: 34.8 + K,
+  rainTo: 37.8 + K,
+  fadeEnd: 38.0 + K,
+  tgOff: 38.4 + K,
+  sad: 38.7 + K,
+  lostLabel: 39.2 + K,
+  length: 43.6 + K,
 };
 
+/** Tenuta dello stato vuoto della chat dopo l'avvio dell'app (= S2.from - S1b.to). */
+export const EMPTY_HOLD = 4.6;
+/** c0 resta: la chat vuota si ferma 2.4 s in piu, da S2 in poi tutto slitta. */
+const C0_EXTRA = 2.4;
+
 export function buildTimeline(d: Durations) {
+  const H = C0_EXTRA;
   const S1 = { from: 0, to: 3.5 };
-  const S1b = { from: 3.5, to: 6.7 };
-  const S2 = { from: 6.7, to: 15.7 };
-  const S3 = { from: 15.7, to: 21.6 };
+  const S1b = { from: 3.5, to: 7.4 };
+  const S2 = { from: 9.6 + H, to: 25.6 + H };
+  const S3 = { from: 25.6 + H, to: 36.6 + H };
   const a = S3.to; // inizio S4: risposta
 
   const line = {} as Record<LineId, { start: number; end: number }>;
-  let prevEnd = a + 0.5;
+  let prevEnd = a + 0.8;
   for (const id of LINE_ORDER) {
-    const start = id === LINE_ORDER[0] ? a + 0.5 : prevEnd + GAPS[id];
+    const start = id === LINE_ORDER[0] ? a + 0.8 : prevEnd + GAPS[id];
     line[id] = { start, end: start + d[id] };
     prevEnd = line[id].end;
   }
-  const hangup = prevEnd + 0.2;
-  const s4End = hangup + 0.8 + 0.3;
+  const hangup = prevEnd + 0.4;
+  const s4End = hangup + 1.3;
   const S4 = { from: a, to: s4End };
   const T = s4End;
   const S5 = { from: T, to: T + S5_AT.length };
-  const S6 = { from: S5.to, to: S5.to + 4.5 };
+  const S6 = { from: S5.to, to: S5.to + 5.0 };
   const total = S6.to;
   const at5 = (k: Exclude<keyof typeof S5_AT, "landings">) => T + S5_AT[k];
 
   // avvio dell'app (S1b)
-  const launch = { show: 3.5, shown: 3.9, tap: 4.4, zoomFrom: 4.6, zoomTo: 5.1, splashTo: 5.8, chatTo: 6.2 };
+  const launch = { show: 3.5, shown: 3.9, tap: 5.0, zoomFrom: 5.2, zoomTo: 5.7, splashTo: 6.5, chatTo: 6.9 };
 
+  const ringFrom = 29.2 + 2.4 + 0.0;
+  const bursts: number[] = [];
+  for (let x = ringFrom; x < a - 0.4; x += 1.2) bursts.push(x);
   const s3 = {
-    results: 16.0,
-    flightWa: 17.4,
-    flightTg: 17.4 + 4 / FPS,
-    flightCall: 17.4 + 8 / FPS,
-    morphIn: 18.1,
-    cardWa: 18.15,
-    cardTg: 18.28,
-    progress: 18.3,
-    ringFrom: 18.4,
-    bursts: [18.4, 19.6, 20.8],
-    tapNo: 19.8,
-    flightNo: 20.1,
-    roggiaUnavail: 20.9,
+    results: 26.1 + H,
+    flightWa: 28.2 + H,
+    flightTg: 28.2 + H + 4 / FPS,
+    flightCall: 28.2 + H + 8 / FPS,
+    morphIn: 28.9 + H,
+    cardWa: 28.95 + H,
+    cardTg: 29.1 + H,
+    progress: 31.2 + H,
+    ringFrom,
+    bursts,
+    tapNo: 33.8 + H,
+    flightNo: 34.2 + H,
+    roggiaUnavail: 35.1 + H,
   };
   const s4 = { answer: a, answered: a + 0.4, morphOut: a + 0.2, hangup };
 
-  const ledger = { show: 19.0, firstFlip: 19.4, sadAt: at5("sad") };
-  const rec = { propose: line.J1c.start, save: line.J2.start, fadeAt: at5("fadeEnd") };
-  const montage = { from: at5("montageFrom"), landings: S5_AT.landings.map((x) => T + x) };
+  const ledger = { show: 32.2 + H, firstFlip: 32.6 + H, sadAt: at5("sad") };
+  const rec = { propose: line.J1c.start + 1.2, save: line.J2.start + 0.4, fadeAt: at5("fadeEnd") };
+  const montage = {
+    from: at5("montageFrom"),
+    landings: S5_AT.landings.map((x) => T + x),
+    ex: { avatar: at5("exAvatar"), ask: at5("exAsk"), fly: at5("exFly"), check: at5("exCheck"), notice: at5("exNotice"), noCall: at5("exNoCall"), mirrorEnd: at5("exMirrorEnd") },
+    /** Istanti del contatore: arrivo spiegato, poi le sette veloci. */
+    counts: [at5("exNotice"), ...S5_AT.landings.slice(1).map((x) => T + x)],
+  };
   const rain = { from: at5("rainFrom"), dur: S5_AT.rainTo - S5_AT.rainFrom };
 
   // chat (secondi assoluti)
   const chat = {
-    typeFrom: 7.0,
-    typeTo: 9.2,
-    send: 9.4,
-    joker1: 10.4,
-    summary: 11.0,
-    tap: 13.5,
-    joker2: 14.2,
+    typeFrom: 10.8 + H,
+    typeTo: 14.2 + H,
+    send: 14.6 + H,
+    joker1: 16.6 + H,
+    summary: 18.2 + H,
+    tap: 22.4 + H,
+    joker2: 23.6 + H,
     results: s3.results,
     sent: s3.progress,
     roggiaUnavail: s3.roggiaUnavail,
@@ -310,7 +349,7 @@ export function buildTimeline(d: Durations) {
   };
 
   const flights: FlightDef[] = [
-    { from: "player", to: "joker", start: 9.4, kind: "msg" },
+    { from: "player", to: "joker", start: 14.9 + H, kind: "msg" },
     { from: "joker", to: "mWa", start: s3.flightWa, kind: "wa" },
     { from: "joker", to: "mTg", start: s3.flightTg, kind: "tg" },
     { from: "joker", to: "mCall", start: s3.flightCall, kind: "call" },
@@ -318,29 +357,37 @@ export function buildTimeline(d: Durations) {
     { from: "mCall", to: "joker", start: at5("checkOut"), kind: "check" },
     { from: "joker", to: "player", start: at5("checkIn"), kind: "check" },
     { from: "joker", to: "mCall", start: at5("noticeFlight"), kind: "notice" },
+    // prenotazione spiegata: l'avviso al gestore parte insieme alla risposta all'avatar (nessuna telefonata)
+    { from: "joker", to: "mCall", start: S5_AT.landings[0] + T, kind: "notice" },
   ];
 
   const captions: CaptionDef[] = [
-    { from: 3.9, to: 6.5, lines: TEXT.captions.open },
-    { from: 7.0, to: 10.7, lines: TEXT.captions.c1 },
-    { from: 10.9, to: 15.5, lines: TEXT.captions.c2 },
-    { from: 16.2, to: 19.5, lines: TEXT.captions.c3a },
-    { from: 19.7, to: 21.5, lines: TEXT.captions.c3b },
-    { from: T + 0.3, to: T + 4.2, lines: TEXT.captions.c5a },
-    { from: T + 4.4, to: T + 7.2, lines: TEXT.captions.c5b },
-    { from: T + 7.4, to: T + 14.8, lines: TEXT.captions.c5m },
-    { from: T + 15.2, to: T + 19.0, lines: TEXT.captions.c5c },
+    { from: 3.9, to: 7.0, lines: TEXT.captions.open },
+    { from: 7.7, to: 11.3, lines: TEXT.captions.c0 },
+    { from: 10.0 + H, to: 14.4 + H, lines: TEXT.captions.c1 },
+    { from: 19.2 + H, to: 22.6 + H, lines: TEXT.captions.c2 },
+    { from: 27.2 + H, to: 32.6 + H, lines: TEXT.captions.c3a },
+    { from: 33.0 + H, to: 36.4 + H, lines: TEXT.captions.c3b },
+    { from: T + 2.8, to: T + 7.8, lines: TEXT.captions.c5a },
+    { from: T + 8.2, to: T + 8.2 + 3.4 + C5B_EXTRA, lines: TEXT.captions.c5b },
+    { from: T + 14.0 + C5B_EXTRA, to: T + 17.4 + C5B_EXTRA + C5M1_EXTRA, lines: TEXT.captions.c5m1 },
+    { from: T + 17.8 + K, to: T + 21.2 + K, lines: TEXT.captions.c5m2 },
+    { from: T + 21.9 + K, to: T + 26.9 + K, lines: TEXT.captions.c5m3 },
+    { from: T + 27.3 + K, to: at5("rainTo") - 0.2, lines: TEXT.captions.c5m4 },
+    { from: T + 39.8 + K, to: T + 43.1 + K, lines: TEXT.captions.c5c },
   ];
-  for (const id of LINE_ORDER) {
+  LINE_ORDER.forEach((id, i) => {
     const l = LINES[id];
-    const to = id === "J1a" ? line.J1b.start : line[id].end + 0.2;
+    const next = i + 1 < LINE_ORDER.length ? line[LINE_ORDER[i + 1]].start - 0.1 : Infinity;
+    const to = Math.min(Math.max(line[id].end + 0.25, line[id].start + 1.2), next);
     captions.push({ from: line[id].start, to, lines: l.caption, label: SPEAKER_LABEL[l.speaker] });
-  }
+  });
 
   const sfx: SfxCue[] = [
     { id: "tap", at: launch.tap, vol: 0.45 },
     { id: "whoosh", at: launch.zoomFrom, vol: 0.4 },
     { id: "typing", at: chat.typeFrom, vol: 0.35 },
+    { id: "typing", at: chat.typeFrom + 1.7, vol: 0.35, cut: chat.typeTo },
     { id: "pop", at: chat.joker1, vol: 0.4 },
     { id: "pop", at: chat.summary, vol: 0.4 },
     { id: "tap", at: chat.tap, vol: 0.45 },
@@ -349,9 +396,8 @@ export function buildTimeline(d: Durations) {
     { id: "message", at: s3.cardWa, vol: 0.4 },
     { id: "message", at: s3.cardTg, vol: 0.4 },
     { id: "tap", at: s3.tapNo, vol: 0.45 },
-    ...s3.bursts.map((b) => ({ id: "vibration", at: b, vol: 0.45 })),
-    { id: "ring", at: s3.ringFrom, vol: 0.4 },
-    { id: "ring", at: 20.8, vol: 0.4, cut: a },
+    ...s3.bursts.map((b, i) => ({ id: "vibration", at: b, vol: i < 2 ? 0.45 : 0.3 })),
+    ...s3.bursts.filter((_, i) => i % 2 === 0).map((b, i, arr) => ({ id: "ring", at: b, vol: i === 0 ? 0.4 : 0.28, ...(i === arr.length - 1 ? { cut: a } : {}) })),
     { id: "answer", at: a, vol: 0.45 },
     { id: "hangup", at: hangup, vol: 0.4 },
     { id: "success", at: chat.pillBooked, vol: 0.45 },
@@ -361,8 +407,14 @@ export function buildTimeline(d: Durations) {
     { id: "pop", at: at5("plusFrom"), vol: 0.4 },
     { id: "coins", at: at5("rainFrom"), vol: 0.45 },
     ...montage.landings.map((x, i) => ({ id: "booking", at: x, vol: 0.38 + (0.12 * i) / 7, rate: 1 + (0.26 * i) / 7, cut: x + 0.4 })),
-    { id: "whoosh", at: montage.landings[0] - 24 / FPS, vol: 0.2 },
+    { id: "pop", at: at5("montageFrom"), vol: 0.4 },
+    { id: "pop", at: montage.ex.ask, vol: 0.4 },
+    { id: "whoosh", at: montage.ex.fly, vol: 0.4 },
+    { id: "message", at: montage.ex.check, vol: 0.4 },
+    { id: "pop", at: montage.ex.notice, vol: 0.4 },
+    { id: "pop", at: montage.ex.noCall, vol: 0.4 },
     { id: "whoosh", at: montage.landings[1] - 24 / FPS, vol: 0.2 },
+    { id: "whoosh", at: montage.landings[2] - 24 / FPS, vol: 0.2 },
     { id: "wah", at: at5("sad"), vol: 0.3 },
     ...flights.map((f) => ({ id: "whoosh", at: f.start, vol: 0.4 })),
   ];
@@ -371,7 +423,7 @@ export function buildTimeline(d: Durations) {
   const musicSegs = [
     { from: s3.ringFrom, to: a, level: 0.25 },
     { from: line[LINE_ORDER[0]].start, to: hangup, level: 0.1 },
-    { from: T + S5_AT.montageFrom, to: T + S5_AT.rainFrom, level: 0.4 },
+    { from: at5("montageFrom"), to: at5("rainFrom"), level: 0.4 },
   ];
 
   return { S1, S1b, S2, S3, S4, S5, S6, T, total, launch, s3, s4, ledger, rec, montage, rain, line, chat, flights, captions, sfx, musicSegs };
@@ -391,9 +443,9 @@ function stepped(t: number, base: number, segs: { from: number; to: number; leve
   return v;
 }
 
-/** Volume musica (0.5 base, 0.25 squillo, 0.10 voci; rampe 300 ms giu, 500 ms su; dissolvenza finale 1.5 s). */
+/** Volume musica (0.5 base, 0.25 squillo, 0.10 voci; rampe 300 ms giu, 500 ms su; dissolvenza finale 2.0 s). */
 export function musicVolume(t: number, tl: Timeline): number {
-  const fade = Math.min(1, Math.max(0, (tl.total - t) / 1.5));
+  const fade = Math.min(1, Math.max(0, (tl.total - t) / 2.0));
   return stepped(t, 0.5, tl.musicSegs) * fade;
 }
 
@@ -420,8 +472,8 @@ export function pagesVolume(t: number, tl: Timeline): number {
     [T + S5_AT.rainTo + 0.4, 0.22],
     [T + S5_AT.sad - 0.3, 0.22],
     [T + S5_AT.sad, 0.2],
-    [T + 16.5 - 0.3, 0.2],
-    [T + 16.5, 0.32],
+    [T + S5_AT.sad + 1.2 - 0.3, 0.2],
+    [T + S5_AT.sad + 1.2, 0.32],
     [tl.S6.from, 0.32],
     [tl.S6.from + 0.5, 0.35],
   ];

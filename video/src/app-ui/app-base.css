@@ -67,8 +67,5 @@
 }
 .app-fit main {
   overflow: hidden !important;
-}
-/* Barra indeterminata della scheda: posizione guidata dal frame (--slide, in %). */
-.app-root [class*="contactTrack"] > span {
-  transform: translateX(var(--slide, -110%)) !important;
+  position: relative;
 }

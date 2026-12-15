@@ -1,3 +1,5 @@
 out/
 # brano Pixabay: la licenza non ne permette la distribuzione da solo; scaricarlo di nuovo (vedi SPEC.md)
 public/music/
+# varianti delle voci per scegliere a orecchio
+public/voice/takes/

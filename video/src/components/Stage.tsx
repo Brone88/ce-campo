@@ -1,12 +1,13 @@
 import React from "react";
 import { C, FONT } from "../theme";
 import { FPS, appearStyle, clamp, easeInOut, easeOut, mix, ramp } from "../anim";
-import { LINE_ORDER, LINES, NodeId, S5_AT, Timeline, TEXT, FlightDef, ledgerFlips } from "../script";
+import { FLIGHT_S, LINE_ORDER, LINES, NodeId, S5_AT, Timeline, TEXT, FlightDef, ledgerFlips } from "../script";
 import { ChannelBadge, ChannelGlyph, ChipGlyph, JokerIcon, Ledger, ManagerIcon, Mood, PlayerAvatar, PlayerIcon, SweatDrop } from "./Actors";
 import { NODE } from "./Flight";
 import { CallPill, PhoneMorph } from "./IncomingCall";
 import { SpeakingBars } from "./SpeakingBars";
 import { Phone } from "./Phone";
+import { AskBubble, MirrorCell, NoCallPill, ThursdayGrid } from "./Calendar";
 import { Counter, LostTag, MoneyRain, MsgCard, NoticeDeck, RecurrenceChip } from "./Overlays";
 
 const ordered: NodeId[] = ["player", "joker", "mWa", "mCall", "mTg"];
@@ -60,35 +61,62 @@ const edge = (a: { x: number; y: number; r: number }, b: { x: number; y: number 
   return { x: a.x + ((b.x - a.x) / d) * a.r, y: a.y + ((b.y - a.y) / d) * a.r };
 };
 
-/** Voli del montaggio: avatar -> Joker -> Tre Pioppi, 12 frame per tratto, chip a scala 0.7, picco 40 px, una scia. */
+/** Pillola in volo (data o «✓ Prenotato») lungo un arco: picco `peak`, una scia al 30%. */
+const PillFlight: React.FC<{ t: number; start: number; dur: number; from: { x: number; y: number; r: number }; to: { x: number; y: number; r: number }; peak: number; label: string; w: number; dark: boolean; scale?: number; kind?: "ask" | "ok" }> = ({ t, start, dur, from, to, peak, label, w, scale = 1, kind }) => {
+  const k0 = (t - start) / dur;
+  if (k0 < 0 || k0 > 1) return null;
+  const p0 = edge(from, to);
+  const p1 = edge(to, from);
+  const draw = (k: number, o: number, key: string) => {
+    const p = arcPoint(p0, p1, easeInOut(clamp(k)), peak);
+    const ok = kind === "ok";
+    return (
+      <div key={key} style={{ position: "absolute", left: p.x - w / 2, top: p.y - 18, width: w, height: 36, borderRadius: 18, boxSizing: "border-box", background: ok ? "#3a6745" : "#fff", border: ok ? "none" : `1px solid ${C.line}`, color: ok ? "#fff" : "#15352b", fontFamily: FONT, fontWeight: 700, fontSize: 16, display: "flex", alignItems: "center", justifyContent: "center", whiteSpace: "nowrap", opacity: o, transform: `scale(${scale})`, boxShadow: o >= 1 ? "0 4px 14px rgba(18,60,46,0.18)" : "none" }}>
+        {label}
+      </div>
+    );
+  };
+  return (
+    <>
+      {kind !== undefined || scale === 1 ? (k0 > 0.08 ? draw(k0 - 0.08, 0.3, "t") : null) : null}
+      {draw(k0, 1, "m")}
+    </>
+  );
+};
+
+/** Voli del montaggio. Spiegata (i=0): richiesta avatar->Joker (22 fr) e risposta Joker->avatar; l'avviso a Tre Pioppi e un Flight normale.
+ *  Veloci (i>=1): avatar->Joker con la data, Joker->Tre Pioppi con l'avviso, 12 frame per tratto. */
 const MontageFlights: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => (
   <>
+    <PillFlight t={t} start={tl.montage.ex.fly} dur={FLIGHT_S} from={{ ...avatarPos(0), r: 28 }} to={NODE.joker} peak={60} label={`${TEXT.grid.dates[0]}?`} w={116} dark={false} />
+    <PillFlight t={t} start={tl.montage.landings[0]} dur={FLIGHT_S} from={NODE.joker} to={{ ...avatarPos(0), r: 28 }} peak={-45} label={TEXT.grid.booked} w={128} dark={false} kind="ok" />
     {tl.montage.landings.map((land, i) => {
+      if (i === 0) return null;
       const av = { ...avatarPos(i), r: 28 };
-      const legs = [
-        { from: av, to: NODE.joker, start: land - 24 * D },
-        { from: NODE.joker, to: NODE.mCall, start: land - 12 * D },
-      ];
-      return legs.map((leg, j) => {
-        const k0 = (t - leg.start) / (12 * D);
-        if (k0 < 0 || k0 > 1) return null;
-        const p0 = edge(leg.from, leg.to);
-        const p1 = edge({ ...leg.to }, leg.from);
-        const draw = (k: number, o: number, key: string) => {
-          const p = arcPoint(p0, p1, easeInOut(clamp(k)), 40);
-          return (
-            <div key={key} style={{ position: "absolute", left: p.x - 32, top: p.y - 22, width: 64, height: 44, borderRadius: 22, background: C.lime, display: "flex", alignItems: "center", justifyContent: "center", opacity: o, transform: "scale(0.7)" }}>
-              <ChipGlyph kind={j === 0 ? "msg" : "notice"} />
-            </div>
-          );
-        };
-        return (
-          <React.Fragment key={`${i}-${j}`}>
-            {k0 > 0.08 && draw(k0 - 0.08, 0.3, "t")}
-            {draw(k0, 1, "m")}
-          </React.Fragment>
-        );
-      });
+      return (
+        <React.Fragment key={i}>
+          <PillFlight t={t} start={land - 24 * D} dur={12 * D} from={av} to={NODE.joker} peak={40} label={`${TEXT.grid.dates[i]}?`} w={116} dark={false} scale={0.85} />
+          {(() => {
+            const k0 = (t - (land - 12 * D)) / (12 * D);
+            if (k0 < 0 || k0 > 1) return null;
+            const p0 = edge(NODE.joker, NODE.mCall);
+            const p1 = edge(NODE.mCall, NODE.joker);
+            const draw = (k: number, o: number, key: string) => {
+              const p = arcPoint(p0, p1, easeInOut(clamp(k)), 40);
+              return (
+                <div key={key} style={{ position: "absolute", left: p.x - 32, top: p.y - 22, width: 64, height: 44, borderRadius: 22, background: C.lime, display: "flex", alignItems: "center", justifyContent: "center", opacity: o, transform: "scale(0.7)" }}>
+                  <ChipGlyph kind="notice" />
+                </div>
+              );
+            };
+            return (
+              <>
+                {draw(k0, 1, "m")}
+              </>
+            );
+          })()}
+        </React.Fragment>
+      );
     })}
   </>
 );
@@ -125,7 +153,7 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
 
   const typed =
     t >= tl.chat.typeFrom && t < tl.chat.send
-      ? TEXT.player.slice(0, Math.floor(((t - tl.chat.typeFrom) * FPS) / 1.5))
+      ? TEXT.player.slice(0, Math.floor(((t - tl.chat.typeFrom) * FPS) / (((tl.chat.typeTo - tl.chat.typeFrom) * FPS) / TEXT.player.length)))
       : null;
 
   const flips = ledgerFlips(tl);
@@ -167,7 +195,11 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
             if (dt >= 0 && dt < 8) pulse = 1 + 0.08 * Math.sin((Math.PI * dt) / 8);
             if (dt >= 0 && dt < 12) ringK = dt / 12;
           }
-          if (id === "joker") for (const land of tl.montage.landings) { const dt = (t - (land - 12 * D)) * FPS; if (dt >= 0 && dt < 8) pulse = Math.max(pulse, 1 + 0.05 * Math.sin((Math.PI * dt) / 8)); }
+          if (id === "joker") {
+            for (const land of tl.montage.landings.slice(1)) { const dt = (t - (land - 12 * D)) * FPS; if (dt >= 0 && dt < 8) pulse = Math.max(pulse, 1 + 0.05 * Math.sin((Math.PI * dt) / 8)); }
+            const dt0 = (t - (tl.montage.ex.fly + FLIGHT_S)) * FPS;
+            if (dt0 >= 0 && dt0 < 8) pulse = Math.max(pulse, 1 + 0.08 * Math.sin((Math.PI * dt0) / 8));
+          }
           const speaking = speaker === id;
           const mood = moodOf(id, t, tl, frame);
           const sadK = mood.sad;
@@ -209,7 +241,7 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
                 <div style={{ position: "absolute", left: n.x - n.r - 30 * ringK, top: n.y - n.r - 30 * ringK, width: n.r * 2 + 60 * ringK, height: n.r * 2 + 60 * ringK, borderRadius: "50%", boxSizing: "border-box", border: `4px solid ${C.lime}`, opacity: 1 - ringK }} />
               )}
             </div>
-            <div style={{ position: "absolute", left: n.x - 150, width: 300, top: labelTop, textAlign: "center", fontFamily: FONT, fontWeight: 700, fontSize: small ? 22 : 26, color: labelColor(id, sadK) }}>
+            <div style={{ position: "absolute", left: n.x - 150, width: 300, top: labelTop + (id === "mTg" ? 12 * sadK : 0), textAlign: "center", fontFamily: FONT, fontWeight: 700, fontSize: small ? 22 : 26, color: labelColor(id, sadK) }}>
                 {TEXT.nodes[id]}
               </div>
             </React.Fragment>
@@ -241,6 +273,10 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
         <CallPill t={t} tl={tl} />
         <RecurrenceChip t={t} tl={tl} />
         <NoticeDeck t={t} tl={tl} />
+        <ThursdayGrid t={t} tl={tl} />
+        <MirrorCell t={t} tl={tl} />
+        <NoCallPill t={t} tl={tl} />
+        <AskBubble t={t} tl={tl} />
         <MoneyRain t={t} from={tl.rain.from} dur={tl.rain.dur} />
         <Counter t={t} frame={frame} tl={tl} />
         <Avatars t={t} tl={tl} />
@@ -253,21 +289,29 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
 
 const Avatars: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
   const L = tl.montage.landings;
-  const first = L[0] - 30 * D;
-  if (t < first || t >= tl.S5.to) return null;
-  const labelO = clamp((t - first) / (6 * D));
+  const ex = tl.montage.ex;
+  if (t < ex.avatar || t >= tl.S5.to) return null;
+  const labelO = clamp((t - ex.avatar) / (6 * D));
   return (
     <>
-      <div style={{ position: "absolute", left: 842 - 100, width: 200, top: 604 - 12, textAlign: "center", fontFamily: FONT, fontWeight: 700, fontSize: 18, color: C.text2, opacity: labelO }}>{TEXT.others}</div>
+      <div style={{ position: "absolute", left: 712, top: 604 - 12, textAlign: "left", fontFamily: FONT, fontWeight: 700, fontSize: 18, color: C.text2, opacity: labelO }}>{TEXT.others}</div>
       {L.map((land, i) => {
-        const at = land - 30 * D;
+        const at = i === 0 ? ex.avatar : land - 30 * D;
         if (t < at) return null;
         const k = easeOut(clamp((t - at) / (6 * D)));
-        const flown = clamp((t - (land - 12 * D)) / (D * 2));
+        // al 70% solo tra la partenza e l'arrivo della propria prenotazione
+        const out0 = i === 0 ? ex.fly : land - 12 * D;
+        const out1 = i === 0 ? ex.notice : land;
+        const dim = t >= out0 && t < out1 ? 0.3 * clamp((t - out0) / (2 * D)) : 0;
+        const done = t >= out1;
         const p = avatarPos(i);
+        const bk = easeOut(clamp((t - out1) / (6 * D)));
         return (
-          <div key={i} style={{ position: "absolute", left: p.x - 28, top: p.y - 28, width: 56, height: 56, opacity: k * (1 - 0.3 * flown), transform: `scale(${k})` }}>
+          <div key={i} style={{ position: "absolute", left: p.x - 28, top: p.y - 28, width: 56, height: 56, opacity: k * (1 - dim), transform: `scale(${k})` }}>
             <PlayerAvatar size={56} fill={AVATAR_FILLS[i % 4]} />
+            {done && (
+              <div style={{ position: "absolute", left: 28 + 20 - 11, top: 28 + 20 - 11, width: 22, height: 22, borderRadius: 11, boxSizing: "content-box", marginLeft: -2, marginTop: -2, border: "2px solid #e9edde", background: C.lime, color: C.primary, fontFamily: FONT, fontWeight: 700, fontSize: 14, lineHeight: "22px", textAlign: "center", transform: `scale(${bk})` }}>✓</div>
+            )}
           </div>
         );
       })}
