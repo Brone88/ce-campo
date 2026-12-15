@@ -9,7 +9,7 @@ import { db, schema } from "../db/client";
 import { env } from "../config/env";
 import { domainConfig } from "./config";
 import { enqueueNotification } from "./ports";
-import { audit } from "./tx";
+import { audit, type Tx } from "./tx";
 import { addDays, localToUtc, utcToLocal } from "./time";
 import { setPrimaryLink } from "../channels/linking/links";
 import { billingView, hadEndedSubscription } from "../billing/view";
@@ -21,6 +21,20 @@ const DAY_MS = 86_400_000;
 /** Fine della prova che parte ora: la durata si fissa all'inizio, cambiare l'impostazione non muove le prove in corso. */
 export const playerTrialEnd = (start: Date): Date => new Date(start.getTime() + domainConfig.playerTrialDays * DAY_MS);
 export const gestoreTrialEnd = (start: Date): Date => new Date(start.getTime() + domainConfig.gestoreTrialDays * DAY_MS);
+
+/**
+ * La prova del gestore parte quando la struttura e' `active` E ha un gestore registrato (D61): vale l'evento che arriva per ultimo
+ * (attivazione, accettazione dell'invito, assegnazione del gestore). Se il servizio e' ancora `setup` passa a `trial`; durata dall'impostazione
+ * admin (unica per tutte le strutture), fissata all'inizio. Da chiamare nella stessa transazione dell'evento.
+ */
+export async function startStructureTrialIfSetup(tx: Pick<Tx, "update">, structureId: string, now: Date = new Date()): Promise<boolean> {
+  const rows = await tx
+    .update(structures)
+    .set({ serviceState: "trial", serviceStateChangedAt: now, trialStartedAt: now, trialEndsAt: gestoreTrialEnd(now) })
+    .where(and(eq(structures.id, structureId), eq(structures.serviceState, "setup"), eq(structures.status, "active"), isNotNull(structures.managerUserId)))
+    .returning({ id: structures.id });
+  return rows.length > 0;
+}
 
 export const NO_BILLING: BillingInfo = { available: false, subscription: null };
 

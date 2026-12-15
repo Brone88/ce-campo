@@ -23,7 +23,7 @@ import { resolvePreferredChannel } from "../../domain/channels";
 import { completeAccountDeletion, deleteUserAccount, type DeletedAccount } from "../../domain/account";
 import { createField, patchField } from "../../domain/field-write";
 import { lockFields, runTx } from "../../domain/tx";
-import { gestoreTrialEnd, structureTrialView } from "../../domain/plans";
+import { gestoreTrialEnd, startStructureTrialIfSetup, structureTrialView } from "../../domain/plans";
 import { cancelStripeSubscriptions, liveSubscriptionIds } from "../../billing/cancel";
 import { adminStructureBilling } from "../../billing/view";
 import { deleteFieldPhoto, putFieldPhoto } from "../../http/field-photo";
@@ -298,7 +298,9 @@ export function adminStructuresRouter(opts: AppOptions): Router {
       const cl = await activationChecklist(id);
       if (!cl.canActivate) throw adminError(422, "activation_blocked", "Requisiti di attivazione mancanti.", cl.blocking);
     }
-    const u = await updateStructure(id, { status: to });
+    let u = await updateStructure(id, { status: to });
+    // la prova del gestore parte con l'attivazione se c'e' gia' un gestore (D61)
+    if (to === "active" && (await startStructureTrialIfSetup(db, id))) u = await loadStructure(id);
     res.json({ structure: structureJson(u), checklist: await activationChecklist(id) });
   };
   r.post("/structures/:id/activate", transition("active", ["draft", "suspended"]));
@@ -413,6 +415,7 @@ export function adminStructuresRouter(opts: AppOptions): Router {
         await tx.insert(structureMembers).values({ structureId: id, userId: b.userId }).onConflictDoNothing();
         // con un gestore assegnato gli inviti pendenti della struttura non servono piu'
         await tx.delete(idempotencyKeys).where(and(eq(idempotencyKeys.scope, "manager_invite"), sql`${idempotencyKeys.response}->>'structureId' = ${id}`));
+        await startStructureTrialIfSetup(tx, id); // struttura gia' attiva: con il gestore parte la prova (D61)
       }
     });
     res.json({ structure: structureJson(await loadStructure(id)) });

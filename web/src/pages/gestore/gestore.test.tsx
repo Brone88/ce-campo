@@ -862,6 +862,14 @@ describe("abbonamento (nessun contatore consumi, D19)", () => {
     expect(screen.getByText("I pagamenti non sono ancora attivi. Riprova più avanti.")).toBeInTheDocument();
   });
 
+  test("in configurazione: «Attiva l’abbonamento» c'è (abilitato con Stripe), con comprende e prezzo", async () => {
+    stubFetch(sub({ serviceState: "setup", daysRemaining: null, trialEndsAt: null, billing: { available: true, subscription: null } }));
+    renderApp(<GestoreSubscription />);
+    expect(await screen.findByText("Un solo piano, con tutto: app, WhatsApp, Telegram e telefono.")).toBeInTheDocument();
+    expect(screen.getByText(/al mese, IVA inclusa/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Attiva l’abbonamento" })).toBeEnabled();
+  });
+
   test("attivo: rinnovo con data e prezzo, «Gestisci pagamento e ricevute» abilitato con Stripe configurato", async () => {
     stubFetch(sub(active));
     renderApp(<GestoreSubscription />);

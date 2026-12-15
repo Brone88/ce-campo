@@ -204,12 +204,13 @@ Per un'occupazione o una chiusura che si ripete («ogni sabato dalle 18:00 alle 
 
 | Stato | Badge | Azione principale |
 |---|---|---|
-| `setup` | «Configura {agentName}» | «Attiva la prova · demo» |
+| `setup` | «Configura {agentName}» | «Attiva l'abbonamento» (anche da `setup`) |
 | `trial` | «Prova gratuita» + «N giorni rimanenti» | «Attiva l'abbonamento» |
 | `ending` | «Prova in scadenza» | «Continua con un abbonamento» |
 | `active` | «Abbonamento attivo» | «Gestisci abbonamento» |
 | `expired` | «Prova terminata» | «Attiva l'abbonamento» |
 
+- **La prova parte da sola quando la struttura è attiva e ha un gestore registrato**, senza che l'admin tocchi lo stato: vale l'evento che arriva per ultimo (attivazione dell'admin o del gestore, registrazione del gestore invitato, assegnazione del gestore da parte dell'admin). `setup` → `trial`, con i giorni dell'admin, uguali per tutte le strutture e fissati all'inizio. Le strutture già attive e con gestore ancora in `setup` sono passate in prova dalla migrazione 0040. Abbonarsi è possibile anche da `setup`.
 - I **giorni di prova** li decide l'admin (Impostazioni → «Piani e prove», prima 14 fissi); vale per le prove che iniziano da ora. Un giro orario sposta `trial` in **`ending` negli ultimi 3 giorni** (un avviso al gestore: push e canale scelto) e in **`expired`** a prova finita (avviso).
 - **`expired` sospende l'agente** su tutti i canali del gestore: testo fisso in chat, WhatsApp e Telegram (senza agente); la chiamata dice un breve messaggio e chiude. Vale **solo se tutte le strutture gestite sono scadute**. La struttura scaduta **esce dalle nuove ricerche** (catalogo). Prenotazioni esistenti, storico, report e segnalazioni restano consultabili.
 - **Prezzo** mensile IVA inclusa deciso dall'admin; un solo piano per struttura (app, WhatsApp, Telegram, telefono).

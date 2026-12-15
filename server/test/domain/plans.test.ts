@@ -1,7 +1,7 @@
 /** Piani (Trello #115): vista del piano giocatore, scadenza della prova, declassamento di WhatsApp, prove delle strutture. */
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { demoteWhatsAppPrimary, playerPlanView, setPlayerPlan, structureTrialView, sweepExpiredPlayerTrials, sweepStructureTrials, tokensUsedToday } from "../../src/domain/plans";
+import { startStructureTrialIfSetup, demoteWhatsAppPrimary, playerPlanView, setPlayerPlan, structureTrialView, sweepExpiredPlayerTrials, sweepStructureTrials, tokensUsedToday } from "../../src/domain/plans";
 import { env } from "../../src/config/env";
 import { loadCatalog } from "../../src/domain/catalog";
 import { domainConfig } from "../../src/domain/config";
@@ -174,6 +174,39 @@ describe("frozen trial length", () => {
     } finally {
       (domainConfig as { playerTrialDays: number }).playerTrialDays = orig;
     }
+  });
+});
+
+describe("structure trial autostart", () => {
+  const row = async (id: string) => (await db.select().from(schema.structures).where(eq(schema.structures.id, id)))[0]!;
+
+  it("a setup structure goes to trial with the setting's days; any other state is untouched", async () => {
+    const s = await w.structure();
+    await db.update(schema.structures).set({ serviceState: "setup" }).where(eq(schema.structures.id, s.id));
+    const now = new Date();
+    expect(await db.transaction((tx) => startStructureTrialIfSetup(tx, s.id, now))).toBe(true);
+    const r = await row(s.id);
+    expect(r.serviceState).toBe("trial");
+    expect(r.trialStartedAt!.getTime()).toBe(now.getTime());
+    expect(r.trialEndsAt!.getTime()).toBe(now.getTime() + domainConfig.gestoreTrialDays * 86_400_000);
+    expect(r.serviceStateChangedAt!.getTime()).toBe(now.getTime());
+
+    const later = new Date(now.getTime() + 3_600_000);
+    expect(await db.transaction((tx) => startStructureTrialIfSetup(tx, s.id, later))).toBe(false);
+    expect((await row(s.id)).trialStartedAt!.getTime()).toBe(now.getTime());
+
+    // senza gestore o non attiva la prova non parte; parte quando arriva l'ultimo dei due
+    const t = await w.structure();
+    await db.update(schema.structures).set({ serviceState: "setup", managerUserId: null }).where(eq(schema.structures.id, t.id));
+    expect(await db.transaction((tx) => startStructureTrialIfSetup(tx, t.id, now))).toBe(false);
+    await db.update(schema.structures).set({ managerUserId: t.gestoreId, status: "draft" }).where(eq(schema.structures.id, t.id));
+    expect(await db.transaction((tx) => startStructureTrialIfSetup(tx, t.id, now))).toBe(false);
+    await db.update(schema.structures).set({ status: "active" }).where(eq(schema.structures.id, t.id));
+    expect(await db.transaction((tx) => startStructureTrialIfSetup(tx, t.id, now))).toBe(true);
+
+    await db.update(schema.structures).set({ serviceState: "expired" }).where(eq(schema.structures.id, s.id));
+    expect(await db.transaction((tx) => startStructureTrialIfSetup(tx, s.id, later))).toBe(false);
+    expect((await row(s.id)).serviceState).toBe("expired");
   });
 });
 

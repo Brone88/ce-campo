@@ -46,7 +46,8 @@ export function GestoreSubscription() {
   if (s && state) {
     badge = t(SERVICE_BADGE[state]);
     const buy = [t("gestore.subscription.includes"), t("gestore.subscription.price", { price }), t("gestore.subscription.priceNote")];
-    if (state === "setup") body.push(t("gestore.subscription.completa-struttura-campi-e-canali-la"), t("gestore.subscription.nessuna-carta-o-dato-di-fatturazione"));
+    if (state === "setup") body.push(t("gestore.subscription.completa-struttura-campi-e-canali-la"), t("gestore.subscription.nessuna-carta-o-dato-di-fatturazione"), ...buy);
+    if (state === "setup") action = { label: t("gestore.subscription.attiva-l-abbonamento"), variant: "tertiary" };
     if (state === "trial") {
       body.push(t("gestore.subscription.trialBody", { days: s.trialDays, date: trialEnd }), ...buy);
       action = { label: t("gestore.subscription.attiva-l-abbonamento"), variant: "tertiary" };
@@ -76,7 +77,7 @@ export function GestoreSubscription() {
   }
   const billingReady = !!s?.billing.available;
   const redirect = useBillingRedirect("gestore.subscription.notConfigured", q.refetch);
-  /** Apre Checkout (trial, ending, expired) o il portale (active, cancelling, past_due). */
+  /** Apre Checkout (setup, trial, ending, expired) o il portale (active, cancelling, past_due). */
   const onAction = () => void redirect.go(() => (state === "active" ? api.billing.portal({ structureId: active?.id }) : api.billing.checkout({ plan: "gestore", structureId: active?.id })));
 
   return (

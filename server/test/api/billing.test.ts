@@ -148,6 +148,16 @@ describe("checkout e portale", () => {
     expect(String(fake.calls.sessions[0]!.success_url)).toMatch(/\/gestore\/account\/abbonamento\?esito=ok$/);
   });
 
+  it("struttura in configurazione (setup): il Checkout parte e l'abbonamento la porta a active", async () => {
+    const s = await w.structure();
+    await db.update(structures).set({ serviceState: "setup" }).where(eq(structures.id, s.id));
+    const ok = await as(s.gestoreId).post("/api/billing/checkout").send({ plan: "gestore", structureId: s.id });
+    expect(ok.status).toBe(200);
+    const md = { subject: "structure", userId: s.gestoreId, structureId: s.id };
+    await deliverSub("customer.subscription.created", subObj(`sub_${randomUUID()}`, "active", md, { cents: 2900 }));
+    expect((await db.select().from(structures).where(eq(structures.id, s.id)))[0]!.serviceState).toBe("active");
+  });
+
   it("con un abbonamento attivo il Checkout e' rifiutato (409); il portale serve solo a chi ha un cliente", async () => {
     const p = await w.player({});
     expect((await as(p.id).post("/api/billing/portal").send({})).status).toBe(404);

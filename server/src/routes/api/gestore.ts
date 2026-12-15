@@ -87,7 +87,7 @@ import { assertNotInMaintenance } from "../../http/maintenance";
 import { TERMS_VERSION } from "./auth";
 import { cancellationOf, closureCancelledIds } from "./player";
 import { moveFailure } from "./changes";
-import { structureServiceView } from "../../domain/plans";
+import { startStructureTrialIfSetup, structureServiceView } from "../../domain/plans";
 
 const { users, authMethods, structures, structureMembers, fields, availabilityChecks, availabilityCheckFields, externalEvents, delegations, delegationSlots, bookings, conflicts, notices, eventsAudit, idempotencyKeys } = schema;
 
@@ -192,6 +192,7 @@ export function gestoreRouter(opts: AppOptions): Router {
             .returning({ id: structures.id });
           if (!linked) throw httpError(409, "structure_has_manager");
           await tx.insert(structureMembers).values({ structureId: invite.structureId, userId: u!.id }).onConflictDoNothing();
+          await startStructureTrialIfSetup(tx, invite.structureId); // struttura gia' attiva: con il gestore registrato parte la prova (D61)
           // L'email dell'invito e' gia' verificata: canale collegato, ma non primario (il primario resta il telefono).
           // Se un vecchio link attivo con questa email e' rimasto a un altro utente (email cambiata), non lo si duplica.
           const owner = await findOwnerOfExternal("email", b.email, tx);

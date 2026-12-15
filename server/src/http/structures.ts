@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { FOOTBALL_TYPES, type CallWindowsInput } from "@cecampo/shared";
 import { db, schema } from "../db/client";
 import { httpError } from "./util";
+import { startStructureTrialIfSetup } from "../domain/plans";
 
 const { structures, fields, callWindows, channelLinks, users, structureMembers, eventsAudit } = schema;
 
@@ -123,6 +124,7 @@ export async function activateReadyDrafts(userId: string): Promise<string[]> {
         .where(and(eq(structures.id, id), eq(structures.status, "draft")))
         .returning({ id: structures.id });
       if (!u) return false;
+      await startStructureTrialIfSetup(tx, id);
       await tx.insert(eventsAudit).values({
         type: "structure.status",
         actorUserId: userId,

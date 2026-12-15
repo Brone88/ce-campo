@@ -10,6 +10,7 @@ import { eq, inArray } from "drizzle-orm";
 import { insertActiveLink, revokeLink } from "../../src/channels/linking/links";
 import { resolvePreferredChannel } from "../../src/domain/channels";
 import { bus } from "../../src/domain/ports";
+import { domainConfig } from "../../src/domain/config";
 import { app, as, closeDb, db, lastPhoneCode, plus, slot, World } from "./helpers";
 
 afterAll(closeDb);
@@ -252,6 +253,9 @@ describe("admin structures", () => {
     expect((await request(app).get("/api/gestore/invites/corto")).status).toBe(404);
     // l'invito vale solo per l'email indicata
     expect((await request(app).post("/api/gestore/register").send({ name: "A", email: `x${email}`, password: "password-di-prova", terms: true, phone: "+393205550102", inviteToken: token })).status).toBe(400);
+    // struttura gia' attiva ma senza gestore: la prova parte alla registrazione dell'invitato (D61)
+    await db.update(schema.structures).set({ status: "active" }).where(eq(schema.structures.id, id));
+    expect((await db.select().from(schema.structures).where(eq(schema.structures.id, id)))[0]!.serviceState).toBe("setup");
     // indirizzo corretto in registrazione; il nome inviato dal client e' ignorato
     const reg = await request(app).post("/api/gestore/register").send({
       name: "Gestore Invitato", email, password: "password-di-prova", terms: true, phone: "+393205550102", inviteToken: token,
@@ -259,6 +263,9 @@ describe("admin structures", () => {
       structure: { name: "Nome Hackerato", street: "x", postalCode: "00100", city: "x", lat: 41.9, lng: 12.5 },
     });
     expect(reg.status).toBe(201);
+    const [started] = await db.select().from(schema.structures).where(eq(schema.structures.id, id));
+    expect(started).toMatchObject({ serviceState: "trial" });
+    expect(started!.trialEndsAt).not.toBeNull();
     const [inviteeRow] = await db.select().from(schema.users).where(eq(schema.users.email, email));
     expect(inviteeRow!.emailVerifiedAt).not.toBeNull();
     // l'email dell'invito e' gia' collegata come canale, ma il primario resta il telefono
@@ -379,6 +386,28 @@ describe("admin structures", () => {
     const [still] = await db.select().from(schema.structures).where(eq(schema.structures.id, ko.id));
     expect(still!.status).toBe("draft");
     expect(still!.version).toBe(ko.versionBefore);
+  });
+
+  it("l'attivazione avvia la prova del gestore con i giorni dell'impostazione; una struttura già in prova resta com'è", async () => {
+    const agent = await adminAgent();
+    const w = new World();
+    const s = await w.structure({ status: "draft" });
+    await w.field(s.id);
+    await db.update(schema.structures).set({ street: "Via Prova", streetNumber: "1", city: "Roma", postalCode: "00100", cancellationFreeWindowMinutes: 1440 }).where(eq(schema.structures.id, s.id));
+    await db.insert(schema.callWindows).values({ structureId: s.id, dayOfWeek: 1, startMinute: 540, endMinute: 1260, enabled: true });
+    const before = Date.now();
+    const act = await agent.post(`/admin/api/structures/${s.id}/activate`);
+    expect(act.status).toBe(200);
+    const [row] = await db.select().from(schema.structures).where(eq(schema.structures.id, s.id));
+    expect(row).toMatchObject({ status: "active", serviceState: "trial" });
+    expect(row!.trialStartedAt!.getTime()).toBeGreaterThanOrEqual(before);
+    expect(Math.round((row!.trialEndsAt!.getTime() - row!.trialStartedAt!.getTime()) / 86_400_000)).toBe(domainConfig.gestoreTrialDays);
+    // riattivare una sospesa già in prova non riavvia la prova
+    await agent.post(`/admin/api/structures/${s.id}/suspend`);
+    expect((await agent.post(`/admin/api/structures/${s.id}/activate`)).status).toBe(200);
+    const [again] = await db.select().from(schema.structures).where(eq(schema.structures.id, s.id));
+    expect(again!.trialStartedAt!.getTime()).toBe(row!.trialStartedAt!.getTime());
+    await w.cleanup();
   });
 
   it("suspend / archive follow the state machine on a seeded-like active structure", async () => {
