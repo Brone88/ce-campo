@@ -236,7 +236,10 @@ async function handleMessage(update: TgUpdate): Promise<void> {
     await sendChatAction(chatId, "typing").catch(() => undefined);
     const reply = await onInboundText({ channel: "telegram", user: { id: userId, role }, externalKey: chatId, text });
     const out = reply && "text" in reply ? reply.text : null;
-    if (out) await sendMessage(chatId, out);
+    if (out) {
+      const links = reply && "links" in reply ? reply.links : undefined;
+      await sendMessage(chatId, out, links?.length ? { keyboard: links.map((l) => [{ text: l.label, url: l.url }]) } : {});
+    }
   });
 }
 

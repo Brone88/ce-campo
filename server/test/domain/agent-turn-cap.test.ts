@@ -5,6 +5,7 @@ import { handleTurn } from "../../src/agent";
 import { reserveModelTurn } from "../../src/agent/orchestrator";
 import { agentInboundText } from "../../src/agent/channels";
 import { planCopy } from "../../src/agent/copy";
+import { env } from "../../src/config/env";
 import { setDomainConfig } from "../../src/domain/config";
 import { createSearch, getActiveSearch } from "../../src/domain";
 import { setOpenAIClient } from "../../src/metering/providers/openai";
@@ -272,6 +273,23 @@ describe.skipIf(!hasDb)("per-account model turn cap", () => {
       }
       expect(fake.calls).toBe(0);
       expect(await rows(p.id)).toBe(0);
+    });
+
+    it("the fixed text has no URL: relative in-app link on pwa, URL button on telegram, address line elsewhere", async () => {
+      const p = await freePlayer();
+      fakeOpenAI();
+      const text = planCopy().dailyCap;
+      expect(text).not.toMatch(/https?:|\/account\/piano/);
+      const pwa = await say(p.id, "ciao", "pwa");
+      const msg = pwa.messages.find((m) => m.role === "assistant")!;
+      expect(msg.widgets).toEqual([{ type: "actions", actions: [expect.objectContaining({ label: "Vedi i piani", action: { type: "navigate", target: "/account/piano" } })] }]);
+      expect(pwa.plainText).toContain("/account/piano");
+
+      const tg = await agentInboundText({ channel: "telegram", user: { id: p.id, role: "player" }, externalKey: `tg-${p.id}`, text: "ciao" });
+      expect(tg).toEqual({ text, links: [{ label: "Vedi i piani", url: `${env.WEB_BASE_URL.replace(/\/$/, "")}/account/piano` }] });
+
+      const wa = await agentInboundText({ channel: "whatsapp", user: { id: p.id, role: "player" }, externalKey: `wa-${p.id}`, text: "ciao" });
+      expect(wa && "text" in wa ? wa.text : "").toContain(`Vedi i piani: ${env.WEB_BASE_URL.replace(/\/$/, "")}/account/piano`);
     });
 
     it("under the cap the model runs; paid and trial are never capped", async () => {

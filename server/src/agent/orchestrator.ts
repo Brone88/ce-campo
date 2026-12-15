@@ -53,6 +53,8 @@ export interface TurnResult {
   messages: StoredMessage[];
   /** Testo gia degradato per i canali senza widget. */
   plainText: string;
+  /** Telegram: collegamenti da mandare come bottoni con URL (nelle altre risposte vuoto). */
+  links?: Array<{ label: string; url: string }>;
   conversationId: string;
 }
 
@@ -319,7 +321,7 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
   tagGroups(widgets, conv.scope.pending);
   // gli avvisi attivi si leggono al momento (una query per messaggio) e solo dove il testo e davvero quello inviato; l'app li legge dal vivo
   const notices = t.channel === "pwa" ? undefined : await prefetchNotices(widgets);
-  const rendered = renderForText(assistantText, widgets, conv.scope.pending, notices);
+  const rendered = renderForText(assistantText, widgets, conv.scope.pending, notices, t.channel === "telegram");
   // un turno bloccato dal tetto non ha proposto nulla: le scelte precedenti restano valide
   // un blocco notificato: le scelte restano, ma un «ok» che segue non le esegue piu in codice
   if (unproposed.has(t) && notifiedBlock.has(t) && conv.scope.last) conv.scope.last = keepLast(conv.scope.last, conv.scope.last.options);
@@ -350,7 +352,7 @@ async function runTurnBody(p: HandleTurnParams, user: AgentUser, conv: Conv): Pr
   if (deterministic && executedLabel) await tellModel(t, executedLabel, rendered.text, assistantText);
   // la domanda ripetuta senza il modello: il modello la vede al prossimo turno, come ogni altro esito deterministico
   else if (reasked) await tellModel(t, userText, rendered.text, assistantText);
-  return { messages: out, plainText: silenced.has(t) ? "" : rendered.text, conversationId: conv.id };
+  return { messages: out, plainText: silenced.has(t) ? "" : rendered.text, links: rendered.links, conversationId: conv.id };
 }
 
 /**
@@ -1290,6 +1292,8 @@ async function guardedModelTurn(t: TurnCtx, text: string): Promise<string> {
   if (planText !== null) {
     unproposed.add(t);
     if (t.user.role === "player") await markBlocked(currentSession()?.sessionId, "plan_daily_cap").catch((e) => console.error("[sessions] markBlocked failed:", (e as Error).message));
+    // «Vedi i piani»: nell'app e un link in chat (percorso relativo), su Telegram un bottone, altrove una riga con l'indirizzo
+    if (t.user.role === "player" && planText === planCopy().dailyCap) t.widgets.push({ type: "actions", actions: [t.navAction(planCopy().dailyCapLink, "/account/piano", "secondary")] });
     return planText;
   }
   let res: Awaited<ReturnType<typeof reserveModelTurn>>;
