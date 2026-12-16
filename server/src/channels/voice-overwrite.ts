@@ -42,6 +42,14 @@ export const VOICE_MOVE_ANSWER = {
   /** Domanda prima di accettare: mai codice, nome o telefono del giocatore. */
   confirm: (current: string, newSlot: string, newField?: string): string =>
     `Il giocatore chiede di spostare la prenotazione: ${current}. Nuovo orario: ${newSlot}${newField ? `, su ${newField}` : ""}. Se accetti la sposto subito. Confermi?`,
+  /** Rifiuto senza prenotazione scelta né giorno: si rilegge la richiesta prima di rifiutare. */
+  confirmDecline: (current: string, newSlot: string, newField?: string): string =>
+    `Il giocatore chiede di spostare la prenotazione: ${current}. Nuovo orario: ${newSlot}${newField ? `, su ${newField}` : ""}. Se rifiuti la prenotazione resta com'è. Confermi il rifiuto?`,
+  /** La prenotazione scelta non ha richieste di spostamento; `others` = altre richieste in attesa (fino a 3, «campo, giorno dalle … alle … → nuovo orario»). */
+  noneForSelected: (others: string[]): string =>
+    others.length === 0
+      ? "Per questa prenotazione non c'è nessuna richiesta di spostamento in attesa."
+      : `Per questa prenotazione non c'è nessuna richiesta di spostamento in attesa. In attesa ci sono: ${others.slice(0, MAX_SPOKEN).join("; ")}. A quale rispondi? Dimmi il giorno e l'orario.`,
 } as const;
 
 export const VOICE_OVERWRITE = {
@@ -178,6 +186,10 @@ export const VOICE_PENDING_CHECK = {
   which: (day: string, options: string[]) => `Per ${day} ho più richieste in attesa: ${upTo3(options)}. Di quale parli?`,
   /** Nessuna per quel giorno e orario, ma altre in attesa (fino a 3): «{formato}, {giorno} dalle … alle …». */
   noneThere: (options: string[]) => `Per quel giorno e quell'orario non ho richieste in attesa. In attesa ci sono: ${upTo3(options)}. Parli di una di queste?`,
+  /** Più verifiche con lo stesso orario: ogni opzione «calcio a N al/alla {struttura}»; si dice formato o campo. */
+  whichSame: (day: string, options: string[]) => `Per ${day} a quell'orario ho più richieste in attesa: ${upTo3(options)}. Dimmi il formato o il campo.`,
+  /** I filtri formato/campo non lasciano nessuna verifica: si elencano quelle di quell'orario. */
+  noMatch: (options: string[]) => `Nessuna richiesta in attesa corrisponde a quel formato o campo. A quell'orario ci sono: ${upTo3(options)}. Dimmi il formato o il campo giusto.`,
   none: "Non ci sono altre richieste di disponibilità in attesa di una tua risposta.",
   /** È la verifica di questa chiamata: si risponde con record_structure_response. */
   sameAsCall: "È la richiesta di questa chiamata: dimmi pure se il campo è libero.",

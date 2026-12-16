@@ -843,11 +843,19 @@ async function answerMoveOutsideCall(res: Response, call: ToolCall, input: Obj, 
   const dayOfStart = (d: Date, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
   const timeOfStart = (d: Date, tz: string) => new Intl.DateTimeFormat("it-IT", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
   let candidates = rows;
+  let explicit = true;
+  const hasDate = typeof date === "string" && !!date;
   if (selectedBooking && rows.some((r) => r.cr.bookingId === selectedBooking)) {
     candidates = rows.filter((r) => r.cr.bookingId === selectedBooking);
-  } else if (typeof date === "string" && date) {
+  } else if (selectedBooking && !hasDate) {
+    // la prenotazione scelta non ha richieste: mai ripiegare su quelle di un'altra
+    const others = rows.slice(0, 3).map((r) => `${spokenBooking({ fieldName: r.fieldName, startAt: r.cr.fromStartAt, endAt: r.cr.fromEndAt }, r.tz)}, nuovo orario ${formatSlot(r.cr.toStartAt, r.cr.toEndAt)}`);
+    return speak(res, false, VOICE_MOVE_ANSWER.noneForSelected(others), { needs_clarification: true });
+  } else if (hasDate) {
     candidates = rows.filter((r) => dayOfStart(r.cr.fromStartAt, r.tz) === date && (!wantTime || timeOfStart(r.cr.fromStartAt, r.tz) === wantTime));
     if (candidates.length === 0) return speak(res, false, VOICE_MOVE_ANSWER.none, { error: "NO_PENDING_REQUEST" });
+  } else {
+    explicit = false;
   }
   if (candidates.length > 1) {
     const items = candidates.map((r) => spokenBooking({ fieldName: r.fieldName, startAt: r.cr.fromStartAt, endAt: r.cr.fromEndAt }, r.tz));
@@ -859,7 +867,7 @@ async function answerMoveOutsideCall(res: Response, call: ToolCall, input: Obj, 
   const slot = formatSlot(cr.fromStartAt, cr.fromEndAt);
   const newSlot = formatSlot(cr.toStartAt, cr.toEndAt);
 
-  if (answer === "accept") {
+  if (answer === "accept" || !explicit) {
     const pa = vc?.pendingMoveAnswer;
     const ok = confirmed === true && !!pa && pa.requestId === requestId && freshWithin(pa.at, SELECTION_TTL_MS);
     if (!ok) {
@@ -869,7 +877,8 @@ async function answerMoveOutsideCall(res: Response, call: ToolCall, input: Obj, 
         newField = tf?.name;
       }
       await setVoiceContext(call.callControlId, { pendingMoveAnswer: { requestId, at: new Date().toISOString() } });
-      return speak(res, false, VOICE_MOVE_ANSWER.confirm(`${chosen.fieldName}, ${slot}`, newSlot, newField), { needs_confirmation: true });
+      const ask = answer === "accept" ? VOICE_MOVE_ANSWER.confirm : VOICE_MOVE_ANSWER.confirmDecline;
+      return speak(res, false, ask(`${chosen.fieldName}, ${slot}`, newSlot, newField), { needs_confirmation: true });
     }
   }
 

@@ -76,7 +76,7 @@ export function registerGestoreTools(router: Router, kit: ToolKit, raw: RequestH
     db.select({ id: schema.structures.id, name: schema.structures.name, tz: schema.structures.timezone }).from(schema.structures).where(inArray(schema.structures.id, call.structureIds));
   const activeFieldsOf = (call: ToolCall) =>
     db
-      .select({ id: schema.fields.id, name: schema.fields.name, structureId: schema.fields.structureId })
+      .select({ id: schema.fields.id, name: schema.fields.name, structureId: schema.fields.structureId, footballType: schema.fields.footballType })
       .from(schema.fields)
       .where(and(inArray(schema.fields.structureId, call.structureIds), eq(schema.fields.status, "active")));
   const fresh = (p: { key: string; at: string } | null | undefined, key: string) => !!p && p.key === key && kit.freshWithin(p.at, kit.ttlMs);
@@ -358,10 +358,14 @@ export function registerGestoreTools(router: Router, kit: ToolKit, raw: RequestH
     const freeAll = flagOf(input.free_all_fields);
     const voiceReason = input.reason === "closure" || input.reason === "other" || input.reason === "maintenance" ? (input.reason as "closure" | "other" | "maintenance") : undefined;
     const voiceNote = typeof input.note === "string" ? input.note.trim().slice(0, 300).trim() : "";
+    const ftRaw = input.football_type;
+    const footballType = ftRaw == null || ftRaw === "" ? undefined : Number(typeof ftRaw === "string" ? ftRaw.trim() : ftRaw);
+    const ftOk = footballType === undefined || (typeof ftRaw !== "boolean" && [5, 7, 8, 11].includes(footballType));
     const valid =
       confirmFlag !== undefined &&
       skipFlag !== undefined &&
       freeAll !== undefined &&
+      ftOk &&
       isYmd(date) &&
       typeof from_time === "string" &&
       HHMM.test(from_time) &&
@@ -395,11 +399,32 @@ export function registerGestoreTools(router: Router, kit: ToolKit, raw: RequestH
       if (rest.length === 0) return speak(res, false, VOICE_PENDING_CHECK.none, { error: "NO_PENDING_CHECK" });
       return clarify(res, VOICE_PENDING_CHECK.noneThere(rest.slice(0, 3).map((c) => formatPendingCheck(c, tzOf.get(c.structureId)))));
     }
+    let narrowed = others;
     if (others.length > 1) {
-      const options = others.map((c) => `calcio a ${c.footballType} ${rangeOf(c.startAt, c.endAt, tzOf.get(c.structureId) ?? "Europe/Rome")}`);
-      return clarify(res, VOICE_PENDING_CHECK.which(spokenDayOf(others[0]!.startAt, tzOf.get(others[0]!.structureId) ?? "Europe/Rome"), options), { options });
+      const kindOf = (c: (typeof others)[number]) => `calcio a ${c.footballType}, ${c.structureName}`;
+      const dayLabel = spokenDayOf(others[0]!.startAt, tzOf.get(others[0]!.structureId) ?? "Europe/Rome");
+      if (footballType !== undefined) narrowed = narrowed.filter((c) => c.footballType === footballType);
+      if (typeof field_name === "string" && field_name.trim() && narrowed.length > 0) {
+        const fields = await activeFieldsOf(call);
+        const keep = new Set<string>();
+        for (const s of new Set(narrowed.map((c) => c.structureId))) {
+          const hits = matchByName(fields.filter((f) => f.structureId === s), field_name);
+          if (hits.length === 0) continue;
+          const types = new Set(fields.filter((f) => hits.some((h) => h.id === f.id)).map((f) => f.footballType));
+          for (const c of narrowed) if (c.structureId === s && types.has(c.footballType)) keep.add(c.id);
+        }
+        narrowed = narrowed.filter((c) => keep.has(c.id));
+      }
+      if (narrowed.length === 0) {
+        const options = others.map(kindOf);
+        return clarify(res, VOICE_PENDING_CHECK.noMatch(options), { options });
+      }
+      if (narrowed.length > 1) {
+        const options = narrowed.map(kindOf);
+        return clarify(res, VOICE_PENDING_CHECK.whichSame(dayLabel, options), { options });
+      }
     }
-    const check = others[0]!;
+    const check = narrowed[0]!;
     if (availability === "unknown") return speak(res, true, VOICE_OVERWRITE.declined);
 
     // la prima chiamata non scrive mai: si ripete cosa si risponde e si aspetta il sì (stessi dati, entro 10 minuti)

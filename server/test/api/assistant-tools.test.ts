@@ -2056,10 +2056,14 @@ describe("answer-move-request fuori dalla chiamata di spostamento (Trello #136)"
     expect((await db.select().from(schema.bookings).where(eq(schema.bookings.id, m.booking.id)))[0]!.startAt.getTime()).toBe(m.to.getTime());
     expect(hangups).toHaveLength(0);
 
-    // rifiuto diretto, senza conferma
+    // rifiuto senza prenotazione scelta né giorno: chiede conferma come l'accettazione
     const f2 = await world.field(s.id, { name: "Campo C" });
     const d = await pendingMove(s, f2.id, 331);
-    const decl = await post("answer-move-request", call.token, { answer: "decline", reason: "occupato" });
+    const declAsk = await post("answer-move-request", call.token, { answer: "decline", reason: "occupato" });
+    expect(declAsk.body).toMatchObject({ ok: false, needs_confirmation: true });
+    expect(declAsk.body.message).toMatch(/^Il giocatore chiede di spostare la prenotazione: Campo C, .*\. Nuovo orario: .*\. Se rifiuti la prenotazione resta com'è\. Confermi il rifiuto\?$/);
+    expect((await d.row()).status).toBe("pending");
+    const decl = await post("answer-move-request", call.token, { answer: "decline", reason: "occupato", confirmed: true });
     expect(decl.body).toMatchObject({ ok: true });
     expect(await d.row()).toMatchObject({ status: "declined", declineReason: "occupato" });
     expect((await post("answer-move-request", call.token, { answer: "accept", confirmed: "boh" })).status).toBe(422);
@@ -2089,6 +2093,63 @@ describe("answer-move-request fuori dalla chiamata di spostamento (Trello #136)"
     expect((await post("answer-move-request", call.token, { answer: "accept", confirmed: true })).body.ok).toBe(true);
     expect((await m2.row()).status).toBe("accepted");
     expect((await m1.row()).status).toBe("pending");
+  });
+});
+
+describe("answer-move-request: rifiuto e prenotazione scelta (Trello #136)", () => {
+  beforeAll(() => setDomainConfig({ moveRequests: true }));
+  afterAll(() => setDomainConfig({ moveRequests: false }));
+
+  async function pendingMove(s: { id: string }, fieldId: string, day: number, hour = 20) {
+    const player = await world.player();
+    const start = slot(day, hour);
+    const [booking] = await db
+      .insert(schema.bookings)
+      .values({ code: `CC-${randomUUID().slice(0, 6).toUpperCase()}`, userId: player.id, structureId: s.id, fieldId, startAt: start, endAt: plus(start, 90), priceCents: 6000 })
+      .returning();
+    const r = await requestMove({ bookingId: booking!.id, startAt: slot(day, hour + 2), actor: { userId: player.id, role: "player", channel: "pwa" } });
+    if (r.status !== "requested") throw new Error(`request failed: ${r.status}`);
+    const row = async () => (await db.select().from(schema.changeRequests).where(eq(schema.changeRequests.id, r.requestId)))[0]!;
+    return { booking: booking!, start, row };
+  }
+
+  it("prenotazione scelta senza richiesta + rifiuto senza data: chiede quale, l'altra richiesta resta intatta", async () => {
+    const s = await world.structure();
+    const a = await world.field(s.id, { name: "Campo A" });
+    const b = await world.field(s.id, { name: "Campo B" });
+    const withRequest = await pendingMove(s, a.id, 336);
+    // prenotazione senza richiesta
+    const player = await world.player();
+    const start = slot(337, 18);
+    const [plain] = await db
+      .insert(schema.bookings)
+      .values({ code: `CC-${randomUUID().slice(0, 6).toUpperCase()}`, userId: player.id, structureId: s.id, fieldId: b.id, startAt: start, endAt: plus(start, 90), priceCents: 6000 })
+      .returning();
+    const call = await callOf({ structureIds: [s.id], userId: s.gestoreId });
+    const day = new Date(Date.UTC(2037, 5, 1 + 337)).toISOString().slice(0, 10);
+    await post("find-booking", call.token, { date: day, from_time: "18:00" });
+    const r = await post("answer-move-request", call.token, { answer: "decline", reason: "no" });
+    expect(r.body).toMatchObject({ ok: false, needs_clarification: true });
+    expect(r.body.message).toMatch(/^Per questa prenotazione non c'è nessuna richiesta di spostamento in attesa\. In attesa ci sono: Campo A, .*nuovo orario .*\. A quale rispondi\? Dimmi il giorno e l'orario\.$/);
+    expect(r.body.message).not.toContain(player.name ?? "\u0000");
+    expect((await withRequest.row()).status).toBe("pending");
+    const again = await post("answer-move-request", call.token, { answer: "decline", confirmed: true });
+    expect(again.body).toMatchObject({ ok: false, needs_clarification: true });
+    expect((await withRequest.row()).status).toBe("pending");
+    expect(plain!.id).toBeTruthy();
+  });
+
+  it("richiesta trovata per ripiego: anche il rifiuto chiede conferma e `confirmed: true` rifiuta", async () => {
+    const s = await world.structure();
+    const f = await world.field(s.id, { name: "Campo D" });
+    const m = await pendingMove(s, f.id, 338);
+    const call = await callOf({ structureIds: [s.id], userId: s.gestoreId });
+    const ask = await post("answer-move-request", call.token, { answer: "decline" });
+    expect(ask.body).toMatchObject({ ok: false, needs_confirmation: true });
+    expect((await m.row()).status).toBe("pending");
+    const done = await post("answer-move-request", call.token, { answer: "decline", confirmed: true });
+    expect(done.body).toMatchObject({ ok: true });
+    expect((await m.row()).status).toBe("declined");
   });
 });
 
@@ -2512,13 +2573,76 @@ describe("tool vocali del gestore (Trello #136)", () => {
       const call = await gestoreCall(s);
       const which = await post("answer-pending-check", call.token, { date: ymd(d), from_time: "19:00", availability: "available" });
       expect(which.body).toMatchObject({ ok: false, needs_clarification: true });
-      expect(which.body.message).toMatch(/^Per .* ho più richieste in attesa: calcio a (5|7) dalle 19 alle 20:30; calcio a (5|7) dalle 19 alle 20:30\. Di quale parli\?$/);
+      expect(which.body.message).toMatch(/^Per .* a quell'orario ho più richieste in attesa: calcio a (5|7), .*; calcio a (5|7), .*\. Dimmi il formato o il campo\.$/);
       const there = await post("answer-pending-check", call.token, { date: ymd(d), from_time: "21:00", availability: "available" });
       expect(there.body.message).toMatch(/^Per quel giorno e quell'orario non ho richieste in attesa\. In attesa ci sono: calcio a \d .* dalle 19 alle 20:30/);
       const empty = await world.structure();
       await world.field(empty.id);
       const call2 = await gestoreCall(empty);
       expect((await post("answer-pending-check", call2.token, { date: ymd(d), from_time: "19:00", availability: "available" })).body).toMatchObject({ ok: false, message: "Non ci sono altre richieste di disponibilità in attesa di una tua risposta." });
+    });
+
+    it("due verifiche allo stesso orario, formati diversi: football_type sceglie, la conferma vale per quella; formato senza corrispondenza: le elenca; 422 se non valido", async () => {
+      const s = await world.structure();
+      const f5 = await world.field(s.id, { name: `Arena ${randomUUID().slice(0, 4)}`, type: 5 });
+      const f7 = await world.field(s.id, { name: `Arena ${randomUUID().slice(0, 4)}`, type: 7 });
+      const d = day++;
+      const t = slot(d, 19);
+      await search((await world.player({ order: [f5.id], radiusKm: 40 })).id, t, await onlyStructures([s.id]));
+      await search((await world.player({ order: [f7.id], footballType: 7, radiusKm: 40 })).id, t, await onlyStructures([s.id]));
+      const checks = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.structureId, s.id));
+      const c5 = checks.find((c) => c.footballType === 5)!;
+      const c7 = checks.find((c) => c.footballType === 7)!;
+      const statusOf = async (id: string) => (await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, id)))[0]!.status;
+      const call = await gestoreCall(s);
+      const body = { date: ymd(d), from_time: "19:00", availability: "available" };
+      const which = await post("answer-pending-check", call.token, body);
+      expect(which.body).toMatchObject({ needs_clarification: true });
+      expect(which.body.options).toEqual(expect.arrayContaining([`calcio a 5, ${s.name}`, `calcio a 7, ${s.name}`]));
+      expect((await post("answer-pending-check", call.token, { ...body, football_type: 11 })).body.message).toMatch(/^Nessuna richiesta in attesa corrisponde a quel formato o campo\. A quell'orario ci sono: /);
+      expect((await post("answer-pending-check", call.token, { ...body, football_type: 6 })).status).toBe(422);
+      expect((await post("answer-pending-check", call.token, { ...body, football_type: "boh" })).status).toBe(422);
+
+      const ask = await post("answer-pending-check", call.token, { ...body, football_type: "7" });
+      expect(ask.body).toMatchObject({ ok: false, needs_confirmation: true });
+      expect(ask.body.message).toMatch(/^Rispondo che calcio a 7 .* è libero\. Confermi\?$/);
+      expect(await statusOf(c7.id)).toBe("CHECKING");
+      // la conferma con l'altro formato e' un'altra domanda
+      expect((await post("answer-pending-check", call.token, { ...body, football_type: 5, confirm: true })).body.needs_confirmation).toBe(true);
+      expect(await statusOf(c5.id)).toBe("CHECKING");
+      expect((await post("answer-pending-check", call.token, { ...body, football_type: 7 })).body.needs_confirmation).toBe(true);
+      const yes = await post("answer-pending-check", call.token, { ...body, football_type: 7, confirm: true });
+      expect(yes.body.ok).toBe(true);
+      expect(await statusOf(c7.id)).not.toBe("CHECKING");
+      expect(await statusOf(c5.id)).toBe("CHECKING");
+    });
+
+    it("due verifiche allo stesso orario in strutture diverse dello stesso gestore: field_name sceglie la struttura", async () => {
+      const s1 = await world.structure();
+      const s2 = await world.structure();
+      const n1 = `Alfa ${randomUUID().slice(0, 4)}`;
+      const n2 = `Zeta ${randomUUID().slice(0, 4)}`;
+      const f1 = await world.field(s1.id, { name: n1 });
+      const f2 = await world.field(s2.id, { name: n2 });
+      const d = day++;
+      const t = slot(d, 19);
+      await search((await world.player({ order: [f1.id], radiusKm: 40 })).id, t, await onlyStructures([s1.id]));
+      await search((await world.player({ order: [f2.id], radiusKm: 40 })).id, t, await onlyStructures([s2.id]));
+      const c2 = (await checkFor(f2.id, t))!;
+      const c1 = (await checkFor(f1.id, t))!;
+      const call = await callOf({ structureIds: [s1.id, s2.id], userId: s1.gestoreId });
+      const body = { date: ymd(d), from_time: "19:00", availability: "available" };
+      const which = await post("answer-pending-check", call.token, body);
+      expect(which.body).toMatchObject({ needs_clarification: true });
+      expect(which.body.options).toEqual(expect.arrayContaining([`calcio a 5, ${s1.name}`, `calcio a 5, ${s2.name}`]));
+      expect((await post("answer-pending-check", call.token, { ...body, field_name: "Inesistente" })).body.message).toMatch(/^Nessuna richiesta in attesa corrisponde/);
+      const ask = await post("answer-pending-check", call.token, { ...body, field_name: n2 });
+      expect(ask.body).toMatchObject({ ok: false, needs_confirmation: true });
+      const statusOf = async (id: string) => (await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, id)))[0]!.status;
+      expect(await statusOf(c2.id)).toBe("CHECKING");
+      expect((await post("answer-pending-check", call.token, { ...body, field_name: n2, confirm: true })).body.ok).toBe(true);
+      expect(await statusOf(c2.id)).not.toBe("CHECKING");
+      expect(await statusOf(c1.id)).toBe("CHECKING");
     });
 
     it("la verifica della chiamata: sameAsCall, nulla registrato", async () => {
