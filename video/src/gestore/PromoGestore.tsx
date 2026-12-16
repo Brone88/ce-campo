@@ -3,7 +3,7 @@ import { AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame } from "remo
 import { C } from "../theme";
 import { clamp, ramp } from "../anim";
 import { FPS, Durations } from "../script-common";
-import { LINE_ORDER, AIRONE_LINE, PLAYER_LINE, Timeline, TEXT, buildTimeline, musicVolume, pagesVolume } from "../script-gestore";
+import { LINE_ORDER, AIRONE_LINE, AIRONE_MURMURS, PLAYER_LINE, Timeline, TEXT, buildTimeline, musicVolume, pagesVolume } from "../script-gestore";
 import { Caption } from "../components/Caption";
 import { Closing } from "../components/Closing";
 import { Flight } from "../components/Flight";
@@ -52,6 +52,11 @@ export const PromoGestore: React.FC<PromoGestoreProps> = ({ durations }) => {
       <Sequence from={Math.round(tl.ledger.answerAt * FPS)} layout="none">
         <Audio src={staticFile(`voice/${AIRONE_LINE}.mp3`)} volume={1} />
       </Sequence>
+      {AIRONE_MURMURS.map((id, i) => (
+        <Sequence key={id} from={Math.round((i === 0 ? tl.ledger.a1At : tl.ledger.a2At) * FPS)} layout="none">
+          <Audio src={staticFile(`voice/${id}.mp3`)} volume={0.9} />
+        </Sequence>
+      ))}
       {LINE_ORDER.map((id) => (
         <Sequence key={id} from={Math.round(tl.line[id].start * FPS)} layout="none">
           <Audio src={staticFile(`voice/${id}.mp3`)} volume={1} />

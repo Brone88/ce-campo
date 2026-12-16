@@ -16,7 +16,7 @@ export const VOICES = {
 } as const;
 
 export type Speaker = "joker" | "gestore" | "player" | "airone";
-export type LineId = "A0" | "P0" | "M0" | "J1a" | "J1b" | "M1" | "M1b" | "J1c" | "M1c" | "J2" | "J2p" | "M2";
+export type LineId = "A0" | "A1" | "A2" | "P0" | "M0" | "J1a" | "J1b" | "M1" | "M1b" | "J1c" | "M1c" | "J2" | "J2p" | "M2";
 
 export interface VoiceLine {
   id: LineId;
@@ -36,10 +36,13 @@ export const LINES: Record<LineId, VoiceLine> = {
   A0: {
     id: "A0",
     speaker: "airone",
-    text: "Ehm… aspetta che ci guardo, non sono in sede al momento.",
-    tts: "[out of breath] Ehm… aspetta che ci guardo… non sono in sede, al momento.",
-    caption: ["Ehm… aspetta che ci guardo,", "non sono in sede al momento."],
+    text: "Ehm… aspetta che ci guardo.",
+    tts: "[out of breath] Ehm… aspetta che ci guardo.",
+    caption: ["Aspetta che ci guardo."],
   },
+  // Mormorii de L'Airone mentre sfoglia il registro (senza didascalia: si leggono dal labiale e dalla scena).
+  A1: { id: "A1", speaker: "airone", text: "Mmmm…", tts: "Mmmm…", caption: ["Mmmm…"] },
+  A2: { id: "A2", speaker: "airone", text: "Mmm… vediamo…", tts: "Mmm… vediamo…", caption: ["Mmm… vediamo…"] },
   P0: { id: "P0", speaker: "player", text: "Pronto? C'è campo giovedì alle 21?", tts: "Pronto? C'è campo giovedì alle nove?", caption: ["Pronto? C'è campo giovedì alle 21?"] },
   M0: { id: "M0", speaker: "gestore", text: "Pronto?", tts: "Pronto?", caption: ["Pronto?"] },
   J1a: {
@@ -204,7 +207,7 @@ export const FLIGHT_S = 22 / FPS;
 
 export type Durations = Partial<Record<LineId, number>>;
 /** Durate di riserva (Studio senza audio). Le vere vengono da calculateMetadata. */
-export const DEFAULT_DURATIONS: Record<LineId, number> = { A0: 5.0, P0: 2.51, M0: 0.76, J1a: 3.97, J1b: 6.03, M1: 3.87, M1b: 4.91, J1c: 7.71, M1c: 1.49, J2: 3.71, J2p: 2.6, M2: 1.8 };
+export const DEFAULT_DURATIONS: Record<LineId, number> = { A0: 2.9, A1: 1.2, A2: 2.2, P0: 2.51, M0: 0.76, J1a: 3.97, J1b: 6.03, M1: 3.87, M1b: 4.91, J1c: 7.71, M1c: 1.49, J2: 3.71, J2p: 2.6, M2: 1.8 };
 
 /** Segue una serie di tratti a livello costante: rampa in discesa di 0.3 s prima del cambio, in salita di 0.5 s dopo. */
 export function stepped(t: number, base: number, segs: { from: number; to: number; level: number }[]): number {

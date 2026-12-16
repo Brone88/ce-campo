@@ -24,14 +24,14 @@ export const TEXT = {
     s5a: ["Basta dirlo una volta: a voce, in chat", "o con un gesto sul calendario."],
     s5b: ["E le partite arrivano da sole."],
   },
-  ledger: { eyebrow: "IL VECCHIO MODO", name: "L'Airone", book: { title: "REGISTRO", sub: ["PRENOTAZIONI", "2027"] }, waiting: (n: number) => (n === 1 ? "1 giocatore in attesa" : `${n} giocatori in attesa`) },
+  ledger: { eyebrow: "IL VECCHIO MODO", name: "L'Airone", book: { title: "REGISTRO", sub: "PRENOTAZIONI" }, waiting: (n: number) => (n === 1 ? "1 giocatore in attesa" : `${n} giocatori in attesa`) },
   requests: {
     title: "Richieste dei giocatori",
     labels: ["gio 7 · 21:00", "gio 14 · 21:00", "ven 8 · 21:00", "gio 21 · 21:00", "sab 9 · 18:30", "gio 28 · 21:00", "gio 4 · 21:00", "gio 11 · 21:00", "dom 10 · 20:00", "gio 18 · 21:00", "gio 25 · 21:00", "mar 12 · 20:00"],
   },
   labels: { replies: (n: number) => `Risposte date: ${n}`, win: (n: number) => (n === 1 ? "+1 partita" : `+${n} partite`), noAsk: "Senza chiedere" },
   chip: { dashed: ["Ogni gio · 21:00–22:30", "fino al 31/3"], full: "Ogni gio · 21:00–22:30 · fino al 31/3" },
-  replies: ["Un attimo che controllo.", "Ti richiamo io.", "Aspetta che guardo sul registro.", "Ti faccio sapere."],
+  replies: ["Un attimo che controllo.", "Non sono in sede al momento.", "Aspetta che guardo sul registro.", "Ti faccio sapere."],
   bubbles: {
     ledger0: "C'è campo giovedì alle 21?",
     queue: ["C'è campo venerdì?", "E sabato alle 18?", "Domenica sera?"],
@@ -70,6 +70,8 @@ export const TEXT = {
 export const PLAYER_LINE: LineId = "P0";
 /** Risposta de L'Airone, senza fiato (S0). */
 export const AIRONE_LINE: LineId = "A0";
+/** Mormorii de L'Airone mentre sfoglia il registro. */
+export const AIRONE_MURMURS: LineId[] = ["A1", "A2"];
 /** Ordine delle battute della chiamata (M2 tolta). */
 export const LINE_ORDER: LineId[] = ["M0", "J1a", "J1b", "M1", "M1b", "J1c", "M1c", "J2"];
 export const GAPS: Partial<Record<LineId, number>> = { M0: 0, J1a: 0.6, J1b: 0.4, M1: 0.7, M1b: 1.0, J1c: 0.6, M1c: 0.5, J2: 0.6 };
@@ -160,29 +162,34 @@ export function buildTimeline(dIn: Durations) {
     arriveTo: 5.4 + d.P0 + 2.7,
     /** Fiatone: parte poco prima della fine della corsa, resta mentre parla (si smorza in `pantFade`). */
     pantAt: 5.4 + d.P0 + 2.5,
-    pantEnd: 5.4 + d.P0 + 3.8 + 3.0,
+    pantEnd: 5.4 + d.P0 + 5.5,
     pantFade: 1.2,
     heaveHz: 1.8,
     heaveAmp: 0.065,
-    /** Risponde a voce (durata vera di A0), dopo ~1.1 s fermo a ansimare. */
-    answerAt: 5.4 + d.P0 + 3.8,
-    answerEnd: 5.4 + d.P0 + 3.8 + d.A0,
-    openAt: 5.4 + d.P0 + 3.8 + d.A0 + 0.4,
+    /** Risponde a voce (durata vera di A0) dopo ~3 s fermo a ansimare: il suono del fiatone finisce prima della voce. */
+    answerAt: 5.4 + d.P0 + 5.5,
+    answerEnd: 5.4 + d.P0 + 5.5 + d.A0,
+    /** Mormorii mentre sfoglia (A1, A2): mai insieme ad altre voci. */
+    a1At: 5.4 + d.P0 + 5.5 + d.A0 + 0.4 + 1.6,
+    a2At: 5.4 + d.P0 + 5.5 + d.A0 + 0.4 + 5.0,
+    openAt: 5.4 + d.P0 + 5.5 + d.A0 + 0.4,
     /** Apertura: la copertina sfuma in `openFade`; il libro aperto compare dopo `openShow` e prende `openShowFade`. */
     openFade: 0.25,
     openShow: 0.22,
     openShowFade: 0.15,
     moodFade: 0.2,
-    write1: 5.4 + d.P0 + 3.8 + d.A0 + 0.8,
-    pen1: 5.4 + d.P0 + 3.8 + d.A0 + 1.2,
-    pen2: 5.4 + d.P0 + 3.8 + d.A0 + 5.4,
+    write1: 5.4 + d.P0 + 5.5 + d.A0 + 0.8,
+    pen1: 5.4 + d.P0 + 5.5 + d.A0 + 1.2,
+    pen2: 5.4 + d.P0 + 5.5 + d.A0 + 5.4,
     sweatAt: 5.4 + d.P0 + 2.0,
     sweatCycle: 0.9,
-    sadAt: 5.4 + d.P0 + 3.8 + d.A0 + 7.2,
+    sadAt: 5.4 + d.P0 + 5.5 + d.A0 + 7.2,
     fadeFrom: 0,
   };
   const S0 = { from: 3.5, to: ledger.openAt + 10.6 };
   ledger.fadeFrom = S0.to - 0.6;
+  /** Intervalli in cui L'Airone parla (bocca che si muove). */
+  const talk: [number, number][] = [[ledger.answerAt, ledger.answerEnd], [ledger.a1At, ledger.a1At + d.A1], [ledger.a2At, ledger.a2At + d.A2]];
   /** Giocatori in fila: il primo è al telefono (slot 0, non esce); `reply` = risposta de L'Airone sotto il messaggio; `leaveAt` = si gira e se ne va dopo l'attesa. */
   const queue = [
     { at: ledger.askAt, slot: 0, text: TEXT.bubbles.ledger0, phone: true, reply: { at: ledger.openAt + 0.5, text: TEXT.replies[0] } },
@@ -399,7 +406,7 @@ export function buildTimeline(dIn: Durations) {
   const sfx: SfxCue[] = [
     { id: "ring", at: ledger.ringAt, vol: 0.4, cut: ledger.ringEnd },
     { id: "run", at: ledger.runAt, vol: 0.55 },
-    { id: "pant", at: ledger.pantAt, vol: 0.5, cut: ledger.answerAt + 1.5 },
+    { id: "pant", at: ledger.pantAt, vol: 0.5, cut: ledger.answerAt - 0.1 },
     ...queue.map((q) => ({ id: "message", at: q.reply.at, vol: 0.18 })),
     { id: "pen", at: ledger.pen1, vol: 0.4 },
     { id: "pen", at: ledger.pen2, vol: 0.25 },
@@ -451,6 +458,8 @@ export function buildTimeline(dIn: Durations) {
     { from: call.ringFrom, to: a, level: 0.25 },
     { from: line[LINE_ORDER[0]].start, to: hangup, level: 0.1 },
     { from: ledger.ringAt, to: ledger.answerEnd, level: 0.2 },
+    { from: ledger.a1At, to: ledger.a1At + d.A1, level: 0.3 },
+    { from: ledger.a2At, to: ledger.a2At + d.A2, level: 0.3 },
     { from: S4a.from, to: S4d.to, level: 0.4 },
   ];
   const pagesMarks: [number, number][] = [[ledger.openAt, 0], [ledger.openAt + 0.4, 0.32], [S0.to - 0.6, 0.32], [S0.to, 0]];
@@ -458,7 +467,7 @@ export function buildTimeline(dIn: Durations) {
   return {
     S1, S0, S1b, S2, S3, S4a, S4b, S4c, S4d, S5, S6, o, T4, total, line, call, bookAt, rec, LAND, OPEN, FLIP, roggiaEv, pioppiEv,
     weeksPioppi, weeksRoggia, roggiaFlipTap, music, dialogs, toasts, bellRoggia, bellPioppi, bellTap, notifAt, tags, winPioppi, winRoggia, repliesRoggia, repliesFade,
-    queue, ledger, requests, pulses, chipAt, rain, noAsk, roggiaNoAsk, smile, steps, flights, captions, sfx, musicSegs, pagesMarks, sel,
+    queue, ledger, talk, requests, pulses, chipAt, rain, noAsk, roggiaNoAsk, smile, steps, flights, captions, sfx, musicSegs, pagesMarks, sel,
   };
 }
 export type Timeline = ReturnType<typeof buildTimeline>;

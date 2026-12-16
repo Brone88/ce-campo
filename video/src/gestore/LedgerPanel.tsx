@@ -57,11 +57,10 @@ const ClosedBook: React.FC = () => (
       <path key={i} d={`M${x} ${y} l${26 * sx} 0 l0 ${6 * sy} l${-20 * sx} ${20 * sy} l${-6 * sx} 0 z`} fill="#b88a2e" opacity="0.9" />
     ))}
     {/* etichetta */}
-    <rect x="46" y="30" width="190" height="112" rx="4" fill="#f1e6c4" stroke="#b88a2e" strokeWidth="3" />
-    <rect x="52" y="36" width="178" height="100" rx="2" fill="none" stroke="#b88a2e" strokeWidth="1" />
-    <text x="141" y="70" textAnchor="middle" fontFamily="Georgia, 'Times New Roman', serif" fontWeight="700" fontSize="27" fill="#4c1e16">{TEXT.ledger.book.title}</text>
-    <text x="141" y="100" textAnchor="middle" fontFamily="Georgia, 'Times New Roman', serif" fontWeight="700" fontSize="17" fill="#4c1e16">{TEXT.ledger.book.sub[0]}</text>
-    <text x="141" y="124" textAnchor="middle" fontFamily="Georgia, 'Times New Roman', serif" fontWeight="700" fontSize="17" fill="#4c1e16">{TEXT.ledger.book.sub[1]}</text>
+    <rect x="46" y="34" width="190" height="98" rx="4" fill="#f1e6c4" stroke="#b88a2e" strokeWidth="3" />
+    <rect x="52" y="40" width="178" height="86" rx="2" fill="none" stroke="#b88a2e" strokeWidth="1" />
+    <text x="141" y="82" textAnchor="middle" fontFamily="Georgia, 'Times New Roman', serif" fontWeight="700" fontSize="27" fill="#4c1e16">{TEXT.ledger.book.title}</text>
+    <text x="141" y="113" textAnchor="middle" fontFamily="Georgia, 'Times New Roman', serif" fontWeight="700" fontSize="18" fill="#4c1e16">{TEXT.ledger.book.sub}</text>
     {/* elastico */}
     <rect x="250" y="-3" width="11" height="222" rx="3" fill="#24100c" />
     <rect x="246" y="150" width="19" height="14" rx="3" fill="#b88a2e" />
@@ -92,8 +91,9 @@ export const LedgerPanel: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) =>
   const heaveAmp = panting ? L.heaveAmp * clamp((L.pantEnd + L.pantFade - t) / L.pantFade) * clamp((t - L.pantAt) / 0.3) : 0;
   const heave = Math.sin((t - L.pantAt) * Math.PI * 2 * L.heaveHz);
   // bocca: si apre e chiude a ritmo del respiro; mentre risponde si muove più in fretta
-  const talking = t >= L.answerAt && t < L.answerEnd;
-  const mouth = talking ? Math.abs(Math.sin((t - L.answerAt) * Math.PI * 2 * 3.1)) * (0.55 + 0.45 * Math.sin((t - L.answerAt) * 7.3)) : panting ? heaveAmp / L.heaveAmp * (0.5 + 0.5 * heave) * 0.8 : 0;
+  const talkIv = tl.talk.find(([a, b]) => t >= a && t < b);
+  const talking = !!talkIv;
+  const mouth = talking ? Math.abs(Math.sin((t - talkIv![0]) * Math.PI * 2 * 3.1)) * (0.55 + 0.45 * Math.sin((t - talkIv![0]) * 7.3)) : panting ? heaveAmp / L.heaveAmp * (0.5 + 0.5 * heave) * 0.8 : 0;
 
   let mood: Mood = "busy";
   let prev: Mood | undefined;
