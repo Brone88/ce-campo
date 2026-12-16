@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "series": "gestore",
   "aspect": "4:5",
   "size": [
@@ -10,7 +10,7 @@
     {
       "id": "verifica",
       "title": "{agentName} ti chiede se il campo è libero",
-      "body": "La domanda è anonima: rispondi «Sì, libero» o «No, occupato». Se il campo viene prenotato ricevi nome, cognome e telefono di chi l'ha prenotato. Tutto arriva sul canale che scegli in Account, Notifiche.",
+      "body": "La domanda è anonima: rispondi «Sì, libero» o «No, occupato». Se il campo viene prenotato ricevi nome, cognome e telefono di chi l'ha prenotato.",
       "media": {
         "webm": "media/gestore-01-verifica.webm",
         "mp4": "media/gestore-01-verifica.mp4",
@@ -24,13 +24,29 @@
       "mediaWide": null
     },
     {
+      "id": "canali",
+      "title": "Scegli dove ricevere le richieste",
+      "body": "In Account, Notifiche scegli il canale principale: WhatsApp, Telegram, email o telefono. Le verifiche arrivano sul dispositivo e sul canale principale; se restano senza risposta {agentNameMid} ti telefona, negli orari che scegli tu.",
+      "media": {
+        "webm": "media/gestore-02-canali.webm",
+        "mp4": "media/gestore-02-canali.mp4",
+        "poster": "media/gestore-02-canali.png",
+        "alt": "La pagina «Canali e notifiche»: WhatsApp diventa il canale principale. Poi una verifica arriva come notifica sul dispositivo e, senza risposta, come telefonata."
+      },
+      "surfaces": [
+        "app",
+        "landing"
+      ],
+      "mediaWide": null
+    },
+    {
       "id": "disponibile",
       "title": "Segna disponibile: prenota senza chiedere",
       "body": "Seleziona gli orari liberi e tocca «Segna disponibile»: {agentNameMid} può prenotarli subito, senza chiederti conferma. Con «Nuova ricorrenza» vale ogni settimana.",
       "media": {
-        "webm": "media/gestore-02-disponibile.webm",
-        "mp4": "media/gestore-02-disponibile.mp4",
-        "poster": "media/gestore-02-disponibile.png",
+        "webm": "media/gestore-03-disponibile.webm",
+        "mp4": "media/gestore-03-disponibile.mp4",
+        "poster": "media/gestore-03-disponibile.png",
         "alt": "Sul calendario si selezionano più orari, che diventano «Disponibile»."
       },
       "surfaces": [
@@ -44,9 +60,9 @@
       "title": "Registra quello che prendi fuori",
       "body": "Una prenotazione arrivata per altre vie? Registrala come occupazione esterna, o segna chiuso: su quegli orari {agentNameMid} non prenota.",
       "media": {
-        "webm": "media/gestore-03-esterno.webm",
-        "mp4": "media/gestore-03-esterno.mp4",
-        "poster": "media/gestore-03-esterno.png",
+        "webm": "media/gestore-04-esterno.webm",
+        "mp4": "media/gestore-04-esterno.mp4",
+        "poster": "media/gestore-04-esterno.png",
         "alt": "Un orario del calendario diventa «Esterno»."
       },
       "surfaces": [
@@ -60,9 +76,9 @@
       "title": "Le prenotazioni arrivano da sole",
       "body": "Ricevi un avviso e le trovi nel calendario. In Notifiche ogni riga dice chi ha prenotato: aprila per il telefono o, se qualcosa cambia, per «Segnala variazione».",
       "media": {
-        "webm": "media/gestore-04-prenotazioni.webm",
-        "mp4": "media/gestore-04-prenotazioni.mp4",
-        "poster": "media/gestore-04-prenotazioni.png",
+        "webm": "media/gestore-05-prenotazioni.webm",
+        "mp4": "media/gestore-05-prenotazioni.mp4",
+        "poster": "media/gestore-05-prenotazioni.png",
         "alt": "Un orario diventa «{serviceName}»; la campanella segna una nuova prenotazione e in Notifiche la riga mostra chi ha prenotato."
       },
       "surfaces": [
@@ -76,9 +92,9 @@
       "title": "Puoi anche dirlo {alAgent}",
       "body": "Scrivi in chat o parla al telefono: «giovedì dalle 18 alle 20 è occupato». {agentName} ti chiede conferma e aggiorna il calendario.",
       "media": {
-        "webm": "media/gestore-05-chat.webm",
-        "mp4": "media/gestore-05-chat.mp4",
-        "poster": "media/gestore-05-chat.png",
+        "webm": "media/gestore-06-chat.webm",
+        "mp4": "media/gestore-06-chat.mp4",
+        "poster": "media/gestore-06-chat.png",
         "alt": "La chat del gestore: un messaggio, la conferma di {agentNameMid} e il calendario aggiornato."
       },
       "surfaces": [

@@ -16,7 +16,8 @@ import { ChatEmptyState } from "../../../web/src/components/ChatEmptyState/ChatE
 import { Icon } from "../../../web/src/components/Icon/Icon";
 import { BackLink } from "../../../web/src/components/BackLink/BackLink";
 import ledgerUrl from "../../../web/src/assets/ledger.webp";
-import { useCopy } from "../../../web/src/lib/useCopy";
+import { useBrandVars, useCopy } from "../../../web/src/lib/useCopy";
+import { ChannelGlyph } from "../components/Actors";
 import rc from "../../../web/src/components/ResultCard/ResultCard.module.css";
 import styles from "../../../web/src/core/chat/Chat.module.css";
 import ps from "../../../web/src/core/chat/PinnedStatus.module.css";
@@ -338,7 +339,95 @@ const ChipTap: React.FC<{ t: number }> = ({ t }) => {
   );
 };
 
-// ------------------------------------------------------------------ 6. verifiche (immagine ferma)
+// ------------------------------------------------------------------ 6. canali (10 s)
+const ChannelCard: React.FC<{ title: string; status: string; primary?: boolean; button?: string; secondary?: boolean; tap?: number; t: number }> = ({ title, status, primary, button, secondary, tap, t }) => {
+  const copy = useCopy();
+  return (
+    <section className={form.channelCard}>
+      <h2 className={form.cardTitle}>{title}</h2>
+      <p className={form.status}>{status}</p>
+      {primary && <p className={form.status}>{copy("account.canale-principale")}</p>}
+      {button && (
+        <Pressable t={t} at={tap === undefined ? [] : [tap]} block>
+          <ActionButton variant={secondary ? "tertiary" : undefined}>{button}</ActionButton>
+        </Pressable>
+      )}
+    </section>
+  );
+};
+/** Le sequenze di testo: nel clip «Prima di partire» è il riepilogo dei canali di testo (search_confirm in server/src/agent/widgets.ts). */
+const RECAP = [
+  "Prima di partire: Giovedì 14 gennaio · 21:00–22:30 · Calcetto 5 · 90 minuti",
+  "• Polisportiva Tre Pioppi (Prima preferenza effettiva · 2 campi · € 60)",
+  "• Centro Sportivo La Roggia (Alternativa · 1 campo · € 55)",
+  "La prenotazione avverrà in automatico. Va bene?",
+  "Dimmi sì e parto. Se preferisci scegliere tu, scrivimi «manuale».",
+].join("\n");
+const BOOKED = ["Campo prenotato! #CC-7K4M", "Polisportiva Tre Pioppi · Campo B, giovedì 14 gennaio alle 21:00 (fino alle 22:30)", "Buona partita!"].join("\n");
+
+const Canali: React.FC<{ t: number }> = ({ t }) => {
+  const copy = useCopy();
+  const { agentName } = useBrandVars();
+  const linked = t >= 1.3;
+  const primaryTg = t >= 2.3;
+  const toChat = easeInOut(clamp((t - 2.8) / 0.4));
+  const MSG = "Calcetto giovedì alle 21, vicino a Novara";
+  const send1 = 4.3;
+  const think1 = 4.4;
+  const reply1 = 4.9;
+  const send2 = 7.1;
+  const think2 = 7.3;
+  const reply2 = 7.9;
+  const typed = t < send1 ? typedText(MSG, t, 3.3, 4.2) : t >= 6.6 && t < send2 ? typedText("Sì", t, 6.6, 6.9) : "";
+  const threadRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const main = threadRef.current?.closest("main");
+    if (main) main.scrollTop = main.scrollHeight;
+  });
+  return (
+    <>
+      <Screen>
+        <BackLink to="/account">{copy("account.back")}</BackLink>
+        <section>
+          <p className={page.heading}>{copy("account.le-tue-comunicazioni")}</p>
+          <h1 className={page.title}>{copy("account.il-tuo-agente-dove-vuoi-tu")}</h1>
+          <p className={page.lede}>{copy("account.scegli-il-tuo-canale-preferito-per-g")}</p>
+        </section>
+        <div className={form.form}>
+          <ChannelCard title={copy("account.whatsapp")} status={copy("account.da-collegare")} button={copy("channels.linkWhatsapp")} t={t} />
+          <ChannelCard title={copy("account.telegram")} status={linked ? copy("account.collegato") : copy("account.da-collegare")} primary={primaryTg} button={primaryTg ? undefined : linked ? copy("account.usa-come-principale") : copy("account.collega-telegram")} secondary={linked} tap={linked ? 2.0 : 1.0} t={t} />
+          <ChannelCard title={copy("account.email")} status={copy("account.collegato")} primary={!primaryTg} button={primaryTg ? copy("account.usa-come-principale") : undefined} secondary t={t} />
+        </div>
+      </Screen>
+      {toChat > 0 && (
+        <div className="tut-chat" style={{ position: "absolute", inset: 0, zIndex: 20, opacity: toChat, background: "var(--color-bg)" }}>
+          <style>{`.tut-chat > div:nth-child(2) { height: 100% !important; }`}</style>
+          <Screen
+            header={
+              <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "var(--space-3) var(--gutter)", borderBottom: "1px solid var(--color-rule)" }}>
+                <span style={{ fontWeight: 700, fontSize: 18, flex: 1 }}>{agentName}</span>
+                <ChannelGlyph kind="wa" size={24} />
+                <ChannelGlyph kind="tg" size={24} />
+              </div>
+            }
+            composer={<Composer key={typed} initialText={typed} placeholder={T.composerPlaceholder} />}
+          >
+            <div className={styles.thread} ref={threadRef}>
+              {t >= send1 && <div style={appearStyle(t, send1)}><ChatBubble from="player">{MSG}</ChatBubble></div>}
+              {t >= think1 && t < reply1 && <Thinking t={t} />}
+              {t >= reply1 && <div style={appearStyle(t, reply1)}><ChatBubble from="agent"><span style={{ whiteSpace: "pre-line" }}>{RECAP}</span></ChatBubble></div>}
+              {t >= send2 && <div style={appearStyle(t, send2)}><ChatBubble from="player">Sì</ChatBubble></div>}
+              {t >= think2 && t < reply2 && <Thinking t={t} />}
+              {t >= reply2 && <div style={appearStyle(t, reply2)}><ChatBubble from="agent"><span style={{ whiteSpace: "pre-line" }}>{BOOKED}</span></ChatBubble></div>}
+            </div>
+          </Screen>
+        </div>
+      )}
+    </>
+  );
+};
+
+// ------------------------------------------------------------------ 7. verifiche (immagine ferma)
 const Step: React.FC<{ n: number; title: string; sub: string }> = ({ n, title, sub }) => (
   <section className={`${form.step} ${form.done}`}>
     <div className={form.stepHead}>
@@ -371,5 +460,6 @@ export const GIOCATORE: Clip[] = [
   { series: "giocatore", nn: "03", id: "modalita", dur: 8, poster: 7.2, path: "/prenota", Scene: Modalita },
   { series: "giocatore", nn: "04", id: "segui", dur: 7, poster: 2.6, path: "/prenota", Scene: Segui },
   { series: "giocatore", nn: "05", id: "calendario", dur: 6, poster: 4.4, path: "/prenota/calendario", Scene: Calendario },
-  { series: "giocatore", nn: "06", id: "verifiche", dur: 0, poster: 0, path: "/account/verifiche", Scene: Verifiche },
+  { series: "giocatore", nn: "06", id: "canali", dur: 10, poster: 8.6, path: "/prenota", Scene: Canali },
+  { series: "giocatore", nn: "07", id: "verifiche", dur: 0, poster: 0, path: "/account/verifiche", Scene: Verifiche },
 ];

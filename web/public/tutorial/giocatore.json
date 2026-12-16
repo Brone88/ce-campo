@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "series": "giocatore",
   "aspect": "4:5",
   "size": [
@@ -88,11 +88,27 @@
       "mediaWide": null
     },
     {
+      "id": "canali",
+      "title": "Prenota anche da WhatsApp o Telegram",
+      "body": "Collegali in Account, Come ti contattiamo: poi scrivi {alAgent} da lì, come in app. Gli aggiornamenti arrivano sul canale principale. WhatsApp è compreso nella prova e nel piano Completo.",
+      "media": {
+        "webm": "media/giocatore-06-canali.webm",
+        "mp4": "media/giocatore-06-canali.mp4",
+        "poster": "media/giocatore-06-canali.png",
+        "alt": "La pagina dei canali con Telegram collegato, poi una chat in cui il giocatore scrive la partita e {agentNameMid} conferma il campo prenotato."
+      },
+      "surfaces": [
+        "app",
+        "landing"
+      ],
+      "mediaWide": null
+    },
+    {
       "id": "verifiche",
       "title": "Per prenotare servono le verifiche",
       "body": "Le completi una volta in Account, Dati e sicurezza. Nel frattempo puoi chiedere informazioni {alAgent}.",
       "media": {
-        "poster": "media/giocatore-06-verifiche.png",
+        "poster": "media/giocatore-07-verifiche.png",
         "alt": "La pagina Dati e sicurezza con le verifiche completate."
       },
       "surfaces": [

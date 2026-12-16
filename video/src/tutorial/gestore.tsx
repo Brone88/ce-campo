@@ -15,7 +15,10 @@ import { ResultCard } from "../../../web/src/components/ResultCard/ResultCard";
 import { CalendarCells, slotKey, type CellBlock } from "../../../web/src/components/CalendarCells/CalendarCells";
 import { SelectionBar } from "../../../web/src/pages/gestore/SelectionBar";
 import { formatMonthDay } from "../../../web/src/pages/gestore/time";
-import { useCopy } from "../../../web/src/lib/useCopy";
+import { BackLink } from "../../../web/src/components/BackLink/BackLink";
+import { InfoTip } from "../../../web/src/components/InfoTip/InfoTip";
+import { Handset } from "../components/Actors";
+import { useBrandVars, useCopy } from "../../../web/src/lib/useCopy";
 import g from "../../../web/src/pages/gestore/Gestore.module.css";
 import page from "../../../web/src/pages/Page.module.css";
 import dlg from "../../../web/src/components/Dialog/Dialog.module.css";
@@ -276,7 +279,141 @@ const Verifica: React.FC<{ t: number }> = ({ t }) => {
   );
 };
 
-// ------------------------------------------------------------------ 2. disponibile (8 s)
+// ------------------------------------------------------------------ 2. canali (8 s)
+const PHONE = "+39 333 123 4567";
+type Provider = "whatsapp" | "telegram" | "email";
+const ChannelCard: React.FC<{ provider: Provider; linked: boolean; primary: boolean; tap?: number; t: number }> = ({ provider, linked, primary, tap, t }) => {
+  const copy = useCopy();
+  const title = { whatsapp: "gestore.channels.whatsapp", telegram: "gestore.channels.telegram", email: "gestore.channels.email" } as const;
+  return (
+    <section className={g.card}>
+      <h2 className={g.cardTitle}>{copy(title[provider])}</h2>
+      <div className={g.badges}>
+        <span className={g.badge}>{linked ? copy("account.collegato") : copy("gestore.channels.opzionale-non-collegato")}</span>
+        {primary && <span className={`${g.badge} ${g.primary}`}>{copy("account.canale-principale")}</span>}
+      </div>
+      {!linked && <ActionButton>{copy("gestore.channels.collega-e-verifica")}</ActionButton>}
+      <Pressable t={t} at={tap === undefined ? [] : [tap]} block>
+        <ActionButton variant="tertiary" disabled={!linked || primary}>
+          {copy("gestore.channels.usa-come-principale")}
+        </ActionButton>
+      </Pressable>
+    </section>
+  );
+};
+
+/** La pagina «Canali e notifiche» (web/src/pages/gestore/Channels.tsx): stessi componenti e testi, dati di scena. */
+const ChannelsPage: React.FC<{ t: number; scroll: number; phoneRef: React.RefObject<HTMLElement | null>; waPrimary: boolean }> = ({ t, scroll, phoneRef, waPrimary }) => {
+  const copy = useCopy();
+  return (
+    <div style={{ transform: `translateY(${-scroll}px)` }}>
+      <BackLink to="/gestore/account">{copy("account.back")}</BackLink>
+      <section>
+        <h1 className={page.title}>{copy("gestore.channels.canali-e-notifiche")}</h1>
+        <p className={page.lede}>
+          {copy("gestore.channels.scegli-dove-ricevere-gli-aggiornamen")}
+          <InfoTip title={copy("gestore.channels.canali-e-notifiche")}>{copy("gestore.channels.i-canali-opzionali-sono-selezionabil")}</InfoTip>
+        </p>
+      </section>
+      <div className={g.stack} style={{ marginTop: "var(--space-3)" }}>
+        <ChannelCard provider="whatsapp" linked primary={waPrimary} tap={0.8} t={t} />
+        <ChannelCard provider="telegram" linked={false} primary={false} t={t} />
+        <ChannelCard provider="email" linked primary={false} t={t} />
+        <section ref={phoneRef} className={g.card}>
+          <h2 className={g.cardTitle}>{copy("gestore.channels.telefono")}</h2>
+          <div className={g.badges}>{waPrimary ? <span className={g.badge}>{copy("gestore.channels.fallback-verificato")}</span> : <span className={`${g.badge} ${g.primary}`}>{copy("account.canale-principale")}</span>}</div>
+          <p className={g.muted}>{PHONE}</p>
+          {waPrimary && <p className={g.muted}>{copy("gestore.channels.agentname-puo-chiamarti-come-alterna")}</p>}
+          <ActionButton variant="tertiary" disabled={!waPrimary}>
+            {copy("gestore.channels.usa-come-principale")}
+          </ActionButton>
+        </section>
+        <section className={g.card}>
+          <h2 className={g.cardTitle}>{copy("gestore.device.title")}</h2>
+          <div className={g.badges}>
+            <span className={`${g.badge} ${g.primary}`}>{copy("gestore.device.state.active")}</span>
+          </div>
+          <p className={g.muted}>{copy("gestore.device.active")}</p>
+        </section>
+      </div>
+    </div>
+  );
+};
+
+/** Tessera alla pari delle altre: ciò che arriva al dispositivo (notifica o chiamata). */
+const tileStyle: React.CSSProperties = { background: "var(--color-surface)", border: "1px solid var(--color-rule)", borderRadius: "var(--radius-lg)", boxShadow: "0 6px 20px rgb(21 53 43 / 22%)", padding: "var(--space-3) var(--space-4)", boxSizing: "border-box" };
+const Ring: React.FC<{ p: number }> = ({ p }) => (
+  <svg width={40} height={40} viewBox="0 0 40 40" style={{ display: "block" }}>
+    <circle cx="20" cy="20" r="15" fill="none" stroke="rgb(255 255 255 / 35%)" strokeWidth="4" />
+    <circle cx="20" cy="20" r="15" fill="none" stroke={C.lime} strokeWidth="4" strokeLinecap="round" strokeDasharray={2 * Math.PI * 15} strokeDashoffset={2 * Math.PI * 15 * (1 - p)} transform="rotate(-90 20 20)" />
+  </svg>
+);
+
+const Canali: React.FC<{ t: number }> = ({ t }) => {
+  const copy = useCopy();
+  const { agentName, serviceName } = useBrandVars();
+  const phoneRef = useRef<HTMLElement>(null);
+  const [target, setTarget] = useState(0);
+  useLayoutEffect(() => {
+    const el = phoneRef.current;
+    const wrap = el?.parentElement?.parentElement;
+    if (el && wrap) setTarget(Math.max(0, el.getBoundingClientRect().top - wrap.getBoundingClientRect().top - 24));
+  }, []);
+  const waPrimary = t >= 1.1;
+  const scroll = target * easeInOut(clamp((t - 1.6) / 0.7));
+  const veil = easeOut(clamp((t - 2.8) / (6 / FPS)));
+  const tile1 = easeOut(clamp((t - 3.0) / (8 / FPS)));
+  const ring = clamp((t - 3.6) / 1.0);
+  const dim = 1 - 0.55 * easeInOut(clamp((t - 4.6) / (6 / FPS)));
+  const tile2 = easeOut(clamp((t - 5.0) / (8 / FPS)));
+  const ringOpacity = 1 - clamp((t - 4.6) / (6 / FPS));
+  const calling = t >= 5.0 && t < 7.4;
+  const pulse = (o: number) => {
+    const k = ((t - 5.0 + o) % 1.2) / 1.2;
+    return { scale: 1 + 0.9 * k, opacity: 0.5 * (1 - k) };
+  };
+  return (
+    <>
+      <Screen>
+        <ChannelsPage t={t} scroll={scroll} phoneRef={phoneRef} waPrimary={waPrimary} />
+      </Screen>
+      {veil > 0 && (
+        <div style={{ position: "absolute", inset: 0, zIndex: 30, background: "rgb(21 53 43 / 55%)", opacity: veil }}>
+          {tile1 > 0 && (
+            <div style={{ position: "absolute", left: "var(--gutter)", right: "var(--gutter)", top: 44, opacity: tile1, transform: `translateY(${(1 - tile1) * -14}px)` }}>
+              <div style={{ position: "relative", borderRadius: "var(--radius-lg)", background: "rgb(122 140 131)" }}>
+              <div style={{ ...tileStyle, opacity: dim }}>
+                <p className={g.eyebrow}>{`${String(serviceName).toUpperCase()} · ORA`}</p>
+                <p style={{ fontWeight: 700, fontSize: 16, margin: "2px 0" }}>Verifica disponibilità</p>
+                <p className={g.muted}>Nuova richiesta di prenotazione per Centro Sportivo La Roggia.</p>
+              </div>
+              </div>
+              <div style={{ display: "flex", justifyContent: "center", marginTop: 8, opacity: ringOpacity }}>
+                <Ring p={1 - ring} />
+              </div>
+            </div>
+          )}
+          {tile2 > 0 && (
+            <div style={{ position: "absolute", left: "var(--gutter)", right: "var(--gutter)", top: 230, opacity: tile2, transform: `translateY(${(1 - tile2) * 14}px)` }}>
+              <div style={{ ...tileStyle, display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "var(--space-4)" }}>
+                <p className={g.eyebrow}>{copy("gestore.channels.telefono")}</p>
+                <span style={{ position: "relative", width: 56, height: 56, display: "block", margin: "10px 0" }}>
+                  {calling && [0, 0.4].map((o) => <span key={o} style={{ position: "absolute", inset: 0, borderRadius: "50%", border: `2px solid ${C.accent}`, opacity: pulse(o).opacity, transform: `scale(${pulse(o).scale})` }} />)}
+                  <span style={{ position: "absolute", inset: 0, borderRadius: "50%", background: C.lime, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <Handset size={30} color={C.primary} rotate={calling ? 8 * Math.sin(t * 18) : 0} />
+                  </span>
+                </span>
+                <p style={{ fontWeight: 700, fontSize: 18 }}>{agentName}</p>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+};
+
+// ------------------------------------------------------------------ 3. disponibile (8 s)
 const Disponibile: React.FC<{ t: number }> = ({ t }) => {
   const copy = useCopy();
   const drag = dragState(t, 0.8, 2.4, GIO, 5, 4, 8);
@@ -304,7 +441,7 @@ const Disponibile: React.FC<{ t: number }> = ({ t }) => {
   );
 };
 
-// ------------------------------------------------------------------ 3. esterno (6 s)
+// ------------------------------------------------------------------ 4. esterno (6 s)
 const Esterno: React.FC<{ t: number }> = ({ t }) => {
   const copy = useCopy();
   const drag = dragState(t, 0.5, 1.4, 2, 5, 2, 7);
@@ -330,7 +467,7 @@ const Esterno: React.FC<{ t: number }> = ({ t }) => {
   );
 };
 
-// ------------------------------------------------------------------ 4. prenotazioni (7 s)
+// ------------------------------------------------------------------ 5. prenotazioni (7 s)
 const NotificationsPage: React.FC = () => {
   const copy = useCopy();
   return (
@@ -377,7 +514,7 @@ const Prenotazioni: React.FC<{ t: number }> = ({ t }) => {
   );
 };
 
-// ------------------------------------------------------------------ 5. chat (8 s)
+// ------------------------------------------------------------------ 6. chat (8 s)
 const Chat: React.FC<{ t: number }> = ({ t }) => {
   const copy = useCopy();
   const MSG = "Giovedì dalle 18 alle 20 è occupato";
@@ -423,8 +560,9 @@ const Chat: React.FC<{ t: number }> = ({ t }) => {
 
 export const GESTORE: Clip[] = [
   { series: "gestore", nn: "01", id: "verifica", dur: 7, poster: 2.3, path: "/gestore/calendario", Scene: Verifica },
-  { series: "gestore", nn: "02", id: "disponibile", dur: 8, poster: 3.8, path: "/gestore/calendario", Scene: Disponibile },
-  { series: "gestore", nn: "03", id: "esterno", dur: 6, poster: 2.8, path: "/gestore/calendario", Scene: Esterno },
-  { series: "gestore", nn: "04", id: "prenotazioni", dur: 7, poster: 5.4, path: "/gestore/calendario", Scene: Prenotazioni },
-  { series: "gestore", nn: "05", id: "chat", dur: 8, poster: 5.2, path: "/gestore", Scene: Chat },
+  { series: "gestore", nn: "02", id: "canali", dur: 8, poster: 6.4, path: "/gestore/calendario", Scene: Canali },
+  { series: "gestore", nn: "03", id: "disponibile", dur: 8, poster: 3.8, path: "/gestore/calendario", Scene: Disponibile },
+  { series: "gestore", nn: "04", id: "esterno", dur: 6, poster: 2.8, path: "/gestore/calendario", Scene: Esterno },
+  { series: "gestore", nn: "05", id: "prenotazioni", dur: 7, poster: 5.4, path: "/gestore/calendario", Scene: Prenotazioni },
+  { series: "gestore", nn: "06", id: "chat", dur: 8, poster: 5.2, path: "/gestore", Scene: Chat },
 ];
