@@ -3,7 +3,7 @@
 // Uso: npx tsx scripts/sfx-local.ts  (poi converte in mp3 con ffmpeg di Remotion)
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { SFX } from "../src/script.ts";
+import { SFX } from "../src/script-common.ts";
 
 const SR = 44100;
 const force = process.argv.includes("--force");

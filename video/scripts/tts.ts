@@ -1,7 +1,7 @@
 // Genera public/voice/<id>.mp3 con ElevenLabs TTS (stesso modello dell'agente telefonico). Uso: npm run tts [-- --force] [--only=id,id] [--takes=3]
 // Con --takes=N scrive anche public/voice/takes/<id>-<n>.mp3 (la 1 e quella usata nel video).
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { LINE_ORDER, LINES, VOICES } from "../src/script.ts";
+import { LINES, VOICES, type LineId } from "../src/script-common.ts";
 
 const key = process.env.ELEVENLABS_API_KEY;
 if (!key) throw new Error("ELEVENLABS_API_KEY mancante (usa --env-file=../.env.tools)");
@@ -12,7 +12,7 @@ const takes = Number(process.argv.find((a) => a.startsWith("--takes="))?.slice(8
 const MODEL = process.env.TTS_MODEL ?? "eleven_v4_turbo";
 mkdirSync("public/voice/takes", { recursive: true });
 
-for (const id of LINE_ORDER) {
+for (const id of Object.keys(LINES) as LineId[]) {
   if (only && !only.includes(id)) continue;
   const out = `public/voice/${id}.mp3`;
   if (existsSync(out) && !force) {

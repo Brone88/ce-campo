@@ -1,4 +1,31 @@
-# Spec video promo «C'è Campo» — v4 «Chi delega» (Trello #137), 1920×1080, 30 fps, ≈140 s
+# Due video (Trello #138): Gestore e Giocatore
+
+> Questa sezione prevale su tutto il resto del file. Il video unico «v4 Chi delega» qui sotto è **storico** (la composizione `Promo` non esiste più). Sceneggiature: SCENEGGIATURA-gestore (con «Revisione registro») e SCENEGGIATURA-giocatore (Fable, decisioni dell'utente in testa a ciascuna). Tutti i dati sono di fantasia. Nessun testo a video dice che le richieste sono anonime.
+
+## Struttura del codice
+- Un progetto, due composizioni in `Root.tsx`: `PromoGiocatore` (≈ 64 s, `cecampo-promo.mp4/.jpg`) e `PromoGestore` (≈ 110 s, `cecampo-gestori.mp4/.jpg`), 1920×1080, 30 fps, durata da `calculateMetadata` (durate vere delle voci).
+- `src/script-common.ts`: formato, `VOICES`, `LINES` (con la nuova `J2p`), `SFX` (con il nuovo `pen`), testi dell'app comuni, tipi di scena. `src/script-giocatore.ts` e `src/script-gestore.ts`: testi e tempi propri di ciascun video (nessun testo né tempo nei componenti).
+- Pezzi condivisi in `components/`: `Opening`, `Closing`, `Caption` (posizione parametrica), `StepTitles`, `Flight` (mappa dei nodi parametrica), `Actors`, `Overlays` (`ScenePill`, `MoneyRain`), `SpeakingBars`, `PhoneFrame` (scala). Specifici: `giocatore/` (Stage, Call) e `gestore/` (Stage, LedgerPanel, GestoreScreen).
+- Voci: solo `J2p` nuova («Perfetto, allora lo prenoto. Buona giornata.», Matteo, eleven_v4_turbo). Effetti: solo `pen` nuovo. Musica: stessa traccia (gitignored) con dissoluzione finale di 2 s.
+
+## Giocatore (≈ 64 s)
+Stessa impaginazione del video di prima (telefono a sinistra, pannello a destra) ridotta al solo flusso della prenotazione. Tempi in `script-giocatore.ts`: S1 0–3,5; S1b –12; S2 –28; S3 –36 (gestori compaiono a S3+0,5, richieste a +2,0, «Richiesta ricevuta» all'arrivo, tocco della Roggia a +5,4: «Occupato» + «✕», titolo «03 I GESTORI RISPONDONO», card della Roggia «Non disponibile» a +6,3); S4 chiamata già iniziata (timer da 00:07, solo J1b, M1, J2p); S5 8 s («04 PRENOTATO»); S6 4,5 s. Le pill di stato stanno a destra del disco del gestore (x 1560). Niente registro, niente ricorrenza, niente pioggia.
+Scostamenti: `flightNo` parte a tapNo+0,1 e «Non disponibile» a +6,3 (la sceneggiatura dice 0:33,4 e 0:34,2); didascalie tre decimi sotto regola lasciate come approvate; l'etichetta «Tre Pioppi» è 12 px più in basso per non toccare il telefono.
+
+## Gestore (≈ 110 s)
+- Tre colonne: riquadro «IL VECCHIO MODO» (x 60–430; L'Airone, registro di carta, penna, fila di giocatori; fuori dall'app, nessuna linea né volo), telefono della Roggia (x 470, scala 0,88), colonna del Joker (x 892–1402), telefono dei Tre Pioppi (x 1402). In S0 il riquadro è grande e al centro (scala 1,1 invece di 1,5: a 1,5 sarebbe più alto dello schermo).
+- Schermi veri dentro un **iframe da 390×821 px** (`app-ui/Viewport.tsx`): le media query della PWA (da 1024 px, barra laterale del gestore) leggono la larghezza dell'iframe, non quella del video. Gli stili si copiano nell'iframe; il contenuto è un portale React. Calendario con `zoom: 0,9` per far stare 18:00–22:30 sopra il campo di testo (la sceneggiatura segnalava ≈ 760 px su 821).
+- Importati da `web/src`: `Screen`, `AppHeader variant="gestore"`, `Bell` (con numero), `BottomNav variant="gestore"`, `Composer`, `CalendarCells` (con `CalendarLegend`), `SelectionBar`, `ActionButton`, `FieldBox/FieldInput`, `Row`, `Icon`, `formatMonthDay`, classi di `Gestore/Page/Dialog/Toast.module.css`. **Replicati** (hook/query/`<dialog>`): guscio del dialog «Verifica disponibilità» con i passi `ask` e `busy` di `CheckAnswer`, toast, barra della settimana e griglia di `Calendar.tsx`, pagina `Notifiche` (`NotificationsList`); schermate di chiamata generiche.
+- Tempi: tutto dopo la chiamata è `o(x)` = fine chiamata + (x − 62,0) della sceneggiatura; con le voci vere la chiamata finisce a ≈ 62,0 s e il totale è ≈ 110 s. Eventi del calendario in tabelle (`roggiaEv`, `pioppiEv`, `dialogs`, `toasts`, `tags`, `queue`, `bell*`) in `script-gestore.ts`.
+- Cartellini di cella dentro lo schermo, sopra la cella, con punta; «Senza chiedere» come pill sopra il cartellino. Il cambio di settimana è netto (nessuna dissolvenza incrociata). Il «dito» è un cerchio semitrasparente.
+- Scostamenti: avvisi di prenotazione dei Tre Pioppi solo nell'app (accettato); `zoom` 0,9; riquadro S0 a 1,1; cambio settimana senza dissolvenza; in S0 la fila è un solo giocatore.
+- Ritocchi finali (#138): con la barra della selezione la griglia scorre in su (150 px in 0,4 s) e l'intero intervallo fino alle 22:30 resta sopra la barra; i cartellini di «Dom 10» e «Mar 12» stanno **sotto** il blocco (`below`, `rows`) e dentro la griglia (mai sulla colonna «Ore»); toast sotto la barra della settimana (copre solo la legenda) e finito prima che si apra il dialog successivo; titolo del dialog con spazi non separabili; fumetto del secondo giocatore a 190 px; «Risposte date» fuori dall'attenuazione (leggibile sul fondo scuro); Notifiche mostra al massimo `TEXT.notif.fit` (3) righe intere; occupazioni «↗» dei Tre Pioppi ripetute sulle 8 settimane; sguardo de L'Airone alle 104,3 s (testa girata a destra, alzata, tenuta fino alla fine di S5); geometria misurata rispetto al contenitore dell'app (indipendente dalla pillola); `pen` una sola volta; costanti temporali (`roggiaFlipTap`, `music`, `noAsk`, `roggiaNoAsk`) in `script-gestore.ts`.
+- Locandina del gestore: fotogramma 2112 (≈ 70,4 s: giovedì 14 prenotato da solo, «Senza chiedere», «+2 partite», didascalia intera). Il calendario mostra una sola settimana per volta, quindi non esiste un fotogramma con più giovedì pieni. Script: `npm run render:gestore`, `npm run still:gestore`.
+
+
+---
+
+# (storico) Spec video promo «C'è Campo» — v4 «Chi delega» (Trello #137), 1920×1080, 30 fps, ≈140 s
 
 > **Questa sezione prevale su tutto il resto del file.** Le sezioni sotto (v2, delta «Il giovedì lo gestisce il Joker», calendario, «Ritmo») restano come storico e come descrizione dei componenti non toccati; dove una riga è superata c'è la nota «(sostituito dalla v4)». Sceneggiatura di partenza: «SCENEGGIATURA-delega» (Fable), con le decisioni dell'utente sotto. Tutti i dati sono di fantasia.
 

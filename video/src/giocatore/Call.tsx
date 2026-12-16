@@ -1,8 +1,8 @@
 import React from "react";
 import { C, FONT } from "../theme";
 import { FPS, clamp, easeOut, ramp, springAt } from "../anim";
-import { Timeline, TEXT } from "../script";
-import { Handset, ManagerIcon, ManagerPhoneIcon, Mood } from "./Actors";
+import { CALL_TIMER_START, TEXT, Timeline } from "../script-giocatore";
+import { Handset, ManagerIcon, ManagerPhoneIcon, Mood } from "../components/Actors";
 
 /** Il gestore dei Tre Pioppi: busto -> telefono che squilla e vibra -> cornetta verde della risposta -> busto (centrato nell'origine). */
 export const PhoneMorph: React.FC<{ t: number; frame: number; tl: Timeline; size: number; mood: Mood; prev?: Mood; k?: number; tilt?: number; sparkle?: number }> = ({ t, frame, tl, size, mood, prev, k, tilt, sparkle }) => {
@@ -56,7 +56,7 @@ const mmss = (sec: number) => {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
 
-/** Pill della chiamata 348x64 centrata in (1610,424), timer da 00:00, riaggancio. */
+/** Pill della chiamata 348x64 centrata in (1610,424), timer da CALL_TIMER_START (si entra a chiamata già iniziata), riaggancio. */
 export const CallPill: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
   const s = tl.s4;
   const inK = easeOut(clamp((t - s.answer) / (10 / FPS)));
@@ -66,7 +66,7 @@ export const CallPill: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
   const hung = t >= s.hangup;
   const bg = hung ? C.hangup : C.bg;
   const fg = hung ? "#fff" : C.text;
-  const timer = mmss(t - s.answered);
+  const timer = mmss(t - s.answered + CALL_TIMER_START);
   return (
     <div
       style={{

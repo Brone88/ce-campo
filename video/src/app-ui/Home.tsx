@@ -3,7 +3,7 @@ import React from "react";
 import { staticFile } from "remotion";
 import { C, FONT } from "../theme";
 import { FPS, clamp, easeInOut } from "../anim";
-import { TEXT, Timeline } from "../script";
+import { TEXT, Timeline } from "../script-giocatore";
 
 const FILLS = ["#b9c4ae", "#cfd6c4", "#a9b6a0", "#d9d2bf", "#c2cbd0"];
 const ICON_X = 28 + 104 * 1;

@@ -1,6 +1,6 @@
 // Genera public/sfx/<id>.mp3 con ElevenLabs Sound Effects. Uso: npm run sfx [-- --force]
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { SFX } from "../src/script.ts";
+import { SFX } from "../src/script-common.ts";
 
 const key = process.env.ELEVENLABS_API_KEY;
 if (!key) throw new Error("ELEVENLABS_API_KEY mancante (usa --env-file=../.env.tools)");

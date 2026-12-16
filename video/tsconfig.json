@@ -12,7 +12,10 @@
     "types": ["node"],
     "paths": {
       "@cecampo/shared": ["../packages/shared/src/index.ts"],
-      "react-router-dom": ["../web/node_modules/react-router-dom"]
+      "react-router-dom": ["../web/node_modules/react-router-dom"],
+      "react": ["./node_modules/@types/react"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "csstype": ["./node_modules/csstype"]
     },
     "lib": ["ES2022", "DOM"]
   },

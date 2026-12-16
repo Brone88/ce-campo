@@ -335,6 +335,17 @@ a {
   background: #123c2e;
 }
 
+.how-video figcaption {
+  margin-top: 14px;
+  color: #52665d;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.managers {
+  background: transparent;
+}
+
 .channels {
   color: #15352b;
   font-size: 13px;

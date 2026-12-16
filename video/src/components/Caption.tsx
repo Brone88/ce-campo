@@ -1,27 +1,27 @@
 import React from "react";
 import { C, FONT } from "../theme";
 import { clamp } from "../anim";
-import { CaptionDef } from "../script";
+import { CaptionDef } from "../script-common";
 
 /** Box centrato a x=1252, fascia y=880-1030. Cambio didascalia: dissolvenza di 4 frame. */
-export const Caption: React.FC<{ cap: CaptionDef; t: number }> = ({ cap, t }) => {
+export const Caption: React.FC<{ cap: CaptionDef; t: number; cx?: number; bottom?: number; maxWidth?: number; size?: number }> = ({ cap, t, cx = 1252, bottom = 50, maxWidth = 1080, size = 38 }) => {
   const fade = 4 / 30;
   const o = clamp((t - cap.from) / fade) * clamp((cap.to - t) / fade);
   if (o <= 0) return null;
   return (
-    <div style={{ position: "absolute", left: 1252, bottom: 50, transform: "translateX(-50%)", opacity: o }}>
+    <div style={{ position: "absolute", left: cx, bottom, transform: "translateX(-50%)", opacity: o }}>
       <div
         style={{
           width: "max-content",
-          maxWidth: 1080,
+          maxWidth,
           boxSizing: "border-box",
-          padding: "17px 32px",
+          padding: size < 38 ? "13px 28px" : "17px 32px",
           borderRadius: 20,
           background: "rgba(18,60,46,0.94)",
           color: "#fff",
           fontFamily: FONT,
           fontWeight: 700,
-          fontSize: 38,
+          fontSize: size,
           lineHeight: 1.25,
           textAlign: "center",
         }}

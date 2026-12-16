@@ -1,29 +1,52 @@
 import React from "react";
 import { Composition, staticFile } from "remotion";
 import { getAudioDurationInSeconds } from "@remotion/media-utils";
-import { Promo, PromoProps } from "./Promo";
-import { DEFAULT_DURATIONS, Durations, FPS, HEIGHT, LINE_ORDER, WIDTH, buildTimeline } from "./script";
+import { DEFAULT_DURATIONS, Durations, FPS, HEIGHT, LineId, WIDTH } from "./script-common";
+import { LINE_ORDER, buildTimeline } from "./script-giocatore";
+import { PromoGiocatore, PromoGiocatoreProps } from "./giocatore/PromoGiocatore";
+import * as G from "./script-gestore";
+import { PromoGestore, PromoGestoreProps } from "./gestore/PromoGestore";
+
+/** Durate reali delle voci (calculateMetadata): governano i tempi della chiamata e quindi la durata totale. */
+async function voiceDurations(ids: LineId[], base: Durations): Promise<Durations> {
+  const durations = { ...base };
+  for (const id of ids) {
+    try {
+      durations[id] = await getAudioDurationInSeconds(staticFile(`voice/${id}.mp3`));
+    } catch {
+      /* file mancante: durata di riserva */
+    }
+  }
+  return durations;
+}
 
 export const RemotionRoot: React.FC = () => (
-  <Composition
-    id="Promo"
-    component={Promo}
-    width={WIDTH}
-    height={HEIGHT}
-    fps={FPS}
-    durationInFrames={Math.round(buildTimeline(DEFAULT_DURATIONS).total * FPS)}
-    defaultProps={{ durations: DEFAULT_DURATIONS } satisfies PromoProps}
-    calculateMetadata={async ({ props }) => {
-      // le durate reali delle voci governano i tempi di S4 (e quindi la durata totale)
-      const durations = { ...props.durations } as Durations;
-      for (const id of LINE_ORDER) {
-        try {
-          durations[id] = await getAudioDurationInSeconds(staticFile(`voice/${id}.mp3`));
-        } catch {
-          /* file mancante: durata di riserva */
-        }
-      }
-      return { durationInFrames: Math.ceil(buildTimeline(durations).total * FPS), props: { durations } };
-    }}
-  />
+  <>
+    <Composition
+      id="PromoGiocatore"
+      component={PromoGiocatore}
+      width={WIDTH}
+      height={HEIGHT}
+      fps={FPS}
+      durationInFrames={Math.round(buildTimeline(DEFAULT_DURATIONS).total * FPS)}
+      defaultProps={{ durations: DEFAULT_DURATIONS } satisfies PromoGiocatoreProps}
+      calculateMetadata={async ({ props }) => {
+        const durations = await voiceDurations(LINE_ORDER, props.durations);
+        return { durationInFrames: Math.ceil(buildTimeline(durations).total * FPS), props: { durations } };
+      }}
+    />
+    <Composition
+      id="PromoGestore"
+      component={PromoGestore}
+      width={WIDTH}
+      height={HEIGHT}
+      fps={FPS}
+      durationInFrames={Math.round(G.buildTimeline(DEFAULT_DURATIONS).total * FPS)}
+      defaultProps={{ durations: DEFAULT_DURATIONS } satisfies PromoGestoreProps}
+      calculateMetadata={async ({ props }) => {
+        const durations = await voiceDurations(G.LINE_ORDER, props.durations);
+        return { durationInFrames: Math.ceil(G.buildTimeline(durations).total * FPS), props: { durations } };
+      }}
+    />
+  </>
 );

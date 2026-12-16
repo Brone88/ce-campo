@@ -13,9 +13,9 @@ const CONFIG = {
   vapidPublicKey: null,
 } as unknown as AppConfig;
 
-export const AppRoot: React.FC<{ children: React.ReactNode; style?: React.CSSProperties }> = ({ children, style }) => (
+export const AppRoot: React.FC<{ children: React.ReactNode; style?: React.CSSProperties; path?: string }> = ({ children, style, path = "/prenota" }) => (
   <div className="app-root" style={style}>
-    <MemoryRouter initialEntries={["/prenota"]}>
+    <MemoryRouter initialEntries={[path]}>
       <StaticConfigProvider config={CONFIG}>{children}</StaticConfigProvider>
     </MemoryRouter>
   </div>
