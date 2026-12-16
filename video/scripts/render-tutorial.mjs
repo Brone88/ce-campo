@@ -18,7 +18,7 @@ const CLIPS = [
   ["giocatore", "06", "canali", 10, 258, "46"],
   ["giocatore", "07", "verifiche", 0, 0],
   ["gestore", "01", "verifica", 7, 69],
-  ["gestore", "02", "canali", 8, 192, "42"],
+  ["gestore", "02", "canali", 10, 252, "42"],
   ["gestore", "03", "disponibile", 8, 114],
   ["gestore", "04", "esterno", 6, 84],
   ["gestore", "05", "prenotazioni", 7, 162],

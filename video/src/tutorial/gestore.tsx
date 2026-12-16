@@ -17,7 +17,7 @@ import { SelectionBar } from "../../../web/src/pages/gestore/SelectionBar";
 import { formatMonthDay } from "../../../web/src/pages/gestore/time";
 import { BackLink } from "../../../web/src/components/BackLink/BackLink";
 import { InfoTip } from "../../../web/src/components/InfoTip/InfoTip";
-import { Handset } from "../components/Actors";
+import { ChannelGlyph, Handset } from "../components/Actors";
 import { useBrandVars, useCopy } from "../../../web/src/lib/useCopy";
 import g from "../../../web/src/pages/gestore/Gestore.module.css";
 import page from "../../../web/src/pages/Page.module.css";
@@ -279,15 +279,21 @@ const Verifica: React.FC<{ t: number }> = ({ t }) => {
   );
 };
 
-// ------------------------------------------------------------------ 2. canali (8 s)
+// ------------------------------------------------------------------ 2. canali (10 s)
 const PHONE = "+39 333 123 4567";
+// check.request di server/src/channels/templates.ts: apertura, formato, formatSlot, domanda
+const REQUEST = ["Nuova richiesta di prenotazione per Centro Sportivo La Roggia.", "Campo: calcio a 5", "Quando: giovedì 14 gennaio alle 21:00 (fino alle 22:30)", "Hai un campo libero?"].join("\n");
 type Provider = "whatsapp" | "telegram" | "email";
 const ChannelCard: React.FC<{ provider: Provider; linked: boolean; primary: boolean; tap?: number; t: number }> = ({ provider, linked, primary, tap, t }) => {
   const copy = useCopy();
   const title = { whatsapp: "gestore.channels.whatsapp", telegram: "gestore.channels.telegram", email: "gestore.channels.email" } as const;
   return (
     <section className={g.card}>
-      <h2 className={g.cardTitle}>{copy(title[provider])}</h2>
+      <h2 className={g.cardTitle} style={provider !== "email" ? { display: "flex", alignItems: "center", gap: 8 } : undefined}>
+        {provider === "whatsapp" && <ChannelGlyph kind="wa" size={24} />}
+        {provider === "telegram" && <ChannelGlyph kind="tg" size={24} />}
+        {copy(title[provider])}
+      </h2>
       <div className={g.badges}>
         <span className={g.badge}>{linked ? copy("account.collegato") : copy("gestore.channels.opzionale-non-collegato")}</span>
         {primary && <span className={`${g.badge} ${g.primary}`}>{copy("account.canale-principale")}</span>}
@@ -303,10 +309,10 @@ const ChannelCard: React.FC<{ provider: Provider; linked: boolean; primary: bool
 };
 
 /** La pagina «Canali e notifiche» (web/src/pages/gestore/Channels.tsx): stessi componenti e testi, dati di scena. */
-const ChannelsPage: React.FC<{ t: number; scroll: number; phoneRef: React.RefObject<HTMLElement | null>; waPrimary: boolean }> = ({ t, scroll, phoneRef, waPrimary }) => {
+const ChannelsPage: React.FC<{ t: number; waPrimary: boolean }> = ({ t, waPrimary }) => {
   const copy = useCopy();
   return (
-    <div style={{ transform: `translateY(${-scroll}px)` }}>
+    <div>
       <BackLink to="/gestore/account">{copy("account.back")}</BackLink>
       <section>
         <h1 className={page.title}>{copy("gestore.channels.canali-e-notifiche")}</h1>
@@ -316,94 +322,91 @@ const ChannelsPage: React.FC<{ t: number; scroll: number; phoneRef: React.RefObj
         </p>
       </section>
       <div className={g.stack} style={{ marginTop: "var(--space-3)" }}>
-        <ChannelCard provider="whatsapp" linked primary={waPrimary} tap={0.8} t={t} />
+        <ChannelCard provider="whatsapp" linked primary={waPrimary} tap={0.9} t={t} />
         <ChannelCard provider="telegram" linked={false} primary={false} t={t} />
         <ChannelCard provider="email" linked primary={false} t={t} />
-        <section ref={phoneRef} className={g.card}>
+        <section className={g.card}>
           <h2 className={g.cardTitle}>{copy("gestore.channels.telefono")}</h2>
           <div className={g.badges}>{waPrimary ? <span className={g.badge}>{copy("gestore.channels.fallback-verificato")}</span> : <span className={`${g.badge} ${g.primary}`}>{copy("account.canale-principale")}</span>}</div>
           <p className={g.muted}>{PHONE}</p>
-          {waPrimary && <p className={g.muted}>{copy("gestore.channels.agentname-puo-chiamarti-come-alterna")}</p>}
-          <ActionButton variant="tertiary" disabled={!waPrimary}>
-            {copy("gestore.channels.usa-come-principale")}
-          </ActionButton>
-        </section>
-        <section className={g.card}>
-          <h2 className={g.cardTitle}>{copy("gestore.device.title")}</h2>
-          <div className={g.badges}>
-            <span className={`${g.badge} ${g.primary}`}>{copy("gestore.device.state.active")}</span>
-          </div>
-          <p className={g.muted}>{copy("gestore.device.active")}</p>
         </section>
       </div>
     </div>
   );
 };
 
-/** Tessera alla pari delle altre: ciò che arriva al dispositivo (notifica o chiamata). */
-const tileStyle: React.CSSProperties = { background: "var(--color-surface)", border: "1px solid var(--color-rule)", borderRadius: "var(--radius-lg)", boxShadow: "0 6px 20px rgb(21 53 43 / 22%)", padding: "var(--space-3) var(--space-4)", boxSizing: "border-box" };
+const tileStyle: React.CSSProperties = { background: "var(--color-surface)", border: "1px solid var(--color-rule)", borderRadius: "var(--radius-lg)", boxShadow: "0 6px 20px rgb(21 53 43 / 16%)", padding: "var(--space-3) var(--space-4)", boxSizing: "border-box" };
+/** Anello che si svuota, su fondo chiaro. */
 const Ring: React.FC<{ p: number }> = ({ p }) => (
-  <svg width={40} height={40} viewBox="0 0 40 40" style={{ display: "block" }}>
-    <circle cx="20" cy="20" r="15" fill="none" stroke="rgb(255 255 255 / 35%)" strokeWidth="4" />
-    <circle cx="20" cy="20" r="15" fill="none" stroke={C.lime} strokeWidth="4" strokeLinecap="round" strokeDasharray={2 * Math.PI * 15} strokeDashoffset={2 * Math.PI * 15 * (1 - p)} transform="rotate(-90 20 20)" />
+  <svg width={32} height={32} viewBox="0 0 40 40" style={{ display: "block" }}>
+    <circle cx="20" cy="20" r="15" fill="none" stroke="var(--color-rule)" strokeWidth="4" />
+    <circle cx="20" cy="20" r="15" fill="none" stroke={C.primary} strokeWidth="4" strokeLinecap="round" strokeDasharray={2 * Math.PI * 15} strokeDashoffset={2 * Math.PI * 15 * (1 - p)} transform="rotate(-90 20 20)" />
   </svg>
 );
 
 const Canali: React.FC<{ t: number }> = ({ t }) => {
   const copy = useCopy();
-  const { agentName, serviceName } = useBrandVars();
-  const phoneRef = useRef<HTMLElement>(null);
-  const [target, setTarget] = useState(0);
-  useLayoutEffect(() => {
-    const el = phoneRef.current;
-    const wrap = el?.parentElement?.parentElement;
-    if (el && wrap) setTarget(Math.max(0, el.getBoundingClientRect().top - wrap.getBoundingClientRect().top - 24));
-  }, []);
-  const waPrimary = t >= 1.1;
-  const scroll = target * easeInOut(clamp((t - 1.6) / 0.7));
-  const veil = easeOut(clamp((t - 2.8) / (6 / FPS)));
-  const tile1 = easeOut(clamp((t - 3.0) / (8 / FPS)));
-  const ring = clamp((t - 3.6) / 1.0);
-  const dim = 1 - 0.55 * easeInOut(clamp((t - 4.6) / (6 / FPS)));
-  const tile2 = easeOut(clamp((t - 5.0) / (8 / FPS)));
-  const ringOpacity = 1 - clamp((t - 4.6) / (6 / FPS));
-  const calling = t >= 5.0 && t < 7.4;
+  const { agentName } = useBrandVars();
+  const waPrimary = t >= 1.2;
+  const toChat = easeInOut(clamp((t - 2.2) / 0.4));
+  const ring = 1 - clamp((t - 5.0) / 1.6);
+  const ringOpacity = t < 5.0 ? 0 : 1 - clamp((t - 6.6) / 0.2);
+  const tile = easeOut(clamp((t - 6.8) / (8 / FPS)));
+  const calling = t >= 6.8 && t < 9.4;
   const pulse = (o: number) => {
-    const k = ((t - 5.0 + o) % 1.2) / 1.2;
+    const k = ((t - 6.8 + o) % 1.2) / 1.2;
     return { scale: 1 + 0.9 * k, opacity: 0.5 * (1 - k) };
   };
   return (
     <>
       <Screen>
-        <ChannelsPage t={t} scroll={scroll} phoneRef={phoneRef} waPrimary={waPrimary} />
+        <ChannelsPage t={t} waPrimary={waPrimary} />
       </Screen>
-      {veil > 0 && (
-        <div style={{ position: "absolute", inset: 0, zIndex: 30, background: "rgb(21 53 43 / 55%)", opacity: veil }}>
-          {tile1 > 0 && (
-            <div style={{ position: "absolute", left: "var(--gutter)", right: "var(--gutter)", top: 44, opacity: tile1, transform: `translateY(${(1 - tile1) * -14}px)` }}>
-              <div style={{ position: "relative", borderRadius: "var(--radius-lg)", background: "rgb(122 140 131)" }}>
-              <div style={{ ...tileStyle, opacity: dim }}>
-                <p className={g.eyebrow}>{`${String(serviceName).toUpperCase()} · ORA`}</p>
-                <p style={{ fontWeight: 700, fontSize: 16, margin: "2px 0" }}>Verifica disponibilità</p>
-                <p className={g.muted}>Nuova richiesta di prenotazione per Centro Sportivo La Roggia.</p>
+      {toChat > 0 && (
+        <div className="tut-chat" style={{ position: "absolute", inset: 0, zIndex: 20, opacity: toChat, background: "var(--color-bg)" }}>
+          <style>{`.tut-chat > div:nth-child(2) { height: 100% !important; }`}</style>
+          <Screen
+            header={
+              <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "var(--space-3) var(--gutter)", borderBottom: "1px solid var(--color-rule)" }}>
+                <span style={{ fontWeight: 700, fontSize: 18, flex: 1 }}>{agentName}</span>
+                <ChannelGlyph kind="wa" size={24} />
               </div>
-              </div>
-              <div style={{ display: "flex", justifyContent: "center", marginTop: 8, opacity: ringOpacity }}>
-                <Ring p={1 - ring} />
-              </div>
+            }
+          >
+            <div className={styles.thread}>
+              {t >= 3.1 && (
+                <div style={appearStyle(t, 3.1)}>
+                  <ChatBubble from="agent">
+                    <span style={{ whiteSpace: "pre-line" }}>{REQUEST}</span>
+                  </ChatBubble>
+                </div>
+              )}
+              {t >= 3.4 && (
+                <div style={appearStyle(t, 3.4)} className={`${g.pair} ${g.actions}`}>
+                  <ActionButton>{copy("action.si-libero")}</ActionButton>
+                  <ActionButton variant="secondary">{copy("action.no-occupato")}</ActionButton>
+                </div>
+              )}
+              {ringOpacity > 0 && (
+                <div style={{ display: "flex", justifyContent: "center", opacity: ringOpacity }}>
+                  <Ring p={ring} />
+                </div>
+              )}
             </div>
-          )}
-          {tile2 > 0 && (
-            <div style={{ position: "absolute", left: "var(--gutter)", right: "var(--gutter)", top: 230, opacity: tile2, transform: `translateY(${(1 - tile2) * 14}px)` }}>
-              <div style={{ ...tileStyle, display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "var(--space-4)" }}>
-                <p className={g.eyebrow}>{copy("gestore.channels.telefono")}</p>
-                <span style={{ position: "relative", width: 56, height: 56, display: "block", margin: "10px 0" }}>
+          </Screen>
+          {tile > 0 && (
+            <div style={{ position: "absolute", left: "var(--gutter)", right: "var(--gutter)", bottom: "var(--gutter)", opacity: tile, transform: `translateY(${(1 - tile) * 14}px)` }}>
+              <div style={{ ...tileStyle, display: "flex", alignItems: "center", gap: 14 }}>
+                <span style={{ position: "relative", width: 44, height: 44, flex: "none" }}>
                   {calling && [0, 0.4].map((o) => <span key={o} style={{ position: "absolute", inset: 0, borderRadius: "50%", border: `2px solid ${C.accent}`, opacity: pulse(o).opacity, transform: `scale(${pulse(o).scale})` }} />)}
                   <span style={{ position: "absolute", inset: 0, borderRadius: "50%", background: C.lime, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                    <Handset size={30} color={C.primary} rotate={calling ? 8 * Math.sin(t * 18) : 0} />
+                    <Handset size={24} color={C.primary} rotate={calling ? 8 * Math.sin(t * 18) : 0} />
                   </span>
                 </span>
-                <p style={{ fontWeight: 700, fontSize: 18 }}>{agentName}</p>
+                <div>
+                  <p className={g.eyebrow}>{copy("gestore.channels.telefono")}</p>
+                  <p style={{ fontWeight: 700, fontSize: 18 }}>{agentName}</p>
+                </div>
               </div>
             </div>
           )}
@@ -560,7 +563,7 @@ const Chat: React.FC<{ t: number }> = ({ t }) => {
 
 export const GESTORE: Clip[] = [
   { series: "gestore", nn: "01", id: "verifica", dur: 7, poster: 2.3, path: "/gestore/calendario", Scene: Verifica },
-  { series: "gestore", nn: "02", id: "canali", dur: 8, poster: 6.4, path: "/gestore/calendario", Scene: Canali },
+  { series: "gestore", nn: "02", id: "canali", dur: 10, poster: 8.4, path: "/gestore/calendario", Scene: Canali },
   { series: "gestore", nn: "03", id: "disponibile", dur: 8, poster: 3.8, path: "/gestore/calendario", Scene: Disponibile },
   { series: "gestore", nn: "04", id: "esterno", dur: 6, poster: 2.8, path: "/gestore/calendario", Scene: Esterno },
   { series: "gestore", nn: "05", id: "prenotazioni", dur: 7, poster: 5.4, path: "/gestore/calendario", Scene: Prenotazioni },
