@@ -12,6 +12,12 @@ import { moveRangeText } from "./MoveRequestCard";
 /** Verifiche in attesa, richieste di spostamento e prenotazioni effettuate: ogni riga apre il Calendario sul suo dettaglio. `level` è il livello dei titoli di sezione.
  *  Aprirla è «leggere» la campanella: le prenotazioni nuove (`seen === false`) si segnano lette per tutta la struttura (Trello #119), ma finché la vista resta aperta
  *  restano segnate «Nuova» e in cima (la fotografia è per la vita del componente montato). */
+/** Nome del giocatore davanti al sottotitolo; senza nome resta il solo sottotitolo (Trello #141). */
+function withName(name: string | null | undefined, rest: string): string {
+  const n = name?.trim();
+  return n ? `${n} · ${rest}` : rest;
+}
+
 export function NotificationsList({ level = 2 }: { level?: 2 | 3 }) {
   const t = useCopy();
   const uid = useId();
@@ -79,7 +85,7 @@ export function NotificationsList({ level = 2 }: { level?: 2 | 3 }) {
             {t("gestore.move.listTitle")}
           </Heading>
           {moves.map((m) => (
-            <Row key={m.id} indicator={badgeOf(m.fromStartAt)} title={`${m.structureName} · ${m.fieldName}`} subtitle={moveRangeText(m)} to={`/gestore/prenotazioni/${m.bookingId}`} />
+            <Row key={m.id} indicator={badgeOf(m.fromStartAt)} title={`${m.structureName} · ${m.fieldName}`} subtitle={withName(m.playerName, moveRangeText(m))} to={`/gestore/prenotazioni/${m.bookingId}`} />
           ))}
         </section>
       )}
@@ -101,7 +107,7 @@ export function NotificationsList({ level = 2 }: { level?: 2 | 3 }) {
             tag={fresh.has(b.id) ? t("gestore.notifiche.new") : undefined}
             indicator={badgeOf(b.startAt)}
             title={`${b.structureName} · ${b.fieldName}`}
-            subtitle={`${dateOf(b.startAt)} · ${rangeOf(b.startAt, b.endAt)}`}
+            subtitle={withName(b.playerName, `${dateOf(b.startAt)} · ${rangeOf(b.startAt, b.endAt)}`)}
             to={`/gestore/prenotazioni/${b.id}`}
           />
         ))}

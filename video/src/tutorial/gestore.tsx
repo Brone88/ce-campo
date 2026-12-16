@@ -343,7 +343,7 @@ const NotificationsPage: React.FC = () => {
       </div>
       <section className={g.section}>
         <h2 className={g.heading}>{copy("gestore.home.prenotazioni-effettuate")}</h2>
-        <Row tag={copy("gestore.notifiche.new")} indicator="14 GEN" title="Polisportiva Tre Pioppi · Campo B" subtitle="14 gennaio · 21:00–22:30" />
+        <Row tag={copy("gestore.notifiche.new")} indicator="14 GEN" title="Polisportiva Tre Pioppi · Campo B" subtitle="Lorenzo Bianchi · 14 gennaio · 21:00–22:30" />
       </section>
     </div>
   );

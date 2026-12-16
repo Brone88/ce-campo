@@ -743,10 +743,11 @@ export function gestoreRouter(opts: AppOptions): Router {
     const asOf = new Date(clock!.t);
     const from = queryStr(req, "from") ? new Date(queryStr(req, "from")!) : new Date(Date.now() - 86400_000);
     const rows = await db
-      .select({ b: bookings, fName: fields.name, sName: structures.name })
+      .select({ b: bookings, fName: fields.name, sName: structures.name, uName: users.name })
       .from(bookings)
       .innerJoin(fields, eq(fields.id, bookings.fieldId))
       .innerJoin(structures, eq(structures.id, bookings.structureId))
+      .leftJoin(users, eq(users.id, bookings.userId))
       .where(and(inArray(bookings.structureId, ids), gt(bookings.endAt, from)))
       // prima le prenotazioni nuove della campanella, così nessuna resta fuori dal limite (e il POST «seen» parte); il web le riordina da sé (Trello #119)
       .orderBy(desc(sql`(${bookings.origin} = 'cecampo' and ${bookings.status} <> 'CANCELLED' and ${bookings.gestoreSeenAt} is null and ${bookings.endAt} > now())`), asc(bookings.startAt))
@@ -767,6 +768,8 @@ export function gestoreRouter(opts: AppOptions): Router {
         priceCents: x.b.priceCents,
         // campanella (Trello #119): solo le prenotazioni CeCampo si leggono lì
         seen: x.b.origin !== "cecampo" || x.b.gestoreSeenAt !== null,
+        // nome del giocatore (Trello #141): solo per le prenotazioni CeCampo
+        playerName: x.b.origin === "cecampo" ? (x.uName?.trim() || null) : null,
       })),
     });
   });

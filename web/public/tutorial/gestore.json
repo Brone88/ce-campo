@@ -58,12 +58,12 @@
     {
       "id": "prenotazioni",
       "title": "Le prenotazioni arrivano da sole",
-      "body": "Ricevi un avviso con campo, orario e giocatore e le trovi nel calendario. Se qualcosa cambia, apri la prenotazione e usa «Segnala variazione».",
+      "body": "Ricevi un avviso e le trovi nel calendario. In Notifiche ogni riga dice chi ha prenotato: aprila per il telefono o, se qualcosa cambia, per «Segnala variazione».",
       "media": {
         "webm": "media/gestore-04-prenotazioni.webm",
         "mp4": "media/gestore-04-prenotazioni.mp4",
         "poster": "media/gestore-04-prenotazioni.png",
-        "alt": "Un orario diventa «C'è Campo» e la campanella mostra una nuova prenotazione."
+        "alt": "Un orario diventa «{serviceName}»; la campanella segna una nuova prenotazione e in Notifiche la riga mostra chi ha prenotato."
       },
       "surfaces": [
         "app",

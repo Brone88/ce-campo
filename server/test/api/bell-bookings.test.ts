@@ -66,6 +66,16 @@ describe("campanella: prenotazioni nuove (Trello #119)", () => {
     expect([seen(fresh.id), seen(read.id), seen(ext.id)]).toEqual([false, true, true]);
   });
 
+  it("GET /bookings espone playerName per le prenotazioni CeCampo e null per le esterne (Trello #141)", async () => {
+    const { s1, f1, p, book } = await scene();
+    const mine = await book(s1, f1.id);
+    const ext = await book(s1, f1.id, { origin: "external" });
+    const rows: Array<{ id: string; playerName: string | null }> = (await as(s1.gestoreId).get("/api/gestore/bookings")).body.bookings;
+    const [u] = await db.select({ name: schema.users.name }).from(schema.users).where(eq(schema.users.id, p.id));
+    expect(rows.find((x) => x.id === mine.id)?.playerName).toBe(u!.name?.trim() || null);
+    expect(rows.find((x) => x.id === ext.id)?.playerName).toBeNull();
+  });
+
   it("POST /bookings/seen segna solo le proprie strutture, è idempotente e pubblica bookings.seen", async () => {
     const { s1, s2, f1, f2, book } = await scene();
     const a = await book(s1, f1.id);

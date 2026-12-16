@@ -620,7 +620,7 @@ export const GestoreBookingDetailSchema = z.object({
 });
 export type GestoreBookingDetail = z.infer<typeof GestoreBookingDetailSchema>;
 export const GestoreBookingsResponseSchema = z.object({
-  bookings: z.array(z.object({ id: z.string(), code: z.string(), status: z.string(), origin: z.string(), structureId: z.string(), structureName: z.string(), fieldId: z.string(), fieldName: z.string(), startAt: iso, endAt: iso, priceCents: z.number(), seen: z.boolean().optional() })),
+  bookings: z.array(z.object({ id: z.string(), code: z.string(), status: z.string(), origin: z.string(), structureId: z.string(), structureName: z.string(), fieldId: z.string(), fieldName: z.string(), startAt: iso, endAt: iso, priceCents: z.number(), seen: z.boolean().optional(), playerName: z.string().nullable().optional() })),
   /** Istante del server preso prima della query: si rimanda a `/bookings/seen` come `before` (Trello #119). Assente sui server vecchi. */
   asOf: iso.optional(),
 });

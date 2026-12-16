@@ -259,6 +259,30 @@ describe("campanella del gestore: menu da 1024px", () => {
   const fresh = (n: number, startAt: string, endAt: string, seen = false) => ({ ...booking, id: uuid(n), code: `CC-${n}`, fieldName: `Campo ${n}`, startAt, endAt, seen });
   const linkOf = (n: number) => within(panel()).findByRole("link", { name: new RegExp(`Circolo · Campo ${n}`), hidden: true });
 
+  test("la riga di una prenotazione mette il nome del giocatore per primo; senza nome resta data e orario (Trello #141)", async () => {
+    news.list = [{ ...fresh(5, "2026-11-12T16:00:00.000Z", "2026-11-12T17:30:00.000Z"), playerName: " Lorenzo Bianchi " }, { ...fresh(6, "2026-11-12T18:00:00.000Z", "2026-11-12T19:30:00.000Z"), playerName: null }];
+    news.total = 2;
+    renderBell();
+    fireEvent.click(await bell());
+    const named = await linkOf(5);
+    expect(named.textContent).toContain("Lorenzo Bianchi · ");
+    expect(named.textContent?.indexOf("Lorenzo Bianchi")).toBeGreaterThan(named.textContent?.indexOf("Campo 5") ?? 0);
+    const bare = await linkOf(6);
+    expect(bare.textContent).not.toMatch(/·\s*·/);
+    expect(bare.textContent).not.toContain("null");
+  });
+
+  test("la riga di una richiesta di spostamento mostra il nome del giocatore (Trello #141)", async () => {
+    moves.items = [{ id: uuid(40), bookingId: uuid(41), code: "CC-4", playerName: "Marco Rossi", structureId: uuid(2), structureName: "Circolo", fieldId: uuid(3), fieldName: "Campo 3", toFieldId: uuid(3), toFieldName: "Campo 3", fromStartAt: "2026-11-12T17:00:00.000Z", fromEndAt: "2026-11-12T18:30:00.000Z", toStartAt: "2026-11-12T19:00:00.000Z", toEndAt: "2026-11-12T20:30:00.000Z", priceCents: 6000, toPriceCents: 6000, note: null, expiresAt: "2026-11-14T12:00:00.000Z" }];
+    try {
+      renderBell();
+      fireEvent.click(await bell());
+      expect((await linkOf(3)).textContent).toContain("Marco Rossi · ");
+    } finally {
+      moves.items = [];
+    }
+  });
+
   test("aprire il menu segna lette le prenotazioni nuove con l'asOf letto, una volta; la riga resta «Nuova» e in cima", async () => {
     news.list = [fresh(5, "2026-11-12T16:00:00.000Z", "2026-11-12T17:30:00.000Z"), { ...booking, seen: true }, fresh(6, "2026-11-12T18:00:00.000Z", "2026-11-12T19:30:00.000Z")];
     news.total = 2;
