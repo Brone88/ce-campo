@@ -3,7 +3,8 @@ import { C, FONT } from "../theme";
 import { FPS, appearStyle, clamp, easeInOut, easeOut, springAt } from "../anim";
 import { S5_AT, TEXT, Timeline } from "../script";
 
-/** Card del messaggio di verifica (mWa, mTg): 348 px, centrata in verticale sulla riga. Non imita l'interfaccia delle app. */
+/** Card del messaggio di verifica (mWa, mTg): 348 px, centrata in verticale sulla riga. Non imita l'interfaccia delle app.
+ *  Per le richieste parallele di S5: `when` (riga «Quando»), `count` (bollino numerato), `behind` (bordi dei messaggi sotto), `until` (sostituita dalla successiva). */
 export const MsgCard: React.FC<{
   t: number;
   kind: "wa" | "tg";
@@ -12,28 +13,45 @@ export const MsgCard: React.FC<{
   at: number;
   glyph: React.ReactNode;
   cy: number;
-  /** Tocco su «No, occupato» (solo WhatsApp). */
+  /** Tocco su un bottone (WhatsApp). */
   tapNo?: number;
+  tapWhich?: "yes" | "no";
   /** Istante in cui la card si spegne senza risposta (Telegram). */
   offAt?: number;
-}> = ({ t, channel, structure, at, glyph, cy, tapNo, offAt }) => {
+  /** Istante in cui la card viene sostituita (dissolvenza di 5 frame). */
+  until?: number;
+  when?: string;
+  count?: number;
+  behind?: number;
+  /** «Letto» al posto del puntino «non letto». */
+  readAt?: number;
+}> = ({ t, channel, structure, at, glyph, cy, tapNo, tapWhich = "no", offAt, until, when, count, behind = 0, readAt }) => {
   const c = TEXT.check;
   const D = 1 / FPS;
   const pressed = tapNo !== undefined ? clamp((t - tapNo) / (4 * D)) : 0;
   const off = offAt !== undefined ? clamp((t - offAt) / (8 * D)) : 0;
   const answered = pressed > 0 ? clamp((t - tapNo!) / (4 * D)) : 0;
+  const read = readAt !== undefined ? clamp((t - readAt) / (4 * D)) : 0;
   const cardO = 1 - 0.15 * answered - 0.6 * off;
-  const dotOn = 1 - Math.max(answered > 0 ? 1 : 0, off);
+  const dotOn = (1 - Math.max(answered > 0 ? 1 : 0, count ? 0 : off)) * (1 - read);
   const pulse = 1 + 0.3 * (0.5 - 0.5 * Math.cos(2 * Math.PI * (((t * FPS) % 36) / 36)));
   const tapK = tapNo !== undefined ? clamp((t - tapNo) / (8 * D)) : 0;
   const press = tapNo === undefined || t < tapNo ? 1 : t < tapNo + 3 * D ? 1 - 0.04 * ((t - tapNo) / (3 * D)) : 0.96 + 0.04 * clamp((t - tapNo - 3 * D) / (3 * D));
   const btn: React.CSSProperties = { width: 152, height: 40, borderRadius: 20, boxSizing: "border-box", border: `1.5px solid ${C.primary}`, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 16, color: C.primary, position: "relative" };
+  const pressedBtn: React.CSSProperties = { background: pressed > 0 ? C.primary : "transparent", color: pressed > 0 ? "#fff" : C.primary, transform: `scale(${press})` };
+  const ripple = tapK > 0 && tapK < 1 && <div style={{ position: "absolute", left: "50%", top: "50%", width: 56, height: 56, marginLeft: -28, marginTop: -28, borderRadius: 28, background: C.primary, opacity: 0.25 * (1 - tapK), transform: `scale(${easeOut(tapK)})` }} />;
   if (t < at) return null;
+  const gone = until !== undefined ? clamp((until - t) / (5 * D)) : 1;
+  if (gone <= 0) return null;
+  const yesFirst = tapWhich === "yes";
   return (
-    <div style={{ position: "absolute", left: 1436, top: cy, width: 348, transform: "translateY(-50%)" }}>
+    <div style={{ position: "absolute", left: 1436, top: cy, width: 348, transform: "translateY(-50%)", opacity: gone }}>
       <div style={{ ...appearStyle(t, at), position: "relative" }}>
         <div>
-          <div style={{ opacity: cardO, background: "#fff", border: `1px solid ${C.line}`, borderRadius: 20, padding: 16, boxSizing: "border-box", fontFamily: FONT, color: C.text }}>
+          {[2, 1].filter((i) => behind >= i).map((i) => (
+            <div key={i} style={{ position: "absolute", inset: 0, transform: `translate(${5 * i}px,${5 * i}px)`, background: "#fff", border: `1px solid ${C.line}`, borderRadius: 20, opacity: 0.85 }} />
+          ))}
+          <div style={{ position: "relative", opacity: cardO, background: "#fff", border: `1px solid ${C.line}`, borderRadius: 20, padding: 16, boxSizing: "border-box", fontFamily: FONT, color: C.text }}>
             <div style={{ height: 28, display: "flex", alignItems: "center", gap: 8 }}>
               <div style={{ width: 22, height: 22 }}>{glyph}</div>
               <span style={{ fontSize: 16, fontWeight: 700, color: C.text2 }}>{channel}</span>
@@ -42,18 +60,31 @@ export const MsgCard: React.FC<{
             <div style={{ marginTop: 10, fontSize: 15, lineHeight: 1.35 }}>
               <div>{c.line1(structure)}</div>
               <div>{c.line2}</div>
-              <div>{c.line3}</div>
+              <div>{when ? c.when(when) : c.line3}</div>
               <div>{c.line4}</div>
             </div>
             <div style={{ marginTop: 14, display: "flex", gap: 12 }}>
-              <div style={{ ...btn, opacity: 1 - 0.65 * pressed }}>{c.yes}</div>
-              <div style={{ ...btn, background: pressed > 0 ? C.primary : "transparent", color: pressed > 0 ? "#fff" : C.primary, transform: `scale(${press})` }}>
+              <div style={{ ...btn, ...(yesFirst ? pressedBtn : { opacity: 1 - 0.65 * pressed }) }}>
+                {c.yes}
+                {yesFirst && ripple}
+              </div>
+              <div style={{ ...btn, ...(yesFirst ? { opacity: 1 - 0.65 * pressed } : pressedBtn) }}>
                 {c.no}
-                {tapK > 0 && tapK < 1 && <div style={{ position: "absolute", left: "50%", top: "50%", width: 56, height: 56, marginLeft: -28, marginTop: -28, borderRadius: 28, background: C.primary, opacity: 0.25 * (1 - tapK), transform: `scale(${easeOut(tapK)})` }} />}
+                {!yesFirst && ripple}
               </div>
             </div>
           </div>
-          {dotOn > 0 && <div style={{ position: "absolute", right: -5, top: -5, width: 14, height: 14, borderRadius: 7, background: C.lime, border: "2px solid #fff", boxSizing: "content-box", marginRight: -2, marginTop: -2, opacity: dotOn, transform: `scale(${pulse})` }} />}
+          {dotOn > 0 && count === undefined && <div style={{ position: "absolute", right: -5, top: -5, width: 14, height: 14, borderRadius: 7, background: C.lime, border: "2px solid #fff", boxSizing: "content-box", marginRight: -2, marginTop: -2, opacity: dotOn, transform: `scale(${pulse})` }} />}
+          {count !== undefined && answered === 0 && <div style={{ position: "absolute", right: -9, top: -9, width: 26, height: 26, borderRadius: 13, background: C.lime, border: "2px solid #fff", boxSizing: "content-box", color: C.primary, fontWeight: 700, fontSize: 16, lineHeight: "26px", textAlign: "center", fontFamily: FONT }}>{count}</div>}
+          {read > 0 && off < 1 && (
+            <div style={{ position: "absolute", right: -8, top: -16, height: 28, padding: "0 10px 0 8px", borderRadius: 14, boxSizing: "border-box", background: C.primary, color: "#fff", fontFamily: FONT, fontWeight: 700, fontSize: 15, display: "flex", alignItems: "center", gap: 6, opacity: read * (1 - off), transform: `scale(${0.9 + 0.1 * read})` }}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              {TEXT.tags.read}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -62,11 +93,12 @@ export const MsgCard: React.FC<{
 
 const pill: React.CSSProperties = { position: "absolute", fontFamily: FONT, fontWeight: 700, fontSize: 20, padding: "8px 18px", borderRadius: 999, whiteSpace: "nowrap", transform: "translate(-50%,-50%)" };
 
-/** «Partita persa»: pill centrata in (1610,700), sopra la card spenta. */
-export const LostTag: React.FC<{ t: number; at: number }> = ({ t, at }) => {
-  if (t < at) return null;
+/** Etichetta di scena (pill grigia): «3 richieste in attesa» accanto al registro dell'Airone, «Controlla sul registro» sul bordo della sua card. */
+export const ScenePill: React.FC<{ t: number; at: number; until?: number; text: string; x: number; y: number }> = ({ t, at, until, text, x, y }) => {
+  if (t < at || (until !== undefined && t >= until + 6 / FPS)) return null;
   const a = appearStyle(t, at);
-  return <div style={{ ...pill, left: 1150, top: 770, background: "#e4e8dc", border: `1px solid ${C.line}`, color: C.text2, opacity: a.opacity, transform: `translate(-50%,-50%) ${a.transform}` }}>{TEXT.tags.lost}</div>;
+  const out = until !== undefined ? clamp((until + 6 / FPS - t) / (6 / FPS)) : 1;
+  return <div style={{ ...pill, left: x, top: y, background: "#e4e8dc", border: `1px solid ${C.line}`, color: C.text2, opacity: (a.opacity as number) * out, transform: `translate(-50%,-50%) ${a.transform}` }}>{text}</div>;
 };
 
 function rng(seed: number) {
@@ -120,7 +152,7 @@ export const MoneyRain: React.FC<{ t: number; from: number; dur: number }> = ({ 
 
 /** Avviso al vincitore (348x92, centro (1610,450)): da smile a montageFrom; poi si restringe nella casella «questo gio» del calendario. */
 export const NoticeDeck: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
-  const first = tl.T + S5_AT.smile;
+  const first = tl.T + S5_AT.notice;
   const m = tl.montage.from;
   if (t < first || t >= m + 10 / FPS) return null;
   const k = easeInOut(clamp((t - m) / (10 / FPS)));
@@ -139,10 +171,10 @@ export const NoticeDeck: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => 
   );
 };
 
-/** Contatore «+N partite» in (1330,345): resta, pop a 1.15 a ogni arrivo, scala di riposo da 1.0 a 1.4. */
+/** Contatore «+N partite» sotto «Tre Pioppi» in (1330,586): resta, pop a 1.15 a ogni arrivo, scala di riposo da 1.0 a 1.4. */
 export const Counter: React.FC<{ t: number; frame: number; tl: Timeline }> = ({ t, frame, tl }) => {
   const from = tl.T + S5_AT.plusFrom;
-  const end = tl.rec.fadeAt + 8 / FPS;
+  const end = tl.S5.to;
   if (t < from || t >= end) return null;
   const landed = tl.montage.counts.filter((x) => t >= x);
   const n = 1 + landed.length;
@@ -151,7 +183,7 @@ export const Counter: React.FC<{ t: number; frame: number; tl: Timeline }> = ({ 
   const pop = landed.length ? 1 + 0.15 * Math.sin(Math.PI * clamp((t - last) / (6 / FPS))) : 1;
   const rest = 1 + (0.25 * (n - 1)) / 8;
   const o = clamp((t - from) / (6 / FPS)) * clamp((end - t) / (8 / FPS));
-  return <div style={{ ...pill, left: 1330, top: 400 - 67 * sp, background: C.lime, color: C.primary, opacity: o, fontSize: 18, lineHeight: "18px", padding: "6px 14px", transform: `translate(-50%,-50%) scale(${rest * pop})` }}>{TEXT.tags.win(n)}</div>;
+  return <div style={{ ...pill, left: 1330, top: 586 + 24 * (1 - sp), background: C.lime, color: C.primary, opacity: o, fontSize: 18, lineHeight: "18px", padding: "6px 14px", transform: `translate(-50%,-50%) scale(${rest * pop})` }}>{TEXT.tags.win(n)}</div>;
 };
 
 /** Chip della ricorrenza (348x44) in (1610,358): proposta (tratteggiato) da J1c, salvata (lime) da J2, resta fino alla fine del montaggio. */

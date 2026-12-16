@@ -2,7 +2,6 @@ import React from "react";
 import { C, FONT } from "../theme";
 import { FPS, appearStyle, clamp, easeInOut, easeOut, mix } from "../anim";
 import { Timeline, TEXT } from "../script";
-import { Handset } from "./Actors";
 
 const D = 1 / FPS;
 const AV = { bg: "#f1f7e7", line: "#80a15c", dark: "#15352b", sub: "#52665d" };
@@ -42,7 +41,7 @@ const dateOf = (k: number) => (k === 0 ? TEXT.grid.first : TEXT.grid.dates[k - 1
 
 /** Istante in cui la casella k diventa «Prenotato» (0: il vincitore di oggi; k: arrivo L_k). */
 export const bookedAt = (tl: Timeline, k: number) => (k === 0 ? tl.montage.from : tl.montage.landings[k - 1]);
-const appearAt = (tl: Timeline, k: number) => (k === 0 ? tl.montage.from : tl.montage.from + 0.2 + (k - 1) * 2 * D);
+const appearAt = (tl: Timeline, k: number) => (k === 0 ? tl.montage.from : tl.montage.from + 0.2 + (k - 1) * 4 * D);
 
 export const bookedK = (t: number, tl: Timeline, k: number) => clamp((t - bookedAt(tl, k)) / (4 * D));
 
@@ -59,7 +58,7 @@ export const ThursdayGrid: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) =
         const e = k === 0 ? easeInOut(clamp((t - at) / (10 * D))) : easeOut(clamp((t - at) / (8 * D)));
         const b = k === 0 ? 1 : bookedK(t, tl, k);
         const pop = k === 0 ? 1 : 1 + 0.12 * Math.sin(Math.PI * clamp((t - bookedAt(tl, k)) / (6 * D)));
-        const dy = k === 0 ? 0 : (358 - (p.y + 27)) * (1 - e);
+        const dy = 0; // le caselle nascono sul posto (scala + dissolvenza): nessuna attraversa le altre
         const sc = k === 0 ? 1 : 0.6 + 0.4 * e;
         const showRing = k === 1 && t >= tl.montage.ex.check && t < tl.montage.landings[0];
         const ringO = 0.65 + 0.35 * Math.cos(2 * Math.PI * (ring * 2));
@@ -106,11 +105,11 @@ export const AskBubble: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
   );
 };
 
-/** Pillola «Senza chiamare» sotto il Joker: pop a L1, pulsa a ogni arrivo, sfuma con il contatore. */
+/** Pillola «Senza chiedere» sotto il Joker: pop a L1, pulsa a ogni arrivo, sfuma con il contatore. */
 export const NoCallPill: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
   const from = tl.montage.ex.noCall;
-  // sfuma prima che parta la prima prenotazione veloce (L2: avatar 30 frame prima), cosi nessuna pillola la attraversa
-  const end = tl.montage.landings[1] - 30 * D;
+  // sfuma quando partono le richieste parallele (S5c): una cosa alla volta
+  const end = tl.montage.others;
   if (t < from || t >= end) return null;
   const ap = appearStyle(t, from);
   const last = tl.montage.landings.filter((x) => t >= x).pop()!;
@@ -118,10 +117,7 @@ export const NoCallPill: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => 
   return (
     <div style={{ position: "absolute", left: 1010, top: 602, opacity: (ap.opacity as number) * clamp((end - t) / (8 * D)), transform: `translate(-50%,-50%) ${ap.transform} scale(${pulse})` }}>
       <div style={{ height: 30, boxSizing: "border-box", padding: "0 14px", display: "flex", alignItems: "center", gap: 8, background: "#fff", border: `1.5px solid ${C.primary}`, borderRadius: 15, fontFamily: FONT, fontWeight: 700, fontSize: 18, color: C.primary, whiteSpace: "nowrap" }}>
-        <span style={{ position: "relative", width: 16, height: 16, display: "inline-block" }}>
-          <Handset size={16} color="#52665d" />
-          <span style={{ position: "absolute", left: -2, top: 7, width: 20, height: 2, background: C.primary, transform: "rotate(-45deg)" }} />
-        </span>
+        <span style={{ width: 20, height: 20, borderRadius: 10, background: C.lime, color: C.primary, fontSize: 14, lineHeight: "20px", textAlign: "center" }}>✓</span>
         {TEXT.noCall}
       </div>
     </div>

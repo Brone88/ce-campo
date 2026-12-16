@@ -9,7 +9,7 @@ export const NODE: Record<NodeId, { x: number; y: number; r: number }> = {
   joker: { x: 1010, y: 450, r: 90 },
   mWa: { x: 1330, y: 200, r: 75 },
   mCall: { x: 1330, y: 450, r: 75 },
-  mTg: { x: 1330, y: 700, r: 75 },
+  mTg: { x: 1330, y: 690, r: 75 },
 };
 
 type P = { x: number; y: number };
@@ -58,7 +58,7 @@ export const Flight: React.FC<{ f: FlightDef; t: number }> = ({ f, t }) => {
           alignItems: "center",
           justifyContent: "center",
           opacity: o,
-          transform: `rotate(${rot}deg)`,
+          transform: `rotate(${rot}deg) scale(${f.small ? 0.7 : 1})`,
           boxShadow: o >= 1 ? "0 4px 14px rgba(18,60,46,0.18)" : "none",
         }}
       >
@@ -70,7 +70,7 @@ export const Flight: React.FC<{ f: FlightDef; t: number }> = ({ f, t }) => {
   const op = easeOut(clamp(k0 * 6));
   return (
     <>
-      {[0.12, 0.08, 0.04].map((d, i) => k0 - d > 0 && draw(main - d, [0.3, 0.2, 0.1][i], `t${i}`))}
+      {[0.12, 0.08, 0.04].slice(0, f.small ? 1 : 3).map((d, i) => k0 - d > 0 && draw(main - d, [0.3, 0.2, 0.1][i], `t${i}`))}
       {draw(main, op, "m")}
     </>
   );

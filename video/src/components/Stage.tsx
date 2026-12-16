@@ -8,7 +8,8 @@ import { CallPill, PhoneMorph } from "./IncomingCall";
 import { SpeakingBars } from "./SpeakingBars";
 import { Phone } from "./Phone";
 import { AskBubble, MirrorCell, NoCallPill, ThursdayGrid } from "./Calendar";
-import { Counter, LostTag, MoneyRain, MsgCard, NoticeDeck, RecurrenceChip } from "./Overlays";
+import { Counter, MoneyRain, MsgCard, NoticeDeck, RecurrenceChip, ScenePill } from "./Overlays";
+import { RejectedCall, RequestCards, RoggiaTags, WaDelegation } from "./Requests";
 
 const ordered: NodeId[] = ["player", "joker", "mWa", "mCall", "mTg"];
 const D = 1 / FPS;
@@ -24,7 +25,7 @@ function moodOf(id: NodeId, t: number, tl: Timeline, frame: number): { mood: Moo
   if (id === "mCall") {
     const L = tl.montage.landings;
     const ch: { at: number; lvl: number }[] = [
-      { at: T + S5_AT.smile, lvl: 1 },
+      { at: tl.montage.ex.notice, lvl: 1 },
       { at: L[1], lvl: 2 },
       { at: L[4], lvl: 3 },
       { at: L[7], lvl: 4 },
@@ -40,6 +41,12 @@ function moodOf(id: NodeId, t: number, tl: Timeline, frame: number): { mood: Moo
     const pop = cur === 0 ? (k < 1 ? 1 + 0.2 * Math.sin(Math.PI * k) : 1) : k < 1 && lvl > prevLvl ? 1 + 0.12 * Math.sin(Math.PI * k) : 1;
     const rest = lvl === 3 ? 1.03 : lvl === 4 ? 1.06 : 1;
     return { mood: name(lvl), prev: name(prevLvl), k, pop: pop * rest, tilt: lvl === 4 ? -4 : 0, sparkle: lvl === 4 ? 0.7 + 0.3 * Math.sin((2 * Math.PI * (frame % 12)) / 12) : 0, sad: 0 };
+  }
+  if (id === "mWa") {
+    // sereno fino a quando delega: sorride alla conferma (S5g)
+    const at = tl.roggiaRec.chip;
+    if (t >= at) return { mood: "smile2", prev: "neutral", k: fade(at), pop: 1 + (fade(at) < 1 ? 0.12 * Math.sin(Math.PI * fade(at)) : 0), ...base };
+    return { mood: "neutral", k: 1, pop: 1, ...base };
   }
   if (id === "mTg") {
     const sadAt = tl.ledger.sadAt;
@@ -95,7 +102,7 @@ const MontageFlights: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => (
       const av = { ...avatarPos(i), r: 28 };
       return (
         <React.Fragment key={i}>
-          <PillFlight t={t} start={land - 24 * D} dur={12 * D} from={av} to={NODE.joker} peak={40} label={`${TEXT.grid.dates[i]}?`} w={116} dark={false} scale={0.85} />
+          <PillFlight t={t} start={land - 24 * D} dur={12 * D} from={av} to={NODE.joker} peak={-40} label={`${TEXT.grid.dates[i]}?`} w={116} dark={false} scale={0.85} />
           {(() => {
             const k0 = (t - (land - 12 * D)) / (12 * D);
             if (k0 < 0 || k0 > 1) return null;
@@ -136,11 +143,13 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
 
   // attenuazione di S4: righe mWa/mTg al 35%, giocatore al 60%, libro al 60%; tornano al 100% in 12 frame all'inizio di S5
   const dimK = ramp(t, tl.S4.from, tl.S4.from + 0.4) * (1 - ramp(t, T, T + 12 / FPS));
-  const dimRow = 1 - 0.65 * dimK;
-  // montaggio: telefono e «Tu» al 60% da T+7.2 (12 frame) a T+15.2
-  const mDim = 0.4 * ramp(t, T + S5_AT.montageFrom, T + S5_AT.montageFrom + 12 * D) * (1 - ramp(t, T + S5_AT.tgOff, T + S5_AT.tgOff + 12 * D));
+  // calendario e richieste parallele: telefono e «Tu» al 60% da montageFrom (12 frame) fino alla fine
+  const mDim = 0.4 * ramp(t, T + S5_AT.montageFrom, T + S5_AT.montageFrom + 12 * D);
+  // prima prenotazione spiegata (S5b): le righe della Roggia e dell'Airone restano ferme e attenuate fino a othersFrom
+  const bDim = 0.55 * ramp(t, T + S5_AT.montageFrom, T + S5_AT.montageFrom + 12 * D) * (1 - ramp(t, tl.montage.others, tl.montage.others + 12 * D));
+  const dimRow = (1 - 0.65 * dimK) * (1 - bDim);
   const dimPlayer = (1 - 0.4 * dimK) * (1 - mDim);
-  const dimLedger = 1 - 0.4 * dimK;
+  const dimLedger = (1 - 0.4 * dimK) * (1 - bDim);
 
   // chi parla
   let speaker: NodeId | null = null;
@@ -149,7 +158,7 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
     if (t >= l.start && t < l.end) speaker = LINES[id].speaker === "joker" ? "joker" : "mCall";
   }
 
-  const arrivals = tl.flights.map((f: FlightDef) => ({ node: f.to, at: f.start + 22 / FPS }));
+  const arrivals = tl.flights.filter((f: FlightDef) => !f.small).map((f: FlightDef) => ({ node: f.to, at: f.start + 22 / FPS }));
 
   const typed =
     t >= tl.chat.typeFrom && t < tl.chat.send
@@ -205,11 +214,12 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
           const sadK = mood.sad;
           // stato triste del nodo (e del libro): saturazione 0.3, opacità 0.8, +8 px
           const sadStyle: React.CSSProperties = sadK > 0 ? { filter: `saturate(${1 - 0.7 * sadK})`, opacity: 1 - 0.2 * sadK, transform: `translateY(${8 * sadK}px)` } : {};
-          const labelTop = id === "mTg" ? 806 : n.y + n.r + 12;
+          const labelTop = id === "mTg" ? n.y + 110 : n.y + n.r + 12;
           const small = id === "mWa" || id === "mCall" || id === "mTg";
-          const inMontage = t >= T + S5_AT.montageFrom && t < T + S5_AT.tgOff;
-          const sweatPeriod = inMontage ? 1.2 : 2.4;
-          const sweatPhase = inMontage ? (t - (T + S5_AT.montageFrom)) % 1.2 : (t - tl.S4.from) % 2.4;
+          const inMontage = t >= T + S5_AT.montageFrom && t < T + S5_AT.sad;
+          const inCall = t >= tl.parallel.call.ring - 0.6 && t < tl.parallel.call.end;
+          const sweatPeriod = inCall ? 0.6 : inMontage ? 1.2 : 2.4;
+          const sweatPhase = inCall ? (t - (tl.parallel.call.ring - 0.6)) % 0.6 : inMontage ? (t - (T + S5_AT.montageFrom)) % 1.2 : (t - tl.S4.from) % 2.4;
           const sweatOn = id === "mTg" && ((t >= tl.S4.from && t < T) || inMontage) && sweatPhase < 18 * D && sweatPeriod > 0;
           return (
             <React.Fragment key={id}>
@@ -217,7 +227,11 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
               <div style={{ position: "absolute", left: n.x - n.r, top: n.y - n.r, width: n.r * 2, height: n.r * 2, transform: `scale(${pulse})`, ...(id === "mTg" ? sadStyle : {}) }}>
                 {id === "player" && <PlayerIcon size={n.r * 2} />}
                 {id === "joker" && <JokerIcon size={n.r * 2} />}
-                {id === "mWa" && <ManagerIcon size={n.r * 2} mood="neutral" uid="wa" />}
+                {id === "mWa" && (
+                  <div style={{ transform: `scale(${mood.pop})` }}>
+                    <ManagerIcon size={n.r * 2} mood={mood.mood} prev={mood.prev} k={mood.k} uid="wa" />
+                  </div>
+                )}
                 {id === "mTg" && (
                   <div style={{ transform: `scale(${mood.pop})` }}>
                     <ManagerIcon size={n.r * 2} mood={mood.mood} prev={mood.prev} k={mood.k} sad={sadK} uid="tg" />
@@ -241,7 +255,7 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
                 <div style={{ position: "absolute", left: n.x - n.r - 30 * ringK, top: n.y - n.r - 30 * ringK, width: n.r * 2 + 60 * ringK, height: n.r * 2 + 60 * ringK, borderRadius: "50%", boxSizing: "border-box", border: `4px solid ${C.lime}`, opacity: 1 - ringK }} />
               )}
             </div>
-            <div style={{ position: "absolute", left: n.x - 150, width: 300, top: labelTop + (id === "mTg" ? 12 * sadK : 0), textAlign: "center", fontFamily: FONT, fontWeight: 700, fontSize: small ? 22 : 26, color: labelColor(id, sadK) }}>
+            <div style={{ position: "absolute", left: n.x - 150, width: 300, top: labelTop, textAlign: "center", fontFamily: FONT, fontWeight: 700, fontSize: small ? 22 : 26, color: labelColor(id, sadK) }}>
                 {TEXT.nodes[id]}
               </div>
             </React.Fragment>
@@ -251,7 +265,7 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
         {/* libro mastro davanti a mTg */}
         {t >= tl.ledger.show && (
           <div style={{ opacity: dimLedger }}>
-            <div style={{ position: "absolute", left: 1330 - 66, top: 762 - 38, ...appearStyle(t, tl.ledger.show), ...(() => {
+            <div style={{ position: "absolute", left: 1330 - 66, top: NODE.mTg.y + 62 - 38, ...appearStyle(t, tl.ledger.show), ...(() => {
               const sk = moodOf("mTg", t, tl, frame).sad;
               const ap = appearStyle(t, tl.ledger.show);
               return sk > 0 ? { filter: `saturate(${1 - 0.7 * sk})`, opacity: ap.opacity as number, transform: `translateY(${8 * sk}px)` } : {};
@@ -263,9 +277,12 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
 
         {/* card dei messaggi */}
         <div style={{ opacity: dimRow }}>
-          <MsgCard t={t} kind="wa" channel="WhatsApp" structure={TEXT.structures.mWa} at={tl.s3.cardWa} glyph={<ChannelGlyph kind="wa" size={22} />} cy={NODE.mWa.y} tapNo={tl.s3.tapNo} />
-          <MsgCard t={t} kind="tg" channel="Telegram" structure={TEXT.structures.mTg} at={tl.s3.cardTg} glyph={<ChannelGlyph kind="tg" size={22} />} cy={NODE.mTg.y} offAt={T + S5_AT.tgOff} />
+          <MsgCard t={t} kind="wa" channel="WhatsApp" structure={TEXT.structures.mWa} at={tl.s3.cardWa} glyph={<ChannelGlyph kind="wa" size={22} />} cy={NODE.mWa.y} tapNo={tl.s3.tapNo} until={tl.parallel.roggia[0].at + 2 * D} />
+          <MsgCard t={t} kind="tg" channel="Telegram" structure={TEXT.structures.mTg} at={tl.s3.cardTg} glyph={<ChannelGlyph kind="tg" size={22} />} cy={NODE.mTg.y} offAt={T + S5_AT.airUnavail} readAt={tl.s3.read} until={tl.parallel.airone[0].at + 2 * D} />
+          <ScenePill t={t} at={tl.s3.registryTag} until={T + S5_AT.montageFrom} text={TEXT.tags.ledger} x={1610} y={NODE.mTg.y + 128} />
         </div>
+        <RequestCards t={t} tl={tl} />
+        <WaDelegation t={t} tl={tl} />
 
         {/* chi parla */}
         {speaker === "joker" && <SpeakingBars t={t} cx={1010} cy={640} />}
@@ -281,7 +298,30 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
         <Counter t={t} frame={frame} tl={tl} />
         <Avatars t={t} tl={tl} />
         <MontageFlights t={t} tl={tl} />
-        <LostTag t={t} at={T + S5_AT.lostLabel} />
+        <RoggiaTags t={t} tl={tl} />
+        <RejectedCall t={t} tl={tl} />
+        <ScenePill t={t} at={T + S5_AT.waitingLabel} text={TEXT.tags.waiting(tl.parallel.airone.length)} x={1130} y={762} />
+        <RoggiaChip t={t} tl={tl} />
+      </div>
+    </div>
+  );
+};
+
+/** Chip della ricorrenza della Roggia (stesso chip verde dei Tre Pioppi, su due righe) a sinistra del nodo, fuori dalla card e dal calendario. */
+const RoggiaChip: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
+  const at = tl.roggiaRec.chip;
+  if (t < at) return null;
+  const ap = appearStyle(t, at);
+  const [l1, l2] = TEXT.roggiaRec.chipLines;
+  return (
+    <div style={{ position: "absolute", left: 1023, top: 98, width: 222, height: 52, opacity: ap.opacity as number, transform: ap.transform }}>
+      <div style={{ width: 222, height: 52, boxSizing: "border-box", borderRadius: 26, border: `1.5px solid ${C.primary}`, background: C.lime, color: C.text, fontFamily: FONT, fontWeight: 700, fontSize: 15, lineHeight: "18px", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
+        <span style={{ fontSize: 20, lineHeight: 1, color: C.primary }}>✓</span>
+        <span style={{ textAlign: "left" }}>
+          {l1}
+          <br />
+          {l2}
+        </span>
       </div>
     </div>
   );

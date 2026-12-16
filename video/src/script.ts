@@ -1,4 +1,4 @@
-// Fonte unica di testi, voci, effetti e tempi (video/SPEC.md, v2). Scene e script TTS/SFX leggono da qui.
+// Fonte unica di testi, voci, effetti e tempi (video/SPEC.md, v4 «Chi delega», Trello #137). Scene e script TTS/SFX leggono da qui.
 export const FPS = 30;
 export const WIDTH = 1920;
 export const HEIGHT = 1080;
@@ -100,7 +100,7 @@ export const SFX: SfxDef[] = [
   { id: "tap", prompt: "Single soft touchscreen tap click, dry, very short", duration: 0.5 },
   { id: "coins", prompt: "Generous cascade of coins falling and jingling on a table, bright, joyful, about three seconds, clean", duration: 2.8 },
   { id: "booking", prompt: "Single short bright cash register cha-ching, small bell ding with a tiny coin click, clean, dry, no reverb tail", duration: 0.5 },
-  { id: "wah", prompt: "Short soft sad trombone, two descending wah-wah notes, muted brass, gentle, comedic but not harsh", duration: 1.2 },
+  { id: "decline", prompt: "Phone call declined, short two-tone busy beep, clean digital", duration: 0.6 },
   {
     id: "pages",
     prompt: "Turning pages of an old paper ledger book, slow dry page flips about one per second, quiet room, close mic, no music, seamless loop",
@@ -152,16 +152,39 @@ export const TEXT = {
     line2: "Campo: Calcetto 5",
     line3: "Quando: giovedì alle 21:00 (fino alle 22:30)",
     line4: "Hai un campo libero?",
+    when: (slot: string) => `Quando: ${slot}`,
     yes: "Sì, libero",
     no: "No, occupato",
     head: "Il Joker · C'è Campo",
   },
-  tags: { win: (n: number) => (n === 1 ? "+1 partita" : `+${n} partite`), lost: "Partita persa" },
+  tags: {
+    win: (n: number) => (n === 1 ? "+1 partita" : `+${n} partite`),
+    read: "Letto",
+    ledger: "Controlla sul registro",
+    replies: (n: number) => `Risposte date: ${n}`,
+    waiting: (n: number) => `${n} richieste in attesa`,
+  },
+  // Richieste di altri giocatori (parallele al montaggio): Quando = formatSlot con la data (server/src/channels/templates.ts)
+  requests: {
+    roggia: ["venerdì 8 gennaio alle 21:00 (fino alle 22:30)", "sabato 9 gennaio alle 18:30 (fino alle 20:00)", "giovedì 14 gennaio alle 19:00 (fino alle 20:30)", "martedì 12 gennaio alle 20:00 (fino alle 21:30)"],
+    airone: ["mercoledì 13 gennaio alle 21:00 (fino alle 22:30)", "venerdì 15 gennaio alle 19:30 (fino alle 21:00)", "sabato 16 gennaio alle 17:00 (fino alle 18:30)"],
+  },
+  // La Roggia delega per iscritto (come server: «Segna disponibile» ricorrente, openCopy.ruleLine, label «Conferma disponibilità»)
+  roggiaRec: {
+    message: "Il martedì alle 20 pensaci tu, fino a fine marzo.",
+    cardTitle: "Campo 1",
+    rule: "mar · 20:00–21:30 · dal 12 gen al 31 mar 2027",
+    confirm: "Conferma disponibilità",
+    cancel: "Annulla",
+    yes: "Sì",
+    /** Il chip della Roggia sta su due righe (stesso testo di «Ogni gio · 21:00–22:30 · fino al 31/3»). */
+    chipLines: ["Ogni mar · 20:00–21:30", "fino al 31/3"],
+  },
   recurrenceChip: "Ogni gio · 21:00–22:30 · fino al 31/3",
   others: "Altri giocatori",
   grid: { first: "questo gio", available: "Disponibile", booked: "✓ Prenotato", dates: ["gio 7 gen", "gio 14 gen", "gio 21 gen", "gio 28 gen", "gio 4 feb", "gio 11 feb", "gio 18 feb", "gio 25 feb"] },
   ask: "Calcetto gio 7 gen alle 21?",
-  noCall: "Senza chiamare",
+  noCall: "Senza chiedere",
   montage: [
     { date: "gio 7 gen", code: "#CC-2R8P" },
     { date: "gio 14 gen", code: "#CC-9T3X" },
@@ -176,25 +199,26 @@ export const TEXT = {
   nodes: { player: "Tu", joker: "Il Joker", mWa: "La Roggia", mCall: "Tre Pioppi", mTg: "L'Airone" },
   structures: { mWa: "Centro Sportivo La Roggia", mTg: "Campi dell'Airone" },
   phone: { app: "C'è Campo", splash: "C'è Campo", clock: "18:42" },
-  call: { pill: "Il Joker · C'è Campo", ended: "Chiamata terminata" },
-  steps: ["01 DICI LA PARTITA", "02 IL JOKER CHIEDE AI CAMPI", "03 IL JOKER CHIAMA", "04 IL PRIMO SÌ VINCE"],
-  s5b: "05 I GIOVEDÌ DOPO",
+  call: { pill: "Il Joker · C'è Campo", ended: "Chiamata terminata", rejected: "Chiamata rifiutata", caller: "Il Joker", callerSub: "C'è Campo" },
+  steps: ["01 DICI LA PARTITA", "02 IL JOKER CHIEDE AI CAMPI", "03 I GESTORI RISPONDONO", "04 IL GESTORE DELEGA", "05 I GIOVEDÌ DOPO"],
   closing: "Ci vediamo in campo.",
   channels: "Web app · WhatsApp · Telegram · Telefono",
   captions: {
     open: ["C'è Campo: per organizzare il calcetto."],
     c1: ["Scrivi al Joker", "quando e come vuoi giocare."],
     c2: ["Lui propone i campi: controlli e dai il via."],
-    c3a: ["Il Joker chiede a tre strutture insieme:", "su WhatsApp, su Telegram e al telefono."],
-    c3b: ["La Roggia risponde su WhatsApp: occupato."],
-    c5a: ["Il primo sì prenota il campo:", "la conferma arriva subito in chat."],
-    c5b: ["Il gestore riceve l'avviso con il codice:", "chi risponde per primo si prende la partita."],
+    c3a: ["Il Joker chiede a tre strutture insieme:", "ognuno riceve la richiesta dove preferisce."],
+    c3b: ["La Roggia risponde con un tocco: occupato."],
+    c5a: ["Tre Pioppi ha detto sì: il campo è prenotato.", "A te la conferma in chat, al gestore l'avviso."],
     c0: ["Il Joker ti trova il campo e lo prenota per te."],
-    c5m1: ["Il giovedì alle 21 ora lo gestisce il Joker:", "il Campo B è segnato disponibile."],
+    c5m1: ["Il Campo B ora è disponibile ogni giovedì."],
     c5m2: ["Un altro giocatore chiede il giovedì dopo."],
-    c5m3: ["Il campo è disponibile: il Joker prenota subito,", "senza chiamare nessuno."],
-    c5m4: ["E così per tutti i giovedì:", "le prenotazioni arrivano da sole."],
-    c5c: ["Intanto c'è chi cerca ancora sul registro."],
+    c5m3: ["Il campo è disponibile: il Joker prenota subito,", "senza chiedere niente al gestore."],
+    c5n: ["Alle altre strutture, intanto,", "ogni richiesta aspetta una risposta."],
+    c5m4: ["Ai Tre Pioppi le prenotazioni arrivano da sole,", "un giovedì dopo l'altro."],
+    c5f: ["Chi affida il calendario al Joker", "non deve più rispondere a ogni richiesta."],
+    c5c: ["Sul registro di carta, intanto,", "le richieste restano in attesa."],
+    c5g: ["Basta dirlo al Joker una volta,", "sul canale che preferisci."],
   },
 } as const;
 
@@ -210,6 +234,8 @@ export interface FlightDef {
   to: NodeId;
   start: number;
   kind: FlightKind;
+  /** Volo piccolo delle richieste parallele (scala 0.7, una scia, nessun suono di volo). */
+  small?: boolean;
 }
 export interface CaptionDef {
   from: number;
@@ -229,42 +255,62 @@ export interface SfxCue {
 
 export const FLIGHT_S = 22 / FPS;
 
-/** Offset dei momenti di S5 rispetto all'inizio della scena (T). Un unico posto: i nuovi beat si inseriscono qui. */
-// Ritmo (SPEC «Ritmo»): una cosa alla volta. Le didascalie c0, c5b e c5m1 restano intere, quindi i tempi slittano di
-// C5B_EXTRA da montageFrom in poi (plusFrom di PLUS_EXTRA) e di C5M1_EXTRA da exAvatar in poi.
-const C5B_EXTRA = 1.6;
-const PLUS_EXTRA = 0.6;
-const C5M1_EXTRA = 2.0;
-const K = C5B_EXTRA + C5M1_EXTRA;
+/** Offset dei momenti di S5 rispetto all'inizio della scena (T). Un unico posto: i nuovi beat si inseriscono qui.
+ *  Ritmo (SPEC «Ritmo»): una cosa alla volta; ogni didascalia resta almeno ~2 s + 0.04 s a carattere. */
 export const S5_AT = {
   checkOut: 0.5,
   checkIn: 0.5 + FLIGHT_S,
   booked: 2.1,
-  airUnavail: 3.6,
-  joker4: 5.1,
-  confirm: 7.4,
-  noticeFlight: 9.0,
-  smile: 9.0 + FLIGHT_S,
-  plusFrom: 11.4 + PLUS_EXTRA,
+  airUnavail: 3.4,
+  joker4: 4.6,
+  confirm: 6.4,
+  noticeFlight: 7.4,
+  /** Arriva l'avviso al gestore (viso neutro: il primo sorriso è alla prima prenotazione automatica). */
+  notice: 7.4 + FLIGHT_S,
+  plusFrom: 8.6,
   /** Il chip della ricorrenza si apre nel calendario dei giovedì; titolo «05 I GIOVEDÌ DOPO». */
-  montageFrom: 12.8 + C5B_EXTRA,
-  /** Prima prenotazione spiegata: avatar, richiesta, volo, controllo del calendario, «Senza chiamare», fine della casella specchio. */
-  exAvatar: 16.8 + K,
-  exAsk: 18.6 + K,
-  exFly: 20.5 + K,
-  exCheck: 20.5 + K + FLIGHT_S,
-  exNotice: 23.1 + K + FLIGHT_S,
-  exNoCall: 24.6 + K,
-  exMirrorEnd: 25.5 + K,
+  montageFrom: 9.5,
+  /** Prima prenotazione spiegata: avatar, richiesta, volo, controllo del calendario, «Senza chiedere», fine della casella specchio. */
+  exAvatar: 13.7,
+  exAsk: 15.5,
+  exFly: 17.4,
+  exCheck: 17.4 + FLIGHT_S,
+  exNotice: 20.0 + FLIGHT_S,
+  exNoCall: 21.5,
+  exMirrorEnd: 22.4,
+  /** S5c: le righe della Roggia e dell'Airone tornano piene, partono le richieste parallele. */
+  othersFrom: 24.0,
   /** Prenotazioni L1..L8 (L1 = la spiegata, senza telefonata). */
-  landings: [23.1, 28.1, 29.3, 30.3, 31.1, 31.77, 32.27, 32.67].map((x) => x + K),
-  rainFrom: 34.8 + K,
-  rainTo: 37.8 + K,
-  fadeEnd: 38.0 + K,
-  tgOff: 38.4 + K,
-  sad: 38.7 + K,
-  lostLabel: 39.2 + K,
-  length: 43.6 + K,
+  landings: [20.0, 29.6, 30.8, 31.8, 32.6, 33.25, 33.75, 34.15],
+  /** La chiamata rifiutata all'Airone ha il suo momento (PARALLEL_AT.call, 34.5-38.3): la pioggia parte dopo. */
+  rainFrom: 38.7,
+  rainTo: 41.7,
+  fadeEnd: 41.9,
+  sad: 43.9,
+  waitingLabel: 44.1,
+  /** S5g: la Roggia scrive, il Joker propone, «Sì», chip. */
+  recMsg: 48.6,
+  recPropose: 49.9,
+  recYes: 51.2,
+  recChip: 51.6,
+  length: 54.6,
+};
+
+/** Richieste parallele (offset da T): partenza del volo; la card compare a +FLIGHT_S. `tap`: istante del tocco della Roggia. */
+export const PARALLEL_AT = {
+  roggia: [
+    { start: 24.1, reply: "yes", tap: 26.2 },
+    { start: 28.7, reply: "no", tap: 30.7 },
+    { start: 30.7, reply: "yes", tap: 32.7 },
+    { start: 32.9, reply: null, tap: 0 },
+  ] as { start: number; reply: "yes" | "no" | null; tap: number }[],
+  /** Il volo di risposta parte 0.15 s dopo il tocco. */
+  replyLag: 0.15,
+  airone: [26.7, 29.1, 30.2],
+  /** Chiamata del Joker all'Airone: volo, tocco sul rosso (rifiuto), fine. */
+  /** Dopo l'ultima prenotazione (34.15): nessun altro contatore cambia durante la tenuta del rosso (decline -> end >= 2 s).
+   *  lead: notifiche e conteggio partono prima dello squillo; toastStep/countStep: cadenza (s); count da `countFrom` a `countMax`. */
+  call: { start: 34.5, decline: 36.2, end: 38.3, lead: 0.6, toastStep: 0.35, countStep: 0.25, countFrom: 3, countMax: 9 },
 };
 
 /** Tenuta dello stato vuoto della chat dopo l'avvio dell'app (= S2.from - S1b.to). */
@@ -313,6 +359,10 @@ export function buildTimeline(d: Durations) {
     progress: 31.2 + H,
     ringFrom,
     bursts,
+    /** L'Airone ha letto il messaggio: «Letto» al posto del puntino. */
+    read: 31.3 + H,
+    /** «Controlla sul registro» (insieme al libro mastro). */
+    registryTag: 32.5 + H,
     tapNo: 33.8 + H,
     flightNo: 34.2 + H,
     roggiaUnavail: 35.1 + H,
@@ -327,8 +377,34 @@ export function buildTimeline(d: Durations) {
     ex: { avatar: at5("exAvatar"), ask: at5("exAsk"), fly: at5("exFly"), check: at5("exCheck"), notice: at5("exNotice"), noCall: at5("exNoCall"), mirrorEnd: at5("exMirrorEnd") },
     /** Istanti del contatore: arrivo spiegato, poi le sette veloci. */
     counts: [at5("exNotice"), ...S5_AT.landings.slice(1).map((x) => T + x)],
+    others: at5("othersFrom"),
   };
   const rain = { from: at5("rainFrom"), dur: S5_AT.rainTo - S5_AT.rainFrom };
+
+  // richieste parallele alla Roggia e all'Airone (secondi assoluti)
+  const P = PARALLEL_AT;
+  const roggiaReq = P.roggia.map((r, i) => ({
+    flight: T + r.start,
+    at: T + r.start + FLIGHT_S,
+    reply: r.reply,
+    tap: T + r.tap,
+    replyFlight: T + r.tap + P.replyLag,
+    replyAt: T + r.tap + P.replyLag + FLIGHT_S,
+    when: TEXT.requests.roggia[i],
+  }));
+  const aironeReq = P.airone.map((x, i) => ({ flight: T + x, at: T + x + FLIGHT_S, when: TEXT.requests.airone[i] }));
+  const aironeCall = { flight: T + P.call.start, ring: T + P.call.start + FLIGHT_S, decline: T + P.call.decline, end: T + P.call.end, lead: P.call.lead, toastStep: P.call.toastStep, countStep: P.call.countStep, countFrom: P.call.countFrom, countMax: P.call.countMax };
+  const parallel = { roggia: roggiaReq, airone: aironeReq, call: aironeCall };
+  const roggiaRec = { msg: at5("recMsg"), propose: at5("recPropose"), yes: at5("recYes"), chip: at5("recChip") };
+
+  // titoli dei passi: il cambio 02->03 è al tocco della Roggia, 03->04 all'inizio di M1b, 04->05 all'apertura del calendario
+  const steps = [
+    { from: S2.from, to: S2.to, text: TEXT.steps[0] },
+    { from: S3.from, to: s3.tapNo, text: TEXT.steps[1] },
+    { from: s3.tapNo, to: line.M1b.start, text: TEXT.steps[2] },
+    { from: line.M1b.start, to: at5("montageFrom"), text: TEXT.steps[3] },
+    { from: at5("montageFrom"), to: S5.to, text: TEXT.steps[4] },
+  ];
 
   // chat (secondi assoluti)
   const chat = {
@@ -359,6 +435,13 @@ export function buildTimeline(d: Durations) {
     { from: "joker", to: "mCall", start: at5("noticeFlight"), kind: "notice" },
     // prenotazione spiegata: l'avviso al gestore parte insieme alla risposta all'avatar (nessuna telefonata)
     { from: "joker", to: "mCall", start: S5_AT.landings[0] + T, kind: "notice" },
+    // richieste parallele: la Roggia (WhatsApp) risponde a ognuna con un tocco, l'Airone (Telegram) si impila; il Joker prova a telefonargli
+    ...roggiaReq.flatMap((r): FlightDef[] => [
+      { from: "joker", to: "mWa", start: r.flight, kind: "wa", small: true },
+      ...(r.reply ? [{ from: "mWa", to: "joker", start: r.replyFlight, kind: r.reply === "yes" ? "check" : "no", small: true } as FlightDef] : []),
+    ]),
+    ...aironeReq.map((r): FlightDef => ({ from: "joker", to: "mTg", start: r.flight, kind: "tg", small: true })),
+    { from: "joker", to: "mTg", start: aironeCall.flight, kind: "call", small: true },
   ];
 
   const captions: CaptionDef[] = [
@@ -368,13 +451,15 @@ export function buildTimeline(d: Durations) {
     { from: 19.2 + H, to: 22.6 + H, lines: TEXT.captions.c2 },
     { from: 27.2 + H, to: 32.6 + H, lines: TEXT.captions.c3a },
     { from: 33.0 + H, to: 36.4 + H, lines: TEXT.captions.c3b },
-    { from: T + 2.8, to: T + 7.8, lines: TEXT.captions.c5a },
-    { from: T + 8.2, to: T + 8.2 + 3.4 + C5B_EXTRA, lines: TEXT.captions.c5b },
-    { from: T + 14.0 + C5B_EXTRA, to: T + 17.4 + C5B_EXTRA + C5M1_EXTRA, lines: TEXT.captions.c5m1 },
-    { from: T + 17.8 + K, to: T + 21.2 + K, lines: TEXT.captions.c5m2 },
-    { from: T + 21.9 + K, to: T + 26.9 + K, lines: TEXT.captions.c5m3 },
-    { from: T + 27.3 + K, to: at5("rainTo") - 0.2, lines: TEXT.captions.c5m4 },
-    { from: T + 39.8 + K, to: T + 43.1 + K, lines: TEXT.captions.c5c },
+    { from: T + 2.6, to: at5("montageFrom") - 0.4, lines: TEXT.captions.c5a },
+    { from: T + S5_AT.montageFrom + 0.6, to: T + S5_AT.exAvatar + 0.2, lines: TEXT.captions.c5m1 },
+    { from: T + S5_AT.exAvatar + 1.0, to: T + S5_AT.exAvatar + 4.4, lines: TEXT.captions.c5m2 },
+    { from: T + S5_AT.exAvatar + 5.1, to: at5("othersFrom"), lines: TEXT.captions.c5m3 },
+    { from: T + S5_AT.othersFrom + 0.3, to: T + S5_AT.othersFrom + 4.9, lines: TEXT.captions.c5n },
+    { from: T + S5_AT.landings[1] - 0.4, to: T + S5_AT.landings[7] + 0.8, lines: TEXT.captions.c5m4 },
+    { from: at5("rainFrom"), to: at5("sad") - 0.3, lines: TEXT.captions.c5f },
+    { from: at5("sad") - 0.1, to: at5("recMsg") - 0.2, lines: TEXT.captions.c5c },
+    { from: at5("recMsg") + 0.2, to: S5.to - 0.4, lines: TEXT.captions.c5g },
   ];
   LINE_ORDER.forEach((id, i) => {
     const l = LINES[id];
@@ -400,7 +485,7 @@ export function buildTimeline(d: Durations) {
     ...s3.bursts.filter((_, i) => i % 2 === 0).map((b, i, arr) => ({ id: "ring", at: b, vol: i === 0 ? 0.4 : 0.28, ...(i === arr.length - 1 ? { cut: a } : {}) })),
     { id: "answer", at: a, vol: 0.45 },
     { id: "hangup", at: hangup, vol: 0.4 },
-    { id: "success", at: chat.pillBooked, vol: 0.45 },
+    { id: "success", at: chat.pillBooked, vol: 0.3 },
     { id: "pop", at: chat.joker4, vol: 0.4 },
     { id: "pop", at: chat.confirm, vol: 0.4 },
     { id: "pop", at: rec.save, vol: 0.4 },
@@ -415,8 +500,19 @@ export function buildTimeline(d: Durations) {
     { id: "pop", at: montage.ex.noCall, vol: 0.4 },
     { id: "whoosh", at: montage.landings[1] - 24 / FPS, vol: 0.2 },
     { id: "whoosh", at: montage.landings[2] - 24 / FPS, vol: 0.2 },
-    { id: "wah", at: at5("sad"), vol: 0.3 },
-    ...flights.map((f) => ({ id: "whoosh", at: f.start, vol: 0.4 })),
+    // richieste parallele: messaggi a 0.25, tocchi della Roggia a 0.3 (sotto i «booking»); la chiamata all'Airone vibra a 0.2 e si chiude con il suono di rifiuto
+    ...roggiaReq.map((r) => ({ id: "message", at: r.at, vol: 0.25 })),
+    ...roggiaReq.filter((r) => r.reply).map((r) => ({ id: "tap", at: r.tap, vol: 0.3 })),
+    ...aironeReq.map((r) => ({ id: "message", at: r.at, vol: 0.25 })),
+    { id: "vibration", at: aironeCall.ring, vol: 0.2 },
+    { id: "vibration", at: aironeCall.ring + 0.9, vol: 0.2, cut: aironeCall.decline },
+    { id: "tap", at: aironeCall.decline, vol: 0.3 },
+    { id: "decline", at: aironeCall.decline + 0.1, vol: 0.35 },
+    { id: "message", at: roggiaRec.msg, vol: 0.25 },
+    { id: "message", at: roggiaRec.propose, vol: 0.25 },
+    { id: "tap", at: roggiaRec.yes - 0.1, vol: 0.3 },
+    { id: "pop", at: roggiaRec.chip, vol: 0.4 },
+    ...flights.filter((f) => !f.small).map((f) => ({ id: "whoosh", at: f.start, vol: 0.4 })),
   ];
 
   // volume musica: segmenti con livello ridotto
@@ -426,7 +522,7 @@ export function buildTimeline(d: Durations) {
     { from: at5("montageFrom"), to: at5("rainFrom"), level: 0.4 },
   ];
 
-  return { S1, S1b, S2, S3, S4, S5, S6, T, total, launch, s3, s4, ledger, rec, montage, rain, line, chat, flights, captions, sfx, musicSegs };
+  return { S1, S1b, S2, S3, S4, S5, S6, T, total, launch, s3, s4, ledger, rec, montage, rain, parallel, roggiaRec, steps, line, chat, flights, captions, sfx, musicSegs };
 }
 export type Timeline = ReturnType<typeof buildTimeline>;
 
@@ -474,6 +570,10 @@ export function pagesVolume(t: number, tl: Timeline): number {
     [T + S5_AT.sad, 0.2],
     [T + S5_AT.sad + 1.2 - 0.3, 0.2],
     [T + S5_AT.sad + 1.2, 0.32],
+    // S5g (la Roggia delega): scende a 0.2 sotto i messaggi
+    [T + S5_AT.recMsg - 0.3, 0.32],
+    [T + S5_AT.recMsg, 0.2],
+    [tl.S6.from - 0.3, 0.2],
     [tl.S6.from, 0.32],
     [tl.S6.from + 0.5, 0.35],
   ];

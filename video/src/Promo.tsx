@@ -5,6 +5,7 @@ import { clamp } from "./anim";
 import { FPS, Durations, LINE_ORDER, Timeline, buildTimeline, musicVolume, pagesVolume } from "./script";
 import { Stage } from "./components/Stage";
 import { Caption } from "./components/Caption";
+import { StepTitles } from "./components/StepTitle";
 import { S1 } from "./scenes/S1";
 import { S2 } from "./scenes/S2";
 import { S3 } from "./scenes/S3";
@@ -27,6 +28,7 @@ export const Promo: React.FC<PromoProps> = ({ durations }) => {
     <AbsoluteFill style={{ background: C.bg }}>
       <S1 frame={frame} tl={tl} />
       {stageOn && <Stage frame={frame} tl={tl} />}
+      {stageOn && <StepTitles t={t} tl={tl} />}
       {within(t, tl.S2) && <S2 t={t} tl={tl} />}
       {within(t, tl.S3) && <S3 t={t} tl={tl} />}
       {within(t, tl.S4) && <S4 t={t} tl={tl} />}

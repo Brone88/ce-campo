@@ -1,4 +1,44 @@
-# Spec video promo «C'è Campo» v2 + ricorrenza — 1920×1080, 30 fps, ≈81 s (Trello #134/#135)
+# Spec video promo «C'è Campo» — v4 «Chi delega» (Trello #137), 1920×1080, 30 fps, ≈140 s
+
+> **Questa sezione prevale su tutto il resto del file.** Le sezioni sotto (v2, delta «Il giovedì lo gestisce il Joker», calendario, «Ritmo») restano come storico e come descrizione dei componenti non toccati; dove una riga è superata c'è la nota «(sostituito dalla v4)». Sceneggiatura di partenza: «SCENEGGIATURA-delega» (Fable), con le decisioni dell'utente sotto. Tutti i dati sono di fantasia.
+
+## v4 — Idea
+Il confronto è sempre «rispondere ogni volta» contro «averlo detto una volta», mai un canale contro un altro. Oggi nessuno ha delegato: il Joker chiede a tre strutture, ognuna sul canale che ha scelto; la Roggia (WhatsApp) dice no, l'Airone (Telegram) ha letto ma sfoglia il registro, i Tre Pioppi (telefono) dicono sì e delegano i giovedì. Nei giovedì dopo ai Tre Pioppi le prenotazioni arrivano da sole; alle altre due strutture le richieste continuano ad arrivare una per volta; la Roggia risponde a ognuna (e prende partite), l'Airone resta indietro. Nel finale la Roggia delega su WhatsApp.
+
+## v4 — Decisioni dell'utente sui punti aperti
+1. Resta «04 IL GESTORE DELEGA» (linguaggio da promo; a schermo il meccanismo è sempre «Disponibile»).
+2. Resta il finale S5g con la Roggia che delega su WhatsApp, didascalia «Basta dirlo al Joker una volta, / sul canale che preferisci.». Flusso scritto vero (`server/src/agent/commands.ts proposeOpen`, `copy.ts openCopy`): il gestore scrive «Il martedì alle 20 pensaci tu, fino a fine marzo.»; il Joker risponde con la scheda «Campo 1» e la riga `ruleLine` «mar · 20:00–21:30 · dal 12 gen al 31 mar 2027» (la riga «Ore da segnare disponibili», «Esclusi», «La ricorrenza non si rinnova da sola» e l'info «può prenotare… senza chiederti conferma» sono omesse per spazio), bottoni «Conferma disponibilità» / «Annulla»; il gestore conferma con un «Sì» scritto (il server accetta anche il tocco sul bottone). Poi il chip «Ogni mar · 20:00–21:30 · fino al 31/3» e il viso sorridente.
+3. **Scostamento dalla sceneggiatura (punto 4):** durante il montaggio il Joker **telefona davvero** all'Airone (fallback reale) ma il gestore **rifiuta** la chiamata perché sommerso di notifiche. Squillo ~1 s, poi «Chiamata rifiutata» tenuta 2,1 s, senza voce, in una finestra in cui non cambia nessun altro contatore (la chiamata sta dopo l'ultima prenotazione e prima della pioggia).
+4. Resta il «+2 partite» della Roggia.
+5. Accettati: «Senza chiedere» (pillola e didascalia, al posto di «Senza chiamare», con un ✓ al posto della cornetta barrata); via il trombone `wah` (resta il fruscio delle pagine; l'effetto non è più in `SFX`); «3 richieste in attesa» al posto di «Partita persa»; primo sì solo «+1 partita» con viso neutro e senza pioggia; titoli dei passi «01 DICI LA PARTITA», «02 IL JOKER CHIEDE AI CAMPI», «03 I GESTORI RISPONDONO», «04 IL GESTORE DELEGA», «05 I GIOVEDÌ DOPO»; spariti «IL PRIMO SÌ VINCE» e «chi risponde per primo si prende la partita». Nessuna voce rigenerata (`LINES`, `LINE_ORDER`, `GAPS` invariati).
+
+## v4 — Scene (S1, S1b, S2, S6 invariate)
+- **S3 (02 → 03).** Come prima (tre card «Verifica in corso», voli insieme, messaggio sulle card di WhatsApp e Telegram, squillo ai Tre Pioppi). Didascalie: «Il Joker chiede a tre strutture insieme: / ognuno riceve la richiesta dove preferisce.» e «La Roggia risponde con un tocco: occupato.». Il titolo passa a «03 I GESTORI RISPONDONO» al tocco della Roggia (`s3.tapNo`). L'Airone: a `s3.read` il puntino «non letto» diventa il tag scuro **«Letto»** (occhio + testo) sull'angolo della card; con il libro mastro compare, sul bordo basso della card, la pill **«Controlla sul registro»** (`s3.registryTag`). Il tag «Letto» sfuma quando la card dell'Airone si spegne (`airUnavail`); la pill resta fino a `montageFrom`.
+- **S4.** Il titolo cambia a «04 IL GESTORE DELEGA» all'inizio di M1b (`line.M1b.start`), anche sul pannello scuro. I titoli sono tutti in `StepTitles` (`tl.steps`), lime sul pannello scuro.
+- **S5a.** Tre Pioppi «Prenotato», Airone «Non disponibile» (card spenta), conferma in chat, avviso al gestore; sale **«+1 partita»** (`plusFrom`). Viso **neutro**, niente pioggia, `success` a 0.3. Didascalia unica «Tre Pioppi ha detto sì: il campo è prenotato. / A te la conferma in chat, al gestore l'avviso.».
+- **S5b (05 I GIOVEDÌ DOPO).** Calendario dei nove giovedì e prima prenotazione spiegata come prima, con didascalie «Il Campo B ora è disponibile ogni giovedì.», «Un altro giocatore chiede il giovedì dopo.», «Il campo è disponibile: il Joker prenota subito, / senza chiedere niente al gestore.». Telefono e «Tu» al 60% fino alla fine di S5; le righe della Roggia e dell'Airone restano ferme e attenuate (55%) fino a `othersFrom`. Il primo sorriso del gestore è all'arrivo dell'avviso della prima prenotazione automatica (`exNotice`), insieme a «+2 partite». La pillola «Senza chiedere» sfuma a `othersFrom`.
+- **S5c (`othersFrom`).** Le righe tornano piene. Alla **Roggia** arriva una nuova richiesta (volo `wa` a scala 0.7), card con bollino «1»; lui tocca «Sì, libero» e la «✓» torna al Joker; **«+1 partita»** (pill lime, 18 px) a sinistra del nodo e **«Risposte date: 1»** sopra il nodo. All'**Airone** arriva una richiesta (bollino «1», nessun tocco, passo del registro). Didascalia «Alle altre strutture, intanto, / ogni richiesta aspetta una risposta.».
+- **S5d.** Tre cose insieme. *Tre Pioppi*: sette prenotazioni sempre più veloci (`landings`), cartellino da «+3» a «+9 partite», sorriso che cresce. *La Roggia*: richieste ogni ~2 s (`PARALLEL_AT.roggia`): sì, no, sì, e una quarta (martedì 12 gennaio) che resta da toccare; contatori «+2 partite» e «Risposte date: 3». *L'Airone*: richieste in pila (bollino 2, 3; bordi dei messaggi sotto la card). La **chiamata rifiutata** è un momento a sé dopo l'ultima prenotazione (`PARALLEL_AT.call`, 34.5–38.3): volo cornetta piccolo, poi nella fascia a sinistra del nodo il banner 262×72 «Il Joker / C'è Campo» (testo 22 px) con rosso e verde che vibra, tre notifiche neutre (punto grigio + barrette, nessun glifo di canale) che si accumulano sotto e un conteggio rosso sull'angolo del banner (non sul badge del canale) da 3 a 9; tocco sul rosso, il banner diventa rosso «Chiamata rifiutata» (21 px) e resta 2,1 s prima di sfumare. Nessuna didascalia in quel tratto. Sudore ogni 0.6 s nella finestra. Didascalia «Ai Tre Pioppi le prenotazioni arrivano da sole, / un giovedì dopo l'altro.» (fino a poco dopo l'ultima prenotazione).
+- **S5e (dopo la chiamata).** Pioggia di 3 s solo sui Tre Pioppi, «+9 partite», sorriso al massimo; poi (`fadeEnd`) torna `smile1`. La Roggia resta serena a schermo con «+2 partite». Didascalia «Chi affida il calendario al Joker / non deve più rispondere a ogni richiesta.».
+- **S5f.** Il viso dell'Airone diventa triste, la card (bollino «3») si spegne, etichetta **«3 richieste in attesa»**, pagine più lente. Didascalia «Sul registro di carta, intanto, / le richieste restano in attesa.».
+- **S5g.** La card della Roggia diventa la chat WhatsApp descritta sopra (messaggio → scheda con «Conferma disponibilità» → «Sì»); «Risposte date» sparisce, compare il chip verde su due righe a sinistra del nodo (x 1023–1245, y 98–150) e la Roggia sorride (`smile2`). Il chip, il calendario e il cartellino «+9 partite» dei Tre Pioppi restano fino alla fine.
+
+## v4 — Layout aggiunto (rispetta l'avvertenza della sceneggiatura sulla riga della Roggia)
+- Card delle richieste: come `MsgCard` (x 1436, 348 px, centrata sulla riga) con riga «Quando» datata (formato `formatSlot` completo, può andare su due righe: card alta ~248 px); le card di richiesta dell'Airone sono centrate su y 708 per non toccare il calendario (ultima riga y 514–568). La nuova card sostituisce la precedente (dissolvenza di 2 frame sotto la nuova).
+- **Cartellino «+N partite» dei Tre Pioppi: ora in (1330, 586) sotto la sua etichetta** (prima stava sotto «La Roggia» e si confondeva con la nuova etichetta della Roggia); pioggia invariata (x 1236–1426, y 368–534).
+- La Roggia: «+N partite» centrato in (1172, 186), «Risposte date: n» in (1330, 96), chip della ricorrenza a (1023, 98) 222×52; niente sotto la card (il chip dei Tre Pioppi è a y 336–380).
+- Airone: nodo a y 690 (era 700), libro in (1330, 752), etichetta a y 800 (bottom ≈ 825, anche da triste); banner della chiamata 262×72 in (1114, 706), notifiche 262×24 a y 752/781/810, conteggio rosso ⌀36 sull'angolo alto a destra del banner; «3 richieste in attesa» in (1130, 762). Le caselle del calendario nascono sul posto (scala + dissolvenza, ogni 4 frame) e i voli veloci degli avatar curvano verso il basso (non toccano «Altri giocatori»).
+- «Controlla sul registro»: pill centrata in (1610, 818), 13 px sotto i bottoni della card dell'Airone.
+
+## v4 — Tempi (offset da T = inizio S5; tutto in `S5_AT`, `PARALLEL_AT`, `buildTimeline`)
+`checkOut` 0.5 · `booked` 2.1 · `airUnavail` 3.4 · `joker4` 4.6 · `confirm` 6.4 · `noticeFlight` 7.4 (avviso a +FLIGHT_S) · `plusFrom` 8.6 · `montageFrom` 9.5 · `exAvatar` 13.7 · `exAsk` 15.5 · `exFly` 17.4 · `landings[0]` 20.0 · `exNoCall` 21.5 · `exMirrorEnd` 22.4 · `othersFrom` 24.0 · `landings[1..7]` 29.6 / 30.8 / 31.8 / 32.6 / 33.25 / 33.75 / 34.15 · `rainFrom/rainTo` 38.7 / 41.7 · `sad` 43.9 · `waitingLabel` 44.1 · `recMsg` 48.6 · `recPropose` 49.9 · `recYes` 51.2 · `recChip` 51.6 · `length` 54.6. Richieste Roggia (partenza del volo): 24.1 (sì, venerdì 8 gen), 28.7 (no, sabato 9), 30.7 (sì, giovedì 14 gen 19:00), 32.9 (in sospeso, martedì 12 gen); tocco ~1.3 s dopo l'arrivo; Airone 26.7, 29.1, 30.2; chiamata: volo 34.5, tocco sul rosso 36.2, fine 38.3. Totale ≈ 139,7 s (S5 54.6 s, S4 ≈ 41 s).
+- Didascalie: ognuna resta almeno ~2 s + 0.04 s a carattere (regola «Ritmo»); `c5a` T+2.6 → `montageFrom`−0.4; `c5m1` da `montageFrom`+0.6 (3.8 s); `c5m2` agganciata a `exAvatar`, `c5m3` da `exAvatar`+5.1 a `othersFrom`; `c5n` da `othersFrom`+0.3 (4.6 s); `c5m4` da `landings[1]`−0.4 a `landings[7]`+0.8; `c5f` da `rainFrom` a `sad`−0.3; `c5c` da `sad`−0.1 a `recMsg`−0.2 (4.6 s); `c5g` da `recMsg`+0.2 a fine S5−0.4.
+- Suoni: `message` 0.25 alle richieste parallele e ai messaggi di S5g, `tap` 0.3 ai tocchi della Roggia e al rifiuto, `vibration` 0.2 alla chiamata all'Airone (la seconda tagliata al rifiuto), **`decline`** (nuovo, «Phone call declined, short two-tone busy beep, clean digital», 0.6 s) a 0.35 al rifiuto; `success` a 0.3; niente `whoosh` sui voli piccoli. Fruscio: pieno (0.32) in S5f, 0.2 in S5g (`recMsg`), poi 0.32 in S6. Musica 0.4 da `montageFrom` a `rainFrom` come prima.
+- Nuovi componenti: `components/Requests.tsx` (`RequestCards`, `RoggiaTags`, `RejectedCall`, `WaDelegation`), `ScenePill` e `MsgCard` esteso (`Overlays.tsx`), `StepTitles` (`StepTitle.tsx`); `FlightDef.small`; `TEXT.requests`, `TEXT.roggiaRec`, `TEXT.tags.{read,ledger,replies,waiting}`, `TEXT.call.rejected`.
+
+---
+
+# (storico) Spec video promo «C'è Campo» v2 + ricorrenza — 1920×1080, 30 fps, ≈81 s (Trello #134/#135)
 
 > Nota: la sezione «Ricorrenza e montaggio» prevale sulle righe v2 precedenti (J2, durata della pioggia, dissolvenza di «+1 partita»).
 > Ritocchi dopo la revisione visiva: testo del chip «Ogni gio · 21:00–22:30 · fino al 31/3»; seconda riga dell'avviso a 15 px; contatore «+N partite» a 18 px; etichette dei nodi bianche sul pannello scuro; chat del telefono allineata su bordi di elemento (nessuna bolla tagliata).
@@ -19,7 +59,7 @@ Sostituisce la v1 (una sola struttura). Sceneggiatura, impaginazione e tempi dec
 - La ricerca chiede a tutte le strutture scelte **in parallelo**, con una verifica **anonima** sul canale del gestore; con la prenotazione automatica prenota il primo «sì» utile (`docs/01-flusso-prenotazione.md` §4–5).
 - Etichette delle card risultato (`web/src/copy/core.ts`, `app.ts`): «Verifica in corso», «Prenotato», «Non disponibile». Righe di avanzamento: «Invio della richiesta alla struttura…», «Messaggio inviato · in attesa di risposta», «Tentativo di chiamata n. {n}».
 - Alla prenotazione le altre opzioni in attesa della stessa ricerca diventano `unavailable` (`server/src/domain/arbitration.ts`): la card della struttura che non ha risposto mostra **«Non disponibile»**, non «Nessuna risposta dalla struttura» (che vale solo per una verifica scaduta dopo le chiamate).
-- Al gestore che non ha risposto **non arriva alcun messaggio**: «Partita persa» è un'etichetta della scena del video, mai disegnata come interfaccia dell'app o della chat.
+- Al gestore che non ha risposto **non arriva alcun messaggio**: «Partita persa» era un'etichetta della scena del video (v4: sostituita da «3 richieste in attesa»), mai disegnata come interfaccia dell'app o della chat.
 - Messaggio di verifica (`check.request` in `server/src/channels/templates.ts`): «Nuova richiesta di prenotazione per <Struttura>.» / «Campo: <formato>» / «Quando: <slot>» / «Hai un campo libero?», bottoni «Sì, libero» e «No, occupato». Lo slot esce da `formatSlot`: «giovedì alle 21:00 (fino alle 22:30)»; il video omette volutamente la data (solo «giovedì alle 21:00 (fino alle 22:30)»).
 - Manifest della PWA (`server/src/app.ts`): `background_color #f6f6ef`, `theme_color #123c2e`. Icona vera: `web/public/icons/icon-512.png`.
 - Le tre richieste partono insieme: nessuna didascalia parla di tempi di attesa.
@@ -33,7 +73,7 @@ Sostituisce la v1 (una sola struttura). Sceneggiatura, impaginazione e tempi dec
 | 03 | Campi dell'Airone | «L'Airone» | Telegram | nessuna risposta | «3 campi · € 65» |
 
 ## A) Sceneggiatura
-Il titolo di ogni passo sta in alto nel pannello di destra, come un eyebrow: «● 01 DICI LA PARTITA», «● 02 IL JOKER CHIEDE AI CAMPI», «● 03 IL JOKER CHIAMA», «● 04 IL PRIMO SÌ VINCE».
+Il titolo di ogni passo sta in alto nel pannello di destra, come un eyebrow: «● 01 DICI LA PARTITA», «● 02 IL JOKER CHIEDE AI CAMPI», «● 03 IL JOKER CHIAMA», «● 04 IL PRIMO SÌ VINCE» (sostituito dalla v4: 03 I GESTORI RISPONDONO, 04 IL GESTORE DELEGA, 05 I GIOVEDÌ DOPO).
 
 ### S1 — Apertura
 - Logo «C'è Campo».
@@ -61,7 +101,7 @@ Il titolo di ogni passo sta in alto nel pannello di destra, come un eyebrow: «�
 - Didascalia 1: «Scrivi al Joker / quando e come vuoi giocare.»
 - Didascalia 2: «Lui propone i campi: controlli e dai il via.»
 
-### S3 — Tre richieste insieme — «● 02 IL JOKER CHIEDE AI CAMPI»
+### S3 — Tre richieste insieme — «● 02 IL JOKER CHIEDE AI CAMPI» (didascalie e «Letto»/«Controlla sul registro»: v4)
 Telefono:
 - Tre card risultato vere, in ordine di preferenza: nome della struttura, «Calcetto 5», eyebrow «Verifica in corso», riga «Invio della richiesta alla struttura…» con la barra.
 - All'arrivo dei voli: Tre Pioppi «Tentativo di chiamata n. 1»; La Roggia e L'Airone «Messaggio inviato · in attesa di risposta».
@@ -98,7 +138,7 @@ Didascalie:
 - Le didascalie delle battute hanno l'etichetta di chi parla: «IL JOKER» o «GESTORE».
 - Al telefono il Joker ringrazia e saluta soltanto: la prenotazione si conferma in chat.
 
-### S5 — Il primo sì vince — «● 04 IL PRIMO SÌ VINCE»
+### S5 — Il primo sì vince — «● 04 IL PRIMO SÌ VINCE» (sostituito dalla v4: niente festa al primo sì, niente «Partita persa», niente «chi risponde per primo»)
 Telefono:
 - La card dei Tre Pioppi diventa «Prenotato», con «Campo B» e «€ 60».
 - Sei frame dopo la card dell'Airone diventa «Non disponibile».
@@ -374,7 +414,7 @@ Didascalie di S5: +0.3–4.2, +4.4–7.0, +7.2–11.5. La scena sfuma negli ulti
 | message (nuovo) | "Soft two-note chat message notification ding, gentle, clean, short" | 0.5 s | 18.15 e 18.28 |
 | tap (nuovo) | "Single soft touchscreen tap click, dry, very short" | 0.5 s | 4.4 (icona), 13.5 (bottone del riepilogo), 19.8 (bottone su WhatsApp) |
 | coins (nuovo) | "Handful of coins falling and jingling on a table, bright, light, short cascade, clean" | 1.8 s | T+4.5 |
-| wah (nuovo) | "Short soft sad trombone, two descending wah-wah notes, muted brass, gentle, comedic but not harsh" | 1.2 s | T+7.3 |
+| wah (nuovo; rimosso nella v4, file cancellato) | "Short soft sad trombone, two descending wah-wah notes, muted brass, gentle, comedic but not harsh" | 1.2 s | T+7.3 |
 | pages (nuovo) | "Turning pages of an old paper ledger book, slow dry page flips about one per second, quiet room, close mic, no music, seamless loop" | 6 s, in loop | da 19.0 alla fine del video |
 
 - Volume degli effetti 0.35–0.5, sempre sotto le voci; «wah» a 0.3; «pages» segue la sua tabella.
@@ -458,7 +498,7 @@ Ordine: M0, J1a, J1b, M1, **M1b, J1c, M1c, J2 (testo nuovo)**, M2 (invariata).
 - Stato «salvata», all'inizio di J2 (non a M1c: prima il Joker conferma): fondo lime, bordo pieno, il glifo diventa «✓» `#123c2e`, pop a 1.08 in 8 frame, suono `pop`.
 - Il chip **resta in S5** fino alla fine della pioggia: è il motivo per cui le prenotazioni arrivano da sole. Sfuma con il contatore.
 
-## 2) S5 — montaggio «I giovedì dopo»
+## 2) S5 — montaggio «I giovedì dopo» (la parte su pioggia, tristezza dell'Airone, contatore «+1» al primo sì e «Partita persa» è sostituita dalla v4; calendario e prenotazioni accelerate restano)
 
 S5 si divide in tre tempi: il primo sì (come nella v2, senza pioggia), il montaggio, la pioggia; poi il gestore dell'Airone.
 
@@ -527,7 +567,7 @@ S5 si divide in tre tempi: il primo sì (come nella v2, senza pioggia), il monta
 - Goccia di sudore ogni 1.2 s da T+7.2 a T+15.2.
 - La sconfitta slitta dopo la pioggia: card del messaggio spenta a T+15.2, viso triste a T+15.3 (giri di pagina a 1.3 s), «Partita persa» a T+15.6. L'etichetta resta al singolare: lui ha perso la partita di questa ricerca.
 
-## 3) Didascalie e tempi
+## 3) Didascalie e tempi (sostituito dalla v4)
 
 **Didascalie di S5**
 
@@ -609,7 +649,7 @@ S5 si divide in tre tempi: il primo sì (come nella v2, senza pioggia), il monta
 Sostituisce il «montaggio» dove in conflitto. Durata: S5 26,3 s; stato vuoto +2,0 s (`EMPTY_HOLD`); voci nuove piu lunghe (S4 ≈ 38 s): totale ≈ 92,8 s prima della revisione dei ritmi.
 
 - **Calendario** (`components/Calendar.tsx`): griglia 3x3 (caselle 108x54, x 1436/1556/1676, y 390/452/514) sotto il chip della ricorrenza, che resta fino alla fine di S5. Prima casella «questo gio» (già prenotata: nasce dalla card dell'avviso, che si restringe); poi gio 7 gen … gio 25 feb «Disponibile». Prenotato = verde pieno `#3a6745` (scostamento voluto dall'app, per leggersi da lontano). Il mazzo degli avvisi non c'è più.
-- **Prima prenotazione spiegata** (T+8.6 → 13.9, chiavi `exAvatar/exAsk/exFly/exCheck/exNotice/exMirrorEnd` in `S5_AT`): avatar, fumetto «Calcetto gio 7 gen alle 21?», pillola «gio 7 gen?» al Joker, casella specchio sopra il Joker (stessa della casella 1, cambia stato nello stesso frame, anello lime sulla casella 1), pillola «Senza chiamare» (nessuna chiamata), risposta «✓ Prenotato» all'avatar e avviso a Tre Pioppi.
+- **Prima prenotazione spiegata** (T+8.6 → 13.9, chiavi `exAvatar/exAsk/exFly/exCheck/exNotice/exMirrorEnd` in `S5_AT`): avatar, fumetto «Calcetto gio 7 gen alle 21?», pillola «gio 7 gen?» al Joker, casella specchio sopra il Joker (stessa della casella 1, cambia stato nello stesso frame, anello lime sulla casella 1), pillola «Senza chiedere» (v4; prima «Senza chiamare»), risposta «✓ Prenotato» all'avatar e avviso a Tre Pioppi.
 - **Le altre sette**: stesso schema accelerato; ogni volo porta la data, l'arrivo riempie la casella, `booking`, contatore, bollino «✓» sull'avatar. Contatore: `montage.counts` = [exNotice, L2..L8].
 - **Didascalie**: `c5m1`–`c5m4` (testi in `script.ts`), `c0` per lo stato vuoto.
 - **Tempi legati a chiavi**: `pagesVolume` usa `S5_AT.sad + 1.2`; Overlays/S5 usano `S5_AT.smile/plusFrom/montageFrom`; il chip finisce a S5.to.
@@ -617,7 +657,7 @@ Sostituisce il «montaggio» dove in conflitto. Durata: S5 26,3 s; stato vuoto +
 - **Barre «Verifica in corso»**: guidate dal frame (`contact-slide` 1.9 s, `cubic-bezier(.42,0,.58,1)`, sfasamenti 0/0.45/1.1 s). Regola scritta con la classe vera importata da `ResultCard.module.css` (tag `<style>` in `SearchCard`), non piu con il selettore a sottostringa. Verificato con due fotogrammi a 0,5 s (frame 609 e 624): posizioni diverse e diverse tra le tre card.
 - **Voci**: modello `eleven_v4_turbo` (accettato dall'API TTS), Joker stability 0.35 / style 0.3, gestore stability 0.4 / style 0.3; testi parlati piu colloquiali (J1b «Senti, hai un campo… ventuno… fino alle ventidue e trenta?», J1c «Allora: …»). Tre varianti di J1b e J1c in `public/voice/takes/` (fuori da git): la 1 e quella in uso.
 
-## Ritmo (SPEC «Ritmo», Trello #135)
+## Ritmo (SPEC «Ritmo», Trello #135; i tempi di S3/S5 sono ora quelli della v4)
 
 Regola: una cosa alla volta; tempi tutti in chiavi (`EMPTY_HOLD`, `launch`, `chat`, `s3`, `S5_AT`, `GAPS`, `DOTS_S`). Le didascalie c0, c5b e c5m1 restano intere: slittano di 2.4 s (da `S2.from`), 1.6 s (da `montageFrom`, `plusFrom` +0.6) e 2.0 s (da `exAvatar`).
 - Stato vuoto da solo 6.9 s, c0 7.7-11.3; digitazione 12 car/s (2.5 frame) derivata da `typeFrom/typeTo`; puntini 1.1 s; S3 con vibrazioni ogni 1.2 s e squillo a 3 cue; S4 con pause 0.4-0.7 s e didascalie con la regola R10 (da `start` a `min(max(end+0.25, start+1.2), inizio successiva - 0.1)`); chip a J1c+1.2 s, salvataggio a J2+0.4 s; «Senza chiamare» su `exNoCall`; avatar «✓ Prenotato» di ritorno con arco verso il basso (non attraversa «Tu»).
