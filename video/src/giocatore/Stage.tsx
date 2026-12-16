@@ -1,6 +1,6 @@
 import React from "react";
 import { C, FONT } from "../theme";
-import { FPS, clamp, mix, ramp } from "../anim";
+import { FPS, clamp, easeInOut, easeOut, mix, ramp } from "../anim";
 import { FlightDef } from "../script-common";
 
 type NodeId = "player" | "joker" | "mWa" | "mCall" | "mTg";
@@ -12,7 +12,9 @@ import { SpeakingBars } from "../components/SpeakingBars";
 import { PhoneFrame } from "../components/Phone";
 import { ScenePill } from "../components/Overlays";
 import { CallPill, PhoneMorph } from "./Call";
-import { PhoneScreen } from "../app-ui/PhoneScreen";
+import { PhoneScreen, SCREEN_W } from "../app-ui/PhoneScreen";
+import { ChannelsScreen } from "../app-ui/ChannelsScreen";
+import { WaChat } from "./WaChat";
 
 const ordered: NodeId[] = ["player", "joker", "mWa", "mCall", "mTg"];
 const managers: NodeId[] = ["mWa", "mCall", "mTg"];
@@ -25,7 +27,7 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
   const T = tl.T;
   // dissolvenza in/out con scorrimento di 40 px
   const fin = clamp((t - tl.S1b.from) / (12 / FPS));
-  const fout = clamp((tl.S5.to - t) / (12 / FPS));
+  const fout = clamp((tl.stageTo - t) / (12 / FPS));
   const slide = 40 * (1 - fin) - 40 * (1 - fout);
   const dark = ramp(t, tl.S4.from, tl.S4.from + 0.4) * (1 - ramp(t, T, T + 0.4));
   const panelBg = mix(C.panel, C.primary, dark);
@@ -56,7 +58,20 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
   return (
     <div style={{ position: "absolute", inset: 0, opacity: fin * fout, transform: `translateY(${slide}px)` }}>
       <PhoneFrame>
-        <PhoneScreen t={t} tl={tl} typed={typed} />
+        {/* app (chat) -> Canali (S5w) -> chat WhatsApp: tre strati, i due nuovi montati solo quando servono */}
+        <div style={{ position: "absolute", inset: 0, opacity: 1 - clamp((t - tl.wa.channelsIn) / tl.wa.fade) }}>
+          <PhoneScreen t={t} tl={tl} typed={typed} />
+        </div>
+        {t >= tl.wa.channelsIn - tl.wa.mountLead && t < tl.wa.toChat + tl.wa.channelsTail && (
+          <div style={{ position: "absolute", inset: 0, opacity: clamp((t - tl.wa.channelsIn) / tl.wa.fade), transform: `translateX(${-SCREEN_W * easeInOut(clamp((t - tl.wa.toChat) / tl.wa.fade))}px)` }}>
+            <ChannelsScreen t={t} tl={tl} />
+          </div>
+        )}
+        {t >= tl.wa.toChat - tl.wa.mountLead && (
+          <div style={{ position: "absolute", inset: 0, transform: `translateX(${SCREEN_W * (1 - easeInOut(clamp((t - tl.wa.toChat) / tl.wa.fade)))}px)` }}>
+            <WaChat t={t} tl={tl} />
+          </div>
+        )}
       </PhoneFrame>
       <div style={{ position: "absolute", left: 680, top: 50, width: 1144, height: 800, borderRadius: 40, background: panelBg }} />
       <div style={{ opacity: nodesO }}>
@@ -102,6 +117,12 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
                       <PhoneMorph t={t} frame={frame} tl={tl} size={n.r * 2} mood="neutral" />
                     </div>
                   )}
+                  {id === "player" && t >= tl.wa.badge && (
+                    // in alto a sinistra del disco: i voli arrivano da destra e non passano sul badge
+                    <div style={{ position: "absolute", left: n.r - 106, top: n.r, opacity: easeOut(clamp((t - tl.wa.badge) / (8 / FPS))), transform: `scale(${0.6 + 0.4 * easeOut(clamp((t - tl.wa.badge) / (8 / FPS)))})`, transformOrigin: `53px -53px` }}>
+                      <ChannelBadge kind="wa" ring={panelBg} />
+                    </div>
+                  )}
                   {isMgr && (
                     <div style={{ position: "absolute", left: n.r, top: n.r }}>
                       <ChannelBadge kind={id === "mWa" ? "wa" : id === "mTg" ? "tg" : "call"} ring={panelBg} />
@@ -124,7 +145,7 @@ export const Stage: React.FC<{ frame: number; tl: Timeline }> = ({ frame, tl }) 
         {/* stati di scena: «Richiesta ricevuta» alla Roggia e all'Airone, poi «Occupato» (Roggia); quella dell'Airone sfuma a ricerca chiusa */}
         <div style={{ opacity: 1 - 0.65 * dimK }}>
           <ScenePill t={t} at={tl.s3.arrive} until={tl.s3.tapNo} text={TEXT.pills.received} x={PILL_X} y={NODE.mWa.y} />
-          <ScenePill t={t} at={tl.s3.tapNo} text={TEXT.pills.busy} x={PILL_X} y={NODE.mWa.y} />
+          <ScenePill t={t} at={tl.s3.tapNo} until={tl.W} text={TEXT.pills.busy} x={PILL_X} y={NODE.mWa.y} />
           <ScenePill t={t} at={tl.s3.arrive} until={T + S5_AT.checkOut} text={TEXT.pills.received} x={PILL_X} y={NODE.mTg.y} />
         </div>
 

@@ -50,14 +50,14 @@ export const TEXT = {
   notif: {
     structure: "Polisportiva Tre Pioppi · Campo B",
     rows: [
-      { badge: "07 GEN", sub: "7 gennaio · 21:00–22:30" },
-      { badge: "14 GEN", sub: "14 gennaio · 21:00–22:30" },
-      { badge: "21 GEN", sub: "21 gennaio · 21:00–22:30" },
-      { badge: "28 GEN", sub: "28 gennaio · 21:00–22:30" },
-      { badge: "04 FEB", sub: "4 febbraio · 21:00–22:30" },
-      { badge: "11 FEB", sub: "11 febbraio · 21:00–22:30" },
-      { badge: "18 FEB", sub: "18 febbraio · 21:00–22:30" },
-      { badge: "25 FEB", sub: "25 febbraio · 21:00–22:30" },
+      { badge: "07 GEN", sub: "Luca Ferrari · 7 gennaio · 21:00–22:30" },
+      { badge: "14 GEN", sub: "Giulia Marchetti · 14 gennaio · 21:00–22:30" },
+      { badge: "21 GEN", sub: "Andrea Colombo · 21 gennaio · 21:00–22:30" },
+      { badge: "28 GEN", sub: "Sara Rinaldi · 28 gennaio · 21:00–22:30" },
+      { badge: "04 FEB", sub: "Matteo Gallo · 4 febbraio · 21:00–22:30" },
+      { badge: "11 FEB", sub: "Elena Fontana · 11 febbraio · 21:00–22:30" },
+      { badge: "18 FEB", sub: "Davide Moretti · 18 febbraio · 21:00–22:30" },
+      { badge: "25 FEB", sub: "Chiara Lombardi · 25 febbraio · 21:00–22:30" },
     ],
     /** Righe che entrano intere nello schermo (le ultime). */
     fit: 3,

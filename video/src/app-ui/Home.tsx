@@ -49,6 +49,20 @@ const Placeholder: React.FC<{ i: number; x: number; y: number; label?: boolean }
   </>
 );
 
+/** Barra di stato del telefono (orologio, segnale, batteria) in coordinate dello schermo 452 px. */
+export const StatusBar: React.FC<{ clock: string; color: string }> = ({ clock, color }) => (
+  <>
+    <div style={{ position: "absolute", left: 32, top: 22, fontFamily: FONT, fontWeight: 700, fontSize: 16, color }}>{clock}</div>
+    <svg width="64" height="14" viewBox="0 0 64 14" style={{ position: "absolute", right: 30, top: 24 }}>
+      {[0, 1, 2, 3].map((i) => (
+        <rect key={i} x={i * 7} y={10 - i * 3} width="4" height={4 + i * 3} rx="1" fill={color} />
+      ))}
+      <rect x="36" y="1" width="24" height="12" rx="3" fill="none" stroke={color} strokeWidth="1.5" />
+      <rect x="38" y="3" width="17" height="8" rx="1.5" fill={color} />
+    </svg>
+  </>
+);
+
 /** Home: barra di stato, griglia 4x3 con 11 segnaposto e l'icona vera di C'è Campo, dock. `press`: scala dell'icona (tocco). */
 export const HomeScreen: React.FC<{ press: number; tap: number }> = ({ press, tap }) => {
   const cells: React.ReactNode[] = [];
@@ -70,14 +84,7 @@ export const HomeScreen: React.FC<{ press: number; tap: number }> = ({ press, ta
   }
   return (
     <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg, #dfe6d3, #c9d4bb)" }}>
-      <div style={{ position: "absolute", left: 32, top: 22, fontFamily: FONT, fontWeight: 700, fontSize: 16, color: C.text }}>{TEXT.phone.clock}</div>
-      <svg width="64" height="14" viewBox="0 0 64 14" style={{ position: "absolute", right: 30, top: 24 }}>
-        {[0, 1, 2, 3].map((i) => (
-          <rect key={i} x={i * 7} y={10 - i * 3} width="4" height={4 + i * 3} rx="1" fill={C.text} />
-        ))}
-        <rect x="36" y="1" width="24" height="12" rx="3" fill="none" stroke={C.text} strokeWidth="1.5" />
-        <rect x="38" y="3" width="17" height="8" rx="1.5" fill={C.text} />
-      </svg>
+      <StatusBar clock={TEXT.phone.clock} color={C.text} />
       {cells}
       <div style={{ position: "absolute", left: 28, top: 952 - 30 - 108, width: 396, height: 108, borderRadius: 32, background: "rgba(255,255,255,0.55)" }} />
       {[0, 1, 2, 3].map((i) => (

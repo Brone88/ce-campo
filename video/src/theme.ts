@@ -24,3 +24,6 @@ export const C = {
 export const FONT = "Arial, Helvetica, sans-serif";
 
 export const R = { bubble: 28, bubbleTail: 7, card: 28, chip: 20 } as const;
+
+/** Colori della chat in stile WhatsApp (S5w del video giocatore): toni verdi, nessun marchio. */
+export const WA = { header: "#0f6b5c", headerSub: "#cfe6dd", wall: "#ece5dd", inBubble: "#ffffff", outBubble: "#d9fdd3", text: "#15352b", meta: "#6b7a72", tick: "#4fa3d1", chip: "#dde6dc", send: "#1f8f6b", field: "#ffffff", hint: "#8a958d" } as const;

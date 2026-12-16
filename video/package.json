@@ -7,7 +7,7 @@
     "studio": "remotion studio src/index.ts",
     "tts": "tsx --env-file=../.env.tools scripts/tts.ts",
     "sfx": "tsx --env-file=../.env.tools scripts/sfx.ts",
-    "still": "remotion still src/index.ts PromoGiocatore out/poster.jpg --frame=1700 --jpeg-quality=85",
+    "still": "remotion still src/index.ts PromoGiocatore out/poster.jpg --frame=1740 --jpeg-quality=85",
     "render": "remotion render src/index.ts PromoGiocatore out/cecampo-promo.mp4 --codec=h264 --crf=23",
     "render:gestore": "remotion render src/index.ts PromoGestore out/cecampo-gestori.mp4 --codec=h264 --crf=23 --pixel-format=yuv420p --color-space=bt709",
     "still:gestore": "remotion still src/index.ts PromoGestore out/cecampo-gestori.jpg --frame=2671 --jpeg-quality=85"
