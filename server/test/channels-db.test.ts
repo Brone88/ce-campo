@@ -1375,7 +1375,7 @@ describe.skipIf(!url)("channels with a real database", () => {
       afterEach(() => M.installScheduler({ async scheduleVoiceHangup() {} }));
 
       it("onAnswered of an outbound call schedules the max duration of its call_mode", async () => {
-        for (const [kind, ms] of [["booking.notice", 150_000], ["check.fallback_call", 170_000]] as const) {
+        for (const [kind, ms] of [["booking.notice", 330_000], ["check.fallback_call", 330_000]] as const /* chiamate con il gestore: 330 s (Trello #136, D63) */) {
           hangups.length = 0;
           const { phone, row } = await setup(kind, { allDay: true });
           await M.dispatcher.processRow(row);

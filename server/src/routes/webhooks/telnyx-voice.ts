@@ -17,26 +17,23 @@ import { and, eq, isNotNull } from "drizzle-orm";
 import { env } from "../../config/env";
 import { db, schema } from "../../db/client";
 import { claimEvent } from "../../channels/events";
-import { bookingNoticeFor } from "../../channels/booking-notice";
-import { requestBookingNotice } from "../../domain/arbitration";
 import { ensureOperationFor, operationOfCall } from "../../channels/call-ops";
 import { normalizePhone } from "../../channels/phone";
 import { bearerMatches } from "../../channels/secrets";
 import { verifyTelnyxRequest } from "../../channels/telnyx-signature";
 import { CONFIRM_GRACE_MS, extendHangupGrace, HANGUP_GRACE_MS, maxCallMs, scheduleHangup } from "../../channels/voice-hangup";
-import { flagOf, pendingOverwriteFor, VOICE_OVERWRITE } from "../../channels/voice-overwrite";
+import { flagOf } from "../../channels/voice-overwrite";
 import { identifyGestoreCaller } from "../../channels/voice-identity";
 import { clearActiveCall, getCallToken, getVoiceContext, markActiveCall, setVoiceContext, storeCallResult, updateCallResult } from "../../channels/voice-context";
 import { maintenanceCopy, planCopy } from "../../agent/copy";
 import { gestoreServiceExpired } from "../../domain/plans";
 import { domainCommands } from "../../domain/commands";
 import { isMaintenance } from "../../domain/maintenance";
-import { checkPoolOf, HHMM, intervalOf, matchByName, pad, registerAssistantTools, resolveNamedField } from "./telnyx-tools";
-import { previewCheckNo } from "../../domain/answer";
-import { freeIsFull, recordCheckAlternative, resolveFreeInterval, type AlternativeResult } from "../../domain/checkAlternative";
-import { liveCandidates } from "../../domain/slots";
+import { matchByName, registerAssistantTools } from "./telnyx-tools";
+import { answerCheckCore, ask, AVAILABILITY, hasFreeParams, resolveFree, freeSentence, UNCLEAR_FREE, type CheckAnswerDone } from "./voice-check-answer";
+import { HHMM } from "../../domain/time";
+import { recordCheckAlternative } from "../../domain/checkAlternative";
 import { prepareAssistantVariables } from "../../channels/voice-variables";
-import { formatLabel } from "../../channels/templates";
 export { prepareAssistantVariables };
 import { runInOperation, type OperationContext } from "../../metering";
 import { endVoiceSession, ensureVoiceSession, markVoiceBlocked, openOutboundSession, scheduleVoiceCounts, voiceSessionIdOf } from "../../agent/sessions";
@@ -223,7 +220,7 @@ export async function onAnswered(p: CallPayload): Promise<void> {
   }
   // durata massima per modalità (copre anche l'avviso «tutto ok», che non chiama tool): pianificata subito, in
   // parallelo all'avvio, così vale anche se l'avvio fallisce
-  const maxDuration = scheduleHangup(callId, "max_duration", maxCallMs(ctx?.variables?.call_mode, ctx?.kind ?? kindOfCall(p)), ctx?.peerPhone);
+  const maxDuration = scheduleHangup(callId, "max_duration", maxCallMs(ctx?.variables?.call_mode, ctx?.kind ?? kindOfCall(p), ctx?.variables?.callee_role), ctx?.peerPhone);
   const op = await ensureOperationFor({ outboxId, channel: "voice", actorRole: "system" });
   /** Chiusura nostra: l'esito resta «senza risposta», così la verifica può ripartire. */
   const abort = async (why: string, e: unknown) => {
@@ -410,90 +407,6 @@ telnyxAssistantRouter.post("/init", express.raw({ type: "application/json", limi
 
 registerAssistantTools(telnyxAssistantRouter);
 
-const AVAILABILITY = ["available", "unavailable", "unknown"] as const;
-
-/* ───────────── «No» con un altro orario libero (Trello #99) ───────────── */
-
-const FREE_COPY = {
-  field: (options: string[], from: string, to: string) => `Su quale campo è libero dalle ${from} alle ${to}? ${options.join(", ")}, oppure tutti?`,
-  halfHour: "Gli orari vanno all'ora esatta o alla mezza. Da che ora a che ora è libero?",
-  unclear: "Non ho capito l'orario. Da che ora a che ora è libero?",
-  overlapBusy: "L'orario libero si sovrappone a quello occupato. Da che ora a che ora è libero?",
-  covers: (from: string, to: string, reqFrom: string, reqTo: string) => `Dalle ${from} alle ${to} comprende l'orario che ti ho chiesto. Allora dalle ${reqFrom} alle ${reqTo} è libero, sì o no?`,
-};
-const ask = (message: string, options?: string[]) => ({ ok: false, needs_clarification: true, message, ...(options ? { options } : {}) });
-
-interface FreeResolved {
-  fieldIds: string[];
-  /** The names said back to the gestore; "all" for every field of the format. */
-  fields: string[] | "all";
-  from: Date;
-  to: Date;
-  fromText: string;
-  toText: string;
-  footballType: number;
-}
-
-/**
- * Whether the call carries a free interval. A field name or «tutti i campi» WITHOUT the times is ignored (treated as no free
- * slot: the field name goes nowhere), never answered with a request for times the gestore did not give.
- */
-const hasFreeParams = (i: Record<string, unknown>) => [i.free_from, i.free_to].some((v) => v != null && v !== "");
-
-/**
- * The free interval of a «no» (Trello #99) turned into what `answerCheck` needs, or the clarification to read out.
- * The interval is on the check's day in the structure's timezone and must not touch the busy interval or cover the requested slot.
- */
-async function resolveFree(checkId: string, input: Record<string, unknown>, busy?: { from: Date; to: Date }): Promise<{ free: FreeResolved } | { reply: Record<string, unknown> }> {
-  const [chk] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, checkId));
-  const [st] = chk ? await db.select({ tz: schema.structures.timezone }).from(schema.structures).where(eq(schema.structures.id, chk.structureId)) : [];
-  if (!chk || !st) return { reply: ask(FREE_COPY.unclear) };
-  const { free_from: ff, free_to: ft } = input;
-  const given = (v: unknown): v is string => typeof v === "string" && v !== "";
-  if (!given(ff) || !given(ft) || !HHMM.test(ff) || !HHMM.test(ft)) return { reply: ask(FREE_COPY.unclear) };
-  const iv = resolveFreeInterval({ check: chk, tz: st.tz, fromText: ff, toText: ft, busy });
-  if (!iv.ok) {
-    if (iv.code === "half_hour") return { reply: ask(FREE_COPY.halfHour) };
-    if (iv.code === "overlaps_busy") return { reply: ask(FREE_COPY.overlapBusy) };
-    if (iv.code === "covers_slot") {
-      const hm = new Intl.DateTimeFormat("it-IT", { timeZone: st.tz, hour: "2-digit", minute: "2-digit" });
-      return { reply: ask(FREE_COPY.covers(pad(ff), pad(ft), hm.format(chk.startAt), hm.format(chk.endAt))) };
-    }
-    return { reply: ask(FREE_COPY.unclear) };
-  }
-  const { fromText, toText } = iv;
-  const active = await db
-    .select({ id: schema.fields.id, name: schema.fields.name, footballType: schema.fields.footballType })
-    .from(schema.fields)
-    .where(and(eq(schema.fields.structureId, chk.structureId), eq(schema.fields.status, "active")));
-  const sameFormat = active.filter((f) => f.footballType === chk.footballType);
-  const common = { from: iv.from, to: iv.to, fromText, toText, footballType: chk.footballType };
-  if (flagOf(input.free_all_fields) === true) {
-    if (sameFormat.length > 0) return { free: { ...common, fieldIds: sameFormat.map((f) => f.id), fields: "all" } };
-  } else if (given(input.free_field_name)) {
-    const r = await resolveNamedField(chk.structureId, active.map((f) => ({ fieldId: f.id, name: f.name })), input.free_field_name);
-    if (r.hit) return { free: { ...common, fieldIds: [r.hit.fieldId], fields: [r.hit.name] } };
-  } else if (sameFormat.length === 1) {
-    return { free: { ...common, fieldIds: [sameFormat[0]!.id], fields: [sameFormat[0]!.name] } };
-  }
-  const options = [...sameFormat.map((f) => f.name), "tutti"];
-  return { reply: ask(FREE_COPY.field(options.slice(0, -1), fromText, toText), options) };
-}
-
-/** What the gestore hears about the interval (without «Risposta registrata.»), and what is kept in the call result. */
-async function freeSentence(free: FreeResolved, alt: AlternativeResult | undefined): Promise<{ sentence: string; stored: { fields: string[] | "all"; from: string; to: string; opened: boolean } }> {
-  const opened = alt?.opened ?? [];
-  const stored = { fields: free.fields, from: free.fromText, to: free.toText, opened: opened.length > 0 };
-  const what = free.fields === "all" ? "disponibili tutti i campi da " + (formatLabel({ footballType: free.footballType }) ?? "calcio") : "disponibile il " + free.fields[0];
-  if (opened.length === 0) return { sentence: `Dalle ${free.fromText} alle ${free.toText} non c'era nulla da segnare disponibile.`, stored };
-  // «tranne gli orari già occupati» only when bookings, busy times or closures cut the interval: what the opening hours and the clock leave out is not
-  const full = await freeIsFull(free.fieldIds, free.from, free.to, opened);
-  return { sentence: `Ho segnato ${what} dalle ${free.fromText} alle ${free.toText}${full ? "" : ", tranne gli orari già occupati"}.`, stored };
-}
-
-const clarifyField = (res: express.Response, options: string[]) =>
-  res.json({ ok: false, needs_clarification: true, message: `Quale campo è libero? ${options.join(", ")}.`, options });
-
 telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ type: "application/json", limit: "64kb" }), async (req, res) => {
   if (!bearerMatches(req.get("authorization"), env.TELNYX_TOOLS_SECRET)) return res.sendStatus(401);
   const token = req.get("x-call-token");
@@ -563,7 +476,7 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
           );
           if (out.status === "rejected" && out.reason === "invalid_free_interval") {
             await extendHangupGrace(call.callControlId, CONFIRM_GRACE_MS);
-            return res.json(ask(FREE_COPY.unclear));
+            return res.json(ask(UNCLEAR_FREE));
           }
           if (out.status === "applied") {
             const f = await freeSentence(r.free, out.alternative);
@@ -594,124 +507,32 @@ telnyxAssistantRouter.post("/tools/record-structure-response", express.raw({ typ
   let answerTail: string | undefined;
   let intervalIgnored = false;
   // the free interval of the «no» (Trello #99), as recorded in the call result
-  let freeStored: Awaited<ReturnType<typeof freeSentence>>["stored"] | undefined;
+  let freeStored: CheckAnswerDone["freeStored"];
   let freeMessage: string | undefined;
   // the «sì» booked the slot and no notice call follows: the answer to the call says so
   let bookedMessage: string | undefined;
-  // Chiamata di verifica: la risposta passa dallo stesso servizio di dominio delle API.
+  // Chiamata di verifica: la risposta passa dallo stesso servizio di dominio delle API (nucleo condiviso con answer-pending-check).
   if (call.outboxId && availability !== "unknown") {
     try {
       const [row] = await db.select({ payload: schema.notificationsOutbox.payload }).from(schema.notificationsOutbox).where(eq(schema.notificationsOutbox.id, call.outboxId)).limit(1);
       const checkId = (row?.payload as { checkId?: string } | null)?.checkId;
       if (checkId) {
-        // a «sì» on a structure with several wanted fields of the format needs the field: resolved here, BEFORE
-        // answerCheck. An unclear name still records the bare yes (the check waits for the field), then asks again
-        // WITHOUT storing the call result, so the retry with the name is not blocked
-        let fieldId: string | undefined;
-        let clarify: string[] | undefined;
-        if (availability === "available") {
-          const open = await checkPoolOf(checkId);
-          if (open) {
-            const r = await resolveNamedField(open.check.structureId, open.pool, typeof field_name === "string" ? field_name : undefined);
-            if (r.hit) recordedField = r.hit.name;
-            if (open.pool.length >= 2) {
-              // a real field nobody asked about: ask again BEFORE anything is recorded
-              if (r.outsider) return clarifyField(res, open.pool.map((p) => p.name));
-              if (r.hit) fieldId = r.hit.fieldId;
-              else clarify = open.pool.map((p) => p.name);
-            } else if (open.pool.length === 1) {
-              // nothing is recorded as free for a wanted field the gestore did not name
-              if (r.named.length > 0 && !r.hit) return clarifyField(res, [open.pool[0]!.name]);
-              recordedField = open.pool[0]!.name;
-              if (open.check.yesAt) fieldId = open.pool[0]!.fieldId;
-            }
-          }
-        }
         const op = await ensureOperationFor({ outboxId: call.outboxId, channel: "voice", actorRole: "system" });
-        // «no, occupato» con l'intervallo (Trello #103): solo con `unavailable`, nel giorno della verifica e nel fuso della struttura
-        let busy: { from: Date; to: Date } | undefined;
-        if (availability === "unavailable" && typeof busy_from === "string" && busy_from && typeof busy_to === "string" && busy_to) {
-          const [chk] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, checkId));
-          const [st] = chk ? await db.select({ tz: schema.structures.timezone }).from(schema.structures).where(eq(schema.structures.id, chk.structureId)) : [];
-          const iv = chk && st ? intervalOf(new Intl.DateTimeFormat("en-CA", { timeZone: st.tz }).format(chk.startAt), pad(busy_from), pad(busy_to), st.tz) : null;
-          if (!iv) return res.json({ ok: false, needs_clarification: true, message: VOICE_OVERWRITE.badInterval });
-          busy = { from: iv.start, to: iv.end };
-          // piu di un campo ancora in gioco: vale solo lo slot della verifica (come in chat)
-          if (chk && (await liveCandidates(db as never, chk)).length > 1) intervalIgnored = true;
-        }
-        // a free interval said with the «no» (Trello #99): resolved before anything is written
-        let free: FreeResolved | undefined;
-        if (availability === "unavailable" && hasFreeParams(input)) {
-          const r = await resolveFree(checkId, input, busy);
-          if ("reply" in r) return res.json(r.reply);
-          free = r.free;
-        }
-        const noKey = `chk:${checkId}${busy ? `:${busy.from.toISOString()}:${busy.to.toISOString()}` : ""}${free ? `:free:${free.from.toISOString()}:${free.to.toISOString()}:${[...free.fieldIds].sort().join(",")}` : ""}`;
-        const pending = availability === "unavailable" && (confirmFlag || skipFlag) ? pendingOverwriteFor(await getVoiceContext(call.callControlId), noKey) : null;
-        // la conferma («sì», confirm true) puo' non ripetere motivo e nota: valgono quelli della domanda
-        const noReason = voiceReason ?? pending?.reason ?? (free ? ("other" as const) : undefined);
-        const noNote = voiceReason ? voiceNote : (pending?.note ?? "");
-        const answerNo = (token?: string, skip = false) =>
-          runInOperation(op, () =>
-            domainCommands.answerCheck({
-              checkId,
-              answer: availability === "available" ? "yes" : "no",
-              ...(fieldId ? { fieldId } : {}),
-              ...(busy ? { busyFrom: busy.from, busyTo: busy.to } : {}),
-              ...(availability === "unavailable" && noReason ? { reason: noReason, ...(noNote ? { note: noNote } : {}) } : {}),
-              ...(free ? { freeSlot: { fieldIds: free.fieldIds, from: free.from, to: free.to } } : {}),
-              ...(availability === "unavailable" ? { requirePreview: true, ...(token ? { previewToken: token, skipBooked: skip } : {}) } : {}),
-              actor: { userId: null, role: "system", channel: "voice" },
-              // a retraction after a bare «sì» in the same call is a different command than the «sì»
-              idempotencyKey: availability === "available" ? `voice:${call.callControlId}` : `voice:${call.callControlId}:no`,
-            }),
-          );
-        let result = await answerNo(pending?.token, skipFlag);
-        // l'intervallo non tocca lo slot della verifica
-        if (result.status === "rejected" && result.reason === "invalid_interval") return res.json({ ok: false, needs_clarification: true, message: VOICE_OVERWRITE.badInterval });
-        if (result.status === "rejected" && result.reason === "invalid_free_interval") return res.json(ask(FREE_COPY.unclear));
-        // l'intervallo copre prenotazioni: nulla e' scritto, il risultato della chiamata non e' registrato e non si aggancia; si elencano e si chiede
-        if (result.status === "rejected" && (result.reason === "preview_required" || result.reason === "preview_changed")) {
-          const pv = await previewCheckNo({ checkId, busyFrom: busy?.from, busyTo: busy?.to, actor: { userId: null, role: "system", channel: "voice" } });
-          const list = pv.bookings ?? [];
-          // le prenotazioni sono sparite nel frattempo: niente da annullare, si riprova con il codice dell'elenco vuoto
-          if (pv.status === "applied" && list.length === 0) result = await answerNo(pv.previewToken, false);
-          else if (pv.status === "applied") {
-            const [chk] = await db.select().from(schema.availabilityChecks).where(eq(schema.availabilityChecks.id, checkId));
-            const [st] = chk ? await db.select({ tz: schema.structures.timezone }).from(schema.structures).where(eq(schema.structures.id, chk.structureId)) : [];
-            await setVoiceContext(call.callControlId, { pendingOverwrite: { key: noKey, token: pv.previewToken!, at: new Date().toISOString(), bookings: list.length, ...(noReason ? { reason: noReason } : {}), ...(noNote ? { note: noNote } : {}) } });
-            if ((await getVoiceContext(call.callControlId))?.hangupNotBefore) await extendHangupGrace(call.callControlId, CONFIRM_GRACE_MS);
-            return res.json({ ok: false, needs_confirmation: true, message: VOICE_OVERWRITE.question(list, st?.tz ?? "Europe/Rome", Boolean(pending)) });
-          }
-          if (result.status === "rejected" && (result.reason === "preview_required" || result.reason === "preview_changed")) return res.json({ ok: false, message: "Verifica non più attiva." });
-        }
-        if (result.status === "applied" && availability === "unavailable" && pending) {
-          await setVoiceContext(call.callControlId, { pendingOverwrite: null });
-          // la frase dice quello che e successo, non quello che la domanda elencava
-          const kept = result.skippedBookingIds?.length ?? 0;
-          const n = result.conflictBookingIds?.length ?? 0;
-          if (kept > 0) answerTail = VOICE_OVERWRITE.partialCheck(kept);
-          else if (n > 0) answerTail = `Risposta registrata.${VOICE_OVERWRITE.cancelledTail(n)}`;
-        }
-        // the yes waits for the field (also if the pool changed since the lookup): ask again with the choices
-        if (free && result.status === "applied") {
-          const f = await freeSentence(free, result.alternative);
-          freeStored = f.stored;
-          freeMessage = f.sentence;
-        }
-        if (result.needsField) return clarifyField(res, clarify ?? result.needsField.choices.map((c) => c.name));
-        // expired, answered elsewhere or nobody left to choose among: never claim the answer was recorded
-        if (result.status === "stale" || result.status === "rejected") return res.json({ ok: false, message: "Verifica non più attiva." });
-        if (result.booked) {
-          // the booking is already committed: a failure here must not turn the call into an error; the regular notice goes out instead
-          try {
-            bookedMessage = (await bookingNoticeFor(result.booked.bookingId))?.voiceMessage;
-            if (!bookedMessage) throw new Error("booking not found");
-          } catch (e) {
-            console.error("[assistant] booked message failed, queueing the notice:", (e as Error).message);
-            await requestBookingNotice(result.booked.bookingId, "reply_failed").catch((e2) => console.error("[assistant] notice fallback failed:", (e2 as Error).message));
-          }
-        }
+        const out = await answerCheckCore({
+          callControlId: call.callControlId,
+          checkId,
+          op,
+          keyBase: `voice:${call.callControlId}`,
+          pendingSlot: "pendingOverwrite",
+          availability: availability as "available" | "unavailable",
+          input,
+          confirmFlag,
+          skipFlag,
+          voiceReason,
+          voiceNote,
+        });
+        if ("reply" in out) return res.json(out.reply);
+        ({ recordedField, answerTail, intervalIgnored, freeStored, freeMessage, bookedMessage } = out.done);
       }
     } catch (e) {
       console.error("[assistant] answerCheck failed:", (e as Error).message);

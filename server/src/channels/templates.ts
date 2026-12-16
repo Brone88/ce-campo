@@ -294,6 +294,8 @@ export function baseVoiceVariables(callMode: string, b: Brand = defaultBrand): R
     format_fields_list: "",
     // azioni dei gestori fatte in chat o dall'app (D38): solo chiamate in ingresso di un chiamante riconosciuto
     recent_actions: "",
+    // verifiche di disponibilità in attesa delle strutture (esclusa quella della chiamata): chiamate con un gestore (Trello #136)
+    pending_checks: "",
     field_name: "",
     football_type: "",
     slot: "",

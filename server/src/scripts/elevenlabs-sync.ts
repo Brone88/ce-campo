@@ -6,7 +6,7 @@
  * (`--print` aggiunge i corpi delle richieste).
  *
  * Una sola fonte per ciascun dato: prompt e impostazioni dell'agente da `docs/elevenlabs-agent.md`, schema e descrizione dei
- * sette tool e nomi delle variabili dinamiche da `docs/telnyx-assistant-tools.md`. Legge `process.env` (non `config/env`):
+ * undici tool e nomi delle variabili dinamiche da `docs/telnyx-assistant-tools.md`. Legge `process.env` (non `config/env`):
  * non serve il server configurato per intero.
  */
 import { readFileSync } from "node:fs";
@@ -38,7 +38,7 @@ const INIT_SECRET_NAME = "ce-campo-init-bearer";
 const SECRET_VALUES = [process.env.ELEVENLABS_API_KEY, process.env.TELNYX_TOOLS_SECRET, process.env.ELEVENLABS_INIT_SECRET, process.env.ELEVENLABS_SIP_PASSWORD].map((v) => v?.trim()).filter((v): v is string => !!v);
 const redact = (text: string): string => SECRET_VALUES.reduce((t, s) => t.split(s).join("***"), text);
 const WEBHOOK_NAME = "ce-campo-post-call";
-const TOOL_NAMES = ["record_structure_response", "report_conflict", "record_external_event", "get_calendar", "find_booking", "answer_move_request", "open_slots"] as const;
+const TOOL_NAMES = ["record_structure_response", "report_conflict", "record_external_event", "get_calendar", "find_booking", "answer_move_request", "open_slots", "release_events", "structure_notice", "request_move", "answer_pending_check"] as const;
 
 /* ───────────────────────── Documenti ───────────────────────── */
 
@@ -88,10 +88,15 @@ const PARAM_FALLBACK: Record<string, string> = {
 /** Schema JSON del documento -> schema dei parametri di ElevenLabs (solo tipo, descrizione ed enum: i limiti vanno nel testo). */
 function convertSchema(schema: Obj): Obj {
   const properties: Obj = {};
-  for (const [name, p] of Object.entries<Obj>(schema.properties ?? {})) {
-    let description = plain(String(p.description ?? PARAM_FALLBACK[name] ?? name.replace(/_/g, " ")));
+  /** Un parametro (o l'elemento di un array): ElevenLabs vuole `items` con tipo e descrizione per gli array. */
+  const param = (p: Obj, fallbackDescription: string): Obj => {
+    let description = plain(String(p.description ?? fallbackDescription));
     if (typeof p.maxLength === "number") description += ` (massimo ${p.maxLength} caratteri)`;
-    properties[name] = { type: p.type, description, ...(p.enum ? { enum: p.enum } : {}) };
+    const items = p.type === "array" && p.items && typeof p.items === "object" ? param(p.items as Obj, description) : undefined;
+    return { type: p.type, description, ...(p.enum ? { enum: p.enum } : {}), ...(items ? { items } : {}) };
+  };
+  for (const [name, p] of Object.entries<Obj>(schema.properties ?? {})) {
+    properties[name] = param(p, PARAM_FALLBACK[name] ?? name.replace(/_/g, " "));
   }
   return { type: "object", required: schema.required ?? [], properties };
 }

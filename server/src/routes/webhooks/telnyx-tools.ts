@@ -8,7 +8,8 @@
  *  - open-slots: il gestore dice che un campo e' libero, aperto o prenotabile in una fascia («Segna aperto», Trello #103): la prima chiamata non scrive
  *    mai e chiede conferma; con `confirm` (e il codice dell'elenco) toglie chiusure e occupazioni e annulla le prenotazioni elencate.
  *  - get-calendar: il gestore chiede com'e' il calendario in una data (sola lettura, Trello #96): solo lo STATO per campo e fascia, mai dati dei giocatori.
- *  - answer-move-request: la controparte accetta o rifiuta lo spostamento (solo chiamate `move.fallback_call`; richiesta e ruolo dall'outbox).
+ *  - answer-move-request: la controparte accetta o rifiuta lo spostamento (chiamate `move.fallback_call`: richiesta e ruolo dall'outbox; in ogni altra chiamata
+ *    con un gestore la richiesta in attesa si risolve dalla struttura e accettare chiede conferma a voce, Trello #136).
  * Auth come record-structure-response: Bearer TELNYX_TOOLS_SECRET + header x-call-token. Ogni tool gira
  * nell'operazione della chiamata e chiama lo stesso comando di dominio delle API.
  */
@@ -21,19 +22,21 @@ import { ensureOperationFor } from "../../channels/call-ops";
 import { bearerMatches } from "../../channels/secrets";
 import { formatSlot } from "../../channels/templates";
 import { CONFIRM_GRACE_MS, extendHangupGrace, HANGUP_GRACE_MS, scheduleHangup } from "../../channels/voice-hangup";
-import { flagOf, pendingOverwriteFor, VOICE_OPEN, VOICE_OVERWRITE } from "../../channels/voice-overwrite";
+import { flagOf, pendingOverwriteFor, spokenBooking, VOICE_MOVE_ANSWER, VOICE_OPEN, VOICE_OVERWRITE } from "../../channels/voice-overwrite";
 import { getCallToken, getVoiceContext, setVoiceContext, storeCallResult, type CallToken } from "../../channels/voice-context";
 import { domainCommands, type Actor } from "../../domain/commands";
 import { answerMoveRequest, MOVE_NOTE_MAX } from "../../domain/change-requests";
 import { otherDetailsMissing } from "../../domain/conflict";
+import { pendingMoveRequestsForStructures } from "../../agent/queries";
 import { addBookingNote } from "../../domain/notes";
 import { previewExternalEvents, recordExternalEvent } from "../../domain/external";
 import { openSlots, previewOpenSlots, type OpenPreview } from "../../domain/delegation";
 import { fieldsCalendar } from "../../domain/calendar";
 import { spoken as spokenTime, voiceCalendar } from "../../channels/voice-calendar";
 import { matchByName, norm } from "../../domain/names";
-import { addDays, HHMM, intervalOf, localToUtc, pad, parseHHMM, parseYMD } from "../../domain/time";
+import { addDays, HHMM, intervalOf, localToUtc, pad, parseHHMM, parseYMD, ymd } from "../../domain/time";
 import { runInOperation, type OperationContext } from "../../metering";
+import { registerGestoreTools } from "./telnyx-tools-gestore";
 
 export { matchByName, norm };
 
@@ -144,25 +147,7 @@ async function auditTool(c: ToolCall, type: string, entityType: string, entityId
 
 /* ───────────────────────── Variabili dinamiche ───────────────────────── */
 
-/**
- * ONE resolution for a field named by voice or typed: the name is looked up among ALL the active fields of the
- * structure first; it counts only if the unique hit is inside `pool` (the fields somebody still wants). A unique hit
- * outside the pool is an `outsider`: a real field nobody asked about, never to be recorded as free.
- */
-export async function resolveNamedField<T extends { fieldId: string }>(
-  structureId: string,
-  pool: T[],
-  spoken: string | undefined,
-): Promise<{ named: Array<{ id: string; name: string }>; hit?: T; outsider: boolean }> {
-  if (!spoken?.trim()) return { named: [], outsider: false };
-  const active = await db
-    .select({ id: schema.fields.id, name: schema.fields.name })
-    .from(schema.fields)
-    .where(and(eq(schema.fields.structureId, structureId), eq(schema.fields.status, "active")));
-  const named = matchByName(active, spoken);
-  const hit = named.length === 1 ? pool.find((p) => p.fieldId === named[0]!.id) : undefined;
-  return { named, hit, outsider: named.length === 1 && !hit };
-}
+export { resolveNamedField } from "./voice-check-answer";
 
 export { checkPoolOf, structureVariables } from "../../channels/voice-variables";
 
@@ -170,8 +155,8 @@ export { checkPoolOf, structureVariables } from "../../channels/voice-variables"
 
 const REASONS = ["already_busy", "closure", "other"] as const;
 
-/** Chiamata in ingresso: nessuna riga outbox, nessun tipo di notifica, e il chiamante non è il giocatore di uno spostamento. */
-const isInbound = (c: ToolCall) => !c.outboxId && !c.kind && c.recipientRole !== "player";
+/** Chiamata con un gestore (in ingresso o in uscita): solo la chiamata di spostamento al giocatore non lo è. */
+const isGestoreCall = (c: ToolCall) => c.recipientRole !== "player";
 /** La prenotazione scelta con find-booking vale 10 minuti; una ripetizione dello stesso esito, 2. */
 const SELECTION_TTL_MS = 10 * 60_000;
 const RETRY_WINDOW_MS = 2 * 60_000;
@@ -188,30 +173,37 @@ async function reportConflictTool(req: Request, res: Response) {
   const blocking: boolean | undefined = typeof rawBlocking === "boolean" ? rawBlocking : rawBlocking === "true" ? true : rawBlocking === "false" ? false : undefined;
   if (!REASONS.includes(reason as (typeof REASONS)[number]) || (details != null && (typeof details !== "string" || details.length > 1000)) || (rawBlocking != null && blocking === undefined)) return invalid(res);
 
-  // booking_notice: la prenotazione viene dall'outbox. In ingresso: quella trovata da find-booking e confermata dal gestore (Trello #101)
-  const notice = call.kind === "booking.notice" && !!call.bookingId;
-  const inbound = !notice && isInbound(call);
-  if (!notice && !inbound) {
-    return res.status(409).json({ ok: false, error: "NOT_A_BOOKING_NOTICE_CALL", message: "Questa chiamata non riguarda una prenotazione da segnalare." });
+  if (!isGestoreCall(call)) {
+    return res.status(409).json({ ok: false, error: "NOT_A_GESTORE_CALL", message: "Questa chiamata non riguarda la struttura." });
   }
+  // booking_notice: la prenotazione viene dall'outbox, salvo che il gestore ne abbia indicata un'altra con find-booking (vince la scelta).
+  // In ogni altra chiamata con un gestore: quella trovata da find-booking e confermata dal gestore (Trello #101, #136)
+  const selectionCtx = await getVoiceContext(call.callControlId);
+  const selectedId = selectionCtx?.pendingBookingId && freshWithin(selectionCtx.pendingBookingAt, SELECTION_TTL_MS) ? selectionCtx.pendingBookingId : null;
+  const isNoticeCall = call.kind === "booking.notice" && !!call.bookingId;
+  // ordine: 1) la scelta fresca di find-booking, 2) la ripetizione di un esito appena scritto, 3) l'avviso della chiamata (solo se find-booking non e' mai stato usato), 4) si chiede
+  if (!isNoticeCall && call.structureIds.length === 0) {
+    return res.status(403).json({ ok: false, error: "STRUCTURE_NOT_RECOGNIZED", message: "Non riesco a collegare questa chiamata a una struttura." });
+  }
+  let notice = false;
   let bookingId: string;
   let retry = false;
-  if (notice) {
+  if (selectedId) {
+    bookingId = selectedId;
+    notice = isNoticeCall && selectedId === call.bookingId;
+  } else if (selectionCtx?.lastReportedBookingId && freshWithin(selectionCtx.lastReportedAt, RETRY_WINDOW_MS)) {
+    // ripetizione dello stesso esito (il modello richiama il tool): si ripassa dal dominio, che è idempotente
+    bookingId = selectionCtx.lastReportedBookingId;
+    retry = true;
+  } else if (isNoticeCall && !selectionCtx?.findBookingUsedAt) {
     bookingId = call.bookingId!;
+    notice = true;
   } else {
-    if (call.structureIds.length === 0) {
-      return res.status(403).json({ ok: false, error: "STRUCTURE_NOT_RECOGNIZED", message: "Non riesco a collegare questa chiamata a una struttura." });
-    }
-    const vc = await getVoiceContext(call.callControlId);
-    if (vc?.pendingBookingId && freshWithin(vc.pendingBookingAt, SELECTION_TTL_MS)) {
-      bookingId = vc.pendingBookingId;
-    } else if (vc?.lastReportedBookingId && freshWithin(vc.lastReportedAt, RETRY_WINDOW_MS)) {
-      // ripetizione dello stesso esito (il modello richiama il tool): si ripassa dal dominio, che è idempotente
-      bookingId = vc.lastReportedBookingId;
-      retry = true;
-    } else {
-      return speak(res, false, "Prima devo trovare la prenotazione. Di che giorno parli?", { error: "BOOKING_NOT_SELECTED", needs_clarification: true });
-    }
+    return speak(res, false, "Prima devo trovare la prenotazione. Di che giorno parli?", { error: "BOOKING_NOT_SELECTED", needs_clarification: true });
+  }
+  const inbound = !notice;
+  if (inbound && call.structureIds.length === 0) {
+    return res.status(403).json({ ok: false, error: "STRUCTURE_NOT_RECOGNIZED", message: "Non riesco a collegare questa chiamata a una struttura." });
   }
   const [booking] = await db
     .select({ id: schema.bookings.id, structureId: schema.bookings.structureId, status: schema.bookings.status, startAt: schema.bookings.startAt })
@@ -463,6 +455,11 @@ async function openSlotsTool(req: Request, res: Response) {
   if (confirmFlag === undefined || skipFlag === undefined) return invalid(res);
   const optStr = (v: unknown, max: number) => v == null || (typeof v === "string" && v.length <= max);
   if (typeof date !== "string" || typeof from !== "string" || typeof to !== "string" || !optStr(field_name, 200) || !optStr(field_id, 64)) return invalid(res);
+  // ricorrenza settimanale (Trello #136): `weekdays` interi 1-7, `period_to` facoltativo qui (se manca si chiede)
+  const { weekdays, period_to } = input;
+  // `weekdays: []` e' come assente (giorno singolo): il modello puo' mandare l'elenco vuoto
+  const weekdaysOk = weekdays == null || (Array.isArray(weekdays) && weekdays.length <= 7 && weekdays.every((d) => Number.isInteger(d) && d >= 1 && d <= 7));
+  if (!weekdaysOk || !(period_to == null || period_to === "" || typeof period_to === "string")) return invalid(res);
   if (call.recipientRole === "player") {
     return res.status(409).json({ ok: false, error: "NOT_A_GESTORE_CALL", message: "Questa chiamata non riguarda la struttura." });
   }
@@ -471,6 +468,7 @@ async function openSlotsTool(req: Request, res: Response) {
   }
   const match = await resolveWriteField(call, res, field_name, field_id);
   if (!match) return;
+  if (Array.isArray(weekdays) && weekdays.length > 0) return openRecurringTool(res, call, match, { date, from, to, weekdays: weekdays as number[], periodTo: typeof period_to === "string" ? period_to : "", confirmed: confirmFlag });
   // «tutto il giorno» arriva come 00:00-23:59: la fine e' la mezzanotte (Trello #123, gli orari si segnano alla mezz'ora)
   const raw = intervalOf(date, pad(from), pad(to), match.tz);
   const iv = raw && pad(to) === "23:59" ? { start: raw.start, end: new Date(raw.end.getTime() + 60_000) } : raw;
@@ -541,6 +539,88 @@ async function openSlotsTool(req: Request, res: Response) {
   const cancelled = result.cancelledBookingIds.length;
   const message = kept > 0 ? VOICE_OVERWRITE.partial(`${match.name} disponibile ${slot}`, kept) : `${VOICE_OPEN.done(match.name, slot)}${cancelled > 0 ? VOICE_OVERWRITE.cancelledTail(cancelled) : ""}`;
   return speak(res, true, message, { duplicate: result.status === "duplicate", conflicts: cancelled, ...(kept > 0 ? { skipped: kept } : {}) });
+}
+
+/* ───────────────────────── open-slots: ricorrenza settimanale (Trello #136) ───────────────────────── */
+
+const WEEKDAY_NAMES = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"];
+/** «giovedì», «martedì e giovedì», «lunedì, martedì e giovedì». */
+const spokenWeekdays = (days: number[]) => {
+  const names = days.map((d) => WEEKDAY_NAMES[d - 1]!);
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} e ${names[names.length - 1]}`;
+};
+/** «31 marzo» (senza anno: l'anno si dice solo oltre quello in corso) per una data YYYY-MM-DD. */
+const spokenDay = (ymdText: string, withYear: boolean) => {
+  const p = parseYMD(ymdText);
+  return new Intl.DateTimeFormat("it-IT", { timeZone: "UTC", day: "numeric", month: "long", ...(withYear ? { year: "numeric" as const } : {}) }).format(new Date(Date.UTC(p.year, p.month - 1, p.day, 12)));
+};
+
+/** La domanda aperta di una ricorrenza vale solo per gli stessi dati, entro 10 minuti. */
+const pendingFresh = (p: { key: string; at: string } | null | undefined, key: string) => !!p && p.key === key && freshWithin(p.at, SELECTION_TTL_MS);
+
+async function openRecurringTool(
+  res: Response,
+  call: ToolCall,
+  match: WriteField,
+  a: { date: string; from: string; to: string; weekdays: number[]; periodTo: string; confirmed: boolean },
+) {
+  const clarify = (message: string) => speak(res, false, message, { needs_clarification: true });
+  const weekdays = [...new Set(a.weekdays)].sort((x, y) => x - y);
+  const fromT = pad(a.from);
+  // «tutto il giorno» (23:59) vale fino alla mezzanotte
+  const toT = pad(a.to) === "23:59" ? "00:00" : pad(a.to);
+  if (!intervalOf(a.date, "00:00", "23:59", match.tz) || !HHMM.test(a.from) || !HHMM.test(a.to)) return invalid(res);
+  if (!a.periodTo.trim()) return clarify(VOICE_OPEN.missingEnd);
+  if (!intervalOf(a.periodTo, "00:00", "23:59", match.tz)) return invalid(res);
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: match.tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  if (a.periodTo < a.date || a.periodTo < today) return clarify(VOICE_OPEN.endInPast);
+  const maxDay = ymd(addDays(parseYMD(a.date), 400));
+  const tooLong = () => clarify(VOICE_OPEN.periodTooLong(spokenDay(maxDay, true)));
+  if (a.periodTo > maxDay) return tooLong();
+
+  const spec = { kind: "recurring" as const, fieldId: match.id, weekdays, fromTime: fromT, toTime: toT, periodFrom: a.date, periodTo: a.periodTo };
+  // la ricorrenza non sovrascrive mai (come in chat): salta le mezz'ore chiuse, occupate o prenotate
+  const pv = await previewOpenSlots(match.structureId, spec, { overwrite: false });
+  if ("error" in pv) {
+    if (pv.error === "not_half_hour") return clarify(VOICE_OPEN.notHalfHour);
+    if (pv.error === "period_too_long") return tooLong();
+    return speak(res, false, VOICE_OPEN.failed, { error: pv.error.toUpperCase() });
+  }
+  if (pv.included === 0) return speak(res, true, VOICE_OPEN.recurringNone, { nothing_to_open: true });
+
+  const dayParts = parseYMD(a.date);
+  const clockAt = (t: string) => {
+    const hm = parseHHMM(t);
+    return localToUtc(dayParts.year, dayParts.month, dayParts.day, hm.hour, hm.minute, match.tz);
+  };
+  const fromSaid = spokenTime(clockAt(fromT), match.tz);
+  const toSaid = toT === "00:00" ? "24" : spokenTime(clockAt(toT), match.tz, true);
+  const days = spokenWeekdays(weekdays);
+  const until = spokenDay(a.periodTo, a.periodTo.slice(0, 4) !== today.slice(0, 4));
+  const key = `open-rec:${match.id}:${weekdays.join(",")}:${fromT}-${toT}:${a.date}:${a.periodTo}`;
+  const vc = await getVoiceContext(call.callControlId);
+  if (!(a.confirmed && pendingFresh(vc?.pendingRecurring, key))) {
+    await setVoiceContext(call.callControlId, { pendingRecurring: { key, at: new Date().toISOString() } });
+    if (vc?.hangupNotBefore) await extendHangupGrace(call.callControlId, CONFIRM_GRACE_MS);
+    return speak(res, false, VOICE_OPEN.recurringQuestion(match.name, days, fromSaid, toSaid, until, pv.excluded), { needs_confirmation: true, bookings: 0, skipped: pv.excluded });
+  }
+
+  const at = vc!.pendingRecurring!.at;
+  const result = await runInOperation(call.operation, async () => {
+    const r = await openSlots(match.structureId, spec, actorOf(call), { overwrite: false, idempotencyKey: `voice:${call.callControlId}:open-rec:${createHash("sha1").update(`${key}:${at}`).digest("hex").slice(0, 16)}` });
+    await auditTool(call, "voice.tool.open_slots", "field", match.id, { date: a.date, from: a.from, to: a.to, weekdays, periodTo: a.periodTo, recurring: true, status: r.status, ...(r.status === "applied" ? { confirmed: true } : {}) });
+    return r;
+  });
+  if (result.status === "rejected") {
+    if (result.reason === "nothing_to_open") {
+      await setVoiceContext(call.callControlId, { pendingRecurring: null });
+      return speak(res, true, VOICE_OPEN.recurringNone, { nothing_to_open: true });
+    }
+    return speak(res, false, VOICE_OPEN.failed, { error: result.reason.toUpperCase() });
+  }
+  await setVoiceContext(call.callControlId, { pendingRecurring: null });
+  await extendHangupGrace(call.callControlId);
+  return speak(res, true, VOICE_OPEN.recurringDone(match.name, days, fromSaid, toSaid, until, result.preview.excluded), { duplicate: result.status === "duplicate" });
 }
 
 /* ───────────────────────── get-calendar ───────────────────────── */
@@ -619,16 +699,14 @@ async function findBookingTool(req: Request, res: Response) {
   if (!ctx) return;
   const { call, input } = ctx;
   // whatever happens next, an old selection must not stay armed
-  await setVoiceContext(call.callControlId, { pendingBookingId: null, pendingBookingAt: null });
+  // e dopo find-booking l'avviso della chiamata non fa piu da ripiego (il gestore parla di un'altra prenotazione)
+  await setVoiceContext(call.callControlId, { pendingBookingId: null, pendingBookingAt: null, findBookingUsedAt: new Date().toISOString() });
   const { date, from_time, field_name } = input;
   if (typeof date !== "string" || !(from_time == null || from_time === "" || (typeof from_time === "string" && HHMM.test(from_time))) || !(field_name == null || (typeof field_name === "string" && field_name.length <= 200))) return invalid(res);
   if (!intervalOf(date, "00:00", "23:59", "Europe/Rome")) return invalid(res);
   const fromT = typeof from_time === "string" && from_time ? pad(from_time) : null;
   if (call.recipientRole === "player") {
     return res.status(409).json({ ok: false, error: "NOT_A_GESTORE_CALL", message: "Questa chiamata non riguarda la struttura." });
-  }
-  if (!isInbound(call)) {
-    return res.status(409).json({ ok: false, error: "NOT_AN_INBOUND_CALL", message: "Questa chiamata non riguarda una prenotazione da segnalare." });
   }
   if (call.structureIds.length === 0) {
     return res.status(403).json({ ok: false, error: "STRUCTURE_NOT_RECOGNIZED", message: "Non riesco a collegare questa chiamata a una struttura." });
@@ -738,6 +816,97 @@ async function findBookingTool(req: Request, res: Response) {
 
 /* ───────────────────────── answer-move-request ───────────────────────── */
 
+/**
+ * answer-move-request fuori dalla chiamata di spostamento (Trello #136): il gestore risponde a una richiesta del giocatore in attesa.
+ * La richiesta è quella scelta con find-booking, o indicata con `date`/`from_time` (giorno e ora attuali della prenotazione), altrimenti l'unica
+ * in attesa; accettare chiede prima conferma a voce (`confirmed: true` alla domanda). La chiamata prosegue.
+ */
+async function answerMoveOutsideCall(res: Response, call: ToolCall, input: Obj, answer: "accept" | "decline", confirmed = false) {
+  const { date, from_time } = input;
+  if (!(date == null || date === "" || (typeof date === "string" && !!intervalOf(date, "00:00", "23:59", "Europe/Rome"))) || !(from_time == null || from_time === "" || (typeof from_time === "string" && HHMM.test(from_time)))) return invalid(res);
+  if (call.structureIds.length === 0) {
+    return res.status(403).json({ ok: false, error: "STRUCTURE_NOT_RECOGNIZED", message: "Non riesco a collegare questa chiamata a una struttura." });
+  }
+  const pending = await pendingMoveRequestsForStructures(call.structureIds);
+  if (pending.size === 0) return speak(res, false, VOICE_MOVE_ANSWER.none, { error: "NO_PENDING_REQUEST" });
+  const rows = await db
+    .select({ cr: schema.changeRequests, fieldName: schema.fields.name, tz: schema.structures.timezone })
+    .from(schema.changeRequests)
+    .innerJoin(schema.fields, eq(schema.fields.id, schema.changeRequests.fromFieldId))
+    .innerJoin(schema.structures, eq(schema.structures.id, schema.changeRequests.structureId))
+    .where(inArray(schema.changeRequests.id, [...pending.values()].map((p) => p.id)))
+    .orderBy(asc(schema.changeRequests.fromStartAt));
+  if (rows.length === 0) return speak(res, false, VOICE_MOVE_ANSWER.none, { error: "NO_PENDING_REQUEST" });
+  const vc = await getVoiceContext(call.callControlId);
+  const selectedBooking = vc?.pendingBookingId && freshWithin(vc.pendingBookingAt, SELECTION_TTL_MS) ? vc.pendingBookingId : null;
+  const wantTime = typeof from_time === "string" && from_time ? pad(from_time) : null;
+  const dayOfStart = (d: Date, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  const timeOfStart = (d: Date, tz: string) => new Intl.DateTimeFormat("it-IT", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+  let candidates = rows;
+  if (selectedBooking && rows.some((r) => r.cr.bookingId === selectedBooking)) {
+    candidates = rows.filter((r) => r.cr.bookingId === selectedBooking);
+  } else if (typeof date === "string" && date) {
+    candidates = rows.filter((r) => dayOfStart(r.cr.fromStartAt, r.tz) === date && (!wantTime || timeOfStart(r.cr.fromStartAt, r.tz) === wantTime));
+    if (candidates.length === 0) return speak(res, false, VOICE_MOVE_ANSWER.none, { error: "NO_PENDING_REQUEST" });
+  }
+  if (candidates.length > 1) {
+    const items = candidates.map((r) => spokenBooking({ fieldName: r.fieldName, startAt: r.cr.fromStartAt, endAt: r.cr.fromEndAt }, r.tz));
+    return speak(res, false, VOICE_MOVE_ANSWER.several(items), { needs_clarification: true });
+  }
+  const chosen = candidates[0]!;
+  const cr = chosen.cr;
+  const requestId = cr.id;
+  const slot = formatSlot(cr.fromStartAt, cr.fromEndAt);
+  const newSlot = formatSlot(cr.toStartAt, cr.toEndAt);
+
+  if (answer === "accept") {
+    const pa = vc?.pendingMoveAnswer;
+    const ok = confirmed === true && !!pa && pa.requestId === requestId && freshWithin(pa.at, SELECTION_TTL_MS);
+    if (!ok) {
+      let newField: string | undefined;
+      if (cr.toFieldId !== cr.fromFieldId) {
+        const [tf] = await db.select({ name: schema.fields.name }).from(schema.fields).where(eq(schema.fields.id, cr.toFieldId)).limit(1);
+        newField = tf?.name;
+      }
+      await setVoiceContext(call.callControlId, { pendingMoveAnswer: { requestId, at: new Date().toISOString() } });
+      return speak(res, false, VOICE_MOVE_ANSWER.confirm(`${chosen.fieldName}, ${slot}`, newSlot, newField), { needs_confirmation: true });
+    }
+  }
+
+  const result = await runInOperation(call.operation, async () => {
+    const r = await answerMoveRequest({
+      requestId,
+      answer,
+      reason: typeof input.reason === "string" ? Array.from(input.reason.trim()).slice(0, MOVE_NOTE_MAX).join("") : undefined,
+      actor: actorOf(call),
+      idempotencyKey: `voice:${call.callControlId}:move:${requestId}`,
+    });
+    await auditTool(call, "voice.tool.answer_move_request", "booking", cr.bookingId, { requestId, answer, status: r.status, outsideMoveCall: true });
+    return r;
+  });
+  let status: string = result.status;
+  if (status === "duplicate") {
+    const [now] = await db.select({ status: schema.changeRequests.status }).from(schema.changeRequests).where(eq(schema.changeRequests.id, requestId)).limit(1);
+    status = now?.status === "accepted" ? "accepted" : now?.status === "declined" ? "declined" : "not_pending";
+  }
+  await setVoiceContext(call.callControlId, { pendingMoveAnswer: null, pendingBookingId: null, pendingBookingAt: null });
+  await extendHangupGrace(call.callControlId);
+  const duplicate = result.status === "duplicate";
+  switch (status) {
+    case "accepted":
+      return speak(res, true, `Fatto: la prenotazione è spostata a ${newSlot} e il giocatore viene avvisato.`, { duplicate });
+    case "declined":
+      return speak(res, true, `Va bene, rifiuto lo spostamento: la prenotazione resta ${slot}.`, { duplicate });
+    case "not_available":
+      return speak(res, false, `Quell'orario non è più libero: la prenotazione resta ${slot}.`, { error: "NOT_AVAILABLE" });
+    case "not_pending":
+    case "expired":
+      return speak(res, false, "Questa richiesta non è più in attesa.", { error: "NOT_PENDING" });
+    default:
+      return speak(res, false, "Non riesco a registrare la risposta.", { error: status.toUpperCase() });
+  }
+}
+
 async function answerMoveRequestTool(req: Request, res: Response) {
   const ctx = await begin(req, res);
   if (!ctx) return;
@@ -747,7 +916,11 @@ async function answerMoveRequestTool(req: Request, res: Response) {
   const rawConfirmed = input.confirmed;
   const confirmed: boolean | undefined = typeof rawConfirmed === "boolean" ? rawConfirmed : rawConfirmed === "true" ? true : rawConfirmed === "false" ? false : undefined;
   if ((answer !== "accept" && answer !== "decline") || (reason != null && typeof reason !== "string") || (rawConfirmed != null && confirmed === undefined)) return invalid(res);
-  // solo la chiamata di ripiego di una richiesta di spostamento: la richiesta e chi risponde vengono dall'outbox, mai dall'input
+  // fuori dalla chiamata di spostamento (in ingresso o in un'altra chiamata al gestore): la richiesta in attesa si risolve dalla struttura (Trello #136)
+  if ((call.kind !== "move.fallback_call" || !call.requestId || !call.recipientRole) && isGestoreCall(call)) {
+    return answerMoveOutsideCall(res, call, input, answer, confirmed);
+  }
+  // la chiamata di ripiego di una richiesta di spostamento: la richiesta e chi risponde vengono dall'outbox, mai dall'input
   if (call.kind !== "move.fallback_call" || !call.requestId || !call.recipientRole) {
     return res.status(409).json({ ok: false, error: "NOT_A_MOVE_REQUEST_CALL", message: "Questa chiamata non riguarda una richiesta di spostamento." });
   }
@@ -836,4 +1009,21 @@ export function registerAssistantTools(router: Router): void {
   router.post("/tools/get-calendar", raw, wrap(getCalendarTool));
   router.post("/tools/find-booking", raw, wrap(findBookingTool));
   router.post("/tools/answer-move-request", raw, wrap(answerMoveRequestTool));
+  // Trello #136: release-events, structure-notice, request-move, answer-pending-check
+  registerGestoreTools(
+    router,
+    {
+      begin,
+      speak,
+      invalid,
+      actorOf,
+      auditTool,
+      resolveWriteField,
+      freshWithin,
+      ttlMs: SELECTION_TTL_MS,
+      selectedBookingOf: (vc) => (vc?.pendingBookingId && freshWithin(vc.pendingBookingAt, SELECTION_TTL_MS) ? vc.pendingBookingId : null),
+    },
+    raw,
+    wrap,
+  );
 }

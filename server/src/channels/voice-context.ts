@@ -46,6 +46,22 @@ export interface VoiceContext {
    * `confirm` / `skip_booked` valgono solo se la chiamata porta la stessa chiave entro 10 minuti.
    */
   pendingOverwrite?: { key: string; token: string; at: string; bookings?: number; reason?: "closure" | "other" | "maintenance"; note?: string } | null;
+  /** Come `pendingOverwrite`, ma per `answer-pending-check` (Trello #136): la domanda aperta di un'altra verifica, separata da quella della chiamata. */
+  pendingCheckOverwrite?: { key: string; token: string; at: string; bookings?: number; reason?: "closure" | "other" | "maintenance"; note?: string } | null;
+  /** `release-events` (Trello #136): la voce scelta e proposta al gestore; `confirm: true` vale con gli stessi dati entro 10 minuti. */
+  pendingRelease?: { key: string; at: string } | null;
+  /** `structure-notice` (Trello #136): l'avviso proposto (o da togliere), con la chiave dei dati. */
+  pendingNotice?: { key: string; at: string; noticeId?: string } | null;
+  /** `request-move` (Trello #136): la richiesta proposta, con la chiave dei dati. */
+  pendingMove?: { key: string; at: string } | null;
+  /** `open-slots` ricorrente (Trello #136): la domanda aperta, con la chiave dei dati. */
+  pendingRecurring?: { key: string; at: string } | null;
+  /** `find-booking` e' stato chiamato in questa chiamata: da qui in poi l'avviso della chiamata non e' piu una prenotazione di ripiego. */
+  findBookingUsedAt?: string | null;
+  /** `answer-pending-check` (Trello #136): la risposta ripetuta al gestore («Confermi?»), con la chiave di verifica, disponibilita' e dati; `confirm: true` vale con gli stessi dati entro 10 minuti. */
+  pendingCheckAnswer?: { key: string; at: string } | null;
+  /** Richiesta di spostamento del giocatore per cui il gestore ha sentito «Accetto lo spostamento?» (Trello #136): `confirm: true` vale per la stessa richiesta entro 10 minuti. */
+  pendingMoveAnswer?: { requestId: string; at: string } | null;
   /** Motore `elevenlabs` (Trello #98): id della conversazione ElevenLabs, scritto da `/webhooks/elevenlabs/init` (log e correlazione col post-chiamata). */
   elevenConversationId?: string;
 }

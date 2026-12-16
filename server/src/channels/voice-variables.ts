@@ -7,6 +7,8 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { liveCandidates, wantedCandidates } from "../domain/slots";
 import { brand } from "../config/env";
+import { pendingChecks } from "../agent/queries";
+import { spoken } from "./voice-calendar";
 import { CHAT_SIDE_CHANNELS, formatForVoice, recentActions } from "./recent-actions";
 import { baseVoiceVariables, renderNotification, todayForVoice } from "./templates";
 import { getVoiceContext, saveCallToken, setVoiceContext } from "./voice-context";
@@ -94,8 +96,68 @@ export async function buildAssistantVariables(variables: Record<string, string>,
     return {} as Record<string, string>;
   });
   const recent = !src.outboxId && src.structureIds?.length ? recentActionsVariable(src.structureIds) : Promise.resolve("");
-  const [extra, recentActionsText] = await Promise.all([structure, recent]);
-  return { ...variables, ...extra, ...(recentActionsText ? { recent_actions: recentActionsText } : {}), today: todayForVoice() };
+  const checks = pendingChecksVariable(variables, src);
+  const [extra, recentActionsText, pendingChecksText] = await Promise.all([structure, recent, checks]);
+  return {
+    ...variables,
+    ...extra,
+    ...(recentActionsText ? { recent_actions: recentActionsText } : {}),
+    ...(pendingChecksText ? { pending_checks: pendingChecksText } : {}),
+    today: todayForVoice(),
+  };
+}
+
+const PENDING_CHECKS_TIMEOUT_MS = 400;
+const PENDING_CHECKS_MAX = 3;
+const TZ = "Europe/Rome";
+
+/** «calcio a 5 sabato 20 dicembre dalle 19 alle 20:30» nel fuso della struttura: solo formato, giorno e ora, mai dati di giocatori. */
+export function formatPendingCheck(c: { footballType: number; startAt: Date; endAt: Date }, tz: string = TZ): string {
+  const day = new Intl.DateTimeFormat("it-IT", { timeZone: tz, weekday: "long", day: "numeric", month: "long" }).format(c.startAt);
+  return `calcio a ${c.footballType} ${day} dalle ${spoken(c.startAt, tz)} alle ${spoken(c.endAt, tz, true)}`;
+}
+
+/**
+ * `pending_checks` (Trello #136): fino a 3 verifiche di disponibilità in attesa delle strutture del gestore, ESCLUSA quella della chiamata
+ * stessa, così il gestore può rispondere a voce anche alle altre. Solo per chiamate con un gestore riconosciuto (mai per il giocatore di
+ * uno spostamento). Ha il suo try/catch e un tetto di 400 ms: un ritardo o un errore danno "".
+ */
+async function pendingChecksVariable(variables: Record<string, string>, src: VoiceSource): Promise<string> {
+  if (variables.callee_role === "player") return "";
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const read = (async () => {
+      let ids = src.structureIds ?? [];
+      let currentCheckId: string | undefined;
+      if (src.outboxId) {
+        const [row] = await db
+          .select({ s: schema.notificationsOutbox.structureId, p: schema.notificationsOutbox.payload })
+          .from(schema.notificationsOutbox)
+          .where(eq(schema.notificationsOutbox.id, src.outboxId))
+          .limit(1);
+        if (row?.s) ids = [row.s];
+        const cid = (row?.p as { checkId?: unknown } | null)?.checkId;
+        currentCheckId = typeof cid === "string" ? cid : undefined;
+      }
+      if (ids.length === 0) return "";
+      const rows = (await pendingChecks(ids)).filter((c) => c.id !== currentCheckId).slice(0, PENDING_CHECKS_MAX);
+      const tzRows = await db.select({ id: schema.structures.id, tz: schema.structures.timezone }).from(schema.structures).where(inArray(schema.structures.id, ids));
+      const tzOf = new Map(tzRows.map((s) => [s.id, s.tz]));
+      return rows.map((c) => formatPendingCheck(c, tzOf.get(c.structureId))).join("; ");
+    })().catch((e: Error) => {
+      console.error("[voice] pending_checks failed:", e.message);
+      return "";
+    });
+    const limit = new Promise<string>((resolve) => {
+      timer = setTimeout(() => {
+        console.error("[voice] pending_checks timeout");
+        resolve("");
+      }, PENDING_CHECKS_TIMEOUT_MS);
+    });
+    return await Promise.race([read, limit]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 const RECENT_ACTIONS_TIMEOUT_MS = 400;

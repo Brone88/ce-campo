@@ -7,17 +7,26 @@ import { markVoiceBlocked } from "../agent/sessions";
 import { hangupCall } from "../metering/providers/telnyx";
 import { getVoiceContext, isLineHeldByOtherCall, setVoiceContext } from "./voice-context";
 
-/** Dopo l'esito registrato: tempo per far finire il saluto di chiusura. Ogni tool successivo lo rinnova. */
-export const HANGUP_GRACE_MS = 30_000;
-/** Il gestore deve rispondere a una domanda di conferma (Trello #103): il riaggancio di sicurezza in attesa si porta a 60 s. */
-export const CONFIRM_GRACE_MS = 60_000;
-/** Durata massima di una chiamata in uscita, per modalità: oltre, la chiamata viene chiusa (Telnyx taglia a 180 s). */
-export const MAX_CALL_MS: Record<string, number> = { availability_check: 170_000, booking_notice: 150_000, booking_cancelled: 90_000, move_request: 150_000, move_result: 90_000 };
-const MAX_CALL_BY_KIND: Record<string, number> = { "check.fallback_call": 170_000, "booking.notice": 150_000, "gestore.booking_cancelled": 90_000, "gestore.move_result": 90_000, "move.fallback_call": 150_000 };
-const DEFAULT_MAX_CALL_MS = 170_000;
+/**
+ * Dopo l'esito registrato: tempo per far finire il saluto di chiusura. Ogni tool successivo lo rinnova. Sono 90 s perché dopo l'esito
+ * il gestore può fare richieste in più (D63) con più battute senza chiamare tool.
+ */
+export const HANGUP_GRACE_MS = 90_000;
+/** Il gestore deve rispondere a una domanda di conferma (Trello #103): il riaggancio di sicurezza in attesa si porta a 90 s (mai più corto dell'attesa dopo l'esito). */
+export const CONFIRM_GRACE_MS = 90_000;
+/**
+ * Durata massima di una chiamata in uscita, per modalità: oltre, la chiamata viene chiusa. Le chiamate al gestore durano fino a 330 s
+ * (il gestore può dettare altre azioni dopo lo scopo della chiamata); il motore di ripiego di Telnyx taglia comunque a 180 s.
+ * La chiamata di spostamento al giocatore resta a 150 s.
+ */
+export const MAX_CALL_MS: Record<string, number> = { availability_check: 330_000, booking_notice: 330_000, booking_cancelled: 330_000, move_request: 330_000, move_result: 330_000 };
+const MAX_CALL_BY_KIND: Record<string, number> = { "check.fallback_call": 330_000, "booking.notice": 330_000, "gestore.booking_cancelled": 330_000, "gestore.move_result": 330_000, "move.fallback_call": 330_000 };
+const DEFAULT_MAX_CALL_MS = 330_000;
+const PLAYER_MOVE_MAX_CALL_MS = 150_000;
 
-/** Durata massima di una chiamata in uscita: dalla modalità, poi dal tipo di notifica, altrimenti il default. */
-export function maxCallMs(callMode?: string, kind?: string): number {
+/** Durata massima di una chiamata in uscita: dalla modalità, poi dal tipo di notifica, altrimenti il default. Lo spostamento verso il giocatore è più breve. */
+export function maxCallMs(callMode?: string, kind?: string, calleeRole?: string): number {
+  if (calleeRole === "player" && (callMode === "move_request" || kind === "move.fallback_call")) return PLAYER_MOVE_MAX_CALL_MS;
   return (callMode && MAX_CALL_MS[callMode]) || (kind && MAX_CALL_BY_KIND[kind]) || DEFAULT_MAX_CALL_MS;
 }
 
@@ -29,9 +38,15 @@ export type HangupReason = "outcome" | "max_duration";
  */
 export async function scheduleHangup(callControlId: string, reason: HangupReason, delayMs: number, peerPhone?: string): Promise<void> {
   try {
-    const at = new Date(Date.now() + delayMs);
-    const peer = peerPhone ?? (await getVoiceContext(callControlId))?.peerPhone;
-    if (reason === "outcome") await setVoiceContext(callControlId, { hangupNotBefore: at.toISOString() });
+    let at = new Date(Date.now() + delayMs);
+    const ctx = await getVoiceContext(callControlId);
+    const peer = peerPhone ?? ctx?.peerPhone;
+    if (reason === "outcome") {
+      // un rinnovo non accorcia mai un riaggancio già fissato più in là
+      const later = ctx?.hangupNotBefore ? Date.parse(ctx.hangupNotBefore) : 0;
+      if (later > at.getTime()) at = new Date(later);
+      await setVoiceContext(callControlId, { hangupNotBefore: at.toISOString() });
+    }
     await scheduler.scheduleVoiceHangup(callControlId, peer, at, reason);
   } catch (e) {
     console.error("[voice] scheduleHangup failed:", (e as Error).message);

@@ -17,6 +17,8 @@ import { activeExternalEvents, gestoreFields, gestoreStructures, latestConflictO
 import { matchByName } from "../../domain/names";
 import { relevantNotices } from "../notices";
 import { newId } from "../state";
+import { findReleaseItems } from "../release-items";
+import { checkMoveRequest } from "../move-check";
 import type { TurnCtx } from "../turn";
 import { bool, defineTool, obj, oneOf, str } from "./types";
 
@@ -350,74 +352,9 @@ export const gestoreTools = [
     }),
     schema: z.object({ field_id: UUID.optional(), date: YMD.optional(), series: z.enum(["one", "from"]).optional() }).strict(),
     async run(t, a) {
-      const from = a.date ? (localInstant(a.date, "00:00") ?? t.now) : t.now;
-      // «da questa in poi» senza data: la prossima occorrenza di ogni ricorrenza puo' stare oltre i 7 giorni (fino a 400, come la ricorrenza)
-      const wideSeries = a.series === "from" && !a.date;
-      const weekEnd = new Date(t.now.getTime() + 7 * 24 * 3600_000);
-      const to = a.date ? new Date(from.getTime() + 24 * 3600_000) : wideSeries ? new Date(t.now.getTime() + 400 * 24 * 3600_000) : weekEnd;
-      const events = (await activeExternalEvents(t.user.structureIds, from, to, wideSeries ? 5000 : 40)).filter((e) => !a.field_id || e.fieldId === a.field_id);
-      if (events.length === 0) return { status: "none_found" };
-      // una chiusura di tutta la struttura (coperta su ogni campo attivo) e' una scheda sola per serie: gli eventi dei campi
-      // si fondono (anche con estremi diversi dopo una somma o una riapertura parziale), i giorni interi consecutivi sono una serie
-      type Ev = (typeof events)[number];
-      type Item = { kind: "closure"; ev: { structureId: string; startAt: Date; endAt: Date }; wholeDay: boolean; note: string | null; seriesId: string | null } | { kind: "event"; ev: Ev };
-      const wide = new Map<string, { structureWide: boolean; wholeDay: boolean }>();
-      const rows = new Map<string, typeof schema.structures.$inferSelect>();
-      for (const sid of new Set(events.map((e) => e.structureId))) {
-        const flags = await eventFlags(sid, events.filter((e) => e.structureId === sid));
-        for (const [id, f] of flags) wide.set(id, f);
-        const [row] = await db.select().from(schema.structures).where(eq(schema.structures.id, sid));
-        if (row) rows.set(sid, row);
-      }
-      const items: Item[] = [];
-      for (const [sid, row] of rows) {
-        const mine = events.filter((e) => e.structureId === sid && e.kind === "closed" && wide.get(e.id)?.structureWide);
-        for (const run of groupRuns(mine.map((e) => ({ from: e.startAt, to: e.endAt })), row)) {
-          const inRun = mine.filter((e) => e.startAt < run.to && e.endAt > run.from);
-          const note = inRun.map((x) => cleanEventNote(x.source, x.note)).find(Boolean) ?? null;
-          // con una data si propone di riaprire solo quel giorno (la serie ristretta alla data), senza data tutta la serie
-          let range: { from: Date; to: Date } = { from: run.from, to: run.to };
-          let whole = run.wholeDay;
-          // una fascia sta dentro un solo giorno (invariante di closure.ts): si riapre com'e'; una serie di giorni interi si restringe al giorno
-          if (a.date && run.wholeDay) {
-            const day = dayRange(a.date, row);
-            if (day) {
-              const clamped = { from: new Date(Math.max(run.from.getTime(), day.from.getTime())), to: new Date(Math.min(run.to.getTime(), day.to.getTime())) };
-              if (clamped.from < clamped.to) {
-                range = clamped;
-                whole = true;
-              }
-            }
-          }
-          const sids = new Set(inRun.map((x) => x.seriesId));
-          const seriesId = sids.size === 1 ? ([...sids][0] ?? null) : null;
-          items.push({ kind: "closure", ev: { structureId: sid, startAt: range.from, endAt: range.to }, wholeDay: whole, note, seriesId });
-        }
-      }
-      for (const e of events) if (!(e.kind === "closed" && wide.get(e.id)?.structureWide)) items.push({ kind: "event", ev: e });
-      items.sort((x, y) => x.ev.startAt.getTime() - y.ev.startAt.getTime());
+      const items = await findReleaseItems({ structureIds: t.user.structureIds, now: t.now, date: a.date, fieldId: a.field_id, series: a.series });
+      if (items.length === 0) return { status: "none_found" };
       const fromHere = a.series === "from";
-      const seriesOf = (it: Item) => (it.kind === "closure" ? it.seriesId : it.ev.seriesId);
-      if (wideSeries) {
-        // una scheda per ricorrenza (la prima occorrenza); le altre cose restano nei 7 giorni di sempre
-        const seen = new Set<string>();
-        for (let i = items.length - 1; i >= 0; i--) {
-          const sid = seriesOf(items[i]!);
-          if (!sid) {
-            if (items[i]!.ev.startAt >= weekEnd) items.splice(i, 1);
-            continue;
-          }
-        }
-        for (let i = 0; i < items.length; i++) {
-          const sid = seriesOf(items[i]!);
-          if (!sid) continue;
-          if (seen.has(sid)) {
-            items.splice(i, 1);
-            i--;
-          } else seen.add(sid);
-        }
-        if (items.length === 0) return { status: "none_found" };
-      }
       const shown = items.slice(0, 5);
       const single = items.length === 1;
       for (const it of shown) {
@@ -818,23 +755,13 @@ export const gestoreTools = [
       if (r.status === "not_found" || r.status === "no_upcoming_bookings") return { status: r.status };
       if (r.status === "which_booking") return whichBooking(t, r.candidates);
       const b = r.booking;
-      if (b.status !== "BOOKED" || b.startAt.getTime() <= Date.now()) return { status: "booking_not_active", booking: b.code };
-      const ymd = parseYMD(a.date);
-      const hm = parseHHMM(a.time);
-      // niente normalizzazione («31 febbraio», «25:00»): una data o un'ora impossibili si rifiutano
-      const daysIn = new Date(Date.UTC(ymd.year, ymd.month, 0)).getUTCDate();
-      if (ymd.month < 1 || ymd.month > 12 || ymd.day < 1 || ymd.day > daysIn || hm.hour > 23 || hm.minute > 59) return { status: "invalid_date_time", hint: "chiedi di nuovo giorno e ora" };
-      const start = localToUtc(ymd.year, ymd.month, ymd.day, hm.hour, hm.minute);
-      if (start.getTime() <= Date.now()) return { status: "start_in_past" };
-      if (!isHalfHour(start)) return { status: "start_not_aligned", hint: "le partite iniziano solo all'ora esatta o alla mezz'ora (es. 18:00 o 18:30): chiedi quale orario vicino va bene" };
-      const info = await moveTargetsOf(b.id);
-      if (!info) return { status: "not_found" };
-      if (!info.userId) return { status: "no_player", booking: b.code };
-      const toFieldId = a.field_id ?? info.fieldId;
-      const target = info.targets.find((f) => f.id === toFieldId);
-      if (!target) return { status: "invalid_field", hint: "il campo deve essere attivo, della stessa struttura e con lo stesso formato", fields: info.targets.map((f) => ({ id: f.id, name: f.name })) };
-      if (start.getTime() === b.startAt.getTime() && toFieldId === info.fieldId) return { status: "same_slot" };
-      if (await pendingRequestRow(b.id)) return { status: "request_pending", booking: b.code };
+      const chk = await checkMoveRequest(b, { date: a.date, time: a.time, fieldId: a.field_id });
+      if (chk.status === "booking_not_active" || chk.status === "no_player" || chk.status === "request_pending") return { status: chk.status, booking: b.code };
+      if (chk.status === "invalid_date_time") return { status: "invalid_date_time", hint: "chiedi di nuovo giorno e ora" };
+      if (chk.status === "start_not_aligned") return { status: "start_not_aligned", hint: "le partite iniziano solo all'ora esatta o alla mezz'ora (es. 18:00 o 18:30): chiedi quale orario vicino va bene" };
+      if (chk.status === "invalid_field") return { status: "invalid_field", hint: "il campo deve essere attivo, della stessa struttura e con lo stesso formato", fields: chk.info.targets.map((f) => ({ id: f.id, name: f.name })) };
+      if (chk.status !== "ok") return { status: chk.status };
+      const { start, info, toFieldId, target } = chk;
       const mc = moveCopy(t.brand);
       // che cosa succede se il giocatore rifiuta si chiede prima dell'orario attuale, come nel form (Trello #111)
       if (!a.on_decline) {
