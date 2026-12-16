@@ -33,7 +33,7 @@ Sostituisce la v1 (una sola struttura). Sceneggiatura, impaginazione e tempi dec
 | 03 | Campi dell'Airone | «L'Airone» | Telegram | nessuna risposta | «3 campi · € 65» |
 
 ## A) Sceneggiatura
-Il titolo di ogni passo sta in alto nel pannello di destra, come un eyebrow: «● 01 TU CHIEDI», «● 02 IL JOKER CHIEDE A TUTTI», «● 03 IL JOKER CHIAMA», «● 04 IL PRIMO SÌ VINCE».
+Il titolo di ogni passo sta in alto nel pannello di destra, come un eyebrow: «● 01 DICI LA PARTITA», «● 02 IL JOKER CHIEDE AI CAMPI», «● 03 IL JOKER CHIAMA», «● 04 IL PRIMO SÌ VINCE».
 
 ### S1 — Apertura
 - Logo «C'è Campo».
@@ -45,9 +45,9 @@ Il titolo di ogni passo sta in alto nel pannello di destra, come un eyebrow: «�
 - Un tocco sull'icona vera di C'è Campo (etichetta «C'è Campo»).
 - L'icona si ingrandisce fino a riempire lo schermo; splash della PWA: fondo `#f6f6ef`, icona 128 px al centro, «C'è Campo» sotto.
 - Dissolvenza sulla chat vera, nello stato iniziale.
-- Didascalia: «Si parte dal telefono: apri C'è Campo.»
+- Didascalia: «C'è Campo: per organizzare il calcetto.»
 
-### S2 — Richiesta — «● 01 TU CHIEDI»
+### S2 — Richiesta — «● 01 DICI LA PARTITA»
 - Schermo del telefono: la PWA vera (intestazione «c'è campo», Nuova chat, campanella, schede Chat/Calendario, barra Prenota/Storico/Account, compositore «Scrivi al Joker…»).
 - Bolla del giocatore, digitata nel compositore e poi inviata: «Calcetto giovedì alle 21, vicino a Novara».
 - Indicatore «Il Joker sta scrivendo…», poi bolla del Joker: «Ecco cosa cerco. Controlla e parto.»
@@ -58,10 +58,10 @@ Il titolo di ogni passo sta in alto nel pannello di destra, come un eyebrow: «�
   - Casella «Prenotazione automatica» attiva.
   - Bottone: «Avvia ricerca disponibilità».
 - Tocco sul bottone, poi bolla del Joker: «Parto: chiedo a tutte e tre. Ti aggiorno qui.»
-- Didascalia 1: «Scrivi al Joker cosa ti serve, / come a un amico.»
-- Didascalia 2: «Lui riassume, tu controlli e dai il via.»
+- Didascalia 1: «Scrivi al Joker / quando e come vuoi giocare.»
+- Didascalia 2: «Lui propone i campi: controlli e dai il via.»
 
-### S3 — Tre richieste insieme — «● 02 IL JOKER CHIEDE A TUTTI»
+### S3 — Tre richieste insieme — «● 02 IL JOKER CHIEDE AI CAMPI»
 Telefono:
 - Tre card risultato vere, in ordine di preferenza: nome della struttura, «Calcetto 5», eyebrow «Verifica in corso», riga «Invio della richiesta alla struttura…» con la barra.
 - All'arrivo dei voli: Tre Pioppi «Tentativo di chiamata n. 1»; La Roggia e L'Airone «Messaggio inviato · in attesa di risposta».
