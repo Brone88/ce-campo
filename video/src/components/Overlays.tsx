@@ -4,7 +4,7 @@ import { FPS, appearStyle, clamp } from "../anim";
 
 const pill: React.CSSProperties = { position: "absolute", fontFamily: FONT, fontWeight: 700, fontSize: 20, padding: "8px 18px", borderRadius: 999, whiteSpace: "nowrap", transform: "translate(-50%,-50%)" };
 
-/** Etichetta di scena (pill grigia): «3 richieste in attesa» accanto al registro dell'Airone, «Controlla sul registro» sul bordo della sua card. */
+/** Etichetta di scena (pill grigia), p.es. «Risposte date: N» sotto La Roggia. */
 export const ScenePill: React.FC<{ t: number; at: number; until?: number; text: string; x: number; y: number }> = ({ t, at, until, text, x, y }) => {
   if (t < at || (until !== undefined && t >= until + 6 / FPS)) return null;
   const a = appearStyle(t, at);

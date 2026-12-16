@@ -201,10 +201,9 @@ const CheckDialog: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
   const dl = tl.dialogs.find((x) => t >= x.open && t < x.close);
   if (!dl) return null;
   const k = easeOut(clamp((t - dl.open) / (6 / FPS)));
-  const out = clamp((dl.close - t) / (3 / FPS));
   const busy = dl.kind === "no" && t >= dl.tap;
   return (
-    <div style={{ position: "absolute", inset: 0, zIndex: 30, background: "rgb(21 53 43 / 55%)", opacity: k * out }}>
+    <div style={{ position: "absolute", inset: 0, zIndex: 30, background: "rgb(21 53 43 / 55%)", opacity: k }}>
       <div className={dlg.dialog} style={{ position: "absolute", left: "var(--gutter)", top: "50%", transform: `translateY(-50%) translateY(${(1 - k) * 18}px)`, width: "calc(100% - 2 * var(--gutter))" }}>
         <p className={dlg.eyebrow}>{copy("gestore.calendar.verifica-disponibilita")}</p>
         <div className={dlg.head}>
@@ -276,7 +275,8 @@ const ToastView: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
 const NotificationsPage: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) => {
   const copy = useCopy();
   const n = tl.winPioppi.filter((w) => t >= w.at).length;
-  const rows = TEXT.notif.rows.slice(0, Math.min(n, TEXT.notif.fit));
+  const upto = Math.min(n, TEXT.notif.rows.length);
+  const rows = TEXT.notif.rows.slice(Math.max(0, upto - TEXT.notif.fit), upto); // le ultime prenotazioni
   return (
     <div className={g.board}>
       <div className={g.boardHead}>
