@@ -477,8 +477,7 @@ In qualsiasi chiamata con il gestore (Trello #136, D63): risponde a un'altra ver
     },
     "football_type": {
       "type": "integer",
-      "enum": [5, 7, 8, 11],
-      "description": "Formato della partita (5, 7, 8 o 11), quando alla stessa ora ci sono più verifiche e il gestore dice quale"
+      "description": "Formato della partita: 5, 7, 8 o 11. Si usa quando alla stessa ora ci sono più verifiche e il gestore dice quale"
     },
     "busy_from": {
       "type": "string",
