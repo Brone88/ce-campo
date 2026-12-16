@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "series": "gestore",
+  "aspect": "4:5",
+  "size": [
+    720,
+    900
+  ],
+  "slides": [
+    {
+      "id": "verifica",
+      "title": "{agentName} ti chiede se il campo è libero",
+      "body": "La domanda è anonima: rispondi «Sì, libero» o «No, occupato». Ti arriva sul canale che scegli in Account, Notifiche.",
+      "media": {
+        "webm": "media/gestore-01-verifica.webm",
+        "mp4": "media/gestore-01-verifica.mp4",
+        "poster": "media/gestore-01-verifica.png",
+        "alt": "Il dialog «Verifica disponibilità» con i pulsanti «Sì, libero» e «No, occupato»."
+      },
+      "surfaces": [
+        "app",
+        "landing"
+      ],
+      "mediaWide": null
+    },
+    {
+      "id": "disponibile",
+      "title": "Segna disponibile: prenota senza chiedere",
+      "body": "Seleziona gli orari liberi e tocca «Segna disponibile»: {agentNameMid} può prenotarli subito, senza chiederti conferma. Con «Nuova ricorrenza» vale ogni settimana.",
+      "media": {
+        "webm": "media/gestore-02-disponibile.webm",
+        "mp4": "media/gestore-02-disponibile.mp4",
+        "poster": "media/gestore-02-disponibile.png",
+        "alt": "Sul calendario si selezionano più orari, che diventano «Disponibile»."
+      },
+      "surfaces": [
+        "app",
+        "landing"
+      ],
+      "mediaWide": null
+    },
+    {
+      "id": "esterno",
+      "title": "Registra quello che prendi fuori",
+      "body": "Una prenotazione arrivata per altre vie? Registrala come occupazione esterna, o segna chiuso: su quegli orari {agentNameMid} non prenota.",
+      "media": {
+        "webm": "media/gestore-03-esterno.webm",
+        "mp4": "media/gestore-03-esterno.mp4",
+        "poster": "media/gestore-03-esterno.png",
+        "alt": "Un orario del calendario diventa «Esterno»."
+      },
+      "surfaces": [
+        "app",
+        "landing"
+      ],
+      "mediaWide": null
+    },
+    {
+      "id": "prenotazioni",
+      "title": "Le prenotazioni arrivano da sole",
+      "body": "Ricevi un avviso con campo, orario e giocatore e le trovi nel calendario. Se qualcosa cambia, apri la prenotazione e usa «Segnala variazione».",
+      "media": {
+        "webm": "media/gestore-04-prenotazioni.webm",
+        "mp4": "media/gestore-04-prenotazioni.mp4",
+        "poster": "media/gestore-04-prenotazioni.png",
+        "alt": "Un orario diventa «C'è Campo» e la campanella mostra una nuova prenotazione."
+      },
+      "surfaces": [
+        "app",
+        "landing"
+      ],
+      "mediaWide": null
+    },
+    {
+      "id": "chat",
+      "title": "Puoi anche dirlo {alAgent}",
+      "body": "Scrivi in chat o parla al telefono: «giovedì dalle 18 alle 20 è occupato». {agentName} ti chiede conferma e aggiorna il calendario.",
+      "media": {
+        "webm": "media/gestore-05-chat.webm",
+        "mp4": "media/gestore-05-chat.mp4",
+        "poster": "media/gestore-05-chat.png",
+        "alt": "La chat del gestore: un messaggio, la conferma di {agentNameMid} e il calendario aggiornato."
+      },
+      "surfaces": [
+        "app",
+        "landing"
+      ],
+      "mediaWide": null
+    }
+  ]
+}

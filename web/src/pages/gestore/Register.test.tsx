@@ -69,7 +69,7 @@ const me = (phone: boolean) => ({
   missing: [],
   canBook: false,
   primaryChannel: "phone",
-  authMethods: [],
+  authMethods: [], tutorialHidden: true,
   structures: [{ id: uuid(2), name: "Circolo degli Ulivi", status: phone ? "active" : "draft", serviceState: "trial" }],
 });
 

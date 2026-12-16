@@ -1,7 +1,7 @@
 /** /api/me/* — profilo, preferenze (UC29), canali (UC24), Web Push. */
 import { and, count, eq, inArray } from "drizzle-orm";
 import { Router } from "express";
-import { type FootballType, HomeSchema, PrefsSchema, PrimaryChannelSchema, StructureProfileInputSchema, PushSubscriptionSchema, PushUnsubscribeSchema, PushStatusRequestSchema } from "@cecampo/shared";
+import { type FootballType, HomeSchema, PrefsSchema, TutorialHiddenSchema, PrimaryChannelSchema, StructureProfileInputSchema, PushSubscriptionSchema, PushUnsubscribeSchema, PushStatusRequestSchema } from "@cecampo/shared";
 import { db, schema } from "../../db/client";
 import {
   cancelTelegramLink,
@@ -114,6 +114,13 @@ export function meRouter(opts: AppOptions): Router {
     if (!u) throw httpError(401, "unauthenticated");
     if (u.role !== "player") throw httpError(403, "forbidden");
     res.json(await playerPlanView(u));
+  });
+
+  /** Tutorial al primo accesso (Trello #64): vale per giocatore e gestore. */
+  r.put("/tutorial", async (req, res) => {
+    const body = parse(TutorialHiddenSchema, req.body);
+    await db.update(users).set({ tutorialHiddenAt: body.hidden ? new Date() : null }).where(eq(users.id, requireUserId(req)));
+    res.json({ ok: true });
   });
 
   r.get("/prefs", async (req, res) => {

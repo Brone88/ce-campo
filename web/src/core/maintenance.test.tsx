@@ -14,7 +14,7 @@ const me = (role: "player" | "gestore") => ({
   missing: [],
   canBook: true,
   primaryChannel: "pwa",
-  authMethods: [],
+  authMethods: [], tutorialHidden: true,
   structures: [],
 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });

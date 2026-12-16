@@ -2,6 +2,7 @@ import { AccountDeletion } from "../../components/AccountDeletion/AccountDeletio
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { FieldBox, FieldSelect } from "../../components/FieldBox/FieldBox";
 import { Row } from "../../components/Row/Row";
+import { openTutorial } from "../../components/Tutorial/tutorialStore";
 import { api } from "../../core/api";
 import { useDock } from "../../core/chat/dockContext";
 import { useLogout, useMe } from "../../core/session";
@@ -77,6 +78,7 @@ export function GestoreAccount() {
           <Row icon="info" arrow title={t("gestore.notice.accountTitle")} subtitle={t("gestore.notice.accountSubtitle")} to="/gestore/account/avvisi" />
           <Row icon="card" arrow title={t("gestore.home.abbonamento")} subtitle={t("gestore.home.prova-piano-e-rinnovo")} to="/gestore/account/abbonamento" />
           <Row icon="bell" arrow title={t("gestore.home.notifiche")} subtitle={t("gestore.home.canale-preferito-e-orari")} to="/gestore/account/canali" />
+          <Row icon="play" title={t("tutorial.account.title")} subtitle={t("tutorial.account.sub")} onSelect={() => openTutorial("gestore", { fromAccount: true })} />
         </div>
       </div>
 

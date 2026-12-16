@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { AccountDeletion } from "../../components/AccountDeletion/AccountDeletion";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Row } from "../../components/Row/Row";
+import { TutorialHost } from "../../components/Tutorial/Tutorial";
+import { openTutorial } from "../../components/Tutorial/tutorialStore";
 import { api } from "../../core/api";
 import { clearResume } from "../../core/draft";
 import { useLogout, useMe } from "../../core/session";
@@ -54,7 +56,9 @@ export function Account() {
         <Row icon="chat" arrow title={t("account.come-ti-contattiamo")} subtitle={channel} to="/account/canali" />
         <Row icon="card" arrow title={t("player.plan.account.row.title")} subtitle={planSub} to="/account/piano" />
         <Row icon="account" arrow title={t("account.dati-e-sicurezza")} subtitle={t("account.profilo-e-verifiche")} to="/account/verifiche" />
+        <Row icon="play" title={t("tutorial.account.title")} subtitle={t("tutorial.account.sub")} onSelect={() => openTutorial("giocatore", { fromAccount: true })} />
       </div>
+      <TutorialHost serie="giocatore" />
       <AccountDeletion role="giocatore" />
       <ActionButton variant="tertiary" onClick={() => void logout()}>
         {t("account.logout")}

@@ -65,6 +65,10 @@ export const PrefsSchema = z.object({
 });
 export type Prefs = z.infer<typeof PrefsSchema>;
 
+/** Tutorial al primo accesso (Trello #64): `true` lo nasconde all'apertura, `false` lo riporta. */
+export const TutorialHiddenSchema = z.object({ hidden: z.boolean() });
+export type TutorialHiddenInput = z.infer<typeof TutorialHiddenSchema>;
+
 /** Profilo con nome: solo ordine ed esclusioni delle strutture; array assenti = copia delle preferenze personali (creazione) o invariati (modifica). */
 export const StructureProfileInputSchema = z.object({
   name: z.string().trim().min(1).max(60),

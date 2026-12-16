@@ -558,7 +558,7 @@ describe("Scheda di ricerca in chat: viva", () => {
 });
 
 describe("Scheda fissata (#125)", () => {
-  const me = { user: { id: uuid(1), name: "Luca Rossi", email: "l@example.it", role: "player", phone: null }, verification: { email: true, phone: true, identity: true, identityMethod: null }, missing: [], canBook: true, primaryChannel: "pwa", authMethods: [], structures: [] };
+  const me = { user: { id: uuid(1), name: "Luca Rossi", email: "l@example.it", role: "player", phone: null }, verification: { email: true, phone: true, identity: true, identityMethod: null }, missing: [], canBook: true, primaryChannel: "pwa", authMethods: [], tutorialHidden: true, structures: [] };
   const cmd = (id: string, label: string) => ({ id, label, variant: "primary" as const, action: { type: "command" as const, command: "option_accept" as const } });
   const optionCard = (over: Partial<Extract<ChatWidget, { type: "result_card" }>> = {}): ChatWidget => ({
     type: "result_card",
@@ -1260,7 +1260,7 @@ describe("Guardie", () => {
     missing: [],
     canBook: true,
     primaryChannel: "pwa",
-    authMethods: [],
+    authMethods: [], tutorialHidden: true,
     structures: [],
   });
 
@@ -1508,7 +1508,7 @@ describe("La tua posizione", () => {
     missing: [],
     canBook: true,
     primaryChannel: "pwa",
-    authMethods: [],
+    authMethods: [], tutorialHidden: true,
     structures: [],
   };
   const results = [

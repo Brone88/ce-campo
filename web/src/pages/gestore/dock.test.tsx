@@ -27,7 +27,7 @@ const me = (phone = true) => ({
   missing: [],
   canBook: true,
   primaryChannel: "phone",
-  authMethods: [],
+  authMethods: [], tutorialHidden: true,
   structures: [{ id: uuid(2), name: "Circolo", status: "active", serviceState: "active" }],
 });
 const msg = (n: number, role: "user" | "assistant", text: string, widgets: unknown[] = []) => ({ id: uuid(100 + n), role, text, widgets, createdAt: `2026-11-01T10:00:0${n}.000Z` });

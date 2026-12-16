@@ -65,7 +65,7 @@ const me = {
   missing: [],
   canBook: true,
   primaryChannel: "phone",
-  authMethods: [],
+  authMethods: [], tutorialHidden: true,
   structures: [{ id: uuid(2), name: "Circolo", status: "active", serviceState: "active" }],
 };
 const structure = { id: uuid(2), name: "Circolo", status: "active", serviceState: "trial", timezone: "Europe/Rome", street: null, streetNumber: null, postalCode: null, city: null, province: null, entranceNotes: null, lat: 41, lng: 12, coordinatesVerified: true, contactName: null, contactPhone: null, openingTime: "08:00", closingTime: "23:00", cancellationFreeWindowMinutes: null, playerCalendarVisible: true, geocoded: true };

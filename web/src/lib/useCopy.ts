@@ -9,10 +9,12 @@ import { t, type CopyKey, type CopyVars } from "../copy/it";
  * `{alAgent}`, `{delAgent}`, `{conAgent}`, `{agentO}` — vedi `agentForms` in @cecampo/shared.
  */
 export function useCopy() {
+  const brand = useBrandVars();
+  return useCallback((key: CopyKey, vars?: CopyVars) => t(key, { ...brand, ...vars }), [brand]);
+}
+
+/** I segnaposto del brand (nome dell'agente nelle sue forme, `serviceName`): per interpolare testi che non sono chiavi del copy (es. le schede del tutorial). */
+export function useBrandVars(): CopyVars {
   const { agentName, agentGender, serviceName } = useBrand();
-  const forms = useMemo(() => agentForms(agentName, agentGender), [agentName, agentGender]);
-  return useCallback(
-    (key: CopyKey, vars?: CopyVars) => t(key, { ...forms, serviceName, ...vars }),
-    [forms, serviceName],
-  );
+  return useMemo(() => ({ ...agentForms(agentName, agentGender), serviceName }), [agentName, agentGender, serviceName]);
 }

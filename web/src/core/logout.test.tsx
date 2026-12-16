@@ -12,7 +12,7 @@ const meOf = (role: "gestore" | "player") => ({
   missing: [],
   canBook: false,
   primaryChannel: "phone",
-  authMethods: [],
+  authMethods: [], tutorialHidden: true,
   structures: [],
 });
 

@@ -151,6 +151,18 @@ export const app = {
   "account.identityPending": "{name} · Identità da verificare", // TODO(copy:app)
   "account.primaryLine": "{channel} · canale principale", // TODO(copy:app)
   "account.back": "Torna all’account", // TODO(copy:app)
+
+  // Tutorial al primo accesso (Trello #64): schede e alt stanno nei JSON di public/tutorial, qui solo il guscio
+  "tutorial.label": "Tutorial", // approvato
+  "tutorial.next": "Avanti", // approvato
+  "tutorial.back": "Indietro", // approvato
+  "tutorial.done": "Inizia", // approvato
+  "tutorial.dontShow": "Non mostrarlo più all’apertura", // approvato
+  "tutorial.counter": "{n} di {total}", // approvato
+  "tutorial.dot": "Scheda {n} di {total}: {title}", // approvato
+  "tutorial.error": "Tutorial non disponibile. Riprova.", // approvato
+  "tutorial.account.title": "Tutorial", // approvato
+  "tutorial.account.sub": "Rivedi come funziona {serviceName}", // approvato
   "history.back": "Torna alle tue partite",
   "account.logout": "Esci", // TODO(copy:app)
   "account.phone": "Telefono", // TODO(copy:app)

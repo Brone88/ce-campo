@@ -14,7 +14,7 @@ const me = (canBook: boolean) => ({
   missing: [],
   canBook,
   primaryChannel: "pwa",
-  authMethods: [],
+  authMethods: [], tutorialHidden: true,
   structures: [],
 });
 

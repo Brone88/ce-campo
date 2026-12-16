@@ -27,7 +27,7 @@ const me = {
   missing: [],
   canBook: true,
   primaryChannel: "pwa",
-  authMethods: [],
+  authMethods: [], tutorialHidden: true,
   structures: [],
 };
 

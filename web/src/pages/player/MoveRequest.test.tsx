@@ -16,7 +16,7 @@ const me = {
   missing: [],
   canBook: true,
   primaryChannel: "phone",
-  authMethods: [],
+  authMethods: [], tutorialHidden: true,
   structures: [],
 };
 const FUTURE = new Date(Date.now() + 10 * 86_400_000);

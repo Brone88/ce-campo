@@ -42,7 +42,14 @@ describe("auth: register / login / me / logout", () => {
       missing: ["email", "phone", "identity"],
       primaryChannel: "pwa",
       structures: [],
+      tutorialHidden: false,
     });
+    // Tutorial (Trello #64): la spunta si salva e si toglie
+    expect((await agent.put("/api/me/tutorial").send({ hidden: true })).body).toEqual({ ok: true });
+    expect((await agent.get("/api/me")).body.tutorialHidden).toBe(true);
+    expect((await agent.put("/api/me/tutorial").send({ hidden: false })).status).toBe(200);
+    expect((await agent.get("/api/me")).body.tutorialHidden).toBe(false);
+    expect((await agent.put("/api/me/tutorial").send({ hidden: "si" })).status).toBe(400);
     // il cookie e opaco: in DB c'e solo l'hash
     const token = /cc_session=([^;]+)/.exec(reg.headers["set-cookie"]![0]!)![1]!;
     const rows = await db.select().from(schema.sessions).where(eq(schema.sessions.userId, reg.body.user.id));

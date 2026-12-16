@@ -3,7 +3,6 @@ export const generated = {
   "player.home.emptyEyebrow": "TU PENSA A GIOCARE",
   "player.home.emptyTitle": "Che partita organizziamo?",
   "player.home.emptyLede": "Dimmi quando e dove. Ordiniamo i tuoi campi preferiti e li verifichiamo tutti insieme.",
-  "player.home.abilitato-a-prenotare": "Abilitato a prenotare",
   "player.home.completa-il-tuo-accesso": "Completa il tuo accesso",
   "player.home.puoi-parlare-con-agentname-per-invia": "Puoi parlare {conAgent}. Per inviare una prenotazione completa prima le verifiche.", // TODO(copy:31:281)
   "player.home.chiedi-informazioni-a-agentname": "Chiedi informazioni {alAgent}…",
@@ -39,7 +38,6 @@ export const generated = {
   "search.recap.alternativa": "Alternativa",
   "search.recap.03": "03",
   "search.recap.arena-sport": "Arena Sport",
-  "search.recap.sono-esclusi-i-campi-che-hai-disatti": "Sono esclusi i campi che hai disattivato nel profilo. I prezzi sono quelli autorizzati.", // TODO(copy:51:518)
   "search.recap.vuoi-fare-prima": "Vuoi fare prima?",
   "search.recap.stessi-campi-e-vincoli-della-richies": "Stessi campi e vincoli della richiesta.",
   "search.recap.prenoto-il-primo-campo-disponibile-t": "Prenoto il primo campo disponibile tra quelli ammessi, anche se meno preferito. Non aspetto altre risposte.",
@@ -687,7 +685,6 @@ export const generatedPending = [
   "player.home.puoi-parlare-con-agentname-per-invia",
   "chat.venerdi-23-ottobre-alle-21-prima-spo",
   "search.recap.venerdi-30-ottobre-21-00-22-30-calce",
-  "search.recap.sono-esclusi-i-campi-che-hai-disatti",
   "search.recap.piu-veloce-potrei-prenotare-un-campo",
   "search.recap.la-seconda-azione-e-esplicita-solo-c",
   "search.progress.disponibile-non-significa-riservato",

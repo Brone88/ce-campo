@@ -63,6 +63,7 @@ export async function buildMe(userId: string) {
     })),
     structures: sts.map((s) => ({ id: s.id, name: s.name, status: s.status, serviceState: s.serviceState })),
     playerPlan: u.role === "player" ? u.playerPlan : null,
+    tutorialHidden: u.tutorialHiddenAt !== null,
   };
 }
 

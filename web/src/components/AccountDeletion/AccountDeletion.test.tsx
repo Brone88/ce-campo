@@ -21,7 +21,7 @@ const me = (role: "player" | "gestore") => ({
   missing: [],
   canBook: true,
   primaryChannel: "phone",
-  authMethods: [],
+  authMethods: [], tutorialHidden: true,
   structures: role === "gestore" ? [{ id: uuid(2), name: "Sporting Centro", status: "active", serviceState: "trial" }] : [],
 });
 

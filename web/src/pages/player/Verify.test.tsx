@@ -22,7 +22,7 @@ function meWith(v: { email: boolean; phone: boolean; identity: boolean }): MeRes
     missing: [],
     canBook: v.email && v.phone && v.identity,
     primaryChannel: "pwa",
-    authMethods: [],
+    authMethods: [], tutorialHidden: true,
     structures: [],
   } as unknown as MeResponse;
 }

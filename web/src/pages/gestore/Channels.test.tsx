@@ -16,7 +16,7 @@ const me = {
   missing: [],
   canBook: false,
   primaryChannel: "phone",
-  authMethods: [],
+  authMethods: [], tutorialHidden: true,
   structures: [{ id: uuid(2), name: "Circolo degli Ulivi", status: "active", serviceState: "trial" }],
 };
 

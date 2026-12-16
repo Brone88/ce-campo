@@ -22,11 +22,11 @@ describe("catalogo dei testi", () => {
 
   test("le voci completate a mano sono marcate TODO(copy) nel sorgente generato", () => {
     const src = readFileSync(join(__dirname, "generated.ts"), "utf8");
-    expect((src.match(/TODO\(copy:/g) ?? []).length).toBeGreaterThanOrEqual(42);
+    expect((src.match(/TODO\(copy:/g) ?? []).length).toBeGreaterThanOrEqual(41);
   });
 
   test("segnaposto ammessi", () => {
-    const allowed = new Set(["agentName", "agentNameMid", "alAgent", "delAgent", "conAgent", "agentO", "serviceName", "n", "used", "cap", "name", "email", "field", "when", "min", "max", "km", "mode", "range", "status", "from", "to", "old", "new", "state", "channel", "code", "city", "active", "suspended", "draft", "types", "until", "phone", "time", "env", "surface", "price", "days", "total", "reason", "slot", "note", "target", "day", "text", "date", "amount", "checks", "moves", "pending", "bookings", "duration", "h", "m", "requestedTime", "structure", "pct"]);
+    const allowed = new Set(["agentName", "agentNameMid", "alAgent", "delAgent", "conAgent", "agentO", "serviceName", "n", "used", "cap", "name", "email", "field", "when", "min", "max", "km", "mode", "range", "status", "from", "to", "old", "new", "state", "channel", "code", "city", "active", "suspended", "draft", "types", "until", "phone", "time", "env", "surface", "price", "days", "total", "reason", "slot", "note", "target", "day", "text", "date", "amount", "checks", "moves", "pending", "bookings", "duration", "h", "m", "requestedTime", "structure", "pct", "title"]);
     for (const v of Object.values(it)) for (const m of v.matchAll(/\{(\w+)\}/g)) expect(allowed.has(m[1]!)).toBe(true);
   });
 });

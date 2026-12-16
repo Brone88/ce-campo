@@ -23,6 +23,7 @@ import { restoreFocus, saveFocus, type FocusSnapshot } from "./focusMemory";
 import { GK } from "./hooks";
 import { MoveCard, moveAnswerKey, type MoveAnswerResult } from "./MoveRequestCard";
 import { useNavFrameShown } from "../../components/BottomNav/navFrame";
+import { dismissTutorialForUrgent } from "../../components/Tutorial/tutorialStore";
 import { CheckCard, useAnswerDialog } from "./NotificationDetail";
 
 /** Per questo tempo dall'apertura Esc, X e risposte sono ignorati: un tasto premuto mentre il dialog compare non deve rispondere. */
@@ -185,6 +186,7 @@ function Host() {
     seen.current.add(`check:${id}`);
     if (sameOpen(id)) return; // già aperta dal link: non si apre due volte
     queue.current.push({ kind: "check", id });
+    dismissTutorialForUrgent(); // il tutorial lascia il posto alla verifica (#64)
     pumpRef.current();
   });
   useRealtimeEvent("move.requested", (e) => {
@@ -192,6 +194,7 @@ function Host() {
     if (!id || seen.current.has(`move:${id}`)) return;
     seen.current.add(`move:${id}`);
     queue.current.push({ kind: "move", id });
+    dismissTutorialForUrgent();
     pumpRef.current();
   });
   // la verifica cambia (risposta al telefono, da un altro dispositivo, un campo che non c'è più): in coda resta, `read` la scarta

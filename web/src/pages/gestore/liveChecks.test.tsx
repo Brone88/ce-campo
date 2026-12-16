@@ -25,7 +25,7 @@ const me = (phone = true, userId = uuid(1)) => ({
   missing: [],
   canBook: true,
   primaryChannel: "phone",
-  authMethods: [],
+  authMethods: [], tutorialHidden: true,
   structures: [{ id: uuid(2), name: "Circolo", status: "active", serviceState: "active" }],
 });
 const mkCheck = (n: number, over: Record<string, unknown> = {}) => ({

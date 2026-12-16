@@ -288,6 +288,13 @@
       "when": 1797342115617,
       "tag": "0040_structure_trial_autostart",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797438978763,
+      "tag": "0041_tutorial_hidden",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "series": "giocatore",
+  "aspect": "4:5",
+  "size": [
+    720,
+    900
+  ],
+  "slides": [
+    {
+      "id": "chiedi",
+      "title": "Scrivi {alAgent} che partita vuoi",
+      "body": "Giorno, ora e formato: basta un messaggio. {agentName} trova il campo e lo prenota per te.",
+      "media": {
+        "webm": "media/giocatore-01-chiedi.webm",
+        "mp4": "media/giocatore-01-chiedi.mp4",
+        "poster": "media/giocatore-01-chiedi.png",
+        "alt": "La chat: il giocatore scrive la partita e {agentNameMid} risponde."
+      },
+      "surfaces": [
+        "app",
+        "landing"
+      ],
+      "mediaWide": null
+    },
+    {
+      "id": "campi",
+      "title": "Chiede a più campi insieme",
+      "body": "{agentName} contatta le strutture nel tuo ordine di preferenza. Quelle che escludi in Account, Preferenze campi, non vengono contattate né prenotate.",
+      "media": {
+        "webm": "media/giocatore-02-campi.webm",
+        "mp4": "media/giocatore-02-campi.mp4",
+        "poster": "media/giocatore-02-campi.png",
+        "alt": "L'elenco delle strutture con prima preferenza, alternativa ed esclusa, poi le richieste inviate."
+      },
+      "surfaces": [
+        "app",
+        "landing"
+      ],
+      "mediaWide": null
+    },
+    {
+      "id": "modalita",
+      "title": "Come vuoi prenotare?",
+      "body": "Automatica: prenota il primo campo che dice sì. Scelta manuale: prenota da solo soltanto la tua prima preferenza, per le altre ti chiede conferma.",
+      "media": {
+        "webm": "media/giocatore-03-modalita.webm",
+        "mp4": "media/giocatore-03-modalita.mp4",
+        "poster": "media/giocatore-03-modalita.png",
+        "alt": "A confronto: in Automatica il campo risulta prenotato, in Scelta manuale compare «Sì, prenota»."
+      },
+      "surfaces": [
+        "app",
+        "landing"
+      ],
+      "mediaWide": null
+    },
+    {
+      "id": "segui",
+      "title": "Segui la ricerca in cima alla chat",
+      "body": "Vedi quale struttura ha risposto e, se serve, confermi con «Sì, prenota». Un campo disponibile non è riservato finché non prenoti.",
+      "media": {
+        "webm": "media/giocatore-04-segui.webm",
+        "mp4": "media/giocatore-04-segui.mp4",
+        "poster": "media/giocatore-04-segui.png",
+        "alt": "La barra fissata in cima alla chat si apre e mostra una struttura disponibile, poi prenotata."
+      },
+      "surfaces": [
+        "app",
+        "landing"
+      ],
+      "mediaWide": null
+    },
+    {
+      "id": "calendario",
+      "title": "Oppure scegli tu dal Calendario",
+      "body": "Nella scheda Calendario vedi gli orari di una struttura, scegli quello che vuoi e avvii la richiesta da lì.",
+      "media": {
+        "webm": "media/giocatore-05-calendario.webm",
+        "mp4": "media/giocatore-05-calendario.mp4",
+        "poster": "media/giocatore-05-calendario.png",
+        "alt": "Il calendario settimanale di una struttura con un orario selezionato."
+      },
+      "surfaces": [
+        "app",
+        "landing"
+      ],
+      "mediaWide": null
+    },
+    {
+      "id": "verifiche",
+      "title": "Per prenotare servono le verifiche",
+      "body": "Le completi una volta in Account, Dati e sicurezza. Nel frattempo puoi chiedere informazioni {alAgent}.",
+      "media": {
+        "poster": "media/giocatore-06-verifiche.png",
+        "alt": "La pagina Dati e sicurezza con le verifiche completate."
+      },
+      "surfaces": [
+        "app"
+      ],
+      "mediaWide": null
+    }
+  ]
+}

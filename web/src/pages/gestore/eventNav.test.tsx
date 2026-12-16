@@ -98,7 +98,7 @@ function setup(opts: Setup = {}) {
         missing: [],
         canBook: true,
         primaryChannel: "phone",
-        authMethods: [],
+        authMethods: [], tutorialHidden: true,
         structures: [
           { id: S1, name: "A", status: "active", serviceState: "active" },
           ...(opts.twoStructures ? [{ id: S2, name: "B", status: "active", serviceState: "active" }] : []),

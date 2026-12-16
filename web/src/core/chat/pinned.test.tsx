@@ -15,7 +15,7 @@ import { PinnedProvider, usePinnedOpen } from "./pinned";
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const future = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
 
-const me = { user: { id: uuid(1), name: "Luca Rossi", email: "l@example.it", role: "player", phone: null }, verification: { email: true, phone: true, identity: true, identityMethod: null }, missing: [], canBook: true, primaryChannel: "pwa", authMethods: [], structures: [] };
+const me = { user: { id: uuid(1), name: "Luca Rossi", email: "l@example.it", role: "player", phone: null }, verification: { email: true, phone: true, identity: true, identityMethod: null }, missing: [], canBook: true, primaryChannel: "pwa", authMethods: [], tutorialHidden: true, structures: [] };
 const option = (over: object = {}) => ({ optionId: uuid(30), fieldId: uuid(21), fieldName: "Campo 5", fieldCount: 2, fieldIds: [uuid(21), uuid(22)], structureId: uuid(40), structureName: "Sporting Club", footballType: 7, startAt: future(24), endAt: future(25), rank: 1, state: "available", priceCents: 10000, priceMinCents: 8000, priceMaxCents: 10000, photoUrl: null, progress: null, outcome: null, closedReason: null, alternativeTo: null, ...over });
 const search = (over: object = {}) => ({ id: uuid(10), status: "OPTIONS_AVAILABLE", mode: "manual", startAt: future(24), endAt: future(25), createdAt: "2026-12-10T10:00:00.000Z", effectiveFirstChoiceStructureId: uuid(40), snapshot: {}, exhausted: false, bookingId: null, options: [option()], ...over });
 const booking = (over: object = {}) => ({

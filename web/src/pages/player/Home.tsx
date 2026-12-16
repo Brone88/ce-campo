@@ -5,6 +5,7 @@ import { DeletionCancelledNote } from "../../components/AccountDeletion/AccountD
 import { ChatEmptyState } from "../../components/ChatEmptyState/ChatEmptyState";
 import { ChatFormTabs } from "../../components/ChatFormTabs/ChatFormTabs";
 import { ResultCard } from "../../components/ResultCard/ResultCard";
+import { TutorialHost } from "../../components/Tutorial/Tutorial";
 import { clearResume } from "../../core/draft";
 import { ChatView } from "../../core/chat/ChatView";
 import { useMe } from "../../core/session";
@@ -23,37 +24,42 @@ export function PlayerHome() {
   const active = useQuery(activeSearchQuery(canBook));
   const notice = usePlanNotice();
 
+  const pageReady = !!me && !(canBook && active.isLoading);
+
   return (
-    <ChatView
-      composerVariant={canBook ? "default" : "info"}
-      bell={<PlayerBell />}
-      tabs={canBook ? <ChatFormTabs /> : undefined}
-      notice={notice.content}
-      noticeState={notice.state}
-      pageReady={!!me && !(canBook && active.isLoading)}
-      intro={({ empty, ready: settled, hasAccessCard }) => {
-        // Stato vuoto, schede e messaggi compaiono insieme, a dati arrivati: nessuna scheda sposta il blocco centrato o la conversazione.
-        return (
-          <>
-            <ChatEmptyState
-              visible={settled && canBook && empty}
-              eyebrow={t("player.home.emptyEyebrow")}
-              title={t("player.home.emptyTitle")}
-              lede={t("player.home.emptyLede")}
-            />
-            {settled && (
-              <div className={page.stack}>
-                <DeletionCancelledNote />
-                {!canBook && !hasAccessCard && (
-                  <ResultCard state="pending" title={t("player.home.completa-il-tuo-accesso")} field={t("player.home.puoi-parlare-con-agentname-per-invia")}>
-                    <ActionButton to="/account/verifiche">{t("action.completa-le-verifiche")}</ActionButton>
-                  </ResultCard>
-                )}
-              </div>
-            )}
-          </>
-        );
-      }}
-    />
+    <>
+      <TutorialHost serie="giocatore" autoOpen ready={pageReady} />
+      <ChatView
+        composerVariant={canBook ? "default" : "info"}
+        bell={<PlayerBell />}
+        tabs={canBook ? <ChatFormTabs /> : undefined}
+        notice={notice.content}
+        noticeState={notice.state}
+        pageReady={pageReady}
+        intro={({ empty, ready: settled, hasAccessCard }) => {
+          // Stato vuoto, schede e messaggi compaiono insieme, a dati arrivati: nessuna scheda sposta il blocco centrato o la conversazione.
+          return (
+            <>
+              <ChatEmptyState
+                visible={settled && canBook && empty}
+                eyebrow={t("player.home.emptyEyebrow")}
+                title={t("player.home.emptyTitle")}
+                lede={t("player.home.emptyLede")}
+              />
+              {settled && (
+                <div className={page.stack}>
+                  <DeletionCancelledNote />
+                  {!canBook && !hasAccessCard && (
+                    <ResultCard state="pending" title={t("player.home.completa-il-tuo-accesso")} field={t("player.home.puoi-parlare-con-agentname-per-invia")}>
+                      <ActionButton to="/account/verifiche">{t("action.completa-le-verifiche")}</ActionButton>
+                    </ResultCard>
+                  )}
+                </div>
+              )}
+            </>
+          );
+        }}
+      />
+    </>
   );
 }

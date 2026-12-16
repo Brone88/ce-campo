@@ -31,6 +31,7 @@ import type {
   PhoneOtpRequest,
   PhoneOtpVerify,
   Prefs,
+  TutorialHiddenInput,
   StructureProfileInput,
   PrimaryChannel,
   PushSubscriptionInput,
@@ -213,6 +214,8 @@ export function createApiClient(baseUrl: string, options: ApiClientOptions = {})
     plan: () => get("/api/me/plan", PlayerPlanResponseSchema),
     prefs: () => get("/api/me/prefs", PrefsSchema),
     savePrefs: (b: Prefs) => put("/api/me/prefs", PrefsSchema, b),
+    /** Tutorial al primo accesso (Trello #64): `hidden` = non aprirlo più da solo. */
+    setTutorialHidden: (b: TutorialHiddenInput) => put("/api/me/tutorial", OkSchema, b),
     profiles: {
       list: () => get("/api/me/profiles", StructureProfilesResponseSchema),
       create: (b: StructureProfileInput) => post("/api/me/profiles", StructureProfileSchema, b),

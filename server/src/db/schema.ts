@@ -89,6 +89,8 @@ export const users = pgTable(
     /** Fine della prova, fissata all'inizio (start + giorni di allora): cambiare l'impostazione non muove le prove in corso. */
     playerTrialEndsAt: ts("player_trial_ends_at"),
     playerPlanChangedAt: ts("player_plan_changed_at"),
+    /** Tutorial al primo accesso (Trello #64): se valorizzato, non si apre da solo all'apertura dell'app. */
+    tutorialHiddenAt: ts("tutorial_hidden_at"),
     /** Cliente Stripe (Trello #116): creato al primo Checkout, serve anche al portale. */
     stripeCustomerId: text("stripe_customer_id").unique(),
     createdAt: createdAt(),

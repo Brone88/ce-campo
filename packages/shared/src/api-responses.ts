@@ -47,6 +47,8 @@ export const MeResponseSchema = z.object({
   structures: z.array(z.object({ id: z.string().uuid(), name: z.string(), status: z.enum(STRUCTURE_STATUSES), serviceState: z.enum(SERVICE_STATES) })),
   /** Piano del giocatore (Trello #115); assente per gestore e admin. */
   playerPlan: z.enum(PLAYER_PLANS).nullable().optional(),
+  /** Tutorial al primo accesso (Trello #64): true = l'utente ha scelto di non vederlo più all'apertura. */
+  tutorialHidden: z.boolean(),
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 

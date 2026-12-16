@@ -6,6 +6,8 @@ import { useMe } from "../../core/session";
 import { DOCK_QUERY, useMediaQuery } from "../../lib/useMediaQuery";
 import { ChatDock } from "./ChatDock";
 import { DockContext } from "../../core/chat/dockContext";
+import { TutorialHost } from "../../components/Tutorial/Tutorial";
+import { useNavFrameShown } from "../../components/BottomNav/navFrame";
 import { LiveCheckHost } from "./LiveChecks";
 
 /**
@@ -17,11 +19,16 @@ import { LiveCheckHost } from "./LiveChecks";
 export function ChatDockLayout() {
   const wide = useMediaQuery(DOCK_QUERY);
   const phone = useMe().data?.verification.phone === true;
-  const { pathname, state } = useLocation();
+  const { pathname, search, state } = useLocation();
   // `useMatch` segue le regole del router (maiuscole e `/` finale comprese), come le route.
   const bigChat = useMatch("/gestore");
   const verifying = useMatch("/gestore/verifiche");
+  const calendar = useMatch("/gestore/calendario");
+  const navShown = useNavFrameShown();
   const docked = wide && phone && !verifying;
+  // apertura da un link di verifica o prenotazione: il tutorial non si mette in mezzo
+  const params = new URLSearchParams(search);
+  const hasUrgentLink = params.has("verifica") || params.has("prenotazione");
   const draft = useRef("");
   // Avviso «richiesta annullata»: letto una volta sola all'arrivo; vale per la prima pagina con la chat fissa
   // e sparisce al primo cambio pagina (conta solo il percorso), senza tornare con Indietro o ricaricando.
@@ -46,6 +53,7 @@ export function ChatDockLayout() {
       <Outlet />
       {docked && <ChatDock />}
       <LiveCheckHost />
+      <TutorialHost serie="gestore" autoOpen={phone && !!(wide ? calendar : bigChat) && !hasUrgentLink} ready={navShown} />
     </DockContext.Provider>
   );
 }

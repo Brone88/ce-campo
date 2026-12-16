@@ -22,7 +22,7 @@ function renderUi(ui: ReactElement) {
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/api/me")) {
-        const me = { user: { id: uuid(1), name: "Nome", email: "n@example.com", role: "gestore", phone: null }, verification: { email: true, phone: true, identity: true, identityMethod: null }, missing: [], canBook: true, primaryChannel: "phone", authMethods: [], structures: STRUCTURES };
+        const me = { user: { id: uuid(1), name: "Nome", email: "n@example.com", role: "gestore", phone: null }, verification: { email: true, phone: true, identity: true, identityMethod: null }, missing: [], canBook: true, primaryChannel: "phone", authMethods: [], tutorialHidden: true, structures: STRUCTURES };
         return new Response(JSON.stringify(me), { status: 200 });
       }
       if (url.includes("/api/gestore/service-state")) return new Response(JSON.stringify({ structureId: uuid(2), serviceState: "trial", changedAt: null, trialStartedAt: null, trialDays: 30, trialEndsAt: "2027-01-12T10:00:00.000Z", endedAfterPaid: false, priceEur: 9.99, billing: { available: false, subscription: null }, daysRemaining: 24 }), { status: 200 });

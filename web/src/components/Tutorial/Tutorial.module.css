@@ -1,0 +1,272 @@
+/* Tutorial al primo accesso (#64). Sotto 600px è a tutto schermo; da 600px una card centrata; da 1024px il gestore ha media a sinistra e testo a destra. */
+.dialog {
+  --tut-bar: 32px;
+
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: var(--space-4) var(--gutter) calc(var(--space-4) + env(safe-area-inset-bottom));
+  border: 0;
+  border-radius: 0;
+  background: var(--color-surface);
+  color: var(--color-text);
+  overflow-y: auto;
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog::backdrop {
+  background: rgb(21 53 43 / 55%);
+}
+
+.bar {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-3);
+}
+
+.counter {
+  font-size: var(--font-size-sm);
+  color: var(--color-muted);
+}
+
+.close {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tut-bar);
+  aspect-ratio: 1;
+  flex-shrink: 0;
+}
+
+/* area di tocco 44px intorno alla X da 32px */
+.close::before {
+  position: absolute;
+  inset: -6px;
+  content: "";
+}
+
+.glyph {
+  width: 22px;
+}
+
+/* la pista scorre in orizzontale e non si restringe: se lo schermo è basso scorre il dialog */
+.track {
+  display: flex;
+  flex: 1 0 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+
+.track::-webkit-scrollbar {
+  display: none;
+}
+
+.slide {
+  display: flex;
+  flex: 0 0 100%;
+  flex-direction: column;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+}
+
+/* basis 0: l'altezza propria del video non spinge il testo fuori dallo schermo */
+.media {
+  flex: 1 1 0;
+  min-height: 200px;
+  border-radius: var(--radius-md);
+  background: var(--color-section);
+  overflow: hidden;
+}
+
+.clip {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.text {
+  margin-top: var(--space-4);
+}
+
+.titleLive {
+  min-height: 2lh;
+}
+
+.title {
+  font-size: var(--font-size-xl);
+  font-weight: 400;
+  letter-spacing: -0.6px;
+}
+
+.copy {
+  min-height: 4lh;
+  margin-top: var(--space-2);
+  font-size: var(--font-size-lg);
+  color: var(--color-text);
+}
+
+.dots {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-3);
+}
+
+.dot {
+  position: relative;
+  width: 44px;
+  aspect-ratio: 1;
+}
+
+.dot::before {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-disabled-text);
+  transform: translate(-50%, -50%);
+  transition: width var(--motion-fast), background-color var(--motion-fast);
+  content: "";
+}
+
+.dot:hover::before {
+  background: var(--color-accent);
+}
+
+.dot[aria-current="true"]::before {
+  width: 24px;
+  background: var(--color-primary);
+}
+
+.dot:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -4px;
+}
+
+.check {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.buttons {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.single {
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 600px) {
+  .dialog {
+    width: var(--width-card);
+    height: auto;
+    max-height: 90dvh;
+    margin: auto;
+    padding: var(--space-6);
+    border-radius: var(--radius-lg);
+  }
+
+  .track {
+    flex: 0 0 auto;
+  }
+
+  .media {
+    flex: none;
+    align-self: center;
+    width: min(100%, calc(50dvh * 4 / 5));
+    max-height: 50dvh;
+    aspect-ratio: 4 / 5;
+    min-height: 0;
+  }
+}
+
+@media (min-width: 1024px) {
+  .wide {
+    width: 840px;
+  }
+
+  .wide[open] {
+    display: grid;
+    grid-template-columns: 400px 1fr;
+    grid-template-rows: auto 1fr auto auto auto;
+    column-gap: var(--space-6);
+  }
+
+  .wide .bar {
+    grid-column: 2;
+    grid-row: 1;
+    margin-bottom: 0;
+  }
+
+  .wide .track {
+    grid-column: 1 / -1;
+    grid-row: 1 / -1;
+  }
+
+  .wide .slide {
+    display: grid;
+    grid-template-columns: 400px 1fr;
+    column-gap: var(--space-6);
+  }
+
+  .wide .media {
+    align-self: start;
+    width: 400px;
+    max-height: none;
+  }
+
+  .wide .text {
+    margin-top: 0;
+    padding-top: calc(var(--tut-bar) + var(--space-3));
+  }
+
+  .wide .dots {
+    grid-column: 2;
+    grid-row: 3;
+    justify-content: flex-start;
+  }
+
+  .wide .check {
+    grid-column: 2;
+    grid-row: 4;
+  }
+
+  .wide .buttons {
+    grid-column: 2;
+    grid-row: 5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot::before {
+    transition: none;
+  }
+
+  .track {
+    scroll-behavior: auto;
+  }
+}

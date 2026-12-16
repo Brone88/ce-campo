@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  CirclePlay,
   CreditCard,
   Eye,
   EyeOff,
@@ -54,7 +55,8 @@ export type IconName =
   | "star"
   | "info"
   | "eye"
-  | "eye-off";
+  | "eye-off"
+  | "play";
 
 const ICONS: Record<IconName, LucideIcon> = {
   plus: Plus,
@@ -64,6 +66,7 @@ const ICONS: Record<IconName, LucideIcon> = {
   bell: Bell,
   send: Send,
   close: X,
+  play: CirclePlay,
   "arrow-right": ArrowRight,
   "arrow-up": ArrowUp,
   "arrow-down": ArrowDown,

@@ -15,7 +15,7 @@ const me = {
   missing: [],
   canBook: false,
   primaryChannel: "phone",
-  authMethods: [],
+  authMethods: [], tutorialHidden: true,
   structures: [{ id, name: "Circolo", status: "active", serviceState: "trial" }],
 };
 const base = {

@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "tutorial_hidden_at" timestamp with time zone;
