@@ -10,7 +10,7 @@
     {
       "id": "verifica",
       "title": "{agentName} ti chiede se il campo è libero",
-      "body": "La domanda è anonima: rispondi «Sì, libero» o «No, occupato». Ti arriva sul canale che scegli in Account, Notifiche.",
+      "body": "La domanda è anonima: rispondi «Sì, libero» o «No, occupato». Se il campo viene prenotato ricevi nome, cognome e telefono di chi l'ha prenotato. Tutto arriva sul canale che scegli in Account, Notifiche.",
       "media": {
         "webm": "media/gestore-01-verifica.webm",
         "mp4": "media/gestore-01-verifica.mp4",
