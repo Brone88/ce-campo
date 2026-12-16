@@ -44,7 +44,7 @@ export const RemotionRoot: React.FC = () => (
       durationInFrames={Math.round(G.buildTimeline(DEFAULT_DURATIONS).total * FPS)}
       defaultProps={{ durations: DEFAULT_DURATIONS } satisfies PromoGestoreProps}
       calculateMetadata={async ({ props }) => {
-        const durations = await voiceDurations([...G.LINE_ORDER, G.PLAYER_LINE], props.durations);
+        const durations = await voiceDurations([...G.LINE_ORDER, G.PLAYER_LINE, G.AIRONE_LINE], props.durations);
         return { durationInFrames: Math.ceil(G.buildTimeline(durations).total * FPS), props: { durations } };
       }}
     />

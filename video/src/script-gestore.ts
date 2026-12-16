@@ -24,13 +24,14 @@ export const TEXT = {
     s5a: ["Basta dirlo una volta: a voce, in chat", "o con un gesto sul calendario."],
     s5b: ["E le partite arrivano da sole."],
   },
-  ledger: { eyebrow: "IL VECCHIO MODO", name: "L'Airone", waiting: (n: number) => (n === 1 ? "1 giocatore in attesa" : `${n} giocatori in attesa`) },
+  ledger: { eyebrow: "IL VECCHIO MODO", name: "L'Airone", book: { title: "REGISTRO", sub: ["PRENOTAZIONI", "2027"] }, waiting: (n: number) => (n === 1 ? "1 giocatore in attesa" : `${n} giocatori in attesa`) },
   requests: {
     title: "Richieste dei giocatori",
     labels: ["gio 7 · 21:00", "gio 14 · 21:00", "ven 8 · 21:00", "gio 21 · 21:00", "sab 9 · 18:30", "gio 28 · 21:00", "gio 4 · 21:00", "gio 11 · 21:00", "dom 10 · 20:00", "gio 18 · 21:00", "gio 25 · 21:00", "mar 12 · 20:00"],
   },
   labels: { replies: (n: number) => `Risposte date: ${n}`, win: (n: number) => (n === 1 ? "+1 partita" : `+${n} partite`), noAsk: "Senza chiedere" },
   chip: { dashed: ["Ogni gio · 21:00–22:30", "fino al 31/3"], full: "Ogni gio · 21:00–22:30 · fino al 31/3" },
+  replies: ["Un attimo che controllo.", "Ti richiamo io.", "Aspetta che guardo sul registro.", "Ti faccio sapere."],
   bubbles: {
     ledger0: "C'è campo giovedì alle 21?",
     queue: ["C'è campo venerdì?", "E sabato alle 18?", "Domenica sera?"],
@@ -67,6 +68,8 @@ export const TEXT = {
 
 /** Voce del giocatore al telefono (S0): fuori dalla chiamata col Joker. */
 export const PLAYER_LINE: LineId = "P0";
+/** Risposta de L'Airone, senza fiato (S0). */
+export const AIRONE_LINE: LineId = "A0";
 /** Ordine delle battute della chiamata (M2 tolta). */
 export const LINE_ORDER: LineId[] = ["M0", "J1a", "J1b", "M1", "M1b", "J1c", "M1c", "J2"];
 export const GAPS: Partial<Record<LineId, number>> = { M0: 0, J1a: 0.6, J1b: 0.4, M1: 0.7, M1b: 1.0, J1c: 0.6, M1c: 0.5, J2: 0.6 };
@@ -144,7 +147,51 @@ export function buildTimeline(dIn: Durations) {
   /** Il brano dura 103 s: seconda istanza dal secondo `switchAt` con dissolvenza incrociata di 2 s. */
   const music = { switchAt: 100, firstTo: 102, fade: 2 };
   const S1 = { from: 0, to: 3.5 };
-  const S0 = { from: 3.5, to: 18.5 }; // il vecchio modo, a tutto schermo: solo qui
+  // ---- S0 «il vecchio modo» (a tutto schermo): squilla il telefono, il giocatore chiede, L'Airone arriva di corsa e senza fiato, risponde a voce, apre il registro, la fila cresce
+  const ledger = {
+    ringAt: 4.2,
+    ringEnd: 5.35,
+    askAt: 5.4,
+    /** Fine della voce del giocatore (durata vera). */
+    askEnd: 5.4 + d.P0,
+    /** Passi di corsa subito dopo la voce; L'Airone entra di corsa (da fuori cornice, con rimbalzi) e resta senza fiato. */
+    runAt: 5.4 + d.P0 + 0.3,
+    arriveFrom: 5.4 + d.P0 + 0.9,
+    arriveTo: 5.4 + d.P0 + 2.7,
+    /** Fiatone: parte poco prima della fine della corsa, resta mentre parla (si smorza in `pantFade`). */
+    pantAt: 5.4 + d.P0 + 2.5,
+    pantEnd: 5.4 + d.P0 + 3.8 + 3.0,
+    pantFade: 1.2,
+    heaveHz: 1.8,
+    heaveAmp: 0.065,
+    /** Risponde a voce (durata vera di A0), dopo ~1.1 s fermo a ansimare. */
+    answerAt: 5.4 + d.P0 + 3.8,
+    answerEnd: 5.4 + d.P0 + 3.8 + d.A0,
+    openAt: 5.4 + d.P0 + 3.8 + d.A0 + 0.4,
+    /** Apertura: la copertina sfuma in `openFade`; il libro aperto compare dopo `openShow` e prende `openShowFade`. */
+    openFade: 0.25,
+    openShow: 0.22,
+    openShowFade: 0.15,
+    moodFade: 0.2,
+    write1: 5.4 + d.P0 + 3.8 + d.A0 + 0.8,
+    pen1: 5.4 + d.P0 + 3.8 + d.A0 + 1.2,
+    pen2: 5.4 + d.P0 + 3.8 + d.A0 + 5.4,
+    sweatAt: 5.4 + d.P0 + 2.0,
+    sweatCycle: 0.9,
+    sadAt: 5.4 + d.P0 + 3.8 + d.A0 + 7.2,
+    fadeFrom: 0,
+  };
+  const S0 = { from: 3.5, to: ledger.openAt + 10.6 };
+  ledger.fadeFrom = S0.to - 0.6;
+  /** Giocatori in fila: il primo è al telefono (slot 0, non esce); `reply` = risposta de L'Airone sotto il messaggio; `leaveAt` = si gira e se ne va dopo l'attesa. */
+  const queue = [
+    { at: ledger.askAt, slot: 0, text: TEXT.bubbles.ledger0, phone: true, reply: { at: ledger.openAt + 0.5, text: TEXT.replies[0] } },
+    { at: ledger.openAt + 1.4, slot: 1, text: TEXT.bubbles.queue[0], reply: { at: ledger.openAt + 2.5, text: TEXT.replies[1] }, leaveAt: ledger.openAt + 7.6 },
+    { at: ledger.openAt + 3.2, slot: 2, text: TEXT.bubbles.queue[1], reply: { at: ledger.openAt + 4.3, text: TEXT.replies[2] } },
+    { at: ledger.openAt + 5.0, slot: 3, text: TEXT.bubbles.queue[2], reply: { at: ledger.openAt + 6.1, text: TEXT.replies[3] }, leaveAt: ledger.openAt + 8.6 },
+  ] as { at: number; slot: number; text: string; phone?: boolean; reply: { at: number; text: string }; leaveAt?: number }[];
+
+  // il vecchio modo, a tutto schermo: solo qui (S0 sopra)
   const S1b = { from: S0.to, to: S0.to + 5 };
   const S2 = { from: S1b.to, to: S1b.to + 9 };
   /** Tempi di S1b/S2 espressi come nella sceneggiatura (S2 parte a 13.7). */
@@ -278,34 +325,6 @@ export function buildTimeline(dIn: Durations) {
   const repliesRoggia = [{ at: s2(21.1), n: 1 }, { at: o(78.2), n: 2 }, { at: o(82.6), n: 3 }, { at: o(85.0), n: 4 }];
   const repliesFade = o5(100.4);
 
-  // ---- S0 «il vecchio modo» (a tutto schermo): squilla il telefono, il giocatore chiede, L'Airone arriva di corsa, apre il registro, la fila cresce
-  const ledger = {
-    ringAt: 4.2,
-    ringEnd: 5.35,
-    askAt: 5.4,
-    /** Fine della voce del giocatore (durata vera). */
-    askEnd: 5.4 + d.P0,
-    /** Passi di corsa e fiatone partono subito dopo la voce; L'Airone entra nella cornice (dissolvenza + scala con rimbalzo). */
-    runAt: 5.4 + d.P0 + 0.25,
-    pantAt: 5.4 + d.P0 + 0.95,
-    arriveFrom: 5.4 + d.P0 + 1.15,
-    arriveTo: 5.4 + d.P0 + 1.95,
-    openAt: 5.4 + d.P0 + 1.95,
-    write1: 5.4 + d.P0 + 2.35,
-    pen1: 5.4 + d.P0 + 2.75,
-    pen2: 5.4 + d.P0 + 4.75,
-    sweatAt: 5.4 + d.P0 + 1.75,
-    sadAt: 5.4 + d.P0 + 6.9,
-    fadeFrom: S0.to - 0.6,
-  };
-  /** Giocatori in fila: il primo è al telefono (slot 0, non esce); `leaveAt` = si gira e se ne va. */
-  const queue = [
-    { at: ledger.askAt, slot: 0, text: TEXT.bubbles.ledger0, phone: true },
-    { at: ledger.openAt + 1.0, slot: 1, text: TEXT.bubbles.queue[0], leaveAt: ledger.openAt + 4.7 },
-    { at: ledger.openAt + 2.1, slot: 2, text: TEXT.bubbles.queue[1] },
-    { at: ledger.openAt + 3.2, slot: 3, text: TEXT.bubbles.queue[2], leaveAt: ledger.openAt + 5.6 },
-  ] as { at: number; slot: number; text: string; phone?: boolean; leaveAt?: number }[];
-
   // ---- flusso «Richieste dei giocatori» sopra il Joker (a sinistra La Roggia: date varie; a destra i Tre Pioppi: sempre il giovedì)
   const L = TEXT.requests.labels;
   const q = (lane: PhoneId, label: number, at: number, steps: ReqDef["steps"], extra: Partial<ReqDef> = {}): ReqDef => ({ lane, label: L[label], at, steps, ...extra });
@@ -355,8 +374,9 @@ export function buildTimeline(dIn: Durations) {
 
   const captions: CaptionDef[] = [
     { from: ledger.askAt, to: ledger.runAt, lines: LINES[PLAYER_LINE].caption, label: SPEAKER_LABEL.player },
+    { from: ledger.answerAt, to: ledger.answerEnd + 0.2, lines: LINES[AIRONE_LINE].caption, label: SPEAKER_LABEL.airone },
     { from: ledger.openAt, to: ledger.openAt + 4.0, lines: TEXT.captions.s0 },
-    { from: ledger.openAt + 4.2, to: S0.to - 0.4, lines: TEXT.captions.s0b },
+    { from: ledger.openAt + 4.6, to: S0.to - 0.4, lines: TEXT.captions.s0b },
     { from: s2(8.9), to: s2(13.4), lines: TEXT.captions.s1b },
     { from: s2(14.3), to: s2(18.7), lines: TEXT.captions.s2a },
     { from: s2(19.1), to: s2(22.6), lines: TEXT.captions.s2b },
@@ -379,7 +399,8 @@ export function buildTimeline(dIn: Durations) {
   const sfx: SfxCue[] = [
     { id: "ring", at: ledger.ringAt, vol: 0.4, cut: ledger.ringEnd },
     { id: "run", at: ledger.runAt, vol: 0.55 },
-    { id: "pant", at: ledger.pantAt, vol: 0.5 },
+    { id: "pant", at: ledger.pantAt, vol: 0.5, cut: ledger.answerAt + 1.5 },
+    ...queue.map((q) => ({ id: "message", at: q.reply.at, vol: 0.18 })),
     { id: "pen", at: ledger.pen1, vol: 0.4 },
     { id: "pen", at: ledger.pen2, vol: 0.25 },
     ...queue.slice(1).map((q) => ({ id: "pop", at: q.at, vol: 0.3 })),
@@ -429,7 +450,7 @@ export function buildTimeline(dIn: Durations) {
   const musicSegs = [
     { from: call.ringFrom, to: a, level: 0.25 },
     { from: line[LINE_ORDER[0]].start, to: hangup, level: 0.1 },
-    { from: ledger.ringAt, to: ledger.askEnd, level: 0.2 },
+    { from: ledger.ringAt, to: ledger.answerEnd, level: 0.2 },
     { from: S4a.from, to: S4d.to, level: 0.4 },
   ];
   const pagesMarks: [number, number][] = [[ledger.openAt, 0], [ledger.openAt + 0.4, 0.32], [S0.to - 0.6, 0.32], [S0.to, 0]];

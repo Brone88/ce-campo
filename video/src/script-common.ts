@@ -11,10 +11,12 @@ export const VOICES = {
   gestore: { id: "0OxKAvfCcULTNevEF86T", name: "Renato - Mature (cecampo-promo-gestore)", settings: { stability: 0.4, similarity_boost: 0.8, style: 0.3, speed: 1.0 } },
   // Il giocatore che telefona al registro (video gestori, S0): voce condivisa «Lorenzo - Youthful, Expressive & Inspiring» (italiano standard, giovane), aggiunta all'account come "cecampo-promo-giocatore".
   player: { id: "DTGwzA4YLrWB1FAT6Uas", name: "Lorenzo (cecampo-promo-giocatore)", settings: { stability: 0.35, similarity_boost: 0.8, style: 0.3, speed: 1.05 } },
+  // L'Airone (video gestori, S0): voce condivisa «Marco - Friendly, Calm and Warm» (italiano standard, mezza età), nell'account come "cecampo-promo-airone".
+  airone: { id: "GcAgjAjkhWsmUd4GlPiv", name: "Marco (cecampo-promo-airone)", settings: { stability: 0.3, similarity_boost: 0.8, style: 0.45, speed: 0.95 } },
 } as const;
 
-export type Speaker = "joker" | "gestore" | "player";
-export type LineId = "P0" | "M0" | "J1a" | "J1b" | "M1" | "M1b" | "J1c" | "M1c" | "J2" | "J2p" | "M2";
+export type Speaker = "joker" | "gestore" | "player" | "airone";
+export type LineId = "A0" | "P0" | "M0" | "J1a" | "J1b" | "M1" | "M1b" | "J1c" | "M1c" | "J2" | "J2p" | "M2";
 
 export interface VoiceLine {
   id: LineId;
@@ -31,6 +33,13 @@ export interface VoiceLine {
 export const DOTS_S = 1.1;
 
 export const LINES: Record<LineId, VoiceLine> = {
+  A0: {
+    id: "A0",
+    speaker: "airone",
+    text: "Ehm… aspetta che ci guardo, non sono in sede al momento.",
+    tts: "[out of breath] Ehm… aspetta che ci guardo… non sono in sede, al momento.",
+    caption: ["Ehm… aspetta che ci guardo,", "non sono in sede al momento."],
+  },
   P0: { id: "P0", speaker: "player", text: "Pronto? C'è campo giovedì alle 21?", tts: "Pronto? C'è campo giovedì alle nove?", caption: ["Pronto? C'è campo giovedì alle 21?"] },
   M0: { id: "M0", speaker: "gestore", text: "Pronto?", tts: "Pronto?", caption: ["Pronto?"] },
   J1a: {
@@ -87,7 +96,7 @@ export const LINES: Record<LineId, VoiceLine> = {
   M2: { id: "M2", speaker: "gestore", text: "A voi, arrivederci.", tts: "A voi, arrivederci.", caption: ["A voi, arrivederci."] },
 };
 
-export const SPEAKER_LABEL: Record<Speaker, string> = { joker: "IL JOKER", gestore: "GESTORE", player: "GIOCATORE" };
+export const SPEAKER_LABEL: Record<Speaker, string> = { joker: "IL JOKER", gestore: "GESTORE", player: "GIOCATORE", airone: "L'AIRONE" };
 
 // ---------------------------------------------------------------- effetti sonori
 export interface SfxDef {
@@ -115,8 +124,8 @@ export const SFX: SfxDef[] = [
     duration: 6,
   },
   { id: "pen", prompt: "Fountain pen scratching a short line on paper, close mic, dry, quiet room", duration: 0.8 },
-  { id: "run", prompt: "Hurried running footsteps on a tiled floor, getting closer", duration: 1.2 },
-  { id: "pant", prompt: "Man out of breath, panting after running", duration: 1.5 },
+  { id: "run", prompt: "Hurried running footsteps on a tiled floor, getting closer, a man running into a room", duration: 2.0 },
+  { id: "pant", prompt: "Middle-aged man badly out of breath, heavy panting and wheezing after running, close mic", duration: 3.0 },
 ];
 
 // ---------------------------------------------------------------- testi dell'app e dei nodi (comuni)
@@ -195,7 +204,7 @@ export const FLIGHT_S = 22 / FPS;
 
 export type Durations = Partial<Record<LineId, number>>;
 /** Durate di riserva (Studio senza audio). Le vere vengono da calculateMetadata. */
-export const DEFAULT_DURATIONS: Record<LineId, number> = { P0: 2.51, M0: 0.76, J1a: 3.97, J1b: 6.03, M1: 3.87, M1b: 4.91, J1c: 7.71, M1c: 1.49, J2: 3.71, J2p: 2.6, M2: 1.8 };
+export const DEFAULT_DURATIONS: Record<LineId, number> = { A0: 5.0, P0: 2.51, M0: 0.76, J1a: 3.97, J1b: 6.03, M1: 3.87, M1b: 4.91, J1c: 7.71, M1c: 1.49, J2: 3.71, J2p: 2.6, M2: 1.8 };
 
 /** Segue una serie di tratti a livello costante: rampa in discesa di 0.3 s prima del cambio, in salita di 0.5 s dopo. */
 export function stepped(t: number, base: number, segs: { from: number; to: number; level: number }[]): number {

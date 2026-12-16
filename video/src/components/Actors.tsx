@@ -161,7 +161,7 @@ const Face: React.FC<{ mood: Mood }> = ({ mood }) => {
  * Gestore v2 (SPEC §C): busto con cordino e fischietto, viso bianco sulla testa scura.
  * `prev`/`k`: dissolvenza tra due espressioni; `sad` 0..1: testa inclinata e disco spento. `uid` rende unico il clipPath.
  */
-export const ManagerIcon: React.FC<{ size: number; mood?: Mood; prev?: Mood; k?: number; sad?: number; uid?: string; tilt?: number; sparkle?: number }> = ({ size, mood = "neutral", prev, k = 1, sad = 0, uid = "m", tilt = 0, sparkle = 0 }) => (
+export const ManagerIcon: React.FC<{ size: number; mood?: Mood; prev?: Mood; k?: number; sad?: number; uid?: string; tilt?: number; sparkle?: number; mouth?: number }> = ({ size, mood = "neutral", prev, k = 1, sad = 0, uid = "m", tilt = 0, sparkle = 0, mouth = 0 }) => (
   <svg width={size} height={size} viewBox="0 0 200 200" style={{ overflow: "visible" }}>
     <defs>
       <clipPath id={`mgr-clip-${uid}`}>
@@ -183,6 +183,7 @@ export const ManagerIcon: React.FC<{ size: number; mood?: Mood; prev?: Mood; k?:
         <g opacity={prev ? k : 1}>
           <Face mood={mood} />
         </g>
+        {mouth > 0 && <ellipse cx="100" cy="106" rx={9 + 3 * mouth} ry={2 + 10 * mouth} fill={C.primary} stroke={C.white} strokeWidth="4" />}
       </g>
     </g>
     <circle cx="100" cy="100" r="97" fill="none" stroke={C.primary} strokeWidth="3" />

@@ -3,7 +3,7 @@ import { AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame } from "remo
 import { C } from "../theme";
 import { clamp, ramp } from "../anim";
 import { FPS, Durations } from "../script-common";
-import { LINE_ORDER, PLAYER_LINE, Timeline, TEXT, buildTimeline, musicVolume, pagesVolume } from "../script-gestore";
+import { LINE_ORDER, AIRONE_LINE, PLAYER_LINE, Timeline, TEXT, buildTimeline, musicVolume, pagesVolume } from "../script-gestore";
 import { Caption } from "../components/Caption";
 import { Closing } from "../components/Closing";
 import { Flight } from "../components/Flight";
@@ -14,7 +14,7 @@ import { LedgerPanel } from "./LedgerPanel";
 
 export type PromoGestoreProps = { durations: Durations };
 
-/** Video A «Per i gestori» (≈115 s): il vecchio modo, due telefoni a confronto, il calendario che si riempie. */
+/** Video A «Per i gestori» (≈124 s): il vecchio modo, due telefoni a confronto, il calendario che si riempie. */
 export const PromoGestore: React.FC<PromoGestoreProps> = ({ durations }) => {
   const frame = useCurrentFrame();
   const t = frame / FPS;
@@ -39,7 +39,7 @@ export const PromoGestore: React.FC<PromoGestoreProps> = ({ durations }) => {
       {tl.captions.map((c, i) => (c.from - 0.2 < t && t < c.to + 0.2 ? <Caption key={i} cap={c} t={t} cx={960} bottom={26} maxWidth={1500} size={34} /> : null))}
       <Closing frame={frame} from={tl.S6.from} to={tl.S6.to} lead={TEXT.closing.lead} accent={TEXT.closing.accent} />
 
-      {/* musica: due istanze (il brano dura 103 s, il video ≈ 115): la seconda parte da music.switchAt con dissolvenza incrociata */}
+      {/* musica: due istanze (il brano dura 103 s, il video ≈ 124): la seconda parte da music.switchAt con dissolvenza incrociata */}
       <Sequence from={0} durationInFrames={Math.round(tl.music.firstTo * FPS)} layout="none">
         <Audio src={staticFile("music/soccer-football.mp3")} volume={(f) => musicVolume(f / FPS, tl) * (1 - clamp((f / FPS - tl.music.switchAt) / tl.music.fade))} />
       </Sequence>
@@ -48,6 +48,9 @@ export const PromoGestore: React.FC<PromoGestoreProps> = ({ durations }) => {
       </Sequence>
       <Sequence from={Math.round(tl.ledger.askAt * FPS)} layout="none">
         <Audio src={staticFile(`voice/${PLAYER_LINE}.mp3`)} volume={1} />
+      </Sequence>
+      <Sequence from={Math.round(tl.ledger.answerAt * FPS)} layout="none">
+        <Audio src={staticFile(`voice/${AIRONE_LINE}.mp3`)} volume={1} />
       </Sequence>
       {LINE_ORDER.map((id) => (
         <Sequence key={id} from={Math.round(tl.line[id].start * FPS)} layout="none">
