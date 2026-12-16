@@ -58,7 +58,7 @@
     {
       "id": "segui",
       "title": "Segui la ricerca in cima alla chat",
-      "body": "Vedi quale struttura ha risposto e, se serve, confermi con «Sì, prenota». Un campo disponibile non è riservato finché non prenoti.",
+      "body": "Vedi quale struttura ha risposto. In Automatica prenota da solo; in Scelta manuale, se il campo non è la tua prima preferenza, confermi con «Sì, prenota»: fino ad allora non è riservato.",
       "media": {
         "webm": "media/giocatore-04-segui.webm",
         "mp4": "media/giocatore-04-segui.mp4",
