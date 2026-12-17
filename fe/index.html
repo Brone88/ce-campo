@@ -12,7 +12,7 @@
     <meta name="theme-color" content="#f6f6ef">
     <link rel="icon" href="favicon.ico?v=3" sizes="48x48">
     <link rel="icon" href="favicon.svg?v=3" type="image/svg+xml">
-    <link rel="stylesheet" href="styles.css?v=131">
+    <link rel="stylesheet" href="styles.css?v=132">
   </head>
   <body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -66,29 +66,18 @@
             <p class="hero-note">Nell’app, su WhatsApp e su Telegram. Un progetto Digital Mop.</p>
           </div>
 
-          <div class="hero-visual" role="img" data-label-template="Esempio: un giocatore chiede un campo per giovedì alle 21, {mid} chiede a tre strutture e prenota ai Tre Pioppi." aria-label="Esempio: un giocatore chiede un campo per giovedì alle 21, il Joker chiede a tre strutture e prenota ai Tre Pioppi.">
-            <div class="hero-bubble" aria-hidden="true">
-              <p class="hero-bubble-eyebrow">TU</p>
-              <p>Calcio a 5 giovedì alle 21?</p>
-            </div>
-            <img class="hero-ledger" src="assets/ledger.webp" alt="" width="540" height="360" aria-hidden="true">
-            <div class="register" aria-hidden="true">
-              <p class="register-head">GIOVEDÌ · 21:00–22:30 · CALCIO A 5</p>
-              <div class="register-row">
-                <span class="register-num">1</span>
-                <div class="register-main"><p class="register-name">La Roggia</p><p class="register-sub">Richiesta inviata</p></div>
-                <span class="chip chip--pending">… In attesa</span>
+          <div class="hero-visual" role="img" data-label-template="Un campo da calcio a 5 in prospettiva, con un pallone e il segnaposto di C’è Campo piantato a centrocampo. Esempio: un giocatore chiede un campo per giovedì alle 21 e {mid} lo prenota ai Tre Pioppi." aria-label="Un campo da calcio a 5 in prospettiva, con un pallone e il segnaposto di C’è Campo piantato a centrocampo. Esempio: un giocatore chiede un campo per giovedì alle 21 e il Joker lo prenota ai Tre Pioppi.">
+            <div class="pitch3d" aria-hidden="true">
+              <img class="pitch3d-field" src="assets/pitch-field.svg?v=132" alt="" width="850" height="465">
+              <span class="pitch3d-shadow pitch3d-shadow--pin"></span>
+              <span class="pitch3d-shadow pitch3d-shadow--ball"></span>
+              <img class="pitch3d-ball" src="assets/pitch-ball.svg?v=132" alt="" width="120" height="120">
+              <img class="pitch3d-pin" src="assets/pitch-pin.svg?v=132" alt="" width="208" height="328">
+              <div class="hero-bubble">
+                <p class="hero-bubble-eyebrow">TU</p>
+                <p>Calcio a 5 giovedì alle 21?</p>
               </div>
-              <div class="register-row">
-                <span class="register-num">2</span>
-                <div class="register-main"><p class="register-name">L’Airone</p><p class="register-sub">Richiesta inviata</p></div>
-                <span class="chip chip--pending">… In attesa</span>
-              </div>
-              <div class="register-row is-booked">
-                <span class="register-num">3</span>
-                <div class="register-main"><p class="register-name">Tre Pioppi</p><p class="register-sub">Orario già disponibile</p></div>
-                <span class="chip chip--booked">✓ Prenotato</span>
-              </div>
+              <p class="pitch3d-tag"><span class="pitch3d-tag-name">Tre Pioppi</span><span class="chip chip--booked">✓ Prenotato</span></p>
             </div>
           </div>
         </div>
@@ -191,7 +180,27 @@
               <p class="section-lede">Segna gli orari in cui il campo è disponibile e lascia lavorare <span data-agent="mid">il Joker</span>: prenota senza chiederti niente, e tu trovi la partita già in calendario. Sugli altri orari ti chiede un sì o un no.</p>
             </div>
             <div class="managers-ledger">
-              <img src="assets/ledger.webp" alt="" width="540" height="360" aria-hidden="true">
+              <div class="managers-register" role="img" aria-label="Esempio: il registro di giovedì del campo 1. Due orari segnati disponibili e, alle 21, la partita di Marco già prenotata.">
+                <img class="book" src="assets/ledger.webp" alt="" width="540" height="360" aria-hidden="true">
+                <div class="register" aria-hidden="true">
+                  <p class="register-head">GIOVEDÌ · CAMPO 1</p>
+                  <div class="register-row">
+                    <span class="register-num">19:30</span>
+                    <div class="register-main"><p class="register-name">Orario libero</p><p class="register-sub">Segnato da te</p></div>
+                    <span class="chip chip--available">Disponibile</span>
+                  </div>
+                  <div class="register-row is-booked">
+                    <span class="register-num">21:00</span>
+                    <div class="register-main"><p class="register-name">Marco, calcio a 5</p><p class="register-sub">Già in calendario</p></div>
+                    <span class="chip chip--booked">✓ Prenotato</span>
+                  </div>
+                  <div class="register-row">
+                    <span class="register-num">22:30</span>
+                    <div class="register-main"><p class="register-name">Orario libero</p><p class="register-sub">Segnato da te</p></div>
+                    <span class="chip chip--available">Disponibile</span>
+                  </div>
+                </div>
+              </div>
               <p class="ledger-tag">Il registro resta. La penna la tiene <span data-agent="mid">il Joker</span>.</p>
             </div>
           </div>
@@ -450,7 +459,7 @@
 
       <section class="band band--section closing">
         <div class="wrap">
-          <img class="closing-ledger" src="assets/ledger.webp" alt="" width="540" height="360">
+          <img class="closing-ball" src="assets/pitch-ball.svg?v=132" alt="" width="120" height="120">
           <p class="eyebrow closing-eyebrow">TU PENSA A GIOCARE</p>
           <h2 class="closing-title">Che partita organizziamo?</h2>
           <p class="closing-lede">Scrivi giorno e ora: al campo pensa <span data-agent="mid">il Joker</span>. Ci vediamo in campo.</p>
@@ -480,7 +489,7 @@
       </div>
     </footer>
 
-    <script src="config.js?v=131"></script>
-    <script src="main.js?v=131"></script>
+    <script src="config.js?v=132"></script>
+    <script src="main.js?v=132"></script>
   </body>
 </html>

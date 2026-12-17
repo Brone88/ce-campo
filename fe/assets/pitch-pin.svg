@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="415.9 131.8 208 328" width="208" height="328">
+  <defs>
+    <radialGradient id="pin-body" gradientUnits="userSpaceOnUse" cx="474.90" cy="210.80" r="250">
+      <stop offset="0" stop-color="#ff6a40"/><stop offset=".55" stop-color="#fe542d"/><stop offset="1" stop-color="#dc3f10"/>
+    </radialGradient>
+    <radialGradient id="pin-gloss" gradientUnits="userSpaceOnUse" cx="467.90" cy="177.80" r="78">
+      <stop offset="0" stop-color="#ffd2bd" stop-opacity=".85"/><stop offset=".45" stop-color="#fe8755" stop-opacity=".45"/><stop offset="1" stop-color="#fe8755" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pin-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dc3f10"/><stop offset="1" stop-color="#f04a22"/></linearGradient>
+    <linearGradient id="pin-side" gradientUnits="userSpaceOnUse" x1="430" y1="0" x2="610" y2="0">
+      <stop offset=".55" stop-color="#7a1c00" stop-opacity="0"/><stop offset="1" stop-color="#7a1c00" stop-opacity=".38"/>
+    </linearGradient>
+    <clipPath id="pin-hole"><path d="M481.40 238.80 a38.5 38.5 0 1 0 77.0 0 a38.5 38.5 0 1 0 -77.0 0 Z"/></clipPath>
+  </defs>
+  <path d="M519.90 455.80 L608.97 281.25 A100.0 100.0 0 1 0 430.83 281.25 Z M481.40 238.80 a38.5 38.5 0 1 0 77.0 0 a38.5 38.5 0 1 0 -77.0 0 Z" fill="url(#pin-body)" fill-rule="evenodd"/>
+  <path d="M519.90 455.80 L608.97 281.25 A100.0 100.0 0 1 0 430.83 281.25 Z M481.40 238.80 a38.5 38.5 0 1 0 77.0 0 a38.5 38.5 0 1 0 -77.0 0 Z" fill="url(#pin-side)" fill-rule="evenodd"/>
+  <path d="M519.90 455.80 L608.97 281.25 A100.0 100.0 0 1 0 430.83 281.25 Z M481.40 238.80 a38.5 38.5 0 1 0 77.0 0 a38.5 38.5 0 1 0 -77.0 0 Z" fill="url(#pin-gloss)" fill-rule="evenodd"/>
+  <path d="M481.40 238.80 a38.5 38.5 0 1 0 77.0 0 a38.5 38.5 0 1 0 -77.0 0 Z M484.40 231.80 a35.5 35.5 0 1 0 71.0 0 a35.5 35.5 0 1 0 -71.0 0 Z" fill="url(#pin-wall)" fill-rule="evenodd" clip-path="url(#pin-hole)"/>
+  <circle cx="519.90" cy="238.80" r="40.0" fill="none" stroke="#ffb08f" stroke-opacity=".55" stroke-width="2"/>
+</svg>

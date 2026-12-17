@@ -290,5 +290,30 @@
     });
   }
 
+  // campo dell'hero: leggera inclinazione che segue il puntatore (solo con hover e senza «riduci movimento»)
+  (function () {
+    var visual = document.querySelector(".hero-visual");
+    if (!visual || !window.matchMedia) return;
+    if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+    var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+    var frame = 0;
+    function set(x, y) {
+      visual.style.setProperty("--tx", x.toFixed(3));
+      visual.style.setProperty("--ty", y.toFixed(3));
+    }
+    visual.addEventListener("pointermove", function (e) {
+      if (calm.matches || frame) return;
+      frame = requestAnimationFrame(function () {
+        frame = 0;
+        var r = visual.getBoundingClientRect();
+        set(((e.clientX - r.left) / r.width - 0.5) * 2, ((e.clientY - r.top) / r.height - 0.5) * 2);
+      });
+    });
+    visual.addEventListener("pointerleave", function () {
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      set(0, 0);
+    });
+  })();
+
   loadConfig();
 })();
