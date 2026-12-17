@@ -41,6 +41,13 @@ describe("pagine legali pubbliche", () => {
     expect(headings.indexOf("Cookie")).toBe(headings.indexOf("Destinatari dei dati") + 1);
   });
 
+  test("l’informativa privacy ha la sezione sulle richieste di adesione, con ancora", () => {
+    const { container } = renderAt("/privacy#adesione-strutture");
+    const section = container.querySelector("section#adesione-strutture");
+    expect(section).not.toBeNull();
+    expect(section?.querySelector("h2")).toHaveTextContent("Richieste di adesione delle strutture");
+  });
+
   test("il marchio è quello della configurazione", () => {
     renderAt("/termini");
     expect(screen.getByText(/ServizioProva mette in contatto/)).toBeInTheDocument();

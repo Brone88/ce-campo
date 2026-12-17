@@ -16,6 +16,7 @@ import { chatRouter } from "./chat";
 import { fieldPhotosRouter } from "./field-photos";
 import { geoRouter } from "./geo";
 import { conflictHandler, gestoreRouter } from "./gestore";
+import { landingRouter } from "./landing";
 import { meRouter } from "./me";
 import { playerRouter } from "./player";
 
@@ -51,6 +52,7 @@ export function mountApi(app: Express, opts: AppOptions): Router {
   api.use(fieldPhotosRouter()); // pubblico: foto dei campi
   api.use("/auth", authRouter(opts));
   api.use("/geo", geoRouter(opts)); // pubblico: autocompletamento indirizzi
+  api.use("/landing", landingRouter(opts)); // pubblico: form di adesione della landing (Trello #73)
   api.use("/me", meRouter(opts));
   api.use("/gestore", gestoreRouter(opts));
   api.use("/billing", billingRouter(opts)); // pagamenti dei piani (Trello #116)

@@ -24,7 +24,9 @@ ce-campo/
     Dockerfile
   web/                  @cecampo/web — Vite, React 19, TS, React Router, TanStack Query, vite-plugin-pwa (injectManifest)
     Dockerfile · Caddyfile
-  landing/              la landing statica originale (ex fe/)
+  landing/              landing statica senza build (copia di fe/ su master, che Pages pubblica); l'unico URL fisso è apiBase in config.js:
+                        URL dell'app, nome dell'agente, prezzi e giorni di prova arrivano da GET /api/landing/config,
+                        il modulo di adesione delle strutture invia a POST /api/landing/adesione (email, nessun salvataggio; Trello #73, #131)
   spid-adapter/         italia/spid-express @59d20f0 vendorizzato, configurato da env (modifiche locali in LOCAL-CHANGES.patch)
   docker-compose.yml · docker-compose.dev.yml
 ```
@@ -217,7 +219,7 @@ Variabili del frontend (build): solo `VITE_API_BASE_URL` (vuota significa stessa
 |---|---|
 | `COOKIE_SAMESITE` | `lax` (default) |
 | `COOKIE_DOMAIN` | vuoto |
-| `CORS_ORIGINS` | vuoto: l'origine di `WEB_BASE_URL` è sempre ammessa (le voci aggiuntive sono normalizzate a `schema://host[:porta]`) |
+| `CORS_ORIGINS` | l'origine della landing (staging: `https://landing.brugno.it`), che chiama `/api/landing/*` senza cookie; l'origine di `WEB_BASE_URL` è sempre ammessa (le voci aggiuntive sono normalizzate a `schema://host[:porta]`) |
 | `WEB_BASE_URL` | `https://app.<dominio>` |
 | `PUBLIC_BASE_URL` | `https://api.<dominio>` |
 

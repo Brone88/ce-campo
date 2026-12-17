@@ -1,12 +1,294 @@
-const items = document.querySelectorAll(".faq-item");
+(function () {
+  "use strict";
 
-items.forEach((item) => {
-  const button = item.querySelector(".faq-q");
-  const mark = item.querySelector(".faq-mark");
+  var cfg = window.CECAMPO_CONFIG || {};
+  var apiBase = String(cfg.apiBase || "").replace(/\/+$/, "");
 
-  button.addEventListener("click", () => {
-    const open = item.classList.toggle("is-open");
-    button.setAttribute("aria-expanded", open ? "true" : "false");
-    mark.textContent = open ? "−" : "+";
-  });
-});
+  function all(sel, root) {
+    return Array.prototype.slice.call((root || document).querySelectorAll(sel));
+  }
+
+  /* ---------- dati dinamici ---------- */
+
+  function deriveMid(name) {
+    var m = /^(il|lo|la|i|gli|le)\s+/i.exec(name);
+    if (m || /^l[’']/i.test(name)) return name.charAt(0).toLowerCase() + name.slice(1);
+    return name;
+  }
+
+  function daysText(n) {
+    return n === 1 ? "1 giorno" : n + " giorni";
+  }
+
+  function isNum(v) {
+    return typeof v === "number" && isFinite(v);
+  }
+
+  function formatPrice(n) {
+    return new Intl.NumberFormat("it-IT", {
+      style: "currency",
+      currency: "EUR",
+      minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+      maximumFractionDigits: 2,
+    }).format(n);
+  }
+
+  function applyConfig(data) {
+    var plans = data.plans || {};
+
+    if (typeof data.appUrl === "string" && data.appUrl) {
+      var base = data.appUrl.replace(/\/+$/, "");
+      all("[data-app-path]").forEach(function (a) {
+        a.setAttribute("href", base + a.getAttribute("data-app-path"));
+      });
+    }
+
+    if (typeof data.agentName === "string" && data.agentName.trim()) {
+      var name = data.agentName.trim();
+      var mid = typeof data.agentNameMid === "string" && data.agentNameMid.trim()
+        ? data.agentNameMid.trim()
+        : deriveMid(name);
+      all('[data-agent="name"]').forEach(function (el) { el.textContent = name; });
+      all('[data-agent="mid"]').forEach(function (el) { el.textContent = mid; });
+      all("[data-label-template]").forEach(function (el) {
+        el.setAttribute("aria-label", el.getAttribute("data-label-template").replace("{mid}", mid));
+      });
+    }
+
+    var trial = {
+      player: plans.player && isNum(plans.player.trialDays) ? plans.player.trialDays : 0,
+      gestore: plans.gestore && isNum(plans.gestore.trialDays) ? plans.gestore.trialDays : 0,
+    };
+    ["player", "gestore"].forEach(function (key) {
+      if (trial[key] > 0) {
+        all('[data-days="' + key + '"]').forEach(function (el) { el.textContent = daysText(trial[key]); });
+      }
+    });
+    var conds = { "player-trial": trial.player > 0, "gestore-trial": trial.gestore > 0 };
+    all("[data-if]").forEach(function (el) { el.hidden = !conds[el.getAttribute("data-if")]; });
+    all("[data-unless]").forEach(function (el) { el.hidden = !!conds[el.getAttribute("data-unless")]; });
+
+    ["player", "gestore"].forEach(function (key) {
+      var plan = plans[key];
+      var li = document.querySelector('[data-plan="' + key + '"]');
+      if (!li || !plan || !isNum(plan.priceEur) || plan.priceEur < 0) return;
+      var state = plan.priceEur === 0 ? "zero" : "price";
+      if (state === "price") {
+        li.querySelector("[data-price]").textContent = formatPrice(plan.priceEur);
+      }
+      all("[data-state]", li).forEach(function (el) { el.hidden = el.getAttribute("data-state") !== state; });
+      if (state === "zero") {
+        // senza costi la prova non ha senso: la CTA torna quella semplice
+        all("[data-if]", li).forEach(function (el) { el.hidden = true; });
+        all("[data-unless]", li).forEach(function (el) { el.hidden = false; });
+      }
+    });
+  }
+
+  function setLoading(on) {
+    all("[data-plan]").forEach(function (li) {
+      if (li.getAttribute("data-plan") !== "free") li.classList.toggle("is-loading", on);
+    });
+    var grid = document.querySelector(".plans-grid");
+    if (grid) {
+      if (on) grid.setAttribute("aria-busy", "true");
+      else grid.removeAttribute("aria-busy");
+    }
+  }
+
+  function loadConfig() {
+    if (!apiBase || typeof fetch !== "function") return;
+    setLoading(true);
+    fetch(apiBase + "/api/landing/config", { credentials: "omit" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("config " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        if (data && typeof data === "object") applyConfig(data);
+      })
+      .catch(function () { /* resta l'HTML statico */ })
+      .then(function () { setLoading(false); });
+  }
+
+  /* ---------- modulo di adesione ---------- */
+
+  var form = document.getElementById("join-form");
+
+  var MSG = {
+    firstName: "Scrivi il tuo nome.",
+    lastName: "Scrivi il tuo cognome.",
+    emailEmpty: "Scrivi la tua email.",
+    emailInvalid: "Controlla l’email: l’indirizzo non è valido.",
+    messageLong: "Il messaggio è troppo lungo: al massimo 1000 caratteri.",
+    consent: "Per inviare la richiesta conferma di aver letto l’informativa privacy.",
+    generic: "Invio non riuscito. Controlla la connessione e riprova tra poco.",
+    tooMany: "Hai inviato troppe richieste. Riprova più tardi.",
+  };
+  var ORDER = ["firstName", "lastName", "email", "message", "consent"];
+  var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  function controlOf(name) {
+    var wrap = form.querySelector('[data-field="' + name + '"]');
+    return wrap.querySelector("input, textarea");
+  }
+
+  function setError(name, text) {
+    var wrap = form.querySelector('[data-field="' + name + '"]');
+    var control = controlOf(name);
+    var err = wrap.querySelector(".field-error");
+    var field = wrap.classList.contains("field") ? wrap : null;
+    if (text) {
+      err.textContent = text;
+      err.hidden = false;
+      control.setAttribute("aria-invalid", "true");
+      var ids = (control.getAttribute("data-base-describedby") || "") + " " + err.id;
+      control.setAttribute("aria-describedby", ids.trim());
+      if (field) field.classList.add("is-invalid");
+    } else {
+      err.textContent = "";
+      err.hidden = true;
+      control.removeAttribute("aria-invalid");
+      var base = control.getAttribute("data-base-describedby");
+      if (base) control.setAttribute("aria-describedby", base);
+      else control.removeAttribute("aria-describedby");
+      if (field) field.classList.remove("is-invalid");
+    }
+  }
+
+  function check(name) {
+    var c = controlOf(name);
+    var v = c.value.trim();
+    switch (name) {
+      case "firstName": return v ? "" : MSG.firstName;
+      case "lastName": return v ? "" : MSG.lastName;
+      case "email": return !v ? MSG.emailEmpty : EMAIL_RE.test(v) ? "" : MSG.emailInvalid;
+      case "message": return c.value.length > 1000 ? MSG.messageLong : "";
+      case "consent": return c.checked ? "" : MSG.consent;
+    }
+    return "";
+  }
+
+  function validateAll() {
+    var first = null;
+    ORDER.forEach(function (name) {
+      var text = check(name);
+      setError(name, text);
+      if (text && !first) first = name;
+    });
+    return first;
+  }
+
+  function showStatus(text) {
+    document.getElementById("join-status").textContent = text || "";
+  }
+
+  function setSending(on) {
+    var btn = form.querySelector(".form-submit");
+    form.querySelector("fieldset").disabled = on;
+    btn.disabled = on;
+    if (on) {
+      btn.setAttribute("aria-busy", "true");
+      btn.textContent = "Invio in corso…";
+    } else {
+      btn.removeAttribute("aria-busy");
+      btn.textContent = "Invia la richiesta";
+    }
+  }
+
+  function showSuccess() {
+    form.hidden = true;
+    var card = document.getElementById("join-card");
+    card.querySelector(".form-title").hidden = true;
+    card.querySelector(".form-lede").hidden = true;
+    var ok = document.getElementById("join-success");
+    ok.hidden = false;
+    ok.querySelector("h3").focus();
+  }
+
+  function onFieldErrors(fields) {
+    var first = null;
+    fields.forEach(function (name) {
+      if (ORDER.indexOf(name) === -1) return;
+      var text = check(name);
+      if (!text) {
+        text = name === "email" ? MSG.emailInvalid : name === "message" ? MSG.messageLong : MSG[name];
+      }
+      setError(name, text);
+    });
+    ORDER.forEach(function (n) { if (!first && fields.indexOf(n) !== -1) first = n; });
+    if (first) controlOf(first).focus();
+    else showStatus(MSG.generic);
+  }
+
+  function submit() {
+    var body = {
+      firstName: controlOf("firstName").value.trim(),
+      lastName: controlOf("lastName").value.trim(),
+      email: controlOf("email").value.trim(),
+      message: controlOf("message").value.trim(),
+      consent: true,
+      website: form.querySelector('[name="website"]').value,
+    };
+    showStatus("");
+    setSending(true);
+    fetch(apiBase + "/api/landing/adesione", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "omit",
+      body: JSON.stringify(body),
+    })
+      .then(function (res) {
+        if (res.status === 204 || res.status === 200 || res.status === 201) {
+          showSuccess();
+          return;
+        }
+        if (res.status === 429) {
+          setSending(false);
+          showStatus(MSG.tooMany);
+          return;
+        }
+        if (res.status === 400) {
+          return res.json().then(
+            function (data) { return data; },
+            function () { return null; }
+          ).then(function (data) {
+            setSending(false);
+            if (data && Array.isArray(data.fields) && data.fields.length) onFieldErrors(data.fields);
+            else showStatus(MSG.generic);
+          });
+        }
+        setSending(false);
+        showStatus(MSG.generic);
+      })
+      .catch(function () {
+        setSending(false);
+        showStatus(MSG.generic);
+      });
+  }
+
+  if (form) {
+    ORDER.forEach(function (name) {
+      var c = controlOf(name);
+      var base = c.getAttribute("aria-describedby");
+      if (base) c.setAttribute("data-base-describedby", base);
+      var recheck = function () {
+        var wrap = form.querySelector('[data-field="' + name + '"]');
+        if (!wrap.querySelector(".field-error").hidden) setError(name, check(name));
+      };
+      c.addEventListener("input", recheck);
+      c.addEventListener("change", recheck);
+    });
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var first = validateAll();
+      if (first) {
+        controlOf(first).focus();
+        return;
+      }
+      submit();
+    });
+  }
+
+  loadConfig();
+})();

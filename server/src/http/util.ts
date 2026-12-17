@@ -39,5 +39,8 @@ export const requireUserId = (req: Request): string => {
   return req.user.id;
 };
 
+/** Escape dei caratteri speciali HTML per il testo inserito in un'email. */
+export const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
 /** Ricava l'indirizzo IP del client (trust proxy gia' configurato in app.ts). */
 export const clientIp = (req: Request) => req.ip ?? "unknown";

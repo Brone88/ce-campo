@@ -3,164 +3,484 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>C’è Campo</title>
+    <title>C’è Campo — Tu dici quando, al campo pensiamo noi</title>
+    <meta name="description" content="C’è Campo è l’assistente che prenota il campo da calcio al posto tuo: scrivi la partita in chat, nell’app, su WhatsApp o su Telegram, e l’assistente chiede alle strutture. Per i gestori: un calendario che si riempie da solo.">
+    <meta property="og:title" content="C’è Campo — Tu dici quando, al campo pensiamo noi">
+    <meta property="og:description" content="C’è Campo è l’assistente che prenota il campo da calcio al posto tuo: scrivi la partita in chat, nell’app, su WhatsApp o su Telegram, e l’assistente chiede alle strutture. Per i gestori: un calendario che si riempie da solo.">
+    <meta property="og:type" content="website">
+    <meta property="og:locale" content="it_IT">
+    <meta name="theme-color" content="#f6f6ef">
     <link rel="icon" href="favicon.ico?v=3" sizes="48x48">
     <link rel="icon" href="favicon.svg?v=3" type="image/svg+xml">
     <link rel="stylesheet" href="styles.css">
   </head>
   <body>
-    <div class="page">
-      <header class="header">
-        <p class="logo">↗ digital mop</p>
-        <nav class="nav" aria-label="Sezioni">
-          <a href="#progetto">Il progetto</a>
-          <a class="nav-wide" href="#come-funziona">Come funziona</a>
-          <a class="nav-wide" href="#gestori">Per i gestori</a>
-          <a class="nav-wide" href="#domande">Domande</a>
-        </nav>
-      </header>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+      <defs>
+        <symbol id="i-smartphone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></symbol>
+        <symbol id="i-message-circle" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/></symbol>
+        <symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></symbol>
+        <symbol id="i-phone" viewBox="0 0 24 24"><path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384"/></symbol>
+        <symbol id="i-calendar-days" viewBox="0 0 24 24"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/></symbol>
+        <symbol id="i-bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol>
+        <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+        <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      </defs>
+    </svg>
 
-      <main>
-        <section class="hero">
-          <div class="intro">
-            <p class="eyebrow">●&#160;&#160;TECNOLOGIA CHE TI LIBERA TEMPO</p>
+    <a class="skip" href="#contenuto">Vai al contenuto</a>
+
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <a class="brand" href="#top" aria-label="C’è Campo, torna all’inizio">
+          <img src="favicon.svg?v=3" alt="" width="32" height="32">
+          <span class="wordmark">c’è campo</span>
+        </a>
+        <nav class="header-nav" aria-label="Sezioni">
+          <a class="nav-link" href="#come-funziona">Come funziona</a>
+          <a class="nav-link" href="#gestori">Per i gestori</a>
+          <a class="nav-link" href="#piani">Piani</a>
+          <a class="nav-link" href="#domande">Domande</a>
+          <a class="btn btn--sm btn--secondary nav-join" href="#strutture">Porta la tua struttura</a>
+          <a class="btn btn--sm btn--primary" data-app-path="" href="https://campi.brugno.it">Apri l’app</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="contenuto">
+      <section class="band hero" id="top">
+        <div class="wrap hero-grid">
+          <div class="hero-intro">
+            <p class="eyebrow">TU PENSA A GIOCARE</p>
             <h1 class="hero-title">
-              <span class="hero-line">Meno</span>
-              <span class="hero-line">organizzazione.</span>
-              <span class="hero-line accent">Più gioco.</span>
+              <span class="hero-line">Tu dici quando.</span>
+              <span class="hero-line accent"><span data-agent="name">Il Joker</span> trova</span>
+              <span class="hero-line accent">il campo.</span>
             </h1>
-            <p class="lede">Stiamo lavorando a un modo più semplice per trovare un campo. Tu pensa alla partita, al resto ci pensa C’è Campo.</p>
-            <a class="button" href="#progetto">Scopri il progetto&#160;&#160;↗</a>
-            <p class="note">Un progetto Digital Mop · Attualmente in sviluppo</p>
+            <p class="hero-lede">C’è Campo è l’assistente che prenota il campo da calcio al posto tuo. Scrivi la partita in chat: <span data-agent="mid">il Joker</span> chiede alle strutture e ti avvisa quando il campo è prenotato.</p>
+            <div class="hero-actions">
+              <a class="btn btn--primary" data-app-path="" href="https://campi.brugno.it">Apri l’app</a>
+              <a class="btn btn--secondary" href="#strutture">Porta la tua struttura</a>
+            </div>
+            <p class="hero-note">Nell’app, su WhatsApp e su Telegram. Un progetto Digital Mop.</p>
           </div>
 
-          <div class="pitch-slot">
-            <div class="pitch-scale">
-              <div class="pitch">
-                <p class="pitch-kicker">IL GIOCO AL CENTRO</p>
-                <img class="pitch-field pitch-field-desktop" src="assets/field-desktop.svg" alt="">
-                <img class="pitch-field pitch-field-mobile" src="assets/field-mobile.svg" alt="">
-                <div class="ball" aria-hidden="true">
-                  <img src="assets/ball.svg" alt="">
-                </div>
-                <div class="bubble">
-                  <p class="bubble-kicker">LA TUA PROSSIMA PARTITA</p>
-                  <p class="bubble-text">Un campo per domani sera?</p>
-                </div>
-                <p class="pitch-caption">Meno telefonate da fare. Più tempo per esserci.</p>
+          <div class="hero-visual" role="img" data-label-template="Esempio: un giocatore chiede un campo per giovedì alle 21, {mid} chiede a tre strutture e prenota ai Tre Pioppi." aria-label="Esempio: un giocatore chiede un campo per giovedì alle 21, il Joker chiede a tre strutture e prenota ai Tre Pioppi.">
+            <div class="hero-bubble" aria-hidden="true">
+              <p class="hero-bubble-eyebrow">TU</p>
+              <p>Calcio a 5 giovedì alle 21?</p>
+            </div>
+            <img class="hero-ledger" src="assets/ledger.webp" alt="" width="540" height="360" aria-hidden="true">
+            <div class="register" aria-hidden="true">
+              <p class="register-head">GIOVEDÌ · 21:00–22:30 · CALCIO A 5</p>
+              <div class="register-row">
+                <span class="register-num">1</span>
+                <div class="register-main"><p class="register-name">La Roggia</p><p class="register-sub">Richiesta inviata</p></div>
+                <span class="chip chip--pending">… In attesa</span>
+              </div>
+              <div class="register-row">
+                <span class="register-num">2</span>
+                <div class="register-main"><p class="register-name">L’Airone</p><p class="register-sub">Richiesta inviata</p></div>
+                <span class="chip chip--pending">… In attesa</span>
+              </div>
+              <div class="register-row is-booked">
+                <span class="register-num">3</span>
+                <div class="register-main"><p class="register-name">Tre Pioppi</p><p class="register-sub">Orario già disponibile</p></div>
+                <span class="chip chip--booked">✓ Prenotato</span>
               </div>
             </div>
           </div>
-        </section>
+        </div>
+      </section>
 
-        <section class="block project" id="progetto">
-          <p class="label label-project">01 / IL PROGETTO</p>
-          <div class="copy">
-            <h2 class="section-title">Un assistente per cercare.<br>La scelta resta tua.</h2>
-            <p>C’è Campo è il progetto di Digital Mop dedicato alla prenotazione dei campi sportivi. L’obiettivo è alleggerire l’organizzazione di una partita, dalla ricerca delle strutture al contatto per verificarne la disponibilità.</p>
-            <p>Stiamo sviluppando un assistente basato sull’intelligenza artificiale che lavori a partire dalle tue preferenze: zona, orario, tipo di campo e scelta tra indoor e outdoor. Una proposta diversa da quella richiesta deve sempre passare dalla tua approvazione.</p>
-          </div>
-        </section>
+      <section class="band channels" aria-label="Canali">
+        <div class="wrap">
+          <p class="eyebrow channels-title">UN SOLO ASSISTENTE, DOVE SEI GIÀ</p>
+          <ul class="channels-list">
+            <li class="channel">
+              <svg class="icon" aria-hidden="true"><use href="#i-smartphone"/></svg>
+              <p class="channel-name">App</p>
+              <p class="channel-text">La chat con l’assistente e il calendario delle strutture, con le notifiche sul telefono.</p>
+            </li>
+            <li class="channel">
+              <svg class="icon" aria-hidden="true"><use href="#i-message-circle"/></svg>
+              <p class="channel-name">WhatsApp</p>
+              <p class="channel-text">Scrivi la partita come la scriveresti a un amico.</p>
+            </li>
+            <li class="channel">
+              <svg class="icon" aria-hidden="true"><use href="#i-send"/></svg>
+              <p class="channel-name">Telegram</p>
+              <p class="channel-text">La stessa conversazione, nella chat che usi già.</p>
+            </li>
+            <li class="channel">
+              <svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>
+              <p class="channel-name">Telefono</p>
+              <p class="channel-text">Per i gestori: <span data-agent="mid">il Joker</span> chiama, ascolta la risposta e segna tutto.</p>
+            </li>
+          </ul>
+          <p class="channels-note">Stesso assistente, stesse prenotazioni: scegli tu da dove parlarci.</p>
+        </div>
+      </section>
 
-        <section class="block how" id="come-funziona">
-          <p class="label label-how">02 / COME LO STIAMO PENSANDO</p>
-          <h2 class="section-title">Dalla voglia di giocare<br>alla ricerca del campo.</h2>
-          <p class="how-intro">Un’esperienza pensata prima di tutto per lo smartphone, semplice anche quando sei in movimento.</p>
-          <div class="steps">
-            <div class="step">
-              <p class="step-num">01</p>
-              <h3 class="step-title">Dicci la tua partita</h3>
-              <p class="step-text">Scegli quando giocare, dove ti trovi e quanto vuoi spostarti. Indica il tipo di campo e le tue preferenze.</p>
-            </div>
-            <div class="step">
-              <p class="step-num">02</p>
-              <h3 class="step-title">Affida la ricerca</h3>
-              <p class="step-text">L’assistente contatta le strutture selezionate per verificare le possibilità, seguendo l’ordine che hai scelto.</p>
-            </div>
-            <div class="step">
-              <p class="step-num">03</p>
-              <h3 class="step-title">Resta aggiornato</h3>
-              <p class="step-text">Segui l’esito della richiesta. Se serve cambiare orario o valutare un’alternativa, sei tu a decidere.</p>
-            </div>
-          </div>
-          <figure class="how-video">
-            <video controls preload="none" playsinline poster="assets/video/cecampo-promo.jpg" width="1920" height="1080"><source src="assets/video/cecampo-promo.mp4" type="video/mp4"></video>
-            <figcaption>Una prenotazione dall’inizio alla fine, anche da WhatsApp.</figcaption>
+      <section class="band band--section how" id="come-funziona">
+        <div class="wrap">
+          <p class="eyebrow">PER CHI GIOCA</p>
+          <h2 class="section-title">Dalla voglia di giocare<br class="wide"> al campo prenotato.</h2>
+          <p class="section-lede">Niente giri di telefonate, niente messaggi lasciati a metà: la partita la scrivi una volta sola.</p>
+
+          <ol class="ledger-list">
+            <li class="ledger-item">
+              <span class="ledger-num">01</span>
+              <div class="ledger-body">
+                <h3 class="ledger-title">Scrivi la partita</h3>
+                <p class="ledger-text">Giorno, ora e formato: «calcio a 5 giovedì alle 21». Lo scrivi in chat: nell’app, su WhatsApp o su Telegram.</p>
+              </div>
+            </li>
+            <li class="ledger-item">
+              <span class="ledger-num">02</span>
+              <div class="ledger-body">
+                <h3 class="ledger-title"><span data-agent="name">Il Joker</span> chiede ai campi</h3>
+                <p class="ledger-text">Contatta le strutture che hai scelto e aspetta le risposte al posto tuo. Dove il gestore ha già segnato l’orario come disponibile, non c’è nemmeno da aspettare.</p>
+              </div>
+            </li>
+            <li class="ledger-item">
+              <span class="ledger-num">03</span>
+              <div class="ledger-body">
+                <h3 class="ledger-title">Ricevi la conferma</h3>
+                <p class="ledger-text">Ti avvisa nella stessa chat da cui sei partito, con il codice della prenotazione. Se c’è da cambiare qualcosa, decidi sempre tu.</p>
+              </div>
+            </li>
+          </ol>
+
+          <figure class="video">
+            <video controls preload="none" playsinline poster="assets/video/cecampo-promo.jpg" width="1920" height="1080" aria-label="Video: una prenotazione con C’è Campo dal punto di vista del giocatore">
+              <source src="assets/video/cecampo-promo.mp4" type="video/mp4">
+            </video>
+            <figcaption>Una prenotazione dall’inizio alla fine: la richiesta in chat, le risposte dei gestori, la conferma. Anche da WhatsApp.</figcaption>
           </figure>
-          <p class="channels">Web app mobile&#160;&#160;&#160;·&#160;&#160;&#160;WhatsApp&#160;&#160;&#160;·&#160;&#160;&#160;Telegram&#160;&#160;&#160;·&#160;&#160;&#160;Telefono</p>
-          <p class="disclaimer">Funzionalità e canali previsti: disponibilità soggetta al rilascio del servizio.</p>
-        </section>
 
-        <section class="block how managers" id="gestori">
-          <p class="label label-how">03 / PER I GESTORI</p>
-          <h2 class="section-title">Meno risposte da dare.<br>Più campi pieni.</h2>
-          <p class="how-intro">Ogni richiesta ti arriva sul canale che scegli (app, WhatsApp, Telegram o telefono) e ogni risposta aggiorna il calendario al posto tuo. Gli orari che segni come disponibili l’assistente li prenota da solo: tu trovi la partita già in calendario, e l’ultima parola sui tuoi campi resta sempre tua.</p>
-          <figure class="how-video">
-            <video controls preload="none" playsinline poster="assets/video/cecampo-gestori.jpg" width="1920" height="1080"><source src="assets/video/cecampo-gestori.mp4" type="video/mp4"></video>
-            <figcaption>Prima il registro di carta. Poi lo stesso mese in due centri sportivi: chi risponde a ogni richiesta e chi l’ha detto una volta.</figcaption>
+          <ul class="cards cards--3">
+            <li class="card">
+              <svg class="icon" aria-hidden="true"><use href="#i-calendar-days"/></svg>
+              <h3 class="card-title">Il calendario della struttura</h3>
+              <p class="card-text">Hai già un campo in mente? Nella tab Calendario vedi gli orari che il gestore ha dichiarato liberi e li prenoti con un tocco.</p>
+            </li>
+            <li class="card">
+              <svg class="icon" aria-hidden="true"><use href="#i-message-circle"/></svg>
+              <h3 class="card-title">Gli avvisi dove hai chiesto</h3>
+              <p class="card-text">Se la ricerca parte da WhatsApp o da Telegram, risposte e conferma arrivano lì: la conversazione continua dove l’hai iniziata.</p>
+            </li>
+            <li class="card">
+              <svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg>
+              <h3 class="card-title">Un’app che non passa dallo store</h3>
+              <p class="card-text">Si apre dal browser e si aggiunge alla schermata Home. Le notifiche arrivano come da qualsiasi app.</p>
+            </li>
+          </ul>
+
+          <p class="section-cta"><a class="btn btn--primary" data-app-path="" href="https://campi.brugno.it">Apri l’app<svg class="icon icon--btn" aria-hidden="true"><use href="#i-arrow-right"/></svg></a></p>
+        </div>
+      </section>
+
+      <section class="band managers" id="gestori">
+        <div class="wrap">
+          <div class="managers-head">
+            <div class="managers-text">
+              <p class="eyebrow">AL CALENDARIO PENSO IO</p>
+              <h2 class="section-title">Dillo una volta.<br class="wide"> Il calendario si riempie da solo.</h2>
+              <p class="section-lede">Segna gli orari in cui il campo è disponibile e lascia lavorare <span data-agent="mid">il Joker</span>: prenota senza chiederti niente, e tu trovi la partita già in calendario. Sugli altri orari ti chiede un sì o un no.</p>
+            </div>
+            <div class="managers-ledger">
+              <img src="assets/ledger.webp" alt="" width="540" height="360" aria-hidden="true">
+              <p class="ledger-tag">Il registro resta. La penna la tiene <span data-agent="mid">il Joker</span>.</p>
+            </div>
+          </div>
+
+          <figure class="video">
+            <video controls preload="none" playsinline poster="assets/video/cecampo-gestori.jpg" width="1920" height="1080" aria-label="Video: C’è Campo dal punto di vista di chi gestisce una struttura">
+              <source src="assets/video/cecampo-gestori.mp4" type="video/mp4">
+            </video>
+            <figcaption>Prima il registro di carta. Poi lo stesso mese in due centri sportivi: chi risponde a ogni richiesta e chi ha segnato una volta gli orari disponibili.</figcaption>
           </figure>
-          <p class="disclaimer">Funzionalità e canali previsti: disponibilità soggetta al rilascio del servizio.</p>
-        </section>
 
-        <section class="block faq" id="domande">
-          <div class="faq-heading">
-            <p class="label label-faq">04 / DUE COSE DA SAPERE</p>
-            <h2 class="section-title">Il progetto,<br>senza complicazioni.</h2>
-          </div>
-          <div class="faq-list">
-            <div class="faq-item is-open">
-              <h3 class="faq-q-wrap">
-                <button type="button" class="faq-q" aria-expanded="true" aria-controls="faq-1">Posso già prenotare un campo?&#160;&#160;<span class="faq-mark" aria-hidden="true">−</span></button>
-              </h3>
-              <p class="faq-a" id="faq-1">Non da questo sito. Questa è la pagina informativa del progetto: C’è Campo è ancora in sviluppo e qui non vengono raccolte o confermate prenotazioni.</p>
-              <div class="faq-rule"></div>
-            </div>
-            <div class="faq-item">
-              <h3 class="faq-q-wrap">
-                <button type="button" class="faq-q" aria-expanded="false" aria-controls="faq-2">Che rapporto c’è tra Digital Mop e C’è Campo?&#160;&#160;<span class="faq-mark" aria-hidden="true">+</span></button>
-              </h3>
-              <p class="faq-a" id="faq-2">Digital Mop è il nome del progetto tecnologico che sta sviluppando C’è Campo, l’esperienza dedicata alla ricerca e alla prenotazione dei campi sportivi.</p>
-              <div class="faq-rule"></div>
-            </div>
-            <div class="faq-item">
-              <h3 class="faq-q-wrap">
-                <button type="button" class="faq-q" aria-expanded="false" aria-controls="faq-3">A cosa servirà WhatsApp?&#160;&#160;<span class="faq-mark" aria-hidden="true">+</span></button>
-              </h3>
-              <p class="faq-a" id="faq-3">È uno dei canali previsti per dialogare con l’assistente e ricevere aggiornamenti sulle proprie richieste. Il collegamento del canale è in preparazione; questa pagina non attiva conversazioni o iscrizioni.</p>
-              <div class="faq-rule"></div>
-            </div>
-            <div class="faq-item">
-              <h3 class="faq-q-wrap">
-                <button type="button" class="faq-q" aria-expanded="false" aria-controls="faq-4">La disponibilità dei campi è garantita?&#160;&#160;<span class="faq-mark" aria-hidden="true">+</span></button>
-              </h3>
-              <p class="faq-a" id="faq-4">No. La disponibilità deve essere verificata con la struttura. Una richiesta di ricerca non equivale a una prenotazione confermata.</p>
-              <div class="faq-rule"></div>
-            </div>
-            <div class="faq-item">
-              <h3 class="faq-q-wrap">
-                <button type="button" class="faq-q" aria-expanded="false" aria-controls="faq-5">Questa pagina raccoglie richieste o dati?&#160;&#160;<span class="faq-mark" aria-hidden="true">+</span></button>
-              </h3>
-              <p class="faq-a" id="faq-5">Non ci sono moduli, pagamenti, iscrizioni o strumenti di analisi aggiunti da Digital Mop. Il sito è ospitato su Cloudflare Pages, la cui infrastruttura può trattare dati tecnici di accesso. Le informazioni relative al trattamento dei dati del futuro servizio saranno disponibili prima della sua attivazione.</p>
-              <div class="faq-rule"></div>
-            </div>
-          </div>
-        </section>
+          <ul class="cards cards--4">
+            <li class="card">
+              <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+              <h3 class="card-title">Segna «Disponibile» e delega</h3>
+              <p class="card-text">Gli orari che dichiari liberi <span data-agent="mid">il Joker</span> li prenota senza chiederti niente, anche ogni settimana. A te arriva la notifica con il nome di chi gioca.</p>
+            </li>
+            <li class="card">
+              <svg class="icon" aria-hidden="true"><use href="#i-message-circle"/></svg>
+              <h3 class="card-title">Rispondi da dove vuoi</h3>
+              <p class="card-text">Per gli altri orari la richiesta ti arriva nell’app, su WhatsApp, su Telegram o con una telefonata. Un sì o un no, e il calendario è aggiornato.</p>
+            </li>
+            <li class="card">
+              <svg class="icon" aria-hidden="true"><use href="#i-calendar-days"/></svg>
+              <h3 class="card-title">Un calendario solo</h3>
+              <p class="card-text">Prenotazioni di C’è Campo, impegni presi per conto tuo, chiusure: tutto nello stesso posto. Lo aggiorni dal portale, scrivendo in chat o a voce.</p>
+            </li>
+            <li class="card">
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg>
+              <h3 class="card-title">L’ultima parola resta tua</h3>
+              <p class="card-text">Un imprevisto? Con «Proponi un altro orario» chiedi al giocatore di spostare la partita. E decidi tu se mostrare ai giocatori gli orari liberi.</p>
+            </li>
+          </ul>
 
-        <section class="close">
-          <div class="close-card">
-            <h2 class="close-title">Ci vediamo in campo.</h2>
-            <p class="close-text">Stiamo costruendo C’è Campo, un passo alla volta.<br>Questa pagina racconta il progetto e le funzionalità previste.</p>
-            <p class="close-kicker">Progetto in sviluppo</p>
-          </div>
-        </section>
-      </main>
+          <p class="section-cta"><a class="btn btn--primary" href="#strutture">Porta la tua struttura<svg class="icon icon--btn" aria-hidden="true"><use href="#i-arrow-right"/></svg></a></p>
+        </div>
+      </section>
 
-      <footer class="footer">
-        <p class="footer-brand">digital mop ↗</p>
-        <p class="footer-meta">© 2026 Digital Mop · C’è Campo · Pagina informativa</p>
-        <p class="footer-meta">Informazioni sul sito</p>
-      </footer>
-    </div>
+      <section class="band band--section plans" id="piani">
+        <div class="wrap">
+          <p class="eyebrow">PIANI</p>
+          <h2 class="section-title">Scegli come giocare.<br class="wide"> O come riempire il calendario.</h2>
+          <p class="section-lede">Prezzi mensili, IVA inclusa. Nessun costo nascosto.</p>
+
+          <ul class="plans-grid">
+            <li class="plan" data-plan="free">
+              <p class="plan-audience">PER CHI GIOCA</p>
+              <h3 class="plan-name">Free</h3>
+              <div class="plan-price">
+                <div>
+                  <p class="plan-amount"><span class="plan-figure is-text">Gratis</span></p>
+                  <p class="plan-terms">Per sempre.</p>
+                </div>
+              </div>
+              <hr class="plan-rule">
+              <ul class="plan-list">
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>La chat con l’assistente nell’app</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Il calendario delle strutture</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Le notifiche sul telefono</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Telegram</li>
+                <li class="is-limit"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg>Un limite giornaliero all’uso dell’assistente. Una prenotazione già avviata la chiudi sempre.</li>
+              </ul>
+              <a class="btn btn--block btn--secondary" data-app-path="" href="https://campi.brugno.it">Comincia gratis</a>
+            </li>
+
+            <li class="plan plan--featured" data-plan="player">
+              <p class="plan-audience">PER CHI GIOCA</p>
+              <h3 class="plan-name">Completo</h3>
+              <div class="plan-price">
+                <div data-state="fallback">
+                  <p class="plan-amount"><span class="plan-figure is-text">Prezzo nell’app</span></p>
+                  <p class="plan-terms">Lo vedi prima di abbonarti.</p>
+                </div>
+                <div data-state="price" hidden>
+                  <p class="plan-amount"><span class="plan-figure" data-price></span><span class="plan-period">/mese</span></p>
+                  <p class="plan-terms">IVA inclusa.<span data-if="player-trial" hidden> I primi <span data-days="player"></span> li provi gratis.</span></p>
+                </div>
+                <div data-state="zero" hidden>
+                  <p class="plan-amount"><span class="plan-figure is-text">Gratis</span></p>
+                  <p class="plan-terms">Al momento senza costi.</p>
+                </div>
+              </div>
+              <hr class="plan-rule">
+              <ul class="plan-list">
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Tutto quello che c’è in Free</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>WhatsApp</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Nessun limite giornaliero</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Disdici quando vuoi, dal tuo account</li>
+              </ul>
+              <a class="btn btn--block btn--primary" data-app-path="" href="https://campi.brugno.it"><span data-if="player-trial" hidden>Comincia con la prova</span><span data-unless="player-trial">Apri l’app</span></a>
+            </li>
+
+            <li class="plan plan--wide" data-plan="gestore">
+              <p class="plan-audience">PER LE STRUTTURE</p>
+              <h3 class="plan-name">Struttura</h3>
+              <div class="plan-price">
+                <div data-state="fallback">
+                  <p class="plan-amount"><span class="plan-figure is-text">Un piano solo</span></p>
+                  <p class="plan-terms">Il prezzo mensile te lo scriviamo nella risposta.</p>
+                </div>
+                <div data-state="price" hidden>
+                  <p class="plan-amount"><span class="plan-figure" data-price></span><span class="plan-period">/mese</span></p>
+                  <p class="plan-terms">IVA inclusa, per struttura.<span data-if="gestore-trial" hidden> <span data-days="gestore"></span> di prova gratuita, senza carta.</span></p>
+                </div>
+                <div data-state="zero" hidden>
+                  <p class="plan-amount"><span class="plan-figure is-text">Gratis</span></p>
+                  <p class="plan-terms">Al momento senza costi.</p>
+                </div>
+              </div>
+              <hr class="plan-rule">
+              <ul class="plan-list">
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Tutti i canali compresi: app, WhatsApp, Telegram e telefono</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span><span data-agent="name">Il Joker</span> prenota gli orari che segni come disponibili</span></li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Calendario, notifiche e portale del gestore</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Un piano per struttura, con tutti i suoi campi</li>
+              </ul>
+              <a class="btn btn--block btn--secondary" href="#strutture">Porta la tua struttura</a>
+            </li>
+          </ul>
+
+          <p class="plans-note" data-if="player-trial" hidden>Chi gioca comincia con <span data-days="player"></span> di prova, WhatsApp compreso. Alla fine si passa a Free, senza fare niente.</p>
+          <p class="plans-note" data-unless="player-trial">Il piano lo scegli e lo cambi dal tuo account, quando vuoi.</p>
+        </div>
+      </section>
+
+      <section class="band band--dark join" id="strutture">
+        <div class="wrap join-grid">
+          <div class="join-text">
+            <p class="eyebrow">PER LE STRUTTURE</p>
+            <h2 class="section-title">Porta la tua struttura<br class="wide"> su C’è Campo.</h2>
+            <p class="section-lede">Lasciaci due righe: ti rispondiamo per email e ti accompagniamo nell’attivazione.</p>
+            <ol class="join-steps">
+              <li><span class="join-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span><p><strong>Ci scrivi da qui.</strong> Bastano nome, cognome ed email.</p></li>
+              <li><span class="join-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span><p><strong>Ti rispondiamo per email.</strong> Con i passi per attivare la struttura e i tuoi campi.</p></li>
+              <li data-if="gestore-trial" hidden><span class="join-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span><p><strong>Provi senza impegno.</strong> <span data-days="gestore"></span> di prova gratuita, senza carta.</p></li>
+              <li data-unless="gestore-trial"><span class="join-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span><p><strong>Decidi con calma.</strong> Prima di attivare l’abbonamento vedi tutto quello che ti serve.</p></li>
+            </ol>
+          </div>
+
+          <div class="form-card" id="join-card">
+            <h3 class="form-title">Richiesta di adesione</h3>
+            <p class="form-lede">I campi sono obbligatori, tranne il messaggio.</p>
+
+            <form class="join-form" id="join-form" novalidate>
+              <fieldset class="join-fields">
+                <div class="field-pair">
+                  <div class="field" data-field="firstName">
+                    <label class="field-label" for="join-first-name">Nome</label>
+                    <input class="field-control" id="join-first-name" name="firstName" type="text" autocomplete="given-name" required maxlength="80">
+                    <p class="field-error" id="join-first-name-error" hidden></p>
+                  </div>
+                  <div class="field" data-field="lastName">
+                    <label class="field-label" for="join-last-name">Cognome</label>
+                    <input class="field-control" id="join-last-name" name="lastName" type="text" autocomplete="family-name" required maxlength="80">
+                    <p class="field-error" id="join-last-name-error" hidden></p>
+                  </div>
+                </div>
+                <div class="field" data-field="email">
+                  <label class="field-label" for="join-email">Email</label>
+                  <input class="field-control" id="join-email" name="email" type="email" autocomplete="email" inputmode="email" required maxlength="200">
+                  <p class="field-error" id="join-email-error" hidden></p>
+                </div>
+                <div class="field" data-field="message">
+                  <label class="field-label" for="join-message">Messaggio (facoltativo)</label>
+                  <p class="field-hint" id="join-message-hint">Per esempio: il nome della struttura, il comune, quanti campi hai.</p>
+                  <textarea class="field-control" id="join-message" name="message" rows="4" maxlength="1000" aria-describedby="join-message-hint"></textarea>
+                  <p class="field-error" id="join-message-error" hidden></p>
+                </div>
+                <div class="check-block" data-field="consent">
+                  <div class="check">
+                    <input type="checkbox" id="join-privacy" name="consent" required>
+                    <label for="join-privacy">Ho letto l’<a data-app-path="/privacy#adesione-strutture" href="https://campi.brugno.it/privacy#adesione-strutture" target="_blank" rel="noopener">informativa privacy<span class="sr-only"> (si apre in una nuova scheda)</span></a> e chiedo di essere ricontattato.</label>
+                  </div>
+                  <p class="field-error" id="join-privacy-error" hidden></p>
+                </div>
+                <div class="hp" aria-hidden="true"><label for="join-website">Lascia vuoto questo campo</label><input id="join-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
+              </fieldset>
+              <div class="form-status" id="join-status" role="alert"></div>
+              <button class="btn btn--block btn--primary form-submit" type="submit">Invia la richiesta</button>
+            </form>
+
+            <div class="form-success" id="join-success" hidden>
+              <span class="success-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span>
+              <h3 tabindex="-1">Richiesta inviata</h3>
+              <p>Grazie. Ti rispondiamo per email all’indirizzo che ci hai lasciato.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="band faq" id="domande">
+        <div class="wrap faq-grid">
+          <div class="faq-head">
+            <p class="eyebrow">DOMANDE</p>
+            <h2 class="section-title">Le cose da sapere,<br class="wide"> prima di cominciare.</h2>
+          </div>
+          <div class="faq-groups">
+            <div class="faq-group">
+              <h3 class="faq-group-title">PER CHI GIOCA</h3>
+              <details class="faq-item" open>
+                <summary>Come prenoto un campo?</summary>
+                <p class="faq-answer">Apri l’app e scrivi in chat giorno, ora e formato, per esempio «calcio a 5 giovedì alle 21». Prima di partire ti mostra le strutture che contatterà; dopo il tuo sì chiede ai gestori e ti avvisa appena un campo è libero. Sulla tua prima scelta prenota subito; sulle altre ti chiede conferma, a meno che tu non scelga la prenotazione automatica.</p>
+              </details>
+              <details class="faq-item">
+                <summary>Da dove posso scrivere?</summary>
+                <p class="faq-answer">Dall’app, da WhatsApp e da Telegram: colleghi i canali dal tuo account e scegli quello principale. Gli avvisi di una ricerca arrivano nella chat da cui l’hai avviata. L’app si apre dal browser, si aggiunge alla schermata Home e manda le notifiche.</p>
+              </details>
+              <details class="faq-item">
+                <summary>Posso vedere gli orari liberi di una struttura?</summary>
+                <p class="faq-answer">Sì. Nella tab Calendario scegli la struttura e il formato: vedi gli orari che il gestore ha dichiarato liberi e li prenoti con un tocco, con conferma immediata. Per tutti gli altri orari basta chiedere in chat: <span data-agent="mid">il Joker</span> lo domanda al gestore.</p>
+              </details>
+              <details class="faq-item">
+                <summary>La disponibilità è garantita?</summary>
+                <p class="faq-answer">Un orario che il gestore ha segnato come disponibile si prenota subito. Per gli altri serve la risposta della struttura: finché non ricevi la conferma con il codice della prenotazione, il campo non è riservato.</p>
+              </details>
+              <details class="faq-item">
+                <summary>Cosa serve per prenotare?</summary>
+                <p class="faq-answer">Un account e tre verifiche: email, numero di telefono e identità, con SPID o CIE. Si fanno una volta sola e servono alle strutture per sapere che dietro ogni prenotazione c’è una persona vera.</p>
+              </details>
+              <details class="faq-item">
+                <summary>Quanto costa?</summary>
+                <p class="faq-answer">Puoi usare C’è Campo gratis con il piano Free, oppure passare a Completo, che aggiunge WhatsApp e toglie il limite giornaliero. Prezzi e dettagli sono nella sezione <a href="#piani">Piani</a>.</p>
+              </details>
+            </div>
+
+            <div class="faq-group">
+              <h3 class="faq-group-title">PER CHI GESTISCE UNA STRUTTURA</h3>
+              <details class="faq-item">
+                <summary>Devo cambiare il mio modo di lavorare?</summary>
+                <p class="faq-answer">No. Le richieste ti arrivano dove preferisci, nell’app, su WhatsApp, su Telegram o al telefono, e rispondi con un sì o un no: ogni risposta aggiorna il calendario al posto tuo. Quando vuoi fare un passo in più, segni gli orari come disponibili e <span data-agent="mid">il Joker</span> li prenota senza chiederti niente.</p>
+              </details>
+              <details class="faq-item">
+                <summary>E le prenotazioni che prendo per conto mio?</summary>
+                <p class="faq-answer">Le registri nel calendario come impegni esterni, anche ricorrenti: dal portale, scrivendo in chat o dicendolo a voce al telefono. Su quegli orari <span data-agent="mid">il Joker</span> non prenota, e puoi segnare allo stesso modo le chiusure.</p>
+              </details>
+              <details class="faq-item">
+                <summary>I giocatori vedono il mio calendario?</summary>
+                <p class="faq-answer">Vedono soltanto gli orari che hai dichiarato liberi, senza nomi, motivi o dettagli sugli altri impegni. Se preferisci, puoi spegnere del tutto il calendario pubblico: le richieste continueranno ad arrivarti dalla chat.</p>
+              </details>
+              <details class="faq-item">
+                <summary>Quanto costa per una struttura?</summary>
+                <p class="faq-answer">C’è un solo piano mensile per struttura, con tutti i canali compresi. Prezzo e prova gratuita sono nella sezione <a href="#piani">Piani</a>.</p>
+              </details>
+              <details class="faq-item">
+                <summary>Come faccio ad aderire?</summary>
+                <p class="faq-answer">Compila la <a href="#strutture">richiesta di adesione</a>: ti rispondiamo per email con i passi per attivare la struttura.</p>
+              </details>
+              <details class="faq-item">
+                <summary>Questa pagina raccoglie i miei dati?</summary>
+                <p class="faq-answer">Non usa cookie né strumenti di analisi. Raccoglie dati solo se invii la richiesta di adesione: nome, cognome, email e messaggio, che usiamo per risponderti. I dettagli sono nell’<a data-app-path="/privacy#adesione-strutture" href="https://campi.brugno.it/privacy#adesione-strutture">informativa privacy</a>. La pagina è ospitata su Cloudflare Pages, che può trattare i dati tecnici della connessione.</p>
+              </details>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="band band--section closing">
+        <div class="wrap">
+          <img class="closing-ledger" src="assets/ledger.webp" alt="" width="540" height="360">
+          <p class="eyebrow closing-eyebrow">TU PENSA A GIOCARE</p>
+          <h2 class="closing-title">Che partita organizziamo?</h2>
+          <p class="closing-lede">Scrivi giorno e ora: al campo pensa <span data-agent="mid">il Joker</span>. Ci vediamo in campo.</p>
+          <div class="closing-actions">
+            <a class="btn btn--primary" data-app-path="" href="https://campi.brugno.it">Apri l’app</a>
+            <a class="btn btn--secondary" href="#strutture">Porta la tua struttura</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <div class="footer-row">
+          <div class="footer-brand">
+            <p class="wordmark wordmark--footer">c’è campo</p>
+            <p class="footer-meta">L’assistente che prenota il campo al posto tuo.</p>
+          </div>
+          <nav class="footer-nav" aria-label="Collegamenti">
+            <a data-app-path="" href="https://campi.brugno.it">Apri l’app</a>
+            <a href="#strutture">Porta la tua struttura</a>
+            <a data-app-path="/privacy" href="https://campi.brugno.it/privacy">Informativa privacy</a>
+            <a data-app-path="/termini" href="https://campi.brugno.it/termini">Termini di servizio</a>
+          </nav>
+        </div>
+        <p class="footer-copy">© 2026 Digital Mop · C’è Campo</p>
+      </div>
+    </footer>
+
+    <script src="config.js"></script>
     <script src="main.js"></script>
   </body>
 </html>

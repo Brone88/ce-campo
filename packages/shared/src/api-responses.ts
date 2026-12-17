@@ -1031,3 +1031,12 @@ export const AdminReportStructuresSchema = z.object({
   totals: z.object(ReportStructureCostsShape),
 });
 export type AdminReportStructures = z.infer<typeof AdminReportStructuresSchema>;
+
+/** GET /api/landing/config: dati dinamici per la landing statica (Trello #73). */
+export interface LandingConfigResponse {
+  appUrl: string;
+  agentName: string;
+  /** forma a metà frase («il Joker», «Ada») */
+  agentNameMid: string;
+  plans: { player: { trialDays: number; priceEur: number }; gestore: { trialDays: number; priceEur: number } };
+}

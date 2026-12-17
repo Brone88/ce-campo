@@ -37,6 +37,7 @@ import { sendMessage as telegramSend } from "../metering/providers/telegram";
 import { sendEmail } from "../metering/providers/resend";
 import { dialCall, sendWhatsAppButtons, sendWhatsAppTemplate, sendWhatsAppText } from "../metering/providers/telnyx";
 import { ProviderError } from "../metering/providers/errors";
+import { escapeHtml } from "../http/util";
 import { planCopy } from "../agent/copy";
 import { whatsappExcluded } from "../domain/plans";
 import { sendPush } from "./push";
@@ -75,8 +76,6 @@ const PUSH_FIRST_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind
 export const PLAN_EXIT_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(["player.trial_ended", "player.subscription_ended"]);
 
 export const backoffMs = (attempts: number) => BACKOFF_BASE_MS * 2 ** Math.max(0, attempts - 1);
-
-const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Corpo del push: la prima riga del testo; per l'avviso della struttura il messaggio stesso, tagliato come gli altri corpi. */
 export function pushBodyOf(kind: NotificationKind, r: { title: string; text: string }, p: Record<string, unknown>): string {

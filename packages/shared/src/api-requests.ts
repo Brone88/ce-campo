@@ -496,3 +496,21 @@ export type AdminSettingsUpdate = z.infer<typeof AdminSettingsUpdateSchema>;
 export const AdminManagerSchema = z.object({ userId: uuid.nullable() });
 export const AdminManagerInviteSchema = z.object({ email });
 export const AdminPreferredSchema = z.object({ channel: z.enum(["whatsapp", "telegram", "email"]) });
+
+/* ───────────── Landing: adesione delle strutture (Trello #73) ───────────── */
+
+export const landingJoinRequest = z.object({
+  firstName: z.string().trim().min(1).max(80),
+  lastName: z.string().trim().min(1).max(80),
+  email: z.string().trim().email().max(200),
+  /** Facoltativo: la stringa vuota vale «assente». */
+  message: z
+    .string()
+    .trim()
+    .max(1000)
+    .optional()
+    .transform((m) => (m ? m : undefined)),
+  /** Consenso al trattamento dei dati: deve essere letteralmente `true`. */
+  consent: z.literal(true),
+});
+export type LandingJoinRequest = z.infer<typeof landingJoinRequest>;
