@@ -378,7 +378,7 @@ Pagina `/admin/impostazioni` (voce «Impostazioni» nella navigazione laterale, 
 | `phoneRetryMax` | `PHONE_RETRY_MAX` (3) | 0-10 | Richiami dopo la prima chiamata |
 | `accountDeletionGraceDays` | `ACCOUNT_DELETION_GRACE_DAYS` (30) | 0-365 | Giorni tra la richiesta di eliminazione e l'eliminazione |
 | `noticeAlertDays` | `NOTICE_ALERT_DAYS` (7) | 0-60 | Alla creazione di un avviso di struttura o campo, giorni entro cui i giocatori con una partita ricevono la notifica (0 = nessuna) |
-| `agentTurnsPerHour` | `AGENT_TURNS_PER_HOUR` (60) | 1-1000 | Tetto di messaggi con il modello per account, ultima ora |
+| `agentTurnsPerHour` | `AGENT_TURNS_PER_HOUR` (60) | 1-1000 | Tetto di messaggi con il modello per account, ultima ora (scheda «Protezione dagli abusi»: vale per ogni account e piano, anche per chi non ha il tetto di token del piano Free, ed è distinta da `playerFreeDailyTokens`) |
 | `agentTurnsPerDay` | `AGENT_TURNS_PER_DAY` (200) | 1-10000 | Idem, ultime 24 ore |
 | `phoneConcurrentCalls` | `PHONE_CONCURRENT_CALLS` (3) | 1-10 | Chiamate in uscita in corso contemporaneamente; al salvataggio è impostato come `concurrent_call_limit` del profilo Telnyx `TELNYX_OUTBOUND_VOICE_PROFILE_ID` |
 | `phoneBusyDeferSec` | `PHONE_BUSY_DEFER_SEC` (90) | 30-600 | Rinvio di una chiamata rifiutata da Telnyx per limite di chiamate simultanee (90042), senza consumare tentativi, al massimo 15 volte |
