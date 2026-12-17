@@ -178,25 +178,35 @@ export function buildTimeline(dIn: Durations) {
     openShow: 0.22,
     openShowFade: 0.15,
     moodFade: 0.2,
+    /** Risposte de L'Airone scritte in tempo reale: `replyCps` caratteri/s fino a `replyMax` s per riga (le risposte partono ogni ~1,8 s), esitazioni su spazi (`replySpace`) e punteggiatura (`replyPunct`), cursore fisso finché scrive; `sadGap` = dopo l'ultima risposta si abbatte. */
+    replyCps: 12,
+    replyMax: 1.7,
+    sadGap: 0.2,
+    replySpace: 1.8,
+    replyPunct: 4,
     write1: 5.4 + d.P0 + 5.5 + d.A0 + 0.8,
     pen1: 5.4 + d.P0 + 5.5 + d.A0 + 1.2,
     pen2: 5.4 + d.P0 + 5.5 + d.A0 + 5.4,
     sweatAt: 5.4 + d.P0 + 2.0,
     sweatCycle: 0.9,
-    sadAt: 5.4 + d.P0 + 5.5 + d.A0 + 7.2,
+    sadAt: 0,
     fadeFrom: 0,
   };
   const S0 = { from: 3.5, to: ledger.openAt + 10.6 };
   ledger.fadeFrom = S0.to - 0.6;
+  const typeDur = (text: string) => Math.min(text.length / ledger.replyCps, ledger.replyMax);
+  const reply = (at: number, text: string) => ({ at, text, dur: typeDur(text) });
   /** Intervalli in cui L'Airone parla (bocca che si muove). */
   const talk: [number, number][] = [[ledger.answerAt, ledger.answerEnd], [ledger.a1At, ledger.a1At + d.A1], [ledger.a2At, ledger.a2At + d.A2]];
   /** Giocatori in fila: il primo è al telefono (slot 0, non esce); `reply` = risposta de L'Airone sotto il messaggio; `leaveAt` = si gira e se ne va dopo l'attesa. */
   const queue = [
-    { at: ledger.askAt, slot: 0, text: TEXT.bubbles.ledger0, phone: true, reply: { at: ledger.openAt + 0.5, text: TEXT.replies[0] } },
-    { at: ledger.openAt + 1.4, slot: 1, text: TEXT.bubbles.queue[0], reply: { at: ledger.openAt + 2.5, text: TEXT.replies[1] }, leaveAt: ledger.openAt + 7.6 },
-    { at: ledger.openAt + 3.2, slot: 2, text: TEXT.bubbles.queue[1], reply: { at: ledger.openAt + 4.3, text: TEXT.replies[2] } },
-    { at: ledger.openAt + 5.0, slot: 3, text: TEXT.bubbles.queue[2], reply: { at: ledger.openAt + 6.1, text: TEXT.replies[3] }, leaveAt: ledger.openAt + 8.6 },
-  ] as { at: number; slot: number; text: string; phone?: boolean; reply: { at: number; text: string }; leaveAt?: number }[];
+    { at: ledger.askAt, slot: 0, text: TEXT.bubbles.ledger0, phone: true, reply: reply(ledger.openAt + 0.5, TEXT.replies[0]) },
+    { at: ledger.openAt + 1.4, slot: 1, text: TEXT.bubbles.queue[0], reply: reply(ledger.openAt + 2.5, TEXT.replies[1]), leaveAt: ledger.openAt + 7.6 },
+    { at: ledger.openAt + 3.2, slot: 2, text: TEXT.bubbles.queue[1], reply: reply(ledger.openAt + 4.3, TEXT.replies[2]) },
+    { at: ledger.openAt + 5.0, slot: 3, text: TEXT.bubbles.queue[2], reply: reply(ledger.openAt + 6.1, TEXT.replies[3]), leaveAt: ledger.openAt + 8.6 },
+  ] as { at: number; slot: number; text: string; phone?: boolean; reply: { at: number; text: string; dur: number }; leaveAt?: number }[];
+  const lastReply = queue[queue.length - 1].reply;
+  ledger.sadAt = lastReply.at + lastReply.dur + ledger.sadGap;
 
   // il vecchio modo, a tutto schermo: solo qui (S0 sopra)
   const S1b = { from: S0.to, to: S0.to + 5 };
@@ -407,7 +417,8 @@ export function buildTimeline(dIn: Durations) {
     { id: "ring", at: ledger.ringAt, vol: 0.4, cut: ledger.ringEnd },
     { id: "run", at: ledger.runAt, vol: 0.55 },
     { id: "pant", at: ledger.pantAt, vol: 0.5, cut: ledger.answerAt - 0.1 },
-    ...queue.map((q) => ({ id: "message", at: q.reply.at, vol: 0.18 })),
+    ...queue.map((q) => ({ id: "typing", at: q.reply.at, vol: 0.2, cut: q.reply.at + q.reply.dur })),
+    ...queue.map((q) => ({ id: "message", at: q.reply.at + q.reply.dur, vol: 0.18 })),
     { id: "pen", at: ledger.pen1, vol: 0.4 },
     { id: "pen", at: ledger.pen2, vol: 0.25 },
     ...queue.slice(1).map((q) => ({ id: "pop", at: q.at, vol: 0.3 })),

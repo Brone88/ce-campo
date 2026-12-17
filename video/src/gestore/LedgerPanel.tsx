@@ -27,6 +27,18 @@ const Pen: React.FC<{ t: number; at: number }> = ({ t, at }) => {
   );
 };
 
+/** Quanti caratteri di `text` sono scritti dopo `k` (0…1) del tempo: spazi e punteggiatura costano di più, così la scrittura esita come a mano. */
+const typedChars = (text: string, k: number, space: number, punct: number) => {
+  const w = [...text].map((ch) => (ch === " " ? space : /[.,…!?]/.test(ch) ? punct : 1));
+  const total = w.reduce((a, b) => a + b, 0);
+  let acc = 0;
+  for (let i = 0; i < w.length; i++) {
+    acc += w[i];
+    if (acc > k * total) return i;
+  }
+  return w.length;
+};
+
 /** Registro chiuso: copertina rigida in tela scura con costa e angoli, taglio delle pagine, elastico, etichetta «REGISTRO PRENOTAZIONI 2027» e penna sul piatto. */
 const BOOK = { w: 300, h: 236 };
 const ClosedBook: React.FC = () => (
@@ -191,7 +203,35 @@ export const LedgerPanel: React.FC<{ t: number; tl: Timeline }> = ({ t, tl }) =>
                 <div style={{ position: "relative", boxSizing: "border-box", padding: "7px 12px", borderRadius: 16, background: "#e1ecd0", border: `1px solid ${C.line}`, color: C.text, fontWeight: 700, fontSize: 18, lineHeight: "22px", textAlign: "left" }}>
                   <div style={{ position: "absolute", left: -6, top: 16, width: 10, height: 10, background: "#e1ecd0", borderLeft: `1px solid ${C.line}`, borderBottom: `1px solid ${C.line}`, transform: "rotate(45deg)" }} />
                   {i === 0 && <div style={{ fontSize: 13, lineHeight: "15px", letterSpacing: 1, color: C.primary, textTransform: "uppercase" }}>{TEXT.ledger.name}</div>}
-                  {q.reply.text}
+                  {(() => {
+                    const k = clamp((t - q.reply.at) / q.reply.dur);
+                    const n = typedChars(q.reply.text, k, L.replySpace, L.replyPunct);
+                    const caret = k < 1;
+                    return (
+                      <>
+                        {/* Parola per parola in span nowrap: si va a capo solo tra le parole, come nel testo finito, quindi nessuna lettera salta di riga mentre scrive. */}
+                        {q.reply.text.split(" ").map((word, wi, words) => {
+                          const start = words.slice(0, wi).reduce((acc, w) => acc + w.length + 1, 0);
+                          const shown = clamp(n - start, 0, word.length);
+                          const here = caret && n >= start && n <= start + word.length;
+                          return (
+                            <React.Fragment key={wi}>
+                              {wi > 0 && " "}
+                              <span style={{ whiteSpace: "nowrap" }}>
+                                {word.slice(0, shown)}
+                                {here && (
+                                  <span style={{ position: "relative" }}>
+                                    <span style={{ position: "absolute", left: 0, top: 1, width: 2, height: 18, background: C.text }} />
+                                  </span>
+                                )}
+                                <span style={{ color: "transparent" }}>{word.slice(shown)}</span>
+                              </span>
+                            </React.Fragment>
+                          );
+                        })}
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             )}
