@@ -52,25 +52,30 @@ function StructureForm({ data }: { data: GestoreStructureResponse["structure"] }
 
   return (
     <form className={`${g.stack} ${g.cols}`} onSubmit={submit}>
+      {/* due colonne su desktop: nome e indirizzo a sinistra, ingresso e calendario a destra; su mobile la stessa pila */}
       <div className={`${g.stack} ${g.colsGrid}`}>
-        <FieldBox label={t("gestore.structure.nome-della-struttura")}>
-          {(id) => <FieldInput id={id} required maxLength={160} value={name} onChange={(e) => setName(e.target.value)} />}
-        </FieldBox>
-        <div className={`${g.stack} ${g.colsTall}`}>
-          <p className={g.heading}>{t("gestore.structure.indirizzo-della-struttura")}</p>
-          <StructureAddress
-            labels={{ address: t("gestore.structure.address"), civico: t("gestore.structure.civico"), cap: t("gestore.structure.cap") }}
-            required
-            value={address}
-            initial={initial}
-            onChange={setAddress}
-            error={triedSubmit && needsPick(address) ? t("address.pick-from-list") : undefined}
-          />
+        <div className={g.stack}>
+          <FieldBox label={t("gestore.structure.nome-della-struttura")}>
+            {(id) => <FieldInput id={id} required maxLength={160} value={name} onChange={(e) => setName(e.target.value)} />}
+          </FieldBox>
+          <div className={g.section}>
+            <p className={g.heading}>{t("gestore.structure.indirizzo-della-struttura")}</p>
+            <StructureAddress
+              labels={{ address: t("gestore.structure.address"), civico: t("gestore.structure.civico"), cap: t("gestore.structure.cap") }}
+              required
+              value={address}
+              initial={initial}
+              onChange={setAddress}
+              error={triedSubmit && needsPick(address) ? t("address.pick-from-list") : undefined}
+            />
+          </div>
         </div>
-        <FieldBox label={t("gestore.structure.indicazioni-per-l-ingresso-facoltati")}>
-          {(id) => <FieldTextarea id={id} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} />}
-        </FieldBox>
-        <CheckField checked={calendarVisible} onChange={setCalendarVisible} label={t("gestore.structure.calendarPublic")} hint={t("gestore.structure.calendarPublicInfo")} />
+        <div className={g.stack}>
+          <FieldBox label={t("gestore.structure.indicazioni-per-l-ingresso-facoltati")}>
+            {(id) => <FieldTextarea id={id} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} />}
+          </FieldBox>
+          <CheckField checked={calendarVisible} onChange={setCalendarVisible} label={t("gestore.structure.calendarPublic")} hint={t("gestore.structure.calendarPublicInfo")} />
+        </div>
       </div>
       {!data.geocoded && <InfoNote>{t("gestore.structure.noGeocode")}</InfoNote>}
       <ActionButton type="submit" disabled={save.isPending}>

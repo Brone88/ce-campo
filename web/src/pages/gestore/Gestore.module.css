@@ -441,18 +441,6 @@
       --cols: 5;
     }
   }
-
-  /* Solo con due colonne: il blocco alto occupa due righe, gli altri due restano uno sotto l'altro accanto a lui.
-     La seconda riga (1fr) prende l'altezza in più: la prima resta alta quanto il suo contenuto. */
-  @container (min-width: 680px) and (max-width: 1031.98px) {
-    .cols .colsGrid:has(> .colsTall) {
-      grid-template-rows: auto 1fr;
-    }
-
-    .cols .colsGrid > .colsTall {
-      grid-row: span 2;
-    }
-  }
 }
 
 /* In fondo, dopo `.cols .colsGrid { display: grid }`: un contenitore vuoto non occupa spazio a nessuna larghezza. */
