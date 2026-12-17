@@ -40,10 +40,11 @@ Con la manutenzione del ruolo accesa, al posto di ogni route protetta del ruolo 
 ## UC 04 · Giocatore · Calendario di una struttura (D58)
 
 - **Route PWA:** /prenota/calendario (/prenota/modulo reindirizza qui)
-- **Regola:** 01 §2; D58
+- **Regola:** 01 §2; D58, D67
 - **Backend:** GET /api/player/structures, GET /api/player/structures/:id/calendar, POST /api/searches (`structureId`)
-- Select formato e struttura (in ordine di preferenza), settimana lunedì–domenica per formato con tre stati; il tocco
-  conferma e crea la ricerca one to one. Calendario spento dal gestore: solo il messaggio.
+- Select formato e struttura (in ordine di preferenza), settimana lunedì–domenica per formato con due stati (D67): Disponibile si tocca,
+  conferma e prenota subito (ricerca one to one); gli altri chip sono grigi e non si toccano. Si apre sul primo giorno
+  con disponibilità (fino a 4 settimane). Calendario spento dal gestore: solo il messaggio.
 
 ## UC 05 · Giocatore · Risultati progressivi
 

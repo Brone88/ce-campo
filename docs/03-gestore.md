@@ -23,7 +23,7 @@ Il gestore è un utente con ruolo `gestore` collegato a una o più strutture. L'
    - Prezzo per 90 minuti (€).
 
    Le modifiche non toccano le ricerche già inviate.
-5. **Calendario visibile ai giocatori (D58).** In «Dati della struttura» una casella, accesa per default (`structures.player_calendar_visible`, `PUT /api/gestore/structure` `playerCalendarVisible`). Accesa: nella tab «Calendario» i giocatori vedono la settimana della struttura per formato, in tre stati (disponibile / da chiedere / occupato), senza nomi, codici, motivi o campi, e prenotano direttamente su questa struttura. Spenta: la struttura resta nella select del giocatore con il solo messaggio che il calendario non è pubblico, e non si può prenotare da lì; le ricerche dalla chat non cambiano.
+5. **Calendario visibile ai giocatori (D58).** In «Dati della struttura» una casella, accesa per default (`structures.player_calendar_visible`, `PUT /api/gestore/structure` `playerCalendarVisible`). Accesa: nella tab «Calendario» i giocatori vedono la settimana della struttura per formato, in due stati (D67: disponibile, cioè dichiarato libero, o non disponibile; occupato e sconosciuto non si distinguono), senza nomi, codici, motivi o campi, e prenotano direttamente solo gli orari Disponibili. Spenta: la struttura resta nella select del giocatore con il solo messaggio che il calendario non è pubblico, e non si può prenotare da lì; le ricerche dalla chat non cambiano.
 
 ## 2. Verifica anonima di disponibilità (UC13–UC15, UC23)
 

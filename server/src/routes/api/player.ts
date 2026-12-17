@@ -264,7 +264,7 @@ export function playerRouter(): Router {
   r.post("/searches/preview", async (req, res) => {
     const b = parse(SearchRequestSchema, req.body);
     const p = await previewSearch(requireUserId(req), draftOf(b), b.overrides);
-    if ("error" in p) throw httpError(p.error === "user_not_found" ? 401 : p.error === "unknown_profile" || p.error === "unknown_structure" ? 404 : p.error === "calendar_hidden" ? 403 : 422, p.error);
+    if ("error" in p) throw httpError(p.error === "user_not_found" ? 401 : p.error === "unknown_profile" || p.error === "unknown_structure" ? 404 : p.error === "calendar_hidden" ? 403 : p.error === "not_available" ? 409 : 422, p.error);
     res.json({
       profile: p.profile,
       startAt: p.startAt.toISOString(),
@@ -303,6 +303,8 @@ export function playerRouter(): Router {
         throw httpError(404, out.error);
       case "calendar_hidden":
         throw httpError(403, out.error);
+      case "not_available":
+        throw httpError(409, out.error);
       default:
         throw httpError(422, out.error);
     }

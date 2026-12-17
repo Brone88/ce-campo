@@ -304,14 +304,14 @@ export async function fieldsCalendar(
 }
 
 /** Stato di un inizio partita per il giocatore (D58): vedi `playerCalendar`. */
-export type PlayerStartState = "available" | "ask" | "busy";
+export type PlayerStartState = "available" | "unavailable";
 
 export type PlayerCalendar =
   | { visible: false }
   | { visible: true; timezone: string; week: string; openingTime: string; closingTime: string; starts: Array<{ startAt: string; state: PlayerStartState }> };
 
 const MATCH_CELLS = 3; // 90' = tre mezz'ore
-const BUSY_CELL_STATES: ReadonlySet<string> = new Set(["BOOKED", "EXTERNAL_BUSY", "CLOSED", "CONFLICT_REPORTED"]);
+const PLAYER_WEEKS_LOOKAHEAD = 4; // settimana corrente + 3 successive
 
 /** Lunedi' (YYYY-MM-DD, ora locale di `tz`) della settimana che contiene `now`. */
 export function currentMonday(now: Date, tz: string): string {
@@ -320,32 +320,53 @@ export function currentMonday(now: Date, tz: string): string {
 }
 
 /**
- * Calendario di una struttura per formato, per il giocatore (Trello #129, D58): per ogni giorno locale lun-dom e ogni inizio a :00/:30
- * da apertura a chiusura-90', non passato, lo stato della finestra [inizio, inizio+90') sui soli campi attivi del formato:
- *  - `available`: almeno un campo ha le tre mezz'ore Disponibili (VERIFIED_FREE o DELEGATED_FREE, senza prenotazioni, occupazioni o chiusure);
- *  - `busy`: ogni campo ha almeno una mezz'ora prenotata, occupata, chiusa o con problema;
- *  - `ask`: tutto il resto, comprese le mezz'ore con una verifica in corso (l'attivita' degli altri giocatori non si rivela).
- * `weekMonday` deve essere un lunedi' (lo controlla la route); senza, la settimana corrente. Nessun nome, codice o motivo di campo.
- * `null` = struttura inesistente o non attiva.
+ * Calendario di una struttura per formato, per il giocatore (Trello #129 e #149, D58 modificata da D67): per ogni giorno locale lun-dom
+ * e ogni inizio a :00/:30 da apertura a chiusura-90', non passato, lo stato della finestra [inizio, inizio+90') sui soli campi attivi del formato:
+ *  - `available`: almeno un campo ha le tre mezz'ore dichiarate libere (VERIFIED_FREE o DELEGATED_FREE, senza prenotazioni, occupazioni o chiusure);
+ *  - `unavailable`: tutto il resto. Occupato e sconosciuto non si distinguono (privacy: l'attivita' degli altri giocatori e del gestore non si rivela).
+ * `weekMonday` deve essere un lunedi' (lo controlla la route). Se c'e', si restituisce esattamente quella settimana. Senza, si parte dalla
+ * settimana corrente e si salta avanti fino a 3 settimane: la prima con almeno un inizio `available`; se nessuna, la corrente.
+ * Nessun nome, codice o motivo di campo. `null` = struttura inesistente o non attiva.
  */
 export async function playerCalendar(structureId: string, footballType: number, weekMonday: string | undefined, now: Date = new Date()): Promise<PlayerCalendar | null> {
   const [st] = await db.select().from(structures).where(eq(structures.id, structureId));
   if (!st || st.status !== "active") return null;
   if (!st.playerCalendarVisible) return { visible: false };
   const tz = st.timezone || domainConfig.timezone;
-  const week = weekMonday ?? currentMonday(now, tz);
-  const monday = parseYMD(week);
   const times = { openingTime: st.openingTime, closingTime: st.closingTime, timezone: tz };
-  const base = { visible: true as const, timezone: tz, week, openingTime: st.openingTime, closingTime: st.closingTime };
+  const base = { visible: true as const, timezone: tz, openingTime: st.openingTime, closingTime: st.closingTime };
   const fs = await db.select({ id: fields.id }).from(fields).where(and(eq(fields.structureId, structureId), eq(fields.status, "active"), eq(fields.footballType, footballType as 5)));
-  if (fs.length === 0) return { ...base, starts: [] };
+  const fieldIds = fs.map((f) => f.id);
 
+  if (weekMonday) return { ...base, week: weekMonday, starts: await playerWeekStarts(structureId, fieldIds, weekMonday, times, tz, now) };
+  const first = currentMonday(now, tz);
+  let monday = first;
+  for (let i = 0; i < PLAYER_WEEKS_LOOKAHEAD; i++) {
+    const starts = await playerWeekStarts(structureId, fieldIds, monday, times, tz, now);
+    if (starts.some((s) => s.state === "available")) return { ...base, week: monday, starts };
+    const m = parseYMD(monday);
+    monday = ymd(addDays(m, 7));
+  }
+  return { ...base, week: first, starts: await playerWeekStarts(structureId, fieldIds, first, times, tz, now) };
+}
+
+/** Gli inizi lun-dom della settimana `week` (lunedi' YYYY-MM-DD) con il loro stato per il giocatore, sui campi dati. */
+async function playerWeekStarts(
+  structureId: string,
+  fieldIds: string[],
+  week: string,
+  times: { openingTime: string; closingTime: string; timezone: string },
+  tz: string,
+  now: Date,
+): Promise<Array<{ startAt: string; state: PlayerStartState }>> {
+  if (fieldIds.length === 0) return [];
+  const monday = parseYMD(week);
   const weekStart = localToUtc(monday.year, monday.month, monday.day, 0, 0, tz);
   const next = addDays(monday, 7);
   const weekEnd = localToUtc(next.year, next.month, next.day, 0, 0, tz);
   const perField = await Promise.all(
-    fs.map(async (f) => {
-      const cal = await getCalendar(structureId, f.id, weekStart, weekEnd, now, "cells");
+    fieldIds.map(async (fieldId) => {
+      const cal = await getCalendar(structureId, fieldId, weekStart, weekEnd, now, "cells");
       return new Map(cal.slots.map((c) => [c.startAt.getTime(), c.state] as const));
     }),
   );
@@ -357,11 +378,25 @@ export async function playerCalendar(structureId: string, footballType: number, 
     if (!b) continue;
     for (let t = b.open.getTime(); t + MATCH_CELLS * HALF_HOUR_MS <= b.close.getTime(); t += HALF_HOUR_MS) {
       if (t <= now.getTime()) continue;
-      const windows = perField.map((cells) => Array.from({ length: MATCH_CELLS }, (_, k) => cells.get(t + k * HALF_HOUR_MS)));
-      const free = windows.some((w) => w.every((c) => c === "VERIFIED_FREE" || c === "DELEGATED_FREE"));
-      const busy = windows.every((w) => w.some((c) => c !== undefined && BUSY_CELL_STATES.has(c)));
-      starts.push({ startAt: new Date(t).toISOString(), state: free ? "available" : busy ? "busy" : "ask" });
+      const free = perField.some((cells) => Array.from({ length: MATCH_CELLS }, (_, k) => cells.get(t + k * HALF_HOUR_MS)).every((c) => c === "VERIFIED_FREE" || c === "DELEGATED_FREE"));
+      starts.push({ startAt: new Date(t).toISOString(), state: free ? "available" : "unavailable" });
     }
   }
-  return { ...base, starts };
+  return starts;
+}
+
+/** Il giocatore puo' prenotare questo inizio (D67)? Stessa regola di `available` di `playerCalendar`, per la sola finestra [startAt, startAt+90'). */
+export async function isPlayerStartAvailable(structureId: string, footballType: number, startAt: Date, now: Date = new Date()): Promise<boolean> {
+  const [st] = await db.select().from(structures).where(eq(structures.id, structureId));
+  if (!st || st.status !== "active") return false;
+  if (startAt.getTime() <= now.getTime()) return false;
+  const fs = await db.select({ id: fields.id }).from(fields).where(and(eq(fields.structureId, structureId), eq(fields.status, "active"), eq(fields.footballType, footballType as 5)));
+  const end = new Date(startAt.getTime() + MATCH_CELLS * HALF_HOUR_MS);
+  for (const f of fs) {
+    const cal = await getCalendar(structureId, f.id, startAt, end, now, "cells");
+    const cells = new Map(cal.slots.map((c) => [c.startAt.getTime(), c.state] as const));
+    const ok = Array.from({ length: MATCH_CELLS }, (_, k) => cells.get(startAt.getTime() + k * HALF_HOUR_MS)).every((c) => c === "VERIFIED_FREE" || c === "DELEGATED_FREE");
+    if (ok) return true;
+  }
+  return false;
 }

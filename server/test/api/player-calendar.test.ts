@@ -65,5 +65,11 @@ describe("/api/player/structures/:id/calendar", () => {
       expect(r.body.error).toBe("calendar_hidden");
     }
     expect((await g.put(`/api/gestore/structure?structureId=${s.id}`).send({ playerCalendarVisible: true })).body.structure.playerCalendarVisible).toBe(true);
+    // orario non dichiarato libero (D67): 409 not_available, anteprima e creazione
+    for (const path of ["/api/searches/preview", "/api/searches"]) {
+      const r = await as(p.id).post(path).send(body);
+      expect(r.status).toBe(409);
+      expect(r.body.error).toBe("not_available");
+    }
   });
 });

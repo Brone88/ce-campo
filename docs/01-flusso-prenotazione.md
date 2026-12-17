@@ -8,7 +8,7 @@
 
 - **Raggio:** 0–48 km, da UC04 (D11).
 - **Riepilogo prima dell'invio:** sempre presente in chat (D3, UC03); ordine e selezione delle strutture si possono cambiare per questa sola ricerca. La ricerca su più strutture si fa solo in chat (D58).
-- **Tab «Calendario» (D58):** prenotazione **one to one** su una struttura scelta dal giocatore, dal calendario per formato di quella struttura (disponibile / da chiedere / occupato). La ricerca ha `structureId`: solo i campi di quella struttura per il formato, senza raggio, ambiente, prezzo o preferenze; è la prima scelta, quindi uno slot Disponibile si prenota subito. Il gestore può spegnere il calendario (`calendar_hidden`).
+- **Tab «Calendario» (D58):** prenotazione **one to one** su una struttura scelta dal giocatore, dal calendario per formato di quella struttura (D67: solo disponibile o non disponibile; si tocca solo un orario Disponibile). La ricerca ha `structureId`: solo i campi di quella struttura per il formato, senza raggio, ambiente, prezzo o preferenze; è la prima scelta e uno slot Disponibile si prenota subito; su un orario non Disponibile è rifiutata (`not_available`). Il gestore può spegnere il calendario (`calendar_hidden`).
 - **Ricerche attive:** una sola per giocatore (D6, UC11).
 - **Canale telefonico del giocatore:** non è un canale d'accesso (unica chiamata: il ripiego dello spostamento chiesto dal gestore, §8, D14). Il giocatore usa PWA, WhatsApp, Telegram, Email e Web Push (D4, D14).
 - **Verifica senza risposta:** dopo `GESTORE_CHECK_FALLBACK_MINUTES` parte una chiamata di fallback al gestore, nelle fasce consentite (D2, UC34).
@@ -304,7 +304,7 @@ Ogni evento con costo di provider è collegato a un'operazione (`07-reportistica
 - [ ] Transazioni riuscite con notifiche fallite rimangono `BOOKED`; il problema di consegna viene registrato separatamente.
 - [ ] Una sola ricerca attiva per giocatore; una seconda richiesta richiede di interrompere la prima (UC11).
 - [ ] Riepilogo in chat con strutture riordinabili e selezionabili per la sola ricerca; la modalità scelta arriva allo snapshot senza cambiare le preferenze del profilo.
-- [ ] Tab «Calendario» (D58): ricerca con `structureId` → solo quella struttura, anche fuori raggio; slot Disponibile prenotato subito, sconosciuto → domanda al gestore; calendario spento → `calendar_hidden`; una verifica in corso di altri si legge «da chiedere».
+- [ ] Tab «Calendario» (D58): ricerca con `structureId` → solo quella struttura, anche fuori raggio; slot Disponibile prenotato subito, ogni altro → `not_available` (D67); calendario spento → `calendar_hidden`; occupato, sconosciuto e verifica in corso di altri si leggono tutti «non disponibile»; senza settimana si apre la prima con disponibilità (fino a 4).
 - [ ] Verifica senza risposta oltre `GESTORE_CHECK_FALLBACK_MINUTES` → chiamata solo dentro le fasce consentite; fuori fascia rimandata alla prossima fascia.
 - [ ] Richiesta 21:30–23:00 su un campo con assegnazione 21:00–22:30 → non disponibile (UC23).
 - [ ] Ricerca con formato assente → `football_type_required`; la lista contiene una riga per struttura con almeno un campo di quel formato, ordinata per preferenze di struttura.

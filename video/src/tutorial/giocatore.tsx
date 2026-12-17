@@ -258,14 +258,13 @@ const DAYS = [
   ["Sab", 16],
   ["Dom", 17],
 ] as const;
-const CHIPS: { time: string; s: "available" | "ask" | "busy" }[] = [
-  { time: "18:00", s: "busy" },
-  { time: "19:30", s: "ask" },
+const CHIPS: { time: string; s: "available" | "unavailable" }[] = [
+  { time: "18:00", s: "unavailable" },
+  { time: "19:30", s: "unavailable" },
   { time: "20:00", s: "available" },
   { time: "21:00", s: "available" },
-  { time: "22:30", s: "ask" },
+  { time: "22:30", s: "unavailable" },
 ];
-const GLYPH = { available: "✓", ask: "?", busy: "×" } as const;
 const Calendario: React.FC<{ t: number }> = ({ t }) => {
   const copy = useCopy();
   const pick = t >= 3.6;
@@ -302,16 +301,14 @@ const Calendario: React.FC<{ t: number }> = ({ t }) => {
           </div>
           <ul className={grid.legend}>
             <li className={cx(grid.legendItem, grid.open)}>{copy("calendar.legend.open")}</li>
-            <li className={cx(grid.legendItem, grid.unknown)}>{copy("player.calendar.legend.ask")}</li>
-            <li className={cx(grid.legendItem, cal.busy)}>{copy("player.calendar.legend.busy")}</li>
           </ul>
           <div className={cal.chipsWrap}>
             <div className={cal.chips}>
               {CHIPS.map((c) => (
                 <span key={c.time} style={{ position: "relative", display: "contents" }}>
-                  <button type="button" className={cx(cal.chip, c.s === "available" && cx(grid.open, cal.openChip), c.s === "ask" && grid.unknown, c.s === "busy" && cal.busy)} style={c.time === "21:00" && pick ? { outline: "3px solid var(--color-primary)", outlineOffset: 2 } : undefined}>
+                  <button type="button" className={cx(cal.chip, c.s === "available" ? cx(grid.open, cal.openChip) : cal.unavailable)} disabled={c.s !== "available"} style={c.time === "21:00" && pick ? { outline: "3px solid var(--color-primary)", outlineOffset: 2 } : undefined}>
                     <span className={cal.chipText}>{c.time}</span>
-                    <span className={cal.glyph}>{GLYPH[c.s]}</span>
+                    {c.s === "available" && <span className={cal.glyph}>✓</span>}
                   </button>
                 </span>
               ))}

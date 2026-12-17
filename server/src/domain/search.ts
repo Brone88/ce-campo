@@ -9,6 +9,7 @@ import { buildStructureList, loadCatalog, structureOrder, type CatalogField, typ
 import { SLOT_MS } from "./config";
 import { isHalfHour } from "./time";
 import { startInWindow } from "./grid";
+import { isPlayerStartAvailable } from "./calendar";
 import { groupPhotoUrls, optionPhotoUrls } from "./field-photo";
 import { ProfileError, resolveStructurePrefs } from "./profiles";
 import { finishSearchOp } from "./metering";
@@ -58,7 +59,7 @@ export interface SearchPlan {
   structureId: string | null;
 }
 
-export type PlanError = { error: "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" | "outside_hours" };
+export type PlanError = { error: "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" | "outside_hours" | "not_available" };
 
 /** Il catalogo ristretto a una struttura (ricerca singola); senza `structureId` resta intero. */
 function scopedCatalog(catalog: CatalogField[], structureId: string | null | undefined): CatalogField[] {
@@ -123,6 +124,8 @@ export async function buildPlan(
   // l'inizio deve cadere negli orari di apertura (la fine puo' sforare): una struttura sola = errore, piu' strutture = fuori dalla ricerca
   const scoped = scopedCatalog(catalog, single);
   if (single && scoped[0] && !startInWindow(startAt, scoped[0])) return { error: "outside_hours" };
+  // ricerca singola: solo gli orari che il gestore ha dichiarato liberi (D67); occupato e sconosciuto non si distinguono
+  if (single && scoped.some((f) => f.footballType === criteria.footballType) && !(await isPlayerStartAvailable(single, criteria.footballType, startAt))) return { error: "not_available" };
   const listed = single
     ? buildStructureList(scoped, [], [], { footballType: criteria.footballType, radiusKm: criteria.radiusKm })
     : buildStructureList(catalog, orderedStructureIds, excludedStructureIds, criteria);
@@ -482,7 +485,7 @@ export type CreateSearchResult =
   | { ok: true; search: SearchView }
   | { ok: false; error: "active_search_exists"; searchId: string }
   | { ok: false; error: "verification_required"; missing: VerificationMissing }
-  | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" | "outside_hours" };
+  | { ok: false; error: "no_eligible_fields" | "invalid_start" | "start_in_past" | "start_not_aligned" | "user_not_found" | "football_type_required" | "unknown_profile" | "unknown_structure" | "calendar_hidden" | "outside_hours" | "not_available" };
 
 export interface CreateSearchOptions {
   channel?: OperationChannel;

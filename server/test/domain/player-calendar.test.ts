@@ -39,47 +39,47 @@ const cal = async (id: string, now = NOW) => {
 const stateAt = (c: Awaited<ReturnType<typeof cal>>, h: number, m = 0, day = DAY) => c.starts.find((x) => x.startAt === slot(day, h, m).toISOString())?.state;
 
 describe("playerCalendar", () => {
-  it("un campo libero su due: Disponibile; senza righe aperte: da chiedere", async () => {
+  it("un campo libero su due: Disponibile; senza righe aperte: non disponibile", async () => {
     const x = await setup();
     await free(x.fs[0]!.id, slot(DAY, 18), slot(DAY, 19, 30));
     const c = await cal(x.s.id);
     expect(stateAt(c, 18)).toBe("available");
-    expect(stateAt(c, 18, 30)).toBe("ask");
-    expect(stateAt(c, 17, 30)).toBe("ask");
+    expect(stateAt(c, 18, 30)).toBe("unavailable");
+    expect(stateAt(c, 17, 30)).toBe("unavailable");
     expect(c.timezone).toBe(TZ);
     expect(c.week).toBe(WEEK);
     expect(Object.keys(c.starts[0]!).sort()).toEqual(["startAt", "state"]);
   });
 
-  it("occupato solo se OGNI campo ha una mezz'ora prenotata, occupata o chiusa nella finestra", async () => {
+  it("occupato e sconosciuto non si distinguono: non disponibile", async () => {
     const x = await setup();
     await insertBooking(w, x.s, x.fs[0]!.id, slot(DAY, 18), 90);
-    expect(stateAt(await cal(x.s.id), 18)).toBe("ask"); // l'altro campo non si sa
+    expect(stateAt(await cal(x.s.id), 18)).toBe("unavailable"); // l'altro campo non si sa
     await db.insert(schema.externalEvents).values({ structureId: x.s.id, fieldId: x.fs[1]!.id, startAt: slot(DAY, 19), endAt: slot(DAY, 20), kind: "busy", source: "gestore" });
-    expect(stateAt(await cal(x.s.id), 18)).toBe("busy"); // 19:00-20:00 tocca la finestra 18:00-19:30
+    expect(stateAt(await cal(x.s.id), 18)).toBe("unavailable"); // 19:00-20:00 tocca la finestra 18:00-19:30
     await db.insert(schema.externalEvents).values({ structureId: x.s.id, fieldId: x.fs[1]!.id, startAt: slot(DAY, 20, 30), endAt: slot(DAY, 21), kind: "closed", source: "gestore" });
     await db.insert(schema.externalEvents).values({ structureId: x.s.id, fieldId: x.fs[0]!.id, startAt: slot(DAY, 20, 30), endAt: slot(DAY, 21), kind: "closed", source: "gestore" });
-    expect(stateAt(await cal(x.s.id), 20)).toBe("busy");
+    expect(stateAt(await cal(x.s.id), 20)).toBe("unavailable");
   });
 
-  it("finestra libera solo in parte: da chiedere; libera ma con un'occupazione dentro: non disponibile", async () => {
+  it("finestra libera solo in parte: non disponibile; libera ma con un'occupazione dentro: non disponibile", async () => {
     const x = await setup(1);
     await free(x.fs[0]!.id, slot(DAY, 18), slot(DAY, 19)); // due mezz'ore su tre
-    expect(stateAt(await cal(x.s.id), 18)).toBe("ask");
+    expect(stateAt(await cal(x.s.id), 18)).toBe("unavailable");
     await free(x.fs[0]!.id, slot(DAY, 19), slot(DAY, 19, 30));
     expect(stateAt(await cal(x.s.id), 18)).toBe("available");
     await insertBooking(w, x.s, x.fs[0]!.id, slot(DAY, 19, 30), 60);
     expect(stateAt(await cal(x.s.id), 18)).toBe("available"); // 18:00-19:30 non tocca la prenotazione delle 19:30
-    expect(stateAt(await cal(x.s.id), 18, 30)).toBe("busy");
+    expect(stateAt(await cal(x.s.id), 18, 30)).toBe("unavailable");
   });
 
-  it("verifica in corso: da chiedere, senza rivelare altro", async () => {
+  it("verifica in corso: non disponibile, senza rivelare altro", async () => {
     const x = await setup(1);
     const p = await w.player({ order: [x.fs[0]!.id], radiusKm: 48 });
     await search(p.id, slot(DAY, 18));
     const c = await cal(x.s.id);
-    expect(stateAt(c, 18)).toBe("ask");
-    expect(stateAt(c, 18, 30)).toBe("ask");
+    expect(stateAt(c, 18)).toBe("unavailable");
+    expect(stateAt(c, 18, 30)).toBe("unavailable");
   });
 
   it("inizi passati omessi; gli inizi arrivano a chiusura-90' (21:30 con chiusura 23:00)", async () => {
@@ -92,6 +92,29 @@ describe("playerCalendar", () => {
     expect(c.starts.every((s) => new Date(s.startAt) > now)).toBe(true);
     // la settimana passata e' vuota
     expect((await cal(x.s.id, new Date(slot(DAY + 3, 0)))).starts.filter((s) => new Date(s.startAt) < slot(DAY + 3, 0))).toEqual([]);
+  });
+
+  it("senza settimana: salta alla prima con un orario disponibile (fino a 3 dopo la corrente); altrimenti la corrente; con settimana esplicita nessun salto (D67)", async () => {
+    const x = await setup(1);
+    const open = (await playerCalendar(x.s.id, 5, undefined, NOW))!;
+    if (!open.visible) throw new Error("hidden");
+    expect(open.week).toBe("2037-04-27"); // NOW = 2037-05-01: nessuna disponibilita' entro 4 settimane, resta la corrente
+    await free(x.fs[0]!.id, slot(DAY, 18), slot(DAY, 19, 30)); // sabato 2037-06-06
+    // NOW due settimane prima della settimana col libero: salta a lunedi' 2037-06-01
+    const now = new Date(Date.UTC(2037, 4, 19)); // mercoledi', settimana del 2037-05-18
+    const jumped = (await playerCalendar(x.s.id, 5, undefined, now))!;
+    if (!jumped.visible) throw new Error("hidden");
+    expect(jumped.week).toBe("2037-06-01");
+    expect(jumped.starts.find((s) => s.state === "available")).toBeDefined();
+    // oltre le 4 settimane: la corrente
+    const far = (await playerCalendar(x.s.id, 5, undefined, new Date(Date.UTC(2037, 4, 4))))!;
+    if (!far.visible) throw new Error("hidden");
+    expect(far.week).toBe("2037-05-04");
+    // settimana esplicita: esattamente quella, anche senza disponibilita'
+    const exact = (await playerCalendar(x.s.id, 5, "2037-05-25", now))!;
+    if (!exact.visible) throw new Error("hidden");
+    expect(exact.week).toBe("2037-05-25");
+    expect(exact.starts.some((s) => s.state === "available")).toBe(false);
   });
 
   it("chiusura a mezzanotte: l'ultimo inizio e' 22:30", async () => {

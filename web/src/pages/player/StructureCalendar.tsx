@@ -29,8 +29,8 @@ type Visible = Extract<PlayerCalendarResponse, { visible: true }>;
 type Start = Visible["starts"][number];
 
 const MATCH_MINUTES = 90;
-const GLYPH = { available: "✓", ask: "?", busy: "×" } as const;
-const SLOT_KEY = { available: "player.calendar.slot.open", ask: "player.calendar.slot.ask", busy: "player.calendar.slot.busy" } as const;
+const GLYPH = { available: "✓", unavailable: null } as const;
+const SLOT_KEY = { available: "player.calendar.slot.open", unavailable: "player.calendar.slot.unavailable" } as const;
 
 /** D58: calendario settimanale di una struttura, per formato; un tocco su un orario avvia la ricerca uno-a-uno. */
 export function StructureCalendar() {
@@ -100,15 +100,25 @@ export function StructureCalendar() {
     return map;
   }, [data, tz]);
 
-  const defaultDay = days.find((d) => d >= today) ?? days[0];
+  const hasAvailable = (d: string) => (byDay.get(d) ?? []).some((s) => s.state === "available");
+  const defaultDay = days.find((d) => d >= today && hasAvailable(d)) ?? days.find((d) => d >= today) ?? days[0];
   const selectedDay = day && days.includes(day) ? day : defaultDay;
   const chips = selectedDay ? byDay.get(selectedDay) ?? [] : [];
+  const weekHasAvailable = (data?.starts ?? []).some((s) => s.state === "available");
+  const dayHasAvailable = selectedDay ? hasAvailable(selectedDay) : false;
   const currentMonday = mondayOf(today);
   const rangeLabel = data ? t("player.calendar.week", { from: formatMonthDay(data.week), to: formatMonthDay(addDays(data.week, 6)) }) : "";
 
   const goToWeek = (monday: string) => {
     setWeek(monday);
     setDay(null);
+  };
+
+  /** Prima di rileggere il calendario si fissano settimana e giorno: senza, il server rifarebbe il salto al primo giorno disponibile. */
+  const stayHere = () => {
+    if (!data) return;
+    setWeek(data.week);
+    if (selectedDay) setDay(selectedDay);
   };
 
   const create = async (start: Start) => {
@@ -120,6 +130,7 @@ export function StructureCalendar() {
       qc.setQueryData(["search", search.id], search);
       void qc.invalidateQueries({ queryKey: ["search", "active"] });
       // si resta sul calendario: i suoi stati vanno riletti (l'orario appena prenotato non è più disponibile)
+      stayHere();
       void qc.invalidateQueries({ queryKey: ["player", "calendar"] });
       // la ricerca entra anche in chat (schede scritte dal server): la cronologia si rilegge anche senza SSE
       void qc.invalidateQueries({ queryKey: CHAT_KEY });
@@ -133,7 +144,12 @@ export function StructureCalendar() {
       else if (code === "no_eligible_fields") toast(t("player.calendar.error.noFields"));
       else if (code === "start_not_aligned") toast(t("form.startNotAligned"));
       else if (code === "outside_hours") toast(t("form.outsideHours"));
-      else if (code === "calendar_hidden") {
+      else if (code === "not_available") {
+        toast(t("player.calendar.error.notAvailable"));
+        setChosen(null);
+        stayHere();
+        void qc.invalidateQueries({ queryKey: ["player", "calendar"] });
+      } else if (code === "calendar_hidden") {
         toast(t("player.calendar.error.hidden"));
         setChosen(null);
         void qc.invalidateQueries({ queryKey: ["player"] });
@@ -184,7 +200,6 @@ export function StructureCalendar() {
     const to = localParts(new Date(new Date(chosen.startAt).getTime() + MATCH_MINUTES * 60_000), tz);
     return { structure: structure?.name ?? "", day: formatLongDay(from.date), from: from.time, to: to.time };
   }, [chosen, tz, structure?.name]);
-  const kind = chosen?.state === "ask" ? "ask" : "book";
 
   return (
     <PlayerFrame tabs={canBook ? <ChatFormTabs /> : undefined} pinned={pinned}>
@@ -251,7 +266,7 @@ export function StructureCalendar() {
 
             <div className={styles.days}>
               {days.map((d) => {
-                const hasOpen = (byDay.get(d) ?? []).some((s) => s.state === "available");
+                const hasOpen = hasAvailable(d);
                 return (
                   <button key={d} type="button" className={cx(grid.colHeadBtn, styles.day)} aria-pressed={d === selectedDay} disabled={d < today} data-day={d} onClick={() => setDay(d)}>
                     <span className={cx(grid.colHeadLabel, styles.dayLabel)}>
@@ -266,30 +281,27 @@ export function StructureCalendar() {
 
             <ul className={grid.legend}>
               <li className={cx(grid.legendItem, grid.open)}>{t("calendar.legend.open")}</li>
-              <li className={cx(grid.legendItem, grid.unknown)}>{t("player.calendar.legend.ask")}</li>
-              <li className={cx(grid.legendItem, styles.busy)}>{t("player.calendar.legend.busy")}</li>
             </ul>
 
-            {data.starts.length === 0 ? (
-              <InfoNote>{t("player.calendar.weekEmpty")}</InfoNote>
-            ) : chips.length === 0 ? (
-              <InfoNote>{t("player.calendar.dayEmpty")}</InfoNote>
-            ) : (
+            {!weekHasAvailable ? <InfoNote>{t("player.calendar.weekEmpty")}</InfoNote> : !dayHasAvailable ? <InfoNote>{t("player.calendar.dayEmpty")}</InfoNote> : null}
+            {chips.length > 0 && (
               <div className={styles.chipsWrap}>
                 <div className={styles.chips}>
                   {chips.map((s) => (
                     <button
                       key={s.startAt}
                       type="button"
-                      className={cx(styles.chip, s.state === "available" && cx(grid.open, styles.openChip), s.state === "ask" && grid.unknown, s.state === "busy" && styles.busy)}
+                      className={cx(styles.chip, s.state === "available" ? cx(grid.open, styles.openChip) : styles.unavailable)}
                       aria-label={t(SLOT_KEY[s.state], { time: s.time })}
-                      disabled={s.state === "busy"}
+                      disabled={s.state !== "available"}
                       onClick={() => setChosen(s)}
                     >
                       <span className={styles.chipText}>{s.time}</span>
-                      <span className={styles.glyph} aria-hidden="true">
-                        {GLYPH[s.state]}
-                      </span>
+                      {GLYPH[s.state] && (
+                        <span className={styles.glyph} aria-hidden="true">
+                          {GLYPH[s.state]}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -301,13 +313,13 @@ export function StructureCalendar() {
 
       <Dialog
         open={chosen !== null && conflictId === null}
-        title={t(`player.calendar.${kind}.title`)}
+        title={t("player.calendar.book.title")}
         onClose={() => setChosen(null)}
         locked={busy}
         actions={
           <>
             <ActionButton disabled={busy} onClick={confirm}>
-              {t(`player.calendar.${kind}.confirm`)}
+              {t("player.calendar.book.confirm")}
             </ActionButton>
             <ActionButton variant="secondary" disabled={busy} onClick={() => setChosen(null)}>
               {t("action.annulla")}
@@ -315,7 +327,7 @@ export function StructureCalendar() {
           </>
         }
       >
-        {chosenInfo && <p>{t(`player.calendar.${kind}.body`, chosenInfo)}</p>}
+        {chosenInfo && <p>{t("player.calendar.book.body", chosenInfo)}</p>}
       </Dialog>
 
       <Dialog

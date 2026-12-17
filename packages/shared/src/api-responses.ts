@@ -97,8 +97,8 @@ export const PlayerStructuresResponseSchema = z.object({
 });
 export type PlayerStructuresResponse = z.infer<typeof PlayerStructuresResponseSchema>;
 
-/** Stato di un inizio partita (90') per formato: almeno un campo Disponibile / da chiedere / tutti occupati o chiusi. */
-export const PLAYER_CALENDAR_STATES = ["available", "ask", "busy"] as const;
+/** Stato di un inizio partita (90') per formato (D67): almeno un campo Disponibile, o non disponibile (occupato e sconosciuto non si distinguono). */
+export const PLAYER_CALENDAR_STATES = ["available", "unavailable"] as const;
 export type PlayerCalendarState = (typeof PLAYER_CALENDAR_STATES)[number];
 
 /** Calendario di una struttura per formato, settimana lunedì–domenica (D58). Spento dal gestore → solo `visible: false`. */

@@ -34,9 +34,9 @@ const FRI_OPEN = "2030-01-11T19:00:00.000Z";
 
 const calendar = (week: string, starts: Array<{ startAt: string; state: string }>) => ({ visible: true, timezone: "Europe/Rome", week, openingTime: "09:00", closingTime: "23:00", starts });
 const weekOne = calendar("2030-01-07", [
-  { startAt: WED_BUSY, state: "busy" },
+  { startAt: WED_BUSY, state: "unavailable" },
   { startAt: WED_OPEN, state: "available" },
-  { startAt: WED_ASK, state: "ask" },
+  { startAt: WED_ASK, state: "unavailable" },
   { startAt: FRI_OPEN, state: "available" },
 ]);
 
@@ -249,13 +249,48 @@ describe("Calendario del giocatore: settimana e giorni", () => {
 });
 
 describe("Calendario del giocatore: orari", () => {
-  test("stati: disponibile, da chiedere, occupato (spento)", async () => {
+  test("stati: disponibile (✓) toccabile, non disponibile spento e senza simboli; la legenda ha una sola voce", async () => {
+    const { container } = renderPage();
+    const open = await chip(/20:00: disponibile/);
+    expect(open).toBeEnabled();
+    expect(open.textContent).toContain("✓");
+    for (const name of ["20:30: non disponibile", "18:00: non disponibile"]) {
+      const b = screen.getByRole("button", { name });
+      expect(b).toBeDisabled();
+      expect(b.textContent).not.toMatch(/[✓?×]/);
+      expect(b.querySelector("span[aria-hidden]")).toBeNull();
+    }
+    expect(screen.getByText("✓ Disponibile")).toBeInTheDocument();
+    expect(container.querySelectorAll("ul > li")).toHaveLength(1);
+  });
+
+  test("senza giorno scelto parte dal primo giorno con un disponibile, non da oggi", async () => {
+    const base = handler;
+    handler = (url, init) => (new URL(url, "http://x").pathname.endsWith("/calendar") ? calendar("2030-01-07", [{ startAt: WED_OPEN, state: "unavailable" }, { startAt: FRI_OPEN, state: "available" }]) : base(url, init));
+    const { container } = renderPage();
+    await chip(/20:00: disponibile/);
+    expect(day(container, "2030-01-11")).toHaveAttribute("aria-pressed", "true");
+    expect(day(container, "2030-01-09")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("settimana con orari ma nessun disponibile: avviso e chip grigi", async () => {
+    const base = handler;
+    handler = (url, init) => (new URL(url, "http://x").pathname.endsWith("/calendar") ? calendar("2030-01-07", [{ startAt: WED_OPEN, state: "unavailable" }]) : base(url, init));
     renderPage();
-    expect(await chip(/20:00: disponibile/)).toBeEnabled();
-    expect(screen.getByRole("button", { name: "20:30: da chiedere" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "18:00: occupato" })).toBeDisabled();
-    expect(screen.getByText("? Da chiedere")).toBeInTheDocument();
-    expect(screen.getByText("× Occupato")).toBeInTheDocument();
+    expect(await screen.findByText("Nessun orario prenotabile in questa settimana.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "20:00: non disponibile" })).toBeDisabled();
+  });
+
+  test("not_available: avviso, dialog chiuso e calendario riletto", async () => {
+    const base = handler;
+    handler = (url, init) => (url.endsWith("/api/searches") && init?.method === "POST" ? json(409, { error: "not_available" }) : base(url, init));
+    renderPage();
+    fireEvent.click(await chip(/20:00: disponibile/));
+    const before = calls("/calendar").length;
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Vuoi prenotare?" })).getByRole("button", { name: "Prenota" }));
+    expect(await screen.findByText("Quell'orario non è più disponibile.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(calls("/calendar").length).toBeGreaterThan(before));
   });
 
   test("disponibile: dialog «Vuoi prenotare?» e la ricerca parte con orario, formato e struttura", async () => {
@@ -275,16 +310,6 @@ describe("Calendario del giocatore: orari", () => {
     expect(localStorage.getItem(`cecampo.calendarPractice.${uuid(1)}`)).toContain(uuid(10));
     const body = JSON.parse(String(calls("/api/searches").find(([, init]) => (init as RequestInit | undefined)?.method === "POST")![1]!.body));
     expect(body).toEqual({ startAt: WED_OPEN, footballType: 5, structureId: S1 });
-  });
-
-  test("da chiedere: dialog «Vuoi chiedere la disponibilità?»", async () => {
-    renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "20:30: da chiedere" }));
-    const dialog = await screen.findByRole("dialog", { name: "Vuoi chiedere la disponibilità?" });
-    expect(within(dialog).getByText(/Mando la richiesta alla struttura/)).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Invia richiesta" })).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Annulla" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   test("ricerca attiva: «Hai già una ricerca in corso»; si sostituisce e si crea di nuovo", async () => {
