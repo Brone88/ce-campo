@@ -7,7 +7,7 @@ import type { StructureNoticeView } from "@cecampo/shared";
 import { api } from "./api";
 import { relevantNotices, useStructureNotices } from "./notices";
 
-const n = (id: string, fieldId: string | null, createdAt: string): StructureNoticeView => ({ id, text: id, fieldId, fieldName: fieldId ? `Campo ${fieldId}` : null, createdAt });
+const n = (id: string, fieldId: string | null, createdAt: string): StructureNoticeView => ({ id, text: id, fieldId, fieldName: fieldId ? `Campo ${fieldId}` : null, createdAt, startsAt: null, endsAt: null });
 const list = [n("f1-old", "1", "2026-01-01T10:00:00Z"), n("s-old", null, "2026-01-01T09:00:00Z"), n("f2", "2", "2026-01-03T10:00:00Z"), n("s-new", null, "2026-01-02T09:00:00Z"), n("f1-new", "1", "2026-01-02T10:00:00Z")];
 
 describe("relevantNotices", () => {
@@ -17,6 +17,21 @@ describe("relevantNotices", () => {
   test("con i campi noti restano solo i loro avvisi", () => {
     expect(relevantNotices(list, ["1"]).map((x) => x.id)).toEqual(["s-new", "s-old", "f1-new", "f1-old"]);
     expect(relevantNotices(list, []).map((x) => x.id)).toEqual(["s-new", "s-old"]);
+  });
+  test("un avviso con periodo resta solo se il periodo tocca la fascia cercata", () => {
+    const t0 = Date.now();
+    const at = (h: number) => new Date(t0 + h * 3_600_000).toISOString();
+    const timed = { ...n("p", null, "2026-01-05T10:00:00Z"), startsAt: at(24), endsAt: at(26) };
+    const all = [...list, timed];
+    expect(relevantNotices(all, null, { startAt: at(25), endAt: at(27) }).map((x) => x.id)).toContain("p");
+    expect(relevantNotices(all, null, { startAt: at(26), endAt: at(28) }).map((x) => x.id)).not.toContain("p");
+    expect(relevantNotices(all, null, { startAt: at(22), endAt: at(24) }).map((x) => x.id)).not.toContain("p");
+    expect(relevantNotices(all, null, null).map((x) => x.id)).toContain("p");
+    expect(relevantNotices(list, null, { startAt: at(22), endAt: at(24) })).toHaveLength(5);
+  });
+  test("un avviso con periodo già finito non si mostra", () => {
+    const past = { ...n("old", null, "2026-01-05T10:00:00Z"), startsAt: "2020-01-01T10:00:00Z", endsAt: "2020-01-01T12:00:00Z" };
+    expect(relevantNotices([past], null)).toEqual([]);
   });
   test("senza elenco è vuoto", () => {
     expect(relevantNotices(undefined, null)).toEqual([]);

@@ -15,7 +15,7 @@ const dayFmt = new Intl.DateTimeFormat(LOCALE, { weekday: "long", day: "numeric"
 const shortFmt = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "long" });
 const badgeFmt = new Intl.DateTimeFormat(LOCALE, { day: "2-digit", month: "short" });
 
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export const timeOf = (iso: string): string => timeFmt.format(new Date(iso));
 /** «Venerdì 30 ottobre» */
@@ -30,6 +30,19 @@ export const longWhen = (iso: string): string => `${dayOf(iso)} · ${timeOf(iso)
 export const rangeOf = (from: string, to: string): string => `${timeOf(from)}–${timeOf(to)}`;
 /** «23 OTT» */
 export const badgeOf = (iso: string): string => badgeFmt.format(new Date(iso)).replace(".", "").toUpperCase();
+const periodDayFmt = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "numeric", month: "short" });
+const periodDay = (iso: string): string => {
+  const d = new Date(iso);
+  const day = periodDayFmt.format(d).replace(/\./g, "").toLowerCase();
+  return d.getFullYear() === new Date().getFullYear() ? day : `${day} ${d.getFullYear()}`;
+};
+/** «gio 17 dic · 14:00–15:30» (stesso giorno) o «gio 17 dic 14:00 – sab 19 dic 12:00»; vuoto se manca un estremo. */
+export const periodOf = (startsAt?: string | null, endsAt?: string | null): string => {
+  if (!startsAt || !endsAt) return "";
+  const a = periodDay(startsAt);
+  const b = periodDay(endsAt);
+  return a === b ? `${a} · ${rangeOf(startsAt, endsAt)}` : `${a} ${timeOf(startsAt)} – ${b} ${timeOf(endsAt)}`;
+};
 export const minutesBetween = (from: string, to: string): number => Math.round((new Date(to).getTime() - new Date(from).getTime()) / 60000);
 
 /** Valore di <input type="datetime-local"> (ora locale) -> ISO con offset. */

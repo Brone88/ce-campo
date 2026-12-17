@@ -9,7 +9,8 @@ import { isAffirmative } from "../src/agent/orchestrator";
 import { formatGestoreBookings, formatGestoreChecks, formatLastNotice, formatPlayerBookings } from "../src/agent/prompt";
 import { callTool, openaiTools, toolsForRole } from "../src/agent/tools";
 import { buildDelegationSpec } from "../src/agent/tools/delegation-spec";
-import { localEndInstant, localInstant } from "../src/agent/format";
+import { localEndInstant, localInstant, parseLocalIso } from "../src/agent/format";
+import { spokenPeriod, spokenSlot } from "../src/channels/voice-overwrite";
 import { availabilityStatus, pruneSpentActions, renderForText, searchWidgets } from "../src/agent/widgets";
 import type { PendingAction } from "../src/agent/state";
 import type { TurnCtx } from "../src/agent/turn";
@@ -499,6 +500,25 @@ describe("orario di fine 00:00 = mezzanotte di fine giornata (Trello #122)", () 
     expect(buildDelegationSpec({ kind: "single", fieldId: f, date: "2037-06-02", time: "23:00", to_time: "00:00" })).toMatchObject({ spec: { kind: "single", endAt: localInstant("2037-06-03", "00:00") } });
     expect(buildDelegationSpec({ kind: "multiple", fieldId: f, date: "2037-06-02", from_time: "22:00", to_time: "00:00" })).toMatchObject({ spec: { kind: "multiple", to: localInstant("2037-06-03", "00:00") } });
     expect(buildDelegationSpec({ kind: "recurring", fieldId: f, weekdays: [2], from_time: "22:00", to_time: "00:00", period_from: "2037-06-01", period_to: "2037-07-01" })).toMatchObject({ spec: { kind: "recurring", toTime: "00:00" } });
+  });
+});
+
+describe("periodo degli avvisi (Trello #145)", () => {
+  it("parseLocalIso ignora Z e offset: l'ora e sempre quella locale", () => {
+    const local = parseLocalIso("2030-12-17T14:00");
+    expect(local).toEqual(localInstant("2030-12-17", "14:00"));
+    expect(parseLocalIso("2030-12-17T14:00:00Z")).toEqual(local);
+    expect(parseLocalIso("2030-12-17T14:00:00+05:00")).toEqual(local);
+    expect(parseLocalIso("boh")).toBeNull();
+  });
+  it("spokenPeriod: stesso giorno come spokenSlot, giorni diversi con «da … a …»", () => {
+    const a = localInstant("2030-12-17", "14:00")!;
+    const b = localInstant("2030-12-17", "15:30")!;
+    const c = localInstant("2030-12-18", "20:00")!;
+    expect(spokenPeriod(a, b, "Europe/Rome")).toBe(spokenSlot(a, b, "Europe/Rome"));
+    const multi = spokenPeriod(a, c, "Europe/Rome");
+    expect(multi).toMatch(/^da martedì 17 dicembre alle .+ a mercoledì 18 dicembre alle .+/);
+    expect(multi).not.toContain("dalle");
   });
 });
 

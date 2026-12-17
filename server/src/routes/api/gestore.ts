@@ -906,6 +906,8 @@ export function gestoreRouter(opts: AppOptions): Router {
       structureId: sid,
       fieldId: body.fieldId,
       text: body.text,
+      startsAt: body.startsAt ? new Date(body.startsAt) : null,
+      endsAt: body.endsAt ? new Date(body.endsAt) : null,
       actor: actorOf(req),
       idempotencyKey: req.get("idempotency-key") ? `${requireUserId(req)}:${req.get("idempotency-key")}` : undefined,
     });

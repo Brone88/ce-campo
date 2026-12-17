@@ -34,7 +34,7 @@ export function BookingDetail() {
   // gli avvisi attivi servono a chi deve ancora giocare: prenotazione confermata e non finita
   const upcoming = b?.status === "BOOKED" && new Date(b.endAt).getTime() > Date.now();
   const { byStructure: noticesByStructure } = useStructureNotices([upcoming ? b.structureId : null]);
-  const notices = b && upcoming ? relevantNotices(noticesByStructure[b.structureId], [b.fieldId]) : [];
+  const notices = b && upcoming ? relevantNotices(noticesByStructure[b.structureId], [b.fieldId], { startAt: b.startAt, endAt: b.endAt }) : [];
   const alternatives = useQuery({
     queryKey: ["bookings", bookingId, "alternatives"],
     queryFn: () => api.player.alternatives(bookingId),

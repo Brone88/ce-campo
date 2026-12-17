@@ -127,7 +127,7 @@ export type BookingNoteInput = z.infer<typeof BookingNoteSchema>;
 export const BookingsSeenSchema = z.object({ before: z.string().datetime() });
 export type BookingsSeenInput = z.infer<typeof BookingsSeenSchema>;
 /** Avviso di struttura (fieldId null) o di campo (Trello #63). */
-export const NoticeCreateSchema = z.object({ text: z.string().trim().min(3).max(300), fieldId: uuid.nullable() });
+export const NoticeCreateSchema = z.object({ text: z.string().trim().min(3).max(300), fieldId: uuid.nullable(), startsAt: z.string().datetime({ offset: true }).nullable().optional(), endsAt: z.string().datetime({ offset: true }).nullable().optional() });
 export type NoticeCreateInput = z.infer<typeof NoticeCreateSchema>;
 
 /** Richiesta di spostamento del giocatore (Trello #79/#80): nuovo inizio sullo stesso campo, messaggio facoltativo per la struttura. */

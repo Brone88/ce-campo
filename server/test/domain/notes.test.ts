@@ -231,6 +231,35 @@ describe.skipIf(!hasDb)("avvisi di struttura e di campo (Trello #63)", () => {
     expect(await notified(on2.p)).toBe(0);
   });
 
+  it("periodo (Trello #145): intervallo non valido o passato rifiutato; avviso scaduto non vivo; notifica solo a chi si sovrappone", async () => {
+    const { s, f1, f2, book, notified } = await fx();
+    setDomainConfig({ noticeAlertDays: 7 });
+    const actor = gestoreActor(s.gestoreId);
+    const h = (n: number) => new Date(Date.now() + n * 3600_000);
+    const add = (startsAt: Date | null | undefined, endsAt: Date | null | undefined) => addStructureNotice({ structureId: s.id, fieldId: null, text: "Docce guaste", startsAt, endsAt, actor });
+    expect(await add(h(1), null)).toMatchObject({ status: "rejected", reason: "invalid_interval" });
+    expect(await add(null, h(2))).toMatchObject({ status: "rejected", reason: "invalid_interval" });
+    expect(await add(h(3), h(2))).toMatchObject({ status: "rejected", reason: "invalid_interval" });
+    expect(await add(h(2), h(2))).toMatchObject({ status: "rejected", reason: "invalid_interval" });
+    expect(await add(h(-3), h(-2))).toMatchObject({ status: "rejected", reason: "interval_past" });
+    expect((await activeStructureNotices([s.id])).get(s.id) ?? []).toHaveLength(0);
+    // prenotazioni a +24h (dentro il periodo), +30h (fuori) e +10h: il periodo va da +23h a +26h
+    const inside = await book(f1, 24);
+    const outside = await book(f2, 30);
+    const before = await book(f1, 10);
+    const r = await add(h(23), h(26));
+    expect(r.status).toBe("applied");
+    expect(await notified(inside.p)).toBe(1);
+    expect(await notified(outside.p)).toBe(0);
+    expect(await notified(before.p)).toBe(0);
+    const live = (await activeStructureNotices([s.id])).get(s.id)!;
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({ startsAt: expect.any(String), endsAt: expect.any(String) });
+    // scaduto: endsAt nel passato (riga scritta a mano) non è più vivo
+    await db.update(schema.notices).set({ startsAt: h(-3), endsAt: h(-1) }).where(eq(schema.notices.id, r.noticeId!));
+    expect((await activeStructureNotices([s.id])).get(s.id) ?? []).toHaveLength(0);
+  });
+
   it("noticeAlertDays = 0: nessuna notifica, l'avviso c'è comunque", async () => {
     const { s, f1, book, notified } = await fx();
     setDomainConfig({ noticeAlertDays: 0 });

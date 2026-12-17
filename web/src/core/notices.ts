@@ -32,11 +32,17 @@ export function useStructureNotices(structureIds: ReadonlyArray<string | null | 
 
 /**
  * Avvisi che riguardano chi guarda: quelli della struttura sempre; quelli di un campo solo se il campo è tra
- * `fieldIds` (null = campo non noto: tutti i campi della struttura). Prima struttura, poi campi; i più recenti per primi.
+ * `fieldIds` (null = campo non noto: tutti i campi della struttura). Un avviso con periodo resta solo se il periodo
+ * tocca `slot` (senza slot: finché non è finito). Prima struttura, poi campi; i più recenti per primi.
  */
-export function relevantNotices(list: readonly StructureNoticeView[] | undefined, fieldIds: readonly string[] | null): StructureNoticeView[] {
+export function relevantNotices(list: readonly StructureNoticeView[] | undefined, fieldIds: readonly string[] | null, slot?: { startAt: string; endAt: string } | null): StructureNoticeView[] {
   const byNewest = (a: StructureNoticeView, b: StructureNoticeView) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0);
-  const all = list ?? [];
+  const now = Date.now();
+  const all = (list ?? []).filter((n) => {
+    if (!n.startsAt || !n.endsAt) return true;
+    if (Date.parse(n.endsAt) <= now) return false;
+    return !slot || (Date.parse(n.startsAt) < Date.parse(slot.endAt) && Date.parse(n.endsAt) > Date.parse(slot.startAt));
+  });
   const whole = all.filter((n) => n.fieldId === null).sort(byNewest);
   const fields = all.filter((n) => n.fieldId !== null && (fieldIds === null || fieldIds.includes(n.fieldId))).sort(byNewest);
   return [...whole, ...fields];

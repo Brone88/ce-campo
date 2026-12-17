@@ -22,6 +22,41 @@
   min-height: 90px;
 }
 
+/* con la striscia in fondo la riga e' un blocco: le altezze minime passano alla testa, che resta com'e' */
+.withFooter {
+  display: block;
+  min-height: 0;
+}
+
+.withFooter.withVisual,
+.withFooter.withVisual.dense,
+.row.withFooter.withControls {
+  min-height: 0;
+}
+
+.head {
+  display: flex;
+  min-height: 64px;
+}
+
+.withVisual .head {
+  min-height: 140px;
+}
+
+.withVisual.dense .head {
+  min-height: 88px;
+}
+
+/* .head sta dentro il bordo della riga: 88px = i 90px della riga senza footer meno 2px di bordo */
+.row.withControls .head {
+  min-height: 88px;
+}
+
+.footer {
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--color-rule);
+}
+
 a.row:hover,
 button.row:hover {
   background: var(--color-section);

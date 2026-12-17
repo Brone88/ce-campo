@@ -131,6 +131,8 @@ export const ResultCardWidgetSchema = z.object({
   refs: RefsSchema.optional(),
   /** Fine della partita (ISO) sulle schede di prenotazione: dopo, la scheda non mostra piu gli avvisi attivi. */
   endsAt: z.string().optional(),
+  /** Inizio della partita (ISO) sulle schede di prenotazione: serve a filtrare gli avvisi con periodo sui canali di testo. */
+  startsAt: z.string().optional(),
   /** Visual del campo (placeholder per formato o foto). Opzionale: i widget salvati prima non lo hanno. */
   visual: z.object({ footballType: FootballTypeSchema, photoUrl: z.string().nullable().optional() }).optional(),
   actions: z.array(ChatActionSchema).optional(),
@@ -180,8 +182,11 @@ export const StructureItemSchema = z.object({
 export type StructureItem = z.infer<typeof StructureItemSchema>;
 
 /** Step (a) della ricerca: le strutture proposte come alternative (casella per includerle, ordine modificabile). */
+export const ChatSlotSchema = z.object({ startAt: z.string(), endAt: z.string() });
 export const StructurePickerWidgetSchema = z.object({
   type: z.literal("structure_picker"),
+  /** Orario cercato: serve a mostrare solo gli avvisi con periodo che lo toccano (Trello #145). */
+  slot: ChatSlotSchema.optional(),
   title: z.string(),
   items: z.array(
     StructureItemSchema.extend({
@@ -202,6 +207,8 @@ export const StructurePickerWidgetSchema = z.object({
 export const SearchConfirmWidgetSchema = z.object({
   type: z.literal("search_confirm"),
   recapId: z.string().min(1),
+  /** Orario cercato: serve a mostrare solo gli avvisi con periodo che lo toccano (Trello #145). */
+  slot: ChatSlotSchema.optional(),
   title: z.string().optional(),
   subtitle: z.string().optional(),
   rows: z.array(ChatRowSchema),

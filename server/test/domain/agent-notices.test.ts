@@ -17,7 +17,7 @@ const F1 = "22222222-2222-4222-8222-222222222222";
 const F2 = "33333333-3333-4333-8333-333333333333";
 let seq = 0;
 const ctx = (m: Map<string, StructureNotice[]>, searchFields = new Map<string, string[]>()): NoticeContext => ({ byStructure: m, searchFields });
-const notice = (text: string, fieldId: string | null = null, fieldName: string | null = null): StructureNotice => ({ id: `n${++seq}`, text, fieldId, fieldName, createdAt: new Date(2030, 0, seq).toISOString() });
+const notice = (text: string, fieldId: string | null = null, fieldName: string | null = null): StructureNotice => ({ id: `n${++seq}`, text, fieldId, fieldName, createdAt: new Date(2030, 0, seq).toISOString(), startsAt: null, endsAt: null });
 
 describe("avvisi nel testo dei canali (renderForText)", () => {
   const card = (state: "available" | "unavailable", refs: Record<string, string>): Extract<ChatWidget, { type: "result_card" }> => ({ type: "result_card", state, title: "Antistadio", subtitle: "Campo 1", refs });
@@ -85,6 +85,30 @@ describe("avvisi nel testo dei canali (renderForText)", () => {
     expect(upcoming.text).toContain("Campo 1 chiuso");
     expect(upcoming.text).not.toContain("Campo 2 allagato");
     expect(renderForText("", [booked(new Date(Date.now() - 3600_000).toISOString())], {}, ctx(map)).text).not.toContain("⚠️");
+  });
+
+  it("scheda di prenotazione con campo assegnato: filtra per periodo (startsAt/endsAt della scheda) e lo stampa (Trello #145)", () => {
+    const t = (h: number) => new Date(Date.UTC(2030, 0, 10, h)).toISOString();
+    const fixed = { ...notice("docce guaste"), startsAt: t(14), endsAt: t(16) };
+    const map = new Map([[S1, [fixed, notice("Parcheggio chiuso")]]]);
+    const booked = (s: number, e: number) => ({ ...card("available", { structureId: S1, fieldId: F1, bookingId: "b1" }), startsAt: t(s), endsAt: t(e) });
+    const inside = renderForText("", [booked(15, 17)], {}, ctx(map)).text;
+    expect(inside).toMatch(/⚠️ Avviso \([^)]*·[^)]*\d{2}:\d{2}–\d{2}:\d{2}\): docce guaste/);
+    const outside = renderForText("", [booked(17, 18)], {}, ctx(map)).text;
+    expect(outside).not.toContain("docce guaste");
+    expect(outside).toContain("⚠️ Avviso: Parcheggio chiuso");
+  });
+
+  it("relevantNotices con orario: un avviso con periodo conta solo se si sovrappone; senza periodo o orario ignoto, sempre (Trello #145)", () => {
+    const t = (h: number) => new Date(Date.UTC(2030, 0, 10, h)).toISOString();
+    const fixed = { ...notice("docce guaste"), startsAt: t(14), endsAt: t(16) };
+    const plain = notice("parcheggio chiuso");
+    const at = (a: number, b: number) => ({ startAt: t(a), endAt: t(b) });
+    expect(relevantNotices([fixed, plain], null, at(15, 17)).map((n) => n.text).sort()).toEqual(["docce guaste", "parcheggio chiuso"]);
+    expect(relevantNotices([fixed, plain], null, at(12, 14)).map((n) => n.text)).toEqual(["parcheggio chiuso"]);
+    expect(relevantNotices([fixed, plain], null, at(16, 18)).map((n) => n.text)).toEqual(["parcheggio chiuso"]);
+    expect(relevantNotices([fixed, plain], null, null)).toHaveLength(2);
+    expect(relevantNotices([fixed, plain], null)).toHaveLength(2);
   });
 
   it("relevantNotices: struttura sempre, campo solo se pertinente, più recenti prima", () => {
@@ -173,8 +197,8 @@ describe.skipIf(!hasDb)("avvisi attivi: strumenti dell'agente", () => {
     const out = toolOutput(fake) as { options: Array<{ structure_id: string; notices: Array<{ text: string; field: string | null }> }> };
     const opt = out.options.find((o) => o.structure_id === s.id)!;
     expect(opt.notices).toEqual([
-      { text: "Parcheggio chiuso", field: null },
-      { text: "Luci spente", field: f1.name },
+      { text: "Parcheggio chiuso", field: null, period: null },
+      { text: "Luci spente", field: f1.name, period: null },
     ]);
   });
 
@@ -196,8 +220,8 @@ describe.skipIf(!hasDb)("avvisi attivi: strumenti dell'agente", () => {
     const out = toolOutput(fake) as { notes: Array<{ text: string }>; structure_notices: Array<{ text: string; field: string | null }> };
     expect(out.notes.map((n) => n.text)).toEqual(["Spogliatoi chiusi"]);
     expect(out.structure_notices).toEqual([
-      { text: "Parcheggio chiuso", field: null },
-      { text: "Docce fredde", field: f.name },
+      { text: "Parcheggio chiuso", field: null, period: null },
+      { text: "Docce fredde", field: f.name, period: null },
     ]);
 
     await db.update(schema.bookings).set({ startAt: new Date(Date.now() - 4 * 3600_000), endAt: new Date(Date.now() - 2 * 3600_000) }).where(eq(schema.bookings.id, b.id));

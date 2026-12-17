@@ -26,6 +26,24 @@ export function slotLabel(start: Date, end: Date): string {
   return `${dayLabel(start)} · ${hhmm(start)}–${hhmm(end)}`;
 }
 
+/** Periodo di un avviso: «Venerdì 30 ottobre · 21:00–22:30», o su più giorni «Venerdì 30 ottobre 21:00 – Sabato 31 ottobre 10:00». */
+export function periodLabel(start: Date, end: Date): string {
+  return dayLabel(start) === dayLabel(end) ? slotLabel(start, end) : `${dayLabel(start)} ${hhmm(start)} – ${dayLabel(end)} ${hhmm(end)}`;
+}
+
+/** Periodo in frase: «giovedì 17 dicembre dalle 14:00 alle 15:30», o su più giorni «da giovedì 17 dicembre 14:00 a venerdì 18 dicembre 10:00». */
+export function periodPhrase(start: Date, end: Date): string {
+  const lc = (d: Date) => dayLabel(d).toLowerCase();
+  return lc(start) === lc(end) ? `${lc(start)} dalle ${hhmm(start)} alle ${hhmm(end)}` : `da ${lc(start)} ${hhmm(start)} a ${lc(end)} ${hhmm(end)}`;
+}
+
+/** «2026-12-17T14:00» (ora locale) → istante UTC; un eventuale Z/offset aggiunto dal modello si ignora (l'ora e sempre quella del muro); null se non valido. */
+export function parseLocalIso(s: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.exec(s.trim());
+  if (!m) return null;
+  return localToUtc(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]));
+}
+
 export function euro(cents: number): string {
   const v = cents / 100;
   return `€ ${Number.isInteger(v) ? v : v.toFixed(2).replace(".", ",")}`;

@@ -1,0 +1,3 @@
+ALTER TABLE "notices" ADD COLUMN "starts_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "notices" ADD COLUMN "ends_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "notices" ADD CONSTRAINT "notices_interval_valid" CHECK (("notices"."starts_at" IS NULL AND "notices"."ends_at" IS NULL) OR ("notices"."starts_at" IS NOT NULL AND "notices"."ends_at" IS NOT NULL AND "notices"."ends_at" > "notices"."starts_at"));

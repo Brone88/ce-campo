@@ -191,8 +191,8 @@ export function moveCopy(b: AgentBrand = runtimeBrand) {
 
 /** Avvisi attivi (Trello #63) nel testo dei canali senza widget: una riga per avviso. */
 export const NOTICE_LINE = {
-  structure: (text: string) => `⚠️ Avviso: ${text}`,
-  field: (field: string, text: string) => `⚠️ Avviso (${field}): ${text}`,
+  structure: (text: string, period?: string | null) => (period ? `⚠️ Avviso (${period}): ${text}` : `⚠️ Avviso: ${text}`),
+  field: (field: string, text: string, period?: string | null) => `⚠️ Avviso (${field}${period ? ` · ${period}` : ""}): ${text}`,
   more: (n: number) => (n === 1 ? "⚠️ Un altro avviso: lo trovi nell'app." : `⚠️ Altri ${n} avvisi: li trovi nell'app.`),
 };
 
@@ -416,10 +416,13 @@ export function copy(b: AgentBrand = runtimeBrand) {
       noteSent: "Avviso inviato al giocatore.",
       // Avvisi attivi di struttura e di campo (Trello #63)
       noticeWholeStructure: "tutta la struttura",
-      noticePublishInfo: (target: string, text: string, days: number) =>
-        `Avviso da pubblicare su ${target}: «${text}»${days > 1 ? ` Lo ricevono anche i giocatori con una partita nei prossimi ${days} giorni.` : days === 1 ? " Lo ricevono anche i giocatori con una partita nelle prossime 24 ore." : ""}`,
-      noticeRemoveInfo: (target: string, text: string) => `Avviso da rimuovere da ${target}: «${text}»`,
+      noticePublishInfo: (target: string, text: string, days: number, period?: string) =>
+        `Avviso da pubblicare su ${target}${period ? ` per ${period}` : ""}: «${text}»${days > 1 ? ` Lo ricevono anche i giocatori con una partita nei prossimi ${days} giorni.` : days === 1 ? " Lo ricevono anche i giocatori con una partita nelle prossime 24 ore." : ""}`,
+      noticePeriodPast: "Il periodo indicato è già finito: l'avviso non è stato pubblicato. Indicane uno futuro.",
+      noticePeriodInvalid: "Il periodo indicato non è valido (serve un inizio e una fine, con la fine dopo l'inizio): l'avviso non è stato pubblicato.",
+      noticeRemoveInfo: (target: string, text: string, period?: string | null) => `Avviso da rimuovere da ${target}${period ? ` (${period})` : ""}: «${text}»`,
       noticePublished: "Avviso pubblicato. Resta visibile finché non lo rimuovi.",
+      noticePublishedUntil: (when: string) => `Avviso pubblicato. Sparisce da solo ${when}.`,
       noticeRemoved: "Avviso rimosso.",
       whichNotice: "Quale avviso vuoi rimuovere?",
       noNotices: "Non ci sono avvisi attivi.",

@@ -704,8 +704,12 @@ export const notices = pgTable(
     createdAt: createdAt(),
     removedAt: ts("removed_at"),
     removedByUserId: uuid("removed_by_user_id").references(() => users.id),
+    /** Periodo del problema (Trello #145): entrambi NULL = nessun intervallo; altrimenti `ends_at > starts_at`. */
+    startsAt: ts("starts_at"),
+    endsAt: ts("ends_at"),
   },
   (t) => [
+    check("notices_interval_valid", sql`(${t.startsAt} IS NULL AND ${t.endsAt} IS NULL) OR (${t.startsAt} IS NOT NULL AND ${t.endsAt} IS NOT NULL AND ${t.endsAt} > ${t.startsAt})`),
     index("notices_booking_active_idx").on(t.bookingId).where(sql`${t.removedAt} IS NULL`),
     index("notices_structure_active_idx").on(t.structureId).where(sql`${t.removedAt} IS NULL AND ${t.bookingId} IS NULL`),
   ],

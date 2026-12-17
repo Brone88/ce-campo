@@ -15,7 +15,8 @@ import { domainConfig, SLOT_MS } from "../../domain/config";
 import { dayLabel, euro, hhmm, localEndInstant, localInstant, shortSlot, slotLabel } from "../format";
 import { activeExternalEvents, gestoreFields, gestoreStructures, latestConflictOf, moveTargetsOf, pendingChecks, pendingMoveRequestsForStructures, resolveGestoreBooking, upcomingFromIds, upcomingStructureBookings, type GestoreBookingRow } from "../queries";
 import { matchByName } from "../../domain/names";
-import { relevantNotices } from "../notices";
+import { noticePeriod, relevantNotices } from "../notices";
+import { parseLocalIso, periodLabel, periodPhrase } from "../format";
 import { newId } from "../state";
 import { findReleaseItems } from "../release-items";
 import { checkMoveRequest } from "../move-check";
@@ -583,8 +584,8 @@ export const gestoreTools = [
     roles: ["gestore"],
     description:
       "Pubblica un avviso ATTIVO su un problema della struttura o di un campo (es. «3 luci su 4 spente», «parcheggio chiuso»): lo vede chiunque cerchi un campo lì o abbia già prenotato, finché non viene rimosso (remove_structure_notice). NON è un messaggio su una prenotazione precisa (quello è add_booking_note). Con text propone l'avviso e chiede conferma 'Pubblica avviso'; con proposal_id e conferma esplicita nel messaggio lo pubblica. field = nome o id del campo (omesso = tutta la struttura); structure = nome della struttura, solo se il gestore ne ha più d'una e non è chiaro (altrimenti which_structure). Testo 3-300 caratteri, riportato così com'è.",
-    parameters: obj({ text: str("Testo dell'avviso"), field: str("Nome o identificativo del campo; omesso = tutta la struttura"), structure: str("Nome della struttura (solo con più strutture)"), proposal_id: str("Per confermare una proposta già mostrata") }),
-    schema: z.object({ text: z.string().max(1000).optional(), field: z.string().max(200).optional(), structure: z.string().max(200).optional(), proposal_id: z.string().optional() }).strict(),
+    parameters: obj({ text: str("Testo dell'avviso"), starts_at: str("Inizio del periodo del problema, ISO 8601 ora locale Europe/Rome (es. 2026-12-17T14:00); ricavalo da frasi come «domani dalle 14 alle 15:30». Insieme a ends_at, oppure nessuno dei due"), ends_at: str("Fine del periodo del problema, ISO 8601 ora locale Europe/Rome (es. 2026-12-17T15:30); insieme a starts_at"), field: str("Nome o identificativo del campo; omesso = tutta la struttura"), structure: str("Nome della struttura (solo con più strutture)"), proposal_id: str("Per confermare una proposta già mostrata") }),
+    schema: z.object({ text: z.string().max(1000).optional(), starts_at: z.string().max(40).optional(), ends_at: z.string().max(40).optional(), field: z.string().max(200).optional(), structure: z.string().max(200).optional(), proposal_id: z.string().optional() }).strict(),
     async run(t, a) {
       if (a.proposal_id) {
         if (requireAuth(t, `note:${a.proposal_id}`)) return { status: "authorization_required", hint: "mostra prima la proposta e attendi la conferma" };
@@ -594,6 +595,13 @@ export const gestoreTools = [
       const text = (a.text ?? "").trim();
       if (text.length < NOTE_MIN) return { status: "text_required", hint: "chiedi al gestore che cosa scrivere nell'avviso" };
       if (text.length > NOTE_MAX) return { status: "text_too_long", max: NOTE_MAX };
+      // periodo del problema (facoltativo): entrambi o nessuno, fine dopo l'inizio e non passata
+      const startsAt = a.starts_at?.trim() ? parseLocalIso(a.starts_at) : null;
+      const endsAt = a.ends_at?.trim() ? parseLocalIso(a.ends_at) : null;
+      if (!!a.starts_at?.trim() !== !!a.ends_at?.trim() || (a.starts_at?.trim() && !startsAt) || (a.ends_at?.trim() && !endsAt) || (startsAt && endsAt && endsAt <= startsAt)) {
+        return { status: "invalid_interval", hint: "servono sia l'inizio sia la fine del periodo (ISO 8601 ora locale), con la fine dopo l'inizio: chiedi al gestore da quando a quando" };
+      }
+      if (endsAt && endsAt.getTime() <= t.now.getTime()) return { status: "interval_past", hint: "il periodo è già finito: chiedi al gestore un periodo futuro" };
       const [structs, fs] = await Promise.all([gestoreStructures(t.user.structureIds), gestoreFields(t.user.structureIds)]);
       if (structs.length === 0) return { status: "no_structure" };
       // struttura: nome o id, altrimenti l'unica
@@ -615,8 +623,8 @@ export const gestoreTools = [
       }
       if (!structure) return { status: "which_structure", structures: structs.map((s) => s.name) };
       const id = newId();
-      t.conv.scope.proposals[id] = { kind: "notice_add", id, structureId: structure.id, fieldId: field?.id ?? null, text, createdAt: new Date().toISOString() };
-      t.widgets.push({ type: "info", text: t.c.text.noticePublishInfo(noticeTarget(t, structs.length > 1, structure.name, field?.name ?? null), text, domainConfig.noticeAlertDays) });
+      t.conv.scope.proposals[id] = { kind: "notice_add", id, structureId: structure.id, fieldId: field?.id ?? null, text, ...(startsAt && endsAt ? { startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString() } : {}), createdAt: new Date().toISOString() };
+      t.widgets.push({ type: "info", text: t.c.text.noticePublishInfo(noticeTarget(t, structs.length > 1, structure.name, field?.name ?? null), text, domainConfig.noticeAlertDays, startsAt && endsAt ? periodPhrase(startsAt, endsAt) : undefined) });
       t.widgets.push({
         type: "actions",
         actions: [
@@ -624,7 +632,7 @@ export const gestoreTools = [
           t.act(t.c.label.cancel, "ghost", "proposal_cancel", { proposalId: id }, { no: true }),
         ],
       });
-      return { status: "confirmation_requested", proposal_id: id, structure: structure.name, field: field?.name ?? null };
+      return { status: "confirmation_requested", proposal_id: id, structure: structure.name, field: field?.name ?? null, period: startsAt && endsAt ? periodLabel(startsAt, endsAt) : null };
     },
   }),
 
@@ -649,8 +657,8 @@ export const gestoreTools = [
         return { status: "no_notices" };
       }
       const which = (list: typeof all) => {
-        t.widgets.push({ type: "rows", title: t.c.text.whichNotice, rows: list.map((n) => ({ title: noticeTarget(t, multi, n.structureName, n.fieldName), subtitle: n.text })) });
-        return { status: "which_notice", candidates: list.map((n) => ({ notice_id: n.id, target: noticeTarget(t, multi, n.structureName, n.fieldName), text: n.text })) };
+        t.widgets.push({ type: "rows", title: t.c.text.whichNotice, rows: list.map((n) => ({ title: noticeTarget(t, multi, n.structureName, n.fieldName), subtitle: [noticePeriod(n), n.text].filter(Boolean).join(" · ") })) });
+        return { status: "which_notice", candidates: list.map((n) => ({ notice_id: n.id, target: noticeTarget(t, multi, n.structureName, n.fieldName), text: n.text, period: noticePeriod(n) })) };
       };
       let found: typeof all;
       if (a.notice_id && all.some((n) => n.id === a.notice_id)) found = all.filter((n) => n.id === a.notice_id);
@@ -662,7 +670,7 @@ export const gestoreTools = [
       const n = found[0]!;
       const id = newId();
       t.conv.scope.proposals[id] = { kind: "notice_remove", id, noticeId: n.id, createdAt: new Date().toISOString() };
-      t.widgets.push({ type: "info", text: t.c.text.noticeRemoveInfo(noticeTarget(t, multi, n.structureName, n.fieldName), n.text) });
+      t.widgets.push({ type: "info", text: t.c.text.noticeRemoveInfo(noticeTarget(t, multi, n.structureName, n.fieldName), n.text, noticePeriod(n)) });
       t.widgets.push({
         type: "actions",
         actions: [

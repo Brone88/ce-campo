@@ -2,6 +2,7 @@ import type { Ref } from "react";
 import { CheckField } from "../CheckField/CheckField";
 import { FieldVisual } from "../FieldVisual/FieldVisual";
 import { Icon } from "../Icon/Icon";
+import { NoticeList, type Notice } from "../NoticeList/NoticeList";
 import { Row } from "../Row/Row";
 import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
@@ -18,6 +19,8 @@ interface StructureCardProps {
   subtitle?: string;
   visual?: StructureVisual;
   checked: boolean;
+  /** Avvisi attivi: in fondo alla scheda, spenti con lei. */
+  notices?: Notice[];
   /** Numero d'ordine mostrato sulla scheda; assente = nessun numero (struttura non spuntata). */
   number?: number;
   /** Assente = sola lettura: nessun controllo. */
@@ -36,7 +39,7 @@ interface StructureCardProps {
 }
 
 /** Scheda di una struttura: la riga con visual (o numero), dettagli, frecce ↑ ↓ e casella. Il riempimento «non attiva» sta solo sulla riga. */
-export function StructureCard({ title, subtitle, visual, checked, number, controls }: StructureCardProps) {
+export function StructureCard({ title, subtitle, visual, checked, number, controls, notices }: StructureCardProps) {
   const t = useCopy();
   const lead = visual
     ? { dense: true, visual: <FieldVisual variant="list" footballType={visual.footballType} photoUrl={visual.photoUrl ?? null} order={number} className={cx(!checked && styles.visualOff)} /> }
@@ -48,6 +51,7 @@ export function StructureCard({ title, subtitle, visual, checked, number, contro
       subtitle={subtitle}
       muted={!checked}
       withControls={!!controls}
+      footer={notices && notices.length > 0 ? <NoticeList notices={notices} max={2} clamp /> : undefined}
       controls={
         controls && (
           <>

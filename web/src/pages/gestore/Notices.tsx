@@ -5,12 +5,13 @@ import type { StructureNoticeView } from "@cecampo/shared";
 import { BackLink } from "../../components/BackLink/BackLink";
 import { ActionButton } from "../../components/ActionButton/ActionButton";
 import { Dialog } from "../../components/Dialog/Dialog";
-import { FieldBox, FieldSelect, FieldTextarea } from "../../components/FieldBox/FieldBox";
+import { CheckField } from "../../components/CheckField/CheckField";
+import { FieldBox, FieldInput, FieldSelect, FieldTextarea } from "../../components/FieldBox/FieldBox";
 import { InfoNote } from "../../components/InfoNote/InfoNote";
 import { Row } from "../../components/Row/Row";
 import { useToast } from "../../components/Toast/Toast";
 import { api, errorCode, newIdempotencyKey } from "../../core/api";
-import { dayOf } from "../../core/format";
+import { dayOf, isoToLocal, localToIso, periodOf } from "../../core/format";
 import { useCopy } from "../../lib/useCopy";
 import { GestoreFrame } from "../frames";
 import page from "../Page.module.css";
@@ -61,7 +62,7 @@ export function GestoreNotices() {
               key={n.id}
               icon={n.fieldId ? "calendar" : "building"}
               title={n.text}
-              subtitle={t("gestore.notice.meta", { target: targetOf(n), day: dayOf(n.createdAt) })}
+              subtitle={n.startsAt && n.endsAt ? t("gestore.notice.metaPeriod", { target: targetOf(n), period: periodOf(n.startsAt, n.endsAt) }) : t("gestore.notice.meta", { target: targetOf(n), day: dayOf(n.createdAt) })}
               controls={
                 <ActionButton variant="tertiary" size="xs" onClick={() => setRemoving(n)}>
                   {t("gestore.notice.remove")}
@@ -98,6 +99,14 @@ export function GestoreNotices() {
 
 const WHOLE = "";
 
+/** Ora attuale arrotondata alla prossima mezz'ora, come valore di datetime-local. */
+function nextHalfHour(): string {
+  const d = new Date();
+  d.setSeconds(0, 0);
+  d.setMinutes(d.getMinutes() < 30 ? 30 : 60);
+  return isoToLocal(d.toISOString());
+}
+
 /** «Nuovo avviso»: un problema in corso sulla struttura o su un campo, visibile finché non si rimuove. */
 export function GestoreNoticeForm() {
   const t = useCopy();
@@ -109,6 +118,9 @@ export function GestoreNoticeForm() {
   const notices = useNotices(active?.id);
   const [fieldId, setFieldId] = useState(WHOLE);
   const [text, setText] = useState("");
+  const [period, setPeriod] = useState(false);
+  const [from, setFrom] = useState(nextHalfHour);
+  const [to, setTo] = useState("");
   // una chiave per tentativo, riusata nei retry: un doppio tocco non pubblica due avvisi
   const key = useRef(newIdempotencyKey());
   const fields = structure.data?.fields ?? [];
@@ -117,16 +129,23 @@ export function GestoreNoticeForm() {
   const settled = notices.isSuccess || notices.isError;
 
   const publish = useMutation({
-    mutationFn: () => api.gestore.addNotice({ text: text.trim(), fieldId: fieldId || null }, key.current, active?.id),
+    mutationFn: () => api.gestore.addNotice({ text: text.trim(), fieldId: fieldId || null, startsAt: period ? localToIso(from) : null, endsAt: period ? localToIso(to) : null }, key.current, active?.id),
     onSuccess: () => {
       toast(t("gestore.notice.published"));
       void qc.invalidateQueries({ queryKey: ["gestore"] });
       navigate("/gestore/account/avvisi", { replace: true });
     },
-    onError: (e) => toast(errorCode(e) === "field_not_found" ? t("gestore.notice.fieldGone") : t("err.generic")),
+    onError: (e) => {
+      const code = errorCode(e);
+      toast(code === "field_not_found" ? t("gestore.notice.fieldGone") : code === "invalid_interval" ? t("gestore.notice.periodOrder") : code === "interval_past" ? t("gestore.notice.periodPast") : t("err.generic"));
+    },
   });
   const change = () => (key.current = newIdempotencyKey());
-  const valid = text.trim().length >= 3;
+  const periodError = period && from && to && new Date(to).getTime() <= new Date(from).getTime() ? t("gestore.notice.periodOrder") : undefined;
+  const valid = text.trim().length >= 3 && (!period || (!!from && !!to && !periodError));
+  const infoParts = !period
+    ? [t("gestore.notice.info"), days > 1 ? t("gestore.notice.infoNotify", { n: days }) : days === 1 ? t("gestore.notice.infoNotifyOne") : ""]
+    : [t("gestore.notice.infoPeriod"), days > 0 ? t("gestore.notice.infoNotifyPeriod") : ""];
 
   return (
     <GestoreFrame width="wide">
@@ -156,7 +175,18 @@ export function GestoreNoticeForm() {
         <FieldBox label={t("gestore.notice.textLabel")}>
           {(id) => <FieldTextarea id={id} maxLength={300} aria-required value={text} onChange={(e) => (setText(e.target.value), change())} placeholder={t("gestore.notice.placeholder")} />}
         </FieldBox>
-        {settled && <InfoNote>{[t("gestore.notice.info"), days > 1 ? t("gestore.notice.infoNotify", { n: days }) : days === 1 ? t("gestore.notice.infoNotifyOne") : ""].filter(Boolean).join(" ")}</InfoNote>}
+        <CheckField checked={period} onChange={(v) => (setPeriod(v), change())} label={t("gestore.notice.periodCheck")} hint={t("gestore.notice.periodInfo")} />
+        {period && (
+          <div className={`${g.stack} ${g.colsGrid}`}>
+            <FieldBox label={t("gestore.notice.periodFrom")}>
+              {(id) => <FieldInput id={id} type="datetime-local" aria-required value={from} onChange={(e) => (setFrom(e.target.value), change())} />}
+            </FieldBox>
+            <FieldBox label={t("gestore.notice.periodTo")} error={periodError}>
+              {(id) => <FieldInput id={id} type="datetime-local" aria-required min={from || undefined} value={to} onChange={(e) => (setTo(e.target.value), change())} />}
+            </FieldBox>
+          </div>
+        )}
+        {settled && <InfoNote>{infoParts.filter(Boolean).join(" ")}</InfoNote>}
         <ActionButton type="submit" disabled={!active || !valid || publish.isPending}>
           {t("gestore.notice.submit")}
         </ActionButton>

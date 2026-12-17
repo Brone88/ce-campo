@@ -3,7 +3,7 @@
  * annulla ne' cambia la prenotazione (resta BOOKED). Tabella `notices`, generica per #63 (qui solo con `booking_id`).
  * La rimozione e' logica e non avvisa nessuno.
  */
-import { and, asc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt, lte, or } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { canActOnStructure } from "./access";
 import type { Actor, CommandResult } from "./commands";
@@ -128,6 +128,9 @@ export interface StructureNotice {
   fieldId: string | null;
   fieldName: string | null;
   createdAt: string;
+  /** Periodo del problema (Trello #145): entrambi null = nessun intervallo. */
+  startsAt: string | null;
+  endsAt: string | null;
 }
 
 export interface AddStructureNoticeInput {
@@ -135,6 +138,9 @@ export interface AddStructureNoticeInput {
   /** NULL = tutta la struttura. */
   fieldId: string | null;
   text: string;
+  /** Periodo del problema: entrambi o nessuno, con fine > inizio e fine futura. */
+  startsAt?: Date | null;
+  endsAt?: Date | null;
   actor: Actor;
   idempotencyKey?: string;
 }
@@ -148,14 +154,14 @@ export async function activeStructureNotices(structureIds: string[]): Promise<Ma
   const out = new Map<string, StructureNotice[]>();
   if (structureIds.length === 0) return out;
   const rows = await db
-    .select({ id: notices.id, structureId: notices.structureId, text: notices.text, fieldId: notices.fieldId, fieldName: fields.name, createdAt: notices.createdAt })
+    .select({ id: notices.id, structureId: notices.structureId, text: notices.text, fieldId: notices.fieldId, fieldName: fields.name, createdAt: notices.createdAt, startsAt: notices.startsAt, endsAt: notices.endsAt })
     .from(notices)
     .leftJoin(fields, eq(fields.id, notices.fieldId))
-    .where(and(inArray(notices.structureId, structureIds), isNull(notices.bookingId), isNull(notices.removedAt)))
+    .where(and(inArray(notices.structureId, structureIds), isNull(notices.bookingId), isNull(notices.removedAt), or(isNull(notices.endsAt), gt(notices.endsAt, new Date()))))
     .orderBy(asc(notices.createdAt), asc(notices.id));
   for (const r of rows) {
     const list = out.get(r.structureId) ?? [];
-    list.push({ id: r.id, text: r.text, fieldId: r.fieldId, fieldName: r.fieldName, createdAt: r.createdAt.toISOString() });
+    list.push({ id: r.id, text: r.text, fieldId: r.fieldId, fieldName: r.fieldName, createdAt: r.createdAt.toISOString(), startsAt: r.startsAt?.toISOString() ?? null, endsAt: r.endsAt?.toISOString() ?? null });
     out.set(r.structureId, list);
   }
   return out;
@@ -165,6 +171,13 @@ export async function addStructureNotice(input: AddStructureNoticeInput): Promis
   const text = input.text.trim();
   if (text.length < NOTE_MIN) return { status: "rejected", reason: "text_too_short" };
   if (text.length > NOTE_MAX) return { status: "rejected", reason: "text_too_long" };
+  const startsAt = input.startsAt ?? null;
+  const endsAt = input.endsAt ?? null;
+  if ((startsAt === null) !== (endsAt === null)) return { status: "rejected", reason: "invalid_interval" };
+  if (startsAt && endsAt) {
+    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt.getTime() <= startsAt.getTime()) return { status: "rejected", reason: "invalid_interval" };
+    if (endsAt.getTime() <= Date.now()) return { status: "rejected", reason: "interval_past" };
+  }
   const [structure] = await db.select({ id: structures.id }).from(structures).where(eq(structures.id, input.structureId));
   if (!structure) return { status: "rejected", reason: "not_found" };
   if (!(await canActOnStructure(input.actor, structure.id))) return { status: "rejected", reason: "forbidden" };
@@ -179,7 +192,7 @@ export async function addStructureNotice(input: AddStructureNoticeInput): Promis
     if (!(await claimKey(tx, input.idempotencyKey, "addStructureNotice"))) return { status: "duplicate" as const };
     const [row] = await tx
       .insert(notices)
-      .values({ structureId: structure.id, fieldId, bookingId: null, text, createdByUserId: input.actor.userId })
+      .values({ structureId: structure.id, fieldId, bookingId: null, text, startsAt, endsAt, createdByUserId: input.actor.userId })
       .returning({ id: notices.id });
     const noticeId = row!.id;
     await audit(tx, {
@@ -188,7 +201,7 @@ export async function addStructureNotice(input: AddStructureNoticeInput): Promis
       entityId: structure.id,
       actorUserId: input.actor.userId,
       actorRole: input.actor.role,
-      payload: { noticeId, fieldId, length: text.length },
+      payload: { noticeId, fieldId, length: text.length, startsAt: startsAt?.toISOString() ?? null, endsAt: endsAt?.toISOString() ?? null },
     });
     const days = domainConfig.noticeAlertDays;
     if (days > 0) {
@@ -204,6 +217,7 @@ export async function addStructureNotice(input: AddStructureNoticeInput): Promis
             gt(bookings.startAt, now),
             lte(bookings.startAt, limit),
             fieldId ? eq(bookings.fieldId, fieldId) : undefined,
+            startsAt && endsAt ? and(lt(bookings.startAt, endsAt), gt(bookings.endAt, startsAt)) : undefined,
           ),
         )
         .orderBy(asc(bookings.startAt), asc(bookings.id));

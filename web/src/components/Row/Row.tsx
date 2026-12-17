@@ -29,9 +29,11 @@ interface RowProps {
   withControls?: boolean;
   /** Etichetta breve a destra dei dettagli (es. «Nuova»); entra nel nome accessibile della riga. */
   tag?: string;
+  /** Striscia in fondo alla scheda (es. avvisi), dentro il bordo; solo sulla riga non cliccabile. */
+  footer?: ReactNode;
 }
 
-export function Row({ indicator, icon, visual, dense, arrow, title, subtitle, muted, to, onSelect, controls, withControls, tag }: RowProps) {
+export function Row({ indicator, icon, visual, dense, arrow, title, subtitle, muted, to, onSelect, controls, withControls, tag, footer }: RowProps) {
   const body = (
     <>
       {visual ?? (
@@ -57,7 +59,8 @@ export function Row({ indicator, icon, visual, dense, arrow, title, subtitle, mu
       )}
     </>
   );
-  const cls = cx(styles.row, !!visual && styles.withVisual, !!visual && dense && styles.dense, muted && styles.muted, !!controls && withControls && styles.withControls);
+  const hasFooter = !!footer && !to && !(onSelect && !to);
+  const cls = cx(styles.row, !!visual && styles.withVisual, !!visual && dense && styles.dense, muted && styles.muted, !!controls && withControls && styles.withControls, hasFooter && styles.withFooter);
   if (onSelect && !to) {
     return (
       <button type="button" className={cls} onClick={onSelect}>
@@ -65,14 +68,20 @@ export function Row({ indicator, icon, visual, dense, arrow, title, subtitle, mu
       </button>
     );
   }
+  const inner = (
+    <>
+      {body}
+      {controls && <span className={cx(styles.controls, withControls && styles.controlsFlush)}>{controls}</span>}
+    </>
+  );
   return to ? (
     <Link to={to} className={cls}>
       {body}
     </Link>
   ) : (
     <div className={cls}>
-      {body}
-      {controls && <span className={cx(styles.controls, withControls && styles.controlsFlush)}>{controls}</span>}
+      {hasFooter ? <div className={styles.head}>{inner}</div> : inner}
+      {hasFooter && <div className={styles.footer}>{footer}</div>}
     </div>
   );
 }

@@ -12,7 +12,7 @@ import type { Request, RequestHandler, Response, Router } from "express";
 import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "../../db/client";
 import { CONFIRM_GRACE_MS, extendHangupGrace } from "../../channels/voice-hangup";
-import { flagOf, spokenBooking, spokenDayOf, spokenSlot, VOICE_MOVE, VOICE_NOTICE, VOICE_OVERWRITE, VOICE_PENDING_CHECK, VOICE_RELEASE } from "../../channels/voice-overwrite";
+import { flagOf, spokenBooking, spokenDayOf, spokenPeriod, spokenSlot, VOICE_MOVE, VOICE_NOTICE, VOICE_OVERWRITE, VOICE_PENDING_CHECK, VOICE_RELEASE } from "../../channels/voice-overwrite";
 import { getVoiceContext, setVoiceContext, type VoiceContext } from "../../channels/voice-context";
 import { formatPendingCheck } from "../../channels/voice-variables";
 import { spoken as spokenTime } from "../../channels/voice-calendar";
@@ -27,6 +27,7 @@ import { findReleaseItems, type ReleaseItem } from "../../agent/release-items";
 import { checkMoveRequest } from "../../agent/move-check";
 import { moveTargetsOf, pendingChecks } from "../../agent/queries";
 import { relevantNotices } from "../../agent/notices";
+import { parseLocalIso } from "../../agent/format";
 import { runInOperation } from "../../metering";
 import type { ToolCall } from "./telnyx-tools";
 import { answerCheckCore, AVAILABILITY } from "./voice-check-answer";
@@ -168,10 +169,10 @@ export function registerGestoreTools(router: Router, kit: ToolKit, raw: RequestH
     const ctx = await gate(req, res);
     if (!ctx) return;
     const { call, input } = ctx;
-    const { action, text, field_name } = input;
+    const { action, text, field_name, starts_at, ends_at } = input;
     const confirmFlag = flagOf(input.confirm);
     const wholeFlag = flagOf(input.whole_structure);
-    if (confirmFlag === undefined || wholeFlag === undefined || (action !== "add" && action !== "remove") || !optStr(text, 1000) || !optStr(field_name, 200)) return invalid(res);
+    if (confirmFlag === undefined || wholeFlag === undefined || (action !== "add" && action !== "remove") || !optStr(text, 1000) || !optStr(field_name, 200) || !optStr(starts_at, 40) || !optStr(ends_at, 40)) return invalid(res);
     const vc = await getVoiceContext(call.callControlId);
     const structs = await structuresOf(call);
     const multi = structs.length > 1;
@@ -183,6 +184,13 @@ export function registerGestoreTools(router: Router, kit: ToolKit, raw: RequestH
       if (said.length < NOTE_MIN) return clarify(res, VOICE_NOTICE.tooShort);
       if (said.length > NOTE_MAX) return clarify(res, VOICE_NOTICE.tooLong);
       const body = said.join("");
+      // periodo del problema (facoltativo): entrambi o nessuno, fine dopo l'inizio e non passata (Trello #145)
+      const hasFrom = typeof starts_at === "string" && starts_at.trim() !== "";
+      const hasTo = typeof ends_at === "string" && ends_at.trim() !== "";
+      const startsAt = hasFrom ? parseLocalIso(starts_at as string) : null;
+      const endsAt = hasTo ? parseLocalIso(ends_at as string) : null;
+      if (hasFrom !== hasTo || (hasFrom && !startsAt) || (hasTo && !endsAt) || (startsAt && endsAt && endsAt <= startsAt)) return clarify(res, VOICE_NOTICE.badPeriod);
+      if (endsAt && endsAt.getTime() <= Date.now()) return clarify(res, VOICE_NOTICE.pastPeriod);
       const fields = await activeFieldsOf(call);
       let fieldId: string | null = null;
       let structureId: string;
@@ -201,17 +209,19 @@ export function registerGestoreTools(router: Router, kit: ToolKit, raw: RequestH
         return clarify(res, VOICE_NOTICE.whichTarget);
       }
       const spokenTarget = target(structureId, fieldLabel);
+      const zone = structs.find((s) => s.id === structureId)?.tz ?? "Europe/Rome";
       const existing = (await activeStructureNotices([structureId])).get(structureId) ?? [];
-      if (existing.some((n) => n.fieldId === fieldId && n.text.trim().toLowerCase() === body.toLowerCase())) return speak(res, false, VOICE_NOTICE.duplicate, { error: "DUPLICATE_NOTICE" });
-      const key = `notice-add:${structureId}:${fieldId ?? "-"}:${hash(body)}`;
+      const sameTime = (n: { startsAt: string | null; endsAt: string | null }) => (n.startsAt ? new Date(n.startsAt).getTime() : null) === (startsAt?.getTime() ?? null) && (n.endsAt ? new Date(n.endsAt).getTime() : null) === (endsAt?.getTime() ?? null);
+      if (existing.some((n) => n.fieldId === fieldId && n.text.trim().toLowerCase() === body.toLowerCase() && sameTime(n))) return speak(res, false, VOICE_NOTICE.duplicate, { error: "DUPLICATE_NOTICE" });
+      const key = `notice-add:${structureId}:${fieldId ?? "-"}:${hash(body)}${startsAt && endsAt ? `:${startsAt.getTime()}-${endsAt.getTime()}` : ""}`;
       if (!(confirmFlag && fresh(vc?.pendingNotice, key))) {
         await setVoiceContext(call.callControlId, { pendingNotice: { key, at: new Date().toISOString() } });
         await asked(call, vc);
-        return speak(res, false, VOICE_NOTICE.addQuestion(body, spokenTarget), { needs_confirmation: true });
+        return speak(res, false, VOICE_NOTICE.addQuestion(body, spokenTarget, startsAt && endsAt ? spokenPeriod(startsAt, endsAt, zone) : undefined), { needs_confirmation: true });
       }
       const result = await runInOperation(call.operation, async () => {
-        const r = await addStructureNotice({ structureId, fieldId, text: body, actor: kit.actorOf(call), idempotencyKey: `voice:${call.callControlId}:notice:${hash(key + vc!.pendingNotice!.at)}` });
-        await kit.auditTool(call, "voice.tool.structure_notice", "structure", structureId, { action, fieldId, status: r.status });
+        const r = await addStructureNotice({ structureId, fieldId, text: body, startsAt, endsAt, actor: kit.actorOf(call), idempotencyKey: `voice:${call.callControlId}:notice:${hash(key + vc!.pendingNotice!.at)}` });
+        await kit.auditTool(call, "voice.tool.structure_notice", "structure", structureId, { action, fieldId, status: r.status, startsAt: startsAt?.toISOString() ?? null, endsAt: endsAt?.toISOString() ?? null });
         return r;
       });
       if (result.status !== "applied" && result.status !== "duplicate") return speak(res, false, VOICE_NOTICE.failed, { error: String((result as { reason?: string }).reason ?? result.status).toUpperCase() });

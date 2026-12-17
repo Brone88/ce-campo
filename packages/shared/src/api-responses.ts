@@ -283,7 +283,7 @@ export type Cancellation = z.infer<typeof CancellationSchema>;
 export const BookingNoteViewSchema = z.object({ id: z.string(), text: z.string(), createdAt: iso });
 export type BookingNoteView = z.infer<typeof BookingNoteViewSchema>;
 /** Avviso vivo di una struttura (fieldId null) o di un campo (Trello #63). */
-export const StructureNoticeViewSchema = z.object({ id: z.string(), text: z.string(), fieldId: z.string().nullable(), fieldName: z.string().nullable(), createdAt: iso });
+export const StructureNoticeViewSchema = z.object({ id: z.string(), text: z.string(), fieldId: z.string().nullable(), fieldName: z.string().nullable(), createdAt: iso, startsAt: iso.nullable(), endsAt: iso.nullable() });
 export type StructureNoticeView = z.infer<typeof StructureNoticeViewSchema>;
 export const StructureNoticesResponseSchema = z.object({ notices: z.array(StructureNoticeViewSchema), alertDays: z.number().int() });
 export const PlayerNoticesResponseSchema = z.object({ notices: z.record(z.string(), z.array(StructureNoticeViewSchema)) });

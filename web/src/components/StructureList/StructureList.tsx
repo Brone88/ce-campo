@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
-import { NoticeList, type Notice } from "../NoticeList/NoticeList";
+import type { Notice } from "../NoticeList/NoticeList";
 import { StructureCard, type StructureVisual } from "./StructureCard";
 import styles from "./StructureList.module.css";
 
@@ -14,7 +14,7 @@ export interface StructureListItem {
   checked: boolean;
   /** Non si sposta né si toglie (solo il vecchio selettore di chat). */
   locked?: boolean;
-  /** Avvisi attivi della struttura (e dei suoi campi): sotto la riga, spenti con lei. */
+  /** Avvisi attivi della struttura (e dei suoi campi): dentro la scheda, in fondo. */
   notices?: Notice[];
   /** Struttura non scegliibile in questo orario («Chiuso», «Non disponibile»): è il sottotitolo intero, al posto di etichetta e meta. */
   status?: string;
@@ -101,6 +101,7 @@ export function StructureList({ items, onChange, labels, numbering = "checked", 
                 subtitle={it.status ?? ([tag, it.meta].filter(Boolean).join(" · ") || undefined)}
                 visual={it.visual}
                 checked={it.checked}
+                notices={it.notices}
                 number={number}
                 controls={
                   editable
@@ -118,11 +119,6 @@ export function StructureList({ items, onChange, labels, numbering = "checked", 
                     : undefined
                 }
               />
-              {it.notices && it.notices.length > 0 && (
-                <div className={cx(styles.notices, !it.checked && styles.noticesOff)}>
-                  <NoticeList notices={it.notices} max={2} clamp />
-                </div>
-              )}
             </li>
           );
         })}

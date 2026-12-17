@@ -125,16 +125,16 @@ const listItem = (it: ChatStructure & { locked?: boolean | undefined }): Structu
  * Gli avvisi attivi si aggiungono al render, non allo stato della lista: il widget salvato non li porta.
  * I campi sono quelli candidati del widget (`fieldIds`); nei messaggi vecchi non ci sono: tutti quelli della struttura.
  */
-function useWithNotices(items: StructureListItem[], saved: ReadonlyArray<{ structureId: string; fieldIds?: string[] | undefined }>): StructureListItem[] {
+function useWithNotices(items: StructureListItem[], saved: ReadonlyArray<{ structureId: string; fieldIds?: string[] | undefined }>, slot?: { startAt: string; endAt: string } | null): StructureListItem[] {
   const { byStructure } = useStructureNotices(items.map((it) => it.id));
   const fieldsOf = new Map(saved.map((s) => [s.structureId, s.fieldIds ?? null]));
-  return items.map((it) => ({ ...it, notices: relevantNotices(byStructure[it.id], fieldsOf.get(it.id) ?? null) }));
+  return items.map((it) => ({ ...it, notices: relevantNotices(byStructure[it.id], fieldsOf.get(it.id) ?? null, slot) }));
 }
 
 /** Step (a): le strutture da valutare, spuntate di default, con ordine modificabile (↑ ↓ e drag-and-drop come nelle preferenze). */
 function StructurePicker({ widget, onAction, disabled }: WidgetViewProps & { widget: PickerWidget }) {
   const [items, setItems] = useState(() => widget.items.map(listItem));
-  const shownItems = useWithNotices(items, widget.items);
+  const shownItems = useWithNotices(items, widget.items, widget.slot);
   const input: ChatActionInput = { structureIds: items.filter((it) => it.checked).map((it) => it.id) };
 
   return (
@@ -154,7 +154,7 @@ function SearchConfirm({ widget, onAction, disabled }: WidgetViewProps & { widge
   const t = useCopy();
   const [automatic, setAutomatic] = useState(widget.checkbox.checked);
   const [items, setItems] = useState(() => (widget.items ?? []).map(listItem));
-  const shownItems = useWithNotices(items, widget.items ?? []);
+  const shownItems = useWithNotices(items, widget.items ?? [], widget.slot);
   const hasItems = widget.items !== undefined;
   // solo le righe aperte contano: se non ce n'è nessuna perché sono tutte chiuse o non disponibili, si dice quello
   const allUnavailable = hasItems && items.length > 0 && items.every((it) => it.status);
@@ -216,7 +216,8 @@ function ResultCardView({ widget, onAction, disabled, liveBooking }: WidgetViewP
   const showsNotices = NOTICE_STATES.has(live ? chatStateOf(live.option, live.status) : booking ? bookingStateOf(booking) : widget.state) && !ended;
   const { byStructure } = useStructureNotices([structureId], { enabled: showsNotices });
   const fieldIds = live ? (live.option.fieldId ? [live.option.fieldId] : live.option.fieldIds) : widget.refs?.fieldId ? [widget.refs.fieldId] : null;
-  const notices = structureId && showsNotices ? relevantNotices(byStructure[structureId], fieldIds) : [];
+  const noticeSlot = live ? { startAt: live.option.startAt, endAt: live.option.endAt } : booking ? { startAt: booking.startAt, endAt: booking.endAt } : null;
+  const notices = structureId && showsNotices ? relevantNotices(byStructure[structureId], fieldIds, noticeSlot) : [];
   let card = widget;
   let liveState: LiveCardState | undefined;
   let progress: string | undefined;

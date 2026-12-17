@@ -12,7 +12,7 @@ import { testConfig } from "../test/helpers";
 import { CHAT_KEY, ChatView } from "./chat/ChatView";
 import { WidgetView } from "./chat/WidgetView";
 import { Row } from "../components/Row/Row";
-import { dayOf, rangeOf, timeOf } from "./format";
+import { dayOf, periodOf, rangeOf, timeOf } from "./format";
 import { ensurePushSubscription } from "./push";
 import { RequireAccess } from "./session";
 
@@ -1687,4 +1687,22 @@ describe("La tua posizione", () => {
     expect(screen.getByText("⌖ Usa la mia posizione")).toBeEnabled();
   });
 
+});
+
+describe("periodOf", () => {
+  const d = (y: number, m: number, day: number, h: number, min = 0) => new Date(y, m - 1, day, h, min).toISOString();
+  const year = new Date().getFullYear();
+  test("stesso giorno, anno corrente: giorno · fascia", () => {
+    expect(periodOf(d(year, 12, 17, 14), d(year, 12, 17, 15, 30))).toMatch(/^\w{3} 17 dic · 14:00–15:30$/);
+  });
+  test("più giorni: ogni estremo col suo giorno", () => {
+    expect(periodOf(d(year, 12, 17, 14), d(year, 12, 19, 12))).toMatch(/^\w{3} 17 dic 14:00 – \w{3} 19 dic 12:00$/);
+  });
+  test("anno diverso da quello corrente: anno dopo il giorno", () => {
+    expect(periodOf(d(year + 1, 12, 17, 14), d(year + 1, 12, 17, 15))).toMatch(/17 dic \d{4} · 14:00–15:00$/);
+  });
+  test("senza un estremo: vuoto", () => {
+    expect(periodOf(null, d(year, 12, 17, 15))).toBe("");
+    expect(periodOf(d(year, 12, 17, 15), undefined)).toBe("");
+  });
 });

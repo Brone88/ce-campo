@@ -12,6 +12,7 @@ import { Composer } from "./Composer/Composer";
 import { ModeSelector } from "./ModeSelector/ModeSelector";
 import { CheckField } from "./CheckField/CheckField";
 import { FieldVisual } from "./FieldVisual/FieldVisual";
+import { StructureList } from "./StructureList/StructureList";
 import { NoticeList } from "./NoticeList/NoticeList";
 import { ResultCard } from "./ResultCard/ResultCard";
 import { BottomNav } from "./BottomNav/BottomNav";
@@ -633,6 +634,21 @@ describe("NoticeList", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByText("Campo 2:").tagName).toBe("STRONG");
     expect(screen.getByText("Parcheggio chiuso").textContent).toBe("Parcheggio chiuso");
+  });
+
+  test("con il periodo il prefisso in grassetto apre con il periodo, poi il campo", () => {
+    const startsAt = new Date(2027, 11, 17, 14, 0).toISOString();
+    const endsAt = new Date(2027, 11, 17, 15, 30).toISOString();
+    renderWithApp(<NoticeList notices={[{ id: "p", text: "Docce guaste", startsAt, endsAt }, { id: "q", text: "3 luci su 4 spente", fieldName: "Campo 2", startsAt, endsAt }]} />);
+    expect(screen.getByText(/^Ven 17 dic 2027 · 14:00–15:30:$/).tagName).toBe("STRONG");
+    expect(screen.getByText(/^Ven 17 dic 2027 · 14:00–15:30 · Campo 2:$/).tagName).toBe("STRONG");
+  });
+
+  test("dentro la scheda di una struttura l'avviso sta in fondo, nello stesso riquadro", () => {
+    renderWithApp(<StructureList items={[{ id: "a", title: "Circolo", checked: true, notices: [{ id: "1", text: "Docce guaste" }] }]} readOnly />);
+    const card = screen.getByText("Circolo").closest("li")!.firstElementChild!;
+    expect(card).toContainElement(screen.getByText("Docce guaste"));
+    expect(card.lastElementChild).toContainElement(screen.getByRole("list", { name: "Avvisi attivi" }));
   });
 
   test("max: oltre il massimo una riga «+N altri avvisi», «+1 altro avviso» per uno solo", () => {

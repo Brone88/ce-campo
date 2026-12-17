@@ -72,7 +72,7 @@ export type ProposalState =
   /** Avviso del gestore su una prenotazione, in attesa di «Invia avviso» (Trello #79). */
   | { kind: "note"; id: string; bookingId: string; text: string; createdAt: string }
   /** Avviso di struttura (fieldId null) o di campo in attesa di «Pubblica avviso» (Trello #63). Conferma con `g_note_send`. */
-  | { kind: "notice_add"; id: string; structureId: string; fieldId: string | null; text: string; createdAt: string }
+  | { kind: "notice_add"; id: string; structureId: string; fieldId: string | null; text: string; startsAt?: string; endsAt?: string; createdAt: string }
   /** Avviso attivo in attesa di «Rimuovi avviso» (Trello #63). Conferma con `g_note_send`. */
   | { kind: "notice_remove"; id: string; noticeId: string; createdAt: string }
   /** Richiesta di spostamento del giocatore in attesa di «Invia richiesta» (Trello #79/#80): `startAt` e' ISO. */

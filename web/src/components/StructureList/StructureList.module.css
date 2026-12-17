@@ -2,16 +2,6 @@
   margin-top: var(--space-2);
 }
 
-.notices {
-  margin-top: var(--space-1);
-  padding: 0 var(--space-4);
-  color: var(--color-muted);
-}
-
-.noticesOff {
-  color: var(--color-disabled-text);
-}
-
 /* colonna delle frecce: due pulsanti che si dividono l'altezza della riga */
 .arrows {
   display: flex;

@@ -29,6 +29,10 @@ export const spokenDayOf = (d: Date, tz: string): string => dayOf(d, tz);
 /** «giovedì 7 gennaio dalle 21 alle 22:30». */
 export const spokenSlot = (start: Date, end: Date, tz: string): string => `${dayOf(start, tz)} dalle ${spoken(start, tz)} alle ${spoken(end, tz, true)}`;
 
+/** Periodo a voce: stesso giorno «giovedì 17 dicembre dalle 14 alle 15:30», giorni diversi «da giovedì 17 dicembre alle 14 a venerdì 18 dicembre alle 20». */
+export const spokenPeriod = (start: Date, end: Date, tz: string): string =>
+  dayOf(start, tz) === dayOf(end, tz) ? spokenSlot(start, end, tz) : `da ${dayOf(start, tz)} alle ${spoken(start, tz)} a ${dayOf(end, tz)} alle ${spoken(end, tz, true)}`;
+
 const agent = () => brand.agentNameMid;
 
 /** Risposta a una richiesta di spostamento del giocatore fuori dalla chiamata di spostamento (Trello #136). */
@@ -135,7 +139,7 @@ export const VOICE_RELEASE = {
 /** Avvisi della struttura al telefono (Trello #136): li vede chi cerca e chi ha prenotato. */
 export const VOICE_NOTICE = {
   /** `target` = «Campo B» oppure «tutta la struttura». */
-  addQuestion: (text: string, target: string) => `Pubblico questo avviso per ${target}: «${text}». Lo vede chi cerca un campo e chi ha già prenotato. Confermi?`,
+  addQuestion: (text: string, target: string, period?: string) => `Pubblico questo avviso per ${target}${period ? `, ${period}` : ""}: «${text}». Lo vede chi cerca un campo e chi ha già prenotato. Confermi?`,
   addDone: (target: string) => `Perfetto, l'avviso per ${target} è pubblicato. Quando è risolto dimmelo e lo tolgo.`,
   /** Più campi e il gestore non ha detto a cosa si riferisce. */
   whichTarget: "L'avviso vale per un solo campo o per tutta la struttura?",
@@ -146,6 +150,8 @@ export const VOICE_NOTICE = {
   none: "In questo momento non ci sono avvisi pubblicati.",
   tooShort: "Non ho capito il testo dell'avviso. Cosa devo scrivere?",
   tooLong: "L'avviso è troppo lungo. Dimmelo in una frase breve.",
+  badPeriod: "Non ho capito il periodo dell'avviso. Dimmi da che ora a che ora, e il giorno.",
+  pastPeriod: "Quel periodo è già passato. Per quando vale l'avviso?",
   /** Lo stesso testo è già pubblicato su quel campo o sulla struttura. */
   duplicate: "Questo avviso è già pubblicato.",
   failed: "Non riesco a salvare l'avviso.",

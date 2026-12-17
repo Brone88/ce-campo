@@ -368,7 +368,7 @@ export const playerTools = [
           outcome: o.outcome,
           closed_reason: o.closedReason,
           unavailable_reason: o.unavailableReason,
-          notices: relevantNotices(notices.get(o.structureId), o.fieldId ? [o.fieldId] : o.fieldIds).map(noticeBrief),
+          notices: relevantNotices(notices.get(o.structureId), o.fieldId ? [o.fieldId] : o.fieldIds, o).map(noticeBrief),
         })),
       };
     },
@@ -434,7 +434,7 @@ export const playerTools = [
       const [cf, notes] = await Promise.all([latestConflictOf(b.id), activeNotesOf(b.id)]);
       // avvisi attivi di struttura e di campo: solo per una prenotazione valida e non finita
       const live = b.status === "BOOKED" && b.endAt.getTime() > t.now.getTime();
-      const structureNotices = live ? relevantNotices((await activeStructureNotices([b.structureId])).get(b.structureId), [b.fieldId]).map(noticeBrief) : [];
+      const structureNotices = live ? relevantNotices((await activeStructureNotices([b.structureId])).get(b.structureId), [b.fieldId], b).map(noticeBrief) : [];
       // il motivo del problema o dell'annullamento della struttura, in parole, da riferire al giocatore così com'è
       const reasonText = (cf ? visibleReasonOf({ reason: cf.reasonCode, details: cf.details }) : "") || null;
       return {

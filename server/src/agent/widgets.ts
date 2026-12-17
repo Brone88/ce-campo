@@ -9,7 +9,7 @@ import { env } from "../config/env";
 import { dayLabel, euro, fieldCountLabel, hhmm, priceRange, slotLabel } from "./format";
 import { CONFIRM_BY_REPLY, OPTION_REPLY } from "../channels/templates";
 import { MOVE_DECLINE_CONFIRM_LABEL, NOTICE_LINE, copy } from "./copy";
-import { relevantNotices, searchFieldsKey, type NoticeContext, type NoticeMap } from "./notices";
+import { noticePeriod, relevantNotices, searchFieldsKey, type NoticeContext, type NoticeMap } from "./notices";
 import type { NumberedOption, PendingAction, RecapState } from "./state";
 import type { TurnCtx } from "./turn";
 
@@ -56,6 +56,7 @@ export function structurePickerWidget(t: TurnCtx, p: SearchPreview, chosen: Prev
     type: "structure_picker",
     title: t.c.text.alternativesQuestion,
     items: [...chosen.map((f, i) => item(f, i === 0)), ...alternatives.map((f) => item(f, false))],
+    slot: { startAt: p.startAt.toISOString(), endAt: p.endAt.toISOString() },
     action: t.act(t.c.label.evaluateAlternatives, "primary", "alternatives_set", { askId }),
   };
 }
@@ -72,6 +73,7 @@ export function searchConfirmWidget(t: TurnCtx, p: SearchPreview, recap: RecapSt
   return {
     type: "search_confirm",
     recapId: recap.id,
+    slot: { startAt: p.startAt.toISOString(), endAt: p.endAt.toISOString() },
     title: c.title.beforeLeaving,
     subtitle: `${slotLabel(p.startAt, p.endAt)} · ${sportLabel(p.criteria.footballType)} · 90 minuti${recap.profileName ? ` · ${c.text.profileLabel(recap.profileName)}` : ""}`,
     // canali di testo: prima le strutture con posto, numerate e col tag per posizione fra queste sole; le chiuse o non disponibili
@@ -248,6 +250,7 @@ export function bookingCard(
     priceCents: b.priceCents,
     ...(b.status === "CANCELLED" ? { statusLabel: t.c.label.statusCancelled } : {}),
     ...extra,
+    startsAt: b.startAt.toISOString(),
     endsAt: b.endAt.toISOString(),
     refs: { bookingId: b.id, ...(b.structureId ? { structureId: b.structureId } : {}), ...(b.fieldId ? { fieldId: b.fieldId } : {}) },
   };
@@ -257,11 +260,14 @@ export function bookingCard(
 const NOTICE_STATES = new Set<ChatResultState>(["pending", "available", "booked", "conflict"]);
 
 /** Righe degli avvisi di una struttura, al massimo `cap`; il resto in una riga sola. Testo compattato, mai tagliato. */
-function noticeLines(notices: NoticeMap | undefined, structureId: string | undefined, fieldIds: readonly string[] | null, cap: number): string[] {
+function noticeLines(notices: NoticeMap | undefined, structureId: string | undefined, fieldIds: readonly string[] | null, cap: number, slot?: { startAt: Date | string; endAt: Date | string } | null): string[] {
   if (!notices || !structureId) return [];
-  const list = relevantNotices(notices.get(structureId), fieldIds);
+  const list = relevantNotices(notices.get(structureId), fieldIds, slot);
   const compact = (s: string) => s.replace(/\s+/g, " ").trim();
-  const lines = list.slice(0, cap).map((n) => (n.fieldName ? NOTICE_LINE.field(n.fieldName, compact(n.text)) : NOTICE_LINE.structure(compact(n.text))));
+  const lines = list.slice(0, cap).map((n) => {
+    const period = noticePeriod(n);
+    return n.fieldName ? NOTICE_LINE.field(n.fieldName, compact(n.text), period) : NOTICE_LINE.structure(compact(n.text), period);
+  });
   if (list.length > cap) lines.push(NOTICE_LINE.more(list.length - cap));
   return lines;
 }
@@ -395,7 +401,13 @@ export function renderForText(
         if (NOTICE_STATES.has(w.state) && !ended) {
           const r = w.refs;
           const fieldIds = r?.fieldId ? [r.fieldId] : r?.searchId && r.structureId ? (notices?.searchFields.get(searchFieldsKey(r.searchId, r.structureId)) ?? null) : null;
-          lines.push(...noticeLines(notices?.byStructure, r?.structureId, fieldIds, 3));
+          const slot =
+            r?.searchId && r.structureId
+              ? (notices?.searchSlots?.get(searchFieldsKey(r.searchId, r.structureId)) ?? null)
+              : w.startsAt && w.endsAt
+                ? { startAt: w.startsAt, endAt: w.endsAt }
+                : null;
+          lines.push(...noticeLines(notices?.byStructure, r?.structureId, fieldIds, 3, slot));
         }
         if (w.note) lines.push(w.note);
         if (w.question) lines.push(w.question);
@@ -431,7 +443,7 @@ export function renderForText(
         lines.push(w.title);
         for (const it of w.items) {
           lines.push(`• ${it.title}${it.subtitle ? ` (${it.subtitle})` : ""}`);
-          if (!it.status) lines.push(...noticeLines(notices?.byStructure, it.structureId, it.fieldIds ?? null, 2));
+          if (!it.status) lines.push(...noticeLines(notices?.byStructure, it.structureId, it.fieldIds ?? null, 2, w.slot));
         }
         lines.push(CLOSING.order, "", CLOSING.picker);
         break;
@@ -447,7 +459,7 @@ export function renderForText(
               const sub = [tag, it.subtitle].filter(Boolean).join(" · ");
               lines.push(`• ${it.title}${sub ? ` (${sub})` : ""}`);
               listed++;
-              lines.push(...noticeLines(notices?.byStructure, it.structureId, it.fieldIds ?? null, 2));
+              lines.push(...noticeLines(notices?.byStructure, it.structureId, it.fieldIds ?? null, 2, w.slot));
             });
         }
         for (const r of w.rows) {

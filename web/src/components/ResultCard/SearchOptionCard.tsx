@@ -36,7 +36,7 @@ export function SearchOptionCard({ option: o, searchStatus, notices, to, linkLab
       to={to}
       linkLabel={linkLabel}
       visual={{ footballType: o.footballType, photoUrl: o.photoUrl }}
-      notices={relevantNotices(notices[o.structureId], o.fieldId ? [o.fieldId] : o.fieldIds)}
+      notices={relevantNotices(notices[o.structureId], o.fieldId ? [o.fieldId] : o.fieldIds, { startAt: o.startAt, endAt: o.endAt })}
     >
       {children}
     </ResultCard>

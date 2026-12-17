@@ -1,5 +1,6 @@
 import { cx } from "../../lib/cx";
 import { useCopy } from "../../lib/useCopy";
+import { cap, periodOf } from "../../core/format";
 import { Icon } from "../Icon/Icon";
 import styles from "./NoticeList.module.css";
 
@@ -8,6 +9,9 @@ export interface Notice {
   text: string;
   /** Assente o null = tutta la struttura. */
   fieldName?: string | null;
+  /** Periodo del problema (ISO): se c'è, apre il prefisso in grassetto. */
+  startsAt?: string | null;
+  endsAt?: string | null;
 }
 
 interface NoticeListProps {
@@ -22,6 +26,11 @@ interface NoticeListProps {
   labelledBy?: string;
 }
 
+const prefixOf = (n: Notice): string => {
+  const parts = [cap(periodOf(n.startsAt, n.endsAt)), n.fieldName].filter(Boolean);
+  return parts.length ? `${parts.join(" · ")}: ` : "";
+};
+
 /** Avvisi attivi della struttura o di un campo: l'ordine è già deciso da chi li passa (core/notices). */
 export function NoticeList({ notices, max, clamp, boxed, labelledBy }: NoticeListProps) {
   const t = useCopy();
@@ -35,7 +44,7 @@ export function NoticeList({ notices, max, clamp, boxed, labelledBy }: NoticeLis
           <span className={styles.icon}>
             <Icon name="info" />
           </span>
-          {n.fieldName && <strong className={styles.field}>{`${n.fieldName}: `}</strong>}
+          {prefixOf(n) && <strong className={styles.field}>{prefixOf(n)}</strong>}
           {n.text}
         </li>
       ))}

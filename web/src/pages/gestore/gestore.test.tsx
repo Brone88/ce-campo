@@ -2253,6 +2253,31 @@ describe("nuovo avviso di struttura (Trello #63)", () => {
     expect(screen.queryByText(/Lo vede chi cerca/)).toBeNull();
   });
 
+  test("«Solo per un periodo»: Dal/Al obbligatori e l'avviso parte con startsAt/endsAt", async () => {
+    const f = stubFetch(api(7));
+    open();
+    fireEvent.change(await screen.findByLabelText("Avviso"), { target: { value: "Docce guaste" } });
+    const send = screen.getByRole("button", { name: "Pubblica avviso" });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(screen.getByRole("checkbox", { name: "Solo per un periodo" }));
+    expect(send).toBeDisabled();
+    expect(await screen.findByText(/Sparisce da solo quando il periodo finisce/)).toBeInTheDocument();
+    expect(screen.getByText(/ricevono anche una notifica/)).toHaveTextContent("I giocatori con una partita in quel periodo");
+    const from = screen.getByLabelText("Dal") as HTMLInputElement;
+    fireEvent.change(from, { target: { value: "2030-12-17T14:00" } });
+    fireEvent.change(screen.getByLabelText("Al"), { target: { value: "2030-12-17T13:00" } });
+    expect(screen.getByText("La fine deve essere dopo l'inizio.")).toBeInTheDocument();
+    expect(send).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Al"), { target: { value: "2030-12-17T15:30" } });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(() => expect(calls(f, "/api/gestore/notices").some((c) => (c[1] as RequestInit | undefined)?.method === "POST")).toBe(true));
+    const post = calls(f, "/api/gestore/notices").find((c) => (c[1] as RequestInit | undefined)?.method === "POST")!;
+    const body = JSON.parse(String((post[1] as RequestInit).body));
+    expect(body.startsAt).toBe(new Date("2030-12-17T14:00").toISOString());
+    expect(body.endsAt).toBe(new Date("2030-12-17T15:30").toISOString());
+  });
+
   test("campo non più esistente: toast dedicato", async () => {
     const f = stubFetch(api(0, () => new Response(JSON.stringify({ error: "field_not_found" }), { status: 400 })));
     open();

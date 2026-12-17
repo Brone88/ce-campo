@@ -23,6 +23,34 @@ async function scenario() {
   return { s1, s2, f1, f1b, f2, p };
 }
 
+describe("avvisi con periodo (Trello #145)", () => {
+  it("gestore: crea con periodo, lo rilegge; intervallo non valido o passato è 422; scaduto non compare", async () => {
+    resetConfig();
+    const { s1, p } = await scenario();
+    const url = "/api/gestore/notices";
+    const h = (n: number) => new Date(Date.now() + n * 3600_000).toISOString();
+    const post = (b: object) => as(s1.gestoreId).post(url).send({ text: "Docce guaste", fieldId: null, ...b });
+    const only = await post({ startsAt: h(1) });
+    expect(only.status).toBe(422);
+    expect(only.body.error).toBe("invalid_interval");
+    expect((await post({ startsAt: h(3), endsAt: h(2) })).body.error).toBe("invalid_interval");
+    const past = await post({ startsAt: h(-3), endsAt: h(-2) });
+    expect(past.status).toBe(422);
+    expect(past.body.error).toBe("interval_past");
+    expect((await post({ startsAt: "ieri", endsAt: h(2) })).status).toBe(400);
+    const ok = await post({ startsAt: h(1), endsAt: h(2) });
+    expect(ok.status).toBe(200);
+    const plain = await post({ text: "Parcheggio chiuso" });
+    expect(plain.status).toBe(200);
+    const list = await as(s1.gestoreId).get(url);
+    const withPeriod = list.body.notices.find((n: { text: string }) => n.text === "Docce guaste");
+    expect(withPeriod).toMatchObject({ startsAt: expect.any(String), endsAt: expect.any(String) });
+    expect(list.body.notices.find((n: { text: string }) => n.text === "Parcheggio chiuso")).toMatchObject({ startsAt: null, endsAt: null });
+    const seen = await as(p.id).get(`/api/notices?structureIds=${s1.id}`);
+    expect(seen.body.notices[s1.id]).toHaveLength(2);
+  });
+});
+
 describe("avvisi di struttura e di campo (Trello #63)", () => {
   it("gestore: 403 per altri, 400 per body non valido, idempotenza, lista con alertDays, rimozione", async () => {
     resetConfig();
@@ -51,8 +79,8 @@ describe("avvisi di struttura e di campo (Trello #63)", () => {
     expect(list.body.alertDays).toBe(5);
     expect(list.body.notices).toEqual([
       // newest first, like the other views
-      { id: fieldNote.body.noticeId, text: "Luci spente", fieldId: f1.id, fieldName: f1.name, createdAt: expect.any(String) },
-      { id: ok.body.noticeId, text: "Parcheggio chiuso", fieldId: null, fieldName: null, createdAt: expect.any(String) },
+      { id: fieldNote.body.noticeId, text: "Luci spente", fieldId: f1.id, fieldName: f1.name, createdAt: expect.any(String), startsAt: null, endsAt: null },
+      { id: ok.body.noticeId, text: "Parcheggio chiuso", fieldId: null, fieldName: null, createdAt: expect.any(String), startsAt: null, endsAt: null },
     ]);
     expect((await as(s2.gestoreId).get(url)).body.notices).toEqual([]);
     expect((await as(p.id).get(url)).status).toBe(403);
@@ -71,7 +99,7 @@ describe("avvisi di struttura e di campo (Trello #63)", () => {
     expect(made.status).toBe(200);
     const r = await as(p.id).get(`/api/notices?structureIds=${s1.id},${s2.id}`);
     expect(r.status).toBe(200);
-    expect(r.body.notices[s1.id]).toEqual([{ id: made.body.noticeId, text: "Luci spente", fieldId: f1.id, fieldName: f1.name, createdAt: expect.any(String) }]);
+    expect(r.body.notices[s1.id]).toEqual([{ id: made.body.noticeId, text: "Luci spente", fieldId: f1.id, fieldName: f1.name, createdAt: expect.any(String), startsAt: null, endsAt: null }]);
     expect(r.body.notices[s2.id]).toEqual([]);
     expect(Object.keys((await as(p.id).get(`/api/notices?structureIds=${s2.id}`)).body.notices)).toEqual([s2.id]);
     expect((await as(s2.gestoreId).get(`/api/notices?structureIds=${s1.id}`)).body.notices[s1.id]).toHaveLength(1);

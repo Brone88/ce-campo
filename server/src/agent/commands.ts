@@ -48,7 +48,7 @@ import { requestBookingNotice } from "../domain/arbitration";
 import { CLOSURE_COPY, MOVE_DECLINE_CONFIRM_EXPIRED, MOVE_DECLINE_CONFIRM_LABEL, OVERWRITE_COPY, moveDeclineConfirm, moveDeclinedCancelled, openCopy, durationText } from "./copy";
 import { OPTIONS_STALE_MS } from "./option-reply";
 import { buildStructureList, loadCatalog } from "../domain/catalog";
-import { dayLabel, euro, hhmm, slotLabel } from "./format";
+import { dayLabel, euro, hhmm, periodPhrase, slotLabel } from "./format";
 import type { OpenPreview } from "../domain/delegation";
 import { draftToSearch } from "./draft";
 import { noticeBrief, relevantNotices } from "./notices";
@@ -222,9 +222,9 @@ export async function searchOverrides(structureIds: string[] | undefined, mode?:
 }
 
 /** Avvisi attivi pertinenti delle strutture elencate (testo e campo), per i risultati degli strumenti. */
-async function noticesOfStructures(list: Array<{ structureId: string; structureName: string; fieldIds: string[] }>): Promise<Array<{ structure: string; text: string; field: string | null }>> {
+async function noticesOfStructures(list: Array<{ structureId: string; structureName: string; fieldIds: string[] }>, slot?: { startAt: Date; endAt: Date } | null): Promise<Array<{ structure: string; text: string; field: string | null; period: string | null }>> {
   const m = await activeStructureNotices(list.map((st) => st.structureId));
-  return list.flatMap((st) => relevantNotices(m.get(st.structureId), st.fieldIds).map((n) => ({ structure: st.structureName, ...noticeBrief(n) })));
+  return list.flatMap((st) => relevantNotices(m.get(st.structureId), st.fieldIds, slot).map((n) => ({ structure: st.structureName, ...noticeBrief(n) })));
 }
 
 const ASKED_HINT = "domanda già mostrata al giocatore: non ripeterla";
@@ -296,7 +296,7 @@ export async function proposeSearch(
         state.offered = [...p.list, ...alternatives].map((st) => st.structureId);
         t.widgets.push(structurePickerWidget(t, p, p.list, alternatives, state.askId));
         const named = p.list.filter((st) => st.availability);
-        return { status: "alternatives_offered", hint: ASKED_HINT, chosen: p.list.filter((st) => !st.availability).map((st) => st.structureName), ...(named.length ? { unavailable: named.map((st) => ({ name: st.structureName, status: availabilityStatus(t, st) })) } : {}), alternatives: alternatives.map((st) => st.structureName), notices: await noticesOfStructures([...p.list, ...alternatives]) };
+        return { status: "alternatives_offered", hint: ASKED_HINT, chosen: p.list.filter((st) => !st.availability).map((st) => st.structureName), ...(named.length ? { unavailable: named.map((st) => ({ name: st.structureName, status: availabilityStatus(t, st) })) } : {}), alternatives: alternatives.map((st) => st.structureName), notices: await noticesOfStructures([...p.list, ...alternatives], p) };
       }
     }
   }
@@ -339,7 +339,7 @@ export async function proposeSearch(
       checked: rows.filter((r) => r.checked).map((r) => r.c.structureName),
       unchecked: openRows.filter((r) => !r.checked).map((r) => r.c.structureName),
       ...(unavailable.length > 0 ? { unavailable: unavailableOut } : {}),
-      notices: await noticesOfStructures(openRows.map((r) => r.c)),
+      notices: await noticesOfStructures(openRows.map((r) => r.c), p),
       startAt: p.startAt.toISOString(),
     };
   }
@@ -352,7 +352,7 @@ export async function proposeSearch(
   t.conv.scope.recap = recap;
   t.widgets.push(searchConfirmWidget(t, p, recap));
   if (open.length === 0) return { status: "all_unavailable", hint: ASKED_HINT, unavailable: unavailableOut, startAt: p.startAt.toISOString() };
-  return { status: "confirm_shown", hint: ASKED_HINT, mode: p.mode, structures: open.map((st) => st.structureName), ...(unavailable.length > 0 ? { unavailable: unavailableOut } : {}), notices: await noticesOfStructures(open), startAt: p.startAt.toISOString() };
+  return { status: "confirm_shown", hint: ASKED_HINT, mode: p.mode, structures: open.map((st) => st.structureName), ...(unavailable.length > 0 ? { unavailable: unavailableOut } : {}), notices: await noticesOfStructures(open, p), startAt: p.startAt.toISOString() };
 }
 
 /** «Sto verificando…» a parole: nella PWA lo stato lo dicono le schede (barra e etichetta), il messaggio ha solo i widget. */
@@ -1580,7 +1580,7 @@ async function publishNotice(t: TurnCtx, p: Extract<ProposalState, { kind: "noti
     spent();
     return stale;
   }
-  const r = await t.meter.domain(() => addStructureNotice({ structureId: p.structureId, fieldId: p.fieldId, text: p.text, actor: actorOf(t), idempotencyKey: `notice:${p.id}` }));
+  const r = await t.meter.domain(() => addStructureNotice({ structureId: p.structureId, fieldId: p.fieldId, text: p.text, startsAt: p.startsAt ? new Date(p.startsAt) : null, endsAt: p.endsAt ? new Date(p.endsAt) : null, actor: actorOf(t), idempotencyKey: `notice:${p.id}` }));
   if (r.status === "duplicate") {
     spent();
     return { ok: true, text: t.c.text.noticePublished };
@@ -1589,14 +1589,18 @@ async function publishNotice(t: TurnCtx, p: Extract<ProposalState, { kind: "noti
     spent();
     return { ok: false, text: t.c.text.noticeFieldGone };
   }
+  if (r.status === "rejected" && (r.reason === "invalid_interval" || r.reason === "interval_past")) {
+    spent();
+    return { ok: false, text: r.reason === "interval_past" ? t.c.text.noticePeriodPast : t.c.text.noticePeriodInvalid };
+  }
   if (r.status !== "applied") {
     if (r.status === "rejected" && (r.reason === "forbidden" || r.reason === "not_found")) spent();
     return stale;
   }
   spent();
   await attachGestoreOp(t, {});
-  note(t, `Il gestore ha pubblicato un avviso attivo${p.fieldId ? " su un campo" : " sulla struttura"}: «${p.text}». Resta visibile finché non lo rimuove.`);
-  return { ok: true, text: t.c.text.noticePublished };
+  note(t, `Il gestore ha pubblicato un avviso attivo${p.startsAt && p.endsAt ? ` per ${periodPhrase(new Date(p.startsAt), new Date(p.endsAt))}` : ""}${p.fieldId ? " su un campo" : " sulla struttura"}: «${p.text}». ${p.startsAt && p.endsAt ? "Sparisce da solo alla fine del periodo." : "Resta visibile finché non lo rimuove."}`);
+  return { ok: true, text: p.startsAt && p.endsAt ? t.c.text.noticePublishedUntil(`${dayLabel(new Date(p.endsAt)).toLowerCase()} alle ${hhmm(new Date(p.endsAt))}`) : t.c.text.noticePublished };
 }
 
 /** «Rimuovi avviso»: toglie l'avviso attivo proposto (la rimozione non avvisa nessuno). */

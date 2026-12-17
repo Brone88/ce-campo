@@ -212,7 +212,7 @@ describe("giocatore: annullare la prenotazione prima dell'inizio (Trello #79 S3)
 });
 
 describe("giocatore: avvisi attivi nel dettaglio prenotazione (Trello #63)", () => {
-  const notice = (id: string, text: string, fieldId: string | null, fieldName: string | null) => ({ id, text, fieldId, fieldName, createdAt: "2026-11-10T10:00:00.000Z" });
+  const notice = (id: string, text: string, fieldId: string | null, fieldName: string | null) => ({ id, text, fieldId, fieldName, createdAt: "2026-11-10T10:00:00.000Z", startsAt: null, endsAt: null });
   const notices = [notice("a", "Parcheggio chiuso", null, null), notice("b", "Docce fredde", base.fieldId, "Campo 2"), notice("c", "Altro campo allagato", uuid(4), "Campo 5")];
   const future = { endAt: "2099-01-01T18:30:00.000Z", startAt: "2099-01-01T17:00:00.000Z" };
 
