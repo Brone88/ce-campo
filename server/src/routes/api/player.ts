@@ -287,7 +287,7 @@ export function playerRouter(): Router {
   r.post("/searches", async (req, res) => {
     const userId = requireUserId(req);
     const b = parse(SearchRequestSchema, req.body);
-    const out = await createSearch(userId, draftOf(b), b.overrides, { channel: "pwa" });
+    const out = await createSearch(userId, draftOf(b), b.overrides, { channel: "pwa", ...(b.replaceSearchId ? { replaceSearchId: b.replaceSearchId } : {}) });
     if (out.ok) {
       await recordFormSearch(userId, out.search);
       return void res.status(201).json({ search: searchJson(out.search) });

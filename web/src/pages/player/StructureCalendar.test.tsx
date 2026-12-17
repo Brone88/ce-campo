@@ -313,7 +313,7 @@ describe("Calendario del giocatore: orari", () => {
     expect(body).toEqual({ startAt: WED_OPEN, footballType: 5, structureId: S1 });
   });
 
-  test("ricerca attiva: «Hai già una ricerca in corso»; si sostituisce e si crea di nuovo", async () => {
+  test("ricerca attiva: «Hai già una ricerca in corso»; si sostituisce in una sola chiamata con replaceSearchId (Trello #149)", async () => {
     let first = true;
     const base = handler;
     handler = (url, init) => {
@@ -321,7 +321,6 @@ describe("Calendario del giocatore: orari", () => {
         first = false;
         return json(409, { error: "active_search_exists", searchId: uuid(77) });
       }
-      if (url.includes(`/api/searches/${uuid(77)}/cancel`)) return { ok: true };
       return base(url, init);
     };
     renderPage();
@@ -331,7 +330,32 @@ describe("Calendario del giocatore: orari", () => {
     fireEvent.click(within(conflict).getByRole("button", { name: "Interrompi e invia la nuova" }));
     await screen.findByRole("region", { name: "Stato della prenotazione" });
     expect(screen.queryByTestId("where")).toBeNull();
-    expect(calls(`/api/searches/${uuid(77)}/cancel`).length).toBeGreaterThan(0);
+    // niente annullamento separato: lo fa il server, solo se la nuova viene creata
+    expect(calls("/cancel")).toHaveLength(0);
+    const posts = calls("/api/searches").filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
+    expect(JSON.parse(String(posts.at(-1)![1]!.body))).toEqual({ startAt: WED_OPEN, footballType: 5, structureId: S1, replaceSearchId: uuid(77) });
+  });
+
+  test("sostituzione rifiutata (not_available): toast, nessun annullamento, si resta sul Calendario (Trello #149)", async () => {
+    let first = true;
+    const base = handler;
+    handler = (url, init) => {
+      if (url.endsWith("/api/searches") && init?.method === "POST") {
+        if (first) {
+          first = false;
+          return json(409, { error: "active_search_exists", searchId: uuid(77) });
+        }
+        return json(409, { error: "not_available" });
+      }
+      return base(url, init);
+    };
+    renderPage();
+    fireEvent.click(await chip(/20:00: disponibile/));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Vuoi prenotare?" })).getByRole("button", { name: "Prenota" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Hai già una ricerca in corso" })).getByRole("button", { name: "Interrompi e invia la nuova" }));
+    expect(await screen.findByText("Quell'orario non è più disponibile.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls("/cancel")).toHaveLength(0);
   });
 
   test("«Mantieni la ricerca attuale» chiude il dialog e resta sul Calendario", async () => {

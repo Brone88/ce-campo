@@ -54,6 +54,32 @@ describe("ricerca su una sola struttura", () => {
     expect(await previewSearch(p0.id, { startAt: START, structureId: x.s.id })).toEqual({ error: "not_available" });
   });
 
+  it("sostituzione in una chiamata (Trello #149): rifiutata, la ricerca attiva resta; riuscita, la vecchia e' annullata; con un'altra attiva, active_search_exists", async () => {
+    const x = await setup();
+    const p = await w.player();
+    // una ricerca attiva su un orario da verificare (chiede al gestore)
+    const old = await createSearch(p.id, { startAt: slot(4, 20) });
+    if (!old.ok) throw new Error(JSON.stringify(old));
+    const statusOf = async (id: string) => (await db.select({ s: schema.searches.status }).from(schema.searches).where(eq(schema.searches.id, id)))[0]!.s;
+    const active = await statusOf(old.search.id);
+    expect(["SEARCHING", "OPTIONS_AVAILABLE"]).toContain(active);
+
+    // senza replaceSearchId, o con un id diverso dall'attiva: active_search_exists, niente cambia
+    expect(await createSearch(p.id, { startAt: START, structureId: x.s.id })).toEqual({ ok: false, error: "active_search_exists", searchId: old.search.id });
+    expect(await createSearch(p.id, { startAt: START, structureId: x.s.id }, undefined, { replaceSearchId: x.of.id })).toEqual({ ok: false, error: "active_search_exists", searchId: old.search.id });
+
+    // orario non disponibile: rifiutata e la vecchia resta attiva
+    expect(await createSearch(p.id, { startAt: START, structureId: x.s.id }, undefined, { replaceSearchId: old.search.id })).toEqual({ ok: false, error: "not_available" });
+    expect(await statusOf(old.search.id)).toBe(active);
+
+    // orario Disponibile: la vecchia e' annullata e la nuova prenota
+    await delegate(x.s, x.f.id, START);
+    const r = await createSearch(p.id, { startAt: START, structureId: x.s.id }, undefined, { replaceSearchId: old.search.id });
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    expect(await statusOf(old.search.id)).toBe("CANCELLED");
+    expect((await bookingOfSearch(r.search.id))?.fieldId).toBe(x.f.id);
+  });
+
   it("anteprima: solo la struttura scelta, anche esclusa dalle preferenze e senza coordinate", async () => {
     const x = await setup();
     await db.update(schema.structures).set({ lat: null, lng: null }).where(eq(schema.structures.id, x.s.id));

@@ -121,11 +121,12 @@ export function StructureCalendar() {
     if (selectedDay) setDay(selectedDay);
   };
 
-  const create = async (start: Start) => {
+  /** Crea la ricerca; con `replaceSearchId` il server annulla quella attiva solo se la nuova viene creata (Trello #149). */
+  const create = async (start: Start, replaceSearchId?: string) => {
     if (!structureId) return;
     setBusy(true);
     try {
-      const { search } = await api.player.createSearch({ startAt: start.startAt, footballType, structureId });
+      const { search } = await api.player.createSearch({ startAt: start.startAt, footballType, structureId, ...(replaceSearchId ? { replaceSearchId } : {}) });
       clearDraft();
       qc.setQueryData(["search", search.id], search);
       void qc.invalidateQueries({ queryKey: ["search", "active"] });
@@ -181,17 +182,12 @@ export function StructureCalendar() {
     void create(chosen);
   };
 
-  const replaceActive = async () => {
+  /** «Interrompi e invia la nuova»: una sola chiamata; se la nuova è rifiutata la ricerca attiva resta com'era. */
+  const replaceActive = () => {
     if (!chosen) return;
-    setBusy(true);
-    try {
-      if (conflictId) await api.player.cancelSearch(conflictId);
-      setConflictId(null);
-      await create(chosen);
-    } catch {
-      toast(t("err.generic"));
-      setBusy(false);
-    }
+    const replaceSearchId = conflictId || undefined;
+    setConflictId(null);
+    void create(chosen, replaceSearchId);
   };
 
   const chosenInfo = useMemo(() => {
@@ -339,7 +335,7 @@ export function StructureCalendar() {
         }}
         actions={
           <>
-            <ActionButton disabled={busy} onClick={() => void replaceActive()}>
+            <ActionButton disabled={busy} onClick={replaceActive}>
               {t("player.calendar.replace.confirm")}
             </ActionButton>
             <ActionButton

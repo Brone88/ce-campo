@@ -104,6 +104,8 @@ export const SearchRequestSchema = z.object({
   overrides: SearchOverridesSchema.optional(),
   /** Ricerca su una sola struttura (tab «Calendario», D58): solo i suoi campi del formato; raggio, ambiente, prezzo e preferenze non valgono. */
   structureId: uuid.optional(),
+  /** «Interrompi e invia la nuova» (Trello #149): la ricerca attiva da sostituire, annullata solo se la nuova viene creata. */
+  replaceSearchId: uuid.optional(),
 });
 export type SearchRequest = z.infer<typeof SearchRequestSchema>;
 

@@ -16,7 +16,7 @@ import { finishSearchOp } from "./metering";
 import { loadCheckProgress } from "./progress";
 import { ACTIVE_BOOKING, ACTIVE_SEARCH, cancelOrphanChecks } from "./slots";
 import { cleanEventNote, isGestoreNoteSource } from "./external";
-import { audit, pgCode, runTx } from "./tx";
+import { audit, pgCode, runTx, type Ctx } from "./tx";
 
 const { users, playerPrefs, searches, searchOptions, bookings, fields, structures, externalEvents } = schema;
 
@@ -489,6 +489,11 @@ export type CreateSearchResult =
 
 export interface CreateSearchOptions {
   channel?: OperationChannel;
+  /**
+   * «Interrompi e invia la nuova» (Trello #149): la ricerca attiva da sostituire. Si annulla solo se la nuova e' valida, nella stessa
+   * transazione che la crea: se la nuova e' rifiutata (es. `not_available`) la vecchia resta com'era. Se l'attiva e' un'altra, `active_search_exists`.
+   */
+  replaceSearchId?: string;
 }
 
 export async function createSearch(
@@ -502,7 +507,7 @@ export async function createSearch(
   if (missing.length > 0) return { ok: false, error: "verification_required", missing };
 
   const existing = await getActiveSearchId(userId);
-  if (existing) return { ok: false, error: "active_search_exists", searchId: existing };
+  if (existing && existing !== opts.replaceSearchId) return { ok: false, error: "active_search_exists", searchId: existing };
 
   const plan = await buildPlan(userId, draft, overrides);
   if ("error" in plan) return { ok: false, error: plan.error };
@@ -547,9 +552,13 @@ export async function createSearch(
   };
 
   let searchId: string;
+  const dropped: string[] = [];
   try {
     searchId = await runTx(async (c) => {
       const { tx } = c;
+      dropped.length = 0; // the transaction may be retried
+      // la nuova e' valida: solo ora si annulla quella che sostituisce (se nel frattempo e' finita, si crea e basta)
+      if (existing) await cancelInTx(c, userId, existing, dropped);
       const row = await tx.transaction(async (sp) => {
         const [r] = await sp
           .insert(searches)
@@ -629,35 +638,39 @@ export async function cancelSearch(
   searchId: string,
 ): Promise<{ status: "cancelled" | "not_active" | "forbidden" | "not_found" }> {
   const dropped: string[] = [];
-  const r = await runTx(async (c) => {
-    const { tx } = c;
+  return runTx(async (c) => {
     dropped.length = 0; // the transaction may be retried
-    const [s] = await tx.select().from(searches).where(eq(searches.id, searchId)).for("update");
-    if (!s) return { status: "not_found" as const };
-    if (s.userId !== userId) return { status: "forbidden" as const };
-    if (!(ACTIVE_SEARCH as readonly string[]).includes(s.status)) return { status: "not_active" as const };
-    await tx.update(searches).set({ status: "CANCELLED", updatedAt: new Date() }).where(eq(searches.id, searchId));
-    const closed = await tx
-      .update(searchOptions)
-      .set({ state: "unavailable", updatedAt: new Date() })
-      .where(and(eq(searchOptions.searchId, searchId), inArray(searchOptions.state, ["pending", "available"])))
-      .returning();
-    for (const o of closed) {
-      for (const ch of await cancelOrphanChecks(c, o.fieldId, o.startAt, o.endAt)) dropped.push(ch.id);
-    }
-    await audit(tx, {
-      type: "search.cancelled",
-      entityType: "search",
-      entityId: searchId,
-      actorUserId: userId,
-      actorRole: "player",
-    });
-    c.events.push({ type: "search.updated", userId, searchId });
-    c.after.push(async () => {
-      await finishSearchOp(searchId, "not_completed");
-      await closeCheckOps(dropped);
-    });
-    return { status: "cancelled" as const };
+    return { status: await cancelInTx(c, userId, searchId, dropped) };
   });
-  return r;
+}
+
+/** Annulla la ricerca dentro una transazione gia' aperta (UC11, e sostituzione in `createSearch`). */
+async function cancelInTx(c: Ctx, userId: string, searchId: string, dropped: string[]): Promise<"cancelled" | "not_active" | "forbidden" | "not_found"> {
+  const { tx } = c;
+  const [s] = await tx.select().from(searches).where(eq(searches.id, searchId)).for("update");
+  if (!s) return "not_found";
+  if (s.userId !== userId) return "forbidden";
+  if (!(ACTIVE_SEARCH as readonly string[]).includes(s.status)) return "not_active";
+  await tx.update(searches).set({ status: "CANCELLED", updatedAt: new Date() }).where(eq(searches.id, searchId));
+  const closed = await tx
+    .update(searchOptions)
+    .set({ state: "unavailable", updatedAt: new Date() })
+    .where(and(eq(searchOptions.searchId, searchId), inArray(searchOptions.state, ["pending", "available"])))
+    .returning();
+  for (const o of closed) {
+    for (const ch of await cancelOrphanChecks(c, o.fieldId, o.startAt, o.endAt)) dropped.push(ch.id);
+  }
+  await audit(tx, {
+    type: "search.cancelled",
+    entityType: "search",
+    entityId: searchId,
+    actorUserId: userId,
+    actorRole: "player",
+  });
+  c.events.push({ type: "search.updated", userId, searchId });
+  c.after.push(async () => {
+    await finishSearchOp(searchId, "not_completed");
+    await closeCheckOps(dropped);
+  });
+  return "cancelled";
 }
