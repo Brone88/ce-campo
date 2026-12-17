@@ -1,0 +1,5 @@
+# CSS e JS senza numero di versione nel nome: il browser li ricontrolla a ogni visita (Trello #131)
+/*.css
+  Cache-Control: public, max-age=0, must-revalidate
+/*.js
+  Cache-Control: public, max-age=0, must-revalidate
